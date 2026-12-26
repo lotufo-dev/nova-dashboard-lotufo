@@ -818,6 +818,16 @@ def test_pdf_errado_digitado_com_data_maior_a_ficha_diz_que_ele_ainda_vale_e_tro
     assert r.status_code == 409 and "A que vale" not in r.json()["detail"]
 
 
+def test_as_duas_vencidas_a_ficha_nao_diz_que_a_outra_vale(client_admin, monkeypatch):
+    _texto(monkeypatch, "")
+    dados = {"entidade_id": "1", "tipo": "municipal", "natureza": "negativa"}
+    nova = {**dados, "emissao": "2026-08-01", "validade": "2026-09-10"}
+    assert _outro_pdf(client_admin, "nova", **nova).status_code == 201
+    r = _outro_pdf(client_admin, "antiga", **dados, emissao="2026-07-01", validade="2026-08-10")
+    assert r.status_code == 201, r.text
+    assert r.json()["vale_outra"].startswith("A mais recente continua sendo a de 10/09/2026, emitida em 01/08/2026")
+
+
 def test_certidao_antiga_salva_depois_da_nova_lida_avisa_sem_oferecer_a_troca(client_admin, monkeypatch):
     """A que vale foi lida do PDF: nao ha' arquivo errado a trocar, e Trocar o PDF nao a revoga."""
     _texto(monkeypatch, "trabalhista-alfa")

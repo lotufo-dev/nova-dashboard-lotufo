@@ -581,7 +581,8 @@ def aviso_na_frente(conn, dados: dict, sha256: str) -> str | None:
     vale = na_frente(conn, dados, sha256)
     if vale is None:
         return None
-    return (f"A que vale continua sendo a de {_br(vale['validade'])}, emitida em {_br(vale['emissao'])}"
+    sujeito = "A mais recente" if vale["validade"] < tempo.hoje_local().isoformat() else "A que vale"     # a vencida nao vale
+    return (f"{sujeito} continua sendo a de {_br(vale['validade'])}, emitida em {_br(vale['emissao'])}"
             + _entre_parenteses(vale["nome_original"])
             + (". Se ela é esta certidão com o PDF errado, use Trocar o PDF" if vale["leitura"] == "manual" else ""))
 
