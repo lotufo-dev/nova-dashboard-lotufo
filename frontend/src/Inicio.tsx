@@ -216,7 +216,7 @@ function NumerosDoMes({ p, ir }: { p: PainelInicio; ir: Ir }) {
             aria-valuemin={0} aria-valuemax={o.ativas}>
             <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ width: `${pct}%` }} /></span>
           </span>
-          <span className="k-numero__apoio">protocoladas ou já recebidas · de {o.ativas.toLocaleString("pt-BR")} obras ativas</span>
+          <span className="k-numero__apoio">de {o.ativas.toLocaleString("pt-BR")} ativas · conta as já recebidas</span>
         </>} />
     </Numeros>
   );

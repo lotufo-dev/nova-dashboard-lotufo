@@ -179,7 +179,7 @@ describe("Início no kit", () => {
     // medição já recebida sai do Protocolado. As obras abrem o Mês, e o apoio diz que as recebidas contam
     expect(screen.getByRole("link", { name: /Protocolado de outubro/ }).getAttribute("href")).toBe("/financeiro/fechamento?mes=2026-10");
     expect(obras.getAttribute("href")).toBe("/medicoes/mes?competencia=2026-10");
-    expect(limpo(obras)).toContain("protocoladas ou já recebidas · de 22 obras ativas");
+    expect(limpo(obras)).toContain("de 22 ativas · conta as já recebidas");
     expect(numeros.getAttribute("href")).toBe("/financeiro/fechamento?mes=2026-10");
     fireEvent.click(numeros);
     expect(ir.mock.calls[0][0]).toEqual({ tela: "financeiro", aba: "fechamento" });
