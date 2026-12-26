@@ -291,10 +291,15 @@ async function salvarResposta(caminho: string, metodo: string, resposta: Respost
   setTimeout(() => URL.revokeObjectURL(url), 60_000);     // Firefox e Safari cancelam se revogar ja' no clique
 }
 
-/** Texto de erro para a tela. `ApiErro` ja traz mensagem em portugues (inclusive a falha de rede, status 0);
- * qualquer outra coisa lancada (bug de codigo, erro nativo) nao pode vazar "TypeError: ..." em ingles. */
+/** A recusa que a propria tela da', antes de qualquer pedido (o arquivo de tipo errado): a frase ja' vem pronta para a
+ *  pessoa e `mensagemDeErro` a mostra como esta'. */
+export class RecusaDaTela extends Error {}
+
+/** Texto de erro para a tela. `ApiErro` ja traz mensagem em portugues (inclusive a falha de rede, status 0), e a
+ * `RecusaDaTela` tambem; qualquer outra coisa lancada (bug de codigo, erro nativo, `new Error`) nao pode vazar
+ * "TypeError: ..." em ingles. */
 export function mensagemDeErro(e: unknown): string {
-  if (e instanceof ApiErro) return e.message;
+  if (e instanceof ApiErro || e instanceof RecusaDaTela) return e.message;
   console.error(e);
   return "Algo deu errado. Tente de novo.";
 }

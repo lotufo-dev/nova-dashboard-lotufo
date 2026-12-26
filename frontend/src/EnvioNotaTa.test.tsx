@@ -515,6 +515,16 @@ describe("Envio da nota no kit", () => {
     expect(JSON.parse(api.mock.calls.find(c => c[0] === "/api/protocolos/7/links")![1].body)).toEqual({ nome: "Fotos", url: "https://exemplo.sharepoint.com/f" });
   });
 
+  it("o documento de tipo errado diz o motivo com o nome do arquivo e não sobe nada", async () => {
+    responder(det());
+    montar();
+    fireEvent.click(await screen.findByText("Anexar documento ou link do OneDrive"));
+    const campo = document.querySelector('input[type="file"][accept^=".pdf,.zip"]')!;
+    fireEvent.change(campo, { target: { files: [new File(["x"], "ata.docx"), new File(["%PDF"], "fotos.pdf", { type: "application/pdf" })] } });
+    expect(await screen.findByText("Somente PDF ou .zip: ata.docx")).toBeTruthy();
+    expect(apiForm).not.toHaveBeenCalled();
+  });
+
   it("a outra nota desta obra ainda não enviada aparece logo de saída e se junta ao e-mail", async () => {
     responder(det());
     const outra = { ...ENVIO, chave: "c1:m12", medicao_ids: [12], descricao: "11ª medição", valor_centavos: 51230000,

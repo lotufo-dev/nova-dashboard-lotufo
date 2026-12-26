@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  api, ApiErro, apiForm, baixarArquivo, definirPessoaDaSessao, lerRetryAfter, mensagemDeErro, ouvirSessaoExpirada, SESSAO_EXPIRADA_GRAVACAO,
-  SESSAO_EXPIRADA_LEITURA, SESSAO_RENOVADA, setCsrf, TEMPO_ESGOTADO,
+  api, ApiErro, apiForm, baixarArquivo, definirPessoaDaSessao, lerRetryAfter, mensagemDeErro, ouvirSessaoExpirada, RecusaDaTela,
+  SESSAO_EXPIRADA_GRAVACAO, SESSAO_EXPIRADA_LEITURA, SESSAO_RENOVADA, setCsrf, TEMPO_ESGOTADO,
 } from "./api";
 
 function responde(status: number, corpo: unknown) {
@@ -77,6 +77,11 @@ describe("api: falha de rede", () => {
     expect(mensagemDeErro(new TypeError("Failed to fetch"))).toBe("Algo deu errado. Tente de novo.");
     expect(mensagemDeErro("boom")).toBe("Algo deu errado. Tente de novo.");
     expect(mensagemDeErro(new ApiErro(500, "Servidor indisponível."))).toBe("Servidor indisponível.");
+  });
+
+  it("a recusa que a própria tela dá mostra o motivo; o Error comum continua escondido", () => {
+    expect(mensagemDeErro(new RecusaDaTela("Somente PDF ou .zip: ata.docx"))).toBe("Somente PDF ou .zip: ata.docx");
+    expect(mensagemDeErro(new Error("Cannot read properties of undefined"))).toBe("Algo deu errado. Tente de novo.");
   });
 });
 

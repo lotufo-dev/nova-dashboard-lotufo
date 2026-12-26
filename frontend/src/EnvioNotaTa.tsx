@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { api, apiForm, ApiErro } from "./api";
+import { api, apiForm, ApiErro, RecusaDaTela } from "./api";
 import { PODE_SAIR, ProgressoEnvio, useAndamento } from "./AndamentoEnvio";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
 import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
@@ -1081,7 +1081,7 @@ function AnexarDocumento({ protocoloId, ocupado, agir, aoMudar }: {
     if (todos.length === 0) return;
     void agir(async () => {
       const recusados = todos.filter(f => !/\.(pdf|zip)$/i.test(f.name));
-      if (recusados.length > 0) throw new Error(`Somente PDF ou .zip: ${recusados.map(f => f.name).join(", ")}`);
+      if (recusados.length > 0) throw new RecusaDaTela(`Somente PDF ou .zip: ${recusados.map(f => f.name).join(", ")}`);
       for (const f of todos) {
         const fd = new FormData();
         fd.append("tipo", "anexo");
