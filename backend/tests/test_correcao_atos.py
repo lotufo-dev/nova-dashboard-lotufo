@@ -574,3 +574,33 @@ def test_trocar_tipo_com_o_medicao_id_de_outra_e_recusado(cenario, numero, tipo)
     assert item["situacao"] == "erro" and f"id {errada}" in item["erro"], item
     assert [tuple(r) for r in c.execute("SELECT id, numero, tipo FROM medicoes WHERE id IN (?,?) ORDER BY id",
                                         (certa, errada))] == [(certa, 4, "execucao"), (errada, numero, tipo)]
+
+
+@pytest.mark.parametrize("escrito", [{"numero": 4, "tipo": "execucao"}, {"tipo": "execucao"}])
+def test_trocar_tipo_com_o_medicao_id_do_destino_que_ja_existia_e_recusado(cenario, escrito):
+    """O id e' o do reajuste que sempre foi o 4: a 4a de execucao continua como estava, e "ja' feito" seria falso."""
+    c, cid, uid = cenario
+    execucao, reajuste = _medicao(c, cid, 4), _medicao(c, cid, 4, tipo="reajuste")
+    c.execute("UPDATE medicoes SET competencia='2025-09' WHERE id=?", (reajuste,))
+    c.commit()
+    troca = {"operacao": "trocar_tipo", "medicao_id": reajuste, "obra": "Obra Própria", **escrito, "novo_tipo": "reajuste",
+             "fonte": "boletim"}
+    item = _rodar(c, uid, [troca])["itens"][0]
+    assert item["situacao"] == "erro" and f"id {reajuste}" in item["erro"], item
+    # com o id certo a troca acontece, e so' entao rodar de novo e' "ja' feito"
+    assert _rodar(c, uid, [{**troca, "medicao_id": execucao}])["feitos"] == 1
+    assert _rodar(c, uid, [{**troca, "medicao_id": execucao}])["ja_feitos"] == 1
+
+
+def test_trocar_tipo_por_chave_que_nao_existe_so_e_ja_feito_se_houve_a_troca(cenario):
+    """Sem a 4a de execucao na obra, o reajuste 4 que sempre existiu nao prova que ela foi trocada."""
+    c, cid, uid = cenario
+    _medicao(c, cid, 4, tipo="reajuste")
+    troca = {"operacao": "trocar_tipo", "obra": "Obra Própria", "numero": 4, "tipo": "execucao", "novo_tipo": "reajuste",
+             "fonte": "boletim"}
+    item = _rodar(c, uid, [troca])["itens"][0]
+    assert item["situacao"] == "erro" and "não há medição 4 de execução" in item["erro"], item
+    _medicao(c, cid, 5)
+    troca["numero"] = 5
+    assert _rodar(c, uid, [troca])["feitos"] == 1
+    assert _rodar(c, uid, [troca])["ja_feitos"] == 1

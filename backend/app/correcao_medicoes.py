@@ -177,14 +177,22 @@ def _por_chave(conn, contrato_id: int, numero: int, tipo: str):
     return ms[0] if ms else None
 
 
+def _troca_feita(conn, m, numero: int | None, tipo: str | None) -> bool:
+    """A auditoria tem a troca desta medicao a partir do nº e do tipo antigos escritos no arquivo. So' ela prova que a troca
+    ja' foi aplicada: a medicao que sempre teve o nº e o tipo novos e' outra."""
+    return conn.execute("SELECT 1 FROM audit_log WHERE entidade='medicao' AND entidade_id=? AND acao='medicao.tipo' "
+                        "AND (? IS NULL OR json_extract(antes, '$.numero')=?) AND (? IS NULL OR json_extract(antes, '$.tipo')=?)",
+                        (str(m["id"]), numero, numero, tipo, tipo)).fetchone() is not None
+
+
 def _conferir_chave(conn, m, op: dict) -> None:
     """A obra, o numero e o tipo escritos junto do `medicao_id` conferem a medicao: se dizem outra, o arquivo se
-    contradiz e nada e' escolhido por ele. A troca de tipo ja' aplicada tem o numero e o tipo novos, os dois: o antigo
-    de um com o novo do outro e' outra medicao."""
+    contradiz e nada e' escolhido por ele. A troca de tipo ja' aplicada (`_troca_feita`) tem o numero e o tipo novos, os
+    dois: o antigo de um com o novo do outro e' outra medicao."""
     obra, numero, tipo = _texto(op, "obra"), _inteiro(op, "numero"), _tipo(op, "tipo")
     if op.get("operacao") == "trocar_tipo":
         novo_numero, novo_tipo = _inteiro(op, "novo_numero") or numero, _tipo(op, "novo_tipo") or tipo
-        if novo_numero in (None, m["numero"]) and novo_tipo in (None, m["tipo"]):
+        if novo_numero in (None, m["numero"]) and novo_tipo in (None, m["tipo"]) and _troca_feita(conn, m, numero, tipo):
             numero = tipo = None
     difere = []
     if obra and _contrato(conn, obra) != m["contrato_id"]:
@@ -200,7 +208,7 @@ def _conferir_chave(conn, m, op: dict) -> None:
 
 def _resolver(conn, op: dict):
     """A medicao da operacao: `medicao_id`, ou `obra` + `numero` + `tipo`. Na troca de tipo por chave, a chave
-    antiga que sumiu e a nova que existe e' operacao ja' aplicada (rodar de novo nao e' erro)."""
+    antiga que sumiu e a nova que veio dela e' operacao ja' aplicada (rodar de novo nao e' erro)."""
     if op.get("medicao_id") is not None:
         mid = _inteiro(op, "medicao_id")
         m = _medicao_por_id(conn, mid)
@@ -215,7 +223,7 @@ def _resolver(conn, op: dict):
     m = _por_chave(conn, cid, numero, tipo)
     if m is None and op.get("operacao") == "trocar_tipo":
         novo = _por_chave(conn, cid, _inteiro(op, "novo_numero") or numero, _tipo(op, "novo_tipo") or tipo)
-        if novo is not None:
+        if novo is not None and _troca_feita(conn, novo, numero, tipo):
             raise _JaFeito(f"já trocada: {_rotulo(conn, novo)}")
     if m is None:
         raise ValueError(f"não há {medicoes.nome_medicao(numero, tipo).lower()} na obra {obra}")
