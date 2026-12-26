@@ -558,3 +558,19 @@ def test_medicao_id_que_nao_e_a_da_obra_numero_e_tipo_e_recusado(cenario):
              "novo_tipo": "reajuste", "novo_numero": 5, "fonte": "boletim"}
     assert _rodar(c, uid, [troca])["feitos"] == 1
     assert _rodar(c, uid, [troca])["ja_feitos"] == 1
+    parcial = {k: v for k, v in troca.items() if k not in ("obra", "numero", "novo_numero")}      # so' os tipos
+    assert _rodar(c, uid, [parcial])["ja_feitos"] == 1
+
+
+@pytest.mark.parametrize("numero, tipo", [(4, "reajuste"), (5, "execucao")])
+def test_trocar_tipo_com_o_medicao_id_de_outra_e_recusado(cenario, numero, tipo):
+    """A medicao do id tem o numero e o tipo antigos ou, com a troca ja' aplicada, os novos; o antigo de um com o novo
+    do outro e' outra medicao."""
+    c, cid, uid = cenario
+    certa, errada = _medicao(c, cid, 4), _medicao(c, cid, numero, tipo=tipo)
+    troca = {"operacao": "trocar_tipo", "medicao_id": errada, "obra": "Obra Própria", "numero": 4, "tipo": "execucao",
+             "novo_tipo": "reajuste", "novo_numero": 5, "fonte": "boletim"}
+    item = _rodar(c, uid, [troca])["itens"][0]
+    assert item["situacao"] == "erro" and f"id {errada}" in item["erro"], item
+    assert [tuple(r) for r in c.execute("SELECT id, numero, tipo FROM medicoes WHERE id IN (?,?) ORDER BY id",
+                                        (certa, errada))] == [(certa, 4, "execucao"), (errada, numero, tipo)]

@@ -179,15 +179,19 @@ def _por_chave(conn, contrato_id: int, numero: int, tipo: str):
 
 def _conferir_chave(conn, m, op: dict) -> None:
     """A obra, o numero e o tipo escritos junto do `medicao_id` conferem a medicao: se dizem outra, o arquivo se
-    contradiz e nada e' escolhido por ele. A troca de tipo ja' aplicada tem os novos."""
+    contradiz e nada e' escolhido por ele. A troca de tipo ja' aplicada tem o numero e o tipo novos, os dois: o antigo
+    de um com o novo do outro e' outra medicao."""
     obra, numero, tipo = _texto(op, "obra"), _inteiro(op, "numero"), _tipo(op, "tipo")
-    trocar = op.get("operacao") == "trocar_tipo"
+    if op.get("operacao") == "trocar_tipo":
+        novo_numero, novo_tipo = _inteiro(op, "novo_numero") or numero, _tipo(op, "novo_tipo") or tipo
+        if novo_numero in (None, m["numero"]) and novo_tipo in (None, m["tipo"]):
+            numero = tipo = None
     difere = []
     if obra and _contrato(conn, obra) != m["contrato_id"]:
         difere.append(f"obra: {obra}")
-    if numero and m["numero"] not in (numero, _inteiro(op, "novo_numero") if trocar else numero):
+    if numero and m["numero"] != numero:
         difere.append(f"numero: {numero}")
-    if tipo and m["tipo"] not in (tipo, _tipo(op, "novo_tipo") if trocar else tipo):
+    if tipo and m["tipo"] != tipo:
         difere.append(f"tipo: {tipo}")
     if difere:
         raise ValueError(f"o medicao_id é da {_rotulo(conn, m)}, e o arquivo diz {', '.join(difere)}: corrija o que "
