@@ -3545,7 +3545,7 @@ def test_pdf_de_nota_sem_leitura_fica_fora_do_envio_com_aviso_e_confirmacao(api,
     envio, = [x for x in cl.get("/api/notas/a-enviar").json()["envios"] if x["medicao_ids"] == [mid]]
     item = next(i for i in envio["itens"] if i["chave"] == "notas")
     assert (envio["situacao"], envio["aviso"], item["estado"]) == ("pendente", "PDF de nota sem leitura", "falta")
-    assert item["detalhe"].endswith("Não vai: NFS nova.pdf")
+    assert item["detalhe"].endswith("; PDF sem leitura: NFS nova.pdf")
     assert item["sem_leitura"] == [{"arquivo": "NFS nova.pdf", "natureza": "execucao", "medicao_id": mid}] and item["sem_pdf"] == []
     pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["mtpar"], "medicao_ids": [mid],
                                                     "numero_oficio": "361"}).json()["protocolo_id"]
@@ -3558,7 +3558,9 @@ def test_pdf_de_nota_sem_leitura_fica_fora_do_envio_com_aviso_e_confirmacao(api,
     assert r.status_code == 422 and aviso in r.json()["detail"]["pendencias"]
     assert not list((tmp_path / "sim").glob("enviados/*.json"))
     faltas = notas_envio.faltas_externo(c, [dict(c.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone())], HOJE)
-    assert any("NFS nova.pdf" in x["mensagem"] for x in faltas)             # o registro por fora tambem diz
+    # o registro por fora diz so' o que o sistema sabe: o e-mail ja' saiu, e o PDF pode ter ido nele
+    texto = " ".join(x["mensagem"] for x in faltas)
+    assert "PDF sem leitura: NFS nova.pdf" in texto and "ão vai" not in texto
     r = cl.post(f"/api/medicoes/{mid}/notas/manual", json={"documento_id": documento_id, "numero": 9024, "emissao": "2026-09-15",
                                                            "valor": "2.999,99"})
     assert r.status_code == 200, r.text

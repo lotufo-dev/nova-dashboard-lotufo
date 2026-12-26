@@ -444,9 +444,12 @@ def _desligar_nf(conn, uid, m, op, fonte):
     for a in ativas:
         _desfazer_vinculo(conn, uid, m["id"], a, fonte)
         detalhes.append(f"{_fmt_nf(a)} desligada")
+    ja_foi = m["estado"] in ("protocolada", "nf_emitida", "recebida") or conn.execute(
+        "SELECT 1 FROM medicao_protocolos WHERE medicao_id=? AND etapa='nota' AND desfeita_em IS NULL", (m["id"],)).fetchone()
     for doc in sorted(notas.documentos_inativos(conn, m["id"]) - antes):
         nome = conn.execute("SELECT nome FROM medicao_documentos WHERE id=?", (doc,)).fetchone()[0]
-        detalhes.append(f"o PDF {nome} fica na medição e sai do envio ao órgão")
+        detalhes.append(f"o PDF {nome} fica na medição e "
+                        + ("não vai num próximo envio; o que já foi ao órgão não muda" if ja_foi else "sai do envio ao órgão"))
     if m["estado"] == "recebida":
         detalhes.append("AVISO: a medição continua recebida")
     return detalhes

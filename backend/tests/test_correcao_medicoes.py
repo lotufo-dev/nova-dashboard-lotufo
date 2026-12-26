@@ -240,6 +240,20 @@ def test_desligar_um_lancamento_repetido_nao_tira_o_pdf_da_nota_que_segue_ligada
     assert _vao(c, m5) == ["NFS 3106.pdf"]
 
 
+@pytest.mark.parametrize("estado", ["protocolada", "recebida"])
+def test_desligar_a_nota_que_ja_foi_ao_orgao_diz_que_o_ja_enviado_nao_muda(cenario, _texto, estado):  # noqa: F811
+    c, _, uid = cenario
+    usuario, [(m5, s5), _] = _duas_medicoes_com_espelho(c, uid, "Obra Própria")
+    _soltar(c, usuario, m5, _texto, s5, 3106)
+    medicoes.registrar_protocolo(c, uid, m5, "2026-11-20", None, None, "manual", apesar_das_pendencias=True,
+                                 justificativa="enviada ao órgão com a nota")
+    c.execute("UPDATE medicoes SET estado=? WHERE id=?", (estado, m5)); c.commit()
+    r = _rodar(c, uid, [{"operacao": "desligar_nf", "medicao_id": m5, "nf": 3106, "fonte": "nota da 6ª"}], ensaio=True)
+    detalhes = r["itens"][0]["detalhes"]
+    assert "o PDF NFS 3106.pdf fica na medição e não vai num próximo envio; o que já foi ao órgão não muda" in detalhes
+    assert not any("sai do envio" in x for x in detalhes)
+
+
 def _digitar(c, usuario, mid, _texto, numero, valor, nome):  # noqa: F811
     _texto("leiaute desconhecido")
     r = notas.anexar_pdf(c, usuario, mid, _pdf_com_texto(f"{nome} {mid}"), nome)

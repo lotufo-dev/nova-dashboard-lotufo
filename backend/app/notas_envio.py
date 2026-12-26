@@ -234,8 +234,8 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
         detalhe += "; Falta o PDF: NFS " + ", ".join(x["numero"] for x in sem_o_pdf)
         curtos.append("Falta o PDF de nota ligada à medição")
     sem_leitura = protocolo.notas_sem_leitura(conn, ms)
-    if sem_leitura:
-        detalhe = "; ".join(x for x in (detalhe, "Não vai: " + ", ".join(x["nome"] for x in sem_leitura)) if x)
+    if sem_leitura:     # so' o fato: o registro por fora mostra e grava esta frase, e o e-mail dele ja' saiu
+        detalhe = "; ".join(x for x in (detalhe, "PDF sem leitura: " + ", ".join(x["nome"] for x in sem_leitura)) if x)
         curtos.append("PDF de nota sem leitura")
     itens.append({"chave": "notas", "rotulo": f"Notas fiscais ({len(nfs)})" if len(nfs) != 1 else "Nota fiscal (1)",
                   "detalhe": detalhe, "estado": "falta" if sem_nota or sem_o_pdf or sem_leitura else "ok",
