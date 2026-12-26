@@ -744,7 +744,7 @@ def enviar(conn, usuario: dict, espelho_id: int, para: list[str], copia: list[st
             raise ValueError("anexos acima do limite do e-mail; divida o envio")
         # Envia e SO' ENTAO registra (correio.enviar_e_registrar): falha de envio nao muda nada.
         envio_id = correio.enviar_e_registrar(conn, usuario, "espelho", para, copia, assunto, _html(corpo), anexos,
-                                              cco=cco)
+                                              cco=cco, reserva=("espelhos", [espelho_id]))
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:

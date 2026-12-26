@@ -38,6 +38,7 @@ export type Envio = {
   grupo: string; a_pedido: boolean; medicao_ids: number[]; descricao: string; notas: NotaEnvio[];
   valor_centavos: number; emitida_em: string | null; dias: number | null; situacao: string;
   aviso: string | null; itens: ItemEnvio[]; protocolo_id: number | null;
+  reservado_por?: string | null;        // quem iniciou o envio preso: a conta em que se confere os Enviados
   envio_reservado_em?: string | null;   // so' leitura: o e-mail do envio comecado pode estar saindo (so' entao ha' o que liberar)
   envio_andamento?: Andamento | null;   // issue #1018: o pedido que envia esta' vivo (anexo N de M); sem ele, a reserva e' retida
   irmas?: Irma[];   // issue #172: SINFRA e Pref. VG: a medicao/reajuste irma com nota emitida fora deste envio

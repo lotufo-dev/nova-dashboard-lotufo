@@ -8,14 +8,15 @@ Reserva presa NAO se toma sozinha (revisao do pacote 1, 10/10/2026). Ela fica pr
 banco nao distingue: o processo morreu antes do e-mail (queda, reinicio do servico) ou o e-mail SAIU e o
 registro falhou (A-03, com `envio_id` NULL). Tomar a reserva depois de X minutos mandaria, no segundo caso, o
 segundo e-mail ao orgao -- o defeito que este modulo corrige. Quem decide e' uma pessoa, depois de olhar a
-caixa de Enviados: `liberar_manual`, com justificativa e auditoria.
+caixa de Enviados: `liberar_manual`, com justificativa e auditoria. O que o proprio sistema sabe vale mais que a
+declaracao: com o e-mail ainda saindo neste servidor, ou ja' registrado em `envios`, a liberacao e' recusada.
 """
 import datetime
 import logging
 import sys
 import time
 
-from app import auditoria, db, instalacao, tempo
+from app import andamento_envio, auditoria, db, instalacao, tempo
 
 log = logging.getLogger("app.envio_reserva")
 
@@ -32,8 +33,8 @@ TABELAS = {"protocolos": "protocolo", "espelhos": "espelho", "pleitos": "pleito"
            # issue #420: uma linha por e-mail da copia cifrada do dono (migracao 066)
            "copia_dono_envios": "copia_dono_envio"}
 # Liberar antes disto pode soltar um envio que AINDA esta' saindo (gate Sol S1, 10/10/2026): quem recebe o 409
-# confere os Enviados enquanto o e-mail do outro ainda esta' no Graph, nao ve nada e libera. 15 minutos passa
-# de qualquer envio legitimo, inclusive a sessao de upload de 25 MB em blocos (timeout de 60 s por requisicao).
+# confere os Enviados enquanto o e-mail do outro ainda esta' no Graph, nao ve nada e libera. O teto do Graph e' por
+# requisicao (60 s), nao pelo envio inteiro: o que passa dos 15 minutos e' barrado pelo andamento (`_recusa_o_que_saiu`).
 IDADE_MINIMA_LIBERACAO = 15
 # Condicao extra da reserva, conferida no MESMO UPDATE (#210): ler a situacao antes de reservar deixava outra
 # pessoa gerar a versao nova no meio, e o e-mail saia com os arquivos velhos. Espelho so' se reserva vigente e
@@ -93,12 +94,15 @@ def _tabela(tabela: str) -> str:
     return tabela
 
 
-def reservado(conn, reservado_em: str, reservado_por: int | None) -> EnvioEmAndamento:
-    """A recusa de envio reservado (409 com `ENVIO_RESERVADO`): a tela oferece a liberacao a partir dela."""
+def reservado(conn, reservado_em: str, reservado_por: int | None, da_conta_dele: bool = True) -> EnvioEmAndamento:
+    """A recusa de envio reservado (409 com `ENVIO_RESERVADO`): a tela oferece a liberacao a partir dela. O e-mail sai da
+    conta de quem clicou, e e' nos Enviados dele que se confere (`da_conta_dele` False: a copia do dono, que sai da conta
+    configurada)."""
     nome = _nome(conn, reservado_por)
+    caixa = f"de {nome} no Outlook" if da_conta_dele else "do Outlook"
     return EnvioEmAndamento(
         f"Este envio está em andamento ou foi interrompido (iniciado às {_hora(reservado_em)} por {nome}). Confira a "
-        "caixa de Enviados do Outlook: se o e-mail NÃO saiu, libere o envio e repita.",
+        f"caixa de Enviados {caixa}: se o e-mail NÃO saiu, libere o envio e repita.",
         "ENVIO_RESERVADO", _local(reservado_em).isoformat(), nome, _liberavel(reservado_em).isoformat())
 
 
@@ -125,7 +129,7 @@ def reservar(conn, tabela: str, id_: int, usuario_id: int, envio_id_visto: int |
         if r is None:
             raise ValueError("registro não encontrado")
         if r["envio_reservado_em"] is not None:
-            raise reservado(conn, r["envio_reservado_em"], r["envio_reservado_por"])
+            raise reservado(conn, r["envio_reservado_em"], r["envio_reservado_por"], t != "copia_dono_envios")
         if condicao and conn.execute(f"SELECT 1 FROM {t} WHERE id=?{condicao}", (id_,)).fetchone() is None:
             raise ValueError(_recusa_condicao(conn, t, id_))
         e = conn.execute("SELECT usuario_id, enviado_em FROM envios WHERE id=?", (r["envio_id"],)).fetchone()
@@ -187,6 +191,26 @@ def liberar_com_retentativa(conn, tabela: str, id_: int) -> None:
                      "e libere o envio.") from erro_original
 
 
+def _recusa_o_que_saiu(conn, tabela: str, id_: int, reservado_em: str, reservado_por: int | None) -> None:
+    """Liberar aqui mandaria o segundo e-mail: o pedido que envia ainda esta' vivo neste servidor, ou o e-mail desta
+    reserva ja' esta' em `envios` e so' a marca final falhou (`correio.depois_do_envio`)."""
+    a = andamento_envio.ler(tabela, id_)
+    if a is not None:
+        onde = f" (anexo {a['anexo']} de {a['anexos']})" if a["fase"] == andamento_envio.ANEXOS and a["anexo"] else ""
+        raise ValueError(f"Este e-mail ainda está saindo{onde}, no envio iniciado por {_nome(conn, reservado_por)}. "
+                         "Espere terminar.")
+    e = conn.execute(
+        "SELECT e.enviado_em, e.assunto, e.remetente FROM envios e JOIN audit_log a ON a.acao='correio.envio' "
+        "AND a.entidade='envio' AND a.entidade_id=CAST(e.id AS TEXT) WHERE e.enviado_em>=? "
+        "AND json_extract(a.depois, '$.reserva.tabela')=? "
+        "AND EXISTS (SELECT 1 FROM json_each(a.depois, '$.reserva.ids') i WHERE i.value=?) ORDER BY e.id LIMIT 1",
+        (reservado_em, tabela, id_)).fetchone()
+    if e is not None:
+        raise ValueError(f"Este e-mail já saiu em {_local(e['enviado_em']):%d/%m às %H:%M}, pela conta {e['remetente']}, "
+                         f"com o assunto “{e['assunto']}”. Não envie de novo: avise o administrador, para ele concluir "
+                         "o registro.")
+
+
 def liberar_manual(conn, usuario_id: int, tabela: str, id_: int, justificativa: str, conferi_enviados: bool) -> None:
     """Uma pessoa conferiu a caixa de Enviados e destrava o envio (o e-mail NAO saiu). Fica na auditoria, com a
     declaracao explicita (gate Sol S5). Reserva recente recusa: pode ser envio ainda saindo (S1)."""
@@ -208,6 +232,7 @@ def liberar_manual(conn, usuario_id: int, tabela: str, id_: int, justificativa: 
             raise ValueError(f"Envio iniciado há {r['idade']} min por {_nome(conn, r['envio_reservado_por'])}: "
                              f"aguarde até {_liberavel(r['envio_reservado_em']).strftime('%H:%M')} antes de liberar "
                              "(pode ainda estar saindo)")
+        _recusa_o_que_saiu(conn, t, id_, r["envio_reservado_em"], r["envio_reservado_por"])
         liberar(conn, t, id_)
         entidade, objeto, extra = TABELAS[t], id_, {}
         if t in ("medicao_planilha_envios", "medicao_assinados_envios", "medicao_complemento_envios",

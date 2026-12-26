@@ -29,7 +29,9 @@ paths:
   clicou, com a assinatura gravada dela. O e-mail automático (cobrança de certidões, cópia do dono, alerta de
   segurança) sai da conta configurada para ele. Conta de serviço não existe.
 - **Envio único, registrado antes de sair.** A reserva atômica vem antes da chamada ao Graph. Reserva presa só
-  sai por liberação com justificativa, auditada. Falha depois do envio diz que o e-mail saiu; falha no envio
+  sai por liberação com justificativa, auditada, depois de conferir os Enviados de quem iniciou o envio. O servidor
+  recusa a liberação do e-mail que ainda está saindo ou que já está registrado: quem envia passa a `reserva` a
+  `correio.enviar_e_registrar`. Falha depois do envio diz que o e-mail saiu; falha no envio
   fica como "envio incerto" e não se repete sozinha. Reenviar exige intenção explícita.
 - **A última versão enviada é a vigente**: destinatários, cópias, assunto e texto seguem o último envio
   registrado; o histórico fica. A prévia ao órgão parte do Para e do Cc do último envio do mesmo contrato e da

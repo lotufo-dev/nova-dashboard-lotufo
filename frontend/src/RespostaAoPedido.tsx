@@ -260,7 +260,7 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
       </div>
       {liberar && reserva && (
         <JanelaLiberarEnvio titulo="Resposta ao pedido do órgão" obra={resposta.assunto} salvando={liberacao.ocupado} agir={liberacao.agir}
-          erro={liberacao.erro} envios={[{ tabela: reserva.tabela, id: reserva.id }]}
+          erro={liberacao.erro} envios={[{ tabela: reserva.tabela, id: reserva.id, quem: reserva.reservado_por }]}
           aoFechar={() => { setLiberar(false); void ler(); }} />
       )}
     </Janela>

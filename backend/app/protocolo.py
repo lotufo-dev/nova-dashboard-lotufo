@@ -2064,7 +2064,8 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
                  "contrato_id": ps[0]["contrato_id"], "medicao_id": m0["id"] if m0 else None}
         envio_id = correio.enviar_e_registrar(conn, usuario, "protocolo", para,
                                               [x.strip() for x in copia if x.strip()], assunto, _html(corpo),
-                                              anexos, cco=cco, falha=falha)
+                                              anexos, cco=cco, falha=falha,
+                                              reserva=("protocolos", [x["id"] for x in ps]))
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:

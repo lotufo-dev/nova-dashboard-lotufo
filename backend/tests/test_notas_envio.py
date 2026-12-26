@@ -3,6 +3,7 @@ por fora, aguardando pagamento, regras D1-D9 e a cobranca de certidoes por e-mai
 import datetime
 import io
 import json
+import sqlite3
 import threading
 import zipfile
 
@@ -3468,3 +3469,83 @@ def test_recarregar_no_meio_do_envio_pesado_mostra_o_andamento_sem_duplicar_nem_
     assert len(list((tmp_path / "sim" / "enviados").glob("*.json"))) == 1
     x = cl.get(f"/api/notas/envio/{pid}/andamento").json()
     assert x == {"andamento": None, "enviado": True, "envio_reservado_em": None}
+
+
+# --- liberar o envio que o sistema sabe que saiu, ou que ainda esta' saindo --------------------------------------
+
+def _envio_comecado(cl, ids):
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"],
+                                                    "medicao_ids": [ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
+    return pid, _corpo(cl.get(f"/api/notas/envio/{pid}").json())
+
+
+def _passar_minutos(c, pid, minutos):
+    """So' o tempo: a reserva e o e-mail ja' registrado ficam mais velhos."""
+    with db.mutacao(c):
+        c.execute("UPDATE protocolos SET envio_reservado_em=datetime(envio_reservado_em, ?) WHERE id=?",
+                  (f"-{minutos} minutes", pid))
+        c.execute("UPDATE envios SET enviado_em=datetime(enviado_em, ?)", (f"-{minutos} minutes",))
+
+
+def _liberar(cl, pid):
+    return cl.post("/api/envios/liberar", json={"tabela": "protocolos", "id": pid, "conferi_enviados": True,
+                                                "justificativa": "conferi os Enviados e nao consta"})
+
+
+def test_nao_se_libera_o_envio_que_o_sistema_registrou_como_enviado(api, monkeypatch, tmp_path):
+    """O e-mail saiu e foi registrado; so' a marca final falhou (banco ocupado). Liberar abriria o segundo e-mail."""
+    cl, c, ids = api
+    pid, corpo = _envio_comecado(cl, ids)
+    original = medicoes.registrar_protocolo
+
+    def ocupado(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(medicoes, "registrar_protocolo", ocupado)
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo)
+    assert r.status_code == 500 and "O e-mail SAIU" in r.json()["detail"]
+    monkeypatch.setattr(medicoes, "registrar_protocolo", original)
+    _passar_minutos(c, pid, 20)
+    r = _liberar(cl, pid)
+    assert r.status_code == 422, r.text
+    assert "Este e-mail já saiu" in r.json()["detail"] and corpo["assunto"] in r.json()["detail"]
+    assert "Não envie de novo" in r.json()["detail"]
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo)
+    assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO"
+    assert len(list((tmp_path / "sim" / "enviados").glob("*.json"))) == 1
+    # outro envio preso da mesma pessoa, que nao chegou ao e-mail, se libera: o que saiu e' so' o dele
+    outro = protocolo.criar(c, 1, ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    with db.mutacao(c):
+        c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now','-20 minutes'), envio_reservado_por=1 "
+                  "WHERE id=?", (outro,))
+    assert _liberar(cl, outro).status_code == 200
+
+
+def test_nao_se_libera_o_envio_que_ainda_esta_saindo(api, monkeypatch, tmp_path):
+    """Passados os 15 minutos com o pedido vivo (Microsoft 365 lento): a liberacao e' recusada, o segundo envio tambem, e
+    sai um e-mail so'."""
+    cl, c, ids = api
+    pid, corpo = _envio_comecado(cl, ids)
+    subindo, solta = threading.Event(), threading.Event()
+    original = correio.CorreioSimulado.enviar
+
+    def lento(self, para, copia, assunto, corpo_html, anexos, **k):
+        andamento_envio.passo(andamento_envio.ANEXOS, 3, 4, anexos[0][0], 100, 1000)
+        subindo.set()
+        assert solta.wait(20)
+        return original(self, para, copia, assunto, corpo_html, anexos, **k)
+    monkeypatch.setattr(correio.CorreioSimulado, "enviar", lento)
+    respostas = []
+    t = threading.Thread(target=lambda: respostas.append(cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo)))
+    t.start()
+    try:
+        assert subindo.wait(20)
+        _passar_minutos(c, pid, 16)
+        r = _liberar(cl, pid)
+        assert r.status_code == 422, r.text
+        assert "ainda está saindo" in r.json()["detail"] and "anexo 3 de 4" in r.json()["detail"]
+        assert cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo).status_code == 409
+    finally:
+        solta.set()
+        t.join(30)
+    assert respostas[0].status_code == 200, respostas[0].text
+    assert len(list((tmp_path / "sim" / "enviados").glob("*.json"))) == 1

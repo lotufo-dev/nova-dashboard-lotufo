@@ -365,7 +365,9 @@ export type TabelaReserva = "protocolos" | "espelhos" | "pleitos" | "medicao_pla
   | "medicao_complemento_envios" | "medicao_resposta_pedido_envios";
 /** Um envio retido: a tabela e o id da reserva; `reserva` (o detalhe do 409) quando a tela o tem; `descricao` distingue
  *  dois envios retidos da mesma medicao. */
-export type EnvioRetido = { tabela: TabelaReserva; id: number; reserva?: Reserva | null; descricao?: string };
+export type EnvioRetido = { tabela: TabelaReserva; id: number; reserva?: Reserva | null; descricao?: string;
+  /** Quem iniciou o envio, quando a tela sabe sem a reserva: e' nos Enviados dele que se confere. */
+  quem?: string | null };
 
 const hora = (iso: string | null | undefined) => (iso ? iso.slice(11, 16) : "—");     // ISO local: "2026-10-10T10:05:00-04:00"
 
@@ -382,10 +384,11 @@ export function JanelaLiberarEnvio({ titulo, obra, salvando, agir, aoFechar, err
   const [tentou, setTentou] = useState(false);
   const alvo = envios[qual] ?? envios[0];
   const faltaMotivo = tamanho(motivo) < MIN_TEXTO ? `Escreva o motivo, com ${MIN_TEXTO} caracteres ou mais.` : undefined;
-  const faltaConferi = !conferi ? "Confira a caixa de Enviados do Outlook e marque a declaração." : undefined;
+  const r = alvo?.reserva ?? null;
+  const caixa = `a caixa de Enviados de ${r?.reservado_por_nome ?? alvo?.quem ?? "quem iniciou o envio"} no Outlook`;
+  const faltaConferi = !conferi ? `Confira ${caixa} e marque a declaração.` : undefined;
   const erroMotivo = tentou ? faltaMotivo : undefined;
   const erroConferi = tentou ? faltaConferi : undefined;
-  const r = alvo?.reserva ?? null;
 
   async function salvar() {
     setTentou(true);
@@ -429,7 +432,7 @@ export function JanelaLiberarEnvio({ titulo, obra, salvando, agir, aoFechar, err
           <label className="k-marcar">
             <input id={`${id}-conferi`} className="k-marcar__caixa" type="checkbox" checked={conferi} {...invalido(erroConferi, `${id}-conferi`)}
               onChange={ev => setConferi(ev.target.checked)} />
-            <span className="k-marcar__texto"><span>Conferi a caixa de Enviados do Outlook e este e-mail não consta{" "}
+            <span className="k-marcar__texto"><span>{`Conferi ${caixa} e este e-mail não consta `}
               <span className="k-campo__obrigatorio" aria-hidden="true">*</span></span></span>
           </label>
           {erroConferi && <MensagemCampo id={`${id}-conferi-erro`}>{erroConferi}</MensagemCampo>}

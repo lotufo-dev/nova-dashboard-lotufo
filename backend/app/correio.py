@@ -27,7 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from app import andamento_envio, arquivos, auditoria, db, falhas_envio, graph, instalacao
@@ -130,7 +130,8 @@ def registrar_envio(conn, usuario_id: int, tipo: str, remetente: str, para: list
                     copia: list[str], assunto: str, mensagem_id: str | None,
                     anexos: list[tuple[str, bytes]], cco: list[str] | None = None,
                     redirecionado_para: str | None = None, conversa_id: str | None = None,
-                    falha_chave: str | None = None, na_conversa: bool | None = None) -> int:
+                    falha_chave: str | None = None, na_conversa: bool | None = None,
+                    reserva: tuple[str, list[int]] | None = None) -> int:
     """`conversa_id` (issue #644): a conversa do e-mail no Outlook de quem enviou; e' por ela, e so' por ela, que as
     respostas sao lidas depois. Na mesma transacao (docs/adr/0029): a conta que enviou nao esta' mais recusada pela
     Microsoft, e a falha aberta do mesmo objeto (`falha_chave`) fecha."""
@@ -156,6 +157,8 @@ def registrar_envio(conn, usuario_id: int, tipo: str, remetente: str, para: list
                              "assunto": assunto, "mensagem_id": mensagem_id, "anexos": resumo,
                              # #954: pedido como resposta na conversa anterior; False = saiu como e-mail novo
                              **({"na_conversa": na_conversa} if na_conversa is not None else {}),
+                             # a reserva que este e-mail cumpriu: se a marca final falhar, `envio_reserva` sabe que saiu
+                             **({"reserva": {"tabela": reserva[0], "ids": list(reserva[1])}} if reserva else {}),
                              # teste em producao: o e-mail NAO foi aos destinatarios acima, foi so' para este endereco
                              **({"redirecionado_para": redirecionado_para} if redirecionado_para else {})})
     return eid
@@ -602,7 +605,8 @@ def conferir_conta(conn, usuario: dict) -> dict:
 
 def enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: list[str], assunto: str,
                        corpo_html: str, anexos: list[tuple[str, bytes]], cco: list[str] | None = None,
-                       falha: dict | None = None, conversa: str | None = None) -> int:
+                       falha: dict | None = None, conversa: str | None = None,
+                       reserva: tuple[str, list[int]] | None = None) -> int:
     """Envia e SO' ENTAO registra: falha de envio nao deixa rastro de envio. Com assinatura cadastrada, ela vai
     no fim do corpo como imagem (anexo embutido, como o Outlook faz). Instalacao nao autorizada (issue #417): recusa
     antes de tudo, inclusive no envio que nao passa pela reserva (teste de envio, cobranca de certidoes).
@@ -612,13 +616,20 @@ def enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: l
     aberta do mesmo objeto fecha na transacao do registro.
 
     `conversa` (issue #954, P14): o e-mail sai como resposta nessa conversa (`ClienteCorreio.responder`); o registro
-    guarda, na auditoria, se saiu na conversa ou como e-mail novo (`na_conversa`)."""
+    guarda, na auditoria, se saiu na conversa ou como e-mail novo (`na_conversa`).
+
+    `reserva`: a tabela e as linhas reservadas para este e-mail (`envio_reserva.reservar`). Enquanto ele sai, o andamento
+    delas fica vivo; registrado, a auditoria as guarda. E' por ai' que `envio_reserva.liberar_manual` recusa."""
     instalacao.exigir_envio()
     cco = list(cco or [])
     destino_teste = redirecionamento()      # antes de tudo: mal configurado, nada sai
+    tabela, ids = reserva or ("", [])
     try:
-        return _enviar_e_registrar(conn, usuario, tipo, para, copia, assunto, corpo_html, anexos, cco, destino_teste,
-                                   (falha or {}).get("chave"), conversa)
+        with ExitStack() as vivos:
+            for id_ in reversed(ids):       # a primeira por ultimo: e' nela que o andamento dos anexos aparece
+                vivos.enter_context(andamento_envio.acompanhar(tabela, id_))
+            return _enviar_e_registrar(conn, usuario, tipo, para, copia, assunto, corpo_html, anexos, cco,
+                                       destino_teste, (falha or {}).get("chave"), conversa, reserva)
     except graph.ErroGraph as e:
         _falhou(conn, usuario, tipo, assunto, falha, e)
         raise
@@ -626,7 +637,8 @@ def enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: l
 
 def _enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: list[str], assunto: str,
                         corpo_html: str, anexos: list[tuple[str, bytes]], cco: list[str], destino_teste: str | None,
-                        falha_chave: str | None, conversa: str | None = None) -> int:
+                        falha_chave: str | None, conversa: str | None = None,
+                        reserva: tuple[str, list[int]] | None = None) -> int:
     c = cliente(usuario["id"], usuario.get("email", ""))
     if conversa:
         c.mensagens_do_sistema = frozenset(r[0] for r in conn.execute(
@@ -673,7 +685,8 @@ def _enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: 
         try:
             return registrar_envio(conn, usuario["id"], tipo, remetente, para, copia, assunto, mensagem_id, anexos,
                                    cco=cco, redirecionado_para=destino_teste, conversa_id=conversa_id,
-                                   falha_chave=falha_chave, na_conversa=na_conversa if conversa else None)
+                                   falha_chave=falha_chave, na_conversa=na_conversa if conversa else None,
+                                   reserva=reserva)
         except Exception as e:
             erro = e
             if not db.eh_lock(e):

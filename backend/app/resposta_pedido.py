@@ -283,7 +283,7 @@ def enviar(conn, usuario: dict, medicao_id: int, resposta_id: int, escolhidos: l
         falha = {"chave": f"resposta_pedido:{resposta_id}", "medicao_id": medicao_id, "objeto_id": resposta_id}
         envio_id = correio.enviar_e_registrar(conn, usuario, TIPO_ENVIO, para, [x.strip() for x in copia if x.strip()],
                                               assunto, _html(corpo), [(n, b) for n, b, _ in anexos], cco=cco,
-                                              falha=falha, conversa=ultimo["conversa_id"])
+                                              falha=falha, conversa=ultimo["conversa_id"], reserva=(TABELA, [rid]))
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:

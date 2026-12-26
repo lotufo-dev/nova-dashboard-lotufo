@@ -226,14 +226,14 @@ describe("JanelaLiberarEnvio", () => {
     const reserva = { mensagem: "", codigo: "ENVIO_RESERVADO", reservado_em: "2026-12-02T10:05:00-04:00", reservado_por_nome: null,
       liberavel_a_partir_de: "2026-12-02T10:20:00-04:00" };
     render(<JanelaLiberarEnvio titulo="7ª medição e reajuste" obra={OBRA} salvando={false} agir={agir} aoFechar={() => {}} erro=""
-      envios={[{ tabela: "protocolos", id: 77, reserva }]} />);
+      envios={[{ tabela: "protocolos", id: 77, reserva, quem: "Engenharia" }]} />);
     const janela = screen.getByRole("dialog", { name: "Liberar o envio retido" });
     expect(janela.textContent).toContain("Iniciado às 10:05; pode ser liberado a partir das 10:20.");
     fireEvent.change(within(janela).getByLabelText(/^Motivo da liberação/), { target: { value: "O Outlook travou no envio" } });
     fireEvent.click(within(janela).getByRole("button", { name: "Liberar envio" }));
     expect(await within(janela).findByText(/marque a declaração/)).toBeTruthy();
     expect(agir).not.toHaveBeenCalled();
-    fireEvent.click(within(janela).getByRole("checkbox", { name: /Conferi a caixa de Enviados/ }));
+    fireEvent.click(within(janela).getByRole("checkbox", { name: /Conferi a caixa de Enviados de Engenharia no Outlook/ }));
     fireEvent.click(within(janela).getByRole("button", { name: "Liberar envio" }));
     await waitFor(() => expect(api).toHaveBeenCalled());
     expect(api.mock.calls[0][0]).toBe("/api/envios/liberar");

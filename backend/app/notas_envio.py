@@ -412,6 +412,10 @@ def _envio(conn, c: dict, familia: str, o: dict, ms: list[dict], protocolo_id: i
             # so' leitura (16/10/2026): o envio comecado cujo e-mail pode estar saindo; a pagina da medicao so' oferece "Liberar envio preso" com ele
             "envio_reservado_em": (conn.execute("SELECT envio_reservado_em FROM protocolos WHERE id=?", (protocolo_id,)).fetchone() or [None])[0]
             if protocolo_id else None,
+            # de quem sao os Enviados a conferir antes de liberar
+            "reservado_por": (conn.execute("SELECT u.nome FROM protocolos p JOIN usuarios u ON u.id=p.envio_reservado_por "
+                                           "WHERE p.id=?", (protocolo_id,)).fetchone() or [None])[0]
+            if protocolo_id else None,
             # issue #1018: o e-mail que um pedido vivo esta' enviando agora (anexo N de M); sem ele, a reserva e' retida
             "envio_andamento": andamento_envio.ler("protocolos", protocolo_id) if protocolo_id else None}
 

@@ -3,7 +3,7 @@ import { api, ApiErro, mensagemDeErro } from "./api";
 import Falha from "./Falha";
 
 // Reserva de envio presa (10/10/2026): o servidor nao a toma sozinho, porque nao sabe se o e-mail saiu. Quem
-// decide e' a pessoa, depois de conferir a caixa de Enviados; a liberacao fica na auditoria com o motivo e a
+// decide e' a pessoa, depois de conferir a caixa de Enviados de quem iniciou o envio; a liberacao fica na auditoria com o motivo e a
 // declaracao. O servidor recusa liberar antes de 15 minutos (o envio do outro pode ainda estar saindo).
 
 /** `detail` do 409 de envio reservado (envio_reserva.EnvioEmAndamento.detalhe). */
@@ -67,7 +67,7 @@ export default function LiberarEnvio({ tabela, id, reserva, aoLiberar, textoLibe
       <textarea id={campo} rows={2} maxLength={2000} value={motivo} onChange={ev => setMotivo(ev.target.value)} />
       <label htmlFor={declaracao}>
         <input id={declaracao} type="checkbox" checked={conferi} onChange={ev => setConferi(ev.target.checked)} />{" "}
-        Conferi a caixa de Enviados do Outlook e este e-mail NÃO consta
+        Conferi a caixa de Enviados de {reserva?.reservado_por_nome ?? "quem iniciou o envio"} no Outlook e este e-mail NÃO consta
       </label>
       <div>
         <button type="button" className="btn btn--pequeno" disabled={ocupado || !conferi} onClick={() => void liberar()}>

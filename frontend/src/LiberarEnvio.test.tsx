@@ -36,7 +36,7 @@ describe("LiberarEnvio", () => {
     fireEvent.change(screen.getByLabelText(/Por que liberar/), { target: { value: "conferi os Enviados: não saiu" } });
     const botao = screen.getByRole("button", { name: "Liberar envio" }) as HTMLButtonElement;
     expect(botao.disabled).toBe(true);                                                // sem a declaracao, nao libera
-    fireEvent.click(screen.getByLabelText(/Conferi a caixa de Enviados do Outlook e este e-mail NÃO consta/));
+    fireEvent.click(screen.getByLabelText(/Conferi a caixa de Enviados de Leo no Outlook e este e-mail NÃO consta/));
     expect(botao.disabled).toBe(false);
     fireEvent.click(botao);
     expect(await screen.findByText("Trava removida. Confira os dados e envie de novo.")).toBeTruthy();
@@ -49,6 +49,7 @@ describe("LiberarEnvio", () => {
   it("sem a reserva (aberto pelo menu), nenhuma frase de apoio: só o campo, a declaração e o botão", () => {
     const { container } = render(<LiberarEnvio tabela="protocolos" id={3} aoLiberar={() => {}} />);
     expect(container.querySelector(".campo__nota")).toBeNull();
+    expect(screen.getByLabelText(/Conferi a caixa de Enviados de quem iniciou o envio no Outlook/)).toBeTruthy();
     expect(screen.queryByText(/15 minutos|não sabe se o e-mail saiu/)).toBeNull();
     expect(screen.getByRole("button", { name: "Liberar envio" })).toBeTruthy();
   });

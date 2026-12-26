@@ -1,6 +1,8 @@
 """Envio unico e registrado (pacote 1 da fase 4, testes de quebra de 10/10/2026): reserva atomica antes do
 e-mail, registro que insiste quando o banco esta' travado e simulador que nao sobrescreve arquivo."""
+import ast
 import json
+import pathlib
 import sqlite3
 import threading
 import time
@@ -133,6 +135,17 @@ def test_liberar_manual_recusa_envio_que_pode_estar_saindo(cenario):
     _reservar_ha(c, pid, ids["uid"], 16)
     envio_reserva.liberar_manual(c, ids["uid"], "protocolos", pid, "conferi a caixa de Enviados", True)
     assert _reserva(c, pid) == (None, None)
+
+
+@pytest.mark.parametrize("arquivo", sorted(
+    a.name for a in pathlib.Path(correio.__file__).parent.glob("*.py")
+    if "envio_reserva.reservar(" in a.read_text(encoding="utf-8")))
+def test_todo_envio_com_reserva_diz_ao_correio_qual_e_ela(arquivo):
+    """`liberar_manual` so' sabe que o e-mail esta' saindo, ou que saiu, pela reserva que o envio informa."""
+    texto = (pathlib.Path(correio.__file__).parent / arquivo).read_text(encoding="utf-8")
+    chamadas = [n for n in ast.walk(ast.parse(texto)) if isinstance(n, ast.Call)
+                and getattr(n.func, "attr", None) == "enviar_e_registrar"]
+    assert chamadas and all(any(k.arg == "reserva" for k in n.keywords) for n in chamadas)
 
 
 def test_erro_de_reserva_vem_estruturado(cenario):

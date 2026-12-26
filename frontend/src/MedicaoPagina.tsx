@@ -912,7 +912,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       )}
       {painel === "liberar" && preso.length > 0 && (
         <JanelaLiberarEnvio titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro}
-          envios={preso.map(e => ({ tabela: "protocolos" as const, id: e.protocolo_id!, descricao: preso.length > 1 ? e.descricao : undefined }))} />
+          envios={preso.map(e => ({ tabela: "protocolos" as const, id: e.protocolo_id!, quem: e.reservado_por, descricao: preso.length > 1 ? e.descricao : undefined }))} />
       )}
       {painel === "ancoras" && <JanelaAncoras aoFechar={fechar} />}
       {painel === "reajuste" && (

@@ -224,7 +224,8 @@ def pendente(conn, pasta_backups: Path) -> str | None:
 def _detalhe_presa(conn, presa) -> dict:
     """O `detail` do 409 de envio reservado mais a linha, qual parte e o assunto a procurar nos Enviados (#482)."""
     gerada = _carimbo(presa["arquivo"])             # o arquivo pode ja' ter sido apagado: so' o nome
-    recusa = envio_reserva.reservado(conn, presa["envio_reservado_em"], presa["envio_reservado_por"])
+    recusa = envio_reserva.reservado(conn, presa["envio_reservado_em"], presa["envio_reservado_por"],
+                                     da_conta_dele=False)
     return recusa.detalhe() | {"tabela": TABELA, "id": presa["id"], "parte": presa["parte"], "partes": presa["partes"],
                                "assunto": assunto(gerada, presa["parte"], presa["partes"]) if gerada else None,
                                "assunto_antigo": (assunto(gerada, presa["parte"], presa["partes"], NOME_ANTIGO)
@@ -267,7 +268,8 @@ def _enviar(conn, arquivo: Path, reenvio_por: dict | None) -> int:
                              "WHERE arquivo=? AND envio_reservado_em IS NOT NULL ORDER BY id LIMIT 1",
                              (arquivo.name,)).fetchone()
         if presa is not None:
-            recusa = envio_reserva.reservado(conn, presa["envio_reservado_em"], presa["envio_reservado_por"])
+            recusa = envio_reserva.reservado(conn, presa["envio_reservado_em"], presa["envio_reservado_por"],
+                                             da_conta_dele=False)
             recusa.presa = _detalhe_presa(conn, presa)  # a rota devolve, para a liberacao (/api/envios/liberar)
             raise recusa
         ultima = conn.execute(f"SELECT MAX(rodada) FROM {TABELA} WHERE arquivo=?", (arquivo.name,)).fetchone()[0]
@@ -292,7 +294,7 @@ def _enviar(conn, arquivo: Path, reenvio_por: dict | None) -> int:
             try:
                 envio_id = correio.enviar_e_registrar(conn, usuario, TIPO_ENVIO, config["para"], [], titulo,
                                                       corpo(arquivo.name, gerada, len(dados), sha, n, total),
-                                                      [(nome, pedaco)])
+                                                      [(nome, pedaco)], reserva=(TABELA, [rid]))
             except correio.EnvioNaoRegistrado as e:
                 e.trava = _soltar(conn, ids[i + 1:])  # esta parte pode ter saido: a reserva dela fica
                 raise

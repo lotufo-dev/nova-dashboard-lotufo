@@ -959,7 +959,8 @@ def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str
         pv = pv_reservado                       # a auditoria registra as pendencias do que de fato saiu
         envio_id = correio.enviar_e_registrar(conn, usuario, _tipo_envio(atual), para,
                                               [x.strip() for x in copia if x.strip()], assunto, _html(corpo),
-                                              [(n, b) for n, b, _ in lidos], cco=cco)
+                                              [(n, b) for n, b, _ in lidos], cco=cco,
+                                              reserva=("pleitos", [pleito_id]))
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:

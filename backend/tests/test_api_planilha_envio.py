@@ -402,6 +402,27 @@ def test_reserva_presa_da_planilha_se_libera_pela_rota_de_envios(api):
     assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv)).status_code == 200
 
 
+def test_planilha_que_ainda_esta_saindo_nao_se_libera(api, monkeypatch):
+    """O envio da planilha tambem diz ao servidor que esta' vivo, como o da nota."""
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    respostas = []
+
+    def no_meio():
+        c = db.get_conn()
+        c.execute("UPDATE medicao_planilha_envios SET envio_reservado_em=datetime('now','-16 minutes')")
+        c.commit(); c.close()
+        rid = _linha("SELECT id FROM medicao_planilha_envios")["id"]
+        respostas.append(cl.post("/api/envios/liberar", json={
+            "tabela": "medicao_planilha_envios", "id": rid, "justificativa": "conferi os Enviados e não saiu",
+            "conferi_enviados": True}))
+    falso = CorreioFalso(no_meio=no_meio)
+    monkeypatch.setattr(correio, "cliente", falso)
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv)).status_code == 200
+    assert respostas[0].status_code == 422 and "ainda está saindo" in respostas[0].json()["detail"]
+    assert len(falso.enviados) == 1
+
+
 def test_envio_registrado_some_e_nao_se_apaga(api):
     cl, cid, _ = api
     mid, pv = _pronta(cl, cid)

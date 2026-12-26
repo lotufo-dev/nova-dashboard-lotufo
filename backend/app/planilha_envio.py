@@ -796,7 +796,8 @@ def enviar_complemento(conn, usuario: dict, medicao_id: int, para: list[str], co
         conversa = _conversa(conn, medicao_id)
         envio_id = correio.enviar_e_registrar(conn, usuario, TIPO_COMPLEMENTO, para,
                                               [x.strip() for x in copia if x.strip()], assunto, pleitos._html(corpo),
-                                              anexos, cco=cco, conversa=conversa["conversa_id"])
+                                              anexos, cco=cco, conversa=conversa["conversa_id"],
+                                              reserva=(TABELA_COMPLEMENTO, [rid]))
     except correio.EnvioNaoRegistrado:
         raise
     except Exception:
@@ -1012,7 +1013,8 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
         conversa = _conversa(conn, medicao_id)
         envio_id = correio.enviar_e_registrar(conn, usuario, TIPO_ENVIO, para, [x.strip() for x in copia if x.strip()],
                                               assunto, pleitos._html(corpo), [(n, b) for n, b, _ in rotulados],
-                                              cco=cco, conversa=conversa["conversa_id"] if conversa else None)
+                                              cco=cco, conversa=conversa["conversa_id"] if conversa else None,
+                                              reserva=(TABELA, [rid]))
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:
