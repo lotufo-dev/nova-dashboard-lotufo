@@ -309,7 +309,7 @@ def _ac(cadastro: dict, f: dict | None) -> list[str]:
         return cadastro["ac"]
     if not f or not (f["nome"] or f["email"]):
         return []
-    return [f"A/C: {f['nome'] or f['email']}", *[x for x in (f.get("cargo"), f.get("portaria")) if x]]
+    return [x.strip() for x in (f"A/C: {f['nome'] or f['email']}", f.get("cargo"), f.get("portaria")) if x and x.strip()]
 
 
 def _ac_sugerido(conn, c: dict, texto: dict) -> list[str] | None:
@@ -744,7 +744,11 @@ def montar(conn, usuario_id: int, medicao_id: int, papel: str, dados: dict, hoje
     # vai ao DocuSign sem o campo, e a tela e a janela de envio dizem qual e'
     sem_campo = [p["pagina"] for p in r["paginas"]
                  if p["pagina"] > paginas_carta and "diretoria" in p["impressos"] and not p["papeis"]]
-    guardar = {**texto, "ac_sugerido": _ac_do_cadastro(conn, c, cadastro_da_medicao(conn, m, c), hoje),
+    # o A/C que o cadastro sugeria quando a janela abriu (ela o devolve): o cadastro pode ter mudado ate' o clique, e o
+    # nome que ja' estava nela nao e' escolha da pessoa
+    sugerido = dados.get("ac_sugerido")
+    guardar = {**texto, "ac_sugerido": sugerido if sugerido is not None
+               else _ac_do_cadastro(conn, c, cadastro_da_medicao(conn, m, c), hoje),
                "sem_campo": sem_campo,
                "levou": [p["sha256"] for p in partes]}      # o complemento so' leva o que nenhuma carta enviada levou
     with db.mutacao(conn):
@@ -949,6 +953,7 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
                        if t in arqs else None}
                       for t in arquivos_pedidos(conn, m, c)]
     cartas, primeiro, anterior = [], None, None
+    do_cadastro = _ac_do_cadastro(conn, c, cadastro_da_medicao(conn, m, c), hoje) if s["cartas"] else []
     for sug in s["cartas"]:
         ultima = _atual(conn, medicao_id, sug["papel"])
         ultima = ultima if ultima and ultima["origem"] == "montada" else None
@@ -958,8 +963,7 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
         texto = {k: sug[k] for k in TETO_TEXTO | {"destinatario": 0, "ac": 0}}
         if ultima:
             de_antes = _com_o_periodo_da_versao(json.loads(ultima["texto"]), _periodos(conn, m))
-            fiscal_mudou = not _ac_ainda_vale(conn, c, de_antes, _ac_do_cadastro(
-                conn, c, cadastro_da_medicao(conn, m, c), hoje))
+            fiscal_mudou = not _ac_ainda_vale(conn, c, de_antes, do_cadastro)
             texto = {k: sug[k] if fiscal_mudou and k in ("ac", "vocativo") else de_antes[k] for k in texto}
         if ultima is None and anterior:     # Q11: a carta do reajuste herda o destinatario e o A/C da carta da medicao
             texto.update({k: anterior[k] for k in ("destinatario", "ac")})
@@ -967,6 +971,7 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
         numero = a["numero_oficio"] if a else (seguinte(primeiro) if primeiro else None)
         desat = bool(a and v and _desatualizada(conn, m, c, v, a))
         cartas.append({"papel": sug["papel"], "rotulo": sug["rotulo"], "data": hoje.isoformat(), **texto,
+                       "ac_sugerido": do_cadastro,
                        "numero_oficio": numero, "na_carta": oficios.na_carta(numero) if numero else None,
                        "montada": _resumo(a, desat), "faltam": _partes_da_carta(conn, m, c, sug["papel"], v, a)[1]})
         primeiro = primeiro or numero

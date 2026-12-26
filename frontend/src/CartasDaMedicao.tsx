@@ -18,7 +18,7 @@ export type Conferencia = { situacao: "conferindo" } | { situacao: "nao_terminou
 export type CartaMontada = { id: number; origem: "montada" | "pronta"; numero_oficio: string | null; na_carta: string | null;
   data: string | null; paginas: number | null; montada_em: string | null; assinada: boolean; assinada_em: string | null;
   desatualizada: boolean; conferencia?: Conferencia | null; sem_campo?: string | null };
-export type CartaDoPasso = { papel: string; rotulo: string; data: string; destinatario: string[]; ac: string[]; referencia: string;
+export type CartaDoPasso = { papel: string; rotulo: string; data: string; destinatario: string[]; ac: string[]; ac_sugerido?: string[]; referencia: string;
   assunto: string; vocativo: string; corpo: string; numero_oficio: string | null; na_carta: string | null;
   montada: CartaMontada | null; faltam: { rotulo: string; exigido: boolean }[] };
 type ArquivoDaPlanilha = { tipo: string; rotulo: string; ext: string;
@@ -264,7 +264,7 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
   }, [mid, numero, data]);
 
   const corpoDoPedido = () => JSON.stringify({ numero_oficio: numero.trim(), data: data || null, destinatario: linhas(destinatario),
-    ac: linhas(ac), referencia, assunto, vocativo, corpo });
+    ac: linhas(ac), ac_sugerido: carta.ac_sugerido, referencia, assunto, vocativo, corpo });     // o do cadastro ao abrir a janela
 
   async function previa() {
     setTentou(true);

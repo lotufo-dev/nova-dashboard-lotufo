@@ -130,7 +130,9 @@ def _estado(cl, mid) -> dict:
 
 
 def _texto(carta: dict, numero="404", **extra) -> dict:
-    return {"numero_oficio": numero, **{k: carta[k] for k in ("data", "destinatario", "ac", "referencia", "assunto",
+    """O que a janela "Montar PDF" devolve: o texto conferido e o A/C que o cadastro sugeria quando ela abriu."""
+    return {**({"ac_sugerido": carta["ac_sugerido"]} if "ac_sugerido" in carta else {}),
+            "numero_oficio": numero, **{k: carta[k] for k in ("data", "destinatario", "ac", "referencia", "assunto",
                                                               "vocativo", "corpo")}, **extra}
 
 
@@ -427,7 +429,7 @@ def test_troca_de_fiscal_no_cadastro_vale_na_carta_seguinte(api, ac, carta_antig
     for medicao in (proxima, mid):
         (carta,) = _estado(cl, medicao)["cartas"]
         assert carta["ac"] == ["A/C: Carlos Exemplo", "Engenheiro Fiscal", "Portaria 099/2026"]
-        assert carta["vocativo"] == "Prezado Senhor," and "ac_sugerido" not in carta
+        assert carta["vocativo"] == "Prezado Senhor," and carta["ac_sugerido"] == carta["ac"]
     # o A/C mudado depois da troca volta a valer para as proximas (Q11)
     assert _montar(cl, proxima, numero="405", ac=["A/C: Setor de Protocolo"]).status_code == 200
     assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == ["A/C: Setor de Protocolo"]
@@ -536,6 +538,25 @@ def test_ac_editado_numa_carta_de_antes_vale_ate_o_cadastro_mudar(api):
     assert _estado(cl, _medicao(cl, cid, numero=5))["cartas"][0]["ac"] == ["A/C: Setor de Protocolo"]
     aplicar(carta_medicao=_carta(ac=AC_A), fiscais=[FISCAL])
     assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == AC_A
+
+
+@pytest.mark.parametrize("editado", [False, True])
+def test_troca_de_fiscal_com_a_janela_de_montar_aberta_nao_prende_o_ac_antigo(api, editado):
+    """O cadastro muda entre abrir a janela e clicar em "Montar PDF": o nome que estava nela nao e' escolha da pessoa, e
+    a proxima carta segue o cadastro. Depois de abrir de novo, o A/C que ela escreve volta a valer."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    mid = _medicao(cl, cid)
+    (janela,) = _estado(cl, mid)["cartas"]
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO])
+    if editado:
+        janela["ac"] = [*janela["ac"], "Setor de Medições"]
+    assert cl.post(f"/api/medicoes/{mid}/cartas/medicao/montar", json=_texto(janela)).status_code == 200
+    novo = ["A/C: Carlos Exemplo", "Engenheiro Fiscal", "Portaria 099/2026"]
+    assert _estado(cl, mid)["cartas"][0]["ac"] == novo
+    assert _estado(cl, _medicao(cl, cid, numero=5))["cartas"][0]["ac"] == novo
+    assert _montar(cl, mid, ac=["A/C: Setor de Protocolo"]).status_code == 200
+    assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == ["A/C: Setor de Protocolo"]
 
 
 def test_fiscal_da_epoca_desfaz_as_mudancas_do_cadastro(api):

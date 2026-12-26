@@ -108,7 +108,7 @@ describe("Cartas da medição (#953)", () => {
       if (url.endsWith("/cartas/reajuste/montar")) return { ...ESTADO, numero_oficio: "CT-405-LT-2026" };
       throw new Error(`sem resposta: ${url}`);
     });
-    const aoMudar = montar();
+    const aoMudar = montar({ ...ESTADO, cartas: [ESTADO.cartas[0], { ...ESTADO.cartas[1], ac_sugerido: ["Sr. Fiscal do Cadastro"] }] });
     const linhas = within(screen.getByRole("table", { name: "Cartas da medição" })).getAllByRole("row").slice(1);
     fireEvent.click(within(linhas[1]).getByRole("button", { name: "Montar PDF" }));
     const janela = screen.getByRole("dialog");
@@ -129,7 +129,8 @@ describe("Cartas da medição (#953)", () => {
     const pedido = api.mock.calls.find(([u]) => String(u).endsWith("/cartas/reajuste/montar"))!;
     expect(pedido[1].method).toBe("POST");
     expect(JSON.parse(pedido[1].body)).toEqual({ numero_oficio: "405", data: "2026-12-06", destinatario: ["À Secretaria de Exemplo"],
-      ac: ["Sra. Fiscal Exemplo"], referencia: "Contrato 045/2025", assunto: "Carta do reajuste da 13ª medição", vocativo: "Prezados,", corpo: "Texto corrigido." });
+      ac: ["Sra. Fiscal Exemplo"], referencia: "Contrato 045/2025", assunto: "Carta do reajuste da 13ª medição", vocativo: "Prezados,", corpo: "Texto corrigido.",
+      ac_sugerido: ["Sr. Fiscal do Cadastro"] });         // o do cadastro quando a janela abriu, nao o editado
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(aoMudar).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("Carta CT/405/LT/2026.")).toBeTruthy();
