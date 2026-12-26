@@ -206,10 +206,12 @@ def fora_do_envio(conn, medicao_id: int) -> set[int]:
     municipio lido diferente) e o nao lido podem ser a nota que falta. O envio ainda exige identificacao fiscal
     e exclui os documentos inativos, inclusive na obra propria.
     O documento nao se apaga nem se marca: continua na medicao, como historico.
-    Obra propria e medicao sem espelho: nada fica fora (a nota da propria empresa segue o vinculo, `notas.py`)."""
+    Medicao sem espelho: nada fica fora. Obra propria: so' a nota de outra empresa que veio pela resposta do faturamento
+    (a nota da propria empresa segue o vinculo, `notas.py`)."""
+    from app import respostas_orgao          # import local: respostas_orgao importa este modulo
     m, ent, _ = _contexto(conn, medicao_id)
     if ent is None:
-        return set()
+        return respostas_orgao.guardadas_de_outra_empresa(conn, medicao_id)
     ck = checklist(conn, m)
     if not ck["itens"]:
         return set()

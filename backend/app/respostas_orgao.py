@@ -472,6 +472,17 @@ def _de_outra_empresa(conn, medicao_id: int, lida: dict) -> bool:
     return ent is None or (ent["coligada_rm"] is None and ent["papel"] != "lotufo")
 
 
+def guardadas_de_outra_empresa(conn, medicao_id: int) -> set[int]:
+    """Os PDFs (ids de `medicao_documentos`) que a resposta do faturamento deixou na medicao de obra propria e cuja
+    leitura guardada e' de outra empresa: a resposta lida antes de `_medicao_do_pdf` recusa-los, ou o leiaute que o
+    leitor aprendeu depois (`notas.reler_falhas`). O PDF que a pessoa ja' tinha anexado (`JA_ANEXADA`) nao entra."""
+    return {r["id"] for r in conn.execute(
+        "SELECT DISTINCT d.id, d.leitura FROM medicao_resposta_notas rn JOIN medicao_documentos d ON d.id=rn.documento_id "
+        "WHERE d.medicao_id=? AND d.tipo_doc='nfs' AND d.leitura IS NOT NULL AND rn.nota_id IS NULL "
+        "AND rn.motivo IS NOT ?", (medicao_id, JA_ANEXADA))
+        if _de_outra_empresa(conn, medicao_id, json.loads(r["leitura"]))}
+
+
 def _medicao_do_pdf(conn, ids: list[int], lida: dict, total: int) -> tuple[int | None, str | None]:
     """A medicao da nota no e-mail do espelho (decisao da segunda revisao da #996, ADR 0005), entre `ids` (as que ainda
     aceitam nota). Com uma medicao so' no e-mail (`total`, todas as que ele levou), ela. Com mais de uma (projeto e

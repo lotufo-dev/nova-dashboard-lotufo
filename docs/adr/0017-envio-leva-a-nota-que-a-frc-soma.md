@@ -59,7 +59,9 @@ tinha as de antes.
   depois da certa faz a errada valer, e arrastar de novo o PDF certo não muda a ordem (o mesmo arquivo não entra
   duas vezes). Isso já era assim na FRC; agora vale também para o envio. Fica no `docs/backlog.md`.
 - **A obra própria continua mandando todos os PDFs de nota anexados**, inclusive o de nota cancelada ou
-  desconsiderada. É outro defeito, com outra fonte de verdade, e está no `docs/backlog.md`.
+  desconsiderada. É outro defeito, com outra fonte de verdade, e está no `docs/backlog.md`. Exceção de 26/12/2026: a
+  nota de outra empresa que chegou pela resposta do faturamento (a do subempreiteiro, para controle) não vai, inclusive
+  a que já estava guardada na medição. A que a pessoa anexou à mão continua indo.
 - **Duas saídas da mesma empresa no mesmo município não são distinguidas.** O `checklist` da FRC casa por
   município antes do valor; com duas saídas assim, a troca de uma nota pode deixar de fora a nota válida da outra.
   O cadastro de exemplo não tem esse caso; fica no `docs/backlog.md`.
