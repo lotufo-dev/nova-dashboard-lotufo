@@ -14,6 +14,8 @@ paths:
   - "backend/app/cobranca_certidoes.py"
   - "backend/app/respostas_orgao.py"
   - "backend/app/resposta_pedido.py"
+  - "frontend/src/destinatarios.ts"
+  - "frontend/src/EmailEnvio.tsx"
   - "frontend/src/ComporEmail.tsx"
   - "frontend/src/EnviarNota.tsx"
   - "frontend/src/EnvioNotaTa.tsx"

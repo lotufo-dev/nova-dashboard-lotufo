@@ -1,6 +1,7 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { api } from "./api";
+import { campoComSolto, NADA_SOLTO, recolherSoltos, useDestinatarios, type Campo, type Contato, type Solto } from "./destinatarios";
 import { limparHtml, textoParaHtml } from "./htmlEmail";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
@@ -15,10 +16,7 @@ import { useRascunho } from "./rascunho";
 // rascunho marcado enquanto o e-mail difere do que abriu. `lido`: o mesmo cartao sem editor (diretoria).
 
 export type Mensagem = { para: string[]; copia: string[]; cco: string[]; assunto: string; corpo: string };
-type Contato = { nome: string | null; email: string };
-type Campo = "para" | "copia" | "cco";
 const ROTULO: Record<Campo, string> = { para: "Para", copia: "Cc", cco: "Cco" };
-const EMAIL = /^[^\s@;,]+@[^\s@;,]+\.[^\s@;,]{2,}$/;
 // as tags que o servidor reconhece como corpo vindo do editor (backend/app/html_email.py, `_TAG`)
 const TAG_DO_EDITOR = /<\/?(div|p|br|b|strong|i|em|u|s|strike|span|font|ul|ol|li)(\s[^<>]*)?\/?>/i;
 
@@ -49,68 +47,52 @@ function Ficha({ texto, titulo, aoTirar }: { texto: string; titulo: string; aoTi
   );
 }
 
-function Destinatarios({ campo, valor, nomes, aoMudar, id, erro, lado }: {
+/** O texto que nao entrou como destinatario: o clique nele o devolve ao campo para corrigir. */
+function FichaRecusada({ texto, aoCorrigir, aoTirar }: { texto: string; aoCorrigir: () => void; aoTirar: () => void }) {
+  return (
+    <span className="k-chip k-chip--ficha medicao-envio__recusada" title={texto}>
+      <IconeKit nome="erro" className="k-icone--14" />
+      <button type="button" className="k-chip__valor medicao-envio__corrigir" aria-label={`Corrigir ${texto}`} onClick={aoCorrigir}>{texto}</button>
+      <button type="button" className="k-chip__tirar" aria-label={`Remover ${texto}`} onClick={aoTirar}>
+        <IconeKit nome="x" className="k-icone--16" />
+      </button>
+    </span>
+  );
+}
+
+function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, id, erro, lado }: {
   campo: Campo; valor: string[]; nomes: Map<string, string | null>; aoMudar: (v: string[]) => void; id: string;
+  solto: Solto; aoDigitar: (s: Solto) => void;
   erro?: string; lado?: ReactNode;
 }) {
-  const [texto, setTexto] = useState("");
-  const [sugestoes, setSugestoes] = useState<Contato[]>([]);
-  const [ativa, setAtiva] = useState(0);
+  const { entrada, escrever, sugestoes, ativa, escolher, teclas, colar, entrar, sair, corrigir, tirarRecusado, erro: erroTexto } =
+    useDestinatarios({ valor, aoMudar, solto, aoDigitar });
   const lista = useId();
-
-  useEffect(() => {
-    const q = texto.trim();
-    if (q.length < 2) { setSugestoes([]); return; }
-    let vivo = true;
-    const t = setTimeout(() => {
-      buscar<Contato[]>(`/api/correio/contatos?q=${encodeURIComponent(q)}`)
-        .then(l => { if (vivo) { setSugestoes((Array.isArray(l) ? l : []).filter(c => !valor.includes(c.email))); setAtiva(0); } })
-        .catch(() => { if (vivo) setSugestoes([]); });
-    }, 200);
-    return () => { vivo = false; clearTimeout(t); };
-  }, [texto, valor]);
-
-  const adicionar = (email: string) => {
-    const e = email.trim().toLowerCase();
-    if (e && EMAIL.test(e) && !valor.includes(e)) aoMudar([...valor, e]);
-    setTexto(""); setSugestoes([]);
-  };
-  const teclas = (ev: KeyboardEvent<HTMLInputElement>) => {
-    if (ev.key === "ArrowDown" && sugestoes.length) { ev.preventDefault(); setAtiva(a => (a + 1) % sugestoes.length); }
-    else if (ev.key === "ArrowUp" && sugestoes.length) { ev.preventDefault(); setAtiva(a => (a - 1 + sugestoes.length) % sugestoes.length); }
-    else if (ev.key === "Enter" || ev.key === "Tab" || ev.key === ";" || ev.key === ",") {
-      if (!texto.trim()) return;
-      ev.preventDefault();
-      if (sugestoes.length > 0) adicionar(sugestoes[ativa].email);
-      else adicionar(texto);
-    } else if (ev.key === "Backspace" && !texto && valor.length) aoMudar(valor.slice(0, -1));
-    else if (ev.key === "Escape" && sugestoes.length) { ev.stopPropagation(); setSugestoes([]); }
-  };
+  const erroCampo = erroTexto ?? erro;
 
   return (
-    <>
-      <Linha rotulo={ROTULO[campo]} id={id}>
-        {valor.map(e => <Ficha key={e} texto={nomes.get(e.toLowerCase()) || e} titulo={e} aoTirar={() => aoMudar(valor.filter(x => x !== e))} />)}
-        <span className="medicao-envio__digitar">
-          <input id={id} className="medicao-envio__entrada" value={texto} autoComplete="off" spellCheck={false}
-            role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
-            aria-activedescendant={sugestoes.length > 0 ? `${lista}-${ativa}` : undefined}
-            aria-invalid={erro ? true : undefined} aria-describedby={erro ? `${id}-erro` : undefined}
-            onChange={ev => setTexto(ev.target.value)} onKeyDown={teclas}
-            onBlur={() => { if (EMAIL.test(texto.trim())) adicionar(texto); else setTimeout(() => setSugestoes([]), 150); }} />
-          <ul className="k-lista-solta" role="listbox" id={lista} aria-label={`Sugestões para ${ROTULO[campo]}`} hidden={sugestoes.length === 0}>
-            {sugestoes.map((c, i) => (
-              <li key={c.email} id={`${lista}-${i}`} role="option" aria-selected={i === ativa}
-                className="k-lista-solta__item" onMouseDown={ev => { ev.preventDefault(); adicionar(c.email); }} onMouseEnter={() => setAtiva(i)}>
-                <span className="k-lista-solta__texto">{c.nome || c.email}{c.nome && <span className="k-lista-solta__apoio">{c.email}</span>}</span>
-              </li>
-            ))}
-          </ul>
-        </span>
-        {lado}
-      </Linha>
-      {erro && <MensagemCampo id={`${id}-erro`}>{erro}</MensagemCampo>}
-    </>
+    <Linha rotulo={ROTULO[campo]} id={id}>
+      {valor.map(e => <Ficha key={e} texto={nomes.get(e.toLowerCase()) || e} titulo={e} aoTirar={() => aoMudar(valor.filter(x => x !== e))} />)}
+      {solto.recusados.map(r => <FichaRecusada key={r} texto={r} aoCorrigir={() => corrigir(r)} aoTirar={() => tirarRecusado(r)} />)}
+      <span className="medicao-envio__digitar">
+        <input ref={entrada} id={id} className="medicao-envio__entrada" value={solto.texto} autoComplete="off" spellCheck={false}
+          role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
+          aria-activedescendant={sugestoes[ativa] ? `${lista}-${ativa}` : undefined}
+          aria-invalid={erroCampo ? true : undefined} aria-describedby={erroCampo ? `${id}-erro` : undefined}
+          onChange={ev => escrever(ev.target.value)} onKeyDown={teclas} onPaste={colar} onFocus={entrar} onBlur={sair} />
+        <ul className="k-lista-solta" role="listbox" id={lista} aria-label={`Sugestões para ${ROTULO[campo]}`} hidden={sugestoes.length === 0}>
+          {sugestoes.map((c, i) => (
+            <li key={c.email} id={`${lista}-${i}`} role="option" aria-selected={i === ativa}
+              className="k-lista-solta__item" onMouseDown={ev => { ev.preventDefault(); escolher(c); }}>
+              <span className="k-lista-solta__texto">{c.nome || c.email}{c.nome && <span className="k-lista-solta__apoio">{c.email}</span>}</span>
+            </li>
+          ))}
+        </ul>
+      </span>
+      {lado}
+      {/* dentro da linha: a lista de sugestoes abre embaixo do aviso, e nao por cima dele (medicao.css) */}
+      {erroCampo && <MensagemCampo id={`${id}-erro`}>{erroCampo}</MensagemCampo>}
+    </Linha>
   );
 }
 
@@ -170,6 +152,7 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
 }) {
   const base = useId();
   const [m, setM] = useState<Mensagem>(inicial);
+  const [soltos, setSoltos] = useState(NADA_SOLTO);      // o que esta' escrito e ainda nao virou destinatario
   const [comCco, setComCco] = useState(inicial.cco.length > 0);
   const [tentou, setTentou] = useState(false);
   const [nomes, setNomes] = useState<Map<string, string | null>>(new Map());
@@ -181,7 +164,8 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
   const editor = useRef<HTMLDivElement>(null);
   const salva = useRef<Range | null>(null);
   const html = useMemo(() => ({ __html: textoParaHtml(inicial.corpo) }), [inicial.corpo]);
-  const mexido = JSON.stringify(m) !== JSON.stringify(inicial);
+  const solto = campoComSolto(soltos);
+  const mexido = !!solto || JSON.stringify(m) !== JSON.stringify(inicial);
   useRascunho(mexido);
 
   // #1090: logo depois de "Montar o e-mail" os destinatarios saiam como endereco cru e, recarregada a pagina, pelo nome.
@@ -228,11 +212,19 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
 
   const erroPara = tentou && m.para.length === 0 ? "Informe ao menos um destinatário." : undefined;
   const erroAssunto = tentou && !m.assunto.trim() ? "Informe o assunto." : undefined;
+  const recolher = () => {
+    const r = recolherSoltos(m, soltos);
+    setM(r.m); setSoltos(r.soltos);
+    return r;
+  };
   function enviar() {
     setTentou(true);
-    if (m.para.length === 0) document.getElementById(`${base}-para`)?.focus();
+    const { m: lido, soltos: sobrou } = recolher();
+    const falta = campoComSolto(sobrou);
+    if (falta) document.getElementById(`${base}-${falta}`)?.focus();      // o aviso ja' diz o que nao entrou
+    else if (lido.para.length === 0) document.getElementById(`${base}-para`)?.focus();
     else if (!m.assunto.trim()) document.getElementById(`${base}-assunto`)?.focus();
-    else aoEnviar(m);
+    else aoEnviar(lido);
   }
   function descartar() {
     if (mexido) setConfirmarDescarte(true);
@@ -241,13 +233,14 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
     // flushSync: o e-mail volta ao que abriu e solta a marca de rascunho antes de qualquer navegacao
     flushSync(() => {
       setConfirmarDescarte(false);
-      setM(inicial); setComCco(inicial.cco.length > 0); setTentou(false);
+      setM(inicial); setSoltos(NADA_SOLTO); setComCco(inicial.cco.length > 0); setTentou(false);
       setVersaoCorpo(v => v + 1);        // o corpo nao e' controlado: remonta com o texto do inicio
     });
   }
 
   const campo = (c: Campo, lado?: ReactNode) => (
-    <Destinatarios campo={c} valor={m[c]} nomes={nomes} aoMudar={v => setM(x => ({ ...x, [c]: v }))} id={`${base}-${c}`}
+    <Destinatarios campo={c} valor={m[c]} nomes={nomes} aoMudar={v => setM(x => ({ ...x, [c]: v }))}
+      solto={soltos[c]} aoDigitar={s => setSoltos(x => ({ ...x, [c]: s }))} id={`${base}-${c}`}
       erro={c === "para" ? erroPara : undefined} lado={lado} />
   );
   const botaoDescartar = (

@@ -1292,19 +1292,23 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 .ol-rotulo { min-width: 42px; background: var(--cor-superficie); border: 1px solid var(--cor-borda-controle); border-radius: var(--raio-controle); padding: 4px 10px;
   font: inherit; color: var(--cor-tinta); cursor: pointer; }
 .ol-rotulo:hover { background: var(--cor-papel-sombreado); }
-.ol-campo { position: relative; flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 32px;
+.ol-coluna { position: relative; flex: 1; min-width: 0; }      /* o campo, o aviso dele e, embaixo dos dois, a lista de sugestoes */
+.ol-coluna > .aviso { margin-top: var(--espaco-mini); overflow-wrap: anywhere; }
+.ol-campo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 32px;
   border-bottom: 1px solid var(--cor-linha); cursor: text; }
 .ol-campo:focus-within { border-bottom: 2px solid var(--cor-foco); }
 .ol-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--cor-papel-sombreado); border: 1px solid var(--cor-linha);
   border-radius: var(--raio-controle); padding: 1px 4px 1px 6px; white-space: nowrap; }
 .ol-chip__icone { color: var(--cor-texto-secundario); font-size: var(--texto-mini); }
 .ol-chip button { border: 0; background: none; cursor: pointer; color: var(--cor-tinta); font-size: var(--texto-corpo); line-height: 1; padding: 0 2px; }
+.ol-entrada, .ol-assunto textarea { scroll-margin-block: 96px; }      /* o campo a corrigir para abaixo da barra do alto */
 .ol-entrada { flex: 1; min-width: 140px; border: 0; outline: 0; font: inherit; padding: 4px 0; background: transparent; }
 .ol-cco { border: 0; background: none; color: var(--cor-tinta); font: inherit; cursor: pointer; padding: 4px 6px; border-radius: var(--raio-controle); }
 .ol-cco:hover { background: var(--cor-papel-sombreado); }
 .ol-sugestoes { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; width: 300px; margin: 0; padding: 4px 0;
   list-style: none; background: var(--cor-superficie); border-radius: var(--raio-controle); box-shadow: var(--sombra-painel); }
 .ol-sugestao { display: flex; align-items: center; gap: 10px; padding: 6px 10px; cursor: pointer; }
+.ol-sugestao:hover { background: var(--cor-papel-sombreado); }
 .ol-sugestao--ativa { background: var(--cor-papel-sombreado); outline: 2px solid var(--cor-tinta); outline-offset: -2px; border-radius: var(--raio-controle); }
 .ol-sugestao__texto { display: grid; }
 .ol-sugestao__nome { color: var(--cor-tinta); }
@@ -1422,6 +1426,13 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 .ol-janela .ol-chip button { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
   margin-left: 6px; border: 0; border-radius: var(--raio-controle); background: none; color: var(--cor-texto-secundario); padding: 0; }
 .ol-janela .ol-chip button:hover { background: var(--cor-papel-escuro); }
+/* o texto que nao entrou como destinatario: o clique nele o devolve ao campo. As classes repetidas vencem as do botao de
+   tirar, tambem nas telas que o redesenham (notas.css) */
+.ol-janela .ol-linha .ol-chip.ol-chip--recusada, .ol-janela .ol-linha .ol-chip.ol-chip--recusada:hover { background: var(--situacao-critico-fundo); border: var(--borda-situacao-critico); color: var(--situacao-critico-texto); max-width: 100%; }
+.ol-janela .ol-linha .ol-chip--recusada button { flex: none; color: inherit; }
+.ol-janela .ol-linha .ol-chip.ol-chip--recusada .ol-chip__corrigir { display: block; flex: 0 1 auto; width: auto; min-width: 0; max-width: 40ch; margin: 0; padding: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; font: inherit; }
+.ol-janela .ol-linha .ol-chip.ol-chip--recusada .ol-chip__corrigir:hover { text-decoration: underline; }
 .ol-janela .ol-entrada { height: 26px; min-width: 120px; }
 .ol-janela .ol-campo__direita { margin-left: auto; align-self: center; }
 .ol-janela .ol-cco { height: 26px; padding: 0 6px; color: var(--cor-tinta); }
