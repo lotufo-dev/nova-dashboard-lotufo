@@ -655,9 +655,7 @@ def _pendencias(conn, m: dict, contexto: tuple | None = None, v: dict | None = N
 
 # --- a mesma conversa (#954, P14) -----------------------------------------------------------------------------
 
-# o envio de teste redirecionado (`envios` v) nao foi ao orgao: nem a conversa nem os anexos dele contam
-_NAO_REDIRECIONADO = ("NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.acao='correio.envio' AND a.entidade='envio' "
-                      "AND a.entidade_id=CAST(v.id AS TEXT) AND json_extract(a.depois, '$.redirecionado_para') IS NOT NULL)")
+_NAO_REDIRECIONADO = correio.NAO_REDIRECIONADO
 
 
 def _conversa(conn, medicao_id: int) -> dict | None:

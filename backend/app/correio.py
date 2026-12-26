@@ -120,6 +120,11 @@ def redirecionamento() -> str | None:
     return fonte
 
 
+# o envio de teste redirecionado (`envios` v) nao foi ao orgao: a conversa, os destinatarios e os anexos dele nao contam
+NAO_REDIRECIONADO = ("NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.acao='correio.envio' AND a.entidade='envio' "
+                     "AND a.entidade_id=CAST(v.id AS TEXT) AND json_extract(a.depois, '$.redirecionado_para') IS NOT NULL)")
+
+
 def registrar_envio(conn, usuario_id: int, tipo: str, remetente: str, para: list[str],
                     copia: list[str], assunto: str, mensagem_id: str | None,
                     anexos: list[tuple[str, bytes]], cco: list[str] | None = None,
@@ -245,6 +250,8 @@ def consulta_da_conversa(conversa_id: str | None) -> str:
 class ClienteCorreio:
     conversa_do_ultimo_envio: str | None = None
     respondeu: bool = False         # #954: o ultimo envio saiu como resposta na conversa pedida
+    # os e-mails que o sistema mandou na conversa (`envios.mensagem_id`): `responder` so' responde a um deles
+    mensagens_do_sistema: frozenset[str] = frozenset()
 
     def __init__(self, token: graph.Token, timeout: int | None = None):
         self.token = token
@@ -343,11 +350,13 @@ class ClienteCorreio:
     def responder(self, conversa_id, para, copia, assunto, corpo_html, anexos, cco=(), inline=()) -> str | None:
         """Issue #954 (P14): o e-mail sai como resposta na conversa `conversa_id`, a do envio anterior da medicao, pela
         caixa de quem clica. A conversa e' achada pela mesma consulta unica da leitura (`consulta_da_conversa`); a
-        resposta vai a' mensagem mais recente dela, com o historico citado abaixo do texto. Destinatarios, assunto e
-        texto sao os da janela, nao os da mensagem respondida. Sem a conversa na caixa de quem clica (outra pessoa
-        enviou e esta nao estava em copia), sai como e-mail novo: `respondeu` diz qual foi."""
+        resposta vai ao ultimo e-mail que o SISTEMA mandou nela (`mensagens_do_sistema`), citado abaixo do texto: e' o
+        que o orgao ja' recebeu. A conversa na caixa da pessoa tambem guarda mensagem interna (o pedido encaminhado a
+        um colega e a resposta dele), e essa nunca se cita. Destinatarios, assunto e texto sao os da janela, nao os da
+        mensagem respondida. Sem o e-mail do sistema na caixa de quem clica (outra pessoa enviou e esta nao estava em
+        copia), sai como e-mail novo: `respondeu` diz qual foi."""
         _conferir_tamanho([*anexos, *((n, d) for n, d, _ in inline)])
-        mensagens = self.mensagens_da_conversa(conversa_id)
+        mensagens = [m for m in self.mensagens_da_conversa(conversa_id) if m["id"] in self.mensagens_do_sistema]
         if not mensagens:
             return self.enviar(para, copia, assunto, corpo_html, anexos, cco=cco, inline=inline)
         alvo = max(mensagens, key=lambda x: x["recebida_em"])
@@ -617,6 +626,10 @@ def _enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: 
                         corpo_html: str, anexos: list[tuple[str, bytes]], cco: list[str], destino_teste: str | None,
                         falha_chave: str | None, conversa: str | None = None) -> int:
     c = cliente(usuario["id"], usuario.get("email", ""))
+    if conversa:
+        c.mensagens_do_sistema = frozenset(r[0] for r in conn.execute(
+            f"SELECT v.mensagem_id FROM envios v WHERE v.conversa_id=? AND v.mensagem_id IS NOT NULL "
+            f"AND {NAO_REDIRECIONADO}", (conversa,)))
     remetente = c.remetente()
     # Quem envia nao vai em copia de si mesmo: compara com a conta do Outlook, nao com o login (09/10/2026).
     copia = [x for x in copia if x.lower() != (remetente or "").lower()]

@@ -88,8 +88,10 @@ paths:
   dele, com a carta do texto `reajuste` do cadastro (sem esse texto, a carta pronta). A principal deixa de levá-lo
   na carta das revisões (`cartas_medicao.reajuste_da_medicao`). A resposta do órgão nessa conversa lê o total do
   reajuste da planilha, não o da medição.
-- **Revisão e complemento na mesma conversa** (#954): saem como resposta ao último e-mail da medição, achado na
-  caixa de quem clica pela mesma consulta única da leitura. Sem a conversa nessa caixa, com a resposta recusada pelo
+- **Revisão e complemento na mesma conversa** (#954): saem como resposta ao último e-mail da medição que o sistema
+  mandou, achado na caixa de quem clica pela mesma consulta única da leitura. Só ele vai citado: a conversa na caixa
+  da pessoa também guarda mensagem interna (o pedido encaminhado a um colega, a resposta dele), e responder a ela
+  levaria o texto ao órgão. Sem o e-mail do sistema nessa caixa, com a resposta recusada pelo
   Graph (4xx) ou com o Exchange pondo o rascunho em outra conversa, saem como e-mail novo, e a auditoria, a linha do
   tempo e a mensagem da tela dizem qual foi. O envio de teste redirecionado não serve de conversa. O complemento leva
   só os documentos que nenhum e-mail da medição levou, e não sai se a última versão foi enviada por fora.

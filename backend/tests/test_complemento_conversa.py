@@ -9,6 +9,7 @@ import pytest
 from app import correio, db, envio_reserva, tempo
 from tests.test_api_planilha_envio import (_corpo, _enviada, _fora, _linha, _medicao, _peca, _planilha, _resposta_simulada,
                                            _revisar, _usuario, api)  # noqa: F401 (fixture)
+from tests.test_correio import caixa_com_recado_interno, conferir_que_o_recado_nao_foi
 from tests.test_envio_reserva import CorreioFalso
 
 
@@ -92,6 +93,25 @@ def test_complemento_leva_so_o_documento_novo_em_resposta_na_conversa(api, tmp_p
                   r.json()["envio_id"], mid) == {"ok": 1}
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento/previa")
     assert r.status_code == 422 and r.json()["detail"] == "Nenhum documento novo para enviar"
+
+
+@pytest.mark.parametrize("fluxo", ["revisao", "complemento"])
+def test_o_recado_de_um_colega_na_conversa_nao_vai_citado_ao_orgao(api, tmp_path, monkeypatch, fluxo):
+    """A pessoa encaminhou o pedido do orgao a um colega e ele respondeu, tudo na mesma conversa do Outlook."""
+    cl, cid, _ = api
+    mid, eid, conversa = _enviada(cl, cid)
+    graph_falso = caixa_com_recado_interno(monkeypatch, tmp_path, conversa,
+                                           _linha("SELECT mensagem_id FROM envios WHERE id=?", eid)["mensagem_id"])
+    if fluxo == "revisao":
+        _revisar(cl, mid, "11.000,00")
+        pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+        r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="338"))
+    else:
+        _foto(cl, mid)
+        _, corpo = _complemento(cl, mid)
+        r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 200 and r.json()["na_conversa"] is True, r.text
+    conferir_que_o_recado_nao_foi(graph_falso)
 
 
 def test_o_mesmo_arquivo_anexado_de_novo_nao_e_documento_novo(api):

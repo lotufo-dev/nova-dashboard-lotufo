@@ -7,6 +7,7 @@ import threading
 from app import arquivos, correio, db, respostas_orgao
 from tests.test_api_planilha_envio import _linha, _medicao, _planilha, _resposta_simulada, api  # noqa: F401 (fixture)
 from tests.test_classificacao_resposta import _classificar, _com_quem, _respondida
+from tests.test_correio import caixa_com_recado_interno, conferir_que_o_recado_nao_foi
 from tests.test_envio_reserva import CorreioFalso
 from tests.test_respostas_servidor import _envio_da_medicao, _rodada
 
@@ -191,6 +192,18 @@ def test_anexo_trocado_depois_da_previa_recusa_o_envio(api, tmp_path):
     r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo)
     assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM"
     assert respostas_orgao.pedidos_abertos(db.get_conn()).keys() == {mid}
+
+
+def test_o_recado_de_um_colega_na_conversa_da_nota_nao_vai_citado_ao_orgao(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    _sql("UPDATE envios SET mensagem_id='<nota@x>' WHERE conversa_id=?", CONVERSA)
+    graph_falso = caixa_com_recado_interno(monkeypatch, tmp_path, CONVERSA, "<nota@x>")
+    assert _anexar(cl, mid, rid).status_code == 200
+    _, corpo = _previa(cl, mid, rid)
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo)
+    assert r.status_code == 200 and r.json()["na_conversa"] is True, r.text
+    conferir_que_o_recado_nao_foi(graph_falso)
 
 
 def test_respondi_por_fora_fecha_o_pedido_com_dia_e_quem_e_reabrir_devolve(api, tmp_path):

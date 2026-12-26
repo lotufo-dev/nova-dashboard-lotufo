@@ -31,9 +31,7 @@ ACAO = "medicao.resposta_pedido_envio"
 CORPO = "{saudacao}\n\nEm atenção à solicitação, encaminho {lista_anexos}.\n\nAtenciosamente,"
 PASTA = "respostas"
 
-# o envio de teste redirecionado nao foi ao orgao: nem a conversa nem os destinatarios dele contam
-_NAO_REDIRECIONADO = ("NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.acao='correio.envio' AND a.entidade='envio' "
-                      "AND a.entidade_id=CAST(v.id AS TEXT) AND json_extract(a.depois, '$.redirecionado_para') IS NOT NULL)")
+_NAO_REDIRECIONADO = correio.NAO_REDIRECIONADO
 
 
 def _resposta(conn, medicao_id: int, resposta_id: int):

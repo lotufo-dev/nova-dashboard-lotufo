@@ -673,12 +673,12 @@ def test_simulador_le_so_a_pasta_da_conversa_pedida(tmp_path):
 # --- issue #954 (P14): resposta na mesma conversa -------------------------------------------------------------
 
 class _FalsoComConversa(_Falso):
-    """O Graph falso com uma conversa na caixa: duas mensagens, a mais recente e' a resposta do orgao."""
+    """O Graph falso com uma conversa na caixa. A resposta (createReplyAll) traz citado o texto da mensagem respondida."""
     def __init__(self, mensagens=None, **kw):
         super().__init__(**kw)
         self.corpos = []
         self.mensagens = [] if mensagens is None else mensagens
-        self.citado = {"contentType": "html", "content": "<div>citado</div>"}
+        self.citado = None
         self.conversa_depois = "CONV-1"          # a conversa em que o rascunho ficou depois do PATCH
 
     def __call__(self, metodo, url, corpo=None, headers=None, bearer=None):
@@ -687,34 +687,66 @@ class _FalsoComConversa(_Falso):
         if "/me/messages?" in url:
             return {"value": self.mensagens}
         if url.endswith("/createReplyAll"):
-            return {"id": "RESPOSTA", "conversationId": "CONV-1", "body": self.citado}
+            [respondida] = [m for m in self.mensagens if f"/{m['id']}/" in url]
+            citado = self.citado or {"contentType": "html", "content": f"<div>{respondida['body']['content']}</div>"}
+            return {"id": "RESPOSTA", "conversationId": respondida["conversationId"], "body": citado}
         if metodo == "PATCH":
             return {"id": "RESPOSTA", "conversationId": self.conversa_depois, "internetMessageId": "<resp@outlook>"}
         return r
 
 
-def _msg(graph_id, quando):
-    return {"id": graph_id, "internetMessageId": f"<{graph_id}@x>", "conversationId": "CONV-1", "isDraft": False,
-            "from": {"emailAddress": {"address": "protocolo@orgao.exemplo.com.br"}}, "receivedDateTime": quando,
-            "subject": "s", "body": {"content": ""}, "hasAttachments": False}
+def _msg(graph_id, quando, de="protocolo@orgao.exemplo.com.br", texto="", conversa="CONV-1", mensagem_id=None):
+    return {"id": graph_id, "internetMessageId": mensagem_id or f"<{graph_id}@x>", "conversationId": conversa,
+            "isDraft": False, "from": {"emailAddress": {"address": de}}, "receivedDateTime": quando,
+            "subject": "s", "body": {"content": texto}, "hasAttachments": False}
+
+
+def caixa_com_recado_interno(monkeypatch, tmp_path, conversa, mensagem_id):
+    """Da' lugar ao simulador: a caixa de quem envia tem, na conversa, o e-mail do sistema, a resposta do orgao e, por
+    ultimo, o recado de um colega. Devolve o Graph falso, com o que foi respondido e o corpo que saiu."""
+    monkeypatch.delenv("DASH_GRAPH_SIMULADOR", raising=False)
+    monkeypatch.setenv("DASH_GRAPH_CLIENT_ID", "cliente")
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path / "tokens"))
+    graph.gravar_token(correio.arquivo_token(1), "refresh")
+    monkeypatch.setattr(graph.Token, "acesso", lambda self: "TOKEN")
+    falso = _FalsoComConversa([
+        _msg("DO-SISTEMA", "2026-11-09T10:00:00Z", "maria@l.com", "Segue o documento.", conversa, mensagem_id),
+        _msg("DO-ORGAO", "2026-11-10T14:00:00Z", texto="Falta um documento.", conversa=conversa),
+        _msg("DO-COLEGA", "2026-11-11T09:00:00Z", "colega@l.com", "Recado interno.", conversa)])
+    falso.conversa_depois = conversa
+    monkeypatch.setattr(correio, "_http", falso)
+    return falso
+
+
+def conferir_que_o_recado_nao_foi(falso):
+    [corpo] = [c["body"]["content"] for (m, *_), c in zip(falso.chamadas, falso.corpos) if m == "PATCH"]
+    assert "Recado interno." not in corpo and "Segue o documento." in corpo
+    assert [u for _, u, *_ in falso.chamadas if u.endswith("/createReplyAll")] == \
+        ["/me/messages/DO-SISTEMA/createReplyAll"]
+    assert any(u.endswith("/send") for _, u, *_ in falso.chamadas)
 
 
 @pytest.fixture
 def conversa(conn, monkeypatch):
     graph.gravar_token(correio.arquivo_token(1), "refresh")
     monkeypatch.setattr(graph.Token, "acesso", lambda self: "TOKEN")
-    falso = _FalsoComConversa([_msg("ORIGINAL", "2026-08-01T10:00:00Z"), _msg("DO-ORGAO", "2026-08-03T09:00:00Z")])
+    falso = _FalsoComConversa([_msg("PRIMEIRO", "2026-08-01T10:00:00Z", "maria@l.com", "primeiro envio"),
+                               _msg("ULTIMO", "2026-08-02T10:00:00Z", "maria@l.com", "citado"),
+                               _msg("DO-ORGAO", "2026-08-03T09:00:00Z"),
+                               _msg("DO-COLEGA", "2026-08-04T09:00:00Z", "colega@l.com", "recado interno")])
     monkeypatch.setattr(correio, "_http", falso)
+    # `_enviar_e_registrar` le isto de `envios`
+    monkeypatch.setattr(correio.ClienteCorreio, "mensagens_do_sistema", frozenset({"<PRIMEIRO@x>", "<ULTIMO@x>"}))
     return falso
 
 
-def test_responder_vai_na_mensagem_mais_recente_da_conversa_com_o_historico_citado(conn, conversa):
+def test_responder_vai_no_ultimo_e_mail_do_sistema_na_conversa_e_cita_so_ele(conn, conversa):
     c = correio.cliente(1)
     mid = c.responder("CONV-1", ["protocolo@orgao.exemplo.com.br"], ["eng@lotufo.com"], "Complemento", "<p>segue</p>",
                       [("fotos.pdf", b"%PDF")])
     assert mid == "<resp@outlook>" and c.respondeu is True and c.conversa_do_ultimo_envio == "CONV-1"
     caminhos = [(m, u.split("?")[0]) for m, u, *_ in conversa.chamadas]
-    assert caminhos == [("GET", "/me/messages"), ("POST", "/me/messages/DO-ORGAO/createReplyAll"),
+    assert caminhos == [("GET", "/me/messages"), ("POST", "/me/messages/ULTIMO/createReplyAll"),
                         ("PATCH", "/me/messages/RESPOSTA"), ("POST", "/me/messages/RESPOSTA/attachments"),
                         ("POST", "/me/messages/RESPOSTA/send")]
     # a consulta e' a unica da leitura: so' a conversa gravada
@@ -726,8 +758,9 @@ def test_responder_vai_na_mensagem_mais_recente_da_conversa_com_o_historico_cita
     assert [x["emailAddress"]["address"] for x in patch["ccRecipients"]] == ["eng@lotufo.com"]
 
 
-def test_sem_a_conversa_na_caixa_sai_como_e_mail_novo(conn, conversa):
-    conversa.mensagens = []
+@pytest.mark.parametrize("na_caixa", [[], ["DO-ORGAO", "DO-COLEGA"]])
+def test_sem_o_e_mail_do_sistema_na_caixa_sai_como_e_mail_novo(conn, conversa, na_caixa):
+    conversa.mensagens = [m for m in conversa.mensagens if m["id"] in na_caixa]
     c = correio.cliente(1)
     mid = c.responder("CONV-1", ["a@l.com"], [], "Complemento", "<p/>", [])
     assert mid == "<abc@outlook>" and c.respondeu is False
@@ -779,7 +812,21 @@ def test_o_texto_novo_entra_acima_do_historico_dentro_do_corpo(conn, conversa, c
     assert conversa.corpos[2]["body"]["content"] == esperado
 
 
+def _do_sistema(conn, mensagem_id, **kw):
+    return correio.registrar_envio(conn, 1, "teste", "maria@l.com", ["a@l.com"], [], "Assunto", mensagem_id, [],
+                                   conversa_id="CONV-1", **kw)
+
+
+def test_enviar_e_registrar_nao_responde_ao_envio_de_teste_redirecionado(conn, conversa, monkeypatch):
+    _do_sistema(conn, "<PRIMEIRO@x>")
+    _do_sistema(conn, "<ULTIMO@x>", redirecionado_para="teste@l.com")
+    correio.enviar_e_registrar(conn, {"id": 1}, "teste", ["a@l.com"], [], "Assunto", "<p/>", [], conversa="CONV-1")
+    assert [u for _, u, *_ in conversa.chamadas if u.endswith("/createReplyAll")] == \
+        ["/me/messages/PRIMEIRO/createReplyAll"]
+
+
 def test_enviar_e_registrar_na_conversa_audita_se_saiu_nela(conn, conversa):
+    _do_sistema(conn, "<ULTIMO@x>")
     eid = correio.enviar_e_registrar(conn, {"id": 1}, "teste", ["a@l.com"], [], "Assunto", "<p/>", [("a.txt", b"oi")],
                                      conversa="CONV-1")
     e = conn.execute("SELECT conversa_id, mensagem_id FROM envios WHERE id=?", (eid,)).fetchone()
