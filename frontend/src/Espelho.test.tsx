@@ -631,6 +631,23 @@ describe("Espelho: o envio externo", () => {
     expect(aoMudar).toHaveBeenCalledTimes(2);
   });
 
+  it("com o envio retido, a janela avisa que o registro não se desfaz, e a mensagem sai sem o Desfazer", async () => {
+    let registrado = false;
+    const retido = { ...ESPELHO, reserva: { tabela: "espelhos", id: 7, envio_reservado_em: "2026-10-20 14:05:00", reservado_por: "Engenharia", ja_saiu: null, saida: "por_fora" } };
+    api.mockImplementation((caminho: string, opts?: RequestInit) => {
+      if (caminho === "/api/contratos/1/espelho") return Promise.resolve({ regra: REGRA, espelhos: [registrado ? POR_FORA : retido] });
+      if (opts?.method === "POST") { registrado = true; return Promise.resolve({ espelho_id: 7, desfaz: false }); }
+      return Promise.resolve([]);
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+    const janela = within(screen.getByRole("dialog", { name: "Registrar envio externo do espelho" }));
+    expect(janela.getByText("Este registro encerra o envio retido, iniciado por Engenharia, e não se desfaz depois.")).toBeTruthy();
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    const toast = (await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement;
+    expect(within(toast).queryByRole("button", { name: "Desfazer" })).toBeNull();
+  });
+
   it("o Desfazer recusado mostra a frase do servidor no passo, nunca na mensagem flutuante", async () => {
     const MSG = "Passou o prazo para desfazer o registro do envio.";
     let registrado = false;

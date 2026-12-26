@@ -132,6 +132,21 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(document.querySelector(".k-toast")).toBeNull();
   });
 
+  it("com o envio retido, avisa que o registro externo não se desfaz, e a mensagem sai sem o Desfazer", async () => {
+    let atual = detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", saida: "por_fora" } });
+    servidor(() => atual);
+    apiForm.mockImplementation(async () => {
+      atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] });
+      return { versao: 1, envio_auditoria_id: 77, desfaz: false };
+    });
+    passo();
+    const form = within(await screen.findByRole("region", { name: "Registrar envio externo" }));
+    expect(form.getByText("Este registro encerra o envio retido, iniciado por Engenharia, e não se desfaz depois.")).toBeTruthy();
+    fireEvent.click(form.getByRole("button", { name: "Registrar envio externo" }));
+    const toast = (await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement;
+    expect(within(toast).queryByRole("button", { name: "Desfazer" })).toBeNull();
+  });
+
   it("o Desfazer recusado aparece no passo; com o passo fora da tela, vai para a página", async () => {
     const MSG = "Passou o prazo para desfazer o registro do envio.";
     servidor(() => detalhe(), { "/api/medicoes/5/planilhas/envio-externo/desfazer": new ApiErro(409, MSG) });

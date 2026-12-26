@@ -424,7 +424,7 @@ def test_api_registro_por_fora_abre_as_notas_sem_mandar_email(client_admin, ambi
     r = client_admin.post(f"/api/espelhos/{eid}/envio-externo",
                           json={"enviado_em": "2026-10-20", "observacao": "pelo Outlook"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"espelho_id": eid, "enviado_em": "2026-10-20"}
+    assert r.json() == {"espelho_id": eid, "enviado_em": "2026-10-20", "desfaz": True}
     assert falso.enviados == [] and _estado(eid) == ({"envio_id": None, "envio_reservado_em": None}, 0)
     d = client_admin.get(f"/api/espelhos/{eid}").json()
     assert d["envio"] is None and d["medicoes"][0]["estado"] == "espelho_enviado"
@@ -539,8 +539,8 @@ def test_api_envio_pelo_sistema_depois_do_registro_por_fora_pede_a_confirmacao_d
 
 def _fora_e_medicao(cl, cid, numero=40):
     eid, corpo = _pronto(cl, cid, numero)
-    assert cl.post(f"/api/espelhos/{eid}/envio-externo",
-                   json={"enviado_em": "2026-10-20", "observacao": "pelo Outlook"}).status_code == 200
+    r = cl.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-20", "observacao": "pelo Outlook"})
+    assert r.status_code == 200 and r.json()["desfaz"] is True, r.text
     return eid, cl.get(f"/api/espelhos/{eid}").json()["medicoes"][0]["id"], corpo
 
 
@@ -685,7 +685,8 @@ def test_registro_por_fora_encerra_o_espelho_sem_confirmacao_e_nao_se_desfaz(cli
     c = db.get_conn()
     c.execute("UPDATE espelhos SET envio_reservado_em=datetime('now','-20 minutes'), envio_reservado_por=1 WHERE id=?", (eid,))
     c.commit(); c.close()
-    assert client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-20"}).status_code == 200
+    r = client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-20"})
+    assert r.status_code == 200 and r.json()["desfaz"] is False         # a tela nao oferece o Desfazer
     assert _estado(eid) == ({"envio_id": None, "envio_reservado_em": None}, 0)
     r = client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer")
     assert r.status_code == 409 and "encerrou o envio retido" in r.json()["detail"]

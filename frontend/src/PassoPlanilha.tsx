@@ -5,6 +5,7 @@ import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./Cart
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { brl, digitosParaBrl, fmtQuantidade, fmtTamanho } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
+import { encerraORetido } from "./AvisoEnvioRetido";
 import { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import { ir } from "./rota";
@@ -372,9 +373,9 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
               aoRevisar={() => { setConfirmacao(""); setPainel("revisao"); }}
               aoSistema={() => { setConfirmacao(""); setPainel("sistema"); }}
               aoReserva={r => setReserva(r)}
-              aoRegistrar={envioId => {
+              aoRegistrar={(envioId, desfaz) => {
                 setConfirmacao(""); setRecusa("");
-                mostrar({ titulo: "Envio registrado.", desfazer: () => { void desfazer(envioId); }, prazoAbsoluto: prazoDoDesfazer() });
+                mostrar({ titulo: "Envio registrado.", ...(desfaz ? { desfazer: () => { void desfazer(envioId); }, prazoAbsoluto: prazoDoDesfazer() } : {}) });
                 depois();
               }} />
           )}
@@ -416,7 +417,9 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
   d: DetalhePlanilha; vigente: Versao; pendente: boolean; podeEnviar: boolean; podeRevisar: boolean; motivo: string | null;
   /** #954: o orgao recebe pelo portal: "Baixar pacote" no lugar de "Enviar ao órgão", e o meio comeca em "Portal" */
   pacote: boolean; pendencias: { mensagem: string }[];
-  aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void; aoRegistrar: (envioId?: number) => void;
+  aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void;
+  /** `desfaz`: falso no registro que encerrou o envio retido, que nao tem o Desfazer */
+  aoRegistrar: (envioId: number | undefined, desfaz: boolean) => void;
 }) {
   const id = useId();
   const [data, setData] = useState(hojeLocal());
@@ -430,6 +433,9 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
   const rev = vigente.versao > 1 ? ` · ${rotuloVersao(vigente.versao)}` : "";
   const faltaData = !data ? "Informe a data do envio." : data > hojeLocal() ? "Não aceita data futura." : undefined;
   const erroData = tentou ? faltaData : undefined;
+  // o envio desta versao que o sistema nao sabe se saiu: o registro o encerra
+  const reservado = d.envio_planilha.reserva;
+  const retido = reservado && !reservado.ja_saiu && reservado.saida !== "encerrar" ? reservado : null;
 
   const [baixando, setBaixando] = useState(false);
   // por fetch, nao por link: a recusa (nº do ofício que nao se le, medicao que mudou) aparece aqui, nao como download
@@ -451,10 +457,11 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
     if (processo.trim()) fd.append("numero_protocolo", processo.trim());
     if (eml) fd.append("eml", eml);
     setOcupado(true); setRecusa("");
-    let envioId: number | undefined;
+    let envioId: number | undefined, desfaz = true;
     try {
-      const r = await apiForm<{ envio_auditoria_id?: number }>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
+      const r = await apiForm<{ envio_auditoria_id?: number; desfaz?: boolean }>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
       envioId = r?.envio_auditoria_id;
+      desfaz = r?.desfaz !== false;
     } catch (e) {
       setRecusa(mensagemDeErro(e));
       if (envioReservado(e)) aoReserva(e.corpo);
@@ -462,7 +469,7 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
       return;
     }
     setOcupado(false);
-    aoRegistrar(envioId);
+    aoRegistrar(envioId, desfaz);
   }
 
   return (
@@ -476,6 +483,7 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
           {pacote && <Botao igual icone="baixar" disabled={ocupado} ocupado={baixando} onClick={() => void baixarPacote()}>Baixar pacote</Botao>}
         </>
       )}>
+      {retido && <Aviso tom="alerta">{encerraORetido(retido)}</Aviso>}
       <Grade n={4}>
         <Campo rotulo="Data do envio" id={`${id}-data`} obrigatorio erro={erroData} ajuda={data === hojeLocal() ? "Hoje; não aceita data futura" : "Não aceita data futura"}>
           <input id={`${id}-data`} name="enviado_em" type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()}

@@ -1109,9 +1109,10 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
             notas_envio._remover_eml_sem_registro(conn, gravado["rel"])
         raise
     # `envio_auditoria_id`: o evento deste envio, que o Desfazer da tela manda de volta (desfaz este, e nao outro);
+    # `desfaz`: falso no registro que encerrou o envio retido (a tela nao oferece o Desfazer);
     # `eml`: o que a Nova medicao (`registrar_com_envio`) limpa se a transacao de fora voltar atras
     return {"medicao_id": medicao_id, "estado": "planilha_enviada", "versao": vigente["versao"],
-            "envio_auditoria_id": envio_id,
+            "envio_auditoria_id": envio_id, "desfaz": encerrada is None,
             "eml": {"rel": gravado["rel"], "novo": bool(gravado.get("novo"))} if gravado.get("rel") else None}
 
 

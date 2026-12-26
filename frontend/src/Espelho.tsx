@@ -9,7 +9,7 @@ import { Link } from "./Link";
 import type { EspelhoFora } from "./Medicoes";
 // data-hora no fuso de Cuiaba (tempo.ts), e nao no do navegador; competencia em MM/AAAA
 import { fmtCompetencia as competenciaBR, fmtData, fmtDataHora as dataHoraBR, fmtDataPura as dataBR, hojeLocal } from "./tempo";
-import AvisoEnvioRetido, { type EnvioReservadoLido } from "./AvisoEnvioRetido";
+import AvisoEnvioRetido, { encerraORetido, type EnvioReservadoLido } from "./AvisoEnvioRetido";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { IconeKit } from "./iconesKit";
 import { Aviso, Carregando, Falha, Janela, Selo, Vazio } from "./pecasKit";
@@ -325,8 +325,9 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   // acabou de registrar ou de enviar) a lista e' lida de novo, para o passo atras da janela mostrar o que ja' vale.
   const registrarFora = async (esp: EspelhoDetalhe, enviadoEm: string, observacao: string): Promise<string | null> => {
     setRecusa("");
+    let r: { desfaz?: boolean };
     try {
-      await api(`/api/espelhos/${esp.id}/envio-externo`, { method: "POST",
+      r = await api(`/api/espelhos/${esp.id}/envio-externo`, { method: "POST",
         body: JSON.stringify({ enviado_em: enviadoEm, ...(observacao ? { observacao } : {}) }) });
     } catch (e) {
       if (e instanceof ApiErro && e.status === 409) { void carregar().catch(() => {}); aoMudar(); }
@@ -334,7 +335,9 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     }
     setJanela(null);
     void carregar().catch(() => {});
-    mensagem({ titulo: "Envio registrado.", desfazer: () => { void desfazerFora(esp); }, prazoAbsoluto: prazoDoDesfazer() });
+    // o registro que encerrou o envio retido (ou que ja' levou a medicao a' nota emitida) nao se desfaz: sem o botao
+    mensagem({ titulo: "Envio registrado.", ...(r?.desfaz === false ? {}
+      : { desfazer: () => { void desfazerFora(esp); }, prazoAbsoluto: prazoDoDesfazer() }) });
     aoMudar();
     return null;
   };
@@ -745,6 +748,7 @@ function JanelaEnvioExterno({ espelho, aoFechar, aoRegistrar }: {
         <Botao tom="cheio" ocupado={ocupado} onClick={() => void registrar()}>Registrar</Botao>
       </>}>
       <div className="k-form k-pilha k-pilha--4">
+        {espelho.reserva && <Aviso tom="alerta">{encerraORetido(espelho.reserva)}</Aviso>}
         <Grade n={2}>
           <Campo rotulo="Data do envio" id="esp-fora-data" obrigatorio erro={erroData} ajuda={data === hoje ? "Hoje; não aceita data futura" : "Não aceita data futura"}>
             <input id="esp-fora-data" name="enviado_em" type="date" required className="k-campo__entrada" value={data} max={hoje}

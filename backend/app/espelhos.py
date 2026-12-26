@@ -896,7 +896,9 @@ def registrar_envio_externo(conn, usuario_id: int, espelho_id: int, enviado_em: 
                              # pagina da medicao (04/12/2026): o que o desfazer volta
                              "estados_antes": {str(k): v for k, v in estados.items()},
                              "estados_depois": {str(k): v for k, v in depois_de.items()}})
-    return {"espelho_id": espelho_id, "enviado_em": data}
+    # `desfaz`: a tela so' oferece o Desfazer quando `desfazer_envio_externo` o aceitaria
+    return {"espelho_id": espelho_id, "enviado_em": data,
+            "desfaz": encerrada is None and all(depois_de[k] in (v, "espelho_enviado") for k, v in estados.items())}
 
 
 ENVIO_EXTERNO_DESFEITO = "espelho.envio_externo_desfeito"

@@ -13,6 +13,10 @@ export type EnvioReservadoLido = {
   saida?: Saida;
 };
 
+/** No registro do envio externo com o envio pelo sistema retido: o registro o encerra e, por isso, nao tem o Desfazer. */
+export const encerraORetido = (e: { reservado_por: string | null }) =>
+  `Este registro encerra o envio retido${e.reservado_por ? `, iniciado por ${e.reservado_por}` : ""}, e não se desfaz depois.`;
+
 /** O aviso do envio retido, que aparece sozinho a partir da leitura do documento (espelho, oficio), com a janela que o
  *  resolve: "Concluir registro" quando o e-mail saiu, senao "Liberar o envio". */
 export default function AvisoEnvioRetido({ envio, titulo, obra, aoResolver }: {

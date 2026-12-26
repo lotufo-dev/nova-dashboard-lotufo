@@ -1252,7 +1252,7 @@ def test_registro_por_fora_leva_a_espelho_enviado_sem_email_e_fica_na_linha_do_t
     eid = espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 12_345_67})
     mid = _mid(conn, eid, "execucao")
     r = espelhos.registrar_envio_externo(conn, u["id"], eid, "2026-02-10", "  pelo Outlook, ao faturamento  ")
-    assert r == {"espelho_id": eid, "enviado_em": "2026-02-10"}
+    assert r == {"espelho_id": eid, "enviado_em": "2026-02-10", "desfaz": True}
     assert medicoes.detalhe(conn, mid)["estado"] == "espelho_enviado"
     assert _externo(conn, eid) == ("2026-02-10", "pelo Outlook, ao faturamento", u["id"], None, None)
     d = espelhos.detalhe(conn, eid)
@@ -1484,7 +1484,8 @@ def test_registro_por_fora_fecha_nota_emitida_quando_a_nota_ja_alocada_atende_o_
     assert (notas.faltam(conn, mid), medicoes.detalhe(conn, mid)["estado"]) == (1, "espelho_enviado")
     e2 = espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 1_000_03}, motivo="corrigido")
     assert (notas.faltam(conn, mid), medicoes.detalhe(conn, mid)["estado"]) == (0, "espelho_gerado")
-    espelhos.registrar_envio_externo(conn, u["id"], e2, "2026-02-05")
+    r = espelhos.registrar_envio_externo(conn, u["id"], e2, "2026-02-05")
+    assert r["desfaz"] is False       # a medicao ja' foi a' nota emitida: o Desfazer seria sempre recusado
     m = medicoes.detalhe(conn, mid)
     assert (m["estado"], m["nota_emitida_em"]) == ("nota_emitida", "2026-02-03")
 

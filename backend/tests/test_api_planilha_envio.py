@@ -1545,7 +1545,7 @@ def test_registro_por_fora_encerra_a_planilha_sem_confirmacao_e_nao_se_desfaz(ap
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
     assert r.status_code == 409 and "se saiu, registre o envio externo" in r.json()["detail"]["mensagem"]
     r = _fora(cl, mid)
-    assert r.status_code == 201, r.text
+    assert r.status_code == 201 and r.json()["desfaz"] is False, r.text     # a tela nao oferece o Desfazer
     assert _linha("SELECT envio_reservado_em FROM medicao_planilha_envios") == {"envio_reservado_em": None}
     ev = json.loads(_linha("SELECT depois FROM audit_log WHERE acao='medicao.planilha_envio'")["depois"])
     assert ev["reserva_encerrada"]["reservado_por"] == 1
