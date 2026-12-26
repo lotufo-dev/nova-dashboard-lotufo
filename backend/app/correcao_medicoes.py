@@ -75,13 +75,23 @@ class _JaFeito(Exception):
     """A operacao ja' esta' aplicada no banco."""
 
 
+class _Leitor(yaml.SafeLoader):
+    """O YAML le o numero com zero na frente como base 8 (`000002260` viraria 1200, outra nota). Aqui ele fica como
+    texto, do jeito que o RM o mostra; quem o usa compara pelo numero."""
+
+
+_Leitor.yaml_implicit_resolvers = {
+    letra: [("tag:yaml.org,2002:str", re.compile(r"0[0-9]+$")), *regras] if letra == "0" else regras
+    for letra, regras in yaml.SafeLoader.yaml_implicit_resolvers.items()}
+
+
 def ler(caminho: Path) -> list[dict]:
     try:
         texto = caminho.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         raise ArquivoInvalido(f"não foi possível ler o arquivo {caminho.name} (salve em UTF-8)") from None
     try:
-        dados = yaml.safe_load(texto)
+        dados = yaml.load(texto, Loader=_Leitor)
     except yaml.YAMLError as e:
         linha = getattr(getattr(e, "problem_mark", None), "line", None)
         raise ArquivoInvalido("o arquivo não se lê como YAML" + (f" (linha {linha + 1})" if linha is not None else "")

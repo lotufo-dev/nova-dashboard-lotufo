@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from app import diretoria, inicio, medicoes, resumo_medicoes
+from app import correcao_medicoes, diretoria, inicio, medicoes, resumo_medicoes
 from tests.test_correcao_medicoes import _ativas, _correcoes, _estado, _ligar, _medicao, _nota, _rodar, cenario  # noqa: F401
 from tests.test_correcao_pedido import _espelho
 
@@ -475,3 +475,30 @@ def test_cancelar_e_reabrir_trazem_de_volta_o_reajuste_absorvido(cenario):
     outro = _medicao(c, cid, 9, estado="cancelada", tipo="reajuste", valor=1_001)
     _rodar(c, uid, [{"operacao": "reabrir", "medicao_id": so, "fonte": "engano"}])
     assert (_estado(c, so), _estado(c, outro)) == ("protocolada", "cancelada")
+
+
+# ------------------------------------------------------------------ numero copiado do RM, com zeros na frente
+
+def test_numero_com_zeros_na_frente_e_o_mesmo_numero(cenario, tmp_path):
+    """O RM mostra a nota com nove digitos: `000002260` no arquivo e' a 2260, e nao outro numero. Vale para a nota, o
+    idmov, a medicao e a coligada, e o processo do orgao fica como foi escrito."""
+    c, cid, uid = cenario
+    certa, outra = _nota(c, 2260, valor=10_000_001), _nota(c, 1200, valor=50_000_003)
+    mid = _medicao(c, cid, 10, valor=10_000_001)
+    arq = tmp_path / "ops.yaml"
+    arq.write_text("- {operacao: ligar_nf, obra: Obra Própria, numero: 010, tipo: execucao, coligada: 01, "
+                   "nfs: [000002260], fonte: NF no RM}\n"
+                   "- {operacao: protocolar, medicao_id: 00001, data: 2025-07-10, processo: 0012, fonte: recibo}\n"
+                   "- {operacao: desligar_nf, medicao_id: 1, nf: 000002260, fonte: NF de outra medição}\n"
+                   "- {operacao: desconsiderar_nf, nf: 000002260, motivo: cancelada na prefeitura, fonte: comprovante}\n",
+                   "utf-8")
+    rel = _rodar(c, uid, correcao_medicoes.ler(arq))
+    assert (rel["feitos"], rel["erros"]) == (4, 0), rel
+    assert "NF 2260" in rel["itens"][0]["detalhes"][0] and "NF 2260" in rel["itens"][3]["alvo"]
+    assert [tuple(r) for r in c.execute("SELECT id, situacao FROM notas_fiscais ORDER BY id")] == [
+        (certa, "cancelada"), (outra, "ativa")]
+    assert c.execute("SELECT numero_processo FROM medicao_protocolos WHERE medicao_id=?", (mid,)).fetchone()[0] == "0012"
+    # o numero sem zero na frente, a data e o sim/nao continuam como sempre
+    arq.write_text("- {nf: 2260, zero: 0, data: 2025-07-10, parcial: true, negativo: -5}\n", "utf-8")
+    assert correcao_medicoes.ler(arq) == [{"nf": 2260, "zero": 0, "data": datetime.date(2025, 7, 10), "parcial": True,
+                                          "negativo": -5}]
