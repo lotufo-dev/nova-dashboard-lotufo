@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { api, ApiErro } from "./api";
+import { api, ApiErro, comPontoFinal } from "./api";
 import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
 import { PODE_SAIR, ProgressoEnvio, useAndamento } from "./AndamentoEnvio";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
@@ -12,7 +12,7 @@ import { brl } from "./formato";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
-import { useMensagem, type Mensagem as Flutuante } from "./mensagemFlutuante";
+import { prazoDoDesfazer, useMensagem, type Mensagem as Flutuante } from "./mensagemFlutuante";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import type { EmpresaDoc } from "./matriz";
@@ -534,11 +534,28 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     return entrou;
   }
 
-  const tirar = (acao: Extract<AcaoAnexo, { id: number }>) => agir("remover", async () => {
+  // #1046: remover age no primeiro clique. O documento tem o Desfazer de 15 s, que o servidor honra; a resposta dele vem no
+  // mesmo canto da mensagem, tambem para quem ja' foi a outra pagina. Para o link do OneDrive o servidor ainda nao desfaz
+  const tirar = (chave: string, nome: string, acao: Extract<AcaoAnexo, { id: number }>) => agir(`remover:${chave}`, async () => {
     if (pid === null) return;
-    const caminho = acao.tipo === "extra" ? `/api/protocolos/${pid}/pecas/${acao.id}/remover` : `/api/protocolos/${pid}/links/${acao.id}/remover`;
-    await api(caminho, { method: "POST", body: "{}" });
+    const documento = acao.tipo === "extra";
+    await api(`/api/protocolos/${pid}/${documento ? "pecas" : "links"}/${acao.id}/remover`, { method: "POST", body: "{}" });
     setRemover(null);
+    mostrar(documento ? { titulo: "Anexo removido.", texto: nome, prazoAbsoluto: prazoDoDesfazer(), desfazer: () => void trazerDeVolta(acao.id, nome) }
+      : { titulo: "Link removido.", texto: nome });
+    await carregar();
+  });
+  const trazerDeVolta = (id: number, nome: string): Promise<void> => mudar(async () => {
+    const chave = `anexo-${id}`;
+    mostrar({ titulo: "Trazendo de volta…", texto: nome, tom: "info", permanente: true, chave });
+    try {
+      await api(`/api/protocolos/${pid}/pecas/${id}/desfazer-remocao`, { method: "POST", body: "{}" });
+      mostrar({ titulo: "Anexo de volta.", texto: nome, chave });
+    } catch (x) {
+      mostrar({ titulo: `Não foi possível trazer ${nome} de volta`, texto: comPontoFinal(mensagem(x)), tom: "alerta", permanente: true, chave,
+        acao: semResposta(x) ? { rotulo: "Tentar novamente", aoClicar: () => void trazerDeVolta(id, nome) } : undefined });
+      if (!semResposta(x)) return;
+    }
     await carregar();
   });
 
@@ -623,13 +640,13 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     if (acao.tipo === "notas") return <Botao pequeno onClick={aoIrNotas} aria-label={`Anexar ${l.texto} no passo Notas`}>Anexar</Botao>;
     if (remover !== l.chave) {
       // com o e-mail editado, tirar remonta o texto: pede a confirmacao antes
-      return <Botao pequeno disabled={ocupado} aria-label={`Remover ${l.texto} do e-mail`}
-        onClick={() => (emailMexido ? setRemover(l.chave) : void tirar(acao))}>Remover do e-mail</Botao>;
+      return <Botao pequeno {...botaoDe(`remover:${l.chave}`)} gerundio="Removendo…" aria-label={`Remover ${l.texto} do e-mail`}
+        onClick={() => (emailMexido ? setRemover(l.chave) : void tirar(l.chave, l.texto, acao))}>Remover do e-mail</Botao>;
     }
     return (
       <span className="k-botao-lista" role="group" aria-label={`Remover ${l.texto} do e-mail`}>
         <span className="k-texto k-texto--pequeno">O texto editado do e-mail será montado novamente.</span>
-        <Botao tom="perigo" pequeno {...botaoDe("remover")} onClick={() => void tirar(acao)}>Remover do e-mail</Botao>
+        <Botao tom="perigo" pequeno {...botaoDe(`remover:${l.chave}`)} gerundio="Removendo…" onClick={() => void tirar(l.chave, l.texto, acao)}>Remover do e-mail</Botao>
         <Botao tom="texto" pequeno onClick={() => setRemover(null)}>Manter</Botao>
       </span>
     );
@@ -847,23 +864,23 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     const acao = f.acao;
     if (!podeEditar || !acao) return null;
     return <Tirar rotulo={`Remover ${f.nome} do e-mail`} desligado={ocupado}
-      aoTirar={() => (emailMexido ? setRemover(f.chave) : void tirar(acao))} />;
+      aoTirar={() => (emailMexido ? setRemover(f.chave) : void tirar(f.chave, f.nome, acao))} />;
   };
   const anexosDoEmail = det && (fichas.length > 0 || naEscolha.length > 0 || (podeEditar && pid !== null)) && (
     <>
       {fichas.length > 0 && (
         <ul className="medicao-anexos">
           {fichas.map(f => {
-            const detalhe = f.detalhe;
+            const saindo = fazendo === `remover:${f.chave}`;
             const acoes = acoesDaFicha(f);
             return (
-              <li key={f.chave} className="k-anexo-arquivo">
-                <span className="k-anexo-arquivo__icone"><IconeKit nome={f.icone} /></span>
+              <li key={f.chave} className="k-anexo-arquivo" data-estado={saindo ? "enviando" : undefined}>
+                <span className="k-anexo-arquivo__icone">{saindo ? <Girador /> : <IconeKit nome={f.icone} />}</span>
                 <span className="k-anexo-arquivo__texto">
                   <span className="k-anexo-arquivo__nome" title={f.nome}>
                     {f.url ? <a className="k-link" href={f.url} target="_blank" rel="noreferrer noopener">{f.nome}</a> : f.nome}
                   </span>
-                  <span className="k-anexo-arquivo__detalhe">{detalhe}</span>
+                  <span className="k-anexo-arquivo__detalhe">{saindo ? "Removendo…" : f.detalhe}</span>
                 </span>
                 {acoes && <span className="k-anexo-arquivo__acoes">{acoes}</span>}
               </li>
@@ -874,7 +891,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       {removendo?.acao && (
         <span className="k-botao-lista" role="group" aria-label={`Remover ${removendo.nome} do e-mail`}>
           <span className="k-texto k-texto--pequeno">O texto editado do e-mail será montado novamente.</span>
-          <Botao tom="perigo" pequeno {...botaoDe("remover")} onClick={() => void tirar(removendo.acao!)}>Remover do e-mail</Botao>
+          <Botao tom="perigo" pequeno {...botaoDe(`remover:${removendo.chave}`)} gerundio="Removendo…"
+            onClick={() => void tirar(removendo.chave, removendo.nome, removendo.acao!)}>Remover do e-mail</Botao>
           <Botao tom="texto" pequeno onClick={() => setRemover(null)}>Manter</Botao>
         </span>
       )}

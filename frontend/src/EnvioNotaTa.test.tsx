@@ -593,6 +593,59 @@ describe("Envio da nota no kit", () => {
     montar({ envios: [PRONTO] });
     fireEvent.click(await screen.findByRole("button", { name: "Remover Fotos da obra do e-mail" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/protocolos/7/links/4/remover", expect.objectContaining({ method: "POST" })));
+    // o servidor ainda nao desfaz a remocao do link: a mensagem confirma, sem prometer
+    expect((await screen.findByText("Link removido.")).closest("[role=status]")!.textContent).toContain("Fotos da obra");
+    expect(screen.queryByRole("button", { name: "Desfazer" })).toBeNull();
+  });
+
+  // #1046: remover age no clique e tem o Desfazer de 15 s, que o servidor ja' aceita para o documento
+  const COM_DOCUMENTO = (dentro: boolean) => det({ pendencias: [], envio: PRONTO, extras: dentro ? [{ id: 3, nome: "fotos.pdf", tamanho: 3000 }] : [],
+    previa: { ...det().previa, anexos: [...det().previa.anexos, ...(dentro ? [{ nome: "fotos.pdf", tamanho: 3000, origem: "anexo" }] : [])] } });
+
+  it("remover o documento: “Removendo…” na ficha dele, e a mensagem com o Desfazer, que o traz de volta", async () => {
+    let dentro = true, responde: (v: unknown) => void = () => {};
+    responder(null, caminho => {
+      if (caminho === "/api/notas/envio/7") return COM_DOCUMENTO(dentro);
+      return caminho.startsWith("/api/protocolos/7/pecas/3/") ? new Promise(r => { responde = r; }) : undefined;
+    });
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" }));
+    const ficha = screen.getByText("fotos.pdf").closest("li")!;
+    expect(ficha.textContent).toContain("Removendo…");
+    // so' ela muda; o Enviar espera parado
+    expect(screen.getByText("NFS 2318.pdf").closest("li")!.textContent).not.toContain("Removendo…");
+    expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-busy")).toBeNull();
+    dentro = false;
+    await act(async () => responde({}));
+    const mensagem = screen.getByText("Anexo removido.").closest("[role=status]") as HTMLElement;
+    expect(mensagem.textContent).toContain("fotos.pdf");
+    expect(screen.queryByRole("button", { name: "Remover fotos.pdf do e-mail" })).toBeNull();
+    fireEvent.click(within(mensagem).getByRole("button", { name: "Desfazer" }));
+    // a resposta do Desfazer vem no mesmo canto, desde o clique
+    expect(screen.getByText("Trazendo de volta…")).toBeTruthy();
+    expect(api).toHaveBeenLastCalledWith("/api/protocolos/7/pecas/3/desfazer-remocao", expect.objectContaining({ method: "POST" }));
+    dentro = true;
+    await act(async () => responde({}));
+    expect(screen.getByText("Anexo de volta.")).toBeTruthy();
+    expect(screen.queryByText("Trazendo de volta…")).toBeNull();
+    expect(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })).toBeTruthy();
+  });
+
+  it("o documento que não saiu diz por quê junto das fichas; o Desfazer que o servidor recusa responde na mensagem", async () => {
+    let passo = 0;
+    responder(null, caminho => {
+      if (caminho === "/api/notas/envio/7") return COM_DOCUMENTO(passo < 2);
+      if (caminho.endsWith("/remover")) return ++passo === 1 ? new ApiErro(500, "Falha ao gravar") : {};
+      return caminho.endsWith("/desfazer-remocao") ? new ApiErro(409, "O prazo para desfazer passou") : undefined;
+    });
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" }));
+    expect((await within(screen.getByRole("group", { name: "Anexos do e-mail" })).findByRole("alert")).textContent).toBe("Falha ao gravar");
+    fireEvent.click(screen.getByRole("button", { name: "Remover fotos.pdf do e-mail" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Desfazer" }));
+    const recusa = (await screen.findByText("Não foi possível trazer fotos.pdf de volta")).closest("[role=alert]")!;
+    expect(recusa.textContent).toContain("O prazo para desfazer passou.");
+    expect(within(recusa as HTMLElement).queryByRole("button", { name: "Tentar novamente" })).toBeNull();
   });
 
   it("anexar a regularidade na linha manda o PDF e relê o envio", async () => {
