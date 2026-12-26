@@ -8,7 +8,8 @@ Duas fontes, so' de fatos que o proprio sistema viu:
 - o ENVIO QUE NAO SAIU (`envios_falhos`): o Graph recusou antes de enviar (o e-mail com certeza nao saiu; o "envio
   incerto" nao entra aqui, ele segura a reserva e tem o proprio aviso). Um por objeto (`tipo` + `chave`); quem chama
   `correio.enviar_e_registrar` com `falha=` decide o objeto. O mesmo objeto que sai depois resolve a linha; na cobranca
-  de certidoes, a rodada que sai resolve todas as que ficaram (ela cobra a lista do dia, que inclui a de antes).
+  de certidoes, a rodada que sai resolve todas as que ficaram (ela cobra a lista do dia, que inclui a de antes), e a
+  rodada do dia util sem nada a cobrar tambem.
 
 `situacao(conn, usuario_id)` e' a leitura unica da conta para o avatar, o sino, Minha conta e a Inicio. Nada aqui le ou
 grava token: a recusa vem da excecao, e o detalhe gravado e' a mensagem que a tela ja' mostra.
@@ -26,6 +27,7 @@ log = logging.getLogger("app.falhas_envio")
 # O envio automatico que cobra a lista do dia: a rodada que sai substitui as que nao sairam antes.
 SUBSTITUI_AS_ANTERIORES = {"cobranca_certidoes"}
 COBRANCA = "cobranca_certidoes"
+ETAPAS_DA_NOTA = ("nota", "unico")       # as de `protocolo.ETAPAS_DA_NOTA`, que importa o correio
 DETALHE_MAX = 300
 
 
@@ -125,11 +127,22 @@ def abertas(conn, tipo: str | None = None) -> list[dict]:
 
 
 def superada(conn, falha: dict) -> bool:
-    """O protocolo que depois saiu por fora ou foi descartado: a falha dele segue aberta, mas nao ha' mais o que fazer."""
+    """A falha segue aberta, mas nao ha' mais o que enviar: o protocolo que saiu por fora ou foi descartado, a nota de
+    medicao que ja' passou da protocolacao (registrada a' mao) e a resposta de um pedido do orgao que ja' foi atendido.
+    Conferido na leitura: reaberto o pedido ou desfeita a protocolacao, a falha volta a aparecer."""
+    if falha["tipo"] == "resposta_pedido":
+        from app import respostas_orgao      # import local: respostas_orgao importa este modulo
+        return not respostas_orgao.pedido_aberto(conn, falha["medicao_id"], falha["objeto_id"])
     if falha["tipo"] != "protocolo":
         return False
-    p = conn.execute("SELECT situacao FROM protocolos WHERE id=?", (falha["objeto_id"],)).fetchone()
-    return p is not None and p["situacao"] in ("enviado", "descartado")
+    p = conn.execute("SELECT situacao, etapa FROM protocolos WHERE id=?", (falha["objeto_id"],)).fetchone()
+    if p is None:
+        return False
+    if p["situacao"] in ("enviado", "descartado"):
+        return True
+    m = conn.execute("SELECT estado FROM medicoes WHERE id=?", (falha["medicao_id"],)).fetchone()
+    return (p["etapa"] in ETAPAS_DA_NOTA and m is not None
+            and m["estado"] in ("protocolada", "recebida", "cancelada", "desistida"))
 
 
 # --- a leitura unica --------------------------------------------------------------------------------------

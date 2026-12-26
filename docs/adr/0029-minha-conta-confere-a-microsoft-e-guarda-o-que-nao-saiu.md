@@ -15,7 +15,9 @@ Decidimos seis coisas.
    volta a funcionar: um envio que sai, a conferência boa ou uma conexão nova.
 3. **O e-mail que com certeza não saiu fica guardado** (`envios_falhos`): um por objeto (tipo e chave). O envio
    incerto não entra, porque ele segura a reserva e tem aviso próprio. O mesmo objeto que sai depois resolve a linha.
-   Na cobrança de certidões, a rodada que sai resolve as anteriores, porque cobra a lista do dia inteira. Nada é
+   Na cobrança de certidões, a rodada que sai resolve as anteriores, porque cobra a lista do dia inteira; a rodada do
+   dia útil sem nada a cobrar também as resolve. A falha do que já se resolveu por outro caminho (protocolo por fora ou
+   à mão, pedido do órgão já atendido) deixa de aparecer. Nada é
    reenviado sozinho: o sino (e, para a administração, Administração › Envios) leva a cada um. Nenhum token ou segredo
    é gravado. `falhas_envio.situacao` é a leitura única para o avatar, o sino, Minha conta e a Início.
 4. **O avatar do topo acende** (decisão 5): vermelho com "Precisa reconectar", amarelo com "Não conectada". A

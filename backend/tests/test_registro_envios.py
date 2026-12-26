@@ -149,6 +149,19 @@ def test_o_que_nao_saiu_vem_primeiro_ate_se_resolver(conn, base):
     assert "rodada" not in cobranca and saiu["tipo"] == "espelho" and "falha" not in saiu
 
 
+def test_nota_protocolada_a_mao_depois_da_falha_sai_dos_nao_enviados(conn, base):
+    from app import falhas_envio
+    with db.mutacao(conn):
+        pid = conn.execute("INSERT INTO protocolos (contrato_id, etapa, natureza, usuario_id) VALUES "
+                           "(?, 'nota', 'execucao', ?)", (base["cid"], base["uid"])).lastrowid
+    falhas_envio.registrar(conn, base["uid"], "protocolo", f"protocolo:{pid}", "Nota da 14ª", "reconectar",
+                           contrato_id=base["cid"], medicao_id=base["mid"], objeto_id=pid)
+    for estado, visiveis in (("nota_emitida", 1), ("protocolada", 0), ("recebida", 0), ("nota_emitida", 1)):
+        with db.mutacao(conn):
+            conn.execute("UPDATE medicoes SET estado=? WHERE id=?", (estado, base["mid"]))
+        assert len(registro_envios.listar(conn, "7")["envios"]) == visiveis, estado
+
+
 def test_rota_dos_envios_so_para_admin(client, conn, base):
     for perfil, status in (("engenharia", 403), ("admin", 200)):
         r = client.post("/api/auth/login", json={"email": f"{perfil}@exemplo.com.br", "senha": SENHA})

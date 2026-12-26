@@ -295,6 +295,36 @@ def test_cobranca_recusada_pela_microsoft_aparece_igual_no_sino_no_cartao_e_em_e
     conn.close()
 
 
+def test_dia_util_sem_nada_a_cobrar_fecha_as_cobrancas_que_nao_sairam(client, eng, monkeypatch):
+    """As certidoes foram renovadas antes de a cobranca sair: a rodada do dia substitui as anteriores mesmo sem
+    e-mail. Fora do dia util, antes das 8h ou com certidao a renovar, a falha continua aberta."""
+    from app import cobranca_certidoes, monitoramento, registro_envios
+    conn = db.get_conn()
+    with db.mutacao(conn):
+        conn.execute("INSERT INTO cadastro_geral (chave, valor) VALUES ('cobranca_certidoes', ?)",
+                     (json.dumps({"para": ["resp@exemplo.com.br"], "enviada_por": [eng["email"]]}),))
+    falhas_envio.registrar(conn, eng["id"], "cobranca_certidoes", "renovar 2026-11-30", "Certidões", "erro")
+    falhas_envio.registrar(conn, eng["id"], "protocolo", "protocolo:3", "Nota", "reconectar")
+    a_renovar = [{"tipo_id": conn.execute("SELECT id FROM certidao_tipos LIMIT 1").fetchone()[0],
+                  "entidade_id": conn.execute("SELECT id FROM entidades LIMIT 1").fetchone()[0], "entidade": "Empresa",
+                  "tipo": "FGTS", "situacao": "faltando", "validade": None, "proximo_protocolo": None, "link_emissao": None}]
+    monkeypatch.setattr(cobranca_certidoes.documentos, "renovar_agora", lambda conn, hoje: a_renovar)
+    _token_recusado(monkeypatch)
+    assert cobranca_certidoes.rodada(conn, datetime.datetime(2026, 12, 1, 9)) == []
+    assert len(falhas_envio.abertas(conn, "cobranca_certidoes")) == 2      # com certidao a renovar, segue aberta
+    a_renovar.clear()
+    for cedo in (datetime.datetime(2026, 12, 2, 7), datetime.datetime(2026, 12, 5, 9)):      # antes das 8h; sabado
+        cobranca_certidoes.rodada(conn, cedo)
+    assert len(falhas_envio.abertas(conn, "cobranca_certidoes")) == 2
+    assert cobranca_certidoes.rodada(conn, datetime.datetime(2026, 12, 2, 9)) == []
+    assert [f["tipo"] for f in falhas_envio.abertas(conn)] == ["protocolo"]
+    falhas_envio.limpar_recusa(conn, eng["id"])
+    e = next(s for s in monitoramento.situacao(conn)["servicos"] if s["chave"] == "emails")
+    assert (e["nivel"], e["linhas"][0]["nao_enviados"]) == ("ok", 0)
+    assert not any(x["tipo"] == "certidao" for x in registro_envios.listar(conn, "7")["envios"])
+    conn.close()
+
+
 def test_cobranca_que_falha_com_a_conta_boa_tambem_marca_o_cartao(client, eng):
     from app import monitoramento
     conn = db.get_conn()

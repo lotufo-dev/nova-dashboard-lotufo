@@ -2,9 +2,10 @@
 
 No maximo um e-mail por dia util (segunda a sexta, fora feriado de `feriados.py`), na primeira rodada a partir das
 08:00 (Cuiaba), so' com a lista "Renovar agora" (`documentos.renovar_agora`: certidao vencida, nunca anexada ou que
-vence ate' o proximo protocolo previsto). Lista vazia nao gera e-mail. O dia e' reservado em
-`cobranca_certidoes_envios` ANTES de o e-mail sair (motivo `renovar AAAA-MM-DD`), entao reinicio do servidor ou duas
-rodadas juntas nao repetem; a reserva so' e' desfeita quando o e-mail com certeza nao saiu.
+vence ate' o proximo protocolo previsto). Lista vazia nao gera e-mail e fecha as cobrancas anteriores que nao sairam
+(docs/adr/0029). O dia e' reservado em `cobranca_certidoes_envios` ANTES de o e-mail sair (motivo `renovar
+AAAA-MM-DD`), entao reinicio do servidor ou duas rodadas juntas nao repetem; a reserva so' e' desfeita quando o e-mail
+com certeza nao saiu.
 
 Destinatario e logins de quem envia vem do cadastro (geral.yaml, `cobranca_certidoes`, issue #110); sem eles, ou sem
 conta Microsoft conectada, so' registra no log. `listas` continua servindo a tela Inicio e nao decide mais o e-mail.
@@ -16,7 +17,7 @@ import threading
 import time
 from html import escape
 
-from app import correio, db, documentos, entidades, feriados, graph, tempo
+from app import correio, db, documentos, entidades, falhas_envio, feriados, graph, tempo
 
 log = logging.getLogger("app.cobranca_certidoes")
 
@@ -149,7 +150,10 @@ def rodada(conn, agora_local: datetime.datetime) -> list[str]:
     if _ja_saiu(conn, motivo):                                      # um por dia; o controle esta' no banco
         return []
     itens = documentos.renovar_agora(conn, hoje)
-    if not itens:
+    if not itens:                                                   # nada a cobrar: as que nao sairam perderam o objeto
+        if falhas_envio.abertas(conn, falhas_envio.COBRANCA):
+            with db.mutacao(conn):
+                falhas_envio.resolver(conn, falhas_envio.COBRANCA, motivo)
         return []
     assunto = f"Certidões a renovar ({len(itens)})"
     return [assunto] if _enviar(conn, motivo, assunto, _corpo(itens), itens) else []
