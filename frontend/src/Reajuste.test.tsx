@@ -1,7 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Reajuste from "./Reajuste";
+import { ApiErro } from "./api";
 import { brl } from "./formato";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 
 // a celula da tabela por competencia leva o valor sem o "R$" (o titulo diz a moeda)
 const rs = (centavos: number) => brl(centavos).replace(/R\$\s/, "");
@@ -677,5 +679,52 @@ describe("Reajuste", () => {
     const [, opcoes] = api.mock.calls.find(c => c[0] === "/api/pleitos/10/respostas")!;
     expect(JSON.parse(opcoes.body)).toEqual({ resultado: "sem_efeito", data: "2026-10-21",
       documento: "Registro errado", texto: "Lançado no pleito errado" });
+  });
+
+  // 25/12/2026: o botao so' ficava cinza, e o formulario sumia sem dizer que a resposta entrou
+  describe("o retorno de registrar a resposta do órgão", () => {
+    async function preencher(gravar: () => Promise<unknown>, resultado = "indeferido", extra: Record<string, unknown> = {}) {
+      Element.prototype.scrollIntoView = vi.fn();
+      api.mockImplementation(async (caminho: string) => caminho.endsWith("/reajuste")
+        ? { ciclos: [{ ...cicloPendente(10), ...extra }], pleitos: [enviado({ id: 10, numero_oficio: "CT-122-LT-2026", enviado_em: "2026-06-15" })] }
+        : caminho.endsWith("/respostas") ? gravar() : { instrumentos: [] });
+      render(<ProvedorMensagens><Reajuste contratoId={7} podeEditar /></ProvedorMensagens>);
+      fireEvent.click(await screen.findByRole("button", { name: "Registrar resposta do órgão" }));
+      const form = screen.getByRole("form", { name: "Resposta do órgão ao pleito CT-122-LT-2026" });
+      for (const [campo, value] of [["Resposta", resultado], ["Data", "2026-10-20"], ["Documento", "Ofício 77/2026"], ["Texto", "Índice não previsto"]]) {
+        fireEvent.change(within(form).getByLabelText(campo), { target: { value } });
+      }
+      fireEvent.click(within(form).getByRole("button", { name: "Registrar resposta" }));
+      return form;
+    }
+    const gravacoes = () => api.mock.calls.filter(c => c[0] === "/api/pleitos/10/respostas");
+
+    it("gira em “Registrando…”, não registra duas e confirma o que entrou e em qual pleito", async () => {
+      let responder!: (v: unknown) => void;
+      const form = await preencher(() => new Promise(ok => { responder = ok; }));
+      const girando = within(form).getByRole("button", { name: "Registrando…" });
+      expect(girando.querySelector(".k-girador")).not.toBeNull();
+      expect((within(form).getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(girando);
+      fireEvent.submit(form);
+      expect(gravacoes()).toHaveLength(1);
+      await act(async () => { responder({ id: 3 }); });
+      const aviso = (await screen.findByText("Resposta do órgão registrada.")).closest<HTMLElement>(".k-toast")!;
+      expect(aviso.querySelector(".k-toast__texto")!.textContent).toBe("CT-122-LT-2026: indeferido em 20/10/2026.");
+    });
+
+    it("sem efeito: diz que a resposta de antes foi anulada", async () => {
+      await preencher(async () => ({ id: 4 }), "sem_efeito", { situacao: "indeferido", dias: null, resposta: indeferimento });
+      const aviso = (await screen.findByText("Resposta do órgão anulada.")).closest<HTMLElement>(".k-toast")!;
+      expect(aviso.querySelector(".k-toast__texto")!.textContent).toBe("CT-122-LT-2026");
+    });
+
+    it("recusada, o motivo fica junto do botão, com o que foi preenchido", async () => {
+      const form = await preencher(() => Promise.reject(new ApiErro(422, "Data da resposta anterior ao envio do pleito")));
+      const recusa = await within(form).findByRole("alert");
+      expect(recusa.textContent).toBe("Data da resposta anterior ao envio do pleito");
+      expect(recusa.nextElementSibling!.contains(within(form).getByRole("button", { name: "Registrar resposta" }))).toBe(true);
+      expect((within(form).getByLabelText("Documento") as HTMLInputElement).value).toBe("Ofício 77/2026");
+    });
   });
 });

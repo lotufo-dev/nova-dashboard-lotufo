@@ -8,6 +8,8 @@ import { Link } from "./Link";
 import { fmtCompetencia as mesAno, fmtDataPura } from "./tempo";
 import { brl, fmtPercentualDoCadastro } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
+import { Botao } from "./medicaoKit";
+import { useMensagem } from "./mensagemFlutuante";
 import { partesDoEnvio, pleitoEmLinha } from "./Prazos";
 import { Aviso, CabecaCartao, Campo, Carregando, Falha, Selo, Vazio, type TomSelo } from "./pecasKit";
 
@@ -122,19 +124,23 @@ function FormResposta({ pleito, anulavel, aoGravar, aoCancelar }: { pleito: Plei
   const [texto, setTexto] = useState("");
   const [erro, setErro] = useState("");
   const [gravando, setGravando] = useState(false);
+  const avisar = useMensagem();
   const id = `resposta-${pleito.id}`;
   async function gravar(e: React.FormEvent) {
     e.preventDefault();
+    if (gravando || !resultado) return;
     setGravando(true); setErro("");
     try {
       await api(`/api/pleitos/${pleito.id}/respostas`, { method: "POST",
         body: JSON.stringify({ resultado, data, documento, texto }) });
+      const oficio = pleito.numero_oficio ?? undefined;
+      avisar(resultado === "sem_efeito" ? { titulo: "Resposta do órgão anulada.", texto: oficio }
+        : { titulo: "Resposta do órgão registrada.", texto: `${oficio ? `${oficio}: ` : ""}${RESULTADO_RESPOSTA[resultado].toLowerCase()} em ${fmtDataPura(data)}.` });
       aoGravar();
     } catch (er) { setErro(mensagemDeErro(er)); } finally { setGravando(false); }
   }
   return (
     <form className="k-form" onSubmit={gravar} aria-label={`Resposta do órgão ao pleito ${pleito.numero_oficio ?? "sem número"}`}>
-      {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
       <div className="k-form__grade k-form__grade--2">
         <Campo rotulo="Resposta" variante="lista">
           <select id={`${id}-resultado`} value={resultado} required
@@ -156,11 +162,10 @@ function FormResposta({ pleito, anulavel, aoGravar, aoCancelar }: { pleito: Plei
           <textarea id={`${id}-texto`} rows={2} maxLength={2000} value={texto} onChange={e => setTexto(e.target.value)} required />
         </Campo>
       </div>
+      {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
       <div className="k-botao-lista">
-        <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={aoCancelar}>Cancelar</button>
-        <button type="submit" className="k-botao k-botao--cheio k-botao--pequeno" disabled={gravando} aria-busy={gravando || undefined}>
-          Registrar resposta
-        </button>
+        <Botao pequeno onClick={aoCancelar} disabled={gravando}>Cancelar</Botao>
+        <Botao type="submit" tom="cheio" pequeno ocupado={gravando} gerundio="Registrando…">Registrar resposta</Botao>
       </div>
     </form>
   );
