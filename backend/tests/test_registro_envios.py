@@ -138,14 +138,16 @@ def test_o_que_nao_saiu_vem_primeiro_ate_se_resolver(conn, base):
     for pid in pids:
         falhas_envio.registrar(conn, base["uid"], "protocolo", f"protocolo:{pid}", "Nota da 14ª", "reconectar",
                                "a Microsoft recusou", contrato_id=base["cid"], medicao_id=base["mid"], objeto_id=pid)
-    falhas_envio.registrar(conn, base["uid"], "cobranca_certidoes", "renovar 2026-10-01", "Certidões", "erro", "fora do ar")
+    falhas_envio.registrar(conn, base["uid"], "cobranca_certidoes", "renovar 2026-10-01", "Certidões", "erro",
+                           "Graph inacessível (URLError)")
     with db.mutacao(conn):
         conn.execute("UPDATE envios_falhos SET ultima_em=? WHERE tipo='cobranca_certidoes'", (_carimbo(60),))
     nota, cobranca, saiu = registro_envios.listar(conn, "7")["envios"]
     assert (nota["tipo"], nota["codigo"], nota["obra_numero"], nota["para"]) == ("nota", "protocolo", "082/2025", [])
     assert [m["medicao_id"] for m in nota["medicoes"]] == [base["mid"]]
     assert (nota["falha"]["motivo"], nota["falha"]["tentativas"]) == ("reconectar", 1)
-    assert (cobranca["tipo"], cobranca["assunto"], cobranca["falha"]["texto"]) == ("certidao", "Certidões", "fora do ar")
+    assert (cobranca["tipo"], cobranca["assunto"], cobranca["falha"]["texto"]) == \
+        ("certidao", "Certidões", "O serviço de e-mail não respondeu.")
     assert "rodada" not in cobranca and saiu["tipo"] == "espelho" and "falha" not in saiu
 
 

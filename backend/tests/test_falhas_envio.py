@@ -314,6 +314,39 @@ def test_motivo_em_envios_so_manda_reconectar_enquanto_a_conta_precisa(client, e
     conn.close()
 
 
+@pytest.mark.parametrize("detalhe, texto", [
+    ("Login Microsoft inacessível (URLError)", "O serviço de e-mail não respondeu."),
+    ("Login Microsoft respondeu HTTP 503", "O serviço de e-mail não respondeu."),
+    ("Graph inacessível (TimeoutError)", "O serviço de e-mail não respondeu."),
+    ("Graph respondeu HTTP 502 ao enviar o e-mail", "O serviço de e-mail não respondeu."),
+    ("Graph respondeu HTTP 429 ao enviar o e-mail", "O serviço de e-mail recusou o envio."),
+    ("Graph respondeu HTTP 403 ao enviar o e-mail", "A Microsoft recusou a conta de quem envia."),
+    ("Sua conta Microsoft não está conectada: conecte em Minha conta", "A conta de quem envia não estava conectada."),
+    ("Microsoft 365 não configurado neste servidor (DASH_GRAPH_CLIENT_ID)",
+     "O envio de e-mail não está configurado neste servidor."),
+    ("KeyError: 'id'", "O envio pelo serviço de e-mail falhou; o detalhe está no log do servidor."),
+    (None, "O envio pelo serviço de e-mail falhou; o detalhe está no log do servidor.")])
+def test_motivo_em_envios_sem_texto_tecnico(client, eng, detalhe, texto):
+    """A falha gravada guarda o texto tecnico; a tela recebe a frase da pessoa, inclusive das falhas ja' gravadas."""
+    from app import registro_envios
+    conn = db.get_conn()
+    falhas_envio.registrar(conn, eng["id"], "cobranca_certidoes", "renovar 2026-12-01", "Certidões", "erro", detalhe)
+    assert registro_envios.listar(conn, "7")["envios"][0]["falha"]["texto"] == texto
+    assert falhas_envio.abertas(conn)[0]["detalhe"] == detalhe
+    conn.close()
+
+
+def test_motivo_da_conta_que_nao_estava_conectada_diz_o_que_falta_so_enquanto_falta(client, eng):
+    from app import registro_envios
+    conn = db.get_conn()
+    falhas_envio.registrar(conn, eng["id"], "cobranca_certidoes", "renovar 2026-12-01", "Certidões", "erro",
+                           "Sua conta Microsoft não está conectada: conecte em Minha conta")
+    correio.arquivo_token(eng["id"]).unlink()
+    assert registro_envios.listar(conn, "7")["envios"][0]["falha"]["texto"] == \
+        "A conta de quem envia não estava conectada: a pessoa precisa conectar em Minha conta."
+    conn.close()
+
+
 def test_dia_util_sem_nada_a_cobrar_fecha_as_cobrancas_que_nao_sairam(client, eng, monkeypatch):
     """As certidoes foram renovadas antes de a cobranca sair: a rodada do dia substitui as anteriores mesmo sem
     e-mail. Fora do dia util, antes das 8h ou com certidao a renovar, a falha continua aberta."""

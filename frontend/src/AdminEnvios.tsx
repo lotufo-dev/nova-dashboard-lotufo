@@ -63,7 +63,7 @@ function JanelaEnvio({ e, nomeTipo, ir, aoFechar }: { e: Envio; nomeTipo: string
   let itens: [string, ReactNode][];
   if (e.falha) {
     itens = [["Tipo", <>{nomeTipo} <SeloP tom="ruim">Não enviado</SeloP></>],
-             ["Motivo", e.falha.texto ?? "—"],
+             ["Motivo", e.falha.texto],
              ["Última tentativa", quando(e)], ["Tentativas", String(e.falha.tentativas)], ["Conta", e.conta ?? "—"],
              ["Assunto", e.assunto ?? "—"], ["Obra e medição", obraMed]];
   } else if (e.meio === "externo") {

@@ -527,7 +527,7 @@ export type Envio = {
   observacao?: string | null; numero_protocolo?: string | null; arquivo?: boolean; meio_externo?: string | null;
   versao?: number | null; registrado_em?: string | null;
   // o e-mail que nao saiu e ainda nao se resolveu (`falhas_envio`); `texto` e' o motivo pronto para a tela
-  falha?: { motivo: "reconectar" | "erro"; texto: string | null; tentativas: number; primeira_em: string };
+  falha?: { motivo: "reconectar" | "erro"; texto: string; tentativas: number; primeira_em: string };
 };
 export type RespostaEnvios = { periodo: "30" | "7" | "todo"; desde: string | null; ate: string; tipos: { id: string; nome: string }[];
                                envios: Envio[] };

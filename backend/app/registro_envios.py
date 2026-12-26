@@ -22,11 +22,17 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 
-from app import correio, falhas_envio, medicao_planilhas, medicoes, nome_obra, tempo
+from app import copia_dono_envio, correio, falhas_envio, graph, medicao_planilhas, medicoes, nome_obra, tempo
 
-RECUSOU_A_CONTA = "A Microsoft recusou a conta de quem envia"
-PRECISA_RECONECTAR = ": a pessoa precisa reconectar em Minha conta."
+# O motivo do e-mail que nao saiu, na frase da tela: o texto tecnico fica em `envios_falhos` e no log
+RECUSOU_A_CONTA, RECONECTAR = "A Microsoft recusou a conta de quem envia", "reconectar"
+SEM_CONEXAO, CONECTAR = "A conta de quem envia não estava conectada", "conectar"
+_FRASE = {copia_dono_envio.SERVICO_FORA: "O serviço de e-mail não respondeu.",
+          copia_dono_envio.SERVICO_RECUSOU: "O serviço de e-mail recusou o envio."}
+SEM_MICROSOFT = "O envio de e-mail não está configurado neste servidor."
+FALHOU = "O envio pelo serviço de e-mail falhou; o detalhe está no log do servidor."
 
 # O grupo da tela de cada tipo gravado em `envios.tipo` (o codigo `copia_dono` fica: a tela o chama "Cópia de
 # segurança por e-mail", decisao de 03/12/2026)
@@ -212,10 +218,17 @@ def _precisa_reconectar(conn, usuario_id: int | None) -> bool:
             or falhas_envio.situacao_da_conta(conn, usuario_id)["recusada_em"] is not None)
 
 
-def _motivo_da_falha(conn, f: dict) -> str | None:
-    if f["motivo"] != "reconectar":
-        return f["detalhe"]
-    return RECUSOU_A_CONTA + (PRECISA_RECONECTAR if _precisa_reconectar(conn, f["usuario_id"]) else ".")
+def _motivo_da_falha(conn, f: dict) -> str:
+    """Traduzido na leitura (vale para as falhas ja' gravadas), pela mesma triagem da copia de seguranca por e-mail."""
+    detalhe = f["detalhe"] or ""
+    if detalhe.startswith("Microsoft 365 não configurado"):
+        return SEM_MICROSOFT
+    http = re.match(r"Graph respondeu HTTP (\d{3})", detalhe)
+    causa = copia_dono_envio.motivo(graph.ErroGraph(detalhe, status=int(http[1]) if http else None))
+    if f["motivo"] == "reconectar" or causa == copia_dono_envio.RECONECTAR:
+        frase, falta = (SEM_CONEXAO, CONECTAR) if "não está conectada" in detalhe else (RECUSOU_A_CONTA, RECONECTAR)
+        return frase + (f": a pessoa precisa {falta} em Minha conta." if _precisa_reconectar(conn, f["usuario_id"]) else ".")
+    return _FRASE.get(causa, FALHOU)
 
 
 def _nao_enviados(conn, obras: _Obras) -> list[dict]:
