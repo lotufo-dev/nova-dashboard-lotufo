@@ -701,7 +701,7 @@ def mais_nova_que_a_resposta(conn, medicao_id: int, recebida_em: str) -> int | N
     A resposta pode ser lida muito depois de escrita (conta desconectada, conversa lida por outra pessoa): a planilha
     dela nao vira versao sozinha por cima de uma revisao que saiu, ou de outra resposta que chegou, depois. A 1a versao
     nao conta: a conversa nasce com o envio dela. O envio por fora so' tem o dia: a resposta do mesmo dia, de antes do
-    registro, tambem espera a escolha de quem opera."""
+    registro, tambem espera a escolha de quem opera (`mesmo_dia_do_envio_por_fora`)."""
     from app import planilha_envio
     v = versoes(conn, medicao_id)[-1:]
     if not v or v[0]["versao"] == 1:
@@ -718,6 +718,18 @@ def mais_nova_que_a_resposta(conn, medicao_id: int, recebida_em: str) -> int | N
     dia, dia_do_envio = tempo.para_local(chegou).date().isoformat(), fora[-1]["enviado_em"][:10]
     antes = dia < dia_do_envio or (dia == dia_do_envio and chegou <= _em_utc(fora[-1]["registrado_em"]))
     return v["versao"] if antes else None
+
+
+def mesmo_dia_do_envio_por_fora(conn, medicao_id: int, recebida_em: str) -> bool:
+    """A resposta e' do dia em que a versao vigente saiu por fora, sem hora: o orgao pode ter respondido antes ou depois de
+    recebe-la, e a tela nao afirma nenhum dos dois."""
+    from app import planilha_envio
+    v = versoes(conn, medicao_id)[-1:]
+    if not v or v[0]["fato"] in (FATO_RECEBIDA, FATO_ENVIADA):
+        return False
+    fora = [e for e in planilha_envio.envios(conn, medicao_id)
+            if e["origem"] == "externo" and e["versao"] == v[0]["versao"] and e["enviado_em"]]
+    return bool(fora) and tempo.para_local(_em_utc(recebida_em)).date().isoformat() == fora[-1]["enviado_em"][:10]
 
 
 def usar_recebida(conn, usuario_id: int | None, medicao_id: int, anexo_id: int,

@@ -65,6 +65,8 @@ export type PlanilhaDaResposta = {
   baixada: boolean;
   /** a versao vigente, quando ela e' posterior a esta resposta: a planilha so' vira versao pelo botao */
   chegou_antes_da?: number | null;
+  /** a versao vigente, quando ela saiu por fora no dia desta resposta: nao se sabe qual veio antes */
+  mesmo_dia_da?: number | null;
 };
 
 /** Disparado na janela quando uma leitura registrou resposta nova: a tela aberta rele a lista dela. */

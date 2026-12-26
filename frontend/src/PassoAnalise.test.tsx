@@ -390,6 +390,16 @@ describe("Planilha na resposta do órgão (issue #954)", () => {
     expect(within(lista).getByRole("button", { name: "Usar como versão" })).toBeTruthy();
   });
 
+  it("a do dia em que a versão saiu por fora não diz que chegou antes: pede para conferir", async () => {
+    api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao" ? resposta([
+      { ...PL, id: 7, nome: "Planilha revisada.xlsx", versao: null, valor_lido_centavos: 1_234_567, chegou_antes_da: null, mesmo_dia_da: 2 }]) : { processos: [] });
+    ver(ENVIADA);
+    const lista = await screen.findByRole("list", { name: "Respostas por e-mail" });
+    expect(within(lista).getByText("Chegou no dia do envio da versão 2: confira qual vale")).toBeTruthy();
+    expect(within(lista).queryByText(/Chegou antes/)).toBeNull();
+    expect(within(lista).getByRole("button", { name: "Usar como versão" })).toBeTruthy();
+  });
+
   it("a que não foi baixada (grande demais) fica só com o nome e o motivo, sem Baixar e sem botão", async () => {
     api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao" ? resposta([
       { ...PL, id: 7, nome: "Planilha revisada.xlsx", versao: null, baixada: false, tamanho: 0,

@@ -94,13 +94,16 @@ def _planilhas(conn, resposta_ids: list[int]) -> dict[int, list[dict]]:
                           f"ON p.id=rp.planilha_id WHERE rp.resposta_id IN ({marcas}) ORDER BY rp.id", resposta_ids):
         a = dict(r)
         recusa = None if a["versao"] else medicao_planilhas.recusa_da_recebida(conn, a["medicao_id"], a)
+        # a planilha que se pode usar, mas e' de uma resposta anterior a' versao vigente, ou do mesmo dia do envio dela por
+        # fora: a tela diz qual versao e' e em qual dos dois casos esta'
+        nova = medicao_planilhas.mais_nova_que_a_resposta(conn, a["medicao_id"], a["recebida_em"]) \
+            if a["versao"] is None and recusa is None else None
+        mesmo_dia = nova is not None and medicao_planilhas.mesmo_dia_do_envio_por_fora(conn, a["medicao_id"], a["recebida_em"])
         por_resposta.setdefault(a["resposta_id"], []).append({
             "id": a["id"], "nome": a["nome"], "tamanho": a["tamanho"], "versao": a["versao"],
             "baixada": a["arquivo"] is not None,
             "valor_lido_centavos": a["valor_lido_centavos"], "motivo": a["motivo"], "recusa": recusa,
-            # a planilha que se pode usar, mas e' de uma resposta anterior a' versao vigente: a tela diz qual
-            "chegou_antes_da": medicao_planilhas.mais_nova_que_a_resposta(conn, a["medicao_id"], a["recebida_em"])
-            if a["versao"] is None and recusa is None else None})
+            "chegou_antes_da": None if mesmo_dia else nova, "mesmo_dia_da": nova if mesmo_dia else None})
     return por_resposta
 
 

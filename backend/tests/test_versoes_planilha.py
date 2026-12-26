@@ -371,11 +371,28 @@ def test_resposta_anterior_a_revisao_registrada_por_fora_nao_passa_por_cima(api,
                      recebida_em=(registro - datetime.timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))
     [nova] = _ler(cl)
     assert [v[0] for v in _versoes_da(cl, mid)] == [1, 2]
-    assert (nova["planilhas"][0]["versao"], nova["planilhas"][0]["chegou_antes_da"]) == (None, 2)
+    # o orgao pode ter respondido ja' com a revisao em maos: a tela nao diz que a resposta chegou antes dela
+    p = nova["planilhas"][0]
+    assert (p["versao"], p["chegou_antes_da"], p["mesmo_dia_da"]) == (None, None, 2)
     _anexar_resposta(tmp_path, conversa, "002", _planilha_lida(v=11_400.00, rj=570.0), "Nova.xlsx",
                      recebida_em=(registro + datetime.timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))
     _ler(cl)
     assert _versoes_da(cl, mid)[-1] == (3, "recebida", 11_400_00)
+
+
+def test_resposta_de_dia_anterior_ao_envio_por_fora_chegou_antes(api, tmp_path):
+    from app import tempo
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _revisar(cl, mid, "11.500,00")
+    hoje = tempo.hoje_local()
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": hoje.isoformat(), "meio": "Balcão"})
+    assert r.status_code == 201, r.text
+    _anexar_resposta(tmp_path, conversa, "001", _planilha_lida(v=11_000.00, rj=550.0), "Antiga.xlsx",
+                     recebida_em=f"{(hoje - datetime.timedelta(days=1)).isoformat()}T15:00:00Z")
+    [nova] = _ler(cl)
+    p = nova["planilhas"][0]
+    assert (p["versao"], p["chegou_antes_da"], p["mesmo_dia_da"]) == (None, 2, None)
 
 
 # --- comparacao entre duas versoes quaisquer (P35) ----------------------------------------------------------------
