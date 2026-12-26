@@ -124,6 +124,10 @@ def redirecionamento() -> str | None:
 # o envio de teste redirecionado (`envios` v) nao foi ao orgao: a conversa, os destinatarios e os anexos dele nao contam
 NAO_REDIRECIONADO = ("NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.acao='correio.envio' AND a.entidade='envio' "
                      "AND a.entidade_id=CAST(v.id AS TEXT) AND json_extract(a.depois, '$.redirecionado_para') IS NOT NULL)")
+# a resposta mandada antes de o sistema so' citar a si mesmo (sem `reserva` na auditoria) pode trazer outra mensagem citada
+SO_CITA_O_SISTEMA = ("NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.acao='correio.envio' AND a.entidade='envio' "
+                     "AND a.entidade_id=CAST(v.id AS TEXT) AND json_extract(a.depois, '$.na_conversa')=1 "
+                     "AND json_extract(a.depois, '$.reserva') IS NULL)")
 
 
 def registrar_envio(conn, usuario_id: int, tipo: str, remetente: str, para: list[str],
@@ -643,7 +647,7 @@ def _enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: 
     if conversa:
         c.mensagens_do_sistema = frozenset(r[0] for r in conn.execute(
             f"SELECT v.mensagem_id FROM envios v WHERE v.conversa_id=? AND v.mensagem_id IS NOT NULL "
-            f"AND {NAO_REDIRECIONADO}", (conversa,)))
+            f"AND {NAO_REDIRECIONADO} AND {SO_CITA_O_SISTEMA}", (conversa,)))
     remetente = c.remetente()
     # Quem envia nao vai em copia de si mesmo: compara com a conta do Outlook, nao com o login (09/10/2026).
     copia = [x for x in copia if x.lower() != (remetente or "").lower()]

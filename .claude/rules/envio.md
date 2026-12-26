@@ -95,7 +95,8 @@ paths:
   da pessoa também guarda mensagem interna (o pedido encaminhado a um colega, a resposta dele), e responder a ela
   levaria o texto ao órgão. Sem o e-mail do sistema nessa caixa, com a resposta recusada pelo
   Graph (4xx) ou com o Exchange pondo o rascunho em outra conversa, saem como e-mail novo, e a auditoria, a linha do
-  tempo e a mensagem da tela dizem qual foi. O envio de teste redirecionado não serve de conversa. O complemento leva
+  tempo e a mensagem da tela dizem qual foi. O envio de teste redirecionado não serve de conversa, nem a resposta
+  registrada sem a `reserva` na auditoria (de antes de só o e-mail do sistema ir citado). O complemento leva
   só os documentos que nenhum e-mail da medição levou, e não sai se a última versão foi enviada por fora.
   O pedido do órgão que chega na conversa da nota (#1017) se responde com "Responder com documento"
   (`resposta_pedido.py`): o mesmo caminho do complemento, com tipo próprio (`resposta_pedido`), para o complemento

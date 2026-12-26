@@ -9,7 +9,7 @@ import pytest
 from app import correio, db, envio_reserva, tempo
 from tests.test_api_planilha_envio import (_corpo, _enviada, _fora, _linha, _medicao, _peca, _planilha, _resposta_simulada,
                                            _revisar, _usuario, api)  # noqa: F401 (fixture)
-from tests.test_correio import caixa_com_recado_interno, conferir_que_o_recado_nao_foi
+from tests.test_correio import _msg, caixa_com_recado_interno, conferir_que_o_recado_nao_foi
 from tests.test_envio_reserva import CorreioFalso
 
 
@@ -110,6 +110,28 @@ def test_o_recado_de_um_colega_na_conversa_nao_vai_citado_ao_orgao(api, tmp_path
         _foto(cl, mid)
         _, corpo = _complemento(cl, mid)
         r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 200 and r.json()["na_conversa"] is True, r.text
+    conferir_que_o_recado_nao_foi(graph_falso)
+
+
+def test_a_resposta_mandada_antes_de_so_citar_o_sistema_nao_e_respondida(api, tmp_path, monkeypatch):
+    """O complemento registrado sem a `reserva` na auditoria e' de antes de a resposta citar so' o e-mail do sistema: o
+    corpo dele em Enviados pode trazer outra mensagem. O seguinte responde ao primeiro e-mail, que nao cita ninguem."""
+    cl, cid, _ = api
+    mid, eid, conversa = _enviada(cl, cid)
+    graph_falso = caixa_com_recado_interno(monkeypatch, tmp_path, conversa,
+                                           _linha("SELECT mensagem_id FROM envios WHERE id=?", eid)["mensagem_id"])
+    conn = db.get_conn()
+    antigo = correio.registrar_envio(conn, 1, "complemento", "maria@l.com", ["protocolo@orgao-a.exemplo.com.br"], [],
+                                     "RE: x", "<antigo@x>", [], conversa_id=conversa, na_conversa=True)
+    conn.execute("INSERT INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (antigo, mid))
+    conn.commit()
+    conn.close()
+    graph_falso.mensagens.append(_msg("ANTIGO", "2026-11-20T09:00:00Z", "maria@l.com",
+                                      "Segue o complemento.<div>Recado interno.</div>", conversa, "<antigo@x>"))
+    _foto(cl, mid)
+    _, corpo = _complemento(cl, mid)
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
     assert r.status_code == 200 and r.json()["na_conversa"] is True, r.text
     conferir_que_o_recado_nao_foi(graph_falso)
 
