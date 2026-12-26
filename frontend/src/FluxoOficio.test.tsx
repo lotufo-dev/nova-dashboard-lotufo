@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import { CartaoPleito, type Pleito } from "./FluxoOficio";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { ir } from "./rota";
@@ -168,5 +169,109 @@ describe("Descartar o ofício", () => {
     fireEvent.click(confirmar);
     await waitFor(() => expect(aoMudar).toHaveBeenCalled());
     expect(api).toHaveBeenCalledWith("/api/pleitos/4/descartar", { method: "POST", body: JSON.stringify({ motivo: "Carta enviada por fora" }) });
+  });
+});
+
+/** O servidor que responde quando o teste manda, um pedido por vez. */
+function espera<T = unknown>() {
+  let responder!: (v: T) => void, recusar!: (e: unknown) => void;
+  const pedido = new Promise<T>((ok, erro) => { responder = ok; recusar = erro; });
+  return { pedido, responder: (v: T) => act(async () => { responder(v); }), recusar: (e: unknown) => act(async () => { recusar(e); }) };
+}
+const naTela = (p: Pleito, aoMudar: () => void = () => {}) =>
+  render(<ProvedorMensagens><CartaoPleito p={p} podeEditar aoMudar={aoMudar} /></ProvedorMensagens>);
+const botao = (nome: string | RegExp) => screen.getByRole("button", { name: nome }) as HTMLButtonElement;
+const RASCUNHO: Pleito = { ...PLEITO, situacao: "rascunho", assinado_arquivo: null, conferencia: null, montado_paginas: null, nome_documento: null };
+
+// 25/12/2026: "Montando…" aparecia no botao da carta em qualquer ato do cartao, ate' ao abrir a previa, e nada dizia que
+// a carta ficou pronta. Agora gira e fala so' o botao clicado; os outros esperam com o texto deles.
+describe("Um aviso por ato no cartão do ofício", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+
+  it("Montar carta: gira só ele e, no fim, “Carta montada.” com o número do ofício", async () => {
+    const montar = espera(), aoMudar = vi.fn();
+    api.mockReturnValue(montar.pedido);
+    naTela(RASCUNHO, aoMudar);
+    fireEvent.click(botao("Montar carta"));
+    const girando = botao("Montando…");
+    expect(girando.getAttribute("aria-busy")).toBe("true");
+    expect(girando.querySelector(".k-girador")).not.toBeNull();
+    expect(girando.disabled).toBe(false);              // mantem a cor e o foco; o clique e' que nao vale
+    expect(botao("Descartar").disabled).toBe(true);
+    fireEvent.click(girando);
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Carta montada.")).toBeNull();
+    await montar.responder({});
+    const aviso = screen.getByText("Carta montada.").closest<HTMLElement>(".k-toast")!;
+    expect(aviso.textContent).toContain("301/2026");
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(botao("Montar carta")).toBeTruthy();
+  });
+
+  it("Prévia do e-mail: o botão da carta continua “Montar carta”, desligado; quem gira é o da prévia", async () => {
+    const previa = espera<typeof PREVIA>();
+    api.mockImplementation((caminho: string) => (caminho.endsWith("/previa") ? previa.pedido : Promise.resolve({})));
+    naTela(PLEITO);
+    fireEvent.click(botao("Prévia do e-mail"));
+    expect(screen.queryByText("Montando…")).toBeNull();
+    expect(botao("Montar carta").disabled).toBe(true);
+    expect(botao("Abrindo a prévia…").getAttribute("aria-busy")).toBe("true");
+    await previa.responder(PREVIA);
+    expect(screen.getByLabelText("Prévia do e-mail")).toBeTruthy();
+    expect(botao("Montar carta").disabled).toBe(false);
+  });
+
+  it("Atualizar curva S: “Atualizando…” no próprio botão e “Curva S atualizada.” no fim", async () => {
+    const curva = espera();
+    api.mockReturnValue(curva.pedido);
+    naTela({ ...PLEITO, pendencias: [{ codigo: "curva_s", mensagem: "Curva S não anexada: atualize a curva S" }] });
+    fireEvent.click(botao("Atualizar curva S"));
+    expect(botao("Atualizando…").getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByText("Montando…")).toBeNull();
+    await curva.responder({});
+    expect(screen.getByText("Curva S atualizada.")).toBeTruthy();
+  });
+
+  // no alto do cartao, a recusa ficava fora da vista de quem clicou embaixo
+  it.each([
+    ["Montar carta", "/montar"], ["Prévia do e-mail", "/previa"], ["Atualizar curva S", "/curva-s"],
+  ])("a recusa de “%s” aparece logo abaixo do botão clicado, e a tentativa seguinte a tira", async (nome, rota) => {
+    const segunda = espera();
+    let vez = 0;
+    api.mockImplementation((caminho: string) => (!caminho.endsWith(rota) ? Promise.resolve({})
+      : (vez += 1) === 1 ? Promise.reject(new ApiErro(500, "Servidor indisponível")) : segunda.pedido));
+    naTela({ ...PLEITO, pendencias: [{ codigo: "curva_s", mensagem: "Curva S não anexada: atualize a curva S" }] });
+    const clicado = botao(nome);
+    fireEvent.click(clicado);
+    const recusa = await screen.findByRole("alert");
+    expect(recusa.textContent).toBe("Servidor indisponível");
+    expect(clicado.closest(".k-botao-lista")!.nextElementSibling).toBe(recusa);
+    fireEvent.click(clicado);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await segunda.responder(PREVIA);
+  });
+
+  it("Descartar: a recusa aparece uma vez só, na janela, que continua aberta com o motivo escrito", async () => {
+    api.mockRejectedValue(new ApiErro(422, "Pleito enviado não se descarta"));
+    naTela(RASCUNHO);
+    fireEvent.click(botao("Descartar"));
+    fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: "Carta enviada por fora" } });
+    fireEvent.click(botao("Descartar o ofício"));
+    const recusa = await screen.findByRole("alert");
+    expect(recusa.textContent).toBe("Pleito enviado não se descarta");      // findByRole recusa se houver duas
+    expect(recusa.closest("dialog")).not.toBeNull();
+    expect((screen.getByLabelText(/Motivo/) as HTMLTextAreaElement).value).toBe("Carta enviada por fora");
+  });
+
+  it("Descartar: a janela fecha e “Ofício descartado.” diz qual; até a lista reler, nada mais se faz no cartão", async () => {
+    api.mockResolvedValue({ ok: true });
+    naTela(RASCUNHO);
+    fireEvent.click(botao("Descartar"));
+    fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: "Carta enviada por fora" } });
+    fireEvent.click(botao("Descartar o ofício"));
+    const aviso = (await screen.findByText("Ofício descartado.")).closest<HTMLElement>(".k-toast")!;
+    expect(aviso.textContent).toContain("301/2026");
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(botao("Montar carta").disabled).toBe(true);
   });
 });
