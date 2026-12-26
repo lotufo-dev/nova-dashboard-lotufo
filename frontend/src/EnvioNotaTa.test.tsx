@@ -165,26 +165,127 @@ describe("Envio da nota no kit", () => {
     expect(confirmacao()).toBeTruthy();
   });
 
-  it("enquanto grava a escolha, a caixa não perde o foco nem o estado: o clique fica ignorado até a resposta", async () => {
-    let soltar: (v: unknown) => void = () => {};
-    const postes: string[] = [];
-    responder(det({ pendencias: [], envio: PRONTO, certidoes: ["1:federal"], certidoes_oferecidas: OFERECIDAS_2 }), (caminho, opts) => {
-      if (caminho === "/api/notas/envio/7/certidoes") { postes.push(String(opts!.body)); return new Promise(r => { soltar = r; }); }
+  // cada gravacao da escolha fica na mao do teste; o servidor de mentira so' muda quando ela e' aceita
+  function escolhaNoServidor(inicio: string[]) {
+    const servidor = { escolha: inicio, tamanhoDoZip: 1024, posts: [] as { certidoes: string[]; aceitar: () => void; recusar: (e: unknown) => void }[] };
+    responder(null, (caminho, opts) => {
+      if (caminho === "/api/notas/envio/7/certidoes") {
+        const { certidoes } = JSON.parse(String(opts!.body));
+        return new Promise((ok, recusar) => servidor.posts.push({ certidoes, recusar, aceitar: () => { servidor.escolha = certidoes; ok({ ok: true }); } }));
+      }
+      if (caminho === "/api/notas/envio/7") {
+        return det({ pendencias: [], envio: PRONTO, certidoes: servidor.escolha, certidoes_oferecidas: OFERECIDAS_2.map(x => ({ ...x, marcada: servidor.escolha.includes(x.chave) })),
+          previa: { ...det().previa, anexos: [...det().previa.anexos, { nome: "Certidoes.zip", tamanho: servidor.tamanhoDoZip, origem: "certidoes" }] } });
+      }
       return undefined;
+    });
+    return servidor;
+  }
+  const caixa = (nome: RegExp) => screen.getByRole("checkbox", { name: nome }) as HTMLInputElement;
+  const lidos = () => api.mock.calls.filter(c => c[0] === "/api/notas/envio/7").length;
+
+  it("a caixa da certidão muda no clique; os cliques seguintes não se perdem: grava uma vez de cada vez, sempre a escolha inteira", async () => {
+    const servidor = escolhaNoServidor(["1:federal"]);
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+    const antes = lidos();
+    caixa(/CND Federal/).focus();
+    fireEvent.click(caixa(/CND Federal/));
+    // antes da resposta, a caixa ja' mudou, sem perder o foco, e a contagem acompanha
+    expect(caixa(/CND Federal/).checked).toBe(false);
+    expect(document.activeElement).toBe(caixa(/CND Federal/));
+    expect(screen.getByText("0 de 2 no envio")).toBeTruthy();
+    expect(screen.getByText("Salvando…")).toBeTruthy();
+    const enviar = screen.getByRole("button", { name: "Enviar a nota" });
+    expect([enviar.getAttribute("aria-busy"), enviar.getAttribute("aria-disabled")]).toEqual([null, "true"]);
+    fireEvent.click(caixa(/CND Estadual/));
+    fireEvent.click(caixa(/CND Federal/));
+    expect([caixa(/CND Federal/).checked, caixa(/CND Estadual/).checked]).toEqual([true, true]);
+    expect(servidor.posts.map(p => p.certidoes)).toEqual([[]]);
+    await act(async () => servidor.posts[0].aceitar());
+    expect(servidor.posts.map(p => p.certidoes)).toEqual([[], ["1:estadual", "1:federal"]]);
+    expect([caixa(/CND Federal/).checked, caixa(/CND Estadual/).checked]).toEqual([true, true]);
+    await act(async () => servidor.posts[1].aceitar());
+    // o e-mail se monta de novo uma vez so', no fim
+    expect(lidos()).toBe(antes + 1);
+    expect([caixa(/CND Federal/).checked, caixa(/CND Estadual/).checked]).toEqual([true, true]);
+    expect(screen.queryByText("Salvando…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("com o mesmo texto do servidor, o e-mail não se monta de novo: a caixa clicada continua com o foco e a tela não pula", async () => {
+    const servidor = escolhaNoServidor(["1:federal"]);
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+    const email = screen.getByRole("article", { name: "E-mail ao órgão" }), federal = caixa(/CND Federal/);
+    federal.focus();
+    fireEvent.click(federal);
+    servidor.tamanhoDoZip = 2048;                  // outra escolha, outro .zip
+    await act(async () => servidor.posts[0].aceitar());
+    expect(screen.getByText(/^ZIP · 2.KB/)).toBeTruthy();
+    expect(screen.getByRole("article", { name: "E-mail ao órgão" })).toBe(email);
+    expect(document.activeElement).toBe(federal);
+  });
+
+  it("com o e-mail editado, a mudança confirmada monta o texto do servidor de novo, como avisa", async () => {
+    const servidor = escolhaNoServidor(["1:federal"]);
+    montar({ envios: [PRONTO] });
+    fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "Nota fiscal 2318 (editado)" } });
+    fireEvent.click(screen.getByRole("button", { name: "Escolher as certidões" }));
+    fireEvent.click(caixa(/CND Federal/));
+    fireEvent.click(screen.getByRole("button", { name: "Mudar as certidões" }));
+    expect(servidor.posts.map(p => p.certidoes)).toEqual([[]]);
+    // a caixa fica como a pessoa deixou enquanto grava, e o pedido de confirmacao sai
+    expect(caixa(/CND Federal/).checked).toBe(false);
+    expect(screen.queryByRole("button", { name: "Mudar as certidões" })).toBeNull();
+    servidor.tamanhoDoZip = 2048;
+    await act(async () => servidor.posts[0].aceitar());
+    expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Nota fiscal 2318");
+  });
+
+  it("a escolha que não gravou: as caixas voltam ao que está salvo, com o motivo junto delas", async () => {
+    const servidor = escolhaNoServidor(["1:federal"]);
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+    fireEvent.click(caixa(/CND Estadual/));
+    await act(async () => servidor.posts[0].aceitar());
+    fireEvent.click(caixa(/CND Federal/));
+    fireEvent.click(caixa(/CND Estadual/));
+    await act(async () => servidor.posts[1].recusar(new ApiErro(0, "Sem conexão com o servidor.")));
+    // volta ao ultimo gravado, e nao ao do comeco; o que estava na fila nao sai depois da recusa
+    expect([caixa(/CND Federal/).checked, caixa(/CND Estadual/).checked]).toEqual([true, true]);
+    expect(servidor.posts).toHaveLength(2);
+    const motivo = within(screen.getByRole("group", { name: "Certidões do envio" })).getByRole("alert");
+    expect(motivo.textContent).toBe("As certidões não foram salvas. Sem conexão com o servidor.");
+    expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(caixa(/CND Estadual/));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(servidor.posts[2].certidoes).toEqual(["1:federal"]);
+  });
+
+  it("a escolha que gravou e a resposta se perdeu: a releitura mostra que valeu, sem dizer que falhou", async () => {
+    const servidor = escolhaNoServidor(["1:federal"]);
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+    fireEvent.click(caixa(/CND Federal/));
+    servidor.escolha = [];
+    await act(async () => servidor.posts[0].recusar(new ApiErro(0, "Sem conexão com o servidor.")));
+    expect(caixa(/CND Federal/).checked).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a escolha gravada com a releitura que falhou: a caixa continua como foi salva", async () => {
+    let falha = false;
+    responder(null, caminho => {
+      if (caminho === "/api/notas/envio/7/certidoes") { falha = true; return { ok: true }; }
+      if (caminho !== "/api/notas/envio/7") return undefined;
+      return falha ? new ApiErro(502, "Servidor reiniciando") : det({ pendencias: [], envio: PRONTO, certidoes: ["1:federal"], certidoes_oferecidas: OFERECIDAS_2 });
     });
     montar({ envios: [PRONTO] });
     fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
-    const federal = screen.getByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement;
-    federal.focus();
-    fireEvent.click(federal);
-    await waitFor(() => expect(postes).toHaveLength(1));
-    const estadual = screen.getByRole("checkbox", { name: /CND Estadual/ }) as HTMLInputElement;
-    expect([federal.disabled, federal.getAttribute("aria-disabled")]).toEqual([false, "true"]);
-    expect(document.activeElement).toBe(federal);
-    fireEvent.click(estadual);
-    expect(postes).toHaveLength(1);
-    soltar({ ok: true });
-    await waitFor(() => expect(federal.getAttribute("aria-disabled")).toBeNull());
+    fireEvent.click(caixa(/CND Federal/));
+    expect(await screen.findByText("Servidor reiniciando")).toBeTruthy();
+    expect(caixa(/CND Federal/).checked).toBe(false);
   });
 
   it("a confirmação separa pelo código do servidor: falta, vencida, carta assinada e atenção, cada linha uma vez", async () => {

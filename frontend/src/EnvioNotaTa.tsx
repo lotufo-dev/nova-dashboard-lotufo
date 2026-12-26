@@ -84,6 +84,9 @@ function assinaturaAnexos(anexos: { nome: string; tamanho: number }[]): string {
   return JSON.stringify(anexos.map(a => [a.nome, a.tamanho] as const).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1])));
 }
 
+/** O pedido saiu e a resposta nao chegou (a rede caiu, o servidor reiniciou): nao se sabe se o servidor fez. */
+const semResposta = (x: unknown) => x instanceof ApiErro && x.status === 0;
+
 const JUSTIFICATIVA_CURTA = `Escreva a justificativa, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`;
 const AJUDA_JUSTIFICATIVA = `${MIN_JUSTIFICATIVA} caracteres ou mais`;
 
@@ -281,8 +284,16 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const [reserva, setReserva] = useState<Reserva | null>(null);
   const [justificativa, setJustificativa] = useState("");
   const [escolhaPendente, setEscolhaPendente] = useState<string[] | null>(null);
+  // a escolha que a pessoa ja' marcou e o servidor ainda nao confirmou, e a proxima a gravar
+  const [escolhaNaTela, setEscolhaNaTela] = useState<string[] | null>(null);
+  const porGravar = useRef<string[] | null>(null);
+  const gravandoEscolha = useRef(false);
   const [tentou, setTentou] = useState(false);
   const [emailMexido, setEmailMexido] = useState(false);
+  // o e-mail na tela: monta-se de novo com o texto novo do servidor ou, ja' editado, com outros anexos (o que se escreveu
+  // valia para os de antes). Com o mesmo texto fica como esta': montar de novo tirava o foco de quem clicou e a tela pulava
+  const [montagem, setMontagem] = useState(0);
+  const naTela = useRef({ texto: "", anexos: "", mexido: false });
   const [remover, setRemover] = useState<string | null>(null);
   const [confirmar, setConfirmar] = useState<Mensagem | null>(null);
   const [erroJanela, setErroJanela] = useState("");
@@ -315,17 +326,26 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       .catch(x => { setRecusa({ de: "abrir", motivo: mensagem(x) }); setFalhouAbrir(true); }).finally(() => setFazendo(null));
   }, [abre, comOficio, tentativa, envio.chave, envio.contrato_id, envio.medicao_ids, recarregarEnvios]);
 
-  // devolve se leu (a releitura da conferencia segue tentando quando a leitura falha)
-  const carregar = useCallback(async (): Promise<boolean> => {
-    if (pid === null) { setDet(null); return true; }
+  // devolve o que leu, ou null na falha (a releitura da conferencia segue tentando). So' a leitura mais nova vale: a
+  // atrasada nao desfaz o que a acao acabou de mudar
+  const leitura = useRef(0);
+  const carregar = useCallback(async (): Promise<Det | null> => {
+    const minha = ++leitura.current;
+    if (pid === null) { setDet(null); return null; }
     try {
       const novo = await api<Det>(`/api/notas/envio/${pid}`);
+      if (minha !== leitura.current) return novo;
       const assinatura = assinaturaAnexos(novo.previa.anexos);
       if (anexosLidos.current !== null && anexosLidos.current !== assinatura) setAviso("Os anexos foram alterados e o e-mail foi montado novamente: confira antes de enviar.");
       anexosLidos.current = assinatura;
+      const { para, copia, assunto, corpo, links } = novo.previa, antes = naTela.current;
+      const texto = JSON.stringify([para, copia, assunto, corpo]);
+      const anexos = JSON.stringify([novo.situacao_protocolo, (novo.extras ?? []).map(x => x.id), (links ?? []).map(x => x.id), assinatura]);
+      if (texto !== antes.texto || (antes.mexido && anexos !== antes.anexos)) setMontagem(n => n + 1);
+      Object.assign(antes, { texto, anexos });
       setDet(novo); setErroDet("");
-      return true;
-    } catch (x) { setErroDet(mensagem(x)); return false; }
+      return novo;
+    } catch (x) { if (minha === leitura.current) setErroDet(mensagem(x)); return null; }
   }, [pid]);
   useEffect(() => { void carregar(); }, [carregar, versaoDocs]);
   // issue #956 (parte B): a conferencia do assinado roda no servidor; enquanto roda, a tela le de novo a cada RELER_MS.
@@ -345,10 +365,13 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     return () => { vivo = false; clearTimeout(espera); };
   }, [conferindo, det, releitura, carregar]);
 
-  const recusar = (de: string, x: unknown) => { setRecusa({ de, motivo: mensagem(x) }); setReserva(envioReservado(x) ? x.corpo : null); };
+  const recusar = (de: string, x: unknown, frase = "") => { setRecusa({ de, motivo: `${frase} ${mensagem(x)}`.trim() }); setReserva(envioReservado(x) ? x.corpo : null); };
   async function agir(acao: string, f: () => Promise<void>) {
     setFazendo(acao); setRecusa(null); setReserva(null);
-    try { await f(); } catch (x) { recusar(acao, x); } finally { setFazendo(null); }
+    try { await f(); } catch (x) {
+      recusar(acao, x);
+      if (semResposta(x)) void carregar();       // o servidor pode ter feito: a tela mostra o que ele tem
+    } finally { setFazendo(null); }
   }
   const depoisDeAnexar = async () => { await recarregarEnvios(); await carregar(); aoAnexarItem(); };
   const documentos = useDocumentos(pid, { mudar, reler: carregar, aoRecusar: x => { if (envioReservado(x)) recusar("documento", x); } });
@@ -433,17 +456,41 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     aoMudar({ titulo: "Nota enviada ao órgão.", texto: `Para ${m.para.join(", ")}, às ${fmtHora(new Date().toISOString())}.`, marco: true });
   }
 
-  // issue #956: a escolha das certidoes. Gravada, o ZIP e o e-mail se montam de novo (sem o aviso de anexos alterados:
-  // foi a pessoa quem mudou); com o e-mail editado, pede a confirmacao antes, como o "Remover do e-mail"
+  // issue #956: a escolha das certidoes. A caixa muda no clique e a gravacao vai atras: uma de cada vez e sempre a escolha
+  // inteira, para tres cliques seguidos nem se perderem nem chegarem fora de ordem. Recusada, as caixas voltam ao que esta'
+  // salvo, com o motivo junto delas. Gravada, o ZIP e o e-mail se montam de novo (sem o aviso de anexos alterados: foi a
+  // pessoa quem mudou); com o e-mail editado, pede a confirmacao antes, como o "Remover do e-mail"
   const oferecidas = det?.certidoes_oferecidas ?? [];
-  const escolhidas = escolhaPendente ?? det?.certidoes ?? [];
-  const gravarEscolha = (chaves: string[]) => agir("certidoes", async () => {
-    if (pid === null) return;
-    await api(`/api/notas/envio/${pid}/certidoes`, { method: "POST", body: JSON.stringify({ certidoes: chaves }) });
-    setEscolhaPendente(null);
-    anexosLidos.current = null;
-    await carregar();
-  });
+  const escolhidas = escolhaPendente ?? escolhaNaTela ?? det?.certidoes ?? [];
+  async function gravarEscolha(chaves: string[]) {
+    setEscolhaPendente(null); setEscolhaNaTela(chaves); setRecusa(null); setReserva(null);
+    porGravar.current = chaves;
+    if (gravandoEscolha.current || pid === null) return;      // a volta que ja' corre leva esta
+    gravandoEscolha.current = true;
+    await mudar(async () => {
+      let gravou = false;
+      while (porGravar.current) {
+        const vez = porGravar.current;
+        porGravar.current = null;
+        try {
+          await api(`/api/notas/envio/${pid}/certidoes`, { method: "POST", body: JSON.stringify({ certidoes: vez }) });
+          gravou = true;
+          setDet(d => d && { ...d, certidoes: vez });          // a releitura pode falhar: a caixa ja' diz o que esta' salvo
+        } catch (x) {
+          porGravar.current = null;
+          // sem a resposta, o servidor pode ter gravado: quem diz e' a releitura
+          anexosLidos.current = semResposta(x) ? null : anexosLidos.current;
+          const lido = semResposta(x) ? await carregar() : null;
+          if (lido && JSON.stringify(lido.certidoes) === JSON.stringify(vez)) continue;
+          if (!porGravar.current) setEscolhaNaTela(null);
+          recusar("certidoes", x, "As certidões não foram salvas.");
+        }
+        if (gravou && !porGravar.current) { gravou = false; anexosLidos.current = null; await carregar(); }
+      }
+      gravandoEscolha.current = false;
+      setEscolhaNaTela(null);
+    });
+  }
   function marcarCertidao(chave: string, sim: boolean) {
     const nova = sim ? [...new Set([...escolhidas, chave])].sort() : escolhidas.filter(k => k !== chave);
     if (emailMexido) setEscolhaPendente(nova);
@@ -709,25 +756,11 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
         <span className="k-texto k-texto--forte" id={`${idEscolha}-titulo`}>Certidões do envio</span>
         <span className="k-texto k-texto-fraco">{contaCert}</span>
         {problemas.length === 0 && <Selo tom="bom" pequeno>em dia</Selo>}
+        {escolhaNaTela && <span className="k-esqueleto-espera k-texto k-texto--pequeno k-texto-fraco">Salvando…</span>}
         <button type="button" className="k-botao k-botao--texto k-botao--pequeno medicao-certidoes__abrir" aria-expanded={certAberta}
           aria-controls={certAberta ? `${idEscolha}-grade` : undefined} aria-label={`${verbo} as certidões`}
           onClick={() => setVerCert(!certAberta)}>{certAberta ? "Fechar" : verbo}</button>
       </div>
-      {problemas.length > 0 && (
-        <ul className="medicao-certidoes__problemas">
-          {problemas.map(({ x, tom, texto }) => {
-            const emitir = podeEditar && x.certidao_id !== null && (x.situacao === "vencida" || x.situacao === "vencendo")
-              ? emitirDe({ entidadeId: x.entidade_id, chave: x.tipo, entidade: x.entidade, tipo: x.rotulo }) : null;
-            return (
-              <li key={x.chave} className="medicao-certidoes__problema">
-                <Selo tom={tom} pequeno>{texto}</Selo>
-                <span className="k-texto">{comEmpresa(x)}</span>
-                {emitir}
-              </li>
-            );
-          })}
-        </ul>
-      )}
       {certAberta && (
         <div className="medicao-certidoes__rolagem" id={`${idEscolha}-grade`}>
           <table className="medicao-certidoes__grade" aria-label="Certidões do envio por empresa">
@@ -749,9 +782,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
                       <td key={id}>
                         <label className={`medicao-certidoes__celula${marcada ? "" : " medicao-certidoes__celula--fora"}`} title={ajuda}>
                           <input className="k-marcar__caixa" type="checkbox" checked={marcada}
-                            disabled={!podeEditar || preso || x.certidao_id === null} aria-disabled={ocupado || undefined}
+                            disabled={!podeEditar || preso || x.certidao_id === null}
                             aria-label={`${x.rotulo} de ${nome}: ${selo}`} aria-description={ajuda}
-                            onChange={ev => { if (podeEditar && !ocupado && !preso && x.certidao_id !== null) marcarCertidao(x.chave, ev.target.checked); }} />
+                            onChange={ev => { if (podeEditar && !preso && x.certidao_id !== null) marcarCertidao(x.chave, ev.target.checked); }} />
                           <Selo tom={tom} pequeno>{selo}</Selo>
                         </label>
                       </td>
@@ -763,10 +796,26 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
           </table>
         </div>
       )}
+      {/* embaixo da grade: a certidao desmarcada vira um problema a mais, e a lista em cima empurraria a proxima caixa */}
+      {problemas.length > 0 && (
+        <ul className="medicao-certidoes__problemas">
+          {problemas.map(({ x, tom, texto }) => {
+            const emitir = podeEditar && x.certidao_id !== null && (x.situacao === "vencida" || x.situacao === "vencendo")
+              ? emitirDe({ entidadeId: x.entidade_id, chave: x.tipo, entidade: x.entidade, tipo: x.rotulo }) : null;
+            return (
+              <li key={x.chave} className="medicao-certidoes__problema">
+                <Selo tom={tom} pequeno>{texto}</Selo>
+                <span className="k-texto">{comEmpresa(x)}</span>
+                {emitir}
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {escolhaPendente && (
         <span className="k-botao-lista" role="group" aria-label="Mudar as certidões do envio">
           <span className="k-texto k-texto--pequeno">O texto editado do e-mail será montado novamente.</span>
-          <Botao tom="perigo" pequeno {...botaoDe("certidoes")} gerundio="Salvando…" onClick={() => void gravarEscolha(escolhaPendente)}>Mudar as certidões</Botao>
+          <Botao tom="perigo" pequeno onClick={() => void gravarEscolha(escolhaPendente)}>Mudar as certidões</Botao>
           <Botao tom="texto" pequeno onClick={() => setEscolhaPendente(null)}>Manter</Botao>
         </span>
       )}
@@ -948,9 +997,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     corpo = (
       <>
         {cab}{topo}{carta}
-        <EmailEnvio key={`${pid}-${det.situacao_protocolo}-${(det.extras ?? []).map(x => x.id).join(".")}-${(det.previa.links ?? []).map(x => x.id).join(".")}-${assinaturaAnexos(anexosVistos)}`}
+        <EmailEnvio key={`${pid}-${montagem}`}
           ocupado={ocupado} inicial={{ para: det.previa.para, copia: det.previa.copia, cco: [], assunto: det.previa.assunto, corpo: det.previa.corpo }}
-          aoMexer={setEmailMexido} aoEnviar={pedirEnvio} depois={depois} pe={pe} anexos={anexosDoEmail} />
+          aoMexer={v => { naTela.current.mexido = v; setEmailMexido(v); }} aoEnviar={pedirEnvio} depois={depois} pe={pe} anexos={anexosDoEmail} />
       </>
     );
   } else if (falhouAbrir && abre && pid === null) {
