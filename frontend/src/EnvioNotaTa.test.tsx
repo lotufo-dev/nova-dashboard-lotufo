@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import { demorar, sairDaVista } from "./arquivosTeste";
+import { motivoDoEnvio } from "./emailAoOrgao";
 import EnvioNotaTa from "./EnvioNotaTa";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { hojeLocal } from "./tempo";
@@ -300,6 +301,18 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("a escolha sem resposta, com o servidor ainda fora: diz que não deu para confirmar, e não que não salvou", async () => {
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+    const servidor = escolhaNoServidor(["1:federal"]);
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+    fireEvent.click(caixa(/CND Estadual/));
+    servidor.leitura = Promise.reject(QUEDA);
+    await act(async () => servidor.posts[0].recusar(QUEDA));
+    // um aviso so', junto das caixas: a releitura que tambem caiu nao abre outro no alto
+    expect(screen.getAllByRole("alert").map(x => x.textContent)).toEqual(["Não foi possível confirmar se as certidões foram salvas. Sem conexão com o servidor."]);
+  });
+
   it("o clique dado enquanto a tela confere uma escolha sem resposta: a gravação seguinte leva as duas, sem dizer que falhou", async () => {
     const servidor = escolhaNoServidor(["1:federal"]);
     montar({ envios: [PRONTO] });
@@ -484,15 +497,30 @@ describe("Envio da nota no kit", () => {
       });
       const andando = { ...PRONTO, envio_reservado_em: "2026-12-16 10:00:00",
         envio_andamento: { fase: "anexos" as const, anexo: 5, anexos: 7, nome: "assinados.zip", enviados: 1, total: 4, segundos: 30 } };
-      const { recarregarEnvios } = montar({ envios: [andando] });
+      const { aoMudar } = montar({ envios: [andando] });
       expect(await screen.findByText("Subindo anexo 5 de 7: assinados.zip")).toBeTruthy();
       expect(screen.queryByText(/Há um envio retido/)).toBeNull();
       expect(screen.queryByRole("button", { name: "Enviar a nota" })).toBeNull();
       await vi.advanceTimersByTimeAsync(1100);
       expect(await screen.findByText("Subindo anexo 6 de 7: assinados.zip")).toBeTruthy();
       await vi.advanceTimersByTimeAsync(1100);
-      await waitFor(() => expect(recarregarEnvios).toHaveBeenCalled());
+      // saiu: a pagina inteira se le de novo, com a mesma confirmacao de quem ficou na tela
+      await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
+      expect(aoMudar.mock.calls[0][0]).toMatchObject({ titulo: "Nota enviada ao órgão.", texto: expect.stringContaining("Nota 2318"), marco: true });
       expect(enviados()).toHaveLength(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("aberto de novo com o e-mail saindo, e ele não saiu: o envio se lê de novo, sem dar a nota como enviada", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      responder(det({ pendencias: [] }), c => (c === "/api/notas/envio/7/andamento" ? { andamento: null, enviado: false, envio_reservado_em: null } : undefined));
+      const { aoMudar, recarregarEnvios } = montar({ envios: [{ ...PRONTO, envio_reservado_em: "2026-12-16 10:00:00",
+        envio_andamento: { fase: "anexos" as const, anexo: 1, anexos: 7, nome: "assinados.zip", enviados: 1, total: 4, segundos: 30 } }] });
+      await screen.findByText("Subindo anexo 1 de 7: assinados.zip");
+      await vi.advanceTimersByTimeAsync(1100);
+      await waitFor(() => expect(recarregarEnvios).toHaveBeenCalled());
+      expect(aoMudar).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); }
   });
 
@@ -505,14 +533,106 @@ describe("Envio da nota no kit", () => {
     expect(aoMudar).not.toHaveBeenCalled();
   });
 
-  it("a conexão que cai durante o envio: o e-mail pode ter saído, e a janela diz isso enquanto a página confere", async () => {
-    responder(det({ pendencias: [] }), c => (c === "/api/notas/envio/7/enviar" ? new ApiErro(0, "Sem conexão com o servidor.") : undefined));
-    const { aoMudar } = montar({ envios: [PRONTO] });
-    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
-    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
-    expect(await within(confirmacao()).findByText("A resposta do servidor não chegou, e o e-mail pode ter saído. Confira a caixa de Enviados antes de enviar novamente.")).toBeTruthy();
-    // a pagina le tudo de novo: se a nota saiu, o passo vira "feito"; nada e' dado como enviado aqui
+  // o servidor nao para o envio porque a conexao caiu: a nota saia, a janela mandava conferir os Enviados e o passo sumia
+  describe("a conexão que cai durante o envio", () => {
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+    const SAINDO = { andamento: { fase: "enviando", anexo: 1, anexos: 1, nome: null, enviados: 1, total: 1, segundos: 9 }, enviado: false, envio_reservado_em: "x" };
+    const PARADO = { andamento: null, enviado: false, envio_reservado_em: null }, SAIU = { andamento: null, enviado: true, envio_reservado_em: null };
+    /** O envio perde a resposta; `andamentos`: o que o servidor diz dele a cada leitura (o ultimo se repete). `fora`: nada mais responde. */
+    async function enviarSemResposta(...andamentos: unknown[]) {
+      let caiu = false;
+      const servidor = { fora: false };
+      responder(det({ pendencias: [], envio: PRONTO }), c => {
+        if (c === "/api/notas/envio/7/enviar") { caiu = true; return QUEDA; }
+        if (caiu && servidor.fora) return QUEDA;
+        return c === "/api/notas/envio/7/andamento" ? (andamentos.length > 1 ? andamentos.shift() : andamentos[0]) : undefined;
+      });
+      const r = montar({ envios: [PRONTO] });
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+      return { ...r, servidor, enviar: () => act(async () => { fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" })); }) };
+    }
+
+    it("a nota saiu e só a resposta se perdeu: a confirmação de sempre, sem mandar conferir nada", async () => {
+      const { aoMudar, enviar } = await enviarSemResposta(SAIU);
+      await enviar();
+      await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
+      expect(aoMudar.mock.calls[0][0]).toMatchObject({ titulo: "Nota enviada ao órgão.", marco: true, texto: expect.stringMatching(/^Para protocolo@exemplo\.com\.br, às \d{2}:\d{2}\.$/) });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("o e-mail ainda está saindo: a janela segue em “Enviando…” até o servidor acabar", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { aoMudar, enviar } = await enviarSemResposta(SAINDO, SAINDO, SAIU);
+        await enviar();
+        expect(within(confirmacao()).getByRole("button", { name: "Enviando…" })).toBeTruthy();
+        await act(() => vi.advanceTimersByTimeAsync(3500));
+        expect(aoMudar.mock.calls).toEqual([[expect.objectContaining({ titulo: "Nota enviada ao órgão." })]]);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it("não saiu, ou não se sabe: a janela manda conferir os Enviados, e a página lê tudo de novo", async () => {
+      const { aoMudar, enviar } = await enviarSemResposta(PARADO);
+      await enviar();
+      expect((await within(confirmacao()).findByRole("alert")).textContent).toBe(motivoDoEnvio(QUEDA));
+      await waitFor(() => expect(aoMudar.mock.calls).toEqual([[]]));      // nada e' dado como enviado aqui
+      expect(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-busy")).toBeNull();
+    });
+
+    it("nem o andamento responde: um aviso só, na janela, sem outra falha atrás dela", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { aoMudar, enviar, servidor } = await enviarSemResposta();
+        servidor.fora = true;
+        await enviar();
+        await act(() => vi.advanceTimersByTimeAsync(10_000));
+        expect(screen.getAllByRole("alert").map(x => x.textContent)).toEqual([motivoDoEnvio(QUEDA)]);
+        expect(aoMudar).not.toHaveBeenCalled();
+      } finally { vi.useRealTimers(); }
+    });
+  });
+
+  // a lista de Notas a enviar volta sem a medicao: a nota saiu (outra aba, a conexao caida), e a tela culpava o cadastro da obra
+  it("o envio que some da lista com o passo aberto: a página se lê de novo, e só depois, se seguir aqui, a frase do cadastro", async () => {
+    responder(det({ pendencias: [], envio: PRONTO }));
+    let leu!: () => void;
+    const aoMudar = vi.fn(() => new Promise<void>(ok => { leu = ok; }));
+    const passo = (envios: Envio[]) => (
+      <EnvioNotaTa envios={envios} medicaoId={10} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={() => Promise.resolve()} aoAnexarItem={() => {}}
+        aoMudar={aoMudar} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{email => <>{email}</>}</EnvioNotaTa>);
+    const { rerender } = render(passo([PRONTO]));
+    await screen.findByLabelText("Assunto");
+    rerender(passo([]));
     expect(aoMudar.mock.calls).toEqual([[]]);
+    expect(screen.queryByText(/não aparece em Notas a enviar/)).toBeNull();
+    rerender(passo([]));                                 // a releitura traz a lista vazia de novo
+    await act(async () => leu());
+    expect(screen.getByText(/não aparece em Notas a enviar/)).toBeTruthy();
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it("a queda no meio de uma ação: um aviso só, no lugar dela, e o “Tentar novamente” da leitura não o apaga", async () => {
+    let fora = false, ocupado = false;
+    responder(null, caminho => {
+      if (caminho.endsWith("/remover")) { fora = true; return new ApiErro(0, "Sem conexão com o servidor."); }
+      if (fora) return new ApiErro(0, "Sem conexão com o servidor.");
+      return caminho === "/api/notas/envio/7" ? (ocupado ? new ApiErro(503, "Banco de dados ocupado") : COM_DOCUMENTO(true)) : undefined;
+    });
+    const recarregarEnvios = vi.fn(() => Promise.resolve());
+    const passo = (v: number) => (
+      <EnvioNotaTa envios={[PRONTO]} medicaoId={10} outras={[]} podeEditar versaoDocs={v} recarregarEnvios={recarregarEnvios} aoAnexarItem={() => {}}
+        aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{email => <>{email}</>}</EnvioNotaTa>);
+    const { rerender } = render(passo(0));
+    const remover = await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" });
+    await act(async () => { fireEvent.click(remover); });
+    expect(screen.getAllByRole("alert").map(x => x.textContent)).toEqual(["Sem conexão com o servidor."]);
+    expect(recarregarEnvios).not.toHaveBeenCalled();     // com o servidor fora, a lista traria a segunda falha
+    fora = false; ocupado = true;
+    await act(async () => rerender(passo(1)));
+    ocupado = false;
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" })); });
+    expect(screen.getAllByRole("alert").map(x => x.textContent)).toEqual(["Sem conexão com o servidor."]);
   });
 
   it("o que falta mudou no servidor: a lista nova toma o lugar e nada é dado como enviado", async () => {
@@ -726,9 +846,18 @@ describe("Envio da nota no kit", () => {
     };
 
     it("a certidão que ele viu mudar no clique", async () => {
-      const texto = await sairERecusar("/certidoes", desmarcar, QUEDA);
+      const texto = await sairERecusar("/certidoes", desmarcar, new ApiErro(422, "A certidão foi revogada"));
       expect(texto).toContain("As certidões não foram salvas");
-      expect(texto).toContain("Obra Própria, 12ª medição. Sem conexão com o servidor.");
+      expect(texto).toContain("Obra Própria, 12ª medição. A certidão foi revogada.");
+    });
+    // o servidor pode ter feito: "não foi possível" mandaria fazer de novo
+    it.each([
+      ["/certidoes", "Confira as certidões do envio", () => desmarcar()],
+      ["/remover", "Confira os anexos do e-mail", async () => { fireEvent.click(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })); }],
+    ])("a resposta de %s que se perdeu: pede para conferir", async (fim, titulo, clicar) => {
+      const texto = await sairERecusar(fim, clicar, QUEDA);
+      expect(texto).toContain(titulo);
+      expect(texto).toContain("Obra Própria, 12ª medição. A resposta do servidor não chegou.");
     });
     it("o anexo que não saiu do e-mail", async () => {
       const texto = await sairERecusar("/remover", async () => { fireEvent.click(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })); }, new ApiErro(500, "Falha ao gravar"));
@@ -742,8 +871,8 @@ describe("Envio da nota no kit", () => {
     });
     it("a nota que pode ter saído", async () => {
       const texto = await sairERecusar("/enviar", enviar, QUEDA);
-      expect(texto).toContain("Confira o envio da nota");
-      expect(texto).toContain("o e-mail pode ter saído");
+      expect(texto).toContain("Envio da nota não confirmado");
+      expect(texto).toContain(`Obra Própria, 12ª medição. ${motivoDoEnvio(QUEDA)}`);
     });
   });
 
@@ -783,6 +912,23 @@ describe("Envio da nota no kit", () => {
     await waitFor(() => expect(enviar().disabled).toBe(false));
     expect(within(confirmacao()).getByText("2 arquivos")).toBeTruthy();
     expect(enviados()).toHaveLength(0);
+  });
+
+  it("o Desfazer cuja resposta se perdeu, com o anexo já de volta: diz que voltou, e não que não deu", async () => {
+    let dentro = true;
+    responder(null, caminho => {
+      if (caminho === "/api/notas/envio/7") return COM_DOCUMENTO(dentro);
+      if (caminho.endsWith("/remover")) { dentro = false; return {}; }
+      if (!caminho.endsWith("/desfazer-remocao")) return undefined;
+      dentro = true;
+      return new ApiErro(0, "Sem conexão com o servidor.");
+    });
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Desfazer" }));
+    expect((await screen.findByText("Anexo de volta.")).closest(".k-toast")!.textContent).toContain("fotos.pdf");
+    expect(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   // o texto cita os anexos ("Seguem, em anexo, …"): ia o de antes, com o anexo que voltou sem ser citado

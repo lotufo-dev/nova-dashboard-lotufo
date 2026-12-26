@@ -51,6 +51,23 @@ export function useAndamento(pid: number | null, ativo: boolean, aoAcabar?: (l: 
   return ativo ? andamento : null;
 }
 
+/** Leituras seguidas sem resposta antes de desistir de saber: o servidor continua fora. */
+const FALHAS_DA_QUEDA = 5;
+
+/** A conexao caiu com o e-mail a caminho, e o servidor nao para o envio por isso: espera ele acabar e diz se o e-mail saiu. `false`
+ *  quando nao saiu, e tambem quando nao da' para saber. */
+export async function saiuDepoisDaQueda(pid: number): Promise<boolean> {
+  for (let falhas = 0; falhas < FALHAS_DA_QUEDA;) {
+    try {
+      const l = await api<LeituraAndamento>(`/api/notas/envio/${pid}/andamento`);
+      if (l.enviado || !l.andamento) return !!l.enviado;
+      falhas = 0;
+    } catch { falhas += 1; }
+    await new Promise(r => setTimeout(r, LER_ANDAMENTO_MS));
+  }
+  return false;
+}
+
 /** A barra do envio: a frase do passo e os bytes que ja' subiram. */
 export function ProgressoEnvio({ andamento }: { andamento: Andamento | null }) {
   const total = andamento?.total ?? 0;
