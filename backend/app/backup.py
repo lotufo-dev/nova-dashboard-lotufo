@@ -642,8 +642,10 @@ def _copiou_hoje(pasta_externa: Path, hoje: datetime.date) -> bool:
 def rodada(origem_db: Path, pasta_destino: Path, pasta_externa: Path | None) -> None:
     """Rodada do banco: snapshot + ensaio; copia externa do banco se ainda nao houve hoje.
     Os arquivos sao de outra thread (`rodada_arquivos`): copia lenta ou pendurada nao pode
-    parar os snapshots."""
+    parar os snapshots. Sem snapshot nao ha' o que levar para fora: se a externa do dia ainda nao saiu, ela falha pelo
+    mesmo motivo."""
     agora = tempo.para_local(tempo.agora_utc())
+    falha = None
     try:
         snapshot = criar_snapshot(origem_db, pasta_destino)
         ESTADO["ultimo_snapshot"] = agora.isoformat(timespec="seconds")
@@ -651,7 +653,7 @@ def rodada(origem_db: Path, pasta_destino: Path, pasta_externa: Path | None) -> 
     except Exception as e:
         ESTADO["ultimo_snapshot_erro"] = f"{agora.isoformat(timespec='seconds')}: {_motivo(e)}"
         log.exception("snapshot falhou")
-        return
+        falha = e
     if pasta_externa is None:
         return
     try:
@@ -660,6 +662,8 @@ def rodada(origem_db: Path, pasta_destino: Path, pasta_externa: Path | None) -> 
         # calada e o health segue dizendo "sem erro" para sempre.
         if _copiou_hoje(pasta_externa, agora.date()):
             return
+        if falha is not None:
+            raise falha
         _conferir_com_a_externa(snapshot, pasta_externa)
         copiar_externo(snapshot, pasta_externa)
         ESTADO["ultima_copia_externa"] = agora.isoformat(timespec="seconds")

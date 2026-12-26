@@ -1137,3 +1137,41 @@ def test_copia_externa_aceita_o_tamanho_menor_com_as_maiores_fora_do_lugar(tmp_p
     relogio()
     backup.rodada(menor, menor.parent / "backups", fora)
     assert backup.ESTADO["ultima_copia_externa_erro"] is None and len(_horarias(fora)) == 1
+
+
+def _externa(copias):
+    return backup.situacao(copias, True, backup.tempo.agora_utc())["ultima_copia_externa_erro"]
+
+
+def test_copia_externa_do_dia_que_nao_sai_por_banco_suspeito_e_falha(tmp_path, relogio):
+    """O banco encolheu e a rotina espera alguem: a copia externa do dia tambem nao sai, e o cartao dela diz isso. A de
+    um dia ja' feito continua valendo; com o banco de volta, a copia sai e o erro some."""
+    banco, copias, fora = tmp_path / "dados" / "dashboard.db", tmp_path / "dados" / "backups", tmp_path / "externo"
+    relogio()                                                   # 17h em Cuiaba
+    backup.rodada(_banco_com_dados(banco), copias, fora)
+    banco.unlink()
+    relogio()
+    backup.rodada(_banco_com_dados(banco, linhas=20), copias, fora)
+    assert backup.ESTADO["ultimo_snapshot_erro"] and _externa(copias) is None       # a de hoje ja' saiu
+    relogio(24)
+    backup.rodada(banco, copias, fora)
+    assert _externa(copias) == backup.BANCO_MENOR and len(_horarias(fora)) == 1
+    banco.unlink()
+    relogio()
+    backup.rodada(_banco_com_dados(banco), copias, fora)
+    assert _externa(copias) is None and len(_horarias(fora)) == 2
+
+
+def test_copia_externa_do_dia_que_nao_sai_por_falta_do_snapshot_e_falha(tmp_path, relogio, monkeypatch):
+    """Qualquer motivo que pare a copia de hora em hora para tambem a externa; sem pasta externa, nada se acusa."""
+    banco, copias = _banco_com_dados(tmp_path / "dados" / "dashboard.db"), tmp_path / "dados" / "backups"
+
+    def cheio(*a):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(backup, "criar_snapshot", cheio)
+    relogio()
+    backup.rodada(banco, copias, None)
+    assert backup.ESTADO["ultima_copia_externa_erro"] is None
+    backup.rodada(banco, copias, tmp_path / "externo")
+    assert _externa(copias).startswith("não foi possível fazer a cópia externa")
+    assert "disco cheio" in backup.ESTADO["ultima_copia_externa_erro"]
