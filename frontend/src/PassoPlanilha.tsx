@@ -371,7 +371,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
             ["Registrada em", registradaEm]]} />
           {podeFora && (
             <FormEnvioExterno d={d} vigente={vigente} pendente={pendente} podeEnviar={podeEnviar} pacote={editavel && !!s.pacote} pendencias={s.pendencias_pacote ?? []}
-              podeRevisar={editavel && !pendente} motivo={(gerada || pendente) && !s.disponivel ? s.motivo : null}
+              podeRevisar={editavel && !pendente && !s.reserva} motivo={(gerada || pendente) && !s.disponivel ? s.motivo : null}
               aoRevisar={() => { setConfirmacao(""); setPainel("revisao"); }}
               aoSistema={() => { setConfirmacao(""); setPainel("sistema"); }}
               aoReserva={r => setReserva(r)}
@@ -381,7 +381,8 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
                 depois();
               }} />
           )}
-          {!podeFora && editavel && !pendente && (
+          {/* com o envio retido, a revisao espera: primeiro se sabe se a versao de agora saiu */}
+          {!podeFora && editavel && !pendente && !s.reserva && (
             <div><BotaoLink onClick={() => { setConfirmacao(""); setPainel("revisao"); }}>Registrar revisão</BotaoLink></div>
           )}
         </>
@@ -435,7 +436,7 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
   const rev = vigente.versao > 1 ? ` · ${rotuloVersao(vigente.versao)}` : "";
   const faltaData = !data ? "Informe a data do envio." : data > hojeLocal() ? "Não aceita data futura." : undefined;
   const erroData = tentou ? faltaData : undefined;
-  // o envio desta versao que o sistema nao sabe se saiu: o registro o encerra
+  // o envio desta versao que o sistema nao sabe se saiu: o registro o encerra. O de uma versao anterior se encerra no aviso
   const reservado = d.envio_planilha.reserva;
   const retido = reservado && !reservado.ja_saiu && reservado.saida !== "encerrar" ? reservado : null;
 

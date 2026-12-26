@@ -1,4 +1,5 @@
 """Envio da planilha/carta ao protocolo do orgao e congelamento do pedido (issue #282; spec 2026-10-20 §2.1)."""
+import datetime
 import io
 import json
 import threading
@@ -9,7 +10,7 @@ import pytest
 from app import (cadastro_aplicar, contratos, correio, db, envio_reserva, medicao_planilhas, planilha_envio, protocolo,
                  tempo)
 from tests.test_api_medicoes import XLSX, _arquivos_planilha
-from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, marca_final_falha
+from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, encerrar_o_envio, marca_final_falha, passar_minutos
 from tests.test_protocolo import CARTAS, _contrato
 
 PECAS = [{"tipo": "boletim", "rotulo": "Memória de cálculo da medição", "exigida": True, "naturezas": ["execucao"]},
@@ -1551,3 +1552,69 @@ def test_registro_por_fora_encerra_a_planilha_sem_confirmacao_e_nao_se_desfaz(ap
     assert ev["reserva_encerrada"]["reservado_por"] == 1
     r = _desfazer(cl, mid)
     assert r.status_code == 409 and "encerrou o envio retido" in r.json()["detail"]
+
+
+def _incerta_e_revista(cl, cid, monkeypatch) -> int:
+    """A 1a versao fica sem confirmacao de envio, com o reajuste do mesmo numero, e outra aba registra a revisao."""
+    mid, pv = _pronta(cl, cid)
+    with monkeypatch.context() as mp:
+        mp.setattr(correio, "cliente", CorreioFalso(falha=correio.EnvioIncerto(None, "x", [])))
+        r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
+    assert r.status_code == 500 and "se saiu, registre o envio externo" in r.json()["detail"]
+    assert _medicao(cl, mid)["envio_planilha"]["reserva"]["saida"] == "por_fora"
+    _revisar(cl, mid, "13.000,00")
+    return mid
+
+
+def test_versao_retida_com_revisao_se_encerra_como_enviada_e_a_revisao_segue_pendente(api, monkeypatch):
+    cl, cid, _ = api
+    mid = _incerta_e_revista(cl, cid, monkeypatch)
+    d = _medicao(cl, mid)
+    assert d["valor_protocolado_centavos"] == 13_000_00
+    reserva = d["envio_planilha"]["reserva"]
+    assert reserva["saida"] == "encerrar"               # o registro externo seria o da versao 2, que nao saiu
+    r = _peca(cl, mid, "fotos")
+    assert r.status_code == 409 and "se saiu, encerre o envio" in r.json()["detail"]["mensagem"]
+    ev = encerrar_o_envio(cl, reserva["tabela"], reserva["id"])
+    assert (ev["versao"], ev["consta_nos_enviados"]) == (1, True)
+    d = _medicao(cl, mid)
+    antes = json.loads(_linha("SELECT antes FROM audit_log WHERE acao='envio.encerrar'")["antes"])
+    dia = tempo.para_local(datetime.datetime.fromisoformat(antes["reservado_em"])).date().isoformat()
+    # como na conclusao do registro: o pedido e' o da 1a enviada, e a revisao fica a enviar
+    assert (d["estado"], d["planilha_enviada_em"], d["valor_protocolado_centavos"]) == ("planilha_enviada", dia, 12_345_67)
+    s = d["envio_planilha"]
+    assert [(e["versao"], e["origem"], e["enviado_em"], e["meio"]) for e in s["envios"]] == [(1, "externo", dia, "E-mail")]
+    assert (s["reserva"], s["disponivel"]) == (None, True)
+    assert _desfazer(cl, mid).status_code == 409
+    assert _peca(cl, mid, "fotos").status_code == 200
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+    assert pv["versao"] == 2
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="338"))
+    assert r.status_code == 200, r.text
+    assert [(e["versao"], e["origem"]) for e in r.json()["envios"]] == [(1, "externo"), (2, "sistema")]
+
+
+def test_versao_retida_se_encerra_depois_de_a_revisao_sair_sem_mexer_no_pedido(api, monkeypatch):
+    cl, cid, _ = api
+    mid = _incerta_e_revista(cl, cid, monkeypatch)
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="338"))
+    assert r.status_code == 200 and r.json()["reserva"]["saida"] == "encerrar", r.text
+    encerrar_o_envio(cl, "medicao_planilha_envios", r.json()["reserva"]["id"])
+    d = _medicao(cl, mid)
+    assert (d["estado"], d["planilha_envio_origem"], d["valor_protocolado_centavos"]) == ("planilha_enviada", "sistema", 13_000_00)
+    assert [(e["versao"], e["origem"]) for e in d["envio_planilha"]["envios"]] == [(1, "externo"), (2, "sistema")]
+    assert d["envio_planilha"]["reserva"] is None and d["envio_planilha"]["disponivel"] is False
+    assert _peca(cl, mid, "fotos").status_code == 200
+
+
+def test_versao_retida_com_revisao_ainda_se_libera_quando_o_email_nao_saiu(api, monkeypatch):
+    cl, cid, _ = api
+    mid = _incerta_e_revista(cl, cid, monkeypatch)
+    reserva = _medicao(cl, mid)["envio_planilha"]["reserva"]
+    passar_minutos(reserva["tabela"])
+    r = cl.post("/api/envios/liberar", json={"tabela": reserva["tabela"], "id": reserva["id"],
+                                             "justificativa": "conferi os Enviados e nada saiu", "conferi_enviados": True})
+    assert r.status_code == 200, r.text
+    d = _medicao(cl, mid)
+    assert (d["estado"], d["envio_planilha"]["envios"], d["valor_protocolado_centavos"]) == ("planilha_gerada", [], 13_000_00)

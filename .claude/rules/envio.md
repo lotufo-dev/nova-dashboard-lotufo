@@ -34,7 +34,8 @@ paths:
   iniciou o envio. Com o e-mail achado nos Enviados, `envio_reserva.saida` diz a saída, uma só para a mensagem, a leitura
   e a rota: o registro do envio por fora, onde ele existe, que encerra a reserva e não se desfaz
   (`envio_reserva.encerrar_por_fora`); no complemento, na resposta ao pedido, na cópia de segurança e no reenvio do
-  espelho, que não têm esse registro, "O e-mail consta nos Enviados: encerrar" (`envio.encerrar` na auditoria), que conta
+  espelho, que não têm esse registro, e na versão da planilha/carta que já tem revisão registrada (o registro por fora é o
+  da vigente), "O e-mail consta nos Enviados: encerrar" (`envio.encerrar` na auditoria), que conta
   o que o e-mail levou como enviado. O e-mail que ainda está saindo recusa todas.
   O e-mail já registrado em `envios` cuja marca final falhou não se libera nem se registra por fora: o mesmo pedido de
   liberação conclui o registro (`envio.concluir` na auditoria), com o que o envio guardou. Por isso quem envia passa a

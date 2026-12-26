@@ -147,6 +147,31 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(within(toast).queryByRole("button", { name: "Desfazer" })).toBeNull();
   });
 
+  it("com o envio retido, a revisão espera: Registrar revisão só volta depois de resolvido", async () => {
+    let atual = detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", saida: "por_fora" } });
+    api.mockImplementation(async (url: string) => {
+      if (url === "/api/envios/liberar") { atual = detalhe(); return { ok: true }; }
+      return url === "/api/medicoes/5" ? atual : [];
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Liberar o envio" }));
+    expect(screen.queryByRole("button", { name: "Registrar revisão" })).toBeNull();
+    const janela = within(screen.getByRole("dialog"));
+    fireEvent.change(janela.getByLabelText(/Motivo da liberação/), { target: { value: "a conexão caiu no envio" } });
+    fireEvent.click(janela.getByRole("checkbox"));
+    fireEvent.click(janela.getByRole("button", { name: "Liberar envio" }));
+    expect(await screen.findByRole("button", { name: "Registrar revisão" })).toBeTruthy();
+  });
+
+  it("com a versão anterior retida, o aviso encerra o envio dela e o registro externo não promete encerrá-lo", async () => {
+    servidor(() => detalhe({ planilhas: [V1, V2] }, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", saida: "encerrar" } }));
+    passo();
+    expect(await screen.findByRole("button", { name: "Registrar envio externo" })).toBeTruthy();
+    expect(screen.queryByText(/Este registro encerra o envio retido/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Liberar o envio" }));
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "O e-mail consta nos Enviados: encerrar" })).toBeTruthy();
+  });
+
   it("o Desfazer recusado aparece no passo; com o passo fora da tela, vai para a página", async () => {
     const MSG = "Passou o prazo para desfazer o registro do envio.";
     servidor(() => detalhe(), { "/api/medicoes/5/planilhas/envio-externo/desfazer": new ApiErro(409, MSG) });

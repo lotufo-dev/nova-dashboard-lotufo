@@ -1057,6 +1057,46 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
     return envio_id
 
 
+_MUDA_NO_ENVIO = ("estado", "valor_protocolado_centavos", "periodo_inicio", "periodo_fim", "planilha_enviada_em",
+                  "planilha_envio_origem")
+
+
+def _primeira_enviada(conn, v, dia: str, origem: str) -> dict:
+    """A 1a versao enviada poe a medicao em `planilha_enviada`; devolve o que mudou, vazio quando ela ja' saiu do estado de
+    antes do envio. O pedido congela no valor DESTA versao (a revisao registrada durante o e-mail nao entra). Congela pelo
+    estado (medicoes.definir_valor recusa o pedido em planilha/carta), nao por `congelada`: esse marcador tambem congela o
+    valor original do contrato, e a spec 2026-10-20 §2.1 so' congela o PEDIDO (revisor R3)."""
+    cur = conn.execute(
+        "UPDATE medicoes SET estado='planilha_enviada', planilha_enviada_em=?, planilha_envio_origem=?, "
+        "valor_protocolado_centavos=?, valor_protocolado_origem='manual', periodo_inicio=?, "
+        "periodo_fim=? WHERE id=? AND estado='planilha_gerada'",
+        (dia, origem, v["valor_pedido_centavos"], v["periodo_inicio"], v["periodo_fim"], v["medicao_id"]))
+    return {"estado": "planilha_enviada", "planilha_enviada_em": dia, "planilha_envio_origem": origem,
+            "valor_protocolado_centavos": v["valor_pedido_centavos"], "periodo_inicio": v["periodo_inicio"],
+            "periodo_fim": v["periodo_fim"]} if cur.rowcount else {}
+
+
+def encerrar_versao(conn, usuario_id: int, rid: int) -> dict:
+    """A versao da planilha/carta que a pessoa achou nos Enviados com a revisao ja' registrada
+    (`envio_reserva.liberar_manual`): conta como enviada por fora no dia em que o envio comecou, com o mesmo efeito da
+    conclusao do registro (`marcar_enviado`), e a revisao segue pendente. A versao vigente nao passa por aqui: tem o
+    registro do envio por fora."""
+    from app import medicao_planilhas
+    linha = conn.execute(f"SELECT medicao_id, planilha_id, envio_reservado_em, envio_reservado_por FROM {TABELA} WHERE id=?",
+                         (rid,)).fetchone()
+    v = conn.execute("SELECT * FROM medicao_planilhas WHERE id=?", (linha["planilha_id"],)).fetchone()
+    dia = tempo.para_local(datetime.datetime.fromisoformat(linha["envio_reservado_em"])).date().isoformat()
+    m = _medicao(conn, linha["medicao_id"])
+    primeira = _primeira_enviada(conn, v, dia, "externo")
+    auditoria.registrar(conn, usuario_id, medicao_planilhas.ENVIO, "medicao", m["id"], {k: m[k] for k in _MUDA_NO_ENVIO}, {
+        "origem": "externo", "versao": v["versao"], "planilha_id": v["id"], "enviado_em": dia, "meio": "E-mail",
+        "reserva_encerrada": {"tabela": TABELA, "id": rid, "reservado_em": linha["envio_reservado_em"],
+                              "reservado_por": linha["envio_reservado_por"]}, **primeira})
+    if primeira:        # issue #590: o pedido do reajuste que nasceu com esta planilha/carta congela junto
+        medicao_planilhas.congelar_reajuste_do_envio(conn, usuario_id, m, dia, "externo")
+    return {"versao": v["versao"], "planilha_id": v["id"]}
+
+
 def marcar_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: dict) -> None:
     """A marca final do envio da planilha/carta, dentro da mutacao de quem chama (como `protocolo.marcar_enviado`). O
     e-mail ja' saiu: nada aqui recusa. Medicao que mudou de estado no meio (cancelada por outra pessoa) nao desfaz o
@@ -1071,26 +1111,15 @@ def marcar_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: 
                      (envio_id, marca["numero_oficio"], marca["justificativa"], rid))
         conn.execute("INSERT OR IGNORE INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (envio_id, medicao_id))
         m = _medicao(conn, medicao_id)
-        antes = {k: m[k] for k in ("estado", "valor_protocolado_centavos", "periodo_inicio", "periodo_fim",
-                                   "planilha_enviada_em", "planilha_envio_origem")}
-        # 1a versao enviada: o pedido congela no valor DELA (revisao registrada durante o e-mail nao entra). Congela
-        # pelo estado (medicoes.definir_valor recusa o pedido em planilha/carta), nao por `congelada`: esse marcador
-        # tambem congela o valor original do contrato, e a spec 2026-10-20 §2.1 so' congela o PEDIDO (revisor R3)
-        primeira = conn.execute(
-            "UPDATE medicoes SET estado='planilha_enviada', planilha_enviada_em=?, planilha_envio_origem='sistema', "
-            "valor_protocolado_centavos=?, valor_protocolado_origem='manual', periodo_inicio=?, "
-            "periodo_fim=? WHERE id=? AND estado='planilha_gerada'",
-            (marca["hoje"], v["valor_pedido_centavos"], v["periodo_inicio"], v["periodo_fim"], medicao_id)).rowcount
+        antes = {k: m[k] for k in _MUDA_NO_ENVIO}
+        primeira = _primeira_enviada(conn, v, marca["hoje"], "sistema")
         depois = {"envio_id": envio_id, "versao": v["versao"], "planilha_id": v["id"],
                   "numero_oficio": marca["numero_oficio"], "pendencias": marca["pendencias"],
                   "justificativa": marca["justificativa"]}
         if marca["em_conversa"]:
             depois["na_conversa"] = _na_conversa(conn, envio_id)
         if primeira:
-            depois |= {"estado": "planilha_enviada", "planilha_enviada_em": marca["hoje"],
-                       "planilha_envio_origem": "sistema",
-                       "valor_protocolado_centavos": v["valor_pedido_centavos"],
-                       "periodo_inicio": v["periodo_inicio"], "periodo_fim": v["periodo_fim"]}
+            depois |= primeira
         elif m["estado"] != "planilha_enviada":
             depois["nao_marcada"] = f"medição {medicoes.rotulo_estado(m['estado'])} durante o envio"
         auditoria.registrar(conn, usuario_id, "medicao.planilha_envio", "medicao", medicao_id, antes, depois)

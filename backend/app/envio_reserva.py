@@ -50,7 +50,8 @@ POR_FORA, ENCERRAR = "por_fora", "encerrar"
 _SE_SAIU = {POR_FORA: "registre o envio externo", ENCERRAR: "encerre o envio no aviso do envio retido",
             None: "não envie de novo"}
 # O que o encerramento grava alem de soltar a reserva: `funcao(conn, usuario_id, id)`, que devolve o que vai na auditoria
-_AO_ENCERRAR = {"medicao_complemento_envios": ("planilha_envio", "encerrar_complemento"),
+_AO_ENCERRAR = {"medicao_planilha_envios": ("planilha_envio", "encerrar_versao"),
+                "medicao_complemento_envios": ("planilha_envio", "encerrar_complemento"),
                 "medicao_resposta_pedido_envios": ("resposta_pedido", "encerrar"),
                 "copia_dono_envios": ("copia_dono_envio", "encerrar")}
 ACAO_ENCERRAR = "envio.encerrar"
@@ -149,6 +150,8 @@ def saida(conn, tabela: str, id_: int) -> str | None:
     """O que faz quem achou nos Enviados o e-mail que o sistema nao confirmou. `POR_FORA`: registra o envio externo, que
     pede a data e leva o documento adiante. `ENCERRAR`: o envio nao tem esse registro (o complemento, a resposta ao pedido, a
     copia de seguranca, o reenvio do espelho que ja' tem um envio) e se encerra no proprio aviso. None: nenhum dos dois."""
+    if tabela == "medicao_planilha_envios":     # o registro por fora e' o da versao vigente: a retida de antes se encerra
+        return ENCERRAR if _superada(conn, id_) else POR_FORA
     if tabela in _AO_ENCERRAR:
         return ENCERRAR
     if tabela == "espelhos":
@@ -159,6 +162,13 @@ def saida(conn, tabela: str, id_: int) -> str | None:
         etapa = conn.execute("SELECT etapa FROM protocolos WHERE id=?", (id_,)).fetchone()
         return POR_FORA if etapa and etapa[0] in ("nota", "unico") else None
     return POR_FORA
+
+
+def _superada(conn, id_: int) -> bool:
+    """A versao da planilha/carta desta linha tem revisao registrada depois dela."""
+    return conn.execute("SELECT 1 FROM medicao_planilha_envios e JOIN medicao_planilhas p ON p.id=e.planilha_id "
+                        "JOIN medicao_planilhas p2 ON p2.medicao_id=p.medicao_id AND p2.versao > p.versao "
+                        "WHERE e.id=?", (id_,)).fetchone() is not None
 
 
 def se_saiu(saida_: str | None) -> str:
@@ -362,6 +372,8 @@ def liberar_manual(conn, usuario_id: int, tabela: str, id_: int, justificativa: 
             levou = getattr(importlib.import_module(f"app.{modulo}"), funcao)(conn, usuario_id, id_) if modulo else {}
             liberar(conn, t, id_)
             _auditar(conn, usuario_id, ACAO_ENCERRAR, t, id_, r, {"consta_nos_enviados": True, **levou})
+            if t == "medicao_planilha_envios":      # a revisao, que e' outra versao, ainda pode ter de sair
+                return f"Envio da versão {levou['versao']} encerrado: o e-mail consta nos Enviados. Não envie de novo esta versão."
             return "Envio encerrado: o e-mail consta nos Enviados. Não envie de novo."
         if e is None:
             liberar(conn, t, id_)
