@@ -101,6 +101,35 @@ def test_nota_sem_leitura_solta_antes_como_documento_do_orgao_aceita_os_dados_di
     assert r.status_code == 200, r.text
 
 
+def test_documento_do_orgao_solto_por_engano_em_notas_tem_volta(client_admin, medicao_qualquer, monkeypatch):
+    """Solto de novo em "Anexar o que o órgão mandou", o PDF sem leitura volta a ser documento do orgao, com a troca no
+    historico. A nota lida ou digitada nao muda de tipo por ali."""
+    mid = medicao_qualquer
+    documento_id = _anexar_como_do_orgao(client_admin, mid, "boletim.pdf")
+    _fixar_texto(monkeypatch, "BOLETIM DE MEDIÇÃO")
+    client_admin.post(f"/api/medicoes/{mid}/notas", files={"arquivo": ("solto.pdf", PDF, "application/pdf")})
+
+    def no_orgao():
+        return client_admin.post(f"/api/medicoes/{mid}/documentos", files={"arquivo": ("boletim.pdf", PDF, "application/pdf")}).json()
+    pendentes = lambda: client_admin.get(f"/api/medicoes/{mid}/notas").json()["documentos_sem_nota"]        # noqa: E731
+    assert len(pendentes()) == 1
+    assert no_orgao() == {"documento_id": documento_id, "repetido": False} and pendentes() == []
+    conn = db.get_conn()
+    assert tuple(conn.execute("SELECT tipo_doc, nome FROM medicao_documentos WHERE id=?", (documento_id,)).fetchone()) == (
+        "evidencia_orgao", "boletim.pdf")
+    antes, depois = conn.execute("SELECT antes, depois FROM audit_log WHERE acao='medicao.documento' ORDER BY id DESC LIMIT 1").fetchone()
+    assert (json.loads(antes)["tipo_doc"], json.loads(depois)["tipo_doc"]) == ("nfs", "evidencia_orgao")
+    assert client_admin.get(f"/api/medicoes/{mid}/documentos/{documento_id}").status_code == 200
+    assert no_orgao() == {"documento_id": documento_id, "repetido": True}
+    client_admin.post(f"/api/medicoes/{mid}/notas", files={"arquivo": ("nota.pdf", PDF, "application/pdf")})
+    r = client_admin.post(f"/api/medicoes/{mid}/notas/manual", json={"documento_id": documento_id, "numero": 9024,
+                                                                     "emissao": "2026-09-15", "valor": "1.000,01"})
+    assert r.status_code == 200, r.text
+    assert no_orgao()["repetido"]
+    assert conn.execute("SELECT tipo_doc FROM medicao_documentos WHERE id=?", (documento_id,)).fetchone()[0] == "nfs"
+    conn.close()
+
+
 def test_upload_que_nao_e_pdf_e_415(client_admin, medicao_qualquer):
     r = client_admin.post(f"/api/medicoes/{medicao_qualquer}/notas", files={"arquivo": ("x.pdf", b"nao e pdf", "application/pdf")})
     assert r.status_code == 415

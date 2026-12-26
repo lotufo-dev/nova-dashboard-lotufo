@@ -54,7 +54,10 @@ def _estado(conn, mid):
 
 # --- a resposta com o PDF ----------------------------------------------------------------------------------------
 
-def test_pdf_da_resposta_que_estava_como_documento_do_orgao_vira_a_nota(conn, integra, _texto, sim):
+@pytest.mark.parametrize("nota", [True, False])
+def test_pdf_da_resposta_que_estava_como_documento_do_orgao_so_vira_nota_se_for_lido_como_nota(conn, integra, _texto, sim, nota):
+    """Sem ninguem pedir, a leitura automatica so' troca o que o leitor reconhece como nota: o boletim do orgao que volta na
+    resposta do faturamento continua documento do orgao."""
     _, mid, saidas = integra
     sha = arquivos.gravar_bytes("evidencias", PDF + b"%resposta", "pdf")[1]
     did = conn.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, item_id, arquivo, sha256) VALUES "
@@ -62,11 +65,17 @@ def test_pdf_da_resposta_que_estava_como_documento_do_orgao_vira_a_nota(conn, in
     conn.commit()
     _cba_anexada(conn, mid, saidas, _texto)
     _envio_do_espelho(conn, mid)
-    _texto(_nota_como(saidas[1], 3102))
+    _texto(_nota_como(saidas[1], 3102) if nota else "BOLETIM DE MEDIÇÃO")
     _resposta(sim)
     respostas_orgao.ler(conn, U)
-    assert [x["numero"] for x in notas.a_validar(conn, mid)] == [3102]
-    assert did in [d["id"] for d in protocolo._docs_nota(conn, [mid])]
+    tipo, nome = conn.execute("SELECT tipo_doc, nome FROM medicao_documentos WHERE id=?", (did,)).fetchone()
+    if nota:
+        assert tipo == "nfs" and [x["numero"] for x in notas.a_validar(conn, mid)] == [3102]
+        assert did in [d["id"] for d in protocolo._docs_nota(conn, [mid])]
+        return
+    assert (tipo, nome) == ("evidencia_orgao", "recebido.pdf") and notas.documentos_sem_nota(conn, mid) == []
+    assert [tuple(x) for x in conn.execute("SELECT documento_id, nota_id, motivo FROM medicao_resposta_notas")] == [
+        (did, None, respostas_orgao.JA_ANEXADA)]
 
 
 def test_resposta_com_pdf_lido_e_conferindo_espera_o_validar(conn, integra, _texto, sim):

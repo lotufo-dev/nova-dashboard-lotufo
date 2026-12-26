@@ -488,13 +488,14 @@ def _medicao_do_pdf(conn, ids: list[int], lida: dict, total: int) -> tuple[int |
     return (candidatas[0], None) if len(candidatas) == 1 else (None, NAO_CASA)
 
 
-def _ja_anexado(conn, sha: str, ids: list[int]):
+def _ja_anexado(conn, sha: str, ids: list[int], do_orgao: bool = False):
     """O PDF de mesmo conteudo ja' anexado como nota (ou fatura) a uma das medicoes `ids`, ou None. O que esta' como
-    documento do orgao segue o caminho da nota, que o troca (`notas._gravar_documento`)."""
+    documento do orgao (`do_orgao`) so' segue o caminho da nota, que o troca (`notas._gravar_documento`), se for lido
+    como nota: aqui ninguem pediu a troca."""
     if not ids:
         return None
-    return conn.execute("SELECT id, medicao_id FROM medicao_documentos WHERE item_id=? AND tipo_doc<>'evidencia_orgao' AND medicao_id IN "
-                        f"({','.join('?' * len(ids))}) ORDER BY id LIMIT 1", (sha, *ids)).fetchone()
+    return conn.execute(f"SELECT id, medicao_id FROM medicao_documentos WHERE item_id=? AND tipo_doc{'=' if do_orgao else '<>'}'evidencia_orgao' "
+                        f"AND medicao_id IN ({','.join('?' * len(ids))}) ORDER BY id LIMIT 1", (sha, *ids)).fetchone()
 
 
 def _tentativas(conn, resposta_id: int, nome: str) -> int:
@@ -540,11 +541,12 @@ def _ligar_notas(conn, envio: dict, resposta_id: int, pdfs: list[tuple[str, byte
                 except ValueError:  # sem texto legivel ou acima do teto: o PDF fica, a espera de numero, data e valor
                     lida = {"ok": False, "motivo": "sem-texto", "leiaute": None}
                 try:
-                    escolhida, motivo = _medicao_do_pdf(conn, ids, lida, total)
+                    do_orgao = None if lida.get("ok") else _ja_anexado(conn, sha, ids, do_orgao=True)
+                    escolhida, motivo = (None, None) if do_orgao else _medicao_do_pdf(conn, ids, lida, total)
                     # segunda revisao de 10/12/2026: outra leitura pode ter anexado este PDF depois da conferencia
                     # acima. A nota de consorciada deixa de estar em falta na FRC com o proprio anexo, e esta leitura
                     # gravaria "nao casa" por cima de um PDF que esta' na medicao
-                    antes = _ja_anexado(conn, sha, ids) if escolhida is None else None
+                    antes = do_orgao or (_ja_anexado(conn, sha, ids) if escolhida is None else None)
                     if antes is not None:
                         medicao_id, documento_id, motivo = antes["medicao_id"], antes["id"], JA_ANEXADA
                     elif escolhida is not None:
