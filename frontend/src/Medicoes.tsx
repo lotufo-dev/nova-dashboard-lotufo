@@ -106,6 +106,8 @@ export type Medicao = {
     diferenca_centavos: number } | null;
   // #286: a capa do SMO do boletim vigente divergente do cadastro (prazos, valores, acumulado), uma frase por item
   capa_divergencias?: string[];
+  /** a capa do boletim vigente e' de outro contrato: a frase do servidor ("A capa deste boletim é do contrato…") */
+  capa_outra_obra?: string | null;
   /** a prevista que nao vai acontecer: a administracao deu baixa (sai da Fila e da Inicio), com o motivo e quem */
   baixa_em?: string | null; baixa_motivo?: string | null; baixa_por_nome?: string | null;
   /** #1029: o espelho feito fora do sistema registrado no passo Espelhos (o dia, a justificativa, o PDF se houver) */

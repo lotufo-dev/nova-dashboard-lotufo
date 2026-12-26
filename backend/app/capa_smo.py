@@ -19,11 +19,14 @@ No "Registrar boletim" o servidor le a capa do PDF (so' o texto, `leitura_smo.le
 Some quando o cadastro e' corrigido (instrumento aplicado muda o vigente) ou com a diferenca aceita do boletim (o ato
 "Aceitar a diferença" da #288, que vale so' para aquele boletim: boletim novo com a mesma diferenca traz o aviso de
 volta). Nivel `acao`, so' para a operacao.
+
+A capa que traz o contrato de outra obra nao se compara com este cadastro: o registro nao a grava aqui, a pagina da
+medicao diz de quem ela e' (`do_boletim_de_outra_obra`) e a auditoria do registro guarda o contrato lido.
 """
 import datetime
 
 from app import nome_obra
-from app import avisos as _av, contratos
+from app import avisos as _av, contratos, leitura_smo
 from app.dinheiro import format_brl
 
 _CAMPOS = ("numero", "data_realizacao", "vigencia_fim", "execucao_fim", "valor_contrato_centavos",
@@ -40,6 +43,32 @@ def gravar(conn, atesto_id: int, medicao_id: int, campos: dict | None) -> None:
         return
     conn.execute(f"INSERT INTO medicao_boletim_capas (atesto_id, medicao_id, {', '.join(_CAMPOS)}) "
                  f"VALUES (?, ?, {', '.join('?' * len(_CAMPOS))})", (atesto_id, medicao_id, *valores.values()))
+
+
+def outra_obra(conn, contrato_id: int, contrato_da_capa: str | None, sujeito: str = "A capa") -> str | None:
+    """A frase de quando a capa do SMO traz o contrato de outra obra (None: e' o desta, ou nao ha' o que comparar: a
+    capa sem o numero lido, o cadastro sem numero reconhecivel). Vale o do instrumento ou o nº curto do cadastro."""
+    c = conn.execute("SELECT numero_instrumento, numero_curto FROM contratos WHERE id=?", (contrato_id,)).fetchone()
+    da_obra = [n for n in map(leitura_smo.numero_do_contrato, c) if n]
+    if not contrato_da_capa or not da_obra or contrato_da_capa in da_obra:
+        return None
+    return f"{sujeito} é do contrato {contrato_da_capa}, e o desta obra é o {da_obra[0]}"
+
+
+DESTE_BOLETIM = "A capa deste boletim"
+
+
+def do_boletim_de_outra_obra(conn, m) -> str | None:
+    """A frase da pagina da medicao enquanto o boletim vigente e' de outra obra. O contrato da capa vem da auditoria do
+    registro (`contrato_da_capa`) e se compara com o cadastro de agora: corrigido o numero no cadastro, a frase some."""
+    if m["estado"] in _FORA:
+        return None
+    r = conn.execute(
+        "SELECT json_extract(depois, '$.boletim.contrato_da_capa') FROM audit_log WHERE entidade='medicao' AND "
+        "entidade_id=? AND acao='medicao.valor_atestado' AND json_extract(depois, '$.boletim.atesto_id')="
+        "(SELECT MAX(id) FROM medicao_atestos WHERE medicao_id=?) ORDER BY id DESC LIMIT 1",
+        (str(m["id"]), m["id"])).fetchone()
+    return outra_obra(conn, m["contrato_id"], r[0], DESTE_BOLETIM) if r and r[0] else None
 
 
 def _data_br(iso: str | None) -> str:

@@ -226,6 +226,12 @@ describe("confirmação do boletim com o par (issue #625)", () => {
   it("sem par e sem diferença: a confirmação de sempre, sem pergunta", async () => {
     expect(await confirmacao(M, { id: 1, par: null })).toBe("Boletim registrado.");
   });
+
+  it("o boletim de outra obra: a confirmação diz de que contrato é a capa e que o par ficou sem boletim", async () => {
+    expect(await confirmacao(M, { id: 1, par: { motivo: "Reajuste nº 7 sem boletim" },
+      outra_obra: "A capa deste boletim é do contrato 82/2025, e o desta obra é o 1/2026" }))
+      .toBe("Boletim registrado. A capa deste boletim é do contrato 82/2025, e o desta obra é o 1/2026. Reajuste nº 7 sem boletim.");
+  });
 });
 
 describe("JanelaBoletim (Mais ações, obra sem o passo Análise)", () => {

@@ -742,6 +742,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       texto: grupo.length > 1 ? `${tituloMedicao(x)}: ${frase}.` : `${maiuscula(frase)}.`,
       acoes: botaoPasso(nota ? 4 : 3, nota ? "Ver as notas" : podeEditar ? "Gerar o espelho de novo" : "Ver o passo") });
   }
+  // o boletim vigente e' de outra obra: a capa dele nao se compara com o cadastro, e a frase diz de que contrato ela e'
+  grupo.filter(x => x.capa_outra_obra).forEach(x => avisos.push({ chave: `outra-obra-${x.id}`, tom: "alerta", nome: "boletim de outra obra",
+    texto: grupo.length > 1 ? `${tituloMedicao(x)}: ${minuscula(x.capa_outra_obra!)}.` : `${x.capa_outra_obra}.`,
+    acoes: aberta !== 2 ? botaoPasso(2, "Ver o boletim") : undefined }));
   // #286: a capa do SMO do boletim vigente diverge do cadastro; a mesma frase no par aparece uma vez so'
   const capaFrases = grupo.flatMap(x => (x.capa_divergencias ?? []).map(frase => ({ x, frase })));
   capaFrases.filter((c, i) => capaFrases.findIndex(o => o.frase === c.frase) === i).forEach(c => {

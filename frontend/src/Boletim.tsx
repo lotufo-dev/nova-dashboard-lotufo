@@ -71,17 +71,18 @@ export function precisaAceite(m: Medicao): boolean {
 /** Issue #625: o boletim do SMO vai tambem ao par (execucao <-> reajuste) quando a capa aprovada traz o valor dele;
  *  senao o servidor diz por que o par ficou de fora. */
 type RespostaBoletim = { par?: { medicao_id: number; tipo: string; numero: number; aprovado_centavos: number }
-  | { motivo: string } | null };
+  | { motivo: string } | null;
+  /** a capa e' de outro contrato: a frase do servidor */
+  outra_obra?: string | null };
 
 export function confirmacaoBoletim(m: Medicao, resposta: unknown): string {
-  const par = (resposta as RespostaBoletim | null)?.par;
+  const { par, outra_obra: outraObra } = (resposta as RespostaBoletim | null) ?? {};
   if (par && "medicao_id" in par) {
     const valor = brl(par.aprovado_centavos);
     return m.tipo === "reajuste" ? `Boletim registrado no reajuste e na medição (${valor}).`
       : `Boletim registrado na ${m.numero}ª medição e no reajuste (${valor}).`;
   }
-  if (par && par.motivo) return `Boletim registrado. ${par.motivo}.`;
-  return "Boletim registrado.";
+  return ["Boletim registrado", outraObra, par?.motivo].filter(Boolean).map(frase => `${frase}.`).join(" ");
 }
 
 /** As leituras do boletim que nao sao o valor do campo, por extenso e juntas quando sao a mesma quantia:

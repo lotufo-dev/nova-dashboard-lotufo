@@ -1191,7 +1191,8 @@ def test_boletim_de_outra_obra_nao_vai_ao_reajuste_e_o_certo_vai_depois(client_a
     rea = _inserir_medicao(cid, 7, "reajuste", "planilha_enviada", 12_034_57)
     r = _boletim_da_7a(client_admin, exe, valor="1.200.000,01")
     assert r.status_code == 201, r.text
-    assert r.json()["par"] == {"motivo": f"Reajuste nº 7 sem boletim: {FRASE_OUTRA_OBRA}"}
+    assert r.json()["par"] == {"motivo": "Reajuste nº 7 sem boletim"}      # o porque vai uma vez, em `outra_obra`
+    assert r.json()["outra_obra"] == f"A capa deste boletim{FRASE_OUTRA_OBRA[6:]}"
     assert _atestos(rea) == [] and client_admin.get(f"/api/medicoes/{rea}").json()["estado"] == "planilha_enviada"
     gravado = json.loads(_auditoria("medicao.valor_atestado")[-1][1])["boletim"]
     assert gravado["contrato_nao_conferido"] == FRASE_OUTRA_OBRA[0].upper() + FRASE_OUTRA_OBRA[1:]
@@ -1199,6 +1200,59 @@ def test_boletim_de_outra_obra_nao_vai_ao_reajuste_e_o_certo_vai_depois(client_a
     r = _boletim_da_7a(client_admin, exe)
     assert r.status_code == 201, r.text
     assert r.json()["par"]["aprovado_centavos"] == 98_765_43 and len(_atestos(rea)) == 1
+
+
+def test_boletim_de_outra_obra_registrado_diz_de_quem_e_e_nao_e_comparado_com_o_cadastro(client_admin, monkeypatch):
+    """Registrado o boletim de outra obra, a pagina diz isso numa linha so'; a capa dele nao vira divergencia do cadastro
+    nem esconde a divergencia de verdade da ultima capa certa. O boletim certo, ou o cadastro corrigido, tira a linha."""
+    from app import avisos, db
+
+    def do_cadastro():
+        conn = db.get_conn()
+        try:
+            return [(x["campo"], x["na_capa"], x["no_cadastro"]) for x in avisos.capa_diferente(conn)]
+        finally:
+            conn.close()
+
+    def na_pagina(mid):
+        d = client_admin.get(f"/api/medicoes/{mid}").json()
+        return d["capa_outra_obra"], d["capa_divergencias"]
+
+    cid = _contrato(client_admin)
+    certa = _inserir_medicao(cid, 7, "execucao", "planilha_enviada", 1_234_567_89)
+    outra = _inserir_medicao(cid, 8, "execucao", "planilha_enviada", 1_200_000_01)
+    _capa_lida(monkeypatch)
+    r = _boletim_da_7a(client_admin, certa)
+    assert r.status_code == 201 and r.json()["outra_obra"] is None, r.text
+    antes, pagina_certa = do_cadastro(), na_pagina(certa)
+    assert antes and pagina_certa[0] is None and pagina_certa[1]
+    _capa_lida(monkeypatch, contrato="082/2025")
+    frase = f"A capa deste boletim{FRASE_OUTRA_OBRA[6:]}"
+    r = _boletim_da_7a(client_admin, outra, valor="1.200.000,01")
+    assert r.status_code == 201 and r.json()["outra_obra"] == frase, r.text
+    assert na_pagina(outra) == (frase, [])
+    assert do_cadastro() == antes and na_pagina(certa) == pagina_certa
+    conn = db.get_conn()                                        # o numero do cadastro e' que estava errado
+    conn.execute("UPDATE contratos SET numero_curto='082/2025' WHERE id=?", (cid,)); conn.commit(); conn.close()
+    assert na_pagina(outra) == (None, [])
+    conn = db.get_conn()
+    conn.execute("UPDATE contratos SET numero_curto=NULL WHERE id=?", (cid,)); conn.commit(); conn.close()
+    assert na_pagina(outra)[0] == frase
+    _capa_lida(monkeypatch)                                     # o PDF certo entra: a linha some
+    assert _boletim_da_7a(client_admin, outra).status_code == 201
+    assert na_pagina(outra)[0] is None
+
+
+def test_capa_de_outra_obra_nao_aprovada_tambem_diz_que_e_de_outra_obra(client_admin, monkeypatch):
+    import pathlib
+    texto = (pathlib.Path(__file__).parent / "fixtures" / "smo" / "capa-texto-aprovada.txt").read_text(encoding="utf-8")
+    texto = texto.replace("Provisória - APROVADA", "Provisória - EM ANÁLISE").replace(": 000/2025 -", ": 082/2025 -")
+    _capa_lida(monkeypatch, paginas=texto.split("SINFRA - Secretaria de Estado de Infraestrutura e Logística\n"))
+    mid = _inserir_medicao(_contrato(client_admin), 7, "execucao", "planilha_enviada", 1_234_567_89)
+    corpo = _ler_capa(client_admin, mid).json()
+    assert corpo["lido"] is False and corpo["avisos"][0].startswith(f"Este boletim é de outra obra: {FRASE_OUTRA_OBRA}")
+    r = _boletim_da_7a(client_admin, mid)
+    assert r.status_code == 201 and r.json()["outra_obra"] == f"A capa deste boletim{FRASE_OUTRA_OBRA[6:]}", r.text
 
 
 def test_capa_sem_contrato_lido_ou_cadastro_sem_numero_segue_como_antes(client_admin, monkeypatch):
@@ -1234,7 +1288,7 @@ def test_leitura_recusada_na_medicao_que_nao_recebe_boletim(client_admin, monkey
 def test_capa_nao_aprovada_nao_propoe_valores(client_admin, monkeypatch):
     import pathlib
     texto = (pathlib.Path(__file__).parent / "fixtures" / "smo" / "capa-texto-aprovada.txt").read_text(encoding="utf-8")
-    texto = texto.replace("Provisória - APROVADA", "Provisória - EM ANÁLISE")
+    texto = texto.replace("Provisória - APROVADA", "Provisória - EM ANÁLISE").replace(": 000/2025 -", ": 001/2026 -")
     _capa_lida(monkeypatch, paginas=texto.split("SINFRA - Secretaria de Estado de Infraestrutura e Logística\n"))
     mid = _planilha_enviada(client_admin)
     corpo = _ler_capa(client_admin, mid).json()
