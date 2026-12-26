@@ -127,6 +127,9 @@ A moldura aprovada em 03/12/2026 (`Moldura.tsx`, `menuMoldura.ts`, `Sino.tsx`, `
 - **Sessão expirada**: o 401 de qualquer pedido abre a janela presa do kit por cima da página, sem desmontá-la
   (`SessaoExpirada.tsx`, `docs/adr/0022`). A tela Entrar, fora da moldura, é a `.k-entrar` do kit (`Login.tsx`), com o
   mesmo formulário da janela (`entrarComum.tsx`); o que o kit não desenha fica em `entrar.css`, prefixo `entrar-`.
+- **Abertura**: enquanto a sessão é conferida, 1 s em branco e depois o girador do kit. Quem o desenha é o `index.html`, já na
+  primeira pintura; a folha de estilo baixa sem segurar essa pintura (`folhaSemSegurar`, em `vite.config.ts`) e nenhuma tela
+  aparece antes de ela valer (`abertura.ts`).
 - **Página antiga na moldura**: o `Caminho` de hoje no alto (o título das telas de lista) e, nas áreas com mais de uma
   vista (Medições, Documentos, Financeiro, Licitações), as abas provisórias de `abasDe`, com os nomes de hoje. A tela
   refeita no kit traz o próprio cabeçalho e as abas dela, e o caminho e a fileira provisória saem dela.

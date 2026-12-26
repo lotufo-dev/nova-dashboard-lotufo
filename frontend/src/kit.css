@@ -697,8 +697,9 @@
 /* ------------------------------------------------------------------ só para quem ouve a tela
    .k-so-leitor: o nome que não aparece mas é lido (cabeçalho "Ação" da coluna do ato). Ponha num elemento comum (span, div);
    posto direto numa <table>, a largura de 1 px não vale e a página ganha rolagem lateral a 390 px.
+   A letra é a da tela: o aviso do fim da carga mora no <body>, fora da .ta, e herdava a Archivo (90 KB baixados por um texto que ninguém vê).
    .k-so-leitor-estreito: visível a partir de 640 px, só para o leitor abaixo disso (o rótulo "Ordenar" no celular). */
-.k-so-leitor { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+.k-so-leitor { font-family: var(--ta-fonte); position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 @media (max-width: 639px) {
   .k-so-leitor-estreito { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 }

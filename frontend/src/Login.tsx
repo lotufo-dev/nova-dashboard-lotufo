@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { tempoDaAbertura } from "./abertura";
 import { FormularioEntrar } from "./entrarComum";
 import { Girador, Marca } from "./iconesKit";
 // A folha do kit (ta-tokens.css, ta-casca.css, kit.css) entra pela moldura (Moldura.tsx), que o App importa sempre: importa-la
@@ -50,16 +51,21 @@ function Raiz({ copia, children }: { copia: boolean; children: React.ReactNode }
   );
 }
 
-/** Abrindo: enquanto confere se ja' ha' sessao, a janela fica em branco; passado 1 s, o girador do kit no centro. */
+/** Abrindo: enquanto confere se ja' ha' sessao, a janela fica em branco; passado 1 s, o girador do kit no centro. A conta comeca no
+ *  index.html, com o mesmo girador: aqui ela continua de onde estava (o tempo e o angulo da volta), sem sumir nem dar salto. */
 export function Abrindo({ copia = false }: { copia?: boolean }) {
-  const [girar, setGirar] = useState(false);
-  useEffect(() => {
-    const id = window.setTimeout(() => setGirar(true), 1_000);
+  const [antes] = useState(tempoDaAbertura);
+  const [girar, setGirar] = useState(antes >= 1_000);
+  const caixa = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const giro = caixa.current?.querySelector("svg")?.getAnimations?.()[0];
+    if (giro) giro.currentTime = antes;
+    const id = window.setTimeout(() => setGirar(true), Math.max(0, 1_000 - antes));
     return () => window.clearTimeout(id);
-  }, []);
+  }, [antes]);
   return (
     <Raiz copia={copia}>
-      <div className="entrar-abrindo" role="status" aria-label="Conferindo a sessão">
+      <div ref={caixa} className="entrar-abrindo" role="status" aria-label="Conferindo a sessão">
         {girar && <Girador className="k-icone--24 k-girador--marca" />}
       </div>
     </Raiz>
