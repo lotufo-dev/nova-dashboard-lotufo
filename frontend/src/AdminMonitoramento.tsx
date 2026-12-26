@@ -250,7 +250,7 @@ function CartaoExterna({ s, m }: { s: Servico; m: Monitoramento }) {
       pe={<PeCartao esquerda={<Nota>Tarefa do servidor. Sem ação aqui.</Nota>} />} />;
   }
   const falha = s.nivel === "falha";
-  const nota = falha ? `Sem botão aqui. Avise ${contatoTecnico(m)}: ele corrige o acesso ao destino externo.`
+  const nota = falha ? `Sem botão aqui. Avise ${contatoTecnico(m)}: ele confere a tarefa do servidor e a pasta externa.`
     : "Tarefa do servidor, uma vez por noite. Sem ação aqui.";
   return <Cartao s={s} corpo={<>
     <Pares itens={[["Banco de dados", hoje(s.banco), falha && !s.erro_arquivos ? "ruim" : undefined],

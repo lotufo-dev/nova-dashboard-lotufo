@@ -127,6 +127,14 @@ describe("Administração > Monitoramento", () => {
     expect(chamadas("/api/admin/monitoramento").length).toBe(antes + 1);
   });
 
+  it("cópia externa sem cópia nova do banco: o cartão diz desde quando e não culpa o acesso à pasta", async () => {
+    servir({ "/api/admin/monitoramento": monitoramento({ externa: { nivel: "falha", estado: "atrasada", selo: "Atrasada", tom: "ruim",
+      banco: AGORA, arquivos: AGORA, erro: "nenhuma cópia nova saiu deste servidor desde 01/12 às 07:50", erro_em: null, erro_arquivos: false } }) });
+    abrir("monitoramento");
+    expect(await screen.findByText("Falha na cópia do banco (nenhuma cópia nova saiu deste servidor desde 01/12 às 07:50).")).toBeTruthy();
+    expect(screen.getByText(/ele confere a tarefa do servidor e a pasta externa\.$/)).toBeTruthy();
+  });
+
   it("o backup que nunca rodou não diz \"desde —\"", async () => {
     servir({ "/api/admin/monitoramento": monitoramento({ backup: { nivel: "falha", estado: "atrasado", selo: "Falha", tom: "ruim", banco: null } }) });
     abrir("monitoramento");

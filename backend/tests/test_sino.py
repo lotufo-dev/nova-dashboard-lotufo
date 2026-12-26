@@ -160,7 +160,7 @@ def test_copia_externa_com_erro(client, monkeypatch, tmp_path):
     assert _itens(admin) == []                       # sem copia externa configurada, nada
     monkeypatch.setenv("DASH_BACKUP_EXTERNO", str(tmp_path / "externo"))
     [item] = _itens(admin)
-    assert item["titulo"] == "Cópia externa dos arquivos não feita"
+    assert item["titulo"] == "Cópia externa do banco não feita"
     assert item["objeto"] == "Não foi possível fazer a cópia externa; o detalhe está no log do servidor"
     assert item["quando"] == "2026-12-02T03:00:00-04:00"
 

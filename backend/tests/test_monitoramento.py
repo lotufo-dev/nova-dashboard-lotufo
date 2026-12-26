@@ -227,6 +227,32 @@ def test_copia_externa_nao_configurada_nenhuma_e_falha(client, monkeypatch, tmp_
     e = _situacao()["externa"]
     assert (e["nivel"], e["erro"]) == ("falha", "o destino externo recusou a senha")
     assert e["sino"][0]["titulo"] == "Cópia externa dos arquivos não feita"
+    monkeypatch.setitem(backup.ESTADO, "ultima_copia_externa_arquivos_erro", None)
+    monkeypatch.setitem(backup.ESTADO, "ultima_copia_externa_erro", "2026-12-02T04:20:00-04:00: sem acesso")
+    assert _situacao()["externa"]["sino"][0]["titulo"] == "Cópia externa do banco não feita"
+
+
+def test_copia_externa_sem_copia_nova_do_banco_ha_mais_de_26_horas_e_falha(client, monkeypatch, tmp_path):
+    """A copia de fora e' uma por dia. Sem erro nenhum ela pode deixar de sair daqui: outra maquina copiou primeiro na
+    mesma pasta, ou a copia ficou presa na rede."""
+    _snapshot(1)
+    monkeypatch.setenv("DASH_BACKUP_EXTERNO", str(tmp_path / "externo"))
+    monkeypatch.setitem(backup.ESTADO, "ultima_copia_externa_arquivos", "2026-12-02T09:10:00-04:00")
+    monkeypatch.setitem(backup.ESTADO, "ultima_copia_externa", "2026-12-01T08:10:00-04:00")     # ha' 25h50
+    assert _situacao()["externa"]["nivel"] == "ok"
+    monkeypatch.setitem(backup.ESTADO, "ultima_copia_externa", "2026-12-01T07:50:00-04:00")
+    e = _situacao()["externa"]
+    assert (e["nivel"], e["selo"], e["erro"]) == \
+        ("falha", "Atrasada", "nenhuma cópia nova saiu deste servidor desde 01/12 às 07:50")
+    assert (e["erro_arquivos"], e["sino"][0]["titulo"]) == (False, "Cópia externa do banco não feita há 26 h")
+    # depois de religar, a data da ultima se perde (mora na memoria): as 26 horas contam da subida
+    monkeypatch.setitem(backup.ESTADO, "ultima_copia_externa", None)
+    monkeypatch.setattr(monitoramento, "SUBIDA", AGORA - datetime.timedelta(hours=25))
+    assert _situacao()["externa"]["nivel"] == "ok"
+    monkeypatch.setattr(monitoramento, "SUBIDA", AGORA - datetime.timedelta(hours=27))
+    e = _situacao()["externa"]
+    assert (e["selo"], e["erro"]) == ("Atrasada", "nenhuma cópia nova saiu deste servidor desde 01/12 às 07:00")
+    assert e["sino"][0]["quando"] == "2026-12-01T07:00:00-04:00"
 
 
 def test_copia_por_email_nao_configurada_e_neutra(client):

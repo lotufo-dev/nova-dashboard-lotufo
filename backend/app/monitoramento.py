@@ -35,8 +35,10 @@ log = logging.getLogger("app.monitoramento")
 _UTC = datetime.timezone.utc
 RM_ATRASO = datetime.timedelta(hours=3)
 SENTINELA_PARADA = datetime.timedelta(minutes=15)
+EXTERNA_ATRASO = datetime.timedelta(hours=26)      # a copia externa do banco e' uma por dia, na primeira rodada dele
 # a subida do servidor (a importacao deste modulo): sem nenhuma verificacao gravada, os 15 minutos contam daqui, para o
-# cartao nao ficar em atencao logo depois do deploy, antes da primeira rodada da sentinela
+# cartao nao ficar em atencao logo depois do deploy, antes da primeira rodada da sentinela. A copia externa conta igual:
+# a data da ultima mora na memoria
 SUBIDA = tempo.agora_utc()
 OBJETO_MAX = 120
 NIVEIS = ("ok", "atencao", "falha", "neutro", "erro")
@@ -242,7 +244,15 @@ def _externa(s: dict, agora: datetime.datetime) -> dict:
         em, erro, dos_arquivos = max(erros, key=lambda e: e[0] or agora)
         return _servico("externa", "falha", "falhou", "Falha", "ruim", erro=erro, erro_em=_iso(em),
                         erro_arquivos=dos_arquivos,
-                        sino=_sino("Cópia externa dos arquivos não feita", _curto(erro), em or agora), **dados)
+                        sino=_sino(f"Cópia externa {'dos arquivos' if dos_arquivos else 'do banco'} não feita",
+                                   _curto(erro), em or agora), **dados)
+    # sem erro e sem copia nova: outra maquina copiou primeiro na mesma pasta (`backup._copiou_hoje`) ou a copia prendeu
+    desde = _instante(s["ultima_copia_externa"]) or SUBIDA
+    if agora - desde > EXTERNA_ATRASO:
+        erro = f"nenhuma cópia nova saiu deste servidor desde {_hora(desde, agora)}"
+        return _servico("externa", "falha", "atrasada", "Atrasada", "ruim", erro=erro, erro_em=None, erro_arquivos=False,
+                        sino=_sino(f"Cópia externa do banco não feita há {_horas(desde, agora)} h", _curto(erro), desde),
+                        **dados)
     if not s["ultima_copia_externa"] and not s["ultima_copia_externa_arquivos"]:
         return _servico("externa", "atencao", "nenhuma", "Atenção", "alerta", atencao="nenhuma cópia ainda", erro=None,
                         erro_em=None, **dados)
