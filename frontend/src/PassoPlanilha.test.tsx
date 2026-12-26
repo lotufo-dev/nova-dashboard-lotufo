@@ -262,7 +262,8 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(corpo.anexos_previa).toEqual(PREVIA.anexos);
     expect(corpo.pendencias_previa).toEqual([]);          // #953 (parte C): o que a pessoa viu na previa
     expect(corpo.justificativa).toBeUndefined();       // #993: nenhum envio pede motivo
-    expect(await screen.findByText("Planilha enviada ao órgão.")).toBeTruthy();
+    const aviso = (await screen.findByText("Planilha enviada ao órgão.")).closest<HTMLElement>(".k-toast")!;
+    expect(aviso.querySelector(".k-toast__texto")!.textContent).toMatch(/^Para protocolo@exemplo\.com\.br, às \d\d:\d\d\. Ofício CT-301-LT-2026\.$/);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(aoMudar).toHaveBeenCalled();
     const linha = within(await screen.findByRole("table", { name: "Envios da planilha e carta" })).getAllByRole("row")[1];
@@ -714,7 +715,7 @@ describe("Passo Planilha e carta: complemento na mesma conversa (#954)", () => {
     expect(corpo.anexos_previa).toEqual(PREVIA_COMPLEMENTO.anexos);
     expect(corpo).not.toHaveProperty("numero_oficio");
     expect(await screen.findByText("Complemento enviado ao órgão.")).toBeTruthy();
-    expect(screen.getByText("Na mesma conversa do envio anterior.")).toBeTruthy();
+    expect(screen.getByText(/^Para protocolo@exemplo\.com\.br, às \d\d:\d\d\. Na mesma conversa do envio anterior\.$/)).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(screen.queryByRole("button", { name: "Enviar complemento" })).toBeNull());
   });
@@ -731,7 +732,7 @@ describe("Passo Planilha e carta: complemento na mesma conversa (#954)", () => {
     const janela = screen.getByRole("dialog", { name: "Enviar complemento ao órgão" });
     await within(janela).findByLabelText("Assunto");
     fireEvent.click(within(janela).getByRole("button", { name: "Enviar complemento" }));
-    expect(await screen.findByText("Saiu como e-mail novo, fora da conversa do envio anterior.")).toBeTruthy();
+    expect(await screen.findByText(/^Para protocolo@exemplo\.com\.br, às \d\d:\d\d\. Saiu como e-mail novo, fora da conversa do envio anterior\.$/)).toBeTruthy();
   });
 
   it("sem documento novo, ou para quem só consulta, não há Enviar complemento", async () => {
@@ -760,7 +761,81 @@ describe("Passo Planilha e carta: complemento na mesma conversa (#954)", () => {
     expect(await within(janela).findByText(`${PREVIA.assunto} · 03/09/2026`)).toBeTruthy();
     expect(within(janela).getByText("Em resposta a")).toBeTruthy();
     fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
-    expect(await screen.findByText("Ofício CT-301-LT-2026. Saiu como e-mail novo, fora da conversa do envio anterior.")).toBeTruthy();
+    expect(await screen.findByText(/às \d\d:\d\d\. Ofício CT-301-LT-2026\. Saiu como e-mail novo, fora da conversa do envio anterior\.$/)).toBeTruthy();
+  });
+});
+
+describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  const SAIU = () => detalhe({ ...ENVIADA, planilha_envio_origem: "sistema" }, { disponivel: false, envios: [
+    { planilha_id: 31, versao: 1, numero_oficio: "CT-301-LT-2026", enviado_em: "2026-09-03 13:00:00", usuario: "Engenharia", origem: "sistema" }] });
+
+  /** Abre a janela com o e-mail montado e clica em enviar; o envio responde ou cai quando o teste manda. */
+  async function enviando(det: { atual: DetalhePlanilha } = { atual: detalhe() }) {
+    const envio = { ok: (_r: unknown) => {}, erro: (_e: Error) => {} };
+    api.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === "/api/medicoes/5") return Promise.resolve(det.atual);
+      if (url === "/api/medicoes/5/envio-planilha/previa") return Promise.resolve(PREVIA);
+      if (url === "/api/medicoes/5/envio-planilha" && opts?.method === "POST") return new Promise((ok, erro) => { envio.ok = ok; envio.erro = erro; });
+      return Promise.resolve([]);
+    });
+    const tela = passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" });
+    fireEvent.change(within(janela).getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Montar o e-mail" }));
+    await within(janela).findByLabelText("Assunto");
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    return { ...tela, janela, envio };
+  }
+
+  it("a janela não fecha no meio e diz que pode sair da página; a recusa solta a janela", async () => {
+    const { janela, envio } = await enviando();
+    expect(within(janela).getByRole("button", { name: "Enviando…" })).toBeTruthy();
+    expect(within(janela).getByText(/^Pode sair desta página: o envio continua no servidor/)).toBeTruthy();
+    expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
+    fireEvent(janela, new Event("cancel", { cancelable: true }));              // o Esc
+    expect(screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" })).toBe(janela);
+    await act(async () => { envio.erro(new ApiErro(422, "Anexos acima do limite do e-mail")); });
+    expect(within(janela).getByRole("alert").textContent).toBe("Anexos acima do limite do e-mail");
+    expect(within(janela).getByRole("button", { name: "Fechar" })).toBeTruthy();
+    expect(within(janela).queryByText(/^Pode sair desta página/)).toBeNull();
+  });
+
+  it("a conexão cai com o e-mail já enviado: a medição relida confirma, e a mensagem diz que saiu e para quem", async () => {
+    const det = { atual: detalhe() };
+    const { envio } = await enviando(det);
+    det.atual = SAIU();
+    await act(async () => { envio.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
+    const aviso = (await screen.findByText("Planilha enviada ao órgão.")).closest<HTMLElement>(".k-toast")!;
+    expect(aviso.textContent).toContain("Para protocolo@exemplo.com.br, às");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
+  });
+
+  it("a conexão cai e a medição não diz que saiu: pede para conferir os Enviados, sem afirmar que não saiu", async () => {
+    const { janela, envio } = await enviando();
+    await act(async () => { envio.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
+    expect((await within(janela).findByRole("alert")).textContent)
+      .toBe("A conexão caiu antes da resposta do servidor: o e-mail pode ter saído. Confira a caixa de Enviados do Outlook antes de enviar novamente.");
+    expect(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" })).toBeTruthy();
+  });
+
+  it("o envio incerto do servidor relê o passo, que mostra o envio retido", async () => {
+    const det = { atual: detalhe() };
+    const { envio } = await enviando(det);
+    det.atual = detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia" } });
+    await act(async () => { envio.erro(new ApiErro(500, "Não deu para confirmar se o e-mail saiu")); });
+    expect(await screen.findByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
+  });
+
+  it("quem saiu da página fica sabendo da recusa, na mensagem", async () => {
+    const { rerender, envio } = await enviando();
+    rerender(<ProvedorMensagens><p>Início</p></ProvedorMensagens>);
+    await act(async () => { envio.erro(new ApiErro(422, "Anexos acima do limite do e-mail")); });
+    const aviso = (await screen.findByText("Envio ao órgão não confirmado")).closest<HTMLElement>(".k-toast")!;
+    expect(aviso.textContent).toContain("Anexos acima do limite do e-mail.");
   });
 });
 

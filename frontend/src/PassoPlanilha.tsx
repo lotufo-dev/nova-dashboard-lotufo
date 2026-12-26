@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { PODE_SAIR } from "./AndamentoEnvio";
 import { api, ApiErro, baixarArquivo, mensagemDeErro } from "./api";
 import { Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
+import { emailEnviado, envioNaoConfirmado, motivoDoEnvio, semResposta } from "./emailAoOrgao";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { brl, digitosParaBrl, fmtQuantidade, fmtTamanho } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
@@ -307,10 +309,10 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
           aoComplemento={editavel && s.complemento?.disponivel ? () => { setConfirmacao(""); setPainel("complemento"); } : undefined} />
         {painel === "complemento" && (
           <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} complemento aoFechar={() => setPainel(null)}
-            aoReserva={r => { setReserva(r); void carregar(); }} aoAnexosMudaram={() => void carregar()}
-            aoEnviado={(_, naConversa) => {
+            aoReserva={r => { setReserva(r); void carregar(); }} aoReler={() => void carregar()}
+            aoEnviado={(_, para, naConversa) => {
               setPainel(null); setRecusa("");
-              mostrar({ titulo: "Complemento enviado ao órgão.", texto: naConversa === false ? "Saiu como e-mail novo, fora da conversa do envio anterior." : "Na mesma conversa do envio anterior." });
+              mostrar(emailEnviado("Complemento enviado ao órgão.", para, ondeSaiu(naConversa)));
               depois();
             }} />
         )}
@@ -393,12 +395,10 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} aoFechar={() => setPainel(null)}
           cartas={usaCartas(cartas) && cartas.cadastrado ? cartas : null}
           aoReserva={r => { setReserva(r); void carregar(); }}
-          aoAnexosMudaram={() => void carregar()}
-          aoEnviado={(oficio, naConversa) => {
+          aoReler={() => void carregar()}
+          aoEnviado={(oficio, para, naConversa) => {
             setPainel(null); setConfirmacao(""); setRecusa("");
-            // #954: a revisao responde na conversa do envio anterior; fora dela, a pessoa sabe
-            const onde = naConversa === true ? " Na mesma conversa do envio anterior." : naConversa === false ? " Saiu como e-mail novo, fora da conversa do envio anterior." : "";
-            mostrar({ titulo: "Planilha enviada ao órgão.", texto: `Ofício ${oficio}.${onde}` });
+            mostrar(emailEnviado("Planilha enviada ao órgão.", para, `Ofício ${oficio}. ${ondeSaiu(naConversa)}`.trim()));
             depois();
           }} />
       )}
@@ -998,22 +998,31 @@ function Comparar({ medicaoId, versoes }: { medicaoId: number; versoes: Versao[]
 
 // --------------------------------------------------------------------------------------------- envio pelo sistema
 
+/** #954: a revisao e o complemento respondem na conversa do envio anterior; fora dela, a pessoa sabe. O primeiro envio (e o
+ *  confirmado depois de a conexao cair) nao diz nada. */
+const ondeSaiu = (naConversa: boolean | null | undefined) => (naConversa == null ? ""
+  : naConversa ? "Na mesma conversa do envio anterior." : "Saiu como e-mail novo, fora da conversa do envio anterior.");
+
 const iconeDoAnexo = (n: string): NomeIconeKit => (/\.(zip|xlsx?)$/i.test(n) ? "planilha" : /\.pdf$/i.test(n) ? "documento" : "arquivo");
 
 /** "Enviar a planilha ao órgão" (tela cheia): o nº do oficio (a carta e o assunto sao montados com ele, pela previa do
  *  servidor: POST /api/medicoes/{id}/envio-planilha/previa), o e-mail editavel, os anexos com o medidor e as pendencias.
  *  Com pendencia, o envio abre a janela de confirmacao com a lista, sem motivo escrito (#993, P28; docs/adr/0002): o
  *  "Confirmar e enviar" manda a lista confirmada junto. O envio (POST /api/medicoes/{id}/envio-planilha) confere os anexos da previa; se mudaram, a
- *  previa abre de novo. O envio retido (409) volta ao passo, onde ele se libera. */
-function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, aoFechar, aoEnviado, aoReserva, aoAnexosMudaram }: {
+ *  previa abre de novo. O envio retido (409) volta ao passo, onde ele se libera. Enquanto o e-mail sai, a janela nao fecha;
+ *  a conexao que cai no meio nao diz que ele nao saiu: a medicao e' relida (`saiu`). */
+function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, aoFechar, aoEnviado, aoReserva, aoReler }: {
   m: Medicao; d: DetalhePlanilha; vigente: Versao; titulo: string; obra: string; aoFechar: () => void;
   /** #953: com as cartas montadas no passo, o nº e' o da carta: a janela nao o pede e monta o e-mail ao abrir */
   cartas?: EstadoCartas | null;
   /** #954: o complemento (os documentos novos, em resposta na conversa): sem nº do oficio nem justificativa */
   complemento?: boolean;
-  aoEnviado: (oficio: string, naConversa?: boolean) => void; aoReserva: (r: Reserva) => void; aoAnexosMudaram: () => void;
+  aoEnviado: (oficio: string, para: string[], naConversa?: boolean | null) => void; aoReserva: (r: Reserva) => void; aoReler: () => void;
 }) {
   const id = useId();
+  const mostrar = useMensagem();
+  const naTela = useRef(true);
+  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
   const remetente = useRemetente();
   const [oficio, setOficio] = useState("");
   const [previa, setPrevia] = useState<Previa | null>(null);
@@ -1059,27 +1068,35 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
     void enviarJa(msg);
   }
 
+  /** A medicao relida depois de a conexao cair: o e-mail desta versao (ou os documentos do complemento) saiu? */
+  const saiu = () => api<DetalhePlanilha>(`/api/medicoes/${d.id}`).then(({ envio_planilha: s }) => (complemento
+    ? s.complemento?.documentos.length === 0
+    : s.envios.some(e => e.origem === "sistema" && e.versao === vigente.versao && !e.nao_entregue)), () => false);
+
   async function enviarJa(msg: Mensagem) {
     if (!previa) return;
     setEnviando(true); setRecusa("");
-    let naConversa: boolean | undefined;
+    const terminar = (naConversa?: boolean | null) => { setEnviando(false); setConfirmar(null); aoEnviado(previa.numero_oficio, msg.para, naConversa); };
+    let naConversa: boolean | null | undefined;
     try {
       const anexos_previa = previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 }));
       const comum = { para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo, anexos_previa };
-      const r = await api<{ na_conversa?: boolean }>(base, { method: "POST", body: JSON.stringify(complemento ? comum : {
+      const r = await api<{ na_conversa?: boolean | null }>(base, { method: "POST", body: JSON.stringify(complemento ? comum : {
         ...comum, numero_oficio: previa.numero_oficio,
         // #953 (parte C) e #993: as pendencias confirmadas; a conferencia da carta que terminou depois muda a lista e o
         // envio recusa
         pendencias_previa: previa.pendencias.map(p => p.mensagem) }) });
       naConversa = r?.na_conversa;
     } catch (e) {
-      setRecusa(mensagemDeErro(e));
+      if (semResposta(e) && await saiu()) { terminar(); return; }
+      if (naTela.current) setRecusa(motivoDoEnvio(e)); else mostrar(envioNaoConfirmado(e));
       setEnviando(false);
       setConfirmar(null);
       if (envioReservado(e)) aoReserva(e.corpo);
+      else if (e instanceof ApiErro && (e.status === 0 || e.status >= 500)) aoReler();       // o envio que ficou retido aparece no passo
       // os anexos mudaram desde a previa: ela abre de novo, com o que vai agora
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "ANEXOS_MUDARAM") {
-        aoAnexosMudaram();
+        aoReler();
         try {
           // #953 (parte C): a lista de agora toma o lugar; o envio espera o novo clique (e a nova confirmacao)
           setPrevia(await pedirPrevia(previa.numero_oficio));
@@ -1087,9 +1104,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
       }
       return;
     }
-    setEnviando(false);
-    setConfirmar(null);
-    aoEnviado(previa.numero_oficio, naConversa);
+    terminar(naConversa);
   }
 
   function clicarEnviar() {
@@ -1111,10 +1126,11 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
     <Janela titulo={complemento ? "Enviar complemento ao órgão" : "Enviar a planilha ao órgão"} texto={texto} largura="tela-cheia" formulario aoFechar={aoFechar}
       pe={(
         <>
+          {enviando && !confirmar && <LadoRodape><p className="k-texto k-texto--pequeno">{PODE_SAIR}</p></LadoRodape>}
           <Botao disabled={enviando} onClick={aoFechar}>Descartar</Botao>
           <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={clicarEnviar}>{enviando ? "Enviando…" : complemento ? "Enviar complemento" : `Enviar ${artigo(m)} ${nome(m)} ao órgão`}</Botao>
         </>
-      )}>
+      )} presa={enviando}>
       <div className="k-grade k-grade--principal">
         <div className="k-grade__principal k-pilha">
           {!daCarta && <form className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao" noValidate aria-label="Montar o e-mail"
@@ -1174,7 +1190,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
       </div>
       {confirmar && previa && (
         <Janela titulo={complemento ? "Enviar o complemento com pendências?" : `Enviar ${artigo(m)} ${nome(m)} com pendências?`} simbolo="enviar" texto={`${obra} · ${titulo}${ver} · pela sua conta${remetente ? ` (${remetente})` : ""}`}
-          aoFechar={() => { if (!enviando) setConfirmar(null); }}
+          presa={enviando} aoFechar={() => setConfirmar(null)}
           pe={<>
             {!enviando && <Botao tom="contorno" onClick={() => setConfirmar(null)}>Voltar para o e-mail</Botao>}
             <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={() => void enviarJa(confirmar)}>{enviando ? "Enviando…" : "Confirmar e enviar"}</Botao>
@@ -1188,7 +1204,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
             ]} />
           </div>
           <ListaPendencias pendencias={previa.pendencias} />
-          <p className="k-texto">O histórico grava o que faltou. Depois de enviado, o e-mail não pode ser cancelado.</p>
+          <p className="k-texto">{enviando ? PODE_SAIR : "O histórico grava o que faltou. Depois de enviado, o e-mail não pode ser cancelado."}</p>
           {recusa && <Recusa>{recusa}</Recusa>}
         </Janela>
       )}
