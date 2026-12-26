@@ -251,3 +251,41 @@ def test_nota_em_dois_lancamentos_ativos_no_rm_avisa_a_repeticao(conn, tmp_path,
     _rodada(conn, tmp_path, [_lancada(7, 3106), _lancada(8, 3106)], [])
     assert _avisos(conn, mid) == ["nota 3106 está em 2 lançamentos no RM: o faturamento cancela lá o repetido"]
     assert _avisos(conn, mid, "nota_ausente_rm") == []
+
+
+def _desligar(conn, mid, nf):
+    """A correcao de cadastro do dono (`desligar_nf`)."""
+    correcao_medicoes.executar(conn, 1, [{"operacao": "desligar_nf", "medicao_id": mid, "nf": nf, "coligada": 1,
+                                          "fonte": "documento da nota"}], ensaio=False)
+
+
+def _saidas_da_empresa(conn, mid):
+    return [s for s in notas._espelho_vigente(conn, mid)["saidas"] if s["natureza"] == "medicao" and s["emissor"] == "lotufo"]
+
+
+def _anexar_da_saida(conn, mid, texto, saida, numero):
+    texto(_nota_como(saida, numero))
+    return notas.anexar_pdf(conn, USUARIO, mid, _pdf_com_texto(f"NFS {numero}"), f"NFS {numero}.pdf")
+
+
+@pytest.mark.parametrize("como", ["na tela", "pela correcao de cadastro"])
+def test_desfeito_o_vinculo_errado_a_medicao_rele_as_notas_que_ficaram_e_o_passo_notas_segue(conn, tmp_path, espelho_consorcio, _texto, como):  # noqa: F811
+    """Medicao de duas notas: a nota de outra medicao foi ligada so' pelo valor, e a certa, do PDF, ficou como nota a mais.
+    Desfeito o vinculo, a certa ocupa a vaga dela: sai o aviso de divergencia, e o passo Notas fecha sozinho."""
+    mid = espelho_consorcio
+    a, b = _saidas_da_empresa(conn, mid)
+    _rodada(conn, tmp_path, [_nf(7, a["valor"] / 100, coligada=1, numero="000003160", centro_custo="5.001.001", emissao=EMISSAO)], [])
+    assert _de(conn, mid) == [(7, "saida_espelho")]
+    _anexar_da_saida(conn, mid, _texto, a, 3107)
+    _anexar_da_saida(conn, mid, _texto, b, 3108)
+    assert len(_avisos(conn, mid, "nota_divergente")) == 1 and [x["numero"] for x in notas.a_validar(conn, mid)] == [3107]
+    assert medicoes.detalhe(conn, mid)["estado"] == "espelho_enviado"
+    if como == "na tela":
+        errada = next(n["alocacao_id"] for n in medicoes.detalhe(conn, mid)["notas"] if n["idmov"] == 7)
+        sincronizacao_rm.desalocar(conn, 1, mid, errada, "nota de outra medição")
+    else:
+        _desligar(conn, mid, 3160)
+    assert _avisos(conn, mid, "nota_divergente") == []
+    m = medicoes.detalhe(conn, mid)
+    assert (m["estado"], m["notas_faltam"], notas.a_validar(conn, mid)) == ("nota_emitida", 0, [])
+    assert auditoria.verificar_cadeia(conn)

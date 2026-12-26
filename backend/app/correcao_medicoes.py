@@ -428,6 +428,7 @@ def _trocar_tipo(conn, uid, m, op, fonte):
 
 
 def _desligar_nf(conn, uid, m, op, fonte):
+    from app import sincronizacao_rm   # import local: sincronizacao_rm importa medicoes
     nf = _texto(op, "nf")
     if nf is None:
         raise ValueError("diga a nf")
@@ -445,6 +446,7 @@ def _desligar_nf(conn, uid, m, op, fonte):
     for a in ativas:
         _desfazer_vinculo(conn, uid, m["id"], a, fonte)
         detalhes.append(f"{_fmt_nf(a)} desligada")
+    sincronizacao_rm._reler_notas(conn, uid, m["id"])       # as que ficaram podem ter outra vaga do espelho
     if m["estado"] == "recebida":
         detalhes.append("AVISO: a medição continua recebida")
     return detalhes

@@ -505,6 +505,16 @@ def desalocar(conn, usuario_id, medicao_id: int, alocacao_id: int, motivo: str) 
                              "coligada": a["coligada"], "valor_centavos": a["valor_alocado_centavos"],
                              "origem": a["origem"], "regra": a["regra"], "estado_medicao": a["estado"]},
                             {"motivo": texto})
+        _reler_notas(conn, usuario_id, medicao_id)
+
+
+def _reler_notas(conn, usuario_id, medicao_id: int) -> None:
+    """Uma nota entrou ou saiu da medicao, e a vaga do espelho que cada uma das outras ocupa pode ter mudado: grava a
+    conferencia de agora das que ficaram (e' dela que sai o aviso `nota_divergente`) e fecha o passo Notas, se nada falta."""
+    from app import notas    # import local: notas importa este modulo
+    for nota_id, difs in notas.conferencias_atuais(conn, medicao_id).items():
+        conn.execute("UPDATE notas_fiscais SET conferencia=? WHERE id=?", (json.dumps(difs), nota_id))
+    notas.fechar_se_completa(conn, usuario_id, medicao_id)
 
 
 def notas_da_medicao(conn, medicao_id: int) -> list[dict]:
