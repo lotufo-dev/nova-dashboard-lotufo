@@ -1176,7 +1176,7 @@ def test_outra_impressao_da_mesma_nota_nao_derruba_a_assinada(conn, usuario, con
     _texto(_texto_da(nota))
     outra = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outra impressao"), "NFSE de novo.pdf")["documento_id"]
     s = frc.situacao(conn, mid)
-    assert outra in {i["documento_id"] for i in s["itens"]} and len(s["sobras"]) == 1
+    assert outra in {i["documento_id"] for i in s["itens"]} and [x["mesma_nota"] for x in s["sobras"]] == [True]
     assert (s["frc"]["desatualizada"], s["assinada"], s["assinada_recusa"]) == (False, True, None)
     assert _item_frc(conn, cid, mid)[0]["estado"] == "ok"
     vao = [d["id"] for d in protocolo._docs_nota(conn, [mid])]
@@ -1218,7 +1218,8 @@ def test_impressao_do_portal_nacional_nao_derruba_a_assinada(conn, usuario, cons
     # outra nota da mesma empresa, com os mesmos valores, continua pedindo a FRC de novo
     _texto(segunda((beta[0], beta[1] + 5, *beta[2:])))
     notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outra nota"), "NFSE outra.pdf")
-    assert frc.situacao(conn, mid)["frc"]["desatualizada"] is True
+    s = frc.situacao(conn, mid)
+    assert s["frc"]["desatualizada"] is True and [x["mesma_nota"] for x in s["sobras"]] == [False, False]
 
 
 def test_assinada_com_outro_numero_depois_da_impressao_do_portal_renumera(conn, usuario, consorcio14, _texto):  # noqa: F811
@@ -1263,7 +1264,7 @@ def test_impressao_com_um_centavo_de_diferenca_derruba_a_assinada(conn, usuario,
     _texto(_texto_da((empresa, numero, municipio, bruto + 1, *tributos)))
     notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outro valor"), "NFSE outro valor.pdf")
     s = frc.situacao(conn, mid)
-    assert (s["frc"]["desatualizada"], s["assinada"]) == (True, False)
+    assert (s["frc"]["desatualizada"], s["assinada"], [x["mesma_nota"] for x in s["sobras"]]) == (True, False, [False])
 
 
 def test_assinada_com_outro_numero_depois_de_outra_impressao_renumera(conn, usuario, consorcio14, _texto):  # noqa: F811

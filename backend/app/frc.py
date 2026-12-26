@@ -170,7 +170,10 @@ def checklist(conn, m: dict) -> dict:
         itens.append(item)
     sobras = [{"documento_id": x["documento_id"], "nome": x["nome"], "numero": numero_na_frc(x["leitura"]),
                "empresa": nomes.get(x["empresa"], "empresa fora do cadastro") if x["empresa"] else "empresa fora do cadastro",
-               "emissor": x["empresa"], "municipio": x["leitura"].get("municipio")}
+               "emissor": x["empresa"], "municipio": x["leitura"].get("municipio"),
+               "mesma_nota": any(i["situacao"] == "anexada" and i["emissor"] == x["empresa"]
+                                 and _encurtado(i["numero"]) == _encurtado(x["leitura"]["numero"])
+                                 and i["_leitura"]["valor_centavos"] == x["leitura"]["valor_centavos"] for i in itens)}
               for x in lidas if x["documento_id"] not in usados]
     return {"itens": itens, "nao_lidas": nao_lidas, "sobras": sobras, "tem_espelho": esp is not None}
 
