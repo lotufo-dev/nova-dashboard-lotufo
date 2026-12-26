@@ -259,6 +259,7 @@ def _subir(monkeypatch, tmp_path, jobs=True):
 @pytest.mark.instalacao_real
 def test_autorizada_agenda_tudo(chave, ambiente, monkeypatch, tmp_path):
     _gravar(ambiente, instalacao.assinar(chave, MAQUINA))
+    _usuario_no_banco()
     _, chamadas = _subir(monkeypatch, tmp_path)
     assert chamadas == [("backup", tmp_path / "externo"), ("rm",), ("cobranca",), ("alertas",)]
 
@@ -279,6 +280,7 @@ def test_a_conferencia_e_feita_na_subida(chave, ambiente, monkeypatch, tmp_path)
     assert instalacao.estado() == COPIA
     _gravar(ambiente, instalacao.assinar(chave, MAQUINA))
     assert instalacao.estado() == COPIA
+    _usuario_no_banco()
     _subir(monkeypatch, tmp_path, jobs=False)
     assert instalacao.estado() == {"instalacao": "autorizada", "motivo": None}
 
@@ -359,3 +361,74 @@ def test_teste_de_envio_recusa_no_modo_copia_e_nada_sai(client_admin, monkeypatc
     r = client_admin.post("/api/correio/teste")
     assert r.status_code == 200, r.text
     assert len(list((tmp_path / "sim" / "enviados").glob("*.json"))) == 1
+
+
+# --- na subida: o banco que sumiu -------------------------------------------------------------------------------
+
+def _usuario_no_banco():
+    from app import auth, db
+    conn = db.get_conn()
+    db.migrate(conn)
+    auth.criar_usuario(conn, "Admin", "admin@lotufo.com", "senha-forte-123", "admin")
+    conn.close()
+
+
+def _emails_do_banco(caminho):
+    import sqlite3
+    conn = sqlite3.connect(caminho)
+    try:
+        return [r[0] for r in conn.execute("SELECT email FROM usuarios")]
+    finally:
+        conn.close()
+
+
+@pytest.mark.instalacao_real
+@pytest.mark.parametrize("assinada", [True, False])
+def test_volta_completa_banco_some_a_subida_para_e_a_copia_devolve(chave, ambiente, monkeypatch, tmp_path, assinada):
+    """Copia feita, arquivo do banco some, o servidor nao sobe em cima de um vazio; restaurada a copia, sobe com tudo.
+    Vale tambem depois que o proprio servidor no ar recriou o arquivo sem tabela nenhuma."""
+    from app import backup, db
+    if assinada:
+        _gravar(ambiente, instalacao.assinar(chave, MAQUINA))
+    _usuario_no_banco()
+    _subir(monkeypatch, tmp_path, jobs=False)
+    copia = backup.criar_snapshot(db.db_path(), backup.pasta_local())
+
+    banco = db.db_path()
+    for resto in ("", "-wal", "-shm"):
+        banco.with_name(banco.name + resto).unlink(missing_ok=True)
+    with pytest.raises(backup.BancoSumiu) as e:
+        _subir(monkeypatch, tmp_path, jobs=False)
+    assert copia.name in str(e.value) and not banco.exists()
+
+    db.get_conn().close()                                       # o servidor no ar abre o arquivo e o recria sem tabela
+    assert banco.exists()
+    with pytest.raises(backup.BancoSumiu):
+        _subir(monkeypatch, tmp_path, jobs=False)
+
+    banco.unlink()
+    banco.write_bytes(copia.read_bytes())
+    _subir(monkeypatch, tmp_path, jobs=False)
+    assert _emails_do_banco(banco) == ["admin@lotufo.com"]
+
+
+@pytest.mark.instalacao_real
+def test_instalacao_autorizada_nao_nasce_vazia_nem_sem_copias(chave, ambiente, monkeypatch, tmp_path):
+    """A pasta de dados inteira sumiu: no servidor oficial, banco sem ninguem e' banco perdido. A primeira subida de
+    verdade cria antes o primeiro administrador."""
+    from app import backup, db
+    _gravar(ambiente, instalacao.assinar(chave, MAQUINA))
+    with pytest.raises(backup.BancoSumiu):
+        _subir(monkeypatch, tmp_path, jobs=False)
+    assert not db.db_path().exists()
+    _usuario_no_banco()
+    _subir(monkeypatch, tmp_path, jobs=False)
+
+
+def test_dev_continua_podendo_comecar_do_zero(ambiente, monkeypatch, tmp_path):
+    from app import backup, db
+    _usuario_no_banco()
+    backup.criar_snapshot(db.db_path(), backup.pasta_local())
+    db.db_path().unlink()
+    _subir(monkeypatch, tmp_path, jobs=False)
+    assert db.db_path().exists()

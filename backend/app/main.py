@@ -111,12 +111,19 @@ def _msg_validacao(erro: dict) -> str:
 
 def create_app() -> FastAPI:
     logs.configurar()  # antes de qualquer coisa que possa logar (migracoes, backup)
+    # Issue #417: a instalacao e' conferida uma vez, na subida (arquivo assinado para esta maquina); fora do servidor
+    # oficial ela sobe em modo copia, sem envio de e-mail e sem RM.
+    inst = instalacao.conferir()["instalacao"]
+    copia = inst == instalacao.NAO_AUTORIZADA
+    if inst != instalacao.DEV:      # antes de `get_conn`, que criaria o arquivo que falta
+        try:
+            backup_mod.exigir_banco(db.db_path(), backup_mod.pasta_local(), inst == instalacao.AUTORIZADA)
+        except backup_mod.BancoSumiu as e:
+            logging.getLogger("app.main").critical("%s", e)     # o uvicorn que nao sobe so' escreve no console
+            raise
     conn = db.get_conn()
     db.migrate(conn)
     conn.close()
-    # Issue #417: a instalacao e' conferida uma vez, na subida (arquivo assinado para esta maquina); fora do servidor
-    # oficial ela sobe em modo copia, sem envio de e-mail e sem RM.
-    copia = instalacao.conferir()["instalacao"] == instalacao.NAO_AUTORIZADA
 
     integridade.commit_atual()  # lido na subida: o /api/health nao chama o git na requisicao
     app = FastAPI(title="Dashboard Lotufo")
