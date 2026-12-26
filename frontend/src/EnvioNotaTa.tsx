@@ -335,8 +335,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // issue #997: a escolha das certidoes, aberta pela ficha do .zip (null: o padrao, aberta quando pede atencao)
   const [verCert, setVerCert] = useState<boolean | null>(null);
   const paraAssinar = useBaixar();
-  // o endereco da carta muda a cada leitura do envio: o navegador guarda o PDF pelo endereco (a rota nao diz que ele muda)
-  // e, montada de novo, entregava a velha para assinar
+  // o endereco da carta muda a cada leitura do envio: quem abre o link em outra aba recebia, montada de novo, a velha que o
+  // navegador guarda pelo endereco (a rota nao diz que ele muda); o clique ja' pergunta ao servidor (`baixarArquivo`)
   const [lidoEm, setLidoEm] = useState(0);
   const pacote = `/api/protocolos/${pid}/pacote?v=${lidoEm}`;
   const cartaAssinada = useEnvioDeArquivo();

@@ -130,6 +130,20 @@ describe("baixarArquivo (issue #169)", () => {
     expect(salvo.nome).toBe("FRC.pdf");
   });
 
+  it("a carta montada de novo no mesmo endereço não vem da cópia guardada pelo navegador", async () => {
+    const salvo = vigiarSalvo();
+    let noServidor = "carta de ontem", guardada: string | null = null;
+    // o navegador de verdade: sem Cache-Control na resposta, ele devolve a copia que tem sem perguntar ao servidor
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit = {}) => {
+      if (guardada === null || ["no-cache", "no-store", "reload"].includes(init.cache ?? "default")) guardada = noServidor;
+      return new Response(guardada);
+    }));
+    await baixarArquivo("/api/pleitos/3/documento", "carta.pdf");
+    noServidor = "carta corrigida";
+    await baixarArquivo("/api/pleitos/3/documento", "carta.pdf");
+    expect(await salvo.blob!.text()).toBe("carta corrigida");
+  });
+
   it("nome mal escrito no cabeçalho não perde o arquivo", async () => {
     const salvo = vigiarSalvo();
     serveArquivo("pdf", { "Content-Disposition": "attachment; filename*=utf-8''100%25%20%E0.pdf" });

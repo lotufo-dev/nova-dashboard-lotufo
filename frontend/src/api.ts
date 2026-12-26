@@ -264,9 +264,10 @@ type AoChegar = (p: ProgressoAoBaixar) => void;
 /** Download que pode ser recusado (issue #169: FRC desatualizada). Um `<a href>` abriria o JSON do erro no lugar da
  * tela; aqui a recusa vira `ApiErro` com a mensagem do servidor, e o arquivo baixa com o nome que o servidor deu, que a
  * funcao devolve ("Baixado: <nome>"). `aoProgresso` conta o que chega, quando o servidor diz o tamanho. Na tela, quem
- * baixa e' a peca `Baixar` (arquivosKit.tsx), que ja' traz o retorno do clique. */
+ * baixa e' a peca `Baixar` (arquivosKit.tsx), que ja' traz o retorno do clique. `no-cache`: a carta e a FRC se montam de
+ * novo no mesmo endereco, e o navegador, sem perguntar ao servidor, entregava a copia guardada da versao anterior. */
 export async function baixarArquivo(caminho: string, nomePadrao: string, aoProgresso?: AoChegar): Promise<string> {
-  return salvarResposta(caminho, "GET", await pedir(caminho, { credentials: "include" }), nomePadrao, aoProgresso);
+  return salvarResposta(caminho, "GET", await pedir(caminho, { credentials: "include", cache: "no-cache" }), nomePadrao, aoProgresso);
 }
 
 /** Igual a `baixarArquivo`, mas o arquivo nasce de um POST de multipart (ferramentas que recebem PDFs e devolvem um PDF). */
