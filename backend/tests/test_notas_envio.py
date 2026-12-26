@@ -3507,7 +3507,7 @@ def test_liberar_a_nota_que_saiu_conclui_o_registro_e_nao_reabre_o_envio(api, mo
     assert r.status_code == 500 and "O e-mail SAIU" in r.json()["detail"] and "conclua o registro" in r.json()["detail"]
     monkeypatch.setattr(medicoes, "registrar_protocolo", original)
     # logo depois ainda nao; e o segundo envio e o registro por fora sao recusados dizendo que saiu
-    assert "pode ainda estar saindo" in _liberar(cl, pid).json()["detail"]
+    assert "para concluir o registro" in _liberar(cl, pid).json()["detail"]
     _passar_minutos(c, pid, 20)
     r = cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo)
     assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO" and r.json()["detail"]["ja_saiu"] is True

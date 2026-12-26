@@ -6,6 +6,7 @@ import Falha from "./Falha";
 // decide e' a pessoa, depois de conferir a caixa de Enviados de quem iniciou o envio; a liberacao fica na auditoria com o motivo e a
 // declaracao. O servidor recusa liberar antes de 15 minutos (o envio do outro pode ainda estar saindo). Quando ele sabe
 // que o e-mail saiu (`ja_saiu`) nao ha' o que liberar: o mesmo pedido conclui o registro do envio, sem motivo nem declaracao.
+// O e-mail que a pessoa achou nos Enviados sai pelo registro do envio externo ou, onde ele nao existe, encerra-se aqui.
 
 /** `detail` do 409 de envio reservado (envio_reserva.EnvioEmAndamento.detalhe). */
 /** O que faz quem achou nos Enviados o e-mail que o sistema nao confirmou (`envio_reserva.saida`): registrar o envio externo

@@ -286,8 +286,9 @@ def _ainda_saindo(conn, tabela: str, id_: int, ato: str = "liberar") -> str | No
         f"FROM {_tabela(tabela)} WHERE id=?", (f"-{IDADE_MINIMA_LIBERACAO} minutes", id_)).fetchone()
     nome = _nome(conn, r["envio_reservado_por"])
     if r["recente"]:
-        return (f"Envio iniciado há {r['idade']} min por {nome}: aguarde até "
-                f"{_liberavel(r['envio_reservado_em']).strftime('%H:%M')} antes de {ato} (pode ainda estar saindo)")
+        espera = f"Envio iniciado há {r['idade']} min por {nome}: aguarde até {_liberavel(r['envio_reservado_em']):%H:%M}"
+        # quem conclui ou encerra ja' sabe que o e-mail saiu: a frase nao diz o contrario
+        return f"{espera} antes de liberar (pode ainda estar saindo)" if ato == "liberar" else f"{espera} para {ato}"
     a = andamento_envio.ler(tabela, id_)
     if a is None:
         return None

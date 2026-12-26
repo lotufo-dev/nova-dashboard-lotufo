@@ -1,6 +1,7 @@
-"""Liberacao manual da reserva de envio (revisao do pacote 1, 10/10/2026). Regra em `envio_reserva`; aqui so'
-entrada e HTTP. A reserva presa nao expira sozinha: so' sai por aqui, com justificativa, depois de a pessoa
-conferir a caixa de Enviados."""
+"""A reserva de envio presa (revisao do pacote 1, 10/10/2026). Regra em `envio_reserva`; aqui so' entrada e HTTP. Ela nao
+expira sozinha: depois de a pessoa conferir a caixa de Enviados, sai por aqui, liberada com justificativa (o e-mail nao
+saiu) ou encerrada (ele consta, e o envio nao tem registro por fora), ou pelo registro do envio externo. Com o e-mail que o
+sistema sabe que saiu, o mesmo pedido conclui o registro do envio."""
 import sqlite3
 from typing import Literal
 

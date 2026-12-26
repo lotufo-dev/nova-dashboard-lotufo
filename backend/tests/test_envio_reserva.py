@@ -77,7 +77,8 @@ def concluir_o_registro(cl, tabela, id_) -> dict:
     """O "Concluir registro" da tela, sem motivo nem declaracao. Devolve o evento `envio.concluir`, ja' conferido."""
     pedido = {"tabela": tabela, "id": id_, "justificativa": "", "conferi_enviados": False}
     r = cl.post("/api/envios/liberar", json=pedido)
-    assert r.status_code == 422 and "pode ainda estar saindo" in r.json()["detail"], r.text
+    assert r.status_code == 422 and r.json()["detail"].endswith("para concluir o registro"), r.text
+    assert "saindo" not in r.json()["detail"]            # a tela ja' disse que o e-mail saiu
     passar_minutos(tabela)
     r = cl.post("/api/envios/liberar", json=pedido)
     assert r.status_code == 200 and "O registro do envio foi concluído" in r.json()["concluido"], r.text
@@ -98,7 +99,7 @@ def encerrar_o_envio(cl, tabela, id_) -> dict:
     so' vale. Devolve o evento `envio.encerrar`."""
     pedido = {"tabela": tabela, "id": id_, "justificativa": "", "conferi_enviados": False, "consta_nos_enviados": True}
     r = cl.post("/api/envios/liberar", json=pedido)
-    assert r.status_code == 422 and "aguarde até" in r.json()["detail"], r.text      # ainda pode estar saindo
+    assert r.status_code == 422 and r.json()["detail"].endswith("para encerrar o envio"), r.text
     passar_minutos(tabela)
     respostas = []
     cliques = [threading.Thread(target=lambda: respostas.append(cl.post("/api/envios/liberar", json=pedido))) for _ in "ab"]
