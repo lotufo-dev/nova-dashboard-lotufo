@@ -141,6 +141,27 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(document.querySelector(".k-toast")).toBeNull();
   });
 
+  it("o envio externo com o .eml diz quanto já subiu; sem arquivo, só “Registrando…”, sem falar em enviar", async () => {
+    servidor(() => detalhe());
+    const envio = envioNaMao();
+    passo();
+    const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+    const registrar = within(form).getByRole("button", { name: "Registrar envio externo" });
+    fireEvent.click(registrar);
+    expect(registrar.textContent).toBe("Registrando…");
+    envio.andar(100);
+    expect(registrar.textContent).toBe("Registrando…");
+    expect(within(form).queryByRole("progressbar")).toBeNull();
+    await envio.fim(new ApiErro(422, "A data é futura"));
+    expect(within(form).getByRole("alert").textContent).toBe("A data é futura");
+    fireEvent.change(form.querySelector("input[type=file]")!, { target: { files: [new File(["From: a"], "envio.eml")] } });
+    fireEvent.click(registrar);
+    expect(within(form).queryByRole("alert")).toBeNull();
+    envio.andar(40);
+    expect(registrar.textContent).toBe("Enviando… 40%");
+    expect(within(form).getByRole("progressbar", { name: "Envio dos arquivos" }).textContent).toMatch(/^Enviando 1 arquivo, 100\sKB: 40%$/);
+  });
+
   it("o Desfazer recusado aparece no passo; com o passo fora da tela, vai para a página", async () => {
     const MSG = "Passou o prazo para desfazer o registro do envio.";
     servidor(() => detalhe(), { "/api/medicoes/5/planilhas/envio-externo/desfazer": new ApiErro(409, MSG) });
@@ -622,6 +643,24 @@ describe("Passo Planilha e carta: feito", () => {
     expect(url).toBe("/api/medicoes/5/reajuste-atrasado");
     expect([fd.get("valor"), fd.get("data_base_mes"), (fd.get("planilha") as File).name]).toEqual(["1.234,56", null, "reajuste.xlsx"]);
     ir.mockRestore();
+  });
+
+  it("#966: Registrar reajuste diz quanto da planilha já subiu; a recusa deixa a planilha escolhida", async () => {
+    servidor(() => detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }));
+    const envio = envioNaMao();
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar reajuste atrasado" }));
+    const form = screen.getByRole("region", { name: "Registrar reajuste atrasado" });
+    fireEvent.change(within(form).getByLabelText(/Valor do reajuste/), { target: { value: "1.234,56" } });
+    fireEvent.change(form.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [new File(["PK"], "reajuste.xlsx")] } });
+    const registrar = within(form).getByRole("button", { name: "Registrar reajuste" });
+    fireEvent.click(registrar);
+    envio.andar(70);
+    expect(registrar.textContent).toBe("Enviando… 70%");
+    expect(within(form).getByRole("progressbar", { name: "Envio dos arquivos" })).toBeTruthy();
+    await envio.fim(new ApiErro(422, "A planilha não abre"));
+    expect(within(form).getByRole("alert").textContent).toBe("A planilha não abre");
+    expect(within(form).getByText("reajuste.xlsx")).toBeTruthy();
   });
 
   it("#966: o reajuste e quem só consulta não veem Registrar reajuste atrasado", async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { api, apiForm, ApiErro, baixarArquivo, mensagemDeErro } from "./api";
+import { api, ApiErro, baixarArquivo, mensagemDeErro } from "./api";
 import { Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
@@ -427,8 +427,9 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
   const [processo, setProcesso] = useState("");
   const [eml, setEml] = useState<File | null>(null);
   const [tentou, setTentou] = useState(false);
-  const [ocupado, setOcupado] = useState(false);
-  const [recusa, setRecusa] = useState("");
+  // sem o .eml nao ha' arquivo: o botao so' diz "Registrando…"
+  const envio = useEnvioDeArquivo({ antes: "Registrando…", depois: eml ? undefined : "Registrando…" });
+  const ocupado = envio.enviando;
   const rev = vigente.versao > 1 ? ` · ${rotuloVersao(vigente.versao)}` : "";
   const faltaData = !data ? "Informe a data do envio." : data > hojeLocal() ? "Não aceita data futura." : undefined;
   const erroData = tentou ? faltaData : undefined;
@@ -439,7 +440,6 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
   const oficioAgora = useRef("");
   useEffect(() => { oficioAgora.current = oficio.trim(); }, [oficio]);
   function baixarPacote() {
-    setRecusa("");
     void zip.baixar(p => {
       const q = oficioAgora.current ? `?${new URLSearchParams({ numero_oficio: oficioAgora.current })}` : "";
       return baixarArquivo(`/api/medicoes/${d.id}/envio-planilha/pacote${q}`, "pacote.zip", p);
@@ -455,19 +455,14 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
     if (oficio.trim()) fd.append("numero_oficio", oficio.trim());
     if (processo.trim()) fd.append("numero_protocolo", processo.trim());
     if (eml) fd.append("eml", eml);
-    setOcupado(true); setRecusa("");
-    let envioId: number | undefined;
+    let r: { envio_auditoria_id?: number };
     try {
-      const r = await apiForm<{ envio_auditoria_id?: number }>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
-      envioId = r?.envio_auditoria_id;
-    } catch (e) {
-      setRecusa(mensagemDeErro(e));
+      r = await envio.enviar<{ envio_auditoria_id?: number }>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
+    } catch (e) {                                       // o motivo esta' em envio.erro
       if (envioReservado(e)) aoReserva(e.corpo);
-      setOcupado(false);
       return;
     }
-    setOcupado(false);
-    aoRegistrar(envioId);
+    aoRegistrar(r?.envio_auditoria_id);
   }
 
   return (
@@ -476,7 +471,7 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
       pe={(
         <>
           <LadoRodape>{podeRevisar && <BotaoLink onClick={aoRevisar}>Registrar revisão</BotaoLink>}</LadoRodape>
-          <Botao tom="cheio" igual icone="lapis" type="submit" ocupado={ocupado}>{`Registrar envio externo${pendente ? rev : ""}`}</Botao>
+          <Botao tom="cheio" igual icone="lapis" type="submit" ocupado={ocupado} gerundio={envio.texto}>{`Registrar envio externo${pendente ? rev : ""}`}</Botao>
           {podeEnviar && <Botao igual icone="correio" disabled={ocupado} onClick={aoSistema}>{d.envio_planilha.falha_entrega ? "Corrigir e reenviar" : "Enviar ao órgão"}</Botao>}
           {pacote && <Botao igual icone="baixar" disabled={ocupado} ocupado={zip.baixando} gerundio={zip.texto} onClick={baixarPacote}>Baixar pacote</Botao>}
         </>
@@ -510,7 +505,8 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
       )}
       {motivo && <Nota>{motivo}</Nota>}
       <FalhaAoBaixar controle={zip} />
-      {recusa && <Recusa>{recusa}</Recusa>}
+      {ocupado && eml && <BarraDoEnvio progresso={envio.progresso} arquivos={1} />}
+      {envio.erro && <Recusa>{envio.erro}</Recusa>}
     </CaixaForm>
   );
 }
@@ -645,8 +641,7 @@ function FormReajusteAtrasado({ m, aoFechar, aoRegistrar }: {
   const [base, setBase] = useState("");
   const [planilha, setPlanilha] = useState<File | null>(null);
   const [tentou, setTentou] = useState(false);
-  const [ocupado, setOcupado] = useState(false);
-  const [recusa, setRecusa] = useState("");
+  const envio = useEnvioDeArquivo({ antes: "Registrando…" });
   const falta = {
     valor: !valor ? "Informe o valor do reajuste." : undefined,
     planilha: !planilha ? "Anexe a planilha de reajuste." : undefined,
@@ -661,12 +656,8 @@ function FormReajusteAtrasado({ m, aoFechar, aoRegistrar }: {
     fd.append("valor", valor);
     if (base) fd.append("data_base_mes", base);
     fd.append("planilha", planilha!);
-    setOcupado(true); setRecusa("");
     let r: { medicao_id: number };
-    try {
-      r = await apiForm<{ medicao_id: number }>(`/api/medicoes/${m.id}/reajuste-atrasado`, fd);
-    } catch (e) { setRecusa(mensagemDeErro(e)); setOcupado(false); return; }
-    setOcupado(false);
+    try { r = await envio.enviar<{ medicao_id: number }>(`/api/medicoes/${m.id}/reajuste-atrasado`, fd); } catch { return; }       // o motivo esta' em envio.erro
     aoRegistrar(r.medicao_id);
   }
 
@@ -676,8 +667,8 @@ function FormReajusteAtrasado({ m, aoFechar, aoRegistrar }: {
       aoEnviar={() => void registrar()}
       pe={(
         <>
-          <Botao disabled={ocupado} onClick={aoFechar}>Cancelar</Botao>
-          <Botao tom="cheio" type="submit" ocupado={ocupado}>Registrar reajuste</Botao>
+          <Botao disabled={envio.enviando} onClick={aoFechar}>Cancelar</Botao>
+          <Botao tom="cheio" type="submit" ocupado={envio.enviando} gerundio={envio.texto}>Registrar reajuste</Botao>
         </>
       )}>
       <Grade n={2}>
@@ -691,12 +682,13 @@ function FormReajusteAtrasado({ m, aoFechar, aoRegistrar }: {
         <CampoRotulo rotulo="Planilha de reajuste (xlsx)" obrigatorio largo erro={erro("planilha")}>
           {planilha
             ? <Arquivo tipo="xls" nome={planilha.name} detalhe={fmtTamanho(planilha.size)}
-                acoes={<Tirar rotulo={`Tirar ${planilha.name}`} desligado={ocupado} aoTirar={() => setPlanilha(null)} />} />
-            : <Soltar linha texto="Arraste a planilha de reajuste" aceitar=".xlsx" erro={!!erro("planilha")} desligado={ocupado}
+                acoes={<Tirar rotulo={`Tirar ${planilha.name}`} desligado={envio.enviando} aoTirar={() => setPlanilha(null)} />} />
+            : <Soltar linha texto="Arraste a planilha de reajuste" aceitar=".xlsx" erro={!!erro("planilha")} desligado={envio.enviando}
                 aoEscolher={a => setPlanilha(a[0] ?? null)} />}
         </CampoRotulo>
       </Grade>
-      {recusa && <Recusa>{recusa}</Recusa>}
+      {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
+      {envio.erro && <Recusa>{envio.erro}</Recusa>}
     </CaixaForm>
   );
 }

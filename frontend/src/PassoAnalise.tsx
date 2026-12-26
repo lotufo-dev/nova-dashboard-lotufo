@@ -236,6 +236,7 @@ function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
   const { agir, erro, ocupado } = useAgirLocal();
   const [texto, setTexto] = useState(resposta.classificacao === "outros" ? resposta.classificacao_texto ?? "" : "");
   const [arquivo, setArquivo] = useState<File | null>(null);
+  const envio = useEnvioDeArquivo({ antes: "Salvando…", depois: arquivo ? undefined : "Salvando…" });
   const [tentou, setTentou] = useState(false);
   const falta = !texto.trim() && !arquivo ? "Escreva o que o órgão disse ou anexe o documento." : undefined;
   async function salvar() {
@@ -245,7 +246,7 @@ function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
     fd.append("classificacao", "outros");
     if (texto.trim()) fd.append("texto", texto.trim());
     if (arquivo) fd.append("arquivo", arquivo);
-    const ok = await agir(() => apiForm(`/api/medicoes/${medicaoId}/respostas-orgao/${resposta.id}/classificacao`, fd),
+    const ok = await agir(() => envio.enviar(`/api/medicoes/${medicaoId}/respostas-orgao/${resposta.id}/classificacao`, fd),
       "Resposta classificada: Outros.");
     if (ok) aoSalvo();
   }
@@ -253,7 +254,7 @@ function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
     <Janela titulo="Outros" largura="media" formulario aoFechar={aoFechar} texto={resposta.assunto || resposta.remetente}
       pe={<>
         <Botao onClick={aoFechar}>Cancelar</Botao>
-        <Botao tom="cheio" type="submit" form={`${p}-form`} ocupado={ocupado}>Salvar</Botao>
+        <Botao tom="cheio" type="submit" form={`${p}-form`} ocupado={ocupado} gerundio={envio.texto}>Salvar</Botao>
       </>}>
       <form id={`${p}-form`} className="k-pilha k-pilha--4" noValidate aria-label="Outros"
         onSubmit={ev => { ev.preventDefault(); void salvar(); }}>
@@ -263,8 +264,9 @@ function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
         </Campo>
         {arquivo
           ? <Arquivo tipo={arquivo.name.toLowerCase().endsWith(".xlsx") ? "xls" : "pdf"} nome={arquivo.name} detalhe={fmtTamanho(arquivo.size)}
-              acoes={<Tirar rotulo={`Tirar ${arquivo.name}`} aoTirar={() => setArquivo(null)} />} />
-          : <Soltar texto="Arraste o documento" sub="PDF ou .xlsx" aceitar=".pdf,.xlsx" aoEscolher={a => setArquivo(a[0] ?? null)} />}
+              acoes={<Tirar rotulo={`Tirar ${arquivo.name}`} desligado={ocupado} aoTirar={() => setArquivo(null)} />} />
+          : <Soltar texto="Arraste o documento" sub="PDF ou .xlsx" aceitar=".pdf,.xlsx" desligado={ocupado} aoEscolher={a => setArquivo(a[0] ?? null)} />}
+        {ocupado && arquivo && <BarraDoEnvio progresso={envio.progresso} arquivos={1} />}
         {erro && <Recusa>{erro}</Recusa>}
       </form>
     </Janela>

@@ -481,6 +481,25 @@ describe("Classificar a resposta com um clique (issue #957, P13)", () => {
     expect([fd.get("classificacao"), fd.get("texto")]).toEqual(["outros", "Pediu reunião na obra."]);
   });
 
+  it("Outros com documento diz quanto dele já subiu; a recusa deixa o texto e o documento na janela", async () => {
+    responde(R);
+    let andar!: (p: ProgressoDoEnvio) => void, recusar!: (e: Error) => void;
+    apiForm.mockImplementation((_url, _fd, aoProgresso) => new Promise((_, erro) => { andar = aoProgresso!; recusar = erro; }));
+    ver(ENVIADA);
+    fireEvent.click(await screen.findByRole("button", { name: "Outros" }));
+    const janela = screen.getByRole("dialog", { name: "Outros" });
+    const salvar = within(janela).getByRole("button", { name: "Salvar" });
+    fireEvent.change(janela.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF"], "ata.pdf", { type: "application/pdf" })] } });
+    fireEvent.click(salvar);
+    expect(salvar.textContent).toBe("Salvando…");
+    act(() => andar({ enviados: 5 * 1024, total: 10 * 1024 }));
+    expect(salvar.textContent).toBe("Enviando… 50%");
+    expect(within(janela).getByRole("progressbar", { name: "Envio dos arquivos" })).toBeTruthy();
+    await act(async () => { recusar(new ApiErro(422, "O PDF não abre")); });
+    expect(within(janela).getByRole("alert").textContent).toBe("O PDF não abre");
+    expect(within(janela).getByText("ata.pdf")).toBeTruthy();
+  });
+
   it("a classificada em Outros mostra o texto e o documento; quem só consulta não vê os botões", async () => {
     responde({ ...R, envio_tipo: "protocolo", classificacao: "outros", classificacao_texto: "Pediu reunião.",
       arquivos: [{ id: 8, nome: "ata.pdf", tamanho: 2048 }] });
