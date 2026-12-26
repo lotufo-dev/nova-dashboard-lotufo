@@ -27,8 +27,12 @@ def _espelho_vigente(conn, medicao_id) -> dict | None:
 
 
 def _alocadas(conn, medicao_id) -> list[dict]:
+    """`valor_vinculo_centavos`: o que a nota vale nesta medicao HOJE (docs/adr/0005): o valor atual da nota no vinculo
+    inteiro, o da parte no partilhado. `valor_alocado_centavos` e' o do dia do vinculo, e o RM pode muda-lo depois."""
     return [dict(r) for r in conn.execute("""
-        SELECT n.*, a.id AS alocacao_id, a.valor_alocado_centavos FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id
+        SELECT n.*, a.id AS alocacao_id, a.valor_alocado_centavos,
+               CASE WHEN a.partilhada=1 THEN a.valor_alocado_centavos ELSE n.valor_centavos END AS valor_vinculo_centavos
+        FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id
         WHERE a.medicao_id=? AND a.desfeita_em IS NULL ORDER BY n.emissao, n.id""", (medicao_id,))]
 
 
@@ -186,9 +190,9 @@ def acima_da_medicao(conn, medicao_id: int) -> list[dict]:
     if v is None:
         return []
     return [{"medicao_id": medicao_id, "nota_id": n["id"], "numero": n["numero_int"] or n["numero"],
-             "alocado_centavos": n["valor_alocado_centavos"], "medicao_centavos": v}
+             "alocado_centavos": n["valor_vinculo_centavos"], "medicao_centavos": v}
             for n in _alocadas(conn, medicao_id)
-            if (n.get("situacao") or "ativa") == "ativa" and (n["valor_alocado_centavos"] or 0) > v]
+            if (n.get("situacao") or "ativa") == "ativa" and (n["valor_vinculo_centavos"] or 0) > v]
 
 
 def _cnpj_do_orgao(conn, contrato_id) -> str | None:

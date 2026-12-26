@@ -2032,9 +2032,10 @@ def _reconciliacao(conn, nfs_apos: int | None, desfeitas_apos: int | None, desfe
     for r in conn.execute("""
             SELECT m.id AS medicao_id, m.contrato_id, c.numero_instrumento, m.numero, m.tipo, m.competencia,
                    COALESCE(m.valor_atestado_centavos, m.valor_protocolado_centavos) AS valor_centavos,
-                   SUM(a.valor_alocado_centavos) AS alocado_centavos
+                   -- o valor de hoje da nota, o que as contas usam (docs/adr/0005), nao o do dia do vinculo
+                   SUM(CASE WHEN a.partilhada=1 THEN a.valor_alocado_centavos ELSE n.valor_centavos END) AS alocado_centavos
             FROM medicoes m JOIN contratos c ON c.id=m.contrato_id
-            JOIN nf_alocacoes a ON a.medicao_id=m.id AND a.desfeita_em IS NULL
+            JOIN nf_alocacoes a ON a.medicao_id=m.id AND a.desfeita_em IS NULL JOIN notas_fiscais n ON n.id=a.nota_id
             GROUP BY m.id"""):
         valor = medicoes.valor_do_par(conn, r["medicao_id"], r["valor_centavos"])     # issue #589
         if valor is not None and r["alocado_centavos"] != valor:
