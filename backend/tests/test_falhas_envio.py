@@ -257,6 +257,56 @@ def test_sino_com_a_conta_recusada_o_protocolo_e_a_cobranca(client, eng):
     conn.close()
 
 
+def test_cobranca_recusada_pela_microsoft_aparece_igual_no_sino_no_cartao_e_em_envios(client, eng, monkeypatch):
+    """O relogio da cobranca de verdade, em dois dias uteis, com a Microsoft recusando a conta: o cartao, a lista de
+    Envios e a coluna de Usuarios contam o mesmo que o sino. A rodada que sai limpa tudo."""
+    from app import cobranca_certidoes, monitoramento, registro_envios
+    _token_recusado(monkeypatch)
+    conn = db.get_conn()
+    adm = _usuario(conn, "Administracao Exemplo", "admin", "administracao@exemplo.com.br")
+    with db.mutacao(conn):
+        conn.execute("INSERT INTO cadastro_geral (chave, valor) VALUES ('cobranca_certidoes', ?)",
+                     (json.dumps({"para": ["resp@exemplo.com.br"], "enviada_por": [eng["email"]]}),))
+    item = {"tipo_id": conn.execute("SELECT id FROM certidao_tipos LIMIT 1").fetchone()[0],
+            "entidade_id": conn.execute("SELECT id FROM entidades LIMIT 1").fetchone()[0]}
+
+    def emails():
+        return next(s for s in monitoramento.situacao(conn)["servicos"] if s["chave"] == "emails")
+    assert emails()["nivel"] == "ok"
+    for dia in ("2026-11-30", "2026-12-01"):
+        assert not cobranca_certidoes._enviar(conn, f"renovar {dia}", "Certidões a renovar", "<p>x</p>", [item])
+
+    assert any(i["titulo"] == "Cobrança de certidões: 2 e-mails não enviados"
+               for i in sino.itens(conn, {"id": adm, "perfil": "admin"}))
+    e = emails()
+    assert (e["nivel"], e["linhas"][0]["selo"], e["linhas"][0]["nao_enviados"]) == ("falha", "Precisa reconectar", 2)
+    assert e["contas_conectadas"] == 0
+    envios = registro_envios.listar(conn, "7")["envios"]
+    assert [(x["tipo"], x["meio"], x["conta"], x["falha"]["motivo"]) for x in envios] == \
+        [("certidao", "sistema", "Engenharia Exemplo", "reconectar")] * 2
+    _entrar(client, "administracao@exemplo.com.br")
+    conta = next(c for c in client.get("/api/admin/contas-microsoft").json() if c["usuario_id"] == eng["id"])
+    assert conta["conectada"] and conta["recusada_em"]
+
+    with db.mutacao(conn):
+        falhas_envio.resolver(conn, "cobranca_certidoes", "renovar 2026-12-02")
+    falhas_envio.limpar_recusa(conn, eng["id"])
+    assert emails()["nivel"] == "ok" and registro_envios.listar(conn, "7")["envios"] == []
+    conn.close()
+
+
+def test_cobranca_que_falha_com_a_conta_boa_tambem_marca_o_cartao(client, eng):
+    from app import monitoramento
+    conn = db.get_conn()
+    with db.mutacao(conn):
+        conn.execute("INSERT INTO cadastro_geral (chave, valor) VALUES ('cobranca_certidoes', ?)",
+                     (json.dumps({"para": ["resp@exemplo.com.br"], "enviada_por": [eng["email"]]}),))
+    falhas_envio.registrar(conn, eng["id"], "cobranca_certidoes", "renovar 2026-12-01", "Certidões", "erro", "sem resposta")
+    e = next(s for s in monitoramento.situacao(conn)["servicos"] if s["chave"] == "emails")
+    assert (e["nivel"], e["linhas"][0]["selo"], e["contas_conectadas"]) == ("falha", "Não enviada", 1)
+    conn.close()
+
+
 # --- status: remetente da cobranca, envio desligado, redirecionamento ----------------------------------------
 
 def test_status_diz_quem_envia_a_cobranca_e_o_envio_desligado(client, eng, monkeypatch):

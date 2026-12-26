@@ -124,6 +124,14 @@ def abertas(conn, tipo: str | None = None) -> list[dict]:
         f"WHERE f.resolvido_em IS NULL {onde} ORDER BY f.ultima_em DESC, f.id DESC", params)]
 
 
+def superada(conn, falha: dict) -> bool:
+    """O protocolo que depois saiu por fora ou foi descartado: a falha dele segue aberta, mas nao ha' mais o que fazer."""
+    if falha["tipo"] != "protocolo":
+        return False
+    p = conn.execute("SELECT situacao FROM protocolos WHERE id=?", (falha["objeto_id"],)).fetchone()
+    return p is not None and p["situacao"] in ("enviado", "descartado")
+
+
 # --- a leitura unica --------------------------------------------------------------------------------------
 
 def situacao(conn, usuario_id: int, arquivo_token=None) -> dict:

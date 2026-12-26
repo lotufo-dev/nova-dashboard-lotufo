@@ -140,8 +140,7 @@ def _protocolos_nao_enviados(conn) -> list[dict]:
     for f in falhas_envio.abertas(conn, "protocolo"):
         if f["motivo"] != "reconectar" or f["medicao_id"] is None:
             continue
-        p = conn.execute("SELECT situacao FROM protocolos WHERE id=?", (f["objeto_id"],)).fetchone()
-        if p is not None and p["situacao"] in ("enviado", "descartado"):
+        if falhas_envio.superada(conn, f):
             continue
         m = conn.execute("SELECT id, numero, tipo, contrato_id FROM medicoes WHERE id=?", (f["medicao_id"],)).fetchone()
         if m is None:

@@ -126,6 +126,29 @@ def test_envios_externos_de_nota_planilha_e_espelho(conn, base):
     assert [e["tipo"] for e in registro_envios.listar(conn)["envios"]] == ["nota", "planilha", "espelho"]
 
 
+def test_o_que_nao_saiu_vem_primeiro_ate_se_resolver(conn, base):
+    """O e-mail que nao saiu aparece com o motivo, no alto, fora do corte do periodo; o que saiu depois, o protocolo
+    enviado por fora e o descartado nao aparecem."""
+    from app import falhas_envio
+    with db.mutacao(conn):
+        _envio(conn, base["uid"], "espelho", _carimbo(0))
+        pids = [conn.execute("INSERT INTO protocolos (contrato_id, etapa, natureza, usuario_id, situacao) VALUES "
+                             "(?, 'nota', 'execucao', ?, ?)", (base["cid"], base["uid"], s)).lastrowid
+                for s in ("rascunho", "enviado", "descartado")]
+    for pid in pids:
+        falhas_envio.registrar(conn, base["uid"], "protocolo", f"protocolo:{pid}", "Nota da 14ª", "reconectar",
+                               "a Microsoft recusou", contrato_id=base["cid"], medicao_id=base["mid"], objeto_id=pid)
+    falhas_envio.registrar(conn, base["uid"], "cobranca_certidoes", "renovar 2026-10-01", "Certidões", "erro", "fora do ar")
+    with db.mutacao(conn):
+        conn.execute("UPDATE envios_falhos SET ultima_em=? WHERE tipo='cobranca_certidoes'", (_carimbo(60),))
+    nota, cobranca, saiu = registro_envios.listar(conn, "7")["envios"]
+    assert (nota["tipo"], nota["codigo"], nota["obra_numero"], nota["para"]) == ("nota", "protocolo", "082/2025", [])
+    assert [m["medicao_id"] for m in nota["medicoes"]] == [base["mid"]]
+    assert (nota["falha"]["motivo"], nota["falha"]["tentativas"]) == ("reconectar", 1)
+    assert (cobranca["tipo"], cobranca["assunto"], cobranca["falha"]["detalhe"]) == ("certidao", "Certidões", "fora do ar")
+    assert "rodada" not in cobranca and saiu["tipo"] == "espelho" and "falha" not in saiu
+
+
 def test_rota_dos_envios_so_para_admin(client, conn, base):
     for perfil, status in (("engenharia", 403), ("admin", 200)):
         r = client.post("/api/auth/login", json={"email": f"{perfil}@exemplo.com.br", "senha": SENHA})

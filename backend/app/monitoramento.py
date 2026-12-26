@@ -18,15 +18,17 @@ Os tempos que valem (decididos pelo dono):
   o cartao na hora;
 - Sentinela: sem verificacao ha' mais de `SENTINELA_PARADA` (15 min, tres rodadas perdidas), o cartao Seguranca pede
   atencao (decisao 4; o limite e' escolha da sessao do prototipo, a confirmar com o dono);
-- E-mails automaticos: alerta de seguranca que nao sai (ou pode nao ter saido) deixa o cartao em atencao, com o motivo;
+- E-mails automaticos: remetente recusado pela Microsoft ou cobranca de certidoes que nao saiu marcam falha, como no
+  sino (`falhas_envio`); alerta de seguranca que nao sai (ou pode nao ter saido) deixa o cartao em atencao, com o
+  motivo;
 - Copia de seguranca por e-mail: so' chega a atencao (atrasada, envio retido ou com falha), nunca a falha.
 """
 import datetime
 import json
 import logging
 
-from app import (alertas_seguranca, backup, cobranca_certidoes, copia_dono_envio, correio, instalacao, licitacoes, rm,
-                 seguranca, sentinela, siga, sincronizacao_rm, tempo)
+from app import (alertas_seguranca, backup, cobranca_certidoes, copia_dono_envio, correio, falhas_envio, instalacao,
+                 licitacoes, rm, seguranca, sentinela, siga, sincronizacao_rm, tempo)
 
 log = logging.getLogger("app.monitoramento")
 
@@ -280,6 +282,11 @@ def _conectada(usuario_id: int) -> bool:
     return bool(correio.configuracao()["simulador"]) or correio.conectado(usuario_id)
 
 
+def _recusada(conn, usuario_id: int) -> bool:
+    """O token esta' la', mas a Microsoft nao o aceita mais: a mesma leitura do avatar, do sino e de Minha conta."""
+    return falhas_envio.situacao_da_conta(conn, usuario_id)["recusada_em"] is not None
+
+
 def _config(conn, chave: str) -> dict | None:
     r = conn.execute("SELECT valor FROM cadastro_geral WHERE chave=?", (chave,)).fetchone()
     try:
@@ -290,15 +297,18 @@ def _config(conn, chave: str) -> dict | None:
 
 
 _SELO_DO_EMAIL = {"conectada": ("Conectada", "bom"), "nao_conectada": ("Não conectada", "ruim"),
+                  "recusada": ("Precisa reconectar", "ruim"), "nao_enviada": ("Não enviada", "ruim"),
                   "sem_remetente": ("Sem remetente no cadastro", "ruim"), "sem_usuario": ("Sem usuário ativo", "ruim"),
                   "nao_configurado": ("Não configurado", "neutro")}
 
 
 def _emails(conn) -> dict:
     linhas = []
+    cobrancas = len(falhas_envio.abertas(conn, falhas_envio.COBRANCA))      # as que o sino acusa
     for chave, nome in EMAILS_AUTOMATICOS:
         config = _config(conn, chave)
         remetente = None
+        nao_enviados = cobrancas if chave == falhas_envio.COBRANCA else 0
         if not config or not config.get("para"):
             situacao_ = "nao_configurado"
         elif not config.get("enviada_por"):
@@ -310,14 +320,17 @@ def _emails(conn) -> dict:
             else:
                 nome_u = conn.execute("SELECT nome FROM usuarios WHERE id=?", (u["id"],)).fetchone()[0]
                 remetente = {"usuario_id": u["id"], "nome": nome_u}
-                situacao_ = "conectada" if _conectada(u["id"]) else "nao_conectada"
+                situacao_ = ("nao_conectada" if not _conectada(u["id"]) else "recusada" if _recusada(conn, u["id"])
+                             else "nao_enviada" if nao_enviados else "conectada")
         selo, tom = _SELO_DO_EMAIL[situacao_]
         linhas.append({"chave": chave, "nome": nome, "situacao": situacao_, "selo": selo, "tom": tom,
-                       "remetente": remetente, "ultimo_envio": _ultimo_envio(conn, chave)})
+                       "remetente": remetente, "ultimo_envio": _ultimo_envio(conn, chave),
+                       "nao_enviados": nao_enviados})
     ativos = [r["id"] for r in conn.execute("SELECT id FROM usuarios WHERE ativo=1")]
     configurados = {linha["chave"] for linha in linhas if linha["situacao"] != "nao_configurado"}
     alertas_erro = alertas_seguranca.situacao(conn)["erro"] if "alertas_seguranca" in configurados else None
-    dados = {"linhas": linhas, "contas_conectadas": sum(1 for uid in ativos if _conectada(uid)),
+    dados = {"linhas": linhas,
+             "contas_conectadas": sum(1 for uid in ativos if _conectada(uid) and not _recusada(conn, uid)),
              "usuarios_ativos": len(ativos), "redirecionamento": correio.redirecionamento_ativo(),
              "alertas_erro": alertas_erro}
     if any(linha["tom"] == "ruim" for linha in linhas):

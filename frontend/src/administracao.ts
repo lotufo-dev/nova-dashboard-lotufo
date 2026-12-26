@@ -51,7 +51,8 @@ export type ChaveServico = "rm" | "siga" | "radar" | "backup" | "externa" | "cop
 export type FonteRadar = { fonte: string; nome: string; situacao: "problema" | "aguardando" | "lida"; lidos: number | null;
                            hora: string | null; problema: string | null; aguardando: string | null };
 export type LinhaEmail = { chave: string; nome: string; situacao: string; selo: string; tom: TomServico;
-                           remetente: { usuario_id: number; nome: string } | null; ultimo_envio: string | null };
+                           remetente: { usuario_id: number; nome: string } | null; ultimo_envio: string | null;
+                           nao_enviados?: number };
 export type AlertaSeguranca = { nivel: "critico" | "atencao"; mensagem: string; data: string; ultima: string; primeira: string;
                                 vezes: number };
 /** A reserva presa da copia por e-mail (`copia_dono_envio.reserva_presa`): o que a liberacao precisa. */
@@ -200,7 +201,7 @@ export function textoDaObra(o: { obra: string | null; obra_numero: string | null
 
 export type Usuario = { id: number; nome: string; email: string; perfil: string; ativo: number; bloqueado_ate?: string | null;
                         ultimo_acesso?: { data: string; origem: string | null } | null };
-export type ContaMicrosoft = { usuario_id: number; conectada: boolean; token_em: string | null };
+export type ContaMicrosoft = { usuario_id: number; conectada: boolean; token_em: string | null; recusada_em?: string | null };
 export const SENHA_MINIMA = 10;
 /** Os perfis na janela de Novo usuario e Alterar perfil, com a frase de cada um. */
 export const PERFIS: { id: "engenharia" | "admin" | "diretoria"; rotulo: string; ajuda: string }[] = [
@@ -525,6 +526,8 @@ export type Envio = {
   // o envio externo registrado
   observacao?: string | null; numero_protocolo?: string | null; arquivo?: boolean; meio_externo?: string | null;
   versao?: number | null; registrado_em?: string | null;
+  // o e-mail que nao saiu e ainda nao se resolveu (`falhas_envio`)
+  falha?: { motivo: "reconectar" | "erro"; detalhe: string | null; tentativas: number; primeira_em: string };
 };
 export type RespostaEnvios = { periodo: "30" | "7" | "todo"; desde: string | null; ate: string; tipos: { id: string; nome: string }[];
                                envios: Envio[] };
