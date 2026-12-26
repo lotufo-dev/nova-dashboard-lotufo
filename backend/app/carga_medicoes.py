@@ -966,5 +966,6 @@ def _conferir_nfs(conn, d: dict, contrato_id: int, coligada: int | None, mapa: t
     # como recebida; quem confere no documento liga pela correcao de cadastro
     if soma > valor:
         return [], (f"as notas somam {dinheiro.format_brl(soma)}, mais que a medição, que vale {dinheiro.format_brl(valor)}: "
-                    "confira o número da nota; se a nota é de mais de uma medição, use ligar_nf com o valor de cada parte")
+                    "confira o número da nota; se ela é mesmo desta medição, use ligar_nf depois da carga; se é de mais de "
+                    "uma, com o valor de cada parte")
     return achadas, None

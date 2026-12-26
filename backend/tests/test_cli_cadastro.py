@@ -1354,7 +1354,8 @@ def test_carregar_medicoes_nf_maior_que_a_medicao_nao_liga_e_o_ensaio_diz(tmp_pa
               "2;2;execucao;2025-05;;412.345,67;;;;;;103;x"]
     _, saida = _ensaio(tmp_path, linhas, capsys)
     aviso = ("AVISO: NF 101 não liga (as notas somam R$ 3.000.000,01, mais que a medição, que vale R$ 30.000,03: confira o "
-             "número da nota; se a nota é de mais de uma medição, use ligar_nf com o valor de cada parte)")
+             "número da nota; se ela é mesmo desta medição, use ligar_nf depois da carga; se é de mais de uma, com o valor de "
+             "cada parte)")
     assert aviso in saida and "AVISO: NF 103 não liga (as notas somam R$ 412.345,68, mais que a medição" in saida
     codigo, saida = _gravar(capsys, _csv(tmp_path, [x + ";;" for x in linhas[1:]]))
     assert codigo == 0 and "NF 101 não vinculada (as notas somam R$ 3.000.000,01, mais que a medição" in saida, saida
