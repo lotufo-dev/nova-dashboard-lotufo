@@ -409,7 +409,7 @@ def _da_lista(r):
 def test_lista_e_uma_fila_sem_mes_agrupada_por_quem_age_da_mais_parada_para_a_menos(conn, cenario):
     ids = cenario
     r = fila_medicoes.lista(conn, HOJE)
-    assert set(r) == {"hoje", "em_trabalho", "obras", "limites", "numeros", "grupos", "concluidas"}
+    assert set(r) == {"hoje", "em_trabalho", "obras", "planilhas", "limites", "numeros", "grupos", "concluidas"}
     assert r["em_trabalho"] == "2026-10"
     por = {g["com_quem"]: [x["medicao_id"] or x["obra"] for x in g["linhas"]] for g in r["grupos"]}
     # de qualquer competencia (a4 e' de setembro, c2 de agosto); a de 2024 fica fora (antes de diretoria.ANO_INICIAL);
@@ -554,7 +554,7 @@ def test_lista_nao_iniciada_so_a_obra_ativa_com_fluxo_e_sem_medicao_que_conte(co
 def test_rota_da_lista(client_admin):
     r = client_admin.get("/api/medicoes/lista")
     assert r.status_code == 200, r.text
-    assert set(r.json()) == {"hoje", "em_trabalho", "obras", "limites", "numeros", "grupos", "concluidas"}
+    assert set(r.json()) == {"hoje", "em_trabalho", "obras", "planilhas", "limites", "numeros", "grupos", "concluidas"}
     assert r.json()["limites"] == {"dias_alerta": 10, "dias_ruim": 20, "dias_anexar_nota": 7}
     assert r.json()["concluidas"] == []
 

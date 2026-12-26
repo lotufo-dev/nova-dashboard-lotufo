@@ -239,18 +239,18 @@ function Medicoes({ linhas, hoje, opera, ir, abertos }: { linhas: LinhaDaLista[]
 }
 
 /** Planilhas e cartas da competencia em trabalho: as obras ativas que ainda nao enviaram (a nao iniciada e a medicao
- *  no passo da planilha), com "X de Y obras enviaram" pela mesma lista. */
+ *  no passo da planilha). O "X de Y obras enviaram" vem do servidor, o mesmo da faixa do Mes: a obra sem o passo da
+ *  planilha, ou em encerramento, nao esta' entre as linhas que faltam e tambem nao enviou. */
 function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera: boolean; ir: Ir; abertos: ReturnType<typeof useAberto> }) {
   const mes = fmtMesExtenso(lista.em_trabalho);
   const doMes = lista.grupos.flatMap(g => g.linhas).filter(l => l.competencia === lista.em_trabalho);
   const faltam = doMes.filter(faltaPlanilha)
     .sort((a, b) => Number(a.medicao_id === null) - Number(b.medicao_id === null) || (b.parada?.dias_uteis ?? -1) - (a.parada?.dias_uteis ?? -1)
       || a.obra.localeCompare(b.obra, "pt-BR"));
-  const total = lista.obras.length;
-  const enviaram = Math.max(0, total - faltam.length);
+  const { obras: total, obras_enviaram: enviaram } = lista.planilhas ?? { obras: 0, obras_enviaram: 0 };
   const vis = abertos.aberto("planilhas") ? faltam : faltam.slice(0, NA_TELA);
   const pct = total > 0 ? Math.round((enviaram / total) * 100) : 0;
-  const conta = (
+  const conta = lista.planilhas && (
     <div className="k-pilha k-pilha--2 in-planilhas-conta">
       <span className="k-texto k-texto-fraco"><strong className="k-num">{enviaram} de {total}</strong> obras enviaram</span>
       <span className="k-progresso k-progresso--sem-rotulo" role="progressbar" aria-label="Planilhas enviadas" aria-valuenow={enviaram} aria-valuemin={0} aria-valuemax={total}>
@@ -260,7 +260,7 @@ function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera:
   );
   return (
     <CartaoTabela id="in-planilhas" titulo={`Planilhas e cartas de ${mes}`} linha={conta} colunas={["Obra", "Situação", "Sem movimentação"]}
-      linhas={faltam.length} chave="planilhas" abertos={abertos} vazio="Todas as obras enviaram a planilha e a carta.">
+      linhas={faltam.length} chave="planilhas" abertos={abertos} vazio="Nenhuma planilha ou carta a enviar.">
       {vis.map(l => {
         const nao = l.medicao_id === null;
         return (

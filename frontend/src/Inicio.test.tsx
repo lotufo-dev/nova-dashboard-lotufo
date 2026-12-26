@@ -57,7 +57,9 @@ function linha(id: number, obra: string, passo: number, dias: number | null, ext
   };
 }
 const LISTA: ListaMedicoes = {
-  hoje: "2026-11-30", em_trabalho: "2026-11", obras: Array.from({ length: 5 }, () => ({})) as ListaMedicoes["obras"],
+  // duas obras a mais em `obras` do que na conta das planilhas: a em encerramento e a sem fluxo de medicao
+  hoje: "2026-11-30", em_trabalho: "2026-11", obras: Array.from({ length: 7 }, () => ({})) as ListaMedicoes["obras"],
+  planilhas: { obras: 5, obras_enviaram: 2 },
   limites: { dias_alerta: 10, dias_ruim: 20, dias_anexar_nota: 7 },
   numeros: { abertas: 6, com: { lotufo: 4, faturamento: 2, orgao: 1 }, concluidas: 0 },
   grupos: [
@@ -195,7 +197,7 @@ describe("Início no kit", () => {
     lista.grupos[0].linhas[1].acao = "corrigir_reenviar";
     await abrir(OPERA, {}, lista);
     const pl = regiao(/^Planilhas e cartas de novembro/);
-    expect(limpo(pl)).toContain("3 de 5 obras enviaram");
+    expect(limpo(pl)).toContain("2 de 5 obras enviaram");
     expect(within(pl).getByText("Não entregue")).toBeTruthy();
     expect(screen.getAllByText("Corrigir e reenviar")).toHaveLength(1);
   });
@@ -203,12 +205,27 @@ describe("Início no kit", () => {
   it("Planilhas e cartas do mês em trabalho: a não iniciada e a da planilha, com quantas obras já enviaram", async () => {
     await abrir();
     const pl = regiao(/^Planilhas e cartas de novembro/);
-    expect(limpo(pl)).toContain("3 de 5 obras enviaram");
+    // o número é o do servidor (o mesmo do Mês), e não o total menos as linhas que faltam
+    expect(limpo(pl)).toContain("2 de 5 obras enviaram");
+    expect(within(pl).getByRole("progressbar", { name: "Planilhas enviadas" }).getAttribute("aria-valuemax")).toBe("5");
     const nomes = within(pl).getAllByRole("row").slice(1).map(r => limpo(r.querySelector("th")));
     expect(nomes[0]).toContain("Maternidade Beta");
     expect(nomes[1]).toContain("Sede Alfa");
     expect(within(pl).getByText("Não iniciada")).toBeTruthy();
     expect(within(pl).getByText("Registrada, não enviada")).toBeTruthy();
+  });
+
+  it("Planilhas e cartas: sem linha a enviar, a tela não diz que todas enviaram quando a conta diz outra coisa", async () => {
+    const lista = structuredClone(LISTA);
+    lista.grupos[0].linhas = lista.grupos[0].linhas.slice(0, 1);
+    lista.planilhas = { obras: 5, obras_enviaram: 4 };       // a quinta não tem o passo da planilha e espera o boletim
+    await abrir(OPERA, {}, lista);
+    expect(limpo(regiao(/^Planilhas e cartas de novembro/))).toBe("Planilhas e cartas de novembro4 de 5 obras enviaramNenhuma planilha ou carta a enviar.");
+    cleanup();
+    // os segundos do deploy: o servidor antigo ainda não manda a conta, e a tela a deixa fora em vez de inventar
+    delete lista.planilhas;
+    await abrir(OPERA, {}, lista);
+    expect(limpo(regiao(/^Planilhas e cartas de novembro/))).toBe("Planilhas e cartas de novembroNenhuma planilha ou carta a enviar.");
   });
 
   it("A conferir: o processo do SIGA sem medição e o aviso da Lotufo que não tem lugar na página", async () => {

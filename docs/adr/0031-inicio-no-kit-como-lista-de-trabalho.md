@@ -28,7 +28,9 @@ Decidimos cinco coisas.
    planilha, com "X de Y obras enviaram" sobre as obras ativas (decisão 2). "Do faturamento" é a linha com o ato
    `anexar_nota`, que a Fila acende depois de 7 dias úteis sem nota (decisão 5). "Pedidos sem resposta" e "Outros
    processos sem movimentação" são os avisos com `quem_age = orgao` (decisão 8). "A conferir" junta os processos sem
-   medição e os avisos da Lotufo que não têm lugar próprio na página.
+   medição e os avisos da Lotufo que não têm lugar próprio na página. Desde 26/12/2026 o "X de Y obras enviaram" é o
+   mesmo da faixa do Mês (`medicoes_mes.obras_que_enviaram`, em `planilhas` na resposta da Fila), e não o total das
+   obras menos as linhas que faltam: a conta antiga dava por enviada a obra em encerramento e a que não tem o passo.
 5. **Os Vencimentos ganham três abas** (Próximos 30 dias, Vencidos, 31 a 90 dias) e os filtros Assunto e
    Contratante, guardados no endereço (`?aba=`, `?assunto=`, `?contratante=`). O botão de cada linha diz o ato do
    grupo (Solicitar prorrogação, Enviar pleito, Anexar, Anexar apólice) e vai ao destino do aviso.

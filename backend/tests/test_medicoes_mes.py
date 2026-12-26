@@ -86,6 +86,28 @@ def test_faixa_e_subtotal_do_contratante(conn, cenario):
     assert sinfra["pedido_centavos"] == sum(x["pedido_centavos"] or 0 for x in sinfra["linhas"])
 
 
+def test_obras_que_enviaram_na_lista_e_no_mes_sao_o_mesmo_numero(conn, cenario):
+    """A Inicio (que le a lista) e o Mes dizem "X de Y obras enviaram" pela mesma conta: a obra em encerramento sem
+    medicao no mes nao conta, e a nao iniciada e a que so' tem a planilha gerada nao contam como enviadas."""
+    ids = cenario
+
+    def iguais(esperado):
+        faixa = medicoes_mes.mes(conn, HOJE)["faixas"]["todos"]
+        planilhas = fila_medicoes.lista(conn, HOJE)["planilhas"]
+        assert planilhas == {"obras": faixa["obras"], "obras_enviaram": faixa["obras_enviaram"]}
+        assert (planilhas["obras_enviaram"], planilhas["obras"]) == esperado
+    iguais((8, 11))
+    # entrou em encerramento sem ter enviado nada: sai da conta, e ninguem passou a ter enviado
+    conn.execute("UPDATE contratos SET encerramento_iniciado_em='2026-11-01' WHERE id=?", (ids["x"],))
+    conn.commit()
+    iguais((8, 10))
+    # na virada do mes nenhuma medicao da competencia nova existe ainda: zero enviaram
+    dezembro = datetime.date(2026, 12, 4)
+    r = fila_medicoes.lista(conn, dezembro)
+    faixa = medicoes_mes.mes(conn, dezembro)["faixas"]["todos"]
+    assert r["planilhas"] == {"obras": faixa["obras"], "obras_enviaram": 0} and faixa["obras_enviaram"] == 0
+
+
 def test_competencia_anterior_e_futura(conn, cenario):
     ids = cenario
     r = medicoes_mes.mes(conn, HOJE, "2026-09")

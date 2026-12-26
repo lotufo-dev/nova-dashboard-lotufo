@@ -269,6 +269,15 @@ def _faixa(linhas: list[dict]) -> dict:
             "obras_enviaram": len({x["contrato_id"] for x in linhas if x["etapa"] != "a_enviar"})}
 
 
+def obras_que_enviaram(conn, hoje: datetime.date) -> dict:
+    """O "X de Y obras ja' enviaram" da competencia em trabalho, pelas mesmas linhas e pela mesma conta da faixa do Mes:
+    vai na resposta da Fila (`fila_medicoes.lista`), de onde a Inicio o le."""
+    ctx = _Contexto(conn, hoje)
+    linhas, _, _ = _linhas_da_competencia(ctx, ctx.em_trabalho, com_datas=False)
+    faixa = _faixa(linhas)
+    return {"obras": faixa["obras"], "obras_enviaram": faixa["obras_enviaram"]}
+
+
 def _primeira(conn) -> str:
     menor = conn.execute("SELECT MIN(competencia) FROM medicoes WHERE estado NOT IN ('prevista','cancelada','desistida') "
                          "AND competencia IS NOT NULL").fetchone()[0]
