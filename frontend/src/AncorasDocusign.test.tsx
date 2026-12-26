@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AncorasDocusign from "./AncorasDocusign";
 import { ApiErro, type ProgressoAoBaixar, type ProgressoDoEnvio } from "./api";
+import { demorar, sairDaVista } from "./arquivosTeste";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
 const { apiForm, baixarArquivoForm } = vi.hoisted(() => ({ apiForm: vi.fn(), baixarArquivoForm: vi.fn() }));
@@ -166,6 +167,7 @@ describe("AncorasDocusign: o retorno de ler e de montar", () => {
     expect((ler as HTMLButtonElement).disabled).toBe(false);          // quem age mantem a cor e o foco
     s.anda({ enviados: 4, total: 10 });
     expect(ler.textContent).toBe("Enviando… 40%");
+    await demorar();
     expect(screen.getByRole("progressbar", { name: "Envio dos arquivos" }).getAttribute("aria-valuenow")).toBe("40");
     s.anda({ enviados: 10, total: 10 });
     expect(ler.textContent).toBe("Lendo o pacote…");
@@ -173,6 +175,7 @@ describe("AncorasDocusign: o retorno de ler e de montar", () => {
     expect(apiForm).toHaveBeenCalledTimes(1);
     await s.responde({ paginas: PAGINAS });
     expect(screen.getByText("2 com âncora")).toBeTruthy();
+    await sairDaVista();
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 

@@ -1175,7 +1175,7 @@ function LinhaDeAnexar({ rotulo, aoAnexar, seContinuaFaltando, ...linha }: {
           <input type="file" accept="application/pdf" className="k-so-leitor" disabled={subida.enviando} aria-label={`Anexar ${rotulo}`}
             onChange={ev => { void anexar(ev.currentTarget.files?.[0]); ev.currentTarget.value = ""; }} />
         </label>} />
-      {(subida.enviando || subida.erro || aviso) && (
+      {(subida.aVista || subida.erro || aviso) && (
         <li className="k-lista__item">
           <div className="k-lista__textos">
             {aviso && <div className="k-campo" data-estado="erro" role="alert"><MensagemCampo>{aviso}</MensagemCampo></div>}
@@ -1344,7 +1344,7 @@ function AnexarDocumento({ documentos, botaoDoLink, aoAdicionarLink, recusa }: {
         {tipoErrado && <Recusa>{tipoErrado}</Recusa>}
         <FichaDoEnvio envio={{ ...envio, erro: "" }} aoTentar={() => {}} />
         {fila.filter(x => x.arquivo !== daVez).map((x, i) => x.motivo
-          ? <FichaDoEnvio key={i} envio={{ ...envio, enviando: false, erro: x.motivo, arquivos: [x.arquivo], esquecer: () => desistir(x.arquivo) }}
+          ? <FichaDoEnvio key={i} envio={{ ...envio, aVista: null, erro: x.motivo, arquivos: [x.arquivo], esquecer: () => desistir(x.arquivo) }}
               aoTentar={f => void subir([f])} />
           : <Arquivo key={i} nome={x.arquivo.name} detalhe="Na fila" />)}
         <p className="k-texto k-texto--pequeno k-texto-fraco medicao-centro">ou</p>

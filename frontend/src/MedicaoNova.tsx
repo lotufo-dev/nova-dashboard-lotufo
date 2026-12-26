@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, apiForm, mensagemDeErro, type ProgressoDoEnvio } from "./api";
-import { BarraDoEnvio, textoDoProgresso } from "./arquivosKit";
+import { BarraDoEnvio, textoDoProgresso, useSemPiscar } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { Extrato, MIN_JUSTIFICATIVA_SEM_BOLETIM, type Entrada, type Previa } from "./Espelho";
 import { competenciaDaTela, competenciaParaTela, mascaraCompetencia } from "./CampoCompetencia";
@@ -1001,6 +1001,8 @@ function JanelaConfirmar({ numero, tipo, pedido, reajuste, envio, protocolo, vai
   aoVoltar: () => void; aoConfirmar: () => void;
 }) {
   const nome = `${ord(numero)} medição${tipo === "projeto" ? " de Projeto" : ""}`;
+  const andamento = useMemo(() => ({ arquivos: vai, progresso: progresso ?? null }), [vai, progresso]);
+  const aVista = useSemPiscar(registrando ? andamento : null);
   return (
     <Janela titulo={envio ? `Registrar a ${nome} e o envio externo?` : `Registrar a ${nome}?`} largura="media" aoFechar={() => { if (!registrando) aoVoltar(); }}
       pe={<>
@@ -1010,7 +1012,7 @@ function JanelaConfirmar({ numero, tipo, pedido, reajuste, envio, protocolo, vai
       </>}>
       <div className="k-pilha k-pilha--4">
         {envio && <p className="k-texto">{envio}</p>}
-        {registrando && <BarraDoEnvio progresso={progresso ?? null} arquivos={vai.length} depois="Arquivos enviados. Gravando a medição…" />}
+        <BarraDoEnvio envio={{ aVista }} depois="Arquivos enviados. Gravando a medição…" />
         <dl className="k-total k-total--lista">
           <div className="k-total__linha"><dt className="k-total__rotulo">Valor solicitado</dt><dd className="k-total__valor">{pedido ? brl(pedido) : "—"}</dd></div>
           {reajuste ? <div className="k-total__linha"><dt className="k-total__rotulo">Reajuste</dt><dd className="k-total__valor">{brl(reajuste)}</dd></div> : null}

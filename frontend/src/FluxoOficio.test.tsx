@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
+import { demorar, sairDaVista } from "./arquivosTeste";
 import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
 import { CartaoPleito, NovoPleito, type Pleito } from "./FluxoOficio";
 import { ProvedorMensagens } from "./mensagemFlutuante";
@@ -407,6 +408,7 @@ describe("Anexar arquivo ao ofício", () => {
     expect(rotulo.textContent).toBe("Enviando…");
     expect(rotulo.closest("label")!.getAttribute("aria-busy")).toBe("true");
     expect(campo("Anexar o PDF assinado").disabled).toBe(true);
+    await demorar();
     expect(ficha()!.textContent).toContain("Oficio 301 assinado.pdf");
     expect(botao("Montar carta").disabled).toBe(true);
     expect(campo("Anexar Cronograma físico-financeiro").disabled).toBe(true);
@@ -421,6 +423,7 @@ describe("Anexar arquivo ao ofício", () => {
     await envio.responder({});
     const aviso = screen.getByText("PDF assinado anexado.").closest<HTMLElement>(".k-toast")!;
     expect(aviso.textContent).toContain("Oficio 301 assinado.pdf");
+    await sairDaVista();
     expect(ficha()).toBeNull();
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });

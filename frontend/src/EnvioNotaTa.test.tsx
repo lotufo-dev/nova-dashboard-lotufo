@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
+import { demorar, sairDaVista } from "./arquivosTeste";
 import EnvioNotaTa from "./EnvioNotaTa";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { hojeLocal } from "./tempo";
@@ -884,6 +885,7 @@ describe("Envio da nota no kit", () => {
     expect(lado.getAllByText("Anexar")).toHaveLength(1);
     expect((lado.getByLabelText("Anexar Regularidade mensal de novembro de 2026") as HTMLInputElement).disabled).toBe(false);
     act(() => pedidos[0].progresso({ enviados: 1, total: 1 }));
+    await demorar();
     expect(lado.getByText("FRC 43 assinada.pdf").closest(".k-anexo-arquivo")!.textContent).toContain("Conferindo…");
     expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-busy")).toBeNull();
     await act(async () => pedidos[0].responder({}));
@@ -944,6 +946,7 @@ describe("Envio da nota no kit", () => {
     montar({ envios: [PRONTO] });
     await soltarDocumentos(pdf("fotos.pdf"));
     expect(pedidos.map(p => [p.caminho, p.nome])).toEqual([["/api/protocolos/7/pecas", "fotos.pdf"]]);
+    await demorar();
     expect(fichas()).toEqual(["fotos.pdfEnviando…"]);
     act(() => pedidos[0].progresso({ enviados: 400, total: 1000 }));
     expect(fichas()[0]).toContain("Enviando… 40%");
@@ -959,6 +962,7 @@ describe("Envio da nota no kit", () => {
     expect(screen.getByText("Documento anexado.").closest("[role=status]")!.textContent).toContain("fotos.pdf");
     await waitFor(() => expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-disabled")).toBeNull());
     expect(lidos()).toBe(antes + 1);
+    await sairDaVista();
     expect(fichas()).toEqual([]);
     expect((document.querySelector(".medicao-recolhe") as HTMLDetailsElement).open).toBe(false);
   });
@@ -971,6 +975,7 @@ describe("Envio da nota no kit", () => {
     montar({ envios: [PRONTO] });
     await soltarDocumentos(pdf("a.pdf"), pdf("b.pdf"), pdf("c.pdf"));
     expect(pedidos).toHaveLength(1);
+    await demorar();
     expect(fichas()).toEqual(["a.pdfEnviando…", "b.pdfNa fila", "c.pdfNa fila"]);
     await act(async () => pedidos[0].responder({}));
     await act(async () => pedidos[1].recusar(new ApiErro(415, "O arquivo não é um PDF")));
@@ -988,6 +993,7 @@ describe("Envio da nota no kit", () => {
     expect(pedidos.map(p => p.nome)).toEqual(["a.pdf", "b.pdf", "c.pdf", "b.pdf"]);
     await act(async () => pedidos[3].recusar(new ApiErro(415, "O arquivo não é um PDF")));
     fireEvent.click(screen.getByRole("button", { name: "Desistir de b.pdf" }));
+    await sairDaVista();
     expect(fichas()).toEqual([]);
   });
 
@@ -998,6 +1004,7 @@ describe("Envio da nota no kit", () => {
     await soltarDocumentos(pdf("a.pdf"));
     fireEvent.change(document.querySelector('.medicao-recolhe input[type="file"]')!, { target: { files: [pdf("b.zip")] } });
     expect(pedidos).toHaveLength(1);
+    await demorar();
     expect(fichas()).toEqual(["a.pdfEnviando…", "b.zipNa fila"]);
     await act(async () => pedidos[0].responder({}));
     expect(pedidos.map(p => p.nome)).toEqual(["a.pdf", "b.zip"]);
@@ -1182,6 +1189,7 @@ describe("Envio da nota no kit", () => {
     await soltarCarta(pdf("medicao.pdf"));
     expect(pedidos.map(p => [p.caminho, p.nome])).toEqual([["/api/protocolos/7/assinado", "medicao.pdf"]]);
     const ficha = () => screen.getByText("medicao.pdf", { selector: ".k-anexo-arquivo__nome" }).closest(".k-anexo-arquivo")!.textContent;
+    await demorar();
     expect(ficha()).toContain("Enviando…");
     expect(screen.queryByText("Solte uma carta assinada por vez.")).toBeNull();
     act(() => pedidos[0].progresso({ enviados: 800, total: 800 }));

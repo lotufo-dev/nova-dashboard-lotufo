@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
+import { demorar } from "./arquivosTeste";
 import type { Usuario } from "./Login";
 import MedicaoNova from "./MedicaoNova";
 
@@ -1163,6 +1164,7 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     preencher();
     await registrar();
     const janela = screen.getByRole("dialog");
+    await demorar();
     expect(texto(within(janela).getByRole("progressbar"))).toBe("Enviando 1 arquivo…");
     await act(async () => { progresso!({ enviados: 9 * 1024 * 1024, total: 18 * 1024 * 1024 }); });
     expect(texto(within(janela).getByRole("progressbar"))).toBe("Enviando 1 arquivo, 18,0 MB: 50%");

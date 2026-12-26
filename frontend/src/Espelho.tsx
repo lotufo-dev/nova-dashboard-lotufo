@@ -808,7 +808,7 @@ function JanelaEspelhoFora({ medicaoId, alcance, aoFechar, aoRegistrar }: {
               onChange={e => setTexto(e.target.value)} />
           </Campo>
         </Grade>
-        {envio.enviando && arquivo && <BarraDoEnvio progresso={envio.progresso} arquivos={1} />}
+        <BarraDoEnvio envio={envio} />
         {envio.erro && <Recusa>{envio.erro}</Recusa>}
       </div>
     </Janela>

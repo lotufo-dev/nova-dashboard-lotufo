@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { demorar, sairDaVista } from "./arquivosTeste";
 import Espelho from "./Espelho";
 import { PassoEspelhos } from "./PassoEspelhos";
 import { ProvedorMensagens } from "./mensagemFlutuante";
@@ -326,6 +327,7 @@ describe("Espelho", () => {
     fireEvent.click(anexar);
     fireEvent.change(screen.getByLabelText(/Anexar evidência do órgão/), { target: { files: [new File(["%PDF"], "oficio.pdf", { type: "application/pdf" })] } });
     envio.anda({ enviados: 1024 * 1024, total: 4 * 1024 * 1024 });
+    await demorar();
     expect(document.querySelector(".k-anexo-arquivo")!.textContent!.replace(/\s/g, " ")).toBe("oficio.pdfEnviando… 25% de 4,0 MB");
     expect(anexar.getAttribute("aria-disabled")).toBe("true");
     await envio.recusa(new ApiErro(415, "O PDF está protegido por senha"));
@@ -338,6 +340,7 @@ describe("Espelho", () => {
     expect(apiForm.mock.calls.map(c => [c[0], (c[1] as FormData).get("arquivo") as File].map(x => (x instanceof File ? x.name : x))))
       .toEqual([["/api/medicoes/1/documentos", "oficio.pdf"], ["/api/medicoes/1/documentos", "oficio.pdf"]]);
     expect(aoMudar).toHaveBeenCalledTimes(1);
+    await sairDaVista();
     expect(document.querySelector(".k-anexo-arquivo")).toBeNull();
   });
 
@@ -816,6 +819,7 @@ describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
     fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
     envio.anda({ enviados: 3, total: 10 });
     expect(janela.getByRole("button", { name: "Enviando… 30%" }).getAttribute("aria-busy")).toBe("true");
+    await demorar();
     expect(janela.getByRole("progressbar", { name: "Envio dos arquivos" }).getAttribute("aria-valuenow")).toBe("30");
     await envio.recusa(new ApiErro(415, "O PDF está protegido por senha"));
     expect(janela.getByRole("alert").textContent).toBe("O PDF está protegido por senha");

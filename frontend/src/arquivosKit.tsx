@@ -174,15 +174,48 @@ export function textoDoProgresso(p: ProgressoDoEnvio | null, { antes = "Enviando
   return p.enviados >= p.total ? depois : `Enviando… ${porcento(p)}%`;
 }
 
-/** #1078: o envio pesado (dois PDFs de ~18 MB levavam ~50 s) mostra quanto ja' subiu, junto do botao do formulario. */
-export function BarraDoEnvio({ progresso, arquivos, depois }: { progresso: ProgressoDoEnvio | null; arquivos: number; depois?: string }) {
+/** O andamento espera isto para aparecer, como o "Carregando" da casca: no arquivo pequeno em rede boa, a barra ou a ficha
+ *  surgia e sumia em 0,1 s, e o que estava embaixo descia e voltava. O clique ja' responde no botao. */
+export const MS_ATE_MOSTRAR = 300;
+/** Uma vez na tela, fica ao menos isto: aparecer e sumir na mesma hora tambem pisca. */
+export const MS_A_VISTA = 300;
+
+/** O que mostrar de `agora` (o mesmo objeto enquanto nada muda): nada no que acaba antes de MS_ATE_MOSTRAR e, depois dele, o
+ *  ultimo que houve ate' completar MS_A_VISTA. */
+export function useSemPiscar<T extends object>(agora: T | null): T | null {
+  const [desde, setDesde] = useState<number | null>(null);        // quando apareceu
+  const [ultimo, setUltimo] = useState(agora);
+  if (agora !== null && agora !== ultimo) setUltimo(agora);
+  const tem = agora !== null;
+  useEffect(() => {
+    if (tem === (desde !== null)) return;
+    const espera = setTimeout(() => setDesde(tem ? Date.now() : null), desde === null ? MS_ATE_MOSTRAR : Math.max(0, desde + MS_A_VISTA - Date.now()));
+    return () => clearTimeout(espera);
+  }, [tem, desde]);
+  return desde === null ? null : agora ?? ultimo;
+}
+
+/** O que a barra e a ficha mostram de um envio que demora. */
+export type AndamentoDoArquivo = { arquivos: File[]; progresso: ProgressoDoEnvio | null; texto: string };
+
+/** #1078: o envio pesado (dois PDFs de ~18 MB levavam ~50 s) mostra quanto ja' subiu, no corpo do formulario, junto do botao. Fica
+ *  sempre montada: sem envio, ou no que nao demora, nao desenha nada. */
+export function BarraDoEnvio({ envio: { aVista }, depois }: {
+  envio: { aVista: { arquivos: { length: number }; progresso: ProgressoDoEnvio | null } | null }; depois?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const aparece = aVista !== null;
+  // no fim do corpo de uma janela, que rola, a barra nasceria abaixo do que se ve
+  useEffect(() => { if (aparece) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [aparece]);
+  if (!aVista) return null;
+  const { progresso, arquivos: { length: n } } = aVista;
   const pct = progresso && progresso.total > 0 ? porcento(progresso) : 0;
-  const qtos = `${arquivos} ${arquivos === 1 ? "arquivo" : "arquivos"}`;
+  const qtos = `${n} ${n === 1 ? "arquivo" : "arquivos"}`;
   const texto = !progresso ? `Enviando ${qtos}…`
-    : pct >= 100 ? depois ?? `${arquivos === 1 ? "Arquivo enviado" : "Arquivos enviados"}. Conferindo…`
+    : pct >= 100 ? depois ?? `${n === 1 ? "Arquivo enviado" : "Arquivos enviados"}. Conferindo…`
       : `Enviando ${qtos}, ${fmtTamanho(progresso.total)}: ${pct}%`;
   return (
-    <div className="k-progresso" role="progressbar" aria-label="Envio dos arquivos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+    <div ref={ref} className="k-progresso" role="progressbar" aria-label="Envio dos arquivos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
       <span className="k-progresso__cabeca"><span aria-live="polite">{texto}</span></span>
       <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ "--k-progresso": `${pct}%` } as CSSProperties} /></span>
     </div>
@@ -201,6 +234,8 @@ export type EnvioDeArquivo = {
   erro: string;
   /** Os arquivos do envio em curso e, na recusa, os mesmos: tentar de novo nao pede para escolher outra vez. */
   arquivos: File[];
+  /** O andamento que a barra e a ficha mostram; nulo sem arquivo, na recusa e enquanto ele nao demora. */
+  aVista: AndamentoDoArquivo | null;
   /** Igual a `apiForm`, com o retorno: devolve a resposta e rejeita na recusa, com `erro` ja' preenchido. Com um envio em
    *  curso, o segundo pedido e' ignorado: nao sai, e o que vem depois dele em quem chamou nao roda. */
   enviar: <T = unknown>(caminho: string, dados: FormData) => Promise<T>;
@@ -220,6 +255,8 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio): EnvioDeArquivo {
   const emCurso = useRef(false);
   const naTela = useRef(false);
   useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
+  const subindo = useSemPiscar(estado.enviando && estado.arquivos.length > 0 ? estado : null);
+  const aVista = subindo && !estado.erro ? { arquivos: subindo.arquivos, progresso: subindo.progresso, texto: textoDoProgresso(subindo.progresso, frases) } : null;
 
   const enviar = useCallback(<T,>(caminho: string, dados: FormData): Promise<T> => {
     if (emCurso.current) return new Promise<T>(() => {});
@@ -245,37 +282,38 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio): EnvioDeArquivo {
 
   const esquecer = useCallback(() => setEstado(e => (e.enviando ? e : SEM_ENVIO)), []);
 
-  return { ...estado, texto: textoDoProgresso(estado.progresso, frases), enviar, esquecer };
+  return { ...estado, texto: textoDoProgresso(estado.progresso, frases), aVista, enviar, esquecer };
 }
 
 /** A ficha do arquivo que sobe assim que se escolhe (o "Anexar" sem formulario): o nome, "Enviando… 40%" com a barra e
  *  "Conferindo…"; na recusa, o motivo, "Tentar novamente" com o mesmo arquivo e o X que desiste dele. Fica sempre montada:
  *  sem envio, nao desenha nada. */
 export function FichaDoEnvio({ envio, aoTentar }: { envio: EnvioDeArquivo; aoTentar: (arquivo: File) => void }) {
-  const { enviando, progresso, texto, erro, arquivos: [arquivo], esquecer } = envio;
+  const { aVista, erro, esquecer, arquivos: [recusado] } = envio;
+  const subindo = aVista?.arquivos[0], progresso = aVista?.progresso ?? null;
   const entregue = !!progresso && progresso.enviados >= progresso.total;
   return (
     <>
-      {arquivo && enviando && (
+      {aVista && subindo && (
         <div className="k-anexo-arquivo" data-estado="enviando">
           <span className="k-anexo-arquivo__icone"><Girador /></span>
           <span className="k-anexo-arquivo__texto">
-            <span className="k-anexo-arquivo__nome">{arquivo.name}</span>
-            <span className="k-anexo-arquivo__detalhe">{progresso && !entregue ? `${texto} de ${fmtTamanho(progresso.total)}` : texto}</span>
+            <span className="k-anexo-arquivo__nome">{subindo.name}</span>
+            <span className="k-anexo-arquivo__detalhe">{progresso && !entregue ? `${aVista.texto} de ${fmtTamanho(progresso.total)}` : aVista.texto}</span>
           </span>
-          <progress className="k-anexo-arquivo__barra" aria-label={`Envio de ${arquivo.name}`} max={100} value={progresso ? porcento(progresso) : 0} />
+          <progress className="k-anexo-arquivo__barra" aria-label={`Envio de ${subindo.name}`} max={100} value={progresso ? porcento(progresso) : 0} />
         </div>
       )}
-      {arquivo && erro && (
+      {recusado && erro && (
         <div className="k-anexo-arquivo" data-estado="erro" role="alert">
           <span className="k-anexo-arquivo__icone"><IconeKit nome="erro" /></span>
           <span className="k-anexo-arquivo__texto">
-            <span className="k-anexo-arquivo__nome">{arquivo.name}</span>
+            <span className="k-anexo-arquivo__nome">{recusado.name}</span>
             <span className="k-anexo-arquivo__detalhe">{erro}</span>
           </span>
           <span className="k-anexo-arquivo__acoes">
-            <button type="button" className="k-link" onClick={() => aoTentar(arquivo)}>Tentar novamente</button>
-            <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={`Desistir de ${arquivo.name}`} onClick={esquecer}>
+            <button type="button" className="k-link" onClick={() => aoTentar(recusado)}>Tentar novamente</button>
+            <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={`Desistir de ${recusado.name}`} onClick={esquecer}>
               <IconeKit nome="x" />
             </button>
           </span>
@@ -283,7 +321,7 @@ export function FichaDoEnvio({ envio, aoTentar }: { envio: EnvioDeArquivo; aoTen
       )}
       {/* o leitor de tela ouve o comeco e a espera, nao cada porcentagem; a recusa e' o alerta acima */}
       <span className="k-so-leitor" aria-live="polite">
-        {arquivo && enviando ? (entregue ? `${arquivo.name} enviado. Conferindo.` : `Enviando ${arquivo.name}.`) : ""}
+        {subindo ? (entregue ? `${subindo.name} enviado. Conferindo.` : `Enviando ${subindo.name}.`) : ""}
       </span>
     </>
   );

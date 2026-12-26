@@ -3,8 +3,8 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, baixarArquivoJson } from "./api";
 import {
-  Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM, SEM_RESPOSTA_DO_ENVIO, textoDoProgresso, useBaixar,
-  useEnvioDeArquivo,
+  Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, MS_A_VISTA, MS_ATE_MOSTRAR, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM, SEM_RESPOSTA_DO_ENVIO,
+  textoDoProgresso, useBaixar, useEnvioDeArquivo,
 } from "./arquivosKit";
 import { Botao, Recusa } from "./medicaoKit";
 import { ProvedorMensagens } from "./mensagemFlutuante";
@@ -358,7 +358,7 @@ describe("enviar arquivo", () => {
       <form onSubmit={ev => { ev.preventDefault(); void registrar(); }}>
         <input type="file" aria-label="Planilha" onChange={ev => setPlanilha(ev.target.files![0])} />
         <p data-testid="escolhido">{planilha?.name}</p>
-        {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
+        <BarraDoEnvio envio={envio} />
         {envio.erro && <Recusa>{envio.erro}</Recusa>}
         <Botao type="submit" tom="cheio" ocupado={envio.enviando} gerundio={envio.texto}>Registrar revisão</Botao>
       </form>
@@ -382,6 +382,7 @@ describe("enviar arquivo", () => {
     expect((subida.dados!.get("planilha") as File).name).toBe("Planilha 13.xlsx");
     subida.subiu(7.2 * MB, 18 * MB);
     expect(botao().textContent).toBe("Enviando… 40%");
+    await passar(MS_ATE_MOSTRAR);
     const barra = screen.getByRole("progressbar", { name: "Envio dos arquivos" });
     expect(barra.getAttribute("aria-valuenow")).toBe("40");
     expect(barra.textContent!.replace(/\u00a0/g, " ")).toBe("Enviando 1 arquivo, 18,0 MB: 40%");
@@ -391,6 +392,19 @@ describe("enviar arquivo", () => {
     await subida.responde(200, { versao: 2 });
     expect(aoRegistrar.mock.calls).toEqual([[{ versao: 2 }]]);     // uma vez: o segundo pedido foi ignorado por inteiro
     expect(botao().textContent).toBe("Registrar revisão");
+    await passar(MS_A_VISTA);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("o arquivo pequeno em rede boa não faz a barra piscar: o botão responde, e o que está embaixo não anda", async () => {
+    render(<Tela><Formulario /></Tela>);
+    escolher("Planilha 13.xlsx");
+    fireEvent.click(botao());
+    expect(botao().textContent).toBe("Enviando…");
+    await passar(MS_ATE_MOSTRAR - 1);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    await Subida.todas[0].responde(200, { versao: 2 });
+    await passar(MS_ATE_MOSTRAR);
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
@@ -459,6 +473,7 @@ describe("enviar arquivo", () => {
     expect(voz.textContent).toBe("");
     anexar("assinado.pdf");
     const [subida] = Subida.todas;
+    await passar(MS_ATE_MOSTRAR);
     expect(ficha()!.getAttribute("data-estado")).toBe("enviando");
     subida.subiu(1.5 * MB, 3 * MB);
     expect(ficha()!.textContent!.replace(/\u00a0/g, " ")).toBe("assinado.pdfEnviando… 50% de 3,0 MB");
@@ -469,16 +484,35 @@ describe("enviar arquivo", () => {
     expect(ficha()!.querySelector(".k-anexo-arquivo__detalhe")!.textContent).toBe("Conferindo…");
     expect(voz.textContent).toBe("assinado.pdf enviado. Conferindo.");
     await subida.responde(200, {});
+    expect(screen.getByTestId("anexados").textContent).toBe("assinado.pdf");
+    await passar(MS_A_VISTA);
     expect(ficha()).toBeNull();
     expect(voz.textContent).toBe("");
-    expect(screen.getByTestId("anexados").textContent).toBe("assinado.pdf");
+  });
+
+  it("a ficha não pisca: não aparece no que acaba logo e, uma vez na tela, não some na mesma hora", async () => {
+    render(<Tela><Anexos /></Tela>);
+    anexar("foto.pdf");
+    await passar(MS_ATE_MOSTRAR - 1);
+    expect(ficha()).toBeNull();
+    await Subida.todas[0].responde(200, {});
+    await passar(MS_ATE_MOSTRAR);
+    expect(ficha()).toBeNull();
+    anexar("planilha.pdf");
+    await passar(MS_ATE_MOSTRAR);
+    expect(ficha()!.textContent).toContain("planilha.pdf");
+    await Subida.todas[1].responde(200, {});                        // logo depois de aparecer
+    await passar(MS_A_VISTA - 1);
+    expect(ficha()!.textContent).toContain("planilha.pdf");
+    await passar(1);
+    expect(ficha()).toBeNull();
   });
 
   it("recusada, a ficha diz por quê e tenta de novo com o mesmo arquivo; o X desiste dele", async () => {
     render(<Tela><Anexos /></Tela>);
     anexar("assinado.pdf");
     await Subida.todas[0].responde(422, { detail: "O PDF está protegido por senha" });
-    const recusada = screen.getByRole("alert");
+    const recusada = screen.getByRole("alert");                     // a recusa nao espera
     expect(recusada).toBe(ficha());
     expect(recusada.getAttribute("data-estado")).toBe("erro");
     expect(recusada.textContent).toContain("assinado.pdfO PDF está protegido por senha");
@@ -495,7 +529,7 @@ describe("enviar arquivo", () => {
     expect([null, parte, tudo].map(p => textoDoProgresso(p))).toEqual(["Enviando…", "Enviando… 40%", "Conferindo…"]);
     const daTela = { antes: "Registrando…", depois: "Gravando…" };
     expect([null, parte, tudo].map(p => textoDoProgresso(p, daTela))).toEqual(["Registrando…", "Enviando… 40%", "Gravando…"]);
-    render(<BarraDoEnvio progresso={tudo} arquivos={2} depois="Arquivos enviados. Gravando a medição…" />);
+    render(<BarraDoEnvio envio={{ aVista: { progresso: tudo, arquivos: ["a", "b"] } }} depois="Arquivos enviados. Gravando a medição…" />);
     expect(screen.getByRole("progressbar").textContent).toBe("Arquivos enviados. Gravando a medição…");
   });
 });

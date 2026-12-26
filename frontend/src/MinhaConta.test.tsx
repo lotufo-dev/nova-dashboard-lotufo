@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import MinhaConta from "./MinhaConta";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { demorar } from "./arquivosTeste";
 import { situacaoDoAvatar } from "./contaMicrosoft";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
@@ -232,6 +233,7 @@ describe("Minha conta: assinatura e e-mail de teste", () => {
     await screen.findByText("Conectada");
     fireEvent.change(container.querySelector<HTMLInputElement>("#assinatura input[type=file]")!, { target: { files: [new File(["png"], "nova.png", { type: "image/png" })] } });
     act(() => { andar({ enviados: 1, total: 4 }); });
+    await demorar();
     expect(texto(container.querySelector(".k-anexo-arquivo")!)).toMatch(/^nova\.pngEnviando… 25%/);
     expect(screen.getByRole("img", { name: /Prévia da assinatura/ })).toBeTruthy();
     expect((screen.getByRole("button", { name: "Alterar a imagem" }) as HTMLButtonElement).disabled).toBe(true);

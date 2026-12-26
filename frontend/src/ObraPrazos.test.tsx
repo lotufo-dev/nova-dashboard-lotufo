@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
+import { demorar } from "./arquivosTeste";
 import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
 import { ProvedorMensagens, type Mensagem } from "./mensagemFlutuante";
 import type { Cabecalho } from "./obraDados";
@@ -109,6 +110,8 @@ describe("Janela com o PDF da carta", () => {
     abrir(caso);
     fireEvent.change(document.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [PDF] } });
     fireEvent.click(botao(caso.botao));
+    expect(botao("Registrando…")).toBeTruthy();          // o clique responde na hora; a barra, so' no que demora
+    await demorar();
     const barra = screen.getByRole("progressbar", { name: "Envio dos arquivos" });
     expect(barra.textContent).toBe("Enviando 1 arquivo…");
     expect(aVista.mock.instances.some(el => (el as unknown as Element).contains(barra))).toBe(true);

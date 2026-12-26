@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { demorar, sairDaVista } from "./arquivosTeste";
 import { Notas } from "./Notas";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
@@ -286,6 +287,7 @@ describe("Notas: soltar os PDFs", () => {
     montar(<Notas medicao={medicao} podeEditar aoMudar={aoMudar} />);
     await screen.findByRole("table");
     soltarEm(document, [pdf("a.pdf"), pdf("b.pdf")]);
+    await demorar();
     expect(texto(ficha())).toBe("a.pdfEnviando…");
     expect(document.querySelector(".k-soltar")).toBeNull();
     expect(screen.getByText("Na fila").closest(".k-anexo-arquivo")!.textContent).toBe("b.pdfNa fila");
@@ -300,6 +302,7 @@ describe("Notas: soltar os PDFs", () => {
     await envios[1].responde({ ...LIDA, leitura: { ...LIDA.leitura, numero: 2302 } });
     expect(await screen.findByText("Nota 2302 lida e vinculada; confere com o espelho")).toBeTruthy();
     await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
+    await sairDaVista();
     expect(document.querySelector(".k-anexo-arquivo")).toBeNull();
     expect(document.querySelector(".k-soltar")).not.toBeNull();
   });
@@ -339,12 +342,14 @@ describe("Notas: soltar os PDFs", () => {
     soltarEm(document, [pdf("a.pdf"), pdf("b.pdf"), pdf("c.pdf")]);
     await envios[0].recusa(new ApiErro(415, "O PDF está protegido por senha"));
     fireEvent.click(screen.getByRole("button", { name: "Desistir de a.pdf" }));
+    await demorar();
     expect(texto(ficha())).toBe("b.pdfEnviando…");
     await envios[1].responde(LIDA);
     await envios[2].recusa(new ApiErro(415, "Arquivo corrompido"));
     fireEvent.click(screen.getByRole("button", { name: "Desistir de c.pdf" }));
     await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
     expect(envios.map(e => e.arquivo)).toEqual(["a.pdf", "b.pdf", "c.pdf"]);
+    await sairDaVista();
     expect(document.querySelector(".k-anexo-arquivo")).toBeNull();
   });
 
@@ -354,6 +359,7 @@ describe("Notas: soltar os PDFs", () => {
     montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar feito aoMudar={() => {}} />);
     const anexar = await screen.findByRole("button", { name: "Anexar o PDF da Nota 2288" });
     fireEvent.change(screen.getByLabelText("Anexar a nota: 27ª Medição"), { target: { files: [pdf("NF 2288.pdf")] } });
+    await demorar();
     expect(texto(ficha())).toBe("NF 2288.pdfEnviando…");
     expect(anexar.getAttribute("aria-disabled")).toBe("true");
     await envios[0].recusa(new ApiErro(409, "A nota já foi enviada ao órgão"));
