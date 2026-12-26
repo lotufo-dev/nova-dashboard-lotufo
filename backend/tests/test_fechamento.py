@@ -1246,6 +1246,8 @@ def test_par_absorvido_recebido_pela_baixa_da_nota_mostra_as_duas_recebidas(cena
     f = fechamento.fechamento(c)
     assert _ano(f) == (990_00, 990_00, 0)
     assert (_medicao(f, exe)["situacao"], _medicao(f, rea)["situacao"]) == ("recebida", "recebida")
+    cob = f["cobertura"]["2026"]
+    assert (cob["aprovado_centavos"], cob["com_nota_centavos"], cob["sem_nota_centavos"]) == (990_00, 990_00, 0)
     _confere_soma(f)
 
 
