@@ -229,6 +229,31 @@ it("o PDF sem texto digitado antes (409 'use Corrigir'): Corrigir volta aos camp
   expect([fd.get("tipo"), fd.get("corrigido")]).toEqual(["trabalhista", "1"]);
 });
 
+it("o PDF já salvo em outra empresa: a ficha oferece Corrigir ou Salvar nas duas, que manda nas_duas=1 com o digitado", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." })
+    .mockRejectedValueOnce(new ApiErro(409, "Este PDF já está cadastrado como certidão vigente de Construtora Beta Ltda (estadual). Se foi engano, use Corrigir para tirá-lo de lá; se ele traz as duas certidões, use Salvar nas duas"))
+    .mockRejectedValueOnce(new ApiErro(500, "Algo deu errado."))
+    .mockResolvedValueOnce({ id: 9, leitura: "manual", entidade: "Construtora Alfa Ltda", tipo: "estadual", validade: "2027-02-28" });
+  render(<Teste empresaPadrao={EMPRESAS[0]} tipoPedido="estadual" />);
+  anexar(pdf("cnd.pdf"));
+  const c = await waitFor(() => { const f = ficha("cnd.pdf"); within(f).getByText("Digite os dados"); return f; });
+  fireEvent.change(within(c).getByLabelText("Emissão"), { target: { value: "2026-11-30" } });
+  fireEvent.change(within(c).getByLabelText("Validade"), { target: { value: "2027-02-28" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText("Já cadastrada");
+  expect(ultimoEnvio()[1].get("nas_duas")).toBeNull();
+  within(c).getByRole("button", { name: /Corrigir/ });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar nas duas" }));
+  await within(c).findByRole("alert");                                        // o servidor caiu: o digitado fica na ficha
+  expect((within(c).getByLabelText("Validade") as HTMLInputElement).value).toBe("2027-02-28");
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText(/^Salva:/);
+  const enviados = vi.mocked(apiForm).mock.calls.slice(2).map(([, fd]) => fd as FormData);
+  expect(enviados.map(fd => [fd.get("nas_duas"), fd.get("entidade_id"), fd.get("validade"), fd.get("corrigido")]))
+    .toEqual([["1", "1", "2027-02-28", null], [null, "1", "2027-02-28", null]]);
+});
+
 it("falha de rede na leitura: Recusado com Tentar novamente, que lê de novo; o que não é PDF é recusado na hora", async () => {
   vi.mocked(apiForm)
     .mockRejectedValueOnce(new ApiErro(0, "Sem conexão com o servidor."))

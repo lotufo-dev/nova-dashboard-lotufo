@@ -533,6 +533,30 @@ def mesmo_pdf_diferente(conn, dados: dict, sha256: str) -> bool:
     return False
 
 
+def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: bool = False) -> list[int]:
+    """A recusa de repetida (ValueError), a mesma na rota (antes de o PDF ir para o disco) e na transacao que grava.
+    Devolve as linhas vigentes deste PDF que a correcao vai revogar (nenhuma, sem correcao).
+
+    Sem correcao, o mesmo PDF ja' vigente e' recusado tambem quando esta' em outra empresa ou outro tipo (ADR 0002): a
+    foto digitada na empresa errada continuaria valendo la' e iria no pacote dela. So' nesse caso a pessoa pode dizer
+    que o PDF traz mesmo as duas certidoes (`nas_duas`)."""
+    deste_pdf = mesmo_pdf_vigente(conn, dados, sha256, qualquer=True)
+    if ja_cadastrada(conn, dados, exceto=deste_pdf if corrige else ()):
+        raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})")
+    if corrige:
+        return deste_pdf
+    if mesmo_pdf_vigente(conn, dados, sha256):
+        raise ValueError(f"Este PDF já está cadastrado como certidão vigente de {dados['entidade']} "
+                         f"({dados['tipo_nome']}): para mudar os dados, use Corrigir")
+    if deste_pdf and not nas_duas:
+        r = conn.execute("SELECT c.entidade_id, t.chave, t.nome FROM certidoes c JOIN certidao_tipos t ON t.id=c.tipo_id "
+                         "WHERE c.id=?", (deste_pdf[-1],)).fetchone()
+        raise ValueError(f"Este PDF já está cadastrado como certidão vigente de "
+                         f"{_nome(entidades.detalhe(conn, r['entidade_id']))} ({ROTULO.get(r['chave'], r['nome'])}). Se foi "
+                         "engano, use Corrigir para tirá-lo de lá; se ele traz as duas certidões, use Salvar nas duas")
+    return []
+
+
 _CAMPOS_DA_LEITURA = ("entidade_id", "tipo", "emissao", "validade", "natureza", "numero")
 
 
@@ -543,28 +567,24 @@ def resumo_da_leitura(dados: dict) -> dict:
 
 
 def gravar_certidao(conn, usuario_id: int, dados: dict, arquivo: str, sha256: str,
-                    nome_original: str | None, leitura: str, ocr: bool = False, lido: dict | None = None) -> int:
+                    nome_original: str | None, leitura: str, ocr: bool = False, lido: dict | None = None,
+                    nas_duas: bool = False) -> int:
     """Grava a certidao. `lido`: a pessoa corrigiu o que o leitor propos (decisao 7 do dono na tela Documentos,
     03/12/2026); a auditoria ganha, na mesma transacao, o evento `certidao.correcao_manual` com o lido e o corrigido.
 
-    O mesmo PDF ja' vigente para a empresa e o tipo (04/12/2026): sem correcao, recusa (seria uma segunda linha e a
-    vigente continuaria a de maior validade); com correcao, a anterior e' revogada na mesma transacao, com a
+    O mesmo PDF ja' vigente (04/12/2026): sem correcao, recusa (seria uma segunda linha; `conferir_repetida`); com
+    correcao, a anterior e' revogada na mesma transacao, com a
     auditoria de `certidao.marcar_estado` -- nao ha' tela de revogar, e a correcao e' justamente a troca dela. Na
     correcao, o mesmo PDF e' procurado em QUALQUER empresa e tipo (gravado antes no tipo errado pelo OCR ou pela
     digitacao do PDF sem texto), a revogacao vem antes da conferencia de repetida (corrigir so' a natureza ou o numero
     nao e' repetida) e os ids revogados vao no `lido` da auditoria."""
     with db.mutacao(conn):      # BEGIN IMMEDIATE: a conferencia e o INSERT nao se intercalam com outro escritor
-        anteriores = mesmo_pdf_vigente(conn, dados, sha256, qualquer=lido is not None)
-        if ja_cadastrada(conn, dados, exceto=anteriores if lido is not None else ()):
-            raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})")
+        anteriores = conferir_repetida(conn, dados, sha256, lido is not None, nas_duas)
         if lido is not None:
             for anterior in anteriores:
                 certidoes.marcar_estado(conn, usuario_id, anterior, "revogada", "substituída pela correção manual")
             if anteriores:
                 lido = {**lido, "revogadas": anteriores}
-        if anteriores and lido is None:
-            raise ValueError(f"Este PDF já está cadastrado como certidão vigente de {dados['entidade']} "
-                             f"({dados['tipo_nome']}): para mudar os dados, use Corrigir")
         cid = certidoes.registrar(conn, usuario_id, dados["entidade_id"], dados["tipo_id"], dados["emissao"],
                                   dados["validade"], arquivo, sha256, "upload", dados.get("numero"),
                                   natureza=dados["natureza"], leitura=leitura, nome_original=nome_original,

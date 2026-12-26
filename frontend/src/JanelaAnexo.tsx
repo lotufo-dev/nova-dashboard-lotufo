@@ -28,6 +28,11 @@ type Campos = {
   entidade_id: string; documento: string; emissao: string; validade: string; natureza: string; competencia: string; numero: string;
 };
 
+/** O que a recusa de repetida deixa responder com um botao: a frase do servidor diz "use <rotulo>" e o campo vai com 1.
+ *  O PDF ja' salvo em outra empresa ou tipo, que traz mesmo as duas certidoes. */
+type Resposta = "nas_duas";
+const RESPOSTAS: { campo: Resposta; rotulo: string }[] = [{ campo: "nas_duas", rotulo: "Salvar nas duas" }];
+
 type Ficha = {
   id: number; arquivo: File; url: string | null; estado: EstadoFicha;
   leitura?: Lida; regularidade?: LidaRegularidade;
@@ -39,6 +44,8 @@ type Ficha = {
   codigo?: string;
   /** A digitacao abriu com o que a leitura da certidao achou (`lidos`): salvar e' correcao (corrigido=1). */
   deLidos?: boolean;
+  /** A escolha da pessoa numa recusa de "Já cadastrada" (`RESPOSTAS`): vai no envio seguinte da ficha. */
+  respostas?: Resposta[];
   /** As empresas que a folha cita: a escolha da empresa fica entre elas. */
   candidatas?: number[];
 };
@@ -226,6 +233,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
     fd.append("arquivo", f.arquivo);
     let rota = "/api/documentos/anexar";
     const c = f.estado === "digite" ? f.campos : undefined;
+    for (const campo of f.respostas ?? []) fd.append(campo, "1");
     if (c) {
       const erro = validar(c);
       if (erro) { atualizar(f.id, { erro }); return false; }
@@ -277,7 +285,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
       return true;
     } catch (e) {
       const status = e instanceof ApiErro ? e.status : 0;
-      if (status === 409) atualizar(f.id, { estado: "jacad", mensagem: mensagemDeErro(e) });
+      if (status === 409) atualizar(f.id, { estado: "jacad", mensagem: mensagemDeErro(e), respostas: f.respostas });
       else if (f.estado === "confira" && !rede(e)) atualizar(f.id, { estado: "recusado", motivo: mensagemDeErro(e), rede: false });
       else atualizar(f.id, { estado: f.estado, erro: mensagemDeErro(e) });
       falar(`${f.arquivo.name}: ${mensagemDeErro(e)}`);
@@ -301,12 +309,16 @@ const JanelaAnexo = forwardRef<AnexarRef, {
     irPendente();
   };
 
+  /** A resposta a' recusa de repetida: a ficha volta ao que era (lida ou digitada) e se salva de novo com a escolha. */
+  const responder = (f: Ficha, campo: Resposta) =>
+    void salvar({ ...f, estado: f.campos ? "digite" : "confira", respostas: [...(f.respostas ?? []), campo] });
+
   const corrigir = (f: Ficha) => {
     const l = f.leitura, reg = f.regularidade;
     if (!l && !reg && f.campos) {
       // o mesmo PDF digitado antes (sem texto, ou digitado errado): os campos voltam como estavam e salvar e' correcao --
       // o servidor revoga a certidao anterior deste PDF e audita (reconferencia de 04/12/2026)
-      atualizar(f.id, { estado: "digite", deLidos: true, motivo: MOTIVO_CORRIGIR_DIGITADA, erro: undefined, mensagem: undefined });
+      atualizar(f.id, { estado: "digite", deLidos: true, motivo: MOTIVO_CORRIGIR_DIGITADA, erro: undefined, mensagem: undefined, respostas: undefined });
       focarDepois(() => document.getElementById(`${id}-f${f.id}-validade`));
       return;
     }
@@ -316,7 +328,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
       : { entidade_id: String(reg!.entidade_id), documento: "regularidade", emissao: "", validade: "", natureza: "negativa",
           competencia: reg!.competencia, numero: "" };
     atualizar(f.id, { estado: "digite", campos, lido: { leitura: l, regularidade: reg }, leitura: undefined, regularidade: undefined,
-      motivo: l ? MOTIVO_CORRIGIR : MOTIVO_CORRIGIR_FOLHA, erro: undefined, mensagem: undefined });
+      motivo: l ? MOTIVO_CORRIGIR : MOTIVO_CORRIGIR_FOLHA, erro: undefined, mensagem: undefined, respostas: undefined });
     // a folha: o que se corrige e' a empresa (a competencia vem do cabecalho e o servidor confere)
     focarDepois(() => document.getElementById(`${id}-f${f.id}-${l ? "validade" : "entidade_id"}`));
   };
@@ -385,6 +397,9 @@ const JanelaAnexo = forwardRef<AnexarRef, {
           <IconeKit nome="lapis" className="k-icone--16" />Corrigir
         </button>
       )}
+      {f.estado === "jacad" && RESPOSTAS.filter(r => f.mensagem?.includes(`use ${r.rotulo}`)).map(r => (
+        <button key={r.campo} type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => responder(f, r.campo)}>{r.rotulo}</button>
+      ))}
       {f.lido && f.estado === "digite" && (
         <button type="button" className="k-botao k-botao--texto k-botao--pequeno" onClick={() => desfazerCorrecao(f)}>Desfazer correção</button>
       )}

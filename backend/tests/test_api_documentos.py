@@ -193,9 +193,10 @@ def test_rotas_antigas_de_leitura_e_upload_sairam(client_admin):
 
 # --- testes de quebra 10/10/2026, A-19: certidao digitada com validade absurda ---
 
-def _manual(client_admin, emissao, validade, tipo="municipal"):
+def _manual(client_admin, emissao, validade, tipo="municipal", **extra):
     return client_admin.post("/api/documentos/certidoes", files=_arq(), data={
-        "entidade_id": "1", "tipo": tipo, "emissao": emissao, "validade": validade, "natureza": "negativa"})
+        "entidade_id": "1", "tipo": tipo, "emissao": emissao, "validade": validade, "natureza": "negativa",
+        **extra})
 
 
 def test_digitada_com_validade_de_2099_e_recusada(client_admin, monkeypatch):
@@ -556,6 +557,51 @@ def test_mesmo_pdf_digitado_de_novo_sem_corrigir_e_409(client_admin, monkeypatch
     assert _manual(client_admin, "2026-09-01", "2026-10-01").status_code == 201
     r = _manual(client_admin, "2026-09-01", "2026-10-02")
     assert r.status_code == 409 and "use Corrigir" in r.json()["detail"]
+
+
+def _beta():
+    c = db.get_conn()
+    c.execute("INSERT INTO entidades (id, nome, cnpj, papel, nome_curto) VALUES "
+              "(2, 'Construtora Beta Ltda', '31200202000100', 'lotufo', 'Beta')")
+    c.commit(); c.close()
+
+
+def _vigentes():
+    c = db.get_conn()
+    try:
+        return [tuple(r) for r in c.execute("SELECT entidade_id, id FROM certidoes WHERE estado='vigente' ORDER BY id")]
+    finally:
+        c.close()
+
+
+def test_mesmo_pdf_salvo_em_outra_empresa_avisa_e_corrigir_tira_de_la(client_admin, monkeypatch):
+    """O PDF sem texto digitado na empresa errada: salvar na certa diz onde ele ja' esta', em vez de valer nas duas."""
+    _beta()
+    _texto(monkeypatch, "")
+    assert _manual(client_admin, "2026-09-01", "2026-10-01", entidade_id="2").status_code == 201
+    r = _manual(client_admin, "2026-09-01", "2026-10-01")
+    assert r.status_code == 409
+    assert r.json()["detail"] == (
+        "Este PDF já está cadastrado como certidão vigente de Beta (municipal). Se foi engano, use Corrigir para tirá-lo "
+        "de lá; se ele traz as duas certidões, use Salvar nas duas")
+    assert [e for e, _ in _vigentes()] == [2]
+    r = _manual(client_admin, "2026-09-01", "2026-10-01", corrigido="1")
+    assert r.status_code == 201, r.text
+    assert _vigentes() == [(1, r.json()["id"])]                 # a da empresa errada saiu
+    assert _estados_e_revogadas(r.json()["id"])[1]["recusa"] == "sem-texto"
+
+
+def test_mesmo_pdf_salvo_em_outro_tipo_avisa_e_salvar_nas_duas_guarda_as_duas(client_admin, monkeypatch):
+    _texto(monkeypatch, "")
+    assert _manual(client_admin, "2026-09-01", "2026-10-01").status_code == 201
+    outra = {"tipo": "estadual"}
+    r = _manual(client_admin, "2026-09-01", "2026-10-01", **outra)
+    assert r.status_code == 409 and "(municipal). Se foi engano" in r.json()["detail"], r.text
+    assert _manual(client_admin, "2026-09-01", "2026-10-01", **outra, nas_duas="1").status_code == 201
+    assert len(_vigentes()) == 2
+    # a repetida de verdade continua recusada, mesmo com `nas_duas`
+    r = _manual(client_admin, "2026-09-01", "2026-10-01", **outra, nas_duas="1")
+    assert r.status_code == 409 and "Esta certidão já está cadastrada" in r.json()["detail"]
 
 
 def test_sem_corrigido_os_campos_continuam_ignorados_e_nao_ha_auditoria_de_correcao(client_admin, monkeypatch):

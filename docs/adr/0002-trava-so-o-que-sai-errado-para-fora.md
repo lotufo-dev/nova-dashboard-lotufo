@@ -32,7 +32,9 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
   a de maior validade; os ids revogados vão no lido da auditoria. A correção que não muda nada na linha vigente
   continua repetida (409); o digitado igual ao lido só é "sem mudança" quando não há linha vigente do mesmo PDF
   diferente dele (voltar ao lido depois de uma correção errada revoga e audita). Sem `corrigido`, o mesmo PDF de novo é recusado e a janela oferece Corrigir, também na ficha
-  digitada.
+  digitada. Vale também quando o PDF está salvo em outra empresa ou outro tipo (a foto digitada na empresa errada
+  continuaria valendo lá e iria no pacote dela): a recusa diz onde ele está, e a pessoa usa Corrigir, que o tira de lá,
+  ou "Salvar nas duas" (`nas_duas=1`), quando o PDF traz mesmo as duas certidões.
 - A folha do DP também vai no pacote: a rota da regularidade recusa o PDF que é uma certidão (a assinatura bate e não há o cabeçalho da folha com a
   competência: a folha cita a prefeitura nas retenções) e a
   empresa escolhida que a folha não cita quando cita outra do cadastro (nome ou CNPJ). Folha que não cita empresa
