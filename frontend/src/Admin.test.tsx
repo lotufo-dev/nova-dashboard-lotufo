@@ -662,7 +662,7 @@ describe("Administração > Envios", () => {
   it("o e-mail que não saiu leva o selo e, nos detalhes, o motivo; não conta como enviado", async () => {
     const falha = envio("f1", { tipo: "certidao", assunto: "Certidões a renovar", conta: "Engenharia", para: [], lista_anexos: [], anexos: 0,
                                 contrato_id: null, obra: null, obra_numero: null, medicoes: [],
-                                falha: { motivo: "reconectar", detalhe: "token recusado", tentativas: 12, primeira_em: AGORA } });
+                                falha: { motivo: "reconectar", texto: "A Microsoft recusou a conta de quem envia.", tentativas: 12, primeira_em: AGORA } });
     servir({ "/api/admin/envios": { ...resposta, envios: [falha, ...resposta.envios] } });
     abrir("envios");
     const linha = (await screen.findByText("Certidões a renovar")).closest("tr")!;
@@ -670,7 +670,8 @@ describe("Administração > Envios", () => {
     expect(document.querySelector(".ad-resumo")!.textContent).toContain("2 pelo sistema (1 e-mail e 1 rodada de cobrança, com 3 cobranças) · 1 envio externo registrado · 1 não enviado");
     fireEvent.click(linha);
     const janela = screen.getByRole("dialog", { name: "Detalhes do envio" });
-    expect(janela.textContent).toContain("A Microsoft não aceita mais a conexão salva desta conta");
+    expect(janela.textContent).toContain("MotivoA Microsoft recusou a conta de quem envia.Última tentativa");
+    expect(janela.textContent).not.toContain("reconectar");
     expect(janela.textContent).toContain("Tentativas12");
   });
 

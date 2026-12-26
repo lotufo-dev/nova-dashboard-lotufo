@@ -145,7 +145,7 @@ def test_o_que_nao_saiu_vem_primeiro_ate_se_resolver(conn, base):
     assert (nota["tipo"], nota["codigo"], nota["obra_numero"], nota["para"]) == ("nota", "protocolo", "082/2025", [])
     assert [m["medicao_id"] for m in nota["medicoes"]] == [base["mid"]]
     assert (nota["falha"]["motivo"], nota["falha"]["tentativas"]) == ("reconectar", 1)
-    assert (cobranca["tipo"], cobranca["assunto"], cobranca["falha"]["detalhe"]) == ("certidao", "Certidões", "fora do ar")
+    assert (cobranca["tipo"], cobranca["assunto"], cobranca["falha"]["texto"]) == ("certidao", "Certidões", "fora do ar")
     assert "rodada" not in cobranca and saiu["tipo"] == "espelho" and "falha" not in saiu
 
 

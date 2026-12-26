@@ -12,7 +12,8 @@ com as medicoes e a data informada; as colunas `medicoes.envio_externo_*` guarda
 assinados (`medicao_assinados_envios` com origem externo).
 
 Nao enviado (`falhas_envio`, docs/adr/0029): o e-mail que com certeza nao saiu e ainda nao se resolveu, com `falha`
-(`{motivo, detalhe, tentativas, primeira_em}`). Vem primeiro e em qualquer periodo: e' aonde o sino leva.
+(`{motivo, texto, tentativas, primeira_em}`; `texto` e' o motivo como a tela o mostra). Vem primeiro e em qualquer
+periodo: e' aonde o sino leva.
 
 Cada envio: `{id, tipo, codigo, meio, quando, so_dia, conta, para, copia, cco, assunto, anexos, lista_anexos,
 contrato_id, obra, obra_numero, medicoes, ...}`. `tipo` e' o grupo da tela (`TIPOS`); `codigo`, o tipo gravado.
@@ -22,7 +23,10 @@ from __future__ import annotations
 import datetime
 import json
 
-from app import falhas_envio, medicao_planilhas, medicoes, nome_obra, tempo
+from app import correio, falhas_envio, medicao_planilhas, medicoes, nome_obra, tempo
+
+RECUSOU_A_CONTA = "A Microsoft recusou a conta de quem envia"
+PRECISA_RECONECTAR = ": a pessoa precisa reconectar em Minha conta."
 
 # O grupo da tela de cada tipo gravado em `envios.tipo` (o codigo `copia_dono` fica: a tela o chama "Cópia de
 # segurança por e-mail", decisao de 03/12/2026)
@@ -199,6 +203,21 @@ def _externos(conn, desde: str | None, obras: _Obras) -> list[dict]:
     return out
 
 
+def _precisa_reconectar(conn, usuario_id: int | None) -> bool:
+    """A conta que falhou ainda nao envia AGORA (sem conexao ou recusada): depois de a pessoa reconectar, o e-mail segue
+    na lista ate' sair, e o motivo nao a manda reconectar de novo."""
+    if usuario_id is None or correio.configuracao()["simulador"]:
+        return False
+    return (not correio.conectado(usuario_id)
+            or falhas_envio.situacao_da_conta(conn, usuario_id)["recusada_em"] is not None)
+
+
+def _motivo_da_falha(conn, f: dict) -> str | None:
+    if f["motivo"] != "reconectar":
+        return f["detalhe"]
+    return RECUSOU_A_CONTA + (PRECISA_RECONECTAR if _precisa_reconectar(conn, f["usuario_id"]) else ".")
+
+
 def _nao_enviados(conn, obras: _Obras) -> list[dict]:
     out = []
     for f in falhas_envio.abertas(conn):                # da mais nova para a mais antiga
@@ -211,7 +230,7 @@ def _nao_enviados(conn, obras: _Obras) -> list[dict]:
                     "usuario_id": f["usuario_id"], "para": [], "copia": [], "cco": [], "assunto": f["assunto"],
                     "lista_anexos": [], "anexos": 0, **obras.campos(cid),
                     "medicoes": [{**m, **obras.campos(m["contrato_id"])} for m in ms],
-                    "falha": {"motivo": f["motivo"], "detalhe": f["detalhe"], "tentativas": f["tentativas"],
+                    "falha": {"motivo": f["motivo"], "texto": _motivo_da_falha(conn, f), "tentativas": f["tentativas"],
                               "primeira_em": tempo.iso_utc(f["primeira_em"])}})
     return out
 

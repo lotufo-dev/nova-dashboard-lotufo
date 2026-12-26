@@ -295,6 +295,25 @@ def test_cobranca_recusada_pela_microsoft_aparece_igual_no_sino_no_cartao_e_em_e
     conn.close()
 
 
+def test_motivo_em_envios_so_manda_reconectar_enquanto_a_conta_precisa(client, eng):
+    """O e-mail recusado continua na lista depois de a pessoa reconectar: o motivo fica no passado."""
+    from app import registro_envios
+    conn = db.get_conn()
+    falhas_envio.registrar(conn, eng["id"], "cobranca_certidoes", "renovar 2026-12-01", "Certidões", "reconectar",
+                           "Token Microsoft recusado (invalid_grant): conecte de novo em Minha conta")
+    falhas_envio.marcar_recusa(conn, eng["id"])
+
+    def texto():
+        return registro_envios.listar(conn, "7")["envios"][0]["falha"]["texto"]
+    precisa = "A Microsoft recusou a conta de quem envia: a pessoa precisa reconectar em Minha conta."
+    assert texto() == precisa
+    _conectar(eng["id"], time.time() + 5)                       # reconectou; o e-mail ainda nao saiu de novo
+    assert texto() == "A Microsoft recusou a conta de quem envia."
+    correio.arquivo_token(eng["id"]).unlink()                   # desconectou: precisa conectar de novo
+    assert texto() == precisa
+    conn.close()
+
+
 def test_dia_util_sem_nada_a_cobrar_fecha_as_cobrancas_que_nao_sairam(client, eng, monkeypatch):
     """As certidoes foram renovadas antes de a cobranca sair: a rodada do dia substitui as anteriores mesmo sem
     e-mail. Fora do dia util, antes das 8h ou com certidao a renovar, a falha continua aberta."""
