@@ -1532,6 +1532,20 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
   });
 });
 
+describe("Página da medição: o boletim de outra obra", () => {
+  beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+
+  it("diz de que contrato é a capa, numa linha, sem nada a aceitar", async () => {
+    const frase = "A capa deste boletim é do contrato 82/2025, e o desta obra é o 1/2026";
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "boletim_recebido", com_envio_planilha: false,
+      valor_protocolado_centavos: 1234567, valor_atestado_centavos: 1234567, capa_divergencias: [], capa_outra_obra: frase }] });
+    pagina();
+    await waitFor(() => expect(textosDosAvisos().filter(t => t?.includes("82/2025"))).toHaveLength(1));
+    expect(textosDosAvisos().join(" ")).toContain(`${frase}.`);
+  });
+});
+
 // issue #508: as abas dos passos
 describe("Página da medição: as abas dos passos (issue #508)", () => {
   beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));

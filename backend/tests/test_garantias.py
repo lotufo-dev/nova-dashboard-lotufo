@@ -110,6 +110,24 @@ def test_encerramento_avisa_ate_a_baixa_da_garantia_e_encerrado_nao_avisa(cenari
     assert _g(c) == []
 
 
+def test_obra_suspensa_continua_com_a_garantia_nos_avisos_e_na_aba(cenario):
+    """A suspensao (obra paralisada) nao da' baixa na garantia: aviso, endosso que falta, pendencia e lista ficam ate'
+    o marco `baixa_garantia`."""
+    c, ids = cenario
+    ids["garantia"]("2026-10-25")
+    antes = [(a["tipo"], a["nivel"], a["data"]) for a in _g(c) + _aq(c)]
+    c.execute("UPDATE contratos SET estado='suspenso'"); c.commit()
+    assert [(a["tipo"], a["nivel"], a["data"]) for a in _g(c) + _aq(c)] == antes
+    assert [t for t, _, _ in antes] == ["garantia_vencendo", "garantia_aquem_execucao"]
+    p = documentos.painel(c, HOJE)
+    assert [(o["contrato_id"], o["garantia"]["vigencia_fim"]) for o in p["contratos"]] == [(ids["contrato"], "2026-10-25")]
+    assert p["contratos"][0]["entidade_id"] in {e["entidade_id"] for e in p["empresas"]}      # o filtro da empresa a acha
+    ids["garantia"]("2026-10-14")                                     # ja' vencida: pendencia do administrador
+    assert ["garantia" in x["falta"] for x in avisos.pendencias_cadastro(c, HOJE)] == [True]
+    ids["instrumento"]("marco_encerramento", "2026-10-15", {"marco": "baixa_garantia"}, "baixa")
+    assert _g(c) == _aq(c) == avisos.pendencias_cadastro(c, HOJE) == []
+
+
 def test_sem_data_de_garantia_no_cadastro_nao_avisa(cenario):
     c, ids = cenario
     assert garantias.garantia(c, ids["contrato"], HOJE) is None and _g(c) == []

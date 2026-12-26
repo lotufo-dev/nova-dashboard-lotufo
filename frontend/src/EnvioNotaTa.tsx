@@ -647,6 +647,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       body: JSON.stringify({ refazer_texto: true, ...(dataCarta && dataCarta !== hojeLocal() ? { data: dataCarta } : {}) }) });
     setRecusa(null);                             // "Espere a carta nova" nao vale mais
     mostrar({ titulo: "Carta montada." });
+    await recarregarEnvios();                    // a situacao do envio na lista (bloqueado) muda com o pacote novo
     await carregar();
   });
 

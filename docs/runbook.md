@@ -961,8 +961,9 @@ estadual SEFAZ/PGE-MT, municipal de Cuiabá, falência TJMT), a empresa pelo CNP
 validade; a pessoa confere e grava. A leitura manda: os campos só são digitados quando o PDF não tem texto ou
 o leitor não reconhece (empresa, tipo, emissão, validade, natureza; na falência a validade vazia é calculada
 em 30 dias úteis descontando feriados nacionais). **Certidão positiva pura (ex.: estadual CPD) é recusada**,
-sem digitação que a contorne. Repetida (mesma empresa, tipo, emissão e validade) é recusada. O **CRF do FGTS**
-deve ser salvo pela página da Caixa com "Imprimir → Salvar como PDF" do navegador: salvo por driver de
+sem digitação que a contorne. Repetida (mesma empresa, tipo, emissão e validade) é recusada; se a
+salva foi digitada com outro arquivo (que pode ser o PDF errado), a ficha diz o nome dele e oferece "Trocar o PDF". Se a certidão entra, ou é repetida, e a
+que vale continua sendo outra (validade maior ou emissão mais nova), a ficha diz qual é; se essa outra foi digitada, "Trocar o PDF" a tira. O **CRF do FGTS** deve ser salvo pela página da Caixa com "Imprimir → Salvar como PDF" do navegador: salvo por driver de
 impressora ele vira imagem (letras em curvas, sem texto) e cai no OCR (9 dos 13 CRFs do backup de 04/08/2026).
 **PDF sem texto passa pelo OCR local** (decisão de 2026-09-24): as 2 primeiras páginas são desenhadas a 300 dpi
 (`pypdfium2`) e lidas pelo Tesseract do servidor, um OCR por vez, prazo de 40 s; a leitura vai para conferência
@@ -1049,7 +1050,8 @@ Levantamento das cartas reais: `docs/levantamento-protocolo-2026-09-24.md`.
 (`arquivo` é o PDF, dentro da pasta do cadastro, copiado por `aplicar`). Cada instrumento `endosso_garantia` com `vigencia_fim` e `apolice` (a do contrato; sem `apolice` o `cadastro validar` recusa) substitui a vigência
 da garantia (vale o de data mais recente; instrumento aplicado não muda, correção é instrumento novo). A garantia
 avisa aos 30 dias (ação aos 15, crítico vencida) para operação e diretoria, na tela Documentos e em Avisos, até
-o marco `baixa_garantia`; contrato sem `garantia` no cadastro não avisa. A ART saiu do contrato (#239): não há
+o marco `baixa_garantia`, também na obra suspensa (paralisada) ou em encerramento;
+contrato sem `garantia` no cadastro não avisa. A ART saiu do contrato (#239): não há
 número, PDF nem aviso, e `art:` preenchido no contrato é recusado pelo `cadastro validar` (`art: null` passa). A ART
 continua só como peça `art` do pacote do protocolo, em `pecas` do órgão em `orgaos.yaml`.
 
@@ -1232,8 +1234,8 @@ de novo.
 | Execução vencendo (60 dias) | atenção; crítico a 30 dias e depois de vencida | aditivo ou apostilamento de prazo carregado no cadastro |
 | Vigência vencendo (60 dias, só órgão com `vigencia_automatica: false`) | idem | idem |
 
-Contrato suspenso ou em encerramento não tem aviso de prazo. Aviso nenhum some por "dispensar": só por ato
-real. Ordem: nível, depois dias (o que vence antes, ou já venceu, primeiro), depois obra. O bloco 7 troca o
+Contrato suspenso ou em encerramento não tem aviso de prazo; no suspenso com ordem de paralisação aberta fica só o
+de "obra paralisada", para a diretoria. Aviso nenhum some por "dispensar": só por ato real. Ordem: nível, depois dias (o que vence antes, ou já venceu, primeiro), depois obra. O bloco 7 troca o
 aviso de prazo pela versão completa e acrescenta os de reajuste; o bloco 8, o de pagamento.
 
 **Medições** (menu): as medições entre o espelho e o pagamento, com o próximo passo e a data do último

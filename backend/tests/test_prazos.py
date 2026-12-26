@@ -99,6 +99,21 @@ def test_paralisacao_aberta_suspende_o_aviso_e_avisa_a_diretoria(cenario):
     assert "obra_paralisada" not in a and "execucao_vencendo" in a
 
 
+def test_obra_suspensa_no_cadastro_avisa_a_diretoria_da_paralisacao_e_so_dela(cenario):
+    """`status: suspenso` e' como a casa cadastra a obra paralisada: a diretoria e' avisada como na ativa com a mesma
+    ordem. O aviso de prazo (execucao, vigencia, folga) continua calado no contrato suspenso."""
+    c, ids = cenario
+    c.execute("UPDATE contratos SET vigencia_fim='2026-10-25'"); c.commit()        # folga quebrada na ativa
+    ids["instrumento"]("paralisacao", "2026-02-01")
+    ativa = _por_tipo(c, D(2026, 10, 1))
+    assert {"obra_paralisada", "folga_quebrada"} <= set(ativa)
+    c.execute("UPDATE contratos SET estado='suspenso'"); c.commit()
+    suspensa = _por_tipo(c, D(2026, 10, 1))
+    assert set(suspensa) == {"obra_paralisada"} and suspensa["obra_paralisada"] == ativa["obra_paralisada"]
+    ids["instrumento"]("reinicio", "2026-05-05")                                   # sem ordem aberta nao ha' o que dizer
+    assert _por_tipo(c, D(2026, 10, 1)) == {}
+
+
 def test_folga_quebrada_pelo_contrato_e_pelo_orgao(cenario):
     c, ids = cenario
     c.execute("UPDATE contratos SET execucao_fim='2026-12-01', vigencia_fim='2027-01-15'"); c.commit()

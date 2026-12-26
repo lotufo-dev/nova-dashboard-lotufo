@@ -49,3 +49,11 @@ O reajuste vem em PDF próprio, e o aprovado dele é o "TOTAL REAJUSTE".
 - `prazo_boletim_dias` continua sem valer para a MT-PAR: o boletim não é esperado do órgão por e-mail.
 - O texto do PDF não prova que a cópia entregue é a assinada (não há certificado de conclusão nele). O sistema lê o
   que a pessoa entregou (`docs/adr/0003`); conferir a assinatura é de quem anexa.
+- Na SINFRA, a capa do SMO que traz o contrato de outra obra avisa e não trava (`docs/adr/0002`): a leitura diz os dois
+  contratos e não propõe valor, o registro com o digitado sai como valor digitado e com a ressalva na auditoria, e o
+  valor da capa não vai à outra metade do par (o reajuste ou a medição). A capa dela também não se compara com o cadastro
+  desta obra: a página da medição diz de que contrato ela é, enquanto esse boletim for o vigente. Na capa só imagem, o
+  contrato vem da leitura por OCR feita ao anexar o PDF, guardada na auditoria (`medicao.boletim_contrato_por_ocr`); o
+  registro não roda o OCR de novo, e as frases dizem que o contrato foi lido por OCR. Sem OCR, nada é dito. No envio
+  dos documentos assinados, a capa de outro contrato dentro do PDF entra na lista que a pessoa confirma antes de enviar.
+  Vale o número do instrumento ou o número curto do cadastro; capa sem o contrato lido ou cadastro sem número reconhecível segue como antes.

@@ -13,8 +13,8 @@ sha256 de cada anexo, e o envio recusa se o que chegou nao for o que a pessoa co
 import datetime
 import hashlib
 
-from app import (arquivos, auditoria, carta, correio, db, envio_reserva, leitura_pdf, leitura_smo, medicoes, pleitos,
-                 tempo)
+from app import (arquivos, auditoria, capa_smo, carta, correio, db, envio_reserva, leitura_pdf, leitura_smo, medicoes,
+                 pleitos, tempo)
 from app.planilha_envio import AnexosMudaram, _conferir_anexos, _contexto, _medicao
 
 TABELA = "medicao_assinados_envios"
@@ -195,10 +195,11 @@ def titulos_que_faltam(texto: str, titulos: list[str]) -> list[str]:
     return [t for t in titulos if _chave_de_busca(t) not in plano]
 
 
-def conferir_pacote(pdf: bytes, titulos: list[str], m: dict, do_reajuste: bool = False) -> list[dict]:
-    """O que o PDF assinado de `m` deixa de trazer: um item por relatorio que falta e a capa de outra medicao (ou nao
-    aprovada). PDF sem texto, ou que nao se deixa ler, da' um aviso so'. `do_reajuste`: o PDF do reajuste que vai
-    junto com o da execucao, para as mensagens dizerem de qual dos dois falam."""
+def conferir_pacote(conn, pdf: bytes, titulos: list[str], m: dict, do_reajuste: bool = False) -> list[dict]:
+    """O que o PDF assinado de `m` deixa de trazer: um item por relatorio que falta e a capa de outra obra, de outra
+    medicao ou nao aprovada (so' a primeira: na de outra obra, o nº e a situacao sao dela). PDF sem texto, ou que nao se
+    deixa ler, da' um aviso so'. `do_reajuste`: o PDF do reajuste que vai junto com o da execucao, para as mensagens
+    dizerem de qual dos dois falam."""
     de = " do reajuste" if do_reajuste else ""
     try:
         paginas = leitura_pdf.textos_por_pagina_com_limite(pdf, TETO_PAGINAS_PACOTE)
@@ -210,7 +211,9 @@ def conferir_pacote(pdf: bytes, titulos: list[str], m: dict, do_reajuste: bool =
            for t in titulos_que_faltam("\n".join(paginas), titulos)]
     capa = leitura_smo._ler_paginas(paginas, ocr=False)["campos"]
     esperado = m.get("numero_orgao") or m["numero"]
-    if capa.get("numero") and capa["numero"] != esperado:
+    if outra := capa_smo.outra_obra(conn, m["contrato_id"], capa.get("contrato"), f"A capa dentro do PDF{de}"):
+        out.append({"codigo": "pacote_capa", "mensagem": outra})
+    elif capa.get("numero") and capa["numero"] != esperado:
         out.append({"codigo": "pacote_capa", "mensagem": f"A capa dentro do PDF{de} é da {capa['numero']}ª medição"})
     elif capa.get("situacao") and capa["situacao"] != "APROVADA":
         out.append({"codigo": "pacote_capa", "mensagem": f"A capa dentro do PDF{de} não está aprovada (situação: "
@@ -218,7 +221,7 @@ def conferir_pacote(pdf: bytes, titulos: list[str], m: dict, do_reajuste: bool =
     return out
 
 
-def pendencias_do_pacote(regras: dict, m: dict, p: dict | None, docs: dict) -> list[dict]:
+def pendencias_do_pacote(conn, regras: dict, m: dict, p: dict | None, docs: dict) -> list[dict]:
     """A conferencia de cada PDF contra a lista da natureza dele: no envio pela execucao, o da medicao contra
     `medicao` e o do reajuste (quando vai junto) contra `reajuste`; no envio pelo reajuste (#637), o PDF dele contra
     `reajuste`. Orgao sem `pacote_assinado` (ou sem a lista da natureza): nada."""
@@ -226,9 +229,9 @@ def pendencias_do_pacote(regras: dict, m: dict, p: dict | None, docs: dict) -> l
     out = []
     titulos = listas.get("reajuste" if m["tipo"] == "reajuste" else "medicao")
     if titulos and docs.get("medicao"):
-        out += conferir_pacote(docs["medicao"][1], titulos, m)
+        out += conferir_pacote(conn, docs["medicao"][1], titulos, m)
     if p and docs.get("reajuste") and listas.get("reajuste"):
-        out += conferir_pacote(docs["reajuste"][1], listas["reajuste"], p, do_reajuste=True)
+        out += conferir_pacote(conn, docs["reajuste"][1], listas["reajuste"], p, do_reajuste=True)
     return out
 
 
@@ -310,7 +313,7 @@ def previa(conn, medicao_id: int, docs: dict, remetente: str | None = None,
     if total > correio.MAX_TOTAL:
         pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // MB} MB, acima do limite do e-mail "
                                                       f"({correio.MAX_TOTAL // MB} MB)"})
-    pend += pendencias_do_pacote(regras, m, p, docs)
+    pend += pendencias_do_pacote(conn, regras, m, p, docs)
     anteriores = _concluidos(conn, _ids(m, p, docs))
     return {"medicao_id": medicao_id, "para": para, "copia": copia, "assunto": _assunto(conn, c, m),
             "corpo": CORPO_COM_JUSTIFICATIVA if docs.get("justificativa") else CORPO,
@@ -473,7 +476,7 @@ def registrar_por_fora(conn, usuario_id: int, medicao_id: int, docs: dict, envia
         if not notas_envio._e_email(eml[1]):
             raise ValueError(notas_envio.NAO_E_EML)
     motivo = (motivo or "").strip() or None
-    faltas = _conferir_confirmacao(pendencias_do_pacote(regras, m, p, docs), confirmadas, "o registro do envio")
+    faltas = _conferir_confirmacao(pendencias_do_pacote(conn, regras, m, p, docs), confirmadas, "o registro do envio")
     gravados = _gravar_pdfs(docs)
     rel_eml = arquivos.gravar_bytes("evidencias", eml[1], "eml")[0] if eml else None
     with db.mutacao(conn):

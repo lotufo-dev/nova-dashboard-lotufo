@@ -27,12 +27,24 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
   lido por OCR, ou sem texto, aceita o digitado, com a auditoria. Com texto legível, o tipo que o leitor leu errado se
   conserta no regex do leitor, não na tela.
 - Corrigir sem mudar nada grava como leitura automática, sem auditoria. Corrigir revoga, na mesma transação e antes da
-  conferência de repetida (`certidao.marcar_estado`), as linhas vigentes do mesmo PDF em qualquer empresa e tipo (o PDF
-  sem texto digitado no tipo errado, a natureza ou o número trocados), porque não há tela de revogar e a vigente seria
+  conferência de repetida (`certidao.marcar_estado`), a linha vigente do mesmo PDF na mesma empresa e tipo (a natureza, a
+  data ou o número trocados) ou, sem ela, as de qualquer empresa e tipo (o PDF sem texto digitado no tipo ou na empresa
+  errada; a ficha diz de onde ele saiu). O PDF que traz duas certidões tem uma corrigida sem perder a outra.
+  Quando a digitada já está gravada igual e o PDF também vale em outro lugar (o "Salvar nas duas" clicado por engano), a
+  recusa diz onde e Corrigir o tira de lá, sem mexer na que está certa.
+  Isso porque não há tela de revogar e a vigente seria
   a de maior validade; os ids revogados vão no lido da auditoria. A correção que não muda nada na linha vigente
   continua repetida (409); o digitado igual ao lido só é "sem mudança" quando não há linha vigente do mesmo PDF
   diferente dele (voltar ao lido depois de uma correção errada revoga e audita). Sem `corrigido`, o mesmo PDF de novo é recusado e a janela oferece Corrigir, também na ficha
-  digitada.
+  digitada. Vale também quando o PDF está salvo em outra empresa ou outro tipo (a foto digitada na empresa errada
+  continuaria valendo lá e iria no pacote dela): a recusa diz onde ele está, e a pessoa usa Corrigir, que o tira de lá,
+  ou "Salvar nas duas" (`nas_duas=1`), quando o PDF traz mesmo as duas certidões. A mesma certidão (empresa,
+  tipo, emissão e validade) já digitada com outro arquivo entra por "Trocar o PDF" (`trocar_pdf=1`): a recusa diz o nome
+  do arquivo salvo, e a de antes é revogada na mesma transação, com a auditoria. A que o sistema leu do próprio PDF não
+  se troca (o arquivo dela é o certo, e trocá-lo prenderia a carta já assinada que a leva): é repetida, e Corrigir só tira
+  o PDF anexado de onde ele estava por engano. Quando a certidão entra, ou é repetida, e a que vale continua sendo outra
+  (validade maior ou emissão mais nova), a ficha diz qual é; se essa outra foi digitada, pode ser o PDF errado com a data trocada, e
+  "Trocar o PDF" revoga só ela, e a já salva fica como está. A regra de valer a de maior validade não muda.
 - A folha do DP também vai no pacote: a rota da regularidade recusa o PDF que é uma certidão (a assinatura bate e não há o cabeçalho da folha com a
   competência: a folha cita a prefeitura nas retenções) e a
   empresa escolhida que a folha não cita quando cita outra do cadastro (nome ou CNPJ). Folha que não cita empresa
@@ -68,7 +80,10 @@ confirmada não tivesse. O erro que sai para fora e não se desfaz continua send
   não guardou o que levou, o retrato se refaz pelo cadastro e a escolha se compara com ele; a revogação se data pela
   hora da auditoria ou, sem ela, pela data local, e a do mesmo dia da montagem só avisa; a exigida anexada depois tem
   aviso próprio e entra na confirmação como a que não vai, sem travar, e desmarcá-la libera); a revogada depois da montagem, nos dois
-  pacotes, fica sem caixa, "revogada: monte de novo", e pede montar de novo; a marcada que o pacote não leva pede
+  pacotes, fica "revogada: monte de novo" e pede montar de novo, sem caixa se não há outra no lugar e com a de hoje se
+  há (o PDF trocado, ou tirado da empresa errada; a correção que mantém o mesmo PDF não trava nem
+  conta como renovação, porque a carta está certa: vale a data corrigida, e a que já venceu entra na lista do que vai
+  vencido); a marcada que o pacote não leva pede
   montar de novo ou desmarcá-la; a mudada depois da prévia faz o envio recusar,
   como os anexos (#100), para a pessoa conferir de novo. A marcada sem o PDF na pasta de dados abre a prévia e trava
   o envio, com o nome dela, até anexar de novo ou desmarcar.

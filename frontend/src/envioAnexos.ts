@@ -42,7 +42,8 @@ export type Extra = { id: number; nome: string; tamanho: number };
  *  exigida sem certidão vem sem `certidao_id` e nunca marcada. */
 export type CertidaoOferecida = { chave: string; entidade_id: number; entidade: string; tipo: string; rotulo: string; exigida: boolean;
   situacao: string; certidao_id: number | null; emissao: string | null; validade: string | null; marcada: boolean;
-  /** a que o pacote montado levou e que hoje nao existe mais (revogada): sem caixa, pede montar de novo */
+  /** a que o pacote montado levou foi revogada: pede montar de novo. Sem outra no lugar, `certidao_id` vazio e sem caixa;
+   *  com outra (o PDF trocado), a linha e' a de hoje e a caixa segue */
   revogada?: boolean };
 
 const tipoDe = (chave: string) => chave.split(":")[0];

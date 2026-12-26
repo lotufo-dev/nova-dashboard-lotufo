@@ -1107,12 +1107,15 @@ def test_boletim_diretoria_recebe_403_e_engenharia_registra(client_admin):
 
 # --- issue #290: leitura da capa do SMO na tela do boletim ----------------------------------------------------
 
-def _capa_lida(monkeypatch, paginas=None):
-    """O PDF arrastado tem a capa de exemplo do SMO (7a medicao, PI R$ 1.234.567,89, reajuste R$ 98.765,43)."""
+def _capa_lida(monkeypatch, paginas=None, contrato="001/2026"):
+    """O PDF arrastado tem a capa de exemplo do SMO (7a medicao, PI R$ 1.234.567,89, reajuste R$ 98.765,43), do
+    `contrato` (o de `_contrato`, salvo quando o teste e' o do boletim de outra obra)."""
     import pathlib
     from app import leitura_pdf
     if paginas is None:
         texto = (pathlib.Path(__file__).parent / "fixtures" / "smo" / "capa-texto-aprovada.txt").read_text(encoding="utf-8")
+        assert ": 000/2025 -" in texto
+        texto = texto.replace(": 000/2025 -", f": {contrato} -")
         paginas = texto.split("SINFRA - Secretaria de Estado de Infraestrutura e Logística\n")
     monkeypatch.setattr(leitura_pdf, "primeiras_paginas_com_limite", lambda pdf: paginas)
 
@@ -1163,6 +1166,148 @@ def test_capa_de_outra_medicao_avisa(client_admin, monkeypatch):
     assert corpo["avisos"] == ["A capa é da 7ª medição e esta é a 6ª: confira se o PDF é o certo"]
 
 
+FRASE_OUTRA_OBRA = "a capa é do contrato 82/2025, e o desta obra é o 1/2026"
+
+
+def test_capa_de_outra_obra_avisa_e_nao_propoe_nada(client_admin, monkeypatch):
+    """Mesmo nº de medicao, contrato diferente impresso na capa: a pessoa e' avisada, digita se o PDF for o certo, e a
+    leitura nao vale para `aceito`."""
+    _capa_lida(monkeypatch, contrato="082/2025")
+    mid = _inserir_medicao(_contrato(client_admin), 7, "execucao", "planilha_enviada", 1_234_567_89)
+    corpo = _ler_capa(client_admin, mid).json()
+    assert (corpo["lido"], corpo["fonte"], corpo["campos"]) == (False, None, {})
+    assert corpo["avisos"] == [f"Este boletim é de outra obra: {FRASE_OUTRA_OBRA}. Confira se o PDF é o certo; se for, "
+                               "digite os valores"]
+    r = _boletim_da_7a(client_admin, mid)                       # avisa, nao trava (docs/adr/0002)
+    assert r.status_code == 201, r.text
+    assert [a["origem"] for a in _atestos(mid)] == ["manual"]
+
+
+def test_boletim_de_outra_obra_nao_vai_ao_reajuste_e_o_certo_vai_depois(client_admin, monkeypatch):
+    import json
+    _capa_lida(monkeypatch, contrato="082/2025")
+    cid = _contrato(client_admin)
+    exe = _inserir_medicao(cid, 7, "execucao", "planilha_enviada", 1_200_000_01)
+    rea = _inserir_medicao(cid, 7, "reajuste", "planilha_enviada", 12_034_57)
+    r = _boletim_da_7a(client_admin, exe, valor="1.200.000,01")
+    assert r.status_code == 201, r.text
+    assert r.json()["par"] == {"motivo": "Reajuste nº 7 sem boletim"}      # o porque vai uma vez, em `outra_obra`
+    assert r.json()["outra_obra"] == f"A capa deste boletim{FRASE_OUTRA_OBRA[6:]}"
+    assert _atestos(rea) == [] and client_admin.get(f"/api/medicoes/{rea}").json()["estado"] == "planilha_enviada"
+    gravado = json.loads(_auditoria("medicao.valor_atestado")[-1][1])["boletim"]
+    assert gravado["contrato_nao_conferido"] == FRASE_OUTRA_OBRA[0].upper() + FRASE_OUTRA_OBRA[1:]
+    _capa_lida(monkeypatch)                                     # o PDF certo, registrado depois, leva o reajuste
+    r = _boletim_da_7a(client_admin, exe)
+    assert r.status_code == 201, r.text
+    assert r.json()["par"]["aprovado_centavos"] == 98_765_43 and len(_atestos(rea)) == 1
+
+
+def test_boletim_de_outra_obra_registrado_diz_de_quem_e_e_nao_e_comparado_com_o_cadastro(client_admin, monkeypatch):
+    """Registrado o boletim de outra obra, a pagina diz isso numa linha so'; a capa dele nao vira divergencia do cadastro
+    nem esconde a divergencia de verdade da ultima capa certa. O boletim certo, ou o cadastro corrigido, tira a linha."""
+    from app import avisos, db
+
+    def do_cadastro():
+        conn = db.get_conn()
+        try:
+            return [(x["campo"], x["na_capa"], x["no_cadastro"]) for x in avisos.capa_diferente(conn)]
+        finally:
+            conn.close()
+
+    def na_pagina(mid):
+        d = client_admin.get(f"/api/medicoes/{mid}").json()
+        return d["capa_outra_obra"], d["capa_divergencias"]
+
+    cid = _contrato(client_admin)
+    certa = _inserir_medicao(cid, 7, "execucao", "planilha_enviada", 1_234_567_89)
+    outra = _inserir_medicao(cid, 8, "execucao", "planilha_enviada", 1_200_000_01)
+    _capa_lida(monkeypatch)
+    r = _boletim_da_7a(client_admin, certa)
+    assert r.status_code == 201 and r.json()["outra_obra"] is None, r.text
+    antes, pagina_certa = do_cadastro(), na_pagina(certa)
+    assert antes and pagina_certa[0] is None and pagina_certa[1]
+    _capa_lida(monkeypatch, contrato="082/2025")
+    frase = f"A capa deste boletim{FRASE_OUTRA_OBRA[6:]}"
+    r = _boletim_da_7a(client_admin, outra, valor="1.200.000,01")
+    assert r.status_code == 201 and r.json()["outra_obra"] == frase, r.text
+    assert na_pagina(outra) == (frase, [])
+    assert do_cadastro() == antes and na_pagina(certa) == pagina_certa
+    conn = db.get_conn()                                        # o numero do cadastro e' que estava errado
+    conn.execute("UPDATE contratos SET numero_curto='082/2025' WHERE id=?", (cid,)); conn.commit(); conn.close()
+    assert na_pagina(outra) == (None, [])
+    conn = db.get_conn()
+    conn.execute("UPDATE contratos SET numero_curto=NULL WHERE id=?", (cid,)); conn.commit(); conn.close()
+    assert na_pagina(outra)[0] == frase
+    _capa_lida(monkeypatch)                                     # o PDF certo entra: a linha some
+    assert _boletim_da_7a(client_admin, outra).status_code == 201
+    assert na_pagina(outra)[0] is None
+
+
+@pytest.mark.parametrize("contrato", ["082/2025", "001/2026"], ids=["outra_obra", "desta_obra"])
+def test_boletim_so_imagem_registrado_guarda_o_contrato_que_o_ocr_leu(client_admin, monkeypatch, contrato):
+    """A capa e' so' imagem: o contrato de outra obra lido por OCR vai para a confirmacao, a pagina e a auditoria do
+    registro, dito como leitura por OCR (um digito mal lido nao vira certeza). O registro nao roda o OCR de novo."""
+    import json
+    import pathlib
+    from app import db, leitura_pdf
+    texto = (pathlib.Path(__file__).parent / "fixtures" / "smo" / "capa-texto-aprovada.txt").read_text(encoding="utf-8")
+    _capa_lida(monkeypatch, paginas=["", ""])
+    ocr = texto.replace(": 000/2025 -", f": {contrato} -").split("SINFRA - Secretaria de Estado de Infraestrutura e Logística\n")
+    monkeypatch.setattr(leitura_pdf, "paginas_por_ocr_com_limite", lambda pdf: ocr)
+    cid = _contrato(client_admin)
+    exe = _inserir_medicao(cid, 7, "execucao", "planilha_enviada", 1_200_000_01)
+    corpo = [_ler_capa(client_admin, exe).json() for _ in range(2)][-1]
+    conn = db.get_conn()                # ler nao e' lancamento da medicao (Resumo) nem impede desfazer o envio por fora
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE entidade='medicao'").fetchone()[0] == 0
+    conn.close()
+    lido = "traz o contrato 82/2025, e o desta obra é o 1/2026"
+    outra = contrato == "082/2025"
+    if outra:
+        assert (corpo["lido"], corpo["campos"]) == (False, {})
+        assert corpo["avisos"] == [f"Confira se este boletim é desta obra: a capa, lida por OCR, {lido}. Se o PDF for o "
+                                   "certo, digite os valores"]
+    assert len(_auditoria("medicao.boletim_contrato_por_ocr")) == int(outra)       # a mesma leitura repetida nao duplica
+    monkeypatch.setattr(leitura_pdf, "paginas_por_ocr_com_limite", lambda pdf: pytest.fail("o registro nao roda OCR"))
+    r = _boletim_da_7a(client_admin, exe, valor="1.200.000,01")
+    assert r.status_code == 201, r.text
+    frase = f"A capa deste boletim, lida por OCR, {lido}" if outra else None
+    assert r.json()["outra_obra"] == frase
+    assert client_admin.get(f"/api/medicoes/{exe}").json()["capa_outra_obra"] == frase
+    gravado = json.loads(_auditoria("medicao.valor_atestado")[-1][1])["boletim"]
+    assert gravado.get("contrato_nao_conferido") == (f"A capa, lida por OCR, {lido}" if outra else None)
+    assert (gravado.get("contrato_da_capa"), gravado.get("contrato_por_ocr")) == (("82/2025", True) if outra else (None, None))
+
+
+def test_capa_de_outra_obra_nao_aprovada_tambem_diz_que_e_de_outra_obra(client_admin, monkeypatch):
+    import pathlib
+    texto = (pathlib.Path(__file__).parent / "fixtures" / "smo" / "capa-texto-aprovada.txt").read_text(encoding="utf-8")
+    texto = texto.replace("Provisória - APROVADA", "Provisória - EM ANÁLISE").replace(": 000/2025 -", ": 082/2025 -")
+    _capa_lida(monkeypatch, paginas=texto.split("SINFRA - Secretaria de Estado de Infraestrutura e Logística\n"))
+    mid = _inserir_medicao(_contrato(client_admin), 7, "execucao", "planilha_enviada", 1_234_567_89)
+    corpo = _ler_capa(client_admin, mid).json()
+    assert corpo["lido"] is False and corpo["avisos"][0].startswith(f"Este boletim é de outra obra: {FRASE_OUTRA_OBRA}")
+    r = _boletim_da_7a(client_admin, mid)
+    assert r.status_code == 201 and r.json()["outra_obra"] == f"A capa deste boletim{FRASE_OUTRA_OBRA[6:]}", r.text
+
+
+def test_capa_sem_contrato_lido_ou_cadastro_sem_numero_segue_como_antes(client_admin, monkeypatch):
+    """O que nao da' para comparar nao vira "outra obra"; o nº curto do cadastro tambem identifica a obra."""
+    from app import db
+    cid = _contrato(client_admin)
+    mid = _inserir_medicao(cid, 7, "execucao", "planilha_enviada", 1_234_567_89)
+
+    def le(capa, instrumento, curto=None):
+        conn = db.get_conn()
+        conn.execute("UPDATE contratos SET numero_instrumento=?, numero_curto=? WHERE id=?", (instrumento, curto, cid))
+        conn.commit(); conn.close()
+        _capa_lida(monkeypatch, contrato=capa)
+        return _ler_capa(client_admin, mid).json()["lido"]
+
+    assert le("ilegível", "IC 1/2026") and le("082/2025", "Contrato sem número")
+    assert le("082/2025", "082/2025/00/00-SINFRA") and le("082/2025", "PROC 9/2024", "082/2025")
+    assert not le("082/2025", "082/2024/00/00-SINFRA")
+
+
 def test_leitura_recusada_na_medicao_que_nao_recebe_boletim(client_admin, monkeypatch):
     _capa_lida(monkeypatch)
     cid = _contrato(client_admin)
@@ -1178,7 +1323,7 @@ def test_leitura_recusada_na_medicao_que_nao_recebe_boletim(client_admin, monkey
 def test_capa_nao_aprovada_nao_propoe_valores(client_admin, monkeypatch):
     import pathlib
     texto = (pathlib.Path(__file__).parent / "fixtures" / "smo" / "capa-texto-aprovada.txt").read_text(encoding="utf-8")
-    texto = texto.replace("Provisória - APROVADA", "Provisória - EM ANÁLISE")
+    texto = texto.replace("Provisória - APROVADA", "Provisória - EM ANÁLISE").replace(": 000/2025 -", ": 001/2026 -")
     _capa_lida(monkeypatch, paginas=texto.split("SINFRA - Secretaria de Estado de Infraestrutura e Logística\n"))
     mid = _planilha_enviada(client_admin)
     corpo = _ler_capa(client_admin, mid).json()

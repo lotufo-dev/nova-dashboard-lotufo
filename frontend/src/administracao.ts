@@ -252,7 +252,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "medicao.criar": "Medição criada", "medicao.estado": "Situação da medição alterada",
   "medicao.protocolo": "Protocolo da medição", "medicao.protocolo_desfeito": "Protocolo da medição desfeito",
   "medicao.final": "Medição final marcada", "medicao.valor_protocolado": "Valor protocolado alterado",
-  "medicao.valor_atestado": "Atestado alterado", "medicao.numero_orgao": "Número do órgão registrado na medição",
+  "medicao.valor_atestado": "Atestado alterado", "medicao.boletim_contrato_por_ocr": "Boletim com contrato de outra obra lido por OCR", "medicao.numero_orgao": "Número do órgão registrado na medição",
   "medicao.numero_siga": "Número do SIGA registrado na medição", "medicao.remover_teste": "Medição de teste removida",
   "medicao.documento": "Documento da medição", "medicao.faturada_legado": "Faturamento carregado do legado",
   "medicao.recebida_com_diferenca": "Recebida com diferença dentro da tolerância",
@@ -324,7 +324,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "licitacoes.mudancas_vistas": "Mudanças da licitação vistas",
 };
 const ROTULO_ENTIDADE: Record<string, string> = {
-  medicao: "Medição", contrato: "Obra", usuario: "Usuário", entidade: "Entidade", orgao: "Órgão", instrumento: "Instrumento",
+  medicao: "Medição", boletim: "Boletim da medição", contrato: "Obra", usuario: "Usuário", entidade: "Entidade", orgao: "Órgão", instrumento: "Instrumento",
   aditivo: "Aditivo", cadastro: "Cadastro", cadastro_geral: "Cadastro geral", certidao: "Certidão", certidao_tipo: "Tipo de certidão",
   regularidade: "Regularidade", protocolo: "Protocolo", pleito: "Pleito", envio: "E-mail", nota: "Nota", nf: "Nota",
   fila_antiga: "Fila antiga", copia_dono: "Cópia de segurança por e-mail",

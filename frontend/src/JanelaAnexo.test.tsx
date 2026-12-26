@@ -207,7 +207,8 @@ it("o PDF sem texto digitado antes (409 'use Corrigir'): Corrigir volta aos camp
   vi.mocked(apiForm)
     .mockResolvedValueOnce({ ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." })
     .mockRejectedValueOnce(new ApiErro(409, "Este PDF já está cadastrado como certidão vigente de Construtora Alfa Ltda (Municipal): para mudar os dados, use Corrigir"))
-    .mockResolvedValueOnce({ id: 9, leitura: "manual", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2027-02-28" });
+    .mockResolvedValueOnce({ id: 9, leitura: "manual", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2027-02-28",
+      tirada_de: ["Construtora Alfa Ltda (municipal)"] });
   render(<Teste empresaPadrao={EMPRESAS[0]} tipoPedido="municipal" />);
   anexar(pdf("cnd.pdf"));
   const c = await waitFor(() => { const f = ficha("cnd.pdf"); within(f).getByText("Digite os dados"); return f; });
@@ -224,9 +225,110 @@ it("o PDF sem texto digitado antes (409 'use Corrigir'): Corrigir volta aos camp
   expect(within(c).queryByRole("button", { name: "Desfazer correção" })).toBeNull();
   fireEvent.change(documento, { target: { value: "trabalhista" } });
   fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
-  await within(c).findByText(/^Salva:/);
+  await within(c).findByText(/^Salva:.*Este PDF saiu de Construtora Alfa Ltda \(municipal\)/);
   const fd = ultimoEnvio()[1];
   expect([fd.get("tipo"), fd.get("corrigido")]).toEqual(["trabalhista", "1"]);
+});
+
+it("o PDF já salvo em outra empresa: a ficha oferece Corrigir ou Salvar nas duas, que manda nas_duas=1 com o digitado", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." })
+    .mockRejectedValueOnce(new ApiErro(409, "Este PDF já está cadastrado como certidão vigente de Construtora Beta Ltda (estadual). Se foi engano, use Corrigir para tirá-lo de lá; se ele traz as duas certidões, use Salvar nas duas"))
+    .mockRejectedValueOnce(new ApiErro(500, "Algo deu errado."))
+    .mockResolvedValueOnce({ id: 9, leitura: "manual", entidade: "Construtora Alfa Ltda", tipo: "estadual", validade: "2027-02-28" });
+  render(<Teste empresaPadrao={EMPRESAS[0]} tipoPedido="estadual" />);
+  anexar(pdf("cnd.pdf"));
+  const c = await waitFor(() => { const f = ficha("cnd.pdf"); within(f).getByText("Digite os dados"); return f; });
+  fireEvent.change(within(c).getByLabelText("Emissão"), { target: { value: "2026-11-30" } });
+  fireEvent.change(within(c).getByLabelText("Validade"), { target: { value: "2027-02-28" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText("Já cadastrada");
+  expect(ultimoEnvio()[1].get("nas_duas")).toBeNull();
+  within(c).getByRole("button", { name: /Corrigir/ });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar nas duas" }));
+  await within(c).findByRole("alert");                                        // o servidor caiu: o digitado fica na ficha
+  expect((within(c).getByLabelText("Validade") as HTMLInputElement).value).toBe("2027-02-28");
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText(/^Salva:/);
+  const enviados = vi.mocked(apiForm).mock.calls.slice(2).map(([, fd]) => fd as FormData);
+  expect(enviados.map(fd => [fd.get("nas_duas"), fd.get("entidade_id"), fd.get("validade"), fd.get("corrigido")]))
+    .toEqual([["1", "1", "2027-02-28", null], [null, "1", "2027-02-28", null]]);
+});
+
+it("a escolha feita para uns dados não vai junto com outros: mudar o digitado depois de uma queda do servidor a esquece", async () => {
+  const jaCad = "Este PDF já está cadastrado como certidão vigente de Construtora Beta Ltda (estadual). Se foi engano, use Corrigir para tirá-lo de lá; se ele traz as duas certidões, use Salvar nas duas";
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." })
+    .mockRejectedValueOnce(new ApiErro(409, jaCad))
+    .mockRejectedValueOnce(new ApiErro(409, "Esta certidão já está cadastrada (válida até 28/02/2027) com outro arquivo. Para guardar este no lugar dele, use Trocar o PDF"))
+    .mockRejectedValueOnce(new ApiErro(500, "Algo deu errado."))
+    .mockResolvedValueOnce({ id: 9, leitura: "manual", entidade: "Construtora Alfa Ltda", tipo: "estadual", validade: "2027-03-01" });
+  render(<Teste empresaPadrao={EMPRESAS[0]} tipoPedido="estadual" />);
+  anexar(pdf("cnd.pdf"));
+  const c = await waitFor(() => { const f = ficha("cnd.pdf"); within(f).getByText("Digite os dados"); return f; });
+  fireEvent.change(within(c).getByLabelText("Emissão"), { target: { value: "2026-11-30" } });
+  fireEvent.change(within(c).getByLabelText("Validade"), { target: { value: "2027-02-28" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  fireEvent.click(await within(c).findByRole("button", { name: "Salvar nas duas" }));
+  fireEvent.click(await within(c).findByRole("button", { name: "Trocar o PDF" }));
+  await within(c).findByRole("alert");
+  fireEvent.change(within(c).getByLabelText("Validade"), { target: { value: "2027-03-01" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText(/^Salva:/);
+  expect([ultimoEnvio()[1].get("nas_duas"), ultimoEnvio()[1].get("trocar_pdf")]).toEqual([null, null]);
+});
+
+it("o PDF que já vale nas duas empresas: Corrigir, sem mudar nada, manda corrigido=1 e a ficha diz de onde ele saiu", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: true, leitura: LIDA })
+    .mockRejectedValueOnce(new ApiErro(409, "Esta certidão já está cadastrada (válida até 21/12/2026). Este PDF também vale como certidão de Construtora Beta Ltda (trabalhista): se lá foi engano, use Corrigir para tirá-lo de lá"))
+    .mockResolvedValueOnce({ id: 9, leitura: "automatica", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2026-12-21",
+      tirada_de: ["Construtora Beta Ltda (trabalhista)"] });
+  render(<Teste />);
+  anexar(pdf("cndt.pdf"));
+  const c = await waitFor(() => { const f = ficha("cndt.pdf"); within(f).getByText("Confira"); return f; });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText("Já cadastrada · válida até 21/12/2026");
+  fireEvent.click(within(c).getByRole("button", { name: /Corrigir/ }));
+  within(c).getByText(/^Salve sem mudar os dados para tirar este PDF do outro lugar\./);
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText(/^Salva:.*Este PDF saiu de Construtora Beta Ltda \(trabalhista\)/);
+  expect(ultimoEnvio()[1].get("corrigido")).toBe("1");
+});
+
+it("a certidão já salva com outro arquivo: a ficha oferece Trocar o PDF, que manda trocar_pdf=1 e salva a lida", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: true, leitura: LIDA })
+    .mockRejectedValueOnce(new ApiErro(409, "Esta certidão já está cadastrada (válida até 21/12/2026) com outro arquivo (contrato.pdf). Para guardar este no lugar dele, use Trocar o PDF"))
+    .mockResolvedValueOnce({ id: 9, leitura: "automatica", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2026-12-21" });
+  render(<Teste />);
+  anexar(pdf("cndt.pdf"));
+  const c = await waitFor(() => { const f = ficha("cndt.pdf"); within(f).getByText("Confira"); return f; });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText("Já cadastrada · válida até 21/12/2026");
+  expect(within(c).queryByRole("button", { name: /Corrigir/ })).toBeNull();
+  fireEvent.click(within(c).getByRole("button", { name: "Trocar o PDF" }));
+  await within(c).findByText(/^Salva:/);
+  expect([ultimoEnvio()[1].get("trocar_pdf"), ultimoEnvio()[1].get("nas_duas")]).toEqual(["1", null]);
+});
+
+it("salva, mas a que vale é outra digitada: a ficha diz qual e oferece Trocar o PDF, que a tira", async () => {
+  const salva = { id: 9, leitura: "automatica", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2026-12-21" };
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: true, leitura: LIDA })
+    .mockResolvedValueOnce({ ...salva, vale_outra: "A que vale continua sendo a de 22/12/2026, emitida em 24/06/2026 (contrato.pdf). Se ela é esta certidão com o PDF errado, use Trocar o PDF" })
+    .mockResolvedValueOnce({ ...salva, vale_outra: null });
+  render(<Teste />);
+  anexar(pdf("cndt.pdf"));
+  const c = await waitFor(() => { const f = ficha("cndt.pdf"); within(f).getByText("Confira"); return f; });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText(/^A que vale continua sendo a de 22\/12\/2026/);
+  within(c).getByText(/^Salva:/);
+  fireEvent.click(within(c).getByRole("button", { name: "Trocar o PDF" }));
+  await waitFor(() => expect(within(c).queryByText(/^A que vale/)).toBeNull());
+  await within(c).findByText(/^Salva:/);
+  expect(within(c).queryByRole("button", { name: "Trocar o PDF" })).toBeNull();
+  expect(ultimoEnvio()[1].get("trocar_pdf")).toBe("1");
 });
 
 it("falha de rede na leitura: Recusado com Tentar novamente, que lê de novo; o que não é PDF é recusado na hora", async () => {

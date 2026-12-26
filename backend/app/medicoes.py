@@ -200,6 +200,7 @@ def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
     from app import capa_smo        # import local: capa_smo importa avisos, que importa documentos e notas
     # issue #286: a capa do SMO do boletim vigente contra o cadastro (o que hoje e' aviso)
     d["capa_divergencias"] = [x["mensagem"] for x in capa_smo.divergencias(conn, medicao_id)]
+    d["capa_outra_obra"] = capa_smo.do_boletim_de_outra_obra(conn, r)      # a frase, ou None
     # Issue #283: `protocolos` e' so' o da nota (o que conta como protocolo nas telas e nos marcos); o nº do SIGA da
     # planilha/carta (etapa 'planilha', migracao 054) vem a' parte
     d["protocolos"] = [dict(p) for p in conn.execute(
@@ -597,7 +598,8 @@ def registrar_boletim(conn: sqlite3.Connection, usuario_id: int, medicao_id: int
     prevista, porque o protocolo nao recebe `boletim_recebido`. Na MT-PAR (#753) a planilha/carta so' gerada tambem
     vai a `boletim_recebido`. O pedido nao muda.
     Issue #625: com a capa do SMO aprovada, o mesmo boletim vai tambem ao par (execucao <-> reajuste de mesmo nº e
-    competencia), na mesma transacao, com o valor dele lido da capa (`par` na resposta)."""
+    competencia), na mesma transacao, com o valor dele lido da capa (`par` na resposta). `outra_obra`: a frase de quando
+    a capa e' de outro contrato, para a confirmacao."""
     meio = dados.get("meio") or None
     numero = (dados.get("numero_orgao") or "").strip() or None
     observacao = (dados.get("observacao") or "").strip() or None
@@ -618,8 +620,11 @@ def registrar_boletim(conn: sqlite3.Connection, usuario_id: int, medicao_id: int
         # issue #1108: aprovada com R$ 0,00 (ela e o par), nao ha' espelho nem nota: a medicao se encerra aqui
         if medicao_id in encerrar_aprovadas_zero(conn, usuario_id, medicao_id, dia.isoformat()):
             novo = "recebida"
+        from app import capa_smo        # import local: capa_smo importa avisos, que importa documentos e notas
+        outra_obra = capa_smo.outra_obra(conn, m["contrato_id"], anexo.get("contrato_da_capa"), capa_smo.DESTE_BOLETIM,
+                                         bool(anexo.get("contrato_por_ocr")))
     return {"id": aid, "estado": novo, "pedido_centavos": pedido, "aprovado_centavos": valor,
-            "diferenca_centavos": None if pedido is None else valor - pedido, "par": par}
+            "diferenca_centavos": None if pedido is None else valor - pedido, "par": par, "outra_obra": outra_obra}
 
 
 def _boletim_repetido(conn, medicao_id: int, valor: int, dia, sha256: str, numero, meio, observacao) -> bool:
@@ -657,7 +662,8 @@ def _gravar_boletim(conn, usuario_id: int, m, dia, valor: int, origem: str, meio
         (m["id"], valor, origem, dia.isoformat(), usuario_id, meio, numero, anexo["arquivo"], anexo["sha256"],
          observacao, m["valor_protocolado_centavos"])).lastrowid
     from app import capa_smo    # issue #286: a capa do SMO lida do PDF, para a conferencia contra o cadastro
-    capa_smo.gravar(conn, aid, m["id"], anexo.get("capa"))
+    if not anexo.get("contrato_da_capa"):       # a de outra obra nao se compara com este cadastro
+        capa_smo.gravar(conn, aid, m["id"], anexo.get("capa"))
     antes = {"estado": atual, "valor_atestado_centavos": m["valor_atestado_centavos"],
              "valor_atestado_origem": m["valor_atestado_origem"], "atestado_em": m["atestado_em"]}
     if reaberta:
@@ -675,6 +681,10 @@ def _gravar_boletim(conn, usuario_id: int, m, dia, valor: int, origem: str, meio
             boletim["diferenca_das_leituras"] = difere
     if anexo.get("contrato_nao_conferido"):
         boletim["contrato_nao_conferido"] = anexo["contrato_nao_conferido"]     # #753: a obra ficou por conferir
+    if anexo.get("contrato_da_capa"):
+        boletim["contrato_da_capa"] = anexo["contrato_da_capa"]     # a capa do SMO e' de outra obra (a pagina diz)
+        if anexo.get("contrato_por_ocr"):
+            boletim["contrato_por_ocr"] = True
     auditoria.registrar(conn, usuario_id, "medicao.valor_atestado", "medicao", m["id"], antes, {
         "estado": novo, "valor_atestado_centavos": valor, "valor_atestado_origem": origem,
         "atestado_em": dia.isoformat(), "boletim": boletim})
@@ -743,6 +753,9 @@ def _registrar_no_par(conn, usuario_id: int, m, dia, dados: dict, meio, numero, 
     # qualquer evento de atesto, fica como esta' (boletim antigo registrado de novo nao volta o aprovado dele)
     if conn.execute("SELECT 1 FROM medicao_atestos WHERE medicao_id=? LIMIT 1", (b["id"],)).fetchone():
         return {"motivo": f"{nome} já tem boletim"}
+    if anexo.get("contrato_nao_conferido"):
+        # a capa e' de outra obra (`outra_obra` na resposta diz qual): o valor do reajuste dela nao entra aqui
+        return {"motivo": f"{nome} sem boletim"}
     # a capa de outra medicao nao vira boletim no par (na medicao aberta a leitura ja' avisou); sem o nº lido nao ha'
     # como saber de qual e' (code-review). O nº do orgao e' o de cada medicao; o reajuste sem nº do orgao usa o da
     # execucao do par, que e' onde a planilha/carta o grava (a regra de `capa_smo._somas_ate`; revisor, R2)

@@ -860,7 +860,8 @@ def registrar_boletim(medicao_id: ID,
         raise _erro_do_cliente(conn, e)
     pdf = _pdf_validado(arquivo, TETO_PLANILHA)   # o pacote do SMO (capa, resumo, calculo, cronograma) passa de 10 MB
     m = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
-    capa = leituras = nao_conferido = None
+    capa = leituras = nao_conferido = contrato_da_capa = None
+    por_ocr = False
     if medicoes.modelo_do_boletim(conn, m["contrato_id"]) == "mtpar":
         # issue #753: o servidor le o boletim de novo no registro: o de outra medicao, de outra obra ou do outro tipo
         # e' recusado aqui tambem, antes de o PDF ser guardado; as duas leituras do valor vao para a auditoria, com o
@@ -872,15 +873,23 @@ def registrar_boletim(medicao_id: ID,
             leituras = lido["leituras"]
     else:
         # issue #286: a capa do SMO lida do PDF (so' o texto), gravada com o boletim para a conferencia contra o
-        # cadastro; so' a capa aprovada conta
-        from app import leitura_smo
+        # cadastro; so' a capa aprovada conta. O boletim de outra obra entra (a leitura ja' avisou), mas a capa dele nao vai ao
+        # par nem se compara com este cadastro. Na capa so' imagem, o contrato e' o que a leitura por OCR deste PDF achou
+        from app import capa_smo, leitura_smo
         lida = leitura_smo.ler_pdf_texto(pdf)["campos"]
         capa = lida if lida.get("situacao") == "APROVADA" else None
+        contrato = lida.get("contrato")
+        if contrato is None:
+            contrato = capa_smo.contrato_lido_por_ocr(conn, medicao_id, arquivos.sha_de(pdf))
+            por_ocr = contrato is not None
+        nao_conferido = capa_smo.outra_obra(conn, m["contrato_id"], contrato, por_ocr=por_ocr)
+        contrato_da_capa = contrato if nao_conferido else None
     caminho, sha = arquivos.gravar_bytes("boletins", pdf, "pdf")
     try:
         return medicoes.registrar_boletim(conn, usuario["id"], medicao_id, dados,
                                           {"arquivo": caminho, "sha256": sha, "capa": capa, "leituras": leituras,
-                                           "contrato_nao_conferido": nao_conferido})
+                                           "contrato_nao_conferido": nao_conferido,
+                                           "contrato_da_capa": contrato_da_capa, "contrato_por_ocr": por_ocr})
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
 
@@ -988,7 +997,7 @@ def ler_capa_do_boletim(medicao_id: ID, arquivo: UploadFile = File(...),
     valor propostos para a pessoa conferir. O boletim so' se registra no "Registrar boletim"; aqui so' fica guardado o
     que foi lido de qual PDF, para o registro saber se os campos sao os lidos (origem `aceito`, gate Sol rodada 1).
     Na execucao o valor e' o dos precos iniciais (o da NF da medicao); no reajuste, o do reajustamento."""
-    from app import leitura_smo
+    from app import capa_smo, leitura_smo
     m = conn.execute("SELECT numero, numero_orgao, tipo, estado, contrato_id FROM medicoes WHERE id=?",
                      (medicao_id,)).fetchone()
     if m is None:
@@ -1007,6 +1016,17 @@ def ler_capa_do_boletim(medicao_id: ID, arquivo: UploadFile = File(...),
     r = leitura_smo.ler_pdf(pdf)
     avisos = list(r["avisos"])
     c = r["campos"]
+    por_ocr = r["fonte"] == "ocr"
+    outra_obra = capa_smo.outra_obra(conn, m["contrato_id"], c.get("contrato"), por_ocr=por_ocr)
+    if outra_obra:
+        # nada e' proposto e a leitura nao vale para `aceito`: um clique registraria os valores de outra obra
+        frase = f"{outra_obra[0].lower()}{outra_obra[1:]}"
+        if por_ocr:
+            capa_smo.guardar_lido_por_ocr(conn, usuario["id"], medicao_id, arquivos.sha_de(pdf), c["contrato"])
+            aviso = f"Confira se este boletim é desta obra: {frase}. Se o PDF for o certo, digite os valores"
+        else:
+            aviso = f"Este boletim é de outra obra: {frase}. Confira se o PDF é o certo; se for, digite os valores"
+        return {"lido": False, "fonte": None, "campos": {}, "avisos": [aviso]}
     if r["motivo"] == "nao-aprovada":
         # capa lida, mas o orgao ainda nao aprovou: nada e' proposto (a pessoa digita, se o boletim for outro)
         return {"lido": False, "fonte": r["fonte"], "campos": {},
