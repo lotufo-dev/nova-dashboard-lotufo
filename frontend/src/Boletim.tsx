@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, apiForm, comPontoFinal, mensagemDeErro } from "./api";
 import { BarraDoEnvio, SEM_RESPOSTA_DO_ENVIO, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
+import { useFocoNaCaixa } from "./foco";
 import { brl, fmtTamanho } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
 import { EXCECOES, tituloMedicao } from "./medicao";
@@ -301,11 +302,31 @@ function CamposBoletim({ f }: { f: FormBoletim }) {
       )}
     </div>
   );
+  // quem usa o teclado: solto o PDF, o foco fica nele; lida a capa, vai ao primeiro campo. Enquanto le, o formulario esta'
+  // desligado, e o Tab apertado nesse meio tempo pulava os campos todos
+  const caixaPdf = useFocoNaCaixa<HTMLDivElement>();
+  const teclado = useRef(false);            // o PDF foi escolhido pelo teclado (no toque, focar o campo abriria o teclado da tela)
+  const tabNaLeitura = useRef(false);
+  const lia = useRef(false);
+  useEffect(() => {
+    if (f.lendo) { lia.current = true; return; }
+    if (!lia.current) return;
+    lia.current = false;
+    const quem = document.activeElement;
+    const esperando = !quem || quem === document.body || caixaPdf.current?.contains(quem) || (tabNaLeitura.current && !quem.matches("input, select, textarea"));
+    const saiu = tabNaLeitura.current;
+    tabNaLeitura.current = false;
+    if (!teclado.current || !esperando || !arquivo) return;
+    const numero = document.getElementById(`${p}-numero`);
+    numero?.focus();
+    if (saiu) numero?.scrollIntoView?.({ block: "center" });       // a pagina tinha ido atras do Tab
+  }, [f.lendo, arquivo, p, caixaPdf]);
   const proposto = f.lido.valor !== undefined;
   return (
     <>
       {f.recusaLeitura && <Recusa><strong>PDF recusado.</strong> {f.recusaLeitura}</Recusa>}
-      {pdf}
+      <div ref={caixaPdf} onPointerDown={() => { teclado.current = false; }}
+        onKeyDown={ev => { teclado.current = true; if (ev.key === "Tab" && !ev.shiftKey && f.lendo) tabNaLeitura.current = true; }}>{pdf}</div>
       {f.leituras.length > 0 && !proposto && (
         <div className="k-grade k-grade--2" role="group" aria-label="Leituras do valor">
           {f.leituras.map(l => (

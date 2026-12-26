@@ -775,7 +775,7 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
   }
   const parado = ocupado || envio.enviando;
   const botaoAnexar = (tipo: string, rotulo: string) => editavel && (
-    <Botao pequeno disabled={parado} aria-label={`Anexar ${rotulo}`} onClick={() => { tipoAlvo.current = tipo; entrada.current?.click(); }}>Anexar</Botao>
+    <Botao pequeno aria-disabled={parado} aria-label={`Anexar ${rotulo}`} onClick={() => { tipoAlvo.current = tipo; entrada.current?.click(); }}>Anexar</Botao>
   );
 
   return (
@@ -801,7 +801,7 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
       {editavel && <FichaDoEnvio envio={envio} aoTentar={f => void anexar(f, tipoDaFicha.current)} />}
       {aoComplemento && (
         <div className="k-botao-lista">
-          <Botao icone="correio" disabled={parado} onClick={aoComplemento}>Enviar complemento</Botao>
+          <Botao icone="correio" aria-disabled={parado} onClick={aoComplemento}>Enviar complemento</Botao>
           <span className="k-texto k-texto--apoio">{(s.complemento?.documentos ?? []).join(", ")}</span>
         </div>
       )}

@@ -3,6 +3,7 @@ import {
   type CSSProperties, type KeyboardEvent, type MouseEvent as CliqueNoReact, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { focarQuandoSair } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { useMarcaDeslizante, useNumeroQueConta } from "./movimentoQueOrienta";
@@ -592,7 +593,12 @@ export function Vazio({ tipo, acoes, aoLimparFiltros, children }: {
       {(acoes || filtro) && (
         <div className="k-vazio__acoes">
           {acoes}
-          {filtro && <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={aoLimparFiltros}>Limpar filtros</button>}
+          {filtro && <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" 
+            onClick={ev => {
+              // o vazio (e este botao) sai com os filtros: o foco fica no cartao da lista que volta
+              focarQuandoSair(ev.currentTarget, ev.currentTarget.closest<HTMLElement>("section, .k-cartao"));
+              aoLimparFiltros();
+            }}>Limpar filtros</button>}
         </div>
       )}
     </div>

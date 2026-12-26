@@ -510,7 +510,7 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(trazidos).toEqual([ficha()]);       // nasce no fim da lista, que pode ser comprida
     envio.andar(40);
     expect(ficha().textContent).toMatch(/^laudo\.pdfEnviando… 40% de 100\sKB$/);
-    expect((within(bloco).getByRole("button", { name: "Anexar Relatório fotográfico" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(bloco).getByRole("button", { name: "Anexar Relatório fotográfico" }).getAttribute("aria-disabled")).toBe("true");
     await envio.fim(new ApiErro(422, "O PDF não abre"));
     expect(within(bloco).getByRole("alert").textContent).toContain("O PDF não abre");
     // a pessoa abre a escolha de outro documento e desiste: a ficha continua sendo do laudo
