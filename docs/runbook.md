@@ -944,6 +944,9 @@ $env:DASH_DB_PATH = "C:\DashboardLotufo\dados\dashboard.db"
 .venv\Scripts\python -m app.cli legado remapear --usuario <e-mail do dono>
 ```
 
+O remapeamento é um ato só: rodar de novo diz quando foi feito e não muda nada. O relatório lista cada medição que
+muda.
+
 Ensaio sobre a cópia da produção de 2026-09-22: 426 → protocolada, 0 previstas canceladas, 201 recebidas
 mantidas, `foreign_key_check` vazio.
 
@@ -1365,7 +1368,9 @@ de cada uma e procura a nota do RM que a pagou: coligada da entidade do contrato
 emitida de 15 dias antes a 120 dias depois do último protocolo, valor cheio da medição (uma nota, ou 2 a 3 do
 mesmo dia somando). Só liga quando a medição tem uma única opção e nenhuma nota dela serve a outra medição
 (regra `conciliacao_historica`, origem `detectado`); depois a regra normal marca `recebida` quem tem o título
-quitado, com a data da baixa. Roda uma vez, com backup antes, `--ensaio` e depois real.
+quitado, com a data da baixa. Roda uma vez, com backup antes, `--ensaio` e depois real; o relatório lista cada
+medição e a nota que liga. Rodada de novo, ela não religa a nota desligada à mão: essa volta só por quem confere o
+documento (`ligar_nf`).
 
 `conciliacao antiga` faz o mesmo com as notas de jun/2021 a set/2024, lidas direto do RM pelas consultas
 **DASH12** (notas, igual à DASH10 sem o limite de 24 meses, faixa fixa `20210601` a `20241001`, sem o tomador) e
@@ -1382,7 +1387,8 @@ Deciolândia, BR-163) e medição cuja nota não bate com o valor protocolado.
 
 O faturado até o QDOP de 22/09/2026 conta como pago, menos o que o RM mostra em aberto.
 `python -m app.cli conciliacao corte --data 2026-09-22 --usuario <e-mail> [--ensaio]` fecha como `recebida`
-(sem data, motivo na auditoria) as medições do legado que continuam `protocolada` com protocolo até a data. O
+(sem data, motivo na auditoria) as medições do legado que continuam `protocolada` com protocolo até a data, e o
+relatório lista cada uma. A que teve o recebimento desfeito pela correção de cadastro fica de fora. O
 "a receber" da Diretoria soma as medições protocoladas e as cobranças do RM ainda não pagas que nenhuma medição
 em aberto representa (título com mais de R$ 1,00 faltando, na cota, idade pela emissão da nota). Liberado em `geral.yaml`
 (`diretoria.total_a_receber_liberado: true`). Ordem em produção: backup → `cadastro aplicar` →

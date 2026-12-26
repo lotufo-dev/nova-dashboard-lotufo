@@ -31,7 +31,7 @@ import re
 from collections import Counter, defaultdict
 from itertools import combinations
 
-from app import cobranca_orgao, db, medicoes, rm, sincronizacao_rm
+from app import cobranca_orgao, db, dinheiro, medicoes, rm, sincronizacao_rm
 
 REGRA = "conciliacao_historica"
 CONFIANCA = 0.85
@@ -51,6 +51,11 @@ def _data(s) -> datetime.date | None:
         return datetime.date.fromisoformat(str(s)[:10]) if s else None
     except ValueError:
         return None
+
+
+def _nome(m) -> str:
+    """Como o relatorio diz a medicao: quem confere o ensaio precisa saber quais mudam, nao so' quantas."""
+    return f"{m['numero_instrumento']}: {medicoes.nome_medicao(m['numero'], m['tipo']).lower()} ({m['competencia']})"
 
 
 def _medicoes_do_legado(conn) -> list[dict]:
@@ -93,12 +98,15 @@ def _livres_do_banco(conn, extras: dict[int, frozenset[str]]) -> list[dict]:
     """Issue #598: so' nota de cobranca ao orgao (a regra do a receber, #563); nota de fornecedor (2.2.15), de pessoa
     fisica (2.2.10) ou sem tipo nao vira opcao. Aqui a nota ainda nao tem obra: vem a de todo tipo que e' cobranca em
     alguma (`cobranca_orgao.tipos_buscados`), com o tipo, e `conciliar` so' a oferece a' medicao do contrato em que
-    ela e' cobranca (`cobranca_orgao.e_cobranca`, docs/adr/0015)."""
+    ela e' cobranca (`cobranca_orgao.e_cobranca`, docs/adr/0015). A nota desligada a' mao nao volta sozinha: vale o
+    filtro do casador da rodada (`sincronizacao_rm._SQL_DESFEITA_A_MAO`)."""
     tipos = cobranca_orgao.tipos_buscados(extras)
     return [dict(r) for r in conn.execute(f"""
         SELECT id, coligada, centro_custo, emissao, valor_centavos, codtmv FROM notas_fiscais n
         WHERE idmov IS NOT NULL AND situacao='ativa' AND emissao IS NOT NULL AND codtmv IN ({','.join('?' * len(tipos))})
-          AND NOT EXISTS (SELECT 1 FROM nf_alocacoes a WHERE a.nota_id=n.id AND a.desfeita_em IS NULL)""", tipos)]
+          AND NOT EXISTS (SELECT 1 FROM nf_alocacoes a WHERE a.nota_id=n.id AND a.desfeita_em IS NULL)
+          AND NOT {sincronizacao_rm._SQL_DESFEITA_A_MAO.format(nota='n.id')}""",
+        (*tipos, sincronizacao_rm.MOTIVO_A_MAO + "%"))]
 
 
 def _livres_do_rm(conn, linhas: list[dict], extras: dict[int, frozenset[str]]) -> list[dict]:
@@ -123,7 +131,7 @@ def _livres_do_rm(conn, linhas: list[dict], extras: dict[int, frozenset[str]]) -
 def conciliar(conn, usuario_id: int, ensaio: bool, antigas: tuple[list, list] | None = None) -> dict:
     rel = {"ensaio": ensaio, "legado_sem_nota": 0, "ligadas": 0, "recebidas": 0, "ligadas_em_aberto": 0,
            "ambiguas": 0, "sem_nota": 0, "sem_protocolo_ou_valor": 0, "antes_do_rm": 0, "obra_sem_centro": 0,
-           "por_obra": {}}
+           "por_obra": {}, "medicoes": []}
     try:
         with db.mutacao(conn):
             meds = _medicoes_do_legado(conn)
@@ -180,12 +188,16 @@ def conciliar(conn, usuario_id: int, ensaio: bool, antigas: tuple[list, list] | 
                     rel["ambiguas"] += 1
                     por_obra[obra]["ambiguas"] += 1
                     continue
+                notas_ligadas = []
                 for nid in sorted(next(iter(unicas))):
                     if antigas is not None:          # nota antiga: entra no banco so' agora, com as baixas dela
                         chave, nid = nid, sincronizacao_rm._upsert_nf(conn, linha_da[nid])
                         for b in baixas_de.get(chave, []):
                             sincronizacao_rm._upsert_baixa(conn, b)
                     sincronizacao_rm.alocar(conn, usuario_id, nid, m["id"], "detectado", CONFIANCA, REGRA)
+                    n = conn.execute("SELECT numero, valor_centavos FROM notas_fiscais WHERE id=?", (nid,)).fetchone()
+                    notas_ligadas.append(f"NF {n['numero']} ({dinheiro.format_brl(n['valor_centavos'])})")
+                rel["medicoes"].append(f"{_nome(m)} ← {' + '.join(notas_ligadas)}")
                 ligadas.append(m)
                 rel["ligadas"] += 1
                 por_obra[obra]["ligadas"] += 1
@@ -236,13 +248,20 @@ def recebidas_a_mao(conn) -> set[int]:
 
 
 def cortar(conn, usuario_id: int, data_corte: str, ensaio: bool) -> dict:
-    datetime.date.fromisoformat(data_corte)
-    rel = {"ensaio": ensaio, "data": data_corte, "fechadas": 0, "com_nota": 0, "valor_centavos": 0, "por_obra": {}}
+    """Fecha as medicoes do legado protocoladas ate' a data. A medicao com o recebimento ja' desfeito pela correcao de
+    cadastro fica de fora (`recebimento_desfeito`: quantas): ha' documento de que ela nao foi paga."""
+    # "20260922" tambem e' data para o `fromisoformat`, mas no SQL a comparacao e' de texto: vale a forma com hifens
+    data_corte = datetime.date.fromisoformat(data_corte).isoformat()
+    rel = {"ensaio": ensaio, "data": data_corte, "fechadas": 0, "com_nota": 0, "recebimento_desfeito": 0,
+           "valor_centavos": 0, "por_obra": {}, "medicoes": []}
     motivo = MOTIVO_CORTE.format(data=datetime.date.fromisoformat(data_corte).strftime("%d/%m/%Y"))
     try:
         with db.mutacao(conn):
             linhas = conn.execute("""
-                SELECT m.id, m.valor_protocolado_centavos v, c.numero_instrumento obra,
+                SELECT m.id, m.valor_protocolado_centavos v, c.numero_instrumento, m.numero, m.tipo, m.competencia,
+                       EXISTS (SELECT 1 FROM audit_log a WHERE a.entidade='medicao' AND a.entidade_id=CAST(m.id AS TEXT)
+                               AND a.acao='medicao.estado'
+                               AND json_extract(a.depois, '$.recebimento_desfeito') IS NOT NULL) desfeito,
                        EXISTS (SELECT 1 FROM nf_alocacoes a WHERE a.medicao_id=m.id AND a.desfeita_em IS NULL) com_nota
                 FROM medicoes m JOIN contratos c ON c.id=m.contrato_id
                 WHERE m.estado IN ('protocolada', 'nf_emitida') AND COALESCE(m.valor_protocolado_origem, '') <> 'espelho'
@@ -255,11 +274,16 @@ def cortar(conn, usuario_id: int, data_corte: str, ensaio: bool) -> dict:
                 # issue #589 (revisor da PR #608): o reajuste negativo absorvido fecha com a execucao, nunca sozinho
                 if medicoes.absorvida(conn, r["id"]):
                     continue
+                if r["desfeito"]:
+                    rel["recebimento_desfeito"] += 1
+                    continue
                 medicoes.mudar_estado(conn, usuario_id, r["id"], "recebida", motivo, None, origem="corte")
                 rel["fechadas"] += 1
                 rel["com_nota"] += 1 if r["com_nota"] else 0
-                rel["valor_centavos"] += medicoes.valor_do_par(conn, r["id"], r["v"]) or 0
-                por_obra[r["obra"]] += 1
+                valor = medicoes.valor_do_par(conn, r["id"], r["v"]) or 0
+                rel["valor_centavos"] += valor
+                rel["medicoes"].append(f"{_nome(r)}, {dinheiro.format_brl(valor)}" + (", com nota ligada" if r["com_nota"] else ""))
+                por_obra[r["numero_instrumento"]] += 1
             rel["por_obra"] = dict(sorted(por_obra.items()))
             if ensaio:
                 raise _Ensaio(rel)

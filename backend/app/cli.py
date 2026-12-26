@@ -28,6 +28,7 @@ CONSULTA_NF_ANTIGA, CONSULTA_BAIXA_ANTIGA = "DASH12", "DASH13"
 def _legado(args) -> int:
     """`legado remapear [--ensaio]`: estados do legado para a maquina do espelho (bloco 3). Roda `db.migrate`
     ANTES, para o remapeamento valer com o banco ja' na migracao 021 e com o servico ainda parado."""
+    from app import tempo
     conn = db.get_conn()
     try:
         db.migrate(conn)
@@ -38,9 +39,14 @@ def _legado(args) -> int:
         rel = legado.remapear(conn, u["id"], ensaio=args.ensaio)
     finally:
         conn.close()
+    if rel.get("ja_feito_em"):
+        print(f"JÁ FEITO em {tempo.iso_utc(rel['ja_feito_em'])}: o remapeamento é um ato só e nada foi gravado")
+        return 0
     print("ENSAIO (nada foi gravado)" if rel["ensaio"] else "APLICADO")
     for chave in ("nf_emitida_para_protocolada", "prevista_sem_valor_cancelada", "recebida_mantida"):
         print(f"  {chave}: {rel[chave]}")
+    for linha in rel["medicoes"]:
+        print(f"    {linha}")
     return 0
 
 
@@ -440,8 +446,12 @@ def _conciliacao(args) -> int:
         print("ENSAIO (nada foi gravado)" if rel["ensaio"] else "APLICADO")
         print(f"  corte em {rel['data']}: {rel['fechadas']} medições fechadas como recebidas "
               f"({rel['com_nota']} com nota ligada), R$ {rel['valor_centavos'] / 100:,.2f} cheio")
+        if rel["recebimento_desfeito"]:
+            print(f"  {rel['recebimento_desfeito']} ficam fora: o recebimento delas foi desfeito pela correção de cadastro")
         for obra, n in rel["por_obra"].items():
             print(f"    {obra}: {n}")
+        for linha in rel["medicoes"]:
+            print(f"    fecha {linha}")
         return 0
     antigas = None
     if args.acao == "antiga":
@@ -471,6 +481,8 @@ def _conciliacao(args) -> int:
         print(f"  {chave}: {rel[chave]}")
     for obra, cont in rel["por_obra"].items():
         print(f"    {obra}: " + ", ".join(f"{k} {v}" for k, v in sorted(cont.items())))
+    for linha in rel["medicoes"]:
+        print(f"    liga {linha}")
     return 0
 
 

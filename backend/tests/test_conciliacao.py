@@ -1,7 +1,7 @@
 """Conciliacao dos recebidos do legado: nota do RM ligada a medicao antiga so' quando inequivoca."""
 import json
 
-from app import conciliacao, medicoes, sincronizacao_rm
+from app import cli, conciliacao, correcao_medicoes, medicoes, sincronizacao_rm
 from tests.test_rm import _baixa, _medicao, _nf, _simulador, cid, conn  # noqa: F401 (fixtures)
 
 EMISSAO = "2025-04-10T00:00:00-04:00"
@@ -206,3 +206,47 @@ def test_corte_com_a_execucao_fora_deixa_o_reajuste_absorvido_com_ela(conn, cid,
     rel = conciliacao.cortar(conn, 1, "2026-09-22", ensaio=False)
     assert (rel["fechadas"], rel["valor_centavos"]) == (1, 500_00)
     assert [medicoes.detalhe(conn, m)["estado"] for m in (ex, rj, antiga)] == ["protocolada", "protocolada", "recebida"]
+
+
+def _corrigir(conn, **op):
+    rel = correcao_medicoes.executar(conn, 1, [{"fonte": "documento de exemplo", **op}], ensaio=False)
+    assert rel["feitos"] == 1, rel
+
+
+def test_rodar_de_novo_nao_religa_a_nota_que_a_correcao_desligou(conn, cid, tmp_path):
+    """A nota desligada a' mao so' volta por quem confere o documento, aqui como no casador da rodada."""
+    mid = _medicao(conn, cid, 12, 500_01, comp="2025-03")
+    _carregar(conn, tmp_path, [_nf(100, 500.01, emissao=EMISSAO)], [])
+    rel = conciliacao.conciliar(conn, 1, ensaio=True)
+    assert len(rel["medicoes"]) == 1 and "medição 12 de execução (2025-03)" in rel["medicoes"][0]
+    assert "NF 0000000100" in rel["medicoes"][0] and "R$ 500,01" in rel["medicoes"][0], rel["medicoes"]
+    assert conciliacao.conciliar(conn, 1, ensaio=False)["ligadas"] == 1
+    _corrigir(conn, operacao="desligar_nf", medicao_id=mid, nf=100)
+    rel = conciliacao.conciliar(conn, 1, ensaio=False)
+    assert (rel["ligadas"], rel["sem_nota"]) == (0, 1) and medicoes.detalhe(conn, mid)["notas"] == []
+
+
+def test_corte_de_novo_nao_fecha_a_medicao_com_recebimento_desfeito(conn, cid, tmp_path, capsys):
+    desfeita, outra = _medicao(conn, cid, 1, 500_01, comp="2025-03"), _medicao(conn, cid, 2, 700_03, comp="2025-04")
+    rel = conciliacao.cortar(conn, 1, "2026-09-22", ensaio=True)
+    assert rel["fechadas"] == 2 and ["medição 1 de execução (2025-03)" in x for x in rel["medicoes"]] == [True, False]
+    assert conciliacao.cortar(conn, 1, "2026-09-22", ensaio=False)["fechadas"] == 2
+    for mid in (desfeita, outra):
+        _corrigir(conn, operacao="desfazer_recebimento", medicao_id=mid, motivo="a carta de cobrança ainda a cobra")
+    nova = _medicao(conn, cid, 3, 900_01, comp="2025-05")
+    rel = conciliacao.cortar(conn, 1, "2026-09-22", ensaio=False)
+    assert (rel["fechadas"], rel["recebimento_desfeito"]) == (1, 2)
+    assert [medicoes.detalhe(conn, m)["estado"] for m in (desfeita, outra, nova)] == ["protocolada", "protocolada", "recebida"]
+    assert cli.main(["conciliacao", "corte", "--data", "2026-09-22", "--ensaio", "--usuario", conn.execute(
+        "SELECT email FROM usuarios WHERE id=1").fetchone()[0]]) == 0
+    assert "2 ficam fora: o recebimento delas foi desfeito pela correção de cadastro" in capsys.readouterr().out
+
+
+def test_corte_le_a_data_sem_hifen_como_a_mesma_data(conn, cid, tmp_path):
+    antiga = _medicao(conn, cid, 1, 500_01, comp="2025-03")
+    depois = _medicao(conn, cid, 2, 700_03, comp="2025-04")
+    conn.execute("UPDATE medicao_protocolos SET data='2026-12-20' WHERE medicao_id=?", (depois,))
+    conn.commit()
+    rel = conciliacao.cortar(conn, 1, "20260922", ensaio=False)
+    assert (rel["data"], rel["fechadas"]) == ("2026-09-22", 1)
+    assert [medicoes.detalhe(conn, m)["estado"] for m in (antiga, depois)] == ["recebida", "protocolada"]
