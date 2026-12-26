@@ -48,7 +48,10 @@ GRANDE_DEMAIS = "a planilha é grande demais para o modelo"
 _DATA = re.compile(r"(?<![0-9/])([0-9]{1,2})/([0-9]{1,2})/([0-9]{4}|[0-9]{2})(?!/?[0-9])")
 # o que cerca as datas lidas, para saber se a ultima e' mesmo o fim do periodo (`_fim_do_periodo`)
 _OUTRA_DATA = re.compile(r"(?<![0-9])[0-9]{1,2}\s*(?:[/.\-]\s*(?:0?[1-9]|1[0-2])(?![0-9])|de\s+[a-zç]{3})", re.IGNORECASE)
-_COMECO_SEM_ANO = re.compile(r"[0-9]{1,2}/[0-9]{1,2}\s*(?:a|à|ate|até|-|–)\s*$", re.IGNORECASE)     # "01/04 a" 30/04/2026
+# "01/04 a" 30/04/2026, "01 a" 30/04/2026: a data lida ja' e' o fim
+_COMECO_SEM_ANO = re.compile(r"[0-9]{1,2}(?:/[0-9]{1,2}[\s/]*(?:a|à|ao|ate|até|e|-|–|—)|[º°]?\s*(?:a|à|ao|ate|até))\s*$", re.IGNORECASE)
+# o que liga o comeco ao fim
+_ENTRE_DATAS = re.compile(r"[\s/]*(?:a|à|ao|ate|até|e|-|–|—)?\s*(?:o\s+)?(?:dia\s+)?", re.IGNORECASE)
 _SO_COMECO = re.compile(r"\b(?:partir|desde|in[ií]cio)\b", re.IGNORECASE)
 
 
@@ -70,13 +73,17 @@ def _texto(v) -> str:
 
 def _fim_do_periodo(texto: str) -> re.Match | None:
     """A ultima data lida, se ela e' o fim do periodo. Com o comeco e o fim lidos, o resto e' observacao ("- 30 dias"),
-    salvo se parece outra data ("e 25/09"). Com uma data so', qualquer coisa depois dela pode ser o fim escrito de outro
-    jeito ("a 25/09", "a setembro/2026", "a"): a do comeco daria o mes anterior, calada, e a pessoa digita."""
+    salvo se traz outra data ("e 25/09", "(rev. 10/05/26)"): a leitura nao sabe qual e' o fim. Por isso o periodo tem no
+    maximo duas datas, uma logo depois da outra. Com uma data so', qualquer coisa depois dela pode ser o fim escrito de
+    outro jeito ("a 25/09", "a setembro/2026", "a"). O mes sairia errado, calado; assim a pessoa digita."""
     datas = list(_DATA.finditer(texto))
-    if not datas:
+    if not datas or len(datas) > 2:
         return None
-    antes, depois = texto[:datas[-1].start()], texto[datas[-1].end():]
-    if len(datas) > 1 or _COMECO_SEM_ANO.search(antes):
+    antes, depois = texto[:datas[0].start()], texto[datas[-1].end():]
+    if len(datas) == 2 and (_COMECO_SEM_ANO.search(antes)       # "01/04 a 30/04/2026 - 10/05/26": a primeira ja' e' o fim
+                            or not _ENTRE_DATAS.fullmatch(texto[datas[0].end():datas[1].start()])):
+        return None
+    if len(datas) == 2 or _COMECO_SEM_ANO.search(antes):
         return None if _OUTRA_DATA.search(depois) else datas[-1]
     return None if depois.strip(" .,;)\t\r\n\xa0") or _SO_COMECO.search(antes) else datas[-1]
 
