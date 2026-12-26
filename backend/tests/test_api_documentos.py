@@ -182,9 +182,9 @@ def test_folha_que_sai_do_mes_certo_diz_de_onde_saiu(client_admin, monkeypatch):
         assert r.status_code == 201
         return r.json()["saiu_de"]
     assert anexa("outubro", "2026-10") is None
-    assert anexa("outubro", "2026-11") == {"competencia": "2026-10"}
+    assert anexa("outubro", "2026-11") == {"competencia": "2026-10", "entidade": None}
     assert anexa("novembro", "2026-11") is None
-    assert anexa("outubro", "2026-10") == {"competencia": "2026-11"}
+    assert anexa("outubro", "2026-10") == {"competencia": "2026-11", "entidade": None}
     assert anexa("novembro de novo", "2026-11") is None and anexa("novembro", "2026-11") is None    # o mesmo mes
     e = next(x for x in client_admin.get("/api/documentos").json()["empresas"] if x["entidade_id"] == 1)
     assert {x["competencia"] for x in e["regularidades_anexadas"]} == {"2026-10", "2026-11"}

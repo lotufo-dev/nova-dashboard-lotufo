@@ -142,10 +142,21 @@ def test_folha_anexada_no_mes_certo_sai_do_mes_errado(conn):
     assert documentos.situacao_regularidade(conn, 1, D(2026, 9, 23))["situacao"] == "atrasada"
     julho = _folha(conn, "2026-07", "b")
     assert documentos.regularidade_vigente(conn, 1)["id"] == julho
+
+
+def test_folha_anexada_na_empresa_certa_sai_da_errada(conn):
+    """A folha salva na empresa errada: anexada na certa, deixa de valer na errada, que iria ao orgao com ela."""
     _consorcio(conn)
-    outra = documentos.registrar_regularidade(conn, 1, 2, "2026-08", "regularidades/a.pdf", "a" * 64, 10, None)
-    assert documentos.regularidade_vigente(conn, 1)["id"] == julho      # o arquivo em outra empresa nao mexe nesta
-    assert documentos.regularidade_vigente(conn, 2)["id"] == outra
+
+    def anexa(entidade, competencia, letra):
+        return documentos.registrar_regularidade(conn, 1, entidade, competencia, f"regularidades/{letra}.pdf", letra * 64, 10, None)
+    setembro, errada = anexa(2, "2026-06", "a"), anexa(2, "2026-07", "b")
+    assert documentos.regularidade_vigente(conn, 2)["id"] == errada and documentos.saiu_de(conn, errada) is None
+    certa = anexa(1, "2026-07", "b")
+    assert documentos.regularidade_vigente(conn, 1)["id"] == certa
+    assert documentos.regularidade_vigente(conn, 2)["id"] == setembro       # volta a valer a que a empresa tinha
+    assert documentos.saiu_de(conn, certa) == {"competencia": "2026-07", "entidade": "Complexo Leblon"}
+    assert conn.execute("SELECT COUNT(*) FROM regularidades").fetchone()[0] == 3
 
 
 def test_mes_corrente_da_folha_so_com_o_cabecalho_do_pdf(conn, monkeypatch):

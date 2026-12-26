@@ -342,11 +342,10 @@ def conferir_empresa_da_folha(conn, entidade_id: int, pdf: bytes) -> None:
                          "confira o arquivo ou a empresa")
 
 
-# Regularidade append-only: desfazer um engano e' anexar de novo. O mesmo arquivo e' a folha de UM mes, e vale o ultimo
-# anexo dele na empresa: a folha anexada no mes certo sai do mes errado, e a anexada de novo volta a ser a do mes. As
-# linhas trocadas ficam na tabela e na auditoria.
-_ULTIMO_ANEXO = ("NOT EXISTS (SELECT 1 FROM regularidades d WHERE d.entidade_id=r.entidade_id AND d.sha256=r.sha256 "
-                 "AND d.id>r.id)")
+# Regularidade append-only: desfazer um engano e' anexar de novo. O mesmo arquivo e' a folha de UMA empresa e de UM mes,
+# e vale o ultimo anexo dele: a folha anexada na empresa e no mes certos sai dos errados, e a anexada de novo volta a
+# ser a do mes. As linhas trocadas ficam na tabela e na auditoria.
+_ULTIMO_ANEXO = "NOT EXISTS (SELECT 1 FROM regularidades d WHERE d.sha256=r.sha256 AND d.id>r.id)"
 
 
 def conferir_regularidade(conn, entidade_id: int, competencia: str, lida_no_pdf: bool = False) -> None:
@@ -391,12 +390,16 @@ def registrar_regularidade(conn, usuario_id: int, entidade_id: int, competencia:
 
 
 def saiu_de(conn, regularidade_id: int) -> dict | None:
-    """De onde o anexo `regularidade_id` tirou o arquivo: o mes em que ele valia ate' ali (`_ULTIMO_ANEXO`). None quando
-    o arquivo e' novo ou foi anexado de novo no mesmo mes."""
-    r = conn.execute("SELECT r.competencia AS agora, d.competencia FROM regularidades r JOIN regularidades d "
-                     "ON d.entidade_id=r.entidade_id AND d.sha256=r.sha256 AND d.id<r.id WHERE r.id=? "
-                     "ORDER BY d.id DESC LIMIT 1", (regularidade_id,)).fetchone()
-    return None if r is None or r["competencia"] == r["agora"] else {"competencia": r["competencia"]}
+    """De onde o anexo `regularidade_id` tirou o arquivo: o mes e a empresa (`entidade`, None quando e' a mesma) em que
+    ele valia ate' ali (`_ULTIMO_ANEXO`). None quando o arquivo e' novo ou foi anexado de novo no mesmo lugar."""
+    r = conn.execute("SELECT d.competencia, d.entidade_id, d.competencia=r.competencia AS mesmo_mes, "
+                     "d.entidade_id=r.entidade_id AS mesma_empresa FROM regularidades r JOIN regularidades d "
+                     "ON d.sha256=r.sha256 AND d.id<r.id WHERE r.id=? ORDER BY d.id DESC LIMIT 1",
+                     (regularidade_id,)).fetchone()
+    if r is None or (r["mesmo_mes"] and r["mesma_empresa"]):
+        return None
+    return {"competencia": r["competencia"],
+            "entidade": None if r["mesma_empresa"] else _nome(entidades.detalhe(conn, r["entidade_id"]))}
 
 
 def regularidade_vigente(conn, entidade_id: int) -> dict | None:

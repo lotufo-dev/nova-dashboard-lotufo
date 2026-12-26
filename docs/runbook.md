@@ -971,8 +971,8 @@ e validade iguais ao nome do arquivo; o 23º (falência da consorciada A) difere
 não desconta. **Regularidade do mês**
 (pacote do DP: folha, SEFIP/eSocial, INSS): anexar por empresa e competência; a partir do dia 10 o esperado é
 a competência de dois meses antes (antes do dia 10, três meses antes ainda serve); o nome `MMAAAA - ...pdf`
-pré-preenche a competência. Folha errada se corrige anexando a certa: o mesmo arquivo vale só no último mês em que foi
-anexado (a janela diz de que mês ele saiu), e no mesmo mês vale o último anexado; mês que ainda não acabou só entra lido do cabeçalho.
+pré-preenche a competência. Folha errada se corrige anexando a certa: o mesmo arquivo vale só na última empresa e no último mês em
+que foi anexado (a janela diz de onde ele saiu), e no mesmo mês vale o último anexado; mês que ainda não acabou só entra lido do cabeçalho.
 **ZIP**: um por empresa, com as vigentes na data escolhida
 (`Certidoes - <Empresa> - <data>.zip`, arquivos `<Empresa> - <TIPO> - <validade>.pdf`).
 
