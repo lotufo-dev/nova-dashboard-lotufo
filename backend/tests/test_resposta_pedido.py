@@ -4,7 +4,7 @@ dono de 16/12/2026: qualquer mensagem) fecham o pedido; "Reabrir" o devolve. Tud
 import json
 import threading
 
-from app import arquivos, correio, db, graph, registro_envios, respostas_orgao
+from app import arquivos, correio, db, falhas_envio, graph, registro_envios, respostas_orgao
 from tests.test_api_planilha_envio import _linha, _medicao, _planilha, _resposta_simulada, api  # noqa: F401 (fixture)
 from tests.test_classificacao_resposta import _classificar, _com_quem, _respondida
 from tests.test_envio_reserva import CorreioFalso
@@ -242,6 +242,27 @@ def test_resposta_que_nao_saiu_some_de_envios_quando_o_pedido_e_respondido_por_f
     assert nao_enviados() == []
     assert cl.post(f"{url}/reabrir").status_code == 200         # o pedido volta: a resposta continua sem sair
     assert nao_enviados() == ["resposta_pedido"]
+
+
+def test_minha_conta_nao_conta_o_email_que_se_resolveu_por_fora(api, tmp_path, monkeypatch):
+    """A conta segue recusada: Minha conta para de contar o e-mail junto com Envios e o sino."""
+    cl, cid, _ = api
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path / "tokens"))
+    (tmp_path / "tokens").mkdir()
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    _anexar(cl, mid, rid)
+    _, corpo = _previa(cl, mid, rid)
+    url = f"/api/medicoes/{mid}/respostas-orgao/{rid}"
+    with monkeypatch.context() as m:
+        m.setattr(correio, "cliente", CorreioFalso(falha=graph.TokenRecusado("a Microsoft recusou")))
+        assert cl.post(f"{url}/resposta", json=corpo).status_code == 422
+    c = db.get_conn()
+    uid = falhas_envio.abertas(c)[0]["usuario_id"]
+    assert falhas_envio.situacao(c, uid)["nao_enviados"] == 1
+    assert cl.post(f"{url}/respondi-por-fora", json={"dia": "2026-11-11"}).status_code == 200
+    s = falhas_envio.situacao(c, uid)
+    assert s["recusada_em"] and s["nao_enviados"] == 0
+    c.close()
 
 
 def test_mensagem_mandada_pelo_outlook_na_conversa_fecha_o_pedido(api, tmp_path):

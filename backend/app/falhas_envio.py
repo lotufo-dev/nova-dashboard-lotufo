@@ -155,8 +155,8 @@ def situacao(conn, usuario_id: int, arquivo_token=None) -> dict:
     if em is None:
         return {"recusada_em": None, "nao_enviados": 0, "cobrancas": 0}
     desde = em.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    linhas = conn.execute("SELECT tipo FROM envios_falhos WHERE usuario_id=? AND resolvido_em IS NULL AND ultima_em >= ?",
-                          (usuario_id, desde)).fetchall()
+    linhas = [f for f in abertas(conn) if f["usuario_id"] == usuario_id and f["ultima_em"] >= desde
+              and not superada(conn, f)]                    # a mesma conta de Envios e do sino
     return {"recusada_em": tempo.para_local(em).isoformat(timespec="seconds"), "nao_enviados": len(linhas),
             "cobrancas": sum(1 for r in linhas if r["tipo"] == COBRANCA)}
 
