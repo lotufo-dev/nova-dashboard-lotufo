@@ -602,13 +602,16 @@ describe("Criar o ofício", () => {
   it("recusado, o motivo aparece junto do botão e o número digitado fica", async () => {
     api.mockRejectedValue(new ApiErro(409, "Já existe um pleito aberto deste ciclo"));
     const { aoCriar } = abrir();
-    fireEvent.click(botao("Criar ofício"));
+    const numero = screen.getByLabelText("Nº do ofício (CT)") as HTMLInputElement;
+    numero.focus();
+    fireEvent.submit(screen.getByRole("form", { name: "Novo ofício" }));
+    act(() => numero.blur());                     // o navegador tira o foco do campo que se desliga
     const recusa = await screen.findByRole("alert");
     expect(recusa.textContent).toBe("Já existe um pleito aberto deste ciclo");
     expect(recusa.nextElementSibling!.contains(botao("Criar ofício"))).toBe(true);
-    const numero = screen.getByLabelText("Nº do ofício (CT)") as HTMLInputElement;
     expect(numero.value).toBe("301");
     expect(numero.closest("fieldset")!.disabled).toBe(false);
+    expect(document.activeElement).toBe(numero);  // para corrigir de onde se apertou Enter
     expect(aoCriar).not.toHaveBeenCalled();
   });
 });

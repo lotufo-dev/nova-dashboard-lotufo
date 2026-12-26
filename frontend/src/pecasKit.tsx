@@ -784,7 +784,7 @@ export function Parada({ dias, apoio, tom, apoioRuim, semData, nada }: {
 
 // as pecas de formulario e de filtro moram em pecasKitCampos.tsx; a tela importa tudo daqui
 export {
-  Campo, Dica, Escolha, Filtros, Marcar, Procura, Segmentos, Seletor, Soltar, VeuSoltar,
+  Campo, Dica, Escolha, Filtros, Marcar, Procura, Segmentos, Seletor, Soltar, Trava, VeuSoltar,
   type GrupoFiltro, type OpcaoEscolha, type OpcaoSeletor, type PosicaoDica, type Segmento,
 } from "./pecasKitCampos";
 

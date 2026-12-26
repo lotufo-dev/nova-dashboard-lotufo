@@ -12,7 +12,7 @@ import { desfechoDoPedido, linhaDoTempo, type InstrumentoPrazo } from "./obra";
 import type { Cabecalho, Ficha } from "./obraDados";
 import { PecaAndamento, textoDoPrazo, TOM_DO_NIVEL } from "./ObraPagina";
 import {
-  Aviso, CabecaCartao, Campo, Carregando, Escolha, Falha, Janela, Pares, Selo, Soltar, Vazio, type TomSelo,
+  Aviso, CabecaCartao, Campo, Carregando, Escolha, Falha, Janela, Pares, Selo, Soltar, Trava, Vazio, type TomSelo,
 } from "./pecasKit";
 import Reajuste from "./Reajuste";
 import type { Ir } from "./rota";
@@ -212,7 +212,7 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar }: {
         <Botao tom="cheio" ocupado={envio.enviando} gerundio={envio.texto} disabled={!pronto} onClick={() => void gravar()}>Registrar envio</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
-        <fieldset className="k-form__trava" disabled={envio.enviando}>
+        <Trava fechada={envio.enviando}>
           <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : undefined}>
             <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
           </Campo>
@@ -235,7 +235,7 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar }: {
               <span className="k-anexo-arquivo__acoes"><button type="button" className="k-link" onClick={() => setArquivo(null)}>Remover</button></span>
             </div>
           ) : <Soltar rotulo="PDF da carta enviada (opcional)" variante="linha" texto="Solte aqui o PDF enviado ou clique para escolher (opcional)" aoEscolher={l => setArquivo(l[0] ?? null)} />}
-        </fieldset>
+        </Trava>
         <BarraDoEnvio envio={envio} depois="Arquivo enviado. Registrando…" />
         <FimDaJanela motivo={envio.erro} />
       </div>
@@ -288,7 +288,7 @@ export function JanelaCartaExterna({ contratoId, hoje, registradas = [], aoFecha
         <Botao tom="cheio" ocupado={envio.enviando} gerundio={envio.texto} disabled={!pronto} onClick={() => void gravar()}>Registrar carta</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
-        <fieldset className="k-form__trava" disabled={envio.enviando}>
+        <Trava fechada={envio.enviando}>
           <Escolha legenda="O que é a carta" nome="tipo-carta-externa" valor={tipo} aoMudar={setTipo} arranjo="coluna" opcoes={TIPOS_CARTA} />
           {tipo === "outro" ? (
             <Campo rotulo="Assunto" ajuda="O que a carta pede ou comunica.">
@@ -317,7 +317,7 @@ export function JanelaCartaExterna({ contratoId, hoje, registradas = [], aoFecha
               <span className="k-anexo-arquivo__acoes"><button type="button" className="k-link" onClick={() => setArquivo(null)}>Remover</button></span>
             </div>
           ) : <Soltar rotulo="PDF da carta enviada (opcional)" variante="linha" texto="Solte aqui o PDF enviado ou clique para escolher (opcional)" aoEscolher={l => setArquivo(l[0] ?? null)} />}
-        </fieldset>
+        </Trava>
         <BarraDoEnvio envio={envio} depois="Arquivo enviado. Registrando…" />
         <FimDaJanela motivo={envio.erro} />
       </div>
@@ -349,11 +349,11 @@ export function JanelaRemoverCarta({ carta, aoFechar, aoGravar }: { carta: Carta
         <Botao tom="perigo" ocupado={gravando} gerundio="Removendo…" disabled={!pronto} onClick={() => void gravar()}>Remover</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
-        <fieldset className="k-form__trava" disabled={gravando}>
+        <Trava fechada={gravando}>
           <Campo rotulo="Motivo" variante="area" ajuda={`${MIN_JUSTIFICATIVA} caracteres ou mais.`}>
             <textarea rows={3} maxLength={500} value={motivo} onChange={ev => setMotivo(ev.target.value)} />
           </Campo>
-        </fieldset>
+        </Trava>
         <FimDaJanela motivo={erro} />
       </div>
     </Janela>
@@ -397,7 +397,7 @@ export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
         <Botao tom="cheio" ocupado={gravando} gerundio="Registrando…" disabled={!pronto} onClick={() => void gravar()}>Registrar resposta</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
-        <fieldset className="k-form__trava" disabled={gravando}>
+        <Trava fechada={gravando}>
           <Campo rotulo="Resposta" variante="lista" ajuda={resultado ? EFEITO_DA_RESPOSTA[resultado] : undefined}>
             <select value={resultado} onChange={ev => setResultado(ev.target.value)}>
               <option value="">Escolha a resposta</option>
@@ -415,7 +415,7 @@ export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
           <Campo rotulo="Observação" variante="area" opcional>
             <textarea rows={3} maxLength={2000} value={texto} onChange={ev => setTexto(ev.target.value)} />
           </Campo>
-        </fieldset>
+        </Trava>
         <FimDaJanela motivo={erro} />
       </div>
     </Janela>

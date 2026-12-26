@@ -11,6 +11,23 @@ import { useMarcaDeslizante } from "./movimentoQueOrienta";
 
 const cx = (...partes: (string | false | null | undefined)[]) => partes.filter(Boolean).join(" ");
 
+// --------------------------------------------------------------------------------------------------------------- trava
+
+/** Os campos do formulario enquanto ele grava (.k-form__trava): todos desligados de uma vez. O navegador tira o foco do campo que
+ *  se desliga; ao destravar com o formulario ainda na tela (a recusa), ele volta a quem o tinha, para a pessoa corrigir de onde
+ *  apertou Enter, a nao ser que ja' esteja em outro lugar. */
+export function Trava({ fechada, children }: { fechada: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLFieldSetElement>(null);
+  const tinhaFoco = useRef<Element | null>(null);
+  // antes da pintura: e' nela que o navegador tira o foco do campo desligado
+  useLayoutEffect(() => {
+    const agora = document.activeElement;
+    if (fechada) tinhaFoco.current = ref.current?.contains(agora) ? agora : null;
+    else if (tinhaFoco.current instanceof HTMLElement && (!agora || agora === document.body)) tinhaFoco.current.focus();
+  }, [fechada]);
+  return <fieldset ref={ref} className="k-form__trava" disabled={fechada}>{children}</fieldset>;
+}
+
 // --------------------------------------------------------------------------------------------------------------- campo
 
 type PropsDoControle = {

@@ -12,7 +12,7 @@ import { compLonga } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { DocumentosDaAbertura, type GrupoDocumentos } from "./documentosAbertura";
-import { AnuncioCarga, Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Vazio, type TrechoCaminho } from "./pecasKit";
+import { AnuncioCarga, Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Trava, Vazio, type TrechoCaminho } from "./pecasKit";
 import { centavosDoTexto, mesCivil, type Registrada, type TipoPlanilha } from "./PlanilhaCarta";
 import { ir, medicaoDaBusca, parseRota, trocarBusca, type Busca, type Origem, type Rota } from "./rota";
 import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
@@ -963,9 +963,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
               <Aviso tom="ruim" papel="alert" titulo="O servidor recusou o registro">{recusa.replace(/\.?$/, ".")} Os dados preenchidos e os arquivos foram mantidos.</Aviso>
             </div>
           )}
-          <fieldset className="k-form__trava" disabled={registrando}>
+          <Trava fechada={registrando}>
             {planilha}
-          </fieldset>
+          </Trava>
           {efeito && <p className="k-texto nm-o-rodape nm-efeito"><IconeKit nome="info" className="k-icone--16 nm-efeito__icone" /> {efeito}</p>}
           <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
             <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoCancelar}>Cancelar</button>
@@ -1199,7 +1199,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
     <div className="k-grade k-grade--principal nm-grade">
       <form className="k-grade__principal k-pilha k-pilha--6 nm-col" noValidate aria-label="Emitir espelho direto" onSubmit={ev => { ev.preventDefault(); void conferir(); }}>
         {recusa && <div className="nm-o-alerta"><Aviso tom="ruim" papel="alert" titulo="O servidor recusou o espelho">{recusa.replace(/\.?$/, ".")} Os dados preenchidos foram mantidos.</Aviso></div>}
-        <fieldset className="k-form__trava" disabled={!!ocupado}>
+        <Trava fechada={!!ocupado}>
           <div className="k-form nm-o-planilha">
             <section className="k-cartao k-cartao--dividido" aria-labelledby="nm-t-espelho">
               <div className="k-cartao__cabeca">
@@ -1254,7 +1254,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
               </div>
             </section>
           </div>
-        </fieldset>
+        </Trava>
         <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
           <button type="button" className="k-botao k-botao--contorno" disabled={!!ocupado} onClick={aoCancelar}>Cancelar</button>
           <button type="submit" className="k-botao k-botao--cheio" disabled={lendo} aria-busy={ocupado === "conferir" || undefined}>
@@ -1374,7 +1374,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
     <div className="k-grade k-grade--principal nm-grade">
       <form className="k-grade__principal k-pilha k-pilha--6 nm-col" noValidate aria-label="Lançamento manual" onSubmit={ev => { ev.preventDefault(); registrar(); }}>
         {recusa && <div className="nm-o-alerta"><Aviso tom="ruim" papel="alert" titulo="O servidor recusou o registro">{recusa.replace(/\.?$/, ".")} Os dados preenchidos foram mantidos.</Aviso></div>}
-        <fieldset className="k-form__trava" disabled={registrando}>
+        <Trava fechada={registrando}>
           <div className="k-form nm-o-planilha">
             <section className="k-cartao k-cartao--dividido" aria-labelledby="nm-t-manual">
               <div className="k-cartao__cabeca"><div className="k-cartao__titulos">
@@ -1412,7 +1412,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
               </div>
             </section>
           </div>
-        </fieldset>
+        </Trava>
         {nOk && <p className="k-texto nm-o-rodape nm-efeito"><IconeKit nome="info" className="k-icone--16 nm-efeito__icone" /> Cria a <b>{ord(numero)} medição{tp}</b> como prevista; as notas e o protocolo entram na página dela.</p>}
         <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
           <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoCancelar}>Cancelar</button>

@@ -13,7 +13,7 @@ import PleitoPrevisao from "./PleitoPrevisao";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Botao } from "./medicaoKit";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
-import { Aviso, CabecaCartao, Campo, Janela, Selo } from "./pecasKit";
+import { Aviso, CabecaCartao, Campo, Janela, Selo, Trava } from "./pecasKit";
 
 // Fluxo do oficio (bloco 7): pleito de reajuste, pedido de prorrogacao e comunicacao de conclusao. Mesmo caminho
 // do protocolo (bloco 5), com um documento so': numero do oficio -> anexos -> carta -> assinado -> previa -> envio.
@@ -142,7 +142,7 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
   return (
     <form className="k-pilha k-pilha--4" onSubmit={criar} aria-label="Novo ofício">
       {dataBase && <p className="k-texto">Data-base <span className="k-num">{fmtCompetencia(dataBase)}</span></p>}
-      <fieldset className="k-form__trava" disabled={ocupado}>
+      <Trava fechada={ocupado}>
         {/* o formulario so' aparece depois do clique que o pediu: o foco vem para o primeiro campo */}
         <Campo rotulo="Nº do ofício (CT)" id={`oficio-${tipo}`} ajuda="Ex.: 301. O sistema completa a sigla e o ano.">
           {/* eslint-disable-next-line jsx-a11y/no-autofocus */}
@@ -166,7 +166,7 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
             </Campo>
           </>
         )}
-      </fieldset>
+      </Trava>
       {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
       <div className="k-botao-lista">
         <Botao type="submit" tom="cheio" ocupado={ocupado} gerundio="Criando…">Criar ofício</Botao>

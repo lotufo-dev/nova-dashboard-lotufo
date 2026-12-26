@@ -87,6 +87,7 @@ histórico; tela nova usa as peças do kit (`pecasKit.tsx`, `docs/identidade-vis
 | duas a quatro vistas do mesmo dado ("Gráfico \| Tabela") | `Segmentos` (não muda de página; isso é `Abas`) |
 | buscar dentro da lista | `Procura` (o ✕ "Limpar a busca" volta o foco ao campo) |
 | campo de formulário | `Campo` em volta do `input`/`select`/`textarea` (rótulo, `ajuda`, `erro` com `role="alert"`, `aviso`, `certo`, `variante`, `prefixo`/`sufixo`, `obrigatorio`/`opcional`) |
+| os campos do formulário enquanto ele grava | `Trava` (`fechada`) em volta deles: desliga todos de uma vez e, na recusa, devolve o foco a quem o tinha |
 | marcar uma opção sim/não; escolher uma de 2 a 5 à vista | `Marcar` (`misto` para "algumas"); `Escolha` (`cartao` com a frase da consequência) |
 | anexar arrastando ou clicando | `Soltar` (`compacta`, `linha`); o véu da página inteira é `VeuSoltar` |
 | situação de uma linha | `Selo` com `tom` (`bom`, `ruim`, `alerta`, `info`, `neutro`; o glifo vem com o tom, e o neutro nunca tem); `acao` só no farol de obra; `pequeno` na tabela; `aoClicar` no selo que filtra (`aria-pressed` sempre) |

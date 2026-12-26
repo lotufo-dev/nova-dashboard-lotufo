@@ -11,7 +11,7 @@ import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Botao } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
 import { partesDoEnvio, pleitoEmLinha } from "./Prazos";
-import { Aviso, CabecaCartao, Campo, Carregando, Falha, Selo, Vazio, type TomSelo } from "./pecasKit";
+import { Aviso, CabecaCartao, Campo, Carregando, Falha, Selo, Trava, Vazio, type TomSelo } from "./pecasKit";
 
 // O Reajuste da aba Prazos e reajuste da obra (bloco 7; spec §7.2), no kit (prototipo final-kit da Obra, 03/12/2026):
 // um cartao por data-base, com ancora (`#db-2023-01`): o ciclo corrente (situacao, apostilamento, resposta do orgao), os
@@ -141,7 +141,7 @@ function FormResposta({ pleito, anulavel, aoGravar, aoCancelar }: { pleito: Plei
   }
   return (
     <form className="k-form" onSubmit={gravar} aria-label={`Resposta do órgão ao pleito ${pleito.numero_oficio ?? "sem número"}`}>
-      <fieldset className="k-form__trava" disabled={gravando}>
+      <Trava fechada={gravando}>
         <div className="k-form__grade k-form__grade--2">
           <Campo rotulo="Resposta" variante="lista">
             <select id={`${id}-resultado`} value={resultado} required
@@ -163,7 +163,7 @@ function FormResposta({ pleito, anulavel, aoGravar, aoCancelar }: { pleito: Plei
             <textarea id={`${id}-texto`} rows={2} maxLength={2000} value={texto} onChange={e => setTexto(e.target.value)} required />
           </Campo>
         </div>
-      </fieldset>
+      </Trava>
       {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
       <div className="k-botao-lista">
         <Botao pequeno onClick={aoCancelar} disabled={gravando}>Cancelar</Botao>
