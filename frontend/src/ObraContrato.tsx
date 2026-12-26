@@ -40,7 +40,7 @@ function useLer<T>(url: string): T | null | undefined {
 
 /** Uma linha de Instrumentos: data, nome, efeito, delta do valor e situacao. */
 export function linhaDoInstrumento(l: LinhaInstrumento): { data: string | null; nome: string; numero: string; efeito: string[]; delta: number | null;
-  situacao: "assinado" | "andamento" | "cancelado" | "retroativo" | null } {
+  situacao: "assinado" | "andamento" | "cancelado" | "retroativo" | null; corrigido: AditivoApi["corrigido"] } {
   if (l.de === "cadastro") {
     const i = l.instrumento;
     const ef: string[] = [];
@@ -50,14 +50,15 @@ export function linhaDoInstrumento(l: LinhaInstrumento): { data: string | null; 
       if (typeof i.dados.eficacia === "string") ef.push(`eficácia ${data(i.dados.eficacia)}`);
       if (typeof i.dados.data_base === "string") ef.push(`data-base ${fmtCompetencia(i.dados.data_base.slice(0, 7))}`);
     }
-    return { data: i.data, nome: TIPO_CADASTRO[i.tipo] ?? i.tipo, numero: i.numero ?? "s/n", efeito: ef, delta: null, situacao: null };
+    return { data: i.data, nome: TIPO_CADASTRO[i.tipo] ?? i.tipo, numero: i.numero ?? "s/n", efeito: ef, delta: null, situacao: null, corrigido: null };
   }
   const a = l.aditivo;
   const ef = [a.objeto, a.nova_execucao_fim && `execução até ${data(a.nova_execucao_fim)}`, a.nova_vigencia_fim && `vigência até ${data(a.nova_vigencia_fim)}`]
     .filter((x): x is string => !!x);
   return { data: a.data_assinatura, nome: `${a.forma === "apostilamento" ? "Apostilamento" : "Termo aditivo"} ${ROTULO_TIPO[a.tipo] ?? a.tipo}`,
     numero: a.numero ?? "s/n", efeito: ef, delta: a.delta_valor_centavos || null,
-    situacao: a.cancelado_em ? "cancelado" : l.retroativo ? "retroativo" : a.status === "assinado" ? "assinado" : "andamento" };
+    situacao: a.cancelado_em ? "cancelado" : l.retroativo ? "retroativo" : a.status === "assinado" ? "assinado" : "andamento",
+    corrigido: a.corrigido ?? null };
 }
 
 /** As exigencias do orgao, por documento: se a medicao e o reajuste o exigem e de quais empresas. */
@@ -78,7 +79,10 @@ export function exigenciasDoOrgao(medicao: Checklist | null, reajuste: Checklist
   return [...m.values()].map(l => ({ ...l, empresas: [...l.empresas] })).sort((a, b) => a.documento.localeCompare(b.documento, "pt-BR"));
 }
 
-function Situacao({ s }: { s: ReturnType<typeof linhaDoInstrumento>["situacao"] }) {
+const CORRIGIDO = { inteiro: "corrigido", valor: "valor corrigido", prazo: "prazo corrigido", valor_e_prazo: "valor e prazo corrigidos" };
+
+function Situacao({ s, corrigido }: { s: ReturnType<typeof linhaDoInstrumento>["situacao"]; corrigido: AditivoApi["corrigido"] }) {
+  if (corrigido) return <span className="k-texto-fraco">{CORRIGIDO[corrigido]}</span>;
   if (s === "assinado") return <>Assinado</>;
   if (s === "andamento") return <Selo tom="info" pequeno>em andamento</Selo>;
   if (s === "retroativo") return <Selo tom="alerta" pequeno>retroativo</Selo>;
@@ -167,12 +171,12 @@ export default function ObraContrato({ contratoId, secao, ir }: { contratoId: nu
                   {visIns.map(l => {
                     const r = linhaDoInstrumento(l);
                     return (
-                      <tr key={l.chave} className={`k-tabela__linha${r.situacao === "cancelado" ? " k-tabela__linha--cancelada" : ""}`}>
+                      <tr key={l.chave} className={`k-tabela__linha${r.situacao === "cancelado" || r.corrigido === "inteiro" ? " k-tabela__linha--cancelada" : ""}`}>
                         <th scope="row" className="k-num">{data(r.data)}</th>
                         <td>{r.nome}<span className="k-tabela__sub">{r.numero}</span></td>
                         <td>{r.efeito.length ? r.efeito.map((e, i) => <div key={i}>{e}</div>) : <span className="k-vazio-valor">—</span>}</td>
                         <td className="k-tabela__num">{r.delta === null ? <span className="k-vazio-valor">—</span> : `${r.delta > 0 ? "+ " : "− "}${brl(Math.abs(r.delta))}`}</td>
-                        <td><Situacao s={r.situacao} /></td>
+                        <td><Situacao s={r.situacao} corrigido={r.corrigido} /></td>
                       </tr>
                     );
                   })}
