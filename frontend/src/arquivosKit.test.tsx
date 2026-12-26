@@ -396,6 +396,23 @@ describe("enviar arquivo", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
+  it("o leitor de tela ouve o começo e a espera da barra, e não cada porcentagem", async () => {
+    render(<Tela><Formulario /></Tela>);
+    const voz = document.querySelector<HTMLElement>('form .k-so-leitor[aria-live="polite"]')!;     // existe antes do envio
+    expect(voz.textContent).toBe("");
+    const ouvido: string[] = [];
+    const ouvir = new MutationObserver(() => { if (voz.textContent) ouvido.push(voz.textContent); });
+    ouvir.observe(voz, { childList: true, characterData: true, subtree: true });
+    escolher("Boletim.pdf");
+    fireEvent.click(botao());
+    await passar(MS_ATE_MOSTRAR);
+    for (let pct = 0; pct <= 100; pct += 1) { Subida.todas[0].subiu(pct * MB, 100 * MB); await passar(1); }
+    expect(screen.getByRole("progressbar").textContent).toBe("Arquivo enviado. Conferindo…");
+    expect(screen.getByRole("progressbar").querySelector("[aria-live]")).toBeNull();
+    ouvir.disconnect();
+    expect([...new Set(ouvido)]).toEqual(["Enviando 1 arquivo.", "Arquivo enviado. Conferindo…"]);
+  });
+
   it("o arquivo pequeno em rede boa não faz a barra piscar: o botão responde, e o que está embaixo não anda", async () => {
     render(<Tela><Formulario /></Tela>);
     escolher("Planilha 13.xlsx");
@@ -482,7 +499,7 @@ describe("enviar arquivo", () => {
     expect(barra.value).toBe(50);
     subida.subiu(3 * MB, 3 * MB);
     expect(ficha()!.querySelector(".k-anexo-arquivo__detalhe")!.textContent).toBe("Conferindo…");
-    expect(voz.textContent).toBe("assinado.pdf enviado. Conferindo.");
+    expect(voz.textContent).toBe("assinado.pdf enviado. Conferindo…");
     await subida.responde(200, {});
     expect(screen.getByTestId("anexados").textContent).toBe("assinado.pdf");
     await passar(MS_A_VISTA);
@@ -506,6 +523,21 @@ describe("enviar arquivo", () => {
     expect(ficha()!.textContent).toContain("planilha.pdf");
     await passar(1);
     expect(ficha()).toBeNull();
+  });
+
+  it("a ficha diz ao leitor de tela a mesma espera que está escrita, com a frase da tela", async () => {
+    function Notas() {
+      const envio = useEnvioDeArquivo({ depois: "Lendo…" });
+      const dados = new FormData();
+      dados.append("arquivo", pdf("NF 2318.pdf"));
+      return <><button type="button" onClick={() => void envio.enviar("/api/medicoes/7/notas", dados)}>Anexar</button><FichaDoEnvio envio={envio} aoTentar={() => {}} /></>;
+    }
+    render(<Tela><Notas /></Tela>);
+    fireEvent.click(screen.getByRole("button", { name: "Anexar" }));
+    await passar(MS_ATE_MOSTRAR);
+    Subida.todas[0].subiu(MB, MB);
+    expect(ficha()!.querySelector(".k-anexo-arquivo__detalhe")!.textContent).toBe("Lendo…");
+    expect(document.querySelector('.k-so-leitor[aria-live="polite"]')!.textContent).toBe("NF 2318.pdf enviado. Lendo…");
   });
 
   it("recusada, a ficha diz por quê e tenta de novo com o mesmo arquivo; o X desiste dele", async () => {

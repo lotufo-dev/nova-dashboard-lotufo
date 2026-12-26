@@ -207,18 +207,23 @@ export function BarraDoEnvio({ envio: { aVista }, depois }: {
   const aparece = aVista !== null;
   // no fim do corpo de uma janela, que rola, a barra nasceria abaixo do que se ve
   useEffect(() => { if (aparece) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [aparece]);
-  if (!aVista) return null;
-  const { progresso, arquivos: { length: n } } = aVista;
+  const progresso = aVista?.progresso ?? null, n = aVista?.arquivos.length ?? 0;
   const pct = progresso && progresso.total > 0 ? porcento(progresso) : 0;
   const qtos = `${n} ${n === 1 ? "arquivo" : "arquivos"}`;
-  const texto = !progresso ? `Enviando ${qtos}…`
-    : pct >= 100 ? depois ?? `${n === 1 ? "Arquivo enviado" : "Arquivos enviados"}. Conferindo…`
-      : `Enviando ${qtos}, ${fmtTamanho(progresso.total)}: ${pct}%`;
+  const espera = depois ?? `${n === 1 ? "Arquivo enviado" : "Arquivos enviados"}. Conferindo…`;
   return (
-    <div ref={ref} className="k-progresso" role="progressbar" aria-label="Envio dos arquivos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-      <span className="k-progresso__cabeca"><span aria-live="polite">{texto}</span></span>
-      <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ "--k-progresso": `${pct}%` } as CSSProperties} /></span>
-    </div>
+    <>
+      {aVista && (
+        <div ref={ref} className="k-progresso" role="progressbar" aria-label="Envio dos arquivos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+          <span className="k-progresso__cabeca"><span>
+            {!progresso ? `Enviando ${qtos}…` : pct >= 100 ? espera : `Enviando ${qtos}, ${fmtTamanho(progresso.total)}: ${pct}%`}
+          </span></span>
+          <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ "--k-progresso": `${pct}%` } as CSSProperties} /></span>
+        </div>
+      )}
+      {/* o leitor de tela ouve o comeco e a espera, nao cada porcentagem */}
+      <span className="k-so-leitor" aria-live="polite">{!aVista ? "" : pct >= 100 ? espera : `Enviando ${qtos}.`}</span>
+    </>
   );
 }
 
@@ -319,9 +324,9 @@ export function FichaDoEnvio({ envio, aoTentar }: { envio: EnvioDeArquivo; aoTen
           </span>
         </div>
       )}
-      {/* o leitor de tela ouve o comeco e a espera, nao cada porcentagem; a recusa e' o alerta acima */}
+      {/* o leitor de tela ouve o comeco e a espera, com a frase da tela, nao cada porcentagem; a recusa e' o alerta acima */}
       <span className="k-so-leitor" aria-live="polite">
-        {subindo ? (entregue ? `${subindo.name} enviado. Conferindo.` : `Enviando ${subindo.name}.`) : ""}
+        {subindo ? (entregue ? `${subindo.name} enviado. ${aVista!.texto}` : `Enviando ${subindo.name}.`) : ""}
       </span>
     </>
   );
