@@ -52,7 +52,7 @@ type Cabecalho = { obra: string; obra_numero?: string | null; orgao: string; ins
   // #805: a sigla do contratante e a chave da pagina dele, para o caminho do topo
   contratante?: string | null; contratante_chave?: string | null };
 // #925: com quem esta' e o tempo parado, da mesma leitura da lista de Medicoes (so' na leitura de uma obra)
-type LinhaAndamento = { id: number; proximo_passo: string; desde: string; com_quem?: ComQuem;
+type LinhaAndamento = { id: number; obra?: string; proximo_passo: string; desde: string; com_quem?: ComQuem;
   parada?: { dias_uteis: number | null; desde?: string | null } | null };
 type Painel = "protocolado" | "atestado" | "recebimento" | "cancelada" | "desistida" | "final" | "desfinal" | "boletim"
   | "diferenca" | "sozinha" | "liberar" | "ancoras" | "reajuste" | null;
@@ -164,6 +164,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [processosSiga, setProcessosSiga] = useState<ProcessoSiga[] | null>(null);
   const [semSiga, setSemSiga] = useState(false);
   const [linhasFila, setLinhasFila] = useState<LinhaFila[] | null>(null);
+  const [filaLida, setFilaLida] = useState(false);
   const [limites, setLimites] = useState(LIMITES_PADRAO);
   const leituraAvisos = useRef(0);
 
@@ -212,6 +213,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   };
   const fila: Fila | null = linhasFila && iFila >= 0
     ? { posicao: iFila + 1, total: linhasFila.length, anterior: vizinha(iFila, -1), proxima: vizinha(iFila, 1) } : null;
+  // As setas chegam depois do desenho e, na tela de ate' 1366 px, abriam mais uma linha e empurravam a pagina 68 px. O lugar
+  // delas ja' nasce guardado quando a medicao esta' na Fila, pela regra do servidor (`fila_medicoes.lista`): num passo antes
+  // do Pagamento, ou nele com pedido do orgao a atender. Chegou a Fila, ou a leitura falhou, o lugar sai.
+  const guardaFila = !filaLida && andamento.some(x => idsDaPagina.includes(x.id)
+    && (x.proximo_passo !== PASSOS[5] || x.com_quem === "lotufo"));
 
   // Tudo o que a pagina le alem dos passos que se leem sozinhos (espelho, notas, protocolos).
   const carregar = useCallback(async () => {
@@ -271,7 +277,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       if (!vivo || !d?.grupos) return;
       if (d.limites) setLimites(d.limites);
       setLinhasFila(d.grupos.flatMap(g => g.linhas).filter(l => l.medicao_id !== null));
-    }).catch(() => { if (vivo) setLinhasFila(null); });
+    }).catch(() => { if (vivo) setLinhasFila(null); }).finally(() => { if (vivo) setFilaLida(true); });
     return () => { vivo = false; };
   }, [medicaoId, atos, passoLido]);
 
@@ -342,7 +348,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     return gravou;
   };
 
-  const obra = cab?.obra ?? "Obra";
+  // o nome da obra vem tambem em cada medicao em andamento, que chega com o desenho: o caminho nao espera o cabecalho (o
+  // nome comprido, chegando depois, abria outra linha e empurrava a pagina)
+  const nomeDaObra = cab?.obra ?? andamento[0]?.obra;
+  const obra = nomeDaObra ?? "Obra";
   // o nome inteiro da obra ("082/2025 · Rodovia MT-388", app/nome_obra.py): o numero ja' vem nele
   const obraTexto = obra;
   const linha = andamento.find(x => x.id === medicaoId);
@@ -428,7 +437,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         <li className="k-caminho__trecho k-caminho__trecho--volta">
           <IconeKit nome="esquerda" className="k-icone--16 k-caminho__voltar" />
           <Link className="k-caminho__link" para={{ tela: "obra", id: contratoId, aba: "medicoes" }}>
-            {cab ? obraTexto : cabFalhou ? "Voltar para a obra" : <><Esqueleto forma="rotulo" /><span className="k-so-leitor">A obra</span></>}</Link>
+            {nomeDaObra ? obraTexto : cabFalhou ? "Voltar para a obra" : <><Esqueleto forma="rotulo" /><span className="k-so-leitor">A obra</span></>}</Link>
         </li>
       </ol>
     </nav>
@@ -721,8 +730,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
             )}
           </div>
         </dl>
-        {(fila || itensMenu.length > 0) && (
+        {(fila || guardaFila || itensMenu.length > 0) && (
           <div className="k-pilha k-pilha--linha k-pilha--3">
+            {guardaFila && <LugarDasSetas />}
             {fila && (
               <div className="k-anterior-proxima" role="group" aria-label={`Fila de origem: Medições › Fila, ${fila.posicao} de ${fila.total}`}>
                 <span className="k-anterior-proxima__posicao">{fila.posicao} de {fila.total} · Fila</span>
@@ -962,6 +972,20 @@ function periodoTexto(inicio: string | null, fim: string | null): string | null 
   const ini = inicio ? fmtDataPura(inicio.slice(0, 10)) : null, f = fim ? fmtDataPura(fim.slice(0, 10)) : null;
   if (!ini || !f) return null;
   return `${ini.slice(6) === f.slice(6) ? ini.slice(0, 5) : ini} a ${f}`;
+}
+
+/** O lugar das setas da Fila enquanto ela nao chega: a mesma forma, invisivel e fora do teclado e do leitor de tela. */
+function LugarDasSetas() {
+  return (
+    <div className="k-anterior-proxima" aria-hidden="true" style={{ visibility: "hidden" }}>
+      <span className="k-anterior-proxima__posicao">00 de 00 · Fila</span>
+      <span className="k-anterior-proxima__setas">
+        {(["esquerda", "direita"] as const).map(lado => (
+          <span key={lado} className="k-botao k-botao--contorno k-botao--pequeno k-botao--icone k-anterior-proxima__seta"><IconeKit nome={lado} /></span>
+        ))}
+      </span>
+    </div>
+  );
 }
 
 /** A Linha do tempo (.k-linha-tempo), do mais recente para o mais antigo: seis a' vista e "Ver todos (N)". */

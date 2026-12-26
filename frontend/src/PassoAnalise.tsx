@@ -4,6 +4,7 @@ import { boletimVigente, CaixaBoletim, JanelaAceiteDiferenca, LinhaBoletim, Linh
 import CampoValor from "./CampoValor";
 import { digitosParaBrl, fmtTamanho } from "./formato";
 import { IconeKit } from "./iconesKit";
+import { useApareceJunto } from "./leituraJunta";
 import { Link } from "./Link";
 import { diasUteis } from "./listaMedicoes";
 import { EXCECOES } from "./medicao";
@@ -14,7 +15,7 @@ import {
 } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
-import { Contador, Falha, Janela, Selo } from "./pecasKit";
+import { Carregando, Contador, Falha, Janela, Selo } from "./pecasKit";
 import { diaMes } from "./Passos";
 import { type DetalhePlanilha, rotuloVersao, type Versao } from "./PlanilhaCarta";
 import {
@@ -508,8 +509,11 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
   const janelaAceite = aceitando && (
     <JanelaAceiteDiferenca m={m} salvando={aceite.ocupado} agir={aceite.agir} erro={aceite.erro} aoFechar={() => setAceitando(false)} />
   );
+  // o bloco do processo fica acima do formulario do boletim: os dois aparecem juntos
+  const comFormulario = podeEditar && !ehFeito;
+  const junto = useApareceJunto(!comFormulario || !comSiga || !!siga || sigaFalhou);
   // #boletim: a caixa (filha) ja' focou no efeito dela, que roda antes deste; a ancora e' consumida (uma vez)
-  useEffect(() => { if (focarBoletim) aoFocar?.(); }, [focarBoletim, aoFocar]);
+  useEffect(() => { if (focarBoletim && junto) aoFocar?.(); }, [focarBoletim, junto, aoFocar]);
 
   if (ehFeito) {
     const b = boletimVigente(m);
@@ -546,6 +550,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
     );
   }
 
+  if (!junto) return <><Pares itens={fatos} /><div className="medicao-espera"><Carregando rotulo="Carregando a análise do órgão…" /></div></>;
   return (
     <>
       <Pares itens={fatos} />

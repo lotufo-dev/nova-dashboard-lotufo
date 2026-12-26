@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { api } from "./api";
 
 // A leitura junta da abertura de uma pagina. A pagina da medicao e o passo aberto nela pediam a mesma coisa ao servidor,
@@ -29,4 +30,18 @@ export function abrirLeituraJunta(): { ler: Ler; fechar: () => void } {
     },
     fechar() { pedidas = null; },
   };
+}
+
+/** O formulario aparece junto com o que vem acima dele (o processo no SIGA, a resposta do faturamento): chegando depois, o
+ *  bloco de cima o empurrava na mao de quem ja' o usava. Verdadeiro quando `chegou`, ou passada a espera maxima; e dali em
+ *  diante fica: uma releitura nao esconde o que a pessoa esta' usando. */
+export function useApareceJunto(chegou: boolean): boolean {
+  const [apareceu, setApareceu] = useState(false);
+  useEffect(() => {
+    if (apareceu) return;
+    if (chegou) { setApareceu(true); return; }
+    const limite = setTimeout(() => setApareceu(true), ESPERA_MAXIMA_MS);
+    return () => clearTimeout(limite);
+  }, [chegou, apareceu]);
+  return chegou || apareceu;
 }

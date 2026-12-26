@@ -97,7 +97,7 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     expect(screen.getByText("Enviada em").nextElementSibling!.textContent).toBe("20/10/2026");
     expect(screen.getByText("Ofício", { selector: "dt" }).nextElementSibling!.textContent).toBe("301/2026");
     expect(screen.getByText("Versão").nextElementSibling!.textContent).toBe("Versão 1");
-    const caixa = screen.getByRole("region", { name: "Boletim" });
+    const caixa = await screen.findByRole("region", { name: "Boletim" });
     expect(caixa.id).toBe("form-boletim");
     expect(within(caixa).getByText(/Arraste o PDF do boletim/)).toBeTruthy();
     expect(within(caixa).getByRole("button", { name: "Registrar boletim" })).toBeTruthy();
@@ -117,7 +117,7 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     const montada = { ...PLANILHA, envio_planilha: { ...PLANILHA.envio_planilha, carta_montada: true } } as DetalhePlanilha;
     const aoRevisar = vi.fn();
     ver(ENVIADA, montada, { aoRevisar });
-    fireEvent.click(screen.getByRole("button", { name: "Registrar solicitação de revisão" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar solicitação de revisão" }));
     const revisao = screen.getByRole("region", { name: "Solicitação de revisão" });
     expect(within(revisao).queryByText("Carta de Ofício assinada (PDF)")).toBeNull();
     fireEvent.change(within(revisao).getByLabelText(/Motivo/), { target: { value: "Fiscal pediu a retirada do item 3.2" } });
@@ -133,21 +133,54 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     apiForm.mockClear();
   });
 
-  it("sem a planilha lida, a revisão não se oferece", () => {
+  it("sem a planilha lida, a revisão não se oferece", async () => {
     ver(ENVIADA, null);
+    await screen.findByRole("region", { name: "Boletim" });
     expect(screen.queryByRole("button", { name: "Registrar solicitação de revisão" })).toBeNull();
   });
 
-  it("o pé do passo abre o Preparar PDF para assinatura", () => {
+  it("o pé do passo abre o Preparar PDF para assinatura", async () => {
     ver(ENVIADA);
-    expect(screen.getByText("Para o fiscal assinar no DocuSign, a Lotufo prepara o PDF com as âncoras.")).toBeTruthy();
+    expect(await screen.findByText("Para o fiscal assinar no DocuSign, a Lotufo prepara o PDF com as âncoras.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Preparar PDF para assinatura" }));
     expect(screen.getByRole("dialog", { name: "Preparar PDF para assinatura" })).toBeTruthy();
   });
 
-  it("#boletim: o foco vai para dentro da caixa do boletim", () => {
-    const { container } = ver(ENVIADA, PLANILHA, { focarBoletim: true });
-    expect(container.querySelector("#form-boletim")!.contains(document.activeElement)).toBe(true);
+  it("#boletim: o foco vai para dentro da caixa do boletim, e a âncora só se gasta quando a caixa aparece", async () => {
+    let chegar = (_: unknown) => {};
+    api.mockImplementation(async (caminho: string) => (caminho === "/api/siga" ? new Promise(r => { chegar = r; }) : []));
+    const aoFocar = vi.fn();
+    const { container } = ver(ENVIADA, PLANILHA, { focarBoletim: true, aoFocar });
+    expect(aoFocar).not.toHaveBeenCalled();
+    chegar({ processos: [] });
+    await waitFor(() => expect(container.querySelector("#form-boletim")!.contains(document.activeElement)).toBe(true));
+    expect(aoFocar).toHaveBeenCalled();
+  });
+
+  // o bloco do processo fica acima do formulario: chegando depois, empurrava a caixa do boletim (de 126 a 256 px)
+  it("a caixa do boletim aparece junto com o processo do SIGA; os fatos do envio não esperam", async () => {
+    let chegar = (_: unknown) => {};
+    api.mockImplementation(async (caminho: string) => (caminho === "/api/siga" ? new Promise(r => { chegar = r; }) : []));
+    ver(ENVIADA);
+    expect(screen.getByText("Enviada em").nextElementSibling!.textContent).toBe("20/10/2026");
+    await new Promise(r => setTimeout(r, 30));
+    expect(screen.queryByRole("region", { name: "Boletim" })).toBeNull();
+    chegar({ processos: [PROCESSO], lido_em: "2026-12-01T18:10:00Z" });
+    const caixa = await screen.findByRole("region", { name: "Boletim" });
+    expect(screen.getByText("Localização do processo").compareDocumentPosition(caixa) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("o SIGA que demora não segura o boletim além de meio segundo, nem o esconde quando enfim chega", async () => {
+    let chegar = (_: unknown) => {};
+    api.mockImplementation(async (caminho: string) => (caminho === "/api/siga" ? new Promise(r => { chegar = r; }) : []));
+    ver(ENVIADA);
+    const antes = performance.now();
+    const caixa = await screen.findByRole("region", { name: "Boletim" }, { timeout: 2000 });
+    expect(performance.now() - antes).toBeGreaterThan(400);
+    fireEvent.change(within(caixa).getByLabelText(/Nº no órgão/), { target: { value: "15/2026" } });
+    chegar({ processos: [PROCESSO], lido_em: "2026-12-01T18:10:00Z" });
+    expect(await screen.findByText("Localização do processo")).toBeTruthy();
+    expect((screen.getByLabelText(/Nº no órgão/) as HTMLInputElement).value).toBe("15/2026");
   });
 
   it("quem só consulta: a espera do órgão e os fatos, sem formulário nem botão", async () => {

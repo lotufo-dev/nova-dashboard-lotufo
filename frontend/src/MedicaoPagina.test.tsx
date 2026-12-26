@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
@@ -30,12 +31,19 @@ vi.mock("./PassoPlanilha", () => ({
       <button type="button" onClick={() => aoRevisaoPendente?.(true)}>Revisão pendente (teste)</button>
     </div>,
 }));
+// as notas e a FRC dizem ao passo que leram: ele se mostra inteiro de uma vez (PassoNotas.test.tsx)
 vi.mock("./Frc", () => ({
-  FrcConsorcio: ({ medicaoId }: { medicaoId: number }) => <div data-frc={medicaoId} />,
+  FrcConsorcio: ({ medicaoId, aoLer }: { medicaoId: number; aoLer?: (s: { disponivel: boolean }) => void }) => {
+    useEffect(() => { aoLer?.({ disponivel: false }); }, []);
+    return <div data-frc={medicaoId} />;
+  },
 }));
 vi.mock("./Notas", () => ({
-  Notas: ({ aoMudar, rotulo, medicao, podeDesfazer, podeEditar }: { aoMudar: () => void; rotulo?: string; medicao: { id: number }; podeDesfazer?: boolean; podeEditar?: boolean }) =>
-    <div data-medicao={medicao.id} data-desfazer={String(!!podeDesfazer)} data-editar={String(!!podeEditar)}>{rotulo}<button type="button" onClick={aoMudar}>Anexar nota (teste)</button></div>,
+  Notas: ({ aoMudar, aoContar, rotulo, medicao, podeDesfazer, podeEditar }: { aoMudar: () => void; aoContar?: (c: { feitas: number; total: number }) => void;
+    rotulo?: string; medicao: { id: number }; podeDesfazer?: boolean; podeEditar?: boolean }) => {
+    useEffect(() => { aoContar?.({ feitas: 0, total: 0 }); }, []);
+    return <div data-medicao={medicao.id} data-desfazer={String(!!podeDesfazer)} data-editar={String(!!podeEditar)}>{rotulo}<button type="button" onClick={aoMudar}>Anexar nota (teste)</button></div>;
+  },
 }));
 
 const usuario = { id: 1, nome: "Admin Exemplo", email: "admin@exemplo.com.br", perfil: "admin" } as Usuario;
@@ -581,6 +589,71 @@ describe("Página da medição: a fila de origem", () => {
     pagina();
     await screen.findByRole("heading", { level: 1 });
     expect(screen.queryByRole("group", { name: /Fila de origem/ })).toBeNull();
+  });
+
+  // as setas chegam depois do desenho e, ate' 1366 px, abriam mais uma linha e empurravam a pagina 68 px
+  const lugar = () => document.querySelector<HTMLElement>(".k-anterior-proxima[aria-hidden='true']");
+  const aberta = (proximo_passo: string, com_quem = "orgao", id = 5) =>
+    ({ "/api/medicoes/andamento?contrato_id=1": [{ id, proximo_passo, desde: "2026-11-05", com_quem, parada: null }] });
+
+  it("o lugar das setas nasce guardado com a página, invisível, e elas entram nele quando a Fila chega", async () => {
+    let chegar = (_: unknown) => {};
+    responder(aberta("Espelhos", "lotufo"));
+    trocar("/api/medicoes/lista", () => new Promise(r => { chegar = r; }));
+    pagina();
+    await screen.findByRole("region", { name: "Situação da medição" });
+    expect(lugar()!.style.visibility).toBe("hidden");
+    expect(lugar()!.querySelectorAll("a, button")).toHaveLength(0);
+    await waitFor(() => expect(leituras("/api/medicoes/lista")).toHaveLength(1));
+    chegar(LISTA_MEDICOES);
+    expect(await screen.findByRole("group", { name: "Fila de origem: Medições › Fila, 2 de 3" })).toBeTruthy();
+    expect(lugar()).toBeNull();
+  });
+
+  // o nome comprido, chegando com o cabecalho depois do desenho, abria outra linha no caminho e empurrava a pagina 26 px
+  it("o nome da obra já está no caminho no primeiro desenho, sem esperar o cabeçalho", async () => {
+    responder({ "/api/medicoes/andamento?contrato_id=1": [{ id: 5, obra: "082/2025 · Hospital", proximo_passo: "Notas", desde: "2026-11-05" }] });
+    trocar("/api/contratos/1/cabecalho", () => new Promise(() => {}));
+    pagina();
+    await screen.findByRole("region", { name: "Situação da medição" });
+    const caminho = screen.getByRole("navigation", { name: "Caminho" });
+    expect(within(caminho).getByRole("link", { name: "082/2025 · Hospital" }).getAttribute("href")).toBe("/obras/1/medicoes");
+  });
+
+  it("se a leitura da Fila falha, ou a medição não está nela, o lugar some", async () => {
+    for (const falha of [true, false]) {
+      let acabar = () => {};
+      responder(aberta("Espelhos", "lotufo"));
+      trocar("/api/medicoes/lista", () => new Promise((ok, nao) => {
+        acabar = () => (falha ? nao(new Error("caiu")) : ok({ ...LISTA_MEDICOES, grupos: [LISTA_MEDICOES.grupos[0]] }));
+      }));
+      pagina();
+      await waitFor(() => expect(leituras("/api/medicoes/lista")).toHaveLength(1));
+      expect(lugar()).not.toBeNull();
+      acabar();
+      await waitFor(() => expect(lugar()).toBeNull());
+      expect(screen.queryByRole("group", { name: /Fila de origem/ })).toBeNull();
+      cleanup();
+      api.mockReset();
+    }
+  });
+
+  it("só guarda o lugar de quem está na Fila: a que espera o pagamento não, salvo com pedido do órgão; a outra metade do par conta", async () => {
+    const guarda = async (extra: Record<string, unknown>) => {
+      responder(extra);
+      trocar("/api/medicoes/lista", () => new Promise(() => {}));
+      pagina();
+      await screen.findByRole("region", { name: "Situação da medição" });
+      const sim = lugar() !== null;
+      cleanup();
+      return sim;
+    };
+    expect(await guarda({})).toBe(false);                                 // recebida, cancelada ou prevista: fora do andamento
+    expect(await guarda(aberta("Pagamento"))).toBe(false);
+    expect(await guarda(aberta("Pagamento", "lotufo"))).toBe(true);
+    expect(await guarda(aberta("Notas", "faturamento", 6))).toBe(false);  // outra medicao da obra
+    expect(await guarda({ ...aberta("Notas", "faturamento", 6),
+      "/api/contratos/1/medicoes": [MEDICAO, { ...MEDICAO, id: 6, tipo: "reajuste" }] })).toBe(true);
   });
 });
 
@@ -1824,7 +1897,7 @@ describe("Página da medição: Análise do órgão, Espelhos e Notas", () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_enviado" }] });
     pagina();
     const corpo = await painel("Notas");
-    expect(within(corpo).getByRole("heading", { name: "Notas fiscais" })).toBeTruthy();
+    expect(await within(corpo).findByRole("heading", { name: "Notas fiscais" })).toBeTruthy();
     expect(corpo.querySelector("[data-medicao='5']")).not.toBeNull();
     expect(corpo.querySelector("[data-frc='5']")).not.toBeNull();
   });
