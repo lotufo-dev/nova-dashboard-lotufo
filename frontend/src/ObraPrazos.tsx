@@ -205,7 +205,7 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar }: {
       texto: `${p.numero_oficio ?? "Ofício sem número"}, em ${data(dia)} (${ROTULO_MEIO[meio as string]}). Nenhum e-mail saiu do sistema.` });
   }
   return (
-    <Janela titulo="Registrar envio externo" largura="media" formulario aoFechar={() => { if (!envio.enviando) aoFechar(); }}
+    <Janela titulo="Registrar envio externo" largura="media" formulario presa={envio.enviando} aoFechar={aoFechar}
       texto={`${p.rotulo}${p.numero_oficio ? ` · ${p.numero_oficio}` : ""}: a carta já foi enviada por fora do sistema. O pedido passa a enviado e nenhum e-mail sai.`}
       pe={<>
         <Botao onClick={aoFechar} disabled={envio.enviando}>Cancelar</Botao>
@@ -281,7 +281,7 @@ export function JanelaCartaExterna({ contratoId, hoje, registradas = [], aoFecha
       : { titulo: "Carta registrada.", texto: `${carta} Nenhum e-mail saiu do sistema.` });
   }
   return (
-    <Janela titulo="Registrar carta enviada" largura="media" formulario aoFechar={() => { if (!envio.enviando) aoFechar(); }}
+    <Janela titulo="Registrar carta enviada" largura="media" formulario presa={envio.enviando} aoFechar={aoFechar}
       texto="A carta já saiu por fora do sistema (protocolo no órgão, e-mail ou SIGA). Ela fica registrada em Pedidos e cartas; nenhum e-mail sai."
       pe={<>
         <Botao onClick={aoFechar} disabled={envio.enviando}>Cancelar</Botao>
@@ -342,7 +342,7 @@ export function JanelaRemoverCarta({ carta, aoFechar, aoGravar }: { carta: Carta
     } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
   }
   return (
-    <Janela titulo="Remover carta registrada" largura="media" formulario perigo aoFechar={() => { if (!gravando) aoFechar(); }}
+    <Janela titulo="Remover carta registrada" largura="media" formulario perigo presa={gravando} aoFechar={aoFechar}
       texto={`${carta.rotulo}${carta.numero_oficio ? ` · ${carta.numero_oficio}` : ""}, enviado em ${data(carta.enviado_em)}. O registro sai da lista e fica no histórico com o motivo.`}
       pe={<>
         <Botao onClick={aoFechar} disabled={gravando}>Cancelar</Botao>
@@ -390,7 +390,7 @@ export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
     } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
   }
   return (
-    <Janela titulo="Registrar resposta do órgão" largura="media" formulario aoFechar={() => { if (!gravando) aoFechar(); }}
+    <Janela titulo="Registrar resposta do órgão" largura="media" formulario presa={gravando} aoFechar={aoFechar}
       texto={`Pedido de prorrogação ${p.numero_oficio ?? "sem número"}, enviado em ${data(p.enviado_em)}.${ja ? ` Já registrada: ${ja.resultado} em ${data(ja.data)}; a nova resposta a corrige.` : ""}`}
       pe={<>
         <Botao onClick={aoFechar} disabled={gravando}>Cancelar</Botao>

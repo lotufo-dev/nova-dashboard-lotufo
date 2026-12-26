@@ -269,6 +269,24 @@ describe("Um aviso por ato no cartão do ofício", () => {
     expect((screen.getByLabelText(/Motivo/) as HTMLTextAreaElement).value).toBe("Carta enviada por fora");
   });
 
+  it("Descartar: enquanto grava, a janela não oferece o X; fechada pelo navegador, volta e mostra a recusa", async () => {
+    const descarte = espera();
+    api.mockReturnValue(descarte.pedido);
+    naTela(RASCUNHO);
+    fireEvent.click(botao("Descartar"));
+    fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: "Carta enviada por fora" } });
+    expect(botao("Fechar")).toBeTruthy();
+    fireEvent.click(botao("Descartar o ofício"));
+    expect(screen.queryByRole("button", { name: "Fechar" })).toBeNull();
+    const janela = document.querySelector("dialog")!;
+    act(() => janela.close());
+    await waitFor(() => expect(janela.hasAttribute("open")).toBe(true));
+    await descarte.recusar(new ApiErro(422, "Pleito enviado não se descarta"));
+    expect(screen.getByRole("alert").closest("dialog")).toBe(janela);
+    fireEvent.click(botao("Fechar"));
+    expect(document.querySelector("dialog")).toBeNull();
+  });
+
   it("Descartar: a janela fecha e “Ofício descartado.” diz qual; até a lista reler, nada mais se faz no cartão", async () => {
     api.mockResolvedValue({ ok: true });
     naTela(RASCUNHO);

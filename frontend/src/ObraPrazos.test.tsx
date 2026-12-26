@@ -53,12 +53,7 @@ function abrir(c: Caso) {
 }
 const botao = (nome: string) => screen.getByRole("button", { name: nome }) as HTMLButtonElement;
 const trava = () => document.querySelector<HTMLFieldSetElement>(".k-janela__corpo .k-form__trava")!;
-/** Tudo o que fecha a janela: o X, o Cancelar e o Esc. */
-function tentarFechar() {
-  fireEvent.click(botao("Fechar"));
-  fireEvent.click(botao("Cancelar"));
-  fireEvent.keyDown(document.body, { key: "Escape" });
-}
+const janela = () => document.querySelector("dialog")!;
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); api.mockReset(); apiForm.mockReset(); });
 
@@ -74,10 +69,27 @@ describe.each(CASOS)("Janela $titulo", caso => {
     fireEvent.click(girando);
     expect(caso.pedir.mock.calls.map(x => x[0])).toEqual([caso.rota]);
     expect(trava().disabled).toBe(true);                // o que ja' foi enviado nao se muda no meio
-    tentarFechar();
+    // nao da' para fechar, e nada parece que da': sem o X, com o Cancelar desligado
+    expect(screen.queryByRole("button", { name: "Fechar" })).toBeNull();
+    expect(botao("Cancelar").disabled).toBe(true);
+    fireEvent.keyDown(document.body, { key: "Escape" });
     expect(aoFechar).not.toHaveBeenCalled();
     await act(async () => { responder(RESPOSTA); });
     expect(aoGravar.mock.calls).toEqual([[caso.feito]]);
+  });
+
+  // insistir no Esc fecha a <dialog> sem passar pelo "cancel": a janela sumia, a recusa nao aparecia em lugar nenhum e o botao
+  // que a abre nao fazia mais nada ate' recarregar a pagina
+  it("fechada pelo navegador enquanto grava, volta, e a recusa aparece nela", async () => {
+    let recusar!: (e: unknown) => void;
+    caso.pedir.mockReturnValue(new Promise((_ok, erro) => { recusar = erro; }));
+    const { aoFechar } = abrir(caso);
+    fireEvent.click(botao(caso.botao));
+    act(() => (janela() as HTMLDialogElement).close());
+    await waitFor(() => expect(janela().hasAttribute("open")).toBe(true));
+    await act(async () => { recusar(new ApiErro(422, "Este registro não pode ser feito agora")); });
+    expect(within(janela()).getByRole("alert").textContent).toBe("Este registro não pode ser feito agora");
+    expect(aoFechar).not.toHaveBeenCalled();
   });
 
   it("recusado, o motivo fica no fim da janela, junto do botão, e vem à vista; a janela destrava", async () => {
@@ -95,8 +107,10 @@ describe.each(CASOS)("Janela $titulo", caso => {
     expect(aoGravar).not.toHaveBeenCalled();
     expect(botao(caso.botao).disabled).toBe(false);
     expect(trava().disabled).toBe(false);
-    tentarFechar();
-    expect(aoFechar).toHaveBeenCalled();
+    fireEvent.click(botao("Cancelar"));
+    fireEvent.click(botao("Fechar"));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(aoFechar).toHaveBeenCalledTimes(3);
   });
 });
 

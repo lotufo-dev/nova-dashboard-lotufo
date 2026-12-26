@@ -437,7 +437,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
         )}
       </div>
       {descartando && (
-        <Janela titulo="Descartar este ofício" largura="media" formulario perigo aoFechar={() => { if (!ocupado) setDescartando(false); }}
+        <Janela titulo="Descartar este ofício" largura="media" formulario perigo presa={ocupado} aoFechar={() => setDescartando(false)}
           texto={`${p.rotulo}${p.numero_oficio ? ` · ${p.numero_oficio}` : ""}: o ofício sai da lista de trabalho e o motivo fica no histórico.`}
           pe={<>
             <Botao onClick={() => setDescartando(false)} disabled={ocupado}>Cancelar</Botao>

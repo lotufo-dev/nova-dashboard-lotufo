@@ -87,6 +87,26 @@ describe("Janela", () => {
     expect(janela.hasAttribute("open")).toBe(true);
   });
 
+  it("a tela que grava e não aceita fechar: fechada por fora (o terceiro Esc do Chrome), a janela volta, com a recusa que chegar", async () => {
+    let recusar!: () => void;
+    function Gravando() {
+      const [aberta, setAberta] = useState(true);
+      const [gravando, setGravando] = useState(true);
+      recusar = () => setGravando(false);
+      return <Janela titulo="Registrar carta" aberta={aberta} aoFechar={() => { if (!gravando) setAberta(false); }}>{!gravando && <p role="alert">Data inválida</p>}</Janela>;
+    }
+    render(<Gravando />);
+    const janela = screen.getByRole("dialog") as HTMLDialogElement;
+    act(() => janela.close());
+    await waitFor(() => expect(janela.hasAttribute("open")).toBe(true));
+    act(() => recusar());
+    expect(within(janela).getByRole("alert").textContent).toBe("Data inválida");
+    act(() => janela.close());                                     // agora a tela aceita
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await new Promise(r => setTimeout(r, 5));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("focoAoFechar: aberta sem foco (arrasto), ao fechar o foco vai para o alvo e não para o body", () => {
     function Arrasto() {
       const [aberta, setAberta] = useState(false);
