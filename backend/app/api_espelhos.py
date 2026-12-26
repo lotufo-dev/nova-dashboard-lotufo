@@ -212,20 +212,15 @@ def anexar_documento(medicao_id: ID, arquivo: UploadFile = File(...), tipo_doc: 
     nome = (arquivo.filename or "documento.pdf")[-200:]
     tamanho = arquivos.caminho_seguro(caminho).stat().st_size
     with db.mutacao(conn):
-        # o PDF solto por engano em Notas, que nao foi lido nem digitado, volta a ser documento do orgao (o contrario de
-        # `notas._gravar_documento`). No par, a area de Notas pode te-lo gravado na outra metade: sai de la' tambem.
+        # o PDF solto por engano em Notas (sem leitura nem dados digitados, ou de empresa fora do contrato) volta a ser
+        # documento do orgao. No par, a area de Notas pode te-lo gravado na outra metade: sai de la' tambem.
         par = medicoes.outra_metade(conn, conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone())
         voltou = False
         for mid in (medicao_id, *([par["id"]] if par is not None else [])):
-            sem_nota = {d["documento_id"] for d in notas.documentos_sem_nota(conn, mid)}
-            d = conn.execute("SELECT id, tipo_doc, nome FROM medicao_documentos WHERE medicao_id=? AND item_id=?",
-                             (mid, sha)).fetchone()
-            if d is not None and d["id"] in sem_nota:
-                conn.execute("UPDATE medicao_documentos SET tipo_doc='evidencia_orgao', nome=?, arquivo=? WHERE id=?",
-                             (nome, caminho, d["id"]))
-                auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", mid,
-                                    {"documento_id": d["id"], "tipo_doc": d["tipo_doc"], "nome": d["nome"]},
-                                    {"documento_id": d["id"], "tipo_doc": "evidencia_orgao", "nome": nome})
+            saem = {d["documento_id"] for d in notas.documentos_sem_nota(conn, mid) + notas.documentos_de_fora(conn, mid)}
+            d = conn.execute("SELECT id FROM medicao_documentos WHERE medicao_id=? AND item_id=?", (mid, sha)).fetchone()
+            if d is not None and d["id"] in saem:
+                notas.passar_a_documento_do_orgao(conn, usuario, mid, d["id"], nome, caminho)
                 voltou = True
         ja = conn.execute("SELECT id FROM medicao_documentos WHERE medicao_id=? AND item_id=?", (medicao_id, sha)).fetchone()
         if ja is not None:

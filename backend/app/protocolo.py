@@ -1448,9 +1448,10 @@ def notas_do_pacote_mudaram(conn, p: dict) -> str | None:
     """Um PDF que saiu da selecao nao pode continuar dentro do pacote ja montado (issue #873), e a nota que entrou nela tem de
     ir: senao a tela a lista e o PDF assinado sai sem ela. Na obra propria a nota se conhece pelo numero (`chave_nf`, como
     nas cartas): outra impressao da que ja' esta' no pacote nao pede nova assinatura. No consorcio conta cada PDF, que e' o
-    que a FRC escolhe."""
+    que a FRC escolhe. A que entrou de empresa fora do contrato pode ser engano: o motivo a nomeia e diz onde tira-la."""
     if not p.get("montado_arquivo") or p["situacao"] in ("enviado", "descartado"):
         return None
+    from app import notas      # import local: notas importa medicoes, que importa este modulo
     e = _contexto(conn, p)[2]
     if not (e.carta and "notas" in e.partes):
         return None
@@ -1463,13 +1464,15 @@ def notas_do_pacote_mudaram(conn, p: dict) -> str | None:
             "AND arquivo IS NOT NULL", (i,))}
     else:
         antes = set(json.loads(p["montado_notas"]))
-    if antes - agora or (agora - antes and any(frc.de_consorcio(conn, i) for i in ids)):
-        return PACOTE_NOTAS_MUDARAM
 
     def numeros(docs: set[int]) -> set[str]:
         return {chave_nf(dict(d)).strip().lstrip("0") for i in docs for d in conn.execute(
             "SELECT numero_nf, nome FROM medicao_documentos WHERE id=?", (i,))}
-    return PACOTE_NOTAS_MUDARAM if numeros(agora) - numeros(antes) else None
+    if not (antes - agora or (agora - antes and any(frc.de_consorcio(conn, i) for i in ids)) or numeros(agora) - numeros(antes)):
+        return None
+    de_fora = [d["nome"] for i in ids for d in notas.documentos_de_fora(conn, i) if d["documento_id"] in agora - antes]
+    return PACOTE_NOTAS_MUDARAM + (f". Antes, veja {_e_lista(de_fora)}, de empresa fora deste contrato: se entrou por engano, "
+                                   "tire-o no passo Notas" if de_fora else "")
 
 
 def apostilamento_mudou(conn, p: dict) -> str | None:
@@ -1716,9 +1719,10 @@ def _recusar_nota_retirada(conn, p, assinado: list[str] | bytes) -> None:
         return
     atuais = set(json.loads(p["montado_notas"]))
     ids = [m["id"] for m in _medicoes(conn, p["id"])]
+    # a nota tirada do passo Notas (`notas.tirar_documento_de_fora`) segue na medicao como documento do orgao, com o numero
     retiradas = [d for mid in ids for d in conn.execute(
-        "SELECT id, arquivo FROM medicao_documentos WHERE medicao_id=? AND tipo_doc IN ('nf','nfs') "
-        "AND arquivo IS NOT NULL", (mid,)) if d["id"] not in atuais]
+        "SELECT id, arquivo FROM medicao_documentos WHERE medicao_id=? AND (tipo_doc IN ('nf','nfs') "
+        "OR (tipo_doc='evidencia_orgao' AND numero_nf IS NOT NULL)) AND arquivo IS NOT NULL", (mid,)) if d["id"] not in atuais]
     if not retiradas:
         return
 

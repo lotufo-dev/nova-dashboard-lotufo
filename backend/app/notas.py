@@ -315,6 +315,42 @@ def documentos_sem_nota(conn, medicao_id: int) -> list[dict]:
           AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.documento_id=d.id) ORDER BY d.id""", (medicao_id,))]
 
 
+def documentos_de_fora(conn, medicao_id: int) -> list[dict]:
+    """Os PDFs lidos como nota de empresa que nao e' do contrato (nem a propria, nem o consorcio, nem consorciada dele): nunca
+    viram nota fiscal, e o vinculo e a correcao de cadastro nao os alcancam. Vao ao orgao como os outros enquanto ninguem os
+    tira (`tirar_documento_de_fora`). Fora de `ESTADOS_DA_NOTA` a medicao ja' foi ao orgao: o PDF fica como registro."""
+    return [dict(r) for r in conn.execute(f"""
+        SELECT d.id AS documento_id, d.nome FROM medicao_documentos d
+        JOIN medicoes m ON m.id=d.medicao_id JOIN contratos c ON c.id=m.contrato_id
+        WHERE d.medicao_id=? AND m.estado IN ({",".join("?" * len(ESTADOS_DA_NOTA))})
+          AND d.tipo_doc='nfs' AND d.fonte='operacao' AND json_extract(d.leitura, '$.ok')=1
+          AND json_extract(d.leitura, '$.prestador_cnpj') IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.documento_id=d.id)
+          AND NOT EXISTS (SELECT 1 FROM entidades e WHERE e.cnpj=json_extract(d.leitura, '$.prestador_cnpj') AND (
+                e.coligada_rm IS NOT NULL OR e.papel='lotufo' OR e.id=c.entidade_id
+                OR EXISTS (SELECT 1 FROM entidade_consorciadas ec WHERE ec.consorcio_id=c.entidade_id AND ec.consorciada_id=e.id)))
+        ORDER BY d.id""", (medicao_id, *ESTADOS_DA_NOTA))]
+
+
+def passar_a_documento_do_orgao(conn, usuario: dict, medicao_id: int, documento_id: int, nome: str | None = None,
+                                arquivo: str | None = None) -> None:
+    """O PDF que entrou em Notas por engano deixa de ser nota (o contrario de `_gravar_documento`): sai do envio e da FRC, e
+    continua na medicao. Solto de novo em Notas, volta a ser nota."""
+    d = conn.execute("SELECT tipo_doc, nome, arquivo FROM medicao_documentos WHERE id=?", (documento_id,)).fetchone()
+    conn.execute("UPDATE medicao_documentos SET tipo_doc='evidencia_orgao', nome=?, arquivo=? WHERE id=?",
+                 (nome or d["nome"], arquivo or d["arquivo"], documento_id))
+    auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", medicao_id,
+                        {"documento_id": documento_id, "tipo_doc": d["tipo_doc"], "nome": d["nome"]},
+                        {"documento_id": documento_id, "tipo_doc": "evidencia_orgao", "nome": nome or d["nome"]})
+
+
+def tirar_documento_de_fora(conn, usuario: dict, medicao_id: int, documento_id: int) -> None:
+    with db.mutacao(conn):
+        if documento_id not in {d["documento_id"] for d in documentos_de_fora(conn, medicao_id)}:
+            raise ValueError("Daqui sai só o PDF de empresa fora do contrato, antes de a medição ir ao órgão")
+        passar_a_documento_do_orgao(conn, usuario, medicao_id, documento_id)
+
+
 def documentos_desligados(conn, medicao_id: int) -> set[int]:
     """Os PDFs da nota cujo vinculo com ESTA medicao foi desfeito a' mao: a nota e' de outra medicao, e o PDF fica aqui
     so' como historico, fora do envio e da FRC. O vinculo refeito (aqui) devolve o PDF ao envio.

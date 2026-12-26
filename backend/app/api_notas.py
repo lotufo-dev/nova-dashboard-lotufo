@@ -47,6 +47,7 @@ def listar(medicao_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
             "notas": lista,
             "faltam": notas.faltam(conn, medicao_id),
             "documentos_sem_nota": notas.documentos_sem_nota(conn, medicao_id),
+            "documentos_de_fora": notas.documentos_de_fora(conn, medicao_id),
             "pode_declarar": m["estado"] in medicoes.ESTADOS_ESPELHO,
             "a_validar": notas.a_validar(conn, medicao_id)}
 
@@ -76,6 +77,18 @@ def manual(medicao_id: ID, dados: ManualIn, usuario: dict = Depends(exigir("edit
                                       dados.emissao.isoformat(), valor)
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
+
+
+@router.post("/api/medicoes/{medicao_id}/notas/documentos/{documento_id}/tirar")
+def tirar_documento(medicao_id: ID, documento_id: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+                    conn: sqlite3.Connection = Depends(conexao)):
+    """O PDF de nota de empresa fora do contrato, solto por engano em Notas, sai do envio e fica como documento da medicao."""
+    _medicao_existe(conn, medicao_id)
+    try:
+        notas.tirar_documento_de_fora(conn, usuario, medicao_id, documento_id)
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    return {"ok": True}
 
 
 @router.post("/api/medicoes/{medicao_id}/notas/completa")

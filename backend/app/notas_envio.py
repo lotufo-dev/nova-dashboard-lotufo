@@ -602,7 +602,7 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
             "exige_justificativa": pv["exige_justificativa"],
             # issue #448: o pacote de antes sem o texto guardado tambem pede montar de novo
             "remontar": remontar, "remontar_liberado": remontar and all(
-                x in protocolo.MOTIVOS_DE_MONTAR_DE_NOVO for x in protocolo.motivos_bloqueio(conn, p, hoje)),
+                x.startswith(protocolo.MOTIVOS_DE_MONTAR_DE_NOVO) for x in protocolo.motivos_bloqueio(conn, p, hoje)),
             "extras": [{"id": x["id"], "nome": x["nome"], "tamanho": x["tamanho"]}
                        for x in protocolo._pecas(conn, protocolo_id) if x["tipo"] == protocolo.ANEXO]}
 

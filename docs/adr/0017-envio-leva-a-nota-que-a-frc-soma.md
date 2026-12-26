@@ -94,5 +94,8 @@ nela não há como tirar um anexado por engano e que só a obra de consórcio bl
 - **A nota que entra depois de montar pede montar de novo em qualquer obra.** Onde a nota vai dentro da carta assinada, a
   tela listava a nota digitada, anexada ou refeita no RM depois da montagem, e o PDF saía sem ela. O envio e o anexo do
   assinado agora esperam montar de novo (`protocolo.notas_do_pacote_mudaram`), como já era no consórcio. Na obra própria
-  outra impressão de uma nota que já está na carta não exige nova assinatura. A nota anexada por engano sai pela correção de
-  cadastro, e o pacote volta a valer como estava.
+  outra impressão de uma nota que já está na carta não exige nova assinatura. A nota da própria empresa anexada por engano
+  sai pela correção de cadastro. A de empresa fora do contrato não tem vínculo a desfazer: sai em "Tirar das notas", no
+  passo Notas (`notas.tirar_documento_de_fora`), ou solta em "Anexar o que o órgão mandou". Tirada a que entrou depois de
+  montar, o pacote volta a valer como estava. Enquanto ninguém a tira, ela vai ao órgão, como antes, e o motivo da trava
+  diz qual é o PDF. Dispensar a nova montagem por causa dela foi rejeitado: a tela a listaria sem ela estar na carta.

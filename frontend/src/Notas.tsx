@@ -38,7 +38,9 @@ type NotaVinculada = {
 export type NotaAValidar = { nota_id: number; numero: number | string; emissao: string | null; valor_centavos: number;
   grupo: 1 | 2 | 3; pela_resposta: boolean; diferencas: Diferenca[] };
 type Dados = { esperadas: Esperada[]; notas: NotaVinculada[]; faltam: number;
-  documentos_sem_nota?: { documento_id: number; nome: string }[]; pode_declarar: boolean; a_validar?: NotaAValidar[] };
+  documentos_sem_nota?: { documento_id: number; nome: string }[];
+  /** o PDF lido de empresa que nao e' do contrato: vai no envio ate' alguem tirar */
+  documentos_de_fora?: { documento_id: number; nome: string }[]; pode_declarar: boolean; a_validar?: NotaAValidar[] };
 type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; numero?: number; avisos?: string[] };
 type Anexado = { documento_id: number; repetido: boolean; leitura: Leitura; nota_id: number | null;
   conferencia: Diferenca[]; faltam: number; estado: string;
@@ -96,7 +98,7 @@ const pdf = (f: File) => f.type === "application/pdf" || f.name.toLowerCase().en
 
 type Linha = { icone: NomeIconeKit; titulo: string; apoio?: string; manual?: number };
 type Manual = { documento_id: number; nome: string; numero: string; emissao: string; valor: string };
-type Acao = "manual" | "validar" | "declarar" | "desfazer";
+type Acao = "manual" | "validar" | "declarar" | "desfazer" | "tirar";
 
 export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFechar, rotulo, comFrc = false, forte = false,
   feito = false, faltaNaFrc = false, aoContar, faltaValidar, soltar, comBalao, recarga = 0, nomes, textoSoltar }: {
@@ -280,6 +282,11 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     if (grupoValidar >= 2) setValidando(grupoValidar as 2 | 3);
     else void enviarValidar(false);
   };
+
+  const tirar = (d: { documento_id: number; nome: string }) => agir("tirar", async () => {
+    await api(`/api/medicoes/${medicao.id}/notas/documentos/${d.documento_id}/tirar`, { method: "POST", body: "{}" });
+    mensagem({ titulo: "PDF tirado das notas.", texto: `${d.nome} não vai no envio ao órgão.` });
+  });
 
   const enviarDesfazer = async () => {
     if (!desfazer) return;
@@ -518,6 +525,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   );
 
   const semLeitura = podeEditar && !manual ? (dados?.documentos_sem_nota ?? []) : [];
+  const deFora = dados?.documentos_de_fora ?? [];
   const podeDeclarar = podeEditar && !!dados && dados.pode_declarar && dados.faltam > 0 && dados.notas.length > 0;
 
   return (
@@ -584,6 +592,26 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
           ))}
         </ul>
       )}
+
+      {deFora.length > 0 && (
+        <ul className="k-lista k-lista--compacta" aria-label="Notas de empresa fora do contrato">
+          {deFora.map(d => (
+            <li key={d.documento_id} className="k-lista__item">
+              <span className="k-lista__icone"><IconeKit nome="alerta" /></span>
+              <span className="k-lista__textos">
+                <span className="k-lista__titulo"><a className="k-link" href={`/api/medicoes/${medicao.id}/documentos/${d.documento_id}`}>{d.nome}</a></span>
+                <span className="k-lista__apoio">Nota de empresa fora do contrato</span>
+              </span>
+              {podeEditar && (
+                <span className="k-lista__acao">
+                  <BotaoLink disabled={ocupado} aria-label={`Tirar ${d.nome} das notas`} onClick={() => void tirar(d)}>Tirar das notas</BotaoLink>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {recusa?.onde === "tirar" && <Recusa>{recusa.texto}</Recusa>}
 
       {podeDeclarar && (
         <p className="k-texto">

@@ -11,8 +11,9 @@ import pytest
 from app import (andamento_envio, arquivos, auditoria, auth, cadastro_aplicar, certidoes, cobranca_certidoes, correio, db,
                  documentos, frc,
                  medicoes, notas, notas_envio, protocolo, tempo)
-from tests import test_frc
+from tests import ficticios, test_frc
 from tests.test_frc import _texto, consorcio14, conn, usuario  # noqa: F401  (fixtures do consorcio com FRC)
+from tests.test_notas import _fixture
 from tests.test_protocolo import CARTAS, CINCO, _contrato, _pdf, _textos
 
 # Gera PDF com a fonte da producao (Arial no Windows): a CI roda este modulo nos dois jobs (marcador pdf).
@@ -3662,3 +3663,91 @@ def test_no_consorcio_so_a_nota_da_propria_empresa_pede_o_pdf(conn, usuario, con
     assert protocolo.notas_sem_o_pdf(conn, ms) == []
     _ligar_do_rm(conn, mid, 88, 5_000_001, 9101)
     assert [x["numero"] for x in protocolo.notas_sem_o_pdf(conn, ms)] == ["88"]
+
+
+def _nota_de_fora(numero):
+    """Uma NFS-e que o leitor entende, de empresa que nao e' do contrato."""
+    t = _fixture("3102-integra-vg.txt").replace("Número da Nota Fiscal\n3102", f"Número da Nota Fiscal\n{numero}")
+    return t.replace(ficticios.mascara(ficticios.LOTUFO), ficticios.mascara(ficticios.ENCOMIND))
+
+
+def _assinar(cl, c, pid, pdf=None):
+    pdf = pdf or protocolo._bytes(protocolo._linha(c, pid)["montado_arquivo"])
+    return cl.post(f"/api/protocolos/{pid}/assinado", files={"arquivo": ("assinado.pdf", pdf + b"\n%assinado", "application/pdf")})
+
+
+@pytest.mark.parametrize("saida", ["passo Notas", "documento do órgão"])
+def test_nota_de_empresa_fora_do_contrato_sai_do_envio_e_a_carta_assinada_volta_a_valer(api, tmp_path, monkeypatch, saida):
+    """A nota de um fornecedor, solta por engano com a carta ja' assinada: a trava diz qual e' o PDF e onde tira-lo. Tirado, a
+    carta assinada vale como estava e sai certa."""
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    certa = c.execute("SELECT numero_nf FROM medicao_documentos WHERE medicao_id=?", (mid,)).fetchone()[0]
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["mtpar"], "medicao_ids": [mid],
+                                                    "numero_oficio": "361"}).json()["protocolo_id"]
+    assert cl.post(f"/api/protocolos/{pid}/montar", json={"refazer_texto": True}).status_code == 200
+    assert _assinar(cl, c, pid).status_code == 200
+    monkeypatch.setattr(notas.leitura_pdf, "texto_de_pdf_com_limite", lambda pdf: _nota_de_fora(7788))
+    arquivo = {"arquivo": ("NFS 7788.pdf", _pdf("NFS-e 7788 DO FORNECEDOR"), "application/pdf")}
+    r = cl.post(f"/api/medicoes/{mid}/notas", files=arquivo).json()
+    assert r["leitura"]["ok"] and r["nota_id"] is None
+    doc = {"documento_id": r["documento_id"], "nome": "NFS 7788.pdf"}
+    assert cl.get(f"/api/medicoes/{mid}/notas").json()["documentos_de_fora"] == [doc]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    assert d["bloqueio"] == (f"{protocolo.PACOTE_NOTAS_MUDARAM}. Antes, veja NFS 7788.pdf, de empresa fora deste contrato: se "
+                             "entrou por engano, tire-o no passo Notas")
+    assert d["remontar"] and d["remontar_liberado"]
+
+    if saida == "passo Notas":
+        r = cl.post(f"/api/medicoes/{mid}/notas/documentos/{doc['documento_id']}/tirar")
+    else:
+        r = cl.post(f"/api/medicoes/{mid}/documentos", files=arquivo)
+        assert r.json()["repetido"] is False
+    assert r.status_code < 300, r.text
+    assert cl.get(f"/api/medicoes/{mid}/notas").json()["documentos_de_fora"] == []
+    assert c.execute("SELECT 1 FROM audit_log WHERE acao='medicao.documento' AND entidade_id=? AND json_extract(antes,'$.tipo_doc')='nfs' "
+                     "AND json_extract(depois,'$.tipo_doc')='evidencia_orgao'", (str(mid),)).fetchone()
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    assert (d["bloqueio"], d["remontar"], d["situacao_protocolo"]) == (None, False, "assinado")
+    assert [n["numero"] for n in d["envio"]["notas"]] == [certa]
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d, confirmadas=d["pendencias"]))
+    assert r.status_code == 200, r.text
+    texto = " ".join(protocolo.assinatura.textos(protocolo._bytes(protocolo._linha(c, pid)["assinado_arquivo"])))
+    assert f"NFS-e {certa}" in texto and "7788" not in texto
+
+
+def test_nota_de_fora_levada_na_carta_sai_ao_montar_de_novo_e_o_assinado_de_antes_e_recusado(api, monkeypatch):
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    monkeypatch.setattr(notas.leitura_pdf, "texto_de_pdf_com_limite", lambda pdf: _nota_de_fora(7788))
+    arquivo = {"arquivo": ("NFS 7788.pdf", _pdf("NFS-e 7788 DO FORNECEDOR"), "application/pdf")}
+    doc = cl.post(f"/api/medicoes/{mid}/notas", files=arquivo).json()["documento_id"]
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["mtpar"], "medicao_ids": [mid],
+                                                    "numero_oficio": "361"}).json()["protocolo_id"]
+    assert cl.post(f"/api/protocolos/{pid}/montar", json={"refazer_texto": True}).status_code == 200
+    antiga = protocolo._bytes(protocolo._linha(c, pid)["montado_arquivo"])
+    assert "7788" in " ".join(protocolo.assinatura.textos(antiga))          # quem nao a tira segue mandando, como antes
+    assert cl.post(f"/api/medicoes/{mid}/notas/documentos/{doc}/tirar").status_code == 200
+    assert cl.get(f"/api/notas/envio/{pid}").json()["bloqueio"] == protocolo.PACOTE_NOTAS_MUDARAM
+    assert cl.post(f"/api/protocolos/{pid}/montar", json={"refazer_texto": True}).status_code == 200
+    assert "7788" not in " ".join(protocolo.assinatura.textos(protocolo._bytes(protocolo._linha(c, pid)["montado_arquivo"])))
+    r = _assinar(cl, c, pid, antiga)
+    assert r.status_code == 422 and "nota retirada" in r.json()["detail"]
+    # solta de novo em Notas, volta a ser nota
+    assert cl.post(f"/api/medicoes/{mid}/notas", files=arquivo).json()["repetido"] is False
+    assert [x["documento_id"] for x in cl.get(f"/api/medicoes/{mid}/notas").json()["documentos_de_fora"]] == [doc]
+
+
+def test_so_o_pdf_de_empresa_fora_do_contrato_se_tira(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A nota da propria empresa e a de consorciada nao saem por aqui, nem o PDF da medicao que ja' foi ao orgao."""
+    _, mid = consorcio14
+    test_frc._anexar(conn, usuario, mid, _texto, test_frc.NOTAS_FRC)
+    assert notas.documentos_de_fora(conn, mid) == []
+    for (doc,) in conn.execute("SELECT id FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs'", (mid,)).fetchall():
+        with pytest.raises(ValueError, match="Daqui sai só o PDF de empresa fora do contrato"):
+            notas.tirar_documento_de_fora(conn, usuario, mid, doc)
+    _texto(_nota_de_fora(7788))
+    doc = notas.anexar_pdf(conn, usuario, mid, _pdf("NFS-e 7788"), "NFS 7788.pdf")["documento_id"]
+    assert [d["documento_id"] for d in notas.documentos_de_fora(conn, mid)] == [doc]
+    conn.execute("UPDATE medicoes SET estado='protocolada' WHERE id=?", (mid,)); conn.commit()
+    assert notas.documentos_de_fora(conn, mid) == []
