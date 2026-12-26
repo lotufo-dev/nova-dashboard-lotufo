@@ -274,6 +274,12 @@ describe("Cartas da medição (#953)", () => {
     expect(screen.getByText("Carta da medição: Página 2 com o nome da diretoria e sem o campo de assinatura")).toBeTruthy();
   });
 
+  it("carta com o A/C que o cadastro trocou: o aviso do servidor aparece no bloco", () => {
+    const aviso = "Carta da medição diz A/C: Fiscal A, e o cadastro agora diz A/C: Fiscal B: confira e monte a carta de novo";
+    montar({ ...ESTADO, cartas: [{ ...ESTADO.cartas[0], montada: { ...MONTADA, ac_mudou: aviso } }] });
+    expect(screen.getByText(aviso)).toBeTruthy();
+  });
+
   it("quem só consulta vê as cartas e baixa, sem botão", () => {
     montar({ ...ESTADO, cartas: [...ESTADO.cartas, carta("medicao_reajuste", "Carta da medição e do reajuste",
       { montada: { ...ASSINADA, id: 43, conferencia: { situacao: "nao_terminou", motivo: "A conferência não terminou" } } })] }, false);

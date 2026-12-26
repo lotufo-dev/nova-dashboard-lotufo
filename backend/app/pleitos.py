@@ -12,7 +12,7 @@ import re
 from html import escape
 
 from app import nome_obra
-from app import (arquivos, assinatura, auditoria, carta, correio, db, dinheiro, envio_reserva, espelhos,
+from app import (ac_da_carta, arquivos, assinatura, auditoria, carta, correio, db, dinheiro, envio_reserva, espelhos,
                  leitura_planilha_reajuste, medicoes, oficios, paineis, pdfs, prazos, reajuste, tempo, texto)
 from app import html_email
 
@@ -681,16 +681,30 @@ def corpo_padrao(conn, pleito_id: int, hoje: datetime.date | None = None) -> str
     return carta.preencher(_texto(conn, p, c, "carta_corpo"), _campos(conn, p, c, hoje)).strip()
 
 
+def _ac(f: dict | None) -> list[str]:
+    """O "A/C" da carta: o fiscal do cadastro."""
+    if not f or not (f["nome"] or f["email"]):      # o e-mail e' opcional (migracao 094): sem ele, o nome e' obrigatorio
+        return []
+    return [f"A/C: {f['nome'] or f['email']}", *[x for x in (f.get("cargo"), f.get("portaria")) if x]]
+
+
+def _ac_mudou(conn, p: dict, hoje: datetime.date) -> str | None:
+    """O aviso da carta montada (ou ja' assinada) com um "A/C" que o cadastro trocou depois dela."""
+    quando = ac_da_carta.marco(conn, "pleito.montar", "pleito", p["id"])
+    if quando is None:
+        return None
+    antes = _ac(ac_da_carta.fiscal(conn, p["contrato_id"], *quando[:2]))
+    agora = _ac(carta.fiscal_vigente(conn, p["contrato_id"], hoje.isoformat()))
+    return ac_da_carta.mudou("Carta", antes, agora) if antes != agora else None
+
+
 def _carta(conn, p: dict, corpo: str, hoje: datetime.date) -> carta.Carta:
     c = _contrato(conn, p["contrato_id"])
     familia, regras, o = _orgao(conn, c)
     cfg = carta.config(conn)
     campos = _campos(conn, p, c, hoje)
     f = carta.fiscal_vigente(conn, c["id"], hoje.isoformat())
-    ac = []
-    if f and (f["nome"] or f["email"]):      # o e-mail e' opcional (migracao 094): sem ele, o nome e' obrigatorio
-        ac.append(f"A/C: {f['nome'] or f['email']}")
-        ac += [x for x in (f.get("cargo"), f.get("portaria")) if x]
+    ac = _ac(f)
     vocativo = {"Senhor": "Prezado Senhor,", "Senhora": "Prezada Senhora,"}.get((f or {}).get("tratamento"),
                                                                               "Prezados Senhores,")
     objeto = carta.objeto_do_contrato(c)
@@ -776,6 +790,8 @@ def pendencias(conn, p: dict, hoje: datetime.date, curvas_lidas: dict[int, bytes
     else:
         for a in (json.loads(p["conferencia"] or "{}").get("avisos") or []):
             out.append({"codigo": "conferencia", "mensagem": a["mensagem"]})
+    if p["situacao"] in ("montado", "assinado") and (ac_mudou := _ac_mudou(conn, p, hoje)):
+        out.append({"codigo": "carta_ac", "mensagem": ac_mudou})
     repetido = oficios.usos(conn, p["numero_oficio"], ignorar=("pleito", p["id"])) if p["numero_oficio"] else []
     if repetido:
         out.append({"codigo": "oficio_repetido", "mensagem": f"Ofício {p['numero_oficio']} já usado em {', '.join(repetido)}"})

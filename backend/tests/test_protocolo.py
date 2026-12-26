@@ -373,6 +373,41 @@ def test_assinado_com_a_certidao_digitalizada_vencida_vira_pendencia(cenario):
     assert protocolo.receber_assinado(c, ids["uid"], pid, _assinar(novo))["conferencia"]["ok"]
 
 
+def test_carta_da_nota_com_o_fiscal_que_o_cadastro_trocou_e_apontada(cenario):
+    """A carta foi montada e assinada com o fiscal posto na obra errada. Corrigido o cadastro, a janela diz os dois nomes;
+    montada de novo, o aviso some. A carta com a data de um envio passado segue o fiscal daquele dia."""
+    c, ids = cenario
+    (certo,) = _contrato("Obra MTPAR", "mtpar", "099/2024/MTPAR")["fiscais"]
+    errado = {"nome": "Fiscal de Outra Obra", "email": "outra.obra@exemplo.gov.br", "desde": "2026-09-10"}
+
+    def aplicar(*fiscais):
+        contrato = {**_contrato("Obra MTPAR", "mtpar", "099/2024/MTPAR"), "fiscais": list(fiscais)}
+        orgao = dict(c.execute("SELECT o.* FROM orgaos o JOIN contratos k ON k.orgao_id=o.id WHERE k.id=?",
+                               (ids["mtpar"],)).fetchone())
+        cadastro_aplicar.aplicar(c, ids["uid"], {
+            "orgaos": [{"chave": "mtpar", "nome": orgao["nome"], "familia": "mtpar", "cnpj": None,
+                        "regras": json.loads(orgao["regras"])}],
+            "entidades": [{"chave": "lotufo", "nome": "Lotufo Engenharia e Construções Ltda", "cnpj": "31200101000130",
+                           "papel": "lotufo", "coligada_rm": 1, "sigla_oficio": "LT", "nome_curto": "Lotufo"}],
+            "contratos": [contrato], "avisos": [], "geral": {"cartas": CARTAS}})
+
+    def avisos(pid):
+        return [x["mensagem"] for x in protocolo.previa_envio(c, [pid], hoje=D(2026, 9, 16))["pendencias"]
+                if x["codigo"] == "carta_ac"]
+    aplicar(certo, errado)
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    protocolo.receber_assinado(c, ids["uid"], pid, _assinar(_montado(c, ids, pid)))
+    assert avisos(pid) == []
+    aplicar(certo)
+    assert avisos(pid) == ["Carta diz A/C: Fiscal de Outra Obra, e o cadastro agora diz A/C: Beatriz Exemplo: "
+                           "confira e monte a carta de novo"]
+    _montado(c, ids, pid)
+    assert avisos(pid) == []
+    protocolo.montar(c, ids["uid"], pid, data_carta=D(2026, 9, 5))
+    aplicar(certo, errado)
+    assert avisos(pid) == []
+
+
 def test_enviar_mtpar_marca_protocolada_e_liga_o_envio(cenario):
     c, ids = cenario
     pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")

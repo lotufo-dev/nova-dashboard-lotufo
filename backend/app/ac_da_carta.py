@@ -1,8 +1,7 @@
 """O que o cadastro dizia do "A/C" quando uma carta foi montada, lido da auditoria.
 
-A carta da medicao guarda o "A/C" que o cadastro sugeria (`cartas_medicao.montar`, `ac_sugerido`), e o pacote da nota o
-"A/C" impresso (`protocolos.montado_oficios`). As cartas montadas antes disso nao guardam nada: para elas, o cadastro da
-epoca se refaz desfazendo, da mais nova para a mais antiga, as mudancas que o `cadastro aplicar` gravou depois da
+A carta da medicao guarda o "A/C" que o cadastro sugeria (`cartas_medicao.montar`, `ac_sugerido`). A montada antes disso, a
+da nota e a de pedido (que sempre saem com o fiscal do cadastro) nao guardam nada: para elas, o cadastro da epoca se refaz desfazendo, da mais nova para a mais antiga, as mudancas que o `cadastro aplicar` gravou depois da
 montagem (`cadastro.contrato` e `cadastro.fiscal`). O marco e' o id da linha da auditoria, que da' a ordem exata mesmo
 no mesmo segundo."""
 import datetime
@@ -13,12 +12,13 @@ from app import tempo
 _DESCRICAO = ("cargo", "tratamento", "portaria")
 
 
-def marco(conn, acao: str, entidade: str, entidade_id: int, carta_id: int | None = None) -> tuple[int, datetime.date] | None:
-    """(id, dia) da linha da auditoria da montagem: a da carta `carta_id` ou, sem ela, a ultima da entidade."""
-    r = conn.execute("SELECT id, criado_em FROM audit_log WHERE entidade=? AND entidade_id=? AND acao=? "
+def marco(conn, acao: str, entidade: str, entidade_id: int, carta_id: int | None = None) -> tuple[int, datetime.date, dict] | None:
+    """(id, dia, `depois`) da linha da auditoria da montagem: a da carta `carta_id` ou, sem ela, a ultima da entidade."""
+    r = conn.execute("SELECT id, criado_em, depois FROM audit_log WHERE entidade=? AND entidade_id=? AND acao=? "
                      "AND (? IS NULL OR json_extract(depois, '$.carta_id')=?) ORDER BY id DESC LIMIT 1",
                      (entidade, str(entidade_id), acao, carta_id, carta_id)).fetchone()
-    return (r["id"], tempo.para_local(datetime.datetime.fromisoformat(r["criado_em"])).date()) if r else None
+    return (r["id"], tempo.para_local(datetime.datetime.fromisoformat(r["criado_em"])).date(),
+            json.loads(r["depois"] or "{}")) if r else None
 
 
 def _mudancas(conn, contrato_id: int, acao: str, depois_de: int, ordem: str) -> list[tuple[dict | None, dict]]:
@@ -52,6 +52,18 @@ def fiscal(conn, contrato_id: int, depois_de: int, dia: datetime.date) -> dict |
         elif "desde" in antes:                  # o e-mail entrou ou saiu
             if (x := acha(depois, ("nome", "email", "desde"))) is not None:
                 x["email"] = antes["email"]
-        elif (x := acha(depois, ("email", *_DESCRICAO))) is not None:      # cargo, tratamento ou portaria corrigidos
+        elif (x := acha(depois, tuple(k for k in ("nome", "email", "desde", *_DESCRICAO) if k in depois))) is not None:      # cargo, tratamento ou portaria corrigidos
             x.update({k: antes.get(k) for k in _DESCRICAO})
     return next((x for x in linhas if x["vale"] and x["desde"] <= dia.isoformat()), None)
+
+
+def mudou(rotulo: str, na_carta: list[str], no_cadastro: list[str]) -> str:
+    """O aviso da carta com o "A/C" de antes: so' as linhas que mudaram."""
+    def dif(a: list[str], b: list[str]) -> str:
+        return ", ".join(x for x in a if x not in b)
+    antes, agora = dif(na_carta, no_cadastro), dif(no_cadastro, na_carta)
+    if antes and agora:
+        return f"{rotulo} diz {antes}, e o cadastro agora diz {agora}: confira e monte a carta de novo"
+    if antes:
+        return f"{rotulo} diz {antes}, que o cadastro não tem mais: confira e monte a carta de novo"
+    return f"{rotulo} sem {agora}, que o cadastro agora tem: confira e monte a carta de novo"

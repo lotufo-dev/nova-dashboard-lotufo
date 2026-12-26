@@ -559,6 +559,44 @@ def test_troca_de_fiscal_com_a_janela_de_montar_aberta_nao_prende_o_ac_antigo(ap
     assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == ["A/C: Setor de Protocolo"]
 
 
+@pytest.mark.parametrize("carta_antiga", [False, True])
+def test_carta_montada_com_o_ac_que_o_cadastro_trocou_e_apontada(api, carta_antiga):
+    """O fiscal de outra obra saiu do cadastro com a carta ja' assinada: a tela e a janela de envio dizem os dois nomes,
+    sem travar. Montada de novo, o aviso some; a carta que ja' saiu nao o traz."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO])
+    mid = _medicao(cl, cid)
+    m = _montar(cl, mid).json()
+    _anexar_assinada(cl, mid, _assinar(cl.get(f"/api/medicoes/{mid}/cartas/{m['carta_id']}/montado").content))
+    if carta_antiga:
+        _carta_de_antes()
+    assert _estado(cl, mid)["cartas"][0]["montada"]["ac_mudou"] is None and "carta_ac" not in _codigos(cl, mid)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    aviso = ("Carta da medição diz A/C: Carlos Exemplo, Engenheiro Fiscal, Portaria 099/2026, e o cadastro agora diz A/C: "
+             "Beatriz Exemplo, Engenheira Fiscal, Portaria 010/2026: confira e monte a carta de novo")
+    assert _estado(cl, mid)["cartas"][0]["montada"]["ac_mudou"] == aviso
+    pv = _previa(cl, mid).json()
+    assert {"codigo": "carta_ac", "mensagem": aviso} in pv["pendencias"]
+    assert _montar(cl, mid).status_code == 200 and "carta_ac" not in _codigos(cl, mid)
+    aplicar(carta_medicao=_carta(), fiscais=[{**FISCAL, "portaria": "Portaria 077/2026"}])
+    pv = _previa(cl, mid).json()
+    assert [p["mensagem"] for p in pv["pendencias"] if p["codigo"] == "carta_ac"] == [
+        "Carta da medição diz Portaria 010/2026, e o cadastro agora diz Portaria 077/2026: confira e monte a carta de novo"]
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))         # e' aviso: confirmado, o e-mail sai
+    assert r.status_code == 200, r.text
+    assert _estado(cl, mid)["cartas"][0]["montada"]["ac_mudou"] is None
+
+
+def test_ac_que_a_pessoa_escreveu_nao_e_apontado_ate_o_cadastro_mudar(api):
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid, ac=["A/C: Setor de Protocolo"]).status_code == 200 and "carta_ac" not in _codigos(cl, mid)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO])
+    assert "carta_ac" in _codigos(cl, mid)
+    assert _montar(cl, mid, ac=["A/C: Setor de Protocolo"]).status_code == 200 and "carta_ac" not in _codigos(cl, mid)
+
+
 def test_fiscal_da_epoca_desfaz_as_mudancas_do_cadastro(api):
     """Cada mudanca que o `cadastro aplicar` audita (fiscal novo, tirado, de volta, e-mail e descricao) se desfaz."""
     import datetime

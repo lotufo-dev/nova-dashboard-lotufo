@@ -327,8 +327,20 @@ def _ac_sugerido(conn, c: dict, texto: dict) -> list[str] | None:
             return t["ac_sugerido"]
         quando = ac_da_carta.marco(conn, "medicao.carta_montada", "medicao", r["medicao_id"], r["id"])
         return quando and _ac(ac_da_carta.texto_do_contrato(conn, c, quando[0]) or {},
-                              ac_da_carta.fiscal(conn, c["id"], *quando))
+                              ac_da_carta.fiscal(conn, c["id"], *quando[:2]))
     return None
+
+
+def _ac_mudou(conn, m: dict, c: dict, v: dict, a: dict, do_cadastro: list[str]) -> str | None:
+    """O aviso da carta montada (ou ja' assinada) com um "A/C" que o cadastro trocou depois dela. O que a pessoa escreveu
+    com o cadastro de agora a' vista nao e' apontado, nem a carta que ja' saiu."""
+    from app import planilha_envio
+    if a["origem"] != "montada" or v["versao"] <= planilha_envio._ultima_enviada(conn, m):
+        return None
+    texto = json.loads(a["texto"])
+    if texto["ac"] == do_cadastro or _ac_sugerido(conn, c, texto) in (None, do_cadastro):
+        return None
+    return ac_da_carta.mudou(ROTULO[a["papel"]], texto["ac"], do_cadastro)
 
 
 def _ac_ainda_vale(conn, c: dict, texto: dict, do_cadastro: list[str]) -> bool:
@@ -904,6 +916,8 @@ def do_envio(conn, m: dict, v: dict) -> dict:
         elif velho := next((x for k in TETO_TEXTO if (x := _periodo_de_antes(texto[k], periodos))), None):
             pend.append({"codigo": "carta_periodo", "mensagem": OUTRO_PERIODO.format(rotulo=rotulo, velho=velho,
                                                                                       agora=periodos[0])})
+        if ac_mudou := _ac_mudou(conn, m, c, v, a, _ac_do_cadastro(conn, c, cadastro, tempo.hoje_local())):
+            pend.append({"codigo": "carta_ac", "mensagem": ac_mudou})
         if not a["assinado_arquivo"]:
             pend.append({"codigo": "carta_sem_assinatura", "mensagem": SEM_ASSINATURA.format(rotulo=rotulo)})
         pend += conferencia_cartas.pendencias(dict(a), rotulo, desat)
@@ -922,7 +936,7 @@ def do_envio(conn, m: dict, v: dict) -> dict:
 
 # --- parte B: o que a tela mostra -----------------------------------------------------------------------------
 
-def _resumo(a: dict | None, desatualizada: bool) -> dict | None:
+def _resumo(a: dict | None, desatualizada: bool, ac_mudou: str | None = None) -> dict | None:
     if a is None:
         return None
     return {"id": a["id"], "origem": a["origem"], "numero_oficio": a["numero_oficio"],
@@ -932,7 +946,7 @@ def _resumo(a: dict | None, desatualizada: bool) -> dict | None:
             "assinada_em": tempo.iso_utc(a["assinado_em"]) if a["assinado_em"] else None,
             "conferencia": conferencia_cartas.ler(a["conferencia"]) if a["assinado_arquivo"] else None,
             "sem_campo": None if desatualizada or a["origem"] != "montada" else _sem_campo(a),
-            "desatualizada": desatualizada}
+            "ac_mudou": ac_mudou, "desatualizada": desatualizada}
 
 
 def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
@@ -973,7 +987,8 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
         cartas.append({"papel": sug["papel"], "rotulo": sug["rotulo"], "data": hoje.isoformat(), **texto,
                        "ac_sugerido": do_cadastro,
                        "numero_oficio": numero, "na_carta": oficios.na_carta(numero) if numero else None,
-                       "montada": _resumo(a, desat), "faltam": _partes_da_carta(conn, m, c, sug["papel"], v, a)[1]})
+                       "montada": _resumo(a, desat, _ac_mudou(conn, m, c, v, a, do_cadastro) if a and v else None),
+                       "faltam": _partes_da_carta(conn, m, c, sug["papel"], v, a)[1]})
         primeiro = primeiro or numero
     pronta = None
     if not s["cadastrado"] and v is not None and tem_carta(conn, m):

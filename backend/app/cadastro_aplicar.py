@@ -426,7 +426,7 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
     for f in c["fiscais"]:
         onde, args = ("email=?", (cid, f["email"], f["desde"])) if f["email"] is not None else \
             ("email IS NULL AND nome=?", (cid, f["nome"], f["desde"]))
-        sql_linha = f"SELECT id, cargo, tratamento, portaria FROM contrato_fiscais WHERE contrato_id=? AND {onde} AND desde=?"
+        sql_linha = f"SELECT id, nome, cargo, tratamento, portaria FROM contrato_fiscais WHERE contrato_id=? AND {onde} AND desde=?"
         if conn.execute(sql_linha, args).fetchone() is None:
             # O e-mail entrou ou saiu do cadastro: a linha do mesmo fiscal (nome e data) e' corrigida, em vez de o
             # fiscal aparecer duas vezes. Sai o endereco generico do orgao que so' preenchia o campo; entra o que
@@ -458,7 +458,7 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
                          (depois_f["cargo"], depois_f["tratamento"], depois_f["portaria"], linha["id"]))
             mudou = True
             auditoria.registrar(conn, usuario_id, "cadastro.fiscal", "contrato", cid, antes_f,
-                                {"email": f["email"], **depois_f})
+                                {"nome": linha["nome"], "email": f["email"], "desde": f["desde"], **depois_f})
     if _fiscais_fora_do_arquivo(conn, usuario_id, cid, c["nome_curto"], no_arquivo, rel["avisos"]):
         mudou = True
 

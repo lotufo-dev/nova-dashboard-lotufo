@@ -1073,6 +1073,35 @@ def test_assinado_do_pedido_de_outra_montagem_vira_pendencia(api):
         assert [p["mensagem"] for p in r.json()["pendencias"] if p["codigo"] == "conferencia"] == avisos
 
 
+def test_carta_do_pedido_com_o_fiscal_que_o_cadastro_trocou_vira_pendencia(api):
+    """O fiscal de outra obra saiu do cadastro com o pedido ja' assinado: a previa diz os dois nomes ate' montar de novo."""
+    cl, cid, _ = api
+    beatriz = _contrato("Obra MTPAR", "mtpar", "099/2024/MTPAR")["fiscais"][0]
+    errado = {"nome": "Fiscal de Outra Obra", "email": "outra.obra@exemplo.gov.br", "desde": "2026-02-01"}
+
+    def aplicar(*fiscais):
+        c = db.get_conn()
+        orgao = c.execute("SELECT regras FROM orgaos").fetchone()[0]
+        obra = {**_contrato("Obra MTPAR", "mtpar", "099/2024/MTPAR"), "fiscais": list(fiscais),
+                "datas_base": [{"mes": "2024-06", "indice": "INCC-DI"}]}
+        cadastro_aplicar.aplicar(c, 1, {
+            "orgaos": [{"chave": "mtpar", "nome": "MTPAR", "familia": "mtpar", "cnpj": None, "regras": json.loads(orgao)}],
+            "entidades": [{"chave": "lotufo", "nome": "Lotufo Engenharia e Construções Ltda", "cnpj": "31200101000130",
+                           "papel": "lotufo", "coligada_rm": 1, "sigla_oficio": "LT", "nome_curto": "Lotufo"}],
+            "contratos": [obra], "avisos": [], "geral": {"cartas": CARTAS}})
+        c.commit(); c.close()
+
+    def avisos():
+        return [p["mensagem"] for p in cl.get(f"/api/pleitos/{pid}").json()["pendencias"] if p["codigo"] == "carta_ac"]
+    aplicar(beatriz, errado)
+    pid, _ = _pronto(cl, cid)
+    assert avisos() == []
+    aplicar(beatriz)
+    assert avisos() == ["Carta diz A/C: Fiscal de Outra Obra, e o cadastro agora diz A/C: Beatriz Exemplo, Engenheira "
+                        "Fiscal: confira e monte a carta de novo"]
+    assert cl.post(f"/api/pleitos/{pid}/montar", json={}).status_code == 200 and avisos() == []
+
+
 def test_digitada_e_descartada_some_da_aba(api):
     cl, cid, _ = api
     pid = _novo_pleito(cl, cid)

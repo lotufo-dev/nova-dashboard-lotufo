@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from html import escape
 
 from app import nome_obra
-from app import (arquivos, assinatura, auditoria, carta, cadastro_arquivos, checklist, correio, db,
+from app import (ac_da_carta, arquivos, assinatura, auditoria, carta, cadastro_arquivos, checklist, correio, db,
                  documentos, envio_reserva, espelhos, frc, leitura_pdf, medicoes, oficios, pdfs, tempo)
 from app import ancoras_docusign, conferencia_cartas, destinatarios, html_email, reajuste, siga
 
@@ -628,6 +628,32 @@ def corpo_padrao(conn, protocolo_id: int) -> str:
         conn, p, c, familia, regras, _medicoes(conn, protocolo_id))).strip()
 
 
+def _ac(f: dict | None, familia: str) -> list[str]:
+    """O "A/C" da carta: o fiscal do cadastro."""
+    if not f:
+        return []
+    ac, cargo = [f"A/C: {f['nome']}"], f.get("cargo")
+    if familia == "mtpar":            # #1090 (decisao do dono, 16/12/2026): como no CT-472 do Word, "Fiscal de Obra"
+        ac.append(FISCAL_MTPAR)
+        cargo = None if cargo and "fiscal" in cargo.lower() else cargo
+    return ac + [x for x in (cargo, f.get("portaria")) if x]
+
+
+def _ac_mudou(conn, p: dict, familia: str, hoje: datetime.date) -> str | None:
+    """O aviso do pacote montado (ou ja' assinado) cuja carta diz um "A/C" que o cadastro trocou depois da montagem. A
+    carta com data informada (a de um envio que ja' aconteceu) segue o fiscal daquele dia."""
+    quando = ac_da_carta.marco(conn, "protocolo.montar", "protocolo", p["id"])
+    if quando is None:
+        return None
+    ultimo, dia, montagem = quando
+    data = montagem.get("data_carta") or dia.isoformat()
+    da_carta = datetime.date.fromisoformat(data)
+    informada = montagem.get("data_informada", da_carta != dia)
+    antes = _ac(ac_da_carta.fiscal(conn, p["contrato_id"], ultimo, da_carta), familia)
+    agora = _ac(carta.fiscal_vigente(conn, p["contrato_id"], data if informada else hoje.isoformat()), familia)
+    return ac_da_carta.mudou("Carta", antes, agora) if antes != agora else None
+
+
 def _carta(conn, p: dict, corpo: str, hoje: datetime.date, frase: str = "", oficio: str | None = None,
            docs: list[dict] | None = None, ancora: str | None = None) -> carta.Carta:
     """`corpo` ja' renderizado; `frase`, a do termo, entra tambem no assunto. `oficio` e `docs`: os de uma carta por NF
@@ -638,14 +664,7 @@ def _carta(conn, p: dict, corpo: str, hoje: datetime.date, frase: str = "", ofic
     ms = _medicoes(conn, p["id"])
     campos = _campos(conn, p, c, familia, regras, ms, frase, oficio, docs)
     f = carta.fiscal_vigente(conn, c["id"], hoje.isoformat())
-    ac = []
-    if f:
-        ac.append(f"A/C: {f['nome']}")
-        cargo = f.get("cargo")
-        if familia == "mtpar":            # #1090 (decisao do dono, 16/12/2026): como no CT-472 do Word, "Fiscal de Obra"
-            ac.append(FISCAL_MTPAR)
-            cargo = None if cargo and "fiscal" in cargo.lower() else cargo
-        ac += [x for x in (cargo, f.get("portaria")) if x]
+    ac = _ac(f, familia)
     vocativo = {"Senhor": "Prezado Senhor,", "Senhora": "Prezada Senhora,"}.get((f or {}).get("tratamento"),
                                                                               "Prezados Senhores,")
     ref = f"Ref.: Contrato n.º {campos['instrumento']}"
@@ -1218,7 +1237,7 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
         auditoria.registrar(conn, usuario_id, "protocolo.montar", "protocolo", protocolo_id, None,
                             {"sha256": sha, "paginas": n, "tamanho": len(pdf), "corpo": base,       # issue #448
                              "oficios": [x["numero_oficio"] for x in montado_oficios],               # issue #956
-                             "data_carta": dia.isoformat(),                                          # issue #1090
+                             "data_carta": dia.isoformat(), "data_informada": data_carta is not None,   # issue #1090
                              **({"certidoes": [x["chave"] for x in certidoes_no_pacote]}
                                 if certidoes_no_pacote is not None else {})})
     return {"arquivo": rel, "sha256": sha, "paginas": n, "tamanho": len(pdf), "nome": nome_arquivo(conn, p)}
@@ -1325,6 +1344,8 @@ def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
             # issue #956 (P20): a conferencia do assinado roda em segundo plano; o envio nao espera por ela, e a janela
             # de confirmacao lista o que ela apontou (a carta sem assinatura detectada), ou que ainda nao terminou
             out += conferencia_cartas.pendencias(p, None, codigo_aviso="conferencia")
+        if p["situacao"] in ("montado", "assinado") and (ac_mudou := _ac_mudou(conn, p, familia, hoje)):
+            out.append({"codigo": "carta_ac", "mensagem": ac_mudou})
         for numero in [x["numero_oficio"] for x in oficios_previstos(conn, p)] or [p["numero_oficio"]]:
             repetido = oficios.usos(conn, numero, ignorar=("protocolo", p["id"])) if numero else []
             if repetido:
