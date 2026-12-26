@@ -502,3 +502,31 @@ def test_numero_com_zeros_na_frente_e_o_mesmo_numero(cenario, tmp_path):
     arq.write_text("- {nf: 2260, zero: 0, data: 2025-07-10, parcial: true, negativo: -5}\n", "utf-8")
     assert correcao_medicoes.ler(arq) == [{"nf": 2260, "zero": 0, "data": datetime.date(2025, 7, 10), "parcial": True,
                                           "negativo": -5}]
+
+
+# ------------------------------------------------------------------ nota ja' ligada por outro valor
+
+def test_ligar_nf_ja_ligada_por_outro_valor_e_recusada(cenario):
+    """O "ja' feito" e' a operacao que ja' esta' no banco: a parte da nota com outro valor (ou a nota inteira no lugar
+    da parte, e o contrario) e' recusada, com o valor gravado e o caminho; desligar e ligar de novo conserta."""
+    c, cid, uid = cenario
+    m4, m5, m6 = _medicao(c, cid, 4, valor=150_000), _medicao(c, cid, 5, valor=150_003), _medicao(c, cid, 6, valor=70_001)
+    _nota(c, 501, valor=300_003, paga=True)
+    _nota(c, 502, valor=70_001)
+
+    def ligar(mid, nf, valor=None, **mais):
+        ref = {"numero": nf, "valor": valor} if valor else nf
+        return {"operacao": "ligar_nf", "medicao_id": mid, "nfs": [ref], "fonte": "PDF da nota", **mais}
+    assert _rodar(c, uid, [ligar(m4, 501, "1.000,01", parcial=True), ligar(m6, 502)])["feitos"] == 2
+    for op, trecho in ((ligar(m4, 501, "1.500,00"), "pela parte de R$ 1.000,01, e o arquivo diz R$ 1.500,00"),
+                       (ligar(m4, 501), "pela parte de R$ 1.000,01, e o arquivo diz a nota inteira"),
+                       (ligar(m6, 502, "700,00"), "inteira (R$ 700,01), e o arquivo diz R$ 700,00")):
+        item = _rodar(c, uid, [op], ensaio=True)["itens"][0]
+        assert item["situacao"] == "erro" and trecho in item["erro"] and "desligar_nf" in item["erro"], item
+    # o mesmo valor segue como "ja' feito", dito por extenso ou pela nota inteira
+    rel = _rodar(c, uid, [ligar(m4, 501, "1.000,01", parcial=True), ligar(m6, 502), ligar(m6, 502, "700,01")])
+    assert rel["ja_feitos"] == 3, rel
+    rel = _rodar(c, uid, [{"operacao": "desligar_nf", "medicao_id": m4, "nf": 501, "fonte": "valor da parte errado"},
+                          ligar(m4, 501, "1.500,00"), ligar(m5, 501, "1.500,03")])
+    assert rel["feitos"] == 3, rel
+    assert (_estado(c, m4), _estado(c, m5)) == ("recebida", "recebida")

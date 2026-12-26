@@ -576,7 +576,7 @@ def _ligar_nf(conn, uid, m, op, fonte):
         raise ValueError("diga as nfs (lista: nfs: [101, 102])")
     forcar, parcial = _booleano(op, "forcar_centro"), _booleano(op, "parcial")
     coligada = _coligada(conn, m, op)
-    ligadas = {a["nota_id"] for a in _nfs_ativas(conn, m["id"])}
+    ligadas = {a["nota_id"]: a for a in _nfs_ativas(conn, m["id"])}
     mapa = diretoria._mapa_contratos(conn)
     novas, ja = [], []
     for ref in nfs:
@@ -591,6 +591,14 @@ def _ligar_nf(conn, uid, m, op, fonte):
         nota = _nota_da_referencia(conn, coligada, ref)
         nf = nota["numero"]
         if nota["id"] in ligadas:
+            gravada = ligadas[nota["id"]]
+            if gravada["valor_vinculo"] != (nota["valor_centavos"] if parte is None else parte):
+                # o "ja' feito" calaria a divergencia: quem le o relatorio entenderia que vale o valor do arquivo
+                raise ValueError(f"NF {nf} já está ligada a esta medição "
+                                 + (f"pela parte de {dinheiro.format_brl(gravada['valor_vinculo'])}" if gravada["partilhada"]
+                                    else f"inteira ({dinheiro.format_brl(gravada['valor_vinculo'])})")
+                                 + ", e o arquivo diz " + ("a nota inteira" if parte is None else dinheiro.format_brl(parte))
+                                 + ": desligue-a antes (desligar_nf) e ligue de novo com o valor certo")
             ja.append(nota)
             continue
         if any(n["id"] == nota["id"] for n, _, _ in novas):
