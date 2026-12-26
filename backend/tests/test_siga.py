@@ -1624,3 +1624,29 @@ def test_leitura_do_siga_nao_custa_mais_com_o_acumulo_de_leituras(conn, ler):
     conn.commit()
     depois = passos_do_sqlite(conn, lambda: ler(conn, ids[0]))
     assert antes > 0 and depois <= antes * 1.05, (antes, depois)
+
+
+def test_a_conferir_so_monta_os_processos_sem_medicao_e_sem_envio(conn):
+    """A Inicio montava todos os processos (com as movimentacoes de cada um) para mostrar os poucos que faltam ligar."""
+    _protocolo_enviado(conn, "SINFRA-PRO-2026/00001")                                        # a 3a medicao da Obra Alfa
+    nomes = {"SOL001": "4ª Medição - Obra Alfa", "SOL002": "Licença ambiental", "ARQ001": "5ª Medição - Obra Alfa",
+             "SOL003": "6ª Medição - Obra Alfa"}
+    siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, 9), _leitura(numero="SINFRA-PRO-2026/00001")[:1] + [
+        {**_leitura_unica(f"ORGAO-PRO-2026/0007{i}", codigo)[0], "nome": nome}
+        for i, (codigo, nome) in enumerate(nomes.items())])
+    id_de = {r[0]: r[1] for r in conn.execute("SELECT codigo, id FROM siga_processos")}
+    _arquivar(conn, id_de["ARQ001"], _cuiaba(2026, 10, 28, 10))
+    lidas = []
+    conn.set_trace_callback(lambda sql: lidas.append(sql) if "FROM siga_movimentacoes" in sql else None)
+    try:
+        lista = siga.processos_a_conferir(conn, AGORA)
+    finally:
+        conn.set_trace_callback(None)
+    assert [p["id"] for p in lista] == [id_de["SOL001"], id_de["SOL003"]]
+    # o mesmo recorte da tela SIGA, na mesma ordem
+    assert [p["id"] for p in lista] == [
+        p["id"] for p in siga.painel(conn, AGORA)["processos"] if not p["encerrado"] and p["categoria"] == "medicoes"
+        and p["medicao_id"] is None and p["protocolo_id"] is None]
+    assert len(lidas) == len(nomes)                      # uma leitura por processo solto; a do que ja' tem envio, nao
+    conn.execute("UPDATE siga_processos SET contrato_id=7, medicao_id=31 WHERE protocolo_id IS NULL")
+    assert siga.processos_a_conferir(conn, AGORA) == []

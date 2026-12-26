@@ -1343,7 +1343,7 @@ _SQL_PROCESSOS = (
     f"SELECT sp.*, {nome_obra.COLUNAS}, m.numero AS m_numero, m.tipo AS m_tipo, "
     "m.estado AS m_estado, u.nome AS vinculado_por "
     "FROM siga_processos sp LEFT JOIN contratos c ON c.id=sp.contrato_id "
-    "LEFT JOIN medicoes m ON m.id=sp.medicao_id LEFT JOIN usuarios u ON u.id=sp.medicao_vinculada_por ")
+    "LEFT JOIN medicoes m ON m.id=sp.medicao_id LEFT JOIN usuarios u ON u.id=sp.medicao_vinculada_por")
 
 
 def _leituras(conn, ids=None) -> dict[int, dict]:
@@ -1393,16 +1393,16 @@ def _andou(movs: list[dict], leitura: dict | None, corte: str | None, segunda: s
     return segunda is not None and any(m["criado_em"] >= max(corte, segunda) for m in conta)
 
 
-def _processos(conn, hoje: datetime.date, processo_id: int | None = None) -> list[dict]:
-    """Os processos da tela SIGA (todos, ou so' `processo_id`), na ordem do id: a mesma linha na lista e na pagina
-    do processo."""
+def _processos(conn, hoje: datetime.date, ids=None) -> list[dict]:
+    """Os processos da tela SIGA (todos, ou so' os `ids`), na ordem do id: a mesma linha na lista, na pagina do processo
+    e na Inicio. Montar uma linha custa a leitura das movimentacoes dela: quem quer poucas escolhe os `ids` antes."""
     saida = []
     classificados = _classificados_por_pessoa(conn)
     obras = medicoes._obras_com_contratante(conn)
-    ids = None if processo_id is None else [processo_id]
     situacoes, manuais, leituras = _situacoes(conn, ids), _manuais(conn), _leituras(conn, ids)
     corte, segundas = _inicio_da_ultima_completa(conn), _segundas_leituras(conn, ids)
-    linhas = conn.execute(_SQL_PROCESSOS + ("WHERE sp.id=? " if ids else "") + "ORDER BY sp.id", ids or []).fetchall()
+    filtro, args = _so_dos_processos(ids)
+    linhas = conn.execute(_SQL_PROCESSOS + filtro + " ORDER BY sp.id", args).fetchall()
     propostas = propostas_de_medicao(conn, linhas)
     ligadas = _medicoes_ligadas(conn)
     for p in linhas:
@@ -1543,7 +1543,7 @@ def detalhe(conn, processo_id: int, agora: datetime.datetime | None = None) -> d
     cabecalho da pagina le: a leitura atrasada, o robo e quem pode pedir leitura. Processo que nao existe: LookupError."""
     agora = agora or tempo.agora_utc()
     hoje = tempo.para_local(agora).date()
-    linhas = _processos(conn, hoje, processo_id)
+    linhas = _processos(conn, hoje, [processo_id])
     if not linhas:
         raise LookupError(PROCESSO_INEXISTENTE)
     p = linhas[0]
@@ -1597,8 +1597,9 @@ def processos_a_conferir(conn, agora: datetime.datetime | None = None) -> list[d
     alguem escolher a medicao. Inclui o que esta' em Medicoes pela sugestao do nome. Com a medicao proposta, quando
     ha' (`propostas_de_medicao`). Na ordem do mais parado."""
     hoje = tempo.para_local(agora or tempo.agora_utc()).date()
-    linhas = [p for p in _processos(conn, hoje) if not p["encerrado"] and p["categoria"] == "medicoes"
-              and p["medicao_id"] is None and p["protocolo_id"] is None]
+    soltos = [r[0] for r in conn.execute(
+        "SELECT id FROM siga_processos WHERE medicao_id IS NULL AND protocolo_id IS NULL")]
+    linhas = [p for p in _processos(conn, hoje, soltos) if not p["encerrado"] and p["categoria"] == "medicoes"]
     linhas.sort(key=_mais_parado_do_painel)
     return [{k: p[k] for k in ("id", "numero", "nome", "contrato_id", "obra", "obra_numero", "contratante", "o_que_e",
                                "categoria_sugerida", "medicao_proposta", "dias_sem_movimentacao", "situacao_tempo")}
