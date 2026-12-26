@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { useMarcaDeslizante, useNumeroQueConta } from "./movimentoQueOrienta";
-import { Dica, type PosicaoDica } from "./pecasKitCampos";
+import { dentroDosLimites, Dica, limitesDaLista, type PosicaoDica } from "./pecasKitCampos";
 import type { Busca, Ir, Rota } from "./rota";
 
 // As pecas React do kit (03/12/2026, migracao das 14 telas aprovadas): o HTML do catalogo em componente, so' com as
@@ -411,7 +411,8 @@ export type ItemMenu = { rotulo: string; aoEscolher: () => void; icone?: NomeIco
 /** O menu das excecoes (.k-mais): o "Mais acoes ▾" do cabecalho ou o ⋯ da linha (`soIcone`, com `rotulo` como nome).
  *  Setas, Home/End e Esc no menu; Esc e o clique fora devolvem o foco ao gatilho. Some sem item. O item desligado
  *  continua no caminho das setas (WAI-ARIA) e o `motivo` e' a descricao dele. A lista abre em position: fixed, medida
- *  pelo gatilho, para a rolagem da tabela (.k-cartao__rolagem) nao cortar; vira para cima quando nao cabe embaixo.
+ *  pelo gatilho, para a rolagem da tabela (.k-cartao__rolagem) nao cortar; vira para cima quando nao cabe embaixo e e'
+ *  presa dentro da tela quando passaria da beira.
  *  Dentro de uma .k-janela (container-type: o fixed fica preso a ela) a medida e' pela caixa da janela, e a tabela que
  *  rola dentro da janela tambem nao corta. */
 export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, cima }: {
@@ -439,16 +440,19 @@ export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, c
     const alto = menu.current?.offsetHeight ?? 0;
     // dentro de uma .k-janela (container-type), o fixed e' medido pela caixa da janela, nao pela tela; o corpo que rola
     // nao corta, porque o bloco de referencia e' a janela
-    const janela = g.closest(".k-janela");
-    const tela = { top: 0, left: 0, bottom: window.innerHeight, right: document.documentElement.clientWidth || window.innerWidth };
-    const b = janela ? janela.getBoundingClientRect() : tela;
+    const b = limitesDaLista(g);
+    // do lado do gatilho; se passar da beira, a lista e' presa dentro da tela
+    const largo = menu.current?.offsetWidth ?? 0;
+    const doGatilho = esquerda ? r.left : r.right - largo;
+    const lado = dentroDosLimites(doGatilho, largo, b);
+    const preso = largo > 0 && Math.abs(lado - doGatilho) >= 1;
     const paraCima = cima || (alto > 0 && r.bottom + VAO_LISTA + alto > b.bottom && r.top - VAO_LISTA - alto >= b.top);
     setPosicao({
       position: "fixed",
       // a lista nasce do gatilho (#1009): do canto que encosta nele
-      transformOrigin: `${paraCima ? "bottom" : "top"} ${esquerda ? "left" : "right"}`,
+      transformOrigin: `${paraCima ? "bottom" : "top"} ${preso ? `${r.left + r.width / 2 - lado}px` : esquerda ? "left" : "right"}`,
       ...(paraCima ? { top: "auto", bottom: b.bottom - r.top + VAO_LISTA } : { top: r.bottom - b.top + VAO_LISTA, bottom: "auto" }),
-      ...(esquerda ? { left: r.left - b.left, right: "auto" } : { right: b.right - r.right, left: "auto" }),
+      ...(preso ? { left: lado - b.left, right: "auto" } : esquerda ? { left: r.left - b.left, right: "auto" } : { right: b.right - r.right, left: "auto" }),
     });
   }, [cima, esquerda]);
 

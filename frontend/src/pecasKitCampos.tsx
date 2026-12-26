@@ -154,6 +154,18 @@ export function Procura({ valor, aoMudar, rotulo, espera, largo, menu, desligado
 
 // -------------------------------------------------------------------------------------- lista que abre (uso interno)
 
+const BEIRA = 12;      // o quanto a lista solta fica longe da beira da tela, no minimo
+
+/** Os limites da lista solta: a tela ou, dentro de uma .k-janela, a caixa da janela. */
+export function limitesDaLista(el: Element) {
+  const tela = { top: 0, left: 0, bottom: window.innerHeight, right: document.documentElement.clientWidth || window.innerWidth };
+  return el.closest(".k-janela")?.getBoundingClientRect() ?? tela;
+}
+
+/** O lado esquerdo da lista de `largo` px que abriria em `esquerda`, preso entre os limites: nenhuma opcao fora da tela. */
+export const dentroDosLimites = (esquerda: number, largo: number, b: { left: number; right: number }) =>
+  Math.max(b.left + BEIRA, Math.min(esquerda, b.right - BEIRA - largo));
+
 /** Abre, fecha no clique fora e no Esc (que devolve o foco ao gatilho). */
 function useAbreFecha<G extends HTMLElement>() {
   const [aberto, setAberto] = useState(false);
@@ -217,6 +229,23 @@ export function Seletor({
     const l = opcoesDom();
     (l.find(el => el.getAttribute("aria-selected") === "true") ?? (busca ? lista.current?.querySelector<HTMLElement>(".k-procura__campo") : null) ?? l[0])?.focus();
   }, [aberto]);   // o foco entra na lista so' ao abrir
+
+  // a lista abre do lado que a folha manda; se passar da beira da tela (o gatilho perto dela, o celular), e' presa dentro
+  useLayoutEffect(() => {
+    if (!aberto) return;
+    const prender = () => {
+      const l = lista.current;
+      const r = raiz.current?.getBoundingClientRect();
+      if (!l || !r) return;
+      l.style.left = l.style.right = "";
+      const esquerda = r.left + l.offsetLeft;      // offsetLeft: sem a escala da entrada
+      const preso = dentroDosLimites(esquerda, l.offsetWidth, limitesDaLista(l));
+      if (Math.abs(preso - esquerda) >= 1) { l.style.left = `${preso - r.left}px`; l.style.right = "auto"; }
+    };
+    prender();
+    window.addEventListener("resize", prender);
+    return () => window.removeEventListener("resize", prender);
+  }, [aberto, raiz]);
 
   const escolher = (v: string) => {
     if (multiplo) aoMudar(escolhidos.includes(v) ? escolhidos.filter(x => x !== v) : [...escolhidos, v]);

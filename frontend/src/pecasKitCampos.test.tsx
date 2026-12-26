@@ -247,6 +247,26 @@ function clicarComOMouse(alvo: HTMLElement) {
   if (!alvo.closest("[hidden]")) fireEvent.click(alvo);
 }
 
+describe("Seletor na beira da tela", () => {
+  it("a lista que passaria da beira é presa dentro da tela; a que cabe fica onde a folha a pôs", () => {
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const aberta = (left: number, offsetLeft: number) => {
+      const { container } = render(<Seletor rotulo="Assunto" opcoes={[{ valor: "a", texto: "Todos" }]} valor="a" aoMudar={() => {}} />);
+      vi.spyOn(container.querySelector(".k-seletor")!, "getBoundingClientRect").mockReturnValue({ left, right: left + 120, width: 120 } as DOMRect);
+      const lista = container.querySelector<HTMLElement>(".k-lista-solta")!;
+      vi.spyOn(lista, "offsetWidth", "get").mockReturnValue(260);
+      vi.spyOn(lista, "offsetLeft", "get").mockReturnValue(offsetLeft);
+      fireEvent.click(screen.getByRole("button", { name: "Assunto" }));
+      const onde = [lista.style.left, lista.style.right];
+      cleanup();
+      return onde;
+    };
+    expect(aberta(16, -140)).toEqual(["-4px", "auto"]);                       // sairia pela esquerda: começa a 12 px da beira
+    expect(aberta(vw - 140, 0)).toEqual([`${-12 - 260 + 140}px`, "auto"]);    // sairia pela direita
+    expect(aberta(400, -140)).toEqual(["", ""]);
+  });
+});
+
 describe("clique no nome da opção, dentro da área de conteúdo da moldura (que aceita foco)", () => {
   it("em Filtros, marca a opção e o painel continua aberto", () => {
     const aoMudar = vi.fn();

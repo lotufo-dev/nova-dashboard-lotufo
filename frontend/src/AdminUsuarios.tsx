@@ -277,7 +277,7 @@ export default function AdminUsuarios({ eu, busca }: { eu: number; busca: Record
                     <span className="k-pilha k-pilha--1"><button type="button" className="k-link ad-link-botao" onClick={() => setJanela({ tipo: "acessos", u })}>
                       {diaHora(u.ultimo_acesso.data)}{u.ultimo_acesso.origem && <Sub>{u.ultimo_acesso.origem}</Sub>}</button></span>
                   ) : <Traco />}</td>
-                  <td className="k-tabela__acao"><span className="k-tabela__acoes"><MaisAcoes soIcone esquerda rotulo={`Ações de ${u.nome}`} itens={itens(u)} /></span></td>
+                  <td className="k-tabela__acao"><span className="k-tabela__acoes"><MaisAcoes soIcone rotulo={`Ações de ${u.nome}`} itens={itens(u)} /></span></td>
                 </tr>
               );
             })}</tbody>
