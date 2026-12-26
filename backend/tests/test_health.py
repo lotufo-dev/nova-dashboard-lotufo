@@ -123,6 +123,61 @@ def test_logs_em_arquivo_quando_DASH_LOG_DIR(tmp_path, monkeypatch):
                 lg.propagate = True
 
 
+@pytest.fixture
+def log_em_arquivo(tmp_path, monkeypatch):
+    """O log em arquivo ligado, com teto pequeno; devolve o caminho e desliga no fim."""
+    import logging
+    from app import logs
+    monkeypatch.setenv("DASH_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setattr(logs, "TETO_DO_DIA", 20_000, raising=False)
+    yield logs.configurar()
+    for nome in logs._LOGGERS:
+        lg = logging.getLogger(nome)
+        for h in [h for h in lg.handlers if h.get_name() == logs._NOME_HANDLER]:
+            lg.removeHandler(h); h.close()
+        if nome:
+            lg.propagate = True
+
+
+def _acesso_uvicorn(caminho):
+    import logging
+    logging.getLogger("uvicorn.access").info('%s - "%s %s HTTP/%s" %d', "10.0.0.9:50000", "GET", caminho, "1.1", 404)
+
+
+def test_log_corta_o_endereco_longo_do_pedido(log_em_arquivo):
+    _acesso_uvicorn("/api/" + "a" * 15_000)
+    _acesso_uvicorn("/api/obras?busca=ponte")
+    longa, curta = log_em_arquivo.read_text(encoding="utf-8").splitlines()
+    assert len(longa) < 700 and '"GET /api/aaa' in longa and longa.endswith('... HTTP/1.1" 404')
+    assert curta.endswith('10.0.0.9:50000 - "GET /api/obras?busca=ponte HTTP/1.1" 404')
+
+
+def test_log_do_dia_para_no_teto_avisa_uma_vez_e_guarda_lugar_para_os_erros(log_em_arquivo):
+    import logging
+    for _ in range(2_000):
+        _acesso_uvicorn("/api/nada")
+    cheio = log_em_arquivo.stat().st_size
+    texto = log_em_arquivo.read_text(encoding="utf-8")
+    assert cheio <= 20_000 + 300 and texto.count("teto do dia") == 1
+    logging.getLogger("app.backup").error("copia falhou")
+    assert "copia falhou" in log_em_arquivo.read_text(encoding="utf-8")
+    for _ in range(2_000):
+        logging.getLogger("app.backup").error("copia falhou de novo")
+    assert log_em_arquivo.stat().st_size <= 40_000 + 300      # o lugar dos erros tambem tem fim
+
+
+def test_log_volta_a_gravar_no_arquivo_do_dia_seguinte(log_em_arquivo):
+    import logging
+    for _ in range(2_000):
+        _acesso_uvicorn("/api/nada")
+    handler = next(h for h in logging.getLogger().handlers if h.get_name() == "dashboard-arquivo")
+    handler.rolloverAt = 0  # passou da meia-noite
+    _acesso_uvicorn("/api/amanheceu")
+    texto = log_em_arquivo.read_text(encoding="utf-8")
+    assert "/api/amanheceu" in texto and "/api/nada" not in texto
+    assert len(list(log_em_arquivo.parent.glob("dashboard.log.*"))) == 1
+
+
 def test_app_sobe_sem_modulo_de_robo(tmp_path, monkeypatch):
     """Spec §15.2: o robo das federais saiu. Nenhum atributo dele pode sobrar no app."""
     import importlib
