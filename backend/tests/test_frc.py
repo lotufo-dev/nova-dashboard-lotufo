@@ -347,8 +347,11 @@ def _texto_da_frc(conn, mid) -> str:
     return pypdf.PdfReader(io.BytesIO(p.read_bytes())).pages[0].extract_text() if p else "qualquer coisa"
 
 
+CARIMBO = "Docusign Envelope ID: 1A2B3C4D-0000-4000-8000-00000000000A\n"
+
+
 def _assinar(conn, usuario, mid, _texto, nome, texto=None):  # noqa: F811
-    _texto(texto if texto is not None else _texto_da_frc(conn, mid))
+    _texto(texto if texto is not None else CARIMBO + _texto_da_frc(conn, mid))
     return notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto(nome), nome, tipo_doc="fatura")
 
 
@@ -1047,3 +1050,61 @@ def test_cancelamento_da_nota_manual_tambem_retira_a_via_lida(conn, usuario, con
     _cancelar_no_rm(conn, 2284)
     assert not protocolo._docs_nota(conn, [mid])
     assert not any(i["situacao"] == "anexada" for i in frc.situacao(conn, mid)["itens"])
+
+
+# --- a FRC sem assinatura solta no lugar da assinada --------------------------------------------------------------
+
+GERADA = "sem assinatura"
+
+
+def _frc_gerada(conn, mid) -> bytes:
+    return frc.arquivo(conn, mid, "pdf").read_bytes()
+
+
+def test_frc_gerada_solta_no_lugar_da_assinada_e_recusada(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """O PDF que "Baixar PDF" entrega traz o numero, os valores e as notas, e passava por assinado: agora e' recusado
+    tambem quando e' o de uma FRC anterior, e nada entra na medicao."""
+    cid, mid = consorcio14
+    n = ULTIMA + 1
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    primeira = _frc_gerada(conn, mid)
+    _texto(_texto_da_frc(conn, mid))
+    with pytest.raises(ValueError, match=GERADA):
+        notas.anexar_no_par(conn, usuario, mid, primeira, f"FRC {n}.pdf", "fatura")
+    frc.gerar(conn, usuario, mid, n + 1)            # gerada de novo com outro numero: a anterior nao renumera nada
+    with pytest.raises(ValueError, match=GERADA):
+        notas.anexar_pdf(conn, usuario, mid, primeira, f"FRC {n}.pdf", tipo_doc="fatura")
+    assert (frc._vigente(conn, mid)["numero"], _faturas(conn, mid)) == (n + 1, 0)
+    item, faltas = _item_frc(conn, cid, mid)
+    assert item["estado"] == "falta" and faltas == ["14ª Medição: FRC assinada não anexada"]
+
+
+def test_frc_gerada_ja_anexada_como_assinada_deixa_de_valer(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A que entrou antes da recusa nao vai ao orgao: o envio fica bloqueado com o motivo ate' chegar a assinada."""
+    cid, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    vig = frc._vigente(conn, mid)
+    conn.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, item_id, arquivo, sha256, frc_id) "
+                 "VALUES (?, 'operacao', 'fatura', 'FRC 41.pdf', ?, ?, ?, ?)",
+                 (mid, vig["pdf_sha256"], vig["pdf"], vig["pdf_sha256"], vig["id"]))
+    conn.commit()
+    item, _ = _item_frc(conn, cid, mid)
+    assert (item["estado"], item["acao"], item["bloqueia"]) == ("falta", "anexar_frc", True) and GERADA in item["detalhe"]
+    assert not [d for d in protocolo._docs_nota(conn, [mid]) if d["tipo_doc"] == "fatura"]
+    pid = notas_envio.iniciar(conn, 1, cid, [mid])
+    assert GERADA in protocolo.previa_envio(conn, [pid])["bloqueio"]
+    _assinar(conn, usuario, mid, _texto, "FRC 41 assinada.pdf")
+    assert _item_frc(conn, cid, mid)[0]["estado"] == "ok" and protocolo.previa_envio(conn, [pid])["bloqueio"] is None
+
+
+@pytest.mark.parametrize("carimbo, avisa", [("", True), (CARIMBO, False)], ids=["sem", "com"])
+def test_frc_sem_o_carimbo_do_docusign_aparece_na_confirmacao(conn, usuario, consorcio14, _texto, carimbo, avisa):  # noqa: F811
+    """A gerada salva de novo por outro programa ja' nao e' o mesmo arquivo: a confirmacao do envio avisa."""
+    cid, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    _assinar(conn, usuario, mid, _texto, "FRC 41.pdf", texto=carimbo + _texto_da_frc(conn, mid))
+    pid = notas_envio.iniciar(conn, 1, cid, [mid])
+    pv = protocolo.previa_envio(conn, [pid])
+    assert pv["bloqueio"] is None
+    assert [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == "frc_sem_carimbo"] == (
+        ["14ª Medição: a FRC não tem o carimbo do DocuSign e parece não assinada"] if avisa else [])

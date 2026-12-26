@@ -8,7 +8,8 @@ Nada aqui muda estado para tras.
 import datetime
 import json
 
-from app import arquivos, auditoria, db, dinheiro, espelho, frc, leitura_nfse, leitura_pdf, medicoes, permissoes, tempo, texto
+from app import (arquivos, assinatura, auditoria, db, dinheiro, espelho, frc, leitura_nfse, leitura_pdf, medicoes,
+                 permissoes, tempo, texto)
 
 EMISSOR_LOTUFO = "lotufo"
 CAMPOS_CONFERIDOS = ("valor", "iss", "inss", "irrf", "ibs", "cbs", "liquido")   # liquido por ultimo: tolera os tributos
@@ -207,13 +208,14 @@ def _entidade_por_cnpj(conn, cnpj) -> dict | None:
 # ------------------------------------------------------------------ gravacao
 
 def _gravar_documento(conn, usuario, medicao_id, caminho: str, sha: str, tamanho: int, nome: str, tipo_doc: str,
-                      lida: dict | None, frc_id: int | None = None) -> tuple[int, bool]:
+                      lida: dict | None, frc_id: int | None = None, docusign: bool | None = None) -> tuple[int, bool]:
     """Linha em medicao_documentos para um PDF JA' gravado em disco (o arquivo e' escrito ANTES do envelope,
     como api_espelhos.anexar_documento: falha de negocio desfaz o banco e deixa em disco so' um arquivo
     nomeado pelo hash, inofensivo)."""
     # A leitura inteira fica no documento (migracao 032): a FRC soma as notas das consorciadas, que nunca
-    # viram `notas_fiscais`.
-    leitura = json.dumps(lida, ensure_ascii=False) if tipo_doc == "nfs" and lida else None
+    # viram `notas_fiscais`. Na FRC assinada fica so' se o PDF tem o carimbo do DocuSign (`frc.sem_carimbo`).
+    leitura = (json.dumps(lida, ensure_ascii=False) if tipo_doc == "nfs" and lida
+               else json.dumps({"docusign": docusign}) if docusign is not None else None)
     ok = bool(lida and lida.get("ok"))
     consorciada = None
     if ok:
@@ -643,7 +645,10 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
     # issue #169: a assinada fica ligada a' FRC vigente que ela assina (conferida pelo texto do PDF); sem FRC gerada,
     # desatualizada ou PDF de outra versao, recusa. As recusas baratas e a leitura do texto ficam aqui, fora da
     # transacao; a conferencia, dentro (rodada 3 da PR #179).
-    assinada = frc.ler_assinada(pdf) if tipo_doc == "fatura" and frc.precisa_ler(conn, medicao_id) else None
+    assinada = None
+    if tipo_doc == "fatura" and frc.precisa_ler(conn, medicao_id):
+        frc.recusar_a_gerada(conn, pdf)
+        assinada = frc.ler_assinada(pdf)
     # issue #1027: a assinada feita por fora com outro numero (notas e valores iguais) gera de novo a FRC com o numero
     # dela; o desenho fica aqui, fora da transacao, e a gravacao, dentro, junto com o anexo
     renumerada = frc.preparar_pela_assinada(conn, medicao_id, assinada, nome) if assinada is not None else None
@@ -659,7 +664,7 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
         # rodada 3 da PR #179: sob o BEGIN IMMEDIATE, sem janela entre a conferencia e o INSERT
         frc_id = frc.para_assinar(conn, medicao_id, assinada) if tipo_doc == "fatura" else None
         documento_id, repetido = _gravar_documento(conn, usuario, medicao_id, caminho, sha, len(pdf), nome, tipo_doc, lida,
-                                                   frc_id)
+                                                   frc_id, assinatura.tem_carimbo(assinada["texto"]) if assinada else None)
         nota_id, difs = None, []
         ent = _entidade_por_cnpj(conn, lida.get("prestador_cnpj")) if lida.get("ok") else None
         if ent and ent["coligada_rm"] is not None:

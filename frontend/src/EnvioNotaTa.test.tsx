@@ -192,6 +192,7 @@ describe("Envio da nota no kit", () => {
       { codigo: "certidao_vencida", mensagem: "Alfa: CND Federal vencida em 20/11/2026" },
       { codigo: "conferencia", mensagem: "A carta assinada tem 2 páginas; a montada, 3" },
       { codigo: "oficio_repetido", mensagem: "Ofício 361/2026 já usado em outro envio" },
+      { codigo: "frc_sem_carimbo", mensagem: "14ª Medição: a FRC não tem o carimbo do DocuSign e parece não assinada" },
     ];
     responder(det({ pendencias: ITENS.map(x => x.mensagem), pendencias_itens: ITENS, vencidas: [] }));
     montar();
@@ -201,6 +202,7 @@ describe("Envio da nota no kit", () => {
     expect(within(janela.getByRole("group", { name: "Vai vencida" })).getByText(ITENS[1].mensagem)).toBeTruthy();
     expect(within(janela.getByRole("group", { name: "Carta assinada" })).getByText(ITENS[2].mensagem)).toBeTruthy();
     expect(within(janela.getByRole("group", { name: "Atenção" })).getByText(ITENS[3].mensagem)).toBeTruthy();
+    expect(within(janela.getByRole("group", { name: "Atenção" })).getByText(ITENS[4].mensagem)).toBeTruthy();
     for (const x of ITENS) expect(janela.getAllByText(x.mensagem)).toHaveLength(1);
   });
 

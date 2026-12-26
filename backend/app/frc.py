@@ -307,18 +307,39 @@ SEM_ESPELHO = ("A medição não tem espelho vigente com as notas esperadas: sem
 CORROMPIDO = ("O PDF da FRC assinada está inválido ou corrompido: baixe de novo do DocuSign o PDF assinado e anexe "
               "aqui")
 
+# O PDF que a dashboard gera sai sem assinatura e traz tudo o que a conferencia da assinada procura (numero, valores e
+# notas): e' reconhecido pelo arquivo, igual a um de `frcs`
+GERADA_SEM_ASSINATURA = ("Este PDF é a FRC gerada pela dashboard, sem assinatura: assine no DocuSign e anexe o PDF que "
+                         "ele devolve")
+
 DESATUALIZADA = "As notas mudaram depois desta FRC: gere de novo na etapa 3 (Nota fiscal) antes de baixar"
 
 
 def _faturas(conn, medicao_id: int) -> list[dict]:
     return [dict(r) for r in conn.execute(
-        "SELECT id, nome, frc_id FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='fatura' "
-        "AND arquivo IS NOT NULL ORDER BY id", (medicao_id,))]
+        "SELECT id, nome, frc_id, EXISTS (SELECT 1 FROM frcs f WHERE f.pdf_sha256=d.sha256) AS gerada "
+        "FROM medicao_documentos d WHERE medicao_id=? AND tipo_doc='fatura' AND arquivo IS NOT NULL ORDER BY id",
+        (medicao_id,))]
+
+
+def recusar_a_gerada(conn, pdf: bytes) -> None:
+    """Antes de ler e gravar o PDF anexado como FRC assinada: o que a propria dashboard gerou (a vigente ou uma
+    anterior, de qualquer medicao) nao tem assinatura."""
+    if conn.execute("SELECT 1 FROM frcs WHERE pdf_sha256=?", (arquivos.sha_de(pdf),)).fetchone():
+        raise ValueError(GERADA_SEM_ASSINATURA)
+
+
+def sem_carimbo(conn, medicao_id: int) -> bool:
+    """A FRC assinada que vai no envio foi lida no anexo e nao tem o carimbo do DocuSign (a gerada, salva de novo por
+    outro programa). A anexada antes de o carimbo ser guardado nao diz nada."""
+    doc = assinada(conn, medicao_id)["documento"]
+    r = conn.execute("SELECT leitura FROM medicao_documentos WHERE id=?", (doc["id"],)).fetchone() if doc else None
+    return bool(r and r["leitura"]) and json.loads(r["leitura"]).get("docusign") is False
 
 
 def _escolher_assinada(docs: list[dict], vig: dict | None, desatualizada: bool) -> tuple[dict | None, str | None]:
     """(a assinada que vale, ou None; por que a anexada nao vale, ou None quando nenhuma foi anexada)."""
-    validas = [d for d in docs if vig and d["frc_id"] == vig["id"]]
+    validas = [d for d in docs if vig and d["frc_id"] == vig["id"] and not d["gerada"]]
     if validas and not desatualizada:
         return {"id": validas[-1]["id"], "nome": validas[-1]["nome"]}, None
     if not docs:
@@ -329,6 +350,9 @@ def _escolher_assinada(docs: list[dict], vig: dict | None, desatualizada: bool) 
     if desatualizada:
         return None, (f"As notas mudaram depois da FRC nº {vig['numero']}: gere de novo na etapa 3 (Nota fiscal), "
                       "assine no DocuSign e anexe aqui")
+    if any(d["gerada"] and d["frc_id"] == vig["id"] for d in docs):
+        return None, (f"A FRC nº {vig['numero']} anexada é a gerada pela dashboard, sem assinatura: assine no DocuSign e "
+                      "anexe aqui")
     return None, (f"A FRC assinada anexada não é a da FRC nº {vig['numero']} vigente: baixe a FRC gerada, assine no "
                   "DocuSign e anexe aqui")
 

@@ -230,6 +230,11 @@ def textos(pdf: bytes) -> list[str]:
     return leitura_pdf.textos_por_pagina_com_limite(pdf, pdfs.TETO_PAGINAS_PACOTE)
 
 
+def tem_carimbo(texto: str) -> bool:
+    """O texto do PDF traz o carimbo do DocuSign ("Docusign Envelope ID: ...")?"""
+    return _ENVELOPE.search(texto or "") is not None
+
+
 def paginas_com(paginas: list[str], frase: str) -> list[str]:
     """As paginas cujo texto traz `frase`, sem contar acento, caixa, espaco e pontuacao (o DocuSign quebra linhas)."""
     alvo = _plano(frase)
