@@ -428,6 +428,11 @@ export const TELAS = [
   // ---- Pagina da obra: as seis abas e a falha
   { rota: "obra", id: "obra", caminho: "/obras/:obra", perfis: TODOS, espera: OBRA_GRADE },
   { rota: "obra", id: "obra-medicoes", caminho: "/obras/:obra/medicoes", perfis: TODOS, espera: OBRA_GRADE },
+  // o Exportar CSV: o fim ("Baixado: …", na mensagem flutuante) e a recusa, com o motivo acima da tabela
+  { rota: "obra", id: "obra-medicoes-csv", caminho: "/obras/:obra/medicoes", perfis: SO_ADMIN, antes: OBRA_GRADE, espera: ".k-toast",
+    passos: [{ clicar: '#medicoes a:has-text("Exportar CSV")' }] },
+  { rota: "obra", id: "obra-medicoes-csv-falha", caminho: "/obras/:obra/medicoes", perfis: SO_ADMIN, antes: OBRA_GRADE, espera: "#conteudo .k-falha", erro: true,
+    simular: falha(/^\/api\/contratos\/\d+\/medicoes\.csv$/), passos: [{ clicar: '#medicoes a:has-text("Exportar CSV")' }] },
   { rota: "obra", id: "obra-prazos", caminho: "/obras/:obra/prazos", perfis: TODOS, espera: OBRA_GRADE },
   { rota: "obra", id: "obra-reajuste", caminho: "/obras/:obra/reajuste", perfis: TODOS, espera: OBRA_GRADE },
   // o cartao de cada data-base no kit, com pleito reiterado, tabela, linha do tempo e ciclo anterior apostilado (16/12)

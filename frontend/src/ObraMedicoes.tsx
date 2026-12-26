@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "./api";
+import { Baixar, FalhaAoBaixar, useBaixar } from "./arquivosKit";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
@@ -72,6 +73,7 @@ function useLer<T>(url: string | null, versao: number): { dados: T | null | unde
 function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca, versao, aoMudar, ir }: Props) {
   const frescor = useLer<Frescor>("/api/rm/status", versao).dados;
   const custoLido = useLer<CustoObra>(`/api/contratos/${contratoId}/custo`, versao).dados;
+  const csv = useBaixar();
   const custo = custoLido && !custoLido.sem_cadastro && Array.isArray(custoLido.linhas) ? custoLido : null;
   const itens = medicoes ?? [];
   const { emAndamento, anteriores } = separarMedicoes(itens);
@@ -90,9 +92,9 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
         </Link>
       )}
       {itens.length > 0 && (
-        <a className="k-botao k-botao--contorno k-botao--pequeno" href={`/api/contratos/${contratoId}/medicoes.csv`}>
-          <IconeKit nome="baixar" className="k-icone--16" />Exportar CSV
-        </a>
+        <Baixar cara="botao" pequeno controle={csv} href={`/api/contratos/${contratoId}/medicoes.csv`} nome={`medicoes-contrato-${contratoId}.csv`}>
+          Exportar CSV
+        </Baixar>
       )}
     </>
   );
@@ -168,19 +170,22 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
     );
   }
   return (
-    <section className="k-cartao k-cartao--sem-recuo ob-ancora" id="medicoes" aria-labelledby="ob-t-med">
-      <CabecaCartao id="ob-t-med" titulo={titulo} acoes={acoes}
-        apoio="Valores em R$. A linha abre a medição no passo atual; o custo lançado no RM fica fora de qualquer total." />
-      {corpo}
-      {anteriores.length > RECENTES && (
-        <div className="k-cartao__pe">
-          <span className="k-texto k-texto--pequeno k-texto-fraco">{todas ? `Todas as ${anteriores.length} anteriores` : `As ${RECENTES} mais recentes de ${anteriores.length} anteriores`}</span>
-          <Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "ficha" }} busca={todas ? undefined : { anteriores: "todas" }} ir={ir}>
-            {todas ? `Ver só as ${RECENTES} mais recentes` : `Ver todas (${anteriores.length})`}
-          </Link>
-        </div>
-      )}
-    </section>
+    <>
+      <FalhaAoBaixar controle={csv} />
+      <section className="k-cartao k-cartao--sem-recuo ob-ancora" id="medicoes" aria-labelledby="ob-t-med">
+        <CabecaCartao id="ob-t-med" titulo={titulo} acoes={acoes}
+          apoio="Valores em R$. A linha abre a medição no passo atual; o custo lançado no RM fica fora de qualquer total." />
+        {corpo}
+        {anteriores.length > RECENTES && (
+          <div className="k-cartao__pe">
+            <span className="k-texto k-texto--pequeno k-texto-fraco">{todas ? `Todas as ${anteriores.length} anteriores` : `As ${RECENTES} mais recentes de ${anteriores.length} anteriores`}</span>
+            <Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "ficha" }} busca={todas ? undefined : { anteriores: "todas" }} ir={ir}>
+              {todas ? `Ver só as ${RECENTES} mais recentes` : `Ver todas (${anteriores.length})`}
+            </Link>
+          </div>
+        )}
+      </section>
+    </>
   );
 }
 
