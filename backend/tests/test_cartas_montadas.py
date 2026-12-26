@@ -598,6 +598,17 @@ def test_ac_do_texto_da_obra_com_o_fiscal_de_antes_escrito_de_outro_jeito_e_apon
     assert [p["mensagem"] for p in _previa(cl, mid).json()["pendencias"] if p["codigo"] == "carta_ac"] == [aviso]
 
 
+def test_aviso_do_ac_do_texto_diz_o_nome_como_a_carta_o_traz(api):
+    """O nome ja' foi escrito de dois jeitos na lista: vale o que esta' inteiro no "A/C", nao o mais comprido."""
+    cl, aplicar = api
+    texto = _carta(ac=["A/C: Beatriz Exemplo"])
+    cid = aplicar(carta_medicao=texto, fiscais=[{**FISCAL, "nome": "Beatriz Maria Exemplo"}])
+    aplicar(carta_medicao=texto, fiscais=[FISCAL])
+    aplicar(carta_medicao=texto, fiscais=[FISCAL_NOVO])
+    assert _estado(cl, _medicao(cl, cid))["cartas"][0]["ac_aviso"] == \
+        "Carta da medição aos cuidados de Beatriz Exemplo, e o fiscal da obra agora é Carlos Exemplo: confira o A/C"
+
+
 @pytest.mark.parametrize("linha, nome, traz", [
     ("A/C: Beatriz Exemplo", "BEATRIZ EXEMPLO", True),
     ("A/C: Beatriz Exemplo e Carlos Exemplo", "Carlos de Exemplo", True),

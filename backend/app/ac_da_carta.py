@@ -106,7 +106,8 @@ def fiscal_de_antes(conn, contrato_id: int, ac: list[str] | None, dia: datetime.
         "SELECT json_extract(antes, '$.nome') FROM audit_log WHERE entidade='contrato' AND entidade_id=? "
         "AND acao='cadastro.fiscal' AND antes IS NOT NULL", (contrato_id, vigente is not None, str(contrato_id)))}
     citados = [n for n in nomes if cita(ac, n)]
-    return (max(sorted(citados), key=len).strip(), agora) if citados else None
+    no_ac = set(_nome(" ".join(ac)))                 # de dois jeitos de escrever, o que esta' inteiro no "A/C"
+    return (max(sorted(citados), key=lambda n: (no_ac.issuperset(_nome(n)), len(n))).strip(), agora) if citados else None
 
 
 def mudou(rotulo: str, na_carta: list[str], no_cadastro: list[str]) -> str | None:
