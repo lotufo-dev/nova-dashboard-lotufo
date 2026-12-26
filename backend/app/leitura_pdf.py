@@ -13,12 +13,14 @@ limite. Nada sai da maquina e nada e' pago por uso.
 import base64
 import binascii
 import bisect
+import hashlib
 import io
 import multiprocessing
 import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import zlib
@@ -84,6 +86,17 @@ TEMPO_PACOTE_S = 60.0
 TETO_STREAM_PACOTE = 64 * 1024 * 1024
 TETO_STREAMS_PACOTE = 512 * 1024 * 1024
 TETO_CARACTERES_PAGINA = 20_000
+
+# O mesmo PDF nao se le duas vezes: quem le para mostrar ("Anexar PDF", o boletim) le de novo para gravar, e cada leitura
+# abre um programa (a certidao abria quatro; a folha mensal, cinco). O que se leu fica `GUARDA_S` segundos na memoria do
+# servidor, pelo conteudo do arquivo (sha256), pelo modo e pelas opcoes: gravar continua valendo pelos bytes que chegaram
+# no pedido, nunca pelo que a tela mostrou. So' texto e numero de paginas que deram certo; recusa, estouro de prazo, OCR,
+# montagem, ancoras e conferencia de carta se refazem sempre. O teto e' de tamanho, e nao de quantidade: o pacote de 400
+# paginas chega a 8 MB de texto.
+GUARDA_S = 600.0
+GUARDA_TETO_BYTES = 20 * 1024 * 1024
+MODOS_GUARDADOS = frozenset({"texto", "paginas", "paginas_pacote", "primeiras_paginas", "paginas_texto"})
+_GUARDA_POR_ITEM = 1024      # a chave e as contas de cada leitura: mil contagens de paginas tambem ocupam memoria
 
 
 class TextoInadequado(ValueError):
@@ -571,6 +584,61 @@ def textos_por_pagina(pdf: bytes, teto_paginas: int) -> list[str]:
     return [_texto_da_pagina(p) for p in paginas]
 
 
+# --- as leituras dos ultimos minutos --------------------------------------------------
+
+class _LeiturasGuardadas:
+    """O que se leu nos ultimos `GUARDA_S` segundos, somando ate' `GUARDA_TETO_BYTES`: para caber uma leitura nova sai a
+    mais antiga, e a que sozinha passa do teto nem entra. Com trava: cada pedido roda na sua linha de trabalho."""
+
+    def __init__(self):
+        self._trava = threading.Lock()
+        self._itens: dict[tuple, tuple[float, int, object]] = {}    # chave -> (quando, bytes, valor), da mais antiga
+        self.bytes = 0
+
+    def pegar(self, chave: tuple) -> tuple | None:
+        """`(valor,)`, ou None se a leitura nao esta' guardada. A lista sai copiada: quem a muda nao muda a guardada."""
+        with self._trava:
+            self._tirar_vencidas()
+            item = self._itens.get(chave)
+        if item is None:
+            return None
+        return (list(item[2]) if isinstance(item[2], tuple) else item[2],)
+
+    def guardar(self, chave: tuple, valor) -> None:
+        valor = tuple(valor) if isinstance(valor, list) else valor
+        partes = valor if isinstance(valor, tuple) else (valor,)
+        tamanho = _GUARDA_POR_ITEM + sys.getsizeof(partes) + sum(sys.getsizeof(p) for p in partes)
+        if tamanho > GUARDA_TETO_BYTES:
+            return
+        with self._trava:
+            self._tirar_vencidas()
+            self._tirar(chave)           # duas leituras do mesmo PDF ao mesmo tempo: fica uma
+            while self.bytes + tamanho > GUARDA_TETO_BYTES:
+                self._tirar(next(iter(self._itens)))
+            self._itens[chave] = (time.monotonic(), tamanho, valor)
+            self.bytes += tamanho
+
+    def esquecer(self) -> None:
+        with self._trava:
+            self._itens.clear()
+            self.bytes = 0
+
+    def _tirar_vencidas(self) -> None:
+        while self._itens:
+            chave = next(iter(self._itens))
+            if time.monotonic() - self._itens[chave][0] < GUARDA_S:
+                return
+            self._tirar(chave)
+
+    def _tirar(self, chave: tuple) -> None:
+        item = self._itens.pop(chave, None)
+        if item is not None:
+            self.bytes -= item[1]
+
+
+_GUARDADAS = _LeiturasGuardadas()
+
+
 # --- leitura em subprocesso com limite de tempo ---------------------------------------
 
 def _trabalho(pdf: bytes, modo: str, envia, opcoes=None) -> None:
@@ -688,7 +756,13 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
     respondeu tambem cabe nele: o filho que nunca responde nao passa de `ate`, salvo quando o `spawn` comeu a folga
     e o `kill` ainda precisa de ate' `_TETO_RECOLHER_S` para recolher o filho antes de soltar a vaga. Sem tempo para
     o filho depois da vaga, nem o cria.
+
+    O mesmo PDF lido do mesmo jeito ha' menos de `GUARDA_S` segundos volta da memoria (`_GUARDADAS`), sem vaga nem filho.
     """
+    chave = (hashlib.sha256(pdf).digest(), modo, opcoes) if pdf and modo in MODOS_GUARDADOS else None
+    guardada = _GUARDADAS.pegar(chave) if chave else None
+    if guardada is not None:
+        return guardada[0]
     limite = TEMPO_LIMITE_S if limite is None else limite    # lido na chamada: o teste o troca
     espera = TEMPO_LIMITE_S if ate is None else max(0.0, ate - time.monotonic())
     vagas = _VAGAS if vagas is None else vagas      # ferramenta pesada (ancoras, #626) traz a vaga propria
@@ -738,6 +812,8 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
     if resposta is None:
         raise TextoInadequado(_FALHOU)
     if resposta[0] == "ok":
+        if chave:
+            _GUARDADAS.guardar(chave, resposta[1])
         return resposta[1]
     _, nome, mensagem = resposta
     if nome == "TextoInadequado":

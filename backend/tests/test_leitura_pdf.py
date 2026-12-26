@@ -657,6 +657,154 @@ def test_com_limite_filho_que_nao_morre_no_teto_e_esperado_antes_de_soltar_a_vag
         assert eventos == ["kill", "join-sem-teto", "close", "release"], ate
 
 
+# --- o mesmo PDF nao se le duas vezes -------------------------------------------------
+
+@pytest.fixture
+def programas(monkeypatch):
+    """Os programas de leitura abertos no teste, pelo nome da linha de trabalho que abriu cada um. Contado na fonte (o
+    `spawn` do Python), e nao em `com_limite`, que tambem responde sem abrir programa."""
+    import threading
+    from multiprocessing import context
+    abertos = []
+    abrir = context.SpawnProcess._Popen
+
+    def contar(processo):
+        abertos.append(threading.current_thread().name)
+        return abrir(processo)
+    monkeypatch.setattr(context.SpawnProcess, "_Popen", staticmethod(contar))
+    return abertos
+
+
+def test_o_mesmo_pdf_lido_do_mesmo_jeito_abre_um_programa_so(programas):
+    from tests.conftest import _pdf_com_texto
+    pdf = _pdf_com_texto("Valida ate 29/01/2027")
+    texto = leitura_pdf.texto_de_pdf_com_limite(pdf)
+    assert "29/01/2027" in texto and len(programas) == 1
+    assert leitura_pdf.texto_de_pdf_com_limite(bytes(bytearray(pdf))) == texto      # outro pedido, os mesmos bytes
+    assert len(programas) == 1
+    # outro modo, outras opcoes e outro arquivo sao outras leituras
+    assert leitura_pdf.paginas_com_limite(pdf) == 1 and len(programas) == 2
+    assert leitura_pdf.paginas_com_limite(pdf, pacote=True) == 1 and len(programas) == 3
+    assert leitura_pdf.paginas_iniciais_com_limite(pdf, 1) == leitura_pdf.paginas_iniciais_com_limite(pdf, 1) == [texto]
+    assert len(programas) == 4
+    assert leitura_pdf.paginas_iniciais_com_limite(pdf, 5) == [texto] and len(programas) == 5
+    assert "outro" in leitura_pdf.texto_de_pdf_com_limite(_pdf_com_texto("outro arquivo")) and len(programas) == 6
+
+
+def test_ler_e_gravar_a_certidao_abrem_metade_dos_programas(client_admin, monkeypatch, programas):
+    """O gesto inteiro do "Anexar PDF", pelas rotas: eram quatro programas (duas leituras para mostrar e as mesmas duas
+    para gravar). Gravar continua decidindo pelos bytes do proprio pedido: outro arquivo e' lido de novo."""
+    import datetime
+    import unicodedata
+    from app import tempo
+    from tests.conftest import _pdf_com_texto
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 9, 23))
+    texto = (pathlib.Path(__file__).parent / "fixtures" / "certidoes" / "trabalhista-alfa.txt").read_text(encoding="utf-8")
+    pdf = _pdf_com_texto(unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode())
+
+    def arquivo(dados):
+        return {"arquivo": ("cndt.pdf", dados, "application/pdf")}
+    lida = client_admin.post("/api/documentos/anexar/ler", files=arquivo(pdf)).json()
+    assert lida["ok"] is True and lida["leitura"]["validade"] == "2026-12-21" and len(programas) == 2
+    gravada = client_admin.post("/api/documentos/anexar", files=arquivo(pdf))
+    assert gravada.status_code == 201, gravada.text
+    assert gravada.json()["leitura"] == "automatica" and len(programas) == 2
+    trocado = client_admin.post("/api/documentos/anexar", files=arquivo(_pdf_com_texto("Oficio qualquer")))
+    assert trocado.status_code == 422 and len(programas) == 4
+
+
+def test_recusa_estouro_e_os_outros_modos_nao_ficam_guardados(monkeypatch, programas):
+    from tests.conftest import _pdf_com_texto
+    longo = _pdf_de_n_paginas(leitura_pdf.TETO_PAGINAS + 1)
+    for _ in range(2):
+        with pytest.raises(leitura_pdf.PaginasDemais):
+            leitura_pdf.texto_de_pdf_com_limite(longo)
+    assert len(programas) == 2                     # a recusa se refaz
+    pdf = _pdf_com_texto("Valida ate 29/01/2027")
+    with monkeypatch.context() as m:
+        m.setattr(leitura_pdf, "TEMPO_LIMITE_S", 0.001)
+        with pytest.raises(leitura_pdf.LeituraDemorou):
+            leitura_pdf.texto_de_pdf_com_limite(pdf)
+    assert "29/01/2027" in leitura_pdf.texto_de_pdf_com_limite(pdf)     # o estouro nao condena o arquivo
+    assert len(programas) == 4
+    for _ in range(2):
+        assert leitura_pdf.juntar_com_limite([pdf, pdf])[1] == 2
+    assert len(programas) == 6
+    assert leitura_pdf.MODOS_GUARDADOS.isdisjoint({"ocr", "ocr_pacote", "juntar", "ancoras", "conferir_carta"})
+
+
+def test_leitura_guardada_vence_no_prazo(monkeypatch):
+    relogio = [1000.0]
+    monkeypatch.setattr(leitura_pdf.time, "monotonic", lambda: relogio[0])
+    guardadas = leitura_pdf._LeiturasGuardadas()
+    guardadas.guardar(("a",), "primeira")
+    relogio[0] += leitura_pdf.GUARDA_S - 1
+    guardadas.guardar(("b",), 3)
+    assert guardadas.pegar(("a",)) == ("primeira",)
+    relogio[0] += 1
+    assert guardadas.pegar(("a",)) is None and guardadas.pegar(("b",)) == (3,)      # conta da leitura, nao do uso
+    relogio[0] += leitura_pdf.GUARDA_S
+    assert guardadas.pegar(("b",)) is None and guardadas.bytes == 0
+
+
+def test_leituras_guardadas_nao_passam_do_teto():
+    """O teto e' de tamanho: 32 pacotes de 400 paginas seriam 256 MB de texto."""
+    import sys
+    pagina = "x" * leitura_pdf.TETO_CARACTERES_PAGINA
+    pacote = [pagina + str(i) for i in range(400)]
+    peso = sum(sys.getsizeof(p) for p in pacote)
+    assert 7_500_000 < peso < 9_000_000                  # o pacote de 400 paginas cheias, medido
+    guardadas = leitura_pdf._LeiturasGuardadas()
+    for n in range(8):
+        guardadas.guardar((n,), pacote)
+        assert guardadas.bytes <= leitura_pdf.GUARDA_TETO_BYTES
+    assert [n for n in range(8) if guardadas.pegar((n,))] == [6, 7]      # ficam as mais novas
+    guardadas.guardar(("enorme",), pacote * 3)                          # sozinho passa do teto: nem entra nem expulsa
+    assert guardadas.pegar(("enorme",)) is None and guardadas.pegar((7,)) is not None
+    for n in range(40_000):                                             # so' numeros: cada um tambem pesa
+        guardadas.guardar(("paginas", n), 1)
+    assert guardadas.bytes <= leitura_pdf.GUARDA_TETO_BYTES and len(guardadas._itens) < 20_000
+    guardadas.guardar(("paginas", 39_999), 2)                           # a mesma leitura de novo nao conta em dobro
+    assert guardadas.pegar(("paginas", 39_999)) == (2,)
+    assert guardadas.bytes == sum(item[1] for item in guardadas._itens.values())
+
+
+def test_mudar_a_lista_devolvida_nao_muda_a_guardada():
+    from tests.conftest import _pdf_com_texto
+    pdf = _pdf_com_texto("Valida ate 29/01/2027")
+    primeira = leitura_pdf.paginas_iniciais_com_limite(pdf, 5)
+    certo = list(primeira)
+    primeira.append("rabisco")
+    segunda = leitura_pdf.paginas_iniciais_com_limite(pdf, 5)
+    assert segunda == certo
+    segunda.clear()
+    assert leitura_pdf.paginas_iniciais_com_limite(pdf, 5) == certo
+
+
+def test_leituras_guardadas_por_varias_linhas_de_trabalho_ao_mesmo_tempo():
+    """As rotas rodam em linhas de trabalho: a conta dos bytes e a ordem nao podem se perder com todas mexendo juntas."""
+    import threading
+    guardadas = leitura_pdf._LeiturasGuardadas()
+    falhas = []
+
+    def mexer(semente):
+        try:
+            for i in range(300):
+                chave = ("pdf", (semente * 7 + i) % 40)
+                guardadas.guardar(chave, ["y" * 100_000] * (1 + i % 9))
+                lida = guardadas.pegar(chave)
+                assert lida is None or set(lida[0]) == {"y" * 100_000}
+        except Exception as e:
+            falhas.append(e)
+    linhas = [threading.Thread(target=mexer, args=(n,)) for n in range(8)]
+    for t in linhas:
+        t.start()
+    for t in linhas:
+        t.join(60)
+    assert not falhas and not any(t.is_alive() for t in linhas)
+    assert guardadas.bytes == sum(item[1] for item in guardadas._itens.values()) <= leitura_pdf.GUARDA_TETO_BYTES
+
+
 # --- de quem e' o CNPJ (achado 3 do gate 3) -------------------------------------------
 #
 # Certidao estadual/municipal imprime o CNPJ DO ORGAO no timbre, acima do contribuinte.
