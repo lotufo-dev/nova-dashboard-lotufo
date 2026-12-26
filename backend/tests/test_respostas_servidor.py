@@ -1,7 +1,8 @@
 """Respostas lidas pelo servidor e nas conversas da nota e do espelho (issue #957, P11 e P26)."""
+import datetime
 from pathlib import Path
 
-from app import correio, db, graph, respostas_orgao
+from app import correio, db, graph, janela_do_dia, respostas_orgao
 from tests.test_api_planilha_envio import (  # noqa: F401
     LINK_SIGA, _enviada, _entrar, _linha, _planilha, _resposta_simulada, api, com_siga)
 
@@ -228,3 +229,60 @@ def test_sem_espelho_enviado_hoje_o_passo_do_minuto_nao_le_nada(api, tmp_path, m
         assert respostas_orgao.passo(c, 600) == (0, True) and chamadas == [None]
     finally:
         c.close()
+
+
+# --- o aviso automatico do servidor de e-mail nao e' resposta do orgao --------------------------------------------
+
+def _titulos_do_sino(cl) -> list[str]:
+    return [i["titulo"] for i in cl.get("/api/sino").json()["itens"]]
+
+
+def test_email_da_nota_devolvido_aparece_como_nao_entregue_e_nao_como_resposta(api, tmp_path):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _envio_da_medicao("protocolo", "conversa-nota-1", mid)
+    _resposta_simulada(tmp_path, "conversa-nota-1", de="postmaster@orgao-a.exemplo.com.br", nome="Correio",
+                       assunto="Não entregue: nota fiscal", texto="550 5.1.1 antigo@orgao-a.exemplo.com.br")
+    assert _rodada() == 1
+    assert _titulos_do_sino(cl) == ["E-mail não entregue: confira o endereço"]
+    (x,) = cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()
+    assert x["aviso_automatico"] == "nao_entregue"
+    c = db.get_conn()
+    try:        # a janela do primeiro acesso do dia tambem nao diz que o orgao respondeu
+        assert janela_do_dia.novidades(c, datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)) == []
+    finally:
+        c.close()
+
+
+def test_aviso_de_atraso_nao_diz_que_o_email_voltou(api, tmp_path):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _envio_da_medicao("protocolo", "conversa-nota-1", mid)
+    _resposta_simulada(tmp_path, "conversa-nota-1", de="postmaster@orgao-a.exemplo.com.br", assunto="Entrega atrasada: nota",
+                       texto="A mensagem ainda não foi entregue. O servidor continua tentando.")
+    _rodada()
+    assert _titulos_do_sino(cl) == ["Aviso do servidor de e-mail: confira a entrega"]
+    assert cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()[0]["aviso_automatico"] == "aviso"
+
+
+def test_orgao_que_respondeu_e_outro_endereco_devolvido_num_aviso_so(api, tmp_path):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _envio_da_medicao("protocolo", "conversa-nota-1", mid)
+    _resposta_simulada(tmp_path, "conversa-nota-1")
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="002", de="postmaster@orgao-a.exemplo.com.br",
+                       assunto="Undeliverable: nota fiscal", texto="550 5.1.1 antigo@orgao-a.exemplo.com.br")
+    assert _rodada() == 2
+    assert _titulos_do_sino(cl) == ["SINFRA respondeu, e um e-mail não foi entregue"]
+    assert {x["remetente"]: x["aviso_automatico"] for x in cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()} == {
+        "fiscal@orgao-a.exemplo.com.br": None, "postmaster@orgao-a.exemplo.com.br": "nao_entregue"}
+
+
+def test_planilha_citada_no_aviso_automatico_nao_vira_versao(api, tmp_path):
+    from tests.test_versoes_planilha import _medicao, _planilha_lida, _resposta_com_planilha
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _resposta_com_planilha(tmp_path, conversa, _planilha_lida(), de="postmaster@orgao-a.exemplo.com.br",
+                           assunto="Não entregue: medição")
+    assert _rodada() == 1
+    assert [v["versao"] for v in _medicao(cl, mid)["planilhas"]] == [1]

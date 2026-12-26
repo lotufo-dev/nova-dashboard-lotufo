@@ -58,6 +58,8 @@ def _linha(r) -> dict:
         d["anexos"] = [str(x) for x in json.loads(d["anexos"] or "[]")]
     except ValueError:
         d["anexos"] = []
+    # quem escreveu foi o servidor de e-mail, nao o orgao: a tela diz o que ele avisou, sem pedir classificacao
+    d["aviso_automatico"] = correio.tipo_do_aviso(d.get("remetente"), d.get("assunto"))
     return d
 
 
@@ -225,7 +227,9 @@ def nao_vistas(conn, usuario_id: int) -> list[dict]:
     for r in conn.execute(
             f"SELECT r.medicao_id, m.contrato_id, m.numero, m.tipo, {nome_obra.COLUNAS}, c.orgao AS orgao_texto, "
             "o.familia, o.chave, o.nome, COUNT(*) AS respostas, MAX(r.id) AS ate, MAX(r.recebida_em) AS recebida_em, "
-            "MIN(e.tipo='espelho') AS so_faturamento "
+            "MIN(e.tipo='espelho') AS so_faturamento, "
+            f"MIN({correio.sql_aviso_automatico('r.remetente')}) AS so_aviso, "
+            f"GROUP_CONCAT(CASE WHEN {correio.sql_aviso_automatico('r.remetente')} THEN r.assunto END, char(10)) AS avisos "
             "FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id JOIN medicoes m ON m.id=r.medicao_id "
             "JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id "
             "JOIN usuarios u ON u.id=? "
@@ -239,7 +243,11 @@ def nao_vistas(conn, usuario_id: int) -> list[dict]:
                       "orgao": "Faturamento" if r["so_faturamento"] else orgao,
                       "faturamento": bool(r["so_faturamento"]),
                       **nome_obra.campos(r), "numero": r["numero"], "tipo": r["tipo"], "respostas": r["respostas"],
-                      "ate": r["ate"], "recebida_em": r["recebida_em"]})
+                      "ate": r["ate"], "recebida_em": r["recebida_em"],
+                      # o aviso do servidor de e-mail nao e' resposta: `so_aviso`, ninguem escreveu; `nao_entregue`, ao
+                      # menos um endereco voltou
+                      "so_aviso": bool(r["so_aviso"]),
+                      "nao_entregue": any(map(correio.assunto_de_nao_entrega, (r["avisos"] or "").split("\n")))})
     return saida
 
 
@@ -367,7 +375,11 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                     or de == (envio["remetente"] or "").lower() or de in do_sistema):
                 continue
             # #996: so' na conversa do espelho e com medicao em que a nota ainda se valida (espelho ou nota emitida)
-            da_nota = _medicoes_da_nota(conn, envio) if envio["envio_tipo"] == ENVIO_DO_FATURAMENTO else []
+            # o aviso automatico fica registrado (o e-mail pode nao ter chegado), mas os anexos dele nao sao do orgao nem
+            # do faturamento: nada vira versao, nota ou processo
+            automatico = correio.aviso_automatico(de)
+            da_nota = (_medicoes_da_nota(conn, envio)
+                       if envio["envio_tipo"] == ENVIO_DO_FATURAMENTO and not automatico else [])
             faturamento = bool(da_nota)
             ja = conn.execute("SELECT id, anexos FROM medicao_respostas_orgao WHERE mensagem_id=?", (msg["id"],)).fetchone()
             if ja is not None:
@@ -395,7 +407,8 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                 continue
             # a planilha que vira versao so' vem da conversa da analise: na da nota e do espelho fica so' o nome do
             # anexo (a planilha ja' foi aprovada, e a resposta de um e-mail com varias medicoes nao e' de uma so')
-            planilhas = _ler_planilhas(c, msg, envio["numero"], envio["tipo"]) if envio["da_analise"] else []
+            planilhas = (_ler_planilhas(c, msg, envio["numero"], envio["tipo"])
+                         if envio["da_analise"] and not automatico else [])
             # #996: na conversa do espelho, o PDF da nota (baixado fora da transacao, como a planilha)
             pdfs = c.pdfs_da_mensagem(msg, TETO_PDF) if faturamento else []
             # #1016: so' o que a pessoa escreveu (sem imagem, link repetido e citado), com as quebras de linha dela
@@ -415,9 +428,7 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                                            "anexos": anexos})
                 rid = cur.lastrowid
                 from app import planilha_envio
-                devolvida = planilha_envio.registrar_devolucao(conn, usuario["id"], envio, msg, rid, mensagens)
-                if devolvida:
-                    planilhas = []
+                planilha_envio.registrar_devolucao(conn, usuario["id"], envio, msg, rid, mensagens)
                 ids = [conn.execute(
                     "INSERT INTO medicao_resposta_planilhas (resposta_id, medicao_id, nome, arquivo, sha256, tamanho, "
                     "valor_lido_centavos, motivo) VALUES (?,?,?,?,?,?,?,?)",
@@ -427,7 +438,7 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                 # So' a primeira resposta com o processo leva a marca (a que cita o mesmo link depois, nao)
                 # Na conversa da nota e do espelho, nao (#957, segunda revisao): la' o link seria o do pagamento
                 pid = (_protocolo_siga(conn, envio["medicao_id"], msg["texto"])
-                       if envio["da_analise"] and not devolvida else None)
+                       if envio["da_analise"] and not automatico else None)
                 if pid is not None and not conn.execute(
                         "SELECT 1 FROM medicao_respostas_orgao WHERE medicao_id=? AND siga_processo_id=?",
                         (envio["medicao_id"], pid)).fetchone():

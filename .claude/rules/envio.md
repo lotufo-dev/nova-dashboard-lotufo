@@ -54,6 +54,8 @@ paths:
   (`medicao_mensagens_proprias`), e ela fecha o pedido do órgão que chegou antes dela (decisão do dono de
   16/12/2026, #1017: qualquer mensagem fecha; o "Reabrir" do cartão devolve o pedido). A cópia em Enviados do
   e-mail do próprio sistema não conta, nem o aviso automático do servidor de e-mail (`correio.aviso_automatico`).
+  Esse aviso (não entregue, atraso) fica na medição com selo próprio e não é resposta: não se classifica, os anexos
+  dele não viram versão nem nota, e o sino diz "E-mail não entregue", não que o órgão respondeu.
   Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da
   planilha anexada à mão: o leitor acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
   com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão), por isso não vira versão por

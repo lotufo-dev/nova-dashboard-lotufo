@@ -12,7 +12,8 @@ Quem ve o que (o recorte e' daqui, a rota so' exige `editar_cadastros`; a direto
   envia) e a cobranca de certidoes nao enviada (so' a administracao); e a conta Microsoft da propria pessoa,
   desconectada ou recusada pela Microsoft ("precisa reconectar"), so' para quem envia e-mail;
 - nivel 3, resposta do orgao (ou do faturamento, na conversa do espelho) que a pessoa nao viu: de qualquer envio,
-  para todos que operam medicoes (#957; a mesma lista do aviso flutuante).
+  para todos que operam medicoes (#957; a mesma lista do aviso flutuante). O e-mail que voltou entra aqui, com o
+  titulo proprio: ninguem respondeu.
 
 `quando` e' o momento do fato: a ultima copia, sincronizacao ou leitura boa (o "desde" do titulo), o erro, a reserva,
 a resposta. A conta desconectada nao tem registro de quando o token sumiu: vale a hora do pedido; a recusada vale a
@@ -168,11 +169,19 @@ def _cobrancas_nao_enviadas(conn) -> list[dict]:
                   {"tipo": "admin", "aba": "envios"})]
 
 
+def _titulo_da_resposta(r: dict) -> str:
+    """O aviso automatico do servidor de e-mail nao e' resposta de ninguem: o titulo diz o que ele avisou."""
+    if r["so_aviso"]:
+        return ("E-mail não entregue: confira o endereço" if r["nao_entregue"]
+                else "Aviso do servidor de e-mail: confira a entrega")
+    return f"{r['orgao']} respondeu" + (", e um e-mail não foi entregue" if r["nao_entregue"] else "")
+
+
 def _respostas(conn, usuario: dict, agora: datetime.datetime) -> list[dict]:
     out = []
     for r in respostas_orgao.nao_vistas(conn, usuario["id"]):
         em = _instante(r["recebida_em"]) or agora
-        out.append(_item(f"resposta:{r['medicao_id']}:{r['ate']}", "resposta", 3, f"{r['orgao']} respondeu",
+        out.append(_item(f"resposta:{r['medicao_id']}:{r['ate']}", "resposta", 3, _titulo_da_resposta(r),
                          _medicao_e_obra(r, r["obra"]), em,
                          {"tipo": "medicao", "contrato_id": r["contrato_id"], "medicao_id": r["medicao_id"],
                           "passo": "notas" if r.get("faturamento") else "analise"},       # #996

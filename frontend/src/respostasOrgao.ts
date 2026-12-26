@@ -27,6 +27,8 @@ export type RespostaOrgao = {
   responde_pelo_sistema?: boolean;
   /** #996: na resposta do faturamento, cada PDF anexado: a nota que ele virou, ou o motivo de nao ter virado */
   notas?: NotaDaResposta[];
+  /** quem escreveu foi o servidor de e-mail: "nao_entregue" (voltou) ou "aviso" (atraso, retransmissao) */
+  aviso_automatico?: "nao_entregue" | "aviso" | null;
 };
 
 export type AtendimentoDoPedido = {

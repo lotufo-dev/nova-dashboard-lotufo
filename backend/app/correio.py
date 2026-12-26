@@ -192,6 +192,21 @@ def aviso_automatico(remetente: str | None) -> bool:
     return any(fnmatch.fnmatchcase(de, padrao.replace("%", "*")) for padrao in REMETENTES_AUTOMATICOS)
 
 
+_NAO_ENTREGUE = re.compile(r"^(?:n[aã]o entreg(?:ue|a)|undeliverable|delivery status notification \(failure\)|"
+                           r"mail delivery failed|undelivered mail returned to sender)(?!\w)", re.I)
+
+
+def assunto_de_nao_entrega(assunto: str | None) -> bool:
+    return bool(_NAO_ENTREGUE.match((assunto or "").strip()))
+
+
+def tipo_do_aviso(remetente: str | None, assunto: str | None) -> str | None:
+    """"nao_entregue" (o e-mail voltou), "aviso" (atraso, retransmissao) ou None: quem escreveu foi uma pessoa."""
+    if not aviso_automatico(remetente):
+        return None
+    return "nao_entregue" if assunto_de_nao_entrega(assunto) else "aviso"
+
+
 def sql_aviso_automatico(coluna: str) -> str:
     """A mesma pergunta em SQL (`coluna` e' escrita no codigo, nunca vem de fora)."""
     return "(" + " OR ".join(f"LOWER({coluna}) LIKE '{p}'" for p in REMETENTES_AUTOMATICOS) + ")"

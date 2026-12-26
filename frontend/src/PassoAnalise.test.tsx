@@ -411,6 +411,16 @@ describe("Classificar a resposta com um clique (issue #957, P13)", () => {
   const responde = (r: unknown) => api.mockImplementation(async (caminho: string) =>
     caminho === "/api/medicoes/5/respostas-orgao" ? [r] : { processos: [] });
 
+  it("o aviso do servidor de e-mail diz que não chegou e não pede classificação", async () => {
+    responde({ ...R, remetente: "postmaster@orgao-a.exemplo.com.br", remetente_nome: "Correio", assunto: "Não entregue: nota fiscal",
+      aviso_automatico: "nao_entregue" });
+    ver(ENVIADA);
+    const lista = await screen.findByRole("list", { name: "Respostas por e-mail" });
+    expect(within(lista).getByText("E-mail não entregue")).toBeTruthy();
+    expect(within(lista).getByText("Confira o endereço do destinatário.")).toBeTruthy();
+    expect(within(lista).queryByRole("button", { name: "Pediu documento" })).toBeNull();
+  });
+
   it("seis escolhas; o clique grava, relê a lista e a página", async () => {
     responde(R);
     apiForm.mockImplementation(async () => ({}));
