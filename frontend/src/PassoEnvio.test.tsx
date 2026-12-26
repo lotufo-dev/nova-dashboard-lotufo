@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { Medicao } from "./Medicoes";
@@ -18,6 +18,8 @@ const med = (extra: Record<string, unknown> = {}) => ({ id: 5, numero: 16, tipo:
 const REAJUSTE = med({ id: 6, tipo: "reajuste", protocolos: [reg(10, "2026-11-14", { protocolo_id: 31 })] });
 const PROTOCOLO = { id: 31, situacao: "enviado", medicoes: [{ id: 5 }, { id: 6 }], criado_em: "2026-11-13 10:00:00",
   enviado_em: "2026-11-14 09:30:00", enviado_por: "Operação", numero_orgao: "PROC-0001" } as unknown as ProtocoloDet;
+
+const SEM_PROCESSO = { ...PROTOCOLO, numero_orgao: null } as ProtocoloDet;
 
 type Props = Partial<React.ComponentProps<typeof EnvioFeito>>;
 function montar(props: Props = {}) {
@@ -49,23 +51,127 @@ describe("Envio da nota feito", () => {
     expect(enviosDoGrupo([a, b], [])).toHaveLength(1);
   });
 
-  it("Salvar grava o processo (aceita o link do SIGA) e a página lê de novo", async () => {
+  // issue #1114: o que esta' gravado se le, e nao parece um campo por preencher; "Trocar" abre o campo
+  it("com o processo gravado: o número e o Trocar, sem campo e sem Salvar", () => {
+    montar();
+    expect(screen.getByText("PROC-0001")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Salvar" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Trocar o processo" })).toBeTruthy();
+  });
+
+  it("aberto antes de a lista de envios chegar, não parece vazio: diz que está lendo e mostra o gravado quando chega", () => {
+    const m = med();
+    const passo = (protocolos: ProtocoloDet[] | null) => <EnvioFeito m={m} grupo={[m]} junta={false} contratoId={20} protocolos={protocolos} podeEditar aoMudar={() => {}} />;
+    const { rerender } = render(passo(null));
+    expect((screen.getByLabelText("Nº do processo no órgão") as HTMLInputElement).placeholder).toBe("Lendo…");
+    rerender(passo([PROTOCOLO]));
+    expect(screen.getByText("PROC-0001")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    // quem ja' tinha comecado a escrever nao perde o que escreveu
+    cleanup();
+    const { rerender: chegar } = render(passo(null));
+    fireEvent.change(screen.getByLabelText("Nº do processo no órgão"), { target: { value: "PROC-00" } });
+    chegar(passo([PROTOCOLO]));
+    expect((screen.getByLabelText("Nº do processo no órgão") as HTMLInputElement).value).toBe("PROC-00");
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(screen.getByText("PROC-0001")).toBeTruthy();
+  });
+
+  it("Salvar grava o link do SIGA: no lugar do campo fica o que foi gravado, por quem e quando, e a página lê de novo", async () => {
     api.mockResolvedValue({ ok: true });
-    const { aoMudar } = montar({ comSiga: true });
-    const campo = screen.getByLabelText("Processo ou link do SIGA") as HTMLInputElement;
-    expect(campo.value).toBe("PROC-0001");
-    fireEvent.change(campo, { target: { value: "https://siga.exemplo.com.br/processo/1" } });
+    const { aoMudar } = montar({ comSiga: true, protocolos: [SEM_PROCESSO] });
+    fireEvent.change(screen.getByLabelText("Processo ou link do SIGA"), { target: { value: " https://siga.exemplo.com.br/processo/1 " } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
-    await waitFor(() => expect(aoMudar).toHaveBeenCalled());
+    const trocar = await screen.findByRole("button", { name: "Trocar o processo" });
     expect(api).toHaveBeenCalledWith("/api/notas/5/numero-orgao",
       { method: "POST", body: JSON.stringify({ numero: "https://siga.exemplo.com.br/processo/1" }) });
-    // #1006: a confirmacao fica no proprio botao (o visto e "Salvo") e a regiao viva a anuncia
-    expect(screen.getByRole("button", { name: "Salvo" }).querySelector(".k-botao__visto")).not.toBeNull();
-    expect(screen.getByRole("status").textContent).toBe("Processo salvo.");
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Salv/ })).toBeNull();
+    expect(screen.getByText("Processo no SIGA")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Abrir no SIGA" }).getAttribute("href")).toBe("https://siga.exemplo.com.br/processo/1");
+    expect(screen.getByText(/^Salvo por você às \d\d:\d\d$/)).toBeTruthy();
+    // o foco nao cai no vazio quando o botao Salvar sai da tela
+    expect(document.activeElement).toBe(trocar);
+    expect(screen.getByText("Processo salvo.").closest("[role=status]")).not.toBeNull();
+  });
+
+  it("o link gravado antes se le ao abrir de novo, com o endereço, também para quem só consulta", () => {
+    const LIGADO = { ...PROTOCOLO, numero_orgao: null, siga: { codigo: "AbCd1234", link: "https://siga.exemplo.com.br/a?n=AbCd1234" } } as unknown as ProtocoloDet;
+    montar({ comSiga: true, protocolos: [LIGADO] });
+    expect(screen.getByText("Processo no SIGA")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Abrir no SIGA" }).getAttribute("href")).toBe("https://siga.exemplo.com.br/a?n=AbCd1234");
+    cleanup();
+    montar({ comSiga: true, protocolos: [LIGADO], podeEditar: false });
+    expect(screen.getByRole("link", { name: "Abrir no SIGA" })).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+    cleanup();
+    // no envio externo, a lista da obra so' diz que ha' um link gravado
+    const m = med({ protocolos: [reg(11, "2026-11-20")], siga_registrado_em: "2026-11-21 12:00:00" });
+    montar({ m, grupo: [m], comSiga: true, protocolos: [] });
+    expect(screen.getByText("Processo no SIGA")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("Trocar abre o campo com o que está gravado; o Salvar só aparece com o texto mudado, e Cancelar deixa como estava", async () => {
+    api.mockResolvedValue({ ok: true });
+    const { aoMudar } = montar();
+    fireEvent.click(screen.getByRole("button", { name: "Trocar o processo" }));
+    const campo = screen.getByLabelText("Nº do processo no órgão") as HTMLInputElement;
+    expect(campo.value).toBe("PROC-0001");
+    expect(document.activeElement).toBe(campo);
+    expect(screen.queryByRole("button", { name: "Salvar" })).toBeNull();
+    fireEvent.change(campo, { target: { value: "PROC-0002" } });
+    expect(screen.getByRole("button", { name: "Salvar" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(screen.getByText("PROC-0001")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Trocar o processo" }));
+    // Enter sem mudar nada fecha o campo, sem gravar de novo
+    fireEvent.click(screen.getByRole("button", { name: "Trocar o processo" }));
+    expect((screen.getByLabelText("Nº do processo no órgão") as HTMLInputElement).value).toBe("PROC-0001");
+    fireEvent.submit(screen.getByLabelText("Nº do processo no órgão"));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(api).not.toHaveBeenCalled();
+    expect(aoMudar).not.toHaveBeenCalled();
+    // trocado: vale o novo, antes mesmo de a pagina reler
+    fireEvent.click(screen.getByRole("button", { name: "Trocar o processo" }));
+    fireEvent.change(screen.getByLabelText("Nº do processo no órgão"), { target: { value: "PROC-0002" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(await screen.findByText("PROC-0002")).toBeTruthy();
+    expect(screen.queryByText("PROC-0001")).toBeNull();
+  });
+
+  it("depois de salvar, a leitura nova do servidor é a que vale", async () => {
+    api.mockResolvedValue({ ok: true });
+    const m = med();
+    const passo = (numero: string | null) => <EnvioFeito m={m} grupo={[m]} junta={false} contratoId={20} podeEditar aoMudar={() => {}}
+      protocolos={[{ ...PROTOCOLO, numero_orgao: numero } as ProtocoloDet]} />;
+    const { rerender } = render(passo(null));
+    fireEvent.change(screen.getByLabelText("Nº do processo no órgão"), { target: { value: "PROC-0002" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(await screen.findByText("PROC-0002")).toBeTruthy();
+    rerender(passo("PROC-0002"));
+    expect(screen.getByText(/^Salvo por você às/)).toBeTruthy();
+    // outra pessoa trocou depois: o numero e' o dela, e o "por voce" sai
+    rerender(passo("PROC-0003"));
+    expect(screen.getByText("PROC-0003")).toBeTruthy();
+    expect(screen.queryByText(/^Salvo por você às/)).toBeNull();
+  });
+
+  it("a recusa fica junto do campo, com o texto da pessoa para corrigir", async () => {
+    api.mockRejectedValueOnce(new ApiErro(422, "Link do SIGA inválido: cole o link que o órgão mandou"));
+    const { aoMudar } = montar({ comSiga: true, protocolos: [SEM_PROCESSO] });
+    fireEvent.change(screen.getByLabelText("Processo ou link do SIGA"), { target: { value: "https://outro.exemplo.com.br/1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Link do SIGA inválido");
+    expect((screen.getByLabelText("Processo ou link do SIGA") as HTMLInputElement).value).toBe("https://outro.exemplo.com.br/1");
+    expect(screen.getByRole("button", { name: "Salvar" })).toBeTruthy();
+    expect(aoMudar).not.toHaveBeenCalled();
   });
 
   it("vazio, Salvar diz o que falta e não grava", () => {
-    montar({ protocolos: [{ ...PROTOCOLO, numero_orgao: null } as ProtocoloDet] });
+    montar({ protocolos: [SEM_PROCESSO] });
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
     expect(screen.getByText("Informe o nº do processo no órgão.")).toBeTruthy();
     expect(api).not.toHaveBeenCalled();
@@ -73,20 +179,34 @@ describe("Envio da nota feito", () => {
 
   it("órgão que junta medição e reajuste: um campo só, gravado nas duas; falha na segunda diz o que já ficou", async () => {
     api.mockResolvedValueOnce({ ok: true }).mockRejectedValueOnce(new ApiErro(500, "Falha ao gravar"));
-    const m = med();
-    const { aoMudar } = montar({ m, grupo: [m, REAJUSTE], junta: true });
+    const m = med({ protocolos: [reg(9, "2026-11-14")] }), reajuste = med({ id: 6, tipo: "reajuste", protocolos: [reg(10, "2026-11-14")] });
+    const aoMudar = vi.fn();
+    const passo = (grupo: Medicao[]) => <EnvioFeito m={m} grupo={grupo} junta contratoId={20} protocolos={[]} podeEditar aoMudar={aoMudar} />;
+    const { rerender } = render(passo([m, reajuste]));
     expect(screen.getAllByRole("button", { name: "Salvar" })).toHaveLength(1);
     fireEvent.change(screen.getByLabelText("Nº do processo no órgão"), { target: { value: "PROC-0002" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("O processo já ficou na 16ª Medição");
+    expect((await screen.findByRole("alert")).textContent).toContain("Falha ao gravar. O processo já ficou na 16ª Medição; salve novamente para a outra.");
     expect(api.mock.calls.map(c => c[0])).toEqual(["/api/notas/5/numero-orgao", "/api/notas/6/numero-orgao"]);
     expect(aoMudar).toHaveBeenCalled();
+    // a pagina rele e ja' acha o processo na primeira: o campo continua aberto, porque falta a outra
+    rerender(passo([med({ protocolos: [reg(9, "2026-11-14", { numero_processo: "PROC-0002" })] }), reajuste]));
+    expect(screen.getByRole("alert")).toBeTruthy();
+    api.mockResolvedValue({ ok: true });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(await screen.findByRole("button", { name: "Trocar o processo" })).toBeTruthy();
   });
 
-  it("órgão que separa: um campo por medição, cada um dizendo de qual", () => {
+  it("órgão que separa: cada medição com o seu processo, dizendo de qual é", () => {
     const m = med();
-    montar({ m, grupo: [m, REAJUSTE], junta: false });
+    montar({ m, grupo: [m, REAJUSTE], junta: false, protocolos: [SEM_PROCESSO] });
     expect(screen.getByLabelText("Nº do processo no órgão · 16ª Medição")).toBeTruthy();
+    expect(screen.getByLabelText("Nº do processo no órgão · Reajuste da 16ª Medição")).toBeTruthy();
+    cleanup();
+    const so = (id: number) => ({ ...PROTOCOLO, id: 30 + id, medicoes: [{ id }], numero_orgao: id === 5 ? "PROC-0005" : null }) as unknown as ProtocoloDet;
+    montar({ m, grupo: [m, REAJUSTE], junta: false, protocolos: [so(5), so(6)] });
+    expect(screen.getByText("PROC-0005").closest("li")!.textContent).toContain("16ª Medição");
+    expect(screen.getByRole("button", { name: "Trocar o processo da 16ª Medição" })).toBeTruthy();
     expect(screen.getByLabelText("Nº do processo no órgão · Reajuste da 16ª Medição")).toBeTruthy();
   });
 
@@ -102,6 +222,6 @@ describe("Envio da nota feito", () => {
     montar({ podeEditar: false });
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
-    expect(textos()).toContain("PROC-0001");
+    expect(screen.getByText("PROC-0001")).toBeTruthy();
   });
 });

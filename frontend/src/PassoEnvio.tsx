@@ -1,18 +1,21 @@
-import { useId, useState } from "react";
-import { api, mensagemDeErro } from "./api";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { api, comPontoFinal, mensagemDeErro } from "./api";
+import { IconeKit } from "./iconesKit";
 import { FINAIS, tituloMedicao } from "./medicao";
-import { Bloco, BotaoLink, Botao, Campo, FeitoEm, Recusa, Traco, useConfirmacao } from "./medicaoKit";
+import { Bloco, BotaoLink, Botao, Campo, FeitoEm, LinhaLista, Lista, Recusa, Traco } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
+import { useMensagem } from "./mensagemFlutuante";
 import { Selo } from "./pecasKit";
 import type { ProtocoloDet } from "./Protocolo";
 import RegistrarFora from "./RegistrarFora";
-import { fmtDataPura } from "./tempo";
+import { fmtDataPura, fmtHora } from "./tempo";
 
 // Envio da nota feito (prototipo aprovado em 03/12/2026, final-kit/passos.js, pEnvio modo "feito"): "Feito em", os envios
-// da medicao (o pelo sistema, com quem enviou, e o externo, com a observacao registrada), o nº do processo no orgao com
-// Salvar (POST /api/notas/{medicao_id}/numero-orgao, que aceita o nº ou o link do SIGA) e "Registrar novo envio externo"
-// (o reprotocolo, na janela do envio externo). Onde o orgao junta medicao e reajuste (SINFRA, Pref. VG) o processo e' um
-// so'; onde separa (MTPAR, SES), um campo por medicao. Diretoria: em leitura.
+// da medicao (o pelo sistema, com quem enviou, e o externo, com a observacao registrada), o processo no orgao (gravado, uma
+// linha que se le, com o "Trocar"; sem ele, o campo com Salvar: POST /api/notas/{medicao_id}/numero-orgao, que aceita o nº
+// ou o link do SIGA; issue #1114) e "Registrar novo envio externo" (o reprotocolo, na janela do envio externo). Onde o orgao
+// junta medicao e reajuste (SINFRA, Pref. VG) o processo e' um so'; onde separa (MTPAR, SES), um por medicao. Diretoria: em
+// leitura.
 
 type Linha = { chave: string; data: string; sistema: boolean; por?: string | null; obs?: string | null; oficio?: string | null };
 
@@ -37,10 +40,19 @@ export function enviosDoGrupo(grupo: Medicao[], protocolos: ProtocoloDet[] | nul
   return linhas.sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
 }
 
-/** O nº do processo que vale para a medicao: o do envio pelo sistema ou, no externo, o do registro mais novo. */
-function processoDe(x: Medicao, protocolos: ProtocoloDet[] | null): string {
-  const doSistema = (protocolos ?? []).filter(p => p.situacao === "enviado" && p.medicoes.some(y => y.id === x.id)).map(p => p.numero_orgao).find(Boolean);
-  return doSistema ?? x.protocolos.filter(r => !r.protocolo_id).map(r => r.numero_processo).filter(Boolean).at(-1) ?? "";
+const ehLink = (t: string) => /^https?:\/\//i.test(t);
+
+/** O processo da medicao no orgao como o servidor o guarda: o nº (o do envio pelo sistema ou, no externo, o do registro mais
+ *  novo) e o processo do SIGA ligado pelo link. No envio externo a lista da obra so' diz que ha' um link gravado. */
+type Gravado = { numero: string | null; link: string | null; codigo: string | null };
+
+function gravadoDe(x: Medicao, protocolos: ProtocoloDet[] | null): Gravado | null {
+  const doSistema = (protocolos ?? []).filter(p => p.situacao === "enviado" && p.medicoes.some(y => y.id === x.id));
+  const externos = x.protocolos.filter(r => !r.protocolo_id);
+  const siga = doSistema.map(p => p.siga).find(Boolean) ?? null;
+  const numero = doSistema.map(p => p.numero_orgao).find(Boolean) ?? externos.map(r => r.numero_processo).filter(Boolean).at(-1) ?? null;
+  const linkDoExterno = doSistema.length === 0 && externos.length > 0 && !!(x as Medicao & { siga_registrado_em?: string | null }).siga_registrado_em;
+  return numero || siga || linkDoExterno ? { numero, link: siga?.link ?? null, codigo: siga?.codigo ?? null } : null;
 }
 
 export function EnvioFeito({ m, grupo, junta, contratoId, protocolos, podeEditar, comSiga = false, atual, aoIrAtual, aoMudar }: {
@@ -83,17 +95,17 @@ export function EnvioFeito({ m, grupo, junta, contratoId, protocolos, podeEditar
       <Bloco titulo="Processo no órgão">
         {!edita || unidades.length === 0 ? (
           (junta || grupo.length === 1 ? [grupo] : grupo.map(x => [x])).map(u => {
-            const valor = u.map(x => processoDe(x, protocolos)).find(Boolean);
-            return (
-              <p key={u.map(x => x.id).join("-")} className="k-texto">
-                {!junta && grupo.length > 1 && <>{tituloMedicao(u[0])}: </>}{valor || <Traco />}
-              </p>
-            );
+            const qual = !junta && grupo.length > 1 ? tituloMedicao(u[0]) : null;
+            const gravado = u.map(x => gravadoDe(x, protocolos)).find(Boolean);
+            return gravado ? <Lista key={u.map(x => x.id).join("-")}><LinhaDoProcesso gravado={gravado} qual={qual} /></Lista>
+              : <p key={u.map(x => x.id).join("-")} className="k-texto">{qual && <>{qual}: </>}<Traco /></p>;
           })
-        ) : unidades.map(u => (
-          <CampoProcesso key={u.map(x => x.id).join("-")} ms={u} rotulo={unidades.length > 1 ? `${rotulo} · ${tituloMedicao(u[0])}` : rotulo}
-            inicial={u.map(x => processoDe(x, protocolos)).find(Boolean) ?? ""} comSiga={comSiga} aoMudar={aoMudar} />
-        ))}
+        ) : unidades.map(u => {
+          const qual = unidades.length > 1 ? tituloMedicao(u[0]) : null;
+          return <ProcessoNoOrgao key={u.map(x => x.id).join("-")} ms={u} rotulo={qual ? `${rotulo} · ${qual}` : rotulo} qual={qual}
+            gravado={u.map(x => gravadoDe(x, protocolos)).find(Boolean) ?? null} comSiga={comSiga} aoMudar={aoMudar}
+            lendo={protocolos === null && u.some(x => x.protocolos.some(r => r.protocolo_id))} />;
+        })}
         {edita && (
           <p className="k-texto">
             <BotaoLink onClick={() => setFora(true)}>Registrar novo envio externo</BotaoLink>{" "}
@@ -109,48 +121,106 @@ export function EnvioFeito({ m, grupo, junta, contratoId, protocolos, podeEditar
   );
 }
 
-/** O nº do processo (ou o link do SIGA) de uma unidade: no par que o orgao junta, gravado nas duas medicoes. */
-function CampoProcesso({ ms, rotulo, inicial, comSiga, aoMudar }: {
-  ms: Medicao[]; rotulo: string; inicial: string; comSiga: boolean; aoMudar: (aviso?: string) => void;
+/** O processo gravado, numa linha: o nº (ou "Processo no SIGA", quando so' o link foi gravado), quem salvou, o endereco no
+ *  SIGA e o ato. `qual`: a medicao, quando cada uma tem o seu. */
+function LinhaDoProcesso({ gravado, qual, porVoceAs, acao }: {
+  gravado: Pick<Gravado, "numero" | "link">; qual: string | null; porVoceAs?: string; acao?: ReactNode;
+}) {
+  return (
+    <LinhaLista icone="feito" titulo={gravado.numero ?? "Processo no SIGA"}
+      apoio={[qual, porVoceAs && `Salvo por você às ${porVoceAs}`].filter(Boolean).join(" · ") || undefined}
+      acao={(gravado.link || acao) && <>
+        {gravado.link && <a className="k-botao k-botao--contorno k-botao--pequeno" href={gravado.link} target="_blank" rel="noreferrer"><IconeKit nome="externo" />Abrir no SIGA</a>}
+        {acao}
+      </>} />
+  );
+}
+
+/** O processo (o nº ou o link do SIGA) de uma unidade: no par que o orgao junta, gravado nas duas medicoes. Issue #1114:
+ *  o que esta' gravado se le; o campo so' abre sem nada gravado, no "Trocar" ou na recusa. */
+function ProcessoNoOrgao({ ms, rotulo, qual, gravado, lendo, comSiga, aoMudar }: {
+  ms: Medicao[]; rotulo: string; qual: string | null; gravado: Gravado | null;
+  /** a lista de envios da obra ainda nao chegou: o processo pode ja' estar gravado */
+  lendo: boolean;
+  comSiga: boolean; aoMudar: (aviso?: string) => void;
 }) {
   const id = useId();
-  // #1006: o Salvar confirma no proprio lugar ("Salvo" com o visto) e volta ao texto normal; o campo continua a' vista
-  const [confirmacao, confirmar] = useConfirmacao("Salvo", "Processo salvo.");
-  const [numero, setNumero] = useState(inicial);
+  const mostrar = useMensagem();
+  const [numero, setNumero] = useState("");
+  const [trocando, setTrocando] = useState(false);
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
   // O botao nao fica apagado esperando o numero (issue #11): o clique diz o que falta, junto do campo.
   const [tentou, setTentou] = useState(false);
+  // o que esta pessoa acabou de salvar vale ate' a leitura nova do servidor chegar; dali em diante vale o servidor, e o
+  // "por você" fica enquanto o que ele le for o que ela salvou
+  const [salvo, setSalvo] = useState<{ texto: string; as: string; antes: string } | null>(null);
+  const leitura = JSON.stringify(gravado);
+  const meu = salvo && (salvo.antes === leitura || (gravado && (ehLink(salvo.texto)
+    ? !gravado.codigo || salvo.texto.includes(gravado.codigo) : gravado.numero === salvo.texto))) ? salvo : null;
+  const vale = !meu ? gravado : ehLink(meu.texto) ? { numero: gravado?.numero ?? null, link: meu.texto } : { numero: meu.texto, link: gravado?.link ?? null };
+  const aberto = trocando || !vale;
+  const atual = vale?.numero ?? vale?.link ?? "";
+  // a recusa deixa por gravar mesmo com o texto igual ao que a pagina releu (no par, a outra medicao ainda falta)
+  const mudou = !vale || !!erro || numero.trim() !== atual;
   const erroNumero = tentou && !numero.trim() ? (comSiga ? "Informe o nº do processo ou o link do SIGA." : "Informe o nº do processo no órgão.") : undefined;
 
+  // o foco acompanha: do Trocar para o campo, e do Salvar ou Cancelar, que saem da tela, para o Trocar
+  const foco = useRef(false);
+  useEffect(() => {
+    if (!foco.current) return;
+    foco.current = false;
+    const alvo = document.getElementById(aberto ? id : `${id}-trocar`);
+    alvo?.focus();
+    if (alvo instanceof HTMLInputElement) alvo.select();
+  }, [aberto, id]);
+  const trocar = (abrir: boolean) => { foco.current = true; setNumero(abrir ? atual : ""); setErro(""); setTentou(false); setTrocando(abrir); };
+
   async function salvar() {
+    if (ocupado) return;
+    const texto = numero.trim();
+    if (!mudou) { trocar(false); return; }
     setTentou(true);
-    if (!numero.trim()) { document.getElementById(id)?.focus(); return; }
-    setOcupado(true); setErro("");
+    if (!texto) { document.getElementById(id)?.focus(); return; }
+    // aberto ate' o fim: no par, a pagina que rele depois da primeira gravacao nao fecha o campo com a segunda por fazer
+    setTrocando(true); setOcupado(true); setErro("");
     const gravadas: string[] = [];
     try {
       for (const x of ms) {
-        await api(`/api/notas/${x.id}/numero-orgao`, { method: "POST", body: JSON.stringify({ numero: numero.trim() }) });
+        await api(`/api/notas/${x.id}/numero-orgao`, { method: "POST", body: JSON.stringify({ numero: texto }) });
         gravadas.push(tituloMedicao(x));
       }
-      confirmar();
+      setSalvo({ texto, as: fmtHora(new Date().toISOString()), antes: leitura });
+      trocar(false);
+      mostrar({ titulo: "Processo salvo." });
       aoMudar();
     } catch (e) {
-      setErro(gravadas.length > 0 ? `${mensagemDeErro(e)} O processo já ficou na ${gravadas.join(" e na ")}; salve novamente para a outra.` : mensagemDeErro(e));
+      setErro(gravadas.length > 0 ? `${comPontoFinal(mensagemDeErro(e))} O processo já ficou na ${gravadas.join(" e na ")}; salve novamente para a outra.` : mensagemDeErro(e));
       if (gravadas.length > 0) aoMudar();   // a pagina le de novo e mostra o que ja' foi gravado
     } finally { setOcupado(false); }
   }
 
+  if (!aberto) {
+    return (
+      <Lista>
+        <LinhaDoProcesso gravado={vale} qual={qual} porVoceAs={meu?.as}
+          acao={<Botao pequeno id={`${id}-trocar`} aria-label={`Trocar o processo${qual ? ` ${qual.startsWith("Reajuste") ? "do" : "da"} ${qual}` : ""}`}
+            onClick={() => trocar(true)}>Trocar</Botao>} />
+      </Lista>
+    );
+  }
   return (
     <form className="k-pilha k-pilha--3" noValidate onSubmit={ev => { ev.preventDefault(); void salvar(); }}>
       <div className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao">
         <Campo rotulo={rotulo} id={id} erro={erroNumero}>
-          <input id={id} name="numero_orgao" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={300} value={numero}
-            placeholder={comSiga ? "nº do processo ou https://…" : "nº atribuído pelo órgão ao protocolo…"}
+          <input id={id} name="numero_orgao" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={300} value={numero} readOnly={ocupado}
+            placeholder={lendo ? "Lendo…" : comSiga ? "nº do processo ou https://…" : "nº atribuído pelo órgão ao protocolo…"}
             aria-invalid={erroNumero ? true : undefined} aria-describedby={erroNumero ? `${id}-erro` : undefined}
-            onChange={ev => setNumero(ev.target.value)} />
+            // quem ja' comecou a escrever fica com o campo, mesmo que a lista de envios chegue com um processo gravado
+            onChange={ev => { setNumero(ev.target.value); setTrocando(true); }} />
         </Campo>
-        <Botao type="submit" ocupado={ocupado} gerundio="Salvando…" confirmacao={confirmacao}>Salvar</Botao>
+        {mudou && <Botao type="submit" ocupado={ocupado} gerundio="Salvando…">Salvar</Botao>}
+        {vale && !ocupado && <Botao tom="texto" onClick={() => trocar(false)}>Cancelar</Botao>}
       </div>
       {erro && <Recusa>{erro}</Recusa>}
     </form>
