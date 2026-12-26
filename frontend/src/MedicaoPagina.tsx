@@ -770,9 +770,12 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   grupo.filter((x, i) => x.nota_devolvida && grupo.findIndex(o => o.nota_devolvida?.envio_id === x.nota_devolvida!.envio_id) === i).forEach(x => {
     const { envio_id, para, parcial } = x.nota_devolvida!;
     const deste = grupo.filter(o => o.nota_devolvida?.envio_id === envio_id);
+    const daNota = deste.length < grupo.length ? `da nota ${x.tipo === "reajuste" ? "do" : "da"} ${minuscula(tituloMedicao(x))}` : "da nota";
+    // o passo 2 da MT-PAR e' o do boletim, que nao lista as mensagens (#1112)
+    const comMensagens = passos.includes(2) && !passoBoletim;
     avisos.push({ chave: `nota-devolvida-${envio_id}`, tom: parcial ? "alerta" : "ruim", nome: "e-mail da nota não entregue",
-      texto: `O e-mail da nota ${para ? `para ${para} ` : ""}voltou sem entrega${parcial && !para ? " para ao menos um destinatário" : ""}.`,
-      acoes: (passos.includes(2) || podeEditar) && <>{passos.includes(2) && botaoPasso(2, "Ver a mensagem")}
+      texto: `O e-mail ${daNota} ${para ? `para ${para} ` : ""}voltou sem entrega${parcial && !para ? " para ao menos um destinatário" : ""}.`,
+      acoes: (comMensagens || podeEditar) && <>{comMensagens && botaoPasso(2, "Ver a mensagem")}
         {podeEditar && <Botao tom="contorno" pequeno onClick={() => { setAlvoReenvio(deste); abrir("reenvio"); }}>Registrar novo envio</Botao>}</> });
   });
   // a resposta por e-mail so' entra pela conta de quem enviou: com ela parada, quem opera precisa olhar por outro caminho.

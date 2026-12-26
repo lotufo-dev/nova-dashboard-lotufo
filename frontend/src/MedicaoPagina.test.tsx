@@ -856,6 +856,21 @@ describe("Página da medição: os avisos", () => {
     expect(api.mock.calls.filter(c => c[1]?.method === "POST").map(c => c[0])).toEqual(["/api/medicoes/5/protocolo"]);
   });
 
+  it("o par em dois e-mails diz qual nota voltou, e o passo sem as mensagens não ganha o Ver a mensagem", async () => {
+    responder({ "/api/contratos/1/medicoes": parEmDois(voltou(9), voltou(10)) });
+    const { unmount } = pagina();
+    await screen.findAllByRole("button", { name: "Registrar novo envio" });
+    expect(textosDosAvisos()).toEqual(["da 23ª Medição", "do reajuste da 23ª Medição"].map(de =>
+      `O e-mail da nota ${de} para antigo@exemplo.com.br voltou sem entrega.`));
+    expect(screen.queryByRole("link", { name: "Ver a mensagem" })).toBeNull();
+    unmount();
+    responder({ "/api/contratos/1/medicoes": parEmDois(voltou(9), voltou(9)) });       // o mesmo e-mail: um aviso so'
+    pagina();
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar novo envio" }));
+    expect(textosDosAvisos()).toEqual(["O e-mail da nota para antigo@exemplo.com.br voltou sem entrega."]);
+    expect(within(await screen.findByRole("dialog", { name: "Registrar envio externo" })).getAllByRole("checkbox")).toHaveLength(2);
+  });
+
   it("#841: o processo do SIGA arquivado ou juntado avisa, com o link para o passo; sem ele, nada", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", siga_protocolo_novo: true }] });
     const { unmount } = pagina();
