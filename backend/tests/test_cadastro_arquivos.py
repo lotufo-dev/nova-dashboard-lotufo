@@ -1730,3 +1730,16 @@ def test_dois_lancamentos_do_mesmo_termo_sem_corrige_avisam_que_os_valores_somam
         return [a for a in cad["avisos"] if "ta-03" in a]
     assert ["ta-03 e ta-03-ret" in a and "os valores somam" in a for a in avisos(ta, certo)] == [True]
     assert avisos(ta, {**certo, "corrige": "ta-03"}) == avisos(ta, certo, zero) == []
+
+
+@pytest.mark.parametrize("inteira", [True, False])
+def test_correcao_sem_a_data_de_assinatura_e_recusada_com_os_outros_erros_do_arquivo(tmp_path, inteira):
+    ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",
+          "natureza": "execucao", "nova_execucao_fim": "2027-06-30"}
+    ret = {**ta, "chave": "ta-03-ret", "corrige": "ta-03", "delta_valor": "500,01"}
+    if not inteira:
+        ret = {**{k: v for k, v in ret.items() if k != "nova_execucao_fim"}, "tipo": "aditivo_valor"}
+    outro = {**ta, "chave": "ta-04", "numero": "TA 4", "corrige": "ta-99"}
+    for torto in ({k: v for k, v in ret.items() if k != "data"}, {**ret, "data": None}):
+        erros = _erros(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": [ta, torto, outro]}]))
+        assert any("instrumentos[1]: data: obrigatória" in e for e in erros) and any("'ta-99'" in e for e in erros)

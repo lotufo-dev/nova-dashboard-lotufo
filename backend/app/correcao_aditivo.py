@@ -158,14 +158,15 @@ def que_descreve(juntos: list[dict]) -> dict:
 
 
 def datas_diferentes(linhas: list[dict], sai: list[set]) -> list[tuple[list[str], str]]:
-    """(chaves do termo, aviso) dos termos lancados com mais de uma data de assinatura, com a que vale."""
+    """(chaves do termo, aviso) dos termos lancados com mais de uma data de assinatura, com a que vale. O lancamento sem
+    data nao entra: o `validar` ja' o recusa."""
     out = []
     for juntos in agrupar(sem_o_corrigido(linhas, sai)):
         com_data = [x for x in juntos if not anula_valor(x)]
-        if len({x["data_assinatura"] for x in com_data}) > 1:
+        vale = que_descreve(juntos)["data_assinatura"]
+        if vale and len({x["data_assinatura"] for x in com_data if x["data_assinatura"]}) > 1:
             # o aditivo assinado na tela nao tem chave: sai pelo numero
             chaves = [str(x["chave_cadastro"] or x["numero"]) for x in reversed(com_data)]
-            vale = que_descreve(juntos)["data_assinatura"]
             out.append((chaves, f"{' e '.join(chaves)} são o mesmo termo com mais de uma data de assinatura; vale "
                                 f"{vale[8:10]}/{vale[5:7]}/{vale[:4]}. Confira com o termo assinado: a correção repete a "
                                 "data dele, e não a do dia do lançamento; para mudar a data, repete também tudo o que o "
