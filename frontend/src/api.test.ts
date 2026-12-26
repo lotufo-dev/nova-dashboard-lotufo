@@ -98,15 +98,74 @@ describe("baixarArquivo (issue #169)", () => {
     expect(clique).not.toHaveBeenCalled();
   });
 
-  it("baixa com o nome que o servidor deu", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("pdf", { status: 200, headers: {
-      "Content-Disposition": "attachment; filename*=utf-8''FRC%2022%20-%20CONS%C3%93RCIO.pdf" } })));
-    URL.createObjectURL = vi.fn(() => "blob:x");          // o jsdom nao tem
+  // o arquivo salvo: o nome com que o navegador o gravou e o conteudo (o jsdom nao tem createObjectURL)
+  function vigiarSalvo() {
+    const salvo: { nome: string; blob: Blob | null } = { nome: "", blob: null };
+    URL.createObjectURL = vi.fn((b: Blob) => { salvo.blob = b; return "blob:x"; }) as typeof URL.createObjectURL;
     URL.revokeObjectURL = vi.fn();
-    let nome = "";
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { nome = this.download; });
-    await baixarArquivo("/api/medicoes/7/frc/pdf", "FRC.pdf");
-    expect(nome).toBe("FRC 22 - CONSÓRCIO.pdf");
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { salvo.nome = this.download; });
+    return salvo;
+  }
+  function serveArquivo(corpo: BodyInit, headers: Record<string, string> = {}) {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(corpo, { status: 200, headers })));
+  }
+  /** O corpo em pedacos; com `cai`, a conexao se perde depois deles. */
+  function emPedacos(pedacos: string[], cai = false) {
+    const fila = pedacos.map(x => new TextEncoder().encode(x));
+    return new ReadableStream<Uint8Array>({
+      pull(c) {
+        const p = fila.shift();
+        if (p) c.enqueue(p); else if (cai) c.error(new TypeError("network error")); else c.close();
+      },
+    });
+  }
+
+  it("baixa com o nome que o servidor deu e o devolve; sem o cabeçalho, vale o nome da tela", async () => {
+    const salvo = vigiarSalvo();
+    serveArquivo("pdf", { "Content-Disposition": "attachment; filename*=utf-8''FRC%2022%20-%20CONS%C3%93RCIO.pdf" });
+    expect(await baixarArquivo("/api/medicoes/7/frc/pdf", "FRC.pdf")).toBe("FRC 22 - CONSÓRCIO.pdf");
+    expect(salvo.nome).toBe("FRC 22 - CONSÓRCIO.pdf");
+    serveArquivo("pdf");
+    expect(await baixarArquivo("/api/medicoes/7/frc/pdf", "FRC.pdf")).toBe("FRC.pdf");
+    expect(salvo.nome).toBe("FRC.pdf");
+  });
+
+  it("nome mal escrito no cabeçalho não perde o arquivo", async () => {
+    const salvo = vigiarSalvo();
+    serveArquivo("pdf", { "Content-Disposition": "attachment; filename*=utf-8''100%25%20%E0.pdf" });
+    expect(await baixarArquivo("/api/x", "FRC.pdf")).toBe("FRC.pdf");
+    expect(await salvo.blob!.text()).toBe("pdf");
+  });
+
+  it("conta o que chega quando o servidor diz o tamanho, e o arquivo sai inteiro", async () => {
+    const salvo = vigiarSalvo();
+    serveArquivo(emPedacos(["1234", "56", "7890"]), { "Content-Length": "10", "Content-Type": "application/pdf" });
+    const vistos: number[] = [];
+    await baixarArquivo("/api/x", "a.pdf", p => { expect(p.total).toBe(10); vistos.push(p.recebidos); });
+    expect(vistos).toEqual([4, 6, 10]);
+    expect(await salvo.blob!.text()).toBe("1234567890");
+    expect(salvo.blob!.type).toBe("application/pdf");
+  });
+
+  it.each([
+    ["sem o tamanho", {}],
+    ["com o corpo comprimido (o tamanho é o do comprimido)", { "Content-Length": "4", "Content-Encoding": "gzip" }],
+  ])("%s, não há porcentagem para dizer", async (_caso, headers) => {
+    const salvo = vigiarSalvo();
+    serveArquivo(emPedacos(["1234", "567890"]), headers as Record<string, string>);
+    const aoProgresso = vi.fn();
+    await baixarArquivo("/api/x", "a.csv", aoProgresso);
+    expect(aoProgresso).not.toHaveBeenCalled();
+    expect(await salvo.blob!.text()).toBe("1234567890");
+  });
+
+  it.each([["contando", true], ["sem contar", false]])("a conexão que cai no meio diz o que houve e não salva o pedaço (%s)", async (_caso, contando) => {
+    const salvo = vigiarSalvo();
+    serveArquivo(emPedacos(["1234"], true), { "Content-Length": "10" });
+    const erro = (await baixarArquivo("/api/x", "a.pdf", contando ? () => {} : undefined).catch(e => e)) as ApiErro;
+    expect(erro).toBeInstanceOf(ApiErro);
+    expect(mensagemDeErro(erro)).toBe("A conexão caiu antes do fim do arquivo.");
+    expect(salvo.blob).toBeNull();
   });
 });
 

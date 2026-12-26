@@ -257,38 +257,69 @@ function pedirComProgresso(caminho: string, dados: FormData, headers: Record<str
   }));
 }
 
+/** Quanto do arquivo ja' chegou, em bytes, ao baixar (o envio e' o `ProgressoDoEnvio`). */
+export type ProgressoAoBaixar = { recebidos: number; total: number };
+type AoChegar = (p: ProgressoAoBaixar) => void;
+
 /** Download que pode ser recusado (issue #169: FRC desatualizada). Um `<a href>` abriria o JSON do erro no lugar da
- * tela; aqui a recusa vira `ApiErro` com a mensagem do servidor, e o arquivo baixa com o nome que o servidor deu. */
-export async function baixarArquivo(caminho: string, nomePadrao: string): Promise<void> {
-  await salvarResposta(caminho, "GET", await pedir(caminho, { credentials: "include" }), nomePadrao);
+ * tela; aqui a recusa vira `ApiErro` com a mensagem do servidor, e o arquivo baixa com o nome que o servidor deu, que a
+ * funcao devolve ("Baixado: <nome>"). `aoProgresso` conta o que chega, quando o servidor diz o tamanho. */
+export async function baixarArquivo(caminho: string, nomePadrao: string, aoProgresso?: AoChegar): Promise<string> {
+  return salvarResposta(caminho, "GET", await pedir(caminho, { credentials: "include" }), nomePadrao, aoProgresso);
 }
 
 /** Igual a `baixarArquivo`, mas o arquivo nasce de um POST de multipart (ferramentas que recebem PDFs e devolvem um PDF). */
-export async function baixarArquivoForm(caminho: string, dados: FormData, nomePadrao: string): Promise<void> {
+export async function baixarArquivoForm(caminho: string, dados: FormData, nomePadrao: string, aoProgresso?: AoChegar): Promise<string> {
   const headers: Record<string, string> = {};
   if (csrf) headers["X-CSRF-Token"] = csrf;
-  await salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers }), nomePadrao);
+  return salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers }), nomePadrao, aoProgresso);
 }
 
 /** Igual a `baixarArquivo`, mas o arquivo nasce de um POST com corpo JSON (a previa da carta da medicao, #953). */
-export async function baixarArquivoJson(caminho: string, corpo: string, nomePadrao: string): Promise<void> {
+export async function baixarArquivoJson(caminho: string, corpo: string, nomePadrao: string, aoProgresso?: AoChegar): Promise<string> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (csrf) headers["X-CSRF-Token"] = csrf;
-  await salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: corpo, headers }), nomePadrao);
+  return salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: corpo, headers }), nomePadrao, aoProgresso);
 }
 
-async function salvarResposta(caminho: string, metodo: string, resposta: Resposta, nomePadrao: string): Promise<void> {
-  const { r } = resposta;
-  if (!r.ok) throw await erroDaResposta(caminho, resposta, metodo);
+/** O nome do Content-Disposition; sem ele, ou com ele mal escrito, o que a tela deu. */
+function nomeDaResposta(r: Response, nomePadrao: string): string {
   const disp = r.headers.get("Content-Disposition") ?? "";
   const utf8 = /filename\*=utf-8''([^;]+)/i.exec(disp);
-  const simples = /filename="?([^";]+)"?/i.exec(disp);
-  const nome = utf8 ? decodeURIComponent(utf8[1]) : simples ? simples[1] : nomePadrao;
-  const url = URL.createObjectURL(await r.blob());
+  if (utf8) { try { return decodeURIComponent(utf8[1]); } catch { return nomePadrao; } }
+  return /filename="?([^";]+)"?/i.exec(disp)?.[1] ?? nomePadrao;
+}
+
+/** O corpo inteiro, avisando a cada pedaco que chega. O Content-Length da resposta comprimida e' o do comprimido, e aqui o
+ *  corpo ja' vem aberto: sem conta certa, sem porcentagem. */
+async function lerCorpo(r: Response, aoProgresso?: AoChegar): Promise<Blob> {
+  const total = r.headers.get("Content-Encoding") ? 0 : Number(r.headers.get("Content-Length"));
+  if (!aoProgresso || !r.body || !(total > 0)) return r.blob();
+  const leitor = r.body.getReader();
+  const pedacos: Uint8Array<ArrayBuffer>[] = [];
+  let recebidos = 0;
+  for (;;) {
+    const { done, value } = await leitor.read();
+    if (done) return new Blob(pedacos, { type: r.headers.get("Content-Type") ?? "" });
+    pedacos.push(value);
+    recebidos += value.byteLength;
+    aoProgresso({ recebidos, total });
+  }
+}
+
+async function salvarResposta(caminho: string, metodo: string, resposta: Resposta, nomePadrao: string, aoProgresso?: AoChegar): Promise<string> {
+  const { r } = resposta;
+  if (!r.ok) throw await erroDaResposta(caminho, resposta, metodo);
+  const nome = nomeDaResposta(r, nomePadrao);
+  let corpo: Blob;
+  // a rede que cai com o arquivo a caminho rejeita a leitura com um TypeError em ingles; pela metade, nada se salva
+  try { corpo = await lerCorpo(r, aoProgresso); } catch { throw new ApiErro(0, "A conexão caiu antes do fim do arquivo."); }
+  const url = URL.createObjectURL(corpo);
   const a = document.createElement("a");
   a.href = url; a.download = nome;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);     // Firefox e Safari cancelam se revogar ja' no clique
+  return nome;
 }
 
 /** A recusa que a propria tela da', antes de qualquer pedido (o arquivo de tipo errado): a frase ja' vem pronta para a
