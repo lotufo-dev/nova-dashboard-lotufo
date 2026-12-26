@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiErro } from "./api";
+import { ApiErro, type ProgressoDoEnvio } from "./api";
 import { CartasDaMedicao, useCartas, usaCartas, type CartaDoPasso, type CartaMontada, type EstadoCartas } from "./CartasDaMedicao";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
@@ -76,6 +76,26 @@ describe("Cartas da medição (#953)", () => {
     await act(async () => { fireEvent.change(arquivo(), { target: { files: [pdf("assinada.pdf")] } }); });
     expect(apiForm.mock.calls[0][0]).toBe("/api/medicoes/5/cartas/medicao/assinada");
     expect(((apiForm.mock.calls[0][1] as FormData).get("arquivo") as File).name).toBe("assinada.pdf");
+    expect(aoMudar).toHaveBeenCalledWith(ESTADO);
+    expect(await screen.findByText("Carta assinada anexada.")).toBeTruthy();
+  });
+
+  it("a carta assinada mostra quanto já subiu; recusada, “Tentar novamente” a manda para a mesma carta", async () => {
+    let andar!: (p: ProgressoDoEnvio) => void, recusar!: (e: Error) => void;
+    apiForm.mockImplementationOnce((_url: string, _fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => new Promise((_, erro) => { andar = aoProgresso; recusar = erro; }))
+      .mockResolvedValueOnce(ESTADO);
+    const aoMudar = montar({ ...ESTADO, cartas: [ESTADO.cartas[0], carta("reajuste", "Carta do reajuste", { montada: { ...MONTADA, id: 42 } })] });
+    fireEvent.click(screen.getByRole("button", { name: "Anexar carta da medição assinada" }));
+    fireEvent.change(arquivo(), { target: { files: [pdf("assinada.pdf")] } });
+    act(() => andar({ enviados: 8 * 1024, total: 10 * 1024 }));
+    expect(document.querySelector(".k-anexo-arquivo")!.textContent).toMatch(/^assinada\.pdfEnviando… 80% de 10\sKB$/);
+    act(() => andar({ enviados: 10 * 1024, total: 10 * 1024 }));
+    expect(document.querySelector(".k-anexo-arquivo")!.textContent).toBe("assinada.pdfConferindo…");
+    await act(async () => { recusar(new ApiErro(422, "O PDF não abre")); });
+    expect(screen.getByRole("alert").textContent).toContain("O PDF não abre");
+    fireEvent.click(screen.getByRole("button", { name: "Anexar carta do reajuste assinada" }));       // abre a escolha e desiste
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" })); });
+    expect(apiForm.mock.calls.map(c => c[0])).toEqual(["/api/medicoes/5/cartas/medicao/assinada", "/api/medicoes/5/cartas/medicao/assinada"]);
     expect(aoMudar).toHaveBeenCalledWith(ESTADO);
     expect(await screen.findByText("Carta assinada anexada.")).toBeTruthy();
   });

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { api, ApiErro, apiForm, baixarArquivoJson, mensagemDeErro } from "./api";
-import { Baixar, FalhaAoBaixar, useBaixar } from "./arquivosKit";
+import { api, ApiErro, baixarArquivoJson, mensagemDeErro } from "./api";
+import { Baixar, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
 import { fmtTamanho } from "./formato";
 import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
@@ -101,10 +101,18 @@ const naoTerminou = (c: CartaMontada | null) =>
 
 const baixar = (href: string, nome: string, rotulo: string) => <Baixar href={href} nome={nome} aria-label={rotulo}>Baixar</Baixar>;
 
+/** O estado novo que a gravacao devolve; sem ele, a pagina rele. */
+const estadoNovo = (r: unknown) => (r && typeof r === "object" && Array.isArray((r as EstadoCartas).cartas) ? r as EstadoCartas : undefined);
+
+/** Para onde vai o arquivo escolhido, e o que se diz quando ele entra. */
+type Alvo = { url: string; campos: Record<string, string>; feito: string };
+
 export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; editavel: boolean; aoMudar: (x?: EstadoCartas) => void }) {
   const mostrar = useMensagem();
   const entrada = useRef<HTMLInputElement>(null);
-  const alvo = useRef<{ url: string; campos: Record<string, string>; feito: string } | null>(null);
+  const alvo = useRef<Alvo | null>(null);
+  const alvoDaFicha = useRef<Alvo | null>(null);       // o do arquivo da ficha: "Tentar novamente" o manda para a mesma carta
+  const envio = useEnvioDeArquivo();
   const [aceita, setAceita] = useState("application/pdf,.pdf");
   const [ocupado, setOcupado] = useState(false);
   const [recusa, setRecusa] = useState("");
@@ -116,7 +124,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
     try {
       const r = await fn();
       mostrar({ titulo: feito });
-      aoMudar(r && typeof r === "object" && Array.isArray((r as EstadoCartas).cartas) ? r as EstadoCartas : undefined);
+      aoMudar(estadoNovo(r));
     } catch (x) { setRecusa(mensagemDeErro(x)); } finally { setOcupado(false); }
   }
   function escolher(url: string, feito: string, campos: Record<string, string> = {}, ext = "pdf") {
@@ -124,17 +132,22 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
     setAceita(ext === "xlsx" ? ".xlsx" : "application/pdf,.pdf");
     setTimeout(() => entrada.current?.click());
   }
-  function anexar(arquivo: File | undefined) {
-    const a = alvo.current;
+  async function anexar(arquivo: File | undefined, a: Alvo | null) {
     if (!arquivo || !a) return;
+    alvoDaFicha.current = a;
     const fd = new FormData();
     for (const [k, v] of Object.entries(a.campos)) fd.append(k, v);
     fd.append("arquivo", arquivo);
-    void agir(() => apiForm(a.url, fd), a.feito);
+    setRecusa("");
+    let r: unknown;
+    try { r = await envio.enviar(a.url, fd); } catch { return; }       // o motivo esta' na ficha
+    mostrar({ titulo: a.feito });
+    aoMudar(estadoNovo(r));
   }
+  const parado = ocupado || envio.enviando;
 
   const tentar = (c: CartaMontada, rotulo: string) => (
-    <Botao pequeno disabled={ocupado} aria-label={`Conferir de novo ${rotulo.toLowerCase()}`}
+    <Botao pequeno disabled={parado} aria-label={`Conferir de novo ${rotulo.toLowerCase()}`}
       onClick={() => void agir(() => api(`/api/medicoes/${mid}/cartas/${c.id}/conferir`, { method: "POST", body: "{}" }),
         "Conferência iniciada.")}>Tentar novamente</Botao>
   );
@@ -152,7 +165,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
             acao={<span className="k-botao-lista">
               {e.pronta && baixar(`/api/medicoes/${mid}/cartas/${e.pronta.id}/assinado`, "Carta assinada", "Baixar a carta assinada")}
               {editavel && e.pronta && !e.pronta.desatualizada && naoTerminou(e.pronta) && tentar(e.pronta, "Carta assinada")}
-              {editavel && <Botao pequeno disabled={ocupado} onClick={() => escolher(`/api/medicoes/${mid}/cartas/pronta`, "Carta anexada.")}>
+              {editavel && <Botao pequeno disabled={parado} onClick={() => escolher(`/api/medicoes/${mid}/cartas/pronta`, "Carta anexada.")}>
                 {e.pronta ? "Trocar" : "Anexar"}</Botao>}
             </span>} />
         </Lista>
@@ -176,11 +189,11 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
                       <td><span className="k-botao-lista">
                         {m && baixar(`/api/medicoes/${mid}/cartas/${m.id}/${m.assinada ? "assinado" : "montado"}`, c.rotulo,
                           `Baixar ${c.rotulo.toLowerCase()}${m.assinada ? " assinada" : ""}`)}
-                        {editavel && <Botao pequeno disabled={ocupado} onClick={() => { setRecusa(""); setAberta(c); }}>
+                        {editavel && <Botao pequeno disabled={parado} onClick={() => { setRecusa(""); setAberta(c); }}>
                           {m ? "Montar de novo" : "Montar PDF"}</Botao>}
                         {editavel && m && !m.desatualizada && naoTerminou(m) && tentar(m, c.rotulo)}
                         {editavel && m && (
-                          <Botao pequeno disabled={ocupado} aria-label={`Anexar ${c.rotulo.toLowerCase()} assinada`}
+                          <Botao pequeno disabled={parado} aria-label={`Anexar ${c.rotulo.toLowerCase()} assinada`}
                             onClick={() => escolher(`/api/medicoes/${mid}/cartas/${c.papel}/assinada`, "Carta assinada anexada.")}>
                             Anexar assinada</Botao>
                         )}
@@ -204,10 +217,10 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
                     apoio={x ? <>{`${x.nome} · ${fmtTamanho(x.tamanho)}`}{x.desatualizado && <> <Selo tom="alerta" pequeno>versão anterior</Selo></>}</> : "—"}
                     acao={<span className="k-botao-lista">
                       {x && baixar(`/api/medicoes/${mid}/planilha-arquivos/${x.id}`, x.nome, `Baixar ${a.rotulo}`)}
-                      {editavel && <Botao pequeno disabled={ocupado} aria-label={`${x ? "Trocar" : "Anexar"} ${a.rotulo}`}
+                      {editavel && <Botao pequeno disabled={parado} aria-label={`${x ? "Trocar" : "Anexar"} ${a.rotulo}`}
                         onClick={() => escolher(`/api/medicoes/${mid}/planilha-arquivos`, "Arquivo anexado.", { tipo: a.tipo }, a.ext)}>
                         {x ? "Trocar" : "Anexar"}</Botao>}
-                      {editavel && x && <Tirar rotulo={`Remover ${a.rotulo}`} desligado={ocupado}
+                      {editavel && x && <Tirar rotulo={`Remover ${a.rotulo}`} desligado={parado}
                         aoTirar={() => void agir(() => api(`/api/medicoes/${mid}/planilha-arquivos/${x.id}/remover`, { method: "POST", body: "{}" }), "Arquivo removido.")} />}
                     </span>} />
                 );
@@ -216,7 +229,8 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
           )}
         </>
       )}
-      {editavel && <input ref={entrada} type="file" hidden accept={aceita} onChange={ev => { anexar(ev.target.files?.[0]); ev.target.value = ""; }} />}
+      {editavel && <input ref={entrada} type="file" hidden accept={aceita} onChange={ev => { void anexar(ev.target.files?.[0], alvo.current); ev.target.value = ""; }} />}
+      {editavel && <FichaDoEnvio envio={envio} aoTentar={f => void anexar(f, alvoDaFicha.current)} />}
       {recusa && <Recusa>{recusa}</Recusa>}
       {aberta && <JanelaCarta mid={mid} carta={aberta} aoFechar={() => setAberta(null)}
         aoMontar={(r, numero) => { setAberta(null); mostrar({ titulo: "PDF montado.", texto: `Carta ${numero}.` }); aoMudar(r); }} />}

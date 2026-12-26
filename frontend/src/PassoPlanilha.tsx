@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, apiForm, ApiErro, baixarArquivo, mensagemDeErro } from "./api";
-import { Baixar, BarraDoEnvio, FalhaAoBaixar, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
+import { Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
@@ -738,6 +738,8 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
   const mostrar = useMensagem();
   const entrada = useRef<HTMLInputElement>(null);
   const tipoAlvo = useRef("");
+  const tipoDaFicha = useRef("");            // o documento do arquivo da ficha: "Tentar novamente" o manda para o mesmo
+  const envio = useEnvioDeArquivo();
   const [ocupado, setOcupado] = useState(false);
   const [recusa, setRecusa] = useState("");
   const s = d.envio_planilha;
@@ -759,15 +761,20 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
     setOcupado(true); setRecusa("");
     try { await fn(); mostrar({ titulo: feito }); aoMudar(); } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(false); }
   }
-  function anexar(arquivo: File | undefined) {
-    if (!arquivo || !tipoAlvo.current) return;
+  async function anexar(arquivo: File | undefined, tipo: string) {
+    if (!arquivo || !tipo) return;
+    tipoDaFicha.current = tipo;
     const fd = new FormData();
-    fd.append("tipo", tipoAlvo.current);
+    fd.append("tipo", tipo);
     fd.append("arquivo", arquivo);
-    void agir(() => apiForm(`/api/medicoes/${d.id}/envio-planilha/pecas`, fd), "Documento anexado.");
+    setRecusa("");
+    try { await envio.enviar(`/api/medicoes/${d.id}/envio-planilha/pecas`, fd); } catch { return; }       // o motivo esta' na ficha
+    mostrar({ titulo: "Documento anexado." });
+    aoMudar();
   }
+  const parado = ocupado || envio.enviando;
   const botaoAnexar = (tipo: string, rotulo: string) => editavel && (
-    <Botao pequeno disabled={ocupado} aria-label={`Anexar ${rotulo}`} onClick={() => { tipoAlvo.current = tipo; entrada.current?.click(); }}>Anexar</Botao>
+    <Botao pequeno disabled={parado} aria-label={`Anexar ${rotulo}`} onClick={() => { tipoAlvo.current = tipo; entrada.current?.click(); }}>Anexar</Botao>
   );
 
   return (
@@ -783,16 +790,17 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
           else { icone = "arquivo"; apoio = "opcional"; acao = botaoAnexar(i.tipo, i.rotulo); }
           // o anexado antes da marca "no ofício" ainda se remove
           const remover = editavel && i.arquivos.length > 0 && i.arquivos.map(a => (
-            <Tirar key={a.id} rotulo={`Remover ${a.nome}`} desligado={ocupado}
+            <Tirar key={a.id} rotulo={`Remover ${a.nome}`} desligado={parado}
               aoTirar={() => void agir(() => api(`/api/medicoes/${d.id}/envio-planilha/pecas/${a.id}/remover`, { method: "POST", body: "{}" }), "Documento removido.")} />
           ));
           return <LinhaLista key={i.tipo} icone={icone} titulo={i.rotulo} apoio={apoio} acao={acao || remover || undefined} />;
         })}
       </Lista>
-      {editavel && <input ref={entrada} type="file" hidden accept=".xlsx,application/pdf" onChange={ev => { anexar(ev.target.files?.[0]); ev.target.value = ""; }} />}
+      {editavel && <input ref={entrada} type="file" hidden accept=".xlsx,application/pdf" onChange={ev => { void anexar(ev.target.files?.[0], tipoAlvo.current); ev.target.value = ""; }} />}
+      {editavel && <FichaDoEnvio envio={envio} aoTentar={f => void anexar(f, tipoDaFicha.current)} />}
       {aoComplemento && (
         <div className="k-botao-lista">
-          <Botao icone="correio" disabled={ocupado} onClick={aoComplemento}>Enviar complemento</Botao>
+          <Botao icone="correio" disabled={parado} onClick={aoComplemento}>Enviar complemento</Botao>
           <span className="k-texto k-texto--apoio">{(s.complemento?.documentos ?? []).join(", ")}</span>
         </div>
       )}
@@ -1222,26 +1230,20 @@ function PlanilhaNaoFeita({ d, podeEditar, atual, aoIrAtual, aoMudar }: {
   const mostrar = useMensagem();
   const entrada = useRef<HTMLInputElement>(null);
   const tipoAlvo = useRef<AnexoFora["tipo"]>("carta");
-  const [ocupado, setOcupado] = useState(false);
-  const [erro, setErro] = useState("");
+  const tipoDaFicha = useRef<AnexoFora["tipo"]>("carta");       // "Tentar novamente" manda o arquivo como o mesmo tipo
+  const envio = useEnvioDeArquivo();
   const anexos = d.anexos_fora ?? [];
-  async function anexar(arquivo: File | undefined) {
+  async function anexar(arquivo: File | undefined, tipo: AnexoFora["tipo"]) {
     if (!arquivo) return;
-    const tipo = tipoAlvo.current;
+    tipoDaFicha.current = tipo;
     const fd = new FormData();
     fd.append("tipo", tipo); fd.append("arquivo", arquivo);
-    setOcupado(true); setErro("");
-    try {
-      await apiForm(`/api/medicoes/${d.id}/anexos-fora`, fd);
-      mostrar({ titulo: `${ROTULO_ANEXO_FORA[tipo]} anexada.` });
-      aoMudar();
-    } catch (e) { setErro(mensagemDeErro(e)); } finally {
-      setOcupado(false);
-      if (entrada.current) entrada.current.value = "";
-    }
+    try { await envio.enviar(`/api/medicoes/${d.id}/anexos-fora`, fd); } catch { return; }       // o motivo esta' na ficha
+    mostrar({ titulo: `${ROTULO_ANEXO_FORA[tipo]} anexada.` });
+    aoMudar();
   }
   const botao = (tipo: AnexoFora["tipo"]) => (
-    <Botao pequeno disabled={ocupado} onClick={() => { tipoAlvo.current = tipo; entrada.current?.click(); }}>Anexar {ROTULO_ANEXO_FORA[tipo].toLowerCase()}</Botao>
+    <Botao pequeno disabled={envio.enviando} onClick={() => { tipoAlvo.current = tipo; entrada.current?.click(); }}>Anexar {ROTULO_ANEXO_FORA[tipo].toLowerCase()}</Botao>
   );
   return (
     <>
@@ -1257,10 +1259,10 @@ function PlanilhaNaoFeita({ d, podeEditar, atual, aoIrAtual, aoMudar }: {
           </Lista>
         ) : <Traco />}
         {podeEditar && <Rodape>{botao("carta")}{botao("planilha")}</Rodape>}
-        {erro && <Recusa>{erro}</Recusa>}
+        {podeEditar && <FichaDoEnvio envio={envio} aoTentar={f => void anexar(f, tipoDaFicha.current)} />}
       </Bloco>
       {podeEditar && <input ref={entrada} type="file" hidden name="anexo_fora" accept="application/pdf,.pdf,.xlsx"
-        aria-label="Escolher o arquivo do anexo" onChange={ev => void anexar(ev.currentTarget.files?.[0])} />}
+        aria-label="Escolher o arquivo do anexo" onChange={ev => { void anexar(ev.currentTarget.files?.[0], tipoAlvo.current); ev.currentTarget.value = ""; }} />}
     </>
   );
 }

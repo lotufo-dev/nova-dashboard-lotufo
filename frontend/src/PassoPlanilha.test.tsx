@@ -441,6 +441,33 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(await screen.findByText("Documento anexado.")).toBeTruthy();
   });
 
+  it("Anexar mostra o arquivo subindo; na recusa, “Tentar novamente” manda o mesmo arquivo para o mesmo documento", async () => {
+    servidor(() => detalhe({}, { pecas_do_orgao: [
+      { tipo: "fotos", rotulo: "Relatório fotográfico", exigida: true, no_oficio: false },
+      { tipo: "laudo", rotulo: "Laudo dos ensaios", exigida: true, no_oficio: false }] }));
+    const envio = envioNaMao();
+    const aoMudar = vi.fn();
+    passo({ aoMudar });
+    const bloco = (await screen.findByText("Documentos que o órgão exige")).closest(".k-pilha--3") as HTMLElement;
+    fireEvent.click(within(bloco).getByRole("button", { name: "Anexar Laudo dos ensaios" }));
+    fireEvent.change(bloco.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF"], "laudo.pdf", { type: "application/pdf" })] } });
+    const ficha = () => bloco.querySelector<HTMLElement>(".k-anexo-arquivo")!;
+    expect(ficha().textContent).toBe("laudo.pdfEnviando…");
+    envio.andar(40);
+    expect(ficha().textContent).toMatch(/^laudo\.pdfEnviando… 40% de 100\sKB$/);
+    expect((within(bloco).getByRole("button", { name: "Anexar Relatório fotográfico" }) as HTMLButtonElement).disabled).toBe(true);
+    await envio.fim(new ApiErro(422, "O PDF não abre"));
+    expect(within(bloco).getByRole("alert").textContent).toContain("O PDF não abre");
+    // a pessoa abre a escolha de outro documento e desiste: a ficha continua sendo do laudo
+    fireEvent.click(within(bloco).getByRole("button", { name: "Anexar Relatório fotográfico" }));
+    fireEvent.click(within(bloco).getByRole("button", { name: "Tentar novamente" }));
+    await envio.fim({ id: 9 });
+    expect(apiForm.mock.calls.map(c => [(c[1] as FormData).get("tipo"), ((c[1] as FormData).get("arquivo") as File).name])).toEqual([["laudo", "laudo.pdf"], ["laudo", "laudo.pdf"]]);
+    expect(await screen.findByText("Documento anexado.")).toBeTruthy();
+    expect(ficha()).toBeNull();
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
   it("envio iniciado e não concluído: avisa a página, mostra o aviso e abre a liberação", async () => {
     servidor(() => detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia" } }));
     const aoEnvioReservado = vi.fn();
@@ -823,6 +850,23 @@ describe("Passo Planilha e carta: não feito pelo sistema", () => {
     expect(await screen.findByText("Carta anexada.")).toBeTruthy();
     expect(await screen.findByRole("link", { name: "carta.pdf" })).toBeTruthy();
     expect(aoMudar).toHaveBeenCalled();
+  });
+
+  it("o anexo mostra quanto já subiu; recusado, tenta de novo como o mesmo tipo", async () => {
+    servidor(() => detalhe({ estado: "espelho_gerado", planilhas: [], anexos_fora: [], pode_anexar_fora: true, passos_nao_feitos: [1, 2] }));
+    const envio = envioNaMao();
+    passo({ m: ESPELHO });
+    fireEvent.click(await screen.findByRole("button", { name: "Anexar planilha" }));
+    fireEvent.change(screen.getByLabelText("Escolher o arquivo do anexo"), { target: { files: [new File(["PK"], "planilha.xlsx")] } });
+    envio.andar(30);
+    expect(screen.getByRole("progressbar", { name: "Envio de planilha.xlsx" })).toBeTruthy();
+    expect(screen.getByText(/^Enviando… 30% de 100\sKB$/)).toBeTruthy();
+    await envio.fim(new ApiErro(0, "Sem conexão com o servidor."));
+    fireEvent.click(screen.getByRole("button", { name: "Anexar carta" }));          // abre a escolha e desiste
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    await envio.fim({ id: 7 });
+    expect(apiForm.mock.calls.map(c => (c[1] as FormData).get("tipo"))).toEqual(["planilha", "planilha"]);
+    expect(await screen.findByText("Planilha anexada.")).toBeTruthy();
   });
 
   it("quem só consulta vê os anexos sem os botões; medição sem nada a anexar mostra o traço", async () => {
