@@ -445,7 +445,7 @@ def test_reajuste_saindo_sozinho_segura_a_execucao_que_leva_o_pdf_dele(api, monk
     assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO"
     r = cl.post(f"/api/medicoes/{mid}/assinados/envio-externo", data={"enviado_em": tempo.hoje_local().isoformat()},
                 files=_arquivos(reajuste=True))
-    assert r.status_code == 422 and "sendo enviados pelo sistema" in r.json()["detail"]
+    assert r.status_code == 422 and re.match(CEDO_PARA_REGISTRAR, r.json()["detail"])
     assert falso.enviados == [] and _assinaturas(mid) == []
 
 
