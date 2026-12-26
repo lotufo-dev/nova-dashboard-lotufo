@@ -311,7 +311,8 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
     });
 
   it.each(["E-mail:fiscal@orgao-b.exemplo.com.br", "[fiscal@orgao-b.exemplo.com.br]", "“fiscal@orgao-b.exemplo.com.br”",
-    "-fiscal@orgao-b.exemplo.com.br", "mailto:fiscal@orgao-b.exemplo.com.br?subject=Nota", "fiscal@orgao-b..exemplo.com.br"])(
+    "-fiscal@orgao-b.exemplo.com.br", "mailto:fiscal@orgao-b.exemplo.com.br?subject=Nota", "fiscal@orgao-b..exemplo.com.br",
+    "obras\u00adpublicas@orgao-b.exemplo.com.br"])(          // o hífen que o PDF esconde: sem ele o endereço seria outro
     "o que vem grudado no endereço não entra, e a tela avisa: %s", (texto) => {
       escrever(texto);
       tecla("Enter");

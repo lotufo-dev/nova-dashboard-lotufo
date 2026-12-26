@@ -19,7 +19,7 @@ const EMAIL = /^[a-z0-9_][a-z0-9_&'+-]*(\.[a-z0-9_&'+-]+)*@([a-z0-9][a-z0-9-]*\.
 const LINK_REPETIDO = /([^\s<>;,]+)<mailto:\1>/gi;      // "endereco<mailto:endereco>", como o Microsoft 365 escreve em texto
 // o que vem na copia sem ninguem ver: o "mailto:" do link e os caracteres sem largura (os de backend/app/texto_resposta.py
 // e os de direcao do texto)
-const DE_CARONA = /mailto:|\u00ad|[\u200b-\u200f]|[\u202a-\u202e]|[\u2060-\u2069]|\ufeff/gi;
+const DE_CARONA = /mailto:|[\u200b-\u200f]|[\u202a-\u202e]|[\u2060-\u2069]|\ufeff/gi;
 const NENHUMA = -1;
 const SEM_LISTA: { de: string; itens: Contato[] } = { de: "", itens: [] };
 
