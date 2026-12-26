@@ -138,6 +138,9 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
   // As fichas e o aviso mudam a altura da pagina. Quando o campo perde o foco porque a pessoa apertou o mouse em outro
   // lugar, eles esperam o mouse soltar e o clique chegar: antes disso o botao sairia de baixo do ponteiro.
   const sair = () => {
+    // foi a janela que perdeu o foco, e o cursor continua no campo: a pessoa foi conferir o endereco em outro programa e
+    // volta para terminar de escrever
+    if (document.activeElement === entrada.current) return;
     saiu.current = true;
     setTimeout(() => { if (saiu.current) fechar(); }, 150);
     if (mouse.current.apertado) mouse.current.aoSoltar = true;

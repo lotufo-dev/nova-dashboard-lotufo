@@ -235,6 +235,29 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
     expect(enviado()?.copia).toEqual(["gestora@orgao-b.exemplo.com.br", "fiscal@orgao-b.exemplo.com.br"]);
   });
 
+  // como o navegador na troca de janela: o campo recebe o blur e continua sendo o elemento ativo
+  const trocarDeJanela = () => { fireEvent.blur(cc()); act(() => vi.advanceTimersByTime(500)); fireEvent.focus(cc()); };
+
+  it.each([["joao.", "silva@orgao-b.exemplo.com.br"], ["obras-", "publicas@orgao-b.exemplo.com.br"], ["fiscal@prefeitura", ".mt.gov.br"],
+    ["fiscal@orgao-b.mt", ".gov.br"]])(
+    "trocar de janela no meio do endereço não o parte em dois: %s + %s", (antes, depois) => {
+      act(() => cc().focus());
+      digitar(antes);
+      trocarDeJanela();
+      expect(cc().value).toBe(antes);
+      expect(vermelhas()).toEqual([]);
+      digitar(depois); tecla("Enter");
+      expect(enviado()?.copia).toEqual([antes + depois]);
+    });
+
+  it("trocou de janela e, na volta, foi para outro campo: o texto se confirma como em toda saída", () => {
+    act(() => cc().focus());
+    digitar("fiscal@orgao");
+    trocarDeJanela();
+    act(() => screen.getByLabelText("Assunto").focus());
+    recusado("fiscal@orgao");
+  });
+
   // o mouse de verdade: o campo perde o foco quando ele aperta, e o clique só chega quando ele solta
   const apertar = (alvo: HTMLElement) => act(() => { cc().focus(); fireEvent.mouseDown(alvo); cc().blur(); });
   const soltar = (alvo: HTMLElement) => { fireEvent.mouseUp(alvo); fireEvent.click(alvo); act(() => vi.advanceTimersByTime(1)); };
