@@ -276,7 +276,7 @@ it("o PDF que já vale nas duas empresas: Corrigir, sem mudar nada, manda corrig
 it("a certidão já salva com outro arquivo: a ficha oferece Trocar o PDF, que manda trocar_pdf=1 e salva a lida", async () => {
   vi.mocked(apiForm)
     .mockResolvedValueOnce({ ok: true, leitura: LIDA })
-    .mockRejectedValueOnce(new ApiErro(409, "Esta certidão já está cadastrada (válida até 21/12/2026) com outro arquivo. Para guardar este no lugar dele, use Trocar o PDF"))
+    .mockRejectedValueOnce(new ApiErro(409, "Esta certidão já está cadastrada (válida até 21/12/2026) com outro arquivo (contrato.pdf). Para guardar este no lugar dele, use Trocar o PDF"))
     .mockResolvedValueOnce({ id: 9, leitura: "automatica", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2026-12-21" });
   render(<Teste />);
   anexar(pdf("cndt.pdf"));

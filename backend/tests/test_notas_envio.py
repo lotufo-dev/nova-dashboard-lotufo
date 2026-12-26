@@ -710,6 +710,9 @@ def test_carta_montada_com_a_certidao_revogada_nao_sai_mesmo_havendo_outra_no_lu
                                                     "numero_oficio": "361"}).json()["protocolo_id"]
     if sobra == "vencida":
         _registrar_certidao(c, 1, "federal", "2026-03-01", "2026-09-10", "CERTIDAO FEDERAL VENCIDA")
+    else:                       # so' a digitada pode estar com o arquivo errado e se troca
+        c.execute("UPDATE certidoes SET leitura='manual' WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='federal')")
+        c.commit()
     protocolo.montar(c, 1, pid, refazer_texto=True, hoje=HOJE)
     if antigo:
         c.execute("UPDATE protocolos SET montado_certidoes=NULL WHERE id=?", (pid,))
