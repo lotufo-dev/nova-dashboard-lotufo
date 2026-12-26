@@ -1183,6 +1183,7 @@ describe("Envio da nota no kit", () => {
     expect(await screen.findByText(/não está com a nota emitida/)).toBeTruthy();
     expect(screen.queryByText("Montando o e-mail…")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(screen.getByRole("button", { name: "Tentar novamente" }).getAttribute("aria-busy")).toBe("true");
     await waitFor(() => expect(vezes).toBe(2));
     await waitFor(() => expect(recarregarEnvios).toHaveBeenCalledTimes(2));
   });
@@ -1199,6 +1200,25 @@ describe("Envio da nota no kit", () => {
     expect(screen.getByText("Aguardando as notas do reajuste.")).toBeTruthy();
     // #1079: o aviso nao repete o mesmo fato em seguida
     expect(screen.getByText("Aguardando as notas do reajuste.").parentElement!.textContent).not.toContain("ainda não chegou");
+  });
+
+  it("a lista de envios que não se leu tem o Tentar novamente; a releitura que falha não desmonta o e-mail aberto", async () => {
+    responder(det({ pendencias: [], envio: PRONTO }));
+    let ler: () => void = () => {};
+    const recarregarEnvios = vi.fn(() => new Promise<void>(r => { ler = r; }));
+    const { rerender } = montar({ envios: null, erro: "Sem conexão com o servidor.", recarregarEnvios });
+    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Tentar novamente" }));
+    expect(recarregarEnvios).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Tentar novamente" }).getAttribute("aria-busy")).toBe("true");
+    const passo = (erro: string) => (
+      <EnvioNotaTa envios={[PRONTO]} erro={erro} medicaoId={10} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={recarregarEnvios} aoAnexarItem={() => {}}
+        aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{email => <>{email}</>}</EnvioNotaTa>);
+    await act(async () => ler());
+    rerender(passo(""));
+    fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "Escrito pela pessoa" } });
+    rerender(passo("Servidor reiniciando"));
+    expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Escrito pela pessoa");
+    expect(screen.getByRole("alert").textContent).toContain("Servidor reiniciando");
   });
 
   it("nota divergente: a tabela espelho x nota, sem motivo escrito (#996: a nota validada não pede texto)", async () => {

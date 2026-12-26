@@ -229,8 +229,12 @@ type Props = {
 export default function EnvioNotaTa({ envios: lista, envio, erro = "", medicaoId, children, ...resto }: Props) {
   const envios = lista !== undefined ? lista : envio ? [envio] : null;
   const [escolhido, setEscolhido] = useState<string | null>(null);
+  const [lendo, setLendo] = useState(false);
+  const reler = () => { setLendo(true); void resto.recarregarEnvios().finally(() => setLendo(false)); };
+  const falha = erro && <Falha titulo={`Não foi possível ${envios ? "atualizar" : "ler"} o envio da nota.`} aoTentar={reler} tentando={lendo}>{erro}</Falha>;
 
-  if (erro) return <>{children(<Falha titulo="Não foi possível ler o envio da nota.">{erro}</Falha>, null)}</>;
+  // com os envios ja' lidos, a releitura que falha e' um aviso no alto: desmontar o passo levaria o e-mail que se escreveu
+  if (falha && envios === null) return <>{children(falha, null)}</>;
   if (envios === null) return <>{children(<Carregando rotulo="Lendo o envio da nota…" />, null)}</>;
   if (envios.length === 0) {
     return <>{children(<Nota>Esta medição não aparece em Notas a enviar: confira se a obra tem o órgão no cadastro.</Nota>, null)}</>;
@@ -251,7 +255,7 @@ export default function EnvioNotaTa({ envios: lista, envio, erro = "", medicaoId
     </div>
   );
   return (
-    <UmEnvio key={atual.chave} envio={atual} todos={envios} medicaoId={medicaoId ?? atual.medicao_ids[0]} seletor={seletor} {...resto}>
+    <UmEnvio key={atual.chave} envio={atual} todos={envios} medicaoId={medicaoId ?? atual.medicao_ids[0]} seletor={<>{falha}{seletor}</>} {...resto}>
       {children}
     </UmEnvio>
   );
@@ -990,7 +994,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
           <ProgressoEnvio andamento={andamento ?? envio.envio_andamento ?? null} />
         </Aviso>
       )}
-      {erroDet && <Falha titulo="Não foi possível abrir o envio." aoTentar={() => void carregar()}>{erroDet}</Falha>}
+      {erroDet && <Falha titulo={`Não foi possível ${det ? "atualizar" : "abrir"} o envio.`} aoTentar={() => void agir("ler", async () => { await carregar(); })}
+        tentando={fazendo === "ler"}>{erroDet}</Falha>}
       {recusaDe("abrir")}
       {aviso && <Aviso tom="info" linha papel="status">{aviso}</Aviso>}
       {pendencias.length > 0 && <span className="k-so-leitor" id={`${base}-falta`}>Falta: {pendencias.join("; ")}</span>}
@@ -1036,7 +1041,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       <>
         {cab}{topo}
         {/* o estado pode ter mudado (a outra metade, o registro externo): le' os envios de novo antes de tentar */}
-        <div><Botao pequeno disabled={ocupado} onClick={() => { setRecusa(null); void recarregarEnvios().then(() => setTentativa(t => t + 1)); }}>Tentar novamente</Botao></div>
+        <div><Botao pequeno ocupado={fazendo === "reabrir" || fazendo === "abrir"}
+          onClick={() => void agir("reabrir", async () => { await recarregarEnvios(); setTentativa(t => t + 1); })}>Tentar novamente</Botao></div>
       </>
     );
   } else if ((pid === null && abre) || (pid !== null && !det && !erroDet)) {
