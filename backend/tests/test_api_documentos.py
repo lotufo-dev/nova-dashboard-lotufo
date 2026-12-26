@@ -758,6 +758,7 @@ def test_corrigir_para_a_certidao_ja_lida_de_outro_arquivo_so_tira_o_pdf_de_la(c
     r = _outro_pdf(client_admin, "foto", entidade_id="1", corrigido="1", **dados)
     assert r.status_code == 201, r.text
     assert (r.json()["id"], r.json()["leitura"], r.json()["tirada_de"]) == (certa.json()["id"], "automatica", ["Beta (trabalhista)"])
+    assert r.json()["vale_outra"] is None                        # a que vale e' esta mesma certidao, nao outra
     assert _vigentes() == [(1, certa.json()["id"])]
 
 
@@ -816,6 +817,34 @@ def test_pdf_errado_digitado_com_data_maior_a_ficha_diz_que_ele_ainda_vale_e_tro
         c.close()
     r = _outro_pdf(client_admin, trocar_pdf="1")                 # o clique repetido
     assert r.status_code == 409 and "A que vale" not in r.json()["detail"]
+
+
+@pytest.mark.parametrize("de_novo", ["baixada", "escaneada"])
+def test_a_certa_ja_lida_anexada_de_outro_arquivo_diz_qual_vale_e_a_troca_tira_so_a_errada(client_admin, monkeypatch, de_novo):
+    """A certa, lida do PDF, ja' esta' salva; o arquivo errado foi digitado depois, com a validade um dia maior, e vale no
+    lugar dela. A certa anexada de novo, de outro arquivo (baixado outra vez ou escaneado e digitado), e' repetida, mas a
+    ficha diz qual vale, e Trocar o PDF tira a errada sem mexer na certa (a carta assinada que a leva continua valendo)."""
+    dados = {"entidade_id": "1", "tipo": "trabalhista", "emissao": "2026-06-24", "validade": "2026-12-21", "natureza": "negativa"}
+    _texto(monkeypatch, "trabalhista-alfa")
+    certa = client_admin.post("/api/documentos/anexar", files=_arq("certa.pdf"))
+    assert certa.status_code == 201, certa.text
+    _texto(monkeypatch, "")
+    errada = client_admin.post("/api/documentos/anexar", files={"arquivo": ("contrato.pdf", _pdf_com_texto("contrato social"), "application/pdf")},
+                               data={**dados, "validade": "2026-12-22"})
+    assert errada.status_code == 201 and _a_que_vai_no_pacote() == errada.json()["id"], errada.text
+    if de_novo == "baixada":
+        _texto(monkeypatch, "trabalhista-alfa")
+        dados = {}
+    r = _outro_pdf(client_admin, de_novo, **dados)
+    assert r.status_code == 409 and r.json()["detail"] == (
+        "Esta certidão já está cadastrada (válida até 21/12/2026). A que vale continua sendo a de 22/12/2026, emitida em "
+        "24/06/2026 (contrato.pdf). Se ela é esta certidão com o PDF errado, use Trocar o PDF")
+    r = _outro_pdf(client_admin, de_novo, **dados, trocar_pdf="1")
+    assert r.status_code == 201, r.text
+    assert (r.json()["id"], r.json()["leitura"], r.json()["vale_outra"]) == (certa.json()["id"], "automatica", None)
+    assert _vigentes() == [(1, certa.json()["id"])]
+    r = _outro_pdf(client_admin, de_novo, **dados, trocar_pdf="1")          # o clique repetido
+    assert (r.status_code, r.json()["detail"]) == (409, "Esta certidão já está cadastrada (válida até 21/12/2026)")
 
 
 def test_as_duas_vencidas_a_ficha_nao_diz_que_a_outra_vale(client_admin, monkeypatch):
