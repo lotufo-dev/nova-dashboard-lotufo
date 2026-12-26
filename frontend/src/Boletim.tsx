@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { api, apiForm, mensagemDeErro } from "./api";
+import { api, apiForm, comPontoFinal, mensagemDeErro } from "./api";
+import { BarraDoEnvio, SEM_RESPOSTA_DO_ENVIO, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { brl, fmtTamanho } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
@@ -146,6 +147,7 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
   const [tentou, setTentou] = useState(false);
   // o boletim ja' gravado (o aceite da diferenca falhou depois): guarda a resposta do servidor para a confirmacao
   const [gravado, setGravado] = useState<{ resposta: unknown } | null>(null);
+  const envio = useEnvioDeArquivo({ antes: "Registrando…" });
   const leitura = useRef(0);
   const hoje = hojeLocal();
 
@@ -248,7 +250,7 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
     fd.append("arquivo", arquivo);
     let respostaServidor: unknown = null;
     const naoAceita = menos !== null && resposta === "nao" ? " A diferença ficou \"não aceita\"." : "";
-    const ok = await agir(async () => { respostaServidor = await apiForm(`/api/medicoes/${m.id}/boletim`, fd); return respostaServidor; },
+    const ok = await agir(async () => { respostaServidor = await envio.enviar(`/api/medicoes/${m.id}/boletim`, fd); return respostaServidor; },
       aceitar ? undefined : r => `${confirmacaoBoletim(m, r)}${naoAceita}`);
     if (!ok) return;
     if (!aceitar) { aoConcluir(); return; }
@@ -263,7 +265,7 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
   return {
     p, m, mtpar, arquivo, lendo, erroLeitura, recusaLeitura, avisos, leituras, numero, setNumero, data, setData, valor, setValor,
     meio, setMeio, lido, lidos, usar, resposta, setResposta, motivo, setMotivo, tentou, gravado, pedido, aprovado, menos, erros,
-    mostra, faltaCampo, faltaTxt, escolher, tirar, registrar, salvando, erro, hoje,
+    mostra, faltaCampo, faltaTxt, escolher, tirar, registrar, salvando, erro, hoje, envio,
     travado: lendo || salvando || !!gravado,
     difereDoLido: leiturasDiferentes(leituras, aprovado),
   };
@@ -353,9 +355,11 @@ function CamposBoletim({ f }: { f: FormBoletim }) {
           : `${brl(f.aprovado - f.pedido)}${f.menos !== null && f.pedido ? ` (−${percentual(f.menos, f.pedido)})` : ""}`}
         negativa={f.menos !== null} />
       {f.menos !== null && f.pedido !== null && <PerguntaDiferenca f={f} menos={f.menos} pedido={f.pedido} />}
+      {f.envio.enviando && <BarraDoEnvio progresso={f.envio.progresso} arquivos={f.envio.arquivos.length} />}
       {f.erro && (
-        <Recusa>{f.gravado ? <><strong>O boletim foi registrado, mas a diferença não foi aceita.</strong> {f.erro} Tente aceitar de novo.</>
-          : <><strong>Não foi possível registrar o boletim.</strong> {f.erro} Os dados informados foram mantidos.</>}</Recusa>
+        <Recusa>{f.gravado ? <><strong>O boletim foi registrado, mas a diferença não foi aceita.</strong> {comPontoFinal(f.erro)} Tente aceitar de novo.</>
+          : f.erro === SEM_RESPOSTA_DO_ENVIO ? f.erro      // o boletim pode ter entrado: nao se diz que nao registrou
+            : <><strong>Não foi possível registrar o boletim.</strong> {comPontoFinal(f.erro)} Os dados informados foram mantidos.</>}</Recusa>
       )}
     </>
   );
@@ -412,7 +416,7 @@ function FaltaNoPe({ f }: { f: FormBoletim }) {
 }
 
 function rotuloDoAto(f: FormBoletim): string {
-  if (f.salvando) return f.gravado ? "Aceitando…" : "Registrando…";
+  if (f.salvando) return f.gravado ? "Aceitando…" : f.envio.texto;
   if (f.gravado) return f.resposta === "sim" ? "Aceitar a diferença" : "Concluir";
   return "Registrar boletim";
 }

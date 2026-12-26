@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiErro } from "./api";
+import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
 import { CaixaBoletim, JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, useAgirLocal } from "./Boletim";
 import type { Medicao } from "./Medicoes";
 import { ProvedorMensagens } from "./mensagemFlutuante";
@@ -156,8 +157,31 @@ describe("Boletim no passo (issue #290, no kit)", () => {
     fireEvent.click(screen.getByLabelText(/Não aceitar agora/));
     registrar();
     const recusa = await screen.findByRole("alert");
-    expect(recusa.textContent).toBe("Não foi possível registrar o boletim. A data do boletim é futura Os dados informados foram mantidos.");
+    expect(recusa.textContent).toBe("Não foi possível registrar o boletim. A data do boletim é futura. Os dados informados foram mantidos.");
     expect(container.querySelector("#form-boletim")!.contains(recusa)).toBe(true);
+    expect(campo(/Nº no órgão/).value).toBe("7");
+    expect(aoConcluir).not.toHaveBeenCalled();
+  });
+
+  it("diz quanto do PDF já subiu e que o servidor confere; caiu depois de entregue, pede para conferir em vez de dizer que não registrou", async () => {
+    let andar!: (p: ProgressoDoEnvio) => void, recusar!: (e: Error) => void;
+    apiForm.mockImplementation((url: string, _fd: FormData, aoProgresso?: (p: ProgressoDoEnvio) => void) => (url.endsWith("/leitura") ? Promise.resolve(LIDA)
+      : new Promise((_, erro) => { andar = aoProgresso!; recusar = erro; })));
+    const { container, aoConcluir } = montar();
+    soltarPdf(container);
+    await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
+    fireEvent.click(screen.getByLabelText(/Não aceitar agora/));
+    const botao = screen.getByRole("button", { name: "Registrar boletim" });
+    fireEvent.click(botao);
+    expect(botao.textContent).toBe("Registrando…");
+    act(() => andar({ enviados: 3 * 1024, total: 4 * 1024 }));
+    expect(botao.textContent).toBe("Enviando… 75%");
+    expect(screen.getByRole("progressbar", { name: "Envio dos arquivos" }).textContent).toMatch(/^Enviando 1 arquivo, 4\sKB: 75%$/);
+    act(() => andar({ enviados: 4 * 1024, total: 4 * 1024 }));
+    expect(botao.textContent).toBe("Conferindo…");
+    await act(async () => { recusar(new ApiErro(0, "Sem conexão com o servidor.")); });
+    expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO);
+    expect(botao.textContent).toBe("Registrar boletim");
     expect(campo(/Nº no órgão/).value).toBe("7");
     expect(aoConcluir).not.toHaveBeenCalled();
   });
