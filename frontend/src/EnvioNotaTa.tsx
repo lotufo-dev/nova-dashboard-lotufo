@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { api, apiForm, ApiErro } from "./api";
+import { api, ApiErro } from "./api";
 import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
 import { PODE_SAIR, ProgressoEnvio, useAndamento } from "./AndamentoEnvio";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
@@ -270,7 +270,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   // uma acao por vez, cada uma com o andamento no proprio botao: "Enviar a nota" so' gira quando e' ela que esta' saindo
   const [fazendo, setFazendo] = useState<string | null>(null);
   const ocupado = fazendo !== null;
-  const botaoDe = (acao: string) => ({ ocupado: fazendo === acao, disabled: ocupado && fazendo !== acao });
+  const botaoDe = (acao: string, travado = false) => ({ ocupado: fazendo === acao, disabled: fazendo !== acao && (ocupado || travado) });
   // a recusa aparece junto de onde a pessoa agiu, e nao no alto do passo, que pode estar fora da vista
   const [recusa, setRecusa] = useState<{ de: string; motivo: string } | null>(null);
   // o que muda o e-mail com andamento proprio (o arquivo que sobe): nao trava as outras acoes, so' o Enviar
@@ -280,7 +280,6 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   // (certidao renovada) nao a perde; sem montagem, hoje
   const [dataEscolhida, setDataCarta] = useState<string | null>(null);
   const dataCarta = dataEscolhida ?? det?.carta?.data ?? hojeLocal();
-  const [enviandoAssinado, setEnviandoAssinado] = useState<string | null>(null);
   const [reserva, setReserva] = useState<Reserva | null>(null);
   const [justificativa, setJustificativa] = useState("");
   const [escolhaPendente, setEscolhaPendente] = useState<string[] | null>(null);
@@ -305,6 +304,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   // issue #997: a escolha das certidoes, aberta pela ficha do .zip (null: o padrao, aberta quando pede atencao)
   const [verCert, setVerCert] = useState<boolean | null>(null);
   const paraAssinar = useBaixar();
+  const cartaAssinada = useEnvioDeArquivo();
   const remetente = useRemetente(podeEditar);
   const certidoes = useCertidoes(envio.contrato_id, naturezaDoEnvio(envio), versaoDocs + versaoCert);
   const anexar = useRef<AnexarRef>(null);
@@ -538,20 +538,27 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     await carregar();
   });
 
-  // #1090: dois PDFs soltos juntos nao viram um so' (o segundo sumia sem aviso); enquanto o arquivo sobe (10 a 20 s
-  // num PDF de 800 KB), a linha de status diz que esta' enviando, antes do "Conferindo"
-  function anexarAssinado(arquivos: File[]) {
-    if (arquivos.length > 1) { setRecusa({ de: "assinada", motivo: "Solte uma carta assinada por vez." }); return; }
-    const f = arquivos[0];
+  // #1090: a carta assinada, uma por vez (duas soltas juntas nao viram uma so', com a outra sumindo sem aviso), com o
+  // andamento na ficha dela. Entregue, o servidor a le ("Conferindo…"); a conferencia das paginas segue depois, no selo
+  async function anexarAssinada(arquivos: File[]) {
+    const [f] = arquivos;
     if (!f || pid === null) return;
+    const motivo = cartaAssinada.enviando ? "Espere a carta que está subindo." : arquivos.length > 1 ? "Solte uma carta assinada por vez."
+      : ehPdf(f) ? "" : `Somente PDF: ${f.name}`;
+    cartaAssinada.esquecer();
+    setRecusa(motivo ? { de: "assinada", motivo } : null);
+    if (motivo) return;
     const fd = new FormData();
     fd.append("arquivo", f);
-    setEnviandoAssinado(f.name);
-    void agir("assinada", async () => {
+    await mudar(async () => {
       try {
-        await apiForm(`/api/protocolos/${pid}/assinado`, fd);
-        await carregar();
-      } finally { setEnviandoAssinado(null); }
+        await cartaAssinada.enviar(`/api/protocolos/${pid}/assinado`, fd);
+        mostrar({ titulo: "Carta assinada anexada.", texto: f.name });
+      } catch (x) {
+        if (envioReservado(x)) recusar("assinada", x);
+        if (mensagem(x) !== SEM_RESPOSTA_DO_ENVIO) return;      // sem a resposta, pode ter entrado: a releitura diz
+      }
+      await carregar();
     });
   }
 
@@ -885,7 +892,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       <Pares itens={[[cartasNf.length > 1 ? "Ofícios" : "Ofício", det.carta?.oficio ?? "—"],
         ["Carta", montado ? <Baixar key="carta" href={`/api/protocolos/${pid}/pacote`} nome={arquivoCarta}>{arquivoCarta}</Baixar> : "a montar"],
         ...(assinado ? [["Assinada", <span key="conf" className="k-botao-lista">{seloDaConferencia(conf, true)}
-          {podeEditar && naoConferida && <Botao pequeno {...botaoDe("conferir")} aria-label="Tentar novamente a conferência da carta assinada"
+          {podeEditar && naoConferida && <Botao pequeno {...botaoDe("conferir", cartaAssinada.enviando)} aria-label="Tentar novamente a conferência da carta assinada"
             onClick={() => void conferirDeNovo()}>Tentar novamente</Botao>}</span>] as Par] : [])]} />
       {podeEditar && (det.situacao_protocolo === "rascunho" || det.remontar) && (
         <Campo rotulo="Data da carta" id={`${base}-data-carta`}>
@@ -896,8 +903,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       {podeEditar && (
         <div className="k-botao-lista">
           {(det.situacao_protocolo === "rascunho" || det.remontar) && (
-            <Botao tom={montado && !det.remontar ? "contorno" : "cheio"} pequeno ocupado={fazendo === "montar"} gerundio="Montando…"
-              disabled={(ocupado && fazendo !== "montar") || (!!det.bloqueio && !det.remontar_liberado)}
+            <Botao tom={montado && !det.remontar ? "contorno" : "cheio"} pequeno gerundio="Montando…"
+              {...botaoDe("montar", cartaAssinada.enviando || (!!det.bloqueio && !det.remontar_liberado))}
               onClick={() => void montar()}>{det.remontar ? "Montar novamente" : "Montar a carta"}</Botao>
           )}
           {montado && <Baixar cara="botao" pequeno controle={paraAssinar} href={`/api/protocolos/${pid}/pacote`} nome={arquivoCarta}>Baixar para assinar</Baixar>}
@@ -906,11 +913,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       <FalhaAoBaixar controle={paraAssinar} />
       {podeEditar && montado && (
         <Soltar texto={assinado ? "Arraste a carta assinada para trocar" : "Arraste a carta assinada"} linha aceitar=".pdf,application/pdf"
-          varios aoEscolher={anexarAssinado} desligado={ocupado} />
+          varios aoEscolher={fs => void anexarAssinada(fs)} />
       )}
-      {enviandoAssinado !== null && (
-        <Aviso tom="info" linha papel="status"><strong>Enviando a carta assinada…</strong> {enviandoAssinado}. Depois ela é conferida.</Aviso>
-      )}
+      <FichaDoEnvio envio={cartaAssinada} aoTentar={f => void anexarAssinada([f])} />
       {recusaDe("montar", "conferir", "assinada")}
       {conf?.situacao === "terminou" && !conf.ok && (
         <Aviso tom="alerta" titulo="Confira a carta assinada">{conf.avisos.map(a => a.mensagem).join(" ")}</Aviso>

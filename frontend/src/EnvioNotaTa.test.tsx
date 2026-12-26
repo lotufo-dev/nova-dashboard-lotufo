@@ -922,23 +922,51 @@ describe("Envio da nota no kit", () => {
     await waitFor(() => expect((screen.getByLabelText(/Data da carta/) as HTMLInputElement).value).toBe("2026-12-14"));
   });
 
-  it("#1090: a carta assinada diz que está enviando; duas soltas juntas são recusadas, sem descartar uma", async () => {
-    responder(det({ pendencias: [], situacao_protocolo: "montado", carta: { oficio: "362/2026", paginas: ["Carta"] } }));
-    let soltar: (v: unknown) => void = () => {};
-    apiForm.mockImplementation(() => new Promise(r => { soltar = r; }));
-    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+  const soltarCarta = async (...arquivos: File[]) => {
     await screen.findByText(/Arraste a carta assinada/);
-    const entrada = document.querySelector(".k-soltar--linha input[type=file]") as HTMLInputElement;
-    const pdf = (nome: string) => new File(["%PDF"], nome, { type: "application/pdf" });
-    fireEvent.change(entrada, { target: { files: [pdf("medicao.pdf"), pdf("reajuste.pdf")] } });
+    fireEvent.change(document.querySelector(".k-soltar--linha input[type=file]") as HTMLInputElement, { target: { files: arquivos } });
+  };
+
+  it("#1090: a carta assinada mostra o andamento na ficha dela; duas soltas juntas são recusadas, sem descartar uma", async () => {
+    responder(MONTADA());
+    const pedidos = pedidosDeArquivo();
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    await soltarCarta(pdf("medicao.pdf"), pdf("reajuste.pdf"));
     expect(await screen.findByText("Solte uma carta assinada por vez.")).toBeTruthy();
-    expect(apiForm).not.toHaveBeenCalled();
-    fireEvent.change(entrada, { target: { files: [pdf("medicao.pdf")] } });
-    const status = await screen.findByText("Enviando a carta assinada…");
-    expect(status.closest("[role=status]")!.textContent).toContain("medicao.pdf");
+    expect(pedidos).toHaveLength(0);
+    await soltarCarta(pdf("medicao.pdf"));
+    expect(pedidos.map(p => [p.caminho, p.nome])).toEqual([["/api/protocolos/7/assinado", "medicao.pdf"]]);
+    const ficha = () => screen.getByText("medicao.pdf", { selector: ".k-anexo-arquivo__nome" }).closest(".k-anexo-arquivo")!.textContent;
+    expect(ficha()).toContain("Enviando…");
     expect(screen.queryByText("Solte uma carta assinada por vez.")).toBeNull();
-    soltar({ conferencia: { situacao: "conferindo" } });
-    await waitFor(() => expect(screen.queryByText("Enviando a carta assinada…")).toBeNull());
+    act(() => pedidos[0].progresso({ enviados: 800, total: 800 }));
+    expect(ficha()).toContain("Conferindo…");
+    // outra solta no meio nao toma o lugar da que sobe, nem some calada
+    await soltarCarta(pdf("outra.pdf"));
+    expect(screen.getByText("Espere a carta que está subindo.")).toBeTruthy();
+    expect(pedidos).toHaveLength(1);
+    const antes = lidos();
+    await act(async () => pedidos[0].responder({ conferencia: { situacao: "conferindo" } }));
+    expect(screen.getByText("Carta assinada anexada.").closest("[role=status]")!.textContent).toContain("medicao.pdf");
+    expect(lidos()).toBe(antes + 1);
+  });
+
+  it("a carta assinada recusada fica na ficha, com o motivo e o Tentar novamente; a que não é PDF nem sobe", async () => {
+    responder(det({ pendencias: [], situacao_protocolo: "montado", remontar: true, carta: { oficio: "CT/080/EX/2026", paginas: ["Carta"] } }));
+    const pedidos = pedidosDeArquivo();
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    await soltarCarta(new File(["x"], "carta.docx"));
+    expect(screen.getByText("Somente PDF: carta.docx")).toBeTruthy();
+    expect(pedidos).toHaveLength(0);
+    await soltarCarta(pdf("carta.pdf"));
+    // montar de novo no meio faria o servidor recusar a que sobe
+    expect((screen.getByRole("button", { name: "Montar novamente" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => pedidos[0].recusar(new ApiErro(422, "O assinado não traz a FRC nº 43 vigente")));
+    const recusada = screen.getByRole("alert");
+    expect(recusada.textContent).toContain("carta.pdf");
+    expect(recusada.textContent).toContain("O assinado não traz a FRC nº 43 vigente");
+    fireEvent.click(within(recusada).getByRole("button", { name: "Tentar novamente" }));
+    expect(pedidos.map(p => p.nome)).toEqual(["carta.pdf", "carta.pdf"]);
   });
 
   it("carta assinada (issue #956, parte B): o selo da conferência em segundo plano, relida até terminar; Divergente diz o porquê", async () => {
