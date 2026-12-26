@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, apiForm, ApiErro, baixarArquivo, mensagemDeErro } from "./api";
-import { Baixar } from "./arquivosKit";
+import { Baixar, FalhaAoBaixar, useBaixar } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
@@ -433,14 +433,17 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
   const faltaData = !data ? "Informe a data do envio." : data > hojeLocal() ? "Não aceita data futura." : undefined;
   const erroData = tentou ? faltaData : undefined;
 
-  const [baixando, setBaixando] = useState(false);
-  // por fetch, nao por link: a recusa (nº do ofício que nao se le, medicao que mudou) aparece aqui, nao como download
-  async function baixarPacote() {
-    setBaixando(true); setRecusa("");
-    const q = oficio.trim() ? `?${new URLSearchParams({ numero_oficio: oficio.trim() })}` : "";
-    try { await baixarArquivo(`/api/medicoes/${d.id}/envio-planilha/pacote${q}`, "pacote.zip"); }
-    catch (e) { setRecusa(mensagemDeErro(e)); }
-    finally { setBaixando(false); }
+  // a recusa do pacote (nº do ofício que nao se le, medicao que mudou) aparece aqui, e o "Tentar novamente" leva o nº que
+  // esta' no campo agora
+  const zip = useBaixar();
+  const oficioAgora = useRef("");
+  useEffect(() => { oficioAgora.current = oficio.trim(); }, [oficio]);
+  function baixarPacote() {
+    setRecusa("");
+    void zip.baixar(p => {
+      const q = oficioAgora.current ? `?${new URLSearchParams({ numero_oficio: oficioAgora.current })}` : "";
+      return baixarArquivo(`/api/medicoes/${d.id}/envio-planilha/pacote${q}`, "pacote.zip", p);
+    }, { nome: "pacote.zip" });
   }
 
   async function registrar() {
@@ -475,7 +478,7 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
           <LadoRodape>{podeRevisar && <BotaoLink onClick={aoRevisar}>Registrar revisão</BotaoLink>}</LadoRodape>
           <Botao tom="cheio" igual icone="lapis" type="submit" ocupado={ocupado}>{`Registrar envio externo${pendente ? rev : ""}`}</Botao>
           {podeEnviar && <Botao igual icone="correio" disabled={ocupado} onClick={aoSistema}>{d.envio_planilha.falha_entrega ? "Corrigir e reenviar" : "Enviar ao órgão"}</Botao>}
-          {pacote && <Botao igual icone="baixar" disabled={ocupado} ocupado={baixando} onClick={() => void baixarPacote()}>Baixar pacote</Botao>}
+          {pacote && <Botao igual icone="baixar" disabled={ocupado} ocupado={zip.baixando} gerundio={zip.texto} onClick={baixarPacote}>Baixar pacote</Botao>}
         </>
       )}>
       <Grade n={4}>
@@ -506,6 +509,7 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
         <Aviso tom="alerta" titulo="Falta no pacote">{pendencias.map(x => x.mensagem).join(" · ")}</Aviso>
       )}
       {motivo && <Nota>{motivo}</Nota>}
+      <FalhaAoBaixar controle={zip} />
       {recusa && <Recusa>{recusa}</Recusa>}
     </CaixaForm>
   );

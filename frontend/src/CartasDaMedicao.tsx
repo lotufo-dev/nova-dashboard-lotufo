@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { api, ApiErro, apiForm, baixarArquivoJson, mensagemDeErro } from "./api";
-import { Baixar } from "./arquivosKit";
+import { Baixar, FalhaAoBaixar, useBaixar } from "./arquivosKit";
 import { fmtTamanho } from "./formato";
 import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
@@ -242,8 +242,9 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
   const [corpo, setCorpo] = useState(carta.corpo);
   const [conferido, setConferido] = useState<Numero | null>(null);
   const [tentou, setTentou] = useState(false);
-  const [ocupado, setOcupado] = useState<"" | "previa" | "montar">("");
+  const [montando, setMontando] = useState(false);
   const [recusa, setRecusa] = useState("");
+  const pdf = useBaixar();
 
   const faltaNumero = !numero.trim() ? "Informe o nº da carta." : undefined;
   const erroNumero = tentou ? faltaNumero : undefined;
@@ -262,33 +263,34 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
 
   const corpoDoPedido = () => JSON.stringify({ numero_oficio: numero.trim(), data: data || null, destinatario: linhas(destinatario),
     ac: linhas(ac), referencia, assunto, vocativo, corpo });
+  const pedidoDeAgora = useRef(corpoDoPedido);       // o "Tentar novamente" da previa leva o texto que esta' na janela
+  useEffect(() => { pedidoDeAgora.current = corpoDoPedido; });
 
-  async function previa() {
+  function previa() {
     setTentou(true);
     if (faltaNumero) { document.getElementById(`${id}-numero`)?.focus(); return; }
-    setOcupado("previa"); setRecusa("");
-    try {
-      await baixarArquivoJson(`/api/medicoes/${mid}/cartas/${carta.papel}/previa`, corpoDoPedido(), "carta-previa.pdf");
-    } catch (x) { setRecusa(mensagemDeErro(x)); } finally { setOcupado(""); }
+    setRecusa("");
+    void pdf.baixar(p => baixarArquivoJson(`/api/medicoes/${mid}/cartas/${carta.papel}/previa`, pedidoDeAgora.current(), "carta-previa.pdf", p),
+      { nome: "carta-previa.pdf" });
   }
 
   async function montar() {
     setTentou(true);
     if (faltaNumero) { document.getElementById(`${id}-numero`)?.focus(); return; }
-    setOcupado("montar"); setRecusa("");
+    setMontando(true); setRecusa("");
     try {
       const r = await api<EstadoCartas & { numero_oficio: string }>(`/api/medicoes/${mid}/cartas/${carta.papel}/montar`,
         { method: "POST", body: corpoDoPedido() });
       aoMontar(r, conferido?.na_carta ?? r.numero_oficio);
-    } catch (x) { setRecusa(mensagemDeErro(x)); } finally { setOcupado(""); }
+    } catch (x) { setRecusa(mensagemDeErro(x)); } finally { setMontando(false); }
   }
 
   return (
-    <Janela titulo={`Montar ${carta.rotulo.toLowerCase()}`} largura="larga" formulario aoFechar={aoFechar}
+    <Janela titulo={`Montar ${carta.rotulo.toLowerCase()}`} largura="larga" formulario presa={montando} aoFechar={aoFechar}
       pe={<>
-        <Botao disabled={!!ocupado} onClick={aoFechar}>Descartar</Botao>
-        <Botao ocupado={ocupado === "previa"} disabled={!!ocupado} onClick={() => void previa()}>Baixar prévia</Botao>
-        <Botao tom="cheio" ocupado={ocupado === "montar"} disabled={!!ocupado} onClick={() => void montar()}>Montar PDF</Botao>
+        <Botao disabled={montando} onClick={aoFechar}>Descartar</Botao>
+        <Botao disabled={montando} ocupado={pdf.baixando} gerundio={pdf.texto} onClick={previa}>Baixar prévia</Botao>
+        <Botao tom="cheio" ocupado={montando} gerundio="Montando…" onClick={() => void montar()}>Montar PDF</Botao>
       </>}>
       <div className="k-pilha">
         {carta.montada?.assinada && <Aviso tom="alerta">A carta assinada deixa de valer: o PDF novo precisa ser assinado de novo.</Aviso>}
@@ -331,6 +333,7 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
           <Arquivo tipo="pdf" nome={`${carta.rotulo} ${carta.montada.na_carta ?? ""}`.trim()}
             detalhe={`montada em ${carta.montada.montada_em ? fmtData(carta.montada.montada_em) : "—"}${carta.montada.data ? ` · data ${fmtDataPura(carta.montada.data)}` : ""}`} />
         )}
+        <FalhaAoBaixar controle={pdf} />
         {recusa && <Recusa>{recusa}</Recusa>}
       </div>
     </Janela>

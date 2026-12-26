@@ -152,6 +152,40 @@ describe("Cartas da medição (#953)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("Baixar prévia: “Baixando…” só nela; a falha fica na janela, e tentar de novo leva o texto de agora", async () => {
+    api.mockResolvedValue({ numero_oficio: "CT-404-LT-2026", na_carta: "CT/404/LT/2026", usos: [] });
+    baixarArquivoJson.mockRejectedValueOnce(new ApiErro(422, "O texto passa de uma página")).mockResolvedValueOnce("carta-previa.pdf");
+    montar();
+    fireEvent.click(screen.getByRole("button", { name: "Montar de novo" }));
+    const janela = screen.getByRole("dialog");
+    fireEvent.click(within(janela).getByRole("button", { name: "Baixar prévia" }));
+    expect(within(janela).getByRole("button", { name: "Baixando…" })).toBeTruthy();
+    expect(within(janela).getByRole("button", { name: "Montar PDF" }).getAttribute("aria-busy")).toBeNull();
+    const falha = (await within(janela).findByText("Não foi possível baixar.")).closest<HTMLElement>(".k-falha")!;
+    expect(falha.textContent).toContain("O texto passa de uma página.");
+    fireEvent.change(within(janela).getByLabelText(/Texto/), { target: { value: "Texto curto." } });
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Baixado: carta-previa.pdf")).toBeTruthy();
+    expect(baixarArquivoJson.mock.calls.map(c => JSON.parse(c[1]).corpo)).toEqual(["Encaminhamos a 13ª medição.", "Texto curto."]);
+  });
+
+  it("Montar PDF: “Montando…” enquanto grava, sem fechar a janela no meio; a recusa a solta", async () => {
+    let recusar!: (e: Error) => void;
+    api.mockImplementation(async (url: string) => url.endsWith("/montar") ? new Promise((_, erro) => { recusar = erro; })
+      : { numero_oficio: "CT-404-LT-2026", na_carta: "CT/404/LT/2026", usos: [] });
+    montar();
+    fireEvent.click(screen.getByRole("button", { name: "Montar de novo" }));
+    const janela = screen.getByRole("dialog");
+    fireEvent.click(within(janela).getByRole("button", { name: "Montar PDF" }));
+    expect(within(janela).getByRole("button", { name: "Montando…" }).getAttribute("aria-busy")).toBe("true");
+    expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
+    fireEvent(janela, new Event("cancel", { cancelable: true }));          // o Esc
+    expect(screen.getByRole("dialog")).toBe(janela);
+    await act(async () => { recusar(new ApiErro(422, "O PDF da planilha não abre")); });
+    expect(within(janela).getByRole("alert").textContent).toBe("O PDF da planilha não abre");
+    expect(within(janela).getByRole("button", { name: "Fechar" })).toBeTruthy();
+  });
+
   it("obra sem texto cadastrado (Q14): o aviso e a carta pronta, anexada na rota própria", async () => {
     apiForm.mockResolvedValue({ ...ESTADO, cadastrado: false });
     montar({ ...ESTADO, cadastrado: false, aviso: "Texto da carta não cadastrado para esta obra", cartas: [], arquivos: [] });

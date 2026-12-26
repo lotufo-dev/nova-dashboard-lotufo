@@ -43,7 +43,7 @@ const passo = (props: Partial<PropsPassoPlanilha> = {}) => montar(
   <PassoPlanilha m={M} contratoId={9} titulo="4ª medição" obra="034/2025 · Obra Exemplo" podeEditar admin={false} aoMudar={() => {}} {...props} />);
 
 describe("Passo Planilha e carta: a vez", () => {
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
 
   it.each([true, false])("devolução mostra o histórico e respeita a permissão para editar (%s)", async (podeEditar) => {
     servidor(() => detalhe({}, { falha_entrega: "destino@exemplo.com.br", envios: [
@@ -162,7 +162,8 @@ describe("Passo Planilha e carta: a vez", () => {
     expect((within(form).getByLabelText(/Meio/) as HTMLSelectElement).value).toBe("Portal");
     fireEvent.change(within(form).getByLabelText(/Nº do ofício/), { target: { value: "301/2026" } });
     fireEvent.click(within(form).getByRole("button", { name: "Baixar pacote" }));
-    await waitFor(() => expect(baixarArquivo).toHaveBeenCalledWith("/api/medicoes/5/envio-planilha/pacote?numero_oficio=301%2F2026", "pacote.zip"));
+    await waitFor(() => expect(baixarArquivo).toHaveBeenCalledWith("/api/medicoes/5/envio-planilha/pacote?numero_oficio=301%2F2026", "pacote.zip", expect.any(Function)));
+    expect(within(form).getByRole("button", { name: "Baixando…" })).toBeTruthy();
   });
 
   it("pacote do portal: o que falta aparece ao lado, e a recusa do download aparece no formulário", async () => {
@@ -173,7 +174,15 @@ describe("Passo Planilha e carta: a vez", () => {
     const form = await screen.findByRole("region", { name: "Registrar envio externo" });
     expect(within(form).getByText("Falta a peça que o órgão exige: Registro fotográfico")).toBeTruthy();
     fireEvent.click(within(form).getByRole("button", { name: "Baixar pacote" }));
-    expect(await within(form).findByText(/Informe o número do ofício/)).toBeTruthy();
+    const falha = (await within(form).findByText(/Informe o número do ofício/)).closest<HTMLElement>(".k-falha")!;
+    expect(falha.textContent).toContain("Não foi possível baixar.");
+    // "Tentar novamente" leva o nº que esta' no campo agora, e nao o vazio que o servidor recusou
+    fireEvent.change(within(form).getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    baixarArquivo.mockResolvedValueOnce("Pacote - 4ª medição.zip");
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Baixado: Pacote - 4ª medição.zip")).toBeTruthy();
+    expect(baixarArquivo.mock.calls.map(c => c[0])).toEqual(["/api/medicoes/5/envio-planilha/pacote", "/api/medicoes/5/envio-planilha/pacote?numero_oficio=301"]);
+    expect(within(form).queryByText("Não foi possível baixar.")).toBeNull();
   });
 
   it("portal com revisão pendente: o registro por fora aparece; quem só consulta não vê o Baixar pacote", async () => {
