@@ -1650,3 +1650,28 @@ def test_a_conferir_so_monta_os_processos_sem_medicao_e_sem_envio(conn):
     assert len(lidas) == len(nomes)                      # uma leitura por processo solto; a do que ja' tem envio, nao
     conn.execute("UPDATE siga_processos SET contrato_id=7, medicao_id=31 WHERE protocolo_id IS NULL")
     assert siga.processos_a_conferir(conn, AGORA) == []
+
+
+def test_par_de_protocolos_e_procurado_so_na_obra_do_envio(conn):
+    """Cada envio da obra procurava o seu par lendo os envios da empresa inteira. O par e' sempre da mesma obra: o
+    recorte da' a mesma resposta."""
+    numero = "SINFRA-PRO-2026/00001"
+    alfa = _protocolo_enviado(conn, numero)
+    uid = conn.execute("SELECT usuario_id FROM protocolos").fetchone()[0]
+    conn.execute("INSERT INTO contratos (id, orgao, numero_instrumento, objeto, valor_original_centavos, nome_curto) "
+                 "VALUES (8, 'SINFRA', 'IC 2/2026', 'Obra', 100, 'Obra Beta')")
+
+    def envio(contrato, medicao, tipo):
+        conn.execute("INSERT INTO medicoes (id, contrato_id, numero, tipo, competencia, estado) "
+                     "VALUES (?,?,3,?,'2026-09','protocolada')", (medicao, contrato, tipo))
+        pid = conn.execute("INSERT INTO protocolos (contrato_id, etapa, natureza, usuario_id, situacao, numero_orgao) "
+                           "VALUES (?,'unico',?,?,'enviado',?)", (contrato, tipo, uid, numero)).lastrowid
+        conn.execute("INSERT INTO protocolo_medicoes (protocolo_id, medicao_id) VALUES (?,?)", (pid, medicao))
+        return pid
+    alfa_reajuste = envio(7, 32, "reajuste")
+    beta, beta_reajuste = envio(8, 41, "execucao"), envio(8, 42, "reajuste")         # o mesmo numero, noutra obra
+    todos = siga._pares_de_protocolos(conn)
+    assert todos == {alfa: alfa_reajuste, alfa_reajuste: alfa, beta: beta_reajuste, beta_reajuste: beta}
+    assert siga._pares_de_protocolos(conn, alfa) == {alfa: alfa_reajuste, alfa_reajuste: alfa}
+    assert all(siga._pares_de_protocolos(conn, p)[p] == todos[p] for p in todos)
+    assert siga._pares_de_protocolos(conn, 999_999) == {} and siga.codigo_do_protocolo(conn, 999_999) is None

@@ -301,15 +301,19 @@ def _manuais(conn) -> dict[int, dict]:
         "JOIN usuarios u ON u.id=e.encerrado_por WHERE e.reaberto_em IS NULL")}
 
 
-def _pares_de_protocolos(conn) -> dict[int, int]:
+def _pares_de_protocolos(conn, do_protocolo: int | None = None) -> dict[int, int]:
     """Dois protocolos enviados com o mesmo numero do orgao so compartilham
-    o processo se forem as metades da mesma medicao, segundo a regra do envio."""
+    o processo se forem as metades da mesma medicao, segundo a regra do envio.
+    O par e' sempre da mesma obra: com `do_protocolo`, so' os da obra dele, e nao os da empresa inteira."""
     grupos = {}
+    da_obra, args = "", ()
+    if do_protocolo is not None:
+        da_obra, args = " AND p.contrato_id=(SELECT contrato_id FROM protocolos WHERE id=?)", (do_protocolo,)
     for r in conn.execute(
             "SELECT p.id, p.numero_orgao, p.contrato_id, m.id AS mid FROM protocolos p "
             "LEFT JOIN protocolo_medicoes pm ON pm.protocolo_id=p.id "
             "LEFT JOIN medicoes m ON m.id=pm.medicao_id AND m.contrato_id=p.contrato_id "
-            "WHERE p.situacao='enviado' AND p.numero_orgao IS NOT NULL"):
+            "WHERE p.situacao='enviado' AND p.numero_orgao IS NOT NULL" + da_obra, args):
         numero = normalizar_numero(r["numero_orgao"])
         if numero:
             grupos.setdefault((r["contrato_id"], numero), []).append((r["id"], r["mid"]))
@@ -682,7 +686,7 @@ def _processo_do_protocolo(conn, protocolo_id: int):
     if proprio is not None:
         return proprio
     # A outra metade usa a leitura existente sem transferir o vinculo.
-    par = _pares_de_protocolos(conn).get(protocolo_id)
+    par = _pares_de_protocolos(conn, protocolo_id).get(protocolo_id)
     if par is None:
         return None
     candidatos = [s for s in conn.execute(

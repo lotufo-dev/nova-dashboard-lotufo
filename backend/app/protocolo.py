@@ -1529,14 +1529,23 @@ def detalhe(conn, protocolo_id: int, hoje: datetime.date | None = None) -> dict:
             "siga": siga.do_protocolo(conn, protocolo_id, hoje)}      # issue #328
 
 
-def listar(conn, contrato_id: int) -> dict:
+def listar(conn, contrato_id: int, medicao_id: int | None = None) -> dict:
+    """Os envios da obra, do mais novo ao mais antigo, e o que a tela precisa para criar outro. Com `medicao_id`, so' os
+    que levam a medicao ou a outra metade dela (`medicoes.outra_metade`), os que a pagina de uma medicao mostra: quase
+    todo o custo desta leitura e' conferir cada envio (notas, FRC, certidoes, apostilamento)."""
     c = _contrato(conn, contrato_id)
     familia, regras, _ = _orgao(conn, c)
     ms = [dict(r) for r in conn.execute(
         "SELECT * FROM medicoes WHERE contrato_id=? AND estado NOT IN ('cancelada','desistida','recebida','prevista') "
         "ORDER BY numero DESC, tipo", (contrato_id,))]
+    dela, args = "", [contrato_id]
+    if medicao_id is not None:
+        m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+        par = medicoes.outra_metade(conn, m) if m else None
+        dela = "AND id IN (SELECT protocolo_id FROM protocolo_medicoes WHERE medicao_id IN (?,?)) "
+        args += [medicao_id, par["id"] if par else medicao_id]
     ids = [r[0] for r in conn.execute("SELECT id FROM protocolos WHERE contrato_id=? AND situacao<>'descartado' "
-                                      "ORDER BY id DESC", (contrato_id,))]
+                                      f"{dela}ORDER BY id DESC", args)]
     no_oficio = tipos_no_oficio(familia, regras, c)
     return {"familia": familia,
             "etapas": [{"chave": e.chave, "rotulo": e.rotulo, "carta": e.carta} for e in FAMILIAS[familia]],
