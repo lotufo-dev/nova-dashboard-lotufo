@@ -549,10 +549,17 @@ def ritmo_na_cota(conn, contrato_id: int, hoje: datetime.date, percentual_bp: in
 def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
     hoje = hoje or tempo.hoje_local()
     out = []
-    for c in conn.execute(f"SELECT c.id, {nome_obra.COLUNAS} FROM contratos c WHERE c.estado='ativo'"):
+    for c in conn.execute(f"SELECT c.id, c.estado, {nome_obra.COLUNAS} FROM contratos c WHERE c.estado IN ('ativo','suspenso')"):
         nome, cid = nome_obra.exibicao(c), c["id"]
         s = situacao(conn, cid, hoje)
         destino = {"tela": "contrato", "id": cid, "aba": "prazos"}
+        paralisada = _av.aviso("obra_paralisada", "atencao", f"paralisada desde {_br(s['paralisacao']['desde'])}",
+                               cid, nome, publico=("diretoria",), destino=destino, data=s["paralisacao"]["desde"],
+                               sentido="desde") if s["paralisacao"] else None
+        if c["estado"] == "suspenso":
+            # o contrato suspenso (como a casa cadastra a obra paralisada) nao tem aviso de prazo: so' o da paralisacao
+            out += [paralisada] if paralisada else []
+            continue
         if s["encerramento"]:
             desde = _d(s["encerramento"]["desde"])
             if not s["encerramento"]["conclusao_comunicada"] and desde:
@@ -571,11 +578,8 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
                                  f"execução; último prazo de execução registrado: {_br(sem_prazo['execucao_fim'])}",
                                  cid, nome, destino=destino, data=sem_prazo["aditivo_em"], sentido="desde",
                                  natureza="ausencia"))
-        if s["paralisacao"]:
-            out.append(_av.aviso("obra_paralisada", "atencao",
-                                 f"paralisada desde {_br(s['paralisacao']['desde'])}", cid, nome,
-                                 publico=("diretoria",), destino=destino,
-                                 data=s["paralisacao"]["desde"], sentido="desde"))
+        if paralisada:
+            out.append(paralisada)
         else:
             dias = s["dias_execucao"]
             if s["pedido"]:

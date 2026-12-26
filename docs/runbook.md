@@ -1232,8 +1232,8 @@ de novo.
 | Execução vencendo (60 dias) | atenção; crítico a 30 dias e depois de vencida | aditivo ou apostilamento de prazo carregado no cadastro |
 | Vigência vencendo (60 dias, só órgão com `vigencia_automatica: false`) | idem | idem |
 
-Contrato suspenso ou em encerramento não tem aviso de prazo. Aviso nenhum some por "dispensar": só por ato
-real. Ordem: nível, depois dias (o que vence antes, ou já venceu, primeiro), depois obra. O bloco 7 troca o
+Contrato suspenso ou em encerramento não tem aviso de prazo; no suspenso com ordem de paralisação aberta fica só o
+de "obra paralisada", para a diretoria. Aviso nenhum some por "dispensar": só por ato real. Ordem: nível, depois dias (o que vence antes, ou já venceu, primeiro), depois obra. O bloco 7 troca o
 aviso de prazo pela versão completa e acrescenta os de reajuste; o bloco 8, o de pagamento.
 
 **Medições** (menu): as medições entre o espelho e o pagamento, com o próximo passo e a data do último
