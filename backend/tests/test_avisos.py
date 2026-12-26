@@ -677,6 +677,24 @@ def test_pedido_sem_boletim_x_para_a_operacao_2x_para_a_diretoria_e_some_com_o_b
     assert _do_tipo(c, "pedido_sem_boletim", D(2026, 11, 20), "todos") == []
 
 
+def test_pedido_do_orgao_em_aberto_cala_o_pedido_sem_boletim_ate_a_resposta(motor):
+    """O orgao respondeu pedindo correcao: a vez e' da Lotufo (#957), e nao se cobra dele o boletim. Atendido o pedido por
+    fora, a cobranca volta."""
+    c, u, cid = motor
+    mid = _med(c, cid, 2, "2026-10", "planilha_enviada", pedido=10_000_01, enviada_em="2026-10-20")
+    assert len(_do_tipo(c, "pedido_sem_boletim", D(2026, 11, 8))) == 1
+    eid = c.execute("INSERT INTO envios (tipo, usuario_id, remetente, para, copia, assunto, enviado_em) "
+                    "VALUES ('planilha', ?, 'eng@exemplo.com.br', '[]', '[]', 'Planilha', '2026-10-20 14:00:00')", (u["id"],)).lastrowid
+    c.execute("INSERT INTO envio_medicoes (envio_id, medicao_id) VALUES (?, ?)", (eid, mid))
+    rid = c.execute("INSERT INTO medicao_respostas_orgao (medicao_id, envio_id, mensagem_id, remetente, recebida_em, classificacao) "
+                    "VALUES (?, ?, 'm1', 'fiscal@exemplo.com.br', '2026-10-28T14:00:00Z', 'pediu_revisao')", (mid, eid)).lastrowid
+    c.commit()
+    assert _do_tipo(c, "pedido_sem_boletim", D(2026, 11, 30), "todos") == []
+    c.execute("INSERT INTO medicao_pedidos_fora (resposta_id, respondido_em, criado_em, usuario_id) VALUES (?, '2026-10-30', '2026-10-30 14:00:00', ?)", (rid, u["id"]))
+    c.commit()
+    assert len(_do_tipo(c, "pedido_sem_boletim", D(2026, 11, 8))) == 1
+
+
 def test_orgao_sem_prazo_boletim_dias_nao_avisa_pedido_sem_boletim(motor):
     c, u, cid = motor
     _med(c, cid, 1, "2026-06", "planilha_enviada", pedido=100, enviada_em="2026-07-01")
