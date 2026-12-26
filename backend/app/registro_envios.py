@@ -32,6 +32,7 @@ SEM_CONEXAO, CONECTAR = "A conta de quem envia não estava conectada", "conectar
 _FRASE = {copia_dono_envio.SERVICO_FORA: "O serviço de e-mail não respondeu.",
           copia_dono_envio.SERVICO_RECUSOU: "O serviço de e-mail recusou o envio."}
 SEM_MICROSOFT = "O envio de e-mail não está configurado neste servidor."
+DESVIO_ERRADO = "O redirecionamento de teste está mal configurado: nada foi enviado."
 FALHOU = "O envio pelo serviço de e-mail falhou; o detalhe está no log do servidor."
 
 # O grupo da tela de cada tipo gravado em `envios.tipo` (o codigo `copia_dono` fica: a tela o chama "Cópia de
@@ -223,6 +224,8 @@ def _motivo_da_falha(conn, f: dict) -> str:
     detalhe = f["detalhe"] or ""
     if detalhe.startswith("Microsoft 365 não configurado"):
         return SEM_MICROSOFT
+    if detalhe.startswith("Redirecionamento de e-mail de teste"):
+        return DESVIO_ERRADO
     http = re.match(r"Graph respondeu HTTP (\d{3})", detalhe)
     causa = copia_dono_envio.motivo(graph.ErroGraph(detalhe, status=int(http[1]) if http else None))
     if f["motivo"] == "reconectar" or causa == copia_dono_envio.RECONECTAR:

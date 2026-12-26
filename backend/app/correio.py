@@ -637,8 +637,8 @@ def enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: l
     guarda, na auditoria, se saiu na conversa ou como e-mail novo (`na_conversa`)."""
     instalacao.exigir_envio()
     cco = list(cco or [])
-    destino_teste = redirecionamento()      # antes de tudo: mal configurado, nada sai
     try:
+        destino_teste = redirecionamento()      # antes de tudo: mal configurado, nada sai
         return _enviar_e_registrar(conn, usuario, tipo, para, copia, assunto, corpo_html, anexos, cco, destino_teste,
                                    (falha or {}).get("chave"), conversa)
     except EnvioNaoRegistrado:          # saiu, ou pode ter saido: segura a reserva e nao e' "nao enviado"

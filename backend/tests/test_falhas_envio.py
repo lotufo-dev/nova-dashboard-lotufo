@@ -477,6 +477,23 @@ def test_cobranca_que_para_por_qualquer_erro_antes_do_envio_fica_registrada(clie
     conn.close()
 
 
+def test_cobranca_com_o_redirecionamento_de_teste_mal_escrito_fica_registrada(client, eng, monkeypatch):
+    """O desvio dos e-mails para teste ficou com um endereco que nao se le: nada sai, e o cartao, o sino e Envios dizem isso
+    da cobranca, que ninguem ve na hora. Quem clica em enviar recebe a recusa na tela, e nada se registra."""
+    from app import cobranca_certidoes
+    monkeypatch.setenv("DASH_EMAIL_REDIRECIONAR", "endereco sem arroba")
+    conn = db.get_conn()
+    _cobranca_no_cadastro(conn, eng["email"], monkeypatch)
+    assert cobranca_certidoes.rodada(conn, datetime.datetime(2026, 12, 1, 9)) == []
+    assert _onde_aparece(conn, eng) == ("falha", "Não enviada", ["Cobrança de certidões: 1 e-mail não enviado"],
+                                        ["O redirecionamento de teste está mal configurado: nada foi enviado."])
+    with pytest.raises(correio.RedirecionamentoInvalido):
+        correio.enviar_e_registrar(conn, {"id": eng["id"], "email": eng["email"]}, "protocolo", ["orgao@exemplo.com.br"], [],
+                                   "Nota", "<p>x</p>", [], falha={"chave": "protocolo:1"})
+    assert [f["tipo"] for f in falhas_envio.abertas(conn)] == ["cobranca_certidoes"]
+    conn.close()
+
+
 def test_status_diz_quem_envia_a_cobranca_e_o_envio_desligado(client, eng, monkeypatch):
     conn = db.get_conn()
     with db.mutacao(conn):
