@@ -1805,6 +1805,9 @@ def sincronizar(conn: sqlite3.Connection, cliente, disparo: str = "manual") -> d
             # Issue #755: o que o RM deixou de devolver sai da conta ANTES do casador e dos recebimentos desta rodada
             resumo["vinculos_refeitos"] = len(refeitos)
             resumo.update(_marcar_excluidos(conn, rodada_id, nfs, baixas))
+            # a nota cancelada ou apagada no RM e lancada de novo e' a mesma: o PDF dela passa ao lancamento novo
+            from app import notas   # import local: notas importa este modulo
+            notas.passar_pdf_ao_lancamento_novo(conn)
             # Uma vez por rodada: quais coligadas cadastram centro (gatilho do modo estrito) e as
             # candidatas por coligada (cache, limpo a cada alocacao).
             coligadas_com_centro = _coligadas_com_centro(conn)

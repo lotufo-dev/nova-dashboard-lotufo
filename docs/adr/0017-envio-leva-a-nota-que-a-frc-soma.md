@@ -71,3 +71,8 @@ tinha as de antes.
   cadastro) diz que a nota é de outra medição, então o PDF dela deixa de ir ao órgão com esta, na obra própria e na de
   consórcio (`notas.documentos_desligados`). O PDF continua na medição, como histórico, e volta ao envio se o vínculo
   for refeito. A correção diz, no ensaio e na gravação, qual PDF saiu do envio.
+- **O PDF de nota cancelada, desconsiderada ou excluída no RM não vai ao órgão, salvo se o lançamento foi refeito.**
+  Cancelar o lançamento não é cancelar a nota (`docs/adr/0015`): com um único lançamento ativo da mesma empresa,
+  número, série e valor (o do lançamento antigo ou o lido do PDF; a data pode ter sido o erro corrigido), a nota é a
+  mesma. O PDF segue no envio e na FRC, e a sincronização o passa ao lançamento novo com a conferência e o "Validar"
+  (`notas.passar_pdf_ao_lancamento_novo`). Se o lançamento novo está ligado a outra medição, o PDF daqui não vai.

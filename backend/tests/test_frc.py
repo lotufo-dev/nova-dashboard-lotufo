@@ -1021,7 +1021,7 @@ def test_pdf_da_mesma_nf_refeita_no_rm_exige_correspondencia_exata(conn, usuario
                         "SELECT coligada,101,numero,numero_int,emissao,valor_centavos+?,serie FROM notas_fiscais WHERE id=?",
                         (diferenca, anexo["nota_id"])).lastrowid
     conn.commit()
-    vale = status != "C" and not diferenca
+    vale = not diferenca        # cancelado ou apagado, o lancamento refeito igual e' a mesma nota (docs/adr/0015)
     assert [d["id"] for d in protocolo._docs_nota(conn, [mid])] == ([anexo["documento_id"]] if vale else [])
     if vale:
         _texto(_texto_da(NOTAS_FRC[2]))
