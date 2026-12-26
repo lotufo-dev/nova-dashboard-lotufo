@@ -264,8 +264,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const [erroAcao, setErroAcao] = useState("");
   const [aviso, setAviso] = useState("");
   const [ocupado, setOcupado] = useState(false);
-  // #1090: a data impressa na carta (envio que ja' aconteceu). Sem escolha, a da ultima montagem: montar de novo
-  // (certidao renovada) nao a perde; sem montagem, hoje
+  // #1090: a data impressa na carta (envio que ja' aconteceu). Sem escolha, a informada na ultima montagem: montar de
+  // novo (certidao renovada) nao a perde; sem ela, hoje
   const [dataEscolhida, setDataCarta] = useState<string | null>(null);
   const dataCarta = dataEscolhida ?? det?.carta?.data ?? hojeLocal();
   const [enviandoAssinado, setEnviandoAssinado] = useState<string | null>(null);

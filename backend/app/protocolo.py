@@ -639,18 +639,37 @@ def _ac(f: dict | None, familia: str) -> list[str]:
     return ac + [x for x in (cargo, f.get("portaria")) if x]
 
 
-def _ac_mudou(conn, p: dict, familia: str, hoje: datetime.date) -> str | None:
-    """O aviso do pacote montado (ou ja' assinado) cuja carta diz um "A/C" que o cadastro trocou depois da montagem. A
-    carta com data informada (a de um envio que ja' aconteceu) segue o fiscal daquele dia."""
+def _montagem(conn, p: dict) -> tuple[int, datetime.date, bool] | None:
+    """(linha da auditoria, data impressa na carta, se a pessoa informou essa data) da ultima montagem. A montagem de antes
+    de guardar `data_informada`: a data diferente do dia dela, menos a que a tela repetiu sozinha de uma montagem
+    anterior feita naquele dia."""
     quando = ac_da_carta.marco(conn, "protocolo.montar", "protocolo", p["id"])
     if quando is None:
         return None
     ultimo, dia, montagem = quando
-    data = montagem.get("data_carta") or dia.isoformat()
-    da_carta = datetime.date.fromisoformat(data)
-    informada = montagem.get("data_informada", da_carta != dia)
-    antes = _ac(ac_da_carta.fiscal(conn, p["contrato_id"], ultimo, da_carta), familia)
-    agora = _ac(carta.fiscal_vigente(conn, p["contrato_id"], data if informada else hoje.isoformat()), familia)
+    data = datetime.date.fromisoformat(montagem["data_carta"]) if montagem.get("data_carta") else dia
+    informada = montagem.get("data_informada")
+    if informada is None:
+        informada = data != dia and data not in [
+            tempo.para_local(datetime.datetime.fromisoformat(r["criado_em"])).date() for r in conn.execute(
+                "SELECT criado_em FROM audit_log WHERE entidade='protocolo' AND entidade_id=? AND acao='protocolo.montar' "
+                "AND id<?", (str(p["id"]), ultimo))]
+    return ultimo, data, informada
+
+
+def _ac_mudou(conn, p: dict, familia: str, hoje: datetime.date) -> str | None:
+    """O aviso do pacote montado (ou ja' assinado) cuja carta diz um "A/C" que o cadastro trocou depois da montagem. A
+    carta com data informada (a de um envio que ja' aconteceu) segue o fiscal daquele dia."""
+    montagem = _montagem(conn, p)
+    if montagem is None:
+        return None
+    ultimo, data, informada = montagem
+    antes = _ac(ac_da_carta.fiscal(conn, p["contrato_id"], ultimo, data), familia)
+    agora = _ac(carta.fiscal_vigente(conn, p["contrato_id"], (data if informada else hoje).isoformat()), familia)
+    if informada and not agora and carta.fiscal_vigente(conn, p["contrato_id"], hoje.isoformat()):
+        # montar de novo com esta data tira o "A/C": o fiscal daquele dia deu lugar ao novo no arquivo
+        return (f"Carta {'diz ' + ', '.join(antes) if antes else 'sem A/C'}, e o cadastro não tem fiscal em "
+                f"{data.strftime('%d/%m/%Y')}: confira a data da carta")
     return ac_da_carta.mudou("Carta", antes, agora) if antes != agora else None
 
 
@@ -1499,11 +1518,10 @@ def _texto_montado(conn, p: dict) -> str | None:
 
 
 def data_da_carta(conn, p: dict) -> str | None:
-    """Issue #1090: a data (ISO) que a ultima montagem imprimiu na carta, da auditoria; None se nunca montou ou se a
-    montagem e' de antes do campo."""
-    r = conn.execute("SELECT depois FROM audit_log WHERE acao='protocolo.montar' AND entidade='protocolo' "
-                     "AND entidade_id=? ORDER BY id DESC LIMIT 1", (str(p["id"]),)).fetchone()
-    return json.loads(r["depois"]).get("data_carta") if r and r["depois"] else None
+    """Issue #1090: a data (ISO) que a pessoa informou na ultima montagem (a de um envio que ja' aconteceu), para montar de
+    novo nao a perder; None quando a carta saiu com a data do dia: montada de novo, sai com a de hoje e o fiscal de hoje."""
+    montagem = _montagem(conn, p)
+    return montagem[1].isoformat() if montagem and montagem[2] else None
 
 
 # Issue #448 (revisor e gate Sol, rodada 1): o pacote montado antes desta versao nao guardou o texto da carta; enviado
