@@ -79,7 +79,8 @@ describe("Ofício", () => {
 
   it("liberado o envio retido, a prévia continua aberta com o e-mail escrito; concluído o registro, ela fecha", async () => {
     const reserva = { tabela: "pleitos" as const, id: 4, envio_reservado_em: "2026-11-12 14:05:00", reservado_por: "Engenharia" };
-    api.mockImplementation(async (caminho: string) => (caminho === "/api/pleitos/4/previa" ? { ...PREVIA, pendencias: [] } : { ok: true }));
+    let concluido: string | undefined;
+    api.mockImplementation(async (caminho: string) => (caminho === "/api/pleitos/4/previa" ? { ...PREVIA, pendencias: [] } : { ok: true, concluido }));
     const cartao = (p: Pleito) => <ProvedorMensagens><CartaoPleito p={p} podeEditar aoMudar={() => {}} /></ProvedorMensagens>;
     const { rerender } = render(cartao({ ...PLEITO, reserva }));
     fireEvent.click(await screen.findByRole("button", { name: "Prévia do e-mail" }));
@@ -93,6 +94,7 @@ describe("Ofício", () => {
     fireEvent.click(liberar.getByRole("button", { name: "Liberar envio" }));
     expect(await screen.findByText(/^Trava removida/)).toBeTruthy();
     expect(assunto()?.value).toBe("Assunto que a pessoa escreveu");
+    concluido = "O registro do envio foi concluído.";
     rerender(cartao({ ...PLEITO, reserva: { ...reserva, ja_saiu: "Este e-mail já saiu em 12/11 às 10:05." } }));
     fireEvent.click(screen.getByRole("button", { name: "Concluir registro" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Concluir registro" }));

@@ -26,7 +26,7 @@ from app.pleitos import _html
 from app.protocolo import AnexosMudaram  # noqa: F401 (a rota trata a mesma recusa, com `codigo`)
 
 TIPO_ENVIO = "resposta_pedido"
-TABELA = "medicao_resposta_pedido_envios"
+TABELA = ro.ENVIOS_DO_PEDIDO
 ACAO = "medicao.resposta_pedido_envio"
 CORPO = "{saudacao}\n\nEm atenção à solicitação, encaminho {lista_anexos}.\n\nAtenciosamente,"
 PASTA = "respostas"
@@ -188,9 +188,7 @@ def situacao(conn, medicao_id: int, resposta_id: int, hoje: datetime.date | None
     """O que a janela mostra antes de montar o e-mail: a recusa (se houver), os arquivos anexados e os documentos da
     obra para escolher."""
     motivo = recusa(conn, medicao_id, resposta_id)
-    r = conn.execute(f"SELECT id FROM {TABELA} WHERE resposta_id=? AND envio_id IS NULL "
-                     "AND envio_reservado_em IS NOT NULL", (resposta_id,)).fetchone()
-    return {"recusa": motivo, "reserva": envio_reserva.leitura(conn, TABELA, r["id"]) if r else None,
+    return {"recusa": motivo, "reserva": ro.envios_retidos(conn, [resposta_id]).get(resposta_id),
             "arquivos": [{k: a[k] for k in ("id", "nome", "tamanho")} for a in arquivos_anexados(conn, resposta_id)],
             "documentos_da_obra": [_publico(d) for d in documentos_da_obra(conn, medicao_id, hoje)]}
 

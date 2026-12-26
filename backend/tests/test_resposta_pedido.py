@@ -283,6 +283,7 @@ def test_falha_antes_do_email_solta_a_reserva(api, tmp_path, monkeypatch):
 def test_envio_incerto_segura_a_reserva_e_so_sai_pela_liberacao(api, tmp_path, monkeypatch):
     cl, cid, _ = api
     (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    assert _resposta(cl, mid, rid)["reserva"] is None
     corpo, r = _envio_incerto(cl, mid, rid, monkeypatch, correio.EnvioIncerto(None, "x", []))
     assert r.status_code >= 500                 # o e-mail pode ter saido: a tela manda conferir os Enviados
     linha = _linha("SELECT id, envio_reservado_em FROM medicao_resposta_pedido_envios")
@@ -292,6 +293,7 @@ def test_envio_incerto_segura_a_reserva_e_so_sai_pela_liberacao(api, tmp_path, m
     assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO"
     s = cl.get(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta").json()
     assert (s["reserva"]["tabela"], s["reserva"]["id"]) == ("medicao_resposta_pedido_envios", linha["id"])
+    assert _resposta(cl, mid, rid)["reserva"] == s["reserva"]       # o cartao da resposta, sem abrir a janela
     # a liberacao com justificativa, depois de conferir os Enviados (reserva antiga, mais de 15 minutos)
     _sql("UPDATE medicao_resposta_pedido_envios SET envio_reservado_em=datetime('now','-20 minutes')")
     r = cl.post("/api/envios/liberar", json={"tabela": "medicao_resposta_pedido_envios", "id": linha["id"],
@@ -322,10 +324,12 @@ def test_resposta_que_saiu_sem_a_marca_final_conclui_o_registro(api, tmp_path, m
     assert cl.post(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta", json=corpo).status_code == 500
     s = cl.get(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta").json()
     assert "Este e-mail já saiu" in s["reserva"]["ja_saiu"] and len(s["arquivos"]) == 1
+    for m in (m1, m2):
+        assert _resposta(cl, m, rid)["reserva"] == s["reserva"]
     concluir_o_registro(cl, s["reserva"]["tabela"], s["reserva"]["id"])
     for m in (m1, m2):
         x = _resposta(cl, m, rid)
-        assert (x["pedido_aberto"], x["atendimento"]["como"]) == (False, "sistema")
+        assert (x["pedido_aberto"], x["atendimento"]["como"], x["reserva"]) == (False, "sistema", None)
     assert cl.get(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta").json()["arquivos"] == []
 
 
@@ -341,4 +345,4 @@ def test_resposta_achada_nos_enviados_se_encerra_e_fecha_o_pedido(api, tmp_path,
     reserva = cl.get(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta").json()["reserva"]
     encerrar_o_envio(cl, reserva["tabela"], reserva["id"])
     x = _resposta(cl, mid, rid)
-    assert (x["pedido_aberto"], x["atendimento"]["como"]) == (False, "fora")
+    assert (x["pedido_aberto"], x["atendimento"]["como"], x["reserva"]) == (False, "fora", None)

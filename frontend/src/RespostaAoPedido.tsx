@@ -3,8 +3,8 @@ import { api, apiForm, ApiErro, mensagemDeErro } from "./api";
 import { useAgirLocal } from "./Boletim";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { fmtTamanho } from "./formato";
-import { envioReservado, type Saida } from "./LiberarEnvio";
-import { JanelaLiberarEnvio } from "./MedicaoJanelas";
+import AvisoEnvioRetido, { type EnvioReservadoLido } from "./AvisoEnvioRetido";
+import { podeTerFicadoRetido } from "./LiberarEnvio";
 import { Arquivo, Botao, BotaoLink, Campo, Recusa, Soltar, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
 import { Aviso, Carregando, Janela } from "./pecasKit";
@@ -15,11 +15,14 @@ import { fmtDataPura, hojeLocal } from "./tempo";
 // Issue #1017: o pedido do orgao (resposta classificada "Pediu documento" ou "Pediu revisão") se atende sem trocar a
 // classificacao. No cartao da resposta com pedido aberto: "Responder com documento" (so' o pedido de documento que
 // chegou na conversa da nota; o da planilha sai pelo complemento) e "Respondi por fora". Fechado, o cartao diz como
-// (pelo sistema, pelo Outlook ou por fora) e oferece "Reabrir", para o "vou verificar" que fechou sem atender.
+// (pelo sistema, pelo Outlook ou por fora) e oferece "Reabrir", para o "vou verificar" que fechou sem atender. O envio da
+// resposta que ficou retido aparece no proprio cartao, com o aviso que o conclui, encerra ou libera.
 
 const COMO: Record<AtendimentoDoPedido["como"], string> = {
   sistema: "Atendido pelo sistema", outlook: "Atendido por e-mail enviado pelo Outlook", fora: "Respondido por fora",
 };
+
+const TITULO_RETIDO = "Resposta ao pedido do órgão";
 
 /** A linha do pedido no cartao da resposta: os atos (quem edita) ou como ele foi atendido. */
 export function PedidoDaResposta({ r, medicaoId, aoMudar }: { r: RespostaOrgao; medicaoId: number; aoMudar?: () => void }) {
@@ -27,11 +30,13 @@ export function PedidoDaResposta({ r, medicaoId, aoMudar }: { r: RespostaOrgao; 
   const { agir, erro, ocupado } = useAgirLocal();
   const url = `/api/medicoes/${medicaoId}/respostas-orgao/${r.id}`;
   const a = r.atendimento ?? null;
-  if (!r.pedido_aberto && !a) return null;
+  const retido = aoMudar ? r.reserva : null;
+  if (!r.pedido_aberto && !a && !retido) return null;
   return (
     <div className="k-pilha k-pilha--2">
+      {retido && aoMudar && <AvisoEnvioRetido envio={retido} obra={r.assunto} titulo={TITULO_RETIDO} aoResolver={() => aoMudar()} />}
       {r.pedido_aberto ? (
-        aoMudar && (
+        aoMudar && !retido?.ja_saiu && (
           <div className="k-mensagem__pe" role="group" aria-label="Atender o pedido">
             {r.responde_pelo_sistema && <Botao pequeno icone="correio" onClick={() => setJanela("documento")}>Responder com documento</Botao>}
             <Botao pequeno onClick={() => setJanela("fora")}>Respondi por fora</Botao>
@@ -49,7 +54,8 @@ export function PedidoDaResposta({ r, medicaoId, aoMudar }: { r: RespostaOrgao; 
       {erro && <Recusa>{erro}</Recusa>}
       {janela === "fora" && aoMudar && <JanelaRespondiFora url={url} resposta={r} aoFechar={() => setJanela(null)}
         aoSalvo={() => { setJanela(null); aoMudar(); }} />}
-      {janela === "documento" && aoMudar && <JanelaResponderComDocumento url={url} resposta={r} aoFechar={() => setJanela(null)}
+      {janela === "documento" && aoMudar && <JanelaResponderComDocumento url={url} resposta={r}
+        aoFechar={reler => { setJanela(null); if (reler) aoMudar(); }}
         aoEnviado={() => { setJanela(null); aoMudar(); }} />}
     </div>
   );
@@ -92,7 +98,7 @@ export function JanelaRespondiFora({ url, resposta, aoFechar, aoSalvo }: {
 type DocumentoDaObra = { chave: string; grupo: string; nome: string; detalhe: string | null; tamanho: number };
 type Situacao = {
   recusa: string | null; arquivos: { id: number; nome: string; tamanho: number }[]; documentos_da_obra: DocumentoDaObra[];
-  reserva: { tabela: "medicao_resposta_pedido_envios"; id: number; envio_reservado_em: string; reservado_por: string | null; ja_saiu?: string | null; saida?: Saida } | null;
+  reserva: EnvioReservadoLido | null;
 };
 type Previa = {
   para: string[]; copia: string[]; assunto: string; corpo: string; total: number; limite: number;
@@ -102,9 +108,12 @@ type Previa = {
 
 /** "Responder com documento": o documento pedido (anexado aqui ou escolhido entre os da obra), o e-mail montado na
  *  mesma conversa da nota (GET .../resposta, POST .../resposta/previa) e o envio (POST .../resposta), que fecha o
- *  pedido. Os anexos mudaram depois da previa: ela abre de novo. O envio retido se libera daqui. */
+ *  pedido. Os anexos mudaram depois da previa: ela abre de novo. O envio retido se resolve daqui ou do cartao, que se le de
+ *  novo quando a janela fecha depois de um envio que falhou. */
 export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado }: {
-  url: string; resposta: RespostaOrgao; aoFechar: () => void; aoEnviado: () => void;
+  url: string; resposta: RespostaOrgao; aoFechar: (reler: boolean) => void;
+  /** a resposta saiu (agora, ou o envio retido foi concluido ou encerrado): o pedido esta' atendido */
+  aoEnviado: () => void;
 }) {
   const mostrar = useMensagem();
   const remetente = useRemetente();
@@ -113,8 +122,7 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [recusa, setRecusa] = useState("");
-  const [liberar, setLiberar] = useState(false);
-  const liberacao = useAgirLocal();
+  const tentou = useRef(false);     // um envio que falhou pode ter deixado a reserva, que o cartao ainda nao mostra
   const enviarDoEmail = useRef<(() => void) | null>(null);
 
   const ler = () => api<Situacao>(`${url}/resposta`).then(setS).catch(e => setRecusa(mensagemDeErro(e)));
@@ -178,9 +186,10 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
       aoEnviado();
       return;
     } catch (e) {
+      tentou.current = true;
       setRecusa(mensagemDeErro(e));
-      // o envio retido (o outro clique, ou o incerto): a situacao relida traz a reserva, que se libera daqui
-      if (envioReservado(e) || (e instanceof ApiErro && e.status >= 500)) void ler();
+      // o envio retido (o outro clique, ou o incerto): a situacao relida traz a reserva, que se resolve daqui
+      if (podeTerFicadoRetido(e)) void ler();
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "ANEXOS_MUDARAM") {
         try { setPrevia(await api<Previa>(`${url}/resposta/previa`, { method: "POST", body: JSON.stringify({ documentos: escolhidos }) })); }
         catch { setPrevia(null); }
@@ -189,13 +198,14 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
   }
 
   const reserva = s?.reserva ?? null;
+  const fechar = () => aoFechar(tentou.current);
   const total = previa?.total ?? 0;
   const acima = !!previa && previa.total > previa.limite;
   return (
-    <Janela titulo="Responder com documento" largura="tela-cheia" formulario aoFechar={aoFechar}
+    <Janela titulo="Responder com documento" largura="tela-cheia" formulario aoFechar={fechar}
       texto={`Em resposta a ${resposta.remetente_nome || resposta.remetente} · ${diaMes(resposta.recebida_em)} · enviado pela sua conta${remetente ? ` (${remetente})` : ""}`}
       pe={<>
-        <Botao disabled={ocupado} onClick={aoFechar}>Descartar</Botao>
+        <Botao disabled={ocupado} onClick={fechar}>Descartar</Botao>
         {previa
           ? <Botao tom="cheio" icone="correio" ocupado={ocupado} onClick={() => enviarDoEmail.current?.()}>{ocupado ? "Enviando…" : "Enviar resposta"}</Botao>
           : <Botao tom="cheio" ocupado={ocupado} disabled={!s || !!s.recusa} onClick={() => void montar()}>Montar o e-mail</Botao>}
@@ -205,9 +215,9 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
           {!s && !recusa && <Carregando rotulo="Carregando…" linhas={3} />}
           {s?.recusa && <Aviso tom="alerta">{s.recusa}</Aviso>}
           {reserva && (
-            <Aviso tom="alerta" acoes={<BotaoLink onClick={() => setLiberar(true)}>{reserva.ja_saiu ? "Concluir o registro do envio" : "Liberar o envio retido"}</BotaoLink>}>
-              {reserva.ja_saiu ?? `Um envio desta resposta ficou retido${reserva.reservado_por ? ` (${reserva.reservado_por})` : ""}. Confira a caixa de Enviados antes de enviar de novo.`}
-            </Aviso>
+            // concluido ou encerrado, a janela nao tem mais o que enviar; so' liberado, ela fica com o e-mail escrito
+            <AvisoEnvioRetido envio={reserva} obra={resposta.assunto} titulo={TITULO_RETIDO}
+              aoResolver={concluido => { if (concluido) aoEnviado(); else { setRecusa(""); void ler(); } }} />
           )}
           {previa ? (
             <>
@@ -258,11 +268,6 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
           )}
         </div>
       </div>
-      {liberar && reserva && (
-        <JanelaLiberarEnvio titulo="Resposta ao pedido do órgão" obra={resposta.assunto} salvando={liberacao.ocupado} agir={liberacao.agir}
-          erro={liberacao.erro} envios={[{ tabela: reserva.tabela, id: reserva.id, quem: reserva.reservado_por, jaSaiu: reserva.ja_saiu, saida: reserva.saida }]}
-          aoFechar={() => { setLiberar(false); void ler(); }} />
-      )}
     </Janela>
   );
 }

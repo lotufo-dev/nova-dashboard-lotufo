@@ -29,8 +29,8 @@ import threading
 import time
 
 from app import nome_obra
-from app import (arquivos, auditoria, correio, db, falhas_envio, frc, graph, leitor_planilha, leitura_nfse, leitura_pdf,
-                 medicao_planilhas, notas, siga, tempo, texto_resposta)
+from app import (arquivos, auditoria, correio, db, envio_reserva, falhas_envio, frc, graph, leitor_planilha,
+                 leitura_nfse, leitura_pdf, medicao_planilhas, notas, siga, tempo, texto_resposta)
 
 log = logging.getLogger("app.respostas_orgao")
 
@@ -46,6 +46,7 @@ ESTADOS_FECHADOS = ("recebida", "cancelada", "desistida")
 # #1017: o pedido que chega na conversa da nota (ou na da resposta a ele) se responde pelo sistema nela; o da conversa
 # da planilha continua pelo complemento (#954)
 CONVERSA_DA_NOTA = ("protocolo", "resposta_pedido")
+ENVIOS_DO_PEDIDO = "medicao_resposta_pedido_envios"     # #1017: uma linha por e-mail de `resposta_pedido`
 _CAMPOS = ("id, medicao_id, envio_id, remetente, remetente_nome, recebida_em, assunto, trecho, anexos, criado_em, "
            "siga_processo_id, classificacao, classificacao_texto, classificada_em")
 
@@ -123,6 +124,7 @@ def da_medicao(conn, medicao_id: int) -> list[dict]:
                                                               "tamanho": a["tamanho"]})
     abertos = {r["resposta_id"] for r in _pedidos_em_aberto(conn) if r["medicao_id"] == medicao_id}
     notas_lidas = _notas_das_respostas(conn, ids)
+    retidos = envios_retidos(conn, ids)
     out = []
     for x in linhas:
         aberto = x["id"] in abertos
@@ -131,8 +133,20 @@ def da_medicao(conn, medicao_id: int) -> list[dict]:
                     # #1017: como o pedido fechou (sem trocar a classificacao) e se ele se responde pelo sistema
                     "atendimento": None if aberto else atendimento(conn, medicao_id, x["id"]),
                     "responde_pelo_sistema": aberto and x["classificacao"] == "pediu_documento"
-                    and x["envio_tipo"] in CONVERSA_DA_NOTA})
+                    and x["envio_tipo"] in CONVERSA_DA_NOTA,
+                    "reserva": retidos.get(x["id"])})
     return out
+
+
+def envios_retidos(conn, resposta_ids: list[int]) -> dict[int, dict]:
+    """#1017: a resposta com documento reservada e nao concluida de cada pedido (`envio_reserva.leitura`), para o cartao
+    mostrar o aviso sem abrir a janela."""
+    if not resposta_ids:
+        return {}
+    linhas = conn.execute(f"SELECT id, resposta_id FROM {ENVIOS_DO_PEDIDO} WHERE envio_id IS NULL "
+                          "AND envio_reservado_em IS NOT NULL "
+                          f"AND resposta_id IN ({','.join('?' * len(resposta_ids))})", resposta_ids).fetchall()
+    return {r["resposta_id"]: envio_reserva.leitura(conn, ENVIOS_DO_PEDIDO, r["id"]) for r in linhas}
 
 
 def _notas_das_respostas(conn, resposta_ids: list[int]) -> dict[int, list[dict]]:

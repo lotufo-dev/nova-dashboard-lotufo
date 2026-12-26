@@ -40,7 +40,8 @@ paths:
   liberação conclui o registro (`envio.concluir` na auditoria), com o que o envio guardou. Por isso quem envia passa a
   `reserva` e a `marca` a `correio.enviar_e_registrar`, e a marca final mora no `marcar_enviado` do módulo, o mesmo
   para o envio que dá certo e para a conclusão (`envio_reserva._MARCAR`).
-  O envio retido aparece sozinho na tela do documento, a partir da leitura (`envio_reserva.leitura`), com "Concluir
+  O envio retido aparece sozinho na tela do documento (no pedido do órgão, no cartão da resposta), a partir da leitura
+  (`envio_reserva.leitura`), com "Concluir
   registro" ou "Liberar o envio"; depois do erro que pode tê-lo deixado (`podeTerFicadoRetido`), a tela se lê de novo.
   O que a pessoa escreveu fica: a releitura que falha avisa em cima do que já está na tela, sem trocá-lo pela falha.
   Falha depois do envio diz que o e-mail saiu; falha no envio fica como "envio incerto" e não se repete sozinha.
