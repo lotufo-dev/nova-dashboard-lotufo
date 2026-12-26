@@ -750,13 +750,13 @@ _AUSENCIA = re.compile(r"\s*(?:resposta autom[aá]tica|automatic reply|auto[- ]?
 
 # O aviso do Exchange repete o assunto do que voltou: "Não entregue: RES: Envio..." e' de uma resposta na conversa
 _ASSUNTO_DEVOLVIDO = re.compile(r"\s*(?:n[aã]o entreg(?:ue|a)|undeliverable)\s*[:·-]\s*(.+)", re.I | re.S)
-PRAZO_DA_DEVOLUCAO = 5.0        # dias: o servidor que nao consegue entregar desiste antes disso (RFC 5321, 4.5.4.1)
+PRAZO_DA_DEVOLUCAO = 7.0        # dias: o servidor costuma tentar por ate' 5 (RFC 5321, 4.5.4.1), e devolve depois deles
 
 
 def _devolucoes_da_nota(avisos: list[tuple], saidas: list[float], envio, externos: list[str]) -> list[tuple]:
     """Dos avisos de nao entregue da conversa, [(quando, assunto, enderecos)] em ordem, os que falam da nota: [(quando,
     enderecos)]. Os outros sao de mensagem posterior (cobranca, encaminhamento), e a nota chegou. Fala da nota o que
-    repete o assunto dela ou, sem dizer o assunto, volta no prazo do envio. Depois que ela voltou, a primeira das
+    volta no prazo do envio repetindo o assunto dela, ou sem dizer assunto nenhum. Depois que ela voltou, a primeira das
     `saidas` seguintes (mensagem de quem enviou a nota, ou o novo envio registrado por fora) e' o reenvio: o que volta no
     prazo dele, de quem ainda nao recebeu, tambem conta."""
     from app.planilha_envio import _PREFIXO_RESPOSTA
@@ -768,7 +768,7 @@ def _devolucoes_da_nota(avisos: list[tuple], saidas: list[float], envio, externo
         devolvido = _ASSUNTO_DEVOLVIDO.match(assunto or "")
         posterior = (devolvido and _PREFIXO_RESPOSTA.match(devolvido[1])
                      and not _PREFIXO_RESPOSTA.match(envio["assunto"] or ""))
-        if not posterior and (devolvido or (reenvio is None and no_prazo)):
+        if not posterior and no_prazo and (devolvido or reenvio is None):
             sem_a_nota |= set(voltou or externos)
         elif not sem_a_nota or not no_prazo:
             continue

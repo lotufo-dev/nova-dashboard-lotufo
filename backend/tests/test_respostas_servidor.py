@@ -823,3 +823,31 @@ def test_devolucao_de_alguem_de_uma_lista_do_orgao_nao_afirma_que_a_nota_voltou(
             em="2026-11-10T13:00:50Z")
     _rodada()
     assert _quem_voltou(cl, cid, mid) == (None, False)
+
+
+def test_servidor_que_desiste_de_entregar_depois_de_cinco_dias_ainda_avisa(api, tmp_path):
+    """O servidor do orgao tenta por 5 dias e so' depois devolve, com o assunto dele e nao o da nota."""
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO])
+    _enviada_em(mid, "2026-11-10 13:00:00")
+    _resposta_simulada(tmp_path, "conversa-nota-1", de="mailer-daemon@mx.orgao-a.exemplo.com.br",
+                       assunto="Undelivered Mail Returned to Sender", recebida_em="2026-11-15T13:40:00Z",
+                       texto=f"<{PROTOCOLO}>: 452 4.2.2 Over quota (in reply to RCPT TO command)")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) == (PROTOCOLO, False)
+
+
+def test_marca_do_orgao_no_assunto_nao_confunde_a_cobranca_com_a_nota(api, tmp_path):
+    """O servidor do orgao poe "[EXTERNO]" na frente do que vem de fora, e o "RES:" da cobranca deixa de abrir o assunto."""
+    cl, cid, _ = api
+    chegou, voltou = (_nota_enviada(cl, cid, [PROTOCOLO], numero=n, conversa=f"conversa-nota-{n}") for n in (1, 2))
+    for m in (chegou, voltou):
+        _enviada_em(m, "2026-11-10 13:00:00")
+    _mandou_pelo_outlook(tmp_path, "001", "2026-12-10T14:00:00Z", "RES: nota fiscal")
+    _aviso_do_servidor(tmp_path, "002", "2026-12-10T14:00:20Z", "Não entregue: [EXTERNO] RES: nota fiscal",
+                       f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 552 5.2.2")
+    _resposta_simulada(tmp_path, "conversa-nota-2", de="postmaster@lotufo.com", assunto="Não entregue: [EXTERNO] nota fiscal",
+                       recebida_em="2026-11-10T13:00:20Z", texto=f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1")
+    _rodada()
+    assert _quem_voltou(cl, cid, chegou) is None                        # a cobranca, um mes depois
+    assert _quem_voltou(cl, cid, voltou) == (PROTOCOLO, False)
