@@ -130,6 +130,16 @@ describe("ProcessoPagina: cabeçalho e faixa", () => {
     expect(within(faixa()).getByRole("link", { name: "Abrir no SIGA" }).classList.contains("k-botao--cheio")).toBe(false);
   });
 
+  it("a revisão por enviar: a página pede o envio, sem dizer que aguarda o boletim nem oferecer o registro dele", async () => {
+    await mostrar(detalhe(processo({ medicoes: [medicao({ estado: "planilha_enviada", passo: 1, passo_nome: "Planilha e carta", acao: "enviar_revisao" })] })));
+    const med = valorDoPar("Medição")!;
+    expect(within(med).getByRole("link", { name: "2ª Medição" }).getAttribute("href")).toBe("/obras/8/medicoes/32#passo-1");
+    expect(within(med).getByText("Planilha e carta")).toBeTruthy();
+    expect(within(med).getByText("Ação pendente: Enviar revisão")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/aguardando o boletim|Registrar boletim/);
+    expect(within(faixa()).getByRole("link", { name: "Abrir no SIGA" }).classList.contains("k-botao--cheio")).toBe(true);
+  });
+
   it("movimentado hoje: o selo verde e o que aconteceu hoje", async () => {
     const hoje = mov("2026-12-03T09:30:00-04:00", "Transferência", { at_lotacao: "COFIN/ORGAO" });
     await mostrar(detalhe(processo({ hoje: 1, situacao_tempo: "feito", dias_sem_movimentacao: 0, ultima: hoje, movimentacoes: [...MOVS, hoje] })));

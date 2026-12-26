@@ -479,11 +479,16 @@ export function fimNoSiga(movs: Movimentacao[]): string {
   return fim ? `No SIGA: ${fim.charAt(0).toUpperCase()}${fim.slice(1)}. ` : "";
 }
 
+/** A medicao esta' na Analise do orgao, a' espera do boletim. A revisao por enviar mantem o estado e devolve a vez ao passo 1. */
+export function aguardaBoletim(m: MedicaoDoProcesso): boolean {
+  return m.estado === "planilha_enviada" && m.passo === 2;
+}
+
 /** O passo da medicao com o detalhe do estado, no cartao Processo ("Análise do órgão · aguardando o boletim"). */
 export function passoDaMedicao(m: MedicaoDoProcesso): string {
-  const detalhe: Record<string, string> = { planilha_enviada: " · aguardando o boletim", boletim_recebido: " · boletim registrado" };
   if (m.estado === "recebida") return "Recebida";
-  return `${m.passo_nome ?? "—"}${detalhe[m.estado] ?? ""}`;
+  const detalhe = aguardaBoletim(m) ? " · aguardando o boletim" : m.estado === "boletim_recebido" ? " · boletim registrado" : "";
+  return `${m.passo_nome ?? "—"}${detalhe}`;
 }
 
 /** A previa do nome na janela de categoria e na de acompanhar: "<obra> · <o que e'>". */
