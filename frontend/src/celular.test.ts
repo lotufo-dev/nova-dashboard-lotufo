@@ -44,6 +44,12 @@ describe("celular", () => {
     expect(kitCss).toMatch(/:first-child\[colspan\]\) > :is\([^)]*\.k-tabela__grupo-botao[^)]*\)\s*\{[^}]*position:\s*sticky/);
   });
 
+  it("passos da medição em mais de uma fileira: a marca que desliza sai e o fio azul volta ao passo aberto", () => {
+    const estreita = blocoMedia(ler("medicao.css"), 767);
+    expect(estreita).toMatch(/\.k-passos__lista\[data-marca\]::after\s*\{[^}]*content:\s*none/);
+    expect(estreita).toMatch(/\.k-passos__lista\[data-marca\] \.k-passos__aba\[aria-selected="true"\]\s*\{[^}]*border-bottom-color:\s*var\(--ta-marca\)/);
+  });
+
   it("Medição (#925): a faixa quebra a linha, o lado desce para baixo do passo e as abas dos passos viram grade", () => {
     // a pagina da medicao no kit: a faixa do alto (passo, totais e o menu das excecoes) quebra em vez de alargar; a
     // grade 8 + 4 so' a partir de 1280 px (abaixo disso o Resumo e a Linha do tempo descem para baixo do passo)
