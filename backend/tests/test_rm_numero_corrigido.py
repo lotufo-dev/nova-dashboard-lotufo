@@ -330,6 +330,43 @@ def test_numero_da_nota_vizinha_corrigido_nao_trava_o_envio_e_o_aviso_diz_como_a
     assert conn.execute("SELECT usuario_id FROM audit_log WHERE acao='nota.juntada'").fetchone()[0] == USUARIO["id"]
 
 
+@pytest.mark.parametrize("ordem", [(0, 1), (1, 0)], ids=["na ordem do espelho", "na outra ordem"])
+@pytest.mark.parametrize("trocada", [0, 1])
+def test_numero_da_vizinha_corrigido_nao_trava_o_envio_em_nenhuma_ordem_dos_pdfs(conn, tmp_path, espelho_consorcio, _texto, ordem, trocada):  # noqa: F811
+    """A nota com PDF ocupa no espelho a vaga do valor que o PDF diz: o valor do lancamento pode ser o da vizinha, cujo
+    numero ele teve por um tempo. A nota certa segue em qualquer ordem de anexo, com o numero ainda errado e corrigido."""
+    mid = espelho_consorcio
+    saidas, numeros = _saidas_da_empresa(conn, mid), (3106, 3107)
+    for i in ordem:
+        _anexar_da_saida(conn, mid, _texto, saidas[i], numeros[i])
+    errada = _duas(conn, mid, numeros[1], numeros[0])[trocada]                 # entra no RM com o numero da outra
+    certas = _duas(conn, mid, *numeros)
+    for lancadas in ([errada], [certas[trocada]], certas):
+        _rodada(conn, tmp_path, lancadas, [])
+        assert notas.a_validar(conn, mid) == [] and _avisos(conn, mid, "nota_divergente") == []
+    assert len(protocolo._docs_nota(conn, [mid])) == 2
+
+
+def test_so_com_o_pdf_da_vizinha_a_nota_fica_na_vaga_do_valor_do_pdf(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
+    """So' o PDF da segunda nota chegou, e o lancamento dele e' o da primeira, com o numero trocado: a segunda confere, e a
+    que falta e' a primeira."""
+    mid = espelho_consorcio
+    saidas = _saidas_da_empresa(conn, mid)
+    r = _anexar_da_saida(conn, mid, _texto, saidas[1], 3107)
+    _rodada(conn, tmp_path, _duas(conn, mid, 3107)[:1], [])
+    assert _ativas(conn, 3107) == [(7, "divergente", True)] and notas.a_validar(conn, mid) == []
+    assert [e["nota_id"] for e in notas.esperadas(conn, mid)] == [None, r["nota_id"]]
+
+
+def test_o_valor_exato_ocupa_a_vaga_antes_de_a_cidade_decidir_por_outra():
+    """Duas saidas da mesma cidade e so' a nota da segunda: ela nao vai para a primeira por ser da mesma cidade."""
+    saidas = [{"chave": c, "natureza": "medicao", "municipio": "Cuiabá", "valor": v} for c, v in (("a", 71919073), ("b", 20000003))]
+    nota = {"id": 5, "valor_centavos": 20000003, "valor_pdf_centavos": 20000003, "municipio": "Cuiabá", "natureza_lida": "medicao"}
+    assert [e["nota_id"] for e in notas._casar_saidas(saidas, [nota])] == [None, 5]
+    # o valor que nao e' de saida nenhuma continua indo pela cidade
+    assert [e["nota_id"] for e in notas._casar_saidas(saidas, [{**nota, "valor_centavos": 1, "valor_pdf_centavos": 1}])] == [5, None]
+
+
 def test_numeros_trocados_entre_as_duas_notas_da_medicao_se_acertam_anexando_de_novo(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
     mid = espelho_consorcio
     saidas = _saidas_da_empresa(conn, mid)

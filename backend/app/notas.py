@@ -38,20 +38,23 @@ def _alocadas(conn, medicao_id) -> list[dict]:
 
 
 def _casar_saidas(saidas: list[dict], alocadas: list[dict]) -> list[dict]:
-    """Cada saida esperada recebe a nota alocada que lhe corresponde: valor exato primeiro, depois
-    municipio + natureza; uma nota atende uma saida so'. Sobra fica sem nota."""
-    livres = list(alocadas)
-    out = []
-    for s in saidas:
-        nota = next((n for n in livres if n["valor_centavos"] == s["valor"]), None)
-        if nota is None:
-            nota = next((n for n in livres if n.get("municipio") and s.get("municipio")
-                         and n["municipio"].lower() == s["municipio"].lower()
-                         and (n.get("natureza_lida") in (None, s["natureza"]))), None)
-        if nota is not None:
-            livres.remove(nota)
-        out.append({**s, "nota_id": nota["id"] if nota else None})
-    return out
+    """Cada saida esperada recebe a nota alocada que lhe corresponde, do criterio mais forte ao mais fraco, um por vez em
+    todas as saidas: o valor exato que o PDF diz, o valor exato do lancamento no RM, municipio + natureza. O PDF vem
+    antes porque o lancamento pode ter o valor da nota vizinha, cujo numero ele teve por um tempo (docs/adr/0005). Uma nota
+    atende uma saida so'. Sobra fica sem nota."""
+    criterios = (
+        lambda s, n: s["valor"] == (n["valor_centavos"] if n.get("valor_pdf_centavos") is None else n["valor_pdf_centavos"]),
+        lambda s, n: s["valor"] == n["valor_centavos"],
+        lambda s, n: bool(n.get("municipio") and s.get("municipio")) and n["municipio"].lower() == s["municipio"].lower()
+        and n.get("natureza_lida") in (None, s["natureza"]))
+    livres, com = list(alocadas), [None] * len(saidas)
+    for serve in criterios:
+        for i, s in enumerate(saidas):
+            nota = next((n for n in livres if serve(s, n)), None) if com[i] is None else None
+            if nota is not None:
+                livres.remove(nota)
+                com[i] = nota["id"]
+    return [{**s, "nota_id": nota_id} for s, nota_id in zip(saidas, com)]
 
 
 def esperadas(conn, medicao_id: int) -> list[dict]:

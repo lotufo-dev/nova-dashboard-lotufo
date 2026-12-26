@@ -104,6 +104,8 @@ mesmo valor e um lançamento ativo só, que não está em outra medição nem co
   - com o PDF de outra nota (o número errado era o dela): anexa-se de novo o PDF de cada uma na medição dela;
   - por outro valor no RM: confere-se o valor lá ou, se o do RM está certo, anexa-se o PDF de novo;
   - em dois lançamentos ativos: o faturamento cancela o repetido.
+- Enquanto a pessoa não age, a nota certa não trava o envio: na conferência com o espelho, a vaga é da nota cujo PDF diz
+  aquele valor, e só depois da que tem aquele valor no RM. O lançamento pode estar com o valor da nota vizinha.
 - Desfeito o vínculo, a sincronização seguinte junta a nota ao PDF dela, e a medição que a perdeu relê as notas que
   ficaram: a certa ocupa a vaga, e o passo Notas fecha se nada falta.
 - Não junta quando o PDF está numa medição cancelada ou desistida, que não recebe nota: o lançamento fica em "NFs sem
