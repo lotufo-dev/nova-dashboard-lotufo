@@ -72,7 +72,18 @@ def login(dados: LoginIn, request: Request, response: Response, conn: sqlite3.Co
     u = auth.autenticar(conn, dados.email, dados.senha)
     if u is not None:
         lim.liberar(origem, marca)
-    if u is None:
+    # sessao e registro de login no MESMO commit: nao existe sessao valida sem o
+    # evento que a explica, nem evento de login sem sessao. No mesmo commit tambem se confere de novo a conta: senha
+    # redefinida ou conta desativada enquanto o Argon2 rodava vira recusa, e nao sessao que escapou da limpeza.
+    sessao = None
+    if u is not None:
+        with db.mutacao(conn):
+            if auth.acesso_mantido(conn, u):
+                sessao = auth.criar_sessao(conn, u["id"])
+                # Gate Sol S2: o perfil de quem entrou, so' no login certo (no recusado diria que a conta existe); o
+                # alerta de origem nova de administrador vale por ele, e nao pelo perfil de hoje
+                auditoria.registrar(conn, u["id"], "auth.login", depois={**acesso, "perfil": u["perfil"]})
+    if sessao is None:
         # Tentativa recusada tambem vira evento: sem isso, ataque de forca bruta e
         # bloqueio de conta nao deixam rastro nenhum. Grava-se so o e-mail (em
         # minusculas, como no banco) -- NUNCA a senha tentada.
@@ -87,13 +98,7 @@ def login(dados: LoginIn, request: Request, response: Response, conn: sqlite3.Co
         with db.mutacao(conn):
             auditoria.registrar(conn, None, "auth.login_falha", "usuario", None, depois={**depois, **acesso})
         raise HTTPException(401, "E-mail ou senha inválidos, ou usuário bloqueado")
-    # sessao e registro de login no MESMO commit: nao existe sessao valida sem o
-    # evento que a explica, nem evento de login sem sessao.
-    with db.mutacao(conn):
-        token, csrf = auth.criar_sessao(conn, u["id"])
-        # Gate Sol S2: o perfil de quem entrou, so' no login certo (no recusado diria que a conta existe); o alerta de
-        # origem nova de administrador vale por ele, e nao pelo perfil de hoje
-        auditoria.registrar(conn, u["id"], "auth.login", depois={**acesso, "perfil": u["perfil"]})
+    token, csrf = sessao
     # secure=False em dev (proxy HTTP do Vite) e em producao HTTP na rede interna
     # (DASH_SEM_TLS=1, decisao de 2026-09-02: sem certificado a instalar em cada
     # maquina). O navegador rejeita cookie "secure" fora de HTTPS.

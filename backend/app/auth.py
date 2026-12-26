@@ -114,6 +114,12 @@ def autenticar(conn: sqlite3.Connection, email: str, senha: str) -> dict | None:
                      (row["id"],))
     return dict(row)
 
+def acesso_mantido(conn: sqlite3.Connection, conferido: dict) -> bool:
+    """A conta que `autenticar` devolveu continua ativa e com a senha que foi conferida. Vale dentro da transacao que
+    cria a sessao: depois dela, desativar ou redefinir a senha ja' encontra a sessao para encerrar."""
+    return conn.execute("SELECT 1 FROM usuarios WHERE id=? AND ativo=1 AND senha_hash=?",
+                        (conferido["id"], conferido["senha_hash"])).fetchone() is not None
+
 # #3 (limite de login por origem; decisao do dono de 19/10/2026): no maximo 20 tentativas erradas por IP em 15 minutos. Acima disso o
 # login responde 429 ANTES de conferir a senha, entao a tentativa nao conta contra a conta (o lockout de
 # MAX_FALHAS continua como esta'). Login certo nao gasta a cota.
