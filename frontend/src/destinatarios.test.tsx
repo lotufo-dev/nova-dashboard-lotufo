@@ -253,6 +253,15 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
     expect(enviado()?.copia).toEqual(["gestora@orgao-b.exemplo.com.br", "fiscal@orgao-b.exemplo.com.br"]);
   });
 
+  it("segurar a tecla de apagar para no campo vazio; um toque novo tira o último destinatário", () => {
+    escrever("gestora@orgao-b.exemplo.com.br; fiscal@orgao-b.exemplo.com.br");
+    tecla("Enter");
+    for (let i = 0; i < 5; i++) fireEvent.keyDown(cc(), { key: "Backspace", repeat: true });
+    expect(enviado()?.copia).toEqual(["gestora@orgao-b.exemplo.com.br", "fiscal@orgao-b.exemplo.com.br"]);
+    tecla("Backspace");
+    expect(enviado()?.copia).toEqual(["gestora@orgao-b.exemplo.com.br"]);
+  });
+
   it("separador sozinho no campo sai sem aviso e não segura o Enviar", () => {
     escrever("; ");
     fireEvent.blur(cc());
