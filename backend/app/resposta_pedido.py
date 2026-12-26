@@ -188,11 +188,9 @@ def situacao(conn, medicao_id: int, resposta_id: int, hoje: datetime.date | None
     """O que a janela mostra antes de montar o e-mail: a recusa (se houver), os arquivos anexados e os documentos da
     obra para escolher."""
     motivo = recusa(conn, medicao_id, resposta_id)
-    r = conn.execute(f"SELECT e.id, e.envio_reservado_em, u.nome AS reservado_por FROM {TABELA} e "
-                     "LEFT JOIN usuarios u ON u.id=e.envio_reservado_por WHERE e.resposta_id=? AND e.envio_id IS NULL "
-                     "AND e.envio_reservado_em IS NOT NULL", (resposta_id,)).fetchone()
-    return {"recusa": motivo, "reserva": {"tabela": TABELA, **dict(r), "ja_saiu": envio_reserva.ja_saiu(conn, TABELA, r["id"])}
-            if r else None,
+    r = conn.execute(f"SELECT id FROM {TABELA} WHERE resposta_id=? AND envio_id IS NULL "
+                     "AND envio_reservado_em IS NOT NULL", (resposta_id,)).fetchone()
+    return {"recusa": motivo, "reserva": envio_reserva.leitura(conn, TABELA, r["id"]) if r else None,
             "arquivos": [{k: a[k] for k in ("id", "nome", "tamanho")} for a in arquivos_anexados(conn, resposta_id)],
             "documentos_da_obra": [_publico(d) for d in documentos_da_obra(conn, medicao_id, hoje)]}
 

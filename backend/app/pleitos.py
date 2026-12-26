@@ -796,6 +796,7 @@ def detalhe(conn, pleito_id: int, hoje: datetime.date | None = None) -> dict:
             "conferencia": json.loads(p["conferencia"] or "null"), "pendencias": pendencias(conn, p, hoje),
             # docs/adr/0027: a resposta do orgao ao pedido de prorrogacao (indeferido encerra; deferido espera o aditivo)
             "resposta_prorrogacao": prazos.resposta_da_prorrogacao(conn, p["id"]) if p["tipo"] == "prazo" else None,
+            "reserva": envio_reserva.leitura(conn, "pleitos", p["id"]),     # o envio retido: o cartao avisa e o resolve
             "nome_documento": nome_documento(conn, p) if p["montado_arquivo"] else None}
 
 

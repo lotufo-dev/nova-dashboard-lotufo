@@ -19,6 +19,7 @@ paths:
   - "frontend/src/EnvioNotaTa.tsx"
   - "frontend/src/RespostaAoPedido.tsx"
   - "frontend/src/LiberarEnvio.tsx"
+  - "frontend/src/AvisoEnvioRetido.tsx"
   - "frontend/src/NotasAEnviar.tsx"
   - "frontend/src/FluxoOficio.tsx"
 ---
@@ -36,6 +37,8 @@ paths:
   liberação conclui o registro (`envio.concluir` na auditoria), com o que o envio guardou. Por isso quem envia passa a
   `reserva` e a `marca` a `correio.enviar_e_registrar`, e a marca final mora no `marcar_enviado` do módulo, o mesmo
   para o envio que dá certo e para a conclusão (`envio_reserva._MARCAR`).
+  O envio retido aparece sozinho na tela do documento, a partir da leitura (`envio_reserva.leitura`), com "Concluir
+  registro" ou "Liberar o envio"; depois de um erro no envio, a tela se lê de novo.
   Falha depois do envio diz que o e-mail saiu; falha no envio fica como "envio incerto" e não se repete sozinha.
   Reenviar exige intenção explícita.
 - **A última versão enviada é a vigente**: destinatários, cópias, assunto e texto seguem o último envio

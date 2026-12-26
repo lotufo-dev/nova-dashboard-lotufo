@@ -350,13 +350,14 @@ describe("Envio da nota no kit", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("a recusa do servidor fica na janela de confirmação, sem dar a nota como enviada", async () => {
+  it("a recusa do servidor fica na janela de confirmação, sem dar a nota como enviada, e a página se lê de novo", async () => {
     responder(det({ pendencias: [] }), c => (c === "/api/notas/envio/7/enviar" ? new ApiErro(502, "O Outlook não respondeu") : undefined));
-    const { aoMudar } = montar({ envios: [PRONTO] });
+    const { aoMudar, recarregarEnvios } = montar({ envios: [PRONTO] });
     fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
     fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
     expect(await within(confirmacao()).findByText(/O Outlook não respondeu/)).toBeTruthy();
     expect(aoMudar).not.toHaveBeenCalled();
+    await waitFor(() => expect(recarregarEnvios).toHaveBeenCalled());       // o envio que ficou retido aparece no alto
   });
 
   it("o que falta mudou no servidor: a lista nova toma o lugar e nada é dado como enviado", async () => {

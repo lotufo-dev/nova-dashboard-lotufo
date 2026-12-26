@@ -414,6 +414,29 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.getByRole("dialog", { name: "Concluir o registro do envio" })).toBeTruthy();
   });
 
+  it("depois do erro no envio pelo sistema, o passo se lê de novo e mostra o aviso do envio retido", async () => {
+    let atual = detalhe();
+    api.mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === "/api/medicoes/5") return atual;
+      if (url === "/api/medicoes/5/envio-planilha/previa") return PREVIA;
+      if (url === "/api/medicoes/5/envio-planilha" && opts?.method === "POST") {
+        atual = detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", ja_saiu: "Este e-mail já saiu em 02/09 às 10:00." } });
+        throw new ApiErro(500, "O e-mail SAIU, mas o registro no sistema falhou.");
+      }
+      return [];
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = within(screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" }));
+    fireEvent.change(janela.getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(janela.getByRole("button", { name: "Montar o e-mail" }));
+    await janela.findByLabelText("Assunto");
+    fireEvent.click(janela.getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    expect(await janela.findByText(/O e-mail SAIU/)).toBeTruthy();
+    expect(await screen.findByText("Este e-mail já saiu em 02/09 às 10:00.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Concluir registro" })).toBeTruthy();
+  });
+
   it("a leitura falha: avisa a página com null e oferece Tentar novamente", async () => {
     // so' a leitura da medicao falha (#953: as cartas sao lidas ao lado, na mesma montagem)
     servidor(() => { throw new Error("falhou"); });

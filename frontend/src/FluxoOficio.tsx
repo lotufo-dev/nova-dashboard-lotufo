@@ -9,7 +9,7 @@ import { brl, fmtTamanho as mb } from "./formato";
 import { fmtCompetencia, fmtDataPura } from "./tempo";
 import Pendencias from "./Pendencias";
 import PleitoPrevisao from "./PleitoPrevisao";
-import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
+import AvisoEnvioRetido, { type EnvioReservadoLido } from "./AvisoEnvioRetido";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { Aviso, CabecaCartao, Campo, Janela, Selo } from "./pecasKit";
 
@@ -18,8 +18,8 @@ import { Aviso, CabecaCartao, Campo, Janela, Selo } from "./pecasKit";
 // As regras (anexos exigidos, "chuva" sem paralisacao, conferencia do assinado) moram em `app/pleitos.py`.
 // Issue #1082 (item 5): o cartao e o formulario do oficio novo no kit (k-cartao, Campo, k-botao; o Descartar pede o
 // motivo numa Janela). As pecas antigas que ele usa por dentro e que outras telas antigas tambem usam (anexos em
-// Checklist, texto da carta, previsao do reajuste, previa do e-mail em ComporEmail e o Liberar do envio preso) ficam
-// em ilhas `.ta-legado` pequenas, ate' cada uma ganhar a sua versao no kit (docs/backlog.md).
+// Checklist, texto da carta, previsao do reajuste e previa do e-mail em ComporEmail) ficam em
+// ilhas `.ta-legado` pequenas, ate' cada uma ganhar a sua versao no kit (docs/backlog.md).
 
 export type TipoPleito = "reajuste" | "prazo" | "conclusao";
 type Pendencia = { codigo: string; mensagem: string };
@@ -34,6 +34,8 @@ export type Pleito = {
   /** `gerado`: a curva S que o servidor gera no pedido de prazo (issue #293); vai sempre e nao se remove. */
   anexos: { id: number; tipo: string; nome: string; tamanho: number; gerado?: boolean }[];
   exigidos: { tipo: string; rotulo: string }[];
+  /** o envio ao orgao reservado e nao concluido (preso, ou que saiu sem o registro final) */
+  reserva?: EnvioReservadoLido | null;
   /** Reajuste: a chave do apostilamento que atendeu o pleito (o cadastro preenche, issue #271). */
   instrumento_chave?: string | null;
   // issue #277: a cadeia do pleito de reajuste (original -> reiteracoes/reemissoes) e o que o servidor deixa fazer
@@ -163,7 +165,6 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
 }) {
   const [corpo, setCorpo] = useState(p.corpo_carta || p.corpo_padrao || "");
   const [erro, setErro] = useState(p.erro_carta ?? "");
-  const [reserva, setReserva] = useState<Reserva | null>(null);   // envio preso (409): oferece a liberacao
   const [ocupado, setOcupado] = useState(false);
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [justificativa, setJustificativa] = useState("");
@@ -176,8 +177,9 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   useRascunho(editavel && corpo.trim() !== (p.corpo_carta || p.corpo_padrao || "").trim());   // carta editada e ainda nao montada
 
   async function agir(f: () => Promise<unknown>) {
-    setOcupado(true); setErro(""); setReserva(null);
-    try { await f(); aoMudar(); } catch (e) { setErro(mensagem(e)); setReserva(envioReservado(e) ? e.corpo : null); } finally { setOcupado(false); }
+    setOcupado(true); setErro("");
+    // aceito ou nao, o oficio se le de novo: o envio que ficou retido aparece com o aviso dele
+    try { await f(); } catch (e) { setErro(mensagem(e)); } finally { setOcupado(false); aoMudar(); }
   }
   function arquivo(caminho: string, extras: Record<string, string>, input: HTMLInputElement) {
     const f = input.files?.[0];
@@ -232,8 +234,10 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
         {desfecho && <p className="k-texto k-texto--pequeno k-texto-fraco">{desfecho}</p>}
         {cadeiaDoPleito(p).map((t, i) => <p key={i} className="k-texto k-texto--pequeno k-texto-fraco">{t}</p>)}
         {p.origem === "sistema" && p.situacao !== "enviado" && (<>
-          {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
-          {reserva && <div className="ta-legado"><LiberarEnvio tabela="pleitos" id={p.id} reserva={reserva} aoLiberar={() => { setErro(""); aoMudar(); }} /></div>}
+          {/* do e-mail que ja' saiu, a frase vem no aviso abaixo, com o botao de concluir */}
+          {erro && erro !== p.reserva?.ja_saiu && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
+          {podeEditar && p.reserva && <AvisoEnvioRetido envio={p.reserva} obra={p.rotulo} titulo={p.numero_oficio ?? "ofício sem número"}
+            aoResolver={() => { setErro(""); setPrevia(null); aoMudar(); }} />}
 
           {itens.length > 0 && (
             <div className="k-pilha k-pilha--2">

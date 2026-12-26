@@ -473,6 +473,7 @@ def detalhe(conn, espelho_id: int) -> dict | None:
             "registrado_em": d["envio_externo_registrado_em"],
             "registrado_por_nome": (conn.execute("SELECT nome FROM usuarios WHERE id=?",
                                                  (d["envio_externo_por"],)).fetchone() or [None])[0]}
+    d["reserva"] = envio_reserva.leitura(conn, "espelhos", espelho_id)      # o envio retido: o passo avisa e o resolve
     return d
 
 

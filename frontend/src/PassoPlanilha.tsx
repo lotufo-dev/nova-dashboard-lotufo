@@ -306,7 +306,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
           aoComplemento={editavel && s.complemento?.disponivel ? () => { setConfirmacao(""); setPainel("complemento"); } : undefined} />
         {painel === "complemento" && (
           <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} complemento aoFechar={() => setPainel(null)}
-            aoReserva={r => { setReserva(r); void carregar(); }} aoAnexosMudaram={() => void carregar()}
+            aoReserva={setReserva} aoReler={() => void carregar()}
             aoEnviado={(_, naConversa) => {
               setPainel(null); setRecusa("");
               mostrar({ titulo: "Complemento enviado ao órgão.", texto: naConversa === false ? "Saiu como e-mail novo, fora da conversa do envio anterior." : "Na mesma conversa do envio anterior." });
@@ -391,8 +391,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       {painel === "sistema" && (
         <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} aoFechar={() => setPainel(null)}
           cartas={usaCartas(cartas) && cartas.cadastrado ? cartas : null}
-          aoReserva={r => { setReserva(r); void carregar(); }}
-          aoAnexosMudaram={() => void carregar()}
+          aoReserva={setReserva} aoReler={() => void carregar()}
           aoEnviado={(oficio, naConversa) => {
             setPainel(null); setConfirmacao(""); setRecusa("");
             // #954: a revisao responde na conversa do envio anterior; fora dela, a pessoa sabe
@@ -998,13 +997,15 @@ const iconeDoAnexo = (n: string): NomeIconeKit => (/\.(zip|xlsx?)$/i.test(n) ? "
  *  Com pendencia, o envio abre a janela de confirmacao com a lista, sem motivo escrito (#993, P28; docs/adr/0002): o
  *  "Confirmar e enviar" manda a lista confirmada junto. O envio (POST /api/medicoes/{id}/envio-planilha) confere os anexos da previa; se mudaram, a
  *  previa abre de novo. O envio retido (409) volta ao passo, onde ele se libera. */
-function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, aoFechar, aoEnviado, aoReserva, aoAnexosMudaram }: {
+function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, aoFechar, aoEnviado, aoReserva, aoReler }: {
   m: Medicao; d: DetalhePlanilha; vigente: Versao; titulo: string; obra: string; aoFechar: () => void;
   /** #953: com as cartas montadas no passo, o nº e' o da carta: a janela nao o pede e monta o e-mail ao abrir */
   cartas?: EstadoCartas | null;
   /** #954: o complemento (os documentos novos, em resposta na conversa): sem nº do oficio nem justificativa */
   complemento?: boolean;
-  aoEnviado: (oficio: string, naConversa?: boolean) => void; aoReserva: (r: Reserva) => void; aoAnexosMudaram: () => void;
+  /** Depois de qualquer recusa ou erro do envio, o passo se le de novo: o e-mail que saiu sem o registro final, ou que
+   *  nao se sabe se saiu, aparece com o aviso do envio retido. */
+  aoEnviado: (oficio: string, naConversa?: boolean) => void; aoReserva: (r: Reserva) => void; aoReler: () => void;
 }) {
   const id = useId();
   const remetente = useRemetente();
@@ -1070,9 +1071,9 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
       setEnviando(false);
       setConfirmar(null);
       if (envioReservado(e)) aoReserva(e.corpo);
+      aoReler();
       // os anexos mudaram desde a previa: ela abre de novo, com o que vai agora
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "ANEXOS_MUDARAM") {
-        aoAnexosMudaram();
         try {
           // #953 (parte C): a lista de agora toma o lugar; o envio espera o novo clique (e a nova confirmacao)
           setPrevia(await pedirPrevia(previa.numero_oficio));

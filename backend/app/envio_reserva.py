@@ -135,6 +135,15 @@ def ja_saiu(conn, tabela: str, id_: int) -> str | None:
     return f"Este e-mail já saiu {_saiu_em(e)}. Não envie de novo: conclua o registro do envio." if e else None
 
 
+def leitura(conn, tabela: str, id_: int) -> dict | None:
+    """O envio reservado e nao concluido de um documento (saindo agora, ou preso), como a tela o le: com ele o passo mostra
+    o aviso e oferece liberar ou, quando `ja_saiu`, concluir o registro. None: sem reserva."""
+    r = conn.execute(f"SELECT t.id, t.envio_reservado_em, u.nome AS reservado_por FROM {_tabela(tabela)} t "
+                     "LEFT JOIN usuarios u ON u.id=t.envio_reservado_por WHERE t.id=? "
+                     "AND t.envio_reservado_em IS NOT NULL", (id_,)).fetchone()
+    return {"tabela": tabela, **dict(r), "ja_saiu": ja_saiu(conn, tabela, id_)} if r else None
+
+
 def reservado(conn, tabela: str, id_: int) -> EnvioEmAndamento:
     """A recusa de envio reservado (409 com `ENVIO_RESERVADO`): a tela oferece a liberacao a partir dela, ou a conclusao do
     registro quando o e-mail ja' saiu. O e-mail sai da conta de quem clicou, e e' nos Enviados dele que se confere (a

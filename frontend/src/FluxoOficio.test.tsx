@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import { CartaoPleito, type Pleito } from "./FluxoOficio";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { ir } from "./rota";
@@ -44,6 +45,36 @@ describe("Ofício", () => {
     await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/pleitos/4/enviar")).toBe(true));
     const [, opcoes] = api.mock.calls.find(c => c[0] === "/api/pleitos/4/enviar")!;
     expect(JSON.parse(opcoes.body).justificativa).toBe("memorial segue amanhã");
+  });
+
+  it("o envio retido aparece no cartão a partir da leitura: concluir quando o e-mail saiu, senão liberar", async () => {
+    const reserva = { tabela: "pleitos" as const, id: 4, envio_reservado_em: "2026-11-12 14:05:00", reservado_por: "Engenharia" };
+    const saiu = "Este e-mail já saiu em 12/11 às 10:05. Não envie de novo: conclua o registro do envio.";
+    api.mockResolvedValue({ ok: true, concluido: "Registro concluído." });
+    const aoMudar = vi.fn();
+    const cartao = (p: Pleito, podeEditar = true) => <ProvedorMensagens><CartaoPleito p={p} podeEditar={podeEditar} aoMudar={aoMudar} /></ProvedorMensagens>;
+    const { rerender } = render(cartao({ ...PLEITO, reserva }));
+    expect(screen.getByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Liberar o envio" })).toBeTruthy();
+    rerender(cartao({ ...PLEITO, reserva: { ...reserva, ja_saiu: saiu } }, false));
+    expect(screen.queryByText(saiu)).toBeNull();                              // quem so' consulta
+    rerender(cartao({ ...PLEITO, reserva: { ...reserva, ja_saiu: saiu } }));
+    fireEvent.click(screen.getByRole("button", { name: "Concluir registro" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Concluir registro" }));
+    expect(await screen.findByText("Registro concluído.")).toBeTruthy();
+    expect(JSON.parse(api.mock.calls[0][1].body)).toMatchObject({ tabela: "pleitos", id: 4 });
+    expect(aoMudar).toHaveBeenCalled();
+  });
+
+  it("depois do erro no envio, o ofício se lê de novo", async () => {
+    api.mockImplementation((caminho: string) => caminho === "/api/pleitos/4/previa" ? Promise.resolve({ ...PREVIA, pendencias: [] })
+      : Promise.reject(new ApiErro(500, "O e-mail SAIU, mas o registro no sistema falhou.")));
+    const aoMudar = vi.fn();
+    render(<CartaoPleito p={PLEITO} podeEditar aoMudar={aoMudar} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Prévia do e-mail" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar" }));
+    expect(await screen.findByText(/O e-mail SAIU/)).toBeTruthy();
+    await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
   });
 
   // issue #272: a previsão de reajuste se confere no pleito de reajuste em aberto; no de prazo e no enviado, não

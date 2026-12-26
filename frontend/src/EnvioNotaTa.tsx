@@ -414,6 +414,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       }
       if (envioReservado(x)) { setConfirmar(null); setErroAcao(mensagem(x)); setReserva(x.corpo); return; }
       setErroJanela(mensagem(x));
+      // o e-mail pode ter saido sem o registro final, ou nao se sabe se saiu: a pagina relida mostra o aviso do envio retido
+      void recarregarEnvios().then(carregar);
       return;
     }
     setOcupado(false);

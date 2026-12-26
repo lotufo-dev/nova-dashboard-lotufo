@@ -297,11 +297,10 @@ def _reserva(conn, medicao_id: int) -> dict | None:
     """Envio reservado e nao concluido (em andamento, ou preso depois de uma falha): a tela precisa do id para
     oferecer a liberacao (`POST /api/envios/liberar`), como no protocolo e no pleito."""
     for tabela in (TABELA, TABELA_COMPLEMENTO):     # #954: o complemento preso tambem se libera pela mesma tela
-        r = conn.execute(f"SELECT e.id, e.envio_reservado_em, u.nome AS reservado_por FROM {tabela} e "
-                         "LEFT JOIN usuarios u ON u.id=e.envio_reservado_por WHERE e.medicao_id=? AND e.envio_id IS NULL "
-                         "AND e.envio_reservado_em IS NOT NULL ORDER BY e.id DESC LIMIT 1", (medicao_id,)).fetchone()
+        r = conn.execute(f"SELECT id FROM {tabela} WHERE medicao_id=? AND envio_id IS NULL "
+                         "AND envio_reservado_em IS NOT NULL ORDER BY id DESC LIMIT 1", (medicao_id,)).fetchone()
         if r:
-            return {"tabela": tabela, **dict(r), "ja_saiu": envio_reserva.ja_saiu(conn, tabela, r["id"])}
+            return envio_reserva.leitura(conn, tabela, r["id"])
     return None
 
 

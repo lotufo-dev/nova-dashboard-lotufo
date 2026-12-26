@@ -27,7 +27,8 @@ const hora = (iso: string | null) => (iso ? iso.slice(11, 16) : "—");     // I
 
 export default function LiberarEnvio({ tabela, id, reserva, aoLiberar, textoLiberado }: {
   tabela: "protocolos" | "espelhos" | "pleitos" | "medicao_planilha_envios" | "medicao_assinados_envios" | "copia_dono_envios"; id: number;
-  aoLiberar: () => void;
+  /** `concluido`: o e-mail tinha saido e, em vez de liberar, o registro dele foi concluido (a frase para a tela). */
+  aoLiberar: (concluido?: string) => void;
   /** Sem a reserva (a pessoa abriu a liberacao pelo menu da medicao), a tela nao sabe quem iniciou nem desde quando:
    *  o servidor decide se ha' o que liberar e se ja' passaram os 15 minutos. */
   reserva?: Reserva | null;
@@ -50,7 +51,7 @@ export default function LiberarEnvio({ tabela, id, reserva, aoLiberar, textoLibe
       const r = await api<Liberacao>("/api/envios/liberar", { method: "POST",
         body: JSON.stringify({ tabela, id, justificativa: motivo, conferi_enviados: conferi }) });
       setLiberado(r?.concluido ?? textoLiberado ?? "Trava removida. Confira os dados e envie de novo.");
-      aoLiberar();
+      aoLiberar(r?.concluido);
     } catch (e) { setErro(mensagemDeErro(e)); } finally { setOcupado(false); }
   }
 

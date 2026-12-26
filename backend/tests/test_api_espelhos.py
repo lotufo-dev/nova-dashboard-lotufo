@@ -667,12 +667,15 @@ def test_espelho_que_saiu_sem_a_marca_final_conclui_o_registro(client_admin, amb
         corpo = {**corpo, "reenviar": True}
     marca_final_falha(monkeypatch)
     assert client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo).status_code == 500
+    reserva = client_admin.get(f"/api/espelhos/{eid}").json()["reserva"]      # o que o aviso do passo mostra
+    assert (reserva["tabela"], reserva["id"]) == ("espelhos", eid) and reserva["ja_saiu"].startswith("Este e-mail já saiu")
     r = client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "reenviar": True})
     assert r.status_code == 409 and r.json()["detail"]["ja_saiu"] is True
     if not reenvio:
         r = client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-20"})
         assert r.status_code == 422 and "conclua o registro do envio" in r.json()["detail"]
     concluir_o_registro(client_admin, "espelhos", eid)
+    assert client_admin.get(f"/api/espelhos/{eid}").json()["reserva"] is None
     assert client_admin.get(f"/api/espelhos/{eid}").json()["medicoes"][0]["estado"] == "espelho_enviado"
     assert len(falso.enviados) == (2 if reenvio else 1)
 

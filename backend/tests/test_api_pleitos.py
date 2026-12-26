@@ -1449,9 +1449,12 @@ def test_oficio_que_saiu_sem_a_marca_final_conclui_o_registro(api, monkeypatch):
     monkeypatch.setattr(correio, "cliente", falso)
     marca_final_falha(monkeypatch)
     assert cl.post(f"/api/pleitos/{pid}/enviar", json=corpo).status_code == 500
+    reserva = cl.get(f"/api/pleitos/{pid}").json()["reserva"]                 # o que o aviso do cartao mostra
+    assert (reserva["tabela"], reserva["id"]) == ("pleitos", pid) and reserva["ja_saiu"].startswith("Este e-mail já saiu")
     r = cl.post(f"/api/pleitos/{pid}/descartar", json={"motivo": "saiu"})
     assert r.status_code == 409 and r.json()["detail"]["ja_saiu"] is True
     concluir_o_registro(cl, "pleitos", pid)
+    assert cl.get(f"/api/pleitos/{pid}").json()["reserva"] is None
     assert _estado(pid) == ({"situacao": "enviado", "envio_id": 1, "envio_reservado_em": None}, 1)
     c = db.get_conn()
     d = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='pleito.enviar'").fetchone()[0])
