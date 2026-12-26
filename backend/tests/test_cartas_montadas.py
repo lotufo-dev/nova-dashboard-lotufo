@@ -447,6 +447,41 @@ def test_fiscal_tirado_do_cadastro_sai_da_carta_e_do_email(api):
     assert FISCAL["email"] in para and FISCAL_NOVO["email"] not in para
 
 
+def _enviada(cl, cid, numero) -> list[str]:
+    """Abre, monta e envia a medicao; devolve o Para da previa."""
+    mid = _medicao(cl, cid, numero=numero)
+    assert _montar(cl, mid, numero=f"40{numero}").status_code == 200
+    pv = _previa(cl, mid).json()
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
+    assert r.status_code == 200, r.text
+    return pv["para"]
+
+
+@pytest.mark.parametrize("errado", [
+    [FISCAL, FISCAL_NOVO], [{**FISCAL, "email": "outro.endereco@exemplo.gov.br"}]], ids=["outra_obra", "email_trocado"])
+def test_email_ao_fiscal_tirado_do_cadastro_nao_o_traz_de_volta(api, errado):
+    """O erro so' se descobre porque um e-mail saiu ao fiscal errado. Corrigido o cadastro, o Para do proximo volta ao
+    fiscal certo, mesmo ele ja' tendo ido num envio; o que a pessoa acrescentou no ultimo envio continua."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    assert FISCAL["email"] in _enviada(cl, cid, 4)
+    aplicar(carta_medicao=_carta(), fiscais=errado)
+    assert errado[-1]["email"] in _enviada(cl, cid, 5) and FISCAL["email"] not in _enviada(cl, cid, 6)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    mid = _medicao(cl, cid, numero=7)
+    assert _montar(cl, mid, numero="407").status_code == 200
+    pv = _previa(cl, mid).json()
+    assert errado[-1]["email"] not in pv["para"] + pv["copia"] and pv["para"].count(FISCAL["email"]) == 1
+    pv["para"] = [x for x in pv["para"] if x != FISCAL["email"]] + ["setor@exemplo.gov.br"]
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
+    assert r.status_code == 200, r.text
+    # o fiscal certo tirado a' mao num envio de depois da correcao segue fora, como sempre foi
+    mid = _medicao(cl, cid, numero=8)
+    assert _montar(cl, mid, numero="408").status_code == 200
+    para = _previa(cl, mid).json()["para"]
+    assert "setor@exemplo.gov.br" in para and FISCAL["email"] not in para and errado[-1]["email"] not in para
+
+
 def test_ac_do_contrato_trocado_no_cadastro_vale_na_carta_seguinte(api):
     cl, aplicar = api
     cid = aplicar(carta_medicao=_carta(ac=["A/C: Setor A"]))

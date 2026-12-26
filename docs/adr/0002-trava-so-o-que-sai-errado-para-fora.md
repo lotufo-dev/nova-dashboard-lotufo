@@ -101,11 +101,13 @@ Sobras da #950 (P28 e P37), issue #993.
 - **O cadastro que mudou depois do último envio** (decidido na construção). A troca de fiscal se decide pelo que foi
   enviado, não pela data `desde` (a da portaria costuma ser anterior ao cadastro): o fiscal vigente que nunca esteve
   num envio desta etapa do contrato entra no Para, e os outros e-mails de fiscal do contrato saem do Para e do Cc; o
-  fiscal que já foi num envio segue o último envio. Os outros endereços do cadastro (protocolo do órgão, cópias,
+  fiscal que já foi num envio segue o último envio. O fiscal que saiu do arquivo do contrato (posto na obra errada,
+  e-mail trocado por engano) sai do Para e do Cc mesmo que o último envio o tenha levado, e o vigente volta ao lugar;
+  o endereço que o cadastro sugere por outro motivo fica. Os outros endereços do cadastro (protocolo do órgão, cópias,
   extras do contrato) que nunca estiveram num envio desta etapa do contrato entram na lista, no lugar que o cadastro
   dá a eles (a cópia nova da obra no Cc). O cadastro não guarda a data de cada endereço, e disso vêm dois limites
   aceitos: o endereço do cadastro que a pessoa tira desde o primeiro envio volta a cada prévia, como antes; e o que
-  saiu do cadastro (fora o fiscal que deu lugar a outro) segue no e-mail até a pessoa tirá-lo uma vez na prévia. Por
+  saiu do cadastro (fora o fiscal) segue no e-mail até a pessoa tirá-lo uma vez na prévia. Por
   quê: a troca de fiscal e a cópia nova da obra não podem se perder atrás de um envio antigo, e o erro de mandar a
   quem saiu da obra é pior que o de repetir um endereço.
 

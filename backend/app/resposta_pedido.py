@@ -18,7 +18,7 @@ import datetime
 import hashlib
 import json
 
-from app import arquivos, auditoria, certidoes, contratos, correio, db, documentos, envio_reserva, espelhos, medicoes, tempo
+from app import arquivos, auditoria, certidoes, contratos, correio, db, destinatarios, documentos, envio_reserva, espelhos, medicoes, tempo
 from app import nome_obra
 from app import respostas_orgao as ro
 from app.planilha_envio import _conferir_anexos, assunto_de_resposta, sem_prefixo_de_resposta
@@ -224,15 +224,16 @@ def _lista_anexos(anexos: list[tuple[str, bytes, str]]) -> str:
 
 def previa(conn, medicao_id: int, resposta_id: int, escolhidos: list[str], remetente: str | None = None,
            hoje: datetime.date | None = None) -> dict:
-    """O e-mail da resposta: em resposta ao ultimo e-mail do sistema na conversa, para os destinatarios dele e quem
-    pediu (no Para, se nao estava), com os documentos. A pessoa confere e pode editar antes de enviar."""
+    """O e-mail da resposta: em resposta ao ultimo e-mail do sistema na conversa, para os destinatarios dele (menos o
+    fiscal que saiu do cadastro) e quem pediu (no Para, se nao estava), com os documentos. A pessoa confere e pode editar antes de enviar."""
     motivo = recusa(conn, medicao_id, resposta_id)
     if motivo:
         raise ValueError(motivo)
     r = _resposta(conn, medicao_id, resposta_id)
     ultimo = _ultimo_envio(conn, r["conversa_id"])
     anexos = _anexos(conn, medicao_id, resposta_id, escolhidos, hoje)
-    para, copia = [str(x) for x in json.loads(ultimo["para"] or "[]")], [str(x) for x in json.loads(ultimo["copia"] or "[]")]
+    para, copia = destinatarios.sem_quem_saiu(conn, _contrato(conn, medicao_id)["id"],
+                                              *([str(x) for x in json.loads(ultimo[k] or "[]")] for k in ("para", "copia")))
     if r["remetente"] and r["remetente"].lower() not in {x.lower() for x in para + copia}:
         para.append(r["remetente"].lower())
     if remetente:

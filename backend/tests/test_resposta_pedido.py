@@ -113,6 +113,18 @@ def test_responder_com_documento_sai_na_conversa_da_nota_e_fecha_o_pedido_nas_du
     assert cl.post(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta", json=corpo).status_code == 422
 
 
+def test_resposta_ao_pedido_nao_vai_ao_fiscal_tirado_do_cadastro(api, tmp_path):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    _sql("UPDATE envios SET para=? WHERE conversa_id=?",
+         json.dumps(["protocolo@orgao-a.exemplo.com.br", "outra.obra@orgao-a.exemplo.com.br"]), CONVERSA)
+    assert _anexar(cl, mid, rid).status_code == 200
+    assert "outra.obra@orgao-a.exemplo.com.br" in _previa(cl, mid, rid)[0]["para"]
+    _sql("INSERT INTO contrato_fiscais (contrato_id, nome, email, desde, fora_do_cadastro_em) VALUES (?,?,?,?,?)",
+         cid, "Fiscal de Outra Obra", "outra.obra@orgao-a.exemplo.com.br", "2026-06-01", "2026-11-10 10:00:00")
+    assert _previa(cl, mid, rid)[0]["para"] == ["protocolo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"]
+
+
 def test_so_o_pedido_de_documento_da_conversa_da_nota_se_responde_pelo_sistema(api, tmp_path):
     cl, cid, _ = api
     # na conversa da planilha, o pedido sai pelo complemento

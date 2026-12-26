@@ -7,6 +7,8 @@ O cadastro que mudou depois do ultimo envio nao se perde (decisao registrada em 
   e-mails de fiscal do contrato (`contrato_fiscais`, o antigo e o corrigido) saem do Para e do Cc. Decide-se pelo que
   foi enviado, nao pela data `desde`, que costuma ser a da portaria, anterior ao cadastro. O fiscal que ja' foi num
   envio segue o ultimo envio (a pessoa que o tirou continua sem ele);
+- o fiscal que saiu do arquivo do contrato (posto na obra errada, e-mail trocado por engano) sai do Para e do Cc mesmo
+  que o ultimo envio o tenha levado, e o vigente volta ao lugar, tambem o que ja' foi num envio;
 - o outro endereco do cadastro (protocolo do orgao, copias, extras do contrato) que nunca esteve num envio desta etapa
   do contrato entra na lista, no lugar que o cadastro da' a ele (a copia nova da obra no Cc, o protocolo novo no Para).
 O cadastro nao guarda a data de cada endereco: o endereco que a pessoa tira desde o primeiro envio volta a cada previa,
@@ -49,6 +51,19 @@ def _fiscais(conn, contrato_id: int) -> set[str]:
             conn.execute("SELECT email FROM contrato_fiscais WHERE contrato_id=?", (contrato_id,))} - {""}
 
 
+def _fora_do_cadastro(conn, contrato_id: int) -> set[str]:
+    """Os e-mails de fiscal que o arquivo do contrato nao tem mais em linha nenhuma."""
+    linhas = conn.execute("SELECT lower(trim(email)) AS email, fora_do_cadastro_em IS NULL AS vale FROM contrato_fiscais "
+                          "WHERE contrato_id=? AND trim(COALESCE(email, ''))<>''", (contrato_id,)).fetchall()
+    return {r["email"] for r in linhas} - {r["email"] for r in linhas if r["vale"]}
+
+
+def sem_quem_saiu(conn, contrato_id: int, *listas: list[str], menos=()) -> list[list[str]]:
+    """As listas de e-mail sem o fiscal que saiu do cadastro; o que esta' em `menos` fica."""
+    fora = _fora_do_cadastro(conn, contrato_id) - {x.lower() for x in menos}
+    return [[x for x in lista if x.strip().lower() not in fora] for lista in listas]
+
+
 def _email_do_fiscal(conn, contrato_id: int, dia: datetime.date) -> str | None:
     f = carta.fiscal_vigente(conn, contrato_id, dia.isoformat())
     return (f["email"] or "").strip().lower() or None if f else None
@@ -67,9 +82,16 @@ def com_o_ultimo(conn, sugestao: tuple[list[str], list[str]], envios: list[dict]
     para, copia = _lista(envios[0]["para"]), _lista(envios[0]["copia"])
     vistos = {x.lower() for e in envios for x in _lista(e["para"]) + _lista(e["copia"])}
     agora = _email_do_fiscal(conn, contrato_id, hoje)
+    levou = len(para) + len(copia)
+    para, copia = sem_quem_saiu(conn, contrato_id, para, copia, menos=sugestao[0] + sugestao[1])
+    if len(para) + len(copia) < levou:          # o ultimo envio levou quem saiu do cadastro: o vigente volta
+        vistos -= {agora}
+        if not para:
+            vistos -= {x.lower() for x in sugestao[0]}
     # troca de fiscal: o vigente nunca foi num envio da etapa e o cadastro o sugere (a nota da SINFRA vai sem fiscal)
-    if agora and agora not in vistos and agora in {x.lower() for x in sugestao[0] + sugestao[1]}:
-        antigos = _fiscais(conn, contrato_id) - {agora}
+    do_cadastro = {x.lower() for x in sugestao[0] + sugestao[1]}
+    if agora and agora not in vistos and agora in do_cadastro:
+        antigos = _fiscais(conn, contrato_id) - do_cadastro
         para = [x for x in para if x.lower() not in antigos]
         copia = [x for x in copia if x.lower() not in antigos]
     ja = {x.lower() for x in para + copia}

@@ -10,7 +10,7 @@ import pytest
 import yaml
 from fpdf import FPDF
 
-from app import (arquivos, auth, cadastro_aplicar, carta, certidoes, correio, db, documentos, envio_reserva, graph,
+from app import (arquivos, auth, cadastro_aplicar, carta, certidoes, correio, db, destinatarios, documentos, envio_reserva, graph,
                  leitura_pdf, protocolo, tempo)
 from app import assinatura as assinatura_pdf
 
@@ -1580,6 +1580,29 @@ def test_cadastro_novo_depois_do_ultimo_envio_entra_e_o_fiscal_trocado_sai(cenar
     else:
         assert pv["para"] == ["protocolo@orgao-b.exemplo.com.br", "fiscal2@exemplo.gov.br"]
     assert pv["copia"] == ["leo@l.com", "eng@l.com"]
+
+
+def test_fiscal_tirado_do_cadastro_sai_do_email_da_nota_mesmo_depois_de_um_envio_a_ele(cenario):
+    """O fiscal posto na obra errada recebeu a nota anterior. Tirado do cadastro, sai do Para, e o da obra volta mesmo ja'
+    tendo ido num envio. O endereco que o cadastro sugere por outro motivo (o protocolo do orgao) fica."""
+    c, ids = cenario
+    p1 = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    _enviar_editado(c, ids, p1, ["protocolo@orgao-b.exemplo.com.br", "fiscal@exemplo.gov.br"], ["leo@l.com"])
+    primeiro = c.execute("SELECT MAX(id) FROM envios").fetchone()[0]
+    c.executemany("INSERT INTO contrato_fiscais (contrato_id, nome, email, desde, fora_do_cadastro_em) VALUES (?,?,?,?,?)", [
+        (ids["mtpar"], "Fiscal de Outra Obra", "outra.obra@exemplo.gov.br", "2026-06-01", "2026-09-16 10:00:00"),
+        (ids["mtpar"], "Protocolo", "protocolo@orgao-b.exemplo.com.br", "2026-02-01", "2026-09-16 10:00:00")])
+    # o segundo e-mail, com o fiscal errado no lugar do certo
+    envio = {**dict(c.execute("SELECT * FROM envios WHERE id=?", (primeiro,)).fetchone()), "id": primeiro + 1,
+             "para": json.dumps(["protocolo@orgao-b.exemplo.com.br", "outra.obra@exemplo.gov.br"]), "copia": "[]"}
+    ultimos = [envio, dict(c.execute("SELECT * FROM envios WHERE id=?", (primeiro,)).fetchone())]
+    sugestao = (["protocolo@orgao-b.exemplo.com.br", "fiscal@exemplo.gov.br"], ["leo@l.com"])
+    para, copia = destinatarios.com_o_ultimo(c, sugestao, ultimos, ids["mtpar"], D(2026, 9, 16))
+    assert para == ["protocolo@orgao-b.exemplo.com.br", "fiscal@exemplo.gov.br"] and copia == []
+    # so' o fiscal errado no Para: ele sai, e o Para nao fica vazio
+    ultimos[0]["para"] = json.dumps(["outra.obra@exemplo.gov.br"])
+    assert destinatarios.com_o_ultimo(c, sugestao, ultimos, ids["mtpar"], D(2026, 9, 16))[0] == [
+        "protocolo@orgao-b.exemplo.com.br", "fiscal@exemplo.gov.br"]
 
 
 @pytest.mark.parametrize("situacao", ["cancelada", "substituida"])
