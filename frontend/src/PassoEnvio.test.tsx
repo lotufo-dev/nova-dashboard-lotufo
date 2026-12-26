@@ -100,7 +100,9 @@ describe("Envio da nota feito", () => {
   it("o link gravado antes se le ao abrir de novo, com o endereço, também para quem só consulta", () => {
     const LIGADO = { ...PROTOCOLO, numero_orgao: null, siga: { codigo: "AbCd1234", link: "https://siga.exemplo.com.br/a?n=AbCd1234" } } as unknown as ProtocoloDet;
     montar({ comSiga: true, protocolos: [LIGADO] });
+    // sem o nº, o codigo do link: e' o que o Resumo, ao lado, mostra
     expect(screen.getByText("Processo no SIGA")).toBeTruthy();
+    expect(screen.getByText("AbCd1234")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Abrir no SIGA" }).getAttribute("href")).toBe("https://siga.exemplo.com.br/a?n=AbCd1234");
     cleanup();
     montar({ comSiga: true, protocolos: [LIGADO], podeEditar: false });
@@ -112,6 +114,21 @@ describe("Envio da nota feito", () => {
     montar({ m, grupo: [m], comSiga: true, protocolos: [] });
     expect(screen.getByText("Processo no SIGA")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("trocado o link, o código de antes sai junto; o novo aparece com a leitura do servidor", async () => {
+    api.mockResolvedValue({ ok: true });
+    const m = med();
+    const passo = (codigo: string) => <EnvioFeito m={m} grupo={[m]} junta={false} contratoId={20} podeEditar comSiga aoMudar={() => {}}
+      protocolos={[{ ...SEM_PROCESSO, siga: { codigo, link: `https://siga.exemplo.com.br/a?n=${codigo}` } } as unknown as ProtocoloDet]} />;
+    const { rerender } = render(passo("AbCd1234"));
+    fireEvent.click(screen.getByRole("button", { name: "Trocar o processo" }));
+    fireEvent.change(screen.getByLabelText("Processo ou link do SIGA"), { target: { value: "https://siga.exemplo.com.br/a?n=EfGh5678" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(await screen.findByText(/^Salvo por você às/)).toBeTruthy();
+    expect(screen.queryByText(/AbCd1234/)).toBeNull();
+    rerender(passo("EfGh5678"));
+    expect(screen.getByText(/^EfGh5678 · Salvo por você às \d\d:\d\d$/)).toBeTruthy();
   });
 
   it("Trocar abre o campo com o que está gravado; o Salvar só aparece com o texto mudado, e Cancelar deixa como estava", async () => {

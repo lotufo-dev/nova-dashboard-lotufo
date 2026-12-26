@@ -121,14 +121,14 @@ export function EnvioFeito({ m, grupo, junta, contratoId, protocolos, podeEditar
   );
 }
 
-/** O processo gravado, numa linha: o nº (ou "Processo no SIGA", quando so' o link foi gravado), quem salvou, o endereco no
- *  SIGA e o ato. `qual`: a medicao, quando cada uma tem o seu. */
+/** O processo gravado, numa linha: o nº (com so' o link gravado, "Processo no SIGA" e o codigo dele, o mesmo que o Resumo
+ *  mostra), quem salvou, o endereco no SIGA e o ato. `qual`: a medicao, quando cada uma tem o seu. */
 function LinhaDoProcesso({ gravado, qual, porVoceAs, acao }: {
-  gravado: Pick<Gravado, "numero" | "link">; qual: string | null; porVoceAs?: string; acao?: ReactNode;
+  gravado: Gravado; qual: string | null; porVoceAs?: string; acao?: ReactNode;
 }) {
   return (
     <LinhaLista icone="feito" titulo={gravado.numero ?? "Processo no SIGA"}
-      apoio={[qual, porVoceAs && `Salvo por você às ${porVoceAs}`].filter(Boolean).join(" · ") || undefined}
+      apoio={[qual, gravado.numero ? null : gravado.codigo, porVoceAs && `Salvo por você às ${porVoceAs}`].filter(Boolean).join(" · ") || undefined}
       acao={(gravado.link || acao) && <>
         {gravado.link && <a className="k-botao k-botao--contorno k-botao--pequeno" href={gravado.link} target="_blank" rel="noreferrer"><IconeKit nome="externo" />Abrir no SIGA</a>}
         {acao}
@@ -158,7 +158,9 @@ function ProcessoNoOrgao({ ms, rotulo, qual, gravado, lendo, comSiga, aoMudar }:
   const leitura = JSON.stringify(gravado);
   const meu = salvo && (salvo.antes === leitura || (gravado && (ehLink(salvo.texto)
     ? !gravado.codigo || salvo.texto.includes(gravado.codigo) : gravado.numero === salvo.texto))) ? salvo : null;
-  const vale = !meu ? gravado : ehLink(meu.texto) ? { numero: gravado?.numero ?? null, link: meu.texto } : { numero: meu.texto, link: gravado?.link ?? null };
+  const doLink = meu && gravado?.codigo && meu.texto.includes(gravado.codigo) ? gravado.codigo : null;
+  const vale: Gravado | null = !meu ? gravado : ehLink(meu.texto) ? { numero: gravado?.numero ?? null, link: meu.texto, codigo: doLink }
+    : { numero: meu.texto, link: gravado?.link ?? null, codigo: null };
   const aberto = trocando || !vale;
   const atual = vale?.numero ?? vale?.link ?? "";
   // a recusa deixa por gravar mesmo com o texto igual ao que a pagina releu (no par, a outra medicao ainda falta)
