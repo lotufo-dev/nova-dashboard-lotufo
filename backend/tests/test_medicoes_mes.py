@@ -7,7 +7,7 @@ import datetime
 import pytest
 
 from app import db, fila_medicoes, medicoes_mes
-from tests.test_fila_medicoes import HOJE, MES, _da_lista, _medicao, _obra, cenario, conn  # noqa: F401  (fixtures)
+from tests.test_fila_medicoes import HOJE, MES, _da_lista, _medicao, _obra, _orgao, cenario, conn  # noqa: F401  (fixtures)
 
 
 def _linhas(r):
@@ -94,7 +94,8 @@ def test_obras_que_enviaram_na_lista_e_no_mes_sao_o_mesmo_numero(conn, cenario):
     def iguais(esperado):
         faixa = medicoes_mes.mes(conn, HOJE)["faixas"]["todos"]
         planilhas = fila_medicoes.lista(conn, HOJE)["planilhas"]
-        assert planilhas == {"obras": faixa["obras"], "obras_enviaram": faixa["obras_enviaram"], "esperam_boletim": 1}
+        assert planilhas == {"obras": faixa["obras"], "obras_enviaram": faixa["obras_enviaram"],
+                             "esperam": [{"passo": 2, "obras": 1}]}
         assert (planilhas["obras_enviaram"], planilhas["obras"]) == esperado
     iguais((8, 11))
     # entrou em encerramento sem ter enviado nada: sai da conta, e ninguem passou a ter enviado
@@ -105,13 +106,13 @@ def test_obras_que_enviaram_na_lista_e_no_mes_sao_o_mesmo_numero(conn, cenario):
     dezembro = datetime.date(2026, 12, 4)
     r = fila_medicoes.lista(conn, dezembro)
     faixa = medicoes_mes.mes(conn, dezembro)["faixas"]["todos"]
-    assert r["planilhas"] == {"obras": faixa["obras"], "obras_enviaram": 0, "esperam_boletim": 0} and faixa["obras_enviaram"] == 0
+    assert r["planilhas"] == {"obras": faixa["obras"], "obras_enviaram": 0, "esperam": []} and faixa["obras_enviaram"] == 0
 
 
-def test_enviaram_mais_as_linhas_a_enviar_mais_as_do_boletim_da_o_total(conn, cenario):
-    """Inicio: "X de Y obras enviaram", as linhas a enviar embaixo e as que esperam o boletim (a MT-PAR, sem o passo da
-    planilha) fecham com o total. A obra que so' comeca depois da competencia nao entra em nenhum dos tres, nem no total do
-    alto da pagina."""
+def test_enviaram_mais_as_linhas_a_enviar_mais_as_que_esperam_da_o_total(conn, cenario):
+    """Inicio: "X de Y obras enviaram", as linhas a enviar embaixo e as registradas sem o passo da planilha fecham com o
+    total, e cada uma destas conta no passo que a Fila mostra: so' a MT-PAR espera o boletim; na Saude e na prefeitura falta
+    o espelho. A obra que so' comeca depois da competencia nao entra em nenhum dos tres, nem no total do alto da pagina."""
     from app import inicio
     ids = cenario
 
@@ -120,10 +121,14 @@ def test_enviaram_mais_as_linhas_a_enviar_mais_as_do_boletim_da_o_total(conn, ce
         n = r["planilhas"]
         a_enviar = {x["contrato_id"] for g in r["grupos"] for x in g["linhas"]
                     if x["competencia"] == MES and x["acao"] in ("iniciar_medicao", "enviar_planilha")}
-        assert n["obras_enviaram"] + len(a_enviar) + n["esperam_boletim"] == n["obras"]
+        esperam = {e["passo"]: e["obras"] for e in n["esperam"]}
+        assert n["obras_enviaram"] + len(a_enviar) + sum(esperam.values()) == n["obras"]
+        na_fila = [x["passo"]["numero"] for g in r["grupos"] for x in g["linhas"]
+                   if x["competencia"] == MES and x["acao"] in ("registrar_boletim", "gerar_espelho")]
+        assert esperam == {p: na_fila.count(p) for p in set(na_fila)}
         return n, a_enviar, inicio.painel(conn, HOJE)["obras"]["ativas"]
     n, a_enviar, no_alto = confere()
-    assert (n["esperam_boletim"], a_enviar) == (1, {ids["d"], ids["x"]})
+    assert (n["esperam"], a_enviar) == ([{"passo": 2, "obras": 1}], {ids["d"], ids["x"]})
     conn.execute("UPDATE contratos SET execucao_inicio='2026-11-03' WHERE id=?", (ids["d"],))   # comeca no mes seguinte
     conn.commit()
     depois, a_enviar, alto_depois = confere()
@@ -132,6 +137,13 @@ def test_enviaram_mais_as_linhas_a_enviar_mais_as_do_boletim_da_o_total(conn, ce
     # com a planilha registrada, a obra volta a' lista e ao total
     _medicao(conn, ids["d"], 1, "planilha_gerada")
     assert confere()[1] == {ids["x"], ids["d"]}
+    # a Saude e a prefeitura nao tem o passo do boletim: registrada a planilha, falta o espelho
+    for chave, familia in (("saude", "ses"), ("municipio", "prefeitura")):
+        o = _obra(conn, f"Obra {chave}", _orgao(conn, chave, f"Órgão {chave}", familia))
+        assert o in confere()[1]                    # nao iniciada: entre as linhas a enviar
+        _medicao(conn, o, 1, "planilha_gerada", pedido=70001)
+        assert o not in confere()[1]
+    assert confere()[0]["esperam"] == [{"passo": 2, "obras": 1}, {"passo": 3, "obras": 2}]
 
 
 def test_obra_so_com_o_passo_do_pagamento_e_planilha_registrada_nao_derruba_a_fila(conn, cenario):
@@ -146,6 +158,7 @@ def test_obra_so_com_o_passo_do_pagamento_e_planilha_registrada_nao_derruba_a_fi
     assert (linha["etapa"], linha["passo"]) == ("a_enviar", None)
     depois = fila_medicoes.lista(conn, HOJE)["planilhas"]
     assert (depois["obras"], depois["obras_enviaram"]) == (antes["obras"], antes["obras_enviaram"])
+    assert depois["esperam"] == [*antes["esperam"], {"passo": 6, "obras": 1}]       # so' falta o pagamento
     assert inicio.painel(conn, HOJE)["competencia"] == MES
 
 

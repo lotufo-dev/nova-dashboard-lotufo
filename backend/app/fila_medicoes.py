@@ -50,8 +50,9 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
 
     {"hoje": "AAAA-MM-DD", "em_trabalho": "AAAA-MM",
      "obras": [...],                  # as de `medicoes.resumo`, para a janela "Iniciar" (na competencia em trabalho)
-     "planilhas": {"obras": n, "obras_enviaram": n, "esperam_boletim": n},   # `medicoes_mes.obras_que_enviaram`: as da
-                                       # faixa do Mes na competencia em trabalho e as que esperam o boletim, para a Inicio
+     "planilhas": {"obras": n, "obras_enviaram": n, "esperam": [{"passo": n, "obras": n}]},   # para a Inicio: as da faixa
+                                       # do Mes na competencia em trabalho e as registradas que nao tem planilha a
+                                       # enviar, pelo passo da vez (`medicoes_mes.obras_que_enviaram`)
      "limites": {"dias_alerta": 10, "dias_ruim": 20, "dias_anexar_nota": 7},
      "numeros": {"abertas": n, "com": {"lotufo": n, "faturamento": n, "orgao": n}, "concluidas": n},
      "grupos": [{"com_quem": "lotufo" | "faturamento" | "orgao", "linhas": [linha, ...]}, ...],

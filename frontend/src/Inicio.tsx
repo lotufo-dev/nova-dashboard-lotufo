@@ -117,6 +117,12 @@ function faltaPlanilha(l: LinhaDaLista): boolean {
   return l.medicao_id === null || l.acao === "enviar_planilha" || l.acao === "corrigir_reenviar";
 }
 
+/** O que falta nas obras registradas que nao mandam planilha, pelo numero do passo da vez (o da Fila de Medições). */
+function oQueFalta(passo: number, obras: number): string {
+  if (passo === 2) return `${obras === 1 ? "espera" : "esperam"} o boletim`;
+  return passo === 3 ? "com espelho por gerar" : passo === 4 ? "com nota por emitir" : passo === 5 ? "com nota por enviar" : "à espera do pagamento";
+}
+
 function destinoDaLinha(l: LinhaDaLista): Rota {
   return l.medicao_id === null ? { tela: "obra", id: l.contrato_id, aba: "medicoes" } : { tela: "medicao", obra: l.contrato_id, id: l.medicao_id };
 }
@@ -249,20 +255,20 @@ function Medicoes({ linhas, hoje, opera, ir, abertos }: { linhas: LinhaDaLista[]
 }
 
 /** Planilhas e cartas da competencia em trabalho: as obras ativas que ainda nao enviaram (a nao iniciada e a medicao
- *  no passo da planilha). O "X de Y obras enviaram" vem do servidor, o mesmo da faixa do Mes: a obra sem o passo da
- *  planilha, que nao esta' entre as linhas que faltam e tambem nao enviou, vem em `esperam_boletim`. */
+ *  no passo da planilha). O "X de Y obras enviaram" vem do servidor, o mesmo da faixa do Mes: a obra registrada sem o
+ *  passo da planilha, que nao esta' entre as linhas que faltam e tambem nao enviou, vem em `esperam`, pelo passo da vez. */
 function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera: boolean; ir: Ir; abertos: ReturnType<typeof useAberto> }) {
   const mes = fmtMesExtenso(lista.em_trabalho);
   const doMes = lista.grupos.flatMap(g => g.linhas).filter(l => l.competencia === lista.em_trabalho);
   const faltam = doMes.filter(faltaPlanilha)
     .sort((a, b) => Number(a.medicao_id === null) - Number(b.medicao_id === null) || (b.parada?.dias_uteis ?? -1) - (a.parada?.dias_uteis ?? -1)
       || a.obra.localeCompare(b.obra, "pt-BR"));
-  const { obras: total, obras_enviaram: enviaram, esperam_boletim: boletim = 0 } = lista.planilhas ?? { obras: 0, obras_enviaram: 0 };
+  const { obras: total, obras_enviaram: enviaram, esperam = [] } = lista.planilhas ?? { obras: 0, obras_enviaram: 0 };
   const vis = abertos.aberto("planilhas") ? faltam : faltam.slice(0, NA_TELA);
   const pct = total > 0 ? Math.round((enviaram / total) * 100) : 0;
   const conta = lista.planilhas && (
     <div className="k-pilha k-pilha--2 in-planilhas-conta">
-      <span className="k-texto k-texto-fraco"><strong className="k-num">{enviaram} de {total}</strong> obras enviaram{boletim > 0 && ` · ${boletim} ${boletim === 1 ? "espera" : "esperam"} o boletim`}</span>
+      <span className="k-texto k-texto-fraco"><strong className="k-num">{enviaram} de {total}</strong> obras enviaram{esperam.map(e => ` · ${e.obras} ${oQueFalta(e.passo, e.obras)}`).join("")}</span>
       <span className="k-progresso k-progresso--sem-rotulo" role="progressbar" aria-label="Planilhas enviadas" aria-valuenow={enviaram} aria-valuemin={0} aria-valuemax={total}>
         <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ width: `${pct}%` }} /></span>
       </span>

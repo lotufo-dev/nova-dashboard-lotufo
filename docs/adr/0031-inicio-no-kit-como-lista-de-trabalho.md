@@ -35,8 +35,10 @@ Decidimos cinco coisas.
    medição e os avisos da Lotufo que não têm lugar próprio na página. Desde 26/12/2026 o "X de Y obras enviaram" é o
    mesmo da faixa do Mês (`medicoes_mes.obras_que_enviaram`, em `planilhas` na resposta da Fila), e não o total das
    obras menos as linhas que faltam: a conta antiga dava por enviada a obra em encerramento e a que não tem o passo.
-   A obra sem o passo da planilha aparece ao lado, em "N esperam o boletim", e a que só começa depois da competência não
-   entra na conta, nas linhas nem no total de obras do alto (`medicoes_mes.por_comecar`).
+   A obra com a medição registrada que não tem o passo da planilha aparece ao lado, pelo passo da vez dela, o mesmo da
+   Fila: "N esperam o boletim" (só a MT-PAR, por regra da família), "N com espelho por gerar" (Saúde e prefeituras). A
+   que só começa depois da competência não entra na conta, nas linhas nem no total de obras do alto
+   (`medicoes_mes.por_comecar`).
 5. **Os Vencimentos ganham três abas** (Próximos 30 dias, Vencidos, 31 a 90 dias) e os filtros Assunto e
    Contratante, guardados no endereço (`?aba=`, `?assunto=`, `?contratante=`). O botão de cada linha diz o ato do
    grupo (Solicitar prorrogação, Enviar pleito, Anexar, Anexar apólice) e vai ao destino do aviso.
