@@ -575,6 +575,23 @@ export const TELAS = [
     simular: comAnexosLongos(true), passos: abrirEnvio },
   { rota: "medicao", id: "medicao-envio-confirmar", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: `${JANELA_KIT} [aria-label="Vai vencida"]`,
     simular: comEnvioAberto(false), passos: [...abrirEnvio, { clicar: '#passo-5 button:has-text("Enviar a nota")' }] },
+  // cada ato do Envio da nota responde no lugar dele: o processo gravado em edicao, o documento e a regularidade que o
+  // servidor recusou, a certidao que nao foi salva (a caixa volta) e o anexo removido, com o Desfazer na mensagem
+  { rota: "medicao", id: "medicao-envio-processo", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: "#passo-5 input[name=numero_orgao]",
+    passos: [...passo("Envio da nota"), { clicar: '#passo-5 button[aria-label^="Trocar o processo"]' }] },
+  { rota: "medicao", id: "medicao-envio-anexo-recusado", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: '#passo-5 .medicao-recolhe .k-anexo-arquivo[data-estado="erro"]',
+    simular: [...comEnvioAberto(false), arquivoRecusado(/^\/api\/protocolos\/\d+\/pecas$/)],
+    passos: [...abrirEnvio, { clicar: '#passo-5 summary:has-text("Anexar documento ou link do OneDrive")' },
+      { arquivo: ["#passo-5 .medicao-recolhe input[type=file]", "Relatório fotográfico de abril de 2025, trecho norte da Rodovia de Exemplo.pdf"] }] },
+  { rota: "medicao", id: "medicao-envio-falta-recusada", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: '#conteudo .k-lista__item .k-anexo-arquivo[data-estado="erro"]',
+    simular: [...comEnvioAberto(false), arquivoRecusado(/^\/api\/documentos\/regularidades$/)],
+    passos: [...abrirEnvio, { arquivo: ['#conteudo input[aria-label^="Anexar Regularidade"]', "Regularidade mensal da Construtora Alfa, competência abril de 2025.pdf"] }] },
+  { rota: "medicao", id: "medicao-envio-certidao-recusada", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: "#passo-5 .medicao-certidoes [role=alert]",
+    simular: [...comEnvioAberto(false), { metodo: "POST", caminho: /^\/api\/notas\/envio\/\d+\/certidoes$/, status: 503, corpo: { detail: "O servidor não respondeu a tempo" } }],
+    passos: [...abrirEnvio, ...ABRIR_CERTIDOES, { clicar: "#passo-5 .medicao-certidoes input[type=checkbox]" }] },
+  { rota: "medicao", id: "medicao-envio-anexo-removido", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: '.k-toast button[aria-label="Desfazer"]',
+    simular: [...comAnexosLongos(true), { metodo: "POST", caminho: /^\/api\/protocolos\/\d+\/pecas\/\d+\/remover$/ }],
+    passos: [...abrirEnvio, { clicar: '#passo-5 .medicao-anexos button[aria-label^="Remover Diário de obra"]' }] },
   { rota: "medicao", id: "medicao-nota-divergente", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: "#passo-4 table",
     simular: comEnvioAberto(true), passos: passo("Notas") },
   // issue #996: a resposta do faturamento no passo Notas (a nota lida e o PDF nao lido) e as janelas do "Validar":
