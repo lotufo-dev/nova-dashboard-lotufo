@@ -365,9 +365,10 @@ export function Abas<C extends string>({ rotulo, abas, atual, ir, aoEscolher, id
 
 // ------------------------------------------------------------------------------------------------- cartao de numero
 
-/** O cartao de numero (.k-numero): rotulo, valor e apoio. `carregando` desenha o esqueleto no lugar do valor. Dentro de
- *  uma fileira (<Numeros>) e' celula, sem .k-cartao. `aoClicar` faz a porta que filtra (.k-numero--porta, botao com
- *  aria-pressed); `para` faz a porta que leva a outra tela (link). */
+/** O cartao de numero (.k-numero): rotulo, valor e apoio. `carregando` poe a barra cinza no lugar do valor, na altura da linha
+ *  final (kit.css, data-estado="carregando"); o `apoio` que vier com ele nao aparece, so' guarda o lugar: com a forma do que vai
+ *  chegar, o cartao ja' nasce na altura certa. Dentro de uma fileira (<Numeros>) e' celula, sem .k-cartao. `aoClicar` faz a
+ *  porta que filtra (.k-numero--porta, botao com aria-pressed); `para` faz a porta que leva a outra tela (link). */
 export function CartaoNumero({ rotulo, valor, apoio, tom, tomApoio, solto = true, carregando, aoClicar, ligado, para, busca, ir }: {
   rotulo: ReactNode; valor: ReactNode; apoio?: ReactNode; tom?: "bom" | "ruim" | "alerta"; tomApoio?: "bom" | "ruim" | "alerta";
   solto?: boolean; carregando?: boolean; aoClicar?: () => void; ligado?: boolean; para?: Rota; busca?: Record<string, string>; ir?: Ir;
@@ -376,9 +377,11 @@ export function CartaoNumero({ rotulo, valor, apoio, tom, tomApoio, solto = true
     <>
       <span className="k-numero__rotulo">{rotulo}</span>
       {carregando
-        ? <span className="k-esqueleto k-esqueleto--numero" aria-hidden="true" />
+        ? <span className="k-numero__valor" aria-hidden="true">{"\u00a0"}</span>
         : <span className={cx("k-numero__valor", tom && `k-numero__valor--${tom}`)}>{valor}</span>}
-      {apoio && !carregando && <span className={cx("k-numero__apoio", tomApoio && `k-numero__apoio--${tomApoio}`)}>{apoio}</span>}
+      {/* carregando: na largura toda, como o final, para o apoio quebrar nas mesmas linhas */}
+      {apoio && <span className={cx("k-numero__apoio", tomApoio && `k-numero__apoio--${tomApoio}`)}
+        style={carregando ? { visibility: "hidden", width: "100%" } : undefined}>{apoio}</span>}
     </>
   );
   const classes = cx(solto && "k-cartao", "k-numero", (aoClicar || para) && "k-numero--porta");

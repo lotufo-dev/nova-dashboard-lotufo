@@ -11,7 +11,7 @@ import { BotaoAto, desde, Espera, NomeDaObra, PassosBarra, SemData, SigaBloco, P
 import { AnuncioCarga, CabecaCartao, CartaoNumero, Carregando, Dica, EsqueletoLinhas, Falha, NumeroQueConta, Numeros, Segmentos, Selo, Seletor, Vazio } from "./pecasKit";
 import { pode } from "./permissoes";
 import { trocarBusca, useRota, type Ir, type Rota } from "./rota";
-import { fmtDataPura, fmtMesExtenso } from "./tempo";
+import { fmtDataPura, fmtMesExtenso, hojeLocal } from "./tempo";
 import { variacao } from "./valores";
 import "./inicio.css";
 
@@ -74,10 +74,11 @@ function mesDaReferencia(referencia: string, atual: string): string {
   return referencia.slice(0, 4) === atual.slice(0, 4) ? mes : `${mes} de ${referencia.slice(0, 4)}`;
 }
 
-/** A variacao do numero: o selo (subiu, caiu, estavel) e a referencia ao lado ("sobre outubro até 02/11"). */
+/** A variacao do numero: o selo (subiu, caiu, estavel) e a referencia ao lado ("sobre outubro até 02/11"). Sem referencia (os
+ *  primeiros dias do mes, ou os numeros a caminho), a linha fica em branco na mesma altura. */
 function Variacao({ atual, referencia, competencia, ate }: { atual: number; referencia: Referencia; competencia: string; ate?: string }) {
   const v = referencia ? variacao(atual, referencia.valor_centavos) : null;
-  if (!referencia || !v) return null;
+  if (!referencia || !v) return <span className="k-selo k-selo--pequeno" style={{ visibility: "hidden" }}>—</span>;
   const mes = mesDaReferencia(referencia.competencia, competencia);
   const sobre = `sobre ${mes}${ate ? ` até ${fmtDataPura(ate).slice(0, 5)}` : ""}`;
   const tom = v.direcao === "estavel" ? "neutro" : v.direcao === "subiu" ? "bom" : "ruim";
@@ -182,11 +183,30 @@ function CartaoTabelaCarregando({ titulo, colunas }: { titulo: string; colunas: 
   );
 }
 
-/** Os tres numeros do mes em esqueleto, nos rotulos sem o mes (ele vem com o painel). */
+/** O apoio do terceiro numero: a barra das obras protocoladas e a base da conta. */
+function ApoioDasObras({ protocoladas, ativas }: { protocoladas: number; ativas: number }) {
+  const pct = ativas > 0 ? Math.round((protocoladas / ativas) * 100) : 0;
+  return (
+    <>
+      <span className="k-progresso k-progresso--sem-rotulo" role="progressbar" aria-label="Obras protocoladas" aria-valuenow={protocoladas}
+        aria-valuemin={0} aria-valuemax={ativas}>
+        <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ width: `${pct}%` }} /></span>
+      </span>
+      <span className="k-numero__apoio">na etapa Protocolado · de {ativas.toLocaleString("pt-BR")} obras ativas</span>
+    </>
+  );
+}
+
+/** Os tres numeros do mes em esqueleto, ja' nas medidas finais: o rotulo com o mes (o painel abre na competencia em trabalho, o
+ *  mes anterior ao de hoje) e o lugar da linha de apoio, para a pagina nao descer quando os numeros chegam. */
 function NumerosCarregando() {
+  const mes = fmtMesExtenso(hojeLocal(), 1);
+  const variacao = <Variacao atual={0} referencia={null} competencia="" />;
   return (
     <Numeros rotulo="Números do mês">
-      {["Medido", "Protocolado", "Obras com a medição protocolada"].map(r => <CartaoNumero key={r} solto={false} carregando rotulo={r} valor="" />)}
+      <CartaoNumero solto={false} carregando rotulo={`Medido de ${mes}`} valor="" apoio={variacao} />
+      <CartaoNumero solto={false} carregando rotulo={`Protocolado de ${mes}`} valor="" apoio={variacao} />
+      <CartaoNumero solto={false} carregando rotulo={`Obras com a medição de ${mes} protocolada`} valor="" apoio={<ApoioDasObras protocoladas={0} ativas={10} />} />
     </Numeros>
   );
 }
@@ -196,7 +216,6 @@ function NumerosCarregando() {
 function NumerosDoMes({ p, ir }: { p: PainelInicio; ir: Ir }) {
   const mes = fmtMesExtenso(p.competencia);
   const o = p.obras;
-  const pct = o.ativas > 0 ? Math.round((o.protocoladas / o.ativas) * 100) : 0;
   return (
     <Numeros rotulo={`Números de ${mes}`}>
       <CartaoNumero solto={false} rotulo={`Medido de ${mes}`} valor={<NumeroQueConta valor={p.medido.valor_centavos} formatar={brl} chave="inicio-medido" />} para={{ tela: "financeiro", aba: "fechamento" }} busca={{ mes: p.competencia }} ir={ir}
@@ -205,13 +224,7 @@ function NumerosDoMes({ p, ir }: { p: PainelInicio; ir: Ir }) {
         apoio={<Variacao atual={p.protocolado.valor_centavos} referencia={p.protocolado.anterior} competencia={p.competencia} ate={p.protocolado.anterior?.ate} />} />
       <CartaoNumero solto={false} rotulo={`Obras com a medição de ${mes} protocolada`} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}
         valor={<>{o.protocoladas.toLocaleString("pt-BR")} <span className="k-numero__unidade">de {o.ativas.toLocaleString("pt-BR")} obras</span></>}
-        apoio={<>
-          <span className="k-progresso k-progresso--sem-rotulo" role="progressbar" aria-label="Obras protocoladas" aria-valuenow={o.protocoladas}
-            aria-valuemin={0} aria-valuemax={o.ativas}>
-            <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ width: `${pct}%` }} /></span>
-          </span>
-          <span className="k-numero__apoio">na etapa Protocolado · de {o.ativas.toLocaleString("pt-BR")} obras ativas</span>
-        </>} />
+        apoio={<ApoioDasObras protocoladas={o.protocoladas} ativas={o.ativas} />} />
     </Numeros>
   );
 }

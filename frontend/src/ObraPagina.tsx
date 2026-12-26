@@ -109,17 +109,16 @@ function Faixa({ c, ficha, contratoId, ir }: { c: Cabecalho; ficha: Ficha | null
   );
 }
 
-/** O cartao do alto: a identificacao, a fileira de numeros (na cota da Lotufo, em consorcio) e a faixa do prazo. */
-function Resumo({ c, ficha, emAberto: ea, contratoId, ir }: { c: Cabecalho; ficha: Ficha | null | undefined; emAberto: EmAbertoDaObra | null | undefined; contratoId: number; ir: Ir }) {
+/** O cartao do alto: a identificacao, a fileira de numeros (na cota da Lotufo, em consorcio) e a faixa do prazo. So' aparece
+ *  com a ficha lida (nula: a leitura falhou); o Em aberto chega depois (`undefined`: a caminho) e a celula guarda o lugar. */
+function Resumo({ c, ficha, emAberto: ea, contratoId, ir }: { c: Cabecalho; ficha: Ficha | null; emAberto: EmAbertoDaObra | null | undefined; contratoId: number; ir: Ir }) {
   const t = ficha?.topo;
   const cota = baseDosValores(c.percentual_lotufo_bp);
   const ident = [c.contratante ?? c.orgao, c.orgao !== c.contratante ? c.orgao : null, `Contrato ${c.instrumento}`].filter(Boolean).join(" · ");
-  const carregando = ficha === undefined;
   const pct = t && t.vigente_centavos > 0 ? Math.floor((t.medido_centavos / t.vigente_centavos) * 100) : null;
   const celulas: ReactNode[] = [];
-  const valor = (centavos: number | undefined, tom?: string) => carregando
-    ? <span className="k-esqueleto k-esqueleto--numero" aria-hidden="true" />
-    : <span className={`k-numero__valor k-moeda${tom ? ` k-numero__valor--${tom}` : ""}`}>{t ? brl(centavos ?? 0) : "—"}</span>;
+  const valor = (centavos: number | undefined, tom?: string) =>
+    <span className={`k-numero__valor k-moeda${tom ? ` k-numero__valor--${tom}` : ""}`}>{t ? brl(centavos ?? 0) : "—"}</span>;
   celulas.push(
     <div className="k-numero" key="vigente">
       <span className="k-numero__rotulo">Valor vigente</span>{valor(t?.vigente_centavos)}
@@ -144,15 +143,17 @@ function Resumo({ c, ficha, emAberto: ea, contratoId, ir }: { c: Cabecalho; fich
   if (t && t.reajuste_centavos !== 0) {
     celulas.push(<div className="k-numero" key="reajuste"><span className="k-numero__rotulo">Reajuste contratado</span>{valor(t.reajuste_centavos)}</div>);
   }
-  // Em aberto e' a porta para o Financeiro desta obra, com o mesmo numero de la' (docs/adr/0023)
-  if (ea) {
+  // Em aberto e' a porta para o Financeiro desta obra, com o mesmo numero de la' (docs/adr/0023). Enquanto ele nao chega, as
+  // mesmas linhas viram a barra cinza (kit.css, data-estado="carregando"), para a fileira ja' nascer na altura final
+  if (ea !== null) {
     celulas.push(
-      <Link className="k-numero k-numero--porta" key="aberto" para={{ tela: "financeiro" }} busca={{ obra: String(contratoId) }} ir={ir}>
+      <Link className="k-numero k-numero--porta" key="aberto" para={{ tela: "financeiro" }} busca={{ obra: String(contratoId) }} ir={ir}
+        aria-busy={!ea || undefined} data-estado={ea ? undefined : "carregando"}>
         <span className="k-numero__rotulo">Em aberto</span>
-        <span className="k-numero__valor k-moeda">{brl(ea.valor_centavos)}</span>
+        <span className="k-numero__valor k-moeda">{ea ? brl(ea.valor_centavos) : "\u00a0"}</span>
         <span className="k-numero__apoio">
-          {ea.linhas ? contar(ea.linhas, "cobrança", "cobranças") : "nada em aberto"}
-          {ea.a_parte_centavos > 0 && ` · mais ${brl(ea.a_parte_centavos)} à parte`}
+          {!ea ? "\u00a0" : ea.linhas ? contar(ea.linhas, "cobrança", "cobranças") : "nada em aberto"}
+          {ea && ea.a_parte_centavos > 0 && ` · mais ${brl(ea.a_parte_centavos)} à parte`}
         </span>
         <span className="k-numero__apoio"><span className="k-link">Abrir no Financeiro ›</span></span>
       </Link>,
@@ -272,12 +273,14 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
       </>
     );
   }
+  // o cartao inteiro espera os 300 ms do kit: o nome comprido, que chega antes disso, nao empurra uma caixa vazia
+  const espera = <div className="k-cartao k-esqueleto-espera"><Carregando rotulo="Carregando a obra…" linhas={4} /></div>;
   if (!c) {
     return (
       <div className="k-pilha k-pilha--6">
         {/* #1079: enquanto carrega, o titulo e' o esqueleto, e nao a palavra "Obra" */}
         <CabecaPagina caminho={caminho} ir={ir} titulo={<Esqueleto forma="titulo" />} />
-        <div className="k-cartao"><Carregando rotulo="Carregando a obra…" linhas={4} /></div>
+        {espera}
       </div>
     );
   }
@@ -286,11 +289,17 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
   const numero = c.obra_numero && c.obra.startsWith(`${c.obra_numero}`) ? c.obra_numero : null;
   const nome = numero ? c.obra.slice(numero.length).replace(/^\s*·\s*/, "") : c.obra;
   const hoje = hojeLocal();
+  const cabeca = (
+    <CabecaPagina caminho={caminho} ir={ir}
+      titulo={<>{numero && <span className="k-cabeca-pagina__complemento">{numero} ·</span>}{numero ? " " : ""}{nome}</>}
+      acoes={situacao ? <Selo tom={situacao.tom}>{situacao.texto}</Selo> : undefined} />
+  );
+  // o nome sai com o cabecalho; o cartao do alto e o que vem embaixo dele, com a ficha, que diz se sao 4 ou 5 numeros:
+  // desenhados antes dela, tudo embaixo descia quando ela chegava
+  if (ficha === undefined) return <div className="k-pilha k-pilha--6">{cabeca}{espera}</div>;
   return (
     <div className="k-pilha k-pilha--6">
-      <CabecaPagina caminho={caminho} ir={ir}
-        titulo={<>{numero && <span className="k-cabeca-pagina__complemento">{numero} ·</span>}{numero ? " " : ""}{nome}</>}
-        acoes={situacao ? <Selo tom={situacao.tom}>{situacao.texto}</Selo> : undefined} />
+      {cabeca}
       <Resumo c={c} ficha={ficha} emAberto={emAberto} contratoId={contratoId} ir={ir} />
       <div className="k-grade k-grade--principal ob-grade">
         <ObraLado c={c} contratoId={contratoId} podeEditar={podeEditar} verSiga={pode(usuario, "ver_siga")} ficha={ficha}

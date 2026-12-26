@@ -339,11 +339,14 @@ describe("CartaoNumero e Numeros", () => {
     const { rerender } = render(<CartaoNumero rotulo="A receber" valor="R$ 1.200,00" tom="ruim" apoio="3 notas" />);
     expect(screen.getByText("R$ 1.200,00").className).toBe("k-numero__valor k-numero__valor--ruim");
     expect(screen.getByText("A receber").parentElement!.className).toBe("k-cartao k-numero");
-    rerender(<CartaoNumero rotulo="A receber" valor="R$ 1.200,00" carregando />);
+    rerender(<CartaoNumero rotulo="A receber" valor="R$ 1.200,00" apoio="3 notas" carregando />);
     expect(screen.queryByText("R$ 1.200,00")).toBeNull();
     const cartao = screen.getByText("A receber").parentElement!;
     expect(cartao.getAttribute("aria-busy")).toBe("true");
-    expect(cartao.querySelector(".k-esqueleto--numero")).toBeTruthy();
+    // o kit pinta a barra no lugar do valor (data-estado); as linhas sao as da forma final, e o apoio so' guarda o lugar dele
+    expect(cartao.getAttribute("data-estado")).toBe("carregando");
+    expect([...cartao.children].map(e => e.className)).toEqual(["k-numero__rotulo", "k-numero__valor", "k-numero__apoio"]);
+    expect(screen.getByText("3 notas").style.visibility).toBe("hidden");
   });
 
   it("a porta é botão com aria-pressed; a fileira conta as células", () => {

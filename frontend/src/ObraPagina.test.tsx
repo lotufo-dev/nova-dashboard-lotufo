@@ -1,9 +1,9 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
 import { ProvedorMensagens } from "./mensagemFlutuante";
-import type { Cabecalho } from "./obraDados";
+import type { Cabecalho, Ficha } from "./obraDados";
 import ObraPagina from "./ObraPagina";
 import { useRota } from "./rota";
 
@@ -97,5 +97,64 @@ describe("a página da obra no kit", () => {
   it("a falha de leitura mostra Tentar de novo", async () => {
     abrir("/obras/7", new Error("falhou"));
     expect(await screen.findByText("Não foi possível abrir a obra")).toBeTruthy();
+  });
+});
+
+describe("o nome sai na hora e nada muda de lugar depois de aparecer", () => {
+  const FICHA: Ficha = { topo: { vigente_centavos: 1000_01, medido_centavos: 500_00, saldo_centavos: 500_01, reajuste_centavos: 99_99 },
+    contrato: { original_centavos: 1000_01, original_igual: true, tas: 0, data_base: null }, ultima_medicao: null,
+    ritmo: { ritmo_centavos: null, necessario_centavos: null, competencias_restantes: null, conclusao: null, situacao: null, dias_alem: null } };
+  const EM_ABERTO = { valor_centavos: 123457, linhas: 2, a_parte_centavos: 0 };
+  const obra = (r: string) => `/api/contratos/7/${r}`;
+  /** Abre a pagina com as leituras presas; devolve quem solta a resposta de cada uma. */
+  function abrirPresa(): (caminho: string, resposta: unknown) => Promise<void> {
+    const presas = new Map<string, (v: unknown) => void>();
+    api.mockImplementation((c: string) => new Promise(ok => { presas.set(c, ok); }));
+    window.history.replaceState(null, "", "/obras/7");
+    render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+    return async (caminho, resposta) => { await act(async () => { presas.get(caminho)!(resposta); }); };
+  }
+  const resumo = () => screen.queryByRole("region", { name: "Resumo do contrato" });
+  const celulas = () => [...resumo()!.querySelectorAll(".k-numeros__grade > *")];
+
+  it("o cabeçalho basta para o nome e o caminho; o cartão do alto e o que vem embaixo esperam a ficha", async () => {
+    const soltar = abrirPresa();
+    // as leituras do alto saem juntas: nenhuma espera a outra
+    expect(api.mock.calls.map(c => c[0])).toEqual(expect.arrayContaining([obra("cabecalho"), obra("ficha"), obra("em-aberto")]));
+    await soltar(obra("cabecalho"), CAB);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("082/2025 · Ponte do Rio Exemplo");
+    expect(within(screen.getByRole("navigation", { name: "Caminho" })).getByRole("link", { name: "SINFRA" })).toBeTruthy();
+    expect(screen.getByText("Carregando a obra…")).toBeTruthy();
+    expect(resumo()).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Abas da obra" })).toBeNull();
+    await soltar(obra("ficha"), FICHA);
+    expect(screen.queryByText("Carregando a obra…")).toBeNull();
+    expect(resumo()).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Abas da obra" })).toBeTruthy();
+  });
+
+  it("a célula Em aberto guarda o lugar: a fileira não ganha célula nem linha quando o valor chega", async () => {
+    const soltar = abrirPresa();
+    await soltar(obra("cabecalho"), CAB);
+    await soltar(obra("ficha"), FICHA);
+    const forma = () => celulas().map(c => [...c.children].map(e => e.className));
+    const antes = forma(), celula = celulas().at(-1)!;
+    expect(antes).toHaveLength(5);                      // com reajuste contratado; o Em aberto e' a ultima, ja' no lugar
+    expect(celula.textContent).toContain("Em aberto");
+    expect(celula.textContent).not.toContain("—");      // a caminho nao e' "sem dado"
+    expect([celula.getAttribute("data-estado"), celula.getAttribute("aria-busy")]).toEqual(["carregando", "true"]);
+    await soltar(obra("em-aberto"), EM_ABERTO);
+    expect(forma()).toEqual(antes);
+    expect(celulas().at(-1)).toBe(celula);              // a mesma celula, sem piscar
+    expect([celula.getAttribute("data-estado"), celula.getAttribute("aria-busy")]).toEqual([null, null]);
+    expect(celula.textContent?.replace(/\s/g, " ")).toBe("Em abertoR$ 1.234,572 cobrançasAbrir no Financeiro ›");
+  });
+
+  it("a ficha que falha não segura a página: a falha no cartão, e o resto embaixo", async () => {
+    abrir("/obras/7", CAB, { [obra("em-aberto")]: EM_ABERTO });
+    expect(await screen.findByText("Não foi possível ler os números da obra.")).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Abas da obra" })).toBeTruthy();
+    expect(celulas().map(c => c.textContent?.replace(/\s/g, " "))).toEqual(
+      ["Valor vigente—", "Medido—", "Saldo a executar—", "Em abertoR$ 1.234,572 cobrançasAbrir no Financeiro ›"]);
   });
 });
