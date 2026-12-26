@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -252,3 +254,11 @@ it("ComporEmail: o catálogo aberto com o mouse já traz o endereço que estava 
   expect(aoEnviar.mock.calls[0][0].copia).toEqual(["fiscal@orgao-b.exemplo.com.br"]);
   cleanup(); api.mockReset();
 });
+
+it.each([["medicao.css", ".medicao-envio__entrada, .medicao-envio__assunto"], ["tokens.css", ".ol-entrada, .ol-assunto textarea"]])(
+  "%s: o campo que o Enviar destaca para abaixo da barra presa ao alto (77 px)", (arquivo, seletor) => {
+    const css = readFileSync(join(__dirname, arquivo), "utf8");
+    const regra = css.slice(css.indexOf(`${seletor} {`)).split("}")[0];
+    expect(css).toContain(`${seletor} {`);
+    expect(Number(regra.match(/scroll-margin-block: (\d+)px/)?.[1] ?? 0)).toBeGreaterThan(77);
+  });

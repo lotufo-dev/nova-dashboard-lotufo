@@ -96,6 +96,7 @@
 .medicao-envio__entrada, .medicao-envio__assunto {
   box-sizing: border-box; width: 100%; min-height: 32px; margin: 0; padding: 6px 0; border: 0; background: transparent;
   color: var(--ta-cinza-800); font: inherit; font-size: var(--ta-texto-14); line-height: 20px; outline: none;
+  scroll-margin-block: 96px;       /* o Enviar que volta ao campo o deixa abaixo da barra do alto, com o aviso a' vista */
 }
 .medicao-envio__assunto { resize: none; overflow: hidden; field-sizing: content; font-weight: 500; }
 .medicao-email__linha:focus-within { border-bottom-color: var(--ta-marca); }

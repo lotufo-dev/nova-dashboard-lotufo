@@ -1299,6 +1299,7 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
   border-radius: var(--raio-controle); padding: 1px 4px 1px 6px; white-space: nowrap; }
 .ol-chip__icone { color: var(--cor-texto-secundario); font-size: var(--texto-mini); }
 .ol-chip button { border: 0; background: none; cursor: pointer; color: var(--cor-tinta); font-size: var(--texto-corpo); line-height: 1; padding: 0 2px; }
+.ol-entrada, .ol-assunto textarea { scroll-margin-block: 96px; }      /* o campo a corrigir para abaixo da barra do alto */
 .ol-entrada { flex: 1; min-width: 140px; border: 0; outline: 0; font: inherit; padding: 4px 0; background: transparent; }
 .ol-cco { border: 0; background: none; color: var(--cor-tinta); font: inherit; cursor: pointer; padding: 4px 6px; border-radius: var(--raio-controle); }
 .ol-cco:hover { background: var(--cor-papel-sombreado); }
