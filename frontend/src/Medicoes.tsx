@@ -85,8 +85,8 @@ export type Medicao = {
   /** ninguem le a conversa com o orgao, ou a do espelho com o faturamento: a conta de quem enviou o ultimo e-mail parou,
    *  e a resposta nao entra */
   respostas_sem_leitura?: { nome: string; motivo: "desativada" | "desconectada" | "recusada"; de: "orgao" | "faturamento" }[] | null;
-  /** o ultimo e-mail da nota voltou como nao entregue, sem sinal de que ela chegou; `para`: o endereco que voltou,
-   *  quando o aviso diz; `parcial`: tinha outro destinatario fora da empresa */
+  /** o ultimo e-mail da nota voltou como nao entregue, sem sinal de que ela chegou; `para`: os enderecos que
+   *  voltaram, quando o aviso diz; `parcial`: algum endereco do orgao pode ter recebido */
   nota_devolvida?: { envio_id: number; para: string | null; parcial: boolean } | null;
   // #359: o aprovado mudou depois do espelho vigente (na nota emitida, o espelho nao se gera mais), ou o espelho
   // antigo nao se confere

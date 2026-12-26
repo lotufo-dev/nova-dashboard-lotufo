@@ -1,5 +1,6 @@
 """Respostas lidas pelo servidor e nas conversas da nota e do espelho (issue #957, P11 e P26)."""
 import datetime
+import json
 from pathlib import Path
 
 from app import correio, db, graph, janela_do_dia, respostas_orgao
@@ -541,3 +542,68 @@ def test_aviso_de_atraso_da_nota_nao_diz_que_ela_voltou(api, tmp_path):
     _envio_da_medicao("protocolo", "conversa-nota-1", mid)
     _resposta_simulada(tmp_path, "conversa-nota-1", de="postmaster@orgao-a.exemplo.com.br", assunto="Entrega atrasada: nota")
     assert _rodada() == 1 and _devolvidas(cl, cid)[mid] is None
+
+
+# --- quem voltou, e quem conta como o orgao ------------------------------------------------------------------------
+
+PROTOCOLO, FISCAL = "protocolo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"
+CONSORCIADA = "engenharia@consorciada.exemplo.com.br"
+
+
+def _nota_enviada(cl, cid, para, copia=(), numero=1, conversa="conversa-nota-1") -> int:
+    mid = _planilha(cl, cid, numero=numero)
+    _estado(mid, "protocolada")
+    eid = _envio_da_medicao("protocolo", conversa, mid)
+    c = db.get_conn()
+    c.execute("UPDATE envios SET para=?, copia=? WHERE id=?", (json.dumps(para), json.dumps(list(copia)), eid))
+    c.commit(); c.close()
+    return mid
+
+
+def _voltou(tmp_path, texto, nome="001", em="2026-11-10T14:00:00Z", conversa="conversa-nota-1"):
+    _resposta_simulada(tmp_path, conversa, nome=nome, de="postmaster@lotufo.com", assunto="Não entregue: nota fiscal",
+                       recebida_em=em, texto=texto)
+
+
+def _quem_voltou(cl, cid, mid):
+    x = _devolvidas(cl, cid)[mid]
+    return x and (x["para"], x["parcial"])
+
+
+def test_todos_os_enderecos_do_orgao_que_voltaram_aparecem_e_nao_e_parcial(api, tmp_path):
+    """O orgao trocou o dominio: os dois avisos somam, e a copia da empresa ou da consorciada nao entrega a nota ao orgao."""
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO, FISCAL], ["engenharia@lotufo.com", CONSORCIADA])
+    _voltou(tmp_path, f"Sua mensagem para {FISCAL} não pôde ser entregue. 550 5.1.1")
+    assert _rodada() == 1 and _quem_voltou(cl, cid, mid) == (FISCAL, True)
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1", nome="002", em="2026-11-10T14:00:05Z")
+    assert _rodada() == 1 and _quem_voltou(cl, cid, mid) == (f"{PROTOCOLO} e {FISCAL}", False)
+
+
+def test_um_aviso_so_com_varios_enderecos_soma_todos_ate_os_do_fim_do_texto(api, tmp_path):
+    """O colega vem primeiro no texto, o endereco do orgao pode vir depois do trecho guardado ou so' no link do nome; o
+    cabecalho do e-mail original, embaixo, cita quem recebeu e nao conta."""
+    cl, cid, _ = api
+    m1 = _nota_enviada(cl, cid, [PROTOCOLO, FISCAL], ["quem.saiu@lotufo.com"])
+    original = f"Cabeçalhos de mensagem originais:\nTo: {PROTOCOLO}, {FISCAL}"
+    _voltou(tmp_path, f"Não foi entregue a: quem.saiu@lotufo.com\n{'O endereço não existe. ' * 30}\nProtocolo<mailto:{PROTOCOLO}>"
+                      f"\n550 5.1.1\n{original}")
+    m2 = _nota_enviada(cl, cid, [PROTOCOLO, FISCAL], numero=2, conversa="conversa-nota-2")
+    _voltou(tmp_path, f"Não foi entregue a: {PROTOCOLO}; {FISCAL}. 550 5.4.310\n{original}", conversa="conversa-nota-2")
+    m3 = _nota_enviada(cl, cid, [PROTOCOLO, FISCAL], numero=3, conversa="conversa-nota-3")
+    _voltou(tmp_path, f"A mensagem não foi entregue. 550 5.1.1\n{original}", conversa="conversa-nota-3")
+    assert _rodada() == 3
+    assert _quem_voltou(cl, cid, m1) == (PROTOCOLO, True)
+    assert _quem_voltou(cl, cid, m2) == (f"{PROTOCOLO} e {FISCAL}", False)
+    assert _quem_voltou(cl, cid, m3) == (None, True)          # o texto nao diz quem voltou: a tela tambem nao
+
+
+def test_o_endereco_que_voltou_antes_do_reenvio_nao_conta_no_aviso_novo(api, tmp_path):
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO, FISCAL])
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1")
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="002", de="admin@lotufo.com", recebida_em="2026-11-10T15:00:00Z")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) is None
+    _voltou(tmp_path, f"Sua mensagem para {FISCAL} não pôde ser entregue. 550 5.1.1", nome="003", em="2026-11-10T15:00:30Z")
+    assert _rodada() == 1 and _quem_voltou(cl, cid, mid) == (FISCAL, True)

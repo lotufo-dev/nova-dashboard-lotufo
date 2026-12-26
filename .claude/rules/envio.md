@@ -60,7 +60,8 @@ paths:
   Esse aviso (não entregue, atraso) fica na medição com selo próprio e não é resposta: não se classifica, os anexos
   dele não viram versão nem nota, e o sino diz "E-mail não entregue" numa linha própria, com o
   próprio visto, sem dizer que alguém respondeu. O e-mail da nota que voltou também fica no alto da página da medição
-  (`respostas_orgao.notas_devolvidas`) até haver sinal de que ela chegou ou saiu de novo; o estado da medição não muda.
+  (`respostas_orgao.notas_devolvidas`) com todos os endereços de fora que voltaram
+  desde o último envio, até haver sinal de que ela chegou ou saiu de novo; o estado da medição não muda.
   Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da
   planilha anexada à mão: o leitor acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
   com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão), por isso não vira versão por
