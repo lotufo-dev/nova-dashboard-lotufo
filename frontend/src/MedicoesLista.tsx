@@ -55,7 +55,8 @@ export function useLeitura<T>(url: string | null) {
       .finally(() => { if (vivo) setLendo(false); });
     return () => { vivo = false; };
   }, [url, vez]);
-  const tentar = useCallback(() => { setErro(""); setVez(v => v + 1); }, []);
+  // a leitura que falhou recomeca do zero: os dados de outra competencia nao voltam enquanto a nova nao chega
+  const tentar = useCallback(() => { setErro(""); setDados(null); setVez(v => v + 1); }, []);
   return { dados, erro, lendo, tentar };
 }
 

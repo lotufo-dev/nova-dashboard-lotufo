@@ -239,8 +239,13 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     for (const doOutroMes of ["187.000,00", "obras já enviaram", "obras ativas", "SES-MT", "SINFRA"]) expect(pagina).not.toContain(doOutroMes);
     // as setas continuam: dá para voltar ao mês que tinha aberto ou ler de novo o que falhou
     expect((screen.getByRole("button", { name: "Próxima competência" }) as HTMLButtonElement).disabled).toBe(false);
-    falhar = false;
+    // enquanto a nova leitura não chega, os números do outro mês não voltam
+    let chegar: (m: Mes) => void = () => {};
+    api.mockImplementation(() => new Promise<Mes>(r => { chegar = r; }));
     fireEvent.click(within(alerta).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Carregando as medições")).toBeTruthy();
+    expect(texto(document.body)).not.toContain("187.000,00");
+    await act(async () => { chegar(mes("2026-10")); });
     expect(await screen.findByRole("table", { name: "Obras da competência" })).toBeTruthy();
     expect(texto(daFaixa())).toContain("3 de 4 obras já enviaram");
   });
