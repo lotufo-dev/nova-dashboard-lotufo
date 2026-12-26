@@ -237,10 +237,8 @@ def _bloqueio(ck: dict) -> str | None:
     return "Nota sem leitura confiável — " + "; ".join(ruins) if ruins else None
 
 
-def _linhas(ck: dict, cad: dict, vig: dict | None) -> list[dict]:
-    """Linhas de INFORMACOES COMPLEMENTARES: por consorciada (ordem do cadastro), depois pelo numero da nota. A nota que
-    a FRC vigente `vig` ja' traz sai com o numero como ela o imprimiu, encurtado ou nao (`_mesmas_notas`)."""
-    impressos = {(x["cnpj"], _encurtado(x["numero"])): x["numero"] for x in (json.loads(vig["notas"]) if vig else [])}
+def _linhas(ck: dict, cad: dict) -> list[dict]:
+    """Linhas de INFORMACOES COMPLEMENTARES: por consorciada (ordem do cadastro), depois pelo numero da nota."""
     ordem = {c["chave"]: i for i, c in enumerate(cad["dados"]["consorciadas"])}
     dados = {c["chave"]: c for c in cad["dados"]["consorciadas"]}
     out = []
@@ -248,9 +246,8 @@ def _linhas(ck: dict, cad: dict, vig: dict | None) -> list[dict]:
         c = dados.get(i["emissor"])
         if c is None:
             raise ValueError(f"Consorciada {i['empresa']} sem CNPJ e razão social no cadastro da FRC")
-        numero = impressos.get((c["cnpj"], _encurtado(i["numero"])), i["numero"])
-        out.append({"numero": numero, "cnpj": c["cnpj"], "razao_social": c["razao_social"],
-                    "documento_id": i["documento_id"], **i["valores"], "_ordem": (ordem[i["emissor"]], int(numero))})
+        out.append({"numero": i["numero"], "cnpj": c["cnpj"], "razao_social": c["razao_social"],
+                    "documento_id": i["documento_id"], **i["valores"], "_ordem": (ordem[i["emissor"]], int(i["numero"]))})
     out.sort(key=lambda x: x.pop("_ordem"))
     return out
 
@@ -438,14 +435,26 @@ def _no_texto(texto: str, esperado: str) -> bool:
 
 def esperados(vig: dict) -> list[str]:
     """O que a FRC `vig` (linha de `frcs`) imprime e o PDF assinado tem que trazer: numero, bruto, liquido e o numero
-    de cada nota."""
+    de cada nota, encurtado (`_no_texto_a_nota` aceita os dois jeitos de escreve-lo)."""
     return [f"{vig['numero']:05d}", _br(vig["bruto_centavos"]), _br(vig["liquido_centavos"]),
-            *(str(x["numero"]) for x in json.loads(vig["notas"]))]
+            *(_encurtado(x["numero"]) for x in json.loads(vig["notas"]))]
+
+
+def _no_texto_a_nota(texto: str, encurtado: str) -> bool:
+    """A nota no texto, com o numero encurtado ou inteiro ('2026204' ou '20260000204'): a FRC gerada aqui escreve o da
+    impressao que chegou, e a do consorcio, o que ele costuma usar. E' a mesma nota."""
+    m = re.fullmatch(r"(20\d\d)([1-9]\d{0,6})", encurtado)
+    return _no_texto(texto, encurtado) or bool(m) and _no_texto(texto, m[1] + m[2].zfill(7))
+
+
+def _notas_e_valores_no_texto(texto: str, vig: dict) -> bool:
+    _, bruto, liquido, *numeros = esperados(vig)
+    return _no_texto(texto, bruto) and _no_texto(texto, liquido) and all(_no_texto_a_nota(texto, n) for n in numeros)
 
 
 def no_texto(texto: str, vig: dict) -> bool:
     """A FRC `vig` inteira no texto (cada item de `esperados` como palavra inteira, ver `_no_texto`)."""
-    return all(_no_texto(texto, e) for e in esperados(vig))
+    return _no_texto(texto, esperados(vig)[0]) and _notas_e_valores_no_texto(texto, vig)
 
 
 def para_assinar(conn, medicao_id: int, lida: dict | None) -> int | None:
@@ -507,7 +516,7 @@ def numero_da_assinada(conn, medicao_id: int, lida: dict | None) -> int | None:
     if lida is None or lida["erro"] is not None or not (lida["texto"] or "").strip():
         return None
     vig, texto = _vigente(conn, medicao_id), lida["texto"]
-    if no_texto(texto, vig) or not all(_no_texto(texto, e) for e in esperados(vig)[1:]):
+    if no_texto(texto, vig) or not _notas_e_valores_no_texto(texto, vig):
         return None
     achados = _numeros_de_frc(texto) - {int(e) for e in esperados(vig)[3:] if e.isdigit()}
     if len(achados) != 1 or vig["numero"] in achados:
@@ -568,7 +577,7 @@ def preparar(conn, medicao_id: int, numero: int) -> dict:
     if usada:
         outra = conn.execute("SELECT * FROM medicoes WHERE id=?", (usada[0],)).fetchone()
         raise ValueError(f"FRC nº {numero} já é a da {medicoes.titulo(outra)}")
-    linhas = _linhas(ck, cad, _vigente(conn, medicao_id))
+    linhas = _linhas(ck, cad)
     tot = {k: sum(x[k] for x in linhas) for k in ("bruto", *TRIBUTOS, "retencoes", "liquido")}
     if tot["bruto"] - tot["inss"] - tot["irrf"] - tot["iss"] != tot["liquido"]:      # defesa: cada nota ja' fecha
         raise ValueError("Soma das notas não fecha: bruto − INSS − IRRF − ISS ≠ líquido")

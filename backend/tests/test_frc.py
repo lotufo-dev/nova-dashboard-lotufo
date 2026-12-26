@@ -1222,17 +1222,36 @@ def test_impressao_do_portal_nacional_nao_derruba_a_assinada(conn, usuario, cons
 
 
 def test_assinada_com_outro_numero_depois_da_impressao_do_portal_renumera(conn, usuario, consorcio14, _texto):  # noqa: F811
-    """A FRC gerada de novo imprime a nota com o numero que a vigente ja' trazia: a assinada por fora, que tem o
+    """A FRC gerada de novo pode imprimir a nota com o numero inteiro do portal: a assinada por fora, que tem o
     encurtado, serve."""
     _, mid = consorcio14
     _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
     por_fora = CARIMBO + _texto_da_frc(conn, mid).replace("00041", "00043")
     _texto(_danfse(next(x for x in NOTAS_FRC if x[0] == "beta")))
     notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("portal"), "NFSE do portal.pdf")
-    antes = [x["numero"] for x in json.loads(frc._vigente(conn, mid)["notas"])]
     assert _assinar(conn, usuario, mid, _texto, "FRC 43 por fora.pdf", texto=por_fora)["frc_renumerada"] == 43
-    assert [x["numero"] for x in json.loads(frc._vigente(conn, mid)["notas"])] == antes
     assert frc.situacao(conn, mid)["assinada"] is True
+
+
+@pytest.mark.parametrize("primeira", [_danfse, _texto_da], ids=["portal", "municipio"])
+@pytest.mark.parametrize("numero, renumerada", [("00041", None), ("00043", 43)])
+def test_assinada_do_consorcio_escreve_a_nota_do_outro_jeito(conn, usuario, consorcio14, _texto, primeira, numero, renumerada):  # noqa: F811
+    """A FRC gerada escreve a nota como a impressao que chegou, com o numero inteiro ou encurtado; a do consorcio traz o
+    outro jeito. E' a mesma nota, e a assinada serve de primeira. Outra nota continua recusada."""
+    _, mid = consorcio14
+    beta = next(x for x in NOTAS_FRC if x[0] == "beta")
+    _anexar(conn, usuario, mid, _texto, [x for x in NOTAS_FRC if x != beta])
+    _texto(primeira(beta))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("a impressao que chegou"), "NFSE.pdf")
+    inteiro, curto = str(beta[1]), frc._encurtado(beta[1])
+    daqui, dela = (inteiro, curto) if primeira is _danfse else (curto, inteiro)
+    gerada = CARIMBO + _texto_da_frc(conn, mid)
+    assert daqui in gerada and dela not in gerada
+    gerada = gerada.replace("00041", numero)
+    with pytest.raises(ValueError, match=NAO_VIGENTE.format(41)):
+        _assinar(conn, usuario, mid, _texto, "de outra nota.pdf", texto=gerada.replace(daqui, str(int(dela) + 5)))
+    r = _assinar(conn, usuario, mid, _texto, "FRC do consorcio.pdf", texto=gerada.replace(daqui, dela))
+    assert r["frc_renumerada"] == renumerada and frc.situacao(conn, mid)["assinada"] is True
 
 
 def test_impressao_com_um_centavo_de_diferenca_derruba_a_assinada(conn, usuario, consorcio14, _texto):  # noqa: F811
