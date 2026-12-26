@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 
 from app.api_auth import exigir_csrf
+from app.logs import METODO_MAX
 
 log = logging.getLogger("app.tempo_rotas")
 
@@ -86,7 +87,7 @@ class TempoDasRotas:
             status = medido.get("status", 500)   # a excecao que escapou vira 500 no servidor
             lenta = ms >= self.limite
             log.log(logging.WARNING if lenta else logging.INFO, "%s %s %s %s %d ms",
-                    "rota lenta" if lenta else "rota", scope["method"], _molde(scope), status, round(ms))
+                    "rota lenta" if lenta else "rota", scope["method"][:METODO_MAX], _molde(scope), status, round(ms))
 
 
 router = APIRouter(prefix="/api")

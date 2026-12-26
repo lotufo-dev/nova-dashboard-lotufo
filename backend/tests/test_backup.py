@@ -225,6 +225,50 @@ def test_rodada_registra_erro_da_copia_sem_derrubar(tmp_path, monkeypatch):
     assert "rede fora" in backup.ESTADO["ultima_copia_externa_erro"]
 
 
+def _presa(monkeypatch, *presas):
+    """Copia aberta em outro programa: no Windows (a producao) o unlink dela falha com acesso negado."""
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self in presas:
+            raise PermissionError(13, "Permission denied", str(self))
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+
+def test_copia_antiga_presa_nao_impede_a_rodada_nem_a_limpeza_das_outras(tmp_path, monkeypatch, caplog):
+    origem, destino, fora = _origem(tmp_path), tmp_path / "backups", tmp_path / "externo"
+    destino.mkdir()
+    for i in range(50):
+        (destino / f"dashboard-20260101-{i:06d}.db").write_bytes(b"velho")
+    presa = destino / "dashboard-20260101-000000.db"
+    with monkeypatch.context() as m:
+        _presa(m, presa)
+        backup.rodada(origem, destino, fora)
+    assert backup.ESTADO["ultimo_snapshot_erro"] is None
+    assert len(list(fora.glob("dashboard-*.db"))) == 1            # a copia para fora saiu
+    assert presa.exists() and presa.name in caplog.text
+    assert len(list(destino.glob("dashboard-*.db"))) == 48 + 1    # as outras antigas sairam
+    time.sleep(1.1)  # o carimbo do nome e' por segundo
+    backup.rodada(origem, destino, fora)                          # solta: sai na rodada seguinte
+    assert not presa.exists() and len(list(destino.glob("dashboard-*.db"))) == 48
+
+
+def test_copia_externa_antiga_presa_nao_vira_erro_da_copia(tmp_path, monkeypatch):
+    origem, fora = _origem(tmp_path), tmp_path / "externo"
+    fora.mkdir()
+    for d in range(1, 29):
+        (fora / f"dashboard-202001{d:02d}-030000.db").write_bytes(b"x")
+        (fora / f"dashboard-202001{d:02d}-030000.db.sha256").write_text("x", encoding="utf-8")
+    presa = fora / "dashboard-20200101-030000.db"
+    _presa(monkeypatch, presa)
+    backup.rodada(origem, tmp_path / "backups", fora)
+    assert backup.ESTADO["ultima_copia_externa_erro"] is None
+    assert presa.exists() and (fora / f"{presa.name}.sha256").exists()   # o par continua inteiro
+    assert not (fora / "dashboard-20200102-030000.db").exists()          # as outras fora da retencao sairam
+
+
 # --- arquivos ao lado do banco (issue #55): notas, espelhos, modelos e evidencias -----
 
 @pytest.fixture(autouse=True)
