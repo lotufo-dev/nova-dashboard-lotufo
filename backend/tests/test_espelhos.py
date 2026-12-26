@@ -1701,3 +1701,17 @@ def test_espelho_do_projeto_com_o_reajuste_dele_se_gera_de_novo_depois_da_execuc
                                        "WHERE em.espelho_id=?", (v2,))} == {"projeto", "reajuste"}
     assert conn.execute("SELECT COUNT(*) FROM medicoes WHERE tipo='reajuste'").fetchone()[0] == 1
     assert tuple(conn.execute("SELECT * FROM medicoes WHERE id=?", (exe,)).fetchone()) == antes
+
+
+def test_execucao_prevista_com_baixa_nao_toma_o_reajuste_do_projeto(ambiente_projeto):
+    conn, u, cid = ambiente_projeto
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado) "
+                 "VALUES (?,4,'execucao','2026-10','prevista')", (cid,))
+    conn.commit()
+    com_reajuste = {"projeto": 60_000_01, "reajuste": 1_234_57}
+    with pytest.raises(ValueError, match="acompanha a medição 4 de execução"):
+        espelhos.previa(conn, cid, 4, "2026-10", com_reajuste)
+    medicoes.dar_baixa(conn, u["id"], conn.execute("SELECT id FROM medicoes").fetchone()[0], "a obra não mediu no mês")
+    espelhos.gerar(conn, u, cid, 4, "2026-10", com_reajuste)
+    assert [tuple(r) for r in conn.execute("SELECT tipo, valor_protocolado_centavos FROM medicoes ORDER BY tipo")] == [
+        ("execucao", None), ("projeto", 60_000_01), ("reajuste", 1_234_57)]

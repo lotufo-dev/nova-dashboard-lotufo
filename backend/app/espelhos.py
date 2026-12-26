@@ -113,9 +113,12 @@ def _existentes(conn, contrato_id, numero, competencia, principal: str | None = 
 def _reajuste_e_da_execucao(conn, contrato_id: int, numero: int, competencia: str, tipos) -> bool:
     """O projeto sai neste espelho sem a execucao de mesmo nº e competencia, que existe: o reajuste desse nº e mes e'
     o par da execucao (#951, a regra da planilha/carta em `medicao_planilhas.reajuste_do_numero`). O que ja' esta' com o
-    projeto, sem a execucao, no espelho vigente e' do projeto: gerar de novo e' a versao nova do mesmo par."""
-    if (_principal(tipos) != "projeto"
-            or medicao_planilhas.execucao_do_mesmo_numero(conn, contrato_id, numero, competencia) is None):
+    projeto, sem a execucao, no espelho vigente e' do projeto: gerar de novo e' a versao nova do mesmo par. A execucao
+    prevista com baixa nao mediu e nao tem par."""
+    if _principal(tipos) != "projeto":
+        return False
+    exe = medicao_planilhas.execucao_do_mesmo_numero(conn, contrato_id, numero, competencia)
+    if exe is None or exe["id"] in medicoes.ids_com_baixa(conn):
         return False
     r = medicoes.reajuste_da_chave(conn, contrato_id, numero, competencia, "projeto")
     juntos = [ms for ms in _medicoes_por_espelho(conn, contrato_id, numero).values() if r and r["id"] in {m["id"] for m in ms}]
