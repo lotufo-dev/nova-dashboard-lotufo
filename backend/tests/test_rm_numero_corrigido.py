@@ -1,0 +1,159 @@
+"""O PDF da nota e o lancamento dela no RM sao a mesma nota (docs/adr/0005: o PDF anexado, confirmado pelo RM pelo
+numero). Quando eles se desencontram (o numero foi digitado errado no RM e corrigido depois, ou o lancamento foi refeito
+na hora em que o PDF entrou), a rodada junta os dois: uma linha so', e o dinheiro conta uma vez."""
+import datetime
+import json
+
+import pytest
+
+from app import a_receber, auditoria, correcao_medicoes, fechamento, medicoes, notas, sincronizacao_rm
+from tests.conftest import _pdf_com_texto
+from tests.test_nota_partilhada import _liberar
+from tests.test_notas import _nota_como, _texto                                  # noqa: F401
+from tests.test_rm import _baixa, _nf, _obra_com_centro, conn, espelho_consorcio  # noqa: F401
+from tests.test_rm import _medicao
+from tests.test_rm_excluidos import _rodada
+from tests.test_rm_uma_obra_nao_para_as_outras import _dia, _protocolar, obra_propria  # noqa: F401
+
+VALOR = 71919073                       # centavo impar, o do espelho da `obra_propria`
+USUARIO = {"id": 1, "email": "u@l.com"}
+EMISSAO = "2026-07-15T00:00:00-04:00"  # a data que o PDF de `_nota_como` traz
+
+
+def _lancada(idmov, numero, **extra):
+    return _nf(idmov, VALOR / 100, numero=f"{numero:09d}", centro_custo="9.001.001", emissao=EMISSAO, **extra)
+
+
+def _aberto(idlan, idmov):
+    return _baixa(idlan, idmov, 650000.03, 0.0, 0)
+
+
+def _pago(idlan, idmov):
+    return _baixa(idlan, idmov, 650000.03, 650000.03, 1, _dia("2026-09-10"))
+
+
+def _anexar(conn, mid, texto, numero=3106):
+    """Arrasta na medicao o PDF da nota, com os valores da saida do espelho."""
+    texto(_nota_como(notas._espelho_vigente(conn, mid)["saidas"][0], numero))
+    return notas.anexar_pdf(conn, USUARIO, mid, _pdf_com_texto(f"NFS {numero}"), f"NFS {numero}.pdf")
+
+
+def _ativas(conn, numero=3106):
+    return [(r["idmov"], r["confirmacao"], r["documento_id"] is not None) for r in conn.execute(
+        "SELECT * FROM notas_fiscais WHERE numero_int=? AND situacao='ativa' ORDER BY id", (numero,))]
+
+
+def _dinheiro(conn, mid):
+    """(protocolado, recebido, em aberto) desta medicao no Financeiro."""
+    _liberar(conn)
+    hoje = datetime.date(2026, 10, 20)
+    linha = next(x for m in fechamento.fechamento(conn, hoje)["meses"] for o in m["obras"] for x in o["medicoes"]
+                 if x["medicao_id"] == mid)
+    aberto = sum(e["valor_centavos"] for g in a_receber.a_receber(conn, hoje)["contratantes"] for e in g["linhas"]
+                 if e["medicao_id"] == mid)
+    return linha["protocolado_centavos"], linha["recebido_centavos"], aberto
+
+
+def test_pdf_antes_e_numero_corrigido_no_rm_depois_fica_uma_nota_so_e_a_medicao_recebe(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    mid, _ = obra_propria
+    doc = _anexar(conn, mid, _texto)["documento_id"]
+    _protocolar(conn, mid, "2026-07-20")
+    _rodada(conn, tmp_path, [_lancada(7, 3160)], [_aberto(1, 7)])                       # trocado: 3160
+    assert _ativas(conn) == [(None, "aguardando_rm", True)]
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_aberto(1, 7)])                       # corrigido
+    assert _ativas(conn) == [(7, "confirmada", True)]
+    assert _dinheiro(conn, mid) == (VALOR, 0, VALOR)
+    r = _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
+    assert (r["estado"], r["recebimentos"]) == ("success", 1), r
+    assert medicoes.detalhe(conn, mid)["estado"] == "recebida" and _dinheiro(conn, mid) == (VALOR, VALOR, 0)
+    assert doc not in notas.documentos_inativos(conn, mid)              # o PDF continua valendo no envio
+    assert [n["idmov"] for n in sincronizacao_rm.reconciliacao(conn)["nfs_sem_medicao"]] == [1]    # so' a de fora das obras
+    assert auditoria.verificar_cadeia(conn)
+    # nada se apaga: a linha do PDF fica, fora da conta, com o que ela era na auditoria
+    antes = json.loads(conn.execute("SELECT antes FROM audit_log WHERE acao='nota.juntada'").fetchone()[0])
+    assert conn.execute("SELECT situacao, numero FROM notas_fiscais WHERE id=?", (antes["nota_id"],)).fetchone()[:] == (
+        "substituida", "3106")
+    assert correcao_medicoes._nota_da_operacao(conn, {"nf": 3106})["idmov"] == 7       # o numero acha so' a que conta
+    assert [n["idmov"] for n in correcao_medicoes._notas(conn, 1, "3106", so_ativas=False)] == [7]
+    # anexar o PDF de novo nao cria outra
+    _anexar(conn, mid, _texto)
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
+    assert _ativas(conn) == [(7, "confirmada", True)] and _dinheiro(conn, mid) == (VALOR, VALOR, 0)
+
+
+def test_rm_com_numero_errado_antes_do_pdf_destrava_o_passo_notas_quando_corrigido(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    mid, _ = obra_propria
+    _rodada(conn, tmp_path, [_lancada(7, 3160)], [_aberto(1, 7)])                       # liga pelo valor
+    _anexar(conn, mid, _texto)
+    assert "A NF 3106 não corresponde" in medicoes.detalhe(conn, mid)["notas_a_validar_mensagens"][0]
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_aberto(1, 7)])
+    assert notas.a_validar(conn, mid) == [] and _ativas(conn) == [(7, "confirmada", True)]
+    assert not [a for a in notas.avisos(conn) if a["medicao_id"] == mid]
+    assert [(n["idmov"], n["regra"]) for n in medicoes.detalhe(conn, mid)["notas"]] == [(7, "pdf")]
+    _protocolar(conn, mid, "2026-07-20")
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
+    assert medicoes.detalhe(conn, mid)["estado"] == "recebida" and _dinheiro(conn, mid) == (VALOR, VALOR, 0)
+
+
+def test_pdf_anexado_enquanto_o_rm_refaz_o_lancamento_fica_com_o_lancamento_novo(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    """O faturamento apaga o lancamento e o refaz igual; por duas rodadas os dois contam aqui. O PDF anexado nesse
+    intervalo se junta ao que ficou."""
+    mid, _ = obra_propria
+    for _ in range(2):
+        _rodada(conn, tmp_path, [_lancada(7, 3106)], [_aberto(1, 7)])
+    _rodada(conn, tmp_path, [_lancada(8, 3106)], [_aberto(2, 8)])
+    _anexar(conn, mid, _texto)
+    _protocolar(conn, mid, "2026-07-20")
+    for _ in range(3):
+        _rodada(conn, tmp_path, [_lancada(8, 3106)], [_pago(2, 8)])
+    assert _ativas(conn) == [(8, "confirmada", True)]
+    assert medicoes.detalhe(conn, mid)["estado"] == "recebida" and _dinheiro(conn, mid) == (VALOR, VALOR, 0)
+
+
+def test_mesma_nota_ja_somada_duas_vezes_na_medicao_volta_a_ser_uma(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    """O banco que ja' tem o par desencontrado, com o PDF nas duas linhas (anexado de novo pela dica da Conferencia)."""
+    mid, _ = obra_propria
+    a = _anexar(conn, mid, _texto)
+    _protocolar(conn, mid, "2026-07-20")
+    _rodada(conn, tmp_path, [_lancada(7, 3160)], [_aberto(1, 7)])
+    conn.execute("UPDATE notas_fiscais SET numero='000003106', numero_int=3106 WHERE idmov=7"); conn.commit()
+    b = _anexar(conn, mid, _texto)
+    assert a["nota_id"] != b["nota_id"] and _dinheiro(conn, mid)[0] == 2 * VALOR
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
+    assert _ativas(conn) == [(7, "confirmada", True)]
+    assert medicoes.detalhe(conn, mid)["estado"] == "recebida" and _dinheiro(conn, mid) == (VALOR, VALOR, 0)
+
+
+def test_validar_e_a_resposta_do_faturamento_seguem_com_a_nota_juntada(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    mid, _ = obra_propria
+    nota = _anexar(conn, mid, _texto)["nota_id"]
+    conn.execute("UPDATE notas_fiscais SET validada_em='2026-07-16 10:00:00', validada_por=1 WHERE id=?", (nota,))
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys=OFF")            # a resposta em si nao importa aqui
+    conn.execute("INSERT INTO medicao_resposta_notas (resposta_id, medicao_id, nome, nota_id) VALUES (1, ?, 'a.pdf', ?)", (mid, nota))
+    conn.commit()
+    _rodada(conn, tmp_path, [_lancada(7, 3160)], [])
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [])
+    n = conn.execute("SELECT id, validada_em, validada_por FROM notas_fiscais WHERE idmov=7").fetchone()
+    assert (n["validada_em"], n["validada_por"]) == ("2026-07-16 10:00:00", 1)
+    assert conn.execute("SELECT nota_id FROM medicao_resposta_notas").fetchone()[0] == n["id"]
+
+
+@pytest.mark.parametrize("caso", ["ligada a outra medicao", "dois lancamentos", "outro valor e outra data"])
+def test_sem_certeza_de_que_e_a_mesma_nota_nada_se_junta(conn, tmp_path, obra_propria, _texto, caso):  # noqa: F811
+    mid, _ = obra_propria
+    _anexar(conn, mid, _texto)
+    _rodada(conn, tmp_path, [_lancada(7, 3160)], [])
+    nfs = [_lancada(7, 3106)]
+    if caso == "ligada a outra medicao":
+        outra = _medicao(conn, _obra_com_centro(conn, "2.001.077"), 3, VALOR)
+        sincronizacao_rm.alocar(conn, 1, conn.execute("SELECT id FROM notas_fiscais WHERE idmov=7").fetchone()[0], outra,
+                                "manual", None, "pdf")
+    elif caso == "dois lancamentos":
+        nfs.append(_lancada(8, 3106))
+        _rodada(conn, tmp_path, [_lancada(7, 3160), _lancada(8, 3161)], [])
+    else:
+        nfs = [_nf(7, 100.01, numero="000003106", centro_custo="9.001.001", emissao=_dia("2026-08-20"))]
+    assert _rodada(conn, tmp_path, nfs, [])["estado"] == "success"
+    assert (None, "aguardando_rm", True) in _ativas(conn) and len(_ativas(conn)) == len(nfs) + 1
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE acao='nota.juntada'").fetchone()[0] == 0

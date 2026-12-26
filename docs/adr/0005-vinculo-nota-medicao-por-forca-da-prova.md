@@ -83,6 +83,20 @@ Há nota que fatura duas ou mais medições. O vínculo era sempre da nota intei
   pela saída do espelho, inteira. A nota partilhada que o RM deixa de devolver e volta a devolver não tem o vínculo
   refeito sozinha (`docs/adr/0006`): religa-se pela correção de cadastro.
 
+## O PDF e o lançamento da mesma nota viram uma linha só (26/12/2026)
+
+O RM que chega com o número da nota confirma a linha do PDF. O par se desencontrava quando o número só ficava certo
+depois (digitado errado no RM e corrigido) ou quando o PDF entrava enquanto o lançamento era refeito: a mesma nota
+ficava em duas linhas, e a medição paga seguia em aberto ou contava em dobro. Decidimos que a sincronização junta as
+duas pela mesma prova da confirmação (coligada e número, com a emissão ou o valor iguais), quando há um lançamento
+ativo só (`sincronizacao_rm.juntar_pdf_ao_lancamento`).
+
+- Fica a linha do RM, que tem os títulos; ela recebe o PDF, o "Validar" e a medição em que o PDF foi anexado. A linha
+  do PDF não se apaga: fica como substituída, fora de toda conta, com o que ela era na auditoria (`nota.juntada`).
+- Não junta o lançamento já ligado a outra medição, a nota partilhada nem o número com dois lançamentos ativos: quem
+  decide é a pessoa.
+- Vale também para os pares desencontrados antes desta regra, na primeira sincronização depois dela.
+
 ## Consequências
 
 - Duas notas ativas com o mesmo valor para a mesma saída, ou para a mesma medição sem espelho, ficam soltas e a

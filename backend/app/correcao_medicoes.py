@@ -208,7 +208,9 @@ def _coligada(conn, m, op: dict) -> int:
 
 def _notas(conn, coligada: int, nf: str, so_ativas: bool) -> list:
     numero = int(nf) if nf.isdigit() and len(nf) <= 18 else None
-    return conn.execute("SELECT * FROM notas_fiscais WHERE coligada=? AND (numero=? OR numero_int=?)"
+    # a 'substituida' e' a linha do PDF ja' juntada ao lancamento do RM (`sincronizacao_rm.juntar_pdf_ao_lancamento`)
+    return conn.execute("SELECT * FROM notas_fiscais WHERE coligada=? AND (numero=? OR numero_int=?) "
+                        "AND situacao<>'substituida'"
                         + (" AND situacao='ativa'" if so_ativas else ""), (coligada, nf, numero)).fetchall()
 
 
@@ -1187,7 +1189,7 @@ def _nota_da_operacao(conn, op: dict):
     else:
         numero = int(nf) if nf.isdigit() and len(nf) <= 18 else None
         achadas = [n for n in conn.execute(f"SELECT * FROM notas_fiscais WHERE {onde}(numero=? OR numero_int=?) "
-                                           "ORDER BY id", (*args, nf, numero))
+                                           "AND situacao<>'substituida' ORDER BY id", (*args, nf, numero))
                    if serie is None or _mesma_serie(n["serie"], serie)]
         rotulo = f"NF {nf}" + (f" série {serie}" if serie is not None else "")
     if not achadas:

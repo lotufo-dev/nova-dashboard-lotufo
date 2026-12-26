@@ -200,6 +200,63 @@ def _upsert_baixa(conn, linha: dict) -> None:
          int(linha.get("STATUSLAN") or 0), rm.data(bruta), str(bruta) if bruta is not None else None))
 
 
+# O que o PDF disse da nota e o que as pessoas fizeram com ela: vai inteiro para o lancamento do RM na juncao
+_DO_PDF = ("documento_id", "prestador_cnpj", "tomador_cnpj", "competencia", "municipio", "natureza_lida",
+           "numero_medicao_lido", "valor_pdf_centavos", "iss_centavos", "inss_centavos", "irrf_centavos", "ibs_centavos",
+           "cbs_centavos", "liquido_centavos", "leitura", "justificativa", "validada_em", "validada_por")
+MOTIVO_JUNTADA = "Mesma nota do lançamento no RM"
+
+
+def juntar_pdf_ao_lancamento(conn) -> int:
+    """A nota do PDF que ainda espera o RM e o lancamento do RM com o numero dela, em duas linhas, sao a mesma nota
+    (docs/adr/0005). O RM que chega com o numero certo ja' confirma a linha do PDF (`_confirmar_nota_do_pdf`); sobram
+    duas quando o numero foi corrigido no RM depois, ou quando o PDF entrou enquanto o lancamento era refeito. A mesma
+    prova de la': coligada e numero, com a emissao ou o valor iguais, e um lancamento ativo so'.
+
+    Fica a linha do RM, que tem os titulos: ela recebe o PDF, o "Validar" e a medicao em que o PDF foi anexado. A do PDF
+    nao se apaga: vira 'substituida', sem numero de casamento nem documento, com o que ela era na auditoria. Nao junta (e
+    as duas ficam como estao) o lancamento ligado a outra medicao nem nota partilhada: quem decide e' a pessoa. Roda na
+    rodada, antes do casador, e alcanca tambem os pares desencontrados antes. Devolve quantas juntou."""
+    from app import notas   # import local: notas importa este modulo
+    vinculos = "SELECT * FROM nf_alocacoes WHERE nota_id=? AND desfeita_em IS NULL ORDER BY id"
+    n = 0
+    for pdf in conn.execute("""SELECT * FROM notas_fiscais WHERE idmov IS NULL AND documento_id IS NOT NULL
+                               AND numero_int IS NOT NULL AND situacao='ativa' ORDER BY id""").fetchall():
+        do_rm = conn.execute("""SELECT * FROM notas_fiscais WHERE coligada=? AND numero_int=? AND idmov IS NOT NULL
+                                AND situacao='ativa' AND (emissao=? OR valor_centavos=?)""",
+                             (pdf["coligada"], pdf["numero_int"], pdf["emissao"], pdf["valor_centavos"])).fetchall()
+        a_pdf = conn.execute(vinculos, (pdf["id"],)).fetchall()
+        if len(do_rm) != 1 or len(a_pdf) != 1:
+            continue
+        rm_, a, a_rm = do_rm[0], a_pdf[0], conn.execute(vinculos, (do_rm[0]["id"],)).fetchall()
+        if (any(x["medicao_id"] != a["medicao_id"] or x["partilhada"] for x in a_rm) or a["partilhada"]
+                or (rm_["documento_id"] is not None and not a_rm)):
+            continue
+        if rm_["documento_id"] is None:
+            conn.execute(f"UPDATE notas_fiscais SET {', '.join(f'{c}=?' for c in _DO_PDF)}, confirmacao=?, "
+                         "confirmada_em=datetime('now') WHERE id=?",
+                         (*(pdf[c] for c in _DO_PDF),
+                          "confirmada" if pdf["valor_pdf_centavos"] == rm_["valor_centavos"] else "divergente", rm_["id"]))
+        for x in (*a_pdf, *a_rm):
+            conn.execute("UPDATE nf_alocacoes SET desfeita_em=datetime('now'), motivo_desfazer=? WHERE id=?",
+                         (MOTIVO_JUNTADA, x["id"]))
+        conn.execute("UPDATE notas_fiscais SET situacao='substituida', numero_int=NULL, documento_id=NULL WHERE id=?", (pdf["id"],))
+        conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem, confianca, regra) "
+                     "VALUES (?,?,?,?,?,?)", (a["medicao_id"], rm_["id"], rm_["valor_centavos"], a["origem"], a["confianca"],
+                                              a["regra"]))
+        conn.execute("UPDATE medicao_resposta_notas SET nota_id=? WHERE nota_id=?", (rm_["id"], pdf["id"]))
+        difs = notas.conferencias_atuais(conn, a["medicao_id"]).get(rm_["id"], [])
+        conn.execute("UPDATE notas_fiscais SET conferencia=? WHERE id=?", (json.dumps(difs), rm_["id"]))
+        auditoria.registrar(conn, None, "nota.juntada", "medicao", a["medicao_id"],
+                            {"nota_id": pdf["id"], "documento_id": pdf["documento_id"], "valor_centavos": pdf["valor_centavos"],
+                             "emissao": pdf["emissao"], "vinculos_desfeitos": [x["id"] for x in (*a_pdf, *a_rm)]},
+                            {"nota_id": rm_["id"], "numero": rm_["numero"], "coligada": rm_["coligada"], "idmov": rm_["idmov"],
+                             "valor_centavos": rm_["valor_centavos"], "motivo": MOTIVO_JUNTADA})
+        notas.fechar_se_completa(conn, None, a["medicao_id"])
+        n += 1
+    return n
+
+
 # --------------------------------------------------------------- alocacoes
 
 def partes_da_nota(conn, nota_id: int, total: int) -> dict[int, int]:
@@ -1840,6 +1897,8 @@ def sincronizar(conn: sqlite3.Connection, cliente, disparo: str = "manual") -> d
             # Issue #755: o que o RM deixou de devolver sai da conta ANTES do casador e dos recebimentos desta rodada
             resumo["vinculos_refeitos"] = len(refeitos)
             resumo.update(_marcar_excluidos(conn, rodada_id, nfs, baixas))
+            # o PDF e o lancamento da mesma nota viram um so' antes do casador: o documento vale mais que o valor
+            resumo["notas_juntadas"] = juntar_pdf_ao_lancamento(conn)
             # Uma vez por rodada: quais coligadas cadastram centro (gatilho do modo estrito) e as
             # candidatas por coligada (cache, limpo a cada alocacao).
             coligadas_com_centro = _coligadas_com_centro(conn)
