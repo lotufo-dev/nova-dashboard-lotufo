@@ -461,6 +461,16 @@ describe("Envio da nota no kit", () => {
     expect(aoMudar).not.toHaveBeenCalled();
   });
 
+  it("a conexão que cai durante o envio: o e-mail pode ter saído, e a janela diz isso enquanto a página confere", async () => {
+    responder(det({ pendencias: [] }), c => (c === "/api/notas/envio/7/enviar" ? new ApiErro(0, "Sem conexão com o servidor.") : undefined));
+    const { aoMudar } = montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    expect(await within(confirmacao()).findByText("A resposta do servidor não chegou, e o e-mail pode ter saído. Confira a caixa de Enviados antes de enviar novamente.")).toBeTruthy();
+    // a pagina le tudo de novo: se a nota saiu, o passo vira "feito"; nada e' dado como enviado aqui
+    expect(aoMudar.mock.calls).toEqual([[]]);
+  });
+
   it("o que falta mudou no servidor: a lista nova toma o lugar e nada é dado como enviado", async () => {
     const NOVA = [FALTA, "Alfa: CND Federal fora do envio"];
     responder(det(), caminho => {
@@ -1078,6 +1088,7 @@ describe("Envio da nota no kit", () => {
     const antes = lidos();
     await act(async () => pedidos[0].responder({ conferencia: { situacao: "conferindo" } }));
     expect(screen.getByText("Carta assinada anexada.").closest("[role=status]")!.textContent).toContain("medicao.pdf");
+    expect(screen.queryByText("Espere a carta que está subindo.")).toBeNull();
     expect(lidos()).toBe(antes + 1);
   });
 
@@ -1271,15 +1282,21 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Tentar novamente" }));
     expect(recarregarEnvios).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Tentar novamente" }).getAttribute("aria-busy")).toBe("true");
-    const passo = (erro: string) => (
-      <EnvioNotaTa envios={[PRONTO]} erro={erro} medicaoId={10} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={recarregarEnvios} aoAnexarItem={() => {}}
+    // como o `useEnvios` faz: a leitura que falha traz o erro e a lista vazia
+    const passo = (envios: Envio[], erro = "", medicaoId = 10) => (
+      <EnvioNotaTa envios={envios} erro={erro} medicaoId={medicaoId} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={recarregarEnvios} aoAnexarItem={() => {}}
         aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{email => <>{email}</>}</EnvioNotaTa>);
     await act(async () => ler());
-    rerender(passo(""));
+    rerender(passo([PRONTO]));
     fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "Escrito pela pessoa" } });
-    rerender(passo("Servidor reiniciando"));
+    rerender(passo([], "Servidor reiniciando"));
     expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Escrito pela pessoa");
-    expect(screen.getByRole("alert").textContent).toContain("Servidor reiniciando");
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível atualizar o envio da nota.");
+    expect(screen.queryByText(/não aparece em Notas a enviar/)).toBeNull();
+    // o que se guardou e' desta medicao: na de outra, so' a falha
+    rerender(passo([], "Servidor reiniciando", 99));
+    expect(screen.queryByLabelText("Assunto")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível ler o envio da nota.");
   });
 
   it("nota divergente: a tabela espelho x nota, sem motivo escrito (#996: a nota validada não pede texto)", async () => {

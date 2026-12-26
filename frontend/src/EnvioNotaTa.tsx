@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { api, ApiErro, comPontoFinal } from "./api";
 import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
 import { PODE_SAIR, ProgressoEnvio, useAndamento } from "./AndamentoEnvio";
@@ -86,6 +86,8 @@ function assinaturaAnexos(anexos: { nome: string; tamanho: number }[]): string {
 
 /** O pedido saiu e a resposta nao chegou (a rede caiu, o servidor reiniciou): nao se sabe se o servidor fez. */
 const semResposta = (x: unknown) => x instanceof ApiErro && x.status === 0;
+const ESPERE_A_CARTA = "Espere a carta que está subindo.";
+const SEM_RESPOSTA_DO_EMAIL = "A resposta do servidor não chegou, e o e-mail pode ter saído. Confira a caixa de Enviados antes de enviar novamente.";
 
 const JUSTIFICATIVA_CURTA = `Escreva a justificativa, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`;
 const AJUDA_JUSTIFICATIVA = `${MIN_JUSTIFICATIVA} caracteres ou mais`;
@@ -227,14 +229,18 @@ type Props = {
 };
 
 export default function EnvioNotaTa({ envios: lista, envio, erro = "", medicaoId, children, ...resto }: Props) {
-  const envios = lista !== undefined ? lista : envio ? [envio] : null;
+  const lidos = useMemo(() => (lista !== undefined ? lista : envio ? [envio] : null), [lista, envio]);
+  // a releitura que falha traz a lista vazia (`useEnvios`): o passo segue com a ultima que se leu desta medicao e a falha
+  // fica no alto. Desmonta-lo levaria o e-mail que a pessoa escrevia e o motivo do arquivo que ela acabou de mandar
+  const [ultima, setUltima] = useState<{ medicaoId?: number; envios: Envio[] } | null>(null);
+  if (!erro && lidos && ultima?.envios !== lidos) setUltima({ medicaoId, envios: lidos });
+  const envios = !erro ? lidos : ultima?.medicaoId === medicaoId ? ultima?.envios ?? null : null;
   const [escolhido, setEscolhido] = useState<string | null>(null);
   const [lendo, setLendo] = useState(false);
   const reler = () => { setLendo(true); void resto.recarregarEnvios().finally(() => setLendo(false)); };
-  const falha = erro && <Falha titulo={`Não foi possível ${envios ? "atualizar" : "ler"} o envio da nota.`} aoTentar={reler} tentando={lendo}>{erro}</Falha>;
+  const falha = erro && <Falha titulo={`Não foi possível ${envios?.length ? "atualizar" : "ler"} o envio da nota.`} aoTentar={reler} tentando={lendo}>{erro}</Falha>;
 
-  // com os envios ja' lidos, a releitura que falha e' um aviso no alto: desmontar o passo levaria o e-mail que se escreveu
-  if (falha && envios === null) return <>{children(falha, null)}</>;
+  if (falha && !envios?.length) return <>{children(falha, null)}</>;
   if (envios === null) return <>{children(<Carregando rotulo="Lendo o envio da nota…" />, null)}</>;
   if (envios.length === 0) {
     return <>{children(<Nota>Esta medição não aparece em Notas a enviar: confira se a obra tem o órgão no cadastro.</Nota>, null)}</>;
@@ -457,7 +463,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
         setConfirmar(null); recusar("enviar", x); await carregar(); return;
       }
       if (envioReservado(x)) { setConfirmar(null); recusar("enviar", x); return; }
-      setErroJanela(mensagem(x));
+      setErroJanela(semResposta(x) ? SEM_RESPOSTA_DO_EMAIL : mensagem(x));
+      if (semResposta(x)) aoMudar();            // a pagina le tudo de novo: se a nota saiu, o passo vira "feito"
       return;
     }
     setFazendo(null);
@@ -572,7 +579,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   async function anexarAssinada(arquivos: File[]) {
     const [f] = arquivos;
     if (!f || pid === null) return;
-    const motivo = cartaAssinada.enviando ? "Espere a carta que está subindo." : arquivos.length > 1 ? "Solte uma carta assinada por vez."
+    const motivo = cartaAssinada.enviando ? ESPERE_A_CARTA : arquivos.length > 1 ? "Solte uma carta assinada por vez."
       : ehPdf(f) ? "" : `Somente PDF: ${f.name}`;
     cartaAssinada.esquecer();
     setRecusa(motivo ? { de: "assinada", motivo } : null);
@@ -586,7 +593,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       } catch (x) {
         if (envioReservado(x)) recusar("assinada", x);
         if (mensagem(x) !== SEM_RESPOSTA_DO_ENVIO) return;      // sem a resposta, pode ter entrado: a releitura diz
-      }
+      } finally { setRecusa(r => (r?.motivo === ESPERE_A_CARTA ? null : r)); }
       await carregar();
     });
   }
