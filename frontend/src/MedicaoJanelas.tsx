@@ -3,6 +3,7 @@ import { api, apiForm, baixarArquivoForm, mensagemDeErro } from "./api";
 import {
   avisosDasAncoras, formulario, PAPEIS, RODAPE, ROTULO_MOTIVO, ROTULO_PAPEL, SEM_NOMES, URL_BASE as URL_ANCORAS, type Motivo, type PaginaAncora, type Papel,
 } from "./ancoras";
+import { FalhaAoBaixar, useBaixar } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { contar } from "./formato";
 import type { Reserva } from "./LiberarEnvio";
@@ -459,8 +460,8 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
   const [abertos, setAbertos] = useState<Set<number>>(new Set());
   const [marcar, setMarcar] = useState<Set<number>>(new Set());
   const [desmarcar, setDesmarcar] = useState<Set<number>>(new Set());
-  const [baixando, setBaixando] = useState(false);
   const [erro, setErro] = useState("");
+  const pdf = useBaixar();
 
   // so' os papeis marcados e com nome entram no pedido (o servidor ignora o nome vazio)
   const efetivos = Object.fromEntries(PAPEIS.map(p => [p.chave, marcados[p.chave] ? nomes[p.chave] : ""])) as Record<Papel, string>;
@@ -489,9 +490,12 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
 
   function adicionar(novos: File[]) {
     const so = novos.filter(a => a.type === "application/pdf" || a.name.toLowerCase().endsWith(".pdf"));
-    if (!so.length) { setErro("Escolha arquivos PDF."); return; }
-    setPdfs(atual => [...atual, ...so.map(arquivo => ({ arquivo, n: ++seq.current }))]);
-    invalidar();
+    if (so.length) {
+      setPdfs(atual => [...atual, ...so.map(arquivo => ({ arquivo, n: ++seq.current }))]);
+      invalidar();
+    }
+    const fora = novos.filter(a => !so.includes(a)).map(a => a.name);
+    if (fora.length) setErro(`Somente PDF: ${fora.join(", ")}`);
   }
   function tirar(n: number) {
     setPdfs(atual => atual.filter(p => p.n !== n));
@@ -522,12 +526,13 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
   const avisos = linhas.length && linhas.every(l => l.paginas)
     ? avisosDasAncoras(linhas.flatMap(l => l.paginas!), PAPEIS.filter(p => efetivos[p.chave].trim()).map(p => p.chave)) : [];
 
-  async function baixar() {
-    setBaixando(true); setErro("");
-    try {
-      await baixarArquivoForm(`${URL_ANCORAS}/pdf`, formulario(pdfs.map(p => p.arquivo), efetivos, [...marcar], [...desmarcar], mostrar),
-        "pacote-com-ancoras.pdf");
-    } catch (e) { setErro(mensagemDeErro(e)); } finally { setBaixando(false); }
+  // o "Tentar novamente" leva os PDFs, os nomes e as marcacoes que estao na janela agora
+  const pacote = () => formulario(pdfs.map(p => p.arquivo), efetivos, [...marcar], [...desmarcar], mostrar);
+  const pacoteDeAgora = useRef(pacote);
+  useEffect(() => { pacoteDeAgora.current = pacote; });
+  function baixar() {
+    setErro("");
+    void pdf.baixar(p => baixarArquivoForm(`${URL_ANCORAS}/pdf`, pacoteDeAgora.current(), "pacote-com-ancoras.pdf", p), { nome: "pacote-com-ancoras.pdf" });
   }
 
   return (
@@ -535,7 +540,7 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
       largura="tela-cheia" formulario aoFechar={aoFechar}
       pe={<>
         <Botao tom="contorno" onClick={aoFechar}>Fechar</Botao>
-        <Botao tom="cheio" icone="baixar" ocupado={baixando} disabled={!pdfs.length} onClick={() => void baixar()}>Baixar PDF com âncoras</Botao>
+        <Botao tom="cheio" icone="baixar" ocupado={pdf.baixando} gerundio={pdf.texto} disabled={!pdfs.length} onClick={baixar}>Baixar PDF com âncoras</Botao>
       </>}>
       <div className="k-grade k-grade--principal">
         <div className="k-grade__principal k-pilha k-pilha--3">
@@ -597,6 +602,7 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
             </div>
           )}
           {avisos.map(a => <Aviso key={a} tom="alerta" linha>{a}</Aviso>)}
+          <FalhaAoBaixar controle={pdf} />
           {erro && <Recusa>{erro}</Recusa>}
         </div>
         <div className="k-grade__lado k-pilha k-pilha--3">

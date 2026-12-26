@@ -6,10 +6,11 @@ import {
 } from "./MedicaoJanelas";
 import type { Agir } from "./MedicaoAtos";
 import type { Medicao } from "./Medicoes";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 
 const { api, apiForm, baixarArquivoForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivoForm: vi.fn() }));
-vi.mock("./api", () => ({
-  api, apiForm, baixarArquivoForm,
+vi.mock("./api", async (original) => ({
+  ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivoForm,
   mensagemDeErro: (e: unknown) => (e instanceof Error ? e.message : String(e)),
 }));
 
@@ -295,6 +296,35 @@ describe("JanelaAncoras", () => {
     expect(await within(janela).findByText("Gina Rocha está na linha de assinatura (1 página) e fica sem âncora: informe o nome no papel de quem assina.",
       {}, { timeout: 2000 })).toBeTruthy();
     expect(within(janela).queryByText(/Segundo responsável da executora:/)).toBeNull();
+  });
+
+  it("Baixar PDF com âncoras: “Baixando…” e o aviso no fim; a recusa fica na janela, e tentar de novo leva os nomes de agora", async () => {
+    apiForm.mockResolvedValue({ paginas: [{ pagina: 1, motivo: null, papeis: [] }] });
+    baixarArquivoForm.mockRejectedValueOnce(new Error("Nenhuma página recebeu âncora")).mockResolvedValueOnce("pacote-com-ancoras.pdf");
+    render(<ProvedorMensagens><JanelaAncoras aoFechar={() => {}} /></ProvedorMensagens>);
+    const janela = screen.getByRole("dialog", { name: "Preparar PDF para assinatura" });
+    fireEvent.change(janela.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [pdf("a.pdf")] } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Baixar PDF com âncoras" }));
+    expect(within(janela).getByRole("button", { name: "Baixando…" }).getAttribute("aria-busy")).toBe("true");
+    const falha = (await within(janela).findByText("Não foi possível baixar.")).closest<HTMLElement>(".k-falha")!;
+    expect(falha.textContent).toContain("Nenhuma página recebeu âncora.");
+    fireEvent.click(within(janela).getByRole("checkbox", { name: "Fiscal do órgão" }));
+    fireEvent.change(within(janela).getByLabelText("Nome como está impresso"), { target: { value: "Fulano de Tal" } });
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Baixado: pacote-com-ancoras.pdf")).toBeTruthy();
+    expect(baixarArquivoForm.mock.calls.map(c => JSON.parse((c[1] as FormData).get("papeis") as string))).toEqual([{}, { fiscal: "Fulano de Tal" }]);
+    expect(within(janela).queryByText("Não foi possível baixar.")).toBeNull();
+  });
+
+  it("o arquivo que não é PDF fica de fora e a janela diz qual, também quando vem junto de um PDF", () => {
+    apiForm.mockResolvedValue({ paginas: [] });
+    render(<JanelaAncoras aoFechar={() => {}} />);
+    const entrada = document.querySelector<HTMLInputElement>('dialog input[type="file"]')!;
+    fireEvent.change(entrada, { target: { files: [pdf("a.pdf"), new File(["PK"], "ata.docx")] } });
+    expect(screen.getByText("a.pdf")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Somente PDF: ata.docx");
+    fireEvent.change(entrada, { target: { files: [pdf("b.pdf")] } });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("o PDF que não se lê fica com o erro na linha dele", async () => {
