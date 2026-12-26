@@ -19,7 +19,8 @@ resposta e' o contrato entre o servidor e a tela:
              "ultima_competencia": "AAAA-MM" | None,          # so' na nao iniciada: a da ultima medicao da obra
              "etapa": uma de ETAPAS, "etapas": {coluna: {"situacao", "data"}},   # so' as colunas que a obra tem
              "passo": {"numero", "nome"} | None, "com_quem", "acao", "parada": {"dias_uteis", "desde", "tom"} | None,
-             "boletim_em", "protocolo": {"desde", "em_aberto_dias", "revisao"} | None, "siga",   # nulo sem `ver_siga`
+             "boletim_em", "protocolo": {"desde", "em_aberto_dias", "revisao": n | None} | None,   # revisao: o N do "Rev. N"
+             "siga",                                          # nulo sem `ver_siga`
              "valor_centavos", "pedido_centavos", "aprovado_centavos", <comparaveis de fila_medicoes._comparar>}
 
 - AS ETAPAS sao as do glossario, com "A enviar" antes do ciclo: a obra ativa sem medicao na competencia (a nao
@@ -186,7 +187,7 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
         desde = etapas.get("protocolado", {}).get("data") or (parada or {}).get("desde")
         protocolo = {"desde": desde,
                      "em_aberto_dias": (ctx.hoje - datetime.date.fromisoformat(desde)).days if desde else None,
-                     "revisao": (parada or {}).get("revisao")}
+                     "revisao": ((parada or {}).get("revisao") or {}).get("reapresentacoes")}
     valores = [x["valor_atestado_centavos"] if x["valor_atestado_centavos"] is not None else x["valor_protocolado_centavos"]
                for x in ms if x["estado"] in medicoes.ESTADOS_NO_MEDIDO]
     valores = [v for v in valores if v is not None]

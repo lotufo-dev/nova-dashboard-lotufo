@@ -50,6 +50,19 @@ def test_protocolado_conta_dias_corridos_do_primeiro_protocolo_sem_prazo_do_orga
     assert "atrasado" not in str(g) and "alem_do_prazo" not in str(g)
 
 
+def test_protocolado_de_novo_em_outro_dia_leva_so_o_numero_da_revisao(conn, cenario):
+    """A tela escreve "Rev. N": o Mes manda o numero das reapresentacoes, e nao o conjunto com as datas (que a tela
+    nao desenha e derrubava a pagina inteira). O "desde" segue o do primeiro protocolo (#914)."""
+    ids = cenario
+    conn.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem) VALUES (?, '2026-11-12', 'manual')", (ids["h4"],))
+    conn.commit()
+    assert _linhas(medicoes_mes.mes(conn, HOJE))[ids["h4"]]["protocolo"] == {
+        "desde": "2026-11-10", "em_aberto_dias": 8, "revisao": 1}
+    conn.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem) VALUES (?, '2026-11-16', 'manual')", (ids["h4"],))
+    conn.commit()
+    assert _linhas(medicoes_mes.mes(conn, HOJE))[ids["h4"]]["protocolo"]["revisao"] == 2
+
+
 def test_nao_iniciada_e_obra_em_encerramento(conn, cenario):
     ids = cenario
     d = _linhas(medicoes_mes.mes(conn, HOJE))[f"obra:{ids['d']}"]
