@@ -8,7 +8,7 @@ import { fmtDataPura, hojeLocal } from "./tempo";
 import { useMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Aviso, Carregando, Falha, Janela, MaisAcoes, Selo, Vazio } from "./pecasKit";
-import { Arquivo, Botao, BotaoLink, Bloco, CabecaBloco, Campo, Grade, Nota, Recusa, Rodape, Soltar,
+import { Arquivo, Botao, BotaoLink, Bloco, CabecaBloco, Campo, Grade, MensagemCampo, Nota, Recusa, Rodape, Soltar,
          Traco } from "./medicaoKit";
 
 // Notas da medicao (spec §3 passo 3 e §7.1), no passo Notas da pagina da medicao, no kit (prototipo aprovado em
@@ -37,7 +37,8 @@ type NotaVinculada = {
 export type NotaAValidar = { nota_id: number; numero: number | string; emissao: string | null; valor_centavos: number;
   grupo: 1 | 2 | 3; pela_resposta: boolean; diferencas: Diferenca[] };
 type Dados = { esperadas: Esperada[]; notas: NotaVinculada[]; faltam: number;
-  documentos_sem_nota?: { documento_id: number; nome: string }[]; pode_declarar: boolean; a_validar?: NotaAValidar[] };
+  documentos_sem_nota?: { documento_id: number; nome: string }[]; pode_declarar: boolean; a_validar?: NotaAValidar[];
+  consorcio?: boolean };     // obra de consorcio: a nota digitada diz quem a emitiu (a da parceira e' so' arquivo)
 type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; numero?: number; avisos?: string[] };
 type Anexado = { documento_id: number; repetido: boolean; leitura: Leitura; nota_id: number | null;
   conferencia: Diferenca[]; faltam: number; estado: string;
@@ -94,7 +95,7 @@ const valorDe = (v: number | string | null) => (typeof v === "number" ? brl(v) :
 const pdf = (f: File) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf");
 
 type Linha = { icone: NomeIconeKit; titulo: string; apoio?: string; manual?: number };
-type Manual = { documento_id: number; nome: string; numero: string; emissao: string; valor: string };
+type Manual = { documento_id: number; nome: string; numero: string; emissao: string; valor: string; emissor?: "lotufo" | "outra" };
 type Acao = "manual" | "validar" | "declarar" | "desfazer";
 
 export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFechar, rotulo, comFrc = false, forte = false,
@@ -236,24 +237,26 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   };
 
   const erroManual = (m: Manual) => ({
+    emissor: dados?.consorcio && !m.emissor ? "Diga quem emitiu a nota." : undefined,
     numero: !/^\d{1,9}$/.test(m.numero) ? "Informe o número da nota, só com algarismos." : undefined,
     emissao: !m.emissao ? "Informe a data de emissão."
       : m.emissao > hojeLocal() ? "A data de emissão não pode ser depois de hoje: confira o dia e o ano na nota." : undefined,
     valor: !m.valor ? "Informe o valor bruto." : undefined,
   });
   const enviarManual = async () => {
-    if (!manual) return;
+    if (!manual || manual.emissor === "outra") return;
     const m = manual;
     setTentouManual(true);
     const erros = erroManual(m);
     const valorCampo = document.getElementById(`nota-valor-${medicao.id}`) as HTMLInputElement | null;
     const valorInvalido = !!valorCampo && !valorCampo.checkValidity();
-    const primeiro = erros.numero ? "numero" : erros.emissao ? "emissao" : erros.valor || valorInvalido ? "valor" : null;
+    const primeiro = erros.emissor ? "emissor" : erros.numero ? "numero" : erros.emissao ? "emissao" : erros.valor || valorInvalido ? "valor" : null;
     if (primeiro) { document.getElementById(`nota-${primeiro}-${medicao.id}`)?.focus(); return; }
     await agir("manual", async () => {
       const r = await api<{ nota_id: number; conferencia: Diferenca[]; faltam: number; estado: string; medicao_id?: number }>(
         `/api/medicoes/${medicao.id}/notas/manual`,
-        { method: "POST", body: JSON.stringify({ documento_id: m.documento_id, numero: Number(m.numero), emissao: m.emissao, valor: m.valor }) });
+        { method: "POST", body: JSON.stringify({ documento_id: m.documento_id, numero: Number(m.numero), emissao: m.emissao, valor: m.valor,
+          ...(dados?.consorcio ? { emissor: m.emissor } : {}) }) });
       setLinhas(l => [...l.map(x => (x.manual === m.documento_id ? { ...x, manual: undefined } : x)), {
         icone: "feito", titulo: `Nota ${Number(m.numero)} registrada manualmente e vinculada`
           + (r.medicao_id !== undefined && r.medicao_id !== medicao.id ? ` (${nomes?.[r.medicao_id] || "à outra medição do par"})` : "")
@@ -461,11 +464,28 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   );
 
   const formManual = (m: Manual) => {
-    const erros = tentouManual ? erroManual(m) : { numero: undefined, emissao: undefined, valor: undefined };
+    const erros = tentouManual ? erroManual(m) : { emissor: undefined, numero: undefined, emissao: undefined, valor: undefined };
+    const deOutra = m.emissor === "outra";
     return (
       <form className="k-form k-pilha k-pilha--3 medicao-lista__mais" noValidate aria-label={`Informar número, data e valor de ${m.nome}`}
         onSubmit={ev => { ev.preventDefault(); void enviarManual(); }}>
-        <Grade n={3}>
+        {dados?.consorcio && (
+          <fieldset className="k-form__conjunto" data-estado={erros.emissor ? "erro" : undefined}>
+            <legend className="k-form__legenda">Quem emitiu a nota <span className="k-campo__obrigatorio">*</span></legend>
+            <div className="k-form__opcoes" role="radiogroup" aria-label="Quem emitiu a nota">
+              {([["lotufo", "Lotufo"], ["outra", "Outra empresa do consórcio"]] as const).map(([valor, texto], i) => (
+                <label key={valor} className="k-escolha">
+                  <input id={i === 0 ? `nota-emissor-${medicao.id}` : undefined} className="k-escolha__bola" type="radio"
+                    name={`nota-emissor-${medicao.id}`} checked={m.emissor === valor} aria-invalid={erros.emissor ? true : undefined}
+                    onChange={() => setManual({ ...m, emissor: valor })} />
+                  <span className="k-escolha__texto">{texto}</span>
+                </label>
+              ))}
+            </div>
+            {erros.emissor && <MensagemCampo>{erros.emissor}</MensagemCampo>}
+          </fieldset>
+        )}
+        {deOutra ? <p className="k-texto">A nota de outra empresa fica só como arquivo, sem entrar nas notas da Lotufo.</p> : <Grade n={3}>
           <Campo rotulo="Número da nota" id={`nota-numero-${medicao.id}`} obrigatorio erro={erros.numero}>
             <input id={`nota-numero-${medicao.id}`} name="numero" className="k-campo__entrada k-num" autoComplete="off" spellCheck={false}
               inputMode="numeric" placeholder="Ex.: 2324…" value={m.numero} aria-invalid={erros.numero ? true : undefined}
@@ -479,10 +499,10 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
             <CampoValor id={`nota-valor-${medicao.id}`} name="valor" className="k-campo__entrada k-num" placeholder="R$ 0,00…"
               value={m.valor} onChange={v => setManual({ ...m, valor: v })} />
           </Campo>
-        </Grade>
+        </Grade>}
         {recusa?.onde === "manual" && <Recusa>{recusa.texto}</Recusa>}
         <div className="k-botao-lista">
-          <Botao type="submit" pequeno ocupado={acao === "manual"} aria-disabled={ocupado && acao !== "manual" ? true : undefined}>Registrar nota</Botao>
+          {!deOutra && <Botao type="submit" pequeno ocupado={acao === "manual"} aria-disabled={ocupado && acao !== "manual" ? true : undefined}>Registrar nota</Botao>}
           <BotaoLink onClick={() => { setManual(null); setLinhas(l => l.map(x => (x.manual === m.documento_id ? { ...x, manual: undefined } : x))); }}>
             Manter somente o arquivo</BotaoLink>
         </div>

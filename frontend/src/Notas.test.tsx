@@ -401,6 +401,32 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     expect(screen.queryByRole("button", { name: "Registrar nota" })).toBeNull();
   });
 
+  it("em consórcio a tela pergunta quem emitiu: a de outra empresa fica só como arquivo; a da Lotufo é registrada", async () => {
+    apiForm.mockResolvedValue(SEM_LEITURA);
+    api.mockImplementation((_url: string, opts?: { method?: string }) => Promise.resolve(opts?.method === "POST"
+      ? { nota_id: 5, conferencia: [], faltam: 0, estado: "espelho_enviado" } : { ...DADOS, consorcio: true }));
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("scan.pdf")]);
+    const item = (await screen.findByText(/scan\.pdf: o PDF não tem texto/)).closest("li")!;
+    fireEvent.change(within(item).getByLabelText(/Número da nota/), { target: { value: "555" } });
+    fireEvent.change(within(item).getByLabelText(/Emissão/), { target: { value: "2026-09-14" } });
+    fireEvent.input(within(item).getByLabelText(/Valor bruto/), { target: { value: "1" }, inputType: "insertText", data: "1" });
+    fireEvent.click(within(item).getByRole("button", { name: "Registrar nota" }));
+    expect(within(item).getByText("Diga quem emitiu a nota.")).toBeTruthy();
+    expect(api).toHaveBeenCalledTimes(2);                 // as duas leituras; nada gravado
+    fireEvent.click(within(item).getByRole("radio", { name: "Outra empresa do consórcio" }));
+    expect(within(item).queryByLabelText(/Número da nota/)).toBeNull();
+    expect(within(item).queryByRole("button", { name: "Registrar nota" })).toBeNull();
+    expect(within(item).getByText("A nota de outra empresa fica só como arquivo, sem entrar nas notas da Lotufo.")).toBeTruthy();
+    expect(within(item).getByRole("button", { name: "Manter somente o arquivo" })).toBeTruthy();
+    fireEvent.click(within(item).getByRole("radio", { name: "Lotufo" }));
+    fireEvent.click(within(item).getByRole("button", { name: "Registrar nota" }));
+    expect(api).toHaveBeenCalledWith("/api/medicoes/1/notas/manual", expect.objectContaining({
+      body: JSON.stringify({ documento_id: 9, numero: 555, emissao: "2026-09-14", valor: "0,01", emissor: "lotufo" }) }));
+    expect(await screen.findByText("Nota 555 registrada manualmente e vinculada")).toBeTruthy();
+  });
+
   it("data de emissão depois de hoje não vai ao servidor e a tela diz o que conferir", async () => {
     apiForm.mockResolvedValue(SEM_LEITURA);
     api.mockResolvedValue(DADOS);

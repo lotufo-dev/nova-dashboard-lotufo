@@ -753,6 +753,15 @@ def reler_falhas(conn, usuario: dict, ensaio: bool = False) -> dict:
     return rel
 
 
+def conferir_emissor_da_digitada(conn, medicao_id: int, emissor: str | None) -> None:
+    """Em obra de consorcio a medicao recebe tambem as notas das parceiras, que sao so' documentos. A nota digitada entra
+    como nota da empresa (coligada da Lotufo): sem dizer quem a emitiu, a da parceira travava o passo Notas e somava no
+    em aberto. So' passa a dita da Lotufo."""
+    if emissor != EMISSOR_LOTUFO and frc.de_consorcio(conn, medicao_id):
+        raise ValueError("Diga quem emitiu a nota: aqui só se registra a nota da Lotufo, e a de outra empresa do consórcio "
+                         "fica só como arquivo")
+
+
 def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, numero: int, emissao: str,
                      valor_centavos: int) -> dict:
     """PDF sem texto ou leiaute desconhecido: a pessoa digita numero, data e valor (spec §7.1)."""

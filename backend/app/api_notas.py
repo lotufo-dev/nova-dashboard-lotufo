@@ -2,6 +2,7 @@
 vincular nota do RM e validar (issue #996)."""
 import datetime
 import sqlite3
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -20,6 +21,7 @@ class ManualIn(BaseModel):
     numero: int = Field(ge=1, le=999_999_999)
     emissao: datetime.date
     valor: str = Field(min_length=1, max_length=40)
+    emissor: Literal["lotufo", "outra"] | None = None       # obra de consorcio: quem emitiu a nota
 
 
 class JustificativaIn(BaseModel):
@@ -55,6 +57,7 @@ def listar(medicao_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
             "notas": lista,
             "faltam": notas.faltam(conn, medicao_id),
             "documentos_sem_nota": sem_nota,
+            "consorcio": frc.de_consorcio(conn, medicao_id),        # a nota digitada precisa dizer quem a emitiu
             "pode_declarar": m["estado"] in medicoes.ESTADOS_ESPELHO,
             "a_validar": notas.a_validar(conn, medicao_id)}
 
@@ -79,6 +82,7 @@ def manual(medicao_id: ID, dados: ManualIn, usuario: dict = Depends(exigir("edit
            conn: sqlite3.Connection = Depends(conexao)):
     _medicao_existe(conn, medicao_id)
     try:
+        notas.conferir_emissor_da_digitada(conn, medicao_id, dados.emissor)
         valor = dinheiro.parse_brl(dados.valor)
         return notas.registrar_manual(conn, usuario, medicao_id, dados.documento_id, dados.numero,
                                       dados.emissao.isoformat(), valor)

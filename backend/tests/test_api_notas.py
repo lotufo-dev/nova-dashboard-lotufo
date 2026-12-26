@@ -3,7 +3,8 @@
 nao devolve acentos); o PDF enviado e' valido para as guardas de upload."""
 import pytest
 
-from app import auth, db, notas
+from app import auth, db, entidades, notas
+from tests import ficticios
 from tests.conftest import _pdf_com_texto, novo_contrato
 from tests.test_api_espelhos import ambiente_api  # noqa: F401  (fixture: MT-402 ativa no banco do client)
 from tests.test_notas import _nota_como
@@ -81,6 +82,30 @@ def test_pdf_ilegivel_vira_documento_e_manual_valida_numero_e_valor(client_admin
     assert r.status_code == 200 and r.json()["nota_id"], r.text
     assert r.json()["conferencia"] == []       # medicao sem valor: nada a conferir
     assert client_admin.get(f"/api/medicoes/{medicao_qualquer}/notas").json()["documentos_sem_nota"] == []
+
+
+def test_nota_digitada_em_obra_de_consorcio_so_entra_com_a_empresa_dita(client_admin, medicao_qualquer, monkeypatch):
+    """A nota da parceira digitada virava nota da empresa: travava o passo e somava no em aberto. Em consorcio a rota so'
+    aceita a nota dita da propria empresa; a de outra fica como arquivo, e nada e' gravado."""
+    _fixar_texto(monkeypatch, "")
+    base = f"/api/medicoes/{medicao_qualquer}/notas"
+    assert client_admin.get(base).json()["consorcio"] is False
+    c = db.get_conn()
+    try:
+        eid = entidades.criar(c, 1, {"nome": "Consórcio Gama", "cnpj": ficticios.INTEGRA, "papel": "consorcio", "coligada_rm": 90})
+        c.execute("UPDATE contratos SET entidade_id=? WHERE id=(SELECT contrato_id FROM medicoes WHERE id=?)", (eid, medicao_qualquer))
+        c.commit()
+    finally:
+        c.close()
+    doc = client_admin.post(base, files={"arquivo": ("scan.pdf", PDF, "application/pdf")}).json()["documento_id"]
+    corpo = {"documento_id": doc, "numero": 555, "emissao": "2026-09-14", "valor": "1.000,01"}
+    for emissor in ({}, {"emissor": "outra"}):
+        r = client_admin.post(f"{base}/manual", json={**corpo, **emissor})
+        assert r.status_code == 422 and "a de outra empresa do consórcio fica só como arquivo" in r.json()["detail"], r.text
+    d = client_admin.get(base).json()
+    assert d["consorcio"] is True and d["notas"] == [] and [x["documento_id"] for x in d["documentos_sem_nota"]] == [doc]
+    r = client_admin.post(f"{base}/manual", json={**corpo, "emissor": "lotufo"})
+    assert r.status_code == 200 and r.json()["nota_id"], r.text
 
 
 def test_declarar_vincular_e_justificar(client_admin, ambiente_api, monkeypatch):
