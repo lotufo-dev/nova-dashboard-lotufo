@@ -61,6 +61,8 @@ describe("celular", () => {
     };
     // "R$ 109.550.000,36" em 24 px ocupa 211 px, mais 24 de recuo; a vizinha cobre o que passa da celula
     const cabe = (n: number, largura: number) => { const { colunas, letra } = arranjo(n, largura); return (largura - (colunas - 1)) / colunas >= 211 * letra / 24 + 24; };
+    // a letra menor vale para o dinheiro em qualquer peca (a Inicio escreve o valor sem .k-moeda), menos na contagem com icone
+    expect(regras.find(r => r.regra.includes("--ta-texto-20"))!.regra).toMatch(/^\.k-numeros--3:not\(\.k-numeros--soltos, \.k-numeros--em-linha\) \.k-numero__valor \{/);
     // o passo Pagamento da medicao: 659 px de fileira a 1366 e 708 a 1440, com os tres lado a lado
     expect(arranjo(3, 659)).toEqual({ colunas: 3, letra: 20 });
     expect(arranjo(3, 708)).toEqual({ colunas: 3, letra: 24 });

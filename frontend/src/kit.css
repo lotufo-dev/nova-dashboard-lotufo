@@ -2249,9 +2249,9 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
    cobria os centavos */
 @container k-numeros (min-width: 720px) { :is(.k-numeros--5, .k-numeros--6) .k-numeros__grade { --k-numeros-colunas: 3; } }
 /* três: lado a lado desde 640 px (o passo Pagamento a 1366 e a 1440 tem 659 e 708); até 707, onde o valor de nove dígitos
-   em 24 não caberia, a fileira com dinheiro usa a letra 20 */
+   em 24 não caberia, a letra é 20 */
 @container k-numeros (min-width: 640px) { .k-numeros--3 .k-numeros__grade { --k-numeros-colunas: 3; } }
-@container k-numeros (min-width: 640px) and (max-width: 707.98px) { .k-numeros--3:has(.k-moeda) .k-numero__valor { font-size: var(--ta-texto-20); } }
+@container k-numeros (min-width: 640px) and (max-width: 707.98px) { .k-numeros--3:not(.k-numeros--soltos, .k-numeros--em-linha) .k-numero__valor { font-size: var(--ta-texto-20); } }
 @container k-numeros (min-width: 720px) { .k-numeros--soltos .k-numeros__grade { --k-numeros-vao: var(--k-espaco-6); } }
 @container k-numeros (min-width: 900px) { .k-numeros--4 .k-numeros__grade { --k-numeros-colunas: 4; } }
 @container k-numeros (min-width: 960px) { .k-numeros--6 .k-numeros__grade { --k-numeros-colunas: 6; } }
