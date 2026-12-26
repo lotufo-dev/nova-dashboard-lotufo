@@ -1,10 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import { PassoNotas, type MetadeNotas } from "./PassoNotas";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
-const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
 
 const execucao = { id: 1, numero: 27, tipo: "execucao", competencia: "2026-08", estado: "espelho_enviado" } as any;
 const reajuste = { ...execucao, id: 2, tipo: "reajuste" };
@@ -31,7 +33,7 @@ const passo = (props: Partial<Parameters<typeof PassoNotas>[0]> = {}) => render(
   </ProvedorMensagens>);
 
 describe("PassoNotas", () => {
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
 
   it("no par: “Notas fiscais” com o selo somado nas metades e uma tabela por metade, com o título dela", async () => {
     servidor();
@@ -161,6 +163,28 @@ describe("PassoNotas", () => {
       : NOTAS[url]));
     fireEvent.click(screen.getByRole("button", { name: "Gerar a FRC" }));
     await waitFor(() => expect(aoMudarFrc).toHaveBeenCalledTimes(1));
+  });
+
+  it("a FRC recusada ao baixar: a tabela das notas relê, e a fatura fica na tela com o motivo da recusa", async () => {
+    const MOTIVO = "As notas mudaram depois desta FRC: gere de novo antes de baixar.";
+    servidor({ disponivel: true, consorcio: "Consórcio Alfa-Beta", motivo: null, itens: [], nao_lidas: [], sobras: [], bloqueio: null, sugerido: 22,
+      assinada: false, frc: { numero: 22, data_geracao: "2026-10-09", gerada_em: "", gerada_por: null, bruto_centavos: 1, liquido_centavos: 1, desatualizada: false } });
+    baixarArquivo.mockRejectedValue(new ApiErro(409, MOTIVO));
+    // como a pagina da medicao: a FRC que muda troca a versao das notas
+    function Pagina() {
+      const [versao, setVersao] = useState(0);
+      return <PassoNotas metades={[metade(execucao, "Execução · 27ª Medição")]} versaoNotas={versao} versaoFrc={0} aoMudarNotas={() => {}}
+        aoMudarFrc={() => setVersao(v => v + 1)} />;
+    }
+    render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+    const pdf = await screen.findByRole("link", { name: "Baixar PDF" });
+    const fatura = screen.getByRole("region", { name: "Fatura do consórcio" });
+    const leituras = () => api.mock.calls.filter(c => c[0] === "/api/medicoes/1/notas").length;
+    const antes = leituras();
+    fireEvent.click(pdf);
+    await waitFor(() => expect(leituras()).toBe(antes + 1));
+    expect((await screen.findByRole("alert")).textContent).toContain(MOTIVO);
+    expect(screen.getByRole("region", { name: "Fatura do consórcio" })).toBe(fatura);     // a mesma, nao outra no lugar
   });
 
   // #996: a resposta do faturamento ao e-mail do espelho aparece no passo Notas, com a nota que ela trouxe

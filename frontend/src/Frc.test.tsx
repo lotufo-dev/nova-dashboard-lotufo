@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
@@ -44,7 +44,7 @@ describe("FRC do consórcio (passo Notas)", () => {
     // o bloqueio do servidor diz por que nao gera
     expect(screen.getByText("Falta 1 nota: Construtora Beta · Várzea Grande")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Gerar a FRC" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.queryByRole("button", { name: "Baixar PDF" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Baixar PDF" })).toBeNull();
     expect(screen.queryByText("assinada")).toBeNull();
   });
 
@@ -61,15 +61,29 @@ describe("FRC do consórcio (passo Notas)", () => {
     expect(screen.getByText("FRC assinada").textContent).toBe("FRC assinada: feito");
   });
 
-  it("FRC gerada: gerar novamente e os dois downloads", async () => {
+  it("FRC gerada: gerar novamente e os dois arquivos, cada um com o seu link", async () => {
     api.mockResolvedValue(gerada(false));
-    baixarArquivo.mockResolvedValue(undefined);
     montar(<FrcConsorcio medicaoId={7} podeEditar versao={0} aoMudar={() => {}} />);
     expect((await screen.findByRole("button", { name: "Gerar novamente" }) as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Baixar PDF" }));
-    fireEvent.click(screen.getByRole("button", { name: "Baixar planilha" }));
-    expect(baixarArquivo.mock.calls.map(c => c[0])).toEqual(["/api/medicoes/7/frc/pdf", "/api/medicoes/7/frc/xlsx"]);
+    expect(["Baixar PDF", "Baixar planilha"].map(name => screen.getByRole("link", { name }).getAttribute("href")))
+      .toEqual(["/api/medicoes/7/frc/pdf", "/api/medicoes/7/frc/xlsx"]);
     expect(screen.getByText(/00022/).closest("p")!.textContent).toContain("gerada em 09/10/2026 por Engenharia");
+  });
+
+  it("baixar diz “Baixando…” no clique, ignora o segundo e, no fim, “Baixado” com o nome do servidor; o arquivo ao lado não muda", async () => {
+    api.mockResolvedValue(gerada(false));
+    let entregar!: (nome: string) => void;
+    baixarArquivo.mockReturnValue(new Promise<string>(ok => { entregar = ok; }));
+    montar(<FrcConsorcio medicaoId={7} podeEditar versao={0} aoMudar={() => {}} />);
+    const pdf = await screen.findByRole("link", { name: "Baixar PDF" });
+    fireEvent.click(pdf);
+    expect(pdf.textContent).toBe("Baixando…");
+    fireEvent.click(pdf);
+    expect(baixarArquivo.mock.calls.map(c => c.slice(0, 2))).toEqual([["/api/medicoes/7/frc/pdf", "FRC 22.pdf"]]);
+    expect(screen.getByRole("link", { name: "Baixar planilha" })).toBeTruthy();
+    await act(async () => { entregar("FRC 22 - CONSÓRCIO ALFA-BETA (3ª MEDIÇÃO).pdf"); });
+    expect(await screen.findByText("Baixado: FRC 22 - CONSÓRCIO ALFA-BETA (3ª MEDIÇÃO).pdf")).toBeTruthy();
+    expect(pdf.textContent).toBe("Baixar PDF");
   });
 
   it("gerar manda o número e a mensagem confirma", async () => {
@@ -89,26 +103,43 @@ describe("FRC do consórcio (passo Notas)", () => {
     montar(<FrcConsorcio medicaoId={7} podeEditar versao={0} aoMudar={() => {}} />);
     expect(await screen.findByText("As notas foram alteradas depois desta FRC: gere novamente.")).toBeTruthy();
     expect(screen.getByText("desatualizada").className).toContain("k-selo--alerta");
-    expect(screen.queryByRole("button", { name: "Baixar PDF" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Baixar planilha" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Baixar PDF" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Baixar planilha" })).toBeNull();
   });
 
-  it("issue #169: download recusado (ficou desatualizada depois de a tela carregar) mostra o motivo e recarrega", async () => {
+  it("issue #169: a FRC que ficou desatualizada depois de a tela carregar: o motivo na mensagem, e a tela relê", async () => {
     api.mockResolvedValueOnce(gerada(false)).mockResolvedValueOnce(gerada(true));
     baixarArquivo.mockRejectedValue(new ApiErro(409, DESATUALIZADA));
     const aoMudar = vi.fn();
     montar(<FrcConsorcio medicaoId={7} podeEditar versao={0} aoMudar={aoMudar} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Baixar PDF" }));
-    expect((await screen.findByRole("alert")).textContent).toContain(DESATUALIZADA);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Baixar PDF" })).toBeNull());
+    fireEvent.click(await screen.findByRole("link", { name: "Baixar PDF" }));
+    const falha = await screen.findByRole("alert");
+    expect(falha.textContent).toContain("Não foi possível baixar FRC 22.pdf");
+    expect(falha.textContent).toContain(DESATUALIZADA);
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Baixar PDF" })).toBeNull());
     expect(api).toHaveBeenCalledTimes(2);
-    expect(aoMudar).toHaveBeenCalled();
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it("a rede que cai ao baixar não mexe no resto da tela: o motivo e “Tentar novamente”, sem reler nada", async () => {
+    api.mockResolvedValue(gerada(false));
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(0, "Sem conexão com o servidor.")).mockResolvedValueOnce("FRC 22.xlsx");
+    const aoMudar = vi.fn();
+    montar(<FrcConsorcio medicaoId={7} podeEditar versao={0} aoMudar={aoMudar} />);
+    fireEvent.click(await screen.findByRole("link", { name: "Baixar planilha" }));
+    const falha = await screen.findByRole("alert");
+    expect(falha.textContent).toContain("Não foi possível baixar FRC 22.xlsxSem conexão com o servidor.");
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(aoMudar).not.toHaveBeenCalled();
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Baixado: FRC 22.xlsx")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("quem só consulta vê a fatura e baixa, sem número nem gerar", async () => {
     api.mockResolvedValue(gerada(false));
     montar(<FrcConsorcio medicaoId={7} podeEditar={false} versao={0} aoMudar={() => {}} />);
-    expect(await screen.findByRole("button", { name: "Baixar PDF" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Baixar PDF" })).toBeTruthy();
     expect(screen.queryByLabelText("Número da FRC")).toBeNull();
     expect(screen.queryByRole("button", { name: /Gerar/ })).toBeNull();
     expect(document.querySelector(".k-soltar")).toBeNull();
