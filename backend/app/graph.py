@@ -44,6 +44,10 @@ class TokenRecusado(ErroGraph):
     03/12/2026). As outras falhas do token (rede, servidor) continuam `ErroGraph`: nada se afirma sobre a conta."""
 
 
+class RespostaIlegivel(ErroGraph):
+    """Chegou resposta, e nao se le (uma pagina no lugar dela): diz so' daquele pedido, nao que o servico caiu."""
+
+
 class _SemRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -62,7 +66,7 @@ def json_da_resposta(bruto: bytes, quem: str) -> dict:
     except ValueError:
         r = None
     if not isinstance(r, dict):
-        raise ErroGraph(f"{quem} inacessível (resposta ilegível)")
+        raise RespostaIlegivel(f"{quem} inacessível (resposta ilegível)")
     return r
 
 
@@ -73,6 +77,8 @@ def _post_form(url: str, campos: dict, timeout: int = TIMEOUT) -> dict:
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json_da_resposta(r.read(), "Login Microsoft")
+    except RespostaIlegivel as e:       # sem o login nenhum pedido anda: nao e' falha de uma conversa so'
+        raise ErroGraph(str(e)) from None
     except urllib.error.HTTPError as e:
         # O endpoint de token responde 400 com JSON {error, error_description}: o
         # `error` e' o codigo que o fluxo de dispositivo usa (authorization_pending...).

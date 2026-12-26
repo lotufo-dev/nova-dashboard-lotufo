@@ -1,6 +1,10 @@
 """Respostas lidas pelo servidor e nas conversas da nota e do espelho (issue #957, P11 e P26)."""
+import contextlib
 import datetime
+import io
 import json
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -851,3 +855,47 @@ def test_marca_do_orgao_no_assunto_nao_confunde_a_cobranca_com_a_nota(api, tmp_p
     _rodada()
     assert _quem_voltou(cl, cid, chegou) is None                        # a cobranca, um mes depois
     assert _quem_voltou(cl, cid, voltou) == (PROTOCOLO, False)
+
+
+# --- a conversa que nao se le ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("no_lugar_de, pedidas, lidas", [
+    ("uma conversa", ["conversa-1", "conversa-2", "conversa-3"], 2),    # o filtro da rede trocou so' a resposta da 1a
+    ("a conexao", ["conversa-1"], 0),                                   # sem resposta nenhuma: nao insiste nas outras
+    ("o login", [], 0)])                                                # sem o login, nenhuma se le: nao repete o login
+def test_pagina_no_lugar_de_uma_conversa_nao_para_a_leitura_das_seguintes(api, tmp_path, monkeypatch, no_lugar_de, pedidas,
+                                                                          lidas):
+    cl, cid, _ = api
+    medicoes = [_planilha(cl, cid, numero=n) for n in (1, 2, 3)]
+    for n, m in enumerate(medicoes, 1):
+        _envio_da_medicao("protocolo", f"conversa-{n}", m)
+    (tmp_path / "token.txt").write_text("refresh", encoding="utf-8")
+    pagina, vistas, logins = b"<html><body>Acesso bloqueado</body></html>", [], []
+
+    def login(req, timeout=None):
+        logins.append(req.full_url)
+        return contextlib.closing(io.BytesIO(
+            pagina if no_lugar_de == "o login" else b'{"access_token": "A", "expires_in": 3600}'))
+
+    def conversa(req, timeout=None):
+        qual = urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)["$filter"][0].split("'")[1]
+        vistas.append(qual)
+        if qual == "conversa-1" and no_lugar_de == "a conexao":
+            raise ConnectionResetError
+        resposta = {"value": [{"id": qual, "conversationId": qual, "receivedDateTime": "2026-11-10T14:00:00Z",
+                               "from": {"emailAddress": {"address": "fiscal@orgao-a.exemplo.com.br"}},
+                               "subject": "RES: nota fiscal", "body": {"content": "Falta o termo."}}]}
+        return contextlib.closing(io.BytesIO(
+            pagina if qual == "conversa-1" and no_lugar_de == "uma conversa" else json.dumps(resposta).encode()))
+    monkeypatch.setattr(urllib.request, "urlopen", login)
+    monkeypatch.setattr(graph._SEM_REDIRECT, "open", conversa)
+    monkeypatch.setattr(correio, "cliente", lambda uid, email="": correio.ClienteCorreio(
+        graph.Token("org", "c", tmp_path / "token.txt", "Mail.Read")))
+    assert _rodada() == lidas
+    assert (vistas, len(logins)) == (pedidas, 1)
+    c = db.get_conn()
+    try:
+        assert [r[0] for r in c.execute("SELECT medicao_id FROM medicao_respostas_orgao ORDER BY id")] == (
+            medicoes[1:] if lidas else [])
+    finally:
+        c.close()

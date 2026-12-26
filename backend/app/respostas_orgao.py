@@ -370,7 +370,7 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
             log.info("conversa do envio %s nao foi lida: %s", envio["envio_id"], e)
             if isinstance(e, graph.TokenRecusado):      # P26: "precisa reconectar" no sino e no avatar (ADR 0029)
                 _marcar_recusa(conn, usuario["id"])
-            if isinstance(e, graph.ErroGraph) and e.status is None:
+            if isinstance(e, graph.ErroGraph) and e.status is None and not isinstance(e, graph.RespostaIlegivel):
                 break       # sem resposta do Graph (rede, token): nao insiste nas outras conversas; a tela chama de novo
             continue
         # #954: quem mandou a revisao ou o complemento na mesma conversa (outra pessoa da empresa) nao e' o orgao
