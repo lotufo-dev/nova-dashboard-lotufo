@@ -867,6 +867,48 @@ def test_ensaio_da_carga_diz_a_nota_que_a_gravacao_nao_liga_e_a_que_liga(tmp_pat
         "existe: use ligar_nf (corrigir-medicoes)" in saida
 
 
+def _corrigir_medicoes(tmp_path, capsys, *linhas):
+    arq = tmp_path / "correcao.yaml"
+    arq.write_text("\n".join(linhas) + "\n", "utf-8")
+    capsys.readouterr()
+    codigo = cli.main(["cadastro", "corrigir-medicoes", str(arq), "--usuario", "leo@l.com"])
+    assert codigo == 0, capsys.readouterr().out
+
+
+def test_ensaio_da_linha_que_ja_existe_diz_onde_a_nota_esta(tmp_path, monkeypatch, capsys):
+    """A linha de medicao que ja' existe nao liga nota. O ensaio parte da medicao da linha: calado se a nota ja' e'
+    dela, e sem mandar ligar a que a correcao desligou nem a que esta' em outra."""
+    conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    nid = _nf_no_rm(conn, 101, 9001, 1000001, 900001, 0, 0)
+    sem_nf = "2;2;execucao;2025-05;;10.000,01;;;;;;;boletim"
+    linha = "1;1;execucao;2025-04;;10.000,01;;;;;;101;boletim"
+    assert _gravar(capsys, _csv(tmp_path, [linha + ";;", sem_nf + ";;"]))[0] == 0
+    # ligada a esta medicao: nada a avisar, nem com outra nota de mesmo numero solta no RM
+    outra = _nf_no_rm(conn, 101, 9777, 5555, 5555, 0, 0)
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert "igual" in saida and "AVISO" not in saida
+    conn.execute("UPDATE notas_fiscais SET situacao='cancelada' WHERE id=?", (outra,))
+    conn.commit()
+    # em outra medicao: diz em qual
+    _, saida = _ensaio(tmp_path, [CAB, sem_nf.replace(";;boletim", ";101;boletim")], capsys)
+    assert "AVISO: NF 101 está na medição 1 de execução (2025-04), e não nesta: confira no documento" in saida
+    assert "ligar_nf" not in saida
+    # desligada desta pela correcao: o CSV e' que esta' velho
+    _corrigir_medicoes(tmp_path, capsys, "- {operacao: desligar_nf, medicao_id: 1, nf: 101, fonte: PDF da nota}")
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert ("AVISO: NF 101 foi desligada desta medição (Desfeita à mão: PDF da nota): a linha do CSV está "
+            "desatualizada") in saida and "ligar_nf" not in saida
+    _corrigir_medicoes(tmp_path, capsys, "- {operacao: ligar_nf, medicao_id: 2, nfs: [101], fonte: PDF da nota}")
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert "desatualizada; hoje ela está na medição 2 de execução (2025-05)" in saida
+    # o vinculo que o RM desfez (nao uma pessoa) e a nota de volta: solta, pede o ligar_nf
+    conn.execute("DELETE FROM nf_alocacoes WHERE medicao_id=2")
+    conn.execute("UPDATE nf_alocacoes SET motivo_desfazer='NF excluída no RM' WHERE nota_id=?", (nid,))
+    conn.commit()
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert "NF 101 não está ligada a esta medição" in saida and "use ligar_nf" in saida
+
+
 def test_carregar_medicoes_com_erro_ou_conflito_nao_grava_nada(tmp_path, monkeypatch, capsys):
     conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
     antes = _foto(conn)
