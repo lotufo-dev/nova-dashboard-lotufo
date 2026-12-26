@@ -364,9 +364,9 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           {p.nome_documento && editavel && (
             <div className="k-campo">
               <span className="k-campo__rotulo">PDF assinado no DocuSign</span>
-              {/* .k-anexo--botao: o k-botao por cima do input escondido, com o foco visivel (:focus-within); do tamanho do botao,
-                  senao o fundo de desligado cobre a linha toda */}
-              <label className="k-anexo k-anexo--botao" style={{ justifySelf: "start" }} aria-busy={assinado.enviando || undefined}>
+              {/* .k-anexo--botao: o k-botao por cima do input escondido, com o foco visivel (:focus-within). Do tamanho do botao e
+                  sem o fundo de campo desligado do .k-anexo, que cobriria a linha inteira enquanto o arquivo sobe */}
+              <label className="k-anexo k-anexo--botao" style={{ justifySelf: "start", background: "none" }} aria-busy={assinado.enviando || undefined}>
                 <span className="k-botao k-botao--contorno k-botao--pequeno" aria-disabled={(ocupado && !assinado.enviando) || undefined}>
                   {assinado.enviando ? assinado.texto : p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}
                 </span>
