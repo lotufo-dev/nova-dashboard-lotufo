@@ -102,19 +102,23 @@ describe.each(CASOS)("Janela $titulo", caso => {
 describe("Janela com o PDF da carta", () => {
   const COM_ARQUIVO = CASOS.filter(c => c.pedir === apiForm);
 
-  it.each(COM_ARQUIVO)("$titulo: a barra e o botão dizem quanto do arquivo já subiu", async caso => {
+  it.each(COM_ARQUIVO)("$titulo: a barra, trazida à vista, e o botão dizem quanto do arquivo já subiu", async caso => {
+    const aVista = vi.fn();
+    Element.prototype.scrollIntoView = aVista;
     apiForm.mockReturnValue(new Promise(() => {}));
     abrir(caso);
     fireEvent.change(document.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [PDF] } });
     fireEvent.click(botao(caso.botao));
     const barra = screen.getByRole("progressbar", { name: "Envio dos arquivos" });
     expect(barra.textContent).toBe("Enviando 1 arquivo…");
+    expect(aVista.mock.instances.some(el => (el as unknown as Element).contains(barra))).toBe(true);
     act(() => { apiForm.mock.calls[0][2]({ enviados: 1024, total: 4096 }); });
     expect(botao("Enviando… 25%")).toBeTruthy();
     expect(barra.textContent).toMatch(/^Enviando 1 arquivo, 4\sKB: 25%$/);
     act(() => { apiForm.mock.calls[0][2]({ enviados: 4096, total: 4096 }); });
     expect(botao("Registrando…")).toBeTruthy();
     expect(within(barra).getByText("Arquivo enviado. Registrando…")).toBeTruthy();
+    expect(aVista).toHaveBeenCalledTimes(1);             // so' quando aparece: a porcentagem nao puxa a rolagem de volta
   });
 
   it.each(COM_ARQUIVO)("$titulo: sem arquivo, nem barra nem “Enviando”, que faria pensar em e-mail", async caso => {

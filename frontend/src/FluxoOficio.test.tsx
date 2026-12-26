@@ -451,6 +451,22 @@ describe("Anexar arquivo ao ofício", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
+  it("com outro ato em curso, “Tentar novamente” não manda o arquivo: espera o cartão ficar livre", async () => {
+    const montar = espera();
+    api.mockReturnValue(montar.pedido);
+    apiForm.mockRejectedValueOnce(new ApiErro(500, "Servidor indisponível")).mockResolvedValueOnce({});
+    naTela(MONTADO);
+    escolher("Anexar Cronograma físico-financeiro", CRONOGRAMA);
+    await screen.findByRole("alert");
+    fireEvent.click(botao("Montar carta"));
+    fireEvent.click(botao("Tentar novamente"));
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    await montar.responder({});
+    fireEvent.click(botao("Tentar novamente"));
+    expect(await screen.findByText("Documento anexado.")).toBeTruthy();
+    expect(apiForm).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     ["com o servidor de volta, a lista se atualiza para isso", () => Promise.resolve(MONTADO), 1],
     ["ainda sem servidor, a página fica como está", () => Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")), 0],

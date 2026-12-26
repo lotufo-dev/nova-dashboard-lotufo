@@ -175,12 +175,14 @@ const semResposta = (e: unknown) => e instanceof ApiErro && e.message === SEM_RE
 const motivoDaRecusa = (erro: string, arquivo: File | null) => (erro === SEM_RESPOSTA_DO_ENVIO && !arquivo
   ? "A resposta do servidor não chegou. Confira em Pedidos e cartas se o registro entrou antes de repetir." : erro);
 
-/** A recusa no fim do corpo da janela, junto dos botoes. O corpo rola e quem clicou pode estar no alto dele: ela vem a'
- *  vista. */
-function RecusaDaJanela({ motivo }: { motivo: string }) {
+/** O fim do corpo da janela, junto dos botoes: a barra do arquivo que sobe (`children`) e a recusa. O corpo rola e quem
+ *  clicou pode estar no alto dele: o que aparece aqui vem a' vista. */
+function FimDaJanela({ motivo, children }: { motivo: string; children?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (motivo) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [motivo]);
-  return motivo ? <div ref={ref}><Aviso tom="ruim" linha papel="alert">{motivo}</Aviso></div> : null;
+  const comBarra = !!children;
+  useEffect(() => { if (comBarra || motivo) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [comBarra, motivo]);
+  if (!comBarra && !motivo) return null;
+  return <div ref={ref}>{children}{motivo && <Aviso tom="ruim" linha papel="alert">{motivo}</Aviso>}</div>;
 }
 
 /** Registrar envio externo (decisao 7, docs/adr/0027): a carta que saiu por fora do sistema. Nenhum e-mail sai. `aoReler`:
@@ -242,8 +244,9 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
             </div>
           ) : <Soltar rotulo="PDF da carta enviada (opcional)" variante="linha" texto="Solte aqui o PDF enviado ou clique para escolher (opcional)" aoEscolher={l => setArquivo(l[0] ?? null)} />}
         </fieldset>
-        {envio.enviando && arquivo && <BarraDoEnvio progresso={envio.progresso} arquivos={1} depois="Arquivo enviado. Registrando…" />}
-        <RecusaDaJanela motivo={motivoDaRecusa(envio.erro, arquivo)} />
+        <FimDaJanela motivo={motivoDaRecusa(envio.erro, arquivo)}>
+          {envio.enviando && arquivo && <BarraDoEnvio progresso={envio.progresso} arquivos={1} depois="Arquivo enviado. Registrando…" />}
+        </FimDaJanela>
       </div>
     </Janela>
   );
@@ -322,8 +325,9 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoRel
             </div>
           ) : <Soltar rotulo="PDF da carta enviada (opcional)" variante="linha" texto="Solte aqui o PDF enviado ou clique para escolher (opcional)" aoEscolher={l => setArquivo(l[0] ?? null)} />}
         </fieldset>
-        {envio.enviando && arquivo && <BarraDoEnvio progresso={envio.progresso} arquivos={1} depois="Arquivo enviado. Registrando…" />}
-        <RecusaDaJanela motivo={motivoDaRecusa(envio.erro, arquivo)} />
+        <FimDaJanela motivo={motivoDaRecusa(envio.erro, arquivo)}>
+          {envio.enviando && arquivo && <BarraDoEnvio progresso={envio.progresso} arquivos={1} depois="Arquivo enviado. Registrando…" />}
+        </FimDaJanela>
       </div>
     </Janela>
   );
@@ -358,7 +362,7 @@ export function JanelaRemoverCarta({ carta, aoFechar, aoGravar }: { carta: Carta
             <textarea rows={3} maxLength={500} value={motivo} onChange={ev => setMotivo(ev.target.value)} />
           </Campo>
         </fieldset>
-        <RecusaDaJanela motivo={erro} />
+        <FimDaJanela motivo={erro} />
       </div>
     </Janela>
   );
@@ -420,7 +424,7 @@ export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
             <textarea rows={3} maxLength={2000} value={texto} onChange={ev => setTexto(ev.target.value)} />
           </Campo>
         </fieldset>
-        <RecusaDaJanela motivo={erro} />
+        <FimDaJanela motivo={erro} />
       </div>
     </Janela>
   );
