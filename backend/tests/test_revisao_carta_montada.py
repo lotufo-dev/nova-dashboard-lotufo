@@ -313,6 +313,59 @@ def test_documento_da_carta_anexado_antes_da_revisao_pede_conferencia(api):
                       "ainda vale ou anexe o documento novo e monte a carta de novo"]
 
 
+# --- o periodo corrigido na revisao ----------------------------------------------------------------------------
+
+def _revisar_periodo(cl, mid, inicio="2026-06-16", fim="2026-07-15"):
+    r = cl.post(f"/api/medicoes/{mid}/planilhas",
+                files={"planilha": ("planilha.xlsx", b"PK\x03\x04rev" + b"\x00" * 64, XLSX)},
+                data={"periodo_inicio": inicio, "periodo_fim": fim, "valor": "12.000,00", "motivo": "período corrigido"})
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize("enviada", [False, True])
+def test_carta_da_revisao_traz_o_periodo_da_versao_nova(api, enviada):
+    """O texto conferido continua o ponto de partida da carta da revisao; o periodo e' o da planilha que vai."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    corpo = _estado(cl, mid)["cartas"][0]["corpo"].replace("Atenciosamente,", "Segue também o diário de obra.")
+    assert _montar(cl, mid, corpo=corpo).status_code == 200
+    if enviada:
+        _enviar(cl, mid)
+    _revisar_periodo(cl, mid)
+    (carta,) = _estado(cl, mid)["cartas"]
+    assert carta["corpo"] == corpo.replace("01/07/2026 a 31/07/2026", "16/06/2026 a 15/07/2026") != corpo
+    m = _montar(cl, mid, numero="405").json()
+    assert "16/06/2026 a 15/07/2026" in _na_carta(cl, mid, m["carta_id"])
+    pv = _previa(cl, mid).json()
+    assert "carta_periodo" not in [p["codigo"] for p in pv["pendencias"]]
+
+
+def test_carta_sugerida_depois_do_envio_por_fora_traz_o_periodo_da_revisao(api):
+    """Sem carta montada antes: a que o sistema escreve segue a versao vigente, nao a medicao, que congelou no envio."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": "2026-07-05", "meio": "SIGA"})
+    assert r.status_code == 201, r.text
+    _revisar_periodo(cl, mid)
+    assert "16/06/2026 a 15/07/2026" in _estado(cl, mid)["cartas"][0]["corpo"]
+
+
+def test_carta_que_cita_so_o_periodo_da_versao_anterior_vira_pendencia(api):
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    antigo = _estado(cl, mid)["cartas"][0]["corpo"]
+    _revisar_periodo(cl, mid)
+    pendencias = lambda: [p["mensagem"] for p in _previa(cl, mid).json()["pendencias"]         # noqa: E731
+                          if p["codigo"] == "carta_periodo"]
+    assert _montar(cl, mid, corpo=antigo).status_code == 200
+    assert pendencias() == ["Carta da medição diz 01/07/2026 a 31/07/2026, e a planilha é de 16/06/2026 a 15/07/2026: "
+                            "confira o texto e monte a carta de novo"]
+    # o texto que explica a correcao cita os dois: nao se mexe nele nem se avisa
+    dois = "O período de 01/07/2026 a 31/07/2026 foi corrigido para 16/06/2026 a 15/07/2026."
+    assert _montar(cl, mid, corpo=dois).status_code == 200
+    assert pendencias() == [] and _estado(cl, mid)["cartas"][0]["corpo"] == dois
+
+
 # --- concorrencia (regra do envio) ---------------------------------------------------------------------------
 
 def test_dois_envios_simultaneos_da_revisao_com_a_carta_montada_mandam_um_email_so(api, monkeypatch):

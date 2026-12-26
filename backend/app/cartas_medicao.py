@@ -213,13 +213,36 @@ def _br(iso: str | None) -> str:
     return datetime.date.fromisoformat(iso).strftime("%d/%m/%Y") if iso else ""
 
 
+def _periodos(conn, m: dict) -> list[str]:
+    """Os periodos das versoes da planilha da medicao, como a carta os escreve; o primeiro e' o da versao vigente. O da
+    medicao congela no envio, e a revisao que corrige o periodo so' o tem na versao. Sem planilha, o da medicao."""
+    linhas = [dict(r) for r in conn.execute("SELECT periodo_inicio, periodo_fim FROM medicao_planilhas WHERE medicao_id=? "
+                                            "ORDER BY versao DESC", (m["id"],))] or [m]
+    return list(dict.fromkeys(f"{_br(x['periodo_inicio'])} a {_br(x['periodo_fim'])}"
+                              if x.get("periodo_inicio") and x.get("periodo_fim") else "" for x in linhas))
+
+
+def _periodo_de_antes(texto: str, periodos: list[str]) -> str | None:
+    """O periodo de uma versao anterior que o texto cita sem citar o da vigente; None se nao ha'."""
+    if not periodos[0] or periodos[0] in texto:
+        return None
+    return next((x for x in periodos[1:] if x and x in texto), None)
+
+
+def _com_o_periodo_da_versao(texto: dict, periodos: list[str]) -> dict:
+    """O texto conferido da carta anterior, com o periodo da versao vigente no lugar do de antes."""
+    out = dict(texto)
+    for k in TETO_TEXTO:
+        while (velho := _periodo_de_antes(out[k], periodos)):
+            out[k] = out[k].replace(velho, periodos[0])
+    return out
+
+
 def _campos(conn, c: dict, m: dict) -> dict:
     from app import pleitos      # import local: pleitos puxa o envio inteiro
     em = carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}
-    periodo = f"{_br(m.get('periodo_inicio'))} a {_br(m.get('periodo_fim'))}" if m.get("periodo_inicio") and m.get(
-        "periodo_fim") else ""
     return {"numero": f"{m['numero']}ª", "numero_2": f"{m['numero']:02d}ª",
-            "numero_extenso": carta.ordinal_extenso(m["numero"]), "periodo": periodo,
+            "numero_extenso": carta.ordinal_extenso(m["numero"]), "periodo": _periodos(conn, m)[0],
             "competencia": f"{m['competencia'][5:7]}/{m['competencia'][:4]}",
             "instrumento": c.get("numero_instrumento") or "", "obra": pleitos._obra(c),
             "objeto": carta.objeto_do_contrato(c) or "", "municipio": c.get("municipio") or "Cuiabá",
@@ -386,6 +409,7 @@ CARTA_REMONTADA = "A carta foi montada de novo enquanto o assinado subia: baixe 
 SEM_ASSINATURA = "{rotulo} sem assinatura conferida"
 DESATUALIZADA = ("{rotulo} montada antes da última mudança da planilha ou dos documentos que vão nela: monte e assine "
                  "de novo")
+OUTRO_PERIODO = "{rotulo} diz {velho}, e a planilha é de {agora}: confira o texto e monte a carta de novo"
 DOCUMENTO_ANTIGO = ("{rotulo} leva {documento} de antes da planilha revisada: confira se ainda vale ou anexe o documento "
                     "novo e monte a carta de novo")
 
@@ -806,8 +830,12 @@ def do_envio(conn, m: dict, v: dict) -> dict:
                        "arquivo": a["assinado_arquivo"] or a["montado_arquivo"],
                        "sha256": a["assinado_sha256"] or a["montado_sha256"]})
         desat = _desatualizada(conn, m, c, v, a)
+        periodos, texto = _periodos(conn, m), json.loads(a["texto"])
         if desat:
             pend.append({"codigo": "carta_desatualizada", "mensagem": DESATUALIZADA.format(rotulo=rotulo)})
+        elif velho := next((x for k in TETO_TEXTO if (x := _periodo_de_antes(texto[k], periodos))), None):
+            pend.append({"codigo": "carta_periodo", "mensagem": OUTRO_PERIODO.format(rotulo=rotulo, velho=velho,
+                                                                                      agora=periodos[0])})
         if not a["assinado_arquivo"]:
             pend.append({"codigo": "carta_sem_assinatura", "mensagem": SEM_ASSINATURA.format(rotulo=rotulo)})
         pend += conferencia_cartas.pendencias(dict(a), rotulo, desat)
@@ -860,7 +888,7 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
         # #954 (parte D): a carta de uma versao ja' enviada nao e' a da revisao (sem numero nem situacao), mas o texto
         # conferido dela e' o ponto de partida da carta da revisao
         a = ultima if ultima and not (v and _ja_saiu(conn, m, v, ultima)) else None
-        texto = json.loads(ultima["texto"]) if ultima else {k: sug[k] for k in TETO_TEXTO | {"destinatario": 0, "ac": 0}}
+        texto = _com_o_periodo_da_versao(json.loads(ultima["texto"]), _periodos(conn, m)) if ultima else {k: sug[k] for k in TETO_TEXTO | {"destinatario": 0, "ac": 0}}
         if ultima is None and anterior:     # Q11: a carta do reajuste herda o destinatario e o A/C da carta da medicao
             texto.update({k: anterior[k] for k in ("destinatario", "ac")})
         anterior = anterior or (texto if ultima else None)
