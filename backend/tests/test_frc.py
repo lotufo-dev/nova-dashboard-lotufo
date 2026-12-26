@@ -1034,6 +1034,8 @@ def test_cancelamento_da_nota_manual_tambem_retira_a_via_lida(conn, usuario, con
     _, mid = consorcio14
     nota = NOTAS_FRC[2]
     lida = leitura_nfse.ler(_texto_da(nota))
+    # a nota do texto e' de julho, e a digitada nao pode ser anterior ao mes medido
+    conn.execute("UPDATE medicoes SET competencia=? WHERE id=?", (lida["emissao"][:7], mid)); conn.commit()
     ids = []
     for manual in (manual_primeiro, not manual_primeiro):
         if manual:

@@ -427,7 +427,7 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     expect(await screen.findByText("Nota 555 registrada manualmente e vinculada")).toBeTruthy();
   });
 
-  it("data de emissão depois de hoje não vai ao servidor e a tela diz o que conferir", async () => {
+  it("data de emissão depois de hoje ou antes do mês medido não vai ao servidor e a tela diz o que conferir", async () => {
     apiForm.mockResolvedValue(SEM_LEITURA);
     api.mockResolvedValue(DADOS);
     montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
@@ -441,6 +441,13 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     fireEvent.input(within(item).getByLabelText(/Valor bruto/), { target: { value: "1" }, inputType: "insertText", data: "1" });
     fireEvent.click(within(item).getByRole("button", { name: "Registrar nota" }));
     expect(within(item).getByText("A data de emissão não pode ser depois de hoje: confira o dia e o ano na nota.")).toBeTruthy();
+    // nem antes do mês medido (08/2026): o ano passado, ou o ano com dois algarismos, que o campo guarda como 0026
+    expect(emissao.min).toBe("2026-08-01");
+    for (const antiga of ["2026-07-31", "2025-09-14", "0026-09-14"]) {
+      fireEvent.change(emissao, { target: { value: antiga } });
+      expect(within(item).getByText("A data de emissão é anterior à competência da medição (08/2026): confira o dia e o ano na nota.")).toBeTruthy();
+    }
+    fireEvent.click(within(item).getByRole("button", { name: "Registrar nota" }));
     expect(api).toHaveBeenCalledTimes(2);                 // as duas leituras; nada gravado
   });
 

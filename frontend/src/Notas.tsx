@@ -4,7 +4,7 @@ import { api, apiForm, mensagemDeErro } from "./api";
 import CampoValor from "./CampoValor";
 import { tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
-import { fmtDataPura, hojeLocal } from "./tempo";
+import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
 import { useMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Aviso, Carregando, Falha, Janela, MaisAcoes, Selo, Vazio } from "./pecasKit";
@@ -236,11 +236,14 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     }
   };
 
+  const inicioDaCompetencia = `${medicao.competencia}-01`;
   const erroManual = (m: Manual) => ({
     emissor: dados?.consorcio && !m.emissor ? "Diga quem emitiu a nota." : undefined,
     numero: !/^\d{1,9}$/.test(m.numero) ? "Informe o número da nota, só com algarismos." : undefined,
     emissao: !m.emissao ? "Informe a data de emissão."
-      : m.emissao > hojeLocal() ? "A data de emissão não pode ser depois de hoje: confira o dia e o ano na nota." : undefined,
+      : m.emissao > hojeLocal() ? "A data de emissão não pode ser depois de hoje: confira o dia e o ano na nota."
+      : m.emissao < inicioDaCompetencia
+        ? `A data de emissão é anterior à competência da medição (${fmtCompetencia(medicao.competencia)}): confira o dia e o ano na nota.` : undefined,
     valor: !m.valor ? "Informe o valor bruto." : undefined,
   });
   const enviarManual = async () => {
@@ -492,7 +495,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
               onChange={ev => setManual({ ...m, numero: ev.target.value })} />
           </Campo>
           <Campo rotulo="Emissão" id={`nota-emissao-${medicao.id}`} obrigatorio erro={erros.emissao}>
-            <input id={`nota-emissao-${medicao.id}`} name="emissao" type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()}
+            <input id={`nota-emissao-${medicao.id}`} name="emissao" type="date" className="k-campo__entrada" autoComplete="off" min={inicioDaCompetencia} max={hojeLocal()}
               value={m.emissao} aria-invalid={erros.emissao ? true : undefined} onChange={ev => setManual({ ...m, emissao: ev.target.value })} />
           </Campo>
           <Campo rotulo="Valor bruto" id={`nota-valor-${medicao.id}`} obrigatorio erro={erros.valor}>

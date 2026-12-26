@@ -780,6 +780,10 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
             raise ValueError("Documento não encontrado nesta medição")
         if m["estado"] in ("cancelada", "desistida"):
             raise ValueError(f"Medição {m['estado']} não recebe nota")
+        # o limite para tras e' o das outras datas digitadas do ciclo (`espelho_fora._dia`): a nota sai depois do mes medido
+        if emissao < f"{m['competencia']}-01":
+            raise ValueError(f"A data de emissão é anterior à competência da medição ({m['competencia'][5:]}/"
+                             f"{m['competencia'][:4]}): confira o dia e o ano na nota")
         coligada = _coligada_lotufo(conn)
         if coligada is None:
             raise ValueError("Entidade Lotufo sem coligada do RM no cadastro")
