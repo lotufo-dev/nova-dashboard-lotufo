@@ -1600,3 +1600,42 @@ def test_espelho_direto_da_execucao_nao_pega_o_reajuste_do_projeto_ainda_aberto(
     assert [tuple(r) for r in conn.execute("SELECT * FROM medicoes WHERE competencia='2026-03' ORDER BY id")] == antes
     assert {(m["tipo"]) for m in espelhos.detalhe(conn, e)["medicoes"]} == {"execucao", "reajuste"}
     assert conn.execute("SELECT COUNT(*) FROM medicoes WHERE competencia='2026-11'").fetchone()[0] == 2
+
+
+def test_espelho_direto_do_projeto_nao_pega_o_reajuste_da_execucao_ja_enviado(ambiente_projeto, tmp_path, monkeypatch):
+    """O contrario do de cima: a execucao nº 4 de 10/2026 com o reajuste dela, ja' no faturamento; o espelho do projeto
+    nº 4 de 11/2026 com reajuste nasce com um reajuste novo, como a previa diz, sem tocar no da execucao."""
+    monkeypatch.setenv("DASH_GRAPH_SIMULADOR", str(tmp_path / "sim"))
+    conn, u, cid = ambiente_projeto
+    e1 = espelhos.gerar(conn, u, cid, 4, "2026-10", {"medicao": 900_000_03, "reajuste": 45_678_91})
+    pv = espelhos.previa_envio(conn, e1)
+    espelhos.enviar(conn, u, e1, pv["para"], pv["copia"], pv["assunto"], pv["corpo"])
+    antes = [tuple(r) for r in conn.execute("SELECT * FROM medicoes ORDER BY id")]
+    assert len(antes) == 2
+    entradas = {"projeto": 60_000_01, "reajuste": 1_234_57}
+    assert [(m["tipo"], m["existente"]) for m in espelhos.previa(conn, cid, 4, "2026-11", entradas)["medicoes"]] == [
+        ("projeto", None), ("reajuste", None)]
+    e2 = espelhos.gerar(conn, u, cid, 4, "2026-11", entradas)
+    assert [tuple(r) for r in conn.execute("SELECT * FROM medicoes WHERE competencia='2026-10' ORDER BY id")] == antes
+    assert [tuple(r) for r in conn.execute("SELECT tipo, estado, valor_protocolado_centavos FROM medicoes "
+                                           "WHERE competencia='2026-11' ORDER BY id")] == [
+        ("projeto", "espelho_gerado", 60_000_01), ("reajuste", "espelho_gerado", 1_234_57)]
+    assert _estado_espelho(conn, e1)[0] == _estado_espelho(conn, e2)[0] == "vigente"
+
+
+@pytest.mark.parametrize("estado", ["prevista", "boletim_recebido"])
+def test_espelho_so_do_reajuste_do_projeto_nao_pega_o_reajuste_da_execucao_de_outro_mes(ambiente_projeto, estado):
+    """O projeto nº 4 de 03/2026 ja' foi recebido e so' o reajuste dele sai agora: o reajuste nº 4 de 10/2026, que
+    acompanha a execucao de mesmo nº, fica como estava, e o de 03/2026 nasce."""
+    conn, u, cid = ambiente_projeto
+    for tipo, comp, est, valor in (("projeto", "2026-03", "recebida", 60_000_01), ("execucao", "2026-10", "prevista", 900_000_03),
+                                   ("reajuste", "2026-10", estado, 45_678_91)):
+        conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
+                     "valor_protocolado_origem) VALUES (?,4,?,?,?,?,'manual')", (cid, tipo, comp, est, valor))
+    conn.commit()
+    antes = [tuple(r) for r in conn.execute("SELECT * FROM medicoes ORDER BY id")]
+    p = espelhos.previa(conn, cid, 4, "2026-03", {"reajuste": 1_234_57})
+    assert [(m["tipo"], m["valor_centavos"], m["existente"]) for m in p["medicoes"]] == [("reajuste", 1_234_57, None)]
+    espelhos.gerar(conn, u, cid, 4, "2026-03", {"reajuste": 1_234_57}, justificativa_sem_boletim=JUSTIFICATIVA)
+    depois = [tuple(r) for r in conn.execute("SELECT * FROM medicoes ORDER BY id")]
+    assert depois[:3] == antes and len(depois) == 4
