@@ -193,7 +193,7 @@ describe("Envio da nota no kit", () => {
       { codigo: "conferencia", mensagem: "A carta assinada tem 2 páginas; a montada, 3" },
       { codigo: "oficio_repetido", mensagem: "Ofício 361/2026 já usado em outro envio" },
       { codigo: "frc_sem_carimbo", mensagem: "14ª Medição: a FRC não tem o carimbo do DocuSign e parece não assinada" },
-      { codigo: "nota_reimpressa", mensagem: "14ª Medição: a NF 812 chegou de novo depois da FRC nº 41: confira se ela não foi cancelada" },
+      { codigo: "nota_reimpressa", mensagem: "14ª Medição: a NF 812 chegou mais de uma vez: confira se ela não foi cancelada" },
     ];
     responder(det({ pendencias: ITENS.map(x => x.mensagem), pendencias_itens: ITENS, vencidas: [] }));
     montar();

@@ -284,10 +284,11 @@ def situacao(conn, medicao_id: int) -> dict:
                               or [None])[0],
                "bruto_centavos": vig["bruto_centavos"], "liquido_centavos": vig["liquido_centavos"],
                "desatualizada": not _mesmas_notas(atuais, json.loads(vig["notas"]))}
-        # a nota que chegou em outra impressao depois da FRC: a assinada continua valendo, e o envio avisa. Nem todo
-        # leiaute diz que a nota foi cancelada
-        somados = {x["documento_id"] for x in json.loads(vig["notas"])}
-        frc["reimpressas"] = [] if frc["desatualizada"] else [x["numero"] for x in atuais if x["documento_id"] not in somados]
+    # a nota que chegou em mais de uma impressao: a assinada continua valendo, e o envio avisa. Nem todo leiaute diz que a
+    # nota foi cancelada. Olha as impressoes, e nao a FRC: gera-la de novo, ou com o numero da assinada, nao confere a nota
+    outras = {(x["emissor"], _encurtado(x["numero"])) for x in ck["sobras"] if x["mesma_nota"]}
+    reimpressas = [i["numero"] for i in ck["itens"]
+                   if i["situacao"] == "anexada" and (i["emissor"], _encurtado(i["numero"])) in outras]
     itens = [{k: v for k, v in i.items() if not k.startswith("_")} for i in ck["itens"]]
     bloqueio = _bloqueio(ck)
     # Rodada 3 da PR #179 (decisao de produto de 15/10/2026): sem espelho vigente com as notas esperadas e sem FRC gerada,
@@ -295,7 +296,7 @@ def situacao(conn, medicao_id: int) -> dict:
     doc, recusa = (None, SEM_ESPELHO) if vig is None and not itens else \
         _escolher_assinada(_faturas(conn, medicao_id), vig, bool(frc and frc["desatualizada"]))
     return {"disponivel": True, "consorcio": ent["nome"], "motivo": None, "itens": itens,
-            "nao_lidas": ck["nao_lidas"], "sobras": ck["sobras"],
+            "nao_lidas": ck["nao_lidas"], "sobras": ck["sobras"], "reimpressas": reimpressas,
             "completa": bool(itens) and all(i["situacao"] == "anexada" for i in itens),
             "bloqueio": bloqueio, "ultima": ult, "sugerido": vig["numero"] if vig else ult + 1, "frc": frc,
             "assinada": doc is not None, "assinada_documento": doc, "assinada_recusa": recusa,

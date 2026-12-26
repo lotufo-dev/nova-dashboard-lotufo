@@ -1338,22 +1338,56 @@ def test_impressao_cancelada_guardada_antes_da_leitura_da_situacao_se_acerta_sol
     assert frc.situacao(conn, mid)["assinada"] is False
 
 
-def test_nota_que_chega_de_novo_depois_da_frc_aparece_na_confirmacao(conn, usuario, consorcio14, _texto):  # noqa: F811
-    """Nem toda impressao diz que a nota foi cancelada: a assinada continua valendo e a confirmacao do envio avisa. A FRC
-    gerada de novo ja' soma a impressao nova, e o aviso sai."""
+def _avisos_de_reimpressa(conn, cid, mid):
+    pv = protocolo.previa_envio(conn, [notas_envio.iniciar(conn, 1, cid, [mid])])
+    return [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == "nota_reimpressa"]
+
+
+def test_nota_que_chega_mais_de_uma_vez_aparece_na_confirmacao(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Nem toda impressao diz que a nota foi cancelada: a assinada continua valendo e a confirmacao do envio avisa, uma
+    vez por nota. A nota nova, quando chega por ultimo, ocupa o lugar e o aviso sai."""
     cid, mid = consorcio14
     beta = next(x for x in NOTAS_FRC if x[0] == "beta")
-
-    def avisos():
-        pv = protocolo.previa_envio(conn, [notas_envio.iniciar(conn, 1, cid, [mid])])
-        return [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == "nota_reimpressa"]
     _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
     _assinar(conn, usuario, mid, _texto, "FRC assinada.pdf")
-    assert avisos() == []
-    _texto(_texto_da(beta))
-    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("de novo"), "NFSE de novo.pdf")
-    assert frc.situacao(conn, mid)["assinada"] is True
-    assert avisos() == [f"14ª Medição: a NF {frc._encurtado(beta[1])} chegou de novo depois da FRC nº 41: confira se ela não foi "
-                        "cancelada"]
-    frc.gerar(conn, usuario, mid, ULTIMA + 1)
-    assert avisos() == []
+    assert _avisos_de_reimpressa(conn, cid, mid) == []
+    for impressao, numero in ((_texto_da, frc._encurtado(beta[1])), (_danfse, str(beta[1]))):
+        _texto(impressao(beta))
+        notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto(f"de novo {numero}"), f"NFSE {numero} de novo.pdf")
+        assert frc.situacao(conn, mid)["assinada"] is True
+        assert _avisos_de_reimpressa(conn, cid, mid) == [
+            f"14ª Medição: a NF {numero} chegou mais de uma vez: confira se ela não foi cancelada"]
+    _texto(_texto_da((beta[0], beta[1] + 5, *beta[2:])))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("nova"), "NFSE nova.pdf")
+    assert _avisos_de_reimpressa(conn, cid, mid) == []
+
+
+@pytest.mark.parametrize("caminho", ["assinada-41", "assinada-43", "gerada-de-novo", "nota-nova-no-meio", "antes-da-frc"])
+def test_aviso_da_nota_que_chegou_mais_de_uma_vez_nao_sai_com_a_frc(conn, usuario, consorcio14, _texto, caminho):  # noqa: F811
+    """O aviso olha as impressoes que chegaram, e nao a FRC: gerar de novo, ou anexar a assinada que o consorcio numerou
+    por fora, nao o tira sem ninguem ter conferido a nota."""
+    cid, mid = consorcio14
+    beta = next(x for x in NOTAS_FRC if x[0] == "beta")
+    chegam = [("de novo", beta)]
+    if caminho == "antes-da-frc":
+        _anexar(conn, usuario, mid, _texto, [beta])
+        _texto(_texto_da(beta))
+        notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("de novo"), "NFSE de novo.pdf")
+        chegam = []
+        _anexar(conn, usuario, mid, _texto, [x for x in NOTAS_FRC if x != beta])
+    else:
+        _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    assinada = CARIMBO + _texto_da_frc(conn, mid)
+    if caminho == "nota-nova-no-meio":
+        chegam.insert(0, ("nova", (beta[0], beta[1] + 5, *beta[2:])))
+    for nome, nota in chegam:
+        _texto(_texto_da(nota))
+        notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto(nome), f"NFSE {nome}.pdf")
+        if caminho in ("gerada-de-novo", "nota-nova-no-meio"):
+            frc.gerar(conn, usuario, mid, ULTIMA + 1)
+    if caminho.startswith("assinada"):
+        n = int(caminho[-2:])
+        _assinar(conn, usuario, mid, _texto, "FRC assinada.pdf", texto=assinada.replace("00041", f"{n:05d}"))
+        assert (frc.situacao(conn, mid)["frc"]["numero"], frc.situacao(conn, mid)["assinada"]) == (n, True)
+    assert frc.situacao(conn, mid)["frc"]["desatualizada"] is False
+    assert len(_avisos_de_reimpressa(conn, cid, mid)) == 1
