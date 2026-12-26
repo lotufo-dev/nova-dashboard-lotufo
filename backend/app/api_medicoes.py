@@ -197,6 +197,7 @@ def listar(contrato_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_cs
         # issue #841: o processo do SIGA da medicao nao recebida foi arquivado ou juntado: pede o protocolo novo
         protocolo_novo = siga.protocolo_novo_pendente(conn, [m["id"] for m in lista])
         paradas = respostas_orgao.sem_leitura(conn)     # quem enviou nao le mais a conversa: a resposta nao entra
+        devolvidas = respostas_orgao.notas_devolvidas(conn, contrato_id)
         # issue #290: os boletins do orgao, que a pagina da medicao le daqui (achado do gate Sol na PR #358)
         # issue #753: o modelo do boletim da obra (o da MT-PAR tem leitor e passo proprios) e a pendencia "boletim
         # não anexado" da medicao que seguiu sem ele
@@ -204,6 +205,7 @@ def listar(contrato_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_cs
         return [{**m, "edicoes_valor": edicoes[m["id"]], "siga_registrado_em": sigas.get(m["id"]),
                  "siga_protocolo_novo": m["id"] in protocolo_novo,
                  "respostas_sem_leitura": respostas_orgao.aviso_sem_leitura(paradas.get(m["id"])),
+                 "nota_devolvida": devolvidas.get(m["id"]),
                  "boletins": medicoes.boletins(conn, m["id"]), **_envio_ao_orgao(conn, m),
                  "com_envio_planilha": com_envio, "passos": list(passos_de(m)),
                  "boletim_modelo": modelo, "boletim_pendente": medicoes.boletim_pendente(conn, m, passos_de(m)),

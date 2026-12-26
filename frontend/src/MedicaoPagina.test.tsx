@@ -822,6 +822,21 @@ describe("Página da medição: os avisos", () => {
     expect(screen.queryByText(/não estão entrando no sistema/)).toBeNull();
   });
 
+  it("a nota devolvida fica no alto da página, com a mensagem e o registro do novo envio; o par que foi junto diz uma vez", async () => {
+    const nota_devolvida = { envio_id: 9, parcial: false };
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", passos: [1, 2, 3, 4, 5, 6], nota_devolvida }] });
+    const { unmount } = pagina();
+    expect((await screen.findByRole("link", { name: "Ver a mensagem" })).getAttribute("href")).toBe("/obras/1/medicoes/5#passo-2");
+    expect(screen.getByRole("link", { name: "Registrar novo envio" }).getAttribute("href")).toBe("/obras/1/medicoes/5#passo-5");
+    expect(textosDosAvisos()).toEqual(["O e-mail da nota voltou sem entrega."]);
+    unmount();
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", passos: [3, 4, 5, 6], nota_devolvida: { envio_id: 9, parcial: true } }] });
+    pagina("diretoria");
+    await screen.findByText("O e-mail da nota voltou sem entrega para ao menos um destinatário.");
+    expect(screen.queryByRole("link", { name: "Ver a mensagem" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Registrar novo envio" })).toBeNull();
+  });
+
   it("#841: o processo do SIGA arquivado ou juntado avisa, com o link para o passo; sem ele, nada", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", siga_protocolo_novo: true }] });
     const { unmount } = pagina();

@@ -455,3 +455,71 @@ def test_espelho_ja_respondido_nao_avisa_que_a_resposta_nao_entra(api, tmp_path)
     _resposta_simulada(tmp_path, conversa, texto="Falta o comprovante.")
     assert _rodada() == 1
     assert _sem_leitura(cl, cid)[mid] is None and _titulos_do_sino(cl) == ["SINFRA respondeu"]
+
+
+# --- a pagina da medicao diz que o e-mail da nota voltou ----------------------------------------------------------
+
+def _nota_devolvida(cl, cid, tmp_path, *medicoes, conversa="conversa-nota-1", para='["antigo@orgao-a.exemplo.com.br"]'):
+    for m in medicoes:
+        _estado(m, "protocolada")
+    eid = _envio_da_medicao("protocolo", conversa, *medicoes)
+    c = db.get_conn()
+    c.execute("UPDATE envios SET para=? WHERE id=?", (para, eid)); c.commit(); c.close()
+    _resposta_simulada(tmp_path, conversa, de="postmaster@orgao-a.exemplo.com.br", assunto="Não entregue: nota fiscal",
+                       recebida_em="2026-11-10T14:00:00Z", texto="550 5.1.1 antigo@orgao-a.exemplo.com.br")
+    _rodada()
+    return eid
+
+
+def _devolvidas(cl, cid) -> dict:
+    return {m["id"]: m["nota_devolvida"] for m in cl.get(f"/api/contratos/{cid}/medicoes").json()}
+
+
+def test_nota_devolvida_fica_na_pagina_depois_de_dispensar_o_sino(api, tmp_path):
+    cl, cid, _ = api
+    m1, m2, m3 = (_planilha(cl, cid, numero=n) for n in (1, 2, 3))
+    eid = _nota_devolvida(cl, cid, tmp_path, m1, m2)        # o mesmo e-mail levou duas medicoes
+    (i,) = cl.get("/api/sino").json()["itens"]
+    cl.post(f"/api/correio/respostas/vistas/{i['medicao_id']}", json={"ate": i["ate"], "grupo": i["grupo"]})
+    assert cl.get("/api/sino").json()["itens"] == []
+    aviso = {"envio_id": eid, "parcial": False}
+    assert _devolvidas(cl, cid) == {m1: aviso, m2: aviso, m3: None}
+    # a nota mandada de novo pelo sistema noutro e-mail: vale o ultimo
+    _envio_da_medicao("protocolo", "conversa-nota-2", m1)
+    assert _devolvidas(cl, cid) == {m1: None, m2: aviso, m3: None}
+    _estado(m2, "recebida")
+    assert _devolvidas(cl, cid)[m2] is None
+
+
+def test_nota_devolvida_por_um_de_varios_destinatarios_e_parcial(api, tmp_path):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _nota_devolvida(cl, cid, tmp_path, mid, para='["antigo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"]')
+    assert _devolvidas(cl, cid)[mid]["parcial"] is True
+
+
+def test_nota_que_chegou_por_outro_caminho_deixa_de_avisar(api, tmp_path):
+    """O orgao escreveu na conversa, a empresa mandou de novo por ela no Outlook, ou alguem registrou o novo envio."""
+    cl, cid, _ = api
+    m1, m2, m3, m4 = (_planilha(cl, cid, numero=n) for n in (1, 2, 3, 4))
+    for m in (m1, m2, m3, m4):
+        _nota_devolvida(cl, cid, tmp_path, m, conversa=f"conversa-{m}")
+    # um colega comentar antes do aviso nao entrega a nota
+    _resposta_simulada(tmp_path, f"conversa-{m4}", nome="002", de="colega@lotufo.com", recebida_em="2026-11-10T13:00:00Z")
+    _resposta_simulada(tmp_path, f"conversa-{m1}", nome="002", de="fiscal@orgao-a.exemplo.com.br",
+                       recebida_em="2026-11-10T13:30:00Z", texto="Recebido.")
+    _resposta_simulada(tmp_path, f"conversa-{m2}", nome="002", de="admin@lotufo.com", recebida_em="2026-11-10T15:00:00Z")
+    _rodada()
+    c = db.get_conn()
+    c.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem, etapa, criado_em) "
+              "VALUES (?, '2026-11-11', 'manual', 'nota', '2026-11-11 12:00:00')", (m3,)); c.commit(); c.close()
+    assert [m for m, x in _devolvidas(cl, cid).items() if x] == [m4]
+
+
+def test_aviso_de_atraso_da_nota_nao_diz_que_ela_voltou(api, tmp_path):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _estado(mid, "protocolada")
+    _envio_da_medicao("protocolo", "conversa-nota-1", mid)
+    _resposta_simulada(tmp_path, "conversa-nota-1", de="postmaster@orgao-a.exemplo.com.br", assunto="Entrega atrasada: nota")
+    assert _rodada() == 1 and _devolvidas(cl, cid)[mid] is None

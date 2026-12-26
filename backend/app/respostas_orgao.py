@@ -703,6 +703,38 @@ def aviso_sem_leitura(paradas: list[dict] | None) -> list[dict] | None:
     return [{k: p[k] for k in ("nome", "motivo", "de")} for p in paradas] if paradas else None
 
 
+def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
+    """As medicoes protocoladas da obra cujo ultimo e-mail da nota voltou como nao entregue: {medicao_id: {envio_id,
+    parcial}}; `parcial`: o e-mail tinha mais de um destinatario, e outro pode ter recebido. O sino e' de cada pessoa e
+    some no clique; este aviso fica na pagina ate' haver sinal de que a nota chegou ou saiu de novo: mensagem do orgao na
+    conversa, mensagem da empresa nela depois do aviso (como no pedido do orgao, #1017), novo envio registrado por fora, ou
+    o processo que o orgao deu ao protocolo."""
+    saida = {}
+    for e in conn.execute(
+            "SELECT m.id AS medicao_id, e.id, e.conversa_id, e.remetente, e.para, e.copia, e.cco FROM medicoes m "
+            "JOIN envios e ON e.id=(SELECT MAX(x.id) FROM envio_medicoes em JOIN envios x ON x.id=em.envio_id "
+            "WHERE em.medicao_id=m.id AND x.tipo='protocolo') "
+            "WHERE m.contrato_id=? AND m.estado='protocolada' AND COALESCE(e.conversa_id,'')<>'' "
+            "AND NOT EXISTS (SELECT 1 FROM protocolos p WHERE p.envio_id=e.id AND (p.numero_orgao IS NOT NULL "
+            "OR EXISTS (SELECT 1 FROM siga_processos s WHERE s.protocolo_id=p.id)))", (contrato_id,)).fetchall():
+        respostas = conn.execute(
+            "SELECT r.remetente, r.assunto, r.recebida_em FROM medicao_respostas_orgao r JOIN envios x ON x.id=r.envio_id "
+            "WHERE x.conversa_id=?", (e["conversa_id"],)).fetchall()
+        voltou = max((r["recebida_em"] for r in respostas
+                      if correio.tipo_do_aviso(r["remetente"], r["assunto"]) == "nao_entregue"), default=None)
+        if voltou is None or any(not correio.aviso_automatico(r["remetente"])
+                                 and _dominio(r["remetente"]) != _dominio(e["remetente"]) for r in respostas):
+            continue
+        if conn.execute(f"SELECT 1 FROM medicao_mensagens_proprias p WHERE p.conversa_id=? AND p.enviada_em>datetime(?) "
+                        f"AND {_DE_FORA_DO_SISTEMA} UNION ALL SELECT 1 FROM medicao_protocolos WHERE medicao_id=? "
+                        "AND etapa='nota' AND protocolo_id IS NULL AND desfeita_em IS NULL AND criado_em>datetime(?)",
+                        (e["conversa_id"], voltou, e["medicao_id"], voltou)).fetchone():
+            continue
+        destinos = sum(len(json.loads(e[c] or "[]")) for c in ("para", "copia", "cco"))
+        saida[e["medicao_id"]] = {"envio_id": e["id"], "parcial": destinos > 1}
+    return saida
+
+
 def espelhos_de_hoje(conn, agora: datetime.datetime | None = None) -> set[int]:
     """Os envios de espelho feitos HOJE (dia de Cuiaba), com conversa gravada e com medicao em que a nota ainda se
     valida (`notas.ESTADOS_DA_NOTA`): as conversas lidas de minuto em minuto (decisao do dono de 09/12/2026)."""
