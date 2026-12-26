@@ -3,14 +3,37 @@ import { api } from "./api";
 
 // O campo de destinatario dos dois e-mails do sistema (EmailEnvio, no kit, e ComporEmail, na identidade antiga). O que
 // a pessoa digitou por inteiro vale; a sugestao so' entra quando ela a escolhe, com a seta ou com o clique. O texto que
-// nao e' um e-mail inteiro fica no campo, com o aviso do que fazer.
+// nao e' um e-mail inteiro fica no campo, com o aviso do que fazer, e segura o Enviar de quem montou o e-mail.
 
 export type Contato = { nome: string | null; email: string };
-const EMAIL = /^[^\s@;,]+@[^\s@;,]+\.[^\s@;,]{2,}$/;
+const EMAIL = /^[^\s@;,<>"()]+@[^\s@;,<>"()]+\.[^\s@;,<>"()]{2,}$/;
 const NENHUMA = -1;
 
-export function useDestinatarios(valor: string[], aoMudar: (v: string[]) => void) {
-  const [texto, setTexto] = useState("");
+/** O texto digitado ou colado, separado em enderecos inteiros e no que sobra. Le' o que o Outlook copia: "Nome <endereco>"
+ *  e varios de uma vez, com ponto e virgula, virgula ou espaco. O nome antes do <endereco> sai; se ele trouxer outro
+ *  endereco, os dois contam, para nenhum sumir calado. */
+export function lerEnderecos(texto: string): { inteiros: string[]; sobra: string } {
+  const inteiros = new Set<string>();
+  const sobras: string[] = [];
+  for (const parte of texto.replace(/"[^"@]*"(?=\s*<)/g, "").split(/[;,\r\n]+/)) {
+    const semNome = parte.replace(/([^<>]*)<([^<>]*)>/g, (tudo: string, nome: string, e: string) =>
+      EMAIL.test(e.trim()) ? ` ${nome.split(/\s+/).filter(p => p.includes("@")).join(" ")} ${e} ` : tudo);
+    const resto = semNome.split(/\s+/).filter(Boolean).filter(p => {
+      const e = p.replace(/^['"(<]+|['")>.]+$/g, "").toLowerCase();
+      if (!EMAIL.test(e)) return true;
+      inteiros.add(e);
+      return false;
+    });
+    if (resto.length) sobras.push(resto.join(" "));
+  }
+  return { inteiros: [...inteiros], sobra: sobras.join("; ") };
+}
+
+/** `texto` e `aoDigitar`: o que esta' escrito no campo e ainda nao virou destinatario mora em quem monta o e-mail, que
+ *  nao envia enquanto sobrar algum. */
+export function useDestinatarios({ valor, aoMudar, texto, aoDigitar }: {
+  valor: string[]; aoMudar: (v: string[]) => void; texto: string; aoDigitar: (t: string) => void;
+}) {
   const [sugestoes, setSugestoes] = useState<Contato[]>([]);
   const [ativa, setAtiva] = useState(NENHUMA);          // a sugestao escolhida com a seta
   const [recusado, setRecusado] = useState(false);      // a pessoa confirmou o texto e ele nao entrou
@@ -31,15 +54,17 @@ export function useDestinatarios(valor: string[], aoMudar: (v: string[]) => void
     return () => { vivo = false; clearTimeout(t); };
   }, [texto, valor]);
 
-  const escrever = (t: string) => { saiu.current = false; setTexto(t); setAtiva(NENHUMA); setRecusado(false); };
-  const adicionar = (email: string) => {
-    const e = email.trim().toLowerCase();
-    if (!valor.includes(e)) aoMudar([...valor, e]);
-    escrever(""); setSugestoes([]);
+  const escrever = (t: string) => { saiu.current = false; aoDigitar(t); setAtiva(NENHUMA); setRecusado(false); };
+  const adicionar = (emails: string[], sobra = "") => {
+    const novos = emails.filter(e => !valor.includes(e));
+    if (novos.length) aoMudar([...valor, ...novos]);
+    escrever(sobra); setSugestoes([]);
   };
+  const escolher = (c: Contato) => adicionar([c.email.toLowerCase()]);
   const confirmarTexto = () => {
-    if (EMAIL.test(texto.trim())) adicionar(texto);
-    else setRecusado(true);
+    const { inteiros, sobra } = lerEnderecos(texto);
+    if (inteiros.length || !sobra) adicionar(inteiros, sobra);
+    setRecusado(sobra !== "");
   };
   const teclas = (ev: KeyboardEvent<HTMLInputElement>) => {
     if (ev.key === "ArrowDown" && sugestoes.length) { ev.preventDefault(); setAtiva(a => (a + 1) % sugestoes.length); }
@@ -48,9 +73,9 @@ export function useDestinatarios(valor: string[], aoMudar: (v: string[]) => void
       if (!texto.trim()) return;
       const escolhida = sugestoes[ativa];
       // o Tab com texto que nao entra segue para o proximo campo (a saida mostra o aviso): segurar prenderia o teclado aqui
-      if (ev.key === "Tab" && !escolhida && !EMAIL.test(texto.trim())) return;
+      if (ev.key === "Tab" && !escolhida && lerEnderecos(texto).sobra) return;
       ev.preventDefault();
-      if (escolhida) adicionar(escolhida.email);
+      if (escolhida) escolher(escolhida);
       else confirmarTexto();
     } else if (ev.key === "Backspace" && !texto && valor.length) aoMudar(valor.slice(0, -1));
     else if (ev.key === "Escape" && sugestoes.length) { ev.stopPropagation(); setSugestoes([]); setAtiva(NENHUMA); }
@@ -61,7 +86,7 @@ export function useDestinatarios(valor: string[], aoMudar: (v: string[]) => void
     setTimeout(() => { if (saiu.current) setSugestoes([]); }, 150);
   };
 
-  const erro = recusado
+  const erro = recusado && texto.trim()
     ? `Não entrou como destinatário: ${texto.trim()}. Digite o e-mail inteiro, escolha a pessoa na lista ou apague.` : undefined;
-  return { texto, escrever, sugestoes, ativa, adicionar, teclas, sair, erro };
+  return { escrever, sugestoes, ativa, escolher, teclas, sair, erro };
 }

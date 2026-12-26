@@ -18,6 +18,7 @@ import { useRascunho } from "./rascunho";
 export type Mensagem = { para: string[]; copia: string[]; cco: string[]; assunto: string; corpo: string };
 type Campo = "para" | "copia" | "cco";
 const ROTULO: Record<Campo, string> = { para: "Para", copia: "Cc", cco: "Cco" };
+const NADA_SOLTO: Record<Campo, string> = { para: "", copia: "", cco: "" };
 // as tags que o servidor reconhece como corpo vindo do editor (backend/app/html_email.py, `_TAG`)
 const TAG_DO_EDITOR = /<\/?(div|p|br|b|strong|i|em|u|s|strike|span|font|ul|ol|li)(\s[^<>]*)?\/?>/i;
 
@@ -48,11 +49,12 @@ function Ficha({ texto, titulo, aoTirar }: { texto: string; titulo: string; aoTi
   );
 }
 
-function Destinatarios({ campo, valor, nomes, aoMudar, id, erro, lado }: {
+function Destinatarios({ campo, valor, nomes, aoMudar, texto, aoDigitar, id, erro, lado }: {
   campo: Campo; valor: string[]; nomes: Map<string, string | null>; aoMudar: (v: string[]) => void; id: string;
+  texto: string; aoDigitar: (t: string) => void;
   erro?: string; lado?: ReactNode;
 }) {
-  const { texto, escrever, sugestoes, ativa, adicionar, teclas, sair, erro: erroTexto } = useDestinatarios(valor, aoMudar);
+  const { escrever, sugestoes, ativa, escolher, teclas, sair, erro: erroTexto } = useDestinatarios({ valor, aoMudar, texto, aoDigitar });
   const lista = useId();
   const erroCampo = erroTexto ?? erro;
 
@@ -69,7 +71,7 @@ function Destinatarios({ campo, valor, nomes, aoMudar, id, erro, lado }: {
           <ul className="k-lista-solta" role="listbox" id={lista} aria-label={`Sugestões para ${ROTULO[campo]}`} hidden={sugestoes.length === 0}>
             {sugestoes.map((c, i) => (
               <li key={c.email} id={`${lista}-${i}`} role="option" aria-selected={i === ativa}
-                className="k-lista-solta__item" onMouseDown={ev => { ev.preventDefault(); adicionar(c.email); }}>
+                className="k-lista-solta__item" onMouseDown={ev => { ev.preventDefault(); escolher(c); }}>
                 <span className="k-lista-solta__texto">{c.nome || c.email}{c.nome && <span className="k-lista-solta__apoio">{c.email}</span>}</span>
               </li>
             ))}
@@ -138,6 +140,7 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
 }) {
   const base = useId();
   const [m, setM] = useState<Mensagem>(inicial);
+  const [soltos, setSoltos] = useState(NADA_SOLTO);      // o que esta' escrito e ainda nao virou destinatario
   const [comCco, setComCco] = useState(inicial.cco.length > 0);
   const [tentou, setTentou] = useState(false);
   const [nomes, setNomes] = useState<Map<string, string | null>>(new Map());
@@ -149,7 +152,8 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
   const editor = useRef<HTMLDivElement>(null);
   const salva = useRef<Range | null>(null);
   const html = useMemo(() => ({ __html: textoParaHtml(inicial.corpo) }), [inicial.corpo]);
-  const mexido = JSON.stringify(m) !== JSON.stringify(inicial);
+  const solto = (Object.keys(soltos) as Campo[]).find(c => soltos[c].trim());
+  const mexido = !!solto || JSON.stringify(m) !== JSON.stringify(inicial);
   useRascunho(mexido);
 
   // #1090: logo depois de "Montar o e-mail" os destinatarios saiam como endereco cru e, recarregada a pagina, pelo nome.
@@ -198,7 +202,8 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
   const erroAssunto = tentou && !m.assunto.trim() ? "Informe o assunto." : undefined;
   function enviar() {
     setTentou(true);
-    if (m.para.length === 0) document.getElementById(`${base}-para`)?.focus();
+    if (solto) document.getElementById(`${base}-${solto}`)?.focus();      // o campo ja' diz o que nao entrou
+    else if (m.para.length === 0) document.getElementById(`${base}-para`)?.focus();
     else if (!m.assunto.trim()) document.getElementById(`${base}-assunto`)?.focus();
     else aoEnviar(m);
   }
@@ -209,13 +214,14 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
     // flushSync: o e-mail volta ao que abriu e solta a marca de rascunho antes de qualquer navegacao
     flushSync(() => {
       setConfirmarDescarte(false);
-      setM(inicial); setComCco(inicial.cco.length > 0); setTentou(false);
+      setM(inicial); setSoltos(NADA_SOLTO); setComCco(inicial.cco.length > 0); setTentou(false);
       setVersaoCorpo(v => v + 1);        // o corpo nao e' controlado: remonta com o texto do inicio
     });
   }
 
   const campo = (c: Campo, lado?: ReactNode) => (
-    <Destinatarios campo={c} valor={m[c]} nomes={nomes} aoMudar={v => setM(x => ({ ...x, [c]: v }))} id={`${base}-${c}`}
+    <Destinatarios campo={c} valor={m[c]} nomes={nomes} aoMudar={v => setM(x => ({ ...x, [c]: v }))}
+      texto={soltos[c]} aoDigitar={t => setSoltos(x => ({ ...x, [c]: t }))} id={`${base}-${c}`}
       erro={c === "para" ? erroPara : undefined} lado={lado} />
   );
   const botaoDescartar = (

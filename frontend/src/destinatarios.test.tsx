@@ -107,4 +107,54 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
     expect(cc().value).toBe("fiscal@orgao");
     expect(cc().getAttribute("aria-invalid")).toBe("true");
   });
+
+  it("vários endereços colados entram todos, como o Outlook copia (nome e endereço, ponto e vírgula, vírgula ou espaço)", () => {
+    escrever('Gestora do Contrato <gestora@orgao-b.exemplo.com.br>; "Substituto, Fiscal" <substituto@orgao-b.exemplo.com.br>, '
+      + "'setor@orgao-b.exemplo.com.br' <setor@orgao-b.exemplo.com.br> <Obras@orgao-b.exemplo.com.br> engenharia@exemplo.com.br");
+    tecla("Enter");
+    expect(cc().value).toBe("");
+    expect(enviado()?.copia).toEqual(["gestora@orgao-b.exemplo.com.br", "substituto@orgao-b.exemplo.com.br",
+      "setor@orgao-b.exemplo.com.br", "obras@orgao-b.exemplo.com.br", "engenharia@exemplo.com.br"]);
+  });
+
+  it("colou e foi direto ao Enviar: os endereços entram ao sair do campo", () => {
+    escrever("gestora@orgao-b.exemplo.com.br; fiscal@orgao-b.exemplo.com.br");
+    fireEvent.blur(cc());
+    expect(enviado()?.copia).toEqual(["gestora@orgao-b.exemplo.com.br", "fiscal@orgao-b.exemplo.com.br"]);
+  });
+
+  it("o que não se reconhece fica no campo com o aviso e segura o Enviar; o resto entra", () => {
+    escrever("gestora@orgao-b.exemplo.com.br; fiscal@orgao-b; Setor de Obras");
+    tecla("Enter");
+    expect(screen.getByTitle("gestora@orgao-b.exemplo.com.br")).toBeTruthy();
+    expect(cc().value).toBe("fiscal@orgao-b; Setor de Obras");
+    expect(document.getElementById(cc().getAttribute("aria-describedby") ?? "")?.textContent)
+      .toContain("Não entrou como destinatário: fiscal@orgao-b; Setor de Obras.");
+    expect(enviado()).toBeUndefined();
+    expect(document.activeElement).toBe(cc());
+    escrever("");
+    expect(enviado()?.copia).toEqual(["gestora@orgao-b.exemplo.com.br"]);
+  });
+
+  it("o nome colado que traz outro endereço não some: os dois aparecem", () => {
+    escrever("gestora@orgao-b.exemplo.com.br <fiscal@orgao-b.exemplo.com.br>");
+    tecla("Enter");
+    expect(enviado()?.copia).toEqual(["gestora@orgao-b.exemplo.com.br", "fiscal@orgao-b.exemplo.com.br"]);
+  });
+
+  it("separador sozinho no campo sai sem aviso e não segura o Enviar", () => {
+    escrever("; ");
+    fireEvent.blur(cc());
+    expect(cc().value).toBe("");
+    expect(enviado()?.copia).toEqual([]);
+  });
+
+  it("descartar o e-mail limpa também o texto que ficou no campo", () => {
+    escrever("fiscal@orgao-b");
+    fireEvent.blur(cc());
+    fireEvent.click(screen.getByRole("button", { name: /^Descartar/ }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Descartar o e-mail" })[0]);   // a confirmação vem antes do botão do rodapé
+    expect(cc().value).toBe("");
+    expect(enviado()?.copia).toEqual([]);
+  });
 });
