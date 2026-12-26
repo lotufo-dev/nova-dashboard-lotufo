@@ -6,12 +6,12 @@ import json
 
 import pytest
 
-from app import a_receber, auditoria, correcao_medicoes, fechamento, medicoes, notas, sincronizacao_rm
+from app import a_receber, auditoria, correcao_medicoes, espelhos, fechamento, medicoes, notas, sincronizacao_rm
 from tests.conftest import _pdf_com_texto
 from tests.test_nota_partilhada import _liberar
 from tests.test_notas import _nota_como, _texto                                  # noqa: F401
 from tests.test_rm import _baixa, _nf, _obra_com_centro, conn, espelho_consorcio  # noqa: F401
-from tests.test_rm import _medicao
+from tests.test_rm import _enviar_espelho, _medicao
 from tests.test_rm_excluidos import _rodada
 from tests.test_rm_uma_obra_nao_para_as_outras import _dia, _protocolar, obra_propria  # noqa: F401
 
@@ -52,6 +52,15 @@ def _dinheiro(conn, mid):
     aberto = sum(e["valor_centavos"] for g in a_receber.a_receber(conn, hoje)["contratantes"] for e in g["linhas"]
                  if e["medicao_id"] == mid)
     return linha["protocolado_centavos"], linha["recebido_centavos"], aberto
+
+
+def _refeita(conn, numero=28, valor=VALOR, enviado="2026-07-02 14:00:00"):
+    """Outra medicao da mesma obra, com o espelho enviado; o valor padrao e' o da 27a."""
+    c = conn.execute("SELECT id FROM contratos WHERE nome_curto='Obra Própria'").fetchone()[0]
+    eid = espelhos.gerar(conn, USUARIO, c, numero, "2026-07", {"medicao": valor})
+    mid = conn.execute("SELECT medicao_id FROM espelho_medicoes WHERE espelho_id=?", (eid,)).fetchone()[0]
+    _enviar_espelho(conn, eid, [mid], em=enviado)
+    return mid
 
 
 def test_pdf_antes_e_numero_corrigido_no_rm_depois_fica_uma_nota_so_e_a_medicao_recebe(conn, tmp_path, obra_propria, _texto):  # noqa: F811
@@ -157,3 +166,21 @@ def test_sem_certeza_de_que_e_a_mesma_nota_nada_se_junta(conn, tmp_path, obra_pr
     assert _rodada(conn, tmp_path, nfs, [])["estado"] == "success"
     assert (None, "aguardando_rm", True) in _ativas(conn) and len(_ativas(conn)) == len(nfs) + 1
     assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE acao='nota.juntada'").fetchone()[0] == 0
+
+
+def test_pdf_em_medicao_cancelada_nao_leva_a_nota_paga_para_ela(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    """A medicao do PDF foi cancelada e refeita com outro numero. Corrigido o numero da nota no RM, a nota fica para a
+    medicao que vale: o PDF e' aceito nela, e o pagamento a recebe."""
+    velha, _ = obra_propria
+    _anexar(conn, velha, _texto)
+    _rodada(conn, tmp_path, [_lancada(7, 3160)], [_aberto(1, 7)])
+    medicoes.mudar_estado(conn, 1, velha, "cancelada", "lançada com o número errado")
+    viva = _refeita(conn, enviado="2026-08-05 14:00:00")            # pelo valor a nota de 15/07 nao liga a ela
+    for _ in range(2):
+        _rodada(conn, tmp_path, [_lancada(7, 3106)], [_aberto(1, 7)])
+    assert 7 not in [n["idmov"] for n in medicoes.detalhe(conn, velha)["notas"]]
+    assert 7 in [n["idmov"] for n in sincronizacao_rm.reconciliacao(conn)["nfs_sem_medicao"]]
+    _anexar(conn, viva, _texto)
+    _protocolar(conn, viva, "2026-08-10")
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
+    assert medicoes.detalhe(conn, viva)["estado"] == "recebida" and _dinheiro(conn, viva) == (VALOR, VALOR, 0)

@@ -215,7 +215,8 @@ def juntar_pdf_ao_lancamento(conn) -> int:
 
     Fica a linha do RM, que tem os titulos: ela recebe o PDF, o "Validar" e a medicao em que o PDF foi anexado. A do PDF
     nao se apaga: vira 'substituida', sem numero de casamento nem documento, com o que ela era na auditoria. Nao junta (e
-    as duas ficam como estao) o lancamento ligado a outra medicao nem nota partilhada: quem decide e' a pessoa. Roda na
+    as duas ficam como estao) o lancamento ligado a outra medicao nem nota partilhada: quem decide e' a pessoa. Nem o PDF
+    de medicao encerrada, que nao recebe nota (`alocar`): a nota fica solta para a medicao que vale. Roda na
     rodada, antes do casador, e alcanca tambem os pares desencontrados antes. Devolve quantas juntou."""
     from app import notas   # import local: notas importa este modulo
     vinculos = "SELECT * FROM nf_alocacoes WHERE nota_id=? AND desfeita_em IS NULL ORDER BY id"
@@ -229,6 +230,8 @@ def juntar_pdf_ao_lancamento(conn) -> int:
         if len(do_rm) != 1 or len(a_pdf) != 1:
             continue
         rm_, a, a_rm = do_rm[0], a_pdf[0], conn.execute(vinculos, (do_rm[0]["id"],)).fetchall()
+        if conn.execute("SELECT estado FROM medicoes WHERE id=?", (a["medicao_id"],)).fetchone()[0] in ESTADOS_ENCERRADOS:
+            continue
         if (any(x["medicao_id"] != a["medicao_id"] or x["partilhada"] for x in a_rm) or a["partilhada"]
                 or (rm_["documento_id"] is not None and not a_rm)):
             continue

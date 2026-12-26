@@ -95,6 +95,8 @@ ativo só (`sincronizacao_rm.juntar_pdf_ao_lancamento`).
   do PDF não se apaga: fica como substituída, fora de toda conta, com o que ela era na auditoria (`nota.juntada`).
 - Não junta o lançamento já ligado a outra medição, a nota partilhada nem o número com dois lançamentos ativos: quem
   decide é a pessoa.
+- Não junta quando o PDF está numa medição cancelada ou desistida, que não recebe nota: o lançamento fica em "NFs sem
+  medição", e o PDF anexado na medição refeita o liga a ela.
 - Vale também para os pares desencontrados antes desta regra, na primeira sincronização depois dela.
 
 ## Consequências
