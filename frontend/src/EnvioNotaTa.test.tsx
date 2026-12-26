@@ -286,6 +286,21 @@ describe("Envio da nota no kit", () => {
     expect(api.mock.calls.some(c => c[0] === "/api/notas/envio/7/certidoes")).toBe(false);
   });
 
+  it("a certidão do pacote revogada com outra no lugar: diz revogada, o envio fica bloqueado e a de hoje segue marcada", async () => {
+    responder(det({ pendencias: [], envio: PRONTO, bloqueio: "As certidões escolhidas mudaram: monte o pacote de novo", remontar: true,
+      remontar_liberado: true, renovadas: [], certidoes: ["1:federal"], certidoes_oferecidas: [
+        { chave: "1:federal", entidade_id: 1, entidade: "Alfa", tipo: "federal", rotulo: "CND Federal", exigida: true, situacao: "ok",
+          certidao_id: 54, emissao: "2026-09-01", validade: "2026-12-31", marcada: true, revogada: true }] }));
+    montar({ envios: [PRONTO] });
+    const grupo = within(await screen.findByRole("group", { name: "Certidões do envio" }));
+    expect(grupo.getByText("revogada: monte de novo")).toBeTruthy();
+    expect(screen.queryByText("Certidão renovada depois da montagem:")).toBeNull();
+    const enviar = screen.queryByRole("button", { name: "Enviar a nota" }) as HTMLButtonElement | null;
+    expect(enviar === null || enviar.disabled).toBe(true);
+    fireEvent.click(grupo.getByRole("button", { name: "Escolher as certidões" }));
+    expect((grupo.getByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
   it("sem nada faltando: Enviar a nota pede a confirmação; Voltar para o e-mail não envia", async () => {
     responder(det({ pendencias: [] }));
     const { aoMudar } = montar({ envios: [PRONTO] });

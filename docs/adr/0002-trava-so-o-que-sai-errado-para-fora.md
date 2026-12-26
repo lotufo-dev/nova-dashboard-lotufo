@@ -72,7 +72,9 @@ confirmada não tivesse. O erro que sai para fora e não se desfaz continua send
   não guardou o que levou, o retrato se refaz pelo cadastro e a escolha se compara com ele; a revogação se data pela
   hora da auditoria ou, sem ela, pela data local, e a do mesmo dia da montagem só avisa; a exigida anexada depois tem
   aviso próprio e entra na confirmação como a que não vai, sem travar, e desmarcá-la libera); a revogada depois da montagem, nos dois
-  pacotes, fica sem caixa, "revogada: monte de novo", e pede montar de novo; a marcada que o pacote não leva pede
+  pacotes, fica "revogada: monte de novo" e pede montar de novo, sem caixa se não há outra no lugar e com a de hoje se
+  há (o PDF trocado, ou tirado da empresa errada; a correção que mantém o mesmo PDF não trava, porque a carta está
+  certa); a marcada que o pacote não leva pede
   montar de novo ou desmarcá-la; a mudada depois da prévia faz o envio recusar,
   como os anexos (#100), para a pessoa conferir de novo. A marcada sem o PDF na pasta de dados abre a prévia e trava
   o envio, com o nome dela, até anexar de novo ou desmarcar.
