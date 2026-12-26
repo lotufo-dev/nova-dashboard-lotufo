@@ -380,10 +380,11 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
         # pedido do orgao que chegou antes dela. Grava-se so' quem e quando, nunca o corpo. Conta tambem o colega do
         # dominio de quem enviou (em copia, responde pela caixa dele); a mensagem dele continua entrando como resposta,
         # como antes. Na conversa do espelho, nao: la' quem responde e' o faturamento, da mesma empresa (#996).
-        # O aviso do servidor de e-mail (nao entregue) nao e' mensagem de ninguem, mesmo no dominio da empresa
+        # O aviso do servidor de e-mail (nao entregue) e a ausencia automatica nao sao mensagem de ninguem, mesmo no
+        # dominio da empresa
         empresa = _dominio(envio["remetente"])
         nossas = [msg for msg in mensagens if msg["id"] and msg["de"] and msg["recebida_em"]
-                  and not correio.aviso_automatico(msg["de"])
+                  and not correio.aviso_automatico(msg["de"]) and not _AUSENCIA.match(msg["assunto"] or "")
                   and (msg["de"] in proprias or msg["de"] == (envio["remetente"] or "").lower() or msg["de"] in do_sistema
                        or (empresa and _dominio(msg["de"]) == empresa and envio["envio_tipo"] != ENVIO_DO_FATURAMENTO))]
         if nossas:      # so' as que ainda nao estao gravadas: a leitura de minuto em minuto nao abre escrita a toa

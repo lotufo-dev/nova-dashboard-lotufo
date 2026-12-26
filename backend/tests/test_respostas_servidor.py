@@ -632,3 +632,19 @@ def test_orgao_que_escreve_apaga_o_aviso_da_consorciada_que_voltou(api, tmp_path
     assert _rodada() == 1 and _quem_voltou(cl, cid, mid) == (CONSORCIADA, True)
     _resposta_simulada(tmp_path, "conversa-nota-1", nome="002", recebida_em="2026-11-10T16:00:00Z", texto="Recebido.")
     assert _rodada() == 1 and _quem_voltou(cl, cid, mid) is None
+
+
+def test_ausencia_automatica_de_colega_em_copia_nao_e_mensagem_da_empresa(api, tmp_path):
+    """A caixa do colega respondeu sozinha depois da devolucao: ninguem mandou a nota de novo."""
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO], ["faturamento@lotufo.com"])
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1")
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="002", de="faturamento@lotufo.com",
+                       assunto="Resposta automática: nota fiscal", recebida_em="2026-11-10T14:00:12Z")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) == (PROTOCOLO, False)
+    # o colega que escreve de verdade, ainda que respondendo a ela, mandou a nota de novo
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="003", de="faturamento@lotufo.com",
+                       assunto="ENC: Resposta automática: nota fiscal", recebida_em="2026-11-10T15:00:00Z")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) is None
