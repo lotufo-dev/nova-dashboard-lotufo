@@ -5,8 +5,8 @@ import { CartaoPleito, type Pleito } from "./FluxoOficio";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { ir } from "./rota";
 
-const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
 
 const PLEITO: Pleito = {
   id: 4, tipo: "prazo", rotulo: "Pedido de prorrogação", origem: "sistema", numero_oficio: "301/2026",
@@ -440,5 +440,48 @@ describe("Anexar arquivo ao ofício", () => {
     escolher("Anexar o PDF assinado", ASSINADO);
     expect((await screen.findByRole("alert")).textContent).toContain("Este envio está em andamento");   // uma vez so'
     expect(botao("Liberar envio")).toBeTruthy();
+  });
+});
+
+// 25/12/2026: era um link simples; nada mudava enquanto baixava, e a recusa trocava o sistema por um texto tecnico
+describe("Baixar a carta do ofício", () => {
+  afterEach(() => { cleanup(); baixarArquivo.mockReset(); });
+
+  it("diz quantas páginas tem, com a palavra certa para uma só", () => {
+    const { rerender } = render(<CartaoPleito p={{ ...PLEITO, montado_paginas: 1 }} podeEditar aoMudar={() => {}} />);
+    const link = screen.getByRole("link", { name: "Baixar (1 página)" });
+    expect(link.getAttribute("href")).toBe("/api/pleitos/4/documento");
+    expect(link.className).toBe("k-botao k-botao--contorno");
+    rerender(<CartaoPleito p={PLEITO} podeEditar aoMudar={() => {}} />);
+    expect(screen.getByRole("link", { name: "Baixar (3 páginas)" })).toBeTruthy();
+    rerender(<CartaoPleito p={{ ...PLEITO, montado_paginas: null }} podeEditar aoMudar={() => {}} />);
+    expect(screen.getByRole("link", { name: "Baixar" })).toBeTruthy();
+  });
+
+  it("“Baixando…” no clique, sem travar o resto do cartão, e “Baixado” com o nome do arquivo", async () => {
+    const chegada = espera<string>();
+    baixarArquivo.mockReturnValue(chegada.pedido);
+    naTela(PLEITO);
+    fireEvent.click(screen.getByRole("link", { name: "Baixar (3 páginas)" }));
+    fireEvent.click(screen.getByRole("link", { name: "Baixando…" }));
+    expect(baixarArquivo.mock.calls.map(c => c.slice(0, 2))).toEqual([["/api/pleitos/4/documento", "Oficio 301.pdf"]]);
+    expect(botao("Montar carta").disabled).toBe(false);
+    expect(screen.queryByText("Montando…")).toBeNull();
+    await chegada.responder("Oficio 301.pdf");
+    expect(await screen.findByText("Baixado: Oficio 301.pdf")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Baixar (3 páginas)" })).toBeTruthy();
+  });
+
+  it("não chegou: o motivo e “Tentar novamente” embaixo do botão, com o cartão na tela", async () => {
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(404, "Arquivo não encontrado")).mockResolvedValueOnce("Oficio 301.pdf");
+    naTela(PLEITO);
+    const link = screen.getByRole("link", { name: "Baixar (3 páginas)" });
+    fireEvent.click(link);
+    const falha = (await screen.findByText("Não foi possível baixar.")).closest<HTMLElement>(".k-falha")!;
+    expect(falha.textContent).toContain("Arquivo não encontrado.");
+    expect(link.closest(".k-botao-lista")!.nextElementSibling).toBe(falha);
+    fireEvent.click(botao("Tentar novamente"));
+    expect(await screen.findByText("Baixado: Oficio 301.pdf")).toBeTruthy();
+    expect(document.querySelector(".k-falha")).toBeNull();
   });
 });

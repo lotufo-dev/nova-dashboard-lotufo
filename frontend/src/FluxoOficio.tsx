@@ -5,8 +5,8 @@ import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
 import ErroCampo from "./ErroCampo";
 import { api, ApiErro, mensagemDeErro, RecusaDaTela } from "./api";
-import { FichaDoEnvio, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
-import { brl, fmtTamanho as mb } from "./formato";
+import { Baixar, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
+import { brl, contar, fmtTamanho as mb } from "./formato";
 import { fmtCompetencia, fmtDataPura, fmtHora } from "./tempo";
 import Pendencias from "./Pendencias";
 import PleitoPrevisao from "./PleitoPrevisao";
@@ -196,6 +196,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const peca = useEnvioDeArquivo();
   const [tipoDaPeca, setTipoDaPeca] = useState("");               // de que peca e' o arquivo da ficha, para tentar de novo
   const assinado = useEnvioDeArquivo();
+  const carta = useBaixar();
   const ocupado = ato !== null || acabou || peca.enviando || assinado.enviando;
   /** O estado do botao de um ato: gira se e' ele que age, espera desligado se e' outro. */
   const botaoDe = (qual: Ato) => ({ ocupado: ato === qual, disabled: ocupado && ato !== qual });
@@ -333,12 +334,13 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                 {/* primario so' enquanto a carta nao foi montada: depois dela o passo e' assinar e enviar */}
                 <Botao tom={p.nome_documento ? "contorno" : "cheio"} {...botaoDe("montar")} gerundio="Montando…" onClick={() => void montar()}>Montar carta</Botao>
                 {p.nome_documento && (
-                  <a className="k-botao k-botao--contorno" href={`/api/pleitos/${p.id}/documento`}>
-                    Baixar{p.montado_paginas ? ` (${p.montado_paginas} páginas)` : ""}
-                  </a>
+                  <Baixar cara="botao" controle={carta} href={`/api/pleitos/${p.id}/documento`} nome={p.nome_documento}>
+                    Baixar{p.montado_paginas ? ` (${contar(p.montado_paginas, "página", "páginas")})` : ""}
+                  </Baixar>
                 )}
               </div>
             )}
+            <FalhaAoBaixar controle={carta} />
             {recusa("montar")}
           </div>
 
