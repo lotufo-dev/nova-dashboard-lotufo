@@ -63,6 +63,17 @@ def test_protocolado_de_novo_em_outro_dia_leva_so_o_numero_da_revisao(conn, cena
     assert _linhas(medicoes_mes.mes(conn, HOJE))[ids["h4"]]["protocolo"]["revisao"] == 2
 
 
+def test_protocolado_de_novo_com_o_pedido_do_orgao_aberto_continua_com_a_revisao(conn, cenario, monkeypatch):
+    """O orgao devolveu a nota e o pedido segue aberto: o tempo parado conta do pedido, e a linha nao perde o "Rev. N"."""
+    ids = cenario
+    conn.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem) VALUES (?, '2026-11-12', 'manual')", (ids["h4"],))
+    conn.commit()
+    monkeypatch.setattr(medicoes_mes.fila_medicoes, "pedidos", lambda conn: {ids["h4"]: datetime.date(2026, 11, 11)})
+    x = _linhas(medicoes_mes.mes(conn, HOJE))[ids["h4"]]
+    assert (x["acao"], x["parada"]["desde"]) == ("atender_pedido", "2026-11-11")
+    assert x["protocolo"] == {"desde": "2026-11-10", "em_aberto_dias": 8, "revisao": 1}
+
+
 def test_nao_iniciada_e_obra_em_encerramento(conn, cenario):
     ids = cenario
     d = _linhas(medicoes_mes.mes(conn, HOJE))[f"obra:{ids['d']}"]

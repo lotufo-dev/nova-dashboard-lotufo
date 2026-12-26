@@ -183,6 +183,7 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
               or (pedido and fila_medicoes.PASSO_PLANILHA <= n <= fila_medicoes.PASSO_PAGAMENTO))
     das_paradas = [ctx.paradas[x["id"]] for x in ms if x["id"] in ctx.paradas]
     parada = max(das_paradas, key=lambda p: p["dias_uteis"] if p["dias_uteis"] is not None else -1, default=None)
+    revisao = (parada or {}).get("revisao")        # lida antes da parada do pedido, que nao a leva
     # com pedido aberto, o tempo parado conta do dia do pedido (a mesma leitura da Fila)
     parada = fila_medicoes.parada_do_pedido([x["id"] for x in ms], ctx.pedidos, ctx.hoje) or parada
     dias = parada["dias_uteis"] if parada else None
@@ -192,7 +193,7 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
         desde = etapas.get("protocolado", {}).get("data") or (parada or {}).get("desde")
         protocolo = {"desde": desde,
                      "em_aberto_dias": (ctx.hoje - datetime.date.fromisoformat(desde)).days if desde else None,
-                     "revisao": ((parada or {}).get("revisao") or {}).get("reapresentacoes")}
+                     "revisao": (revisao or {}).get("reapresentacoes")}
     valores = [x["valor_atestado_centavos"] if x["valor_atestado_centavos"] is not None else x["valor_protocolado_centavos"]
                for x in ms if x["estado"] in medicoes.ESTADOS_NO_MEDIDO]
     valores = [v for v in valores if v is not None]
