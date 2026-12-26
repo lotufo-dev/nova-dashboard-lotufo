@@ -580,6 +580,43 @@ def test_ac_do_texto_da_obra_so_e_apontado_quando_cita_um_fiscal_de_antes(api):
     assert aviso() == "Carta da medição aos cuidados de Beatriz Exemplo, que não é mais fiscal da obra no cadastro: confira o A/C"
 
 
+@pytest.mark.parametrize("na_lista, no_texto", [
+    ("Beatriz Maria Exemplo", "A/C: Eng.ª Beatriz Exemplo"),
+    ("Beatriz Exemplo da Silva", "A/C: Beatriz Exemplo - Fiscal"),
+    ("Eng. Beatriz M. Exemplo", "A/C Beatriz Maria Exemplo Fiscal do Contrato"),
+], ids=["nome_do_meio", "ultimo_sobrenome", "titulo_e_abreviado"])
+def test_ac_do_texto_da_obra_com_o_fiscal_de_antes_escrito_de_outro_jeito_e_apontado(api, na_lista, no_texto):
+    """A lista costuma trazer o nome inteiro da portaria, e o texto da carta, o de uso."""
+    cl, aplicar = api
+    texto, antes = _carta(ac=[no_texto]), {**FISCAL, "nome": na_lista}
+    cid = aplicar(carta_medicao=texto, fiscais=[antes])
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid).status_code == 200 and "carta_ac" not in _codigos(cl, mid)
+    aplicar(carta_medicao=texto, fiscais=[antes, FISCAL_NOVO])
+    aviso = f"Carta da medição aos cuidados de {na_lista}, e o fiscal da obra agora é Carlos Exemplo: confira o A/C"
+    assert _estado(cl, mid)["cartas"][0]["ac_aviso"] == aviso
+    assert [p["mensagem"] for p in _previa(cl, mid).json()["pendencias"] if p["codigo"] == "carta_ac"] == [aviso]
+
+
+@pytest.mark.parametrize("linha, nome, traz", [
+    ("A/C: Beatriz Exemplo", "BEATRIZ EXEMPLO", True),
+    ("A/C: Beatriz Exemplo e Carlos Exemplo", "Carlos de Exemplo", True),
+    ("A/C: Dra. Beatriz", "Beatriz Exemplo", True),
+    ("A/C: Fiscal Beatriz", "Beatriz Exemplo", True),
+    ("A/C: João Souza e Silva", "João Souza e Silva", True),
+    ("A/C: Ana Maria Exemplo", "Ana Paula Exemplo", False),
+    ("A/C: Ana Maria", "Maria Exemplo", False),
+    ("A/C: Beatriz Exemplo e Carlos Modelo", "Beatriz Modelo", False),
+    ("A/C: Setor de Medições", "Beatriz Exemplo", False),
+    ("A/C: Setor A", "Ana Exemplo", False),
+    ("A/C: Beatriz Exemplo", "Fiscal de Outra Obra", False),
+    ("A/C: Beatriz Exemplo", None, False),
+])
+def test_ac_traz_a_pessoa_com_o_mesmo_primeiro_nome_e_sobrenomes_que_batem(linha, nome, traz):
+    from app import ac_da_carta
+    assert ac_da_carta.cita([linha, "Fiscal do Contrato"], nome) is traz
+
+
 def test_ac_com_as_mesmas_linhas_em_outra_ordem_nao_e_apontado(api):
     cl, aplicar = api
     cid = aplicar(carta_medicao=_carta(ac=["A/C: Setor A", "Setor B"]))

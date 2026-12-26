@@ -60,12 +60,37 @@ def fiscal(conn, contrato_id: int, depois_de: int, dia: datetime.date) -> dict |
     return next((x for x in linhas if x["vale"] and x["desde"] <= dia.isoformat()), None)
 
 
+_FORA_DO_NOME = {"eng", "enga", "engo", "engenheiro", "engenheira", "arq", "arquiteto", "arquiteta", "dr", "dra", "sr", "sra",
+                 "senhor", "senhora", "prof", "profa", "fiscal", "de", "da", "do", "dos", "das", "e"}
+
+
+def _nome(texto: str) -> list[str]:
+    """As palavras de um nome, sem acento, maiuscula, pontuacao, titulo, "fiscal" nem "de"."""
+    sem_acento = unicodedata.normalize("NFKD", re.sub(r"[ªº°]", "", texto)).encode("ascii", "ignore").decode().lower()
+    return [x for x in re.findall(r"[a-z0-9]+", sem_acento) if x not in _FORA_DO_NOME]
+
+
+def _cabe(a: list[str], b: list[str]) -> bool:
+    """Se todas as palavras de `a` estao em `b`, na mesma ordem; a inicial ("M.") vale pelo nome."""
+    resto = iter(b)
+    return all(any(x == y or (1 in (len(x), len(y)) and x[0] == y[0]) for y in resto) for x in a)
+
+
 def cita(ac: list[str] | None, nome: str | None) -> bool:
-    """Se as linhas do "A/C" trazem o nome inteiro, sem olhar acento, maiuscula e pontuacao."""
-    def plano(texto: str) -> str:
-        sem_acento = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
-        return f" {' '.join(re.findall(r'[a-z0-9]+', sem_acento))} "
-    return bool((nome or "").strip()) and plano(nome) in plano(" ".join(ac or []))
+    """Se o "A/C" traz a pessoa. A lista costuma ter o nome inteiro da portaria, e o texto, o de uso: basta o mesmo primeiro
+    nome e um dos dois ter todas as palavras do outro."""
+    n = _nome(nome or "")
+    for pedaco in re.split(r"\ba/c\b|[,;:()/–—\n]|\s-\s|\se\s", "\n".join(ac or []), flags=re.IGNORECASE) if n else ():
+        p = _nome(pedaco)
+        if n[0] not in p:
+            continue
+        i = p.index(n[0])
+        no_texto = p[i:]
+        if n[-1] in no_texto[1:]:                       # o que vem depois do ultimo sobrenome e' o cargo
+            no_texto = no_texto[:no_texto.index(n[-1], 1) + 1]
+        if (len(no_texto) > 1 or i == 0) and (_cabe(no_texto, n) or _cabe(n, no_texto)):
+            return True
+    return False
 
 
 def fiscal_de_antes(conn, contrato_id: int, ac: list[str] | None, dia: datetime.date) -> tuple[str, str | None] | None:

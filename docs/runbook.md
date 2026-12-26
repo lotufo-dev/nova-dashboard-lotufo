@@ -1046,7 +1046,9 @@ portaria), `objeto_completo` e comprovante do CNO (`cno_pdf`): YAML do contrato.
 carta e no e-mail no `aplicar` seguinte, que o diz nos avisos; a linha dele fica no banco. Na troca de fiscal,
 acrescente o novo e deixe o antigo no arquivo: a carta com a data de um envio passado sai com o fiscal daquele dia, e sem
 ele sai sem "A/C". Na obra com o "A/C" escrito em `carta_medicao.ac`, a carta da medição segue esse texto e não a lista:
-corrija os dois (o `aplicar` avisa enquanto o texto trouxer o fiscal de antes). Papel timbrado: `logo` e
+corrija os dois. O `aplicar` mostra o texto na troca do fiscal e repete o aviso enquanto o nome de antes estiver nele,
+mesmo sem o nome do meio ou com título; apelido, nome com erro e setor ele não reconhece, e aí avisa só na troca, e a tela não
+avisa. Papel timbrado: `logo` e
 `fundo` do emitente em `cartas.yaml`. Depois: `cadastro validar` → `aplicar --ensaio` → `aplicar`.
 Levantamento das cartas reais: `docs/levantamento-protocolo-2026-09-24.md`.
 
