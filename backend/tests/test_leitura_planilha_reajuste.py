@@ -526,3 +526,38 @@ def test_abas_que_apontam_para_a_mesma_parte_ou_abas_demais_sao_recusadas(monkey
     with pytest.raises(leitura.PlanilhaNaoReconhecida) as e:
         leitura.ler(planilha_modelo())
     assert e.value.motivo == "a planilha é grande demais para o modelo"
+
+
+def _aba_resumo(linhas) -> bytes:
+    wb = openpyxl.Workbook()
+    wb.active.title = "Resumo"
+    for linha in linhas:
+        wb.active.append(list(linha))
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+V = None
+_SUB = ["A PI", "ÍNDICE", "REAJUSTE", "TOTAL"]
+_CAB = [["MEDIÇÃO", "PERÍODO", "VALORES"], [V, V, *_SUB]]
+_UMA = ["1ª Medição", "01/03/2027 a 31/03/2027", 100000.0, 0.02, 2345.67, 102345.67]
+_OUTRA = ["1ª Medição", "01/03/2027 a 31/03/2027", 900000.0, 0.05, 48765.43, 948765.43]
+
+
+@pytest.mark.parametrize("linhas", [
+    [["MEDIÇÃO", "PERÍODO", "TABELA A", V, V, V, "TABELA B"], [V, V, *_SUB, *_SUB], [*_UMA, *_OUTRA[2:]], ["TOTAIS"]],
+    [["TABELA A", *[V] * 6, "TABELA B"], [*["MEDIÇÃO", "PERÍODO", *_SUB, V] * 2], [*_UMA, V, *_OUTRA], ["TOTAIS"]],
+    [["TABELA A"], *_CAB, _UMA, ["TOTAIS"], [], ["TABELA B"], *_CAB, _OUTRA, ["TOTAIS"]],
+], ids=["lado a lado", "lado a lado com o periodo repetido", "uma embaixo da outra"])
+def test_duas_tabelas_de_reajuste_na_aba_nao_sao_reconhecidas(linhas):
+    """Com uma tabela por data-base, a leitura nao sabe qual e' a do pedido: a pessoa digita, em vez de receber calada
+    o valor da primeira."""
+    with pytest.raises(leitura.PlanilhaNaoReconhecida) as e:
+        leitura.ler(_aba_resumo(linhas))
+    assert e.value.motivo == "a aba Resumo tem mais de uma tabela de reajuste"
+
+
+def test_texto_e_valor_depois_dos_totais_continuam_lidos():
+    linhas = leitura.ler(_aba_resumo([*_CAB, _UMA, ["TOTAIS", V, 1, V, 2345.67], [], ["REAJUSTE", 2345.67], ["Obs.: MEDIÇÃO 1"]]))
+    assert [(x["competencia"], x["valor_centavos"]) for x in linhas] == [("2027-03", 234567)]

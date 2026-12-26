@@ -4,7 +4,8 @@ O modelo "Mem. e Cron. - Prev. de Reajuste" tem a aba `Resumo` com uma linha por
 MEDICAO | PERIODO | VALORES e, na linha de baixo, A PI | (INDICE) | REAJUSTE | TOTAL. A coluna inicial varia
 entre as obras (A ou B) e o INDICE nem sempre existe, entao as colunas sao achadas pelo texto do cabecalho.
 A competencia e' o mes do FIM do periodo ("23/02/2026 a 31/03/2026" e' 03/2026: a 1a medicao pode comecar no
-mes anterior). O valor e' a coluna REAJUSTE, em reais, que a planilha ja' trunca em 2 casas.
+mes anterior). O valor e' a coluna REAJUSTE, em reais, que a planilha ja' trunca em 2 casas. Uma tabela so': com duas
+(uma por data-base, lado a lado ou uma embaixo da outra) a leitura nao sabe qual e' a do pedido.
 
 Deterministico (openpyxl, sem custo de API). O que nao casa com o modelo levanta `PlanilhaNaoReconhecida` e a
 pessoa digita a previsao (fila humana, origem `manual`). Nada aqui grava: quem grava e' `pleitos`.
@@ -41,6 +42,7 @@ MAX_ABAS = 200                         # o modelo tem poucas abas; cada uma o op
 # o teto conta o que sai da descompressao; BZIP2/LZMA descompactam a parte inteira antes de devolver o primeiro
 # pedaco (o teto nao os segura). O Excel grava so' estes dois
 COMPRESSOES = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+DUAS_TABELAS = "a aba Resumo tem mais de uma tabela de reajuste"
 GRANDE_DEMAIS = "a planilha é grande demais para o modelo"
 _DATA = re.compile(r"([0-9]{2})/([0-9]{2})/([0-9]{4})")
 
@@ -96,6 +98,8 @@ def _colunas(ws) -> tuple[int, int, int, int]:
         # REAJUSTE na mesma linha ou na de baixo (o modelo agrupa os valores sob "VALORES")
         for j in (i, i + 1):
             sub = [_texto(v) for v in linhas[j]] if j < len(linhas) else []
+            if sub.count("REAJUSTE") > 1:
+                raise PlanilhaNaoReconhecida(DUAS_TABELAS)
             if "REAJUSTE" in sub:
                 return j + 2, col_med, col_per, sub.index("REAJUSTE")
         raise PlanilhaNaoReconhecida("a aba Resumo não tem a coluna REAJUSTE")
@@ -348,12 +352,15 @@ def _ler_resumo(wb) -> list[dict]:
     # dado recusa (leitura parcial nao serve), conferido direto no XML, sem montar linha nenhuma
     ultima = inicio + MAX_VARRIDAS - 1
     lidas = 0
-    for n, linha in enumerate(ws.iter_rows(min_row=inicio, max_row=ultima, max_col=MAX_COLUNAS, values_only=True)):
+    linhas = enumerate(ws.iter_rows(min_row=inicio, max_row=ultima, max_col=MAX_COLUNAS, values_only=True))
+    for n, linha in linhas:
         lidas = n + 1
         celula = lambda c: linha[c] if c < len(linha) else None   # noqa: E731
         medicao, periodo, valor = celula(col_med), celula(col_per), celula(col_reaj)
         rotulo = _texto(medicao)
-        if rotulo.startswith("TOTA"):        # "TOTAIS": acabou a tabela
+        if rotulo.startswith("TOTA"):        # "TOTAIS": acabou a tabela, e nao pode haver outra embaixo
+            if any({"MEDICAO", "PERIODO"} <= {_texto(v) for v in resto} for _, resto in linhas):
+                raise PlanilhaNaoReconhecida(DUAS_TABELAS)
             break
         if not rotulo and periodo is None:   # linha em branco no meio ou no fim (ou formula sem valor: abaixo)
             if medicao is None:
