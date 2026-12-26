@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { api, ApiErro, mensagemDeErro } from "./api";
+import { api, ApiErro, comPontoFinal, mensagemDeErro } from "./api";
 import { BarraDoEnvio, SEM_RESPOSTA_DO_ENVIO, useEnvioDeArquivo } from "./arquivosKit";
 import { CartaoPleito, NovoPleito, type Pleito, type SugestaoDias, type TipoPleito } from "./FluxoOficio";
 import { brl } from "./formato";
@@ -7,6 +7,7 @@ import { IconeKit } from "./iconesKit";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { Link } from "./Link";
 import { Botao } from "./medicaoKit";
+import { useMensagem } from "./mensagemFlutuante";
 import { desfechoDoPedido, linhaDoTempo, type InstrumentoPrazo } from "./obra";
 import type { Cabecalho, Ficha } from "./obraDados";
 import { PecaAndamento, textoDoPrazo, TOM_DO_NIVEL } from "./ObraPagina";
@@ -596,15 +597,23 @@ function Garantia({ s, ir }: { s: Situacao; ir: Ir }) {
 
 export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, aoMudar, hoje, ir }: Props) {
   const [dados, setDados] = useState<DadosPrazos | null | undefined>(undefined);
+  const naTela = useRef<number | null>(null);           // a obra cujos prazos ja' estao na tela
+  const avisar = useMensagem();
   const [vez, setVez] = useState(0);
   const recarregar = useCallback(() => { setVez(v => v + 1); aoMudar(); }, [aoMudar]);
   useEffect(() => {
     let vivo = true;
     api<DadosPrazos>(`/api/contratos/${contratoId}/prazos`)
-      .then(d => { if (vivo) setDados(d); })
-      .catch(() => { if (vivo) setDados(null); });
+      .then(d => { if (vivo) { naTela.current = contratoId; setDados(d); } })
+      .catch(e => {
+        if (!vivo) return;
+        if (naTela.current !== contratoId) { setDados(null); return; }
+        // a releitura depois de um ato: a aba fica como estava, com a carta que a pessoa escreve nela
+        avisar({ titulo: "Não foi possível atualizar os prazos", texto: comPontoFinal(mensagemDeErro(e)), tom: "alerta", permanente: true,
+          chave: "releitura-prazos", acao: { rotulo: "Tentar novamente", aoClicar: () => setVez(v => v + 1) } });
+      });
     return () => { vivo = false; };
-  }, [contratoId, versao, vez]);
+  }, [contratoId, versao, vez, avisar]);
   if (dados === undefined) return <section className="k-cartao"><Carregando rotulo="Carregando os prazos…" linhas={4} /></section>;
   if (dados === null) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler os prazos" aoTentar={() => setVez(v => v + 1)}>Tente de novo em instantes.</Falha></section>;
   const s = dados.situacao;

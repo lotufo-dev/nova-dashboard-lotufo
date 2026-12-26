@@ -5,7 +5,7 @@ import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
 import ErroCampo from "./ErroCampo";
 import { api, ApiErro, mensagemDeErro, RecusaDaTela } from "./api";
-import { Baixar, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
+import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
 import { brl, contar, fmtTamanho as mb } from "./formato";
 import { fmtCompetencia, fmtDataPura, fmtHora } from "./tempo";
 import Pendencias from "./Pendencias";
@@ -225,7 +225,9 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     for (const [k, v] of Object.entries(extras)) fd.append(k, v);
     setRecusada(null);
     try { await envio.enviar(`/api/pleitos/${p.id}/${qual}`, fd); } catch (e) {
-      if (envioReservado(e)) setRecusada({ ato: qual, motivo: "", reserva: e.corpo });      // o motivo ja' esta' na ficha
+      // o motivo ja' esta' na ficha
+      if (envioReservado(e)) setRecusada({ ato: qual, motivo: "", reserva: e.corpo });
+      if (e instanceof ApiErro && e.message === SEM_RESPOSTA_DO_ENVIO) aoMudar();      // pede para conferir: a lista diz se entrou
       return;
     }
     avisar({ titulo: feito, texto: f.name });

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
+import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
 import { CartaoPleito, NovoPleito, type Pleito } from "./FluxoOficio";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { ir } from "./rota";
@@ -429,6 +430,15 @@ describe("Anexar arquivo ao ofício", () => {
     expect((await screen.findByText("Documento anexado.")).closest(".k-toast")!.textContent).toContain("cronograma.pdf");
     const [rota, fd] = apiForm.mock.calls[1] as [string, FormData];
     expect([rota, fd.get("tipo"), fd.get("arquivo")]).toEqual(["/api/pleitos/4/anexos", "cronograma", CRONOGRAMA]);
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it("a resposta que se perde depois de o arquivo subir: pede para conferir, e a lista se atualiza para isso", async () => {
+    apiForm.mockImplementation((_rota, _fd, aoProgresso) => { aoProgresso({ enviados: 9, total: 9 }); return Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")); });
+    const aoMudar = vi.fn();
+    naTela(MONTADO, aoMudar);
+    escolher("Anexar Cronograma físico-financeiro", CRONOGRAMA);
+    expect((await screen.findByRole("alert")).textContent).toContain(SEM_RESPOSTA_DO_ENVIO);
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 

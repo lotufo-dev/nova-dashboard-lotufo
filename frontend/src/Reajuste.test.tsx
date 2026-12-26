@@ -681,6 +681,32 @@ describe("Reajuste", () => {
       documento: "Registro errado", texto: "Lançado no pleito errado" });
   });
 
+  // a resposta gravou e a leitura seguinte caiu: o Reajuste inteiro virava "Não foi possível ler o reajuste"
+  it("releitura que falha depois de um ato: o reajuste fica na tela, e a mensagem oferece tentar de novo", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    let caiu = false, leituras = 0;
+    api.mockImplementation(async (caminho: string) => {
+      if (caminho.endsWith("/respostas")) { caiu = true; return { id: 3 }; }
+      if (!caminho.endsWith("/reajuste")) return { instrumentos: [] };
+      leituras += 1;
+      if (caiu) { caiu = false; throw new ApiErro(0, "Sem conexão com o servidor."); }
+      return { ciclos: [cicloPendente(10)], pleitos: [enviado({ id: 10, numero_oficio: "CT-122-LT-2026", enviado_em: "2026-06-15" })] };
+    });
+    render(<ProvedorMensagens><Reajuste contratoId={7} podeEditar /></ProvedorMensagens>);
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar resposta do órgão" }));
+    const form = screen.getByRole("form", { name: /^Resposta do órgão/ });
+    for (const [campo, value] of [["Resposta", "indeferido"], ["Data", "2026-10-20"], ["Documento", "Ofício 77/2026"], ["Texto", "Sem índice"]]) {
+      fireEvent.change(within(form).getByLabelText(campo), { target: { value } });
+    }
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar resposta" }));
+    const falha = (await screen.findByText("Não foi possível atualizar o reajuste")).closest<HTMLElement>(".k-toast")!;
+    expect(falha.textContent).toContain("Sem conexão com o servidor.");
+    expect(screen.getByRole("region", { name: /^Data-base 06\/2024/ })).toBeTruthy();
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect(leituras).toBe(3));
+    expect(screen.queryByText("Não foi possível atualizar o reajuste")).toBeNull();
+  });
+
   // 25/12/2026: o botao so' ficava cinza, e o formulario sumia sem dizer que a resposta entrou
   describe("o retorno de registrar a resposta do órgão", () => {
     async function preencher(gravar: () => Promise<unknown>, resultado = "indeferido", extra: Record<string, unknown> = {}) {

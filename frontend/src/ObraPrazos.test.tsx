@@ -3,7 +3,9 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
-import {
+import { ProvedorMensagens } from "./mensagemFlutuante";
+import type { Cabecalho } from "./obraDados";
+import ObraPrazos, {
   JanelaCartaExterna, JanelaEnvioExterno, JanelaRemoverCarta, JanelaRespostaProrrogacao, type CartaExterna, type PleitoObra,
 } from "./ObraPrazos";
 
@@ -159,5 +161,60 @@ describe("Remover carta registrada, com a resposta de verdade do servidor", () =
     fireEvent.click(botao("Remover"));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Sem conexão com o servidor."));
     expect(aoGravar).not.toHaveBeenCalled();
+  });
+});
+
+// O ato gravou e a leitura seguinte caiu: a aba inteira virava "Não foi possível ler os prazos" e levava junto a carta que a
+// pessoa escrevia
+describe("Releitura da aba Prazos que falha", () => {
+  const CAB = { id: 7, obra: "001/2026 · Obra de Exemplo", status: "ativo" } as Cabecalho;
+  const SITUACAO = { execucao_fim: "2027-01-31", dias_execucao: 46, vigencia_fim: "2027-06-30", dias_vigencia: 196, vigencia_automatica: false,
+    folga: { exigida: null, real: null, quebrada: false }, paralisacao: null, pedido: null, endosso: null, encerramento: null, instrumentos: [] };
+  const RASCUNHO = { id: 4, tipo: "prazo", rotulo: "Pedido de prorrogação", origem: "sistema", numero_oficio: "CT-301-EX-2026", situacao: "rascunho",
+    corpo_carta: "Texto da carta", nome_documento: null, montado_paginas: null, assinado_arquivo: null, conferencia: null, pendencias: [], anexos: [],
+    exigidos: [{ tipo: "cronograma", rotulo: "Cronograma" }], enviado_em: null, envio_justificativa: null } as unknown as PleitoObra;
+  /** GET dos prazos: cada chamada responde o proximo da fila (`null`: a conexao cai); o ultimo se repete. */
+  function comLeituras(...fila: (object | null)[]) {
+    const lidas: string[] = [];
+    api.mockImplementation(async (rota: string) => {
+      if (!rota.endsWith("/prazos")) throw new ApiErro(404, "sem dado neste teste");
+      lidas.push(rota);
+      const r = fila.length > 1 ? fila.shift() : fila[0];
+      if (!r) throw new ApiErro(0, "Sem conexão com o servidor.");
+      return r;
+    });
+    return lidas;
+  }
+  const dados = (...pleitos: PleitoObra[]) => ({ situacao: SITUACAO, historico: "", pleitos });
+  const aba = (contratoId = 7) => (
+    <ProvedorMensagens><ObraPrazos c={CAB} ficha={null} contratoId={contratoId} podeEditar versao={0} aoMudar={() => {}} hoje={HOJE} ir={() => {}} /></ProvedorMensagens>
+  );
+
+  it("depois de um ato, a aba fica como estava, com a carta em edição, e a mensagem oferece tentar de novo", async () => {
+    const lidas = comLeituras(dados(RASCUNHO), null, dados({ ...RASCUNHO, anexos: [{ id: 1, tipo: "cronograma", nome: "cronograma.pdf", tamanho: 9 }] }));
+    apiForm.mockResolvedValue({});
+    render(aba());
+    const carta = () => document.getElementById("carta-pleito-4") as HTMLTextAreaElement;
+    await waitFor(() => expect(carta()).not.toBeNull());
+    fireEvent.change(carta(), { target: { value: "Parágrafo que a pessoa escreveu" } });
+    fireEvent.change(screen.getByLabelText("Anexar Cronograma"), { target: { files: [PDF] } });
+    const falha = (await screen.findByText("Não foi possível atualizar os prazos")).closest<HTMLElement>(".k-toast")!;
+    expect(falha.textContent).toContain("Sem conexão com o servidor.");
+    expect(carta().value).toBe("Parágrafo que a pessoa escreveu");
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("cronograma.pdf")).toBeTruthy();
+    expect(lidas).toHaveLength(3);
+    expect(carta().value).toBe("Parágrafo que a pessoa escreveu");
+    expect(screen.queryByText("Não foi possível atualizar os prazos")).toBeNull();
+  });
+
+  it("a primeira leitura que falha continua dizendo isso no lugar da aba, e a de outra obra não deixa a anterior na tela", async () => {
+    comLeituras(null, dados(RASCUNHO), null);
+    const { rerender } = render(aba());
+    fireEvent.click(within((await screen.findByText("Não foi possível ler os prazos")).closest<HTMLElement>(".k-falha")!).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Pedido de prorrogação · CT-301-EX-2026")).toBeTruthy();
+    rerender(aba(8));
+    expect(await screen.findByText("Não foi possível ler os prazos")).toBeTruthy();
+    expect(screen.queryByText("Pedido de prorrogação · CT-301-EX-2026")).toBeNull();
   });
 });

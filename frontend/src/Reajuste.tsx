@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, mensagemDeErro } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, comPontoFinal, mensagemDeErro } from "./api";
 import { CartaoPleito, NovoPleito, cadeiaDoPleito, type Pleito, type Reemissao } from "./FluxoOficio";
 import { focarPorId } from "./foco";
 import { cicloDoApostilamento, reajustePorDataBase, termosCorrigidos, type BaseDoTermo, type CicloApi,
@@ -439,13 +439,22 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
   // para onde o foco vai quando o formulario fecha: o botao que o abriu (cancelar) ou o pleito criado
   const [foco, setFoco] = useState<string | null>(null);
 
-  const carregar = useCallback(async () => {
+  const naTela = useRef<number | null>(null);            // a obra cujo reajuste ja' esta' na tela
+  const avisar = useMensagem();
+
+  const carregar = useCallback(async function carregar() {
     try {
       setDados(await api(`/api/contratos/${contratoId}/reajuste`));
       const cad = await api<{ instrumentos: InstrumentoCadastro[] }>(`/api/contratos/${contratoId}/cadastro`);
       setApostilamentos(cad.instrumentos.filter(i => i.tipo === "apostilamento_reajuste"));
-    } catch (e) { setErro(mensagemDeErro(e)); }
-  }, [contratoId]);
+      naTela.current = contratoId;
+    } catch (e) {
+      if (naTela.current !== contratoId) { setErro(mensagemDeErro(e)); return; }
+      // a releitura depois de um ato: o reajuste fica como estava, com a carta que a pessoa escreve nele
+      avisar({ titulo: "Não foi possível atualizar o reajuste", texto: comPontoFinal(mensagemDeErro(e)), tom: "alerta", permanente: true,
+        chave: "releitura-reajuste", acao: { rotulo: "Tentar novamente", aoClicar: () => void carregar() } });
+    }
+  }, [contratoId, avisar]);
   useEffect(() => { void carregar(); }, [carregar]);
   // o pleito criado so' existe depois que a lista recarrega: tenta de novo a cada leitura
   useEffect(() => { if (foco && focarPorId(foco)) setFoco(null); }, [foco, dados]);
