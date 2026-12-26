@@ -125,6 +125,10 @@ class LeituraDemorou(TextoInadequado):
     por "tente de novo" (#1021)."""
 
 
+class FilaCheia(TextoInadequado):
+    """Nenhuma vaga dentro da espera (`_LOTADO`): e' fila, nao e' o arquivo. Quem pediu pode tentar de novo sozinho."""
+
+
 # --- leitura do PDF (unica implementacao do projeto; o upload tambem usa) -------------
 
 # Um marcador por alternativa, NAO `stream\r?\n(.*?)\r?\nendstream`: o `.*?` do meio
@@ -919,8 +923,8 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
     recusada pelo caminho completo, so' que dentro do processo descartavel.
 
     TETO DE CONCORRENCIA (ruling R30): `_VAGAS` limita a duas leituras simultaneas, e a
-    espera por vaga usa o MESMO orcamento de tempo. Quem nao consegue vaga recebe
-    `TextoInadequado` de fila (`_LOTADO`), que a rota ja mapeia para 422 -- no upload
+    espera por vaga usa o MESMO orcamento de tempo. Quem nao consegue vaga recebe a
+    `FilaCheia` (`_LOTADO`), um `TextoInadequado` que a rota ja mapeia para 422 -- no upload
     vira 415, aceito: o codigo diz "nao deu para ler agora" nos dois casos e a frase
     manda tentar de novo.
 
@@ -958,7 +962,7 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
     espera = TEMPO_LIMITE_S if ate is None else max(0.0, ate - time.monotonic())
     vagas = _VAGAS if vagas is None else vagas      # ferramenta pesada (ancoras, #626) traz a vaga propria
     if not vagas.acquire(timeout=espera):
-        raise TextoInadequado(_LOTADO)
+        raise FilaCheia(_LOTADO)
     def restante() -> float:
         return max(0.0, ate - time.monotonic() - _FOLGA_MATAR_S)
     try:

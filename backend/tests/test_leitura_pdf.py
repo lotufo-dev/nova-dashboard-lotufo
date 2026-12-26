@@ -888,7 +888,7 @@ def test_leitor_pronto_nao_fura_o_teto_de_duas_leituras(monkeypatch, programas, 
     monkeypatch.setattr(leitura_pdf, "TEMPO_LIMITE_S", 0.3)
     assert leitura_pdf._VAGAS.acquire(timeout=5) and leitura_pdf._VAGAS.acquire(timeout=5)
     try:
-        with pytest.raises(leitura_pdf.TextoInadequado) as e:
+        with pytest.raises(leitura_pdf.FilaCheia) as e:
             leitura_pdf.com_limite(b"%PDF-1.4", "dormir")
     finally:
         leitura_pdf._VAGAS.release()

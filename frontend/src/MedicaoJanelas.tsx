@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, apiForm, baixarArquivoForm, mensagemDeErro } from "./api";
+import { api, apiForm, ApiErro, baixarArquivoForm, mensagemDeErro } from "./api";
 import {
   avisosDasAncoras, formulario, PAPEIS, RODAPE, ROTULO_MOTIVO, ROTULO_PAPEL, SEM_NOMES, URL_BASE as URL_ANCORAS, type Motivo, type PaginaAncora, type Papel,
 } from "./ancoras";
@@ -444,6 +444,14 @@ export function JanelaLiberarEnvio({ titulo, obra, salvando, agir, aoFechar, err
 type LeituraPdf = { chave: string; paginas?: PaginaAncora[]; erro?: string };
 type PdfDaJanela = { arquivo: File; n: number };
 
+const PAUSA_DE_QUEM_ESCREVE_MS = 1500;   // cada nome escrito refaz a leitura de todos os PDFs
+const PAUSA_DO_PDF_NOVO_MS = 400;
+// O codigo da recusa de fila (api_ancoras_docusign.py): o servidor le um pacote por vez e recusa quem espera 10 s. As
+// tentativas passam dos 120 s da leitura mais longa que pode estar na frente.
+const LEITURA_OCUPADA = "LEITURA_OCUPADA";
+const PAUSA_DA_FILA_MS = 1500;
+const TENTATIVAS_NA_FILA = 12;
+
 /** "Preparar PDF para assinatura" (a ferramenta Ancoras para o DocuSign, #626, dentro da janela de tela cheia): a pessoa
  *  solta os PDFs, marca quem assina (com o nome como esta' impresso) e baixa o PDF juntado com as ancoras. Cada PDF e'
  *  lido sozinho (POST /api/ancoras-docusign/paginas) para dizer quantas paginas e ancoras tem; as marcacoes da pessoa
@@ -469,21 +477,42 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
   // mudou um PDF ou um nome: as marcacoes da pessoa perdem o sentido (a numeracao e as ancoras mudam)
   const invalidar = () => { setMarcar(new Set()); setDesmarcar(new Set()); setErro(""); };
 
-  // cada PDF ainda sem leitura para os nomes de agora e' lido (com uma pausa enquanto a pessoa digita um nome)
+  // Cada PDF ainda sem leitura para os nomes de agora e' lido, um por vez e na ordem da lista: o servidor so' le um de cada
+  // vez, e os oito mandados juntos se recusavam uns aos outros. O nome que muda no meio para a fila depois do PDF em curso
+  // (o servidor ja' o esta' lendo), e a fila nova espera por ele. A recusa de fila nao e' do arquivo: tenta de novo sozinha.
   const lidas = useRef(leituras);
-  useEffect(() => { lidas.current = leituras; });
+  const emCurso = useRef(Promise.resolve());
+  const chaveVista = useRef(chave);
   useEffect(() => {
-    const faltam = pdfs.filter(p => lidas.current[p.n]?.chave !== chave);
-    if (!faltam.length) return;
+    const escrevendo = chaveVista.current !== chave;
+    chaveVista.current = chave;
+    const falta = (p: PdfDaJanela) => lidas.current[p.n]?.chave !== chave;
+    if (!pdfs.some(falta)) return;
     let vivo = true;
     const nomesDoPedido = JSON.parse(chave) as Record<Papel, string>;
-    const t = setTimeout(() => {
-      for (const p of faltam) {
-        apiForm<{ paginas: PaginaAncora[] }>(`${URL_ANCORAS}/paginas`, formulario([p.arquivo], nomesDoPedido, [], []))
-          .then(r => { if (vivo) setLeituras(l => ({ ...l, [p.n]: { chave, paginas: r.paginas } })); })
-          .catch(e => { if (vivo) setLeituras(l => ({ ...l, [p.n]: { chave, erro: mensagemDeErro(e) } })); });
+    async function ler(p: PdfDaJanela) {
+      let lida: LeituraPdf | null = null;
+      for (let vez = 1; vivo && !lida; vez++) {
+        try {
+          const r = await apiForm<{ paginas: PaginaAncora[] }>(`${URL_ANCORAS}/paginas`, formulario([p.arquivo], nomesDoPedido, [], []));
+          lida = { chave, paginas: r.paginas };
+        } catch (e) {
+          const naFila = e instanceof ApiErro && e.corpo?.codigo === LEITURA_OCUPADA;
+          if (naFila && vez < TENTATIVAS_NA_FILA) await new Promise(ok => setTimeout(ok, PAUSA_DA_FILA_MS));
+          else lida = { chave, erro: mensagemDeErro(e) };
+        }
       }
-    }, 400);
+      if (!lida) return;
+      lidas.current = { ...lidas.current, [p.n]: lida };
+      setLeituras(lidas.current);
+    }
+    const t = setTimeout(() => {
+      const anterior = emCurso.current;
+      emCurso.current = (async () => {
+        await anterior;
+        for (const p of pdfs) if (vivo && falta(p)) await ler(p);
+      })();
+    }, escrevendo ? PAUSA_DE_QUEM_ESCREVE_MS : PAUSA_DO_PDF_NOVO_MS);
     return () => { vivo = false; clearTimeout(t); };
   }, [pdfs, chave]);
 
@@ -543,13 +572,15 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
           {linhas.length > 0 && (
             <div className="k-pilha k-pilha--2" role="list" aria-label="PDFs do pacote, na ordem em que serão juntados">
               {linhas.map(({ p, atual, paginas }) => {
-                const com = paginas ? paginas.filter(pg => pg.motivo !== null).length : 0;
+                // depois de um PDF que nao se le a numeracao do pacote fica sem conta, mas a leitura deste ja' terminou
+                const lidasAqui = paginas ?? atual?.paginas;
+                const com = lidasAqui ? lidasAqui.filter(pg => pg.motivo !== null).length : 0;
                 const aberto = abertos.has(p.n) && !!paginas;
                 return (
                   <div key={p.n} className="k-pilha k-pilha--2" role="listitem">
                     <Arquivo tipo="pdf" nome={p.arquivo.name} estado={atual?.erro ? "erro" : !atual ? "enviando" : undefined}
-                      detalhe={atual?.erro ? atual.erro : !paginas ? "Lendo…"
-                        : `${contar(paginas.length, "página", "páginas")} · ${contar(com, "âncora encontrada", "âncoras encontradas")}`}
+                      detalhe={atual?.erro ? atual.erro : !lidasAqui ? "Lendo…"
+                        : `${contar(lidasAqui.length, "página", "páginas")} · ${contar(com, "âncora encontrada", "âncoras encontradas")}`}
                       acoes={<>
                         {paginas && (
                           <BotaoLink aria-expanded={aberto} aria-controls={`${id}-paginas-${p.n}`}

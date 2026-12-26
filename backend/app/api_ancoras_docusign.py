@@ -10,6 +10,9 @@ from app.permissoes import exigir
 
 router = APIRouter()
 MAX_ARQUIVOS = 60
+# A recusa de fila (o servidor le um pacote por vez) leva codigo: a janela "Preparar PDF para assinatura" tenta de novo
+# sozinha, e decide por ele, nunca pela frase (`ApiErro`, api.ts). As outras recusas sao do pedido e ficam na tela.
+LEITURA_OCUPADA = "LEITURA_OCUPADA"
 
 
 def _json(texto: str, campo: str, tipo: type):
@@ -58,6 +61,8 @@ def _processar(pedido: dict, mostrar: bool, gerar: bool) -> dict:
     try:
         return ancoras_docusign.com_limite(pedido["partes"], pedido["papeis"], pedido["marcar"], pedido["desmarcar"],
                                            mostrar, gerar)
+    except leitura_pdf.FilaCheia as e:
+        raise HTTPException(422, {"codigo": LEITURA_OCUPADA, "mensagem": str(e)}) from None
     except leitura_pdf.TextoInadequado as e:
         raise HTTPException(422, str(e)) from None
     except ValueError:
