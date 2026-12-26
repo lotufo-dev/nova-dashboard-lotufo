@@ -312,6 +312,8 @@ def test_numero_da_nota_vizinha_corrigido_nao_trava_o_envio_e_o_aviso_diz_como_a
     for _ in range(2):
         _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])                           # corrigida, e a 3107 lancada
     assert notas.a_validar(conn, mid) == [] and [d["id"] for d in protocolo._docs_nota(conn, [mid])] == docs
+    assert _avisos(conn, mid) == ["nota 3106 já está no RM, mas com o PDF da nota 3107: anexe de novo o PDF de cada uma na "
+                                  "medição dela"]
     for s, n in zip(saidas, (3106, 3107)):
         _anexar_da_saida(conn, mid, _texto, s, n)
     _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
@@ -320,8 +322,99 @@ def test_numero_da_nota_vizinha_corrigido_nao_trava_o_envio_e_o_aviso_diz_como_a
     assert notas.a_validar(conn, mid) == [] and [d["id"] for d in protocolo._docs_nota(conn, [mid])] == docs
 
 
+def test_numeros_trocados_entre_as_duas_notas_da_medicao_se_acertam_anexando_de_novo(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
+    mid = espelho_consorcio
+    saidas = _saidas_da_empresa(conn, mid)
+    for s, n in zip(saidas, (3106, 3107)):
+        _anexar_da_saida(conn, mid, _texto, s, n)
+    _rodada(conn, tmp_path, _duas(conn, mid, 3107, 3106), [])
+    _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
+    fim = ": anexe de novo o PDF de cada uma na medição dela"
+    assert sorted(_avisos(conn, mid)) == [f"nota 3106 do RM está com o PDF da nota 3107{fim}", f"nota 3107 do RM está com o PDF da nota 3106{fim}"]
+    for s, n in zip(saidas, (3106, 3107)):
+        _anexar_da_saida(conn, mid, _texto, s, n)
+    assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
+    assert _avisos(conn, mid) == [] and notas.a_validar(conn, mid) == []
+
+
+def _anexar_e_protocolar_as_duas(conn, tmp_path, mid, _texto, valor_da_outra):
+    """A 27a com o PDF da 3106 e a 28a com o da 3107, as duas ja' enviadas ao orgao."""
+    outra = _refeita(conn, valor=valor_da_outra)
+    for m, n, dia in ((mid, 3106, "2026-07-20"), (outra, 3107, "2026-07-21")):
+        _anexar(conn, m, _texto, n)
+        _protocolar(conn, m, dia)
+    return outra
+
+
 def _lancar(idmov, numero, valor):
     return _nf(idmov, valor / 100, numero=f"{numero:09d}", centro_custo="9.001.001", emissao=EMISSAO)
+
+
+def test_numero_da_nota_de_outra_medicao_corrigido_o_aviso_diz_uma_saida_que_o_sistema_aceita(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    mid, _ = obra_propria
+    v2 = 43210987
+    outra = _anexar_e_protocolar_as_duas(conn, tmp_path, mid, _texto, v2)
+    _rodada(conn, tmp_path, [_lancar(7, 3107, VALOR)], [])                                  # a 3106 entra como 3107
+    certas = [_lancar(7, 3106, VALOR), _lancar(8, 3107, v2)]
+    _rodada(conn, tmp_path, certas, [])
+    assert _avisos(conn, mid) == ["nota 3106 já está no RM, ligada à 28ª Medição, com o PDF da nota 3107: se é desta medição, a "
+                                  "correção de cadastro do dono a desliga de lá, e depois se anexa de novo o PDF de cada uma na "
+                                  "medição dela"]
+    _desligar(conn, outra, 3106)
+    _rodada(conn, tmp_path, certas, [])
+    assert _avisos(conn, mid) == ["nota 3106 já está no RM, mas com o PDF da nota 3107: anexe de novo o PDF de cada uma na "
+                                  "medição dela"]
+    _anexar(conn, mid, _texto, 3106)
+    _anexar(conn, outra, _texto, 3107)
+    _rodada(conn, tmp_path, certas, [_pago(1, 7), _aberto(2, 8)])
+    # a 3107 o casador ja' tinha ligado a' 28a pelo valor, quando a vaga dela ficou livre; o PDF entrou nela
+    assert (_de(conn, mid), _de(conn, outra), _avisos(conn, mid)) == ([(7, "pdf")], [(8, "saida_espelho")], [])
+    assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
+    assert _dinheiro(conn, mid) == (VALOR, VALOR, 0) and _dinheiro(conn, outra) == (v2, 0, v2)
+    assert auditoria.verificar_cadeia(conn)
+
+
+def test_numeros_trocados_entre_duas_medicoes_de_mesmo_valor_avisam_nas_duas(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    """As duas notas entram com o numero uma da outra e depois sao corrigidas: cada medicao fica com o lancamento da outra, e
+    com valores iguais nenhuma conferencia acusa."""
+    mid, _ = obra_propria
+    outra = _anexar_e_protocolar_as_duas(conn, tmp_path, mid, _texto, VALOR)
+    _rodada(conn, tmp_path, [_lancar(7, 3107, VALOR), _lancar(8, 3106, VALOR)], [])
+    assert _avisos(conn, mid) == _avisos(conn, outra) == []
+    certas = [_lancar(7, 3106, VALOR), _lancar(8, 3107, VALOR)]
+    _rodada(conn, tmp_path, certas, [])
+    fim = (": confira o número no RM; se a nota é de outra medição, a correção de cadastro do dono a desliga desta, e depois se "
+           "anexa de novo o PDF de cada uma na medição dela")
+    assert _avisos(conn, mid) == ["nota 3107 do RM está com o PDF da nota 3106" + fim]
+    assert _avisos(conn, outra) == ["nota 3106 do RM está com o PDF da nota 3107" + fim]
+    _desligar(conn, mid, 3107)
+    _desligar(conn, outra, 3106)
+    _anexar(conn, mid, _texto, 3106)
+    _anexar(conn, outra, _texto, 3107)
+    _rodada(conn, tmp_path, certas, [_pago(1, 7), _aberto(2, 8)])
+    assert (_de(conn, mid), _de(conn, outra)) == ([(7, "pdf")], [(8, "pdf")]) and _avisos(conn, mid) == _avisos(conn, outra) == []
+    assert [medicoes.detalhe(conn, m)["estado"] for m in (mid, outra)] == ["recebida", "protocolada"]
+
+
+@pytest.mark.parametrize("estado", ["cancelada", "desistida"])
+def test_nota_presa_em_medicao_encerrada_o_aviso_diz_a_saida_que_existe(conn, tmp_path, obra_propria, _texto, estado):  # noqa: F811
+    """A nota foi ligada pelo valor a' medicao que depois se encerrou; o PDF esta' na refeita. O administrador nao desfaz
+    vinculo de medicao encerrada: quem a desliga e' a correcao de cadastro, e a rodada seguinte a junta ao PDF."""
+    velha, _ = obra_propria
+    _rodada(conn, tmp_path, [_lancada(7, 3160)], [_aberto(1, 7)])
+    if estado == "desistida":
+        _protocolar(conn, velha, "2026-07-20")
+    medicoes.mudar_estado(conn, 1, velha, estado, "lançada com o número errado")
+    viva = _refeita(conn)
+    _anexar(conn, viva, _texto)
+    _protocolar(conn, viva, "2026-08-01")
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
+    assert _avisos(conn, viva) == [f"nota 3106 já está no RM, ligada à 27ª Medição, {estado}: se é desta medição, a correção de "
+                                   "cadastro do dono a desliga de lá"]
+    _desligar(conn, velha, 3106)
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
+    assert medicoes.detalhe(conn, viva)["estado"] == "recebida" and _dinheiro(conn, viva) == (VALOR, VALOR, 0)
+    assert _avisos(conn, viva) == []
 
 
 def test_numero_corrigido_com_o_valor_ainda_diferente_espera_a_pessoa(conn, tmp_path, obra_propria, _texto):  # noqa: F811
@@ -333,6 +426,8 @@ def test_numero_corrigido_com_o_valor_ainda_diferente_espera_a_pessoa(conn, tmp_
     _rodada(conn, tmp_path, [_lancar(7, 3160, 7191907)], [])
     _rodada(conn, tmp_path, [_lancar(7, 3106, 7191907)], [])
     assert _de(conn, mid) == [(None, "pdf")]
+    assert _avisos(conn, mid) == ["nota 3106 está no RM por R$ 71.919,07, e o PDF diz R$ 719.190,73: confira o valor no RM; se o de "
+                                  "lá está certo, anexe de novo o PDF aqui"]
     _rodada(conn, tmp_path, [_lancada(7, 3106)], [])
     assert _de(conn, mid) == [(7, "pdf")] and _avisos(conn, mid) == []
 
@@ -346,3 +441,20 @@ def test_pdf_anexado_de_novo_no_lancamento_de_outro_valor_deixa_uma_nota_so(conn
     _anexar(conn, mid, _texto)
     _rodada(conn, tmp_path, [_lancar(7, 3106, 7191907)], [])
     assert _ativas(conn) == [(7, "divergente", True)] and _de(conn, mid) == [(7, "pdf")] and _avisos(conn, mid) == []
+
+
+def test_pdf_anexado_nas_duas_medicoes_a_nota_fica_na_que_sobra_quando_o_dono_a_desliga_da_outra(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    mid, _ = obra_propria
+    doc = _anexar(conn, mid, _texto)["documento_id"]
+    _protocolar(conn, mid, "2026-07-20")
+    outra = _refeita(conn)
+    for numero in (3160, 3106):
+        _rodada(conn, tmp_path, [_lancada(7, numero)], [_aberto(1, 7)])
+    _anexar(conn, outra, _texto)                                                            # o PDF da 27a, por engano
+    assert _avisos(conn, mid) == ["nota 3106 já está no RM, ligada à 28ª Medição: se é desta medição, a correção de cadastro do "
+                                  "dono a desliga de lá"]
+    _desligar(conn, outra, 3106)
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
+    assert (_de(conn, mid), _de(conn, outra), _avisos(conn, mid)) == ([(7, "pdf")], [], [])
+    assert conn.execute("SELECT documento_id FROM notas_fiscais WHERE idmov=7").fetchone()[0] == doc
+    assert medicoes.detalhe(conn, mid)["estado"] == "recebida" and _dinheiro(conn, mid) == (VALOR, VALOR, 0)

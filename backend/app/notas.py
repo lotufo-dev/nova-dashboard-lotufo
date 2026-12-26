@@ -867,40 +867,78 @@ def declarar_completa(conn, usuario: dict, medicao_id: int, justificativa: str) 
 
 # ------------------------------------------------------------------ avisos
 
-def _fora_da_medicao(conn) -> dict[int, dict]:
-    """As notas de PDF que esperam o RM em medicao aberta e que o RM ja' tem, fora dela: {nota_id: {numero, medicao_id,
-    contrato_id, mensagem}}. A sincronizacao nao as juntou (`sincronizacao_rm.juntar_pdf_ao_lancamento`) porque a escolha
-    e' da pessoa; sem isto o aviso dizia que a nota nao apareceu no RM, e o dinheiro dela contava nas duas medicoes."""
-    out = {}
+DE_NOVO_CADA_PDF = "de novo o PDF de cada uma na medição dela"
+
+
+def _fora_da_medicao(conn) -> list[dict]:
+    """O PDF e o lancamento do RM desencontrados em medicao aberta, que a sincronizacao nao junta sozinha
+    (`sincronizacao_rm.juntar_pdf_ao_lancamento`): [{nota_id, numero, medicao_id, contrato_id, mensagem}]. Cada mensagem diz
+    onde a nota esta' e uma saida que o sistema aceita: o administrador nao desfaz o vinculo da nota em medicao encerrada,
+    nem o da nota com PDF anexado na propria medicao (`sincronizacao_rm.desalocar`), e ai' quem a desliga e' o dono."""
+    from app import sincronizacao_rm     # import local: sincronizacao_rm importa este modulo
+    out, ditos = [], set()
+
+    def dizer(r, mensagem):
+        out.append({"nota_id": r["id"], "numero": r["numero_int"], "medicao_id": r["medicao_id"],
+                    "contrato_id": r["contrato_id"], "mensagem": f"nota {r['numero_int']} {mensagem}"})
+
     for r in conn.execute("""
         SELECT n.*, a.medicao_id, m.contrato_id FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL
         JOIN medicoes m ON m.id=a.medicao_id
         WHERE n.confirmacao='aguardando_rm' AND n.idmov IS NULL AND n.numero_int IS NOT NULL AND n.situacao='ativa'
           AND m.estado NOT IN ('cancelada','desistida','recebida') ORDER BY n.id""").fetchall():
         no_rm = conn.execute("""
-            SELECT n.id, m.id AS medicao_id, m.numero, m.tipo, m.estado, m.contrato_id, c.nome_curto
+            SELECT n.id, n.valor_centavos, n.documento_id, d.numero_nf, d.medicao_id AS medicao_do_pdf,
+                   m.id AS medicao_id, m.numero, m.tipo, m.estado, m.contrato_id, c.nome_curto
             FROM notas_fiscais n LEFT JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL
             LEFT JOIN medicoes m ON m.id=a.medicao_id LEFT JOIN contratos c ON c.id=m.contrato_id
+            LEFT JOIN medicao_documentos d ON d.id=n.documento_id
             WHERE n.coligada=? AND n.numero_int=? AND n.idmov IS NOT NULL AND n.situacao='ativa'
               AND (n.emissao=? OR n.valor_centavos=?) ORDER BY n.id""",
                              (r["coligada"], r["numero_int"], r["emissao"], r["valor_centavos"])).fetchall()
-        outra = next((x for x in no_rm if x["medicao_id"] not in (None, r["medicao_id"])), None)
-        lancamentos = len({x["id"] for x in no_rm})
-        if outra is not None:
-            onde = medicoes.titulo(outra) + (f" de {outra['nome_curto']}" if outra["contrato_id"] != r["contrato_id"] else "")
-            texto_ = f"já está no RM, ligada {'ao' if outra['tipo'] == 'reajuste' else 'à'} {onde}" + (
-                ", que já consta como recebida: se é desta medição, o administrador desfaz o vínculo lá, e a outra continua "
-                "recebida" if outra["estado"] == "recebida"
-                else ": se é desta medição, anexe lá a nota certa, e o administrador desfaz o vínculo"
-                if outra["estado"] == "nota_emitida" else ": se é desta medição, o administrador desfaz o vínculo lá")
-        elif lancamentos > 1:
-            texto_ = f"está em {lancamentos} lançamentos no RM: o faturamento cancela lá o repetido"
-        elif lancamentos and no_rm[0]["medicao_id"] is None:
-            texto_ = "já está no RM, sem medição: confira na Conferência com o RM"
-        else:
+        if not no_rm:
             continue
-        out[r["id"]] = {"numero": r["numero_int"], "medicao_id": r["medicao_id"], "contrato_id": r["contrato_id"],
-                        "mensagem": f"nota {r['numero_int']} {texto_}"}
+        ditos.update(x["id"] for x in no_rm)
+        x = next((x for x in no_rm if x["medicao_id"] not in (None, r["medicao_id"])), no_rm[0])
+        do_pdf = sincronizacao_rm._numero_int(x["numero_nf"])
+        de_outra = do_pdf is not None and do_pdf != r["numero_int"]          # o lancamento esta' com o PDF de outra nota
+        if x["medicao_id"] not in (None, r["medicao_id"]):
+            onde = medicoes.titulo(x) + (f" de {x['nome_curto']}" if x["contrato_id"] != r["contrato_id"] else "")
+            encerrada = x["estado"] in sincronizacao_rm.ESTADOS_ENCERRADOS
+            dizer(r, f"já está no RM, ligada {'ao' if x['tipo'] == 'reajuste' else 'à'} {onde}"
+                  + (f", {x['estado']}" if encerrada else "") + (f", com o PDF da nota {do_pdf}" if de_outra else "")
+                  + (", que já consta como recebida" if x["estado"] == "recebida" else "") + ": se é desta medição, "
+                  + ("a correção de cadastro do dono a desliga de lá" + (f", e depois se anexa {DE_NOVO_CADA_PDF}" if de_outra else "")
+                     if encerrada or x["medicao_do_pdf"] == x["medicao_id"]
+                     else "o administrador desfaz o vínculo lá, e a outra continua recebida" if x["estado"] == "recebida"
+                     else "anexe lá a nota certa, e o administrador desfaz o vínculo" if x["estado"] == "nota_emitida"
+                     else "o administrador desfaz o vínculo lá"))
+        elif len({y["id"] for y in no_rm}) > 1:
+            dizer(r, f"está em {len({y['id'] for y in no_rm})} lançamentos no RM: o faturamento cancela lá o repetido")
+        elif de_outra:
+            dizer(r, f"já está no RM, mas com o PDF da nota {do_pdf}: anexe {DE_NOVO_CADA_PDF}")
+        elif None in (x["documento_id"], x["medicao_id"]) and x["valor_centavos"] != r["valor_centavos"]:
+            dizer(r, f"está no RM por {dinheiro.format_brl(x['valor_centavos'])}, e o PDF diz "
+                     f"{dinheiro.format_brl(r['valor_centavos'])}: confira o valor no RM; se o de lá está certo, anexe de novo "
+                     "o PDF aqui")
+        elif x["medicao_id"] is None:
+            dizer(r, "já está no RM, sem medição: confira na Conferência com o RM")
+    # o lancamento que recebeu um PDF pelo numero e teve o numero trocado no RM depois, sem outro PDF a espera dele
+    for r in conn.execute("""
+        SELECT n.id, n.numero_int, d.numero_nf, a.medicao_id, m.contrato_id FROM notas_fiscais n
+        JOIN medicao_documentos d ON d.id=n.documento_id
+        JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL JOIN medicoes m ON m.id=a.medicao_id
+        WHERE n.idmov IS NOT NULL AND n.numero_int IS NOT NULL AND n.situacao='ativa'
+          AND m.estado NOT IN ('cancelada','desistida','recebida') ORDER BY n.id""").fetchall():
+        do_pdf = sincronizacao_rm._numero_int(r["numero_nf"])
+        if r["id"] in ditos or do_pdf in (None, r["numero_int"]):
+            continue
+        aqui = {sincronizacao_rm._numero_int(d[0]) for d in conn.execute(
+            "SELECT numero_nf FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs'", (r["medicao_id"],))}
+        dizer(r, f"do RM está com o PDF da nota {do_pdf}: "
+              + (f"anexe {DE_NOVO_CADA_PDF}" if r["numero_int"] in aqui
+                 else "confira o número no RM; se a nota é de outra medição, a correção de cadastro do dono a desliga desta, e "
+                      f"depois se anexa {DE_NOVO_CADA_PDF}"))
     return out
 
 
@@ -971,8 +1009,7 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
                     "mensagem": f"recebida à mão com notas de {dinheiro.format_brl(x['notas_centavos'])}, que não cobrem "
                                 f"a medição ({dinheiro.format_brl(x['valor_centavos'])}): a nota que falta não liga sozinha"})
     fora = _fora_da_medicao(conn)
-    for nota_id, x in fora.items():
-        out.append({"tipo": "nota_fora_da_medicao", "nota_id": nota_id, "dias": None, **x})
+    out += [{"tipo": "nota_fora_da_medicao", "dias": None, **x} for x in fora]
     # issue #914 (segunda revisao): este aviso e' da NOTA, nao o tempo parado da medicao, e conta do ULTIMO envio: na
     # reapresentacao a nota pode ter sido trocada, e a nova so' foi ao orgao no ultimo protocolo
     for r in conn.execute("""
@@ -981,7 +1018,7 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
         FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL
         JOIN medicoes m ON m.id=a.medicao_id
         WHERE n.confirmacao='aguardando_rm' AND m.estado='protocolada'"""):
-        if not r["protocolado_em"] or r["nota_id"] in fora:
+        if not r["protocolado_em"] or any(x["nota_id"] == r["nota_id"] for x in fora):
             continue
         dias = (hoje - datetime.date.fromisoformat(r["protocolado_em"])).days
         if dias >= DIAS_AUSENTE_RM:
