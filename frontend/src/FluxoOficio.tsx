@@ -142,29 +142,31 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
   return (
     <form className="k-pilha k-pilha--4" onSubmit={criar} aria-label="Novo ofício">
       {dataBase && <p className="k-texto">Data-base <span className="k-num">{fmtCompetencia(dataBase)}</span></p>}
-      {/* o formulario so' aparece depois do clique que o pediu: o foco vem para o primeiro campo */}
-      <Campo rotulo="Nº do ofício (CT)" id={`oficio-${tipo}`} ajuda="Ex.: 301. O sistema completa a sigla e o ano.">
-        {/* eslint-disable-next-line jsx-a11y/no-autofocus */}
-        <input name="numero_oficio" autoComplete="off" spellCheck={false} required maxLength={40} autoFocus
-          value={oficio} onChange={e => setOficio(e.target.value)} />
-      </Campo>
-      {tipo === "prazo" && (
-        <>
-          {/* max: o teto do pedido na API (api_pleitos.CriarIn.dias, 3.650 dias) */}
-          <Campo rotulo="Dias de prorrogação" id="prazo-dias"
-            ajuda={sugestao ? (sugestao.dias !== null
-              ? `Sugestão: ${sugestao.dias} ${sugestao.dias === 1 ? "dia" : "dias"} (saldo ${brl(sugestao.saldo_centavos)}, `
-                + `ritmo ${brl(sugestao.ritmo_centavos)}/mês de ${fmtCompetencia(sugestao.de)} a ${fmtCompetencia(sugestao.ate)})`
-              : `Sem sugestão de dias. ${sugestao.motivo ?? ""}`) : undefined}>
-            <input name="dias" autoComplete="off" spellCheck={false} type="number" inputMode="numeric" min={1} max={3650} required
-              value={dias} onChange={e => setDias(e.target.value)} />
-          </Campo>
-          <Campo rotulo="Justificativa" id="prazo-just" variante="area" ajuda="Vai na seção “2. DO PEDIDO” da carta.">
-            <textarea name="justificativa" autoComplete="off" rows={5} required value={justificativa}
-              onChange={e => setJustificativa(e.target.value)} />
-          </Campo>
-        </>
-      )}
+      <fieldset className="k-form__trava" disabled={ocupado}>
+        {/* o formulario so' aparece depois do clique que o pediu: o foco vem para o primeiro campo */}
+        <Campo rotulo="Nº do ofício (CT)" id={`oficio-${tipo}`} ajuda="Ex.: 301. O sistema completa a sigla e o ano.">
+          {/* eslint-disable-next-line jsx-a11y/no-autofocus */}
+          <input name="numero_oficio" autoComplete="off" spellCheck={false} required maxLength={40} autoFocus
+            value={oficio} onChange={e => setOficio(e.target.value)} />
+        </Campo>
+        {tipo === "prazo" && (
+          <>
+            {/* max: o teto do pedido na API (api_pleitos.CriarIn.dias, 3.650 dias) */}
+            <Campo rotulo="Dias de prorrogação" id="prazo-dias"
+              ajuda={sugestao ? (sugestao.dias !== null
+                ? `Sugestão: ${sugestao.dias} ${sugestao.dias === 1 ? "dia" : "dias"} (saldo ${brl(sugestao.saldo_centavos)}, `
+                  + `ritmo ${brl(sugestao.ritmo_centavos)}/mês de ${fmtCompetencia(sugestao.de)} a ${fmtCompetencia(sugestao.ate)})`
+                : `Sem sugestão de dias. ${sugestao.motivo ?? ""}`) : undefined}>
+              <input name="dias" autoComplete="off" spellCheck={false} type="number" inputMode="numeric" min={1} max={3650} required
+                value={dias} onChange={e => setDias(e.target.value)} />
+            </Campo>
+            <Campo rotulo="Justificativa" id="prazo-just" variante="area" ajuda="Vai na seção “2. DO PEDIDO” da carta.">
+              <textarea name="justificativa" autoComplete="off" rows={5} required value={justificativa}
+                onChange={e => setJustificativa(e.target.value)} />
+            </Campo>
+          </>
+        )}
+      </fieldset>
       {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
       <div className="k-botao-lista">
         <Botao type="submit" tom="cheio" ocupado={ocupado} gerundio="Criando…">Criar ofício</Botao>

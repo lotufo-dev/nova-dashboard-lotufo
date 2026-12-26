@@ -558,6 +558,8 @@ describe("Criar o ofício", () => {
     fireEvent.submit(screen.getByRole("form", { name: "Novo ofício" }));      // o Enter no campo
     expect(api).toHaveBeenCalledTimes(1);
     expect(botao("Cancelar").disabled).toBe(true);           // o oficio ja' esta' sendo criado: cancelar nao o desfaria
+    // o que se digitasse agora nao iria no oficio, e o formulario fecharia com ele
+    expect(screen.getByLabelText("Nº do ofício (CT)").closest("fieldset")!.disabled).toBe(true);
     await criar.responder({ id: 9, numero_oficio: "CT-301-EX-2026" });
     expect(screen.getByText("Ofício criado.").closest(".k-toast")!.textContent).toContain("CT-301-EX-2026");
     expect(aoCriar).toHaveBeenCalledTimes(1);
@@ -570,7 +572,9 @@ describe("Criar o ofício", () => {
     const recusa = await screen.findByRole("alert");
     expect(recusa.textContent).toBe("Já existe um pleito aberto deste ciclo");
     expect(recusa.nextElementSibling!.contains(botao("Criar ofício"))).toBe(true);
-    expect((screen.getByLabelText("Nº do ofício (CT)") as HTMLInputElement).value).toBe("301");
+    const numero = screen.getByLabelText("Nº do ofício (CT)") as HTMLInputElement;
+    expect(numero.value).toBe("301");
+    expect(numero.closest("fieldset")!.disabled).toBe(false);
     expect(aoCriar).not.toHaveBeenCalled();
   });
 });

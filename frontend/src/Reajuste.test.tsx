@@ -731,6 +731,7 @@ describe("Reajuste", () => {
       const girando = within(form).getByRole("button", { name: "Registrando…" });
       expect(girando.querySelector(".k-girador")).not.toBeNull();
       expect((within(form).getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+      for (const campo of ["Resposta", "Data", "Documento", "Texto"]) expect(within(form).getByLabelText(campo).closest("fieldset")?.disabled).toBe(true);
       fireEvent.click(girando);
       fireEvent.submit(form);
       expect(gravacoes()).toHaveLength(1);
@@ -750,7 +751,9 @@ describe("Reajuste", () => {
       const recusa = await within(form).findByRole("alert");
       expect(recusa.textContent).toBe("Data da resposta anterior ao envio do pleito");
       expect(recusa.nextElementSibling!.contains(within(form).getByRole("button", { name: "Registrar resposta" }))).toBe(true);
-      expect((within(form).getByLabelText("Documento") as HTMLInputElement).value).toBe("Ofício 77/2026");
+      const documento = within(form).getByLabelText("Documento") as HTMLInputElement;
+      expect(documento.value).toBe("Ofício 77/2026");
+      expect(documento.closest("fieldset")?.disabled).toBe(false);
     });
   });
 });

@@ -141,27 +141,29 @@ function FormResposta({ pleito, anulavel, aoGravar, aoCancelar }: { pleito: Plei
   }
   return (
     <form className="k-form" onSubmit={gravar} aria-label={`Resposta do órgão ao pleito ${pleito.numero_oficio ?? "sem número"}`}>
-      <div className="k-form__grade k-form__grade--2">
-        <Campo rotulo="Resposta" variante="lista">
-          <select id={`${id}-resultado`} value={resultado} required
-            onChange={e => setResultado(e.target.value as RespostaOrgao["resultado"])}>
-            <option value="">Escolha</option>
-            <option value="indeferido">{RESULTADO_RESPOSTA.indeferido}</option>
-            <option value="deferido_parcial">{RESULTADO_RESPOSTA.deferido_parcial}</option>
-            {anulavel && <option value="sem_efeito">{RESULTADO_RESPOSTA.sem_efeito}</option>}
-          </select>
-        </Campo>
-        <Campo rotulo="Data" variante="data">
-          <input id={`${id}-data`} type="date" value={data} onChange={e => setData(e.target.value)} required />
-        </Campo>
-        <Campo rotulo="Documento" className="k-form__largo">
-          <input id={`${id}-documento`} type="text" maxLength={300} value={documento}
-            onChange={e => setDocumento(e.target.value)} required />
-        </Campo>
-        <Campo rotulo="Texto" variante="area" className="k-form__largo">
-          <textarea id={`${id}-texto`} rows={2} maxLength={2000} value={texto} onChange={e => setTexto(e.target.value)} required />
-        </Campo>
-      </div>
+      <fieldset className="k-form__trava" disabled={gravando}>
+        <div className="k-form__grade k-form__grade--2">
+          <Campo rotulo="Resposta" variante="lista">
+            <select id={`${id}-resultado`} value={resultado} required
+              onChange={e => setResultado(e.target.value as RespostaOrgao["resultado"])}>
+              <option value="">Escolha</option>
+              <option value="indeferido">{RESULTADO_RESPOSTA.indeferido}</option>
+              <option value="deferido_parcial">{RESULTADO_RESPOSTA.deferido_parcial}</option>
+              {anulavel && <option value="sem_efeito">{RESULTADO_RESPOSTA.sem_efeito}</option>}
+            </select>
+          </Campo>
+          <Campo rotulo="Data" variante="data">
+            <input id={`${id}-data`} type="date" value={data} onChange={e => setData(e.target.value)} required />
+          </Campo>
+          <Campo rotulo="Documento" className="k-form__largo">
+            <input id={`${id}-documento`} type="text" maxLength={300} value={documento}
+              onChange={e => setDocumento(e.target.value)} required />
+          </Campo>
+          <Campo rotulo="Texto" variante="area" className="k-form__largo">
+            <textarea id={`${id}-texto`} rows={2} maxLength={2000} value={texto} onChange={e => setTexto(e.target.value)} required />
+          </Campo>
+        </div>
+      </fieldset>
       {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
       <div className="k-botao-lista">
         <Botao pequeno onClick={aoCancelar} disabled={gravando}>Cancelar</Botao>
