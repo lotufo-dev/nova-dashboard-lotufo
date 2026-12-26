@@ -1118,6 +1118,20 @@ def test_pleito_nao_enviado_diz_o_valor_previsto_do_ciclo(obra_reajuste):
                              "o ciclo de 2026; pleito de reajuste não enviado")
 
 
+def test_pleito_nao_enviado_em_consorcio_diz_a_parte_da_lotufo(obra_reajuste):
+    """A lista de Obras mostra tudo na participacao da Lotufo: a soma do ciclo passa pela cota uma vez so', e a frase diz
+    a base, porque a aba Reajuste mostra o valor cheio."""
+    c, cid, _ = obra_reajuste
+    c.execute("UPDATE contratos SET percentual_direito_bp=5000 WHERE id=?", (cid,))
+    c.commit()
+    _r_previsao(c, cid, "2026-07", 100_01)
+    _r_previsao(c, cid, "2026-08", 200_02)
+    [a] = _r_do_tipo(c, "reajuste_pleito", D(2026, 5, 15))
+    assert a["valor_centavos"] == 150_02
+    assert a["mensagem"] == ("data-base 06/2024 faz aniversário em 01/06/2026 (em 17 dias); R$ 150,02 previstos para "
+                             "o ciclo de 2026, na participação da Lotufo; pleito de reajuste não enviado")
+
+
 def test_ciclo_anterior_sem_resposta_nem_termo_segue_avisando_depois_da_janela_do_seguinte(obra_reajuste):
     # revisor e gate Sol (rodada 1 da PR #579): em 02/05/2027 a janela do ciclo de 2027 abre e `ciclos` passa a olhar
     # o ciclo novo; o pedido de 2026, sem resposta e sem termo, nao pode perder os avisos por isso
