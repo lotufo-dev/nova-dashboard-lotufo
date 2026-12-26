@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import MinhaConta from "./MinhaConta";
-import { ApiErro } from "./api";
+import { ApiErro, type ProgressoDoEnvio } from "./api";
 import { situacaoDoAvatar } from "./contaMicrosoft";
 
 // Minha conta no kit (prototipo aprovado de 03/12/2026, docs/adr/0029): o cartao "E-mail pelo sistema" (conta
@@ -232,8 +232,29 @@ describe("Minha conta: assinatura e e-mail de teste", () => {
     const entrada = container.querySelector<HTMLInputElement>("#assinatura input[type=file]")!;
     fireEvent.change(entrada, { target: { files: [new File(["png"], "a.png", { type: "image/png" })] } });
     expect(await screen.findByText("Assinatura salva.")).toBeTruthy();
-    expect(apiForm).toHaveBeenCalledWith("/api/correio/assinatura", expect.any(FormData));
+    expect(apiForm).toHaveBeenCalledWith("/api/correio/assinatura", expect.any(FormData), expect.any(Function));
     expect(within(linha("Assinatura")).getByText("Cadastrada")).toBeTruthy();
+  });
+
+  it("a imagem que sobe mostra a porcentagem; recusada, o motivo e tentar de novo com a mesma, com a anterior ainda na tela", async () => {
+    responder({ "/api/correio/status": conectada(), "/api/correio/conferir": conferida("ok", "maria@exemplo.com.br") });
+    let andar!: (p: ProgressoDoEnvio) => void, recusar!: (e: unknown) => void;
+    apiForm.mockImplementationOnce((_c: string, _fd: FormData, aoProgresso: typeof andar) => new Promise((_ok, erro) => { andar = aoProgresso; recusar = erro; }));
+    const { container } = render(<MinhaConta usuario={ENG} />);
+    await screen.findByText("Conectada");
+    fireEvent.change(container.querySelector<HTMLInputElement>("#assinatura input[type=file]")!, { target: { files: [new File(["png"], "nova.png", { type: "image/png" })] } });
+    act(() => { andar({ enviados: 1, total: 4 }); });
+    expect(texto(container.querySelector(".k-anexo-arquivo")!)).toMatch(/^nova\.pngEnviando… 25%/);
+    expect(screen.getByRole("img", { name: /Prévia da assinatura/ })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Alterar a imagem" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { recusar(new ApiErro(422, "A imagem da assinatura está incompleta ou corrompida.")); });
+    const recusada = screen.getByRole("alert");
+    expect(recusada.textContent).toContain("nova.pngA imagem da assinatura está incompleta ou corrompida.");
+    apiForm.mockResolvedValueOnce(conectada());
+    fireEvent.click(within(recusada).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Assinatura salva.")).toBeTruthy();
+    expect(((apiForm.mock.lastCall![1] as FormData).get("arquivo") as File).name).toBe("nova.png");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 
