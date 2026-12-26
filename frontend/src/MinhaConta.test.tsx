@@ -295,7 +295,7 @@ describe("Minha conta: remover a assinatura com Desfazer", () => {
       expect(screen.getByRole("button", { name: "Remover" })).toBeTruthy();
     });
 
-  it("outra imagem salva depois da remoção não se troca pela removida", async () => {
+  it("com outra imagem já salva (noutra aba, ou por um Desfazer cuja resposta se perdeu), nada se troca, e a página a mostra", async () => {
     const s = servidor();
     await abrir();
     remover();
@@ -303,9 +303,10 @@ describe("Minha conta: remover a assinatura com Desfazer", () => {
     s.existe = true;                                            // salva noutra aba
     desfazer();
     const recusa = await screen.findByRole("alert");
-    expect(texto(recusa)).toContain("Não foi possível desfazerOutra imagem foi salva depois da remoção.");
+    expect(texto(recusa)).toContain("Não foi possível desfazerJá há uma assinatura salva.");
     expect(within(recusa).queryByRole("button", { name: "Tentar novamente" })).toBeNull();
     expect(s.enviadas).toEqual([]);
+    expect(within(linha("Assinatura")).getByText("Cadastrada")).toBeTruthy();
   });
 
   it("o Desfazer que falha não perde a imagem: “Tentar novamente” a devolve", async () => {

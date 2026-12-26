@@ -321,12 +321,13 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
   }
 
   async function devolverAssinatura(imagem: File) {
+    const mostrarNaPagina = (s: StatusCorreio) => { avisarContaMicrosoft(s); if (vivo.current) { setVersao(v => v + 1); setFocar("#soltar"); } };
     try {
-      if ((await api<StatusCorreio>("/api/correio/status")).assinatura) throw new RecusaDaTela("Outra imagem foi salva depois da remoção.");
+      const agora = await api<StatusCorreio>("/api/correio/status");
+      if (agora.assinatura) { mostrarNaPagina(agora); throw new RecusaDaTela("Já há uma assinatura salva."); }
       const fd = new FormData(); fd.append("arquivo", imagem);
-      avisarContaMicrosoft(await apiForm<StatusCorreio>("/api/correio/assinatura", fd));
+      mostrarNaPagina(await apiForm<StatusCorreio>("/api/correio/assinatura", fd));
       mostrar({ titulo: "Assinatura de volta.", chave: "assinatura" });
-      if (vivo.current) { setVersao(v => v + 1); setFocar("#soltar"); }
     } catch (e) {
       // so' esta mensagem ainda tem a imagem: tentar de novo sai dela
       mostrar({ titulo: "Não foi possível desfazer", texto: comPontoFinal(mensagemDeErro(e)), tom: "alerta", permanente: true, chave: "assinatura",
