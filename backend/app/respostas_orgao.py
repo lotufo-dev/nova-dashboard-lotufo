@@ -633,12 +633,22 @@ def _por_que_nao_le(conn, usuario_id: int) -> str | None:
     return "recusada" if falhas_envio.situacao_da_conta(conn, usuario_id)["recusada_em"] else None
 
 
+def _espera_o_faturamento(conn, medicao_id: int, estado: str) -> bool:
+    """Ainda se espera a resposta ao espelho: falta nota (a da Lotufo, ou a de consorciada para a FRC) ou a que chegou nao
+    segue e tem de ser reemitida. Na nota emitida, a que falta foi declarada (`notas.declarar_completa`) e nao vem. Depois
+    disso ninguem espera nada na conversa do espelho, e nao ha' o que avisar."""
+    if estado not in notas.ESTADOS_DA_NOTA:
+        return False
+    return ((estado != "nota_emitida" and notas.faltam(conn, medicao_id) > 0) or frc.falta_gerar(conn, medicao_id)
+            or any(n["grupo"] == 3 for n in notas.a_validar(conn, medicao_id)))
+
+
 def sem_leitura(conn, desativando: int | None = None) -> dict[int, list[dict]]:
     """As medicoes abertas cuja resposta por e-mail nao entra no sistema, porque ninguem le a conversa: {medicao_id:
     [{de, usuario_id, nome, motivo, contrato_id, dependem}]}. A conversa e' lida com a conta de quem enviou (ADR 0003):
     a pessoa desativada, ou com a conta Microsoft desconectada ou recusada, deixa de le-la, e quem opera precisa saber.
     `de`: "orgao" ou "faturamento" (o espelho). Sao duas conversas, e cada uma se confere: a do e-mail mais novo mandado
-    a cada um, que e' a que ele responde. Ela segue lida se outra pessoa que mandou e-mail do sistema nela ainda le.
+    a cada um, que e' a que ele responde; a do faturamento, so' enquanto se espera a nota. Ela segue lida se outra pessoa que mandou e-mail do sistema nela ainda le.
     `nome` e `motivo` sao os de quem mandou o mais novo. `desativando`: como ficaria sem essa pessoa (a janela de
     desativar)."""
     conversas = _conversas_abertas(conn)
@@ -660,8 +670,10 @@ def sem_leitura(conn, desativando: int | None = None) -> dict[int, list[dict]]:
     for (mid, de), c in sorted(ultima.items(), key=lambda x: (x[0][0], x[0][1] != "orgao")):
         pessoas = de_quem[c["conversa_id"]]
         if all(motivos[u] for u in pessoas):
-            r = conn.execute("SELECT (SELECT nome FROM usuarios WHERE id=?) AS nome, contrato_id FROM medicoes WHERE id=?",
-                             (c["usuario_id"], mid)).fetchone()
+            r = conn.execute("SELECT (SELECT nome FROM usuarios WHERE id=?) AS nome, contrato_id, estado FROM medicoes "
+                             "WHERE id=?", (c["usuario_id"], mid)).fetchone()
+            if de == "faturamento" and not _espera_o_faturamento(conn, mid, r["estado"]):
+                continue
             paradas.setdefault(mid, []).append(
                 {"de": de, "usuario_id": c["usuario_id"], "nome": r["nome"], "motivo": motivos[c["usuario_id"]],
                  "contrato_id": r["contrato_id"], "dependem": sorted(pessoas)})

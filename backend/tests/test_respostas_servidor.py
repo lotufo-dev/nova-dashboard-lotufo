@@ -405,3 +405,20 @@ def test_quem_mandou_a_planilha_e_o_espelho_conta_uma_medicao_so(api):
     cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
     assert [x["de"] for x in _sem_leitura(cl, cid)[mid]] == ["orgao", "faturamento"]
     assert _titulos_do_sino(cl) == ["1 medição com as respostas por e-mail sem leitura"]
+
+
+def test_espelho_ja_respondido_nao_avisa_que_a_resposta_nao_entra(api, tmp_path):
+    """O orgao escreve na conversa da planilha, lida; na do espelho ninguem espera mais nada: a nota ja' saiu."""
+    cl, cid, _ = api
+    uid = _engenheira()
+    mid, _, conversa = _enviada(cl, cid)
+    _envio_da_medicao("espelho", "conversa-espelho-1", mid, usuario_id=uid)
+    _estado(mid, "espelho_enviado")
+    url = f"/api/admin/usuarios/{uid}/respostas-esperadas"
+    assert cl.get(url).json() == {"medicoes": 1}            # a nota ainda nao chegou: a resposta dele se espera
+    _estado(mid, "protocolada")
+    assert cl.get(url).json() == {"medicoes": 0}
+    cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
+    _resposta_simulada(tmp_path, conversa, texto="Falta o comprovante.")
+    assert _rodada() == 1
+    assert _sem_leitura(cl, cid)[mid] is None and _titulos_do_sino(cl) == ["SINFRA respondeu"]

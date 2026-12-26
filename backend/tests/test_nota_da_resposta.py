@@ -736,3 +736,60 @@ def test_pdf_anexado_por_outra_leitura_no_meio_nao_vira_nao_casa(conn, integra, 
     (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
     (doc,) = conn.execute("SELECT id, medicao_id FROM medicao_documentos WHERE tipo_doc='nfs'").fetchall()
     assert (pdf["medicao_id"], pdf["documento_id"], pdf["motivo"]) == (mid, doc["id"], respostas_orgao.JA_ANEXADA)
+
+
+# --- ate' quando se espera a resposta do faturamento -----------------------------------------------------------------
+
+def _sem_leitura_do_espelho(conn, mid) -> bool:
+    """Com a conta de quem mandou o espelho desativada: a medicao avisa que a resposta do faturamento nao entra?"""
+    conn.execute("UPDATE usuarios SET ativo=0 WHERE id=1")
+    conn.commit()
+    try:
+        return [p["de"] for p in respostas_orgao.sem_leitura(conn).get(mid, [])] == ["faturamento"]
+    finally:
+        conn.execute("UPDATE usuarios SET ativo=1 WHERE id=1")
+        conn.commit()
+
+
+def _duas_notas_da_lotufo(conn, mid, saidas, _texto, **troca):
+    _cba_anexada(conn, mid, saidas, _texto)
+    _texto(_nota_como(_vg(saidas, **troca), 3102))
+    notas.anexar_pdf(conn, U, mid, PDF + b"%vg", "NFS 3102.pdf")
+
+
+def test_resposta_ao_espelho_se_espera_ate_a_ultima_nota_a_da_consorciada_inclusive(conn, integra, _texto, sim):
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid)
+    assert _sem_leitura_do_espelho(conn, mid)
+    _duas_notas_da_lotufo(conn, mid, saidas, _texto)
+    assert notas.faltam(conn, mid) == 0 and frc.situacao(conn, mid)["completa"] is False
+    assert _sem_leitura_do_espelho(conn, mid)               # a FRC ainda espera a nota da consorciada
+    for i, s in enumerate([s for s in notas._espelho_vigente(conn, mid)["saidas"]
+                           if s["natureza"] == "medicao" and s["emissor"] != notas.EMISSOR_LOTUFO]):
+        assert s["emissor"] == "beta"
+        _texto(_nota_beta(s, 812 + i))
+        notas.anexar_pdf(conn, U, mid, PDF + b"%beta" + str(i).encode(), f"NFS {812 + i} BETA.pdf")
+    assert frc.situacao(conn, mid)["frc"] is not None       # a ultima nota gerou a FRC: nada mais a esperar
+    assert not _sem_leitura_do_espelho(conn, mid)
+
+
+@pytest.mark.parametrize("a_mais, espera", [(0, False), (1, True)])
+def test_resposta_ao_espelho_se_espera_quando_a_nota_tem_de_ser_reemitida(conn, integra, _texto, sim, monkeypatch,
+                                                                          a_mais, espera):
+    """Um centavo a mais no bruto: a nota nao segue, e o faturamento manda outra na mesma conversa."""
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid)
+    monkeypatch.setattr(respostas_orgao.frc, "falta_gerar", lambda c, m: False)
+    _duas_notas_da_lotufo(conn, mid, saidas, _texto, valor=saidas[1]["valor"] + a_mais)
+    assert notas.faltam(conn, mid) == 0 and _sem_leitura_do_espelho(conn, mid) is espera
+
+
+def test_resposta_ao_espelho_nao_se_espera_depois_de_declarar_que_a_nota_nao_vem(conn, integra, _texto, sim, monkeypatch):
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid)
+    monkeypatch.setattr(respostas_orgao.frc, "falta_gerar", lambda c, m: False)
+    _cba_anexada(conn, mid, saidas, _texto)
+    assert _sem_leitura_do_espelho(conn, mid)
+    notas.declarar_completa(conn, U, mid, "a nota que falta não vem")
+    assert _estado(conn, mid) == "nota_emitida" and notas.faltam(conn, mid) == 1
+    assert not _sem_leitura_do_espelho(conn, mid)

@@ -49,8 +49,8 @@ paths:
   o complemento, a nota e o espelho. O servidor lê a cada 10 minutos sem a pessoa logada (#957) e, no dia em que um espelho é enviado, a conversa dele de minuto em minuto (decisão do dono de 09/12/2026); a conta recusada
   pela Microsoft grava a recusa e sai da leitura até reconectar. A conta de quem foi desativado não é usada. A medição
   cuja conversa com o órgão, ou a do espelho com o faturamento, ninguém lê mais (`respostas_orgao.sem_leitura`, cada uma
-  pelo e-mail mais novo) avisa quem opera, na
-  página e no sino, e a janela "Desativar" diz antes quantas medições dependem da pessoa. Uma consulta só lista mensagem, a da conversa gravada
+  pelo e-mail mais novo; a do espelho, só enquanto se espera a nota) avisa quem opera, na página e no sino, e a janela
+  "Desativar" diz antes quantas medições dependem da pessoa. Uma consulta só lista mensagem, a da conversa gravada
   no envio; a caixa de entrada nunca é listada nem pesquisada. A resposta avisa todos que operam medições, e o visto
   é de cada pessoa. Grava remetente, data, assunto, trecho e nomes dos anexos; o corpo inteiro fica fora.
   A mensagem da própria empresa na conversa (mandada pelo Outlook) não vira resposta: grava-se só quem e quando

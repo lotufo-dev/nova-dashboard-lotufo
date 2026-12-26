@@ -194,6 +194,12 @@ def de_consorcio(conn, medicao_id: int) -> bool:
     return _contexto(conn, medicao_id)[1] is not None
 
 
+def falta_gerar(conn, medicao_id: int) -> bool:
+    """A FRC desta medicao (consorcio com a FRC no cadastro) ainda nao foi gerada: a nota de alguma consorciada pode estar
+    para chegar. So' le' o banco (nao abre PDF, como o `checklist`)."""
+    return _contexto(conn, medicao_id)[2] is not None and _vigente(conn, medicao_id) is None
+
+
 def fora_do_envio(conn, medicao_id: int) -> set[int]:
     """Issue #873 (docs/adr/0017): os PDFs de nota da medicao (ids de `medicao_documentos`) que NAO vao ao orgao.
 
