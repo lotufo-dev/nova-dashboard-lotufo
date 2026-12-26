@@ -722,10 +722,15 @@ def _destinos(*campos: str | None) -> list[str]:
     return list(dict.fromkeys(x.strip().lower() for c in campos for x in json.loads(c or "[]")))
 
 
+def _citados(texto: str | None) -> set[str]:
+    """Os enderecos do diagnostico do aviso (acima do e-mail que ele repete)."""
+    diagnostico = _EMAIL_ORIGINAL.split((texto or "")[:texto_resposta.TETO_ENTRADA], maxsplit=1)[0]
+    return {x.lower() for x in _ENDERECO.findall(diagnostico)}
+
+
 def _quem_voltou(texto: str | None, destinos: list[str]) -> list[str]:
     """Os destinatarios de que o aviso fala: os enderecos do diagnostico que estavam no e-mail (os outros sao do servidor)."""
-    diagnostico = _EMAIL_ORIGINAL.split((texto or "")[:texto_resposta.TETO_ENTRADA], maxsplit=1)[0]
-    citados = {x.lower() for x in _ENDERECO.findall(diagnostico)}
+    citados = _citados(texto)
     return [x for x in destinos if x in citados]
 
 
@@ -743,17 +748,50 @@ _AUSENCIA = re.compile(r"\s*(?:resposta autom[aá]tica|automatic reply|auto[- ]?
                        r"fora do escrit[oó]rio|aus[eê]ncia tempor[aá]ria)\b", re.I)
 
 
+# O aviso do Exchange repete o assunto do que voltou: "Não entregue: RES: Envio..." e' de uma resposta na conversa
+_ASSUNTO_DEVOLVIDO = re.compile(r"\s*(?:n[aã]o entreg(?:ue|a)|undeliverable)\s*[:·-]\s*(.+)", re.I | re.S)
+PRAZO_DA_DEVOLUCAO = 5.0        # dias: o servidor que nao consegue entregar desiste antes disso (RFC 5321, 4.5.4.1)
+
+
+def _devolucoes_da_nota(avisos: list[tuple], saidas: list[float], envio, externos: list[str]) -> list[tuple]:
+    """Dos avisos de nao entregue da conversa, [(quando, assunto, enderecos)] em ordem, os que falam da nota: [(quando,
+    enderecos)]. Os outros sao de mensagem posterior (cobranca, encaminhamento), e a nota chegou. Fala da nota o que
+    repete o assunto dela ou, sem dizer o assunto, volta no prazo do envio. Depois que ela voltou, a primeira das
+    `saidas` seguintes e' o reenvio: o que volta no prazo dele, de quem ainda nao recebeu, tambem conta."""
+    from app.planilha_envio import _PREFIXO_RESPOSTA
+    sem_a_nota: set[str] = set()
+    da_nota: list[tuple] = []
+    for em, assunto, voltou in avisos:
+        reenvio = next((s for s in saidas if da_nota and da_nota[-1][0] < s <= em), None)
+        no_prazo = em <= (reenvio or envio["enviado"]) + PRAZO_DA_DEVOLUCAO
+        devolvido = _ASSUNTO_DEVOLVIDO.match(assunto or "")
+        posterior = (devolvido and _PREFIXO_RESPOSTA.match(devolvido[1])
+                     and not _PREFIXO_RESPOSTA.match(envio["assunto"] or ""))
+        if not posterior and (devolvido or (reenvio is None and no_prazo)):
+            sem_a_nota |= set(voltou or externos)
+        elif not sem_a_nota or not no_prazo:
+            continue
+        elif voltou:
+            voltou = [x for x in voltou if x in sem_a_nota]
+            if not voltou:
+                continue
+        da_nota.append((em, voltou))
+    return da_nota
+
+
 def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
     """As medicoes protocoladas da obra cujo ultimo e-mail da nota voltou como nao entregue: {medicao_id: {envio_id, para,
     parcial}}. `para`: os enderecos de fora da empresa que voltaram, somados todos os avisos (None: algum aviso nao diz
-    qual); a copia da propria empresa nao conta. `parcial`: algum endereco do orgao pode ter recebido.
+    qual); nao contam a copia da propria empresa nem a devolucao de outra mensagem (`_devolucoes_da_nota`). `parcial`:
+    algum endereco do orgao pode ter recebido.
     O sino e' de cada pessoa e some no clique; este aviso fica na pagina ate' haver sinal de que a nota chegou ou saiu de
     novo: mensagem de alguem do orgao na conversa (a ausencia automatica e a consorciada em copia nao dizem que ele
     recebeu), mensagem da empresa nela depois do aviso (como no pedido do orgao, #1017), novo envio registrado por fora, ou
     o processo que o orgao deu ao protocolo."""
     saida = {}
     for e in conn.execute(
-            "SELECT m.id AS medicao_id, e.id, e.conversa_id, e.remetente, e.para, e.copia, e.cco FROM medicoes m "
+            "SELECT m.id AS medicao_id, e.id, e.conversa_id, e.remetente, e.para, e.copia, e.cco, e.assunto, "
+            "julianday(e.enviado_em) AS enviado FROM medicoes m "
             "JOIN envios e ON e.id=(SELECT MAX(x.id) FROM envio_medicoes em JOIN envios x ON x.id=em.envio_id "
             "WHERE em.medicao_id=m.id AND x.tipo='protocolo') "
             "WHERE m.contrato_id=? AND m.estado='protocolada' AND COALESCE(e.conversa_id,'')<>'' "
@@ -765,18 +803,26 @@ def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
         # o orgao e' quem esta' no Para: a consorciada vai em copia, e ela receber nao entrega a nota ao orgao
         orgao = {_dominio(x) for x in _destinos(e["para"]) if x in externos} or {_dominio(x) for x in externos}
         respostas = conn.execute(
-            "SELECT r.remetente, r.assunto, r.trecho, datetime(r.recebida_em) AS em FROM medicao_respostas_orgao r "
+            "SELECT r.remetente, r.assunto, r.trecho, julianday(datetime(r.recebida_em)) AS em FROM medicao_respostas_orgao r "
             "JOIN envios x ON x.id=r.envio_id WHERE x.conversa_id=? ORDER BY em, r.id",
             (e["conversa_id"],)).fetchall()
+        saidas = [r["em"] for r in conn.execute(
+            "SELECT julianday(em) AS em FROM (SELECT p.enviada_em AS em FROM medicao_mensagens_proprias p "
+            f"WHERE p.conversa_id=? AND {_DE_FORA_DO_SISTEMA} UNION ALL SELECT criado_em FROM medicao_protocolos "
+            "WHERE medicao_id=? AND etapa='nota' AND protocolo_id IS NULL AND desfeita_em IS NULL) WHERE julianday(em) IS NOT NULL ORDER BY 1",
+            (e["conversa_id"], e["medicao_id"]))]
+        avisos = []
+        for r in respostas:
+            if correio.tipo_do_aviso(r["remetente"], r["assunto"]) != "nao_entregue":
+                continue
+            voltou = _quem_voltou(r["trecho"], destinos)
+            # sem destinatario do e-mail, os outros enderecos: so' gente da empresa e' alguem de uma lista em copia
+            quem = voltou or [x for x in _citados(r["trecho"])
+                              if x != (e["remetente"] or "").lower() and not correio.aviso_automatico(x)]
+            if not quem or any(_dominio(x) != empresa for x in quem):
+                avisos.append((r["em"] or 0.0, r["assunto"], voltou))
         # saiu de novo: so' contam os avisos de depois
-        reenvio = conn.execute(
-            "SELECT MAX(em) FROM (SELECT p.enviada_em AS em FROM medicao_mensagens_proprias p WHERE p.conversa_id=? "
-            f"AND {_DE_FORA_DO_SISTEMA} UNION ALL SELECT criado_em FROM medicao_protocolos WHERE medicao_id=? "
-            "AND etapa='nota' AND protocolo_id IS NULL AND desfeita_em IS NULL)",
-            (e["conversa_id"], e["medicao_id"])).fetchone()[0] or ""
-        voltas = [_quem_voltou(r["trecho"], destinos) for r in respostas
-                  if (r["em"] or "") >= reenvio and correio.tipo_do_aviso(r["remetente"], r["assunto"]) == "nao_entregue"]
-        voltas = [v for v in voltas if not v or set(v) & set(externos)]        # so' a copia da empresa voltou: nao conta
+        voltas = [v for em, v in _devolucoes_da_nota(avisos, saidas, e, externos) if em >= max(saidas, default=0.0)]
         if not voltas or any(_dominio(r["remetente"]) in orgao and not correio.aviso_automatico(r["remetente"])
                              and not _AUSENCIA.match(r["assunto"] or "") for r in respostas):
             continue

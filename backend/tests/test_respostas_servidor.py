@@ -648,3 +648,91 @@ def test_ausencia_automatica_de_colega_em_copia_nao_e_mensagem_da_empresa(api, t
                        assunto="ENC: Resposta automática: nota fiscal", recebida_em="2026-11-10T15:00:00Z")
     _rodada()
     assert _quem_voltou(cl, cid, mid) is None
+
+
+# --- o que voltou foi outra mensagem da conversa, e a nota chegou ---------------------------------------------------
+
+def _enviada_em(mid, em):
+    c = db.get_conn()
+    c.execute("UPDATE envios SET enviado_em=? WHERE id=(SELECT envio_id FROM envio_medicoes WHERE medicao_id=?)", (em, mid))
+    c.commit(); c.close()
+
+
+def _mandou_pelo_outlook(tmp_path, nome, em, assunto):
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome=nome, de="admin@lotufo.com", recebida_em=em, assunto=assunto)
+
+
+def _aviso_do_servidor(tmp_path, nome, em, assunto, texto):
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome=nome, de="postmaster@lotufo.com", recebida_em=em, assunto=assunto,
+                       texto=texto)
+
+
+@pytest.mark.parametrize("prefixo, aviso, quem", [
+    ("RES: ", "Não entregue: RES: nota fiscal", PROTOCOLO),                     # a cobranca do pagamento
+    ("RES: ", "Undeliverable: RE: nota fiscal", "financeiro@orgao-a.exemplo.com.br"),   # a um endereco novo
+    ("ENC: ", "Não entregue: ENC: nota fiscal", "quem.saiu@lotufo.com"),        # encaminhada a quem saiu da empresa
+    ("RES: ", "Delivery Status Notification (Failure)", PROTOCOLO)])            # o servidor que nao repete o assunto
+def test_mensagem_posterior_devolvida_nao_diz_que_a_nota_voltou(api, tmp_path, prefixo, aviso, quem):
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO], ["engenharia@lotufo.com"])
+    _enviada_em(mid, "2026-10-16 13:00:00")
+    _mandou_pelo_outlook(tmp_path, "001", "2026-12-10T14:00:00Z", f"{prefixo}nota fiscal")
+    _aviso_do_servidor(tmp_path, "002", "2026-12-10T14:00:20Z", aviso,
+                       f"Sua mensagem para {quem} não pôde ser entregue. 552 5.2.2")
+    _rodada()
+    assert _devolvidas(cl, cid)[mid] is None
+
+
+def test_cobranca_devolvida_por_quem_recebeu_a_nota_nao_conta_mesmo_com_outra_devolucao(api, tmp_path):
+    """So' a consorciada nao recebeu a nota. A cobranca que volta do orgao nao diz que ele nao recebeu."""
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO], [CONSORCIADA])
+    _voltou(tmp_path, f"Sua mensagem para {CONSORCIADA} não pôde ser entregue. 550 5.1.1")
+    _mandou_pelo_outlook(tmp_path, "002", "2026-12-10T14:00:00Z", "RES: nota fiscal")
+    _aviso_do_servidor(tmp_path, "003", "2026-12-10T14:00:20Z", "Não entregue: RES: nota fiscal",
+                       f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 552 5.2.2")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) is None
+
+
+def test_quem_saiu_de_uma_lista_da_empresa_em_copia_nao_diz_que_a_nota_voltou(api, tmp_path):
+    """Volta o endereco da pessoa, que nao estava escrito no e-mail: a copia era a lista."""
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO], ["engenharia@lotufo.com"])
+    _voltou(tmp_path, "Sua mensagem para quem.saiu@lotufo.com não pôde ser entregue.\n"
+                      "Endereço do Remetente: admin@lotufo.com\n550 5.1.10")
+    _rodada()
+    assert _devolvidas(cl, cid)[mid] is None
+    # o aviso que so' cita quem mandou, ou o proprio servidor, nao diz quem voltou: avisa
+    _voltou(tmp_path, "A mensagem de admin@lotufo.com não foi entregue. Dúvidas: postmaster@lotufo.com. 550 5.1.1",
+            nome="002")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) == (None, False)
+
+
+@pytest.mark.parametrize("aviso", ["Não entregue: ENC: nota fiscal", "Delivery Status Notification (Failure)"])
+@pytest.mark.parametrize("quem, para", [(PROTOCOLO, PROTOCOLO), ("protocol@orgao-a.exemplo.com.br", None)])
+def test_nota_que_voltou_foi_reenviada_e_voltou_de_novo_continua_avisando(api, tmp_path, aviso, quem, para):
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO])
+    _enviada_em(mid, "2026-11-10 13:59:00")
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1")
+    _mandou_pelo_outlook(tmp_path, "002", "2026-11-20T15:00:00Z", "ENC: nota fiscal")
+    _rodada()
+    assert _devolvidas(cl, cid)[mid] is None
+    _aviso_do_servidor(tmp_path, "003", "2026-11-20T15:00:30Z", aviso,
+                       f"Sua mensagem para {quem} não pôde ser entregue. 550 5.1.1")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) == (para, False)
+
+
+def test_cobranca_que_volta_depois_do_reenvio_que_chegou_nao_reacende_o_aviso(api, tmp_path):
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO])
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1")
+    _mandou_pelo_outlook(tmp_path, "002", "2026-11-10T15:00:00Z", "ENC: nota fiscal")            # chegou
+    _mandou_pelo_outlook(tmp_path, "003", "2026-12-10T14:00:00Z", "RES: ENC: nota fiscal")       # a cobranca
+    _aviso_do_servidor(tmp_path, "004", "2026-12-10T14:00:20Z", "Não entregue: RES: ENC: nota fiscal",
+                       f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 552 5.2.2")
+    _rodada()
+    assert _devolvidas(cl, cid)[mid] is None
