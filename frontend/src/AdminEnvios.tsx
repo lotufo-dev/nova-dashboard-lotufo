@@ -61,7 +61,12 @@ function JanelaEnvio({ e, nomeTipo, ir, aoFechar }: { e: Envio; nomeTipo: string
   </> : <Traco />;
   const lista = (l: string[]) => (l.length ? l.join(", ") : "—");
   let itens: [string, ReactNode][];
-  if (e.meio === "externo") {
+  if (e.falha) {
+    itens = [["Tipo", <>{nomeTipo} <SeloP tom="ruim">Não enviado</SeloP></>],
+             ["Motivo", e.falha.texto],
+             ["Última tentativa", quando(e)], ["Tentativas", String(e.falha.tentativas)], ["Conta", e.conta ?? "—"],
+             ["Assunto", e.assunto ?? "—"], ["Obra e medição", obraMed]];
+  } else if (e.meio === "externo") {
     itens = [["Tipo", <>{nomeTipo} <SeloP tom="neutro">Externo</SeloP></>], ["Meio", e.meio_externo ?? "Externo"], ["Data informada", quando(e)],
              ["Nº do protocolo", e.numero_protocolo ?? "—"], ["Obra e medição", obraMed], ["Observação", e.observacao ?? "—"],
              ["Registrado por", `${e.conta ?? "—"}${e.registrado_em ? `, ${diaHora(e.registrado_em)}` : ""}`],
@@ -114,7 +119,8 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
   const alternar = (k: string) => setAbertas(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
 
   const rodadas = l.filter(e => e.rodada);
-  const sis = l.filter(e => e.meio === "sistema" && !e.rodada).length;
+  const sis = l.filter(e => e.meio === "sistema" && !e.rodada && !e.falha).length;
+  const naoEnviados = l.filter(e => e.falha).length;
   const fora = l.filter(e => e.meio === "externo").length;
   const cob = rodadas.reduce((s, e) => s + (e.certidoes ?? 0), 0);
   const intervalo = dados ? (dados.desde ? `${diaCurto(dados.desde)} a ${diaCurto(dados.ate)}` : `até ${diaCurto(dados.ate)}`) : "";
@@ -198,11 +204,11 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
               <tr key={e.id} className="k-tabela__linha k-tabela__linha--clicavel" tabIndex={0} aria-label={`${nomeTipo(e.tipo)}, ${quando(e)}: ver os detalhes`}
                 onClick={() => setAberto(e.id)} onKeyDown={ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setAberto(e.id); } }}>
                 <td className="k-tabela__curta" data-rotulo="Data e hora"><DataDupla e={e} /></td>
-                <td data-rotulo="Tipo">{nomeTipo(e.tipo)}{e.meio === "externo" && <Sub><SeloP tom="neutro">Externo</SeloP></Sub>}</td>
+                <td data-rotulo="Tipo">{nomeTipo(e.tipo)}{e.meio === "externo" && <Sub><SeloP tom="neutro">Externo</SeloP></Sub>}{e.falha && <Sub><SeloP tom="ruim">Não enviado</SeloP></Sub>}</td>
                 <td data-rotulo="Obra e medição" onClick={soOLink}><ObraEMedicao e={e} ir={ir} /></td>
                 <td data-rotulo="Para"><Para e={e} /></td>
                 <td data-rotulo="Conta">{e.meio === "externo" ? <><Fraco>registrado por</Fraco> {e.conta ?? "—"}</> : e.conta ?? <Traco />}</td>
-                <td className="k-tabela__num" data-rotulo="Anexos">{e.anexos}</td>
+                <td className="k-tabela__num" data-rotulo="Anexos">{e.falha ? <Traco /> : e.anexos}</td>
               </tr>
             );
           })}</tbody>
@@ -253,7 +259,8 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
           <div className="k-cartao__linha k-filtros__resumo ad-resumo">
             {dados ? <><span className="k-filtros__contagem"><strong>{sis + rodadas.length}</strong> pelo sistema
               {rodadas.length > 0 && ` (${sis} ${sis === 1 ? "e-mail" : "e-mails"} e ${rodadas.length} ${rodadas.length === 1 ? "rodada" : "rodadas"} de cobrança, com ${cob} ${cob === 1 ? "cobrança" : "cobranças"})`}
-              {" · "}<strong>{fora}</strong> {fora === 1 ? "envio externo registrado" : "envios externos registrados"}</span><span>{intervalo}</span></>
+              {" · "}<strong>{fora}</strong> {fora === 1 ? "envio externo registrado" : "envios externos registrados"}
+              {naoEnviados > 0 && <>{" · "}<strong>{naoEnviados}</strong> {naoEnviados === 1 ? "não enviado" : "não enviados"}</>}</span><span>{intervalo}</span></>
               : <span className="k-esqueleto k-esqueleto--medio" aria-hidden="true" />}
           </div>
           {erro && dados && <div className="k-cartao__linha"><FalhaDaReleitura erro={erro} aoTentar={() => void recarregar()} tentando={lendo} /></div>}

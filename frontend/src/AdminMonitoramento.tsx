@@ -250,7 +250,7 @@ function CartaoExterna({ s, m }: { s: Servico; m: Monitoramento }) {
       pe={<PeCartao esquerda={<Nota>Tarefa do servidor. Sem ação aqui.</Nota>} />} />;
   }
   const falha = s.nivel === "falha";
-  const nota = falha ? `Sem botão aqui. Avise ${contatoTecnico(m)}: ele corrige o acesso ao destino externo.`
+  const nota = falha ? `Sem botão aqui. Avise ${contatoTecnico(m)}: ele confere a tarefa do servidor e a pasta externa.`
     : "Tarefa do servidor, uma vez por noite. Sem ação aqui.";
   return <Cartao s={s} corpo={<>
     <Pares itens={[["Banco de dados", hoje(s.banco), falha && !s.erro_arquivos ? "ruim" : undefined],
@@ -297,14 +297,16 @@ const TIPO_DO_EMAIL: Record<string, string> = { cobranca_certidoes: "certidao", 
 function CartaoEmails({ s, ir, eu }: { s: Servico; ir: Ir; eu?: number }) {
   const linhas = s.linhas ?? [];
   const falha = s.nivel === "falha";
-  const naoConectada = linhas.some(l => l.situacao === "nao_conectada");
+  const ha = (...situacoes: string[]) => linhas.some(l => situacoes.includes(l.situacao));
   // "Conectar minha conta" so' para quem e' o remetente: a conta de outra pessoa ela mesma conecta em Minha conta
-  const minhaParaConectar = eu !== undefined && linhas.some(l => l.situacao === "nao_conectada" && l.remetente?.usuario_id === eu);
+  const minha = linhas.find(l => (l.situacao === "nao_conectada" || l.situacao === "recusada") && eu !== undefined && l.remetente?.usuario_id === eu);
   return <Cartao s={s} corpo={<>
     {s.redirecionamento && <Aviso tom="ruim" linha>Redirecionamento de teste ativo: todo e-mail do sistema é enviado apenas para o endereço de teste.</Aviso>}
-    {falha && <Aviso tom="ruim" linha>{naoConectada
-      ? "Há e-mail automático sem conta conectada: ele fica apenas registrado no log até a conta ser conectada em Minha conta."
-      : "Há e-mail automático sem remetente que envie: confira o cadastro geral."}</Aviso>}
+    {falha && ha("nao_conectada") && <Aviso tom="ruim" linha>Há e-mail automático sem conta conectada: ele fica apenas registrado no log até a conta ser conectada em Minha conta.</Aviso>}
+    {falha && ha("recusada") && <Aviso tom="ruim" linha>A Microsoft não aceita mais a conta que envia: os e-mails automáticos dela não saem até a pessoa reconectar em Minha conta.</Aviso>}
+    {falha && ha("nao_enviada") && <Aviso tom="ruim" linha>A cobrança de certidões não foi enviada: o motivo está em cada e-mail não enviado.</Aviso>}
+    {falha && ha("sem_remetente", "sem_usuario") && <Aviso tom="ruim" linha>Há e-mail automático sem remetente que envie: confira o cadastro geral.</Aviso>}
+    {s.alertas_erro && <Aviso tom="alerta" linha>{`Alertas de segurança: ${s.alertas_erro}.`}</Aviso>}
     <ul className="k-lista">
       {linhas.map(l => (
         <li key={l.chave} className="k-lista__item">
@@ -315,13 +317,15 @@ function CartaoEmails({ s, ir, eu }: { s: Servico; ir: Ir; eu?: number }) {
             <span className="k-lista__apoio">{l.ultimo_envio
               ? <Link className="k-link" para={{ tela: "admin", aba: "envios" }} busca={{ tipo: TIPO_DO_EMAIL[l.chave] ?? "" }} ir={ir}>Último envio: {hoje(l.ultimo_envio)}</Link>
               : "Nenhum envio ainda"}</span>
+            {!!l.nao_enviados && <span className="k-lista__apoio"><Link className="k-link" para={{ tela: "admin", aba: "envios" }} busca={{ tipo: TIPO_DO_EMAIL[l.chave] ?? "" }} ir={ir}>
+              {`${l.nao_enviados} ${l.nao_enviados === 1 ? "e-mail não enviado" : "e-mails não enviados"}`}</Link></span>}
           </span>
           <span className="k-lista__acao"><SeloP tom={l.tom}>{l.selo}</SeloP></span>
         </li>
       ))}
     </ul></>}
-    pe={<PeCartao esquerda={minhaParaConectar
-      ? <Link className="k-botao k-botao--pequeno k-botao--cheio" para={{ tela: "conta" }} ir={ir}>Conectar minha conta</Link>
+    pe={<PeCartao esquerda={minha
+      ? <Link className="k-botao k-botao--pequeno k-botao--cheio" para={{ tela: "conta" }} ir={ir}>{minha.situacao === "recusada" ? "Reconectar minha conta" : "Conectar minha conta"}</Link>
       : <Nota>Contas Microsoft conectadas: <strong>{s.contas_conectadas ?? 0} de {s.usuarios_ativos ?? 0}</strong> usuários ativos</Nota>}
       direita={<LinkSeta para={{ tela: "admin", aba: "usuarios" }} ir={ir}>Ver usuários</LinkSeta>} />} />;
 }

@@ -271,6 +271,7 @@ export default function AdminUsuarios({ eu, busca }: { eu: number; busca: Record
                       <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setJanela({ tipo: "desbloquear", u })}>Desbloquear</button></span>
                   ) : "Ativo"}</td>
                   <td data-rotulo="Conta Microsoft">{!u.ativo || contas.erro || !contas.dados ? <Traco />
+                    : c?.recusada_em ? <><SeloP tom="ruim">Precisa reconectar</SeloP><Sub>{`desde ${diaHora(c.recusada_em).replace(/ às .*/, "")}`}</Sub></>
                     : c?.conectada ? <><SeloP tom="bom">Conectada</SeloP>{c.token_em && <Sub>{`desde ${diaHora(c.token_em).replace(/ às .*/, "")}`}</Sub>}</>
                       : <SeloP tom="neutro">Não conectada</SeloP>}</td>
                   <td data-rotulo="Último acesso">{u.ultimo_acesso ? (
@@ -285,7 +286,7 @@ export default function AdminUsuarios({ eu, busca }: { eu: number; busca: Record
         </div>
       )}
       {lista && <RodapeTabela esquerda={`${ativos.length} ${ativos.length === 1 ? "conta ativa" : "contas ativas"} · ${inativos} ${inativos === 1 ? "inativa" : "inativas"}`}
-        direita={contas.dados ? <>Contas Microsoft conectadas: <strong>{ativos.filter(u => conta.get(u.id)?.conectada).length} de {ativos.length}</strong></> : undefined} />}
+        direita={contas.dados ? <>Contas Microsoft conectadas: <strong>{ativos.filter(u => conta.get(u.id)?.conectada && !conta.get(u.id)?.recusada_em).length} de {ativos.length}</strong></> : undefined} />}
       {janela?.tipo === "novo" && <JanelaNovo aoFechar={() => setJanela(null)}
         aoCriar={nome => feito(`Usuário ${nome} criado.`, "A pessoa entra com a senha inicial e conecta a conta Microsoft em Minha conta.")} />}
       {janela?.tipo === "acessos" && <JanelaAcessos u={janela.u} aoFechar={() => setJanela(null)} />}

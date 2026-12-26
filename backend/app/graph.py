@@ -5,6 +5,7 @@ so' a conversa que ele mesmo enviou (issue #644, em `correio.py`). Fica o login 
 de cada pessoa (Minha conta), o token com renovacao e a guarda que nunca segue redirecionamento com o bearer. O
 envio em si mora em `correio.py`.
 """
+import http.client
 import json
 import logging
 import os
@@ -21,6 +22,8 @@ log = logging.getLogger(__name__)
 GRAPH = "https://graph.microsoft.com/v1.0"
 LOGIN = "https://login.microsoftonline.com"
 TIMEOUT = 60
+# Codigos com que o login da Microsoft diz que ELE esta' fora do ar: nada sobre a conta da pessoa
+LOGIN_FORA = ("temporarily_unavailable", "server_error")
 
 
 class ErroGraph(Exception):
@@ -51,13 +54,25 @@ _SEM_REDIRECT = urllib.request.build_opener(_SemRedirect)
 
 # --- token delegado ------------------------------------------------------------------
 
+def json_da_resposta(bruto: bytes, quem: str) -> dict:
+    """O objeto JSON de uma resposta HTTP 200. Uma pagina no lugar dela (filtro da rede, antivirus, proxy) nao e'
+    resposta da Microsoft: vale como servico inacessivel, sem `status`."""
+    try:
+        r = json.loads(bruto.decode("utf-8"))
+    except ValueError:
+        r = None
+    if not isinstance(r, dict):
+        raise ErroGraph(f"{quem} inacessível (resposta ilegível)")
+    return r
+
+
 def _post_form(url: str, campos: dict, timeout: int = TIMEOUT) -> dict:
     dados = urllib.parse.urlencode(campos).encode("ascii")
     req = urllib.request.Request(url, data=dados, headers={
         "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8"))
+            return json_da_resposta(r.read(), "Login Microsoft")
     except urllib.error.HTTPError as e:
         # O endpoint de token responde 400 com JSON {error, error_description}: o
         # `error` e' o codigo que o fluxo de dispositivo usa (authorization_pending...).
@@ -68,7 +83,7 @@ def _post_form(url: str, campos: dict, timeout: int = TIMEOUT) -> dict:
         if isinstance(corpo, dict) and corpo.get("error"):
             return corpo
         raise ErroGraph(f"Login Microsoft respondeu HTTP {e.code}") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
         raise ErroGraph(f"Login Microsoft inacessível ({e.__class__.__name__})") from None
 
 
@@ -154,6 +169,8 @@ class Token:
             # senha com revogacao...). A saida e' refazer o login; nada aqui e' segredo.
             if r.get("error") == "invalid_grant":
                 raise TokenRecusado("Token Microsoft recusado (invalid_grant): conecte de novo em Minha conta")
+            if r.get("error") in LOGIN_FORA:
+                raise ErroGraph(f"Login Microsoft inacessível ({r['error']})")
             raise ErroGraph(f"Token Microsoft recusado ({r.get('error', 'sem access_token')}): "
                             "conecte de novo em Minha conta")
         self._acesso = r["access_token"]

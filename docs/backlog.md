@@ -155,6 +155,9 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 - 2026-12-04 Sino da administração: os itens que dependem de o servidor guardar a falha (protocolo recusado pela conta Microsoft, cobrança de certidões não enviada, "precisa reconectar") seguem fora; são da frente Minha conta (`docs/adr/0021`).
 - 2026-12-04 Administração › Conferência com o RM: o protótipo mostra a nota ambígua com selo e as medições candidatas; a sincronização não guarda as candidatas de cada nota, então "Notas sem medição" lista a nota sem o selo (`conferencia_rm.notas_sem_medicao`).
 - 2026-12-04 `/api/admin/saude` e `/api/admin/backup` ficaram sem uso pela tela desde a Administração no kit (`docs/adr/0026`): apagar as rotas e os testes delas, ou ligá-las a `monitoramento.situacao`.
+- 2026-12-26 Cobrança de certidões que pode não ter saído (a conexão cai no próprio envio, `EnvioIncerto`): segura o dia e só aparece no log; o cartão E-mails automáticos segue em dia. No dia útil seguinte a lista sai de novo.
+- 2026-12-26 Subida recusada por banco sumido (`backup.exigir_banco`): o aviso cita a cópia mais nova com dados e não a `dashboard-MENOR-QUE-A-ANTERIOR.db`, que pode ser mais nova.
+- 2026-12-26 `scripts/prova/telas.mjs` ainda não tem a conta recusada e o e-mail não enviado da Administração, nem a Cópia externa atrasada.
 
 ## Cadastro (dono)
 

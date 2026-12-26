@@ -18,22 +18,27 @@ Os tempos que valem (decididos pelo dono):
   o cartao na hora;
 - Sentinela: sem verificacao ha' mais de `SENTINELA_PARADA` (15 min, tres rodadas perdidas), o cartao Seguranca pede
   atencao (decisao 4; o limite e' escolha da sessao do prototipo, a confirmar com o dono);
+- E-mails automaticos: remetente recusado pela Microsoft ou cobranca de certidoes que nao saiu marcam falha, como no
+  sino (`falhas_envio`); alerta de seguranca que nao sai (ou pode nao ter saido) deixa o cartao em atencao, com o
+  motivo;
 - Copia de seguranca por e-mail: so' chega a atencao (atrasada, envio retido ou com falha), nunca a falha.
 """
 import datetime
 import json
 import logging
 
-from app import (alertas_seguranca, backup, cobranca_certidoes, copia_dono_envio, correio, instalacao, licitacoes, rm,
-                 seguranca, sentinela, siga, sincronizacao_rm, tempo)
+from app import (alertas_seguranca, backup, cobranca_certidoes, copia_dono_envio, correio, falhas_envio, instalacao,
+                 licitacoes, rm, seguranca, sentinela, siga, sincronizacao_rm, tempo)
 
 log = logging.getLogger("app.monitoramento")
 
 _UTC = datetime.timezone.utc
 RM_ATRASO = datetime.timedelta(hours=3)
 SENTINELA_PARADA = datetime.timedelta(minutes=15)
+EXTERNA_ATRASO = datetime.timedelta(hours=26)      # a copia externa do banco e' uma por dia, na primeira rodada dele
 # a subida do servidor (a importacao deste modulo): sem nenhuma verificacao gravada, os 15 minutos contam daqui, para o
-# cartao nao ficar em atencao logo depois do deploy, antes da primeira rodada da sentinela
+# cartao nao ficar em atencao logo depois do deploy, antes da primeira rodada da sentinela. A copia externa conta igual:
+# a data da ultima mora na memoria
 SUBIDA = tempo.agora_utc()
 OBJETO_MAX = 120
 NIVEIS = ("ok", "atencao", "falha", "neutro", "erro")
@@ -239,7 +244,15 @@ def _externa(s: dict, agora: datetime.datetime) -> dict:
         em, erro, dos_arquivos = max(erros, key=lambda e: e[0] or agora)
         return _servico("externa", "falha", "falhou", "Falha", "ruim", erro=erro, erro_em=_iso(em),
                         erro_arquivos=dos_arquivos,
-                        sino=_sino("Cópia externa dos arquivos não feita", _curto(erro), em or agora), **dados)
+                        sino=_sino(f"Cópia externa {'dos arquivos' if dos_arquivos else 'do banco'} não feita",
+                                   _curto(erro), em or agora), **dados)
+    # sem erro e sem copia nova: outra maquina copiou primeiro na mesma pasta (`backup._copiou_hoje`) ou a copia prendeu
+    desde = _instante(s["ultima_copia_externa"]) or SUBIDA
+    if agora - desde > EXTERNA_ATRASO:
+        erro = f"nenhuma cópia nova saiu deste servidor desde {_hora(desde, agora)}"
+        return _servico("externa", "falha", "atrasada", "Atrasada", "ruim", erro=erro, erro_em=None, erro_arquivos=False,
+                        sino=_sino(f"Cópia externa do banco não feita há {_horas(desde, agora)} h", _curto(erro), desde),
+                        **dados)
     if not s["ultima_copia_externa"] and not s["ultima_copia_externa_arquivos"]:
         return _servico("externa", "atencao", "nenhuma", "Atenção", "alerta", atencao="nenhuma cópia ainda", erro=None,
                         erro_em=None, **dados)
@@ -279,6 +292,11 @@ def _conectada(usuario_id: int) -> bool:
     return bool(correio.configuracao()["simulador"]) or correio.conectado(usuario_id)
 
 
+def _recusada(conn, usuario_id: int) -> bool:
+    """O token esta' la', mas a Microsoft nao o aceita mais: a mesma leitura do avatar, do sino e de Minha conta."""
+    return falhas_envio.situacao_da_conta(conn, usuario_id)["recusada_em"] is not None
+
+
 def _config(conn, chave: str) -> dict | None:
     r = conn.execute("SELECT valor FROM cadastro_geral WHERE chave=?", (chave,)).fetchone()
     try:
@@ -289,15 +307,18 @@ def _config(conn, chave: str) -> dict | None:
 
 
 _SELO_DO_EMAIL = {"conectada": ("Conectada", "bom"), "nao_conectada": ("Não conectada", "ruim"),
+                  "recusada": ("Precisa reconectar", "ruim"), "nao_enviada": ("Não enviada", "ruim"),
                   "sem_remetente": ("Sem remetente no cadastro", "ruim"), "sem_usuario": ("Sem usuário ativo", "ruim"),
                   "nao_configurado": ("Não configurado", "neutro")}
 
 
 def _emails(conn) -> dict:
     linhas = []
+    cobrancas = len(falhas_envio.abertas(conn, falhas_envio.COBRANCA))      # as que o sino acusa
     for chave, nome in EMAILS_AUTOMATICOS:
         config = _config(conn, chave)
         remetente = None
+        nao_enviados = cobrancas if chave == falhas_envio.COBRANCA else 0
         if not config or not config.get("para"):
             situacao_ = "nao_configurado"
         elif not config.get("enviada_por"):
@@ -309,17 +330,24 @@ def _emails(conn) -> dict:
             else:
                 nome_u = conn.execute("SELECT nome FROM usuarios WHERE id=?", (u["id"],)).fetchone()[0]
                 remetente = {"usuario_id": u["id"], "nome": nome_u}
-                situacao_ = "conectada" if _conectada(u["id"]) else "nao_conectada"
+                situacao_ = ("nao_conectada" if not _conectada(u["id"]) else "recusada" if _recusada(conn, u["id"])
+                             else "nao_enviada" if nao_enviados else "conectada")
         selo, tom = _SELO_DO_EMAIL[situacao_]
         linhas.append({"chave": chave, "nome": nome, "situacao": situacao_, "selo": selo, "tom": tom,
-                       "remetente": remetente, "ultimo_envio": _ultimo_envio(conn, chave)})
+                       "remetente": remetente, "ultimo_envio": _ultimo_envio(conn, chave),
+                       "nao_enviados": nao_enviados})
     ativos = [r["id"] for r in conn.execute("SELECT id FROM usuarios WHERE ativo=1")]
-    alertas = alertas_seguranca.situacao(conn)
-    dados = {"linhas": linhas, "contas_conectadas": sum(1 for uid in ativos if _conectada(uid)),
+    configurados = {linha["chave"] for linha in linhas if linha["situacao"] != "nao_configurado"}
+    alertas_erro = alertas_seguranca.situacao(conn)["erro"] if "alertas_seguranca" in configurados else None
+    dados = {"linhas": linhas,
+             "contas_conectadas": sum(1 for uid in ativos if _conectada(uid) and not _recusada(conn, uid)),
              "usuarios_ativos": len(ativos), "redirecionamento": correio.redirecionamento_ativo(),
-             "alertas_erro": alertas["erro"]}
+             "alertas_erro": alertas_erro}
     if any(linha["tom"] == "ruim" for linha in linhas):
         return _servico("emails", "falha", "falha", "Falha", "ruim", **dados)
+    if alertas_erro:        # a conta parece boa e o alerta nao sai (falha, envio incerto ou sem registro): o motivo vai no cartao
+        return _servico("emails", "atencao", "alertas", "Atenção", "alerta", atencao="problema no envio dos alertas de segurança",
+                        **dados)
     if dados["redirecionamento"]:
         return _servico("emails", "atencao", "teste", "Em teste", "alerta", atencao="redirecionamento de teste ativo",
                         **dados)

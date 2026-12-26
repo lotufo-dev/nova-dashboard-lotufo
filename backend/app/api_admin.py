@@ -2,7 +2,7 @@ import datetime
 import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query
 from app import (alertas_seguranca, auditoria, avisos, backup, conferencia_rm, copia_dono, copia_dono_envio, correio,
-                 envio_reserva, graph, instalacao, licitacoes, monitoramento, registro_envios, seguranca,
+                 envio_reserva, falhas_envio, graph, instalacao, licitacoes, monitoramento, registro_envios, seguranca,
                  sentinela, siga, tempo)
 from app.api_auth import conexao
 from app.permissoes import exigir
@@ -190,7 +190,8 @@ def _ultima_aplicacao(conn) -> dict | None:
 def contas_microsoft(usuario: dict = Depends(exigir("administrar", com_csrf=False)),
                      conn: sqlite3.Connection = Depends(conexao)):
     """Quem tem a conta Microsoft conectada (bloco 9). Cada pessoa conecta a propria em Minha conta;
-    aqui so' se ve. `token_em` = quando o arquivo do token foi gravado pela ultima vez."""
+    aqui so' se ve. `token_em` = quando o arquivo do token foi gravado pela ultima vez; `recusada_em` = desde quando a
+    Microsoft nao aceita mais a conta (`falhas_envio`, a mesma leitura do avatar e do sino)."""
     contas = []
     for u in conn.execute("SELECT id, nome, email, perfil FROM usuarios WHERE ativo=1 ORDER BY nome"):
         token_em = None
@@ -198,5 +199,6 @@ def contas_microsoft(usuario: dict = Depends(exigir("administrar", com_csrf=Fals
             mtime = correio.arquivo_token(u["id"]).stat().st_mtime
             token_em = datetime.datetime.fromtimestamp(mtime, datetime.timezone.utc).isoformat(timespec="seconds")
         contas.append({"usuario_id": u["id"], "nome": u["nome"], "email": u["email"], "perfil": u["perfil"],
-                       "conectada": token_em is not None, "token_em": token_em})
+                       "conectada": token_em is not None, "token_em": token_em,
+                       "recusada_em": falhas_envio.situacao_da_conta(conn, u["id"])["recusada_em"]})
     return contas

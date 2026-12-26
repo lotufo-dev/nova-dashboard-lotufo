@@ -343,7 +343,9 @@ def motivo(e: BaseException) -> str:
     if isinstance(e, graph.ErroGraph):
         texto = str(e)
         http = re.search(r"HTTP (\d{3})", texto) if e.status is None else None    # o login (graph.py) so' diz no texto
-        if http and int(http[1]) >= 500:
+        # a recusa da conta chega com codigo ou em 400/401; outro status sem codigo (429, 5xx, a pagina de um filtro) nao
+        # diz nada da conta. Os codigos de login fora do ar entram pelo texto das falhas gravadas
+        if (http and http[1] not in ("400", "401")) or any(f"({c})" in texto for c in graph.LOGIN_FORA):
             return SERVICO_FORA
         if e.status is None and "inacessível" in texto:     # so' falha de rede e' "nao respondeu"
             return SERVICO_FORA

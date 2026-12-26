@@ -127,6 +127,14 @@ describe("Administração > Monitoramento", () => {
     expect(chamadas("/api/admin/monitoramento").length).toBe(antes + 1);
   });
 
+  it("cópia externa sem cópia nova do banco: o cartão diz desde quando e não culpa o acesso à pasta", async () => {
+    servir({ "/api/admin/monitoramento": monitoramento({ externa: { nivel: "falha", estado: "atrasada", selo: "Atrasada", tom: "ruim",
+      banco: AGORA, arquivos: AGORA, erro: "nenhuma cópia nova saiu deste servidor desde 01/12 às 07:50", erro_em: null, erro_arquivos: false } }) });
+    abrir("monitoramento");
+    expect(await screen.findByText("Falha na cópia do banco (nenhuma cópia nova saiu deste servidor desde 01/12 às 07:50).")).toBeTruthy();
+    expect(screen.getByText(/ele confere a tarefa do servidor e a pasta externa\.$/)).toBeTruthy();
+  });
+
   it("o backup que nunca rodou não diz \"desde —\"", async () => {
     servir({ "/api/admin/monitoramento": monitoramento({ backup: { nivel: "falha", estado: "atrasado", selo: "Falha", tom: "ruim", banco: null } }) });
     abrir("monitoramento");
@@ -298,6 +306,34 @@ describe("Administração > Monitoramento", () => {
     expect(await screen.findByRole("link", { name: "Conectar minha conta" })).toBeTruthy();
   });
 
+  it("conta recusada pela Microsoft e cobrança não enviada: o cartão diz qual e leva a Envios", async () => {
+    const linha = (parte: object) => ({ chave: "cobranca_certidoes", nome: "Cobrança de certidões", situacao: "recusada", selo: "Precisa reconectar",
+                                        tom: "ruim" as const, remetente: { usuario_id: 1, nome: "Engenharia" }, ultimo_envio: null, nao_enviados: 2, ...parte });
+    const emails = (parte: object = {}) => ({ nivel: "falha" as const, estado: "falha", selo: "Falha", tom: "ruim" as const, linhas: [linha(parte)],
+                                              contas_conectadas: 0, usuarios_ativos: 2, redirecionamento: false });
+    servir({ "/api/admin/monitoramento": monitoramento({ emails: emails() }) });
+    abrir("monitoramento");
+    expect(await screen.findByText(/A Microsoft não aceita mais a conta que envia/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "2 e-mails não enviados" }).getAttribute("href")).toBe("/admin/envios?tipo=certidao");
+    expect(screen.getByRole("link", { name: "Reconectar minha conta" })).toBeTruthy();
+    cleanup();
+    servir({ "/api/admin/monitoramento": monitoramento({ emails: emails({ situacao: "nao_enviada", selo: "Não enviada", nao_enviados: 1 }) }) });
+    abrir("monitoramento");
+    expect(await screen.findByText(/A cobrança de certidões não foi enviada/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "1 e-mail não enviado" })).toBeTruthy();
+    expect(screen.queryByText(/confira o cadastro geral/)).toBeNull();
+  });
+
+  it("alerta de segurança que não sai: o cartão mostra o motivo", async () => {
+    const linhas = [{ chave: "alertas_seguranca", nome: "Alertas de segurança", situacao: "conectada", selo: "Conectada", tom: "bom" as const,
+                      remetente: { usuario_id: 1, nome: "Administração" }, ultimo_envio: null }];
+    servir({ "/api/admin/monitoramento": monitoramento({ emails: { nivel: "atencao", estado: "alertas", selo: "Atenção", tom: "alerta",
+      atencao: "problema no envio dos alertas de segurança", linhas, alertas_erro: "o último envio falhou (sem resposta da Microsoft)" } }) });
+    abrir("monitoramento");
+    expect(await screen.findByText("Alertas de segurança: o último envio falhou (sem resposta da Microsoft).")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("E-mails automáticos (problema no envio dos alertas de segurança)");
+  });
+
   it("a leitura que falhou vira o cartão de erro, sem derrubar a aba", async () => {
     servir({ "/api/admin/monitoramento": monitoramento({ radar: { nivel: "erro", estado: "erro", selo: "Não conferido", tom: "neutro",
                                                                   erro: "tabela ausente" } }) });
@@ -388,6 +424,17 @@ describe("Administração > Usuários", () => {
       ultimo_acesso: { data: AGORA, origem: "10.0.0.5" } },
     { id: 2, nome: "Engenharia", email: "e@exemplo.com.br", perfil: "engenharia", ativo: 1, ultimo_acesso: null },
   ];
+
+  it("a conta que a Microsoft recusou não aparece como conectada", async () => {
+    servir({ "/api/admin/usuarios": USUARIOS, "/api/admin/contas-microsoft": [
+      { usuario_id: 1, conectada: true, token_em: AGORA, recusada_em: null },
+      { usuario_id: 2, conectada: true, token_em: AGORA, recusada_em: "2026-11-28T06:00:00-04:00" }] });
+    abrir("usuarios");
+    const linha = await screen.findByRole("row", { name: /Engenharia/ });
+    expect(await within(linha).findByText("Precisa reconectar")).toBeTruthy();
+    expect(within(linha).queryByText("Conectada")).toBeNull();
+    expect(screen.getByText("1 de 2")).toBeTruthy();
+  });
 
   it("a coluna Último acesso; na própria linha só os acessos; desativar outro pede confirmação na janela", async () => {
     servir({ "/api/admin/usuarios": USUARIOS, "/api/admin/contas-microsoft": [], "/api/admin/usuarios/2": { ok: true } });
@@ -618,6 +665,22 @@ describe("Administração > Envios", () => {
     expect(janela.textContent).toContain("protocolo@exemplo.com.br, fiscal@exemplo.com.br");
     expect(janela.textContent).toMatch(/nota\.pdf · 2\sKB/);
     expect(within(janela).getByRole("link", { name: "Medição 3" }).getAttribute("href")).toBe("/obras/7/medicoes/70#passo-5");
+  });
+
+  it("o e-mail que não saiu leva o selo e, nos detalhes, o motivo; não conta como enviado", async () => {
+    const falha = envio("f1", { tipo: "certidao", assunto: "Certidões a renovar", conta: "Engenharia", para: [], lista_anexos: [], anexos: 0,
+                                contrato_id: null, obra: null, obra_numero: null, medicoes: [],
+                                falha: { motivo: "reconectar", texto: "A Microsoft recusou a conta de quem envia.", tentativas: 12, primeira_em: AGORA } });
+    servir({ "/api/admin/envios": { ...resposta, envios: [falha, ...resposta.envios] } });
+    abrir("envios");
+    const linha = (await screen.findByText("Certidões a renovar")).closest("tr")!;
+    expect(within(linha).getByText("Não enviado")).toBeTruthy();
+    expect(document.querySelector(".ad-resumo")!.textContent).toContain("2 pelo sistema (1 e-mail e 1 rodada de cobrança, com 3 cobranças) · 1 envio externo registrado · 1 não enviado");
+    fireEvent.click(linha);
+    const janela = screen.getByRole("dialog", { name: "Detalhes do envio" });
+    expect(janela.textContent).toContain("MotivoA Microsoft recusou a conta de quem envia.Última tentativa");
+    expect(janela.textContent).not.toContain("reconectar");
+    expect(janela.textContent).toContain("Tentativas12");
   });
 
   it("o e-mail de teste redirecionado diz para onde foi, na linha e nos detalhes", async () => {

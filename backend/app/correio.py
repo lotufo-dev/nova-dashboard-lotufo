@@ -15,6 +15,7 @@ import base64
 import datetime
 import hashlib
 import html
+import http.client
 import json
 import logging
 import os
@@ -206,9 +207,10 @@ def _http(metodo: str, url: str, corpo: bytes | None = None, headers: dict | Non
             bruto = r.read()
     except urllib.error.HTTPError as e:
         raise graph.ErroGraph(f"Graph respondeu HTTP {e.code} ao enviar o e-mail", status=e.code) from None
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+        # HTTPException: a resposta chegou cortada. Sem `status`, como a conexao que cai sem resposta nenhuma
         raise graph.ErroGraph(f"Graph inacessível ({e.__class__.__name__})") from None
-    return json.loads(bruto.decode("utf-8")) if bruto.strip() else {}
+    return graph.json_da_resposta(bruto, "Graph") if bruto.strip() else {}
 
 
 def _enderecos(lista: list[str]) -> list[dict]:
@@ -542,8 +544,8 @@ def cliente(usuario_id: int, email_usuario: str = ""):
     return ClienteCorreio(graph.Token(cfg["tenant"], cfg["client_id"], arquivo_token(usuario_id), ESCOPOS))
 
 
-def _falhou(conn, usuario: dict, tipo: str, assunto: str, falha: dict | None, erro: graph.ErroGraph) -> None:
-    """O Graph recusou antes de enviar (o e-mail com certeza nao saiu; docs/adr/0029). A recusa do token marca a conta
+def _falhou(conn, usuario: dict, tipo: str, assunto: str, falha: dict | None, erro: Exception) -> None:
+    """O envio parou antes de sair (o e-mail com certeza nao saiu; docs/adr/0029). A recusa do token marca a conta
     ("Precisa reconectar"); o objeto (`falha`) fica registrado quando a causa e' essa recusa ou quando quem chama pede
     toda falha (`toda_falha`: o envio automatico, que ninguem ve na hora). Nada aqui encobre o erro original: falha
     ao registrar so' vai ao log."""
@@ -597,7 +599,7 @@ def enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: l
     antes de tudo, inclusive no envio que nao passa pela reserva (teste de envio, cobranca de certidoes).
 
     `falha` (docs/adr/0029): o objeto do envio, `{chave, contrato_id?, medicao_id?, objeto_id?, toda_falha?}`. Se o
-    Graph recusar antes de enviar, a falha fica em `envios_falhos` (o sino e Minha conta a mostram); se sair, a falha
+    envio parar antes de sair, a falha fica em `envios_falhos` (o sino e Minha conta a mostram); se sair, a falha
     aberta do mesmo objeto fecha na transacao do registro.
 
     `conversa` (issue #954, P14): o e-mail sai como resposta nessa conversa (`ClienteCorreio.responder`); o registro
@@ -608,7 +610,9 @@ def enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: l
     try:
         return _enviar_e_registrar(conn, usuario, tipo, para, copia, assunto, corpo_html, anexos, cco, destino_teste,
                                    (falha or {}).get("chave"), conversa)
-    except graph.ErroGraph as e:
+    except EnvioNaoRegistrado:          # saiu, ou pode ter saido: segura a reserva e nao e' "nao enviado"
+        raise
+    except Exception as e:              # nao so' o Graph: o envio automatico parado por outro erro so' ficaria no log
         _falhou(conn, usuario, tipo, assunto, falha, e)
         raise
 

@@ -11,6 +11,10 @@ com as medicoes e a data informada; as colunas `medicoes.envio_externo_*` guarda
 (`espelhos.envio_externo_*`), a planilha e carta (`medicao.planilha_envio` com origem externo) e os documentos
 assinados (`medicao_assinados_envios` com origem externo).
 
+Nao enviado (`falhas_envio`, docs/adr/0029): o e-mail que com certeza nao saiu e ainda nao se resolveu, com `falha`
+(`{motivo, texto, tentativas, primeira_em}`; `texto` e' o motivo como a tela o mostra). Vem primeiro e em qualquer
+periodo: e' aonde o sino leva.
+
 Cada envio: `{id, tipo, codigo, meio, quando, so_dia, conta, para, copia, cco, assunto, anexos, lista_anexos,
 contrato_id, obra, obra_numero, medicoes, ...}`. `tipo` e' o grupo da tela (`TIPOS`); `codigo`, o tipo gravado.
 """
@@ -18,8 +22,17 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 
-from app import medicao_planilhas, medicoes, nome_obra, tempo
+from app import copia_dono_envio, correio, falhas_envio, graph, medicao_planilhas, medicoes, nome_obra, tempo
+
+# O motivo do e-mail que nao saiu, na frase da tela: o texto tecnico fica em `envios_falhos` e no log
+RECUSOU_A_CONTA, RECONECTAR = "A Microsoft recusou a conta de quem envia", "reconectar"
+SEM_CONEXAO, CONECTAR = "A conta de quem envia não estava conectada", "conectar"
+_FRASE = {copia_dono_envio.SERVICO_FORA: "O serviço de e-mail não respondeu.",
+          copia_dono_envio.SERVICO_RECUSOU: "O serviço de e-mail recusou o envio."}
+SEM_MICROSOFT = "O envio de e-mail não está configurado neste servidor."
+FALHOU = "O envio pelo serviço de e-mail falhou; o detalhe está no log do servidor."
 
 # O grupo da tela de cada tipo gravado em `envios.tipo` (o codigo `copia_dono` fica: a tela o chama "Cópia de
 # segurança por e-mail", decisao de 03/12/2026)
@@ -196,6 +209,45 @@ def _externos(conn, desde: str | None, obras: _Obras) -> list[dict]:
     return out
 
 
+def _precisa_reconectar(conn, usuario_id: int | None) -> bool:
+    """A conta que falhou ainda nao envia AGORA (sem conexao ou recusada): depois de a pessoa reconectar, o e-mail segue
+    na lista ate' sair, e o motivo nao a manda reconectar de novo."""
+    if usuario_id is None or correio.configuracao()["simulador"]:
+        return False
+    return (not correio.conectado(usuario_id)
+            or falhas_envio.situacao_da_conta(conn, usuario_id)["recusada_em"] is not None)
+
+
+def _motivo_da_falha(conn, f: dict) -> str:
+    """Traduzido na leitura (vale para as falhas ja' gravadas), pela mesma triagem da copia de seguranca por e-mail."""
+    detalhe = f["detalhe"] or ""
+    if detalhe.startswith("Microsoft 365 não configurado"):
+        return SEM_MICROSOFT
+    http = re.match(r"Graph respondeu HTTP (\d{3})", detalhe)
+    causa = copia_dono_envio.motivo(graph.ErroGraph(detalhe, status=int(http[1]) if http else None))
+    if f["motivo"] == "reconectar" or causa == copia_dono_envio.RECONECTAR:
+        frase, falta = (SEM_CONEXAO, CONECTAR) if "não está conectada" in detalhe else (RECUSOU_A_CONTA, RECONECTAR)
+        return frase + (f": a pessoa precisa {falta} em Minha conta." if _precisa_reconectar(conn, f["usuario_id"]) else ".")
+    return _FRASE.get(causa, FALHOU)
+
+
+def _nao_enviados(conn, obras: _Obras) -> list[dict]:
+    out = []
+    for f in falhas_envio.abertas(conn):                # da mais nova para a mais antiga
+        if falhas_envio.superada(conn, f):
+            continue
+        ms = _medicoes_de(conn, [f["medicao_id"]])
+        cid = f["contrato_id"] or (ms[0]["contrato_id"] if ms else None)
+        out.append({"id": f"f{f['id']}", "envio_id": None, "tipo": GRUPO.get(f["tipo"], "outro"), "codigo": f["tipo"],
+                    "meio": "sistema", "quando": tempo.iso_utc(f["ultima_em"]), "so_dia": False, "conta": f["conta"],
+                    "usuario_id": f["usuario_id"], "para": [], "copia": [], "cco": [], "assunto": f["assunto"],
+                    "lista_anexos": [], "anexos": 0, **obras.campos(cid),
+                    "medicoes": [{**m, **obras.campos(m["contrato_id"])} for m in ms],
+                    "falha": {"motivo": f["motivo"], "texto": _motivo_da_falha(conn, f), "tentativas": f["tentativas"],
+                              "primeira_em": tempo.iso_utc(f["primeira_em"])}})
+    return out
+
+
 def _chave(e: dict) -> str:
     # o externo entra pela data informada (fim do dia, para ficar acima do que saiu pelo sistema no mesmo dia)
     return e["quando"] + "T23:59:59" if e["so_dia"] and e["quando"] else (e["quando"] or "")
@@ -203,7 +255,8 @@ def _chave(e: dict) -> str:
 
 def listar(conn, periodo: str = "30", hoje: datetime.date | None = None) -> dict:
     """Os envios do periodo (`PERIODOS`: os ultimos 30 ou 7 dias, ou todo), do mais novo ao mais antigo, com os
-    tipos da tela. O periodo conta pelo envio (pelo sistema) ou pelo registro (externo). `desde` e' o primeiro dia."""
+    tipos da tela; antes deles, os que nao sairam. O periodo conta pelo envio (pelo sistema) ou pelo registro (externo).
+    `desde` e' o primeiro dia."""
     hoje = hoje or tempo.hoje_local()
     dias = PERIODOS[periodo]
     desde = _desde_utc(dias, hoje)
@@ -211,4 +264,5 @@ def listar(conn, periodo: str = "30", hoje: datetime.date | None = None) -> dict
     envios = _do_sistema(conn, desde, obras) + _externos(conn, desde, obras)
     envios.sort(key=_chave, reverse=True)
     return {"periodo": periodo, "desde": None if dias is None else (hoje - datetime.timedelta(days=dias)).isoformat(),
-            "ate": hoje.isoformat(), "tipos": [{"id": t, "nome": n} for t, n in TIPOS], "envios": envios}
+            "ate": hoje.isoformat(), "tipos": [{"id": t, "nome": n} for t, n in TIPOS],
+            "envios": _nao_enviados(conn, obras) + envios}

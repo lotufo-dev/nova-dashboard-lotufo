@@ -77,6 +77,12 @@ def test_health_200_no_modo_copia_com_o_motivo_e_sem_caminho(tmp_path, monkeypat
 @pytest.mark.parametrize("assinado_para, motivo", [("MAQUINA-TESTE", None), ("OUTRA-MAQUINA", "maquina")])
 def test_health_com_o_arquivo_assinado(tmp_path, monkeypatch, assinado_para, motivo):
     _assinar_para(tmp_path, monkeypatch, assinado_para)
+    monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "dados" / "dashboard.db"))
+    from app import auth, db            # no servidor oficial, banco sem ninguem nao sobe (`backup.exigir_banco`)
+    conn = db.get_conn()
+    db.migrate(conn)
+    auth.criar_usuario(conn, "Admin", "admin@lotufo.com", "senha-forte-123", "admin")
+    conn.close()
     with _app_de_verdade(tmp_path, monkeypatch) as c:
         r = c.get("/api/health")
     assert r.status_code == 200
