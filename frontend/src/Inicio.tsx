@@ -46,7 +46,8 @@ export type VencimentosDaInicio = {
   grupos: { id: GrupoVencimento; rotulo: string; quantidade: number }[];
   limites: { critico_ate_dias: number; breve_ate_dias: number };
 };
-type AvisoDaInicio = Aviso & { quem_age?: "lotufo" | "orgao"; data?: string | null };
+/** `medicao` e `processos` so' vem no aviso do protocolo novo: o nome da medicao e os processos encerrados dela. */
+type AvisoDaInicio = Aviso & { quem_age?: "lotufo" | "orgao"; data?: string | null; medicao?: string; processos?: number[] };
 export type AvisosDaInicio = { avisos: AvisoDaInicio[]; vencimentos: VencimentosDaInicio };
 type ProcessoAConferir = {
   id: number; numero: string; nome: string | null; contrato_id: number | null; obra: string | null; o_que_e: string | null;
@@ -426,6 +427,43 @@ function Vencimentos({ v, opera, ir }: { v: VencimentosDaInicio; opera: boolean;
 
 /* ------------------------------------------------------------------------------------------------- a pagina */
 
+/** Uma linha por processo: a medicao e o reajuste enviados num protocolo so' geram dois avisos do mesmo processo parado. */
+function umPorProcesso(avisos: AvisoDaInicio[]): AvisoDaInicio[] {
+  const vistos = new Set<number>();
+  return avisos.filter(a => {
+    const processo = processoDoAviso(a);
+    if (processo === null) return true;
+    if (vistos.has(processo)) return false;
+    vistos.add(processo);
+    return true;
+  });
+}
+
+function processoDoAviso(a: AvisoDaInicio): number | null {
+  return a.destino?.tela === "siga" ? a.destino.processo ?? null : null;
+}
+
+/** As medicoes que pedem o protocolo novo do mesmo processo numa linha so' ("7ª Medição e Reajuste da 7ª Medição: …"): um
+ *  protocolo novo resolve todas. */
+function juntarProtocoloNovo(avisos: AvisoDaInicio[]): AvisoDaInicio[] {
+  const saida: AvisoDaInicio[] = [];
+  const doProcesso = new Map<string, AvisoDaInicio>();
+  for (const a of avisos) {
+    const chave = a.tipo === "siga_protocolo_novo" && a.medicao && a.processos?.length ? a.processos.join(",") : null;
+    const linha = chave === null ? undefined : doProcesso.get(chave);
+    if (linha) {
+      const nomes = linha.medicao ?? "";
+      linha.medicao = `${nomes} e ${a.medicao}`;
+      linha.mensagem = linha.medicao + linha.mensagem.slice(nomes.length);
+      continue;
+    }
+    const nova = { ...a };
+    if (chave !== null) doProcesso.set(chave, nova);
+    saida.push(nova);
+  }
+  return saida;
+}
+
 export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
   const opera = usuario.perfil !== "diretoria";
   const verSiga = pode(usuario, "ver_siga");
@@ -454,7 +492,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
       ato: opera ? <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "siga-processo", id: x.id }} ir={ir}>
         {x.medicao_proposta ? "Vincular à medição" : "Abrir o processo"}</Link> : undefined,
     })),
-    ...lidos.filter(a => (a.quem_age ?? "lotufo") === "lotufo" && !COM_LUGAR.has(a.tipo) && !SO_DO_SIGA.has(a.tipo)).map((a, n) => {
+    ...juntarProtocoloNovo(lidos.filter(a => (a.quem_age ?? "lotufo") === "lotufo" && !COM_LUGAR.has(a.tipo) && !SO_DO_SIGA.has(a.tipo))).map((a, n) => {
       const d = destinoDoAviso(a);
       return {
         chave: `aviso-${a.tipo}-${a.contrato_id}-${n}`, tipo: a.obra ? "Obra" : "Aviso", obra: a.obra,
@@ -488,9 +526,11 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
   };
   const pedidos = doOrgao.filter(a => !SO_DO_SIGA.has(a.tipo)).map(itemDeAviso);
   // pela medicao, e nao pela obra: a medicao em analise ja' mostra o processo dela na propria linha; o da outra medicao da
-  // mesma obra (a que espera o pagamento) fica aqui
+  // mesma obra (a que espera o pagamento) fica aqui. Cada processo aparece uma vez na pagina
   const comLinha = new Set(comOrgao.flatMap(x => x.medicao_ids));
-  const outrosSiga = verSiga ? doOrgao.filter(a => a.tipo === "siga_parado" && !comLinha.has(a.medicao_id ?? 0)).map(itemDeAviso) : [];
+  const naLinha = new Set(comOrgao.flatMap(x => x.siga && !x.siga.sem_processo ? [x.siga.processo_id] : []));
+  const outrosSiga = verSiga ? umPorProcesso(doOrgao.filter(a => a.tipo === "siga_parado" && !comLinha.has(a.medicao_id ?? 0)
+    && !naLinha.has(processoDoAviso(a) ?? 0))).map(itemDeAviso) : [];
   const fat: ItemEspera[] = comFaturamento.map(x => ({
     chave: `fat-${x.contrato_id}-${x.medicao_id}`,
     titulo: <Link className="k-link" para={destinoDaLinha(x)} ir={ir}>{[x.medicao, x.obra].filter(Boolean).join(" · ")}</Link>,

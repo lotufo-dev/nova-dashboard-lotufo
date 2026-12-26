@@ -287,6 +287,31 @@ describe("Início no kit", () => {
     expect(limpo(org)).not.toContain("processo 501");
   });
 
+  it("o mesmo processo aparece uma vez: a medição e o reajuste do mesmo protocolo não viram duas linhas", async () => {
+    const parado = (medicao_id: number, processo: number) => aviso({ tipo: "siga_parado", contrato_id: 12, medicao_id, obra: "Rodovia Gama",
+      mensagem: `processo ${processo} sem movimentação há 29 dias úteis`, destino: { tela: "siga", processo } });
+    const novo = (medicao_id: number, medicao: string, processos: number[]) => aviso({ tipo: "siga_protocolo_novo", quem_age: "lotufo",
+      contrato_id: 8, obra: "Ponte Delta", medicao_id, medicao, processos, destino: { tela: "contrato", id: 8, aba: "medicao" },
+      mensagem: `${medicao}: processo do SIGA juntado a outro processo, falta o protocolo novo` } as Partial<Aviso>);
+    const lista = structuredClone(LISTA);
+    lista.grupos[2].linhas[0].siga = { sem_processo: false, processo_id: 501, setor: "SEC/FISC", link: null, dias_sem_movimentacao: 13,
+      sobrestado: false, lido_em: "2026-11-30T12:00:00Z", situacao_tempo: "critico" } as unknown as LinhaDaLista["siga"];
+    await abrir(OPERA, {}, lista, [parado(118, 502), parado(119, 502), parado(117, 501),
+      novo(82, "7ª Medição", [700]), novo(83, "Reajuste da 7ª Medição", [700]), novo(84, "6ª Medição", [701])]);
+    const org = regiao(/^Do órgão/);
+    // 502 uma vez; 501 já está na linha da medição em análise
+    expect(limpo(org)).toContain("Outros processos sem movimentação 1");
+    expect(within(org).getAllByRole("link", { name: /^processo / })).toHaveLength(1);
+    // o da análise, o processo parado e o espelho sem nota
+    expect(limpo(screen.getByRole("heading", { level: 2, name: /^Aguardando terceiros/ }))).toBe("Aguardando terceiros 3");
+    const c = regiao(/^A conferir/);
+    expect(within(c).getByRole("link", { name: "7ª Medição e Reajuste da 7ª Medição: processo do SIGA juntado a outro processo, falta o protocolo novo" })
+      .getAttribute("href")).toBe("/obras/8/medicoes/82");
+    expect(within(c).getAllByRole("link", { name: /falta o protocolo novo$/ })).toHaveLength(2);
+    // uma medição com a Lotufo, duas planilhas, o processo sem medição e as duas linhas do protocolo novo
+    expect(limpo(screen.getByRole("heading", { level: 2, name: /^Ações pendentes/ }))).toBe("Ações pendentes 6");
+  });
+
   it("a diretoria lê o próximo ato em vez do botão e não pede os processos do SIGA", async () => {
     const { pedidos } = await abrir(DIRETORIA);
     expect(within(regiao(/^Medições/)).queryByRole("link", { name: /Gerar espelho/ })).toBeNull();
