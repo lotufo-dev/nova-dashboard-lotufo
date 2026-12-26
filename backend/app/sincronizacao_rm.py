@@ -213,7 +213,7 @@ def numero_do_pdf(conn, documento_id: int | None) -> int | None:
     return _numero_int(r["numero_nf"]) if r else None
 
 
-def juntar_pdf_ao_lancamento(conn) -> int:
+def juntar_pdf_ao_lancamento(conn, usuario_id=None, medicao_id: int | None = None) -> int:
     """A nota do PDF que ainda espera o RM e o lancamento do RM com o numero dela, em duas linhas, sao a mesma nota
     (docs/adr/0005). O RM que chega com o numero certo ja' confirma a linha do PDF (`_confirmar_nota_do_pdf`); sobram
     duas quando o numero foi corrigido no RM depois, ou quando o PDF entrou enquanto o lancamento era refeito.
@@ -225,7 +225,8 @@ def juntar_pdf_ao_lancamento(conn) -> int:
 
     Fica a linha do RM, que tem os titulos: ela recebe o PDF, o "Validar" e a medicao em que o PDF foi anexado. A do PDF
     nao se apaga: vira 'substituida', sem numero de casamento nem documento, com o que ela era na auditoria. Roda na
-    rodada, antes do casador, e alcanca tambem os pares desencontrados antes. Devolve quantas juntou."""
+    rodada, antes do casador, e alcanca tambem os pares desencontrados antes; e no anexo do PDF (`notas.anexar_pdf`), so' na
+    medicao dele, para a nota nao ficar em dobro ate' a rodada seguinte. Devolve quantas juntou."""
     vinculos = "SELECT * FROM nf_alocacoes WHERE nota_id=? AND desfeita_em IS NULL ORDER BY id"
     n = 0
     for pdf in conn.execute("""SELECT * FROM notas_fiscais WHERE idmov IS NULL AND documento_id IS NOT NULL
@@ -237,6 +238,8 @@ def juntar_pdf_ao_lancamento(conn) -> int:
         if len(do_rm) != 1 or len(a_pdf) != 1:
             continue
         rm_, a, a_rm = do_rm[0], a_pdf[0], conn.execute(vinculos, (do_rm[0]["id"],)).fetchall()
+        if medicao_id is not None and a["medicao_id"] != medicao_id:
+            continue
         if conn.execute("SELECT estado FROM medicoes WHERE id=?", (a["medicao_id"],)).fetchone()[0] in ESTADOS_ENCERRADOS:
             continue
         if any(x["partilhada"] for x in (a, *a_rm)) or any(x["medicao_id"] != a["medicao_id"] for x in a_rm):
@@ -258,12 +261,12 @@ def juntar_pdf_ao_lancamento(conn) -> int:
                      "VALUES (?,?,?,?,?,?)", (a["medicao_id"], rm_["id"], rm_["valor_centavos"], a["origem"], a["confianca"],
                                               a["regra"]))
         conn.execute("UPDATE medicao_resposta_notas SET nota_id=? WHERE nota_id=?", (rm_["id"], pdf["id"]))
-        auditoria.registrar(conn, None, "nota.juntada", "medicao", a["medicao_id"],
+        auditoria.registrar(conn, usuario_id, "nota.juntada", "medicao", a["medicao_id"],
                             {"nota_id": pdf["id"], "documento_id": pdf["documento_id"], "valor_centavos": pdf["valor_centavos"],
                              "emissao": pdf["emissao"], "vinculos_desfeitos": [x["id"] for x in (*a_pdf, *a_rm)]},
                             {"nota_id": rm_["id"], "numero": rm_["numero"], "coligada": rm_["coligada"], "idmov": rm_["idmov"],
                              "valor_centavos": rm_["valor_centavos"], "motivo": MOTIVO_JUNTADA})
-        _reler_notas(conn, None, a["medicao_id"])
+        _reler_notas(conn, usuario_id, a["medicao_id"])
         n += 1
     return n
 

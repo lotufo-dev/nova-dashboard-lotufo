@@ -640,6 +640,7 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
     """Arrasta a nota (ou a FRC) na medicao: grava o documento, le a nota, vincula e confere. Issue #996: `lida` e' a
     leitura ja' feita pela resposta do faturamento (que leu o PDF para achar a medicao do e-mail), e `resposta_id` a
     resposta de onde veio o PDF: a nota fica marcada como dela ANTES de vincular, para nao fechar o passo sozinha."""
+    from app import sincronizacao_rm   # import local: sincronizacao_rm importa notas
     if tipo_doc not in ("nfs", "fatura"):
         raise ValueError("tipo_doc: use nfs (nota) ou fatura (FRC)")
     if lida is None:
@@ -674,6 +675,9 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
                 conn.execute("INSERT OR IGNORE INTO medicao_resposta_notas (resposta_id, medicao_id, nome, documento_id, "
                              "nota_id) VALUES (?,?,?,?,?)", (resposta_id, medicao_id, nome[:200], documento_id, nota_id))
             difs = _vincular(conn, usuario, m, nota_id, lida)
+            # o PDF anexado de novo entrou no lancamento do RM: a linha dele que esperava o RM sai agora, e nao na rodada
+            if sincronizacao_rm.juntar_pdf_ao_lancamento(conn, usuario["id"], medicao_id):
+                difs = conferencias_atuais(conn, medicao_id).get(nota_id, difs)
         estado = medicoes.detalhe(conn, medicao_id)["estado"]
     # Obra de consorcio com FRC pela dashboard: a ultima nota esperada que chega gera a FRC sozinha; com nota esperando o
     # "Validar" (#996), quem gera e' o `validar`

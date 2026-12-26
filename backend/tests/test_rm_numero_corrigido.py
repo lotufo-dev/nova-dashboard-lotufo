@@ -119,14 +119,16 @@ def test_pdf_anexado_enquanto_o_rm_refaz_o_lancamento_fica_com_o_lancamento_novo
     assert medicoes.detalhe(conn, mid)["estado"] == "recebida" and _dinheiro(conn, mid) == (VALOR, VALOR, 0)
 
 
-def test_mesma_nota_ja_somada_duas_vezes_na_medicao_volta_a_ser_uma(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+def test_mesma_nota_ja_somada_duas_vezes_na_medicao_volta_a_ser_uma(conn, tmp_path, obra_propria, _texto, monkeypatch):  # noqa: F811
     """O banco que ja' tem o par desencontrado, com o PDF nas duas linhas (anexado de novo pela dica da Conferencia)."""
     mid, _ = obra_propria
     a = _anexar(conn, mid, _texto)
     _protocolar(conn, mid, "2026-07-20")
     _rodada(conn, tmp_path, [_lancada(7, 3160)], [_aberto(1, 7)])
     conn.execute("UPDATE notas_fiscais SET numero='000003106', numero_int=3106 WHERE idmov=7"); conn.commit()
-    b = _anexar(conn, mid, _texto)
+    with monkeypatch.context() as antiga:                   # como o banco ficava antes de o anexo juntar as duas
+        antiga.setattr(sincronizacao_rm, "juntar_pdf_ao_lancamento", lambda *a: 0)
+        b = _anexar(conn, mid, _texto)
     assert a["nota_id"] != b["nota_id"] and _dinheiro(conn, mid)[0] == 2 * VALOR
     _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
     assert _ativas(conn) == [(7, "confirmada", True)]
@@ -317,12 +319,15 @@ def test_numero_da_nota_vizinha_corrigido_nao_trava_o_envio_e_o_aviso_diz_como_a
                                   "medição dela"]
     assert notas.pede_o_pdf_de_novo(conn, mid)             # a tela volta a mostrar a area de envio no passo ja' feito
     for s, n in zip(saidas, (3106, 3107)):
-        _anexar_da_saida(conn, mid, _texto, s, n)
-    _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
-    assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
-    assert sorted(_de(conn, mid)) == [(7, "pdf"), (8, "pdf")] and _avisos(conn, mid) == []
-    assert notas.a_validar(conn, mid) == [] and [d["id"] for d in protocolo._docs_nota(conn, [mid])] == docs
-    assert not notas.pede_o_pdf_de_novo(conn, mid)
+        r = _anexar_da_saida(conn, mid, _texto, s, n)
+        assert (r["conferencia"], r["faltam"]) == ([], 1 if n == 3106 else 0)
+    for _ in range(2):                                      # na hora, sem esperar a leitura do RM; e ela nao muda nada
+        assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
+        assert sorted(_de(conn, mid)) == [(7, "pdf"), (8, "pdf")] and _avisos(conn, mid) == []
+        assert notas.a_validar(conn, mid) == [] and [d["id"] for d in protocolo._docs_nota(conn, [mid])] == docs
+        assert not notas.pede_o_pdf_de_novo(conn, mid)
+        _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
+    assert conn.execute("SELECT usuario_id FROM audit_log WHERE acao='nota.juntada'").fetchone()[0] == USUARIO["id"]
 
 
 def test_numeros_trocados_entre_as_duas_notas_da_medicao_se_acertam_anexando_de_novo(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
