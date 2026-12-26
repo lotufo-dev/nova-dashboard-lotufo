@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Botao, CampoRotulo, LinhaLista, Lista, Soltar, Tirar } from "./medicaoKit";
-import { Vazio } from "./pecasKit";
+import { Filtros, Vazio } from "./pecasKit";
 
 // O foco do teclado quando o controle em uso sai da tela: fica na caixa dele, e nao no corpo da pagina.
 
@@ -21,9 +23,11 @@ describe("o foco não se perde", () => {
     screen.getByRole("button", { name: "Anexar" }).focus();
     fireEvent.click(screen.getByRole("button", { name: "Anexar" }));
     expect(document.activeElement).toBe(screen.getByRole("listitem"));
-    // e a volta; a linha so' aceita foco enquanto o tem
+    expect(screen.getByRole("listitem").hasAttribute("data-foco-guardado")).toBe(true);
+    // e a volta; a linha so' aceita foco, e so' leva o contorno, enquanto o tem
     act(() => { screen.getByRole("button", { name: "Remover fotos.pdf" }).focus(); });
     expect(screen.getByRole("listitem").hasAttribute("tabindex")).toBe(false);
+    expect(screen.getByRole("listitem").hasAttribute("data-foco-guardado")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Remover fotos.pdf" }));
     expect(document.activeElement).toBe(screen.getByRole("listitem"));
   });
@@ -69,5 +73,25 @@ describe("o foco não se perde", () => {
     fireEvent.click(screen.getByRole("button", { name: "Limpar filtros" }));
     await depois();
     expect(document.activeElement).toBe(container.querySelector("section"));
+  });
+
+  it("o painel Filtrar: limpar desliga o botão, e o foco vai para a primeira opção", () => {
+    function Tela() {
+      const [m, setM] = useState(["r"]);
+      return <Filtros aoLimpar={() => setM([])} grupos={[{ titulo: "Tipo", marcados: m, aoMudar: setM, opcoes: [{ valor: "r", texto: "Rodovia" }] }]} />;
+    }
+    render(<Tela />);
+    fireEvent.click(screen.getByRole("button", { name: /Filtrar/ }));
+    screen.getByRole("button", { name: "Limpar filtros" }).focus();
+    fireEvent.click(screen.getByRole("button", { name: "Limpar filtros" }));
+    expect(document.activeElement).toBe(screen.getByRole("checkbox", { name: "Rodovia" }));
+  });
+
+  it("o contorno do teclado aparece no lugar que guarda o foco, mesmo com a regra que o tira dos recipientes", () => {
+    const kit = readFileSync(resolve(process.cwd(), "src/kit.css"), "utf8");
+    const semContorno = kit.indexOf('.k-pagina [tabindex="-1"]:focus-visible');
+    const guardado = kit.search(/\.k-pagina \[data-foco-guardado\]:focus-visible \{ outline: 2px solid var\(--ta-marca\)/);
+    expect(semContorno).toBeGreaterThan(0);
+    expect(guardado).toBeGreaterThan(semContorno);      // mesma forca: vale a que vem depois
   });
 });

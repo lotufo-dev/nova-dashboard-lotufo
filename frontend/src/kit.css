@@ -258,6 +258,9 @@
 .k-pagina :focus-visible:where(:not(.ta-legado *)), .k-pagina [data-estado~="foco"] { outline: 2px solid var(--ta-marca); outline-offset: 2px; }
 .k-pagina :focus:not(:focus-visible) { outline: none; }
 .k-pagina [tabindex="-1"]:focus-visible, .k-pagina dialog:focus-visible { outline: none; }
+/* o lugar que guarda o foco do teclado quando o botão em uso sai da tela (foco.ts): sem contorno, a pessoa não saberia onde está */
+.k-pagina [data-foco-guardado]:focus-visible { outline: 2px solid var(--ta-marca); outline-offset: 2px; }
+.k-pagina .k-cartao[data-foco-guardado]:focus-visible { outline-offset: -2px; }   /* a caixa em volta do cartão cortaria os lados */
 .k-foco-dentro :focus-visible, .k-foco-dentro [data-estado~="foco"] { outline-offset: -2px; }
 
 /* ------------------------------------------------------------------ pilha: espaço entre blocos

@@ -5,6 +5,7 @@ import {
   type Evento, type PaginaAuditoria,
 } from "./administracao";
 import { CarregarMais, FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, useLeitura } from "./adminPecas";
+import { guardandoOFoco } from "./foco";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { Aviso, Falha, Selo } from "./pecasKit";
@@ -80,7 +81,7 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
   else if (!eventos.length) {
     corpo = filtrou
       ? <div className="k-vazio"><h3 className="k-titulo-bloco">Nenhum evento com esses filtros.</h3>
-          <div className="k-vazio__acoes"><button type="button" className="k-link ad-link-botao" onClick={limpar}>Limpar filtros</button></div></div>
+          <div className="k-vazio__acoes"><button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(limpar)}>Limpar filtros</button></div></div>
       : <div className="k-vazio"><h3 className="k-titulo-bloco">Nenhum evento registrado.</h3>
           <p className="k-vazio__texto">A cadeia da auditoria começa no primeiro evento registrado.</p></div>;
   } else {
@@ -158,7 +159,7 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
               {(dados?.pessoas ?? []).map(p => <option key={p.id} value={String(p.id)}>{p.nome}</option>)}
               {dados?.tem_sistema && <option value="sistema">Sistema</option>}</>)}
             {campoData("de", "De")}{campoData("ate", "Até")}
-            {filtrou && <button type="button" className="k-link ad-link-botao" onClick={limpar}>Limpar filtros</button>}
+            {filtrou && <button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>}
           </div>
           <div className="k-cartao__linha k-filtros__resumo">
             {dados ? <span className="k-filtros__contagem"><strong>{dados.total.toLocaleString("pt-BR")}</strong> {dados.total === 1 ? "evento" : "eventos"}{filtrou ? " com esses filtros" : ""}</span>

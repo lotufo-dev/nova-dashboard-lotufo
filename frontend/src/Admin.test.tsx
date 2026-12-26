@@ -617,6 +617,16 @@ describe("Administração > Envios", () => {
     expect(new URLSearchParams(window.location.search).get("meio")).toBe("externo");
   });
 
+  it("Limpar filtros pelo teclado: o botão sai e o foco fica no cartão dos envios", async () => {
+    servir({ "/api/admin/envios": resposta });
+    const { rerender } = abrir("envios", { tipo: "nota" });
+    const botao = await screen.findByRole("button", { name: "Limpar filtros" });
+    botao.focus();
+    fireEvent.click(botao);
+    rerender(<ProvedorMensagens><Admin aba="envios" busca={{}} ir={ir} eu={1} /></ProvedorMensagens>);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("region", { name: "Envios" })));
+  });
+
   it("a falha logo depois de trocar o período fica sob os filtros; sem filtro, toma a aba", async () => {
     servir({ "/api/admin/envios": (url: string) => {
       if (url.includes("periodo=7")) throw new ApiErro(500, "banco ocupado");

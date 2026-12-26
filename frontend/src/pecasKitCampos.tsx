@@ -300,7 +300,7 @@ export function Seletor({
           <div className="k-seletor__pe">
             <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno"
               onClick={() => aoMudar(opcoes.filter(o => !o.desligado).map(o => o.valor))}>Marcar todas</button>
-            <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" disabled={!escolhidos.length} onClick={() => aoMudar([])}>Limpar</button>
+            <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" disabled={!escolhidos.length} onClick={() => { aoMudar([]); opcoesDom()[0]?.focus(); }}>Limpar</button>
           </div>
         )}
       </div>
@@ -390,10 +390,11 @@ export function Filtros({ grupos, aoLimpar, esquerda, rotulo = "Filtros", extra 
   const { aberto, setAberto, raiz, gatilho, fechar, noEsc, noFoco } = useAbreFecha<HTMLButtonElement>();
   const painel = useRef<HTMLDivElement>(null);
   const ligados = grupos.reduce((n, g) => n + g.marcados.length, 0);
-  useLayoutEffect(() => {
-    // a primeira caixa (o ✕ do topo so' aparece no celular), ou o primeiro botao do pe'
-    if (aberto) (painel.current?.querySelector<HTMLElement>("input:not([disabled])") ?? painel.current?.querySelector<HTMLElement>(".k-filtros__pe button:not([disabled])"))?.focus();
-  }, [aberto]);
+  // a primeira caixa (o ✕ do topo so' aparece no celular), ou o primeiro botao do pe'; tambem depois de limpar, que
+  // desliga o botao em uso
+  const focarPrimeiro = () => (painel.current?.querySelector<HTMLElement>("input:not([disabled])")
+    ?? painel.current?.querySelector<HTMLElement>(".k-filtros__pe button:not([disabled])"))?.focus();
+  useLayoutEffect(() => { if (aberto) focarPrimeiro(); }, [aberto]);
   return (
     <div className="k-filtros" ref={raiz} onBlur={noFoco}>
       <button ref={gatilho} type="button" className="k-botao k-botao--contorno" aria-haspopup="dialog" aria-expanded={aberto}
@@ -424,7 +425,7 @@ export function Filtros({ grupos, aoLimpar, esquerda, rotulo = "Filtros", extra 
         ))}
         {extra}
         <div className="k-filtros__pe">
-          <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" disabled={!ligados} onClick={aoLimpar}>Limpar filtros</button>
+          <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" disabled={!ligados} onClick={() => { aoLimpar(); focarPrimeiro(); }}>Limpar filtros</button>
           <span className="k-texto-fraco">{ligados === 1 ? "1 ligado" : `${ligados} ligados`}</span>
         </div>
       </div>

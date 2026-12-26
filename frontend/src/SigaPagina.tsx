@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiErro, LIMITE_SIGA, mensagemDeErro } from "./api";
+import { guardandoOFoco } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { nomeDaObra, type ObraLista } from "./listaObras";
@@ -727,7 +728,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
     fora = vivos.filter(p => p.contrato_id === null && (!filtros.categoria || p.categoria === filtros.categoria)
       && passaNosFiltros(p, { ...filtros, contratantes: [], obra: null }, texto, unidades, robo)).length;
   }
-  const botaoLimpar = <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={limpar}>Limpar filtros</button>;
+  const botaoLimpar = <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>;
   const nomeCategoria = filtros.categoria ? CATEGORIAS.find(c => c.categoria === filtros.categoria)?.rotulo : undefined;
 
   let corpo: ReactNode;
@@ -741,7 +742,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
       botoes = <>{!encAberto && <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-controls="sg-enc" onClick={() => setEncAberto(true)}>Ver os encerrados ({encVis.length})</button>}{alemDaCategoria && botaoLimpar}</>;
     } else if (alemDaCategoria) {
       msg = "Nenhum processo com esses filtros.";
-      botoes = <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={limpar}>Limpar filtros</button>;
+      botoes = <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>;
     } else msg = `Nenhum processo em andamento${emCat}.`;
     corpo = (
       <tbody><tr className="k-tabela__vazia"><td colSpan={COLUNAS}>

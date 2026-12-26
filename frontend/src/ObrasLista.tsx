@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { type Aviso } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
+import { guardandoOFoco } from "./foco";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { contratanteDaObra, ehDoContratante, mesesDoMedido, nomeDaObra, posicaoDe, type ObraLista } from "./listaObras";
@@ -510,7 +511,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
         <tr className="k-tabela__vazia ob-linha-inteira"><td colSpan={7}>
           <div className="k-vazio k-vazio--tabela k-vazio--filtro ob-presa">
             <p className="k-vazio__texto">{filtrando ? "Nenhuma obra com esses filtros." : "Nenhuma obra nesta situação."}</p>
-            {filtrando && <div className="k-vazio__acoes"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={limpar}><IconeKit nome="x" />Limpar filtros</button></div>}
+            {filtrando && <div className="k-vazio__acoes"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={guardandoOFoco(limpar)}><IconeKit nome="x" />Limpar filtros</button></div>}
           </div>
         </td></tr>
       </tbody>
@@ -538,7 +539,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
         <div className="k-cartao__titulos">
           <div className="k-cartao__titulo-linha">
             <h2 className="k-titulo-cartao" aria-live="polite">{conta}</h2>
-            {filtrando && <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={limpar}>Limpar filtros</button>}
+            {filtrando && <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>}
           </div>
           {r.situacao !== "andamento" && (
             <p className="k-apoio k-apoio--pequeno">Situação: {NOMES_SITUACAO[r.situacao]} · <button type="button" className="k-link" onClick={() => mudar({ situacao: "andamento" })}>voltar a Em andamento</button></p>

@@ -2,6 +2,7 @@ import { Fragment, useId, useState, type ReactNode } from "react";
 import { diaCurto, diaHora, filtrarEnvios, textoDaObra, type Envio, type FiltroEnvios, type RespostaEnvios } from "./administracao";
 import { FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, SeloP, Sub, Traco, useLeitura } from "./adminPecas";
 import { fmtTamanho } from "./formato";
+import { guardandoOFoco } from "./foco";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { Falha, Janela, Pares } from "./pecasKit";
@@ -150,12 +151,12 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
     corpo = filtrou ? (
       <div className="k-vazio"><h3 className="k-titulo-bloco">{periodo === "todo" ? "Nenhum envio com esses filtros." : `Nenhum envio com esses filtros ${periodo === "7" ? "nos últimos 7 dias" : "nos últimos 30 dias"}.`}</h3>
         {periodo !== "todo" && <p className="k-vazio__texto">Um envio mais antigo pode estar fora do período.</p>}
-        <div className="k-vazio__acoes">{periodo !== "todo" && <button type="button" className="k-link ad-link-botao" onClick={() => mudar("periodo", "todo")}>Ver todo o período</button>}
-          <button type="button" className="k-link ad-link-botao" onClick={limpar}>Limpar filtros</button></div></div>
+        <div className="k-vazio__acoes">{periodo !== "todo" && <button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(() => mudar("periodo", "todo"))}>Ver todo o período</button>}
+          <button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(limpar)}>Limpar filtros</button></div></div>
     ) : (
       <div className="k-vazio"><h3 className="k-titulo-bloco">{dados.desde ? `Nenhum envio entre ${intervalo.replace(" a ", " e ")}.` : "Nenhum envio registrado."}</h3>
         <p className="k-vazio__texto">Nada foi enviado em nome da empresa neste período, nem registrado como envio externo.</p>
-        {periodo !== "todo" && <div className="k-vazio__acoes"><button type="button" className="k-link ad-link-botao" onClick={() => mudar("periodo", "todo")}>Ver todo o período</button></div>}</div>
+        {periodo !== "todo" && <div className="k-vazio__acoes"><button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(() => mudar("periodo", "todo"))}>Ver todo o período</button></div>}</div>
     );
   } else {
     const mostra = mais ? l : l.slice(0, POR_VEZ);
@@ -229,7 +230,7 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
             <p className="k-apoio">Tudo o que foi enviado em nome da empresa, pelo sistema ou registrado como envio externo.</p></div>
           <div className="k-cartao__acoes ad-filtros-env ad-fora-celular">
             {sel("conta", "Conta", f.conta ?? "", opConta)}{sel("obra", "Obra", f.obra ?? "", opObra, "ad-filtro--obra")}{sel("periodo", "Período", periodo, opPeriodo)}
-            {(filtrou || periodo !== "30") && <button type="button" className="k-link ad-link-botao" onClick={limpar}>Limpar filtros</button>}
+            {(filtrou || periodo !== "30") && <button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>}
           </div>
           <div className="k-cartao__linha k-filtros__estreito ad-estreito ad-fora-celular">
             <div className="k-pilha k-pilha--linha ad-filtros">{sel("tipo", "Tipo", f.tipo ?? "", opTipo)}{sel("meio", "Meio", f.meio ?? "", opMeio)}</div>
