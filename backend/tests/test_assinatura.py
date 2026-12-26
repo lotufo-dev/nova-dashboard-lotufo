@@ -191,6 +191,34 @@ def test_outra_emissao_da_certidao_e_outro_valor_na_planilha_sao_apontados():
     assert list(_mensagens(assinatura.conferir([CARTA, nova, antiga], _carimbar([CARTA, antiga, nova])))) == ["ordem_trocada"]
 
 
+def test_folha_cortada_pelo_leitor_nao_acusa_numero_no_assinado_certo():
+    """A folha com mais letras que o teto do leitor chega so' com o comeco e o fim, e o carimbo muda o ponto do corte:
+    os numeros de perto dele ficam de fora de um dos lados. A folha inteira segue com a conferencia dos numeros."""
+    from app import leitura_pdf
+
+    class Pagina:
+        def __init__(self, texto):
+            self.extract_text = lambda: texto
+
+    def folha(linhas: int, total: str) -> str:
+        return "\n".join(f"{i}.1 SERVICO M3 {i * 7919 % 99991},{i % 100:02d}" for i in range(1, linhas)) + f"\nTOTAL {total}"
+
+    def lidas(texto: str) -> tuple[list[str], list[str]]:
+        return ([CARTA, leitura_pdf._texto_da_pagina(Pagina(texto))],
+                _carimbar([CARTA]) + [leitura_pdf._texto_da_pagina(Pagina(_carimbar([texto])[0]))])
+    grande = folha(1200, "12.345,67")
+    montado, assinado = lidas(grande)
+    assert len(grande) > leitura_pdf.TETO_CARACTERES_PAGINA
+    so_do_montado = set(montado[1].split()) - set(assinado[1].split())
+    assert any("," in x for x in so_do_montado)          # o corte tirou numeros do assinado certo
+    assert assinatura.conferir(montado, assinado)["ok"]
+    # a folha que so' passa do teto com o carimbo
+    justa = folha(1200, "12.345,67")[-(leitura_pdf.TETO_CARACTERES_PAGINA - 10):]
+    assert assinatura.conferir(*lidas(justa))["ok"]
+    pequena = folha(300, "12.345,67")
+    assert not assinatura.conferir([CARTA, pequena], _carimbar([CARTA, folha(300, "112.345,67")]))["ok"]
+
+
 def test_espaco_e_quebra_que_o_docusign_muda_nao_acusam_numero():
     montado = "PLANILHA DA MEDICAO item 1 item 2 item 3 total R$ 12.345,67 em 24/12/2026"
     for assinado in (montado.replace("12.345,67", "12.345 ,67"), montado.replace("24/12/2026", "24/12/\n2026"),

@@ -112,7 +112,11 @@ _NUMERO = re.compile(r"\d[\d./,:-]*")
 def _numeros_que_faltam(montado: str, assinado: str) -> list[str]:
     """Os numeros (data, valor, codigo) da pagina montada que a assinada nao traz, como estao impressos. Conta como
     faltando so' o que falta pelos dois jeitos de ler: numero a numero e, no texto sem espaco nem pontuacao (`_plano`),
-    a sequencia de algarismos em que ele cai. Um espaco a mais que o extrator ponha no assinado nao acusa nada."""
+    a sequencia de algarismos em que ele cai. Um espaco a mais que o extrator ponha no assinado nao acusa nada.
+    A folha que o leitor cortou (`leitura_pdf._texto_da_pagina`: so' o comeco e o fim) fica de fora: o carimbo muda o
+    ponto do corte, e o numero que falta no lido pode estar no arquivo. Dela, o codigo da montagem diz se e' a mesma."""
+    if max(len(montado or ""), len(assinado or "")) > leitura_pdf.TETO_CARACTERES_PAGINA:
+        return []
     def lidos(t: str) -> list[str]:
         return [x.rstrip("./,:-") for x in _NUMERO.findall(_ENVELOPE.sub(" ", sem_marca(t)))]
     so_digitos = lambda x: re.sub(r"\D", "", x)                                              # noqa: E731
