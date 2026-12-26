@@ -871,6 +871,30 @@ def test_certidao_antiga_salva_depois_da_nova_lida_avisa_sem_oferecer_a_troca(cl
     assert _a_que_vai_no_pacote() == nova.json()["id"]
 
 
+@pytest.mark.parametrize("ja_salva", [True, False], ids=["repetida", "nova"])
+def test_a_que_ja_venceu_nao_oferece_tirar_a_renovada_que_vale(client_admin, monkeypatch, ja_salva):
+    """A renovada, escaneada e digitada, vale; alguem anexa o arquivo da antiga, vencida. A renovada nao e' a antiga com o
+    PDF errado: um clique em Trocar o PDF deixaria a empresa so' com a vencida."""
+    _texto(monkeypatch, "trabalhista-alfa")                                 # vence em 21/12/2026
+    if ja_salva:
+        assert client_admin.post("/api/documentos/anexar", files=_arq("antiga.pdf")).status_code == 201
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 12, 26))
+    _texto(monkeypatch, "")
+    renovada = client_admin.post("/api/documentos/anexar", files={"arquivo": ("renovada.pdf", _pdf_com_texto("renovada"), "application/pdf")},
+                                 data={"entidade_id": "1", "tipo": "trabalhista", "emissao": "2026-12-20", "validade": "2027-06-18",
+                                       "natureza": "negativa"})
+    assert renovada.status_code == 201, renovada.text
+    _texto(monkeypatch, "trabalhista-alfa")
+    aviso = "A que vale continua sendo a de 18/06/2027, emitida em 20/12/2026 (renovada.pdf)"
+    r = client_admin.post("/api/documentos/anexar", files=_arq("antiga.pdf"))
+    if ja_salva:
+        assert (r.status_code, r.json()["detail"]) == (409, f"Esta certidão já está cadastrada (válida até 21/12/2026). {aviso}")
+    else:
+        assert (r.status_code, r.json()["vale_outra"]) == (201, aviso)
+    assert client_admin.post("/api/documentos/anexar", files=_arq("antiga.pdf"), data={"trocar_pdf": "1"}).status_code == 409
+    assert renovada.json()["id"] in [cid for _, cid in _vigentes()]
+
+
 def test_sem_corrigido_os_campos_continuam_ignorados_e_nao_ha_auditoria_de_correcao(client_admin, monkeypatch):
     _texto(monkeypatch, "trabalhista-alfa")
     r = _corrigir(client_admin, corrigido="0")

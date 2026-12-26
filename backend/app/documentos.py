@@ -583,6 +583,12 @@ def na_frente(conn, dados: dict, sha256: str) -> dict | None:
     return None if vale["id"] in [x["id"] for x in com_outro_pdf(conn, dados, sha256, digitada=False)] else vale
 
 
+def _pode_ser_o_pdf_errado(vale: dict, dados: dict) -> bool:
+    """A que vale no lugar desta pode ser esta mesma certidao com o arquivo errado: so' a digitada. Se esta ja' venceu e a
+    outra nao, a outra e' a renovacao, e tira-la deixaria a empresa so' com a vencida."""
+    return vale["leitura"] == "manual" and not dados["validade"] < tempo.hoje_local().isoformat() <= vale["validade"]
+
+
 def aviso_na_frente(conn, dados: dict, sha256: str) -> str | None:
     """A frase da ficha quando esta certidao esta' gravada e outra e' a que vale. A digitada pode ser o PDF errado
     com a data um pouco maior: a pessoa a tira com Trocar o PDF."""
@@ -592,7 +598,7 @@ def aviso_na_frente(conn, dados: dict, sha256: str) -> str | None:
     sujeito = "A mais recente" if vale["validade"] < tempo.hoje_local().isoformat() else "A que vale"     # a vencida nao vale
     return (f"{sujeito} continua sendo a de {_br(vale['validade'])}, emitida em {_br(vale['emissao'])}"
             + _entre_parenteses(vale["nome_original"])
-            + (". Se ela é esta certidão com o PDF errado, use Trocar o PDF" if vale["leitura"] == "manual" else ""))
+            + (". Se ela é esta certidão com o PDF errado, use Trocar o PDF" if _pode_ser_o_pdf_errado(vale, dados) else ""))
 
 
 def trocadas(conn, dados: dict, sha256: str) -> list[int]:
@@ -601,7 +607,7 @@ def trocadas(conn, dados: dict, sha256: str) -> list[int]:
     if ja_guardada(conn, dados, sha256) is None:
         return [x["id"] for x in com_outro_pdf(conn, dados, sha256, digitada=True)]
     vale = na_frente(conn, dados, sha256)
-    return [vale["id"]] if vale and vale["leitura"] == "manual" else []
+    return [vale["id"]] if vale and _pode_ser_o_pdf_errado(vale, dados) else []
 
 
 def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: bool = False,
