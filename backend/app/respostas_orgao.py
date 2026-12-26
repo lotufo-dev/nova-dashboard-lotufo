@@ -737,13 +737,19 @@ def _trecho_do_aviso(conn, conversa_id: str, texto: str, trecho: str) -> str:
     return trecho if _quem_voltou(trecho, destinos) == voltaram else f"{', '.join(voltaram)}\n{trecho}"[:TRECHO_MAX]
 
 
+# A resposta automatica de quem esta' fora: o servidor respondeu, e ninguem viu a nota
+_AUSENCIA = re.compile(r"\s*(?:resposta autom[aá]tica|automatic reply|auto[- ]?reply|out of (?:the )?office|"
+                       r"fora do escrit[oó]rio|aus[eê]ncia tempor[aá]ria)\b", re.I)
+
+
 def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
     """As medicoes protocoladas da obra cujo ultimo e-mail da nota voltou como nao entregue: {medicao_id: {envio_id, para,
     parcial}}. `para`: os enderecos de fora da empresa que voltaram, somados todos os avisos (None: algum aviso nao diz
     qual); a copia da propria empresa nao conta. `parcial`: algum endereco do orgao pode ter recebido.
     O sino e' de cada pessoa e some no clique; este aviso fica na pagina ate' haver sinal de que a nota chegou ou saiu de
-    novo: mensagem do orgao na conversa, mensagem da empresa nela depois do aviso (como no pedido do orgao, #1017), novo
-    envio registrado por fora, ou o processo que o orgao deu ao protocolo."""
+    novo: mensagem de alguem do orgao na conversa (a ausencia automatica e a consorciada em copia nao dizem que ele
+    recebeu), mensagem da empresa nela depois do aviso (como no pedido do orgao, #1017), novo envio registrado por fora, ou
+    o processo que o orgao deu ao protocolo."""
     saida = {}
     for e in conn.execute(
             "SELECT m.id AS medicao_id, e.id, e.conversa_id, e.remetente, e.para, e.copia, e.cco FROM medicoes m "
@@ -770,8 +776,8 @@ def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
         voltas = [_quem_voltou(r["trecho"], destinos) for r in respostas
                   if (r["em"] or "") >= reenvio and correio.tipo_do_aviso(r["remetente"], r["assunto"]) == "nao_entregue"]
         voltas = [v for v in voltas if not v or set(v) & set(externos)]        # so' a copia da empresa voltou: nao conta
-        if not voltas or any(not correio.aviso_automatico(r["remetente"]) and _dominio(r["remetente"]) != empresa
-                             for r in respostas):
+        if not voltas or any(_dominio(r["remetente"]) in orgao and not correio.aviso_automatico(r["remetente"])
+                             and not _AUSENCIA.match(r["assunto"] or "") for r in respostas):
             continue
         voltaram = [x for x in externos if any(x in v for v in voltas)] if all(voltas) else []
         saida[e["medicao_id"]] = {

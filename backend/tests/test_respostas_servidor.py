@@ -3,6 +3,8 @@ import datetime
 import json
 from pathlib import Path
 
+import pytest
+
 from app import correio, db, graph, janela_do_dia, respostas_orgao
 from tests.test_api_planilha_envio import (  # noqa: F401
     LINK_SIGA, _enviada, _entrar, _linha, _planilha, _resposta_simulada, api, com_siga)
@@ -607,3 +609,26 @@ def test_o_endereco_que_voltou_antes_do_reenvio_nao_conta_no_aviso_novo(api, tmp
     assert _quem_voltou(cl, cid, mid) is None
     _voltou(tmp_path, f"Sua mensagem para {FISCAL} não pôde ser entregue. 550 5.1.1", nome="003", em="2026-11-10T15:00:30Z")
     assert _rodada() == 1 and _quem_voltou(cl, cid, mid) == (FISCAL, True)
+
+@pytest.mark.parametrize("de, assunto", [
+    (FISCAL, "Resposta automática: Nota fiscal"), (FISCAL, "Automatic reply: Nota fiscal"),
+    (FISCAL, "Fora do escritório: Nota fiscal"), (CONSORCIADA, "RES: Nota fiscal")])
+def test_ausencia_automatica_ou_consorciada_em_copia_nao_diz_que_a_nota_chegou(api, tmp_path, de, assunto):
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO], [FISCAL, CONSORCIADA])
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1")
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="002", de=de, assunto=assunto, recebida_em="2026-11-10T14:01:00Z")
+    assert _rodada() == 2 and _quem_voltou(cl, cid, mid) == (PROTOCOLO, True)
+    # quem escreve do orgao apaga o aviso, mesmo que o endereco devolvido fosse outro
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="003", de="chefe@orgao-a.exemplo.com.br", assunto="RES: Nota fiscal",
+                       recebida_em="2026-11-10T16:00:00Z", texto="Recebido.")
+    assert _rodada() == 1 and _quem_voltou(cl, cid, mid) is None
+
+
+def test_orgao_que_escreve_apaga_o_aviso_da_consorciada_que_voltou(api, tmp_path):
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO], [CONSORCIADA])
+    _voltou(tmp_path, f"Sua mensagem para {CONSORCIADA} não pôde ser entregue. 550 5.1.1")
+    assert _rodada() == 1 and _quem_voltou(cl, cid, mid) == (CONSORCIADA, True)
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="002", recebida_em="2026-11-10T16:00:00Z", texto="Recebido.")
+    assert _rodada() == 1 and _quem_voltou(cl, cid, mid) is None
