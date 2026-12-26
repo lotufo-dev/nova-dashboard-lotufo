@@ -1071,3 +1071,88 @@ def test_dois_envios_simultaneos_com_a_carta_montada_mandam_um_email_so(api, mon
     assert [x.status_code for x in respostas] == [409, 409, 409, 409]
     assert isinstance(respostas[3].json()["detail"], dict)        # o detalhe da reserva, nao "ja' terminou"
     assert len(falso.enviados) == 1
+
+
+# --- o documento da carta que chega depois do envio ------------------------------------------------------------
+
+def _enviada_sem_a_memoria(cl, aplicar) -> int:
+    cid = aplicar(PECAS_NO_OFICIO, carta_medicao=_carta())
+    _regra_ativa(cid)
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid).status_code == 200
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(_previa(cl, mid).json()))
+    assert r.status_code == 200, r.text
+    c = db.get_conn()       # o documento chega depois: no teste, tudo cai no mesmo segundo
+    c.execute("UPDATE medicao_cartas SET criado_em=datetime('now', '-1 hour')"); c.commit(); c.close()
+    return mid
+
+
+def _memoria(cl, mid, texto="memoria de calculo"):
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/pecas", data={"tipo": "boletim"},
+                files={"arquivo": _pdf(texto, "memoria.pdf")})
+    assert r.status_code == 200, r.text
+
+
+def _complemento(cl, mid) -> dict:
+    return cl.get(f"/api/medicoes/{mid}").json()["envio_planilha"]["complemento"]
+
+
+def _corpo_do_complemento(cl, mid) -> dict:
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento/previa").json()
+    return {k: v for k, v in _corpo(pv).items() if k != "pendencias_previa"}
+
+
+def test_documento_da_carta_anexado_depois_do_envio_sai_no_complemento(api):
+    cl, aplicar = api
+    mid = _enviada_sem_a_memoria(cl, aplicar)
+    assert not _complemento(cl, mid)["disponivel"]
+    _memoria(cl, mid)
+    assert _complemento(cl, mid) == {"disponivel": True, "documentos": ["memoria.pdf"]}
+    corpo = _corpo_do_complemento(cl, mid)
+    assert "memória de cálculo da medição" in corpo["corpo"]
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 200, r.text
+    assert not _complemento(cl, mid)["disponivel"]
+
+
+def test_documento_que_foi_dentro_da_carta_nao_sai_no_complemento(api):
+    """Nem o mesmo arquivo tirado e anexado de novo; o corrigido, sim."""
+    cl, aplicar = api
+    cid = aplicar(PECAS_NO_OFICIO, carta_medicao=_carta())
+    _regra_ativa(cid)
+    mid = _medicao(cl, cid)
+    _memoria(cl, mid)
+    assert _montar(cl, mid).status_code == 200
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(_previa(cl, mid).json()))
+    assert r.status_code == 200, r.text
+    c = db.get_conn()
+    c.execute("UPDATE medicao_cartas SET criado_em=datetime('now', '-1 hour')")
+    c.execute("UPDATE medicao_planilha_pecas SET criado_em=datetime('now', '-2 hours')"); c.commit(); c.close()
+    assert not _complemento(cl, mid)["disponivel"]
+    (peca,) = cl.get(f"/api/medicoes/{mid}").json()["envio_planilha"]["pecas"]
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha/pecas/{peca['id']}/remover").status_code == 200
+    _memoria(cl, mid)
+    assert not _complemento(cl, mid)["disponivel"]
+    _memoria(cl, mid, "memoria de calculo corrigida")
+    assert _complemento(cl, mid)["documentos"] == ["memoria.pdf"]
+
+
+def test_dois_complementos_simultaneos_com_o_documento_da_carta_mandam_um_email_so(api, monkeypatch):
+    import threading
+
+    from app import correio
+    from tests.test_envio_reserva import CorreioFalso
+    cl, aplicar = api
+    mid = _enviada_sem_a_memoria(cl, aplicar)
+    _memoria(cl, mid)
+    corpo, respostas = _corpo_do_complemento(cl, mid), []
+
+    def no_meio():
+        t = threading.Thread(target=lambda: respostas.append(
+            cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)))
+        t.start(); t.join()
+    falso = CorreioFalso(no_meio=no_meio)
+    monkeypatch.setattr(correio, "cliente", falso)
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 200, r.text
+    assert [x.status_code for x in respostas] == [409] and len(falso.enviados) == 1

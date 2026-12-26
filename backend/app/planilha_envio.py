@@ -679,9 +679,28 @@ def _conversa_publica(conn, medicao_id: int) -> dict | None:
     return {"assunto": c["assunto"], "enviado_em": tempo.iso_utc(c["enviado_em"])} if c else None
 
 
+def _de_fora_da_carta_enviada(conn, m: dict, c: dict, familia: str, regras: dict, enviados: set[str]) -> list[dict]:
+    """Os documentos "vai no oficio" que a carta montada que ja' foi ao orgao nao levou: anexados depois de ela ser
+    montada (pelo conteudo). A carta nao se monta de novo depois do envio, entao eles saem no complemento. Vazio quando
+    nenhum e-mail levou carta montada pelo sistema: da carta pronta nao se sabe o que tem dentro."""
+    r = conn.execute(
+        "SELECT mc.criado_em FROM medicao_cartas mc WHERE mc.medicao_id=? "
+        "AND mc.origem='montada' AND mc.papel IN ('medicao','medicao_reajuste') AND COALESCE(mc.assinado_sha256, "
+        f"mc.montado_sha256) IN ({','.join('?' * len(enviados))}) ORDER BY mc.id DESC LIMIT 1",
+        (m["id"], *enviados)).fetchone()
+    if r is None:
+        return []
+    no_oficio = tipos_no_oficio(familia, regras, c)
+    tipos = {x["tipo"] for x in _config_pecas(regras, m["tipo"], no_oficio) if x["no_oficio"] and anexavel_no_oficio(c, x)}
+    todas = [dict(x) for x in conn.execute("SELECT * FROM medicao_planilha_pecas WHERE medicao_id=? ORDER BY id", (m["id"],))]
+    na_carta = {p["sha256"] for p in todas if p["criado_em"] <= r["criado_em"]
+                and (p["removida_em"] is None or p["removida_em"] > r["criado_em"])}
+    return [p for p in todas if p["removida_em"] is None and p["tipo"] in tipos and p["sha256"] not in na_carta]
+
+
 def _pecas_nao_enviadas(conn, m: dict) -> list[dict]:
     """Os documentos complementares anexados que nenhum e-mail da medicao levou ainda (pelo conteudo: o mesmo arquivo
-    anexado de novo nao conta como novo). Sem os que vao dentro do oficio."""
+    anexado de novo nao conta como novo), soltos ou dentro da carta."""
     try:
         c, familia, regras = _contexto(conn, m)
     except ValueError:
@@ -692,7 +711,7 @@ def _pecas_nao_enviadas(conn, m: dict) -> list[dict]:
         "AND NOT EXISTS (SELECT 1 FROM medicao_planilha_devolucoes d WHERE d.envio_id=v.id)",
         (m["id"], TIPO_ENVIO, TIPO_COMPLEMENTO))}
     return [p for p in _pecas_com_arquivo(conn, m["id"], tipos_no_oficio(familia, regras, c))
-            if p["sha256"] not in enviados]
+            + _de_fora_da_carta_enviada(conn, m, c, familia, regras, enviados) if p["sha256"] not in enviados]
 
 
 def _recusa_complemento(conn, m: dict) -> str | None:
