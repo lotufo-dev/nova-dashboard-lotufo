@@ -27,8 +27,10 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
   lido por OCR, ou sem texto, aceita o digitado, com a auditoria. Com texto legível, o tipo que o leitor leu errado se
   conserta no regex do leitor, não na tela.
 - Corrigir sem mudar nada grava como leitura automática, sem auditoria. Corrigir revoga, na mesma transação e antes da
-  conferência de repetida (`certidao.marcar_estado`), as linhas vigentes do mesmo PDF em qualquer empresa e tipo (o PDF
-  sem texto digitado no tipo errado, a natureza ou o número trocados), porque não há tela de revogar e a vigente seria
+  conferência de repetida (`certidao.marcar_estado`), a linha vigente do mesmo PDF na mesma empresa e tipo (a natureza, a
+  data ou o número trocados) ou, sem ela, as de qualquer empresa e tipo (o PDF sem texto digitado no tipo ou na empresa
+  errada; a ficha diz de onde ele saiu). O PDF que traz duas certidões tem uma corrigida sem perder a outra.
+  Isso porque não há tela de revogar e a vigente seria
   a de maior validade; os ids revogados vão no lido da auditoria. A correção que não muda nada na linha vigente
   continua repetida (409); o digitado igual ao lido só é "sem mudança" quando não há linha vigente do mesmo PDF
   diferente dele (voltar ao lido depois de uma correção errada revoga e audita). Sem `corrigido`, o mesmo PDF de novo é recusado e a janela oferece Corrigir, também na ficha

@@ -207,7 +207,8 @@ it("o PDF sem texto digitado antes (409 'use Corrigir'): Corrigir volta aos camp
   vi.mocked(apiForm)
     .mockResolvedValueOnce({ ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." })
     .mockRejectedValueOnce(new ApiErro(409, "Este PDF já está cadastrado como certidão vigente de Construtora Alfa Ltda (Municipal): para mudar os dados, use Corrigir"))
-    .mockResolvedValueOnce({ id: 9, leitura: "manual", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2027-02-28" });
+    .mockResolvedValueOnce({ id: 9, leitura: "manual", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2027-02-28",
+      tirada_de: ["Construtora Alfa Ltda (municipal)"] });
   render(<Teste empresaPadrao={EMPRESAS[0]} tipoPedido="municipal" />);
   anexar(pdf("cnd.pdf"));
   const c = await waitFor(() => { const f = ficha("cnd.pdf"); within(f).getByText("Digite os dados"); return f; });
@@ -224,7 +225,7 @@ it("o PDF sem texto digitado antes (409 'use Corrigir'): Corrigir volta aos camp
   expect(within(c).queryByRole("button", { name: "Desfazer correção" })).toBeNull();
   fireEvent.change(documento, { target: { value: "trabalhista" } });
   fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
-  await within(c).findByText(/^Salva:/);
+  await within(c).findByText(/^Salva:.*Este PDF saiu de Construtora Alfa Ltda \(municipal\)/);
   const fd = ultimoEnvio()[1];
   expect([fd.get("tipo"), fd.get("corrigido")]).toEqual(["trabalhista", "1"]);
 });

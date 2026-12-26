@@ -137,10 +137,14 @@ def gravar(arquivo: UploadFile = File(...),
         else:
             dados, leitura, ocr = manuais, "manual", False
     # Tudo o que recusa vem ANTES de o PDF ir para o disco (gate Sol, achado 7); a conferencia de
-    # repetida se refaz dentro da transacao em `gravar_certidao`. Na correcao, as linhas do mesmo PDF (de qualquer
-    # empresa e tipo) vao ser revogadas: nao contam como repetida (corrigir so' a natureza ou o numero).
+    # repetida se refaz dentro da transacao em `gravar_certidao`. Na correcao, as linhas do mesmo PDF que vao ser
+    # revogadas nao contam como repetida (corrigir so' a natureza ou o numero).
+    sha = arquivos.sha_de(pdf)
     try:
-        documentos.conferir_repetida(conn, dados, arquivos.sha_de(pdf), lido is not None, nas_duas, trocar_pdf)
+        revogar = documentos.conferir_repetida(conn, dados, sha, lido is not None, nas_duas, trocar_pdf)
+        # de onde a correcao tira o PDF (outra empresa ou outro tipo), para a ficha dizer
+        em_outro = documentos.mesmo_pdf_em_outro_lugar(conn, dados, sha)
+        tirada_de = documentos.lugares(conn, [i for i in revogar if i in em_outro])
     except ValueError as v:
         raise HTTPException(409, str(v))
     _, sha = arquivos.gravar_bytes("certidoes", pdf, "pdf")
@@ -150,7 +154,7 @@ def gravar(arquivo: UploadFile = File(...),
                                          trocar_pdf=trocar_pdf)
     except ValueError as v:
         raise HTTPException(409 if "já está cadastrad" in str(v) else 422, str(v))
-    return {"id": cid, "leitura": leitura, "ocr": ocr, "corrigido": lido is not None,
+    return {"id": cid, "leitura": leitura, "ocr": ocr, "corrigido": lido is not None, "tirada_de": tirada_de,
             **{k: v for k, v in dados.items() if k != "evidencia"}}
 
 

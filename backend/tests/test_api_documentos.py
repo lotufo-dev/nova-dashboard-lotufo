@@ -604,6 +604,46 @@ def test_mesmo_pdf_salvo_em_outro_tipo_avisa_e_salvar_nas_duas_guarda_as_duas(cl
     assert r.status_code == 409 and "Esta certidão já está cadastrada" in r.json()["detail"]
 
 
+def _onde_vale():
+    """(empresa, tipo, validade) de cada certidao vigente."""
+    c = db.get_conn()
+    try:
+        return sorted(tuple(r) for r in c.execute(
+            "SELECT c.entidade_id, t.chave, c.validade FROM certidoes c JOIN certidao_tipos t ON t.id=c.tipo_id "
+            "WHERE c.estado='vigente'"))
+    finally:
+        c.close()
+
+
+def test_corrigir_uma_das_duas_certidoes_do_mesmo_pdf_nao_tira_a_outra(client_admin, monkeypatch):
+    """Um PDF com a municipal e a estadual, salvas com Salvar nas duas: corrigir a validade da estadual muda so' ela."""
+    _texto(monkeypatch, "")
+    assert _manual(client_admin, "2026-09-01", "2026-10-01").status_code == 201
+    assert _manual(client_admin, "2026-09-01", "2026-10-20", tipo="estadual", nas_duas="1").status_code == 201
+    r = _manual(client_admin, "2026-09-01", "2026-10-25", tipo="estadual")
+    assert r.status_code == 409 and r.json()["detail"].endswith(
+        "para mudar os dados, use Corrigir. Ele também vale como certidão de Lotufo Engenharia e Construções Ltda "
+        "(municipal), que continua como está"), r.text
+    r = _manual(client_admin, "2026-09-01", "2026-10-25", tipo="estadual", corrigido="1")
+    assert r.status_code == 201 and r.json()["tirada_de"] == [], r.text
+    assert _onde_vale() == [(1, "estadual", "2026-10-25"), (1, "municipal", "2026-10-01")]
+
+
+def test_corrigir_diz_de_todos_os_lugares_de_onde_o_pdf_sai(client_admin, monkeypatch):
+    """O PDF esta' em dois lugares, nenhum deles o digitado: a recusa cita os dois e a resposta diz de onde ele saiu."""
+    _beta()
+    _texto(monkeypatch, "")
+    assert _manual(client_admin, "2026-09-01", "2026-10-01", entidade_id="2").status_code == 201
+    assert _manual(client_admin, "2026-09-01", "2026-10-20", entidade_id="2", tipo="estadual", nas_duas="1").status_code == 201
+    r = _manual(client_admin, "2026-09-01", "2027-02-20", tipo="trabalhista")
+    assert r.status_code == 409 and r.json()["detail"] == (
+        "Este PDF já está cadastrado como certidão vigente de Beta (municipal) e Beta (estadual). Se foi engano, use "
+        "Corrigir para tirá-lo de lá; se ele traz mesmo todas as certidões, use Salvar nas duas")
+    r = _manual(client_admin, "2026-09-01", "2027-02-20", tipo="trabalhista", corrigido="1")
+    assert r.status_code == 201 and r.json()["tirada_de"] == ["Beta (municipal)", "Beta (estadual)"], r.text
+    assert _onde_vale() == [(1, "trabalhista", "2027-02-20")]
+
+
 def _outro_pdf(client_admin, texto="outro", **extra):
     return client_admin.post("/api/documentos/anexar", files={"arquivo": ("certa.pdf", _pdf_com_texto(texto), "application/pdf")},
                              data=extra)

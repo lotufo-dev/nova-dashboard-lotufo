@@ -74,6 +74,8 @@ const MOTIVO_CORRIGIR_FOLHA = "Escolha a empresa certa e salve. A troca fica reg
 
 type RespostaSalvar = {
   documento?: string; entidade_id?: number; entidade?: string; tipo?: string; validade?: string; competencia?: string; leitura?: string;
+  /** Corrigir a certidao: as empresas e tipos de onde o PDF saiu ("Beta (municipal)"). */
+  tirada_de?: string[];
 };
 /** O que foi salvo, para a pagina reler e marcar a linha ("Salva agora"). A pagina pode devolver um complemento da
  *  mensagem da ficha (Documentos: "Fora de A renovar agora e da cobrança de amanhã."). */
@@ -270,7 +272,8 @@ const JanelaAnexo = forwardRef<AnexarRef, {
         mensagem = `Salva: ${r.entidade} · regularidade mensal de ${fmtCompetencia(r.competencia)}`;
       } else {
         mensagem = `Salva: ${r.entidade} · ${ROTULO_TIPO[r.tipo ?? ""] ?? r.tipo} · válida até ${fmtDataPura(r.validade ?? "")}`
-          + (r.leitura === "manual" ? " · informada manualmente" : "");
+          + (r.leitura === "manual" ? " · informada manualmente" : "")
+          + (r.tirada_de?.length ? `. Este PDF saiu de ${r.tirada_de.join(" e de ")}` : "");
       }
       atualizar(f.id, { estado: "gravada", mensagem });
       falar(mensagem);

@@ -535,6 +535,24 @@ def mesmo_pdf_diferente(conn, dados: dict, sha256: str) -> bool:
     return False
 
 
+def mesmo_pdf_em_outro_lugar(conn, dados: dict, sha256: str) -> list[int]:
+    """As vigentes deste PDF em outra empresa ou outro tipo."""
+    aqui = mesmo_pdf_vigente(conn, dados, sha256)
+    return [i for i in mesmo_pdf_vigente(conn, dados, sha256, qualquer=True) if i not in aqui]
+
+
+def lugares(conn, ids: list[int]) -> list[str]:
+    """"Beta (municipal)" de cada certidao, na ordem, uma vez cada."""
+    out = [conn.execute("SELECT c.entidade_id, t.chave, t.nome FROM certidoes c JOIN certidao_tipos t ON t.id=c.tipo_id "
+                        "WHERE c.id=?", (i,)).fetchone() for i in ids]
+    return list(dict.fromkeys(f"{_nome(entidades.detalhe(conn, r['entidade_id']))} ({ROTULO.get(r['chave'], r['nome'])})"
+                              for r in out))
+
+
+def _e_lista(itens: list[str]) -> str:
+    return itens[0] if len(itens) == 1 else ", ".join(itens[:-1]) + " e " + itens[-1]
+
+
 def com_outro_pdf(conn, dados: dict, sha256: str) -> list[int]:
     """As vigentes da mesma certidao (empresa, tipo, emissao, validade) gravadas com outro arquivo."""
     return [r[0] for r in conn.execute(
@@ -546,7 +564,9 @@ def com_outro_pdf(conn, dados: dict, sha256: str) -> list[int]:
 def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: bool = False,
                       trocar_pdf: bool = False) -> list[int]:
     """A recusa de repetida (ValueError), a mesma na rota (antes de o PDF ir para o disco) e na transacao que grava.
-    Devolve as linhas vigentes deste PDF que a correcao vai revogar (nenhuma, sem correcao).
+    Devolve as linhas vigentes deste PDF que a correcao vai revogar (nenhuma, sem correcao): a da mesma empresa e tipo,
+    quando existe (o PDF que traz duas certidoes tem uma corrigida e a outra fica); sem ela, as de todos os outros
+    lugares (o PDF foi salvo na empresa ou no tipo errado).
 
     Sem correcao, o mesmo PDF ja' vigente e' recusado tambem quando esta' em outra empresa ou outro tipo (ADR 0002): a
     foto digitada na empresa errada continuaria valendo la' e iria no pacote dela. So' nesse caso a pessoa pode dizer
@@ -554,24 +574,25 @@ def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: b
 
     A mesma certidao com outro arquivo (o PDF errado digitado com os dados dela, ou a mesma salva de novo) so' entra se
     a pessoa disser que troca o PDF (`trocar_pdf`): quem grava revoga as de `com_outro_pdf`."""
-    deste_pdf = mesmo_pdf_vigente(conn, dados, sha256, qualquer=True)
+    aqui = mesmo_pdf_vigente(conn, dados, sha256)
+    em_outro = mesmo_pdf_em_outro_lugar(conn, dados, sha256)
     outro_pdf = com_outro_pdf(conn, dados, sha256)
-    if ja_cadastrada(conn, dados, exceto=deste_pdf if corrige else (), fora=outro_pdf):
+    if ja_cadastrada(conn, dados, exceto=aqui if corrige else (), fora=outro_pdf):
         raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})")
     if outro_pdf and not trocar_pdf:
         raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])}) com outro arquivo. Para "
                          "guardar este no lugar dele, use Trocar o PDF")
     if corrige:
-        return deste_pdf
-    if mesmo_pdf_vigente(conn, dados, sha256):
+        return aqui or em_outro
+    onde = lugares(conn, em_outro)
+    if aqui:
         raise ValueError(f"Este PDF já está cadastrado como certidão vigente de {dados['entidade']} "
-                         f"({dados['tipo_nome']}): para mudar os dados, use Corrigir")
-    if deste_pdf and not nas_duas:
-        r = conn.execute("SELECT c.entidade_id, t.chave, t.nome FROM certidoes c JOIN certidao_tipos t ON t.id=c.tipo_id "
-                         "WHERE c.id=?", (deste_pdf[-1],)).fetchone()
-        raise ValueError(f"Este PDF já está cadastrado como certidão vigente de "
-                         f"{_nome(entidades.detalhe(conn, r['entidade_id']))} ({ROTULO.get(r['chave'], r['nome'])}). Se foi "
-                         "engano, use Corrigir para tirá-lo de lá; se ele traz as duas certidões, use Salvar nas duas")
+                         f"({dados['tipo_nome']}): para mudar os dados, use Corrigir"
+                         + (f". Ele também vale como certidão de {_e_lista(onde)}, que continua como está" if onde else ""))
+    if onde and not nas_duas:
+        raise ValueError(f"Este PDF já está cadastrado como certidão vigente de {_e_lista(onde)}. Se foi engano, use "
+                         "Corrigir para tirá-lo de lá; se ele traz "
+                         f"{'as duas certidões' if len(onde) == 1 else 'mesmo todas as certidões'}, use Salvar nas duas")
     return []
 
 
@@ -593,8 +614,8 @@ def gravar_certidao(conn, usuario_id: int, dados: dict, arquivo: str, sha256: st
     O mesmo PDF ja' vigente (04/12/2026): sem correcao, recusa (seria uma segunda linha; `conferir_repetida`); com
     correcao, a anterior e' revogada na mesma transacao, com a
     auditoria de `certidao.marcar_estado` -- nao ha' tela de revogar, e a correcao e' justamente a troca dela. Na
-    correcao, o mesmo PDF e' procurado em QUALQUER empresa e tipo (gravado antes no tipo errado pelo OCR ou pela
-    digitacao do PDF sem texto), a revogacao vem antes da conferencia de repetida (corrigir so' a natureza ou o numero
+    correcao sem linha deste PDF nesta empresa e tipo, ele e' procurado em QUALQUER empresa e tipo (gravado antes no tipo
+    errado pelo OCR ou pela digitacao do PDF sem texto), a revogacao vem antes da conferencia de repetida (corrigir so' a natureza ou o numero
     nao e' repetida) e os ids revogados vao no `lido` da auditoria."""
     with db.mutacao(conn):      # BEGIN IMMEDIATE: a conferencia e o INSERT nao se intercalam com outro escritor
         anteriores = conferir_repetida(conn, dados, sha256, lido is not None, nas_duas, trocar_pdf)
