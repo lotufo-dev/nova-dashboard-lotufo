@@ -265,7 +265,7 @@ def test_aviso_de_atraso_nao_diz_que_o_email_voltou(api, tmp_path):
     assert cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()[0]["aviso_automatico"] == "aviso"
 
 
-def test_orgao_que_respondeu_e_outro_endereco_devolvido_num_aviso_so(api, tmp_path):
+def test_orgao_que_respondeu_e_outro_endereco_devolvido_sao_dois_avisos(api, tmp_path):
     cl, cid, _ = api
     mid = _planilha(cl, cid)
     _envio_da_medicao("protocolo", "conversa-nota-1", mid)
@@ -273,9 +273,42 @@ def test_orgao_que_respondeu_e_outro_endereco_devolvido_num_aviso_so(api, tmp_pa
     _resposta_simulada(tmp_path, "conversa-nota-1", nome="002", de="postmaster@orgao-a.exemplo.com.br",
                        assunto="Undeliverable: nota fiscal", texto="550 5.1.1 antigo@orgao-a.exemplo.com.br")
     assert _rodada() == 2
-    assert _titulos_do_sino(cl) == ["SINFRA respondeu, e um e-mail não foi entregue"]
+    assert sorted(_titulos_do_sino(cl)) == ["E-mail não entregue: confira o endereço", "SINFRA respondeu"]
     assert {x["remetente"]: x["aviso_automatico"] for x in cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()} == {
         "fiscal@orgao-a.exemplo.com.br": None, "postmaster@orgao-a.exemplo.com.br": "nao_entregue"}
+
+
+def test_resposta_antiga_do_faturamento_nao_vira_resposta_do_orgao_quando_a_nota_volta(api, tmp_path):
+    """A resposta ao espelho ainda nao vista e a nota devolvida: duas linhas, cada uma com quem escreveu, o passo onde
+    aparece e o proprio visto."""
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _envio_da_medicao("espelho", "conversa-espelho-1", mid)
+    _envio_da_medicao("protocolo", "conversa-nota-1", mid)
+    _resposta_simulada(tmp_path, "conversa-espelho-1", de="faturamento@lotufo.com", assunto="RES: espelho",
+                       recebida_em="2026-11-10T14:00:00Z", texto="Segue a nota.")
+    _resposta_simulada(tmp_path, "conversa-nota-1", de="postmaster@orgao-a.exemplo.com.br", recebida_em="2026-11-12T14:00:00Z",
+                       assunto="Não entregue: nota fiscal", texto="550 5.1.1 antigo@orgao-a.exemplo.com.br")
+    assert _rodada() == 2
+
+    def linhas():
+        return [(i["titulo"], i["destino"]["passo"]) for i in cl.get("/api/sino").json()["itens"]]
+    devolvida, faturamento = ("E-mail não entregue: confira o endereço", "analise"), ("Faturamento respondeu", "notas")
+    assert linhas() == [devolvida, faturamento]
+    # dispensar o e-mail devolvido, mais novo, nao da' a resposta do faturamento como vista
+    (i, _) = cl.get("/api/sino").json()["itens"]
+    r = cl.post(f"/api/correio/respostas/vistas/{mid}", json={"ate": i["ate"], "grupo": i["grupo"]})
+    assert r.json() == {"marcadas": 1} and linhas() == [faturamento]
+
+
+def test_espelho_devolvido_leva_ao_passo_notas(api, tmp_path):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    for conversa, tipo in (("conversa-espelho-1", "espelho"), ("conversa-nota-1", "protocolo")):
+        _envio_da_medicao(tipo, conversa, mid)
+        _resposta_simulada(tmp_path, conversa, de="postmaster@lotufo.com", assunto="Não entregue: envio", texto="550 5.1.1")
+    assert _rodada() == 2
+    assert sorted(i["destino"]["passo"] for i in cl.get("/api/sino").json()["itens"]) == ["analise", "notas"]
 
 
 def test_planilha_citada_no_aviso_automatico_nao_vira_versao(api, tmp_path):

@@ -217,24 +217,29 @@ def _dominio(email: str) -> str:
     return (email or "").lower().rpartition("@")[2]
 
 
+# As linhas do sino de uma medicao: o que pessoas escreveram e o que o servidor de e-mail avisou (nao entregue, atraso)
+# do e-mail ao orgao e do espelho. Cada uma tem o seu passo e o seu visto
+_GRUPO = (f"CASE WHEN NOT {correio.sql_aviso_automatico('r.remetente')} THEN 'resposta' "
+          f"WHEN e.tipo='{ENVIO_DO_FATURAMENTO}' THEN 'devolucao_espelho' ELSE 'devolucao' END")
+
+
 def nao_vistas(conn, usuario_id: int) -> list[dict]:
     """As respostas que a pessoa ainda nao viu, de qualquer envio (#957, P26: a resposta avisa todos que operam
-    medicoes), uma linha por medicao (duas respostas da mesma medicao sao um aviso so'), da resposta mais nova para a
-    mais antiga. `ate` e' a ultima resposta da linha: a tela devolve esse numero ao marcar, e a resposta que chegar
+    medicoes), uma linha por medicao e grupo (`_GRUPO`; duas respostas da mesma medicao sao um aviso so', e o e-mail
+    devolvido nao entra na conta de quem respondeu), da resposta mais nova para a mais antiga. `ate` e' a ultima resposta da linha: a tela devolve esse numero ao marcar, e a resposta que chegar
     depois continua avisando. Resposta registrada antes do cadastro da pessoa nao avisa (migracao 117)."""
     from app import medicoes
     saida = []
     for r in conn.execute(
             f"SELECT r.medicao_id, m.contrato_id, m.numero, m.tipo, {nome_obra.COLUNAS}, c.orgao AS orgao_texto, "
             "o.familia, o.chave, o.nome, COUNT(*) AS respostas, MAX(r.id) AS ate, MAX(r.recebida_em) AS recebida_em, "
-            "MIN(e.tipo='espelho') AS so_faturamento, "
-            f"MIN({correio.sql_aviso_automatico('r.remetente')}) AS so_aviso, "
-            f"GROUP_CONCAT(CASE WHEN {correio.sql_aviso_automatico('r.remetente')} THEN r.assunto END, char(10)) AS avisos "
+            f"MIN(e.tipo='espelho') AS so_faturamento, {_GRUPO} AS grupo, "
+            "GROUP_CONCAT(r.assunto, char(10)) AS assuntos "
             "FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id JOIN medicoes m ON m.id=r.medicao_id "
             "JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id "
             "JOIN usuarios u ON u.id=? "
             "WHERE r.criado_em >= u.criado_em AND NOT EXISTS (SELECT 1 FROM medicao_respostas_vistas v "
-            "WHERE v.resposta_id=r.id AND v.usuario_id=u.id) GROUP BY r.medicao_id "
+            "WHERE v.resposta_id=r.id AND v.usuario_id=u.id) GROUP BY r.medicao_id, grupo "
             "ORDER BY MAX(r.recebida_em) DESC, MAX(r.id) DESC", (usuario_id,)):
         orgao, _ = medicoes.contratante(r["familia"], r["chave"], r["nome"], r["orgao_texto"])
         # o espelho vai ao faturamento (#957, P11): quem responde ali e' ele, nao o orgao
@@ -244,23 +249,24 @@ def nao_vistas(conn, usuario_id: int) -> list[dict]:
                       "faturamento": bool(r["so_faturamento"]),
                       **nome_obra.campos(r), "numero": r["numero"], "tipo": r["tipo"], "respostas": r["respostas"],
                       "ate": r["ate"], "recebida_em": r["recebida_em"],
-                      # o aviso do servidor de e-mail nao e' resposta: `so_aviso`, ninguem escreveu; `nao_entregue`, ao
-                      # menos um endereco voltou
-                      "so_aviso": bool(r["so_aviso"]),
-                      "nao_entregue": any(map(correio.assunto_de_nao_entrega, (r["avisos"] or "").split("\n")))})
+                      # `nao_entregue`: ao menos um endereco voltou (o aviso pode ser so' de atraso)
+                      "grupo": r["grupo"],
+                      "nao_entregue": r["grupo"] != "resposta" and any(
+                          map(correio.assunto_de_nao_entrega, (r["assuntos"] or "").split("\n")))})
     return saida
 
 
-def marcar_vistas(conn, usuario_id: int, medicao_id: int, ate: int) -> int:
+def marcar_vistas(conn, usuario_id: int, medicao_id: int, ate: int, grupo: str | None = None) -> int:
     """Marca como vistas PELA PESSOA as respostas gravadas na medicao (ate' a de numero `ate`), as mesmas que o aviso
-    dela no sino junta (`nao_vistas` agrupa por `r.medicao_id`); devolve quantas marcou. A resposta do e-mail que levou
+    dela no sino junta (`nao_vistas` agrupa por `r.medicao_id` e `grupo`; sem grupo, todas); devolve quantas marcou. A resposta do e-mail que levou
     esta medicao junto com outra, gravada na outra, segue com o aviso da outra. A resposta continua na pagina da medicao e continua
     avisando as outras pessoas que ainda nao a viram."""
     with db.mutacao(conn):
         return conn.execute(
             "INSERT OR IGNORE INTO medicao_respostas_vistas (resposta_id, usuario_id) "
-            "SELECT r.id, ? FROM medicao_respostas_orgao r WHERE r.medicao_id=? AND r.id<=?",
-            (usuario_id, medicao_id, ate)).rowcount
+            "SELECT r.id, ? FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id "
+            f"WHERE r.medicao_id=? AND r.id<=? AND (? IS NULL OR {_GRUPO}=?)",
+            (usuario_id, medicao_id, ate, grupo, grupo)).rowcount
 
 
 def conversas_a_ler(conn, usuario_id: int) -> list[dict]:

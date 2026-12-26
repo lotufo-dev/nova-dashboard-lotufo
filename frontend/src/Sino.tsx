@@ -24,7 +24,11 @@ export type ItemSino = {
   id: string; tipo: "falha" | "resposta"; nivel: number; titulo: string; objeto: string; quando: string; destino: Destino;
   /** so' na resposta do orgao: a medicao e a ultima resposta mostrada, para marcar como vista */
   medicao_id?: number; ate?: number;
+  /** a linha da medicao: o que alguem escreveu, ou o aviso de que o e-mail ao orgao ou o do espelho voltou */
+  grupo?: "resposta" | "devolucao" | "devolucao_espelho";
 };
+/** Cada linha tem o seu visto: dispensar o e-mail devolvido nao da' a resposta da mesma medicao como vista. */
+const chaveDaLinha = (i: ItemSino) => `${i.grupo ?? "resposta"}:${i.medicao_id}`;
 
 /** Le de novo a cada 5 minutos (a leitura das respostas do orgao tambem roda a cada 5; o sino rele depois de cada uma). */
 const INTERVALO_MS = 5 * 60_000;
@@ -82,8 +86,8 @@ export default function Sino({ ir }: { ir: Ir }) {
   const botao = useRef<HTMLButtonElement>(null);
   const lista = useRef<HTMLUListElement>(null);
   const fechar = useRef<HTMLButtonElement>(null);
-  // as respostas dispensadas nesta sessao (medicao -> ultima resposta vista): a leitura que chega depois nao as traz de volta
-  const vistas = useRef(new Map<number, number>());
+  // as respostas dispensadas nesta sessao (linha -> ultima resposta vista): a leitura que chega depois nao as traz de volta
+  const vistas = useRef(new Map<string, number>());
 
   // Duas leituras podem estar no ar (a do intervalo e a do fim da leitura das respostas): so' a ultima pedida vale, e
   // nenhuma grava depois de a peca sair da tela.
@@ -99,7 +103,7 @@ export default function Sino({ ir }: { ir: Ir }) {
         if (!vale()) return;
         setFalhou(false);
         setItens((r?.itens ?? []).filter(i => !(i.tipo === "resposta" && i.medicao_id !== undefined
-          && (i.ate ?? 0) <= (vistas.current.get(i.medicao_id) ?? -1))));
+          && (i.ate ?? 0) <= (vistas.current.get(chaveDaLinha(i)) ?? -1))));
       })
       .catch(() => { if (vale()) setFalhou(true); });
   }, []);
@@ -157,10 +161,10 @@ export default function Sino({ ir }: { ir: Ir }) {
 
   function marcarVista(i: ItemSino) {
     if (i.tipo !== "resposta" || i.medicao_id === undefined) return;
-    vistas.current.set(i.medicao_id, i.ate ?? 0);
+    vistas.current.set(chaveDaLinha(i), i.ate ?? 0);
     setItens(atual => (atual ?? []).filter(x => x.id !== i.id));
     // falhou: a resposta volta na proxima leitura
-    api(`/api/correio/respostas/vistas/${i.medicao_id}`, { method: "POST", body: JSON.stringify({ ate: i.ate }) }).catch(() => {});
+    api(`/api/correio/respostas/vistas/${i.medicao_id}`, { method: "POST", body: JSON.stringify({ ate: i.ate, grupo: i.grupo }) }).catch(() => {});
   }
 
   function dispensar(i: ItemSino, pos: number) {

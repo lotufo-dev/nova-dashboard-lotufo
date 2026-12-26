@@ -2,6 +2,7 @@
 import sqlite3
 import threading
 import time
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
@@ -178,6 +179,7 @@ def ler_respostas(usuario: dict = Depends(exigir("editar_cadastros")),
 
 class VistasIn(BaseModel):
     ate: int = Field(ge=1, le=MAX_INT64)       # a ultima resposta que o aviso mostrou (`ate` de `nao-vistas`)
+    grupo: Literal["resposta", "devolucao", "devolucao_espelho"] | None = None      # o do aviso; sem ele, todos
 
 
 @router.get("/respostas/nao-vistas")
@@ -193,7 +195,7 @@ def respostas_nao_vistas(usuario: dict = Depends(exigir("editar_cadastros", com_
 def marcar_respostas_vistas(mid: ID, dados: VistasIn, usuario: dict = Depends(exigir("editar_cadastros")),
                             conn: sqlite3.Connection = Depends(conexao)):
     """Fechar o aviso ou abrir a resposta: as respostas daquela medicao nao avisam mais ESTA pessoa (#957)."""
-    return {"marcadas": respostas_orgao.marcar_vistas(conn, usuario["id"], mid, dados.ate)}
+    return {"marcadas": respostas_orgao.marcar_vistas(conn, usuario["id"], mid, dados.ate, dados.grupo)}
 
 
 @router.get("/remetente")

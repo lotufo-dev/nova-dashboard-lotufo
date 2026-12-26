@@ -894,7 +894,7 @@ def test_resposta_fica_nao_vista_para_quem_enviou_ate_ela_marcar(api, tmp_path):
     # uma linha por medicao (duas respostas da mesma conversa nao viram dois avisos), com o que o aviso escreve
     esperado = [{"medicao_id": mid, "contrato_id": cid, "orgao": "SINFRA", "obra": "Obra SINFRA", "obra_numero": None, "numero": 1,
                  "tipo": "execucao", "respostas": 2, "ate": ids[1], "recebida_em": "2026-11-11T09:00:00Z",
-                 "so_aviso": False, "nao_entregue": False,
+                 "grupo": "resposta", "nao_entregue": False,
                  "faturamento": False}]                    # #996: a resposta ao espelho leva ao passo Notas
     assert cl.get("/api/correio/respostas/nao-vistas").json() == esperado
     # a leitura seguinte nao traz nada novo, e a resposta continua nao vista (o aviso nao depende de `novas`)

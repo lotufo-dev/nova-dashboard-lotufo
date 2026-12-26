@@ -14,8 +14,8 @@ Quem ve o que (o recorte e' daqui, a rota so' exige `editar_cadastros`; a direto
   medicoes, as que esperam resposta numa conversa que ninguem le mais, porque quem enviou foi desativado ou esta' sem a
   conta Microsoft (`respostas_orgao.sem_leitura`);
 - nivel 3, resposta do orgao (ou do faturamento, na conversa do espelho) que a pessoa nao viu: de qualquer envio,
-  para todos que operam medicoes (#957; a mesma lista do aviso flutuante). O e-mail que voltou entra aqui, com o
-  titulo proprio: ninguem respondeu.
+  para todos que operam medicoes (#957; a mesma lista do aviso flutuante). O e-mail que voltou entra aqui, em
+  linha propria: ninguem respondeu.
 
 `quando` e' o momento do fato: a ultima copia, sincronizacao ou leitura boa (o "desde" do titulo), o erro, a reserva,
 a resposta. A conta desconectada nao tem registro de quando o token sumiu: vale a hora do pedido; a recusada vale a
@@ -206,21 +206,21 @@ def _respostas_sem_leitura(conn, usuario: dict, agora: datetime.datetime) -> lis
 
 def _titulo_da_resposta(r: dict) -> str:
     """O aviso automatico do servidor de e-mail nao e' resposta de ninguem: o titulo diz o que ele avisou."""
-    if r["so_aviso"]:
-        return ("E-mail não entregue: confira o endereço" if r["nao_entregue"]
-                else "Aviso do servidor de e-mail: confira a entrega")
-    return f"{r['orgao']} respondeu" + (", e um e-mail não foi entregue" if r["nao_entregue"] else "")
+    if r["grupo"] == "resposta":
+        return f"{r['orgao']} respondeu"
+    return ("E-mail não entregue: confira o endereço" if r["nao_entregue"]
+            else "Aviso do servidor de e-mail: confira a entrega")
 
 
 def _respostas(conn, usuario: dict, agora: datetime.datetime) -> list[dict]:
     out = []
     for r in respostas_orgao.nao_vistas(conn, usuario["id"]):
         em = _instante(r["recebida_em"]) or agora
-        out.append(_item(f"resposta:{r['medicao_id']}:{r['ate']}", "resposta", 3, _titulo_da_resposta(r),
+        out.append(_item(f"{r['grupo']}:{r['medicao_id']}:{r['ate']}", "resposta", 3, _titulo_da_resposta(r),
                          _medicao_e_obra(r, r["obra"]), em,
                          {"tipo": "medicao", "contrato_id": r["contrato_id"], "medicao_id": r["medicao_id"],
                           "passo": "notas" if r.get("faturamento") else "analise"},       # #996
-                         medicao_id=r["medicao_id"], ate=r["ate"]))
+                         medicao_id=r["medicao_id"], ate=r["ate"], grupo=r["grupo"]))
     return out
 
 
