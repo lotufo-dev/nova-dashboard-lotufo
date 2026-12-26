@@ -22,7 +22,7 @@ import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
 import { dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
-import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
+import { anoImpossivel, DATA_MINIMA, fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
 
 // Passo 1 da pagina da medicao, "Planilha e carta", no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js:
 // pPlanilha0 e prevista; janelas.js: enviar-sistema e dar-baixa). A planilha registrada e nao enviada e' o passo da vez:
@@ -432,8 +432,11 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
   const envio = useEnvioDeArquivo({ antes: "Registrando…", depois: eml ? undefined : "Registrando…" });
   const ocupado = envio.enviando;
   const rev = vigente.versao > 1 ? ` · ${rotuloVersao(vigente.versao)}` : "";
-  const faltaData = !data ? "Informe a data do envio." : data > hojeLocal() ? "Não aceita data futura." : undefined;
+  const faltaData = !data ? "Informe a data do envio." : data > hojeLocal() ? "Não aceita data futura." : anoImpossivel(data);
   const erroData = tentou ? faltaData : undefined;
+  // antes do periodo medido: provavel engano de data, mas avisa e segue, como na Nova medicao
+  const antesDoPeriodo = !faltaData && data < vigente.periodo_inicio
+    ? `Antes do início do período, ${fmtDataPura(vigente.periodo_inicio)}. Não impede o registro.` : undefined;
 
   // a recusa do pacote (nº do ofício que nao se le, medicao que mudou) aparece aqui, e o "Tentar novamente" leva o nº que
   // esta' no campo agora
@@ -478,8 +481,8 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
         </>
       )}>
       <Grade n={4}>
-        <Campo rotulo="Data do envio" id={`${id}-data`} obrigatorio erro={erroData} ajuda={data === hojeLocal() ? "Hoje; não aceita data futura" : "Não aceita data futura"}>
-          <input id={`${id}-data`} name="enviado_em" type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()}
+        <Campo rotulo="Data do envio" id={`${id}-data`} obrigatorio erro={erroData} aviso={antesDoPeriodo} ajuda={data === hojeLocal() ? "Hoje; não aceita data futura" : "Não aceita data futura"}>
+          <input id={`${id}-data`} name="enviado_em" type="date" className="k-campo__entrada" autoComplete="off" min={DATA_MINIMA} max={hojeLocal()}
             value={data} disabled={ocupado} {...invalido(erroData, `${id}-data`)} onChange={ev => setData(ev.target.value)} />
         </Campo>
         <Campo rotulo="Meio" id={`${id}-meio`} obrigatorio tipo="lista">

@@ -6,7 +6,7 @@ import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar }
 import { useMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Janela, Selo } from "./pecasKit";
-import { fmtData, fmtDataPura } from "./tempo";
+import { anoImpossivel, DATA_MINIMA, fmtData, fmtDataPura, hojeLocal } from "./tempo";
 
 // Issue #953, parte B: o bloco "Cartas" do passo "Planilha e carta". O sistema escreve a carta com o texto do contrato
 // (cadastro `carta_medicao`); a pessoa confere o texto e o numero, monta o PDF (carta, PDF da planilha e o que vai no
@@ -269,6 +269,9 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
 
   const faltaNumero = !numero.trim() ? "Informe o nº da carta." : undefined;
   const erroNumero = tentou ? faltaNumero : undefined;
+  const faltaData = data > hojeLocal() ? "A data da carta não pode ser futura." : anoImpossivel(data);
+  const erroData = tentou ? faltaData : undefined;
+  const falta = faltaNumero ? "numero" : faltaData ? "data" : null;
 
   useEffect(() => {
     const n = numero.trim();
@@ -289,7 +292,7 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
 
   function previa() {
     setTentou(true);
-    if (faltaNumero) { document.getElementById(`${id}-numero`)?.focus(); return; }
+    if (falta) { document.getElementById(`${id}-${falta}`)?.focus(); return; }
     setRecusa("");
     void pdf.baixar(p => baixarArquivoJson(`/api/medicoes/${mid}/cartas/${carta.papel}/previa`, pedidoDeAgora.current(), "carta-previa.pdf", p),
       { nome: "carta-previa.pdf" });
@@ -297,7 +300,7 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
 
   async function montar() {
     setTentou(true);
-    if (faltaNumero) { document.getElementById(`${id}-numero`)?.focus(); return; }
+    if (falta) { document.getElementById(`${id}-${falta}`)?.focus(); return; }
     setMontando(true); setRecusa("");
     try {
       const r = await api<EstadoCartas & { numero_oficio: string }>(`/api/medicoes/${mid}/cartas/${carta.papel}/montar`,
@@ -320,8 +323,9 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
             <input id={`${id}-numero`} name="numero_oficio" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={40} autoFocus
               placeholder="Ex.: 404…" value={numero} onChange={ev => setNumero(ev.target.value)} />
           </Campo>
-          <Campo rotulo="Data" id={`${id}-data`}>
-            <input id={`${id}-data`} type="date" className="k-campo__entrada" value={data} onChange={ev => setData(ev.target.value)} />
+          <Campo rotulo="Data" id={`${id}-data`} erro={erroData}>
+            <input id={`${id}-data`} type="date" className="k-campo__entrada" min={DATA_MINIMA} max={hojeLocal()} value={data}
+              aria-invalid={erroData ? true : undefined} aria-describedby={erroData ? `${id}-data-erro` : undefined} onChange={ev => setData(ev.target.value)} />
           </Campo>
         </Grade>
         {conferido && conferido.usos.length > 0 && (

@@ -97,6 +97,14 @@ export function hojeLocal(): string {
   return `${p.year}-${p.month}-${p.day}`;
 }
 
+/** O piso de uma data digitada, o mesmo do servidor (`tempo.conferir_data_digitada`): no campo de data do navegador, "26" no
+ *  ano vira o ano 26. Vai no `min` do campo, com a frase de `anoImpossivel` no erro. */
+export const DATA_MINIMA = "2000-01-01";
+
+export function anoImpossivel(iso: string): string | undefined {
+  return iso && (iso < DATA_MINIMA || iso > "2100-12-31") ? "Confira o ano: digite os quatro números." : undefined;
+}
+
 /** Data PURA do cadastro ("AAAA-MM-DD") -> "DD/MM/AAAA". Sem fuso, sem `Date`.
  *
  * Emissao e validade de certidao nao sao instantes: sao dias escritos no papel que o

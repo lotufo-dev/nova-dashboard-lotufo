@@ -31,6 +31,14 @@ describe("Registrar envio externo da carta", () => {
     expect(botao().hasAttribute("disabled")).toBe(false);
   });
 
+  it("ano digitado com dois números (vira 0026): pede o ano, não a justificativa, e não registra", () => {
+    abrir();
+    fireEvent.change(data(), { target: { value: "0026-12-10" } });
+    expect(screen.getByText("Confira o ano: digite os quatro números.")).toBeTruthy();
+    expect(screen.queryByLabelText(/Justificativa/)).toBeNull();
+    expect(botao().hasAttribute("disabled")).toBe(true);
+  });
+
   it("data anterior à criação: pede a justificativa e a envia junto", async () => {
     apiForm.mockResolvedValue({});
     const aoGravar = abrir();

@@ -15,7 +15,7 @@ import type { Medicao } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Janela, Selo } from "./pecasKit";
-import { fmtDataPura, hojeLocal } from "./tempo";
+import { anoImpossivel, DATA_MINIMA, fmtDataPura, hojeLocal } from "./tempo";
 
 // O boletim do orgao na pagina da medicao refeita no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js: pAnalise,
 // perguntaDif, totalVivo e pAnaliseMtpar; janelas.js: "boletim"). O formulario mora no passo Analise do orgao (caixa
@@ -208,13 +208,17 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
   const erros = {
     pdf: !arquivo ? "Arraste ou escolha o PDF do boletim." : undefined,
     numero: !numero.trim() ? "Informe o nº do boletim no órgão." : undefined,
-    data: !data ? "Informe a data do boletim." : data > hoje ? "A data do boletim não pode ser futura." : undefined,
+    data: !data ? "Informe a data do boletim." : data > hoje ? "A data do boletim não pode ser futura." : anoImpossivel(data),
     valor: aprovado === null ? "Informe o valor aprovado." : undefined,
     pergunta: menos !== null && !resposta ? "Responda se a diferença é aceita." : undefined,
     motivo: aceitar && tamanho(motivo) < MIN_MOTIVO_DIFERENCA
       ? `Escreva o motivo, com ${MIN_MOTIVO_DIFERENCA} caracteres ou mais.` : undefined,
   };
   const mostra = (k: keyof typeof erros) => (tentou ? erros[k] : undefined);
+  // anterior ao envio da planilha/carta: provavel engano de data, mas avisa e segue (o envio e' que pode estar errado)
+  const enviada = m.planilha_enviada_em?.slice(0, 10);
+  const avisoData = !erros.data && enviada && data < enviada
+    ? `Boletim de ${fmtDataPura(data)}, antes do envio da planilha em ${fmtDataPura(enviada)}. Não impede o registro.` : undefined;
   const faltaCampo = !!(erros.pdf || erros.numero || erros.data || erros.valor);
   // o pe' diz o que ainda falta responder antes de registrar
   const faltas = [erros.pergunta ? "se a diferença é aceita" : null, erros.motivo ? "o motivo da diferença aceita" : null]
@@ -266,7 +270,7 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
   return {
     p, m, mtpar, arquivo, lendo, erroLeitura, recusaLeitura, avisos, leituras, numero, setNumero, data, setData, valor, setValor,
     meio, setMeio, lido, lidos, usar, resposta, setResposta, motivo, setMotivo, tentou, gravado, pedido, aprovado, menos, erros,
-    mostra, faltaCampo, faltaTxt, escolher, tirar, registrar, salvando, erro, hoje, envio,
+    mostra, avisoData, faltaCampo, faltaTxt, escolher, tirar, registrar, salvando, erro, hoje, envio,
     travado: lendo || salvando || !!gravado,
     difereDoLido: leiturasDiferentes(leituras, aprovado),
   };
@@ -328,9 +332,9 @@ function CamposBoletim({ f }: { f: FormBoletim }) {
             value={f.numero} onChange={ev => f.setNumero(ev.target.value)}
             aria-invalid={f.mostra("numero") ? true : undefined} aria-describedby={f.mostra("numero") ? `${p}-numero-erro` : undefined} />
         </Campo>
-        <Campo rotulo={mtpar ? "Data" : "Data do boletim"} id={`${p}-data`} obrigatorio lido={f.lidos.has("data")} erro={f.mostra("data")}
+        <Campo rotulo={mtpar ? "Data" : "Data do boletim"} id={`${p}-data`} obrigatorio lido={f.lidos.has("data")} erro={f.mostra("data")} aviso={f.avisoData}
           ajuda="Não aceita data futura">
-          <input id={`${p}-data`} name="data" type="date" className="k-campo__entrada" autoComplete="off" max={f.hoje}
+          <input id={`${p}-data`} name="data" type="date" className="k-campo__entrada" autoComplete="off" min={DATA_MINIMA} max={f.hoje}
             value={f.data} onChange={ev => f.setData(ev.target.value)}
             aria-invalid={f.mostra("data") ? true : undefined} aria-describedby={f.mostra("data") ? `${p}-data-erro` : undefined} />
         </Campo>

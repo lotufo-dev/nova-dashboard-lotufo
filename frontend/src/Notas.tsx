@@ -5,7 +5,7 @@ import { Baixar, FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
-import { fmtDataPura } from "./tempo";
+import { anoImpossivel, DATA_MINIMA, fmtDataPura, hojeLocal } from "./tempo";
 import { useMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Aviso, Carregando, Falha, Janela, MaisAcoes, Selo, Vazio } from "./pecasKit";
@@ -260,7 +260,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
 
   const erroManual = (m: Manual) => ({
     numero: !/^\d{1,9}$/.test(m.numero) ? "Informe o número da nota, só com algarismos." : undefined,
-    emissao: !m.emissao ? "Informe a data de emissão." : undefined,
+    emissao: !m.emissao ? "Informe a data de emissão." : m.emissao > hojeLocal() ? "A data de emissão não pode ser futura." : anoImpossivel(m.emissao),
     valor: !m.valor ? "Informe o valor bruto." : undefined,
   });
   const enviarManual = async () => {
@@ -494,7 +494,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
               onChange={ev => setManual({ ...m, numero: ev.target.value })} />
           </Campo>
           <Campo rotulo="Emissão" id={`nota-emissao-${medicao.id}`} obrigatorio erro={erros.emissao}>
-            <input id={`nota-emissao-${medicao.id}`} name="emissao" type="date" className="k-campo__entrada" autoComplete="off"
+            <input id={`nota-emissao-${medicao.id}`} name="emissao" type="date" className="k-campo__entrada" autoComplete="off" min={DATA_MINIMA} max={hojeLocal()}
               value={m.emissao} aria-invalid={erros.emissao ? true : undefined} onChange={ev => setManual({ ...m, emissao: ev.target.value })} />
           </Campo>
           <Campo rotulo="Valor bruto" id={`nota-valor-${medicao.id}`} obrigatorio erro={erros.valor}>

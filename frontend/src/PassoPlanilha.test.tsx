@@ -141,7 +141,13 @@ describe("Passo Planilha e carta: a vez", () => {
     fireEvent.change(within(form).getByLabelText(/Data do envio/), { target: { value: "2999-01-01" } });
     fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
     expect(await within(form).findByText("Não aceita data futura.")).toBeTruthy();
+    fireEvent.change(within(form).getByLabelText(/Data do envio/), { target: { value: "0026-09-02" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
+    expect(within(form).getByText("Confira o ano: digite os quatro números.")).toBeTruthy();
     expect(apiForm).not.toHaveBeenCalled();
+    // antes do periodo medido (o ano velho): avisa e deixa registrar, como na Nova medicao
+    fireEvent.change(within(form).getByLabelText(/Data do envio/), { target: { value: "2025-09-02" } });
+    expect(within(form).getByText(/^Antes do início do período, .*Não impede o registro\.$/)).toBeTruthy();
     fireEvent.change(within(form).getByLabelText(/Data do envio/), { target: { value: "2026-09-02" } });
     fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
     expect((await within(form).findByRole("alert")).textContent).toContain("longo demais");
