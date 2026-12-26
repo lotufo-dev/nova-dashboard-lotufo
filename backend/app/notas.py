@@ -899,13 +899,13 @@ def reler_falhas(conn, usuario: dict, ensaio: bool = False) -> dict:
 
 def _metade_da_digitada(conn, m: dict, par, lida: dict, coligada: int) -> int:
     """A metade do par da nota digitada, como a da lida (`destino_no_par`): a que ja' tem a nota ligada, senao a que tem a
-    saida livre de valor exato igual, senao onde o PDF esta'."""
+    saida livre de valor exato igual, senao onde o PDF esta'. O numero digitado pode estar errado: a nota ligada so' vale
+    com o valor dela; com outro valor o PDF nao muda de metade, e `_vincular` recusa o numero que ja' e' de outra medicao."""
     ligada = conn.execute("""SELECT a.medicao_id FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id
                              WHERE n.coligada=? AND n.numero_int=? AND n.situacao='ativa' AND a.desfeita_em IS NULL
-                               AND a.medicao_id IN (?,?) AND (n.idmov IS NULL OR n.emissao=? OR n.valor_centavos=?)
+                               AND a.medicao_id IN (?,?) AND n.valor_centavos=?
                              ORDER BY a.medicao_id=? DESC LIMIT 1""",
-                          (coligada, lida["numero"], m["id"], par["id"], lida["emissao"], lida["valor_centavos"],
-                           m["id"])).fetchone()
+                          (coligada, lida["numero"], m["id"], par["id"], lida["valor_centavos"], m["id"])).fetchone()
     if ligada is not None:
         return ligada["medicao_id"]
     livre = [i for i in (m["id"], par["id"]) if _livre_com_valor(conn, i, lida["valor_centavos"])]

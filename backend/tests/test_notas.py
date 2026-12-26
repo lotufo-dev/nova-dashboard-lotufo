@@ -967,3 +967,32 @@ def test_no_par_a_nota_digitada_que_o_rm_ja_ligou_fica_na_metade_dela(conn, usua
     assert (m["medicao_id"], m["nota_id"], m["conferencia"]) == (exe, nid, [])
     assert [d["medicao_id"] for d in protocolo._docs_nota(conn, [exe, reaj])] == [exe]
 
+
+@pytest.mark.parametrize("no_rm", [False, True])
+def test_no_par_o_numero_da_nota_da_outra_metade_com_outro_valor_e_recusado(conn, usuario, par_integra, _texto, no_rm):
+    """Digitar no PDF do reajuste o numero da nota da medicao, com o valor do reajuste, e' engano: a recusa nao muda nada, e a
+    pessoa digita o numero certo em seguida."""
+    exe, reaj, s_exe, s_reaj = par_integra
+    med, rea = s_exe[0]["valor"], s_reaj[0]["valor"]
+    if no_rm:
+        nid = conn.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, situacao, codtmv) "
+                           "VALUES (1, 77, '000004101', 4101, '2026-07-10', ?, 'ativa', '2.2.01')", (med,)).lastrowid
+        conn.commit()
+        sincronizacao_rm.alocar(conn, 1, nid, exe, "detectado", 1.0, "saida_espelho")
+    _texto("leiaute novo")
+
+    def soltar(k):
+        r = notas.anexar_no_par(conn, usuario, reaj, _pdf_com_texto(f"nota {k}"), f"NFS {k}.pdf")
+        return r["medicao_id"], r["documento_id"]
+    assert notas.registrar_manual(conn, usuario, *soltar(4101), 4101, "2026-07-10", med)["medicao_id"] == exe
+
+    def retrato():
+        return ([dict(r) for r in conn.execute("SELECT * FROM notas_fiscais ORDER BY id")],
+                [dict(r) for r in conn.execute("SELECT * FROM medicao_documentos WHERE medicao_id IN (?,?) ORDER BY id", (exe, reaj))])
+    onde, doc = soltar(4102)
+    antes = retrato()
+    with pytest.raises(ValueError, match="A nota 4101 já está vinculada a outra medição"):
+        notas.registrar_manual(conn, usuario, onde, doc, 4101, "2026-07-10", rea)      # a mesma data, como e' comum no par
+    assert retrato() == antes
+    assert notas.registrar_manual(conn, usuario, onde, doc, 4102, "2026-07-10", rea)["medicao_id"] == reaj
+    assert [(d["medicao_id"], d["numero_nf"]) for d in protocolo._docs_nota(conn, [exe, reaj])] == [(exe, "4101"), (reaj, "4102")]
