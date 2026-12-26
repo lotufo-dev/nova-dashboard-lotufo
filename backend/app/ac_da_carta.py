@@ -84,8 +84,8 @@ def fiscal_de_antes(conn, contrato_id: int, ac: list[str] | None, dia: datetime.
     return (max(citados, key=len).strip(), agora) if citados else None
 
 
-def mudou(rotulo: str, na_carta: list[str], no_cadastro: list[str]) -> str:
-    """O aviso da carta com o "A/C" de antes: so' as linhas que mudaram."""
+def mudou(rotulo: str, na_carta: list[str], no_cadastro: list[str]) -> str | None:
+    """O aviso da carta com o "A/C" de antes: so' as linhas que mudaram; None se so' mudou a ordem delas."""
     def dif(a: list[str], b: list[str]) -> str:
         return ", ".join(x for x in a if x not in b)
     antes, agora = dif(na_carta, no_cadastro), dif(no_cadastro, na_carta)
@@ -93,4 +93,4 @@ def mudou(rotulo: str, na_carta: list[str], no_cadastro: list[str]) -> str:
         return f"{rotulo} diz {antes}, e o cadastro agora diz {agora}: confira e monte a carta de novo"
     if antes:
         return f"{rotulo} diz {antes}, que o cadastro não tem mais: confira e monte a carta de novo"
-    return f"{rotulo} sem {agora}, que o cadastro agora tem: confira e monte a carta de novo"
+    return f"{rotulo} sem {agora}, que o cadastro agora tem: confira e monte a carta de novo" if agora else None

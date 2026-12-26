@@ -580,6 +580,15 @@ def test_ac_do_texto_da_obra_so_e_apontado_quando_cita_um_fiscal_de_antes(api):
     assert aviso() == "Carta da medição aos cuidados de Beatriz Exemplo, que não é mais fiscal da obra no cadastro: confira o A/C"
 
 
+def test_ac_com_as_mesmas_linhas_em_outra_ordem_nao_e_apontado(api):
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(ac=["A/C: Setor A", "Setor B"]))
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid).status_code == 200
+    aplicar(carta_medicao=_carta(ac=["Setor B", "A/C: Setor A"]))
+    assert _estado(cl, mid)["cartas"][0]["montada"]["ac_mudou"] is None and "carta_ac" not in _codigos(cl, mid)
+
+
 def _carta_de_antes():
     """As cartas montadas antes de o sistema guardar o A/C sugerido (e o que entrou nelas)."""
     c = db.get_conn()
