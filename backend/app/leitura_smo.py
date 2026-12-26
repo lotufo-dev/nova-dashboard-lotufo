@@ -43,6 +43,8 @@ CAMPOS_OPCIONAIS = ("acrescimos_centavos", "descontos_centavos",
 # Issue #286: "Valor informado PI do contrato" e "Valor Aditivo" do resumo financeiro, cheios como impressos, so' para
 # a conferencia contra o cadastro; ausentes nao contam como "faltando" (nao entram na proposta do boletim).
 CAMPOS_CONTRATO = ("valor_contrato_centavos", "valor_aditivo_centavos")
+# `contrato` ("82/2025", sem os zeros da frente) tambem volta em `campos` quando lido: diz de que obra e' a capa. Ausente,
+# nao conta como "faltando".
 
 # Os padroes casam sobre o texto SEM ACENTO (`_plano`) e, nos rotulos, em qualquer caixa (re.I).
 _I = re.IGNORECASE
@@ -61,6 +63,7 @@ _UNIDADES = {"primeir": 1, "segund": 2, "terceir": 3, "quart": 4, "quint": 5, "s
              "non": 9}
 _DEZENAS = {"decim": 10, "vigesim": 20, "trigesim": 30, "quadragesim": 40, "quinquagesim": 50, "sexagesim": 60,
             "septuagesim": 70, "setuagesim": 70, "octogesim": 80, "nonagesim": 90}
+_CONTRATO = re.compile(r"\bContrato\s*:\s*(\d{1,4})/(\d{4})(?!\d)", _I)     # "Data do contrato: 10/01/2025" nao casa
 _AVISO_OCR = "campos lidos por OCR: confira cada um contra o PDF antes de aceitar"
 
 
@@ -135,6 +138,13 @@ def _ordinal_por_extenso(texto: str) -> int | None:
 def _fim(rotulo: str, plano: str) -> str | None:
     m = re.search(rotulo + r"\s*:\s*" + _DATA + _ATE + _DATA, plano, _I)
     return _iso(m.group(2)) if m else None
+
+
+def numero_do_contrato(texto: str | None) -> str | None:
+    """"082/2025/00/00-SINFRA" ou "IC 82/2025" -> "82/2025" (o numero do contrato como `ler` o devolve em `contrato`);
+    sem o padrao, None. O instrumento da SINFRA traz o termo depois do ano, que a leitura da MT-PAR nao aceita."""
+    m = re.search(r"(?<![\d/.,])(\d{1,4})/(\d{4})(?!\d)", texto or "")
+    return f"{int(m.group(1))}/{m.group(2)}" if m else None
 
 
 def e_capa(texto: str) -> bool:
@@ -253,6 +263,9 @@ def ler(texto: str, ocr: bool = False, contexto: str = "") -> dict:
     m = re.search(r"Dias paralisados\s*:?\s*(\d{1,5}|(?-i:O))\b", plano, _I)
     if m:
         c["dias_paralisados"] = 0 if m.group(1) == "O" else int(m.group(1))
+    m = _CONTRATO.search(plano)
+    if m:
+        c["contrato"] = f"{int(m.group(1))}/{m.group(2)}"
     for campo, rotulo in (("valor_contrato_centavos", r"Valor informado PI do contrato"),
                           ("valor_aditivo_centavos", r"Valor Aditivo")):
         m = re.search(rotulo + _NUM, plano, _I)

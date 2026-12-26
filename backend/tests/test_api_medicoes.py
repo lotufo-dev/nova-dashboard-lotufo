@@ -1107,12 +1107,15 @@ def test_boletim_diretoria_recebe_403_e_engenharia_registra(client_admin):
 
 # --- issue #290: leitura da capa do SMO na tela do boletim ----------------------------------------------------
 
-def _capa_lida(monkeypatch, paginas=None):
-    """O PDF arrastado tem a capa de exemplo do SMO (7a medicao, PI R$ 1.234.567,89, reajuste R$ 98.765,43)."""
+def _capa_lida(monkeypatch, paginas=None, contrato="001/2026"):
+    """O PDF arrastado tem a capa de exemplo do SMO (7a medicao, PI R$ 1.234.567,89, reajuste R$ 98.765,43), do
+    `contrato` (o de `_contrato`, salvo quando o teste e' o do boletim de outra obra)."""
     import pathlib
     from app import leitura_pdf
     if paginas is None:
         texto = (pathlib.Path(__file__).parent / "fixtures" / "smo" / "capa-texto-aprovada.txt").read_text(encoding="utf-8")
+        assert ": 000/2025 -" in texto
+        texto = texto.replace(": 000/2025 -", f": {contrato} -")
         paginas = texto.split("SINFRA - Secretaria de Estado de Infraestrutura e Logística\n")
     monkeypatch.setattr(leitura_pdf, "primeiras_paginas_com_limite", lambda pdf: paginas)
 
@@ -1161,6 +1164,59 @@ def test_capa_de_outra_medicao_avisa(client_admin, monkeypatch):
     corpo = _ler_capa(client_admin, mid).json()
     assert corpo["lido"] and corpo["campos"]["numero_orgao"] == "7"
     assert corpo["avisos"] == ["A capa é da 7ª medição e esta é a 6ª: confira se o PDF é o certo"]
+
+
+FRASE_OUTRA_OBRA = "a capa é do contrato 82/2025, e o desta obra é o 1/2026"
+
+
+def test_capa_de_outra_obra_avisa_e_nao_propoe_nada(client_admin, monkeypatch):
+    """Mesmo nº de medicao, contrato diferente impresso na capa: a pessoa e' avisada, digita se o PDF for o certo, e a
+    leitura nao vale para `aceito`."""
+    _capa_lida(monkeypatch, contrato="082/2025")
+    mid = _inserir_medicao(_contrato(client_admin), 7, "execucao", "planilha_enviada", 1_234_567_89)
+    corpo = _ler_capa(client_admin, mid).json()
+    assert (corpo["lido"], corpo["fonte"], corpo["campos"]) == (False, None, {})
+    assert corpo["avisos"] == [f"Este boletim é de outra obra: {FRASE_OUTRA_OBRA}. Confira se o PDF é o certo; se for, "
+                               "digite os valores"]
+    r = _boletim_da_7a(client_admin, mid)                       # avisa, nao trava (docs/adr/0002)
+    assert r.status_code == 201, r.text
+    assert [a["origem"] for a in _atestos(mid)] == ["manual"]
+
+
+def test_boletim_de_outra_obra_nao_vai_ao_reajuste_e_o_certo_vai_depois(client_admin, monkeypatch):
+    import json
+    _capa_lida(monkeypatch, contrato="082/2025")
+    cid = _contrato(client_admin)
+    exe = _inserir_medicao(cid, 7, "execucao", "planilha_enviada", 1_200_000_01)
+    rea = _inserir_medicao(cid, 7, "reajuste", "planilha_enviada", 12_034_57)
+    r = _boletim_da_7a(client_admin, exe, valor="1.200.000,01")
+    assert r.status_code == 201, r.text
+    assert r.json()["par"] == {"motivo": f"Reajuste nº 7 sem boletim: {FRASE_OUTRA_OBRA}"}
+    assert _atestos(rea) == [] and client_admin.get(f"/api/medicoes/{rea}").json()["estado"] == "planilha_enviada"
+    gravado = json.loads(_auditoria("medicao.valor_atestado")[-1][1])["boletim"]
+    assert gravado["contrato_nao_conferido"] == FRASE_OUTRA_OBRA[0].upper() + FRASE_OUTRA_OBRA[1:]
+    _capa_lida(monkeypatch)                                     # o PDF certo, registrado depois, leva o reajuste
+    r = _boletim_da_7a(client_admin, exe)
+    assert r.status_code == 201, r.text
+    assert r.json()["par"]["aprovado_centavos"] == 98_765_43 and len(_atestos(rea)) == 1
+
+
+def test_capa_sem_contrato_lido_ou_cadastro_sem_numero_segue_como_antes(client_admin, monkeypatch):
+    """O que nao da' para comparar nao vira "outra obra"; o nº curto do cadastro tambem identifica a obra."""
+    from app import db
+    cid = _contrato(client_admin)
+    mid = _inserir_medicao(cid, 7, "execucao", "planilha_enviada", 1_234_567_89)
+
+    def le(capa, instrumento, curto=None):
+        conn = db.get_conn()
+        conn.execute("UPDATE contratos SET numero_instrumento=?, numero_curto=? WHERE id=?", (instrumento, curto, cid))
+        conn.commit(); conn.close()
+        _capa_lida(monkeypatch, contrato=capa)
+        return _ler_capa(client_admin, mid).json()["lido"]
+
+    assert le("ilegível", "IC 1/2026") and le("082/2025", "Contrato sem número")
+    assert le("082/2025", "082/2025/00/00-SINFRA") and le("082/2025", "PROC 9/2024", "082/2025")
+    assert not le("082/2025", "082/2024/00/00-SINFRA")
 
 
 def test_leitura_recusada_na_medicao_que_nao_recebe_boletim(client_admin, monkeypatch):

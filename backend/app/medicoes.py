@@ -743,6 +743,10 @@ def _registrar_no_par(conn, usuario_id: int, m, dia, dados: dict, meio, numero, 
     # qualquer evento de atesto, fica como esta' (boletim antigo registrado de novo nao volta o aprovado dele)
     if conn.execute("SELECT 1 FROM medicao_atestos WHERE medicao_id=? LIMIT 1", (b["id"],)).fetchone():
         return {"motivo": f"{nome} já tem boletim"}
+    if anexo.get("contrato_nao_conferido"):
+        # a capa e' de outra obra: o valor do reajuste dela nao entra aqui (na medicao aberta a leitura ja' avisou)
+        frase = anexo["contrato_nao_conferido"]
+        return {"motivo": f"{nome} sem boletim: {frase[:1].lower()}{frase[1:]}"}
     # a capa de outra medicao nao vira boletim no par (na medicao aberta a leitura ja' avisou); sem o nº lido nao ha'
     # como saber de qual e' (code-review). O nº do orgao e' o de cada medicao; o reajuste sem nº do orgao usa o da
     # execucao do par, que e' onde a planilha/carta o grava (a regra de `capa_smo._somas_ate`; revisor, R2)

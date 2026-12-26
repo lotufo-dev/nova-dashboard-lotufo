@@ -872,10 +872,11 @@ def registrar_boletim(medicao_id: ID,
             leituras = lido["leituras"]
     else:
         # issue #286: a capa do SMO lida do PDF (so' o texto), gravada com o boletim para a conferencia contra o
-        # cadastro; so' a capa aprovada conta
+        # cadastro; so' a capa aprovada conta. A de outra obra entra (a leitura ja' avisou), mas nao vai ao par
         from app import leitura_smo
         lida = leitura_smo.ler_pdf_texto(pdf)["campos"]
         capa = lida if lida.get("situacao") == "APROVADA" else None
+        nao_conferido = _capa_de_outra_obra(conn, m["contrato_id"], capa) if capa else None
     caminho, sha = arquivos.gravar_bytes("boletins", pdf, "pdf")
     try:
         return medicoes.registrar_boletim(conn, usuario["id"], medicao_id, dados,
@@ -883,6 +884,18 @@ def registrar_boletim(medicao_id: ID,
                                            "contrato_nao_conferido": nao_conferido})
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
+
+
+def _capa_de_outra_obra(conn: sqlite3.Connection, contrato_id: int, capa: dict) -> str | None:
+    """A frase de quando a capa do SMO traz o contrato de outra obra (None: e' o desta, ou nao ha' o que comparar: a
+    capa sem o numero lido, o cadastro sem numero reconhecivel). Vale o do instrumento ou o nº curto do cadastro."""
+    from app.leitura_smo import numero_do_contrato
+    c = conn.execute("SELECT numero_instrumento, numero_curto FROM contratos WHERE id=?", (contrato_id,)).fetchone()
+    da_obra = [n for n in map(numero_do_contrato, c) if n]
+    lido = capa.get("contrato")
+    if not lido or not da_obra or lido in da_obra:
+        return None
+    return f"A capa é do contrato {lido}, e o desta obra é o {da_obra[0]}"
 
 
 def _boletim_mtpar(conn: sqlite3.Connection, medicao_id: int, pdf: bytes) -> tuple[dict, str | None, str | None]:
@@ -1011,6 +1024,12 @@ def ler_capa_do_boletim(medicao_id: ID, arquivo: UploadFile = File(...),
         # capa lida, mas o orgao ainda nao aprovou: nada e' proposto (a pessoa digita, se o boletim for outro)
         return {"lido": False, "fonte": r["fonte"], "campos": {},
                 "avisos": [f"A capa não está aprovada (situação: {c.get('situacao') or '—'}); digite os valores do boletim"]}
+    outra_obra = _capa_de_outra_obra(conn, m["contrato_id"], c)
+    if outra_obra:
+        # nada e' proposto e a leitura nao vale para `aceito`: um clique registraria os valores de outra obra
+        return {"lido": False, "fonte": None, "campos": {},
+                "avisos": [f"Este boletim é de outra obra: {outra_obra[0].lower()}{outra_obra[1:]}. Confira se o PDF é o "
+                           "certo; se for, digite os valores"]}
     campos = {}
     da_medicao = True
     if "numero" in c:
