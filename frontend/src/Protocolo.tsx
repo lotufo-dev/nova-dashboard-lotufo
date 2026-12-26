@@ -48,7 +48,7 @@ export type SigaDoProtocolo = { codigo: string; link: string | null; setor: stri
   lido_em: string | null; registrado_em: string | null };
 export type Lista = { familia: string; etapas: Etapa[]; pecas: PecaCfg[]; medicoes: Medicao[]; protocolos: ProtocoloDet[] };
 type Previa = { para: string[]; copia: string[]; assunto: string; corpo: string;
-  anexos: { nome: string; tamanho: number }[]; total: number; limite: number; pendencias: Pendencia[];
+  anexos: { nome: string; tamanho: number; sha256?: string }[]; total: number; limite: number; pendencias: Pendencia[];
   /** issue #278: reajuste sem apostilamento que cubra a competencia: o envio pede justificativa escrita */
   exige_justificativa?: boolean };
 
@@ -407,7 +407,7 @@ function EnvioProtocolos({ marcados, protocolos, podeEditar, aoEnviado, nivel = 
         protocolo_ids: previa!.ids, ...m, confirmadas: confirmadas.length > 0 ? confirmadas : null,
         ...(exige ? { justificativa: justificativa.trim() } : {}),
         // revisor R3 (PR #92): os anexos vistos; documento anexado depois da previa faz o servidor recusar
-        anexos: previa!.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho })) }) });
+        anexos: previa!.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 })) }) });
       setPrevia(null);
       setFeito("Enviado. O e-mail saiu da sua conta Microsoft e ficou registrado.");
       await aoEnviado();

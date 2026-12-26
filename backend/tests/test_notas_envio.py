@@ -1434,7 +1434,7 @@ def test_cobranca_sem_destinatario_no_cadastro_nao_envia(svc):
 
 def _corpo(d, **extra):
     # issue #100: o envio da nota leva sempre os anexos que a previa mostrou; issue #956: e a escolha das certidoes
-    vistos = [{"nome": a["nome"], "tamanho": a["tamanho"]} for a in d["previa"]["anexos"]]
+    vistos = [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in d["previa"]["anexos"]]
     return {**{k: d["previa"][k] for k in ("para", "copia", "assunto", "corpo")}, "anexos": vistos,
             "certidoes": d["certidoes"], **extra}
 
@@ -2474,7 +2474,7 @@ def test_nf_anexada_depois_da_previa_recusa_o_envio_da_nota_sem_reservar(api, tm
     pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
         ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
     d = cl.get(f"/api/notas/envio/{pid}").json()
-    vistos = [{"nome": a["nome"], "tamanho": a["tamanho"]} for a in d["previa"]["anexos"]]
+    vistos = [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in d["previa"]["anexos"]]
     assert vistos
     rel, sha = arquivos.gravar_bytes("notas", _pdf("FRC ASSINADA"), "pdf")
     c.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, item_id, arquivo, sha256, "
@@ -2486,7 +2486,8 @@ def test_nf_anexada_depois_da_previa_recusa_o_envio_da_nota_sem_reservar(api, tm
     assert r.status_code == 422, r.text
     # gate Sol S2 (PR #141): a recusa traz `codigo`, para a tela recarregar so' nela e nao em qualquer erro
     assert r.json()["detail"] == {"codigo": "ANEXOS_MUDARAM", "mensagem": (
-        "Os anexos mudaram depois da prévia: descarte esta prévia e abra outra para conferir o que vai no e-mail")}
+        "Os anexos mudaram depois da prévia (entrou: FRC 77.pdf): descarte esta prévia e abra outra para conferir o que vai "
+        "no e-mail")}
     p = c.execute("SELECT situacao, envio_id, envio_reservado_em FROM protocolos WHERE id=?", (pid,)).fetchone()
     assert tuple(p) == ("rascunho", None, None)
     assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
@@ -2495,6 +2496,67 @@ def test_nf_anexada_depois_da_previa_recusa_o_envio_da_nota_sem_reservar(api, tm
     d = cl.get(f"/api/notas/envio/{pid}").json()
     r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))
     assert r.status_code == 200, r.text
+
+
+def _trocar_conteudo(caminho):
+    """Outro conteudo com o mesmo nome e o mesmo tamanho."""
+    dados = caminho.read_bytes()
+    caminho.write_bytes(dados[:-1] + bytes([dados[-1] ^ 1]))
+
+
+def _nota_no_disco(c, mid):
+    nome, rel = c.execute("SELECT nome, arquivo FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs'", (mid,)).fetchone()
+    return nome, arquivos.caminho_seguro(rel)
+
+
+def test_anexo_trocado_por_outro_de_mesmo_nome_e_tamanho_recusa_e_pede_nova_previa(api, tmp_path):
+    """O envio confere o conteudo do anexo, nao so' o nome e o tamanho, e diz qual arquivo mudou. Nada e' reservado nem
+    enviado; a previa nova, com o arquivo de agora, envia."""
+    cl, c, ids = api
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
+        ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    nome, caminho = _nota_no_disco(c, ids["sinfra_exec"])
+    _trocar_conteudo(caminho)
+    nova = cl.get(f"/api/notas/envio/{pid}").json()
+    assert [(a["nome"], a["tamanho"]) for a in nova["previa"]["anexos"]] == [(a["nome"], a["tamanho"]) for a in d["previa"]["anexos"]]
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == {"codigo": "ANEXOS_MUDARAM", "mensagem": (
+        f"Os anexos mudaram depois da prévia (mudou: {nome}): descarte esta prévia e abra outra para conferir o que vai no e-mail")}
+    p = c.execute("SELECT situacao, envio_id, envio_reservado_em FROM protocolos WHERE id=?", (pid,)).fetchone()
+    assert tuple(p) == ("rascunho", None, None)
+    assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
+    assert not list((tmp_path / "sim").glob("enviados/*.json"))
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(nova))
+    assert r.status_code == 200, r.text
+
+
+def test_anexo_trocado_por_outro_de_mesmo_tamanho_durante_a_reserva_recusa_e_destrava(api, tmp_path, monkeypatch):
+    cl, c, ids = api
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
+        ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    nome, caminho = _nota_no_disco(c, ids["sinfra_exec"])
+    reservar = protocolo.envio_reserva.reservar
+
+    def no_meio(conn_, *a, **k):
+        reservar(conn_, *a, **k)
+        _trocar_conteudo(caminho)
+    monkeypatch.setattr(protocolo.envio_reserva, "reservar", no_meio)
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))
+    assert r.status_code == 422 and f"(mudou: {nome})" in r.json()["detail"]["mensagem"], r.text
+    p = c.execute("SELECT situacao, envio_id, envio_reservado_em FROM protocolos WHERE id=?", (pid,)).fetchone()
+    assert tuple(p) == ("rascunho", None, None) and not list((tmp_path / "sim").glob("enviados/*.json"))
+
+
+def test_envio_da_nota_sem_o_conteudo_conferido_e_recusado(api):
+    cl, c, ids = api
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
+        ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
+    corpo = _corpo(cl.get(f"/api/notas/envio/{pid}").json())
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json={**corpo, "anexos": [{"nome": a["nome"], "tamanho": a["tamanho"]} for a in corpo["anexos"]]})
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body", "anexos", 0, "sha256"]
 
 
 def test_envio_da_nota_sem_os_anexos_da_previa_e_recusado(api):

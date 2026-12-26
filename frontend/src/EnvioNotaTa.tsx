@@ -78,9 +78,9 @@ function gruposDaConfirmacao(itens: Pendencia[]): { titulo: string; tom: "alerta
   ].filter(g => g.itens.length > 0);
 }
 
-// a mesma conferencia do EnviarNota (issue #100): os anexos sem depender da ordem
-function assinaturaAnexos(anexos: { nome: string; tamanho: number }[]): string {
-  return JSON.stringify(anexos.map(a => [a.nome, a.tamanho] as const).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1])));
+// a mesma conferencia do EnviarNota (issue #100): os anexos (nome, tamanho e conteudo) sem depender da ordem
+function assinaturaAnexos(anexos: AnexoPrevia[]): string {
+  return JSON.stringify(anexos.map(a => JSON.stringify([a.nome, a.tamanho, a.sha256])).sort());
 }
 
 const JUSTIFICATIVA_CURTA = `Escreva a justificativa, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`;
@@ -372,7 +372,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const mostraJust = exige && !bloqueado;
   const idJust = `${base}-justificativa`;
   const erroJust = tentou && justificativa.trim().length < MIN_JUSTIFICATIVA ? JUSTIFICATIVA_CURTA : undefined;
-  const anexosVistos = (det?.previa.anexos ?? []).map(a => ({ nome: a.nome, tamanho: a.tamanho }));
+  const anexosVistos = (det?.previa.anexos ?? []).map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 }));
   const vencida = linhas.find(l => l.estado === "vencida" && l.certidao);
 
   // "Enviar a nota": a justificativa (so' a do reajuste sem apostilamento) antes; depois a janela de

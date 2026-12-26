@@ -214,16 +214,42 @@ def test_envio_recusa_se_os_anexos_mudaram_depois_da_previa(api, monkeypatch):
     pid, corpo = _pronto(cl, cid, mid)
     falso = CorreioFalso()
     monkeypatch.setattr(correio, "cliente", falso)
-    vistos = [{"nome": a["nome"], "tamanho": a["tamanho"]}
+    vistos = [{k: a[k] for k in ("nome", "tamanho", "sha256")}
               for a in cl.post("/api/protocolos/envio/previa", json={"protocolo_ids": [pid]}).json()["anexos"]]
     assert vistos
     r = cl.post("/api/protocolos/envio", json={**corpo, "anexos": vistos[:-1]})
-    assert r.status_code == 422 and "anexos mudaram" in r.json()["detail"]
+    assert r.status_code == 422 and f"anexos mudaram depois da prévia (entrou: {vistos[-1]['nome']})" in r.json()["detail"]
     assert _estado(pid) == ({"situacao": "assinado", "envio_id": None, "envio_reservado_em": None}, 0)
     assert falso.enviados == []
     r = cl.post("/api/protocolos/envio", json={**corpo, "anexos": vistos})
     assert r.status_code == 200, r.text
     assert len(falso.enviados) == 1
+
+
+def test_dois_envios_com_a_mesma_previa_conferida_saem_uma_vez(api, monkeypatch):
+    """A conferencia do conteudo dos anexos vem antes e depois da reserva: dois POST simultaneos, um 200 e um 409; com o
+    conteudo de outra previa, nenhum sai."""
+    cl, cid, mid = api
+    pid, corpo = _pronto(cl, cid, mid)
+    falso = CorreioFalso(espera=0.3)
+    monkeypatch.setattr(correio, "cliente", falso)
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    corpo = {**{k: corpo[k] for k in ("para", "copia", "assunto", "corpo", "justificativa", "confirmadas")},
+             "anexos": [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in d["previa"]["anexos"]]}
+
+    def dois(corpo):
+        largada, respostas = threading.Barrier(2), []
+
+        def dispara():
+            largada.wait()
+            respostas.append(cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo))
+        ts = [threading.Thread(target=dispara) for _ in range(2)]
+        [t.start() for t in ts]; [t.join() for t in ts]
+        return sorted(r.status_code for r in respostas)
+    assert dois({**corpo, "anexos": [{**a, "sha256": "0" * 64} for a in corpo["anexos"]]}) == [422, 422]
+    assert falso.enviados == [] and _estado(pid)[0]["envio_reservado_em"] is None
+    assert dois(corpo) == [200, 409]
+    assert len(falso.enviados) == 1 and _estado(pid)[1] == 1
 
 
 def test_falha_antes_do_email_destrava_e_a_segunda_tentativa_vai(api, monkeypatch):
@@ -276,7 +302,7 @@ def test_envio_de_nota_em_andamento_responde_409(api):
         c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now'), envio_reservado_por=? WHERE id=?",
                   (_admin(c)["id"], pid))
     c.close()
-    vistos = [{"nome": a["nome"], "tamanho": a["tamanho"]}
+    vistos = [{k: a[k] for k in ("nome", "tamanho", "sha256")}
               for a in cl.get(f"/api/notas/envio/{pid}").json()["previa"]["anexos"]]
     r = cl.post(f"/api/notas/envio/{pid}/enviar",
                 json={**{k: corpo[k] for k in ("para", "copia", "assunto", "corpo", "justificativa", "confirmadas")},

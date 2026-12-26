@@ -40,6 +40,7 @@ class PreviaIn(BaseModel):
 class AnexoVistoIn(BaseModel):
     nome: str = Field(max_length=500)
     tamanho: int
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")      # o conteudo conferido, como a previa devolve
 
 
 # issue #213: a lista do aviso "ATENÇÃO" confirmada pela pessoa (cada item e' uma linha do que falta)

@@ -9,6 +9,7 @@ enviado (e-mail aceito). Descartado sai do ciclo. O que falta vira PENDENCIA (av
 so' bloqueia o que e' erro (medicao encerrada, sem destinatario, anexos acima do teto do e-mail).
 """
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -1937,7 +1938,8 @@ def previa_envio(conn, protocolo_ids: list[int], remetente: str | None = None,
         corpo = f"{partes[0]}\n\n{bloco}\n\n{partes[1]}" if len(partes) == 2 else f"{corpo}\n\n{bloco}"
     return {"para": para, "copia": copia, "assunto": carta.preencher(textos.get(k_assunto, ""), campos),
             "corpo": corpo, "links": por_link,
-            "anexos": [{"nome": n, "tamanho": len(b), "origem": o} for n, b, o in anexos], "total": total,
+            "anexos": [{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest(), "origem": o}
+                       for n, b, o in anexos], "total": total,
             "limite": correio.MAX_TOTAL, "pendencias": pend, "exige_justificativa": exige_justificativa(pend),
             # issue #956: as certidoes escolhidas de cada protocolo, que o envio confere (`certidoes_previa`)
             "certidoes": sorted(k for x in ps for k in marcadas(conn, x, hoje)),
@@ -1965,10 +1967,17 @@ def _oficio_da_medicao(conn, medicao_id: int) -> str | None:
 
 
 def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:
-    """Issue #10: o e-mail leva os anexos que a pessoa conferiu (nome e tamanho); se mudaram, recusa."""
-    if sorted((a["nome"], a["tamanho"]) for a in conferidos) != sorted((a["nome"], a["tamanho"]) for a in atuais):
-        raise AnexosMudaram("Os anexos mudaram depois da prévia: descarte esta prévia e abra outra para conferir "
-                            "o que vai no e-mail")
+    """Issue #10: o e-mail leva os anexos que a pessoa conferiu (nome, tamanho e conteudo, como na planilha:
+    `planilha_envio._conferir_anexos`); se mudaram, recusa e diz quais."""
+    antes, agora = (sorted((a["nome"], a["tamanho"], a["sha256"]) for a in lista) for lista in (conferidos, atuais))
+    if antes == agora:
+        return
+    nomes_antes, nomes_agora = {a[0] for a in antes}, {a[0] for a in agora}
+    mudou = {a[0] for a in {*antes} ^ {*agora}} & nomes_antes & nomes_agora
+    quais = "; ".join(f"{rotulo}: {', '.join(sorted(nomes))}" for rotulo, nomes in (
+        ("mudou", mudou), ("entrou", nomes_agora - nomes_antes), ("saiu", nomes_antes - nomes_agora)) if nomes)
+    raise AnexosMudaram(f"Os anexos mudaram depois da prévia{f' ({quais})' if quais else ''}: descarte esta prévia e abra "
+                        "outra para conferir o que vai no e-mail")
 
 
 def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia: list[str], assunto: str,
@@ -2073,7 +2082,8 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
             raise AnexosMudaram(SELECAO_MUDOU)
         # issue #956: as certidoes que vao (a escolha, com o id e a validade), para a auditoria do envio
         vao = {x["id"]: certidoes_que_vao(conn, x, hoje) for x in agora_ps}
-        _conferir_anexos([{"nome": n, "tamanho": len(b)} for n, b, _ in rotulados], pv["anexos"])
+        _conferir_anexos(pv["anexos"], [{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest()}
+                                        for n, b, _ in rotulados])
         anexos = [(n, b) for n, b, _ in rotulados]
         # issue #448: lido antes do e-mail, do retrato de onde saiu o PDF (o mesmo montado_sha256)
         texto_enviado = {x["id"]: _texto_montado(conn, x) for x in agora_ps}

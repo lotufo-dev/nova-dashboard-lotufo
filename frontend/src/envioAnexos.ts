@@ -35,7 +35,8 @@ export type LinhaAnexo = {
   naEscolha?: boolean;
 };
 export type GrupoAnexos = { titulo: "Notas fiscais" | "Certidões" | "Documentos"; linhas: LinhaAnexo[] };
-export type AnexoPrevia = { nome: string; tamanho: number; origem?: string };
+/** `sha256`: o conteudo do arquivo; o envio o devolve e o servidor recusa se mudou */
+export type AnexoPrevia = { nome: string; tamanho: number; sha256?: string; origem?: string };
 export type LinkPrevia = { id: number; nome: string; url: string };
 export type Extra = { id: number; nome: string; tamanho: number };
 /** Issue #956 (P19): uma certidão da escolha do envio (protocolo.certidoes_oferecidas). `chave` = "entidade:tipo"; a

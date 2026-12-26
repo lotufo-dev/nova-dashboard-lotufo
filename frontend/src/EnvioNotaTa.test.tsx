@@ -24,7 +24,7 @@ const FALTA = "Alfa: Regularidade mensal sem validade hoje";
 const det = (extra: Record<string, unknown> = {}) => ({
   envio: ENVIO, situacao_protocolo: "rascunho",
   previa: { para: ["protocolo@exemplo.com.br"], copia: ["fiscal@exemplo.com.br"], assunto: "Nota fiscal 2318", corpo: "Prezados,",
-    anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000, origem: "nota" }], links: [] },
+    anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000, sha256: "a".repeat(64), origem: "nota" }], links: [] },
   bloqueio: null, pendencias: [FALTA], exige_justificativa: false, extras: [], ...extra,
 });
 const EMPRESA = { entidade_id: 1, entidade: "Construtora Alfa Ltda", cnpj: "00000000000100", papel: "contratada", regularidade_exigida: true,
@@ -79,7 +79,7 @@ describe("Envio da nota no kit", () => {
     await waitFor(() => expect(aoMudar).toHaveBeenCalledWith(expect.objectContaining({
       titulo: "Nota enviada ao órgão.", marco: true, texto: expect.stringMatching(/^Para .+@.+, às \d\d:\d\d\.$/) })));
     const corpo = JSON.parse(enviados()[0][1].body);
-    expect(corpo).toMatchObject({ confirmadas: [FALTA], anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000 }] });
+    expect(corpo).toMatchObject({ confirmadas: [FALTA], anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000, sha256: "a".repeat(64) }] });
     expect(corpo).not.toHaveProperty("justificativa");
   });
 
