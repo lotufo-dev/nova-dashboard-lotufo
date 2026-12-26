@@ -872,7 +872,7 @@ def _vincular_nfs(conn, usuario_id: int, medicao_id: int, d: dict, contrato_id: 
     """Vincula as NFs do CSV, TODAS ou nenhuma. Devolve (complemento do relatorio, vinculou).
 
     Cada NF precisa estar no RM da empresa do contrato, ser desta obra pelo centro de custo (o atual ou um dos
-    anteriores, a mesma chave da diretoria) e estar livre; e as notas juntas precisam cobrir o valor da medicao.
+    anteriores, a mesma chave da diretoria) e estar livre; e as notas juntas precisam somar o valor da medicao.
     Faltando qualquer uma, nenhuma entra (revisor da #259): uma nota vinculada que cobre so' parte (medicao em duas
     notas, padrao MT-388, com uma fora do CSV) ficaria ligada sem nunca fechar, porque a sincronizacao com o RM so'
     recebe a medicao cujas notas vigentes cobrem o valor (issue #714). A medicao fica protocolada sem nota, e a nota
@@ -933,4 +933,9 @@ def _conferir_nfs(conn, d: dict, contrato_id: int, coligada: int | None, mapa: t
     if soma < valor:
         return [], (f"as notas somam {dinheiro.format_brl(soma)} e a medição vale {dinheiro.format_brl(valor)}: "
                     "falta nota no CSV")
+    # Nota maior que a medicao e' sinal de nota de outra medicao (`notas.acima_da_medicao`), e a baixa dela daria esta
+    # como recebida; quem confere no documento liga pela correcao de cadastro
+    if soma > valor:
+        return [], (f"as notas somam {dinheiro.format_brl(soma)}, mais que a medição, que vale {dinheiro.format_brl(valor)}: "
+                    "confira o número da nota; se a nota é de mais de uma medição, use ligar_nf com o valor de cada parte")
     return achadas, None

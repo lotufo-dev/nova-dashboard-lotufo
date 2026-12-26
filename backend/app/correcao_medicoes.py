@@ -614,6 +614,12 @@ def _ligar_nf(conn, uid, m, op, fonte):
         detalhes.append(f"AVISO: parcial, as notas somam {dinheiro.format_brl(soma)} de {dinheiro.format_brl(valor)}; "
                         "fica protocolada até a nota que falta ser ligada e paga, ou o recebimento ser registrado à mão (a "
                         "sincronização com o RM não fecha medição com notas que não cobrem o valor)")
+    if valor is not None and soma > valor:
+        # sinal de nota de outra medicao (`notas.acima_da_medicao`): aqui o documento manda e a nota liga, mas o
+        # recebimento pela baixa dela nao se desfaz pela correcao; quem le o ensaio precisa ver a diferenca
+        detalhes.append(f"AVISO: as notas somam {dinheiro.format_brl(soma)}, mais que a medição, que vale "
+                        f"{dinheiro.format_brl(valor)}: confira se a nota é desta medição; se é de mais de uma, diga o "
+                        "valor da parte ({idmov: N, valor: ...})")
     op["_forcado"] = [{"nf": n["numero"], "problema": p} for n, p, _ in novas if p]
     return detalhes
 

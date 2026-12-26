@@ -209,6 +209,23 @@ def test_ligar_nf_parcial_nao_e_fechada_pela_sincronizacao_seguinte(cenario):
     assert rel["feitos"] == 1 and _estado(c, mid) == "recebida"
 
 
+def test_ligar_nf_avisa_quando_a_nota_passa_do_valor_da_medicao(cenario):
+    """A nota maior que a medicao e' sinal de nota de outra medicao: a operacao liga (o documento manda), e o relatorio
+    diz a diferenca antes de a baixa dela dar a medicao como recebida. A nota do valor exato nao avisa."""
+    c, cid, uid = cenario
+    m1, m2 = _medicao(c, cid, 1), _medicao(c, cid, 2)
+    _nota(c, 501, valor=100_002, paga=True)
+    _nota(c, 502, paga=True)
+    ops = [{"operacao": "ligar_nf", "medicao_id": m1, "nfs": [501], "fonte": "NF no RM"},
+           {"operacao": "ligar_nf", "medicao_id": m2, "nfs": [502], "fonte": "NF no RM"}]
+    maior, exata = _rodar(c, uid, ops, ensaio=True)["itens"]
+    assert ("AVISO: as notas somam R$ 1.000,02, mais que a medição, que vale R$ 1.000,01: confira se a nota é desta "
+            "medição; se é de mais de uma, diga o valor da parte ({idmov: N, valor: ...})") in maior["detalhes"]
+    assert not any("AVISO" in d for d in exata["detalhes"])
+    # o aviso nao esconde o que mais a operacao fez
+    assert maior["depois"] == "recebida" and "recebida (baixa no RM)" in maior["detalhes"][0]
+
+
 def test_ligar_nf_em_medicao_recebida_sem_nota(cenario):
     # Paga, mas o vinculo com a nota faltou: a NF entra e o estado continua recebida
     c, cid, uid = cenario

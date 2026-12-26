@@ -1259,6 +1259,25 @@ def test_carregar_medicoes_nf_um_centavo_abaixo_da_medicao_nao_cobre(tmp_path, m
     assert conn.execute("SELECT COUNT(*) FROM nf_alocacoes").fetchone()[0] == 0
 
 
+def test_carregar_medicoes_nf_maior_que_a_medicao_nao_liga_e_o_ensaio_diz(tmp_path, monkeypatch, capsys):
+    """A nota maior que a medicao e' sinal de nota de outra medicao (o numero trocado no arquivo): nao liga, nem por um
+    centavo, e a medicao nao entra recebida pela baixa dela."""
+    conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    _nf_no_rm(conn, 101, 9001, 300000001, 280000001, 280000001, 1, "2025-07-10")     # paga, da execucao
+    _nf_no_rm(conn, 102, 9002, 3000003, 2800003, 0, 0)                               # a do reajuste
+    _nf_no_rm(conn, 103, 9003, 41234568, 38000000, 38000000, 1, "2025-07-10")        # R$ 0,01 a mais
+    linhas = [CAB, "1;1;execucao;2025-04;;3.000.000,01;;;;;;102;x", "1;1;reajuste;2025-04;;30.000,03;;;;;;101;x",
+              "2;2;execucao;2025-05;;412.345,67;;;;;;103;x"]
+    _, saida = _ensaio(tmp_path, linhas, capsys)
+    aviso = ("AVISO: NF 101 não liga (as notas somam R$ 3.000.000,01, mais que a medição, que vale R$ 30.000,03: confira o "
+             "número da nota; se a nota é de mais de uma medição, use ligar_nf com o valor de cada parte)")
+    assert aviso in saida and "AVISO: NF 103 não liga (as notas somam R$ 412.345,68, mais que a medição" in saida
+    codigo, saida = _gravar(capsys, _csv(tmp_path, [x + ";;" for x in linhas[1:]]))
+    assert codigo == 0 and "NF 101 não vinculada (as notas somam R$ 3.000.000,01, mais que a medição" in saida, saida
+    assert conn.execute("SELECT COUNT(*) FROM nf_alocacoes").fetchone()[0] == 0
+    assert {r[0] for r in conn.execute("SELECT estado FROM medicoes WHERE contrato_id=?", (cid,))} == {"protocolada"}
+
+
 def test_carregar_medicoes_nf_repetida_na_celula_nao_vincula_nem_quebra(tmp_path, monkeypatch, capsys):
     conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
     _nf_no_rm(conn, 101, 9001, 41234567, 38000000, 38000000, 1, "2025-07-10")
