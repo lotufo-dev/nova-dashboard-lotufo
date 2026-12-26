@@ -65,6 +65,8 @@ describe("gruposDeAnexos", () => {
     expect(notas.linhas.map(l => [l.texto, l.apoio ?? null, l.estado, l.acao?.tipo ?? null])).toEqual([
       ["Nota 2318 · medição", "Cidade de Exemplo", "ok", null], ["Nota 2319 · reajuste", "Cidade de Exemplo", "ok", null],
       ["NFS nova.pdf · medição", "sem leitura, fora do e-mail", "falta", "notas"]]);
+    // o PDF já está anexado: o botão não pode dizer "Anexar"
+    expect(notas.linhas[2].acao).toEqual({ tipo: "notas", rotulo: "Informar dados" });
   });
 
   it("a FRC recusada trava (não é só falta) e a regularidade em dia diz o mês do arquivo", () => {

@@ -541,7 +541,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       return <>{emitir}<Botao pequeno disabled={ocupado} onClick={() => abrirCertidao(acao.entidadeId, acao.chave)} aria-label={`Anexar ${l.texto}`}>Anexar</Botao></>;
     }
     if (acao.tipo === "documentos") return <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "documentos" }} aria-label={`Anexar ${l.texto} em Documentos`}>Anexar</Link>;
-    if (acao.tipo === "notas") return <Botao pequeno onClick={aoIrNotas} aria-label={`Anexar ${l.texto} no passo Notas`}>Anexar</Botao>;
+    if (acao.tipo === "notas") return <Botao pequeno onClick={aoIrNotas}
+      aria-label={acao.rotulo ? `${acao.rotulo}: ${l.texto}, no passo Notas` : `Anexar ${l.texto} no passo Notas`}>{acao.rotulo ?? "Anexar"}</Botao>;
     if (remover !== l.chave) {
       // com o e-mail editado, tirar remonta o texto: pede a confirmacao antes
       return <Botao pequeno disabled={ocupado} aria-label={`Remover ${l.texto} do e-mail`}

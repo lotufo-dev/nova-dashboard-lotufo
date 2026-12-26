@@ -23,7 +23,7 @@ export type AcaoAnexo =
   | { tipo: "frc"; medicaoId: number }
   | { tipo: "certidao"; entidadeId: number; chave: string | null }
   | { tipo: "documentos" }
-  | { tipo: "notas" }
+  | { tipo: "notas"; rotulo?: string }
   | { tipo: "extra"; id: number }
   | { tipo: "link"; id: number };
 
@@ -76,7 +76,7 @@ function notasFiscais(e: Envio): LinhaAnexo[] {
     apoio: n.numero ? "falta o PDF" : "falta a nota", valor: n.valor_centavos, estado: "falta", acao: { tipo: "notas" } }));
   semLeitura.forEach((n, k) => linhas.push({
     chave: `sem-leitura-${n.medicao_id}-${k}`, texto: `${n.arquivo}${sufixo(n)}`, apoio: "sem leitura, fora do e-mail", estado: "falta",
-    acao: { tipo: "notas" } }));
+    acao: { tipo: "notas", rotulo: "Informar dados" } }));
   if (itemNotas && itemNotas.estado !== "ok" && semPdf.length + semLeitura.length === 0) {
     linhas.push({ chave: "notas", texto: "Nota fiscal", estado: "falta", acao: { tipo: "notas" } });
   }

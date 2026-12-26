@@ -83,6 +83,16 @@ describe("Envio da nota no kit", () => {
     expect(corpo).not.toHaveProperty("justificativa");
   });
 
+  it("o PDF de nota sem leitura leva ao passo Notas por Informar dados, não por Anexar", async () => {
+    const envio = { ...ENVIO, itens: [{ chave: "notas", rotulo: "Nota fiscal (1)", estado: "falta", sem_pdf: [],
+      sem_leitura: [{ arquivo: "NFS nova.pdf", natureza: "execucao", medicao_id: 10 }] }] } as typeof ENVIO;
+    responder(det({ envio }));
+    const { aoIrNotas } = montar({ envios: [envio] });
+    fireEvent.click(await screen.findByRole("button", { name: "Informar dados: NFS nova.pdf, no passo Notas" }));
+    expect(aoIrNotas).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /Anexar NFS nova/ })).toBeNull();
+  });
+
   it("a escolha das certidões: marcadas as exigidas, emissão e validade de cada uma; desmarcar grava sem motivo e o envio leva a escolha", async () => {
     const OFERECIDAS = [
       { chave: "1:federal", entidade_id: 1, entidade: "Alfa", tipo: "federal", rotulo: "CND Federal", exigida: true, situacao: "ok",
