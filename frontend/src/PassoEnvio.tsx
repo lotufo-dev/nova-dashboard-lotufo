@@ -165,6 +165,8 @@ function ProcessoNoOrgao({ ms, rotulo, qual, gravado, lendo, comSiga, aoMudar }:
   const mudou = !vale || !!erro || numero.trim() !== atual;
   const erroNumero = tentou && !numero.trim() ? (comSiga ? "Informe o nº do processo ou o link do SIGA." : "Informe o nº do processo no órgão.") : undefined;
 
+  const naTela = useRef(false);
+  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
   // o foco acompanha: do Trocar para o campo, e do Salvar ou Cancelar, que saem da tela, para o Trocar
   const foco = useRef(false);
   useEffect(() => {
@@ -195,7 +197,10 @@ function ProcessoNoOrgao({ ms, rotulo, qual, gravado, lendo, comSiga, aoMudar }:
       mostrar({ titulo: "Processo salvo." });
       aoMudar();
     } catch (e) {
-      setErro(gravadas.length > 0 ? `${comPontoFinal(mensagemDeErro(e))} O processo já ficou na ${gravadas.join(" e na ")}; salve novamente para a outra.` : mensagemDeErro(e));
+      const motivo = gravadas.length > 0 ? `${comPontoFinal(mensagemDeErro(e))} O processo já ficou na ${gravadas.join(" e na ")}; salve novamente para a outra.` : mensagemDeErro(e);
+      setErro(motivo);
+      // quem ja' foi a outra pagina nao ve o campo
+      if (!naTela.current) mostrar({ titulo: "O processo não foi salvo", texto: `${ms.map(tituloMedicao).join(" e ")}. ${comPontoFinal(motivo)}`, tom: "alerta", permanente: true });
       if (gravadas.length > 0) aoMudar();   // a pagina le de novo e mostra o que ja' foi gravado
     } finally { setOcupado(false); }
   }

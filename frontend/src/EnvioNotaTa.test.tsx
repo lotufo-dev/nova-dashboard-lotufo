@@ -655,6 +655,54 @@ describe("Envio da nota no kit", () => {
     expect(screen.getByRole("alert").textContent).toBe("Sem conexão com o servidor.");
   });
 
+  // o que se clicou segue no servidor para quem sai do passo (e a janela do envio diz que se pode sair): o que nao deu certo
+  // vai para a mensagem flutuante, com a obra e a medicao, e fica ate' ser fechada
+  describe("quem saiu do passo fica sabendo do que não deu certo", () => {
+    async function sairERecusar(fim: string, clicar: () => Promise<void>, erro: ApiErro) {
+      let recusar: (e: unknown) => void = () => {};
+      responder({ ...COM_DOCUMENTO(true), certidoes: ["1:federal"], certidoes_oferecidas: OFERECIDAS_2 },
+        c => (c.endsWith(fim) ? new Promise((_, r) => { recusar = r; }) : undefined));
+      const { rerender } = montar({ envios: [PRONTO] });
+      await clicar();
+      rerender(<p>Outra página</p>);
+      expect(screen.queryByRole("alert")).toBeNull();
+      await act(async () => recusar(erro));
+      const mensagem = screen.getByRole("alert");
+      expect(within(mensagem).getByRole("button", { name: /Fechar/ })).toBeTruthy();
+      return mensagem.textContent;
+    }
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+    const desmarcar = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+      fireEvent.click(caixa(/CND Federal/));
+    };
+    const enviar = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+      fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    };
+
+    it("a certidão que ele viu mudar no clique", async () => {
+      const texto = await sairERecusar("/certidoes", desmarcar, QUEDA);
+      expect(texto).toContain("As certidões não foram salvas");
+      expect(texto).toContain("Obra Própria, 12ª medição. Sem conexão com o servidor.");
+    });
+    it("o anexo que não saiu do e-mail", async () => {
+      const texto = await sairERecusar("/remover", async () => { fireEvent.click(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })); }, new ApiErro(500, "Falha ao gravar"));
+      expect(texto).toContain("Não foi possível remover o anexo");
+      expect(texto).toContain("Obra Própria, 12ª medição. Falha ao gravar.");
+    });
+    it("a nota que o servidor não enviou", async () => {
+      const texto = await sairERecusar("/enviar", enviar, new ApiErro(502, "O Outlook não respondeu"));
+      expect(texto).toContain("Não foi possível enviar a nota");
+      expect(texto).toContain("Obra Própria, 12ª medição. O Outlook não respondeu.");
+    });
+    it("a nota que pode ter saído", async () => {
+      const texto = await sairERecusar("/enviar", enviar, QUEDA);
+      expect(texto).toContain("Confira o envio da nota");
+      expect(texto).toContain("o e-mail pode ter saído");
+    });
+  });
+
   it("a leitura atrasada do envio não desfaz a mais nova", async () => {
     const leituras: ((d: unknown) => void)[] = [];
     responder(null, caminho => (caminho === "/api/notas/envio/7" ? new Promise(r => { leituras.push(r); }) : undefined));

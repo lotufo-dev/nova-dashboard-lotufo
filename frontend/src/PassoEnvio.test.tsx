@@ -170,6 +170,20 @@ describe("Envio da nota feito", () => {
     expect(aoMudar).not.toHaveBeenCalled();
   });
 
+  it("quem saiu da página antes da resposta fica sabendo que o processo não foi salvo", async () => {
+    let recusar: (e: unknown) => void = () => {};
+    api.mockImplementation(() => new Promise((_, r) => { recusar = r; }));
+    const m = med();
+    const { rerender } = render(<EnvioFeito m={m} grupo={[m]} junta={false} contratoId={20} protocolos={[SEM_PROCESSO]} podeEditar aoMudar={() => {}} />, { wrapper: ProvedorMensagens });
+    fireEvent.change(screen.getByRole("textbox", { name: "Nº do processo no órgão" }), { target: { value: "PROC-0002" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    rerender(<p>Outra página</p>);
+    recusar(new ApiErro(0, "Sem conexão com o servidor."));
+    const mensagem = await screen.findByRole("alert");
+    expect(mensagem.textContent).toContain("O processo não foi salvo");
+    expect(mensagem.textContent).toContain("16ª Medição. Sem conexão com o servidor.");
+  });
+
   it("vazio, Salvar diz o que falta e não grava", () => {
     montar({ protocolos: [SEM_PROCESSO] });
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));

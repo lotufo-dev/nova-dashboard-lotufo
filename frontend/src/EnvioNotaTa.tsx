@@ -87,6 +87,13 @@ function assinaturaAnexos(anexos: { nome: string; tamanho: number }[]): string {
 /** O pedido saiu e a resposta nao chegou (a rede caiu, o servidor reiniciou): nao se sabe se o servidor fez. */
 const semResposta = (x: unknown) => x instanceof ApiErro && x.status === 0;
 const ESPERE_A_CARTA = "Espere a carta que está subindo.";
+/** O titulo da recusa para quem ja' saiu do passo, por acao. As outras ou nao foram um clique (a abertura do envio), ou
+ *  sao de arquivo, e o `useEnvioDeArquivo` ja' avisa. */
+const NAO_DEU: Record<string, string> = {
+  certidoes: "As certidões não foram salvas", remover: "Não foi possível remover o anexo", link: "Não foi possível adicionar o link",
+  juntar: "Não foi possível juntar a nota", oficio: "Não foi possível montar o e-mail", montar: "Não foi possível montar a carta",
+  conferir: "Não foi possível conferir a carta assinada", enviar: "Não foi possível enviar a nota",
+};
 const SEM_RESPOSTA_DO_EMAIL = "A resposta do servidor não chegou, e o e-mail pode ter saído. Confira a caixa de Enviados antes de enviar novamente.";
 
 const JUSTIFICATIVA_CURTA = `Escreva a justificativa, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`;
@@ -382,7 +389,19 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     return () => { vivo = false; clearTimeout(espera); };
   }, [conferindo, det, releitura, carregar]);
 
-  const recusar = (de: string, x: unknown, frase = "") => { setRecusa({ de, motivo: `${frase} ${mensagem(x)}`.trim() }); setReserva(envioReservado(x) ? x.corpo : null); };
+  // o que se clicou segue no servidor para quem sai do passo: a recusa, que nao tem mais o lugar dela, vai para a mensagem
+  // flutuante, com a obra e a medicao, e fica ate' ser fechada
+  const noPasso = useRef(false);
+  useEffect(() => { noPasso.current = true; return () => { noPasso.current = false; }; }, []);
+  function avisarQuemSaiu(titulo: string | undefined, motivo: string) {
+    if (noPasso.current || !titulo) return;
+    mostrar({ titulo, texto: `${envio.obra}, ${envio.descricao}. ${comPontoFinal(motivo)}`, tom: "alerta", permanente: true });
+  }
+  function recusar(de: string, x: unknown, frase = "") {
+    avisarQuemSaiu(NAO_DEU[de.split(":")[0]], mensagem(x));
+    setRecusa({ de, motivo: `${frase} ${mensagem(x)}`.trim() });
+    setReserva(envioReservado(x) ? x.corpo : null);
+  }
   async function agir(acao: string, f: () => Promise<void>) {
     setFazendo(acao); setRecusa(null); setReserva(null);
     try { await f(); } catch (x) {
@@ -449,6 +468,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         confirmadas: pendencias.length > 0 ? pendencias : null, certidoes: det?.certidoes ?? null, anexos: anexosVistos }) });
     } catch (x) {
       setFazendo(null);
+      if (!noPasso.current) { avisarQuemSaiu(semResposta(x) ? "Confira o envio da nota" : NAO_DEU.enviar, semResposta(x) ? SEM_RESPOSTA_DO_EMAIL : mensagem(x)); return; }
       // o que falta mudou desde a leitura: a lista de agora toma o lugar e o envio espera o novo clique, com o texto
       // escrito e o e-mail como estao (a vencida da lista de agora, pela leitura de novo)
       if (x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "CONFIRMAR_PENDENCIAS") {
