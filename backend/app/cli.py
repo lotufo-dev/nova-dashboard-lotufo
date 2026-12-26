@@ -250,14 +250,19 @@ def _relatorio_carga(rel: dict) -> None:
             rotulo += f" {li['competencia']}"
         print(f"  {rotulo}: {li['categoria']}" + (f" ({li['detalhe']})" if li["detalhe"] else "")
               + (f" -> {li['acao']}" if li.get("acao") else ""))
+        if li.get("lido"):
+            print(f"    lido: {li['lido']}")
+        if li.get("liga"):
+            print(f"    {li['liga']}")
         if li.get("entra_como"):
             print(f"    entra como: {li['entra_como']}")
         for aviso in li.get("avisos", []):
             print(f"    AVISO: {aviso}")
     print("Total: " + ", ".join(f"{c} {n}" for c, n in rel["totais"].items()))
     a = rel["avisos_nf"]
-    if a["janela"] or a["nao_encontrada"]:
-        print(f"Avisos de NF: {a['janela']} linhas sem NF por janela, {a['nao_encontrada']} com NF não encontrada")
+    if any(a.values()):
+        print(f"Avisos de NF: {a['janela']} linhas sem NF por janela, {a['nao_encontrada']} com NF não encontrada, "
+              f"{a['nao_liga']} com NF que não liga")
 
 
 def _gravar_medicoes(args, caminho: Path) -> int:

@@ -645,8 +645,8 @@ Repetir uma linha igual preserva o estado. Para devolver uma protocolada sem not
    ```
 
 2. **Ler o relatório**: uma linha por linha do CSV (`linha N: nº X tipo competência: categoria`) e o `Total:` no fim. Categorias:
-   - `nova` cria a medição na etapa comprovada pela linha.
-   - `igual`: competência, pedido e aprovado já batem; não faz nada (rodar duas vezes não duplica).
+   - `nova` cria a medição na etapa comprovada pela linha. Abaixo dela, `lido` mostra os valores, as datas, o processo e a NF que vão ser gravados: compare com o documento. A NF é conferida pela mesma regra da gravação: `NF … liga` diz o valor e, se o RM já tem a baixa, que a medição entra recebida e em que dia; `AVISO: NF … não liga` diz o motivo, e a medição entra sem nota.
+   - `igual`: competência, pedido e aprovado já batem; não faz nada (rodar duas vezes não duplica). A carga não liga nota em medição que já existe: se a NF da linha está solta no RM, o ensaio avisa, e quem liga é o `ligar_nf` da correção.
    - `valor diferente`: pedido ou aprovado diferem do banco; o pedido existente nunca muda, o aprovado novo entra como evento novo de atesto com a fonte.
    - `incompleta`: o CSV deixa vazio um valor que o banco tem; não altera.
    - `cancelamento` e `correção`: efeito das colunas `cancelar` e `corrige competência`.

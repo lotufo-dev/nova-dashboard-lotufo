@@ -334,7 +334,8 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
         elif m is None:
             # docs/adr/0006: a medicao nova nasce no estado que as colunas da linha provam (`etapa_da_linha`)
             etapa = etapa_da_linha(d)
-            nova = {**item, "categoria": "nova", "detalhe": "", "dados": d, "etapa": etapa}
+            nova = {**item, "categoria": "nova", "detalhe": "", "dados": d, "etapa": etapa,
+                    "lido": _lido(d)}
             if etapa == "boletim_recebido" and d["valor_aprovado"] == 0:
                 nova["entra_como"] = "aprovada com R$ 0,00 (encerra se não houver valor no par)"
             elif etapa != "protocolada":
@@ -365,10 +366,23 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
     _conferir_correcoes(conn, linhas, existentes)
     _avisar_nfs(conn, contrato["id"], linhas)
     totais = {c: sum(1 for li in linhas if li["categoria"] == c) for c in CATEGORIAS}
-    avisos_nf = {"janela": sum(1 for li in linhas if li.get("aviso_nf") == "janela"),
-                 "nao_encontrada": sum(1 for li in linhas if li.get("aviso_nf") == "nao_encontrada")}
+    avisos_nf = {k: sum(1 for li in linhas if li.get("aviso_nf") == k) for k in ("janela", "nao_encontrada", "nao_liga")}
     return {"obra": obra, "contrato": contrato["nome_curto"], "contrato_id": contrato["id"], "linhas": linhas,
             "totais": totais, "avisos_nf": avisos_nf}
+
+
+def _lido(d: dict) -> str:
+    """O que a linha nova traz, como a gravacao vai gravar: quem confere o ensaio compara com o documento."""
+    br = lambda dia: datetime.date.fromisoformat(dia).strftime("%d/%m/%Y")
+    aprovado = None if d["valor_aprovado"] is None else dinheiro.format_brl(d["valor_aprovado"]) + (
+        f" em {br(d['data_aprovacao'])}" if d["data_aprovacao"] else "")
+    periodo = f"{br(d['periodo'][0])} a {br(d['periodo'][1])}" if d["periodo"] else None
+    return "; ".join(f"{rotulo} {valor}" for rotulo, valor in (
+        ("pedido", dinheiro.format_brl(d["valor_pedido"])), ("aprovado", aprovado), ("período", periodo),
+        ("envio em", d["data_envio"] and br(d["data_envio"])),
+        ("protocolo da nota em", d["data_protocolo_nota"] and br(d["data_protocolo_nota"])),
+        ("recebimento em", d["data_recebimento"] and br(d["data_recebimento"])),
+        ("processo", d["processo_orgao"]), ("NF", "/".join(d["nfs"]))) if valor)
 
 
 ROTULO_ETAPA = {"em_analise": "em análise no órgão", "boletim_recebido": "aprovada, à espera da nota",
@@ -409,18 +423,22 @@ def _numero_nf(nf: str) -> int | None:
 def _avisar_nfs(conn, contrato_id: int, linhas: list[dict]) -> None:
     """Linha `nova` cuja NF nao esta' no banco ganha `aviso_nf`: `janela` se a competencia e' anterior a' janela
     do RM (a nota so' existe la' fora: `conciliacao antiga` liga depois), `nao_encontrada` se esta' dentro dela
-    (possivel erro de digitacao). NF já vinculada ou repetida em outra linha é conflito para a nova medição:
+    (possivel erro de digitacao) e `nao_liga` se ela existe e a gravacao nao vai liga-la, com o motivo
+    (`_conferir_nfs`, a mesma conferencia da gravacao); a que vai ligar sai em `liga`. NF já vinculada ou repetida em outra linha é conflito para a nova medição:
     a carga não conhece o valor de cada parte da nota."""
     achado = conn.execute("SELECT e.coligada_rm FROM contratos c JOIN entidades e "
                           "ON e.id=COALESCE(c.entidade_id, 1) WHERE c.id=?", (contrato_id,)).fetchone()
     coligada = achado[0] if achado else None
     inicio = _inicio_janela_rm()
+    from app import diretoria    # import local: diretoria importa sincronizacao_rm
+    mapa = diretoria._mapa_contratos(conn)
     # Mesmo fora da janela do RM, o CSV pode identificar a nota numa medição já carregada.
     vistas = {}
     for li in linhas:
         if li["categoria"] not in ("nova", "cancelamento") and "dados" in li:
             for nf in li["dados"]["nfs"]:
                 vistas[int(nf) if nf.isdigit() else nf] = li["linha"]
+            _avisar_nf_solta(conn, li, coligada)
     for li in linhas:
         if li["categoria"] != "nova":
             continue
@@ -447,6 +465,47 @@ def _avisar_nfs(conn, contrato_id: int, linhas: list[dict]) -> None:
             else:
                 li.setdefault("avisos", []).append(f"NF {nf} não encontrada no RM")
                 li.setdefault("aviso_nf", "nao_encontrada")
+        if li["categoria"] == "nova" and li["dados"]["nfs"] and not (li.get("aviso_nf") and len(li["dados"]["nfs"]) == 1):
+            _avisar_vinculo(conn, li, contrato_id, coligada, mapa)
+
+
+def _avisar_vinculo(conn, li: dict, contrato_id: int, coligada: int | None, mapa: tuple) -> None:
+    """O que a gravacao vai fazer com as notas da linha nova: ligar (e a medicao que o RM ja' da' como paga) ou nao."""
+    rotulo = "/".join(li["dados"]["nfs"])
+    notas, motivo = _conferir_nfs(conn, li["dados"], contrato_id, coligada, mapa)
+    if motivo:
+        li.setdefault("avisos", []).append(f"NF {rotulo} não liga ({motivo}); a medição entra "
+                                           f"{ROTULO_ETAPA[li['etapa']]} sem nota")
+        li.setdefault("aviso_nf", "nao_liga")
+        return
+    li["liga"] = f"NF {rotulo} liga ({dinheiro.format_brl(sum(n['valor_centavos'] for n in notas))})"
+    paga, dia = _paga_no_rm(conn, [n["id"] for n in notas])
+    if paga:
+        li["liga"] += "; a medição entra recebida" + (
+            f" em {datetime.date.fromisoformat(dia[:10]).strftime('%d/%m/%Y')}" if dia else "") + " (baixa no RM)"
+
+
+def _paga_no_rm(conn, nota_ids: list[int]) -> tuple[bool, str | None]:
+    """As notas que cobrem a medicao estao pagas no RM, pela conta de `sincronizacao_rm._leitura_do_recebimento` (que
+    pede a medicao ja' gravada com o vinculo), e o dia da ultima baixa."""
+    from app import diretoria, sincronizacao_rm   # import local: ambos importam medicoes
+    faltas = [sincronizacao_rm._falta_por_titulo(conn, n) for n in nota_ids]
+    recebidos = [sincronizacao_rm._recebido_da_nota(conn, n) for n in nota_ids]
+    paga = (all(devido > 0 for _, devido, _ in recebidos) and None not in faltas
+            and sum(faltas) <= diretoria.TOLERANCIA_CENTAVOS)
+    return paga, max((dia for _, _, dia in recebidos if dia), default=None)
+
+
+def _avisar_nf_solta(conn, li: dict, coligada: int | None) -> None:
+    """A linha de medicao que ja' existe nao liga nota: se a NF dela esta' solta no RM, o ensaio diz."""
+    if li["categoria"] == "cancelamento" or coligada is None:
+        return
+    for nf in li["dados"]["nfs"]:
+        if conn.execute("SELECT 1 FROM notas_fiscais n WHERE coligada=? AND situacao='ativa' AND (numero=? OR numero_int=?) "
+                        "AND NOT EXISTS (SELECT 1 FROM nf_alocacoes a WHERE a.nota_id=n.id AND a.desfeita_em IS NULL)",
+                        (coligada, nf, _numero_nf(nf))).fetchone():
+            li.setdefault("avisos", []).append(f"NF {nf} não está ligada a esta medição, e a carga não liga nota em "
+                                               "medição que já existe: use ligar_nf (corrigir-medicoes)")
 
 
 def _classificar_cancelamento(item: dict, d: dict, m, existentes: dict, grupos: dict) -> dict:
@@ -817,19 +876,30 @@ def _vincular_nfs(conn, usuario_id: int, medicao_id: int, d: dict, contrato_id: 
     Faltando qualquer uma, nenhuma entra (revisor da #259): uma nota vinculada que cobre so' parte (medicao em duas
     notas, padrao MT-388, com uma fora do CSV) ficaria ligada sem nunca fechar, porque a sincronizacao com o RM so'
     recebe a medicao cujas notas vigentes cobrem o valor (issue #714). A medicao fica protocolada sem nota, e a nota
-    segue no a receber pelo centro de custo, como hoje."""
+    segue no a receber pelo centro de custo, como hoje. A conferencia e' `_conferir_nfs`, a mesma do ensaio."""
     from app import sincronizacao_rm   # import local: importa medicoes e notas
     if not d["nfs"]:
         return "", False
     rotulo = "/".join(d["nfs"])
+    notas, motivo = _conferir_nfs(conn, d, contrato_id, coligada, mapa)
+    if motivo:
+        return f"; NF {rotulo} não vinculada ({motivo})", False
+    for n in notas:
+        sincronizacao_rm.alocar(conn, usuario_id, n["id"], medicao_id, "manual", None, "carga_historico")
+    return f"; NF {rotulo} vinculada", True
+
+
+def _conferir_nfs(conn, d: dict, contrato_id: int, coligada: int | None, mapa: tuple) -> tuple[list, str | None]:
+    """As notas do RM que a linha nova `d` vai ligar, ou o motivo de nenhuma ligar (as regras de `_vincular_nfs`). So'
+    le: o ensaio diz por ela o que a gravacao vai fazer."""
     if coligada is None:
-        return f"; NF {rotulo} não vinculada (empresa do contrato sem coligada no RM)", False
+        return [], "empresa do contrato sem coligada no RM"
     _, por_centro, por_coligada = mapa
     centros = {cc for (col, cc), donos in por_centro.items() if col == coligada and contrato_id in donos}
     # Contrato sem centro so' se identifica pela coligada quando ela isola a obra (consorcio: uma coligada, um
     # contrato), como na diretoria; na Lotufo (muitas obras, uma coligada) nao ha' como saber de que obra e' a NF
     if not centros and por_coligada.get(coligada) != [contrato_id]:
-        return f"; NF {rotulo} não vinculada (o contrato não tem centro de custo do RM no cadastro)", False
+        return [], "o contrato não tem centro de custo do RM no cadastro"
     achadas, problemas = [], []
     for nf in d["nfs"]:
         numero = _numero_nf(nf)
@@ -855,14 +925,12 @@ def _vincular_nfs(conn, usuario_id: int, medicao_id: int, d: dict, contrato_id: 
         else:
             achadas.append(notas[0])
     if problemas:
-        return f"; NF {rotulo} não vinculada ({'; '.join(problemas)})", False
-    valor = conn.execute("SELECT COALESCE(valor_atestado_centavos, valor_protocolado_centavos) FROM medicoes "
-                         "WHERE id=?", (medicao_id,)).fetchone()[0]
+        return [], "; ".join(problemas)
+    # o valor com que a medicao nova nasce (`_criar`): o aprovado, senao o pedido
+    valor = d["valor_aprovado"] if d["valor_aprovado"] is not None else d["valor_pedido"]
     soma = sum(n["valor_centavos"] for n in achadas)
     # Sem tolerancia: a de R$ 1,00 (issue #35) e' do pagamento do titulo, nao da nota que fatura a medicao
     if soma < valor:
-        return (f"; NF {rotulo} não vinculada (as notas somam {dinheiro.format_brl(soma)} e a medição vale "
-                f"{dinheiro.format_brl(valor)}: falta nota no CSV)"), False
-    for n in achadas:
-        sincronizacao_rm.alocar(conn, usuario_id, n["id"], medicao_id, "manual", None, "carga_historico")
-    return f"; NF {rotulo} vinculada", True
+        return [], (f"as notas somam {dinheiro.format_brl(soma)} e a medição vale {dinheiro.format_brl(valor)}: "
+                    "falta nota no CSV")
+    return achadas, None
