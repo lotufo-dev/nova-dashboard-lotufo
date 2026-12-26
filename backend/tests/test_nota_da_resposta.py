@@ -864,3 +864,49 @@ def test_nota_de_uma_metade_vale_tambem_no_mes_que_mostra_as_duas_em_linhas_sepa
     conn.commit()
     assert notas.a_validar(conn, reaj) == []
     assert _da_vez(conn, exe)[:3] == _da_vez(conn, reaj)[:3] == ("Envio da nota", "lotufo", "enviar_nota")
+
+
+@pytest.mark.parametrize("saida", ["reenvio", "por fora em outro dia", "versao nova por fora no mesmo dia"])
+def test_nota_que_nao_se_valida_volta_ao_faturamento_quando_o_espelho_sai_de_novo(conn, integra, _texto, sim, saida):
+    """Uma das notas chegou com o valor errado (grupo 3) e o "Validar" recusa todas: a vez e' da Lotufo, do dia em que
+    chegaram, ate' pedir outra. Com o espelho mandado de novo ao faturamento, quem age e' ele, desde o novo envio, ate'
+    chegar outra nota. Sem nota errada, as que chegaram seguem com a Lotufo mesmo com o espelho mandado de novo."""
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid)
+    conn.execute("UPDATE envios SET enviado_em='2026-07-01 14:00:00'")
+    conn.execute("UPDATE espelhos SET criado_em='2026-07-01 13:00:00'")
+    conn.commit()
+    _texto(_nota_como(saidas[0], 2224))
+    _resposta(sim, anexos=("NFS 2224.pdf",), nome="001")
+    respostas_orgao.ler(conn, U)
+    _texto(_nota_como(saidas[1], 3102))
+    _resposta(sim, conteudo=PDF + b"%outra", nome="002")
+    respostas_orgao.ler(conn, U)
+    conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-06 14:00:00' WHERE nome LIKE 'NFS%'")
+    errada, certo = conn.execute("SELECT n.id, n.valor_pdf_centavos FROM notas_fiscais n JOIN medicao_documentos d "
+                                 "ON d.id=n.documento_id WHERE d.nome='NFS 3102.pdf'").fetchone()
+    conn.execute("UPDATE notas_fiscais SET valor_pdf_centavos=valor_pdf_centavos+900 WHERE id=?", (errada,))
+    conn.commit()
+    assert sorted(x["grupo"] for x in notas.a_validar(conn, mid)) == [1, 3]
+    with pytest.raises(notas.NaoSegue):
+        notas.validar(conn, U, mid)
+    assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-06")
+    desde = "2026-07-06" if saida == "versao nova por fora no mesmo dia" else "2026-07-08"
+    if saida == "reenvio":
+        eid = _envio_do_espelho(conn, mid)
+        conn.execute("UPDATE envios SET enviado_em='2026-07-08 14:00:00' WHERE id=?", (eid,))
+    else:
+        conn.execute("UPDATE espelhos SET criado_em=?, envio_externo_em=?, envio_externo_registrado_em='2026-07-08 14:00:00', "
+                     "envio_externo_por=1 WHERE situacao='vigente'",
+                     ("2026-07-06 18:00:00" if desde == "2026-07-06" else "2026-07-01 13:00:00", desde))
+    conn.commit()
+    assert _da_vez(conn, mid) == ("Notas", "faturamento", None, desde)
+    # chegou outra nota: a vez volta, do dia dela, ainda que a errada continue na medicao
+    conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-09 14:00:00' WHERE nome='NFS 2224.pdf'")
+    conn.commit()
+    assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-09")
+    conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-06 14:00:00' WHERE nome='NFS 2224.pdf'")
+    conn.execute("UPDATE notas_fiscais SET valor_pdf_centavos=? WHERE id=?", (certo, errada))
+    conn.commit()
+    assert [x["grupo"] for x in notas.a_validar(conn, mid)] == [1, 1]
+    assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-06")

@@ -493,18 +493,32 @@ def a_validar(conn, medicao_id: int) -> list[dict]:
 def a_validar_desde(conn) -> dict[int, str]:
     """As medicoes com o espelho enviado ou a nota emitida em que alguma nota espera o "Validar" (`a_validar`), cada uma
     com o carimbo do PDF que chegou primeiro entre as que esperam: desde quando a vez e' da Lotufo. Com o espelho so'
-    gerado, a vez ja' e' dela, no passo Espelhos."""
+    gerado, a vez ja' e' dela, no passo Espelhos. Com nota do grupo 3 o "Validar" recusa todas: se o espelho saiu de novo
+    ao faturamento (o "Reenviar" ou a versao nova), a vez e' de quem emite a nota, e so' a que chegar depois disso conta."""
     out = {}
-    for (mid,) in conn.execute(
-            "SELECT DISTINCT a.medicao_id FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id "
+    for mid, estado in conn.execute(
+            "SELECT DISTINCT a.medicao_id, m.estado FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id "
             "JOIN medicoes m ON m.id=a.medicao_id WHERE m.estado IN ('espelho_enviado','nota_emitida') "
             "AND a.desfeita_em IS NULL AND n.documento_id IS NOT NULL").fetchall():
-        esperam = [x["nota_id"] for x in a_validar(conn, mid)]
-        if esperam:
-            out[mid] = conn.execute(
-                "SELECT MIN(d.criado_em) FROM notas_fiscais n JOIN medicao_documentos d ON d.id=n.documento_id "
-                f"WHERE n.id IN ({','.join('?' * len(esperam))})", esperam).fetchone()[0]
+        esperam = a_validar(conn, mid)
+        chegadas = [conn.execute("SELECT d.criado_em FROM notas_fiscais n JOIN medicao_documentos d ON d.id=n.documento_id "
+                                 "WHERE n.id=?", (x["nota_id"],)).fetchone()[0] for x in esperam]
+        if estado == "espelho_enviado" and any(x["grupo"] == 3 for x in esperam):
+            chegadas = [em for em in chegadas if not _espelho_saiu_depois(conn, mid, em)]
+        if chegadas:
+            out[mid] = min(chegadas)
     return out
+
+
+def _espelho_saiu_depois(conn, medicao_id: int, chegou_em: str) -> bool:
+    """O espelho foi ao faturamento depois do carimbo `chegou_em`: pelo sistema (a hora do e-mail) ou por fora (issue
+    #798: o dia informado e' posterior, ou a versao enviada foi gerada depois)."""
+    return conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM envio_medicoes em JOIN envios v ON v.id=em.envio_id WHERE em.medicao_id=:m "
+        "AND v.tipo='espelho' AND v.enviado_em > :em) OR EXISTS (SELECT 1 FROM espelho_medicoes em JOIN espelhos e "
+        "ON e.id=em.espelho_id WHERE em.medicao_id=:m AND e.situacao='vigente' AND e.envio_externo_em IS NOT NULL "
+        "AND (e.envio_externo_em > :dia OR e.criado_em > :em))",
+        {"m": medicao_id, "em": chegou_em, "dia": medicoes._dia(chegou_em).isoformat()}).fetchone()[0] == 1
 
 
 def nao_segue(estado: str) -> str:

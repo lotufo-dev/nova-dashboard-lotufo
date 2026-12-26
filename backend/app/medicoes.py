@@ -1813,8 +1813,10 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
         partes = ([par] if par else []) + [[m] for m in ms if m not in par]
         for p in partes:
             principal = p[0]
-            # a revisao por enviar e a nota que espera o "Validar" contam do dia em que a vez voltou a' Lotufo
-            voltas = [max(filter(None, (marco(m), _dia(m["volta"]["em"])))) for m in p if m["volta"]]
+            # a vez que voltou a' Lotufo conta do dia da volta: o da chegada da nota que espera o "Validar", mesmo com o
+            # espelho mandado de novo depois dela; o do registro da revisao, nunca antes do ultimo envio
+            voltas = [_dia(m["volta"]["em"]) if m["volta"]["passo"] == PASSO_NOTAS
+                      else max(filter(None, (marco(m), _dia(m["volta"]["em"])))) for m in p if m["volta"]]
             datas = voltas or [d for d in (marco(m) for m in p) if d]
             valores = [m["valor_centavos"] for m in p if m["valor_centavos"] is not None]
             d = min(datas) if datas else None
