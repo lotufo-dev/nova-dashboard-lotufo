@@ -866,6 +866,14 @@ def protocolado_das_competencias(conn, competencias, contratos_ids=None) -> dict
     return soma
 
 
+def protocolado_das_medicoes(conn, ids: set[int]) -> int:
+    """O protocolado de um conjunto de medicoes, na cota: as mesmas linhas que `protocolado_das_competencias` soma."""
+    if not ids:
+        return 0
+    with db.leitura(conn):
+        return sum(x["protocolado_centavos"] for x in _linhas_das_medicoes(conn) if x["medicao_id"] in ids)
+
+
 # A situacao de uma medicao na linha do Fechamento (selo): antes do protocolo, "Aprovada, sem protocolo" ou "Em analise
 # no orgao" (nao dizem nada do recebido: saem tambem com a trava); depois, a do dinheiro, so' com o total liberado
 SITUACOES_ANTES_DO_PROTOCOLO = ("aprovada_sem_protocolo", "em_analise")

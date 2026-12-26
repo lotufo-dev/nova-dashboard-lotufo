@@ -38,7 +38,8 @@ export type PainelInicio = {
   competencia: string;
   /** `parcial`: falta a medicao de obra que devia medir no mes; vem sem a referencia. */
   medido: { valor_centavos: number; anterior: Referencia; parcial?: boolean };
-  protocolado: { valor_centavos: number; anterior: (NonNullable<Referencia> & { ate: string }) | null };
+  /** `sem_envio_centavos`: o que o Fechamento soma a mais, das obras sem o passo "Envio da nota". */
+  protocolado: { valor_centavos: number; anterior: (NonNullable<Referencia> & { ate: string }) | null; sem_envio_centavos?: number };
   obras: { protocoladas: number; ativas: number; percentual_por_mil: number | null };
 };
 export type VencimentosDaInicio = {
@@ -209,7 +210,10 @@ function NumerosDoMes({ p, ir }: { p: PainelInicio; ir: Ir }) {
         apoio={p.medido.parcial ? "parcial · falta obra a medir"
           : <Variacao atual={p.medido.valor_centavos} referencia={p.medido.anterior} competencia={p.competencia} />} />
       <CartaoNumero solto={false} rotulo={`Protocolado de ${mes}`} valor={<NumeroQueConta valor={p.protocolado.valor_centavos} formatar={brl} chave="inicio-protocolado" />} para={{ tela: "financeiro", aba: "fechamento" }} busca={{ mes: p.competencia }} ir={ir}
-        apoio={<Variacao atual={p.protocolado.valor_centavos} referencia={p.protocolado.anterior} competencia={p.competencia} ate={p.protocolado.anterior?.ate} />} />
+        apoio={<>
+          <Variacao atual={p.protocolado.valor_centavos} referencia={p.protocolado.anterior} competencia={p.competencia} ate={p.protocolado.anterior?.ate} />
+          {p.protocolado.sem_envio_centavos ? <span className="k-numero__apoio">no Financeiro, mais {brl(p.protocolado.sem_envio_centavos)} de obra sem envio da nota</span> : null}
+        </>} />
       <CartaoNumero solto={false} rotulo={`Obras com a medição de ${mes} protocolada`} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}
         valor={<>{o.protocoladas.toLocaleString("pt-BR")} <span className="k-numero__unidade">de {o.ativas.toLocaleString("pt-BR")} obras</span></>}
         apoio={<>

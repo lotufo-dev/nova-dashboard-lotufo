@@ -252,7 +252,8 @@ def test_protocolado_e_o_acumulado_do_resumo_com_a_mesma_altura(cenario):
     _no_mes(c, alfa, 7, "protocolada", 10_000, "2026-08", protocolo="2026-09-15")          # depois da altura: fora
     p = inicio.painel(c, HOJE)
     assert p["protocolado"] == {"valor_centavos": 65_003,
-                                "anterior": {"competencia": "2026-08", "ate": "2026-09-09", "valor_centavos": 20_000}}
+                                "anterior": {"competencia": "2026-08", "ate": "2026-09-09", "valor_centavos": 20_000},
+                                "sem_envio_centavos": 0}
     assert p["etapas"] == {"em_analise_centavos": 3_500, "boletim_centavos": 4_501, "protocolado_centavos": 65_003}
     # a mesma conta da pagina Resumo das medicoes, na mesma competencia
     r = resumo_medicoes.resumo(c, HOJE)
@@ -263,6 +264,38 @@ def test_protocolado_e_o_acumulado_do_resumo_com_a_mesma_altura(cenario):
     assert r["medido"]["valor_centavos"] == p["medido"]["valor_centavos"] == 74_004
 
 
+def test_protocolado_diz_o_que_o_fechamento_soma_da_obra_sem_o_envio_da_nota(cenario):
+    """O cartao abre o Fechamento do mes: o numero da Inicio mais `sem_envio_centavos` e' o protocolado que ele mostra.
+    Na obra sem o passo "Envio da nota", a nota emitida conta la' (docs/adr/0006), recebida ou nao. Cota de 50% e centavo
+    impar; a nota emitida da obra COM o passo ainda nao conta em nenhum dos dois."""
+    from app import fechamento
+    c, a = cenario
+    sem_envio = _obra_de(c, "orgao_b", "Órgão B", "prefeitura", "CT 11/2025")
+    c.execute("UPDATE contratos SET passos_medicao=?, percentual_direito_bp=5000 WHERE id=?",
+              ('["planilha","analise","espelhos","notas","pagamento"]', sem_envio))
+
+    def com_nota(cid, numero, estado, valor, **extra):
+        mid = _no_mes(c, cid, numero, estado, valor, "2026-09", nota_emitida_em="2026-10-05", **extra)
+        nota = c.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, emissao, valor_centavos, situacao, codtmv) "
+                         "VALUES (1, ?, ?, '2026-10-05', ?, 'ativa', '2.2.01')", (mid, str(mid), valor)).lastrowid
+        c.execute("INSERT INTO nf_alocacoes (nota_id, medicao_id, valor_alocado_centavos, origem) VALUES (?, ?, ?, 'manual')",
+                  (nota, mid, valor))
+        c.commit()
+
+    def confere():
+        p = inicio.painel(c, HOJE)["protocolado"]
+        [mes] = [m for m in fechamento.fechamento(c, HOJE)["meses"] if m["competencia"] == "2026-09"]
+        assert p["valor_centavos"] + p["sem_envio_centavos"] == mes["protocolado_centavos"]
+        return p["valor_centavos"], p["sem_envio_centavos"]
+    com_nota(a, 1, "protocolada", 70_001, protocolo="2026-10-06")
+    com_nota(a, 2, "nota_emitida", 9_999)
+    assert confere() == (70_001, 0)
+    com_nota(sem_envio, 1, "nota_emitida", 100_001)
+    assert confere() == (70_001, 50_001)
+    com_nota(sem_envio, 2, "recebida", 30_003)
+    assert confere() == (70_001, 65_003)
+
+
 def test_protocolado_sem_lastro_na_referencia_fica_sem_variacao(cenario):
     # na referencia, a medicao protocolada sem a data do protocolo nao da' para situar no dia de corte: sem lastro, sem
     # variacao. Ate' hoje, o estado basta: a protocolada sem data conta no numero
@@ -270,7 +303,7 @@ def test_protocolado_sem_lastro_na_referencia_fica_sem_variacao(cenario):
     _no_mes(c, cid, 1, "protocolada", 8_000, "2026-08")
     _no_mes(c, cid, 2, "protocolada", 5_000, "2026-09")
     p = inicio.painel(c, HOJE)
-    assert p["protocolado"] == {"valor_centavos": 5_000, "anterior": None}
+    assert p["protocolado"] == {"valor_centavos": 5_000, "anterior": None, "sem_envio_centavos": 0}
     assert p["meses"][-2] == {"competencia": "2026-08", "medido_centavos": 8_000, "protocolado_centavos": 8_000}
 
 

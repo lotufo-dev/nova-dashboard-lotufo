@@ -185,6 +185,12 @@ describe("Início no kit", () => {
     expect(ir.mock.calls[0][0]).toEqual({ tela: "financeiro", aba: "fechamento" });
   });
 
+  it("o Protocolado diz o que o Financeiro soma a mais, da obra sem envio da nota", async () => {
+    await abrir(OPERA, {}, LISTA, AVISOS, { ...painel(), protocolado: { valor_centavos: 0, anterior: null, sem_envio_centavos: 56_789_013 } });
+    expect(limpo(screen.getByRole("link", { name: /Protocolado de outubro/ })))
+      .toBe("Protocolado de outubroR$ 0,00no Financeiro, mais R$ 567.890,13 de obra sem envio da nota");
+  });
+
   it("o medido do mês que ainda se mede diz que é parcial, sem subiu nem caiu", async () => {
     await abrir(OPERA, {}, LISTA, AVISOS, { ...painel(), medido: { valor_centavos: 0, anterior: null, parcial: true } });
     expect(limpo(screen.getByRole("link", { name: /Medido de outubro/ }))).toBe("Medido de outubroR$ 0,00parcial · falta obra a medir");

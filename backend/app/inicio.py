@@ -217,6 +217,17 @@ def vencimentos(conn, hoje: datetime.date, fila: list[dict] | None = None) -> di
             "limites": {"critico_ate_dias": VENCIMENTO_CRITICO_DIAS, "breve_ate_dias": VENCIMENTO_BREVE_DIAS}}
 
 
+def _protocolado_sem_envio(conn, partes: list[dict], hoje: datetime.date) -> int:
+    """O que o Fechamento soma no protocolado da competencia e o cartao da Inicio nao: as notas das medicoes da obra sem o
+    passo "Envio da nota" (docs/adr/0006), que a selecao do protocolado acumulado (`resumo_medicoes.ja_protocolada`) deixa
+    de fora. O cartao abre o Fechamento e diz a diferenca. Contar essas medicoes no proprio numero muda tambem o Resumo
+    das medicoes e espera decisao do dono (docs/backlog.md, 30/11/2026)."""
+    from app import resumo_medicoes      # import tardio: `resumo_medicoes` importa este modulo (`CICLO`)
+    return fechamento.protocolado_das_medicoes(conn, {
+        p["id"] for p in partes if p["etapa"] in ("nota", "recebido") and all(e["etapa"] != "protocolado" for e in p["etapas"])
+        and not resumo_medicoes.ja_protocolada(p, hoje, hoje)})
+
+
 def _numeros(conn, hoje: datetime.date) -> dict:
     """Os cinco blocos de dinheiro, de um retrato so' do banco (ver o texto do modulo)."""
     from app import resumo_medicoes      # import tardio: `resumo_medicoes` importa este modulo (`CICLO`)
@@ -236,7 +247,8 @@ def _numeros(conn, hoje: datetime.date) -> dict:
                    "anterior": None if parcial else _referencia_do_medido(medido, anterior)},
         "protocolado": {"valor_centavos": protocolado[competencia],
                         "anterior": {"competencia": anterior, "ate": altura["ate"], "valor_centavos": referencia}
-                        if referencia else None},
+                        if referencia else None,
+                        "sem_envio_centavos": _protocolado_sem_envio(conn, partes[competencia], hoje)},
         "por_contratante": _por_contratante(conn, competencia),
         "obras": _obras(conn, partes[competencia], hoje, competencia),
         "etapas": {"em_analise_centavos": etapas["em_analise"], "boletim_centavos": etapas["boletim"],

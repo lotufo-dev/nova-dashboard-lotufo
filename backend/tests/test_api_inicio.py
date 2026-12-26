@@ -102,7 +102,7 @@ def test_painel_do_inicio(client_admin):
     p = r.json()
     # issue #947: os vencimentos, o sexto bloco, saem com os avisos (`/api/inicio?vencimentos=1`)
     assert set(p) == {"hoje", "competencia", "medido", "protocolado", "por_contratante", "obras", "etapas", "meses"}
-    assert set(p["medido"]) == {"valor_centavos", "anterior", "parcial"} and set(p["protocolado"]) == {"valor_centavos", "anterior"}
+    assert set(p["medido"]) == {"valor_centavos", "anterior", "parcial"} and set(p["protocolado"]) == {"valor_centavos", "anterior", "sem_envio_centavos"}
     assert set(p["etapas"]) == {"em_analise_centavos", "boletim_centavos", "protocolado_centavos"}
     assert len(p["meses"]) == 12 and p["meses"][-1]["competencia"] == p["competencia"]
     assert p["obras"]["ativas"] == 1
