@@ -276,7 +276,7 @@ function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera:
   );
   return (
     <CartaoTabela id="in-planilhas" titulo={`Planilhas e cartas de ${mes}`} linha={conta} colunas={["Obra", "Situação", "Sem movimentação"]}
-      linhas={faltam.length} chave="planilhas" abertos={abertos} vazio="Nenhuma planilha ou carta a enviar.">
+      linhas={faltam.length} chave="planilhas" abertos={abertos} vazio="Nenhuma obra por enviar.">
       {vis.map(l => {
         const nao = l.medicao_id === null;
         return (

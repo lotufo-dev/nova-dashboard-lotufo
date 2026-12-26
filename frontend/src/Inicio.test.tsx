@@ -237,7 +237,7 @@ describe("Início no kit", () => {
     lista.planilhas = { obras: 5, obras_enviaram: 4, esperam: [{ passo: 2, obras: 1 }] };       // a quinta não tem o passo da planilha
     await abrir(OPERA, {}, lista);
     expect(limpo(regiao(/^Planilhas e cartas de novembro/)))
-      .toBe("Planilhas e cartas de novembro4 de 5 obras enviaram · 1 espera o boletimNenhuma planilha ou carta a enviar.");
+      .toBe("Planilhas e cartas de novembro4 de 5 obras enviaram · 1 espera o boletimNenhuma obra por enviar.");
     cleanup();
     // cada obra pelo passo da vez dela: só a que tem o passo do boletim espera o boletim
     lista.planilhas = { obras: 9, obras_enviaram: 1, esperam: [{ passo: 2, obras: 2 }, { passo: 3, obras: 3 }, { passo: 4, obras: 1 }, { passo: 5, obras: 1 }, { passo: 6, obras: 1 }] };
@@ -248,7 +248,16 @@ describe("Início no kit", () => {
     // os segundos do deploy: o servidor antigo ainda não manda a conta, e a tela a deixa fora em vez de inventar
     delete lista.planilhas;
     await abrir(OPERA, {}, lista);
-    expect(limpo(regiao(/^Planilhas e cartas de novembro/))).toBe("Planilhas e cartas de novembroNenhuma planilha ou carta a enviar.");
+    expect(limpo(regiao(/^Planilhas e cartas de novembro/))).toBe("Planilhas e cartas de novembroNenhuma obra por enviar.");
+  });
+
+  it("a revisão por enviar fica em Medições, e o cartão das planilhas não diz que não há planilha a enviar", async () => {
+    const lista = structuredClone(LISTA);
+    lista.grupos[0].linhas = [{ ...lista.grupos[0].linhas[0], competencia: lista.em_trabalho, com_quem: "lotufo", acao: "enviar_revisao" }];
+    lista.planilhas = { obras: 5, obras_enviaram: 5, esperam: [] };
+    await abrir(OPERA, {}, lista);
+    expect(limpo(regiao(/^Medições/))).toContain("Enviar revisão");
+    expect(limpo(regiao(/^Planilhas e cartas de novembro/))).toBe("Planilhas e cartas de novembro5 de 5 obras enviaramNenhuma obra por enviar.");
   });
 
   it("A conferir: o processo do SIGA sem medição e o aviso da Lotufo que não tem lugar na página", async () => {
