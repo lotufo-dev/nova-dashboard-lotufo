@@ -412,6 +412,35 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     expect(screen.queryByRole("button", { name: "Registrar nota" })).toBeNull();
   });
 
+  it("o arquivo já anexado só pede os dados outra vez quando o servidor diz; no par, vão para a metade que o tem", async () => {
+    api.mockImplementation((_url: string, opts?: { method?: string }) => Promise.resolve(opts?.method === "POST"
+      ? { nota_id: 5, conferencia: [], faltam: 0, estado: "nota_emitida", medicao_id: 4 } : comNota({ leitura: null }, { anexar_de_novo: true })));
+    apiForm.mockResolvedValueOnce({ ...SEM_LEITURA, repetido: true, digitar_de_novo: false });
+    montar(<Notas medicao={medicao} podeEditar feito nomes={{ 4: "Execução" }} aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("scan.pdf")]);
+    expect(await screen.findByText("Arquivo já anexado a esta medição")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Registrar nota" })).toBeNull();
+    // o aviso pede os dois PDFs: um formulário por vez, e o segundo se abre pelo botão da linha dele
+    for (const id of [9, 10]) apiForm.mockResolvedValueOnce({ ...SEM_LEITURA, documento_id: id, repetido: true, digitar_de_novo: true, medicao_id: 4 });
+    soltarEm(document, [pdf("scan 1.pdf"), pdf("scan 2.pdf")]);
+    const digitar = async (nome: RegExp, numero: string) => {
+      const item = (await screen.findByText(nome)).closest("li")!;
+      fireEvent.change(within(item).getByLabelText(/Número da nota/), { target: { value: numero } });
+      fireEvent.change(within(item).getByLabelText(/Emissão/), { target: { value: "2026-09-14" } });
+      fireEvent.input(within(item).getByLabelText(/Valor bruto/), { target: { value: "1" }, inputType: "insertText", data: "1" });
+      fireEvent.click(within(item).getByRole("button", { name: "Registrar nota" }));
+      expect(await screen.findByText(`Nota ${numero} registrada manualmente e vinculada (Execução); medição em Nota emitida`)).toBeTruthy();
+    };
+    await digitar(/^scan 1\.pdf: o PDF não tem texto/, "155");
+    fireEvent.click(await screen.findByRole("button", { name: "Informar número, data e valor" }));
+    await digitar(/^scan 2\.pdf: o PDF não tem texto/, "154");
+    expect(screen.queryByRole("button", { name: "Informar número, data e valor" })).toBeNull();
+    const posts = api.mock.calls.filter(c => (c[1] as { method?: string } | undefined)?.method === "POST");
+    expect(posts.map(c => [c[0], JSON.parse((c[1] as { body: string }).body).documento_id])).toEqual([
+      ["/api/medicoes/4/notas/manual", 9], ["/api/medicoes/4/notas/manual", 10]]);
+  });
+
   it("em consórcio a tela pergunta quem emitiu: a de outra empresa fica só como arquivo; a da Lotufo é registrada", async () => {
     apiForm.mockResolvedValue(SEM_LEITURA);
     api.mockImplementation((_url: string, opts?: { method?: string }) => Promise.resolve(opts?.method === "POST"

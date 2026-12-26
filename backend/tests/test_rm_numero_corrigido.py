@@ -6,10 +6,10 @@ import json
 
 import pytest
 
-from app import a_receber, auditoria, avisos, correcao_medicoes, espelhos, fechamento, medicoes, notas, protocolo, sincronizacao_rm
+from app import a_receber, auditoria, auth, avisos, correcao_medicoes, espelhos, fechamento, medicoes, notas, protocolo, sincronizacao_rm
 from tests.conftest import _pdf_com_texto
 from tests.test_nota_partilhada import _liberar
-from tests.test_notas import _nota_como, _texto                                  # noqa: F401
+from tests.test_notas import _nota_como, _texto, integra, par_integra            # noqa: F401
 from tests.test_rm import _baixa, _nf, _obra_com_centro, conn, espelho_consorcio  # noqa: F401
 from tests.test_rm import _enviar_espelho, _medicao
 from tests.test_rm_excluidos import _rodada
@@ -17,7 +17,15 @@ from tests.test_rm_uma_obra_nao_para_as_outras import _dia, _protocolar, obra_pr
 
 VALOR = 71919073                       # centavo impar, o do espelho da `obra_propria`
 USUARIO = {"id": 1, "email": "u@l.com"}
+ADMIN = {**USUARIO, "perfil": "admin"}
 EMISSAO = "2026-07-15T00:00:00-04:00"  # a data que o PDF de `_nota_como` traz
+
+
+@pytest.fixture
+def usuario(conn):  # noqa: F811
+    """Quem as fixtures de `test_notas` esperam, neste banco."""
+    auth.criar_usuario(conn, "U", "u@l.com", "senha-forte-123", "engenharia")
+    return USUARIO
 
 
 def _lancada(idmov, numero, **extra):
@@ -505,3 +513,90 @@ def test_pdf_anexado_nas_duas_medicoes_a_nota_fica_na_que_sobra_quando_o_dono_a_
     assert (_de(conn, mid), _de(conn, outra), _avisos(conn, mid)) == ([(7, "pdf")], [], [])
     assert conn.execute("SELECT documento_id FROM notas_fiscais WHERE idmov=7").fetchone()[0] == doc
     assert medicoes.detalhe(conn, mid)["estado"] == "recebida" and _dinheiro(conn, mid) == (VALOR, VALOR, 0)
+
+
+# ------------------------------------------------------------------ a nota digitada (PDF que o sistema nao le)
+
+def _soltar_escaneada(conn, mid, texto, numero, folha=""):
+    """Solta na area de envio da pagina um PDF sem texto; o mesmo arquivo para o mesmo numero e `folha`."""
+    texto("")
+    return notas.anexar_no_par(conn, ADMIN, mid, _pdf_com_texto(f"imagem {numero} {folha}"), f"imagem {numero}.pdf")
+
+
+def _digitar(conn, r, numero, valor):
+    """O que a tela faz com a resposta do anexo: abre o formulario, e a pessoa digita os dados da nota."""
+    assert not r["repetido"] or r["digitar_de_novo"], "a tela diria que o arquivo ja' esta' anexado, e pararia ai'"
+    return notas.registrar_manual(conn, ADMIN, r["medicao_id"], r["documento_id"], numero, "2026-07-15", valor)
+
+
+@pytest.mark.parametrize("ordem", [(0, 1), (1, 0)], ids=["a primeira antes", "a segunda antes"])
+def test_nota_digitada_com_o_numero_da_vizinha_se_acerta_digitando_de_novo(conn, tmp_path, espelho_consorcio, _texto, ordem):  # noqa: F811
+    mid, numeros = espelho_consorcio, (3106, 3107)
+    saidas = _saidas_da_empresa(conn, mid)
+    for s, n in zip(saidas, numeros):
+        r = _soltar_escaneada(conn, mid, _texto, n)
+        assert not r["digitar_de_novo"]                      # arquivo novo: a tela ja' abre o formulario
+        _digitar(conn, r, n, s["valor"])
+    assert not _soltar_escaneada(conn, mid, _texto, 3106)["digitar_de_novo"]                # registrada, e nada a acertar
+    _rodada(conn, tmp_path, _duas(conn, mid, 3107)[:1], [])
+    _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
+    assert _avisos(conn, mid) == ["nota 3106 já está no RM, mas com o PDF da nota 3107: anexe de novo o PDF de cada uma na "
+                                  "medição dela"]
+    assert notas.a_validar(conn, mid) == []
+    for i in ordem:
+        _digitar(conn, _soltar_escaneada(conn, mid, _texto, numeros[i]), numeros[i], saidas[i]["valor"])
+    if ordem == (1, 0):                                     # a primeira so' se acerta quando chega a vez dela
+        assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE acao='nota.juntada'").fetchone()[0] == 1
+    for _ in range(2):                                      # na hora, e a leitura do RM nao muda nada
+        assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
+        assert _avisos(conn, mid) == [] and notas.a_validar(conn, mid) == [] and notas.faltam(conn, mid) == 0
+        assert not notas.pede_o_pdf_de_novo(conn, mid) and len(protocolo._docs_nota(conn, [mid])) == 2
+        _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
+    assert auditoria.verificar_cadeia(conn)
+
+
+def test_valor_digitado_errado_o_aviso_diz_quem_o_disse_e_digitar_de_novo_acerta(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    mid, _ = obra_propria
+    _digitar(conn, _soltar_escaneada(conn, mid, _texto, 3106), 3106, 7191907)
+    _protocolar(conn, mid, "2026-07-20")
+    for numero in (3160, 3106):
+        _rodada(conn, tmp_path, [_lancada(7, numero)], [_aberto(1, 7)])
+    assert _avisos(conn, mid) == ["nota 3106 está no RM por R$ 719.190,73, e foi digitada aqui por R$ 71.919,07: confira o valor "
+                                  "no RM; se o de lá está certo, anexe de novo o PDF aqui e digite esse valor"]
+    _digitar(conn, _soltar_escaneada(conn, mid, _texto, 3106), 3106, VALOR)
+    assert _ativas(conn) == [(7, "confirmada", True)] and _avisos(conn, mid) == []
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
+    assert medicoes.detalhe(conn, mid)["estado"] == "recebida" and _dinheiro(conn, mid) == (VALOR, VALOR, 0)
+
+
+@pytest.mark.parametrize("arquivo", ["o mesmo", "outro", "o mesmo, que ja' estava nas duas metades"])
+def test_no_par_a_nota_digitada_de_novo_volta_para_a_metade_dela(conn, tmp_path, par_integra, _texto, arquivo):  # noqa: F811
+    """A area de envio do par fica no reajuste. A nota da medicao entrou no RM com o numero da do reajuste; desligada de la'
+    pelo dono, o PDF dela, solto na area do par e digitado, entra na medicao, e nao no reajuste."""
+    exe, reaj, s_exe, (s_reaj,) = par_integra
+    v1, v2 = s_exe[0]["valor"], s_reaj["valor"]
+    for n, v, metade in ((3106, v1, exe), (3107, v2, reaj)):
+        assert _digitar(conn, _soltar_escaneada(conn, reaj, _texto, n), n, v)["medicao_id"] == metade
+
+    def nf(idmov, numero, valor):
+        return _nf(idmov, valor / 100, coligada=1, numero=f"{numero:09d}", centro_custo="5.001.001", emissao=EMISSAO)
+    _rodada(conn, tmp_path, [nf(7, 3107, v1)], [])
+    certas = [nf(7, 3106, v1), nf(8, 3107, v2)]
+    _rodada(conn, tmp_path, certas, [])
+    assert "a correção de cadastro do dono a desliga de lá" in _avisos(conn, exe)[0]
+    _desligar(conn, reaj, 3106)
+    if "duas" in arquivo:
+        notas.anexar_pdf(conn, ADMIN, reaj, _pdf_com_texto("imagem 3106 "), "imagem 3106.pdf")
+    for n, v, metade in ((3107, v2, reaj), (3106, v1, exe)):
+        assert _digitar(conn, _soltar_escaneada(conn, reaj, _texto, n, "folha nova" if arquivo == "outro" else ""), n, v)["medicao_id"] == metade
+    _rodada(conn, tmp_path, certas, [])
+    assert ([i for i, _ in _de(conn, exe)], [i for i, _ in _de(conn, reaj)]) == ([7], [8])
+    assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
+    assert _avisos(conn, exe) == _avisos(conn, reaj) == []
+
+
+def test_no_par_o_numero_da_outra_nota_digitado_por_engano_continua_recusado(conn, par_integra, _texto):  # noqa: F811
+    exe, reaj, s_exe, (s_reaj,) = par_integra
+    _digitar(conn, _soltar_escaneada(conn, reaj, _texto, 3106), 3106, s_exe[0]["valor"])
+    with pytest.raises(ValueError, match="A nota 3106 já está vinculada a outra medição"):
+        _digitar(conn, _soltar_escaneada(conn, reaj, _texto, 3107), 3106, s_reaj["valor"])

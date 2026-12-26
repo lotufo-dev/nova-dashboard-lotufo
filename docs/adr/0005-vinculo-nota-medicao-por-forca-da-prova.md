@@ -95,6 +95,8 @@ mesmo valor e um lançamento ativo só, que não está em outra medição nem co
   do PDF não se apaga: fica como substituída, fora de toda conta, com o que ela era na auditoria (`nota.juntada`).
 - O PDF que a pessoa anexa de novo na medição entra no lançamento de hoje, e as duas linhas se juntam na hora, mesmo
   com o valor diferente do RM: foi a pessoa que o pôs ali.
+- O PDF que o sistema não lê, solto de novo, abre outra vez o formulário de número, data e valor, e a nota digitada se
+  junta na hora como a lida. No par medição e reajuste, ela volta para a metade em que a nota já está.
 - No resto nada se mexe sozinho. A versão que tirava a nota da outra medição quando o vínculo era só pelo valor foi
   descartada: ela trocava o PDF de lugar quando o número errado era o de outra nota nossa, e travava o envio de uma nota
   certa. O aviso da medição (`nota_fora_da_medicao`) diz onde a nota está e o que a pessoa faz:

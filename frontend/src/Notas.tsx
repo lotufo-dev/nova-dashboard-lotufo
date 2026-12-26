@@ -41,7 +41,9 @@ type Dados = { esperadas: Esperada[]; notas: NotaVinculada[]; faltam: number;
   anexar_de_novo?: boolean;  // o RM corrigiu o numero da nota: o aviso da medicao pede o PDF de novo, mesmo com tudo anexado
   consorcio?: boolean };     // obra de consorcio: a nota digitada diz quem a emitiu (a da parceira e' so' arquivo)
 type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; numero?: number; avisos?: string[] };
-type Anexado = { documento_id: number; repetido: boolean; leitura: Leitura; nota_id: number | null;
+type Anexado = { documento_id: number; repetido: boolean;
+  digitar_de_novo?: boolean;     // arquivo repetido e sem leitura, cujos dados a pessoa informa outra vez (o aviso o pediu de novo)
+  leitura: Leitura; nota_id: number | null;
   conferencia: Diferenca[]; faltam: number; estado: string;
   // issue #1027: a FRC assinada por fora com outro numero gerou de novo a FRC com o numero dela
   frc_renumerada?: number | null;
@@ -95,8 +97,9 @@ const textoSemSaida = (numero: number | string, d: Diferenca) =>
 const valorDe = (v: number | string | null) => (typeof v === "number" ? brl(v) : v ?? "não lido");
 const pdf = (f: File) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf");
 
-type Linha = { icone: NomeIconeKit; titulo: string; apoio?: string; manual?: number };
-type Manual = { documento_id: number; nome: string; numero: string; emissao: string; valor: string; emissor?: "lotufo" | "outra" };
+type Linha = { icone: NomeIconeKit; titulo: string; apoio?: string; manual?: number; deNovo?: Manual };
+// `medicao_id`: no par, a metade que tem o arquivo
+type Manual = { documento_id: number; medicao_id: number; nome: string; numero: string; emissao: string; valor: string; emissor?: "lotufo" | "outra" };
 type Acao = "manual" | "validar" | "declarar" | "desfazer";
 
 export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFechar, rotulo, comFrc = false, forte = false,
@@ -184,11 +187,14 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     } catch (e) { setRecusa({ onde: qual, texto: mensagemDeErro(e) }); } finally { setAcao(null); }
   };
 
+  const emBranco = (nome: string, r: Anexado): Manual =>
+    ({ documento_id: r.documento_id, medicao_id: r.medicao_id ?? medicao.id, nome, numero: "", emissao: "", valor: "" });
   const descrever = (nome: string, r: Anexado): Linha => {
-    if (r.repetido) return { icone: "info", titulo: "Arquivo já anexado a esta medição", apoio: nome };
+    if (r.repetido && !r.digitar_de_novo) return { icone: "info", titulo: "Arquivo já anexado a esta medição", apoio: nome };
     if (!r.leitura.ok) {
       return r.nota_id === null && r.leitura.motivo !== "fatura"
-        ? { icone: "erro", titulo: `${nome}: ${motivoLeitura(r.leitura.motivo)}: informe número, data e valor`, apoio: "Informar número, data e valor", manual: r.documento_id }
+        ? { icone: "erro", titulo: `${nome}: ${motivoLeitura(r.leitura.motivo)}: informe número, data e valor`,
+            ...(r.digitar_de_novo ? { deNovo: emBranco(nome, r) } : { apoio: "Informar número, data e valor" }), manual: r.documento_id }
         : r.frc_renumerada
           ? { icone: "feito", titulo: `FRC assinada nº ${r.frc_renumerada} anexada; FRC gerada de novo com o nº ${r.frc_renumerada}`, apoio: nome }
           : { icone: "info", titulo: "Anexado como fatura do consórcio", apoio: nome };
@@ -226,9 +232,9 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
         const r = await apiForm<Anexado>(`/api/medicoes/${medicao.id}/notas`, fd);
         novas.push(descrever(arquivo.name, r));
         setLendo(l => l.slice(1));
-        if (!r.repetido && !r.leitura.ok && r.nota_id === null && !comoFrc && !abriu) {
+        if ((!r.repetido || r.digitar_de_novo) && !r.leitura.ok && r.nota_id === null && !comoFrc && !abriu) {
           abriu = true; setTentouManual(false);
-          setManual({ documento_id: r.documento_id, nome: arquivo.name, numero: "", emissao: "", valor: "" });
+          setManual(emBranco(arquivo.name, r));
         }
       }
       await carregar();
@@ -259,7 +265,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     if (primeiro) { document.getElementById(`nota-${primeiro}-${medicao.id}`)?.focus(); return; }
     await agir("manual", async () => {
       const r = await api<{ nota_id: number; conferencia: Diferenca[]; faltam: number; estado: string; medicao_id?: number }>(
-        `/api/medicoes/${medicao.id}/notas/manual`,
+        `/api/medicoes/${m.medicao_id}/notas/manual`,
         { method: "POST", body: JSON.stringify({ documento_id: m.documento_id, numero: Number(m.numero), emissao: m.emissao, valor: m.valor,
           ...(dados?.consorcio ? { emissor: m.emissor } : {}) }) });
       setLinhas(l => [...l.map(x => (x.manual === m.documento_id ? { ...x, manual: undefined } : x)), {
@@ -272,7 +278,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
 
   // obra de consorcio: a nota de outra empresa fica so' como arquivo, e a resposta fica guardada (o PDF para de pedir os dados)
   const guardarDeOutra = (m: Manual) => agir("manual", async () => {
-    await api(`/api/medicoes/${medicao.id}/notas/de-outra-empresa`, { method: "POST", body: JSON.stringify({ documento_id: m.documento_id }) });
+    await api(`/api/medicoes/${m.medicao_id}/notas/de-outra-empresa`, { method: "POST", body: JSON.stringify({ documento_id: m.documento_id }) });
     setLinhas(l => l.filter(x => x.manual !== m.documento_id));
     setManual(null);
     mensagem({ titulo: "Arquivo guardado.", texto: `${m.nome}: nota de outra empresa do consórcio.` });
@@ -539,7 +545,11 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     <div role="status">
       {(linhas.length > 0 || (podeEditar && manual && !manualNaLista)) && (
         <ul className="k-lista k-lista--compacta">
-          {linhas.map((l, i) => itemLinha(l, i, podeEditar && manual && l.manual === manual.documento_id ? formManual(manual) : undefined))}
+          {linhas.map((l, i) => itemLinha(l, i, !podeEditar || l.manual === undefined ? undefined
+            : manual ? (l.manual === manual.documento_id ? formManual(manual) : undefined)
+            // o arquivo de novo nao entra na lista "PDFs sem leitura" enquanto a nota antiga o tem: abre-se por aqui
+            : l.deNovo && <span className="k-lista__acao"><BotaoLink disabled={ocupado} onClick={() => { setTentouManual(false); setManual(l.deNovo!); }}>
+                Informar número, data e valor</BotaoLink></span>))}
           {podeEditar && manual && !manualNaLista && itemLinha({ icone: "erro", titulo: `${manual.nome}: PDF sem leitura`, apoio: "Informar número, data e valor" },
             linhas.length, formManual(manual))}
         </ul>
@@ -607,7 +617,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
                 <span className="k-lista__apoio">{d.outra_empresa ? "Nota de outra empresa do consórcio" : "PDF sem leitura"}</span>
               </span>
               <span className="k-lista__acao">
-                <BotaoLink disabled={ocupado} onClick={() => { setTentouManual(false); setManual({ documento_id: d.documento_id, nome: d.nome, numero: "", emissao: "", valor: "",
+                <BotaoLink disabled={ocupado} onClick={() => { setTentouManual(false); setManual({ documento_id: d.documento_id, medicao_id: medicao.id, nome: d.nome, numero: "", emissao: "", valor: "",
                   emissor: d.outra_empresa ? "lotufo" : undefined }); }}>
                   {d.outra_empresa ? "É nota da Lotufo" : "Informar número, data e valor"}</BotaoLink>
               </span>

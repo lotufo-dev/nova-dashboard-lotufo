@@ -612,6 +612,15 @@ def destino_no_par(conn, medicao_id: int, lida: dict) -> int:
     return pela_natureza if pela_natureza is not None else medicao_id
 
 
+def _metade_do_arquivo(conn, medicao_id: int, pdf: bytes) -> int:
+    """O PDF sem leitura solto de novo fica na metade do par que ja' o tem (a nota digitada o levou para la')."""
+    m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    par = medicoes.outra_metade(conn, m) if m is not None else None
+    onde = {r[0] for r in conn.execute("SELECT medicao_id FROM medicao_documentos WHERE item_id=? AND tipo_doc='nfs'",
+                                       (arquivos.sha_de(pdf),))}
+    return par["id"] if par is not None and par["id"] in onde and medicao_id not in onde else medicao_id
+
+
 def anexar_no_par(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo_doc: str = "nfs") -> dict:
     """O anexo da area de envio da pagina da medicao (issue #1072): a nota vai para a metade do par a que pertence
     (`destino_no_par`); a FRC assinada que a medicao solta recusa e' tentada na outra metade (a recusa que sobe e' a
@@ -632,7 +641,7 @@ def anexar_no_par(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, t
                 pass
             raise
     lida = leitura_nfse.ler(leitura_pdf.texto_de_pdf_com_limite(pdf)) if tipo_doc == "nfs" else None
-    destino = destino_no_par(conn, medicao_id, lida)
+    destino = destino_no_par(conn, medicao_id, lida) if lida["ok"] else _metade_do_arquivo(conn, medicao_id, pdf)
     return {**anexar_pdf(conn, usuario, destino, pdf, nome, tipo_doc, lida=lida), "medicao_id": destino}
 
 
@@ -687,9 +696,22 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
     gerada = (frc.gerar_se_completa(conn, usuario, medicao_id)
               if tipo_doc == "nfs" and not a_validar(conn, medicao_id) else None)
     return {"documento_id": documento_id, "repetido": repetido, "leitura": lida, "nota_id": nota_id,
+            "digitar_de_novo": repetido and tipo_doc == "nfs" and not lida["ok"]
+            and _digitar_de_novo(conn, medicao_id, documento_id),
             "conferencia": difs, "faltam": faltam(conn, medicao_id), "estado": estado,
             "frc_gerada": gerada["numero"] if gerada else None,
             "frc_renumerada": renumerada["numero"] if renumerada is not None else None}
+
+
+def _digitar_de_novo(conn, medicao_id: int, documento_id: int) -> bool:
+    """O PDF sem leitura foi solto outra vez na medicao: a tela pede de novo numero, data e valor quando o aviso pede o PDF
+    de novo, ou quando ele nao esta' na nota do numero que a pessoa digitou (o RM trocou o numero dela). O que a pessoa
+    disse ser de outra empresa do consorcio fica so' como arquivo."""
+    if documento_id in documentos_de_outra_empresa(conn, medicao_id):
+        return False
+    r = conn.execute("SELECT n.numero_int, d.numero_nf FROM medicao_documentos d JOIN notas_fiscais n ON n.documento_id=d.id "
+                     "AND n.situacao='ativa' WHERE d.id=?", (documento_id,)).fetchall()
+    return not any(x["numero_nf"] == str(x["numero_int"]) for x in r) or pede_o_pdf_de_novo(conn, medicao_id)
 
 
 def reler_falhas(conn, usuario: dict, ensaio: bool = False) -> dict:
@@ -803,6 +825,7 @@ def documentos_de_outra_empresa(conn, medicao_id: int) -> set[int]:
 def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, numero: int, emissao: str,
                      valor_centavos: int) -> dict:
     """PDF sem texto ou leiaute desconhecido: a pessoa digita numero, data e valor (spec §7.1)."""
+    from app import sincronizacao_rm   # import local: sincronizacao_rm importa notas
     if numero <= 0 or valor_centavos <= 0:
         raise ValueError("Número e valor da nota têm que ser positivos")
     if datetime.date.fromisoformat(emissao) > tempo.hoje_local():
@@ -831,12 +854,24 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
         # (segunda revisao) o PDF que veio da resposta do faturamento fica na medicao da resposta
         da_resposta = conn.execute("SELECT 1 FROM medicao_resposta_notas WHERE documento_id=?",
                                    (documento_id,)).fetchone()
-        if (par is not None and da_resposta is None and not _livre_com_valor(conn, medicao_id, valor_centavos)
-                and _livre_com_valor(conn, par["id"], valor_centavos)):
-            conn.execute("UPDATE medicao_documentos SET medicao_id=? WHERE id=?", (par["id"], documento_id))
-            auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", par["id"],
-                                {"documento_id": documento_id, "medicao_id": medicao_id},
-                                {"documento_id": documento_id, "medicao_id": par["id"], "motivo": "nota do par"})
+        # a nota ja' ligada a uma das metades fica nela (como a lida, em `destino_no_par`): mesmo numero e mesmo valor
+        ja = par and conn.execute("""SELECT a.medicao_id FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id
+                                     WHERE n.coligada=? AND n.numero_int=? AND n.valor_centavos=? AND n.situacao='ativa'
+                                       AND a.desfeita_em IS NULL AND a.medicao_id IN (?,?) ORDER BY a.medicao_id<>?""",
+                                  (coligada, numero, valor_centavos, medicao_id, par["id"], medicao_id)).fetchone()
+        vai_ao_par = par is not None and (ja["medicao_id"] == par["id"] if ja else
+                                          not _livre_com_valor(conn, medicao_id, valor_centavos)
+                                          and _livre_com_valor(conn, par["id"], valor_centavos))
+        if vai_ao_par and da_resposta is None:
+            la = conn.execute("SELECT id FROM medicao_documentos WHERE medicao_id=? AND item_id="
+                              "(SELECT item_id FROM medicao_documentos WHERE id=?)", (par["id"], documento_id)).fetchone()
+            if la is not None:                  # o mesmo arquivo ja' esta' nas duas metades: vale o da metade da nota
+                documento_id = la["id"]
+            else:
+                conn.execute("UPDATE medicao_documentos SET medicao_id=? WHERE id=?", (par["id"], documento_id))
+                auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", par["id"],
+                                    {"documento_id": documento_id, "medicao_id": medicao_id},
+                                    {"documento_id": documento_id, "medicao_id": par["id"], "motivo": "nota do par"})
             medicao_id, m = par["id"], medicoes.detalhe(conn, par["id"])
         nota_id = _upsert_nota_pdf(conn, coligada, lida, documento_id, "manual")
         conn.execute("UPDATE medicao_documentos SET numero_nf=?, leitura=json_remove(leitura, '$.emissor') WHERE id=?",
@@ -845,6 +880,8 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
                             {"nota_id": nota_id, "documento_id": documento_id, "numero": numero, "emissao": emissao,
                              "valor_centavos": valor_centavos})
         difs = _vincular(conn, usuario, m, nota_id, lida)
+        if sincronizacao_rm.juntar_pdf_ao_lancamento(conn, usuario["id"], medicao_id):      # como em `anexar_pdf`
+            difs = conferencias_atuais(conn, medicao_id).get(nota_id, difs)
     return {"nota_id": nota_id, "conferencia": difs, "faltam": faltam(conn, medicao_id),
             "estado": medicoes.detalhe(conn, medicao_id)["estado"], "medicao_id": medicao_id}
 
@@ -926,9 +963,11 @@ def _fora_da_medicao(conn) -> list[dict]:
         elif de_outra:
             dizer(r, f"já está no RM, mas com o PDF da nota {do_pdf}: anexe {DE_NOVO_CADA_PDF}", de_novo=True)
         elif None in (x["documento_id"], x["medicao_id"]) and x["valor_centavos"] != r["valor_centavos"]:
-            dizer(r, f"está no RM por {dinheiro.format_brl(x['valor_centavos'])}, e o PDF diz "
-                     f"{dinheiro.format_brl(r['valor_centavos'])}: confira o valor no RM; se o de lá está certo, anexe de novo "
-                     "o PDF aqui", de_novo=True)
+            digitada = r["leitura"] == "manual"
+            dizer(r, f"está no RM por {dinheiro.format_brl(x['valor_centavos'])}, e "
+                     + ("foi digitada aqui por " if digitada else "o PDF diz ") + dinheiro.format_brl(r["valor_centavos"])
+                     + ": confira o valor no RM; se o de lá está certo, anexe de novo o PDF aqui"
+                     + (" e digite esse valor" if digitada else ""), de_novo=True)
         elif x["medicao_id"] is None:
             dizer(r, "já está no RM, sem medição: confira na Conferência com o RM")
     # o lancamento que recebeu um PDF pelo numero e teve o numero trocado no RM depois, sem outro PDF a espera dele
