@@ -505,13 +505,15 @@ function Garantia({ s, ir }: { s: Situacao; ir: Ir }) {
 
 export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, aoMudar, hoje, ir }: Props) {
   const [dados, setDados] = useState<DadosPrazos | null | undefined>(undefined);
+  const [falhou, setFalhou] = useState(false);
   const [vez, setVez] = useState(0);
   const recarregar = useCallback(() => { setVez(v => v + 1); aoMudar(); }, [aoMudar]);
   useEffect(() => {
     let vivo = true;
     api<DadosPrazos>(`/api/contratos/${contratoId}/prazos`)
-      .then(d => { if (vivo) setDados(d); })
-      .catch(() => { if (vivo) setDados(null); });
+      .then(d => { if (vivo) { setDados(d); setFalhou(false); } })
+      // o que ja' esta' na tela fica: a pessoa pode estar escrevendo a carta de um pedido
+      .catch(() => { if (vivo) { setDados(d => d ?? null); setFalhou(true); } });
     return () => { vivo = false; };
   }, [contratoId, versao, vez]);
   if (dados === undefined) return <section className="k-cartao"><Carregando rotulo="Carregando os prazos…" linhas={4} /></section>;
@@ -522,6 +524,7 @@ export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, a
   const encerrando = !!s.encerramento;
   return (
     <div className="k-pilha k-pilha--6">
+      {falhou && <Falha titulo="Não foi possível atualizar os prazos" aoTentar={() => setVez(v => v + 1)}>Tente de novo em instantes.</Falha>}
       <nav className="k-botao-lista" aria-label="Nesta aba">
         {indice.map(([id, rotulo]) => (
           <Link key={id} className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "obra", id: contratoId, aba: "prazos" }} secao={id} ir={ir}>{rotulo}</Link>

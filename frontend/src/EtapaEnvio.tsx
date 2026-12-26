@@ -32,7 +32,9 @@ export function useEnvios(ids: number[]) {
       setEnvios(daqui);
       setOutros(l.envios.filter(e => obras.has(e.contrato_id) && !daqui.includes(e)));
       setErro("");
-    } catch (x) { if (minha === leitura.current) { setErro(mensagem(x)); setEnvios([]); } }
+    } catch (x) { if (minha === leitura.current) { 
+      // o envio ja' lido fica (a pessoa pode estar escrevendo o e-mail), menos o de outra medicao
+      setErro(mensagem(x)); setEnvios(l => (l ?? []).filter(e => e.medicao_ids.some(id => alvo.includes(id)))); } }
   }, [alvo]);
   useEffect(() => { void carregar(); }, [carregar]);
   return { envios, outros, erro, carregar };

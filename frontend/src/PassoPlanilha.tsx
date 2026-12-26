@@ -6,7 +6,7 @@ import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { brl, digitosParaBrl, fmtQuantidade, fmtTamanho } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { encerraORetido } from "./AvisoEnvioRetido";
-import { envioReservado, type Reserva } from "./LiberarEnvio";
+import { envioReservado, podeTerFicadoRetido, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import { ir } from "./rota";
 import type { Agir } from "./MedicaoAtos";
@@ -178,14 +178,16 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
     avisos.current.aoRevisaoPendente?.(revisaoPendente(x));
     avisos.current.aoEnvioReservado?.(!!x.envio_planilha?.reserva);
   }
-  async function carregar() {
+  /** `comJanela`: a releitura pedida pela janela de envio aberta. A falha dela nao avisa a pagina, que trocaria o passo (e a
+   *  janela, com o e-mail escrito) pela falha. */
+  async function carregar(comJanela = false) {
     try {
       const x = await api<DetalhePlanilha>(`/api/medicoes/${m.id}`);
       if (!montado.current) return;
       setD(x); setErroLeitura("");
       avisar(x);       // toda releitura certa avisa a pagina, para ela sair de uma falha anterior
     } catch {
-      if (montado.current) avisos.current.aoRevisaoPendente?.(null);
+      if (montado.current && !comJanela) avisos.current.aoRevisaoPendente?.(null);
     }
   }
   useEffect(() => {
@@ -307,7 +309,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
           aoComplemento={editavel && s.complemento?.disponivel ? () => { setConfirmacao(""); setPainel("complemento"); } : undefined} />
         {painel === "complemento" && (
           <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} complemento aoFechar={() => setPainel(null)}
-            aoReserva={setReserva} aoReler={() => void carregar()}
+            aoReserva={setReserva} aoReler={() => void carregar(true)}
             aoEnviado={(_, naConversa) => {
               setPainel(null); setRecusa("");
               mostrar({ titulo: "Complemento enviado ao órgão.", texto: naConversa === false ? "Saiu como e-mail novo, fora da conversa do envio anterior." : "Na mesma conversa do envio anterior." });
@@ -392,7 +394,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       {painel === "sistema" && (
         <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} aoFechar={() => setPainel(null)}
           cartas={usaCartas(cartas) && cartas.cadastrado ? cartas : null}
-          aoReserva={setReserva} aoReler={() => void carregar()}
+          aoReserva={setReserva} aoReler={() => void carregar(true)}
           aoEnviado={(oficio, naConversa) => {
             setPainel(null); setConfirmacao(""); setRecusa("");
             // #954: a revisao responde na conversa do envio anterior; fora dela, a pessoa sabe
@@ -1011,7 +1013,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
   cartas?: EstadoCartas | null;
   /** #954: o complemento (os documentos novos, em resposta na conversa): sem nº do oficio nem justificativa */
   complemento?: boolean;
-  /** Depois de qualquer recusa ou erro do envio, o passo se le de novo: o e-mail que saiu sem o registro final, ou que
+  /** Depois do erro que pode ter deixado o envio retido, o passo se le de novo: o e-mail que saiu sem o registro final, ou que
    *  nao se sabe se saiu, aparece com o aviso do envio retido. */
   aoEnviado: (oficio: string, naConversa?: boolean) => void; aoReserva: (r: Reserva) => void; aoReler: () => void;
 }) {
@@ -1079,9 +1081,10 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
       setEnviando(false);
       setConfirmar(null);
       if (envioReservado(e)) aoReserva(e.corpo);
-      aoReler();
+      if (podeTerFicadoRetido(e)) aoReler();
       // os anexos mudaram desde a previa: ela abre de novo, com o que vai agora
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "ANEXOS_MUDARAM") {
+        aoReler();
         try {
           // #953 (parte C): a lista de agora toma o lugar; o envio espera o novo clique (e a nova confirmacao)
           setPrevia(await pedirPrevia(previa.numero_oficio));

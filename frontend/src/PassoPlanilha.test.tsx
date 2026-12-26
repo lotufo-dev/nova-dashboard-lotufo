@@ -452,6 +452,28 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.getByRole("button", { name: "Concluir registro" })).toBeTruthy();
   });
 
+  it.each([["a sessão acabou", 401], ["a rede caiu", 0], ["o servidor reiniciou", 502]])("o e-mail escrito fica na janela quando o envio e a releitura falham: %s", async (_, status) => {
+    let caiu = false;
+    api.mockImplementation(async (url: string) => {
+      if (caiu) throw new ApiErro(status, "O pedido falhou.");
+      return url === "/api/medicoes/5" ? detalhe({ ...ENVIADA, planilhas: [V1, V2] }) : url === "/api/medicoes/5/envio-planilha/previa" ? PREVIA : [];
+    });
+    const aoRevisaoPendente = vi.fn();
+    passo({ aoRevisaoPendente });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = within(screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" }));
+    fireEvent.change(janela.getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(janela.getByRole("button", { name: "Montar o e-mail" }));
+    fireEvent.change(await janela.findByLabelText("Assunto"), { target: { value: "Assunto que a pessoa escreveu" } });
+    caiu = true;
+    fireEvent.click(janela.getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    expect(await janela.findByText("O pedido falhou.")).toBeTruthy();
+    await new Promise(ok => setTimeout(ok, 20));
+    expect((janela.getByLabelText("Assunto") as HTMLInputElement).value).toBe("Assunto que a pessoa escreveu");
+    // sem saber da revisao, a pagina trocaria o passo pela falha e fecharia a janela
+    expect(aoRevisaoPendente).not.toHaveBeenCalledWith(null);
+  });
+
   it("a leitura falha: avisa a página com null e oferece Tentar novamente", async () => {
     // so' a leitura da medicao falha (#953: as cartas sao lidas ao lado, na mesma montagem)
     servidor(() => { throw new Error("falhou"); });

@@ -10,6 +10,7 @@ import { fmtCompetencia, fmtDataPura } from "./tempo";
 import Pendencias from "./Pendencias";
 import PleitoPrevisao from "./PleitoPrevisao";
 import AvisoEnvioRetido, { type EnvioReservadoLido } from "./AvisoEnvioRetido";
+import { podeTerFicadoRetido } from "./LiberarEnvio";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { Aviso, CabecaCartao, Campo, Janela, Selo } from "./pecasKit";
 
@@ -180,8 +181,10 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
 
   async function agir(f: () => Promise<unknown>) {
     setOcupado(true); setErro("");
-    // aceito ou nao, o oficio se le de novo: o envio que ficou retido aparece com o aviso dele
-    try { await f(); } catch (e) { setErro(mensagem(e)); } finally { setOcupado(false); aoMudar(); }
+    // aceito, ou com o erro que pode ter deixado o envio retido, o oficio se le de novo: o aviso dele aparece no cartao
+    let reler = true;
+    try { await f(); } catch (e) { setErro(mensagem(e)); reler = podeTerFicadoRetido(e); } finally { setOcupado(false); }
+    if (reler) aoMudar();
   }
   function arquivo(caminho: string, extras: Record<string, string>, input: HTMLInputElement) {
     const f = input.files?.[0];
@@ -239,7 +242,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           {/* do e-mail que ja' saiu, a frase vem no aviso abaixo, com o botao de concluir */}
           {erro && erro !== p.reserva?.ja_saiu && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
           {podeEditar && p.reserva && <AvisoEnvioRetido envio={p.reserva} obra={p.rotulo} titulo={p.numero_oficio ?? "ofício sem número"}
-            aoResolver={() => { setErro(""); setPrevia(null); aoMudar(); }} />}
+            aoResolver={() => { setErro(""); if (p.reserva?.ja_saiu) setPrevia(null); aoMudar(); }} />}
 
           {itens.length > 0 && (
             <div className="k-pilha k-pilha--2">

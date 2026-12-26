@@ -440,16 +440,17 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
 
   const carregar = useCallback(async () => {
     try {
-      setDados(await api(`/api/contratos/${contratoId}/reajuste`));
+      const lido = await api<NonNullable<typeof dados>>(`/api/contratos/${contratoId}/reajuste`);
       const cad = await api<{ instrumentos: InstrumentoCadastro[] }>(`/api/contratos/${contratoId}/cadastro`);
       setApostilamentos(cad.instrumentos.filter(i => i.tipo === "apostilamento_reajuste"));
+      setDados(lido); setErro("");
     } catch (e) { setErro(mensagemDeErro(e)); }
   }, [contratoId]);
   useEffect(() => { void carregar(); }, [carregar]);
   // o pleito criado so' existe depois que a lista recarrega: tenta de novo a cada leitura
   useEffect(() => { if (foco && focarPorId(foco)) setFoco(null); }, [foco, dados]);
 
-  if (erro) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler o reajuste" aoTentar={() => { setErro(""); void carregar(); }}>{erro}</Falha></section>;
+  if (erro && !dados) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler o reajuste" aoTentar={() => { setErro(""); void carregar(); }}>{erro}</Falha></section>;
   if (!dados) return <section className="k-cartao"><Carregando rotulo="Carregando o reajuste…" linhas={4} /></section>;
   const grupos = dados.competencias_por_ciclo ?? [];
   if (dados.ciclos.length === 0 && dados.pleitos.length === 0 && apostilamentos.length === 0 && grupos.length === 0) {
@@ -522,6 +523,8 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
 
   return (
     <div className="k-pilha k-pilha--6">
+      {/* o que ja' esta' na tela fica: a pessoa pode estar escrevendo a carta de um pleito */}
+      {erro && <Falha titulo="Não foi possível atualizar o reajuste" aoTentar={() => void carregar()}>{erro}</Falha>}
       {/* com mais de uma data-base, o indice leva a cada uma sem rolar a aba inteira */}
       {dataBases.length > 1 ? (
         <nav className="k-botao-lista ob-indice-db" aria-label="Data-bases">

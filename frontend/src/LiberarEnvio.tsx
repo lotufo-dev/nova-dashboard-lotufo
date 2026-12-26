@@ -29,6 +29,12 @@ export function envioReservado(e: unknown): e is ApiErro & { corpo: Reserva } {
   return e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "ENVIO_RESERVADO";
 }
 
+/** O erro que pode ter deixado um envio retido: o servidor respondeu que o envio esta' reservado ou falhou no meio. So' ele
+ *  pede a releitura da tela. Sem resposta, ou com a sessao expirada, a releitura falharia junto (docs/adr/0022). */
+export function podeTerFicadoRetido(e: unknown): boolean {
+  return envioReservado(e) || (e instanceof ApiErro && e.status >= 500);
+}
+
 const hora = (iso: string | null) => (iso ? iso.slice(11, 16) : "—");     // ISO local: "2026-10-10T10:05:00-04:00"
 
 export default function LiberarEnvio({ tabela, id, reserva, aoLiberar, textoLiberado }: {

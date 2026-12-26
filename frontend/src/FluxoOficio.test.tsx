@@ -77,6 +77,28 @@ describe("Ofício", () => {
     await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
   });
 
+  it("liberado o envio retido, a prévia continua aberta com o e-mail escrito; concluído o registro, ela fecha", async () => {
+    const reserva = { tabela: "pleitos" as const, id: 4, envio_reservado_em: "2026-11-12 14:05:00", reservado_por: "Engenharia" };
+    api.mockImplementation(async (caminho: string) => (caminho === "/api/pleitos/4/previa" ? { ...PREVIA, pendencias: [] } : { ok: true }));
+    const cartao = (p: Pleito) => <ProvedorMensagens><CartaoPleito p={p} podeEditar aoMudar={() => {}} /></ProvedorMensagens>;
+    const { rerender } = render(cartao({ ...PLEITO, reserva }));
+    fireEvent.click(await screen.findByRole("button", { name: "Prévia do e-mail" }));
+    const assunto = () => screen.queryByLabelText(/Assunto/) as HTMLInputElement | null;
+    await waitFor(() => expect(assunto()).toBeTruthy());
+    fireEvent.change(assunto()!, { target: { value: "Assunto que a pessoa escreveu" } });
+    fireEvent.click(screen.getByRole("button", { name: "Liberar o envio" }));
+    const liberar = within(screen.getByRole("dialog"));
+    fireEvent.change(liberar.getByLabelText(/Motivo da liberação/), { target: { value: "a conexão caiu no envio" } });
+    fireEvent.click(liberar.getByRole("checkbox"));
+    fireEvent.click(liberar.getByRole("button", { name: "Liberar envio" }));
+    expect(await screen.findByText(/^Trava removida/)).toBeTruthy();
+    expect(assunto()?.value).toBe("Assunto que a pessoa escreveu");
+    rerender(cartao({ ...PLEITO, reserva: { ...reserva, ja_saiu: "Este e-mail já saiu em 12/11 às 10:05." } }));
+    fireEvent.click(screen.getByRole("button", { name: "Concluir registro" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Concluir registro" }));
+    await waitFor(() => expect(assunto()).toBeNull());
+  });
+
   // issue #272: a previsão de reajuste se confere no pleito de reajuste em aberto; no de prazo e no enviado, não
   it("só o pleito de reajuste em aberto oferece a planilha de previsão", () => {
     const reajuste: Pleito = { ...PLEITO, tipo: "reajuste", rotulo: "Pleito de reajuste", data_base_mes: "2024-06", ciclo: 2026 };

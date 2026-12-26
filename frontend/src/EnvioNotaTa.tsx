@@ -12,7 +12,7 @@ import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import type { Mensagem as Flutuante } from "./mensagemFlutuante";
-import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
+import LiberarEnvio, { envioReservado, podeTerFicadoRetido, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import type { EmpresaDoc } from "./matriz";
 import type { Metade } from "./medicao";
@@ -226,7 +226,9 @@ export default function EnvioNotaTa({ envios: lista, envio, erro = "", medicaoId
   const envios = lista !== undefined ? lista : envio ? [envio] : null;
   const [escolhido, setEscolhido] = useState<string | null>(null);
 
-  if (erro) return <>{children(<Falha titulo="Não foi possível ler o envio da nota.">{erro}</Falha>, null)}</>;
+  // a leitura que falha com o envio ja' na tela avisa em cima dele: trocar tudo pela falha jogaria fora o e-mail escrito
+  const falha = (oQue: string) => <Falha titulo={`Não foi possível ${oQue} o envio da nota.`} aoTentar={() => void resto.recarregarEnvios()}>{erro}</Falha>;
+  if (erro && !envios?.length) return <>{children(falha("ler"), null)}</>;
   if (envios === null) return <>{children(<Carregando rotulo="Lendo o envio da nota…" />, null)}</>;
   if (envios.length === 0) {
     return <>{children(<Nota>Esta medição não aparece em Notas a enviar: confira se a obra tem o órgão no cadastro.</Nota>, null)}</>;
@@ -248,7 +250,7 @@ export default function EnvioNotaTa({ envios: lista, envio, erro = "", medicaoId
   );
   return (
     <UmEnvio key={atual.chave} envio={atual} todos={envios} medicaoId={medicaoId ?? atual.medicao_ids[0]} seletor={seletor} {...resto}>
-      {children}
+      {(email, anexos) => children(<>{erro && falha("atualizar")}{email}</>, anexos)}
     </UmEnvio>
   );
 }
@@ -415,7 +417,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       if (envioReservado(x)) { setConfirmar(null); setErroAcao(mensagem(x)); setReserva(x.corpo); return; }
       setErroJanela(mensagem(x));
       // o e-mail pode ter saido sem o registro final, ou nao se sabe se saiu: a pagina relida mostra o aviso do envio retido
-      void recarregarEnvios().then(carregar);
+      if (podeTerFicadoRetido(x)) void recarregarEnvios().then(carregar);
       return;
     }
     setOcupado(false);
