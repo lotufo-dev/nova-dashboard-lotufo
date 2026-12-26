@@ -73,6 +73,10 @@ def passar_minutos(tabela, minutos=20):
     c.close()
 
 
+# a recusa de quem registra o envio externo antes de passados os 15 minutos do envio pelo sistema
+CEDO_PARA_REGISTRAR = r"Envio iniciado há \d+ min por .+: aguarde até \d\d:\d\d para registrar o envio externo$"
+
+
 def concluir_o_registro(cl, tabela, id_) -> dict:
     """O "Concluir registro" da tela, sem motivo nem declaracao. Devolve o evento `envio.concluir`, ja' conferido."""
     pedido = {"tabela": tabela, "id": id_, "justificativa": "", "conferi_enviados": False}
@@ -234,6 +238,13 @@ def test_a_saida_de_quem_achou_o_email_e_a_mesma_na_recusa_na_leitura_e_na_liber
     assert envio_reserva.leitura(c, "protocolos", pid)["saida"] == "por_fora"
     recusa = envio_reserva.reservado(c, "protocolos", pid)
     assert recusa.detalhe()["saida"] == "por_fora" and "se saiu, registre o envio externo" in str(recusa)
+    # o registro por fora de quem achou o e-mail antes dos 15 minutos: ate' quando esperar, com o mesmo codigo
+    c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now','-2 minutes') WHERE id=?", (pid,)); c.commit()
+    with pytest.raises(envio_reserva.EnvioEmAndamento, match=CEDO_PARA_REGISTRAR) as e:
+        envio_reserva.conferir_por_fora(c, "protocolos", pid)
+    assert e.value.detalhe()["codigo"] == "ENVIO_RESERVADO" and "há 2 min" in str(e.value)
+    c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now','-20 minutes') WHERE id=?", (pid,)); c.commit()
+    assert envio_reserva.conferir_por_fora(c, "protocolos", pid)["id"] == pid
     # o que tem registro por fora nao se encerra
     with pytest.raises(ValueError, match="registre o envio externo"):
         envio_reserva.liberar_manual(c, ids["uid"], "protocolos", pid, "", False, consta_nos_enviados=True)

@@ -665,9 +665,7 @@ def _conferir_externo(conn, ids: list[int], irmas: set[int]) -> list[dict]:
             try:
                 envio_reserva.conferir_por_fora(conn, "protocolos", p["id"])
             except envio_reserva.EnvioEmAndamento as e:
-                raise ValueError(f"{medicoes.titulo(m)}: {e}" if e.ja_saiu else
-                                 f"{medicoes.titulo(m)} está sendo enviada pelo sistema agora: confira o envio dela "
-                                 "antes de registrar por fora") from None
+                raise ValueError(f"{medicoes.titulo(m)}: {e}") from None
     principais = [m for m in ms if m["id"] not in irmas]
     if len(principais) > 1 or irmas:
         c = protocolo._contrato(conn, ms[0]["contrato_id"])

@@ -892,8 +892,7 @@ def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, di
         if (rid := _reserva_da_versao(conn, vigente["id"])) is not None:
             envio_reserva.conferir_por_fora(conn, RESERVA, rid)
     except envio_reserva.EnvioEmAndamento as e:
-        raise ValueError(str(e) if e.ja_saiu else f"A versão {vigente['versao']} da planilha/carta está sendo enviada "
-                         "pelo sistema: aguarde o envio terminar antes de registrar o envio por fora") from None
+        raise ValueError(str(e)) from None
     if m["estado"] == "planilha_enviada" and m["planilha_enviada_em"] and data.isoformat() < m["planilha_enviada_em"]:
         raise ValueError(f"A data do envio da revisão é anterior ao primeiro envio ({_data_br(m['planilha_enviada_em'])})")
     oficio_e_processo(conn, dict(m), dados, data)       # recusa o oficio sem numero e o link do SIGA invalido

@@ -2,6 +2,7 @@
 import datetime
 import io
 import json
+import re
 import threading
 import zipfile
 
@@ -10,7 +11,8 @@ import pytest
 from app import (cadastro_aplicar, contratos, correio, db, envio_reserva, medicao_planilhas, planilha_envio, protocolo,
                  tempo)
 from tests.test_api_medicoes import XLSX, _arquivos_planilha
-from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, encerrar_o_envio, marca_final_falha, passar_minutos
+from tests.test_envio_reserva import (CEDO_PARA_REGISTRAR, CorreioFalso, concluir_o_registro, encerrar_o_envio,
+                                      marca_final_falha, passar_minutos)
 from tests.test_protocolo import CARTAS, _contrato
 
 PECAS = [{"tipo": "boletim", "rotulo": "Memória de cálculo da medição", "exigida": True, "naturezas": ["execucao"]},
@@ -1561,6 +1563,10 @@ def _incerta_e_revista(cl, cid, monkeypatch) -> int:
         mp.setattr(correio, "cliente", CorreioFalso(falha=correio.EnvioIncerto(None, "x", [])))
         r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
     assert r.status_code == 500 and "se saiu, registre o envio externo" in r.json()["detail"]
+    assert "Daqui a 15 minutos, libere o envio se ele não saiu; se saiu, registre o envio externo." in r.json()["detail"]
+    # quem acha o e-mail na hora e registra le ate' quando esperar
+    r = _fora(cl, mid)
+    assert r.status_code == 422 and re.match(CEDO_PARA_REGISTRAR, r.json()["detail"]), r.text
     assert _medicao(cl, mid)["envio_planilha"]["reserva"]["saida"] == "por_fora"
     _revisar(cl, mid, "13.000,00")
     return mid

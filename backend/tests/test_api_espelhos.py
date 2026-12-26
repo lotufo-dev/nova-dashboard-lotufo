@@ -1,9 +1,11 @@
 import hashlib
+import re
 import threading
 
 import pytest
 from app import auth, cadastro_aplicar, correio, db, espelhos, graph, medicoes
-from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, encerrar_o_envio, marca_final_falha, sempre_travado
+from tests.test_envio_reserva import (CEDO_PARA_REGISTRAR, CorreioFalso, concluir_o_registro, encerrar_o_envio,
+                                      marca_final_falha, sempre_travado)
 from tests.test_cadastro_aplicar import _cad_com_espelho
 from tests.test_cadastro_arquivos import _modelo_completo
 from tests.conftest import _pdf_com_texto
@@ -700,6 +702,8 @@ def test_reenvio_sem_confirmacao_se_encerra_e_o_primeiro_envio_pede_o_registro_e
     r = client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo)
     assert r.status_code == 500 and "se saiu, registre o envio externo" in r.json()["detail"]
     assert client_admin.get(f"/api/espelhos/{eid}").json()["reserva"]["saida"] == "por_fora"
+    r = client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-20"})
+    assert r.status_code == 422 and re.match(CEDO_PARA_REGISTRAR, r.json()["detail"]), r.text
     c = db.get_conn()
     c.execute("UPDATE espelhos SET envio_reservado_em=NULL, envio_reservado_por=NULL"); c.commit(); c.close()
     falso.falha = None

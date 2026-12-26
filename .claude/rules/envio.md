@@ -36,7 +36,7 @@ paths:
   (`envio_reserva.encerrar_por_fora`); no complemento, na resposta ao pedido, na cópia de segurança e no reenvio do
   espelho, que não têm esse registro, e na versão da planilha/carta que já tem revisão registrada (o registro por fora é o
   da vigente), "O e-mail consta nos Enviados: encerrar" (`envio.encerrar` na auditoria), que conta
-  o que o e-mail levou como enviado. O e-mail que ainda está saindo recusa todas.
+  o que o e-mail levou como enviado. O e-mail que ainda está saindo recusa todas, e a recusa diz até que hora esperar.
   O e-mail já registrado em `envios` cuja marca final falhou não se libera nem se registra por fora: o mesmo pedido de
   liberação conclui o registro (`envio.concluir` na auditoria), com o que o envio guardou. Por isso quem envia passa a
   `reserva` e a `marca` a `correio.enviar_e_registrar`, e a marca final mora no `marcar_enviado` do módulo, o mesmo

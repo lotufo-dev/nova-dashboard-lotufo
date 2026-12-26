@@ -213,8 +213,8 @@ def create_app() -> FastAPI:
         depois = f"; se saiu, {envio_reserva.se_saiu(exc.saida)}" if exc.saida else ""
         return JSONResponse(status_code=500, content={
             "detail": "Não deu para confirmar se o e-mail saiu (a conexão com o Microsoft 365 caiu no envio). NÃO "
-                      "envie de novo agora: confira a caixa de Enviados do Outlook; se não saiu, libere o envio "
-                      f"depois de 15 minutos{depois}."})
+                      "envie de novo agora: confira a caixa de Enviados do Outlook. Daqui a 15 minutos, libere o "
+                      f"envio se ele não saiu{depois}."})
 
     from app.api_aditivos import router as aditivos_router
     from app.api_admin import router as admin_router

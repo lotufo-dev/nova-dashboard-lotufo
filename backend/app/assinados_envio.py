@@ -499,8 +499,7 @@ def registrar_por_fora(conn, usuario_id: int, medicao_id: int, docs: dict, envia
             try:
                 encerrada = envio_reserva.encerrar_por_fora(conn, TABELA, presa["id"])
             except envio_reserva.EnvioEmAndamento as e:
-                raise ValueError(str(e) if e.ja_saiu else "Os documentos assinados estão sendo enviados pelo sistema: "
-                                 "aguarde o envio terminar antes de registrar o envio por fora") from None
+                raise ValueError(str(e)) from None
         # clique duplo, ou a repeticao depois de uma resposta que se perdeu: o registro nao se apaga depois
         if conn.execute(f"SELECT 1 FROM {TABELA} WHERE medicao_id=? AND origem='externo' AND sha256=? "
                         "AND assinado_em=?", (medicao_id, gravados["medicao"]["sha256"], data)).fetchone():

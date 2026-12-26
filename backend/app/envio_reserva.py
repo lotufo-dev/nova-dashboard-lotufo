@@ -186,17 +186,17 @@ def leitura(conn, tabela: str, id_: int) -> dict | None:
             "saida": saida(conn, tabela, id_)} if r else None
 
 
-def reservado(conn, tabela: str, id_: int) -> EnvioEmAndamento:
+def reservado(conn, tabela: str, id_: int, motivo: str | None = None) -> EnvioEmAndamento:
     """A recusa de envio reservado (409 com `ENVIO_RESERVADO`): a tela oferece a liberacao a partir dela, ou a conclusao do
     registro quando o e-mail ja' saiu. O e-mail sai da conta de quem clicou, e e' nos Enviados dele que se confere (a
-    copia do dono sai da conta configurada)."""
+    copia do dono sai da conta configurada). `motivo`: a frase no lugar da geral, que manda conferir os Enviados."""
     r = conn.execute(f"SELECT envio_reservado_em, envio_reservado_por FROM {_tabela(tabela)} WHERE id=?", (id_,)).fetchone()
     em, nome = r["envio_reservado_em"], _nome(conn, r["envio_reservado_por"])
     saiu = ja_saiu(conn, tabela, id_)
     caixa = "do Outlook" if tabela == "copia_dono_envios" else f"de {nome} no Outlook"
     qual = saida(conn, tabela, id_)
     return EnvioEmAndamento(
-        saiu or f"Este envio está em andamento ou foi interrompido (iniciado às {_hora(em)} por {nome}). Confira a "
+        saiu or motivo or f"Este envio está em andamento ou foi interrompido (iniciado às {_hora(em)} por {nome}). Confira a "
         f"caixa de Enviados {caixa}: se o e-mail NÃO saiu, libere o envio e repita; se saiu, {se_saiu(qual)}.",
         "ENVIO_RESERVADO", _local(em).isoformat(), nome, _liberavel(em).isoformat(), ja_saiu=saiu is not None,
         saida=qual)
@@ -308,13 +308,15 @@ def _ainda_saindo(conn, tabela: str, id_: int, ato: str = "liberar") -> str | No
 
 def conferir_por_fora(conn, tabela: str, id_: int) -> dict | None:
     """O registro do envio feito por fora encontrou o envio pelo sistema reservado: se o e-mail pode estar saindo, ou se o
-    sistema sabe que saiu (ai' conclui-se o registro dele), recusa. Presa sem resposta: a pessoa achou o e-mail nos
-    Enviados, ou mandou por fora; devolve a reserva, que o registro encerra (`encerrar_por_fora`). None: sem reserva."""
+    sistema sabe que saiu (ai' conclui-se o registro dele), recusa com a frase para a tela (EnvioEmAndamento). Presa sem
+    resposta: a pessoa achou o e-mail nos Enviados, ou mandou por fora; devolve a reserva, que o registro encerra
+    (`encerrar_por_fora`). None: sem reserva."""
     r = conn.execute(f"SELECT envio_reservado_em, envio_reservado_por FROM {_tabela(tabela)} WHERE id=?", (id_,)).fetchone()
     if r is None or r["envio_reservado_em"] is None:
         return None
-    if _registrado(conn, tabela, id_) or _ainda_saindo(conn, tabela, id_):
-        raise reservado(conn, tabela, id_)
+    saindo = _ainda_saindo(conn, tabela, id_, "registrar o envio externo")
+    if saindo or _registrado(conn, tabela, id_):
+        raise reservado(conn, tabela, id_, saindo)
     return {"tabela": tabela, "id": id_, "reservado_em": r["envio_reservado_em"],
             "reservado_por": r["envio_reservado_por"]}
 

@@ -8,7 +8,7 @@ import threading
 import pytest
 
 from app import auditoria, cadastro_aplicar, correio, cronograma, db, envio_reserva, pleitos, tempo
-from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, marca_final_falha
+from tests.test_envio_reserva import CEDO_PARA_REGISTRAR, CorreioFalso, concluir_o_registro, marca_final_falha
 from tests.test_protocolo import CARTAS, _assinar, _contrato
 
 # Gera PDF com a fonte da producao (Arial no Windows): a CI roda este modulo nos dois jobs (marcador pdf).
@@ -1473,7 +1473,7 @@ def test_registro_por_fora_encerra_o_oficio_sem_confirmacao(api):
         if espera:
             pleitos.registrar_envio_externo(c, 1, pid, tempo.hoje_local().isoformat(), "email", None)
         else:       # o e-mail ainda pode estar saindo
-            with pytest.raises(envio_reserva.EnvioEmAndamento):
+            with pytest.raises(envio_reserva.EnvioEmAndamento, match=CEDO_PARA_REGISTRAR):
                 pleitos.registrar_envio_externo(c, 1, pid, tempo.hoje_local().isoformat(), "email", None)
     d = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='pleito.envio_externo'").fetchone()[0])
     c.close()

@@ -3,6 +3,7 @@ por fora, aguardando pagamento, regras D1-D9 e a cobranca de certidoes por e-mai
 import datetime
 import io
 import json
+import re
 import sqlite3
 import threading
 import zipfile
@@ -13,7 +14,7 @@ from app import (andamento_envio, arquivos, auditoria, auth, cadastro_aplicar, c
                  documentos, frc,
                  medicoes, notas, notas_envio, protocolo, tempo)
 from tests import test_frc
-from tests.test_envio_reserva import marca_final_falha
+from tests.test_envio_reserva import CEDO_PARA_REGISTRAR, marca_final_falha
 from tests.test_frc import _texto, consorcio14, conn, usuario  # noqa: F401  (fixtures do consorcio com FRC)
 from tests.test_protocolo import CARTAS, CINCO, _contrato, _pdf, _textos
 
@@ -1234,7 +1235,7 @@ def test_registro_por_fora_recusa_protocolo_com_envio_reservado(api):
     for dados in ({"medicao_ids": [str(ids["sinfra_exec"])], "irma_ids": [str(ids["sinfra_reaj"])]},
                   {"medicao_ids": [str(ids["sinfra_reaj"])]}):
         r = cl.post("/api/notas/envio-externo", data={**dados, "enviado_em": "2026-09-15", "observacao": "Pelo Outlook"})
-        assert r.status_code == 422 and "está sendo enviada pelo sistema agora" in r.json()["detail"], r.text
+        assert r.status_code == 422 and re.search(f": {CEDO_PARA_REGISTRAR}", r.json()["detail"]), r.text
     assert c.execute("SELECT situacao FROM protocolos WHERE id=?", (pid,)).fetchone()[0] == "rascunho"
     _sem_registro(c, ids["sinfra_exec"])
 

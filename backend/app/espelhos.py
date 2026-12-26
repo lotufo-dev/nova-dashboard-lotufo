@@ -871,7 +871,9 @@ def registrar_envio_externo(conn, usuario_id: int, espelho_id: int, enviado_em: 
         # sabe se saiu, este registro encerra
         try:
             encerrada = envio_reserva.encerrar_por_fora(conn, "espelhos", espelho_id)
-        except envio_reserva.EnvioEmAndamento:
+        except envio_reserva.EnvioEmAndamento as e:
+            if not e.ja_saiu:
+                raise ValueError(str(e)) from None
             encerrada = None        # a recusa vem logo abaixo, com a versao do espelho
         _recusar_envio_reservado(conn, d["contrato_id"], d["numero"], [m["tipo"] for m in d["medicoes"]],
                                  "registrar o envio por fora")

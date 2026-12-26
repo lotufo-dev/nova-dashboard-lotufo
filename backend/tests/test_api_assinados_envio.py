@@ -1,6 +1,7 @@
 """Envio dos documentos assinados ao orgao (issue #627; SINFRA): previa, envio unico e registrado, reenvio com motivo,
 envio por fora e o evento de assinatura com o PDF."""
 import json
+import re
 import threading
 import unicodedata
 
@@ -10,7 +11,7 @@ from app import auth, cadastro_aplicar, correio, db, tempo
 from tests.conftest import _pdf_com_texto
 from tests.test_api_medicoes import _entrar, _registrar_boletim
 from tests.test_api_planilha_envio import _cadastro, _corpo, _linha, _por_fora, _pronta
-from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, marca_final_falha
+from tests.test_envio_reserva import CEDO_PARA_REGISTRAR, CorreioFalso, concluir_o_registro, marca_final_falha
 
 ENVELOPE = "1A2B3C4D-1111-2222-3333-444455556666"
 MB = 1024 * 1024
@@ -767,6 +768,9 @@ def test_registro_por_fora_encerra_os_assinados_sem_confirmacao(api):
     cl, cid, _ = api
     mid, _, _ = _com_boletim(cl, cid)
     _reservar(mid)
+    r = cl.post(f"/api/medicoes/{mid}/assinados/envio-externo", data={"enviado_em": tempo.hoje_local().isoformat()},
+                files=_arquivos())
+    assert r.status_code == 422 and re.match(CEDO_PARA_REGISTRAR, r.json()["detail"]), r.text
     c = db.get_conn()
     c.execute("UPDATE medicao_assinados_envios SET envio_reservado_em=datetime('now','-20 minutes')"); c.commit(); c.close()
     r = cl.post(f"/api/medicoes/{mid}/assinados/envio-externo", data={"enviado_em": tempo.hoje_local().isoformat()},

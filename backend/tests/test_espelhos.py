@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import sqlite3
 import zipfile
 
@@ -7,6 +8,7 @@ import pytest
 from app import arquivos, auth, cadastro_aplicar, correio, db, espelhos, graph, medicoes, notas
 from tests.test_cadastro_aplicar import _cad_com_espelho
 from tests.test_cadastro_arquivos import _modelo_completo
+from tests.test_envio_reserva import CEDO_PARA_REGISTRAR
 
 
 @pytest.fixture
@@ -1390,9 +1392,7 @@ def test_registro_por_fora_com_o_email_do_sistema_saindo_e_recusado(ambiente, tm
         envio_id = espelhos.enviar(conn, u, eid, p["para"], p["copia"], p["assunto"], p["corpo"])
     finally:
         outra.close()
-    assert len(erros) == 1 and erros[0].startswith("A versão 1 deste espelho está sendo enviada ao faturamento "
-                                                   "(iniciado às ")
-    assert "por Maria): aguarde o envio terminar para registrar o envio por fora." in erros[0]
+    assert len(erros) == 1 and re.match(CEDO_PARA_REGISTRAR, erros[0]) and "por Maria:" in erros[0]
     assert _externo(conn, eid) == (None, None, None, envio_id, None) and _auditados(conn) == 0
     assert conn.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 1
 
@@ -1404,7 +1404,7 @@ def test_envio_preso_do_sistema_segura_o_registro_por_fora_ate_a_liberacao(ambie
     conn, u, cid = ambiente
     eid = espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 100})
     envio_reserva.reservar(conn, "espelhos", eid, u["id"])
-    with pytest.raises(ValueError, match="confira a caixa de Enviados do Outlook e libere o envio"):
+    with pytest.raises(ValueError, match=CEDO_PARA_REGISTRAR):
         espelhos.registrar_envio_externo(conn, u["id"], eid, "2026-02-10")
     assert _externo(conn, eid)[0] is None
     envio_reserva.liberar(conn, "espelhos", eid)
