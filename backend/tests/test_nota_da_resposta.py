@@ -5,10 +5,11 @@ import threading
 
 import pytest
 
-from app import (db, espelho, espelhos, frc, leitura_nfse, medicoes, notas, notas_envio, protocolo, respostas_orgao,
-                 sino, sincronizacao_rm)
+from app import (cadastro_aplicar, cadastro_arquivos, db, espelho, espelhos, frc, leitura_nfse, medicoes, notas,
+                 notas_envio, protocolo, respostas_orgao, sino, sincronizacao_rm)
 from tests import ficticios
-from tests.test_notas import PDF, _nota_como, _texto, conn, integra, usuario  # noqa: F401
+from tests.conftest import CADASTRO_EXEMPLO
+from tests.test_notas import CNPJ_PROPRIA, PDF, _fixture, _nota_como, _texto, conn, integra, usuario  # noqa: F401
 
 U = {"id": 1, "email": "u@l.com"}
 
@@ -736,3 +737,54 @@ def test_pdf_anexado_por_outra_leitura_no_meio_nao_vira_nao_casa(conn, integra, 
     (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
     (doc,) = conn.execute("SELECT id, medicao_id FROM medicao_documentos WHERE tipo_doc='nfs'").fetchall()
     assert (pdf["medicao_id"], pdf["documento_id"], pdf["motivo"]) == (mid, doc["id"], respostas_orgao.JA_ANEXADA)
+
+
+# --- a nota de outra empresa na resposta (obra propria) --------------------------------------------------------------
+
+@pytest.fixture
+def propria(conn, usuario):
+    """A obra propria do cadastro de exemplo, com o espelho da 27a medicao enviado ao faturamento."""
+    cadastro_aplicar.aplicar(conn, 1, cadastro_arquivos.preparar(CADASTRO_EXEMPLO), ensaio=False)
+    cid = conn.execute("SELECT id FROM contratos WHERE nome_curto='Obra Própria'").fetchone()[0]
+    eid = espelhos.gerar(conn, usuario, cid, 27, "2026-08", {"medicao": 71919072})
+    mid = conn.execute("SELECT medicao_id FROM espelho_medicoes WHERE espelho_id=?", (eid,)).fetchone()[0]
+    medicoes.marcar_espelho_enviado(conn, 1, mid)
+    return cid, mid
+
+
+@pytest.mark.parametrize("emissor", [ficticios.ORGAO_C, ficticios.GUAXE], ids=["fora-do-cadastro", "consorciada"])
+def test_obra_propria_nota_de_outra_empresa_fica_so_na_resposta(conn, propria, sim, monkeypatch, emissor):
+    """O faturamento manda, junto com a nota da obra, a de um subempreiteiro "para controle": ela fica na resposta com o
+    motivo e nao entra na medicao, no envio ao orgao nem na lista de notas a validar."""
+    cid, mid = propria
+    _envio_do_espelho(conn, mid)
+    certa = _fixture("3106-mt402-danfse.txt").replace("Cuiabá", "Rondonópolis")
+    outra = _nota_como({"municipio": "Rondonópolis", "valor": 1234567, "iss": 0, "inss": 0, "irrf": 0}, 555).replace(
+        CNPJ_PROPRIA, ficticios.mascara(emissor))
+    textos = {PDF + b"%certa": certa, PDF + b"%outra": outra}
+    monkeypatch.setattr(notas.leitura_pdf, "texto_de_pdf_com_limite", lambda pdf: textos[pdf])
+    _resposta(sim, anexos=("NF 3106.pdf", "NF 555.pdf"))
+    (sim / "conversa-espelho-1" / "NF 3106.pdf").write_bytes(PDF + b"%certa")
+    (sim / "conversa-espelho-1" / "NF 555.pdf").write_bytes(PDF + b"%outra")
+    respostas_orgao.ler(conn, U)
+    pdfs = {n["nome"]: (n["documento_id"] is not None, n["motivo"])
+            for n in respostas_orgao.da_medicao(conn, mid)[0]["notas"]}
+    assert pdfs == {"NF 3106.pdf": (True, None), "NF 555.pdf": (False, respostas_orgao.DE_OUTRA_EMPRESA)}
+    assert notas.validar(conn, U, mid)["estado"] == "nota_emitida"
+    pv = protocolo.previa_envio(conn, [notas_envio.iniciar(conn, 1, cid, [mid])])
+    assert [(a["nome"], a["origem"]) for a in pv["anexos"]] == [("NF 3106.pdf", "nota")]
+    respostas_orgao.ler(conn, U)            # a leitura seguinte nao a busca de novo
+    assert conn.execute("SELECT COUNT(*) FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs'",
+                        (mid,)).fetchone()[0] == 1
+
+
+def test_consorcio_nota_de_emissor_fora_do_cadastro_continua_anexada(conn, integra, _texto, sim):
+    """Obra de consorcio (docs/adr/0017): enquanto falta nota esperada, a de CNPJ que o cadastro nao liga a' empresa pode
+    ser a que falta, e continua na medicao."""
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid)
+    _texto(_nota_como(saidas[1], 3102).replace(CNPJ_PROPRIA, ficticios.mascara(ficticios.ORGAO_C)))
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert pdf["documento_id"] is not None and pdf["motivo"] == respostas_orgao.DE_OUTRA_EMPRESA
