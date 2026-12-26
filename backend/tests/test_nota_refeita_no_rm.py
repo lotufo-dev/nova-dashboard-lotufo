@@ -142,3 +142,129 @@ def test_o_lancamento_novo_ligado_a_outra_medicao_nao_segura_o_pdf_aqui(conn, us
     rodada(_movimento(7, status="C"), _movimento(9))
     assert protocolo._docs_nota(conn, [mid]) == []
     assert conn.execute("SELECT documento_id FROM notas_fiscais WHERE id=?", (nova,)).fetchone()[0] is None
+
+
+def _vao(conn, mid):  # noqa: F811
+    return [d["nome"] for d in protocolo._docs_nota(conn, [mid])]
+
+
+def _travas(conn, mid):  # noqa: F811
+    return [x["mensagem"] for x in protocolo.notas_a_validar(conn, [medicoes.detalhe(conn, mid)])]
+
+
+OUTRA = 10_000_001
+
+
+def _solta_por_engano(conn, usuario, _texto, mid, saida, numero=502):  # noqa: F811
+    _texto(_nota_como({**saida, "valor": OUTRA}, numero))
+    return notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto(f"nota {numero}"), f"NFS {numero}.pdf")
+
+
+@pytest.mark.parametrize("como", ["cancelado", "apagado"])
+def test_a_nota_de_outra_medicao_continua_travando_com_o_lancamento_refeito(conn, usuario, medicao, rodada, _texto, como):  # noqa: F811
+    """O vinculo pelo documento (docs/adr/0005) segue com o PDF: refazer o lancamento no RM nao solta a trava, e a correcao
+    de cadastro continua desligando a nota. Desligada, o lancamento refeito outra vez nao a traz de volta."""
+    mid, saida = medicao
+    a = _anexar(conn, usuario, _texto, mid, saida)
+    certa = _emissao_lida(conn, a["documento_id"])
+    errada = _solta_por_engano(conn, usuario, _texto, mid, saida)
+    m501 = _movimento(7, emissao=certa)
+
+    def m502(idmov, **campos):
+        return _movimento(idmov, valor=OUTRA, emissao=certa, numero=502, **campos)
+    rodada(m501, m502(8))
+    assert _travas(conn, mid)
+    for _ in range(3):
+        rodada(m501, *([m502(8, status="C")] if como == "cancelado" else []), m502(9))
+    assert [(n["idmov"], n["documento_id"]) for n in medicoes.detalhe(conn, mid)["notas"]] == [
+        (7, a["documento_id"]), (9, errada["documento_id"])]
+    assert "NF 502 não corresponde a nenhuma nota esperada" in _travas(conn, mid)[0]
+    assert not [x for x in notas.avisos(conn) if x["tipo"] == "nota_cancelada_rm"]
+    ev = conn.execute("SELECT depois FROM audit_log WHERE acao='nf.alocar' ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert (json.loads(ev)["regra"], json.loads(ev)["valor_centavos"]) == ("pdf", OUTRA)
+    op = {"operacao": "desligar_nf", "medicao_id": mid, "coligada": 1, "nf": 502, "fonte": "NF da 6ª medição"}
+    assert correcao_medicoes.executar(conn, 1, [op], ensaio=False)["itens"][0]["situacao"] == "feito"
+    assert _vao(conn, mid) == ["NFS 501.pdf"] and _travas(conn, mid) == []
+    rodada(m501, m502(9, status="C"), m502(10))
+    assert _vao(conn, mid) == ["NFS 501.pdf"] and _travas(conn, mid) == []
+    assert conn.execute("SELECT documento_id FROM notas_fiscais WHERE idmov=10").fetchone()[0] is None
+
+
+def test_a_nota_trocada_com_dois_lancamentos_continua_travando_se_um_deles_e_cancelado(conn, usuario, medicao, rodada, _texto):  # noqa: F811
+    """A 501 deu lugar a' 520, e o RM tem a 501 em dois lancamentos: cancelado so' um, a 501 segue valendo no RM."""
+    mid, saida = medicao
+    certa = _emissao_lida(conn, _anexar(conn, usuario, _texto, mid, saida)["documento_id"])
+    rodada(_movimento(7, emissao=certa))
+    rodada(_movimento(7, emissao=certa), _movimento(9, emissao=certa))
+    _texto(_nota_como(saida, 520))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("nota 520"), "NFS 520.pdf")
+    assert _travas(conn, mid)
+    m520 = _movimento(12, emissao=certa, numero=520)
+    for _ in range(2):
+        rodada(_movimento(7, emissao=certa, status="C"), _movimento(9, emissao=certa), m520)
+    assert _travas(conn, mid)
+    rodada(_movimento(7, emissao=certa, status="C"), _movimento(9, emissao=certa, status="C"), m520)
+    assert _travas(conn, mid) == [] and _vao(conn, mid) == ["NFS 520.pdf"]
+
+
+@pytest.mark.parametrize("estado", ["espelho_enviado", "protocolada"])
+def test_sem_trava_que_segure_o_vinculo_so_segue_se_ha_lugar_na_medicao(conn, usuario, medicao, rodada, _texto, estado):  # noqa: F811
+    """Medicao sem espelho, ou ja' protocolada: nada travaria a nota a mais. Se outra nota ja' cobre a medicao, o lancamento
+    que sobrou da antiga fica solto e o PDF dela sai do envio (o valor nao entra em dobro)."""
+    mid, saida = medicao
+    certa = _emissao_lida(conn, _anexar(conn, usuario, _texto, mid, saida)["documento_id"])
+    rodada(_movimento(7, emissao=certa))
+    rodada(_movimento(7, emissao=certa), _movimento(9, emissao=certa))
+    _texto(_nota_como(saida, 520))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("nota 520"), "NFS 520.pdf")
+    if estado == "espelho_enviado":
+        conn.execute("UPDATE espelhos SET situacao='substituido'")
+    conn.execute("UPDATE medicoes SET estado=?, valor_atestado_centavos=? WHERE id=?", (estado, VALOR, mid)); conn.commit()
+    for _ in range(2):
+        rodada(_movimento(7, emissao=certa, status="C"), _movimento(9, emissao=certa), _movimento(12, emissao=certa, numero=520))
+    assert [n["idmov"] for n in medicoes.detalhe(conn, mid)["notas"]] == [12] and _vao(conn, mid) == ["NFS 520.pdf"]
+
+
+@pytest.mark.parametrize("espelho", [True, False])
+@pytest.mark.parametrize("estado", ["protocolada", "recebida"])
+def test_na_medicao_que_ja_saiu_o_vinculo_segue_com_o_lugar_livre(conn, usuario, medicao, rodada, _texto, estado, espelho):  # noqa: F811
+    mid, saida = medicao
+    a = _anexar(conn, usuario, _texto, mid, saida)
+    certa = _emissao_lida(conn, a["documento_id"])
+    rodada(_movimento(7, emissao=certa))
+    if not espelho:
+        conn.execute("UPDATE espelhos SET situacao='substituido'")
+    conn.execute("UPDATE medicoes SET estado=?, valor_atestado_centavos=? WHERE id=?", (estado, VALOR, mid)); conn.commit()
+    rodada(_movimento(7, emissao=certa, status="C"), _movimento(9, emissao=certa))
+    d = medicoes.detalhe(conn, mid)
+    assert d["estado"] == estado and [(n["idmov"], n["documento_id"]) for n in d["notas"]] == [(9, a["documento_id"])]
+
+
+@pytest.mark.parametrize("desligada", [False, True])
+def test_o_pdf_e_a_conferencia_so_passam_na_medicao_em_que_estao(conn, usuario, medicao, rodada, _texto, desligada):  # noqa: F811
+    """A 502 e' da 6a e foi solta na 5a. Desligada da 5a, o lancamento refeito se liga a' 6a pelo valor, sem PDF e sem a
+    conferencia da 5a: a tela da 6a pede o arquivo. Ligada na 5a, ela segue la', travando."""
+    mid, saida = medicao
+    eid = espelhos.gerar(conn, usuario, medicoes.detalhe(conn, mid)["contrato_id"], 6, "2026-07", {"medicao": OUTRA})
+    m6 = conn.execute("SELECT medicao_id FROM espelho_medicoes WHERE espelho_id=?", (eid,)).fetchone()[0]
+    certa = _emissao_lida(conn, _anexar(conn, usuario, _texto, mid, saida)["documento_id"])
+    errada = _solta_por_engano(conn, usuario, _texto, mid, saida)
+    m501, antigo = _movimento(7, emissao=certa), {"valor": OUTRA, "emissao": certa, "numero": 502}
+    rodada(m501, _movimento(8, **antigo))
+    _enviar_espelho(conn, eid, [m6], em="2026-07-02 14:00:00")
+    if desligada:
+        correcao_medicoes.executar(conn, 1, [{"operacao": "desligar_nf", "medicao_id": mid, "coligada": 1, "nf": 502, "fonte": "da 6ª"}],
+                                   ensaio=False)
+    for _ in range(2):
+        rodada(m501, _movimento(8, **antigo, status="C"), _movimento(9, **antigo))
+    na_6a = [(n["idmov"], n["documento_id"], n["conferencia"]) for n in medicoes.detalhe(conn, m6)["notas"]]
+    if desligada:
+        assert na_6a == [(9, None, [])] and _vao(conn, mid) == ["NFS 501.pdf"] and _travas(conn, mid) == []
+        assert not [x for x in notas.avisos(conn) if x["tipo"] == "nota_divergente"]
+        # o PDF solto na medicao certa vai com ela
+        _texto(_nota_como(espelhos.detalhe(conn, eid)["saidas"][0], 502))
+        notas.anexar_pdf(conn, usuario, m6, _pdf_com_texto("nota 502"), "NFS 502.pdf")
+        assert _vao(conn, m6) == ["NFS 502.pdf"] and _vao(conn, mid) == ["NFS 501.pdf"]
+    else:
+        assert na_6a == [] and notas.faltam(conn, m6) == 1 and _travas(conn, mid)
+        assert [n["documento_id"] for n in medicoes.detalhe(conn, mid)["notas"] if n["idmov"] == 9] == [errada["documento_id"]]

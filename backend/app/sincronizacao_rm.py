@@ -1805,7 +1805,7 @@ def sincronizar(conn: sqlite3.Connection, cliente, disparo: str = "manual") -> d
             # Issue #755: o que o RM deixou de devolver sai da conta ANTES do casador e dos recebimentos desta rodada
             resumo["vinculos_refeitos"] = len(refeitos)
             resumo.update(_marcar_excluidos(conn, rodada_id, nfs, baixas))
-            # a nota cancelada ou apagada no RM e lancada de novo e' a mesma: o PDF dela passa ao lancamento novo
+            # a nota cancelada ou apagada no RM e lancada de novo e' a mesma: o vinculo pelo PDF passa ao lancamento novo
             from app import notas   # import local: notas importa este modulo
             notas.passar_pdf_ao_lancamento_novo(conn)
             # Uma vez por rodada: quais coligadas cadastram centro (gatilho do modo estrito) e as
@@ -1822,6 +1822,7 @@ def sincronizar(conn: sqlite3.Connection, cliente, disparo: str = "manual") -> d
                     resumo["alocacoes"] += 1
                 elif r == "ambigua":           # coluna `sugestoes` da rodada conta as NFs ambiguas
                     resumo["sugestoes"] += 1
+            notas.passar_pdf_ao_lancamento_novo(conn)      # o PDF da refeita que o casador acabou de ligar
             resumo["recebimentos"] = _recebimentos(conn)
             # Issue #842: a recebida sem data cujas notas ligadas estao todas baixadas leva a data da ultima baixa.
             # Falha aqui nao derruba a rodada (notas, baixas e recebimentos ficam): o bloco se desfaz sozinho

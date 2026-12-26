@@ -74,8 +74,12 @@ tinha as de antes.
 - **O PDF de nota cancelada, desconsiderada ou excluída no RM não vai ao órgão, salvo se o lançamento foi refeito.**
   Cancelar o lançamento não é cancelar a nota (`docs/adr/0015`): com um único lançamento ativo da mesma empresa,
   número, série e valor (o do lançamento antigo ou o lido do PDF; a data pode ter sido o erro corrigido), a nota é a
-  mesma. O PDF segue no envio e na FRC, e a sincronização o passa ao lançamento novo com a conferência e o "Validar"
-  (`notas.passar_pdf_ao_lancamento_novo`). Se o lançamento novo está ligado a outra medição, o PDF daqui não vai.
+  mesma. O vínculo pelo documento (`docs/adr/0005`) segue com o PDF: na mesma sincronização, os dois passam ao
+  lançamento novo, com a conferência e o "Validar" (`notas.passar_pdf_ao_lancamento_novo`). Por isso a nota de outra
+  medição, solta por engano, continua travando o envio, e só a correção de cadastro a desliga. O PDF só vale com o
+  lançamento novo ligado à mesma medição. Não passam o vínculo desfeito à mão, o que já está em outra medição (lá a
+  tela pede o arquivo) nem, onde nada travaria uma nota a mais (medição sem espelho ou já protocolada), o que não tem
+  mais lugar porque outra nota cobre a medição.
 - **O PDF de nota sem número, nem lido nem digitado, não vai ao órgão, e o envio diz qual ficou de fora.** O passo
   "Envio da nota" e a janela de confirmação listam o arquivo pelo nome (`protocolo.notas_sem_leitura`), e o e-mail só
   sai com a confirmação. Digitados o número, a data e o valor no passo Notas, ele vai. O PDF que a FRC completa

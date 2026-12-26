@@ -266,33 +266,31 @@ def _gravar_documento(conn, usuario, medicao_id, caminho: str, sha: str, tamanho
 
 
 # Cancelar (ou apagar) o lancamento no RM nao e' cancelar a nota: o faturamento refaz o lancamento errado com outro
-# movimento, e a nota fiscal e' a mesma (docs/adr/0015). A nota `n` esta' refeita quando ha' um unico lancamento ativo
-# (`nova`) da mesma coligada, numero e serie, com o valor exato do lancamento antigo ou do PDF; a data pode ter sido o
-# erro corrigido. `{valor_pdf}`: o valor lido. `{medicao}`: a medicao do PDF (NULL = qualquer); o lancamento novo ligado
-# so' a outra medicao nao segura o PDF nesta.
+# movimento, e a nota fiscal e' a mesma (docs/adr/0015). `nova` e' o lancamento ativo da nota `n`: mesma coligada, numero e
+# serie, com o valor exato do lancamento antigo ou do PDF (`{valor_pdf}`); a data pode ter sido o erro corrigido.
 _NOVA = """nova.idmov IS NOT NULL AND nova.id<>n.id AND nova.coligada=n.coligada AND nova.numero_int=n.numero_int
     AND nova.valor_centavos IN (n.valor_centavos, {valor_pdf}) AND COALESCE(nova.serie,'')=COALESCE(n.serie,'')
-    AND nova.situacao='ativa' AND nova.desconsiderada_em IS NULL AND nova.excluida_rm_em IS NULL
-    AND COALESCE((SELECT MAX(v.medicao_id={medicao}) FROM nf_alocacoes v
-                  WHERE v.nota_id=nova.id AND v.desfeita_em IS NULL), 1)=1"""
-_INATIVA = f"""(n.situacao='substituida' OR (
-    (n.situacao<>'ativa' OR n.desconsiderada_em IS NOT NULL OR n.excluida_rm_em IS NOT NULL
-     OR UPPER(COALESCE(n.status_rm,''))='C')
-    AND 1<>(SELECT COUNT(*) FROM notas_fiscais nova WHERE {_NOVA})))"""
+    AND nova.situacao='ativa' AND nova.desconsiderada_em IS NULL AND nova.excluida_rm_em IS NULL"""
+# O lancamento que nao conta mais
+_FORA = """(n.situacao<>'ativa' OR n.desconsiderada_em IS NOT NULL OR n.excluida_rm_em IS NOT NULL
+     OR UPPER(COALESCE(n.status_rm,''))='C')"""
 
 
 def documentos_inativos(conn, medicao_id: int) -> set[int]:
     """Uma NF pode ter varias impressoes e apenas um documento_id. Retira
     tambem as outras vias da mesma medicao, empresa e numero, sem tocar no
     historico nem confundir duas consorciadas com o mesmo numero de nota.
-    A nota desligada desta medicao a' mao tambem sai (`documentos_desligados`)."""
+    A nota desligada desta medicao a' mao tambem sai (`documentos_desligados`). A refeita no RM (`_NOVA`) fica, se o
+    lancamento novo esta' ligado a ESTA medicao (`passar_pdf_ao_lancamento_novo` leva o vinculo junto)."""
     return documentos_desligados(conn, medicao_id) | {r[0] for r in conn.execute(
         "SELECT d.id FROM medicao_documentos original JOIN notas_fiscais n ON n.documento_id=original.id "
         "JOIN medicao_documentos d ON d.medicao_id=original.medicao_id "
         # Na digitacao manual o PDF nao traz CNPJ. A coligada identifica o emissor.
         "LEFT JOIN entidades e ON e.coligada_rm=n.coligada "
         "WHERE original.medicao_id=? AND d.tipo_doc IN ('nf','nfs') "
-        f"AND {_INATIVA.format(valor_pdf='n.valor_pdf_centavos', medicao='original.medicao_id')} "
+        f"AND {_FORA} AND (n.situacao='substituida' OR NOT EXISTS ("
+        "SELECT 1 FROM notas_fiscais nova JOIN nf_alocacoes v ON v.nota_id=nova.id AND v.desfeita_em IS NULL "
+        f"AND v.medicao_id=original.medicao_id WHERE {_NOVA.format(valor_pdf='n.valor_pdf_centavos')})) "
         "AND (d.id=original.id OR (NULLIF(TRIM(d.numero_nf),'') IS NOT NULL "
         "AND LTRIM(TRIM(d.numero_nf),'0')=LTRIM(TRIM(COALESCE(original.numero_nf,n.numero)),'0') "
         "AND d.consorciada IS original.consorciada "
@@ -345,30 +343,69 @@ _DO_PDF = ("documento_id", "prestador_cnpj", "tomador_cnpj", "competencia", "mun
 
 
 def passar_pdf_ao_lancamento_novo(conn) -> int:
-    """A nota refeita no RM (`_NOVA`) leva o PDF anexado, a conferencia, o "Validar" e a marca de ter vindo pela resposta do
-    faturamento: a tela mostra a nota com o PDF e o que esperava validacao continua esperando. Roda na sincronizacao,
-    antes do casador. Devolve quantas passaram."""
-    pares = conn.execute(
-        f"""SELECT n.id AS antiga, nova.id AS nova FROM notas_fiscais n
-            JOIN medicao_documentos d ON d.id=n.documento_id
-            JOIN notas_fiscais nova ON {_NOVA.format(valor_pdf='n.valor_pdf_centavos', medicao='d.medicao_id')}
-            WHERE nova.documento_id IS NULL AND (n.situacao='cancelada' OR UPPER(COALESCE(n.status_rm,''))='C')
-              AND NOT {_INATIVA.format(valor_pdf='n.valor_pdf_centavos', medicao='d.medicao_id')}
-            ORDER BY n.id DESC""").fetchall()
-    feitas: set[int] = set()
-    for p in pares:
-        if p["nova"] in feitas:
-            continue        # refeita mais de uma vez: vale o PDF do lancamento mais recente
-        feitas.add(p["nova"])
+    """A nota refeita no RM (`_NOVA`) segue na medicao em que o PDF dela esta': o vinculo pelo documento (docs/adr/0005), o
+    PDF, a conferencia, o "Validar" e a marca de ter vindo pela resposta do faturamento passam juntos ao lancamento novo.
+    Assim a nota certa continua no envio, e a de outra medicao, solta aqui por engano, continua travando ate' a correcao
+    de cadastro a desligar. O lancamento novo que ja' esta' ligado aqui so' recebe o PDF; o que esta' ligado a outra
+    medicao (ou ja' esteve) fica sem ele, e a tela de la' pede o arquivo. Roda na sincronizacao, antes do casador (o
+    documento vale mais que o valor) e depois dele (o PDF do que ele ligou). Devolve quantas passaram."""
+    from app import sincronizacao_rm   # import local: sincronizacao_rm importa notas
+    feitas = 0
+    for n in conn.execute(f"""SELECT n.id, n.numero, n.coligada, d.id AS documento_id, d.medicao_id
+                              FROM notas_fiscais n JOIN medicao_documentos d ON d.id=n.documento_id
+                              WHERE {_FORA} AND n.situacao<>'substituida' ORDER BY n.id DESC""").fetchall():
+        novas = conn.execute(
+            f"""SELECT nova.id, nova.documento_id, nova.valor_centavos, COUNT(v.id) AS teve,
+                       COALESCE(SUM(v.desfeita_em IS NULL AND v.medicao_id=?), 0) AS aqui
+                FROM notas_fiscais n JOIN notas_fiscais nova ON {_NOVA.format(valor_pdf="n.valor_pdf_centavos")}
+                LEFT JOIN nf_alocacoes v ON v.nota_id=nova.id WHERE n.id=? GROUP BY nova.id ORDER BY nova.id""",
+            (n["medicao_id"], n["id"])).fetchall()
+        if len(novas) != 1 or novas[0]["documento_id"] is not None:
+            continue
+        nova = novas[0]
+        vinculo = None
+        if not nova["aqui"]:
+            vinculo = None if nova["teve"] else _vinculo_que_segue(conn, n, nova["valor_centavos"])
+            if vinculo is None:
+                continue
         conn.execute(f"""UPDATE notas_fiscais SET ({", ".join(_DO_PDF)}) =
-                         (SELECT {", ".join(_DO_PDF)} FROM notas_fiscais WHERE id=?) WHERE id=?""", (p["antiga"], p["nova"]))
+                         (SELECT {", ".join(_DO_PDF)} FROM notas_fiscais WHERE id=?) WHERE id=?""", (n["id"], nova["id"]))
         conn.execute("""UPDATE notas_fiscais SET confirmada_em=datetime('now'), confirmacao=
                         CASE WHEN valor_pdf_centavos=valor_centavos THEN 'confirmada' ELSE 'divergente' END WHERE id=?""",
-                     (p["nova"],))
-        conn.execute("UPDATE medicao_resposta_notas SET nota_id=? WHERE nota_id=?", (p["nova"], p["antiga"]))
-        auditoria.registrar(conn, None, "nota.confirmacao", "nota_fiscal", p["nova"], None,
-                            {"origem": "lançamento refeito no RM", "nota_anterior": p["antiga"]})
-    return len(feitas)
+                     (nova["id"],))
+        conn.execute("UPDATE medicao_resposta_notas SET nota_id=? WHERE nota_id=?", (nova["id"], n["id"]))
+        auditoria.registrar(conn, None, "nota.confirmacao", "nota_fiscal", nova["id"], None,
+                            {"origem": "lançamento refeito no RM", "nota_anterior": n["id"], "medicao_id": n["medicao_id"],
+                             **({"alocacao_anterior": vinculo["id"]} if vinculo else {})})
+        if vinculo:
+            # por ultimo: `alocar` fecha a medicao, e a nota que espera o "Validar" ja' tem de estar com o PDF
+            sincronizacao_rm.alocar(conn, None, nova["id"], n["medicao_id"], vinculo["origem"], vinculo["confianca"],
+                                    vinculo["regra"], aceita_recebida=True)
+        feitas += 1
+    return feitas
+
+
+def _vinculo_que_segue(conn, n, valor_centavos: int):
+    """O vinculo da nota `n` (fora da conta no RM) com a medicao do PDF dela que passa ao lancamento novo, ou None. Nao
+    passa o que alguem desfez a' mao, o de parte de nota (religa-se pela correcao, docs/adr/0005) nem o de medicao
+    encerrada. Onde nada travaria uma nota a mais (medicao sem espelho, ou que ja' saiu da nota emitida), so' passa se
+    ha' lugar: outra nota que ja' cobre a medicao contaria em dobro."""
+    from app import sincronizacao_rm   # import local: sincronizacao_rm importa notas
+    a = conn.execute("""SELECT * FROM nf_alocacoes WHERE nota_id=? AND medicao_id=?
+                        AND (desfeita_em IS NULL OR motivo_desfazer IN (?, ?)) ORDER BY id DESC LIMIT 1""",
+                     (n["id"], n["medicao_id"], MOTIVO_CANCELADA_RM, MOTIVO_EXCLUIDA_RM)).fetchone()
+    m = medicoes.detalhe(conn, n["medicao_id"])
+    if (a is None or a["partilhada"] or m["estado"] in ("cancelada", "desistida") or m["encerrada_por_zero"]
+            or n["documento_id"] in documentos_desligados(conn, m["id"])):
+        return None
+    # o vinculo do lancamento cancelado cai nesta rodada de qualquer jeito: sai antes de procurar o lugar
+    sincronizacao_rm._desfazer_alocacoes_de_nf_cancelada(conn, n["id"], n["numero"])
+    esp = esperadas(conn, m["id"])
+    if esp:
+        return a if m["estado"] in ESTADOS_DA_NOTA or any(e["nota_id"] is None for e in esp) else None
+    outras = [x["valor_alocado_centavos"] for x in _alocadas(conn, m["id"]) if x["coligada"] == n["coligada"]]
+    cheio = medicoes.valor_do_par(conn, m["id"], valor_da_medicao(m))
+    return None if outras and cheio is not None and sum(outras) + valor_centavos > cheio else a
 
 
 def _upsert_nota_pdf(conn, coligada: int, lida: dict, documento_id: int, leitura: str | None) -> int:
@@ -382,10 +419,10 @@ def _upsert_nota_pdf(conn, coligada: int, lida: dict, documento_id: int, leitura
               **{f"{c}_centavos": lida.get(f"{c}_centavos") for c in ("iss", "inss", "irrf", "ibs", "cbs", "liquido")},
               "leitura": leitura}
     # Outra impressao nao pode recriar como ativa uma NF cancelada, desconsiderada ou excluida no RM.
-    if conn.execute("SELECT 1 FROM notas_fiscais n WHERE coligada=? AND numero_int=? "
-                    f"AND {_INATIVA.format(valor_pdf='?', medicao='NULL')} "
-                    "AND (emissao=? OR valor_centavos=?)",
-                    (coligada, lida["numero"], lida["valor_centavos"], lida["emissao"], lida["valor_centavos"])).fetchone():
+    if conn.execute(f"SELECT 1 FROM notas_fiscais n WHERE coligada=? AND numero_int=? AND {_FORA} "
+                    "AND (emissao=? OR valor_centavos=?) AND (n.situacao='substituida' OR "
+                    f"1<>(SELECT COUNT(*) FROM notas_fiscais nova WHERE {_NOVA.format(valor_pdf='?')}))",
+                    (coligada, lida["numero"], lida["emissao"], lida["valor_centavos"], lida["valor_centavos"])).fetchone():
         raise ValueError(f"Nota fiscal {lida['numero']} está cancelada e não pode ser ligada a esta medição")
     rm_rows = conn.execute("""SELECT * FROM notas_fiscais WHERE coligada=? AND numero_int=? AND idmov IS NOT NULL
                               AND situacao='ativa' AND excluida_rm_em IS NULL
