@@ -306,6 +306,14 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const [escolhaNaTela, setEscolhaNaTela] = useState<string[] | null>(null);
   const porGravar = useRef<string[] | null>(null);
   const gravandoEscolha = useRef(false);
+  // a gravacao que passa de 300 ms se anuncia (a mesma espera da casca); a rapida nao pisca
+  const [escolhaDemora, setEscolhaDemora] = useState(false);
+  const salvandoEscolha = escolhaNaTela !== null;
+  useEffect(() => {
+    if (!salvandoEscolha) return;
+    const espera = setTimeout(() => setEscolhaDemora(true), 300);
+    return () => { clearTimeout(espera); setEscolhaDemora(false); };
+  }, [salvandoEscolha]);
   const [tentou, setTentou] = useState(false);
   const [emailMexido, setEmailMexido] = useState(false);
   // o e-mail na tela: monta-se de novo com o texto novo do servidor ou, ja' editado, com outros anexos (o que se escreveu
@@ -811,8 +819,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   });
   const comEmpresa = (x: CertidaoOferecida) => (empresasCert.length > 1 ? `${x.rotulo} · ${x.entidade}` : x.rotulo);
   const totalCert = oferecidas.filter(x => x.certidao_id !== null).length;
+  // "Salvando…" toma o lugar do fim da conta: um texto a mais quebrava a linha no celular e as caixas desciam sob o dedo
   const contaCert = [`${escolhidas.length} de ${totalCert} no envio`,
-    empresasCert.length > 1 ? `${empresasCert.length} empresas` : null].filter(Boolean).join(" · ");
+    escolhaDemora ? "Salvando…" : empresasCert.length > 1 ? `${empresasCert.length} empresas` : null].filter(Boolean).join(" · ");
   const tiposCert = [...new Map(naEscolha.map(x => [x.tipo, x.rotulo])).entries()];
   const escolha = naEscolha.length > 0 && (
     <div className="medicao-certidoes" id={idEscolha} role="group" aria-labelledby={`${idEscolha}-titulo`}>
@@ -820,8 +829,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         <IconeKit nome="pasta" className="k-icone--16" />
         <span className="k-texto k-texto--forte" id={`${idEscolha}-titulo`}>Certidões do envio</span>
         <span className="k-texto k-texto-fraco">{contaCert}</span>
-        {problemas.length === 0 && <Selo tom="bom" pequeno>em dia</Selo>}
-        {escolhaNaTela && <span className="k-esqueleto-espera k-texto k-texto--pequeno k-texto-fraco">Salvando…</span>}
+        {problemas.length === 0 && !escolhaDemora && <Selo tom="bom" pequeno>em dia</Selo>}
         <button type="button" className="k-botao k-botao--texto k-botao--pequeno medicao-certidoes__abrir" aria-expanded={certAberta}
           aria-controls={certAberta ? `${idEscolha}-grade` : undefined} aria-label={`${verbo} as certidões`}
           onClick={() => setVerCert(!certAberta)}>{certAberta ? "Fechar" : verbo}</button>
@@ -861,6 +869,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
           </table>
         </div>
       )}
+      {recusaDe("certidoes")}
       {/* embaixo da grade: a certidao desmarcada vira um problema a mais, e a lista em cima empurraria a proxima caixa */}
       {problemas.length > 0 && (
         <ul className="medicao-certidoes__problemas">
@@ -884,7 +893,6 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
           <Botao tom="texto" pequeno onClick={() => setEscolhaPendente(null)}>Manter</Botao>
         </span>
       )}
-      {recusaDe("certidoes")}
     </div>
   );
 

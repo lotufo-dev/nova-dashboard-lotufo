@@ -195,7 +195,8 @@ describe("Envio da nota no kit", () => {
     expect(caixa(/CND Federal/).checked).toBe(false);
     expect(document.activeElement).toBe(caixa(/CND Federal/));
     expect(screen.getByText("0 de 2 no envio")).toBeTruthy();
-    expect(screen.getByText("Salvando…")).toBeTruthy();
+    // a gravacao que demora se anuncia na propria conta: um texto a mais quebrava a linha no celular e as caixas desciam
+    expect(await screen.findByText("0 de 2 no envio · Salvando…")).toBeTruthy();
     const enviar = screen.getByRole("button", { name: "Enviar a nota" });
     expect([enviar.getAttribute("aria-busy"), enviar.getAttribute("aria-disabled")]).toEqual([null, "true"]);
     fireEvent.click(caixa(/CND Estadual/));
@@ -209,7 +210,7 @@ describe("Envio da nota no kit", () => {
     // o e-mail se monta de novo uma vez so', no fim
     expect(lidos()).toBe(antes + 1);
     expect([caixa(/CND Federal/).checked, caixa(/CND Estadual/).checked]).toEqual([true, true]);
-    expect(screen.queryByText("Salvando…")).toBeNull();
+    expect(screen.queryByText(/Salvando…/)).toBeNull();
     expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-disabled")).toBeNull();
   });
 
@@ -261,6 +262,17 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(caixa(/CND Estadual/));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(servidor.posts[2].certidoes).toEqual(["1:federal"]);
+  });
+
+  it("o motivo da escolha que não gravou fica logo embaixo das caixas, e não depois da lista do que está fora ou vencendo", async () => {
+    const servidor = escolhaNoServidor([]);
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+    fireEvent.click(caixa(/CND Estadual/));
+    await act(async () => servidor.posts[0].recusar(new ApiErro(500, "Falha ao gravar")));
+    const motivo = within(screen.getByRole("group", { name: "Certidões do envio" })).getByRole("alert");
+    expect(motivo.previousElementSibling).toBe(screen.getByRole("table", { name: "Certidões do envio por empresa" }).parentElement);
+    expect(motivo.nextElementSibling!.textContent).toContain("CND Federal");
   });
 
   it("a escolha que gravou e a resposta se perdeu: a releitura mostra que valeu, sem dizer que falhou", async () => {
