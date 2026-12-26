@@ -275,6 +275,11 @@ export const TELAS = [
     simular: [{ caminho: /^\/api\/medicoes\/mes$/, ajustar: r => ({ ...r, grupos: [], encerramento: [] }) }] },
   { rota: "medicoes", id: "medicoes-mes-erro", caminho: "/medicoes/mes", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/medicoes\/mes$/) },
+  // o Exportar CSV do Mes: o fim ("Baixado: …", na mensagem flutuante) e a recusa, com o motivo acima da tabela
+  { rota: "medicoes", id: "medicoes-mes-csv", caminho: "/medicoes/mes", perfis: SO_ADMIN, antes: ".med-comp .k-periodo", espera: ".k-toast",
+    passos: [{ clicar: '#conteudo a:has-text("Exportar CSV")' }] },
+  { rota: "medicoes", id: "medicoes-mes-csv-falha", caminho: "/medicoes/mes", perfis: SO_ADMIN, antes: ".med-comp .k-periodo", espera: "#conteudo .k-falha", erro: true,
+    simular: falha(/^\/api\/medicoes\/mes\.csv$/), passos: [{ clicar: '#conteudo a:has-text("Exportar CSV")' }] },
   // o endereco antigo do Resumo das medicoes abre o Mes
   { rota: "medicoes", id: "medicoes-resumo-antigo", caminho: "/resumo-medicoes", destino: "/medicoes/mes", perfis: ["diretoria"], espera: ".med-comp .k-periodo" },
   { rota: "medicoes", id: "medicoes-12-meses", caminho: "/medicoes/12-meses", perfis: TODOS, espera: ".med-m12 .k-legenda" },
@@ -497,6 +502,12 @@ export const TELAS = [
     espera: 'table[aria-label="Cartas da medição"]', simular: comCartasMontadas, passos: passo("Planilha e carta") },
   { rota: "medicao", id: "medicao-planilha-montar", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     simular: comCartasMontadas, passos: [...passo("Planilha e carta"), { clicar: '#conteudo button:has-text("Montar PDF")' }] },
+  // a carta assinada que o servidor recusou: a ficha com o motivo e "Tentar novamente" (nao leva `erro`: ele cobra a peca Falha)
+  { rota: "medicao", id: "medicao-planilha-anexo-recusado", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED,
+    espera: '#passo-1 .k-anexo-arquivo[data-estado="erro"]',
+    simular: [...comCartasMontadas, { caminho: /^\/api\/medicoes\/\d+\/cartas\/[a-z_]+\/assinada$/, metodo: "POST", status: 422, corpo: { detail: "O PDF não abre" } }],
+    passos: [...passo("Planilha e carta"), { clicar: '#passo-1 button:has-text("Anexar assinada")' },
+      { arquivo: ['#passo-1 input[type=file][accept="application/pdf,.pdf"]', "carta assinada.pdf"] }] },
   { rota: "medicao", id: "medicao-analise", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: PASSOS_MED,
     passos: passo("Análise do órgão") },
   // #954 (parte C): as versoes com o fato e a planilha na resposta do orgao, com a janela "Usar como versão"
@@ -504,6 +515,9 @@ export const TELAS = [
     espera: 'table[aria-label="Versões da planilha e carta"]', simular: comVersaoRecebida, passos: passo("Planilha e carta") },
   { rota: "medicao", id: "medicao-comparar-versoes", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
     espera: 'table[aria-label="Totais da versão 1 e da versão 2"]', simular: comVersaoRecebida,
+    passos: [...passo("Planilha e carta"), { clicar: 'summary:has-text("Comparar versões")' }] },
+  { rota: "medicao", id: "medicao-comparar-falha", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: "#passo-1 details .k-falha", erro: true,
+    simular: [...comVersaoRecebida.slice(0, 3), ...falha(/^\/api\/medicoes\/\d+\/planilhas\/comparacao$/)],
     passos: [...passo("Planilha e carta"), { clicar: 'summary:has-text("Comparar versões")' }] },
   { rota: "medicao", id: "medicao-analise-resposta", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
     espera: '#passo-2 ol[aria-label="Respostas por e-mail"]', simular: comVersaoRecebida, passos: passo("Análise do órgão") },
