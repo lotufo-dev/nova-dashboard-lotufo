@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { comPontoFinal, mensagemDeErro, semResposta } from "./api";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { EVENTO_JANELA } from "./pecasKit";
 
@@ -61,6 +62,52 @@ const Contexto = createContext<Mostrar>(() => {});
 /** Dispara a mensagem flutuante. Fora do provedor (teste de tela sem Moldura), nao faz nada. */
 export function useMensagem(): Mostrar {
   return useContext(Contexto);
+}
+
+const NAO_CHEGOU = "A resposta do servidor não chegou.";
+
+/** O ato que se clicou, para quem ja' saiu da tela dele: `naoDeu` e' o titulo da recusa ("Não foi possível montar a carta"),
+ *  `confira` o da resposta que se perdeu ("Confira se a carta foi montada") e `onde` diz de que obra ou medicao ele e'. */
+export type AtoRecusado = { naoDeu: string; confira: string; onde?: string };
+
+/** O que se clicou segue no servidor para quem sai da tela, e o lugar da recusa vai embora com ela: a recusa vai na mensagem, e
+ *  fica ate' ser lida, porque o silencio seria entendido como feito. Com a tela aberta a recusa e' dela: nada se diz aqui, e a
+ *  funcao devolve `false`. */
+export function useAvisarQuemSaiu(): (erro: unknown, ato: AtoRecusado) => boolean {
+  const mostrar = useMensagem();
+  const naTela = useRef(false);
+  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
+  return useCallback((erro, { naoDeu, confira, onde }) => {
+    if (naTela.current) return false;
+    const perdida = semResposta(erro), motivo = perdida ? NAO_CHEGOU : comPontoFinal(mensagemDeErro(erro));
+    mostrar({ titulo: perdida ? confira : naoDeu, texto: onde ? `${onde}. ${motivo}` : motivo, tom: "alerta", permanente: true });
+    return true;
+  }, [mostrar]);
+}
+
+/** O que se desfaz: `nome` e' o que volta ("fotos.pdf"), `feito` o titulo do fim ("Anexo de volta."), `trazer` o pedido e `voltou`
+ *  a pergunta ao servidor se ja' esta' de volta. `texto`: a segunda linha, quando nao e' o nome. */
+export type Desfeito = { chave: string; nome: string; feito: string; texto?: string; trazer: () => Promise<unknown>; voltou: () => Promise<boolean> };
+
+/** O Desfazer de uma remocao (#1004, #1046), do clique ao fim numa mensagem so': "Trazendo de volta…" na hora, o fim, ou por que nao
+ *  deu. A resposta que se perde nao diz que nao voltou: o servidor e' perguntado, e a tentativa que ele recusa por ja' ter
+ *  voltado vale como feita. */
+export function useDesfazer(): (d: Desfeito) => Promise<void> {
+  const mostrar = useMensagem();
+  return useCallback(async function desfazer(d: Desfeito): Promise<void> {
+    const { chave, nome, feito, texto = nome } = d;
+    mostrar({ titulo: "Trazendo de volta…", texto, tom: "info", permanente: true, chave });
+    try { await d.trazer(); } catch (e) {
+      if (!await d.voltou().catch(() => false)) {
+        const perdida = semResposta(e);
+        mostrar({ titulo: perdida ? `Confira se ${nome} voltou` : `Não foi possível trazer ${nome} de volta`,
+          texto: perdida ? NAO_CHEGOU : comPontoFinal(mensagemDeErro(e)), tom: "alerta", permanente: true, chave,
+          acao: perdida ? { rotulo: "Tentar novamente", aoClicar: () => void desfazer(d) } : undefined });
+        return;
+      }
+    }
+    mostrar({ titulo: feito, texto, chave });
+  }, [mostrar]);
 }
 
 type NaPilha = Mensagem & { id: number };

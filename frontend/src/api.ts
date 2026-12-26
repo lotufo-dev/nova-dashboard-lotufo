@@ -18,6 +18,10 @@ export class ApiErro extends Error {
   }
 }
 
+/** O pedido saiu e a resposta nao chegou (a rede caiu, o servidor reiniciou): nao se sabe se o servidor fez, e a tela nao diz
+ *  que ele nao fez. */
+export const semResposta = (e: unknown): boolean => e instanceof ApiErro && e.status === 0;
+
 // A GERACAO DA SESSAO: soma a cada CSRF novo guardado (entrar pela tela, pela janela "Sessao expirada" ou pela conferencia
 // de /api/auth/eu). Cada pedido guarda a geracao em que saiu: um 401 que ja' estava no ar quando a pessoa entrou de novo
 // e' da sessao velha e nao reabre a janela.
