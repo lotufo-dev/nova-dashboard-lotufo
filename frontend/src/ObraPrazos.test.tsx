@@ -1,0 +1,137 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
+import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
+import {
+  JanelaCartaExterna, JanelaEnvioExterno, JanelaRemoverCarta, JanelaRespostaProrrogacao, type CartaExterna, type PleitoObra,
+} from "./ObraPrazos";
+
+// As quatro janelas da aba Prazos (25/12/2026): o botao so' ficava cinza, com o mesmo texto; dava para fechar a janela no
+// meio, e a recusa que chegava depois nao aparecia em lugar nenhum. O servidor e' simulado; o dado, inventado.
+
+const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+
+const HOJE = "2026-12-16";
+const PLEITO = { id: 5, rotulo: "Pedido de prorrogação", numero_oficio: "CT-001-EX-2026", criado_em: "2026-12-10 13:00:00", enviado_em: "2026-12-11" } as PleitoObra;
+const CARTA: CartaExterna = { id: 8, tipo: "aditivo", rotulo: "Ofício de aditivo", numero_oficio: "CT-438-EX-2026", assunto: null,
+  enviado_em: "2026-12-01", meio: "email", protocolo: null, arquivo: null };
+const PDF = new File(["%PDF-1.7"], "carta enviada.pdf", { type: "application/pdf" });
+
+type Volta = { aoFechar: () => void; aoGravar: (t: string) => void; aoReler: () => void };
+type Caso = {
+  titulo: string; botao: string; gerundio: string; pedir: typeof api; rota: string; janela: (v: Volta) => ReactElement; preencher: () => void; feito: RegExp;
+};
+const marcar = (nome: string) => fireEvent.click(screen.getByLabelText(nome));
+const CASOS: Caso[] = [
+  { titulo: "Registrar envio externo", botao: "Registrar envio", gerundio: "Registrando…", pedir: apiForm, rota: "/api/pleitos/5/envio-externo",
+    janela: v => <JanelaEnvioExterno p={PLEITO} hoje={HOJE} {...v} />, preencher: () => marcar("SIGA/SEI"), feito: /Envio externo do CT-001-EX-2026 registrado/ },
+  { titulo: "Registrar carta enviada", botao: "Registrar carta", gerundio: "Registrando…", pedir: apiForm, rota: "/api/contratos/7/cartas-externas",
+    janela: v => <JanelaCartaExterna contratoId={7} hoje={HOJE} {...v} />, preencher: () => { marcar("Ofício de aditivo"); marcar("E-mail"); }, feito: /Carta registrada: Ofício de aditivo/ },
+  { titulo: "Remover carta registrada", botao: "Remover", gerundio: "Removendo…", pedir: api, rota: "/api/cartas-externas/8/remover",
+    janela: v => <JanelaRemoverCarta carta={CARTA} aoFechar={v.aoFechar} aoGravar={v.aoGravar} />,
+    preencher: () => fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "Registrada na obra errada" } }), feito: /Carta removida da lista: Ofício de aditivo CT-438-EX-2026/ },
+  { titulo: "Registrar resposta do órgão", botao: "Registrar resposta", gerundio: "Registrando…", pedir: api, rota: "/api/pleitos/5/resposta-prorrogacao",
+    janela: v => <JanelaRespostaProrrogacao p={PLEITO} hoje={HOJE} aoFechar={v.aoFechar} aoGravar={v.aoGravar} />,
+    preencher: () => fireEvent.change(screen.getByLabelText("Resposta"), { target: { value: "deferido" } }), feito: /Resposta do órgão registrada no CT-001-EX-2026: deferido/ },
+];
+const RESPOSTA = { id: 1, rotulo: "Ofício de aditivo", numero_oficio: null };
+
+function abrir(c: Caso) {
+  const v = { aoFechar: vi.fn(), aoGravar: vi.fn(), aoReler: vi.fn() };
+  render(c.janela(v));
+  c.preencher();
+  return v;
+}
+const botao = (nome: string) => screen.getByRole("button", { name: nome }) as HTMLButtonElement;
+const trava = () => document.querySelector<HTMLFieldSetElement>(".k-janela__corpo .k-form__trava")!;
+/** Tudo o que fecha a janela: o X, o Cancelar e o Esc. */
+function tentarFechar() {
+  fireEvent.click(botao("Fechar"));
+  fireEvent.click(botao("Cancelar"));
+  fireEvent.keyDown(document.body, { key: "Escape" });
+}
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); api.mockReset(); apiForm.mockReset(); });
+
+describe.each(CASOS)("Janela $titulo", caso => {
+  it("gira e diz o que faz, não grava duas vezes nem fecha no meio; no fim, confirma", async () => {
+    let responder!: (r: unknown) => void;
+    caso.pedir.mockReturnValue(new Promise(ok => { responder = ok; }));
+    const { aoFechar, aoGravar } = abrir(caso);
+    fireEvent.click(botao(caso.botao));
+    const girando = botao(caso.gerundio);
+    expect(girando.getAttribute("aria-busy")).toBe("true");
+    expect(girando.querySelector(".k-girador")).not.toBeNull();
+    fireEvent.click(girando);
+    expect(caso.pedir.mock.calls.map(x => x[0])).toEqual([caso.rota]);
+    expect(trava().disabled).toBe(true);                // o que ja' foi enviado nao se muda no meio
+    tentarFechar();
+    expect(aoFechar).not.toHaveBeenCalled();
+    await act(async () => { responder(RESPOSTA); });
+    expect(aoGravar).toHaveBeenCalledTimes(1);
+    expect(aoGravar.mock.calls[0][0]).toMatch(caso.feito);
+  });
+
+  it("recusado, o motivo fica no fim da janela, junto do botão, e vem à vista; a janela destrava", async () => {
+    const aVista = vi.fn();
+    Element.prototype.scrollIntoView = aVista;
+    caso.pedir.mockRejectedValue(new ApiErro(422, "Este registro não pode ser feito agora"));
+    const { aoFechar, aoGravar } = abrir(caso);
+    fireEvent.click(botao(caso.botao));
+    const recusa = await screen.findByRole("alert");
+    expect(recusa.textContent).toBe("Este registro não pode ser feito agora");
+    const corpo = document.querySelector(".k-janela__corpo")!;
+    const depois = [...corpo.querySelectorAll("input, select, textarea, button")].filter(x => recusa.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(depois).toEqual([]);                                   // nada do formulario depois dela
+    expect(aVista.mock.instances.some(el => (el as unknown as Element).contains(recusa))).toBe(true);
+    expect(aoGravar).not.toHaveBeenCalled();
+    expect(botao(caso.botao).disabled).toBe(false);
+    expect(trava().disabled).toBe(false);
+    tentarFechar();
+    expect(aoFechar).toHaveBeenCalled();
+  });
+});
+
+describe("Janela com o PDF da carta", () => {
+  const COM_ARQUIVO = CASOS.filter(c => c.pedir === apiForm);
+
+  it.each(COM_ARQUIVO)("$titulo: a barra e o botão dizem quanto do arquivo já subiu", async caso => {
+    apiForm.mockReturnValue(new Promise(() => {}));
+    abrir(caso);
+    fireEvent.change(document.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [PDF] } });
+    fireEvent.click(botao(caso.botao));
+    const barra = screen.getByRole("progressbar", { name: "Envio dos arquivos" });
+    expect(barra.textContent).toBe("Enviando 1 arquivo…");
+    act(() => { apiForm.mock.calls[0][2]({ enviados: 1024, total: 4096 }); });
+    expect(botao("Enviando… 25%")).toBeTruthy();
+    expect(barra.textContent).toMatch(/^Enviando 1 arquivo, 4\sKB: 25%$/);
+    act(() => { apiForm.mock.calls[0][2]({ enviados: 4096, total: 4096 }); });
+    expect(botao("Registrando…")).toBeTruthy();
+    expect(within(barra).getByText("Arquivo enviado. Registrando…")).toBeTruthy();
+  });
+
+  it.each(COM_ARQUIVO)("$titulo: sem arquivo, nem barra nem “Enviando”, que faria pensar em e-mail", async caso => {
+    apiForm.mockReturnValue(new Promise(() => {}));
+    abrir(caso);
+    fireEvent.click(botao(caso.botao));
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    act(() => { apiForm.mock.calls[0][2]({ enviados: 300, total: 300 }); });
+    expect(botao("Registrando…")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Enviando/);
+  });
+
+  // o servidor grava e a resposta se perde: repetir registraria a carta duas vezes
+  it.each(COM_ARQUIVO)("$titulo: a resposta que não chega pede para conferir, e a lista atrás se atualiza", async caso => {
+    const cair = () => apiForm.mockImplementation((_rota, _fd, aoProgresso) => { aoProgresso({ enviados: 9, total: 9 }); return Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")); });
+    cair();
+    const { aoReler } = abrir(caso);
+    fireEvent.click(botao(caso.botao));
+    expect((await screen.findByRole("alert")).textContent).toBe("A resposta do servidor não chegou. Confira em Pedidos e cartas se o registro entrou antes de repetir.");
+    expect(aoReler).toHaveBeenCalledTimes(1);
+    fireEvent.change(document.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [PDF] } });
+    fireEvent.click(botao(caso.botao));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO));
+  });
+});

@@ -432,7 +432,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
             <Botao tom="perigo" ocupado={ato === "descartar"} gerundio="Descartando…" disabled={!motivo.trim()} onClick={() => void descartar()}>Descartar o ofício</Botao>
           </>}>
           <Campo rotulo="Motivo" id={`descartar-pleito-${p.id}`} variante="area" obrigatorio>
-            <textarea rows={3} maxLength={500} value={motivo} onChange={ev => setMotivo(ev.target.value)} />
+            <textarea rows={3} maxLength={500} value={motivo} disabled={ocupado} onChange={ev => setMotivo(ev.target.value)} />
           </Campo>
           {recusa("descartar")}
         </Janela>

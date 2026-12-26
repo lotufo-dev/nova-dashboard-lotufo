@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { api, apiForm, mensagemDeErro } from "./api";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { api, ApiErro, mensagemDeErro } from "./api";
+import { BarraDoEnvio, SEM_RESPOSTA_DO_ENVIO, useEnvioDeArquivo } from "./arquivosKit";
 import { CartaoPleito, NovoPleito, type Pleito, type SugestaoDias, type TipoPleito } from "./FluxoOficio";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { Link } from "./Link";
+import { Botao } from "./medicaoKit";
 import { desfechoDoPedido, linhaDoTempo, type InstrumentoPrazo } from "./obra";
 import type { Cabecalho, Ficha } from "./obraDados";
 import { PecaAndamento, textoDoPrazo, TOM_DO_NIVEL } from "./ObraPagina";
@@ -164,66 +166,82 @@ function CartaoPrazo({ c, ficha, contratoId, s, hoje, ir }: Pick<Props, "c" | "f
 
 // --------------------------------------------------------------------------------------------------------- janelas
 
-/** Registrar envio externo (decisao 7, docs/adr/0027): a carta que saiu por fora do sistema. Nenhum e-mail sai. */
-export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar }: {
-  p: PleitoObra; hoje: string; aoFechar: () => void; aoGravar: (texto: string) => void;
+/** As frases do botao: "Enviando…" sem arquivo nenhum faria pensar em e-mail, e destas janelas nenhum sai. */
+const REGISTRANDO = { antes: "Registrando…", depois: "Registrando…" };
+/** A conexao que cai com tudo entregue: o registro pode ter entrado, e repetir o faria duas vezes. A frase do kit fala do
+ *  arquivo; sem arquivo, fala do registro. */
+const semResposta = (e: unknown) => e instanceof ApiErro && e.message === SEM_RESPOSTA_DO_ENVIO;
+const motivoDaRecusa = (erro: string, arquivo: File | null) => (erro === SEM_RESPOSTA_DO_ENVIO && !arquivo
+  ? "A resposta do servidor não chegou. Confira em Pedidos e cartas se o registro entrou antes de repetir." : erro);
+
+/** A recusa no fim do corpo da janela, junto dos botoes. O corpo rola e quem clicou pode estar no alto dele: ela vem a'
+ *  vista. */
+function RecusaDaJanela({ motivo }: { motivo: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (motivo) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [motivo]);
+  return motivo ? <div ref={ref}><Aviso tom="ruim" linha papel="alert">{motivo}</Aviso></div> : null;
+}
+
+/** Registrar envio externo (decisao 7, docs/adr/0027): a carta que saiu por fora do sistema. Nenhum e-mail sai. `aoReler`:
+ *  a resposta se perdeu no caminho, e so' a lista de tras diz se o registro entrou. */
+export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
+  p: PleitoObra; hoje: string; aoFechar: () => void; aoGravar: (texto: string) => void; aoReler?: () => void;
 }) {
   const [dia, setDia] = useState(hoje);
   const [meio, setMeio] = useState<string | null>(null);
   const [protocolo, setProtocolo] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [justificativa, setJustificativa] = useState("");
-  const [erro, setErro] = useState("");
-  const [gravando, setGravando] = useState(false);
+  const envio = useEnvioDeArquivo(REGISTRANDO);
   // a carta protocolada antes de existir na dashboard (issue #1082): a data real entra, com a justificativa
   const criado = p.criado_em ? diaLocal(p.criado_em) : null;
   const antes = !!dia && !!criado && dia < criado;
   const justificativaCurta = antes && justificativa.trim().length < MIN_JUSTIFICATIVA;
   const pronto = !!dia && dia <= hoje && !!meio && !justificativaCurta;
   async function gravar() {
-    if (!pronto || gravando) return;
-    setGravando(true); setErro("");
+    if (!pronto) return;
     const f = new FormData();
     f.append("data", dia); f.append("meio", meio as string);
     if (protocolo.trim()) f.append("protocolo", protocolo.trim());
     if (antes) f.append("justificativa", justificativa.trim());
     if (arquivo) f.append("arquivo", arquivo);
-    try {
-      await apiForm(`/api/pleitos/${p.id}/envio-externo`, f);
-      aoGravar(`Envio externo do ${p.numero_oficio ?? "ofício"} registrado em ${data(dia)} (${ROTULO_MEIO[meio as string]}). Nenhum e-mail saiu do sistema.`);
-    } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
+    try { await envio.enviar(`/api/pleitos/${p.id}/envio-externo`, f); } catch (e) { if (semResposta(e)) aoReler?.(); return; }
+    aoGravar(`Envio externo do ${p.numero_oficio ?? "ofício"} registrado em ${data(dia)} (${ROTULO_MEIO[meio as string]}). Nenhum e-mail saiu do sistema.`);
   }
   return (
-    <Janela titulo="Registrar envio externo" largura="media" formulario aoFechar={aoFechar}
+    <Janela titulo="Registrar envio externo" largura="media" formulario aoFechar={() => { if (!envio.enviando) aoFechar(); }}
       texto={`${p.rotulo}${p.numero_oficio ? ` · ${p.numero_oficio}` : ""}: a carta já foi enviada por fora do sistema. O pedido passa a enviado e nenhum e-mail sai.`}
       pe={<>
-        <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>
-        <button type="button" className="k-botao k-botao--cheio" disabled={!pronto || gravando} aria-busy={gravando || undefined} onClick={() => void gravar()}>Registrar envio</button>
+        <Botao onClick={aoFechar} disabled={envio.enviando}>Cancelar</Botao>
+        <Botao tom="cheio" ocupado={envio.enviando} gerundio={envio.texto} disabled={!pronto} onClick={() => void gravar()}>Registrar envio</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
-        {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
-        <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : undefined}>
-          <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
-        </Campo>
-        {antes && criado && (
-          <Campo rotulo="Justificativa" variante="area"
-            ajuda={`A data é anterior à criação do ofício na dashboard (${fmtDataPura(criado)}). Diga por quê, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`}>
-            <textarea name="justificativa" maxLength={500} value={justificativa}
-              placeholder="Ex.: carta protocolada no SIGA antes de ser criada na dashboard…" onChange={ev => setJustificativa(ev.target.value)} />
+        <fieldset className="k-form__trava" disabled={envio.enviando}>
+          <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : undefined}>
+            <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
           </Campo>
-        )}
-        <Escolha legenda="Meio" nome="meio-envio-externo" valor={meio} aoMudar={setMeio} arranjo="fileira"
-          opcoes={[{ valor: "email", texto: "E-mail" }, { valor: "protocolo", texto: "Protocolo no órgão" }, { valor: "siga_sei", texto: "SIGA/SEI" }]} />
-        <Campo rotulo="Nº do protocolo" opcional ajuda="O número que o órgão deu ao receber, se houver.">
-          <input type="text" name="protocolo" autoComplete="off" spellCheck={false} maxLength={80} value={protocolo} onChange={ev => setProtocolo(ev.target.value)} />
-        </Campo>
-        {arquivo ? (
-          <div className="k-anexo-arquivo">
-            <span className="k-anexo-arquivo__icone"><IconeKit nome="arquivo" /></span>
-            <span className="k-anexo-arquivo__texto"><span className="k-anexo-arquivo__nome">{arquivo.name}</span></span>
-            <span className="k-anexo-arquivo__acoes"><button type="button" className="k-link" onClick={() => setArquivo(null)}>Remover</button></span>
-          </div>
-        ) : <Soltar rotulo="PDF da carta enviada (opcional)" variante="linha" texto="Solte aqui o PDF enviado ou clique para escolher (opcional)" aoEscolher={l => setArquivo(l[0] ?? null)} />}
+          {antes && criado && (
+            <Campo rotulo="Justificativa" variante="area"
+              ajuda={`A data é anterior à criação do ofício na dashboard (${fmtDataPura(criado)}). Diga por quê, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`}>
+              <textarea name="justificativa" maxLength={500} value={justificativa}
+                placeholder="Ex.: carta protocolada no SIGA antes de ser criada na dashboard…" onChange={ev => setJustificativa(ev.target.value)} />
+            </Campo>
+          )}
+          <Escolha legenda="Meio" nome="meio-envio-externo" valor={meio} aoMudar={setMeio} arranjo="fileira"
+            opcoes={[{ valor: "email", texto: "E-mail" }, { valor: "protocolo", texto: "Protocolo no órgão" }, { valor: "siga_sei", texto: "SIGA/SEI" }]} />
+          <Campo rotulo="Nº do protocolo" opcional ajuda="O número que o órgão deu ao receber, se houver.">
+            <input type="text" name="protocolo" autoComplete="off" spellCheck={false} maxLength={80} value={protocolo} onChange={ev => setProtocolo(ev.target.value)} />
+          </Campo>
+          {arquivo ? (
+            <div className="k-anexo-arquivo">
+              <span className="k-anexo-arquivo__icone"><IconeKit nome="arquivo" /></span>
+              <span className="k-anexo-arquivo__texto"><span className="k-anexo-arquivo__nome">{arquivo.name}</span></span>
+              <span className="k-anexo-arquivo__acoes"><button type="button" className="k-link" onClick={() => setArquivo(null)}>Remover</button></span>
+            </div>
+          ) : <Soltar rotulo="PDF da carta enviada (opcional)" variante="linha" texto="Solte aqui o PDF enviado ou clique para escolher (opcional)" aoEscolher={l => setArquivo(l[0] ?? null)} />}
+        </fieldset>
+        {envio.enviando && arquivo && <BarraDoEnvio progresso={envio.progresso} arquivos={1} depois="Arquivo enviado. Registrando…" />}
+        <RecusaDaJanela motivo={motivoDaRecusa(envio.erro, arquivo)} />
       </div>
     </Janela>
   );
@@ -236,9 +254,9 @@ const TIPOS_CARTA = [
 ];
 
 /** Registrar carta enviada (issue #1082, item 7): a carta que não é pedido de prazo nem conclusão e já saiu por fora.
- *  Só registra; nada é montado nem enviado. */
-export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar }: {
-  contratoId: number; hoje: string; aoFechar: () => void; aoGravar: (texto: string) => void;
+ *  Só registra; nada é montado nem enviado. `aoReler`: como no envio externo. */
+export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoReler }: {
+  contratoId: number; hoje: string; aoFechar: () => void; aoGravar: (texto: string) => void; aoReler?: () => void;
 }) {
   const [tipo, setTipo] = useState<string | null>(null);
   const [dia, setDia] = useState(hoje);
@@ -247,61 +265,61 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar }: {
   const [assunto, setAssunto] = useState("");
   const [protocolo, setProtocolo] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
-  const [erro, setErro] = useState("");
-  const [gravando, setGravando] = useState(false);
+  const envio = useEnvioDeArquivo(REGISTRANDO);
   const pronto = !!tipo && !!dia && dia <= hoje && !!meio && (tipo !== "outro" || !!assunto.trim());
   async function gravar() {
-    if (!pronto || gravando) return;
-    setGravando(true); setErro("");
+    if (!pronto) return;
     const f = new FormData();
     f.append("tipo", tipo as string); f.append("data", dia); f.append("meio", meio as string);
     if (oficio.trim()) f.append("numero_oficio", oficio.trim());
     if (assunto.trim()) f.append("assunto", assunto.trim());
     if (protocolo.trim()) f.append("protocolo", protocolo.trim());
     if (arquivo) f.append("arquivo", arquivo);
-    try {
-      const c = await apiForm<CartaExterna & { oficio_repetido?: string[] }>(`/api/contratos/${contratoId}/cartas-externas`, f);
-      const repetido = c.oficio_repetido?.length ? ` O nº ${c.numero_oficio} também está em: ${c.oficio_repetido.join(", ")}.` : "";
-      aoGravar(`Carta registrada: ${c.rotulo}${c.numero_oficio ? ` ${c.numero_oficio}` : ""}, enviada em ${data(dia)}. Nenhum e-mail saiu do sistema.${repetido}`);
-    } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
+    let c: CartaExterna & { oficio_repetido?: string[] };
+    try { c = await envio.enviar(`/api/contratos/${contratoId}/cartas-externas`, f); } catch (e) { if (semResposta(e)) aoReler?.(); return; }
+    const repetido = c.oficio_repetido?.length ? ` O nº ${c.numero_oficio} também está em: ${c.oficio_repetido.join(", ")}.` : "";
+    aoGravar(`Carta registrada: ${c.rotulo}${c.numero_oficio ? ` ${c.numero_oficio}` : ""}, enviada em ${data(dia)}. Nenhum e-mail saiu do sistema.${repetido}`);
   }
   return (
-    <Janela titulo="Registrar carta enviada" largura="media" formulario aoFechar={aoFechar}
+    <Janela titulo="Registrar carta enviada" largura="media" formulario aoFechar={() => { if (!envio.enviando) aoFechar(); }}
       texto="A carta já saiu por fora do sistema (protocolo no órgão, e-mail ou SIGA). Ela fica registrada em Pedidos e cartas; nenhum e-mail sai."
       pe={<>
-        <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>
-        <button type="button" className="k-botao k-botao--cheio" disabled={!pronto || gravando} aria-busy={gravando || undefined} onClick={() => void gravar()}>Registrar carta</button>
+        <Botao onClick={aoFechar} disabled={envio.enviando}>Cancelar</Botao>
+        <Botao tom="cheio" ocupado={envio.enviando} gerundio={envio.texto} disabled={!pronto} onClick={() => void gravar()}>Registrar carta</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
-        {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
-        <Escolha legenda="O que é a carta" nome="tipo-carta-externa" valor={tipo} aoMudar={setTipo} arranjo="coluna" opcoes={TIPOS_CARTA} />
-        {tipo === "outro" ? (
-          <Campo rotulo="Assunto" ajuda="O que a carta pede ou comunica.">
-            <input type="text" name="assunto" autoComplete="off" maxLength={200} value={assunto} onChange={ev => setAssunto(ev.target.value)} />
+        <fieldset className="k-form__trava" disabled={envio.enviando}>
+          <Escolha legenda="O que é a carta" nome="tipo-carta-externa" valor={tipo} aoMudar={setTipo} arranjo="coluna" opcoes={TIPOS_CARTA} />
+          {tipo === "outro" ? (
+            <Campo rotulo="Assunto" ajuda="O que a carta pede ou comunica.">
+              <input type="text" name="assunto" autoComplete="off" maxLength={200} value={assunto} onChange={ev => setAssunto(ev.target.value)} />
+            </Campo>
+          ) : (
+            <Campo rotulo="Assunto" opcional>
+              <input type="text" name="assunto" autoComplete="off" maxLength={200} value={assunto} onChange={ev => setAssunto(ev.target.value)} />
+            </Campo>
+          )}
+          <Campo rotulo="Nº do ofício" opcional ajuda="Ex.: 438. O sistema completa a sigla e o ano.">
+            <input type="text" name="numero_oficio" autoComplete="off" spellCheck={false} maxLength={40} value={oficio} onChange={ev => setOficio(ev.target.value)} />
           </Campo>
-        ) : (
-          <Campo rotulo="Assunto" opcional>
-            <input type="text" name="assunto" autoComplete="off" maxLength={200} value={assunto} onChange={ev => setAssunto(ev.target.value)} />
+          <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : undefined}>
+            <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
           </Campo>
-        )}
-        <Campo rotulo="Nº do ofício" opcional ajuda="Ex.: 438. O sistema completa a sigla e o ano.">
-          <input type="text" name="numero_oficio" autoComplete="off" spellCheck={false} maxLength={40} value={oficio} onChange={ev => setOficio(ev.target.value)} />
-        </Campo>
-        <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : undefined}>
-          <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
-        </Campo>
-        <Escolha legenda="Meio" nome="meio-carta-externa" valor={meio} aoMudar={setMeio} arranjo="fileira"
-          opcoes={[{ valor: "email", texto: "E-mail" }, { valor: "protocolo", texto: "Protocolo no órgão" }, { valor: "siga_sei", texto: "SIGA/SEI" }]} />
-        <Campo rotulo="Nº do protocolo" opcional ajuda="O número que o órgão deu, ou o código do processo no SIGA.">
-          <input type="text" name="protocolo" autoComplete="off" spellCheck={false} maxLength={80} value={protocolo} onChange={ev => setProtocolo(ev.target.value)} />
-        </Campo>
-        {arquivo ? (
-          <div className="k-anexo-arquivo">
-            <span className="k-anexo-arquivo__icone"><IconeKit nome="arquivo" /></span>
-            <span className="k-anexo-arquivo__texto"><span className="k-anexo-arquivo__nome">{arquivo.name}</span></span>
-            <span className="k-anexo-arquivo__acoes"><button type="button" className="k-link" onClick={() => setArquivo(null)}>Remover</button></span>
-          </div>
-        ) : <Soltar rotulo="PDF da carta enviada (opcional)" variante="linha" texto="Solte aqui o PDF enviado ou clique para escolher (opcional)" aoEscolher={l => setArquivo(l[0] ?? null)} />}
+          <Escolha legenda="Meio" nome="meio-carta-externa" valor={meio} aoMudar={setMeio} arranjo="fileira"
+            opcoes={[{ valor: "email", texto: "E-mail" }, { valor: "protocolo", texto: "Protocolo no órgão" }, { valor: "siga_sei", texto: "SIGA/SEI" }]} />
+          <Campo rotulo="Nº do protocolo" opcional ajuda="O número que o órgão deu, ou o código do processo no SIGA.">
+            <input type="text" name="protocolo" autoComplete="off" spellCheck={false} maxLength={80} value={protocolo} onChange={ev => setProtocolo(ev.target.value)} />
+          </Campo>
+          {arquivo ? (
+            <div className="k-anexo-arquivo">
+              <span className="k-anexo-arquivo__icone"><IconeKit nome="arquivo" /></span>
+              <span className="k-anexo-arquivo__texto"><span className="k-anexo-arquivo__nome">{arquivo.name}</span></span>
+              <span className="k-anexo-arquivo__acoes"><button type="button" className="k-link" onClick={() => setArquivo(null)}>Remover</button></span>
+            </div>
+          ) : <Soltar rotulo="PDF da carta enviada (opcional)" variante="linha" texto="Solte aqui o PDF enviado ou clique para escolher (opcional)" aoEscolher={l => setArquivo(l[0] ?? null)} />}
+        </fieldset>
+        {envio.enviando && arquivo && <BarraDoEnvio progresso={envio.progresso} arquivos={1} depois="Arquivo enviado. Registrando…" />}
+        <RecusaDaJanela motivo={motivoDaRecusa(envio.erro, arquivo)} />
       </div>
     </Janela>
   );
@@ -322,17 +340,19 @@ export function JanelaRemoverCarta({ carta, aoFechar, aoGravar }: { carta: Carta
     } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
   }
   return (
-    <Janela titulo="Remover carta registrada" largura="media" formulario perigo aoFechar={aoFechar}
+    <Janela titulo="Remover carta registrada" largura="media" formulario perigo aoFechar={() => { if (!gravando) aoFechar(); }}
       texto={`${carta.rotulo}${carta.numero_oficio ? ` · ${carta.numero_oficio}` : ""}, enviado em ${data(carta.enviado_em)}. O registro sai da lista e fica no histórico com o motivo.`}
       pe={<>
-        <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>
-        <button type="button" className="k-botao k-botao--perigo" disabled={!pronto || gravando} aria-busy={gravando || undefined} onClick={() => void gravar()}>Remover</button>
+        <Botao onClick={aoFechar} disabled={gravando}>Cancelar</Botao>
+        <Botao tom="perigo" ocupado={gravando} gerundio="Removendo…" disabled={!pronto} onClick={() => void gravar()}>Remover</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
-        {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
-        <Campo rotulo="Motivo" variante="area" ajuda={`${MIN_JUSTIFICATIVA} caracteres ou mais.`}>
-          <textarea rows={3} maxLength={500} value={motivo} onChange={ev => setMotivo(ev.target.value)} />
-        </Campo>
+        <fieldset className="k-form__trava" disabled={gravando}>
+          <Campo rotulo="Motivo" variante="area" ajuda={`${MIN_JUSTIFICATIVA} caracteres ou mais.`}>
+            <textarea rows={3} maxLength={500} value={motivo} onChange={ev => setMotivo(ev.target.value)} />
+          </Campo>
+        </fieldset>
+        <RecusaDaJanela motivo={erro} />
       </div>
     </Janela>
   );
@@ -367,31 +387,33 @@ export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
     } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
   }
   return (
-    <Janela titulo="Registrar resposta do órgão" largura="media" formulario aoFechar={aoFechar}
+    <Janela titulo="Registrar resposta do órgão" largura="media" formulario aoFechar={() => { if (!gravando) aoFechar(); }}
       texto={`Pedido de prorrogação ${p.numero_oficio ?? "sem número"}, enviado em ${data(p.enviado_em)}.${ja ? ` Já registrada: ${ja.resultado} em ${data(ja.data)}; a nova resposta a corrige.` : ""}`}
       pe={<>
-        <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>
-        <button type="button" className="k-botao k-botao--cheio" disabled={!pronto || gravando} aria-busy={gravando || undefined} onClick={() => void gravar()}>Registrar resposta</button>
+        <Botao onClick={aoFechar} disabled={gravando}>Cancelar</Botao>
+        <Botao tom="cheio" ocupado={gravando} gerundio="Registrando…" disabled={!pronto} onClick={() => void gravar()}>Registrar resposta</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
-        {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
-        <Campo rotulo="Resposta" variante="lista" ajuda={resultado ? EFEITO_DA_RESPOSTA[resultado] : undefined}>
-          <select value={resultado} onChange={ev => setResultado(ev.target.value)}>
-            <option value="">Escolha a resposta</option>
-            <option value="indeferido">Indeferido</option>
-            <option value="deferido">Deferido, aguardando o termo aditivo</option>
-            {ja && <option value="sem_efeito">Sem efeito (anula a resposta registrada)</option>}
-          </select>
-        </Campo>
-        <Campo rotulo="Data da resposta" variante="data" erro={dia > hoje ? "A data não pode ser futura." : undefined}>
-          <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
-        </Campo>
-        <Campo rotulo="Documento" opcional ajuda="Ofício ou despacho do órgão com a resposta.">
-          <input type="text" maxLength={120} value={documento} onChange={ev => setDocumento(ev.target.value)} />
-        </Campo>
-        <Campo rotulo="Observação" variante="area" opcional>
-          <textarea rows={3} maxLength={2000} value={texto} onChange={ev => setTexto(ev.target.value)} />
-        </Campo>
+        <fieldset className="k-form__trava" disabled={gravando}>
+          <Campo rotulo="Resposta" variante="lista" ajuda={resultado ? EFEITO_DA_RESPOSTA[resultado] : undefined}>
+            <select value={resultado} onChange={ev => setResultado(ev.target.value)}>
+              <option value="">Escolha a resposta</option>
+              <option value="indeferido">Indeferido</option>
+              <option value="deferido">Deferido, aguardando o termo aditivo</option>
+              {ja && <option value="sem_efeito">Sem efeito (anula a resposta registrada)</option>}
+            </select>
+          </Campo>
+          <Campo rotulo="Data da resposta" variante="data" erro={dia > hoje ? "A data não pode ser futura." : undefined}>
+            <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
+          </Campo>
+          <Campo rotulo="Documento" opcional ajuda="Ofício ou despacho do órgão com a resposta.">
+            <input type="text" maxLength={120} value={documento} onChange={ev => setDocumento(ev.target.value)} />
+          </Campo>
+          <Campo rotulo="Observação" variante="area" opcional>
+            <textarea rows={3} maxLength={2000} value={texto} onChange={ev => setTexto(ev.target.value)} />
+          </Campo>
+        </fieldset>
+        <RecusaDaJanela motivo={erro} />
       </div>
     </Janela>
   );
@@ -527,9 +549,9 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
           <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setNovo("conclusao")}>Comunicar conclusão</button>
         </div>
       )}
-      {janela?.tipo === "carta" && <JanelaCartaExterna contratoId={contratoId} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
+      {janela?.tipo === "carta" && <JanelaCartaExterna contratoId={contratoId} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} aoReler={recarregar} />}
       {janela?.tipo === "remover" && <JanelaRemoverCarta carta={janela.c} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
-      {janela?.tipo === "fora" && <JanelaEnvioExterno p={janela.p} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
+      {janela?.tipo === "fora" && <JanelaEnvioExterno p={janela.p} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} aoReler={recarregar} />}
       {janela?.tipo === "resposta" && <JanelaRespostaProrrogacao p={janela.p} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
     </section>
   );
