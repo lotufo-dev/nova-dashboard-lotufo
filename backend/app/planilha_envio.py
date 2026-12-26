@@ -680,11 +680,11 @@ def _conversa_publica(conn, medicao_id: int) -> dict | None:
 
 
 def _de_fora_da_carta_enviada(conn, m: dict, c: dict, familia: str, regras: dict, enviados: set[str]) -> list[dict]:
-    """Os documentos "vai no oficio" que a carta montada que ja' foi ao orgao nao levou: anexados depois de ela ser
-    montada (pelo conteudo). A carta nao se monta de novo depois do envio, entao eles saem no complemento. Vazio quando
+    """Os documentos "vai no oficio" que a carta montada que ja' foi ao orgao nao levou, pelo conteudo (`levou`, gravado
+    na montagem; na carta de antes disso, os que ja' estavam anexados na hora dela). A carta nao se monta de novo depois do envio, entao eles saem no complemento. Vazio quando
     nenhum e-mail levou carta montada pelo sistema: da carta pronta nao se sabe o que tem dentro."""
     r = conn.execute(
-        "SELECT mc.criado_em FROM medicao_cartas mc WHERE mc.medicao_id=? "
+        "SELECT mc.criado_em, mc.texto FROM medicao_cartas mc WHERE mc.medicao_id=? "
         "AND mc.origem='montada' AND mc.papel IN ('medicao','medicao_reajuste') AND COALESCE(mc.assinado_sha256, "
         f"mc.montado_sha256) IN ({','.join('?' * len(enviados))}) ORDER BY mc.id DESC LIMIT 1",
         (m["id"], *enviados)).fetchone()
@@ -693,8 +693,10 @@ def _de_fora_da_carta_enviada(conn, m: dict, c: dict, familia: str, regras: dict
     no_oficio = tipos_no_oficio(familia, regras, c)
     tipos = {x["tipo"] for x in _config_pecas(regras, m["tipo"], no_oficio) if x["no_oficio"] and anexavel_no_oficio(c, x)}
     todas = [dict(x) for x in conn.execute("SELECT * FROM medicao_planilha_pecas WHERE medicao_id=? ORDER BY id", (m["id"],))]
-    na_carta = {p["sha256"] for p in todas if p["criado_em"] <= r["criado_em"]
-                and (p["removida_em"] is None or p["removida_em"] > r["criado_em"])}
+    levou = json.loads(r["texto"]).get("levou")
+    na_carta = set(levou) if levou is not None else {
+        p["sha256"] for p in todas if p["criado_em"] <= r["criado_em"]
+        and (p["removida_em"] is None or p["removida_em"] > r["criado_em"])}
     return [p for p in todas if p["removida_em"] is None and p["tipo"] in tipos and p["sha256"] not in na_carta]
 
 

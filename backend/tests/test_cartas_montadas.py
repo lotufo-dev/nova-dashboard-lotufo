@@ -1236,8 +1236,6 @@ def _enviada_sem_a_memoria(cl, aplicar) -> int:
     assert _montar(cl, mid).status_code == 200
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(_previa(cl, mid).json()))
     assert r.status_code == 200, r.text
-    c = db.get_conn()       # o documento chega depois: no teste, tudo cai no mesmo segundo
-    c.execute("UPDATE medicao_cartas SET criado_em=datetime('now', '-1 hour')"); c.commit(); c.close()
     return mid
 
 
@@ -1256,9 +1254,15 @@ def _corpo_do_complemento(cl, mid) -> dict:
     return {k: v for k, v in _corpo(pv).items() if k != "pendencias_previa"}
 
 
-def test_documento_da_carta_anexado_depois_do_envio_sai_no_complemento(api):
+@pytest.mark.parametrize("carta_antiga", [False, True])
+def test_documento_da_carta_anexado_depois_do_envio_sai_no_complemento(api, carta_antiga):
+    """`carta_antiga`: a montada antes de guardar o que levou; ali quem decide e' a hora do anexo."""
     cl, aplicar = api
     mid = _enviada_sem_a_memoria(cl, aplicar)
+    if carta_antiga:
+        _carta_de_antes()
+        c = db.get_conn()       # no teste, tudo cai no mesmo segundo
+        c.execute("UPDATE medicao_cartas SET criado_em=datetime('now', '-1 hour')"); c.commit(); c.close()
     assert not _complemento(cl, mid)["disponivel"]
     _memoria(cl, mid)
     assert _complemento(cl, mid) == {"disponivel": True, "documentos": ["memoria.pdf"]}
@@ -1269,7 +1273,32 @@ def test_documento_da_carta_anexado_depois_do_envio_sai_no_complemento(api):
     assert not _complemento(cl, mid)["disponivel"]
 
 
-def test_documento_que_foi_dentro_da_carta_nao_sai_no_complemento(api):
+def test_documento_anexado_enquanto_a_carta_e_montada_sai_no_complemento(api, monkeypatch):
+    """Outra pessoa anexa a memoria durante a montagem: a hora da carta e' depois da do anexo, mas ela nao a levou."""
+    from app import ancoras_docusign
+    cl, aplicar = api
+    cid = aplicar(PECAS_NO_OFICIO, carta_medicao=_carta())
+    _regra_ativa(cid)
+    mid = _medicao(cl, cid)
+    montar, feito = ancoras_docusign.com_limite, []
+
+    def no_meio(*a, **k):
+        if not feito:
+            feito.append(1)
+            _memoria(cl, mid)
+        return montar(*a, **k)
+    monkeypatch.setattr(ancoras_docusign, "com_limite", no_meio)
+    m = _montar(cl, mid)
+    assert m.status_code == 200, m.text
+    pdf = cl.get(f"/api/medicoes/{mid}/cartas/{m.json()['carta_id']}/montado").content
+    assert feito and "memoria de calculo" not in " ".join(_paginas(pdf))
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(_previa(cl, mid).json()))
+    assert r.status_code == 200, r.text
+    assert _complemento(cl, mid) == {"disponivel": True, "documentos": ["memoria.pdf"]}
+
+
+@pytest.mark.parametrize("carta_antiga", [False, True])
+def test_documento_que_foi_dentro_da_carta_nao_sai_no_complemento(api, carta_antiga):
     """Nem o mesmo arquivo tirado e anexado de novo; o corrigido, sim."""
     cl, aplicar = api
     cid = aplicar(PECAS_NO_OFICIO, carta_medicao=_carta())
@@ -1279,9 +1308,11 @@ def test_documento_que_foi_dentro_da_carta_nao_sai_no_complemento(api):
     assert _montar(cl, mid).status_code == 200
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(_previa(cl, mid).json()))
     assert r.status_code == 200, r.text
-    c = db.get_conn()
-    c.execute("UPDATE medicao_cartas SET criado_em=datetime('now', '-1 hour')")
-    c.execute("UPDATE medicao_planilha_pecas SET criado_em=datetime('now', '-2 hours')"); c.commit(); c.close()
+    if carta_antiga:
+        _carta_de_antes()
+        c = db.get_conn()
+        c.execute("UPDATE medicao_cartas SET criado_em=datetime('now', '-1 hour')")
+        c.execute("UPDATE medicao_planilha_pecas SET criado_em=datetime('now', '-2 hours')"); c.commit(); c.close()
     assert not _complemento(cl, mid)["disponivel"]
     (peca,) = cl.get(f"/api/medicoes/{mid}").json()["envio_planilha"]["pecas"]
     assert cl.post(f"/api/medicoes/{mid}/envio-planilha/pecas/{peca['id']}/remover").status_code == 200

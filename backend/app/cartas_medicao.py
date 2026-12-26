@@ -745,7 +745,8 @@ def montar(conn, usuario_id: int, medicao_id: int, papel: str, dados: dict, hoje
     sem_campo = [p["pagina"] for p in r["paginas"]
                  if p["pagina"] > paginas_carta and "diretoria" in p["impressos"] and not p["papeis"]]
     guardar = {**texto, "ac_sugerido": _ac_do_cadastro(conn, c, cadastro_da_medicao(conn, m, c), hoje),
-               "sem_campo": sem_campo}
+               "sem_campo": sem_campo,
+               "levou": [p["sha256"] for p in partes]}      # o complemento so' leva o que nenhuma carta enviada levou
     with db.mutacao(conn):
         _, _, agora = _editavel(conn, medicao_id)
         if agora["id"] != v["id"]:
