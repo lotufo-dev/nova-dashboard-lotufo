@@ -308,6 +308,34 @@ def test_assinado_conferido_e_nao_assinado_vira_pendencia(cenario):
     assert d["conferencia"]["ok"] and not [x for x in d["pendencias"] if x["codigo"] == "conferencia"]
 
 
+def test_assinado_com_a_certidao_de_antes_da_renovacao_vira_pendencia(cenario):
+    """A diretoria assinou o pacote com a certidao vencida; ela foi renovada, o pacote montado de novo, e o assinado que
+    volta e' o antigo. A janela aponta a pagina e a validade; a pagina das duas emissoes e' quase igual."""
+    c, ids = cenario
+    tipo = documentos.tipo_por_chave(c, "federal")["id"]
+    c.execute("DELETE FROM certidoes WHERE tipo_id=?", (tipo,)); c.commit()
+    miolo = ("CERTIDAO NEGATIVA DE DEBITOS RELATIVOS AOS TRIBUTOS FEDERAIS. Ressalvado o direito de a Fazenda cobrar e "
+             "inscrever quaisquer dividas que vierem a ser apuradas, e certificado que nao constam pendencias em nome da "
+             "empresa. Esta certidao vale para a matriz e as filiais. ") * 4
+
+    def certidao(emissao: str, validade: str) -> None:
+        d = FPDF(); d.add_page(); d.set_font("Helvetica", size=10)
+        br = [datetime.date.fromisoformat(x).strftime("%d/%m/%Y") for x in (emissao, validade)]
+        d.multi_cell(0, 6, f"{miolo}Emitida em {br[0]}. Valida ate {br[1]}.")
+        rel, sha = _gravar("certidoes", bytes(d.output()))
+        certidoes.registrar(c, ids["uid"], 1, tipo, emissao, validade, rel, sha, "upload", natureza="negativa",
+                            leitura="automatica")
+    certidao("2026-03-01", "2026-08-28")
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    antigo = _assinar(_montado(c, ids, pid))
+    certidao("2026-09-15", "2027-03-14")
+    novo = _montado(c, ids, pid)
+    protocolo.receber_assinado(c, ids["uid"], pid, antigo)
+    (aviso,) = [x["mensagem"] for x in protocolo.previa_envio(c, [pid], hoje=datetime.date(2026, 9, 16))["pendencias"]]
+    assert "não bate com o pacote montado" in aviso and "(data 01/03/2026 no assinado; 15/09/2026 no montado)" in aviso
+    assert protocolo.receber_assinado(c, ids["uid"], pid, _assinar(novo))["conferencia"]["ok"]
+
+
 def test_enviar_mtpar_marca_protocolada_e_liga_o_envio(cenario):
     c, ids = cenario
     pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")

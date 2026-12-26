@@ -6,10 +6,13 @@ Tres regras, sobre o texto de cada pagina (o carimbo do DocuSign sai como texto 
 (3) todas as N paginas tem o carimbo "Docusign Envelope ID: <GUID>", o mesmo em todas.
 Pega pagina trocada e, sobretudo, PDF que ainda nao foi assinado (o CT-286 da Orla foi protocolado
 sem nenhuma pagina carimbada). Comparacao por semelhanca e nao por igualdade: o DocuSign reescreve o
-PDF e o extrator devolve espacos e quebras diferentes.
+PDF e o extrator devolve espacos e quebras diferentes. A semelhanca sozinha nao ve a outra emissao da certidao nem a
+planilha com outro total (a pagina so' muda em numeros, 97% igual): por isso todo numero do montado tem de estar no
+assinado (`_numeros_que_faltam`).
 """
 import re
 import unicodedata
+from collections import Counter
 from difflib import SequenceMatcher
 
 from app import leitura_pdf, pdfs
@@ -89,6 +92,28 @@ def _bate(m: str, s: str) -> float:
     return SequenceMatcher(None, m, s, autojunk=False).ratio()
 
 
+_NUMERO = re.compile(r"\d[\d./,:-]*")
+
+
+def _numeros_que_faltam(montado: str, assinado: str) -> list[str]:
+    """Os numeros (data, valor, codigo) da pagina montada que a assinada nao traz, como estao impressos. Conta como
+    faltando so' o que falta pelos dois jeitos de ler: numero a numero e, no texto sem espaco nem pontuacao (`_plano`),
+    a sequencia de algarismos em que ele cai. Um espaco a mais que o extrator ponha no assinado nao acusa nada."""
+    def lidos(t: str) -> list[str]:
+        return [x.rstrip("./,:-") for x in _NUMERO.findall(_ENVELOPE.sub(" ", t or ""))]
+    so_digitos = lambda x: re.sub(r"\D", "", x)                                              # noqa: E731
+    tem = Counter(so_digitos(x) for x in lidos(assinado))
+    faltam = []
+    for x in lidos(montado):
+        if tem[so_digitos(x)] > 0:
+            tem[so_digitos(x)] -= 1
+        else:
+            faltam.append(x)
+    if not faltam or not Counter(re.findall(r"\d+", _plano(montado))) - Counter(re.findall(r"\d+", _plano(assinado))):
+        return []
+    return faltam
+
+
 # Abaixo do LIMIAR, mas ainda o mesmo documento (outra emissao da certidao, a carta com outra data ou outro texto):
 # a partir daqui a pagina e' "o mesmo documento com outro texto"; abaixo, "outro documento".
 PARECIDA = 0.5
@@ -108,13 +133,16 @@ def _datas(texto: str) -> list[str]:
     return vistas
 
 
-def _motivo(i: int, montado: str, assinado: str, semelhanca: float) -> str:
+def _motivo(i: int, montado: str, assinado: str, semelhanca: float, faltam: list[str]) -> str:
     if semelhanca < PARECIDA:
         return f"a {i} é outro documento"
     motivo = f"a {i} é o mesmo documento com outro texto"
     dm, da = _datas(montado), _datas(assinado)
-    if dm and da and dm != da:
-        motivo += f" (data {da[0]} no assinado; {dm[0]} no montado)"
+    so_m, so_a = [d for d in dm if d not in da], [d for d in da if d not in dm]
+    if so_m and so_a:
+        motivo += f" (data {so_a[0]} no assinado; {so_m[0]} no montado)"
+    elif faltam:
+        motivo += f" ({faltam[0]} do montado não está no assinado)"
     return motivo
 
 
@@ -163,7 +191,8 @@ def conferir(montado: list[str], assinado: list[str]) -> dict:
     planos_m = [_plano(t) for t in montado]
     planos_a = [_plano(t) for t in assinado[:comum]]
     semelhanca = [_bate(planos_m[i], planos_a[i]) for i in range(comum)]
-    diferentes = [i for i in range(comum) if semelhanca[i] < LIMIAR]
+    faltam = [_numeros_que_faltam(montado[i], assinado[i]) for i in range(comum)]
+    diferentes = [i for i in range(comum) if semelhanca[i] < LIMIAR or faltam[i]]
     # issue #1090: a pagina do assinado que e' outra pagina do montado (mesmo conteudo, outra ordem) e' a parte
     trocadas: list[tuple[int, int]] = []
     motivos: list[tuple[int, str]] = []
@@ -182,14 +211,14 @@ def conferir(montado: list[str], assinado: list[str]) -> dict:
             if parte < 0.6:
                 continue
             contas += 1
-            if _bate(planos_m[k], planos_a[i]) >= LIMIAR:
+            if _bate(planos_m[k], planos_a[i]) >= LIMIAR and not _numeros_que_faltam(montado[k], assinado[i]):
                 j = k
                 break
         if j is not None:
             livres.discard(j)
             trocadas.append((i + 1, j + 1))
         else:
-            motivos.append((i + 1, _motivo(i + 1, montado[i], assinado[i], semelhanca[i])))
+            motivos.append((i + 1, _motivo(i + 1, montado[i], assinado[i], semelhanca[i], faltam[i])))
     if motivos:
         avisos.append({"codigo": "pagina_diferente", "mensagem": (
             f"{_paginas([p for p, _ in motivos])} do assinado {'não bate' if len(motivos) == 1 else 'não batem'} "

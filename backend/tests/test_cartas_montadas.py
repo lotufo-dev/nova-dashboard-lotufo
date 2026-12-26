@@ -682,6 +682,42 @@ def test_assinado_de_outra_carta(api):
     assert "pagina_diferente" in {a["codigo"] for a in m["conferencia"]["avisos"]}
 
 
+def _planilha_impressa(total: str) -> bytes:
+    """Uma pagina cheia de numeros: entre duas versoes, so' o total muda."""
+    pdf = FPDF(orientation="L")
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=8)
+    for i in range(30):
+        pdf.cell(0, 4.5, f"{i + 1}.1 SERVICO DE EXEMPLO M3 100,00 200,00 300,00", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 6, f"TOTAL DA MEDICAO R$ {total}", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 6, DIRETORIA, new_x="LMARGIN", new_y="NEXT")
+    return bytes(pdf.output())
+
+
+def test_assinado_da_montagem_anterior_nao_passa_como_conferido(api):
+    """A carta foi montada de novo com a planilha certa e o assinado que volta e' o da montagem de antes: a tela e a
+    janela de envio apontam a pagina. O assinado da montagem de agora passa, tambem com o original dentro de Form."""
+    cl, aplicar = api
+    antiga, nova = _planilha_impressa("112.345,67"), _planilha_impressa("12.345,67")
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()), arquivos={"planilha_pdf": ("p.pdf", antiga, "application/pdf")})
+
+    def montado() -> bytes:
+        carta = _montar(cl, mid)
+        assert carta.status_code == 200, carta.text
+        return cl.get(f"/api/medicoes/{mid}/cartas/{carta.json()['carta_id']}/montado").content
+    velho = _assinar(montado())
+    r = cl.post(f"/api/medicoes/{mid}/planilha-arquivos", data={"tipo": "planilha_pdf"},
+                files={"arquivo": ("p2.pdf", nova, "application/pdf")})
+    assert r.status_code == 200, r.text
+    agora = montado()
+    aviso = ("Página 2 do assinado não bate com o pacote montado: a 2 é o mesmo documento com outro texto (12.345,67 "
+             "do montado não está no assinado).")
+    assert [a["mensagem"] for a in _anexar_assinada(cl, mid, velho)["conferencia"]["avisos"]] == [aviso]
+    assert {"codigo": "carta_conferencia", "mensagem": f"Carta da medição: {aviso}"} in _previa(cl, mid).json()["pendencias"]
+    for em_form in (False, True):
+        assert _anexar_assinada(cl, mid, _assinar(agora, em_form=em_form))["conferencia"]["ok"]
+
+
 def test_carta_pronta_sem_carimbo_do_docusign(api):
     cl, aplicar = api
     mid = _medicao(cl, aplicar(), arquivos={})
