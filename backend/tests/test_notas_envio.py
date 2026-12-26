@@ -754,6 +754,41 @@ def test_carta_montada_nao_trava_quando_so_os_dados_do_mesmo_pdf_foram_corrigido
     d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
     fed = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
     assert (d["bloqueio"], fed.get("revogada")) == (None, None)
+    assert (d["renovadas"], d["remontar"], fed["renovada"]) == ([], False, False)       # nada foi renovado: e' o mesmo PDF
+
+
+@pytest.mark.parametrize("antigo", [False, True], ids=["com_retrato", "antes_da_115"])
+def test_validade_do_mesmo_pdf_corrigida_para_uma_que_ja_venceu_vai_em_alerta(api, antigo):
+    """A federal da carta tinha a validade digitada errada; a certa ja' passou. O documento e' o mesmo: o envio nao trava
+    nem pede outra carta, mas a janela lista a vencida e a auditoria grava a data certa. A renovada, anexada depois, so'
+    oferece montar de novo."""
+    cl, c, ids = api
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["mtpar"], "medicao_ids": [ids["mtpar_exec"]],
+                                                    "numero_oficio": "361"}).json()["protocolo_id"]
+    protocolo.montar(c, 1, pid, refazer_texto=True, hoje=HOJE)
+    if antigo:
+        c.execute("UPDATE protocolos SET montado_certidoes=NULL WHERE id=?", (pid,))
+        c.execute("UPDATE certidoes SET criado_em=datetime('now', '-1 hour')")
+        c.execute("UPDATE protocolos SET montado_em=datetime('now', '-1 minute') WHERE id=?", (pid,))
+        c.commit()
+    r = c.execute("SELECT arquivo, sha256 FROM certidoes WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='federal')"
+                  ).fetchone()
+    certa = {"emissao": "2026-08-20", "validade": "2026-09-15"}
+    cid = documentos.gravar_certidao(c, 1, _federal_do_pacote(c, **certa), r["arquivo"], r["sha256"], "federal.pdf", "manual",
+                                     lido={"validade": "2026-12-31"})
+    d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
+    fed = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    assert (d["bloqueio"], d["renovadas"], d["remontar"]) == (None, [], False)
+    assert (fed["certidao_id"], fed["validade"], fed["situacao"]) == (cid, "2026-09-15", "vencida")
+    assert len([x for x in d["pendencias"] if x.endswith("vencida em 15/09/2026")]) == 1, d["pendencias"]
+    renovada = _registrar_certidao(c, 1, "federal", "2026-09-16", "2027-03-15", "CERTIDAO FEDERAL RENOVADA")
+    com_nova = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
+    assert (com_nova["bloqueio"], len(com_nova["renovadas"]), com_nova["remontar"]) == (None, 1, True)
+    certidoes.marcar_estado(c, 1, renovada, "revogada", "anexada por engano")
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d, confirmadas=d["pendencias"]))
+    assert r.status_code == 200, r.text
+    enviado = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='protocolo.enviar'").fetchone()[0])
+    assert [(x["validade"], x["vencida"]) for x in enviado["certidoes"] if x["chave"] == "1:federal"] == [("2026-09-15", True)]
 
 
 def test_exigida_anexada_depois_da_montagem_diz_montar_de_novo_ou_desmarcar(svc):
