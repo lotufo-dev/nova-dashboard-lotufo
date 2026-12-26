@@ -37,7 +37,7 @@ type NotaVinculada = {
 export type NotaAValidar = { nota_id: number; numero: number | string; emissao: string | null; valor_centavos: number;
   grupo: 1 | 2 | 3; pela_resposta: boolean; diferencas: Diferenca[] };
 type Dados = { esperadas: Esperada[]; notas: NotaVinculada[]; faltam: number;
-  documentos_sem_nota?: { documento_id: number; nome: string }[]; pode_declarar: boolean; a_validar?: NotaAValidar[];
+  documentos_sem_nota?: { documento_id: number; nome: string; outra_empresa?: boolean }[]; pode_declarar: boolean; a_validar?: NotaAValidar[];
   consorcio?: boolean };     // obra de consorcio: a nota digitada diz quem a emitiu (a da parceira e' so' arquivo)
 type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; numero?: number; avisos?: string[] };
 type Anexado = { documento_id: number; repetido: boolean; leitura: Leitura; nota_id: number | null;
@@ -267,6 +267,14 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
       setManual(null);
     });
   };
+
+  // obra de consorcio: a nota de outra empresa fica so' como arquivo, e a resposta fica guardada (o PDF para de pedir os dados)
+  const guardarDeOutra = (m: Manual) => agir("manual", async () => {
+    await api(`/api/medicoes/${medicao.id}/notas/de-outra-empresa`, { method: "POST", body: JSON.stringify({ documento_id: m.documento_id }) });
+    setLinhas(l => l.filter(x => x.manual !== m.documento_id));
+    setManual(null);
+    mensagem({ titulo: "Arquivo guardado.", texto: `${m.nome}: nota de outra empresa do consórcio.` });
+  });
 
   // #996: o "Validar". Grupo 1 segue direto; grupo 2 abre a janela de confirmacao (espelho x nota, sem texto); grupo 3
   // abre a janela que nao deixa seguir. O servidor confere o mesmo (409 no grupo 3 e no 2 sem a confirmacao).
@@ -506,8 +514,11 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
         {recusa?.onde === "manual" && <Recusa>{recusa.texto}</Recusa>}
         <div className="k-botao-lista">
           {!deOutra && <Botao type="submit" pequeno ocupado={acao === "manual"} aria-disabled={ocupado && acao !== "manual" ? true : undefined}>Registrar nota</Botao>}
-          <BotaoLink onClick={() => { setManual(null); setLinhas(l => l.map(x => (x.manual === m.documento_id ? { ...x, manual: undefined } : x))); }}>
-            Manter somente o arquivo</BotaoLink>
+          {deOutra
+            ? <Botao pequeno ocupado={acao === "manual"} aria-disabled={ocupado && acao !== "manual" ? true : undefined}
+                onClick={() => void guardarDeOutra(m)}>Manter somente o arquivo</Botao>
+            : <BotaoLink onClick={() => { setManual(null); setLinhas(l => l.map(x => (x.manual === m.documento_id ? { ...x, manual: undefined } : x))); }}>
+                Manter somente o arquivo</BotaoLink>}
         </div>
       </form>
     );
@@ -588,14 +599,15 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
         <ul className="k-lista k-lista--compacta" aria-label="PDFs sem leitura">
           {semLeitura.map(d => (
             <li key={d.documento_id} className="k-lista__item">
-              <span className="k-lista__icone"><IconeKit nome="alerta" /></span>
+              <span className="k-lista__icone"><IconeKit nome={d.outra_empresa ? "arquivo" : "alerta"} /></span>
               <span className="k-lista__textos">
                 <span className="k-lista__titulo"><a className="k-link" href={`/api/medicoes/${medicao.id}/documentos/${d.documento_id}`}>{d.nome}</a></span>
-                <span className="k-lista__apoio">PDF sem leitura</span>
+                <span className="k-lista__apoio">{d.outra_empresa ? "Nota de outra empresa do consórcio" : "PDF sem leitura"}</span>
               </span>
               <span className="k-lista__acao">
-                <BotaoLink disabled={ocupado} onClick={() => { setTentouManual(false); setManual({ documento_id: d.documento_id, nome: d.nome, numero: "", emissao: "", valor: "" }); }}>
-                  Informar número, data e valor</BotaoLink>
+                <BotaoLink disabled={ocupado} onClick={() => { setTentouManual(false); setManual({ documento_id: d.documento_id, nome: d.nome, numero: "", emissao: "", valor: "",
+                  emissor: d.outra_empresa ? "lotufo" : undefined }); }}>
+                  {d.outra_empresa ? "É nota da Lotufo" : "Informar número, data e valor"}</BotaoLink>
               </span>
             </li>
           ))}

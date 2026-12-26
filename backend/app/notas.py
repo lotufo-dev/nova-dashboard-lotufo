@@ -11,6 +11,7 @@ import json
 from app import arquivos, auditoria, db, dinheiro, espelho, frc, leitura_nfse, leitura_pdf, medicoes, permissoes, tempo, texto
 
 EMISSOR_LOTUFO = "lotufo"
+EMISSOR_OUTRA = "outra"          # a pessoa disse que o PDF sem leitura e' de outra empresa do consorcio
 CAMPOS_CONFERIDOS = ("valor", "iss", "inss", "irrf", "ibs", "cbs", "liquido")   # liquido por ultimo: tolera os tributos
 DIAS_AUSENTE_RM = 5
 MOTIVO_CANCELADA_RM = "NF cancelada no RM"
@@ -762,6 +763,36 @@ def conferir_emissor_da_digitada(conn, medicao_id: int, emissor: str | None) -> 
                          "fica só como arquivo")
 
 
+def dizer_de_outra_empresa(conn, usuario: dict, medicao_id: int, documento_id: int) -> None:
+    """Guarda na leitura do documento a resposta "outra empresa do consorcio": o PDF que o sistema nao le fica so' como
+    arquivo e deixa de pedir numero, data e valor na tela. No resto nada muda: ele continua sem leitura para o envio e
+    para a FRC, que so' somam a nota de parceira que o sistema le. Tem volta: `registrar_manual`, ou o PDF que passa a
+    ser lido, troca a resposta."""
+    with db.mutacao(conn):
+        doc = conn.execute("SELECT id, leitura FROM medicao_documentos WHERE id=? AND medicao_id=? AND tipo_doc='nfs'",
+                           (documento_id, medicao_id)).fetchone()
+        if doc is None:
+            raise ValueError("Documento não encontrado nesta medição")
+        if not frc.de_consorcio(conn, medicao_id):
+            raise ValueError("Só em obra de consórcio a medição recebe nota de outra empresa")
+        leitura = json.loads(doc["leitura"]) if doc["leitura"] else {"ok": False, "motivo": "sem-texto", "leiaute": None}
+        if leitura.get("ok") or conn.execute("SELECT 1 FROM notas_fiscais WHERE documento_id=?", (documento_id,)).fetchone():
+            raise ValueError("Este PDF já tem nota registrada nesta medição")
+        if leitura.get("emissor") == EMISSOR_OUTRA:
+            return
+        conn.execute("UPDATE medicao_documentos SET leitura=? WHERE id=?",
+                     (json.dumps({**leitura, "emissor": EMISSOR_OUTRA}, ensure_ascii=False), documento_id))
+        auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", medicao_id,
+                            {"documento_id": documento_id, "emissor": None},
+                            {"documento_id": documento_id, "emissor": EMISSOR_OUTRA})
+
+
+def documentos_de_outra_empresa(conn, medicao_id: int) -> set[int]:
+    """Os PDFs sem leitura que a pessoa disse serem de outra empresa do consorcio (`dizer_de_outra_empresa`)."""
+    return {r[0] for r in conn.execute("SELECT id FROM medicao_documentos WHERE medicao_id=? AND leitura IS NOT NULL "
+                                       "AND json_extract(leitura, '$.emissor')=?", (medicao_id, EMISSOR_OUTRA))}
+
+
 def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, numero: int, emissao: str,
                      valor_centavos: int) -> dict:
     """PDF sem texto ou leiaute desconhecido: a pessoa digita numero, data e valor (spec §7.1)."""
@@ -801,7 +832,8 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
                                 {"documento_id": documento_id, "medicao_id": par["id"], "motivo": "nota do par"})
             medicao_id, m = par["id"], medicoes.detalhe(conn, par["id"])
         nota_id = _upsert_nota_pdf(conn, coligada, lida, documento_id, "manual")
-        conn.execute("UPDATE medicao_documentos SET numero_nf=? WHERE id=?", (str(numero), documento_id))
+        conn.execute("UPDATE medicao_documentos SET numero_nf=?, leitura=json_remove(leitura, '$.emissor') WHERE id=?",
+                     (str(numero), documento_id))
         auditoria.registrar(conn, usuario["id"], "nota.manual", "medicao", medicao_id, None,
                             {"nota_id": nota_id, "documento_id": documento_id, "numero": numero, "emissao": emissao,
                              "valor_centavos": valor_centavos})

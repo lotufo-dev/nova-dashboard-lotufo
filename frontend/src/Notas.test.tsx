@@ -427,6 +427,29 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     expect(await screen.findByText("Nota 555 registrada manualmente e vinculada")).toBeTruthy();
   });
 
+  it("a resposta “outra empresa” fica guardada: o arquivo para de pedir os dados, e “É nota da Lotufo” volta atrás", async () => {
+    apiForm.mockResolvedValue(SEM_LEITURA);
+    let dita = false;
+    api.mockImplementation((url: string, opts?: { method?: string }) => {
+      if (opts?.method === "POST") { dita = url.endsWith("/notas/de-outra-empresa"); return Promise.resolve({ ok: true }); }
+      return Promise.resolve({ ...DADOS, consorcio: true, documentos_sem_nota: [{ documento_id: 9, nome: "scan.pdf", outra_empresa: dita }] });
+    });
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("scan.pdf")]);
+    const item = (await screen.findByText(/scan\.pdf: o PDF não tem texto/)).closest("li")!;
+    fireEvent.click(within(item).getByRole("radio", { name: "Outra empresa do consórcio" }));
+    fireEvent.click(within(item).getByRole("button", { name: "Manter somente o arquivo" }));
+    const lista = await screen.findByRole("list", { name: "PDFs sem leitura" });
+    expect(api).toHaveBeenCalledWith("/api/medicoes/1/notas/de-outra-empresa", { method: "POST", body: JSON.stringify({ documento_id: 9 }) });
+    expect(within(lista).getByText("Nota de outra empresa do consórcio")).toBeTruthy();
+    expect(screen.queryByText(/informe número, data e valor/i)).toBeNull();
+    expect(screen.queryByText("Informar número, data e valor")).toBeNull();
+    fireEvent.click(within(lista).getByRole("button", { name: "É nota da Lotufo" }));
+    expect((screen.getByRole("radio", { name: "Lotufo" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Registrar nota" })).toBeTruthy();
+  });
+
   it("data de emissão depois de hoje ou antes do mês medido não vai ao servidor e a tela diz o que conferir", async () => {
     apiForm.mockResolvedValue(SEM_LEITURA);
     api.mockResolvedValue(DADOS);

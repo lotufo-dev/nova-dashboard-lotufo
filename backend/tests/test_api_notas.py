@@ -108,6 +108,46 @@ def test_nota_digitada_em_obra_de_consorcio_so_entra_com_a_empresa_dita(client_a
     assert r.status_code == 200 and r.json()["nota_id"], r.text
 
 
+def test_pdf_de_outra_empresa_do_consorcio_guarda_a_resposta_e_tem_volta(client_admin, medicao_qualquer, monkeypatch):
+    """Dita de outra empresa, a nota sem leitura para de pedir numero, data e valor, tambem depois de recarregar. A resposta
+    errada tem volta: registrar a nota como da Lotufo a troca."""
+    _fixar_texto(monkeypatch, "")
+    base = f"/api/medicoes/{medicao_qualquer}/notas"
+
+    def anexar(conteudo):
+        return client_admin.post(base, files={"arquivo": ("scan.pdf", conteudo, "application/pdf")}).json()["documento_id"]
+
+    def lista():
+        return [(x["documento_id"], x["outra_empresa"]) for x in client_admin.get(base).json()["documentos_sem_nota"]]
+
+    doc, outro = anexar(PDF), anexar(PDF + b"%outro")
+    assert client_admin.post(f"{base}/de-outra-empresa", json={"documento_id": doc}).status_code == 422      # obra propria
+    c = db.get_conn()
+    try:
+        eid = entidades.criar(c, 1, {"nome": "Consórcio Gama", "cnpj": ficticios.INTEGRA, "papel": "consorcio", "coligada_rm": 90})
+        c.execute("UPDATE contratos SET entidade_id=? WHERE id=(SELECT contrato_id FROM medicoes WHERE id=?)", (eid, medicao_qualquer))
+        c.commit()
+    finally:
+        c.close()
+    assert lista() == [(doc, False), (outro, False)]
+    for _ in range(2):                  # a segunda vez nao muda nada
+        assert client_admin.post(f"{base}/de-outra-empresa", json={"documento_id": doc}).status_code == 200
+    assert lista() == [(doc, True), (outro, False)]
+    assert client_admin.post(f"{base}/de-outra-empresa", json={"documento_id": 99999}).status_code == 422
+    c = db.get_conn()
+    try:
+        assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao='medicao.documento' AND depois LIKE '%\"emissor\"%'").fetchone()[0] == 1
+        assert c.execute("SELECT COUNT(*) FROM notas_fiscais").fetchone()[0] == 0
+    finally:
+        c.close()
+    r = client_admin.post(f"{base}/manual", json={"documento_id": doc, "numero": 555, "emissao": "2026-09-14",
+                                                  "valor": "1.000,01", "emissor": "lotufo"})
+    assert r.status_code == 200 and r.json()["nota_id"], r.text
+    assert lista() == [(outro, False)]
+    r = client_admin.post(f"{base}/de-outra-empresa", json={"documento_id": doc})           # ja' e' a nota 555
+    assert r.status_code == 422 and "já tem nota registrada" in r.json()["detail"]
+
+
 def test_declarar_vincular_e_justificar(client_admin, ambiente_api, monkeypatch):
     cid = ambiente_api
     r = client_admin.post(f"/api/contratos/{cid}/espelho", json={"numero": 28, "competencia": "2026-09",
