@@ -167,14 +167,14 @@ describe("Envio da nota no kit", () => {
 
   // cada gravacao da escolha fica na mao do teste; o servidor de mentira so' muda quando ela e' aceita
   function escolhaNoServidor(inicio: string[]) {
-    const servidor = { escolha: inicio, tamanhoDoZip: 1024, posts: [] as { certidoes: string[]; aceitar: () => void; recusar: (e: unknown) => void }[] };
+    const servidor = { escolha: inicio, tamanhoDoZip: 1024, leitura: null as Promise<unknown> | null, posts: [] as { certidoes: string[]; aceitar: () => void; recusar: (e: unknown) => void }[] };
     responder(null, (caminho, opts) => {
       if (caminho === "/api/notas/envio/7/certidoes") {
         const { certidoes } = JSON.parse(String(opts!.body));
         return new Promise((ok, recusar) => servidor.posts.push({ certidoes, recusar, aceitar: () => { servidor.escolha = certidoes; ok({ ok: true }); } }));
       }
       if (caminho === "/api/notas/envio/7") {
-        return det({ pendencias: [], envio: PRONTO, certidoes: servidor.escolha, certidoes_oferecidas: OFERECIDAS_2.map(x => ({ ...x, marcada: servidor.escolha.includes(x.chave) })),
+        return servidor.leitura ?? det({ pendencias: [], envio: PRONTO, certidoes: servidor.escolha, certidoes_oferecidas: OFERECIDAS_2.map(x => ({ ...x, marcada: servidor.escolha.includes(x.chave) })),
           previa: { ...det().previa, anexos: [...det().previa.anexos, { nome: "Certidoes.zip", tamanho: servidor.tamanhoDoZip, origem: "certidoes" }] } });
       }
       return undefined;
@@ -273,6 +273,19 @@ describe("Envio da nota no kit", () => {
     const motivo = within(screen.getByRole("group", { name: "Certidões do envio" })).getByRole("alert");
     expect(motivo.previousElementSibling).toBe(screen.getByRole("table", { name: "Certidões do envio por empresa" }).parentElement);
     expect(motivo.nextElementSibling!.textContent).toContain("CND Federal");
+  });
+
+  it("a escolha recusada depois de outra que gravou: a caixa volta junto com o motivo, sem esperar a releitura", async () => {
+    const servidor = escolhaNoServidor(["1:federal"]);
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+    fireEvent.click(caixa(/CND Estadual/));
+    fireEvent.click(caixa(/CND Federal/));
+    await act(async () => servidor.posts[0].aceitar());
+    servidor.leitura = new Promise(() => {});
+    await act(async () => servidor.posts[1].recusar(new ApiErro(500, "Falha ao gravar")));
+    expect(screen.getByRole("alert").textContent).toContain("As certidões não foram salvas.");
+    expect([caixa(/CND Federal/).checked, caixa(/CND Estadual/).checked]).toEqual([true, true]);
   });
 
   it("a escolha que gravou e a resposta se perdeu: a releitura mostra que valeu, sem dizer que falhou", async () => {
