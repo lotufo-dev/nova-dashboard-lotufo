@@ -604,6 +604,59 @@ def test_mesmo_pdf_salvo_em_outro_tipo_avisa_e_salvar_nas_duas_guarda_as_duas(cl
     assert r.status_code == 409 and "Esta certidão já está cadastrada" in r.json()["detail"]
 
 
+def _outro_pdf(client_admin, texto="outro", **extra):
+    return client_admin.post("/api/documentos/anexar", files={"arquivo": ("certa.pdf", _pdf_com_texto(texto), "application/pdf")},
+                             data=extra)
+
+
+def test_certidao_salva_com_o_pdf_errado_troca_o_pdf(client_admin, monkeypatch):
+    """O arquivo errado digitado com os dados da certidao: a certa, com os mesmos dados, troca o PDF; a de antes fica
+    revogada, com a auditoria, e deixa de ir no ZIP."""
+    _texto(monkeypatch, "")
+    dados = {"entidade_id": "1", "tipo": "trabalhista", "emissao": "2026-06-24", "validade": "2026-12-21", "natureza": "negativa"}
+    errada = client_admin.post("/api/documentos/anexar", files=_arq("contrato.pdf"), data=dados)
+    assert errada.status_code == 201, errada.text
+    _texto(monkeypatch, "trabalhista-alfa")                      # a certa se le: mesmos tipo, empresa e datas
+    r = _outro_pdf(client_admin)
+    assert r.status_code == 409 and r.json()["detail"] == (
+        "Esta certidão já está cadastrada (válida até 21/12/2026) com outro arquivo. Para guardar este no lugar dele, use "
+        "Trocar o PDF")
+    assert _vigentes() == [(1, errada.json()["id"])]             # sem a escolha da pessoa, nada muda
+    r = _outro_pdf(client_admin, trocar_pdf="1")
+    assert r.status_code == 201 and r.json()["leitura"] == "automatica", r.text
+    assert _vigentes() == [(1, r.json()["id"])]
+    c = db.get_conn()
+    try:
+        assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao='certidao.marcar_estado' AND entidade_id=? AND depois "
+                         "LIKE '%substituída por outro PDF%'", (str(errada.json()["id"]),)).fetchone()[0] == 1
+        assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao='certidao.correcao_manual'").fetchone()[0] == 0
+    finally:
+        c.close()
+    from app import documentos
+    c = db.get_conn()
+    try:                                                         # o que o ZIP e o envio levam e' o PDF novo
+        vigente = documentos.situacao(c, 1, documentos.tipo_por_chave(c, "trabalhista"), datetime.date(2026, 9, 23))["certidao"]
+        assert (vigente["id"], vigente["nome_original"]) == (r.json()["id"], "certa.pdf")
+    finally:
+        c.close()
+    de_novo = _outro_pdf(client_admin, trocar_pdf="1")           # o clique repetido e' a repetida de sempre
+    assert de_novo.status_code == 409 and "outro arquivo" not in de_novo.json()["detail"]
+    assert len(_vigentes()) == 1
+
+
+def test_trocar_o_pdf_vale_na_digitada_e_na_corrigida(client_admin, monkeypatch):
+    _texto(monkeypatch, "")
+    dados = {"entidade_id": "1", "tipo": "municipal", "emissao": "2026-09-01", "validade": "2026-10-01", "natureza": "negativa"}
+    assert client_admin.post("/api/documentos/anexar", files=_arq(), data=dados).status_code == 201
+    for extra in ({}, {"corrigido": "1"}):
+        texto = f"novo {sorted(extra)}"
+        r = _outro_pdf(client_admin, texto, **dados, **extra)
+        assert r.status_code == 409 and "use Trocar o PDF" in r.json()["detail"], r.text
+        r = _outro_pdf(client_admin, texto, **dados, **extra, trocar_pdf="1")
+        assert r.status_code == 201, r.text
+        assert _vigentes() == [(1, r.json()["id"])]
+
+
 def test_sem_corrigido_os_campos_continuam_ignorados_e_nao_ha_auditoria_de_correcao(client_admin, monkeypatch):
     _texto(monkeypatch, "trabalhista-alfa")
     r = _corrigir(client_admin, corrigido="0")

@@ -960,7 +960,8 @@ estadual SEFAZ/PGE-MT, municipal de Cuiabá, falência TJMT), a empresa pelo CNP
 validade; a pessoa confere e grava. A leitura manda: os campos só são digitados quando o PDF não tem texto ou
 o leitor não reconhece (empresa, tipo, emissão, validade, natureza; na falência a validade vazia é calculada
 em 30 dias úteis descontando feriados nacionais). **Certidão positiva pura (ex.: estadual CPD) é recusada**,
-sem digitação que a contorne. Repetida (mesma empresa, tipo, emissão e validade) é recusada. O **CRF do FGTS**
+sem digitação que a contorne. Repetida (mesma empresa, tipo, emissão e validade) é recusada; se o arquivo
+é outro (o PDF errado salvo com os dados da certidão), a ficha oferece "Trocar o PDF". O **CRF do FGTS**
 deve ser salvo pela página da Caixa com "Imprimir → Salvar como PDF" do navegador: salvo por driver de
 impressora ele vira imagem (letras em curvas, sem texto) e cai no OCR (9 dos 13 CRFs do backup de 04/08/2026).
 **PDF sem texto passa pelo OCR local** (decisão de 2026-09-24): as 2 primeiras páginas são desenhadas a 300 dpi

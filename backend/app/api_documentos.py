@@ -74,6 +74,7 @@ def gravar(arquivo: UploadFile = File(...),
            numero: str | None = Form(default=None, max_length=100),
            corrigido: bool = Form(default=False),
            nas_duas: bool = Form(default=False),      # o PDF ja' salvo em outra empresa ou tipo traz as duas certidoes
+           trocar_pdf: bool = Form(default=False),    # a mesma certidao ja' salva com outro arquivo: este entra no lugar
            usuario: dict = Depends(exigir("editar_cadastros")),
            conn: sqlite3.Connection = Depends(conexao)):
     # Guarda barata ANTES dos bytes e do subprocesso (como no upload da fase 3): entidade que nao
@@ -139,13 +140,14 @@ def gravar(arquivo: UploadFile = File(...),
     # repetida se refaz dentro da transacao em `gravar_certidao`. Na correcao, as linhas do mesmo PDF (de qualquer
     # empresa e tipo) vao ser revogadas: nao contam como repetida (corrigir so' a natureza ou o numero).
     try:
-        documentos.conferir_repetida(conn, dados, arquivos.sha_de(pdf), lido is not None, nas_duas)
+        documentos.conferir_repetida(conn, dados, arquivos.sha_de(pdf), lido is not None, nas_duas, trocar_pdf)
     except ValueError as v:
         raise HTTPException(409, str(v))
     _, sha = arquivos.gravar_bytes("certidoes", pdf, "pdf")
     try:
         cid = documentos.gravar_certidao(conn, usuario["id"], dados, f"certidoes/{sha}.pdf", sha,
-                                         arquivo.filename, leitura, ocr=ocr, lido=lido, nas_duas=nas_duas)
+                                         arquivo.filename, leitura, ocr=ocr, lido=lido, nas_duas=nas_duas,
+                                         trocar_pdf=trocar_pdf)
     except ValueError as v:
         raise HTTPException(409 if "já está cadastrad" in str(v) else 422, str(v))
     return {"id": cid, "leitura": leitura, "ocr": ocr, "corrigido": lido is not None,
@@ -355,11 +357,13 @@ def anexar(arquivo: UploadFile = File(...),
            numero: str | None = Form(default=None, max_length=100),
            corrigido: bool = Form(default=False),
            nas_duas: bool = Form(default=False),      # o PDF ja' salvo em outra empresa ou tipo traz as duas certidoes
+           trocar_pdf: bool = Form(default=False),    # a mesma certidao ja' salva com outro arquivo: este entra no lugar
            usuario: dict = Depends(exigir("editar_cadastros")),
            conn: sqlite3.Connection = Depends(conexao)):
     f = _folha(conn, arquivo)
     if f is None:
-        g = gravar(arquivo, entidade_id, tipo, emissao, validade, natureza, numero, corrigido, nas_duas, usuario, conn)
+        g = gravar(arquivo, entidade_id, tipo, emissao, validade, natureza, numero, corrigido, nas_duas, trocar_pdf,
+                   usuario, conn)
         return {**g, "documento": "certidao"}
     if f["entidade_id"] is None:
         raise HTTPException(422, "Folha do DP: empresa não identificada no cadastro")

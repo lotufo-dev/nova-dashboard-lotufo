@@ -29,9 +29,11 @@ type Campos = {
 };
 
 /** O que a recusa de repetida deixa responder com um botao: a frase do servidor diz "use <rotulo>" e o campo vai com 1.
- *  O PDF ja' salvo em outra empresa ou tipo, que traz mesmo as duas certidoes. */
-type Resposta = "nas_duas";
-const RESPOSTAS: { campo: Resposta; rotulo: string }[] = [{ campo: "nas_duas", rotulo: "Salvar nas duas" }];
+ *  O PDF ja' salvo em outra empresa ou tipo, que traz mesmo as duas certidoes; e a mesma certidao ja' salva com outro
+ *  arquivo (o PDF errado), que este substitui. */
+type Resposta = "nas_duas" | "trocar_pdf";
+const RESPOSTAS: { campo: Resposta; rotulo: string }[] = [
+  { campo: "nas_duas", rotulo: "Salvar nas duas" }, { campo: "trocar_pdf", rotulo: "Trocar o PDF" }];
 
 type Ficha = {
   id: number; arquivo: File; url: string | null; estado: EstadoFicha;

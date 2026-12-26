@@ -254,6 +254,22 @@ it("o PDF já salvo em outra empresa: a ficha oferece Corrigir ou Salvar nas dua
     .toEqual([["1", "1", "2027-02-28", null], [null, "1", "2027-02-28", null]]);
 });
 
+it("a certidão já salva com outro arquivo: a ficha oferece Trocar o PDF, que manda trocar_pdf=1 e salva a lida", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: true, leitura: LIDA })
+    .mockRejectedValueOnce(new ApiErro(409, "Esta certidão já está cadastrada (válida até 21/12/2026) com outro arquivo. Para guardar este no lugar dele, use Trocar o PDF"))
+    .mockResolvedValueOnce({ id: 9, leitura: "automatica", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2026-12-21" });
+  render(<Teste />);
+  anexar(pdf("cndt.pdf"));
+  const c = await waitFor(() => { const f = ficha("cndt.pdf"); within(f).getByText("Confira"); return f; });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText("Já cadastrada · válida até 21/12/2026");
+  expect(within(c).queryByRole("button", { name: /Corrigir/ })).toBeNull();
+  fireEvent.click(within(c).getByRole("button", { name: "Trocar o PDF" }));
+  await within(c).findByText(/^Salva:/);
+  expect([ultimoEnvio()[1].get("trocar_pdf"), ultimoEnvio()[1].get("nas_duas")]).toEqual(["1", null]);
+});
+
 it("falha de rede na leitura: Recusado com Tentar novamente, que lê de novo; o que não é PDF é recusado na hora", async () => {
   vi.mocked(apiForm)
     .mockRejectedValueOnce(new ApiErro(0, "Sem conexão com o servidor."))

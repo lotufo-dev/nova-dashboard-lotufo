@@ -471,15 +471,17 @@ def dados_manuais(conn, entidade_id: int, tipo_chave: str, emissao: str, validad
             "natureza": natureza, "numero": (numero or "").strip() or None}
 
 
-def ja_cadastrada(conn, dados: dict, exceto: list[int] | tuple[int, ...] = ()) -> bool:
+def ja_cadastrada(conn, dados: dict, exceto: list[int] | tuple[int, ...] = (),
+                  fora: list[int] | tuple[int, ...] = ()) -> bool:
     """A mesma certidao (empresa, tipo, emissao, validade) ja' esta' gravada e vigente? `exceto`: as linhas que a
     correcao vai revogar (o mesmo PDF) nao contam -- salvo se a correcao nao muda nada nelas (natureza e numero
-    iguais): o clique repetido segue 409, sem revogar nem auditar."""
+    iguais): o clique repetido segue 409, sem revogar nem auditar. `fora`: nunca contam (as de outro PDF, em
+    `conferir_repetida`)."""
     linhas = conn.execute("SELECT id, natureza, numero FROM certidoes WHERE entidade_id=? AND tipo_id=? AND emissao=? "
                           "AND validade=? AND estado='vigente'", (dados["entidade_id"], dados["tipo_id"],
                                                                   dados["emissao"], dados["validade"])).fetchall()
     return any(r[0] not in exceto or (r[1] == dados["natureza"] and (r[2] or None) == (dados.get("numero") or None))
-               for r in linhas)
+               for r in linhas if r[0] not in fora)
 
 
 def conferir_com_o_texto(conn, texto: str, dados: dict, lidos: dict | None = None) -> None:
@@ -533,16 +535,32 @@ def mesmo_pdf_diferente(conn, dados: dict, sha256: str) -> bool:
     return False
 
 
-def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: bool = False) -> list[int]:
+def com_outro_pdf(conn, dados: dict, sha256: str) -> list[int]:
+    """As vigentes da mesma certidao (empresa, tipo, emissao, validade) gravadas com outro arquivo."""
+    return [r[0] for r in conn.execute(
+        "SELECT id FROM certidoes WHERE entidade_id=? AND tipo_id=? AND emissao=? AND validade=? AND sha256<>? "
+        "AND estado='vigente' ORDER BY id",
+        (dados["entidade_id"], dados["tipo_id"], dados["emissao"], dados["validade"], sha256.lower()))]
+
+
+def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: bool = False,
+                      trocar_pdf: bool = False) -> list[int]:
     """A recusa de repetida (ValueError), a mesma na rota (antes de o PDF ir para o disco) e na transacao que grava.
     Devolve as linhas vigentes deste PDF que a correcao vai revogar (nenhuma, sem correcao).
 
     Sem correcao, o mesmo PDF ja' vigente e' recusado tambem quando esta' em outra empresa ou outro tipo (ADR 0002): a
     foto digitada na empresa errada continuaria valendo la' e iria no pacote dela. So' nesse caso a pessoa pode dizer
-    que o PDF traz mesmo as duas certidoes (`nas_duas`)."""
+    que o PDF traz mesmo as duas certidoes (`nas_duas`).
+
+    A mesma certidao com outro arquivo (o PDF errado digitado com os dados dela, ou a mesma salva de novo) so' entra se
+    a pessoa disser que troca o PDF (`trocar_pdf`): quem grava revoga as de `com_outro_pdf`."""
     deste_pdf = mesmo_pdf_vigente(conn, dados, sha256, qualquer=True)
-    if ja_cadastrada(conn, dados, exceto=deste_pdf if corrige else ()):
+    outro_pdf = com_outro_pdf(conn, dados, sha256)
+    if ja_cadastrada(conn, dados, exceto=deste_pdf if corrige else (), fora=outro_pdf):
         raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})")
+    if outro_pdf and not trocar_pdf:
+        raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])}) com outro arquivo. Para "
+                         "guardar este no lugar dele, use Trocar o PDF")
     if corrige:
         return deste_pdf
     if mesmo_pdf_vigente(conn, dados, sha256):
@@ -568,7 +586,7 @@ def resumo_da_leitura(dados: dict) -> dict:
 
 def gravar_certidao(conn, usuario_id: int, dados: dict, arquivo: str, sha256: str,
                     nome_original: str | None, leitura: str, ocr: bool = False, lido: dict | None = None,
-                    nas_duas: bool = False) -> int:
+                    nas_duas: bool = False, trocar_pdf: bool = False) -> int:
     """Grava a certidao. `lido`: a pessoa corrigiu o que o leitor propos (decisao 7 do dono na tela Documentos,
     03/12/2026); a auditoria ganha, na mesma transacao, o evento `certidao.correcao_manual` com o lido e o corrigido.
 
@@ -579,7 +597,9 @@ def gravar_certidao(conn, usuario_id: int, dados: dict, arquivo: str, sha256: st
     digitacao do PDF sem texto), a revogacao vem antes da conferencia de repetida (corrigir so' a natureza ou o numero
     nao e' repetida) e os ids revogados vao no `lido` da auditoria."""
     with db.mutacao(conn):      # BEGIN IMMEDIATE: a conferencia e o INSERT nao se intercalam com outro escritor
-        anteriores = conferir_repetida(conn, dados, sha256, lido is not None, nas_duas)
+        anteriores = conferir_repetida(conn, dados, sha256, lido is not None, nas_duas, trocar_pdf)
+        for trocada in com_outro_pdf(conn, dados, sha256):       # so' ha' alguma com `trocar_pdf`
+            certidoes.marcar_estado(conn, usuario_id, trocada, "revogada", "substituída por outro PDF da mesma certidão")
         if lido is not None:
             for anterior in anteriores:
                 certidoes.marcar_estado(conn, usuario_id, anterior, "revogada", "substituída pela correção manual")
