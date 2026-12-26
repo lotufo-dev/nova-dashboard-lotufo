@@ -465,7 +465,7 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
     ac = (c.get("carta_medicao") or {}).get("ac")
     if _fiscais_fora_do_arquivo(conn, usuario_id, cid, c["nome_curto"], no_arquivo, ac, rel["avisos"]):
         mudou = True
-    _ac_do_texto(conn, cid, c["nome_curto"], ac, pessoas is not None and pessoas != _pessoas_na_lista(conn, cid), rel["avisos"])
+    _ac_do_texto(conn, cid, c["nome_curto"], ac, pessoas, rel["avisos"])
 
     if ja is not None:
         if mudou:
@@ -531,16 +531,22 @@ def _pessoas_na_lista(conn, contrato_id) -> set[str]:
                                        "WHERE contrato_id=? AND fora_do_cadastro_em IS NULL", (contrato_id,))}
 
 
-def _ac_do_texto(conn, contrato_id, obra: str, ac: list[str] | None, mudou_a_lista: bool, avisos: list[str]) -> None:
+def _ac_do_texto(conn, contrato_id, obra: str, ac: list[str] | None, antes: set[str] | None, avisos: list[str]) -> None:
     """O "A/C" escrito no texto da carta da obra (`carta_medicao.ac`) nao segue a lista de fiscais. Sem o fiscal vigente
     nele, avisa a cada vez enquanto traz um fiscal de antes; o que nao se reconhece (setor, apelido), so' quando a lista
-    muda de pessoa."""
-    hoje = tempo.hoje_local()
-    if not ac or not _marca_o_fiscal_de_fora(conn) or not (mudou_a_lista or ac_da_carta.fiscal_de_antes(conn, contrato_id, ac, hoje)):
+    muda de pessoa. Com o vigente, so' quando sai outra pessoa que ele tambem traz. `antes`: a lista antes deste aplicar
+    (None na obra nova)."""
+    if not ac or not _marca_o_fiscal_de_fora(conn):
         return
+    hoje, lista = tempo.hoje_local(), _pessoas_na_lista(conn, contrato_id)
     f = carta.fiscal_vigente(conn, contrato_id, hoje.isoformat())
     agora = (f["nome"] or f["email"]) if f else None
-    if not ac_da_carta.cita(ac, agora):
+    if ac_da_carta.cita(ac, agora):
+        # o nome corrigido na lista tambem "sai", mas e' de quem segue nela
+        avisar = any(ac_da_carta.cita(ac, x) and not any(ac_da_carta.cita([x], y) for y in lista) for x in (antes or set()) - lista)
+    else:
+        avisar = antes not in (None, lista) or ac_da_carta.fiscal_de_antes(conn, contrato_id, ac, hoje) is not None
+    if avisar:
         avisos.append(f"{obra}: a carta da medição segue o A/C escrito em carta_medicao.ac ({', '.join(ac)}), e "
                       + (f"o fiscal agora é {agora}" if agora else "a obra está sem fiscal vigente") + ": confira lá também")
 

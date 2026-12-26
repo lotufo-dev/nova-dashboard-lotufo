@@ -2779,3 +2779,14 @@ def test_ac_do_texto_que_o_sistema_nao_reconhece_e_dito_na_troca_do_fiscal(conn)
     assert _aplicar_com_ac(conn, linha, ANA, BIA) == []
     assert _aplicar_com_ac(conn, linha)[-1] == segue + "a obra está sem fiscal vigente: confira lá também"
     assert _aplicar_com_ac(conn, linha) == []
+
+
+def test_ac_do_texto_com_duas_pessoas_e_dito_quando_uma_sai(conn):
+    """A carta segue com o nome de quem saiu, mesmo trazendo tambem o fiscal vigente. Corrigir o nome nao e' sair."""
+    linha = "A/C: Ana Exemplo e Bia Exemplo"
+    assert _aplicar_com_ac(conn, linha, {**ANA, "nome": "Ana M. Exemplo"}, BIA) == []
+    assert _aplicar_com_ac(conn, linha, ANA, BIA) == []
+    assert _aplicar_com_ac(conn, linha, BIA) == [
+        ANA_SAIU, f"MT-402: a carta da medição segue o A/C escrito em carta_medicao.ac ({linha}), e o fiscal agora é "
+                  "Bia Exemplo: confira lá também"]
+    assert _aplicar_com_ac(conn, linha, BIA) == []
