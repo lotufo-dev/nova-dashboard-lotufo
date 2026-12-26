@@ -824,3 +824,43 @@ def test_nota_que_chegou_so_do_reajuste_poe_as_duas_metades_com_a_lotufo(conn, p
     conn.execute("UPDATE medicoes SET estado='nota_emitida', nota_emitida_em='2026-07-09' WHERE id IN (?, ?)", (exe, reaj))
     conn.commit()
     assert _da_vez(conn, exe) == _da_vez(conn, reaj) == ("Notas", "lotufo", "validar_nota", "2026-07-10")
+
+
+@pytest.mark.parametrize("caso", ["projeto", "boletim de uma so"])
+def test_nota_de_uma_metade_vale_tambem_no_mes_que_mostra_as_duas_em_linhas_separadas(conn, par_integra, _texto, sim, caso):
+    """O Mes poe em duas linhas o projeto e o reajuste dele e, com as notas emitidas, a medicao com boletim registrado e
+    o reajuste sem. A nota que chegou so' de um dos dois espera o "Validar" nas duas linhas, como na Fila e na pagina;
+    validada, nao segura nenhuma."""
+    exe, reaj, _, s_reaj = par_integra
+    if caso == "projeto":
+        conn.execute("UPDATE medicoes SET tipo='projeto' WHERE id=?", (exe,))
+    else:
+        conn.execute("UPDATE medicoes SET valor_atestado_centavos=1000000007, atestado_em='2026-06-05', "
+                     "planilha_enviada_em='2026-06-02' WHERE id=?", (exe,))
+    _envio_do_espelho(conn, exe)
+    conn.execute("INSERT INTO envio_medicoes (envio_id, medicao_id) SELECT id, ? FROM envios", (reaj,))
+    conn.execute("UPDATE envios SET enviado_em='2026-07-01 14:00:00'")
+    conn.commit()
+
+    def linhas_no_mes():
+        return sorted(x["medicao_ids"] for g in medicoes_mes.mes(conn, HOJE, "2026-06")["grupos"] for x in g["linhas"]
+                      if x["medicao_ids"])
+    if caso == "projeto":
+        assert linhas_no_mes() == [[exe], [reaj]]
+    assert _da_vez(conn, exe) == _da_vez(conn, reaj) == ("Notas", "faturamento", None, "2026-07-01")
+    _texto(_nota_como(s_reaj[0], 4102))
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-10 14:00:00' WHERE nome='NFS 3102.pdf'")
+    conn.commit()
+    assert [len(notas.a_validar(conn, i)) for i in (exe, reaj)] == [0, 1]
+    assert _da_vez(conn, exe) == _da_vez(conn, reaj) == ("Notas", "lotufo", "validar_nota", "2026-07-10")
+    # as duas ja' emitidas (o RM fechou): nenhuma das linhas oferece "Enviar a nota" antes do "Validar"
+    conn.execute("UPDATE medicoes SET estado='nota_emitida', nota_emitida_em='2026-07-09' WHERE id IN (?, ?)", (exe, reaj))
+    conn.commit()
+    assert linhas_no_mes() == [[exe], [reaj]]
+    assert _da_vez(conn, exe) == _da_vez(conn, reaj) == ("Notas", "lotufo", "validar_nota", "2026-07-10")
+    conn.execute("UPDATE notas_fiscais SET validada_em='2026-07-13 12:00:00' WHERE documento_id IS NOT NULL")
+    conn.commit()
+    assert notas.a_validar(conn, reaj) == []
+    assert _da_vez(conn, exe)[:3] == _da_vez(conn, reaj)[:3] == ("Envio da nota", "lotufo", "enviar_nota")

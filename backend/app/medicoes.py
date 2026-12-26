@@ -1635,7 +1635,7 @@ def em_andamento(conn, contrato_id: int | None = None, estado: str | None = None
     out = []
     linhas = conn.execute(sql + f" ORDER BY {nome_obra.SQL_OBRA}, c.id, m.numero DESC, m.tipo", args).fetchall()
     passos_de = passos_das_medicoes(conn)
-    voltas = voltas_de_passo(conn, {r["id"] for r in linhas})
+    voltas = voltas_de_passo(conn)
     for r in linhas:
         passos = passos_de(r)
         passo = passo_da_vez(r, passos, voltas)
@@ -1990,13 +1990,21 @@ def passo_do_estado(estado: str, passos) -> int:
 PASSO_PLANILHA, PASSO_NOTAS = 1, 4
 
 
-def voltas_de_passo(conn, ids: set[int] | None = None) -> dict[int, dict]:
+def voltas_de_passo(conn) -> dict[int, dict]:
     """As medicoes cuja vez esta' com a Lotufo num passo que o estado nao diz, como na pagina da medicao:
     {medicao_id: {"passo", "em": o carimbo do que a trouxe}}. (1) A revisao da planilha/carta registrada e nao enviada:
     passo 1; o estado continua `planilha_enviada`, porque a versao anterior segue em analise. (2) A nota que espera o
-    "Validar" (#996), com o espelho enviado ou com a nota emitida: passo Notas. Com `ids`, so' elas."""
+    "Validar" (#996), com o espelho enviado ou com a nota emitida: passo Notas. A nota de uma metade vale para a outra
+    (`outra_metade`) no mesmo estado: a pagina das duas e' uma so', e o "Validar" tambem. Nasce aqui para a Fila, o Mes
+    e a pagina dizerem o mesmo, inclusive onde as metades ficam em linhas separadas."""
     from app import notas, planilha_envio       # import local: os dois importam este modulo
-    return {**{i: {"passo": PASSO_NOTAS, "em": em} for i, em in notas.a_validar_desde(conn, ids).items()},
+    das_notas = notas.a_validar_desde(conn)
+    for mid, em in list(das_notas.items()):
+        m = conn.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone()
+        outra = outra_metade(conn, m)
+        if outra is not None and outra["estado"] == m["estado"]:
+            das_notas.setdefault(outra["id"], em)
+    return {**{i: {"passo": PASSO_NOTAS, "em": em} for i, em in das_notas.items()},
             **{i: {"passo": PASSO_PLANILHA, "em": em} for i, em in planilha_envio.revisoes_a_enviar(conn).items()}}
 
 

@@ -57,15 +57,8 @@ def andamento(contrato_id: int | None = Query(None, ge=1, le=MAX_INT64), estado:
         # tempo parado (`fila_medicoes.paradas`, a mesma da lista de Medicoes)
         paradas = fila_medicoes.paradas(conn, tempo.hoje_local())
         com_pedido = fila_medicoes.pedidos(conn)
-        # a medicao e o reajuste que a Fila junta numa linha: a nota de uma das metades que espera o "Validar" poe as
-        # duas com a Lotufo, no passo Notas (a pagina do par e' uma so')
-        todas = linhas if estado is None else medicoes.em_andamento(conn, contrato_id)
-        com_nota = {i: x["passo"] for x in medicoes.linhas_em_andamento(conn, andamento=todas) if x["nota_a_validar"]
-                    for i in x["medicao_ids"]}
         for x in linhas:
             pedido = x["id"] in com_pedido      # #957: pedido do orgao em aberto, com a Lotufo
-            if x["id"] in com_nota:
-                x.update(nota_a_validar=True, passo=com_nota[x["id"]], proximo_passo=com_nota[x["id"]]["nome"])
             x["com_quem"] = fila_medicoes.com_quem(x["passo"]["numero"], x["estado"], pedido, x["nota_a_validar"])
             x["parada"] = paradas.get(x["id"])
             # pagina da obra (04/12/2026): o ato da vez de quem opera ("Gerar espelho"), o mesmo da fila de Medicoes

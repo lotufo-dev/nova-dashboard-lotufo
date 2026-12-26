@@ -490,17 +490,15 @@ def a_validar(conn, medicao_id: int) -> list[dict]:
     return out
 
 
-def a_validar_desde(conn, ids: set[int] | None = None) -> dict[int, str]:
+def a_validar_desde(conn) -> dict[int, str]:
     """As medicoes com o espelho enviado ou a nota emitida em que alguma nota espera o "Validar" (`a_validar`), cada uma
     com o carimbo do PDF que chegou primeiro entre as que esperam: desde quando a vez e' da Lotufo. Com o espelho so'
-    gerado, a vez ja' e' dela, no passo Espelhos. Com `ids`, so' elas."""
+    gerado, a vez ja' e' dela, no passo Espelhos."""
     out = {}
     for (mid,) in conn.execute(
             "SELECT DISTINCT a.medicao_id FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id "
             "JOIN medicoes m ON m.id=a.medicao_id WHERE m.estado IN ('espelho_enviado','nota_emitida') "
             "AND a.desfeita_em IS NULL AND n.documento_id IS NOT NULL").fetchall():
-        if ids is not None and mid not in ids:
-            continue
         esperam = [x["nota_id"] for x in a_validar(conn, mid)]
         if esperam:
             out[mid] = conn.execute(
