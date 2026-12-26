@@ -45,7 +45,7 @@ def da_obra(conn: sqlite3.Connection, contrato_id: int, hoje: datetime.date | No
     hoje = hoje or tempo.hoje_local()
     v = contratos.vigente(conn, contrato_id)
     # TAs: assinados e nao cancelados, sem o de reajuste (valor corrigido por indice, nao termo do contrato) e sem o
-    # que outro aditivo corrige (`corrige_chave`), como `contratos.vigente` os descarta.
+    # que outro aditivo corrige (`corrige_chave`), como `contratos.aditivos_que_valem` os descarta.
     tas = conn.execute(
         "SELECT COUNT(*) FROM aditivos a WHERE a.contrato_id=? AND a.status='assinado' AND a.cancelado_em IS NULL "
         "AND COALESCE(a.natureza, '') <> 'reajuste' AND NOT EXISTS (SELECT 1 FROM aditivos x WHERE x.contrato_id=a.contrato_id "

@@ -9,8 +9,8 @@ import sqlite3
 from pathlib import Path
 
 from app import arquivos, auditoria, cobranca_orgao, contratos, cronograma, db, dinheiro, oficios, reajuste, tempo
-from app.cadastro_arquivos import (NATUREZAS, STATUS_FINAIS, TIPOS_ADITIVO, TIPOS_COM_NATUREZA, _corretor_de_valor,
-                                   _reajuste_com_valor, competencias_do_apostilamento)
+from app.cadastro_arquivos import (NATUREZAS, STATUS_FINAIS, TIPOS_ADITIVO, TIPOS_COM_NATUREZA, _alvo_do_corretor,
+                                   _corretor_de_valor, _reajuste_com_valor, competencias_do_apostilamento)
 
 
 class _Ensaio(Exception):
@@ -1121,28 +1121,30 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel) -> None:
         if aplicadas.get(inst["chave"], inst["tipo"] in TIPOS_ADITIVO) != (inst["tipo"] in TIPOS_ADITIVO):
             raise ValueError(f"{nome}/{inst['chave']}: instrumento já aplicado não pode ser alterado "
                              f"(tipo → {inst['tipo']}); registre um instrumento novo com `corrige`")
-    # Issue #410 (gate Sol, rodada 1, PR #452): o aditivo de reajuste corrigido sai do vigente e a correcao entra no
+    # Issue #410 (gate Sol, rodada 1, PR #452): o aditivo de valor corrigido sai do vigente e a correcao entra no
     # lugar; duas correcoes do mesmo termo somariam as duas. A correcao da correcao forma a cadeia (TA3 corrige TA2).
-    corretores: dict[str, str] = {}
+    corretores: dict[tuple[str, bool], str] = {}
     for inst in c["instrumentos"]:
         if _corretor_de_valor(inst):
-            if inst["corrige"] in corretores:
-                raise ValueError(f"{nome}/{inst['chave']}: {corretores[inst['corrige']]} já corrige "
-                                 f"{inst['corrige']}; corrija a correção (corrige: {corretores[inst['corrige']]})")
-            corretores[inst["corrige"]] = inst["chave"]
+            outro = corretores.setdefault(_alvo_do_corretor(inst), inst["chave"])
+            if outro != inst["chave"]:
+                raise ValueError(f"{nome}/{inst['chave']}: {outro} já corrige "
+                                 f"{inst['corrige']}; corrija a correção (corrige: {outro})")
 
     # Ordem cronologica (empate: ordem do arquivo): o retrato valor_anterior/valor_novo de
     # cada aditivo depende dos que vieram antes.
     ordenados = [inst for _, inst in sorted(enumerate(c["instrumentos"]), key=lambda par: (par[1]["data"], par[0]))]
-    # Issue #410 (gate Sol, rodada 2, PR #452): a correcao de valor de reajuste vem depois do termo que corrige, mesmo
+    # Issue #410 (gate Sol, rodada 2, PR #452): a correcao de valor vem depois do termo que corrige, mesmo
     # com data anterior; o retrato dela tira o corrigido do vigente, que tem de estar gravado. Entre os demais, a data.
-    # Issue #458: so' espera o alvo que `_aditivo` desconta (o criterio de `reajuste.aditivo_de_reajuste`: valor ou
-    # misto, natureza reajuste, delta diferente de zero); o de execucao nao sai do vigente, e a correcao segue a data.
+    # Issue #458: so' espera o alvo que `_aditivo` desconta (com valor e da mesma natureza, o criterio de
+    # `contratos.aditivos_que_valem`); o de outra natureza nao sai do vigente, e a correcao segue a data.
     por_chave, feitos, fila = {i["chave"]: i for i in ordenados}, set(), []
 
     def espera(i) -> bool:
         alvo = por_chave.get(i["corrige"]) if _corretor_de_valor(i) else None
-        return bool(alvo is not None and _reajuste_com_valor(alvo) and i["corrige"] not in feitos)
+        if alvo is None or i["corrige"] in feitos or not alvo["delta_valor_centavos"]:
+            return False
+        return _reajuste_com_valor(alvo) if i.get("natureza") == "reajuste" else alvo.get("natureza") != "reajuste"
     while ordenados:
         k = next((n for n, i in enumerate(ordenados) if not espera(i)), 0)     # ciclo: o validar recusa; segue a data
         fila.append(ordenados.pop(k))
@@ -1196,7 +1198,8 @@ def _aditivo(conn, usuario_id, contrato_id, inst, rotulo, rel) -> None:
             raise ValueError(f"{rotulo}: aditivo de valor novo precisa de `natureza` "
                              f"({' ou '.join(NATUREZAS)}): o reajuste fica fora do saldo")
         _conferir_ciclo(rotulo, novo["data_base_mes"], novo["ciclo_reajuste"], novo["data_assinatura"])
-        anterior = contratos.vigente(conn, contrato_id)["valor_vigente_centavos"]
+        # o retrato parte do vigente sem o termo de execucao que este corrige
+        anterior = contratos.vigente(conn, contrato_id, corretor=novo)["valor_vigente_centavos"]
         if reaj and novo["corrige_chave"] and novo["delta_valor_centavos"] and novo["tipo"] in ("valor", "misto"):
             # issue #410 (comentario da PR #433): a correcao de reajuste substitui o corrigido no vigente
             # (`contratos.vigente`), entao o retrato dela parte do vigente sem ele, se ele ainda contava
@@ -1270,13 +1273,13 @@ def _aditivo(conn, usuario_id, contrato_id, inst, rotulo, rel) -> None:
     if "data_base_mes" in campos or "ciclo_reajuste" in campos:
         _conferir_ciclo(rotulo, campos.get("data_base_mes", ja["data_base_mes"]),
                         campos.get("ciclo_reajuste", ja["ciclo_reajuste"]), ja["data_assinatura"])
-    # issue #409 (migracao 059): no aditivo de reajuste o `corrige` decide qual termo vale, entao trava como a natureza:
+    # issue #409 (migracao 059): no aditivo com valor o `corrige` decide qual termo vale, entao trava como a natureza:
     # o NULL (aplicado sem ele) aceita o primeiro, auditado e com a observacao "Corrige <chave>" que o INSERT escreve, e
-    # trava depois -- inclusive apagar o campo. Os aplicados antes da 059 receberam o da observacao. Nos outros aditivos
-    # o motor nao le o `corrige`: fica o da primeira gravacao, como antes da 059.
+    # trava depois -- inclusive apagar o campo. Os aplicados antes da 059 receberam o da observacao. No aditivo so'
+    # de prazo fica o da primeira gravacao, como antes da 059.
     # Issue #410 (gate Sol, rodada 1, PR #452): acrescentar o `corrige` depois de aplicado tiraria o corrigido do vigente
     # com o retrato valor_anterior/valor_novo deste gravado somando o corrigido; instrumento aplicado nao se altera.
-    if (ja["natureza"] or novo["natureza"]) == "reajuste":
+    if (ja["natureza"] or novo["natureza"]) == "reajuste" or novo["delta_valor_centavos"]:
         if ja["corrige_chave"] is None:
             if novo["corrige_chave"] is not None:
                 raise ValueError(f"{rotulo}: instrumento já aplicado não pode ganhar `corrige` "

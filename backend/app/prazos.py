@@ -54,15 +54,21 @@ def _br(s: str | None) -> str:
 
 
 def _instrumentos_prazo(conn, contrato_id: int) -> list[dict]:
-    """Aditivos e apostilamentos de prazo assinados, em ordem, cada um com a execucao que ele prorroga e o
-    sinal de retroativo (assinado depois do fim da execucao anterior)."""
+    """Aditivos e apostilamentos de prazo assinados, em ordem, cada um com a execucao que ele prorroga, o sinal de
+    retroativo (assinado depois do fim da execucao anterior) e `contado`, a posicao entre os termos de prazo da mesma
+    forma. O que outro aditivo corrigiu fica de fora (`contratos.aditivos_que_valem`); so' ocupa lugar na contagem se a
+    correcao e' um termo com numero proprio."""
     c = conn.execute("SELECT execucao_fim FROM contratos WHERE id=?", (contrato_id,)).fetchone()
     exe_ant = c["execucao_fim"] if c else None
-    out = []
-    for a in conn.execute("SELECT * FROM aditivos WHERE contrato_id=? AND status='assinado' "
-                          "AND (nova_execucao_fim IS NOT NULL OR nova_vigencia_fim IS NOT NULL) "
-                          "ORDER BY data_assinatura, id", (contrato_id,)):
-        a = dict(a)
+    out, conta = [], {}
+    for a in contratos.aditivos_que_valem(conn, contrato_id):
+        de_prazo = a["nova_execucao_fim"] or a["nova_vigencia_fim"]
+        if not de_prazo and (not a["prazo_substituido"] or a["mesmo_termo"]):
+            continue
+        forma = a.get("forma") or "termo_aditivo"
+        a["contado"] = conta[forma] = conta.get(forma, 0) + 1
+        if not de_prazo:
+            continue
         a["retroativo"] = bool(exe_ant and a["data_assinatura"] and a["data_assinatura"] > exe_ant)
         a["execucao_anterior"] = exe_ant
         exe_ant = a["nova_execucao_fim"] or exe_ant
@@ -286,9 +292,9 @@ def pedidos_de_valor(conn, contrato_id: int) -> list[dict]:
     ligacao por data do pedido de prorrogacao, em `situacao`), ou None (sem resposta). O ordinal do termo e' o de
     `_ordinal`, contado entre os termos aditivos assinados do contrato na falta dele."""
     aditivos, conta = [], {}
-    for a in conn.execute("SELECT * FROM aditivos WHERE contrato_id=? AND status='assinado' "
-                          "AND data_assinatura IS NOT NULL ORDER BY data_assinatura, id", (contrato_id,)):
-        a = dict(a)
+    for a in contratos.aditivos_que_valem(conn, contrato_id):
+        if not a["data_assinatura"] or (a["substituido"] and a["mesmo_termo"]):
+            continue
         forma = a.get("forma") or "termo_aditivo"
         conta[forma] = conta.get(forma, 0) + 1
         # acrescimo de execucao: supressao (delta negativo) e aditivo de reajuste (SES, #262) nao respondem a RPFO
@@ -312,17 +318,15 @@ def historico_texto(conn, contrato_id: int) -> str:
     c = conn.execute("SELECT * FROM contratos WHERE id=?", (contrato_id,)).fetchone()
     linhas = [f"O Contrato n.º {c['numero_instrumento']} tem execução original até "
               f"{_br(c['execucao_fim'])} e vigência original até {_br(c['vigencia_fim'])}."]
-    conta: dict[str, int] = {}
     for a in _instrumentos_prazo(conn, contrato_id):
         forma = a.get("forma") or "termo_aditivo"
-        conta[forma] = conta.get(forma, 0) + 1
         nome = "termo aditivo" if forma == "termo_aditivo" else "termo de apostilamento"
         partes = []
         if a["nova_execucao_fim"]:
             partes.append(f"término da execução em {_br(a['nova_execucao_fim'])}")
         if a["nova_vigencia_fim"]:
             partes.append(f"da vigência em {_br(a['nova_vigencia_fim'])}")
-        linhas.append(f"O {_ordinal(a, conta[forma])}º {nome} n.º {a['numero'] or 's/n'} foi assinado em "
+        linhas.append(f"O {_ordinal(a, a['contado'])}º {nome} n.º {a['numero'] or 's/n'} foi assinado em "
                       f"{_br(a['data_assinatura'])}, com {' e '.join(partes)}.")
     return "\n\n".join(linhas)
 

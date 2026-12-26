@@ -85,9 +85,14 @@ def _reajuste_com_valor(inst: dict) -> bool:
 
 
 def _corretor_de_valor(inst: dict) -> bool:
-    """Issue #410: o aditivo de reajuste com valor que corrige outro termo; ele substitui o corrigido no vigente
-    (`contratos.vigente`, pelo criterio de `reajuste.aditivo_de_reajuste`), entao cada termo tem no maximo um."""
-    return bool(inst.get("corrige") and _reajuste_com_valor(inst))
+    """Issue #410: o aditivo com valor que corrige outro termo; ele substitui o corrigido da mesma natureza no vigente
+    (`contratos.aditivos_que_valem`), entao cada termo tem no maximo um de reajuste e um de execucao."""
+    return bool(inst.get("corrige") and inst["tipo"] in TIPOS_COM_NATUREZA and inst.get("delta_valor_centavos"))
+
+
+def _alvo_do_corretor(inst: dict) -> tuple[str, bool]:
+    """O termo que o corretor de valor substitui e a natureza em que o faz (reajuste ou nao)."""
+    return inst["corrige"], inst.get("natureza") == "reajuste"
 
 
 class CadastroInvalido(Exception):
@@ -877,15 +882,14 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
         if k:
             falha("instrumentos", f"{inst['chave']}: a cadeia de correção volta a {k} "
                                   f"({' → '.join([*caminho, k])}); um termo não corrige a si mesmo")
-    # Issue #410 (gate Sol, rodada 1, PR #452): duas correcoes de reajuste do mesmo termo somariam as duas no vigente
-    corretores: dict[str, str] = {}
+    # Issue #410 (gate Sol, rodada 1, PR #452): duas correcoes de valor do mesmo termo somariam as duas no vigente
+    corretores: dict[tuple[str, bool], str] = {}
     for inst in c["instrumentos"]:
         if _corretor_de_valor(inst):
-            if inst["corrige"] in corretores:
-                falha("instrumentos", f"{inst['chave']} e {corretores[inst['corrige']]} corrigem {inst['corrige']}; "
-                                      f"a correção da correção corrige a correção (corrige: "
-                                      f"{corretores[inst['corrige']]})")
-            corretores.setdefault(inst["corrige"], inst["chave"])
+            outro = corretores.setdefault(_alvo_do_corretor(inst), inst["chave"])
+            if outro != inst["chave"]:
+                falha("instrumentos", f"{inst['chave']} e {outro} corrigem {inst['corrige']}; "
+                                      f"a correção da correção corrige a correção (corrige: {outro})")
     # Bloco 7: folga propria do contrato (vence a do orgao; na MTPAR varia por contrato), campos dos
     # instrumentos e pleitos enviados antes do sistema.
     c["folga_vigencia_dias"] = None

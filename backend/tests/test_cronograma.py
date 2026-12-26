@@ -417,3 +417,12 @@ def test_versao_manual_posterior_a_repactuacao_nao_semeia_passado_nunca_visto(co
     cronograma.nova_versao(conn, 1, cid, [("2026-02", 8_00), ("2026-12", 5_00)], "manual")
     ef = cronograma.previsto_efetivo(conn, cid)
     assert "2026-02" not in ef
+
+
+def test_curva_marca_um_termo_so_quando_o_aditivo_foi_corrigido(conn, cid):
+    for chave, numero, fim, corrige in (("ta-1", "TA 1", "2028-03-30", None), ("ta-1-ret", "TA 1", "2027-03-30", "ta-1")):
+        conn.execute("INSERT INTO aditivos (contrato_id, tipo, delta_valor_centavos, nova_execucao_fim, status, "
+                     "data_assinatura, numero, ordinal, chave_cadastro, corrige_chave) "
+                     "VALUES (?, 'prazo', 0, ?, 'assinado', '2026-05-10', ?, 1, ?, ?)", (cid, fim, numero, chave, corrige))
+    conn.commit()
+    assert [a["nome"] for a in cronograma.curva_comparativa(conn, cid)["aditivos"]] == ["1º TA"]
