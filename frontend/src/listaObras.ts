@@ -38,8 +38,8 @@ export type ObraLista = {
 /** O medido de uma competencia fechada e a referencia da variacao (a competencia anterior); sem referencia que sirva
  *  (anterior ao primeiro ano que as telas contam), os dois campos dela vem nulos. */
 export type MedidoMes = { competencia: string; valor_centavos: number; referencia_competencia: string | null; referencia_centavos: number | null;
-  /** "N de M obras medidas" (tela Obras no kit): a obra mediu na competencia; e devia ter medido (ativa, sem encerramento e nao
-   *  paralisada, ou com medicao registrada e por enviar nela). */
+  /** "N de M obras medidas" (tela Obras no kit): a obra mediu na competencia; e devia ter medido. A regra e' do servidor, a mesma
+   *  da Início (`fechamento.MedicaoDoMes`). */
   medida?: boolean; esperada?: boolean };
 
 // 17/11/2026 (docs/adr/0006): `a_receber_centavos` soma so' a competencia de `a_receber_ano_inicial` em diante que o RM ainda

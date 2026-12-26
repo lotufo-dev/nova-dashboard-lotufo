@@ -131,8 +131,8 @@ def test_referencia_do_medido_anterior_ao_ano_inicial_fica_nula(cenario):
 def test_medido_do_mes_que_ainda_se_mede_e_parcial_e_nao_se_compara(cenario):
     """Decisao 08 do dono: enquanto falta a medicao de uma obra que devia medir na competencia, o medido e' a soma
     conhecida, "parcial", sem a variacao (que acusava queda de 100% todo comeco de mes). Quem devia medir e' a mesma
-    regra da lista de Obras (`fechamento.espera_medicao`), menos a obra sem fluxo de medicao e a que teve baixa no mes,
-    que nunca vao medir nele."""
+    regra da lista de Obras (`fechamento.MedicaoDoMes`), com a obra sem fluxo de medicao e a que teve baixa no mes, que
+    nunca vao medir nele, de fora."""
     from app import auth, medicoes
     c, a = cenario
     agosto = {"competencia": "2026-08", "valor_centavos": 700_001}

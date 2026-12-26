@@ -57,7 +57,7 @@ import datetime
 import unicodedata
 
 from app import nome_obra
-from app import db, diretoria, fila_medicoes, medicoes, planilha_envio, resumo_medicoes, siga, tempo
+from app import contratos, db, diretoria, fila_medicoes, medicoes, planilha_envio, resumo_medicoes, siga, tempo
 
 COLUNAS = ("em_analise", "boletim", "nota", "protocolado", "recebido")
 ETAPAS = ("a_enviar", *COLUNAS, "sem_valor")
@@ -74,8 +74,7 @@ def _etapa(estado: str) -> str | None:
 
 
 def _inicio_dos_contratos(conn) -> dict[int, str | None]:
-    """O mes do inicio do contrato: o da execucao, senao o da vigencia (a regra de `medicao_planilhas.conferir_registro`)."""
-    return {r[0]: (r[1] or r[2] or "")[:7] or None
+    return {r["id"]: contratos.mes_do_inicio(r)
             for r in conn.execute("SELECT id, execucao_inicio, vigencia_inicio FROM contratos")}
 
 

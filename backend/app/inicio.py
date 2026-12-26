@@ -9,7 +9,7 @@ lancado no seguinte (decisao de 06/11/2026), entao os dois numeros, as barras, o
 mesma competencia, com as mesmas medicoes, e fecham entre si:
 - medido: a conta do Fechamento (`fechamento.medido_das_competencias`, a mesma do Resumo das medicoes), com a
   referencia na competencia anterior (`_referencia_do_medido`). Enquanto falta a medicao de uma obra que devia medir
-  (`_falta_medir`), sai `parcial` e sem a referencia: a soma pela metade contra o mes anterior inteiro acusava uma queda
+  (`_falta_medir`, a regra da lista de Obras), sai `parcial` e sem a referencia: a soma pela metade contra o mes anterior inteiro acusava uma queda
   que nao houve (decisao 08 do dono, de 18/12/2026);
 - protocolado: o PROTOCOLADO ACUMULADO da competencia ate' hoje (`resumo_medicoes._protocolado_ate`, o numero do
   Resumo das medicoes), com a referencia na mesma altura do mes anterior (`resumo_medicoes._mesma_altura`). Ate'
@@ -71,17 +71,11 @@ def _referencia_do_medido(medido: dict[str, int], mes: str) -> dict | None:
 
 
 def _falta_medir(conn, hoje: datetime.date) -> bool:
-    """Ha' medicao da competencia em trabalho registrada e por enviar (`fechamento.obras_por_enviar`), ou obra que devia
-    medir nela e ainda nao mediu: a regra da lista de Obras (`fechamento.espera_medicao` contra
-    `medido_do_mes_fechado`), fora a obra sem fluxo de medicao e a que teve baixa no mes, que nunca vao medir nele e
-    deixariam o mes parcial para sempre."""
-    do_mes = fechamento.medido_do_mes_fechado(conn, hoje)
-    competencia = do_mes["competencia"]
-    if fechamento.obras_por_enviar(conn, competencia):
-        return True
-    resolvidas = do_mes["por_obra"].keys() | medicoes.sem_fluxo(conn) | medicoes.baixadas_na_competencia(conn, competencia)
-    return any(fechamento.espera_medicao(c, prazos.resumo(conn, c["id"], hoje), competencia)
-               for c in avisos.ativos(conn) if c["id"] not in resolvidas)
+    """Ha' obra que devia medir na competencia em trabalho e ainda nao mediu: a regra da lista de Obras, inteira
+    (`fechamento.MedicaoDoMes`)."""
+    regra = fechamento.MedicaoDoMes(conn, fechamento.medido_do_mes_fechado(conn, hoje))
+    return any(regra.esperada(c, prazos.resumo(conn, c["id"], hoje))
+               for c in conn.execute("SELECT * FROM contratos").fetchall() if not regra.medida(c["id"]))
 
 
 # Issue #642: as etapas do ciclo, cada uma com os estados dela e a coluna da data do evento. A Inicio nao mostra mais
