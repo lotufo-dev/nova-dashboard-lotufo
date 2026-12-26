@@ -7,8 +7,8 @@ import { PassoEspelhos } from "./PassoEspelhos";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { ir } from "./rota";
 
-const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
 
 // o passo mora dentro da Moldura, que traz o provedor da mensagem flutuante
 const montar = (el: ReactElement) => render(<ProvedorMensagens>{el}</ProvedorMensagens>);
@@ -41,7 +41,7 @@ const preencher = (numero: string, competencia: string) => {
 };
 
 describe("Espelho", () => {
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
 
   it("medição sem regra ativa mostra só \"Nenhum espelho.\"", async () => {
     api.mockResolvedValueOnce({ regra: null, espelhos: [] });
@@ -208,6 +208,38 @@ describe("Espelho", () => {
     fireEvent.click(screen.getByRole("button", { name: "Gerar novamente" }));
     expect((screen.getByLabelText("Valor da medição") as HTMLInputElement).value).toBe("600.000,01");
     expect((screen.getByLabelText(/Nº da medição/) as HTMLInputElement).value).toBe("10");
+  });
+
+  it("o .docx da nota, o arquivo solto e o da versão anterior: “Baixando…” no clique e “Baixado” no fim", async () => {
+    const DA_NOTA = ESPELHO.arquivos[0].nome;
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [
+      { ...ESPELHO, versao: 2, arquivos: [...ESPELHO.arquivos, { documento_id: 9, saida: "sem-nota", nome: "ESPELHO - avulso.docx", tamanho: 2048 }] },
+      { ...ESPELHO, id: 6, situacao: "substituido", arquivos: [{ documento_id: 2, saida: "caceres-medicao", nome: "ESPELHO - versão 1.docx", tamanho: 1 }] }] });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    await screen.findByText("Não enviado");
+    fireEvent.click(screen.getByText("Versões anteriores (1)"));
+    for (const [rotulo, href, nome] of [[`Baixar o espelho ${DA_NOTA}`, "/api/espelhos/7/arquivos/3", DA_NOTA],
+      ["Baixar ESPELHO - avulso.docx", "/api/espelhos/7/arquivos/9", "ESPELHO - avulso.docx"],
+      ["Baixar a versão 1 (.docx)", "/api/espelhos/6/arquivos/2", "ESPELHO - versão 1.docx"]]) {
+      baixarArquivo.mockResolvedValueOnce(nome);
+      const link = screen.getByRole("link", { name: rotulo });
+      expect(link.getAttribute("href")).toBe(href);
+      fireEvent.click(link);
+      expect(screen.getByRole("link", { name: `Baixando…: ${rotulo}` })).toBe(link);
+      expect(baixarArquivo).toHaveBeenLastCalledWith(href, nome, expect.any(Function));
+      expect(await screen.findByText(`Baixado: ${nome}`)).toBeTruthy();
+    }
+  });
+
+  it("o .docx recusado: o motivo e “Tentar novamente” na mensagem, com o espelho na tela", async () => {
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [ESPELHO] });
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(404, "Arquivo não encontrado"));
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("link", { name: /Baixar o espelho/ }));
+    const falha = await screen.findByRole("alert");
+    expect(falha.textContent).toContain(`Não foi possível baixar ${ESPELHO.arquivos[0].nome}Arquivo não encontrado.`);
+    expect(within(falha).getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Notas do espelho nº 10" })).toBeTruthy();
   });
 
   it("depois da emissão da nota, o espelho não oferece gerar novamente", async () => {
@@ -439,7 +471,7 @@ describe("Espelho", () => {
 
 // #514: o total do espelho conferido com o aprovado das medicoes dele
 describe("Espelho: a pré-nota e o total conferido (#514)", () => {
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
   // total das saidas: 50.000.001 + 10.000.000 + 2.500.000 + 500.000 = 63.000.001 (centavo impar)
   const comDuas = { ...ESPELHO, medicoes: [{ id: 1, tipo: "execucao", estado: "espelho_gerado" }, { id: 2, tipo: "reajuste", estado: "espelho_gerado" }] };
 
@@ -516,7 +548,7 @@ describe("Espelho: a pré-nota e o total conferido (#514)", () => {
 
 // issue #798 e Frente 1b: o espelho que foi ao faturamento por e-mail, fora do sistema, com Desfazer de 15 s
 describe("Espelho: o envio externo", () => {
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
   const POR_FORA = { ...ESPELHO, medicoes: [{ id: 1, tipo: "execucao", estado: "espelho_enviado" }],
     envio_externo: { enviado_em: "2026-10-20", observacao: "pelo Outlook", registrado_em: "2026-10-22 13:00:00", registrado_por_nome: "Engenharia" } };
   const passo = (podeEditar = true, aoMudar = () => {}, extra: Record<string, unknown> = {}) =>
@@ -689,7 +721,7 @@ describe("Espelho: o envio externo", () => {
 });
 
 describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
   const COM_BOLETIM = { id: 1, tipo: "execucao", estado: "boletim_recebido", espelhoFora: null };
   const FEITO = { feito_em: "2026-08-12", justificativa: "espelho e notas emitidos por fora", nome: "espelho.pdf",
     tamanho: 2048, criado_em: "2026-12-15 12:00:00", usuario: "Engenharia" };
@@ -762,7 +794,12 @@ describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
     montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} feito
       medicao={{ id: 1, tipo: "execucao", estado: "espelho_enviado", espelhoFora: FEITO }} />);
     expect(await screen.findByText(/registrado por Engenharia: “espelho e notas emitidos por fora”/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Baixar espelho.pdf" }).getAttribute("href")).toBe("/api/medicoes/1/espelho-fora/arquivo");
+    const pdf = screen.getByRole("link", { name: "Baixar espelho.pdf" });
+    expect(pdf.getAttribute("href")).toBe("/api/medicoes/1/espelho-fora/arquivo");
+    baixarArquivo.mockResolvedValueOnce("espelho.pdf");
+    fireEvent.click(pdf);
+    expect(pdf.textContent).toBe("Baixando…");
+    expect(await screen.findByText("Baixado: espelho.pdf")).toBeTruthy();
     expect(screen.queryByText("Nenhum espelho.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Espelho feito fora do sistema" })).toBeNull();
   });

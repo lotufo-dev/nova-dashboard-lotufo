@@ -3,6 +3,7 @@ import { Fragment, useEffect, useId, useRef, useState } from "react";
 import CampoCompetencia from "./CampoCompetencia";
 import EspelhoEntradas from "./EspelhoEntradas";
 import { api, apiForm, ApiErro, mensagemDeErro } from "./api";
+import { Baixar } from "./arquivosKit";
 import { larDoEspelho, tituloMedicao } from "./medicao";
 import { brl, fmtTamanho } from "./formato";
 import { Link } from "./Link";
@@ -10,7 +11,6 @@ import type { EspelhoFora } from "./Medicoes";
 // data-hora no fuso de Cuiaba (tempo.ts), e nao no do navegador; competencia em MM/AAAA
 import { fmtCompetencia as competenciaBR, fmtData, fmtDataHora as dataHoraBR, fmtDataPura as dataBR, hojeLocal } from "./tempo";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
-import { IconeKit } from "./iconesKit";
 import { Aviso, Carregando, Falha, Janela, Selo, Vazio } from "./pecasKit";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { Arquivo, Botao, BotaoLink, CaixaForm, Campo, EsperaLeitura, FeitoEm, Grade, LinhaLista, Lista, Nota,
@@ -204,8 +204,8 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
         {medicao.espelhoFora.usuario ? `, registrado por ${medicao.espelhoFora.usuario}` : ""}: “{medicao.espelhoFora.justificativa}”.</Nota>
       {medicao.espelhoFora.nome && (
         <Arquivo nome={medicao.espelhoFora.nome} detalhe={medicao.espelhoFora.tamanho != null ? fmtTamanho(medicao.espelhoFora.tamanho) : undefined}
-          acoes={<a className="k-link k-link--icone" href={`/api/medicoes/${medicao.id}/espelho-fora/arquivo`}
-            aria-label={`Baixar ${medicao.espelhoFora.nome}`}><IconeKit nome="baixar" />Baixar</a>} />
+          acoes={<Baixar icone href={`/api/medicoes/${medicao.id}/espelho-fora/arquivo`} nome={medicao.espelhoFora.nome}
+            aria-label={`Baixar ${medicao.espelhoFora.nome}`}>Baixar</Baixar>} />
       )}
     </>
   );
@@ -517,8 +517,8 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
               <Lista>
                 {soltos.map(a => (
                   <LinhaLista key={a.documento_id} icone="documento" titulo={a.nome} apoio={fmtTamanho(a.tamanho)}
-                    acao={<a className="k-link k-link--icone" href={`/api/espelhos/${esp.id}/arquivos/${a.documento_id}`}
-                      aria-label={`Baixar ${a.nome}`}><IconeKit nome="baixar" />Baixar</a>} />
+                    acao={<Baixar icone href={`/api/espelhos/${esp.id}/arquivos/${a.documento_id}`} nome={a.nome}
+                      aria-label={`Baixar ${a.nome}`}>Baixar</Baixar>} />
                 ))}
               </Lista>
             )}
@@ -558,8 +558,8 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
               return (
                 <LinhaLista key={e.id} icone="documento" titulo={`Versão ${e.versao} · gerada em ${dataHoraBR(e.criado_em)}`}
                   apoio={seguinte?.motivo ? `Motivo da versão ${seguinte.versao}: ${seguinte.motivo}` : `Nº ${e.numero} · ${competenciaBR(e.competencia)}`}
-                  acao={arquivo ? <a className="k-link" href={`/api/espelhos/${e.id}/arquivos/${arquivo.documento_id}`}
-                    aria-label={`Baixar a versão ${e.versao} (.docx)`}>.docx</a> : undefined} />
+                  acao={arquivo ? <Baixar href={`/api/espelhos/${e.id}/arquivos/${arquivo.documento_id}`} nome={arquivo.nome}
+                    aria-label={`Baixar a versão ${e.versao} (.docx)`}>.docx</Baixar> : undefined} />
               );
             })}
           </Lista>
@@ -649,8 +649,8 @@ function CartaoEspelho({ esp, referencias, tomador }: { esp: EspelhoDetalhe; ref
                   {ibs && <>{num("IBS", x.ibs)}{num("CBS", x.cbs)}</>}
                   {num("Líquido", x.liquido, true)}
                   <td className="k-tabela__acao" data-rotulo=".docx">{arq
-                    ? <a className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" href={`/api/espelhos/${esp.id}/arquivos/${arq.documento_id}`}
-                        aria-label={`Baixar o espelho ${arq.nome}`} title="Baixar o espelho (.docx)"><IconeKit nome="baixar" /></a>
+                    ? <Baixar cara="icone" href={`/api/espelhos/${esp.id}/arquivos/${arq.documento_id}`} nome={arq.nome}
+                        aria-label={`Baixar o espelho ${arq.nome}`} title="Baixar o espelho (.docx)" />
                     : <Traco />}</td>
                 </tr>
               );
