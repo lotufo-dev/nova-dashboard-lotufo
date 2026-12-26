@@ -1072,10 +1072,13 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
     void enviarJa(msg);
   }
 
-  /** A medicao relida depois de a conexao cair: o e-mail desta versao (ou os documentos do complemento) saiu? */
-  const saiu = () => api<DetalhePlanilha>(`/api/medicoes/${d.id}`).then(({ envio_planilha: s }) => (complemento
-    ? s.complemento?.documentos.length === 0
-    : s.envios.some(e => e.origem === "sistema" && e.versao === vigente.versao && !e.nao_entregue)), () => false);
+  /** A medicao relida depois de a conexao cair: o e-mail desta versao saiu? No complemento, os documentos dele seguem
+   *  anexados e nao faltam mais (o que outra pessoa removeu no meio nao conta como enviado). */
+  const saiu = () => api<DetalhePlanilha>(`/api/medicoes/${d.id}`).then(({ envio_planilha: s }) => {
+    if (!complemento) return s.envios.some(e => e.origem === "sistema" && e.versao === vigente.versao && !e.nao_entregue);
+    const faltam = s.complemento?.documentos;
+    return !!faltam && !!previa && previa.anexos.every(a => s.pecas.some(p => p.nome === a.nome) && !faltam.includes(a.nome));
+  }, () => false);
 
   async function enviarJa(msg: Mensagem) {
     if (!previa) return;

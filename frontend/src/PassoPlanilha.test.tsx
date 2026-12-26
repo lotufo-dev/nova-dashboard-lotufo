@@ -744,6 +744,38 @@ describe("Passo Planilha e carta: complemento na mesma conversa (#954)", () => {
     expect(await screen.findByText(/^Para protocolo@exemplo\.com\.br, às \d\d:\d\d\. Saiu como e-mail novo, fora da conversa do envio anterior\.$/)).toBeTruthy();
   });
 
+  /** A conexão cai com o complemento a caminho, e a medição relida responde `depois`. */
+  async function conexaoCai(depois: DetalhePlanilha) {
+    let atual = enviadaPeloSistema({ disponivel: true, documentos: ["laudo.pdf"] });
+    api.mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === "/api/medicoes/5") return atual;
+      if (url === "/api/medicoes/5/envio-planilha/complemento/previa") return PREVIA_COMPLEMENTO;
+      if (url === "/api/medicoes/5/envio-planilha/complemento" && opts?.method === "POST") { atual = depois; throw new ApiErro(0, "Sem conexão com o servidor."); }
+      return [];
+    });
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar complemento" }));
+    const janela = screen.getByRole("dialog", { name: "Enviar complemento ao órgão" });
+    await within(janela).findByLabelText("Assunto");
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar complemento" }));
+    return janela;
+  }
+
+  it("a conexão cai com o complemento já enviado: o documento segue anexado e não falta mais, e a mensagem diz que saiu", async () => {
+    await conexaoCai(enviadaPeloSistema({ disponivel: false, documentos: [] }));
+    const aviso = (await screen.findByText("Complemento enviado ao órgão.")).closest<HTMLElement>(".k-toast")!;
+    expect(aviso.textContent).toContain("Para protocolo@exemplo.com.br, às");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a conexão cai e outra pessoa removeu o documento: nada pendente não vira “enviado”", async () => {
+    const removido = enviadaPeloSistema({ disponivel: false, documentos: [] });
+    removido.envio_planilha.pecas = [];
+    const janela = await conexaoCai(removido);
+    expect((await within(janela).findByRole("alert")).textContent).toContain("o e-mail pode ter saído. Confira a caixa de Enviados do Outlook");
+    expect(screen.queryByText("Complemento enviado ao órgão.")).toBeNull();
+  });
+
   it("sem documento novo, ou para quem só consulta, não há Enviar complemento", async () => {
     servidor(() => enviadaPeloSistema({ disponivel: false, documentos: [] }));
     passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
