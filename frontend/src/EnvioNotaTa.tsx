@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { api, apiForm, ApiErro } from "./api";
-import { FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
+import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
 import { PODE_SAIR, ProgressoEnvio, useAndamento } from "./AndamentoEnvio";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
 import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
@@ -304,6 +304,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const [alvoCert, setAlvoCert] = useState<{ entidadeId: number; chave: string | null } | null>(null);
   // issue #997: a escolha das certidoes, aberta pela ficha do .zip (null: o padrao, aberta quando pede atencao)
   const [verCert, setVerCert] = useState<boolean | null>(null);
+  const paraAssinar = useBaixar();
   const remetente = useRemetente(podeEditar);
   const certidoes = useCertidoes(envio.contrato_id, naturezaDoEnvio(envio), versaoDocs + versaoCert);
   const anexar = useRef<AnexarRef>(null);
@@ -882,7 +883,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const carta = comCarta && det && pid !== null && (
     <div className="k-pilha k-pilha--3">
       <Pares itens={[[cartasNf.length > 1 ? "Ofícios" : "Ofício", det.carta?.oficio ?? "—"],
-        ["Carta", montado ? <a key="carta" className="k-link" href={`/api/protocolos/${pid}/pacote`}>{arquivoCarta}</a> : "a montar"],
+        ["Carta", montado ? <Baixar key="carta" href={`/api/protocolos/${pid}/pacote`} nome={arquivoCarta}>{arquivoCarta}</Baixar> : "a montar"],
         ...(assinado ? [["Assinada", <span key="conf" className="k-botao-lista">{seloDaConferencia(conf, true)}
           {podeEditar && naoConferida && <Botao pequeno {...botaoDe("conferir")} aria-label="Tentar novamente a conferência da carta assinada"
             onClick={() => void conferirDeNovo()}>Tentar novamente</Botao>}</span>] as Par] : [])]} />
@@ -899,9 +900,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
               disabled={(ocupado && fazendo !== "montar") || (!!det.bloqueio && !det.remontar_liberado)}
               onClick={() => void montar()}>{det.remontar ? "Montar novamente" : "Montar a carta"}</Botao>
           )}
-          {montado && <a className="k-botao k-botao--contorno k-botao--pequeno" href={`/api/protocolos/${pid}/pacote`}><IconeKit nome="baixar" />Baixar para assinar</a>}
+          {montado && <Baixar cara="botao" pequeno controle={paraAssinar} href={`/api/protocolos/${pid}/pacote`} nome={arquivoCarta}>Baixar para assinar</Baixar>}
         </div>
       )}
+      <FalhaAoBaixar controle={paraAssinar} />
       {podeEditar && montado && (
         <Soltar texto={assinado ? "Arraste a carta assinada para trocar" : "Arraste a carta assinada"} linha aceitar=".pdf,application/pdf"
           varios aoEscolher={anexarAssinado} desligado={ocupado} />

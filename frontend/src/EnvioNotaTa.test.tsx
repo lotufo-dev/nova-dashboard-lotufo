@@ -6,8 +6,8 @@ import { ProvedorMensagens } from "./mensagemFlutuante";
 import { hojeLocal } from "./tempo";
 import type { Envio } from "./NotasAEnviar";
 
-const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
 
 // O passo 5 da medicao no kit (prototipo aprovado em 03/12/2026): o e-mail montado no corpo e os anexos ao lado.
 // Issue #956: acima do e-mail, a escolha das certidoes; nenhum envio pede motivo pelo que falta nem pela certidao vencida.
@@ -59,7 +59,7 @@ function montar(props: Props = {}) {
 }
 
 describe("Envio da nota no kit", () => {
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); vi.restoreAllMocks(); });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); vi.restoreAllMocks(); });
 
   it("com documento faltando o Enviar segue: a confirmação lista o que vai e o que falta; enviar leva a lista, sem motivo", async () => {
     responder(det());
@@ -863,6 +863,39 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("link", { name: "Baixar para assinar" }).getAttribute("href")).toBe("/api/protocolos/7/pacote");
     expect(screen.getByText(/Arraste a carta assinada/)).toBeTruthy();
+  });
+
+  const MONTADA = () => det({ pendencias: [], situacao_protocolo: "montado", carta: { oficio: "CT/080/EX/2026", paginas: ["Carta"] } });
+
+  it("Baixar para assinar: “Baixando…” no clique, um pedido só, e no fim o nome que o servidor deu", async () => {
+    responder(MONTADA());
+    let chegar: (nome: string) => void = () => {};
+    baixarArquivo.mockImplementation(() => new Promise(r => { chegar = r; }));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    fireEvent.click(await screen.findByRole("link", { name: "Baixar para assinar" }));
+    const botao = screen.getByRole("link", { name: "Baixando…" });
+    fireEvent.click(botao);
+    expect(baixarArquivo.mock.calls.map(c => c.slice(0, 2))).toEqual([["/api/protocolos/7/pacote", "Ofício CT-080-EX-2026.pdf"]]);
+    // o link da carta, ao lado, e' outro pedido: continua com o nome dele
+    expect(screen.getByRole("link", { name: "Ofício CT-080-EX-2026.pdf" })).toBeTruthy();
+    chegar("CT-080-EX-2026 - Obra Própria.pdf");
+    expect(await screen.findByText("Baixado: CT-080-EX-2026 - Obra Própria.pdf")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Baixar para assinar" })).toBeTruthy();
+  });
+
+  it("a carta que o servidor recusa não troca a página: o motivo e o Tentar novamente ficam embaixo do botão", async () => {
+    responder(MONTADA());
+    baixarArquivo.mockRejectedValue(new ApiErro(404, "Arquivo não encontrado"));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    const botao = await screen.findByRole("link", { name: "Baixar para assinar" });
+    expect(fireEvent.click(botao)).toBe(false);                       // o navegador nao segue o endereco
+    const falha = await within(screen.getByTestId("email")).findByRole("alert");
+    expect(falha.textContent).toContain("Não foi possível baixar. Arquivo não encontrado.");
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    expect(baixarArquivo).toHaveBeenCalledTimes(2);
+    // o link com o nome da carta, no meio dos dados, responde pela mensagem
+    fireEvent.click(screen.getByRole("link", { name: "Ofício CT-080-EX-2026.pdf" }));
+    expect(await screen.findByText("Não foi possível baixar Ofício CT-080-EX-2026.pdf")).toBeTruthy();
   });
 
   it("#1090: a data da carta vai na montagem quando não é hoje; hoje não manda nada", async () => {
