@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { api } from "./api";
 
 // O campo de destinatario dos dois e-mails do sistema (EmailEnvio, no kit, e ComporEmail, na identidade antiga). O que
@@ -133,6 +133,17 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
     // preventDefault: sem ele o navegador fecha tambem a janela (<dialog>) em que o e-mail esta'
     else if (ev.key === "Escape" && sugestoes.length) { ev.preventDefault(); ev.stopPropagation(); fechar(); }
   };
+  // O endereco inteiro colado junto do que ja' estava escrito fica separado por um espaco, como se a pessoa o digitasse:
+  // "mar" e "silva@orgao" nao viram "marsilva@orgao", e a palavra solta segura os dois para ela conferir. O resto de um
+  // endereco ("@orgao") cola normalmente.
+  const colar = (ev: ClipboardEvent<HTMLInputElement>) => {
+    const colado = ev.clipboardData.getData("text").replace(/[\r\n]+/g, " ");      // como o navegador faz ao colar num campo de uma linha
+    if (!lerEnderecos(colado).inteiros.length) return;
+    const antes = texto.slice(0, ev.currentTarget.selectionStart ?? undefined), depois = texto.slice(ev.currentTarget.selectionEnd ?? texto.length);
+    if (!antes.trim() && !depois.trim()) return;
+    ev.preventDefault();
+    escrever(antes.replace(/[^\s,;]$/, "$& ") + colado + depois.replace(/^[^\s,;]/, " $&"));
+  };
   // quem volta ao campo com texto que nao entrou encontra a lista dele aberta
   const entrar = () => { if (saiu.current) { saiu.current = false; setBusca(b => b + 1); } };
   // As fichas e o aviso mudam a altura da pagina. Quando o campo perde o foco porque a pessoa apertou o mouse em outro
@@ -170,5 +181,5 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
 
   const erro = recusados.length
     ? `Não entrou como destinatário: ${recusados.join("; ")}. Clique na etiqueta vermelha para corrigir ou no X para tirar.` : undefined;
-  return { entrada, escrever, sugestoes, ativa, escolher, teclas, entrar, sair, corrigir, tirarRecusado, erro };
+  return { entrada, escrever, sugestoes, ativa, escolher, teclas, colar, entrar, sair, corrigir, tirarRecusado, erro };
 }

@@ -258,6 +258,37 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
     recusado("fiscal@orgao");
   });
 
+  // como o navegador: a colagem que o campo barra não escreve nada; a outra entra onde está o cursor
+  const colar = (colado: string, inicio = cc().value.length, fim = inicio) => {
+    cc().setSelectionRange(inicio, fim);
+    if (fireEvent.paste(cc(), { clipboardData: { getData: () => colado } })) escrever(cc().value.slice(0, inicio) + colado + cc().value.slice(fim));
+  };
+
+  it.each(["mar", "joao."])("o endereço inteiro colado atrás de um pedaço escrito não se junta a ele nem entra sozinho: %s", (pedaco) => {
+    digitar(pedaco);
+    colar("silva@orgao-b.exemplo.com.br"); tecla("Enter");
+    recusado(`${pedaco} silva@orgao-b.exemplo.com.br`);
+    expect(enviado()).toBeUndefined();
+  });
+
+  it("o endereço inteiro colado antes de um pedaço escrito também não se junta a ele", () => {
+    digitar("mar");
+    colar("silva@orgao-b.exemplo.com", 0); tecla("Enter");
+    recusado("silva@orgao-b.exemplo.com mar");
+  });
+
+  it("o resto do endereço colado completa o que estava escrito", () => {
+    digitar("fiscal"); colar("@orgao-b.exemplo.com.br"); tecla("Enter");
+    digitar("obras"); colar("-publicas@orgao-b.exemplo.com.br"); tecla("Enter");
+    expect(enviado()?.copia).toEqual(["fiscal@orgao-b.exemplo.com.br", "obras-publicas@orgao-b.exemplo.com.br"]);
+  });
+
+  it("os endereços colados um atrás do outro, em linhas ou por cima do que estava escrito entram todos", () => {
+    colar("a@orgao-b.exemplo.com.br"); colar("b@orgao-b.exemplo.com.br\r\nc@orgao-b.exemplo.com.br"); tecla("Enter");
+    digitar("mar"); colar("d@orgao-b.exemplo.com.br", 0, 3); tecla("Enter");
+    expect(enviado()?.copia).toEqual(["a", "b", "c", "d"].map(n => `${n}@orgao-b.exemplo.com.br`));
+  });
+
   // o mouse de verdade: o campo perde o foco quando ele aperta, e o clique só chega quando ele solta
   const apertar = (alvo: HTMLElement) => act(() => { cc().focus(); fireEvent.mouseDown(alvo); cc().blur(); });
   const soltar = (alvo: HTMLElement) => { fireEvent.mouseUp(alvo); fireEvent.click(alvo); act(() => vi.advanceTimersByTime(1)); };

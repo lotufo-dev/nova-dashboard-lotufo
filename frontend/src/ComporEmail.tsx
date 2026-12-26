@@ -54,7 +54,7 @@ function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, aoAbrir
   ta?: boolean;
 }) {
   const k = (nome: string) => `${ta ? "ta-env-" : "ol-"}${nome}`;
-  const { entrada, escrever, sugestoes, ativa, escolher, teclas, entrar, sair, corrigir, tirarRecusado, erro: erroTexto } =
+  const { entrada, escrever, sugestoes, ativa, escolher, teclas, colar, entrar, sair, corrigir, tirarRecusado, erro: erroTexto } =
     useDestinatarios({ valor, aoMudar, solto, aoDigitar });
   const erroCampo = erroTexto ?? erro;
   const lista = useId();          // liga o campo (combobox) a' lista de sugestoes para o leitor de tela
@@ -87,7 +87,7 @@ function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, aoAbrir
           role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
           aria-activedescendant={sugestoes[ativa] ? `${lista}-${ativa}` : undefined}
           autoComplete="off" spellCheck={false}
-          onChange={e => escrever(e.target.value)} onKeyDown={teclas} onFocus={entrar} onBlur={sair} />
+          onChange={e => escrever(e.target.value)} onKeyDown={teclas} onPaste={colar} onFocus={entrar} onBlur={sair} />
         {direita && <span className={k("campo__direita")}>{direita}</span>}
       </div>
       {/* a lista vem depois do aviso e abre embaixo dele, e nao por cima */}

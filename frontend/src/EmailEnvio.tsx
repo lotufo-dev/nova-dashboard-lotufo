@@ -65,7 +65,7 @@ function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, id, err
   solto: Solto; aoDigitar: (s: Solto) => void;
   erro?: string; lado?: ReactNode;
 }) {
-  const { entrada, escrever, sugestoes, ativa, escolher, teclas, entrar, sair, corrigir, tirarRecusado, erro: erroTexto } =
+  const { entrada, escrever, sugestoes, ativa, escolher, teclas, colar, entrar, sair, corrigir, tirarRecusado, erro: erroTexto } =
     useDestinatarios({ valor, aoMudar, solto, aoDigitar });
   const lista = useId();
   const erroCampo = erroTexto ?? erro;
@@ -79,7 +79,7 @@ function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, id, err
           role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
           aria-activedescendant={sugestoes[ativa] ? `${lista}-${ativa}` : undefined}
           aria-invalid={erroCampo ? true : undefined} aria-describedby={erroCampo ? `${id}-erro` : undefined}
-          onChange={ev => escrever(ev.target.value)} onKeyDown={teclas} onFocus={entrar} onBlur={sair} />
+          onChange={ev => escrever(ev.target.value)} onKeyDown={teclas} onPaste={colar} onFocus={entrar} onBlur={sair} />
         <ul className="k-lista-solta" role="listbox" id={lista} aria-label={`Sugestões para ${ROTULO[campo]}`} hidden={sugestoes.length === 0}>
           {sugestoes.map((c, i) => (
             <li key={c.email} id={`${lista}-${i}`} role="option" aria-selected={i === ativa}
