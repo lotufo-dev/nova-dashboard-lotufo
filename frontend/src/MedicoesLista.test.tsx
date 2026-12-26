@@ -144,6 +144,13 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     expect(ato.getAttribute("href")).toMatch(/#passo-1$/);
   });
 
+  it("a dica do Passo diz a etapa de cada passo, com a revisão por enviar e a nota por validar", async () => {
+    render(<Tela />);
+    const dica = (await screen.findAllByRole("columnheader", { name: /^Passo/ }))[0].textContent;
+    expect(dica).toContain("Planilha e carta = A enviar ou, com revisão por enviar, Em análise;");
+    expect(dica).toContain("Espelhos e Notas = Boletim ou, com a nota emitida por validar, Nota;");
+  });
+
   it("a linha: o nome com o nº em cinza, a medição, a competência e o contratante, o passo com o trilho, os dias e os valores", async () => {
     const tabela = await abrir();
     const cab = within(linhaDa(tabela, "041/2025 · Corredor Iota")).getByRole("rowheader");

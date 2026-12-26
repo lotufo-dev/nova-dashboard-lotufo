@@ -102,6 +102,13 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     expect(linhas[0].querySelectorAll(".med-feito")).toHaveLength(1);
   });
 
+  it("a dica da etapa diz também o passo da Fila quando a vez voltou à Lotufo: a revisão por enviar e a nota por validar", async () => {
+    const tabela = await abrir();
+    const dica = (nome: string) => texto(within(tabela).getByRole("columnheader", { name: new RegExp(`^${nome}`) }));
+    expect(dica("Em análise")).toContain("Na Fila: Análise do órgão ou, com revisão por enviar, Planilha e carta.");
+    expect(dica("Nota")).toContain("Na Fila: Envio da nota ou, com nota por validar, Notas.");
+  });
+
   it("mostra R$ 0,00 no total quando só há encerramento sem valor", async () => {
     const dados = mes("2026-10");
     dados.faixas.todos = { etapas: [{ etapa: "sem_valor", linhas: 1, obras: 1, valor_centavos: 0 }],
