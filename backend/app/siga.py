@@ -270,19 +270,28 @@ def _encerramento(estado_da_medicao: str | None, situacao: str | None, movimenta
     return None
 
 
+# `siga_leituras` ganha uma linha por processo vivo a cada hora util e nunca encolhe. Quem le a ultima leitura
+# (`_situacoes`, `_ultimas_leituras`, `_leituras`, `_segundas_leituras`) parte da lista de processos e busca a de cada
+# um pelo indice (processo_id, lido_em). A consulta que parte de `siga_leituras` percorre a tabela inteira: medido em
+# 26/12/2026, com um ano a mais de leituras a fila de avisos custava quatro vezes mais. O MAX de todas tambem percorre
+# o indice inteiro, embora o plano do SQLite o chame de busca: por isso `_ultima_leitura` sai das ultimas de cada um.
+
+def _so_dos_processos(ids) -> tuple[str, list]:
+    """O recorte das leituras por processo (`WHERE` sobre `sp` e os parametros); `ids` None, todos."""
+    if ids is None:
+        return "", []
+    ids = list(ids)
+    return f" WHERE sp.id IN ({','.join('?' * len(ids))})", ids
+
+
 def _situacoes(conn, ids=None) -> dict[int, str | None]:
     """{processo: situacao da ultima leitura que vale} (#841): a leitura vazia (`sem_movimentacoes`) fica gravada e
     nao vale como situacao. Processo sem leitura que vale nao entra."""
-    filtro, args = "", []
-    if ids is not None:
-        ids = list(ids)
-        if not ids:
-            return {}
-        filtro, args = f" AND l.processo_id IN ({','.join('?' * len(ids))})", ids
+    filtro, args = _so_dos_processos(ids)
     return {r[0]: r[1] for r in conn.execute(
-        "SELECT l.processo_id, l.situacao FROM siga_leituras l WHERE l.id=(SELECT u.id FROM siga_leituras u "
-        "WHERE u.processo_id=l.processo_id AND u.sem_movimentacoes=0 ORDER BY u.lido_em DESC, u.id DESC LIMIT 1)"
-        + filtro, args)}
+        "SELECT sp.id, l.situacao FROM siga_processos sp JOIN siga_leituras l "
+        "ON l.id=(SELECT u.id FROM siga_leituras u WHERE u.processo_id=sp.id AND u.sem_movimentacoes=0 "
+        "ORDER BY u.lido_em DESC, u.id DESC LIMIT 1)" + filtro, args)}
 
 
 def _manuais(conn) -> dict[int, dict]:
@@ -368,7 +377,15 @@ def fora_do_robo(conn) -> dict[int, str]:
 
 
 def _ultimas_leituras(conn) -> dict[int, str]:
-    return dict(conn.execute("SELECT processo_id, MAX(lido_em) FROM siga_leituras GROUP BY processo_id").fetchall())
+    """{processo: quando foi lido pela ultima vez} (UTC do banco); o que nunca foi lido nao entra."""
+    return {r[0]: r[1] for r in conn.execute(
+        "SELECT sp.id, (SELECT MAX(l.lido_em) FROM siga_leituras l WHERE l.processo_id=sp.id) FROM siga_processos sp")
+        if r[1] is not None}
+
+
+def _ultima_leitura(conn) -> str | None:
+    """A leitura mais recente de todas (UTC do banco), a dos encerrados inclusive."""
+    return max(_ultimas_leituras(conn).values(), default=None)
 
 
 def _leitura_dos_vivos(conn, fora: dict[int, str]) -> str | None:
@@ -1334,17 +1351,12 @@ def _leituras(conn, ids=None) -> dict[int, dict]:
     leitura de antes dela (None na primeira). A leitura e' gravada antes das movimentacoes que ela traz
     (`gravar_leitura`), entao a movimentacao gravada a partir do `criado_em` dela, e depois do da anterior, chegou
     nela (`_nova`)."""
-    filtro, args = "", []
-    if ids is not None:
-        ids = list(ids)
-        if not ids:
-            return {}
-        filtro, args = f" AND l.processo_id IN ({','.join('?' * len(ids))})", ids
+    filtro, args = _so_dos_processos(ids)
     return {r["processo_id"]: dict(r) for r in conn.execute(
         "SELECT l.processo_id, l.lido_em, l.criado_em, (SELECT a.criado_em FROM siga_leituras a "
         "WHERE a.processo_id=l.processo_id AND a.lido_em < l.lido_em ORDER BY a.lido_em DESC, a.id DESC LIMIT 1) "
-        "AS anterior FROM siga_leituras l "
-        "WHERE l.id=(SELECT u.id FROM siga_leituras u WHERE u.processo_id=l.processo_id "
+        "AS anterior FROM siga_processos sp JOIN siga_leituras l "
+        "ON l.id=(SELECT u.id FROM siga_leituras u WHERE u.processo_id=sp.id "
         "ORDER BY u.lido_em DESC, u.id DESC LIMIT 1)" + filtro, args)}
 
 
@@ -1365,12 +1377,10 @@ def _inicio_da_ultima_completa(conn) -> str | None:
 
 def _segundas_leituras(conn, ids=None) -> dict[int, str]:
     """{processo: `criado_em` da 2a leitura dele}: o que chegou antes dela veio na 1a, que traz tudo e nada e' novo."""
-    filtro, args = "", []
-    if ids is not None:
-        filtro, args = f"WHERE processo_id IN ({','.join('?' * len(ids))}) ", list(ids)
-    return dict(conn.execute(
-        "SELECT processo_id, criado_em FROM (SELECT processo_id, criado_em, ROW_NUMBER() OVER (PARTITION BY processo_id "
-        f"ORDER BY lido_em, id) AS n FROM siga_leituras {filtro}) WHERE n=2", args).fetchall())
+    filtro, args = _so_dos_processos(ids)
+    return {r[0]: r[1] for r in conn.execute(
+        "SELECT sp.id, (SELECT l.criado_em FROM siga_leituras l WHERE l.processo_id=sp.id ORDER BY l.lido_em, l.id "
+        "LIMIT 1 OFFSET 1) FROM siga_processos sp" + filtro, args) if r[1] is not None}
 
 
 def _andou(movs: list[dict], leitura: dict | None, corte: str | None, segunda: str | None) -> bool:
@@ -1464,7 +1474,7 @@ def _processos(conn, hoje: datetime.date, processo_id: int | None = None) -> lis
 def painel(conn, agora: datetime.datetime | None = None) -> dict:
     agora = agora or tempo.agora_utc()
     hoje = tempo.para_local(agora).date()
-    lido_em = conn.execute("SELECT MAX(lido_em) FROM siga_leituras").fetchone()[0]
+    lido_em = _ultima_leitura(conn)
     saida = _processos(conn, hoje)
     # #861: a lista sai do mais parado para o menos; a tela e a aba do contratante so' seguem esta ordem
     saida.sort(key=_mais_parado_do_painel)
@@ -1542,7 +1552,7 @@ def detalhe(conn, processo_id: int, agora: datetime.datetime | None = None) -> d
     p["novas"] = sum(m["nova"] for m in p["movimentacoes"])
     p["protocolo_novo_pendente"] = bool(p["medicoes"]) and bool(
         protocolo_novo_pendente(conn, [m["id"] for m in p["medicoes"]]))
-    lido_em = conn.execute("SELECT MAX(lido_em) FROM siga_leituras").fetchone()[0]
+    lido_em = _ultima_leitura(conn)
     return {"processo": p, "lido_em": tempo.iso_utc(lido_em) if lido_em else None,
             "atrasado": atrasado(_leitura_dos_vivos(conn, fora), agora),
             "robo": situacao_robo(conn, agora, fora), "pode_atualizar": bool(tarefa_do_robo()),
@@ -1858,7 +1868,7 @@ def situacao_robo(conn, agora: datetime.datetime | None = None, fora: dict[int, 
 
 def saude(conn) -> dict:
     """Administracao > Saude (issue #330): a ultima leitura do monitor e quantos processos ele acompanha."""
-    lido_em = conn.execute("SELECT MAX(lido_em) FROM siga_leituras").fetchone()[0]
+    lido_em = _ultima_leitura(conn)
     return {"ultima_leitura": tempo.iso_utc(lido_em) if lido_em else None,
             "atrasado": atrasado(_leitura_dos_vivos(conn, encerrados(conn)), tempo.agora_utc()),
             "processos": conn.execute("SELECT COUNT(*) FROM siga_processos").fetchone()[0]}

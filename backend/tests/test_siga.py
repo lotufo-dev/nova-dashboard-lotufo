@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import auth, db, siga, tempo
+from tests.test_velocidade_leitura import passos_do_sqlite
 
 UTC = datetime.timezone.utc
 CUIABA = datetime.timezone(datetime.timedelta(hours=-4))
@@ -1557,3 +1558,69 @@ def test_vinculo_do_par_independe_da_ordem_da_primeira_leitura(conn, momento, pa
     else:
         assert siga.codigo_do_protocolo(conn, outro) is None
         assert siga.codigo_do_protocolo(conn, pid) == ("ABC123" if momento == "antes" else None)
+
+
+# --- as ultimas leituras pelo indice: `siga_leituras` cresce a cada hora util e a tela nao pode crescer junto --------
+
+def _leitura_gravada(conn, processo_id, lido_em, situacao=None, vazia=0):
+    """Uma linha de `siga_leituras`, com o `criado_em` um minuto depois do `lido_em` (UTC do banco)."""
+    conn.execute("INSERT INTO siga_leituras (processo_id, lido_em, situacao, sem_movimentacoes, criado_em) "
+                 "VALUES (?,?,?,?,datetime(?, '+1 minute'))", (processo_id, lido_em, situacao, vazia, lido_em))
+
+
+def test_ultimas_leituras_de_quem_nunca_foi_lido_foi_lido_uma_vez_e_teve_leitura_vazia(conn):
+    nunca, uma, varias, so_vazia = (conn.execute("INSERT INTO siga_processos (codigo) VALUES (?)", (f"LIDO{i}0",)).lastrowid
+                                    for i in range(4))
+    _leitura_gravada(conn, uma, "2026-10-26 12:00:00", "A")
+    # fora da ordem de gravacao: a ultima e' a de `lido_em` maior, nao a gravada por ultimo
+    _leitura_gravada(conn, varias, "2026-10-28 12:00:00", "D")
+    _leitura_gravada(conn, varias, "2026-10-26 12:00:00", "B")
+    _leitura_gravada(conn, varias, "2026-10-27 12:00:00", "C")
+    _leitura_gravada(conn, varias, "2026-10-28 13:00:00", None, vazia=1)        # lida, mas nao vale como situacao (#841)
+    _leitura_gravada(conn, so_vazia, "2026-10-27 09:00:00", None, vazia=1)
+    conn.commit()
+    assert siga._situacoes(conn) == {uma: "A", varias: "D"}
+    assert siga._ultimas_leituras(conn) == {uma: "2026-10-26 12:00:00", varias: "2026-10-28 13:00:00",
+                                            so_vazia: "2026-10-27 09:00:00"}
+    assert siga._ultima_leitura(conn) == "2026-10-28 13:00:00"
+    assert {pid: (r["lido_em"], r["criado_em"], r["anterior"]) for pid, r in siga._leituras(conn).items()} == {
+        uma: ("2026-10-26 12:00:00", "2026-10-26 12:01:00", None),
+        varias: ("2026-10-28 13:00:00", "2026-10-28 13:01:00", "2026-10-28 12:01:00"),
+        so_vazia: ("2026-10-27 09:00:00", "2026-10-27 09:01:00", None)}
+    assert siga._segundas_leituras(conn) == {varias: "2026-10-27 12:01:00"}
+    # o recorte por processo: so' o pedido; nenhum pedido, nada
+    for leitura in (siga._situacoes, siga._leituras, siga._segundas_leituras):
+        inteira = leitura(conn)
+        assert leitura(conn, [varias, nunca]) == {varias: inteira[varias]} and leitura(conn, []) == {}, leitura.__name__
+
+
+def test_ultima_leitura_sem_leitura_nenhuma(conn):
+    assert siga._ultima_leitura(conn) is None and siga._ultimas_leituras(conn) == {}
+    conn.execute("INSERT INTO siga_processos (codigo) VALUES ('LIDO00')")
+    assert siga._ultima_leitura(conn) is None and siga.painel(conn, AGORA)["lido_em"] is None
+
+
+@pytest.mark.parametrize("ler", [
+    lambda c, pid: siga.painel(c, AGORA), lambda c, pid: siga.detalhe(c, pid, AGORA),
+    lambda c, pid: siga.processos_a_conferir(c, AGORA), lambda c, pid: siga.avisos(c, AGORA.date(), AGORA),
+    lambda c, pid: siga.saude(c), lambda c, pid: siga.fora_do_robo(c),
+    lambda c, pid: siga.posicao_das_medicoes(c, [31], AGORA.date()), lambda c, pid: siga.protocolo_novo_pendente(c, [31]),
+], ids=["painel", "detalhe", "a-conferir", "avisos", "saude", "fora-do-robo", "posicao", "protocolo-novo"])
+def test_leitura_do_siga_nao_custa_mais_com_o_acumulo_de_leituras(conn, ler):
+    """Medido em 26/12/2026: com um ano a mais de leituras (12 vezes a tabela), a tela SIGA e a fila de avisos custavam
+    quatro vezes mais, porque quatro consultas e o MAX percorriam a tabela inteira."""
+    _protocolo_enviado(conn, "SINFRA-PRO-2026/00001")
+    for hora in (8, 9, 10):
+        siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, hora), [*_leitura(numero="SINFRA-PRO-2026/00001"),
+                                                               *_leitura_unica("ORGAO-PRO-2026/00012", "GAM777")])
+    # dois processos na mesma medicao (o do protocolo e este) e um solto
+    conn.execute("UPDATE siga_processos SET contrato_id=7, medicao_id=31, categoria='medicoes' WHERE codigo='GAM777'")
+    ids = [r[0] for r in conn.execute("SELECT id FROM siga_processos ORDER BY id")]
+    antes = passos_do_sqlite(conn, lambda: ler(conn, ids[0]))
+    inicio = datetime.datetime(2025, 1, 1)
+    for pid in ids:
+        for h in range(1500):
+            _leitura_gravada(conn, pid, str(inicio + datetime.timedelta(hours=h)), "1º Volume - Aguardando [PROTOC, [Y]]")
+    conn.commit()
+    depois = passos_do_sqlite(conn, lambda: ler(conn, ids[0]))
+    assert antes > 0 and depois <= antes * 1.05, (antes, depois)
