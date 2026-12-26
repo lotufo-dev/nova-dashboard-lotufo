@@ -1,6 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { desmarcarSessao, marcarSessao } from "./adiantar";
 import { dicaDaAdministracao } from "./adminDica";
-import { api, definirPessoaDaSessao, enviarMedida, EVENTO_SESSAO_VOLTOU, ouvirSessaoExpirada, setCsrf } from "./api";
+import { api, ApiErro, definirPessoaDaSessao, enviarMedida, EVENTO_SESSAO_VOLTOU, ouvirSessaoExpirada, setCsrf } from "./api";
 import Caminho from "./Caminho";
 import { lembrarEnderecoAntigo } from "./documentosTela";
 import ObrasLista from "./ObrasLista";
@@ -15,26 +16,26 @@ import { abasDe } from "./menuMoldura";
 import Moldura, { type DicaDoAviso } from "./Moldura";
 import { useLeituraDasRespostas } from "./respostasOrgao";
 import SessaoExpirada from "./SessaoExpirada";
-import { carregarComRecarga } from "./sobDemanda";
+import { PEDACOS, telaSobDemanda } from "./sobDemanda";
 import { medirAbertura, nomeDaTela } from "./velocidade";
 import { buscaDoFinanceiroAntigo, buscaDosAvisos, caminhoDe, ehDetalhe, useRolarAteSecao, useRota, type Rota } from "./rota";
 
 // #1008: o pacote de entrada levava todas as telas (1,31 MB de JS). As que nao sao o dia a dia de quem abre a dashboard
 // (a Inicio e as listas de Obras e de Medicoes) chegam sob demanda, na primeira vez que a pessoa as abre; o navegador guarda o pedaco pelo
 // cache dos arquivos com hash (main.py).
-const AbrirEnvio = lazy(() => carregarComRecarga(() => import("./AbrirEnvio")));
-const Admin = lazy(() => carregarComRecarga(() => import("./Admin")));
-const AncorasDocusign = lazy(() => carregarComRecarga(() => import("./AncorasDocusign")));
-const AvisosPagina = lazy(() => carregarComRecarga(() => import("./AvisosPagina")));
-const Documentos = lazy(() => carregarComRecarga(() => import("./Documentos")));
-const Financeiro = lazy(() => carregarComRecarga(() => import("./Financeiro")));
-const Licitacoes = lazy(() => carregarComRecarga(() => import("./Licitacoes")));
-const MedicaoNova = lazy(() => carregarComRecarga(() => import("./MedicaoNova")));
-const MedicaoPagina = lazy(() => carregarComRecarga(() => import("./MedicaoPagina")));
-const MinhaConta = lazy(() => carregarComRecarga(() => import("./MinhaConta")));
-const ObraPagina = lazy(() => carregarComRecarga(() => import("./ObraPagina")));
-const ProcessoPagina = lazy(() => carregarComRecarga(() => import("./ProcessoPagina")));
-const SigaPagina = lazy(() => carregarComRecarga(() => import("./SigaPagina")));
+const AbrirEnvio = telaSobDemanda(PEDACOS["notas-envio"]);
+const Admin = telaSobDemanda(PEDACOS.admin);
+const AncorasDocusign = telaSobDemanda(PEDACOS["ancoras-docusign"]);
+const AvisosPagina = telaSobDemanda(PEDACOS.avisos);
+const Documentos = telaSobDemanda(PEDACOS.documentos);
+const Financeiro = telaSobDemanda(PEDACOS.financeiro);
+const Licitacoes = telaSobDemanda(PEDACOS.licitacoes);
+const MedicaoNova = telaSobDemanda(PEDACOS["nova-medicao"]);
+const MedicaoPagina = telaSobDemanda(PEDACOS.medicao);
+const MinhaConta = telaSobDemanda(PEDACOS.conta);
+const ObraPagina = telaSobDemanda(PEDACOS.obra);
+const ProcessoPagina = telaSobDemanda(PEDACOS["siga-processo"]);
+const SigaPagina = telaSobDemanda(PEDACOS.siga);
 
 // A entrada por perfil e o caminho de cada rota moram em navegacao.ts; o menu, em menuMoldura.ts; a moldura (menu, topo,
 // sino, avatar), em Moldura.tsx. O App so' escolhe a tela. Todo perfil entra pelo Inicio (decisao do dono, 08/10/2026).
@@ -60,6 +61,7 @@ export default function App() {
     // quem esta' logado nesta aba: o 403 de CSRF velho (api.ts) decide por ele entre ler o token novo e recarregar
     definirPessoaDaSessao(usuario?.id ?? null);
     if (!usuario) return;
+    marcarSessao();
     return ouvirSessaoExpirada(() => setSessaoExpirada(true));
   }, [usuario]);
   const sessaoVoltou = useCallback(() => {
@@ -107,7 +109,7 @@ export default function App() {
     // restaurar aqui, senao toda mutacao da 403 ate o proximo login.
     api<Usuario & { csrf: string }>("/api/auth/eu")
       .then(eu => { setCsrf(eu.csrf); entradaPeloEndereco.current = true; setUsuario(eu); })
-      .catch(() => {}).finally(() => setCarregando(false));
+      .catch(e => { if (e instanceof ApiErro && e.status === 401) desmarcarSessao(); }).finally(() => setCarregando(false));
   }, []);
 
   // "/" (ou caminho desconhecido) vira a entrada do perfil SEM empilhar historico: quem entrou por "/" e

@@ -1,3 +1,4 @@
+import { buscar } from "./adiantar";
 import { contarPedido } from "./velocidade";
 
 let csrf: string | null = null;
@@ -140,7 +141,7 @@ async function pedir(caminho: string, init: RequestInit, limite?: LimiteDoPedido
   }
   try {
     // #1044: o pedido conta para o tempo de abertura da tela (velocidade.ts)
-    return { r: await contarPedido(fetch(caminho, corte ? { ...init, signal: corte.signal } : init)), geracao: minha };
+    return { r: await contarPedido(buscar(caminho, corte ? { ...init, signal: corte.signal } : init)), geracao: minha };
   } catch {
     if (esgotou && limite) throw new ApiErro(0, limite.mensagem, { codigo: TEMPO_ESGOTADO });
     throw new ApiErro(0, "Sem conexão com o servidor.");

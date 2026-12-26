@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
+import { desmarcarSessao } from "./adiantar";
 import { api } from "./api";
 import Busca from "./Busca";
 import { ehMac } from "./buscaDados";
@@ -99,6 +100,7 @@ function Avatar({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
     setErro(false); setSaindo(true);
     try {
       await api("/api/auth/logout", { method: "POST" });
+      desmarcarSessao();
       // o endereco volta para "/" antes de recarregar: quem entra depois cai na propria Inicio, e nao na tela de quem saiu
       history.replaceState(null, "", "/");
       liberarSaida();
