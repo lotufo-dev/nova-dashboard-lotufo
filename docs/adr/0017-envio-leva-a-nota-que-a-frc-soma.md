@@ -64,7 +64,8 @@ tinha as de antes.
   a que já estava guardada na medição. A que a pessoa anexou à mão continua indo.
 - **A nota que a própria impressão mostra cancelada não vai** (26/12/2026), nem ela nem as outras vias da mesma nota, em
   obra própria ou de consórcio: a nota da consorciada não está no RM, e a impressão é a única fonte. Só a do portal
-  nacional diz a situação.
+  nacional diz a situação. Nas outras, a via que chega depois da FRC não derruba a assinada (é a mesma nota), e a
+  confirmação do envio pede para conferir se ela não foi cancelada.
 - **Duas saídas da mesma empresa no mesmo município não são distinguidas.** O `checklist` da FRC casa por
   município antes do valor; com duas saídas assim, a troca de uma nota pode deixar de fora a nota válida da outra.
   O cadastro de exemplo não tem esse caso; fica no `docs/backlog.md`.

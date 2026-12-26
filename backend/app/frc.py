@@ -281,6 +281,10 @@ def situacao(conn, medicao_id: int) -> dict:
                               or [None])[0],
                "bruto_centavos": vig["bruto_centavos"], "liquido_centavos": vig["liquido_centavos"],
                "desatualizada": not _mesmas_notas(atuais, json.loads(vig["notas"]))}
+        # a nota que chegou em outra impressao depois da FRC: a assinada continua valendo, e o envio avisa. Nem todo
+        # leiaute diz que a nota foi cancelada
+        somados = {x["documento_id"] for x in json.loads(vig["notas"])}
+        frc["reimpressas"] = [] if frc["desatualizada"] else [x["numero"] for x in atuais if x["documento_id"] not in somados]
     itens = [{k: v for k, v in i.items() if not k.startswith("_")} for i in ck["itens"]]
     bloqueio = _bloqueio(ck)
     # Rodada 3 da PR #179 (decisao de produto de 15/10/2026): sem espelho vigente com as notas esperadas e sem FRC gerada,

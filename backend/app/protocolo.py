@@ -1315,6 +1315,11 @@ def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
         out += [{"codigo": "frc_sem_carimbo",
                  "mensagem": f"{titulo(m)}: a FRC não tem o carimbo do DocuSign e parece não assinada"}
                 for m in ms if frc.sem_carimbo(conn, m["id"])]
+        for m in ms:
+            f = frc.assinada(conn, m["id"])["frc"]
+            out += [{"codigo": "nota_reimpressa",
+                     "mensagem": f"{titulo(m)}: a NF {n} chegou de novo depois da FRC nº {f['numero']}: confira se ela não foi "
+                                 "cancelada"} for n in (f or {}).get("reimpressas", [])]
     if "cno" in e.soltos and not c.get("cno_arquivo"):
         out.append({"codigo": "cno", "mensagem": "Comprovante do CNO da obra não está no cadastro"})
     if e.carta:

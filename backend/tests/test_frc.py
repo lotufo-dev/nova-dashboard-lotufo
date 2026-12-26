@@ -1335,3 +1335,24 @@ def test_impressao_cancelada_guardada_antes_da_leitura_da_situacao_se_acerta_sol
     assert frc.situacao(conn, mid)["assinada"] is True
     assert notas.anexar_pdf(conn, usuario, mid, pdf, "cancelada.pdf")["repetido"] is True
     assert frc.situacao(conn, mid)["assinada"] is False
+
+
+def test_nota_que_chega_de_novo_depois_da_frc_aparece_na_confirmacao(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Nem toda impressao diz que a nota foi cancelada: a assinada continua valendo e a confirmacao do envio avisa. A FRC
+    gerada de novo ja' soma a impressao nova, e o aviso sai."""
+    cid, mid = consorcio14
+    beta = next(x for x in NOTAS_FRC if x[0] == "beta")
+
+    def avisos():
+        pv = protocolo.previa_envio(conn, [notas_envio.iniciar(conn, 1, cid, [mid])])
+        return [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == "nota_reimpressa"]
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    _assinar(conn, usuario, mid, _texto, "FRC assinada.pdf")
+    assert avisos() == []
+    _texto(_texto_da(beta))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("de novo"), "NFSE de novo.pdf")
+    assert frc.situacao(conn, mid)["assinada"] is True
+    assert avisos() == [f"14ª Medição: a NF {frc._encurtado(beta[1])} chegou de novo depois da FRC nº 41: confira se ela não foi "
+                        "cancelada"]
+    frc.gerar(conn, usuario, mid, ULTIMA + 1)
+    assert avisos() == []
