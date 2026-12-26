@@ -340,7 +340,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     setOcupado(true); setErroAcao(""); setReserva(null);
     try { await f(); } catch (x) { setErroAcao(mensagem(x)); setReserva(envioReservado(x) ? x.corpo : null); } finally { setOcupado(false); }
   }
-  const depoisDeAnexar = async () => { await recarregarEnvios(); await carregar(); aoAnexarItem(); };
+  // o bloqueio e o resumo vem da lista de envios e do envio aberto: o ato que muda um dos dois rele' os dois
+  const reler = async () => { await recarregarEnvios(); await carregar(); };
+  const depoisDeAnexar = async () => { await reler(); aoAnexarItem(); };
 
   const grupos: GrupoAnexos[] = gruposDeAnexos(envio, certidoes, det?.previa ?? null, det?.extras ?? [], det?.certidoes_oferecidas ?? null);
   const linhas = grupos.flatMap(g => g.linhas);
@@ -431,7 +433,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     await api(`/api/notas/envio/${pid}/certidoes`, { method: "POST", body: JSON.stringify({ certidoes: chaves }) });
     setEscolhaPendente(null);
     anexosLidos.current = null;
-    await carregar();
+    await reler();
   });
   function marcarCertidao(chave: string, sim: boolean) {
     const nova = sim ? [...new Set([...escolhidas, chave])].sort() : escolhidas.filter(k => k !== chave);
@@ -504,7 +506,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     // esta tela nao mostra o texto da carta: o gravado sem o campo do termo da' lugar ao padrao
     await api(`/api/protocolos/${pid}/montar`, { method: "POST",
       body: JSON.stringify({ refazer_texto: true, ...(dataCarta && dataCarta !== hojeLocal() ? { data: dataCarta } : {}) }) });
-    await carregar();
+    await reler();
   });
 
   // a certidao que falta ou venceu: a janela do anexo (com Corrigir), sem sair da medicao
