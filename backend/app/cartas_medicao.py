@@ -29,7 +29,7 @@ import datetime
 import json
 import string
 
-from app import arquivos, assinatura, auditoria, carta, conferencia_cartas, db, medicao_planilhas, medicoes, oficios, tempo
+from app import ac_da_carta, arquivos, assinatura, auditoria, carta, conferencia_cartas, db, medicao_planilhas, medicoes, oficios, tempo
 
 MODOS = ("junto", "carta_separada", "email_separado", "sem_carta")
 # Issue #956: onde a carta e' a da nota e o envio da nota ja' separa medicao e reajuste (as familias sem envio da
@@ -301,24 +301,41 @@ def _usos(conn, canon: str, medicao_id: int) -> list[str]:
 
 def _ac_do_cadastro(conn, c: dict, cadastro: dict, hoje: datetime.date) -> list[str]:
     """O "A/C" do cadastro do contrato; sem ele, o do fiscal vigente (como na carta de pleito)."""
+    return _ac(cadastro, carta.fiscal_vigente(conn, c["id"], hoje.isoformat()))
+
+
+def _ac(cadastro: dict, f: dict | None) -> list[str]:
     if cadastro.get("ac") is not None:
         return cadastro["ac"]
-    f = carta.fiscal_vigente(conn, c["id"], hoje.isoformat())
     if not f or not (f["nome"] or f["email"]):
         return []
     return [f"A/C: {f['nome'] or f['email']}", *[x for x in (f.get("cargo"), f.get("portaria")) if x]]
 
 
-def _ac_ainda_vale(conn, contrato_id: int, texto: dict, do_cadastro: list[str]) -> bool:
-    """Se o "A/C" de uma carta montada vale para a proxima: so' enquanto o cadastro sugere o mesmo de quando ela foi
-    montada (`ac_sugerido`). Trocou o fiscal ou o "A/C" do cadastro, vale o do cadastro, como o e-mail ja' faz
-    (docs/adr/0002, emenda de 16/12/2026). A carta montada antes de guardar o sugerido: nao vale o nome de outro fiscal
-    do contrato."""
+def _ac_sugerido(conn, c: dict, texto: dict) -> list[str] | None:
+    """O "A/C" que o cadastro sugeria quando o de `texto` (uma carta montada) entrou nas cartas do contrato. A carta de
+    antes de guardar o sugerido: o cadastro da epoca, pela auditoria, na primeira carta com o mesmo "A/C" (as seguintes
+    so' o repetiam, mesmo depois de o cadastro mudar). None se a auditoria nao diz."""
     if "ac_sugerido" in texto:
-        return texto["ac_sugerido"] == do_cadastro
-    fiscais = {f"A/C: {r['nome'] or r['email']}" for r in
-               conn.execute("SELECT nome, email FROM contrato_fiscais WHERE contrato_id=?", (contrato_id,))}
-    return not (texto["ac"] and texto["ac"][0] in fiscais and texto["ac"][0] not in do_cadastro)
+        return texto["ac_sugerido"]
+    for r in conn.execute("SELECT mc.id, mc.medicao_id, mc.texto FROM medicao_cartas mc JOIN medicoes m ON m.id=mc.medicao_id "
+                          "WHERE m.contrato_id=? AND mc.origem='montada' ORDER BY mc.id", (c["id"],)):
+        t = json.loads(r["texto"])
+        if t["ac"] != texto["ac"]:
+            continue
+        if "ac_sugerido" in t:
+            return t["ac_sugerido"]
+        quando = ac_da_carta.marco(conn, "medicao.carta_montada", "medicao", r["medicao_id"], r["id"])
+        return quando and _ac(ac_da_carta.texto_do_contrato(conn, c, quando[0]) or {},
+                              ac_da_carta.fiscal(conn, c["id"], *quando))
+    return None
+
+
+def _ac_ainda_vale(conn, c: dict, texto: dict, do_cadastro: list[str]) -> bool:
+    """Se o "A/C" de uma carta montada vale para a proxima: so' enquanto o cadastro sugere o mesmo de quando ela foi
+    montada. Trocou o fiscal ou o "A/C" do cadastro, vale o do cadastro, como o e-mail ja' faz (docs/adr/0002, emenda de
+    16/12/2026)."""
+    return _ac_sugerido(conn, c, texto) == do_cadastro
 
 
 def _destinatario_e_ac(conn, c: dict, cadastro: dict, hoje: datetime.date) -> tuple[list[str], list[str], str]:
@@ -334,7 +351,7 @@ def _destinatario_e_ac(conn, c: dict, cadastro: dict, hoje: datetime.date) -> tu
                           "AND m.estado NOT IN ('cancelada', 'desistida') ORDER BY mc.id DESC LIMIT 1",
                           (c["id"],)).fetchone()
     ac, texto = _ac_do_cadastro(conn, c, cadastro, hoje), json.loads(ultima["texto"]) if ultima else None
-    if texto and _ac_ainda_vale(conn, c["id"], texto, ac):
+    if texto and _ac_ainda_vale(conn, c, texto, ac):
         ac = texto["ac"]
     vocativo = cadastro.get("vocativo") or {"Senhor": "Prezado Senhor,", "Senhora": "Prezada Senhora,"}.get(
         (f or {}).get("tratamento"), "Prezados Senhores,")
@@ -936,7 +953,7 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
         texto = {k: sug[k] for k in TETO_TEXTO | {"destinatario": 0, "ac": 0}}
         if ultima:
             de_antes = _com_o_periodo_da_versao(json.loads(ultima["texto"]), _periodos(conn, m))
-            fiscal_mudou = not _ac_ainda_vale(conn, c["id"], de_antes, _ac_do_cadastro(
+            fiscal_mudou = not _ac_ainda_vale(conn, c, de_antes, _ac_do_cadastro(
                 conn, c, cadastro_da_medicao(conn, m, c), hoje))
             texto = {k: sug[k] if fiscal_mudou and k in ("ac", "vocativo") else de_antes[k] for k in texto}
         if ultima is None and anterior:     # Q11: a carta do reajuste herda o destinatario e o A/C da carta da medicao

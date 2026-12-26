@@ -490,6 +490,76 @@ def test_ac_do_contrato_trocado_no_cadastro_vale_na_carta_seguinte(api):
     assert _estado(cl, _medicao(cl, cid, numero=5))["cartas"][0]["ac"] == ["A/C: Setor B"]
 
 
+def _carta_de_antes():
+    """As cartas montadas antes de o sistema guardar o A/C sugerido (e o que entrou nelas)."""
+    c = db.get_conn()
+    c.execute("UPDATE medicao_cartas SET texto=json_remove(texto, '$.ac_sugerido', '$.sem_campo', '$.levou')")
+    c.commit(); c.close()
+
+
+AC_A, AC_B = ["A/C: Beatriz Exemplo, Portaria 010/2026"], ["A/C: Carlos Exemplo, Portaria 099/2026"]
+
+
+@pytest.mark.parametrize("antes, depois, sai, entra", [
+    ({"carta_medicao": _carta(ac=AC_A), "fiscais": [FISCAL]},
+     {"carta_medicao": _carta(ac=AC_B), "fiscais": [FISCAL, FISCAL_NOVO]}, AC_A, AC_B),
+    ({"carta_medicao": _carta(), "fiscais": [FISCAL]},
+     {"carta_medicao": _carta(), "fiscais": [{**FISCAL, "portaria": "Portaria 077/2026"}]},
+     ["A/C: Beatriz Exemplo", "Engenheira Fiscal", "Portaria 010/2026"],
+     ["A/C: Beatriz Exemplo", "Engenheira Fiscal", "Portaria 077/2026"]),
+    ({"carta_medicao": _carta(ac=AC_A), "fiscais": [FISCAL]}, {"carta_medicao": _carta(), "fiscais": [FISCAL]},
+     AC_A, ["A/C: Beatriz Exemplo", "Engenheira Fiscal", "Portaria 010/2026"]),
+], ids=["ac_do_contrato", "portaria", "ac_do_contrato_tirado"])
+def test_ac_de_carta_de_antes_segue_o_cadastro_quando_ninguem_o_editou(api, antes, depois, sai, entra):
+    """A carta sem o A/C sugerido guardado: a auditoria diz o que o cadastro sugeria. Vale tambem se, ainda na versao
+    antiga, a medicao seguinte repetiu o A/C velho depois da troca."""
+    cl, aplicar = api
+    cid = aplicar(**antes)
+    mid = _medicao(cl, cid)
+    assert _estado(cl, mid)["cartas"][0]["ac"] == sai and _montar(cl, mid).status_code == 200
+    _carta_de_antes()
+    assert _estado(cl, mid)["cartas"][0]["ac"] == sai
+    aplicar(**depois)
+    quinta = _medicao(cl, cid, numero=5)
+    assert _estado(cl, quinta)["cartas"][0]["ac"] == entra and _estado(cl, mid)["cartas"][0]["ac"] == entra
+    assert _montar(cl, quinta, numero="405", ac=sai).status_code == 200
+    _carta_de_antes()
+    assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == entra
+
+
+def test_ac_editado_numa_carta_de_antes_vale_ate_o_cadastro_mudar(api):
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(ac=AC_A), fiscais=[FISCAL])
+    aplicar(carta_medicao=_carta(ac=AC_B), fiscais=[FISCAL])
+    assert _montar(cl, _medicao(cl, cid), ac=["A/C: Setor de Protocolo"]).status_code == 200
+    _carta_de_antes()
+    assert _estado(cl, _medicao(cl, cid, numero=5))["cartas"][0]["ac"] == ["A/C: Setor de Protocolo"]
+    aplicar(carta_medicao=_carta(ac=AC_A), fiscais=[FISCAL])
+    assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == AC_A
+
+
+def test_fiscal_da_epoca_desfaz_as_mudancas_do_cadastro(api):
+    """Cada mudanca que o `cadastro aplicar` audita (fiscal novo, tirado, de volta, e-mail e descricao) se desfaz."""
+    import datetime
+
+    from app import ac_da_carta
+    _, aplicar = api
+    passos = [[FISCAL], [FISCAL, FISCAL_NOVO], [FISCAL], [{**FISCAL, "portaria": "Portaria 077/2026"}],
+              [{**FISCAL, "email": None}], [FISCAL_NOVO], [FISCAL, {**FISCAL_NOVO, "cargo": "Arquiteto"}], []]
+    vistos = []
+    for fiscais in passos:
+        cid = aplicar(carta_medicao=_carta(), fiscais=fiscais)
+        vistos.append(_linhas("SELECT MAX(id) AS id FROM audit_log")[0]["id"])
+    c = db.get_conn()
+    try:
+        for fiscais, marco in zip(passos, vistos):
+            f = ac_da_carta.fiscal(c, cid, marco, datetime.date(2026, 8, 1))
+            assert (f and {k: f[k] for k in FISCAL}) == (fiscais[-1] if fiscais else None)
+        assert ac_da_carta.fiscal(c, cid, vistos[1], datetime.date(2026, 3, 1))["nome"] == FISCAL["nome"]
+    finally:
+        c.close()
+
+
 def test_ac_de_medicao_cancelada_nao_vale_para_as_proximas(api):
     cl, aplicar = api
     cid = aplicar(carta_medicao=_carta())
