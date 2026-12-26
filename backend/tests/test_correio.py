@@ -877,6 +877,17 @@ def test_enviar_e_registrar_nao_responde_ao_envio_de_teste_redirecionado(conn, c
         ["/me/messages/PRIMEIRO/createReplyAll"]
 
 
+def test_enviar_e_registrar_so_responde_ao_e_mail_que_a_auditoria_diz_o_que_cita(conn, conversa):
+    """Sem o evento do envio na auditoria nao se sabe o que o e-mail traz citado: ele nao serve de base."""
+    _do_sistema(conn, "<PRIMEIRO@x>")
+    conn.execute("INSERT INTO envios (tipo, usuario_id, remetente, para, copia, assunto, mensagem_id, conversa_id) "
+                 "VALUES ('teste', 1, 'maria@l.com', '[]', '[]', 'Assunto', '<ULTIMO@x>', 'CONV-1')")
+    conn.commit()
+    correio.enviar_e_registrar(conn, {"id": 1}, "teste", ["a@l.com"], [], "Assunto", "<p/>", [], conversa="CONV-1")
+    assert [u for _, u, *_ in conversa.chamadas if u.endswith("/createReplyAll")] == \
+        ["/me/messages/PRIMEIRO/createReplyAll"]
+
+
 def test_enviar_e_registrar_na_conversa_audita_se_saiu_nela(conn, conversa):
     _do_sistema(conn, "<ULTIMO@x>")
     eid = correio.enviar_e_registrar(conn, {"id": 1}, "teste", ["a@l.com"], [], "Assunto", "<p/>", [("a.txt", b"oi")],

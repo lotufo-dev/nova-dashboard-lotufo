@@ -124,10 +124,13 @@ def redirecionamento() -> str | None:
 # o envio de teste redirecionado (`envios` v) nao foi ao orgao: a conversa, os destinatarios e os anexos dele nao contam
 NAO_REDIRECIONADO = ("NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.acao='correio.envio' AND a.entidade='envio' "
                      "AND a.entidade_id=CAST(v.id AS TEXT) AND json_extract(a.depois, '$.redirecionado_para') IS NOT NULL)")
-# a resposta mandada antes de o sistema so' citar a si mesmo (sem `reserva` na auditoria) pode trazer outra mensagem citada
-SO_CITA_O_SISTEMA = ("NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.acao='correio.envio' AND a.entidade='envio' "
-                     "AND a.entidade_id=CAST(v.id AS TEXT) AND json_extract(a.depois, '$.na_conversa')=1 "
-                     "AND json_extract(a.depois, '$.reserva') IS NULL)")
+# O que serve de base para uma resposta: o e-mail que saiu novo (sem `na_conversa` na auditoria, nada vai citado) ou a
+# resposta que so' cita outro destes (com a `reserva`). A resposta sem `reserva` e' de antes desta regra e pode trazer
+# outra mensagem citada, tambem com `na_conversa: false`: o Exchange pode te-la posto, ja' com a citacao, noutra conversa.
+# Afirmativa de proposito: sem o evento na auditoria nao se sabe o que ele cita, e ele nao serve
+SO_CITA_O_SISTEMA = ("EXISTS (SELECT 1 FROM audit_log a WHERE a.acao='correio.envio' AND a.entidade='envio' "
+                     "AND a.entidade_id=CAST(v.id AS TEXT) AND (json_extract(a.depois, '$.na_conversa') IS NULL "
+                     "OR json_extract(a.depois, '$.reserva') IS NOT NULL))")
 
 
 def registrar_envio(conn, usuario_id: int, tipo: str, remetente: str, para: list[str],

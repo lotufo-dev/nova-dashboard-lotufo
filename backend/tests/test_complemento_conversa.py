@@ -114,26 +114,36 @@ def test_o_recado_de_um_colega_na_conversa_nao_vai_citado_ao_orgao(api, tmp_path
     conferir_que_o_recado_nao_foi(graph_falso)
 
 
-def test_a_resposta_mandada_antes_de_so_citar_o_sistema_nao_e_respondida(api, tmp_path, monkeypatch):
+@pytest.mark.parametrize("na_conversa", [True, False])
+def test_a_resposta_mandada_antes_de_so_citar_o_sistema_nao_e_respondida(api, tmp_path, monkeypatch, na_conversa):
     """O complemento registrado sem a `reserva` na auditoria e' de antes de a resposta citar so' o e-mail do sistema: o
-    corpo dele em Enviados pode trazer outra mensagem. O seguinte responde ao primeiro e-mail, que nao cita ninguem."""
+    corpo dele em Enviados pode trazer outra mensagem, tambem quando o assunto trocado abriu outra conversa
+    (`na_conversa: false`). Na conversa do primeiro e-mail, que nao cita ninguem, o seguinte responde a ele; na outra,
+    sai como e-mail novo."""
     cl, cid, _ = api
     mid, eid, conversa = _enviada(cl, cid)
     graph_falso = caixa_com_recado_interno(monkeypatch, tmp_path, conversa,
                                            _linha("SELECT mensagem_id FROM envios WHERE id=?", eid)["mensagem_id"])
+    dele = conversa if na_conversa else "CONVERSA-NOVA"
     conn = db.get_conn()
-    antigo = correio.registrar_envio(conn, 1, "complemento", "maria@l.com", ["protocolo@orgao-a.exemplo.com.br"], [],
-                                     "RE: x", "<antigo@x>", [], conversa_id=conversa, na_conversa=True)
+    antigo = correio.registrar_envio(conn, 1, planilha_envio.TIPO_COMPLEMENTO, "maria@l.com",
+                                     ["protocolo@orgao-a.exemplo.com.br"], [], "RE: x", "<antigo@x>", [],
+                                     conversa_id=dele, na_conversa=na_conversa)
     conn.execute("INSERT INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (antigo, mid))
     conn.commit()
     conn.close()
     graph_falso.mensagens.append(_msg("ANTIGO", "2026-11-20T09:00:00Z", "maria@l.com",
-                                      "Segue o complemento.<div>Recado interno.</div>", conversa, "<antigo@x>"))
+                                      "Segue o complemento.<div>Recado interno.</div>", dele, "<antigo@x>"))
     _foto(cl, mid)
     _, corpo = _complemento(cl, mid)
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
-    assert r.status_code == 200 and r.json()["na_conversa"] is True, r.text
-    conferir_que_o_recado_nao_foi(graph_falso)
+    assert r.status_code == 200, r.text
+    assert not any("Recado interno." in json.dumps(c) for c in graph_falso.corpos)
+    assert r.json()["na_conversa"] is na_conversa
+    if na_conversa:
+        conferir_que_o_recado_nao_foi(graph_falso)
+    else:
+        assert not any(u.endswith("/createReplyAll") for _, u, *_ in graph_falso.chamadas)
 
 
 def test_o_mesmo_arquivo_anexado_de_novo_nao_e_documento_novo(api):

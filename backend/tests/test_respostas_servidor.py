@@ -9,8 +9,8 @@ from tests.test_api_planilha_envio import (  # noqa: F401
 def _envio_da_medicao(tipo: str, conversa: str, *medicoes: int, usuario_id: int = 1) -> int:
     c = db.get_conn()
     try:
-        eid = c.execute("INSERT INTO envios (tipo, usuario_id, remetente, para, copia, assunto, conversa_id) "
-                        "VALUES (?,?,'admin@lotufo.com','[]','[]','Envio',?)", (tipo, usuario_id, conversa)).lastrowid
+        eid = correio.registrar_envio(c, usuario_id, tipo, "admin@lotufo.com", [], [], "Envio", None, [],
+                                      conversa_id=conversa)
         for m in medicoes:
             c.execute("INSERT INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (eid, m))
         c.commit()
