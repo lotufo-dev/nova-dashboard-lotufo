@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import EnvioNotaTa from "./EnvioNotaTa";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 import { hojeLocal } from "./tempo";
 import type { Envio } from "./NotasAEnviar";
 
@@ -53,7 +54,7 @@ function montar(props: Props = {}) {
     <EnvioNotaTa envios={[ENVIO]} medicaoId={10} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={recarregarEnvios} aoAnexarItem={() => {}}
       aoMudar={aoMudar} pronta={null} aoSemAOutra={() => {}} aoIrNotas={aoIrNotas} {...props}>
       {(email, anexos) => <><div data-testid="email">{email}</div><div data-testid="anexos">{anexos}</div></>}
-    </EnvioNotaTa>);
+    </EnvioNotaTa>, { wrapper: ProvedorMensagens });
   return { aoMudar, recarregarEnvios, aoIrNotas, ...r };
 }
 
@@ -705,6 +706,70 @@ describe("Envio da nota no kit", () => {
     const janela = within(confirmacao());
     expect(janela.queryByRole("group", { name: "Falta" })).toBeNull();
     expect(within(janela.getByRole("group", { name: "Carta assinada" })).getByText(ITENS[0].mensagem)).toBeTruthy();
+  });
+
+  // uma acao por vez, cada uma com o andamento no proprio botao: antes todas giravam o "Enviar a nota", como se o e-mail
+  // estivesse saindo, e a recusa ia para o alto do passo, fora da vista
+  it("montar a carta: “Montando…” no botão dela, o Enviar parado, e no fim “Carta montada.”; a recusa fica na carta", async () => {
+    let responde: (v: unknown) => void = () => {}, vez = 0;
+    responder(det({ pendencias: [], extras: [], carta: { oficio: "362/2026", paginas: ["Carta"] } }), caminho => {
+      if (caminho !== "/api/protocolos/7/montar") return undefined;
+      vez += 1;
+      return vez === 1 ? new ApiErro(422, "Falta a certidão federal") : new Promise(r => { responde = r; });
+    });
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    fireEvent.click(await screen.findByRole("button", { name: "Montar a carta" }));
+    const recusa = await screen.findByText("Falta a certidão federal");
+    expect(recusa.compareDocumentPosition(screen.getByRole("article", { name: "E-mail ao órgão" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(recusa.compareDocumentPosition(screen.getByRole("button", { name: "Montar a carta" })) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Montar a carta" }));
+    const botao = await screen.findByRole("button", { name: "Montando…" });
+    expect(botao.getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByText("Falta a certidão federal")).toBeNull();
+    expect(document.querySelectorAll("[aria-busy=true]")).toHaveLength(1);
+    responde({});
+    expect(await screen.findByText("Carta montada.")).toBeTruthy();
+  });
+
+  it("enquanto outra ação muda o e-mail, Enviar a nota fica parado e diz por quê, sem girar", async () => {
+    let responde: (v: unknown) => void = () => {};
+    const outra = { ...ENVIO, chave: "c1:m12", medicao_ids: [12], descricao: "11ª medição", notas: [{ numero: "2302", natureza: "execucao", valor_centavos: 51230000 }] };
+    responder(det({ pendencias: [], envio: PRONTO }), caminho => (caminho === "/api/notas/envio/iniciar" ? new Promise(r => { responde = r; }) : undefined));
+    montar({ envios: [PRONTO], outras: [outra] });
+    fireEvent.click(await screen.findByRole("button", { name: "Juntar 11ª medição neste e-mail" }));
+    expect(screen.getByRole("button", { name: "Juntando 11ª medição neste e-mail" }).getAttribute("aria-busy")).toBe("true");
+    const enviar = screen.getByRole("button", { name: "Enviar a nota" });
+    expect([enviar.getAttribute("aria-busy"), enviar.getAttribute("aria-disabled")]).toEqual([null, "true"]);
+    expect(screen.getByText("O e-mail está sendo atualizado")).toBeTruthy();
+    fireEvent.click(enviar);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    responde({ protocolo_id: 7 });
+    expect(await screen.findByText("Nota juntada ao e-mail.")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-disabled")).toBeNull());
+  });
+
+  it("a recusa que fecha a janela do envio aparece junto do Enviar a nota, e não no alto do passo", async () => {
+    responder(det({ pendencias: [], envio: PRONTO }), caminho => caminho === "/api/notas/envio/7/enviar"
+      ? new ApiErro(422, "Os anexos mudaram desde a prévia: confira e envie novamente", { codigo: "ANEXOS_MUDARAM" }) : undefined);
+    const { aoMudar } = montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    const recusa = await screen.findByText("Os anexos mudaram desde a prévia: confira e envie novamente");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(recusa.closest(".medicao-email__pe")!.contains(screen.getByRole("button", { name: "Enviar a nota" }))).toBe(true);
+    expect(aoMudar).not.toHaveBeenCalled();
+  });
+
+  it("o envio retido por outra pessoa (409): o Liberar aparece junto do Enviar a nota", async () => {
+    const RESERVA = { mensagem: "Este envio foi iniciado às 10:05", codigo: "ENVIO_RESERVADO", reservado_em: "2026-12-16T10:05:00-04:00",
+      reservado_por_nome: "Engenharia", liberavel_a_partir_de: "2026-12-16T10:20:00-04:00" };
+    responder(det({ pendencias: [], envio: PRONTO }), caminho => caminho === "/api/notas/envio/7/enviar" ? new ApiErro(409, RESERVA.mensagem, RESERVA) : undefined);
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    const liberar = await screen.findByRole("button", { name: "Liberar envio" });
+    expect(liberar.closest(".medicao-email__pe")).not.toBeNull();
+    expect(screen.getByText(/Iniciado às 10:05 por Engenharia/)).toBeTruthy();
   });
 
   it("a abertura que falha diz o motivo e oferece tentar novamente", async () => {
