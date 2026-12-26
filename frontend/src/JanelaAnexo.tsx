@@ -348,7 +348,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
 
   const desfazerCorrecao = (f: Ficha) => {
     atualizar(f.id, { estado: "confira", leitura: f.lido?.leitura, regularidade: f.lido?.regularidade, lido: undefined, campos: undefined,
-      motivo: undefined, erro: undefined });
+      respostas: undefined, motivo: undefined, erro: undefined });
     focarDepois(() => domFicha(f.id));
   };
 
