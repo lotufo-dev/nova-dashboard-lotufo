@@ -89,6 +89,8 @@ describe("Registrar carta enviada", () => {
     expect(url).toBe("/api/contratos/7/cartas-externas");
     expect([f.get("tipo"), f.get("meio"), f.get("data"), f.get("numero_oficio"), f.get("assunto")])
       .toEqual(["outro", "siga_sei", "2026-11-24", "438", "Pedido de vistoria parcial"]);
-    expect(aoGravar.mock.calls[0][0]).toContain("também está em: pleito de prazo 3 (Obra)");
+    // o numero repetido espera ser lido: o alerta nao some sozinho
+    expect(aoGravar.mock.calls[0][0]).toEqual({ titulo: "Carta registrada, com nº de ofício repetido.", tom: "alerta", permanente: true,
+      texto: "Outra carta CT-438-LT-2026, enviada em 24/11/2026. O nº também está em: pleito de prazo 3 (Obra)." });
   });
 });

@@ -7,7 +7,7 @@ import { IconeKit } from "./iconesKit";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { Link } from "./Link";
 import { Botao } from "./medicaoKit";
-import { useMensagem } from "./mensagemFlutuante";
+import { useMensagem, type Mensagem } from "./mensagemFlutuante";
 import { desfechoDoPedido, linhaDoTempo, type InstrumentoPrazo } from "./obra";
 import type { Cabecalho, Ficha } from "./obraDados";
 import { PecaAndamento, textoDoPrazo, TOM_DO_NIVEL } from "./ObraPagina";
@@ -186,7 +186,7 @@ function RecusaDaJanela({ motivo }: { motivo: string }) {
 /** Registrar envio externo (decisao 7, docs/adr/0027): a carta que saiu por fora do sistema. Nenhum e-mail sai. `aoReler`:
  *  a resposta se perdeu no caminho, e so' a lista de tras diz se o registro entrou. */
 export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
-  p: PleitoObra; hoje: string; aoFechar: () => void; aoGravar: (texto: string) => void; aoReler?: () => void;
+  p: PleitoObra; hoje: string; aoFechar: () => void; aoGravar: (feito: Mensagem) => void; aoReler?: () => void;
 }) {
   const [dia, setDia] = useState(hoje);
   const [meio, setMeio] = useState<string | null>(null);
@@ -207,7 +207,8 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
     if (antes) f.append("justificativa", justificativa.trim());
     if (arquivo) f.append("arquivo", arquivo);
     try { await envio.enviar(`/api/pleitos/${p.id}/envio-externo`, f); } catch (e) { if (semResposta(e)) aoReler?.(); return; }
-    aoGravar(`Envio externo do ${p.numero_oficio ?? "ofício"} registrado em ${data(dia)} (${ROTULO_MEIO[meio as string]}). Nenhum e-mail saiu do sistema.`);
+    aoGravar({ titulo: "Envio externo registrado.",
+      texto: `${p.numero_oficio ?? "Ofício sem número"}, em ${data(dia)} (${ROTULO_MEIO[meio as string]}). Nenhum e-mail saiu do sistema.` });
   }
   return (
     <Janela titulo="Registrar envio externo" largura="media" formulario aoFechar={() => { if (!envio.enviando) aoFechar(); }}
@@ -257,7 +258,7 @@ const TIPOS_CARTA = [
 /** Registrar carta enviada (issue #1082, item 7): a carta que não é pedido de prazo nem conclusão e já saiu por fora.
  *  Só registra; nada é montado nem enviado. `aoReler`: como no envio externo. */
 export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoReler }: {
-  contratoId: number; hoje: string; aoFechar: () => void; aoGravar: (texto: string) => void; aoReler?: () => void;
+  contratoId: number; hoje: string; aoFechar: () => void; aoGravar: (feito: Mensagem) => void; aoReler?: () => void;
 }) {
   const [tipo, setTipo] = useState<string | null>(null);
   const [dia, setDia] = useState(hoje);
@@ -278,8 +279,10 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoRel
     if (arquivo) f.append("arquivo", arquivo);
     let c: CartaExterna & { oficio_repetido?: string[] };
     try { c = await envio.enviar(`/api/contratos/${contratoId}/cartas-externas`, f); } catch (e) { if (semResposta(e)) aoReler?.(); return; }
-    const repetido = c.oficio_repetido?.length ? ` O nº ${c.numero_oficio} também está em: ${c.oficio_repetido.join(", ")}.` : "";
-    aoGravar(`Carta registrada: ${c.rotulo}${c.numero_oficio ? ` ${c.numero_oficio}` : ""}, enviada em ${data(dia)}. Nenhum e-mail saiu do sistema.${repetido}`);
+    const carta = `${c.rotulo}${c.numero_oficio ? ` ${c.numero_oficio}` : ""}, enviada em ${data(dia)}.`;
+    aoGravar(c.oficio_repetido?.length
+      ? { titulo: "Carta registrada, com nº de ofício repetido.", texto: `${carta} O nº também está em: ${c.oficio_repetido.join(", ")}.`, tom: "alerta", permanente: true }
+      : { titulo: "Carta registrada.", texto: `${carta} Nenhum e-mail saiu do sistema.` });
   }
   return (
     <Janela titulo="Registrar carta enviada" largura="media" formulario aoFechar={() => { if (!envio.enviando) aoFechar(); }}
@@ -327,7 +330,7 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoRel
 }
 
 /** Tirar da lista a carta registrada por engano: a linha fica no banco, com o motivo. */
-export function JanelaRemoverCarta({ carta, aoFechar, aoGravar }: { carta: CartaExterna; aoFechar: () => void; aoGravar: (texto: string) => void }) {
+export function JanelaRemoverCarta({ carta, aoFechar, aoGravar }: { carta: CartaExterna; aoFechar: () => void; aoGravar: (feito: Mensagem) => void }) {
   const [motivo, setMotivo] = useState("");
   const [erro, setErro] = useState("");
   const [gravando, setGravando] = useState(false);
@@ -339,7 +342,7 @@ export function JanelaRemoverCarta({ carta, aoFechar, aoGravar }: { carta: Carta
       await api(`/api/cartas-externas/${carta.id}/remover`, { method: "POST", body: JSON.stringify({ motivo: motivo.trim() }) })
         // o servidor confirma com 204, sem corpo, e `api` tropeca ao ler o JSON que nao veio; recusa e queda sao ApiErro
         .catch(e => { if (e instanceof ApiErro) throw e; });
-      aoGravar(`Carta removida da lista: ${carta.rotulo}${carta.numero_oficio ? ` ${carta.numero_oficio}` : ""}.`);
+      aoGravar({ titulo: "Carta removida da lista.", texto: `${carta.rotulo}${carta.numero_oficio ? ` ${carta.numero_oficio}` : ""}` });
     } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
   }
   return (
@@ -369,7 +372,7 @@ const EFEITO_DA_RESPOSTA: Record<string, string> = {
 
 /** Registrar resposta do orgao ao pedido de prorrogacao (docs/adr/0027). Corrigir e' registrar outra. */
 export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
-  p: PleitoObra; hoje: string; aoFechar: () => void; aoGravar: (texto: string) => void;
+  p: PleitoObra; hoje: string; aoFechar: () => void; aoGravar: (feito: Mensagem) => void;
 }) {
   const [resultado, setResultado] = useState<string>("");
   const [dia, setDia] = useState(hoje);
@@ -385,8 +388,9 @@ export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
     try {
       await api(`/api/pleitos/${p.id}/resposta-prorrogacao`, { method: "POST",
         body: JSON.stringify({ resultado, data: dia, documento: documento.trim() || null, texto: texto.trim() || null }) });
-      aoGravar(resultado === "sem_efeito" ? `Resposta anulada no ${p.numero_oficio ?? "ofício"}.`
-        : `Resposta do órgão registrada no ${p.numero_oficio ?? "ofício"}: ${resultado} em ${data(dia)}.`);
+      const oficio = p.numero_oficio ?? "Ofício sem número";
+      aoGravar(resultado === "sem_efeito" ? { titulo: "Resposta do órgão anulada.", texto: oficio }
+        : { titulo: "Resposta do órgão registrada.", texto: `${oficio}: ${resultado} em ${data(dia)}.` });
     } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
   }
   return (
@@ -431,7 +435,7 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
 }) {
   const [novo, setNovo] = useState<TipoPleito | null>(null);
   const [janela, setJanela] = useState<Janela_>(null);
-  const [aviso, setAviso] = useState("");
+  const avisar = useMensagem();
   const s = dados.situacao;
   const pedidosValor = dados.pedidos_valor ?? [];
   const noSiga = dados.siga_sem_carta ?? [];
@@ -441,7 +445,8 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
     .sort((a, b) => (b.enviado_em ?? "").localeCompare(a.enviado_em ?? "") || b.id - a.id);
   const maisRecente = enviadosPrazo[0]?.id ?? null;
   const emLinha = (p: PleitoObra) => p.situacao === "enviado" || p.origem === "cadastro";
-  const gravou = (t: string) => { setJanela(null); setAviso(t); recarregar(); };
+  // na mensagem flutuante: no alto do cartao, a confirmacao ficava fora da vista de quem estava no fim da lista
+  const gravou = (feito: Mensagem) => { setJanela(null); avisar(feito); recarregar(); };
   // a janela pede para conferir se o registro entrou, e quem diz e' a lista; ainda sem servidor, a pagina fica como esta'
   const reler = () => void api(`/api/contratos/${contratoId}/cabecalho`).then(recarregar, () => {});
   // issue #1082, item 7: a carta que nao e' pedido de prazo nem conclusao entra so' registrada
@@ -460,7 +465,6 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
     <section className="k-cartao ob-ancora" id="pedidos" aria-labelledby="ob-t-ped">
       <CabecaCartao id="ob-t-ped" titulo="Pedidos e cartas" acoes={botao} />
       <div className="k-pilha k-pilha--4">
-        {aviso && <Aviso tom="bom" linha papel="status">{aviso}</Aviso>}
         {novo && (
           <section className="k-cartao" aria-labelledby="ob-t-novo">
             <CabecaCartao nivel={3} id="ob-t-novo" titulo={novo === "prazo" ? "Novo pedido de prorrogação" : "Nova comunicação de conclusão"} />

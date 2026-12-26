@@ -3,7 +3,7 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
-import { ProvedorMensagens } from "./mensagemFlutuante";
+import { ProvedorMensagens, type Mensagem } from "./mensagemFlutuante";
 import type { Cabecalho } from "./obraDados";
 import ObraPrazos, {
   JanelaCartaExterna, JanelaEnvioExterno, JanelaRemoverCarta, JanelaRespostaProrrogacao, type CartaExterna, type PleitoObra,
@@ -21,22 +21,26 @@ const CARTA: CartaExterna = { id: 8, tipo: "aditivo", rotulo: "Ofício de aditiv
   enviado_em: "2026-12-01", meio: "email", protocolo: null, arquivo: null };
 const PDF = new File(["%PDF-1.7"], "carta enviada.pdf", { type: "application/pdf" });
 
-type Volta = { aoFechar: () => void; aoGravar: (t: string) => void; aoReler: () => void };
+type Volta = { aoFechar: () => void; aoGravar: (m: Mensagem) => void; aoReler: () => void };
 type Caso = {
-  titulo: string; botao: string; gerundio: string; pedir: typeof api; rota: string; janela: (v: Volta) => ReactElement; preencher: () => void; feito: RegExp;
+  titulo: string; botao: string; gerundio: string; pedir: typeof api; rota: string; janela: (v: Volta) => ReactElement; preencher: () => void; feito: Mensagem;
 };
 const marcar = (nome: string) => fireEvent.click(screen.getByLabelText(nome));
 const CASOS: Caso[] = [
   { titulo: "Registrar envio externo", botao: "Registrar envio", gerundio: "Registrando…", pedir: apiForm, rota: "/api/pleitos/5/envio-externo",
-    janela: v => <JanelaEnvioExterno p={PLEITO} hoje={HOJE} {...v} />, preencher: () => marcar("SIGA/SEI"), feito: /Envio externo do CT-001-EX-2026 registrado/ },
+    janela: v => <JanelaEnvioExterno p={PLEITO} hoje={HOJE} {...v} />, preencher: () => marcar("SIGA/SEI"), 
+    feito: { titulo: "Envio externo registrado.", texto: "CT-001-EX-2026, em 16/12/2026 (SIGA/SEI). Nenhum e-mail saiu do sistema." } },
   { titulo: "Registrar carta enviada", botao: "Registrar carta", gerundio: "Registrando…", pedir: apiForm, rota: "/api/contratos/7/cartas-externas",
-    janela: v => <JanelaCartaExterna contratoId={7} hoje={HOJE} {...v} />, preencher: () => { marcar("Ofício de aditivo"); marcar("E-mail"); }, feito: /Carta registrada: Ofício de aditivo/ },
+    janela: v => <JanelaCartaExterna contratoId={7} hoje={HOJE} {...v} />, preencher: () => { marcar("Ofício de aditivo"); marcar("E-mail"); }, 
+    feito: { titulo: "Carta registrada.", texto: "Ofício de aditivo, enviada em 16/12/2026. Nenhum e-mail saiu do sistema." } },
   { titulo: "Remover carta registrada", botao: "Remover", gerundio: "Removendo…", pedir: api, rota: "/api/cartas-externas/8/remover",
     janela: v => <JanelaRemoverCarta carta={CARTA} aoFechar={v.aoFechar} aoGravar={v.aoGravar} />,
-    preencher: () => fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "Registrada na obra errada" } }), feito: /Carta removida da lista: Ofício de aditivo CT-438-EX-2026/ },
+    preencher: () => fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "Registrada na obra errada" } }), 
+    feito: { titulo: "Carta removida da lista.", texto: "Ofício de aditivo CT-438-EX-2026" } },
   { titulo: "Registrar resposta do órgão", botao: "Registrar resposta", gerundio: "Registrando…", pedir: api, rota: "/api/pleitos/5/resposta-prorrogacao",
     janela: v => <JanelaRespostaProrrogacao p={PLEITO} hoje={HOJE} aoFechar={v.aoFechar} aoGravar={v.aoGravar} />,
-    preencher: () => fireEvent.change(screen.getByLabelText("Resposta"), { target: { value: "deferido" } }), feito: /Resposta do órgão registrada no CT-001-EX-2026: deferido/ },
+    preencher: () => fireEvent.change(screen.getByLabelText("Resposta"), { target: { value: "deferido" } }), 
+    feito: { titulo: "Resposta do órgão registrada.", texto: "CT-001-EX-2026: deferido em 16/12/2026." } },
 ];
 const RESPOSTA = { id: 1, rotulo: "Ofício de aditivo", numero_oficio: null };
 
@@ -72,8 +76,7 @@ describe.each(CASOS)("Janela $titulo", caso => {
     tentarFechar();
     expect(aoFechar).not.toHaveBeenCalled();
     await act(async () => { responder(RESPOSTA); });
-    expect(aoGravar).toHaveBeenCalledTimes(1);
-    expect(aoGravar.mock.calls[0][0]).toMatch(caso.feito);
+    expect(aoGravar.mock.calls).toEqual([[caso.feito]]);
   });
 
   it("recusado, o motivo fica no fim da janela, junto do botão, e vem à vista; a janela destrava", async () => {
@@ -150,7 +153,7 @@ describe("Remover carta registrada, com a resposta de verdade do servidor", () =
 
   it("204 sem corpo: a carta saiu, e a janela diz isso", async () => {
     const { aoGravar } = await comServidor(async () => new Response(null, { status: 204 }));
-    await waitFor(() => expect(aoGravar).toHaveBeenCalledWith("Carta removida da lista: Ofício de aditivo CT-438-EX-2026."));
+    await waitFor(() => expect(aoGravar).toHaveBeenCalledWith(CASOS[2].feito));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -165,8 +168,8 @@ describe("Remover carta registrada, com a resposta de verdade do servidor", () =
 });
 
 // O ato gravou e a leitura seguinte caiu: a aba inteira virava "Não foi possível ler os prazos" e levava junto a carta que a
-// pessoa escrevia
-describe("Releitura da aba Prazos que falha", () => {
+// pessoa escrevia. A confirmacao das janelas ficava no alto do cartao, fora da vista de quem estava no fim da lista.
+describe("A aba Prazos depois de um ato", () => {
   const CAB = { id: 7, obra: "001/2026 · Obra de Exemplo", status: "ativo" } as Cabecalho;
   const SITUACAO = { execucao_fim: "2027-01-31", dias_execucao: 46, vigencia_fim: "2027-06-30", dias_vigencia: 196, vigencia_automatica: false,
     folga: { exigida: null, real: null, quebrada: false }, paralisacao: null, pedido: null, endosso: null, encerramento: null, instrumentos: [] };
@@ -177,7 +180,7 @@ describe("Releitura da aba Prazos que falha", () => {
   function comLeituras(...fila: (object | null)[]) {
     const lidas: string[] = [];
     api.mockImplementation(async (rota: string) => {
-      if (rota.endsWith("/cabecalho")) return CAB;
+      if (rota.endsWith("/cabecalho") || rota.endsWith("/remover")) return CAB;
       if (!rota.endsWith("/prazos")) throw new ApiErro(404, "sem dado neste teste");
       lidas.push(rota);
       const r = fila.length > 1 ? fila.shift() : fila[0];
@@ -217,6 +220,17 @@ describe("Releitura da aba Prazos que falha", () => {
     rerender(aba(8));
     expect(await screen.findByText("Não foi possível ler os prazos")).toBeTruthy();
     expect(screen.queryByText("Pedido de prorrogação · CT-301-EX-2026")).toBeNull();
+  });
+
+  it("o registro fecha a janela e confirma na mensagem flutuante, à vista também para quem está no fim da lista", async () => {
+    comLeituras({ ...dados(), cartas_externas: [CARTA] }, dados());
+    render(aba());
+    fireEvent.click(within((await screen.findByText("Ofício de aditivo · CT-438-EX-2026")).closest("li")!).getByRole("button", { name: "Remover" }));
+    CASOS[2].preencher();
+    fireEvent.click(within(document.querySelector("dialog")!).getByRole("button", { name: "Remover" }));
+    expect((await screen.findByText("Carta removida da lista.")).closest(".k-toast")).not.toBeNull();
+    expect(document.querySelector("dialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("Ofício de aditivo · CT-438-EX-2026")).toBeNull());
   });
 
   it("a resposta do registro se perdeu e o servidor voltou: a lista atrás da janela mostra a carta que entrou", async () => {
