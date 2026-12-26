@@ -122,6 +122,29 @@ describe("mensagem flutuante", () => {
     expect(empilhar(tres, { id: 4, titulo: "d" }).map(m => m.id)).toEqual([1, 2, 3, 4]);   // Desfazer pendente nao sai
   });
 
+  it("com um ato (“Tentar novamente”): o clique fecha a mensagem e o faz", () => {
+    const tentar = vi.fn();
+    render(<ProvedorMensagens>
+      <Disparo mensagem={{ titulo: "Não foi possível baixar.", tom: "alerta", permanente: true, acao: { rotulo: "Tentar novamente", aoClicar: tentar } }} />
+    </ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Disparar" }));
+    passar(60);
+    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Tentar novamente" }));
+    expect(tentar).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a mensagem com a mesma chave toma o lugar da antiga; as outras ficam", () => {
+    render(<ProvedorMensagens>
+      <Disparo rotulo="Falha" mensagem={{ titulo: "Não foi possível baixar a.csv", tom: "alerta", permanente: true, chave: "a" }} />
+      <Disparo rotulo="Outra" mensagem={{ titulo: "Processo acompanhado." }} />
+      <Disparo rotulo="Certo" mensagem={{ titulo: "Baixado: a.csv", chave: "a" }} />
+    </ProvedorMensagens>);
+    for (const nome of ["Falha", "Outra", "Certo", "Certo"]) fireEvent.click(screen.getByRole("button", { name: nome }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getAllByRole("status").map(s => s.querySelector(".k-toast__titulo")!.textContent)).toEqual(["Processo acompanhado.", "Baixado: a.csv"]);
+  });
+
   it("o tom põe a classe e o ícone; alerta é role=alert", () => {
     render(<ProvedorMensagens>
       <Disparo rotulo="Info" mensagem={{ titulo: "Copiado.", tom: "info" }} /><Disparo rotulo="Alerta" mensagem={{ titulo: "O site não abriu.", tom: "alerta" }} />

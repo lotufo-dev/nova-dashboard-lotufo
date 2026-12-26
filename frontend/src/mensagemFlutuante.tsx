@@ -22,6 +22,10 @@ export type Mensagem = {
   texto?: string;
   /** Desfazer: o botao aparece e a mensagem fica 15 s. Clicar fecha a mensagem e chama isto. */
   desfazer?: () => void;
+  /** Um ato na propria mensagem ("Tentar novamente"): clicar fecha a mensagem e chama `aoClicar`. */
+  acao?: { rotulo: string; aoClicar: () => void };
+  /** A mensagem nova toma o lugar da que tem a mesma chave: o "Baixado" no lugar do "Não foi possível baixar". */
+  chave?: string;
   icone?: NomeIconeKit;
   /** O tom do icone (.k-toast--info, .k-toast--alerta); sucesso e' o padrao, com o visto verde. */
   tom?: TomMensagem;
@@ -61,9 +65,10 @@ export function useMensagem(): Mostrar {
 
 type NaPilha = Mensagem & { id: number };
 
-/** A pilha depois de entrar `nova`: passando do maximo, sai a mais antiga sem Desfazer (se todas tiverem, nenhuma sai). */
+/** A pilha depois de entrar `nova`: sai a da mesma `chave` e, passando do maximo, a mais antiga sem Desfazer (se todas
+ *  tiverem, nenhuma sai). */
 export function empilhar(pilha: NaPilha[], nova: NaPilha): NaPilha[] {
-  const lista = [...pilha, nova];
+  const lista = [...(nova.chave ? pilha.filter(m => m.chave !== nova.chave) : pilha), nova];
   while (lista.length > MAXIMO_NA_PILHA) {
     const i = lista.findIndex(m => !m.desfazer && m !== nova);
     if (i < 0) break;
@@ -137,7 +142,7 @@ function useAbaEscondida(): boolean {
 }
 
 /** Uma mensagem (.k-toast). Usada pelo provedor; solta, serve a' vitrine e a quem tiver pilha propria. */
-export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "sucesso", permanente, prazoAbsoluto, comemorar, marco, aoSair }: Mensagem & { aoSair: () => void }) {
+export function MensagemFlutuante({ titulo, texto, desfazer, acao, icone, tom = "sucesso", permanente, prazoAbsoluto, comemorar, marco, aoSair }: Mensagem & { aoSair: () => void }) {
   const total = desfazer ? SEGUNDOS_DESFAZER : SEGUNDOS_MENSAGEM;
   const [resta, setResta] = useState(total);
   const [mouse, setMouse] = useState(false);
@@ -179,13 +184,19 @@ export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "suces
       )}
       <p className="k-toast__titulo">{titulo}</p>
       {texto && <p className="k-toast__texto">{texto}</p>}
-      {desfazer && (
+      {(desfazer || acao) && (
         <div className="k-toast__acoes">
+          {acao && (
+            <button type="button" className="k-botao k-botao--contorno k-botao--pequeno"
+              onClick={() => { aoSairRef.current(); acao.aoClicar(); }}>{acao.rotulo}</button>
+          )}
           {/* o nome fica "Desfazer": a contagem muda a cada segundo e o leitor de tela nao deve repeti-la */}
-          <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-label="Desfazer"
-            onClick={() => { aoSairRef.current(); desfazer(); }}>
-            Desfazer <span aria-hidden="true">({resta} s)</span>
-          </button>
+          {desfazer && (
+            <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-label="Desfazer"
+              onClick={() => { aoSairRef.current(); desfazer(); }}>
+              Desfazer <span aria-hidden="true">({resta} s)</span>
+            </button>
+          )}
         </div>
       )}
       <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-toast__fechar" aria-label="Fechar a mensagem"
