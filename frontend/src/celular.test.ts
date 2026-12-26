@@ -58,6 +58,12 @@ describe("celular", () => {
     expect(Math.min(...larguras)).toBeGreaterThanOrEqual(705);
   });
 
+  it("Avisos: a coluna da ação cresce com o texto, em vez de cortar na borda do cartão", () => {
+    // a largura fixa (100 px) com o texto numa linha so' deixava "Cobrar o apostilamento" passar da borda
+    const linha = ler("avisosPagina.css").match(/\.avs-linha\s*\{[^}]*\}/)![0];
+    expect(linha).toMatch(/grid-template-columns:[^;]*minmax\(calc\(var\(--alvo-minimo\) \* 2\.5\), max-content\)/);
+  });
+
   it("Medição (#925): a faixa quebra a linha, o lado desce para baixo do passo e as abas dos passos viram grade", () => {
     // a pagina da medicao no kit: a faixa do alto (passo, totais e o menu das excecoes) quebra em vez de alargar; a
     // grade 8 + 4 so' a partir de 1280 px (abaixo disso o Resumo e a Linha do tempo descem para baixo do passo)
