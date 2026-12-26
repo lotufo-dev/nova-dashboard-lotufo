@@ -461,14 +461,49 @@ def test_nome_do_fiscal_corrigido_no_cadastro_vale_na_carta(api):
         "Carta da medição diz A/C: Beatris Exemplo, e o cadastro agora diz A/C: Beatriz Exemplo: confira e monte a carta de novo")
 
 
-def _enviada(cl, cid, numero) -> list[str]:
-    """Abre, monta e envia a medicao; devolve o Para da previa."""
+def _enviada(cl, cid, numero, sem=()) -> list[str]:
+    """Abre, monta e envia a medicao, tirando `sem` do Para; devolve o Para da previa."""
     mid = _medicao(cl, cid, numero=numero)
-    assert _montar(cl, mid, numero=f"40{numero}").status_code == 200
+    assert _montar(cl, mid, numero=f"4{numero:02d}").status_code == 200
     pv = _previa(cl, mid).json()
+    pv = {**pv, "para": [x for x in pv["para"] if x not in sem]}
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
     assert r.status_code == 200, r.text
     return pv["para"]
+
+
+def _para(cl, cid, numero) -> list[str]:
+    mid = _medicao(cl, cid, numero=numero)
+    assert _montar(cl, mid, numero=f"4{numero:02d}").status_code == 200
+    return _previa(cl, mid).json()["para"]
+
+
+def test_fiscal_titular_que_volta_depois_do_substituto_volta_ao_email(api):
+    """A titular ja' foi num envio, o substituto recebeu o ultimo, e o arquivo traz a titular de novo numa linha nova."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    assert FISCAL["email"] in _enviada(cl, cid, 4)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO])
+    assert FISCAL_NOVO["email"] in _enviada(cl, cid, 5)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO, {**FISCAL, "desde": "2026-07-28"}])
+    para = _para(cl, cid, 6)
+    assert para.count(FISCAL["email"]) == 1 and FISCAL_NOVO["email"] not in para
+    # tirada a' mao num envio de depois da volta, segue fora: ai' foi a pessoa
+    _enviada(cl, cid, 7, sem=[FISCAL["email"]])
+    assert not {FISCAL["email"], FISCAL_NOVO["email"]} & set(_para(cl, cid, 8))
+
+
+def test_fiscal_certo_volta_ao_email_quando_a_pessoa_so_tirou_o_errado(api):
+    """A previa trazia o fiscal de outra obra no lugar do certo; a pessoa apagou o errado e enviou. Corrigido o cadastro,
+    o certo volta: foi o sistema que o tirou, nao ela."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    _enviada(cl, cid, 4)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO])
+    para = _enviada(cl, cid, 5, sem=[FISCAL_NOVO["email"]])
+    assert not {FISCAL["email"], FISCAL_NOVO["email"]} & set(para)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    assert _para(cl, cid, 6).count(FISCAL["email"]) == 1
 
 
 @pytest.mark.parametrize("errado", [
