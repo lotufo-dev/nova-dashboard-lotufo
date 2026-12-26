@@ -322,15 +322,17 @@ def _protocolo_siga(conn, medicao_id: int, link: str) -> int | None:
 
 
 def _link_da_leitura(conn, medicao_id: int, mensagens: list[dict]) -> tuple[str | None, str | None]:
-    """(id da mensagem, link do SIGA) que vale entre as respostas novas da conversa, na ordem em que foram escritas: o da
-    mais nova que traz um link ainda nao escrito antes ("desconsiderar o anterior, o certo e' este"). A que so' cita um
-    link de antes nao o traz de volta, e o link ligado a outra medicao nao conta. (None, None): nenhuma traz."""
+    """(id da mensagem, link do SIGA) que vale entre as respostas novas da conversa: o da mais nova que traz um link ainda
+    nao escrito antes ("desconsiderar o anterior, o certo e' este"). `mensagens`: a conversa inteira, na ordem em que foi
+    escrita: a que so' cita um link de antes nao o traz de volta, nem quando a de antes ja' foi gravada por outra leitura.
+    O link ligado a outra medicao nao conta. (None, None): nenhuma nova traz."""
     vale, escritos = (None, None), set()
     for msg in mensagens:
         novos = [(siga.extrair_codigo(x), x) for x in siga.links_no_texto(msg["texto"])]
         link = next((x for codigo, x in novos if codigo not in escritos and siga.link_livre(conn, medicao_id, x)), None)
         escritos |= {codigo for codigo, _ in novos}
-        vale = (msg["id"], link) if link else vale
+        if link and not conn.execute("SELECT 1 FROM medicao_respostas_orgao WHERE mensagem_id=?", (msg["id"],)).fetchone():
+            vale = (msg["id"], link)
     return vale
 
 
@@ -395,9 +397,7 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                      and m["de"] != (envio["remetente"] or "").lower() and m["de"] not in do_sistema]
         # Na conversa da nota e do espelho, nao (#957, segunda revisao): la' o link seria o do pagamento
         com_link, link = _link_da_leitura(conn, envio["medicao_id"], [
-            m for m in recebidas if not correio.aviso_automatico(m["de"]) and not conn.execute(
-                "SELECT 1 FROM medicao_respostas_orgao WHERE mensagem_id=?", (m["id"],)).fetchone()
-        ]) if envio["da_analise"] else (None, None)
+            m for m in recebidas if not correio.aviso_automatico(m["de"])]) if envio["da_analise"] else (None, None)
         for msg in recebidas:
             de = msg["de"]
             # #996: so' na conversa do espelho e com medicao em que a nota ainda se valida (espelho ou nota emitida)
