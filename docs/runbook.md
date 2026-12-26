@@ -612,7 +612,7 @@ Separador `;`, codificação UTF-8 (ou CP1252 do Excel), uma linha de cabeçalho
 | `tipo` | `execucao`, `projeto` ou `reajuste` (obrigatória) |
 | `competência` | mês da medição (obrigatória) |
 | `período` | período medido, texto livre (`10/03/2025 a 30/04/2025`) |
-| `valor pedido` | valor cheio protocolado (obrigatória); vira o valor congelado da medição |
+| `valor pedido` | valor cheio protocolado (obrigatória); vira o valor congelado da medição; só o do reajuste aceita sinal (`-1.000,01`) |
 | `valor aprovado` | valor aprovado pelo órgão (obrigatória; pode ficar vazio na linha, e então não há atesto) |
 | `data da aprovação` | data do atesto |
 | `meio` | como veio a aprovação: `e-mail`, `smo`, `ofício`, `carimbo`, `protocolo físico`, `ci` ou `outro`; meio desconhecido é erro da linha |
@@ -647,8 +647,8 @@ Repetir uma linha igual preserva o estado. Para devolver uma protocolada sem not
    ```
 
 2. **Ler o relatório**: uma linha por linha do CSV (`linha N: nº X tipo competência: categoria`) e o `Total:` no fim. Categorias:
-   - `nova` cria a medição na etapa comprovada pela linha.
-   - `igual`: competência, pedido e aprovado já batem; não faz nada (rodar duas vezes não duplica).
+   - `nova` cria a medição na etapa comprovada pela linha. Abaixo dela, `lido` mostra os valores, as datas, o processo e a NF que vão ser gravados: compare com o documento. A NF é conferida pela mesma regra da gravação: `NF … liga` diz o valor e, se o RM já tem a baixa, que a medição entra recebida e em que dia; `AVISO: NF … não liga` diz o motivo, e a medição entra sem nota. As notas da linha precisam somar o valor da medição, ao centavo: a menos falta nota, a mais é sinal de nota de outra medição.
+   - `igual`: competência, pedido e aprovado já batem; não faz nada (rodar duas vezes não duplica). A carga não liga nota em medição que já existe: se a NF da linha não é desta medição no banco, o ensaio lista as notas que têm esse número (idmov, série, emissão e valor) e onde cada uma está: sem medição, em outra medição (diz qual) ou desligada desta à mão (com o motivo gravado). O número se repete no RM: confira no documento qual é a certa. Se for desta medição e estiver sem medição, quem liga é o `ligar_nf` da correção; se não for, a linha do CSV é que está desatualizada.
    - `valor diferente`: pedido ou aprovado diferem do banco; o pedido existente nunca muda, o aprovado novo entra como evento novo de atesto com a fonte.
    - `incompleta`: o CSV deixa vazio um valor que o banco tem; não altera.
    - `cancelamento` e `correção`: efeito das colunas `cancelar` e `corrige competência`.
@@ -700,7 +700,7 @@ O que a carga por CSV não alcança (medição cancelada por engano, tipo trocad
 .venv\Scripts\python -m app.cli cadastro corrigir-medicoes <arquivo.yaml> --usuario <e-mail do admin>
 ```
 
-O arquivo é uma lista de operações; cada uma diz a medição (`medicao_id`, ou `obra` + `numero` + `tipo`) e a `fonte` (o documento que a justifica, obrigatória):
+O arquivo é uma lista de operações; cada uma diz a medição (`medicao_id`, ou `obra` + `numero` + `tipo`; com os dois, eles precisam ser da mesma medição, senão a operação é recusada) e a `fonte` (o documento que a justifica, obrigatória):
 
 ```yaml
 - {operacao: cancelar, obra: Obra Própria, numero: 3, tipo: execucao, fonte: ofício de cancelamento}
@@ -714,7 +714,7 @@ O arquivo é uma lista de operações; cada uma diz a medição (`medicao_id`, o
 - {operacao: estado, medicao_id: 14, novo: recebida, data: 2025-09-01, motivo: baixa no extrato, fonte: extrato}
 ```
 
-Tudo numa transação: uma operação inválida recusa o arquivo inteiro e o relatório diz qual e por quê. Nada se apaga (vínculo de NF vira `desfeita_em`); cada operação grava `medicao.correcao_cadastro` no `audit_log` com antes, depois, fonte e origem "correção de cadastro". O ensaio executa e desfaz no fim (relatório do que seria gravado). Rodar de novo o mesmo arquivo sai como "já feito". `ligar_nf` confere coligada, nota ativa e livre e o centro de custo da obra (`forcar_centro: true` registra a exceção) e a cobertura do valor (`parcial: true` dispensa a conferência, mas a medição com cobertura parcial fica protocolada até a nota que falta ser ligada e paga: a sincronização com o RM não a fecha); `reabrir` e `ligar_nf` passam a medição a recebida se o RM já tem a baixa e as notas cobrem o valor. Número de NF que se repete na coligada (outra série, outro movimento) é recusado com a lista das notas (idmov, série, emissão, valor): diga qual com `{idmov: N}` ou `{numero: N, serie: S}`. `cancelar` com `duplicata_de: <id>` e `motivo` cancela também a medição recebida que duplica outra do mesmo contrato (a verdadeira não muda): as notas são desligadas (voltam livres para `ligar_nf`; o casador do RM não as religa sozinho) e o motivo e a verdadeira ficam na auditoria.
+Tudo numa transação: uma operação inválida recusa o arquivo inteiro e o relatório diz qual e por quê. Nada se apaga (vínculo de NF vira `desfeita_em`); cada operação grava `medicao.correcao_cadastro` no `audit_log` com antes, depois, fonte e origem "correção de cadastro". O ensaio executa e desfaz no fim (relatório do que seria gravado). Rodar de novo o mesmo arquivo sai como "já feito". `ligar_nf` confere coligada, nota ativa e livre e o centro de custo da obra (`forcar_centro: true` registra a exceção) e a cobertura do valor (nota maior que a medição liga, com aviso no relatório: é sinal de nota de outra medição; `parcial: true` dispensa a conferência, mas a medição com cobertura parcial fica protocolada até a nota que falta ser ligada e paga: a sincronização com o RM não a fecha). O reajuste negativo abatido no espelho da execução conta no valor que a nota tem de cobrir e acompanha a execução ao cancelar e ao reabrir; o relatório diz o estado dele antes e depois. `reabrir` e `ligar_nf` passam a medição a recebida se o RM já tem a baixa e as notas cobrem o valor. O número da NF vale com ou sem os zeros da frente com que o RM o mostra (`000000501` é a 501). Número de NF que se repete na coligada (outra série, outro movimento) é recusado com a lista das notas (idmov, série, emissão, valor): diga qual com `{idmov: N}` ou `{numero: N, serie: S}`. `cancelar` com `duplicata_de: <id>` e `motivo` cancela também a medição recebida que duplica outra do mesmo contrato (a verdadeira não muda): as notas são desligadas (voltam livres para `ligar_nf`; o casador do RM não as religa sozinho) e o motivo e a verdadeira ficam na auditoria.
 
 **Nota que não deve contar (`desconsiderar_nf`, issue #638).** Nota que continua ativa no RM mas não vale mais (cancelada na prefeitura e substituída, por exemplo). A operação não tem medição; o alvo é a nota:
 
@@ -751,7 +751,7 @@ Tudo numa transação: uma operação inválida recusa o arquivo inteiro e o rel
 - **`desfazer_recebimento`** (`motivo` e `fonte` obrigatórios). Recusa a recebida pela baixa do RM (o RM é a prova), a recebida à mão pelo administrador (não há caminho que desfaça esse registro), a medição com nota que tem baixa no RM, mesmo parcial (o que falta do título já segue a receber pela nota) e a obra sem o passo "Envio da nota". A medição volta a contar no a receber pelo valor dela.
 - **`registrar_recebimento`** (`data`, `motivo` e `fonte` obrigatórios; a `fonte` é o documento do pagamento). É o registro do recebimento à mão da tela, para quando o pagamento está provado fora do RM (a ordem bancária do órgão no portal da transparência, o extrato) e o RM não tem a baixa: só com `--usuario` do administrador, motivo de ao menos 10 caracteres, a data do pagamento (nunca depois de hoje nem antes da emissão de nota ligada), e grava a origem "manual". Vale como o da tela em toda leitura: a nota ligada sai do a receber e o título aberto fica em Administração › Conferência com o RM, como recebimento à mão sem baixa no RM. Só para a medição que espera o pagamento; a já recebida pelo corte, em lote ou pela carga volta antes pelo `desfazer_recebimento`. O `estado` com `novo: recebida` continua sendo o recebimento em lote, que não afirma pagamento: a nota ligada segue a receber pelo título.
 - **`encerrar_residuo_nf`** só vale para nota paga (todo título com baixa com valor); o título inteiro em aberto é dívida e é recusado. Grava quanto do que falta foi dado por encerrado (`notas_fiscais.residuo_encerrado_centavos`); os títulos e as baixas ficam como o RM os deu, e o que passar desse valor volta a aparecer. Acima de 1% do valor dos títulos o ensaio avisa. O título que o RM dá como baixado (baixa total) já não tem falta; se a baixa veio com mais de R$ 1,00 a menos, ele aparece em Administração › Conferência com o RM ("Baixadas por valor menor") até alguém conferir, e o mesmo ato o tira de lá (registra a conferência; não há falta a abater).
-- **`ligar_nf` com `valor`** liga só aquela parte da nota (`nf_alocacoes.partilhada`). Recusa: partes que passam do valor da nota, nota já ligada inteira a outra medição (desligue e religue com o valor de cada parte), medição com espelho. A parte que não cobre a medição pede `parcial: true`, como na nota inteira.
+- **`ligar_nf` com `valor`** liga só aquela parte da nota (`nf_alocacoes.partilhada`). Recusa: partes que passam do valor da nota, nota já ligada inteira a outra medição (desligue e religue com o valor de cada parte), nota já ligada a esta medição por outro valor (o mesmo valor sai como "já feito"), medição com espelho. A parte que não cobre a medição pede `parcial: true`, como na nota inteira.
 
 **Pedido gravado errado (`corrigir_pedido`, issue #863).** O pedido é a primeira planilha/carta enviada ao órgão (decisão do dono de 19/11/2026). O valor vai entre aspas, em texto brasileiro, como o cheio da medição (não a cota):
 
@@ -945,6 +945,9 @@ $env:DASH_DB_PATH = "C:\DashboardLotufo\dados\dashboard.db"
 .venv\Scripts\python -m app.cli legado remapear --usuario <e-mail do dono> --ensaio
 .venv\Scripts\python -m app.cli legado remapear --usuario <e-mail do dono>
 ```
+
+O remapeamento é um ato só: rodar de novo diz quando foi feito e não muda nada. O relatório lista cada medição que
+muda.
 
 Ensaio sobre a cópia da produção de 2026-09-22: 426 → protocolada, 0 previstas canceladas, 201 recebidas
 mantidas, `foreign_key_check` vazio.
@@ -1377,7 +1380,10 @@ de cada uma e procura a nota do RM que a pagou: coligada da entidade do contrato
 emitida de 15 dias antes a 120 dias depois do último protocolo, valor cheio da medição (uma nota, ou 2 a 3 do
 mesmo dia somando). Só liga quando a medição tem uma única opção e nenhuma nota dela serve a outra medição
 (regra `conciliacao_historica`, origem `detectado`); depois a regra normal marca `recebida` quem tem o título
-quitado, com a data da baixa. Roda uma vez, com backup antes, `--ensaio` e depois real.
+quitado, com a data da baixa. Roda uma vez, com backup antes, `--ensaio` e depois real; o relatório lista cada
+medição e a nota que liga. Rodada de novo, ela não religa a nota desligada à mão: essa volta só por quem confere o
+documento (`ligar_nf`). A nota desligada continua contando como opção: se há outra do mesmo valor, a medição segue em
+`ambiguas` e nenhuma das duas liga.
 
 `conciliacao antiga` faz o mesmo com as notas de jun/2021 a set/2024, lidas direto do RM pelas consultas
 **DASH12** (notas, igual à DASH10 sem o limite de 24 meses, faixa fixa `20210601` a `20241001`, sem o tomador) e
@@ -1394,7 +1400,8 @@ Deciolândia, BR-163) e medição cuja nota não bate com o valor protocolado.
 
 O faturado até o QDOP de 22/09/2026 conta como pago, menos o que o RM mostra em aberto.
 `python -m app.cli conciliacao corte --data 2026-09-22 --usuario <e-mail> [--ensaio]` fecha como `recebida`
-(sem data, motivo na auditoria) as medições do legado que continuam `protocolada` com protocolo até a data. O
+(sem data, motivo na auditoria) as medições do legado que continuam `protocolada` com protocolo até a data, e o
+relatório lista cada uma. A que teve o recebimento desfeito pela correção de cadastro fica de fora. O
 "a receber" da Diretoria soma as medições protocoladas e as cobranças do RM ainda não pagas que nenhuma medição
 em aberto representa (título com mais de R$ 1,00 faltando, na cota, idade pela emissão da nota). Liberado em `geral.yaml`
 (`diretoria.total_a_receber_liberado: true`). Ordem em produção: backup → `cadastro aplicar` →

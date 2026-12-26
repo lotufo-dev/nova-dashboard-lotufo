@@ -830,6 +830,127 @@ def test_carregar_medicoes_nf_fora_do_rm_avisa_e_ja_vinculada_recusa(tmp_path, m
     assert codigo == 0 and "NF 101 não vinculada (NF 101 não encontrada no RM)" in saida
 
 
+def test_ensaio_da_carga_diz_a_nota_que_a_gravacao_nao_liga_e_a_que_liga(tmp_path, monkeypatch, capsys):
+    """O ensaio confere a nota pela mesma regra da gravacao: diz a que nao liga, com o motivo, a que liga e a medicao
+    que ja' entra recebida pela baixa do RM; e mostra o que leu de cada linha nova."""
+    conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    _nf_no_rm(conn, 101, 9001, 41234566, 38000000, 0, 0)                            # um centavo a menos
+    _nf_no_rm(conn, 102, 9002, 1000001, 900001, 0, 0, centro="CC-OUTRA")            # sem o centro da obra
+    _nf_no_rm(conn, 103, 9003, 1000003, 900003, 900003, 1, "2025-08-10")            # paga
+    _nf_no_rm(conn, 104, 9004, 1000005, 900005, 0, 0)                               # em aberto
+    linhas = [CAB, "1;1;execucao;2025-04;;412.345,67;412.345,67;20/05/2025;e-mail;PROC-1;28/05/2025;101;boletim",
+              "2;2;execucao;2025-05;;10.000,01;;;;;;102;boletim", "3;3;execucao;2025-06;;10.000,03;;;;;;103;boletim",
+              "4;4;execucao;2025-07;;10.000,05;;;;;;104;boletim",
+              "6;6;execucao;2025-09;;10,03;;;;;;;boletim"]
+    antes = _foto(conn)
+    codigo, saida = _ensaio(tmp_path, linhas, capsys)
+    assert codigo == 0 and _foto(conn) == antes
+    assert ("lido: pedido R$ 412.345,67; aprovado R$ 412.345,67 em 20/05/2025; protocolo da nota em 28/05/2025; "
+            "processo PROC-1; NF 101") in saida
+    assert ("AVISO: NF 101 não liga (as notas somam R$ 412.345,66 e a medição vale R$ 412.345,67: falta nota no CSV); "
+            "a medição entra protocolada sem nota") in saida
+    assert "AVISO: NF 102 não liga (NF 102 é de outra obra no RM, pelo centro de custo)" in saida
+    assert "NF 103 liga (R$ 10.000,03); a medição entra recebida em 10/08/2025 (baixa no RM)" in saida
+    assert "NF 104 liga (R$ 10.000,05)\n" in saida
+    assert "0 linhas sem NF por janela, 0 com NF não encontrada, 2 com NF que não liga" in saida
+    # a gravacao faz o que o ensaio disse
+    codigo, saida = _gravar(capsys, _csv(tmp_path, [x + ";;" for x in linhas[1:]]))
+    assert codigo == 0, saida
+    assert [tuple(r) for r in conn.execute(
+        "SELECT m.numero, m.estado, m.recebida_em, n.numero FROM medicoes m LEFT JOIN nf_alocacoes a ON a.medicao_id=m.id "
+        "LEFT JOIN notas_fiscais n ON n.id=a.nota_id ORDER BY m.numero")] == [
+            (1, "protocolada", None, None), (2, "protocolada", None, None), (3, "recebida", "2025-08-10", "103"),
+            (4, "protocolada", None, "104"), (6, "planilha_enviada", None, None)]
+    # rodar de novo: a linha e' "igual", e o ensaio diz que a nota solta segue solta
+    _, saida = _ensaio(tmp_path, linhas[:2], capsys)
+    assert "igual" in saida and "AVISO: NF 101 não está ligada a esta medição, e a carga não liga nota em medição que já " \
+        "existe. Com esse número há: idmov 9001 (sem série, emissão 2025-05-28, R$ 412.345,66), sem medição. Confira no " \
+        "documento: se for desta medição, ligue com ligar_nf (corrigir-medicoes)" in saida
+
+
+def _corrigir_medicoes(tmp_path, capsys, *linhas):
+    arq = tmp_path / "correcao.yaml"
+    arq.write_text("\n".join(linhas) + "\n", "utf-8")
+    capsys.readouterr()
+    codigo = cli.main(["cadastro", "corrigir-medicoes", str(arq), "--usuario", "leo@l.com"])
+    assert codigo == 0, capsys.readouterr().out
+
+
+def test_ensaio_da_linha_que_ja_existe_diz_onde_a_nota_esta(tmp_path, monkeypatch, capsys):
+    """A linha de medicao que ja' existe nao liga nota. O ensaio parte da medicao da linha: calado se a nota ja' e'
+    dela; senao, diz onde esta' a nota, com o motivo de quem a desligou."""
+    conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    nid = _nf_no_rm(conn, 101, 9001, 1000001, 900001, 0, 0)
+    sem_nf = "2;2;execucao;2025-05;;10.000,01;;;;;;;boletim"
+    linha = "1;1;execucao;2025-04;;10.000,01;;;;;;101;boletim"
+    assert _gravar(capsys, _csv(tmp_path, [linha + ";;", sem_nf + ";;"]))[0] == 0
+    # ligada a esta medicao: nada a avisar, nem com outra nota de mesmo numero solta no RM
+    outra = _nf_no_rm(conn, 101, 9777, 5555, 5555, 0, 0)
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert "igual" in saida and "AVISO" not in saida
+    conn.execute("UPDATE notas_fiscais SET situacao='cancelada' WHERE id=?", (outra,))
+    conn.commit()
+    # em outra medicao: diz em qual
+    _, saida = _ensaio(tmp_path, [CAB, sem_nf.replace(";;boletim", ";101;boletim")], capsys)
+    nota = "idmov 9001 (sem série, emissão 2025-05-28, R$ 10.000,01)"
+    assert f"Com esse número há: {nota}, na medição 1 de execução (2025-04). Confira no documento\n" in saida
+    assert "ligar_nf" not in saida
+    # desligada desta pela correcao: o motivo vai junto (a nota pode ser de outra, ou ter saido por engano)
+    _corrigir_medicoes(tmp_path, capsys, "- {operacao: desligar_nf, medicao_id: 1, nf: 101, fonte: PDF da nota}")
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert (f"{nota}, desligada desta medição (Desfeita à mão: PDF da nota), sem medição. Confira no documento: se for "
+            "desta medição, ligue com ligar_nf") in saida
+    _corrigir_medicoes(tmp_path, capsys, "- {operacao: ligar_nf, medicao_id: 2, nfs: [101], fonte: PDF da nota}")
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert ("desligada desta medição (Desfeita à mão: PDF da nota), na medição 2 de execução (2025-05). Confira no "
+            "documento\n") in saida
+    # o vinculo que o RM desfez (nao uma pessoa) e a nota de volta: solta, pede o ligar_nf
+    conn.execute("DELETE FROM nf_alocacoes WHERE medicao_id=2")
+    conn.execute("UPDATE nf_alocacoes SET motivo_desfazer='NF excluída no RM' WHERE nota_id=?", (nid,))
+    conn.commit()
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert f"{nota}, sem medição. Confira no documento: se for desta medição, ligue com ligar_nf" in saida
+
+
+def test_ensaio_da_linha_que_ja_existe_diz_cada_nota_de_mesmo_numero(tmp_path, monkeypatch, capsys):
+    """O numero se repete no RM: a 101 desta obra e a de outra prefeitura. O ensaio diz onde esta' cada uma."""
+    conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    _nf_no_rm(conn, 101, 9777, 1000001, 900001, 0, 0)
+    linha = "1;1;execucao;2025-04;;10.000,01;;;;;;101;boletim"
+    assert _gravar(capsys, _csv(tmp_path, [linha + ";;"]))[0] == 0
+    _nf_no_rm(conn, 101, 9001, 1000001, 900001, 0, 0)            # a certa chega depois, e a correcao desliga a outra
+    _corrigir_medicoes(tmp_path, capsys, "- {operacao: desligar_nf, medicao_id: 1, nf: 101, fonte: NF de outra prefeitura}")
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert ("Com esse número há: idmov 9777 (sem série, emissão 2025-05-28, R$ 10.000,01), desligada desta medição (Desfeita "
+            "à mão: NF de outra prefeitura), sem medição; idmov 9001 (sem série, emissão 2025-05-28, R$ 10.000,01), sem "
+            "medição. Confira no documento: se for desta medição, ligue com ligar_nf") in saida
+    # a outra vai para a medicao dela: a certa segue a' vista, sem medicao
+    cid2 = conn.execute("SELECT id FROM contratos WHERE nome_curto='Obra Encerrada'").fetchone()[0]
+    m2 = _existente(conn, cid2, 3, "2025-05", 1000001, None)
+    conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem) "
+                 "SELECT ?, id, valor_centavos, 'manual' FROM notas_fiscais WHERE idmov=9777", (m2,))
+    conn.commit()
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert "na medição 3 de execução (2025-05) da obra" in saida and "; idmov 9001 (" in saida and "ligue com ligar_nf" in saida
+    # a que sobrou se liga pelo idmov que o ensaio disse, e o aviso some
+    _corrigir_medicoes(tmp_path, capsys, "- {operacao: ligar_nf, medicao_id: 1, nfs: [{idmov: 9001}], fonte: PDF da nota}")
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert "igual" in saida and "AVISO" not in saida
+
+
+def test_ensaio_da_medicao_reaberta_diz_a_nota_que_o_cancelamento_desligou(tmp_path, monkeypatch, capsys):
+    """Cancelar por engano desliga a nota, e reabrir manda usar `ligar_nf`: o ensaio da carga diz o mesmo."""
+    conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    _nf_no_rm(conn, 101, 9001, 1000001, 900001, 0, 0)
+    linha = "1;1;execucao;2025-04;;10.000,01;;;;;;101;boletim"
+    assert _gravar(capsys, _csv(tmp_path, [linha + ";;"]))[0] == 0
+    _corrigir_medicoes(tmp_path, capsys, "- {operacao: cancelar, medicao_id: 1, fonte: planilha antiga}")
+    _corrigir_medicoes(tmp_path, capsys, "- {operacao: reabrir, medicao_id: 1, fonte: cancelada por engano}")
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert "desligada desta medição (Desfeita à mão: " in saida and "se for desta medição, ligue com ligar_nf" in saida
+    assert "desatualizada" not in saida
+
+
 def test_carregar_medicoes_com_erro_ou_conflito_nao_grava_nada(tmp_path, monkeypatch, capsys):
     conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
     antes = _foto(conn)
@@ -1220,6 +1341,26 @@ def test_carregar_medicoes_nf_um_centavo_abaixo_da_medicao_nao_cobre(tmp_path, m
     codigo, saida = _gravar(capsys, _linha_nf(tmp_path, "101"))
     assert codigo == 0 and "falta nota no CSV" in saida, saida
     assert conn.execute("SELECT COUNT(*) FROM nf_alocacoes").fetchone()[0] == 0
+
+
+def test_carregar_medicoes_nf_maior_que_a_medicao_nao_liga_e_o_ensaio_diz(tmp_path, monkeypatch, capsys):
+    """A nota maior que a medicao e' sinal de nota de outra medicao (o numero trocado no arquivo): nao liga, nem por um
+    centavo, e a medicao nao entra recebida pela baixa dela."""
+    conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    _nf_no_rm(conn, 101, 9001, 300000001, 280000001, 280000001, 1, "2025-07-10")     # paga, da execucao
+    _nf_no_rm(conn, 102, 9002, 3000003, 2800003, 0, 0)                               # a do reajuste
+    _nf_no_rm(conn, 103, 9003, 41234568, 38000000, 38000000, 1, "2025-07-10")        # R$ 0,01 a mais
+    linhas = [CAB, "1;1;execucao;2025-04;;3.000.000,01;;;;;;102;x", "1;1;reajuste;2025-04;;30.000,03;;;;;;101;x",
+              "2;2;execucao;2025-05;;412.345,67;;;;;;103;x"]
+    _, saida = _ensaio(tmp_path, linhas, capsys)
+    aviso = ("AVISO: NF 101 não liga (as notas somam R$ 3.000.000,01, mais que a medição, que vale R$ 30.000,03: confira o "
+             "número da nota; se ela é mesmo desta medição, use ligar_nf depois da carga; se é de mais de uma, com o valor de "
+             "cada parte)")
+    assert aviso in saida and "AVISO: NF 103 não liga (as notas somam R$ 412.345,68, mais que a medição" in saida
+    codigo, saida = _gravar(capsys, _csv(tmp_path, [x + ";;" for x in linhas[1:]]))
+    assert codigo == 0 and "NF 101 não vinculada (as notas somam R$ 3.000.000,01, mais que a medição" in saida, saida
+    assert conn.execute("SELECT COUNT(*) FROM nf_alocacoes").fetchone()[0] == 0
+    assert {r[0] for r in conn.execute("SELECT estado FROM medicoes WHERE contrato_id=?", (cid,))} == {"protocolada"}
 
 
 def test_carregar_medicoes_nf_repetida_na_celula_nao_vincula_nem_quebra(tmp_path, monkeypatch, capsys):

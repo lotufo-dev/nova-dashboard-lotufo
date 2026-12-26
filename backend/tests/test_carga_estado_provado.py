@@ -124,3 +124,24 @@ def test_ensaio_pela_cli_diz_como_a_medicao_nova_entra(tmp_path, monkeypatch, ca
     assert "entra como: em análise no órgão (sem a data do envio)" in saida
     assert "entra como: aprovada, à espera da nota" in saida
     assert saida.count("entra como") == 2            # a protocolada entra como sempre entrou
+
+
+def test_pedido_do_reajuste_aceita_o_sinal_e_a_execucao_e_o_aprovado_dizem_por_que_nao(tmp_path, monkeypatch):
+    """Issue #589: so' o pedido do reajuste aceita valor negativo, na carga como na tela."""
+    conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    boa = "5;reajuste;2025-08;-1.000,01;;;;;02/09/2025;;;;carta de exemplo 5"
+    rel = carga_medicoes.ensaiar(conn, _csv(
+        tmp_path, boa, "6;execucao;2025-09;-1.000,01;;;;;02/10/2025;;;;carta de exemplo 6",
+        "7;reajuste;2025-10;-1.000,03;-1.000,03;20/11/2025;SMO;;;;;;boletim de exemplo 7",
+        "8;reajuste;2025-11;-12.34;;;;;02/12/2025;;;;carta de exemplo 8"))
+    assert [li["categoria"] for li in rel["linhas"]] == ["nova", "erro", "erro", "erro"]
+    assert "pedido -R$ 1.000,01" in rel["linhas"][0]["lido"]
+    assert [li["detalhe"] for li in rel["linhas"][1:]] == [
+        "valor pedido: Medição de execução não aceita valor negativo",
+        "valor aprovado: O aprovado não aceita valor negativo",
+        "valor pedido: '-12.34': Valor monetário inválido: use vírgula nos centavos, ex.: 1.234,56"]
+    arq = _csv(tmp_path, boa)
+    assert carga_medicoes.gravar(conn, _uid(conn), arq)["criadas"] == 1
+    m = _medicoes(conn, cid)[(5, "reajuste")]
+    assert (m["valor_protocolado_centavos"], m["estado"]) == (-100_001, "prevista")
+    assert carga_medicoes.gravar(conn, _uid(conn), arq)["totais"]["igual"] == 1

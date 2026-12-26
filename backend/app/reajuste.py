@@ -1098,8 +1098,11 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
             if k["situacao"] == "pleito_pendente":
                 quando = (f"faz aniversário em {aniv:%d/%m/%Y} (em {texto.dias(k['dias'])})" if k["dias"] >= 0
                           else f"fez aniversário em {aniv:%d/%m/%Y} (há {texto.dias(-k['dias'])})")
-                previsto = previstos.get((k["data_base_mes"], k["ciclo"]))
-                valor = (f"{dinheiro.format_brl(previsto)} previstos para o ciclo de {k['ciclo']}; "
+                # a previsao guarda o valor cheio; o aviso sai na lista de Obras, onde tudo e' na participacao da Lotufo
+                cheio = previstos.get((k["data_base_mes"], k["ciclo"]))
+                previsto = contratos.cota(cheio, c["percentual_direito_bp"])
+                base_do_valor = ", na participação da Lotufo" if previsto != cheio else ""
+                valor = (f"{dinheiro.format_brl(previsto)} previstos para o ciclo de {k['ciclo']}{base_do_valor}; "
                          if previsto is not None else "")
                 out.append({**_av.aviso("reajuste_pleito", "atencao" if k["dias"] >= 0 else "acao",
                                         f"data-base {base} {quando}; {valor}pleito de reajuste não enviado",

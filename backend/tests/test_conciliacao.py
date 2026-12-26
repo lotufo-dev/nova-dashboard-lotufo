@@ -1,8 +1,10 @@
 """Conciliacao dos recebidos do legado: nota do RM ligada a medicao antiga so' quando inequivoca."""
 import json
 
-from app import conciliacao, medicoes, sincronizacao_rm
-from tests.test_rm import _baixa, _medicao, _nf, _simulador, cid, conn  # noqa: F401 (fixtures)
+import pytest
+
+from app import cli, conciliacao, correcao_medicoes, medicoes, sincronizacao_rm
+from tests.test_rm import _baixa, _ligar, _medicao, _nf, _simulador, cid, conn  # noqa: F401 (fixtures)
 
 EMISSAO = "2025-04-10T00:00:00-04:00"
 PAGO = "2025-05-02T00:00:00-04:00"
@@ -206,3 +208,96 @@ def test_corte_com_a_execucao_fora_deixa_o_reajuste_absorvido_com_ela(conn, cid,
     rel = conciliacao.cortar(conn, 1, "2026-09-22", ensaio=False)
     assert (rel["fechadas"], rel["valor_centavos"]) == (1, 500_00)
     assert [medicoes.detalhe(conn, m)["estado"] for m in (ex, rj, antiga)] == ["protocolada", "protocolada", "recebida"]
+
+
+def _corrigir(conn, **op):
+    rel = correcao_medicoes.executar(conn, 1, [{"fonte": "documento de exemplo", **op}], ensaio=False)
+    assert rel["feitos"] == 1, rel
+
+
+def test_rodar_de_novo_nao_religa_a_nota_que_a_correcao_desligou(conn, cid, tmp_path):
+    """A nota desligada a' mao so' volta por quem confere o documento, aqui como no casador da rodada."""
+    mid = _medicao(conn, cid, 12, 500_01, comp="2025-03")
+    _carregar(conn, tmp_path, [_nf(100, 500.01, emissao=EMISSAO)], [])
+    rel = conciliacao.conciliar(conn, 1, ensaio=True)
+    assert len(rel["medicoes"]) == 1 and "medição 12 de execução (2025-03)" in rel["medicoes"][0]
+    assert "NF 0000000100" in rel["medicoes"][0] and "R$ 500,01" in rel["medicoes"][0], rel["medicoes"]
+    assert "recebida" not in rel["medicoes"][0]
+    assert conciliacao.conciliar(conn, 1, ensaio=False)["ligadas"] == 1
+    _corrigir(conn, operacao="desligar_nf", medicao_id=mid, nf=100)
+    rel = conciliacao.conciliar(conn, 1, ensaio=False)
+    assert (rel["ligadas"], rel["sem_nota"]) == (0, 1) and medicoes.detalhe(conn, mid)["notas"] == []
+
+
+@pytest.mark.parametrize("de_outra", [True, False], ids=["desligada de outra medicao", "desligada da propria medicao"])
+def test_nota_desligada_continua_contando_como_duvida(conn, cid, tmp_path, de_outra):
+    """Duas notas do mesmo valor: desligar uma a' mao nao faz da outra a unica opcao. Ligar por eliminacao daria a
+    medicao como recebida por uma nota que ninguem conferiu."""
+    mid = _medicao(conn, cid, 1, 500_01, comp="2025-03")
+    longe = _medicao(conn, cid, 9, 500_01, comp="2025-11")          # a janela dela nao alcanca as notas
+    conn.execute("UPDATE medicao_protocolos SET data='2025-12-02' WHERE medicao_id=?", (longe,))
+    conn.commit()
+    _carregar(conn, tmp_path, [_nf(501, 500.01, emissao=EMISSAO), _nf(502, 500.01, emissao=EMISSAO)],
+              [_baixa(9, 502, 460.0, 460.0, 1, PAGO)])
+    assert conciliacao.conciliar(conn, 1, ensaio=True)["ambiguas"] == 1
+    alvo = longe if de_outra else mid
+    _ligar(conn, alvo, 501)
+    _corrigir(conn, operacao="desligar_nf", medicao_id=alvo, nf=501)
+    rel = conciliacao.conciliar(conn, 1, ensaio=False)
+    assert (rel["ligadas"], rel["ambiguas"], rel["medicoes"]) == (0, 1, []), rel
+    m = medicoes.detalhe(conn, mid)
+    assert (m["estado"], m["notas"]) == ("protocolada", [])
+
+
+def test_nota_antiga_nao_liga_por_eliminacao_da_que_a_correcao_desligou(conn, cid, tmp_path):
+    """Nas notas antigas do RM, a que ja' entrou no banco e foi desligada a' mao tambem segue como opcao."""
+    emissao = "2023-04-12T00:00:00-04:00"
+    mid = _medicao(conn, cid, 3, 800_01, comp="2023-03")
+    primeira, outra = _nf(200, 800.01, emissao=emissao), _nf(201, 800.01, emissao=emissao)
+    assert conciliacao.conciliar(conn, 1, ensaio=False, antigas=([primeira], []))["ligadas"] == 1
+    _corrigir(conn, operacao="desligar_nf", medicao_id=mid, nf=200)
+    rel = conciliacao.conciliar(conn, 1, ensaio=False, antigas=([primeira], []))
+    assert (rel["ligadas"], rel["sem_nota"]) == (0, 1), rel
+    rel = conciliacao.conciliar(conn, 1, ensaio=False, antigas=([primeira, outra], []))
+    assert (rel["ligadas"], rel["ambiguas"]) == (0, 1), rel
+    assert [r[0] for r in conn.execute("SELECT idmov FROM notas_fiscais")] == [200]
+
+
+def test_ensaio_da_conciliacao_diz_qual_medicao_vira_recebida(conn, cid, tmp_path):
+    for numero, valor in ((1, 500_01), (2, 700_03)):
+        _medicao(conn, cid, numero, valor, comp="2025-03")
+    _carregar(conn, tmp_path, [_nf(501, 500.01, emissao=EMISSAO), _nf(502, 700.03, emissao=EMISSAO)],
+              [_baixa(9, 502, 640.0, 640.0, 1, PAGO)])
+    rel = conciliacao.conciliar(conn, 1, ensaio=True)
+    assert (rel["ligadas"], rel["recebidas"]) == (2, 1)
+    assert [x.partition(" ← ")[2] for x in rel["medicoes"]] == [
+        "NF 0000000501 (R$ 500,01)", f"NF 0000000502 (R$ 700,03); recebida em {PAGO[8:10]}/{PAGO[5:7]}/{PAGO[:4]}"]
+
+
+def test_corte_de_novo_nao_fecha_a_medicao_com_recebimento_desfeito(conn, cid, tmp_path, capsys):
+    desfeita, outra = _medicao(conn, cid, 1, 500_01, comp="2025-03"), _medicao(conn, cid, 2, 700_03, comp="2025-04")
+    rel = conciliacao.cortar(conn, 1, "2026-09-22", ensaio=True)
+    assert rel["fechadas"] == 2 and ["medição 1 de execução (2025-03)" in x for x in rel["medicoes"]] == [True, False]
+    assert conciliacao.cortar(conn, 1, "2026-09-22", ensaio=False)["fechadas"] == 2
+    for mid in (desfeita, outra):
+        _corrigir(conn, operacao="desfazer_recebimento", medicao_id=mid, motivo="a carta de cobrança ainda a cobra")
+    nova = _medicao(conn, cid, 3, 900_01, comp="2025-05")
+    rel = conciliacao.cortar(conn, 1, "2026-09-22", ensaio=False)
+    assert (rel["fechadas"], rel["recebimento_desfeito"]) == (1, 2)
+    assert [medicoes.detalhe(conn, m)["estado"] for m in (desfeita, outra, nova)] == ["protocolada", "protocolada", "recebida"]
+    assert cli.main(["conciliacao", "corte", "--data", "2026-09-22", "--ensaio", "--usuario", conn.execute(
+        "SELECT email FROM usuarios WHERE id=1").fetchone()[0]]) == 0
+    saida = capsys.readouterr().out
+    assert "2 ficam fora: o recebimento delas foi desfeito pela correção de cadastro" in saida
+    assert [x.split(": ")[1] for x in saida.splitlines() if "fica fora " in x] == [
+        "medição 1 de execução (2025-03)", "medição 2 de execução (2025-04)"]
+
+
+def test_corte_le_a_data_sem_hifen_como_a_mesma_data(conn, cid, tmp_path):
+    antiga = _medicao(conn, cid, 1, 500_01, comp="2025-03")
+    depois = _medicao(conn, cid, 2, 700_03, comp="2025-04")
+    conn.execute("UPDATE medicao_protocolos SET data='2026-12-20' WHERE medicao_id=?", (depois,))
+    conn.commit()
+    rel = conciliacao.cortar(conn, 1, "20260922", ensaio=False)
+    assert (rel["data"], rel["fechadas"]) == ("2026-09-22", 1)
+    assert [medicoes.detalhe(conn, m)["estado"] for m in (antiga, depois)] == ["recebida", "protocolada"]
