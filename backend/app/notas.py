@@ -27,8 +27,11 @@ def _espelho_vigente(conn, medicao_id) -> dict | None:
 
 
 def _alocadas(conn, medicao_id) -> list[dict]:
-    return [dict(r) for r in conn.execute("""
-        SELECT n.*, a.id AS alocacao_id, a.valor_alocado_centavos FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id
+    """As notas ligadas a' medicao. A conferencia gravada e' a do espelho da medicao em que o PDF esta': na nota cujo PDF
+    ficou em outra (movida pela correcao de cadastro, ou repartida entre medicoes) ela nao vale aqui e vem vazia."""
+    return [{**dict(r), "conferencia": r["conferencia"] if r["pdf_em"] in (None, medicao_id) else None} for r in conn.execute("""
+        SELECT n.*, a.id AS alocacao_id, a.valor_alocado_centavos, d.medicao_id AS pdf_em
+        FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id LEFT JOIN medicao_documentos d ON d.id=n.documento_id
         WHERE a.medicao_id=? AND a.desfeita_em IS NULL ORDER BY n.emissao, n.id""", (medicao_id,))]
 
 
@@ -506,7 +509,9 @@ def _vincular(conn, usuario, m: dict, nota_id: int, lida: dict) -> list[dict]:
     valor exato, senao municipio + natureza) ou contra o valor da medicao, grava a conferencia, fecha se completa.
     A saida e' procurada DEPOIS de alocar, pelo `nota_id`: e' a unica fonte de verdade do casamento nota x saida."""
     from app import sincronizacao_rm   # import local: sincronizacao_rm importa notas
-    ja = conn.execute("SELECT medicao_id FROM nf_alocacoes WHERE nota_id=? AND desfeita_em IS NULL", (nota_id,)).fetchone()
+    # a nota repartida (docs/adr/0005) esta' em mais de uma medicao: vale o vinculo com esta
+    ja = conn.execute("SELECT medicao_id FROM nf_alocacoes WHERE nota_id=? AND desfeita_em IS NULL ORDER BY medicao_id=? DESC",
+                      (nota_id, m["id"])).fetchone()
     if ja is None:
         # Decisao de 17/11/2026 (docs/adr/0006): na medicao ja' RECEBIDA, a nota do PDF liga para quem administra, sem
         # mudar o estado nem a data do recebimento; o vinculo fica na auditoria com quem fez e `estado_medicao`. Antes
@@ -964,8 +969,9 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
     for r in conn.execute("""
         SELECT n.id AS nota_id, n.numero_int AS numero, n.conferencia, n.validada_em, a.medicao_id, m.contrato_id
         FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL
-        JOIN medicoes m ON m.id=a.medicao_id
+        JOIN medicoes m ON m.id=a.medicao_id LEFT JOIN medicao_documentos d ON d.id=n.documento_id
         WHERE n.conferencia IS NOT NULL AND n.conferencia <> '[]' AND (n.justificativa IS NULL OR n.justificativa='')
+          AND (d.id IS NULL OR d.medicao_id=a.medicao_id)      -- a conferencia e' a da medicao do PDF (`_alocadas`)
           AND m.estado NOT IN ('cancelada','desistida','recebida')"""):
         difs = json.loads(r["conferencia"])
         if r["validada_em"]:

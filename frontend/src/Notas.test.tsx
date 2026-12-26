@@ -213,6 +213,15 @@ describe("Notas: a tabela das notas esperadas", () => {
     expect(within(sem).queryByRole("button", { name: /Anexar o PDF/ })).toBeNull();
   });
 
+  it("sem espelho, a nota ligada sem o PDF também mostra “falta o PDF” e o Anexar no passo feito", async () => {
+    const semEspelho = { ...DADOS, esperadas: [], faltam: 0, notas: [nota({ numero: "2288", documento_id: null, leitura: null, confirmacao: "confirmada" })] };
+    api.mockResolvedValueOnce(semEspelho);
+    montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar feito aoMudar={() => {}} />);
+    const linha = within(await screen.findByRole("table")).getAllByRole("row")[0];
+    expect(within(linha).getByText("falta o PDF")).toBeTruthy();
+    expect(within(linha).getByRole("button", { name: "Anexar o PDF da Nota 2288" })).toBeTruthy();
+  });
+
   it("a nota justificada mostra o selo e o texto, sem o campo", async () => {
     api.mockResolvedValueOnce(comNota({ ...ISS_DIVERGE, justificativa: "Alíquota nova do município" }));
     montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);

@@ -433,7 +433,10 @@ def notas_da_medicao(conn, medicao_id: int) -> list[dict]:
 
     Issue #514 (passo Pagamento): `falta_centavos` e' o que falta receber, titulo a titulo, contra os TITULOS
     (liquidos), nunca contra o bruto da NF; `da_lotufo` diz se a nota e' da coligada da Lotufo (em consorcio a
-    medicao tambem tem a fatura do consorcio, valor cheio, de outra coligada: ela nao entra na cota)."""
+    medicao tambem tem a fatura do consorcio, valor cheio, de outra coligada: ela nao entra na cota).
+
+    `documento_id`: o PDF da nota NESTA medicao. O da nota movida pela correcao de cadastro ficou na outra: aqui falta o
+    PDF (o envio diz o mesmo), salvo se outro PDF da mesma nota ja' esta' nela."""
     from app import notas as _notas   # import local: notas importa medicoes, que importa este modulo
     lotufo = _notas._coligada_lotufo(conn)
     # issue #556: `da_cota` = a nota atende a uma saida da Lotufo do espelho vigente (o mesmo casamento de
@@ -445,9 +448,15 @@ def notas_da_medicao(conn, medicao_id: int) -> list[dict]:
     for r in conn.execute("""
             SELECT a.id AS alocacao_id, a.valor_alocado_centavos, a.origem, a.confianca, a.regra, a.partilhada,
                    n.id AS nota_id, n.coligada, n.idmov, n.numero, n.serie, n.emissao, n.valor_centavos, n.situacao,
-                   n.origem AS origem_nota, n.confirmacao, n.documento_id, n.valor_pdf_centavos, n.conferencia,
+                   n.origem AS origem_nota, n.confirmacao, n.valor_pdf_centavos,
+                   CASE WHEN pdf.id IS NULL OR pdf.medicao_id=a.medicao_id THEN n.conferencia END AS conferencia,
+                   CASE WHEN pdf.medicao_id=a.medicao_id THEN pdf.id ELSE (
+                       SELECT MAX(d.id) FROM medicao_documentos d WHERE d.medicao_id=a.medicao_id AND d.tipo_doc IN ('nfs','nf')
+                       AND d.consorciada IS pdf.consorciada AND pdf.id IS NOT NULL
+                       AND LTRIM(TRIM(d.numero_nf),'0')=LTRIM(TRIM(n.numero),'0')) END AS documento_id,
                    n.justificativa, n.leitura, n.municipio, n.validada_em
             FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id
+            LEFT JOIN medicao_documentos pdf ON pdf.id=n.documento_id
             WHERE a.medicao_id=? AND a.desfeita_em IS NULL ORDER BY n.emissao, n.id""", (medicao_id,)):
         d = dict(r)
         d["conferencia"] = json.loads(d["conferencia"] or "[]")

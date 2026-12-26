@@ -5,9 +5,11 @@ import json
 
 import pytest
 
-from app import db, diretoria, fechamento, medicoes, sincronizacao_rm
+from app import db, diretoria, fechamento, medicoes, notas, sincronizacao_rm
+from tests.conftest import _pdf_com_texto
 from tests.test_correcao_medicoes import _ativas, _estado, _ligar, _medicao, _nota, _rodar, cenario  # noqa: F401
 from tests.test_db import _aplicar, _banco_antes_de
+from tests.test_notas import _texto  # noqa: F401  (fixture)
 
 ARQUIVO = "093_nota_partilhada.sql"
 A, B, NOTA = 100_001, 200_002, 300_003          # a nota fatura as duas medicoes, ao centavo
@@ -66,6 +68,29 @@ def test_ligar_nf_aceita_a_mesma_nota_em_duas_medicoes_pelo_valor_de_cada_parte(
     assert [(n["partilhada"], n["valor_vinculo_centavos"], n["valor_centavos"]) for n in medicoes.detalhe(c, a)["notas"]] == [
         (True, A, NOTA)]
     assert sincronizacao_rm.reconciliacao(c)["divergencias"] == []
+
+
+def test_o_pdf_da_nota_partilhada_entra_nas_duas_medicoes(cenario, _texto):  # noqa: F811
+    """Cada medicao leva o PDF ao orgao no seu e-mail: a que nao o tem pede o arquivo, e ele entra nela sem sair da outra."""
+    c, cid, uid = cenario
+    a, b, nid = _duas(c, cid, uid)
+    usuario = {"id": uid, "email": "leo@l.com"}
+    emissao = c.execute("SELECT emissao FROM notas_fiscais WHERE id=?", (nid,)).fetchone()[0]
+
+    def anexar(mid):
+        _texto("leiaute desconhecido")
+        r = notas.anexar_pdf(c, usuario, mid, _pdf_com_texto("nota 856"), "NFS 856.pdf")
+        assert notas.registrar_manual(c, usuario, mid, r["documento_id"], 856, emissao, NOTA)["nota_id"] == nid
+        return r["documento_id"]
+
+    def documento(mid):
+        return medicoes.detalhe(c, mid)["notas"][0]["documento_id"]
+    na_a = anexar(a)
+    assert (documento(a), documento(b)) == (na_a, None)
+    na_b = anexar(b)
+    assert (documento(a), documento(b)) == (na_a, na_b)
+    assert [(n["partilhada"], n["valor_vinculo_centavos"]) for m in (a, b) for n in medicoes.detalhe(c, m)["notas"]] == [
+        (True, A), (True, B)]
 
 
 def test_as_partes_somam_no_maximo_o_valor_da_nota(cenario):

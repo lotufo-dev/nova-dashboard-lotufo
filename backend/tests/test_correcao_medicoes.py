@@ -212,6 +212,41 @@ def test_a_nota_desligada_sai_do_envio_e_a_religada_volta(cenario, _texto, obra)
     assert _vao(c, m6) == [] and "NFS 3200.pdf" in _vao(c, m5)
 
 
+def _passo_notas(c, mid):
+    """[(numero, documento, diferencas)] como o passo Notas recebe (a tela so' oferece "Anexar" sem documento)."""
+    from app import api_notas
+    return [(int(n["numero"]), n["documento_id"], n["conferencia"]) for n in api_notas.listar(mid, None, c)["notas"]]
+
+
+def test_a_nota_movida_pela_correcao_pede_o_pdf_na_medicao_certa(cenario, _texto):  # noqa: F811
+    """docs/runbook.md: `desligar_nf` numa medicao e `ligar_nf` na outra. O PDF fica na medicao em que foi solto: na certa, o
+    passo Notas pede o arquivo e nada repete a conferencia feita com o espelho da outra. Solto la', vai com ela. De volta a'
+    primeira, vale o PDF que ja' estava nela."""
+    c, _, uid = cenario
+    usuario, [(m5, s5), (m6, s6)] = _duas_medicoes_com_espelho(c, uid, "Obra Própria")
+    certa = _soltar(c, usuario, m5, _texto, s5, 3106)
+    errada = _soltar(c, usuario, m5, _texto, s6, 3200)
+    assert notas.divergencias_da_medicao(c, m5)
+
+    def mover(de, para):
+        rel = _rodar(c, uid, [
+            {"operacao": "desligar_nf", "medicao_id": de, "nf": 3200, "coligada": 1, "fonte": "NF da outra medição"},
+            {"operacao": "ligar_nf", "medicao_id": para, "nfs": [3200], "coligada": 1, "parcial": True, "forcar_centro": True,
+             "fonte": "NF da outra medição"}])
+        assert rel["feitos"] == 2, rel
+    mover(m5, m6)
+    assert _passo_notas(c, m6) == [(3200, None, [])] and _vao(c, m6) == []
+    assert notas.divergencias_da_medicao(c, m6) == [] and notas.a_validar(c, m6) == []
+    assert not [x for x in notas.avisos(c) if x["tipo"] == "nota_divergente"]
+    assert [n["situacao"] for x in notas.do_contrato(c, medicoes.detalhe(c, m6)["contrato_id"]) if x["medicao_id"] == m6
+            for n in x["notas"]] == ["aguardando_rm"]
+    novo = _soltar(c, usuario, m6, _texto, s6, 3200)
+    assert _passo_notas(c, m6) == [(3200, novo["documento_id"], [])] and _vao(c, m6) == ["NFS 3200.pdf"]
+    mover(m6, m5)
+    assert {n: d for n, d, _ in _passo_notas(c, m5)} == {3106: certa["documento_id"], 3200: errada["documento_id"]}
+    assert "NFS 3200.pdf" in _vao(c, m5) and notas.a_validar(c, m5)
+
+
 def test_a_nota_do_rm_desligada_tambem_sai_do_envio_depois_de_ir_para_a_medicao_certa(cenario, _texto):  # noqa: F811
     """Com a nota ja' no RM, solta-la na medicao certa leva o documento dela para la': o PDF daqui continua fora."""
     c, _, uid = cenario
