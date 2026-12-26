@@ -238,9 +238,10 @@ export default function EnvioNotaTa({ envios: lista, envio, erro = "", medicaoId
   const [escolhido, setEscolhido] = useState<string | null>(null);
   const [lendo, setLendo] = useState(false);
   const reler = () => { setLendo(true); void resto.recarregarEnvios().finally(() => setLendo(false)); };
-  const falha = erro && <Falha titulo={`Não foi possível ${envios?.length ? "atualizar" : "ler"} o envio da nota.`} aoTentar={reler} tentando={lendo}>{erro}</Falha>;
 
-  if (falha && !envios?.length) return <>{children(falha, null)}</>;
+  if (erro && !envios?.length) {
+    return <>{children(<Falha titulo="Não foi possível ler o envio da nota." aoTentar={reler} tentando={lendo}>{erro}</Falha>, null)}</>;
+  }
   if (envios === null) return <>{children(<Carregando rotulo="Lendo o envio da nota…" />, null)}</>;
   if (envios.length === 0) {
     return <>{children(<Nota>Esta medição não aparece em Notas a enviar: confira se a obra tem o órgão no cadastro.</Nota>, null)}</>;
@@ -261,15 +262,15 @@ export default function EnvioNotaTa({ envios: lista, envio, erro = "", medicaoId
     </div>
   );
   return (
-    <UmEnvio key={atual.chave} envio={atual} todos={envios} medicaoId={medicaoId ?? atual.medicao_ids[0]} seletor={<>{falha}{seletor}</>} {...resto}>
+    <UmEnvio key={atual.chave} envio={atual} todos={envios} medicaoId={medicaoId ?? atual.medicao_ids[0]} seletor={seletor} erroDaLista={erro} {...resto}>
       {children}
     </UmEnvio>
   );
 }
 
-function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoDocs, recarregarEnvios, aoAnexarItem, aoMudar, pronta,
+function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEditar, versaoDocs, recarregarEnvios, aoAnexarItem, aoMudar, pronta,
   aoSemAOutra, aoIrNotas, comSiga = false, children }: Omit<Props, "envios" | "envio" | "erro" | "medicaoId"> & {
-  envio: Envio; todos: Envio[]; medicaoId: number; seletor: ReactNode;
+  envio: Envio; todos: Envio[]; medicaoId: number; seletor: ReactNode; erroDaLista: string;
 }) {
   const pid = envio.protocolo_id;
   const base = useId();
@@ -1005,8 +1006,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
           <ProgressoEnvio andamento={andamento ?? envio.envio_andamento ?? null} />
         </Aviso>
       )}
-      {erroDet && <Falha titulo={`Não foi possível ${det ? "atualizar" : "abrir"} o envio.`} aoTentar={() => void agir("ler", async () => { await carregar(); })}
-        tentando={fazendo === "ler"}>{erroDet}</Falha>}
+      {(erroDaLista || erroDet) && <Falha titulo={`Não foi possível ${det ? "atualizar" : "abrir"} o envio.`} tentando={fazendo === "ler"}
+        aoTentar={() => void agir("ler", async () => { if (erroDaLista) await recarregarEnvios(); await carregar(); })}>{erroDaLista || erroDet}</Falha>}
       {recusaDe("abrir")}
       {aviso && <Aviso tom="info" linha papel="status">{aviso}</Aviso>}
       {pendencias.length > 0 && <span className="k-so-leitor" id={`${base}-falta`}>Falta: {pendencias.join("; ")}</span>}

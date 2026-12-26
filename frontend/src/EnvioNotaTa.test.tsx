@@ -1291,7 +1291,13 @@ describe("Envio da nota no kit", () => {
     fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "Escrito pela pessoa" } });
     rerender(passo([], "Servidor reiniciando"));
     expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Escrito pela pessoa");
-    expect(screen.getByRole("alert").textContent).toContain("Não foi possível atualizar o envio da nota.");
+    // um aviso so', mesmo com a previa tambem sem se ler, e o Tentar novamente le as duas
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível atualizar o envio.");
+    const antes = lidos();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(recarregarEnvios).toHaveBeenCalledTimes(2);
+    await act(async () => ler());
+    expect(lidos()).toBe(antes + 1);
     expect(screen.queryByText(/não aparece em Notas a enviar/)).toBeNull();
     // o que se guardou e' desta medicao: na de outra, so' a falha
     rerender(passo([], "Servidor reiniciando", 99));
