@@ -1,12 +1,13 @@
 """Issue #996: a nota (PDF) da resposta do faturamento ao e-mail do espelho, lida e conferida com o espelho, e o
 "Validar" do passo Notas com a regra dos tres grupos (decisao do dono de 09/12/2026)."""
+import datetime
 import json
 import threading
 
 import pytest
 
-from app import (db, espelho, espelhos, frc, leitura_nfse, medicoes, notas, notas_envio, protocolo, respostas_orgao,
-                 sino, sincronizacao_rm)
+from app import (api_inicio, db, espelho, espelhos, fila_medicoes, frc, leitura_nfse, medicoes, medicoes_mes, notas,
+                 notas_envio, protocolo, respostas_orgao, sino, sincronizacao_rm)
 from tests import ficticios
 from tests.test_notas import PDF, _nota_como, _texto, conn, integra, usuario  # noqa: F401
 
@@ -736,3 +737,64 @@ def test_pdf_anexado_por_outra_leitura_no_meio_nao_vira_nao_casa(conn, integra, 
     (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
     (doc,) = conn.execute("SELECT id, medicao_id FROM medicao_documentos WHERE tipo_doc='nfs'").fetchall()
     assert (pdf["medicao_id"], pdf["documento_id"], pdf["motivo"]) == (mid, doc["id"], respostas_orgao.JA_ANEXADA)
+
+
+# --- a vez de quem age enquanto a nota espera o "Validar" -----------------------------------------------------------
+
+HOJE = datetime.date(2026, 7, 14)        # terca-feira
+
+
+def _da_vez(conn, mid):
+    """(passo, com quem, ato, parada desde) da medicao na Fila, na fila do quadro, no Mes e na pagina da medicao."""
+    competencia = conn.execute("SELECT competencia FROM medicoes WHERE id=?", (mid,)).fetchone()[0]
+    por_vista = [fila_medicoes.lista(conn, HOJE)["grupos"], fila_medicoes.fila(conn, HOJE, competencia)["grupos"],
+                 medicoes_mes.mes(conn, HOJE, competencia)["grupos"]]
+    linhas = [next(x for g in grupos for x in g["linhas"] if mid in (x["medicao_ids"] or [])) for grupos in por_vista]
+    linhas += [x for x in api_inicio.andamento(linhas[0]["contrato_id"], None, None, conn) if x["id"] == mid]
+    assert len(linhas) == 4
+    # o "Anexar PDF da nota" da linha do faturamento parada e' so' da Fila e do Mes
+    lidas = {(x["passo"]["nome"], x["com_quem"], x["acao"] if x["com_quem"] == "lotufo" else None, x["parada"]["desde"])
+             for x in linhas}
+    assert len(lidas) == 1, lidas       # as quatro telas dizem o mesmo
+    return lidas.pop()
+
+
+def test_nota_que_espera_o_validar_poe_a_medicao_com_a_lotufo(conn, integra, _texto, sim):
+    """O espelho foi ao faturamento em 01/07 e as notas chegaram: falta o nosso "Validar", e nenhuma tela diz que a vez
+    e' do faturamento. Conta do dia em que a nota chegou. Validada, segue para o Envio da nota."""
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    _envio_do_espelho(conn, mid)
+    conn.execute("UPDATE envios SET enviado_em='2026-07-01 14:00:00'")
+    conn.commit()
+    assert _da_vez(conn, mid) == ("Notas", "faturamento", None, "2026-07-01")
+    _texto(_nota_como(saidas[1], 3102))
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    # chegou as 01:00 UTC do dia 11: dia 10 em Cuiaba
+    conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-11 01:00:00' WHERE nome='NFS 3102.pdf'")
+    conn.commit()
+    assert notas.faltam(conn, mid) == 0
+    assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-10")
+    notas.validar(conn, U, mid)
+    assert _da_vez(conn, mid)[:3] == ("Envio da nota", "lotufo", "enviar_nota")
+
+
+def test_nota_que_espera_o_validar_depois_da_nota_emitida_volta_ao_passo_notas(conn, integra, _texto, sim):
+    """O RM fechou as notas e o PDF da resposta chegou depois: o envio esta' travado ate' o "Validar", e o ato das telas
+    e' ele, no passo Notas, como na pagina da medicao."""
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    texto = _nota_como(saidas[1], 3102)
+    nid = conn.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, origem) "
+                       "VALUES (1, 7001, '000003102', 3102, ?, ?, 'rm')",
+                       (leitura_nfse.ler(texto)["emissao"], saidas[1]["valor"])).lastrowid
+    conn.commit()
+    sincronizacao_rm.alocar(conn, None, nid, mid, "manual", None, "teste")
+    assert _da_vez(conn, mid)[:3] == ("Envio da nota", "lotufo", "enviar_nota")
+    _envio_do_espelho(conn, mid)
+    _texto(texto)
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    assert _estado(conn, mid) == "nota_emitida"
+    assert _da_vez(conn, mid)[:3] == ("Notas", "lotufo", "validar_nota")

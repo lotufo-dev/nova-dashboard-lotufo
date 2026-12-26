@@ -9,7 +9,7 @@ import type { PassoDaBarra } from "./BarraDePassos";
 
 export type ComQuem = "lotufo" | "faturamento" | "orgao";
 /** O ato de quem opera no passo da vez; nulo quando a vez e' do faturamento ou do orgao. */
-export type Acao = "corrigir_reenviar" | "enviar_planilha" | "enviar_revisao" | "registrar_boletim" | "gerar_espelho" | "enviar_espelho" | "enviar_nota" | "atender_pedido";
+export type Acao = "corrigir_reenviar" | "enviar_planilha" | "enviar_revisao" | "registrar_boletim" | "gerar_espelho" | "enviar_espelho" | "validar_nota" | "enviar_nota" | "atender_pedido";
 
 /** Pedido e aprovado no valor cheio da medicao, e a diferenca entre eles pela regra do Fechamento: os dois lados so'
  *  das medicoes com os dois valores (nulos quando nenhuma tem), o corte e, so' na linha, o que ficou acima. */
@@ -52,7 +52,7 @@ export const ROTULO_COM_QUEM: Record<ComQuem, string> = {
 /** O texto do botao do proximo passo, para quem opera. */
 export const ROTULO_DA_ACAO: Record<Acao, string> = {
   corrigir_reenviar: "Corrigir e reenviar", enviar_planilha: "Enviar planilha", enviar_revisao: "Enviar revisão", registrar_boletim: "Registrar boletim", gerar_espelho: "Gerar espelho",
-  enviar_espelho: "Enviar espelho", enviar_nota: "Enviar a nota", atender_pedido: "Atender pedido",
+  enviar_espelho: "Enviar espelho", validar_nota: "Validar a nota", enviar_nota: "Enviar a nota", atender_pedido: "Atender pedido",
 };
 /** A ancora da pagina da medicao onde o ato se faz: o passo da vez; o pedido do orgao (#957), as respostas. */
 export function secaoDoAto(acao: string | null, passo: number): string {

@@ -441,7 +441,8 @@ _Avoid_: pendente, enviada e aprovada como situações da lista (saíram com a #
 Quem tem de agir na medição, pelo passo da vez: a Lotufo (planilha e carta, espelhos, envio da nota), o faturamento
 (emissão da nota) ou o órgão (análise e pagamento). Na MT-PAR, o passo do boletim fica com a Lotufo enquanto nada foi
 ao órgão. Com pedido do órgão em aberto, a medição fica com a Lotufo em qualquer passo. A revisão da planilha e carta
-registrada e ainda não enviada devolve a medição ao passo Planilha e carta, com a Lotufo, contando do dia da revisão.
+registrada e ainda não enviada devolve a medição ao passo Planilha e carta, com a Lotufo, contando do dia da revisão. A nota que já chegou e espera o "Validar" também: passo Notas, com a Lotufo,
+contando do dia em que ela chegou.
 
 _Avoid_: responsável (é uma pessoa; aqui é a Lotufo, o faturamento ou o órgão)
 

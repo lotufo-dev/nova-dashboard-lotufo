@@ -98,7 +98,7 @@ class _Contexto:
         self.sem_fluxo = medicoes.sem_fluxo(conn)
         self.pedidos = fila_medicoes.pedidos(conn)      # #957: pedido do orgao em aberto, com a Lotufo
         self.reenvios = planilha_envio.a_reenviar(conn)
-        self.revisoes = planilha_envio.revisoes_a_enviar(conn)
+        self.voltas = medicoes.voltas_de_passo(conn)
 
     def medicoes_de(self, competencias) -> tuple[list[dict], set[int]]:
         """As medicoes das competencias, sem as com baixa, e as obras que tem medicao com baixa nelas: a baixada nao
@@ -113,7 +113,7 @@ class _Contexto:
                 {cid for cid, comp in self.baixas_na if comp in competencias})
 
     def passo(self, m: dict) -> int:
-        return medicoes.passo_da_vez(m, self.passos_de(m), self.revisoes)
+        return medicoes.passo_da_vez(m, self.passos_de(m), self.voltas)
 
     def entra_como_nao_iniciada(self, o: dict, competencia: str) -> bool:
         inicio = self.inicio.get(o["id"])
@@ -174,6 +174,7 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
     m = min(ms, key=ctx.passo)
     n = ctx.passo(m)
     pedido = any(x["id"] in ctx.pedidos for x in ms)
+    nota = fila_medicoes.nota_a_validar(ms, ctx.voltas)
     # #957: o pedido do orgao reabre a medicao ate' o Pagamento (a recebida nao tem passo da vez)
     aberta = (fila_medicoes.PASSO_PLANILHA <= n < fila_medicoes.PASSO_PAGAMENTO
               or (pedido and fila_medicoes.PASSO_PLANILHA <= n <= fila_medicoes.PASSO_PAGAMENTO))
@@ -182,7 +183,7 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
     # com pedido aberto, o tempo parado conta do dia do pedido (a mesma leitura da Fila)
     parada = fila_medicoes.parada_do_pedido([x["id"] for x in ms], ctx.pedidos, ctx.hoje) or parada
     dias = parada["dias_uteis"] if parada else None
-    com_quem = fila_medicoes.com_quem(n, m["estado"], pedido) if aberta else None
+    com_quem = fila_medicoes.com_quem(n, m["estado"], pedido, nota) if aberta else None
     protocolo = None
     if etapa == "protocolado":
         desde = etapas.get("protocolado", {}).get("data") or (parada or {}).get("desde")
@@ -200,7 +201,7 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
             "etapa": etapa, "etapas": etapas,
             "passo": {"numero": n, "nome": medicoes.PASSOS[n - 1]} if aberta else None,
             "com_quem": com_quem, "acao": ("corrigir_reenviar" if m["id"] in ctx.reenvios else
-                                           fila_medicoes.acao_na_lista(n, m["estado"], dias, pedido) if aberta else None),
+                                           fila_medicoes.acao_na_lista(n, m["estado"], dias, pedido, nota) if aberta else None),
             "parada": {"dias_uteis": dias, "desde": parada["desde"], "tom": fila_medicoes.tom_na_lista(dias)}
             if parada and (pedido and aberta or etapa not in ("protocolado", "recebido")) else None,
             "boletim_em": etapas.get("boletim", {}).get("data"), "protocolo": protocolo,
