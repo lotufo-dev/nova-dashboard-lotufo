@@ -89,3 +89,15 @@ def test_recebimento_a_mao_continua_recusando_a_data_anterior_a_nota(conn, tmp_p
     with pytest.raises(ValueError, match="anterior à emissão da nota"):
         medicoes.mudar_estado(conn, 1, mid, "recebida", "pago conforme o extrato", "2026-08-05", origem="manual")
     medicoes.mudar_estado(conn, 1, mid, "recebida", "pago conforme o extrato", "2026-08-10", origem="manual")
+
+
+def test_nota_guardada_com_o_ano_errado_e_recebida_quando_o_rm_traz_a_data_certa(conn, tmp_path, obra_propria):
+    """A medicao que guardou a emissao com o ano trocado (digitada antes de a tela recusar data futura) nao fica presa:
+    a data que vale na comparacao e' a que o RM trouxe para a nota."""
+    mid, nf = obra_propria
+    sincronizacao_rm.sincronizar(conn, _simulador(tmp_path, [nf], []))
+    _protocolar(conn, mid, "2026-08-12")
+    conn.execute("UPDATE medicoes SET nota_emitida_em='2027-08-10' WHERE id=?", (mid,)); conn.commit()
+    r = sincronizacao_rm.sincronizar(conn, _simulador(tmp_path, [nf], [
+        _baixa(1, 7, 650000.0, 650000.0, 1, _dia("2026-09-10"))]))
+    assert (r["estado"], r["recebimentos"], medicoes.detalhe(conn, mid)["recebida_em"]) == ("success", 1, "2026-09-10")

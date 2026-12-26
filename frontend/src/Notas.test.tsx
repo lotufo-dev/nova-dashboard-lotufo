@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import { Notas } from "./Notas";
 import { ProvedorMensagens } from "./mensagemFlutuante";
+import { hojeLocal } from "./tempo";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
@@ -398,6 +399,23 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     registrar({ nota_id: 5, conferencia: [], faltam: 0, estado: "nota_emitida" });
     expect(await screen.findByText("Nota 2290 registrada manualmente e vinculada; medição em Nota emitida")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Registrar nota" })).toBeNull();
+  });
+
+  it("data de emissão depois de hoje não vai ao servidor e a tela diz o que conferir", async () => {
+    apiForm.mockResolvedValue(SEM_LEITURA);
+    api.mockResolvedValue(DADOS);
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("scan.pdf")]);
+    const item = (await screen.findByText(/scan\.pdf: o PDF não tem texto/)).closest("li")!;
+    const emissao = within(item).getByLabelText(/Emissão/) as HTMLInputElement;
+    expect(emissao.max).toBe(hojeLocal());
+    fireEvent.change(within(item).getByLabelText(/Número da nota/), { target: { value: "2290" } });
+    fireEvent.change(emissao, { target: { value: "2062-09-14" } });
+    fireEvent.input(within(item).getByLabelText(/Valor bruto/), { target: { value: "1" }, inputType: "insertText", data: "1" });
+    fireEvent.click(within(item).getByRole("button", { name: "Registrar nota" }));
+    expect(within(item).getByText("A data de emissão não pode ser depois de hoje: confira o dia e o ano na nota.")).toBeTruthy();
+    expect(api).toHaveBeenCalledTimes(2);                 // as duas leituras; nada gravado
   });
 
   it("a recusa do registro fica no formulário, sem perder o digitado; “Manter somente o arquivo” fecha", async () => {
