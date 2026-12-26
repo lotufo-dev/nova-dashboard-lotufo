@@ -539,6 +539,47 @@ def test_ac_do_contrato_trocado_no_cadastro_vale_na_carta_seguinte(api):
     assert _estado(cl, _medicao(cl, cid, numero=5))["cartas"][0]["ac"] == ["A/C: Setor B"]
 
 
+@pytest.mark.parametrize("fiscais", [[FISCAL_NOVO], [FISCAL, FISCAL_NOVO]], ids=["trocado", "acrescentado"])
+def test_ac_escrito_no_texto_da_obra_com_o_fiscal_de_antes_e_apontado(api, fiscais):
+    """O "A/C" de `carta_medicao.ac` vence a lista de fiscais. Trocado so' o fiscal, a carta segue com o nome de antes, e o
+    passo e a janela de envio dizem isso, antes e depois de montar; o A/C que a pessoa corrige a' mao cala o aviso."""
+    cl, aplicar = api
+    texto = _carta(ac=["A/C: Eng.ª BEATRIZ EXEMPLO", "Engenheira Fiscal"])
+    cid = aplicar(carta_medicao=texto, fiscais=[FISCAL])
+    mid = _medicao(cl, cid)
+    assert _estado(cl, mid)["cartas"][0]["ac_aviso"] is None
+    assert _montar(cl, mid).status_code == 200 and "carta_ac" not in _codigos(cl, mid)
+    aplicar(carta_medicao=texto, fiscais=fiscais)
+    aviso = "Carta da medição aos cuidados de Beatriz Exemplo, e o fiscal da obra agora é Carlos Exemplo: confira o A/C"
+    (carta,) = _estado(cl, mid)["cartas"]
+    assert carta["ac"] == texto["ac"] and carta["ac_aviso"] == aviso
+    pv = _previa(cl, mid).json()
+    assert [p["mensagem"] for p in pv["pendencias"] if p["codigo"] == "carta_ac"] == [aviso]
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))         # e' aviso: confirmado, o e-mail sai
+    assert r.status_code == 200, r.text
+    assert _estado(cl, mid)["cartas"][0]["ac_aviso"] is None                    # a carta que ja' saiu nao o traz
+    quinta = _medicao(cl, cid, numero=5)
+    assert _estado(cl, quinta)["cartas"][0]["ac_aviso"] == aviso                # antes de montar
+    assert _montar(cl, quinta, numero="405", ac=["A/C: Carlos Exemplo"]).status_code == 200
+    assert _estado(cl, quinta)["cartas"][0]["ac_aviso"] is None and "carta_ac" not in _codigos(cl, quinta)
+
+
+def test_ac_do_texto_da_obra_so_e_apontado_quando_cita_um_fiscal_de_antes(api):
+    """Um setor ou outra pessoa no "A/C" nao e' engano. O nome corrigido na lista e deixado errado no texto e'."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(ac=["A/C: Setor de Medições"]), fiscais=[FISCAL, FISCAL_NOVO])
+    mid = _medicao(cl, cid)
+    aviso = lambda: _estado(cl, mid)["cartas"][0]["ac_aviso"]                    # noqa: E731
+    assert aviso() is None
+    aplicar(carta_medicao=_carta(ac=["A/C: Beatriz Exemplo"]), fiscais=[{**FISCAL, "nome": "Beatriz"}])
+    assert aviso() is None                              # o vigente esta' no texto
+    aplicar(carta_medicao=_carta(ac=["A/C: Beatriz Exemplo"]), fiscais=[FISCAL])
+    aplicar(carta_medicao=_carta(ac=["A/C: Beatriz Exemplo"]), fiscais=[{**FISCAL, "nome": "Diana Exemplo"}])
+    assert aviso() == "Carta da medição aos cuidados de Beatriz Exemplo, e o fiscal da obra agora é Diana Exemplo: confira o A/C"
+    aplicar(carta_medicao=_carta(ac=["A/C: Beatriz Exemplo"]), fiscais=[])
+    assert aviso() == "Carta da medição aos cuidados de Beatriz Exemplo, que não é mais fiscal da obra no cadastro: confira o A/C"
+
+
 def _carta_de_antes():
     """As cartas montadas antes de o sistema guardar o A/C sugerido (e o que entrou nelas)."""
     c = db.get_conn()

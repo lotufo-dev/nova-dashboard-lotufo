@@ -6,8 +6,10 @@ montagem (`cadastro.contrato` e `cadastro.fiscal`). O marco e' o id da linha da 
 no mesmo segundo."""
 import datetime
 import json
+import re
+import unicodedata
 
-from app import tempo
+from app import carta, tempo
 
 _DESCRICAO = ("cargo", "tratamento", "portaria")
 
@@ -56,6 +58,30 @@ def fiscal(conn, contrato_id: int, depois_de: int, dia: datetime.date) -> dict |
         elif (x := acha(depois, tuple(k for k in ("nome", "email", "desde", *_DESCRICAO) if k in depois))) is not None:
             x.update({k: antes.get(k) for k in _DESCRICAO}, nome=antes.get("nome", x["nome"]))
     return next((x for x in linhas if x["vale"] and x["desde"] <= dia.isoformat()), None)
+
+
+def cita(ac: list[str] | None, nome: str | None) -> bool:
+    """Se as linhas do "A/C" trazem o nome inteiro, sem olhar acento, maiuscula e pontuacao."""
+    def plano(texto: str) -> str:
+        sem_acento = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
+        return f" {' '.join(re.findall(r'[a-z0-9]+', sem_acento))} "
+    return bool((nome or "").strip()) and plano(nome) in plano(" ".join(ac or []))
+
+
+def fiscal_de_antes(conn, contrato_id: int, ac: list[str] | None, dia: datetime.date) -> tuple[str, str | None] | None:
+    """O "A/C" escrito no texto da carta da obra (`carta_medicao.ac`) vence a lista de fiscais, e a troca feita so' na
+    lista o deixa com o nome de antes: (o fiscal da obra que ele cita, o vigente). None quando ele cita o vigente ou nenhum
+    fiscal que a obra teve (um setor, outra pessoa)."""
+    vigente = carta.fiscal_vigente(conn, contrato_id, dia.isoformat())
+    agora = (vigente["nome"] or vigente["email"]) if vigente else None
+    if not ac or cita(ac, agora):
+        return None
+    nomes = {r[0] for r in conn.execute(        # os da lista e os que a correcao do nome trocou
+        "SELECT nome FROM contrato_fiscais WHERE contrato_id=? AND (? OR fora_do_cadastro_em IS NOT NULL) UNION "
+        "SELECT json_extract(antes, '$.nome') FROM audit_log WHERE entidade='contrato' AND entidade_id=? "
+        "AND acao='cadastro.fiscal' AND antes IS NOT NULL", (contrato_id, vigente is not None, str(contrato_id)))}
+    citados = [n for n in nomes if cita(ac, n)]
+    return (max(citados, key=len).strip(), agora) if citados else None
 
 
 def mudou(rotulo: str, na_carta: list[str], no_cadastro: list[str]) -> str:

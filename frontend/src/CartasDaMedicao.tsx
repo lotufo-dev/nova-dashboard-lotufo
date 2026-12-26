@@ -18,7 +18,7 @@ export type Conferencia = { situacao: "conferindo" } | { situacao: "nao_terminou
 export type CartaMontada = { id: number; origem: "montada" | "pronta"; numero_oficio: string | null; na_carta: string | null;
   data: string | null; paginas: number | null; montada_em: string | null; assinada: boolean; assinada_em: string | null;
   desatualizada: boolean; conferencia?: Conferencia | null; sem_campo?: string | null; ac_mudou?: string | null };
-export type CartaDoPasso = { papel: string; rotulo: string; data: string; destinatario: string[]; ac: string[]; ac_sugerido?: string[]; referencia: string;
+export type CartaDoPasso = { papel: string; rotulo: string; data: string; destinatario: string[]; ac: string[]; ac_sugerido?: string[]; ac_aviso?: string | null; referencia: string;
   assunto: string; vocativo: string; corpo: string; numero_oficio: string | null; na_carta: string | null;
   montada: CartaMontada | null; faltam: { rotulo: string; exigido: boolean }[] };
 type ArquivoDaPlanilha = { tipo: string; rotulo: string; ext: string;
@@ -192,6 +192,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
           </div></div>
           {e.cartas.flatMap(c => avisosDaConferencia(c.rotulo, c.montada))}
           {e.cartas.map(c => c.montada?.ac_mudou && <Aviso key={`${c.papel}-ac`} tom="alerta" linha>{c.montada.ac_mudou}</Aviso>)}
+          {e.cartas.map(c => c.ac_aviso && <Aviso key={`${c.papel}-ac-aviso`} tom="alerta" linha>{c.ac_aviso}</Aviso>)}
           {e.cartas.map(c => c.montada?.sem_campo && <Aviso key={`${c.papel}-sem-campo`} tom="alerta" linha>{`${c.rotulo}: ${c.montada.sem_campo}`}</Aviso>)}
           {e.cartas.flatMap(c => c.faltam.filter(f => f.exigido).map(f => (
             <Aviso key={`${c.papel}-${f.rotulo}`} tom="alerta" linha>{`${c.rotulo} sem ${noMeio(f.rotulo)}`}</Aviso>
@@ -316,6 +317,7 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
             <textarea id={`${id}-ac`} className="k-campo__entrada" rows={3} value={ac} onChange={ev => setAc(ev.target.value)} />
           </Campo>
         </Grade>
+        {carta.ac_aviso && <Aviso tom="alerta" linha>{carta.ac_aviso}</Aviso>}
         <Campo rotulo="Referência" id={`${id}-ref`} obrigatorio largo>
           <input id={`${id}-ref`} className="k-campo__entrada" maxLength={300} value={referencia} onChange={ev => setReferencia(ev.target.value)} />
         </Campo>

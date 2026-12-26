@@ -8,7 +8,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from app import arquivos, auditoria, cobranca_orgao, contratos, cronograma, db, dinheiro, oficios, reajuste, tempo
+from app import ac_da_carta, arquivos, auditoria, cobranca_orgao, contratos, cronograma, db, dinheiro, oficios, reajuste, tempo
 from app.cadastro_arquivos import (NATUREZAS, STATUS_FINAIS, TIPOS_ADITIVO, TIPOS_COM_NATUREZA, _corretor_de_valor,
                                    _reajuste_com_valor, competencias_do_apostilamento)
 
@@ -462,7 +462,8 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
             mudou = True
             auditoria.registrar(conn, usuario_id, "cadastro.fiscal", "contrato", cid, antes_f,
                                 {"email": f["email"], "desde": f["desde"], **depois_f})
-    if _fiscais_fora_do_arquivo(conn, usuario_id, cid, c["nome_curto"], no_arquivo, rel["avisos"]):
+    if _fiscais_fora_do_arquivo(conn, usuario_id, cid, c["nome_curto"], no_arquivo, (c.get("carta_medicao") or {}).get("ac"),
+                                rel["avisos"]):
         mudou = True
 
     if ja is not None:
@@ -479,13 +480,16 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
     return cid
 
 
-def _fiscais_fora_do_arquivo(conn, usuario_id, contrato_id, obra: str, no_arquivo: set[int], avisos: list[str]) -> bool:
+def _fiscais_fora_do_arquivo(conn, usuario_id, contrato_id, obra: str, no_arquivo: set[int], ac: list[str] | None,
+                             avisos: list[str]) -> bool:
     """O fiscal que o arquivo nao tem mais (posto na obra errada, e-mail trocado por engano) fica marcado e deixa de
     valer na carta e no e-mail (`carta.fiscal_vigente`); a linha continua, como historico. O que volta ao arquivo volta
-    a valer. True se algo mudou."""
+    a valer. O "A/C" escrito no texto da carta da obra (`ac`) nao segue a lista: o que ainda traz o fiscal de antes e'
+    avisado, ate' ser corrigido. True se algo mudou."""
     if "fora_do_cadastro_em" not in {r[1] for r in conn.execute("PRAGMA table_info(contrato_fiscais)")}:
         return False                    # banco anterior a' migracao 128 (testes de migracao antiga)
-    mudou = False
+    mudou, ditos = False, set()
+    continua = "a carta da medição continua aos cuidados de {}, escrito em carta_medicao.ac"
     linhas = conn.execute("SELECT id, nome, email, desde, fora_do_cadastro_em FROM contrato_fiscais WHERE contrato_id=? "
                           "ORDER BY desde, id", (contrato_id,)).fetchall()
     for r in linhas:
@@ -502,9 +506,12 @@ def _fiscais_fora_do_arquivo(conn, usuario_id, contrato_id, obra: str, no_arquiv
             segue = next(iter(sorted((x for x in linhas if x["id"] in no_arquivo and x["nome"] and x["nome"] == r["nome"]),
                                      key=lambda x: x["desde"] != r["desde"])), None)
             if segue is None:
+                na_carta = ac_da_carta.cita(ac, r["nome"])
                 avisos.append(f"{obra}: o fiscal {r['nome'] or r['email']} (desde {_data_br(r['desde'])}"
-                              f"{', ' + r['email'] if r['nome'] and r['email'] else ''}) saiu do arquivo e deixa de "
-                              "valer na carta e no e-mail")
+                              f"{', ' + r['email'] if r['nome'] and r['email'] else ''}) saiu do arquivo e deixa de valer "
+                              + (f"no e-mail e nas outras cartas; {continua.format(r['nome'].strip())}: corrija lá também"
+                                 if na_carta else "na carta e no e-mail"))
+                ditos |= {r["nome"].strip()} if na_carta else set()
             else:
                 o_que = [(f"o e-mail {r['email'] or 'em branco'}", segue["email"] or "em branco")] \
                     if r["email"] != segue["email"] else []
@@ -513,6 +520,10 @@ def _fiscais_fora_do_arquivo(conn, usuario_id, contrato_id, obra: str, no_arquiv
                 avisos.append(f"{obra}: {r['nome']} segue no arquivo; " + "; ".join(
                     f"{velho} deixa de valer, e vale {novo}" for velho, novo in o_que))
         mudou = True
+    de_antes = ac_da_carta.fiscal_de_antes(conn, contrato_id, ac, tempo.hoje_local())
+    if de_antes and de_antes[0] not in ditos:
+        avisos.append(f"{obra}: {continua.format(de_antes[0])}, " + (
+            f"e o fiscal agora é {de_antes[1]}" if de_antes[1] else "que não é mais fiscal da obra") + ": corrija lá também")
     return mudou
 
 

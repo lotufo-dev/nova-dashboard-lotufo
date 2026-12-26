@@ -2739,3 +2739,24 @@ def test_nome_do_fiscal_corrigido_no_arquivo_e_gravado_e_dito(conn):
     aplicar(*dois)
     r, nomes = aplicar(*dois)
     assert (r["alterados"], r["iguais"], nomes) == ([], 1, ["Caio"])
+
+
+def test_ac_escrito_no_texto_da_carta_com_o_fiscal_de_antes_e_dito_no_aplicar(conn):
+    """O "A/C" de `carta_medicao.ac` vence a lista de fiscais: trocar so' a lista nao muda a carta da medicao, e o aplicar
+    diz isso em vez de "deixa de valer na carta", ate' o texto ser corrigido."""
+    ana = {"nome": "Ana Exemplo", "email": "ana@orgao-a.exemplo.com.br", "desde": "2026-01-01"}
+    bia = {"nome": "Bia Exemplo", "email": "bia@orgao-a.exemplo.com.br", "desde": "2026-02-01"}
+    texto = lambda nome: {"reajuste": "sem_carta", "destinatario": None, "ac": [f"A/C: {nome}"], "assinatura": None,   # noqa: E731
+                          "referencia": None, "vocativo": None, "textos": {"medicao": {"assunto": "a", "corpo": "c"}}}
+
+    def aplicar(nome, *fiscais) -> list[str]:
+        return cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[
+            _contrato(fiscais=list(fiscais), carta_medicao=texto(nome))]))["avisos"]
+    continua = "a carta da medição continua aos cuidados de Ana Exemplo, escrito em carta_medicao.ac"
+    assert aplicar("Ana Exemplo", ana) == []
+    assert aplicar("Ana Exemplo", ana, bia) == [f"MT-402: {continua}, e o fiscal agora é Bia Exemplo: corrija lá também"]
+    assert aplicar("Ana Exemplo", bia) == [
+        "MT-402: o fiscal Ana Exemplo (desde 01/01/2026, ana@orgao-a.exemplo.com.br) saiu do arquivo e deixa de valer no "
+        f"e-mail e nas outras cartas; {continua}: corrija lá também"]
+    assert aplicar("Ana Exemplo", bia) == [f"MT-402: {continua}, e o fiscal agora é Bia Exemplo: corrija lá também"]
+    assert aplicar("Bia Exemplo", bia) == []

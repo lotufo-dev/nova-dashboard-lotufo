@@ -343,6 +343,20 @@ def _ac_mudou(conn, m: dict, c: dict, v: dict, a: dict, do_cadastro: list[str]) 
     return ac_da_carta.mudou(ROTULO[a["papel"]], texto["ac"], do_cadastro)
 
 
+def _ac_de_antes(conn, m: dict, c: dict, v: dict | None, cadastro: dict, papel: str, ac: list[str],
+                 hoje: datetime.date) -> str | None:
+    """O aviso da carta que segue o "A/C" escrito no texto da obra e traz um fiscal que deu lugar a outro. O "A/C" que a
+    pessoa trocou nao e' apontado, nem a carta que ja' saiu."""
+    from app import planilha_envio
+    if ac != cadastro.get("ac") or (v and v["versao"] <= planilha_envio._ultima_enviada(conn, m)):
+        return None
+    velho = ac_da_carta.fiscal_de_antes(conn, c["id"], ac, hoje)
+    if velho is None:
+        return None
+    return f"{ROTULO[papel]} aos cuidados de {velho[0]}, " + (
+        f"e o fiscal da obra agora é {velho[1]}" if velho[1] else "que não é mais fiscal da obra no cadastro") + ": confira o A/C"
+
+
 def _ac_ainda_vale(conn, c: dict, texto: dict, do_cadastro: list[str]) -> bool:
     """Se o "A/C" de uma carta montada vale para a proxima: so' enquanto o cadastro sugere o mesmo de quando ela foi
     montada. Trocou o fiscal ou o "A/C" do cadastro, vale o do cadastro, como o e-mail ja' faz (docs/adr/0002, emenda de
@@ -916,7 +930,9 @@ def do_envio(conn, m: dict, v: dict) -> dict:
         elif velho := next((x for k in TETO_TEXTO if (x := _periodo_de_antes(texto[k], periodos))), None):
             pend.append({"codigo": "carta_periodo", "mensagem": OUTRO_PERIODO.format(rotulo=rotulo, velho=velho,
                                                                                       agora=periodos[0])})
-        if ac_mudou := _ac_mudou(conn, m, c, v, a, _ac_do_cadastro(conn, c, cadastro, tempo.hoje_local())):
+        hoje = tempo.hoje_local()
+        if ac_mudou := (_ac_mudou(conn, m, c, v, a, _ac_do_cadastro(conn, c, cadastro, hoje))
+                        or _ac_de_antes(conn, m, c, v, cadastro, papel, texto["ac"], hoje)):
             pend.append({"codigo": "carta_ac", "mensagem": ac_mudou})
         if not a["assinado_arquivo"]:
             pend.append({"codigo": "carta_sem_assinatura", "mensagem": SEM_ASSINATURA.format(rotulo=rotulo)})
@@ -967,7 +983,8 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
                        if t in arqs else None}
                       for t in arquivos_pedidos(conn, m, c)]
     cartas, primeiro, anterior = [], None, None
-    do_cadastro = _ac_do_cadastro(conn, c, cadastro_da_medicao(conn, m, c), hoje) if s["cartas"] else []
+    cadastro = cadastro_da_medicao(conn, m, c)
+    do_cadastro = _ac_do_cadastro(conn, c, cadastro, hoje) if s["cartas"] else []
     for sug in s["cartas"]:
         ultima = _atual(conn, medicao_id, sug["papel"])
         ultima = ultima if ultima and ultima["origem"] == "montada" else None
@@ -986,6 +1003,7 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
         desat = bool(a and v and _desatualizada(conn, m, c, v, a))
         cartas.append({"papel": sug["papel"], "rotulo": sug["rotulo"], "data": hoje.isoformat(), **texto,
                        "ac_sugerido": do_cadastro,
+                       "ac_aviso": _ac_de_antes(conn, m, c, v, cadastro, sug["papel"], texto["ac"], hoje),
                        "numero_oficio": numero, "na_carta": oficios.na_carta(numero) if numero else None,
                        "montada": _resumo(a, desat, _ac_mudou(conn, m, c, v, a, do_cadastro) if a and v else None),
                        "faltam": _partes_da_carta(conn, m, c, sug["papel"], v, a)[1]})

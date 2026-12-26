@@ -280,6 +280,14 @@ describe("Cartas da medição (#953)", () => {
     expect(screen.getByText(aviso)).toBeTruthy();
   });
 
+  it("A/C escrito no texto da obra com o fiscal de antes: o aviso aparece no bloco e na janela de montar", () => {
+    const aviso = "Carta da medição aos cuidados de Fiscal A, e o fiscal da obra agora é Fiscal B: confira o A/C";
+    montar({ ...ESTADO, cartas: [carta("medicao", "Carta da medição", { ac_aviso: aviso })] });
+    expect(screen.getByText(aviso)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Montar PDF" }));
+    expect(within(screen.getByRole("dialog")).getByText(aviso)).toBeTruthy();
+  });
+
   it("quem só consulta vê as cartas e baixa, sem botão", () => {
     montar({ ...ESTADO, cartas: [...ESTADO.cartas, carta("medicao_reajuste", "Carta da medição e do reajuste",
       { montada: { ...ASSINADA, id: 43, conferencia: { situacao: "nao_terminou", motivo: "A conferência não terminou" } } })] }, false);
