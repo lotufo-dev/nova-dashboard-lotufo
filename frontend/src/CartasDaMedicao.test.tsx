@@ -263,6 +263,11 @@ describe("Cartas da medição (#953)", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("revisão com o PDF da planilha de outra versão: a carta diz que falta o desta", () => {
+    montar({ ...ESTADO, cartas: [{ ...ESTADO.cartas[0], faltam: [{ rotulo: "PDF da planilha desta versão", exigido: true }] }] });
+    expect(screen.getByText("Carta da medição sem PDF da planilha desta versão")).toBeTruthy();
+  });
+
   it("quem só consulta vê as cartas e baixa, sem botão", () => {
     montar({ ...ESTADO, cartas: [...ESTADO.cartas, carta("medicao_reajuste", "Carta da medição e do reajuste",
       { montada: { ...ASSINADA, id: 43, conferencia: { situacao: "nao_terminou", motivo: "A conferência não terminou" } } })] }, false);

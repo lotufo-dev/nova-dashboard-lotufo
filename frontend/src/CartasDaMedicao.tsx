@@ -192,7 +192,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
           </div></div>
           {e.cartas.flatMap(c => avisosDaConferencia(c.rotulo, c.montada))}
           {e.cartas.flatMap(c => c.faltam.filter(f => f.exigido).map(f => (
-            <Aviso key={`${c.papel}-${f.rotulo}`} tom="alerta" linha>{`${c.rotulo} sem ${f.rotulo.charAt(0).toLowerCase()}${f.rotulo.slice(1)}`}</Aviso>
+            <Aviso key={`${c.papel}-${f.rotulo}`} tom="alerta" linha>{`${c.rotulo} sem ${noMeio(f.rotulo)}`}</Aviso>
           )))}
           {e.arquivos.length > 0 && (
             <Lista>
@@ -222,6 +222,9 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
     </Bloco>
   );
 }
+
+/** O rotulo no meio da frase: "memória de cálculo", mas "PDF da planilha". */
+const noMeio = (t: string) => (/^\p{Lu}{2}/u.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1));
 
 const linhas = (t: string) => t.split("\n").map(x => x.trim()).filter(Boolean);
 

@@ -386,6 +386,13 @@ CARTA_REMONTADA = "A carta foi montada de novo enquanto o assinado subia: baixe 
 SEM_ASSINATURA = "{rotulo} sem assinatura conferida"
 DESATUALIZADA = ("{rotulo} montada antes da última mudança da planilha ou dos documentos que vão nela: monte e assine "
                  "de novo")
+DOCUMENTO_ANTIGO = ("{rotulo} leva {documento} de antes da planilha revisada: confira se ainda vale ou anexe o documento "
+                    "novo e monte a carta de novo")
+
+
+def _no_meio(rotulo: str) -> str:
+    """O rotulo no meio da frase: "carta assinada", mas "PDF da planilha"."""
+    return rotulo if rotulo[1:2].isupper() else f"{rotulo[:1].lower()}{rotulo[1:]}"
 
 
 def arquivos_da_planilha(conn, medicao_id: int) -> dict[str, dict]:
@@ -548,10 +555,27 @@ def carta_da_medicao(conn, medicao_id: int, carta_id: int) -> dict | None:
     return dict(r) if r else None
 
 
-def _partes(conn, m: dict, c: dict, papel: str) -> tuple[list[dict], list[dict]]:
+def _planilha_mudou_em(conn, v: dict) -> str:
+    """Quando a planilha da versao `v` entrou: o registro da primeira versao com o mesmo arquivo. A revisao que so'
+    troca a carta repete a planilha, e o que acompanhava a versao anterior continua valendo."""
+    return conn.execute("SELECT MIN(criado_em) FROM medicao_planilhas WHERE medicao_id=? AND "
+                        "(id=? OR sha256_planilha=?)", (v["medicao_id"], v["id"], v["sha256_planilha"])).fetchone()[0]
+
+
+def _de_outra_planilha(conn, v: dict, arq: dict) -> bool:
+    """O PDF impresso anexado numa versao com outro arquivo de planilha: traz o total e as quantidades dela."""
+    if arq["planilha_id"] == v["id"]:
+        return False
+    r = conn.execute("SELECT sha256_planilha FROM medicao_planilhas WHERE id=?", (arq["planilha_id"],)).fetchone()
+    return r is None or r["sha256_planilha"] is None or r["sha256_planilha"] != v["sha256_planilha"]
+
+
+def _partes(conn, m: dict, c: dict, papel: str, v: dict | None, outra_planilha: bool = False) -> tuple[list[dict], list[dict]]:
     """(partes, faltam) do PDF montado depois da carta: o PDF da planilha, o da planilha de reajuste (na carta que
     leva o reajuste) e os documentos "vai no oficio" (#462), na ordem do cadastro do orgao. A carta so' do reajuste
-    leva so' a planilha de reajuste (Q10). `faltam`: {rotulo, exigido} do que ficou de fora."""
+    leva so' a planilha de reajuste (Q10). O PDF impresso de outra versao da planilha fica de fora, como a planilha de
+    reajuste em .xlsx (`planilha_envio._reajuste_da_versao`), salvo com `outra_planilha`. `faltam`: {rotulo, exigido} do
+    que ficou de fora."""
     from app import pleitos, planilha_envio
     from app.protocolo import tipos_no_oficio
     arqs = arquivos_da_planilha(conn, m["id"])
@@ -559,7 +583,9 @@ def _partes(conn, m: dict, c: dict, papel: str) -> tuple[list[dict], list[dict]]
     leva_medicao, leva_reajuste = papel in ("medicao", "medicao_reajuste"), papel in ("reajuste", "medicao_reajuste")
 
     def parte(tipo: str, obrigatorio: bool) -> None:
-        if tipo in arqs:
+        if tipo in arqs and v is not None and not outra_planilha and _de_outra_planilha(conn, v, arqs[tipo]):
+            faltam.append({"rotulo": f"{ARQUIVOS[tipo][0]} desta versão", "exigido": True})
+        elif tipo in arqs:
             partes.append({"rotulo": ARQUIVOS[tipo][0], "arquivo": arqs[tipo]["arquivo"], "sha256": arqs[tipo]["sha256"]})
         elif obrigatorio:
             faltam.append({"rotulo": ARQUIVOS[tipo][0], "exigido": True})
@@ -571,16 +597,27 @@ def _partes(conn, m: dict, c: dict, papel: str) -> tuple[list[dict], list[dict]]
         familia, regras, _ = pleitos._orgao(conn, c)
         no_oficio = tipos_no_oficio(familia, regras, c)
         pecas = [dict(r) for r in conn.execute(
-            "SELECT tipo, arquivo, sha256 FROM medicao_planilha_pecas WHERE medicao_id=? AND removida_em IS NULL "
+            "SELECT tipo, arquivo, sha256, criado_em FROM medicao_planilha_pecas WHERE medicao_id=? AND removida_em IS NULL "
             "AND ext='pdf' ORDER BY id", (m["id"],))]
         for x in planilha_envio._config_pecas(regras, m["tipo"], no_oficio):
             if not x["no_oficio"] or x["na_planilha"]:      # na_planilha: o PDF da planilha ja' a traz
                 continue
             docs = [p for p in pecas if p["tipo"] == x["tipo"]]
-            partes += [{"rotulo": x["rotulo"], "arquivo": p["arquivo"], "sha256": p["sha256"]} for p in docs]
+            partes += [{"rotulo": x["rotulo"], "arquivo": p["arquivo"], "sha256": p["sha256"],
+                        "criado_em": p["criado_em"]} for p in docs]
             if not docs:
                 faltam.append({"rotulo": x["rotulo"], "exigido": bool(x["exigida"])})
     return partes, faltam
+
+
+def _partes_da_carta(conn, m: dict, c: dict, papel: str, v: dict | None, a: dict | None) -> tuple[list[dict], list[dict]]:
+    """As partes da carta `a`. A versao que ja' saiu fica com o que levou, mesmo o PDF de outra versao da planilha."""
+    from app import planilha_envio
+    if a is not None and v is not None and v["versao"] <= planilha_envio._ultima_enviada(conn, m):
+        levou = _partes(conn, m, c, papel, v, outra_planilha=True)
+        if a["base_sha256"] == _base(v["id"], levou[0]):
+            return levou
+    return _partes(conn, m, c, papel, v)
 
 
 def _base(planilha_id: int, partes: list[dict]) -> str:
@@ -593,7 +630,7 @@ def _desatualizada(conn, m: dict, c: dict, v: dict, a: dict) -> bool:
     documento "vai no oficio" entrou ou saiu. O assinado dela deixa de valer."""
     if a["origem"] != "montada":
         return a["planilha_id"] != v["id"]
-    return a["planilha_id"] != v["id"] or a["base_sha256"] != _base(v["id"], _partes(conn, m, c, a["papel"])[0])
+    return a["planilha_id"] != v["id"] or a["base_sha256"] != _base(v["id"], _partes_da_carta(conn, m, c, a["papel"], v, a)[0])
 
 
 TETO_TEXTO = {"referencia": TETO_LINHA, "assunto": TETO_LINHA, "vocativo": TETO_LINHA, "corpo": TETO_CORPO}
@@ -624,7 +661,7 @@ def montar(conn, usuario_id: int, medicao_id: int, papel: str, dados: dict, hoje
     texto = _texto_conferido(dados)
     pdf_carta, canon, data = _pdf_carta(conn, m, c, papel, {**dados, **texto}, hoje,
                                         ancora=ancoras_docusign.PAPEIS["diretoria"][1])
-    partes, faltam = _partes(conn, m, c, papel)
+    partes, faltam = _partes(conn, m, c, papel, v)
     nome = (carta.config(conn).get("diretoria") or "").strip()
     paginas_carta = pdfs.paginas(pdf_carta)
     conteudos = [pdf_carta] + [arquivos.caminho_seguro(p["arquivo"]).read_bytes() for p in partes]
@@ -774,9 +811,14 @@ def do_envio(conn, m: dict, v: dict) -> dict:
         if not a["assinado_arquivo"]:
             pend.append({"codigo": "carta_sem_assinatura", "mensagem": SEM_ASSINATURA.format(rotulo=rotulo)})
         pend += conferencia_cartas.pendencias(dict(a), rotulo, desat)
-        for x in _partes(conn, m, c, papel)[1]:
+        partes, faltam = _partes_da_carta(conn, m, c, papel, v, a)
+        for x in faltam:
             if x["exigido"]:
-                pend.append({"codigo": "carta_falta", "mensagem": f"{rotulo} sem {x['rotulo'][0].lower()}{x['rotulo'][1:]}"})
+                pend.append({"codigo": "carta_falta", "mensagem": f"{rotulo} sem {_no_meio(x['rotulo'])}"})
+        mudou = _planilha_mudou_em(conn, v)
+        pend += [{"codigo": "carta_documento_antigo", "mensagem": DOCUMENTO_ANTIGO.format(rotulo=rotulo,
+                                                                                         documento=x["rotulo"])}
+                 for x in partes if x.get("criado_em") and x["criado_em"] < mudou]
     return {"cartas": cartas, "pendencias": pend, "recusa": None}
 
 
@@ -807,7 +849,8 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
     lista_arquivos = [{"tipo": t, "rotulo": ARQUIVOS[t][0], "ext": ARQUIVOS[t][1],
                        "atual": ({k: arqs[t][k] for k in ("id", "nome", "tamanho", "usuario")}
                                  | {"criado_em": tempo.iso_utc(arqs[t]["criado_em"]),
-                                    "desatualizado": v is not None and arqs[t]["planilha_id"] != v["id"]})
+                                    "desatualizado": v is not None and arqs[t]["planilha_id"] != v["id"]
+                                    and (ARQUIVOS[t][1] != "pdf" or _de_outra_planilha(conn, v, arqs[t]))})
                        if t in arqs else None}
                       for t in arquivos_pedidos(conn, m, c)]
     cartas, primeiro, anterior = [], None, None
@@ -825,7 +868,7 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
         desat = bool(a and v and _desatualizada(conn, m, c, v, a))
         cartas.append({"papel": sug["papel"], "rotulo": sug["rotulo"], "data": hoje.isoformat(), **texto,
                        "numero_oficio": numero, "na_carta": oficios.na_carta(numero) if numero else None,
-                       "montada": _resumo(a, desat), "faltam": _partes(conn, m, c, sug["papel"])[1]})
+                       "montada": _resumo(a, desat), "faltam": _partes_da_carta(conn, m, c, sug["papel"], v, a)[1]})
         primeiro = primeiro or numero
     pronta = None
     if not s["cadastrado"] and v is not None and tem_carta(conn, m):
