@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { api, apiForm, mensagemDeErro } from "./api";
-import { Baixar } from "./arquivosKit";
+import { Baixar, BarraDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import { boletimVigente, CaixaBoletim, JanelaAceiteDiferenca, LinhaBoletim, LinhaDiferenca, precisaAceite, useAgirLocal } from "./Boletim";
 import CampoValor from "./CampoValor";
 import { digitosParaBrl, fmtTamanho } from "./formato";
@@ -359,6 +359,7 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
 }) {
   const p = useId();
   const { agir, erro, ocupado } = useAgirLocal();
+  const envio = useEnvioDeArquivo({ antes: "Registrando…" });
   const [motivo, setMotivo] = useState("");
   const [inicio, setInicio] = useState(vigente.periodo_inicio);
   const [fim, setFim] = useState(vigente.periodo_fim);
@@ -383,7 +384,7 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
     fd.append("valor", valor);
     if (oficio && !cartaMontada) fd.append("oficio", oficio);
     fd.append("planilha", planilha);
-    const ok = await agir(() => apiForm(`/api/medicoes/${medicaoId}/planilhas`, fd), `${rotuloVersao(vigente.versao + 1)} registrada.`);
+    const ok = await agir(() => envio.enviar(`/api/medicoes/${medicaoId}/planilhas`, fd), `${rotuloVersao(vigente.versao + 1)} registrada.`);
     if (ok) aoRegistrada();
   }
   const anexo = (rotulo: string, k: "oficio" | "planilha", arquivo: File | null, set: (f: File | null) => void, texto: string, aceitar: string) => (
@@ -398,7 +399,7 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
       sub={`Salva a revisão, a medição volta à Planilha e carta para o registro do envio da ${rotuloVersao(vigente.versao + 1).toLowerCase()}`}
       pe={<>
         <Botao onClick={aoVoltar} disabled={ocupado}>Voltar ao boletim</Botao>
-        <Botao tom="cheio" type="submit" ocupado={ocupado}>{ocupado ? "Registrando…" : "Registrar revisão"}</Botao>
+        <Botao tom="cheio" type="submit" ocupado={ocupado} gerundio={envio.texto}>Registrar revisão</Botao>
       </>}>
       <fieldset disabled={ocupado} style={{ display: "contents" }}>
         <Grade n={2}>
@@ -423,6 +424,7 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
           {anexo("Planilha (xlsx)", "planilha", planilha, setPlanilha, "Arraste a planilha", ".xlsx,.pdf,application/pdf")}
         </Grade>
       </fieldset>
+      {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
       {erro && <Recusa>{erro}</Recusa>}
     </CaixaForm>
   );

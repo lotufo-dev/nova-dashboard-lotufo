@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, apiForm, ApiErro, baixarArquivo, mensagemDeErro } from "./api";
-import { Baixar, FalhaAoBaixar, useBaixar } from "./arquivosKit";
+import { Baixar, BarraDoEnvio, FalhaAoBaixar, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
@@ -552,8 +552,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
   const [oficio, setOficio] = useState<File | null>(null);
   const [planilha, setPlanilha] = useState<File | null>(null);
   const [tentou, setTentou] = useState(false);
-  const [ocupado, setOcupado] = useState(false);
-  const [recusa, setRecusa] = useState("");
+  const envio = useEnvioDeArquivo({ antes: "Registrando…" });
   const avisos = useAvisosDoPeriodo(d, inicio);
   const proxima = rotuloVersao(vigente.versao + 1);
   const montada = !!d.envio_planilha.carta_montada;
@@ -581,17 +580,13 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
     fd.append("valor", valor);
     if (oficio && !montada) fd.append("oficio", oficio);
     fd.append("planilha", planilha!);
-    setOcupado(true); setRecusa("");
-    try {
-      await apiForm(`/api/medicoes/${d.id}/planilhas`, fd);
-    } catch (e) { setRecusa(mensagemDeErro(e)); setOcupado(false); return; }
-    setOcupado(false);
+    try { await envio.enviar(`/api/medicoes/${d.id}/planilhas`, fd); } catch { return; }       // o motivo esta' em envio.erro
     aoRegistrar(proxima);
   }
 
   const arquivo = (f: File | null, tirar: () => void, soltar: ReactNode) => f
     ? <Arquivo tipo={/\.xlsx?$/i.test(f.name) ? "xls" : "pdf"} nome={f.name} detalhe={fmtTamanho(f.size)}
-        acoes={<Tirar rotulo={`Tirar ${f.name}`} desligado={ocupado} aoTirar={tirar} />} />
+        acoes={<Tirar rotulo={`Tirar ${f.name}`} desligado={envio.enviando} aoTirar={tirar} />} />
     : soltar;
 
   return (
@@ -600,8 +595,8 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
       aoEnviar={() => void registrar()}
       pe={(
         <>
-          <Botao disabled={ocupado} onClick={aoFechar}>Cancelar</Botao>
-          <Botao tom="cheio" type="submit" ocupado={ocupado}>Registrar revisão</Botao>
+          <Botao disabled={envio.enviando} onClick={aoFechar}>Cancelar</Botao>
+          <Botao tom="cheio" type="submit" ocupado={envio.enviando} gerundio={envio.texto}>Registrar revisão</Botao>
         </>
       )}>
       <Grade n={2}>
@@ -623,16 +618,17 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
         {!montada && (
           <CampoRotulo rotulo="Carta de Ofício assinada (PDF)" obrigatorio largo erro={erro("oficio")}>
             {arquivo(oficio, () => setOficio(null),
-              <Soltar linha texto="Arraste a carta" aceitar="application/pdf,.pdf" erro={!!erro("oficio")} desligado={ocupado} aoEscolher={a => setOficio(a[0] ?? null)} />)}
+              <Soltar linha texto="Arraste a carta" aceitar="application/pdf,.pdf" erro={!!erro("oficio")} desligado={envio.enviando} aoEscolher={a => setOficio(a[0] ?? null)} />)}
           </CampoRotulo>
         )}
         <CampoRotulo rotulo="Planilha (xlsx ou PDF)" obrigatorio largo erro={erro("planilha")}>
           {arquivo(planilha, () => setPlanilha(null),
-            <Soltar linha texto="Arraste a planilha" aceitar=".xlsx,.pdf,application/pdf" erro={!!erro("planilha")} desligado={ocupado} aoEscolher={a => setPlanilha(a[0] ?? null)} />)}
+            <Soltar linha texto="Arraste a planilha" aceitar=".xlsx,.pdf,application/pdf" erro={!!erro("planilha")} desligado={envio.enviando} aoEscolher={a => setPlanilha(a[0] ?? null)} />)}
         </CampoRotulo>
       </Grade>
       {avisos.length > 0 && <div className="k-pilha k-pilha--2" role="status">{avisos.map(a => <Aviso key={a} tom="alerta" linha>{a}</Aviso>)}</div>}
-      {recusa && <Recusa>{recusa}</Recusa>}
+      {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
+      {envio.erro && <Recusa>{envio.erro}</Recusa>}
     </CaixaForm>
   );
 }

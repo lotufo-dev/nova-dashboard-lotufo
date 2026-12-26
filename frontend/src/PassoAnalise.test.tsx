@@ -1,13 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Medicao } from "./Medicoes";
-import { ApiErro } from "./api";
+import { ApiErro, type ProgressoDoEnvio } from "./api";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import PassoAnalise from "./PassoAnalise";
 import type { DetalhePlanilha } from "./PlanilhaCarta";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(async (_caminho: string, _opts?: RequestInit): Promise<unknown> => ({ processos: [] })),
-  apiForm: vi.fn(async (_caminho: string, _fd: FormData): Promise<unknown> => ({ versao: 2 })), baixarArquivo: vi.fn() }));
+  apiForm: vi.fn(async (_caminho: string, _fd: FormData, _aoProgresso?: (p: ProgressoDoEnvio) => void): Promise<unknown> => ({ versao: 2 })),
+  baixarArquivo: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
 
 const M = { id: 5, numero: 7, tipo: "execucao", competencia: "2026-07", estado: "boletim_recebido",
@@ -131,6 +132,31 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     expect(fd.get("oficio")).toBeNull();
     expect((fd.get("planilha") as File).name).toBe("planilha-rev01.xlsx");
     await waitFor(() => expect(aoRevisar).toHaveBeenCalled());
+    apiForm.mockClear();
+  });
+
+  it("a revisão diz quanto dos arquivos já subiu e que o servidor confere; a recusa deixa os arquivos na caixa", async () => {
+    let andar!: (p: ProgressoDoEnvio) => void, recusar!: (e: Error) => void;
+    apiForm.mockImplementationOnce((_url, _fd, aoProgresso) => new Promise((_, erro) => { andar = aoProgresso!; recusar = erro; }));
+    ver(ENVIADA);
+    fireEvent.click(screen.getByRole("button", { name: "Registrar solicitação de revisão" }));
+    const revisao = screen.getByRole("region", { name: "Solicitação de revisão" });
+    fireEvent.change(within(revisao).getByLabelText(/Motivo/), { target: { value: "Fiscal pediu a retirada do item 3.2" } });
+    const [oficio, planilha] = revisao.querySelectorAll<HTMLInputElement>("input[type=file]");
+    fireEvent.change(oficio, { target: { files: [new File(["%PDF"], "oficio.pdf", { type: "application/pdf" })] } });
+    fireEvent.change(planilha, { target: { files: [new File(["PK"], "planilha-rev01.xlsx")] } });
+    const registrar = within(revisao).getByRole("button", { name: "Registrar revisão" });
+    fireEvent.click(registrar);
+    expect(registrar.textContent).toBe("Registrando…");
+    act(() => andar({ enviados: 6 * 1024, total: 10 * 1024 }));
+    expect(registrar.textContent).toBe("Enviando… 60%");
+    expect(within(revisao).getByRole("progressbar", { name: "Envio dos arquivos" }).textContent).toMatch(/^Enviando 2 arquivos, 10\sKB: 60%$/);
+    act(() => andar({ enviados: 10 * 1024, total: 10 * 1024 }));
+    expect(registrar.textContent).toBe("Conferindo…");
+    await act(async () => { recusar(new ApiErro(422, "A planilha não abre")); });
+    expect(within(revisao).getByRole("alert").textContent).toBe("A planilha não abre");
+    expect(registrar.textContent).toBe("Registrar revisão");
+    expect(within(revisao).getByText("planilha-rev01.xlsx")).toBeTruthy();
     apiForm.mockClear();
   });
 

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiErro } from "./api";
+import { ApiErro, type ProgressoDoEnvio } from "./api";
 import type { Medicao } from "./Medicoes";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { PassoPlanilha, type PropsPassoPlanilha } from "./PassoPlanilha";
@@ -38,6 +38,15 @@ function servidor(det: () => DetalhePlanilha, outros: Record<string, unknown> = 
     if (url in outros) { const v = outros[url]; if (v instanceof Error) throw v; return v; }
     return [];
   });
+}
+/** O envio de arquivo que anda, responde e recusa quando o teste manda. */
+function envioNaMao() {
+  const e = { andar: (_pct: number) => {}, fim: async (_r: unknown) => {} };
+  apiForm.mockImplementation((_url: string, _fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => new Promise((ok, erro) => {
+    e.andar = pct => act(() => aoProgresso({ enviados: pct * 1024, total: 100 * 1024 }));
+    e.fim = r => act(async () => { if (r instanceof Error) erro(r); else ok(r); });
+  }));
+  return e;
 }
 const passo = (props: Partial<PropsPassoPlanilha> = {}) => montar(
   <PassoPlanilha m={M} contratoId={9} titulo="4ª medição" obra="034/2025 · Obra Exemplo" podeEditar admin={false} aoMudar={() => {}} {...props} />);
@@ -333,6 +342,34 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(await screen.findByText("Revisão registrada: Versão 2 da 4ª medição. Falta registrar o envio da Versão 2 ao órgão.")).toBeTruthy();
     expect(aoMudar).toHaveBeenCalled();
     expect(await screen.findByRole("table", { name: "Versões da planilha e carta" })).toBeTruthy();
+  });
+
+  it("Registrar revisão diz quanto dos arquivos já subiu e que o servidor confere; a recusa deixa tudo preenchido", async () => {
+    servidor(() => detalhe());
+    const envio = envioNaMao();
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
+    const form = screen.getByRole("region", { name: "Registrar revisão Versão 2" });
+    fireEvent.change(within(form).getByLabelText(/Motivo/), { target: { value: "Fiscal pediu a retirada do item 3.2" } });
+    const [entradaOficio, entradaPlanilha] = form.querySelectorAll<HTMLInputElement>("input[type=file]");
+    fireEvent.change(entradaOficio, { target: { files: [new File(["%PDF-1.4"], "oficio-rev01.pdf", { type: "application/pdf" })] } });
+    fireEvent.change(entradaPlanilha, { target: { files: [new File(["PK"], "planilha-rev01.xlsx")] } });
+    const registrar = within(form).getByRole("button", { name: "Registrar revisão" });
+    fireEvent.click(registrar);
+    expect(registrar.textContent).toBe("Registrando…");
+    envio.andar(40);
+    expect(registrar.textContent).toBe("Enviando… 40%");
+    expect(within(form).getByRole("progressbar", { name: "Envio dos arquivos" }).textContent).toMatch(/^Enviando 2 arquivos, 100\sKB: 40%$/);
+    fireEvent.click(registrar);
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    envio.andar(100);
+    expect(registrar.textContent).toBe("Conferindo…");
+    await envio.fim(new ApiErro(422, "A planilha não abre"));
+    expect(within(form).getByRole("alert").textContent).toBe("A planilha não abre");
+    expect(within(form).queryByRole("progressbar")).toBeNull();
+    expect(registrar.textContent).toBe("Registrar revisão");
+    expect((within(form).getByLabelText(/Motivo/) as HTMLTextAreaElement).value).toBe("Fiscal pediu a retirada do item 3.2");
+    expect([within(form).getByText("oficio-rev01.pdf"), within(form).getByText("planilha-rev01.xlsx")]).toHaveLength(2);
   });
 
   it("obra com a carta montada pelo sistema: a revisão vai sem a carta assinada e a confirmação manda montar (#954, parte D)", async () => {
