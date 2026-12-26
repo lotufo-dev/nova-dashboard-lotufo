@@ -88,6 +88,20 @@ function assinaturaAnexos(anexos: { nome: string; tamanho: number }[]): string {
 /** O pedido saiu e a resposta nao chegou (a rede caiu, o servidor reiniciou): nao se sabe se o servidor fez. */
 const semResposta = (x: unknown) => x instanceof ApiErro && x.status === 0;
 const ESPERE_A_CARTA = "Espere a carta que está subindo.";
+
+/** O e-mail aberto no editor: `inicial` e' o texto do servidor com que ele se montou (a `vez`), e `texto` e `anexos` dizem se o que
+ *  o servidor manda agora e' outro. */
+type EmailNaTela = { vez: number; texto: string; anexos: string; inicial: Mensagem };
+/** Sem edicao, o texto novo do servidor toma o lugar. Editado, so' com outros anexos, porque o que se escreveu valia para os de
+ *  antes: a saudacao que muda ao meio-dia nao joga fora o que a pessoa escreveu. Com o mesmo texto fica como esta': montar de novo
+ *  tirava o foco de quem clicou, e a tela pulava. */
+function emailNaTela(det: Det, antes: EmailNaTela | null, mexido: boolean): EmailNaTela {
+  const { para, copia, assunto, corpo, links } = det.previa;
+  const texto = JSON.stringify([para, copia, assunto, corpo]);
+  const anexos = JSON.stringify([det.situacao_protocolo, (det.extras ?? []).map(x => x.id), (links ?? []).map(x => x.id), assinaturaAnexos(det.previa.anexos)]);
+  if (antes && (mexido ? antes.anexos === anexos : antes.texto === texto)) return antes.anexos === anexos ? antes : { ...antes, anexos };
+  return { vez: (antes?.vez ?? 0) + 1, texto, anexos, inicial: { para, copia, cco: [], assunto, corpo } };
+}
 /** O titulo da recusa para quem ja' saiu do passo, por acao. As outras ou nao foram um clique (a abertura do envio), ou
  *  sao de arquivo, e o `useEnvioDeArquivo` ja' avisa. */
 const NAO_DEU: Record<string, string> = {
@@ -321,12 +335,12 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   }, [salvandoEscolha]);
   const [tentou, setTentou] = useState(false);
   const [emailMexido, setEmailMexido] = useState(false);
-  // o e-mail na tela: monta-se de novo com o texto novo do servidor ou, ja' editado, com outros anexos (o que se escreveu
-  // valia para os de antes). Com o mesmo texto fica como esta': montar de novo tirava o foco de quem clicou e a tela pulava
-  const [montagem, setMontagem] = useState(0);
-  const naTela = useRef({ texto: "", anexos: "", mexido: false });
+  const [noEditor, setNoEditor] = useState<EmailNaTela | null>(null);
+  const deAgora = det ? emailNaTela(det, noEditor, emailMexido) : null;
+  if (deAgora !== noEditor) setNoEditor(deAgora);
   const [remover, setRemover] = useState<string | null>(null);
-  const [confirmar, setConfirmar] = useState<Mensagem | null>(null);
+  // a janela de confirmacao: o e-mail que ela mostra e a montagem de que ele veio
+  const [confirmar, setConfirmar] = useState<(Mensagem & { vez?: number }) | null>(null);
   const [erroJanela, setErroJanela] = useState("");
   const [fora, setFora] = useState(false);
   const [oficio, setOficio] = useState("");
@@ -375,11 +389,6 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       const assinatura = assinaturaAnexos(novo.previa.anexos);
       if (anexosLidos.current !== null && anexosLidos.current !== assinatura) setAviso("Os anexos foram alterados e o e-mail foi montado novamente: confira antes de enviar.");
       anexosLidos.current = assinatura;
-      const { para, copia, assunto, corpo, links } = novo.previa, antes = naTela.current;
-      const texto = JSON.stringify([para, copia, assunto, corpo]);
-      const anexos = JSON.stringify([novo.situacao_protocolo, (novo.extras ?? []).map(x => x.id), (links ?? []).map(x => x.id), assinatura]);
-      if (texto !== antes.texto || (antes.mexido && anexos !== antes.anexos)) setMontagem(n => n + 1);
-      Object.assign(antes, { texto, anexos });
       setDet(novo); setErroDet(""); setLidoEm(v => Math.max(v + 1, Date.now()));
       return novo;
     } catch (x) { if (minha === leitura.current) setErroDet(mensagem(x)); return null; }
@@ -447,6 +456,11 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // o fim vale para a reserva em que foi visto: outro envio (outra reserva) volta a mostrar o andamento
   const [acabouNa, setAcabouNa] = useState<string | null>(null);
   const enviando = fazendo === "enviar";
+  // o e-mail se montou de novo com a confirmacao aberta (o Desfazer trouxe o anexo que o texto cita): ela mostra o de antes
+  if (confirmar && noEditor && confirmar.vez !== noEditor.vez && !enviando) {
+    setConfirmar(null);
+    setRecusa({ de: "enviar", motivo: "O e-mail mudou: confira o texto e envie novamente." });
+  }
   const andando = !!envio.envio_reservado_em && !!envio.envio_andamento && !enviando && acabouNa !== envio.envio_reservado_em;
   const andamento = useAndamento(pid, andando || enviando, () => {
     if (!andando) return;
@@ -471,8 +485,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       setTentou(true);
       if (justificativa.trim().length < MIN_JUSTIFICATIVA) { document.getElementById(idJust)?.focus(); return; }
     }
-    setErroJanela("");
-    setConfirmar(m);
+    setErroJanela(""); setRecusa(null);
+    setConfirmar({ ...m, vez: noEditor?.vez });
   }
 
   async function enviarConfirmado() {
@@ -1081,13 +1095,12 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         {podeRegistrar && <Rodape>{btFora}</Rodape>}
       </>
     );
-  } else if (det && !esperando) {
+  } else if (noEditor && !esperando) {
     corpo = (
       <>
         {cab}{topo}{carta}
-        <EmailEnvio key={`${pid}-${montagem}`}
-          ocupado={ocupado} inicial={{ para: det.previa.para, copia: det.previa.copia, cco: [], assunto: det.previa.assunto, corpo: det.previa.corpo }}
-          aoMexer={v => { naTela.current.mexido = v; setEmailMexido(v); }} aoEnviar={pedirEnvio} depois={depois} pe={pe} anexos={anexosDoEmail} />
+        <EmailEnvio key={`${pid}-${noEditor.vez}`} ocupado={ocupado} inicial={noEditor.inicial}
+          aoMexer={setEmailMexido} aoEnviar={pedirEnvio} depois={depois} pe={pe} anexos={anexosDoEmail} />
       </>
     );
   } else if (falhouAbrir && abre && pid === null) {
