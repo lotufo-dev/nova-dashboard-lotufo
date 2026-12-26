@@ -2,12 +2,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Medicao } from "./Medicoes";
 import { ApiErro } from "./api";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 import PassoAnalise from "./PassoAnalise";
 import type { DetalhePlanilha } from "./PlanilhaCarta";
 
-const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(async (_caminho: string, _opts?: RequestInit): Promise<unknown> => ({ processos: [] })),
-  apiForm: vi.fn(async (_caminho: string, _fd: FormData): Promise<unknown> => ({ versao: 2 })) }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(async (_caminho: string, _opts?: RequestInit): Promise<unknown> => ({ processos: [] })),
+  apiForm: vi.fn(async (_caminho: string, _fd: FormData): Promise<unknown> => ({ versao: 2 })), baixarArquivo: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
 
 const M = { id: 5, numero: 7, tipo: "execucao", competencia: "2026-07", estado: "boletim_recebido",
   valor_protocolado_centavos: 1234567, valor_protocolado_origem: "manual", valor_atestado_centavos: 1200001,
@@ -379,6 +380,21 @@ describe("Planilha na resposta do órgão (issue #954)", () => {
     const lista = await screen.findByRole("list", { name: "Respostas por e-mail" });
     expect(within(lista).getByText("É a mesma planilha da versão 1")).toBeTruthy();
     expect(within(lista).queryByRole("button", { name: "Usar como versão" })).toBeNull();
+  });
+
+  it("Baixar a planilha do órgão e o documento anexado: “Baixando…” no link; a recusa diz qual e não troca a página", async () => {
+    api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao"
+      ? [{ ...resposta([{ ...PL, id: 7, nome: "Planilha revisada.xlsx", versao: 2 }])[0], classificacao: "outros", arquivos: [{ id: 8, nome: "ata.pdf", tamanho: 2048 }] }]
+      : { processos: [] });
+    baixarArquivo.mockResolvedValueOnce("Planilha revisada.xlsx").mockRejectedValueOnce(new ApiErro(404, "Arquivo não encontrado"));
+    render(<ProvedorMensagens><PassoAnalise m={ENVIADA} planilha={PLANILHA} podeEditar aoMudar={() => {}} /></ProvedorMensagens>);
+    const links = within(await screen.findByRole("list", { name: "Respostas por e-mail" })).getAllByRole("link", { name: "Baixar" });
+    expect(links.map(a => fireEvent.click(a))).toEqual([false, false]);        // o navegador não abre a rota do arquivo
+    expect(links.map(a => a.textContent)).toEqual(["Baixando…", "Baixando…"]);
+    expect(baixarArquivo.mock.calls.map(c => c.slice(0, 2))).toEqual([
+      ["/api/medicoes/5/respostas-orgao/planilhas/7", "Planilha revisada.xlsx"], ["/api/medicoes/5/respostas-orgao/arquivos/8", "ata.pdf"]]);
+    expect(await screen.findByText("Baixado: Planilha revisada.xlsx")).toBeTruthy();
+    expect((await screen.findByText("Não foi possível baixar ata.pdf")).closest(".k-toast")!.textContent).toContain("Arquivo não encontrado.");
   });
 
   it("a que não foi baixada (grande demais) fica só com o nome e o motivo, sem Baixar e sem botão", async () => {

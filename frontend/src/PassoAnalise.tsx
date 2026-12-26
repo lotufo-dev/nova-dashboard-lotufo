@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { api, apiForm, mensagemDeErro } from "./api";
+import { Baixar } from "./arquivosKit";
 import { boletimVigente, CaixaBoletim, JanelaAceiteDiferenca, LinhaBoletim, LinhaDiferenca, precisaAceite, useAgirLocal } from "./Boletim";
 import CampoValor from "./CampoValor";
 import { digitosParaBrl, fmtTamanho } from "./formato";
@@ -176,7 +177,7 @@ function PlanilhaRecebida({ medicaoId, planilha, podeUsar, aoUsar }: {
   medicaoId: number; planilha: PlanilhaDaResposta; podeUsar: boolean; aoUsar: (p: PlanilhaDaResposta) => void;
 }) {
   if (!planilha.baixada) return <Arquivo tipo="xls" nome={planilha.nome} detalhe={planilha.motivo ?? undefined} />;
-  const baixar = <a className="k-link" href={`/api/medicoes/${medicaoId}/respostas-orgao/planilhas/${planilha.id}`}>Baixar</a>;
+  const baixar = <Baixar href={`/api/medicoes/${medicaoId}/respostas-orgao/planilhas/${planilha.id}`} nome={planilha.nome}>Baixar</Baixar>;
   const acoes = planilha.versao !== null
     ? <>{baixar}<Selo tom="info" pequeno>{rotuloVersao(planilha.versao)}</Selo></>
     : podeUsar && planilha.recusa === null
@@ -329,7 +330,7 @@ function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
                           {(r.arquivos ?? []).map(a => (
                             <li key={`arquivo-${a.id}`}>
                               <Arquivo tipo={a.nome.toLowerCase().endsWith(".xlsx") ? "xls" : "pdf"} nome={a.nome} detalhe={fmtTamanho(a.tamanho)}
-                                acoes={<a className="k-link" href={`/api/medicoes/${medicaoId}/respostas-orgao/arquivos/${a.id}`}>Baixar</a>} />
+                                acoes={<Baixar href={`/api/medicoes/${medicaoId}/respostas-orgao/arquivos/${a.id}`} nome={a.nome}>Baixar</Baixar>} />
                             </li>
                           ))}
                         </ul>
