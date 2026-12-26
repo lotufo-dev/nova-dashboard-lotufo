@@ -399,7 +399,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
   const subtitulo = tipoAtual && empresaAtual ? `${nomeDocumento(tipoAtual)} · ${empresaAtual.entidade}` : undefined;
 
   const mudarCampo = (f: Ficha, campo: keyof Campos, valor: string) =>
-    atualizar(f.id, { campos: { ...f.campos!, [campo]: valor }, erro: undefined });
+    atualizar(f.id, { campos: { ...f.campos!, [campo]: valor }, respostas: undefined, erro: undefined });
 
   /** Um botao para cada "use <rotulo>" que a frase do servidor diz. */
   const botoesResposta = (f: Ficha, frase?: string) => RESPOSTAS.filter(r => frase?.includes(`use ${r.rotulo}`)).map(r => (

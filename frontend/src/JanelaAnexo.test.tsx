@@ -255,6 +255,29 @@ it("o PDF já salvo em outra empresa: a ficha oferece Corrigir ou Salvar nas dua
     .toEqual([["1", "1", "2027-02-28", null], [null, "1", "2027-02-28", null]]);
 });
 
+it("a escolha feita para uns dados não vai junto com outros: mudar o digitado depois de uma queda do servidor a esquece", async () => {
+  const jaCad = "Este PDF já está cadastrado como certidão vigente de Construtora Beta Ltda (estadual). Se foi engano, use Corrigir para tirá-lo de lá; se ele traz as duas certidões, use Salvar nas duas";
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." })
+    .mockRejectedValueOnce(new ApiErro(409, jaCad))
+    .mockRejectedValueOnce(new ApiErro(409, "Esta certidão já está cadastrada (válida até 28/02/2027) com outro arquivo. Para guardar este no lugar dele, use Trocar o PDF"))
+    .mockRejectedValueOnce(new ApiErro(500, "Algo deu errado."))
+    .mockResolvedValueOnce({ id: 9, leitura: "manual", entidade: "Construtora Alfa Ltda", tipo: "estadual", validade: "2027-03-01" });
+  render(<Teste empresaPadrao={EMPRESAS[0]} tipoPedido="estadual" />);
+  anexar(pdf("cnd.pdf"));
+  const c = await waitFor(() => { const f = ficha("cnd.pdf"); within(f).getByText("Digite os dados"); return f; });
+  fireEvent.change(within(c).getByLabelText("Emissão"), { target: { value: "2026-11-30" } });
+  fireEvent.change(within(c).getByLabelText("Validade"), { target: { value: "2027-02-28" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  fireEvent.click(await within(c).findByRole("button", { name: "Salvar nas duas" }));
+  fireEvent.click(await within(c).findByRole("button", { name: "Trocar o PDF" }));
+  await within(c).findByRole("alert");
+  fireEvent.change(within(c).getByLabelText("Validade"), { target: { value: "2027-03-01" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText(/^Salva:/);
+  expect([ultimoEnvio()[1].get("nas_duas"), ultimoEnvio()[1].get("trocar_pdf")]).toEqual([null, null]);
+});
+
 it("o PDF que já vale nas duas empresas: Corrigir, sem mudar nada, manda corrigido=1 e a ficha diz de onde ele saiu", async () => {
   vi.mocked(apiForm)
     .mockResolvedValueOnce({ ok: true, leitura: LIDA })
