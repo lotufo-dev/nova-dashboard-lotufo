@@ -136,6 +136,17 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
     expect(enviado()?.copia).toEqual(["gestora@orgao-b.exemplo.com.br"]);
   });
 
+  it.each(["fiscal obra@orgao-b.exemplo.com.br", "fiscal@orgao-b.mt gov.br", "fiscal@orgao-b.mt gov.br <gestora@orgao-b.exemplo.com.br>"])(
+    "o espaço no meio do endereço não põe outro endereço no lugar: %s", (texto) => {
+      escrever(texto);
+      tecla("Enter");
+      expect(cc().value).toBe(texto);
+      expect(cc().getAttribute("aria-invalid")).toBe("true");
+      expect(enviado()).toBeUndefined();
+      escrever("");
+      expect(enviado()?.copia).toEqual([]);
+    });
+
   it("o nome colado que traz outro endereço não some: os dois aparecem", () => {
     escrever("gestora@orgao-b.exemplo.com.br <fiscal@orgao-b.exemplo.com.br>");
     tecla("Enter");

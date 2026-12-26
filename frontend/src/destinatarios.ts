@@ -10,21 +10,18 @@ const EMAIL = /^[^\s@;,<>"()]+@[^\s@;,<>"()]+\.[^\s@;,<>"()]{2,}$/;
 const NENHUMA = -1;
 
 /** O texto digitado ou colado, separado em enderecos inteiros e no que sobra. Le' o que o Outlook copia: "Nome <endereco>"
- *  e varios de uma vez, com ponto e virgula, virgula ou espaco. O nome antes do <endereco> sai; se ele trouxer outro
- *  endereco, os dois contam, para nenhum sumir calado. */
+ *  e varios de uma vez, com ponto e virgula, virgula, tabulacao ou espaco. O nome antes do <endereco> sai; se ele trouxer
+ *  outro endereco, os dois contam. Palavra solta num pedaco segura o pedaco inteiro: em "nome sobrenome@orgao" o espaco
+ *  pode ser um ponto que faltou, e "sobrenome@orgao" seria o endereco de outra pessoa. */
 export function lerEnderecos(texto: string): { inteiros: string[]; sobra: string } {
   const inteiros = new Set<string>();
   const sobras: string[] = [];
-  for (const parte of texto.replace(/"[^"@]*"(?=\s*<)/g, "").split(/[;,\r\n]+/)) {
-    const semNome = parte.replace(/([^<>]*)<([^<>]*)>/g, (tudo: string, nome: string, e: string) =>
-      EMAIL.test(e.trim()) ? ` ${nome.split(/\s+/).filter(p => p.includes("@")).join(" ")} ${e} ` : tudo);
-    const resto = semNome.split(/\s+/).filter(Boolean).filter(p => {
-      const e = p.replace(/^['"(<]+|['")>.]+$/g, "").toLowerCase();
-      if (!EMAIL.test(e)) return true;
-      inteiros.add(e);
-      return false;
-    });
-    if (resto.length) sobras.push(resto.join(" "));
+  for (const parte of texto.replace(/"[^"@]*"(?=\s*<)/g, "").split(/[;,\t\r\n]+/)) {
+    const palavras = parte.replace(/([^<>]*)<([^<>]*)>/g, (tudo: string, nome: string, e: string) =>
+      EMAIL.test(e.trim()) ? `${nome.includes("@") ? nome : ""} ${e} ` : tudo)
+      .split(/\s+/).map(p => p.replace(/^['"(<]+|['")>.]+$/g, "").toLowerCase()).filter(Boolean);
+    if (palavras.length && palavras.every(p => EMAIL.test(p))) palavras.forEach(p => inteiros.add(p));
+    else if (parte.trim()) sobras.push(parte.trim());
   }
   return { inteiros: [...inteiros], sobra: sobras.join("; ") };
 }
