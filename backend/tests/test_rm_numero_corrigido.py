@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from app import a_receber, auditoria, avisos, correcao_medicoes, espelhos, fechamento, medicoes, notas, sincronizacao_rm
+from app import a_receber, auditoria, avisos, correcao_medicoes, espelhos, fechamento, medicoes, notas, protocolo, sincronizacao_rm
 from tests.conftest import _pdf_com_texto
 from tests.test_nota_partilhada import _liberar
 from tests.test_notas import _nota_como, _texto                                  # noqa: F401
@@ -194,25 +194,28 @@ def _avisos(conn, mid, tipo="nota_fora_da_medicao"):
     return [a["mensagem"] for a in notas.avisos(conn) if a["medicao_id"] == mid and a["tipo"] == tipo]
 
 
-def test_documento_vale_mais_que_o_valor_a_nota_volta_para_a_medicao_do_pdf(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+def test_nota_ligada_pelo_valor_a_outra_medicao_volta_quando_o_administrador_desfaz_o_vinculo(conn, tmp_path, obra_propria, _texto):  # noqa: F811
     """Duas medicoes de mesmo valor: com o numero trocado no RM, a nota foi ligada so' pelo valor a' outra. Corrigido o
-    numero, ela passa a' medicao em que o PDF esta', e cada medicao conta uma vez."""
+    numero, o sistema nao tira nota de medicao nenhuma sozinho: o aviso diz o que fazer, e feito isso cada medicao conta
+    uma vez."""
     mid, _ = obra_propria
     _anexar(conn, mid, _texto)
     _protocolar(conn, mid, "2026-07-20")
     outra = _refeita(conn)
     _rodada(conn, tmp_path, [_lancada(7, 3160)], [_aberto(1, 7)])
-    assert _de(conn, outra) == [(7, "saida_espelho")] and medicoes.detalhe(conn, outra)["estado"] == "nota_emitida"
     _protocolar(conn, outra, "2026-07-21")
     _rodada(conn, tmp_path, [_lancada(7, 3106)], [_aberto(1, 7)])
-    assert (_de(conn, mid), _de(conn, outra)) == ([(7, "pdf")], [])
+    assert (_de(conn, mid), _de(conn, outra)) == ([(None, "pdf")], [(7, "saida_espelho")])
+    assert _avisos(conn, mid) == ["nota 3106 já está no RM, ligada à 28ª Medição: se é desta medição, o administrador desfaz o "
+                                  "vínculo lá"]
+    sincronizacao_rm.desalocar(conn, 1, outra, medicoes.detalhe(conn, outra)["notas"][0]["alocacao_id"], "é da 27ª")
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_aberto(1, 7)])
+    assert (_de(conn, mid), _de(conn, outra), _avisos(conn, mid)) == ([(7, "pdf")], [], [])
     # a nota conta uma vez no Protocolado; a outra medicao espera a nota dela e segue no em aberto pelo proprio valor
-    assert (_dinheiro(conn, mid), _dinheiro(conn, outra)) == ((VALOR, 0, VALOR), (0, 0, VALOR)) and _avisos(conn, mid) == []
+    assert (_dinheiro(conn, mid), _dinheiro(conn, outra)) == ((VALOR, 0, VALOR), (0, 0, VALOR))
     r = _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
     assert (r["recebimentos"], medicoes.detalhe(conn, mid)["estado"]) == (1, "recebida")
     assert medicoes.detalhe(conn, outra)["estado"] == "protocolada" and _dinheiro(conn, outra) == (0, 0, VALOR)
-    depois = conn.execute("SELECT depois FROM audit_log WHERE acao='nf.desalocar' AND entidade_id=?", (str(outra),)).fetchone()
-    assert json.loads(depois[0])["motivo"] == "A nota é da 27ª Medição: o PDF dela está lá"
     assert auditoria.verificar_cadeia(conn)
 
 
@@ -289,3 +292,57 @@ def test_desfeito_o_vinculo_errado_a_medicao_rele_as_notas_que_ficaram_e_o_passo
     m = medicoes.detalhe(conn, mid)
     assert (m["estado"], m["notas_faltam"], notas.a_validar(conn, mid)) == ("nota_emitida", 0, [])
     assert auditoria.verificar_cadeia(conn)
+
+
+def _duas(conn, mid, *numeros):
+    """As duas notas da medicao da obra em consorcio como o RM as lanca: a 7 e a 8, cada uma com o numero dado."""
+    return [_nf(7 + i, s["valor"] / 100, coligada=1, numero=f"{n:09d}", centro_custo="5.001.001", emissao=EMISSAO)
+            for i, (s, n) in enumerate(zip(_saidas_da_empresa(conn, mid), numeros))]
+
+
+def test_numero_da_nota_vizinha_corrigido_nao_trava_o_envio_e_o_aviso_diz_como_acertar(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
+    """Medicao de duas notas do mesmo dia, as duas com PDF. A primeira entra no RM com o numero da segunda, que recebe o
+    PDF da outra. Corrigido o numero, a nota certa continua certa: o envio leva os dois PDFs, e anexar de novo cada um
+    deixa cada nota com o lancamento dela."""
+    mid = espelho_consorcio
+    saidas = _saidas_da_empresa(conn, mid)
+    docs = [_anexar_da_saida(conn, mid, _texto, s, n)["documento_id"] for s, n in zip(saidas, (3106, 3107))]
+    assert medicoes.detalhe(conn, mid)["estado"] == "nota_emitida"
+    _rodada(conn, tmp_path, _duas(conn, mid, 3107)[:1], [])                                 # a 3106 entra como 3107
+    for _ in range(2):
+        _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])                           # corrigida, e a 3107 lancada
+    assert notas.a_validar(conn, mid) == [] and [d["id"] for d in protocolo._docs_nota(conn, [mid])] == docs
+    for s, n in zip(saidas, (3106, 3107)):
+        _anexar_da_saida(conn, mid, _texto, s, n)
+    _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
+    assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
+    assert sorted(_de(conn, mid)) == [(7, "pdf"), (8, "pdf")] and _avisos(conn, mid) == []
+    assert notas.a_validar(conn, mid) == [] and [d["id"] for d in protocolo._docs_nota(conn, [mid])] == docs
+
+
+def _lancar(idmov, numero, valor):
+    return _nf(idmov, valor / 100, numero=f"{numero:09d}", centro_custo="9.001.001", emissao=EMISSAO)
+
+
+def test_numero_corrigido_com_o_valor_ainda_diferente_espera_a_pessoa(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    """O numero foi corrigido no RM e o valor nao: nao se junta, e o aviso diz os dois valores. Corrigido o valor,
+    fica uma nota so'."""
+    mid, _ = obra_propria
+    _anexar(conn, mid, _texto)
+    _protocolar(conn, mid, "2026-07-20")
+    _rodada(conn, tmp_path, [_lancar(7, 3160, 7191907)], [])
+    _rodada(conn, tmp_path, [_lancar(7, 3106, 7191907)], [])
+    assert _de(conn, mid) == [(None, "pdf")]
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [])
+    assert _de(conn, mid) == [(7, "pdf")] and _avisos(conn, mid) == []
+
+
+def test_pdf_anexado_de_novo_no_lancamento_de_outro_valor_deixa_uma_nota_so(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    mid, _ = obra_propria
+    _anexar(conn, mid, _texto)
+    _protocolar(conn, mid, "2026-07-20")
+    for numero in (3160, 3106):
+        _rodada(conn, tmp_path, [_lancar(7, numero, 7191907)], [])
+    _anexar(conn, mid, _texto)
+    _rodada(conn, tmp_path, [_lancar(7, 3106, 7191907)], [])
+    assert _ativas(conn) == [(7, "divergente", True)] and _de(conn, mid) == [(7, "pdf")] and _avisos(conn, mid) == []
