@@ -30,6 +30,8 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
   conferência de repetida (`certidao.marcar_estado`), a linha vigente do mesmo PDF na mesma empresa e tipo (a natureza, a
   data ou o número trocados) ou, sem ela, as de qualquer empresa e tipo (o PDF sem texto digitado no tipo ou na empresa
   errada; a ficha diz de onde ele saiu). O PDF que traz duas certidões tem uma corrigida sem perder a outra.
+  Quando a digitada já está gravada igual e o PDF também vale em outro lugar (o "Salvar nas duas" clicado por engano), a
+  recusa diz onde e Corrigir o tira de lá, sem mexer na que está certa.
   Isso porque não há tela de revogar e a vigente seria
   a de maior validade; os ids revogados vão no lido da auditoria. A correção que não muda nada na linha vigente
   continua repetida (409); o digitado igual ao lido só é "sem mudança" quando não há linha vigente do mesmo PDF

@@ -471,17 +471,13 @@ def dados_manuais(conn, entidade_id: int, tipo_chave: str, emissao: str, validad
             "natureza": natureza, "numero": (numero or "").strip() or None}
 
 
-def ja_cadastrada(conn, dados: dict, exceto: list[int] | tuple[int, ...] = (),
-                  fora: list[int] | tuple[int, ...] = ()) -> bool:
-    """A mesma certidao (empresa, tipo, emissao, validade) ja' esta' gravada e vigente? `exceto`: as linhas que a
-    correcao vai revogar (o mesmo PDF) nao contam -- salvo se a correcao nao muda nada nelas (natureza e numero
-    iguais): o clique repetido segue 409, sem revogar nem auditar. `fora`: nunca contam (as de outro PDF, em
-    `conferir_repetida`)."""
-    linhas = conn.execute("SELECT id, natureza, numero FROM certidoes WHERE entidade_id=? AND tipo_id=? AND emissao=? "
-                          "AND validade=? AND estado='vigente'", (dados["entidade_id"], dados["tipo_id"],
-                                                                  dados["emissao"], dados["validade"])).fetchall()
-    return any(r[0] not in exceto or (r[1] == dados["natureza"] and (r[2] or None) == (dados.get("numero") or None))
-               for r in linhas if r[0] not in fora)
+def linha_igual(conn, dados: dict, sha256: str) -> int | None:
+    """A certidao vigente gravada com este PDF e com todos os dados iguais (a repetida de verdade)."""
+    r = conn.execute("SELECT id FROM certidoes WHERE entidade_id=? AND tipo_id=? AND emissao=? AND validade=? AND "
+                     "natureza IS ? AND COALESCE(numero, '')=? AND sha256=? AND estado='vigente' ORDER BY id",
+                     (dados["entidade_id"], dados["tipo_id"], dados["emissao"], dados["validade"], dados["natureza"],
+                      dados.get("numero") or "", sha256.lower())).fetchone()
+    return r[0] if r else None
 
 
 def conferir_com_o_texto(conn, texto: str, dados: dict, lidos: dict | None = None) -> None:
@@ -566,7 +562,8 @@ def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: b
     """A recusa de repetida (ValueError), a mesma na rota (antes de o PDF ir para o disco) e na transacao que grava.
     Devolve as linhas vigentes deste PDF que a correcao vai revogar (nenhuma, sem correcao): a da mesma empresa e tipo,
     quando existe (o PDF que traz duas certidoes tem uma corrigida e a outra fica); sem ela, as de todos os outros
-    lugares (o PDF foi salvo na empresa ou no tipo errado).
+    lugares (o PDF foi salvo na empresa ou no tipo errado). Quando a digitada ja' esta' gravada igual e o PDF tambem vale
+    em outro lugar, corrigir e' tira-lo de la' (o Salvar nas duas clicado por engano): a igual fica como esta'.
 
     Sem correcao, o mesmo PDF ja' vigente e' recusado tambem quando esta' em outra empresa ou outro tipo (ADR 0002): a
     foto digitada na empresa errada continuaria valendo la' e iria no pacote dela. So' nesse caso a pessoa pode dizer
@@ -577,14 +574,19 @@ def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: b
     aqui = mesmo_pdf_vigente(conn, dados, sha256)
     em_outro = mesmo_pdf_em_outro_lugar(conn, dados, sha256)
     outro_pdf = com_outro_pdf(conn, dados, sha256)
-    if ja_cadastrada(conn, dados, exceto=aqui if corrige else (), fora=outro_pdf):
-        raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})")
+    onde = lugares(conn, em_outro)
+    igual = linha_igual(conn, dados, sha256)
+    if igual is not None:
+        if corrige and em_outro:
+            return [i for i in aqui if i != igual] + em_outro
+        raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})"
+                         + (f". Este PDF também vale como certidão de {_e_lista(onde)}: se lá foi engano, use Corrigir "
+                            "para tirá-lo de lá" if onde else ""))
     if outro_pdf and not trocar_pdf:
         raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])}) com outro arquivo. Para "
                          "guardar este no lugar dele, use Trocar o PDF")
     if corrige:
         return aqui or em_outro
-    onde = lugares(conn, em_outro)
     if aqui:
         raise ValueError(f"Este PDF já está cadastrado como certidão vigente de {dados['entidade']} "
                          f"({dados['tipo_nome']}): para mudar os dados, use Corrigir"
@@ -626,10 +628,12 @@ def gravar_certidao(conn, usuario_id: int, dados: dict, arquivo: str, sha256: st
                 certidoes.marcar_estado(conn, usuario_id, anterior, "revogada", "substituída pela correção manual")
             if anteriores:
                 lido = {**lido, "revogadas": anteriores}
-        cid = certidoes.registrar(conn, usuario_id, dados["entidade_id"], dados["tipo_id"], dados["emissao"],
-                                  dados["validade"], arquivo, sha256, "upload", dados.get("numero"),
-                                  natureza=dados["natureza"], leitura=leitura, nome_original=nome_original,
-                                  observacao=OBS_OCR if ocr else None)
+        cid = linha_igual(conn, dados, sha256)      # so' ha' uma quando a correcao tirou o PDF de outro lugar: ela fica
+        if cid is None:
+            cid = certidoes.registrar(conn, usuario_id, dados["entidade_id"], dados["tipo_id"], dados["emissao"],
+                                      dados["validade"], arquivo, sha256, "upload", dados.get("numero"),
+                                      natureza=dados["natureza"], leitura=leitura, nome_original=nome_original,
+                                      observacao=OBS_OCR if ocr else None)
         if lido is not None:
             auditoria.registrar(conn, usuario_id, "certidao.correcao_manual", "certidao", cid,
                                 lido, resumo_da_leitura(dados))

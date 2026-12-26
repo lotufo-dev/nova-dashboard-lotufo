@@ -70,6 +70,8 @@ const SELO_FICHA: Record<EstadoFicha, [TomSelo, string]> = {
 const PENDENTES: EstadoFicha[] = ["fila", "lendo", "confira", "digite", "gravando"];
 const MOTIVO_CORRIGIR = "Corrija o que a leitura errou e salve. A certidão fica marcada como informada manualmente.";
 const MOTIVO_CORRIGIR_DIGITADA = "Corrija os dados e salve. A certidão já salva com este PDF é substituída por esta.";
+/** A certidao ja' esta' salva igual e o PDF tambem vale em outro lugar ("Este PDF também vale como…"). */
+const MOTIVO_TIRAR_DE_LA = "Salve sem mudar os dados para tirar este PDF do outro lugar. Mudar os dados corrige só esta certidão.";
 const MOTIVO_CORRIGIR_FOLHA = "Escolha a empresa certa e salve. A troca fica registrada com o que foi lido.";
 
 type RespostaSalvar = {
@@ -320,10 +322,11 @@ const JanelaAnexo = forwardRef<AnexarRef, {
 
   const corrigir = (f: Ficha) => {
     const l = f.leitura, reg = f.regularidade;
+    const tirar = f.mensagem?.includes("Este PDF também vale como") ? MOTIVO_TIRAR_DE_LA : null;
     if (!l && !reg && f.campos) {
       // o mesmo PDF digitado antes (sem texto, ou digitado errado): os campos voltam como estavam e salvar e' correcao --
       // o servidor revoga a certidao anterior deste PDF e audita (reconferencia de 04/12/2026)
-      atualizar(f.id, { estado: "digite", deLidos: true, motivo: MOTIVO_CORRIGIR_DIGITADA, erro: undefined, mensagem: undefined, respostas: undefined });
+      atualizar(f.id, { estado: "digite", deLidos: true, motivo: tirar ?? MOTIVO_CORRIGIR_DIGITADA, erro: undefined, mensagem: undefined, respostas: undefined });
       focarDepois(() => document.getElementById(`${id}-f${f.id}-validade`));
       return;
     }
@@ -333,7 +336,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
       : { entidade_id: String(reg!.entidade_id), documento: "regularidade", emissao: "", validade: "", natureza: "negativa",
           competencia: reg!.competencia, numero: "" };
     atualizar(f.id, { estado: "digite", campos, lido: { leitura: l, regularidade: reg }, leitura: undefined, regularidade: undefined,
-      motivo: l ? MOTIVO_CORRIGIR : MOTIVO_CORRIGIR_FOLHA, erro: undefined, mensagem: undefined, respostas: undefined });
+      motivo: l ? tirar ?? MOTIVO_CORRIGIR : MOTIVO_CORRIGIR_FOLHA, erro: undefined, mensagem: undefined, respostas: undefined });
     // a folha: o que se corrige e' a empresa (a competencia vem do cabecalho e o servidor confere)
     focarDepois(() => document.getElementById(`${id}-f${f.id}-${l ? "validade" : "entidade_id"}`));
   };

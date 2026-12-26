@@ -644,6 +644,44 @@ def test_corrigir_diz_de_todos_os_lugares_de_onde_o_pdf_sai(client_admin, monkey
     assert _onde_vale() == [(1, "trabalhista", "2027-02-20")]
 
 
+@pytest.mark.parametrize("onde_anexa", ["1", "2"], ids=["na_certa", "na_outra"])
+def test_pdf_que_ja_vale_nas_duas_empresas_diz_onde_e_corrigir_deixa_so_a_digitada(client_admin, monkeypatch, onde_anexa):
+    """O estado gravado antes do aviso, ou o Salvar nas duas clicado por engano: o mesmo PDF vale nas duas empresas."""
+    _beta()
+    _texto(monkeypatch, "")
+    assert _manual(client_admin, "2026-09-01", "2026-10-01").status_code == 201
+    c = db.get_conn()
+    c.execute("INSERT INTO certidoes (entidade_id, tipo_id, emissao, validade, arquivo, sha256, origem, estado, natureza, "
+              "leitura) SELECT 2, tipo_id, emissao, validade, arquivo, sha256, origem, estado, natureza, leitura FROM certidoes")
+    c.commit(); c.close()
+    antes = dict(_vigentes())
+    outra = "Beta" if onde_anexa == "1" else "Lotufo Engenharia e Construções Ltda"
+    r = _manual(client_admin, "2026-09-01", "2026-10-01", entidade_id=onde_anexa)
+    assert r.status_code == 409 and r.json()["detail"] == (
+        f"Esta certidão já está cadastrada (válida até 01/10/2026). Este PDF também vale como certidão de {outra} "
+        "(municipal): se lá foi engano, use Corrigir para tirá-lo de lá")
+    r = _manual(client_admin, "2026-09-01", "2026-10-01", entidade_id=onde_anexa, corrigido="1")
+    assert r.status_code == 201, r.text
+    assert (r.json()["id"], r.json()["tirada_de"]) == (antes[int(onde_anexa)], [f"{outra} (municipal)"])
+    assert _vigentes() == [(int(onde_anexa), antes[int(onde_anexa)])]     # a certa segue a mesma linha
+    assert _estados_e_revogadas(r.json()["id"])[1]["revogadas"] == [antes[3 - int(onde_anexa)]]
+    r = _manual(client_admin, "2026-09-01", "2026-10-01", entidade_id=onde_anexa, corrigido="1")
+    assert r.status_code == 409 and "também vale" not in r.json()["detail"]      # nada mais a tirar
+
+
+def test_a_lida_que_vale_em_duas_empresas_continua_lida_depois_de_tirar_da_outra(client_admin, monkeypatch):
+    _beta()
+    _texto(monkeypatch, "")
+    assert _manual(client_admin, "2026-06-24", "2026-12-21", entidade_id="2", tipo="trabalhista").status_code == 201
+    _texto(monkeypatch, "trabalhista-alfa")
+    lida = client_admin.post("/api/documentos/anexar", files=_arq(), data={"nas_duas": "1"})
+    assert lida.status_code == 201, lida.text
+    r = _corrigir(client_admin, validade="2026-12-21", natureza="negativa")
+    assert r.status_code == 201, r.text
+    assert (r.json()["id"], r.json()["leitura"], r.json()["tirada_de"]) == (lida.json()["id"], "automatica", ["Beta (trabalhista)"])
+    assert _vigentes() == [(1, lida.json()["id"])]
+
+
 def _outro_pdf(client_admin, texto="outro", **extra):
     return client_admin.post("/api/documentos/anexar", files={"arquivo": ("certa.pdf", _pdf_com_texto(texto), "application/pdf")},
                              data=extra)
