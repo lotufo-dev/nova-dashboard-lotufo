@@ -401,6 +401,45 @@ def test_carta_do_reajuste_herda_destinatario_e_ac_da_carta_da_medicao(api):
     assert reajuste["destinatario"] == ["À Secretaria Nova"] and reajuste["ac"] == ["A/C: fiscal novo"]
 
 
+FISCAL = {"nome": "Beatriz Exemplo", "email": "fiscal@exemplo.gov.br", "desde": "2026-01-01", "cargo": "Engenheira Fiscal",
+          "tratamento": "Senhora", "portaria": "Portaria 010/2026"}
+FISCAL_NOVO = {"nome": "Carlos Exemplo", "email": "fiscal2@exemplo.gov.br", "desde": "2026-07-20",
+               "cargo": "Engenheiro Fiscal", "tratamento": "Senhor", "portaria": "Portaria 099/2026"}
+
+
+@pytest.mark.parametrize("carta_antiga", [False, True])
+@pytest.mark.parametrize("ac", [None, ["A/C: Beatriz Exemplo", "Setor de Medições"]])
+def test_troca_de_fiscal_no_cadastro_vale_na_carta_seguinte(api, ac, carta_antiga):
+    """O A/C da ultima carta, editado ou nao, so' vale ate' o cadastro mudar; vale tambem na carta montada antes de o
+    sistema guardar o A/C sugerido (`carta_antiga`), e na mesma medicao, ao montar de novo."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid, **({"ac": ac} if ac else {})).status_code == 200
+    if carta_antiga:
+        c = db.get_conn()
+        c.execute("UPDATE medicao_cartas SET texto=json_remove(texto, '$.ac_sugerido')"); c.commit(); c.close()
+    proxima = _medicao(cl, cid, numero=5)
+    assert _estado(cl, proxima)["cartas"][0]["ac"] == (ac or ["A/C: Beatriz Exemplo", "Engenheira Fiscal",
+                                                              "Portaria 010/2026"])
+    assert aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO]) == cid
+    for medicao in (proxima, mid):
+        (carta,) = _estado(cl, medicao)["cartas"]
+        assert carta["ac"] == ["A/C: Carlos Exemplo", "Engenheiro Fiscal", "Portaria 099/2026"]
+        assert carta["vocativo"] == "Prezado Senhor," and "ac_sugerido" not in carta
+    # o A/C mudado depois da troca volta a valer para as proximas (Q11)
+    assert _montar(cl, proxima, numero="405", ac=["A/C: Setor de Protocolo"]).status_code == 200
+    assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == ["A/C: Setor de Protocolo"]
+
+
+def test_ac_do_contrato_trocado_no_cadastro_vale_na_carta_seguinte(api):
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(ac=["A/C: Setor A"]))
+    assert _montar(cl, _medicao(cl, cid)).status_code == 200
+    aplicar(carta_medicao=_carta(ac=["A/C: Setor B"]))
+    assert _estado(cl, _medicao(cl, cid, numero=5))["cartas"][0]["ac"] == ["A/C: Setor B"]
+
+
 def test_ac_de_medicao_cancelada_nao_vale_para_as_proximas(api):
     cl, aplicar = api
     cid = aplicar(carta_medicao=_carta())

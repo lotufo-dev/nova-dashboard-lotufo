@@ -299,9 +299,31 @@ def _usos(conn, canon: str, medicao_id: int) -> list[str]:
     return out
 
 
+def _ac_do_cadastro(conn, c: dict, cadastro: dict, hoje: datetime.date) -> list[str]:
+    """O "A/C" do cadastro do contrato; sem ele, o do fiscal vigente (como na carta de pleito)."""
+    if cadastro.get("ac") is not None:
+        return cadastro["ac"]
+    f = carta.fiscal_vigente(conn, c["id"], hoje.isoformat())
+    if not f or not (f["nome"] or f["email"]):
+        return []
+    return [f"A/C: {f['nome'] or f['email']}", *[x for x in (f.get("cargo"), f.get("portaria")) if x]]
+
+
+def _ac_ainda_vale(conn, contrato_id: int, texto: dict, do_cadastro: list[str]) -> bool:
+    """Se o "A/C" de uma carta montada vale para a proxima: so' enquanto o cadastro sugere o mesmo de quando ela foi
+    montada (`ac_sugerido`). Trocou o fiscal ou o "A/C" do cadastro, vale o do cadastro, como o e-mail ja' faz
+    (docs/adr/0002, emenda de 16/12/2026). A carta montada antes de guardar o sugerido: nao vale o nome de outro fiscal
+    do contrato."""
+    if "ac_sugerido" in texto:
+        return texto["ac_sugerido"] == do_cadastro
+    fiscais = {f"A/C: {r['nome'] or r['email']}" for r in
+               conn.execute("SELECT nome, email FROM contrato_fiscais WHERE contrato_id=?", (contrato_id,))}
+    return not (texto["ac"] and texto["ac"][0] in fiscais and texto["ac"][0] not in do_cadastro)
+
+
 def _destinatario_e_ac(conn, c: dict, cadastro: dict, hoje: datetime.date) -> tuple[list[str], list[str], str]:
     """Destinatario, "A/C" e vocativo: o do cadastro do contrato; sem ele, o do orgao e o fiscal vigente (como na carta
-    de pleito). O "A/C" da ultima carta montada do contrato vence os dois (Q11)."""
+    de pleito). O "A/C" mudado na ultima carta montada do contrato vence os dois (Q11), ate' o cadastro mudar."""
     from app import pleitos
     _, regras, o = pleitos._orgao(conn, c) if c.get("orgao_id") else (None, {}, {"nome": c.get("orgao") or ""})
     f = carta.fiscal_vigente(conn, c["id"], hoje.isoformat())
@@ -311,11 +333,9 @@ def _destinatario_e_ac(conn, c: dict, cadastro: dict, hoje: datetime.date) -> tu
                           "WHERE m.contrato_id=? AND mc.origem='montada' "
                           "AND m.estado NOT IN ('cancelada', 'desistida') ORDER BY mc.id DESC LIMIT 1",
                           (c["id"],)).fetchone()
-    ac = json.loads(ultima["texto"]).get("ac") if ultima else cadastro.get("ac")
-    if ac is None:
-        ac = []
-        if f and (f["nome"] or f["email"]):
-            ac = [f"A/C: {f['nome'] or f['email']}", *[x for x in (f.get("cargo"), f.get("portaria")) if x]]
+    ac, texto = _ac_do_cadastro(conn, c, cadastro, hoje), json.loads(ultima["texto"]) if ultima else None
+    if texto and _ac_ainda_vale(conn, c["id"], texto, ac):
+        ac = texto["ac"]
     vocativo = cadastro.get("vocativo") or {"Senhor": "Prezado Senhor,", "Senhora": "Prezada Senhora,"}.get(
         (f or {}).get("tratamento"), "Prezados Senhores,")
     return cadastro.get("destinatario") or regras.get("carta_destinatario") or [o["nome"]], ac, vocativo
@@ -699,6 +719,7 @@ def montar(conn, usuario_id: int, medicao_id: int, papel: str, dados: dict, hoje
     pdf = r["pdf"]
     rel, sha = arquivos.gravar_bytes("planilhas", pdf, "pdf")
     ancoradas = [p["pagina"] for p in r["paginas"] if p["papeis"]]
+    guardar = {**texto, "ac_sugerido": _ac_do_cadastro(conn, c, cadastro_da_medicao(conn, m, c), hoje)}
     with db.mutacao(conn):
         _, _, agora = _editavel(conn, medicao_id)
         if agora["id"] != v["id"]:
@@ -707,7 +728,7 @@ def montar(conn, usuario_id: int, medicao_id: int, papel: str, dados: dict, hoje
             "INSERT INTO medicao_cartas (medicao_id, papel, origem, planilha_id, numero_oficio, data, texto, "
             "base_sha256, montado_arquivo, montado_sha256, montado_paginas, usuario_id) "
             "VALUES (?,?,'montada',?,?,?,?,?,?,?,?,?)",
-            (medicao_id, papel, v["id"], canon, data.isoformat(), json.dumps(texto, ensure_ascii=False),
+            (medicao_id, papel, v["id"], canon, data.isoformat(), json.dumps(guardar, ensure_ascii=False),
              _base(v["id"], partes), rel, sha, len(r["paginas"]), usuario_id)).lastrowid
         auditoria.registrar(conn, usuario_id, "medicao.carta_montada", "medicao", medicao_id, None, {
             "carta_id": cid, "papel": papel, "numero_oficio": canon, "data": data.isoformat(), "sha256": sha,
@@ -888,7 +909,12 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
         # #954 (parte D): a carta de uma versao ja' enviada nao e' a da revisao (sem numero nem situacao), mas o texto
         # conferido dela e' o ponto de partida da carta da revisao
         a = ultima if ultima and not (v and _ja_saiu(conn, m, v, ultima)) else None
-        texto = _com_o_periodo_da_versao(json.loads(ultima["texto"]), _periodos(conn, m)) if ultima else {k: sug[k] for k in TETO_TEXTO | {"destinatario": 0, "ac": 0}}
+        texto = {k: sug[k] for k in TETO_TEXTO | {"destinatario": 0, "ac": 0}}
+        if ultima:
+            de_antes = _com_o_periodo_da_versao(json.loads(ultima["texto"]), _periodos(conn, m))
+            fiscal_mudou = not _ac_ainda_vale(conn, c["id"], de_antes, _ac_do_cadastro(
+                conn, c, cadastro_da_medicao(conn, m, c), hoje))
+            texto = {k: sug[k] if fiscal_mudou and k in ("ac", "vocativo") else de_antes[k] for k in texto}
         if ultima is None and anterior:     # Q11: a carta do reajuste herda o destinatario e o A/C da carta da medicao
             texto.update({k: anterior[k] for k in ("destinatario", "ac")})
         anterior = anterior or (texto if ultima else None)
