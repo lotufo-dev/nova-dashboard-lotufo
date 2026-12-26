@@ -10,6 +10,7 @@ import { Link } from "./Link";
 import type { EspelhoFora } from "./Medicoes";
 // data-hora no fuso de Cuiaba (tempo.ts), e nao no do navegador; competencia em MM/AAAA
 import { fmtCompetencia as competenciaBR, fmtData, fmtDataHora as dataHoraBR, fmtDataPura as dataBR, hojeLocal } from "./tempo";
+import { Girador } from "./iconesKit";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Aviso, Carregando, Falha, Janela, Selo, Vazio } from "./pecasKit";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
@@ -532,7 +533,10 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
             {/* enviado (ou so' leitura): os atos que sobram, em link */}
             {podeEditar && (soLeitura || foiEnviado) && (
               <div className="k-botao-lista">
-                {!soLeitura && <BotaoLink disabled={ocupado !== null} onClick={() => void abrirEnvio(esp)}>Reenviar</BotaoLink>}
+                {!soLeitura && (
+                  <BotaoLink aria-busy={ocupado === "envio" || undefined} aria-disabled={ocupado !== null || undefined}
+                    onClick={() => { if (ocupado === null) void abrirEnvio(esp); }}>{ocupado === "envio" ? <><Girador className="k-icone--16" />Abrindo…</> : "Reenviar"}</BotaoLink>
+                )}
                 {gerarNovamente}
                 {anexar}
               </div>

@@ -388,7 +388,10 @@ describe("Espelho", () => {
     });
     const aoMudar = vi.fn();
     montar(<Espelho contratoId={1} podeEditar aoMudar={aoMudar} medicao={MEDICAO} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Reenviar" }));
+    const reenviar = await screen.findByRole("button", { name: "Reenviar" });
+    fireEvent.click(reenviar);
+    expect(reenviar.textContent).toBe("Abrindo…");             // a previa ainda vem do servidor
+    expect(reenviar.getAttribute("aria-busy")).toBe("true");
     const janela = within(await screen.findByRole("dialog", { name: "Enviar ao faturamento" }));
     expect(janela.getByText("a versão 1 deste espelho já foi enviada ao faturamento; este envio substitui")).toBeTruthy();
     expect((janela.getByLabelText(/^Para/) as HTMLInputElement).value).toBe("fat@exemplo.com.br");
