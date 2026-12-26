@@ -21,6 +21,7 @@ import type { Medicao } from "./Medicoes";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
+import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
 import { dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
 import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
 
@@ -80,7 +81,7 @@ export type PropsPassoPlanilha = {
   /** o envio da planilha/carta esta' saindo pelo sistema (ou preso) */
   aoEnvioReservado?: (reservado: boolean) => void;
   /** a recusa do Desfazer quando o passo ja' saiu da tela (a pagina foi para a Analise): a pagina mostra onde estiver */
-  aoFalharDesfazer?: (frase: string) => void;
+  aoFalharDesfazer?: (frase: string, tentar?: TentarDesfazer) => void;
 };
 
 export function PassoPlanilha(props: PropsPassoPlanilha) {
@@ -165,6 +166,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   const [painel, setPainel] = useState<Painel>(null);
   const [confirmacao, setConfirmacao] = useState("");
   const [recusa, setRecusa] = useState("");                 // a recusa do Desfazer (no alto do passo)
+  const [tentar, setTentar] = useState<TentarDesfazer | null>(null);       // sem resposta do servidor: tentar de novo
   const [reserva, setReserva] = useState<Reserva | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [erroJanela, setErroJanela] = useState("");
@@ -221,19 +223,20 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   };
 
   // `envioId`: o evento do envio que o registro devolveu; o servidor desfaz esse, e nao um que outra pessoa registrou
-  async function desfazer(envioId?: number) {
-    try {
-      await api(`/api/medicoes/${m.id}/planilhas/envio-externo/desfazer`, { method: "POST",
-        ...(envioId ? { body: JSON.stringify({ envio_auditoria_id: envioId }) } : {}) });
-    } catch (e) {
-      const frase = mensagemDeErro(e);
-      if (montado.current) setRecusa(frase); else avisos.current.aoFalharDesfazer?.(frase);
-      return;
-    }
-    if (montado.current) setRecusa("");
-    mostrar({ titulo: "Registro do envio desfeito." });
-    depois();
-  }
+  const desfazer = (versao: number, ate: number, envioId?: number) => desfazerRegistro({
+    oQue: "o registro do envio", ate,
+    pedir: () => api(`/api/medicoes/${m.id}/planilhas/envio-externo/desfazer`, { method: "POST",
+      ...(envioId ? { body: JSON.stringify({ envio_auditoria_id: envioId }) } : {}) }),
+    jaDesfeito: async () => !(await api<DetalhePlanilha>(`/api/medicoes/${m.id}`)).envio_planilha.envios.some(e => e.versao === versao),
+    aoFalhar: (...falha) => {
+      if (montado.current) { setRecusa(falha[0]); setTentar(falha[1] ?? null); } else avisos.current.aoFalharDesfazer?.(...falha);
+    },
+    aoDesfazer: () => {
+      if (montado.current) setRecusa(""); else avisos.current.aoFalharDesfazer?.("");
+      mostrar({ titulo: "Registro do envio desfeito." });
+      depois();
+    },
+  });
 
   if (!d && erroLeitura) {
     return <Falha aoTentar={() => { setTentando(true); setTentativa(t => t + 1); }} tentando={tentando}>Não foi possível abrir a planilha e carta: {erroLeitura}</Falha>;
@@ -272,7 +275,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   const topo = (
     <>
       {confirmacao && <Confirmacao>{confirmacao}</Confirmacao>}
-      {recusa && <Recusa>{recusa}</Recusa>}
+      {recusa && <RecusaDoDesfazer frase={recusa} tentar={tentar} />}
     </>
   );
 
@@ -378,7 +381,8 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
               aoReserva={r => setReserva(r)}
               aoRegistrar={envioId => {
                 setConfirmacao(""); setRecusa("");
-                mostrar({ titulo: "Envio registrado.", desfazer: () => { void desfazer(envioId); }, prazoAbsoluto: prazoDoDesfazer() });
+                const ate = prazoDoDesfazer();
+                mostrar({ titulo: "Envio registrado.", desfazer: () => { void desfazer(vigente.versao, ate, envioId); }, prazoAbsoluto: ate });
                 depois();
               }} />
           )}

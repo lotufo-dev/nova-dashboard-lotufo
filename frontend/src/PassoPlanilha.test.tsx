@@ -191,6 +191,30 @@ describe("Passo Planilha e carta: a vez", () => {
     await waitFor(() => expect(aoFalharDesfazer).toHaveBeenCalledWith(MSG));
   });
 
+  it("o Desfazer sem resposta do servidor: a falha no passo oferece tentar novamente, que desfaz", async () => {
+    let vezes = 0, registrado = false;
+    const ENVIO = { planilha_id: 1, versao: 1, numero_oficio: null, enviado_em: "2026-12-04", usuario: "x", origem: "externo" as const };
+    api.mockImplementation(async (url: string) => {
+      if (url === "/api/medicoes/5") return registrado ? detalhe({}, { envios: [ENVIO] }) : detalhe();
+      if (!url.endsWith("/envio-externo/desfazer")) return [];
+      registrado = true;
+      vezes += 1;
+      if (vezes === 1) throw new ApiErro(0, "Sem conexão com o servidor.");
+      return {};
+    });
+    apiForm.mockResolvedValue({ versao: 1 });
+    passo();
+    fireEvent.click(within(await screen.findByRole("region", { name: "Registrar envio externo" })).getByRole("button", { name: "Registrar envio externo" }));
+    fireEvent.click(within((await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement).getByRole("button", { name: "Desfazer" }));
+    const falha = await screen.findByRole("alert");
+    expect(falha.textContent).toContain("Não foi possível desfazer o registro do envio. Sem conexão com o servidor.");
+    expect(document.querySelector(".k-toast")).toBeNull();
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Registro do envio desfeito.")).toBeTruthy();
+    expect(vezes).toBe(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("órgão pelo portal: Baixar pacote no lugar de Enviar ao órgão, com o nº do ofício digitado, e o meio Portal", async () => {
     servidor(() => detalhe({}, { disponivel: false, motivo: null, pacote: true }));
     passo();

@@ -61,6 +61,8 @@ linha o cita).
 
 O desfazer só vale para quem registrou (ou o administrador) e só se nada aconteceu depois do registro (403 de outra
 pessoa; 409 do prazo vencido ou do que já seguiu). Ele é um evento novo na auditoria com o antes completo: nada se
-apaga da auditoria. A falha do desfazer aparece no passo, nunca na mensagem flutuante, que já foi embora.
+apaga da auditoria. A falha do desfazer aparece no passo, nunca na mensagem flutuante, que já foi embora. Se foi a
+rede que falhou (o servidor não respondeu), a tela confere se ele chegou a desfazer e, se não, o recado do passo oferece
+"Tentar novamente" até os 55 s do registro; a recusa do servidor não tem segunda chance (26/12/2026).
 
 A nota registrada por fora ainda não tem desfazer (falta a rota): está no `docs/backlog.md`.

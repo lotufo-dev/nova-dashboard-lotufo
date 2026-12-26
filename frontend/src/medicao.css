@@ -138,3 +138,6 @@
 .espelho-entradas td { min-width: 9.5rem; }
 .espelho-entradas .k-campo__entrada { width: 100%; text-align: right; }
 .espelho-entradas__total th, .espelho-entradas__total td { font-weight: 600; }
+
+/* a falha que vem para a vista (a pagina rolada): abaixo da barra do topo, que fica presa */
+.medicao-recusa { scroll-margin: 96px 0; }

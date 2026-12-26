@@ -654,6 +654,30 @@ describe("Espelho: o envio externo", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
+  it("com a página já em Notas, o Desfazer sem resposta vai para quem chama, com a segunda chance", async () => {
+    let vezes = 0, registrado = false;
+    api.mockImplementation((caminho: string, opts?: RequestInit) => {
+      if (caminho === "/api/contratos/1/espelho") {
+        return Promise.resolve({ regra: REGRA, espelhos: [{ ...ESPELHO, ...(registrado ? { envio_externo: { enviado_em: "2026-12-04" } } : {}) }] });
+      }
+      if (caminho.endsWith("/desfazer")) { vezes += 1; return vezes === 1 ? Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")) : Promise.resolve({}); }
+      if (opts?.method === "POST") { registrado = true; return Promise.resolve({ ok: true }); }
+      return Promise.resolve([]);
+    });
+    const aoFalharDesfazer = vi.fn();
+    const { rerender } = montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} aoFalharDesfazer={aoFalharDesfazer} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
+    await screen.findByText("Envio registrado.");
+    rerender(<ProvedorMensagens><p>Notas</p></ProvedorMensagens>);
+    fireEvent.click(within(screen.getByText("Envio registrado.").closest(".k-toast") as HTMLElement).getByRole("button", { name: "Desfazer" }));
+    await waitFor(() => expect(aoFalharDesfazer).toHaveBeenCalledWith(expect.stringContaining("Não foi possível desfazer o registro do envio"), expect.anything()));
+    await act(async () => { await aoFalharDesfazer.mock.calls[0][1].agora(); });
+    expect(vezes).toBe(2);
+    expect(aoFalharDesfazer).toHaveBeenLastCalledWith("");       // o recado da pagina sai
+    expect(screen.getByText("Registro do envio desfeito.")).toBeTruthy();
+  });
+
   it("com a página já em Notas (o passo saiu da tela), o Desfazer recusado vai para quem chama", async () => {
     const MSG = "Passou o prazo para desfazer o registro do envio.";
     api.mockImplementation((caminho: string, opts?: RequestInit) => {

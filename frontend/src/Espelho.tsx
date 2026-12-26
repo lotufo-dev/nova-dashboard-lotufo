@@ -3,6 +3,7 @@ import { Fragment, useEffect, useId, useRef, useState } from "react";
 import CampoCompetencia from "./CampoCompetencia";
 import EspelhoEntradas from "./EspelhoEntradas";
 import { api, ApiErro, mensagemDeErro } from "./api";
+import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
 import { Baixar, BarraDoEnvio, FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import { larDoEspelho, tituloMedicao } from "./medicao";
 import { brl, fmtTamanho } from "./formato";
@@ -105,7 +106,7 @@ export type PropsEspelho = {
   tomador?: { orgao: string; instrumento?: string | null; medicao?: string | null } | null;
   /** O Desfazer do envio externo recusado depois de a pagina ter saido do passo (a medicao ja' foi para Notas): a frase
    *  vai para quem chama mostrar onde a pessoa esta'. Com o passo aberto, a frase aparece nele. */
-  aoFalharDesfazer?: (frase: string) => void;
+  aoFalharDesfazer?: (frase: string, tentar?: TentarDesfazer) => void;
 };
 
 type Passo = { tipo: "lista" } | { tipo: "form" } | { tipo: "previa"; previa: Previa };
@@ -125,6 +126,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   const [tentando, setTentando] = useState(false);
   // a recusa do servidor perto de onde se agiu: no formulario, na conferencia ou no passo (abrir o envio, anexar)
   const [recusa, setRecusa] = useState("");
+  const [tentar, setTentar] = useState<TentarDesfazer | null>(null);       // o Desfazer sem resposta do servidor
   // #284: "seguir sem boletim" da medicao que ja' existia antes do espelho
   const [justificativa, setJustificativa] = useState("");
   const [erroJustificativa, setErroJustificativa] = useState<string | undefined>(undefined);
@@ -299,18 +301,22 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
 
   // #798: o Desfazer da mensagem flutuante (15 s). A recusa (passou o prazo, outro ato depois) aparece no passo, nunca na
   // mensagem; com a pagina ja' em Notas, vai para quem chama.
-  const desfazerFora = async (esp: EspelhoDetalhe) => {
-    try {
-      await api(`/api/espelhos/${esp.id}/envio-externo/desfazer`, { method: "POST" });
-    } catch (e) {
-      const frase = mensagemDeErro(e);
-      if (montado.current) setRecusa(frase); else aoFalharDesfazer?.(frase);
-      return;
-    }
-    if (montado.current) { setRecusa(""); void carregar().catch(() => {}); }
-    mensagem({ titulo: "Registro do envio desfeito." });
-    aoMudar();
-  };
+  const desfazerFora = (esp: EspelhoDetalhe, ate: number) => desfazerRegistro({
+    oQue: "o registro do envio", ate,
+    pedir: () => api(`/api/espelhos/${esp.id}/envio-externo/desfazer`, { method: "POST" }),
+    jaDesfeito: async () => {
+      const lido = (await api<{ espelhos: EspelhoDetalhe[] }>(`/api/contratos/${contratoId}/espelho`)).espelhos.find(e => e.id === esp.id);
+      return !!lido && !lido.envio_externo;
+    },
+    aoFalhar: (...falha) => {
+      if (montado.current) { setRecusa(falha[0]); setTentar(falha[1] ?? null); } else aoFalharDesfazer?.(...falha);
+    },
+    aoDesfazer: () => {
+      if (montado.current) { setRecusa(""); void carregar().catch(() => {}); } else aoFalharDesfazer?.("");
+      mensagem({ titulo: "Registro do envio desfeito." });
+      aoMudar();
+    },
+  });
 
   // #798: registra o envio feito por fora (nenhum e-mail sai). A recusa aparece na janela; no 409 (outra pessoa
   // acabou de registrar ou de enviar) a lista e' lida de novo, para o passo atras da janela mostrar o que ja' vale.
@@ -325,7 +331,8 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     }
     setJanela(null);
     void carregar().catch(() => {});
-    mensagem({ titulo: "Envio registrado.", desfazer: () => { void desfazerFora(esp); }, prazoAbsoluto: prazoDoDesfazer() });
+    const ate = prazoDoDesfazer();
+    mensagem({ titulo: "Envio registrado.", desfazer: () => { void desfazerFora(esp, ate); }, prazoAbsoluto: ate });
     aoMudar();
     return null;
   };
@@ -362,7 +369,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   return (
     <>
       {feito && dataEnvio && <FeitoEm data={dataEnvio} atual={atual} aoIrAtual={aoIrAtual} />}
-      {passo.tipo === "lista" && recusa && <Recusa>{recusa}</Recusa>}
+      {passo.tipo === "lista" && recusa && <RecusaDoDesfazer frase={recusa} tentar={tentar} />}
 
       {passo.tipo === "form" && (
         <CaixaForm titulo="Gerar espelho" aoEnviar={() => void conferir()}
