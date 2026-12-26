@@ -436,7 +436,7 @@ Certificado gerado de novo (troca de VM, nome ou IP, ou fim dos 5 anos): repetir
 repositório "Autoridades de Certificação Raiz Confiáveis" pelo thumbprint.
 
 ## Contas
-- Primeiro administrador: `cd backend; $env:DASH_DB_PATH='C:\DashboardLotufo\dados\dashboard.db'; .venv\Scripts\python -m app.cli criar-admin --nome ... --email ...`.
+- Primeiro administrador: `cd backend; $env:DASH_DB_PATH='C:\DashboardLotufo\dados\dashboard.db'; .venv\Scripts\python -m app.cli criar-admin --nome ... --email ...`. A senha é pedida sem eco, com no mínimo 10 caracteres.
 - Demais usuários (inclusive o segundo administrador): tela Administração → Usuários.
 - Senha esquecida: não há reset pela tela hoje; criar outro usuário e desativar o antigo. Dívida registrada.
 - Mexer em usuário ou sessão direto no banco não funciona, por desenho (issue #422): criar ou apagar uma conta, mudar

@@ -48,6 +48,7 @@ def _escrita_dummy(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE usuarios SET tentativas_falhas = tentativas_falhas - 1 WHERE id=?", (alvo,))
 
 def criar_usuario(conn: sqlite3.Connection, nome: str, email: str, senha: str, perfil: str) -> int:
+    _conferir_tamanho(senha)
     # _ph.hash e' caro (~135ms) e nao toca no banco: sai de dentro do bloco para nao
     # segurar o lock de escrita durante o hash. (Quando o chamador ja abriu a
     # transacao -- POST /api/admin/usuarios, que precisa do mesmo commit da

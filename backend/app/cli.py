@@ -873,11 +873,20 @@ def main(argv: list[str] | None = None) -> int:
         return _rm(args)
     if args.cmd == "notas":
         return _notas(args)
+    from app import auditoria
     senha = getpass.getpass("Senha do administrador: ")
     conn = db.get_conn()
     try:
         db.migrate(conn)
-        uid = auth.criar_usuario(conn, args.nome, args.email, senha, "admin")
+        # conta e registro no mesmo commit, como na tela; auditoria sem autor (usuario_id nulo) e sem a senha
+        try:
+            with db.mutacao(conn):
+                uid = auth.criar_usuario(conn, args.nome, args.email, senha, "admin")
+                auditoria.registrar(conn, None, "usuario.criar", "usuario", str(uid),
+                                    depois={"nome": args.nome, "email": args.email.lower(), "perfil": "admin"})
+        except ValueError as e:
+            print(f"Nada foi gravado: {e}")
+            return 1
     finally:
         conn.close()
     print(f"Administrador criado (id={uid}).")
