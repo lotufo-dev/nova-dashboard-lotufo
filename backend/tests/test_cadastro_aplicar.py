@@ -2985,3 +2985,37 @@ def test_corrige_escrito_depois_tambem_nao_repete_a_correcao(conn):
     with pytest.raises(ValueError, match=r"MT-402/ta-1-a: ta-1-b já corrige o fim da execução de ta-1"):
         cadastro_aplicar.aplicar(conn, 1, _inst([ta, {**um, "corrige": "ta-1"}, dois]))
     assert contratos_mod.vigente(conn, 1)["execucao_fim_vigente"] == "2027-03-30"
+
+
+# --- o aviso e a linha do tempo do reajuste seguem o termo corrigido --------------------------------------------------
+
+def test_data_de_assinatura_corrigida_tira_o_pedido_de_reemissao_do_reajuste(conn):
+    import datetime
+    hoje = datetime.date(2026, 10, 20)
+    def reemitir():
+        avisos = [a["mensagem"] for a in reajuste_mod.avisos(conn, hoje) if a["tipo"] == "reajuste_reemitir"]
+        linha = [(a["numero"], a["data_assinatura"]) for x in reajuste_mod.linhas_do_tempo(conn, 1) for a in x["aditivos"]]
+        return len(avisos), linha
+    # assinado em 10/04, antes do pleito de 23/04, e lancado como 10/09
+    errado = {**AP_PRAZO, "chave": "ta-1", "tipo": "aditivo_prazo", "numero": "019/2024/01/01", "data": "2026-09-10"}
+    certo = {**errado, "chave": "ta-1-ret", "corrige": "ta-1", "data": "2026-04-10"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado], pleitos_anteriores=[PLEITO_2026]))
+    assert reemitir() == (1, [("019/2024/01/01", "2026-09-10")])
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo], pleitos_anteriores=[PLEITO_2026]))
+    assert reemitir() == (0, [])
+    # o termo seguinte, de verdade depois do pleito, continua pedindo, e uma vez so' quando se corrige uma data dele
+    ta2 = {**errado, "chave": "ta-2", "numero": "019/2024/01/02", "data": "2026-09-20"}
+    ret2 = {**ta2, "chave": "ta-2-ret", "corrige": "ta-2", "nova_vigencia_fim": None, "nova_execucao_fim": "2027-03-01"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo, ta2, ret2], pleitos_anteriores=[PLEITO_2026]))
+    assert reemitir() == (1, [("019/2024/01/02", "2026-09-20")])
+
+
+def test_misto_de_reajuste_com_a_data_corrigida_segue_sendo_o_termo_do_ciclo(conn):
+    import datetime
+    misto = {**TA_REAJ, "tipo": "aditivo_misto", "nova_execucao_fim": "2028-03-30"}
+    prazo = {**AP_PRAZO, "chave": "ta-08-ret", "tipo": "aditivo_prazo", "numero": TA_REAJ["numero"], "data": "2026-07-30",
+             "corrige": "ta-08", "nova_execucao_fim": "2027-03-30", "nova_vigencia_fim": None}
+    cadastro_aplicar.aplicar(conn, 1, _inst([misto, prazo], pleitos_anteriores=[PLEITO_2026]))
+    ciclo = reajuste_mod.ciclos(conn, 1, datetime.date(2026, 10, 20))[0]
+    assert ciclo["apostilamento"]["chave"] == "ta-08"
+    assert reajuste_mod.linhas_do_tempo(conn, 1)[0]["aditivos"] == []

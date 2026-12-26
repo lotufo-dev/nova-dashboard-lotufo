@@ -295,25 +295,26 @@ def aditivo_depois(conn, contrato_id: int, desde: str | None) -> dict | None:
     Regra do misto de reajuste com prazo novo (gate Sol, rodada 2, PR #407): no ciclo que ele concede (o termo
     ligado ao pleito), o ciclo esta' apostilado e nao ha' o que reemitir; a prorrogacao pede reemissao no ciclo cujo
     pleito ja' tinha saido antes dele sem ser atendido por ele (este criterio, em `ciclos`), e o pleito dos ciclos
-    seguintes, enviado depois do aditivo, ja' sai com o prazo novo."""
+    seguintes, enviado depois do aditivo, ja' sai com o prazo novo.
+
+    O termo que outro corrigiu nao pede reemissao; o lancado de novo com o mesmo numero conta com a data da correcao."""
     if not desde:
         return None
-    r = conn.execute(f"SELECT * FROM aditivos WHERE contrato_id=? AND {_PEDE_REEMISSAO} "
-                     "AND substr(data_assinatura, 1, 10) > ? ORDER BY data_assinatura DESC, id DESC LIMIT 1",
-                     (contrato_id, desde[:10])).fetchone()
-    return dict(r) if r else None
+    depois = [t for t in _pedem_reemissao(conn, contrato_id) if t["data_assinatura"][:10] > desde[:10]]
+    return depois[-1] if depois else None
 
 
-# O aditivo que pede a reemissao do cronograma de reajuste (`aditivo_depois`), um criterio so' para o estado `reemitir`
-# e para a linha do tempo do ciclo (`aditivos_do_ciclo`).
-_PEDE_REEMISSAO = ("status='assinado' AND cancelado_em IS NULL "
-                   "AND NOT (COALESCE(natureza, '') = 'reajuste' AND nova_execucao_fim IS NULL "
-                   "AND nova_vigencia_fim IS NULL) "
-                   "AND tipo IN ('prazo','valor','misto') AND data_assinatura IS NOT NULL")
+def _pedem_reemissao(conn, contrato_id: int) -> list[dict]:
+    """Os termos que pedem a reemissao do cronograma de reajuste, em ordem de assinatura: um criterio so' para o estado
+    `reemitir` (`aditivo_depois`) e para a linha do tempo do ciclo (`aditivos_do_ciclo`)."""
+    return [t for t in contratos.termos_que_valem(conn, contrato_id)
+            if t["tipo"] in ("prazo", "valor", "misto") and t["data_assinatura"] and not t["cancelado_em"]
+            and not t["substituido"] and not t["anulado"]
+            and (t["natureza"] != "reajuste" or t["nova_execucao_fim"] or t["nova_vigencia_fim"])]
 
 
 def aditivos_do_ciclo(conn, contrato_id: int, k: dict) -> list[dict]:
-    """Issue #275 (spec 2026-10-20 §2.2, linha do tempo do ciclo): os aditivos que pedem reemissao (`_PEDE_REEMISSAO`)
+    """Issue #275 (spec 2026-10-20 §2.2, linha do tempo do ciclo): os aditivos que pedem reemissao (`_pedem_reemissao`)
     assinados depois do primeiro pleito enviado do ciclo `k` (um item de `ciclos`) e, com o ciclo fechado, ate' a data
     do termo. Antes do primeiro pleito o aditivo ja' entra no cronograma do pedido; depois do termo, e' de outro ciclo.
     O termo que e' ele mesmo um aditivo (issue #390) fica de fora: na linha do tempo ele e' o termo."""
@@ -324,12 +325,10 @@ def aditivos_do_ciclo(conn, contrato_id: int, k: dict) -> list[dict]:
         return []
     termo = k.get("apostilamento")
     ate = str(termo["data"])[:10] if termo else None
-    rows = conn.execute(f"SELECT id, numero, tipo, data_assinatura FROM aditivos WHERE contrato_id=? "
-                        f"AND {_PEDE_REEMISSAO} AND substr(data_assinatura, 1, 10) > ? "
-                        f"AND (? IS NULL OR substr(data_assinatura, 1, 10) <= ?) ORDER BY data_assinatura, id",
-                        (contrato_id, str(desde)[:10], ate, ate))
-    return [dict(r) for r in rows
-            if not (termo and termo.get("origem") == "aditivo" and termo.get("id") == r["id"])]
+    desde = str(desde)[:10]
+    return [{k: t[k] for k in ("id", "numero", "tipo", "data_assinatura")} for t in _pedem_reemissao(conn, contrato_id)
+            if t["data_assinatura"][:10] > desde and (ate is None or t["data_assinatura"][:10] <= ate)
+            and not (termo and termo.get("origem") == "aditivo" and termo.get("id") in t["ids"])]
 
 
 def linhas_do_tempo(conn, contrato_id: int) -> list[dict]:
