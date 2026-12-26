@@ -111,6 +111,17 @@ def verificar_snapshot(arquivo: Path) -> None:
         raise SnapshotInvalido(f"{arquivo.name}: integrity_check = {r[0] if r else None!r}")
 
 
+def _apagar_antiga(*arquivos: Path) -> None:
+    """Tira da pasta a copia que saiu da retencao. A que nao se deixa apagar (aberta em outro programa, no Windows)
+    fica para a rodada seguinte: a copia nova ja' esta' gravada e conferida, e as outras antigas saem."""
+    try:
+        for a in arquivos:
+            a.unlink(missing_ok=True)
+    except OSError as e:
+        log.warning("copia antiga %s nao pode ser apagada agora (%s); fica para a proxima limpeza",
+                    arquivos[0].name, type(e).__name__)
+
+
 def criar_snapshot(origem_db: Path, pasta_destino: Path) -> Path:
     pasta_destino.mkdir(parents=True, exist_ok=True)
 
@@ -147,7 +158,7 @@ def criar_snapshot(origem_db: Path, pasta_destino: Path) -> Path:
     # So os horarios (dashboard-AAAAMMDD-HHMMSS.db): os PRE-* nao entram na conta nem sao apagados.
     antigos = sorted(a for a in pasta_destino.glob(PADRAO) if _NOME.match(a.name))
     for velho in antigos[:-MANTER] if len(antigos) > MANTER else []:
-        velho.unlink()
+        _apagar_antiga(velho)
     return destino
 
 
@@ -209,8 +220,7 @@ def rotacionar_externo(pasta_externa: Path) -> None:
             manter.add(ultimo_por_periodo[periodo])
     for _, a in arquivos:
         if a not in manter:
-            a.unlink(missing_ok=True)
-            (pasta_externa / f"{a.name}.sha256").unlink(missing_ok=True)
+            _apagar_antiga(a, pasta_externa / f"{a.name}.sha256")
 
 
 # --- arquivos ao lado do banco (issue #55) ---------------------------------------------
