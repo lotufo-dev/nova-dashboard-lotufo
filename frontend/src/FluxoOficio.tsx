@@ -347,7 +347,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
 
           <div className="k-pilha k-pilha--2">
             {/* montada a carta, o texto recolhe; montar e baixar ficam fora dele, sempre a' vista */}
-            <TextoDaCarta id={`carta-pleito-${p.id}`} valor={corpo} desabilitado={!editavel} aoMudar={setCorpo} montada={!!p.nome_documento} />
+            <TextoDaCarta id={`carta-pleito-${p.id}`} valor={corpo} desabilitado={!editavel || ato === "montar"} aoMudar={setCorpo} montada={!!p.nome_documento} />
             {editavel && (
               <div className="k-botao-lista">
                 {/* primario so' enquanto a carta nao foi montada: depois dela o passo e' assinar e enviar */}

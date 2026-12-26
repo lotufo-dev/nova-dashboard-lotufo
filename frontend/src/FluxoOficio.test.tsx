@@ -199,10 +199,14 @@ describe("Um aviso por ato no cartão do ofício", () => {
     expect(girando.querySelector(".k-girador")).not.toBeNull();
     expect(girando.disabled).toBe(false);              // mantem a cor e o foco; o clique e' que nao vale
     expect(botao("Descartar").disabled).toBe(true);
+    // o que se escrevesse agora nao iria nesta carta, e a releitura traria de volta o texto que foi
+    const texto = screen.getByLabelText("Texto da carta") as HTMLTextAreaElement;
+    expect(texto.disabled).toBe(true);
     fireEvent.click(girando);
     expect(api).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("Carta montada.")).toBeNull();
     await montar.responder({});
+    expect(texto.disabled).toBe(false);
     const aviso = screen.getByText("Carta montada.").closest<HTMLElement>(".k-toast")!;
     expect(aviso.textContent).toContain("301/2026");
     expect(aoMudar).toHaveBeenCalledTimes(1);
