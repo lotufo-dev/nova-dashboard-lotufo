@@ -67,6 +67,9 @@ tinha as de antes.
 
 ## Emendas de 25/12/2026
 
+Com elas, deixam de valer as consequências acima que dizem que a obra própria manda todos os PDFs de nota anexados e que
+nela não há como tirar um anexado por engano.
+
 - **A nota desligada da medição sai do envio e da FRC.** O vínculo desfeito à mão (`desligar_nf` da correção de
   cadastro) diz que a nota é de outra medição, então o PDF dela deixa de ir ao órgão com esta, na obra própria e na de
   consórcio (`notas.documentos_desligados`). O PDF continua na medição, como histórico, e volta ao envio se o vínculo
@@ -74,16 +77,17 @@ tinha as de antes.
 - **O PDF de nota cancelada, desconsiderada ou excluída no RM não vai ao órgão, salvo se o lançamento foi refeito.**
   Cancelar o lançamento não é cancelar a nota (`docs/adr/0015`): com lançamento ativo da mesma empresa, número e
   valor (o do lançamento antigo ou o lido do PDF; a data e a série podem ter sido o erro corrigido), a nota é a mesma.
-  Lançada em dobro, ela segue por um dos lançamentos. O vínculo pelo documento (`docs/adr/0005`) segue com o PDF: na mesma sincronização, os dois passam ao
-  lançamento novo, com a conferência e o "Validar" (`notas.passar_pdf_ao_lancamento_novo`). Por isso a nota de outra
-  medição, solta por engano, continua travando o envio, e só a correção de cadastro a desliga. O PDF só vale com o
-  lançamento novo ligado à mesma medição. Não passam o vínculo desfeito à mão, o que já está em outra medição (lá a
-  tela pede o arquivo) nem, onde nada travaria uma nota a mais (medição sem espelho ou já protocolada), o que não tem
-  mais lugar porque outra nota cobre a medição.
+  Lançada em dobro, ela segue por um dos lançamentos. O vínculo pelo documento (`docs/adr/0005`) segue com o PDF: na
+  mesma sincronização, os dois passam ao lançamento novo, com a conferência e o "Validar"
+  (`notas.passar_pdf_ao_lancamento_novo`). Por isso a nota de outra medição, solta por engano, continua travando o
+  envio, e só a correção de cadastro a desliga. O PDF só vale com o lançamento novo ligado à mesma medição. Não passam o
+  vínculo desfeito à mão, o que já está em outra medição (lá a tela pede o arquivo) nem, onde nada travaria uma nota a
+  mais (medição sem espelho ou já protocolada), o que não tem mais lugar porque outra nota cobre a medição.
 - **O PDF de nota sem número, nem lido nem digitado, não vai ao órgão, e o envio diz qual ficou de fora.** O passo
   "Envio da nota" e a janela de confirmação listam o arquivo pelo nome (`protocolo.notas_sem_leitura`), e o e-mail só
-  sai com a confirmação. Digitados o número, a data e o valor no passo Notas, ele vai. O PDF que a FRC completa
-  dispensa continua fora sem aviso.
+  sai com a confirmação. Digitados o número, a data e o valor no passo Notas, ele vai; no consórcio isso só vale para a
+  nota da própria empresa, e a de outra consorciada precisa do PDF que o sistema lê. O PDF que a FRC completa dispensa
+  continua fora sem aviso.
 - **A nota ligada à medição cujo PDF não vai é dita no envio.** Com o PDF de uma nota no e-mail e o de outra faltando, o
   passo e a janela dizem o número da que falta (`protocolo.notas_sem_o_pdf`), e o e-mail só sai com a confirmação. Na
   obra de consórcio vale só para a nota da própria empresa; a que a FRC trocou por outra continua fora sem aviso.
