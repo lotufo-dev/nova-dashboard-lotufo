@@ -2,6 +2,7 @@ import { useRascunho } from "./rascunho";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { api } from "./api";
+import { useDestinatarios, type Contato } from "./destinatarios";
 import EditorCorpo from "./EditorCorpo";
 import ErroCampo from "./ErroCampo";
 import { fmtTamanho as tamanho } from "./formato";
@@ -18,10 +19,8 @@ function buscar<T>(caminho: string): Promise<T> {
 // Sugestoes: GET /api/correio/contatos (cadastro da dashboard + diretorio Microsoft quando a conta permite).
 
 export type Mensagem = { para: string[]; copia: string[]; cco: string[]; assunto: string; corpo: string };
-type Contato = { nome: string | null; email: string };
 type Campo = "para" | "copia" | "cco";
 const ROTULO: Record<Campo, string> = { para: "Para", copia: "Cc", cco: "Cco" };
-const EMAIL = /^[^\s@;,]+@[^\s@;,]+\.[^\s@;,]{2,}$/;
 const CORES = ["var(--cor-papel-escuro)"];   // o avatar da fundacao e' um so' tom neutro (#719)
 
 function iniciais(c: Contato): string {
@@ -56,44 +55,10 @@ function Destinatarios({ campo, valor, nomes, aoMudar, aoAbrirCatalogo, direita,
   ta?: boolean;
 }) {
   const k = (nome: string) => `${ta ? "ta-env-" : "ol-"}${nome}`;
-  const [texto, setTexto] = useState("");
-  const [sugestoes, setSugestoes] = useState<Contato[]>([]);
-  const [ativa, setAtiva] = useState(0);
+  const { texto, escrever, sugestoes, ativa, adicionar, teclas, sair, erro: erroTexto } = useDestinatarios(valor, aoMudar);
+  const erroCampo = erroTexto ?? erro;
   const entrada = useRef<HTMLInputElement>(null);
   const lista = useId();          // liga o campo (combobox) a' lista de sugestoes para o leitor de tela
-
-  useEffect(() => {
-    const q = texto.trim();
-    if (q.length < 2) { setSugestoes([]); return; }
-    let vivo = true;
-    const t = setTimeout(() => {
-      buscar<Contato[]>(`/api/correio/contatos?q=${encodeURIComponent(q)}`)
-        .then(l => { if (vivo) { setSugestoes(l.filter(c => !valor.includes(c.email))); setAtiva(0); } })
-        .catch(() => { if (vivo) setSugestoes([]); });
-    }, 200);
-    return () => { vivo = false; clearTimeout(t); };
-  }, [texto, valor]);
-
-  const adicionar = (email: string, focar = true) => {
-    const e = email.trim().toLowerCase();
-    if (e && EMAIL.test(e) && !valor.includes(e)) aoMudar([...valor, e]);
-    setTexto(""); setSugestoes([]);
-    if (focar) entrada.current?.focus();
-  };
-
-  const confirmar = () => {
-    if (sugestoes.length > 0) adicionar(sugestoes[ativa].email);
-    else if (EMAIL.test(texto.trim())) adicionar(texto);
-  };
-
-  const teclas = (ev: React.KeyboardEvent<HTMLInputElement>) => {
-    if (ev.key === "ArrowDown" && sugestoes.length) { ev.preventDefault(); setAtiva(a => (a + 1) % sugestoes.length); }
-    else if (ev.key === "ArrowUp" && sugestoes.length) { ev.preventDefault(); setAtiva(a => (a - 1 + sugestoes.length) % sugestoes.length); }
-    else if (ev.key === "Enter" || ev.key === "Tab" || ev.key === ";" || ev.key === ",") {
-      if (texto.trim()) { ev.preventDefault(); confirmar(); }
-    } else if (ev.key === "Backspace" && !texto && valor.length) aoMudar(valor.slice(0, -1));
-    else if (ev.key === "Escape") setSugestoes([]);
-  };
 
   return (
     <>
@@ -110,17 +75,16 @@ function Destinatarios({ campo, valor, nomes, aoMudar, aoAbrirCatalogo, direita,
           </span>
         ))}
         <input ref={entrada} id={idCampo} className={k("entrada")} value={texto} aria-label={`${ROTULO[campo]}: digite um nome ou e-mail`}
-          aria-invalid={erro ? true : undefined} aria-describedby={erro ? `${idCampo}-erro` : undefined}
+          aria-invalid={erroCampo ? true : undefined} aria-describedby={erroCampo ? `${idCampo}-erro` : undefined}
           role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
-          aria-activedescendant={sugestoes.length > 0 ? `${lista}-${ativa}` : undefined}
+          aria-activedescendant={sugestoes[ativa] ? `${lista}-${ativa}` : undefined}
           autoComplete="off" spellCheck={false}
-          onChange={e => setTexto(e.target.value)} onKeyDown={teclas}
-          onBlur={() => { if (EMAIL.test(texto.trim())) adicionar(texto, false); else setTimeout(() => setSugestoes([]), 150); }} />
+          onChange={e => escrever(e.target.value)} onKeyDown={teclas} onBlur={sair} />
         {sugestoes.length > 0 && (
           <ul className={k("sugestoes")} role="listbox" id={lista} aria-label={`Sugestões para ${ROTULO[campo]}`}>
             {sugestoes.map((c, i) => (
               <li key={c.email} id={`${lista}-${i}`} role="option" aria-selected={i === ativa} className={`${k("sugestao")}${i === ativa ? ` ${k("sugestao--ativa")}` : ""}`}
-                onMouseDown={ev => { ev.preventDefault(); adicionar(c.email); }} onMouseEnter={() => setAtiva(i)}>
+                onMouseDown={ev => { ev.preventDefault(); adicionar(c.email); }}>
                 <Avatar c={c} />
                 <span className={k("sugestao__texto")}><span className={k("sugestao__nome")}>{c.nome || c.email}</span>
                   <span className={k("sugestao__email")}>{c.email}</span></span>
@@ -131,7 +95,7 @@ function Destinatarios({ campo, valor, nomes, aoMudar, aoAbrirCatalogo, direita,
         {direita && <span className={k("campo__direita")}>{direita}</span>}
       </div>
     </div>
-    <ErroCampo id={`${idCampo}-erro`} erro={erro} />
+    <ErroCampo id={`${idCampo}-erro`} erro={erroCampo} />
     </>
   );
 }

@@ -1305,6 +1305,7 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 .ol-sugestoes { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; width: 300px; margin: 0; padding: 4px 0;
   list-style: none; background: var(--cor-superficie); border-radius: var(--raio-controle); box-shadow: var(--sombra-painel); }
 .ol-sugestao { display: flex; align-items: center; gap: 10px; padding: 6px 10px; cursor: pointer; }
+.ol-sugestao:hover { background: var(--cor-papel-sombreado); }
 .ol-sugestao--ativa { background: var(--cor-papel-sombreado); outline: 2px solid var(--cor-tinta); outline-offset: -2px; border-radius: var(--raio-controle); }
 .ol-sugestao__texto { display: grid; }
 .ol-sugestao__nome { color: var(--cor-tinta); }

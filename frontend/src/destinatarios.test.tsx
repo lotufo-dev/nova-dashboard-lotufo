@@ -1,0 +1,110 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { api } = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
+
+import ComporEmail from "./ComporEmail";
+import EmailEnvio, { type Mensagem } from "./EmailEnvio";
+
+// Os dois e-mails do sistema (o do kit e o da identidade antiga) têm o mesmo campo de destinatário: a regra se prova nos dois.
+const CONTATOS = [
+  { nome: "Fiscal da Obra de Exemplo", email: "fiscal.obra@orgao-a.exemplo.com.br" },
+  { nome: "Mariana do Orgao", email: "mariana@orgao-a.exemplo.com.br" },
+];
+const INICIAL: Mensagem = { para: ["protocolo@orgao-a.exemplo.com.br"], copia: [], cco: [], assunto: "Nota", corpo: "Prezados," };
+const TELAS = [
+  ["EmailEnvio", "Cc", (aoEnviar: (m: Mensagem) => void) => (
+    <EmailEnvio inicial={INICIAL} aoEnviar={aoEnviar} pe={(enviar, descartar) => <>{descartar}<button type="button" onClick={enviar}>Enviar</button></>} />)],
+  ["ComporEmail", "Cc: digite um nome ou e-mail", (aoEnviar: (m: Mensagem) => void) => (
+    <ComporEmail inicial={INICIAL} anexos={[]} ocupado={false} aoEnviar={aoEnviar} aoDescartar={() => {}} />)],
+] as const;
+
+describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
+  const aoEnviar = vi.fn();
+  beforeEach(() => {
+    vi.useFakeTimers();
+    api.mockImplementation((caminho: string) => {
+      if (!caminho.startsWith("/api/correio/contatos?q=")) return Promise.resolve([]);
+      const q = decodeURIComponent(caminho.split("q=")[1]).toLowerCase();
+      return Promise.resolve(CONTATOS.filter(c => c.email.includes(q) || c.nome.toLowerCase().includes(q)));
+    });
+    render(tela(aoEnviar));
+  });
+  afterEach(() => { cleanup(); vi.useRealTimers(); api.mockReset(); aoEnviar.mockReset(); });
+
+  const cc = () => screen.getByLabelText(rotulo) as HTMLInputElement;
+  const escrever = (texto: string) => fireEvent.change(cc(), { target: { value: texto } });
+  const esperarLista = () => act(() => vi.advanceTimersByTimeAsync(250));
+  const tecla = (key: string) => fireEvent.keyDown(cc(), { key });
+  const enviado = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    return aoEnviar.mock.calls.at(-1)?.[0] as Mensagem | undefined;
+  };
+
+  it.each(["Enter", "Tab", ";", ","])("o endereço digitado por inteiro entra com %s, mesmo com a lista do começo da palavra aberta", async (key) => {
+    escrever("fis");
+    await esperarLista();
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    escrever("fiscal.novo@orgao-b.exemplo.com.br");
+    tecla(key);
+    expect(enviado()?.copia).toEqual(["fiscal.novo@orgao-b.exemplo.com.br"]);
+  });
+
+  it("o endereço digitado que está contido no de outra pessoa entra como foi digitado", async () => {
+    escrever("ana@orgao-a.exemplo.com.br");
+    await esperarLista();
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    tecla("Enter");
+    expect(enviado()?.copia).toEqual(["ana@orgao-a.exemplo.com.br"]);
+  });
+
+  it("a sugestão entra quando é escolhida, com a seta ou com o clique", async () => {
+    escrever("orgao");
+    await esperarLista();
+    tecla("ArrowDown"); tecla("ArrowDown"); tecla("Enter");
+    escrever("fis");
+    await esperarLista();
+    fireEvent.mouseDown(screen.getByRole("option"));
+    expect(enviado()?.copia).toEqual(["mariana@orgao-a.exemplo.com.br", "fiscal.obra@orgao-a.exemplo.com.br"]);
+  });
+
+  it("a seta para cima começa pela última sugestão", async () => {
+    escrever("orgao");
+    await esperarLista();
+    tecla("ArrowUp"); tecla("Enter");
+    expect(enviado()?.copia).toEqual(["mariana@orgao-a.exemplo.com.br"]);
+  });
+
+  it("continuar digitando desfaz a escolha da seta, e o mouse parado sobre a lista não escolhe", async () => {
+    escrever("fis");
+    await esperarLista();
+    tecla("ArrowDown");
+    escrever("fiscal.novo@orgao-b.exemplo.com.br");
+    fireEvent.mouseEnter(screen.getByRole("option"));
+    tecla("Enter");
+    expect(enviado()?.copia).toEqual(["fiscal.novo@orgao-b.exemplo.com.br"]);
+  });
+
+  it("texto incompleto não vira ninguém nem some: fica no campo, e a tela diz o que fazer", async () => {
+    escrever("fis");
+    await esperarLista();
+    tecla("Enter");
+    expect(cc().value).toBe("fis");
+    expect(cc().getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(cc().getAttribute("aria-describedby") ?? "")?.textContent)
+      .toContain("Não entrou como destinatário: fis. Digite o e-mail inteiro, escolha a pessoa na lista ou apague.");
+    // a lista continua aberta para a escolha, e voltar a digitar tira o aviso
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    escrever("fisc");
+    expect(cc().getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("o Tab com texto incompleto segue para o próximo campo, com o aviso", () => {
+    escrever("fiscal@orgao");
+    expect(tecla("Tab")).toBe(true);
+    fireEvent.blur(cc());
+    expect(cc().value).toBe("fiscal@orgao");
+    expect(cc().getAttribute("aria-invalid")).toBe("true");
+  });
+});
