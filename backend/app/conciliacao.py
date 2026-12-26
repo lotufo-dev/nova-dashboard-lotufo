@@ -201,13 +201,15 @@ def conciliar(conn, usuario_id: int, ensaio: bool, antigas: tuple[list, list] | 
                     sincronizacao_rm.alocar(conn, usuario_id, nid, m["id"], "detectado", CONFIANCA, REGRA)
                     n = conn.execute("SELECT numero, valor_centavos FROM notas_fiscais WHERE id=?", (nid,)).fetchone()
                     notas_ligadas.append(f"NF {n['numero']} ({dinheiro.format_brl(n['valor_centavos'])})")
-                rel["medicoes"].append(f"{_nome(m)} ← {' + '.join(notas_ligadas)}")
-                ligadas.append(m)
+                ligadas.append((m, f"{_nome(m)} ← {' + '.join(notas_ligadas)}"))
                 rel["ligadas"] += 1
                 por_obra[obra]["ligadas"] += 1
             sincronizacao_rm._recebimentos(conn)
-            for m in ligadas:
-                estado = conn.execute("SELECT estado FROM medicoes WHERE id=?", (m["id"],)).fetchone()[0]
+            for m, linha in ligadas:
+                estado, dia = conn.execute("SELECT estado, recebida_em FROM medicoes WHERE id=?", (m["id"],)).fetchone()
+                if estado == "recebida":
+                    linha += "; recebida" + (f" em {datetime.date.fromisoformat(dia[:10]).strftime('%d/%m/%Y')}" if dia else "")
+                rel["medicoes"].append(linha)
                 chave = "recebidas" if estado == "recebida" else "ligadas_em_aberto"
                 rel[chave] += 1
                 por_obra[m["numero_instrumento"]][chave] += 1
@@ -253,11 +255,11 @@ def recebidas_a_mao(conn) -> set[int]:
 
 def cortar(conn, usuario_id: int, data_corte: str, ensaio: bool) -> dict:
     """Fecha as medicoes do legado protocoladas ate' a data. A medicao com o recebimento ja' desfeito pela correcao de
-    cadastro fica de fora (`recebimento_desfeito`: quantas): ha' documento de que ela nao foi paga."""
+    cadastro fica de fora (`recebimento_desfeito`: quantas; `fora`: quais): ha' documento de que ela nao foi paga."""
     # "20260922" tambem e' data para o `fromisoformat`, mas no SQL a comparacao e' de texto: vale a forma com hifens
     data_corte = datetime.date.fromisoformat(data_corte).isoformat()
     rel = {"ensaio": ensaio, "data": data_corte, "fechadas": 0, "com_nota": 0, "recebimento_desfeito": 0,
-           "valor_centavos": 0, "por_obra": {}, "medicoes": []}
+           "valor_centavos": 0, "por_obra": {}, "medicoes": [], "fora": []}
     motivo = MOTIVO_CORTE.format(data=datetime.date.fromisoformat(data_corte).strftime("%d/%m/%Y"))
     try:
         with db.mutacao(conn):
@@ -280,6 +282,7 @@ def cortar(conn, usuario_id: int, data_corte: str, ensaio: bool) -> dict:
                     continue
                 if r["desfeito"]:
                     rel["recebimento_desfeito"] += 1
+                    rel["fora"].append(_nome(r))
                     continue
                 medicoes.mudar_estado(conn, usuario_id, r["id"], "recebida", motivo, None, origem="corte")
                 rel["fechadas"] += 1

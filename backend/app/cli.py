@@ -452,6 +452,8 @@ def _conciliacao(args) -> int:
             print(f"    {obra}: {n}")
         for linha in rel["medicoes"]:
             print(f"    fecha {linha}")
+        for linha in rel["fora"]:
+            print(f"    fica fora {linha}")
         return 0
     antigas = None
     if args.acao == "antiga":

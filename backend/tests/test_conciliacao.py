@@ -222,6 +222,7 @@ def test_rodar_de_novo_nao_religa_a_nota_que_a_correcao_desligou(conn, cid, tmp_
     rel = conciliacao.conciliar(conn, 1, ensaio=True)
     assert len(rel["medicoes"]) == 1 and "medição 12 de execução (2025-03)" in rel["medicoes"][0]
     assert "NF 0000000100" in rel["medicoes"][0] and "R$ 500,01" in rel["medicoes"][0], rel["medicoes"]
+    assert "recebida" not in rel["medicoes"][0]
     assert conciliacao.conciliar(conn, 1, ensaio=False)["ligadas"] == 1
     _corrigir(conn, operacao="desligar_nf", medicao_id=mid, nf=100)
     rel = conciliacao.conciliar(conn, 1, ensaio=False)
@@ -262,6 +263,17 @@ def test_nota_antiga_nao_liga_por_eliminacao_da_que_a_correcao_desligou(conn, ci
     assert [r[0] for r in conn.execute("SELECT idmov FROM notas_fiscais")] == [200]
 
 
+def test_ensaio_da_conciliacao_diz_qual_medicao_vira_recebida(conn, cid, tmp_path):
+    for numero, valor in ((1, 500_01), (2, 700_03)):
+        _medicao(conn, cid, numero, valor, comp="2025-03")
+    _carregar(conn, tmp_path, [_nf(501, 500.01, emissao=EMISSAO), _nf(502, 700.03, emissao=EMISSAO)],
+              [_baixa(9, 502, 640.0, 640.0, 1, PAGO)])
+    rel = conciliacao.conciliar(conn, 1, ensaio=True)
+    assert (rel["ligadas"], rel["recebidas"]) == (2, 1)
+    assert [x.partition(" ← ")[2] for x in rel["medicoes"]] == [
+        "NF 0000000501 (R$ 500,01)", f"NF 0000000502 (R$ 700,03); recebida em {PAGO[8:10]}/{PAGO[5:7]}/{PAGO[:4]}"]
+
+
 def test_corte_de_novo_nao_fecha_a_medicao_com_recebimento_desfeito(conn, cid, tmp_path, capsys):
     desfeita, outra = _medicao(conn, cid, 1, 500_01, comp="2025-03"), _medicao(conn, cid, 2, 700_03, comp="2025-04")
     rel = conciliacao.cortar(conn, 1, "2026-09-22", ensaio=True)
@@ -275,7 +287,10 @@ def test_corte_de_novo_nao_fecha_a_medicao_com_recebimento_desfeito(conn, cid, t
     assert [medicoes.detalhe(conn, m)["estado"] for m in (desfeita, outra, nova)] == ["protocolada", "protocolada", "recebida"]
     assert cli.main(["conciliacao", "corte", "--data", "2026-09-22", "--ensaio", "--usuario", conn.execute(
         "SELECT email FROM usuarios WHERE id=1").fetchone()[0]]) == 0
-    assert "2 ficam fora: o recebimento delas foi desfeito pela correção de cadastro" in capsys.readouterr().out
+    saida = capsys.readouterr().out
+    assert "2 ficam fora: o recebimento delas foi desfeito pela correção de cadastro" in saida
+    assert [x.split(": ")[1] for x in saida.splitlines() if "fica fora " in x] == [
+        "medição 1 de execução (2025-03)", "medição 2 de execução (2025-04)"]
 
 
 def test_corte_le_a_data_sem_hifen_como_a_mesma_data(conn, cid, tmp_path):
