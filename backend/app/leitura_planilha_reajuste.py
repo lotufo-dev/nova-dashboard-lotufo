@@ -45,8 +45,11 @@ COMPRESSOES = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 DUAS_TABELAS = "a aba Resumo tem mais de uma tabela de reajuste"
 GRANDE_DEMAIS = "a planilha é grande demais para o modelo"
 # periodo digitado a' mao traz tambem "25/9/2026" e "25/09/26"
-_DATA = re.compile(r"(?<![0-9/])([0-9]{1,2})/([0-9]{1,2})/([0-9]{4}|[0-9]{2})(?![0-9/])")
-_FIM_ILEGIVEL = re.compile(r"\s*(a|à|ate|até|-|–)\s*[0-9]", re.IGNORECASE)      # depois da ultima data lida: "a 25/09"
+_DATA = re.compile(r"(?<![0-9/])([0-9]{1,2})/([0-9]{1,2})/([0-9]{4}|[0-9]{2})(?!/?[0-9])")
+# o que cerca as datas lidas, para saber se a ultima e' mesmo o fim do periodo (`_fim_do_periodo`)
+_OUTRA_DATA = re.compile(r"(?<![0-9])[0-9]{1,2}\s*(?:[/.\-]\s*(?:0?[1-9]|1[0-2])(?![0-9])|de\s+[a-zç]{3})", re.IGNORECASE)
+_COMECO_SEM_ANO = re.compile(r"[0-9]{1,2}/[0-9]{1,2}\s*(?:a|à|ate|até|-|–)\s*$", re.IGNORECASE)     # "01/04 a" 30/04/2026
+_SO_COMECO = re.compile(r"\b(?:partir|desde|in[ií]cio)\b", re.IGNORECASE)
 
 
 class PlanilhaNaoReconhecida(ValueError):
@@ -65,15 +68,27 @@ def _texto(v) -> str:
     return " ".join(s.upper().split())
 
 
+def _fim_do_periodo(texto: str) -> re.Match | None:
+    """A ultima data lida, se ela e' o fim do periodo. Com o comeco e o fim lidos, o resto e' observacao ("- 30 dias"),
+    salvo se parece outra data ("e 25/09"). Com uma data so', qualquer coisa depois dela pode ser o fim escrito de outro
+    jeito ("a 25/09", "a setembro/2026", "a"): a do comeco daria o mes anterior, calada, e a pessoa digita."""
+    datas = list(_DATA.finditer(texto))
+    if not datas:
+        return None
+    antes, depois = texto[:datas[-1].start()], texto[datas[-1].end():]
+    if len(datas) > 1 or _COMECO_SEM_ANO.search(antes):
+        return None if _OUTRA_DATA.search(depois) else datas[-1]
+    return None if depois.strip(" .,;)\t\r\n\xa0") or _SO_COMECO.search(antes) else datas[-1]
+
+
 def _competencia(periodo) -> str | None:
     """Mes do fim do periodo: "01/04/2026 a 30/04/2026" -> "2026-04". Data do Excel tambem vale."""
     if isinstance(periodo, datetime.datetime | datetime.date):
         return f"{periodo.year:04d}-{periodo.month:02d}"
-    datas = list(_DATA.finditer(periodo)) if isinstance(periodo, str) else []
-    # sem o fim legivel nao ha' competencia: o comeco do periodo daria o mes anterior
-    if not datas or _FIM_ILEGIVEL.match(periodo, datas[-1].end()):
+    fim = _fim_do_periodo(periodo) if isinstance(periodo, str) else None
+    if fim is None:
         return None
-    dia, mes, ano = (int(x) for x in datas[-1].groups())
+    dia, mes, ano = (int(x) for x in fim.groups())
     try:
         return datetime.date(ano + 2000 if ano < 100 else ano, mes, dia).strftime("%Y-%m")
     except ValueError:
@@ -379,7 +394,7 @@ def _ler_resumo(wb) -> list[dict]:
         comp = _competencia(periodo)
         if comp is None:
             _recusar_formula_sem_valor(arquivo, caminho, sem_valor, col_med, col_per, col_reaj)
-            raise PlanilhaNaoReconhecida(f"o período de {nome} não tem data legível")
+            raise PlanilhaNaoReconhecida(f"não deu para ler a data do fim do período de {nome}")
         if comp in vistas:
             raise PlanilhaNaoReconhecida(f"a competência {comp[5:]}/{comp[:4]} aparece em {vistas[comp]} e em {nome}")
         vistas[comp] = nome

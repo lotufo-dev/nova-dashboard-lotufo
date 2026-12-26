@@ -567,14 +567,22 @@ def test_texto_e_valor_depois_dos_totais_continuam_lidos():
     ("23/02/2026 a 31/3/2026", "2026-03"), ("26/08/2026 a 25/09/26", "2026-09"), ("1/4/26 a 30/4/26", "2026-04"),
     ("26/08/2026 a 25/9/2026", "2026-09"), ("01/04 a 30/04/2026", "2026-04"), ("30/04/2026", "2026-04"),
     ("01/04/2026 a 30/04/2026 (30 dias)", "2026-04"),
+    # com o periodo inteiro lido, a observacao depois dele nao atrapalha
+    ("01/04/2026 a 30/04/2026 - 30 dias", "2026-04"), ("01/04/2026 a 30/04/2026 – 1ª etapa", "2026-04"),
+    ("01/04/2026 a 30/04/2026 - 4ª medição", "2026-04"), ("01/04 a 30/04/2026 - 30 dias", "2026-04"),
+    ("26/08/2026 a 25/09/2026/", "2026-09"), ("26/08/2026 a 25/09/2026.", "2026-09"),
     # o fim que nao se le nao cede o lugar ao comeco: a competencia sairia um mes antes
     ("26/08/2026 a 25/09", None), ("26/08/2026 a 25.09.2026", None), ("26/08/2026 a 25 de setembro de 2026", None),
-    ("26/08/2026 até 31/02/2026", None), ("26/08/2026 - 25-09-2026", None)])
+    ("26/08/2026 até 31/02/2026", None), ("26/08/2026 - 25-09-2026", None),
+    ("26/08/2026 ao dia 25/09", None), ("26/08/2026 — 25/09", None), ("26/08/2026 / 25/09", None),
+    ("26/08/2026 a setembro/2026", None), ("26/08/2026 a set/26", None), ("26/08/2026 a", None),
+    ("26/08/2026 a 25/09/20226", None), ("a partir de 26/08/2026", None),
+    ("26/07/2026 a 25/08/2026 e 26/08/2026 a 25/09", None), ("26/07/2026 a 25/08/2026 e 25 de setembro", None)])
 def test_competencia_e_o_mes_do_fim_do_periodo_tambem_com_a_data_curta(periodo, competencia):
     dados = planilha_modelo([("1ª Medição", periodo, 1000.01)])
     if competencia is None:
         with pytest.raises(leitura.PlanilhaNaoReconhecida) as e:
             leitura.ler(dados)
-        assert e.value.motivo == "o período de 1ª Medição não tem data legível"
+        assert e.value.motivo == "não deu para ler a data do fim do período de 1ª Medição"
     else:
         assert [x["competencia"] for x in leitura.ler(dados)] == [competencia]
