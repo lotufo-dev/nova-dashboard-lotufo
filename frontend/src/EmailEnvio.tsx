@@ -47,20 +47,35 @@ function Ficha({ texto, titulo, aoTirar }: { texto: string; titulo: string; aoTi
   );
 }
 
+/** O texto que nao entrou como destinatario: o clique nele o devolve ao campo para corrigir. */
+function FichaRecusada({ texto, aoCorrigir, aoTirar }: { texto: string; aoCorrigir: () => void; aoTirar: () => void }) {
+  return (
+    <span className="k-chip k-chip--ficha medicao-envio__recusada" title={texto}>
+      <IconeKit nome="erro" className="k-icone--14" />
+      <button type="button" className="k-chip__valor medicao-envio__corrigir" aria-label={`Corrigir ${texto}`} onClick={aoCorrigir}>{texto}</button>
+      <button type="button" className="k-chip__tirar" aria-label={`Remover ${texto}`} onClick={aoTirar}>
+        <IconeKit nome="x" className="k-icone--16" />
+      </button>
+    </span>
+  );
+}
+
 function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, id, erro, lado }: {
   campo: Campo; valor: string[]; nomes: Map<string, string | null>; aoMudar: (v: string[]) => void; id: string;
   solto: Solto; aoDigitar: (s: Solto) => void;
   erro?: string; lado?: ReactNode;
 }) {
-  const { escrever, sugestoes, ativa, escolher, teclas, entrar, sair, erro: erroTexto } = useDestinatarios({ valor, aoMudar, solto, aoDigitar });
+  const { entrada, escrever, sugestoes, ativa, escolher, teclas, entrar, sair, corrigir, tirarRecusado, erro: erroTexto } =
+    useDestinatarios({ valor, aoMudar, solto, aoDigitar });
   const lista = useId();
   const erroCampo = erroTexto ?? erro;
 
   return (
     <Linha rotulo={ROTULO[campo]} id={id}>
       {valor.map(e => <Ficha key={e} texto={nomes.get(e.toLowerCase()) || e} titulo={e} aoTirar={() => aoMudar(valor.filter(x => x !== e))} />)}
+      {solto.recusados.map(r => <FichaRecusada key={r} texto={r} aoCorrigir={() => corrigir(r)} aoTirar={() => tirarRecusado(r)} />)}
       <span className="medicao-envio__digitar">
-        <input id={id} className="medicao-envio__entrada" value={solto.texto} autoComplete="off" spellCheck={false}
+        <input ref={entrada} id={id} className="medicao-envio__entrada" value={solto.texto} autoComplete="off" spellCheck={false}
           role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
           aria-activedescendant={sugestoes[ativa] ? `${lista}-${ativa}` : undefined}
           aria-invalid={erroCampo ? true : undefined} aria-describedby={erroCampo ? `${id}-erro` : undefined}
@@ -206,7 +221,7 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
     setTentou(true);
     const { m: lido, soltos: sobrou } = recolher();
     const falta = campoComSolto(sobrou);
-    if (falta) document.getElementById(`${base}-${falta}`)?.focus();      // o campo ja' diz o que nao entrou
+    if (falta) document.getElementById(`${base}-${falta}`)?.focus();      // o aviso ja' diz o que nao entrou
     else if (lido.para.length === 0) document.getElementById(`${base}-para`)?.focus();
     else if (!m.assunto.trim()) document.getElementById(`${base}-assunto`)?.focus();
     else aoEnviar(lido);

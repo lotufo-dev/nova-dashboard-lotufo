@@ -1426,6 +1426,13 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 .ol-janela .ol-chip button { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
   margin-left: 6px; border: 0; border-radius: var(--raio-controle); background: none; color: var(--cor-texto-secundario); padding: 0; }
 .ol-janela .ol-chip button:hover { background: var(--cor-papel-escuro); }
+/* o texto que nao entrou como destinatario: o clique nele o devolve ao campo. As classes repetidas vencem as do botao de
+   tirar, tambem nas telas que o redesenham (notas.css) */
+.ol-janela .ol-linha .ol-chip.ol-chip--recusada, .ol-janela .ol-linha .ol-chip.ol-chip--recusada:hover { background: var(--situacao-critico-fundo); border: var(--borda-situacao-critico); color: var(--situacao-critico-texto); max-width: 100%; }
+.ol-janela .ol-linha .ol-chip--recusada button { flex: none; color: inherit; }
+.ol-janela .ol-linha .ol-chip.ol-chip--recusada .ol-chip__corrigir { display: block; flex: 0 1 auto; width: auto; min-width: 0; max-width: 40ch; margin: 0; padding: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; font: inherit; }
+.ol-janela .ol-linha .ol-chip.ol-chip--recusada .ol-chip__corrigir:hover { text-decoration: underline; }
 .ol-janela .ol-entrada { height: 26px; min-width: 120px; }
 .ol-janela .ol-campo__direita { margin-left: auto; align-self: center; }
 .ol-janela .ol-cco { height: 26px; padding: 0 6px; color: var(--cor-tinta); }

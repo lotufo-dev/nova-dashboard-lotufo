@@ -54,9 +54,9 @@ function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, aoAbrir
   ta?: boolean;
 }) {
   const k = (nome: string) => `${ta ? "ta-env-" : "ol-"}${nome}`;
-  const { escrever, sugestoes, ativa, escolher, teclas, entrar, sair, erro: erroTexto } = useDestinatarios({ valor, aoMudar, solto, aoDigitar });
+  const { entrada, escrever, sugestoes, ativa, escolher, teclas, entrar, sair, corrigir, tirarRecusado, erro: erroTexto } =
+    useDestinatarios({ valor, aoMudar, solto, aoDigitar });
   const erroCampo = erroTexto ?? erro;
-  const entrada = useRef<HTMLInputElement>(null);
   const lista = useId();          // liga o campo (combobox) a' lista de sugestoes para o leitor de tela
 
   return (
@@ -71,6 +71,15 @@ function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, aoAbrir
             <span className={k("chip__nome")}>{nomes.get(e) || e}</span>
             <button type="button" aria-label={`Remover ${nomes.get(e) || e}`}
               onClick={ev => { ev.stopPropagation(); aoMudar(valor.filter(x => x !== e)); }}><IconeFechar /></button>
+          </span>
+        ))}
+        {/* o texto que nao entrou: o clique nele o devolve ao campo para corrigir */}
+        {solto.recusados.map(r => (
+          <span className={`${k("chip")} ${k("chip--recusada")}`} key={r} title={r}>
+            <button type="button" className={`${k("chip__nome")} ${k("chip__corrigir")}`} aria-label={`Corrigir ${r}`}
+              onClick={ev => { ev.stopPropagation(); corrigir(r); }}>{r}</button>
+            <button type="button" aria-label={`Remover ${r}`}
+              onClick={ev => { ev.stopPropagation(); tirarRecusado(r); }}><IconeFechar /></button>
           </span>
         ))}
         <input ref={entrada} id={idCampo} className={k("entrada")} value={solto.texto} aria-label={`${ROTULO[campo]}: digite um nome ou e-mail`}
@@ -232,7 +241,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
     const falta = campoComSolto(sobrou);
     const deFora = validarAntes ? validarAntes() : true;
     if (!deFora) return;          // quem abriu ja' mostrou o erro dele e levou o foco (o campo fica acima do e-mail)
-    if (falta) document.getElementById(`${base}-${falta}`)?.focus();      // o campo ja' diz o que nao entrou
+    if (falta) document.getElementById(`${base}-${falta}`)?.focus();      // o aviso ja' diz o que nao entrou
     else if (lido.para.length === 0) document.getElementById(`${base}-para`)?.focus();
     else if (!m.assunto.trim()) document.getElementById(`${base}-assunto`)?.focus();
     else aoEnviar(lido);

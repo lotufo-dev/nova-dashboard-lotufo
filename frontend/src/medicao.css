@@ -98,6 +98,11 @@
   color: var(--ta-cinza-800); font: inherit; font-size: var(--ta-texto-14); line-height: 20px; outline: none;
   scroll-margin-block: 96px;       /* o Enviar que volta ao campo o deixa abaixo da barra do alto, com o aviso a' vista */
 }
+/* o texto que nao entrou como destinatario: ficha vermelha, com o simbolo do erro; o clique no texto o devolve ao campo */
+.medicao-envio__recusada, .medicao-envio__recusada:hover:not(:disabled) { padding-left: var(--k-espaco-2); border-color: var(--ta-vermelho-200); background: var(--ta-vermelho-50); color: var(--ta-vermelho-700); }
+.medicao-envio__recusada > .k-chip__tirar { color: inherit; }
+.medicao-envio__corrigir { margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
+.medicao-envio__corrigir:hover { text-decoration: underline; }
 .medicao-envio__assunto { resize: none; overflow: hidden; field-sizing: content; font-weight: 500; }
 .medicao-email__linha:focus-within { border-bottom-color: var(--ta-marca); }
 .medicao-email__corpo[contenteditable="true"] { min-height: 120px; outline: none; }

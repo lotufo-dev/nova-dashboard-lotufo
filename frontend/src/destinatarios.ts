@@ -3,16 +3,17 @@ import { api } from "./api";
 
 // O campo de destinatario dos dois e-mails do sistema (EmailEnvio, no kit, e ComporEmail, na identidade antiga). O que
 // a pessoa digitou por inteiro vale; a sugestao so' entra quando ela a escolhe, com a seta ou com o clique. O texto que
-// nao e' um e-mail inteiro fica no campo, com o aviso do que fazer, e segura o Enviar de quem montou o e-mail.
+// nao e' um e-mail inteiro sai do campo e vira ficha vermelha, com o aviso, e segura o Enviar de quem montou o e-mail:
+// se ficasse escrito, o endereco digitado em seguida se juntaria a ele, e o resultado seria o de outra pessoa.
 
 export type Contato = { nome: string | null; email: string };
 export type Campo = "para" | "copia" | "cco";
-/** O que esta' escrito no campo e ainda nao virou destinatario; `recusado`: a pessoa o confirmou e ele nao entrou. */
-export type Solto = { texto: string; recusado: boolean };
+/** O que ainda nao virou destinatario: o `texto` escrito no campo e os `recusados`, que a pessoa confirmou e nao entraram. */
+export type Solto = { texto: string; recusados: string[] };
 export type Soltos = Record<Campo, Solto>;
-const VAZIO: Solto = { texto: "", recusado: false };
+const VAZIO: Solto = { texto: "", recusados: [] };
 export const NADA_SOLTO: Soltos = { para: VAZIO, copia: VAZIO, cco: VAZIO };
-export const campoComSolto = (s: Soltos) => (Object.keys(s) as Campo[]).find(c => s[c].texto.trim());
+export const campoComSolto = (s: Soltos) => (Object.keys(s) as Campo[]).find(c => s[c].texto.trim() || s[c].recusados.length);
 // so' o que um endereco usa: dois-pontos, colchete, aspa curva e o que mais vier grudado na copia nao passam
 const EMAIL = /^[a-z0-9_][a-z0-9_&'+-]*(\.[a-z0-9_&'+-]+)*@([a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/i;
 const LINK_REPETIDO = /([^\s<>;,]+)<mailto:\1>/gi;      // "endereco<mailto:endereco>", como o Microsoft 365 escreve em texto
@@ -20,29 +21,34 @@ const LINK_REPETIDO = /([^\s<>;,]+)<mailto:\1>/gi;      // "endereco<mailto:ende
 // e os de direcao do texto)
 const DE_CARONA = /mailto:|\u00ad|[\u200b-\u200f]|[\u202a-\u202e]|[\u2060-\u2069]|\ufeff/gi;
 const NENHUMA = -1;
+const SEM_LISTA: { de: string; itens: Contato[] } = { de: "", itens: [] };
+
+// a virgula so' separa com um espaco ao lado ou entre dois "Nome <endereco>": colada, pode ser o ponto que faltou
+const SEPARADOR = /[;\t\r\n]+|,(?=\s|[^,;<>@]*<)/;
 
 /** O texto digitado ou colado, separado em enderecos inteiros e no que sobra. Le' o que o Outlook copia: "Nome <endereco>"
  *  e varios de uma vez, com ponto e virgula, virgula, tabulacao ou espaco. O nome antes do <endereco> sai; se ele trouxer
- *  outro endereco, os dois contam. Palavra solta num pedaco segura o pedaco inteiro: em "nome sobrenome@orgao" o espaco
- *  pode ser um ponto que faltou, e "sobrenome@orgao" seria o endereco de outra pessoa. */
-export function lerEnderecos(texto: string): { inteiros: string[]; sobra: string } {
+ *  outro endereco, os dois contam. Palavra solta num pedaco segura o pedaco inteiro: em "nome sobrenome@orgao" e em
+ *  "nome,sobrenome@orgao" pode ter faltado um ponto, e "sobrenome@orgao" seria o endereco de outra pessoa. */
+export function lerEnderecos(texto: string): { inteiros: string[]; sobras: string[] } {
   const inteiros = new Set<string>();
-  const sobras: string[] = [];
-  for (const parte of texto.replace(LINK_REPETIDO, "$1").replace(DE_CARONA, "").replace(/"[^"@]*"(?=\s*<)/g, "").split(/[;,\t\r\n]+/)) {
+  const sobras = new Set<string>();
+  const limpo = texto.replace(LINK_REPETIDO, "$1").replace(DE_CARONA, "").replace(/"[^"@]*"(?=\s*<)/g, "").replace(/([\s>]),/g, "$1;");
+  for (const parte of limpo.split(SEPARADOR).map(p => p.replace(/^[\s,]+|[\s,]+$/g, ""))) {
     const palavras = parte.replace(/([^<>]*)<([^<>]*)>/g, (tudo: string, nome: string, e: string) =>
       EMAIL.test(e.trim()) ? `${nome.includes("@") ? nome : ""} ${e} ` : tudo)
-      .split(/\s+/).map(p => p.replace(/^['"(<]+|['")>.]+$/g, "").toLowerCase()).filter(Boolean);
+      .split(/[\s,]+/).map(p => p.replace(/^['"(<]+|['")>.]+$/g, "").toLowerCase()).filter(Boolean);
     if (palavras.length && palavras.every(p => EMAIL.test(p))) palavras.forEach(p => inteiros.add(p));
-    else if (parte.trim()) sobras.push(parte.trim());
+    else if (parte) sobras.add(parte);
   }
-  return { inteiros: [...inteiros], sobra: sobras.join("; ") };
+  return { inteiros: [...inteiros], sobras: [...sobras] };
 }
 
-/** O campo depois de confirmar o texto: o que e' inteiro entra, o que sobra fica escrito, com o aviso. */
-function confirmar(valor: string[], texto: string): { valor: string[]; solto: Solto } {
-  const { inteiros, sobra } = lerEnderecos(texto);
+/** O campo depois de confirmar o texto: o que e' inteiro entra, o que sobra vira ficha vermelha, e o campo fica vazio. */
+function confirmar(valor: string[], { texto, recusados }: Solto): { valor: string[]; solto: Solto } {
+  const { inteiros, sobras } = lerEnderecos(texto);
   const novos = inteiros.filter(e => !valor.includes(e));
-  return { valor: novos.length ? [...valor, ...novos] : valor, solto: { texto: inteiros.length || !sobra ? sobra : texto, recusado: sobra !== "" } };
+  return { valor: novos.length ? [...valor, ...novos] : valor, solto: { texto: "", recusados: [...new Set([...recusados, ...sobras])] } };
 }
 
 /** O e-mail com o texto solto dos campos ja' confirmado. Quem age com o e-mail no clique (Enviar, abrir o catalogo) le'
@@ -51,7 +57,7 @@ export function recolherSoltos<M extends Record<Campo, string[]>>(m: M, soltos: 
   let r = { m, soltos };
   for (const c of Object.keys(soltos) as Campo[]) {
     if (!soltos[c].texto.trim()) continue;
-    const { valor, solto } = confirmar(m[c], soltos[c].texto);
+    const { valor, solto } = confirmar(m[c], soltos[c]);
     r = { m: { ...r.m, [c]: valor }, soltos: { ...r.soltos, [c]: solto } };
   }
   return r;
@@ -61,65 +67,79 @@ export function recolherSoltos<M extends Record<Campo, string[]>>(m: M, soltos: 
 export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
   valor: string[]; aoMudar: (v: string[]) => void; solto: Solto; aoDigitar: (s: Solto) => void;
 }) {
-  const { texto, recusado } = solto;
-  const [sugestoes, setSugestoes] = useState<Contato[]>([]);
+  const { texto, recusados } = solto;
+  const entrada = useRef<HTMLInputElement>(null);
+  // com o campo vazio, a lista e' a do ultimo texto recusado: escolher nela poe a pessoa no lugar dele
+  const procura = texto.trim() || (recusados.at(-1) ?? "");
+  const [lista, setLista] = useState<{ de: string; itens: Contato[] }>(SEM_LISTA);
+  const sugestoes = lista.itens;
   const [ativa, setAtiva] = useState(NENHUMA);          // a sugestao escolhida com a seta
   const [busca, setBusca] = useState(0);                // procurar de novo o mesmo texto: a lista fechada volta a abrir
   const saiu = useRef(false);                           // fora do campo a lista nao abre
   const mouse = useRef({ apertado: false, aoSoltar: false });
 
   useEffect(() => {
-    const q = texto.trim();
-    if (q.length < 2) { setSugestoes([]); return; }
+    if (procura.length < 2) { setLista(SEM_LISTA); return; }
     let vivo = true;
     const t = setTimeout(() => {
-      Promise.resolve().then(() => api<Contato[]>(`/api/correio/contatos?q=${encodeURIComponent(q)}`))
+      Promise.resolve().then(() => api<Contato[]>(`/api/correio/contatos?q=${encodeURIComponent(procura)}`))
         .then(l => {
           if (!vivo || saiu.current) return;
-          setSugestoes((Array.isArray(l) ? l : []).filter(c => !valor.includes(c.email))); setAtiva(NENHUMA);
+          setLista({ de: procura, itens: (Array.isArray(l) ? l : []).filter(c => !valor.includes(c.email)) }); setAtiva(NENHUMA);
         })
-        .catch(() => { if (vivo) setSugestoes([]); });
+        .catch(() => { if (vivo) setLista(SEM_LISTA); });
     }, 200);
     return () => { vivo = false; clearTimeout(t); };
-  }, [texto, valor, busca]);
+  }, [procura, valor, busca]);
 
-  const escrever = (t: string) => { saiu.current = false; aoDigitar({ texto: t, recusado: false }); setAtiva(NENHUMA); };
+  const fechar = () => { setLista(SEM_LISTA); setAtiva(NENHUMA); };
+  const escrever = (t: string) => { saiu.current = false; aoDigitar({ texto: t, recusados }); setAtiva(NENHUMA); };
   const escolher = (c: Contato) => {
     const e = c.email.toLowerCase();
     if (!valor.includes(e)) aoMudar([...valor, e]);
-    escrever(""); setSugestoes([]);
+    saiu.current = false;
+    aoDigitar({ texto: "", recusados: texto.trim() ? recusados : recusados.filter(r => r !== lista.de) });
+    fechar();
   };
   const confirmarTexto = () => {
     if (!texto.trim()) return;
-    const r = confirmar(valor, texto);
+    const r = confirmar(valor, solto);
     if (r.valor !== valor) aoMudar(r.valor);
-    if (r.solto.texto !== texto) { setSugestoes([]); setAtiva(NENHUMA); }
+    if (r.solto.recusados.at(-1) !== procura) fechar();
     aoDigitar(r.solto);
   };
+  const tirarRecusado = (r: string) => aoDigitar({ texto, recusados: recusados.filter(x => x !== r) });
+  /** O texto recusado volta ao campo para a pessoa corrigir; o que estava escrito se confirma antes. */
+  const corrigir = (r: string) => {
+    const antes = confirmar(valor, solto);
+    if (antes.valor !== valor) aoMudar(antes.valor);
+    aoDigitar({ texto: r, recusados: antes.solto.recusados.filter(x => x !== r) });
+    entrada.current?.focus();
+  };
   const teclas = (ev: KeyboardEvent<HTMLInputElement>) => {
-    if (ev.key === "ArrowDown" && !sugestoes.length && texto.trim()) { ev.preventDefault(); setBusca(b => b + 1); }
+    const escolhida = sugestoes[ativa];
+    if (ev.key === "ArrowDown" && !sugestoes.length && procura) { ev.preventDefault(); setBusca(b => b + 1); }
     else if (ev.key === "ArrowDown" && sugestoes.length) { ev.preventDefault(); setAtiva(a => (a + 1) % sugestoes.length); }
     else if (ev.key === "ArrowUp" && sugestoes.length) { ev.preventDefault(); setAtiva(a => (a <= 0 ? sugestoes.length : a) - 1); }
-    else if (ev.key === "Enter" || ev.key === "Tab" || ev.key === ";" || ev.key === ",") {
-      if (!texto.trim()) return;
-      const escolhida = sugestoes[ativa];
-      // o Tab com texto que nao entra segue para o proximo campo (a saida mostra o aviso): segurar prenderia o teclado aqui
-      if (ev.key === "Tab" && !escolhida && lerEnderecos(texto).sobra) return;
-      ev.preventDefault();
-      if (escolhida) escolher(escolhida);
-      else { confirmarTexto(); if (!sugestoes.length) setBusca(b => b + 1); }
+    else if (escolhida && ["Enter", "Tab", ";", ","].includes(ev.key)) { ev.preventDefault(); escolher(escolhida); }
+    else if (ev.key === "Enter" && texto.trim()) { ev.preventDefault(); confirmarTexto(); }
+    // as outras teclas que separam so' confirmam o texto inteiro. Com texto que nao entra, o Tab segue para o proximo campo
+    // (a saida o confirma), e o ponto e virgula e o espaco ficam escritos, para o texto se ler por inteiro
+    else if ((ev.key === "Tab" || ev.key === ";" || (ev.key === " " && texto.endsWith(","))) && texto.trim()) {
+      if (!lerEnderecos(texto).sobras.length) { ev.preventDefault(); confirmarTexto(); }
     // so' o toque novo tira um destinatario: a tecla segurada para apagar o texto para no campo vazio
-    } else if (ev.key === "Backspace" && !ev.repeat && !texto && valor.length) aoMudar(valor.slice(0, -1));
+    } else if (ev.key === "Backspace" && !ev.repeat && !texto && recusados.length) { ev.preventDefault(); corrigir(recusados[recusados.length - 1]); }
+    else if (ev.key === "Backspace" && !ev.repeat && !texto && valor.length) aoMudar(valor.slice(0, -1));
     // preventDefault: sem ele o navegador fecha tambem a janela (<dialog>) em que o e-mail esta'
-    else if (ev.key === "Escape" && sugestoes.length) { ev.preventDefault(); ev.stopPropagation(); setSugestoes([]); setAtiva(NENHUMA); }
+    else if (ev.key === "Escape" && sugestoes.length) { ev.preventDefault(); ev.stopPropagation(); fechar(); }
   };
-  // o aviso manda escolher na lista: quem volta ao campo com texto escrito a encontra aberta
+  // quem volta ao campo com texto que nao entrou encontra a lista dele aberta
   const entrar = () => { if (saiu.current) { saiu.current = false; setBusca(b => b + 1); } };
   // As fichas e o aviso mudam a altura da pagina. Quando o campo perde o foco porque a pessoa apertou o mouse em outro
   // lugar, eles esperam o mouse soltar e o clique chegar: antes disso o botao sairia de baixo do ponteiro.
   const sair = () => {
     saiu.current = true;
-    setTimeout(() => { if (saiu.current) setSugestoes([]); }, 150);
+    setTimeout(() => { if (saiu.current) fechar(); }, 150);
     if (mouse.current.apertado) mouse.current.aoSoltar = true;
     else confirmarTexto();
   };
@@ -131,7 +151,8 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
     const soltar = () => {
       const esperava = mouse.current.aoSoltar;
       mouse.current = { apertado: false, aoSoltar: false };
-      if (esperava) t = setTimeout(() => confirmarAgora.current(), 0);      // depois do clique, que vem logo apos o mouseup
+      // depois do clique, que vem logo apos o mouseup; se ele devolveu o foco ao campo, a pessoa continua escrevendo
+      if (esperava) t = setTimeout(() => { if (saiu.current) confirmarAgora.current(); }, 0);
     };
     // arrastar e o menu do botao direito terminam sem mouseup
     const fins = ["mouseup", "dragend", "contextmenu"] as const;
@@ -144,7 +165,7 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
     };
   }, []);
 
-  const erro = recusado && texto.trim()
-    ? `Não entrou como destinatário: ${texto.trim()}. Digite o e-mail inteiro, escolha a pessoa na lista ou apague.` : undefined;
-  return { escrever, sugestoes, ativa, escolher, teclas, entrar, sair, erro };
+  const erro = recusados.length
+    ? `Não entrou como destinatário: ${recusados.join("; ")}. Clique na etiqueta vermelha para corrigir ou no X para tirar.` : undefined;
+  return { entrada, escrever, sugestoes, ativa, escolher, teclas, entrar, sair, corrigir, tirarRecusado, erro };
 }
