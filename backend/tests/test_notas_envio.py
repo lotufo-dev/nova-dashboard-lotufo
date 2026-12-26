@@ -3228,9 +3228,10 @@ def test_pacote_sem_o_texto_guardado_mostra_montar_de_novo(svc):
 # --- issue #562: nota divergente do espelho no envio ---------------------------------------------------------------
 
 def _nota_com_conferencia(c, mid, numero, conferencia):
-    """Nota da Lotufo alocada a' medicao com a conferencia gravada (como notas._vincular a grava)."""
-    nid = c.execute("INSERT INTO notas_fiscais (coligada, numero, numero_int, valor_centavos, conferencia, origem) "
-                    "VALUES (1,?,?,?,?,'pdf')", (str(numero), numero, 18017069, json.dumps(conferencia))).lastrowid
+    """Nota da Lotufo lida do PDF da medicao, alocada a ela com a conferencia gravada (como notas._vincular a grava)."""
+    nid = c.execute("INSERT INTO notas_fiscais (coligada, numero, numero_int, valor_centavos, conferencia, origem, documento_id) "
+                    "VALUES (1,?,?,?,?,'pdf',(SELECT id FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs'))",
+                    (str(numero), numero, 18017069, json.dumps(conferencia), mid)).lastrowid
     c.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem, regra) "
               "VALUES (?,?,?,'manual','teste')", (mid, nid, 18017069))
     c.commit()

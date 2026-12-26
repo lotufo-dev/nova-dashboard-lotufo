@@ -49,6 +49,15 @@ describe("gruposDeAnexos", () => {
     expect(notas.linhas).toEqual([expect.objectContaining({ texto: "Nota 2318", apoio: "falta o PDF", estado: "falta", acao: { tipo: "notas" } })]);
   });
 
+  it("a nota ligada cujo PDF não vai aparece ao lado das que vão, com o número e o caminho para o passo Notas", () => {
+    const e = envio({ itens: [{ chave: "notas", rotulo: "Notas fiscais (2)", estado: "falta",
+      sem_pdf: [{ numero: "2320", natureza: "execucao", medicao_id: 10, valor_centavos: 100 }] }] });
+    const [notas] = gruposDeAnexos(e, null, null);
+    expect(notas.linhas.map(l => [l.texto, l.apoio ?? null, l.estado, l.acao?.tipo ?? null])).toEqual([
+      ["Nota 2318 · medição", "Cidade de Exemplo", "ok", null], ["Nota 2319 · reajuste", "Cidade de Exemplo", "ok", null],
+      ["Nota 2320 · medição", "falta o PDF", "falta", "notas"]]);
+  });
+
   it("o PDF de nota sem leitura aparece como o que falta, com o nome do arquivo e o caminho para o passo Notas", () => {
     const e = envio({ itens: [{ chave: "notas", rotulo: "Notas fiscais (2)", estado: "falta", sem_pdf: [],
       sem_leitura: [{ arquivo: "NFS nova.pdf", natureza: "execucao", medicao_id: 10 }] }] });
