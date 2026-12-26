@@ -1,4 +1,4 @@
-import { Fragment, useId, useState, type ReactNode } from "react";
+import { Fragment, useId, useRef, useState, type ReactNode } from "react";
 import { diaCurto, diaHora, filtrarEnvios, textoDaObra, type Envio, type FiltroEnvios, type RespostaEnvios } from "./administracao";
 import { FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, SeloP, Sub, Traco, useLeitura } from "./adminPecas";
 import { fmtTamanho } from "./formato";
@@ -6,6 +6,7 @@ import { guardandoOFoco } from "./foco";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { Falha, Janela, Pares } from "./pecasKit";
+import { usePresoNaTela } from "./pecasKitCampos";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 
 // Administracao > Envios (prototipo aprovado de 03/12/2026): tudo o que saiu em nome da empresa, pelo sistema ou
@@ -94,6 +95,8 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
   const [abertas, setAbertas] = useState<Set<string>>(new Set());
   const [aberto, setAberto] = useState<string | null>(null);
   const [painel, setPainel] = useState(false);
+  const raizFiltrar = useRef<HTMLDivElement>(null), painelFiltrar = useRef<HTMLDivElement>(null);
+  usePresoNaTela(painel, raizFiltrar, painelFiltrar);
 
   const f: FiltroEnvios = { tipo: busca.tipo || undefined, meio: busca.meio === "sistema" || busca.meio === "externo" ? busca.meio : undefined,
                             conta: busca.conta || undefined, obra: /^\d+$/.test(busca.obra ?? "") ? busca.obra : undefined };
@@ -238,11 +241,11 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
           <div className="k-cartao__linha ad-so-celular">
             <div className="k-pilha k-pilha--linha ad-filtros">
               {sel("tipo", "Tipo", f.tipo ?? "", opTipo, undefined, "-cc")}{sel("obra", "Obra", f.obra ?? "", opObra, undefined, "-cc")}
-              <div className="k-filtros">
+              <div className="k-filtros" ref={raizFiltrar}>
                 <button type="button" className="k-botao k-botao--contorno" aria-haspopup="dialog" aria-expanded={painel} aria-controls={`${id}-painel`} onClick={() => setPainel(p => !p)}>
                   <svg className="k-icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M6 12h12M10 18h4" /></svg>Filtrar
                   {nPainel > 0 && <> <span className="k-contador k-contador--ativo">{nPainel}</span></>}</button>
-                <div className="k-filtros__painel k-filtros__painel--esquerda" id={`${id}-painel`} role="dialog" aria-label="Filtros" hidden={!painel}>
+                <div ref={painelFiltrar} className="k-filtros__painel k-filtros__painel--esquerda" id={`${id}-painel`} role="dialog" aria-label="Filtros" hidden={!painel}>
                   <div className="k-filtros__topo"><span className="k-titulo-bloco">Filtros</span>
                     <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label="Fechar" onClick={() => setPainel(false)}><IconeKit nome="x" /></button></div>
                   <div className="k-pilha k-pilha--3">{sel("meio", "Meio", f.meio ?? "", opMeio, undefined, "-cc", true)}{sel("conta", "Conta", f.conta ?? "", opConta, undefined, "-cc", true)}{sel("periodo", "Período", periodo, opPeriodo, undefined, "-cc", true)}</div>

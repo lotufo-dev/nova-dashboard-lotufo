@@ -1,6 +1,6 @@
 import {
   cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState,
-  type DragEvent, type FocusEvent, type KeyboardEvent, type ReactElement, type ReactNode,
+  type DragEvent, type FocusEvent, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject,
 } from "react";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { useMarcaDeslizante } from "./movimentoQueOrienta";
@@ -166,6 +166,27 @@ export function limitesDaLista(el: Element) {
 export const dentroDosLimites = (esquerda: number, largo: number, b: { left: number; right: number }) =>
   Math.max(b.left + BEIRA, Math.min(esquerda, b.right - BEIRA - largo));
 
+/** A lista ou o painel `solta` abre do lado que a folha manda, a partir da `raiz`; se passar da beira da tela (o gatilho
+ *  perto dela, o celular, o zoom), e' preso dentro. A folha presa ao pe' da tela (position: fixed) fica como esta'. */
+export function usePresoNaTela(aberto: boolean, raiz: RefObject<HTMLElement>, solta: RefObject<HTMLElement>) {
+  useLayoutEffect(() => {
+    if (!aberto) return;
+    const prender = () => {
+      const l = solta.current;
+      const r = raiz.current?.getBoundingClientRect();
+      if (!l || !r) return;
+      l.style.left = l.style.right = "";
+      if (getComputedStyle(l).position === "fixed") return;
+      const esquerda = r.left + l.offsetLeft;      // offsetLeft: sem a escala da entrada
+      const preso = dentroDosLimites(esquerda, l.offsetWidth, limitesDaLista(l));
+      if (Math.abs(preso - esquerda) >= 1) { l.style.left = `${preso - r.left}px`; l.style.right = "auto"; }
+    };
+    prender();
+    window.addEventListener("resize", prender);
+    return () => window.removeEventListener("resize", prender);
+  }, [aberto, raiz, solta]);
+}
+
 /** Abre, fecha no clique fora e no Esc (que devolve o foco ao gatilho). */
 function useAbreFecha<G extends HTMLElement>() {
   const [aberto, setAberto] = useState(false);
@@ -230,22 +251,7 @@ export function Seletor({
     (l.find(el => el.getAttribute("aria-selected") === "true") ?? (busca ? lista.current?.querySelector<HTMLElement>(".k-procura__campo") : null) ?? l[0])?.focus();
   }, [aberto]);   // o foco entra na lista so' ao abrir
 
-  // a lista abre do lado que a folha manda; se passar da beira da tela (o gatilho perto dela, o celular), e' presa dentro
-  useLayoutEffect(() => {
-    if (!aberto) return;
-    const prender = () => {
-      const l = lista.current;
-      const r = raiz.current?.getBoundingClientRect();
-      if (!l || !r) return;
-      l.style.left = l.style.right = "";
-      const esquerda = r.left + l.offsetLeft;      // offsetLeft: sem a escala da entrada
-      const preso = dentroDosLimites(esquerda, l.offsetWidth, limitesDaLista(l));
-      if (Math.abs(preso - esquerda) >= 1) { l.style.left = `${preso - r.left}px`; l.style.right = "auto"; }
-    };
-    prender();
-    window.addEventListener("resize", prender);
-    return () => window.removeEventListener("resize", prender);
-  }, [aberto, raiz]);
+  usePresoNaTela(aberto, raiz, lista);
 
   const escolher = (v: string) => {
     if (multiplo) aoMudar(escolhidos.includes(v) ? escolhidos.filter(x => x !== v) : [...escolhidos, v]);
@@ -389,6 +395,7 @@ export function Filtros({ grupos, aoLimpar, esquerda, rotulo = "Filtros", extra 
   const id = useId();
   const { aberto, setAberto, raiz, gatilho, fechar, noEsc, noFoco } = useAbreFecha<HTMLButtonElement>();
   const painel = useRef<HTMLDivElement>(null);
+  usePresoNaTela(aberto, raiz, painel);
   const ligados = grupos.reduce((n, g) => n + g.marcados.length, 0);
   // a primeira caixa (o ✕ do topo so' aparece no celular), ou o primeiro botao do pe'; tambem depois de limpar, que
   // desliga o botao em uso

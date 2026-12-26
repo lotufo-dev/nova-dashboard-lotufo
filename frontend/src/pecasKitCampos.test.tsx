@@ -267,6 +267,28 @@ describe("Seletor na beira da tela", () => {
   });
 });
 
+describe("o painel do Filtrar na beira da tela", () => {
+  const aberto = (left: number, posicao: "absolute" | "fixed") => {
+    const { container } = render(<Filtros aoLimpar={() => {}} grupos={[{ titulo: "Tipo", marcados: [], aoMudar: () => {}, opcoes: [{ valor: "r", texto: "Rodovia" }] }]} />);
+    vi.spyOn(container.querySelector(".k-filtros")!, "getBoundingClientRect").mockReturnValue({ left, right: left + 100, width: 100 } as DOMRect);
+    const painel = container.querySelector<HTMLElement>(".k-filtros__painel")!;
+    painel.style.position = posicao;
+    vi.spyOn(painel, "offsetWidth", "get").mockReturnValue(288);
+    vi.spyOn(painel, "offsetLeft", "get").mockReturnValue(-188);
+    fireEvent.click(screen.getByRole("button", { name: /Filtrar/ }));
+    const onde = [painel.style.left, painel.style.right];
+    cleanup();
+    return onde;
+  };
+  it("com zoom de 200%, o painel que sairia pela esquerda começa a 12 px da beira", () => {
+    expect(aberto(50, "absolute")).toEqual(["-38px", "auto"]);
+    expect(aberto(500, "absolute")).toEqual(["", ""]);
+  });
+  it("no celular, a folha presa ao pé da tela fica como está", () => {
+    expect(aberto(50, "fixed")).toEqual(["", ""]);
+  });
+});
+
 describe("clique no nome da opção, dentro da área de conteúdo da moldura (que aceita foco)", () => {
   it("em Filtros, marca a opção e o painel continua aberto", () => {
     const aoMudar = vi.fn();

@@ -627,6 +627,18 @@ describe("Administração > Envios", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("region", { name: "Envios" })));
   });
 
+  it("o painel do Filtrar que passaria da beira direita abre dentro da tela", async () => {
+    servir({ "/api/admin/envios": resposta });
+    abrir("envios");
+    const gatilho = await screen.findByRole("button", { name: /Filtrar/ });
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    vi.spyOn(gatilho.closest(".k-filtros")!, "getBoundingClientRect").mockReturnValue({ left: vw - 130, right: vw - 30, width: 100 } as DOMRect);
+    const painel = document.getElementById(gatilho.getAttribute("aria-controls")!)!;
+    vi.spyOn(painel, "offsetWidth", "get").mockReturnValue(288);
+    fireEvent.click(gatilho);
+    expect(painel.style.left).toBe(`${-12 - 288 + 130}px`);
+  });
+
   it("a falha logo depois de trocar o período fica sob os filtros; sem filtro, toma a aba", async () => {
     servir({ "/api/admin/envios": (url: string) => {
       if (url.includes("periodo=7")) throw new ApiErro(500, "banco ocupado");
