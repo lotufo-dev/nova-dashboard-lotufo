@@ -868,6 +868,13 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
                     "contrato_id": x["contrato_id"], "dias": None,
                     "mensagem": f"notas pagas somam {dinheiro.format_brl(x['notas_centavos'])} e não cobrem a medição "
                                 f"({dinheiro.format_brl(x['valor_centavos'])})"})
+    # a data que nao fecha segura so' a medicao dela na leitura do RM; sem o aviso, ela ficava em aberto sem motivo a' vista
+    for x in sincronizacao_rm.pagas_antes_da_nota(conn):
+        paga, emissao = (datetime.date.fromisoformat(x[k][:10]).strftime("%d/%m/%Y") for k in ("paga_em", "emissao"))
+        out.append({"tipo": "pagamento_antes_da_nota", "nota_id": None, "numero": None, "medicao_id": x["medicao_id"],
+                    "contrato_id": x["contrato_id"], "dias": None,
+                    "mensagem": f"o RM diz que a nota foi paga em {paga}, antes da emissão dela ({emissao}): a medição só "
+                                "vira recebida com a data certa no RM"})
     # decisao de 17/11/2026 (docs/adr/0006): a recebida a' mao com nota ligada que nao cobre o valor dela nao recebe
     # a nota que falta sozinha; avisa na medicao, onde o administrador anexa o PDF da outra nota
     for x in recebidas:

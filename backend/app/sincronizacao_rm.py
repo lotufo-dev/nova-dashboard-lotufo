@@ -1119,6 +1119,7 @@ def diferenca_da_baixa_total(conn, nota_id: int) -> int:
 
 
 _SQL_ESPERAM_BAIXA = """SELECT m.id, m.contrato_id, m.tipo, m.estado, m.planilha_enviada_em, e.coligada_rm,
+                               m.nf_emitida_em, m.nota_emitida_em,
                                COALESCE(m.valor_atestado_centavos, m.valor_protocolado_centavos) AS valor
                         FROM medicoes m JOIN contratos c ON c.id=m.contrato_id
                         JOIN entidades e ON e.id=COALESCE(c.entidade_id, 1)
@@ -1218,6 +1219,28 @@ def pagas_sem_cobrir(conn) -> list[dict]:
         return out
 
 
+def pagas_antes_da_nota(conn) -> list[dict]:
+    """As medicoes que esperam a baixa, com as notas pagas no RM, que `_recebimentos` recusa porque o dia do pagamento e'
+    anterior a' emissao da nota paga (`medicoes.nota_depois_do_pagamento`): data digitada errada no RM. Elas ficam como
+    estao e as outras seguem; isto as lista, para o aviso (`notas.avisos`): [{medicao_id, contrato_id, paga_em,
+    emissao}]. O filtro do SQL so' evita ler as que nao tem baixa anterior ao marco."""
+    from app import diretoria   # import local: diretoria importa este modulo
+    extras = cobranca_orgao.extras_por_contrato(conn)
+    passos_de = medicoes.passos_das_medicoes(conn)
+    out = []
+    for m in conn.execute(_SQL_ESPERAM_BAIXA + """ AND EXISTS (SELECT 1 FROM nf_alocacoes a JOIN baixas b ON b.nota_id=a.nota_id
+            WHERE a.medicao_id=m.id AND a.desfeita_em IS NULL
+              AND b.data_baixa < COALESCE(m.nf_emitida_em, m.nota_emitida_em)) ORDER BY m.id""").fetchall():
+        r = _leitura_do_recebimento(conn, m, extras, passos_de, diretoria.TOLERANCIA_CENTAVOS)
+        if r is None or not r["cobre"] or not r["datas"]:
+            continue
+        barra = medicoes.nota_depois_do_pagamento(conn, m, max(r["datas"]))
+        if barra is not None:
+            out.append({"medicao_id": m["id"], "contrato_id": m["contrato_id"], "paga_em": max(r["datas"]),
+                        "emissao": barra[0]})
+    return out
+
+
 def recebidas_a_mao_sem_cobrir(conn) -> list[dict]:
     """Decisao de 17/11/2026 (docs/adr/0006): a medicao recebida a' mao que ja' tem nota ligada da coligada do contrato
     e cujas notas nao cobrem o valor dela (faturada em duas notas, com uma so' ligada). Ela deixou de ser candidata do
@@ -1241,8 +1264,10 @@ def recebidas_a_mao_sem_cobrir(conn) -> list[dict]:
     return out
 
 
-def _recebimentos(conn, medicao_ids: list[int] | None = None) -> int:
-    """`medicao_ids`: so' essas (a carga do historico, issue #259, fecha as que acabou de criar sem mexer nas outras)."""
+def _recebimentos(conn, medicao_ids: list[int] | None = None, recusados: list | None = None) -> int:
+    """`medicao_ids`: so' essas (a carga do historico, issue #259, fecha as que acabou de criar sem mexer nas outras).
+    `recusados` (a rodada): a medicao cujo recebimento e' recusado fica como esta' e entra na lista, {medicao_id, erro},
+    e as outras seguem: o dado estranho de uma obra nao para a leitura das demais. Sem a lista, o erro sobe."""
     from app import diretoria   # import local: diretoria importa este modulo
     tolerancia = diretoria.TOLERANCIA_CENTAVOS
     n = 0
@@ -1256,12 +1281,19 @@ def _recebimentos(conn, medicao_ids: list[int] | None = None) -> int:
         if leitura is None or not leitura["cobre"]:
             continue
         curtas, datas = leitura["curtas"], leitura["datas"]
-        with db.mutacao(conn):
-            medicoes.mudar_estado(conn, None, m["id"], "recebida", None, max(datas) if datas else None)
-            if curtas:
-                auditoria.registrar(conn, None, "medicao.recebida_com_diferenca", "medicao", m["id"], None,
-                                    {"diferenca_centavos": sum(c["diferenca_centavos"] for c in curtas),
-                                     "tolerancia_centavos": tolerancia, "notas": curtas})
+        try:
+            with db.mutacao(conn):
+                medicoes.mudar_estado(conn, None, m["id"], "recebida", None, max(datas) if datas else None)
+                if curtas:
+                    auditoria.registrar(conn, None, "medicao.recebida_com_diferenca", "medicao", m["id"], None,
+                                        {"diferenca_centavos": sum(c["diferenca_centavos"] for c in curtas),
+                                         "tolerancia_centavos": tolerancia, "notas": curtas})
+        except ValueError as e:
+            if recusados is None:
+                raise
+            log.warning("medicao %s paga no RM nao virou recebida: %s", m["id"], e)
+            recusados.append({"medicao_id": m["id"], "erro": str(e)[:200]})
+            continue
         n += 1
     return n
 
@@ -1819,7 +1851,10 @@ def sincronizar(conn: sqlite3.Connection, cliente, disparo: str = "manual") -> d
                     resumo["alocacoes"] += 1
                 elif r == "ambigua":           # coluna `sugestoes` da rodada conta as NFs ambiguas
                     resumo["sugestoes"] += 1
-            resumo["recebimentos"] = _recebimentos(conn)
+            recusados: list = []
+            resumo["recebimentos"] = _recebimentos(conn, recusados=recusados)
+            if recusados:
+                resumo["recebimentos_recusados"] = recusados       # o aviso de cada medicao: `pagas_antes_da_nota`
             # Issue #842: a recebida sem data cujas notas ligadas estao todas baixadas leva a data da ultima baixa.
             # Falha aqui nao derruba a rodada (notas, baixas e recebimentos ficam): o bloco se desfaz sozinho
             # (`db.mutacao` aninhada), o erro vai para o log e para a auditoria da rodada, e a rodada seguinte tenta de novo
