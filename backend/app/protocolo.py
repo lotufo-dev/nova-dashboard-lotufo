@@ -1271,7 +1271,8 @@ def notas_a_validar(conn, ms: list[dict]) -> list[dict]:
 
 def notas_sem_leitura(conn, ms: list[dict]) -> list[dict]:
     """Os PDFs de nota anexados que ficam fora do envio porque nao se sabe o numero (nem lido, nem digitado): {codigo,
-    medicao_id, nome, mensagem}. O que a FRC completa dispensa (docs/adr/0017) nao avisa."""
+    medicao_id, nome, mensagem}. O que a FRC completa dispensa (docs/adr/0017) nao avisa. No consorcio, os dados
+    digitados sao sempre os da nota da propria empresa; a de outra consorciada so' vale pelo PDF que o sistema le."""
     from app import notas      # import local: notas importa medicoes, que importa este modulo
     out = []
     for m in ms:
@@ -1279,9 +1280,12 @@ def notas_sem_leitura(conn, ms: list[dict]) -> list[dict]:
         if not parados:
             continue
         fora = {d["id"] for d in _docs_nota(conn, [m["id"]])} | frc.fora_do_envio(conn, m["id"])
+        fazer = ("Se é a nota da Lotufo, informe o número, a data e o valor dele no passo Notas. Se é a de outra consorciada, "
+                 "anexe o PDF original dela" if frc.de_consorcio(conn, m["id"])
+                 else "Informe o número, a data e o valor dele no passo Notas")
         out += [{"codigo": NOTA_SEM_LEITURA, "medicao_id": m["id"], "nome": d["nome"],
-                 "mensagem": f"{titulo(m)}: o PDF {d['nome']} não foi lido e não vai no e-mail. Informe o número, a data e o "
-                             "valor dele no passo Notas"} for d in parados if d["documento_id"] not in fora]
+                 "mensagem": f"{titulo(m)}: o PDF {d['nome']} não foi lido e não vai no e-mail. {fazer}"}
+                for d in parados if d["documento_id"] not in fora]
     return out
 
 

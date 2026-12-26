@@ -3576,7 +3576,11 @@ def test_consorcio_completo_nao_avisa_do_pdf_sem_leitura_que_a_frc_dispensa(conn
     _texto("rascunho sem numero")
     notas.anexar_pdf(conn, usuario, mid, _pdf("RASCUNHO"), "rascunho.pdf")
     ms = [dict(conn.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone())]
-    assert [x["nome"] for x in protocolo.notas_sem_leitura(conn, ms)] == ["rascunho.pdf"]
+    aviso, = protocolo.notas_sem_leitura(conn, ms)
+    # digitar cria a nota da propria empresa: a de outra consorciada so' entra na FRC pelo PDF que o sistema le
+    assert aviso["mensagem"] == (
+        "14ª Medição: o PDF rascunho.pdf não foi lido e não vai no e-mail. Se é a nota da Lotufo, informe o número, a data e "
+        "o valor dele no passo Notas. Se é a de outra consorciada, anexe o PDF original dela")
     test_frc._anexar(conn, usuario, mid, _texto, test_frc.NOTAS_FRC[:1])
     assert protocolo.notas_sem_leitura(conn, ms) == []
 
