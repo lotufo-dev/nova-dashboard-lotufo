@@ -208,6 +208,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   /** O estado do botao de um ato: gira se e' ele que age, espera desligado se e' outro. */
   const botaoDe = (qual: Ato) => ({ ocupado: ato === qual, disabled: ocupado && ato !== qual });
 
+  const oficio = `ofício${p.numero_oficio ? ` ${p.numero_oficio}` : ""}`;
   const naPagina = useRef(false);
   useEffect(() => { naPagina.current = true; return () => { naPagina.current = false; }; }, []);
 
@@ -218,7 +219,6 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
       setRecusada({ ato: qual, motivo, reserva: envioReservado(e) ? e.corpo : null });
       // quem ja' saiu da pagina le na mensagem: o silencio seria entendido como feito
       if (!naPagina.current && ATOS[qual]) {
-        const oficio = `ofício${p.numero_oficio ? ` ${p.numero_oficio}` : ""}`;
         avisar({ titulo: motivo === ENVIO_SEM_RESPOSTA ? `Envio do ${oficio} sem confirmação` : `Não foi possível ${ATOS[qual]} ${oficio}`,
           texto: comPontoFinal(motivo), tom: "alerta", permanente: true });
       }
@@ -228,10 +228,11 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const devolverAnexo = (id: number, nome: string, ate: number) => {
     setRecusada(null); setSemVolta(null);
     return desfazerRegistro({
-      oQue: "a remoção do anexo", ate,
+      oQue: "a remoção do anexo", ate, onde: `${nome}, no ${oficio}`, mostrar: avisar, feito: { titulo: "Anexo de volta.", texto: nome },
       pedir: () => api(`/api/pleitos/${p.id}/anexos/${id}/desfazer-remocao`, { method: "POST" }),
-      aoFalhar: (frase, tentar) => setSemVolta({ frase, tentar: tentar ?? null }),
-      aoDesfazer: () => { setSemVolta(null); avisar({ titulo: "Anexo de volta.", texto: nome }); aoMudar(); },
+      jaDesfeito: async () => (await api<Pleito>(`/api/pleitos/${p.id}`)).anexos.some(a => a.id === id),
+      aoFalhar: (frase, tentar) => { setSemVolta({ frase, tentar: tentar ?? null }); return naPagina.current; },
+      aoDesfazer: () => { setSemVolta(null); aoMudar(); return naPagina.current; },
     });
   };
   // a recusa fica junto do ato recusado: no alto do cartao, ficava fora da vista de quem clicou embaixo

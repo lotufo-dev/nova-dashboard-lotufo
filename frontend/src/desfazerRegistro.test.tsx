@@ -1,21 +1,27 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
-import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
+import { desfazerRegistro, RecusaDoDesfazer, useAoDesfazerDeFora, type TentarDesfazer } from "./desfazerRegistro";
+import { ProvedorMensagens, useMensagem } from "./mensagemFlutuante";
 
 // O Desfazer sem resposta do servidor (docs/adr/0025): a falha fica no passo, com outra chance ate' o prazo do servidor.
 
 const PRAZO = 55_000;
 const semRede = () => new ApiErro(0, "Sem conexão com o servidor.");
 
-function Passo({ pedir, jaDesfeito, aoDesfazer }: { pedir: () => Promise<unknown>; jaDesfeito?: () => Promise<boolean>; aoDesfazer: () => void }) {
+function Passo({ pedir, jaDesfeito = async () => false, aoDesfazer }: { pedir: () => Promise<unknown>; jaDesfeito?: () => Promise<boolean>; aoDesfazer: () => void }) {
+  const mostrar = useMensagem();
+  const naTela = useRef(true);
+  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
   const [falha, setFalha] = useState<{ frase: string; tentar: TentarDesfazer | null } | null>(null);
   const [ate] = useState(() => Date.now() + PRAZO);
   return (
     <>
       <button type="button" onClick={() => void desfazerRegistro({ pedir, jaDesfeito, ate, oQue: "o registro do envio",
-        aoFalhar: (frase, tentar) => setFalha({ frase, tentar: tentar ?? null }), aoDesfazer: () => { setFalha(null); aoDesfazer(); } })}>Desfazer</button>
+        onde: "Obra de Exemplo, 3ª medição", mostrar, feito: { titulo: "Registro do envio desfeito." },
+        aoFalhar: (frase, tentar) => { setFalha({ frase, tentar: tentar ?? null }); return naTela.current; },
+        aoDesfazer: () => { setFalha(null); aoDesfazer(); return naTela.current; } })}>Desfazer</button>
       {falha && <RecusaDoDesfazer frase={falha.frase} tentar={falha.tentar} />}
     </>
   );
@@ -71,5 +77,62 @@ describe("Desfazer sem resposta do servidor", () => {
     render(<Passo pedir={() => Promise.reject(new ApiErro(409, "O prazo para desfazer passou."))} aoDesfazer={() => {}} />);
     await clicar("Desfazer");
     expect(screen.getByRole("alert").textContent).toBe("O prazo para desfazer passou.");
+  });
+
+  it("sem resposta e sem conseguir conferir, a tela não nega; a recusa seguinte também se confere e vira “desfeito”", async () => {
+    const pedir = vi.fn().mockRejectedValueOnce(semRede()).mockRejectedValue(new ApiErro(409, "O envio já foi desfeito."));
+    const jaDesfeito = vi.fn().mockRejectedValueOnce(semRede()).mockResolvedValue(true);
+    const feito = vi.fn();
+    render(<Passo pedir={pedir} jaDesfeito={jaDesfeito} aoDesfazer={feito} />);
+    await clicar("Desfazer");
+    expect(screen.getByRole("alert").textContent).toContain("O servidor não respondeu. Não dá para saber se o registro do envio foi desfeito.");
+    expect(screen.getByRole("alert").textContent).not.toContain("Não foi possível desfazer");
+    await clicar("Tentar novamente");
+    expect(feito).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("sem saber se desfez, o botão segue depois do prazo: só confere, sem pedir de novo", async () => {
+    const pedir = vi.fn().mockRejectedValue(semRede());
+    render(<Passo pedir={pedir} jaDesfeito={vi.fn().mockRejectedValueOnce(semRede()).mockResolvedValue(false)} aoDesfazer={() => {}} />);
+    await clicar("Desfazer");
+    await act(async () => { await vi.advanceTimersByTimeAsync(PRAZO + 10); });
+    await clicar("Tentar novamente");
+    expect(pedir).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert").textContent).toBe("O prazo para desfazer passou.");
+  });
+
+  function Reler({ aoReler }: { aoReler: () => void }) { useAoDesfazerDeFora(aoReler); return null; }
+  const comPagina = (passo: boolean, pedir: () => Promise<unknown>, reler = vi.fn()) => (
+    <ProvedorMensagens><Reler aoReler={reler} />{passo && <Passo pedir={pedir} aoDesfazer={() => {}} />}</ProvedorMensagens>
+  );
+  it("com a pessoa em outra página, a falha fica no canto com a obra e a medição, e o botão tenta de novo", async () => {
+    let falhar: (e: Error) => void = () => {};
+    const reler = vi.fn();
+    const pedir = vi.fn().mockImplementationOnce(() => new Promise((_, nao) => { falhar = nao; })).mockResolvedValue({});
+    const { rerender } = render(comPagina(true, pedir, reler));
+    await clicar("Desfazer");
+    rerender(comPagina(false, pedir, reler));
+    await act(async () => { falhar(semRede()); });
+    const alerta = screen.getByRole("alert");
+    expect(alerta.textContent).toContain("Não foi possível desfazer o registro do envio");
+    expect(alerta.textContent).toContain("Obra de Exemplo, 3ª medição. Sem conexão com o servidor.");
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(screen.getByRole("alert")).toBeTruthy();                 // nao some sozinha
+    await clicar("Tentar novamente");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Registro do envio desfeito.")).toBeTruthy();
+    expect(reler).toHaveBeenCalledTimes(1);                         // a pagina aberta agora le o que mudou
+  });
+
+  it("em outra página, a recusa do servidor diz o motivo, sem segunda chance", async () => {
+    let falhar: (e: Error) => void = () => {};
+    const pedir = () => new Promise((_, nao) => { falhar = nao; });
+    const { rerender } = render(comPagina(true, pedir));
+    await clicar("Desfazer");
+    rerender(comPagina(false, pedir));
+    await act(async () => { falhar(new ApiErro(409, "Outro envio foi registrado depois")); });
+    expect(screen.getByRole("alert").textContent).toContain("Obra de Exemplo, 3ª medição. Outro envio foi registrado depois.");
+    expect(screen.queryByRole("button", { name: "Tentar novamente" })).toBeNull();
   });
 });

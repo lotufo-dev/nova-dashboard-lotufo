@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { useDirecao, useMarcaDeslizante, useSaidaDoPasso } from "./movimentoQueOrienta";
 import type { Aviso as AvisoDoServidor } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
-import { RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
+import { RecusaDoDesfazer, useAoDesfazerDeFora, type TentarDesfazer } from "./desfazerRegistro";
 import { semRSOrfao } from "./avisos";
 import { baseDosValores, brl } from "./formato";
 import { type Referencia } from "./Espelho";
@@ -129,6 +129,13 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [par, setPar] = useState<ParDaMedicao | null>(null);
   const [erro, setErro] = useState("");
   const [tentarDesfazer, setTentarDesfazer] = useState<TentarDesfazer | null>(null);       // o Desfazer sem resposta do servidor
+  const naTela = useRef(false);
+  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
+  /** O recado do Desfazer com o passo ja' fechado; `false`: a pagina tambem saiu da tela. */
+  const recadoDoDesfazer = (frase: string, tentar?: TentarDesfazer) => {
+    if (naTela.current) { setErro(frase); setTentarDesfazer(tentar ?? null); }
+    return naTela.current;
+  };
   // gravado, mas a pagina nao releu: o aviso no alto pede para recarregar
   const [naoRecarregou, setNaoRecarregou] = useState(false);
   const [salvando, setSalvando] = useState(false);
@@ -308,6 +315,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const recarregar = () => {
     void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
   };
+  useAoDesfazerDeFora(() => { setTentativa(n => n + 1); recarregar(); });
   const agir: Agir = async (fn, mensagemFeito, opcoes) => {
     setErro(""); setNaoRecarregou(false); setSalvando(true);
     let gravou = false;
@@ -508,7 +516,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       atual={feitoDe(1) ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar}
       aoRevisaoPendente={p => setRevisaoDe({ chave: chaveRevisao, valor: p === null ? "falhou" : p ? "pendente" : "livre" })}
       aoEnvioReservado={r => setReservaDe({ chave: chaveRevisao, reservado: r })}
-      aoFalharDesfazer={(frase, tentar) => { setErro(frase); setTentarDesfazer(tentar ?? null); }} />
+      aoFalharDesfazer={recadoDoDesfazer} />
   );
   // na MT-PAR a planilha/carta registrada (que nao vai ao orgao) aparece so' para ler, no alto do passo do boletim
   const vigentePlanilha = planilha?.planilhas.at(-1) ?? null;
@@ -525,8 +533,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       referencias={referencias} inicial={{ numero: m.numero, competencia: m.competencia }}
       abrirForm={podeEditar && ["prevista", "planilha_gerada", "planilha_enviada", "boletim_recebido"].includes(m.estado) && !espVigente}
       feito={feitoDe(3)} atual={nomeAtual} aoIrAtual={irAtual}
-      tomador={cab ? { orgao: cab.orgao, instrumento: cab.instrumento, medicao: titulo } : null}
-      aoFalharDesfazer={(frase, tentar) => { setErro(frase); setTentarDesfazer(tentar ?? null); }} />
+      obra={obraTexto} tomador={cab ? { orgao: cab.orgao, instrumento: cab.instrumento, medicao: titulo } : null}
+      aoFalharDesfazer={recadoDoDesfazer} />
   );
   // docs/adr/0006: na medicao recebida, quem administra ainda anexa o PDF da nota e desfaz o vinculo
   const notasAbertas = (mx: Medicao) => !FINAIS.includes(mx.estado) || (mx.estado === "recebida" && admin);

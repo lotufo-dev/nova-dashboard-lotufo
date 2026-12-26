@@ -215,6 +215,18 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("com a pessoa em outra página, a falha do Desfazer diz no canto de que obra e medição é", async () => {
+    servidor(() => detalhe(), { "/api/medicoes/5/planilhas/envio-externo/desfazer": new ApiErro(409, "O prazo para desfazer passou") });
+    apiForm.mockResolvedValue({ versao: 1 });
+    const { rerender } = passo({ aoFalharDesfazer: () => false });
+    fireEvent.click(within(await screen.findByRole("region", { name: "Registrar envio externo" })).getByRole("button", { name: "Registrar envio externo" }));
+    await screen.findByText("Envio registrado.");
+    rerender(<ProvedorMensagens><p>Medições</p></ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Não foi possível desfazer o registro do envio034/2025 · Obra Exemplo, 4ª medição. O prazo para desfazer passou.");
+  });
+
   it("órgão pelo portal: Baixar pacote no lugar de Enviar ao órgão, com o nº do ofício digitado, e o meio Portal", async () => {
     servidor(() => detalhe({}, { disponivel: false, motivo: null, pacote: true }));
     passo();

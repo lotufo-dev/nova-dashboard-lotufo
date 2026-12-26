@@ -81,7 +81,7 @@ export type PropsPassoPlanilha = {
   /** o envio da planilha/carta esta' saindo pelo sistema (ou preso) */
   aoEnvioReservado?: (reservado: boolean) => void;
   /** a recusa do Desfazer quando o passo ja' saiu da tela (a pagina foi para a Analise): a pagina mostra onde estiver */
-  aoFalharDesfazer?: (frase: string, tentar?: TentarDesfazer) => void;
+  aoFalharDesfazer?: (frase: string, tentar?: TentarDesfazer) => boolean;
 };
 
 export function PassoPlanilha(props: PropsPassoPlanilha) {
@@ -224,17 +224,20 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
 
   // `envioId`: o evento do envio que o registro devolveu; o servidor desfaz esse, e nao um que outra pessoa registrou
   const desfazer = (versao: number, ate: number, envioId?: number) => desfazerRegistro({
-    oQue: "o registro do envio", ate,
+    oQue: "o registro do envio", ate, onde: `${obra}, ${titulo}`, mostrar, feito: { titulo: "Registro do envio desfeito." },
     pedir: () => api(`/api/medicoes/${m.id}/planilhas/envio-externo/desfazer`, { method: "POST",
       ...(envioId ? { body: JSON.stringify({ envio_auditoria_id: envioId }) } : {}) }),
     jaDesfeito: async () => !(await api<DetalhePlanilha>(`/api/medicoes/${m.id}`)).envio_planilha.envios.some(e => e.versao === versao),
     aoFalhar: (...falha) => {
-      if (montado.current) { setRecusa(falha[0]); setTentar(falha[1] ?? null); } else avisos.current.aoFalharDesfazer?.(...falha);
+      if (!montado.current) return avisos.current.aoFalharDesfazer?.(...falha) ?? false;
+      setRecusa(falha[0]); setTentar(falha[1] ?? null);
+      return true;
     },
     aoDesfazer: () => {
-      if (montado.current) setRecusa(""); else avisos.current.aoFalharDesfazer?.("");
-      mostrar({ titulo: "Registro do envio desfeito." });
+      if (montado.current) setRecusa("");
+      const naTela = montado.current || (avisos.current.aoFalharDesfazer?.("") ?? false);
       depois();
+      return naTela;
     },
   });
 

@@ -1,32 +1,86 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiErro, comPontoFinal, mensagemDeErro } from "./api";
 import { IconeKit } from "./iconesKit";
+import type { Mensagem } from "./mensagemFlutuante";
 import { useNaVista } from "./naVista";
 import { TentarNovamente } from "./pecasKit";
 
-// O Desfazer que falhou (docs/adr/0025): a mensagem flutuante ja' foi embora, entao a falha aparece no passo. A recusa do
-// servidor (passou o prazo, algo aconteceu depois) e' definitiva; a falta de resposta nao: a rede piscou, e o servidor
-// ainda aceita ate' o prazo. Nesse caso a tela confere se ele chegou a desfazer e, se nao, oferece tentar de novo.
+// O Desfazer que falhou (docs/adr/0025): a mensagem flutuante ja' foi embora, entao a falha aparece no passo; se a pessoa ja'
+// saiu dele, numa mensagem no canto que diz de que registro se trata e fica ate' ser lida (o silencio seria entendido como
+// feito). A recusa do servidor (passou o prazo, algo aconteceu depois) e' definitiva; a falta de resposta nao: a rede
+// piscou, e ele pode ate' ter desfeito. A tela so' nega depois de conferir; sem conseguir, diz que nao sabe.
 
 /** Tentar de novo o Desfazer sem resposta: vale para a `frase` que o trouxe, `ate` o prazo do servidor (ms). */
 export type TentarDesfazer = { frase: string; ate: number; agora: () => Promise<void> };
 
-/** Pede o Desfazer. `oQue`: o objeto da frase ("o registro do envio"). `jaDesfeito`: le o servidor e diz se ele desfez (a
- *  resposta e' que se perdeu); sem ele, ou se a leitura tambem falhar, nao se afirma nada. `ate`: o prazo do servidor. */
-export async function desfazerRegistro(o: {
-  pedir: () => Promise<unknown>; jaDesfeito?: () => Promise<boolean>; ate: number; oQue: string;
-  aoDesfazer: () => void; aoFalhar: (frase: string, tentar?: TentarDesfazer) => void;
-}): Promise<void> {
-  try {
-    await o.pedir();
-  } catch (e) {
-    if (e instanceof ApiErro && e.status > 0 && e.status < 500) { o.aoFalhar(mensagemDeErro(e)); return; }
-    if (await (o.jaDesfeito?.() ?? Promise.resolve(false)).catch(() => false)) { o.aoDesfazer(); return; }
-    const frase = `Não foi possível desfazer ${o.oQue}. ${comPontoFinal(mensagemDeErro(e))}`;
-    o.aoFalhar(frase, { frase, ate: o.ate, agora: () => desfazerRegistro(o) });
-    return;
+export type Desfazer = {
+  pedir: () => Promise<unknown>;
+  /** Le o servidor e diz se o registro ja' esta' desfeito (a resposta e' que se perdeu). */
+  jaDesfeito: () => Promise<boolean>;
+  /** O prazo do servidor (ms). */
+  ate: number;
+  /** O objeto da frase, com o artigo ("o registro do envio", "a remoção do anexo"). */
+  oQue: string;
+  /** De que se trata, para quem ja' saiu do passo ("Obra de Exemplo, 3ª medição"). */
+  onde: string;
+  feito: Mensagem;
+  mostrar: (m: Mensagem) => void;
+  /** Os dois agem no passo (ou na pagina dele) e devolvem `false` se nenhum dos dois esta' mais na tela. */
+  aoDesfazer: () => boolean;
+  aoFalhar: (frase: string, tentar?: TentarDesfazer) => boolean;
+};
+
+/** Desfeito pela mensagem do canto, com o passo de origem fora da tela: a pagina aberta agora le de novo. */
+const DESFEITO = "dash:desfeito";
+export function useAoDesfazerDeFora(reler: () => void) {
+  const atual = useRef(reler);
+  useEffect(() => { atual.current = reler; });
+  useEffect(() => {
+    const ouvir = () => atual.current();
+    document.addEventListener(DESFEITO, ouvir);
+    return () => document.removeEventListener(DESFEITO, ouvir);
+  }, []);
+}
+
+export function desfazerRegistro(o: Desfazer): Promise<void> {
+  return tentar(o, false);
+}
+
+/** `semResposta`: um pedido anterior ficou sem resposta, e o servidor pode ter desfeito. Ai' a recusa ("ja' foi desfeito")
+ *  tambem se confere, e passado o prazo so' se confere, sem pedir de novo. */
+async function tentar(o: Desfazer, semResposta: boolean): Promise<void> {
+  const chave = `desfazer-${o.oQue}-${o.onde}`;
+  let motivo = "O prazo para desfazer passou.", recusou = true;
+  if (!semResposta || Date.now() < o.ate) {
+    let erro: unknown = null;
+    try { await o.pedir(); } catch (e) { erro = e ?? new Error("sem motivo"); }
+    if (erro === null) { feito(); return; }
+    motivo = comPontoFinal(mensagemDeErro(erro));
+    recusou = erro instanceof ApiErro && erro.status > 0 && erro.status < 500;
+    if (recusou && !semResposta) { falhou(mensagemDeErro(erro), false); return; }
   }
-  o.aoDesfazer();
+  const desfeito = await o.jaDesfeito().catch(() => null);
+  if (desfeito) { feito(); return; }
+  if (desfeito === null) { falhou(null, true); return; }
+  falhou(recusou ? motivo : `Não foi possível desfazer ${o.oQue}. ${motivo}`, !recusou);
+
+  function feito() {
+    if (!o.aoDesfazer()) document.dispatchEvent(new Event(DESFEITO));
+    o.mostrar({ ...o.feito, chave });
+  }
+  /** `frase` nula: nao deu para saber se o servidor desfez. */
+  function falhou(frase: string | null, outraChance: boolean) {
+    const naoSei = `Não dá para saber se ${o.oQue} foi ${o.oQue.startsWith("a ") ? "desfeita" : "desfeito"}`;
+    const dita = frase ?? `O servidor não respondeu. ${naoSei}.`;
+    const outra = outraChance ? { frase: dita, ate: frase === null ? Infinity : o.ate, agora: () => tentar(o, true) } : undefined;
+    if (outra ? o.aoFalhar(dita, outra) : o.aoFalhar(dita)) return;
+    o.mostrar({ titulo: frase === null ? naoSei : `Não foi possível desfazer ${o.oQue}`,
+      texto: `${o.onde}. ${frase === null ? "O servidor não respondeu." : motivo}`, tom: "alerta", permanente: true, chave,
+      acao: outra && { rotulo: "Tentar novamente", aoClicar: () => {
+        o.mostrar({ titulo: "Desfazendo…", texto: o.onde, tom: "info", permanente: true, chave });
+        void outra.agora();
+      } } });
+  }
 }
 
 /** A falha do Desfazer no passo, com o "Tentar novamente" enquanto o servidor aceitar. Vem para a vista ao nascer: quem
@@ -39,6 +93,8 @@ export function RecusaDoDesfazer({ frase, tentar }: { frase: string; tentar: Ten
   useNaVista(deste ?? frase, () => caixa.current);
   useEffect(() => {
     if (!deste) return;
+    setAgora(Date.now());
+    if (!Number.isFinite(deste.ate)) return;       // sem saber se desfez, conferir vale depois do prazo tambem
     const t = setTimeout(() => setAgora(Date.now()), Math.max(0, deste.ate - Date.now()));
     return () => clearTimeout(t);
   }, [deste]);

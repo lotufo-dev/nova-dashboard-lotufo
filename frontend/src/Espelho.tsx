@@ -102,11 +102,12 @@ export type PropsEspelho = {
   parte?: "espelho" | "faturamento";
   /** Passo feito (aberto depois da vez): o "Feito em …" no alto, com "Ir ao passo atual (…)". */
   feito?: boolean; atual?: string | null; aoIrAtual?: () => void;
-  /** O orgao (e o contrato) no quadro "Tomador" do espelho. */
+  /** `obra`: o nome dela, no recado para quem ja' saiu da pagina. O orgao (e o contrato) no quadro "Tomador" do espelho. */
+  obra?: string;
   tomador?: { orgao: string; instrumento?: string | null; medicao?: string | null } | null;
   /** O Desfazer do envio externo recusado depois de a pagina ter saido do passo (a medicao ja' foi para Notas): a frase
-   *  vai para quem chama mostrar onde a pessoa esta'. Com o passo aberto, a frase aparece nele. */
-  aoFalharDesfazer?: (frase: string, tentar?: TentarDesfazer) => void;
+   *  vai para quem chama mostrar onde a pessoa esta' (`false`: a pagina tambem saiu). Com o passo aberto, aparece nele. */
+  aoFalharDesfazer?: (frase: string, tentar?: TentarDesfazer) => boolean;
 };
 
 type Passo = { tipo: "lista" } | { tipo: "form" } | { tipo: "previa"; previa: Previa };
@@ -114,7 +115,7 @@ type JanelaAberta = { tipo: "faturamento"; espelho: EspelhoDetalhe; previa: Prev
   | { tipo: "espelho-fora" } | null;
 
 export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abrirForm: abrirLogo, inicial, referencias,
-  feito, atual, aoIrAtual, tomador, aoFalharDesfazer, alcanceFora }: PropsEspelho) {
+  feito, atual, aoIrAtual, tomador, obra, aoFalharDesfazer, alcanceFora }: PropsEspelho) {
   const mensagem = useMensagem();
   const [regra, setRegra] = useState<Regra | null | undefined>(undefined);
   const [espelhos, setEspelhos] = useState<EspelhoDetalhe[]>([]);
@@ -302,19 +303,22 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   // #798: o Desfazer da mensagem flutuante (15 s). A recusa (passou o prazo, outro ato depois) aparece no passo, nunca na
   // mensagem; com a pagina ja' em Notas, vai para quem chama.
   const desfazerFora = (esp: EspelhoDetalhe, ate: number) => desfazerRegistro({
-    oQue: "o registro do envio", ate,
+    oQue: "o registro do envio", ate, onde: [obra, tomador?.medicao ?? tituloMedicao({ numero: esp.numero, tipo: medicao.tipo })].filter(Boolean).join(", "), mostrar: mensagem, feito: { titulo: "Registro do envio desfeito." },
     pedir: () => api(`/api/espelhos/${esp.id}/envio-externo/desfazer`, { method: "POST" }),
     jaDesfeito: async () => {
       const lido = (await api<{ espelhos: EspelhoDetalhe[] }>(`/api/contratos/${contratoId}/espelho`)).espelhos.find(e => e.id === esp.id);
       return !!lido && !lido.envio_externo;
     },
     aoFalhar: (...falha) => {
-      if (montado.current) { setRecusa(falha[0]); setTentar(falha[1] ?? null); } else aoFalharDesfazer?.(...falha);
+      if (!montado.current) return aoFalharDesfazer?.(...falha) ?? false;
+      setRecusa(falha[0]); setTentar(falha[1] ?? null);
+      return true;
     },
     aoDesfazer: () => {
-      if (montado.current) { setRecusa(""); void carregar().catch(() => {}); } else aoFalharDesfazer?.("");
-      mensagem({ titulo: "Registro do envio desfeito." });
+      if (montado.current) { setRecusa(""); void carregar().catch(() => {}); }
+      const naTela = montado.current || (aoFalharDesfazer?.("") ?? false);
       aoMudar();
+      return naTela;
     },
   });
 

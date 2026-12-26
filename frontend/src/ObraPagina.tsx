@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, ApiErro, mensagemDeErro } from "./api";
+import { useAoDesfazerDeFora } from "./desfazerRegistro";
 import { baseDosValores, brl, contar } from "./formato";
 import { TentarJuntos, useBloco, useTentativa } from "./leituraDaObra";
 import { Link } from "./Link";
@@ -192,6 +193,7 @@ function Obra({ contratoId, usuario, aba, busca, secao, ir }: PropsDaObra) {
   const { vez, tentar } = useTentativa();
   useEffect(() => { if (semCabecalho.current) setTentativa(n => n + 1); }, [vez]);
   const mudou = useCallback(() => setVersao(v => v + 1), []);
+  useAoDesfazerDeFora(mudou);
   const podeEditar = usuario.perfil === "engenharia" || usuario.perfil === "admin";
   const atual: AbaDaPagina = aba === "prazos" || aba === "reajuste" ? "prazos" : aba === "contrato" ? "contrato" : "medicoes";
 
