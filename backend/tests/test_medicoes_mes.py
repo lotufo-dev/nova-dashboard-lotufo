@@ -134,6 +134,21 @@ def test_enviaram_mais_as_linhas_a_enviar_mais_as_do_boletim_da_o_total(conn, ce
     assert confere()[1] == {ids["x"], ids["d"]}
 
 
+def test_obra_so_com_o_passo_do_pagamento_e_planilha_registrada_nao_derruba_a_fila(conn, cenario):
+    """O cadastro aceita `passos_medicao: [pagamento]`. Com a planilha registrada, a medicao dessa obra nao tem passo da vez no
+    Mes (o Pagamento encerra a fila); a leitura da Fila e a da Inicio continuam, e a obra segue no total."""
+    from app import inicio
+    ids = cenario
+    antes = fila_medicoes.lista(conn, HOJE)["planilhas"]
+    conn.execute("UPDATE contratos SET passos_medicao='[\"pagamento\"]' WHERE id=?", (ids["d"],))
+    m = _medicao(conn, ids["d"], 1, "planilha_gerada", pedido=70001)
+    linha = _linhas(medicoes_mes.mes(conn, HOJE))[m]
+    assert (linha["etapa"], linha["passo"]) == ("a_enviar", None)
+    depois = fila_medicoes.lista(conn, HOJE)["planilhas"]
+    assert (depois["obras"], depois["obras_enviaram"]) == (antes["obras"], antes["obras_enviaram"])
+    assert inicio.painel(conn, HOJE)["competencia"] == MES
+
+
 def test_competencia_anterior_e_futura(conn, cenario):
     ids = cenario
     r = medicoes_mes.mes(conn, HOJE, "2026-09")

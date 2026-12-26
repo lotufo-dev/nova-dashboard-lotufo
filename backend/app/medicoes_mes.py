@@ -284,7 +284,7 @@ def obras_que_enviaram(conn, hoje: datetime.date) -> dict:
     linhas, _, _ = _linhas_da_competencia(ctx, ctx.em_trabalho, com_datas=False)
     faixa = _faixa(linhas)
     enviaram_ou_a_enviar = {x["contrato_id"] for x in linhas if x["etapa"] != "a_enviar" or x["nao_iniciada"]
-                            or x["passo"]["numero"] == fila_medicoes.PASSO_PLANILHA}
+                            or (x["passo"] or {}).get("numero") == fila_medicoes.PASSO_PLANILHA}
     esperam = {x["contrato_id"] for x in linhas} - enviaram_ou_a_enviar
     return {"obras": faixa["obras"], "obras_enviaram": faixa["obras_enviaram"], "esperam_boletim": len(esperam)}
 
