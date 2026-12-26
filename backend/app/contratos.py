@@ -4,7 +4,7 @@ import sqlite3
 from decimal import Decimal, ROUND_HALF_UP
 
 from app import nome_obra
-from app import auditoria, db, entidades, tempo
+from app import auditoria, correcao_aditivo, db, entidades, tempo
 
 CAMPOS = ["obra_id", "entidade_id", "orgao", "numero_instrumento", "objeto",
           "valor_original_centavos", "data_base", "indice_reajuste", "vigencia_inicio",
@@ -91,43 +91,36 @@ def aditivos_que_valem(conn: sqlite3.Connection, contrato_id: int, corretor: dic
     """Os aditivos assinados do contrato, em ordem de assinatura, sem o que outro aditivo corrigiu (`corrige_chave`,
     migracao 059). Instrumento aplicado nao se altera: a correcao e' um instrumento novo, que substitui no corrigido so'
     o que ela traz -- o valor, o fim da execucao, o fim da vigencia. O de prazo que corrige um misto troca a data e o
-    valor do misto fica. Numa cadeia (TA3 corrige TA2, que corrige TA1) vale o ultimo que diz cada coisa.
-
-    O valor se substitui dentro da mesma natureza: o de reajuste pelo criterio do motor do reajuste
-    (`reajuste.aditivo_de_reajuste`, issue #410) e o de execucao (ou sem classificacao) por outro de execucao.
+    valor do misto fica. Numa cadeia (TA3 corrige TA2, que corrige TA1) vale o ultimo que diz cada coisa. A conta e' a de
+    `correcao_aditivo.resolver`; a do valor de reajuste e' a mesma do motor (`reajuste.aditivo_de_reajuste`).
 
     A linha fica, para quem conta os termos: `substituido` diz que a correcao levou tudo o que ela trazia,
     `prazo_substituido` que levou alguma data, e `mesmo_termo` que a correcao tem o mesmo numero (acerto de digitacao,
     nao um termo a mais). `corretor`: o aditivo ainda nao gravado, para o retrato do valor anterior partir do contrato
     sem o que ele corrige."""
-    from app.reajuste import aditivo_de_reajuste   # import local: reajuste -> avisos -> documentos -> contratos
     linhas = [dict(r) for r in conn.execute(
-        f"""SELECT a.*, ({aditivo_de_reajuste('a', com_corrigido=True)} AND NOT ({aditivo_de_reajuste('a')})) AS corrigido
-            FROM aditivos a WHERE a.contrato_id=? AND a.status='assinado' ORDER BY a.data_assinatura, a.id""",
-        (contrato_id,))]
+        "SELECT * FROM aditivos WHERE contrato_id=? AND status='assinado' ORDER BY id", (contrato_id,))]
+    todos = [*linhas, *([{"cancelado_em": None, **corretor}] if corretor else [])]
+    saiu, _ = correcao_aditivo.resolver(todos)
     por_chave = {a["chave_cadastro"]: a for a in linhas if a["chave_cadastro"]}
-    traz = ("delta_valor_centavos", "nova_execucao_fim", "nova_vigencia_fim")
-    sai = {a["id"]: {"delta_valor_centavos"} if a["corrigido"] else set() for a in linhas}
     mesmo = set()
-    for x in [*linhas, *([corretor] if corretor else [])]:
-        if x.get("cancelado_em"):
+    for x in todos:
+        if x["cancelado_em"]:
             continue
         alvo, vistos = por_chave.get(x["corrige_chave"]), set()
         while alvo is not None and alvo is not x and alvo["id"] not in vistos:
             vistos.add(alvo["id"])
-            de_execucao = "reajuste" not in (x["natureza"], alvo["natureza"])
-            sai[alvo["id"]] |= {k for k in traz if x[k] and (k != "delta_valor_centavos" or de_execucao)}
             if str(x["numero"] or "").strip() == str(alvo["numero"] or "").strip():
                 mesmo.add(alvo["id"])
             alvo = por_chave.get(alvo["corrige_chave"])
-    for a in linhas:
-        trazia = {k for k in traz if a[k]}
-        for k in trazia & sai[a["id"]]:
-            a[k] = 0 if k == "delta_valor_centavos" else None
-        a["substituido"] = bool(trazia) and trazia <= sai[a["id"]]
-        a["prazo_substituido"] = bool((trazia & sai[a["id"]]) - {"delta_valor_centavos"})
+    for a, perdeu in zip(linhas, saiu):
+        trazia = {k for k in correcao_aditivo.CAMPOS if a[k]}
+        for k in trazia & perdeu:
+            a[k] = 0 if k == correcao_aditivo.VALOR else None
+        a["substituido"] = bool(trazia) and trazia <= perdeu
+        a["prazo_substituido"] = bool((trazia & perdeu) - {correcao_aditivo.VALOR})
         a["mesmo_termo"] = a["id"] in mesmo
-    return linhas
+    return sorted(linhas, key=lambda a: (a["data_assinatura"] or "", a["id"]))
 
 
 def vigente(conn: sqlite3.Connection, contrato_id: int, corretor: dict | None = None) -> dict:

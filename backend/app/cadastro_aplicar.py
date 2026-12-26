@@ -8,9 +8,9 @@ import json
 import sqlite3
 from pathlib import Path
 
-from app import arquivos, auditoria, cobranca_orgao, contratos, cronograma, db, dinheiro, oficios, reajuste, tempo
-from app.cadastro_arquivos import (NATUREZAS, STATUS_FINAIS, TIPOS_ADITIVO, TIPOS_COM_NATUREZA, _alvo_do_corretor,
-                                   _corretor_de_valor, _reajuste_com_valor, competencias_do_apostilamento)
+from app import arquivos, auditoria, cobranca_orgao, contratos, correcao_aditivo, cronograma, db, dinheiro, oficios, reajuste, tempo
+from app.cadastro_arquivos import (NATUREZAS, STATUS_FINAIS, TIPOS_ADITIVO, TIPOS_COM_NATUREZA,
+                                   _corretor_de_reajuste, competencias_do_apostilamento)
 
 
 class _Ensaio(Exception):
@@ -1121,12 +1121,12 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel) -> None:
         if aplicadas.get(inst["chave"], inst["tipo"] in TIPOS_ADITIVO) != (inst["tipo"] in TIPOS_ADITIVO):
             raise ValueError(f"{nome}/{inst['chave']}: instrumento já aplicado não pode ser alterado "
                              f"(tipo → {inst['tipo']}); registre um instrumento novo com `corrige`")
-    # Issue #410 (gate Sol, rodada 1, PR #452): o aditivo de valor corrigido sai do vigente e a correcao entra no
+    # Issue #410 (gate Sol, rodada 1, PR #452): o aditivo de reajuste corrigido sai do vigente e a correcao entra no
     # lugar; duas correcoes do mesmo termo somariam as duas. A correcao da correcao forma a cadeia (TA3 corrige TA2).
-    corretores: dict[tuple[str, bool], str] = {}
+    corretores: dict[str, str] = {}
     for inst in c["instrumentos"]:
-        if _corretor_de_valor(inst):
-            outro = corretores.setdefault(_alvo_do_corretor(inst), inst["chave"])
+        if _corretor_de_reajuste(inst):
+            outro = corretores.setdefault(inst["corrige"], inst["chave"])
             if outro != inst["chave"]:
                 raise ValueError(f"{nome}/{inst['chave']}: {outro} já corrige "
                                  f"{inst['corrige']}; corrija a correção (corrige: {outro})")
@@ -1137,18 +1137,32 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel) -> None:
     # Issue #410 (gate Sol, rodada 2, PR #452): a correcao de valor vem depois do termo que corrige, mesmo
     # com data anterior; o retrato dela tira o corrigido do vigente, que tem de estar gravado. Entre os demais, a data.
     # Issue #458: so' espera o alvo que `_aditivo` desconta (com valor e da mesma natureza, o criterio de
-    # `contratos.aditivos_que_valem`); o de outra natureza nao sai do vigente, e a correcao segue a data.
+    # `correcao_aditivo.substitui`); o de outra natureza nao sai do vigente, e a correcao segue a data.
     por_chave, feitos, fila = {i["chave"]: i for i in ordenados}, set(), []
 
+    def como_linha(i) -> dict:
+        return correcao_aditivo.do_cadastro(i, TIPOS_ADITIVO[i["tipo"]])
+
     def espera(i) -> bool:
-        alvo = por_chave.get(i["corrige"]) if _corretor_de_valor(i) else None
-        if alvo is None or i["corrige"] in feitos or not alvo["delta_valor_centavos"]:
+        alvo = por_chave.get(i["corrige"])
+        if alvo is None or i["corrige"] in feitos or i["tipo"] not in TIPOS_ADITIVO or alvo["tipo"] not in TIPOS_ADITIVO:
             return False
-        return _reajuste_com_valor(alvo) if i.get("natureza") == "reajuste" else alvo.get("natureza") != "reajuste"
+        x, y, valor = como_linha(i), como_linha(alvo), correcao_aditivo.VALOR
+        return (correcao_aditivo.traz(x, valor) and correcao_aditivo.traz(y, valor)
+                and correcao_aditivo.substitui(x, y, valor))
     while ordenados:
         k = next((n for n, i in enumerate(ordenados) if not espera(i)), 0)     # ciclo: o validar recusa; segue a data
         fila.append(ordenados.pop(k))
         feitos.add(fila[-1]["chave"])
+    # Duas correcoes do mesmo campo (o valor, o fim da execucao, o da vigencia) a partir do mesmo termo: a que ainda
+    # nao foi gravada e' recusada. As duas ja' gravadas ficam, com o aviso do `validar`: vale a ultima.
+    gravados = [dict(r) for r in conn.execute(
+        "SELECT * FROM aditivos WHERE contrato_id=? AND status='assinado' ORDER BY id", (contrato_id,))]
+    linhas = [*gravados, *(como_linha(i) for i in fila if i["tipo"] in TIPOS_ADITIVO and i["chave"] not in aplicadas)]
+    for conflito in correcao_aditivo.resolver(linhas)[1]:
+        if conflito["novo"] >= len(gravados):
+            raise ValueError(f"{nome}/{linhas[conflito['novo']]['chave_cadastro']}: "
+                             f"{correcao_aditivo.recusa(linhas, conflito)}")
     for inst in fila:
         rotulo = f"{nome}/{inst['chave']}"
         if inst["tipo"] in TIPOS_ADITIVO:
@@ -1198,16 +1212,10 @@ def _aditivo(conn, usuario_id, contrato_id, inst, rotulo, rel) -> None:
             raise ValueError(f"{rotulo}: aditivo de valor novo precisa de `natureza` "
                              f"({' ou '.join(NATUREZAS)}): o reajuste fica fora do saldo")
         _conferir_ciclo(rotulo, novo["data_base_mes"], novo["ciclo_reajuste"], novo["data_assinatura"])
-        # o retrato parte do vigente sem o termo de execucao que este corrige
-        anterior = contratos.vigente(conn, contrato_id, corretor=novo)["valor_vigente_centavos"]
-        if reaj and novo["corrige_chave"] and novo["delta_valor_centavos"] and novo["tipo"] in ("valor", "misto"):
-            # issue #410 (comentario da PR #433): a correcao de reajuste substitui o corrigido no vigente
-            # (`contratos.vigente`), entao o retrato dela parte do vigente sem ele, se ele ainda contava
-            alvo = conn.execute(f"SELECT delta_valor_centavos FROM aditivos a WHERE a.contrato_id=? "
-                                f"AND a.chave_cadastro=? AND {reajuste.aditivo_de_reajuste('a')}",
-                                (contrato_id, novo["corrige_chave"])).fetchone()
-            if alvo is not None:
-                anterior -= alvo[0]
+        # issue #410 (comentario da PR #433): a correcao substitui o corrigido no vigente, entao o retrato dela parte do
+        # vigente sem ele
+        anterior = contratos.vigente(conn, contrato_id,
+                                     corretor={**novo, "chave_cadastro": inst["chave"]})["valor_vigente_centavos"]
         cur = conn.execute(
             """INSERT INTO aditivos (contrato_id, tipo, delta_valor_centavos, nova_vigencia_fim,
                    nova_execucao_fim, status, data_assinatura, numero, objeto, forma, chave_cadastro,

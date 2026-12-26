@@ -1,0 +1,92 @@
+"""Quem substitui quem entre os aditivos ligados por `corrige`: a conta pura, sem banco, usada por quem le o contrato
+(`contratos.aditivos_que_valem`), pelo `cadastro validar` e pelo `cadastro aplicar`.
+
+A correcao substitui, no termo que corrige e nos que ele corrigia, so' o que ela traz: o valor, o fim da execucao, o fim
+da vigencia. Cada um desses campos se resolve separado, dentro da cadeia que sai do mesmo termo de origem."""
+
+VALOR = "delta_valor_centavos"
+CAMPOS = {VALOR: "o valor", "nova_execucao_fim": "o fim da execução", "nova_vigencia_fim": "o fim da vigência"}
+
+
+def do_cadastro(inst: dict, tipo: str) -> dict:
+    """O instrumento do YAML com os nomes das colunas de `aditivos`. `tipo`: o da coluna (`TIPOS_ADITIVO`)."""
+    return {"chave_cadastro": inst["chave"], "corrige_chave": inst["corrige"], "tipo": tipo, "numero": inst["numero"],
+            "natureza": inst.get("natureza"), "cancelado_em": None, **{k: inst[k] for k in CAMPOS}}
+
+
+def traz(a: dict, campo: str) -> bool:
+    return bool(a[campo])
+
+
+def substitui(x: dict, y: dict, campo: str) -> bool:
+    """A correcao `x` pode ficar no lugar de `y` neste campo. A data, sempre; o valor, dentro da mesma natureza (o de
+    reajuste por outro de reajuste, o de execucao ou sem classificacao por outro de execucao)."""
+    return campo != VALOR or (x["natureza"] == "reajuste") == (y["natureza"] == "reajuste")
+
+
+def resolver(linhas: list[dict]) -> tuple[list[set], list[dict]]:
+    """`linhas`: os aditivos do contrato na ordem em que foram gravados. Devolve, na mesma ordem, os campos que cada um
+    perdeu para uma correcao, e os conflitos: duas correcoes do mesmo campo, a partir do mesmo termo, em que nenhuma
+    corrige a outra. No conflito vale a gravada por ultimo, como se corrigisse a anterior.
+
+    O valor de reajuste e' a excecao: quem conta e' o motor do reajuste (`reajuste.aditivo_de_reajuste`), que so' le' a
+    correcao direta. Ele so' sai pela correcao direta, e o resto vira conflito."""
+    por_chave = {a["chave_cadastro"]: i for i, a in enumerate(linhas) if a["chave_cadastro"]}
+    acima: list[list[int]] = []                 # os termos que cada um corrige, do mais proximo ao de origem
+    for i, a in enumerate(linhas):
+        cadeia, k = [], por_chave.get(a["corrige_chave"])
+        while k is not None and k != i and k not in cadeia:
+            cadeia.append(k)
+            k = por_chave.get(linhas[k]["corrige_chave"])
+        acima.append(cadeia)
+    sai: list[set] = [set() for _ in linhas]
+    conflitos = []
+
+    def tira(quem: int, de_quem: int, campo: str) -> bool:
+        if campo == VALOR and linhas[de_quem]["natureza"] == "reajuste" and acima[quem][:1] != [de_quem]:
+            return False
+        sai[de_quem].add(campo)
+        return True
+
+    for campo in CAMPOS:
+        valem: dict[int, list[int]] = {}        # termo de origem -> quem vale neste campo ate' aqui
+        for i, x in enumerate(linhas):
+            if x["cancelado_em"] or not traz(x, campo):
+                continue
+            origem = acima[i][-1] if acima[i] else i
+            vivos = valem.setdefault(origem, [])
+            for j in list(vivos):
+                if i in acima[j]:                                   # a correcao foi gravada antes do termo corrigido
+                    if substitui(linhas[j], x, campo):
+                        tira(j, i, campo)
+                    continue
+                if not substitui(x, linhas[j], campo):
+                    continue
+                saiu = tira(i, j, campo)
+                if saiu:
+                    vivos.remove(j)
+                if j not in acima[i] or not saiu:
+                    conflitos.append({"campo": campo, "novo": i, "outro": j, "origem": origem,
+                                      "acima": j in acima[i]})
+            if campo not in sai[i]:
+                vivos.append(i)
+    return sai, [c for c in conflitos if c["campo"] not in sai[c["novo"]]]
+
+
+def recusa(linhas: list[dict], c: dict) -> str:
+    """O conflito dito a quem esta' gravando a correcao `novo`."""
+    outro, origem = linhas[c["outro"]]["chave_cadastro"], linhas[c["origem"]]["chave_cadastro"]
+    if c["acima"]:
+        return f"{CAMPOS[c['campo']]} que vale é o de {outro}; corrija esse termo (corrige: {outro})"
+    return f"{outro} já corrige {CAMPOS[c['campo']]} de {origem}; corrija a correção (corrige: {outro})"
+
+
+def aviso(linhas: list[dict], c: dict) -> str:
+    """O conflito dito no `validar`, que nao sabe o que ja' foi aplicado."""
+    novo, outro = linhas[c["novo"]]["chave_cadastro"], linhas[c["outro"]]["chave_cadastro"]
+    if c["acima"]:
+        return (f"{novo} corrige {linhas[c['novo']]['corrige_chave']}, e {CAMPOS[c['campo']]} que vale é o de {outro}: "
+                f"os dois contam. Se {novo} ainda não foi aplicado, use corrige: {outro}")
+    return (f"{outro} e {novo} corrigem {CAMPOS[c['campo']]} de {linhas[c['origem']]['chave_cadastro']}; vale a gravada "
+            f"por último. Se {novo} ainda não foi aplicado, a correção da correção corrige a correção "
+            f"(corrige: {outro})")

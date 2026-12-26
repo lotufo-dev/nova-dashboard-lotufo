@@ -1647,3 +1647,21 @@ def test_numero_do_instrumento_sem_aspas_vira_texto(tmp_path):
     ta = {**CONTRATO["instrumentos"][0], "numero": 3}
     cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": [ta]}]))
     assert cad["contratos"][0]["instrumentos"][0]["numero"] == "3"
+
+
+# --- duas correcoes do mesmo campo do mesmo termo: o validar avisa, o aplicar recusa a que ainda nao foi gravada ------
+
+def test_duas_correcoes_do_mesmo_termo_avisam_e_nao_travam_o_cadastro(tmp_path):
+    ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",
+          "natureza": "execucao", "nova_execucao_fim": "2027-06-30"}
+    r1 = {**ta, "chave": "ta-03-ret", "corrige": "ta-03", "delta_valor": "500,01", "nova_execucao_fim": "2027-05-30"}
+    r2 = {**ta, "chave": "ta-03-ret2", "corrige": "ta-03", "delta_valor": "700,03"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "ta-03" in a]
+    assert avisos(ta, r1) == []
+    dois = avisos(ta, r1, r2)
+    assert len(dois) == 2 and all("ta-03-ret e ta-03-ret2 corrigem" in a and "vale a gravada por último" in a for a in dois)
+    assert ["o valor de ta-03" in dois[0], "o fim da execução de ta-03" in dois[1]] == [True, True]
+    # corrigida a ultima, o aviso sai
+    assert avisos(ta, r1, r2, {**ta, "chave": "ta-03-ret3", "corrige": "ta-03-ret2", "delta_valor": "900,07"}) == []
