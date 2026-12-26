@@ -182,7 +182,9 @@ function PlanilhaRecebida({ medicaoId, planilha, podeUsar, aoUsar }: {
     : podeUsar && planilha.recusa === null
       ? <>{baixar}<Botao pequeno onClick={() => aoUsar(planilha)}>Usar como versão</Botao></>
       : baixar;
-  const detalhe = planilha.versao === null ? planilha.recusa ?? (planilha.motivo ? `Não lido: ${planilha.motivo}` : undefined) : undefined;
+  const abertos = [planilha.chegou_antes_da ? `Chegou antes da ${rotuloVersao(planilha.chegou_antes_da).toLowerCase()}, que continua valendo` : "",
+    planilha.motivo ? `Não lido: ${planilha.motivo}` : ""].filter(Boolean).join(" · ");
+  const detalhe = planilha.versao === null ? planilha.recusa ?? (abertos || undefined) : undefined;
   return <Arquivo tipo="xls" nome={planilha.nome} detalhe={detalhe} acoes={acoes} />;
 }
 

@@ -86,14 +86,18 @@ def _planilhas(conn, resposta_ids: list[int]) -> dict[int, list[dict]]:
     if not resposta_ids:
         return por_resposta
     marcas = ",".join("?" * len(resposta_ids))
-    for r in conn.execute("SELECT rp.*, p.versao FROM medicao_resposta_planilhas rp LEFT JOIN medicao_planilhas p "
+    for r in conn.execute("SELECT rp.*, p.versao, r.recebida_em FROM medicao_resposta_planilhas rp "
+                          "JOIN medicao_respostas_orgao r ON r.id=rp.resposta_id LEFT JOIN medicao_planilhas p "
                           f"ON p.id=rp.planilha_id WHERE rp.resposta_id IN ({marcas}) ORDER BY rp.id", resposta_ids):
         a = dict(r)
         recusa = None if a["versao"] else medicao_planilhas.recusa_da_recebida(conn, a["medicao_id"], a)
         por_resposta.setdefault(a["resposta_id"], []).append({
             "id": a["id"], "nome": a["nome"], "tamanho": a["tamanho"], "versao": a["versao"],
             "baixada": a["arquivo"] is not None,
-            "valor_lido_centavos": a["valor_lido_centavos"], "motivo": a["motivo"], "recusa": recusa})
+            "valor_lido_centavos": a["valor_lido_centavos"], "motivo": a["motivo"], "recusa": recusa,
+            # a planilha que se pode usar, mas e' de uma resposta anterior a' versao vigente: a tela diz qual
+            "chegou_antes_da": medicao_planilhas.mais_nova_que_a_resposta(conn, a["medicao_id"], a["recebida_em"])
+            if a["versao"] is None and recusa is None else None})
     return por_resposta
 
 
@@ -195,7 +199,7 @@ def _versao_sozinha(conn, medicao_id: int, ids: list[int], de_fora: bool) -> dic
     resposta: nenhuma vira (a pessoa escolhe pelo botao). Remetente do mesmo dominio de quem enviou (`de_fora`
     False: um colega que respondeu so' para quem enviou) tambem nao: a planilha dele nao e' a do orgao, e a
     versao recebida conta como entregue (segunda revisao). A recusa (fora do estado, revisao pendente, igual a uma
-    versao) so' fica registrada no log; a planilha fica na resposta com o botao."""
+    versao, resposta anterior a' vigente) so' fica registrada no log; a planilha fica na resposta com o botao."""
     lidas = [i for i in ids if conn.execute("SELECT valor_lido_centavos FROM medicao_resposta_planilhas WHERE id=?",
                                             (i,)).fetchone()[0] is not None]
     if len(lidas) != 1 or not de_fora:
@@ -325,7 +329,8 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
             continue
         lidas.add(envio["conversa_id"])
         try:
-            mensagens = c.mensagens_da_conversa(envio["conversa_id"])
+            # na ordem em que foram escritas: a caixa devolve em qualquer ordem, e a ultima planilha do orgao e' a que vale
+            mensagens = sorted(c.mensagens_da_conversa(envio["conversa_id"]), key=lambda m: m["recebida_em"] or "")
         except (graph.ErroGraph, ValueError) as e:
             log.info("conversa do envio %s nao foi lida: %s", envio["envio_id"], e)
             if isinstance(e, graph.TokenRecusado):      # P26: "precisa reconectar" no sino e no avatar (ADR 0029)

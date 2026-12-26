@@ -61,6 +61,8 @@ export type PlanilhaDaResposta = {
   motivo: string | null; recusa: string | null;
   /** false: grande demais ou recusada pelo e-mail; fica so' com o nome e o motivo */
   baixada: boolean;
+  /** a versao vigente, quando ela e' posterior a esta resposta: a planilha so' vira versao pelo botao */
+  chegou_antes_da?: number | null;
 };
 
 /** Disparado na janela quando uma leitura registrou resposta nova: a tela aberta rele a lista dela. */

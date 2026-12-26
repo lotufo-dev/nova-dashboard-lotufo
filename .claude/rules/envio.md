@@ -58,7 +58,8 @@ paths:
   planilha anexada à mão: o leitor acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
   com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão), por isso não vira versão por
   cima de revisão ainda não enviada nem de envio em andamento, e não vira sozinha quando o remetente é do domínio
-  de quem enviou. A planilha que não se baixa fica com o nome e o motivo, e a resposta entra de qualquer jeito.
+  de quem enviou nem quando a resposta foi escrita antes da versão vigente (as respostas entram na ordem em que foram
+  escritas, não na da leitura). A planilha que não se baixa fica com o nome e o motivo, e a resposta entra de qualquer jeito.
   Na conversa do espelho, o PDF da resposta do faturamento também é baixado (#996), pela mesma consulta e com o teto
   do arquivo anexado à mão: é a nota que o faturamento emitiu. Ele passa pelo caminho da nota arrastada
   (`notas.anexar_pdf`, lido e conferido com o espelho) e espera o "Validar" do passo Notas. Só se baixa e se liga
