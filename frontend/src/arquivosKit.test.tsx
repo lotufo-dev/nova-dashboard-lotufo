@@ -3,8 +3,8 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, baixarArquivoJson } from "./api";
 import {
-  AnexarNaHora, Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, MS_A_VISTA, MS_ATE_MOSTRAR, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM, podeTerEntrado,
-  SEM_RESPOSTA_DO_ENVIO, SEM_RESPOSTA_DO_REGISTRO, textoDoProgresso, useBaixar, useEnvioDeArquivo,
+  AnexarNaHora, Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, FilaDoEnvio, MS_A_VISTA, MS_ATE_MOSTRAR, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM, podeTerEntrado,
+  SEM_RESPOSTA_DO_ENVIO, SEM_RESPOSTA_DO_REGISTRO, textoDoProgresso, useBaixar, useEnvioDeArquivo, useFilaDeEnvio,
 } from "./arquivosKit";
 import { Botao, Recusa } from "./medicaoKit";
 import { ProvedorMensagens } from "./mensagemFlutuante";
@@ -729,5 +729,96 @@ describe("enviar arquivo", () => {
     expect([null, parte, tudo].map(p => textoDoProgresso(p, daTela))).toEqual(["Registrando…", "Enviando… 40%", "Gravando…"]);
     render(<BarraDoEnvio envio={{ aVista: { progresso: tudo, arquivos: ["a", "b"] } }} depois="Arquivos enviados. Gravando a medição…" />);
     expect(screen.getByRole("progressbar").textContent).toBe("Arquivos enviados. Gravando a medição…");
+  });
+});
+
+// Os arquivos soltos juntos: um recusado parava a fila, com os outros "Na fila" para sempre, ou sumia com o painel que fechava
+describe("useFilaDeEnvio e FilaDoEnvio: vários arquivos, um atrás do outro", () => {
+  const acabou = vi.fn<(fim: { entraram: string[]; conferir: boolean; restam: number }) => Promise<unknown> | void>();
+  beforeEach(() => { acabou.mockReset(); Subida.todas = []; vi.stubGlobal("XMLHttpRequest", Subida); });
+  function Documentos() {
+    const fila = useFilaDeEnvio<string>({
+      enviar: (envio, arquivo, tipo) => { const fd = new FormData(); fd.append("tipo", tipo); fd.append("arquivo", arquivo); return envio.enviar("/api/protocolos/7/pecas", fd); },
+      aoAcabar: ({ entraram, ...fim }) => acabou({ entraram: entraram.map(f => f.name), ...fim }),
+    });
+    return (
+      <>
+        <input type="file" multiple aria-label="Documentos" onChange={ev => fila.juntar([...ev.target.files!], "anexo")} />
+        <FilaDoEnvio fila={fila} />
+        <p data-testid="andando">{fila.andando ? "andando" : "parada"}</p>
+      </>
+    );
+  }
+  const soltar = (...nomes: string[]) => fireEvent.change(screen.getByLabelText("Documentos"), { target: { files: nomes.map(pdf) } });
+  const fichas = () => [...document.querySelectorAll(".k-anexo-arquivo")].map(x => (x.textContent ?? "").replace(/Tentar novamente$/, ""));
+  const andando = () => screen.getByTestId("andando").textContent;
+  const fins = () => acabou.mock.calls.map(c => c[0]);
+
+  it("um por vez; o recusado fica com o motivo, e os outros seguem; no fim, o que entrou e quantos restam", async () => {
+    render(<Tela><Documentos /></Tela>);
+    soltar("a.pdf", "b.pdf", "c.pdf");
+    expect(Subida.todas).toHaveLength(1);
+    expect(Subida.todas[0].dados!.get("tipo")).toBe("anexo");
+    expect(fichas()).toEqual([]);                                   // o que acaba logo nao faz a tela pular
+    await passar(MS_ATE_MOSTRAR);
+    expect(fichas()).toEqual(["a.pdfEnviando…", "b.pdfNa fila", "c.pdfNa fila"]);
+    await Subida.todas[0].responde(415, { detail: "O PDF está protegido por senha" });
+    expect(fichas()).toEqual(["b.pdfEnviando…", "a.pdfO PDF está protegido por senha", "c.pdfNa fila"]);
+    await Subida.todas[1].responde(200, {});
+    expect(fins()).toEqual([]);
+    await Subida.todas[2].responde(200, {});
+    expect(fins()).toEqual([{ entraram: ["b.pdf", "c.pdf"], conferir: false, restam: 1 }]);
+    await passar(MS_A_VISTA);
+    expect(fichas()).toEqual(["a.pdfO PDF está protegido por senha"]);
+    expect(andando()).toBe("parada");
+  });
+
+  it("Tentar novamente manda o mesmo, com o foco de volta a quem escolheu; desistir também diz que acabou", async () => {
+    render(<Tela><Documentos /></Tela>);
+    const campo = screen.getByLabelText("Documentos");
+    campo.focus();
+    soltar("a.pdf", "b.pdf");
+    for (const s of [0, 1]) await Subida.todas[s].responde(503, { detail: "Banco de dados ocupado" });
+    const [tentar] = screen.getAllByRole("button", { name: "Tentar novamente" });
+    tentar.focus();
+    fireEvent.click(tentar);
+    expect(document.activeElement).toBe(campo);
+    expect((Subida.todas[2].dados!.get("arquivo") as File).name).toBe("a.pdf");
+    await Subida.todas[2].responde(200, {});
+    expect(fichas()).toEqual(["b.pdfBanco de dados ocupado"]);
+    fireEvent.click(screen.getByRole("button", { name: "Desistir de b.pdf" }));
+    expect(fichas()).toEqual([]);
+    expect(fins()).toEqual([{ entraram: [], conferir: false, restam: 2 }, { entraram: ["a.pdf"], conferir: false, restam: 1 }, { entraram: [], conferir: false, restam: 0 }]);
+  });
+
+  it("os que chegam no meio, ou durante a releitura do fim, entram na mesma fila; a resposta que se perdeu pede conferência", async () => {
+    let reler!: () => void;
+    acabou.mockImplementationOnce(() => new Promise<void>(ok => { reler = ok; }));
+    render(<Tela><Documentos /></Tela>);
+    soltar("a.pdf");
+    soltar("b.pdf");
+    expect(Subida.todas).toHaveLength(1);
+    await Subida.todas[0].responde(200, {});
+    Subida.todas[1].subiu(MB, MB);
+    await Subida.todas[1].cai();
+    expect(fins()).toEqual([{ entraram: ["a.pdf"], conferir: true, restam: 1 }]);
+    expect(andando()).toBe("andando");
+    soltar("c.pdf");
+    expect(Subida.todas).toHaveLength(2);
+    await act(async () => reler());
+    expect((Subida.todas[2].dados!.get("arquivo") as File).name).toBe("c.pdf");
+    await Subida.todas[2].responde(200, {});
+    expect(fins()[1]).toEqual({ entraram: ["c.pdf"], conferir: false, restam: 1 });
+    expect(andando()).toBe("parada");
+  });
+
+  it("quem sai da página não para a fila, e lê na mensagem o que foi recusado", async () => {
+    const { rerender } = render(<Tela><Documentos /></Tela>);
+    soltar("a.pdf", "b.pdf");
+    rerender(<Tela><p>Outra página</p></Tela>);
+    await Subida.todas[0].responde(415, { detail: "O PDF está protegido por senha" });
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível enviar a.pdfO PDF está protegido por senha.");
+    await Subida.todas[1].responde(200, {});
+    expect(fins()).toEqual([{ entraram: ["b.pdf"], conferir: false, restam: 1 }]);
   });
 });

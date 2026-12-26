@@ -262,6 +262,14 @@ export type EnvioDeArquivo = {
 type EstadoDoEnvio = Pick<EnvioDeArquivo, "enviando" | "progresso" | "erro" | "arquivos">;
 const SEM_ENVIO: EstadoDoEnvio = { enviando: false, progresso: null, erro: "", arquivos: [] };
 
+/** Quem escolheu o arquivo, para o foco voltar a ele: o botao da ficha que se aperta sai da tela com ela. */
+function useQuemEscolheu() {
+  const quem = useRef<Element | null>(null);
+  const lembrar = useCallback(() => { if (document.activeElement !== document.body) quem.current = document.activeElement; }, []);
+  const voltarOFoco = useCallback(() => { if (quem.current instanceof HTMLElement) quem.current.focus(); }, []);
+  return { lembrar, voltarOFoco };
+}
+
 /** O envio de qualquer formulario com arquivo: o andamento, a trava do botao e a recusa com o motivo. O arquivo escolhido
  *  e' da tela e fica como esta' na recusa: so' se limpa quando o envio da' certo. Quem ja' saiu da pagina fica sabendo da
  *  recusa pela mensagem flutuante. */
@@ -270,7 +278,7 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio): EnvioDeArquivo {
   const [estado, setEstado] = useState<EstadoDoEnvio>(SEM_ENVIO);
   const emCurso = useRef(false);
   const conferir = usePedidoConferido();
-  const quemEscolheu = useRef<Element | null>(null);
+  const { lembrar, voltarOFoco } = useQuemEscolheu();
   const oQue = frases?.oQue ?? "o formulário";
   const subindo = useSemPiscar(estado.enviando && estado.arquivos.length > 0 ? estado : null);
   const aVista = subindo && !estado.erro ? { arquivos: subindo.arquivos, progresso: subindo.progresso, texto: textoDoProgresso(subindo.progresso, frases) } : null;
@@ -281,7 +289,7 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio): EnvioDeArquivo {
     const arquivos = [...dados.values()].filter((v): v is File => v instanceof File);
     const nome = arquivos[0]?.name;
     let subiu = false;
-    if (document.activeElement !== document.body) quemEscolheu.current = document.activeElement;
+    lembrar();
     setEstado({ ...SEM_ENVIO, enviando: true, arquivos });
     const envio = conferir(() => apiForm<T>(caminho, dados, progresso => {
       subiu = entregue(progresso);
@@ -295,10 +303,9 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio): EnvioDeArquivo {
     }).finally(() => { emCurso.current = false; });
     envio.catch(() => {});       // a recusa ja' esta' em `erro`: quem so' a mostra nao precisa segurar a promessa
     return envio;
-  }, [avisarQuemSaiu, conferir, oQue]);
+  }, [avisarQuemSaiu, conferir, lembrar, oQue]);
 
   const esquecer = useCallback(() => setEstado(e => (e.enviando ? e : SEM_ENVIO)), []);
-  const voltarOFoco = useCallback(() => { if (quemEscolheu.current instanceof HTMLElement) quemEscolheu.current.focus(); }, []);
 
   return { ...estado, texto: textoDoProgresso(estado.progresso, frases), aVista, enviar, esquecer, voltarOFoco };
 }
@@ -377,6 +384,97 @@ export function FichaDoEnvio({ envio, aoTentar, calada }: { envio: EnvioDeArquiv
         </div>
       )}
       {!calada && <VozDoEnvio aVista={aVista} />}
+    </>
+  );
+}
+
+type NaFila<D> = { arquivo: File; dados: D; motivo?: string };
+/** `entraram` desde a ultima vez, `conferir` (a resposta de algum se perdeu, e ele pode ter entrado) e `restam`, os recusados que
+ *  continuam na tela. */
+export type FimDaFila = { entraram: File[]; conferir: boolean; restam: number };
+export type FilaDeEnvio<D = undefined> = {
+  /** o envio do arquivo da vez */
+  envio: EnvioDeArquivo;
+  itens: NaFila<D>[];
+  /** do primeiro arquivo ate' `aoAcabar` terminar */
+  andando: boolean;
+  juntar: (arquivos: File[], dados: D) => void;
+  desistir: (arquivo: File) => void;
+  voltarOFoco: () => void;
+};
+
+/** Os arquivos soltos juntos sobem um atras do outro, e os que chegam no meio vao para o fim da fila. O recusado fica na ficha dele,
+ *  com o motivo, e nao segura os outros. `enviar` manda um; `dados` e' o que a tela sabia dele ao ser solto. `aoAcabar` roda com a
+ *  fila vazia, e quando se desiste de um recusado com ela parada: e' a hora de ler a tela de novo. Quem sai da pagina nao para a fila. */
+export function useFilaDeEnvio<D = undefined>(o: {
+  frases?: FrasesDoEnvio; enviar: (envio: EnvioDeArquivo, arquivo: File, dados: D) => Promise<unknown>;
+  aoRecusar?: (erro: unknown) => void; aoAcabar: (fim: FimDaFila) => Promise<unknown> | void;
+}): FilaDeEnvio<D> {
+  const envio = useEnvioDeArquivo(o.frases);
+  const [itens, setItens] = useState<NaFila<D>[]>([]);
+  const [andando, setAndando] = useState(false);
+  const { lembrar, voltarOFoco } = useQuemEscolheu();
+  // a volta que ja' corre le a lista e as funcoes de agora, e nao as de quando comecou
+  const lista = useRef(itens), agora = useRef({ ...o, envio }), subindo = useRef(false);
+  useEffect(() => { agora.current = { ...o, envio }; });
+  const guardar = (l: NaFila<D>[]) => { lista.current = l; setItens(l); };
+  const sem = (arquivo: File) => lista.current.filter(x => x.arquivo !== arquivo);
+  const daVez = () => lista.current.find(x => x.motivo === undefined);
+
+  async function subir() {
+    subindo.current = true; setAndando(true);
+    do {
+      const entraram: File[] = [];
+      let conferir = false;
+      for (let x = daVez(); x; x = daVez()) {
+        const { arquivo, dados } = x;
+        try {
+          await agora.current.enviar(agora.current.envio, arquivo, dados);
+          entraram.push(arquivo);
+          guardar(sem(arquivo));
+        } catch (e) {
+          conferir ||= podeTerEntrado(e);
+          guardar(lista.current.map(y => (y.arquivo === arquivo ? { ...y, motivo: mensagemDeErro(e) } : y)));
+          agora.current.aoRecusar?.(e);
+        }
+      }
+      await agora.current.aoAcabar({ entraram, conferir, restam: lista.current.length });
+    } while (daVez());                             // o que chegou durante a releitura
+    subindo.current = false; setAndando(false);
+  }
+
+  return {
+    envio, itens, andando, voltarOFoco,
+    juntar(arquivos, dados) {
+      lembrar();
+      guardar([...lista.current.filter(x => !arquivos.includes(x.arquivo)), ...arquivos.map(arquivo => ({ arquivo, dados }))]);
+      if (!subindo.current) void subir();
+    },
+    desistir(arquivo) {
+      guardar(sem(arquivo));
+      if (!subindo.current) void agora.current.aoAcabar({ entraram: [], conferir: false, restam: lista.current.length });
+    },
+  };
+}
+
+/** As fichas da fila: a do arquivo da vez, a de cada recusado (o motivo, "Tentar novamente" e o X) e os que esperam, que so'
+ *  aparecem com o andamento a' vista. */
+export function FilaDoEnvio<D>({ fila: { envio, itens, juntar, desistir, voltarOFoco } }: { fila: FilaDeEnvio<D> }) {
+  const daVez = envio.enviando ? envio.arquivos[0] : undefined;
+  return (
+    <>
+      <FichaDoEnvio envio={{ ...envio, erro: "" }} aoTentar={() => {}} />
+      {itens.map((x, i) => (x.motivo !== undefined
+        ? <FichaDoEnvio key={i} calada envio={{ ...envio, aVista: null, erro: x.motivo, arquivos: [x.arquivo], esquecer: () => desistir(x.arquivo), voltarOFoco }}
+            aoTentar={() => juntar([x.arquivo], x.dados)} />
+        : envio.aVista && x.arquivo !== daVez && (
+          <div key={i} className="k-anexo-arquivo">
+            <span className="k-anexo-arquivo__icone"><IconeKit nome="documento" /></span>
+            <span className="k-anexo-arquivo__texto">
+              <span className="k-anexo-arquivo__nome">{x.arquivo.name}</span><span className="k-anexo-arquivo__detalhe">Na fila</span>
+            </span>
+          </div>
+        )))}
     </>
   );
 }
