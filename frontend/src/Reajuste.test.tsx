@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import Reajuste from "./Reajuste";
+import CartoesDoReajuste, { useReajuste } from "./Reajuste";
 import { brl } from "./formato";
 
 // a celula da tabela por competencia leva o valor sem o "R$" (o titulo diz a moeda)
@@ -8,6 +8,11 @@ const rs = (centavos: number) => brl(centavos).replace(/R\$\s/, "");
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+
+/** Como na aba Prazos e reajuste (ObraPrazos.tsx): quem le e' ela, e o Reajuste desenha. */
+function Reajuste(p: { contratoId: number; podeEditar: boolean }) {
+  return <CartoesDoReajuste {...p} leitura={useReajuste(p.contratoId)} />;
+}
 
 describe("Reajuste", () => {
   afterEach(() => { cleanup(); api.mockReset(); });

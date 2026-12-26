@@ -11,7 +11,7 @@ import { PecaAndamento, textoDoPrazo, TOM_DO_NIVEL } from "./ObraPagina";
 import {
   Aviso, CabecaCartao, Campo, Carregando, Escolha, Falha, Janela, Pares, Selo, Soltar, Vazio, type TomSelo,
 } from "./pecasKit";
-import Reajuste from "./Reajuste";
+import Reajuste, { useReajuste } from "./Reajuste";
 import type { Ir } from "./rota";
 import { diaLocal, fmtDataPura } from "./tempo";
 
@@ -581,6 +581,7 @@ export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, a
       .catch(() => { if (vivo) setDados(null); });
     return () => { vivo = false; };
   }, [contratoId, versao, vez]);
+  const reajuste = useReajuste(contratoId);      // pedido ja' aqui, com os prazos, embora so' apareca depois deles
   if (dados === undefined) return <section className="k-cartao"><Carregando rotulo="Carregando os prazos…" linhas={4} /></section>;
   if (dados === null) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler os prazos" aoTentar={() => setVez(v => v + 1)}>Tente de novo em instantes.</Falha></section>;
   const s = dados.situacao;
@@ -599,7 +600,7 @@ export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, a
       <PedidosECartas dados={dados} contratoId={contratoId} podeEditar={podeEditar} hoje={hoje} recarregar={recarregar} ir={ir} />
       <Garantia s={s} ir={ir} />
       <section className="ob-ancora" id="reajuste" aria-label="Reajuste">
-        <Reajuste contratoId={contratoId} podeEditar={podeEditar} />
+        <Reajuste contratoId={contratoId} podeEditar={podeEditar} leitura={reajuste} />
       </section>
     </div>
   );

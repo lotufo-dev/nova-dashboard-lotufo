@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import type { Cabecalho } from "./obraDados";
 import ObraPrazos, { JanelaCartaExterna, JanelaEnvioExterno, type PleitoObra } from "./ObraPrazos";
 
@@ -66,6 +67,40 @@ describe("Pedidos e cartas com processo só no SIGA", () => {
     expect(item.textContent).toContain("com este código no nº do protocolo");
     expect(item.textContent).toContain("só no SIGA");
     expect(screen.queryByText("Nenhum pedido nem carta.")).toBeNull();
+  });
+});
+
+// A aba le os prazos, o calendario do reajuste e o cadastro: juntos, e nao um depois do outro (cada espera era uma ida e volta a
+// mais ao servidor).
+describe("as leituras da aba Prazos e reajuste", () => {
+  const LIDO: Record<string, unknown> = { "/api/contratos/7/prazos": { situacao: SITUACAO, historico: "", pleitos: [] },
+    "/api/contratos/7/reajuste": { ciclos: [], pleitos: [] }, "/api/contratos/7/cadastro": { instrumentos: [] } };
+  const abrirAba = () => render(<ObraPrazos c={CAB} ficha={null} contratoId={7} podeEditar versao={0} aoMudar={() => {}} hoje="2026-12-16" ir={() => {}} />);
+
+  it("as três saem na abertura, antes de qualquer resposta", () => {
+    api.mockImplementation(() => new Promise(() => {}));
+    abrirAba();
+    expect(api.mock.calls.map(c => c[0])).toEqual(Object.keys(LIDO));
+  });
+
+  it.each(["reajuste", "cadastro"])("com a falha de /%s, os prazos ficam e o cartão do reajuste diz o motivo e lê de novo", async rota => {
+    let falha = true;
+    api.mockImplementation(async (url: string) => { if (falha && url.endsWith(`/${rota}`)) throw new ApiErro(500, "Servidor indisponível"); return LIDO[url]; });
+    abrirAba();
+    const cartao = (await screen.findByText("Não foi possível ler o reajuste")).closest("section")!;
+    expect(cartao.textContent).toContain("Servidor indisponível");
+    expect(screen.getByRole("heading", { name: "Prazo" })).toBeTruthy();
+    falha = false;
+    fireEvent.click(within(cartao).getByRole("button", { name: /^Tentar/ }));
+    expect(await screen.findByText("Nenhuma data-base.")).toBeTruthy();
+    expect(screen.queryByText("Não foi possível ler o reajuste")).toBeNull();
+  });
+
+  it("com a falha dos prazos, a aba diz que não leu os prazos", async () => {
+    api.mockImplementation(async (url: string) => { if (url.endsWith("/prazos")) throw new ApiErro(500, "Servidor indisponível"); return LIDO[url]; });
+    abrirAba();
+    expect(await screen.findByText("Não foi possível ler os prazos")).toBeTruthy();
+    expect(screen.queryByText("Nenhuma data-base.")).toBeNull();
   });
 });
 

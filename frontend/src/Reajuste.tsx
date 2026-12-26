@@ -421,12 +421,34 @@ function desfechoDoPleito(p: Pleito, apostilamentos: InstrumentoCadastro[], c?: 
 // pleito que ainda se trabalha: feito no sistema, nem enviado nem descartado (o mesmo corte do CartaoPleito)
 const emAberto = (p: Pleito) => p.origem === "sistema" && p.situacao !== "enviado" && p.situacao !== "descartado";
 
-export default function Reajuste({ contratoId, podeEditar }: { contratoId: number; podeEditar: boolean }) {
-  const [dados, setDados] = useState<{ ciclos: Ciclo[]; pleitos: Pleito[]; competencias?: CompetenciaApostilada[];
-    bases_dos_termos?: BaseDoTermo[]; aditivos_de_reajuste?: InstrumentoCadastro[];
-    competencias_por_ciclo?: GrupoDoCiclo[]; linhas_do_tempo?: LinhaDoTempoApi[] } | null>(null);
+type DadosReajuste = { ciclos: Ciclo[]; pleitos: Pleito[]; competencias?: CompetenciaApostilada[];
+  bases_dos_termos?: BaseDoTermo[]; aditivos_de_reajuste?: InstrumentoCadastro[];
+  competencias_por_ciclo?: GrupoDoCiclo[]; linhas_do_tempo?: LinhaDoTempoApi[] };
+type LeituraDoReajuste = { dados: DadosReajuste | null; apostilamentos: InstrumentoCadastro[]; erro: string;
+  carregar: () => Promise<void>; tentar: () => void };
+
+/** As duas leituras do Reajuste, o calendario e os termos do cadastro, pedidas juntas. Quem as pede e' a aba, ao abrir
+ *  (ObraPrazos.tsx): saem com a dos prazos, e nao uma depois da outra, a cada ida e volta ao servidor. */
+export function useReajuste(contratoId: number): LeituraDoReajuste {
+  const [dados, setDados] = useState<DadosReajuste | null>(null);
   const [apostilamentos, setApostilamentos] = useState<InstrumentoCadastro[]>([]);
   const [erro, setErro] = useState("");
+  const carregar = useCallback(async () => {
+    const calendario = api<DadosReajuste>(`/api/contratos/${contratoId}/reajuste`);
+    const cadastro = api<{ instrumentos: InstrumentoCadastro[] }>(`/api/contratos/${contratoId}/cadastro`);
+    cadastro.catch(() => {});      // com as duas falhas, vale o motivo da primeira; a segunda nao fica solta
+    try {
+      const lido = await calendario, termos = (await cadastro).instrumentos;
+      setDados(lido);
+      setApostilamentos(termos.filter(i => i.tipo === "apostilamento_reajuste"));
+    } catch (e) { setErro(mensagemDeErro(e)); }
+  }, [contratoId]);
+  useEffect(() => { void carregar(); }, [carregar]);
+  return { dados, apostilamentos, erro, carregar, tentar: () => { setErro(""); void carregar(); } };
+}
+
+export default function Reajuste({ contratoId, podeEditar, leitura }: { contratoId: number; podeEditar: boolean; leitura: LeituraDoReajuste }) {
+  const { dados, apostilamentos, erro, carregar, tentar } = leitura;
   const [novo, setNovo] = useState<string | null>(null);            // data-base do pleito sendo criado
   // reiteracao ou reemissao sendo criada: a data-base, o pleito anterior e o que se faz com ele
   const [reemitir, setReemitir] = useState<{ dataBase: string; anterior: Pleito; reemissao: Reemissao } | null>(null);
@@ -434,18 +456,10 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
   // para onde o foco vai quando o formulario fecha: o botao que o abriu (cancelar) ou o pleito criado
   const [foco, setFoco] = useState<string | null>(null);
 
-  const carregar = useCallback(async () => {
-    try {
-      setDados(await api(`/api/contratos/${contratoId}/reajuste`));
-      const cad = await api<{ instrumentos: InstrumentoCadastro[] }>(`/api/contratos/${contratoId}/cadastro`);
-      setApostilamentos(cad.instrumentos.filter(i => i.tipo === "apostilamento_reajuste"));
-    } catch (e) { setErro(mensagemDeErro(e)); }
-  }, [contratoId]);
-  useEffect(() => { void carregar(); }, [carregar]);
   // o pleito criado so' existe depois que a lista recarrega: tenta de novo a cada leitura
   useEffect(() => { if (foco && focarPorId(foco)) setFoco(null); }, [foco, dados]);
 
-  if (erro) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler o reajuste" aoTentar={() => { setErro(""); void carregar(); }}>{erro}</Falha></section>;
+  if (erro) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler o reajuste" aoTentar={tentar}>{erro}</Falha></section>;
   if (!dados) return <section className="k-cartao"><Carregando rotulo="Carregando o reajuste…" linhas={4} /></section>;
   const grupos = dados.competencias_por_ciclo ?? [];
   if (dados.ciclos.length === 0 && dados.pleitos.length === 0 && apostilamentos.length === 0 && grupos.length === 0) {
