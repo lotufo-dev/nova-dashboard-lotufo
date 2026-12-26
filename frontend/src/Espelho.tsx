@@ -7,7 +7,7 @@ import { Baixar, BarraDoEnvio, FichaDoEnvio, useEnvioDeArquivo } from "./arquivo
 import { larDoEspelho, tituloMedicao } from "./medicao";
 import { brl, fmtTamanho } from "./formato";
 import { Link } from "./Link";
-import type { EspelhoFora } from "./Medicoes";
+import type { EspelhoFora, Medicao } from "./Medicoes";
 // data-hora no fuso de Cuiaba (tempo.ts), e nao no do navegador; competencia em MM/AAAA
 import { fmtCompetencia as competenciaBR, fmtData, fmtDataHora as dataHoraBR, fmtDataPura as dataBR, hojeLocal } from "./tempo";
 import { Girador } from "./iconesKit";
@@ -765,7 +765,7 @@ function JanelaEspelhoFora({ medicaoId, alcance, aoFechar, aoRegistrar }: {
   const [data, setData] = useState("");
   const [texto, setTexto] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
-  const envio = useEnvioDeArquivo(arquivo ? undefined : { antes: "Registrando…", depois: "Registrando…" });
+  const envio = useEnvioDeArquivo({ oQue: "o espelho feito fora do sistema", ...(!arquivo && { antes: "Registrando…", depois: "Registrando…" }) });
   const [tentou, setTentou] = useState(false);
   const erroData = tentou && !data ? "Informe a data do espelho." : tentou && data > hoje ? "Não aceita data futura." : undefined;
   const erroTexto = tentou && texto.trim().length < MIN_JUSTIFICATIVA_FORA
@@ -778,8 +778,10 @@ function JanelaEspelhoFora({ medicaoId, alcance, aoFechar, aoRegistrar }: {
     fd.append("feito_em", data);
     fd.append("justificativa", texto.trim());
     if (arquivo) fd.append("arquivo", arquivo);
+    // a resposta se perdeu: o registro que a medicao ja' tem, com o dia deste, e' ele
+    const entrou = async () => ((await api<Medicao>(`/api/medicoes/${medicaoId}`)).espelho_fora?.feito_em.slice(0, 10) === data ? {} : null);
     let r: { medicoes?: Seguiu[] };
-    try { r = await envio.enviar(`/api/medicoes/${medicaoId}/espelho-fora`, fd); } catch { return; }
+    try { r = await envio.enviar(`/api/medicoes/${medicaoId}/espelho-fora`, fd, entrou); } catch { return; }
     aoRegistrar(r.medicoes ?? []);
   }
   return (

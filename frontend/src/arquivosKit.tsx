@@ -4,6 +4,7 @@ import { fmtTamanho } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
 import { useAvisarQuemSaiu, useMensagem } from "./mensagemFlutuante";
 import { Falha } from "./pecasKit";
+import { usePedidoConferido, type Entrou } from "./pedidoConferido";
 import { cliqueSimples } from "./rota";
 
 // As pecas de arquivo do kit: baixar e enviar com retorno (pedido do dono, 25/12/2026: "quando eu clicar em baixar,
@@ -248,8 +249,9 @@ export type EnvioDeArquivo = {
   /** O andamento que a barra e a ficha mostram; nulo sem arquivo, na recusa e enquanto ele nao demora. */
   aVista: AndamentoDoArquivo | null;
   /** Igual a `apiForm`, com o retorno: devolve a resposta e rejeita na recusa, com `erro` ja' preenchido. Com um envio em
-   *  curso, o segundo pedido e' ignorado: nao sai, e o que vem depois dele em quem chamou nao roda. */
-  enviar: <T = unknown>(caminho: string, dados: FormData) => Promise<T>;
+   *  curso, o segundo pedido e' ignorado: nao sai, e o que vem depois dele em quem chamou nao roda. `entrou`: a resposta que se
+   *  perde vale pelo que o servidor tem (`usePedidoConferido`). */
+  enviar: <T = unknown>(caminho: string, dados: FormData, entrou?: Entrou<T>) => Promise<T>;
   /** Tira a recusa da tela (quem desistiu do arquivo). */
   esquecer: () => void;
 };
@@ -264,21 +266,22 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio): EnvioDeArquivo {
   const avisarQuemSaiu = useAvisarQuemSaiu();
   const [estado, setEstado] = useState<EstadoDoEnvio>(SEM_ENVIO);
   const emCurso = useRef(false);
+  const conferir = usePedidoConferido();
   const oQue = frases?.oQue ?? "o formulário";
   const subindo = useSemPiscar(estado.enviando && estado.arquivos.length > 0 ? estado : null);
   const aVista = subindo && !estado.erro ? { arquivos: subindo.arquivos, progresso: subindo.progresso, texto: textoDoProgresso(subindo.progresso, frases) } : null;
 
-  const enviar = useCallback(<T,>(caminho: string, dados: FormData): Promise<T> => {
+  const enviar = useCallback(<T,>(caminho: string, dados: FormData, entrou?: Entrou<T>): Promise<T> => {
     if (emCurso.current) return new Promise<T>(() => {});
     emCurso.current = true;
     const arquivos = [...dados.values()].filter((v): v is File => v instanceof File);
     const nome = arquivos[0]?.name;
     let entregue = false;
     setEstado({ ...SEM_ENVIO, enviando: true, arquivos });
-    const envio = apiForm<T>(caminho, dados, progresso => {
+    const envio = conferir(() => apiForm<T>(caminho, dados, progresso => {
       entregue = progresso.enviados >= progresso.total;
       setEstado(e => ({ ...e, progresso }));
-    }).then(r => { setEstado(SEM_ENVIO); return r; }, (e: unknown) => {
+    }), entrou).then(r => { setEstado(SEM_ENVIO); return r; }, (e: unknown) => {
       const recusa = entregue && semResposta(e) ? new ApiErro(0, nome ? SEM_RESPOSTA_DO_ENVIO : SEM_RESPOSTA_DO_REGISTRO) : e;
       setEstado({ ...SEM_ENVIO, erro: mensagemDeErro(recusa), arquivos });
       avisarQuemSaiu(recusa, { naoDeu: nome ? `Não foi possível enviar ${nome}` : `Não foi possível registrar ${oQue}`,
@@ -287,7 +290,7 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio): EnvioDeArquivo {
     }).finally(() => { emCurso.current = false; });
     envio.catch(() => {});       // a recusa ja' esta' em `erro`: quem so' a mostra nao precisa segurar a promessa
     return envio;
-  }, [avisarQuemSaiu, oQue]);
+  }, [avisarQuemSaiu, conferir, oQue]);
 
   const esquecer = useCallback(() => setEstado(e => (e.enviando ? e : SEM_ENVIO)), []);
 

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { SEM_RESPOSTA_DO_REGISTRO } from "./arquivosKit";
 import { demorar, sairDaVista } from "./arquivosTeste";
 import Espelho from "./Espelho";
 import { PassoEspelhos } from "./PassoEspelhos";
@@ -843,6 +844,28 @@ describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
     envio.anda({ enviados: 1, total: 1 });
     expect(janela.getByRole("button", { name: "Registrando…" })).toBeTruthy();
     expect(janela.queryByRole("progressbar")).toBeNull();
+  });
+
+  it.each([["o servidor registrou", FEITO], ["o servidor não registrou", null]])("a resposta que se perde, sem arquivo: %s", async (_caso, espelho_fora) => {
+    api.mockImplementation(async (rota: string) => (rota === "/api/medicoes/1" ? { espelho_fora } : { regra: REGRA, espelhos: [] }));
+    const aoMudar = vi.fn();
+    montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={aoMudar} medicao={COM_BOLETIM} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Espelho feito fora do sistema" }));
+    const janela = within(screen.getByRole("dialog", { name: "Espelho feito fora do sistema" }));
+    fireEvent.change(janela.getByLabelText(/Data do espelho/), { target: { value: "2026-08-12" } });
+    fireEvent.change(janela.getByLabelText(/Justificativa/), { target: { value: "espelho emitido por fora" } });
+    const envio = envioPendente();
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    envio.anda({ enviados: 1, total: 1 });
+    await envio.recusa(new ApiErro(0, "Sem conexão com o servidor."));
+    if (espelho_fora) {
+      expect(await screen.findByText("Espelho feito fora do sistema registrado.")).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(aoMudar).toHaveBeenCalledTimes(1);
+    } else {
+      expect((await janela.findByRole("alert")).textContent).toBe(SEM_RESPOSTA_DO_REGISTRO);
+      expect(aoMudar).not.toHaveBeenCalled();
+    }
   });
 
   it("na obra sem regra de espelho ativa, o espelho feito fora é a saída do passo", async () => {

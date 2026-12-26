@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, ApiErro, comPontoFinal, mensagemDeErro } from "./api";
-import { BarraDoEnvio, podeTerEntrado, useEnvioDeArquivo } from "./arquivosKit";
+import { BarraDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import { CartaoPleito, NovoPleito, type Pleito, type SugestaoDias, type TipoPleito } from "./FluxoOficio";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
@@ -177,10 +177,9 @@ function FimDaJanela({ motivo }: { motivo: string }) {
   return motivo ? <div ref={ref}><Aviso tom="ruim" linha papel="alert">{motivo}</Aviso></div> : null;
 }
 
-/** Registrar envio externo (decisao 7, docs/adr/0027): a carta que saiu por fora do sistema. Nenhum e-mail sai. `aoReler`:
- *  a resposta se perdeu no caminho, e so' a lista de tras diz se o registro entrou. */
-export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
-  p: PleitoObra; hoje: string; aoFechar: () => void; aoGravar: (feito: Mensagem) => void; aoReler?: () => void;
+/** Registrar envio externo (decisao 7, docs/adr/0027): a carta que saiu por fora do sistema. Nenhum e-mail sai. */
+export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar }: {
+  p: PleitoObra; hoje: string; aoFechar: () => void; aoGravar: (feito: Mensagem) => void;
 }) {
   const [dia, setDia] = useState(hoje);
   const [meio, setMeio] = useState<string | null>(null);
@@ -200,7 +199,8 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
     if (protocolo.trim()) f.append("protocolo", protocolo.trim());
     if (antes) f.append("justificativa", justificativa.trim());
     if (arquivo) f.append("arquivo", arquivo);
-    try { await envio.enviar(`/api/pleitos/${p.id}/envio-externo`, f); } catch (e) { if (podeTerEntrado(e)) aoReler?.(); return; }
+    const entrou = async () => ((await api<PleitoObra>(`/api/pleitos/${p.id}`)).situacao === "enviado" ? {} : null);
+    try { await envio.enviar(`/api/pleitos/${p.id}/envio-externo`, f, entrou); } catch { return; }       // o motivo esta' em envio.erro
     aoGravar({ titulo: "Envio externo registrado.",
       texto: `${p.numero_oficio ?? "Ofício sem número"}, em ${data(dia)} (${ROTULO_MEIO[meio as string]}). Nenhum e-mail saiu do sistema.` });
   }
@@ -250,9 +250,9 @@ const TIPOS_CARTA = [
 ];
 
 /** Registrar carta enviada (issue #1082, item 7): a carta que não é pedido de prazo nem conclusão e já saiu por fora.
- *  Só registra; nada é montado nem enviado. `aoReler`: como no envio externo. */
-export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoReler }: {
-  contratoId: number; hoje: string; aoFechar: () => void; aoGravar: (feito: Mensagem) => void; aoReler?: () => void;
+ *  Só registra; nada é montado nem enviado. `registradas`: as que a lista já tem, para reconhecer a que acabou de entrar. */
+export function JanelaCartaExterna({ contratoId, hoje, registradas = [], aoFechar, aoGravar }: {
+  contratoId: number; hoje: string; registradas?: CartaExterna[]; aoFechar: () => void; aoGravar: (feito: Mensagem) => void;
 }) {
   const [tipo, setTipo] = useState<string | null>(null);
   const [dia, setDia] = useState(hoje);
@@ -272,7 +272,9 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoRel
     if (protocolo.trim()) f.append("protocolo", protocolo.trim());
     if (arquivo) f.append("arquivo", arquivo);
     let c: CartaExterna & { oficio_repetido?: string[] };
-    try { c = await envio.enviar(`/api/contratos/${contratoId}/cartas-externas`, f); } catch (e) { if (podeTerEntrado(e)) aoReler?.(); return; }
+    const entrou = async () => (await api<DadosPrazos>(`/api/contratos/${contratoId}/prazos`)).cartas_externas?.find(x =>
+      x.tipo === tipo && x.enviado_em.slice(0, 10) === dia && !registradas.some(r => r.id === x.id));
+    try { c = await envio.enviar(`/api/contratos/${contratoId}/cartas-externas`, f, entrou); } catch { return; }
     const carta = `${c.rotulo}${c.numero_oficio ? ` ${c.numero_oficio}` : ""}, enviada em ${data(dia)}.`;
     aoGravar(c.oficio_repetido?.length
       ? { titulo: "Carta registrada, com nº de ofício repetido.", texto: `${carta} O nº também está em: ${c.oficio_repetido.join(", ")}.`, tom: "alerta", permanente: true }
@@ -441,8 +443,6 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
   const emLinha = (p: PleitoObra) => p.situacao === "enviado" || p.origem === "cadastro";
   // na mensagem flutuante: no alto do cartao, a confirmacao ficava fora da vista de quem estava no fim da lista
   const gravou = (feito: Mensagem) => { setJanela(null); avisar(feito); recarregar(); };
-  // a janela pede para conferir se o registro entrou, e quem diz e' a lista; ainda sem servidor, a pagina fica como esta'
-  const reler = () => void api(`/api/contratos/${contratoId}/cabecalho`).then(recarregar, () => {});
   // issue #1082, item 7: a carta que nao e' pedido de prazo nem conclusao entra so' registrada
   const registrarCarta = podeEditar && !novo ? (
     <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setJanela({ tipo: "carta" })}>
@@ -552,9 +552,9 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
           <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setNovo("conclusao")}>Comunicar conclusão</button>
         </div>
       )}
-      {janela?.tipo === "carta" && <JanelaCartaExterna contratoId={contratoId} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} aoReler={reler} />}
+      {janela?.tipo === "carta" && <JanelaCartaExterna contratoId={contratoId} hoje={hoje} registradas={cartas} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
       {janela?.tipo === "remover" && <JanelaRemoverCarta carta={janela.c} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
-      {janela?.tipo === "fora" && <JanelaEnvioExterno p={janela.p} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} aoReler={reler} />}
+      {janela?.tipo === "fora" && <JanelaEnvioExterno p={janela.p} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
       {janela?.tipo === "resposta" && <JanelaRespostaProrrogacao p={janela.p} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
     </section>
   );

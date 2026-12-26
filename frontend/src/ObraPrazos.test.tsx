@@ -22,7 +22,7 @@ const CARTA: CartaExterna = { id: 8, tipo: "aditivo", rotulo: "Ofício de aditiv
   enviado_em: "2026-12-01", meio: "email", protocolo: null, arquivo: null };
 const PDF = new File(["%PDF-1.7"], "carta enviada.pdf", { type: "application/pdf" });
 
-type Volta = { aoFechar: () => void; aoGravar: (m: Mensagem) => void; aoReler: () => void };
+type Volta = { aoFechar: () => void; aoGravar: (m: Mensagem) => void };
 type Caso = {
   titulo: string; botao: string; gerundio: string; pedir: typeof api; rota: string; janela: (v: Volta) => ReactElement; preencher: () => void; feito: Mensagem;
 };
@@ -32,7 +32,7 @@ const CASOS: Caso[] = [
     janela: v => <JanelaEnvioExterno p={PLEITO} hoje={HOJE} {...v} />, preencher: () => marcar("SIGA/SEI"), 
     feito: { titulo: "Envio externo registrado.", texto: "CT-001-EX-2026, em 16/12/2026 (SIGA/SEI). Nenhum e-mail saiu do sistema." } },
   { titulo: "Registrar carta enviada", botao: "Registrar carta", gerundio: "Registrando…", pedir: apiForm, rota: "/api/contratos/7/cartas-externas",
-    janela: v => <JanelaCartaExterna contratoId={7} hoje={HOJE} {...v} />, preencher: () => { marcar("Ofício de aditivo"); marcar("E-mail"); }, 
+    janela: v => <JanelaCartaExterna contratoId={7} hoje={HOJE} registradas={[CARTA]} {...v} />, preencher: () => { marcar("Ofício de aditivo"); marcar("E-mail"); }, 
     feito: { titulo: "Carta registrada.", texto: "Ofício de aditivo, enviada em 16/12/2026. Nenhum e-mail saiu do sistema." } },
   { titulo: "Remover carta registrada", botao: "Remover", gerundio: "Removendo…", pedir: api, rota: "/api/cartas-externas/8/remover",
     janela: v => <JanelaRemoverCarta carta={CARTA} aoFechar={v.aoFechar} aoGravar={v.aoGravar} />,
@@ -46,7 +46,7 @@ const CASOS: Caso[] = [
 const RESPOSTA = { id: 1, rotulo: "Ofício de aditivo", numero_oficio: null };
 
 function abrir(c: Caso) {
-  const v = { aoFechar: vi.fn(), aoGravar: vi.fn(), aoReler: vi.fn() };
+  const v = { aoFechar: vi.fn(), aoGravar: vi.fn() };
   render(c.janela(v));
   c.preencher();
   return v;
@@ -135,16 +135,30 @@ describe("Janela com o PDF da carta", () => {
   });
 
   // o servidor grava e a resposta se perde: repetir registraria a carta duas vezes
-  it.each(COM_ARQUIVO)("$titulo: a resposta que não chega pede para conferir, e a lista atrás se atualiza", async caso => {
-    const cair = () => apiForm.mockImplementation((_rota, _fd, aoProgresso) => { aoProgresso({ enviados: 9, total: 9 }); return Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")); });
-    cair();
-    const { aoReler } = abrir(caso);
+  const semResposta = () => apiForm.mockImplementation((_rota, _fd, aoProgresso) => { aoProgresso({ enviados: 9, total: 9 }); return Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")); });
+  /** O que a releitura do servidor traz: com o registro la', e sem ele. */
+  const lido = (la: boolean) => api.mockImplementation(async (rota: string) => (rota === "/api/pleitos/5" ? { ...PLEITO, situacao: la ? "enviado" : "assinado" }
+    : { cartas_externas: la ? [CARTA, { ...CARTA, id: 9, enviado_em: HOJE, numero_oficio: null }] : [CARTA] }));
+
+  it.each(COM_ARQUIVO)("$titulo: a resposta que se perde, com o registro no servidor: confirma e fecha, sem mandar conferir", async caso => {
+    semResposta();
+    lido(true);
+    const { aoGravar } = abrir(caso);
+    fireEvent.click(botao(caso.botao));
+    await waitFor(() => expect(aoGravar.mock.calls).toEqual([[caso.feito]]));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each(COM_ARQUIVO)("$titulo: a resposta que se perde, sem o registro no servidor: pede para conferir antes de repetir", async caso => {
+    semResposta();
+    lido(false);
+    const { aoGravar } = abrir(caso);
     fireEvent.click(botao(caso.botao));
     expect((await screen.findByRole("alert")).textContent).toBe(SEM_RESPOSTA_DO_REGISTRO);
-    expect(aoReler).toHaveBeenCalledTimes(1);
     fireEvent.change(document.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [PDF] } });
     fireEvent.click(botao(caso.botao));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO));
+    expect(aoGravar).not.toHaveBeenCalled();
   });
 });
 
@@ -240,15 +254,16 @@ describe("A aba Prazos depois de um ato", () => {
     await waitFor(() => expect(screen.queryByText("Ofício de aditivo · CT-438-EX-2026")).toBeNull());
   });
 
-  it("a resposta do registro se perdeu e o servidor voltou: a lista atrás da janela mostra a carta que entrou", async () => {
-    comLeituras(dados(), { ...dados(), cartas_externas: [CARTA] });
+  it("a resposta do registro se perdeu: a janela fecha com a confirmação, e a lista mostra a carta que entrou", async () => {
+    const nova = { ...CARTA, enviado_em: HOJE };
+    comLeituras(dados(), { ...dados(), cartas_externas: [nova] });
     apiForm.mockImplementation((_rota, _fd, aoProgresso) => { aoProgresso({ enviados: 9, total: 9 }); return Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")); });
     render(aba());
     fireEvent.click(await screen.findByRole("button", { name: "Registrar carta enviada" }));
     CASOS[1].preencher();
     fireEvent.click(botao("Registrar carta"));
-    expect(await screen.findByText(SEM_RESPOSTA_DO_REGISTRO)).toBeTruthy();
+    expect(await screen.findByText("Carta registrada.")).toBeTruthy();
     expect(await screen.findByText("Ofício de aditivo · CT-438-EX-2026")).toBeTruthy();
-    expect(document.querySelector("dialog")).not.toBeNull();
+    expect(document.querySelector("dialog")).toBeNull();
   });
 });

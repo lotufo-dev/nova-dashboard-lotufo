@@ -453,6 +453,66 @@ describe("enviar arquivo", () => {
     expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO);
   });
 
+  describe("a resposta que se perde, na tela que sabe perguntar ao servidor se o envio entrou", () => {
+    /** O servidor que o teste le: `gravou` e' o que ele tem; `nada`, a leitura que falha. */
+    const noServidor = { gravou: null as { versao: number } | null, fora: false, lido: 0 };
+    beforeEach(() => { Object.assign(noServidor, { gravou: null, fora: false, lido: 0 }); });
+    const entrou = async () => { noServidor.lido += 1; if (noServidor.fora) throw new ApiErro(0, "Sem conexão com o servidor."); return noServidor.gravou; };
+    function Registro() {
+      const envio = useEnvioDeArquivo();
+      const [feito, setFeito] = useState("");
+      const dados = new FormData();
+      dados.append("planilha", pdf("Planilha 13.xlsx"));
+      const registrar = async () => {
+        try { setFeito(`Versão ${(await envio.enviar<{ versao: number }>("/api/medicoes/7/planilhas", dados, entrou)).versao} registrada`); } catch { /* o motivo esta' em envio.erro */ }
+      };
+      return <>{envio.erro && <Recusa>{envio.erro}</Recusa>}<p data-testid="feito">{feito}</p><Botao ocupado={envio.enviando} gerundio={envio.texto} onClick={() => void registrar()}>Registrar</Botao></>;
+    }
+    const cai = async (i: number) => { Subida.todas[i].subiu(MB, MB); await Subida.todas[i].cai(); await passar(0); };
+    const feito = () => screen.getByTestId("feito").textContent;
+
+    it("entrou: vale como a resposta, sem recusa nenhuma na tela", async () => {
+      render(<Tela><Registro /></Tela>);
+      fireEvent.click(botao());
+      noServidor.gravou = { versao: 2 };
+      await cai(0);
+      expect(feito()).toBe("Versão 2 registrada");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(botao().getAttribute("aria-busy")).toBeNull();
+    });
+
+    it("ainda não entrou: pede para conferir; na tentativa seguinte, que o servidor recusa por já ter, vale o que ele tem", async () => {
+      render(<Tela><Registro /></Tela>);
+      fireEvent.click(botao());
+      await cai(0);
+      expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO);
+      noServidor.gravou = { versao: 2 };                            // o primeiro pedido terminou depois
+      fireEvent.click(botao());
+      await Subida.todas[1].responde(422, { detail: "Esta planilha já é a Versão 2" });
+      await passar(0);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(feito()).toBe("Versão 2 registrada");
+    });
+
+    it("nem a leitura responde: fica o pedido para conferir", async () => {
+      noServidor.fora = true;
+      render(<Tela><Registro /></Tela>);
+      fireEvent.click(botao());
+      await cai(0);
+      expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO);
+      expect(feito()).toBe("");
+    });
+
+    it("a recusa que o servidor respondeu é recusa: ninguém pergunta se entrou", async () => {
+      noServidor.gravou = { versao: 2 };                            // a versao que outra pessoa registrou
+      render(<Tela><Registro /></Tela>);
+      fireEvent.click(botao());
+      await Subida.todas[0].responde(422, { detail: "A planilha é de outra obra" });
+      expect(screen.getByRole("alert").textContent).toBe("A planilha é de outra obra");
+      expect(noServidor.lido).toBe(0);
+    });
+  });
+
   it("quem saiu da página fica sabendo do envio que falhou", async () => {
     const { rerender } = render(<Tela><Formulario /></Tela>);
     escolher("Planilha 13.xlsx");
