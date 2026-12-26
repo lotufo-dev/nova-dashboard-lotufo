@@ -272,6 +272,8 @@ describe("Administração > Monitoramento", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Ver rodadas/ }));
     const rodadas = await screen.findByRole("dialog", { name: "Rodadas de sincronização com o RM" });
     expect((await within(rodadas).findByText("não atualizados")).closest("td")!.textContent).toBe(`não atualizados${motivo}`);
+    // a coluna de números não quebra linha: o motivo quebra (`.ad-quebra`), senão ele empurra a coluna para fora da janela
+    expect(within(rodadas).getByText(motivo).classList.contains("ad-quebra")).toBe(true);
   });
 
   it("Ver rodadas abre as rodadas do RM; Ver todas as fontes abre as fontes do radar", async () => {
