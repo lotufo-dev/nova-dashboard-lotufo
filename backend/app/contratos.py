@@ -117,7 +117,7 @@ def aditivos_que_valem(conn: sqlite3.Connection, contrato_id: int, corretor: dic
             vistos.add(alvo["id"])
             de_execucao = "reajuste" not in (x["natureza"], alvo["natureza"])
             sai[alvo["id"]] |= {k for k in traz if x[k] and (k != "delta_valor_centavos" or de_execucao)}
-            if (x["numero"] or "").strip() == (alvo["numero"] or "").strip():
+            if str(x["numero"] or "").strip() == str(alvo["numero"] or "").strip():
                 mesmo.add(alvo["id"])
             alvo = por_chave.get(alvo["corrige_chave"])
     for a in linhas:

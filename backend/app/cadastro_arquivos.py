@@ -229,7 +229,8 @@ def _instrumento(bruto: dict, onde: str, erros: list[str]) -> dict | None:
     if tipo not in TIPOS_ADITIVO and tipo not in TIPOS_OUTROS:
         falha("tipo", f"tipo desconhecido: {tipo!r}")
         return None
-    inst = {"chave": chave, "tipo": tipo, "numero": bruto.get("numero"), "objeto": bruto.get("objeto"),
+    numero = bruto.get("numero")       # `numero: 3`, sem aspas, chega inteiro do YAML; o banco guarda texto
+    inst = {"chave": chave, "tipo": tipo, "numero": None if numero is None else str(numero), "objeto": bruto.get("objeto"),
             "corrige": bruto.get("corrige"), "pdf": bruto.get("pdf"), "delta_valor_centavos": 0,
             "nova_execucao_fim": None, "nova_vigencia_fim": None, "ordinal": None,
             "dados": {k: v for k, v in bruto.items() if k not in _CAMPOS_INSTRUMENTO}}

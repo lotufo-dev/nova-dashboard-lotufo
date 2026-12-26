@@ -2760,3 +2760,12 @@ def test_aditivo_de_prazo_que_corrige_o_misto_troca_a_data_e_deixa_o_valor(conn)
     assert v["valor_vigente_centavos"] == original + 50_00            # o valor nao foi corrigido
     assert v["execucao_fim_vigente"] == "2027-03-30"                  # a data errada sai, mesmo assinada depois
     assert v["vigencia_fim_vigente"] == "2028-06-30"                  # a correcao nao diz a vigencia: fica a do termo
+
+
+def test_correcao_com_numero_inteiro_e_gravada(conn):
+    # `numero: 3`, sem aspas: a correcao compara o numero como texto com o que o banco guarda
+    original = _contrato()["valor_original_centavos"]
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(instrumentos=[{**EX_1, "numero": 3}])]))
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(instrumentos=[
+        {**EX_1, "numero": 3}, {**EX_CERTO, "numero": 3}])]))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 5_01

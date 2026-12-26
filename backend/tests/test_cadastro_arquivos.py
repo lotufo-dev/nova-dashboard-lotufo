@@ -1639,3 +1639,11 @@ def test_participacao_obrigatoria_ao_carregar_ou_reaplicar(tmp_path, valor):
         contrato["percentual_lotufo"] = valor
     _escrever(tmp_path, contratos=[contrato])
     assert any("percentual_lotufo" in str(erro) for erro in _erros(raiz))
+
+
+# --- numero do termo sem aspas no YAML ------------------------------------------------------------------------------
+
+def test_numero_do_instrumento_sem_aspas_vira_texto(tmp_path):
+    ta = {**CONTRATO["instrumentos"][0], "numero": 3}
+    cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": [ta]}]))
+    assert cad["contratos"][0]["instrumentos"][0]["numero"] == "3"
