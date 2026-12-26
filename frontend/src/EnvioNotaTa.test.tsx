@@ -508,6 +508,22 @@ describe("Envio da nota no kit", () => {
     await waitFor(() => expect(recarregarEnvios).toHaveBeenCalled());
   });
 
+  it("a folha que estava em outra empresa ou outro mês: o passo diz de onde ela saiu, até o próximo anexo", async () => {
+    responder(det());
+    apiForm.mockResolvedValueOnce({ id: 2, saiu_de: { competencia: "2026-10", entidade: "Consórcio Exemplo" } })
+      .mockResolvedValueOnce({ id: 3, saiu_de: { competencia: "2026-10", entidade: null } }).mockResolvedValueOnce({ id: 4, saiu_de: null });
+    montar();
+    const anexar = async () => fireEvent.change(await screen.findByLabelText("Anexar Regularidade mensal de novembro de 2026"),
+      { target: { files: [new File(["%PDF"], "reg.pdf", { type: "application/pdf" })] } });
+    await anexar();
+    expect((await screen.findByText("Este arquivo saiu de Consórcio Exemplo, 10/2026.")).closest("[role=status]")).toBeTruthy();
+    await anexar();
+    expect(await screen.findByText("Este arquivo saiu de 10/2026.")).toBeTruthy();
+    await anexar();
+    await waitFor(() => expect(screen.queryByText(/Este arquivo saiu de/)).toBeNull());
+    expect(apiForm).toHaveBeenCalledTimes(3);
+  });
+
   it("o link do OneDrive entra pelo Anexar documento ou link do OneDrive", async () => {
     responder(det());
     montar();

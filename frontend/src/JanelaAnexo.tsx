@@ -5,6 +5,7 @@ import {
 } from "./documentosDados";
 import { Girador, IconeKit } from "./iconesKit";
 import { type EmpresaDoc } from "./documentosTela";
+import { fraseSaiuDe, type SaiuDe } from "./matriz";
 import { Campo, Janela, Selo, type TomSelo } from "./pecasKit";
 // emissao/validade sao DATAS PURAS do papel que o orgao emitiu: fmtDataPura nao passa por fuso.
 import { fmtCompetencia, fmtDataPura } from "./tempo";
@@ -65,9 +66,7 @@ const MOTIVO_CORRIGIR_FOLHA = "Escolha a empresa certa e salve. A troca fica reg
 
 type RespostaSalvar = {
   documento?: string; entidade_id?: number; entidade?: string; tipo?: string; validade?: string; competencia?: string; leitura?: string;
-  /** a folha do DP que estava anexada em outro mês ou em outra empresa (`entidade`): um arquivo vale num lugar só, e
-   *  aquele volta a faltar */
-  saiu_de?: { competencia: string; entidade: string | null } | null;
+  saiu_de?: SaiuDe | null;
 };
 /** O que foi salvo, para a pagina reler e marcar a linha ("Salva agora"). A pagina pode devolver um complemento da
  *  mensagem da ficha (Documentos: "Fora de A renovar agora e da cobrança de amanhã."). */
@@ -275,7 +274,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
         mensagem = `Salva: ${r.entidade} · ${ROTULO_TIPO[r.tipo ?? ""] ?? r.tipo} · válida até ${fmtDataPura(r.validade ?? "")}`
           + (r.leitura === "manual" ? " · informada manualmente" : "");
       }
-      if (r.saiu_de) mensagem += `. Este arquivo saiu de ${r.saiu_de.entidade ? `${r.saiu_de.entidade}, ` : ""}${fmtCompetencia(r.saiu_de.competencia)}`;
+      if (r.saiu_de) mensagem += `. ${fraseSaiuDe(r.saiu_de)}`;
       atualizar(f.id, { estado: "gravada", mensagem });
       falar(mensagem);
       if (focarProxima) {

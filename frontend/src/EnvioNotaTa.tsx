@@ -14,7 +14,7 @@ import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import type { Mensagem as Flutuante } from "./mensagemFlutuante";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
-import type { EmpresaDoc } from "./matriz";
+import { fraseSaiuDe, type EmpresaDoc, type SaiuDe } from "./matriz";
 import type { Metade } from "./medicao";
 import { Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, Nota, Pares, Rodape,
          Soltar, Tirar, type Par } from "./medicaoKit";
@@ -455,15 +455,20 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     if (!f) return;
     const fd = new FormData();
     fd.append("arquivo", f);
+    setAviso("");
     await agir(async () => {
+      let saiuDe: SaiuDe | null | undefined;
       if (acao.tipo === "regularidade") {
         fd.append("entidade_id", String(acao.entidadeId));
-        await apiForm("/api/documentos/regularidades", fd);
+        saiuDe = (await apiForm<{ saiu_de?: SaiuDe | null }>("/api/documentos/regularidades", fd)).saiu_de;
       } else if (acao.tipo === "frc") {
         fd.append("tipo_doc", "fatura");
         await apiForm(`/api/medicoes/${acao.medicaoId}/notas`, fd);
       }
-      await depoisDeAnexar();
+      try { await depoisDeAnexar(); } finally {
+        // junto do "Os anexos foram alterados…" que a releitura pode ter posto; e mesmo que ela falhe: a folha ja' saiu
+        if (saiuDe) { const frase = `${fraseSaiuDe(saiuDe)}.`; setAviso(a => (a ? `${frase} ${a}` : frase)); }
+      }
     });
   }
 
