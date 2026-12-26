@@ -1204,6 +1204,8 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel, avisos) -> None:
     chaves_novas = {linhas[i]["chave_cadastro"] for i in novas}
     avisos += [f"{nome}: {texto}" for chaves, texto in correcao_aditivo.datas_diferentes(linhas, sai)
                if chaves_novas & set(chaves)]
+    avisos += [f"{nome}: {texto}" for chave, texto in correcao_aditivo.datas_de_outro_termo(linhas, sai)
+               if chave in chaves_novas]
     for inst in fila:
         rotulo = f"{nome}/{inst['chave']}"
         if inst["tipo"] in TIPOS_ADITIVO:

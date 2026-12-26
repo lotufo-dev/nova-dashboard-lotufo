@@ -62,14 +62,44 @@ def _acima(linhas: list[dict]) -> list[list[int]]:
     return acima
 
 
+def _relancados(linhas: list[dict], acima: list[list[int]]) -> list[list[int]]:
+    """De cada linha, as que sao o mesmo termo assinado que ela (`mesmo_termo`, passo a passo na cadeia), do lancamento
+    mais novo ao mais antigo: a mesma lista para todas as do termo."""
+    grupo = [[i] for i in range(len(linhas))]
+    for i, x in enumerate(linhas):
+        for k in acima[i]:
+            if mesmo_termo(x, linhas[k]):
+                _junta(grupo, i, k)
+    return grupo
+
+
+def _junta(grupo: list[list[int]], novo: int, antigo: int) -> None:
+    if grupo[novo] is not grupo[antigo]:
+        juntos = [*grupo[novo], *grupo[antigo]]
+        for k in juntos:
+            grupo[k] = juntos
+
+
+def _retifica(grupo: list[list[int]], acima: list[list[int]], a: int, b: int) -> bool:
+    """`a` e' de um termo que corrige o termo de `b`, em qualquer lancamento dele, e o contrario nao acontece."""
+    def corrige(x: int, y: int) -> bool:
+        return any(k in grupo[y] for k in acima[x])
+    return grupo[a] is not grupo[b] and corrige(a, b) and not corrige(b, a)
+
+
 def resolver(linhas: list[dict]) -> tuple[list[set], list[dict]]:
     """`linhas`: os aditivos do contrato na ordem em que foram gravados. Devolve, na mesma ordem, os campos que cada um
     perdeu para uma correcao, e os conflitos: duas correcoes do mesmo campo, a partir do mesmo termo, em que nenhuma
     corrige a outra. No conflito vale a gravada por ultimo, como se corrigisse a anterior.
 
+    A data que outro termo assinado mudou e' a dele: relancar o termo antigo, antes ou depois, nao a traz de volta e nao
+    e' conflito (`datas_de_outro_termo` avisa). No valor e' conflito: o retrato do lancamento (`valor_novo_centavos`)
+    conta com o valor que ele traz.
+
     O valor de reajuste e' a excecao: quem conta e' o motor do reajuste (`reajuste.aditivo_de_reajuste`), que so' le' a
     correcao direta. Ele so' sai pela correcao direta, e o resto vira conflito."""
     acima = _acima(linhas)
+    grupo = _relancados(linhas, acima)
     sai: list[set] = [set() for _ in linhas]
     conflitos = []
 
@@ -93,10 +123,13 @@ def resolver(linhas: list[dict]) -> tuple[list[set], list[dict]]:
                     continue
                 if not substitui(x, linhas[j], campo):
                     continue
+                if campo != VALOR and _retifica(grupo, acima, j, i):
+                    sai[i].add(campo)
+                    continue
                 saiu = tira(i, j, campo)
                 if saiu:
                     vivos.remove(j)
-                if j not in acima[i] or not saiu:
+                if not saiu or (j not in acima[i] and (campo == VALOR or not _retifica(grupo, acima, i, j))):
                     conflitos.append({"campo": campo, "novo": i, "outro": j, "origem": origem,
                                       "acima": j in acima[i]})
             if campo not in sai[i]:
@@ -127,23 +160,12 @@ def _repete(x: dict, y: dict) -> bool:
 def agrupar(linhas: list[dict]) -> list[list[dict]]:
     """Os lancamentos (`sem_o_corrigido`, na ordem em que foram gravados) juntos por termo assinado, do mais novo ao mais
     antigo: a correcao com o termo que corrige (`mesmo_termo`) e o repetido sem `corrige` (`_repete`)."""
-    por_chave = {a["chave_cadastro"]: i for i, a in enumerate(linhas) if a["chave_cadastro"]}
-    grupo = {i: [i] for i in range(len(linhas))}
-
-    def junta(novo: int, antigo: int) -> None:
-        if grupo[novo] is not grupo[antigo]:
-            juntos = [*grupo[novo], *grupo[antigo]]
-            for k in juntos:
-                grupo[k] = juntos
-    for i, x in enumerate(linhas):
-        for chave in x["acima"]:
-            if mesmo_termo(x, linhas[por_chave[chave]]):
-                junta(i, por_chave[chave])
+    grupo = _relancados(linhas, _acima(linhas))
     for i, x in enumerate(linhas):
         for k in range(i):
             if _repete(x, linhas[k]):
-                junta(i, k)
-    return [[linhas[k] for k in g] for i, g in grupo.items() if g[0] == i]
+                _junta(grupo, i, k)
+    return [[linhas[k] for k in g] for i, g in enumerate(grupo) if g[0] == i]
 
 
 def que_descreve(juntos: list[dict]) -> dict:
@@ -176,6 +198,34 @@ def datas_diferentes(linhas: list[dict], sai: list[set]) -> list[tuple[list[str]
                                 f"{vale[8:10]}/{vale[5:7]}/{vale[:4]}. Confira com o termo assinado: a correção repete a "
                                 "data dele, e não a do dia do lançamento; para mudar a data, repete também tudo o que o "
                                 "termo traz (valor e prazos)"))
+    return out
+
+
+def datas_de_outro_termo(linhas: list[dict], sai: list[set]) -> list[tuple[str, str]]:
+    """(chave, aviso) do termo relancado que se cruza com outro termo assinado que o corrige: a data nova que ele traz e
+    nao vale, porque vale a do outro, e o `corrige` que aponta o outro e tira o que ele dizia."""
+    acima, out = _acima(linhas), []
+    grupo = _relancados(linhas, acima)
+    for i, x in enumerate(linhas):
+        antes = [k for k in acima[i] if k in grupo[i]]
+        if x["cancelado_em"] or not antes:
+            continue
+        chave = x["chave_cadastro"]
+        for campo in [c for c in CAMPOS if c != VALOR and c in sai[i] and x[c] not in {linhas[k][c] for k in antes}]:
+            vale = next((j for j, y in enumerate(linhas) if y[campo] and campo not in sai[j] and not y["cancelado_em"]
+                         and i not in acima[j] and _retifica(grupo, acima, j, i)), None)
+            if vale is not None:
+                outro = linhas[vale]["chave_cadastro"]
+                out.append((chave, f"{chave} traz {CAMPOS[campo]} diferente, mas vale o de {outro}, que é outro termo e "
+                                   f"corrige essa data. Se o erro está em {outro}, registre a correção dele (corrige: "
+                                   f"{outro}), com o número de {outro}"))
+        for j in acima[i][:acima[i].index(antes[0])]:
+            perdeu = [CAMPOS[c] for c in CAMPOS if c in sai[j] and traz(x, c) and traz(linhas[j], c)]
+            if perdeu:
+                outro, este = linhas[j]["chave_cadastro"], linhas[antes[0]]["chave_cadastro"]
+                out.append((chave, f"{chave} tem o número de {este} e corrige {outro}, que é outro termo: deixa de valer o "
+                                   f"que {outro} diz ({' e '.join(perdeu)}). Se {outro} está certo e {chave} ainda não foi "
+                                   f"aplicado, use corrige: {este}"))
     return out
 
 
@@ -224,9 +274,17 @@ def pela_diferenca(linhas: list[dict], sai: list[set]) -> list[int]:
             and (k := _com_valor_abaixo(linhas, i)) is not None and linhas[k][VALOR] > 0]
 
 
+def _valor_de_outro_termo(linhas: list[dict], outro: int, relancado: int, campo: str) -> bool:
+    acima = _acima(linhas)
+    return campo == VALOR and _retifica(_relancados(linhas, acima), acima, outro, relancado)
+
+
 def recusa(linhas: list[dict], c: dict) -> str:
     """O conflito dito a quem esta' gravando a correcao `novo`."""
     outro, origem = linhas[c["outro"]]["chave_cadastro"], linhas[c["origem"]]["chave_cadastro"]
+    if _valor_de_outro_termo(linhas, c["outro"], c["novo"], c["campo"]):
+        return (f"{outro} é outro termo e já mudou o valor de {linhas[c['novo']]['corrige_chave']}; tire o valor desta "
+                f"correção. Se o erro está no valor de {outro}, registre a correção dele, com o número de {outro}")
     if c["acima"]:
         return f"{CAMPOS[c['campo']]} que vale é o de {outro}; corrija esse termo (corrige: {outro})"
     return f"{outro} já corrige {CAMPOS[c['campo']]} de {origem}; corrija a correção (corrige: {outro})"
@@ -238,6 +296,11 @@ def aviso(linhas: list[dict], c: dict) -> str:
     if c["acima"]:
         return (f"{novo} corrige {linhas[c['novo']]['corrige_chave']}, e {CAMPOS[c['campo']]} que vale é o de {outro}: "
                 f"os dois contam. Se {novo} ainda não foi aplicado, use corrige: {outro}")
+    for este, dele in ((c["novo"], c["outro"]), (c["outro"], c["novo"])):
+        if _valor_de_outro_termo(linhas, dele, este, c["campo"]):
+            este, dele = linhas[este]["chave_cadastro"], linhas[dele]["chave_cadastro"]
+            return (f"{dele} é outro termo e muda o valor que {este} também traz; vale o gravado por último. Se {este} "
+                    f"ainda não foi aplicado, tire o valor dele")
     return (f"{outro} e {novo} corrigem {CAMPOS[c['campo']]} de {linhas[c['origem']]['chave_cadastro']}; vale a gravada "
             f"por último. Se {novo} ainda não foi aplicado, a correção da correção corrige a correção "
             f"(corrige: {outro})")

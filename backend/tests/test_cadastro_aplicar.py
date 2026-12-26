@@ -3216,3 +3216,59 @@ def test_apostilamento_que_retifica_um_aditivo_e_outro_documento(conn, numero):
     assert carta[0] == CARTA_3 and len(carta) == 2
     assert "termo de apostilamento" in carta[1] and "15/09/2026" in carta[1]
     assert numero is not None or "1º termo de apostilamento n.º s/n" in carta[1]
+
+
+TA_3_CERTO = {**TA_3, "chave": "ta-3-ret", "corrige": "ta-3", "delta_valor_centavos": 5_01}
+
+
+def _prazos_valor_e_carta(conn):
+    v = contratos_mod.vigente(conn, 1)
+    return (v["execucao_fim_vigente"], v["vigencia_fim_vigente"],
+            v["valor_vigente_centavos"] - _contrato()["valor_original_centavos"], _carta(conn))
+
+
+@pytest.mark.parametrize("numero", ["019/2024/01/03", None])
+@pytest.mark.parametrize("etapas", [
+    [["ta-3", "ta-4"], ["ta-3", "ta-4", "ta-3-ret"]],        # o 3º relancado depois de o 4º mudar a execucao dele
+    [["ta-3", "ta-3-ret"], ["ta-3", "ta-3-ret", "ta-4"]],    # o 4º, com `corrige` no lancamento antigo do 3º
+    [["ta-3", "ta-4", "ta-3-ret"]]])                         # de uma vez, num banco novo
+def test_termo_relancado_fica_com_a_data_que_outro_termo_ja_mudou(conn, etapas, numero):
+    insts = {i["chave"]: i for i in (TA_3, TA_4, {**TA_3_CERTO, "numero": numero})}
+    for etapa in etapas:
+        avisos = cadastro_aplicar.aplicar(conn, 1, _inst([insts[k] for k in etapa]))["avisos"]
+    assert _prazos_valor_e_carta(conn) == ("2027-05-30", "2027-06-28", 5_01, [
+        CARTA_3, "O 4º termo aditivo n.º 019/2024/01/04 foi assinado em 15/09/2026, com término da execução em 30/05/2027."])
+    assert [a for a in avisos if "ta-3" in a] == []
+
+
+def test_termo_relancado_com_outra_data_avisa_que_vale_a_do_outro_termo(conn):
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4]))
+    ret = {**TA_3_CERTO, "nova_execucao_fim": "2027-04-15"}
+    avisos = cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4, ret]))["avisos"]
+    assert ["o fim da execução" in a and "vale o de ta-4" in a for a in avisos if "ta-3-ret" in a] == [True]
+    assert contratos_mod.vigente(conn, 1)["execucao_fim_vigente"] == "2027-05-30"
+    # ja' gravada, so' o validar repete; e o 4º se corrige com o numero dele
+    acerto = {**TA_4, "chave": "ta-4-ret", "corrige": "ta-4", "nova_execucao_fim": "2027-04-15"}
+    assert [a for a in cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4, ret, acerto]))["avisos"] if "ta-" in a] == []
+    assert _prazos_valor_e_carta(conn)[0] == "2027-04-15" and len(_carta(conn)) == 2
+
+
+def test_termo_relancado_que_corrige_o_outro_termo_avisa_qual_corrige_usar(conn):
+    avisos = cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4, {**TA_3_CERTO, "corrige": "ta-4"}]))["avisos"]
+    assert ["ta-4, que é outro termo" in a and "use corrige: ta-3" in a for a in avisos if "ta-3-ret" in a] == [True]
+
+
+def test_valor_que_outro_termo_ja_mudou_nao_volta_pelo_termo_relancado(conn):
+    """O valor se recusa em vez de ignorar: a mensagem diz para tirar o valor, e nao para corrigir o outro termo."""
+    outro = {**TA_4, "tipo": "aditivo_misto", "natureza": "execucao", "delta_valor_centavos": 9_03}
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, outro]))
+    with pytest.raises(ValueError, match="ta-4 é outro termo e já mudou o valor de ta-3; tire o valor desta correção"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, outro, TA_3_CERTO]))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == _contrato()["valor_original_centavos"] + 9_03
+
+
+def test_terceiro_termo_que_muda_a_mesma_data_continua_corrigindo_o_segundo(conn):
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4]))
+    quinto = {**TA_4, "chave": "ta-5", "numero": "019/2024/01/05", "data": "2026-10-10"}
+    with pytest.raises(ValueError, match=r"corrija a correção \(corrige: ta-4\)"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4, quinto]))
