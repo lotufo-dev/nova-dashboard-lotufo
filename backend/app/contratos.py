@@ -94,33 +94,63 @@ def aditivos_que_valem(conn: sqlite3.Connection, contrato_id: int, corretor: dic
     valor do misto fica. Numa cadeia (TA3 corrige TA2, que corrige TA1) vale o ultimo que diz cada coisa. A conta e' a de
     `correcao_aditivo.resolver`; a do valor de reajuste e' a mesma do motor (`reajuste.aditivo_de_reajuste`).
 
-    A linha fica, para quem conta os termos: `substituido` diz que a correcao levou tudo o que ela trazia,
-    `prazo_substituido` que levou alguma data, e `mesmo_termo` que a correcao tem o mesmo numero (acerto de digitacao,
-    nao um termo a mais). `corretor`: o aditivo ainda nao gravado, para o retrato do valor anterior partir do contrato
-    sem o que ele corrige."""
+    A linha fica: `trazia` sao os campos que ela tinha e `corrigido` os que a correcao levou. `corretor`: o aditivo
+    ainda nao gravado, para o retrato do valor anterior partir do contrato sem o que ele corrige."""
     linhas = [dict(r) for r in conn.execute(
         "SELECT * FROM aditivos WHERE contrato_id=? AND status='assinado' ORDER BY id", (contrato_id,))]
-    todos = [*linhas, *([{"cancelado_em": None, **corretor}] if corretor else [])]
-    saiu, _ = correcao_aditivo.resolver(todos)
-    por_chave = {a["chave_cadastro"]: a for a in linhas if a["chave_cadastro"]}
-    mesmo = set()
-    for x in todos:
-        if x["cancelado_em"]:
-            continue
-        alvo, vistos = por_chave.get(x["corrige_chave"]), set()
-        while alvo is not None and alvo is not x and alvo["id"] not in vistos:
-            vistos.add(alvo["id"])
-            if str(x["numero"] or "").strip() == str(alvo["numero"] or "").strip():
-                mesmo.add(alvo["id"])
-            alvo = por_chave.get(alvo["corrige_chave"])
+    saiu, _ = correcao_aditivo.resolver([*linhas, *([{"cancelado_em": None, **corretor}] if corretor else [])])
     for a, perdeu in zip(linhas, saiu):
-        trazia = {k for k in correcao_aditivo.CAMPOS if a[k]}
-        for k in trazia & perdeu:
+        a["trazia"] = [k for k in correcao_aditivo.CAMPOS if correcao_aditivo.traz(a, k)]
+        a["corrigido"] = [k for k in a["trazia"] if k in perdeu]
+        for k in a["corrigido"]:
             a[k] = 0 if k == correcao_aditivo.VALOR else None
-        a["substituido"] = bool(trazia) and trazia <= perdeu
-        a["prazo_substituido"] = bool((trazia & perdeu) - {correcao_aditivo.VALOR})
-        a["mesmo_termo"] = a["id"] in mesmo
     return sorted(linhas, key=lambda a: (a["data_assinatura"] or "", a["id"]))
+
+
+def termos_que_valem(conn: sqlite3.Connection, contrato_id: int) -> list[dict]:
+    """Um item por termo assinado, para quem conta ou cita os termos (a carta de prazo, a curva, a contagem da obra). A
+    correcao com o mesmo numero e' o mesmo termo lancado de novo: os dois viram um item so', com os dados da correcao e,
+    do corrigido, os campos que ela nao trouxe. A correcao com numero proprio e' outro termo, e os dois ficam.
+
+    `ids` e `chaves`: as linhas que formam o termo. `de_prazo`: trouxe alguma data, ainda que outro termo a tenha
+    corrigido. `corrigido_por_outro`: ha' termo que corrige este, no todo ou em parte. `substituido`: outro termo levou
+    tudo o que ele trazia. `anulado`: o valor foi anulado e nao sobrou data."""
+    linhas = aditivos_que_valem(conn, contrato_id)
+    por_chave = {a["chave_cadastro"]: a for a in linhas if a["chave_cadastro"]}
+    grupo = {a["id"]: [a] for a in linhas}               # o termo de cada linha, do lancamento mais novo ao mais antigo
+    for x in sorted(linhas, key=lambda a: a["id"]):
+        alvo, vistos = por_chave.get(x["corrige_chave"]), {x["id"]}
+        while alvo is not None and alvo["id"] not in vistos:
+            vistos.add(alvo["id"])
+            if grupo[alvo["id"]] is not grupo[x["id"]] and correcao_aditivo.mesmo_termo(x, alvo):
+                junto = [*grupo[x["id"]], *grupo[alvo["id"]]]
+                for a in junto:
+                    grupo[a["id"]] = junto
+            alvo = por_chave.get(alvo["corrige_chave"])
+    termos = []
+    for a in linhas:
+        juntos = grupo[a["id"]]
+        # quem so' anula o valor nao descreve o termo: a data e o numero citados sao os do lancamento anterior
+        if a is not next((x for x in juntos if not correcao_aditivo.anula_valor(x)), juntos[0]):
+            continue
+        com_valor = next((x for x in juntos if x[correcao_aditivo.VALOR]), None)
+        t = {**a, "ids": [x["id"] for x in juntos], "chaves": [x["chave_cadastro"] for x in juntos],
+             "de_prazo": any({"nova_execucao_fim", "nova_vigencia_fim"} & set(x["trazia"]) for x in juntos),
+             "ordinal": next((x["ordinal"] for x in juntos if x["ordinal"]), None)}
+        for k in ("nova_execucao_fim", "nova_vigencia_fim"):
+            t[k] = next((x[k] for x in juntos if x[k]), None)
+        t[correcao_aditivo.VALOR] = sum(x[correcao_aditivo.VALOR] for x in juntos)
+        if com_valor is not None:
+            t["natureza"], t["tipo"] = com_valor["natureza"], com_valor["tipo"]
+        elif t["natureza"] is None:
+            t["natureza"] = next((x["natureza"] for x in juntos if x["natureza"]), None)
+        t["corrigido_por_outro"] = any(x["corrige_chave"] and x["corrige_chave"] in t["chaves"] and x["id"] not in t["ids"]
+                                       and not x["cancelado_em"] for x in linhas)
+        sobrou = com_valor is not None or t["nova_execucao_fim"] or t["nova_vigencia_fim"]
+        t["anulado"] = not sobrou and any(correcao_aditivo.anula_valor(x) and not x["corrigido"] for x in juntos)
+        t["substituido"] = not sobrou and not t["anulado"] and any(x["trazia"] for x in juntos)
+        termos.append(t)
+    return termos
 
 
 def vigente(conn: sqlite3.Connection, contrato_id: int, corretor: dict | None = None) -> dict:

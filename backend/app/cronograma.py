@@ -175,7 +175,7 @@ def curva_comparativa(conn: sqlite3.Connection, contrato_id: int) -> dict:
     anteriores a ultima versao da linha do tempo cujo documento e' aditivo, carta ou curva do SMO. A vigente quase
     nunca e' essa versao (a carga de 04/09/2026 e as versoes manuais vem depois dos documentos), por isso nao
     se tira simplesmente a ultima. None sem repactuacao ou sem nada antes dela.
-    `aditivos`: uma marca por aditivo ASSINADO, nao cancelado e nao substituido por correcao do contrato, no mes da assinatura, com o nome do
+    `aditivos`: uma marca por aditivo ASSINADO, nao cancelado e nao substituido por correcao (`contratos.termos_que_valem`), no mes da assinatura, com o nome do
     termo ("3º TA", com a regra de ordinal da carta de prazo; sem ordinal, o numero; sem numero, "Termo aditivo"). Apostilamento nao e' aditivo e nao leva marca."""
     vs = [v for v in versoes(conn, contrato_id) if v["superada_em"] is None]    # issue #395: a superada nao conta
     repactuacoes = [v for v in vs if v["origem_documento"] in ORIGENS_DE_REPACTUACAO]
@@ -184,8 +184,8 @@ def curva_comparativa(conn: sqlite3.Connection, contrato_id: int) -> dict:
         efetivo = previsto_efetivo(conn, contrato_id, antes_da_versao=repactuacoes[-1]["numero"])
         anterior = [{"competencia": c, "previsto_centavos": v} for c, v in sorted(efetivo.items())]
     aditivos = []
-    for r in contratos.aditivos_que_valem(conn, contrato_id):
-        if (r["substituido"] or r["cancelado_em"] or not r["data_assinatura"]
+    for r in contratos.termos_que_valem(conn, contrato_id):
+        if (r["substituido"] or r["anulado"] or r["cancelado_em"] or not r["data_assinatura"]
                 or (r["forma"] or "termo_aditivo") != "termo_aditivo"):
             continue
         # mesma regra da carta de prazo (#261): o sufixo do numero manda, depois a coluna `ordinal`

@@ -426,3 +426,20 @@ def test_curva_marca_um_termo_so_quando_o_aditivo_foi_corrigido(conn, cid):
                      "VALUES (?, 'prazo', 0, ?, 'assinado', '2026-05-10', ?, 1, ?, ?)", (cid, fim, numero, chave, corrige))
     conn.commit()
     assert [a["nome"] for a in cronograma.curva_comparativa(conn, cid)["aditivos"]] == ["1º TA"]
+
+
+def test_curva_marca_um_termo_so_quando_so_o_valor_do_misto_foi_corrigido(conn, cid):
+    def marcas():
+        return [a["nome"] for a in cronograma.curva_comparativa(conn, cid)["aditivos"]]
+    for chave, tipo, delta, fim, corrige in (("ta-1", "misto", 50_00, "2027-03-30", None),
+                                             ("ta-1-ret", "valor", 5_01, None, "ta-1")):
+        conn.execute("INSERT INTO aditivos (contrato_id, tipo, delta_valor_centavos, nova_execucao_fim, status, natureza, "
+                     "data_assinatura, numero, ordinal, chave_cadastro, corrige_chave) VALUES (?, ?, ?, ?, 'assinado', "
+                     "'execucao', '2026-05-10', 'TA 1', 1, ?, ?)", (cid, tipo, delta, fim, chave, corrige))
+    conn.commit()
+    assert marcas() == ["1º TA"]
+    # anulado o valor, o termo fica pela data; sem data nenhuma, sai
+    conn.execute("UPDATE aditivos SET delta_valor_centavos=0 WHERE chave_cadastro='ta-1-ret'")
+    assert marcas() == ["1º TA"]
+    conn.execute("UPDATE aditivos SET tipo='valor', nova_execucao_fim=NULL WHERE chave_cadastro='ta-1'")
+    assert marcas() == []

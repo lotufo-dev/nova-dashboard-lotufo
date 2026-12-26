@@ -30,6 +30,11 @@ def mesmo_numero(x: dict, y: dict) -> bool:
     return bool(numero) and numero == str(y["numero"] or "").strip()
 
 
+def mesmo_termo(x: dict, y: dict) -> bool:
+    """A correcao `x` e' o termo `y` lancado de novo: o mesmo numero, ou nenhum dos dois com numero."""
+    return str(x["numero"] or "").strip() == str(y["numero"] or "").strip()
+
+
 def substitui(x: dict, y: dict, campo: str) -> bool:
     """A correcao `x` pode ficar no lugar de `y` neste campo. A data, sempre. O valor, dentro da mesma natureza (o de
     reajuste por outro de reajuste, o de execucao ou sem classificacao por outro de execucao) e, entre naturezas, so'

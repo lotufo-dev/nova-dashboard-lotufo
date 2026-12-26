@@ -45,12 +45,9 @@ def da_obra(conn: sqlite3.Connection, contrato_id: int, hoje: datetime.date | No
     hoje = hoje or tempo.hoje_local()
     v = contratos.vigente(conn, contrato_id)
     # TAs: assinados e nao cancelados, sem o de reajuste (valor corrigido por indice, nao termo do contrato) e sem o
-    # que outro aditivo corrige (`corrige_chave`), como `contratos.aditivos_que_valem` os descarta.
-    tas = conn.execute(
-        "SELECT COUNT(*) FROM aditivos a WHERE a.contrato_id=? AND a.status='assinado' AND a.cancelado_em IS NULL "
-        "AND COALESCE(a.natureza, '') <> 'reajuste' AND NOT EXISTS (SELECT 1 FROM aditivos x WHERE x.contrato_id=a.contrato_id "
-        "AND x.status='assinado' AND x.cancelado_em IS NULL AND x.corrige_chave = a.chave_cadastro)",
-        (contrato_id,)).fetchone()[0]
+    # que outro termo corrige; o termo lancado de novo com o mesmo numero conta uma vez (`contratos.termos_que_valem`).
+    tas = sum(1 for t in contratos.termos_que_valem(conn, contrato_id) if not t["cancelado_em"]
+              and t["natureza"] != "reajuste" and not t["corrigido_por_outro"] and not t["anulado"])
     base = (v.get("data_base") or "")[:7]
     cab = contratos.cabecalho(conn, contrato_id, hoje)
     # #661: so' o que e' da obra; a certidao e' da empresa e se resolve em Documentos. O painel "Prazo" so' le o fim
