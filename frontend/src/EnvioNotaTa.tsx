@@ -504,6 +504,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     // esta tela nao mostra o texto da carta: o gravado sem o campo do termo da' lugar ao padrao
     await api(`/api/protocolos/${pid}/montar`, { method: "POST",
       body: JSON.stringify({ refazer_texto: true, ...(dataCarta && dataCarta !== hojeLocal() ? { data: dataCarta } : {}) }) });
+    await recarregarEnvios();      // a situacao do envio na lista (bloqueado) muda com o pacote novo
     await carregar();
   });
 

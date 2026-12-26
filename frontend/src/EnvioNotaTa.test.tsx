@@ -623,6 +623,32 @@ describe("Envio da nota no kit", () => {
       .toEqual({ refazer_texto: true, data: "2026-12-14" });
   });
 
+  it("montar de novo relê a situação do envio: o bloqueio de antes sai sem recarregar a página", async () => {
+    let montada = false;
+    responder(det(), (caminho) => {
+      if (caminho === "/api/protocolos/7/montar") { montada = true; return { ok: true }; }
+      if (caminho !== "/api/notas/envio/7") return undefined;
+      return det({ pendencias: [], bloqueio: montada ? null : "As certidões escolhidas mudaram: monte o pacote de novo",
+        remontar: !montada, remontar_liberado: !montada,
+        carta: { oficio: "362/2026", paginas: ["Carta"], montado: true, assinado: true } });
+    });
+    const SOLTO: Envio = { ...PRONTO, familia: "mtpar" };
+    const PRESO: Envio = { ...SOLTO, situacao: "bloqueado", aviso: "Pacote com as certidões de antes: monte de novo" };
+    const props = { envios: [PRESO] } as Props;
+    const recarregarEnvios = vi.fn(async () => { props.envios = [montada ? SOLTO : PRESO]; desenhar(); });
+    const tela = () => (
+      <EnvioNotaTa envios={props.envios!} medicaoId={10} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={recarregarEnvios}
+        aoAnexarItem={() => {}} aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>
+        {(email, anexos) => <>{email}{anexos}</>}
+      </EnvioNotaTa>);
+    const r = render(tela());
+    const desenhar = () => r.rerender(tela());
+    expect(await screen.findByText("Envio bloqueado.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Montar novamente" }));
+    expect(await screen.findByRole("button", { name: "Enviar a nota" })).toBeTruthy();
+    expect(screen.queryByText("Envio bloqueado.")).toBeNull();
+  });
+
   it("#1090: montar de novo começa na data da última montagem, não em hoje", async () => {
     responder(det({ pendencias: [], remontar: true, situacao_protocolo: "montado",
       carta: { oficio: "362/2026", paginas: ["Carta"], data: "2026-12-14" } }));
