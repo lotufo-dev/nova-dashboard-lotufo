@@ -11,7 +11,8 @@ CAMPOS = {VALOR: "o valor", "nova_execucao_fim": "o fim da execução", "nova_vi
 def do_cadastro(inst: dict, tipo: str) -> dict:
     """O instrumento do YAML com os nomes das colunas de `aditivos`. `tipo`: o da coluna (`TIPOS_ADITIVO`)."""
     return {"chave_cadastro": inst["chave"], "corrige_chave": inst["corrige"], "tipo": tipo, "numero": inst["numero"],
-            "natureza": inst.get("natureza"), "data_assinatura": inst["data"], "cancelado_em": None, **{k: inst[k] for k in CAMPOS}}
+            "natureza": inst.get("natureza"),
+            "forma": "apostilamento" if inst["tipo"].startswith("apostilamento") else "termo_aditivo", "data_assinatura": inst["data"], "cancelado_em": None, **{k: inst[k] for k in CAMPOS}}
 
 
 def anula_valor(a: dict) -> bool:
@@ -101,8 +102,18 @@ def sem_o_corrigido(linhas: list[dict], sai: list[set]) -> list[dict]:
     return out
 
 
+def _repete(x: dict, y: dict) -> bool:
+    """O mesmo termo lancado duas vezes sem `corrige`: numero, data de assinatura e forma iguais, e os dois trazem prazo.
+    O acrescimo e o reajuste do mesmo termo sao gravados em dois lancamentos e continuam dois."""
+    return (mesmo_numero(x, y) and bool(x["data_assinatura"]) and x["data_assinatura"] == y["data_assinatura"]
+            and (x["forma"] or "termo_aditivo") == (y["forma"] or "termo_aditivo")
+            and (x["natureza"] == "reajuste") == (y["natureza"] == "reajuste")
+            and bool((set(x["trazia"]) & set(y["trazia"])) - {VALOR}))
+
+
 def agrupar(linhas: list[dict]) -> list[list[dict]]:
-    """Os lancamentos (na ordem em que foram gravados) juntos por termo assinado, do mais novo ao mais antigo."""
+    """Os lancamentos (`sem_o_corrigido`, na ordem em que foram gravados) juntos por termo assinado, do mais novo ao mais
+    antigo: a correcao com o termo que corrige (`mesmo_termo`) e o repetido sem `corrige` (`_repete`)."""
     por_chave = {a["chave_cadastro"]: i for i, a in enumerate(linhas) if a["chave_cadastro"]}
     grupo = {i: [i] for i in range(len(linhas))}
 
@@ -118,6 +129,10 @@ def agrupar(linhas: list[dict]) -> list[list[dict]]:
             if mesmo_termo(x, linhas[k]):
                 junta(i, k)
             k = por_chave.get(linhas[k]["corrige_chave"])
+    for i, x in enumerate(linhas):
+        for k in range(i):
+            if _repete(x, linhas[k]):
+                junta(i, k)
     return [[linhas[k] for k in g] for i, g in grupo.items() if g[0] == i]
 
 
@@ -142,12 +157,21 @@ def datas_diferentes(linhas: list[dict], sai: list[set]) -> list[tuple[list[str]
     for juntos in agrupar(sem_o_corrigido(linhas, sai)):
         com_data = [x for x in juntos if not anula_valor(x)]
         if len({x["data_assinatura"] for x in com_data}) > 1:
-            chaves, vale = [x["chave_cadastro"] for x in reversed(com_data)], que_descreve(juntos)["data_assinatura"]
+            # o aditivo assinado na tela nao tem chave: sai pelo numero
+            chaves = [str(x["chave_cadastro"] or x["numero"]) for x in reversed(com_data)]
+            vale = que_descreve(juntos)["data_assinatura"]
             out.append((chaves, f"{' e '.join(chaves)} são o mesmo termo com mais de uma data de assinatura; vale "
                                 f"{vale[8:10]}/{vale[5:7]}/{vale[:4]}. Confira com o termo assinado: a correção repete a "
                                 "data dele, e não a do dia do lançamento; para mudar a data, repete também tudo o que o "
                                 "termo traz (valor e prazos)"))
     return out
+
+
+def repetidos_que_somam(linhas: list[dict], sai: list[set]) -> list[list[str]]:
+    """As chaves dos lancamentos do mesmo termo, sem `corrige` entre eles, em que mais de um valor conta."""
+    grupos = [[x["chave_cadastro"] for x in reversed(juntos) if x[VALOR] and not x["corrige_chave"]]
+              for juntos in agrupar(sem_o_corrigido(linhas, sai))]
+    return [g for g in grupos if len(g) > 1]
 
 
 def valores_que_somam(linhas: list[dict], sai: list[set]) -> list[tuple[int, int]]:

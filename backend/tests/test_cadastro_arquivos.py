@@ -1717,3 +1717,16 @@ def test_correcao_com_outra_data_de_assinatura_avisa_a_que_vale(tmp_path):
     assert ["vale 20/11/2026" in a for a in avisos(ta, inteira)] == [True]
     # anular o valor nao diz a data do termo, e o termo com numero proprio e' outro
     assert avisos(ta, {**valor, "delta_valor": "0,00"}) == avisos(ta, {**valor, "numero": "TA 4"}) == []
+
+
+def test_dois_lancamentos_do_mesmo_termo_sem_corrige_avisam_que_os_valores_somam(tmp_path):
+    ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",
+          "natureza": "execucao", "nova_execucao_fim": "2027-06-30"}
+    certo = {**ta, "chave": "ta-03-ret", "delta_valor": "500,01"}
+    zero = {"chave": "ta-03-zero", "tipo": "aditivo_valor", "data": "2026-10-05", "numero": "TA 3", "corrige": "ta-03",
+            "delta_valor": "0,00", "natureza": "execucao"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "ta-03" in a]
+    assert ["ta-03 e ta-03-ret" in a and "os valores somam" in a for a in avisos(ta, certo)] == [True]
+    assert avisos(ta, {**certo, "corrige": "ta-03"}) == avisos(ta, certo, zero) == []
