@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   acoesPorArea, agruparSequencias, areaDaAcao, campoDoErroDeUsuario, contagemCadastro, contagemConferencia, contagemMonitoramento,
   contatoTecnico, diaCurto, diaHora, filtrarEnvios, grupoInicial, gruposVisiveis, linhasDoGrupo, objetoDaCorrecaoDeNota,
-  pendenciasAgrupadas, porObra, rotaDoObjeto, rotuloAcao, textoDaObra, usuariosOrdenados,
+  pendenciasAgrupadas, porObra, rotaDoObjeto, rotuloAcao, rotuloObjeto, textoDaObra, usuariosOrdenados,
   type Conferencia, type Envio, type Evento, type Servico, type Usuario,
 } from "./administracao";
 
@@ -169,6 +169,8 @@ describe("administração", () => {
     expect(rotuloAcao("pleito.curva_s")).toBe("Curva S do pleito gerada");          // issue #293
     expect(rotuloAcao("pleito.curva_s_removida")).toBe("Curva S do pleito retirada");
     expect(rotuloAcao("medicao.valor_atestado")).toBe("Atestado alterado");
+    expect(rotuloAcao("medicao.boletim_contrato_por_ocr")).toBe("Boletim com contrato de outra obra lido por OCR");
+    expect(rotuloObjeto("boletim", "7")).toBe("Boletim da medição 7");
     expect(rotuloAcao("envio.liberar")).toBe("Envio liberado à mão");
     expect(rotuloAcao("siga.vinculo")).toBe("Processo do SIGA ligado ao protocolo ou à medição");   // #327, #328
     expect(rotuloAcao("protocolo.siga")).toBe("Link do SIGA registrado");

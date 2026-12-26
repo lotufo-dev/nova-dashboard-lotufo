@@ -1243,6 +1243,41 @@ def test_boletim_de_outra_obra_registrado_diz_de_quem_e_e_nao_e_comparado_com_o_
     assert na_pagina(outra)[0] is None
 
 
+@pytest.mark.parametrize("contrato", ["082/2025", "001/2026"], ids=["outra_obra", "desta_obra"])
+def test_boletim_so_imagem_registrado_guarda_o_contrato_que_o_ocr_leu(client_admin, monkeypatch, contrato):
+    """A capa e' so' imagem: o contrato de outra obra lido por OCR vai para a confirmacao, a pagina e a auditoria do
+    registro, dito como leitura por OCR (um digito mal lido nao vira certeza). O registro nao roda o OCR de novo."""
+    import json
+    import pathlib
+    from app import db, leitura_pdf
+    texto = (pathlib.Path(__file__).parent / "fixtures" / "smo" / "capa-texto-aprovada.txt").read_text(encoding="utf-8")
+    _capa_lida(monkeypatch, paginas=["", ""])
+    ocr = texto.replace(": 000/2025 -", f": {contrato} -").split("SINFRA - Secretaria de Estado de Infraestrutura e Logística\n")
+    monkeypatch.setattr(leitura_pdf, "paginas_por_ocr_com_limite", lambda pdf: ocr)
+    cid = _contrato(client_admin)
+    exe = _inserir_medicao(cid, 7, "execucao", "planilha_enviada", 1_200_000_01)
+    corpo = [_ler_capa(client_admin, exe).json() for _ in range(2)][-1]
+    conn = db.get_conn()                # ler nao e' lancamento da medicao (Resumo) nem impede desfazer o envio por fora
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE entidade='medicao'").fetchone()[0] == 0
+    conn.close()
+    lido = "traz o contrato 82/2025, e o desta obra é o 1/2026"
+    outra = contrato == "082/2025"
+    if outra:
+        assert (corpo["lido"], corpo["campos"]) == (False, {})
+        assert corpo["avisos"] == [f"Confira se este boletim é desta obra: a capa, lida por OCR, {lido}. Se o PDF for o "
+                                   "certo, digite os valores"]
+    assert len(_auditoria("medicao.boletim_contrato_por_ocr")) == int(outra)       # a mesma leitura repetida nao duplica
+    monkeypatch.setattr(leitura_pdf, "paginas_por_ocr_com_limite", lambda pdf: pytest.fail("o registro nao roda OCR"))
+    r = _boletim_da_7a(client_admin, exe, valor="1.200.000,01")
+    assert r.status_code == 201, r.text
+    frase = f"A capa deste boletim, lida por OCR, {lido}" if outra else None
+    assert r.json()["outra_obra"] == frase
+    assert client_admin.get(f"/api/medicoes/{exe}").json()["capa_outra_obra"] == frase
+    gravado = json.loads(_auditoria("medicao.valor_atestado")[-1][1])["boletim"]
+    assert gravado.get("contrato_nao_conferido") == (f"A capa, lida por OCR, {lido}" if outra else None)
+    assert (gravado.get("contrato_da_capa"), gravado.get("contrato_por_ocr")) == (("82/2025", True) if outra else (None, None))
+
+
 def test_capa_de_outra_obra_nao_aprovada_tambem_diz_que_e_de_outra_obra(client_admin, monkeypatch):
     import pathlib
     texto = (pathlib.Path(__file__).parent / "fixtures" / "smo" / "capa-texto-aprovada.txt").read_text(encoding="utf-8")
