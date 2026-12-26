@@ -489,10 +489,11 @@ def _medicao_do_pdf(conn, ids: list[int], lida: dict, total: int) -> tuple[int |
 
 
 def _ja_anexado(conn, sha: str, ids: list[int]):
-    """O documento de mesmo conteudo ja' anexado a uma das medicoes `ids`, ou None."""
+    """O PDF de mesmo conteudo ja' anexado como nota (ou fatura) a uma das medicoes `ids`, ou None. O que esta' como
+    documento do orgao segue o caminho da nota, que o troca (`notas._gravar_documento`)."""
     if not ids:
         return None
-    return conn.execute("SELECT id, medicao_id FROM medicao_documentos WHERE item_id=? AND medicao_id IN "
+    return conn.execute("SELECT id, medicao_id FROM medicao_documentos WHERE item_id=? AND tipo_doc<>'evidencia_orgao' AND medicao_id IN "
                         f"({','.join('?' * len(ids))}) ORDER BY id LIMIT 1", (sha, *ids)).fetchone()
 
 

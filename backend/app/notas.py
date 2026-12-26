@@ -219,9 +219,23 @@ def _gravar_documento(conn, usuario, medicao_id, caminho: str, sha: str, tamanho
     if ok:
         ent = _entidade_por_cnpj(conn, lida["prestador_cnpj"])
         consorciada = (ent["nome"] if ent and ent["papel"] == "consorciada" else None)
-    ja = conn.execute("SELECT id, leitura, frc_id FROM medicao_documentos WHERE medicao_id=? AND item_id=?",
+    ja = conn.execute("SELECT id, tipo_doc, nome, leitura, frc_id FROM medicao_documentos WHERE medicao_id=? AND item_id=?",
                       (medicao_id, sha)).fetchone()
     if ja:
+        # O mesmo PDF solto antes no lugar errado passa a ser o que a pessoa diz agora: o documento do orgao vira nota ou
+        # fatura; a nota sem leitura vira a fatura (ja' conferida por `frc.para_assinar`); a fatura so' vira nota se for
+        # lida como nota. A nota lida (ou digitada) nao muda.
+        eh_nota = bool(ja["leitura"] and json.loads(ja["leitura"]).get("ok")) or conn.execute(
+            "SELECT 1 FROM notas_fiscais WHERE documento_id=?", (ja["id"],)).fetchone() is not None
+        trocou = ja["tipo_doc"] != tipo_doc and (
+            ja["tipo_doc"] == "evidencia_orgao" or (ja["tipo_doc"], tipo_doc) == ("nfs", "fatura") and not eh_nota
+            or (ja["tipo_doc"], tipo_doc) == ("fatura", "nfs") and ok)
+        if trocou:
+            conn.execute("UPDATE medicao_documentos SET tipo_doc=?, nome=?, arquivo=? WHERE id=?",
+                         (tipo_doc, nome[-200:], caminho, ja["id"]))
+            auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", medicao_id,
+                                {"documento_id": ja["id"], "tipo_doc": ja["tipo_doc"], "nome": ja["nome"]},
+                                {"documento_id": ja["id"], "tipo_doc": tipo_doc, "nome": nome[-200:]})
         # Revisor adversarial na PR #179: a assinada arrastada de novo, ja' conferida pelo texto contra a FRC vigente
         # (frc.para_assinar), passa a valer por ela (anexo sem vinculo, de antes da migracao 038, ou de uma versao
         # que o texto mostra ser igual a' vigente).
@@ -238,7 +252,7 @@ def _gravar_documento(conn, usuario, medicao_id, caminho: str, sha: str, tamanho
                          "consorciada=COALESCE(?, consorciada), municipio=COALESCE(?, municipio) WHERE id=?",
                          (leitura, str(lida["numero"]) if ok else None, consorciada,
                           lida.get("municipio") if ok else None, ja["id"]))
-        return ja["id"], True
+        return ja["id"], not trocou
     cur = conn.execute(
         "INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, consorciada, municipio, "
         "item_id, arquivo, sha256, tamanho, leitura, frc_id) VALUES (?,'operacao',?,?,?,?,?,?,?,?,?,?,?)",

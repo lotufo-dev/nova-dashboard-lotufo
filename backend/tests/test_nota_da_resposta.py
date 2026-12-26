@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from app import (db, espelho, espelhos, frc, leitura_nfse, medicoes, notas, notas_envio, protocolo, respostas_orgao,
+from app import (arquivos, db, espelho, espelhos, frc, leitura_nfse, medicoes, notas, notas_envio, protocolo, respostas_orgao,
                  sino, sincronizacao_rm)
 from tests import ficticios
 from tests.test_notas import PDF, _nota_como, _texto, conn, integra, usuario  # noqa: F401
@@ -53,6 +53,21 @@ def _estado(conn, mid):
 
 
 # --- a resposta com o PDF ----------------------------------------------------------------------------------------
+
+def test_pdf_da_resposta_que_estava_como_documento_do_orgao_vira_a_nota(conn, integra, _texto, sim):
+    _, mid, saidas = integra
+    sha = arquivos.gravar_bytes("evidencias", PDF + b"%resposta", "pdf")[1]
+    did = conn.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, item_id, arquivo, sha256) VALUES "
+                       "(?, 'operacao', 'evidencia_orgao', 'recebido.pdf', ?, ?, ?)", (mid, sha, f"evidencias/{sha}.pdf", sha)).lastrowid
+    conn.commit()
+    _cba_anexada(conn, mid, saidas, _texto)
+    _envio_do_espelho(conn, mid)
+    _texto(_nota_como(saidas[1], 3102))
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    assert [x["numero"] for x in notas.a_validar(conn, mid)] == [3102]
+    assert did in [d["id"] for d in protocolo._docs_nota(conn, [mid])]
+
 
 def test_resposta_com_pdf_lido_e_conferindo_espera_o_validar(conn, integra, _texto, sim):
     _, mid, saidas = integra
