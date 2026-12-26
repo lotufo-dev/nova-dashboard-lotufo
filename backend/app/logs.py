@@ -27,16 +27,25 @@ class _DiarioComTeto(logging.handlers.TimedRotatingFileHandler):
     _avisou = False
 
     def emit(self, record: logging.LogRecord) -> None:
-        if self.stream is not None and not self.shouldRollover(record):
-            tamanho = self.stream.tell()
-            if tamanho >= TETO_DO_DIA and not self._avisou:
-                self._avisou = True
-                super().emit(logging.makeLogRecord({
-                    "name": __name__, "levelno": logging.WARNING, "levelname": "WARNING",
-                    "msg": "log no teto do dia: ate a meia-noite so' entram aviso e erro"}))
-            if tamanho >= TETO_DO_DIA * (2 if record.levelno >= logging.WARNING else 1):
+        try:
+            if self._cheio(record):
                 return
+        except Exception:
+            self.handleError(record)   # como na classe de origem: o log que falha (disco cheio) nunca para quem chamou
+            return
         super().emit(record)
+
+    def _cheio(self, record: logging.LogRecord) -> bool:
+        if self.stream is None or self.shouldRollover(record):
+            return False
+        # pelo descritor: o `tell()` do texto antes grava o que ficou pendente, e com o disco cheio isso falha
+        tamanho = os.fstat(self.stream.fileno()).st_size
+        if tamanho >= TETO_DO_DIA and not self._avisou:
+            self._avisou = True
+            super().emit(logging.makeLogRecord({
+                "name": __name__, "levelno": logging.WARNING, "levelname": "WARNING",
+                "msg": "log no teto do dia: ate a meia-noite so' entram aviso e erro"}))
+        return tamanho >= TETO_DO_DIA * (2 if record.levelno >= logging.WARNING else 1)
 
     def doRollover(self) -> None:
         super().doRollover()

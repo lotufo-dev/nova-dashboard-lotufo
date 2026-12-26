@@ -1,3 +1,6 @@
+import errno
+import io
+
 import pytest
 
 
@@ -176,6 +179,47 @@ def test_log_volta_a_gravar_no_arquivo_do_dia_seguinte(log_em_arquivo):
     texto = log_em_arquivo.read_text(encoding="utf-8")
     assert "/api/amanheceu" in texto and "/api/nada" not in texto
     assert len(list(log_em_arquivo.parent.glob("dashboard.log.*"))) == 1
+
+
+class _DiscoQueEnche(io.FileIO):
+    """O arquivo de log num disco que enche: com `cheio`, toda gravacao falha como no disco sem espaco."""
+    cheio = False
+
+    def write(self, dados):
+        if self.cheio:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return super().write(dados)
+
+
+def test_log_que_nao_consegue_gravar_nao_derruba_quem_chamou(log_em_arquivo, monkeypatch):
+    import logging
+    monkeypatch.setattr(logging, "raiseExceptions", False)   # so' cala o relato no stderr
+    handler = next(h for h in logging.getLogger().handlers if h.get_name() == "dashboard-arquivo")
+    handler.stream.close()
+    disco = _DiscoQueEnche(log_em_arquivo, "a")
+    handler.stream = io.TextIOWrapper(io.BufferedWriter(disco), encoding="utf-8")
+    log = logging.getLogger("app.backup")
+    log.info("antes")
+    disco.cheio = True
+    for i in range(500):
+        log.info("sem espaco %d", i)       # nenhuma chamada pode levantar erro
+        log.error("sem espaco %d", i)
+    disco.cheio = False
+    log.info("voltou o espaco")
+    texto = log_em_arquivo.read_text(encoding="utf-8")
+    assert "antes" in texto and "voltou o espaco" in texto
+
+
+def test_log_sem_o_tamanho_do_arquivo_nao_derruba_quem_chamou(log_em_arquivo, monkeypatch):
+    import logging
+    from app import logs
+    monkeypatch.setattr(logging, "raiseExceptions", False)
+
+    def falha(*_):
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(logs.os, "fstat", falha)
+    logging.getLogger("app.backup").info("linha de rotina")
 
 
 def test_app_sobe_sem_modulo_de_robo(tmp_path, monkeypatch):
