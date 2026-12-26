@@ -262,6 +262,15 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
     expect(enviado()?.copia).toEqual(["gestora@orgao-b.exemplo.com.br"]);
   });
 
+  it("o Esc com a lista aberta fecha só a lista: o navegador não recebe o Esc que fecharia a janela", async () => {
+    escrever("mari");
+    await esperarLista();
+    expect(tecla("Escape")).toBe(false);
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(cc().value).toBe("mari");
+    expect(tecla("Escape")).toBe(true);
+  });
+
   it("separador sozinho no campo sai sem aviso e não segura o Enviar", () => {
     escrever("; ");
     fireEvent.blur(cc());

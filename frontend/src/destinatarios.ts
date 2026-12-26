@@ -110,7 +110,8 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
       else { confirmarTexto(); if (!sugestoes.length) setBusca(b => b + 1); }
     // so' o toque novo tira um destinatario: a tecla segurada para apagar o texto para no campo vazio
     } else if (ev.key === "Backspace" && !ev.repeat && !texto && valor.length) aoMudar(valor.slice(0, -1));
-    else if (ev.key === "Escape" && sugestoes.length) { ev.stopPropagation(); setSugestoes([]); setAtiva(NENHUMA); }
+    // preventDefault: sem ele o navegador fecha tambem a janela (<dialog>) em que o e-mail esta'
+    else if (ev.key === "Escape" && sugestoes.length) { ev.preventDefault(); ev.stopPropagation(); setSugestoes([]); setAtiva(NENHUMA); }
   };
   // o aviso manda escolher na lista: quem volta ao campo com texto escrito a encontra aberta
   const entrar = () => { if (saiu.current) { saiu.current = false; setBusca(b => b + 1); } };
