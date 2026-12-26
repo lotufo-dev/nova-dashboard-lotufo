@@ -119,6 +119,9 @@ A moldura aprovada em 03/12/2026 (`Moldura.tsx`, `menuMoldura.ts`, `Sino.tsx`, `
   a Início no alto e os grupos Operação, Gestão e Sistema; o item aceso é o da área (`itemAceso`).
 - **Topo**: a busca (Ctrl K, ⌘ K ou "/"; abaixo de 1280, a lupa abre a linha da busca), o sino e o menu da conta. A
   diretoria não tem sino. O ponto vermelho no avatar avisa a conta Microsoft desconectada.
+- **A moldura por último**: o sino, a conta de e-mail, a janela do dia, a leitura das respostas e a faixa da instalação pedem os
+  dados juntos, quando os da primeira tela chegaram, ou em 6 s (`depoisDaTela`, em `velocidade.ts`), e ficam fora do tempo de
+  abertura que o app manda para o log (`semContar`).
 - **Sino**: lê `GET /api/sino` ao abrir e a cada 5 minutos. A falha leva ao passo onde se resolve; só a resposta do
   órgão tem o X, que a marca como vista.
 - **Aviso da página**: endereço fora do perfil leva à Início com o aviso azul no alto do `main` ("Acesso restrito à

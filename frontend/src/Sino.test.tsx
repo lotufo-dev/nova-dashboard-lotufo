@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, EVENTO_SESSAO_VOLTOU } from "./api";
 import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
 import Sino, { quandoFoi, rotaDoDestino, type ItemSino } from "./Sino";
+import { FOLGA_MS, pedidoComecou, zerarPedidos } from "./velocidade";
 
 // O sino do topo (moldura do kit, 03/12/2026): o servidor manda os itens ja' na ordem e no recorte do perfil (GET
 // /api/sino); a peca conta, pinta a bolinha, abre o painel e marca a resposta como vista. Obras ficticias.
@@ -85,6 +86,23 @@ describe("Sino", () => {
     fireEvent.click(botao);
     expect(botao.getAttribute("aria-expanded")).toBe("true");
     expect(within(painel()).getByText("Nenhuma notificação agora.")).toBeTruthy();
+  });
+
+  it("antes da primeira leitura o botao nao afirma nada; quem o abre nao espera a tela terminar", async () => {
+    vi.useFakeTimers();
+    try {
+      servidor([FALHA]);
+      pedidoComecou();                          // a tela ainda le os dados dela
+      montar();
+      vi.advanceTimersByTime(FOLGA_MS * 3);
+      expect(api).not.toHaveBeenCalled();
+      const botao = screen.getByRole("button", { name: "Notificações" });
+      expect(botao.querySelector(".k-sino__numero")!.hasAttribute("hidden")).toBe(true);
+      fireEvent.click(botao);
+      await act(async () => {});
+      expect(within(painel()).getByText("Envio da nota retido")).toBeTruthy();
+      expect(api).toHaveBeenCalledTimes(1);
+    } finally { zerarPedidos(); vi.useRealTimers(); }
   });
 
   it("falha na leitura: o botao nao afirma contagem, o painel diz e tenta de novo", async () => {

@@ -7,6 +7,7 @@ import { adiantar, buscar, desmarcarSessao, esquecerAdiantadas, LEITURAS, marcar
 import { api, ouvirSessaoExpirada, setCsrf } from "./api";
 import App from "./App";
 import { baixarTela } from "./sobDemanda";
+import { zerarPedidos } from "./velocidade";
 
 // Abrir por link, F5 ou celular: a sessao, o pedaco da tela e as leituras essenciais saem juntos, no primeiro instante. Aqui `api` e' a de
 // verdade e o servidor e' o `fetch` de mentira. Dado ficticio.
@@ -19,17 +20,17 @@ const CABECALHO = { obra: "Obra de Exemplo", orgao: "Órgão de Exemplo", instru
 
 const json = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status, headers: { "Content-Type": "application/json" } });
 let pedidos: string[] = [];
-/** O servidor de mentira: o que `respostas` nao diz fica sem responder (a tela espera em esqueleto). */
-function servidor(respostas: Record<string, () => Response | Promise<Response>>) {
+/** O servidor de mentira: o que `respostas` nao diz recebe `outra`, e sem ela fica sem responder (a tela espera em esqueleto). */
+function servidor(respostas: Record<string, () => Response | Promise<Response>>, outra?: () => Promise<Response>) {
   pedidos = [];
-  vi.stubGlobal("fetch", vi.fn((url: string) => { pedidos.push(url); return Promise.resolve(respostas[url]?.() ?? new Promise<Response>(() => {})); }));
+  vi.stubGlobal("fetch", vi.fn((url: string) => { pedidos.push(url); return Promise.resolve((respostas[url] ?? outra)?.() ?? new Promise<Response>(() => {})); }));
 }
 const abrir = (endereco: string) => { window.history.replaceState(null, "", endereco); adiantar(baixarTela); };
 const vezes = (caminho: string) => pedidos.filter(p => p === caminho).length;
 
 beforeEach(() => { localStorage.clear(); marcarSessao(); });
 afterEach(() => {
-  cleanup(); esquecerAdiantadas(); setCsrf(null); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear();
+  cleanup(); esquecerAdiantadas(); zerarPedidos(); setCsrf(null); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear();
   window.history.replaceState(null, "", "/");
 });
 
@@ -193,5 +194,22 @@ describe("cada resposta serve uma vez, por pouco tempo e só se veio boa", () =>
     desmarcarSessao();
     abrir("/obras/7");
     expect(pedidos).toEqual([]);
+  });
+});
+
+describe("a moldura espera a tela", () => {
+  const DA_MOLDURA = ["/api/health", "/api/sino", "/api/inicio/janela-do-dia", "/api/correio/status", "/api/correio/respostas/ler"];
+
+  it("sino, conta, janela do dia, respostas e a faixa da instalação saem juntos, depois dos dados da obra", async () => {
+    let chegar = () => {};
+    const dados = new Promise<void>(ok => { chegar = ok; });
+    servidor({ "/api/auth/eu": () => json(EU) }, () => dados.then(() => json({}, 500)));
+    abrir("/obras/7");
+    render(<App />);
+    await screen.findByRole("navigation", { name: "Páginas" });
+    await new Promise(ok => setTimeout(ok, 300));
+    expect(pedidos.filter(p => DA_MOLDURA.includes(p))).toEqual([]);
+    chegar();
+    await waitFor(() => expect(pedidos.filter(p => DA_MOLDURA.includes(p)).sort()).toEqual([...DA_MOLDURA].sort()));
   });
 });

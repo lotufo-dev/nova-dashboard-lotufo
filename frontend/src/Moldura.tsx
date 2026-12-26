@@ -14,6 +14,7 @@ import { confirmarSaida, liberarSaida } from "./rascunho";
 import JanelaDoDia from "./JanelaDoDia";
 import Sino from "./Sino";
 import type { Ir, Rota } from "./rota";
+import { depoisDaTela, semContar } from "./velocidade";
 import "./ta-tokens.css";
 // a reposicao da TA entra antes do kit: ela (uma classe) perde para toda peca do kit
 import "./ta-casca.css";
@@ -71,10 +72,12 @@ function Avatar({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
 
   useEffect(() => {
     if (!envia) return;
-    api<StatusCorreio>("/api/correio/status").then(s => setSituacao(situacaoDoAvatar(s))).catch(() => {});
+    const desistir = depoisDaTela(() => {
+      semContar(() => api<StatusCorreio>("/api/correio/status")).then(s => setSituacao(situacaoDoAvatar(s))).catch(() => {});
+    });
     const mudou = (ev: Event) => setSituacao(situacaoDoAvatar((ev as CustomEvent<StatusCorreio>).detail));
     window.addEventListener(EVENTO_CONTA_MICROSOFT, mudou);
-    return () => window.removeEventListener(EVENTO_CONTA_MICROSOFT, mudou);
+    return () => { desistir(); window.removeEventListener(EVENTO_CONTA_MICROSOFT, mudou); };
   }, [envia]);
 
   const itensDoMenu = () => Array.from(lista.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);

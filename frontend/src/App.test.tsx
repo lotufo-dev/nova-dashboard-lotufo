@@ -419,7 +419,7 @@ describe("App: instalação não autorizada", () => {
       window.history.replaceState(null, "", "/inicio");
       render(<App />);
       await screen.findByRole("heading", { level: 1, name: "Início" });
-      expect(api).toHaveBeenCalledWith("/api/health");
+      await waitFor(() => expect(api).toHaveBeenCalledWith("/api/health"));
       expect(screen.queryByText(FAIXA)).toBeNull();
       expect(document.querySelector(".k-faixa-instalacao")).toBeNull();
       cleanup(); api.mockReset();
@@ -464,7 +464,7 @@ describe("App: a moldura em toda rota logada", () => {
     expect(screen.queryByRole("navigation", { name: "Navegação principal" })).toBeNull();
     expect(screen.getByRole("link", { name: "Pular para o conteúdo" })).toBeTruthy();
     // o topo do kit: o sino (quem envia) e o avatar
-    expect(screen.getByRole("button", { name: "Sem notificações" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Sem notificações" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Engenharia de Exemplo, Engenharia: abrir o menu da conta/ })).toBeTruthy();
   });
 

@@ -39,6 +39,7 @@ describe("JanelaDoDia", () => {
 
   it("o servidor diz que nao mostra: nada aparece", async () => {
     montar({ mostrar: false, desde: ONTEM, itens: [] });
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(1));
     await Promise.resolve();
     expect(screen.queryByRole("dialog")).toBeNull();
   });

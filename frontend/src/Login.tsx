@@ -18,7 +18,7 @@ export interface Usuario { id: number; nome: string; perfil: string; email: stri
 export const NOME_DA_MARCA = "grupolotufo";
 
 // Issue #417: fora do servidor oficial a dashboard sobe em modo copia (sem envio de e-mail e sem RM) e o /api/health diz
-// `instalacao: nao-autorizada`. A faixa vermelha do kit fica presa ao pe; aqui (Entrar e abertura) a pagina reserva a
+// `instalacao: nao-autorizada`. A faixa vermelha do kit fica presa ao pe; aqui (no Entrar) a pagina reserva a
 // altura dela, medida, para o botao Entrar nao ficar atras (na moldura, a .k-casca--com-faixa faz o mesmo).
 export function FaixaInstalacao({ aoMedir }: { aoMedir?: (altura: number) => void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -40,7 +40,7 @@ export function FaixaInstalacao({ aoMedir }: { aoMedir?: (altura: number) => voi
 }
 
 /** A raiz das telas fora da moldura (Entrar e abertura): a pagina do kit, com a folga da faixa quando ela existe. */
-function Raiz({ copia, children }: { copia: boolean; children: React.ReactNode }) {
+function Raiz({ copia = false, children }: { copia?: boolean; children: React.ReactNode }) {
   const [faixa, setFaixa] = useState(0);
   const estilo = copia && faixa ? ({ "--entrar-faixa-h": `${faixa}px` } as React.CSSProperties) : undefined;
   return (
@@ -53,7 +53,7 @@ function Raiz({ copia, children }: { copia: boolean; children: React.ReactNode }
 
 /** Abrindo: enquanto confere se ja' ha' sessao, a janela fica em branco; passado 1 s, o girador do kit no centro. A conta comeca no
  *  index.html, com o mesmo girador: aqui ela continua de onde estava (o tempo e o angulo da volta), sem sumir nem dar salto. */
-export function Abrindo({ copia = false }: { copia?: boolean }) {
+export function Abrindo() {
   const [antes] = useState(tempoDaAbertura);
   const [girar, setGirar] = useState(antes >= 1_000);
   const caixa = useRef<HTMLDivElement>(null);
@@ -64,7 +64,7 @@ export function Abrindo({ copia = false }: { copia?: boolean }) {
     return () => window.clearTimeout(id);
   }, [antes]);
   return (
-    <Raiz copia={copia}>
+    <Raiz>
       <div ref={caixa} className="entrar-abrindo" role="status" aria-label="Conferindo a sessão">
         {girar && <Girador className="k-icone--24 k-girador--marca" />}
       </div>

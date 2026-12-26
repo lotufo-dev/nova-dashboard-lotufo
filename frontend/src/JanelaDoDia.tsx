@@ -4,6 +4,7 @@ import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Janela } from "./pecasKit";
 import { cliqueSimples, hrefDe, type Ir, type Rota } from "./rota";
 import { quandoFoi } from "./Sino";
+import { depoisDaTela, semContar } from "./velocidade";
 
 // A JANELA DO PRIMEIRO ACESSO DO DIA (issue #957, P18, decisao do dono de 05/12/2026): no primeiro acesso de cada dia,
 // o que entrou em "Acoes pendentes" desde o acesso anterior (orgao respondeu, nota emitida, protocolo recebido, medicao
@@ -46,7 +47,7 @@ export default function JanelaDoDia({ ir, usuarioId }: { ir: Ir; usuarioId: numb
       const k = chave(usuarioId);
       if (pedidos.has(k)) return;
       // sem leitura, nada se mostra: a janela e' um resumo, o sino e as filas continuam com tudo
-      const p = api<Resposta>("/api/inicio/janela-do-dia", { method: "POST" });
+      const p = semContar(() => api<Resposta>("/api/inicio/janela-do-dia", { method: "POST" }));
       pedidos.set(k, p);
       p.then(r => { if (vivo && r.mostrar && r.itens.length) { setDados(r); setAberta(true); } })
         .catch(() => { pedidos.delete(k); });     // sem resposta (sessao expirada, rede): a proxima volta pede de novo
@@ -55,13 +56,15 @@ export default function JanelaDoDia({ ir, usuarioId }: { ir: Ir; usuarioId: numb
     // a primeira montagem desta pessoa hoje, ou o pedido que ja' saiu (montagem dupla): o resultado e' o mesmo
     const k = chave(usuarioId);
     const ja = pedidos.get(k);
+    let desistir = () => {};
     if (ja) ja.then(r => { if (vivo && r.mostrar && r.itens.length) { setDados(r); setAberta(true); } }).catch(() => {});
-    else pedir();
+    else desistir = depoisDaTela(pedir);
     document.addEventListener("visibilitychange", aoVoltar);
     window.addEventListener("focus", aoVoltar);
     window.addEventListener(EVENTO_SESSAO_VOLTOU, aoVoltar);
     return () => {
       vivo = false;
+      desistir();
       document.removeEventListener("visibilitychange", aoVoltar);
       window.removeEventListener("focus", aoVoltar);
       window.removeEventListener(EVENTO_SESSAO_VOLTOU, aoVoltar);

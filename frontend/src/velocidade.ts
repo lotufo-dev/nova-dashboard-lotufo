@@ -4,7 +4,9 @@
 // A tela "abriu" quando os pedidos dela acabaram: a medida comeca na navegacao (na entrada pelo endereco, no inicio da
 // pagina, `performance.now() = 0`), conta os pedidos da API e o pedaco de JS da tela sob demanda (`pedidoComecou` /
 // `pedidoAcabou`, chamados por api.ts e sobDemanda.ts) e termina no primeiro quadro pintado depois do ultimo pedido,
-// quando nada novo comecou por SILENCIO_MS. Na entrada vai junto o maior conteudo pintado (LCP) do navegador.
+// quando nada novo comecou por SILENCIO_MS. Na entrada vai junto o maior conteudo pintado (LCP) do navegador. Os pedidos da
+// moldura nao sao da tela e ficam fora da conta (`semContar`): eles saem depois dela (`depoisDaTela`), e a leitura da caixa de
+// e-mail, que pode levar segundos, fazia uma tela pronta em 0,1 s constar como lenta.
 //
 // A medida nunca atrasa nem quebra a tela: sai depois de a tela abrir, por um pedido que ninguem espera, e a falha e'
 // ignorada. Aba escondida no meio (o navegador freia os relogios dela), outra navegacao ou mais de LIMITE_MS: descartada.
@@ -26,10 +28,38 @@ export function pedidoAcabou(): void { pendentes = Math.max(0, pendentes - 1); a
 /** So' para os testes: zera o contador entre um caso e outro. */
 export function zerarPedidos(): void { pendentes = 0; ouvintes.clear(); }
 
+let deFundo = false;
+
 /** Conta a promessa como um pedido da tela enquanto ela nao termina. */
 export function contarPedido<T>(p: Promise<T>): Promise<T> {
+  if (deFundo) return p;
   pedidoComecou();
   return p.finally(pedidoAcabou);
+}
+
+/** O pedido que `pedir` faz e' da moldura (sino, conta de e-mail, janela do dia, respostas), nao da tela: fica fora da conta. */
+export function semContar<T>(pedir: () => T): T {
+  deFundo = true;
+  try { return pedir(); } finally { deFundo = false; }
+}
+
+export const FOLGA_MS = 100;
+export const TETO_DA_MOLDURA_MS = 6_000;
+
+/** Roda `f` quando os dados da tela chegaram (FOLGA_MS sem pedido dela no ar) ou, se ela demorar, em TETO_DA_MOLDURA_MS: o navegador
+ *  abre seis ligacoes por vez, e a moldura disputava com o que a pessoa esta' esperando. Devolve o cancelamento. */
+export function depoisDaTela(f: () => void): () => void {
+  let folga: ReturnType<typeof setTimeout> | undefined;
+  const desistir = () => { clearTimeout(folga); clearTimeout(teto); ouvintes.delete(olhar); };
+  const sair = () => { desistir(); f(); };
+  function olhar() {
+    clearTimeout(folga);
+    if (pendentes === 0) folga = setTimeout(sair, FOLGA_MS);
+  }
+  const teto = setTimeout(sair, TETO_DA_MOLDURA_MS);
+  ouvintes.add(olhar);
+  olhar();
+  return desistir;
 }
 
 /** O nome da tela no log: a tela e a aba, pagina ou vista; nunca o id da obra nem a chave do contratante. */

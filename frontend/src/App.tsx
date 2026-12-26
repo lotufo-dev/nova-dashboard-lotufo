@@ -17,7 +17,7 @@ import Moldura, { type DicaDoAviso } from "./Moldura";
 import { useLeituraDasRespostas } from "./respostasOrgao";
 import SessaoExpirada from "./SessaoExpirada";
 import { PEDACOS, telaSobDemanda } from "./sobDemanda";
-import { medirAbertura, nomeDaTela } from "./velocidade";
+import { depoisDaTela, medirAbertura, nomeDaTela, semContar } from "./velocidade";
 import { buscaDoFinanceiroAntigo, buscaDosAvisos, caminhoDe, ehDetalhe, useRolarAteSecao, useRota, type Rota } from "./rota";
 
 // #1008: o pacote de entrada levava todas as telas (1,31 MB de JS). As que nao sao o dia a dia de quem abre a dashboard
@@ -42,7 +42,7 @@ const SigaPagina = telaSobDemanda(PEDACOS.siga);
 
 // Issue #417: fora do servidor oficial a dashboard sobe em modo copia (sem envio de e-mail e sem RM) e o
 // /api/health diz `instalacao: nao-autorizada`. A faixa vermelha do kit fica em toda tela, presa ao pe da janela: na
-// moldura (Moldura.tsx), no Entrar e na abertura (Login.tsx).
+// moldura (Moldura.tsx) e no Entrar (Login.tsx).
 
 export default function App() {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
@@ -78,13 +78,15 @@ export default function App() {
 
   useEffect(() => {
     // O health e' aberto (sem login). Relido a cada 5 minutos: a leitura que falhou (servidor reiniciando) e o servidor
-    // que reiniciou em modo copia com a aba aberta aparecem sem F5; a falha mantem o que ja' se sabia.
-    const ler = () => api<{ instalacao?: string }>("/api/health")
+    // que reiniciou em modo copia com a aba aberta aparecem sem F5; a falha mantem o que ja' se sabia. A faixa e' da moldura: a
+    // primeira leitura espera a primeira tela (a do endereco ou o Entrar), como o sino.
+    if (carregando) return;
+    const ler = () => semContar(() => api<{ instalacao?: string }>("/api/health"))
       .then(s => setCopia(s?.instalacao === "nao-autorizada")).catch(() => {});
-    ler();
+    const desistir = depoisDaTela(ler);
     const id = window.setInterval(ler, 5 * 60_000);
-    return () => window.clearInterval(id);
-  }, []);
+    return () => { desistir(); window.clearInterval(id); };
+  }, [carregando]);
 
   // #1044: o tempo de abertura de cada tela, medido aqui no navegador, vai para o log do servidor (velocidade.ts). A
   // primeira tela de quem abriu a dashboard pelo endereco com a sessao valendo conta desde o inicio da pagina
@@ -214,7 +216,7 @@ export default function App() {
   useRolarAteSecao(usuario ? secao : "", caminhoDe(rota));
 
   // Abrindo: a pergunta "ha' sessao?" ainda no ar (em branco, o girador depois de 1 s)
-  if (carregando) return <Abrindo copia={copia} />;
+  if (carregando) return <Abrindo />;
   // Depois do login a URL que a pessoa abriu continua valendo (o efeito acima so'
   // troca "/" e o que ela nao pode ver): o link do e-mail leva a obra, nao a entrada.
   if (!usuario) return <Login aoEntrar={setUsuario} copia={copia} />;
