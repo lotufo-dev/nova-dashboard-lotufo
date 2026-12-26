@@ -167,6 +167,33 @@ def test_medido_do_mes_que_ainda_se_mede_e_parcial_e_nao_se_compara(cenario):
     assert medido() == {"valor_centavos": 500_004, "anterior": agosto, "parcial": False}
 
 
+def test_medicao_registrada_e_por_enviar_deixa_o_medido_parcial_em_qualquer_situacao_da_obra(cenario):
+    """Decisao 08 do dono: enquanto falta o valor de alguma medicao prevista, sem variacao. A ultima medicao marcada como
+    final poe a obra em encerramento e continua por enviar; e o reajuste enviado nao mede a execucao que falta."""
+    from app import auth, medicoes
+    c, a = cenario
+    b = _obra_de(c, "orgao_b", "Órgão B", "prefeitura", "CT 11/2025")
+    agosto = {"competencia": "2026-08", "valor_centavos": 800_001}
+    _medicao(c, a, 1, "2026-09-05 12:00:00", 100_000, competencia="2026-08")
+    _medicao(c, b, 1, "2026-09-05 12:00:00", 700_001, competencia="2026-08")
+    _medicao(c, a, 2, "2026-10-05 12:00:00", 100_000)
+    m = _medicao(c, b, 2, "2026-10-06 12:00:00", 700_003, estado="planilha_gerada")
+
+    def medido():
+        return inicio.painel(c, HOJE)["medido"]
+    falta = {"valor_centavos": 100_000, "anterior": None, "parcial": True}
+    assert medido() == falta
+    uid = auth.criar_usuario(c, "Engenharia", "eng@exemplo.com.br", "senha-forte-123", "engenharia")
+    medicoes.marcar_final(c, uid, m, "2026-10-08")
+    assert c.execute("SELECT encerramento_iniciado_em FROM contratos WHERE id=?", (b,)).fetchone()[0]
+    assert medido() == falta
+    c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+              "VALUES (?, 2, 'reajuste', '2026-09', 'espelho_gerado', 1001)", (b,)); c.commit()
+    assert medido() == {**falta, "valor_centavos": 101_001}
+    c.execute("UPDATE medicoes SET estado='planilha_enviada' WHERE id=?", (m,)); c.commit()
+    assert medido() == {"valor_centavos": 801_004, "anterior": agosto, "parcial": False}
+
+
 def test_nota_do_rm_sem_medicao_lancada_nao_entra_no_medido(cenario):
     # o medido e' a conta do Fechamento, que nao tem a nota do RM sem medicao lancada: nem no numero, nem na referencia
     c, cid = cenario

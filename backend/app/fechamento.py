@@ -572,6 +572,16 @@ def espera_medicao(c: dict, prazo: dict, competencia: str) -> bool:
             and (not inicio or inicio[:7] <= competencia))
 
 
+def obras_por_enviar(conn, competencia: str) -> set[int]:
+    """As obras com medicao de execucao ou de projeto registrada na competencia e ainda nao enviada (a planilha gerada, ou
+    a prevista sem baixa), seja qual for a situacao da obra: a ultima medicao da obra em encerramento e a execucao cujo
+    reajuste ja' foi enviado tambem faltam. Enquanto houver uma, o medido da competencia e' parcial (decisao 08 do dono:
+    "enquanto faltar o valor de alguma medicao prevista"). A mesma leitura na lista de Obras e na Inicio."""
+    return {r[0] for r in conn.execute(
+        "SELECT DISTINCT contrato_id FROM medicoes WHERE competencia=? AND tipo IN ('execucao','projeto') "
+        f"AND estado IN ('prevista','planilha_gerada') AND NOT ({medicoes.SQL_COM_BAIXA})", (competencia,))}
+
+
 def aprovado_contra_o_pedido(estado: str, pedido: int | None, aprovado: int | None, pct: int | None = None) -> dict | None:
     """A diferenca aprovado x pedido de UMA medicao (cabecalho, "Diferenca aprovado x pedido"), a UNICA conta dela: a
     do Fechamento (`_linha_medicao`, na cota) e a da tela Medicoes (`fila_medicoes`, no valor cheio, sem `pct`).

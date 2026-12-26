@@ -729,3 +729,18 @@ def test_n_de_m_obras_medidas_nao_espera_a_obra_que_ainda_nao_comecou(client_adm
                  "VALUES (?, 1, 'execucao', '2026-09', 'planilha_enviada', 100001)", (comecou,))
     conn.commit(); conn.close()
     assert parcial() is False
+    # a ultima medicao de uma obra em encerramento, registrada e por enviar, tambem falta nas duas telas
+    conn = db.get_conn()
+    conn.execute("UPDATE contratos SET encerramento_iniciado_em='2026-10-10' WHERE id=?", (depois,))
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                 "VALUES (?, 1, 'execucao', '2026-09', 'planilha_gerada', 200003)", (depois,))
+    conn.commit()
+    assert parcial() is True
+    # o reajuste enviado nao faz a obra contar como medida
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                 "VALUES (?, 1, 'reajuste', '2026-09', 'planilha_enviada', 101)", (depois,))
+    conn.commit()
+    assert parcial() is True
+    conn.execute("UPDATE medicoes SET estado='planilha_enviada' WHERE contrato_id=? AND tipo='execucao'", (depois,))
+    conn.commit(); conn.close()
+    assert parcial() is False

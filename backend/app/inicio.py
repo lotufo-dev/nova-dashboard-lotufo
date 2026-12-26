@@ -71,11 +71,14 @@ def _referencia_do_medido(medido: dict[str, int], mes: str) -> dict | None:
 
 
 def _falta_medir(conn, hoje: datetime.date) -> bool:
-    """Ha' obra que devia medir na competencia em trabalho e ainda nao mediu: a regra da lista de Obras
-    (`fechamento.espera_medicao` contra `medido_do_mes_fechado`), fora a obra sem fluxo de medicao e a que teve baixa no
-    mes, que nunca vao medir nele e deixariam o mes parcial para sempre."""
+    """Ha' medicao da competencia em trabalho registrada e por enviar (`fechamento.obras_por_enviar`), ou obra que devia
+    medir nela e ainda nao mediu: a regra da lista de Obras (`fechamento.espera_medicao` contra
+    `medido_do_mes_fechado`), fora a obra sem fluxo de medicao e a que teve baixa no mes, que nunca vao medir nele e
+    deixariam o mes parcial para sempre."""
     do_mes = fechamento.medido_do_mes_fechado(conn, hoje)
     competencia = do_mes["competencia"]
+    if fechamento.obras_por_enviar(conn, competencia):
+        return True
     resolvidas = do_mes["por_obra"].keys() | medicoes.sem_fluxo(conn) | medicoes.baixadas_na_competencia(conn, competencia)
     return any(fechamento.espera_medicao(c, prazos.resumo(conn, c["id"], hoje), competencia)
                for c in avisos.ativos(conn) if c["id"] not in resolvidas)
