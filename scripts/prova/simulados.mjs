@@ -832,6 +832,23 @@ export const prazosEmEncerramento = prazos => ({
     encerramento: { desde: "2026-10-01", marcos: { recebimento_provisorio: "2026-10-15" }, conclusao_comunicada: false } },
 });
 
+// O oficio em elaboracao (25/12/2026): o cadastro de exemplo so' traz os ja' enviados, e o cartao dele nunca abria na prova.
+// Aqui, o pedido de prazo com a carta assinada, pronto para a previa do e-mail. Numero e nomes inventados.
+const OFICIO_SIMULADO = { id: 9601, tipo: "prazo", rotulo: "Pedido de prorrogação", origem: "sistema", numero_oficio: "CT-601-EX-2026",
+  data_base_mes: null, ciclo: null, dias: 90, justificativa: "Atraso na liberação da frente de serviço.", situacao: "assinado",
+  corpo_carta: "Pedimos a prorrogação do prazo de execução por 90 dias.", montado_paginas: 2, assinado_arquivo: "pleitos/exemplo.pdf",
+  nome_documento: "CT-601-EX-2026 - Obra de Exemplo - Pedido de prorrogação.pdf", conferencia: { ok: true, avisos: [], paginas_montado: 2, certificado: 0 },
+  pendencias: [], enviado_em: null, envio_justificativa: null, criado_em: "2026-12-01 12:00:00",
+  anexos: [{ id: 9611, tipo: "cronograma", nome: "cronograma da obra.pdf", tamanho: 340_000 }], exigidos: [{ tipo: "cronograma", rotulo: "Cronograma físico-financeiro" }] };
+const PREVIA_DO_OFICIO = { para: ["protocolo@exemplo.gov.br"], copia: ["engenharia@exemplo.com.br"], assunto: "CT-601-EX-2026: pedido de prazo, Obra de Exemplo",
+  corpo: "Bom dia.\n\nSegue o pedido de prorrogação.", anexos: [{ nome: OFICIO_SIMULADO.nome_documento, tamanho: 180_000 }], total: 180_000, limite: 26_214_400, pendencias: [] };
+/** `envio`: a resposta do servidor ao Enviar ({ corpo } ou { status, corpo }). */
+export const comOficio = envio => [
+  { caminho: /^\/api\/contratos\/\d+\/prazos$/, ajustar: prazos => ({ ...prazos, pleitos: [OFICIO_SIMULADO, ...prazos.pleitos] }) },
+  { caminho: /^\/api\/pleitos\/9601\/previa$/, metodo: "POST", corpo: PREVIA_DO_OFICIO },
+  ...(envio ? [{ caminho: /^\/api\/pleitos\/9601\/enviar$/, metodo: "POST", ...envio }] : []),
+];
+
 // #803: a obra com a execucao em dia, que a de exemplo nao tem (a dela venceu e nao ha' medicao na janela do ritmo:
 // o painel "Prazo" mostra "—" no ritmo, no necessario e na conclusao). O fim da execucao vai para o ultimo dia do mes
 // daqui a 4 meses, entao restam 5 competencias, e o necessario e' o saldo do topo dividido por elas. `noRitmo`: o

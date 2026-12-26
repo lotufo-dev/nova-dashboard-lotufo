@@ -48,6 +48,7 @@ import { cabecalhoDeNomeLongo, documentosDeRotuloLongo } from "./simulados.mjs";
 import { cartasDaProva, detalheComPlanilhaGerada, medicaoComPlanilhaGerada } from "./simulados.mjs";   // #953, parte B
 import { aReceberComNotas } from "./simulados.mjs";   // o Em aberto do Financeiro (docs/adr/0023)
 import { detalheComAnexosLongos, detalheDoConsorcio, notasComAnexosLongos, notasDoConsorcio } from "./simulados.mjs";
+import { comOficio } from "./simulados.mjs";   // o oficio em elaboracao da aba Prazos (25/12)
 import { cadastroComTermoDeReajuste, REAJUSTE_COMPLETO } from "./simulados.mjs";   // o reajuste da obra no kit (16/12)   // #997: os anexos dentro do e-mail
 // peca "inicio" (19/11/2026, #805): a matriz obra por competencia no Resumo das medicoes
 import { matrizEmVolume, matrizVazia } from "./simulados.mjs";
@@ -67,6 +68,7 @@ const VE_LICITACOES = ["admin"];                // quem tem `ver_licitacoes` (ba
 const SEM_LICITACOES = ["engenharia", "diretoria"];
 
 const MEDICAO = "/obras/:obra/medicoes/:medicao";
+const ENVIAR_O_OFICIO = [{ clicar: '#pedidos button:has-text("Prévia do e-mail")' }, { clicar: "#pedidos .ol-enviar" }];
 // A medicao que ainda aceita cada ato da pagina (`medicaoQue`), pelo mesmo criterio da pagina e do servidor:
 // `PROXIMOS` de frontend/src/medicao.ts (espelho de `medicoes.TRANSICOES`) para cancelar e desistir; o recebimento
 // manual (`PassoPagamento`: so' o admin) em `protocolada`, `nf_emitida` ou na que recebe sem protocolo (#743); o
@@ -434,6 +436,16 @@ export const TELAS = [
   { rota: "obra", id: "obra-medicoes-csv-falha", caminho: "/obras/:obra/medicoes", perfis: SO_ADMIN, antes: OBRA_GRADE, espera: "#conteudo .k-falha", erro: true,
     simular: falha(/^\/api\/contratos\/\d+\/medicoes\.csv$/), passos: [{ clicar: '#medicoes a:has-text("Exportar CSV")' }] },
   { rota: "obra", id: "obra-prazos", caminho: "/obras/:obra/prazos", perfis: TODOS, espera: OBRA_GRADE },
+  // o oficio em elaboracao: o cartao com a carta assinada, o e-mail recusado (o motivo encostado no Enviar) e o que saiu (a
+  // mensagem flutuante diz para quem); e a janela que registra a carta enviada por fora
+  { rota: "obra", id: "obra-oficio", caminho: "/obras/:obra/prazos", perfis: OPERA, espera: "#pedidos .checklist-pecas", simular: comOficio() },
+  { rota: "obra", id: "obra-oficio-recusado", caminho: "/obras/:obra/prazos", perfis: SO_ADMIN, antes: "#pedidos .checklist-pecas",
+    espera: "#pedidos .ol-janela [role=alert]", passos: ENVIAR_O_OFICIO,
+    simular: comOficio({ status: 422, corpo: { detail: "Anexos acima do limite do e-mail" } }) },
+  { rota: "obra", id: "obra-oficio-enviado", caminho: "/obras/:obra/prazos", perfis: SO_ADMIN, antes: "#pedidos .checklist-pecas",
+    espera: ".k-toast .k-marco", passos: ENVIAR_O_OFICIO, simular: comOficio({ corpo: { envio_id: 1 } }) },
+  { rota: "obra", id: "obra-registrar-carta", caminho: "/obras/:obra/prazos", perfis: SO_ADMIN, antes: "#pedidos", espera: "dialog[open] .k-form__trava",
+    passos: [{ clicar: '#pedidos button:has-text("Registrar carta enviada")' }] },
   { rota: "obra", id: "obra-reajuste", caminho: "/obras/:obra/reajuste", perfis: TODOS, espera: OBRA_GRADE },
   // o cartao de cada data-base no kit, com pleito reiterado, tabela, linha do tempo e ciclo anterior apostilado (16/12)
   { rota: "obra", id: "obra-reajuste-completo", caminho: "/obras/:obra/reajuste", perfis: TODOS, espera: "#db-2024-06 table",
