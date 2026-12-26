@@ -342,12 +342,23 @@ def conferir_empresa_da_folha(conn, entidade_id: int, pdf: bytes) -> None:
                          "confira o arquivo ou a empresa")
 
 
-def conferir_regularidade(conn, entidade_id: int, competencia: str) -> None:
-    """Guardas baratas da regularidade; a rota as chama ANTES de gravar o PDF (gate Sol, achado 6)."""
+# Regularidade append-only: desfazer um engano e' anexar de novo. O mesmo arquivo e' a folha de UM mes, e vale o ultimo
+# anexo dele na empresa: a folha anexada no mes certo sai do mes errado, e a anexada de novo volta a ser a do mes. As
+# linhas trocadas ficam na tabela e na auditoria.
+_ULTIMO_ANEXO = ("NOT EXISTS (SELECT 1 FROM regularidades d WHERE d.entidade_id=r.entidade_id AND d.sha256=r.sha256 "
+                 "AND d.id>r.id)")
+
+
+def conferir_regularidade(conn, entidade_id: int, competencia: str, lida_no_pdf: bool = False) -> None:
+    """Guardas baratas da regularidade; a rota as chama ANTES de gravar o PDF (gate Sol, achado 6). O mes corrente so'
+    quando e' o do cabecalho da folha (`lida_no_pdf`): digitado, e' engano, e iria ao orgao na frente dos certos."""
     if not _COMPETENCIA.match(competencia or ""):
         raise ValueError(f"Competência inválida: {competencia!r} (use AAAA-MM)")
-    if competencia > tempo.hoje_local().isoformat()[:7]:
+    corrente = tempo.hoje_local().isoformat()[:7]
+    if competencia > corrente:
         raise ValueError(f"A competência {_mes_br(competencia)} ainda não aconteceu")
+    if competencia == corrente and not lida_no_pdf:
+        raise ValueError(f"A competência {_mes_br(competencia)} ainda não acabou: confira o mês da folha")
     e = entidades.detalhe(conn, entidade_id)
     if e is None:
         raise ValueError(f"Entidade {entidade_id} não encontrada")
@@ -356,13 +367,15 @@ def conferir_regularidade(conn, entidade_id: int, competencia: str) -> None:
 
 
 def registrar_regularidade(conn, usuario_id: int, entidade_id: int, competencia: str, arquivo: str,
-                           sha256: str, tamanho: int, nome_original: str | None, lido: dict | None = None) -> int:
+                           sha256: str, tamanho: int, nome_original: str | None, lido: dict | None = None,
+                           lida_no_pdf: bool = False) -> int:
     """`lido`: a pessoa corrigiu a empresa que a leitura da folha propos (ou escolheu a que ela nao achou); a
     auditoria ganha, na mesma transacao, `regularidade.correcao_manual` com o lido e o gravado."""
     with db.mutacao(conn):
-        conferir_regularidade(conn, entidade_id, competencia)
-        if conn.execute("SELECT 1 FROM regularidades WHERE entidade_id=? AND competencia=? AND sha256=?",
-                        (entidade_id, competencia, sha256)).fetchone():
+        conferir_regularidade(conn, entidade_id, competencia, lida_no_pdf)
+        vale = conn.execute(f"SELECT sha256 FROM regularidades r WHERE entidade_id=? AND competencia=? AND {_ULTIMO_ANEXO} "
+                            "ORDER BY id DESC LIMIT 1", (entidade_id, competencia)).fetchone()
+        if vale is not None and vale["sha256"] == sha256:
             raise ValueError("Este arquivo já está anexado para essa competência")
         cur = conn.execute(
             "INSERT INTO regularidades (entidade_id, competencia, arquivo, sha256, tamanho, nome_original, usuario_id) "
@@ -378,8 +391,8 @@ def registrar_regularidade(conn, usuario_id: int, entidade_id: int, competencia:
 
 
 def regularidade_vigente(conn, entidade_id: int) -> dict | None:
-    r = conn.execute("SELECT * FROM regularidades WHERE entidade_id=? ORDER BY competencia DESC, id DESC LIMIT 1",
-                     (entidade_id,)).fetchone()
+    r = conn.execute(f"SELECT * FROM regularidades r WHERE entidade_id=? AND {_ULTIMO_ANEXO} "
+                     "ORDER BY competencia DESC, id DESC LIMIT 1", (entidade_id,)).fetchone()
     return dict(r) if r else None
 
 
@@ -580,7 +593,7 @@ def gravar_certidao(conn, usuario_id: int, dados: dict, arquivo: str, sha256: st
 def _regularidades_anexadas(conn, entidade_id: int, limite: int = 24) -> list[dict]:
     """As ultimas regularidades anexadas da entidade (a mais recente primeiro): competencia e dia do anexo."""
     return [{"id": r["id"], "competencia": r["competencia"], "anexada_em": tempo.para_local(datetime.datetime.fromisoformat(r["criado_em"])).date().isoformat()}
-            for r in conn.execute("SELECT id, competencia, criado_em FROM regularidades WHERE entidade_id=? "
+            for r in conn.execute(f"SELECT id, competencia, criado_em FROM regularidades r WHERE entidade_id=? AND {_ULTIMO_ANEXO} "
                                   "ORDER BY competencia DESC, id DESC LIMIT ?", (entidade_id, limite))]
 
 
@@ -648,7 +661,8 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
                          "regularidades_anexadas": _regularidades_anexadas(conn, e["id"]),
                          # #651: mes anterior ao primeiro PDF da empresa nao e' cobrado (a lista acima tem teto)
                          "primeira_regularidade": conn.execute(
-                             "SELECT MIN(competencia) FROM regularidades WHERE entidade_id=?", (e["id"],)).fetchone()[0]})
+                             f"SELECT MIN(competencia) FROM regularidades r WHERE entidade_id=? AND {_ULTIMO_ANEXO}",
+                             (e["id"],)).fetchone()[0]})
     # Issue #65: garantia (com validade) por contrato ativo, junto das certidoes.
     obras = []
     for r in conn.execute("SELECT c.id, c.entidade_id, c.orgao, c.cno, c.art, c.garantia_apolice, c.garantia_arquivo, "

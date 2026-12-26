@@ -142,6 +142,35 @@ def test_regularidade_e_zip(client_admin, monkeypatch):
     assert client_admin.get("/api/documentos/zip/conteudo", params={"entidades": "999"}).status_code == 422
 
 
+def test_folha_trocada_se_corrige_anexando_de_novo(client_admin, monkeypatch):
+    """Folha sem o cabecalho lido (a pessoa digita o mes): o mes corrente e' recusado, e o arquivo anexado de novo, no
+    mes certo ou depois de outro, e' o que vale."""
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 12, 25))
+
+    def anexa(texto, competencia):
+        return client_admin.post("/api/documentos/regularidades", data={"entidade_id": "1", "competencia": competencia},
+                                 files={"arquivo": ("folha.pdf", _pdf_com_texto(texto), "application/pdf")})
+
+    def anexadas():
+        e = next(x for x in client_admin.get("/api/documentos").json()["empresas"] if x["entidade_id"] == 1)
+        assert e["primeira_regularidade"] == e["regularidades_anexadas"][-1]["competencia"]
+        assert e["regularidade"]["regularidade"]["id"] == e["regularidades_anexadas"][0]["id"]      # a que vai ao orgao
+        return [(x["id"], x["competencia"]) for x in e["regularidades_anexadas"]]
+    r = anexa("outubro", "2026-12")
+    assert r.status_code == 422 and "12/2026 ainda não acabou" in r.json()["detail"]
+    errada = anexa("outubro", "2026-11").json()["id"]                    # digitou novembro na folha de outubro
+    assert anexadas() == [(errada, "2026-11")]
+    outubro = anexa("outubro", "2026-10").json()["id"]
+    assert anexadas() == [(outubro, "2026-10")]
+    final, previa = anexa("novembro", "2026-11").json()["id"], anexa("previa de novembro", "2026-11").json()["id"]
+    assert anexadas() == [(previa, "2026-11"), (final, "2026-11"), (outubro, "2026-10")]
+    de_novo = anexa("novembro", "2026-11")
+    assert de_novo.status_code == 201
+    assert anexadas()[0] == (de_novo.json()["id"], "2026-11")
+    repetida = anexa("novembro", "2026-11")
+    assert repetida.status_code == 422 and "já está anexado" in repetida.json()["detail"]
+
+
 def _contrato_que_exige(tipos: list[str]) -> int:
     import json
     conn = db.get_conn()

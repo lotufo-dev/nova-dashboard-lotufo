@@ -190,7 +190,7 @@ def regularidade(arquivo: UploadFile = File(...),
         raise HTTPException(422, "Não foi possível ler a competência no PDF: informe o mês em Documentos")
     # Guardas de dominio ANTES de gravar o PDF (gate Sol, achado 6): recusa nao deixa arquivo orfao.
     try:
-        documentos.conferir_regularidade(conn, entidade_id, competencia)
+        documentos.conferir_regularidade(conn, entidade_id, competencia, lida_no_pdf=do_pdf is not None)
     except ValueError as v:
         raise HTTPException(422, str(v))
     pasta = arquivos.pasta("regularidades")
@@ -198,7 +198,8 @@ def regularidade(arquivo: UploadFile = File(...),
     try:
         rid = documentos.registrar_regularidade(conn, usuario["id"], entidade_id, competencia,
                                                 f"regularidades/{sha}.pdf", sha,
-                                                (pasta / f"{sha}.pdf").stat().st_size, arquivo.filename, lido=lido)
+                                                (pasta / f"{sha}.pdf").stat().st_size, arquivo.filename, lido=lido,
+                                                lida_no_pdf=do_pdf is not None)
     except ValueError as v:
         raise HTTPException(422, str(v))
     return {"id": rid, "corrigido": lido is not None}

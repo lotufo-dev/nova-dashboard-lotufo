@@ -112,6 +112,52 @@ def test_regularidade_vale_a_maior_competencia_e_repetida_e_recusada(conn):
         documentos.registrar_regularidade(conn, 1, 1, "2026-12", "regularidades/c.pdf", "c" * 64, 10, None)
 
 
+def _folha(conn, competencia, letra):
+    return documentos.registrar_regularidade(conn, 1, 1, competencia, f"regularidades/{letra}.pdf", letra * 64, 10, None)
+
+
+def _anexadas(conn):
+    return [(x["id"], x["competencia"]) for x in documentos._regularidades_anexadas(conn, 1)]
+
+
+def test_folha_certa_anexada_de_novo_volta_a_valer(conn):
+    """A previa anexada por engano depois da folha final: anexar a final de novo a poe na frente, e nada se apaga."""
+    _folha(conn, "2026-07", "a")
+    previa = _folha(conn, "2026-07", "b")
+    assert documentos.regularidade_vigente(conn, 1)["id"] == previa
+    final = _folha(conn, "2026-07", "a")
+    assert documentos.regularidade_vigente(conn, 1)["id"] == final
+    assert _anexadas(conn) == [(final, "2026-07"), (previa, "2026-07")]
+    assert conn.execute("SELECT COUNT(*) FROM regularidades").fetchone()[0] == 3
+    with pytest.raises(ValueError, match="já está anexad"):      # a que ja' vale continua recusada
+        _folha(conn, "2026-07", "a")
+
+
+def test_folha_anexada_no_mes_certo_sai_do_mes_errado(conn):
+    """O mes digitado errado: o mesmo arquivo anexado no mes certo deixa de valer no errado, que iria ao orgao."""
+    _folha(conn, "2026-08", "a")                                # e' a folha de 06/2026
+    certa = _folha(conn, "2026-06", "a")
+    assert _anexadas(conn) == [(certa, "2026-06")]
+    assert documentos.regularidade_vigente(conn, 1)["id"] == certa
+    assert documentos.situacao_regularidade(conn, 1, D(2026, 9, 23))["situacao"] == "atrasada"
+    julho = _folha(conn, "2026-07", "b")
+    assert documentos.regularidade_vigente(conn, 1)["id"] == julho
+    _consorcio(conn)
+    outra = documentos.registrar_regularidade(conn, 1, 2, "2026-08", "regularidades/a.pdf", "a" * 64, 10, None)
+    assert documentos.regularidade_vigente(conn, 1)["id"] == julho      # o arquivo em outra empresa nao mexe nesta
+    assert documentos.regularidade_vigente(conn, 2)["id"] == outra
+
+
+def test_mes_corrente_da_folha_so_com_o_cabecalho_do_pdf(conn, monkeypatch):
+    monkeypatch.setattr(documentos.tempo, "hoje_local", lambda: D(2026, 9, 30))
+    with pytest.raises(ValueError, match="09/2026 ainda não acabou"):
+        documentos.conferir_regularidade(conn, 1, "2026-09")
+    documentos.conferir_regularidade(conn, 1, "2026-09", lida_no_pdf=True)
+    documentos.conferir_regularidade(conn, 1, "2026-08")
+    with pytest.raises(ValueError, match="10/2026 ainda não aconteceu"):
+        documentos.conferir_regularidade(conn, 1, "2026-10", lida_no_pdf=True)
+
+
 def test_ler_resolve_empresa_e_recusa_cnpj_de_fora(conn):
     texto = (FIX / "federal-alfa.txt").read_text(encoding="utf-8")
     r = documentos.ler(conn, texto)
