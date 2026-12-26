@@ -1022,7 +1022,7 @@ A **conferência do assinado é aviso**, não trava: páginas iguais às do mont
 `Docusign Envelope ID` em todas e, no fim, só o "Certificado de Conclusão" (pode ter várias páginas). Página
 trocada, envelope misturado ou PDF sem carimbo viram pendência. Além da semelhança, todo número da página montada (data,
 valor, código) tem de estar na assinada, e o assinado tem de trazer o código invisível da montagem de agora: o assinado de
-uma montagem anterior aparece como divergente. Provado em 2026-09-24 com três PDFs reais
+uma montagem anterior aparece como divergente. Semelhança e envelope provados em 2026-09-24 com três PDFs reais
 (Cavalaria CT-291, 92 páginas; MT-388 CT-073 com 4 páginas de certificado; Orla CT-286 sem assinatura).
 
 **Famílias e etapas.**
