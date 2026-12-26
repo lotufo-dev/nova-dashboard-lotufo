@@ -70,7 +70,9 @@ paths:
   espera o "Validar"; a última nota que chega gera a FRC sozinha, se nenhuma nota espera o "Validar". O PDF
   que já estava na medição, o que não se baixa (a recusa do Graph tenta de novo nas leituras seguintes, até 3 vezes),
   o anexo que não é arquivo e o que não se reconhece ficam na resposta com o nome e o motivo, uma linha por nome, e a
-  resposta entra de qualquer jeito. A resposta já gravada dessas medições tem o PDF que falta buscado na leitura
+  resposta entra de qualquer jeito. Na obra própria, a nota de outra empresa fica só na resposta, com o motivo, e a que
+  já estava guardada por ela não vai no envio. A impressão que diz que a nota está cancelada tira do envio todas as vias
+  dela (`docs/adr/0017`, emendas de 26/12/2026). A resposta já gravada dessas medições tem o PDF que falta buscado na leitura
   seguinte. Essa resposta não se classifica na Análise do órgão.
 - **Nota no envio** (#996): a nota que espera o "Validar" (a da resposta, ou a de diferença acima do arredondamento)
   trava o Envio da nota no servidor e a FRC só se gera depois do "Validar"; validada, vai anexada sem motivo escrito.
