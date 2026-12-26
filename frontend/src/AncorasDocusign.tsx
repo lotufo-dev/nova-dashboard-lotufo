@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { baixarArquivoForm, comPontoFinal, mensagemDeErro } from "./api";
 import { BarraDoEnvio, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
 import { contar } from "./formato";
-import { Botao } from "./medicaoKit";
+import { Botao, Recusa } from "./medicaoKit";
 import { Aviso, CabecaCartao, CabecaPagina, Campo, Falha, Marcar, Selo, Soltar } from "./pecasKit";
 import { avisosDasAncoras, formulario, PAPEIS, RODAPE, ROTULO_MOTIVO, ROTULO_PAPEL, SEM_NOMES, URL_BASE, type Motivo, type PaginaAncora, type Papel } from "./ancoras";
 import "./ta-ancoras.css";
@@ -18,6 +18,7 @@ const cx = (...partes: (string | false | null | undefined)[]) => partes.filter(B
 
 export default function AncorasDocusign() {
   const [arquivos, setArquivos] = useState<File[]>([]);
+  const [foraDoPacote, setForaDoPacote] = useState("");      // os que não são PDF, do último que se soltou
   const [nomes, setNomes] = useState<Record<Papel, string>>(SEM_NOMES);
   const [mostrar, setMostrar] = useState(false);
   const [paginas, setPaginas] = useState<PaginaAncora[] | null>(null);
@@ -37,7 +38,9 @@ export default function AncorasDocusign() {
     setPaginas(null); setMarcar(new Set()); setDesmarcar(new Set()); setRecusa(""); leitura.esquecer();
   }
   function adicionar(novos: File[]) {
-    const pdfs = novos.filter(a => a.type === "application/pdf" || a.name.toLowerCase().endsWith(".pdf"));
+    const ehPdf = (a: File) => a.type === "application/pdf" || a.name.toLowerCase().endsWith(".pdf");
+    const pdfs = novos.filter(ehPdf);
+    setForaDoPacote(novos.filter(a => !ehPdf(a)).map(a => a.name).join(", "));
     if (pdfs.length === 0) return;
     setArquivos(atual => [...atual, ...pdfs]);
     invalidar();
@@ -104,6 +107,7 @@ export default function AncorasDocusign() {
             <div className="k-pilha k-pilha--3">
               <Soltar rotulo="Escolher PDFs" multiplo variante="compacta" titulo="Arraste os PDFs do pacote" texto="ou clique para escolher"
                 solte="Solte para juntar ao pacote" tipos="Só PDF" aoEscolher={adicionar} />
+              {foraDoPacote && <Recusa>Somente PDF: {foraDoPacote}</Recusa>}
               {arquivos.length > 0 && (
                 <ol className="k-soltar__lista" aria-label="PDFs do pacote, na ordem em que serão juntados">
                   {arquivos.map((a, i) => (

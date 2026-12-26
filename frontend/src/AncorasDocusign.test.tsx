@@ -228,6 +228,16 @@ describe("AncorasDocusign: o retorno de ler e de montar", () => {
     expect(await screen.findByText("Baixado: pacote-com-ancoras.pdf")).toBeTruthy();
   });
 
+  it("o arquivo que não é PDF é dito pelo nome; o PDF solto junto entra, e a frase sai no próximo", () => {
+    render(pagina());
+    const soltar = (...files: File[]) => fireEvent.drop(screen.getByLabelText("Escolher PDFs", { selector: "input" }).closest("label")!, { dataTransfer: { files } });
+    soltar(new File(["x"], "ata.docx"), pdf("a.pdf"), new File(["x"], "fotos.zip"));
+    expect(screen.getByRole("alert").textContent).toBe("Somente PDF: ata.docx, fotos.zip");
+    expect(screen.getByRole("list", { name: /PDFs do pacote/ }).textContent).toBe("1a.pdfTirar");
+    soltar(pdf("b.pdf"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("o pacote que muda durante a leitura: as páginas do anterior não aparecem", async () => {
     const s = pendente<ProgressoDoEnvio, { paginas: typeof PAGINAS }>(apiForm, 2);
     render(pagina());
