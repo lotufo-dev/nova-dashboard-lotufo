@@ -70,16 +70,20 @@ const NAO_CHEGOU = "A resposta do servidor não chegou.";
  *  `confira` o da resposta que se perdeu ("Confira se a carta foi montada"; sem ele, quando se sabe que o pedido nem chegou ao
  *  servidor) e `onde` diz de que obra ou medicao ele e'. */
 export type AtoRecusado = { naoDeu: string; confira?: string; onde?: string };
+/** O que dizer a quem saiu: o ato, ou a mensagem pronta do que tem frase propria (o e-mail que pode ter saido). */
+export type Recado = AtoRecusado | ((erro: unknown) => Mensagem);
 
 /** O que se clicou segue no servidor para quem sai da tela, e o lugar da recusa vai embora com ela: a recusa vai na mensagem, e
  *  fica ate' ser lida, porque o silencio seria entendido como feito. Com a tela aberta a recusa e' dela: nada se diz aqui, e a
  *  funcao devolve `false`. */
-export function useAvisarQuemSaiu(): (erro: unknown, ato: AtoRecusado) => boolean {
+export function useAvisarQuemSaiu(): (erro: unknown, recado: Recado) => boolean {
   const mostrar = useMensagem();
   const naTela = useRef(false);
   useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
-  return useCallback((erro, { naoDeu, confira, onde }) => {
+  return useCallback((erro, recado) => {
     if (naTela.current) return false;
+    if (typeof recado === "function") { mostrar(recado(erro)); return true; }
+    const { naoDeu, confira, onde } = recado;
     const perdida = !!confira && semResposta(erro), motivo = perdida ? NAO_CHEGOU : comPontoFinal(mensagemDeErro(erro));
     mostrar({ titulo: perdida ? confira : naoDeu, texto: onde ? `${onde}. ${motivo}` : motivo, tom: "alerta", permanente: true });
     return true;

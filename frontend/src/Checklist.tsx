@@ -66,8 +66,9 @@ export default function Checklist({ itens, legenda, editavel, ocupado, aoAnexar,
                     </label>
                   )}
                   {!it.semRemover && it.arquivos.map(a => (
-                    <button key={a.id} type="button" className="btn btn--pequeno" disabled={ocupado}
-                      aria-label={`Remover ${a.nome}`} onClick={() => aoRemover(a.id, a.nome)}>
+                    <button key={a.id} type="button" className="btn btn--pequeno" disabled={ocupado} aria-label={`Remover ${a.nome}`}
+                      // o segundo clique de um clique duplo cairia no arquivo que subiu para o lugar do removido
+                      onClick={ev => { if (ev.detail < 2) aoRemover(a.id, a.nome); }}>
                       Remover
                     </button>
                   ))}

@@ -7,13 +7,14 @@ import { IconeKit } from "./iconesKit";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { Link } from "./Link";
 import { Botao } from "./medicaoKit";
-import { useMensagem, type Mensagem } from "./mensagemFlutuante";
+import { useAvisarQuemSaiu, useMensagem, type Mensagem } from "./mensagemFlutuante";
 import { desfechoDoPedido, linhaDoTempo, type InstrumentoPrazo } from "./obra";
 import type { Cabecalho, Ficha } from "./obraDados";
 import { PecaAndamento, textoDoPrazo, TOM_DO_NIVEL } from "./ObraPagina";
 import {
   Aviso, CabecaCartao, Campo, Carregando, Escolha, Falha, Janela, Pares, Selo, Soltar, Trava, Vazio, type TomSelo,
 } from "./pecasKit";
+import { usePedidoConferido } from "./pedidoConferido";
 import Reajuste from "./Reajuste";
 import type { Ir } from "./rota";
 import { diaLocal, fmtDataPura } from "./tempo";
@@ -326,20 +327,28 @@ export function JanelaCartaExterna({ contratoId, hoje, registradas = [], aoFecha
 }
 
 /** Tirar da lista a carta registrada por engano: a linha fica no banco, com o motivo. */
-export function JanelaRemoverCarta({ carta, aoFechar, aoGravar }: { carta: CartaExterna; aoFechar: () => void; aoGravar: (feito: Mensagem) => void }) {
+export function JanelaRemoverCarta({ contratoId, carta, aoFechar, aoGravar }: {
+  contratoId: number; carta: CartaExterna; aoFechar: () => void; aoGravar: (feito: Mensagem) => void;
+}) {
   const [motivo, setMotivo] = useState("");
   const [erro, setErro] = useState("");
   const [gravando, setGravando] = useState(false);
+  const conferir = usePedidoConferido(), avisarQuemSaiu = useAvisarQuemSaiu();
   const pronto = motivo.trim().length >= MIN_JUSTIFICATIVA;
+  const qual = `${carta.rotulo}${carta.numero_oficio ? ` ${carta.numero_oficio}` : ""}`;
   async function gravar() {
     if (!pronto || gravando) return;
     setGravando(true); setErro("");
     try {
-      await api(`/api/cartas-externas/${carta.id}/remover`, { method: "POST", body: JSON.stringify({ motivo: motivo.trim() }) })
+      await conferir<unknown>(() => api(`/api/cartas-externas/${carta.id}/remover`, { method: "POST", body: JSON.stringify({ motivo: motivo.trim() }) })
         // o servidor confirma com 204, sem corpo, e `api` tropeca ao ler o JSON que nao veio; recusa e queda sao ApiErro
-        .catch(e => { if (e instanceof ApiErro) throw e; });
-      aoGravar({ titulo: "Carta removida da lista.", texto: `${carta.rotulo}${carta.numero_oficio ? ` ${carta.numero_oficio}` : ""}` });
-    } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
+        .catch(e => { if (e instanceof ApiErro) throw e; }),
+      async () => !(await api<DadosPrazos>(`/api/contratos/${contratoId}/prazos`)).cartas_externas?.some(c => c.id === carta.id));
+      aoGravar({ titulo: "Carta removida da lista.", texto: qual });
+    } catch (e) {
+      avisarQuemSaiu(e, { naoDeu: "Não foi possível remover a carta registrada", confira: "Confira se a carta registrada saiu da lista", onde: qual });
+      setErro(mensagemDeErro(e)); setGravando(false);
+    }
   }
   return (
     <Janela titulo="Remover carta registrada" largura="media" formulario perigo presa={gravando} aoFechar={aoFechar}
@@ -376,18 +385,26 @@ export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
   const [texto, setTexto] = useState("");
   const [erro, setErro] = useState("");
   const [gravando, setGravando] = useState(false);
+  const conferir = usePedidoConferido(), avisarQuemSaiu = useAvisarQuemSaiu();
   const ja = p.resposta_prorrogacao;
   const pronto = !!resultado && !!dia && dia <= hoje;
   async function gravar() {
     if (!pronto || gravando) return;
     setGravando(true); setErro("");
     try {
-      await api(`/api/pleitos/${p.id}/resposta-prorrogacao`, { method: "POST",
-        body: JSON.stringify({ resultado, data: dia, documento: documento.trim() || null, texto: texto.trim() || null }) });
+      await conferir<unknown>(() => api(`/api/pleitos/${p.id}/resposta-prorrogacao`, { method: "POST",
+        body: JSON.stringify({ resultado, data: dia, documento: documento.trim() || null, texto: texto.trim() || null }) }), async () => {
+        const r = (await api<PleitoObra>(`/api/pleitos/${p.id}`)).resposta_prorrogacao;
+        return resultado === "sem_efeito" ? !r : !!r && r.id !== ja?.id && r.resultado === resultado;
+      });
       const oficio = p.numero_oficio ?? "Ofício sem número";
       aoGravar(resultado === "sem_efeito" ? { titulo: "Resposta do órgão anulada.", texto: oficio }
         : { titulo: "Resposta do órgão registrada.", texto: `${oficio}: ${resultado} em ${data(dia)}.` });
-    } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
+    } catch (e) {
+      avisarQuemSaiu(e, { naoDeu: "Não foi possível registrar a resposta do órgão", confira: "Confira se a resposta do órgão foi registrada",
+        onde: `Ofício ${p.numero_oficio ?? "sem número"}` });
+      setErro(mensagemDeErro(e)); setGravando(false);
+    }
   }
   return (
     <Janela titulo="Registrar resposta do órgão" largura="media" formulario presa={gravando} aoFechar={aoFechar}
@@ -427,7 +444,7 @@ export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
 type Janela_ = { tipo: "fora" | "resposta"; p: PleitoObra } | { tipo: "carta" } | { tipo: "remover"; c: CartaExterna } | null;
 
 function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }: {
-  dados: DadosPrazos; contratoId: number; podeEditar: boolean; hoje: string; recarregar: () => void; ir: Ir;
+  dados: DadosPrazos; contratoId: number; podeEditar: boolean; hoje: string; recarregar: () => Promise<void>; ir: Ir;
 }) {
   const [novo, setNovo] = useState<TipoPleito | null>(null);
   const [janela, setJanela] = useState<Janela_>(null);
@@ -442,7 +459,7 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
   const maisRecente = enviadosPrazo[0]?.id ?? null;
   const emLinha = (p: PleitoObra) => p.situacao === "enviado" || p.origem === "cadastro";
   // na mensagem flutuante: no alto do cartao, a confirmacao ficava fora da vista de quem estava no fim da lista
-  const gravou = (feito: Mensagem) => { setJanela(null); avisar(feito); recarregar(); };
+  const gravou = (feito: Mensagem) => { setJanela(null); avisar(feito); void recarregar(); };
   // issue #1082, item 7: a carta que nao e' pedido de prazo nem conclusao entra so' registrada
   const registrarCarta = podeEditar && !novo ? (
     <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setJanela({ tipo: "carta" })}>
@@ -463,7 +480,7 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
           <section className="k-cartao" aria-labelledby="ob-t-novo">
             <CabecaCartao nivel={3} id="ob-t-novo" titulo={novo === "prazo" ? "Novo pedido de prorrogação" : "Nova comunicação de conclusão"} />
             <NovoPleito contratoId={contratoId} tipo={novo} sugestao={novo === "prazo" ? dados.sugestao : undefined}
-              aoCriar={() => { setNovo(null); recarregar(); }} aoCancelar={() => setNovo(null)} />
+              aoCriar={() => { setNovo(null); void recarregar(); }} aoCancelar={() => setNovo(null)} />
           </section>
         )}
         {emTrabalho.map(p => (
@@ -553,7 +570,7 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
         </div>
       )}
       {janela?.tipo === "carta" && <JanelaCartaExterna contratoId={contratoId} hoje={hoje} registradas={cartas} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
-      {janela?.tipo === "remover" && <JanelaRemoverCarta carta={janela.c} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
+      {janela?.tipo === "remover" && <JanelaRemoverCarta contratoId={contratoId} carta={janela.c} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
       {janela?.tipo === "fora" && <JanelaEnvioExterno p={janela.p} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
       {janela?.tipo === "resposta" && <JanelaRespostaProrrogacao p={janela.p} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
     </section>
@@ -600,7 +617,8 @@ export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, a
   const naTela = useRef<number | null>(null);           // a obra cujos prazos ja' estao na tela
   const avisar = useMensagem();
   const [vez, setVez] = useState(0);
-  const recarregar = useCallback(() => { setVez(v => v + 1); aoMudar(); }, [aoMudar]);
+  const esperam = useRef<(() => void)[]>([]);           // quem pediu a releitura e so' segue com ela na tela
+  const recarregar = useCallback(() => new Promise<void>(pronto => { esperam.current.push(pronto); setVez(v => v + 1); aoMudar(); }), [aoMudar]);
   useEffect(() => {
     let vivo = true;
     api<DadosPrazos>(`/api/contratos/${contratoId}/prazos`)
@@ -611,7 +629,8 @@ export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, a
         // a releitura depois de um ato: a aba fica como estava, com a carta que a pessoa escreve nela
         avisar({ titulo: "Não foi possível atualizar os prazos", texto: comPontoFinal(mensagemDeErro(e)), tom: "alerta", permanente: true,
           chave: "releitura-prazos", acao: { rotulo: "Tentar novamente", aoClicar: () => setVez(v => v + 1) } });
-      });
+      })
+      .finally(() => { if (vivo) for (const pronto of esperam.current.splice(0)) pronto(); });
     return () => { vivo = false; };
   }, [contratoId, versao, vez, avisar]);
   if (dados === undefined) return <section className="k-cartao"><Carregando rotulo="Carregando os prazos…" linhas={4} /></section>;

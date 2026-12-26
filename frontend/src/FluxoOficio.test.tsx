@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import { demorar, sairDaVista } from "./arquivosTeste";
 import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
+import { motivoDoEnvio } from "./emailAoOrgao";
 import { CartaoPleito, NovoPleito, type Pleito } from "./FluxoOficio";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { ir } from "./rota";
@@ -95,19 +96,38 @@ describe("Ofício", () => {
   });
 
   // issue #1046 (filha da #1004): o anexo sai no primeiro clique e a mensagem flutuante oferece o Desfazer
-  it("Remover o anexo age na hora e o Desfazer da mensagem devolve o anexo", async () => {
+  const COM_ANEXO: Pleito = { ...PLEITO, situacao: "rascunho", anexos: [
+    { id: 8, tipo: "outro", nome: "fotos.pdf", tamanho: 900, gerado: false }] };
+
+  it("Remover o anexo age na hora e o Desfazer diz que está trazendo de volta e, no fim, que o anexo voltou", async () => {
     api.mockResolvedValue({});
     const aoMudar = vi.fn();
-    const comAnexo: Pleito = { ...PLEITO, situacao: "rascunho", anexos: [
-      { id: 8, tipo: "outro", nome: "fotos.pdf", tamanho: 900, gerado: false }] };
-    render(<ProvedorMensagens><CartaoPleito p={comAnexo} podeEditar aoMudar={aoMudar} /></ProvedorMensagens>);
+    render(<ProvedorMensagens><CartaoPleito p={COM_ANEXO} podeEditar aoMudar={aoMudar} /></ProvedorMensagens>);
     fireEvent.click(screen.getByRole("button", { name: "Remover fotos.pdf" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/pleitos/4/anexos/8/remover", { method: "POST" }));
     expect(await screen.findByText("Anexo removido.")).toBeTruthy();
+    let voltar!: () => void;
+    api.mockReturnValue(new Promise<object>(ok => { voltar = () => ok({}); }));
     fireEvent.click(screen.getByRole("button", { name: /Desfazer/ }));
-    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/pleitos/4/anexos/8/desfazer-remocao", { method: "POST" }));
-    expect(await screen.findByText("Anexo de volta.")).toBeTruthy();
+    expect(api).toHaveBeenLastCalledWith("/api/pleitos/4/anexos/8/desfazer-remocao", { method: "POST" });
+    expect(screen.getByText("Trazendo de volta…").closest(".k-toast")!.textContent).toContain("fotos.pdf");
+    expect((screen.getByRole("button", { name: "Montar carta" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => voltar());
+    expect(screen.getByText("Anexo de volta.")).toBeTruthy();
+    expect(screen.queryByText("Trazendo de volta…")).toBeNull();
     expect(aoMudar).toHaveBeenCalledTimes(2);
+    expect((screen.getByRole("button", { name: "Montar carta" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("Desfazer cuja resposta se perdeu, com o anexo já de volta: diz que voltou, e não que não deu", async () => {
+    render(<ProvedorMensagens><CartaoPleito p={COM_ANEXO} podeEditar aoMudar={() => {}} /></ProvedorMensagens>);
+    api.mockResolvedValueOnce({});
+    fireEvent.click(screen.getByRole("button", { name: "Remover fotos.pdf" }));
+    await screen.findByText("Anexo removido.");
+    api.mockImplementation((rota: string) => (rota === "/api/pleitos/4" ? Promise.resolve(COM_ANEXO) : Promise.reject(new ApiErro(0, "Sem conexão com o servidor."))));
+    fireEvent.click(screen.getByRole("button", { name: /Desfazer/ }));
+    expect(await screen.findByText("Anexo de volta.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   // issue #447: a pendencia da curva S aparece na previa antes da justificativa, e "Atualizar curva S" a troca
@@ -180,7 +200,7 @@ function espera<T = unknown>() {
   const pedido = new Promise<T>((ok, erro) => { responder = ok; recusar = erro; });
   return { pedido, responder: (v: T) => act(async () => { responder(v); }), recusar: (e: unknown) => act(async () => { recusar(e); }) };
 }
-const naTela = (p: Pleito, aoMudar: () => void = () => {}) =>
+const naTela = (p: Pleito, aoMudar: () => unknown = () => {}) =>
   render(<ProvedorMensagens><CartaoPleito p={p} podeEditar aoMudar={aoMudar} /></ProvedorMensagens>);
 const botao = (nome: string | RegExp) => screen.getByRole("button", { name: nome }) as HTMLButtonElement;
 const RASCUNHO: Pleito = { ...PLEITO, situacao: "rascunho", assinado_arquivo: null, conferencia: null, montado_paginas: null, nome_documento: null };
@@ -212,6 +232,47 @@ describe("Um aviso por ato no cartão do ofício", () => {
     expect(aviso.textContent).toContain("301/2026");
     expect(aoMudar).toHaveBeenCalledTimes(1);
     expect(botao("Montar carta")).toBeTruthy();
+  });
+
+  // o segundo clique caia no que a releitura punha no lugar: outro anexo removido, a carta montada duas vezes
+  it("o botão só destrava com a lista relida, e o segundo clique não remove outro anexo", async () => {
+    const leitura = espera();
+    api.mockResolvedValue({});
+    const anexos = [8, 9].map(id => ({ id, tipo: "outro", nome: `foto ${id}.pdf`, tamanho: 900, gerado: false }));
+    render(<ProvedorMensagens><CartaoPleito p={{ ...RASCUNHO, anexos }} podeEditar aoMudar={() => leitura.pedido} /></ProvedorMensagens>);
+    fireEvent.click(botao("Remover foto 8.pdf"));
+    expect(await screen.findByText("Anexo removido.")).toBeTruthy();
+    expect([botao("Remover foto 9.pdf").disabled, botao("Montar carta").disabled]).toEqual([true, true]);
+    await leitura.responder({});
+    expect([botao("Remover foto 9.pdf").disabled, botao("Montar carta").disabled]).toEqual([false, false]);
+    fireEvent.click(botao("Remover foto 9.pdf"), { detail: 2 });       // o que sobrou de um clique duplo
+    expect(api).toHaveBeenCalledTimes(1);
+    fireEvent.click(botao("Remover foto 9.pdf"), { detail: 1 });
+    expect(api).toHaveBeenCalledTimes(2);
+  });
+
+  it("a resposta que se perde relê o cartão: o servidor pode ter feito", async () => {
+    api.mockImplementation((caminho: string) => (caminho.endsWith("/montar") ? Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")) : Promise.resolve(PLEITO)));
+    const aoMudar = vi.fn();
+    naTela(RASCUNHO, aoMudar);
+    fireEvent.click(botao("Montar carta"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Sem conexão com o servidor.");
+    await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
+  });
+
+  // o servidor fez, e só a resposta se perdeu: “Não foi possível” mandaria fazer de novo
+  it.each([
+    ["recusou", new ApiErro(422, "Falta o memorial"), "Não foi possível montar a carta do ofício 301/2026", "Falta o memorial."],
+    ["não respondeu", new ApiErro(0, "Sem conexão com o servidor."), "Confira a carta do ofício 301/2026", "A resposta do servidor não chegou."],
+  ])("quem saiu da página enquanto a carta se montava lê na mensagem quando o servidor %s", async (_caso, erro, titulo, texto) => {
+    const montar = espera();
+    api.mockReturnValue(montar.pedido);
+    const { rerender } = naTela(RASCUNHO);
+    fireEvent.click(botao("Montar carta"));
+    rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+    await montar.recusar(erro);
+    const alerta = screen.getByRole("alert");
+    expect([".k-toast__titulo", ".k-toast__texto"].map(c => alerta.querySelector(c)!.textContent)).toEqual([titulo, texto]);
   });
 
   it("Prévia do e-mail: o botão da carta continua “Montar carta”, desligado; quem gira é o da prévia", async () => {
@@ -357,8 +418,7 @@ describe("Enviar o ofício ao órgão", () => {
     ["o servidor ainda não registrou o envio", () => Promise.resolve(PLEITO)],
   ])("a conexão cai e %s: pede para conferir os Enviados antes de repetir", async (_caso, situacao) => {
     await enviarCom(() => Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")), { "/api/pleitos/4": situacao });
-    expect((await screen.findByRole("alert")).textContent).toBe("A conexão com o servidor caiu durante o envio, e o e-mail pode ter saído. "
-      + "Confira a caixa de Enviados do Outlook antes de enviar de novo.");
+    expect((await screen.findByRole("alert")).textContent).toBe(motivoDoEnvio(new ApiErro(0, "")));
     expect(mensagem()).toBeNull();
     expect(botao("Enviar").disabled).toBe(false);
   });
@@ -375,7 +435,7 @@ describe("Enviar o ofício ao órgão", () => {
   // dá para sair da página com o e-mail saindo: o silêncio seria lido como "saiu"
   it.each([
     ["o servidor recusa", new ApiErro(422, "Anexos acima do limite do e-mail"), "Não foi possível enviar o ofício 301/2026", /^Anexos acima do limite do e-mail\.$/],
-    ["a conexão cai", new ApiErro(0, "Sem conexão com o servidor."), "Envio do ofício 301/2026 sem confirmação", /o e-mail pode ter saído/],
+    ["a conexão cai", new ApiErro(0, "Sem conexão com o servidor."), "Envio do ofício 301/2026 não confirmado", /o e-mail pode ter saído/],
   ])("quem saiu da página no meio fica sabendo quando %s", async (_caso, erro, titulo, motivo) => {
     const envio = espera();
     api.mockImplementation((caminho: string) => (caminho === "/api/pleitos/4/enviar" ? envio.pedido
@@ -597,6 +657,48 @@ describe("Criar o ofício", () => {
     await criar.responder({ id: 9, numero_oficio: "CT-301-EX-2026" });
     expect(screen.getByText("Ofício criado.").closest(".k-toast")!.textContent).toContain("CT-301-EX-2026");
     expect(aoCriar).toHaveBeenCalledTimes(1);
+  });
+
+  const CRIADO = { ...PLEITO, id: 9, tipo: "reajuste", situacao: "rascunho", numero_oficio: "CT-301-EX-2026", data_base_mes: "2024-06" };
+  /** Criar perde a resposta (ou o que `criar` disser); `lista`: o que a releitura da obra traz. */
+  const servidor = (lista: object[] | null, criar: () => Promise<unknown> = () => Promise.reject(new ApiErro(0, "Sem conexão com o servidor."))) =>
+    api.mockImplementation((_rota: string, pedido?: RequestInit) => (pedido?.method === "POST" ? criar()
+      : lista ? Promise.resolve({ pleitos: lista }) : Promise.reject(new ApiErro(0, "Sem conexão com o servidor."))));
+
+  it("a resposta que se perde, com o ofício criado: confirma e fecha, em vez de mandar criar outro", async () => {
+    servidor([{ ...CRIADO, id: 3, data_base_mes: "2023-06" }, { ...CRIADO, id: 5, situacao: "enviado" }, CRIADO]);
+    const { aoCriar } = abrir();
+    fireEvent.click(botao("Criar ofício"));
+    await waitFor(() => expect(aoCriar.mock.calls).toEqual([[CRIADO]]));
+    expect(api).toHaveBeenLastCalledWith("/api/contratos/7/reajuste");
+    expect(screen.getByText("Ofício criado.").closest(".k-toast")!.textContent).toContain("CT-301-EX-2026");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("sem o ofício no servidor, a recusa; na tentativa seguinte, a de “já há um pleito” vale pelo que o servidor tem", async () => {
+    servidor([]);
+    const { aoCriar } = abrir();
+    fireEvent.click(botao("Criar ofício"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Sem conexão com o servidor.");
+    expect(aoCriar).not.toHaveBeenCalled();
+    servidor([CRIADO], () => Promise.reject(new ApiErro(409, "Já há um pleito em aberto deste ciclo")));   // o primeiro pedido tinha entrado
+    fireEvent.click(botao("Criar ofício"));
+    await waitFor(() => expect(aoCriar).toHaveBeenCalledWith(CRIADO));
+  });
+
+  it.each([
+    ["recusou", new ApiErro(409, "O ofício já existe neste contrato"), "Não foi possível criar o ofício 301", "O ofício já existe neste contrato."],
+    ["não respondeu", new ApiErro(0, "Sem conexão com o servidor."), "Confira se o ofício 301 foi criado", "A resposta do servidor não chegou."],
+  ])("quem saiu da página enquanto o ofício se criava lê na mensagem quando o servidor %s", async (_caso, erro, titulo, texto) => {
+    const criar = espera();
+    servidor(null, () => criar.pedido);
+    const { rerender } = render(<ProvedorMensagens><NovoPleito contratoId={7} tipo="prazo" aoCriar={() => {}} aoCancelar={() => {}} /></ProvedorMensagens>);
+    fireEvent.change(screen.getByLabelText("Nº do ofício (CT)"), { target: { value: "301" } });
+    fireEvent.submit(screen.getByRole("form", { name: "Novo ofício" }));
+    rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+    await criar.recusar(erro);
+    const alerta = await screen.findByRole("alert");
+    expect([".k-toast__titulo", ".k-toast__texto"].map(c => alerta.querySelector(c)!.textContent)).toEqual([titulo, texto]);
   });
 
   it("recusado, o motivo aparece junto do botão e o número digitado fica", async () => {
