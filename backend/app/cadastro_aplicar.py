@@ -1126,6 +1126,8 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel) -> None:
         "SELECT chave_cadastro FROM aditivos WHERE contrato_id=? AND chave_cadastro IS NOT NULL",
         (contrato_id,))} | {r["chave"]: False for r in conn.execute(
             "SELECT chave FROM instrumentos WHERE contrato_id=?", (contrato_id,))}
+    com_valor = {r[0] for r in conn.execute("SELECT chave_cadastro FROM aditivos WHERE contrato_id=? "
+                                            "AND delta_valor_centavos <> 0", (contrato_id,))}
     for chave in aplicadas:
         if chave not in do_cadastro:
             raise ValueError(f"{nome}: o instrumento {chave} já foi aplicado e sumiu do cadastro; "
@@ -1133,8 +1135,11 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel) -> None:
     for inst in c["instrumentos"]:
         # Trocar o tipo para a outra tabela gravaria uma segunda linha com a mesma chave.
         if aplicadas.get(inst["chave"], inst["tipo"] in TIPOS_ADITIVO) != (inst["tipo"] in TIPOS_ADITIVO):
+            como = (f"anule o valor dele (aditivo_valor com corrige: {inst['chave']} e delta_valor: 0,00) e registre o "
+                    "termo certo em outro instrumento, sem `corrige`" if inst["chave"] in com_valor
+                    else "registre um instrumento novo com `corrige`")
             raise ValueError(f"{nome}/{inst['chave']}: instrumento já aplicado não pode ser alterado "
-                             f"(tipo → {inst['tipo']}); registre um instrumento novo com `corrige`")
+                             f"(tipo → {inst['tipo']}); {como}")
     # Issue #410 (gate Sol, rodada 1, PR #452): o aditivo de reajuste corrigido sai do vigente e a correcao entra no
     # lugar; duas correcoes do mesmo termo somariam as duas. A correcao da correcao forma a cadeia (TA3 corrige TA2).
     corretores: dict[str, str] = {}
@@ -1177,6 +1182,12 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel) -> None:
         if conflito["novo"] >= len(gravados):
             raise ValueError(f"{nome}/{linhas[conflito['novo']]['chave_cadastro']}: "
                              f"{correcao_aditivo.recusa(linhas, conflito)}")
+    for i in correcao_aditivo.misto_sem_valor(linhas):
+        if i >= len(gravados):
+            alvo = linhas[i]["corrige_chave"]
+            raise ValueError(f"{nome}/{linhas[i]['chave_cadastro']}: aditivo misto sem valor não diz o que fazer com o "
+                             f"valor de {alvo}; para anular o valor, use aditivo_valor com corrige: {alvo} e "
+                             "delta_valor: 0,00; para trocar só a data, use aditivo_prazo")
     for inst in fila:
         rotulo = f"{nome}/{inst['chave']}"
         if inst["tipo"] in TIPOS_ADITIVO:
@@ -1301,12 +1312,13 @@ def _aditivo(conn, usuario_id, contrato_id, inst, rotulo, rel) -> None:
     # de prazo fica o da primeira gravacao, como antes da 059.
     # Issue #410 (gate Sol, rodada 1, PR #452): acrescentar o `corrige` depois de aplicado tiraria o corrigido do vigente
     # com o retrato valor_anterior/valor_novo deste gravado somando o corrigido; instrumento aplicado nao se altera.
-    if (ja["natureza"] or novo["natureza"]) == "reajuste" or novo["delta_valor_centavos"]:
+    if (ja["natureza"] or novo["natureza"]) == "reajuste" or novo["delta_valor_centavos"] or novo["tipo"] == "valor":
         if ja["corrige_chave"] is None:
             if novo["corrige_chave"] is not None:
                 raise ValueError(f"{rotulo}: instrumento já aplicado não pode ganhar `corrige` "
                                  f"({novo['corrige_chave']}): o valor dele já foi gravado somado ao do corrigido; "
-                                 "registre um instrumento novo com `corrige`")
+                                 f"tire o campo e anule o valor de {novo['corrige_chave']} num instrumento novo "
+                                 f"(aditivo_valor com corrige: {novo['corrige_chave']} e delta_valor: 0,00)")
         elif ja["corrige_chave"] != novo["corrige_chave"]:
             raise ValueError(f"{rotulo}: instrumento já aplicado não pode ser alterado "
                              f"(corrige: {ja['corrige_chave']!r} → {novo['corrige_chave']!r}); registre um "

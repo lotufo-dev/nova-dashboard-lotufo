@@ -14,8 +14,14 @@ def do_cadastro(inst: dict, tipo: str) -> dict:
             "natureza": inst.get("natureza"), "cancelado_em": None, **{k: inst[k] for k in CAMPOS}}
 
 
+def anula_valor(a: dict) -> bool:
+    """O aditivo de valor com `corrige` e valor zero: diz que o corrigido nao tinha valor nenhum. O misto sem valor nao
+    diz nada do valor (a coluna guarda o mesmo zero para o que nao foi declarado)."""
+    return a["tipo"] == "valor" and not a[VALOR] and bool(a["corrige_chave"])
+
+
 def traz(a: dict, campo: str) -> bool:
-    return bool(a[campo])
+    return bool(a[campo]) or (campo == VALOR and anula_valor(a))
 
 
 def mesmo_numero(x: dict, y: dict) -> bool:
@@ -86,6 +92,36 @@ def valores_que_somam(linhas: list[dict], sai: list[set]) -> list[tuple[int, int
     return [(i, j) for i, x in enumerate(linhas) if (j := por_chave.get(x["corrige_chave"])) is not None
             and traz(x, VALOR) and traz(linhas[j], VALOR) and not {VALOR} & (sai[i] | sai[j])
             and not substitui(x, linhas[j], VALOR)]
+
+
+def _com_valor_abaixo(linhas: list[dict], i: int) -> int | None:
+    """O termo com valor mais proximo na cadeia que o termo `i` corrige, ou None."""
+    por_chave = {a["chave_cadastro"]: k for k, a in enumerate(linhas) if a["chave_cadastro"]}
+    vistos, k = {i}, por_chave.get(linhas[i]["corrige_chave"])
+    while k is not None and k not in vistos:
+        if traz(linhas[k], VALOR):
+            return k
+        vistos.add(k)
+        k = por_chave.get(linhas[k]["corrige_chave"])
+    return None
+
+
+def zero_sem_efeito(linhas: list[dict], sai: list[set]) -> list[int]:
+    """Os que anulam o valor de um termo que nao tem valor, ou que nao podem substituir (outra natureza e outro numero)."""
+    return [i for i, a in enumerate(linhas) if anula_valor(a)
+            and ((k := _com_valor_abaixo(linhas, i)) is None or VALOR not in sai[k])]
+
+
+def misto_sem_valor(linhas: list[dict]) -> list[int]:
+    """Os mistos que corrigem um termo com valor e nao dizem o valor: o do corrigido continua contando."""
+    return [i for i, a in enumerate(linhas) if a["tipo"] == "misto" and a["corrige_chave"] and not a[VALOR]
+            and (k := _com_valor_abaixo(linhas, i)) is not None and linhas[k][VALOR]]
+
+
+def pela_diferenca(linhas: list[dict], sai: list[set]) -> list[int]:
+    """As correcoes negativas de um acrescimo, que ainda valem: parecem trazer a diferenca, e nao o valor inteiro."""
+    return [i for i, a in enumerate(linhas) if a["corrige_chave"] and a[VALOR] < 0 and VALOR not in sai[i]
+            and (k := _com_valor_abaixo(linhas, i)) is not None and linhas[k][VALOR] > 0]
 
 
 def recusa(linhas: list[dict], c: dict) -> str:

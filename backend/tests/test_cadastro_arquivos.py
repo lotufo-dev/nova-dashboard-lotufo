@@ -1676,3 +1676,28 @@ def test_correcao_de_outra_natureza_com_outro_numero_avisa_que_os_dois_valores_c
         return [a for a in cad["avisos"] if "os dois valores contam" in a]
     assert avisos(ta, corr) == []
     assert len(avisos(ta, {**corr, "numero": "TA 4"})) == 1
+
+
+def test_valor_da_correcao_zero_anula_e_a_diferenca_avisa(tmp_path):
+    ta = {"chave": "ta-03", "tipo": "aditivo_valor", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "500,01",
+          "natureza": "execucao"}
+    corr = {**ta, "chave": "ta-03-ret", "corrige": "ta-03"}
+    def ler(*insts):
+        return _escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}])
+    def avisos(*insts):
+        return [a for a in ca.preparar(ler(*insts))["avisos"] if "ta-03" in a]
+    assert avisos(ta, {**corr, "delta_valor": "0,00"}) == []
+    # zero que nao foi escrito, sem `corrige`, ou que nao alcanca valor nenhum, e' erro
+    for torto in ({k: v for k, v in corr.items() if k != "delta_valor"}, {**ta, "chave": "ta-04", "delta_valor": "0,00"}):
+        assert any("aditivo de valor sem delta" in e for e in _erros(ler(ta, torto)))
+    outro = {**corr, "delta_valor": "0,00", "natureza": "reajuste", "numero": "TA 4"}
+    assert any("valor zero não anula nada em ta-03" in e for e in _erros(ler(ta, outro)))
+    prazo = {"chave": "ta-03", "tipo": "aditivo_prazo", "data": "2026-10-05", "numero": "TA 3", "nova_execucao_fim": "2027-06-30"}
+    assert any("valor zero não anula nada em ta-03" in e for e in _erros(ler(prazo, {**corr, "delta_valor": "0,00"})))
+    # a diferenca no lugar do valor inteiro, o misto que nao diz o valor e o apostilamento que nao tira o valor avisam
+    assert ["não a diferença" in a for a in avisos(ta, {**corr, "delta_valor": "-450,01"})] == [True]
+    misto = {**corr, "tipo": "aditivo_misto", "nova_execucao_fim": "2027-06-30"}
+    assert ["sem dizer o valor" in a for a in avisos(ta, {**misto, "delta_valor": "0,00"})] == [True]
+    ap = {**_apostilamento(), "corrige": "ta-03"}
+    assert ["ta-03 continua contando" in a for a in avisos(ta, ap)] == [True]
+    assert [a for a in avisos(ta, ap, {**corr, "delta_valor": "0,00"}) if "continua contando" in a] == []

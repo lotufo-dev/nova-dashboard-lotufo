@@ -2900,3 +2900,54 @@ def test_cadeia_de_reajuste_corrigida_para_execucao_sai_inteira(conn):
     v = contratos_mod.vigente(conn, 1)
     assert (v["valor_vigente_execucao_centavos"], v["valor_reajuste_centavos"]) == (original + 5_01, 0)
     assert _ligacoes(conn) == {"CT-122-LT-2026": None}
+
+
+# --- valor zero escrito na correcao anula o valor do corrigido -------------------------------------------------------
+
+ZERO = {**EX_1, "chave": "ex-1-zero", "corrige": "ex-1", "delta_valor_centavos": 0}
+
+
+def test_correcao_de_valor_zero_anula_o_valor_do_termo_e_deixa_a_data(conn):
+    original = 1_000_000_01
+    contrato = {"valor_original_centavos": original, "percentual_direito_bp": 3333}
+    misto = {**EX_1, "tipo": "aditivo_misto", "nova_execucao_fim": "2027-03-30"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([misto], **contrato))
+    cad = _inst([misto, ZERO], **contrato)
+    cadastro_aplicar.aplicar(conn, 1, cad)
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_vigente_centavos"], v["cota_vigente_centavos"], v["execucao_fim_vigente"]) == (
+        original, 333_300_00, "2027-03-30")
+    assert _retratos(conn) == {"ex-1": (original, original + 50_00), "ex-1-zero": (original, original)}
+    assert cadastro_aplicar.aplicar(conn, 1, cad)["instrumentos"]["iguais"] == 2
+    # a anulacao tambem se corrige
+    volta = {**EX_CERTO, "corrige": "ex-1-zero"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([misto, ZERO, volta], **contrato))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 5_01
+
+
+def test_reajuste_anulado_nao_fecha_ciclo_e_devolve_o_pleito_ao_apostilamento(conn):
+    # o termo entrou como aditivo de reajuste e o documento e' um apostilamento de reajuste
+    original = _contrato()["valor_original_centavos"]
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_REAJ], pleitos_anteriores=[PLEITO_2026]))
+    ap = {**AP_COMP, "chave": "ta-08"}
+    with pytest.raises(ValueError, match=r"aditivo_valor com corrige: ta-08 e delta_valor: 0,00"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([ap], pleitos_anteriores=[PLEITO_2026]))
+    zero = {**TA_REAJ, "chave": "ta-08-zero", "corrige": "ta-08", "delta_valor_centavos": 0, "natureza": None}
+    cad = _inst([TA_REAJ, zero, AP_COMP], pleitos_anteriores=[PLEITO_2026])
+    cadastro_aplicar.aplicar(conn, 1, cad)
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_vigente_centavos"], v["valor_reajuste_centavos"]) == (original, 0)
+    assert reajuste_mod.aditivos_de_reajuste(conn, 1) == []
+    assert _ligacoes(conn) == {"CT-122-LT-2026": "ap-11"}
+    assert cadastro_aplicar.aplicar(conn, 1, cad)["pleitos"]["alterados"] == []
+
+
+def test_misto_novo_que_corrige_sem_dizer_o_valor_e_recusado_e_o_ja_gravado_nao_trava(conn):
+    original = _contrato()["valor_original_centavos"]
+    misto = {**ZERO, "tipo": "aditivo_misto", "nova_execucao_fim": "2027-03-30"}
+    with pytest.raises(ValueError, match="aditivo misto sem valor não diz o que fazer com o valor de ex-1"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, misto]))
+    cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, {**misto, "corrige": None}]))
+    _ja_corrigia(conn, "ex-1-zero", "ex-1")
+    assert cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, misto]))["instrumentos"]["iguais"] == 2
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 50_00

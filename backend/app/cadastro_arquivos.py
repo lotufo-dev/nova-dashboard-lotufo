@@ -257,7 +257,8 @@ def _instrumento(bruto: dict, onde: str, erros: list[str]) -> dict | None:
             falha("natureza", f"use {' ou '.join(NATUREZAS)}")
         else:
             inst["natureza"] = natureza
-    if tipo in ("aditivo_valor",) and inst["delta_valor_centavos"] == 0:
+    if tipo == "aditivo_valor" and inst["delta_valor_centavos"] == 0 and (
+            not inst["corrige"] or bruto.get("delta_valor") in (None, "")):      # zero escrito, com `corrige`, anula
         falha("delta_valor", "aditivo de valor sem delta")
     if tipo in ("aditivo_prazo", "apostilamento_prazo") and not (
             inst["nova_execucao_fim"] or inst["nova_vigencia_fim"]):
@@ -891,6 +892,23 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
     aditivos = [correcao_aditivo.do_cadastro(i, TIPOS_ADITIVO[i["tipo"]])
                 for i in sorted(c["instrumentos"], key=lambda i: str(i["data"])) if i["tipo"] in TIPOS_ADITIVO]
     sai, conflitos = correcao_aditivo.resolver(aditivos)
+    chave = {i: a["chave_cadastro"] for i, a in enumerate(aditivos)}
+    for i in correcao_aditivo.zero_sem_efeito(aditivos, sai):
+        falha("instrumentos", f"{chave[i]}: valor zero não anula nada em {aditivos[i]['corrige_chave']}; confira o termo "
+                              "corrigido, que precisa ter valor e a mesma natureza ou o mesmo número")
+    contam = {a["chave_cadastro"] for i, a in enumerate(aditivos)
+              if a[correcao_aditivo.VALOR] and correcao_aditivo.VALOR not in sai[i]}
+    for inst in c["instrumentos"]:
+        if inst["tipo"] == "apostilamento_reajuste" and inst["corrige"] in contam:
+            avisos.append(f"{c['nome_curto']}: {inst['chave']} corrige {inst['corrige']}, que é aditivo de valor: o valor "
+                          f"de {inst['corrige']} continua contando; para anular, aditivo_valor com corrige: "
+                          f"{inst['corrige']} e delta_valor: 0,00")
+    for i in correcao_aditivo.misto_sem_valor(aditivos):
+        avisos.append(f"{c['nome_curto']}: {chave[i]} corrige {aditivos[i]['corrige_chave']} sem dizer o valor: o valor "
+                      "corrigido continua contando")
+    for i in correcao_aditivo.pela_diferenca(aditivos, sai):
+        avisos.append(f"{c['nome_curto']}: {chave[i]} corrige o acréscimo {aditivos[i]['corrige_chave']} com valor "
+                      "negativo: a correção traz o valor inteiro certo, não a diferença (para anular, delta_valor: 0,00)")
     for i, j in correcao_aditivo.valores_que_somam(aditivos, sai):
         x, y = aditivos[i]["chave_cadastro"], aditivos[j]["chave_cadastro"]
         avisos.append(f"{c['nome_curto']}: {x} corrige {y} com outra natureza e outro número: os dois valores contam no "

@@ -100,7 +100,8 @@ def aditivo_de_reajuste(a: str, com_corrigido: bool = False) -> str:
     como o apostilamento corrigido por outro apostilamento de reajuste (`_termo_vale`); numa cadeia (TA3 corrige TA2,
     que corrige TA1) so' o ultimo vale. O aditivo de prazo que corrige um de reajuste nao o tira (corrige outra coisa nele), nem o de
     execucao com numero proprio; o de execucao com o mesmo numero tira: e' o mesmo termo, com a natureza acertada
-    (`correcao_aditivo.substitui`, a mesma regra no vigente do contrato). `com_corrigido`: o aditivo de reajuste mesmo que corrigido (o aplicar, para achar o pleito que
+    (`correcao_aditivo.substitui`, a mesma regra no vigente do contrato). O aditivo de valor zero com `corrige` anula o
+    valor do corrigido. `com_corrigido`: o aditivo de reajuste mesmo que corrigido (o aplicar, para achar o pleito que
     o corrigido atendia)."""
     sql = (f"{a}.status='assinado' AND {a}.cancelado_em IS NULL AND {a}.natureza='reajuste' "
            f"AND {a}.tipo IN ('valor','misto') AND {a}.delta_valor_centavos <> 0 AND {a}.data_assinatura IS NOT NULL")
@@ -108,7 +109,7 @@ def aditivo_de_reajuste(a: str, com_corrigido: bool = False) -> str:
         return sql
     return (f"{sql} AND NOT EXISTS (SELECT 1 FROM aditivos x WHERE x.contrato_id = {a}.contrato_id "
             f"AND x.corrige_chave = {a}.chave_cadastro AND x.status='assinado' AND x.cancelado_em IS NULL "
-            f"AND x.delta_valor_centavos <> 0 AND (x.natureza='reajuste' "
+            f"AND (x.delta_valor_centavos <> 0 OR x.tipo='valor') AND (x.natureza='reajuste' "
             f"OR (TRIM(COALESCE(x.numero, '')) <> '' AND TRIM(x.numero) = TRIM({a}.numero))))")
 
 
@@ -198,7 +199,7 @@ def _termo_do_pedido(conn, contrato_id: int, pleito: dict, unica: bool) -> dict 
 
 def aditivos_que_perderam_o_reajuste(conn, contrato_id: int) -> list[str]:
     """As chaves dos aditivos de reajuste (a cadeia inteira de correcoes) cujo ultimo elo outro aditivo corrigiu para
-    fora do reajuste: o termo era de execucao. Nenhum deles fecha ciclo nem atende pleito."""
+    fora do reajuste: o termo era de execucao, ou nao tinha valor. Nenhum deles fecha ciclo nem atende pleito."""
     corrige = dict(conn.execute(f"SELECT a.chave_cadastro, a.corrige_chave FROM aditivos a WHERE a.contrato_id=? AND "
                                 f"a.chave_cadastro IS NOT NULL AND {aditivo_de_reajuste('a', com_corrigido=True)}",
                                 (contrato_id,)).fetchall())
