@@ -350,7 +350,7 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
 
   it("o envio retido avisa no alto e se libera pelo aviso ou por “Mais ações”, na janela de liberação", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida" }],
-      "/api/notas/a-enviar": { envios: [{ ...ENVIO_COMECADO, envio_reservado_em: "2026-10-16T10:05:00-04:00" }], contadores: {} } });
+      "/api/notas/a-enviar": { envios: [{ ...ENVIO_COMECADO, envio_reservado_em: "2026-10-16 14:05:00" }], contadores: {} } });
     pagina();
     const aviso = await waitFor(() => { const a = avisoCom(/foi iniciado/); expect(a).toBeTruthy(); return a; });
     expect(aviso.getAttribute("role")).toBe("alert");
@@ -366,7 +366,7 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
 
   it("o e-mail da nota que saiu e ficou sem o registro final se conclui pelo aviso ou por “Mais ações”", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida" }],
-      "/api/notas/a-enviar": { envios: [{ ...ENVIO_COMECADO, envio_reservado_em: "2026-10-16T10:05:00-04:00", envio_ja_saiu: "Este e-mail já saiu em 12/11 às 10:05, pela conta engenharia@exemplo.com.br, com o assunto “Nota fiscal”. Não envie de novo: conclua o registro do envio." }], contadores: {} } });
+      "/api/notas/a-enviar": { envios: [{ ...ENVIO_COMECADO, envio_reservado_em: "2026-10-16 14:05:00", envio_ja_saiu: "Este e-mail já saiu em 12/11 às 10:05, pela conta engenharia@exemplo.com.br, com o assunto “Nota fiscal”. Não envie de novo: conclua o registro do envio." }], contadores: {} } });
     pagina();
     const aviso = await waitFor(() => { const a = avisoCom(/Este e-mail já saiu/); expect(a).toBeTruthy(); return a; });
     fireEvent.click(within(aviso).getByRole("button", { name: "Concluir registro" }));
