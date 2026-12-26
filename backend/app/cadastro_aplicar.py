@@ -483,8 +483,9 @@ def _fiscais_fora_do_arquivo(conn, usuario_id, contrato_id, obra: str, no_arquiv
     if "fora_do_cadastro_em" not in {r[1] for r in conn.execute("PRAGMA table_info(contrato_fiscais)")}:
         return False                    # banco anterior a' migracao 128 (testes de migracao antiga)
     mudou = False
-    for r in conn.execute("SELECT id, nome, email, desde, fora_do_cadastro_em FROM contrato_fiscais WHERE contrato_id=? "
-                          "ORDER BY desde, id", (contrato_id,)).fetchall():
+    linhas = conn.execute("SELECT id, nome, email, desde, fora_do_cadastro_em FROM contrato_fiscais WHERE contrato_id=? "
+                          "ORDER BY desde, id", (contrato_id,)).fetchall()
+    for r in linhas:
         saiu = r["id"] not in no_arquivo
         if saiu == (r["fora_do_cadastro_em"] is not None):
             continue
@@ -494,9 +495,20 @@ def _fiscais_fora_do_arquivo(conn, usuario_id, contrato_id, obra: str, no_arquiv
         auditoria.registrar(conn, usuario_id, "cadastro.fiscal", "contrato", contrato_id,
                             {**quem, "no_cadastro": saiu}, {**quem, "no_cadastro": not saiu})
         if saiu:
-            avisos.append(f"{obra}: o fiscal {r['nome'] or r['email']} (desde {_data_br(r['desde'])}"
-                          f"{', ' + r['email'] if r['nome'] and r['email'] else ''}) saiu do arquivo e deixa de valer na "
-                          "carta e no e-mail")
+            # a mesma pessoa em outra linha do arquivo (de preferencia a da mesma data): so' o e-mail ou a data mudou
+            segue = next(iter(sorted((x for x in linhas if x["id"] in no_arquivo and x["nome"] and x["nome"] == r["nome"]),
+                                     key=lambda x: x["desde"] != r["desde"])), None)
+            if segue is None:
+                avisos.append(f"{obra}: o fiscal {r['nome'] or r['email']} (desde {_data_br(r['desde'])}"
+                              f"{', ' + r['email'] if r['nome'] and r['email'] else ''}) saiu do arquivo e deixa de "
+                              "valer na carta e no e-mail")
+            else:
+                o_que = [(f"o e-mail {r['email'] or 'em branco'}", segue["email"] or "em branco")] \
+                    if r["email"] != segue["email"] else []
+                if r["desde"] != segue["desde"]:
+                    o_que.append((f"a data {_data_br(r['desde'])}", _data_br(segue["desde"])))
+                avisos.append(f"{obra}: {r['nome']} segue no arquivo; " + "; ".join(
+                    f"{velho} deixa de valer, e vale {novo}" for velho, novo in o_que))
         mudou = True
     return mudou
 

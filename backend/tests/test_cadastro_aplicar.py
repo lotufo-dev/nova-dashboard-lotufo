@@ -2710,7 +2710,13 @@ def test_fiscal_tirado_do_arquivo_deixa_de_valer_e_volta_se_o_arquivo_o_traz_de_
     assert aplicar(zeno) == []                                             # dito uma vez so'
     aplicar(zeno, outra)
     assert vigente() == outra["email"] and len(_fiscais(conn)) == 2
-    aplicar({**zeno, "email": "errado@orgao-a.exemplo.com.br"})
+    # quem segue no arquivo nao "saiu": o aviso diz so' o que mudou
+    ana = "MT-402: o fiscal Ana (desde 01/06/2026, ana@orgao-b.exemplo.com.br) saiu do arquivo e deixa de valer na carta e no e-mail"
+    assert aplicar({**zeno, "email": "errado@orgao-a.exemplo.com.br"}) == [
+        "MT-402: Zeno segue no arquivo; o e-mail z@orgao-a.exemplo.com.br deixa de valer, e vale "
+        "errado@orgao-a.exemplo.com.br", ana]
     assert vigente() == "errado@orgao-a.exemplo.com.br"
+    assert aplicar({**zeno, "email": "errado@orgao-a.exemplo.com.br", "desde": "2026-02-01"}) == [
+        "MT-402: Zeno segue no arquivo; a data 01/01/2026 deixa de valer, e vale 01/02/2026"]
     aplicar(zeno)
     assert vigente() == zeno["email"]
