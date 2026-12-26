@@ -137,6 +137,8 @@ FORA = {
     # com a situacao do RM e o tempo parado, que mudam a cada rodada e a cada dia
     "/api/admin/conferencia": _SESSAO,
     "/api/admin/usuarios/{alvo_id}/acessos": _SESSAO,
+    "/api/admin/usuarios/{alvo_id}/respostas-esperadas": "o número que a janela Desativar mostra, por usuário; as medições "
+                                                         "com a leitura parada já estão no retrato por obra",
     "/api/admin/contas-microsoft": _CORREIO,
     "/api/correio/status": _CORREIO,
     "/api/correio/remetente": _CORREIO,
