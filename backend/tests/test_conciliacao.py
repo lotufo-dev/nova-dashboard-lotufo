@@ -1,6 +1,8 @@
 """Conciliacao dos recebidos do legado: nota do RM ligada a medicao antiga so' quando inequivoca."""
 import json
 
+import pytest
+
 from app import cli, conciliacao, correcao_medicoes, medicoes, sincronizacao_rm
 from tests.test_rm import _baixa, _medicao, _nf, _simulador, cid, conn  # noqa: F401 (fixtures)
 
@@ -224,6 +226,40 @@ def test_rodar_de_novo_nao_religa_a_nota_que_a_correcao_desligou(conn, cid, tmp_
     _corrigir(conn, operacao="desligar_nf", medicao_id=mid, nf=100)
     rel = conciliacao.conciliar(conn, 1, ensaio=False)
     assert (rel["ligadas"], rel["sem_nota"]) == (0, 1) and medicoes.detalhe(conn, mid)["notas"] == []
+
+
+@pytest.mark.parametrize("de_outra", [True, False], ids=["desligada de outra medicao", "desligada da propria medicao"])
+def test_nota_desligada_continua_contando_como_duvida(conn, cid, tmp_path, de_outra):
+    """Duas notas do mesmo valor: desligar uma a' mao nao faz da outra a unica opcao. Ligar por eliminacao daria a
+    medicao como recebida por uma nota que ninguem conferiu."""
+    mid = _medicao(conn, cid, 1, 500_01, comp="2025-03")
+    longe = _medicao(conn, cid, 9, 500_01, comp="2025-11")          # a janela dela nao alcanca as notas
+    conn.execute("UPDATE medicao_protocolos SET data='2025-12-02' WHERE medicao_id=?", (longe,))
+    conn.commit()
+    _carregar(conn, tmp_path, [_nf(501, 500.01, emissao=EMISSAO), _nf(502, 500.01, emissao=EMISSAO)],
+              [_baixa(9, 502, 460.0, 460.0, 1, PAGO)])
+    assert conciliacao.conciliar(conn, 1, ensaio=True)["ambiguas"] == 1
+    alvo = longe if de_outra else mid
+    _corrigir(conn, operacao="ligar_nf", medicao_id=alvo, nfs=[501])
+    _corrigir(conn, operacao="desligar_nf", medicao_id=alvo, nf=501)
+    rel = conciliacao.conciliar(conn, 1, ensaio=False)
+    assert (rel["ligadas"], rel["ambiguas"], rel["medicoes"]) == (0, 1, []), rel
+    m = medicoes.detalhe(conn, mid)
+    assert (m["estado"], m["notas"]) == ("protocolada", [])
+
+
+def test_nota_antiga_nao_liga_por_eliminacao_da_que_a_correcao_desligou(conn, cid, tmp_path):
+    """Nas notas antigas do RM, a que ja' entrou no banco e foi desligada a' mao tambem segue como opcao."""
+    emissao = "2023-04-12T00:00:00-04:00"
+    mid = _medicao(conn, cid, 3, 800_01, comp="2023-03")
+    primeira, outra = _nf(200, 800.01, emissao=emissao), _nf(201, 800.01, emissao=emissao)
+    assert conciliacao.conciliar(conn, 1, ensaio=False, antigas=([primeira], []))["ligadas"] == 1
+    _corrigir(conn, operacao="desligar_nf", medicao_id=mid, nf=200)
+    rel = conciliacao.conciliar(conn, 1, ensaio=False, antigas=([primeira], []))
+    assert (rel["ligadas"], rel["sem_nota"]) == (0, 1), rel
+    rel = conciliacao.conciliar(conn, 1, ensaio=False, antigas=([primeira, outra], []))
+    assert (rel["ligadas"], rel["ambiguas"]) == (0, 1), rel
+    assert [r[0] for r in conn.execute("SELECT idmov FROM notas_fiscais")] == [200]
 
 
 def test_corte_de_novo_nao_fecha_a_medicao_com_recebimento_desfeito(conn, cid, tmp_path, capsys):

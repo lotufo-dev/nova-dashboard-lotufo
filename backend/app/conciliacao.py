@@ -19,7 +19,8 @@ Casamento, todas as condicoes juntas:
   apareceria por coincidencia de soma.
 
 Unicidade global: a medicao so' e' ligada com exatamente UMA opcao de notas, e nenhuma dessas notas pode
-aparecer em opcao de outra medicao. Qualquer duvida fica como estava. `ensaio=True` relata e desfaz.
+aparecer em opcao de outra medicao. A nota desligada a' mao conta como opcao, para nao fazer de outra nota do mesmo
+valor a unica, mas nunca e' ligada aqui. Qualquer duvida fica como estava. `ensaio=True` relata e desfaz.
 
 Notas antigas (`antigas=(nfs, baixas)`): as linhas das consultas DASH12/DASH13 do RM (jun/2021 a set/2024, fora
 da janela de 24 meses da DASH10). Mesmas regras; so' a nota que liga e as baixas dela entram no banco
@@ -98,15 +99,16 @@ def _livres_do_banco(conn, extras: dict[int, frozenset[str]]) -> list[dict]:
     """Issue #598: so' nota de cobranca ao orgao (a regra do a receber, #563); nota de fornecedor (2.2.15), de pessoa
     fisica (2.2.10) ou sem tipo nao vira opcao. Aqui a nota ainda nao tem obra: vem a de todo tipo que e' cobranca em
     alguma (`cobranca_orgao.tipos_buscados`), com o tipo, e `conciliar` so' a oferece a' medicao do contrato em que
-    ela e' cobranca (`cobranca_orgao.e_cobranca`, docs/adr/0015). A nota desligada a' mao nao volta sozinha: vale o
-    filtro do casador da rodada (`sincronizacao_rm._SQL_DESFEITA_A_MAO`)."""
+    ela e' cobranca (`cobranca_orgao.e_cobranca`, docs/adr/0015). A nota desligada a' mao vem marcada (`desligada`):
+    segue como opcao, para a duvida continuar duvida, e `conciliar` nao a liga."""
     tipos = cobranca_orgao.tipos_buscados(extras)
     return [dict(r) for r in conn.execute(f"""
-        SELECT id, coligada, centro_custo, emissao, valor_centavos, codtmv FROM notas_fiscais n
+        SELECT id, coligada, centro_custo, emissao, valor_centavos, codtmv,
+               {sincronizacao_rm._SQL_DESFEITA_A_MAO.format(nota='n.id')} AS desligada
+        FROM notas_fiscais n
         WHERE idmov IS NOT NULL AND situacao='ativa' AND emissao IS NOT NULL AND codtmv IN ({','.join('?' * len(tipos))})
-          AND NOT EXISTS (SELECT 1 FROM nf_alocacoes a WHERE a.nota_id=n.id AND a.desfeita_em IS NULL)
-          AND NOT {sincronizacao_rm._SQL_DESFEITA_A_MAO.format(nota='n.id')}""",
-        (*tipos, sincronizacao_rm.MOTIVO_A_MAO + "%"))]
+          AND NOT EXISTS (SELECT 1 FROM nf_alocacoes a WHERE a.nota_id=n.id AND a.desfeita_em IS NULL)""",
+        (sincronizacao_rm.MOTIVO_A_MAO + "%", *tipos))]
 
 
 def _livres_do_rm(conn, linhas: list[dict], extras: dict[int, frozenset[str]]) -> list[dict]:
@@ -145,6 +147,7 @@ def conciliar(conn, usuario_id: int, ensaio: bool, antigas: tuple[list, list] | 
                 livres = _livres_do_rm(conn, antigas[0], extras)
                 inicio_rm = INICIO_DASH12
                 linha_da = {n["id"]: n["linha"] for n in livres}
+                livres += [n for n in _livres_do_banco(conn, extras) if n["desligada"]]
                 baixas_de = defaultdict(list)
                 for b in antigas[1]:
                     if b.get("IDMOV") is not None:
@@ -173,6 +176,7 @@ def conciliar(conn, usuario_id: int, ensaio: bool, antigas: tuple[list, list] | 
                 rel[motivo] += 1
                 por_obra[obra][motivo] += 1
             uso = Counter(nid for ops in opcoes.values() for op in set(ops) for nid in op)
+            desligadas = {n["id"] for n in livres if n.get("desligada")}
             ligadas = []
             for m in meds:
                 ops = opcoes.get(m["id"])
@@ -180,7 +184,7 @@ def conciliar(conn, usuario_id: int, ensaio: bool, antigas: tuple[list, list] | 
                     continue
                 obra = m["numero_instrumento"]
                 unicas = set(ops)
-                if not unicas:
+                if not unicas or (len(unicas) == 1 and desligadas & next(iter(unicas))):
                     rel["sem_nota"] += 1
                     por_obra[obra]["sem_nota"] += 1
                     continue

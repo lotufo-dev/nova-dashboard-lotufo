@@ -1370,7 +1370,8 @@ mesmo dia somando). Só liga quando a medição tem uma única opção e nenhuma
 (regra `conciliacao_historica`, origem `detectado`); depois a regra normal marca `recebida` quem tem o título
 quitado, com a data da baixa. Roda uma vez, com backup antes, `--ensaio` e depois real; o relatório lista cada
 medição e a nota que liga. Rodada de novo, ela não religa a nota desligada à mão: essa volta só por quem confere o
-documento (`ligar_nf`).
+documento (`ligar_nf`). A nota desligada continua contando como opção: se há outra do mesmo valor, a medição segue em
+`ambiguas` e nenhuma das duas liga.
 
 `conciliacao antiga` faz o mesmo com as notas de jun/2021 a set/2024, lidas direto do RM pelas consultas
 **DASH12** (notas, igual à DASH10 sem o limite de 24 meses, faixa fixa `20210601` a `20241001`, sem o tomador) e
