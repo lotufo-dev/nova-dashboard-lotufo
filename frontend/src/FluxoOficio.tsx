@@ -1,10 +1,10 @@
 import { useRascunho } from "./rascunho";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CaixaJustificativa } from "./CaixaAviso";
 import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
 import ErroCampo from "./ErroCampo";
-import { api, ApiErro, mensagemDeErro, RecusaDaTela } from "./api";
+import { api, ApiErro, comPontoFinal, mensagemDeErro, RecusaDaTela } from "./api";
 import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
 import { brl, contar, fmtTamanho as mb } from "./formato";
 import { fmtCompetencia, fmtDataPura, fmtHora } from "./tempo";
@@ -63,8 +63,10 @@ const MIN_JUSTIFICATIVA = 10;        // o servidor recusa menos que isso (pleito
 const ENVIO_SEM_RESPOSTA = "A conexão com o servidor caiu durante o envio, e o e-mail pode ter saído. Confira a caixa de Enviados do Outlook antes de enviar de novo.";
 
 /** O que o cartao faz, um ato por vez. Cada um tem o proprio lugar na tela: e' nele que o botao gira e que a recusa
- *  aparece. */
-type Ato = "anexos" | "montar" | "assinado" | "curva" | "previa" | "enviar" | "descartar";
+ *  aparece. O texto diz, a quem ja' saiu da pagina, o que nao foi feito (a previa que nao abriu nao interessa mais). */
+const ATOS = { anexos: "mudar os anexos do", montar: "montar a carta do", curva: "atualizar a curva S do", previa: "", enviar: "enviar o",
+  descartar: "descartar o" };
+type Ato = keyof typeof ATOS;
 
 function mensagem(e: unknown): string {
   return mensagemDeErro(e);
@@ -181,7 +183,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const [corpo, setCorpo] = useState(p.corpo_carta || p.corpo_padrao || "");
   const [ato, setAto] = useState<Ato | null>(null);               // em curso: so' o botao dele gira; os outros esperam
   // `reserva`: envio preso (409), que oferece a liberacao
-  const [recusada, setRecusada] = useState<{ ato: Ato; motivo: string; reserva: Reserva | null } | null>(null);
+  const [recusada, setRecusada] = useState<{ ato: Ato | "assinado"; motivo: string; reserva: Reserva | null } | null>(null);
   // enviado ou descartado: ate' a releitura tirar este cartao da lista, nada mais se faz nele
   const [acabou, setAcabou] = useState(false);
   const [previa, setPrevia] = useState<Previa | null>(null);
@@ -203,14 +205,24 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   /** O estado do botao de um ato: gira se e' ele que age, espera desligado se e' outro. */
   const botaoDe = (qual: Ato) => ({ ocupado: ato === qual, disabled: ocupado && ato !== qual });
 
+  const naPagina = useRef(false);
+  useEffect(() => { naPagina.current = true; return () => { naPagina.current = false; }; }, []);
+
   async function agir(qual: Ato, f: () => Promise<unknown>) {
     setAto(qual); setRecusada(null);
     try { await f(); } catch (e) {
-      setRecusada({ ato: qual, motivo: mensagem(e), reserva: envioReservado(e) ? e.corpo : null });
+      const motivo = mensagem(e);
+      setRecusada({ ato: qual, motivo, reserva: envioReservado(e) ? e.corpo : null });
+      // quem ja' saiu da pagina le na mensagem: o silencio seria entendido como feito
+      if (!naPagina.current && ATOS[qual]) {
+        const oficio = `ofício${p.numero_oficio ? ` ${p.numero_oficio}` : ""}`;
+        avisar({ titulo: motivo === ENVIO_SEM_RESPOSTA ? `Envio do ${oficio} sem confirmação` : `Não foi possível ${ATOS[qual]} ${oficio}`,
+          texto: comPontoFinal(motivo), tom: "alerta", permanente: true });
+      }
     } finally { setAto(null); }
   }
   // a recusa fica junto do ato recusado: no alto do cartao, ficava fora da vista de quem clicou embaixo
-  const recusa = (qual: Ato) => recusada?.ato === qual && (
+  const recusa = (qual: Ato | "assinado") => recusada?.ato === qual && (
     <>
       {recusada.motivo && <Aviso tom="ruim" linha papel="alert">{recusada.motivo}</Aviso>}
       {recusada.reserva && <div className="ta-legado"><LiberarEnvio tabela="pleitos" id={p.id} reserva={recusada.reserva}
@@ -227,7 +239,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     try { await envio.enviar(`/api/pleitos/${p.id}/${qual}`, fd); } catch (e) {
       // o motivo ja' esta' na ficha
       if (envioReservado(e)) setRecusada({ ato: qual, motivo: "", reserva: e.corpo });
-      if (e instanceof ApiErro && e.message === SEM_RESPOSTA_DO_ENVIO) aoMudar();      // pede para conferir: a lista diz se entrou
+      // a ficha pede para conferir se entrou, e quem diz e' a lista; ainda sem servidor, a pagina fica como esta'
+      if (e instanceof ApiErro && e.message === SEM_RESPOSTA_DO_ENVIO) void api(`/api/pleitos/${p.id}`).then(aoMudar, () => {});
       return;
     }
     avisar({ titulo: feito, texto: f.name });
@@ -351,8 +364,9 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           {p.nome_documento && editavel && (
             <div className="k-campo">
               <span className="k-campo__rotulo">PDF assinado no DocuSign</span>
-              {/* .k-anexo--botao: o k-botao por cima do input escondido, com o foco visivel (:focus-within) */}
-              <label className="k-anexo k-anexo--botao" aria-busy={assinado.enviando || undefined}>
+              {/* .k-anexo--botao: o k-botao por cima do input escondido, com o foco visivel (:focus-within); do tamanho do botao,
+                  senao o fundo de desligado cobre a linha toda */}
+              <label className="k-anexo k-anexo--botao" style={{ justifySelf: "start" }} aria-busy={assinado.enviando || undefined}>
                 <span className="k-botao k-botao--contorno k-botao--pequeno" aria-disabled={(ocupado && !assinado.enviando) || undefined}>
                   {assinado.enviando ? assinado.texto : p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}
                 </span>
@@ -414,7 +428,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                     <ErroCampo id={`pl-just-${p.id}-erro`} erro={erroJustificativa} />
                     </CaixaJustificativa>}
                   </>
-                )}{recusa("enviar")}</>}
+                )}{recusada?.ato === "enviar" && <div style={{ padding: "var(--k-espaco-3) var(--k-espaco-3) 0" }}>{recusa("enviar")}</div>}</>}
                 aoEnviar={m => void enviar(m)} aoDescartar={() => setPrevia(null)} />
               {previa.total > previa.limite && (
                 <p className="notas__diverge">Anexos passam do limite: {mb(previa.total)} de {mb(previa.limite)} permitidos.</p>

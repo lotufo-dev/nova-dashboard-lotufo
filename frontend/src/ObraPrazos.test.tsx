@@ -177,6 +177,7 @@ describe("Releitura da aba Prazos que falha", () => {
   function comLeituras(...fila: (object | null)[]) {
     const lidas: string[] = [];
     api.mockImplementation(async (rota: string) => {
+      if (rota.endsWith("/cabecalho")) return CAB;
       if (!rota.endsWith("/prazos")) throw new ApiErro(404, "sem dado neste teste");
       lidas.push(rota);
       const r = fila.length > 1 ? fila.shift() : fila[0];
@@ -216,5 +217,17 @@ describe("Releitura da aba Prazos que falha", () => {
     rerender(aba(8));
     expect(await screen.findByText("Não foi possível ler os prazos")).toBeTruthy();
     expect(screen.queryByText("Pedido de prorrogação · CT-301-EX-2026")).toBeNull();
+  });
+
+  it("a resposta do registro se perdeu e o servidor voltou: a lista atrás da janela mostra a carta que entrou", async () => {
+    comLeituras(dados(), { ...dados(), cartas_externas: [CARTA] });
+    apiForm.mockImplementation((_rota, _fd, aoProgresso) => { aoProgresso({ enviados: 9, total: 9 }); return Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")); });
+    render(aba());
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar carta enviada" }));
+    CASOS[1].preencher();
+    fireEvent.click(botao("Registrar carta"));
+    expect(await screen.findByText(/Confira em Pedidos e cartas se o registro entrou/)).toBeTruthy();
+    expect(await screen.findByText("Ofício de aditivo · CT-438-EX-2026")).toBeTruthy();
+    expect(document.querySelector("dialog")).not.toBeNull();
   });
 });

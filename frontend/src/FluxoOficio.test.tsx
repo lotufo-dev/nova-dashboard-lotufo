@@ -315,7 +315,7 @@ describe("Enviar o ofício ao órgão", () => {
     const aoMudar = await enviarCom(() => Promise.reject(new ApiErro(422, "Anexos acima do limite do e-mail")));
     const recusa = await screen.findByRole("alert");
     expect(recusa.textContent).toBe("Anexos acima do limite do e-mail");
-    expect(recusa.nextElementSibling!.contains(botao("Enviar"))).toBe(true);
+    expect(botao("Enviar").parentElement!.previousElementSibling!.contains(recusa)).toBe(true);
     expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Ofício 301/2026, 2ª via");
     expect(mensagem()).toBeNull();
     expect(aoMudar).not.toHaveBeenCalled();
@@ -347,6 +347,24 @@ describe("Enviar o ofício ao órgão", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Este envio está em andamento");
     expect(botao("Liberar envio")).toBeTruthy();
     expect(screen.getByText(/Iniciado às 10:05 por Engenharia de prova/)).toBeTruthy();
+  });
+
+  // dá para sair da página com o e-mail saindo: o silêncio seria lido como "saiu"
+  it.each([
+    ["o servidor recusa", new ApiErro(422, "Anexos acima do limite do e-mail"), "Não foi possível enviar o ofício 301/2026", /^Anexos acima do limite do e-mail\.$/],
+    ["a conexão cai", new ApiErro(0, "Sem conexão com o servidor."), "Envio do ofício 301/2026 sem confirmação", /o e-mail pode ter saído/],
+  ])("quem saiu da página no meio fica sabendo quando %s", async (_caso, erro, titulo, motivo) => {
+    const envio = espera();
+    api.mockImplementation((caminho: string) => (caminho === "/api/pleitos/4/enviar" ? envio.pedido
+      : caminho === "/api/pleitos/4" ? Promise.reject(erro) : Promise.resolve(caminho.endsWith("/previa") ? { ...PREVIA, pendencias: [] } : {})));
+    const { rerender } = naTela(PLEITO);
+    fireEvent.click(botao("Prévia do e-mail"));
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar" }));
+    rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+    await envio.recusar(erro);
+    const alerta = await screen.findByRole("alert");
+    expect(alerta.querySelector(".k-toast__titulo")!.textContent).toBe(titulo);
+    expect(alerta.querySelector(".k-toast__texto")!.textContent).toMatch(motivo);
   });
 
   it("enquanto outro ato do cartão trabalha, o Enviar espera com o nome dele", async () => {
@@ -433,13 +451,19 @@ describe("Anexar arquivo ao ofício", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
-  it("a resposta que se perde depois de o arquivo subir: pede para conferir, e a lista se atualiza para isso", async () => {
+  it.each([
+    ["com o servidor de volta, a lista se atualiza para isso", () => Promise.resolve(MONTADO), 1],
+    ["ainda sem servidor, a página fica como está", () => Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")), 0],
+  ])("a resposta que se perde depois de o arquivo subir pede para conferir; %s", async (_caso, servidor, releituras) => {
     apiForm.mockImplementation((_rota, _fd, aoProgresso) => { aoProgresso({ enviados: 9, total: 9 }); return Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")); });
+    api.mockImplementation(servidor);
     const aoMudar = vi.fn();
     naTela(MONTADO, aoMudar);
     escolher("Anexar Cronograma físico-financeiro", CRONOGRAMA);
     expect((await screen.findByRole("alert")).textContent).toContain(SEM_RESPOSTA_DO_ENVIO);
-    expect(aoMudar).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/pleitos/4"));
+    await act(async () => {});
+    expect(aoMudar).toHaveBeenCalledTimes(releituras);
   });
 
   it("com o e-mail do ofício saindo (409), a recusa do anexo também oferece a liberação do envio preso", async () => {
