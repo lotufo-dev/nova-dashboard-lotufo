@@ -497,6 +497,129 @@ describe("Página da medição: a ordem das leituras na abertura", () => {
   });
 });
 
+// Gravou, a pessoa segue: a janela fecha na confirmacao do servidor, e a pagina se rele por tras
+describe("Página da medição: depois de gravar", () => {
+  beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  const maisAcoes = () => screen.getByRole("button", { name: "Mais ações" });
+  /** as leituras de `url` depois da primeira ficam presas; devolve quem as solta, na ordem em que sairam */
+  function segurar(url: string) {
+    const presas: { ok: (v: unknown) => void; nao: (e: Error) => void }[] = [];
+    let n = 0;
+    const base = api.getMockImplementation()!;
+    api.mockImplementation(async (u: string, o?: RequestInit) => (u === url && !o && ++n > 1
+      ? new Promise((ok, nao) => { presas.push({ ok, nao }); }) : base(u, o)));
+    return presas;
+  }
+  async function marcarFinal() {
+    await abrirMenu();
+    await waitFor(() => expect(document.activeElement?.getAttribute("role")).toBe("menuitem"));      // o menu ja' com o foco
+    fireEvent.click(screen.getByRole("menuitem", { name: "Marcar como medição final" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Marcar como medição final" }));
+  }
+
+  it("a janela fecha com a releitura ainda no ar, e os botões que gravam só voltam quando ela acaba", async () => {
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    await marcarFinal();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(presas).toHaveLength(1);
+    // no lugar, com o foco de volta, sem abrir
+    expect(maisAcoes().getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(maisAcoes());
+    fireEvent.click(maisAcoes());
+    expect(screen.queryByRole("menu")).toBeNull();
+    presas[0].ok([{ ...MEDICAO, final: 1 }]);
+    expect(await screen.findByText("Medição final", { selector: "dt" })).toBeTruthy();
+    await waitFor(() => expect(maisAcoes().getAttribute("aria-disabled")).toBeNull());
+  });
+
+  it("relê primeiro a medição, que diz o estado novo, e em seguida o que completa a página", async () => {
+    const COMPLETA = ["/api/contratos/1/protocolos?medicao=5", "/api/inicio", "/api/medicoes/lista", "/api/siga?obra=1"];
+    const vezes = (urls: string[]) => urls.map(u => leituras(u).length);
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    await waitFor(() => expect(vezes(COMPLETA)).toEqual([1, 1, 1, 1]));
+    await marcarFinal();
+    await waitFor(() => expect(presas).toHaveLength(1));
+    await new Promise(r => setTimeout(r, 20));
+    expect(vezes(["/api/medicoes/andamento?contrato_id=1", "/api/contratos/1/espelho", "/api/medicoes/5/par", "/api/notas/a-enviar"])).toEqual([2, 2, 2, 2]);
+    expect(vezes(COMPLETA)).toEqual([1, 1, 1, 1]);
+    presas[0].ok([MEDICAO]);
+    await waitFor(() => expect(vezes(COMPLETA)).toEqual([2, 2, 2, 2]));
+  });
+
+  it("gravação recusada: a janela continua aberta, com o motivo, e nada se relê", async () => {
+    responder();
+    trocar("/api/medicoes/5/final", () => { throw new ApiErro(409, "A medição já é a final."); });
+    pagina();
+    await marcarFinal();
+    const janela = await screen.findByRole("dialog");
+    expect(await within(janela).findByText("A medição já é a final.")).toBeTruthy();
+    await waitFor(() => expect(within(janela).getByRole("button", { name: "Marcar como medição final" }).getAttribute("aria-disabled")).toBeNull());
+    expect(leituras("/api/contratos/1/medicoes")).toHaveLength(1);
+  });
+
+  it("a releitura que falha não reabre a janela: o alto avisa que a página não foi recarregada, e os botões voltam", async () => {
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    await marcarFinal();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("Salvo, mas a página não foi recarregada.")).toBeNull();
+    presas[0].nao(new Error("caiu"));
+    expect(await screen.findByText("Salvo, mas a página não foi recarregada.")).toBeTruthy();
+    await waitFor(() => expect(maisAcoes().getAttribute("aria-disabled")).toBeNull());
+  });
+
+  it("a releitura velha que chega depois da nova não desfaz a nova", async () => {
+    irPara("passo-4");
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    await marcarFinal();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(await screen.findByRole("button", { name: "Anexar nota (teste)" }));      // outro ato, com a primeira no ar
+    await waitFor(() => expect(presas).toHaveLength(2));
+    presas[1].ok([{ ...MEDICAO, valor_protocolado_centavos: 2000000 }]);
+    await waitFor(() => expect(faixa().textContent).toMatch(/20\.000,00/));
+    presas[0].ok([{ ...MEDICAO, valor_protocolado_centavos: 1000000 }]);
+    await new Promise(r => setTimeout(r, 20));
+    expect(faixa().textContent).toMatch(/20\.000,00/);
+  });
+
+  // Boletim.tsx: registrar com "Sim, aceitar" grava o boletim e, em seguida, o aceite da diferenca
+  it("o boletim com a diferença aceita grava duas vezes seguidas: vale a releitura da segunda, e só ela solta os botões", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "prevista", valor_protocolado_centavos: 1234567 }] });
+    const presas = segurar("/api/contratos/1/medicoes");
+    apiForm.mockImplementation(async (url: string) => url.endsWith("/boletim/leitura")
+      ? { lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1200001 } } : { id: 9 });
+    pagina();
+    await abrirMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Registrar boletim" }));
+    const janela = screen.getByRole("dialog", { name: "Registrar boletim" });
+    fireEvent.change(janela.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF-1.4"], "b.pdf", { type: "application/pdf" })] } });
+    fireEvent.click(await within(janela).findByLabelText("Sim, aceitar"));
+    fireEvent.change(within(janela).getByLabelText(/Motivo/), { target: { value: "Glosa do item 3.2 aceita" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Registrar boletim" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api).toHaveBeenCalledWith("/api/medicoes/5/diferenca-aceita", expect.objectContaining({ method: "POST" }));
+    await waitFor(() => expect(presas).toHaveLength(2));
+    const lida = (aceita: boolean) => [{ ...MEDICAO, estado: "boletim_recebido", valor_protocolado_centavos: 1234567, valor_atestado_centavos: 1200001,
+      boletins: [{ id: 9, tem_arquivo: true, valor_centavos: 1200001, atestado_em: "2026-08-10" }],
+      diferenca_aceita: aceita ? { justificativa: "Glosa do item 3.2 aceita", em: "2026-08-10", por: "Admin" } : null }];
+    presas[0].ok(lida(false));                       // a do boletim, de antes do aceite: nao vale, e nao solta os botoes
+    await new Promise(r => setTimeout(r, 20));
+    expect(maisAcoes().getAttribute("aria-disabled")).toBe("true");
+    expect(faixa().textContent).not.toContain("não aceita");
+    presas[1].ok(lida(true));
+    await waitFor(() => expect(within(faixa()).getByText("aceita")).toBeTruthy());
+    await waitFor(() => expect(maisAcoes().getAttribute("aria-disabled")).toBeNull());
+  });
+});
+
 describe("Página da medição: a fila de origem", () => {
   beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
   afterEach(() => { cleanup(); api.mockReset(); });
@@ -1602,7 +1725,7 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
       ? { lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1234567 } }
       : { id: 9 });
     pagina();
-    const caixa = within(await painel("Análise do órgão")).getByRole("region", { name: "Boletim" });
+    const caixa = await within(await painel("Análise do órgão")).findByRole("region", { name: "Boletim" });
     fireEvent.change(caixa.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF-1.4"], "boletim.pdf", { type: "application/pdf" })] } });
     await waitFor(() => expect((within(caixa).getByLabelText(/Nº no órgão/) as HTMLInputElement).value).toBe("7"));
     expect((within(caixa).getByLabelText(/Data do boletim/) as HTMLInputElement).value).toBe("2026-08-10");

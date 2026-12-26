@@ -131,7 +131,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [erro, setErro] = useState("");
   // gravado, mas a pagina nao releu: o aviso no alto pede para recarregar
   const [naoRecarregou, setNaoRecarregou] = useState(false);
-  const [salvando, setSalvando] = useState(false);
+  // `gravando`: o ato esta' indo ao servidor; `relendo`: foi aceito, e a pagina ainda mostra o de antes. Ate' a releitura
+  // acabar, os botoes que gravam ficam desligados (`salvando`)
+  const [gravando, setGravando] = useState(false);
+  const [relendo, setRelendo] = useState(false);
+  const salvando = gravando || relendo;
   const [painelPedido, setPainel] = useState<Painel>(null);
   const [alvoRecebimento, setAlvoRecebimento] = useState<Medicao | null>(null);
   // o passo aberto no lugar do da vez (clique na aba ou ancora); null = o da vez
@@ -152,6 +156,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // `?obra`: os processos desta obra bastam aqui (a tela SIGA e' que le todos)
   const lerSiga = useCallback(() => ler<PainelSiga>(`/api/siga?obra=${contratoId}`), [ler, contratoId]);
   const geracao = useRef(0);
+  const leituraPagina = useRef(0), releituraDoAto = useRef(0);
   // Notas e FRC leem o mesmo anexo: o que um anexa, o outro recarrega
   const [versaoNotas, setVersaoNotas] = useState(0);
   const [versaoFrc, setVersaoFrc] = useState(0);
@@ -219,18 +224,21 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const guardaFila = !filaLida && andamento.some(x => idsDaPagina.includes(x.id)
     && (x.proximo_passo !== PASSOS[5] || x.com_quem === "lotufo"));
 
-  // Tudo o que a pagina le alem dos passos que se leem sozinhos (espelho, notas, protocolos).
+  // Tudo o que a pagina le alem dos passos que se leem sozinhos (espelho, notas, protocolos). So' a leitura mais nova vale:
+  // dois atos seguidos releem juntos, e a resposta de antes do segundo, chegando por ultimo, desfazia na tela o que ele mudou.
   const carregar = useCallback(async () => {
-    const g = geracao.current;
-    const [lista, abertas, esp, duas] = await Promise.all([
+    const g = geracao.current, minha = ++leituraPagina.current;
+    const velha = () => g !== geracao.current || minha !== leituraPagina.current;
+    const lidas = await Promise.all([
       api<Medicao[]>(`/api/contratos/${contratoId}/medicoes`),
       api<LinhaAndamento[]>(`/api/medicoes/andamento?contrato_id=${contratoId}`).catch(() => []),
       api<{ espelhos: EspelhoResumo[]; regra?: { situacao: string } | null }>(`/api/contratos/${contratoId}/espelho`)
         .catch(() => ({ espelhos: [], regra: null })),
       // sem o par a pagina fica como antes (um bloco so'): a falha aqui nao derruba a medicao
       api<ParDaMedicao>(`/api/medicoes/${medicaoId}/par`).catch(() => null),
-    ]);
-    if (g !== geracao.current) return;
+    ]).catch(e => { if (velha()) return null; throw e; });
+    if (!lidas || velha()) return;
+    const [lista, abertas, esp, duas] = lidas;
     setMedicoes(lista); setLeituraLista(n => n + 1); setAndamento(abertas); setEspelhos(esp.espelhos ?? []); setRegraAtiva(esp.regra?.situacao === "ativa");
     setPar(duas && Array.isArray(duas.metades) ? duas : null);
   }, [contratoId, medicaoId]);
@@ -258,7 +266,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     const d = await api<{ avisos?: AvisoDoServidor[] }>("/api/inicio").catch(() => null);
     if (d && minha === leituraAvisos.current) setPendencias((d.avisos ?? []).filter(a => !a.data && SEM_DATA_DA_MEDICAO.includes(a.tipo)));
   }, []);
-  useEffect(() => { if (passoLido) void lerAvisos(); }, [passoLido, leituraLista, lerAvisos]);
+  useEffect(() => { if (passoLido) void lerAvisos(); }, [passoLido, lerAvisos]);
 
   // A ancora (#passo-5, #boletim, ou as antigas #etapa-4, #notas...) abre o passo na pagina.
   useEffect(() => {
@@ -325,26 +333,33 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     document.title = `${cab?.obra ?? "Obra"} · ${m ? (doPar ? `${m.numero}ª Medição${deProjeto ? " de Projeto" : ""} + Reajuste` : tituloMedicao(m)) : "Medição"} · grupolotufo`;
   }, [cab, m, doPar, deProjeto]);
 
-  // Toda acao recarrega a pagina inteira (a medicao, a fila, os protocolos e os envios): o estado de um passo muda o
-  // que falta nos outros. Devolve se a GRAVACAO foi aceita. A confirmacao vai na mensagem flutuante; a recusa, perto de
-  // onde se agiu (na janela aberta, ou no alto).
-  const recarregar = () => {
-    void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
+  // Toda acao recarrega a pagina inteira (a medicao, a fila, os protocolos e os envios): o estado de um passo muda o que falta
+  // nos outros. Na ordem da abertura: primeiro a medicao e o envio dela, que dizem o estado novo; em seguida o que completa a
+  // pagina. Com tudo pedido junto, o estado novo levava o dobro do tempo para aparecer. Rejeita se a da medicao falhar.
+  const reler = async () => {
+    await Promise.all([carregar(), envios.carregar()]);
+    setAtos(n => n + 1);
+    await Promise.all([lerAvisos(), protocolos.carregar()]);
   };
+  const recarregar = () => { void reler().catch(() => {}); };
+  // Devolve se a GRAVACAO foi aceita, assim que o servidor confirma: a janela fecha ja', e a pagina se rele por tras, com os
+  // botoes que gravam desligados ate' acabar. A confirmacao vai na mensagem flutuante; a recusa, perto de onde se agiu (na
+  // janela aberta, ou no alto).
   const agir: Agir = async (fn, mensagemFeito, opcoes) => {
-    setErro(""); setNaoRecarregou(false); setSalvando(true);
+    setErro(""); setNaoRecarregou(false); setGravando(true);
     let gravou = false;
     try {
       const resposta = await fn();
       gravou = true;
-      setAtos(n => n + 1);
+      // outro ato pode gravar antes de esta releitura acabar (o aceite da diferenca logo depois do boletim): vale a dele
+      const minha = ++releituraDoAto.current;
+      setRelendo(true);
+      void reler().catch(() => { if (minha === releituraDoAto.current) setNaoRecarregou(true); })
+        .finally(() => { if (minha === releituraDoAto.current) setRelendo(false); });
       if (mensagemFeito) mostrar({ titulo: typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito, comemorar: opcoes?.comemorar });
-      await carregar();
-      await protocolos.carregar();
-      await envios.carregar();
     } catch (e) {
       if (gravou) setNaoRecarregou(true); else setErro(mensagemDeErro(e));
-    } finally { setSalvando(false); }
+    } finally { setGravando(false); }
     return gravou;
   };
 
@@ -739,7 +754,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
                 <span className="k-anterior-proxima__setas">{setaFila(fila.anterior, "esquerda", "Anterior")}{setaFila(fila.proxima, "direita", "Próxima")}</span>
               </div>
             )}
-            {itensMenu.length > 0 && !salvando && <MaisAcoes itens={itensMenu} />}
+            {itensMenu.length > 0 && <MaisAcoes itens={itensMenu} desligado={salvando} />}
           </div>
         )}
       </div>

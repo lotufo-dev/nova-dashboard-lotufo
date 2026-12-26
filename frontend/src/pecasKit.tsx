@@ -414,8 +414,10 @@ export type ItemMenu = { rotulo: string; aoEscolher: () => void; icone?: NomeIco
  *  pelo gatilho, para a rolagem da tabela (.k-cartao__rolagem) nao cortar; vira para cima quando nao cabe embaixo.
  *  Dentro de uma .k-janela (container-type: o fixed fica preso a ela) a medida e' pela caixa da janela, e a tabela que
  *  rola dentro da janela tambem nao corta. */
-export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, cima }: {
+export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, cima, desligado }: {
   rotulo?: string; soIcone?: boolean; itens: ItemMenu[]; esquerda?: boolean; cima?: boolean;
+  /** fica no lugar, com o foco, e nao abre (a pagina ainda se rele depois de um ato) */
+  desligado?: boolean;
 }) {
   const id = useId();
   const [aberto, setAberto] = useState(false);
@@ -462,6 +464,7 @@ export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, c
 
   if (!itens.length) return null;
   const abrir = (onde: "primeiro" | "ultimo") => {
+    if (desligado) return;
     setAberto(true);
     setTimeout(() => { const l = itensDoMenu(); (onde === "primeiro" ? l[0] : l[l.length - 1])?.focus(); }, 0);
   };
@@ -484,6 +487,7 @@ export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, c
       <button ref={gatilho} type="button"
         className={soIcone ? "k-botao k-botao--texto k-botao--pequeno k-botao--icone" : "k-botao k-botao--contorno"}
         aria-label={soIcone ? rotulo : undefined} aria-haspopup="menu" aria-expanded={aberto} aria-controls={`${id}-menu`}
+        aria-disabled={desligado || undefined}
         onClick={() => (aberto ? fechar() : abrir("primeiro"))} onKeyDown={noGatilho}>
         {soIcone ? <IconeKit nome="mais" /> : <>{rotulo}<IconeKit nome="baixo" className="k-botao__seta" /></>}
       </button>
