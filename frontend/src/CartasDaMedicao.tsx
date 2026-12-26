@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { api, ApiErro, apiForm, baixarArquivoJson, mensagemDeErro } from "./api";
+import { Baixar } from "./arquivosKit";
 import { fmtTamanho } from "./formato";
 import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
@@ -98,7 +99,7 @@ function avisosDaConferencia(rotulo: string, c: CartaMontada | null) {
 const naoTerminou = (c: CartaMontada | null) =>
   !!c?.assinada && (!c.conferencia || c.conferencia.situacao === "nao_terminou");
 
-const baixar = (href: string, rotulo: string) => <a className="k-link" href={href} aria-label={rotulo}>Baixar</a>;
+const baixar = (href: string, nome: string, rotulo: string) => <Baixar href={href} nome={nome} aria-label={rotulo}>Baixar</Baixar>;
 
 export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; editavel: boolean; aoMudar: (x?: EstadoCartas) => void }) {
   const mostrar = useMensagem();
@@ -149,7 +150,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
               : <>{`anexada em ${fmtData(e.pronta.assinada_em ?? "")}`} {seloDaConferencia(e.pronta.conferencia, true)}</>)
               : <Selo tom="alerta" pequeno>faltando</Selo>}
             acao={<span className="k-botao-lista">
-              {e.pronta && baixar(`/api/medicoes/${mid}/cartas/${e.pronta.id}/assinado`, "Baixar a carta assinada")}
+              {e.pronta && baixar(`/api/medicoes/${mid}/cartas/${e.pronta.id}/assinado`, "Carta assinada", "Baixar a carta assinada")}
               {editavel && e.pronta && !e.pronta.desatualizada && naoTerminou(e.pronta) && tentar(e.pronta, "Carta assinada")}
               {editavel && <Botao pequeno disabled={ocupado} onClick={() => escolher(`/api/medicoes/${mid}/cartas/pronta`, "Carta anexada.")}>
                 {e.pronta ? "Trocar" : "Anexar"}</Botao>}
@@ -173,7 +174,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
                       <td data-rotulo="Nº">{m?.na_carta ?? "—"}</td>
                       <td data-rotulo="Situação">{situacao(m)}</td>
                       <td><span className="k-botao-lista">
-                        {m && baixar(`/api/medicoes/${mid}/cartas/${m.id}/${m.assinada ? "assinado" : "montado"}`,
+                        {m && baixar(`/api/medicoes/${mid}/cartas/${m.id}/${m.assinada ? "assinado" : "montado"}`, c.rotulo,
                           `Baixar ${c.rotulo.toLowerCase()}${m.assinada ? " assinada" : ""}`)}
                         {editavel && <Botao pequeno disabled={ocupado} onClick={() => { setRecusa(""); setAberta(c); }}>
                           {m ? "Montar de novo" : "Montar PDF"}</Botao>}
@@ -202,7 +203,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
                   <LinhaLista key={a.tipo} icone={x ? "feito" : "arquivo"} titulo={a.rotulo}
                     apoio={x ? <>{`${x.nome} · ${fmtTamanho(x.tamanho)}`}{x.desatualizado && <> <Selo tom="alerta" pequeno>versão anterior</Selo></>}</> : "—"}
                     acao={<span className="k-botao-lista">
-                      {x && baixar(`/api/medicoes/${mid}/planilha-arquivos/${x.id}`, `Baixar ${a.rotulo}`)}
+                      {x && baixar(`/api/medicoes/${mid}/planilha-arquivos/${x.id}`, x.nome, `Baixar ${a.rotulo}`)}
                       {editavel && <Botao pequeno disabled={ocupado} aria-label={`${x ? "Trocar" : "Anexar"} ${a.rotulo}`}
                         onClick={() => escolher(`/api/medicoes/${mid}/planilha-arquivos`, "Arquivo anexado.", { tipo: a.tipo }, a.ext)}>
                         {x ? "Trocar" : "Anexar"}</Botao>}

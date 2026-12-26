@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, apiForm, ApiErro, baixarArquivo, mensagemDeErro } from "./api";
+import { Baixar } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
@@ -702,9 +703,7 @@ function FormReajusteAtrasado({ m, aoFechar, aoRegistrar }: {
 
 // ------------------------------------------------------------------------------------------------ conteudo e documentos
 
-const baixar = (href: string, rotulo: string) => (
-  <a className="k-link k-link--icone" href={href} aria-label={rotulo}><IconeKit nome="baixar" />Baixar</a>
-);
+const baixar = (href: string, nome: string, rotulo = `Baixar ${nome}`) => <Baixar icone href={href} nome={nome} aria-label={rotulo}>Baixar</Baixar>;
 
 /** "Conteúdo do envio ao órgão": a carta assinada e a planilha da versao vigente, com Baixar. */
 function ConteudoDoEnvio({ d, vigente, oficio }: { d: DetalhePlanilha; vigente: Versao; oficio: string | null }) {
@@ -716,13 +715,13 @@ function ConteudoDoEnvio({ d, vigente, oficio }: { d: DetalhePlanilha; vigente: 
       <div className="k-pilha k-pilha--2">
         {vigente.sha256 !== null && (
           <Arquivo tipo="pdf" nome={carta} detalhe={pacote?.carta != null ? `PDF · ${fmtTamanho(pacote.carta)}` : "PDF"}
-            acoes={baixar(`/api/medicoes/${d.id}/planilhas/${vigente.id}/oficio`, `Baixar ${carta}`)} />
+            acoes={baixar(`/api/medicoes/${d.id}/planilhas/${vigente.id}/oficio`, carta)} />
         )}
         <Arquivo tipo="xls" nome={planilha} detalhe={pacote?.planilha != null ? fmtTamanho(pacote.planilha) : undefined}
-          acoes={baixar(`/api/medicoes/${d.id}/planilhas/${vigente.id}/planilha`, `Baixar ${planilha}`)} />
+          acoes={baixar(`/api/medicoes/${d.id}/planilhas/${vigente.id}/planilha`, planilha)} />
         {d.carta_reajuste && (
           <Arquivo tipo="pdf" nome={`Carta do reajuste · ${d.carta_reajuste.nome}`} detalhe={`PDF · ${fmtTamanho(d.carta_reajuste.tamanho)}`}
-            acoes={baixar(`/api/medicoes/${d.id}/planilha-arquivos/${d.carta_reajuste.id}`, "Baixar a carta do reajuste")} />
+            acoes={baixar(`/api/medicoes/${d.id}/planilha-arquivos/${d.carta_reajuste.id}`, d.carta_reajuste.nome, "Baixar a carta do reajuste")} />
         )}
       </div>
     </Bloco>
@@ -860,8 +859,8 @@ function Versoes({ d, versoes }: { d: DetalhePlanilha; versoes: Versao[] }) {
                 <td>{v.motivo || <Traco />}</td>
                 <td>
                   {/* sem a carta: a obra sem o passo da planilha (#953) e a versao recebida do orgao (#954) */}
-                  {v.sha256 !== null && <><a className="k-link" href={`/api/medicoes/${d.id}/planilhas/${v.id}/oficio`}>Ofício</a>{" · "}</>}
-                  <a className="k-link" href={`/api/medicoes/${d.id}/planilhas/${v.id}/planilha`}>Planilha</a>
+                  {v.sha256 !== null && <><Baixar href={`/api/medicoes/${d.id}/planilhas/${v.id}/oficio`} nome={`Ofício da ${rotuloVersao(v.versao).toLowerCase()}`}>Ofício</Baixar>{" · "}</>}
+                  <Baixar href={`/api/medicoes/${d.id}/planilhas/${v.id}/planilha`} nome={`Planilha da ${rotuloVersao(v.versao).toLowerCase()}`}>Planilha</Baixar>
                 </td>
               </tr>
             ))}
@@ -952,8 +951,8 @@ function Comparar({ medicaoId, versoes }: { medicaoId: number; versoes: Versao[]
           </div></div>
           {!c.comparavel && (
             <Aviso tom="alerta" acoes={<>
-              <a className="k-link" href={`/api/medicoes/${medicaoId}/planilhas/${c.de.planilha_id}/planilha`}>Planilha da {rde.toLowerCase()}</a>
-              <a className="k-link" href={`/api/medicoes/${medicaoId}/planilhas/${c.para.planilha_id}/planilha`}>Planilha da {rpara.toLowerCase()}</a>
+              <Baixar href={`/api/medicoes/${medicaoId}/planilhas/${c.de.planilha_id}/planilha`} nome={`Planilha da ${rde.toLowerCase()}`}>Planilha da {rde.toLowerCase()}</Baixar>
+              <Baixar href={`/api/medicoes/${medicaoId}/planilhas/${c.para.planilha_id}/planilha`} nome={`Planilha da ${rpara.toLowerCase()}`}>Planilha da {rpara.toLowerCase()}</Baixar>
             </>}>{c.mensagem}</Aviso>
           )}
           {c.comparavel && c.itens.length === 0 && <Nota>A planilha da {rpara.toLowerCase()} tem os mesmos itens e valores da {rde.toLowerCase()}</Nota>}
@@ -1244,7 +1243,7 @@ function PlanilhaNaoFeita({ d, podeEditar, atual, aoIrAtual, aoMudar }: {
           <Lista>
             {anexos.map(a => (
               <LinhaLista key={a.id} icone={a.nome.toLowerCase().endsWith(".xlsx") ? "planilha" : "arquivo"}
-                titulo={<button type="button" className="k-link" onClick={() => void baixarArquivo(`/api/medicoes/${d.id}/anexos-fora/${a.id}`, a.nome).catch(e => setErro(mensagemDeErro(e)))}>{a.nome}</button>}
+                titulo={<Baixar href={`/api/medicoes/${d.id}/anexos-fora/${a.id}`} nome={a.nome}>{a.nome}</Baixar>}
                 apoio={`${ROTULO_ANEXO_FORA[a.tipo]} · ${fmtTamanho(a.tamanho)} · ${fmtData(a.criado_em)}${a.usuario ? ` por ${a.usuario}` : ""}`} />
             ))}
           </Lista>

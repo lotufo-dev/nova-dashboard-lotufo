@@ -752,19 +752,64 @@ describe("Passo Planilha e carta: não feito pelo sistema", () => {
     expect(url).toBe("/api/medicoes/5/anexos-fora");
     expect(fd.get("tipo")).toBe("carta");
     expect(await screen.findByText("Carta anexada.")).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "carta.pdf" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "carta.pdf" })).toBeTruthy();
     expect(aoMudar).toHaveBeenCalled();
   });
 
   it("quem só consulta vê os anexos sem os botões; medição sem nada a anexar mostra o traço", async () => {
     servidor(() => detalhe({ estado: "espelho_gerado", planilhas: [], anexos_fora: [ANEXO], pode_anexar_fora: true, passos_nao_feitos: [1, 2] }));
     passo({ m: ESPELHO, podeEditar: false });
-    expect(await screen.findByRole("button", { name: "carta.pdf" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "carta.pdf" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Anexar carta" })).toBeNull();
     cleanup();
     servidor(() => detalhe({ estado: "espelho_gerado", planilhas: [], anexos_fora: [], pode_anexar_fora: false, passos_nao_feitos: [] }));
     passo({ m: ESPELHO });
     await waitFor(() => expect(api).toHaveBeenCalled());
     expect(screen.queryByText("Não feito pelo sistema")).toBeNull();
+  });
+});
+
+describe("Baixar os arquivos do passo", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
+  const links = () => [...document.querySelectorAll<HTMLAnchorElement>('a[href^="/api/"]')];
+  const V3 = { ...V1, id: 33, versao: 3, sha256: null, fato: "recebida" as const, fato_em: "2026-11-10T14:00:00Z" };
+  const lado = (versao: number) => ({ versao, planilha_id: 30 + versao, medicao: { valor_centavos: null, motivo: "sem total" } });
+
+  it("nenhum link troca a página pelo arquivo: conteúdo do envio, versões, comparação e a carta do reajuste", async () => {
+    servidor(() => detalhe({ ...ENVIADA, planilhas: [V1, V2, V3], carta_reajuste: { id: 31, nome: "carta reajuste.pdf", tamanho: 2048 } }, { envios: [externo(1)] }),
+      { "/api/medicoes/5/planilhas/comparacao?de=2&para=3": { comparavel: false, mensagem: "Compare no Excel", de: lado(2), para: lado(3) } });
+    baixarArquivo.mockResolvedValue("arquivo.pdf");
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    await screen.findByText("Compare no Excel");
+    const de = links();
+    expect(de.map(a => a.getAttribute("href")!.replace("/api/medicoes/5/", ""))).toEqual([
+      "planilhas/33/planilha", "planilhas/32/oficio", "planilhas/32/planilha", "planilhas/31/oficio", "planilhas/31/planilha",
+      "planilhas/32/planilha", "planilhas/33/planilha", "planilhas/33/planilha", "planilha-arquivos/31"]);
+    expect(de.map(a => fireEvent.click(a))).toEqual(de.map(() => false));       // o clique fica na tela (o navegador não abre a rota)
+    expect(baixarArquivo.mock.calls.map(c => c[0])).toEqual(de.map(a => a.getAttribute("href")));
+    await waitFor(() => expect(screen.queryByRole("link", { name: /^Baixando/ })).toBeNull());
+  });
+
+  it("no clique, “Baixando…” no próprio link; na recusa, o documento, o motivo e “Tentar novamente”, com o passo na tela", async () => {
+    servidor(() => detalhe());
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(404, "Arquivo não encontrado")).mockResolvedValueOnce("planilha-medicao-4-versao-1.xlsx");
+    passo();
+    fireEvent.click(await screen.findByRole("link", { name: "Baixar Planilha da 4ª medição · versão 1" }));
+    expect(screen.getByRole("link", { name: "Baixando…: Baixar Planilha da 4ª medição · versão 1" }).textContent).toBe("Baixando…");
+    const falha = (await screen.findByText("Não foi possível baixar Planilha da 4ª medição · versão 1")).closest<HTMLElement>(".k-toast")!;
+    expect(falha.textContent).toContain("Arquivo não encontrado.");
+    expect(screen.getByRole("region", { name: "Registrar envio externo" })).toBeTruthy();
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Baixado: planilha-medicao-4-versao-1.xlsx")).toBeTruthy();
+  });
+
+  it("o anexo do passo não feito pelo sistema também: a recusa não some na lista", async () => {
+    servidor(() => detalhe({ estado: "espelho_gerado", planilhas: [], pode_anexar_fora: true, passos_nao_feitos: [1, 2],
+      anexos_fora: [{ id: 7, tipo: "carta", nome: "carta.pdf", tamanho: 2048, criado_em: "2026-09-03 12:00:00", usuario: "Engenharia" }] }));
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(0, "Sem conexão com o servidor."));
+    passo({ m: { ...M, estado: "espelho_gerado" } as unknown as Medicao });
+    fireEvent.click(await screen.findByRole("link", { name: "carta.pdf" }));
+    expect(baixarArquivo.mock.calls[0].slice(0, 2)).toEqual(["/api/medicoes/5/anexos-fora/7", "carta.pdf"]);
+    expect(await screen.findByText("Não foi possível baixar carta.pdf")).toBeTruthy();
   });
 });

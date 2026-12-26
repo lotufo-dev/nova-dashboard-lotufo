@@ -4,8 +4,8 @@ import { ApiErro } from "./api";
 import { CartasDaMedicao, useCartas, usaCartas, type CartaDoPasso, type CartaMontada, type EstadoCartas } from "./CartasDaMedicao";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
-const { api, apiForm, baixarArquivoJson } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivoJson: vi.fn() }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivoJson }));
+const { api, apiForm, baixarArquivo, baixarArquivoJson } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn(), baixarArquivoJson: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo, baixarArquivoJson }));
 
 // Issue #953 (parte B): o bloco "Cartas" do passo Planilha e carta. Obra, orgao e numeros inventados; as respostas imitam
 // GET /api/medicoes/{id}/cartas (`cartas_medicao.estado`).
@@ -33,7 +33,7 @@ function montar(e: EstadoCartas = ESTADO, editavel = true) {
 const arquivo = () => document.querySelector<HTMLInputElement>('input[type="file"]')!;
 
 describe("Cartas da medição (#953)", () => {
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivoJson.mockReset(); });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); baixarArquivoJson.mockReset(); });
 
   it("usaCartas: só a medição que envia pelo sistema e não tem a carta assinada na versão", () => {
     expect(usaCartas(ESTADO)).toBe(true);
@@ -261,6 +261,17 @@ describe("Cartas da medição (#953)", () => {
       expect(api).toHaveBeenCalledTimes(2);
       expect(screen.getByText("conferindo")).toBeTruthy();
     } finally { vi.useRealTimers(); }
+  });
+
+  it("Baixar a carta e o arquivo da planilha: “Baixando…” no link e “Baixado” no fim, sem sair da página", async () => {
+    baixarArquivo.mockResolvedValue("CT-404-LT-2026.pdf");
+    montar();
+    const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href^="/api/"]')];
+    expect(links.map(a => fireEvent.click(a))).toEqual([false, false]);
+    expect(links.map(a => a.textContent)).toEqual(["Baixando…", "Baixando…"]);
+    expect(baixarArquivo.mock.calls.map(c => c.slice(0, 2))).toEqual([
+      ["/api/medicoes/5/cartas/41/montado", "Carta da medição"], ["/api/medicoes/5/planilha-arquivos/8", "planilha.pdf"]]);
+    await waitFor(() => expect(screen.getAllByText("Baixado: CT-404-LT-2026.pdf")).toHaveLength(2));
   });
 
   it("quem só consulta vê as cartas e baixa, sem botão", () => {
