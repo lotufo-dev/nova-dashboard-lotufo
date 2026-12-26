@@ -31,9 +31,15 @@ def mesmo_numero(x: dict, y: dict) -> bool:
     return bool(numero) and numero == str(y["numero"] or "").strip()
 
 
+def mesma_forma(x: dict, y: dict) -> bool:
+    return (x["forma"] or "termo_aditivo") == (y["forma"] or "termo_aditivo")
+
+
 def mesmo_termo(x: dict, y: dict) -> bool:
-    """A correcao `x` e' o termo `y` lancado de novo: o mesmo numero, ou nenhum numero escrito na correcao."""
-    return mesmo_numero(x, y) or not str(x["numero"] or "").strip()
+    """A correcao `x` e' o termo `y`, da mesma forma, lancado de novo: o mesmo numero ou, sem numero escrito na correcao,
+    o termo que ela corrige diretamente. O apostilamento que retifica um aditivo e' outro documento."""
+    sem_numero = not str(x["numero"] or "").strip()
+    return mesma_forma(x, y) and (x["corrige_chave"] == y["chave_cadastro"] if sem_numero else mesmo_numero(x, y))
 
 
 def substitui(x: dict, y: dict, campo: str) -> bool:
@@ -114,8 +120,7 @@ def _repete(x: dict, y: dict) -> bool:
     """O mesmo termo lancado duas vezes sem `corrige`: numero, data de assinatura e forma iguais, e os dois trazem prazo.
     O acrescimo e o reajuste do mesmo termo sao gravados em dois lancamentos e continuam dois."""
     return (mesmo_numero(x, y) and bool(x["data_assinatura"]) and x["data_assinatura"] == y["data_assinatura"]
-            and (x["forma"] or "termo_aditivo") == (y["forma"] or "termo_aditivo")
-            and (x["natureza"] == "reajuste") == (y["natureza"] == "reajuste")
+            and mesma_forma(x, y) and (x["natureza"] == "reajuste") == (y["natureza"] == "reajuste")
             and bool((set(x["trazia"]) & set(y["trazia"])) - {VALOR}))
 
 

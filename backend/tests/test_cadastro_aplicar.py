@@ -3183,3 +3183,36 @@ def test_termos_de_data_forma_ou_reajuste_diferentes_com_o_mesmo_numero_seguem_s
     sem_numero = [{**PRAZO_1, "chave": f"x-{n}", "corrige": None, "numero": None, "data": MISTO_1["data"]} for n in (5, 6)]
     cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, outra_data, apostila, reajuste, *sem_numero]))
     assert sorted(len(t["ids"]) for t in contratos_mod.termos_que_valem(conn, 1)) == [1] * 6
+
+
+# --- o termo que retifica outro, e a correcao de cada um -----------------------------------------------------------------
+
+TA_3 = {**MISTO_1, "chave": "ta-3", "numero": "019/2024/01/03"}
+TA_4 = {**PRAZO_1, "chave": "ta-4", "corrige": "ta-3", "numero": "019/2024/01/04", "data": "2026-09-15",
+        "nova_execucao_fim": "2027-05-30", "nova_vigencia_fim": None}
+CARTA_3 = "O 3º termo aditivo n.º 019/2024/01/03 foi assinado em 10/07/2026, com término da vigência em 28/06/2027."
+
+
+@pytest.mark.parametrize("vezes", [1, 2])
+def test_correcao_sem_numero_e_so_o_termo_que_ela_corrige_diretamente(conn, vezes):
+    """O 4º termo retificou o 3º e foi digitado errado: o acerto dele, sem numero, e' o 4º, e nao o 3º tambem."""
+    import datetime
+    from app import prazos
+    acertos = [{**TA_4, "chave": "ta-4-a", "corrige": "ta-4", "numero": None, "nova_execucao_fim": "2027-04-30"},
+               {**TA_4, "chave": "ta-4-b", "corrige": "ta-4-a", "numero": None, "nova_execucao_fim": "2027-04-28"}][:vezes]
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4, *acertos], pleitos_anteriores=[_pedido("prazo", "2026-08-20")]))
+    dia = {1: "30/04/2027", 2: "28/04/2027"}[vezes]
+    assert _carta(conn) == [CARTA_3, "O 4º termo aditivo n.º 019/2024/01/04 foi assinado em 15/09/2026, com término da "
+                                     f"execução em {dia}."]
+    assert prazos.situacao(conn, 1, datetime.date(2026, 12, 26))["pedido"] is None        # o 4º atendeu o pedido
+
+
+@pytest.mark.parametrize("numero", [None, "019/2024/01/03"])
+def test_apostilamento_que_retifica_um_aditivo_e_outro_documento(conn, numero):
+    """Sem numero, ou com o numero igual (o orgao que conta os aditivos e os apostilamentos cada um a partir do 1)."""
+    apostila = {**TA_4, "chave": "ap-1", "tipo": "apostilamento_prazo", "numero": numero}
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, apostila]))
+    carta = _carta(conn)
+    assert carta[0] == CARTA_3 and len(carta) == 2
+    assert "termo de apostilamento" in carta[1] and "15/09/2026" in carta[1]
+    assert numero is not None or "1º termo de apostilamento n.º s/n" in carta[1]
