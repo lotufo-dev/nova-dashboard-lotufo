@@ -526,6 +526,21 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.queryByRole("table", { name: "Cartas da medição" })).toBeNull();
   });
 
+  it("revisão pendente com a carta por montar: o passo deixa montar a carta, anexar os documentos e registrar o envio externo", async () => {
+    const cartas = { medicao_id: 5, cadastrado: true, aviso: null, com_reajuste: false, carta_da_versao: false, com_envio: true, pronta: null, arquivos: [],
+      cartas: [{ papel: "medicao", rotulo: "Carta da medição", data: "2026-12-06", destinatario: ["Secretaria de Exemplo"], ac: [], referencia: "",
+        assunto: "", vocativo: "", corpo: "", numero_oficio: null, na_carta: null, montada: null, faltam: [] }] };
+    servidor(() => detalhe({ ...ENVIADA, planilhas: [V1, { ...V2, arquivo: null } as typeof V2] }, { disponivel: false, motivo: "Monte a carta da medição",
+      envios: [externo(1)], pecas_do_orgao: [{ tipo: "laudo", rotulo: "Laudo dos ensaios", exigida: true, no_oficio: false }] }), { "/api/medicoes/5/cartas": cartas });
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    const tabela = await screen.findByRole("table", { name: "Cartas da medição" });
+    expect(within(tabela).getByRole("button", { name: "Montar PDF" })).toBeTruthy();
+    const form = within(screen.getByRole("region", { name: "Registrar envio externo · Versão 2" }));
+    expect(form.getByText("Monte a carta da medição")).toBeTruthy();
+    expect(form.queryByRole("button", { name: "Enviar ao órgão" })).toBeNull();
+    expect(screen.getByRole("button", { name: /Anexar.*Laudo dos ensaios/ })).toBeTruthy();
+  });
+
   it("#953 (Q14): obra sem texto cadastrado, com a carta pronta anexada: o envio pede o nº do ofício digitado", async () => {
     const cartas = { medicao_id: 5, cadastrado: false, aviso: "Sem texto cadastrado", com_reajuste: false, carta_da_versao: false,
       com_envio: true, pronta: { arquivo: "carta.pdf" }, arquivos: [], cartas: [] };

@@ -256,10 +256,9 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   const gerada = d.estado === "planilha_gerada";
   const vez = gerada || pendente;
   const editavel = podeEditar && ESTADOS_COM_ACAO.includes(d.estado);
-  // depois do envio, so' a revisao ainda nao enviada sai (pelo sistema ou por fora)
+  // na vez (a 1a versao ou a revisao por enviar), o registro por fora, a carta e os documentos nao esperam o envio pelo
+  // sistema estar disponivel: e' a carta por montar que o segura, e o orgao pelo portal so' tem o registro por fora
   const podeEnviar = editavel && s.disponivel;
-  // #954: no orgao pelo portal a revisao tambem se registra por fora (o pacote vai pelo portal)
-  const podeFora = editavel && (gerada || s.disponivel || (!!s.pacote && pendente));
   const ultimoOficio = envios.filter(e => e.numero_oficio).at(-1)?.numero_oficio ?? null;
 
   const conteudo = <ConteudoDoEnvio d={d} vigente={vigente} oficio={ultimoOficio} />;
@@ -369,9 +368,10 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         <>
           <Pares itens={[["Versão", rotuloVersao(vigente.versao)], ["Período", periodo(vigente)], ["Solicitado", brl(vigente.valor_pedido_centavos)],
             ["Registrada em", registradaEm]]} />
-          {podeFora && (
-            <FormEnvioExterno d={d} vigente={vigente} pendente={pendente} podeEnviar={podeEnviar} pacote={editavel && !!s.pacote} pendencias={s.pendencias_pacote ?? []}
-              podeRevisar={editavel && !pendente && !s.reserva} motivo={(gerada || pendente) && !s.disponivel ? s.motivo : null}
+          {editavel && (
+            <FormEnvioExterno d={d} vigente={vigente} pendente={pendente} podeEnviar={podeEnviar} pacote={!!s.pacote} pendencias={s.pendencias_pacote ?? []}
+              podeRevisar={!pendente && !s.reserva} motivo={!s.disponivel ? s.motivo : null}
+              // com o envio retido, a revisao espera: primeiro se sabe se a versao de agora saiu
               aoRevisar={() => { setConfirmacao(""); setPainel("revisao"); }}
               aoSistema={() => { setConfirmacao(""); setPainel("sistema"); }}
               aoReserva={r => setReserva(r)}
@@ -381,15 +381,11 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
                 depois();
               }} />
           )}
-          {/* com o envio retido, a revisao espera: primeiro se sabe se a versao de agora saiu */}
-          {!podeFora && editavel && !pendente && !s.reserva && (
-            <div><BotaoLink onClick={() => { setConfirmacao(""); setPainel("revisao"); }}>Registrar revisão</BotaoLink></div>
-          )}
         </>
       )}
-      {blocoCartas(editavel && (podeEnviar || gerada))}
+      {blocoCartas(editavel)}
       {conteudo}
-      <DocumentosDoOrgao d={d} editavel={editavel && (podeEnviar || gerada)} aoMudar={depois} />
+      <DocumentosDoOrgao d={d} editavel={editavel} aoMudar={depois} />
       {tabelaVersoes}
 
       {painel === "sistema" && (
