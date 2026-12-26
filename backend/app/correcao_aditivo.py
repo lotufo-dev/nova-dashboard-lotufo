@@ -31,8 +31,8 @@ def mesmo_numero(x: dict, y: dict) -> bool:
 
 
 def mesmo_termo(x: dict, y: dict) -> bool:
-    """A correcao `x` e' o termo `y` lancado de novo: o mesmo numero, ou nenhum dos dois com numero."""
-    return str(x["numero"] or "").strip() == str(y["numero"] or "").strip()
+    """A correcao `x` e' o termo `y` lancado de novo: o mesmo numero, ou nenhum numero escrito na correcao."""
+    return mesmo_numero(x, y) or not str(x["numero"] or "").strip()
 
 
 def substitui(x: dict, y: dict, campo: str) -> bool:

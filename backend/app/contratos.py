@@ -104,7 +104,7 @@ def aditivos_que_valem(conn: sqlite3.Connection, contrato_id: int, corretor: dic
 
 def termos_que_valem(conn: sqlite3.Connection, contrato_id: int) -> list[dict]:
     """Um item por termo assinado, para quem conta ou cita os termos (a carta de prazo, a curva, a contagem da obra). A
-    correcao com o mesmo numero e' o mesmo termo lancado de novo: os dois viram um item so', com os dados da correcao e,
+    correcao com o mesmo numero, ou sem numero, e' o mesmo termo lancado de novo: os dois viram um item so', com os dados da correcao e,
     do corrigido, os campos que ela nao trouxe. A data de assinatura e' uma so', a de `correcao_aditivo.que_descreve`,
     e a ordem e' a dela. A correcao com numero proprio e' outro termo, e os dois ficam.
 
@@ -122,6 +122,7 @@ def _termos(linhas: list[dict]) -> list[dict]:
         com_valor = next((x for x in juntos if x[correcao_aditivo.VALOR]), None)
         t = {**a, "ids": [x["id"] for x in juntos], "chaves": [x["chave_cadastro"] for x in juntos],
              "de_prazo": any({"nova_execucao_fim", "nova_vigencia_fim"} & set(x["trazia"]) for x in juntos),
+             "numero": next((x["numero"] for x in [a, *juntos] if x["numero"]), None),
              "ordinal": next((x["ordinal"] for x in juntos if x["ordinal"]), None)}
         for k in ("nova_execucao_fim", "nova_vigencia_fim"):
             t[k] = next((x[k] for x in juntos if x[k]), None)

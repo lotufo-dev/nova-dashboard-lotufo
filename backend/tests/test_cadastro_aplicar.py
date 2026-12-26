@@ -3094,3 +3094,34 @@ def test_aplicar_avisa_a_correcao_nova_com_outra_data_de_assinatura(conn):
     um = avisos(MISTO_1, {**VALOR_1, "data": "2026-07-10"}, outra)
     assert len(um) == 1 and "ta-1-valor2" in um[0] and "vale 10/07/2026" in um[0]
     assert avisos(MISTO_1, {**VALOR_1, "data": "2026-07-10"}, outra) == []       # ja' gravada: so' o validar repete
+
+
+# --- a correcao sem numero, e o termo certo lancado sem `corrige` -------------------------------------------------------
+
+def _carta(conn):
+    from app import prazos
+    return prazos.historico_texto(conn, 1).split("\n\n")[1:]
+
+
+@pytest.mark.parametrize("inteira", [False, True])
+def test_correcao_sem_numero_e_o_mesmo_termo_na_carta(conn, inteira):
+    um, dois = {**MISTO_1, "numero": "TA 1"}, {**PRAZO_1, "chave": "ta-2", "corrige": None, "numero": "TA 2",
+                                               "data": "2026-09-10", "nova_execucao_fim": "2027-09-30",
+                                               "nova_vigencia_fim": "2027-12-29"}
+    ret = {**(um if inteira else PRAZO_1), "chave": "ta-1-ret", "corrige": "ta-1", "numero": None, "data": "2026-07-10",
+           "nova_execucao_fim": "2027-02-28", "nova_vigencia_fim": "2027-06-28"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([um, dois, ret]))
+    assert _carta(conn) == [
+        "O 1º termo aditivo n.º TA 1 foi assinado em 10/07/2026, com término da execução em 28/02/2027 e da vigência em "
+        "28/06/2027.",
+        "O 2º termo aditivo n.º TA 2 foi assinado em 10/09/2026, com término da execução em 30/09/2027 e da vigência em "
+        "29/12/2027."]
+
+
+def test_recusa_de_mudar_o_aplicado_diz_o_que_a_correcao_repete(conn):
+    cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1]))
+    for troca in ({"delta_valor_centavos": 5_01}, {"nova_execucao_fim": "2027-02-28"}):
+        with pytest.raises(ValueError, match="com `corrige`, o mesmo número e a data de assinatura do termo"):
+            cadastro_aplicar.aplicar(conn, 1, _inst([{**MISTO_1, **troca}]))
+    with pytest.raises(ValueError, match="com `corrige`, o mesmo número, a data certa e tudo o que o termo traz"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([{**MISTO_1, "data": "2026-07-11"}]))
