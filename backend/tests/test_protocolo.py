@@ -331,8 +331,45 @@ def test_assinado_com_a_certidao_de_antes_da_renovacao_vira_pendencia(cenario):
     certidao("2026-09-15", "2027-03-14")
     novo = _montado(c, ids, pid)
     protocolo.receber_assinado(c, ids["uid"], pid, antigo)
-    (aviso,) = [x["mensagem"] for x in protocolo.previa_envio(c, [pid], hoje=datetime.date(2026, 9, 16))["pendencias"]]
+    montagem, aviso = [x["mensagem"] for x in
+                       protocolo.previa_envio(c, [pid], hoje=datetime.date(2026, 9, 16))["pendencias"]]
+    assert montagem == assinatura_pdf.OUTRA_MONTAGEM
     assert "não bate com o pacote montado" in aviso and "(data 01/03/2026 no assinado; 15/09/2026 no montado)" in aviso
+    assert protocolo.receber_assinado(c, ids["uid"], pid, _assinar(novo))["conferencia"]["ok"]
+
+
+def _digitalizada(*linhas: str) -> bytes:
+    """Uma pagina so' de imagem, como a que sai do scanner: o leitor nao acha texto nela."""
+    from PIL import Image, ImageDraw
+    im, buf = Image.new("RGB", (620, 877), "white"), io.BytesIO()
+    for i, t in enumerate(linhas):
+        ImageDraw.Draw(im).text((50, 60 + 20 * i), t, fill="black")
+    im.save(buf, format="PNG")
+    d = FPDF(); d.add_page(); d.image(io.BytesIO(buf.getvalue()), x=0, y=0, w=210)
+    return bytes(d.output())
+
+
+def test_assinado_com_a_certidao_digitalizada_vencida_vira_pendencia(cenario):
+    """A certidao digitalizada nao tem texto para comparar: quem acusa o assinado do pacote de antes e' o codigo
+    invisivel da montagem. O pacote montado de novo igual tem o mesmo codigo, e o assinado dele continua valendo."""
+    c, ids = cenario
+    tipo = documentos.tipo_por_chave(c, "federal")["id"]
+    c.execute("DELETE FROM certidoes WHERE tipo_id=?", (tipo,)); c.commit()
+
+    def certidao(emissao: str, validade: str) -> None:
+        rel, sha = _gravar("certidoes", _digitalizada("CERTIDAO NEGATIVA", f"Valida ate {validade}"))
+        certidoes.registrar(c, ids["uid"], 1, tipo, emissao, validade, rel, sha, "upload", natureza="negativa",
+                            leitura="automatica")
+    certidao("2026-03-01", "2026-08-28")
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    antigo = _assinar(_montado(c, ids, pid))
+    _montado(c, ids, pid)
+    assert protocolo.receber_assinado(c, ids["uid"], pid, antigo)["conferencia"]["ok"]
+    certidao("2026-09-15", "2027-03-14")
+    novo = _montado(c, ids, pid)
+    protocolo.receber_assinado(c, ids["uid"], pid, antigo)
+    pend = protocolo.previa_envio(c, [pid], hoje=D(2026, 9, 16))["pendencias"]
+    assert [x["mensagem"] for x in pend] == [assinatura_pdf.OUTRA_MONTAGEM]
     assert protocolo.receber_assinado(c, ids["uid"], pid, _assinar(novo))["conferencia"]["ok"]
 
 

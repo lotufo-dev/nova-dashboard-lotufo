@@ -402,8 +402,9 @@ def _local(conn, c: dict, campos: dict) -> tuple[str, list[str]]:
 
 
 def _pdf_carta(conn, m: dict, c: dict, papel: str, dados: dict, hoje: datetime.date,
-               ancora: str | None = None) -> tuple[bytes, str, datetime.date]:
-    """(PDF da carta, numero canonico, data). Recusa a carta que a medicao nao tem."""
+               ancora: str | None = None, junto: list | None = None) -> tuple[bytes, str, datetime.date]:
+    """(PDF da carta, numero canonico, data). Recusa a carta que a medicao nao tem. `junto`: o que vai com ela no PDF
+    montado, para o codigo da montagem; sem ele (a previa), a carta sai sem o codigo."""
     cadastro = cadastro_da_medicao(conn, m, c)
     if cadastro is None:
         raise ValueError(SEM_TEXTO)
@@ -414,13 +415,15 @@ def _pdf_carta(conn, m: dict, c: dict, papel: str, dados: dict, hoje: datetime.d
     local, assinatura = _local(conn, c, _campos(conn, c, m))
     from app import pleitos
     mtpar = c.get("orgao_id") and pleitos._orgao(conn, c)[0] == "mtpar"
-    pdf = carta.gerar(carta.Carta(
+    ct = carta.Carta(
         numero=oficios.na_carta(canon), local_data=f"{local}, {carta.data_extenso(data)}.",
         destinatario=dados["destinatario"], ac=dados.get("ac") or [], referencia=dados["referencia"],
         assunto=dados["assunto"], vocativo=dados["vocativo"], corpo=dados["corpo"], assinatura=assinatura,
         emitente=carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}, ancora=ancora,
-        entrelinha=carta.ENTRELINHA_MTPAR if mtpar else 1.0))      # #1090: como a carta do Word da MT-PAR
-    return pdf, canon, data
+        entrelinha=carta.ENTRELINHA_MTPAR if mtpar else 1.0)      # #1090: como a carta do Word da MT-PAR
+    if junto is not None:
+        ct.marca = carta.marca_da_montagem([ct, *junto])
+    return carta.gerar(ct), canon, data
 
 
 def gerar(conn, medicao_id: int, papel: str, dados: dict, hoje: datetime.date | None = None) -> bytes:
@@ -720,12 +723,13 @@ def montar(conn, usuario_id: int, medicao_id: int, papel: str, dados: dict, hoje
     hoje = hoje or tempo.hoje_local()
     m, c, v = _editavel(conn, medicao_id)
     texto = _texto_conferido(dados)
-    pdf_carta, canon, data = _pdf_carta(conn, m, c, papel, {**dados, **texto}, hoje,
-                                        ancora=ancoras_docusign.PAPEIS["diretoria"][1])
     partes, faltam = _partes(conn, m, c, papel, v)
     nome = (carta.config(conn).get("diretoria") or "").strip()
+    conteudos = [arquivos.caminho_seguro(p["arquivo"]).read_bytes() for p in partes]
+    pdf_carta, canon, data = _pdf_carta(conn, m, c, papel, {**dados, **texto}, hoje,
+                                        ancora=ancoras_docusign.PAPEIS["diretoria"][1], junto=conteudos)
     paginas_carta = pdfs.paginas(pdf_carta)
-    conteudos = [pdf_carta] + [arquivos.caminho_seguro(p["arquivo"]).read_bytes() for p in partes]
+    conteudos.insert(0, pdf_carta)
     try:
         r = ancoras_docusign.com_limite(conteudos, {"diretoria": nome} if nome else {},
                                         desmarcar=range(1, paginas_carta + 1), diario=False)

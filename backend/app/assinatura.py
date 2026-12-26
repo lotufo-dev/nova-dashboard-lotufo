@@ -8,7 +8,9 @@ Pega pagina trocada e, sobretudo, PDF que ainda nao foi assinado (o CT-286 da Or
 sem nenhuma pagina carimbada). Comparacao por semelhanca e nao por igualdade: o DocuSign reescreve o
 PDF e o extrator devolve espacos e quebras diferentes. A semelhanca sozinha nao ve a outra emissao da certidao nem a
 planilha com outro total (a pagina so' muda em numeros, 97% igual): por isso todo numero do montado tem de estar no
-assinado (`_numeros_que_faltam`).
+assinado (`_numeros_que_faltam`). E o assinado tem de trazer o codigo invisivel da montagem de agora
+(`carta.marca_da_montagem`), que acusa a diferenca que o texto nao mostra: a pagina digitalizada, o nome trocado, o valor
+tirado. O PDF montado antes de a carta levar o codigo confere so' pelo texto.
 """
 import re
 import unicodedata
@@ -21,6 +23,18 @@ LIMIAR = 0.90
 _ENVELOPE = re.compile(r"DOCUSIGN\s+ENVELOPE\s+ID\s*:?\s*([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})",
                        re.IGNORECASE)
 _CERTIFICADO = re.compile(r"CERTIFICADO\s+DE\s+CONCLUS|CERTIFICATE\s+OF\s+COMPLETION", re.IGNORECASE)
+
+
+_MARCA = re.compile(r"#\s*mont-((?:[0-9a-f]\s*){32})#")
+OUTRA_MONTAGEM = "O assinado não é o do PDF montado agora: anexe o assinado desta montagem."
+
+
+def sem_marca(texto: str) -> str:
+    return _MARCA.sub(" ", texto or "")
+
+
+def _marcas(paginas: list[str]) -> set[str]:
+    return {re.sub(r"\s", "", m) for t in paginas for m in _MARCA.findall(t or "")}
 
 
 # O texto que a assinatura do DocuSign poe na pagina: o rotulo, o nome de quem assinou e o codigo (hex e "..."). A
@@ -69,7 +83,7 @@ def sem_bloco_de_assinatura(texto: str) -> str:
 
 
 def _plano(texto: str) -> str:
-    t = _ENVELOPE.sub(" ", texto or "")
+    t = _ENVELOPE.sub(" ", sem_marca(texto))
     t = "".join(unicodedata.normalize("NFKD", c)[:1] for c in t)
     return re.sub(r"[^0-9A-Z]", "", t.upper())
 
@@ -100,7 +114,7 @@ def _numeros_que_faltam(montado: str, assinado: str) -> list[str]:
     faltando so' o que falta pelos dois jeitos de ler: numero a numero e, no texto sem espaco nem pontuacao (`_plano`),
     a sequencia de algarismos em que ele cai. Um espaco a mais que o extrator ponha no assinado nao acusa nada."""
     def lidos(t: str) -> list[str]:
-        return [x.rstrip("./,:-") for x in _NUMERO.findall(_ENVELOPE.sub(" ", t or ""))]
+        return [x.rstrip("./,:-") for x in _NUMERO.findall(_ENVELOPE.sub(" ", sem_marca(t)))]
     so_digitos = lambda x: re.sub(r"\D", "", x)                                              # noqa: E731
     tem = Counter(so_digitos(x) for x in lidos(assinado))
     faltam = []
@@ -188,6 +202,8 @@ def conferir(montado: list[str], assinado: list[str]) -> dict:
         avisos.append({"codigo": "oficio_diferente", "mensagem": (
             f"A carta assinada é do ofício {outro}; este envio é do ofício {oficio}." if outro else
             f"A carta assinada não traz o nº do ofício deste envio ({oficio}).")})
+    elif (desta := _marcas(montado)) and not desta & _marcas(assinado):
+        avisos.append({"codigo": "outra_montagem", "mensagem": OUTRA_MONTAGEM})
     planos_m = [_plano(t) for t in montado]
     planos_a = [_plano(t) for t in assinado[:comum]]
     semelhanca = [_bate(planos_m[i], planos_a[i]) for i in range(comum)]

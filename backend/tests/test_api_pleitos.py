@@ -1056,6 +1056,23 @@ def test_assinado_conferido_contra_carta_que_foi_remontada_e_recusado(api, monke
     assert _estado(pid)[0]["situacao"] == "montado"
 
 
+def test_assinado_do_pedido_de_outra_montagem_vira_pendencia(api):
+    """Um paragrafo tirado do texto: a carta de antes tem tudo o que a de agora tem, e so' o codigo da montagem acusa."""
+    from app import assinatura
+    cl, cid, _ = api
+    pid, _ = _pronto(cl, cid)
+    corpo = cl.get(f"/api/pleitos/{pid}").json()["corpo_carta"]
+
+    def montar(texto: str) -> bytes:
+        assert cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": texto}).status_code == 200
+        return _assinar(cl.get(f"/api/pleitos/{pid}/documento").content)
+    velho, novo = montar(f"{corpo}\n\nValor de R$ 1,00."), montar(corpo)
+    for pdf, avisos in ((velho, [assinatura.OUTRA_MONTAGEM]), (novo, [])):
+        r = cl.post(f"/api/pleitos/{pid}/assinado", files=_arquivo("a.pdf", pdf, "application/pdf"))
+        assert r.status_code == 200, r.text
+        assert [p["mensagem"] for p in r.json()["pendencias"] if p["codigo"] == "conferencia"] == avisos
+
+
 def test_digitada_e_descartada_some_da_aba(api):
     cl, cid, _ = api
     pid = _novo_pleito(cl, cid)

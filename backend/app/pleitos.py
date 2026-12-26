@@ -714,7 +714,9 @@ def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje
     p = _linha(conn, pleito_id)
     _editavel(p)
     corpo = (corpo or "").strip() or p["corpo_carta"] or corpo_padrao(conn, pleito_id, hoje)
-    pdf = carta.gerar(_carta(conn, p, corpo, hoje))           # PDF gerado pelo sistema: um documento so'
+    ct = _carta(conn, p, corpo, hoje)
+    ct.marca = carta.marca_da_montagem([ct])
+    pdf = carta.gerar(ct)           # PDF gerado pelo sistema: um documento so'
     n = pdfs.paginas(pdf)
     rel, sha = arquivos.gravar_bytes("pleitos", pdf, "pdf")
     with db.mutacao(conn):

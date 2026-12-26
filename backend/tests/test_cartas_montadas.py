@@ -10,13 +10,13 @@ import pytest
 from fpdf import FPDF
 from PIL import Image
 
-from app import cadastro_aplicar, conferencia_cartas, db, leitura_pdf, planilha_envio
+from app import assinatura, cadastro_aplicar, conferencia_cartas, db, leitura_pdf, planilha_envio
 from tests.conftest import _pdf_com_texto
 from tests.test_api_medicoes import XLSX
 from tests.test_api_nova_medicao import _auditoria
 from tests.test_api_planilha_envio import PECAS, _cadastro
 from tests.test_cartas_medicao import _carta
-from tests.test_protocolo import CARTAS
+from tests.test_protocolo import CARTAS, _digitalizada
 
 DIRETORIA = "Diretora Exemplo"
 ANCORA = "#ass-diretoria#"
@@ -909,10 +909,45 @@ def test_assinado_da_montagem_anterior_nao_passa_como_conferido(api):
     agora = montado()
     aviso = ("Página 2 do assinado não bate com o pacote montado: a 2 é o mesmo documento com outro texto (12.345,67 "
              "do montado não está no assinado).")
-    assert [a["mensagem"] for a in _anexar_assinada(cl, mid, velho)["conferencia"]["avisos"]] == [aviso]
+    assert [a["mensagem"] for a in _anexar_assinada(cl, mid, velho)["conferencia"]["avisos"]] == [
+        assinatura.OUTRA_MONTAGEM, aviso]
     assert {"codigo": "carta_conferencia", "mensagem": f"Carta da medição: {aviso}"} in _previa(cl, mid).json()["pendencias"]
     for em_form in (False, True):
         assert _anexar_assinada(cl, mid, _assinar(agora, em_form=em_form))["conferencia"]["ok"]
+
+
+@pytest.mark.parametrize("o_que", ["fiscal", "planilha_digitalizada", "valor_tirado_do_texto"])
+def test_assinado_de_outra_montagem_e_acusado_sem_numero_novo(api, o_que):
+    """O que mudou entre as montagens nao deixa numero faltando no assinado de antes: so' o nome do fiscal, a planilha
+    digitalizada (sem texto) ou um valor tirado do texto. O codigo invisivel da montagem acusa, na tela e na janela."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    mid = _medicao(cl, cid, arquivos={"planilha_pdf": (
+        "p.pdf", _digitalizada("TOTAL R$ 112.345,67"), "application/pdf")})
+
+    def montado(**extra) -> bytes:
+        m = _montar(cl, mid, **extra)
+        assert m.status_code == 200, m.text
+        return cl.get(f"/api/medicoes/{mid}/cartas/{m.json()['carta_id']}/montado").content
+    corpo = _estado(cl, mid)["cartas"][0]["corpo"]
+    velho = _assinar(montado(**({"corpo": f"{corpo}\n\nValor de R$ 112.345,67."} if "valor" in o_que else {})))
+    if o_que == "fiscal":
+        aplicar(carta_medicao=_carta(), fiscais=[FISCAL, {**FISCAL_NOVO, "portaria": None}])
+    elif o_que == "planilha_digitalizada":
+        r = cl.post(f"/api/medicoes/{mid}/planilha-arquivos", data={"tipo": "planilha_pdf"},
+                    files={"arquivo": ("p2.pdf", _digitalizada("TOTAL R$ 12.345,67"), "application/pdf")})
+        assert r.status_code == 200, r.text
+    agora = montado(corpo=corpo)
+    assert not any("#mont-" in t for t in (assinatura.sem_marca(t) for t in assinatura.textos(agora)))
+    voltou = _anexar_assinada(cl, mid, velho)["conferencia"]
+    assert assinatura.OUTRA_MONTAGEM in [a["mensagem"] for a in voltou["avisos"]] and not voltou["ok"]
+    assert {"codigo": "carta_conferencia", "mensagem": f"Carta da medição: {assinatura.OUTRA_MONTAGEM}"} in \
+        _previa(cl, mid).json()["pendencias"]
+    for em_form in (False, True):
+        assert _anexar_assinada(cl, mid, _assinar(agora, em_form=em_form))["conferencia"]["ok"]
+    # montada de novo sem mudar nada, a carta e' a mesma: o assinado que ja' voltou serve
+    montado(corpo=corpo)
+    assert _anexar_assinada(cl, mid, _assinar(agora))["conferencia"]["ok"]
 
 
 def test_carta_pronta_sem_carimbo_do_docusign(api):

@@ -12,7 +12,7 @@ import datetime
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape
 
 from app import nome_obra
@@ -1152,10 +1152,9 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
     montado_oficios = ([{"numero_oficio": n, "nf": chave} for n, chave, _, _ in cartas_nf]
                        or [{"numero_oficio": p["numero_oficio"], "nf": None}])
     em = carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}
-    partes: list[bytes] = []
+    partes: list[bytes | carta.Carta | list[str]] = []         # PDF pronto, carta a gerar ou linhas da capa/divisoria
     if e.capa:
-        partes.append(carta.pagina_titulo([" e ".join(titulo(m) for m in ms).upper(),
-                                           f"PERÍODO: {_periodo(conn, ms[0])}"], em))
+        partes.append([" e ".join(titulo(m) for m in ms).upper(), f"PERÍODO: {_periodo(conn, ms[0])}"])
     pecas = _pecas(conn, protocolo_id)
     config_pecas = _config_pecas(regras)
     frcs_no_pacote: list[int] | None = None
@@ -1165,9 +1164,9 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
         if parte == "carta":
             if cartas_nf:          # P39: carta 1 + NF 1, carta 2 + NF 2...
                 for _, _, ds, ct in cartas_nf:
-                    partes += [carta.gerar(ct), *(_bytes(d["arquivo"]) for d in ds)]
+                    partes += [ct, *(_bytes(d["arquivo"]) for d in ds)]
             else:
-                partes.append(carta.gerar(a_assinar))
+                partes.append(a_assinar)
         elif parte == "notas":
             docs = docs_do_envio
             frcs_no_pacote = sorted(d["id"] for d in docs if d["tipo_doc"] == "fatura")   # issue #169 (041)
@@ -1175,12 +1174,12 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
             ja_foram = {d["id"] for _, _, ds, _ in cartas_nf for d in ds}
             docs = [d for d in docs if d["id"] not in ja_foram]          # a NF ja' foi atras da carta dela
             if docs and e.divisorias:
-                partes.append(carta.pagina_titulo(["NOTA FISCAL"], em))
+                partes.append(["NOTA FISCAL"])
             partes += [_bytes(d["arquivo"]) for d in docs]
         elif parte == "certidoes":
             certs, certidoes_no_pacote = _certidoes_pdf(conn, p, hoje)         # issue #956 (115)
             if certs and e.divisorias:
-                partes.append(carta.pagina_titulo(["CERTIDÕES"], em))
+                partes.append(["CERTIDÕES"])
             partes += certs
         elif parte == "pecas":
             conhecidos = set()
@@ -1188,11 +1187,14 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
                 conhecidos.add(cfg["tipo"])
                 das = [x for x in pecas if x["tipo"] == cfg["tipo"] and x["ext"] == "pdf" and not cfg["solto"]]
                 if das and e.divisorias:
-                    partes.append(carta.pagina_titulo([cfg["rotulo"].upper()], em))
+                    partes.append([cfg["rotulo"].upper()])
                 partes += [_bytes(x["arquivo"]) for x in das]
             partes += [_bytes(x["arquivo"]) for x in pecas
                        if x["ext"] == "pdf" and x["tipo"] not in conhecidos and x["tipo"] != ANEXO]
-    pdf, n = leitura_pdf.juntar_com_limite(partes)
+    marca = carta.marca_da_montagem(partes)
+    pdf, n = leitura_pdf.juntar_com_limite([
+        x if isinstance(x, bytes) else carta.pagina_titulo(x, em) if isinstance(x, list) else
+        carta.gerar(replace(x, marca=marca)) for x in partes])
     if len(pdf) > pdfs.TETO_BYTES_PACOTE:
         raise ValueError(f"Pacote de {len(pdf) // (1024 * 1024)} MB, acima do limite de "
                          f"{pdfs.TETO_BYTES_PACOTE // (1024 * 1024)} MB: separe as peças")
