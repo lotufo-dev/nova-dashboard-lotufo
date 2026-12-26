@@ -560,10 +560,10 @@ def test_recebida_com_os_numeros_trocados_o_aviso_diz_quem_anexa(conn, tmp_path,
 
 # ------------------------------------------------------------------ a nota digitada (PDF que o sistema nao le)
 
-def _soltar_escaneada(conn, mid, texto, numero, folha=""):
-    """Solta na area de envio da pagina um PDF sem texto; o mesmo arquivo para o mesmo numero e `folha`."""
+def _soltar_escaneada(conn, mid, texto, numero):
+    """Solta na area de envio da pagina um PDF sem texto; o mesmo arquivo para o mesmo numero."""
     texto("")
-    return notas.anexar_no_par(conn, ADMIN, mid, _pdf_com_texto(f"imagem {numero} {folha}"), f"imagem {numero}.pdf")
+    return notas.anexar_no_par(conn, ADMIN, mid, _pdf_com_texto(f"imagem {numero}"), f"imagem {numero}.pdf")
 
 
 def _digitar(conn, r, numero, valor):
@@ -612,8 +612,7 @@ def test_valor_digitado_errado_o_aviso_diz_quem_o_disse_e_digitar_de_novo_acerta
     assert medicoes.detalhe(conn, mid)["estado"] == "recebida" and _dinheiro(conn, mid) == (VALOR, VALOR, 0)
 
 
-@pytest.mark.parametrize("arquivo", ["o mesmo", "outro", "o mesmo, que ja' estava nas duas metades"])
-def test_no_par_a_nota_digitada_de_novo_volta_para_a_metade_dela(conn, tmp_path, par_integra, _texto, arquivo):  # noqa: F811
+def test_no_par_o_arquivo_solto_de_novo_volta_para_a_metade_que_o_tem(conn, tmp_path, par_integra, _texto):  # noqa: F811
     """A area de envio do par fica no reajuste. A nota da medicao entrou no RM com o numero da do reajuste; desligada de la'
     pelo dono, o PDF dela, solto na area do par e digitado, entra na medicao, e nao no reajuste."""
     exe, reaj, s_exe, (s_reaj,) = par_integra
@@ -628,10 +627,8 @@ def test_no_par_a_nota_digitada_de_novo_volta_para_a_metade_dela(conn, tmp_path,
     _rodada(conn, tmp_path, certas, [])
     assert "a correção de cadastro do dono a desliga de lá" in _avisos(conn, exe)[0]
     _desligar(conn, reaj, 3106)
-    if "duas" in arquivo:
-        notas.anexar_pdf(conn, ADMIN, reaj, _pdf_com_texto("imagem 3106 "), "imagem 3106.pdf")
     for n, v, metade in ((3107, v2, reaj), (3106, v1, exe)):
-        assert _digitar(conn, _soltar_escaneada(conn, reaj, _texto, n, "folha nova" if arquivo == "outro" else ""), n, v)["medicao_id"] == metade
+        assert _digitar(conn, _soltar_escaneada(conn, reaj, _texto, n), n, v)["medicao_id"] == metade
     _rodada(conn, tmp_path, certas, [])
     assert ([i for i, _ in _de(conn, exe)], [i for i, _ in _de(conn, reaj)]) == ([7], [8])
     assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])

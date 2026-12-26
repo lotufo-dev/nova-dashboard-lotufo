@@ -854,24 +854,12 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
         # (segunda revisao) o PDF que veio da resposta do faturamento fica na medicao da resposta
         da_resposta = conn.execute("SELECT 1 FROM medicao_resposta_notas WHERE documento_id=?",
                                    (documento_id,)).fetchone()
-        # a nota ja' ligada a uma das metades fica nela (como a lida, em `destino_no_par`): mesmo numero e mesmo valor
-        ja = par and conn.execute("""SELECT a.medicao_id FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id
-                                     WHERE n.coligada=? AND n.numero_int=? AND n.valor_centavos=? AND n.situacao='ativa'
-                                       AND a.desfeita_em IS NULL AND a.medicao_id IN (?,?) ORDER BY a.medicao_id<>?""",
-                                  (coligada, numero, valor_centavos, medicao_id, par["id"], medicao_id)).fetchone()
-        vai_ao_par = par is not None and (ja["medicao_id"] == par["id"] if ja else
-                                          not _livre_com_valor(conn, medicao_id, valor_centavos)
-                                          and _livre_com_valor(conn, par["id"], valor_centavos))
-        if vai_ao_par and da_resposta is None:
-            la = conn.execute("SELECT id FROM medicao_documentos WHERE medicao_id=? AND item_id="
-                              "(SELECT item_id FROM medicao_documentos WHERE id=?)", (par["id"], documento_id)).fetchone()
-            if la is not None:                  # o mesmo arquivo ja' esta' nas duas metades: vale o da metade da nota
-                documento_id = la["id"]
-            else:
-                conn.execute("UPDATE medicao_documentos SET medicao_id=? WHERE id=?", (par["id"], documento_id))
-                auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", par["id"],
-                                    {"documento_id": documento_id, "medicao_id": medicao_id},
-                                    {"documento_id": documento_id, "medicao_id": par["id"], "motivo": "nota do par"})
+        if (par is not None and da_resposta is None and not _livre_com_valor(conn, medicao_id, valor_centavos)
+                and _livre_com_valor(conn, par["id"], valor_centavos)):
+            conn.execute("UPDATE medicao_documentos SET medicao_id=? WHERE id=?", (par["id"], documento_id))
+            auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", par["id"],
+                                {"documento_id": documento_id, "medicao_id": medicao_id},
+                                {"documento_id": documento_id, "medicao_id": par["id"], "motivo": "nota do par"})
             medicao_id, m = par["id"], medicoes.detalhe(conn, par["id"])
         nota_id = _upsert_nota_pdf(conn, coligada, lida, documento_id, "manual")
         conn.execute("UPDATE medicao_documentos SET numero_nf=?, leitura=json_remove(leitura, '$.emissor') WHERE id=?",
