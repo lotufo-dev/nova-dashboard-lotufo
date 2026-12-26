@@ -208,6 +208,8 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) ->
         "AND NOT EXISTS (SELECT 1 FROM medicao_respostas_orgao WHERE medicao_id=m.id AND siga_processo_id IS NOT NULL) "
         "AND NOT EXISTS (SELECT 1 FROM medicao_complemento_envios WHERE medicao_id=m.id "
         "                AND (envio_id IS NOT NULL OR envio_reservado_em IS NOT NULL)) "
+        f"AND NOT EXISTS (SELECT 1 FROM audit_log WHERE acao='{envio_reserva.ACAO_ENCERRAR}' AND entidade='medicao' "
+        "                AND entidade_id=CAST(m.id AS TEXT)) "
         f"AND {_NAO_REDIRECIONADO}", (mid, envio["envio_id"], envio["conversa_id"], msg["recebida_em"])).fetchone()
     if not r or json.loads(r["copia"]) or json.loads(r["cco"] or "[]"):
         return False
@@ -687,7 +689,10 @@ def _pecas_nao_enviadas(conn, m: dict) -> list[dict]:
         "SELECT a.sha256 FROM envio_anexos a JOIN envio_medicoes em ON em.envio_id=a.envio_id "
         f"JOIN envios v ON v.id=a.envio_id WHERE em.medicao_id=? AND v.tipo IN (?,?) AND {_NAO_REDIRECIONADO} "
         "AND NOT EXISTS (SELECT 1 FROM medicao_planilha_devolucoes d WHERE d.envio_id=v.id)",
-        (m["id"], TIPO_ENVIO, TIPO_COMPLEMENTO))}
+        (m["id"], TIPO_ENVIO, TIPO_COMPLEMENTO))} | {r[0] for r in conn.execute(    # o do complemento encerrado tambem foi
+            "SELECT json_extract(d.value, '$.sha256') FROM audit_log a, json_each(a.depois, '$.documentos') d "
+            "WHERE a.acao=? AND a.entidade='medicao' AND a.entidade_id=? AND json_extract(a.depois, '$.tabela')=?",
+            (envio_reserva.ACAO_ENCERRAR, str(m["id"]), TABELA_COMPLEMENTO))}
     return [p for p in _pecas_com_arquivo(conn, m["id"], tipos_no_oficio(familia, regras, c))
             if p["sha256"] not in enviados]
 
@@ -820,6 +825,14 @@ def marcar_complemento_enviado(conn, usuario_id: int, envio_id: int, ids: list[i
                              "na_conversa": _na_conversa(conn, envio_id)})
 
 
+def encerrar_complemento(conn, usuario_id: int, rid: int) -> dict:
+    """O complemento que a pessoa achou nos Enviados (`envio_reserva.liberar_manual`): os documentos que ele levou, para a
+    auditoria. Com a reserva as pecas nao mudam (`_editavel`), entao sao os que nenhum e-mail registrado levou."""
+    medicao_id = conn.execute(f"SELECT medicao_id FROM {TABELA_COMPLEMENTO} WHERE id=?", (rid,)).fetchone()[0]
+    return {"documentos": [{"nome": p["nome"], "sha256": p["sha256"]}
+                           for p in _pecas_nao_enviadas(conn, _medicao(conn, medicao_id))]}
+
+
 def na_conversa(conn, envio_id: int) -> bool | None:
     """Se o e-mail saiu como resposta na conversa (a auditoria do correio guarda); None quando nao havia conversa a
     responder (o primeiro envio)."""
@@ -834,9 +847,20 @@ def _na_conversa(conn, envio_id: int) -> bool:
 
 
 def eventos_complemento(conn, medicao_ids: list[int], out: dict) -> None:
-    """Linha do tempo: um evento por complemento enviado, na hora do e-mail."""
+    """Linha do tempo: um evento por complemento enviado, na hora do e-mail (o encerrado, na hora em que o envio comecou)."""
     for i in range(0, len(medicao_ids), 500):
         lote = [str(x) for x in medicao_ids[i:i + 500]]
+        for r in conn.execute(
+                "SELECT a.entidade_id, a.antes, a.depois, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
+                f"WHERE a.entidade='medicao' AND a.acao=? AND a.entidade_id IN ({','.join('?' * len(lote))}) "
+                "AND json_extract(a.depois, '$.tabela')=? ORDER BY a.id", (envio_reserva.ACAO_ENCERRAR, *lote,
+                                                                           TABELA_COMPLEMENTO)):
+            em = medicoes._json_dict(r["antes"])["reservado_em"]
+            dia = tempo.para_local(datetime.datetime.fromisoformat(em)).date()
+            docs = ", ".join(d["nome"] for d in medicoes._json_dict(r["depois"])["documentos"])
+            out[int(r["entidade_id"])].append({
+                "data": tempo.iso_utc(em), "texto": f"Complemento enviado em {dia:%d/%m/%Y}" + (f" ({docs})" if docs else "")
+                + f", conferido nos Enviados por {r['nome']}"})
         for r in conn.execute(
                 "SELECT a.entidade_id, a.depois, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
                 f"WHERE a.entidade='medicao' AND a.acao=? AND a.entidade_id IN ({','.join('?' * len(lote))}) "

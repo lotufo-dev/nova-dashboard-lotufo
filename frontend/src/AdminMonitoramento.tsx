@@ -277,7 +277,7 @@ function CartaoCopia({ s, gerando, reenviando, aoGerar, aoReenviar, aoLiberar }:
                                ["Último envio por e-mail", s.ultimo_envio ? hoje(s.ultimo_envio) : "nenhum"]]} />;
   if (s.estado === "presa" && s.presa) {
     const p = s.presa;
-    return <Cartao s={s} corpo={<>{pares}<Aviso tom="alerta" linha>{p.ja_saiu ? p.mensagem : `Envio retido: ${p.partes && p.partes > 1 ? `a parte ${p.parte} de ${p.partes}` : "o envio"} está reservado desde ${hoje(p.reservado_em)} e não foi enviado.`}</Aviso></>}
+    return <Cartao s={s} corpo={<>{pares}<Aviso tom="alerta" linha>{p.ja_saiu ? p.mensagem : `Envio retido: ${p.partes && p.partes > 1 ? `a parte ${p.parte} de ${p.partes}` : "o envio"} está reservado desde ${hoje(p.reservado_em)}, sem confirmação de que saiu.`}</Aviso></>}
       pe={<PeCartao esquerda={<Botao azul onClick={aoLiberar}>{p.ja_saiu ? "Concluir registro" : "Liberar envio"}</Botao>} direita={reenviar} />} />;
   }
   if (atrasada) {
@@ -454,10 +454,11 @@ function JanelaLiberar({ p, aoFechar, aoLiberar }: { p: ReservaPresa; aoFechar: 
   const [gravando, setGravando] = useState(false);
   const [erro, setErro] = useState("");
   const pronto = !!p.ja_saiu || (motivo.trim().length > 0 && conferi);
-  async function liberar() {
+  async function liberar(consta = false) {
     setGravando(true); setErro("");
     try {
-      const r = await api<Liberacao>("/api/envios/liberar", { method: "POST", body: JSON.stringify({ tabela: p.tabela, id: p.id, justificativa: motivo.trim(), conferi_enviados: conferi }) });
+      const r = await api<Liberacao>("/api/envios/liberar", { method: "POST", body: JSON.stringify({ tabela: p.tabela, id: p.id, justificativa: motivo.trim(), conferi_enviados: conferi,
+        ...(consta ? { consta_nos_enviados: true } : {}) }) });
       aoLiberar(r?.concluido);
     } catch (e) { setErro(mensagemDeErro(e)); } finally { setGravando(false); }
   }
@@ -473,10 +474,15 @@ function JanelaLiberar({ p, aoFechar, aoLiberar }: { p: ReservaPresa; aoFechar: 
   );
   return (
     <Janela titulo="Liberar envio da cópia de segurança por e-mail" largura="media" formulario aoFechar={aoFechar}
-      texto={`${parte} está reservada desde ${hoje(p.reservado_em)}${p.reservado_por_nome ? ` (iniciada por ${p.reservado_por_nome})` : ""} e não foi enviada.`}
+      texto={`${parte} está reservada desde ${hoje(p.reservado_em)}${p.reservado_por_nome ? ` (iniciada por ${p.reservado_por_nome})` : ""}, sem confirmação de que saiu.`}
       pe={<><button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>
         <button type="button" className="k-botao k-botao--cheio" aria-busy={gravando || undefined} aria-disabled={gravando || !pronto || undefined}
           onClick={() => { if (!gravando && pronto) void liberar(); }}>{gravando ? "Liberando…" : "Liberar envio"}</button></>}>
+      {p.saida === "encerrar" && (
+        <Aviso tom="info" acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" disabled={gravando} onClick={() => void liberar(true)}>O e-mail consta nos Enviados: encerrar</button>}>
+          Se o e-mail consta nos Enviados, encerre o envio: a cópia conta como enviada e não sai de novo.
+        </Aviso>
+      )}
       <Aviso tom="alerta" linha>Liberar apenas remove a reserva: nenhum e-mail é enviado. Confira antes se a parte realmente não foi enviada.</Aviso>
       {p.assunto && <p className="k-texto">Procure nos Enviados o assunto “{p.assunto}”{p.assunto_antigo && p.assunto_antigo !== p.assunto
         ? <> ou, se a cópia saiu antes da troca de nome, “{p.assunto_antigo}”</> : null}.</p>}

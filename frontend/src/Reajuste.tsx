@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { api, mensagemDeErro } from "./api";
 import { CartaoPleito, NovoPleito, cadeiaDoPleito, type Pleito, type Reemissao } from "./FluxoOficio";
 import { focarPorId } from "./foco";
+import { JanelaEnvioExterno } from "./JanelaEnvioExterno";
 import { cicloDoApostilamento, reajustePorDataBase, termosCorrigidos, type BaseDoTermo, type CicloApi,
   type InstrumentoCadastro } from "./obra";
 import { Link } from "./Link";
-import { fmtCompetencia as mesAno, fmtDataPura } from "./tempo";
+import { fmtCompetencia as mesAno, fmtDataPura, hojeLocal } from "./tempo";
 import { brl, fmtPercentualDoCadastro } from "./formato";
+import { useMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { partesDoEnvio, pleitoEmLinha } from "./Prazos";
 import { Aviso, CabecaCartao, Campo, Carregando, Falha, Selo, Vazio, type TomSelo } from "./pecasKit";
@@ -431,6 +433,8 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
   // reiteracao ou reemissao sendo criada: a data-base, o pleito anterior e o que se faz com ele
   const [reemitir, setReemitir] = useState<{ dataBase: string; anterior: Pleito; reemissao: Reemissao } | null>(null);
   const [respondendo, setRespondendo] = useState<string | null>(null);   // data-base com o formulario da resposta (#586)
+  const [fora, setFora] = useState<Pleito | null>(null);            // o oficio com a janela do envio externo aberta
+  const mostrar = useMensagem();
   // para onde o foco vai quando o formulario fecha: o botao que o abriu (cancelar) ou o pleito criado
   const [foco, setFoco] = useState<string | null>(null);
 
@@ -486,7 +490,15 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
     <LinhaPleito key={p.id} p={p} desfecho={desfechoDoPleito(p, termos, ciclo)} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
   ));
   const emTrabalho = (ps: Pleito[]) => ps.filter(p => !pleitoEmLinha(p)).map(p => (
-    <CartaoPleito key={p.id} p={p} podeEditar={podeEditar} aoMudar={() => void carregar()} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
+    <div key={p.id} className="k-pilha k-pilha--2">
+      <CartaoPleito p={p} podeEditar={podeEditar} aoMudar={() => void carregar()} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
+      {/* como nos Pedidos e cartas: a carta que saiu por fora, e a que o sistema nao sabe se saiu e a pessoa achou nos Enviados */}
+      {podeEditar && p.situacao !== "descartado" && !p.reserva?.ja_saiu && (
+        <div className="k-botao-lista">
+          <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setFora(p)}>Registrar envio externo</button>
+        </div>
+      )}
+    </div>
   ));
   const listaDePleitos = (ps: Pleito[], ciclo?: Ciclo) => {
     const linhas = linhasDe(ps, ciclo);
@@ -722,6 +734,8 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
           ))}
         </section>
       )}
+      {fora && <JanelaEnvioExterno p={fora} hoje={hojeLocal()} aoFechar={() => setFora(null)}
+        aoGravar={texto => { setFora(null); mostrar({ titulo: "Envio registrado.", texto }); void carregar(); }} />}
     </div>
   );
 }

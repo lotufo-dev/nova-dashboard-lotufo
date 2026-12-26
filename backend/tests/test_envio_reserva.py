@@ -93,6 +93,30 @@ def concluir_o_registro(cl, tabela, id_) -> dict:
     return json.loads(eventos[0])
 
 
+def encerrar_o_envio(cl, tabela, id_) -> dict:
+    """"O e-mail consta nos Enviados: encerrar", sem motivo nem a declaracao de que ele nao consta: dois cliques juntos, um
+    so' vale. Devolve o evento `envio.encerrar`."""
+    pedido = {"tabela": tabela, "id": id_, "justificativa": "", "conferi_enviados": False, "consta_nos_enviados": True}
+    r = cl.post("/api/envios/liberar", json=pedido)
+    assert r.status_code == 422 and "aguarde até" in r.json()["detail"], r.text      # ainda pode estar saindo
+    passar_minutos(tabela)
+    respostas = []
+    cliques = [threading.Thread(target=lambda: respostas.append(cl.post("/api/envios/liberar", json=pedido))) for _ in "ab"]
+    for t in cliques:
+        t.start()
+    for t in cliques:
+        t.join()
+    assert sorted(r.status_code for r in respostas) == [200, 422], [r.text for r in respostas]
+    assert any("consta nos Enviados. Não envie de novo" in r.json().get("concluido", "") for r in respostas)
+    c = db.get_conn()
+    assert c.execute(f"SELECT envio_reservado_em FROM {tabela} WHERE id=?", (id_,)).fetchone()[0] is None
+    eventos = [r[0] for r in c.execute("SELECT depois FROM audit_log WHERE acao='envio.encerrar'")]
+    assert c.execute("SELECT 1 FROM audit_log WHERE acao='envio.liberar'").fetchone() is None
+    c.close()
+    assert len(eventos) == 1
+    return json.loads(eventos[0])
+
+
 def _protocolo(c, ids):
     return protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
 
@@ -197,6 +221,28 @@ def test_toda_tabela_com_reserva_sabe_concluir_o_registro():
         assert callable(getattr(importlib.import_module(f"app.{modulo}"), funcao))
 
 
+def test_a_saida_de_quem_achou_o_email_e_a_mesma_na_recusa_na_leitura_e_na_liberacao(cenario):
+    """O registro do envio externo so' e' oferecido onde ele existe; nos outros envios, o encerramento."""
+    from app import envio_reserva
+    c, ids = cenario
+    pid = _protocolo(c, ids)
+    assert envio_reserva.saida(c, "protocolos", pid) == envio_reserva.POR_FORA
+    for tabela in ("medicao_complemento_envios", "medicao_resposta_pedido_envios", "copia_dono_envios"):
+        assert envio_reserva.saida(c, tabela, 1) == envio_reserva.ENCERRAR
+    _reservar_ha(c, pid, ids["uid"], 20)
+    assert envio_reserva.leitura(c, "protocolos", pid)["saida"] == "por_fora"
+    recusa = envio_reserva.reservado(c, "protocolos", pid)
+    assert recusa.detalhe()["saida"] == "por_fora" and "se saiu, registre o envio externo" in str(recusa)
+    # o que tem registro por fora nao se encerra
+    with pytest.raises(ValueError, match="registre o envio externo"):
+        envio_reserva.liberar_manual(c, ids["uid"], "protocolos", pid, "", False, consta_nos_enviados=True)
+    # o protocolo da medicao assinada nao tem registro por fora: a frase nao o promete
+    with db.mutacao(c):
+        c.execute("UPDATE protocolos SET etapa='medicao' WHERE id=?", (pid,))
+    assert envio_reserva.saida(c, "protocolos", pid) is None
+    assert str(envio_reserva.reservado(c, "protocolos", pid)).endswith("se saiu, não envie de novo.")
+
+
 def test_erro_de_reserva_vem_estruturado(cenario):
     """Gate Sol S6: a tela decide pelo codigo, nao pelo texto."""
     import datetime
@@ -211,7 +257,8 @@ def test_erro_de_reserva_vem_estruturado(cenario):
     em, livre = datetime.datetime.fromisoformat(e.reservado_em), datetime.datetime.fromisoformat(e.liberavel_a_partir_de)
     assert livre - em == datetime.timedelta(minutes=15) and em.utcoffset() == datetime.timedelta(hours=-4)
     assert e.detalhe() == {"mensagem": str(e), "codigo": "ENVIO_RESERVADO", "reservado_em": e.reservado_em,
-                           "reservado_por_nome": "Maria", "liberavel_a_partir_de": e.liberavel_a_partir_de}
+                           "reservado_por_nome": "Maria", "liberavel_a_partir_de": e.liberavel_a_partir_de,
+                           "saida": "por_fora"}
     eid = correio.registrar_envio(c, ids["uid"], "protocolo", "maria@l.com", ["x@orgao.gov.br"], [], "A", None, [])
     with db.mutacao(c):
         c.execute("UPDATE protocolos SET envio_id=?, envio_reservado_em=NULL, envio_reservado_por=NULL WHERE id=?",

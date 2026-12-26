@@ -8,7 +8,7 @@ from app import arquivos, correio, db, respostas_orgao
 from tests.test_api_planilha_envio import _linha, _medicao, _planilha, _resposta_simulada, api  # noqa: F401 (fixture)
 from tests.test_classificacao_resposta import _classificar, _com_quem, _respondida
 from tests.test_correio import caixa_com_recado_interno, conferir_que_o_recado_nao_foi
-from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, marca_final_falha
+from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, encerrar_o_envio, marca_final_falha
 from tests.test_respostas_servidor import _envio_da_medicao, _rodada
 
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
@@ -327,3 +327,18 @@ def test_resposta_que_saiu_sem_a_marca_final_conclui_o_registro(api, tmp_path, m
         x = _resposta(cl, m, rid)
         assert (x["pedido_aberto"], x["atendimento"]["como"]) == (False, "sistema")
     assert cl.get(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta").json()["arquivos"] == []
+
+
+def test_resposta_achada_nos_enviados_se_encerra_e_fecha_o_pedido(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    assert _anexar(cl, mid, rid).status_code == 200
+    _, corpo = _previa(cl, mid, rid)
+    with monkeypatch.context() as mp:
+        mp.setattr(correio, "cliente", CorreioFalso(falha=correio.EnvioIncerto(None, "x", [])))
+        r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo)
+    assert r.status_code == 500 and "se saiu, encerre o envio" in r.json()["detail"]
+    reserva = cl.get(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta").json()["reserva"]
+    encerrar_o_envio(cl, reserva["tabela"], reserva["id"])
+    x = _resposta(cl, mid, rid)
+    assert (x["pedido_aberto"], x["atendimento"]["como"]) == (False, "fora")

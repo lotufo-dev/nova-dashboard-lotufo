@@ -11,7 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
 from app import backup as backup_mod
-from app import correio, db, instalacao, integridade, logs
+from app import correio, db, envio_reserva, instalacao, integridade, logs
 
 # Issue #947: o servidor mandava tudo cru (o JS da tela com 1,3 MB, o CSS com 316 KB, o JSON do Fechamento com 657 KB).
 # Texto sai em gzip para o navegador que o aceita; o nivel 4 custa 43 ms no JS inteiro, medido na producao, e ele so'
@@ -198,21 +198,23 @@ def create_app() -> FastAPI:
     def envio_nao_registrado(request: Request, exc: correio.EnvioNaoRegistrado):
         """O e-mail SAIU e o banco nao gravou (A-03, 10/10/2026). Nao e' o 503 acima: "tente novamente"
         mandaria o segundo e-mail ao orgao. A reserva do envio fica, e repetir da' 409 ate' alguem concluir o registro
-        (`envio_reserva.liberar_manual`) ou, sem o e-mail em `envios`, registrar o envio por fora."""
+        (`envio_reserva.liberar_manual`) ou, sem o e-mail em `envios`, fizer o que `exc.saida` diz."""
+        depois = f" e, daqui a 15 minutos, {envio_reserva.se_saiu(exc.saida)}" if exc.saida else ""
         return JSONResponse(status_code=500, content={
             "detail": "O e-mail SAIU, mas o registro no sistema falhou. NÃO envie de novo: "
                       + ("daqui a 15 minutos, conclua o registro no aviso do envio retido. " if exc.envio_id is not None
-                         else "confira a caixa de Enviados do Outlook e, daqui a 15 minutos, registre o envio externo. ")
+                         else f"confira a caixa de Enviados do Outlook{depois}. ")
                       + f"Assunto: {exc.assunto}."})
 
     @app.exception_handler(correio.EnvioIncerto)
     def envio_incerto(request: Request, exc: correio.EnvioIncerto):
-        """A conexao caiu no proprio /send (gate Sol S2): nao se sabe se saiu. A reserva fica; liberar so' depois
-        de conferir os Enviados e de passados 15 minutos (envio_reserva.IDADE_MINIMA_LIBERACAO)."""
+        """A conexao caiu no proprio /send (gate Sol S2): nao se sabe se saiu. A reserva fica; liberar (ou fazer o que
+        `exc.saida` diz) so' depois de conferir os Enviados e de passados 15 minutos (envio_reserva.IDADE_MINIMA_LIBERACAO)."""
+        depois = f"; se saiu, {envio_reserva.se_saiu(exc.saida)}" if exc.saida else ""
         return JSONResponse(status_code=500, content={
             "detail": "Não deu para confirmar se o e-mail saiu (a conexão com o Microsoft 365 caiu no envio). NÃO "
                       "envie de novo agora: confira a caixa de Enviados do Outlook; se não saiu, libere o envio "
-                      "depois de 15 minutos."})
+                      f"depois de 15 minutos{depois}."})
 
     from app.api_aditivos import router as aditivos_router
     from app.api_admin import router as admin_router

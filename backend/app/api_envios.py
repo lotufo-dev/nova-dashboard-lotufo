@@ -21,7 +21,8 @@ class LiberarIn(BaseModel):
                     "medicao_resposta_pedido_envios"]
     id: int = Field(ge=1, le=MAX_INT64)
     justificativa: str = Field(max_length=2000)
-    conferi_enviados: bool          # declaracao explicita (gate Sol S5)
+    conferi_enviados: bool          # declaracao explicita (gate Sol S5): o e-mail NAO consta
+    consta_nos_enviados: bool = False       # o e-mail consta: encerra o envio que nao tem registro por fora
 
 
 @router.post("/api/envios/liberar")
@@ -32,8 +33,8 @@ def liberar(dados: LiberarIn, usuario: dict = Depends(exigir("editar_cadastros")
         raise HTTPException(403, "Permissão necessária: administrar")
     try:
         concluido = envio_reserva.liberar_manual(conn, usuario["id"], dados.tabela, dados.id, dados.justificativa,
-                                                 dados.conferi_enviados)
+                                                 dados.conferi_enviados, dados.consta_nos_enviados)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
-    # o e-mail tinha saido: em vez de liberar, o registro do envio foi concluido
+    # o e-mail saiu: em vez de liberar, o registro do envio foi concluido ou o envio foi encerrado
     return {"ok": True, **({"concluido": concluido} if concluido else {})}

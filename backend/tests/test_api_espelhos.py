@@ -3,7 +3,7 @@ import threading
 
 import pytest
 from app import auth, cadastro_aplicar, correio, db, espelhos, graph, medicoes
-from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, marca_final_falha, sempre_travado
+from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, encerrar_o_envio, marca_final_falha, sempre_travado
 from tests.test_cadastro_aplicar import _cad_com_espelho
 from tests.test_cadastro_arquivos import _modelo_completo
 from tests.conftest import _pdf_com_texto
@@ -689,3 +689,24 @@ def test_registro_por_fora_encerra_o_espelho_sem_confirmacao_e_nao_se_desfaz(cli
     assert _estado(eid) == ({"envio_id": None, "envio_reservado_em": None}, 0)
     r = client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer")
     assert r.status_code == 409 and "encerrou o envio retido" in r.json()["detail"]
+
+
+def test_reenvio_sem_confirmacao_se_encerra_e_o_primeiro_envio_pede_o_registro_externo(client_admin, ambiente_api, monkeypatch):
+    """A versao que ja' tem um envio nao aceita o registro por fora: a mensagem manda encerrar."""
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    falso = CorreioFalso(falha=correio.EnvioIncerto(None, "x", []))
+    monkeypatch.setattr(correio, "cliente", falso)
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo)
+    assert r.status_code == 500 and "se saiu, registre o envio externo" in r.json()["detail"]
+    assert client_admin.get(f"/api/espelhos/{eid}").json()["reserva"]["saida"] == "por_fora"
+    c = db.get_conn()
+    c.execute("UPDATE espelhos SET envio_reservado_em=NULL, envio_reservado_por=NULL"); c.commit(); c.close()
+    falso.falha = None
+    assert client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo).status_code == 200
+    falso.falha = correio.EnvioIncerto(None, "x", [])
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "reenviar": True})
+    assert r.status_code == 500 and "se saiu, encerre o envio" in r.json()["detail"]
+    assert client_admin.get(f"/api/espelhos/{eid}").json()["reserva"]["saida"] == "encerrar"
+    encerrar_o_envio(client_admin, "espelhos", eid)
+    d = client_admin.get(f"/api/espelhos/{eid}").json()
+    assert d["reserva"] is None and d["envio"] is not None and d["medicoes"][0]["estado"] == "espelho_enviado"

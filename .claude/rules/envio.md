@@ -31,8 +31,11 @@ paths:
   segurança) sai da conta configurada para ele. Conta de serviço não existe.
 - **Envio único, registrado antes de sair.** A reserva atômica vem antes da chamada ao Graph. Reserva presa não expira:
   com o e-mail que não saiu, sai por liberação com justificativa, auditada, depois de conferir os Enviados de quem
-  iniciou o envio; com o e-mail achado nos Enviados, pelo registro do envio por fora, que a encerra e não se desfaz
-  (`envio_reserva.encerrar_por_fora`). O e-mail que ainda está saindo recusa os dois.
+  iniciou o envio. Com o e-mail achado nos Enviados, `envio_reserva.saida` diz a saída, uma só para a mensagem, a leitura
+  e a rota: o registro do envio por fora, onde ele existe, que encerra a reserva e não se desfaz
+  (`envio_reserva.encerrar_por_fora`); no complemento, na resposta ao pedido, na cópia de segurança e no reenvio do
+  espelho, que não têm esse registro, "O e-mail consta nos Enviados: encerrar" (`envio.encerrar` na auditoria), que conta
+  o que o e-mail levou como enviado. O e-mail que ainda está saindo recusa todas.
   O e-mail já registrado em `envios` cuja marca final falhou não se libera nem se registra por fora: o mesmo pedido de
   liberação conclui o registro (`envio.concluir` na auditoria), com o que o envio guardou. Por isso quem envia passa a
   `reserva` e a `marca` a `correio.enviar_e_registrar`, e a marca final mora no `marcar_enviado` do módulo, o mesmo

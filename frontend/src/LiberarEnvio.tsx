@@ -8,6 +8,9 @@ import Falha from "./Falha";
 // que o e-mail saiu (`ja_saiu`) nao ha' o que liberar: o mesmo pedido conclui o registro do envio, sem motivo nem declaracao.
 
 /** `detail` do 409 de envio reservado (envio_reserva.EnvioEmAndamento.detalhe). */
+/** O que faz quem achou nos Enviados o e-mail que o sistema nao confirmou (`envio_reserva.saida`): registrar o envio externo
+ *  ou, no envio que nao tem esse registro, encerrar no proprio aviso. */
+export type Saida = "por_fora" | "encerrar" | null;
 export type Reserva = {
   mensagem: string; codigo: string; reservado_em: string | null; reservado_por_nome: string | null;
   liberavel_a_partir_de: string | null;
@@ -15,8 +18,10 @@ export type Reserva = {
   parte?: number | null; partes?: number | null; assunto?: string | null;
   /** O sistema sabe que o e-mail saiu (a `mensagem` diz quando e por qual conta): falta so' concluir o registro. */
   ja_saiu?: boolean;
+  saida?: Saida;
 };
-/** A resposta de POST /api/envios/liberar: `concluido` quando o e-mail tinha saido e o registro foi concluido. */
+/** A resposta de POST /api/envios/liberar: `concluido` quando o e-mail tinha saido (o registro foi concluido, ou o envio
+ *  encerrado porque ele consta nos Enviados). */
 export type Liberacao = { ok: boolean; concluido?: string };
 
 export function envioReservado(e: unknown): e is ApiErro & { corpo: Reserva } {
@@ -45,11 +50,11 @@ export default function LiberarEnvio({ tabela, id, reserva, aoLiberar, textoLibe
 
   if (liberado) return <p className="feito" role="status">{liberado}</p>;
 
-  async function liberar() {
+  async function liberar(consta = false) {
     setOcupado(true); setErro("");
     try {
       const r = await api<Liberacao>("/api/envios/liberar", { method: "POST",
-        body: JSON.stringify({ tabela, id, justificativa: motivo, conferi_enviados: conferi }) });
+        body: JSON.stringify({ tabela, id, justificativa: motivo, conferi_enviados: conferi, ...(consta ? { consta_nos_enviados: true } : {}) }) });
       setLiberado(r?.concluido ?? textoLiberado ?? "Trava removida. Confira os dados e envie de novo.");
       aoLiberar(r?.concluido);
     } catch (e) { setErro(mensagemDeErro(e)); } finally { setOcupado(false); }
@@ -88,7 +93,10 @@ export default function LiberarEnvio({ tabela, id, reserva, aoLiberar, textoLibe
       <div>
         <button type="button" className="btn btn--pequeno" disabled={ocupado || !conferi} onClick={() => void liberar()}>
           Liberar envio
-        </button>
+        </button>{" "}
+        {reserva?.saida === "encerrar" && (
+          <button type="button" className="btn btn--pequeno" disabled={ocupado} onClick={() => void liberar(true)}>O e-mail consta nos Enviados: encerrar</button>
+        )}
       </div>
       {erro && <Falha>{erro}</Falha>}
     </div>

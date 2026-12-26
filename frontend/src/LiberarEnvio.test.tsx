@@ -66,4 +66,16 @@ describe("LiberarEnvio", () => {
     expect(screen.queryByText(/15 minutos|não sabe se o e-mail saiu/)).toBeNull();
     expect(screen.getByRole("button", { name: "Liberar envio" })).toBeTruthy();
   });
+
+  it("o envio sem registro externo se encerra quando o e-mail consta nos Enviados", async () => {
+    api.mockReset();
+    api.mockResolvedValue({ ok: true, concluido: "Envio encerrado." });
+    const aoLiberar = vi.fn();
+    const { rerender } = render(<LiberarEnvio tabela="espelhos" id={7} reserva={{ ...RESERVA, saida: "por_fora" }} aoLiberar={aoLiberar} />);
+    expect(screen.queryByRole("button", { name: /encerrar/ })).toBeNull();
+    rerender(<LiberarEnvio tabela="espelhos" id={7} reserva={{ ...RESERVA, saida: "encerrar" }} aoLiberar={aoLiberar} />);
+    fireEvent.click(screen.getByRole("button", { name: "O e-mail consta nos Enviados: encerrar" }));
+    await waitFor(() => expect(aoLiberar).toHaveBeenCalledWith("Envio encerrado."));
+    expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ tabela: "espelhos", id: 7, justificativa: "", conferi_enviados: false, consta_nos_enviados: true });
+  });
 });

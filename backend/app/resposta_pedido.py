@@ -318,6 +318,16 @@ def marcar_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: 
                              "na_conversa": bool(planilha_envio.na_conversa(conn, envio_id))})
 
 
+def encerrar(conn, usuario_id: int, rid: int) -> dict:
+    """A resposta que a pessoa achou nos Enviados (`envio_reserva.liberar_manual`): o pedido fecha como no "Respondi por
+    fora", no dia em que o envio comecou."""
+    r = conn.execute(f"SELECT resposta_id, medicao_id, envio_reservado_em FROM {TABELA} WHERE id=?", (rid,)).fetchone()
+    if ro.pedido_aberto(conn, r["medicao_id"], r["resposta_id"]):
+        dia = tempo.para_local(datetime.datetime.fromisoformat(r["envio_reservado_em"])).date()
+        ro.respondi_por_fora(conn, usuario_id, r["medicao_id"], r["resposta_id"], dia.isoformat())
+    return {"resposta_id": r["resposta_id"]}
+
+
 def eventos(conn, medicao_ids: list[int], out: dict) -> None:
     """Linha do tempo: a resposta ao pedido enviada pelo sistema, em cada medicao do e-mail, na hora do e-mail."""
     lote = set(medicao_ids)

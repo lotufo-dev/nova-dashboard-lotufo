@@ -9,6 +9,7 @@ import { brl, fmtTamanho } from "./formato";
 import { fmtData, fmtDataPura } from "./tempo";
 import "./planilhaCarta.css";
 import Falha from "./Falha";
+import type { Saida } from "./LiberarEnvio";
 import { Carregando } from "./pecasKit";
 
 // Planilha/carta da medicao (issue #289; spec 2026-10-20 §2.1, "Quem clica", passos 1 e 2). O cartao "Nova
@@ -337,7 +338,7 @@ type SituacaoEnvio = {
   falha_entrega?: string | null;
   disponivel: boolean; motivo: string | null;
   envios: EnvioPlanilha[];
-  reserva: { id: number; tabela?: "medicao_planilha_envios" | "medicao_complemento_envios"; envio_reservado_em: string | null; reservado_por: string | null; ja_saiu?: string | null } | null;
+  reserva: { id: number; tabela?: "medicao_planilha_envios" | "medicao_complemento_envios"; envio_reservado_em: string | null; reservado_por: string | null; ja_saiu?: string | null; saida?: Saida } | null;
   pecas: Peca[]; pecas_do_orgao: { tipo: string; rotulo: string; exigida: boolean; no_oficio: boolean; na_planilha?: boolean }[];
   /** #953: o sistema monta a carta; o que vai no oficio (fora o que e' a propria planilha impressa) se anexa em PDF */
   carta_montada?: boolean;

@@ -3,7 +3,7 @@ import { api, apiForm, ApiErro, mensagemDeErro } from "./api";
 import { useAgirLocal } from "./Boletim";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { fmtTamanho } from "./formato";
-import { envioReservado } from "./LiberarEnvio";
+import { envioReservado, type Saida } from "./LiberarEnvio";
 import { JanelaLiberarEnvio } from "./MedicaoJanelas";
 import { Arquivo, Botao, BotaoLink, Campo, Recusa, Soltar, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
@@ -92,7 +92,7 @@ export function JanelaRespondiFora({ url, resposta, aoFechar, aoSalvo }: {
 type DocumentoDaObra = { chave: string; grupo: string; nome: string; detalhe: string | null; tamanho: number };
 type Situacao = {
   recusa: string | null; arquivos: { id: number; nome: string; tamanho: number }[]; documentos_da_obra: DocumentoDaObra[];
-  reserva: { tabela: "medicao_resposta_pedido_envios"; id: number; envio_reservado_em: string; reservado_por: string | null; ja_saiu?: string | null } | null;
+  reserva: { tabela: "medicao_resposta_pedido_envios"; id: number; envio_reservado_em: string; reservado_por: string | null; ja_saiu?: string | null; saida?: Saida } | null;
 };
 type Previa = {
   para: string[]; copia: string[]; assunto: string; corpo: string; total: number; limite: number;
@@ -260,7 +260,7 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
       </div>
       {liberar && reserva && (
         <JanelaLiberarEnvio titulo="Resposta ao pedido do órgão" obra={resposta.assunto} salvando={liberacao.ocupado} agir={liberacao.agir}
-          erro={liberacao.erro} envios={[{ tabela: reserva.tabela, id: reserva.id, quem: reserva.reservado_por, jaSaiu: reserva.ja_saiu }]}
+          erro={liberacao.erro} envios={[{ tabela: reserva.tabela, id: reserva.id, quem: reserva.reservado_por, jaSaiu: reserva.ja_saiu, saida: reserva.saida }]}
           aoFechar={() => { setLiberar(false); void ler(); }} />
       )}
     </Janela>

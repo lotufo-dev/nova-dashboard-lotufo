@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Cabecalho } from "./obraDados";
-import ObraPrazos, { JanelaCartaExterna, JanelaEnvioExterno, type PleitoObra } from "./ObraPrazos";
+import { JanelaEnvioExterno } from "./JanelaEnvioExterno";
+import ObraPrazos, { JanelaCartaExterna, type PleitoObra } from "./ObraPrazos";
 
 // Issue #1082, item 1: a carta de prazo protocolada antes de existir na dashboard entra com a data real e a
 // justificativa. O servidor e' simulado; o dado, inventado.

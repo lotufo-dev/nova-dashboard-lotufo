@@ -30,7 +30,7 @@ import zlib
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from app import andamento_envio, arquivos, auditoria, db, falhas_envio, graph, instalacao
+from app import andamento_envio, arquivos, auditoria, db, envio_reserva, falhas_envio, graph, instalacao
 
 log = logging.getLogger("app.correio")
 
@@ -180,6 +180,7 @@ class EnvioNaoRegistrado(RuntimeError):
     def __init__(self, mensagem_id: str | None, assunto: str, para: list[str], envio_id: int | None = None):
         super().__init__(f"e-mail enviado e nao registrado: {assunto}")
         self.mensagem_id, self.assunto, self.para, self.envio_id = mensagem_id, assunto, para, envio_id
+        self.saida: str | None = None       # o que faz quem achar o e-mail nos Enviados (`envio_reserva.saida`)
 
 
 class EnvioIncerto(EnvioNaoRegistrado):
@@ -636,12 +637,16 @@ def enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: l
     cco = list(cco or [])
     destino_teste = redirecionamento()      # antes de tudo: mal configurado, nada sai
     tabela, ids = reserva or ("", [])
+    saida = envio_reserva.saida(conn, tabela, ids[0]) if ids else None
     try:
         with ExitStack() as vivos:
             for id_ in reversed(ids):       # a primeira por ultimo: e' nela que o andamento dos anexos aparece
                 vivos.enter_context(andamento_envio.acompanhar(tabela, id_))
             return _enviar_e_registrar(conn, usuario, tipo, para, copia, assunto, corpo_html, anexos, cco,
                                        destino_teste, (falha or {}).get("chave"), conversa, reserva, marca)
+    except EnvioNaoRegistrado as e:
+        e.saida = saida
+        raise
     except graph.ErroGraph as e:
         _falhou(conn, usuario, tipo, assunto, falha, e)
         raise

@@ -34,6 +34,8 @@ export type Pleito = {
   /** `gerado`: a curva S que o servidor gera no pedido de prazo (issue #293); vai sempre e nao se remove. */
   anexos: { id: number; tipo: string; nome: string; tamanho: number; gerado?: boolean }[];
   exigidos: { tipo: string; rotulo: string }[];
+  /** carimbo UTC do banco: a data do envio externo antes dele (no dia local) pede a justificativa (issue #1082) */
+  criado_em?: string | null;
   /** o envio ao orgao reservado e nao concluido (preso, ou que saiu sem o registro final) */
   reserva?: EnvioReservadoLido | null;
   /** Reajuste: a chave do apostilamento que atendeu o pleito (o cadastro preenche, issue #271). */

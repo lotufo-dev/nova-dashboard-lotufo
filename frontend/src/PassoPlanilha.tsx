@@ -315,7 +315,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         )}
         {s.reserva && painel === "liberar" && (
           <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={salvando} agir={agir} erro={erroJanela} aoFechar={() => setPainel(null)}
-            envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por, jaSaiu: s.reserva.ja_saiu }]} />
+            envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por, jaSaiu: s.reserva.ja_saiu, saida: s.reserva.saida }]} />
         )}
       </>
     );
@@ -402,7 +402,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       )}
       {painel === "liberar" && s.reserva && (
         <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={salvando} agir={agir} erro={erroJanela} aoFechar={() => setPainel(null)}
-          envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por, jaSaiu: s.reserva.ja_saiu }]} />
+          envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por, jaSaiu: s.reserva.ja_saiu, saida: s.reserva.saida }]} />
       )}
     </>
   );

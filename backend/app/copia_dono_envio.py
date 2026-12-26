@@ -209,15 +209,18 @@ def pendente(conn, pasta_backups: Path) -> str | None:
     if presa is not None:
         if envio_reserva.ja_saiu(conn, TABELA, presa["id"]):
             return f"a cópia de {_data(presa['arquivo'])} saiu por e-mail, mas falta concluir o registro do envio"
-        return f"envio da cópia de {_data(presa['arquivo'])} interrompido: confira os Enviados e libere"
+        return f"envio da cópia de {_data(presa['arquivo'])} interrompido: confira os Enviados e libere ou encerre o envio"
     copias = copia_dono.copias(pasta_backups)
     if not copias:
         return None
     nome = copias[-1].name
     r = conn.execute(
         f"SELECT SUM(envio_reservado_em IS NOT NULL) AS reservadas, "
-        f"(SELECT COUNT(*) FROM (SELECT rodada FROM {TABELA} WHERE arquivo=:a GROUP BY rodada "
-        f"HAVING COUNT(envio_id) = MAX(partes))) AS completas FROM {TABELA} WHERE arquivo=:a", {"a": nome}).fetchone()
+        # a parte encerrada (a pessoa a achou nos Enviados) saiu, como a que tem `envio_id`
+        f"(SELECT COUNT(*) FROM (SELECT rodada FROM {TABELA} t WHERE arquivo=:a GROUP BY rodada "
+        "HAVING SUM(envio_id IS NOT NULL OR EXISTS (SELECT 1 FROM audit_log a WHERE a.acao=:acao "
+        "AND a.entidade='copia_dono_envio' AND a.entidade_id=CAST(t.id AS TEXT))) = MAX(partes))) AS completas "
+        f"FROM {TABELA} WHERE arquivo=:a", {"a": nome, "acao": envio_reserva.ACAO_ENCERRAR}).fetchone()
     if r["reservadas"] or r["completas"]:
         return None
     return f"a cópia de {_data(nome)} não saiu por e-mail"
@@ -345,6 +348,13 @@ def marcar_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: 
         envio_reserva.liberar(conn, TABELA, rid)
         conn.execute(f"UPDATE {TABELA} SET envio_id=? WHERE id=?", (envio_id, rid))
     backup.ESTADO["ultimo_envio_copia_dono_erro"] = None        # o que ainda falta, a Saude le do banco (`pendente`)
+
+
+def encerrar(conn, usuario_id: int, rid: int) -> dict:
+    """A parte que a pessoa achou nos Enviados (`envio_reserva.liberar_manual`): saiu, e o erro da Saude apaga."""
+    backup.ESTADO["ultimo_envio_copia_dono_erro"] = None
+    r = conn.execute(f"SELECT arquivo, parte, partes FROM {TABELA} WHERE id=?", (rid,)).fetchone()
+    return dict(r)
 
 
 def motivo(e: BaseException) -> str:

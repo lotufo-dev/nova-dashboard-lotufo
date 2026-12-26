@@ -260,6 +260,32 @@ describe("JanelaLiberarEnvio", () => {
   });
 });
 
+describe("JanelaLiberarEnvio sem registro do envio externo", () => {
+  it("o complemento achado nos Enviados se encerra num clique, sem declarar que ele não consta", async () => {
+    api.mockResolvedValue({ ok: true, concluido: "Envio encerrado: o e-mail consta nos Enviados. Não envie de novo." });
+    const agir = agirQueGrava();
+    const aoFechar = vi.fn();
+    render(<JanelaLiberarEnvio titulo="7ª medição" obra={OBRA} salvando={false} agir={agir} aoFechar={aoFechar} erro=""
+      envios={[{ tabela: "medicao_complemento_envios", id: 5, quem: "Engenharia", saida: "encerrar" }]} />);
+    const janela = within(screen.getByRole("dialog", { name: "Liberar o envio retido" }));
+    expect(janela.getByText(/Confira a caixa de Enviados de Engenharia no Outlook. Se o e-mail consta, encerre o envio/)).toBeTruthy();
+    fireEvent.click(janela.getByRole("button", { name: "Liberar envio" }));
+    expect(await janela.findByText(/Se o e-mail consta, encerre o envio\.$/)).toBeTruthy();
+    expect(agir).not.toHaveBeenCalled();
+    fireEvent.click(janela.getByRole("button", { name: "O e-mail consta nos Enviados: encerrar" }));
+    await waitFor(() => expect(aoFechar).toHaveBeenCalled());
+    expect(corpoEnviado()).toEqual({ tabela: "medicao_complemento_envios", id: 5, justificativa: "", conferi_enviados: false, consta_nos_enviados: true });
+  });
+
+  it("o envio que tem o registro externo não oferece encerrar: a frase manda registrar", async () => {
+    render(<JanelaLiberarEnvio titulo="7ª medição" obra={OBRA} salvando={false} agir={agirQueGrava()} aoFechar={() => {}} erro=""
+      envios={[{ tabela: "espelhos", id: 5, saida: "por_fora" }]} />);
+    expect(screen.queryByRole("button", { name: /encerrar/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Liberar envio" }));
+    expect(await screen.findByText(/registre o envio externo/)).toBeTruthy();
+  });
+});
+
 describe("JanelaAncoras", () => {
   const pdf = (nome: string) => new File(["%PDF"], nome, { type: "application/pdf" });
 

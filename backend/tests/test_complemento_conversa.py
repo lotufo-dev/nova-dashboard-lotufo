@@ -10,7 +10,7 @@ from app import correio, db, envio_reserva, planilha_envio, tempo
 from tests.test_api_planilha_envio import (_corpo, _enviada, _fora, _linha, _medicao, _peca, _planilha, _resposta_simulada,
                                            _revisar, _usuario, api)  # noqa: F401 (fixture)
 from tests.test_correio import _msg, caixa_com_recado_interno, conferir_que_o_recado_nao_foi
-from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, marca_final_falha
+from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, encerrar_o_envio, marca_final_falha, sempre_travado
 
 
 def _enviados(tmp_path) -> list[dict]:
@@ -311,6 +311,42 @@ def test_complemento_preso_trava_as_pecas_e_se_libera_pela_rota_de_envios(api):
     assert r.status_code == 200, r.text
     assert _linha("SELECT entidade, entidade_id FROM audit_log WHERE acao='envio.liberar' ORDER BY id DESC LIMIT 1") \
         == {"entidade": "medicao", "entidade_id": str(mid)}
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo).status_code == 200
+
+
+@pytest.mark.parametrize("como", ["sem_registro", "sem_confirmacao"])
+def test_complemento_achado_nos_enviados_se_encerra_e_o_documento_nao_volta(api, monkeypatch, como):
+    """O complemento nao tem registro de envio externo: a mensagem manda encerrar, e o que ele levou conta como enviado."""
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    _foto(cl, mid)
+    _, corpo = _complemento(cl, mid)
+    with monkeypatch.context() as mp:
+        if como == "sem_registro":
+            mp.setattr(correio, "registrar_envio", sempre_travado)
+            mp.setattr(correio.time, "sleep", lambda s: None)
+        else:
+            mp.setattr(correio, "cliente", CorreioFalso(falha=correio.EnvioIncerto(None, "x", [])))
+        r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 500 and "encerre o envio no aviso do envio retido" in r.json()["detail"], r.text
+    assert "externo" not in r.json()["detail"]
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 409 and "se saiu, encerre o envio" in r.json()["detail"]["mensagem"]
+    reserva = _medicao(cl, mid)["envio_planilha"]["reserva"]
+    assert reserva["saida"] == "encerrar"
+    evento = encerrar_o_envio(cl, reserva["tabela"], reserva["id"])
+    assert [d["nome"] for d in evento["documentos"]] == ["fotos.pdf"]
+    d = _medicao(cl, mid)
+    assert d["envio_planilha"]["reserva"] is None
+    assert d["envio_planilha"]["complemento"] == {"disponivel": False, "documentos": []}
+    assert any(e["texto"].startswith("Complemento enviado em ") and "(fotos.pdf)" in e["texto"] for e in d["edicoes_valor"])
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo).status_code == 422
+    # o documento anexado depois sai no complemento seguinte, sozinho
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/pecas", data={"tipo": "fotos"},
+                files={"arquivo": ("outras.pdf", b"%PDF-1.4 outras", "application/pdf")})
+    assert r.status_code == 200, r.text
+    pv, corpo = _complemento(cl, mid)
+    assert [a["nome"] for a in pv["anexos"]] == ["outras.pdf"]
     assert cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo).status_code == 200
 
 

@@ -3,6 +3,7 @@ import { api, apiForm, mensagemDeErro } from "./api";
 import { CartaoPleito, NovoPleito, type Pleito, type SugestaoDias, type TipoPleito } from "./FluxoOficio";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
+import { JanelaEnvioExterno, ROTULO_MEIO } from "./JanelaEnvioExterno";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { Link } from "./Link";
 import { desfechoDoPedido, linhaDoTempo, type InstrumentoPrazo } from "./obra";
@@ -13,7 +14,7 @@ import {
 } from "./pecasKit";
 import Reajuste from "./Reajuste";
 import type { Ir } from "./rota";
-import { diaLocal, fmtDataPura } from "./tempo";
+import { fmtDataPura } from "./tempo";
 
 // A aba Prazos e reajuste da pagina da obra (prototipo final-kit, 03/12/2026; docs/adr/0027): o Prazo (as linhas do
 // tempo da execucao e da vigencia, a folga, a paralisacao e o ritmo), os Pedidos e cartas (cada oficio com o
@@ -40,8 +41,6 @@ export type RespostaProrrogacao = { id: number; resultado: "indeferido" | "defer
 export type PleitoObra = Pleito & {
   envio_externo_meio?: string | null; envio_externo_protocolo?: string | null; envio_externo_arquivo?: string | null;
   envio_externo_registrado_em?: string | null; resposta_prorrogacao?: RespostaProrrogacao | null;
-  /** carimbo UTC do banco: a data do envio antes dele (no dia local) pede a justificativa (issue #1082) */
-  criado_em?: string | null;
 };
 /** Processo de aditivo no SIGA da obra que nenhuma carta registrada aqui cita no nº do protocolo (issue #1082). */
 export type SigaSemCarta = { id: number; codigo: string | null; numero: string | null; nome: string; link: string | null };
@@ -58,7 +57,6 @@ type Props = {
 
 const MARCOS: [string, string][] = [["conclusao", "Conclusão"], ["provisorio", "Recebimento provisório"],
   ["definitivo", "Recebimento definitivo"], ["baixa_garantia", "Baixa da garantia"]];
-const ROTULO_MEIO: Record<string, string> = { email: "e-mail", protocolo: "protocolo no órgão", siga_sei: "SIGA/SEI" };
 const data = (iso: string | null | undefined) => (iso ? fmtDataPura(iso.slice(0, 10)) : "—");
 const dias = (n: number) => `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia" : "dias"}`;
 
@@ -163,71 +161,6 @@ function CartaoPrazo({ c, ficha, contratoId, s, hoje, ir }: Pick<Props, "c" | "f
 }
 
 // --------------------------------------------------------------------------------------------------------- janelas
-
-/** Registrar envio externo (decisao 7, docs/adr/0027): a carta que saiu por fora do sistema. Nenhum e-mail sai. */
-export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar }: {
-  p: PleitoObra; hoje: string; aoFechar: () => void; aoGravar: (texto: string) => void;
-}) {
-  const [dia, setDia] = useState(hoje);
-  const [meio, setMeio] = useState<string | null>(null);
-  const [protocolo, setProtocolo] = useState("");
-  const [arquivo, setArquivo] = useState<File | null>(null);
-  const [justificativa, setJustificativa] = useState("");
-  const [erro, setErro] = useState("");
-  const [gravando, setGravando] = useState(false);
-  // a carta protocolada antes de existir na dashboard (issue #1082): a data real entra, com a justificativa
-  const criado = p.criado_em ? diaLocal(p.criado_em) : null;
-  const antes = !!dia && !!criado && dia < criado;
-  const justificativaCurta = antes && justificativa.trim().length < MIN_JUSTIFICATIVA;
-  const pronto = !!dia && dia <= hoje && !!meio && !justificativaCurta;
-  async function gravar() {
-    if (!pronto || gravando) return;
-    setGravando(true); setErro("");
-    const f = new FormData();
-    f.append("data", dia); f.append("meio", meio as string);
-    if (protocolo.trim()) f.append("protocolo", protocolo.trim());
-    if (antes) f.append("justificativa", justificativa.trim());
-    if (arquivo) f.append("arquivo", arquivo);
-    try {
-      await apiForm(`/api/pleitos/${p.id}/envio-externo`, f);
-      aoGravar(`Envio externo do ${p.numero_oficio ?? "ofício"} registrado em ${data(dia)} (${ROTULO_MEIO[meio as string]}). Nenhum e-mail saiu do sistema.`);
-    } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
-  }
-  return (
-    <Janela titulo="Registrar envio externo" largura="media" formulario aoFechar={aoFechar}
-      texto={`${p.rotulo}${p.numero_oficio ? ` · ${p.numero_oficio}` : ""}: a carta já foi enviada por fora do sistema. O pedido passa a enviado e nenhum e-mail sai.`}
-      pe={<>
-        <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>
-        <button type="button" className="k-botao k-botao--cheio" disabled={!pronto || gravando} aria-busy={gravando || undefined} onClick={() => void gravar()}>Registrar envio</button>
-      </>}>
-      <div className="k-pilha k-pilha--4">
-        {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
-        <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : undefined}>
-          <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
-        </Campo>
-        {antes && criado && (
-          <Campo rotulo="Justificativa" variante="area"
-            ajuda={`A data é anterior à criação do ofício na dashboard (${fmtDataPura(criado)}). Diga por quê, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`}>
-            <textarea name="justificativa" maxLength={500} value={justificativa}
-              placeholder="Ex.: carta protocolada no SIGA antes de ser criada na dashboard…" onChange={ev => setJustificativa(ev.target.value)} />
-          </Campo>
-        )}
-        <Escolha legenda="Meio" nome="meio-envio-externo" valor={meio} aoMudar={setMeio} arranjo="fileira"
-          opcoes={[{ valor: "email", texto: "E-mail" }, { valor: "protocolo", texto: "Protocolo no órgão" }, { valor: "siga_sei", texto: "SIGA/SEI" }]} />
-        <Campo rotulo="Nº do protocolo" opcional ajuda="O número que o órgão deu ao receber, se houver.">
-          <input type="text" name="protocolo" autoComplete="off" spellCheck={false} maxLength={80} value={protocolo} onChange={ev => setProtocolo(ev.target.value)} />
-        </Campo>
-        {arquivo ? (
-          <div className="k-anexo-arquivo">
-            <span className="k-anexo-arquivo__icone"><IconeKit nome="arquivo" /></span>
-            <span className="k-anexo-arquivo__texto"><span className="k-anexo-arquivo__nome">{arquivo.name}</span></span>
-            <span className="k-anexo-arquivo__acoes"><button type="button" className="k-link" onClick={() => setArquivo(null)}>Remover</button></span>
-          </div>
-        ) : <Soltar rotulo="PDF da carta enviada (opcional)" variante="linha" texto="Solte aqui o PDF enviado ou clique para escolher (opcional)" aoEscolher={l => setArquivo(l[0] ?? null)} />}
-      </div>
-    </Janela>
-  );
-}
 
 const TIPOS_CARTA = [
   { valor: "reequilibrio", texto: "Pedido de reequilíbrio" }, { valor: "aditivo", texto: "Ofício de aditivo" },
@@ -444,7 +377,7 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
         {emTrabalho.map(p => (
           <div key={p.id} className="k-pilha k-pilha--2 ob-ancora" id={`oficio-${p.id}`}>
             <CartaoPleito p={p} podeEditar={podeEditar} aoMudar={recarregar} />
-            {podeEditar && p.situacao !== "descartado" && (
+            {podeEditar && p.situacao !== "descartado" && !p.reserva?.ja_saiu && (
               <div className="k-botao-lista">
                 <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setJanela({ tipo: "fora", p })}>Registrar envio externo</button>
               </div>
