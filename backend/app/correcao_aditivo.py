@@ -194,10 +194,12 @@ def datas_diferentes(linhas: list[dict], sai: list[set]) -> list[tuple[list[str]
         if vale and len({x["data_assinatura"] for x in com_data if x["data_assinatura"]}) > 1:
             # o aditivo assinado na tela nao tem chave: sai pelo numero
             chaves = [str(x["chave_cadastro"] or x["numero"]) for x in reversed(com_data)]
+            sem_numero = ("; se são termos diferentes, escreva o número de cada um"
+                          if any(not str(x["numero"] or "").strip() for x in com_data) else "")
             out.append((chaves, f"{' e '.join(chaves)} são o mesmo termo com mais de uma data de assinatura; vale "
                                 f"{vale[8:10]}/{vale[5:7]}/{vale[:4]}. Confira com o termo assinado: a correção repete a "
                                 "data dele, e não a do dia do lançamento; para mudar a data, repete também tudo o que o "
-                                "termo traz (valor e prazos)"))
+                                "termo traz (valor e prazos)" + sem_numero))
     return out
 
 

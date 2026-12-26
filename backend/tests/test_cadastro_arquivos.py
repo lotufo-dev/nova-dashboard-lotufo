@@ -1719,6 +1719,19 @@ def test_correcao_com_outra_data_de_assinatura_avisa_a_que_vale(tmp_path):
     assert avisos(ta, {**valor, "delta_valor": "0,00"}) == avisos(ta, {**valor, "numero": "TA 4"}) == []
 
 
+def test_aviso_de_mais_de_uma_data_lembra_o_numero_que_falta(tmp_path):
+    """Sem numero, a correcao e' o termo que ela corrige; se era outro termo, a saida e' escrever o numero dele."""
+    ta = {"chave": "ta-03", "tipo": "aditivo_prazo", "data": "2026-07-10", "numero": "TA 3",
+          "nova_execucao_fim": "2027-03-30"}
+    outro = {**ta, "chave": "ta-04", "data": "2026-09-15", "corrige": "ta-03", "nova_execucao_fim": "2027-05-30"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return ["se são termos diferentes, escreva o número de cada um" in a for a in cad["avisos"] if "ta-03" in a]
+    assert avisos(ta, {k: v for k, v in outro.items() if k != "numero"}) == [True]
+    assert avisos(ta, outro) == [False]
+    assert avisos(ta, {**outro, "numero": "TA 4"}) == []
+
+
 def test_dois_lancamentos_do_mesmo_termo_sem_corrige_avisam_que_os_valores_somam(tmp_path):
     ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",
           "natureza": "execucao", "nova_execucao_fim": "2027-06-30"}
