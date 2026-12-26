@@ -1,12 +1,13 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { recusadas as soRecusadas, TabelaAcessos, type Acesso } from "./Acessos";
-import { api, ApiErro, comPontoFinal, mensagemDeErro } from "./api";
+import { api, ApiErro, apiForm, comPontoFinal, mensagemDeErro, RecusaDaTela } from "./api";
 import { FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
-import { avisarContaMicrosoft, type StatusConferido, type StatusCorreio } from "./contaMicrosoft";
+import { avisarContaMicrosoft, EVENTO_CONTA_MICROSOFT, type StatusConferido, type StatusCorreio } from "./contaMicrosoft";
 import { copiarTexto } from "./documentosDados";
 import { Girador, IconeKit, LogoMicrosoft, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
+import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { tituloDe } from "./navegacao";
 import { AnuncioCarga, Aviso, CabecaPagina, Esqueleto, Falha, Janela, Pares, Selo, Soltar, type TomSelo } from "./pecasKit";
 import { pode } from "./permissoes";
@@ -112,8 +113,10 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
   const [alertaConta, setAlertaConta] = useState(false);
   const [copiado, setCopiado] = useState<"" | "codigo" | "caminho">("");
   // ---- assinatura e teste
+  const mostrar = useMensagem();
   const envio = useEnvioDeArquivo({ depois: "Salvando a imagem…" });
-  const [assin, setAssin] = useState<"" | "gravada" | "erro" | "confirmando">("");
+  const [assin, setAssin] = useState<"" | "gravada" | "erro">("");
+  const [removendo, setRemovendo] = useState(false);
   const [assinErro, setAssinErro] = useState("");
   const [arrastando, setArrastando] = useState(false);
   const [versao, setVersao] = useState(() => Date.now());
@@ -200,6 +203,12 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
   const stAtual = useRef(st);
   stAtual.current = st;
   useEffect(() => { if (stAtual.current) avisarContaMicrosoft(stAtual.current); }, [chaveSituacao]);
+  // o Desfazer da assinatura vale tambem para quem saiu da pagina e voltou: a situacao nova chega por este aviso
+  useEffect(() => {
+    const ouvir = (ev: Event) => setSt((ev as CustomEvent<StatusCorreio>).detail);
+    window.addEventListener(EVENTO_CONTA_MICROSOFT, ouvir);
+    return () => window.removeEventListener(EVENTO_CONTA_MICROSOFT, ouvir);
+  }, []);
 
   // ------------------------------------------------------------------------------------------- a situacao
 
@@ -233,7 +242,7 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
 
   function limparAvisos() {
     setAlertaConta(false);
-    setAssin(a => (a === "gravada" || a === "erro" ? "" : a));
+    setAssin("");
     envio.esquecer();
     setTeste(t => (t?.fase === "enviando" ? t : null));
   }
@@ -264,7 +273,7 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
   // ----------------------------------------------------------------------------------------- acoes: assinatura
 
   async function receberArquivo(f: File | null | undefined) {
-    if (envio.enviando) return;
+    if (envio.enviando || removendo) return;
     limparAvisos();
     const recusar = (texto: string) => { setAssinErro(texto); setAssin("erro"); };
     if (!f) { recusar("A área de transferência não tem imagem. Copie a imagem da assinatura e cole novamente."); return; }
@@ -281,13 +290,47 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
     if (origem) setFocar("#btn-voltar-assinatura");
   }
 
+  // Remover age no primeiro clique e a mensagem oferece o Desfazer (#1004, #1046). O servidor nao guarda a imagem removida:
+  // ela e' lida antes, e o Desfazer a manda de volta. Sem conseguir le-la, nada se remove.
+  async function imagemAtual(): Promise<File | null> {
+    const r = await fetch("/api/correio/assinatura", { credentials: "include" }).catch(() => null);
+    if (!r) throw new ApiErro(0, "Sem conexão com o servidor.");
+    if (r.status === 404 || r.status === 401) return null;      // ja' nao ha' imagem; a sessao que acabou, a remocao a diz
+    if (!r.ok) throw new ApiErro(r.status, "Não foi possível ler a imagem atual.");
+    const tipo = r.headers.get("Content-Type") ?? "image/png";
+    return new File([await r.arrayBuffer()], tipo === "image/jpeg" ? "assinatura.jpg" : "assinatura.png", { type: tipo });
+  }
+
   async function removerAssinatura() {
+    if (removendo || envio.enviando) return;
+    limparAvisos();
+    setRemovendo(true);
     try {
+      const imagem = await imagemAtual();
       const s = await api<StatusCorreio>("/api/correio/assinatura", { method: "DELETE" });
-      if (!vivo.current) return;
-      setSt(s); setAssin(""); setFocar("#soltar");
+      mostrar({ titulo: "Assinatura removida.", texto: "Os e-mails passam a ser enviados sem assinatura.", chave: "assinatura",
+        ...(imagem && { desfazer: () => void devolverAssinatura(imagem), prazoAbsoluto: prazoDoDesfazer() }) });
+      if (vivo.current) { setSt(s); setFocar("#soltar"); }
     } catch (e) {
-      if (vivo.current) { setAssinErro(comPontoFinal(mensagemDeErro(e))); setAssin("erro"); }
+      const motivo = comPontoFinal(mensagemDeErro(e));
+      if (vivo.current) { setAssinErro(motivo); setAssin("erro"); }
+      else mostrar({ titulo: "Não foi possível remover a assinatura", texto: motivo, tom: "alerta", permanente: true });
+    } finally {
+      if (vivo.current) setRemovendo(false);
+    }
+  }
+
+  async function devolverAssinatura(imagem: File) {
+    try {
+      if ((await api<StatusCorreio>("/api/correio/status")).assinatura) throw new RecusaDaTela("Outra imagem foi salva depois da remoção.");
+      const fd = new FormData(); fd.append("arquivo", imagem);
+      avisarContaMicrosoft(await apiForm<StatusCorreio>("/api/correio/assinatura", fd));
+      mostrar({ titulo: "Assinatura de volta.", chave: "assinatura" });
+      if (vivo.current) { setVersao(v => v + 1); setFocar("#soltar"); }
+    } catch (e) {
+      // so' esta mensagem ainda tem a imagem: tentar de novo sai dela
+      mostrar({ titulo: "Não foi possível desfazer", texto: comPontoFinal(mensagemDeErro(e)), tom: "alerta", permanente: true, chave: "assinatura",
+        ...(!(e instanceof RecusaDaTela) && { acao: { rotulo: "Tentar novamente", aoClicar: () => void devolverAssinatura(imagem) } }) });
     }
   }
 
@@ -295,7 +338,7 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
   // da tela (Win+Shift+S) cola. Nao rouba o colar dos campos nem o da janela da senha.
   const receberRef = useRef(receberArquivo);
   receberRef.current = receberArquivo;
-  const podeColar = envia && !!st && !janela && !envio.enviando;
+  const podeColar = envia && !!st && !janela && !envio.enviando && !removendo;
   useEffect(() => {
     if (!podeColar) return;
     const colar = (ev: ClipboardEvent) => {
@@ -610,6 +653,7 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
 
   function linhaAssinatura() {
     const tem = !!st?.assinatura;
+    const agindo = envio.enviando || removendo;
     const soltarNaPrevia = {
       onDragEnter: (ev: DragEvent) => { ev.preventDefault(); setArrastando(true); },
       onDragOver: (ev: DragEvent) => { ev.preventDefault(); },
@@ -627,23 +671,16 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
           </div>
         </div>
         <div className="k-pilha k-pilha--linha k-pilha--3">
-          <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" disabled={envio.enviando} onClick={() => arquivo.current?.click()}><IconeKit nome="imagem" />Alterar a imagem</button>
-          {assin === "confirmando" ? (
-            <div className="k-pilha k-pilha--linha k-pilha--2" role="group" aria-label="Remover a assinatura?">
-              <span className="k-texto">Os e-mails passam a ser enviados sem assinatura.</span>
-              <button type="button" id="btn-cancelar-remocao" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setAssin("")}>Cancelar</button>
-              <button type="button" className="k-botao k-botao--perigo k-botao--pequeno" onClick={() => void removerAssinatura()}>Remover a assinatura</button>
-            </div>
-          ) : (
-            <button type="button" className="k-link k-link--perigo" disabled={envio.enviando} onClick={() => { limparAvisos(); setAssin("confirmando"); setFocar("#btn-cancelar-remocao"); }}>Remover</button>
-          )}
+          <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" disabled={agindo} onClick={() => arquivo.current?.click()}><IconeKit nome="imagem" />Alterar a imagem</button>
+          <button type="button" className="k-link k-link--perigo" aria-busy={removendo || undefined} aria-disabled={agindo || undefined}
+            onClick={() => void removerAssinatura()}>{removendo ? <><Girador className="k-icone--16" />Removendo…</> : "Remover"}</button>
         </div>
         <input ref={arquivo} type="file" accept="image/png,image/jpeg" className="k-so-leitor" tabIndex={-1} aria-hidden="true"
           onChange={ev => { const f = ev.currentTarget.files?.[0]; ev.currentTarget.value = ""; if (f) void receberArquivo(f); }} />
       </>
     ) : (
       <div data-soltar="">
-        <Soltar variante="compacta" id="soltar" icone="imagem" aceitar="image/png,image/jpeg" desligado={envio.enviando}
+        <Soltar variante="compacta" id="soltar" icone="imagem" aceitar="image/png,image/jpeg" desligado={agindo}
           rotulo="Escolher a imagem da assinatura. Também aceita colar com Ctrl+V ou arrastar o arquivo."
           texto={<><span className="conta-so-mesa">Cole (Ctrl+V), arraste ou escolha a imagem</span><span className="conta-so-toque">Escolha a imagem da assinatura</span></>}
           tipos={<>PNG ou JPG, até 1 MB<span className="conta-so-mesa"> · também aceita a captura da assinatura do Outlook: Win+Shift+S e Ctrl+V aqui</span></>}
