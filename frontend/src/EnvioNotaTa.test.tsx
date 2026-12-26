@@ -843,12 +843,11 @@ describe("Envio da nota no kit", () => {
     expect((screen.getByLabelText("Link do OneDrive") as HTMLInputElement).value).toBe("https://outro.exemplo.com.br/f");
   });
 
-  it("o documento de tipo errado diz o motivo com o nome do arquivo e não sobe nada", async () => {
+  it("o documento de tipo errado diz o motivo com o nome do arquivo e não sobe", async () => {
     responder(det());
     montar();
     fireEvent.click(await screen.findByText("Anexar documento ou link do OneDrive"));
-    const campo = document.querySelector('input[type="file"][accept^=".pdf,.zip"]')!;
-    fireEvent.change(campo, { target: { files: [new File(["x"], "ata.docx"), new File(["%PDF"], "fotos.pdf", { type: "application/pdf" })] } });
+    fireEvent.change(document.querySelector('input[type="file"][accept^=".pdf,.zip"]')!, { target: { files: [new File(["x"], "ata.docx")] } });
     expect(await screen.findByText("Somente PDF ou .zip: ata.docx")).toBeTruthy();
     expect(apiForm).not.toHaveBeenCalled();
   });
@@ -995,6 +994,64 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(screen.getByRole("button", { name: "Desistir de b.pdf" }));
     await sairDaVista();
     expect(fichas()).toEqual([]);
+  });
+
+  const painel = () => document.querySelector(".medicao-recolhe") as HTMLDetailsElement;
+  const recusados = () => within(painel()).queryAllByRole("alert").map(x => x.querySelector(".k-anexo-arquivo__nome")?.textContent);
+
+  // o painel fechava com o primeiro que entrasse, e o outro recusado ficava dentro dele, sem ninguém saber
+  it("dois recusados: quando um entra na segunda tentativa, o painel segue aberto com o outro; sem nenhum, fecha", async () => {
+    responder(det({ pendencias: [], envio: PRONTO }));
+    const pedidos = pedidosDeArquivo();
+    montar({ envios: [PRONTO] });
+    await soltarDocumentos(pdf("ART.pdf"), pdf("relatório.pdf"));
+    const ocupado = new ApiErro(503, "Banco de dados ocupado: tente de novo em instantes");
+    for (const i of [0, 1]) await act(async () => pedidos[i].recusar(ocupado));
+    expect(recusados()).toEqual(["ART.pdf", "relatório.pdf"]);
+    fireEvent.click(within(painel()).getAllByRole("button", { name: "Tentar novamente" })[0]);
+    await act(async () => pedidos[2].responder({}));
+    expect(await screen.findByText("Documento anexado.")).toBeTruthy();
+    expect([painel().open, recusados()]).toEqual([true, ["relatório.pdf"]]);
+    fireEvent.click(within(painel()).getByRole("button", { name: "Tentar novamente" }));
+    await act(async () => pedidos[3].responder({}));
+    await waitFor(() => expect(painel().open).toBe(false));
+  });
+
+  it("a recusa que chega com o painel fechado o abre: o motivo só existe ali", async () => {
+    responder(det({ pendencias: [], envio: PRONTO }));
+    const pedidos = pedidosDeArquivo();
+    montar({ envios: [PRONTO] });
+    await soltarDocumentos(pdf("ART.pdf"));
+    fireEvent.click(painel().querySelector("summary")!);
+    await act(() => new Promise<void>(r => { setTimeout(r); }));
+    expect(painel().open).toBe(false);
+    await act(async () => pedidos[0].recusar(new ApiErro(415, "O PDF está protegido por senha")));
+    expect(painel().open).toBe(true);
+    expect(within(painel()).getByRole("alert").textContent).toContain("O PDF está protegido por senha");
+  });
+
+  it("soltos juntos um PDF e uma foto: o PDF sobe, e só a foto é recusada, pelo nome", async () => {
+    responder(det({ pendencias: [], envio: PRONTO }));
+    const pedidos = pedidosDeArquivo();
+    montar({ envios: [PRONTO] });
+    await soltarDocumentos(pdf("relatório.pdf"), new File(["x"], "foto.jpg", { type: "image/jpeg" }));
+    expect(screen.getByText("Somente PDF ou .zip: foto.jpg")).toBeTruthy();
+    expect(pedidos.map(p => p.nome)).toEqual(["relatório.pdf"]);
+    await act(async () => pedidos[0].responder({}));
+    expect(await screen.findByText("Documento anexado.")).toBeTruthy();
+    expect(painel().open).toBe(true);                    // com o que diz da foto
+  });
+
+  it("o documento solto enquanto a outra nota se junta espera: iria para o envio que o servidor acabou de trocar", async () => {
+    responder(det());
+    const pedidos = pedidosDeArquivo();
+    montar({ outras: [OUTRA], recarregarEnvios: () => new Promise(() => {}) });
+    fireEvent.click(await screen.findByText("Anexar documento ou link do OneDrive"));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Juntar 11ª medição neste e-mail" })); });
+    await act(() => new Promise<void>(r => { setTimeout(r); }));
+    fireEvent.change(painel().querySelector('input[type="file"]')!, { target: { files: [pdf("fotos.pdf")] } });
+    expect(pedidos).toHaveLength(0);
+    expect(screen.getByText("Espere a outra nota entrar neste e-mail e solte de novo: fotos.pdf")).toBeTruthy();
   });
 
   it("o documento solto enquanto outro sobe entra na fila, sem se perder", async () => {
