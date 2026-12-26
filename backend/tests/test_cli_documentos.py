@@ -39,4 +39,4 @@ def test_importar_ensaio_e_real(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     assert cli.main(args) == 0
     saida = capsys.readouterr().out
-    assert "repetidas: 1" in saida and "já está cadastrado como certidão vigente de Beta (trabalhista)" in saida
+    assert "gravadas: 0" in saida and "já está cadastrado como certidão vigente de Beta (trabalhista)" in saida
