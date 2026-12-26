@@ -3,7 +3,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, baixarArquivoJson } from "./api";
 import {
-  Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, MS_A_VISTA, MS_ATE_MOSTRAR, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM, podeTerEntrado,
+  AnexarNaHora, Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, MS_A_VISTA, MS_ATE_MOSTRAR, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM, podeTerEntrado,
   SEM_RESPOSTA_DO_ENVIO, SEM_RESPOSTA_DO_REGISTRO, textoDoProgresso, useBaixar, useEnvioDeArquivo,
 } from "./arquivosKit";
 import { Botao, Recusa } from "./medicaoKit";
@@ -582,7 +582,7 @@ describe("enviar arquivo", () => {
   });
 
   /** O "Anexar" que envia assim que se escolhe: a ficha e' o lugar do andamento e da recusa. */
-  function Anexos() {
+  function Anexos({ desligado }: { desligado?: boolean }) {
     const envio = useEnvioDeArquivo();
     const [anexados, setAnexados] = useState<string[]>([]);
     const anexar = async (arquivo: File) => {
@@ -593,8 +593,8 @@ describe("enviar arquivo", () => {
     };
     return (
       <>
-        <input type="file" aria-label="Anexar" disabled={envio.enviando} onChange={ev => void anexar(ev.target.files![0])} />
-        <FichaDoEnvio envio={envio} aoTentar={anexar} />
+        <AnexarNaHora envio={envio} rotulo="Anexar" desligado={desligado} aoEscolher={anexar}>Anexar o assinado</AnexarNaHora>
+        <FichaDoEnvio calada envio={envio} aoTentar={anexar} />
         <p data-testid="anexados">{anexados.join()}</p>
       </>
     );
@@ -657,6 +657,53 @@ describe("enviar arquivo", () => {
     Subida.todas[0].subiu(MB, MB);
     expect(ficha()!.querySelector(".k-anexo-arquivo__detalhe")!.textContent).toBe("Lendo…");
     expect(document.querySelector('.k-so-leitor[aria-live="polite"]')!.textContent).toBe("NF 2318.pdf enviado. Lendo…");
+  });
+
+  it("o Anexar que envia na hora: o botão gira e diz o andamento, o campo não perde o foco, e outro arquivo não entra no meio", async () => {
+    render(<Tela><Anexos /></Tela>);
+    const campo = screen.getByLabelText("Anexar") as HTMLInputElement, botao = screen.getByText("Anexar o assinado");
+    campo.focus();
+    anexar("assinado.pdf");
+    expect(botao.textContent).toBe("Enviando…");
+    expect(botao.querySelector(".k-girador")).not.toBeNull();
+    expect(botao.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(campo);
+    expect([campo.disabled, campo.getAttribute("aria-disabled")]).toEqual([false, "true"]);
+    expect(fireEvent.click(campo)).toBe(false);                    // a escolha de arquivo nao abre
+    anexar("outro.pdf");
+    expect(Subida.todas).toHaveLength(1);
+    Subida.todas[0].subiu(1.5 * MB, 3 * MB);
+    expect(botao.textContent).toBe("Enviando… 50%");
+    Subida.todas[0].subiu(3 * MB, 3 * MB);
+    expect(botao.textContent).toBe("Conferindo…");
+    await Subida.todas[0].responde(200, {});
+    expect(botao.textContent).toBe("Anexar o assinado");
+    expect(document.activeElement).toBe(campo);
+    expect(campo.getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("o Anexar desligado por outro ato não gira nem abre a escolha", () => {
+    render(<Tela><Anexos desligado /></Tela>);
+    const botao = screen.getByText("Anexar o assinado");
+    expect([botao.getAttribute("aria-disabled"), botao.getAttribute("aria-busy")]).toEqual(["true", null]);
+    expect(fireEvent.click(screen.getByLabelText("Anexar"))).toBe(false);
+    anexar("assinado.pdf");
+    expect(Subida.todas).toHaveLength(0);
+  });
+
+  it("“Tentar novamente” e o X da ficha saem da tela com ela: o foco volta a quem escolheu o arquivo", async () => {
+    render(<Tela><Anexos /></Tela>);
+    const campo = screen.getByLabelText("Anexar");
+    campo.focus();
+    anexar("assinado.pdf");
+    for (const nome of ["Tentar novamente", "Desistir de assinado.pdf"]) {
+      await Subida.todas.at(-1)!.responde(422, { detail: "O PDF está protegido por senha" });
+      const botao = screen.getByRole("button", { name: nome });
+      botao.focus();
+      fireEvent.click(botao);
+      expect(botao.isConnected).toBe(false);
+      expect(document.activeElement).toBe(campo);
+    }
   });
 
   it("recusada, a ficha diz por quê e tenta de novo com o mesmo arquivo; o X desiste dele", async () => {

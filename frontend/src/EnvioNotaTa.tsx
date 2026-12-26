@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { api, ApiErro, comPontoFinal } from "./api";
-import { Baixar, FalhaAoBaixar, FichaDoEnvio, podeTerEntrado, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
+import { AnexarNaHora, Baixar, FalhaAoBaixar, FichaDoEnvio, podeTerEntrado, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
 import { PODE_SAIR, ProgressoEnvio, useAndamento } from "./AndamentoEnvio";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
 import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
@@ -1158,8 +1158,7 @@ function LinhaDeAnexar({ rotulo, aoAnexar, seContinuaFaltando, ...linha }: {
 } & Omit<ComponentProps<typeof LinhaLista>, "acao">) {
   const subida = useEnvioDeArquivo();
   const [aviso, setAviso] = useState("");
-  async function anexar(f: File | undefined) {
-    if (!f || subida.enviando) return;
+  async function anexar(f: File) {
     subida.esquecer();
     if (!ehPdf(f)) { setAviso(`Somente PDF: ${f.name}`); return; }
     setAviso("");
@@ -1168,18 +1167,12 @@ function LinhaDeAnexar({ rotulo, aoAnexar, seContinuaFaltando, ...linha }: {
   }
   return (
     <>
-      <LinhaLista {...linha} acao={
-        <label className="k-anexo k-anexo--botao">
-          <span className="k-botao k-botao--contorno k-botao--pequeno" aria-busy={subida.enviando || undefined}>
-            {subida.enviando ? <><Girador />Enviando…</> : "Anexar"}</span>
-          <input type="file" accept="application/pdf" className="k-so-leitor" disabled={subida.enviando} aria-label={`Anexar ${rotulo}`}
-            onChange={ev => { void anexar(ev.currentTarget.files?.[0]); ev.currentTarget.value = ""; }} />
-        </label>} />
+      <LinhaLista {...linha} acao={<AnexarNaHora envio={subida} rotulo={`Anexar ${rotulo}`} aoEscolher={f => void anexar(f)}>Anexar</AnexarNaHora>} />
       {(subida.aVista || subida.erro || aviso) && (
         <li className="k-lista__item">
           <div className="k-lista__textos">
             {aviso && <div className="k-campo" data-estado="erro" role="alert"><MensagemCampo>{aviso}</MensagemCampo></div>}
-            <FichaDoEnvio envio={subida} aoTentar={f => void anexar(f)} />
+            <FichaDoEnvio calada envio={subida} aoTentar={f => void anexar(f)} />
           </div>
         </li>
       )}

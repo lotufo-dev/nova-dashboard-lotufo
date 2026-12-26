@@ -5,7 +5,7 @@ import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
 import ErroCampo from "./ErroCampo";
 import { api, ApiErro, comPontoFinal, mensagemDeErro, RecusaDaTela } from "./api";
-import { Baixar, FalhaAoBaixar, FichaDoEnvio, podeTerEntrado, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
+import { AnexarNaHora, Baixar, FalhaAoBaixar, FichaDoEnvio, podeTerEntrado, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
 import { brl, contar, fmtTamanho as mb } from "./formato";
 import { fmtCompetencia, fmtDataPura, fmtHora } from "./tempo";
 import Pendencias from "./Pendencias";
@@ -366,16 +366,10 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           {p.nome_documento && editavel && (
             <div className="k-campo">
               <span className="k-campo__rotulo">PDF assinado no DocuSign</span>
-              {/* .k-anexo--botao: o k-botao por cima do input escondido, com o foco visivel (:focus-within). Do tamanho do botao e
-                  sem o fundo de campo desligado do .k-anexo, que cobriria a linha inteira enquanto o arquivo sobe */}
-              <label className="k-anexo k-anexo--botao" style={{ justifySelf: "start", background: "none" }} aria-busy={assinado.enviando || undefined}>
-                <span className="k-botao k-botao--contorno k-botao--pequeno" aria-disabled={(ocupado && !assinado.enviando) || undefined}>
-                  {assinado.enviando ? assinado.texto : p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}
-                </span>
-                <input type="file" accept="application/pdf" className="k-so-leitor" aria-label="Anexar o PDF assinado" disabled={ocupado}
-                  onChange={ev => { const f = escolhido(ev.currentTarget); if (f) anexarAssinado(f); }} />
-              </label>
-              <FichaDoEnvio envio={assinado} aoTentar={anexarAssinado} />
+              <AnexarNaHora envio={assinado} rotulo="Anexar o PDF assinado" desligado={ocupado} aoEscolher={anexarAssinado}>
+                {p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}
+              </AnexarNaHora>
+              <FichaDoEnvio calada envio={assinado} aoTentar={anexarAssinado} />
               {recusa("assinado")}
             </div>
           )}

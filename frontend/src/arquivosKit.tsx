@@ -169,11 +169,12 @@ export function Baixar({
 export type FrasesDoEnvio = { antes?: string; depois?: string; oQue?: string };
 
 const porcento = (p: ProgressoDoEnvio) => Math.min(100, Math.floor((p.enviados / p.total) * 100));
+const entregue = (p: ProgressoDoEnvio | null) => !!p && p.total > 0 && p.enviados >= p.total;
 
 /** O texto do botao enquanto o formulario envia (#1078): a porcentagem dos arquivos que ja' subiram; depois, a espera. */
 export function textoDoProgresso(p: ProgressoDoEnvio | null, { antes = "Enviando…", depois = "Conferindo…" }: FrasesDoEnvio = {}): string {
   if (!p || p.total <= 0) return antes;
-  return p.enviados >= p.total ? depois : `Enviando… ${porcento(p)}%`;
+  return entregue(p) ? depois : `Enviando… ${porcento(p)}%`;
 }
 
 /** O andamento espera isto para aparecer, como o "Carregando" da casca: no arquivo pequeno em rede boa, a barra ou a ficha
@@ -254,6 +255,8 @@ export type EnvioDeArquivo = {
   enviar: <T = unknown>(caminho: string, dados: FormData, entrou?: Entrou<T>) => Promise<T>;
   /** Tira a recusa da tela (quem desistiu do arquivo). */
   esquecer: () => void;
+  /** Devolve o foco a quem escolheu o arquivo: o botao da ficha que se aperta sai da tela com ela. */
+  voltarOFoco: () => void;
 };
 
 type EstadoDoEnvio = Pick<EnvioDeArquivo, "enviando" | "progresso" | "erro" | "arquivos">;
@@ -267,6 +270,7 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio): EnvioDeArquivo {
   const [estado, setEstado] = useState<EstadoDoEnvio>(SEM_ENVIO);
   const emCurso = useRef(false);
   const conferir = usePedidoConferido();
+  const quemEscolheu = useRef<Element | null>(null);
   const oQue = frases?.oQue ?? "o formulário";
   const subindo = useSemPiscar(estado.enviando && estado.arquivos.length > 0 ? estado : null);
   const aVista = subindo && !estado.erro ? { arquivos: subindo.arquivos, progresso: subindo.progresso, texto: textoDoProgresso(subindo.progresso, frases) } : null;
@@ -276,13 +280,14 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio): EnvioDeArquivo {
     emCurso.current = true;
     const arquivos = [...dados.values()].filter((v): v is File => v instanceof File);
     const nome = arquivos[0]?.name;
-    let entregue = false;
+    let subiu = false;
+    if (document.activeElement !== document.body) quemEscolheu.current = document.activeElement;
     setEstado({ ...SEM_ENVIO, enviando: true, arquivos });
     const envio = conferir(() => apiForm<T>(caminho, dados, progresso => {
-      entregue = progresso.enviados >= progresso.total;
+      subiu = entregue(progresso);
       setEstado(e => ({ ...e, progresso }));
     }), entrou).then(r => { setEstado(SEM_ENVIO); return r; }, (e: unknown) => {
-      const recusa = entregue && semResposta(e) ? new ApiErro(0, nome ? SEM_RESPOSTA_DO_ENVIO : SEM_RESPOSTA_DO_REGISTRO) : e;
+      const recusa = subiu && semResposta(e) ? new ApiErro(0, nome ? SEM_RESPOSTA_DO_ENVIO : SEM_RESPOSTA_DO_REGISTRO) : e;
       setEstado({ ...SEM_ENVIO, erro: mensagemDeErro(recusa), arquivos });
       avisarQuemSaiu(recusa, { naoDeu: nome ? `Não foi possível enviar ${nome}` : `Não foi possível registrar ${oQue}`,
         confira: podeTerEntrado(recusa) ? `Confira se ${nome ?? oQue} entrou` : undefined });
@@ -293,17 +298,56 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio): EnvioDeArquivo {
   }, [avisarQuemSaiu, conferir, oQue]);
 
   const esquecer = useCallback(() => setEstado(e => (e.enviando ? e : SEM_ENVIO)), []);
+  const voltarOFoco = useCallback(() => { if (quemEscolheu.current instanceof HTMLElement) quemEscolheu.current.focus(); }, []);
 
-  return { ...estado, texto: textoDoProgresso(estado.progresso, frases), aVista, enviar, esquecer };
+  return { ...estado, texto: textoDoProgresso(estado.progresso, frases), aVista, enviar, esquecer, voltarOFoco };
 }
 
-/** A ficha do arquivo que sobe assim que se escolhe (o "Anexar" sem formulario): o nome, "Enviando… 40%" com a barra e
- *  "Conferindo…"; na recusa, o motivo, "Tentar novamente" com o mesmo arquivo e o X que desiste dele. Fica sempre montada:
- *  sem envio, nao desenha nada. */
-export function FichaDoEnvio({ envio, aoTentar }: { envio: EnvioDeArquivo; aoTentar: (arquivo: File) => void }) {
-  const { aVista, erro, esquecer, arquivos: [recusado] } = envio;
+/** O que o leitor de tela ouve do arquivo que sobe: o comeco e a espera, com a frase da tela ("Lendo…"), e nao cada
+ *  porcentagem. A recusa e' o alerta da ficha. */
+function VozDoEnvio({ aVista }: Pick<EnvioDeArquivo, "aVista">) {
+  const nome = aVista?.arquivos[0]?.name;
+  return <span className="k-so-leitor" aria-live="polite">{!nome ? "" : entregue(aVista!.progresso) ? `${nome} enviado. ${aVista!.texto}` : `Enviando ${nome}.`}</span>;
+}
+
+/** O "Anexar" que envia assim que se escolhe: o botao do kit por cima do campo de arquivo. Enviando, o girador, o andamento e
+ *  a mesma largura; o campo continua com o foco, e outro arquivo nao entra no meio. `desligado`: outro ato da tela esta' em
+ *  curso. Embaixo dele vai a `FichaDoEnvio`, `calada`: quem fala ao leitor de tela e' ele, que ja' estava la' antes de o
+ *  arquivo subir. */
+export function AnexarNaHora({ envio, rotulo, aoEscolher, aceitar = "application/pdf", desligado, children }: {
+  envio: EnvioDeArquivo; rotulo: string; aoEscolher: (arquivo: File) => void; aceitar?: string; desligado?: boolean; children: ReactNode;
+}) {
+  const parado = envio.enviando || !!desligado;
+  const botao = useRef<HTMLSpanElement>(null);
+  const [largura, setLargura] = useState<string>();
+  return (
+    <>
+      <label className="k-anexo k-anexo--botao">
+        <span ref={botao} className="k-botao k-botao--contorno k-botao--pequeno" style={envio.enviando ? { minWidth: largura } : undefined}
+          aria-busy={envio.enviando || undefined} aria-disabled={parado || undefined}>
+          {envio.enviando ? <><Girador />{envio.texto}</> : children}
+        </span>
+        <input type="file" accept={aceitar} className="k-so-leitor" aria-label={rotulo} aria-disabled={parado || undefined}
+          onClick={ev => { if (parado) ev.preventDefault(); }}
+          onChange={ev => {
+            const f = ev.currentTarget.files?.[0];
+            ev.currentTarget.value = "";                 // escolher o mesmo arquivo outra vez tem de valer
+            if (!f || parado) return;
+            setLargura(getComputedStyle(botao.current!).width);
+            aoEscolher(f);
+          }} />
+      </label>
+      <VozDoEnvio aVista={envio.aVista} />
+    </>
+  );
+}
+
+/** A ficha do arquivo que sobe assim que se escolhe: o nome, "Enviando… 40%" com a barra e "Conferindo…"; na recusa, o motivo,
+ *  "Tentar novamente" com o mesmo arquivo e o X que desiste dele, e o foco volta a quem o escolheu. Fica sempre montada: sem
+ *  envio, nao desenha nada. `calada`: ao lado do `AnexarNaHora`, que ja' fala ao leitor de tela. */
+export function FichaDoEnvio({ envio, aoTentar, calada }: { envio: EnvioDeArquivo; aoTentar: (arquivo: File) => void; calada?: boolean }) {
+  const { aVista, erro, esquecer, voltarOFoco, arquivos: [recusado] } = envio;
   const subindo = aVista?.arquivos[0], progresso = aVista?.progresso ?? null;
-  const entregue = !!progresso && progresso.enviados >= progresso.total;
   return (
     <>
       {aVista && subindo && (
@@ -311,7 +355,7 @@ export function FichaDoEnvio({ envio, aoTentar }: { envio: EnvioDeArquivo; aoTen
           <span className="k-anexo-arquivo__icone"><Girador /></span>
           <span className="k-anexo-arquivo__texto">
             <span className="k-anexo-arquivo__nome">{subindo.name}</span>
-            <span className="k-anexo-arquivo__detalhe">{progresso && !entregue ? `${aVista.texto} de ${fmtTamanho(progresso.total)}` : aVista.texto}</span>
+            <span className="k-anexo-arquivo__detalhe">{progresso && !entregue(progresso) ? `${aVista.texto} de ${fmtTamanho(progresso.total)}` : aVista.texto}</span>
           </span>
           <progress className="k-anexo-arquivo__barra" aria-label={`Envio de ${subindo.name}`} max={100} value={progresso ? porcento(progresso) : 0} />
         </div>
@@ -324,17 +368,15 @@ export function FichaDoEnvio({ envio, aoTentar }: { envio: EnvioDeArquivo; aoTen
             <span className="k-anexo-arquivo__detalhe">{erro}</span>
           </span>
           <span className="k-anexo-arquivo__acoes">
-            <button type="button" className="k-link" onClick={() => aoTentar(recusado)}>Tentar novamente</button>
-            <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={`Desistir de ${recusado.name}`} onClick={esquecer}>
+            <button type="button" className="k-link" onClick={() => { voltarOFoco(); aoTentar(recusado); }}>Tentar novamente</button>
+            <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={`Desistir de ${recusado.name}`}
+              onClick={() => { voltarOFoco(); esquecer(); }}>
               <IconeKit nome="x" />
             </button>
           </span>
         </div>
       )}
-      {/* o leitor de tela ouve o comeco e a espera, com a frase da tela, nao cada porcentagem; a recusa e' o alerta acima */}
-      <span className="k-so-leitor" aria-live="polite">
-        {subindo ? (entregue ? `${subindo.name} enviado. ${aVista!.texto}` : `Enviando ${subindo.name}.`) : ""}
-      </span>
+      {!calada && <VozDoEnvio aVista={aVista} />}
     </>
   );
 }

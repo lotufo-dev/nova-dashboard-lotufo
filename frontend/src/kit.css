@@ -2558,7 +2558,9 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
    .k-anexo: o campo de arquivo do TailAdmin (File Input): "Escolher arquivo" à esquerda e o nome à direita, 44 px, canto 10.
      Use para um arquivo opcional e discreto (o .eml do envio). Recebe k-janela__anexo e k-janela__anexo-nome.
    Partes: __botao ("Escolher arquivo" / "Trocar arquivo"), __nome (o nome ou "Nenhum arquivo escolhido").
-   Variação: --botao: só o .k-botao da base por cima do input escondido ("Anexar", "Anexar PDF", "Escolher a imagem").
+   Variação: --botao: só o .k-botao da base por cima do input escondido ("Anexar", "Anexar PDF", "Escolher a imagem"), do
+     tamanho dele; o estado é o do .k-botao (aria-busy, aria-disabled), e o input leva aria-disabled, não disabled, para não
+     perder o foco.
    Estados: passar, foco (:focus-within), preenchido (arquivo escolhido: o nome escurece), erro (data-estado~="erro" nele ou
      no .k-campo), disabled no input. */
 .k-anexo { display: flex; align-items: center; width: 100%; min-width: 0; height: var(--k-controle-altura); border: 1px solid var(--ta-cinza-300); border-radius: var(--ta-raio-10);
@@ -2566,13 +2568,13 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 .k-anexo__botao { align-self: stretch; display: flex; align-items: center; gap: var(--k-espaco-2); flex: none; padding: 0 var(--k-espaco-4); border-right: 1px solid var(--ta-cinza-200);
   background: var(--ta-cinza-50); color: var(--ta-cinza-700); font-weight: 500; white-space: nowrap; transition: background-color var(--k-duracao-curta) var(--curva-mover); }
 .k-anexo__nome { flex: 1; min-width: 0; padding: 0 var(--k-espaco-4); color: var(--ta-cinza-500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k-anexo--botao { display: inline-flex; width: auto; height: auto; border: 0; border-radius: var(--ta-raio-10); background: transparent; box-shadow: none; overflow: visible; }
+.k-anexo--botao { display: inline-flex; justify-self: start; width: auto; height: auto; border: 0; border-radius: var(--ta-raio-10); background: transparent; box-shadow: none; overflow: visible; }
 .k-anexo:hover .k-anexo__botao, .k-anexo[data-estado~="passar"] .k-anexo__botao { background: var(--ta-cinza-100); color: var(--ta-cinza-800); }
 .k-anexo:focus-within, .k-anexo[data-estado~="foco"] { outline: none; border-color: var(--ta-marca-claro); box-shadow: var(--k-anel-foco); }
 .k-anexo[data-estado~="preenchido"] .k-anexo__nome { color: var(--ta-cinza-800); }
 .k-anexo[data-estado~="erro"], .k-campo[data-estado~="erro"] .k-anexo { border-color: var(--ta-vermelho-600); box-shadow: var(--k-anel-erro); }
 .k-anexo[data-estado~="erro"]:has(:focus-visible), .k-campo[data-estado~="erro"] .k-anexo:has(:focus-visible) { outline: 2px solid var(--ta-vermelho-600); outline-offset: 2px; }
-.k-anexo:has(:disabled) { background: var(--ta-cinza-50); border-color: var(--ta-cinza-200); box-shadow: none; cursor: not-allowed; }
+.k-anexo:not(.k-anexo--botao):has(:disabled) { background: var(--ta-cinza-50); border-color: var(--ta-cinza-200); box-shadow: none; cursor: not-allowed; }
 .k-anexo:has(:disabled) :is(.k-anexo__botao, .k-anexo__nome) { color: var(--ta-cinza-400); }
 .k-anexo--botao:focus-within, .k-anexo--botao[data-estado~="foco"] { border-color: transparent; box-shadow: none; outline: 2px solid var(--ta-marca); outline-offset: 2px; }
 

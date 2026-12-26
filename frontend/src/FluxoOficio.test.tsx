@@ -404,14 +404,17 @@ describe("Anexar arquivo ao ofício", () => {
     apiForm.mockReturnValue(envio.pedido);
     naTela(MONTADO, aoMudar);
     const rotulo = screen.getByText("Anexar o assinado");
+    campo("Anexar o PDF assinado").focus();
     escolher("Anexar o PDF assinado", ASSINADO);
     expect(rotulo.textContent).toBe("Enviando…");
-    expect(rotulo.closest("label")!.getAttribute("aria-busy")).toBe("true");
-    expect(campo("Anexar o PDF assinado").disabled).toBe(true);
+    expect(rotulo.getAttribute("aria-busy")).toBe("true");
+    // parado sem `disabled`: quem escolheu pelo teclado continua no campo
+    expect(campo("Anexar o PDF assinado").getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(campo("Anexar o PDF assinado"));
     await demorar();
     expect(ficha()!.textContent).toContain("Oficio 301 assinado.pdf");
     expect(botao("Montar carta").disabled).toBe(true);
-    expect(campo("Anexar Cronograma físico-financeiro").disabled).toBe(true);
+    expect(campo("Anexar Cronograma físico-financeiro").getAttribute("aria-disabled")).toBe("true");
     act(() => { apiForm.mock.calls[0][2]({ enviados: 40, total: 100 }); });
     expect(rotulo.textContent).toBe("Enviando… 40%");
     act(() => { apiForm.mock.calls[0][2]({ enviados: 100, total: 100 }); });
@@ -446,12 +449,18 @@ describe("Anexar arquivo ao ofício", () => {
     apiForm.mockRejectedValueOnce(new ApiErro(0, "Sem conexão com o servidor.")).mockResolvedValueOnce({});
     const aoMudar = vi.fn();
     naTela(MONTADO, aoMudar);
+    const cronograma = campo("Anexar Cronograma físico-financeiro");
+    cronograma.focus();
     escolher("Anexar Cronograma físico-financeiro", CRONOGRAMA);
+    expect(cronograma.disabled).toBe(false);                            // travado sem perder o foco de quem escolheu pelo teclado
+    expect(fireEvent.click(cronograma)).toBe(false);
     expect(screen.getByText("Anexar o assinado")).toBeTruthy();         // um aviso por botao: o do assinado nao fala por este
     const recusa = await screen.findByRole("alert");
     expect(recusa.textContent).toContain("Sem conexão com o servidor.");
     expect(recusa.previousElementSibling!.querySelector(".checklist-pecas")).not.toBeNull();
+    botao("Tentar novamente").focus();
     fireEvent.click(botao("Tentar novamente"));
+    expect(document.activeElement).toBe(cronograma);
     expect((await screen.findByText("Documento anexado.")).closest(".k-toast")!.textContent).toContain("cronograma.pdf");
     const [rota, fd] = apiForm.mock.calls[1] as [string, FormData];
     expect([rota, fd.get("tipo"), fd.get("arquivo")]).toEqual(["/api/pleitos/4/anexos", "cronograma", CRONOGRAMA]);
