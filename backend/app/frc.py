@@ -237,8 +237,10 @@ def _bloqueio(ck: dict) -> str | None:
     return "Nota sem leitura confiável — " + "; ".join(ruins) if ruins else None
 
 
-def _linhas(ck: dict, cad: dict) -> list[dict]:
-    """Linhas de INFORMACOES COMPLEMENTARES: por consorciada (ordem do cadastro), depois pelo numero da nota."""
+def _linhas(ck: dict, cad: dict, vig: dict | None) -> list[dict]:
+    """Linhas de INFORMACOES COMPLEMENTARES: por consorciada (ordem do cadastro), depois pelo numero da nota. A nota que
+    a FRC vigente `vig` ja' traz sai com o numero como ela o imprimiu, encurtado ou nao (`_mesmas_notas`)."""
+    impressos = {(x["cnpj"], _encurtado(x["numero"])): x["numero"] for x in (json.loads(vig["notas"]) if vig else [])}
     ordem = {c["chave"]: i for i, c in enumerate(cad["dados"]["consorciadas"])}
     dados = {c["chave"]: c for c in cad["dados"]["consorciadas"]}
     out = []
@@ -246,8 +248,9 @@ def _linhas(ck: dict, cad: dict) -> list[dict]:
         c = dados.get(i["emissor"])
         if c is None:
             raise ValueError(f"Consorciada {i['empresa']} sem CNPJ e razão social no cadastro da FRC")
-        out.append({"numero": i["numero"], "cnpj": c["cnpj"], "razao_social": c["razao_social"],
-                    "documento_id": i["documento_id"], **i["valores"], "_ordem": (ordem[i["emissor"]], int(i["numero"]))})
+        numero = impressos.get((c["cnpj"], _encurtado(i["numero"])), i["numero"])
+        out.append({"numero": numero, "cnpj": c["cnpj"], "razao_social": c["razao_social"],
+                    "documento_id": i["documento_id"], **i["valores"], "_ordem": (ordem[i["emissor"]], int(numero))})
     out.sort(key=lambda x: x.pop("_ordem"))
     return out
 
@@ -565,7 +568,7 @@ def preparar(conn, medicao_id: int, numero: int) -> dict:
     if usada:
         outra = conn.execute("SELECT * FROM medicoes WHERE id=?", (usada[0],)).fetchone()
         raise ValueError(f"FRC nº {numero} já é a da {medicoes.titulo(outra)}")
-    linhas = _linhas(ck, cad)
+    linhas = _linhas(ck, cad, _vigente(conn, medicao_id))
     tot = {k: sum(x[k] for x in linhas) for k in ("bruto", *TRIBUTOS, "retencoes", "liquido")}
     if tot["bruto"] - tot["inss"] - tot["irrf"] - tot["iss"] != tot["liquido"]:      # defesa: cada nota ja' fecha
         raise ValueError("Soma das notas não fecha: bruto − INSS − IRRF − ISS ≠ líquido")

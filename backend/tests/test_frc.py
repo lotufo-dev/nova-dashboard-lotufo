@@ -1221,6 +1221,20 @@ def test_impressao_do_portal_nacional_nao_derruba_a_assinada(conn, usuario, cons
     assert frc.situacao(conn, mid)["frc"]["desatualizada"] is True
 
 
+def test_assinada_com_outro_numero_depois_da_impressao_do_portal_renumera(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A FRC gerada de novo imprime a nota com o numero que a vigente ja' trazia: a assinada por fora, que tem o
+    encurtado, serve."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    por_fora = CARIMBO + _texto_da_frc(conn, mid).replace("00041", "00043")
+    _texto(_danfse(next(x for x in NOTAS_FRC if x[0] == "beta")))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("portal"), "NFSE do portal.pdf")
+    antes = [x["numero"] for x in json.loads(frc._vigente(conn, mid)["notas"])]
+    assert _assinar(conn, usuario, mid, _texto, "FRC 43 por fora.pdf", texto=por_fora)["frc_renumerada"] == 43
+    assert [x["numero"] for x in json.loads(frc._vigente(conn, mid)["notas"])] == antes
+    assert frc.situacao(conn, mid)["assinada"] is True
+
+
 def test_impressao_com_um_centavo_de_diferenca_derruba_a_assinada(conn, usuario, consorcio14, _texto):  # noqa: F811
     """Mesmo numero com outro valor nao e' a mesma nota: um centavo no bruto ja' pede a FRC de novo."""
     _, mid = consorcio14
