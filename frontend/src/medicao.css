@@ -103,6 +103,10 @@
 .medicao-email__corpo[contenteditable="true"] { min-height: 120px; outline: none; }
 .medicao-email__corpo[contenteditable="true"]:focus-visible { box-shadow: inset 2px 0 0 var(--ta-marca); padding-left: var(--k-espaco-2); }
 .medicao-envio__assinatura img { display: block; max-width: 100%; height: auto; }
+/* o aviso ocupa a linha de baixo do campo, e a lista de sugestões passa a abrir embaixo dele */
+.medicao-email__valor > .k-campo__mensagem { flex: 1 0 100%; }
+.medicao-email__valor:has(> .k-campo__mensagem) { position: relative; }
+.medicao-email__valor:has(> .k-campo__mensagem) > .medicao-envio__digitar { position: static; }
 .medicao-envio__digitar > .k-lista-solta { left: 0; right: auto; min-width: 260px; max-width: min(360px, 90vw); }
 
 /* Issue #997: os anexos dentro do e-mail. Uma ficha (.k-anexo-arquivo do kit, mais baixa) por arquivo, em colunas

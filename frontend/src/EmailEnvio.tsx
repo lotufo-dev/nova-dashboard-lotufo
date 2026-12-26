@@ -52,33 +52,32 @@ function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, id, err
   solto: Solto; aoDigitar: (s: Solto) => void;
   erro?: string; lado?: ReactNode;
 }) {
-  const { escrever, sugestoes, ativa, escolher, teclas, sair, erro: erroTexto } = useDestinatarios({ valor, aoMudar, solto, aoDigitar });
+  const { escrever, sugestoes, ativa, escolher, teclas, entrar, sair, erro: erroTexto } = useDestinatarios({ valor, aoMudar, solto, aoDigitar });
   const lista = useId();
   const erroCampo = erroTexto ?? erro;
 
   return (
-    <>
-      <Linha rotulo={ROTULO[campo]} id={id}>
-        {valor.map(e => <Ficha key={e} texto={nomes.get(e.toLowerCase()) || e} titulo={e} aoTirar={() => aoMudar(valor.filter(x => x !== e))} />)}
-        <span className="medicao-envio__digitar">
-          <input id={id} className="medicao-envio__entrada" value={solto.texto} autoComplete="off" spellCheck={false}
-            role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
-            aria-activedescendant={sugestoes[ativa] ? `${lista}-${ativa}` : undefined}
-            aria-invalid={erroCampo ? true : undefined} aria-describedby={erroCampo ? `${id}-erro` : undefined}
-            onChange={ev => escrever(ev.target.value)} onKeyDown={teclas} onBlur={sair} />
-          <ul className="k-lista-solta" role="listbox" id={lista} aria-label={`Sugestões para ${ROTULO[campo]}`} hidden={sugestoes.length === 0}>
-            {sugestoes.map((c, i) => (
-              <li key={c.email} id={`${lista}-${i}`} role="option" aria-selected={i === ativa}
-                className="k-lista-solta__item" onMouseDown={ev => { ev.preventDefault(); escolher(c); }}>
-                <span className="k-lista-solta__texto">{c.nome || c.email}{c.nome && <span className="k-lista-solta__apoio">{c.email}</span>}</span>
-              </li>
-            ))}
-          </ul>
-        </span>
-        {lado}
-      </Linha>
+    <Linha rotulo={ROTULO[campo]} id={id}>
+      {valor.map(e => <Ficha key={e} texto={nomes.get(e.toLowerCase()) || e} titulo={e} aoTirar={() => aoMudar(valor.filter(x => x !== e))} />)}
+      <span className="medicao-envio__digitar">
+        <input id={id} className="medicao-envio__entrada" value={solto.texto} autoComplete="off" spellCheck={false}
+          role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
+          aria-activedescendant={sugestoes[ativa] ? `${lista}-${ativa}` : undefined}
+          aria-invalid={erroCampo ? true : undefined} aria-describedby={erroCampo ? `${id}-erro` : undefined}
+          onChange={ev => escrever(ev.target.value)} onKeyDown={teclas} onFocus={entrar} onBlur={sair} />
+        <ul className="k-lista-solta" role="listbox" id={lista} aria-label={`Sugestões para ${ROTULO[campo]}`} hidden={sugestoes.length === 0}>
+          {sugestoes.map((c, i) => (
+            <li key={c.email} id={`${lista}-${i}`} role="option" aria-selected={i === ativa}
+              className="k-lista-solta__item" onMouseDown={ev => { ev.preventDefault(); escolher(c); }}>
+              <span className="k-lista-solta__texto">{c.nome || c.email}{c.nome && <span className="k-lista-solta__apoio">{c.email}</span>}</span>
+            </li>
+          ))}
+        </ul>
+      </span>
+      {lado}
+      {/* dentro da linha: a lista de sugestoes abre embaixo do aviso, e nao por cima dele (medicao.css) */}
       {erroCampo && <MensagemCampo id={`${id}-erro`}>{erroCampo}</MensagemCampo>}
-    </>
+    </Linha>
   );
 }
 

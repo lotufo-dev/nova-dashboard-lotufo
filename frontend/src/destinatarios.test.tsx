@@ -102,6 +102,35 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
     expect(cc().getAttribute("aria-invalid")).toBeNull();
   });
 
+  it("o aviso manda escolher na lista, e ela está lá: ao voltar ao campo, com a seta e com o Enter", async () => {
+    escrever("mari");
+    await esperarLista();
+    const botao = screen.getByRole("button", { name: "Enviar" });
+    apertar(botao); await esperarLista();
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    soltar(botao); await esperarLista();
+    expect(document.activeElement).toBe(cc());
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    for (const key of ["ArrowDown", "Enter"]) {
+      tecla("Escape");
+      expect(screen.queryAllByRole("option")).toHaveLength(0);
+      tecla(key); await esperarLista();
+      expect(screen.getAllByRole("option")).toHaveLength(1);
+    }
+    tecla("ArrowDown"); tecla("Enter");
+    expect(enviado()?.copia).toEqual(["mariana@orgao-a.exemplo.com.br"]);
+  });
+
+  it("a lista e o aviso ficam na mesma caixa do campo, a lista embaixo do aviso", async () => {
+    escrever("mari");
+    await esperarLista();
+    tecla("Enter");
+    const aviso = document.getElementById(cc().getAttribute("aria-describedby") ?? "");
+    const caixa = cc().closest(".medicao-email__valor, .ol-coluna");
+    expect(caixa?.contains(aviso)).toBe(true);
+    expect(caixa?.contains(screen.getByRole("listbox"))).toBe(true);
+  });
+
   it("o Tab com texto incompleto segue para o próximo campo, com o aviso", () => {
     escrever("fiscal@orgao");
     expect(tecla("Tab")).toBe(true);
@@ -126,7 +155,7 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
   });
 
   // o mouse de verdade: o campo perde o foco quando ele aperta, e o clique só chega quando ele solta
-  const apertar = (alvo: HTMLElement) => { cc().focus(); fireEvent.mouseDown(alvo); fireEvent.blur(cc()); };
+  const apertar = (alvo: HTMLElement) => act(() => { cc().focus(); fireEvent.mouseDown(alvo); cc().blur(); });
   const soltar = (alvo: HTMLElement) => { fireEvent.mouseUp(alvo); fireEvent.click(alvo); act(() => vi.advanceTimersByTime(1)); };
 
   it("com o mouse apertado a página não muda de altura: a ficha e o aviso esperam o clique, e o Enviar já leva o que entrou", () => {

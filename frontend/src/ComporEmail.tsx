@@ -54,16 +54,16 @@ function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, aoAbrir
   ta?: boolean;
 }) {
   const k = (nome: string) => `${ta ? "ta-env-" : "ol-"}${nome}`;
-  const { escrever, sugestoes, ativa, escolher, teclas, sair, erro: erroTexto } = useDestinatarios({ valor, aoMudar, solto, aoDigitar });
+  const { escrever, sugestoes, ativa, escolher, teclas, entrar, sair, erro: erroTexto } = useDestinatarios({ valor, aoMudar, solto, aoDigitar });
   const erroCampo = erroTexto ?? erro;
   const entrada = useRef<HTMLInputElement>(null);
   const lista = useId();          // liga o campo (combobox) a' lista de sugestoes para o leitor de tela
 
   return (
-    <>
     <div className={k("linha")}>
       <button type="button" className={k("rotulo")} onClick={aoAbrirCatalogo}
         title={`Escolher destinatários (${ROTULO[campo]})`}>{ROTULO[campo]}</button>
+      <div className={k("coluna")}>
       <div className={k("campo")} onClick={() => entrada.current?.focus()}>
         {valor.map(e => (
           <span className={k("chip")} key={e} title={e}>
@@ -78,24 +78,25 @@ function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, aoAbrir
           role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
           aria-activedescendant={sugestoes[ativa] ? `${lista}-${ativa}` : undefined}
           autoComplete="off" spellCheck={false}
-          onChange={e => escrever(e.target.value)} onKeyDown={teclas} onBlur={sair} />
-        {sugestoes.length > 0 && (
-          <ul className={k("sugestoes")} role="listbox" id={lista} aria-label={`Sugestões para ${ROTULO[campo]}`}>
-            {sugestoes.map((c, i) => (
-              <li key={c.email} id={`${lista}-${i}`} role="option" aria-selected={i === ativa} className={`${k("sugestao")}${i === ativa ? ` ${k("sugestao--ativa")}` : ""}`}
-                onMouseDown={ev => { ev.preventDefault(); escolher(c); }}>
-                <Avatar c={c} />
-                <span className={k("sugestao__texto")}><span className={k("sugestao__nome")}>{c.nome || c.email}</span>
-                  <span className={k("sugestao__email")}>{c.email}</span></span>
-              </li>
-            ))}
-          </ul>
-        )}
+          onChange={e => escrever(e.target.value)} onKeyDown={teclas} onFocus={entrar} onBlur={sair} />
         {direita && <span className={k("campo__direita")}>{direita}</span>}
       </div>
+      {/* a lista vem depois do aviso e abre embaixo dele, e nao por cima */}
+      <ErroCampo id={`${idCampo}-erro`} erro={erroCampo} />
+      {sugestoes.length > 0 && (
+        <ul className={k("sugestoes")} role="listbox" id={lista} aria-label={`Sugestões para ${ROTULO[campo]}`}>
+          {sugestoes.map((c, i) => (
+            <li key={c.email} id={`${lista}-${i}`} role="option" aria-selected={i === ativa} className={`${k("sugestao")}${i === ativa ? ` ${k("sugestao--ativa")}` : ""}`}
+              onMouseDown={ev => { ev.preventDefault(); escolher(c); }}>
+              <Avatar c={c} />
+              <span className={k("sugestao__texto")}><span className={k("sugestao__nome")}>{c.nome || c.email}</span>
+                <span className={k("sugestao__email")}>{c.email}</span></span>
+            </li>
+          ))}
+        </ul>
+      )}
+      </div>
     </div>
-    <ErroCampo id={`${idCampo}-erro`} erro={erroCampo} />
-    </>
   );
 }
 

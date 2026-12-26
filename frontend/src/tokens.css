@@ -1292,7 +1292,9 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 .ol-rotulo { min-width: 42px; background: var(--cor-superficie); border: 1px solid var(--cor-borda-controle); border-radius: var(--raio-controle); padding: 4px 10px;
   font: inherit; color: var(--cor-tinta); cursor: pointer; }
 .ol-rotulo:hover { background: var(--cor-papel-sombreado); }
-.ol-campo { position: relative; flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 32px;
+.ol-coluna { position: relative; flex: 1; min-width: 0; }      /* o campo, o aviso dele e, embaixo dos dois, a lista de sugestoes */
+.ol-coluna > .aviso { margin-top: var(--espaco-mini); }
+.ol-campo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 32px;
   border-bottom: 1px solid var(--cor-linha); cursor: text; }
 .ol-campo:focus-within { border-bottom: 2px solid var(--cor-foco); }
 .ol-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--cor-papel-sombreado); border: 1px solid var(--cor-linha);

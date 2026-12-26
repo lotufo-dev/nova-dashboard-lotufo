@@ -63,6 +63,7 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
   const { texto, recusado } = solto;
   const [sugestoes, setSugestoes] = useState<Contato[]>([]);
   const [ativa, setAtiva] = useState(NENHUMA);          // a sugestao escolhida com a seta
+  const [busca, setBusca] = useState(0);                // procurar de novo o mesmo texto: a lista fechada volta a abrir
   const saiu = useRef(false);                           // fora do campo a lista nao abre
   const mouse = useRef({ apertado: false, aoSoltar: false });
 
@@ -79,7 +80,7 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
         .catch(() => { if (vivo) setSugestoes([]); });
     }, 200);
     return () => { vivo = false; clearTimeout(t); };
-  }, [texto, valor]);
+  }, [texto, valor, busca]);
 
   const escrever = (t: string) => { saiu.current = false; aoDigitar({ texto: t, recusado: false }); setAtiva(NENHUMA); };
   const escolher = (c: Contato) => {
@@ -95,7 +96,8 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
     aoDigitar(r.solto);
   };
   const teclas = (ev: KeyboardEvent<HTMLInputElement>) => {
-    if (ev.key === "ArrowDown" && sugestoes.length) { ev.preventDefault(); setAtiva(a => (a + 1) % sugestoes.length); }
+    if (ev.key === "ArrowDown" && !sugestoes.length && texto.trim()) { ev.preventDefault(); setBusca(b => b + 1); }
+    else if (ev.key === "ArrowDown" && sugestoes.length) { ev.preventDefault(); setAtiva(a => (a + 1) % sugestoes.length); }
     else if (ev.key === "ArrowUp" && sugestoes.length) { ev.preventDefault(); setAtiva(a => (a <= 0 ? sugestoes.length : a) - 1); }
     else if (ev.key === "Enter" || ev.key === "Tab" || ev.key === ";" || ev.key === ",") {
       if (!texto.trim()) return;
@@ -104,10 +106,12 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
       if (ev.key === "Tab" && !escolhida && lerEnderecos(texto).sobra) return;
       ev.preventDefault();
       if (escolhida) escolher(escolhida);
-      else confirmarTexto();
+      else { confirmarTexto(); if (!sugestoes.length) setBusca(b => b + 1); }
     } else if (ev.key === "Backspace" && !texto && valor.length) aoMudar(valor.slice(0, -1));
     else if (ev.key === "Escape" && sugestoes.length) { ev.stopPropagation(); setSugestoes([]); setAtiva(NENHUMA); }
   };
+  // o aviso manda escolher na lista: quem volta ao campo com texto escrito a encontra aberta
+  const entrar = () => { if (saiu.current) { saiu.current = false; setBusca(b => b + 1); } };
   // As fichas e o aviso mudam a altura da pagina. Quando o campo perde o foco porque a pessoa apertou o mouse em outro
   // lugar, eles esperam o mouse soltar e o clique chegar: antes disso o botao sairia de baixo do ponteiro.
   const sair = () => {
@@ -139,5 +143,5 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
 
   const erro = recusado && texto.trim()
     ? `Não entrou como destinatário: ${texto.trim()}. Digite o e-mail inteiro, escolha a pessoa na lista ou apague.` : undefined;
-  return { escrever, sugestoes, ativa, escolher, teclas, sair, erro };
+  return { escrever, sugestoes, ativa, escolher, teclas, entrar, sair, erro };
 }
