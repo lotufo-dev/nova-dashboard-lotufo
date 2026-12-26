@@ -390,3 +390,17 @@ it.each([["medicao.css", ".medicao-envio__entrada, .medicao-envio__assunto"], ["
     expect(css).toContain(`${seletor} {`);
     expect(Number(regra.match(/scroll-margin-block: (\d+)px/)?.[1] ?? 0)).toBeGreaterThan(77);
   });
+
+it("o aviso do e-mail no kit sai em vermelho, como o erro de campo da casa: destinatário e assunto", () => {
+  api.mockResolvedValue([]);
+  render(<EmailEnvio inicial={{ ...INICIAL, para: [], assunto: "" }} aoEnviar={() => {}} pe={enviar => <button type="button" onClick={enviar}>Enviar</button>} />);
+  const cc = screen.getByLabelText("Cc");
+  fireEvent.change(cc, { target: { value: "fiscal@orgao" } });
+  fireEvent.keyDown(cc, { key: "Enter" });
+  fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+  const vermelho = readFileSync(join(__dirname, "medicao.css"), "utf8").match(/^(.*k-campo__mensagem) \{ color: var\(--ta-vermelho-700\); \}/m)?.[1] ?? ".nenhuma-regra";
+  const avisos = [...document.querySelectorAll(".k-campo__mensagem")];
+  expect(avisos).toHaveLength(3);
+  expect(avisos.filter(a => !a.matches(vermelho)).map(a => a.textContent)).toEqual([]);
+  cleanup(); api.mockReset();
+});

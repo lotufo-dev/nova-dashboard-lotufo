@@ -98,7 +98,7 @@
   color: var(--ta-cinza-800); font: inherit; font-size: var(--ta-texto-14); line-height: 20px; outline: none;
   scroll-margin-block: 96px;       /* o Enviar que volta ao campo o deixa abaixo da barra do alto, com o aviso a' vista */
 }
-/* o texto que nao entrou como destinatario: ficha vermelha, com o simbolo do erro; o clique no texto o devolve ao campo */
+/* o texto que não entrou como destinatário: ficha vermelha, com o símbolo do erro; o clique no texto o devolve ao campo */
 .medicao-envio__recusada, .medicao-envio__recusada:hover:not(:disabled) { padding-left: var(--k-espaco-2); border-color: var(--ta-vermelho-200); background: var(--ta-vermelho-50); color: var(--ta-vermelho-700); }
 .medicao-envio__recusada > .k-chip__tirar { color: inherit; }
 .medicao-envio__corrigir { margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
@@ -110,6 +110,8 @@
 .medicao-envio__assinatura img { display: block; max-width: 100%; height: auto; }
 /* o aviso ocupa a linha de baixo do campo, e a lista de sugestões passa a abrir embaixo dele */
 .medicao-email__valor > .k-campo__mensagem { flex: 1 0 100%; }
+/* é erro, e não ajuda: a linha do e-mail não é um .k-campo, que o pintaria */
+.medicao-email__campos .k-campo__mensagem { color: var(--ta-vermelho-700); }
 .medicao-email__valor:has(> .k-campo__mensagem) { position: relative; }
 .medicao-email__valor:has(> .k-campo__mensagem) > .medicao-envio__digitar { position: static; }
 .medicao-envio__digitar > .k-lista-solta { left: 0; right: auto; min-width: 260px; max-width: min(360px, 90vw); }
