@@ -1715,3 +1715,25 @@ def test_execucao_prevista_com_baixa_nao_toma_o_reajuste_do_projeto(ambiente_pro
     espelhos.gerar(conn, u, cid, 4, "2026-10", com_reajuste)
     assert [tuple(r) for r in conn.execute("SELECT tipo, valor_protocolado_centavos FROM medicoes ORDER BY tipo")] == [
         ("execucao", None), ("projeto", 60_000_01), ("reajuste", 1_234_57)]
+
+
+def test_projeto_no_mesmo_mes_nao_pede_para_dividir_o_reajuste_que_e_da_execucao(ambiente_projeto):
+    """Regra com dois campos de reajuste (duas datas-base): o do nº e mes espera o espelho da execucao, e o espelho so' do
+    projeto nem o pede nem manda dividi-lo."""
+    conn, u, cid = ambiente_projeto
+    r = json.loads(conn.execute("SELECT regra FROM espelho_regras WHERE contrato_id=?", (cid,)).fetchone()[0])
+    r["entradas"].append({"chave": "reajuste_b", "rotulo": "reajuste B", "natureza": "reajuste"})
+    next(x for x in r["saidas"] if x["chave"] == "reajuste")["valor"] = ["reajuste", "reajuste_b"]
+    conn.execute("UPDATE espelho_regras SET regra=? WHERE contrato_id=?", (json.dumps(r), cid))
+    for tipo, est, valor in (("execucao", "espelho_enviado", 900_000_03), ("reajuste", "boletim_recebido", 45_678_91)):
+        conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
+                     "valor_atestado_centavos, valor_protocolado_origem) VALUES (?,4,?,'2026-10',?,?,?,'manual')",
+                     (cid, tipo, est, valor, valor))
+    conn.commit()
+    antes = [tuple(r) for r in conn.execute("SELECT * FROM medicoes ORDER BY id")]
+    assert espelhos.previa(conn, cid, 4, "2026-10", {"projeto": 60_000_01})["entradas"] == {"projeto": 60_000_01}
+    espelhos.gerar(conn, u, cid, 4, "2026-10", {"projeto": 60_000_01})
+    assert [tuple(r) for r in conn.execute("SELECT * FROM medicoes ORDER BY id")][:2] == antes
+    # com a execucao no espelho a divisao continua sendo da pessoa
+    with pytest.raises(ValueError, match="Divida o valor de reajuste entre os campos"):
+        espelhos.previa(conn, cid, 4, "2026-10", {"medicao": 900_000_03})

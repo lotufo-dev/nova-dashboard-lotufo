@@ -238,14 +238,14 @@ def _calcular(conn, contrato_id, numero, competencia, entradas, regra_crua: tupl
     # sozinha a que espera o espelho (boletim recebido); a ainda sem boletim e a que ja' tem espelho (revisor: o
     # espelho so' de reajuste nao pode puxar a execucao ja' enviada) entram se a pessoa as puser (nada digitado = fora)
     opcionais = _opcionais(conn, existentes)
-    digitadas = dict(entradas)
-    entradas = espelho.entradas_pela_medicao(regra, digitadas, travados, opcionais)
-    if "reajuste" in travados and _reajuste_e_da_execucao(conn, contrato_id, numero, competencia,
-                                                          espelho.valor_por_natureza(regra, entradas)):
-        # o reajuste que espera o espelho da execucao nao entra sozinho no do projeto
-        travados.pop("reajuste")
-        existentes.pop("reajuste")
-        entradas = espelho.entradas_pela_medicao(regra, digitadas, travados, opcionais)
+    if "reajuste" in travados:
+        # o reajuste que espera o espelho da execucao nao entra sozinho no do projeto, nem pede a divisao entre os campos
+        sem_ele = {t: v for t, v in travados.items() if t != "reajuste"}
+        principais = espelho.valor_por_natureza(regra, espelho.entradas_pela_medicao(regra, entradas, sem_ele, opcionais))
+        if _reajuste_e_da_execucao(conn, contrato_id, numero, competencia, principais):
+            travados = sem_ele
+            existentes.pop("reajuste")
+    entradas = espelho.entradas_pela_medicao(regra, entradas, travados, opcionais)
     _recusar_reajuste_da_execucao(conn, contrato_id, numero, competencia, espelho.valor_por_natureza(regra, entradas))
     saidas = espelho.calcular(regra, entradas, competencia)
     if not saidas:
