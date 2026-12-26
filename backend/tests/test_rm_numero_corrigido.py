@@ -515,6 +515,49 @@ def test_pdf_anexado_nas_duas_medicoes_a_nota_fica_na_que_sobra_quando_o_dono_a_
     assert medicoes.detalhe(conn, mid)["estado"] == "recebida" and _dinheiro(conn, mid) == (VALOR, VALOR, 0)
 
 
+def test_consorcio_pago_antes_de_alguem_agir_o_aviso_continua_e_o_administrador_acerta(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
+    """O orgao paga a fatura do consorcio, e a medicao fica recebida com a nota em dobro: o aviso continua nela e diz quem
+    anexa. Feito isso, o protocolado, o recebido e o em aberto fecham com as duas notas."""
+    mid, numeros = espelho_consorcio, (3106, 3107)
+    saidas = _saidas_da_empresa(conn, mid)
+    cota = sum(s["valor"] for s in saidas)
+    for s, n in zip(saidas, numeros):
+        _anexar_da_saida(conn, mid, _texto, s, n)
+    _protocolar(conn, mid, "2026-07-20")
+    fatura = _nf(941, 10000000.07, coligada=90, emissao=EMISSAO)
+    _rodada(conn, tmp_path, [*_duas(conn, mid, 3107)[:1], fatura], [])
+    notas_rm = [*_duas(conn, mid, *numeros), fatura]
+    paga = _baixa(20, 941, 9200000.0, 9200000.0, 1, _dia("2026-09-10"), coligada=90)
+    _rodada(conn, tmp_path, notas_rm, [paga])
+    assert medicoes.detalhe(conn, mid)["estado"] == "recebida"
+    assert _avisos(conn, mid) == ["nota 3106 já está no RM, mas com o PDF da nota 3107: o administrador anexa de novo o PDF de "
+                                  "cada uma na medição dela"]
+    assert notas.pede_o_pdf_de_novo(conn, mid)
+    _texto(_nota_como(saidas[1], 3107))
+    with pytest.raises(ValueError, match="só o administrador"):
+        notas.anexar_pdf(conn, {**USUARIO, "perfil": "engenharia"}, mid, _pdf_com_texto("NFS 3107"), "NFS 3107.pdf")
+    for s, n in zip(saidas, numeros):
+        _texto(_nota_como(s, n))
+        notas.anexar_pdf(conn, ADMIN, mid, _pdf_com_texto(f"NFS {n}"), f"NFS {n}.pdf")
+    assert _avisos(conn, mid) == [] and _dinheiro(conn, mid) == (cota, 0, cota)
+    repasse = [_baixa(i, 6 + i, s["valor"] / 100, s["valor"] / 100, 1, _dia("2026-10-01")) for i, s in enumerate(saidas, 1)]
+    _rodada(conn, tmp_path, notas_rm, [paga, *repasse])
+    assert _dinheiro(conn, mid) == (cota, cota, 0) and _avisos(conn, mid) == []
+
+
+def test_recebida_com_os_numeros_trocados_o_aviso_diz_quem_anexa(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
+    mid = espelho_consorcio
+    saidas = _saidas_da_empresa(conn, mid)
+    for s, n in zip(saidas, (3106, 3107)):
+        _anexar_da_saida(conn, mid, _texto, s, n)
+    _protocolar(conn, mid, "2026-07-20")
+    _rodada(conn, tmp_path, _duas(conn, mid, 3107, 3106), [])
+    medicoes.mudar_estado(conn, 1, mid, "recebida", "pago pelo órgão", "2026-09-10")
+    _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
+    fim = ": o administrador anexa de novo o PDF de cada uma na medição dela"
+    assert sorted(_avisos(conn, mid)) == [f"nota 3106 do RM está com o PDF da nota 3107{fim}", f"nota 3107 do RM está com o PDF da nota 3106{fim}"]
+
+
 # ------------------------------------------------------------------ a nota digitada (PDF que o sistema nao le)
 
 def _soltar_escaneada(conn, mid, texto, numero, folha=""):
@@ -562,7 +605,7 @@ def test_valor_digitado_errado_o_aviso_diz_quem_o_disse_e_digitar_de_novo_acerta
     for numero in (3160, 3106):
         _rodada(conn, tmp_path, [_lancada(7, numero)], [_aberto(1, 7)])
     assert _avisos(conn, mid) == ["nota 3106 está no RM por R$ 719.190,73, e foi digitada aqui por R$ 71.919,07: confira o valor "
-                                  "no RM; se o de lá está certo, anexe de novo o PDF aqui e digite esse valor"]
+                                  "no RM; se o de lá está certo, anexe de novo o PDF aqui, digitando esse valor"]
     _digitar(conn, _soltar_escaneada(conn, mid, _texto, 3106), 3106, VALOR)
     assert _ativas(conn) == [(7, "confirmada", True)] and _avisos(conn, mid) == []
     _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
