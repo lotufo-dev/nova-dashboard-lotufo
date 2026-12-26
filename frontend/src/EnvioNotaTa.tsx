@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { api, apiForm, ApiErro } from "./api";
-import { FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useEnvioDeArquivo } from "./arquivosKit";
+import { FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
 import { PODE_SAIR, ProgressoEnvio, useAndamento } from "./AndamentoEnvio";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
 import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
@@ -9,7 +9,7 @@ import { contagem, faltasDoEnvio, fichasDoEmail, gruposDeAnexos, naEscolhaDoEnvi
          type CertidaoOferecida, type Extra, type FichaAnexo, type GrupoAnexos, type LinhaAnexo, type LinkPrevia,
          tamanhoDoArquivo } from "./envioAnexos";
 import { brl } from "./formato";
-import { IconeKit, type NomeIconeKit } from "./iconesKit";
+import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { useMensagem, type Mensagem as Flutuante } from "./mensagemFlutuante";
@@ -17,7 +17,7 @@ import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import type { EmpresaDoc } from "./matriz";
 import type { Metade } from "./medicao";
-import { Arquivo, Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, Nota, Pares, Recusa, Rodape,
+import { Arquivo, Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, MensagemCampo, Nota, Pares, Recusa, Rodape,
          Soltar, Tirar, type Par } from "./medicaoKit";
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
@@ -462,21 +462,24 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     void agir("oficio", async () => { await iniciarEnvio(envio.contrato_id, envio.medicao_ids, oficio); await recarregarEnvios(); });
   }
 
-  async function anexarItem(acao: AcaoAnexo, arquivos: FileList | null) {
-    const f = Array.from(arquivos ?? []).find(x => x.type === "application/pdf" || x.name.toLowerCase().endsWith(".pdf"));
-    if (!f) return;
-    const fd = new FormData();
+  // a FRC assinada e a regularidade do mes, anexadas na propria linha do que falta; devolve se entrou
+  async function anexarItem(acao: AcaoDeAnexar, subida: EnvioDeArquivo, f: File): Promise<boolean> {
+    const frc = acao.tipo === "frc", fd = new FormData();
     fd.append("arquivo", f);
-    await agir("falta", async () => {
-      if (acao.tipo === "regularidade") {
-        fd.append("entidade_id", String(acao.entidadeId));
-        await apiForm("/api/documentos/regularidades", fd);
-      } else if (acao.tipo === "frc") {
-        fd.append("tipo_doc", "fatura");
-        await apiForm(`/api/medicoes/${acao.medicaoId}/notas`, fd);
+    if (frc) fd.append("tipo_doc", "fatura"); else fd.append("entidade_id", String(acao.entidadeId));
+    let entrou = false;
+    await mudar(async () => {
+      try {
+        await subida.enviar(frc ? `/api/medicoes/${acao.medicaoId}/notas` : "/api/documentos/regularidades", fd);
+        entrou = true;
+        mostrar({ titulo: frc ? "FRC assinada anexada." : "Regularidade anexada.", texto: f.name });
+      } catch (x) {
+        if (envioReservado(x)) recusar("falta", x);
+        if (mensagem(x) !== SEM_RESPOSTA_DO_ENVIO) return;      // sem a resposta, pode ter entrado: a releitura diz
       }
       await depoisDeAnexar();
     });
+    return entrou;
   }
 
   const tirar = (acao: Extract<AcaoAnexo, { id: number }>) => agir("remover", async () => {
@@ -551,14 +554,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     const acao = l.acao;
     const emitir = l.estado !== "ok" ? emitirDe(l.certidao) : null;
     if (!acao) return emitir;
-    if (acao.tipo === "regularidade" || acao.tipo === "frc") {
-      return (
-        <label className="k-botao k-botao--contorno k-botao--pequeno" aria-disabled={ocupado || undefined}>Anexar
-          <input type="file" accept="application/pdf" hidden disabled={ocupado} aria-label={`Anexar ${l.texto}`}
-            onChange={ev => { const fs = ev.currentTarget.files; void anexarItem(acao, fs); ev.currentTarget.value = ""; }} />
-        </label>
-      );
-    }
+    if (acao.tipo === "regularidade" || acao.tipo === "frc") return null;      // LinhaDeAnexar
     if (acao.tipo === "certidao") {
       // sem o painel de Documentos (falha de leitura), a certidao se anexa em Documentos
       if (!empresas) return <>{emitir}<Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "documentos" }} aria-label={`Anexar ${l.texto} em Documentos`}>Anexar</Link></>;
@@ -579,6 +575,15 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       </span>
     );
   }
+
+  const linhaDe = (l: LinhaAnexo): ReactNode => {
+    const { acao } = l;
+    const linha = { icone: ICONE_LINHA[l.estado], titulo: l.texto, apoio: apoioDaLinha(l), valor: l.valor != null ? brl(l.valor) : undefined };
+    return podeEditar && (acao?.tipo === "regularidade" || acao?.tipo === "frc")
+      ? <LinhaDeAnexar key={l.chave} {...linha} rotulo={l.texto} aoAnexar={(subida, f) => anexarItem(acao, subida, f)}
+          seContinuaFaltando={acao.tipo === "regularidade" ? "O arquivo foi anexado, mas é de outro mês." : undefined} />
+      : <LinhaLista key={l.chave} {...linha} acao={acaoDaLinha(l)} />;
+  };
 
   const adicionarLink = (nome: string, url: string) => agir("link", async () => {
     await api(`/api/protocolos/${pid}/links`, { method: "POST", body: JSON.stringify({ nome, url }) });
@@ -605,12 +610,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
         <Selo tom={faltas.some(l => l.estado === "vencida") ? "ruim" : "alerta"}>{String(faltas.length)}</Selo>
       </div></div></header>
       <div className="k-cartao__corpo">
-        <Lista>
-          {faltas.map(l => (
-            <LinhaLista key={l.chave} icone={ICONE_LINHA[l.estado]} titulo={l.texto}
-              apoio={apoioDaLinha(l)} valor={l.valor != null ? brl(l.valor) : undefined} acao={acaoDaLinha(l)} />
-          ))}
-        </Lista>
+        <Lista>{faltas.map(linhaDe)}</Lista>
         {recusaDe("falta")}
       </div>
     </section>
@@ -630,12 +630,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
                 <h3 className="k-titulo-bloco k-titulo-bloco--pequeno">{g.titulo}</h3>
                 <Selo tom={tomDe(g.linhas)} pequeno>{`${c.prontas} de ${c.total}`}</Selo>
               </div>
-              <Lista>
-                {g.linhas.map(l => (
-                  <LinhaLista key={l.chave} icone={ICONE_LINHA[l.estado]} titulo={l.texto}
-                    apoio={apoioDaLinha(l)} valor={l.valor != null ? brl(l.valor) : undefined} acao={acaoDaLinha(l)} />
-                ))}
-              </Lista>
+              <Lista>{g.linhas.map(linhaDe)}</Lista>
             </div>
           );
         })}
@@ -1017,6 +1012,47 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   );
 
   return <>{children(email, anexos)}</>;
+}
+
+type AcaoDeAnexar = Extract<AcaoAnexo, { tipo: "regularidade" | "frc" }>;
+const ehPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+
+/** O que falta e se anexa aqui mesmo (a FRC assinada, a regularidade do mes). O "Anexar" diz o andamento, e embaixo fica a
+ *  ficha do arquivo, com o motivo da recusa e "Tentar novamente": uma por linha, sem travar as outras. */
+function LinhaDeAnexar({ rotulo, aoAnexar, seContinuaFaltando, ...linha }: {
+  rotulo: string; aoAnexar: (subida: EnvioDeArquivo, arquivo: File) => Promise<boolean>;
+  /** o que dizer quando o arquivo entrou e a linha continua aqui */
+  seContinuaFaltando?: string;
+} & Omit<ComponentProps<typeof LinhaLista>, "acao">) {
+  const subida = useEnvioDeArquivo();
+  const [aviso, setAviso] = useState("");
+  async function anexar(f: File | undefined) {
+    if (!f) return;
+    subida.esquecer();
+    if (!ehPdf(f)) { setAviso(`Somente PDF: ${f.name}`); return; }
+    setAviso("");
+    // o envio ja' foi lido de novo: a linha resolvida saiu da tela
+    if (await aoAnexar(subida, f) && seContinuaFaltando) setAviso(seContinuaFaltando);
+  }
+  return (
+    <>
+      <LinhaLista {...linha} acao={
+        <label className="k-anexo k-anexo--botao">
+          <span className="k-botao k-botao--contorno k-botao--pequeno" aria-busy={subida.enviando || undefined}>
+            {subida.enviando ? <><Girador />Enviando…</> : "Anexar"}</span>
+          <input type="file" accept="application/pdf" className="k-so-leitor" disabled={subida.enviando} aria-label={`Anexar ${rotulo}`}
+            onChange={ev => { void anexar(ev.currentTarget.files?.[0]); ev.currentTarget.value = ""; }} />
+        </label>} />
+      {(subida.enviando || subida.erro || aviso) && (
+        <li className="k-lista__item">
+          <div className="k-lista__textos">
+            {aviso && <div className="k-campo" data-estado="erro" role="alert"><MensagemCampo>{aviso}</MensagemCampo></div>}
+            <FichaDoEnvio envio={subida} aoTentar={f => void anexar(f)} />
+          </div>
+        </li>
+      )}
+    </>
+  );
 }
 
 /** O apoio da linha: a validade da certidao no tom do prazo, o "não anexada" da regularidade e da FRC assinada

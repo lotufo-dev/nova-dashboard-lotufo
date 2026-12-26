@@ -500,7 +500,7 @@ describe("Envio da nota no kit", () => {
     const { recarregarEnvios } = montar();
     const campo = await screen.findByLabelText("Anexar Regularidade mensal de novembro de 2026");
     fireEvent.change(campo, { target: { files: [new File(["%PDF"], "reg.pdf", { type: "application/pdf" })] } });
-    await waitFor(() => expect(apiForm).toHaveBeenCalledWith("/api/documentos/regularidades", expect.any(FormData)));
+    await waitFor(() => expect(apiForm).toHaveBeenCalledWith("/api/documentos/regularidades", expect.any(FormData), expect.any(Function)));
     expect((apiForm.mock.calls[0][1] as FormData).get("entidade_id")).toBe("1");
     await waitFor(() => expect(recarregarEnvios).toHaveBeenCalled());
   });
@@ -558,6 +558,66 @@ describe("Envio da nota no kit", () => {
     fireEvent.change(document.querySelector('.medicao-recolhe input[type="file"]')!, { target: { files: arquivos } });
   };
   const fichas = () => [...document.querySelectorAll(".medicao-recolhe .k-anexo-arquivo")].map(x => x.textContent);
+
+  const COM_FRC: Envio = { ...ENVIO, itens: [...ENVIO.itens, { chave: "frc:10", rotulo: "FRC assinada", estado: "falta", acao: "anexar_frc", medicao_id: 10 }] };
+
+  it("anexar a FRC assinada: “Enviando…” no lugar do “Anexar”, a ficha do arquivo embaixo, e no fim a confirmação", async () => {
+    responder(det({ envio: COM_FRC }));
+    const pedidos = pedidosDeArquivo();
+    const { recarregarEnvios } = montar({ envios: [COM_FRC] });
+    fireEvent.change(await screen.findByLabelText("Anexar FRC assinada"), { target: { files: [pdf("FRC 43 assinada.pdf")] } });
+    expect(pedidos.map(p => p.caminho)).toEqual(["/api/medicoes/10/notas"]);
+    expect((apiForm.mock.calls[0][1] as FormData).get("tipo_doc")).toBe("fatura");
+    const lado = within(screen.getByTestId("anexos"));
+    // so' a linha dela muda; a da regularidade continua pronta para anexar
+    expect(lado.getAllByText("Enviando…")[0].closest("li")!.textContent).toContain("FRC assinada");
+    expect(lado.getAllByText("Anexar")).toHaveLength(1);
+    expect((lado.getByLabelText("Anexar Regularidade mensal de novembro de 2026") as HTMLInputElement).disabled).toBe(false);
+    act(() => pedidos[0].progresso({ enviados: 1, total: 1 }));
+    expect(lado.getByText("FRC 43 assinada.pdf").closest(".k-anexo-arquivo")!.textContent).toContain("Conferindo…");
+    expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-busy")).toBeNull();
+    await act(async () => pedidos[0].responder({}));
+    expect(await screen.findByText("FRC assinada anexada.")).toBeTruthy();
+    expect(recarregarEnvios).toHaveBeenCalledTimes(1);
+  });
+
+  it("o arquivo que não é PDF, na FRC e na regularidade: diz o motivo com o nome, e não sobe", async () => {
+    responder(det({ envio: COM_FRC }));
+    montar({ envios: [COM_FRC] });
+    for (const rotulo of ["Anexar FRC assinada", "Anexar Regularidade mensal de novembro de 2026"]) {
+      fireEvent.change(await screen.findByLabelText(rotulo), { target: { files: [new File(["x"], "ata.docx")] } });
+    }
+    expect(within(screen.getByTestId("anexos")).getAllByRole("alert").map(x => x.textContent)).toEqual(["Somente PDF: ata.docx", "Somente PDF: ata.docx"]);
+    expect(apiForm).not.toHaveBeenCalled();
+  });
+
+  it("a FRC recusada pelo servidor: o motivo na linha dela, e Tentar novamente manda o mesmo arquivo; outro arquivo limpa a recusa", async () => {
+    responder(det({ envio: COM_FRC }));
+    const pedidos = pedidosDeArquivo();
+    montar({ envios: [COM_FRC] });
+    const campo = await screen.findByLabelText("Anexar FRC assinada");
+    fireEvent.change(campo, { target: { files: [pdf("outra.pdf")] } });
+    await act(async () => pedidos[0].recusar(new ApiErro(422, "Este PDF não é a FRC nº 43 vigente")));
+    const recusada = within(screen.getByTestId("anexos")).getByRole("alert");
+    expect(recusada.textContent).toContain("Este PDF não é a FRC nº 43 vigente");
+    fireEvent.click(within(recusada).getByRole("button", { name: "Tentar novamente" }));
+    await act(async () => pedidos[1].recusar(new ApiErro(422, "Este PDF não é a FRC nº 43 vigente")));
+    fireEvent.change(campo, { target: { files: [pdf("FRC 43.pdf")] } });
+    expect(pedidos.map(p => p.nome)).toEqual(["outra.pdf", "outra.pdf", "FRC 43.pdf"]);
+    expect(within(screen.getByTestId("anexos")).queryByRole("alert")).toBeNull();
+  });
+
+  it("a regularidade de outro mês entra, mas a do mês continua faltando: a linha diz por quê", async () => {
+    responder(det());
+    const pedidos = pedidosDeArquivo();
+    montar();
+    fireEvent.change(await screen.findByLabelText("Anexar Regularidade mensal de novembro de 2026"), { target: { files: [pdf("folha 09.pdf")] } });
+    expect(screen.queryByText("O arquivo foi anexado, mas é de outro mês.")).toBeNull();
+    await act(async () => pedidos[0].responder({ id: 3 }));
+    expect(await screen.findByText("O arquivo foi anexado, mas é de outro mês.")).toBeTruthy();
+    // a mensagem nao diz que o que faltava entrou
+    expect(screen.getByText("Regularidade anexada.").closest("[role=status]")!.textContent).toContain("folha 09.pdf");
+  });
 
   it("anexar documento: a ficha dele mostra o andamento, o Enviar espera parado, e no fim o e-mail é lido de novo", async () => {
     responder(det({ pendencias: [], envio: PRONTO }));
