@@ -187,6 +187,27 @@ describe("PassoNotas", () => {
     expect(screen.getByRole("region", { name: "Fatura do consórcio" })).toBe(fatura);     // a mesma, nao outra no lugar
   });
 
+  it("no par, a FRC gerada numa metade relê a da outra: o número sugerido anda junto", async () => {
+    let ultima = 21;
+    const frc = () => ({ disponivel: true, consorcio: "Consórcio Alfa-Beta", motivo: null, itens: [], nao_lidas: [], sobras: [], bloqueio: null,
+      sugerido: ultima + 1, assinada: false, frc: null });
+    api.mockImplementation(async (url: string, opts?: { method?: string }) => {
+      if (opts?.method === "POST") { ultima += 1; return { ...frc(), sugerido: 22, frc: { numero: 22, data_geracao: "2026-10-09", gerada_em: "", gerada_por: null,
+        bruto_centavos: 1, liquido_centavos: 1, desatualizada: false } }; }
+      return url.endsWith("/frc") ? frc() : NOTAS[url];
+    });
+    function Pagina() {
+      const [versao, setVersao] = useState(0);
+      return <PassoNotas metades={PAR} versaoNotas={versao} versaoFrc={0} aoMudarNotas={() => {}} aoMudarFrc={() => setVersao(v => v + 1)} />;
+    }
+    render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+    const numeros = () => screen.getAllByLabelText("Número da FRC").map(c => (c as HTMLInputElement).value);
+    await waitFor(() => expect(numeros()).toEqual(["22", "22"]));
+    fireEvent.click(screen.getAllByRole("button", { name: "Gerar a FRC" })[0]);
+    await screen.findByText("FRC nº 22 gerada.");
+    await waitFor(() => expect(numeros()[1]).toBe("23"));
+  });
+
   // #996: a resposta do faturamento ao e-mail do espelho aparece no passo Notas, com a nota que ela trouxe
   it("a resposta do faturamento: remetente, “resposta ao espelho”, trecho e a nota lida do PDF (nº, data, valor) ou o motivo", async () => {
     const resposta = { id: 9, medicao_id: 1, remetente: "faturamento@exemplo.com.br", remetente_nome: "Faturamento",

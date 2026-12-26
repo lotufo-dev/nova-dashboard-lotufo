@@ -157,14 +157,15 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
         lado={total > 0 ? <Selo pequeno tom={feitas === total ? "bom" : "alerta"}>{`${feitas} de ${total}`}</Selo> : undefined} />
       {metades.map(x => (
         <Fragment key={x.medicao.id}>
-          {/* a FRC mudou as notas: a tabela nasce de novo. A fatura nao: ela ja' se releu, e remontada perderia o que mostra */}
+          {/* uma FRC mudou: a tabela das notas nasce de novo, e as faturas do par releem (o numero sugerido anda). Remontada, a
+              fatura perderia o que mostra */}
           <Notas key={versaoNotas} medicao={x.medicao} rotulo={x.rotulo} podeEditar={x.podeEditar} podeDesfazer={x.podeDesfazer}
             aoMudar={aoMudarMetade} comFrc={par ? consorcio : !!consorcios[x.medicao.id]} forte={forte} feito={feito}
             faltaNaFrc={!!faltaNaFrc[x.medicao.id]} aoContar={c => contar(x.medicao.id, c)}
             faltaValidar={faltaValidarAlem(x.medicao.id)}
             {...(par ? { soltar: comBalao && x.medicao.id === dona, comBalao, recarga, nomes,
               textoSoltar: "Arraste os PDFs das notas da medição e do reajuste" } : {})} />
-          <FrcConsorcio medicaoId={x.medicao.id} podeEditar={x.podeEditarFrc} versao={versaoFrc} aoMudar={aoMudarFrc}
+          <FrcConsorcio medicaoId={x.medicao.id} podeEditar={x.podeEditarFrc} versao={versaoFrc + versaoNotas} aoMudar={aoMudarFrc}
             aoLer={s => lerFrc(x.medicao.id, s)} semSoltar />
         </Fragment>
       ))}
