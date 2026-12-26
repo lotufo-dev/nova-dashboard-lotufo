@@ -228,8 +228,14 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
         detalhe = "; ".join(x for x in (detalhe, "Falta a nota: " + ", ".join(medicoes.titulo(m) for m in sem_nota))
                             if x)
         curtos.append("Falta a nota fiscal")
+    sem_leitura = protocolo.notas_sem_leitura(conn, ms)
+    if sem_leitura:
+        detalhe = "; ".join(x for x in (detalhe, "Não vai: " + ", ".join(x["nome"] for x in sem_leitura)) if x)
+        curtos.append("PDF de nota sem leitura")
     itens.append({"chave": "notas", "rotulo": f"Notas fiscais ({len(nfs)})" if len(nfs) != 1 else "Nota fiscal (1)",
-                  "detalhe": detalhe, "estado": "falta" if sem_nota else "ok",
+                  "detalhe": detalhe, "estado": "falta" if sem_nota or sem_leitura else "ok",
+                  "sem_leitura": [{"arquivo": x["nome"], "natureza": tipo_de[x["medicao_id"]], "medicao_id": x["medicao_id"]}
+                                  for x in sem_leitura],
                   "sem_pdf": [x for m in sem_nota for x in _notas_sem_pdf(conn, m)]})
     if c.get("entidade_id"):
         faltas = protocolo.faltas_consorcio(conn, c, ms)

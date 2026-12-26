@@ -63,8 +63,9 @@ function mesDe(c: string | null | undefined): string | null {
 function notasFiscais(e: Envio): LinhaAnexo[] {
   const itemNotas = e.itens.find(i => i.chave === "notas");
   const semPdf = itemNotas && itemNotas.estado !== "ok" ? itemNotas.sem_pdf ?? [] : [];
+  const semLeitura = itemNotas && itemNotas.estado !== "ok" ? itemNotas.sem_leitura ?? [] : [];
   // a natureza ao lado da NF só quando o envio mistura medição e reajuste: é o que diz qual nota é qual
-  const mistura = new Set([...e.notas, ...semPdf].map(n => n.natureza === "reajuste")).size > 1;
+  const mistura = new Set([...e.notas, ...semPdf, ...semLeitura].map(n => n.natureza === "reajuste")).size > 1;
   const sufixo = (n: { natureza: string }) => (mistura ? ` · ${natureza(n)}` : "");
   const linhas: LinhaAnexo[] = e.notas.map((n, k) => ({
     chave: `nf-${n.numero ?? n.arquivo ?? k}-${n.natureza}`, texto: `${nomeDaNota(n)}${sufixo(n)}`, apoio: n.municipio ?? null,
@@ -72,7 +73,10 @@ function notasFiscais(e: Envio): LinhaAnexo[] {
   semPdf.forEach((n, k) => linhas.push({
     chave: `sem-pdf-${n.medicao_id}-${n.numero ?? k}`, texto: `${n.numero ? `Nota ${n.numero}` : "Nota fiscal"}${sufixo(n)}`,
     apoio: n.numero ? "falta o PDF" : "falta a nota", valor: n.valor_centavos, estado: "falta", acao: { tipo: "notas" } }));
-  if (itemNotas && itemNotas.estado !== "ok" && semPdf.length === 0) {
+  semLeitura.forEach((n, k) => linhas.push({
+    chave: `sem-leitura-${n.medicao_id}-${k}`, texto: `${n.arquivo}${sufixo(n)}`, apoio: "sem leitura, fora do e-mail", estado: "falta",
+    acao: { tipo: "notas" } }));
+  if (itemNotas && itemNotas.estado !== "ok" && semPdf.length + semLeitura.length === 0) {
     linhas.push({ chave: "notas", texto: "Nota fiscal", estado: "falta", acao: { tipo: "notas" } });
   }
   for (const i of e.itens) {

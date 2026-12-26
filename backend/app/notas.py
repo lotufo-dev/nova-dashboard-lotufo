@@ -286,6 +286,17 @@ def documentos_inativos(conn, medicao_id: int) -> set[int]:
         "COALESCE(json_extract(original.leitura,'$.prestador_cnpj'), n.prestador_cnpj, e.cnpj, '')))", (medicao_id,))}
 
 
+def documentos_sem_nota(conn, medicao_id: int) -> list[dict]:
+    """PDFs de nota anexados que ainda nao viraram nota (sem texto / leiaute desconhecido e a pessoa
+    nao digitou na hora): continuam a' espera dos dados, tambem depois de recarregar a tela. A nota de
+    consorciada LIDA (migracao 032 guarda a leitura) nao vira nota fiscal e nao espera nada: fica de fora."""
+    return [dict(r) for r in conn.execute("""
+        SELECT d.id AS documento_id, d.nome FROM medicao_documentos d
+        WHERE d.medicao_id=? AND d.tipo_doc='nfs' AND d.fonte='operacao'
+          AND (d.leitura IS NULL OR json_extract(d.leitura, '$.ok') IS NOT 1)
+          AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.documento_id=d.id) ORDER BY d.id""", (medicao_id,))]
+
+
 def documentos_desligados(conn, medicao_id: int) -> set[int]:
     """Os PDFs da nota cujo vinculo com ESTA medicao foi desfeito a' mao: a nota e' de outra medicao, e o PDF fica aqui
     so' como historico, fora do envio e da FRC. O vinculo refeito (aqui) devolve o PDF ao envio.

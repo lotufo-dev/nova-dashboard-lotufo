@@ -76,3 +76,7 @@ tinha as de antes.
   número, série e valor (o do lançamento antigo ou o lido do PDF; a data pode ter sido o erro corrigido), a nota é a
   mesma. O PDF segue no envio e na FRC, e a sincronização o passa ao lançamento novo com a conferência e o "Validar"
   (`notas.passar_pdf_ao_lancamento_novo`). Se o lançamento novo está ligado a outra medição, o PDF daqui não vai.
+- **O PDF de nota sem número, nem lido nem digitado, não vai ao órgão, e o envio diz qual ficou de fora.** O passo
+  "Envio da nota" e a janela de confirmação listam o arquivo pelo nome (`protocolo.notas_sem_leitura`), e o e-mail só
+  sai com a confirmação. Digitados o número, a data e o valor no passo Notas, ele vai. O PDF que a FRC completa
+  dispensa continua fora sem aviso.

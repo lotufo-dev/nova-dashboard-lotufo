@@ -3468,3 +3468,52 @@ def test_recarregar_no_meio_do_envio_pesado_mostra_o_andamento_sem_duplicar_nem_
     assert len(list((tmp_path / "sim" / "enviados").glob("*.json"))) == 1
     x = cl.get(f"/api/notas/envio/{pid}/andamento").json()
     assert x == {"andamento": None, "enviado": True, "envio_reservado_em": None}
+
+
+# --- PDF de nota anexado que o leitor nao entendeu ---------------------------------------------------
+
+def test_pdf_de_nota_sem_leitura_fica_fora_do_envio_com_aviso_e_confirmacao(api, tmp_path):
+    """O PDF anexado sem numero lido nem digitado nao vai ao orgao (nao se sabe de que nota e'). O passo do envio e a
+    janela dizem qual ficou de fora, e o e-mail so' sai com a confirmacao. Digitados os dados, ele vai."""
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    r = cl.post(f"/api/medicoes/{mid}/notas", files={"arquivo": ("NFS nova.pdf", _pdf("NOTA FISCAL DE LEIAUTE NOVO"), "application/pdf")})
+    assert r.status_code == 201 and not r.json()["leitura"]["ok"]
+    documento_id = r.json()["documento_id"]
+    envio, = [x for x in cl.get("/api/notas/a-enviar").json()["envios"] if x["medicao_ids"] == [mid]]
+    item = next(i for i in envio["itens"] if i["chave"] == "notas")
+    assert (envio["situacao"], envio["aviso"], item["estado"]) == ("pendente", "PDF de nota sem leitura", "falta")
+    assert item["detalhe"].endswith("Não vai: NFS nova.pdf")
+    assert item["sem_leitura"] == [{"arquivo": "NFS nova.pdf", "natureza": "execucao", "medicao_id": mid}] and item["sem_pdf"] == []
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["mtpar"], "medicao_ids": [mid],
+                                                    "numero_oficio": "361"}).json()["protocolo_id"]
+    protocolo.montar(c, 1, pid, hoje=HOJE)
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    aviso, = [x["mensagem"] for x in d["pendencias_itens"] if x["codigo"] == "nota_sem_leitura"]
+    assert aviso == ("23ª Medição: o PDF NFS nova.pdf não foi lido e não vai no e-mail. Informe o número, a data e o valor "
+                     "dele no passo Notas")
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))
+    assert r.status_code == 422 and aviso in r.json()["detail"]["pendencias"]
+    assert not list((tmp_path / "sim").glob("enviados/*.json"))
+    faltas = notas_envio.faltas_externo(c, [dict(c.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone())], HOJE)
+    assert any("NFS nova.pdf" in x["mensagem"] for x in faltas)             # o registro por fora tambem diz
+    r = cl.post(f"/api/medicoes/{mid}/notas/manual", json={"documento_id": documento_id, "numero": 9024, "emissao": "2026-09-15",
+                                                           "valor": "2.999,99"})
+    assert r.status_code == 200, r.text
+    envio, = [x for x in cl.get("/api/notas/a-enviar").json()["envios"] if x["medicao_ids"] == [mid]]
+    item = next(i for i in envio["itens"] if i["chave"] == "notas")
+    assert item["sem_leitura"] == [] and "9024" in item["detalhe"]
+    assert not [x for x in protocolo.pendencias(c, protocolo._linha(c, pid), HOJE) if x["codigo"] == "nota_sem_leitura"]
+
+
+def test_consorcio_completo_nao_avisa_do_pdf_sem_leitura_que_a_frc_dispensa(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """docs/adr/0017: com todas as notas esperadas anexadas, o rascunho que sobra fica fora sem pendencia. Enquanto falta
+    nota, ele pode ser a que falta: avisa."""
+    _, mid = consorcio14
+    test_frc._anexar(conn, usuario, mid, _texto, test_frc.NOTAS_FRC[1:])
+    _texto("rascunho sem numero")
+    notas.anexar_pdf(conn, usuario, mid, _pdf("RASCUNHO"), "rascunho.pdf")
+    ms = [dict(conn.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone())]
+    assert [x["nome"] for x in protocolo.notas_sem_leitura(conn, ms)] == ["rascunho.pdf"]
+    test_frc._anexar(conn, usuario, mid, _texto, test_frc.NOTAS_FRC[:1])
+    assert protocolo.notas_sem_leitura(conn, ms) == []

@@ -26,6 +26,8 @@ export type ItemEnvio = {
   // no item "notas": as notas das medicoes do envio que ainda nao tem o PDF anexado (as ja' ligadas a' medicao, com o
   // numero; sem nota ligada, uma linha sem numero)
   sem_pdf?: { numero: string | null; natureza: string; medicao_id: number; valor_centavos: number | null }[];
+  // e os PDFs de nota anexados que ficam fora do e-mail porque o numero nao foi lido nem digitado
+  sem_leitura?: { arquivo: string; natureza: string; medicao_id: number }[];
 };
 // `numero` nulo: o PDF anexado que a leitura nao entendeu e que nao esta' ligado a nenhuma nota; vale o nome do arquivo
 export type NotaEnvio = { numero: string | null; natureza: string; municipio?: string | null; arquivo?: string | null; valor_centavos: number | null };

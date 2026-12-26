@@ -49,6 +49,15 @@ describe("gruposDeAnexos", () => {
     expect(notas.linhas).toEqual([expect.objectContaining({ texto: "Nota 2318", apoio: "falta o PDF", estado: "falta", acao: { tipo: "notas" } })]);
   });
 
+  it("o PDF de nota sem leitura aparece como o que falta, com o nome do arquivo e o caminho para o passo Notas", () => {
+    const e = envio({ itens: [{ chave: "notas", rotulo: "Notas fiscais (2)", estado: "falta", sem_pdf: [],
+      sem_leitura: [{ arquivo: "NFS nova.pdf", natureza: "execucao", medicao_id: 10 }] }] });
+    const [notas] = gruposDeAnexos(e, null, null);
+    expect(notas.linhas.map(l => [l.texto, l.apoio ?? null, l.estado, l.acao?.tipo ?? null])).toEqual([
+      ["Nota 2318 · medição", "Cidade de Exemplo", "ok", null], ["Nota 2319 · reajuste", "Cidade de Exemplo", "ok", null],
+      ["NFS nova.pdf · medição", "sem leitura, fora do e-mail", "falta", "notas"]]);
+  });
+
   it("a FRC recusada trava (não é só falta) e a regularidade em dia diz o mês do arquivo", () => {
     const e = envio({ itens: [{ chave: "frc:10", rotulo: "FRC assinada", estado: "falta", bloqueia: true, detalhe: "FRC fora do cadastro", medicao_id: 10 },
       { chave: "regularidade:alfa", rotulo: "Regularidade mensal", estado: "ok", detalhe: "10/2026", entidade_id: 1 }] });
