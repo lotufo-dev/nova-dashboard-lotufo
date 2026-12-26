@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiErro } from "./api";
+import { ApiErro, type ProgressoDoEnvio } from "./api";
 import Espelho from "./Espelho";
 import { PassoEspelhos } from "./PassoEspelhos";
 import { ProvedorMensagens } from "./mensagemFlutuante";
@@ -13,6 +13,12 @@ vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api"
 // o passo mora dentro da Moldura, que traz o provedor da mensagem flutuante
 const montar = (el: ReactElement) => render(<ProvedorMensagens>{el}</ProvedorMensagens>);
 const MEDICAO = { id: 1, tipo: "execucao" };
+/** O próximo envio de arquivo fica pendente até o teste mandar: o andamento e a recusa. */
+function envioPendente() {
+  let andar!: (p: ProgressoDoEnvio) => void, recusar!: (e: unknown) => void;
+  apiForm.mockImplementationOnce((_c: string, _fd: FormData, aoProgresso: typeof andar) => new Promise((_ok, erro) => { andar = aoProgresso; recusar = erro; }));
+  return { anda: (p: ProgressoDoEnvio) => act(() => { andar(p); }), recusa: (e: unknown) => act(async () => { recusar(e); }) };
+}
 
 const REGRA = { situacao: "ativa", saidas: 4, entradas: [
   { chave: "medicao", rotulo: "Valor da medição", natureza: "medicao" },
@@ -309,6 +315,30 @@ describe("Espelho", () => {
     fireEvent.change(screen.getByLabelText(/Anexar evidência do órgão/), { target: { files: [arquivo] } });
     await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(1));
     expect(apiForm.mock.lastCall![0]).toBe("/api/medicoes/1/documentos");
+  });
+
+  it("anexar o que o órgão mandou: a porcentagem na ficha do arquivo; recusado, o motivo e tentar de novo com o mesmo", async () => {
+    api.mockResolvedValue({ regra: REGRA, espelhos: [ESPELHO] });
+    const envio = envioPendente();
+    const aoMudar = vi.fn();
+    montar(<Espelho contratoId={1} podeEditar aoMudar={aoMudar} medicao={MEDICAO} />);
+    const anexar = await screen.findByRole("button", { name: "Anexar o que o órgão mandou (PDF)" });
+    fireEvent.click(anexar);
+    fireEvent.change(screen.getByLabelText(/Anexar evidência do órgão/), { target: { files: [new File(["%PDF"], "oficio.pdf", { type: "application/pdf" })] } });
+    envio.anda({ enviados: 1024 * 1024, total: 4 * 1024 * 1024 });
+    expect(document.querySelector(".k-anexo-arquivo")!.textContent!.replace(/\s/g, " ")).toBe("oficio.pdfEnviando… 25% de 4,0 MB");
+    expect(anexar.getAttribute("aria-disabled")).toBe("true");
+    await envio.recusa(new ApiErro(415, "O PDF está protegido por senha"));
+    const recusada = screen.getByRole("alert");
+    expect(recusada.textContent).toContain("oficio.pdfO PDF está protegido por senha");
+    expect(aoMudar).not.toHaveBeenCalled();
+    apiForm.mockResolvedValueOnce({ documento_id: 50, repetido: false });
+    fireEvent.click(within(recusada).getByRole("button", { name: "Tentar novamente" }));
+    expect((await screen.findByText("Evidência do órgão anexada.")).closest(".k-toast")!.textContent).toContain("oficio.pdf em: 10ª Medição.");
+    expect(apiForm.mock.calls.map(c => [c[0], (c[1] as FormData).get("arquivo") as File].map(x => (x instanceof File ? x.name : x))))
+      .toEqual([["/api/medicoes/1/documentos", "oficio.pdf"], ["/api/medicoes/1/documentos", "oficio.pdf"]]);
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".k-anexo-arquivo")).toBeNull();
   });
 
   // rodada 1 do revisor da PR #236: "Reajuste da 10ª Medição" e' masculino; as frases nao levam artigo antes do titulo
@@ -768,6 +798,44 @@ describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
     fireEvent.change(janela.getByLabelText(/Justificativa/), { target: { value: "espelho emitido por fora" } });
     fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
     expect(await janela.findByText("A data do espelho não pode ser futura")).toBeTruthy();
+  });
+
+  it("o PDF que sobe: a porcentagem no botão e a barra; na recusa, o arquivo escolhido fica; fechada a janela, a recusa vai na mensagem", async () => {
+    api.mockResolvedValue({ regra: REGRA, espelhos: [] });
+    montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} medicao={COM_BOLETIM} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Espelho feito fora do sistema" }));
+    const janela = within(screen.getByRole("dialog", { name: "Espelho feito fora do sistema" }));
+    fireEvent.change(janela.getByLabelText(/Data do espelho/), { target: { value: "2026-08-12" } });
+    fireEvent.change(janela.getByLabelText(/Justificativa/), { target: { value: "espelho emitido por fora" } });
+    const pdf = janela.getByLabelText(/Arquivo do espelho/) as HTMLInputElement;
+    fireEvent.change(pdf, { target: { files: [new File(["%PDF-1.4"], "espelho.pdf", { type: "application/pdf" })] } });
+    let envio = envioPendente();
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    envio.anda({ enviados: 3, total: 10 });
+    expect(janela.getByRole("button", { name: "Enviando… 30%" }).getAttribute("aria-busy")).toBe("true");
+    expect(janela.getByRole("progressbar", { name: "Envio dos arquivos" }).getAttribute("aria-valuenow")).toBe("30");
+    await envio.recusa(new ApiErro(415, "O PDF está protegido por senha"));
+    expect(janela.getByRole("alert").textContent).toBe("O PDF está protegido por senha");
+    expect(pdf.files![0].name).toBe("espelho.pdf");
+    envio = envioPendente();
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    fireEvent.click(janela.getByRole("button", { name: "Cancelar" }));
+    await envio.recusa(new ApiErro(0, "Sem conexão com o servidor."));
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível enviar espelho.pdfSem conexão com o servidor.");
+  });
+
+  it("sem arquivo, o registro diz “Registrando…”, sem barra", async () => {
+    api.mockResolvedValue({ regra: REGRA, espelhos: [] });
+    montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} medicao={COM_BOLETIM} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Espelho feito fora do sistema" }));
+    const janela = within(screen.getByRole("dialog", { name: "Espelho feito fora do sistema" }));
+    fireEvent.change(janela.getByLabelText(/Data do espelho/), { target: { value: "2026-08-12" } });
+    fireEvent.change(janela.getByLabelText(/Justificativa/), { target: { value: "espelho emitido por fora" } });
+    const envio = envioPendente();
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    envio.anda({ enviados: 1, total: 1 });
+    expect(janela.getByRole("button", { name: "Registrando…" })).toBeTruthy();
+    expect(janela.queryByRole("progressbar")).toBeNull();
   });
 
   it("na obra sem regra de espelho ativa, o espelho feito fora é a saída do passo", async () => {
