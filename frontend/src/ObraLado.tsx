@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { destinoDoAviso, semObra } from "./Alertas";
-import { api } from "./api";
 import { ROTULO_DA_ACAO, secaoDoAto } from "./filaMedicoes";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
+import { useBloco } from "./leituraDaObra";
 import { Link } from "./Link";
 import type { EmpresaDoc } from "./matriz";
 import { tituloMedicao, type MedicaoBase } from "./medicao";
@@ -33,18 +33,6 @@ type Props = {
 // pagamento") e no Financeiro; o cartao diz quantas sao e leva a' aba (#1081).
 const ORDEM_QUEM: Record<string, number> = { lotufo: 0, faturamento: 2, orgao: 3 };
 const dias = (n: number) => `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia útil" : "dias úteis"}`;
-
-function useLer<T>(url: string | null, versao: number): { dados: T | null | undefined; recarregar: () => void } {
-  const [dados, setDados] = useState<T | null | undefined>(undefined);
-  const [vez, setVez] = useState(0);
-  useEffect(() => {
-    if (!url) { setDados(null); return; }
-    let vivo = true;
-    api<T>(url).then(d => { if (vivo) setDados(d); }).catch(() => { if (vivo) setDados(null); });
-    return () => { vivo = false; };
-  }, [url, versao, vez]);
-  return { dados, recarregar: () => { setDados(undefined); setVez(v => v + 1); } };
-}
 
 /** "aprovado abaixo do solicitado": o boletim veio menor que o pedido e ninguem aceitou a diferenca. */
 function abaixoDoPedido(m: Medicao | undefined): boolean {
@@ -180,7 +168,7 @@ function LinhaAviso({ a, hoje, ir }: { a: AvisoDaObra; hoje: string; ir: Ir }) {
 }
 
 function Avisos({ contratoId, versao, hoje, ir }: Pick<Props, "contratoId" | "versao" | "hoje" | "ir">) {
-  const { dados, recarregar } = useLer<{ avisos: AvisoDaObra[] }>("/api/inicio", versao);
+  const { dados, tentar } = useBloco<{ avisos: AvisoDaObra[] }>("/api/inicio", versao);
   const [todos, setTodos] = useState(false);
   const { nossos, doOrgao } = avisosDaLateral(dados?.avisos ?? [], contratoId);
   const n = nossos.length + doOrgao.length;
@@ -188,7 +176,7 @@ function Avisos({ contratoId, versao, hoje, ir }: Pick<Props, "contratoId" | "ve
   const vNossos = nossos.slice(0, corte), vOrgao = doOrgao.slice(0, Math.max(0, corte - vNossos.length));
   let corpo;
   if (dados === undefined) corpo = <Carregando rotulo="Carregando os avisos…" />;
-  else if (dados === null) corpo = <Falha variante="compacta" aoTentar={recarregar}>Não foi possível verificar os avisos.</Falha>;
+  else if (dados === null) corpo = <Falha variante="compacta" aoTentar={tentar.agora} tentando={tentar.emCurso}>Não foi possível verificar os avisos.</Falha>;
   else if (!n) corpo = <Vazio>Nenhum aviso.</Vazio>;
   else {
     corpo = (
@@ -218,9 +206,9 @@ function Avisos({ contratoId, versao, hoje, ir }: Pick<Props, "contratoId" | "ve
 }
 
 function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick<Props, "contratoId" | "podeEditar" | "versao" | "aoMudar" | "secao" | "ir">) {
-  const med = useLer<Checklist>(`/api/contratos/${contratoId}/checklist-protocolo`, versao);
-  const rea = useLer<Checklist>(`/api/contratos/${contratoId}/checklist-protocolo?natureza=reajuste`, versao);
-  const painel = useLer<{ empresas: EmpresaDoc[] }>(podeEditar ? "/api/documentos" : null, versao);
+  const med = useBloco<Checklist>(`/api/contratos/${contratoId}/checklist-protocolo`, versao);
+  const rea = useBloco<Checklist>(`/api/contratos/${contratoId}/checklist-protocolo?natureza=reajuste`, versao);
+  const painel = useBloco<{ empresas: EmpresaDoc[] }>(podeEditar ? "/api/documentos" : null, versao);
   const anexar = useRef<AnexarRef>(null);
   const [aviso, setAviso] = useState("");
   const faltam = documentosQueFaltam(med.dados ?? null, rea.dados ?? null);
@@ -230,7 +218,7 @@ function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick
   let corpo;
   if (med.dados === undefined || rea.dados === undefined) corpo = <Carregando rotulo="Verificando os documentos…" />;
   else if (med.dados === null && rea.dados === null) {
-    corpo = <Falha variante="compacta" aoTentar={() => { med.recarregar(); rea.recarregar(); }}>Não foi possível ler os documentos.</Falha>;
+    corpo = <Falha variante="compacta" aoTentar={med.tentar.agora} tentando={med.tentar.emCurso || rea.tentar.emCurso}>Não foi possível ler os documentos.</Falha>;
   } else {
     corpo = (
       <div className="k-pilha k-pilha--4">
@@ -283,7 +271,7 @@ function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick
       <div className="k-cartao__pe"><Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "contrato" }} secao="exigencias" ir={ir}>Ver exigências do órgão ›</Link></div>
       {podeEditar && empresas.length > 0 && (
         <JanelaAnexo ref={anexar} empresas={empresas}
-          aoGravar={async () => { med.recarregar(); rea.recarregar(); aoMudar(); }}
+          aoGravar={async () => aoMudar()}
           anunciar={setAviso} />
       )}
     </section>
@@ -326,7 +314,7 @@ function ProcessosNoSiga({ contratoId, processos, ir }: { contratoId: number; pr
 
 export default function ObraLado(props: Props) {
   const { contratoId, verSiga, versao } = props;
-  const siga = useLer<PainelSiga>(verSiga ? "/api/siga" : null, versao);
+  const siga = useBloco<PainelSiga>(verSiga ? "/api/siga" : null, versao);
   const processos = (siga.dados?.processos ?? []).filter(p => p.contrato_id === contratoId && !p.encerrado);
   return (
     <aside className="k-grade__lado k-pilha k-pilha--6" aria-label="Pendências da obra">

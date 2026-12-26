@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, ApiErro, mensagemDeErro } from "./api";
 import { baseDosValores, brl, contar } from "./formato";
+import { TentarJuntos, useBloco, useTentativa } from "./leituraDaObra";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
 import ObraContrato from "./ObraContrato";
@@ -110,7 +111,7 @@ function Faixa({ c, ficha, contratoId, ir }: { c: Cabecalho; ficha: Ficha | null
 }
 
 /** O cartao do alto: a identificacao, a fileira de numeros (na cota da Lotufo, em consorcio) e a faixa do prazo. */
-function Resumo({ c, ficha, contratoId, ir }: { c: Cabecalho; ficha: Ficha | null | undefined; contratoId: number; ir: Ir }) {
+function Resumo({ c, ficha, tentar, contratoId, ir }: { c: Cabecalho; ficha: Ficha | null | undefined; tentar: TentarBloco; contratoId: number; ir: Ir }) {
   const t = ficha?.topo;
   const cota = baseDosValores(c.percentual_lotufo_bp);
   const ident = [c.contratante ?? c.orgao, c.orgao !== c.contratante ? c.orgao : null, `Contrato ${c.instrumento}`].filter(Boolean).join(" · ");
@@ -166,7 +167,7 @@ function Resumo({ c, ficha, contratoId, ir }: { c: Cabecalho; ficha: Ficha | nul
       <div className="k-cartao__cabeca">
         <p className="k-apoio">{ident}{cota && <> · <strong className="k-texto--forte">Consórcio, participação da Lotufo {cota.replace("cota ", "")}</strong></>}</p>
       </div>
-      {ficha === null && <div className="k-cartao__corpo"><Falha variante="compacta">Não foi possível ler os números da obra.</Falha></div>}
+      {ficha === null && <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={tentar.agora} tentando={tentar.emCurso}>Não foi possível ler os números da obra.</Falha></div>}
       <div className="k-numeros__grade">{celulas}</div>
       <Faixa c={c} ficha={ficha} contratoId={contratoId} ir={ir} />
     </section>
@@ -175,30 +176,21 @@ function Resumo({ c, ficha, contratoId, ir }: { c: Cabecalho; ficha: Ficha | nul
 
 type Erro = { status: number; texto: string };
 
-/** Le um bloco da pagina: undefined lendo, null na falha. Rele quando a pagina muda (`versao`) ou quando a pessoa tenta de
- *  novo, e ai' so' ele: reler a pagina inteira dobrava a espera. */
-function useBloco<T>(url: string, versao: number): { dados: T | null | undefined; tentar: TentarBloco } {
-  const [dados, setDados] = useState<T | null | undefined>(undefined);
-  const [vez, setVez] = useState(0);
-  const [emCurso, setEmCurso] = useState(false);
-  useEffect(() => {
-    let vivo = true;
-    api<T>(url).then(d => { if (vivo) setDados(d); }).catch(() => { if (vivo) setDados(null); })
-      .finally(() => { if (vivo) setEmCurso(false); });
-    return () => { vivo = false; };
-  }, [url, versao, vez]);
-  return { dados, tentar: { emCurso, agora: () => { setEmCurso(true); setVez(v => v + 1); } } };
+type PropsDaObra = { contratoId: number; usuario: Usuario; aba: AbaObra; busca: Busca; secao?: string; ir: Ir };
+
+export default function ObraPagina(props: PropsDaObra) {
+  return <TentarJuntos><Obra {...props} /></TentarJuntos>;
 }
 
-export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir }: {
-  contratoId: number; usuario: Usuario; aba: AbaObra; busca: Busca; secao?: string; ir: Ir;
-}) {
+function Obra({ contratoId, usuario, aba, busca, secao, ir }: PropsDaObra) {
   const [c, setC] = useState<Cabecalho | null>(null);
   const [erro, setErro] = useState<Erro | null>(null);
-  const [ficha, setFicha] = useState<Ficha | null | undefined>(undefined);
   // o que um ato na pagina muda (medicao nova, resposta do orgao, documento anexado) relê os cartoes que dependem dele
   const [versao, setVersao] = useState(0);
   const [tentativa, setTentativa] = useState(0);
+  const semCabecalho = useRef(false);
+  const { vez, tentar } = useTentativa();
+  useEffect(() => { if (semCabecalho.current) setTentativa(n => n + 1); }, [vez]);
   const mudou = useCallback(() => setVersao(v => v + 1), []);
   const podeEditar = usuario.perfil === "engenharia" || usuario.perfil === "admin";
   const atual: AbaDaPagina = aba === "prazos" || aba === "reajuste" ? "prazos" : aba === "contrato" ? "contrato" : "medicoes";
@@ -207,18 +199,12 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
     let vivo = true;
     setErro(null);
     api<Cabecalho>(`/api/contratos/${contratoId}/cabecalho`)
-      .then(d => { if (vivo) setC(d); })
-      .catch(e => { if (vivo) setErro({ status: e instanceof ApiErro ? e.status : 0, texto: mensagemDeErro(e) }); });
+      .then(d => { if (vivo) { semCabecalho.current = false; setC(d); } })
+      .catch(e => { if (vivo) { semCabecalho.current = true; setErro({ status: e instanceof ApiErro ? e.status : 0, texto: mensagemDeErro(e) }); } });
     return () => { vivo = false; };
   }, [contratoId, versao, tentativa]);
 
-  useEffect(() => {
-    let vivo = true;
-    api<Ficha>(`/api/contratos/${contratoId}/ficha`)
-      .then(d => { if (vivo) setFicha(d); })
-      .catch(() => { if (vivo) setFicha(null); });
-    return () => { vivo = false; };
-  }, [contratoId, versao]);
+  const { dados: ficha, tentar: tentarFicha } = useBloco<Ficha>(`/api/contratos/${contratoId}/ficha`, versao);
 
   // a lista de medicoes serve a aba Medicoes e a lateral (selo "aprovado abaixo do solicitado", competencia nao iniciada)
   const { dados: medicoes, tentar: tentarMedicoes } = useBloco<Medicao[]>(`/api/contratos/${contratoId}/medicoes`, versao);
@@ -259,7 +245,7 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
       <>
         <CabecaPagina caminho={caminho} ir={ir} titulo="Obra" />
         <div className="k-cartao">
-          <Falha variante="corpo" titulo="Não foi possível abrir a obra" aoTentar={() => setTentativa(n => n + 1)}>{erro.texto}</Falha>
+          <Falha variante="corpo" titulo="Não foi possível abrir a obra" aoTentar={tentar}>{erro.texto}</Falha>
         </div>
       </>
     );
@@ -283,7 +269,7 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
       <CabecaPagina caminho={caminho} ir={ir}
         titulo={<>{numero && <span className="k-cabeca-pagina__complemento">{numero} ·</span>}{numero ? " " : ""}{nome}</>}
         acoes={situacao ? <Selo tom={situacao.tom}>{situacao.texto}</Selo> : undefined} />
-      <Resumo c={c} ficha={ficha} contratoId={contratoId} ir={ir} />
+      <Resumo c={c} ficha={ficha} tentar={tentarFicha} contratoId={contratoId} ir={ir} />
       <div className="k-grade k-grade--principal ob-grade">
         <ObraLado c={c} contratoId={contratoId} podeEditar={podeEditar} verSiga={pode(usuario, "ver_siga")} ficha={ficha}
           medicoes={medicoes} andamento={andamento} tentarAndamento={tentarAndamento} versao={versao} aoMudar={mudou} secao={secao} hoje={hoje} ir={ir} />
