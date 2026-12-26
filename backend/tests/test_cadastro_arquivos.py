@@ -1665,3 +1665,14 @@ def test_duas_correcoes_do_mesmo_termo_avisam_e_nao_travam_o_cadastro(tmp_path):
     assert ["o valor de ta-03" in dois[0], "o fim da execução de ta-03" in dois[1]] == [True, True]
     # corrigida a ultima, o aviso sai
     assert avisos(ta, r1, r2, {**ta, "chave": "ta-03-ret3", "corrige": "ta-03-ret2", "delta_valor": "900,07"}) == []
+
+
+def test_correcao_de_outra_natureza_com_outro_numero_avisa_que_os_dois_valores_contam(tmp_path):
+    ta = {"chave": "ta-03", "tipo": "aditivo_valor", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "500,01",
+          "natureza": "execucao"}
+    corr = {**ta, "chave": "ta-03-ret", "corrige": "ta-03", "natureza": "reajuste"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "os dois valores contam" in a]
+    assert avisos(ta, corr) == []
+    assert len(avisos(ta, {**corr, "numero": "TA 4"})) == 1

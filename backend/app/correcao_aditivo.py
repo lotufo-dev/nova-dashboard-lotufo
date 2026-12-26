@@ -18,10 +18,17 @@ def traz(a: dict, campo: str) -> bool:
     return bool(a[campo])
 
 
+def mesmo_numero(x: dict, y: dict) -> bool:
+    """O mesmo termo, lancado de novo para acertar a digitacao. Sem numero nao se sabe."""
+    numero = str(x["numero"] or "").strip()
+    return bool(numero) and numero == str(y["numero"] or "").strip()
+
+
 def substitui(x: dict, y: dict, campo: str) -> bool:
-    """A correcao `x` pode ficar no lugar de `y` neste campo. A data, sempre; o valor, dentro da mesma natureza (o de
-    reajuste por outro de reajuste, o de execucao ou sem classificacao por outro de execucao)."""
-    return campo != VALOR or (x["natureza"] == "reajuste") == (y["natureza"] == "reajuste")
+    """A correcao `x` pode ficar no lugar de `y` neste campo. A data, sempre. O valor, dentro da mesma natureza (o de
+    reajuste por outro de reajuste, o de execucao ou sem classificacao por outro de execucao) e, entre naturezas, so'
+    com o mesmo numero: e' o mesmo termo, com a natureza acertada. Com numero proprio sao dois termos (issue #458)."""
+    return (campo != VALOR or (x["natureza"] == "reajuste") == (y["natureza"] == "reajuste") or mesmo_numero(x, y))
 
 
 def resolver(linhas: list[dict]) -> tuple[list[set], list[dict]]:
@@ -71,6 +78,14 @@ def resolver(linhas: list[dict]) -> tuple[list[set], list[dict]]:
             if campo not in sai[i]:
                 vivos.append(i)
     return sai, [c for c in conflitos if c["campo"] not in sai[c["novo"]]]
+
+
+def valores_que_somam(linhas: list[dict], sai: list[set]) -> list[tuple[int, int]]:
+    """(correcao, corrigido) que trazem valor e contam os dois: a natureza mudou e o numero nao e' o mesmo."""
+    por_chave = {a["chave_cadastro"]: i for i, a in enumerate(linhas) if a["chave_cadastro"]}
+    return [(i, j) for i, x in enumerate(linhas) if (j := por_chave.get(x["corrige_chave"])) is not None
+            and traz(x, VALOR) and traz(linhas[j], VALOR) and not {VALOR} & (sai[i] | sai[j])
+            and not substitui(x, linhas[j], VALOR)]
 
 
 def recusa(linhas: list[dict], c: dict) -> str:

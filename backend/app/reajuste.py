@@ -98,15 +98,18 @@ def aditivo_de_reajuste(a: str, com_corrigido: bool = False) -> str:
 
     Issue #409 (migracao 059): aditivo corrigido por outro aditivo de reajuste (`corrige_chave` do corretor) nao vale,
     como o apostilamento corrigido por outro apostilamento de reajuste (`_termo_vale`); numa cadeia (TA3 corrige TA2,
-    que corrige TA1) so' o ultimo vale. O aditivo de prazo ou de execucao que corrige um de reajuste nao o tira (corrige
-    outra coisa nele). `com_corrigido`: o aditivo de reajuste mesmo que corrigido (o aplicar, para achar o pleito que
+    que corrige TA1) so' o ultimo vale. O aditivo de prazo que corrige um de reajuste nao o tira (corrige outra coisa nele), nem o de
+    execucao com numero proprio; o de execucao com o mesmo numero tira: e' o mesmo termo, com a natureza acertada
+    (`correcao_aditivo.substitui`, a mesma regra no vigente do contrato). `com_corrigido`: o aditivo de reajuste mesmo que corrigido (o aplicar, para achar o pleito que
     o corrigido atendia)."""
     sql = (f"{a}.status='assinado' AND {a}.cancelado_em IS NULL AND {a}.natureza='reajuste' "
            f"AND {a}.tipo IN ('valor','misto') AND {a}.delta_valor_centavos <> 0 AND {a}.data_assinatura IS NOT NULL")
     if com_corrigido:
         return sql
     return (f"{sql} AND NOT EXISTS (SELECT 1 FROM aditivos x WHERE x.contrato_id = {a}.contrato_id "
-            f"AND x.corrige_chave = {a}.chave_cadastro AND {aditivo_de_reajuste('x', com_corrigido=True)})")
+            f"AND x.corrige_chave = {a}.chave_cadastro AND x.status='assinado' AND x.cancelado_em IS NULL "
+            f"AND x.delta_valor_centavos <> 0 AND (x.natureza='reajuste' "
+            f"OR (TRIM(COALESCE(x.numero, '')) <> '' AND TRIM(x.numero) = TRIM({a}.numero))))")
 
 
 def ciclo_do_aditivo(mes_base: str, data_assinatura: str) -> int | None:
@@ -193,12 +196,29 @@ def _termo_do_pedido(conn, contrato_id: int, pleito: dict, unica: bool) -> dict 
     return None
 
 
+def aditivos_que_perderam_o_reajuste(conn, contrato_id: int) -> list[str]:
+    """As chaves dos aditivos de reajuste (a cadeia inteira de correcoes) cujo ultimo elo outro aditivo corrigiu para
+    fora do reajuste: o termo era de execucao. Nenhum deles fecha ciclo nem atende pleito."""
+    corrige = dict(conn.execute(f"SELECT a.chave_cadastro, a.corrige_chave FROM aditivos a WHERE a.contrato_id=? AND "
+                                f"a.chave_cadastro IS NOT NULL AND {aditivo_de_reajuste('a', com_corrigido=True)}",
+                                (contrato_id,)).fetchall())
+    valem = {r[0] for r in conn.execute(f"SELECT a.chave_cadastro FROM aditivos a WHERE a.contrato_id=? "
+                                        f"AND {aditivo_de_reajuste('a')}", (contrato_id,))}
+    out: list[str] = []
+    for k in sorted(set(corrige) - valem - set(corrige.values())):
+        while k in corrige and k not in out:
+            out.append(k)
+            k = corrige[k]
+    return out
+
+
 def termos_de_reajuste(conn, contrato_id: int, unica: str | None) -> tuple[dict, dict]:
     """Issue #453: os apostilamentos e os aditivos de reajuste de cada cadeia de `corrige` (so' dentro da mesma tabela,
     #442), como chave -> (data-base, ciclo, data, ultimo elo). Data-base, ciclo e data sao os do ultimo elo, o que vale;
     a data e' a do termo mais antigo da cadeia no mesmo ciclo e data-base, a mesma que escolhe o pleito no `cadastro
     aplicar` (#414, #409). O elo corrigido aparece com os valores do ultimo elo, para quem o achar ligado a um pleito.
-    Cadeia cujo ultimo elo nao tem base ou ciclo determinavel fica de fora. `unica`: a data-base unica do contrato."""
+    Cadeia cujo ultimo elo nao tem base ou ciclo determinavel, ou deixou de valer (`aditivos_que_perderam_o_reajuste`),
+    fica de fora. `unica`: a data-base unica do contrato."""
     def montar(todos, corrige_de, alvo_de, data_de) -> dict:
         corretor = {corrige_de(r): k for k, r in todos.items() if corrige_de(r) in todos}
         out = {}
@@ -224,6 +244,8 @@ def termos_de_reajuste(conn, contrato_id: int, unica: str | None) -> tuple[dict,
     ads = {r["chave_cadastro"]: dict(r) for r in conn.execute(
         f"SELECT * FROM aditivos a WHERE a.contrato_id=? AND a.chave_cadastro IS NOT NULL "
         f"AND {aditivo_de_reajuste('a', com_corrigido=True)}", (contrato_id,))}
+    for chave in aditivos_que_perderam_o_reajuste(conn, contrato_id):
+        ads.pop(chave)
     return (montar(aps, lambda r: r["dados"].get("corrige"),
                    lambda r: (base_do_termo(r["dados"], r["data_base_mes"], unica),
                               ciclo_do_apostilamento(r["dados"], r["data"])),

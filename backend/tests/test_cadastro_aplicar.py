@@ -2847,3 +2847,56 @@ def test_segunda_correcao_de_prazo_do_mesmo_termo_e_recusada_e_a_ja_aplicada_val
     assert contratos_mod.vigente(conn, 1)["execucao_fim_vigente"] == "2027-03-30"
     texto = prazos.historico_texto(conn, 1)
     assert "30/03/2027" in texto and "30/04/2027" not in texto and "2028" not in texto
+
+
+# --- a natureza errada se corrige com um termo novo de mesmo numero --------------------------------------------------
+
+def test_termo_de_execucao_que_era_reajuste_conta_uma_vez_so(conn):
+    original = 1_000_000_01
+    contrato = {"valor_original_centavos": original, "percentual_direito_bp": 3333, "pleitos_anteriores": [PLEITO_2026]}
+    errado = {**TA_REAJ, "natureza": "execucao"}
+    certo = {**TA_REAJ, "chave": "ta-08-ret", "corrige": "ta-08", "data": "2026-07-25"}     # data anterior, de proposito
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado], **contrato))
+    assert _ligacoes(conn) == {"CT-122-LT-2026": None}
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo], **contrato))
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_vigente_centavos"], v["valor_vigente_execucao_centavos"], v["valor_reajuste_centavos"]) == (
+        original + 100_01, original, 100_01)
+    assert v["cota_vigente_centavos"] == 333_333_34        # 1.000.100,02 x 33,33% = 333.333,336...
+    assert _retratos(conn)["ta-08-ret"] == (original, original + 100_01)
+    assert _ligacoes(conn) == {"CT-122-LT-2026": "ta-08-ret"}
+
+
+@pytest.mark.parametrize("de_uma_vez", [False, True])
+def test_termo_de_reajuste_que_era_execucao_sai_do_reajuste_e_solta_o_pleito(conn, de_uma_vez):
+    import datetime
+    original = _contrato()["valor_original_centavos"]
+    certo = {**TA_REAJ, "chave": "ta-08-ret", "corrige": "ta-08", "natureza": "execucao"}
+    if not de_uma_vez:
+        cadastro_aplicar.aplicar(conn, 1, _inst([TA_REAJ], pleitos_anteriores=[PLEITO_2026]))
+        assert _ligacoes(conn) == {"CT-122-LT-2026": "ta-08"}
+    r = cadastro_aplicar.aplicar(conn, 1, _inst([TA_REAJ, certo], pleitos_anteriores=[PLEITO_2026]))
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_vigente_execucao_centavos"], v["valor_reajuste_centavos"]) == (original + 100_01, 0)
+    assert _ligacoes(conn) == {"CT-122-LT-2026": None}
+    assert any("não concede mais o reajuste" in a for a in r["pleitos"]["alterados"]) is not de_uma_vez
+    assert reajuste_mod.aditivos_de_reajuste(conn, 1) == []
+    ciclo = reajuste_mod.ciclos(conn, 1, datetime.date(2026, 10, 20))[0]
+    assert ciclo["apostilamento"] is None and ciclo["situacao"] == "reemitir"     # e' aditivo de execucao, depois do pleito
+    # o termo que concede de verdade fica com o pleito na mesma aplicacao, e a segunda e' igual
+    cad = _inst([TA_REAJ, certo, AP_COMP], pleitos_anteriores=[PLEITO_2026])
+    cadastro_aplicar.aplicar(conn, 1, cad)
+    assert _ligacoes(conn) == {"CT-122-LT-2026": "ap-11"}
+    assert cadastro_aplicar.aplicar(conn, 1, cad)["pleitos"]["alterados"] == []
+
+
+def test_cadeia_de_reajuste_corrigida_para_execucao_sai_inteira(conn):
+    original = _contrato()["valor_original_centavos"]
+    um = {**TA_REAJ, "chave": "ta-08-ret", "corrige": "ta-08", "delta_valor_centavos": 7_03}
+    dois = {**um, "chave": "ta-08-ret2", "corrige": "ta-08-ret", "natureza": "execucao", "delta_valor_centavos": 5_01}
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_REAJ, um], pleitos_anteriores=[PLEITO_2026]))
+    assert _ligacoes(conn) == {"CT-122-LT-2026": "ta-08-ret"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_REAJ, um, dois], pleitos_anteriores=[PLEITO_2026]))
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_vigente_execucao_centavos"], v["valor_reajuste_centavos"]) == (original + 5_01, 0)
+    assert _ligacoes(conn) == {"CT-122-LT-2026": None}

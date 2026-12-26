@@ -465,6 +465,7 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
             rel["contratos"]["iguais"] += 1
     _instrumentos(conn, usuario_id, cid, c, rel["instrumentos"])
     _pleitos_anteriores(conn, usuario_id, cid, c, rel["pleitos"], rel["avisos"])
+    _soltar_pleitos_sem_reajuste(conn, usuario_id, cid, c, rel["pleitos"])
     _apostilamentos_de_reajuste(conn, usuario_id, cid, c, rel["pleitos"], rel["avisos"])
     _aditivos_de_reajuste(conn, usuario_id, cid, c, rel["pleitos"], rel["avisos"])
     _cronograma(conn, usuario_id, cid, c, rel["cronograma"], rel["avisos"])
@@ -797,6 +798,19 @@ def _ultimo_pleito_ate(conn, contrato_id, base, ciclo, data):
                         "AND tipo='reajuste' AND data_base_mes=? AND ciclo=? AND situacao='enviado' "
                         "AND date(enviado_em) <= date(?) ORDER BY enviado_em DESC, id DESC LIMIT 1",
                         (contrato_id, base, ciclo, data)).fetchone()
+
+
+def _soltar_pleitos_sem_reajuste(conn, usuario_id, contrato_id, c, rel) -> None:
+    """O aditivo de reajuste corrigido para fora do reajuste nao atende pleito: a ligacao sai, auditada, antes de os
+    termos que valem procurarem o pleito deles."""
+    for chave in reajuste.aditivos_que_perderam_o_reajuste(conn, contrato_id):
+        for p in conn.execute("SELECT id, numero_oficio FROM pleitos WHERE contrato_id=? AND tipo='reajuste' "
+                              "AND instrumento_chave=? ORDER BY id", (contrato_id, chave)).fetchall():
+            conn.execute("UPDATE pleitos SET instrumento_chave=NULL WHERE id=?", (p["id"],))
+            auditoria.registrar(conn, usuario_id, "cadastro.pleito_atendido", "pleito", p["id"],
+                                {"instrumento_chave": chave}, {"instrumento_chave": None})
+            rel["alterados"].append(f"{c['nome_curto']}/reajuste {p['numero_oficio']}: sem termo ({chave} foi "
+                                    "corrigido e não concede mais o reajuste)")
 
 
 def _apostilamentos_de_reajuste(conn, usuario_id, contrato_id, c, rel, avisos) -> None:
@@ -1136,8 +1150,8 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel) -> None:
     ordenados = [inst for _, inst in sorted(enumerate(c["instrumentos"]), key=lambda par: (par[1]["data"], par[0]))]
     # Issue #410 (gate Sol, rodada 2, PR #452): a correcao de valor vem depois do termo que corrige, mesmo
     # com data anterior; o retrato dela tira o corrigido do vigente, que tem de estar gravado. Entre os demais, a data.
-    # Issue #458: so' espera o alvo que `_aditivo` desconta (com valor e da mesma natureza, o criterio de
-    # `correcao_aditivo.substitui`); o de outra natureza nao sai do vigente, e a correcao segue a data.
+    # Issue #458: so' espera o alvo que `_aditivo` desconta (com valor, pelo criterio de
+    # `correcao_aditivo.substitui`); o que nao sai do vigente nao segura a correcao, que segue a data.
     por_chave, feitos, fila = {i["chave"]: i for i in ordenados}, set(), []
 
     def como_linha(i) -> dict:
@@ -1243,7 +1257,7 @@ def _aditivo(conn, usuario_id, contrato_id, inst, rotulo, rel) -> None:
     if ja["natureza"] is not None and ja["natureza"] != novo["natureza"]:
         raise ValueError(f"{rotulo}: instrumento já aplicado não pode ser alterado "
                          f"(natureza: {ja['natureza']!r} → {novo['natureza']!r}); registre um instrumento novo "
-                         "com `corrige`")
+                         "com `corrige` e o mesmo número")
     campos = {k: novo[k] for k in ("numero", "objeto", "forma", "ordinal", "natureza")}
     # base e ciclo do aditivo de reajuste (migracao 058): como a natureza, o NULL (aplicado antes da 058, ou sem
     # declaracao) aceita o primeiro valor, auditado, e trava depois. A base guardada so' muda por declaracao diferente

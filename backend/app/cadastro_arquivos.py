@@ -890,7 +890,12 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
     # de todas as obras. A que ainda nao foi gravada, o aplicar recusa.
     aditivos = [correcao_aditivo.do_cadastro(i, TIPOS_ADITIVO[i["tipo"]])
                 for i in sorted(c["instrumentos"], key=lambda i: str(i["data"])) if i["tipo"] in TIPOS_ADITIVO]
-    for conflito in correcao_aditivo.resolver(aditivos)[1]:
+    sai, conflitos = correcao_aditivo.resolver(aditivos)
+    for i, j in correcao_aditivo.valores_que_somam(aditivos, sai):
+        x, y = aditivos[i]["chave_cadastro"], aditivos[j]["chave_cadastro"]
+        avisos.append(f"{c['nome_curto']}: {x} corrige {y} com outra natureza e outro número: os dois valores contam no "
+                      f"contrato. Se {x} é o mesmo termo com a natureza certa, repita o número de {y}")
+    for conflito in conflitos:
         x, y = aditivos[conflito["novo"]], aditivos[conflito["outro"]]
         recusado = (conflito["campo"] == correcao_aditivo.VALOR and x["natureza"] == y["natureza"] == "reajuste"
                     and x["corrige_chave"] == y["corrige_chave"])
