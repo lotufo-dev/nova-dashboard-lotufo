@@ -54,8 +54,11 @@
 .doc-resultado__item .k-icone { margin-top: 2px; }
 .doc-resultado__item > span { color: var(--ta-cinza-700); }
 
-/* O selo que e' link (Anexada abre o PDF) sem o sublinhado do <a>; o kit so' sublinha no passar. */
+/* O selo que e' link (Anexada baixa o PDF): a cor do selo, sem a do link ao passar. Baixando, o texto e' 16 px mais largo:
+   entra no vao da celula, e as colunas ao lado nao andam. */
 .doc-abas a.k-selo { text-decoration: none; }
+.doc-abas a.k-selo--bom { color: var(--k-verde-700); }
+.doc-linha-reg a.k-selo[aria-busy="true"] { margin-right: calc(-1 * var(--k-espaco-4)); }
 
 /* Abas a 390 px: abaixo de 420 px as abas ficam mais justas para as tres caberem com os contadores sem rolar. */
 @media (max-width: 419px) {
