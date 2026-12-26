@@ -19,6 +19,9 @@ Decidimos cinco coisas.
    abrem o Mês das medições, onde aparece o mesmo número (`resumo_medicoes._protocolado_ate`, na mesma altura). A
    troca do Protocolado para `fechamento.protocolado_das_competencias` mexe no número e na referência da variação e
    fica para uma mudança própria, com a segunda revisão (`docs/backlog.md`).
+   Desde 26/12/2026 o Protocolado também abre o Fechamento do mês, como no protótipo aprovado, e a fileira diz "Valores
+   na participação da Lotufo". O Mês não mostra o mesmo número: é no valor integral (`docs/adr/0024`), e nele a medição
+   recebida sai do Protocolado. As obras protocoladas continuam abrindo o Mês, e o cartão diz que as recebidas contam.
 3. **Cada ato leva à página onde ele se faz, já no passo.** As janelas do protótipo dentro da Início (registrar envio
    externo com Desfazer, anexar o PDF da nota, emitir certidão, registrar a resposta do pedido de prorrogação) não
    foram feitas aqui: o botão abre a medição no passo, a obra ou Documentos, onde o mesmo ato já existe. A diretoria lê

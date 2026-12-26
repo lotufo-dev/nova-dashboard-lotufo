@@ -183,10 +183,13 @@ function CartaoTabelaCarregando({ titulo, colunas }: { titulo: string; colunas: 
   );
 }
 
+// a base dos dois valores do alto; as Medicoes ficam no valor integral (docs/adr/0024)
+const BASE_DOS_VALORES = "Valores na participação da Lotufo";
+
 /** Os tres numeros do mes em esqueleto, nos rotulos sem o mes (ele vem com o painel). */
 function NumerosCarregando() {
   return (
-    <Numeros rotulo="Números do mês">
+    <Numeros rotulo="Números do mês" base={BASE_DOS_VALORES}>
       {["Medido", "Protocolado", "Obras com a medição protocolada"].map(r => <CartaoNumero key={r} solto={false} carregando rotulo={r} valor="" />)}
     </Numeros>
   );
@@ -199,10 +202,10 @@ function NumerosDoMes({ p, ir }: { p: PainelInicio; ir: Ir }) {
   const o = p.obras;
   const pct = o.ativas > 0 ? Math.round((o.protocoladas / o.ativas) * 100) : 0;
   return (
-    <Numeros rotulo={`Números de ${mes}`}>
+    <Numeros rotulo={`Números de ${mes}`} base={BASE_DOS_VALORES}>
       <CartaoNumero solto={false} rotulo={`Medido de ${mes}`} valor={<NumeroQueConta valor={p.medido.valor_centavos} formatar={brl} chave="inicio-medido" />} para={{ tela: "financeiro", aba: "fechamento" }} busca={{ mes: p.competencia }} ir={ir}
         apoio={<Variacao atual={p.medido.valor_centavos} referencia={p.medido.anterior} competencia={p.competencia} />} />
-      <CartaoNumero solto={false} rotulo={`Protocolado de ${mes}`} valor={<NumeroQueConta valor={p.protocolado.valor_centavos} formatar={brl} chave="inicio-protocolado" />} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}
+      <CartaoNumero solto={false} rotulo={`Protocolado de ${mes}`} valor={<NumeroQueConta valor={p.protocolado.valor_centavos} formatar={brl} chave="inicio-protocolado" />} para={{ tela: "financeiro", aba: "fechamento" }} busca={{ mes: p.competencia }} ir={ir}
         apoio={<Variacao atual={p.protocolado.valor_centavos} referencia={p.protocolado.anterior} competencia={p.competencia} ate={p.protocolado.anterior?.ate} />} />
       <CartaoNumero solto={false} rotulo={`Obras com a medição de ${mes} protocolada`} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}
         valor={<>{o.protocoladas.toLocaleString("pt-BR")} <span className="k-numero__unidade">de {o.ativas.toLocaleString("pt-BR")} obras</span></>}
@@ -211,7 +214,7 @@ function NumerosDoMes({ p, ir }: { p: PainelInicio; ir: Ir }) {
             aria-valuemin={0} aria-valuemax={o.ativas}>
             <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ width: `${pct}%` }} /></span>
           </span>
-          <span className="k-numero__apoio">na etapa Protocolado · de {o.ativas.toLocaleString("pt-BR")} obras ativas</span>
+          <span className="k-numero__apoio">protocoladas ou já recebidas · de {o.ativas.toLocaleString("pt-BR")} obras ativas</span>
         </>} />
     </Numeros>
   );

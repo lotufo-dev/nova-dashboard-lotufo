@@ -173,8 +173,13 @@ describe("Início no kit", () => {
     expect(limpo(screen.getByRole("link", { name: /Protocolado de outubro/ }))).toContain("sobre setembro até 30/10");
     const obras = screen.getByRole("link", { name: /Obras com a medição de outubro protocolada/ });
     expect(limpo(obras)).toContain("14 de 22 obras");
-    // o protocolado e as obras abrem no Mês das medições, onde o mesmo número aparece; o medido, no Fechamento do mês
-    expect(screen.getByRole("link", { name: /Protocolado de outubro/ }).getAttribute("href")).toBe("/medicoes/mes?competencia=2026-10");
+    // a base dos valores vai escrita uma vez, no alto dos números
+    expect(limpo(regiao(/^Números de outubro/))).toContain("Valores na participação da Lotufo");
+    // os dois valores abrem o Fechamento do mês, na mesma participação; o Mês das medições é no valor integral, e nele a
+    // medição já recebida sai do Protocolado. As obras abrem o Mês, e o apoio diz que as recebidas contam
+    expect(screen.getByRole("link", { name: /Protocolado de outubro/ }).getAttribute("href")).toBe("/financeiro/fechamento?mes=2026-10");
+    expect(obras.getAttribute("href")).toBe("/medicoes/mes?competencia=2026-10");
+    expect(limpo(obras)).toContain("protocoladas ou já recebidas · de 22 obras ativas");
     expect(numeros.getAttribute("href")).toBe("/financeiro/fechamento?mes=2026-10");
     fireEvent.click(numeros);
     expect(ir.mock.calls[0][0]).toEqual({ tela: "financeiro", aba: "fechamento" });
