@@ -789,3 +789,21 @@ def test_devolucao_da_nota_lida_depois_do_registro_do_novo_envio_nao_avisa(api, 
     _rodada()
     _lida_em("001", "2026-11-10 13:10:00")
     assert _devolvidas(cl, cid)[mid] is None
+
+
+def test_mensagem_de_colega_na_conversa_nao_conta_como_reenvio_da_nota(api, tmp_path):
+    """O "ok" do colega em copia apaga o aviso, como qualquer mensagem da empresa, mas nao mandou a nota: a cobranca que um
+    mes depois volta do mesmo endereco diz que ele nunca a recebeu."""
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO], ["faturamento@lotufo.com"])
+    _enviada_em(mid, "2026-11-10 13:00:00")
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1", em="2026-11-10T13:00:20Z")
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="002", de="faturamento@lotufo.com", assunto="RES: nota fiscal",
+                       recebida_em="2026-11-10T13:30:00Z", texto="Ok, obrigado.")
+    _rodada()
+    assert _devolvidas(cl, cid)[mid] is None
+    _mandou_pelo_outlook(tmp_path, "003", "2026-12-10T14:00:00Z", "RES: nota fiscal")
+    _aviso_do_servidor(tmp_path, "004", "2026-12-10T14:00:20Z", "Não entregue: RES: nota fiscal",
+                       f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 552 5.2.2")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) == (PROTOCOLO, False)

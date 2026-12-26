@@ -757,7 +757,8 @@ def _devolucoes_da_nota(avisos: list[tuple], saidas: list[float], envio, externo
     """Dos avisos de nao entregue da conversa, [(quando, assunto, enderecos)] em ordem, os que falam da nota: [(quando,
     enderecos)]. Os outros sao de mensagem posterior (cobranca, encaminhamento), e a nota chegou. Fala da nota o que
     repete o assunto dela ou, sem dizer o assunto, volta no prazo do envio. Depois que ela voltou, a primeira das
-    `saidas` seguintes e' o reenvio: o que volta no prazo dele, de quem ainda nao recebeu, tambem conta."""
+    `saidas` seguintes (mensagem de quem enviou a nota, ou o novo envio registrado por fora) e' o reenvio: o que volta no
+    prazo dele, de quem ainda nao recebeu, tambem conta."""
     from app.planilha_envio import _PREFIXO_RESPOSTA
     sem_a_nota: set[str] = set()
     da_nota: list[tuple] = []
@@ -807,13 +808,14 @@ def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
             "julianday(r.criado_em) AS lida FROM medicao_respostas_orgao r "
             "JOIN envios x ON x.id=r.envio_id WHERE x.conversa_id=? ORDER BY em, r.id",
             (e["conversa_id"],)).fetchall()
-        na_conversa = [r[0] for r in conn.execute(
-            "SELECT julianday(p.enviada_em) FROM medicao_mensagens_proprias p WHERE p.conversa_id=? "
-            f"AND {_DE_FORA_DO_SISTEMA} AND julianday(p.enviada_em) IS NOT NULL", (e["conversa_id"],))]
+        na_conversa = conn.execute(
+            "SELECT julianday(p.enviada_em) AS em, p.remetente FROM medicao_mensagens_proprias p WHERE p.conversa_id=? "
+            f"AND {_DE_FORA_DO_SISTEMA} AND julianday(p.enviada_em) IS NOT NULL", (e["conversa_id"],)).fetchall()
         por_fora = [r[0] for r in conn.execute(
             "SELECT julianday(criado_em) FROM medicao_protocolos WHERE medicao_id=? AND etapa='nota' AND protocolo_id IS NULL "
             "AND desfeita_em IS NULL AND julianday(criado_em) IS NOT NULL", (e["medicao_id"],))]
-        saidas = sorted(na_conversa + por_fora)
+        # a devolucao que esta' na caixa de quem enviou a nota so' pode ser de mensagem dela: a de um colega nao e' o reenvio
+        saidas = sorted([*(r["em"] for r in na_conversa if r["remetente"] == (e["remetente"] or "").lower()), *por_fora])
         avisos = []
         for r in respostas:
             if correio.tipo_do_aviso(r["remetente"], r["assunto"]) != "nao_entregue":
@@ -827,7 +829,7 @@ def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
         # saiu de novo: so' contam os avisos de depois. O registro do novo envio feito entre o reenvio pela conversa e a
         # leitura da devolucao dele e' o desse reenvio: a devolucao, que ninguem tinha visto, ainda conta
         da_nota = _devolucoes_da_nota(avisos, saidas, e, externos)
-        ultima, registro = max(na_conversa, default=0.0), max(por_fora, default=0.0)
+        ultima, registro = max((r["em"] for r in na_conversa), default=0.0), max(por_fora, default=0.0)
         nao_vistas = {r["em"] for r in respostas if (r["lida"] or 0.0) > registro} if da_nota and da_nota[0][0] < ultima else set()
         voltas = [v for em, v in da_nota if em >= ultima and (em >= registro or em in nao_vistas)]
         if not voltas or any(_dominio(r["remetente"]) in orgao and not correio.aviso_automatico(r["remetente"])
