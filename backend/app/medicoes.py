@@ -1743,7 +1743,8 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
     fica em linha propria, com o titulo de sempre. Aguardando o pagamento, o par so' vira uma linha quando os dois
     tem o mesmo marco e a mesma revisao (issue #914): protocolados em dias diferentes, ou um reapresentado e o outro
     nao, cada um conta os proprios dias e tem a propria data esperada, e a linha unica mostraria de um o que e' do
-    outro (a pagina Em aberto, que lista nota a nota, os mostraria diferentes)."""
+    outro (a pagina Em aberto, que lista nota a nota, os mostraria diferentes). Pela mesma razao, a revisao por enviar
+    de so' uma das metades, com o reajuste de envio proprio, separa as duas (`revisao_de_uma_metade`)."""
     hoje = hoje or tempo.hoje_local()
     obras = _obras_com_contratante(conn) if obras is None else obras
     andamento = em_andamento(conn) if andamento is None else andamento
@@ -1763,6 +1764,7 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
 
     planilha_de = dict(conn.execute("SELECT medicao_id, MIN(criado_em) FROM medicao_planilhas GROUP BY medicao_id").fetchall())
     revisoes = revisoes_do_protocolo(conn)
+    passos_de = passos_das_medicoes(conn)
 
     def marco(m: dict) -> datetime.date | None:
         # os tres estados do motor (spec motores §2.1): o marco e' o do proprio estado
@@ -1805,6 +1807,8 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
         # #914: aguardando o pagamento, so' o par com o mesmo marco e a mesma revisao (ver o texto da funcao)
         if par and situacao == "aguardando-pagamento" and (
                 marco(par[0]) != marco(par[1]) or revisoes.get(par[0]["id"]) != revisoes.get(par[1]["id"])):
+            par = []
+        if par and revisao_de_uma_metade(par, passos_de, {m["id"]: m["volta"] for m in par}):
             par = []
         partes = ([par] if par else []) + [[m] for m in ms if m not in par]
         for p in partes:
@@ -1994,6 +1998,14 @@ def voltas_de_passo(conn, ids: set[int] | None = None) -> dict[int, dict]:
     from app import notas, planilha_envio       # import local: os dois importam este modulo
     return {**{i: {"passo": PASSO_NOTAS, "em": em} for i, em in notas.a_validar_desde(conn, ids).items()},
             **{i: {"passo": PASSO_PLANILHA, "em": em} for i, em in planilha_envio.revisoes_a_enviar(conn).items()}}
+
+
+def revisao_de_uma_metade(par, passos_de, voltas: dict[int, dict | None]) -> bool:
+    """O reajuste do `par` (principal, reajuste) tem planilha/carta e envio proprios (#966: so' ele, entre os reajustes,
+    tem o passo "Planilha e carta") e so' uma das duas medicoes tem revisao por enviar: a outra segue com o orgao, e cada
+    uma fica na propria linha. O reajuste que foi na carta da principal acompanha a revisao dela."""
+    com_revisao = [(voltas.get(m["id"]) or {}).get("passo") == PASSO_PLANILHA for m in par]
+    return any(com_revisao) and not all(com_revisao) and PASSO_PLANILHA in passos_de(par[1])
 
 
 def passo_da_vez(m, passos, voltas: dict[int, dict]) -> int:

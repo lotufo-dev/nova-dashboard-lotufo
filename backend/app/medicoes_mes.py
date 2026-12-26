@@ -28,7 +28,8 @@ resposta e' o contrato entre o servidor e a tela:
   (`resumo_medicoes.etapa_da_vez`), e a situacao e a data de cada coluna sao as de `resumo_medicoes._medicao` (feito so'
   com o registro do evento; a data e' a do evento, nunca estimada).
 - UMA LINHA POR MEDICAO; a execucao e o reajuste de mesmo numero na mesma etapa, com as mesmas situacoes, viram uma
-  ("12ª medição e reajuste"), como no Resumo; esperando o pagamento, so' com o mesmo tempo parado (issue #914).
+  ("12ª medição e reajuste"), como no Resumo; esperando o pagamento, so' com o mesmo tempo parado (issue #914); com a
+  revisao por enviar de so' uma delas, separadas como na Fila (`medicoes.revisao_de_uma_metade`).
 - QUEM AGE, O ATO E O TEMPO PARADO sao os da Fila (`fila_medicoes.com_quem`, `acao_na_lista`, `paradas`, com o
   criterio 10/20 de `tom_na_lista`), pela medicao menos adiantada da linha. A linha do orgao leva o SIGA como na Fila.
   No PROTOCOLADO nao ha' prazo do orgao: "em aberto ha' N dias" sao dias CORRIDOS desde o primeiro protocolo
@@ -138,7 +139,7 @@ def _nome_da_linha(ms: list[dict]) -> str:
     return fila_medicoes._nome_na_lista(ms)
 
 
-def _juntar(ms: list[dict], partes: dict[int, dict], paradas: dict[int, dict]) -> list[list[dict]]:
+def _juntar(ctx: _Contexto, ms: list[dict], partes: dict[int, dict]) -> list[list[dict]]:
     """As medicoes de uma obra na competencia em linhas (ver o cabecalho, "UMA LINHA POR MEDICAO")."""
     grupos: dict[tuple, list[dict]] = {}
     for m in sorted(ms, key=lambda m: (resumo_medicoes._ORDEM_TIPO.index(m["tipo"]), m["numero"], m["id"])):
@@ -149,7 +150,9 @@ def _juntar(ms: list[dict], partes: dict[int, dict], paradas: dict[int, dict]) -
         if len(par) == 2:
             a, b = ({x["etapa"]: x["situacao"] for x in partes[m["id"]]["etapas"]} for m in par)
             iguais = all(a[e] == b[e] for e in a.keys() & b.keys())
-            if partes[par[0]["id"]]["etapa"] in _PAGAMENTO and paradas.get(par[0]["id"]) != paradas.get(par[1]["id"]):
+            if partes[par[0]["id"]]["etapa"] in _PAGAMENTO and ctx.paradas.get(par[0]["id"]) != ctx.paradas.get(par[1]["id"]):
+                iguais = False
+            if medicoes.revisao_de_uma_metade(par, ctx.passos_de, ctx.voltas):
                 iguais = False
             if iguais:
                 linhas.append(par)
@@ -241,7 +244,7 @@ def _linhas_da_competencia(ctx: _Contexto, competencia: str, com_datas: bool = T
                 and fila_medicoes.com_quem(ctx.passo(m), m["estado"], m["id"] in ctx.pedidos) == "orgao"]
     posicoes = siga.posicao_das_medicoes(ctx.conn, do_orgao, ctx.hoje) if do_orgao and com_datas and com_siga else {}
     linhas = [_linha(ctx, juntas, partes, posicoes if com_siga else None)
-              for cid in por_obra for juntas in _juntar(por_obra[cid], partes, ctx.paradas)]
+              for cid in por_obra for juntas in _juntar(ctx, por_obra[cid], partes)]
     ultima = fila_medicoes.ultimas_competencias(ctx.conn, competencia)
     encerramento = []
     for o in sorted(ctx.obras.values(), key=lambda o: (medicoes._chave_nome(o["obra"]), o["id"])):

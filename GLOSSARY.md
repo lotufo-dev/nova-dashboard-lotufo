@@ -443,7 +443,8 @@ Quem tem de agir na medição, pelo passo da vez: a Lotufo (planilha e carta, es
 ao órgão. Com pedido do órgão em aberto, a medição fica com a Lotufo em qualquer passo. A revisão da planilha e carta
 registrada e ainda não enviada devolve a medição ao passo Planilha e carta, com a Lotufo, contando do dia da revisão.
 A nota que já chegou e espera o "Validar" também: passo Notas, com a Lotufo, contando do dia em que ela chegou. Na
-medição e reajuste, basta a nota de um dos dois.
+medição e reajuste, basta a nota de um dos dois. O reajuste que foi ao órgão com planilha e carta próprias se separa
+da medição enquanto só um dos dois tem revisão por enviar: cada um com o seu responsável.
 
 _Avoid_: responsável (é uma pessoa; aqui é a Lotufo, o faturamento ou o órgão)
 
