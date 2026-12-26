@@ -4,7 +4,7 @@ import json
 import pytest
 
 from app import cli, conciliacao, correcao_medicoes, medicoes, sincronizacao_rm
-from tests.test_rm import _baixa, _medicao, _nf, _simulador, cid, conn  # noqa: F401 (fixtures)
+from tests.test_rm import _baixa, _ligar, _medicao, _nf, _simulador, cid, conn  # noqa: F401 (fixtures)
 
 EMISSAO = "2025-04-10T00:00:00-04:00"
 PAGO = "2025-05-02T00:00:00-04:00"
@@ -240,7 +240,7 @@ def test_nota_desligada_continua_contando_como_duvida(conn, cid, tmp_path, de_ou
               [_baixa(9, 502, 460.0, 460.0, 1, PAGO)])
     assert conciliacao.conciliar(conn, 1, ensaio=True)["ambiguas"] == 1
     alvo = longe if de_outra else mid
-    _corrigir(conn, operacao="ligar_nf", medicao_id=alvo, nfs=[501])
+    _ligar(conn, alvo, 501)
     _corrigir(conn, operacao="desligar_nf", medicao_id=alvo, nf=501)
     rel = conciliacao.conciliar(conn, 1, ensaio=False)
     assert (rel["ligadas"], rel["ambiguas"], rel["medicoes"]) == (0, 1, []), rel
