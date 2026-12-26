@@ -126,10 +126,12 @@ def sem_ocr(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def leituras_de_pdf_zeradas():
-    """Cada teste comeca como o servidor recem-subido: sem leitura de PDF guardada por outro teste do mesmo worker."""
+def leituras_de_pdf_zeradas(monkeypatch):
+    """Cada teste comeca como o servidor recem-subido: sem leitura de PDF guardada por outro teste do mesmo worker. E sem
+    os leitores ja' abertos, que sao do servidor: quem os testa liga no proprio teste (test_leitura_pdf)."""
     from app import leitura_pdf
     leitura_pdf._GUARDADAS.esquecer()
+    monkeypatch.setenv("DASH_SEM_LEITOR_PRONTO", "1")
 
 
 @pytest.fixture

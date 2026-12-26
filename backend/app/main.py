@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import os
 import sqlite3
@@ -109,6 +110,22 @@ def _msg_validacao(erro: dict) -> str:
         return "valor inválido"
 
 
+@contextlib.asynccontextmanager
+async def _no_ar(app: FastAPI):
+    """O que so' existe com o servidor no ar, e nunca na linha de comando: os dois leitores de PDF ja' abertos
+    (`leitura_pdf.LEITORES_PRONTOS`), que nascem por tras depois da subida e saem com o servidor. `DASH_SEM_LEITOR_PRONTO=1`
+    desliga (a suite roda assim): cada leitura volta a abrir o seu programa na hora."""
+    from app import leitura_pdf
+    ligados = os.environ.get("DASH_SEM_LEITOR_PRONTO") != "1"
+    if ligados:
+        leitura_pdf.ligar_leitores()
+    try:
+        yield
+    finally:
+        if ligados:
+            leitura_pdf.desligar_leitores()
+
+
 def create_app() -> FastAPI:
     logs.configurar()  # antes de qualquer coisa que possa logar (migracoes, backup)
     conn = db.get_conn()
@@ -119,7 +136,7 @@ def create_app() -> FastAPI:
     copia = instalacao.conferir()["instalacao"] == instalacao.NAO_AUTORIZADA
 
     integridade.commit_atual()  # lido na subida: o /api/health nao chama o git na requisicao
-    app = FastAPI(title="Dashboard Lotufo")
+    app = FastAPI(title="Dashboard Lotufo", lifespan=_no_ar)
     # A-04 (10/10/2026): corpo acima do teto da' 413 antes de qualquer rota (ver app/limites.py).
     from app.limites import LimiteDeCorpo
     app.add_middleware(LimiteDeCorpo)

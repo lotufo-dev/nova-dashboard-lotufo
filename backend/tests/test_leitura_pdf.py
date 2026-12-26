@@ -6,6 +6,8 @@ das seis certidoes e' testada em test_leitura_certidao.py contra textos reais.
 import base64
 import pathlib
 import re
+import subprocess
+import sys
 import zlib
 
 import pytest
@@ -803,6 +805,261 @@ def test_leituras_guardadas_por_varias_linhas_de_trabalho_ao_mesmo_tempo():
         t.join(60)
     assert not falhas and not any(t.is_alive() for t in linhas)
     assert guardadas.bytes == sum(item[1] for item in guardadas._itens.values()) <= leitura_pdf.GUARDA_TETO_BYTES
+
+
+# --- leitor ja' aberto ----------------------------------------------------------------
+
+def _esperar_prontos():
+    import time
+    fim = time.monotonic() + 60
+    while len(leitura_pdf._PRONTOS) < leitura_pdf.LEITORES_PRONTOS:
+        assert time.monotonic() < fim, "o leitor nao nasceu"
+        time.sleep(0.02)
+
+
+@pytest.fixture
+def leitores():
+    """Os dois leitores a' espera, como no servidor; no fim do teste nenhum programa fica para tras."""
+    import multiprocessing
+    leitura_pdf.ligar_leitores()
+    _esperar_prontos()
+    yield leitura_pdf._PRONTOS
+    leitura_pdf.desligar_leitores()
+    assert multiprocessing.active_children() == []
+    assert leitura_pdf._VAGAS.acquire(timeout=1) and leitura_pdf._VAGAS.acquire(timeout=1)
+    leitura_pdf._VAGAS.release()
+    leitura_pdf._VAGAS.release()
+
+
+def _na_hora(programas) -> int:
+    """Quantos programas abriram com a pessoa esperando (e nao na linha que repoe os leitores)."""
+    return sum(linha != "leitores-prontos" for linha in programas)
+
+
+def test_com_leitor_pronto_nenhum_programa_abre_na_hora(programas, leitores):
+    from tests.conftest import _pdf_com_texto
+    pdf = _pdf_com_texto("Valida ate 29/01/2027", comprimir=True)
+    texto = leitura_pdf.texto_de_pdf(pdf)
+    for ler, certo in ((leitura_pdf.texto_de_pdf_com_limite, texto),
+                       (leitura_pdf.paginas_com_limite, 1),
+                       (lambda x: leitura_pdf.paginas_com_limite(x, pacote=True), 1),
+                       (leitura_pdf.primeiras_paginas_com_limite, [texto]),
+                       (lambda x: leitura_pdf.paginas_iniciais_com_limite(x, 5), [texto]),
+                       (leitura_pdf.textos_por_pagina_com_limite, [texto])):
+        assert ler(pdf) == ler(pdf) == certo                     # a segunda vez volta da memoria
+        _esperar_prontos()
+    assert _na_hora(programas) == 0 and len(programas) == 2 + 6      # cada um le' um PDF so', e outro nasce no lugar
+    # sem nenhum pronto, o programa abre na hora, como sempre
+    leitura_pdf.desligar_leitores()
+    assert "outro" in leitura_pdf.texto_de_pdf_com_limite(_pdf_com_texto("outro arquivo")) and _na_hora(programas) == 1
+
+
+def test_recusa_do_leitor_pronto_e_a_mesma_de_sempre(leitores):
+    with pytest.raises(leitura_pdf.PaginasDemais) as e:
+        leitura_pdf.texto_de_pdf_com_limite(_pdf_de_n_paginas(leitura_pdf.TETO_PAGINAS + 1))
+    assert "páginas" in str(e.value)
+    with pytest.raises(ValueError) as e:
+        leitura_pdf.texto_de_pdf_com_limite(b"%PDF-1.4 lixo")
+    assert type(e.value) is ValueError and "PDF inválido" in str(e.value)
+
+
+def test_pdf_que_demora_e_morto_no_prazo_com_o_leitor_pronto_e_devolve_a_vaga(monkeypatch, programas, leitores):
+    import time
+    from tests.conftest import _pdf_com_texto
+    monkeypatch.setattr(leitura_pdf, "TEMPO_LIMITE_S", 1.0)
+    time.sleep(1.1)              # esperar pelo PDF nao gasta o prazo: ele conta da entrega
+    leitor = leitores._fila[0][0]
+    inicio = time.perf_counter()
+    with pytest.raises(leitura_pdf.LeituraDemorou) as e:
+        leitura_pdf.com_limite(b"%PDF-1.4", "dormir")
+    assert "demorou mais de 1 s" in str(e.value)
+    assert 1.0 <= time.perf_counter() - inicio < 4.0
+    with pytest.raises(ValueError, match="closed"):
+        leitor.is_alive()        # morto, recolhido e fechado
+    assert _na_hora(programas) == 0
+    assert leitura_pdf._VAGAS.acquire(timeout=0) and leitura_pdf._VAGAS.acquire(timeout=0)      # as duas vagas voltaram
+    leitura_pdf._VAGAS.release()
+    leitura_pdf._VAGAS.release()
+    monkeypatch.setattr(leitura_pdf, "TEMPO_LIMITE_S", 10.0)
+    assert "29/01/2027" in leitura_pdf.texto_de_pdf_com_limite(_pdf_com_texto("Valida ate 29/01/2027"))
+
+
+def test_leitor_pronto_nao_fura_o_teto_de_duas_leituras(monkeypatch, programas, leitores):
+    monkeypatch.setattr(leitura_pdf, "TEMPO_LIMITE_S", 0.3)
+    assert leitura_pdf._VAGAS.acquire(timeout=5) and leitura_pdf._VAGAS.acquire(timeout=5)
+    try:
+        with pytest.raises(leitura_pdf.TextoInadequado) as e:
+            leitura_pdf.com_limite(b"%PDF-1.4", "dormir")
+    finally:
+        leitura_pdf._VAGAS.release()
+        leitura_pdf._VAGAS.release()
+    assert "demais em andamento" in str(e.value) and len(leitores) == 2 and len(programas) == 2
+
+
+def test_leitor_morto_na_espera_e_trocado_sem_erro(monkeypatch, programas, leitores):
+    from tests.conftest import _pdf_com_texto
+
+    def matar(quantos):
+        for proc, _, _ in list(leitores._fila)[:quantos]:
+            proc.kill()
+            proc.join(10)
+    matar(1)
+    assert "primeiro" in leitura_pdf.texto_de_pdf_com_limite(_pdf_com_texto("primeiro"))
+    assert _na_hora(programas) == 0              # o outro leitor assumiu
+    _esperar_prontos()                           # e os dois lugares se preencheram
+    assert all(proc.is_alive() for proc, _, _ in leitores._fila)
+    monkeypatch.setattr(leitura_pdf._LeitoresProntos, "_nascer", lambda self, parar: None)
+    matar(2)
+    assert "segundo" in leitura_pdf.texto_de_pdf_com_limite(_pdf_com_texto("segundo"))
+    assert _na_hora(programas) == 1              # os dois mortos e nenhum no lugar: o programa abriu na hora
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGSTOP nao existe no Windows")
+def test_leitor_parado_pelo_sistema_nao_segura_a_leitura(monkeypatch, programas, leitores):
+    """Vivo mas sem responder: a chamada antes da entrega tem prazo proprio, e o PDF vai para um programa novo."""
+    import os
+    import signal
+    import time
+    from tests.conftest import _pdf_com_texto
+    monkeypatch.setattr(leitura_pdf, "_CHAMADA_S", 0.3)
+    for proc, _, _ in leitores._fila:
+        os.kill(proc.pid, signal.SIGSTOP)
+    inicio = time.perf_counter()
+    assert "29/01/2027" in leitura_pdf.texto_de_pdf_com_limite(_pdf_com_texto("Valida ate 29/01/2027"))
+    assert _na_hora(programas) == 1 and time.perf_counter() - inicio < 15
+
+
+def test_leitor_que_morre_com_o_pdf_na_mao_vira_recusa_e_o_pdf_nao_vai_a_outro(programas, leitores):
+    """Crash nativo no meio da leitura (o que um PDF hostil pode causar): e' do arquivo, nao da espera."""
+    with pytest.raises(leitura_pdf.TextoInadequado) as e:
+        leitura_pdf.com_limite(b"%PDF-1.4", "morrer")
+    assert "falhou" in str(e.value)
+    _esperar_prontos()
+    assert _na_hora(programas) == 0 and len(programas) == 2 + 1       # so' um leitor se perdeu
+
+
+def test_leituras_ao_mesmo_tempo_recebem_cada_uma_a_sua_resposta(monkeypatch, leitores):
+    import threading
+    from tests.conftest import _pdf_com_texto
+    monkeypatch.setattr(leitura_pdf, "TEMPO_LIMITE_S", 60.0)      # quem espera a vaga nao pode cair pela carga da maquina
+    respostas, juntas = {}, threading.Barrier(6)
+
+    def ler(n):
+        juntas.wait(30)
+        for volta in range(2):
+            respostas[n, volta] = leitura_pdf.texto_de_pdf_com_limite(_pdf_com_texto(f"arquivo {n} volta {volta}"))
+    linhas = [threading.Thread(target=ler, args=(n,)) for n in range(6)]
+    for t in linhas:
+        t.start()
+    for t in linhas:
+        t.join(120)
+    assert respostas == {(n, volta): f"arquivo {n} volta {volta}" for n in range(6) for volta in range(2)}
+
+
+def test_ocr_montagem_ancoras_e_conferencia_abrem_o_seu_programa(programas, leitores):
+    from tests.conftest import _pdf_com_texto
+    assert leitura_pdf.juntar_com_limite([_pdf_com_texto("a"), _pdf_com_texto("b")])[1] == 2
+    assert _na_hora(programas) == 1 and len(leitores) == 2
+    assert leitura_pdf.MODOS_DO_PRONTO.isdisjoint({"ocr", "ocr_pacote", "juntar", "ancoras", "conferir_carta"})
+
+
+def test_leitor_que_nao_nasce_fecha_os_canos_e_as_leituras_seguem(monkeypatch, caplog):
+    import threading
+    pontas = []
+
+    class Cano:
+        fechado = False
+
+        def close(self):
+            self.fechado = True
+
+    class Contexto:
+        def Pipe(self, duplex=False):
+            par = (Cano(), Cano())
+            pontas.extend(par)
+            return par
+
+        def Process(self, **_):
+            raise OSError("sem memoria")
+    with monkeypatch.context() as m:
+        m.setattr(leitura_pdf.multiprocessing, "get_context", lambda _: Contexto())
+        assert leitura_pdf._LeitoresProntos()._nascer(threading.Event()) is None
+    assert len(pontas) == 4 and all(p.fechado for p in pontas) and "nao nasceu" in caplog.text
+    from tests.conftest import _pdf_com_texto
+    monkeypatch.setattr(leitura_pdf._LeitoresProntos, "_nascer", lambda self, parar: None)
+    leitura_pdf.ligar_leitores()
+    try:
+        assert "29/01/2027" in leitura_pdf.texto_de_pdf_com_limite(_pdf_com_texto("Valida ate 29/01/2027"))
+    finally:
+        leitura_pdf.desligar_leitores()
+
+
+def _vivos(pids) -> list[int]:
+    """Os que ainda rodam (o morto que ninguem recolheu, `Z`, nao conta)."""
+    if sys.platform == "win32":
+        def vivo(pid):
+            r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
+            return str(pid) in r.stdout
+    else:
+        def vivo(pid):
+            estado = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+            return estado != "" and not estado.startswith("Z")
+    return [pid for pid in pids if vivo(pid)]
+
+
+def test_servidor_morto_a_forca_leva_os_leitores_junto():
+    """O deploy troca os arquivos com o Python parado, e o servidor que nao para e' morto: programa nenhum fica, nem os
+    dois leitores a' espera, nem o leitor no meio de um PDF, nem o programa que abriu na hora."""
+    import time
+    servidor = subprocess.Popen([sys.executable, "-c", """
+import multiprocessing, threading, time
+from app import leitura_pdf as L
+def prontos():
+    while len(L._PRONTOS) < L.LEITORES_PRONTOS:
+        time.sleep(0.02)
+L.ligar_leitores()
+prontos()
+threading.Thread(target=L.com_limite, args=(b"%PDF-1.4", "dormir", 50.0), daemon=True).start()
+while len(L._PRONTOS) == L.LEITORES_PRONTOS:
+    time.sleep(0.02)
+prontos()
+threading.Thread(target=L.com_limite, args=(b"%PDF-1.4", "dormir"), kwargs={"ate": time.monotonic() + 50.0}, daemon=True).start()
+while len(multiprocessing.active_children()) < 4:
+    time.sleep(0.02)
+print(*[p.pid for p in multiprocessing.active_children()], flush=True)
+time.sleep(60)
+"""], stdout=subprocess.PIPE, text=True, cwd=pathlib.Path(__file__).resolve().parents[1])
+    try:
+        pids = [int(x) for x in servidor.stdout.readline().split()]
+        assert len(pids) == 4 and _vivos(pids) == pids
+    finally:
+        servidor.kill()
+        servidor.wait(30)
+        servidor.stdout.close()
+    fim = time.monotonic() + 10          # leva menos de 1 s; a folga e' da maquina carregada
+    while _vivos(pids) and time.monotonic() < fim:
+        time.sleep(0.05)
+    assert _vivos(pids) == []
+
+
+def test_so_o_servidor_no_ar_liga_os_leitores(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    feitos = []
+    monkeypatch.setattr(leitura_pdf, "ligar_leitores", lambda: feitos.append("ligar"))
+    monkeypatch.setattr(leitura_pdf, "desligar_leitores", lambda: feitos.append("desligar"))
+    monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "test.db"))
+    monkeypatch.setenv("DASH_SEM_JOBS", "1")
+    monkeypatch.setenv("DASH_SEM_FRONTEND", "1")
+    with TestClient(create_app()):               # a chave esta' ligada na suite inteira (conftest)
+        pass
+    assert feitos == []
+    monkeypatch.delenv("DASH_SEM_LEITOR_PRONTO")
+    app = create_app()
+    assert feitos == []                          # montar o app nao e' estar no ar
+    with TestClient(app) as c:
+        assert feitos == ["ligar"] and c.get("/api/health").status_code == 200
+    assert feitos == ["ligar", "desligar"]
 
 
 # --- de quem e' o CNPJ (achado 3 do gate 3) -------------------------------------------
