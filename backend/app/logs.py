@@ -7,7 +7,8 @@ ela, o log da aplicacao E os do uvicorn (erro e acesso) vao para
 tem: propagar duplicaria a linha); "uvicorn.error" propaga para "uvicorn".
 
 O tamanho tem teto, porque pedido sem login tambem vira linha: o arquivo do dia para em `TETO_DO_DIA` (aviso e erro,
-no dobro) e volta a gravar no do dia seguinte; o endereco do pedido e' cortado em `ENDERECO_MAX`.
+no dobro) e volta a gravar no do dia seguinte; o endereco e o metodo do pedido sao cortados em
+`ENDERECO_MAX` e `METODO_MAX` (o servidor aceita qualquer palavra, de qualquer tamanho, no lugar do metodo).
 """
 
 import logging
@@ -19,6 +20,7 @@ _LOGGERS = ("", "uvicorn", "uvicorn.access")  # uvicorn.error propaga para "uvic
 _NOME_HANDLER = "dashboard-arquivo"
 TETO_DO_DIA = 100 * 1024 * 1024  # bytes
 ENDERECO_MAX = 500
+METODO_MAX = 20
 
 
 class _DiarioComTeto(logging.handlers.TimedRotatingFileHandler):
@@ -52,12 +54,15 @@ class _DiarioComTeto(logging.handlers.TimedRotatingFileHandler):
         self._avisou = False
 
 
-def _cortar_endereco(record: logging.LogRecord) -> bool:
-    """O uvicorn.access grava (cliente, metodo, endereco, versao, status), e o endereco vem inteiro de quem pede."""
+def _cortar(texto, maximo: int):
+    return texto[:maximo] + "..." if isinstance(texto, str) and len(texto) > maximo else texto
+
+
+def _cortar_pedido(record: logging.LogRecord) -> bool:
+    """O uvicorn.access grava (cliente, metodo, endereco, versao, status), e metodo e endereco vem inteiros de quem pede."""
     if record.name == "uvicorn.access" and isinstance(record.args, tuple) and len(record.args) == 5:
         cliente, metodo, endereco, versao, status = record.args
-        if isinstance(endereco, str) and len(endereco) > ENDERECO_MAX:
-            record.args = (cliente, metodo, endereco[:ENDERECO_MAX] + "...", versao, status)
+        record.args = (cliente, _cortar(metodo, METODO_MAX), _cortar(endereco, ENDERECO_MAX), versao, status)
     return True
 
 
@@ -74,7 +79,7 @@ def configurar() -> Path | None:
         return arquivo
     handler = _DiarioComTeto(arquivo, when="midnight", backupCount=30, encoding="utf-8")
     handler.set_name(_NOME_HANDLER)
-    handler.addFilter(_cortar_endereco)
+    handler.addFilter(_cortar_pedido)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     for nome in _LOGGERS:
         logger = logging.getLogger(nome)

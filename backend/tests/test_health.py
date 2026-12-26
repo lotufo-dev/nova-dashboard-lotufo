@@ -142,9 +142,9 @@ def log_em_arquivo(tmp_path, monkeypatch):
             lg.propagate = True
 
 
-def _acesso_uvicorn(caminho):
+def _acesso_uvicorn(caminho, metodo="GET"):
     import logging
-    logging.getLogger("uvicorn.access").info('%s - "%s %s HTTP/%s" %d', "10.0.0.9:50000", "GET", caminho, "1.1", 404)
+    logging.getLogger("uvicorn.access").info('%s - "%s %s HTTP/%s" %d', "10.0.0.9:50000", metodo, caminho, "1.1", 404)
 
 
 def test_log_corta_o_endereco_longo_do_pedido(log_em_arquivo):
@@ -153,6 +153,18 @@ def test_log_corta_o_endereco_longo_do_pedido(log_em_arquivo):
     longa, curta = log_em_arquivo.read_text(encoding="utf-8").splitlines()
     assert len(longa) < 700 and '"GET /api/aaa' in longa and longa.endswith('... HTTP/1.1" 404')
     assert curta.endswith('10.0.0.9:50000 - "GET /api/obras?busca=ponte HTTP/1.1" 404')
+
+
+def test_log_corta_o_metodo_longo_do_pedido(log_em_arquivo, client):
+    """O servidor aceita qualquer palavra no lugar do metodo, e ela entra na linha de acesso e na do tempo da rota."""
+    _acesso_uvicorn("/api/x", metodo="A" * 15_000)
+    client.request("B" * 15_000, "/api/x")
+    client.request("OPTIONS", "/api/x")
+    linhas = log_em_arquivo.read_text(encoding="utf-8").splitlines()
+    acesso = next(li for li in linhas if "uvicorn.access" in li)
+    rotas = [li for li in linhas if "app.tempo_rotas" in li]
+    assert len(acesso) < 200 and acesso.endswith('/api/x HTTP/1.1" 404')
+    assert len(rotas) == 2 and len(rotas[0]) < 200 and "BBB" in rotas[0] and " OPTIONS " in rotas[1]
 
 
 def test_log_do_dia_para_no_teto_avisa_uma_vez_e_guarda_lugar_para_os_erros(log_em_arquivo):
