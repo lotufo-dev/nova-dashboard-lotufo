@@ -1059,10 +1059,11 @@ def _recusar_marco_proprio(conn, m) -> None:
     protocolar so' ele deixaria a execucao contando o valor cheio contra a nota liquida."""
     if m["tipo"] == "reajuste" and absorvida(conn, m["id"]):
         raise ValueError(f"Este reajuste acompanha a execução nº {m['numero']}: faça a ação na execução")
-_ABSORVIDAS = ("SELECT DISTINCT r.id, r.estado FROM espelho_medicoes ex JOIN espelhos e ON e.id=ex.espelho_id "
-               "JOIN medicoes x ON x.id=ex.medicao_id JOIN espelho_medicoes er ON er.espelho_id=e.id "
-               "JOIN medicoes r ON r.id=er.medicao_id WHERE e.situacao='vigente' AND x.tipo='execucao' "
-               "AND r.tipo='reajuste' AND er.valor_com_sinal_centavos < 0")
+_PAR_ABSORVIDO = ("FROM espelho_medicoes ex JOIN espelhos e ON e.id=ex.espelho_id "
+                  "JOIN medicoes x ON x.id=ex.medicao_id JOIN espelho_medicoes er ON er.espelho_id=e.id "
+                  "JOIN medicoes r ON r.id=er.medicao_id WHERE e.situacao='vigente' AND x.tipo='execucao' "
+                  "AND r.tipo='reajuste' AND er.valor_com_sinal_centavos < 0")
+_ABSORVIDAS = f"SELECT DISTINCT r.id, r.estado {_PAR_ABSORVIDO}"
 
 
 def absorvidas(conn, execucao_id: int) -> list[dict]:
@@ -1084,7 +1085,13 @@ def valor_do_par(conn, medicao_id: int, valor: int | None) -> int | None:
 
 def absorvida(conn, medicao_id: int) -> bool:
     """A medicao e' um reajuste negativo absorvido pelo espelho vigente de uma execucao (issue #589)."""
-    return conn.execute(_ABSORVIDAS + " AND r.id=? LIMIT 1", (medicao_id,)).fetchone() is not None
+    return execucao_que_absorveu(conn, medicao_id) is not None
+
+
+def execucao_que_absorveu(conn, medicao_id: int) -> int | None:
+    """A execucao cujo espelho vigente absorveu este reajuste negativo (issue #589); None se nenhum o absorveu."""
+    r = conn.execute(f"SELECT x.id {_PAR_ABSORVIDO} AND r.id=? ORDER BY e.id DESC LIMIT 1", (medicao_id,)).fetchone()
+    return r[0] if r else None
 
 
 def _protocolar_absorvidas(conn, usuario_id: int, execucao_id: int, linha: tuple) -> None:

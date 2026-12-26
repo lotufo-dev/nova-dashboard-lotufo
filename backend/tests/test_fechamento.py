@@ -1181,6 +1181,81 @@ def test_consorcio_aviso_da_nota_diferente_compara_com_o_liquido_do_par_que_abso
     _confere_soma(f)
 
 
+def _par_absorvido(c, cid, numero, comp, estado, execucao, reajuste):
+    """Execucao e reajuste negativo no mesmo espelho vigente (issue #589): a nota do par e' a da execucao."""
+    uid = c.execute("SELECT id FROM usuarios").fetchone()[0]
+    protocolo = f"{comp}-28" if estado != "nota_emitida" else None
+    exe = medir(c, cid, numero, comp, estado, execucao, aprovado=execucao, protocolo=protocolo)
+    rea = medir(c, cid, numero, comp, estado, reajuste, aprovado=reajuste, tipo="reajuste", protocolo=protocolo)
+    eid = c.execute("INSERT INTO espelhos (contrato_id, numero, competencia, versao, situacao, entradas, saidas, "
+                    "regra_sha256, criado_por) VALUES (?,?,?,1,'vigente','{}','[]','x',?)", (cid, numero, comp, uid)).lastrowid
+    for mid, valor in ((exe, execucao), (rea, reajuste)):
+        c.execute("INSERT INTO espelho_medicoes (espelho_id, medicao_id, valor_com_sinal_centavos) VALUES (?,?,?)",
+                  (eid, mid, valor))
+    c.commit()
+    return exe, rea
+
+
+def _ano(f, comp="2026-03"):
+    n = next(m for m in f["meses"] if m["competencia"] == comp)
+    return n["protocolado_centavos"], n["recebido_centavos"], n["em_aberto_centavos"]
+
+
+def test_reajuste_negativo_absorvido_nao_e_descontado_de_novo_no_em_aberto(cenario):
+    """A nota do par (R$ 990,00) ja' saiu com o abatimento: o em aberto e' o valor dela, sem uma linha "sem nota" do
+    reajuste, e a medicao fica 100% coberta."""
+    c, ids = cenario
+    exe, rea = _par_absorvido(c, ids["propria"], 3, "2026-03", "protocolada", 1_000_01, -10_01)
+    n = nota(c, 990_00, [exe])
+    f = fechamento.fechamento(c)
+    assert _ano(f) == (990_00, 0, 990_00)
+    assert [(e["medicao_id"], e["numero"], e["valor_centavos"]) for e in f["em_aberto"]] == [(exe, n, 990_00)]
+    assert (_medicao(f, exe)["situacao"], _medicao(f, rea)["situacao"]) == ("em_aberto", "em_aberto")
+    assert _medicao(f, rea)["medido_centavos"] == -10_01              # o medido nao muda: soma com o sinal
+    cob = f["cobertura"]["2026"]
+    assert (cob["aprovado_centavos"], cob["com_nota_centavos"], cob["medicoes_sem_nota"], cob["percentual"]) == (
+        990_00, 990_00, 0, 100.0)
+    _confere_soma(f)
+
+
+def test_par_absorvido_sem_nota_ligada_fica_em_aberto_pelo_liquido_na_cota(exemplo):
+    """Sem nota ligada, a execucao espera pelo liquido do par, arredondado uma vez so': 1.799.999 x 50% = 899.999,5,
+    que da' 900.000 (a cota de cada uma, somada, daria um centavo diferente)."""
+    c, k = exemplo
+    exe, rea = _par_absorvido(c, k, 1, "2026-03", "protocolada", 2_000_002, -200_003)
+    f = fechamento.fechamento(c)
+    assert [(e["medicao_id"], e["tipo_aberto"], e["valor_centavos"]) for e in f["em_aberto"]] == [(exe, "sem_nota", 900_000)]
+    assert (_medicao(f, exe)["situacao"], _medicao(f, rea)["situacao"]) == ("sem_nota", "sem_nota")
+    cob = f["cobertura"]["2026"]
+    assert (cob["aprovado_centavos"], cob["sem_nota_centavos"], cob["medicoes_sem_nota"]) == (900_000, 900_000, 1)
+
+
+def test_reajuste_absorvido_nao_esconde_a_medicao_sem_nota_de_verdade(cenario):
+    c, ids = cenario
+    exe, _ = _par_absorvido(c, ids["propria"], 3, "2026-03", "nota_emitida", 100_000_01, -10_000_01)
+    nota(c, 90_000_00, [exe])
+    falta = medir(c, ids["propria"], 4, "2026-04", "nota_emitida", 8_000_03, aprovado=8_000_03)
+    cob = fechamento.fechamento(c)["cobertura"]["2026"]
+    assert (cob["sem_nota_centavos"], [m["medicao_id"] for m in cob["medicoes"]]) == (8_000_03, [falta])
+
+
+def test_par_absorvido_recebido_pela_baixa_da_nota_mostra_as_duas_recebidas(cenario):
+    c, ids = cenario
+    exe, rea = _par_absorvido(c, ids["propria"], 3, "2026-03", "recebida", 1_000_01, -10_01)
+    nota(c, 990_00, [exe], titulos=PAGO(990_00))
+    f = fechamento.fechamento(c)
+    assert _ano(f) == (990_00, 990_00, 0)
+    assert (_medicao(f, exe)["situacao"], _medicao(f, rea)["situacao"]) == ("recebida", "recebida")
+    _confere_soma(f)
+
+
+def test_reajuste_negativo_fora_do_espelho_da_execucao_segue_descontando(cenario):
+    """O reajuste negativo que nenhum espelho absorveu nao saiu em nota nenhuma: continua abatendo o em aberto."""
+    c, ids = cenario
+    medir(c, ids["propria"], 3, "2026-03", "protocolada", -10_01, aprovado=-10_01, tipo="reajuste", protocolo="2026-04-01")
+    assert _ano(fechamento.fechamento(c)) == (0, 0, -10_01)
+
+
 # ------------------------------------------------- em aberto: o repasse sem baixa em grupo proprio (parecer da PR #761)
 
 def test_em_aberto_separa_o_repasse_sem_baixa_da_nota_que_o_orgao_ainda_nao_pagou(exemplo):
