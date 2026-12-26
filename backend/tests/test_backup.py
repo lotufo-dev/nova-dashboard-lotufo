@@ -1098,3 +1098,42 @@ def test_copia_externa_com_dados_nao_recebe_banco_vazio(tmp_path, relogio):
     backup.rodada(_banco_com_dados(tmp_path / "depois" / "dashboard.db", usuarios=0), tmp_path / "depois" / "backups", fora)
     assert len(boas) == 1 and _horarias(fora) == boas
     assert backup.BANCO_VAZIO in backup.ESTADO["ultima_copia_externa_erro"]
+
+
+def test_copia_externa_nao_recebe_banco_muito_menor_de_outra_maquina(tmp_path, relogio):
+    """Maquina nova em preparo, so' com o primeiro administrador e a mesma pasta externa: ela faz a copia primeiro
+    todo dia, e nem assim a do servidor oficial perde o lugar."""
+    fora = tmp_path / "externo"
+    oficial = _banco_com_dados(tmp_path / "oficial" / "dashboard.db", usuarios=5)
+    nova = _banco_com_dados(tmp_path / "nova" / "dashboard.db", usuarios=1, linhas=20)
+    relogio()
+    backup.rodada(oficial, oficial.parent / "backups", fora)
+    for _ in range(8):
+        relogio(23)
+        backup.rodada(nova, nova.parent / "backups", fora)
+        assert backup.situacao(nova.parent / "backups", True, backup.tempo.agora_utc())["ultima_copia_externa_erro"] == \
+            backup.BANCO_MENOR
+        relogio()
+        backup.rodada(oficial, oficial.parent / "backups", fora)
+        assert backup.ESTADO["ultima_copia_externa_erro"] is None
+    assert len(_horarias(fora)) == 7
+    assert {_usuarios(fora / nome) for nome in _horarias(fora)} == {5}
+
+
+def test_copia_externa_aceita_o_tamanho_menor_com_as_maiores_fora_do_lugar(tmp_path, relogio):
+    """O tamanho menor esta' certo: movidas as maiores da pasta externa, como diz o runbook, a rotina segue."""
+    fora = tmp_path / "externo"
+    relogio()
+    antes = _banco_com_dados(tmp_path / "antes" / "dashboard.db")
+    backup.rodada(antes, antes.parent / "backups", fora)
+    menor = _banco_com_dados(tmp_path / "depois" / "dashboard.db", linhas=20)
+    relogio(24)
+    backup.rodada(menor, menor.parent / "backups", fora)
+    assert backup.BANCO_MENOR in backup.ESTADO["ultima_copia_externa_erro"] and len(_horarias(fora)) == 1
+    guardadas = tmp_path / "guardadas"
+    guardadas.mkdir()
+    for copia in list(fora.glob("dashboard-*.db*")):
+        copia.rename(guardadas / copia.name)
+    relogio()
+    backup.rodada(menor, menor.parent / "backups", fora)
+    assert backup.ESTADO["ultima_copia_externa_erro"] is None and len(_horarias(fora)) == 1

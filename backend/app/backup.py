@@ -15,8 +15,8 @@
   serve a todos os snapshots (o disco nao cresce 48 vezes) e o backup nunca apaga o que
   guardou (um snapshot antigo pode citar arquivo que ja saiu da pasta de dados).
 - Banco vazio (sem nenhum usuario) ou com menos da metade do tamanho da ultima copia boa nunca entra na rotacao: as
-  48 boas ficam, e a rodada conta como falha (`BancoSuspeito`). A subida em cima de um banco que sumiu e' recusada
-  (`exigir_banco`).
+  48 boas ficam, e a rodada conta como falha (`BancoSuspeito`). A copia externa confere o mesmo contra a mais nova de
+  fora (`_conferir_com_a_externa`). A subida em cima de um banco que sumiu e' recusada (`exigir_banco`).
 - `ESTADO` guarda o resultado da ultima rodada; /api/health o expoe por `estado()`.
 """
 
@@ -239,6 +239,18 @@ def _sha256(arquivo: Path) -> str:
 def _data_do_nome(arquivo: Path) -> datetime.date | None:
     m = _NOME.match(arquivo.name)
     return datetime.date(int(m[1]), int(m[2]), int(m[3])) if m else None
+
+
+def _conferir_com_a_externa(snapshot: Path, pasta_externa: Path) -> None:
+    """A mesma regra da rotacao local, contra a copia mais nova de fora: a pasta externa pode ter copias que esta
+    maquina nao tem (servidor trocado, disco perdido, outra maquina em preparo com a mesma pasta)."""
+    copias = [a for a in pasta_externa.glob(PADRAO) if _NOME.match(a.name)]
+    if not copias:
+        return
+    if sem_dados(snapshot):
+        raise BancoSuspeito(BANCO_VAZIO)
+    if snapshot.stat().st_size * 2 < max(copias, key=lambda a: a.name).stat().st_size:
+        raise BancoSuspeito(BANCO_MENOR)
 
 
 def copiar_externo(snapshot: Path, pasta_externa: Path) -> Path:
@@ -648,8 +660,7 @@ def rodada(origem_db: Path, pasta_destino: Path, pasta_externa: Path | None) -> 
         # calada e o health segue dizendo "sem erro" para sempre.
         if _copiou_hoje(pasta_externa, agora.date()):
             return
-        if sem_dados(snapshot) and next(pasta_externa.glob(PADRAO), None) is not None:
-            raise BancoSuspeito(BANCO_VAZIO)
+        _conferir_com_a_externa(snapshot, pasta_externa)
         copiar_externo(snapshot, pasta_externa)
         ESTADO["ultima_copia_externa"] = agora.isoformat(timespec="seconds")
         ESTADO["ultima_copia_externa_erro"] = None
