@@ -548,6 +548,8 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
                 or protocolo.notas_do_pacote_mudaram(conn, p) is not None
                 or protocolo.certidoes_do_pacote_mudaram(conn, p, hoje) is not None or bool(renovadas)
                 or bool(anexadas)
+                # o "A/C" que o cadastro trocou: a janela manda montar a carta de novo
+                or any(x["codigo"] == "carta_ac" for x in pv["pendencias"])
                 # quinta rodada: a revogada que o pacote levou (a duvidosa do pacote antigo nao trava, mas pede montar)
                 or any(x.get("revogada") for x in protocolo.certidoes_oferecidas(conn, p, hoje)))
     carta = None

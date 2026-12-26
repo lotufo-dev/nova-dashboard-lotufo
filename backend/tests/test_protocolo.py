@@ -389,6 +389,12 @@ def _aplicar_fiscais(c, ids, *fiscais):
         "contratos": [contrato], "avisos": [], "geral": {"cartas": CARTAS}})
 
 
+def _botao_de_montar(c, pid) -> tuple[bool, bool]:
+    from app import notas_envio
+    d = notas_envio.detalhe_envio(c, pid)
+    return d["remontar"], d["remontar_liberado"]
+
+
 def test_carta_da_nota_com_o_fiscal_que_o_cadastro_trocou_e_apontada(cenario):
     """A carta foi montada e assinada com o fiscal posto na obra errada. Corrigido o cadastro, a janela diz os dois nomes;
     montada de novo, o aviso some. A carta com a data de um envio passado segue o fiscal daquele dia."""
@@ -405,11 +411,22 @@ def test_carta_da_nota_com_o_fiscal_que_o_cadastro_trocou_e_apontada(cenario):
     _aplicar_fiscais(c, ids, FISCAL_CERTO)
     assert avisos(pid) == ["Carta diz A/C: Fiscal de Outra Obra, e o cadastro agora diz A/C: Beatriz Exemplo: "
                            "confira e monte a carta de novo"]
+    # a tela do envio da nota so' mostra "Montar novamente" com `remontar`: o que o aviso manda fazer tem o botao
+    assert _botao_de_montar(c, pid) == (True, True)
     _montado(c, ids, pid)
-    assert avisos(pid) == []
+    assert avisos(pid) == [] and _botao_de_montar(c, pid) == (False, False)
     protocolo.montar(c, ids["uid"], pid, data_carta=D(2026, 9, 5))
     _aplicar_fiscais(c, ids, FISCAL_CERTO, errado)
     assert avisos(pid) == []
+
+
+def test_troca_de_fiscal_depois_do_envio_nao_pede_a_carta_da_nota_de_novo(cenario):
+    c, ids = cenario
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    _montado(c, ids, pid)
+    c.execute("UPDATE protocolos SET situacao='enviado' WHERE id=?", (pid,)); c.commit()
+    _aplicar_fiscais(c, ids, {"nome": "Carlos Exemplo", "email": "fiscal2@exemplo.gov.br", "desde": "2026-09-10"})
+    assert _botao_de_montar(c, pid) == (False, False)
 
 
 @pytest.mark.parametrize("antiga", [False, True])

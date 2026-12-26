@@ -870,6 +870,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       {(det?.anexadas ?? []).length > 0 && (
         <Aviso tom="alerta" linha papel="status"><strong>Certidão anexada depois da montagem:</strong> {det!.anexadas!.join("; ")}. Monte a carta de novo para levá-la.</Aviso>
       )}
+      {/* o fiscal trocado no cadastro depois da montagem: o aviso fica ao lado do "Montar novamente", nao so' na janela */}
+      {itensPendencia.filter(x => x.codigo === "carta_ac").map(x => (
+        <Aviso key={x.mensagem} tom="alerta" linha papel="status">{x.mensagem}</Aviso>
+      ))}
       {/* o envio retido que a leitura ja' traz (envio_reservado_em) tem o aviso e o "Liberar" da pagina; aqui, so' a
           recusa do Enviar por reserva (409) */}
       {andando && (

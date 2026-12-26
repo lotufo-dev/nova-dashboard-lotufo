@@ -211,6 +211,19 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByText(/Envio bloqueado/)).toBeNull();
   });
 
+  it("carta com o A/C que o cadastro trocou: o aviso aparece no passo, com o botão de montar de novo", async () => {
+    const AVISO = "Carta diz A/C: Fiscal A, e o cadastro agora diz A/C: Fiscal B: confira e monte a carta de novo";
+    responder(det({ pendencias: [AVISO], pendencias_itens: [{ codigo: "carta_ac", mensagem: AVISO }], situacao_protocolo: "assinado",
+      remontar: true, remontar_liberado: true, carta: { oficio: "362/2026", paginas: ["Carta"], data: null } }));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    const aviso = await screen.findByText(AVISO);
+    expect(aviso.closest("[role=status]")).toBeTruthy();
+    expect((screen.getByLabelText(/Data da carta/) as HTMLInputElement).value).toBe(hojeLocal());
+    fireEvent.click(screen.getByRole("button", { name: "Montar novamente" }));
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/protocolos/7/montar")).toBe(true));
+    expect(JSON.parse(api.mock.calls.find(c => c[0] === "/api/protocolos/7/montar")![1].body)).toEqual({ refazer_texto: true });
+  });
+
   it("pacote antigo com a exigida anexada depois da montagem: aviso próprio e, na confirmação, a linha de que ela não vai", async () => {
     const LINHA = "Alfa: CND Municipal anexada depois da montagem: não vai no pacote";
     responder(det({ pendencias: [LINHA], pendencias_itens: [{ codigo: "certidao", mensagem: LINHA }], anexadas: ["Alfa: CND Municipal"],
