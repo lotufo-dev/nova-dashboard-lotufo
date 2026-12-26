@@ -47,7 +47,6 @@ OUTROS = "Outros"
 VENCIMENTO_CRITICO_DIAS = 15        # o prazo vencido ou ate' 15 dias e' critico (decisao do dono, prototipo de 30/11/2026)
 VENCIMENTO_BREVE_DIAS = 45          # ate' 45 dias vence em breve; acima, neutro
 VENCIMENTOS_NA_TELA = 6             # as linhas que a tela mostra antes de "Ver todos"
-VENCIMENTOS_TETO = 60               # o maximo de linhas que a resposta traz
 
 # os tipos de aviso que entram nos proximos vencimentos: o grupo do filtro, a providencia e o detalhe
 PROVIDENCIA = {
@@ -181,7 +180,8 @@ def vencimentos(conn, hoje: datetime.date, fila: list[dict] | None = None) -> di
     prazo (`sentido` "prazo") e data, cada um na janela da propria fonte. O aviso das certidoes de
     uma empresa abre uma linha por certidao que venceu ou vence, pela validade dela (a que falta nao tem data). O
     vencido entra, com os dias negativos. Da data mais proxima (ou mais vencida) para a mais longe; empate pela obra.
-    Todas ate' `VENCIMENTOS_TETO`; `total` e a quantidade de cada grupo contam todas.
+    Vao todas, sem teto: a tela as separa em abas (Proximos 30 dias, Vencidos, 31 a 90 dias) e conta as linhas de cada
+    uma; com um teto, os vencidos acumulados tiravam da resposta o que ainda vai vencer.
     `fila`: a fila de todo publico ja' lida (`avisos_e_vencimentos`); sem ela, le a sua, sem o SIGA. Com ou sem o
     SIGA na fila o resultado e' o mesmo: nenhum tipo de `PROVIDENCIA` nasce do SIGA."""
     obras = medicoes._obras_com_contratante(conn)
@@ -206,7 +206,7 @@ def vencimentos(conn, hoje: datetime.date, fila: list[dict] | None = None) -> di
             dias = (datetime.date.fromisoformat(data) - hoje).days
             linhas.append({**base, "detalhe": texto, "data": data, "dias": dias, "situacao": _situacao_do_prazo(dias)})
     linhas.sort(key=lambda x: (x["data"], x["obra"] or x["empresa"] or "", x["tipo"]))
-    return {"itens": linhas[:VENCIMENTOS_TETO], "total": len(linhas), "na_tela": VENCIMENTOS_NA_TELA,
+    return {"itens": linhas, "total": len(linhas), "na_tela": VENCIMENTOS_NA_TELA,
             "grupos": [{"id": g, "rotulo": rotulo, "quantidade": sum(1 for x in linhas if x["grupo"] == g)}
                        for g, rotulo in GRUPOS],
             "limites": {"critico_ate_dias": VENCIMENTO_CRITICO_DIAS, "breve_ate_dias": VENCIMENTO_BREVE_DIAS}}

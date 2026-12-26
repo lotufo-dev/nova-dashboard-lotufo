@@ -487,15 +487,18 @@ def test_vencimentos_tipos_ordem_tom_e_grupos(cenario, monkeypatch):
     assert v["itens"][0]["providencia"] == "Renovar garantia" and v["itens"][0]["entidade_id"] == 1
 
 
-def test_vencimentos_trazem_todos_ate_o_teto(cenario, monkeypatch):
+def test_vencimentos_trazem_todos_com_qualquer_quantidade_de_vencidos(cenario, monkeypatch):
+    """As abas da tela (Proximos 30 dias, Vencidos, 31 a 90 dias) contam as linhas que chegam: 65 vencidos acumulados nao
+    tiram da resposta o que ainda vai vencer, e as linhas batem com o total e com a contagem do assunto."""
     from app import avisos
     c, cid = cenario
+    dias = [*range(-65, 0), 0, 5, 30, 31, 90]
     _fila_fixa(monkeypatch, [
         avisos.aviso("vigencia_vencendo", "atencao", "x", cid, "Obra A",
-                     data=(HOJE + datetime.timedelta(days=n)).isoformat(), sentido="prazo") for n in range(61)])
+                     data=(HOJE + datetime.timedelta(days=n)).isoformat(), sentido="prazo") for n in dias])
     v = inicio.vencimentos(c, HOJE)
-    assert (len(v["itens"]), v["total"], v["grupos"][1]["quantidade"]) == (60, 61, 61)
-    assert v["itens"][0]["dias"] == 0 and v["itens"][-1]["dias"] == 59
+    assert [x["dias"] for x in v["itens"]] == dias
+    assert len(v["itens"]) == v["total"] == v["grupos"][1]["quantidade"] == 70
 
 
 def test_vencimentos_a_certidao_do_aviso_da_empresa_chega_a_fila(cenario, monkeypatch):
