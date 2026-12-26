@@ -29,7 +29,7 @@ import datetime
 import json
 import string
 
-from app import arquivos, auditoria, carta, conferencia_cartas, db, medicao_planilhas, medicoes, oficios, tempo
+from app import arquivos, assinatura, auditoria, carta, conferencia_cartas, db, medicao_planilhas, medicoes, oficios, tempo
 
 MODOS = ("junto", "carta_separada", "email_separado", "sem_carta")
 # Issue #956: onde a carta e' a da nota e o envio da nota ja' separa medicao e reajuste (as familias sem envio da
@@ -719,7 +719,12 @@ def montar(conn, usuario_id: int, medicao_id: int, papel: str, dados: dict, hoje
     pdf = r["pdf"]
     rel, sha = arquivos.gravar_bytes("planilhas", pdf, "pdf")
     ancoradas = [p["pagina"] for p in r["paginas"] if p["papeis"]]
-    guardar = {**texto, "ac_sugerido": _ac_do_cadastro(conn, c, cadastro_da_medicao(conn, m, c), hoje)}
+    # o nome da diretoria impresso fora de uma linha que o leitor reconhece (cargo, CREA ou outro nome ao lado): a pagina
+    # vai ao DocuSign sem o campo, e a tela e a janela de envio dizem qual e'
+    sem_campo = [p["pagina"] for p in r["paginas"]
+                 if p["pagina"] > paginas_carta and "diretoria" in p["impressos"] and not p["papeis"]]
+    guardar = {**texto, "ac_sugerido": _ac_do_cadastro(conn, c, cadastro_da_medicao(conn, m, c), hoje),
+               "sem_campo": sem_campo}
     with db.mutacao(conn):
         _, _, agora = _editavel(conn, medicao_id)
         if agora["id"] != v["id"]:
@@ -733,9 +738,25 @@ def montar(conn, usuario_id: int, medicao_id: int, papel: str, dados: dict, hoje
         auditoria.registrar(conn, usuario_id, "medicao.carta_montada", "medicao", medicao_id, None, {
             "carta_id": cid, "papel": papel, "numero_oficio": canon, "data": data.isoformat(), "sha256": sha,
             "paginas": len(r["paginas"]), "paginas_com_ancora": len(ancoradas) + paginas_carta,
+            "paginas_sem_campo": sem_campo,
             "faltam": [x["rotulo"] for x in faltam]})
     return {"carta_id": cid, "numero_oficio": canon, "paginas": len(r["paginas"]), "faltam": faltam,
             "usos": _usos(conn, canon, medicao_id)}
+
+
+def _sem_campo(a: dict) -> str | None:
+    """As paginas da carta com o nome da diretoria impresso e sem o campo de assinatura, menos as que voltaram do
+    DocuSign assinadas (o campo posto a' mao)."""
+    paginas = json.loads(a["texto"] or "{}").get("sem_campo") or []
+    conferida = json.loads(a["conferencia"] or "{}") if a["assinado_arquivo"] else {}
+    voltou = conferida.get("situacao") == "terminou"
+    if voltou:
+        paginas = conferida.get("sem_campo", paginas)
+    if not paginas:
+        return None
+    return (f"{assinatura._paginas(paginas)} com o nome da diretoria e sem "
+            + ("a assinatura: se ela assina ali, ponha o campo no DocuSign e assine de novo" if voltou else
+               "o campo de assinatura: se ela assina ali, ponha o campo no DocuSign"))
 
 
 def receber_assinado(conn, usuario_id: int, medicao_id: int, papel: str, pdf: bytes) -> tuple[int, str]:
@@ -860,6 +881,8 @@ def do_envio(conn, m: dict, v: dict) -> dict:
         if not a["assinado_arquivo"]:
             pend.append({"codigo": "carta_sem_assinatura", "mensagem": SEM_ASSINATURA.format(rotulo=rotulo)})
         pend += conferencia_cartas.pendencias(dict(a), rotulo, desat)
+        if not desat and (sem_campo := _sem_campo(a)):
+            pend.append({"codigo": "carta_sem_campo", "mensagem": f"{rotulo}: {sem_campo}"})
         partes, faltam = _partes_da_carta(conn, m, c, papel, v, a)
         for x in faltam:
             if x["exigido"]:
@@ -882,6 +905,7 @@ def _resumo(a: dict | None, desatualizada: bool) -> dict | None:
             "assinada": bool(a["assinado_arquivo"]),
             "assinada_em": tempo.iso_utc(a["assinado_em"]) if a["assinado_em"] else None,
             "conferencia": conferencia_cartas.ler(a["conferencia"]) if a["assinado_arquivo"] else None,
+            "sem_campo": None if desatualizada or a["origem"] != "montada" else _sem_campo(a),
             "desatualizada": desatualizada}
 
 

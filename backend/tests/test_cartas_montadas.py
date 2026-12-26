@@ -50,10 +50,11 @@ def _em_form(pdf: bytes) -> bytes:
 
 
 def _assinar(pdf: bytes, envelope: str | None = ENVELOPE, sem_assinatura=(), certificado=True, em_form=False,
-             logo_em_todas=False) -> bytes:
+             logo_em_todas=False, a_mao=()) -> bytes:
     """O PDF como o DocuSign o devolve (conferido nas cartas reais): o carimbo "Docusign Envelope ID" em todas as
     paginas, a assinatura como imagem em cada ancora (menos nas paginas de `sem_assinatura`) e o certificado no fim.
-    `em_form`: o original dentro de um Form; `logo_em_todas`: uma imagem a mais em toda pagina (um logotipo)."""
+    `em_form`: o original dentro de um Form; `logo_em_todas`: uma imagem a mais em toda pagina (um logotipo); `a_mao`:
+    paginas sem ancora assinadas num campo posto a' mao no DocuSign."""
     png = io.BytesIO()
     Image.new("RGB", (40, 12), (20, 20, 120)).save(png, format="PNG")
     ancoras = [t.count(ANCORA) for t in _paginas(pdf)]
@@ -69,7 +70,7 @@ def _assinar(pdf: bytes, envelope: str | None = ENVELOPE, sem_assinatura=(), cer
         if logo_em_todas:
             camada.image(io.BytesIO(png.getvalue()), x=larg - 60, y=10, w=40, h=12)
         if i + 1 not in sem_assinatura:
-            for k in range(ancoras[i]):
+            for k in range(ancoras[i] or (i + 1 in a_mao)):
                 camada.image(io.BytesIO(png.getvalue()), x=60 + 50 * k, y=alt / 2, w=40, h=12)
     sobre = pypdf.PdfReader(io.BytesIO(bytes(camada.output())))
     escritor = pypdf.PdfWriter(clone_from=leitor)
@@ -703,6 +704,44 @@ def test_ancora_sem_assinatura_vira_pendencia_sem_travar(api):
     pend = _previa(cl, mid).json()["pendencias"]
     assert pend[0] == {"codigo": "carta_conferencia",
                        "mensagem": "Carta da medição: Página 2 sem a assinatura na âncora da diretoria."}
+
+
+def _planilha_com_dois_nomes() -> bytes:
+    pdf = FPDF(orientation="L")
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=10)
+    pdf.text(20, 20, "PLANILHA DE MEDICAO")
+    pdf.text(30, 155, DIRETORIA)
+    pdf.text(170, 155, "Engenheiro Exemplo Junior")
+    return bytes(pdf.output())
+
+
+def test_pagina_com_o_nome_da_diretoria_e_sem_campo_e_apontada(api):
+    """O nome da diretoria divide a linha com outro: a pagina vai ao DocuSign sem o campo. A tela e a janela de envio
+    dizem qual e', antes de assinar e depois, ate' a pagina voltar assinada."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()),
+                   arquivos={"planilha_pdf": ("p.pdf", _planilha_com_dois_nomes(), "application/pdf")})
+    m = _montar(cl, mid).json()
+    montado = cl.get(f"/api/medicoes/{mid}/cartas/{m['carta_id']}/montado").content
+    assert ANCORA not in _paginas(montado)[1]
+    antes = ("Página 2 com o nome da diretoria e sem o campo de assinatura: se ela assina ali, ponha o campo no DocuSign")
+    assert m["cartas"][0]["montada"]["sem_campo"] == antes
+    assert {"codigo": "carta_sem_campo", "mensagem": f"Carta da medição: {antes}"} in _previa(cl, mid).json()["pendencias"]
+    voltou = _anexar_assinada(cl, mid, _assinar(montado))
+    assert voltou["conferencia"]["ok"] and voltou["sem_campo"] == (
+        "Página 2 com o nome da diretoria e sem a assinatura: se ela assina ali, ponha o campo no DocuSign e assine de novo")
+    assert "carta_sem_campo" in _codigos(cl, mid)
+    voltou = _anexar_assinada(cl, mid, _assinar(montado, a_mao={2}))
+    assert voltou["conferencia"]["ok"] and voltou["sem_campo"] is None
+    assert "carta_sem_campo" not in _codigos(cl, mid)
+
+
+def test_carta_com_todos_os_campos_nao_aponta_pagina_nenhuma(api):
+    cl, aplicar = api
+    mid, _, montado = _montada(cl, aplicar)
+    assert _estado(cl, mid)["cartas"][0]["montada"]["sem_campo"] is None
+    assert _anexar_assinada(cl, mid, _assinar(montado))["sem_campo"] is None
 
 
 def test_pdf_que_nao_passou_pelo_docusign(api):

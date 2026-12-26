@@ -268,6 +268,11 @@ describe("Cartas da medição (#953)", () => {
     expect(screen.getByText("Carta da medição sem PDF da planilha desta versão")).toBeTruthy();
   });
 
+  it("página com o nome da diretoria e sem o campo de assinatura: o aviso do servidor aparece na carta", () => {
+    montar({ ...ESTADO, cartas: [{ ...ESTADO.cartas[0], montada: { ...MONTADA, sem_campo: "Página 2 com o nome da diretoria e sem o campo de assinatura" } }] });
+    expect(screen.getByText("Carta da medição: Página 2 com o nome da diretoria e sem o campo de assinatura")).toBeTruthy();
+  });
+
   it("quem só consulta vê as cartas e baixa, sem botão", () => {
     montar({ ...ESTADO, cartas: [...ESTADO.cartas, carta("medicao_reajuste", "Carta da medição e do reajuste",
       { montada: { ...ASSINADA, id: 43, conferencia: { situacao: "nao_terminou", motivo: "A conferência não terminou" } } })] }, false);

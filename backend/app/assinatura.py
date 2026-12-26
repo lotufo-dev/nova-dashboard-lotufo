@@ -306,8 +306,9 @@ def _paginas_pdfium(pdf: bytes, ancora: str) -> list[tuple[int, int]]:
 
 def conferir_carta(opcoes: dict) -> dict:
     """Roda no subprocesso de `leitura_pdf.com_limite` (os PDFs vem de fora). `opcoes`: `assinado` (bytes), `montado`
-    (bytes ou None) e `ancora` (o texto da ancora). Com o montado, a conferencia do pacote (`conferir`) e a de cada
-    ancora; sem ele (carta pronta da obra sem texto, Q14), so' se passou pelo DocuSign."""
+    (bytes ou None), `ancora` (o texto da ancora) e `sem_campo` (paginas com o nome da diretoria e sem ancora). Com o
+    montado, a conferencia do pacote (`conferir`) e a de cada ancora; sem ele (carta pronta da obra sem texto, Q14), so'
+    se passou pelo DocuSign."""
     from app import leitura_pdf
     try:        # o assinado vem de fora: o que nao se le e' resultado da conferencia, nao falha dela
         assinado = leitura_pdf.textos_por_pagina(opcoes["assinado"], TETO_PAGINAS_CARTA)
@@ -330,7 +331,10 @@ def conferir_carta(opcoes: dict) -> dict:
     m = _paginas_pdfium(opcoes["montado"], opcoes["ancora"])
     comum = min(len(m), len(a))
     ganho = [a[i][1] - m[i][1] for i in range(comum)]
-    base = max(0, min((ganho[i] for i in range(comum) if not m[i][0]), default=0))
+    # a pagina com o nome da diretoria e sem ancora (`sem_campo`) pode ter sido assinada com o campo posto a' mao: nao
+    # entra na linha de base, e sai da lista se ganhou imagem
+    sem_campo = set(opcoes.get("sem_campo") or [])
+    base = max(0, min((ganho[i] for i in range(comum) if not m[i][0] and i + 1 not in sem_campo), default=0))
     faltam = [i + 1 for i in range(comum) if m[i][0] and ganho[i] - base < m[i][0]]
     faltam += [i + 1 for i in range(comum, len(m)) if m[i][0]]
     nao_assinado = any(x["codigo"] == "nao_assinado" for x in r["avisos"])
@@ -341,6 +345,7 @@ def conferir_carta(opcoes: dict) -> dict:
         r["avisos"].append({"codigo": "ancora_sem_assinatura",
                             "mensagem": f"{_paginas(faltam)} sem a assinatura na âncora da diretoria."})
     r["ok"] = not r["avisos"]
+    r["sem_campo"] = sorted(p for p in sem_campo if p > comum or ganho[p - 1] - base < 1)
     r["ancoras"] = sum(x[0] for x in m)
     r["ancoras_sem_assinatura"] = sum(m[i - 1][0] for i in faltam)
     return r
