@@ -266,10 +266,10 @@ def _gravar_documento(conn, usuario, medicao_id, caminho: str, sha: str, tamanho
 
 
 # Cancelar (ou apagar) o lancamento no RM nao e' cancelar a nota: o faturamento refaz o lancamento errado com outro
-# movimento, e a nota fiscal e' a mesma (docs/adr/0015). `nova` e' o lancamento ativo da nota `n`: mesma coligada, numero e
-# serie, com o valor exato do lancamento antigo ou do PDF (`{valor_pdf}`); a data pode ter sido o erro corrigido.
+# movimento, e a nota fiscal e' a mesma (docs/adr/0015). `nova` e' um lancamento ativo da nota `n`: mesma coligada e numero,
+# com o valor exato do lancamento antigo ou do PDF (`{valor_pdf}`); a data e a serie podem ter sido o erro corrigido.
 _NOVA = """nova.idmov IS NOT NULL AND nova.id<>n.id AND nova.coligada=n.coligada AND nova.numero_int=n.numero_int
-    AND nova.valor_centavos IN (n.valor_centavos, {valor_pdf}) AND COALESCE(nova.serie,'')=COALESCE(n.serie,'')
+    AND nova.valor_centavos IN (n.valor_centavos, {valor_pdf})
     AND nova.situacao='ativa' AND nova.desconsiderada_em IS NULL AND nova.excluida_rm_em IS NULL"""
 # O lancamento que nao conta mais
 _FORA = """(n.situacao<>'ativa' OR n.desconsiderada_em IS NOT NULL OR n.excluida_rm_em IS NOT NULL
@@ -360,12 +360,13 @@ def passar_pdf_ao_lancamento_novo(conn) -> int:
                 FROM notas_fiscais n JOIN notas_fiscais nova ON {_NOVA.format(valor_pdf="n.valor_pdf_centavos")}
                 LEFT JOIN nf_alocacoes v ON v.nota_id=nova.id WHERE n.id=? GROUP BY nova.id ORDER BY nova.id""",
             (n["medicao_id"], n["id"])).fetchall()
-        if len(novas) != 1 or novas[0]["documento_id"] is not None:
+        # lancada em dobro, a nota segue por um lancamento so': o que ja' esta' ligado aqui, senao o primeiro
+        aqui = [x for x in novas if x["aqui"]]
+        nova, vinculo = next(iter(aqui or novas), None), None
+        if nova is None or any(x["documento_id"] is not None for x in aqui or novas):
             continue
-        nova = novas[0]
-        vinculo = None
-        if not nova["aqui"]:
-            vinculo = None if nova["teve"] else _vinculo_que_segue(conn, n, nova["valor_centavos"])
+        if not aqui:
+            vinculo = None if any(x["teve"] for x in novas) else _vinculo_que_segue(conn, n, nova["valor_centavos"])
             if vinculo is None:
                 continue
         conn.execute(f"""UPDATE notas_fiscais SET ({", ".join(_DO_PDF)}) =
@@ -421,13 +422,21 @@ def _upsert_nota_pdf(conn, coligada: int, lida: dict, documento_id: int, leitura
     # Outra impressao nao pode recriar como ativa uma NF cancelada, desconsiderada ou excluida no RM.
     if conn.execute(f"SELECT 1 FROM notas_fiscais n WHERE coligada=? AND numero_int=? AND {_FORA} "
                     "AND (emissao=? OR valor_centavos=?) AND (n.situacao='substituida' OR "
-                    f"1<>(SELECT COUNT(*) FROM notas_fiscais nova WHERE {_NOVA.format(valor_pdf='?')}))",
+                    f"NOT EXISTS (SELECT 1 FROM notas_fiscais nova WHERE {_NOVA.format(valor_pdf='?')}))",
                     (coligada, lida["numero"], lida["emissao"], lida["valor_centavos"], lida["valor_centavos"])).fetchone():
         raise ValueError(f"Nota fiscal {lida['numero']} está cancelada e não pode ser ligada a esta medição")
     rm_rows = conn.execute("""SELECT * FROM notas_fiscais WHERE coligada=? AND numero_int=? AND idmov IS NOT NULL
                               AND situacao='ativa' AND excluida_rm_em IS NULL
                               AND (emissao=? OR valor_centavos=?) ORDER BY id""",
                            (coligada, lida["numero"], lida["emissao"], lida["valor_centavos"])).fetchall()
+    if len(rm_rows) > 1:
+        # a mesma nota lancada em dobro no RM: o PDF fica no lancamento ligado a esta medicao, senao num solto
+        rm_rows = conn.execute(
+            f"""SELECT n.* FROM notas_fiscais n LEFT JOIN nf_alocacoes v ON v.nota_id=n.id AND v.desfeita_em IS NULL
+                WHERE n.id IN ({",".join("?" * len(rm_rows))}) AND n.valor_centavos=?
+                ORDER BY COALESCE(v.medicao_id=(SELECT medicao_id FROM medicao_documentos WHERE id=?), 0) DESC,
+                         v.id IS NOT NULL, n.id LIMIT 1""",
+            (*(x["id"] for x in rm_rows), lida["valor_centavos"], documento_id)).fetchall()
     if len(rm_rows) == 1:
         r = rm_rows[0]
         conf = "confirmada" if r["valor_centavos"] == lida["valor_centavos"] else "divergente"

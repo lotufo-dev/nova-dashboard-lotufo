@@ -268,3 +268,46 @@ def test_o_pdf_e_a_conferencia_so_passam_na_medicao_em_que_estao(conn, usuario, 
     else:
         assert na_6a == [] and notas.faltam(conn, m6) == 1 and _travas(conn, mid)
         assert [n["documento_id"] for n in medicoes.detalhe(conn, mid)["notas"] if n["idmov"] == 9] == [errada["documento_id"]]
+
+
+@pytest.mark.parametrize("como", ["cancelado", "apagado"])
+@pytest.mark.parametrize("novos", [[(9, "E")], [(9, "1"), (10, "1")], [(9, "E"), (10, "1")]])
+def test_o_pdf_segue_com_a_serie_corrigida_ou_com_o_lancamento_em_dobro(conn, usuario, medicao, rodada, _texto, novos, como):  # noqa: F811
+    """O casamento do PDF com o RM nao olha a serie. Lancada em dobro, a nota segue por um dos lancamentos; o outro fica
+    solto, e rodadas seguintes ou outra impressao nao criam mais notas nem mudam o vinculo."""
+    mid, saida = medicao
+    a = _anexar(conn, usuario, _texto, mid, saida)
+    certa = _emissao_lida(conn, a["documento_id"])
+
+    def mov(idmov, serie, **campos):
+        return {**_movimento(idmov, emissao=certa, **campos), "SERIE": serie}
+    rodada(mov(7, "1"))
+    antigo = [mov(7, "1", status="C")] if como == "cancelado" else []
+    for _ in range(3):
+        rodada(*antigo, *(mov(*x) for x in novos))
+    assert [(n["idmov"], n["documento_id"]) for n in medicoes.detalhe(conn, mid)["notas"]] == [(9, a["documento_id"])]
+    assert _vao(conn, mid) == ["NFS 501.pdf"] and _travas(conn, mid) == []
+    b = _anexar(conn, usuario, _texto, mid, saida, "segunda via")
+    rodada(*antigo, *(mov(*x) for x in novos))
+    assert [(n["nota_id"], n["idmov"]) for n in medicoes.detalhe(conn, mid)["notas"]] == [(b["nota_id"], 9)]
+    assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE numero_int=501").fetchone()[0] == 1 + len(novos)
+
+
+def test_o_pdf_solto_com_dois_lancamentos_ativos_fica_num_deles(conn, usuario, medicao, rodada, _texto):  # noqa: F811
+    """O RM tem a nota em dois lancamentos ativos. O PDF fica no que ja' esta' ligado a esta medicao, senao no solto (nao no
+    ligado a outra medicao), sem nascer uma terceira nota."""
+    mid, saida = medicao
+    certa = _emissao_lida(conn, _anexar(conn, usuario, _texto, mid, saida)["documento_id"])
+    outra = medicoes.criar(conn, 1, {"contrato_id": medicoes.detalhe(conn, mid)["contrato_id"], "numero": 9, "tipo": "execucao",
+                                     "competencia": "2026-08"})
+    dois = _movimento(7, emissao=certa), _movimento(9, emissao=certa)
+    rodada(dois[0])
+    rodada(*dois)
+
+    def anexada(medicao_id, impressao):
+        r = _anexar(conn, usuario, _texto, medicao_id, saida, impressao)
+        return conn.execute("SELECT idmov FROM notas_fiscais WHERE id=?", (r["nota_id"],)).fetchone()[0]
+    assert anexada(mid, "segunda via") == 7
+    assert anexada(outra, "terceira via") == 9
+    assert anexada(mid, "quarta via") == 7
+    assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE numero_int=501").fetchone()[0] == 2
