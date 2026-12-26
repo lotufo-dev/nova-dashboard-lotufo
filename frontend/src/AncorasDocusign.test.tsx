@@ -238,6 +238,16 @@ describe("AncorasDocusign: o retorno de ler e de montar", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("a conexão que cai com o pacote todo entregue: ler não grava nada, e a frase não manda conferir se entrou", async () => {
+    const s = pendente<ProgressoDoEnvio, { paginas: typeof PAGINAS }>(apiForm, 2);
+    render(pagina());
+    escolher("a.pdf");
+    fireEvent.click(botao("Ver as páginas com âncora"));
+    s.anda({ enviados: 8, total: 8 });
+    await s.recusa(new ApiErro(0, "Sem conexão com o servidor."));
+    expect((await screen.findByRole("alert")).textContent).toBe("Sem conexão com o servidor.Tentar novamente");
+  });
+
   it("o pacote que muda durante a leitura: as páginas do anterior não aparecem", async () => {
     const s = pendente<ProgressoDoEnvio, { paginas: typeof PAGINAS }>(apiForm, 2);
     render(pagina());

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { baixarArquivoForm, comPontoFinal, mensagemDeErro } from "./api";
-import { BarraDoEnvio, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
+import { BarraDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
 import { contar } from "./formato";
 import { Botao, Recusa } from "./medicaoKit";
 import { Aviso, CabecaCartao, CabecaPagina, Campo, Falha, Marcar, Selo, Soltar } from "./pecasKit";
@@ -28,6 +28,8 @@ export default function AncorasDocusign() {
   const pdf = useBaixar();
   const [chegando, setChegando] = useState(false);     // o PDF ficou pronto no servidor e começou a chegar
   const [recusa, setRecusa] = useState("");            // a de montar e baixar; a de ler fica em `leitura.erro`
+  // Ler não grava nada: na conexão que cai com o pacote entregue, não há o que conferir antes de repetir.
+  const erroAoLer = leitura.erro === SEM_RESPOSTA_DO_ENVIO ? "Sem conexão com o servidor." : leitura.erro;
   // Soma quando o pacote muda e quando a página sai: a resposta de um pacote que não é mais o da tela não aparece nela.
   const versao = useRef(0);
   useEffect(() => () => { versao.current += 1; }, []);
@@ -145,7 +147,7 @@ export default function AncorasDocusign() {
               <Selo>{contar(atuais.length - com, "sem âncora", "sem âncora")}</Selo>
             </> : undefined} />
           <div className="k-cartao__corpo k-pilha k-pilha--4">
-            {leitura.erro && <Falha aoTentar={() => deNovo("anc-ler", analisar)}>{leitura.erro}</Falha>}
+            {erroAoLer && <Falha aoTentar={() => deNovo("anc-ler", analisar)}>{erroAoLer}</Falha>}
             {recusa && <Falha aoTentar={() => deNovo("anc-baixar", baixar)}><strong>Não foi possível baixar.</strong> {recusa}</Falha>}
             {avisos.map(a => <Aviso key={a} tom="alerta">{a}</Aviso>)}
             <div className="k-pilha k-pilha--linha k-pilha--3">
