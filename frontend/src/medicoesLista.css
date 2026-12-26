@@ -31,6 +31,8 @@
   .med-fila .k-tabela__acao { text-align: right; }
 }
 @media (max-width: 767px) {
+  /* rolando de lado, o nome do grupo (preso) passaria por cima da palavra: no celular fica o valor, sob a coluna dele */
+  .med-mes .med-grupo-obra > .k-tabela__grupo-nota { display: none; }
   .med-siga, .med-siga .k-parada { align-items: flex-start; text-align: left; }
   .med-aprovado { align-items: flex-start; }
 }

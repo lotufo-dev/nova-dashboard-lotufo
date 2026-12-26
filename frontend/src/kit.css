@@ -1461,7 +1461,8 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
    .k-tabela__linha: a linha de dado. --sub: a sub-linha recuada sob a de cima, sem repetir o nome (medição e reajuste em
      passos diferentes).
    --clicavel: a linha inteira leva ao mesmo lugar do nome; o <a class="k-tabela__titulo k-tabela__alvo"> estica por cima da
-     linha (um link só no teclado) e o que fica em __acoes e __acima continua por cima dele. Estados: :hover /
+     linha (um link só no teclado) e o que fica em __acoes e __acima continua por cima dele. Na tabela --coluna-presa ele só
+     cobre a célula presa: a linha (e a faixa --abre) leva também onClick={cliqueNaLinha} (pecasKit.tsx). Estados: :hover /
      data-estado="passar" (fundo cinza-50, nome azul); foco no link / data-estado="foco" (fundo cinza-50 e contorno de 2 px
      por dentro).
    Situação do dado (variação, não estado; C2): --ruim (parada demais: fundo vermelho-50 e fio vermelho de 3 px na beira,
@@ -1577,15 +1578,19 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 .k-tabela--presa > .k-tabela__cabeca > tr > th { position: sticky; top: 0; z-index: 2; }
 .k-tabela--coluna-presa > * > tr > :first-child { position: sticky; left: 0; z-index: 1; }
 .k-tabela--coluna-presa.k-tabela--presa > .k-tabela__cabeca > tr > :first-child { z-index: 3; }
+/* a primeira célula que ocupa várias colunas (a faixa do grupo, o Subtotal do pé) não é a coluna presa: rolando de lado ela
+   taparia o valor ao lado. Nela só o nome (.k-tabela__preso no pé) fica preso. */
+.k-tabela--coluna-presa > * > tr > :first-child[colspan] { position: static; }
+:where(.k-tabela--coluna-presa > * > tr > :first-child[colspan]) > :is(.k-tabela__grupo-nome, .k-tabela__grupo-botao, .k-tabela__preso) { position: sticky; left: var(--k-espaco-4); z-index: 1; background: var(--k-tabela-fundo); }
 
 /* ------------------------------------------------------------------ tela estreita */
 @media (max-width: 1023px) {
-  .k-tabela--coluna-presa > * > tr > :first-child { border-right: 1px solid var(--ta-cinza-200); }
+  .k-tabela--coluna-presa > * > tr > :first-child:not([colspan]) { border-right: 1px solid var(--ta-cinza-200); }
 }
 @media (max-width: 767px) {
   .k-tabela .k-tabela__principal { min-width: 0; }
   .k-tabela > tbody > .k-tabela__detalhe > td { padding: var(--k-espaco-3) var(--k-espaco-4) var(--k-espaco-4); }
-  .k-tabela--coluna-presa > * > tr > :first-child { width: var(--k-tabela-coluna-presa); min-width: var(--k-tabela-coluna-presa);
+  .k-tabela--coluna-presa > * > tr > :first-child:not([colspan]) { width: var(--k-tabela-coluna-presa); min-width: var(--k-tabela-coluna-presa);
     max-width: var(--k-tabela-coluna-presa); white-space: normal; }
 
   /* --blocos: cada linha vira um cartão: o nome em cima, na largura toda; as outras células em pares de rótulo (data-rotulo

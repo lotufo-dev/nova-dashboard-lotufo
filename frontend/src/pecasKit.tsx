@@ -1,6 +1,6 @@
 import {
   Children, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
-  type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject,
+  type CSSProperties, type KeyboardEvent, type MouseEvent as CliqueNoReact, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
@@ -537,6 +537,15 @@ export function Tabela({ rotulo, colunas, blocos, carregando, cabeca, children }
       </div>
     </section>
   );
+}
+
+/** O clique em qualquer ponto da linha (ou da faixa do grupo) vale o clique no link ou no botao dela, com as mesmas teclas
+ *  (Ctrl abre em outra aba). So' para a tabela com a coluna presa, onde o link esticado nao sai da primeira celula; no
+ *  teclado continua um link so'. O clique num link ou botao da linha e o fim de uma selecao de texto ficam de fora. */
+export function cliqueNaLinha(ev: CliqueNoReact<HTMLTableRowElement>) {
+  if ((ev.target as Element).closest("a, button, input, label") || window.getSelection()?.toString()) return;
+  ev.currentTarget.querySelector(".k-tabela__alvo, .k-tabela__grupo-botao")?.dispatchEvent(new MouseEvent("click",
+    { bubbles: true, cancelable: true, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey, shiftKey: ev.shiftKey }));
 }
 
 /** A linha que abre um grupo (.k-tabela__grupo): nome, contagem e nota, na largura toda. */

@@ -38,6 +38,12 @@ describe("celular", () => {
     expect(blocoMedia(medicoesCss, 767)).toMatch(/\.med-siga, \.med-siga \.k-parada\s*\{[^}]*align-items:\s*flex-start/);
   });
 
+  it("coluna presa: a faixa do grupo, que ocupa várias colunas, não fica presa por cima do total; só o nome dela", () => {
+    const kitCss = ler("kit.css");
+    expect(kitCss).toMatch(/\.k-tabela--coluna-presa > \* > tr > :first-child\[colspan\]\s*\{[^}]*position:\s*static/);
+    expect(kitCss).toMatch(/:first-child\[colspan\]\) > :is\([^)]*\.k-tabela__grupo-botao[^)]*\)\s*\{[^}]*position:\s*sticky/);
+  });
+
   it("Medição (#925): a faixa quebra a linha, o lado desce para baixo do passo e as abas dos passos viram grade", () => {
     // a pagina da medicao no kit: a faixa do alto (passo, totais e o menu das excecoes) quebra em vez de alargar; a
     // grade 8 + 4 so' a partir de 1280 px (abaixo disso o Resumo e a Linha do tempo descem para baixo do passo)
