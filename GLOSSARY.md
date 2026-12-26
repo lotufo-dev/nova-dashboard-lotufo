@@ -444,7 +444,9 @@ ao órgão. Com pedido do órgão em aberto, a medição fica com a Lotufo em qu
 registrada e ainda não enviada devolve a medição ao passo Planilha e carta, com a Lotufo, contando do dia da revisão.
 A nota que já chegou e espera o "Validar" também: passo Notas, com a Lotufo, contando do dia em que ela chegou. Se
 ela não pode ser validada (valor, tomador ou município diferente do espelho) e o espelho sai de novo ao faturamento, a
-medição volta ao faturamento, contando do novo envio, até chegar outra nota. Na medição e reajuste, basta a nota de um
+medição volta ao faturamento, contando do novo envio, até chegar outra nota. A mensagem que quem enviou o espelho manda
+pelo Outlook, na conversa dele, depois de a nota chegar, também a devolve ao faturamento, contando do último espelho
+enviado. Na medição e reajuste, basta a nota de um
 dos dois. O reajuste que foi ao órgão com planilha e carta próprias se separa da medição enquanto só um dos dois tem
 revisão por enviar: cada um com o seu responsável.
 

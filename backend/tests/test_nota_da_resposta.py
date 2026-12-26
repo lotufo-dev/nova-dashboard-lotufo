@@ -917,3 +917,50 @@ def test_nota_que_nao_se_valida_volta_ao_faturamento_quando_o_espelho_sai_de_nov
     conn.commit()
     assert [x["grupo"] for x in notas.a_validar(conn, mid)] == [1, 1]
     assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-06")
+
+
+def test_nota_que_nao_se_valida_volta_ao_faturamento_quando_quem_enviou_o_espelho_responde_pelo_outlook(
+        conn, integra, _texto, sim):
+    """A nota chegou com o valor errado e quem mandou o espelho pediu outra na propria conversa, pelo Outlook: a vez e' do
+    faturamento, desde o ultimo espelho enviado, ate' chegar outra nota. A mensagem anterior a' nota nao a pede de novo."""
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    _envio_do_espelho(conn, mid)
+    conn.execute("UPDATE envios SET enviado_em='2026-07-01 14:00:00'")
+    conn.commit()
+
+    def nossa(nome, quando):
+        pasta = sim / "conversa-espelho-1"
+        pasta.mkdir(parents=True, exist_ok=True)
+        (pasta / f"{nome}.json").write_text(json.dumps({
+            "de": "u@l.com", "nome": "Engenharia", "recebida_em": quando, "assunto": "RES: espelho", "texto": "Mensagem.",
+            "anexos": []}), encoding="utf-8")
+        respostas_orgao.ler(conn, U)
+
+    nossa("000", "2026-07-02T13:00:00Z")
+    _texto(_nota_como(_vg(saidas, valor=saidas[1]["valor"] + 900), 3102))
+    _resposta(sim)                           # chegou ao Outlook as 14:00 UTC; o sistema leu dez minutos depois
+    respostas_orgao.ler(conn, U)
+    conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-02 14:10:00' WHERE nome='NFS 3102.pdf'")
+    conn.commit()
+    assert [x["grupo"] for x in notas.a_validar(conn, mid)] == [3]
+    assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-02")
+    # a resposta saiu antes de o sistema ler a nota: vale a hora em que ela chegou, e nao a da leitura
+    nossa("002", "2026-07-02T14:05:00Z")
+    assert _da_vez(conn, mid) == ("Notas", "faturamento", None, "2026-07-01")
+    # a copia em Enviados de um e-mail do proprio sistema nao e' pedido de outra nota
+    (mensagem,) = conn.execute("SELECT mensagem_id FROM medicao_mensagens_proprias WHERE enviada_em='2026-07-02 14:05:00'").fetchone()
+    conn.execute("UPDATE envios SET mensagem_id=?", (mensagem,))
+    conn.commit()
+    assert _da_vez(conn, mid)[:3] == ("Notas", "lotufo", "validar_nota")
+    conn.execute("UPDATE envios SET mensagem_id=NULL")
+    conn.commit()
+    # chegou outra nota: a vez volta, do dia dela, ainda que a errada continue na medicao
+    _texto(_nota_como(saidas[1], 3103))
+    _resposta(sim, anexos=("NFS 3103.pdf",), conteudo=PDF + b"%outra", nome="003")
+    arq = sim / "conversa-espelho-1" / "003.json"
+    arq.write_text(arq.read_text(encoding="utf-8").replace("2026-07-02T14:00", "2026-07-03T14:00"), encoding="utf-8")
+    respostas_orgao.ler(conn, U)
+    conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-03 14:10:00' WHERE nome='NFS 3103.pdf'")
+    conn.commit()
+    assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-03")

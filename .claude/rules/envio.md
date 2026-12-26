@@ -52,7 +52,8 @@ paths:
   é de cada pessoa. Grava remetente, data, assunto, trecho e nomes dos anexos; o corpo inteiro fica fora.
   A mensagem da própria empresa na conversa (mandada pelo Outlook) não vira resposta: grava-se só quem e quando
   (`medicao_mensagens_proprias`), e ela fecha o pedido do órgão que chegou antes dela (decisão do dono de
-  16/12/2026, #1017: qualquer mensagem fecha; o "Reabrir" do cartão devolve o pedido). A cópia em Enviados do
+  16/12/2026, #1017: qualquer mensagem fecha; o "Reabrir" do cartão devolve o pedido). Na conversa do espelho, a de quem
+  o enviou devolve ao faturamento a nota que não se pode validar. A cópia em Enviados do
   e-mail do próprio sistema não conta.
   Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da
   planilha anexada à mão: o leitor acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta

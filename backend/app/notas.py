@@ -493,20 +493,26 @@ def a_validar(conn, medicao_id: int) -> list[dict]:
 def a_validar_desde(conn) -> dict[int, str]:
     """As medicoes com o espelho enviado ou a nota emitida em que alguma nota espera o "Validar" (`a_validar`), cada uma
     com o carimbo do PDF que chegou primeiro entre as que esperam: desde quando a vez e' da Lotufo. Com o espelho so'
-    gerado, a vez ja' e' dela, no passo Espelhos. Com nota do grupo 3 o "Validar" recusa todas: se o espelho saiu de novo
-    ao faturamento (o "Reenviar" ou a versao nova), a vez e' de quem emite a nota, e so' a que chegar depois disso conta."""
+    gerado, a vez ja' e' dela, no passo Espelhos. Com nota do grupo 3 o "Validar" recusa todas: se outra foi
+    pedida ao faturamento (o espelho mandado de novo ou a resposta pelo Outlook na conversa dele), a vez e' de quem emite a
+    nota, e so' a que chegar depois disso conta."""
     out = {}
     for mid, estado in conn.execute(
             "SELECT DISTINCT a.medicao_id, m.estado FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id "
             "JOIN medicoes m ON m.id=a.medicao_id WHERE m.estado IN ('espelho_enviado','nota_emitida') "
             "AND a.desfeita_em IS NULL AND n.documento_id IS NOT NULL").fetchall():
         esperam = a_validar(conn, mid)
-        chegadas = [conn.execute("SELECT d.criado_em FROM notas_fiscais n JOIN medicao_documentos d ON d.id=n.documento_id "
-                                 "WHERE n.id=?", (x["nota_id"],)).fetchone()[0] for x in esperam]
+        # `no_correio`: a hora em que a nota da resposta chegou ao Outlook; o sistema a le (`criado_em`) minutos depois
+        chegadas = [conn.execute(
+            "SELECT d.criado_em, COALESCE((SELECT datetime(r.recebida_em) FROM medicao_resposta_notas rn "
+            "JOIN medicao_respostas_orgao r ON r.id=rn.resposta_id WHERE rn.documento_id=d.id), d.criado_em) AS no_correio "
+            "FROM notas_fiscais n JOIN medicao_documentos d ON d.id=n.documento_id WHERE n.id=?",
+            (x["nota_id"],)).fetchone() for x in esperam]
         if estado == "espelho_enviado" and any(x["grupo"] == 3 for x in esperam):
-            chegadas = [em for em in chegadas if not _espelho_saiu_depois(conn, mid, em)]
+            chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["criado_em"])
+                        and not _respondido_pelo_outlook_depois(conn, mid, c["no_correio"])]
         if chegadas:
-            out[mid] = min(chegadas)
+            out[mid] = min(c["criado_em"] for c in chegadas)
     return out
 
 
@@ -519,6 +525,16 @@ def _espelho_saiu_depois(conn, medicao_id: int, chegou_em: str) -> bool:
         "ON e.id=em.espelho_id WHERE em.medicao_id=:m AND e.situacao='vigente' AND e.envio_externo_em IS NOT NULL "
         "AND (e.envio_externo_em > :dia OR e.criado_em > :em))",
         {"m": medicao_id, "em": chegou_em, "dia": medicoes._dia(chegou_em).isoformat()}).fetchone()[0] == 1
+
+
+def _respondido_pelo_outlook_depois(conn, medicao_id: int, chegou_em: str) -> bool:
+    """Quem mandou o espelho escreveu na conversa dele, pelo Outlook, depois de `chegou_em`: o mesmo sinal que fecha o
+    pedido do orgao (#1017; o corpo nao se guarda, e qualquer mensagem conta)."""
+    from app import respostas_orgao     # import local: respostas_orgao importa este modulo
+    return conn.execute(
+        "SELECT 1 FROM medicao_mensagens_proprias p JOIN envios v ON v.conversa_id=p.conversa_id AND v.tipo='espelho' "
+        "JOIN envio_medicoes em ON em.envio_id=v.id WHERE em.medicao_id=? AND p.enviada_em > ? "
+        f"AND {respostas_orgao._DE_FORA_DO_SISTEMA} LIMIT 1", (medicao_id, chegou_em)).fetchone() is not None
 
 
 def nao_segue(estado: str) -> str:
