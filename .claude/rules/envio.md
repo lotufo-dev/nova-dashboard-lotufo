@@ -53,7 +53,7 @@ paths:
   A mensagem da própria empresa na conversa (mandada pelo Outlook) não vira resposta: grava-se só quem e quando
   (`medicao_mensagens_proprias`), e ela fecha o pedido do órgão que chegou antes dela (decisão do dono de
   16/12/2026, #1017: qualquer mensagem fecha; o "Reabrir" do cartão devolve o pedido). A cópia em Enviados do
-  e-mail do próprio sistema não conta.
+  e-mail do próprio sistema não conta, nem o aviso automático do servidor de e-mail (`correio.aviso_automatico`).
   Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da
   planilha anexada à mão: o leitor acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
   com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão), por isso não vira versão por

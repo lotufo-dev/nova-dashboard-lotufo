@@ -344,9 +344,11 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
         # #1017 (decisao do dono de 16/12/2026): a mensagem da propria empresa na conversa, mandada pelo Outlook, fecha o
         # pedido do orgao que chegou antes dela. Grava-se so' quem e quando, nunca o corpo. Conta tambem o colega do
         # dominio de quem enviou (em copia, responde pela caixa dele); a mensagem dele continua entrando como resposta,
-        # como antes. Na conversa do espelho, nao: la' quem responde e' o faturamento, da mesma empresa (#996)
+        # como antes. Na conversa do espelho, nao: la' quem responde e' o faturamento, da mesma empresa (#996).
+        # O aviso do servidor de e-mail (nao entregue) nao e' mensagem de ninguem, mesmo no dominio da empresa
         empresa = _dominio(envio["remetente"])
         nossas = [msg for msg in mensagens if msg["id"] and msg["de"] and msg["recebida_em"]
+                  and not correio.aviso_automatico(msg["de"])
                   and (msg["de"] in proprias or msg["de"] == (envio["remetente"] or "").lower() or msg["de"] in do_sistema
                        or (empresa and _dominio(msg["de"]) == empresa and envio["envio_tipo"] != ENVIO_DO_FATURAMENTO))]
         if nossas:      # so' as que ainda nao estao gravadas: a leitura de minuto em minuto nao abre escrita a toa
@@ -708,7 +710,9 @@ _DESDE = "COALESCE(r.reaberta_em, datetime(r.recebida_em))"
 _POR_ENVIO = (f"SELECT e.id, e.enviado_em AS em FROM ({_ENVIOS_DA_MEDICAO}) d JOIN envios e ON e.id=d.envio_id "
               f"WHERE d.medicao_id=x.medicao_id AND e.enviado_em > {_DESDE}")
 # a copia em Enviados do e-mail que o proprio sistema mandou tambem aparece na conversa: ela nao e' "pelo Outlook"
-_DE_FORA_DO_SISTEMA = "NOT EXISTS (SELECT 1 FROM envios es WHERE es.mensagem_id=p.mensagem_id)"
+# e o aviso do servidor de e-mail gravado antes como mensagem da empresa tambem nao conta
+_DE_FORA_DO_SISTEMA = ("NOT EXISTS (SELECT 1 FROM envios es WHERE es.mensagem_id=p.mensagem_id) "
+                       f"AND NOT {correio.sql_aviso_automatico('p.remetente')}")
 _POR_OUTLOOK = ("SELECT p.id, p.enviada_em AS em FROM medicao_mensagens_proprias p JOIN envios ev ON ev.id=r.envio_id "
                 f"WHERE p.conversa_id=ev.conversa_id AND p.enviada_em > {_DESDE} AND {_DE_FORA_DO_SISTEMA}")
 _POR_FORA = f"SELECT f.id, f.criado_em AS em FROM medicao_pedidos_fora f WHERE f.resposta_id=r.id AND f.criado_em > {_DESDE}"
