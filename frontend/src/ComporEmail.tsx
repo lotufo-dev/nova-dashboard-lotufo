@@ -2,7 +2,7 @@ import { useRascunho } from "./rascunho";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { api } from "./api";
-import { useDestinatarios, type Contato } from "./destinatarios";
+import { campoComSolto, NADA_SOLTO, recolherSoltos, useDestinatarios, type Campo, type Contato, type Solto } from "./destinatarios";
 import EditorCorpo from "./EditorCorpo";
 import ErroCampo from "./ErroCampo";
 import { fmtTamanho as tamanho } from "./formato";
@@ -19,9 +19,7 @@ function buscar<T>(caminho: string): Promise<T> {
 // Sugestoes: GET /api/correio/contatos (cadastro da dashboard + diretorio Microsoft quando a conta permite).
 
 export type Mensagem = { para: string[]; copia: string[]; cco: string[]; assunto: string; corpo: string };
-type Campo = "para" | "copia" | "cco";
 const ROTULO: Record<Campo, string> = { para: "Para", copia: "Cc", cco: "Cco" };
-const NADA_SOLTO: Record<Campo, string> = { para: "", copia: "", cco: "" };
 const CORES = ["var(--cor-papel-escuro)"];   // o avatar da fundacao e' um so' tom neutro (#719)
 
 function iniciais(c: Contato): string {
@@ -48,15 +46,15 @@ const IconeFechar = () => (
 );
 
 
-function Destinatarios({ campo, valor, nomes, aoMudar, texto, aoDigitar, aoAbrirCatalogo, direita, idCampo, erro, ta = false }: {
+function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, aoAbrirCatalogo, direita, idCampo, erro, ta = false }: {
   campo: Campo; valor: string[]; nomes: Map<string, string | null>;
-  aoMudar: (v: string[]) => void; texto: string; aoDigitar: (t: string) => void; aoAbrirCatalogo: () => void; direita?: React.ReactNode;
+  aoMudar: (v: string[]) => void; solto: Solto; aoDigitar: (s: Solto) => void; aoAbrirCatalogo: () => void; direita?: React.ReactNode;
   idCampo: string; erro?: string;     // `erro`: a recusa do clique em Enviar, mostrada logo abaixo do campo
   /** issue #925: a linha da caixa de e-mail da identidade TA (o passo Envio da nota); a mesma logica, outras classes */
   ta?: boolean;
 }) {
   const k = (nome: string) => `${ta ? "ta-env-" : "ol-"}${nome}`;
-  const { escrever, sugestoes, ativa, escolher, teclas, sair, erro: erroTexto } = useDestinatarios({ valor, aoMudar, texto, aoDigitar });
+  const { escrever, sugestoes, ativa, escolher, teclas, sair, erro: erroTexto } = useDestinatarios({ valor, aoMudar, solto, aoDigitar });
   const erroCampo = erroTexto ?? erro;
   const entrada = useRef<HTMLInputElement>(null);
   const lista = useId();          // liga o campo (combobox) a' lista de sugestoes para o leitor de tela
@@ -75,7 +73,7 @@ function Destinatarios({ campo, valor, nomes, aoMudar, texto, aoDigitar, aoAbrir
               onClick={ev => { ev.stopPropagation(); aoMudar(valor.filter(x => x !== e)); }}><IconeFechar /></button>
           </span>
         ))}
-        <input ref={entrada} id={idCampo} className={k("entrada")} value={texto} aria-label={`${ROTULO[campo]}: digite um nome ou e-mail`}
+        <input ref={entrada} id={idCampo} className={k("entrada")} value={solto.texto} aria-label={`${ROTULO[campo]}: digite um nome ou e-mail`}
           aria-invalid={erroCampo ? true : undefined} aria-describedby={erroCampo ? `${idCampo}-erro` : undefined}
           role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
           aria-activedescendant={sugestoes[ativa] ? `${lista}-${ativa}` : undefined}
@@ -203,7 +201,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
   const [tentou, setTentou] = useState(false);
   const [m, setM] = useState<Mensagem>(inicial);
   const [soltos, setSoltos] = useState(NADA_SOLTO);      // o que esta' escrito e ainda nao virou destinatario
-  const solto = (Object.keys(soltos) as Campo[]).find(c => soltos[c].trim());
+  const solto = campoComSolto(soltos);
   const mexido = !!solto || JSON.stringify(m) !== JSON.stringify(inicial);
   const [comCco, setComCco] = useState(inicial.cco.length > 0);
   const [catalogo, setCatalogo] = useState<Campo | null>(null);
@@ -222,14 +220,21 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
   const erroPara = tentou && m.para.length === 0 ? "Informe ao menos um destinatário." : undefined;
   const erroAssunto = tentou && !m.assunto.trim() ? "Informe o assunto." : undefined;
 
+  const recolher = () => {
+    const r = recolherSoltos(m, soltos);
+    setM(r.m); setSoltos(r.soltos);
+    return r;
+  };
   function enviar() {
     setTentou(true);
+    const { m: lido, soltos: sobrou } = recolher();
+    const falta = campoComSolto(sobrou);
     const deFora = validarAntes ? validarAntes() : true;
     if (!deFora) return;          // quem abriu ja' mostrou o erro dele e levou o foco (o campo fica acima do e-mail)
-    if (solto) document.getElementById(`${base}-${solto}`)?.focus();      // o campo ja' diz o que nao entrou
-    else if (m.para.length === 0) document.getElementById(`${base}-para`)?.focus();
+    if (falta) document.getElementById(`${base}-${falta}`)?.focus();      // o campo ja' diz o que nao entrou
+    else if (lido.para.length === 0) document.getElementById(`${base}-para`)?.focus();
     else if (!m.assunto.trim()) document.getElementById(`${base}-assunto`)?.focus();
-    else aoEnviar(m);
+    else aoEnviar(lido);
   }
 
   // issue #28: descartar o que a pessoa escreveu pede confirmacao; sem nada mudado desde que abriu, nao ha' o
@@ -256,8 +261,8 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
 
   const campo = (c: Campo, direita?: React.ReactNode) => (
     <Destinatarios campo={c} valor={m[c]} nomes={nomes} aoMudar={v => setM(x => ({ ...x, [c]: v }))}
-      texto={soltos[c]} aoDigitar={t => setSoltos(x => ({ ...x, [c]: t }))} ta={!!ta}
-      aoAbrirCatalogo={() => setCatalogo(c)} direita={direita} idCampo={`${base}-${c}`} erro={c === "para" ? erroPara : undefined} />
+      solto={soltos[c]} aoDigitar={s => setSoltos(x => ({ ...x, [c]: s }))} ta={!!ta}
+      aoAbrirCatalogo={() => { recolher(); setCatalogo(c); }} direita={direita} idCampo={`${base}-${c}`} erro={c === "para" ? erroPara : undefined} />
   );
   const lixeira = (classe: string) => (
     <button type="button" className={classe} onClick={descartar} title="Descartar" aria-label="Descartar">

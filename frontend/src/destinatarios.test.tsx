@@ -123,6 +123,48 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
     expect(enviado()?.copia).toEqual(["gestora@orgao-b.exemplo.com.br", "fiscal@orgao-b.exemplo.com.br"]);
   });
 
+  // o mouse de verdade: o campo perde o foco quando ele aperta, e o clique só chega quando ele solta
+  const apertar = (alvo: HTMLElement) => { cc().focus(); fireEvent.mouseDown(alvo); fireEvent.blur(cc()); };
+  const soltar = (alvo: HTMLElement) => { fireEvent.mouseUp(alvo); fireEvent.click(alvo); act(() => vi.advanceTimersByTime(1)); };
+
+  it("com o mouse apertado a página não muda de altura: a ficha e o aviso esperam o clique, e o Enviar já leva o que entrou", () => {
+    escrever("gestora@orgao-b.exemplo.com.br; fiscal@orgao-b");
+    const botao = screen.getByRole("button", { name: "Enviar" });
+    apertar(botao);
+    expect(screen.queryByTitle("gestora@orgao-b.exemplo.com.br")).toBeNull();
+    expect(cc().getAttribute("aria-invalid")).toBeNull();
+    soltar(botao);
+    expect(screen.getByTitle("gestora@orgao-b.exemplo.com.br")).toBeTruthy();
+    expect(cc().value).toBe("fiscal@orgao-b");
+    expect(cc().getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(cc());
+    expect(aoEnviar).not.toHaveBeenCalled();
+    escrever("fiscal@orgao-b.exemplo.com.br");
+    apertar(botao); soltar(botao);
+    expect(aoEnviar.mock.calls).toHaveLength(1);
+    expect(aoEnviar.mock.calls[0][0].copia).toEqual(["gestora@orgao-b.exemplo.com.br", "fiscal@orgao-b.exemplo.com.br"]);
+    expect(cc().value).toBe("");
+  });
+
+  it("o clique em outro lugar da página confirma o texto depois que o mouse solta", () => {
+    escrever("fiscal@orgao-b.exemplo.com.br");
+    const assunto = screen.getByLabelText("Assunto");
+    apertar(assunto);
+    expect(cc().value).toBe("fiscal@orgao-b.exemplo.com.br");
+    soltar(assunto);
+    expect(cc().value).toBe("");
+    expect(enviado()?.copia).toEqual(["fiscal@orgao-b.exemplo.com.br"]);
+  });
+
+  it("tirar uma ficha com texto no campo tira a ficha e põe o endereço escrito", () => {
+    escrever("gestora@orgao-b.exemplo.com.br");
+    tecla("Enter");
+    escrever("fiscal@orgao-b.exemplo.com.br");
+    const tirar = screen.getByRole("button", { name: "Remover gestora@orgao-b.exemplo.com.br" });
+    apertar(tirar); soltar(tirar);
+    expect(enviado()?.copia).toEqual(["fiscal@orgao-b.exemplo.com.br"]);
+  });
+
   it("o que não se reconhece fica no campo com o aviso e segura o Enviar; o resto entra", () => {
     escrever("gestora@orgao-b.exemplo.com.br; fiscal@orgao-b; Setor de Obras");
     tecla("Enter");
@@ -194,4 +236,19 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
     expect(cc().value).toBe("");
     expect(enviado()?.copia).toEqual([]);
   });
+});
+
+it("ComporEmail: o catálogo aberto com o mouse já traz o endereço que estava escrito, e salvar não o perde", async () => {
+  api.mockResolvedValue([]);
+  const aoEnviar = vi.fn();
+  render(<ComporEmail inicial={INICIAL} anexos={[]} ocupado={false} aoEnviar={aoEnviar} aoDescartar={() => {}} />);
+  const cc = screen.getByLabelText("Cc: digite um nome ou e-mail");
+  fireEvent.change(cc, { target: { value: "fiscal@orgao-b.exemplo.com.br" } });
+  const botao = screen.getByRole("button", { name: "Cc" });
+  fireEvent.mouseDown(botao); fireEvent.blur(cc); fireEvent.mouseUp(botao); fireEvent.click(botao);
+  await act(() => new Promise(r => setTimeout(r, 5)));
+  fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+  fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+  expect(aoEnviar.mock.calls[0][0].copia).toEqual(["fiscal@orgao-b.exemplo.com.br"]);
+  cleanup(); api.mockReset();
 });

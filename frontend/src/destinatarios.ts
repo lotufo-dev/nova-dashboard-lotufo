@@ -6,6 +6,13 @@ import { api } from "./api";
 // nao e' um e-mail inteiro fica no campo, com o aviso do que fazer, e segura o Enviar de quem montou o e-mail.
 
 export type Contato = { nome: string | null; email: string };
+export type Campo = "para" | "copia" | "cco";
+/** O que esta' escrito no campo e ainda nao virou destinatario; `recusado`: a pessoa o confirmou e ele nao entrou. */
+export type Solto = { texto: string; recusado: boolean };
+export type Soltos = Record<Campo, Solto>;
+const VAZIO: Solto = { texto: "", recusado: false };
+export const NADA_SOLTO: Soltos = { para: VAZIO, copia: VAZIO, cco: VAZIO };
+export const campoComSolto = (s: Soltos) => (Object.keys(s) as Campo[]).find(c => s[c].texto.trim());
 // so' o que um endereco usa: dois-pontos, colchete, aspa curva e o que mais vier grudado na copia nao passam
 const EMAIL = /^[a-z0-9_][a-z0-9_&'+-]*(\.[a-z0-9_&'+-]+)*@([a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/i;
 // o que vem na copia sem ninguem ver: o "mailto:" do link e os caracteres sem largura (os de backend/app/texto_resposta.py
@@ -30,15 +37,34 @@ export function lerEnderecos(texto: string): { inteiros: string[]; sobra: string
   return { inteiros: [...inteiros], sobra: sobras.join("; ") };
 }
 
-/** `texto` e `aoDigitar`: o que esta' escrito no campo e ainda nao virou destinatario mora em quem monta o e-mail, que
- *  nao envia enquanto sobrar algum. */
-export function useDestinatarios({ valor, aoMudar, texto, aoDigitar }: {
-  valor: string[]; aoMudar: (v: string[]) => void; texto: string; aoDigitar: (t: string) => void;
+/** O campo depois de confirmar o texto: o que e' inteiro entra, o que sobra fica escrito, com o aviso. */
+function confirmar(valor: string[], texto: string): { valor: string[]; solto: Solto } {
+  const { inteiros, sobra } = lerEnderecos(texto);
+  const novos = inteiros.filter(e => !valor.includes(e));
+  return { valor: novos.length ? [...valor, ...novos] : valor, solto: { texto: inteiros.length || !sobra ? sobra : texto, recusado: sobra !== "" } };
+}
+
+/** O e-mail com o texto solto dos campos ja' confirmado. Quem age com o e-mail no clique (Enviar, abrir o catalogo) le'
+ *  por aqui: o campo so' se confirma depois do clique (`sair`, abaixo). */
+export function recolherSoltos<M extends Record<Campo, string[]>>(m: M, soltos: Soltos): { m: M; soltos: Soltos } {
+  let r = { m, soltos };
+  for (const c of Object.keys(soltos) as Campo[]) {
+    if (!soltos[c].texto.trim()) continue;
+    const { valor, solto } = confirmar(m[c], soltos[c].texto);
+    r = { m: { ...r.m, [c]: valor }, soltos: { ...r.soltos, [c]: solto } };
+  }
+  return r;
+}
+
+/** `solto` e `aoDigitar`: o texto do campo mora em quem monta o e-mail, que nao envia enquanto sobrar algum. */
+export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
+  valor: string[]; aoMudar: (v: string[]) => void; solto: Solto; aoDigitar: (s: Solto) => void;
 }) {
+  const { texto, recusado } = solto;
   const [sugestoes, setSugestoes] = useState<Contato[]>([]);
   const [ativa, setAtiva] = useState(NENHUMA);          // a sugestao escolhida com a seta
-  const [recusado, setRecusado] = useState(false);      // a pessoa confirmou o texto e ele nao entrou
   const saiu = useRef(false);                           // fora do campo a lista nao abre
+  const mouse = useRef({ apertado: false, aoSoltar: false });
 
   useEffect(() => {
     const q = texto.trim();
@@ -55,17 +81,18 @@ export function useDestinatarios({ valor, aoMudar, texto, aoDigitar }: {
     return () => { vivo = false; clearTimeout(t); };
   }, [texto, valor]);
 
-  const escrever = (t: string) => { saiu.current = false; aoDigitar(t); setAtiva(NENHUMA); setRecusado(false); };
-  const adicionar = (emails: string[], sobra = "") => {
-    const novos = emails.filter(e => !valor.includes(e));
-    if (novos.length) aoMudar([...valor, ...novos]);
-    escrever(sobra); setSugestoes([]);
+  const escrever = (t: string) => { saiu.current = false; aoDigitar({ texto: t, recusado: false }); setAtiva(NENHUMA); };
+  const escolher = (c: Contato) => {
+    const e = c.email.toLowerCase();
+    if (!valor.includes(e)) aoMudar([...valor, e]);
+    escrever(""); setSugestoes([]);
   };
-  const escolher = (c: Contato) => adicionar([c.email.toLowerCase()]);
   const confirmarTexto = () => {
-    const { inteiros, sobra } = lerEnderecos(texto);
-    if (inteiros.length || !sobra) adicionar(inteiros, sobra);
-    setRecusado(sobra !== "");
+    if (!texto.trim()) return;
+    const r = confirmar(valor, texto);
+    if (r.valor !== valor) aoMudar(r.valor);
+    if (r.solto.texto !== texto) { setSugestoes([]); setAtiva(NENHUMA); }
+    aoDigitar(r.solto);
   };
   const teclas = (ev: KeyboardEvent<HTMLInputElement>) => {
     if (ev.key === "ArrowDown" && sugestoes.length) { ev.preventDefault(); setAtiva(a => (a + 1) % sugestoes.length); }
@@ -81,11 +108,34 @@ export function useDestinatarios({ valor, aoMudar, texto, aoDigitar }: {
     } else if (ev.key === "Backspace" && !texto && valor.length) aoMudar(valor.slice(0, -1));
     else if (ev.key === "Escape" && sugestoes.length) { ev.stopPropagation(); setSugestoes([]); setAtiva(NENHUMA); }
   };
+  // As fichas e o aviso mudam a altura da pagina. Quando o campo perde o foco porque a pessoa apertou o mouse em outro
+  // lugar, eles esperam o mouse soltar e o clique chegar: antes disso o botao sairia de baixo do ponteiro.
   const sair = () => {
-    if (texto.trim()) confirmarTexto();
     saiu.current = true;
     setTimeout(() => { if (saiu.current) setSugestoes([]); }, 150);
+    if (mouse.current.apertado) mouse.current.aoSoltar = true;
+    else confirmarTexto();
   };
+  const confirmarAgora = useRef(confirmarTexto);
+  useEffect(() => { confirmarAgora.current = confirmarTexto; });
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const apertar = (ev: MouseEvent) => { if (ev.button === 0) mouse.current.apertado = true; };
+    const soltar = () => {
+      const esperava = mouse.current.aoSoltar;
+      mouse.current = { apertado: false, aoSoltar: false };
+      if (esperava) t = setTimeout(() => confirmarAgora.current(), 0);      // depois do clique, que vem logo apos o mouseup
+    };
+    // arrastar e o menu do botao direito terminam sem mouseup
+    const fins = ["mouseup", "dragend", "contextmenu"] as const;
+    document.addEventListener("mousedown", apertar, true);
+    fins.forEach(f => document.addEventListener(f, soltar, true));
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("mousedown", apertar, true);
+      fins.forEach(f => document.removeEventListener(f, soltar, true));
+    };
+  }, []);
 
   const erro = recusado && texto.trim()
     ? `Não entrou como destinatário: ${texto.trim()}. Digite o e-mail inteiro, escolha a pessoa na lista ou apague.` : undefined;

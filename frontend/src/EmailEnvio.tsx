@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { api } from "./api";
-import { useDestinatarios, type Contato } from "./destinatarios";
+import { campoComSolto, NADA_SOLTO, recolherSoltos, useDestinatarios, type Campo, type Contato, type Solto } from "./destinatarios";
 import { limparHtml, textoParaHtml } from "./htmlEmail";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
@@ -16,9 +16,7 @@ import { useRascunho } from "./rascunho";
 // rascunho marcado enquanto o e-mail difere do que abriu. `lido`: o mesmo cartao sem editor (diretoria).
 
 export type Mensagem = { para: string[]; copia: string[]; cco: string[]; assunto: string; corpo: string };
-type Campo = "para" | "copia" | "cco";
 const ROTULO: Record<Campo, string> = { para: "Para", copia: "Cc", cco: "Cco" };
-const NADA_SOLTO: Record<Campo, string> = { para: "", copia: "", cco: "" };
 // as tags que o servidor reconhece como corpo vindo do editor (backend/app/html_email.py, `_TAG`)
 const TAG_DO_EDITOR = /<\/?(div|p|br|b|strong|i|em|u|s|strike|span|font|ul|ol|li)(\s[^<>]*)?\/?>/i;
 
@@ -49,12 +47,12 @@ function Ficha({ texto, titulo, aoTirar }: { texto: string; titulo: string; aoTi
   );
 }
 
-function Destinatarios({ campo, valor, nomes, aoMudar, texto, aoDigitar, id, erro, lado }: {
+function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, id, erro, lado }: {
   campo: Campo; valor: string[]; nomes: Map<string, string | null>; aoMudar: (v: string[]) => void; id: string;
-  texto: string; aoDigitar: (t: string) => void;
+  solto: Solto; aoDigitar: (s: Solto) => void;
   erro?: string; lado?: ReactNode;
 }) {
-  const { escrever, sugestoes, ativa, escolher, teclas, sair, erro: erroTexto } = useDestinatarios({ valor, aoMudar, texto, aoDigitar });
+  const { escrever, sugestoes, ativa, escolher, teclas, sair, erro: erroTexto } = useDestinatarios({ valor, aoMudar, solto, aoDigitar });
   const lista = useId();
   const erroCampo = erroTexto ?? erro;
 
@@ -63,7 +61,7 @@ function Destinatarios({ campo, valor, nomes, aoMudar, texto, aoDigitar, id, err
       <Linha rotulo={ROTULO[campo]} id={id}>
         {valor.map(e => <Ficha key={e} texto={nomes.get(e.toLowerCase()) || e} titulo={e} aoTirar={() => aoMudar(valor.filter(x => x !== e))} />)}
         <span className="medicao-envio__digitar">
-          <input id={id} className="medicao-envio__entrada" value={texto} autoComplete="off" spellCheck={false}
+          <input id={id} className="medicao-envio__entrada" value={solto.texto} autoComplete="off" spellCheck={false}
             role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
             aria-activedescendant={sugestoes[ativa] ? `${lista}-${ativa}` : undefined}
             aria-invalid={erroCampo ? true : undefined} aria-describedby={erroCampo ? `${id}-erro` : undefined}
@@ -152,7 +150,7 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
   const editor = useRef<HTMLDivElement>(null);
   const salva = useRef<Range | null>(null);
   const html = useMemo(() => ({ __html: textoParaHtml(inicial.corpo) }), [inicial.corpo]);
-  const solto = (Object.keys(soltos) as Campo[]).find(c => soltos[c].trim());
+  const solto = campoComSolto(soltos);
   const mexido = !!solto || JSON.stringify(m) !== JSON.stringify(inicial);
   useRascunho(mexido);
 
@@ -200,12 +198,19 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
 
   const erroPara = tentou && m.para.length === 0 ? "Informe ao menos um destinatário." : undefined;
   const erroAssunto = tentou && !m.assunto.trim() ? "Informe o assunto." : undefined;
+  const recolher = () => {
+    const r = recolherSoltos(m, soltos);
+    setM(r.m); setSoltos(r.soltos);
+    return r;
+  };
   function enviar() {
     setTentou(true);
-    if (solto) document.getElementById(`${base}-${solto}`)?.focus();      // o campo ja' diz o que nao entrou
-    else if (m.para.length === 0) document.getElementById(`${base}-para`)?.focus();
+    const { m: lido, soltos: sobrou } = recolher();
+    const falta = campoComSolto(sobrou);
+    if (falta) document.getElementById(`${base}-${falta}`)?.focus();      // o campo ja' diz o que nao entrou
+    else if (lido.para.length === 0) document.getElementById(`${base}-para`)?.focus();
     else if (!m.assunto.trim()) document.getElementById(`${base}-assunto`)?.focus();
-    else aoEnviar(m);
+    else aoEnviar(lido);
   }
   function descartar() {
     if (mexido) setConfirmarDescarte(true);
@@ -221,7 +226,7 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
 
   const campo = (c: Campo, lado?: ReactNode) => (
     <Destinatarios campo={c} valor={m[c]} nomes={nomes} aoMudar={v => setM(x => ({ ...x, [c]: v }))}
-      texto={soltos[c]} aoDigitar={t => setSoltos(x => ({ ...x, [c]: t }))} id={`${base}-${c}`}
+      solto={soltos[c]} aoDigitar={s => setSoltos(x => ({ ...x, [c]: s }))} id={`${base}-${c}`}
       erro={c === "para" ? erroPara : undefined} lado={lado} />
   );
   const botaoDescartar = (
