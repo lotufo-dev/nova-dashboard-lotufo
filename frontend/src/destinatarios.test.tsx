@@ -221,6 +221,7 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
     });
 
   it.each(["fiscal@orgao-b.exemplo.com.br<mailto:fiscal@orgao-b.exemplo.com.br>", "Fiscal da Obra <mailto:fiscal@orgao-b.exemplo.com.br>",
+    "Fiscal da Obra <fiscal@orgao-b.exemplo.com.br<mailto:fiscal@orgao-b.exemplo.com.br>>",
     "mailto:fiscal@orgao-b.exemplo.com.br", "fiscal@orgao-b.exemplo.com.br\u200b", "\u202afiscal@orgao-b.exemplo.com.br\u202c \u200b"])(
     "o link e o caractere invisível que vêm na cópia não entram no endereço: %j", (texto) => {
       escrever(texto);

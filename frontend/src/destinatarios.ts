@@ -15,6 +15,7 @@ export const NADA_SOLTO: Soltos = { para: VAZIO, copia: VAZIO, cco: VAZIO };
 export const campoComSolto = (s: Soltos) => (Object.keys(s) as Campo[]).find(c => s[c].texto.trim());
 // so' o que um endereco usa: dois-pontos, colchete, aspa curva e o que mais vier grudado na copia nao passam
 const EMAIL = /^[a-z0-9_][a-z0-9_&'+-]*(\.[a-z0-9_&'+-]+)*@([a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/i;
+const LINK_REPETIDO = /([^\s<>;,]+)<mailto:\1>/gi;      // "endereco<mailto:endereco>", como o Microsoft 365 escreve em texto
 // o que vem na copia sem ninguem ver: o "mailto:" do link e os caracteres sem largura (os de backend/app/texto_resposta.py
 // e os de direcao do texto)
 const DE_CARONA = /mailto:|\u00ad|[\u200b-\u200f]|[\u202a-\u202e]|[\u2060-\u2069]|\ufeff/gi;
@@ -27,7 +28,7 @@ const NENHUMA = -1;
 export function lerEnderecos(texto: string): { inteiros: string[]; sobra: string } {
   const inteiros = new Set<string>();
   const sobras: string[] = [];
-  for (const parte of texto.replace(DE_CARONA, "").replace(/"[^"@]*"(?=\s*<)/g, "").split(/[;,\t\r\n]+/)) {
+  for (const parte of texto.replace(LINK_REPETIDO, "$1").replace(DE_CARONA, "").replace(/"[^"@]*"(?=\s*<)/g, "").split(/[;,\t\r\n]+/)) {
     const palavras = parte.replace(/([^<>]*)<([^<>]*)>/g, (tudo: string, nome: string, e: string) =>
       EMAIL.test(e.trim()) ? `${nome.includes("@") ? nome : ""} ${e} ` : tudo)
       .split(/\s+/).map(p => p.replace(/^['"(<]+|['")>.]+$/g, "").toLowerCase()).filter(Boolean);
