@@ -31,9 +31,18 @@ function montar(e: EstadoCartas = ESTADO, editavel = true) {
   return aoMudar;
 }
 const arquivo = () => document.querySelector<HTMLInputElement>('input[type="file"]')!;
+/** O que foi trazido para a vista (o jsdom não tem scrollIntoView). */
+function vigiarAVista(): Element[] {
+  const trazidos: Element[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) { trazidos.push(this); };
+  return trazidos;
+}
 
 describe("Cartas da medição (#953)", () => {
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); baixarArquivoJson.mockReset(); });
+  afterEach(() => {
+    cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); baixarArquivoJson.mockReset();
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
 
   it("usaCartas: só a medição que envia pelo sistema e não tem a carta assinada na versão", () => {
     expect(usaCartas(ESTADO)).toBe(true);
@@ -84,11 +93,13 @@ describe("Cartas da medição (#953)", () => {
     let andar!: (p: ProgressoDoEnvio) => void, recusar!: (e: Error) => void;
     apiForm.mockImplementationOnce((_url: string, _fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => new Promise((_, erro) => { andar = aoProgresso; recusar = erro; }))
       .mockResolvedValueOnce(ESTADO);
+    const trazidos = vigiarAVista();
     const aoMudar = montar({ ...ESTADO, cartas: [ESTADO.cartas[0], carta("reajuste", "Carta do reajuste", { montada: { ...MONTADA, id: 42 } })] });
     fireEvent.click(screen.getByRole("button", { name: "Anexar carta da medição assinada" }));
     fireEvent.change(arquivo(), { target: { files: [pdf("assinada.pdf")] } });
     act(() => andar({ enviados: 8 * 1024, total: 10 * 1024 }));
     expect(document.querySelector(".k-anexo-arquivo")!.textContent).toMatch(/^assinada\.pdfEnviando… 80% de 10\sKB$/);
+    expect(trazidos).toEqual([document.querySelector(".k-anexo-arquivo")]);       // a ficha nasce embaixo do bloco
     act(() => andar({ enviados: 10 * 1024, total: 10 * 1024 }));
     expect(document.querySelector(".k-anexo-arquivo")!.textContent).toBe("assinada.pdfConferindo…");
     await act(async () => { recusar(new ApiErro(422, "O PDF não abre")); });
@@ -178,11 +189,13 @@ describe("Cartas da medição (#953)", () => {
     montar();
     fireEvent.click(screen.getByRole("button", { name: "Montar de novo" }));
     const janela = screen.getByRole("dialog");
+    const trazidos = vigiarAVista();
     fireEvent.click(within(janela).getByRole("button", { name: "Baixar prévia" }));
     expect(within(janela).getByRole("button", { name: "Baixando…" })).toBeTruthy();
     expect(within(janela).getByRole("button", { name: "Montar PDF" }).getAttribute("aria-busy")).toBeNull();
     const falha = (await within(janela).findByText("Não foi possível baixar.")).closest<HTMLElement>(".k-falha")!;
     expect(falha.textContent).toContain("O texto passa de uma página.");
+    expect(trazidos).toEqual([falha]);       // o corpo da janela rola e o botão está no rodapé
     fireEvent.change(within(janela).getByLabelText(/Texto/), { target: { value: "Texto curto." } });
     fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
     expect(await screen.findByText("Baixado: carta-previa.pdf")).toBeTruthy();
@@ -197,12 +210,14 @@ describe("Cartas da medição (#953)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Montar de novo" }));
     const janela = screen.getByRole("dialog");
     fireEvent.click(within(janela).getByRole("button", { name: "Montar PDF" }));
+    const trazidos = vigiarAVista();
     expect(within(janela).getByRole("button", { name: "Montando…" }).getAttribute("aria-busy")).toBe("true");
     expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
     fireEvent(janela, new Event("cancel", { cancelable: true }));          // o Esc
     expect(screen.getByRole("dialog")).toBe(janela);
     await act(async () => { recusar(new ApiErro(422, "O PDF da planilha não abre")); });
     expect(within(janela).getByRole("alert").textContent).toBe("O PDF da planilha não abre");
+    expect(trazidos).toEqual([within(janela).getByRole("alert")]);
     expect(within(janela).getByRole("button", { name: "Fechar" })).toBeTruthy();
   });
 

@@ -11,6 +11,7 @@ import { brlCampo, valorEditavel, type Agir } from "./MedicaoAtos";
 import type { Metade } from "./medicao";
 import { Arquivo, Botao, BotaoLink, Campo, Grade, MensagemCampo, Recusa, Soltar, Tirar } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
+import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Janela } from "./pecasKit";
 import { fmtDataPura, fmtMesExtenso, hojeLocal } from "./tempo";
 
@@ -462,6 +463,8 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
   const [desmarcar, setDesmarcar] = useState<Set<number>>(new Set());
   const [erro, setErro] = useState("");
   const pdf = useBaixar();
+  const miolo = useRef<HTMLDivElement>(null);
+  useNaVista(erro || pdf.falha, () => recusaEm(miolo.current));
 
   // so' os papeis marcados e com nome entram no pedido (o servidor ignora o nome vazio)
   const efetivos = Object.fromEntries(PAPEIS.map(p => [p.chave, marcados[p.chave] ? nomes[p.chave] : ""])) as Record<Papel, string>;
@@ -543,7 +546,7 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
         <Botao tom="cheio" icone="baixar" ocupado={pdf.baixando} gerundio={pdf.texto} disabled={!pdfs.length} onClick={baixar}>Baixar PDF com âncoras</Botao>
       </>}>
       <div className="k-grade k-grade--principal">
-        <div className="k-grade__principal k-pilha k-pilha--3">
+        <div className="k-grade__principal k-pilha k-pilha--3" ref={miolo}>
           <Soltar texto="Arraste os PDFs a assinar" aceitar=".pdf,application/pdf" varios aoEscolher={adicionar} />
           {linhas.length > 0 && (
             <div className="k-pilha k-pilha--2" role="list" aria-label="PDFs do pacote, na ordem em que serão juntados">

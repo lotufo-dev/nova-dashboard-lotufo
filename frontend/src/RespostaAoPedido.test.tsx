@@ -147,7 +147,7 @@ describe("Pedido do órgão no cartão da resposta (#1017)", () => {
 
 describe("Responder com documento: o arquivo subindo e o e-mail saindo", () => {
   beforeEach(() => { api.mockReset(); apiForm.mockReset(); });
-  afterEach(cleanup);
+  afterEach(() => { cleanup(); Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
   const SITUACAO = { recusa: null, arquivos: [{ id: 1, nome: "cno.pdf", tamanho: 2048 }], reserva: null, documentos_da_obra: [] };
   const PREVIA = { para: ["protocolo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"], copia: [], assunto: "RE: Nota fiscal", corpo: "Encaminho o documento.",
     total: 2048, limite: 25 * 1024 * 1024, pendencias: [], resposta: null, anexos: [{ nome: "cno.pdf", tamanho: 2048, sha256: "a".repeat(64), origem: "anexo" }] };
@@ -219,9 +219,13 @@ describe("Responder com documento: o arquivo subindo e o e-mail saindo", () => {
 
   it("a conexão cai e o pedido segue aberto: pede para conferir os Enviados e mostra o envio que ficou retido", async () => {
     const { s, janela, aoMudar } = await enviando();
+    const trazidos: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { trazidos.push(this); };
     s.situacao = { ...SITUACAO, reserva: { tabela: "medicao_resposta_pedido_envios", id: 5, envio_reservado_em: "2026-11-11 12:00:00", reservado_por: "Engenharia" } };
     await act(async () => { s.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
-    expect((await within(janela).findByRole("alert")).textContent).toContain("o e-mail pode ter saído. Confira a caixa de Enviados do Outlook");
+    const alerta = await within(janela).findByRole("alert");
+    expect(alerta.textContent).toContain("o e-mail pode ter saído. Confira a caixa de Enviados do Outlook");
+    expect(trazidos).toEqual([alerta]);
     expect(await within(janela).findByText(/^Um envio desta resposta ficou retido \(Engenharia\)/)).toBeTruthy();
     expect(within(janela).getByRole("button", { name: "Enviar resposta" })).toBeTruthy();
     expect(aoMudar).not.toHaveBeenCalled();

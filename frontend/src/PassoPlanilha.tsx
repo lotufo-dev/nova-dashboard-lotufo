@@ -19,6 +19,7 @@ import {
 } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
+import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
 import { dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
 import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
@@ -732,6 +733,7 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
   const tipoAlvo = useRef("");
   const tipoDaFicha = useRef("");            // o documento do arquivo da ficha: "Tentar novamente" o manda para o mesmo
   const envio = useEnvioDeArquivo();
+  useNaVista(envio.enviando || envio.erro, () => entrada.current?.nextElementSibling);       // a ficha, logo depois do campo de arquivo
   const [ocupado, setOcupado] = useState(false);
   const [recusa, setRecusa] = useState("");
   const s = d.envio_planilha;
@@ -1033,6 +1035,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
   /** #993 (P28): o e-mail com pendencia espera o "Confirmar e enviar" da janela com a lista */
   const [confirmar, setConfirmar] = useState<Mensagem | null>(null);
   const [recusa, setRecusa] = useState("");
+  const miolo = useRef<HTMLDivElement>(null);
+  useNaVista(recusa, () => recusaEm(miolo.current));
   const enviarDoEmail = useRef<(() => void) | null>(null);
 
   const ver = vigente.versao > 1 ? ` · ${rotuloVersao(vigente.versao)}` : "";
@@ -1132,7 +1136,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
         </>
       )} presa={enviando}>
       <div className="k-grade k-grade--principal">
-        <div className="k-grade__principal k-pilha">
+        <div className="k-grade__principal k-pilha" ref={miolo}>
           {!daCarta && <form className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao" noValidate aria-label="Montar o e-mail"
             onSubmit={ev => { ev.preventDefault(); void montar(); }}>
             <Campo rotulo="Nº do ofício" id={`${id}-oficio`} obrigatorio erro={erroOficio}

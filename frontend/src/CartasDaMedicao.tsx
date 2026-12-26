@@ -4,6 +4,7 @@ import { Baixar, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo } fro
 import { fmtTamanho } from "./formato";
 import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
+import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Janela, Selo } from "./pecasKit";
 import { fmtData, fmtDataPura } from "./tempo";
 
@@ -145,6 +146,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
     aoMudar(estadoNovo(r));
   }
   const parado = ocupado || envio.enviando;
+  useNaVista(envio.enviando || envio.erro, () => entrada.current?.nextElementSibling);       // a ficha, logo depois do campo de arquivo
 
   const tentar = (c: CartaMontada, rotulo: string) => (
     <Botao pequeno disabled={parado} aria-label={`Conferir de novo ${rotulo.toLowerCase()}`}
@@ -259,6 +261,8 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
   const [montando, setMontando] = useState(false);
   const [recusa, setRecusa] = useState("");
   const pdf = useBaixar();
+  const miolo = useRef<HTMLDivElement>(null);
+  useNaVista(recusa || pdf.falha, () => recusaEm(miolo.current));
 
   const faltaNumero = !numero.trim() ? "Informe o nº da carta." : undefined;
   const erroNumero = tentou ? faltaNumero : undefined;
@@ -306,7 +310,7 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
         <Botao disabled={montando} ocupado={pdf.baixando} gerundio={pdf.texto} onClick={previa}>Baixar prévia</Botao>
         <Botao tom="cheio" ocupado={montando} gerundio="Montando…" onClick={() => void montar()}>Montar PDF</Botao>
       </>}>
-      <div className="k-pilha">
+      <div className="k-pilha" ref={miolo}>
         {carta.montada?.assinada && <Aviso tom="alerta">A carta assinada deixa de valer: o PDF novo precisa ser assinado de novo.</Aviso>}
         <Grade n={2}>
           <Campo rotulo="Nº da carta" id={`${id}-numero`} obrigatorio erro={erroNumero} ajuda={conferido ? conferido.na_carta : undefined}>

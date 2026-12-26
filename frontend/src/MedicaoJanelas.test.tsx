@@ -303,11 +303,15 @@ describe("JanelaAncoras", () => {
     baixarArquivoForm.mockRejectedValueOnce(new Error("Nenhuma página recebeu âncora")).mockResolvedValueOnce("pacote-com-ancoras.pdf");
     render(<ProvedorMensagens><JanelaAncoras aoFechar={() => {}} /></ProvedorMensagens>);
     const janela = screen.getByRole("dialog", { name: "Preparar PDF para assinatura" });
+    const trazidos: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { trazidos.push(this); };
     fireEvent.change(janela.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [pdf("a.pdf")] } });
     fireEvent.click(within(janela).getByRole("button", { name: "Baixar PDF com âncoras" }));
     expect(within(janela).getByRole("button", { name: "Baixando…" }).getAttribute("aria-busy")).toBe("true");
     const falha = (await within(janela).findByText("Não foi possível baixar.")).closest<HTMLElement>(".k-falha")!;
     expect(falha.textContent).toContain("Nenhuma página recebeu âncora.");
+    expect(trazidos).toEqual([falha]);
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
     fireEvent.click(within(janela).getByRole("checkbox", { name: "Fiscal do órgão" }));
     fireEvent.change(within(janela).getByLabelText("Nome como está impresso"), { target: { value: "Fulano de Tal" } });
     fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));

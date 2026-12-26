@@ -39,6 +39,13 @@ function servidor(det: () => DetalhePlanilha, outros: Record<string, unknown> = 
     return [];
   });
 }
+/** O que foi trazido para a vista (o jsdom não tem scrollIntoView). */
+function vigiarAVista(): Element[] {
+  const trazidos: Element[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) { trazidos.push(this); };
+  return trazidos;
+}
+afterEach(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
 /** O envio de arquivo que anda, responde e recusa quando o teste manda. */
 function envioNaMao() {
   const e = { andar: (_pct: number) => {}, fim: async (_r: unknown) => {} };
@@ -468,6 +475,7 @@ describe("Passo Planilha e carta: a vez", () => {
       { tipo: "fotos", rotulo: "Relatório fotográfico", exigida: true, no_oficio: false },
       { tipo: "laudo", rotulo: "Laudo dos ensaios", exigida: true, no_oficio: false }] }));
     const envio = envioNaMao();
+    const trazidos = vigiarAVista();
     const aoMudar = vi.fn();
     passo({ aoMudar });
     const bloco = (await screen.findByText("Documentos que o órgão exige")).closest(".k-pilha--3") as HTMLElement;
@@ -475,6 +483,7 @@ describe("Passo Planilha e carta: a vez", () => {
     fireEvent.change(bloco.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF"], "laudo.pdf", { type: "application/pdf" })] } });
     const ficha = () => bloco.querySelector<HTMLElement>(".k-anexo-arquivo")!;
     expect(ficha().textContent).toBe("laudo.pdfEnviando…");
+    expect(trazidos).toEqual([ficha()]);       // nasce no fim da lista, que pode ser comprida
     envio.andar(40);
     expect(ficha().textContent).toMatch(/^laudo\.pdfEnviando… 40% de 100\sKB$/);
     expect((within(bloco).getByRole("button", { name: "Anexar Relatório fotográfico" }) as HTMLButtonElement).disabled).toBe(true);
@@ -796,8 +805,10 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
     expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
     fireEvent(janela, new Event("cancel", { cancelable: true }));              // o Esc
     expect(screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" })).toBe(janela);
+    const trazidos = vigiarAVista();
     await act(async () => { envio.erro(new ApiErro(422, "Anexos acima do limite do e-mail")); });
     expect(within(janela).getByRole("alert").textContent).toBe("Anexos acima do limite do e-mail");
+    expect(trazidos).toEqual([within(janela).getByRole("alert")]);       // embaixo do e-mail, com o botão no rodapé
     expect(within(janela).getByRole("button", { name: "Fechar" })).toBeTruthy();
     expect(within(janela).queryByText(/^Pode sair desta página/)).toBeNull();
   });

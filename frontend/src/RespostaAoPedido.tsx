@@ -10,6 +10,7 @@ import { envioReservado } from "./LiberarEnvio";
 import { JanelaLiberarEnvio } from "./MedicaoJanelas";
 import { Arquivo, Botao, BotaoLink, Campo, LadoRodape, Recusa, Soltar, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
+import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Carregando, Janela } from "./pecasKit";
 import { diaMes } from "./Passos";
 import type { AtendimentoDoPedido, RespostaOrgao } from "./respostasOrgao";
@@ -119,6 +120,8 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
   const envio = useEnvioDeArquivo();
   const enviando = fazendo === "enviar", ocupado = !!fazendo || envio.enviando;
   const [recusa, setRecusa] = useState("");
+  const miolo = useRef<HTMLDivElement>(null);
+  useNaVista(recusa, () => recusaEm(miolo.current));
   const [liberar, setLiberar] = useState(false);
   const liberacao = useAgirLocal();
   const enviarDoEmail = useRef<(() => void) | null>(null);
@@ -217,7 +220,7 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
               onClick={() => void montar()}>Montar o e-mail</Botao>}
       </>}>
       <div className="k-grade k-grade--principal">
-        <div className="k-grade__principal k-pilha">
+        <div className="k-grade__principal k-pilha" ref={miolo}>
           {!s && !recusa && <Carregando rotulo="Carregando…" linhas={3} />}
           {s?.recusa && <Aviso tom="alerta">{s.recusa}</Aviso>}
           {reserva && (

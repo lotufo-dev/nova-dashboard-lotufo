@@ -13,6 +13,7 @@ import {
 } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
+import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Janela, Selo } from "./pecasKit";
 import { fmtDataPura, hojeLocal } from "./tempo";
 
@@ -458,6 +459,7 @@ export function CaixaBoletim({ m, agir, salvando, erro, aoConcluir, titulo = "Bo
 export function JanelaBoletim({ m, titulo, obra, salvando, agir, aoFechar, erro }: BaseJanela) {
   const f = useFormBoletim({ m, agir, salvando, erro, aoConcluir: aoFechar });
   const idForm = `${f.p}-form`;
+  useNaVista(erro, () => recusaEm(document.getElementById(idForm)));
   return (
     <Janela titulo="Registrar boletim" largura="larga" formulario aoFechar={aoFechar} texto={`${obra} · ${titulo}`}
       pe={<>
