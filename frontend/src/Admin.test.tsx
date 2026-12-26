@@ -363,6 +363,41 @@ describe("Administração > Conferência com o RM", () => {
     expect(await screen.findByText("Fila antiga arquivada.")).toBeTruthy();
   });
 
+  it("Arquivar que falha: a janela continua aberta, com o motivo dentro dela", async () => {
+    const detectadas = [{ ...OBRA, id: 1, numero: 1, tipo: "execucao", competencia: "2024-05", valor_centavos: 1000, detectada_em: "2026-01-10 10:00:00" }];
+    servir({ "/api/admin/conferencia": conferencia({ fila_antiga: { arquivada: null, detectadas, notas: 0 } }),
+             "/api/admin/fila-antiga/arquivar": () => { throw new ApiErro(0, "Sem conexão com o servidor."); } });
+    abrir("conferencia", { grupo: "detectadas" });
+    fireEvent.click(await screen.findByRole("button", { name: "Arquivar a fila antiga" }));
+    await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Arquivar a fila" })); });
+    expect(within(screen.getByRole("dialog", { name: "Arquivar a fila antiga?" })).getByRole("alert").textContent).toContain("Sem conexão com o servidor.");
+  });
+
+  it("Carregar mais que falha: o motivo fica no rodapé, embaixo do botão, que gira enquanto carrega", async () => {
+    const vinc = { ...OBRA, id: 9, medicao_id: 70, desfeita_em: "2026-12-01 10:00:00", motivo_desfazer: "x", numero: "77",
+                   serie: null, titulo: "Medição 3", estado: "recebida", vinculada_agora: true };
+    let falhar: (e: Error) => void = () => {};
+    servir({
+      "/api/admin/conferencia": conferencia({ alocacoes_desfeitas: [vinc], totais: { alocacoes_desfeitas: 2 }, ha_mais: { alocacoes_desfeitas: true } }),
+      "/api/rm/reconciliacao": () => new Promise((_, nao) => { falhar = nao; }),
+    });
+    abrir("conferencia", { grupo: "vinculos" });
+    fireEvent.click(await screen.findByRole("button", { name: "Carregar mais" }));
+    const pe = screen.getByRole("button", { name: "Carregando…" }).closest<HTMLElement>(".k-cartao__pe")!;
+    await act(async () => { falhar(new ApiErro(0, "Sem conexão com o servidor.")); });
+    expect(within(pe).getByRole("alert").textContent).toContain("Sem conexão com o servidor.");
+    expect(within(pe).getByRole("button", { name: "Carregar mais" })).toBeTruthy();
+  });
+
+  it("Gerar a cópia de segurança que falha: o motivo fica no cartão da cópia", async () => {
+    servir({ "/api/admin/copia-dono": () => { throw new ApiErro(0, "Sem conexão com o servidor."); } });
+    abrir("monitoramento");
+    const botao = await screen.findByRole("button", { name: /Gerar cópia de segurança por e-mail agora/ });
+    await act(async () => { fireEvent.click(botao); });
+    expect(within(botao.closest<HTMLElement>("article")!).getByRole("alert").textContent).toContain("Sem conexão com o servidor.");
+    expect(screen.getAllByText("Sem conexão com o servidor.")).toHaveLength(1);
+  });
+
   it("os vínculos mais antigos chegam pelo Carregar mais, sem dizer se a medição tem nota hoje", async () => {
     const vinc = { ...OBRA, id: 9, medicao_id: 70, desfeita_em: "2026-12-01 10:00:00", motivo_desfazer: "nota substituída", numero: "77",
                    serie: null, titulo: "Medição 3", estado: "recebida", vinculada_agora: true };

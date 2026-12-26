@@ -19,6 +19,7 @@ import type { EmpresaDoc } from "./matriz";
 import type { Metade } from "./medicao";
 import { Arquivo, Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, MensagemCampo, Nota, Pares, Recusa, Rodape,
          Soltar, Tirar, type Par } from "./medicaoKit";
+import { recusaEm, useNaVista } from "./naVista";
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
 import RegistrarFora from "./RegistrarFora";
@@ -327,6 +328,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const [remover, setRemover] = useState<string | null>(null);
   const [confirmar, setConfirmar] = useState<Mensagem | null>(null);
   const [erroJanela, setErroJanela] = useState("");
+  const noEnvio = useRef<HTMLDivElement>(null);
+  useNaVista(erroJanela, () => recusaEm(noEnvio.current?.parentElement ?? null));      // nasce no fim do corpo da janela
   const [fora, setFora] = useState(false);
   const [oficio, setOficio] = useState("");
   const [tentouOficio, setTentouOficio] = useState(false);
@@ -1112,7 +1115,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
             {!enviando && <Botao tom="contorno" onClick={() => setConfirmar(null)}>Voltar para o e-mail</Botao>}
             <Botao tom="cheio" icone="correio" ocupado={enviando} disabled={mudando > 0} gerundio="Enviando…" onClick={() => void enviarConfirmado()}>Enviar a nota</Botao>
           </>}>
-          <div className="medicao-quebra">
+          <div className="medicao-quebra" ref={noEnvio}>
             <Pares dois={false} itens={[
               ["Para", confirmar.para.join(", ")],
               ...(confirmar.copia.length > 0 ? [["Com cópia para", confirmar.copia.join(", ")] as [string, string]] : []),

@@ -4,7 +4,7 @@ import {
   acoesPorArea, agruparSequencias, diaHora, objetoDaCorrecaoDeNota, objetoDoAcesso, rotaDoObjeto, rotuloAcao, rotuloObjeto,
   type Evento, type PaginaAuditoria,
 } from "./administracao";
-import { FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, useLeitura } from "./adminPecas";
+import { CarregarMais, FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, useLeitura } from "./adminPecas";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { Aviso, Falha, Selo } from "./pecasKit";
@@ -165,13 +165,11 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
               : <span className="k-esqueleto k-esqueleto--curto" aria-hidden="true" />}
           </div>
           {erro && dados && <div className="k-cartao__linha"><FalhaDaReleitura erro={erro} aoTentar={() => void recarregar()} tentando={lendo} /></div>}
-          {erroMais && <div className="k-cartao__linha"><Aviso tom="ruim" linha papel="alert">{erroMais}</Aviso></div>}
         </div>
         {corpo}
         {dados && eventos.length > 0 && (
           <RodapeTabela esquerda={<>Mostrando <strong>{eventos.length.toLocaleString("pt-BR")}</strong> de <strong>{dados.total.toLocaleString("pt-BR")}</strong> · sequências da mesma pessoa no mesmo minuto ficam numa linha</>}
-            botoes={haMais ? <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-busy={carregando || undefined}
-              onClick={() => { if (!carregando) void carregarMais(); }}>Carregar mais</button> : undefined} />
+            botoes={haMais ? <CarregarMais carregando={carregando} aoCarregar={() => void carregarMais()} /> : undefined} falha={erroMais} />
         )}
       </section>
     </div>
