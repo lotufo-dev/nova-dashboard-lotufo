@@ -575,9 +575,12 @@ def test_painel_traz_situacao_da_ultima_leitura_e_as_movimentacoes_mais_recentes
     assert painel["lido_em"] == "2026-10-28T13:00:00+00:00" and painel["atrasado"] is False
     p = next(x for x in painel["processos"] if x["codigo"] == "ABC123")
     assert p["situacao"].startswith("2º Volume - Caixa de Entrada") and p["setor"] == "GABIN"
-    assert len(p["movimentacoes"]) == 35      # todas as gravadas (#512), nao so' as 30 ultimas
-    assert p["movimentacoes"][0]["evento"] == "Recebimento Cancelado"      # gravada, aparece; so' nao deriva
-    assert p["movimentacoes"][0]["data"] == "2026-10-28T10:00:00-04:00"         # hora de Cuiaba, com o fuso
+    historico = siga.detalhe(conn, p["id"], _cuiaba(2026, 10, 28, 11))["processo"]["movimentacoes"]
+    assert len(historico) == 35      # na pagina do processo, todas as gravadas (#512), nao so' as 30 ultimas
+    assert historico[0]["evento"] == "Recebimento Cancelado"      # gravada, aparece; so' nao deriva
+    assert historico[0]["data"] == "2026-10-28T10:00:00-04:00"         # hora de Cuiaba, com o fuso
+    # na lista, so' a mais recente: as telas de lista so' perguntam se ha' alguma. As contas usam todas
+    assert p["movimentacoes"] == historico[:1]
     assert p["desde"] == "2026-10-02T09:00:00-04:00" and p["protocolado_em"] == "2026-09-01T08:00:00-04:00"
     assert p["ultima"]["data"] == "2026-10-28T09:30:00-04:00"
     assert p["medicao_id"] is None and p["obra"] is None
@@ -596,10 +599,12 @@ def test_tipo_da_movimentacao_classifica_o_evento_para_os_filtros_do_historico()
         assert siga.tipo_da_movimentacao(evento) == tipo, evento
 
 
-def test_painel_marca_o_tipo_de_cada_movimentacao(conn):
+def test_painel_e_pagina_marcam_o_tipo_de_cada_movimentacao(conn):
     siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, 8), _leitura())
-    p = siga.painel(conn, _cuiaba(2026, 10, 28, 11))["processos"][0]
-    assert p["movimentacoes"] and all(m["tipo"] == siga.tipo_da_movimentacao(m["evento"]) for m in p["movimentacoes"])
+    p = next(x for x in siga.painel(conn, _cuiaba(2026, 10, 28, 11))["processos"] if x["codigo"] == "ABC123")
+    historico = siga.detalhe(conn, p["id"], _cuiaba(2026, 10, 28, 11))["processo"]["movimentacoes"]
+    assert len(p["movimentacoes"]) == 1 and len(historico) == len(MOVS)
+    assert all(m["tipo"] == siga.tipo_da_movimentacao(m["evento"]) for m in (*p["movimentacoes"], *historico))
 
 
 def test_acompanhar_avulso_normaliza_o_numero_e_le_o_codigo_do_link(conn, monkeypatch):
@@ -1675,3 +1680,64 @@ def test_par_de_protocolos_e_procurado_so_na_obra_do_envio(conn):
     assert siga._pares_de_protocolos(conn, alfa) == {alfa: alfa_reajuste, alfa_reajuste: alfa}
     assert all(siga._pares_de_protocolos(conn, p)[p] == todos[p] for p in todos)
     assert siga._pares_de_protocolos(conn, 999_999) == {} and siga.codigo_do_protocolo(conn, 999_999) is None
+
+
+# --- o recorte por obra (`GET /api/siga?obra=`), para as paginas da obra e da medicao ----------------------------
+
+def _duas_obras_com_processos(conn) -> dict[str, int]:
+    """Obra Alfa (7, com a medicao 31) e Obra Beta (8, com a 41): um processo de cada jeito que a tela conhece."""
+    protocolo = _protocolo_enviado(conn, "SINFRA-PRO-2026/00001")
+    conn.execute("INSERT INTO contratos (id, orgao, numero_instrumento, objeto, valor_original_centavos, nome_curto) "
+                 "VALUES (8, 'SINFRA', 'IC 2/2026', 'Obra', 100, 'Obra Beta')")
+    conn.execute("INSERT INTO medicoes (id, contrato_id, numero, tipo, competencia, estado) "
+                 "VALUES (41, 8, 1, 'execucao', '2026-09', 'protocolada')")
+    conn.commit()
+    codigos = ("DALFA1", "DBETA1", "PROTBETA", "ADITBETA", "AVULSO1", "CITADO1")
+    siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, 9), [
+        {"codigo": c, "numero": f"ORGAO-PRO-2026/0008{i}", "nome": f"Processo {c}", "situacao": SITUACAO_COFIN,
+         "movimentacoes": [{**_mov("", "Transferência", at_lotacao="COFIN/ORGAO"), "data": f"{dia}/10/2026 09:00:00"}
+                           for dia in (10 + i, 20 + i)]} for i, c in enumerate(codigos)])
+    do_alfa, beta = "contrato_id=7, medicao_id=31", "contrato_id=8, medicao_id=41"
+    for codigo, vinculo in {"DALFA1": do_alfa, "DBETA1": beta, "CITADO1": beta, "ADITBETA": "contrato_id=8",
+                            "PROTBETA": f"contrato_id=8, protocolo_id={protocolo}"}.items():
+        conn.execute(f"UPDATE siga_processos SET {vinculo} WHERE codigo=?", (codigo,))
+    # a resposta do orgao na medicao da Alfa trouxe o processo CITADO1, que depois alguem passou para a Beta
+    envio = conn.execute("INSERT INTO envios (tipo, usuario_id, remetente, para, copia, assunto) "
+                         "SELECT 'planilha', id, 'u@exemplo.com.br', '[]', '[]', 'Planilha' FROM usuarios").lastrowid
+    id_de = {r[0]: r[1] for r in conn.execute("SELECT codigo, id FROM siga_processos")}
+    conn.execute("INSERT INTO medicao_respostas_orgao (medicao_id, envio_id, mensagem_id, remetente, recebida_em, "
+                 "siga_processo_id) VALUES (31, ?, 'm1', 'fiscal@exemplo.com.br', '2026-10-28 12:00:00', ?)",
+                 (envio, id_de["CITADO1"]))
+    conn.commit()
+    return id_de
+
+
+def test_siga_de_uma_obra_tem_as_linhas_da_lista_so_das_paginas_dela(conn):
+    id_de = _duas_obras_com_processos(conn)
+    painel = siga.painel(conn, AGORA)
+    lidas = []
+    conn.set_trace_callback(lambda sql: lidas.append(sql) if "FROM siga_movimentacoes" in sql else None)
+    try:
+        alfa = siga.da_obra(conn, 7, AGORA)
+    finally:
+        conn.set_trace_callback(None)
+    # da obra, sem medicao (o avulso, o ligado so' ao envio e o aditivo, que a medicao reconhece pelo numero) e o citado
+    # por uma resposta dela; o da medicao de outra obra fica fora
+    fora = {id_de["DBETA1"]}
+    assert {p["id"] for p in alfa["processos"]} == set(id_de.values()) - fora
+    # as mesmas linhas, na mesma ordem; o resto do painel, que se conta sobre todos, nao vai
+    assert alfa == {"lido_em": painel["lido_em"], "processos": [p for p in painel["processos"] if p["id"] not in fora]}
+    assert len(lidas) == len(alfa["processos"]) == 5
+    beta = siga.da_obra(conn, 8, AGORA)["processos"]
+    assert {p["id"] for p in beta} == set(id_de.values()) - {id_de["DALFA1"]}
+    # obra que nao existe: so' os sem medicao, sem erro, como os outros filtros por obra
+    assert {p["id"] for p in siga.da_obra(conn, 999, AGORA)["processos"]} == {
+        id_de["PROTBETA"], id_de["ADITBETA"], id_de["AVULSO1"]}
+
+
+def test_lido_em_do_recorte_e_o_da_ultima_leitura_de_todas(conn):
+    """A pagina da medicao escreve "Lido do SIGA as HH:MM": e' a hora da rodada, ainda que os processos da obra nao
+    estejam nela."""
+    id_de = _duas_obras_com_processos(conn)
+    _ler(conn, id_de["DBETA1"], _cuiaba(2026, 10, 28, 12))
+    assert siga.da_obra(conn, 7, AGORA)["lido_em"] == siga.painel(conn, AGORA)["lido_em"] == "2026-10-28T16:00:00+00:00"

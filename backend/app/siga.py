@@ -1397,9 +1397,19 @@ def _andou(movs: list[dict], leitura: dict | None, corte: str | None, segunda: s
     return segunda is not None and any(m["criado_em"] >= max(corte, segunda) for m in conta)
 
 
-def _processos(conn, hoje: datetime.date, ids=None) -> list[dict]:
+def _na_tela(movimentacao: dict, leitura: dict | None) -> dict:
+    """A movimentacao como sai na resposta: a data com o fuso explicito (as do SIGA sao de Cuiaba) e se ela chegou na
+    ultima leitura do processo."""
+    return {"data": tempo.iso_local(movimentacao["data"]), **{c: movimentacao[c] for c in _CAMPOS_MOV},
+            "nova": _nova(movimentacao["criado_em"], leitura)}
+
+
+def _processos(conn, hoje: datetime.date, ids=None, historico: bool = False) -> list[dict]:
     """Os processos da tela SIGA (todos, ou so' os `ids`), na ordem do id: a mesma linha na lista, na pagina do processo
-    e na Inicio. Montar uma linha custa a leitura das movimentacoes dela: quem quer poucas escolhe os `ids` antes."""
+    e na Inicio. Montar uma linha custa a leitura das movimentacoes dela: quem quer poucas escolhe os `ids` antes.
+
+    As contas da linha usam todas as movimentacoes; na resposta vai so' a mais recente: as telas de lista so' perguntam
+    se ha' alguma, e as outras eram 85% do que elas baixavam. A pagina do processo pede o `historico` inteiro."""
     saida = []
     classificados = _classificados_por_pessoa(conn)
     obras = medicoes._obras_com_contratante(conn)
@@ -1416,19 +1426,18 @@ def _processos(conn, hoje: datetime.date, ids=None) -> list[dict]:
             "WHERE processo_id=? ORDER BY data DESC, id DESC", (p["id"],))]
         leitura = leituras.get(p["id"])
         andou = _andou(movs, leitura, corte, segundas.get(p["id"]))
-        for m in movs:
-            m["nova"] = _nova(m.pop("criado_em"), leitura)
         derivado = derivar(situacao, movs, hoje)
         manual = manuais.get(p["id"])
         ms = ligadas[p["id"]]
         encerrado = _encerramento(_recebimento(ms), situacao, movs, manual["encerrado_em"] if manual else None)
         # Na resposta, todo instante com o fuso explicito: as datas do SIGA sao de Cuiaba, o lido_em e' UTC
-        movs = [{**m, "data": tempo.iso_local(m["data"]), "tipo": tipo_da_movimentacao(m["evento"])} for m in movs]
+        movs = [{**_na_tela(m, leitura), "tipo": tipo_da_movimentacao(m["evento"])}
+                for m in (movs if historico else movs[:1])]
         for campo in ("desde", "protocolado_em"):
             if derivado[campo]:
                 derivado[campo] = tempo.iso_local(derivado[campo])
         if derivado["ultima"]:
-            derivado["ultima"] = {**derivado["ultima"], "data": tempo.iso_local(derivado["ultima"]["data"])}
+            derivado["ultima"] = _na_tela(derivado["ultima"], leitura)
         categoria = _categoria(p)
         # em Outros sem ninguem ter escolhido: a secao da tela e' a que o nome do processo diz, marcada como sugerida
         # ate' alguem confirmar ou corrigir no historico (nada e' gravado por aqui)
@@ -1501,6 +1510,27 @@ def painel(conn, agora: datetime.datetime | None = None) -> dict:
             "limites": {"dias_atencao": DIAS_ATENCAO, "dias_critico": DIAS_ACAO}}
 
 
+def _ids_da_obra(conn, contrato_id: int) -> list[int]:
+    """Os processos que as paginas de uma obra mostram: os dela (pela obra ou pela medicao); todos os sem medicao,
+    porque a pagina da medicao reconhece o avulso pelo numero igual (`processoDa`, PassoAnalise.tsx); e os que uma
+    resposta do orgao trouxe, porque ela os cita mesmo depois de alguem os passar para outra obra."""
+    return [r[0] for r in conn.execute(
+        "SELECT id FROM siga_processos WHERE medicao_id IS NULL OR contrato_id=:obra "
+        "OR medicao_id IN (SELECT id FROM medicoes WHERE contrato_id=:obra) "
+        "OR id IN (SELECT r.siga_processo_id FROM medicao_respostas_orgao r JOIN medicoes m ON m.id=r.medicao_id "
+        "WHERE m.contrato_id=:obra AND r.siga_processo_id IS NOT NULL)", {"obra": contrato_id})]
+
+
+def da_obra(conn, contrato_id: int, agora: datetime.datetime | None = None) -> dict:
+    """O recorte de `painel` para as paginas de uma obra (`_ids_da_obra`): as mesmas linhas, na mesma ordem. Vao so'
+    `lido_em` e `processos`: o atraso, o robo e a faixa de numeros se contam sobre todos os processos, e com a lista
+    recortada sairiam errados."""
+    lido_em = _ultima_leitura(conn)
+    linhas = _processos(conn, tempo.para_local(agora or tempo.agora_utc()).date(), _ids_da_obra(conn, contrato_id))
+    linhas.sort(key=_mais_parado_do_painel)
+    return {"lido_em": tempo.iso_utc(lido_em) if lido_em else None, "processos": linhas}
+
+
 def _vivos_por_medicao(conn, fora: dict[int, str]) -> dict[int, list[dict]]:
     """{medicao: os processos vivos ligados a ela (id e numero)}, pela medicao ou pelo protocolo que a leva."""
     out: dict[int, list[dict]] = {}
@@ -1547,7 +1577,7 @@ def detalhe(conn, processo_id: int, agora: datetime.datetime | None = None) -> d
     cabecalho da pagina le: a leitura atrasada, o robo e quem pode pedir leitura. Processo que nao existe: LookupError."""
     agora = agora or tempo.agora_utc()
     hoje = tempo.para_local(agora).date()
-    linhas = _processos(conn, hoje, [processo_id])
+    linhas = _processos(conn, hoje, [processo_id], historico=True)
     if not linhas:
         raise LookupError(PROCESSO_INEXISTENTE)
     p = linhas[0]

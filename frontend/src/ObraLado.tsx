@@ -326,7 +326,7 @@ function ProcessosNoSiga({ contratoId, processos, ir }: { contratoId: number; pr
 
 export default function ObraLado(props: Props) {
   const { contratoId, verSiga, versao } = props;
-  const siga = useLer<PainelSiga>(verSiga ? "/api/siga" : null, versao);
+  const siga = useLer<Pick<PainelSiga, "lido_em" | "processos">>(verSiga ? `/api/siga?obra=${contratoId}` : null, versao);
   const processos = (siga.dados?.processos ?? []).filter(p => p.contrato_id === contratoId && !p.encerrado);
   return (
     <aside className="k-grade__lado k-pilha k-pilha--6" aria-label="Pendências da obra">

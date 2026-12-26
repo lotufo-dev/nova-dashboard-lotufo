@@ -19,10 +19,10 @@ const CAB: Cabecalho = { id: 7, obra: "082/2025 · Ponte do Rio Exemplo", obra_n
   contratante_chave: "sinfra", instrumento: "IC 7/2026", percentual_lotufo_bp: 10000, execucao_fim: "2027-03-31", dias_execucao: 100,
   vigencia_fim: "2027-06-30", dias_vigencia: 200, status: "ativo" };
 
-function Pagina({ perfil = "engenharia" }: { perfil?: string }) {
+function Pagina({ perfil = "engenharia", permissoes }: { perfil?: string; permissoes?: string[] }) {
   const { rota, busca, ir } = useRota();
   if (rota.tela !== "obra") return <p data-testid="fora">{rota.tela}</p>;
-  return <ObraPagina contratoId={rota.id} usuario={usuario(perfil)} aba={rota.aba} busca={busca} ir={ir} />;
+  return <ObraPagina contratoId={rota.id} usuario={{ ...usuario(perfil), permissoes }} aba={rota.aba} busca={busca} ir={ir} />;
 }
 function abrir(url: string, cab: Cabecalho | Error = CAB) {
   api.mockImplementation(async (c: string) => {
@@ -78,5 +78,25 @@ describe("a página da obra no kit", () => {
   it("a falha de leitura mostra Tentar de novo", async () => {
     abrir("/obras/7", new Error("falhou"));
     expect(await screen.findByText("Não foi possível abrir a obra")).toBeTruthy();
+  });
+
+  it("Processos no SIGA pede só os da obra, e não o painel inteiro do SIGA", async () => {
+    const processo = (id: number, contrato_id: number | null, o_que_e: string, encerrado: string | null = null) => ({ id, contrato_id, o_que_e, encerrado,
+      medicao_id: null, setor: "COFIN", com_quem: "", link: null, movimentacoes: [], situacao_tempo: null, hoje: 0, dias_sem_movimentacao: null });
+    // o servidor manda junto os sem medicao de qualquer obra, para a pagina da medicao; aqui so' entram os vivos da obra
+    const recorte = { lido_em: "2026-12-01T18:10:00Z", processos: [processo(1, 7, "Aditivo de prazo"), processo(2, null, "Licença"),
+      processo(3, 7, "1ª Medição", "recebida")] };
+    api.mockImplementation(async (c: string) => {
+      if (c === "/api/contratos/7/cabecalho") return CAB;
+      if (c === "/api/siga?obra=7") return recorte;
+      throw new Error(`sem dado: ${c}`);
+    });
+    window.history.replaceState(null, "", "/obras/7");
+    render(<ProvedorMensagens><Pagina permissoes={["ver_siga"]} /></ProvedorMensagens>);
+    const cartao = (await screen.findByRole("heading", { name: "Processos no SIGA · 1" })).closest("section") as HTMLElement;
+    expect(within(cartao).getByRole("link", { name: "Aditivo de prazo" }).getAttribute("href")).toBe("/siga/processos/1");
+    expect(within(cartao).getByText("Ainda sem movimentações")).toBeTruthy();
+    expect(within(cartao).queryByText(/Licença|1ª Medição/)).toBeNull();
+    expect(api.mock.calls.map(c => c[0]).filter(c => String(c).startsWith("/api/siga"))).toEqual(["/api/siga?obra=7"]);
   });
 });
