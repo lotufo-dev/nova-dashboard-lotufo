@@ -362,3 +362,83 @@ describe("Enviar o ofício ao órgão", () => {
     expect(botao("Enviar").disabled).toBe(false);
   });
 });
+
+// 25/12/2026: o botao do assinado nao travava (dois cliques, dois envios), e nenhum dos dois "Anexar" dizia nada
+describe("Anexar arquivo ao ofício", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+
+  const ASSINADO = new File(["%PDF-1.7"], "Oficio 301 assinado.pdf", { type: "application/pdf" });
+  const CRONOGRAMA = new File(["%PDF-1.7"], "cronograma.pdf", { type: "application/pdf" });
+  const MONTADO: Pleito = { ...PLEITO, situacao: "montado", assinado_arquivo: null, conferencia: null,
+    exigidos: [{ tipo: "cronograma", rotulo: "Cronograma físico-financeiro" }] };
+  const campo = (nome: string) => screen.getByLabelText(nome) as HTMLInputElement;
+  const escolher = (nome: string, f: File) => fireEvent.change(campo(nome), { target: { files: [f] } });
+  const ficha = () => document.querySelector<HTMLElement>(".k-anexo-arquivo");
+
+  it("o assinado: trava no primeiro arquivo, mostra o nome e a porcentagem e confirma no fim", async () => {
+    const envio = espera(), aoMudar = vi.fn();
+    apiForm.mockReturnValue(envio.pedido);
+    naTela(MONTADO, aoMudar);
+    const rotulo = screen.getByText("Anexar o assinado");
+    escolher("Anexar o PDF assinado", ASSINADO);
+    expect(rotulo.textContent).toBe("Enviando…");
+    expect(rotulo.closest("label")!.getAttribute("aria-busy")).toBe("true");
+    expect(campo("Anexar o PDF assinado").disabled).toBe(true);
+    expect(ficha()!.textContent).toContain("Oficio 301 assinado.pdf");
+    expect(botao("Montar carta").disabled).toBe(true);
+    expect(campo("Anexar Cronograma físico-financeiro").disabled).toBe(true);
+    act(() => { apiForm.mock.calls[0][2]({ enviados: 40, total: 100 }); });
+    expect(rotulo.textContent).toBe("Enviando… 40%");
+    act(() => { apiForm.mock.calls[0][2]({ enviados: 100, total: 100 }); });
+    expect(rotulo.textContent).toBe("Conferindo…");
+    escolher("Anexar o PDF assinado", ASSINADO);          // o segundo arquivo, no mesmo instante
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    expect(apiForm).toHaveBeenCalledWith("/api/pleitos/4/assinado", expect.any(FormData), expect.any(Function));
+    expect((apiForm.mock.calls[0][1] as FormData).get("arquivo")).toBe(ASSINADO);
+    await envio.responder({});
+    const aviso = screen.getByText("PDF assinado anexado.").closest<HTMLElement>(".k-toast")!;
+    expect(aviso.textContent).toContain("Oficio 301 assinado.pdf");
+    expect(ficha()).toBeNull();
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it("recusado, a ficha diz o motivo e tenta de novo com o mesmo arquivo, sem escolher outra vez", async () => {
+    apiForm.mockRejectedValueOnce(new ApiErro(415, "O arquivo não é um PDF")).mockResolvedValueOnce({});
+    naTela(MONTADO);
+    escolher("Anexar o PDF assinado", ASSINADO);
+    const recusa = await screen.findByRole("alert");
+    expect(recusa.textContent).toContain("Oficio 301 assinado.pdf");
+    expect(recusa.textContent).toContain("O arquivo não é um PDF");
+    expect(screen.getByText("Anexar o assinado")).toBeTruthy();
+    fireEvent.click(botao("Tentar novamente"));
+    expect(await screen.findByText("PDF assinado anexado.")).toBeTruthy();
+    expect((apiForm.mock.calls[1][1] as FormData).get("arquivo")).toBe(ASSINADO);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a peça: a ficha embaixo da lista de anexos, e o novo envio vai para a mesma peça", async () => {
+    apiForm.mockRejectedValueOnce(new ApiErro(0, "Sem conexão com o servidor.")).mockResolvedValueOnce({});
+    const aoMudar = vi.fn();
+    naTela(MONTADO, aoMudar);
+    escolher("Anexar Cronograma físico-financeiro", CRONOGRAMA);
+    expect(screen.getByText("Anexar o assinado")).toBeTruthy();         // um aviso por botao: o do assinado nao fala por este
+    const recusa = await screen.findByRole("alert");
+    expect(recusa.textContent).toContain("Sem conexão com o servidor.");
+    expect(recusa.previousElementSibling!.querySelector(".checklist-pecas")).not.toBeNull();
+    fireEvent.click(botao("Tentar novamente"));
+    expect((await screen.findByText("Documento anexado.")).closest(".k-toast")!.textContent).toContain("cronograma.pdf");
+    const [rota, fd] = apiForm.mock.calls[1] as [string, FormData];
+    expect([rota, fd.get("tipo"), fd.get("arquivo")]).toEqual(["/api/pleitos/4/anexos", "cronograma", CRONOGRAMA]);
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it("com o e-mail do ofício saindo (409), a recusa do anexo também oferece a liberação do envio preso", async () => {
+    const reserva = { mensagem: "Este envio está em andamento", codigo: "ENVIO_RESERVADO", reservado_em: "2026-12-25T10:05:00-04:00",
+      reservado_por_nome: "Engenharia de prova", liberavel_a_partir_de: "2026-12-25T10:20:00-04:00" };
+    apiForm.mockRejectedValue(new ApiErro(409, reserva.mensagem, reserva));
+    naTela(MONTADO);
+    escolher("Anexar o PDF assinado", ASSINADO);
+    expect((await screen.findByRole("alert")).textContent).toContain("Este envio está em andamento");   // uma vez so'
+    expect(botao("Liberar envio")).toBeTruthy();
+  });
+});

@@ -4,7 +4,8 @@ import { CaixaJustificativa } from "./CaixaAviso";
 import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
 import ErroCampo from "./ErroCampo";
-import { api, ApiErro, apiForm, mensagemDeErro, RecusaDaTela } from "./api";
+import { api, ApiErro, mensagemDeErro, RecusaDaTela } from "./api";
+import { FichaDoEnvio, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
 import { brl, fmtTamanho as mb } from "./formato";
 import { fmtCompetencia, fmtDataPura, fmtHora } from "./tempo";
 import Pendencias from "./Pendencias";
@@ -67,6 +68,13 @@ type Ato = "anexos" | "montar" | "assinado" | "curva" | "previa" | "enviar" | "d
 
 function mensagem(e: unknown): string {
   return mensagemDeErro(e);
+}
+
+/** O arquivo escolhido, com o campo ja' limpo: escolher o mesmo arquivo outra vez tem de valer. */
+function escolhido(input: HTMLInputElement): File | undefined {
+  const f = input.files?.[0];
+  input.value = "";
+  return f;
 }
 
 // Os anexos do oficio como checklist (F-67). Tudo o que o servidor lista em `exigidos` e' exigido, entao sem
@@ -184,7 +192,11 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const editavel = podeEditar && p.origem === "sistema" && !["enviado", "descartado"].includes(p.situacao);
   useRascunho(editavel && corpo.trim() !== (p.corpo_carta || p.corpo_padrao || "").trim());   // carta editada e ainda nao montada
 
-  const ocupado = ato !== null || acabou;
+  // um envio por botao: a ficha do assinado nao fala pela da peca
+  const peca = useEnvioDeArquivo();
+  const [tipoDaPeca, setTipoDaPeca] = useState("");               // de que peca e' o arquivo da ficha, para tentar de novo
+  const assinado = useEnvioDeArquivo();
+  const ocupado = ato !== null || acabou || peca.enviando || assinado.enviando;
   /** O estado do botao de um ato: gira se e' ele que age, espera desligado se e' outro. */
   const botaoDe = (qual: Ato) => ({ ocupado: ato === qual, disabled: ocupado && ato !== qual });
 
@@ -202,15 +214,22 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
         aoLiberar={() => { setRecusada({ ...recusada, motivo: "" }); aoMudar(); }} /></div>}
     </>
   );
-  function arquivo(qual: Ato, caminho: string, extras: Record<string, string>, input: HTMLInputElement) {
-    const f = input.files?.[0];
-    input.value = "";
-    if (!f) return;
+  /** O arquivo sobe assim que se escolhe: o nome, a porcentagem e o motivo da recusa ficam na ficha de `envio`. */
+  async function anexar(qual: "anexos" | "assinado", envio: EnvioDeArquivo, f: File, feito: string, extras: Record<string, string> = {}) {
+    if (ocupado) return;
     const fd = new FormData();
     fd.append("arquivo", f);
     for (const [k, v] of Object.entries(extras)) fd.append(k, v);
-    void agir(qual, async () => { await apiForm(caminho, fd); aoMudar(); });
+    setRecusada(null);
+    try { await envio.enviar(`/api/pleitos/${p.id}/${qual}`, fd); } catch (e) {
+      if (envioReservado(e)) setRecusada({ ato: qual, motivo: "", reserva: e.corpo });      // o motivo ja' esta' na ficha
+      return;
+    }
+    avisar({ titulo: feito, texto: f.name });
+    aoMudar();
   }
+  const anexarPeca = (tipo: string, f: File) => { setTipoDaPeca(tipo); void anexar("anexos", peca, f, "Documento anexado.", { tipo }); };
+  const anexarAssinado = (f: File) => void anexar("assinado", assinado, f, "PDF assinado anexado.");
   const montar = () => agir("montar", async () => {
     await api(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo }) });
     avisar({ titulo: "Carta montada.", texto: p.numero_oficio ?? undefined });
@@ -282,7 +301,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
               <h4 className="k-form__legenda">Anexos</h4>
               <div className="ta-legado">
                 <Checklist itens={itens} legenda={`Anexos de ${p.rotulo}`} editavel={editavel} ocupado={ocupado}
-                  aoAnexar={(tipo, input) => arquivo("anexos", `/api/pleitos/${p.id}/anexos`, { tipo }, input)}
+                  aoAnexar={(tipo, input) => { const f = escolhido(input); if (f) anexarPeca(tipo, f); }}
                   aoRemover={(id, nome) => void agir("anexos", async () => {
                     // #1046: remove no primeiro clique; o Desfazer (15 s) devolve o anexo, e a recusa aparece no cartao
                     await api(`/api/pleitos/${p.id}/anexos/${id}/remover`, { method: "POST" });
@@ -295,6 +314,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                     aoMudar();
                   })} />
               </div>
+              <FichaDoEnvio envio={peca} aoTentar={f => anexarPeca(tipoDaPeca, f)} />
               {recusa("anexos")}
             </div>
           )}
@@ -326,11 +346,14 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
             <div className="k-campo">
               <span className="k-campo__rotulo">PDF assinado no DocuSign</span>
               {/* .k-anexo--botao: o k-botao por cima do input escondido, com o foco visivel (:focus-within) */}
-              <label className="k-anexo k-anexo--botao">
-                <span className="k-botao k-botao--contorno k-botao--pequeno">{p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}</span>
-                <input type="file" accept="application/pdf" className="k-so-leitor" aria-label="Anexar o PDF assinado"
-                  onChange={ev => arquivo("assinado", `/api/pleitos/${p.id}/assinado`, {}, ev.currentTarget)} />
+              <label className="k-anexo k-anexo--botao" aria-busy={assinado.enviando || undefined}>
+                <span className="k-botao k-botao--contorno k-botao--pequeno" aria-disabled={(ocupado && !assinado.enviando) || undefined}>
+                  {assinado.enviando ? assinado.texto : p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}
+                </span>
+                <input type="file" accept="application/pdf" className="k-so-leitor" aria-label="Anexar o PDF assinado" disabled={ocupado}
+                  onChange={ev => { const f = escolhido(ev.currentTarget); if (f) anexarAssinado(f); }} />
               </label>
+              <FichaDoEnvio envio={assinado} aoTentar={anexarAssinado} />
               {recusa("assinado")}
             </div>
           )}
