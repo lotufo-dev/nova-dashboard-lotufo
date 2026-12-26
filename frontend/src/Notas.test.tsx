@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiErro } from "./api";
+import { ApiErro, type ProgressoDoEnvio } from "./api";
 import { Notas } from "./Notas";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
@@ -267,16 +267,111 @@ describe("Notas: soltar os PDFs", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
-  it("enquanto lê, a área de soltar dá lugar ao “Lendo…”", async () => {
+  /** O servidor que responde quando o teste manda: um envio pendente por vez, com o andamento. */
+  function servidor() {
+    const envios: { arquivo: string; tipo: string; anda: (p: ProgressoDoEnvio) => void; responde: (r: unknown) => Promise<void>; recusa: (e: unknown) => Promise<void> }[] = [];
+    apiForm.mockImplementation((_c: string, fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => new Promise((ok, erro) => {
+      envios.push({ arquivo: (fd.get("arquivo") as File).name, tipo: fd.get("tipo_doc") as string, anda: p => act(() => { aoProgresso(p); }),
+        responde: r => act(async () => { ok(r); }), recusa: e => act(async () => { erro(e); }) });
+    }));
+    return envios;
+  }
+  const ficha = () => document.querySelector<HTMLElement>(".k-anexo-arquivo")!;
+  const leituras = () => api.mock.calls.filter(c => c[0] === "/api/medicoes/1/notas" && !c[1]).length;
+
+  it("o PDF que sobe mostra a porcentagem com a barra e depois “Lendo…”; os outros esperam na fila, e cada resultado aparece na hora", async () => {
     api.mockResolvedValue(DADOS);
-    apiForm.mockReturnValue(new Promise(() => {}));      // o primeiro anexo nunca termina
-    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    const envios = servidor();
+    const aoMudar = vi.fn();
+    montar(<Notas medicao={medicao} podeEditar aoMudar={aoMudar} />);
     await screen.findByRole("table");
     soltarEm(document, [pdf("a.pdf"), pdf("b.pdf")]);
-    expect(await screen.findByText("Lendo…")).toBeTruthy();
-    expect(screen.getByText("Na fila")).toBeTruthy();
+    expect(texto(ficha())).toBe("a.pdfEnviando…");
     expect(document.querySelector(".k-soltar")).toBeNull();
-    expect(apiForm).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Na fila").closest(".k-anexo-arquivo")!.textContent).toBe("b.pdfNa fila");
+    envios[0].anda({ enviados: 1024 * 1024, total: 4 * 1024 * 1024 });
+    expect(texto(ficha())).toBe("a.pdfEnviando… 25% de 4,0 MB");
+    envios[0].anda({ enviados: 10, total: 10 });
+    expect(texto(ficha())).toBe("a.pdfLendo…");
+    await envios[0].responde(LIDA);
+    expect(screen.getByText("Nota 2301 lida e vinculada; confere com o espelho")).toBeTruthy();
+    expect(texto(ficha())).toBe("b.pdfEnviando…");
+    expect(aoMudar).not.toHaveBeenCalled();               // a pagina so' muda (e pode ir ao proximo passo) no fim da fila
+    await envios[1].responde({ ...LIDA, leitura: { ...LIDA.leitura, numero: 2302 } });
+    expect(await screen.findByText("Nota 2302 lida e vinculada; confere com o espelho")).toBeTruthy();
+    await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
+    expect(document.querySelector(".k-anexo-arquivo")).toBeNull();
+    expect(document.querySelector(".k-soltar")).not.toBeNull();
+  });
+
+  it("o recusado para na ficha dele com o motivo, e os outros esperam; “Tentar novamente” manda o mesmo e a fila segue", async () => {
+    api.mockResolvedValue(DADOS);
+    const envios = servidor();
+    const aoMudar = vi.fn();
+    montar(<Notas medicao={medicao} podeEditar comFrc aoMudar={aoMudar} />);
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByLabelText("É a fatura do consórcio (FRC)"));
+    soltarEm(document, [pdf("a.pdf"), pdf("b.pdf"), pdf("c.pdf")]);
+    await envios[0].responde(LIDA);
+    const antes = leituras();
+    await envios[1].recusa(new ApiErro(0, "Sem conexão com o servidor."));
+    const recusado = screen.getByRole("alert");
+    expect(recusado).toBe(ficha());
+    expect(recusado.textContent).toContain("b.pdfSem conexão com o servidor.");
+    expect(screen.getByText("Na fila").closest(".k-anexo-arquivo")!.textContent).toBe("c.pdfNa fila");
+    expect(leituras()).toBe(antes + 1);                   // o que ja' entrou aparece na tabela
+    expect(aoMudar).not.toHaveBeenCalled();               // a pagina que fosse ao proximo passo levaria a recusa embora
+    fireEvent.click(screen.getByLabelText("É a fatura do consórcio (FRC)"));     // a marca vale para o que se soltar agora
+    fireEvent.click(within(recusado).getByRole("button", { name: "Tentar novamente" }));
+    await envios[2].responde(LIDA);
+    await envios[3].responde(LIDA);
+    expect(envios.map(e => `${e.arquivo} ${e.tipo}`)).toEqual(["a.pdf fatura", "b.pdf fatura", "b.pdf fatura", "c.pdf fatura"]);
+    await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("desistir do recusado faz a fila andar; sem mais nenhum, a página fica sabendo do que entrou", async () => {
+    api.mockResolvedValue(DADOS);
+    const envios = servidor();
+    const aoMudar = vi.fn();
+    montar(<Notas medicao={medicao} podeEditar aoMudar={aoMudar} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("a.pdf"), pdf("b.pdf"), pdf("c.pdf")]);
+    await envios[0].recusa(new ApiErro(415, "O PDF está protegido por senha"));
+    fireEvent.click(screen.getByRole("button", { name: "Desistir de a.pdf" }));
+    expect(texto(ficha())).toBe("b.pdfEnviando…");
+    await envios[1].responde(LIDA);
+    await envios[2].recusa(new ApiErro(415, "Arquivo corrompido"));
+    fireEvent.click(screen.getByRole("button", { name: "Desistir de c.pdf" }));
+    await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
+    expect(envios.map(e => e.arquivo)).toEqual(["a.pdf", "b.pdf", "c.pdf"]);
+    expect(document.querySelector(".k-anexo-arquivo")).toBeNull();
+  });
+
+  it("no passo feito, sem a área de soltar, o Anexar da linha também mostra o envio e a recusa", async () => {
+    api.mockResolvedValue(comNota({ documento_id: null, origem_nota: "rm", leitura: null, confirmacao: "confirmada" }));
+    const envios = servidor();
+    montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar feito aoMudar={() => {}} />);
+    const anexar = await screen.findByRole("button", { name: "Anexar o PDF da Nota 2288" });
+    fireEvent.change(screen.getByLabelText("Anexar a nota: 27ª Medição"), { target: { files: [pdf("NF 2288.pdf")] } });
+    expect(texto(ficha())).toBe("NF 2288.pdfEnviando…");
+    expect(anexar.getAttribute("aria-disabled")).toBe("true");
+    await envios[0].recusa(new ApiErro(409, "A nota já foi enviada ao órgão"));
+    expect(screen.getByRole("alert").textContent).toContain("A nota já foi enviada ao órgão");
+    expect(anexar.getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("quem sai da página no meio: a fila segue, e o recusado é dito na mensagem", async () => {
+    api.mockResolvedValue(DADOS);
+    const envios = servidor();
+    const { rerender } = montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("a.pdf"), pdf("b.pdf")]);
+    rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+    await envios[0].recusa(new ApiErro(415, "O PDF está protegido por senha"));
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível enviar a.pdfO PDF está protegido por senha.");
+    expect(envios.map(e => e.arquivo)).toEqual(["a.pdf", "b.pdf"]);
+    await envios[1].responde(LIDA);
   });
 
   it("o Anexar da linha manda nota fiscal mesmo com a marca da FRC; a área de soltar segue a marca", async () => {
@@ -360,7 +455,7 @@ describe("Notas: soltar os PDFs", () => {
     expect(within(bloco).getByRole("heading", { name: "Reajuste da 27ª Medição" })).toBeTruthy();
     await within(bloco).findByRole("table", { name: "Notas esperadas: Reajuste da 27ª Medição" });
     soltarEm(bloco, [pdf()]);
-    await waitFor(() => expect(apiForm).toHaveBeenCalledWith("/api/medicoes/2/notas", expect.any(FormData)));
+    await waitFor(() => expect(apiForm).toHaveBeenCalledWith("/api/medicoes/2/notas", expect.any(FormData), expect.any(Function)));
     expect(apiForm).toHaveBeenCalledTimes(1);
   });
 });
