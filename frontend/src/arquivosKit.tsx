@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type AnchorHTMLAttributes, type CSSProperties, type ReactNode } from "react";
-import { ApiErro, apiForm, baixarArquivo, comPontoFinal, mensagemDeErro, type ProgressoAoBaixar, type ProgressoDoEnvio } from "./api";
+import { ApiErro, apiForm, baixarArquivo, comPontoFinal, mensagemDeErro, semResposta, type ProgressoAoBaixar, type ProgressoDoEnvio } from "./api";
 import { fmtTamanho } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
-import { useMensagem } from "./mensagemFlutuante";
+import { useAvisarQuemSaiu, useMensagem } from "./mensagemFlutuante";
 import { Falha } from "./pecasKit";
 import { cliqueSimples } from "./rota";
 
@@ -163,8 +163,9 @@ export function Baixar({
 
 // ------------------------------------------------------------------------------------------------------------- enviar
 
-/** `antes`: enquanto nenhum byte foi contado; `depois`: com tudo entregue, o que o servidor ainda faz com os arquivos. */
-export type FrasesDoEnvio = { antes?: string; depois?: string };
+/** `antes`: enquanto nenhum byte foi contado; `depois`: com tudo entregue, o que o servidor ainda faz com os arquivos; `oQue`: o
+ *  que o formulario registra ("o envio externo da planilha"), que e' o nome dele na mensagem quando vai sem arquivo. */
+export type FrasesDoEnvio = { antes?: string; depois?: string; oQue?: string };
 
 const porcento = (p: ProgressoDoEnvio) => Math.min(100, Math.floor((p.enviados / p.total) * 100));
 
@@ -229,6 +230,11 @@ export function BarraDoEnvio({ envio: { aVista }, depois }: {
 
 /** A conexao que cai com tudo entregue: o servidor pode ter gravado sem conseguir responder, e repetir gravaria de novo. */
 export const SEM_RESPOSTA_DO_ENVIO = "O arquivo foi enviado, mas a resposta do servidor não chegou. Confira se ele entrou antes de enviar novamente.";
+/** O mesmo no formulario que foi sem arquivo: nao ha' arquivo para procurar. */
+export const SEM_RESPOSTA_DO_REGISTRO = "A resposta do servidor não chegou. Confira se o registro entrou antes de repetir.";
+/** A recusa e' essa: pode ter entrado, e quem diz e' a releitura. */
+export const podeTerEntrado = (e: unknown): boolean =>
+  semResposta(e) && [SEM_RESPOSTA_DO_ENVIO, SEM_RESPOSTA_DO_REGISTRO].includes(mensagemDeErro(e));
 
 export type EnvioDeArquivo = {
   enviando: boolean;
@@ -255,11 +261,10 @@ const SEM_ENVIO: EstadoDoEnvio = { enviando: false, progresso: null, erro: "", a
  *  e' da tela e fica como esta' na recusa: so' se limpa quando o envio da' certo. Quem ja' saiu da pagina fica sabendo da
  *  recusa pela mensagem flutuante. */
 export function useEnvioDeArquivo(frases?: FrasesDoEnvio): EnvioDeArquivo {
-  const mostrar = useMensagem();
+  const avisarQuemSaiu = useAvisarQuemSaiu();
   const [estado, setEstado] = useState<EstadoDoEnvio>(SEM_ENVIO);
   const emCurso = useRef(false);
-  const naTela = useRef(false);
-  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
+  const oQue = frases?.oQue ?? "o formulário";
   const subindo = useSemPiscar(estado.enviando && estado.arquivos.length > 0 ? estado : null);
   const aVista = subindo && !estado.erro ? { arquivos: subindo.arquivos, progresso: subindo.progresso, texto: textoDoProgresso(subindo.progresso, frases) } : null;
 
@@ -267,23 +272,22 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio): EnvioDeArquivo {
     if (emCurso.current) return new Promise<T>(() => {});
     emCurso.current = true;
     const arquivos = [...dados.values()].filter((v): v is File => v instanceof File);
+    const nome = arquivos[0]?.name;
     let entregue = false;
     setEstado({ ...SEM_ENVIO, enviando: true, arquivos });
     const envio = apiForm<T>(caminho, dados, progresso => {
       entregue = progresso.enviados >= progresso.total;
       setEstado(e => ({ ...e, progresso }));
     }).then(r => { setEstado(SEM_ENVIO); return r; }, (e: unknown) => {
-      const recusa = entregue && e instanceof ApiErro && e.status === 0 ? new ApiErro(0, SEM_RESPOSTA_DO_ENVIO) : e;
-      const erro = mensagemDeErro(recusa);
-      setEstado({ ...SEM_ENVIO, erro, arquivos });
-      if (!naTela.current) {
-        mostrar({ titulo: `Não foi possível enviar ${arquivos[0]?.name ?? "o formulário"}`, texto: comPontoFinal(erro), tom: "alerta", permanente: true });
-      }
+      const recusa = entregue && semResposta(e) ? new ApiErro(0, nome ? SEM_RESPOSTA_DO_ENVIO : SEM_RESPOSTA_DO_REGISTRO) : e;
+      setEstado({ ...SEM_ENVIO, erro: mensagemDeErro(recusa), arquivos });
+      avisarQuemSaiu(recusa, { naoDeu: nome ? `Não foi possível enviar ${nome}` : `Não foi possível registrar ${oQue}`,
+        confira: podeTerEntrado(recusa) ? `Confira se ${nome ?? oQue} entrou` : undefined });
       throw recusa;
     }).finally(() => { emCurso.current = false; });
     envio.catch(() => {});       // a recusa ja' esta' em `erro`: quem so' a mostra nao precisa segurar a promessa
     return envio;
-  }, [mostrar]);
+  }, [avisarQuemSaiu, oQue]);
 
   const esquecer = useCallback(() => setEstado(e => (e.enviando ? e : SEM_ENVIO)), []);
 

@@ -3,7 +3,7 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import { demorar } from "./arquivosTeste";
-import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
+import { SEM_RESPOSTA_DO_ENVIO, SEM_RESPOSTA_DO_REGISTRO } from "./arquivosKit";
 import { ProvedorMensagens, type Mensagem } from "./mensagemFlutuante";
 import type { Cabecalho } from "./obraDados";
 import ObraPrazos, {
@@ -140,7 +140,7 @@ describe("Janela com o PDF da carta", () => {
     cair();
     const { aoReler } = abrir(caso);
     fireEvent.click(botao(caso.botao));
-    expect((await screen.findByRole("alert")).textContent).toBe("A resposta do servidor não chegou. Confira em Pedidos e cartas se o registro entrou antes de repetir.");
+    expect((await screen.findByRole("alert")).textContent).toBe(SEM_RESPOSTA_DO_REGISTRO);
     expect(aoReler).toHaveBeenCalledTimes(1);
     fireEvent.change(document.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [PDF] } });
     fireEvent.click(botao(caso.botao));
@@ -247,7 +247,7 @@ describe("A aba Prazos depois de um ato", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Registrar carta enviada" }));
     CASOS[1].preencher();
     fireEvent.click(botao("Registrar carta"));
-    expect(await screen.findByText(/Confira em Pedidos e cartas se o registro entrou/)).toBeTruthy();
+    expect(await screen.findByText(SEM_RESPOSTA_DO_REGISTRO)).toBeTruthy();
     expect(await screen.findByText("Ofício de aditivo · CT-438-EX-2026")).toBeTruthy();
     expect(document.querySelector("dialog")).not.toBeNull();
   });

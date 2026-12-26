@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { api, ApiErro, comPontoFinal } from "./api";
-import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
+import { Baixar, FalhaAoBaixar, FichaDoEnvio, podeTerEntrado, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
 import { PODE_SAIR, ProgressoEnvio, useAndamento } from "./AndamentoEnvio";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
 import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
@@ -576,7 +576,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         mostrar({ titulo: frc ? "FRC assinada anexada." : "Regularidade anexada.", texto: f.name });
       } catch (x) {
         if (envioReservado(x)) recusar("falta", x);
-        if (mensagem(x) !== SEM_RESPOSTA_DO_ENVIO) return;      // sem a resposta, pode ter entrado: a releitura diz
+        if (!podeTerEntrado(x)) return;      // sem a resposta, a releitura diz
       }
       await depoisDeAnexar();
     });
@@ -627,7 +627,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         mostrar({ titulo: "Carta assinada anexada.", texto: f.name });
       } catch (x) {
         if (envioReservado(x)) recusar("assinada", x);
-        if (mensagem(x) !== SEM_RESPOSTA_DO_ENVIO) return;      // sem a resposta, pode ter entrado: a releitura diz
+        if (!podeTerEntrado(x)) return;      // sem a resposta, a releitura diz
       } finally { setRecusa(r => (r?.motivo === ESPERE_A_CARTA ? null : r)); }
       await carregar();
     });
@@ -1290,7 +1290,7 @@ function useDocumentos(pid: number | null, { mudar, reler, aoRecusar }: {
           setFila(l => l.filter(x => x.arquivo !== arquivo));
         } catch (x) {
           recusou = true;
-          conferir ||= mensagem(x) === SEM_RESPOSTA_DO_ENVIO;      // pode ter entrado: a lista de anexos responde
+          conferir ||= podeTerEntrado(x);      // a lista de anexos responde
           aoRecusar(x);
           setFila(l => l.map(y => (y.arquivo === arquivo ? { arquivo, motivo: mensagem(x) } : y)));
         }

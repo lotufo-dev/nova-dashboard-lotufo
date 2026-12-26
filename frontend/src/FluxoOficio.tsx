@@ -5,7 +5,7 @@ import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
 import ErroCampo from "./ErroCampo";
 import { api, ApiErro, comPontoFinal, mensagemDeErro, RecusaDaTela } from "./api";
-import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
+import { Baixar, FalhaAoBaixar, FichaDoEnvio, podeTerEntrado, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
 import { brl, contar, fmtTamanho as mb } from "./formato";
 import { fmtCompetencia, fmtDataPura, fmtHora } from "./tempo";
 import Pendencias from "./Pendencias";
@@ -242,7 +242,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
       // o motivo ja' esta' na ficha
       if (envioReservado(e)) setRecusada({ ato: qual, motivo: "", reserva: e.corpo });
       // a ficha pede para conferir se entrou, e quem diz e' a lista; ainda sem servidor, a pagina fica como esta'
-      if (e instanceof ApiErro && e.message === SEM_RESPOSTA_DO_ENVIO) void api(`/api/pleitos/${p.id}`).then(aoMudar, () => {});
+      if (podeTerEntrado(e)) void api(`/api/pleitos/${p.id}`).then(aoMudar, () => {});
       return;
     }
     avisar({ titulo: feito, texto: f.name });

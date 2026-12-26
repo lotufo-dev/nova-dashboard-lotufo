@@ -67,8 +67,9 @@ export function useMensagem(): Mostrar {
 const NAO_CHEGOU = "A resposta do servidor não chegou.";
 
 /** O ato que se clicou, para quem ja' saiu da tela dele: `naoDeu` e' o titulo da recusa ("Não foi possível montar a carta"),
- *  `confira` o da resposta que se perdeu ("Confira se a carta foi montada") e `onde` diz de que obra ou medicao ele e'. */
-export type AtoRecusado = { naoDeu: string; confira: string; onde?: string };
+ *  `confira` o da resposta que se perdeu ("Confira se a carta foi montada"; sem ele, quando se sabe que o pedido nem chegou ao
+ *  servidor) e `onde` diz de que obra ou medicao ele e'. */
+export type AtoRecusado = { naoDeu: string; confira?: string; onde?: string };
 
 /** O que se clicou segue no servidor para quem sai da tela, e o lugar da recusa vai embora com ela: a recusa vai na mensagem, e
  *  fica ate' ser lida, porque o silencio seria entendido como feito. Com a tela aberta a recusa e' dela: nada se diz aqui, e a
@@ -79,7 +80,7 @@ export function useAvisarQuemSaiu(): (erro: unknown, ato: AtoRecusado) => boolea
   useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
   return useCallback((erro, { naoDeu, confira, onde }) => {
     if (naTela.current) return false;
-    const perdida = semResposta(erro), motivo = perdida ? NAO_CHEGOU : comPontoFinal(mensagemDeErro(erro));
+    const perdida = !!confira && semResposta(erro), motivo = perdida ? NAO_CHEGOU : comPontoFinal(mensagemDeErro(erro));
     mostrar({ titulo: perdida ? confira : naoDeu, texto: onde ? `${onde}. ${motivo}` : motivo, tom: "alerta", permanente: true });
     return true;
   }, [mostrar]);

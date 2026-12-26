@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, ApiErro, comPontoFinal, mensagemDeErro } from "./api";
-import { BarraDoEnvio, SEM_RESPOSTA_DO_ENVIO, useEnvioDeArquivo } from "./arquivosKit";
+import { BarraDoEnvio, podeTerEntrado, useEnvioDeArquivo } from "./arquivosKit";
 import { CartaoPleito, NovoPleito, type Pleito, type SugestaoDias, type TipoPleito } from "./FluxoOficio";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
@@ -169,11 +169,6 @@ function CartaoPrazo({ c, ficha, contratoId, s, hoje, ir }: Pick<Props, "c" | "f
 
 /** As frases do botao: "Enviando…" sem arquivo nenhum faria pensar em e-mail, e destas janelas nenhum sai. */
 const REGISTRANDO = { antes: "Registrando…", depois: "Registrando…" };
-/** A conexao que cai com tudo entregue: o registro pode ter entrado, e repetir o faria duas vezes. A frase do kit fala do
- *  arquivo; sem arquivo, fala do registro. */
-const semResposta = (e: unknown) => e instanceof ApiErro && e.message === SEM_RESPOSTA_DO_ENVIO;
-const motivoDaRecusa = (erro: string, arquivo: File | null) => (erro === SEM_RESPOSTA_DO_ENVIO && !arquivo
-  ? "A resposta do servidor não chegou. Confira em Pedidos e cartas se o registro entrou antes de repetir." : erro);
 
 /** A recusa no fim do corpo da janela, junto dos botoes. O corpo rola e quem clicou pode estar no alto dele: ela vem a' vista. */
 function FimDaJanela({ motivo }: { motivo: string }) {
@@ -192,7 +187,7 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
   const [protocolo, setProtocolo] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [justificativa, setJustificativa] = useState("");
-  const envio = useEnvioDeArquivo(REGISTRANDO);
+  const envio = useEnvioDeArquivo({ ...REGISTRANDO, oQue: `o envio externo do ofício${p.numero_oficio ? ` ${p.numero_oficio}` : ""}` });
   // a carta protocolada antes de existir na dashboard (issue #1082): a data real entra, com a justificativa
   const criado = p.criado_em ? diaLocal(p.criado_em) : null;
   const antes = !!dia && !!criado && dia < criado;
@@ -205,7 +200,7 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
     if (protocolo.trim()) f.append("protocolo", protocolo.trim());
     if (antes) f.append("justificativa", justificativa.trim());
     if (arquivo) f.append("arquivo", arquivo);
-    try { await envio.enviar(`/api/pleitos/${p.id}/envio-externo`, f); } catch (e) { if (semResposta(e)) aoReler?.(); return; }
+    try { await envio.enviar(`/api/pleitos/${p.id}/envio-externo`, f); } catch (e) { if (podeTerEntrado(e)) aoReler?.(); return; }
     aoGravar({ titulo: "Envio externo registrado.",
       texto: `${p.numero_oficio ?? "Ofício sem número"}, em ${data(dia)} (${ROTULO_MEIO[meio as string]}). Nenhum e-mail saiu do sistema.` });
   }
@@ -242,7 +237,7 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
           ) : <Soltar rotulo="PDF da carta enviada (opcional)" variante="linha" texto="Solte aqui o PDF enviado ou clique para escolher (opcional)" aoEscolher={l => setArquivo(l[0] ?? null)} />}
         </fieldset>
         <BarraDoEnvio envio={envio} depois="Arquivo enviado. Registrando…" />
-        <FimDaJanela motivo={motivoDaRecusa(envio.erro, arquivo)} />
+        <FimDaJanela motivo={envio.erro} />
       </div>
     </Janela>
   );
@@ -266,7 +261,7 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoRel
   const [assunto, setAssunto] = useState("");
   const [protocolo, setProtocolo] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
-  const envio = useEnvioDeArquivo(REGISTRANDO);
+  const envio = useEnvioDeArquivo({ ...REGISTRANDO, oQue: "a carta enviada" });
   const pronto = !!tipo && !!dia && dia <= hoje && !!meio && (tipo !== "outro" || !!assunto.trim());
   async function gravar() {
     if (!pronto) return;
@@ -277,7 +272,7 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoRel
     if (protocolo.trim()) f.append("protocolo", protocolo.trim());
     if (arquivo) f.append("arquivo", arquivo);
     let c: CartaExterna & { oficio_repetido?: string[] };
-    try { c = await envio.enviar(`/api/contratos/${contratoId}/cartas-externas`, f); } catch (e) { if (semResposta(e)) aoReler?.(); return; }
+    try { c = await envio.enviar(`/api/contratos/${contratoId}/cartas-externas`, f); } catch (e) { if (podeTerEntrado(e)) aoReler?.(); return; }
     const carta = `${c.rotulo}${c.numero_oficio ? ` ${c.numero_oficio}` : ""}, enviada em ${data(dia)}.`;
     aoGravar(c.oficio_repetido?.length
       ? { titulo: "Carta registrada, com nº de ofício repetido.", texto: `${carta} O nº também está em: ${c.oficio_repetido.join(", ")}.`, tom: "alerta", permanente: true }
@@ -322,7 +317,7 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoRel
           ) : <Soltar rotulo="PDF da carta enviada (opcional)" variante="linha" texto="Solte aqui o PDF enviado ou clique para escolher (opcional)" aoEscolher={l => setArquivo(l[0] ?? null)} />}
         </fieldset>
         <BarraDoEnvio envio={envio} depois="Arquivo enviado. Registrando…" />
-        <FimDaJanela motivo={motivoDaRecusa(envio.erro, arquivo)} />
+        <FimDaJanela motivo={envio.erro} />
       </div>
     </Janela>
   );

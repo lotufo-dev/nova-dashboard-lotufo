@@ -3,8 +3,8 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, baixarArquivoJson } from "./api";
 import {
-  Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, MS_A_VISTA, MS_ATE_MOSTRAR, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM, SEM_RESPOSTA_DO_ENVIO,
-  textoDoProgresso, useBaixar, useEnvioDeArquivo,
+  Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, MS_A_VISTA, MS_ATE_MOSTRAR, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM, podeTerEntrado,
+  SEM_RESPOSTA_DO_ENVIO, SEM_RESPOSTA_DO_REGISTRO, textoDoProgresso, useBaixar, useEnvioDeArquivo,
 } from "./arquivosKit";
 import { Botao, Recusa } from "./medicaoKit";
 import { ProvedorMensagens } from "./mensagemFlutuante";
@@ -460,6 +460,65 @@ describe("enviar arquivo", () => {
     rerender(<Tela><p>Outra página</p></Tela>);
     await Subida.todas[0].responde(413, { detail: "Arquivo grande demais" });
     expect(screen.getByRole("alert").textContent).toContain("Não foi possível enviar Planilha 13.xlsxArquivo grande demais.");
+  });
+
+  it("quem saiu da página e perdeu a resposta: o arquivo pode ter entrado, e a mensagem não diz que não deu", async () => {
+    const { rerender } = render(<Tela><Formulario /></Tela>);
+    escolher("Planilha 13.xlsx");
+    fireEvent.click(botao());
+    Subida.todas[0].subiu(MB, MB);
+    rerender(<Tela><p>Outra página</p></Tela>);
+    await Subida.todas[0].cai();
+    expect(screen.getByRole("alert").querySelector(".k-toast__titulo")!.textContent).toBe("Confira se Planilha 13.xlsx entrou");
+    expect(screen.getByRole("alert").querySelector(".k-toast__texto")!.textContent).toBe("A resposta do servidor não chegou.");
+  });
+
+  it("quem saiu da página, com a conexão que caiu antes de o arquivo subir inteiro: nada entrou, e a mensagem diz isso", async () => {
+    const { rerender } = render(<Tela><Formulario /></Tela>);
+    escolher("Planilha 13.xlsx");
+    fireEvent.click(botao());
+    Subida.todas[0].subiu(1, MB);
+    rerender(<Tela><p>Outra página</p></Tela>);
+    await Subida.todas[0].cai();
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível enviar Planilha 13.xlsxSem conexão com o servidor.");
+  });
+
+  /** O formulario em que o arquivo e' opcional, enviado sem ele. */
+  function SemArquivo({ aoRecusar = () => {} }: { aoRecusar?: (e: unknown) => void }) {
+    const envio = useEnvioDeArquivo({ antes: "Registrando…", depois: "Registrando…", oQue: "o envio externo" });
+    const dados = new FormData();
+    dados.append("meio", "SIGA");
+    return <><BarraDoEnvio envio={envio} />{envio.erro && <Recusa>{envio.erro}</Recusa>}
+      <Botao ocupado={envio.enviando} gerundio={envio.texto} onClick={() => void envio.enviar("/api/medicoes/7/envio-externo", dados).catch(aoRecusar)}>Registrar</Botao></>;
+  }
+
+  it("sem arquivo no formulário, a resposta que se perde fala do registro, e não de um arquivo que não existe", async () => {
+    const aoRecusar = vi.fn();
+    render(<Tela><SemArquivo aoRecusar={aoRecusar} /></Tela>);
+    fireEvent.click(botao());
+    Subida.todas[0].subiu(300, 300);
+    await passar(MS_ATE_MOSTRAR);
+    expect(botao().textContent).toBe("Registrando…");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    await Subida.todas[0].cai();
+    expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_REGISTRO);
+    expect(SEM_RESPOSTA_DO_REGISTRO).not.toMatch(/arquivo/);
+    expect(podeTerEntrado(aoRecusar.mock.calls[0][0])).toBe(true);
+    fireEvent.click(botao());
+    await Subida.todas[1].responde(422, { detail: "Data inválida" });
+    expect(podeTerEntrado(aoRecusar.mock.calls[1][0])).toBe(false);
+  });
+
+  it.each([
+    ["recusado", (s: Subida) => s.responde(422, { detail: "Data inválida" }), "Não foi possível registrar o envio externo", "Data inválida."],
+    ["sem resposta", (s: Subida) => s.cai(), "Confira se o envio externo entrou", "A resposta do servidor não chegou."],
+  ])("sem arquivo, quem saiu da página lê o que era (%s)", async (_caso, fim, titulo, texto) => {
+    const { rerender } = render(<Tela><SemArquivo /></Tela>);
+    fireEvent.click(botao());
+    Subida.todas[0].subiu(300, 300);
+    rerender(<Tela><p>Outra página</p></Tela>);
+    await fim(Subida.todas[0]);
+    expect([".k-toast__titulo", ".k-toast__texto"].map(c => screen.getByRole("alert").querySelector(c)!.textContent)).toEqual([titulo, texto]);
   });
 
   /** O "Anexar" que envia assim que se escolhe: a ficha e' o lugar do andamento e da recusa. */
