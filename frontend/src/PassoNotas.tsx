@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { Baixar } from "./arquivosKit";
 import { brl } from "./formato";
 import { FrcConsorcio, type SituacaoFrc } from "./Frc";
 import type { Medicao } from "./Medicoes";
@@ -96,7 +97,7 @@ export function RespostasDoFaturamento({ medicaoId, aoChegar }: { medicaoId: num
                     return (
                       <li key={a}>
                         <Arquivo tipo={a.toLowerCase().endsWith(".xlsx") ? "xls" : "pdf"} nome={a} detalhe={n ? detalheDaNota(n) : undefined}
-                          acoes={n?.documento_id ? <a className="k-link" href={`/api/medicoes/${n.medicao_id}/documentos/${n.documento_id}`}>Baixar</a> : undefined} />
+                          acoes={n?.documento_id ? <Baixar href={`/api/medicoes/${n.medicao_id}/documentos/${n.documento_id}`} nome={a}>Baixar</Baixar> : undefined} />
                       </li>
                     );
                   })}

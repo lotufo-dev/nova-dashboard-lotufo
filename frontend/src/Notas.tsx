@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { brl } from "./formato";
 import { api, apiForm, mensagemDeErro } from "./api";
+import { Baixar } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
@@ -566,7 +567,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
             <li key={d.documento_id} className="k-lista__item">
               <span className="k-lista__icone"><IconeKit nome="alerta" /></span>
               <span className="k-lista__textos">
-                <span className="k-lista__titulo"><a className="k-link" href={`/api/medicoes/${medicao.id}/documentos/${d.documento_id}`}>{d.nome}</a></span>
+                <span className="k-lista__titulo"><Baixar href={`/api/medicoes/${medicao.id}/documentos/${d.documento_id}`} nome={d.nome}>{d.nome}</Baixar></span>
                 <span className="k-lista__apoio">PDF sem leitura</span>
               </span>
               <span className="k-lista__acao">

@@ -208,7 +208,12 @@ describe("PassoNotas", () => {
     expect(lista.textContent).not.toContain("Em análise.");
     expect(lista.textContent?.replace(/\s/g, " ")).toContain("Nota nº 2285 · 14/09/2026 · R$ 1.000,00");
     expect(lista.textContent).toContain("o PDF não tem texto");
-    expect(within(lista).getAllByRole("link", { name: "Baixar" })[0].getAttribute("href")).toBe("/api/medicoes/1/documentos/3");
+    const [nota] = within(lista).getAllByRole("link", { name: "Baixar" });
+    expect(nota.getAttribute("href")).toBe("/api/medicoes/1/documentos/3");
+    baixarArquivo.mockResolvedValueOnce("NFS 2285.pdf");
+    fireEvent.click(nota);
+    expect(nota.textContent).toBe("Baixando…");
+    expect(await screen.findByText("Baixado: NFS 2285.pdf")).toBeTruthy();
   });
 
   it("sem resposta do faturamento, o bloco não aparece", async () => {

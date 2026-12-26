@@ -5,8 +5,8 @@ import { ApiErro } from "./api";
 import { Notas } from "./Notas";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
-const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
 
 // o passo mora dentro da Moldura, que traz o provedor da mensagem flutuante
 const montar = (el: ReactElement) => render(<ProvedorMensagens>{el}</ProvedorMensagens>);
@@ -422,7 +422,13 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     api.mockResolvedValue({ ...DADOS, documentos_sem_nota: [{ documento_id: 12, nome: "antigo.pdf" }] });
     montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
     const lista = await screen.findByRole("list", { name: "PDFs sem leitura" });
-    expect(within(lista).getByRole("link", { name: "antigo.pdf" }).getAttribute("href")).toBe("/api/medicoes/1/documentos/12");
+    const antigo = within(lista).getByRole("link", { name: "antigo.pdf" });
+    expect(antigo.getAttribute("href")).toBe("/api/medicoes/1/documentos/12");
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(404, "Documento não encontrado"));
+    fireEvent.click(antigo);
+    expect(antigo.textContent).toBe("Baixando…");
+    expect((await screen.findByRole("alert")).textContent).toContain("Não foi possível baixar antigo.pdfDocumento não encontrado.");
+    expect(antigo.textContent).toBe("antigo.pdf");
     fireEvent.click(within(lista).getByRole("button", { name: "Informar número, data e valor" }));
     expect(screen.getByText("antigo.pdf: PDF sem leitura")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Registrar nota" })).toBeTruthy();
