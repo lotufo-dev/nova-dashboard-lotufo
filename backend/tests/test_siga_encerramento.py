@@ -395,3 +395,22 @@ def test_pendencia_do_protocolo_novo_tambem_aparece_em_avisos(conn, situacao, ho
     assert len(novos()) == 1
     conn.execute("UPDATE medicoes SET estado='recebida' WHERE id=31"); conn.commit()
     assert novos() == []
+
+
+def test_aviso_do_protocolo_novo_diz_o_processo_e_a_medicao(conn):
+    """A medicao e o reajuste dela no mesmo protocolo: um aviso para cada, com o mesmo processo e o nome da medicao, a
+    execucao primeiro (a Inicio os junta numa linha: um protocolo novo resolve os dois)."""
+    _protocolo_enviado(conn, "SINFRA-PRO-2026/00001")
+    conn.execute("INSERT INTO medicoes (id, contrato_id, numero, tipo, competencia, estado) "
+                 "SELECT 20, contrato_id, numero, 'reajuste', competencia, estado FROM medicoes WHERE id=31")
+    conn.execute("INSERT INTO protocolo_medicoes (protocolo_id, medicao_id) "
+                 "SELECT protocolo_id, 20 FROM protocolo_medicoes WHERE medicao_id=31")
+    conn.commit()
+    siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, 11),
+                        [{**_leitura(numero="SINFRA-PRO-2026/00001")[0], "situacao": "1º Volume - Juntado [PROTOC, [X]]"}])
+    hoje = _cuiaba(2026, 10, 30, 10)
+    novos = [a for a in siga.avisos(conn, hoje.date(), hoje) if a["tipo"] == "siga_protocolo_novo"]
+    pid = _pid(conn)
+    assert [(a["medicao_id"], a["medicao"], a["processos"]) for a in novos] == [
+        (31, "3ª Medição", [pid]), (20, "Reajuste da 3ª Medição", [pid])]
+    assert all(a["mensagem"].startswith(f"{a['medicao']}: ") for a in novos)

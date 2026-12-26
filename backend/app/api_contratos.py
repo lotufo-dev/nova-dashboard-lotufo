@@ -23,14 +23,6 @@ def _existe(conn: sqlite3.Connection, contrato_id: int) -> None:
         raise HTTPException(404, "Contrato não encontrado")
 
 
-def _espera_medicao(c: dict, prazo: dict, competencia: str) -> bool:
-    """A obra que devia medir na competencia: ativa, sem encerramento iniciado, nao paralisada e com a execucao ja'
-    comecada ate' o fim dela (sem inicio no cadastro, conta como comecada)."""
-    inicio = c.get("execucao_inicio")
-    return (c["estado"] == "ativo" and not c.get("encerramento_iniciado_em") and not prazo["paralisada_desde"]
-            and (not inicio or inicio[:7] <= competencia))
-
-
 @router.get("")
 def listar(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
@@ -61,8 +53,7 @@ def _listar(conn: sqlite3.Connection) -> list[dict]:
     # - `medido_mes`: o medido da ultima competencia fechada e o da anterior a ela (a referencia da variacao), o
     #   mesmo numero que o Fechamento mostra para a obra naquele mes (`fechamento.medido_do_mes_fechado`).
     do_mes = fechamento.medido_do_mes_fechado(conn, hoje)
-    # sem o que medir na competencia: a obra sem fluxo de medicao no cadastro e a que teve baixa nela, como na Inicio
-    sem_medir = medicoes.sem_fluxo(conn) | medicoes.baixadas_na_competencia(conn, do_mes["competencia"])
+    regra_do_mes = fechamento.MedicaoDoMes(conn, do_mes)
     saida = []
     for c in contratos.listar(conn):
         o = orgaos[c["id"]]
@@ -85,11 +76,10 @@ def _listar(conn: sqlite3.Connection) -> list[dict]:
                                      "referencia_centavos": (do_mes["referencia_por_obra"].get(c["id"], 0)
                                                              if do_mes["referencia_competencia"] else None),
                                      # "N de M obras medidas" (tela Obras, decisao 1 de 03/12/2026): a obra tem medicao
-                                     # na competencia (`medida`) e devia ter (`esperada`: ativa, sem encerramento
-                                     # iniciado, nao paralisada e fora de `sem_medir`); a variacao so' aparece quando todas mediram
-                                     "medida": c["id"] in do_mes["por_obra"],
-                                     "esperada": c["id"] not in sem_medir
-                                     and _espera_medicao(c, prazo, do_mes["competencia"])}})
+                                     # na competencia (`medida`) e devia ter (`esperada`); a variacao so' aparece quando
+                                     # todas mediram. A regra e' a da Inicio (`fechamento.MedicaoDoMes`)
+                                     "medida": regra_do_mes.medida(c["id"]),
+                                     "esperada": regra_do_mes.esperada(c, prazo)}})
     return saida
 
 

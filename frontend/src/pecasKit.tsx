@@ -392,11 +392,13 @@ export function CartaoNumero({ rotulo, valor, apoio, tom, tomApoio, solto = true
   return <div className={classes} aria-busy={carregando || undefined} data-estado={estado}>{miolo}</div>;
 }
 
-/** A fileira de numeros (.k-numeros): um cartao so', de borda a borda, com 2 a 6 celulas. */
-export function Numeros({ rotulo, children }: { rotulo: string; children: ReactNode }) {
+/** A fileira de numeros (.k-numeros): um cartao so', de borda a borda, com 2 a 6 celulas. `base` escreve em cima, uma vez,
+ *  a base de todos os valores ("Valores na participação da Lotufo"). */
+export function Numeros({ rotulo, base, children }: { rotulo: string; base?: string; children: ReactNode }) {
   const n = Math.min(6, Math.max(2, Children.toArray(children).filter(isValidElement).length));
   return (
     <section className={`k-cartao k-cartao--sem-recuo k-numeros k-numeros--${n}`} aria-label={rotulo}>
+      {base && <div className="k-cartao__cabeca"><span className="k-rotulo">{base}</span></div>}
       <div className="k-numeros__grade">{children}</div>
     </section>
   );

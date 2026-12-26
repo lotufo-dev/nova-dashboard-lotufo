@@ -1166,8 +1166,8 @@ def _ultimo_andamento(movimentacoes: list[dict]) -> str | None:
 
 
 def _pendencias_do_protocolo_novo(conn, medicao_ids, ligadas=None) -> dict[int, dict]:
-    """{medicao: {motivos, data}} das medicoes de `protocolo_novo_pendente`. `motivos`: os de encerramento dos
-    processos dela (arquivado, juntado); `data`: o ultimo andamento entre eles ('AAAA-MM-DD ...', hora de Cuiaba) ou
+    """{medicao: {motivos, processos, data}} das medicoes de `protocolo_novo_pendente`. `motivos`: os de encerramento dos
+    processos dela (arquivado, juntado); `processos`: os ids deles, em ordem; `data`: o ultimo andamento entre eles ('AAAA-MM-DD ...', hora de Cuiaba) ou
     None, para o aviso da fila (#881) ter a data do fato."""
     alvo = set(medicao_ids)
     if ligadas is None:
@@ -1193,7 +1193,8 @@ def _pendencias_do_protocolo_novo(conn, medicao_ids, ligadas=None) -> dict[int, 
             motivos_da.setdefault(mid, []).append(motivo)
             if data:
                 datas_da.setdefault(mid, []).append(data)
-    return {mid: {"motivos": set(motivos), "data": max(datas_da[mid]) if mid in datas_da else None}
+    return {mid: {"motivos": set(motivos), "processos": sorted(pid for pid, mids in medicoes_de.items() if mid in mids),
+                  "data": max(datas_da[mid]) if mid in datas_da else None}
             for mid, motivos in motivos_da.items()
             if estados.get(mid) not in ("recebida", "cancelada", "desistida")
             and all(m in ("arquivado", "juntado") for m in motivos)}
@@ -1870,7 +1871,8 @@ _O_QUE_HOUVE = {frozenset({"arquivado"}): "arquivado", frozenset({"juntado"}): "
 def _avisos_do_protocolo_novo(conn, ids, ligadas) -> list[dict]:
     """`siga_protocolo_novo` (#881): a pendencia do protocolo novo (`protocolo_novo_pendente`) tambem na fila de
     avisos, alem da caixa na pagina da medicao. Um por medicao, com a data do ultimo andamento do processo (o
-    arquivamento ou a juntada); o clique leva a' pagina da medicao, onde a caixa diz em que passo colar o link. Some
+    arquivamento ou a juntada), a execucao ou o projeto antes do reajuste; `processos` e `medicao` (o nome dela) deixam
+    a Inicio juntar numa linha as medicoes do mesmo processo, que um protocolo novo so' resolve. O clique leva a' pagina da medicao, onde a caixa diz em que passo colar o link. Some
     com o processo novo vivo ligado a' medicao, ou com a medicao recebida, cancelada ou desistida."""
     out = []
     for mid, pendencia in sorted(_pendencias_do_protocolo_novo(conn, ids, ligadas).items()):
@@ -1882,7 +1884,9 @@ def _avisos_do_protocolo_novo(conn, ids, ligadas) -> list[dict]:
             f"{medicoes.titulo(dict(m))}: processo do SIGA {houve}, falta o protocolo novo", m["contrato_id"],
             registro_avisos.obra(conn, m["contrato_id"]),
             destino={"tela": "contrato", "id": m["contrato_id"], "aba": "medicao"},
-            data=data, sentido="desde" if data else None), "medicao_id": mid})
+            data=data, sentido="desde" if data else None), "medicao_id": mid, "medicao": medicoes.titulo(dict(m)),
+            "processos": pendencia["processos"], "_ordem": (m["tipo"] == "reajuste", mid)})
+    out.sort(key=lambda a: a.pop("_ordem"))
     return out
 
 

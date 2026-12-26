@@ -563,6 +563,41 @@ def medido_do_mes_fechado(conn, hoje: datetime.date) -> dict:
             "referencia_por_obra": por_obra[anterior] if com_referencia else {}}
 
 
+class MedicaoDoMes:
+    """Quais obras deviam medir na competencia e quais ja' mediram: a regra UNICA da lista de Obras ("N de M obras
+    medidas") e da Inicio (o medido parcial). As duas leem `esperada` e `medida` daqui, sem excecao propria.
+    `do_mes`: o de `medido_do_mes_fechado`.
+
+    - POR ENVIAR: a obra com medicao de execucao ou de projeto registrada na competencia e ainda nao enviada (a planilha
+      gerada, ou a prevista sem baixa) e' esperada e ainda nao mediu, tambem em encerramento, suspensa ou com o reajuste ja'
+      enviado: enquanto houver uma, o medido e' parcial (decisao 08 do dono: "enquanto faltar o valor de alguma medicao
+      prevista"). A obra encerrada ou rescindida nao segura o mes: nao esta' entre as obras em andamento da lista;
+    - as outras sao esperadas quando ativas, sem encerramento iniciado, nao paralisadas e com o contrato ja' comecado ate' o
+      fim da competencia (`contratos.mes_do_inicio`, a mesma data do Mes e da Fila; sem data, conta como comecado);
+    - nunca a sem fluxo de medicao (`medicoes.sem_fluxo`) nem a que teve baixa na competencia
+      (`medicoes.baixadas_na_competencia`), que nao vao medir nela."""
+
+    def __init__(self, conn, do_mes: dict):
+        self.competencia = do_mes["competencia"]
+        self._com_medido = do_mes["por_obra"].keys()
+        self._por_enviar = {r[0] for r in conn.execute(
+            "SELECT DISTINCT contrato_id FROM medicoes WHERE competencia=? AND tipo IN ('execucao','projeto') "
+            f"AND estado IN ('prevista','planilha_gerada') AND NOT ({medicoes.SQL_COM_BAIXA}) "
+            "AND contrato_id NOT IN (SELECT id FROM contratos WHERE estado IN ('encerrado','rescindido'))",
+            (self.competencia,))}
+        self._nao_medem = medicoes.sem_fluxo(conn) | medicoes.baixadas_na_competencia(conn, self.competencia)
+
+    def medida(self, contrato_id: int) -> bool:
+        return contrato_id in self._com_medido and contrato_id not in self._por_enviar
+
+    def esperada(self, c: dict, prazo: dict) -> bool:
+        """`prazo`: o de `prazos.resumo`."""
+        if c["id"] in self._por_enviar:
+            return True
+        return (c["id"] not in self._nao_medem and c["estado"] == "ativo" and not c["encerramento_iniciado_em"]
+                and not prazo["paralisada_desde"] and (contratos.mes_do_inicio(c) or "") <= self.competencia)
+
+
 def aprovado_contra_o_pedido(estado: str, pedido: int | None, aprovado: int | None, pct: int | None = None) -> dict | None:
     """A diferenca aprovado x pedido de UMA medicao (cabecalho, "Diferenca aprovado x pedido"), a UNICA conta dela: a
     do Fechamento (`_linha_medicao`, na cota) e a da tela Medicoes (`fila_medicoes`, no valor cheio, sem `pct`).
@@ -845,6 +880,14 @@ def protocolado_das_competencias(conn, competencias, contratos_ids=None) -> dict
             if x["competencia"] in soma and (contratos_ids is None or x["contrato_id"] in contratos_ids):
                 soma[x["competencia"]] += x["protocolado_centavos"]
     return soma
+
+
+def protocolado_das_medicoes(conn, ids: set[int]) -> int:
+    """O protocolado de um conjunto de medicoes, na cota: as mesmas linhas que `protocolado_das_competencias` soma."""
+    if not ids:
+        return 0
+    with db.leitura(conn):
+        return sum(x["protocolado_centavos"] for x in _linhas_das_medicoes(conn) if x["medicao_id"] in ids)
 
 
 # A situacao de uma medicao na linha do Fechamento (selo): antes do protocolo, "Aprovada, sem protocolo" ou "Em analise

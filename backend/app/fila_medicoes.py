@@ -54,6 +54,9 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
 
     {"hoje": "AAAA-MM-DD", "em_trabalho": "AAAA-MM",
      "obras": [...],                  # as de `medicoes.resumo`, para a janela "Iniciar" (na competencia em trabalho)
+     "planilhas": {"obras": n, "obras_enviaram": n, "esperam": [{"passo": n, "obras": n}]},   # para a Inicio: as da faixa
+                                       # do Mes na competencia em trabalho e as registradas que nao tem planilha a
+                                       # enviar, pelo passo da vez (`medicoes_mes.obras_que_enviaram`)
      "limites": {"dias_alerta": 10, "dias_ruim": 20, "dias_anexar_nota": 7},
      "numeros": {"abertas": n, "com": {"lotufo": n, "faturamento": n, "orgao": n}, "concluidas": n},
      "grupos": [{"com_quem": "lotufo" | "faturamento" | "orgao", "linhas": [linha, ...]}, ...],
@@ -424,6 +427,7 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
     """A resposta da tela Medicoes na identidade TA (issue #925): toda medicao em aberto, agrupada por quem age, e as
     concluidas no mes. O contrato e as regras estao no cabecalho. Sem `com_siga` (o perfil sem `ver_siga`, a regra
     unica do SIGA, #829), a linha do orgao sai com `siga` nulo, sem ler o SIGA."""
+    from app import medicoes_mes      # import tardio: `medicoes_mes` importa este modulo
     hoje = hoje or tempo.hoje_local()
     em_trabalho = diretoria._mes(hoje, -1)
     base = medicoes.resumo(conn, hoje, em_trabalho, com_siga=False)      # a lista nao mostra o SIGA
@@ -485,8 +489,9 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
     # existente: o `iniciar` do quadro nao a descarta)
     ultimas = ultimas_competencias(conn, em_trabalho)
     com_baixa_na = baixas_na(conn)
+    por_comecar = medicoes_mes.por_comecar(conn, em_trabalho)       # como no Mes: nao ha' o que medir antes do inicio
     for x in base["quadro"]:
-        if not x["iniciar"] or (x["contrato_id"], em_trabalho) in com_baixa_na:
+        if not x["iniciar"] or (x["contrato_id"], em_trabalho) in com_baixa_na or x["contrato_id"] in por_comecar:
             continue
         tem = passos_de({"contrato_id": x["contrato_id"], "tipo": "execucao", "estado": "prevista", "planilha_enviada_em": None})
         do_passo, barra = _barra_da_lista(tem, PASSO_NAO_INICIADA)
@@ -513,6 +518,7 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
                                    medicoes._chave_nome(x["obra"]), x["contrato_id"], x["medicao_id"]))
 
     return {"hoje": hoje.isoformat(), "em_trabalho": em_trabalho, "obras": base["obras"],
+            "planilhas": medicoes_mes.obras_que_enviaram(conn, hoje),
             "limites": {"dias_alerta": DIAS_ALERTA_NA_LISTA, "dias_ruim": DIAS_RUIM_NA_LISTA,
                         "dias_anexar_nota": DIAS_ANEXAR_NOTA},
             "numeros": {"abertas": len(abertas), "com": {g["com_quem"]: len(g["linhas"]) for g in grupos},

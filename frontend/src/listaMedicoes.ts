@@ -37,6 +37,11 @@ export type LinhaDaLista = ComparadosDaLinha & {
 export type GrupoDaLista = { com_quem: ComQuem; linhas: LinhaDaLista[] };
 export type ListaMedicoes = {
   hoje: string; em_trabalho: string; obras: ObraResumo[];
+  /** "X de Y obras enviaram" da competencia em trabalho, a conta da faixa do Mes (ausente so' no servidor antigo). */
+  planilhas?: Pick<FaixaDoMes, "obras" | "obras_enviaram"> & {
+    /** As obras com a medicao registrada e sem planilha a enviar, pelo numero do passo da vez. */
+    esperam?: { passo: number; obras: number }[];
+  };
   limites: { dias_alerta: number; dias_ruim: number; dias_anexar_nota?: number };
   numeros: { abertas: number; com: Record<ComQuem, number>; concluidas: number };
   grupos: GrupoDaLista[]; concluidas: LinhaDaLista[];

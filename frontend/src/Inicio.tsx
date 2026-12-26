@@ -36,8 +36,10 @@ export type VencimentoDoPainel = {
 export type PainelInicio = {
   hoje: string;
   competencia: string;
-  medido: { valor_centavos: number; anterior: Referencia };
-  protocolado: { valor_centavos: number; anterior: (NonNullable<Referencia> & { ate: string }) | null };
+  /** `parcial`: falta a medicao de obra que devia medir no mes; vem sem a referencia. */
+  medido: { valor_centavos: number; anterior: Referencia; parcial?: boolean };
+  /** `sem_envio_centavos`: o que o Fechamento soma a mais, das obras sem o passo "Envio da nota". */
+  protocolado: { valor_centavos: number; anterior: (NonNullable<Referencia> & { ate: string }) | null; sem_envio_centavos?: number };
   obras: { protocoladas: number; ativas: number; percentual_por_mil: number | null };
 };
 export type VencimentosDaInicio = {
@@ -45,7 +47,8 @@ export type VencimentosDaInicio = {
   grupos: { id: GrupoVencimento; rotulo: string; quantidade: number }[];
   limites: { critico_ate_dias: number; breve_ate_dias: number };
 };
-type AvisoDaInicio = Aviso & { quem_age?: "lotufo" | "orgao"; data?: string | null };
+/** `medicao` e `processos` so' vem no aviso do protocolo novo: o nome da medicao e os processos encerrados dela. */
+type AvisoDaInicio = Aviso & { quem_age?: "lotufo" | "orgao"; data?: string | null; medicao?: string; processos?: number[] };
 export type AvisosDaInicio = { avisos: AvisoDaInicio[]; vencimentos: VencimentosDaInicio };
 type ProcessoAConferir = {
   id: number; numero: string; nome: string | null; contrato_id: number | null; obra: string | null; o_que_e: string | null;
@@ -56,9 +59,10 @@ const NA_TELA = 8;            // linhas de cada tabela antes de "Ver todas"
 const NA_SUBLISTA = 3;        // itens de cada sublista de Aguardando terceiros antes de "Ver todas"
 const PROXIMOS_DIAS = 30;     // a aba "Próximos 30 dias"; depois, "31 a 90 dias"
 const ATE_DIAS = 90;
-// os avisos que esperam o orgao e nao sao do SIGA: os pedidos sem resposta (o SIGA parado vem pelas medicoes e pelos
-// outros processos)
-const SO_DO_SIGA = new Set(["siga_parado", "siga_protocolo_novo", "siga_sem_leitura"]);
+// os avisos do SIGA fora de "A conferir" e dos "Pedidos sem resposta": o processo parado vem pelas medicoes e pelos outros
+// processos, e o monitor sem leitura nao e' de obra nenhuma. O protocolo novo (processo arquivado ou juntado) e' ato da
+// Lotufo sem outro lugar na pagina: entra em "A conferir"
+const SO_DO_SIGA = new Set(["siga_parado", "siga_sem_leitura"]);
 // os avisos de ato da Lotufo que ja' tem lugar proprio nesta pagina (a planilha e os tipos dos Vencimentos,
 // `inicio.PROVIDENCIA`)
 const COM_LUGAR = new Set(["planilha_nao_enviada", "reajuste_pleito", "execucao_vencendo", "vigencia_vencendo", "endosso_garantia",
@@ -111,6 +115,12 @@ const diasUteis = (n: number) => `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia 
 
 function faltaPlanilha(l: LinhaDaLista): boolean {
   return l.medicao_id === null || l.acao === "enviar_planilha" || l.acao === "corrigir_reenviar";
+}
+
+/** O que falta nas obras registradas que nao mandam planilha, pelo numero do passo da vez (o da Fila de Medições). */
+function oQueFalta(passo: number, obras: number): string {
+  if (passo === 2) return `${obras === 1 ? "espera" : "esperam"} o boletim`;
+  return passo === 3 ? "com espelho por gerar" : passo === 4 ? "com nota por emitir" : passo === 5 ? "com nota por enviar" : "à espera do pagamento";
 }
 
 function destinoDaLinha(l: LinhaDaLista): Rota {
@@ -182,10 +192,13 @@ function CartaoTabelaCarregando({ titulo, colunas }: { titulo: string; colunas: 
   );
 }
 
+// a base dos dois valores do alto; as Medicoes ficam no valor integral (docs/adr/0024)
+const BASE_DOS_VALORES = "Valores na participação da Lotufo";
+
 /** Os tres numeros do mes em esqueleto, nos rotulos sem o mes (ele vem com o painel). */
 function NumerosCarregando() {
   return (
-    <Numeros rotulo="Números do mês">
+    <Numeros rotulo="Números do mês" base={BASE_DOS_VALORES}>
       {["Medido", "Protocolado", "Obras com a medição protocolada"].map(r => <CartaoNumero key={r} solto={false} carregando rotulo={r} valor="" />)}
     </Numeros>
   );
@@ -198,11 +211,15 @@ function NumerosDoMes({ p, ir }: { p: PainelInicio; ir: Ir }) {
   const o = p.obras;
   const pct = o.ativas > 0 ? Math.round((o.protocoladas / o.ativas) * 100) : 0;
   return (
-    <Numeros rotulo={`Números de ${mes}`}>
+    <Numeros rotulo={`Números de ${mes}`} base={BASE_DOS_VALORES}>
       <CartaoNumero solto={false} rotulo={`Medido de ${mes}`} valor={<NumeroQueConta valor={p.medido.valor_centavos} formatar={brl} chave="inicio-medido" />} para={{ tela: "financeiro", aba: "fechamento" }} busca={{ mes: p.competencia }} ir={ir}
-        apoio={<Variacao atual={p.medido.valor_centavos} referencia={p.medido.anterior} competencia={p.competencia} />} />
-      <CartaoNumero solto={false} rotulo={`Protocolado de ${mes}`} valor={<NumeroQueConta valor={p.protocolado.valor_centavos} formatar={brl} chave="inicio-protocolado" />} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}
-        apoio={<Variacao atual={p.protocolado.valor_centavos} referencia={p.protocolado.anterior} competencia={p.competencia} ate={p.protocolado.anterior?.ate} />} />
+        apoio={p.medido.parcial ? "parcial · falta obra a medir"
+          : <Variacao atual={p.medido.valor_centavos} referencia={p.medido.anterior} competencia={p.competencia} />} />
+      <CartaoNumero solto={false} rotulo={`Protocolado de ${mes}`} valor={<NumeroQueConta valor={p.protocolado.valor_centavos} formatar={brl} chave="inicio-protocolado" />} para={{ tela: "financeiro", aba: "fechamento" }} busca={{ mes: p.competencia }} ir={ir}
+        apoio={<span className="k-pilha k-pilha--1">
+          <Variacao atual={p.protocolado.valor_centavos} referencia={p.protocolado.anterior} competencia={p.competencia} ate={p.protocolado.anterior?.ate} />
+          {p.protocolado.sem_envio_centavos ? <span className="k-numero__apoio">no Financeiro, mais {brl(p.protocolado.sem_envio_centavos)} de obra sem envio da nota</span> : null}
+        </span>} />
       <CartaoNumero solto={false} rotulo={`Obras com a medição de ${mes} protocolada`} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}
         valor={<>{o.protocoladas.toLocaleString("pt-BR")} <span className="k-numero__unidade">de {o.ativas.toLocaleString("pt-BR")} obras</span></>}
         apoio={<>
@@ -210,7 +227,7 @@ function NumerosDoMes({ p, ir }: { p: PainelInicio; ir: Ir }) {
             aria-valuemin={0} aria-valuemax={o.ativas}>
             <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ width: `${pct}%` }} /></span>
           </span>
-          <span className="k-numero__apoio">na etapa Protocolado · de {o.ativas.toLocaleString("pt-BR")} obras ativas</span>
+          <span className="k-numero__apoio">de {o.ativas.toLocaleString("pt-BR")} ativas · conta as já recebidas</span>
         </>} />
     </Numeros>
   );
@@ -238,20 +255,20 @@ function Medicoes({ linhas, hoje, opera, ir, abertos }: { linhas: LinhaDaLista[]
 }
 
 /** Planilhas e cartas da competencia em trabalho: as obras ativas que ainda nao enviaram (a nao iniciada e a medicao
- *  no passo da planilha), com "X de Y obras enviaram" pela mesma lista. */
+ *  no passo da planilha). O "X de Y obras enviaram" vem do servidor, o mesmo da faixa do Mes: a obra registrada sem o
+ *  passo da planilha, que nao esta' entre as linhas que faltam e tambem nao enviou, vem em `esperam`, pelo passo da vez. */
 function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera: boolean; ir: Ir; abertos: ReturnType<typeof useAberto> }) {
   const mes = fmtMesExtenso(lista.em_trabalho);
   const doMes = lista.grupos.flatMap(g => g.linhas).filter(l => l.competencia === lista.em_trabalho);
   const faltam = doMes.filter(faltaPlanilha)
     .sort((a, b) => Number(a.medicao_id === null) - Number(b.medicao_id === null) || (b.parada?.dias_uteis ?? -1) - (a.parada?.dias_uteis ?? -1)
       || a.obra.localeCompare(b.obra, "pt-BR"));
-  const total = lista.obras.length;
-  const enviaram = Math.max(0, total - faltam.length);
+  const { obras: total, obras_enviaram: enviaram, esperam = [] } = lista.planilhas ?? { obras: 0, obras_enviaram: 0 };
   const vis = abertos.aberto("planilhas") ? faltam : faltam.slice(0, NA_TELA);
   const pct = total > 0 ? Math.round((enviaram / total) * 100) : 0;
-  const conta = (
+  const conta = lista.planilhas && (
     <div className="k-pilha k-pilha--2 in-planilhas-conta">
-      <span className="k-texto k-texto-fraco"><strong className="k-num">{enviaram} de {total}</strong> obras enviaram</span>
+      <span className="k-texto k-texto-fraco"><strong className="k-num">{enviaram} de {total}</strong> obras enviaram{esperam.map(e => ` · ${e.obras} ${oQueFalta(e.passo, e.obras)}`).join("")}</span>
       <span className="k-progresso k-progresso--sem-rotulo" role="progressbar" aria-label="Planilhas enviadas" aria-valuenow={enviaram} aria-valuemin={0} aria-valuemax={total}>
         <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ width: `${pct}%` }} /></span>
       </span>
@@ -259,7 +276,7 @@ function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera:
   );
   return (
     <CartaoTabela id="in-planilhas" titulo={`Planilhas e cartas de ${mes}`} linha={conta} colunas={["Obra", "Situação", "Sem movimentação"]}
-      linhas={faltam.length} chave="planilhas" abertos={abertos} vazio="Todas as obras enviaram a planilha e a carta.">
+      linhas={faltam.length} chave="planilhas" abertos={abertos} vazio="Nenhuma planilha ou carta a enviar.">
       {vis.map(l => {
         const nao = l.medicao_id === null;
         return (
@@ -420,6 +437,43 @@ function Vencimentos({ v, opera, ir }: { v: VencimentosDaInicio; opera: boolean;
 
 /* ------------------------------------------------------------------------------------------------- a pagina */
 
+/** Uma linha por processo: a medicao e o reajuste enviados num protocolo so' geram dois avisos do mesmo processo parado. */
+function umPorProcesso(avisos: AvisoDaInicio[]): AvisoDaInicio[] {
+  const vistos = new Set<number>();
+  return avisos.filter(a => {
+    const processo = processoDoAviso(a);
+    if (processo === null) return true;
+    if (vistos.has(processo)) return false;
+    vistos.add(processo);
+    return true;
+  });
+}
+
+function processoDoAviso(a: AvisoDaInicio): number | null {
+  return a.destino?.tela === "siga" ? a.destino.processo ?? null : null;
+}
+
+/** As medicoes que pedem o protocolo novo do mesmo processo numa linha so' ("7ª Medição e Reajuste da 7ª Medição: …"): um
+ *  protocolo novo resolve todas. */
+function juntarProtocoloNovo(avisos: AvisoDaInicio[]): AvisoDaInicio[] {
+  const saida: AvisoDaInicio[] = [];
+  const doProcesso = new Map<string, AvisoDaInicio>();
+  for (const a of avisos) {
+    const chave = a.tipo === "siga_protocolo_novo" && a.medicao && a.processos?.length ? a.processos.join(",") : null;
+    const linha = chave === null ? undefined : doProcesso.get(chave);
+    if (linha) {
+      const nomes = linha.medicao ?? "";
+      linha.medicao = `${nomes} e ${a.medicao}`;
+      linha.mensagem = linha.medicao + linha.mensagem.slice(nomes.length);
+      continue;
+    }
+    const nova = { ...a };
+    if (chave !== null) doProcesso.set(chave, nova);
+    saida.push(nova);
+  }
+  return saida;
+}
+
 export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
   const opera = usuario.perfil !== "diretoria";
   const verSiga = pode(usuario, "ver_siga");
@@ -448,7 +502,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
       ato: opera ? <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "siga-processo", id: x.id }} ir={ir}>
         {x.medicao_proposta ? "Vincular à medição" : "Abrir o processo"}</Link> : undefined,
     })),
-    ...lidos.filter(a => (a.quem_age ?? "lotufo") === "lotufo" && !COM_LUGAR.has(a.tipo) && !SO_DO_SIGA.has(a.tipo)).map((a, n) => {
+    ...juntarProtocoloNovo(lidos.filter(a => (a.quem_age ?? "lotufo") === "lotufo" && !COM_LUGAR.has(a.tipo) && !SO_DO_SIGA.has(a.tipo))).map((a, n) => {
       const d = destinoDoAviso(a);
       return {
         chave: `aviso-${a.tipo}-${a.contrato_id}-${n}`, tipo: a.obra ? "Obra" : "Aviso", obra: a.obra,
@@ -481,7 +535,12 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
     };
   };
   const pedidos = doOrgao.filter(a => !SO_DO_SIGA.has(a.tipo)).map(itemDeAviso);
-  const outrosSiga = verSiga ? doOrgao.filter(a => a.tipo === "siga_parado" && !comOrgao.some(x => x.contrato_id === a.contrato_id)).map(itemDeAviso) : [];
+  // pela medicao, e nao pela obra: a medicao em analise ja' mostra o processo dela na propria linha; o da outra medicao da
+  // mesma obra (a que espera o pagamento) fica aqui. Cada processo aparece uma vez na pagina
+  const comLinha = new Set(comOrgao.flatMap(x => x.medicao_ids));
+  const naLinha = new Set(comOrgao.flatMap(x => x.siga && !x.siga.sem_processo ? [x.siga.processo_id] : []));
+  const outrosSiga = verSiga ? umPorProcesso(doOrgao.filter(a => a.tipo === "siga_parado" && !comLinha.has(a.medicao_id ?? 0)
+    && !naLinha.has(processoDoAviso(a) ?? 0))).map(itemDeAviso) : [];
   const fat: ItemEspera[] = comFaturamento.map(x => ({
     chave: `fat-${x.contrato_id}-${x.medicao_id}`,
     titulo: <Link className="k-link" para={destinoDaLinha(x)} ir={ir}>{[x.medicao, x.obra].filter(Boolean).join(" · ")}</Link>,

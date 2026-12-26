@@ -200,7 +200,8 @@ def test_inicio_fecha_com_o_fechamento_e_o_resumo_das_medicoes(client, monkeypat
     # o protocolado e' o acumulado do Resumo; a referencia, a mesma altura (a do mes 08 protocolada em 10/09)
     assert p["protocolado"] == {"valor_centavos": r["protocolado_acumulado_centavos"],
                                 "anterior": {"competencia": "2026-08", "ate": r["mesma_altura"]["ate"],
-                                             "valor_centavos": r["mesma_altura"]["protocolado_acumulado_centavos"]}}
+                                             "valor_centavos": r["mesma_altura"]["protocolado_acumulado_centavos"]},
+                                "sem_envio_centavos": 0}
     assert (p["protocolado"]["valor_centavos"], p["protocolado"]["anterior"]["valor_centavos"]) == (70_007, 10_001)
     etapas = {e["etapa"]: e["valor_centavos"] for e in r["etapas"]}
     assert p["etapas"] == {"em_analise_centavos": etapas["em_analise"], "boletim_centavos": etapas["boletim"],

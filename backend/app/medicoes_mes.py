@@ -54,11 +54,12 @@ competencia com a SITUACAO: recebida; em andamento (protocolada, ou parada ha' m
 breve (10 a 19); critica (20 ou mais) — o criterio da Fila, sem atraso. Na competencia em trabalho, a obra que entraria
 como nao iniciada no Mes tem a celula A enviar, em andamento.
 """
+import collections
 import datetime
 import unicodedata
 
 from app import nome_obra
-from app import db, diretoria, fila_medicoes, medicoes, planilha_envio, resumo_medicoes, siga, tempo
+from app import contratos, db, diretoria, fila_medicoes, medicoes, planilha_envio, resumo_medicoes, siga, tempo
 
 COLUNAS = ("em_analise", "boletim", "nota", "protocolado", "recebido")
 ETAPAS = ("a_enviar", *COLUNAS, "sem_valor")
@@ -75,9 +76,14 @@ def _etapa(estado: str) -> str | None:
 
 
 def _inicio_dos_contratos(conn) -> dict[int, str | None]:
-    """O mes do inicio do contrato: o da execucao, senao o da vigencia (a regra de `medicao_planilhas.conferir_registro`)."""
-    return {r[0]: (r[1] or r[2] or "")[:7] or None
+    return {r["id"]: contratos.mes_do_inicio(r)
             for r in conn.execute("SELECT id, execucao_inicio, vigencia_inicio FROM contratos")}
+
+
+def por_comecar(conn, competencia: str) -> set[int]:
+    """As obras cujo contrato so' comeca depois da competencia: sem medicao nela, nao entram no Mes, nem como nao
+    iniciada na Fila (`fila_medicoes.lista`), nem no total de obras da Inicio (`inicio._obras`)."""
+    return {cid for cid, inicio in _inicio_dos_contratos(conn).items() if inicio and inicio > competencia}
 
 
 def _sem_acento(texto: str | None) -> str:
@@ -274,6 +280,28 @@ def _faixa(linhas: list[dict]) -> dict:
             "total_centavos": sum(x["valor_centavos"] or 0 for x in linhas if x["etapa"] != "a_enviar"),
             "obras": len({x["contrato_id"] for x in linhas}),
             "obras_enviaram": len({x["contrato_id"] for x in linhas if x["etapa"] != "a_enviar"})}
+
+
+def obras_que_enviaram(conn, hoje: datetime.date) -> dict:
+    """O "X de Y obras ja' enviaram" da competencia em trabalho, pelas mesmas linhas e pela mesma conta da faixa do Mes:
+    vai na resposta da Fila (`fila_medicoes.lista`), de onde a Inicio o le. `esperam`: as obras com a medicao registrada
+    que nao enviaram e nao tem planilha a enviar, contadas pelo passo da vez, o mesmo que a Fila mostra: o boletim na
+    MT-PAR (#753), o espelho na SES e na prefeitura, e o que o `passos_medicao` do cadastro deixar. Sem elas, a conta e a
+    lista das planilhas a enviar da Inicio nao fecham com o total. A obra com mais de uma linha conta uma vez, no passo
+    menos adiantado; sem passo da vez (`passo` nulo), so' falta o Pagamento."""
+    ctx = _Contexto(conn, hoje)
+    linhas, _, _ = _linhas_da_competencia(ctx, ctx.em_trabalho, com_datas=False)
+    faixa = _faixa(linhas)
+    passo = lambda x: x["passo"]["numero"] if x["passo"] else fila_medicoes.PASSO_PAGAMENTO
+    enviaram_ou_a_enviar = {x["contrato_id"] for x in linhas if x["etapa"] != "a_enviar" or x["nao_iniciada"]
+                            or passo(x) == fila_medicoes.PASSO_PLANILHA}
+    da_obra: dict[int, int] = {}
+    for x in linhas:
+        if x["contrato_id"] not in enviaram_ou_a_enviar:
+            da_obra[x["contrato_id"]] = min(passo(x), da_obra.get(x["contrato_id"], passo(x)))
+    por_passo = collections.Counter(da_obra.values())
+    return {"obras": faixa["obras"], "obras_enviaram": faixa["obras_enviaram"],
+            "esperam": [{"passo": p, "obras": por_passo[p]} for p in sorted(por_passo)]}
 
 
 def _primeira(conn) -> str:

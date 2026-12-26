@@ -57,7 +57,9 @@ function linha(id: number, obra: string, passo: number, dias: number | null, ext
   };
 }
 const LISTA: ListaMedicoes = {
-  hoje: "2026-11-30", em_trabalho: "2026-11", obras: Array.from({ length: 5 }, () => ({})) as ListaMedicoes["obras"],
+  // duas obras a mais em `obras` do que na conta das planilhas: a em encerramento e a sem fluxo de medicao
+  hoje: "2026-11-30", em_trabalho: "2026-11", obras: Array.from({ length: 7 }, () => ({})) as ListaMedicoes["obras"],
+  planilhas: { obras: 5, obras_enviaram: 2 },
   limites: { dias_alerta: 10, dias_ruim: 20, dias_anexar_nota: 7 },
   numeros: { abertas: 6, com: { lotufo: 4, faturamento: 2, orgao: 1 }, concluidas: 0 },
   grupos: [
@@ -79,14 +81,14 @@ const AVISOS = [aviso({}), aviso({ tipo: "planilha_nao_enviada", quem_age: "lotu
 const PROCESSOS = [{ id: 77, numero: "SIGA-2026/0123", nome: null, contrato_id: 12, obra: "Rodovia Gama", o_que_e: null,
   medicao_proposta: { id: 120, titulo: "12ª medição" }, dias_sem_movimentacao: 3 }];
 
-async function abrir(usuario: Usuario = OPERA, falha: Record<string, Error> = {}, lista = LISTA) {
+async function abrir(usuario: Usuario = OPERA, falha: Record<string, Error> = {}, lista = LISTA, avisos = AVISOS, numeros = painel()) {
   const pedidos: string[] = [];
   api.mockImplementation(async (caminho: string) => {
     pedidos.push(caminho);
     if (falha[caminho]) throw falha[caminho];
-    if (caminho === "/api/inicio/painel") return painel();
+    if (caminho === "/api/inicio/painel") return numeros;
     if (caminho === "/api/medicoes/lista") return lista;
-    if (caminho === AVISOS_DA_INICIO) return { avisos: AVISOS, vencimentos: VENCIMENTOS };
+    if (caminho === AVISOS_DA_INICIO) return { avisos, vencimentos: VENCIMENTOS };
     if (caminho === "/api/siga/a-conferir") return PROCESSOS;
     throw new Error(`rota inesperada: ${caminho}`);
   });
@@ -171,11 +173,27 @@ describe("Início no kit", () => {
     expect(limpo(screen.getByRole("link", { name: /Protocolado de outubro/ }))).toContain("sobre setembro até 30/10");
     const obras = screen.getByRole("link", { name: /Obras com a medição de outubro protocolada/ });
     expect(limpo(obras)).toContain("14 de 22 obras");
-    // o protocolado e as obras abrem no Mês das medições, onde o mesmo número aparece; o medido, no Fechamento do mês
-    expect(screen.getByRole("link", { name: /Protocolado de outubro/ }).getAttribute("href")).toBe("/medicoes/mes?competencia=2026-10");
+    // a base dos valores vai escrita uma vez, no alto dos números
+    expect(limpo(regiao(/^Números de outubro/))).toContain("Valores na participação da Lotufo");
+    // os dois valores abrem o Fechamento do mês, na mesma participação; o Mês das medições é no valor integral, e nele a
+    // medição já recebida sai do Protocolado. As obras abrem o Mês, e o apoio diz que as recebidas contam
+    expect(screen.getByRole("link", { name: /Protocolado de outubro/ }).getAttribute("href")).toBe("/financeiro/fechamento?mes=2026-10");
+    expect(obras.getAttribute("href")).toBe("/medicoes/mes?competencia=2026-10");
+    expect(limpo(obras)).toContain("de 22 ativas · conta as já recebidas");
     expect(numeros.getAttribute("href")).toBe("/financeiro/fechamento?mes=2026-10");
     fireEvent.click(numeros);
     expect(ir.mock.calls[0][0]).toEqual({ tela: "financeiro", aba: "fechamento" });
+  });
+
+  it("o Protocolado diz o que o Financeiro soma a mais, da obra sem envio da nota", async () => {
+    await abrir(OPERA, {}, LISTA, AVISOS, { ...painel(), protocolado: { valor_centavos: 0, anterior: null, sem_envio_centavos: 56_789_013 } });
+    expect(limpo(screen.getByRole("link", { name: /Protocolado de outubro/ })))
+      .toBe("Protocolado de outubroR$ 0,00no Financeiro, mais R$ 567.890,13 de obra sem envio da nota");
+  });
+
+  it("o medido do mês que ainda se mede diz que é parcial, sem subiu nem caiu", async () => {
+    await abrir(OPERA, {}, LISTA, AVISOS, { ...painel(), medido: { valor_centavos: 0, anterior: null, parcial: true } });
+    expect(limpo(screen.getByRole("link", { name: /Medido de outubro/ }))).toBe("Medido de outubroR$ 0,00parcial · falta obra a medir");
   });
 
   it("Ações pendentes: as medições com a Lotufo, sem as não iniciadas e sem a da planilha; o ato leva ao passo", async () => {
@@ -195,7 +213,7 @@ describe("Início no kit", () => {
     lista.grupos[0].linhas[1].acao = "corrigir_reenviar";
     await abrir(OPERA, {}, lista);
     const pl = regiao(/^Planilhas e cartas de novembro/);
-    expect(limpo(pl)).toContain("3 de 5 obras enviaram");
+    expect(limpo(pl)).toContain("2 de 5 obras enviaram");
     expect(within(pl).getByText("Não entregue")).toBeTruthy();
     expect(screen.getAllByText("Corrigir e reenviar")).toHaveLength(1);
   });
@@ -203,12 +221,34 @@ describe("Início no kit", () => {
   it("Planilhas e cartas do mês em trabalho: a não iniciada e a da planilha, com quantas obras já enviaram", async () => {
     await abrir();
     const pl = regiao(/^Planilhas e cartas de novembro/);
-    expect(limpo(pl)).toContain("3 de 5 obras enviaram");
+    // o número é o do servidor (o mesmo do Mês), e não o total menos as linhas que faltam
+    expect(limpo(pl)).toContain("2 de 5 obras enviaram");
+    expect(within(pl).getByRole("progressbar", { name: "Planilhas enviadas" }).getAttribute("aria-valuemax")).toBe("5");
     const nomes = within(pl).getAllByRole("row").slice(1).map(r => limpo(r.querySelector("th")));
     expect(nomes[0]).toContain("Maternidade Beta");
     expect(nomes[1]).toContain("Sede Alfa");
     expect(within(pl).getByText("Não iniciada")).toBeTruthy();
     expect(within(pl).getByText("Registrada, não enviada")).toBeTruthy();
+  });
+
+  it("Planilhas e cartas: sem linha a enviar, a tela não diz que todas enviaram quando a conta diz outra coisa", async () => {
+    const lista = structuredClone(LISTA);
+    lista.grupos[0].linhas = lista.grupos[0].linhas.slice(0, 1);
+    lista.planilhas = { obras: 5, obras_enviaram: 4, esperam: [{ passo: 2, obras: 1 }] };       // a quinta não tem o passo da planilha
+    await abrir(OPERA, {}, lista);
+    expect(limpo(regiao(/^Planilhas e cartas de novembro/)))
+      .toBe("Planilhas e cartas de novembro4 de 5 obras enviaram · 1 espera o boletimNenhuma planilha ou carta a enviar.");
+    cleanup();
+    // cada obra pelo passo da vez dela: só a que tem o passo do boletim espera o boletim
+    lista.planilhas = { obras: 9, obras_enviaram: 1, esperam: [{ passo: 2, obras: 2 }, { passo: 3, obras: 3 }, { passo: 4, obras: 1 }, { passo: 5, obras: 1 }, { passo: 6, obras: 1 }] };
+    await abrir(OPERA, {}, lista);
+    expect(limpo(regiao(/^Planilhas e cartas de novembro/))).toContain(
+      "1 de 9 obras enviaram · 2 esperam o boletim · 3 com espelho por gerar · 1 com nota por emitir · 1 com nota por enviar · 1 à espera do pagamentoNenhuma");
+    cleanup();
+    // os segundos do deploy: o servidor antigo ainda não manda a conta, e a tela a deixa fora em vez de inventar
+    delete lista.planilhas;
+    await abrir(OPERA, {}, lista);
+    expect(limpo(regiao(/^Planilhas e cartas de novembro/))).toBe("Planilhas e cartas de novembroNenhuma planilha ou carta a enviar.");
   });
 
   it("A conferir: o processo do SIGA sem medição e o aviso da Lotufo que não tem lugar na página", async () => {
@@ -218,6 +258,22 @@ describe("Início no kit", () => {
     expect(within(c).getByRole("link", { name: "Vincular à medição" })).toBeTruthy();
     expect(limpo(c)).toContain("Cadastro da obra incompleto");
     expect(limpo(c)).not.toContain("Planilha não enviada");
+  });
+
+  it("A conferir: o processo arquivado ou juntado no SIGA pede o protocolo novo, e o aviso leva à medição", async () => {
+    await abrir(OPERA, {}, LISTA, [...AVISOS,
+      aviso({ tipo: "siga_protocolo_novo", quem_age: "lotufo", contrato_id: 8, obra: "Ponte Delta", medicao_id: 82,
+        mensagem: "2ª Medição: processo do SIGA arquivado, falta o protocolo novo", destino: { tela: "contrato", id: 8, aba: "medicao" } }),
+      aviso({ tipo: "siga_sem_leitura", quem_age: "lotufo", contrato_id: null, obra: null, mensagem: "monitor do SIGA sem leitura" })]);
+    const c = regiao(/^A conferir/);
+    expect(within(c).getByRole("link", { name: "2ª Medição: processo do SIGA arquivado, falta o protocolo novo" }).getAttribute("href"))
+      .toBe("/obras/8/medicoes/82");
+    expect(limpo(c)).toContain("Ponte Delta");
+    // o monitor parado continua fora da lista: não é pendência de uma obra
+    expect(limpo(c)).not.toContain("monitor do SIGA");
+    // conta uma vez, em Ações pendentes, e não na espera do órgão
+    expect(limpo(screen.getByRole("heading", { level: 2, name: /^Ações pendentes/ }))).toBe("Ações pendentes 6");
+    expect(limpo(regiao(/^Do órgão/))).not.toContain("protocolo novo");
   });
 
   it("Aguardando terceiros: o órgão (em análise e pedidos) e o faturamento só com o espelho que espera a nota", async () => {
@@ -230,6 +286,43 @@ describe("Início no kit", () => {
     const fat = regiao(/^Do faturamento/);
     expect(limpo(fat)).toContain("Estações Épsilon");
     expect(limpo(fat)).not.toContain("Ponte Mu");
+  });
+
+  it("Outros processos: o processo parado de uma medição fica quando outra medição da mesma obra está em análise", async () => {
+    const parado = (medicao_id: number, contrato_id: number, processo: number) => aviso({ tipo: "siga_parado", contrato_id, medicao_id,
+      obra: "Rodovia Gama", mensagem: `processo ${processo} sem movimentação há 36 dias úteis`, destino: { tela: "siga", processo } });
+    // a obra 12 tem a medição 120 em análise no órgão (a linha de cima já mostra o processo dela) e a 118 esperando pagamento
+    await abrir(OPERA, {}, LISTA, [parado(120, 12, 501), parado(118, 12, 502), parado(90, 9, 503)]);
+    const org = regiao(/^Do órgão/);
+    expect(limpo(org)).toContain("Outros processos sem movimentação 2");
+    expect(within(org).getByRole("link", { name: /^processo 502 / }).getAttribute("href")).toBe("/siga/processos/502");
+    expect(within(org).getByRole("link", { name: /^processo 503 / })).toBeTruthy();
+    expect(limpo(org)).not.toContain("processo 501");
+  });
+
+  it("o mesmo processo aparece uma vez: a medição e o reajuste do mesmo protocolo não viram duas linhas", async () => {
+    const parado = (medicao_id: number, processo: number) => aviso({ tipo: "siga_parado", contrato_id: 12, medicao_id, obra: "Rodovia Gama",
+      mensagem: `processo ${processo} sem movimentação há 29 dias úteis`, destino: { tela: "siga", processo } });
+    const novo = (medicao_id: number, medicao: string, processos: number[]) => aviso({ tipo: "siga_protocolo_novo", quem_age: "lotufo",
+      contrato_id: 8, obra: "Ponte Delta", medicao_id, medicao, processos, destino: { tela: "contrato", id: 8, aba: "medicao" },
+      mensagem: `${medicao}: processo do SIGA juntado a outro processo, falta o protocolo novo` } as Partial<Aviso>);
+    const lista = structuredClone(LISTA);
+    lista.grupos[2].linhas[0].siga = { sem_processo: false, processo_id: 501, setor: "SEC/FISC", link: null, dias_sem_movimentacao: 13,
+      sobrestado: false, lido_em: "2026-11-30T12:00:00Z", situacao_tempo: "critico" } as unknown as LinhaDaLista["siga"];
+    await abrir(OPERA, {}, lista, [parado(118, 502), parado(119, 502), parado(117, 501),
+      novo(82, "7ª Medição", [700]), novo(83, "Reajuste da 7ª Medição", [700]), novo(84, "6ª Medição", [701])]);
+    const org = regiao(/^Do órgão/);
+    // 502 uma vez; 501 já está na linha da medição em análise
+    expect(limpo(org)).toContain("Outros processos sem movimentação 1");
+    expect(within(org).getAllByRole("link", { name: /^processo / })).toHaveLength(1);
+    // o da análise, o processo parado e o espelho sem nota
+    expect(limpo(screen.getByRole("heading", { level: 2, name: /^Aguardando terceiros/ }))).toBe("Aguardando terceiros 3");
+    const c = regiao(/^A conferir/);
+    expect(within(c).getByRole("link", { name: "7ª Medição e Reajuste da 7ª Medição: processo do SIGA juntado a outro processo, falta o protocolo novo" })
+      .getAttribute("href")).toBe("/obras/8/medicoes/82");
+    expect(within(c).getAllByRole("link", { name: /falta o protocolo novo$/ })).toHaveLength(2);
+    // uma medição com a Lotufo, duas planilhas, o processo sem medição e as duas linhas do protocolo novo
+    expect(limpo(screen.getByRole("heading", { level: 2, name: /^Ações pendentes/ }))).toBe("Ações pendentes 6");
   });
 
   it("a diretoria lê o próximo ato em vez do botão e não pede os processos do SIGA", async () => {

@@ -389,6 +389,26 @@ describe("Financeiro: Fechamento", () => {
     expect(endereco()).toBe("/financeiro/fechamento?ano=2025");
   });
 
+  it("o mês do endereço sem lançamento ganha a linha dele, com traços, e a página rola até ela", async () => {
+    const f = fechamento();
+    f.meses = f.meses.filter(m => m.competencia !== "2026-12");
+    const rolou: string[] = [];
+    const antes = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) { rolou.push(this.id); };
+    try {
+      abrir("/financeiro/fechamento?mes=2026-12", "diretoria", { fech: f });
+      await screen.findByRole("region", { name: "Números de 2026" });
+    } finally { Element.prototype.scrollIntoView = antes; }
+    const linhas = () => [...document.querySelectorAll(".fin-tabela-ano tbody tr")].map(texto);
+    expect(linhas().at(-1)).toBe("Dezembro (competência atual)Nenhum lançamento—————");
+    expect(rolou).toContain("fin-mes-2026-12");
+    // sem o mês no endereço, a tabela continua só com os meses que têm lançamento
+    cleanup();
+    abrir("/financeiro/fechamento", "diretoria", { fech: f });
+    await screen.findByRole("region", { name: "Números de 2026" });
+    expect(linhas().some(l => l.startsWith("Dezembro"))).toBe(false);
+  });
+
   it("comparar: a competência atual parcial, sem variação; o acumulado até o último mês encerrado e o ano inteiro", async () => {
     abrir("/financeiro/fechamento");
     await screen.findByRole("region", { name: "Números de 2026" });
