@@ -245,8 +245,16 @@ describe("Licitações no kit (ADR 0030)", () => {
     expect(screen.getByRole("table").getAttribute("data-estado")).toBeNull();
   });
 
+  it("Resultados aberto direto: a aba Triagem mostra quantas esperam decisão, como nas outras abas", async () => {
+    const res: RespostaResultados = { decisoes: "dashboard", leitura: leitura(), lido_em: null, resultados: null };
+    servir({ "/api/licitacoes/resultados": res, "/api/licitacoes/resumo": { leitura: leitura(), recomendadas: 7, favoritas: 3 } });
+    mostrar("resultados");
+    await screen.findByText("O radar ainda não enviou resultados.");
+    expect(within(screen.getByRole("link", { name: /Triagem/ })).getByText("10")).toBeTruthy();
+  });
+
   it("Resultados: o funil diz Ganhas no lugar de Vencidas", async () => {
-    const res: RespostaResultados = { leitura: leitura(), lido_em: "2026-11-24T13:05:00+00:00", resultados: {
+    const res: RespostaResultados = { decisoes: "dashboard", leitura: leitura(), lido_em: "2026-11-24T13:05:00+00:00", resultados: {
       periodo: null, funil: [{ rotulo: "Participadas", n: 10 }, { rotulo: "Vencidas", n: 3 }], por_tipo: [], por_modalidade: [], perdas: [], descontos: [] } };
     servir({ "/api/licitacoes/resultados": res });
     mostrar("resultados");

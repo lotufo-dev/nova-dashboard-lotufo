@@ -742,7 +742,8 @@ def resultados(conn) -> dict:
             quadro = json.loads(r["resultados"])
             for grupo in ("por_tipo", "por_modalidade"):
                 quadro[grupo] = [{**g, "taxa": _taxa(g["vencidas"], g["participadas"])} for g in quadro[grupo]]
-        return {"leitura": leitura(conn), "lido_em": tempo.iso_utc(r["lido_em"]) if r else None, "resultados": quadro}
+        return {"leitura": leitura(conn), "decisoes": _lado_das_decisoes(conn),
+                "lido_em": tempo.iso_utc(r["lido_em"]) if r else None, "resultados": quadro}
 
 
 def saude(conn) -> dict:

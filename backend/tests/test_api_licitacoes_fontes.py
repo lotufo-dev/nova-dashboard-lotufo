@@ -156,6 +156,14 @@ def test_par_repetido_na_rodada_e_recusado(admin):
     assert _linhas("SELECT * FROM lic_pares") == []
 
 
+def test_resultados_diz_de_que_lado_estao_as_decisoes_como_as_outras_abas(admin):
+    """E' por isso que a pagina mostra a contagem da Triagem a quem abre direto em Resultados."""
+    lado = lambda rota: admin.get(f"/api/licitacoes/{rota}").json()["decisoes"]
+    assert lado("resultados") == lado("triagem") == "radar"
+    _cortar()
+    assert lado("resultados") == lado("triagem") == "dashboard"
+
+
 def test_a_rodada_reenviada_sem_resultados_nao_apaga_o_quadro(admin):
     assert _fechar(admin, resultados=RESULTADOS).status_code == 200
     assert _fechar(admin).status_code == 200                                   # a mesma lido_em, sem o quadro

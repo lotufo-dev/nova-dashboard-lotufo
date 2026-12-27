@@ -320,7 +320,7 @@ export type QuadroDeResultados = {
   perdas: { licitacao: string; motivo: string; data: string | null }[]; descontos: DescontoDeResultado[];
 };
 /** O que GET /api/licitacoes/resultados devolve: o ultimo quadro que o radar mandou e quando; sem quadro, nulo. */
-export type RespostaResultados = { leitura: LeituraDoRadar; lido_em: string | null; resultados: QuadroDeResultados | null };
+export type RespostaResultados = Pick<Poder, "decisoes"> & { leitura: LeituraDoRadar; lido_em: string | null; resultados: QuadroDeResultados | null };
 
 /** Milesimos em percentual com uma casa: 286 e' "28,6%". */
 export function fmtMilesimos(m: number): string {
