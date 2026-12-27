@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { CaixaJustificativa } from "./CaixaAviso";
 import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
+import { AvisoNumeroUsado, DIAS_FORA, diasValidos, JanelaCorrigirOficio, soAlgarismos } from "./CorrigirOficio";
 import ErroCampo from "./ErroCampo";
 import { api, ApiErro, comPontoFinal, mensagemDeErro, RecusaDaTela } from "./api";
 import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
@@ -30,7 +31,7 @@ type Pendencia = { codigo: string; mensagem: string };
 type Conferencia = { ok: boolean; avisos: { codigo: string; mensagem: string }[]; paginas_montado: number;
   certificado: number };
 export type Pleito = {
-  id: number; tipo: TipoPleito; rotulo: string; origem: "sistema" | "cadastro"; numero_oficio: string | null;
+  id: number; contrato_id?: number; tipo: TipoPleito; rotulo: string; origem: "sistema" | "cadastro"; numero_oficio: string | null;
   data_base_mes: string | null; ciclo: number | null; dias: number | null; justificativa: string | null;
   situacao: string; corpo_carta: string | null; corpo_padrao?: string | null; erro_carta?: string;
   montado_paginas: number | null; assinado_arquivo: string | null; nome_documento: string | null;
@@ -128,11 +129,6 @@ export type SugestaoDias = {
   motivo: string | null;
 };
 
-/** O teto do pedido na API (`api_pleitos.CriarIn.dias`). */
-const DIAS_FORA = "Informe de 1 a 3.650 dias.";
-const diasValidos = (dias: string) => Number(dias) >= 1 && Number(dias) <= 3650;
-const soAlgarismos = (v: string) => v.replace(/\D/g, "");
-
 /** Passo 1: numero do oficio e os campos do tipo. */
 export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCriar, aoCancelar }: {
   contratoId: number; tipo: TipoPleito; dataBase?: string; aoCriar: (p: Pleito) => void; aoCancelar: () => void;
@@ -176,6 +172,7 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
           <input name="numero_oficio" autoComplete="off" spellCheck={false} required maxLength={40} autoFocus
             value={oficio} onChange={e => setOficio(e.target.value)} />
         </Campo>
+        <AvisoNumeroUsado contratoId={contratoId} numero={oficio} parado={ocupado} />
         {tipo === "prazo" && (
           <>
             {/* nada de type="number": a roda do mouse em cima do campo mudava os dias, calada, e a carta pedia outros */}
@@ -222,6 +219,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const [justificativa, setJustificativa] = useState("");
   const [tentou, setTentou] = useState(false);   // clicou em Enviar: so' ai' o campo mostra o que falta
   const [descartando, setDescartando] = useState(false);
+  const [corrigindo, setCorrigindo] = useState(false);
   const [motivo, setMotivo] = useState("");
   const [trocarAssinada, setTrocarAssinada] = useState(false);     // a pergunta antes de montar por cima da carta assinada
   const avisar = useMensagem();
@@ -396,6 +394,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
         {desfecho && <p className="k-texto k-texto--pequeno k-texto-fraco">{desfecho}</p>}
         {cadeiaDoPleito(p).map((t, i) => <p key={i} className="k-texto k-texto--pequeno k-texto-fraco">{t}</p>)}
         {p.origem === "sistema" && p.situacao !== "enviado" && (<>
+          {p.tipo === "prazo" && p.dias && <p className="k-texto"><span className="k-num">{contar(p.dias, "dia pedido", "dias pedidos")}</span></p>}
           {p.erro_carta && <Aviso tom="ruim" linha papel="alert">{p.erro_carta}</Aviso>}
           {p.reserva && !retidoNaRecusa && avisoRetido(p.reserva)}
 
@@ -445,7 +444,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                 )}
               </div>
             )}
-            {outroTexto && mudou && (<>
+            {outroTexto && mudou && p.nome_documento && (<>
               <Aviso tom="alerta" titulo="A carta foi montada em outra tela com outro texto"
                 acoes={<Botao pequeno onClick={() => { setCorpo(textoLido); setOutroTexto(false); }}>Usar o texto montado</Botao>}>
                 O seu continua na caixa. Montar agora troca o de lá pelo seu.
@@ -498,6 +497,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
               {p.nome_documento && !previa && (
                 <Botao tom="cheio" {...botaoDe("previa")} disabled={ocupado && ato !== "previa" || !!naoMontada} gerundio="Abrindo a prévia…" onClick={() => void abrirPrevia()}>Prévia do e-mail</Botao>
               )}
+              <Botao tom="texto" pequeno disabled={ocupado} onClick={() => setCorrigindo(true)}>{p.tipo === "prazo" ? "Corrigir nº, dias ou justificativa" : "Corrigir o nº"}</Botao>
               <Botao tom="texto" pequeno disabled={ocupado} onClick={() => { setMotivo(""); setRecusada(null); setDescartando(true); }}>Descartar</Botao>
             </div>
           )}
@@ -541,6 +541,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           <Aviso tom="alerta" linha>Enviado com ressalva: {p.envio_justificativa}</Aviso>
         )}
       </div>
+      {corrigindo && <JanelaCorrigirOficio p={p} aoFechar={() => setCorrigindo(false)} aoGravar={() => { setCorrigindo(false); aoMudar(); }} />}
       {trocarAssinada && (
         <Janela titulo="Montar a carta de novo?" largura="media" aoFechar={() => setTrocarAssinada(false)}
           texto="O PDF assinado deixa de valer: a carta nova precisa ser assinada no DocuSign."

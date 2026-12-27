@@ -569,6 +569,86 @@ def test_duas_montagens_da_mesma_tela_ao_mesmo_tempo_so_uma_vale(api):
     assert cl.get(f"/api/pleitos/{pid}").json()["corpo_carta"] == valeu["corpo_carta"]
 
 
+def _prazo_montado(cl, cid, dias=90) -> int:
+    pid = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "prazo", "numero_oficio": "070", "dias": dias,
+                                                         "justificativa": "Interferências na via"}).json()["id"]
+    assert cl.post(f"/api/pleitos/{pid}/montar", json={}).status_code == 200
+    doc = cl.get(f"/api/pleitos/{pid}/documento")
+    cl.post(f"/api/pleitos/{pid}/assinado", files=_arquivo("a.pdf", _assinar(doc.content), "application/pdf"))
+    return pid
+
+
+def test_numero_dias_e_justificativa_se_corrigem_ate_o_envio_e_a_carta_se_monta_de_novo(api):
+    cl, cid, _ = api
+    c = db.get_conn(); c.execute("UPDATE contratos SET execucao_fim='2026-10-20', vigencia_fim='2028-01-20'"); c.commit(); c.close()
+    pid = _prazo_montado(cl, cid)
+    novo = {"numero_oficio": "091", "dias": 120, "justificativa": "Interferências na via e chuva"}
+    for errado, trecho in (({"dias": None}, "dias"), ({"justificativa": " "}, "justificativa"), ({"numero_oficio": "x"}, "número")):
+        r = cl.post(f"/api/pleitos/{pid}/corrigir", json={**novo, **errado})
+        assert r.status_code == 422 and trecho in r.text, r.text
+    r = cl.post(f"/api/pleitos/{pid}/corrigir", json=novo)
+    assert r.status_code == 200, r.text
+    p = r.json()
+    assert (p["numero_oficio"], p["dias"], p["justificativa"], p["situacao"]) == ("CT-091-LT-2026", 120, novo["justificativa"], "rascunho")
+    assert p["montado_arquivo"] is p["assinado_arquivo"] is p["conferencia"] is p["corpo_carta"] is None
+    assert "Pedimos 120 dias" in p["corpo_padrao"] and "e chuva" in p["corpo_padrao"]
+    assert "Carta ainda não montada" in [x["mensagem"] for x in p["pendencias"]]
+    # o texto que a pessoa mexeu fica, e o aviso diz o que nele e' de antes
+    texto = f"{p['corpo_padrao']}\n\nMeu parágrafo."
+    assert "carta_dado_velho" not in [x["codigo"] for x in cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": texto}).json()["pendencias"]]
+    r = cl.post(f"/api/pleitos/{pid}/corrigir", json={**novo, "dias": 60})
+    assert r.json()["corpo_carta"] == texto
+    velho = [x["mensagem"] for x in r.json()["pendencias"] if x["codigo"] == "carta_dado_velho"]
+    assert velho and "dias pedidos 120 dias (agora 60 dias)" in velho[0], r.json()["pendencias"]
+    c = db.get_conn()
+    ev = [json.loads(x[0]) for x in c.execute("SELECT depois FROM audit_log WHERE acao='pleito.corrigir' ORDER BY id")]
+    c.close()
+    assert [x["dias"] for x in ev] == [120, 60]
+    # quem tinha a carta de antes na tela nao monta por cima da correcao
+    r = cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": texto, "carta_vista": "a" * 64})
+    assert r.status_code == 409 and "Este pedido foi corrigido por" in r.json()["detail"]["mensagem"], r.text
+
+
+def test_correcao_do_oficio_nao_entra_com_o_email_saindo_nem_depois_do_envio(api):
+    cl, cid, _ = api
+    pid, corpo = _pronto(cl, cid)
+    c = db.get_conn(); envio_reserva.reservar(c, "pleitos", pid, _uid()); c.close()
+    r = cl.post(f"/api/pleitos/{pid}/corrigir", json={"numero_oficio": "130"})
+    assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO", r.text
+    c = db.get_conn(); envio_reserva.liberar(c, "pleitos", pid); c.close()
+    assert cl.post(f"/api/pleitos/{pid}/corrigir", json={"numero_oficio": "122"}).json()["situacao"] == "assinado"     # nada mudou
+    assert cl.post(f"/api/pleitos/{pid}/enviar", json=corpo).status_code == 200
+    r = cl.post(f"/api/pleitos/{pid}/corrigir", json={"numero_oficio": "130"})
+    assert r.status_code == 422 and "enviado" in r.json()["detail"], r.text
+
+
+def test_carta_que_pede_outros_dias_avisa_antes_de_sair(api):
+    """A pessoa troca 90 por 120 no texto e o pedido continua com 90: a lista da obra diria 90 dias pedidos."""
+    cl, cid, _ = api
+    c = db.get_conn(); c.execute("UPDATE contratos SET execucao_fim='2026-10-20', vigencia_fim='2028-01-20'"); c.commit(); c.close()
+    pid = _prazo_montado(cl, cid)
+    texto = cl.get(f"/api/pleitos/{pid}").json()["corpo_carta"]
+
+    def avisos(corpo):
+        r = cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": corpo})
+        return [x["mensagem"] for x in r.json()["pendencias"] if x["codigo"] == "dias_do_texto"]
+    aviso = ["A carta fala em 120 dias, e o pedido está com 90 dias: corrija o pedido ou o texto"]
+    assert avisos(texto.replace("90 dias", "120 dias")) == aviso
+    assert aviso[0] in [x["mensagem"] for x in cl.post(f"/api/pleitos/{pid}/previa").json()["pendencias"]]
+    assert avisos(texto.replace("90 dias", "120 (cento e vinte) dias")) == aviso
+    assert avisos(f"{texto}\n\nForam 18 dias parados.") == [] == avisos(texto)
+
+
+def test_numero_do_oficio_se_confere_enquanto_se_digita(api):
+    cl, cid, _ = api
+    pid = _prazo_montado(cl, cid)
+    r = cl.get(f"/api/contratos/{cid}/numero-oficio", params={"numero": "70"})
+    assert r.status_code == 200 and r.json()["na_carta"] == "CT/070/LT/2026"
+    assert len(r.json()["usos"]) == 1 and "pleito de prazo" in r.json()["usos"][0]
+    assert cl.get(f"/api/contratos/{cid}/numero-oficio", params={"numero": "70", "pleito": pid}).json()["usos"] == []
+    assert cl.get(f"/api/contratos/{cid}/numero-oficio", params={"numero": "abc"}).status_code == 422
+
+
 def test_corpo_formatado_do_pleito_sai_sanitizado(api, tmp_path):
     """Issue #191: o HTML do editor passa pela lista fechada antes de ir ao orgao."""
     from tests.test_html_email import LIMPO, PERIGOSO, corpo_enviado

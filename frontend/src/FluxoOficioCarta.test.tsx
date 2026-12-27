@@ -273,3 +273,55 @@ describe("Dias de prorrogação do pedido novo", () => {
     expect(JSON.parse(api.mock.calls[0][1].body).dias).toBe(120);
   });
 });
+
+describe("Corrigir o ofício sem descartar", () => {
+  const REPETIDO = { numero_oficio: "CT-070-EX-2026", na_carta: "CT/070/EX/2026", usos: ["carta da 9ª Medição (Obra Própria)"] };
+  const janela = () => within(screen.getByRole("dialog"));
+  const servidor = (corrigir: () => Promise<unknown> = () => Promise.resolve({})) => api.mockImplementation((rota: string) =>
+    (rota.includes("/numero-oficio?") ? Promise.resolve(REPETIDO) : rota.endsWith("/corrigir") ? corrigir() : Promise.resolve({})));
+
+  it("o cartão diz os dias pedidos; corrigir manda os três campos, avisa que a carta deixa de valer e pede a releitura", async () => {
+    servidor();
+    const aoMudar = vi.fn();
+    naTela({ ...PLEITO, contrato_id: 5 }, aoMudar);
+    expect(screen.getByText("90 dias pedidos")).toBeTruthy();
+    fireEvent.click(botao("Corrigir nº, dias ou justificativa"));
+    expect(screen.getByRole("dialog").textContent).toContain("A carta montada e a assinada deixam de valer: monte e assine de novo.");
+    const dias = janela().getByLabelText("Dias de prorrogação") as HTMLInputElement;
+    expect((janela().getByLabelText("Justificativa") as HTMLTextAreaElement).value).toBe("Interferências na via");
+    fireEvent.change(dias, { target: { value: "0" } });
+    fireEvent.click(janela().getByRole("button", { name: "Salvar" }));
+    expect(janela().getByText("Informe de 1 a 3.650 dias.")).toBeTruthy();
+    expect(document.activeElement).toBe(dias);
+    fireEvent.change(dias, { target: { value: "120" } });
+    fireEvent.change(janela().getByLabelText("Nº do ofício (CT)"), { target: { value: "070" } });
+    expect(await janela().findByText("Nº CT/070/EX/2026 já usado")).toBeTruthy();           // enquanto se digita, e nao trava
+    expect(api.mock.calls[0][0]).toBe("/api/contratos/5/numero-oficio?numero=070&pleito=4");
+    fireEvent.click(janela().getByRole("button", { name: "Salvar" }));
+    expect(await screen.findByText("Ofício corrigido.")).toBeTruthy();
+    const [, pedido] = api.mock.calls.find(c => c[0] === "/api/pleitos/4/corrigir")!;
+    expect(JSON.parse(pedido.body)).toEqual({ numero_oficio: "070", dias: 120, justificativa: "Interferências na via" });
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("recusado, o motivo fica na janela com o que se digitou; no ofício que não é de prazo, só o nº", async () => {
+    servidor(() => Promise.reject(new ApiErro(422, "Pleito enviado: não pode ser alterado")));
+    naTela({ ...PLEITO, tipo: "conclusao", dias: null, justificativa: null, contrato_id: 5 });
+    fireEvent.click(botao("Corrigir o nº"));
+    expect(janela().queryByLabelText("Dias de prorrogação")).toBeNull();
+    fireEvent.change(janela().getByLabelText("Nº do ofício (CT)"), { target: { value: "91" } });
+    fireEvent.click(janela().getByRole("button", { name: "Salvar" }));
+    expect((await janela().findByRole("alert")).textContent).toBe("Pleito enviado: não pode ser alterado");
+    expect((janela().getByLabelText("Nº do ofício (CT)") as HTMLInputElement).value).toBe("91");
+  });
+
+  it("o pedido novo avisa do nº repetido antes de criar", async () => {
+    servidor();
+    render(<NovoPleito contratoId={5} tipo="prazo" aoCriar={() => {}} aoCancelar={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Nº do ofício (CT)"), { target: { value: "070" } });
+    expect(await screen.findByText("Nº CT/070/EX/2026 já usado")).toBeTruthy();
+    expect(screen.getByText("carta da 9ª Medição (Obra Própria)")).toBeTruthy();
+    expect(botao("Criar ofício").disabled).toBe(false);
+  });
+});

@@ -31,6 +31,12 @@ class ReemitirIn(BaseModel):
     numero_oficio: str = Field(min_length=1, max_length=40)
 
 
+class CorrigirIn(BaseModel):
+    numero_oficio: str = Field(min_length=1, max_length=40)
+    dias: int | None = Field(default=None, gt=0, le=3650)
+    justificativa: str | None = Field(default=None, max_length=20000)
+
+
 Sha = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
@@ -257,6 +263,31 @@ def criar(contrato_id: ID, dados: CriarIn, usuario: dict = Depends(exigir("edita
                             dados.dias, dados.justificativa)
     except pleitos.RascunhoAberto as e:
         raise HTTPException(409, str(e)) from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return _detalhe(conn, pid)
+
+
+@router.get("/api/contratos/{contrato_id}/numero-oficio")
+def numero_oficio(contrato_id: ID, numero: str = Query(..., min_length=1, max_length=40), pleito: ID | None = None,
+                  _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+    """O numero digitado como sai na carta e onde ja' foi usado, enquanto a pessoa digita (aviso, nao trava)."""
+    _contrato_existe(conn, contrato_id)
+    try:
+        return pleitos.numero(conn, contrato_id, numero, pleito)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@router.post("/api/pleitos/{pid}/corrigir")
+def corrigir(pid: ID, dados: CorrigirIn, usuario: dict = Depends(exigir("editar_cadastros")),
+             conn: sqlite3.Connection = Depends(conexao)):
+    """O nº do oficio, os dias e a justificativa, ate' o envio; a carta se monta de novo."""
+    _existe(conn, pid)
+    try:
+        pleitos.corrigir(conn, usuario["id"], pid, dados.numero_oficio, dados.dias, dados.justificativa)
+    except envio_reserva.EnvioEmAndamento as e:         # e-mail saindo: a carta e' a que vai nele
+        raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return _detalhe(conn, pid)
