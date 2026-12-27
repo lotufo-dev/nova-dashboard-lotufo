@@ -3168,9 +3168,16 @@ def test_diferenca_ambigua_e_recusada_com_a_saida(conn):
     com_data = _estorno("com-data", -5_03, tipo="aditivo_misto", nova_execucao_fim="2027-07-30")
     with pytest.raises(ValueError, match="a diferença não leva data; .*os dois com corrige: carga"):
         cadastro_aplicar.aplicar(conn, 1, _inst([*antes, com_data]))
+    # e a correcao da diferenca tambem nao: o valor troca a diferenca, e a data, a de quem a disse por ultimo
+    with pytest.raises(ValueError, match="a diferença não leva data; .*os dois com corrige: dif"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([*antes, {**com_data, "corrige": "dif"}]))
     antes += [_estorno("dif2", -5_03), _estorno("data", 0, tipo="aditivo_prazo", natureza=None, nova_execucao_fim="2027-07-30")]
     cadastro_aplicar.aplicar(conn, 1, _inst(antes))
     assert (_vigente(conn), contratos_mod.vigente(conn, 1)["execucao_fim_vigente"]) == (3_000_01 - 30_01 - 5_03, "2027-07-30")
+    antes += [_estorno("dif3", -20_07, corrige="dif"), _estorno("data2", 0, tipo="aditivo_prazo", natureza=None,
+                                                               nova_execucao_fim="2027-08-30", corrige="data")]
+    cadastro_aplicar.aplicar(conn, 1, _inst(antes))
+    assert (_vigente(conn), contratos_mod.vigente(conn, 1)["execucao_fim_vigente"]) == (3_000_01 - 20_07 - 5_03, "2027-08-30")
 
 
 def test_termo_assinado_que_reduz_outro_e_muda_o_prazo_entra(conn):

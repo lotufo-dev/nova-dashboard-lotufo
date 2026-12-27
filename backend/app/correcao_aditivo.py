@@ -403,11 +403,12 @@ def _da_diferenca(linhas: list[dict], i: int) -> int | None:
 
 
 def recusa_da_diferenca(linhas: list[dict], i: int) -> str | None:
-    """O que o `aplicar` nao aceita numa diferenca nova, porque nao da' para saber o que se quis: a que leva data (a data
-    se troca e a diferenca soma, e um `corrige` so' nao serve aos dois) e a de sinal contrario a outra diferenca."""
+    """O que o `aplicar` nao aceita numa diferenca nova, ou na correcao de uma, porque nao da' para saber o que se quis: a
+    que leva data (a data e o valor tem cadeias diferentes, e um `corrige` so' nao serve aos dois) e a de sinal contrario
+    a outra diferenca."""
     x, grupo = linhas[i], _relancados(linhas, _acima(linhas))
-    raiz, base = cadeias_do_valor(linhas, None, grupo)
-    if raiz[i] != i or base[i] is None or grupo[i] is not grupo[base[i]]:
+    _, base = cadeias_do_valor(linhas, None, grupo)
+    if not x[VALOR] or base[i] is None or grupo[i] is not grupo[base[i]]:
         return None
     if (k := _da_diferenca(linhas, i)) is not None:
         dele = linhas[k]["chave_cadastro"]
