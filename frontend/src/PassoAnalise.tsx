@@ -3,7 +3,7 @@ import { api, apiForm, mensagemDeErro } from "./api";
 import { Baixar, BarraDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import { boletimVigente, CaixaBoletim, JanelaAceiteDiferenca, LinhaBoletim, LinhaDiferenca, precisaAceite, useAgirLocal } from "./Boletim";
 import CampoValor from "./CampoValor";
-import { digitosParaBrl, fmtTamanho } from "./formato";
+import { fmtTamanho } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { diasUteis } from "./listaMedicoes";
@@ -15,8 +15,9 @@ import {
 } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
-import { Contador, Falha, Janela, Selo } from "./pecasKit";
+import { Aviso, Contador, Falha, Janela, Selo } from "./pecasKit";
 import { diaMes } from "./Passos";
+import { LENDO_AINDA, useValorDaRevisao } from "./leituraPlanilha";
 import { type DetalhePlanilha, rotuloVersao, type Versao } from "./PlanilhaCarta";
 import {
   CLASSIFICACOES, doFaturamento, EVENTO_RESPOSTAS_LIDAS, ORIGEM_DA_RESPOSTA, ROTULO_CLASSIFICACAO, type Classificacao, type PlanilhaDaResposta,
@@ -365,8 +366,8 @@ function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
  *  Planilha e carta para o envio da revisao (a pagina rele). A recusa fica dentro da caixa, sem perder o digitado.
  *  `cartaMontada` (#954, parte D): a obra tem o texto da carta cadastrado; a carta da revisao e' montada na Planilha e
  *  carta, e a caixa nao pede a assinada. */
-function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada }: {
-  medicaoId: number; vigente: Versao; cartaMontada: boolean; aoVoltar: () => void; aoRegistrada: () => void;
+function CaixaRevisao({ medicaoId, contratoId, numero, vigente, cartaMontada, aoVoltar, aoRegistrada }: {
+  medicaoId: number; contratoId: number; numero: number; vigente: Versao; cartaMontada: boolean; aoVoltar: () => void; aoRegistrada: () => void;
 }) {
   const p = useId();
   const { agir, erro, ocupado } = useAgirLocal();
@@ -374,12 +375,13 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
   const [motivo, setMotivo] = useState("");
   const [inicio, setInicio] = useState(vigente.periodo_inicio);
   const [fim, setFim] = useState(vigente.periodo_fim);
-  const [valor, setValor] = useState(digitosParaBrl(String(vigente.valor_pedido_centavos)));
   const [oficio, setOficio] = useState<File | null>(null);
   const [planilha, setPlanilha] = useState<File | null>(null);
+  const { valor, setValor, lendo, nota } = useValorDaRevisao({ contratoId, numero, vigente: vigente.valor_pedido_centavos, planilha });
   const [tentou, setTentou] = useState(false);
   const erros = {
     motivo: !motivo.trim() ? "Informe o motivo da revisão." : undefined,
+    valor: !valor ? (lendo ? LENDO_AINDA : "Informe o valor solicitado.") : undefined,
     oficio: !oficio && !cartaMontada ? "Anexe a carta de ofício assinada." : undefined,
     planilha: !planilha ? "Anexe a planilha." : undefined,
   };
@@ -387,6 +389,7 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
   async function registrar() {
     setTentou(true);
     if (erros.motivo) { document.getElementById(`${p}-motivo`)?.focus(); return; }
+    if (erros.valor) { document.getElementById(`${p}-valor`)?.focus(); return; }
     if (coladoRecusado(`${p}-valor`) || erros.oficio || !planilha) return;
     const fd = new FormData();
     fd.append("motivo", motivo.trim());
@@ -427,7 +430,7 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
             <input id={`${p}-fim`} name="periodo_fim" type="date" className="k-campo__entrada" autoComplete="off" required
               value={fim} onChange={ev => setFim(ev.target.value)} />
           </Campo>
-          <Campo rotulo="Valor solicitado" id={`${p}-valor`}>
+          <Campo rotulo="Valor solicitado" id={`${p}-valor`} erro={mostra("valor")} ajuda={nota?.tipo === "ajuda" ? nota.texto : undefined}>
             <CampoValor id={`${p}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} onChange={setValor} />
           </Campo>
           <div />
@@ -435,6 +438,7 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
           {anexo("Planilha (xlsx)", "planilha", planilha, setPlanilha, "Arraste a planilha", ".xlsx,.pdf,application/pdf")}
         </Grade>
       </fieldset>
+      {nota?.tipo === "aviso" && <div role="status"><Aviso tom="alerta" linha>{nota.texto}</Aviso></div>}
       {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
       {erro && <Recusa>{erro}</Recusa>}
     </CaixaForm>
@@ -561,7 +565,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
       <Pares itens={fatos} />
       {processo}
       {caixa === "revisao" && vigente ? (
-        <CaixaRevisao medicaoId={m.id} vigente={vigente} cartaMontada={!!planilha?.envio_planilha.carta_montada}
+        <CaixaRevisao medicaoId={m.id} contratoId={planilha!.contrato_id} numero={m.numero} vigente={vigente} cartaMontada={!!planilha?.envio_planilha.carta_montada}
           aoVoltar={() => setCaixa("boletim")}
           aoRegistrada={() => { setCaixa("boletim"); aoRevisar?.(); aoMudar(); }} />
       ) : edita ? (

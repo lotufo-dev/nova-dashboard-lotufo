@@ -9,6 +9,7 @@ import { brl, digitosParaBrl, fmtTamanho } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { compLonga } from "./listaMedicoes";
+import { acompanhaOArquivo, EXT_LIDA, LENDO_AINDA, notaDoLido, TETO_PLANILHA_XLSX, useLeitura, type Lido } from "./leituraPlanilha";
 import type { Usuario } from "./Login";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { DocumentosDaAbertura, type GrupoDocumentos } from "./documentosAbertura";
@@ -104,65 +105,6 @@ function CampoCompetenciaKit({ id, valor, aoMudar, aoDigitar, erro, desligado, r
     </Campo>
   );
 }
-
-// ------------------------------------------------------------------------------------------ leitura da planilha
-
-/** Um valor lido da planilha (#952, `leitor_planilha`): o valor com a celula de origem e a que confirmou, ou o motivo
- *  de ficar vazio. */
-type Lido = { valor_centavos: number | null; arquivo: string | null; origem: string | null; confirmou: string | null; motivo: string | null; avisos: string[] };
-type Leitura = { chave: string; medicao: Lido; reajuste: Lido };
-const EXT_LIDA = /\.(xlsx|xlsm)$/i;
-
-/** A leitura das planilhas anexadas (a da medicao e, #953 Q9, a de reajuste em arquivo separado), em segundo plano (o
- *  registro nunca espera por ela). A chave sao os arquivos e o nº: trocar um deles le de novo. `medicaoValor` (o
- *  digitado) so' confere o reajuste de um arquivo so' de reajuste. */
-function useLeitura(contratoId: number, arquivos: File[], numero: string, medicaoValor: string): { leitura: Leitura | null; lendo: boolean } {
-  const [leitura, setLeitura] = useState<Leitura | null>(null);
-  const [lendo, setLendo] = useState(false);
-  // #1019: a .xlsx acima do teto ja' e' recusada no campo; ler daria um segundo aviso, contraditorio
-  const lidas = arquivos.filter(f => EXT_LIDA.test(f.name) && f.size <= TETO_PLANILHA_XLSX);
-  const chave = lidas.length && /^\d{1,3}$/.test(numero) && Number(numero) >= 1
-    ? `${lidas.map(f => `${f.name}|${f.size}|${f.lastModified}`).join("/")}|${numero}` : "";
-  const valor = useRef(medicaoValor);
-  useEffect(() => { valor.current = medicaoValor; });
-  useEffect(() => {
-    setLeitura(null);
-    if (!chave) { setLendo(false); return; }
-    let vivo = true;
-    setLendo(true);
-    const t = setTimeout(() => {
-      const fd = new FormData();
-      fd.append("numero", numero);
-      if (valor.current) fd.append("medicao_valor", valor.current);
-      for (const f of lidas) fd.append("planilha", f);
-      apiForm<Omit<Leitura, "chave">>(`/api/contratos/${contratoId}/planilhas/leitura`, fd)
-        .then(r => { if (vivo) setLeitura({ ...r, chave }); })
-        .catch(() => {                                         // sem a leitura, a pessoa digita
-          if (!vivo) return;
-          const falha: Lido = { valor_centavos: null, arquivo: null, origem: null, confirmou: null, motivo: "a leitura falhou no servidor", avisos: [] };
-          setLeitura({ chave, medicao: falha, reajuste: falha });
-        })
-        .finally(() => { if (vivo) setLendo(false); });
-    }, 300);
-    return () => { vivo = false; clearTimeout(t); };
-  }, [contratoId, chave]);    // eslint-disable-line react-hooks/exhaustive-deps
-  return { leitura: leitura && leitura.chave === chave ? leitura : null, lendo };
-}
-
-/** O que a tela diz embaixo do campo: de onde veio o valor que esta' no campo, a planilha que diz outro, ou por que
- *  a planilha nao foi lida. */
-function notaDoLido(l: Lido | undefined, noCampo: number | null): { tipo: "ajuda" | "aviso"; texto: string } | null {
-  if (!l) return null;
-  if (l.valor_centavos === null) return { tipo: "aviso", texto: `Planilha não lida: ${l.motivo ?? "sem motivo informado"}.` };
-  const de = `${l.origem}, conferido com ${l.confirmou}`;
-  const avisos = l.avisos.length ? ` ${l.avisos.map(a => `${a.charAt(0).toUpperCase()}${a.slice(1)}.`).join(" ")}` : "";
-  if (noCampo === l.valor_centavos) return { tipo: "ajuda", texto: `Lido de ${de} (${l.arquivo}).${avisos}` };
-  return { tipo: "aviso", texto: `A planilha diz ${brl(l.valor_centavos)}, lido de ${de}.${avisos}` };
-}
-
-/** O campo que acompanha um arquivo (o valor da planilha, a data do e-mail): vale o lido dele ate' a pessoa digitar por
- *  cima. `posto` e' o que o arquivo de antes pos no campo: trocado ou tirado o arquivo, isso sai na hora, e o digitado fica. */
-const acompanhaOArquivo = (noCampo: string, posto: string) => noCampo === "" || noCampo === posto;
 
 // ---------------------------------------------------------------------------------------------- reajuste junto
 
@@ -424,7 +366,6 @@ const EXTS_COMPLEMENTAR = ["pdf", "xlsx"];   // `api_medicoes.peca_validada`
 const MB = 1024 * 1024;
 const TETO_OFICIO = 10 * MB;       // `arquivos.TETO_BYTES`
 const TETO_PLANILHA = 25 * MB;     // `api_medicoes.TETO_PLANILHA`: a planilha em PDF
-const TETO_PLANILHA_XLSX = 40 * MB;   // `api_medicoes.TETO_PLANILHA_XLSX` (#1019): a .xlsx da obra grande, lida pelo leitor
 const TETO_REGISTRO = 44 * MB;
 const TETO_COMPLEMENTARES = 40 * MB;   // `api_medicoes.TETO_DOCUMENTOS_NA_ABERTURA`, somados     // `limites.TETO_MULTIPART` menos a folga do multipart (`assinados_envio.TETO_REGISTRO`)
 const SEM_MEMORIA = "Anexe a planilha em PDF ou uma versão sem as abas de memória.";
@@ -687,7 +628,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     if (!COMP.test(s.competencia)) e.competencia = "Competência no formato MM/AAAA, ex.: 11/2026";
     if (!DATA.test(s.inicio) || !DATA.test(s.fim)) e.periodo = "Informe o início e o fim do período.";
     else if (s.inicio > s.fim) e.periodo = "O início do período é depois do fim.";
-    if (!pedido) e.valor = lendoPlanilha ? "A planilha ainda está sendo lida: espere o valor ou digite." : "Informe o valor solicitado.";
+    if (!pedido) e.valor = lendoPlanilha ? LENDO_AINDA : "Informe o valor solicitado.";
     // #953 (Q9): a planilha de reajuste vai com a medicao de reajuste; sem o valor, nao ha' com o que ir
     if (linhaReajuste && !medicaoDeReajuste && (s.reajusteXlsx || (linhaReajustePdf && s.reajustePdf))) {
       e.reajusteValor = "Informe o reajuste: a planilha de reajuste anexada vai com ele.";
