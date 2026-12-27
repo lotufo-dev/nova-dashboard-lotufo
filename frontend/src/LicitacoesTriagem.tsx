@@ -99,16 +99,15 @@ export default function LicitacoesTriagem({ pagina }: { pagina: DaPagina }) {
       desfazer: desfazerPor(`/api/licitacoes/${l.id}/favorita/remover`, {}, recarregar, avisar, <>Desfeito: <Forte l={l} /> voltou a ficar sem decisão.</>),
     });
   });
-  const descartar = (l: LinhaLicitacao, motivo: string, texto?: string) => {
+  const descartar = async (l: LinhaLicitacao, motivo: string, texto?: string): Promise<boolean> => {
     const rotulo = motivo === "outro" ? (texto ? `Outro: ${texto}` : "Outro") : d.motivos_descarte.find(m => m.motivo === motivo)?.rotulo ?? motivo;
-    void decisoes.decidir(l, "descarte", texto ? { motivo, texto } : { motivo }).then(r => {
-      if (r === null) return;
-      avisar({
-        texto: <><Forte l={l} /> descartada ({rotulo}).</>,
-        extra: <a className="k-link" href="/licitacoes/todas?decisao=descartada" onClick={ev => { ev.preventDefault(); pagina.ir({ tela: "licitacoes-todas" }, { busca: { decisao: "descartada" } }); }}>Ver as descartadas em Todas</a>,
-        desfazer: desfazerPor(`/api/licitacoes/${l.id}/descarte/desfazer`, {}, recarregar, avisar, <>Desfeito: <Forte l={l} /> voltou a ficar sem decisão.</>),
-      });
+    if (await decisoes.decidir(l, "descarte", texto ? { motivo, texto } : { motivo }) === null) return false;
+    avisar({
+      texto: <><Forte l={l} /> descartada ({rotulo}).</>,
+      extra: <a className="k-link" href="/licitacoes/todas?decisao=descartada" onClick={ev => { ev.preventDefault(); pagina.ir({ tela: "licitacoes-todas" }, { busca: { decisao: "descartada" } }); }}>Ver as descartadas em Todas</a>,
+      desfazer: desfazerPor(`/api/licitacoes/${l.id}/descarte/desfazer`, {}, recarregar, avisar, <>Desfeito: <Forte l={l} /> voltou a ficar sem decisão.</>),
     });
+    return true;
   };
   const marcarVista = (l: LinhaLicitacao) => {
     const chaves = (l.favorita?.mudancas ?? []).filter(m => !m.vista).map(m => m.chave);

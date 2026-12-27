@@ -209,6 +209,14 @@ export function MenuSolto({ gatilho, titulo, itens, painel, aoFecharPainel, desl
     if (devolver) botao.current?.focus();
   }, [aoFecharPainel]);
 
+  // a decisao saiu: a lista fecha (aberta, ela tapava a recusa e punha outro item embaixo do mouse), e o foco fica no
+  // botao. O `painel` continua como estava: se o servidor recusar, o gatilho o reabre
+  useEffect(() => {
+    if (!emCurso) return;
+    if (lista.current?.contains(document.activeElement)) botao.current?.focus();
+    setAberto(false);
+  }, [emCurso]);
+
   useEffect(() => {
     if (!aberto) return;
     const fora = (ev: MouseEvent) => { if (!raiz.current?.contains(ev.target as Node)) fechar(false); };
@@ -289,18 +297,23 @@ export function MenuSolto({ gatilho, titulo, itens, painel, aoFecharPainel, desl
 }
 
 /** O "Descartar ▾" da linha (decisao 2 do dono, 03/12/2026): o motivo grava na hora, com Desfazer na faixa. "Outro…"
- *  troca a lista por um campo curto e opcional ("Qual é o motivo?", ate' 120 caracteres). */
+ *  troca a lista por um campo curto e opcional ("Qual é o motivo?", ate' 120 caracteres). O texto so' se limpa quando o
+ *  servidor aceita: na recusa, Descartar abre de novo no campo, com o que a pessoa escreveu. */
 export function MenuDescartar({ l, motivos, ocupada, emCurso, aoDescartar }: {
   l: LinhaLicitacao; motivos: { motivo: string; rotulo: string }[]; ocupada: boolean; emCurso: boolean;
-  aoDescartar: (motivo: string, texto?: string) => void;
+  /** diz se o servidor aceitou */
+  aoDescartar: (motivo: string, texto?: string) => Promise<boolean>;
 }) {
   const [outro, setOutro] = useState(false);
   const [texto, setTexto] = useState("");
   const idCampo = useId();
+  const enviarOutro = async () => {
+    if (await aoDescartar("outro", texto.trim() || undefined)) { setOutro(false); setTexto(""); }
+  };
   const painel = outro ? (
     <>
       <p className="k-lista-solta__titulo" aria-hidden="true">Motivo do descarte: Outro</p>
-      <form className="lc-outro" onSubmit={ev => { ev.preventDefault(); setOutro(false); aoDescartar("outro", texto.trim() || undefined); setTexto(""); }}>
+      <form className="lc-outro" onSubmit={ev => { ev.preventDefault(); void enviarOutro(); }}>
         <div className="k-campo">
           <label className="k-campo__rotulo" htmlFor={idCampo}>Qual é o motivo? <span className="k-campo__opcional">(opcional)</span></label>
           <input id={idCampo} className="k-campo__entrada" type="text" maxLength={120} autoComplete="off" value={texto}
@@ -319,7 +332,7 @@ export function MenuDescartar({ l, motivos, ocupada, emCurso, aoDescartar }: {
       desligado={ocupada} emCurso={emCurso} gerundio="Descartando…" painel={painel} aoFecharPainel={() => setOutro(false)}
       itens={motivos.map(m => m.motivo === "outro"
         ? { rotulo: "Outro…", aoEscolher: () => setOutro(true) }
-        : { rotulo: m.rotulo, aoEscolher: () => aoDescartar(m.motivo) })} />
+        : { rotulo: m.rotulo, aoEscolher: () => void aoDescartar(m.motivo) })} />
   );
 }
 

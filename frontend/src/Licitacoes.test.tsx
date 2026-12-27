@@ -72,6 +72,34 @@ describe("Licitações no kit (ADR 0030)", () => {
     expect(ir).toHaveBeenCalledWith({ tela: "licitacoes-todas" }, { busca: { decisao: "descartada" } });
   });
 
+  it("a Triagem: o descarte por Outro que falha fecha a lista, deixa a recusa à vista e guarda o texto para tentar de novo", async () => {
+    servir({ "/api/licitacoes/triagem": triagem({ recomendadas: [REC] }), "/api/licitacoes/fontes": fontes() });
+    mostrar("triagem");
+    const descartar = () => screen.getByRole("button", { name: "Descartar: SEOBRAS-EX · CE 001/2026" });
+    fireEvent.click(await screen.findByRole("button", { name: "Descartar: SEOBRAS-EX · CE 001/2026" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Outro…" }));
+    fireEvent.change(screen.getByLabelText(/Qual é o motivo\?/), { target: { value: "fora da região" } });
+    let falhar: (e: Error) => void = () => {};
+    const servidor = api.getMockImplementation()!;
+    api.mockImplementation((caminho: string, init?: RequestInit) => init?.method === "POST"
+      ? new Promise((_, nao) => { falhar = nao; }) : servidor(caminho, init));
+    await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Descartar" })); });
+    // enquanto grava, nada fica aberto embaixo do mouse
+    expect(screen.getByRole("button", { name: "Descartando…" })).toBeTruthy();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => { falhar(new Error("Sem conexão com o servidor.")); });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(descartar());
+    expect((screen.getByLabelText(/Qual é o motivo\?/) as HTMLInputElement).value).toBe("fora da região");
+    api.mockImplementation(servidor);
+    await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Descartar" })); });
+    expect(posts().map(p => p[1])).toEqual(Array(2).fill(JSON.stringify({ motivo: "outro", texto: "fora da região" })));
+  });
+
   it("a Triagem: os alertas mostram só a sobra, e a linha pega por uma regra ganha o selo dela", async () => {
     const SOBRA = linha(3, { objeto: "Objeto da sobra" });
     servir({ "/api/licitacoes/triagem": triagem({ recomendadas: [REC] }),
