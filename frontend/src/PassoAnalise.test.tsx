@@ -354,6 +354,21 @@ describe("Respostas do órgão por e-mail (issue #644)", () => {
   const R = (id: number, recebida_em: string, trecho: string) => ({ id, medicao_id: 5, remetente: "fiscal@orgao-a.exemplo.com.br",
     remetente_nome: id === 1 ? "Fiscal do contrato" : null, recebida_em, assunto: "RES: medição", trecho, anexos: [] as string[] });
 
+  it("a leitura que falha diz a falha (não some com o bloco), e Tentar novamente traz as respostas", async () => {
+    let caido = true;
+    api.mockImplementation(async (caminho: string) => {
+      if (caminho !== "/api/medicoes/5/respostas-orgao") return { processos: [] };
+      if (caido) throw new Error("fora do ar");
+      return [R(1, "2026-11-10T14:00:00Z", "Favor corrigir.")];
+    });
+    ver(ENVIADA);
+    expect(await screen.findByText("Não foi possível ler as respostas por e-mail.")).toBeTruthy();
+    caido = false;
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Favor corrigir.")).toBeTruthy();
+    expect(screen.queryByText("Não foi possível ler as respostas por e-mail.")).toBeNull();
+  });
+
   it("lista remetente, data, trecho e anexos, na ordem que o servidor mandou", async () => {
     api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao"
       ? [{ ...R(2, "2026-11-11T13:00:00Z", "Segue o parecer."), anexos: ["BM-123-2026.pdf"] }, R(1, "2026-11-10T14:00:00Z", "Recebido.")]

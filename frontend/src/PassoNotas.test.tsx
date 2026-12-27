@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
-import { PassoNotas, type MetadeNotas } from "./PassoNotas";
+import { PassoNotas, RespostasDoFaturamento, type MetadeNotas } from "./PassoNotas";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
@@ -288,5 +288,19 @@ describe("PassoNotas: o Validar no par", () => {
       metade({ ...reajuste, estado: "nota_emitida", notas_a_validar: 0 }, "Reajuste da 27ª Medição")]);
     await validarNoBloco("Execução · 27ª Medição");
     expect(await screen.findByText("A medição segue para o Envio da nota.")).toBeTruthy();
+  });
+});
+
+describe("Resposta do faturamento no par", () => {
+  afterEach(() => { cleanup(); api.mockReset(); });
+
+  it("a leitura que falha diz a falha, em vez de sumir com o bloco; Tentar novamente a traz", async () => {
+    let caido = true;
+    api.mockImplementation(async () => { if (caido) throw new Error("fora do ar"); return []; });
+    render(<RespostasDoFaturamento medicaoIds={[1]} />);
+    expect(await screen.findByText("Não foi possível ler a resposta do faturamento.")).toBeTruthy();
+    caido = false;
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect(screen.queryByText("Não foi possível ler a resposta do faturamento.")).toBeNull());
   });
 });

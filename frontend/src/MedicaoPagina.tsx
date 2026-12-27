@@ -15,7 +15,7 @@ import EnvioNotaTa from "./EnvioNotaTa";
 import { EnvioFeito } from "./PassoEnvio";
 import RegistrarFora from "./RegistrarFora";
 import { PASSOS, passoDe as passoDoEstado, passoInicial, passosDa, situacaoDoPasso } from "./Passos";
-import PassoAnalise, { processoDa } from "./PassoAnalise";
+import PassoAnalise, { processoDa, RespostasPorEmail } from "./PassoAnalise";
 import PassoPagamento from "./PassoPagamento";
 import { JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, precisaAceite, SemBoletimPorDesconto } from "./Boletim";
 import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDesmarcarFinal, JanelaFinal,
@@ -64,7 +64,8 @@ type LinhaFila = ListaMedicoes["grupos"][number]["linhas"][number];
 
 // Ancoras antigas (#notas, #espelho, #protocolo e as #etapa-N do trilho de cinco setas, que ficaram em endereco
 // guardado; desde a #653 nenhum link da dashboard usa as #etapa-N) abrem o passo onde a coisa mora hoje.
-// "respostas" (#957): as respostas do orgao por e-mail, com o pedido a atender, ficam na Analise
+// "respostas" (#957): as respostas do orgao por e-mail, com o pedido a atender, ficam no passo 2; sem ele (SES, prefeituras) ou
+// com ele fechado (a revisao por enviar), o alvo nao abre e a pagina fica no passo da vez, que as mostra (`passoDasRespostas`)
 const SECAO_PASSO: Record<string, number> = { espelho: 3, notas: 4, protocolo: 5, "planilha-carta": 1, boletim: 2, respostas: 2,
   "etapa-1": 3, "etapa-2": 3, "etapa-3": 4, "etapa-4": 5, "etapa-5": 6 };
 
@@ -521,7 +522,15 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // boletim (o espelho sem o boletim, a excecao com justificativa; na MT-PAR tambem: o passo do boletim nao trava, #753)
   const abrivel = (n: number) => sit(n) !== "futuro" || (n === 5 && !!pronta)
     || (n === 3 && atual === 2 && podeEditar && !espelhoEspera);
-  const aberta = vendo !== null && passos.includes(vendo) && abrivel(vendo) ? vendo : passoInicial(atual, !!m.nota_emitida_em, passos);
+  const daVez = passoInicial(atual, !!m.nota_emitida_em, passos);
+  const aberta = vendo !== null && passos.includes(vendo) && abrivel(vendo) ? vendo : daVez;
+  // as respostas por e-mail do orgao: no passo 2 (a Analise e, na MT-PAR, o do boletim); sem ele, ou com ele fechado, no passo da
+  // vez. Na obra sem o passo 2, tambem no Envio e no Pagamento, que sao os da conversa da nota
+  const passoDasRespostas = passos.includes(2) && abrivel(2) ? 2 : daVez;
+  const naAnalise = passoDasRespostas === 2 && !passoBoletim;       // a Analise as traz no proprio corpo
+  const respostas = !naAnalise && (aberta === passoDasRespostas || (!passos.includes(2) && aberta >= 5)) && (
+    <RespostasPorEmail medicoes={[m]} siga={processosSiga && { processos: processosSiga }} podeEditar={podeEditar} aoMudar={recarregar} />
+  );
   const metades = par?.metades.length === 2 ? par.metades : [];
   const medicaoDa = (id: number) => medicoes.find(x => x.id === id);
   // #208: o misto que ficou vigente para outra medicao (superado para esta) nao e' o espelho desta
@@ -777,9 +786,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // ---------------------------------------------------------------- avisos (os criticos primeiro; tres a' vista)
   type AvisoPagina = { chave: string; tom: "ruim" | "alerta"; nome: string; texto: ReactNode; acoes?: ReactNode };
   const avisos: AvisoPagina[] = [];
-  const botaoPasso = (n: number, texto: string, cheio = false) => (
-    <Link className={`k-botao k-botao--pequeno ${cheio ? "k-botao--cheio" : "k-botao--contorno"}`} para={aqui} secao={`passo-${n}`}
-      ir={(p, o) => { setVendo(n); void p; void o; }}>{texto}</Link>
+  const botaoPasso = (n: number, texto: string, cheio = false, secao = `passo-${n}`) => (
+    <Link className={`k-botao k-botao--pequeno ${cheio ? "k-botao--cheio" : "k-botao--contorno"}`} para={aqui} secao={secao}
+      ir={secao === "respostas" ? undefined : () => setVendo(n)}>{texto}</Link>
   );
   if (preso.length > 0 && podeEditar) {
     const hora = fmtHora(preso[0].envio_reservado_em!);     // o carimbo do banco, em UTC (tempo.ts)
@@ -845,11 +854,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     const { envio_id, para, parcial } = x.nota_devolvida!;
     const deste = grupo.filter(o => o.nota_devolvida?.envio_id === envio_id);
     const daNota = deste.length < grupo.length ? `da nota ${x.tipo === "reajuste" ? "do" : "da"} ${minuscula(tituloMedicao(x))}` : "da nota";
-    // o passo 2 da MT-PAR e' o do boletim, que nao lista as mensagens (#1112)
-    const comMensagens = passos.includes(2) && !passoBoletim;
     avisos.push({ chave: `nota-devolvida-${envio_id}`, tom: parcial ? "alerta" : "ruim", nome: "e-mail da nota não entregue",
       texto: `O e-mail ${daNota} ${para ? `para ${para} ` : ""}voltou sem entrega${parcial && !para ? " para ao menos um destinatário" : ""}.`,
-      acoes: (comMensagens || podeEditar) && <>{comMensagens && botaoPasso(2, "Ver a mensagem")}
+      acoes: <>{botaoPasso(passoDasRespostas, "Ver a mensagem", false, "respostas")}
         {podeEditar && <Botao tom="contorno" pequeno onClick={() => { setAlvoReenvio(deste); abrir("reenvio"); }}>Registrar novo envio</Botao>}</> });
   });
   // a resposta por e-mail so' entra pela conta de quem enviou: com ela parada, quem opera precisa olhar por outro caminho.
@@ -988,9 +995,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
             versaoDocs={versaoNotas + versaoFrc} recarregarEnvios={envios.carregar} aoAnexarItem={() => setVersaoFrc(v => v + 1)}
             aoMudar={aviso => { setErro(""); if (aviso) mostrar(typeof aviso === "string" ? { titulo: aviso } : aviso); return recarregar(); }}
             pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => setVendo(4)} comSiga={comSiga}>
-            {(email, anexos) => grade(email, anexos ?? resumo)}
+            {(email, anexos) => grade(<>{email}{respostas}</>, anexos ?? resumo)}
           </EnvioNotaTa>
-        ) : grade(corpo(aberta), resumo)}
+        ) : grade(<>{corpo(aberta)}{respostas}</>, resumo)}
       </div>
 
       {/* as janelas dos atos (Mais acoes): a Janela do kit vai por portal para a casca */}

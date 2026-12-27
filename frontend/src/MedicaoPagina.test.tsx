@@ -113,6 +113,56 @@ function trocar(url: string, fn: () => unknown) {
   api.mockImplementation(async (u: string, o?: RequestInit) => (u === url ? fn() : base(u, o)));
 }
 
+describe("Página da medição: as respostas por e-mail do órgão", () => {
+  beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
+  afterEach(() => { cleanup(); api.mockReset(); });
+  const resposta = (id: number, trecho: string, extra: object = {}) => ({ id, medicao_id: 5, remetente: "fiscal@orgao-a.exemplo.com.br", remetente_nome: "Fiscal",
+    recebida_em: `2026-12-${10 + id}T14:00:00Z`, assunto: "RES: Nota", trecho, anexos: [], envio_tipo: "protocolo", ...extra });
+  const FALTA = "A nota veio sem a certidão municipal.";
+  const PEDIDO = resposta(1, FALTA, { classificacao: "pediu_documento", pedido_aberto: true, responde_pelo_sistema: true });
+
+  it.each([
+    ["obra sem o passo da Análise (SES, prefeitura): no Pagamento", { passos: [3, 4, 5, 6] }, "Pagamento"],
+    ["MT-PAR: no passo do boletim", { passos: [2, 3, 4, 5, 6], boletim_modelo: "mtpar" }, "Análise do órgão"],
+  ])("%s, com os atos do pedido; quem só consulta lê", async (_caso, extra, passo) => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, ...extra }], "/api/medicoes/5/respostas-orgao": [PEDIDO] });
+    irPara("respostas");
+    const { unmount } = pagina();
+    const corpo = await painel(passo);
+    expect(await within(corpo).findByText(FALTA)).toBeTruthy();
+    expect(within(corpo).getByRole("button", { name: "Responder com documento" })).toBeTruthy();
+    unmount();
+    pagina("diretoria");
+    expect(await within(await painel(passo)).findByText(FALTA)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Responder com documento" })).toBeNull();
+  });
+
+  it("sem o passo da Análise, também no Envio da nota da vez e no já feito", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida", nota_emitida_em: "2026-10-02", passos: [3, 4, 5, 6] }], "/api/medicoes/5/respostas-orgao": [PEDIDO] });
+    const { unmount } = pagina();
+    expect(await within(await painel("Envio da nota")).findByText(FALTA)).toBeTruthy();
+    fireEvent.click(aba(/^Notas/));
+    await painel("Notas");
+    expect(screen.queryByText(FALTA)).toBeNull();
+    unmount();
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, passos: [3, 4, 5, 6] }], "/api/medicoes/5/respostas-orgao": [PEDIDO] });
+    pagina();
+    await painel("Pagamento");
+    fireEvent.click(aba(/^Envio da nota/));
+    expect(await within(await painel("Envio da nota")).findByText(FALTA)).toBeTruthy();
+  });
+
+  it("com a revisão por enviar, que fecha a Análise, o pedido que a motivou fica na Planilha e carta", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/contratos/1/espelho": ATIVA, "/api/medicoes/5/respostas-orgao": [resposta(1, "Inclua a ART.", { envio_tipo: "planilha" })],
+      "/api/medicoes/5": detalhePlanilha("planilha_enviada", { planilhas: [V1, { ...V1, id: 32, versao: 2 }],
+        envio_planilha: { disponivel: true, motivo: null, reserva: null, pecas: [], pecas_do_orgao: [], envios: [{ planilha_id: 31, versao: 1, enviado_em: "2026-11-05", origem: "externo", numero_oficio: null, usuario: null }] } }) });
+    irPara("respostas");
+    pagina();
+    expect(await within(await painel("Planilha e carta")).findByText("Inclua a ART.")).toBeTruthy();
+    expect(aba("Análise do órgão").getAttribute("aria-disabled")).toBe("true");
+  });
+});
+
 describe("Página da medição: as abas, o painel aberto e o Mais ações", () => {
   beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
   afterEach(() => { cleanup(); api.mockReset(); });
@@ -908,14 +958,14 @@ describe("Página da medição: os avisos", () => {
     const nota_devolvida = { envio_id: 9, para: "antigo@exemplo.com.br", parcial: false };
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", passos: [1, 2, 3, 4, 5, 6], nota_devolvida }] });
     const { unmount } = pagina();
-    expect((await screen.findByRole("link", { name: "Ver a mensagem" })).getAttribute("href")).toBe("/obras/1/medicoes/5#passo-2");
+    expect((await screen.findByRole("link", { name: "Ver a mensagem" })).getAttribute("href")).toBe("/obras/1/medicoes/5#respostas");
     expect(screen.getByRole("button", { name: "Registrar novo envio" })).toBeTruthy();
     expect(textosDosAvisos()).toEqual(["O e-mail da nota para antigo@exemplo.com.br voltou sem entrega."]);
     unmount();
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", passos: [3, 4, 5, 6], nota_devolvida: { envio_id: 9, para: null, parcial: true } }] });
     pagina("diretoria");
     await screen.findByText("O e-mail da nota voltou sem entrega para ao menos um destinatário.");
-    expect(screen.queryByRole("link", { name: "Ver a mensagem" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Ver a mensagem" })).toBeTruthy();       // sem o passo 2, as mensagens ficam no passo da vez
     expect(screen.queryByRole("button", { name: "Registrar novo envio" })).toBeNull();
   });
 
@@ -938,13 +988,13 @@ describe("Página da medição: os avisos", () => {
     expect(api.mock.calls.filter(c => c[1]?.method === "POST").map(c => c[0])).toEqual(["/api/medicoes/5/protocolo"]);
   });
 
-  it("o par em dois e-mails diz qual nota voltou, e o passo sem as mensagens não ganha o Ver a mensagem", async () => {
+  it("o par em dois e-mails diz qual nota voltou, cada um com o Ver a mensagem", async () => {
     responder({ "/api/contratos/1/medicoes": parEmDois(voltou(9), voltou(10)) });
     const { unmount } = pagina();
     await screen.findAllByRole("button", { name: "Registrar novo envio" });
     expect(textosDosAvisos()).toEqual(["da 23ª Medição", "do reajuste da 23ª Medição"].map(de =>
       `O e-mail da nota ${de} para antigo@exemplo.com.br voltou sem entrega.`));
-    expect(screen.queryByRole("link", { name: "Ver a mensagem" })).toBeNull();
+    expect(screen.getAllByRole("link", { name: "Ver a mensagem" })).toHaveLength(2);
     unmount();
     responder({ "/api/contratos/1/medicoes": parEmDois(voltou(9), voltou(9)) });       // o mesmo e-mail: um aviso so'
     pagina();

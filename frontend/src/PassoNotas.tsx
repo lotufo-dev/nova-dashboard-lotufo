@@ -1,15 +1,15 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { Fragment, useCallback, useRef, useState } from "react";
 import { Baixar } from "./arquivosKit";
 import { brl } from "./formato";
 import { FrcConsorcio, type SituacaoFrc } from "./Frc";
 import type { Medicao } from "./Medicoes";
 import { Notas, type ContagemNotas } from "./Notas";
-import { Selo } from "./pecasKit";
+import { Falha, Selo } from "./pecasKit";
 import { diaMes } from "./Passos";
 import { Arquivo, Bloco, CabecaBloco, EsperaLeitura, FeitoEm } from "./medicaoKit";
-import { doFaturamento, EVENTO_RESPOSTAS_LIDAS, type NotaDaResposta, type RespostaOrgao } from "./respostasOrgao";
+import { doFaturamento, type NotaDaResposta } from "./respostasOrgao";
 import { fmtDataPura, fmtHora } from "./tempo";
+import { useMostradas, useRespostas } from "./useRespostas";
 import { AvisoDoServidorDeEmail, CorpoResposta } from "./CorpoResposta";
 
 // O passo 4 da pagina da medicao (Notas), no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js pNotas e
@@ -61,28 +61,18 @@ function detalheDaNota(n: NotaDaResposta): string {
 
 /** #996: a resposta do faturamento ao e-mail do espelho, com a nota que ela trouxe; a conferencia com o espelho fica na
  *  tabela das notas, logo abaixo. Relida quando a leitura das respostas registra resposta nova. */
-export function RespostasDoFaturamento({ medicaoId, aoChegar }: { medicaoId: number; aoChegar?: () => void }) {
-  const [respostas, setRespostas] = useState<RespostaOrgao[]>([]);
-  const chegou = useRef(aoChegar);
-  useEffect(() => { chegou.current = aoChegar; }, [aoChegar]);
-  useEffect(() => {
-    let vivo = true;
-    let primeira = true;
-    const ler = () => api<RespostaOrgao[]>(`/api/medicoes/${medicaoId}/respostas-orgao`)
-      .then(r => {
-        if (!vivo) return;
-        setRespostas(Array.isArray(r) ? r.filter(doFaturamento) : []);
-        if (!primeira) chegou.current?.();
-        primeira = false;
-      }).catch(() => {});
-    ler();
-    window.addEventListener(EVENTO_RESPOSTAS_LIDAS, ler);
-    return () => { vivo = false; window.removeEventListener(EVENTO_RESPOSTAS_LIDAS, ler); };
-  }, [medicaoId]);
-  if (respostas.length === 0) return null;
+export function RespostasDoFaturamento({ medicaoIds, aoChegar }: {
+  /** as duas metades do par: o espelho so' do reajuste tem a resposta dele */
+  medicaoIds: number[]; aoChegar?: () => void;
+}) {
+  const { respostas, falhou, tentando, tentar } = useRespostas(medicaoIds, doFaturamento, aoChegar);
+  const caixa = useRef<HTMLDivElement>(null);
+  useMostradas(caixa, respostas);
+  if (respostas.length === 0 && !falhou) return null;
   return (
-    <Bloco titulo="Resposta do faturamento">
-      <ol className="k-pilha k-pilha--3" aria-label="Resposta do faturamento">
+    <div ref={caixa}><Bloco titulo="Resposta do faturamento">
+      {falhou && <Falha aoTentar={tentar} tentando={tentando}>Não foi possível ler a resposta do faturamento.</Falha>}
+      {respostas.length > 0 && <ol className="k-pilha k-pilha--3" aria-label="Resposta do faturamento">
         {respostas.map(r => (
           <li key={r.id}>
             <article className="k-cartao k-mensagem">
@@ -109,8 +99,8 @@ export function RespostasDoFaturamento({ medicaoId, aoChegar }: { medicaoId: num
             </article>
           </li>
         ))}
-      </ol>
-    </Bloco>
+      </ol>}
+    </Bloco></div>
   );
 }
 
@@ -155,7 +145,7 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
     <div className="k-pilha k-pilha--6" id="notas">
       {feito && feitoEm && <FeitoEm data={feitoEm} atual={atual} aoIrAtual={aoIrAtual} />}
       {!feito && leitura && <EsperaLeitura texto="Responsável: faturamento" />}
-      {metades[0] && <RespostasDoFaturamento medicaoId={metades[0].medicao.id} aoChegar={aoMudarNotas} />}
+      {metades.length > 0 && <RespostasDoFaturamento medicaoIds={ids.slice(0, 1)} aoChegar={aoMudarNotas} />}
       <CabecaBloco h="h3" titulo="Notas fiscais" sub={consorcio ? "Valores integrais do consórcio" : undefined}
         lado={total > 0 ? <Selo pequeno tom={feitas === total ? "bom" : "alerta"}>{`${feitas} de ${total}`}</Selo> : undefined} />
       {metades.map(x => (

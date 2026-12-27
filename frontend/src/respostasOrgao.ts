@@ -83,6 +83,15 @@ export const EVENTO_RESPOSTAS_LIDAS = "respostas-orgao-lidas";
 export const EVENTO_LEITURA_FEITA = "respostas-orgao-leitura-feita";
 const INTERVALO_MS = 5 * 60_000;
 
+/** As respostas que a pessoa ja' teve na tela nesta sessao. O sino so' da' por visto o aviso cuja resposta esta' aqui. */
+const NA_TELA = new Set<number>();
+export const EVENTO_RESPOSTAS_NA_TELA = "respostas-orgao-na-tela";
+export function mostradaNaTela(ids: number[]) {
+  for (const id of ids) NA_TELA.add(id);
+  window.dispatchEvent(new Event(EVENTO_RESPOSTAS_NA_TELA));
+}
+export const apareceuNaTela = (id: number | undefined) => id !== undefined && NA_TELA.has(id);
+
 /** `ativo`: so' para quem envia e-mail (quem so' consulta nao dispara leitura). Falha nao aparece na tela. */
 export function useLeituraDasRespostas(ativo: boolean) {
   useEffect(() => {

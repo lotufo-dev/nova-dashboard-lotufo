@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, EVENTO_SESSAO_VOLTOU } from "./api";
-import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
+import { EVENTO_LEITURA_FEITA, mostradaNaTela } from "./respostasOrgao";
 import Sino, { quandoFoi, rotaDoDestino, type ItemSino } from "./Sino";
 
 // O sino do topo (moldura do kit, 03/12/2026): o servidor manda os itens ja' na ordem e no recorte do perfil (GET
@@ -104,7 +104,7 @@ describe("Sino", () => {
     const ir = montar();
     fireEvent.click(await screen.findByRole("button", { name: "Notificações, 2 itens" }));
     const links = within(painel()).getAllByRole("link");
-    expect(links.map(l => l.getAttribute("href"))).toEqual(["/obras/7/medicoes/70#passo-5", "/obras/8/medicoes/71#passo-2"]);
+    expect(links.map(l => l.getAttribute("href"))).toEqual(["/obras/7/medicoes/70#passo-5", "/obras/8/medicoes/71#respostas"]);
     expect(links[0].textContent).toContain("Envio da nota retido");
     expect(links[0].textContent).toContain("agora");
     fireEvent.click(links[0], { button: 0 });
@@ -128,6 +128,21 @@ describe("Sino", () => {
     window.dispatchEvent(new Event(EVENTO_LEITURA_FEITA));
     await waitFor(() => expect(api.mock.calls.filter(c => c[0] === "/api/sino")).toHaveLength(2));
     expect(screen.getByRole("button", { name: "Notificações, 1 item", hidden: true })).toBeTruthy();
+  });
+
+  it("o clique no aviso da resposta não o dá por visto: ele só sai quando a resposta aparece na página", async () => {
+    servidor([{ ...RESPOSTA, id: "resposta:71:940", ate: 940 }]);
+    const ir = montar();
+    fireEvent.click(await screen.findByRole("button", { name: "Notificações, 1 item" }));
+    fireEvent.click(within(painel()).getByRole("link"), { button: 0 });
+    expect(ir).toHaveBeenCalledWith({ tela: "medicao", obra: 8, id: 71 }, { secao: "respostas" });
+    expect(screen.getByRole("button", { name: "Notificações, 1 item" })).toBeTruthy();
+    expect(api.mock.calls.filter(c => String(c[0]).includes("/vistas/"))).toHaveLength(0);
+    act(() => mostradaNaTela([939]));          // outra resposta: esta continua por ver
+    expect(api.mock.calls.filter(c => String(c[0]).includes("/vistas/"))).toHaveLength(0);
+    act(() => mostradaNaTela([940, 939]));
+    expect(await screen.findByRole("button", { name: "Sem notificações" })).toBeTruthy();
+    expect(api).toHaveBeenCalledWith("/api/correio/respostas/vistas/71", { method: "POST", body: JSON.stringify({ ate: 940 }) });
   });
 
   it("dois cliques no X dispensam só o aviso clicado, e não o que subiu para o lugar dele", async () => {
@@ -208,7 +223,7 @@ describe("quando e destino do sino", () => {
 
   it("leva cada destino a' rota da tela", () => {
     expect(rotaDoDestino({ tipo: "medicao", contrato_id: 7, medicao_id: 70, passo: "analise" }))
-      .toEqual({ para: { tela: "medicao", obra: 7, id: 70 }, secao: "passo-2" });
+      .toEqual({ para: { tela: "medicao", obra: 7, id: 70 }, secao: "respostas" });
     expect(rotaDoDestino({ tipo: "conta" })).toEqual({ para: { tela: "conta" } });
     expect(rotaDoDestino({ tipo: "admin", aba: "saude" })).toEqual({ para: { tela: "admin" } });
     // o item do Monitoramento leva ao cartao do servico (a ancora); o das outras abas, a' aba

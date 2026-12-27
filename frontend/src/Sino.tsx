@@ -3,7 +3,7 @@ import { api, EVENTO_SESSAO_VOLTOU } from "./api";
 import { EVENTO_CONTA_MICROSOFT } from "./contaMicrosoft";
 import { IconeKit } from "./iconesKit";
 import { TentarNovamente } from "./pecasKit";
-import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
+import { apareceuNaTela, EVENTO_LEITURA_FEITA, EVENTO_RESPOSTAS_NA_TELA } from "./respostasOrgao";
 import { cliqueSimples, hrefDe, type AbaAdmin, type Ir, type Rota } from "./rota";
 import { diaHora, diaLocal } from "./tempo";
 import { useUmaPorVez } from "./umaPorVez";
@@ -51,7 +51,7 @@ export const EVENTO_ABRIR_SINO = "sino-abrir";
 
 const ABAS: readonly AbaAdmin[] = ["conferencia", "usuarios", "auditoria", "cadastro", "envios"];
 
-const PASSO: Record<string, string> = { planilha: "passo-1", analise: "passo-2", notas: "passo-4", envio: "passo-5" };
+const PASSO: Record<string, string> = { planilha: "passo-1", analise: "respostas", notas: "passo-4", envio: "passo-5" };
 
 export function rotaDoDestino(d: Destino): { para: Rota; secao?: string } {
   switch (d.tipo) {
@@ -168,6 +168,14 @@ export default function Sino({ ir }: { ir: Ir }) {
     api(`/api/correio/respostas/vistas/${i.medicao_id}`, { method: "POST", body: JSON.stringify({ ate: i.ate, grupo: i.grupo }) }).catch(() => {});
   }
 
+  // o clique no aviso so' leva ate' ele: visto, so' quando a resposta aparece na pagina (ou no X)
+  useEffect(() => {
+    const ver = () => { for (const i of itens ?? []) if (i.tipo === "resposta" && apareceuNaTela(i.ate)) marcarVista(i); };
+    ver();
+    window.addEventListener(EVENTO_RESPOSTAS_NA_TELA, ver);
+    return () => window.removeEventListener(EVENTO_RESPOSTAS_NA_TELA, ver);
+  }, [itens]);
+
   function dispensar(i: ItemSino, pos: number) {
     marcarVista(i);
     // o foco vai para o item que ficou no lugar (ou para o X do painel, se a lista esvaziou)
@@ -229,7 +237,6 @@ export default function Sino({ ir }: { ir: Ir }) {
               <li key={i.id} className={`k-sino__linha${resposta ? " k-sino__linha--dispensavel" : ""}`}>
                 <a className="k-sino__item" href={hrefDe(para, undefined, secao)}
                   onClick={ev => {
-                    marcarVista(i);
                     if (cliqueSimples(ev)) { ev.preventDefault(); setAberto(false); ir(para, secao ? { secao } : undefined); }
                   }}>
                   <span className={`k-sino__icone ${resposta ? "k-sino__icone--info" : "k-sino__icone--ruim"}`}><IconeKit nome={resposta ? "balao" : "octo"} /></span>
