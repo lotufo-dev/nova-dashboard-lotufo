@@ -78,7 +78,8 @@ describe("CampoValor: cursor, zero, colar inválido e ajuda", () => {
   afterEach(cleanup);
 
   it("S1: com o cursor no início, o dígito entra no fim e o cursor volta ao fim", () => {
-    render(<Campo inicial="12,34" />);
+    render(<Campo />);
+    digitar("1234");
     campo().focus();
     campo().setSelectionRange(0, 0);
     editar("512,34", "insertText", "5");     // o 5 digitado antes do 1
@@ -191,7 +192,8 @@ describe("CampoValor: edição pelo tipo do evento", () => {
   });
 
   it("composição (IME): só o fim dela entra", () => {
-    render(<Campo inicial="1,23" />);
+    render(<Campo />);
+    digitar("123");
     fireEvent.input(campo(), { target: { value: "1,235" }, inputType: "insertCompositionText", data: "5", isComposing: true });
     expect(campo().value).toBe("1,23");
     fireEvent.compositionEnd(campo(), { data: "5" });
@@ -206,7 +208,8 @@ describe("CampoValor: edição pelo tipo do evento", () => {
     fireEvent.compositionEnd(campo(), { data: "7" });
     expect(campo().value).toBe("0,07");
     cleanup();
-    render(<Campo inicial="12,34" />);
+    render(<Campo />);
+    digitar("1234");
     campo().setSelectionRange(5, 5);
     fireEvent.compositionStart(campo(), { data: "" });
     fireEvent.compositionEnd(campo(), { data: "7" });
@@ -281,6 +284,19 @@ describe("CampoValor: o valor que não foi digitado aqui se troca inteiro", () =
     fireEvent.click(campo());                 // o digitado aqui nao se seleciona: o numero seguinte entra no fim
     teclar("3");
     expect(campo().value).toBe("1,23");
+  });
+
+  it("a seleção que o navegador desfez depois do clique não mistura os dois valores", () => {
+    render(<ComPrevisto />);
+    fireEvent.click(campo());
+    campo().setSelectionRange(3, 3);          // o clique num campo ja' selecionado deixa so' o cursor
+    teclar("1000000");
+    expect(campo().value).toBe("10.000,00");
+    cleanup();
+    render(<ComPrevisto comSinal />);
+    campo().setSelectionRange(9, 9);
+    teclar("-1000000");
+    expect(campo().value).toBe("-10.000,00");
   });
 
   it("o reajuste negativo: o sinal digitado por cima do previsto começa do zero", () => {
