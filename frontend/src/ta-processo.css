@@ -15,6 +15,13 @@
 
 /* o botao de copiar o no senta na linha do titulo sem aumentar a altura dela */
 .processo-copiar { margin: -4px 0 -4px 2px; }
+/* no celular a frase de que nao deu para copiar ancora no titulo, e nao no botao: presa a ele, passava da beira e a pagina
+   rolava de lado */
+@media (max-width: 767px) {
+  .k-titulo-pagina:has(> .processo-copiar) { position: relative; }
+  .k-dica.processo-copiar { position: static; }
+  .processo-copiar > .k-dica__texto { left: 0; transform: none; }
+}
 
 /* "Lido hoje às 11:00" com o relogio, na cabeca das Movimentacoes */
 .processo-lido { display: inline-flex; align-items: center; gap: var(--k-espaco-1); margin: 0; font-variant-numeric: tabular-nums; }
