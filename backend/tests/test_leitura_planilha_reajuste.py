@@ -584,7 +584,10 @@ def test_texto_e_valor_depois_dos_totais_continuam_lidos():
     ("01/12/2026 a 31/12/2026 (rev. 10/01/27)", None), ("01/04/2026 a 30/04/2026 – ofício de 4/5/2026", None),
     ("01/04/2026 a 30/04/2026 - 10/05/2026", None), ("01/04 a 30/04/2026 (rev. 10/05/26)", None),
     ("01/04 a 30/04/2026 - 10/05/26", None), ("01/04 e 30/04/2026 - 10/05/26", None), ("01 a 30/04/2026 - 10/05/26", None),
-    ("01 a 30/04/2026 - 30 dias", "2026-04"), ("Medição 1 - 26/08/2026 a setembro/2026", None), ("30/04/2026 (aditivo de 15/05/26)", None)])
+    ("01 a 30/04/2026 - 30 dias", "2026-04"), ("Medição 1 - 26/08/2026 a setembro/2026", None), ("30/04/2026 (aditivo de 15/05/26)", None),
+    # o periodo que nao esta' em dia/mes/ano tambem nao cede o lugar a' data da observacao
+    ("abril/2026 (rev. 10/05/26)", None), ("01.04.2026 a 30.04.2026 (rev. 10/05/26)", None),
+    ("01/04 a 30/04 (rev. 10/05/26)", None), ("01/04 a 30/04 (rev. 10/05/2026)", None), ("até 30/04/2026", "2026-04")])
 def test_competencia_e_o_mes_do_fim_do_periodo_tambem_com_a_data_curta(periodo, competencia):
     dados = planilha_modelo([("1ª Medição", periodo, 1000.01)])
     if competencia is None:
