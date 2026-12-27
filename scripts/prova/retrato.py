@@ -147,6 +147,7 @@ FORA = {
     "/api/correio/respostas/nao-vistas": _CORREIO,
     "/api/contratos/{contrato_id}/reajuste/sugestao": _PARAMETRO,
     "/api/contratos/{contrato_id}/planilhas/avisos": _PARAMETRO,
+    "/api/contratos/{contrato_id}/numero-oficio": _PARAMETRO,
     "/api/busca": _PARAMETRO,    # busca unica do topo (#819): so' responde a' pergunta (?q=) que a tela manda
     "/api/sino": "junta a saúde do servidor e a conta de quem está logado; os fatos de origem já têm retrato",
     "/api/contratos/{contrato_id}/medicoes.csv": _ARQUIVO,
