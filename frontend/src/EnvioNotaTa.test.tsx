@@ -1100,7 +1100,7 @@ describe("Envio da nota no kit", () => {
       ["Remover o documento", { rota: "/api/protocolos/7/pecas/3/remover", clicar: () => clicar("Remover fotos.pdf do e-mail"), antes: COM_DOCUMENTO(true), depois: COM_DOCUMENTO(false),
         motivo: /se o anexo foi removido/, feito: "Anexo removido." }],
       ["Remover o link", { rota: "/api/protocolos/7/links/4/remover", clicar: () => clicar("Remover Fotos do e-mail"), antes: det({ previa: { ...det().previa, links: [LINK] } }), depois: det(),
-        motivo: /se o anexo foi removido/, feito: "Link removido." }],
+        motivo: /se o link foi removido/, feito: "Link removido." }],
       ["Montar a carta", { rota: "/api/protocolos/7/montar", props: { envios: [MTPAR] }, clicar: () => clicar("Montar a carta"), antes: daCarta("rascunho"), depois: daCarta("montado"),
         motivo: /se a carta foi montada/, feito: "Carta montada." }],
       ["Montar a carta na virada do ano", { rota: "/api/protocolos/7/montar", props: { envios: [MTPAR] }, clicar: () => clicar("Montar a carta"), antes: daCarta("rascunho"), depois: daCarta("montado", { oficio: "CT/362/EX/2027" }),
@@ -2019,6 +2019,28 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(screen.getByRole("button", { name: "Montar o e-mail" }));
     fireEvent.click(await screen.findByRole("button", { name: "Descartar a carta" }));
     await waitFor(() => expect(corpos.at(-1)).toMatchObject({ numero_oficio: "074", descartar_carta: true }));
+  });
+
+  it("enquanto o e-mail se monta, o nº do ofício fica preso: a mudança do meio se perderia calada", async () => {
+    responder(null, caminho => (caminho === "/api/notas/envio/iniciar" ? new Promise(() => {}) as never : undefined));
+    montar({ envios: [{ ...ENVIO, familia: "mtpar", protocolo_id: null }] });
+    const campo = await screen.findByRole("textbox", { name: /Nº do ofício/ });
+    fireEvent.change(campo, { target: { value: "074" } });
+    expect(campo.matches(":disabled")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Montar o e-mail" }));
+    await waitFor(() => expect(campo.matches(":disabled")).toBe(true));
+  });
+
+  it("o link que não se sabe se saiu do e-mail: a frase fala em link", async () => {
+    let fora = false;
+    responder(null, caminho => {
+      if (caminho.endsWith("/remover")) { fora = true; return new ApiErro(0, "Sem conexão com o servidor."); }
+      if (fora) return new ApiErro(0, "Sem conexão com o servidor.");
+      return caminho === "/api/notas/envio/7" ? det({ previa: { ...det().previa, links: [{ id: 4, nome: "Fotos", url: "https://exemplo.sharepoint.com/f" }] } }) : undefined;
+    });
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Remover Fotos do e-mail" }));
+    expect(await screen.findByText("Não foi possível confirmar se o link foi removido. Sem conexão com o servidor.")).toBeTruthy();
   });
 
   it("o nº digitado se esquece quando o envio nasce ou se abre; o registro por fora leva o nº da carta, e não o recusado", async () => {

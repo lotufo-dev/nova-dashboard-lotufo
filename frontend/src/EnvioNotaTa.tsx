@@ -24,7 +24,7 @@ import { Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLi
 import { useNaVista } from "./naVista";
 import { AvisoNumeroUsado, useNumeroDaCarta } from "./numeroDaCarta";
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, rotuloDaNota, type Envio, type ItemCertidao, type ListaEnvios } from "./NotasAEnviar";
-import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
+import { Aviso, Carregando, Dica, Falha, Janela, Selo, Trava, type TomSelo } from "./pecasKit";
 import { mudouDeAno } from "./numeroOficio";
 import { mesmoArquivo, mesmoOficio, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
 import { esquecerRascunho, parteDoRascunho, rascunhoDaNota, useGuardado, useRascunho } from "./rascunho";
@@ -115,6 +115,7 @@ function emailNaTela(det: Det, antes: EmailNaTela | null, mexido: boolean): Emai
 const ATOS: Record<string, AtoRecusado> = {
   certidoes: { naoDeu: "As certidões não foram salvas", se: "se as certidões foram salvas" },
   remover: { naoDeu: "Não foi possível remover o anexo", se: "se o anexo foi removido" },
+  removerLink: { naoDeu: "Não foi possível remover o link", se: "se o link foi removido" },
   link: { naoDeu: "Não foi possível adicionar o link", se: "se o link entrou no e-mail" },
   juntar: { naoDeu: "Não foi possível juntar a nota", se: "se a nota entrou no e-mail" },
   oficio: { naoDeu: "Não foi possível montar o e-mail", se: "se o e-mail foi montado" },
@@ -467,7 +468,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   /** O que toda acao diz da resposta que se perde: a quem ja' saiu e no lugar da recusa dela. */
   const semSaber = (acao: string): Pick<FimDoPedido<unknown>, "ato" | "dizer" | "recado"> => ({ ato: acao,
     dizer: motivo => setRecusa(r => (r?.de !== acao ? r : motivo ? { de: acao, motivo } : null)),
-    recado: () => ({ ...ATOS[acao.split(":")[0]], onde }) });
+    recado: () => ({ ...ATOS[acao.startsWith("remover:link-") ? "removerLink" : acao.split(":")[0]], onde }) });
   /** Para `entrou`: o envio que o servidor tem agora, se nele a acao ja' esta' feita. */
   const seJa = (feito: (x: Det) => boolean): Entrou<Det> => () => api<Det>(`/api/notas/envio/${pid}`).then(x => (feito(x) ? x : null));
   // o bloqueio e o resumo vem da lista de envios e do envio aberto: o ato que muda um dos dois rele' os dois
@@ -1069,11 +1070,11 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       {podeEditar && trocaDoNumero !== null && (
         <form className="k-pilha k-pilha--3" noValidate aria-label="Trocar o nº do ofício" onSubmit={ev => { ev.preventDefault(); trocarNumero(); }}>
           <div className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao">
-            <Campo rotulo={cartasNf.length > 1 ? "Nº da primeira carta" : "Nº do ofício"} id={`${base}-troca`} obrigatorio
+            <Trava fechada={fazendo === "numero"}><Campo rotulo={cartasNf.length > 1 ? "Nº da primeira carta" : "Nº do ofício"} id={`${base}-troca`} obrigatorio
               ajuda={numeroConferido?.na_carta} erro={trocaDoNumero.trim() ? undefined : "Informe o nº do ofício."}>
               <input id={`${base}-troca`} name="numero_oficio" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={40}
                 autoFocus placeholder="ex.: 362/2026…" value={trocaDoNumero} onChange={ev => setTrocaDoNumero(ev.target.value)} />
-            </Campo>
+            </Campo></Trava>
             <Botao tom="cheio" type="submit" {...botaoDe("numero", mudando)} gerundio="Salvando…">Salvar o nº</Botao>
             <Botao disabled={ocupado} onClick={() => { limparRecusa(); setTrocaDoNumero(null); }}>Cancelar</Botao>
           </div>
@@ -1190,11 +1191,11 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         <CaixaForm titulo="Nº do ofício" aoEnviar={() => comecarComOficio()}>
           <p className="k-texto">{`${envio.orgao ? `${envio.orgao} exige` : "O órgão exige"} o nº do ofício antes do e-mail: a carta é emitida com ele.`}</p>
           <div className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao">
-            <Campo rotulo="Nº do ofício" id={`${base}-oficio`} obrigatorio erro={erroOficio} ajuda={numeroConferido?.na_carta}>
+            <Trava fechada={fazendo === "oficio"}><Campo rotulo="Nº do ofício" id={`${base}-oficio`} obrigatorio erro={erroOficio} ajuda={numeroConferido?.na_carta}>
               <input id={`${base}-oficio`} name="numero_oficio" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={40}
                 placeholder="ex.: 362/2026…" value={oficio} aria-invalid={erroOficio ? true : undefined}
                 aria-describedby={erroOficio ? `${base}-oficio-erro` : undefined} onChange={ev => setOficio(ev.target.value)} />
-            </Campo>
+            </Campo></Trava>
             <Botao tom="cheio" type="submit" {...botaoDe("oficio")} gerundio="Montando…">Montar o e-mail</Botao>
           </div>
           <AvisoNumeroUsado numero={numeroConferido} />
