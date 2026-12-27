@@ -56,6 +56,11 @@ ATRASO = datetime.timedelta(hours=2)
 # Relogio do robo adiantado (ou leitura com data errada) nao pode desligar o aviso de atraso ate' aquela data
 FOLGA_FUTURO = datetime.timedelta(minutes=10)
 LEITURA_NO_FUTURO = "Data da leitura no futuro: confira o relógio da máquina do robô"
+LEITURA_FORA_DA_FAIXA = "Data da leitura fora da faixa aceita: confira o relógio da máquina do robô"
+ANO_MINIMO_DA_LEITURA = 2020
+# A movimentacao fora desta faixa e' erro de leitura e nao entra (a regra do radar, `api_radar.Data`): a posterior a' leitura
+# deixava o processo parado parecendo em dia ate' aquela data, e o "Encerrar" nao encerrava. A folga cobre o relogio do orgao
+FOLGA_DA_MOVIMENTACAO = datetime.timedelta(days=1)
 # Horario em que o robo roda (hora de Cuiaba), nos dias uteis
 ROBO_INICIO, ROBO_FIM = datetime.time(8, 0), datetime.time(17, 30)
 # Processo parado no mesmo setor: aviso de atencao a partir de 5 dias uteis, de acao a partir de 10 (limites do
@@ -502,17 +507,27 @@ def _vincular(conn, processo_id: int) -> None:
 
 
 def gravar_leitura(conn, lido_em: datetime.datetime, processos: list[dict]) -> dict:
-    """Uma rodada do robo. Confere tudo antes de gravar: um processo invalido recusa a rodada inteira."""
+    """Uma rodada do robo. Confere tudo antes de gravar: um processo invalido recusa a rodada inteira. A movimentacao com data
+    impossivel fica de fora e o resto da rodada entra; a resposta e o log dizem quais foram (`movimentacoes_recusadas`)."""
+    if lido_em.year < ANO_MINIMO_DA_LEITURA:            # antes da conta com fuso, que estoura no ano 1
+        raise ValueError(LEITURA_FORA_DA_FAIXA)
     if lido_em > tempo.agora_utc() + FOLGA_FUTURO:
         raise ValueError(LEITURA_NO_FUTURO)
     lido = lido_em.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    conferidos = []
+    piso = f"{tempo.ANO_MINIMO}-01-01"
+    teto = (tempo.para_local(lido_em) + FOLGA_DA_MOVIMENTACAO).strftime("%Y-%m-%d %H:%M:%S")
+    conferidos, recusadas = [], []
     for p in processos:
         codigo, numero = _texto(p.get("codigo")) or None, sem_espacos(p.get("numero")) or None
         if not codigo and not numero:
             raise ValueError(SEM_IDENTIFICACAO)
-        movs = [(_data_iso(m["data"]), *(_texto(m.get(c)) for c in _CAMPOS_MOV))
-                for m in p.get("movimentacoes") or []]
+        movs = []
+        for m in p.get("movimentacoes") or []:
+            data = _data_iso(m["data"])
+            if piso <= data <= teto:
+                movs.append((data, *(_texto(m.get(c)) for c in _CAMPOS_MOV)))
+            else:
+                recusadas.append({"codigo": codigo, "numero": numero, "data": _texto(m["data"])})
         conferidos.append((codigo, numero, _texto(p.get("nome")) or None, p.get("situacao"), movs))
     novas = 0
     with db.mutacao(conn):
@@ -530,7 +545,11 @@ def gravar_leitura(conn, lido_em: datetime.datetime, processos: list[dict]) -> d
                     "at_lotacao, at_pessoa) VALUES (?,?,?,?,?,?,?)", (pid, *mov)).rowcount
             _vincular(conn, pid)
             _reabrir_com_movimentacao(conn, pid)
-    return {"gravados": len(conferidos), "novas_movimentacoes": novas}
+    resposta = {"gravados": len(conferidos), "novas_movimentacoes": novas}
+    if recusadas:
+        log.warning("leitura do SIGA: %d movimentacao(oes) com data impossivel ficaram de fora: %r", len(recusadas), recusadas[:20])
+        resposta["movimentacoes_recusadas"] = recusadas
+    return resposta
 
 
 def _reabrir_com_movimentacao(conn, processo_id: int) -> None:
