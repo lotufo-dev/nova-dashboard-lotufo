@@ -14,7 +14,7 @@ Os tempos que valem (decididos pelo dono):
   na faixa e no sino (decisao 1);
 - SIGA: atrasado pela conta do proprio monitor (`siga.saude`), tambem fora do horario do robo; pedir a leitura nao tira o atraso: a falha fica ate'
   chegar uma leitura nova;
-- Backup: o `atrasado` do backup (2 h sem snapshot) entra no sino; a falha do snapshot ou da copia dos arquivos marca
+- Backup: o `atrasado` do backup (2 h sem snapshot; sem nenhum, 2 h da subida do servidor) entra no sino; a falha do snapshot ou da copia dos arquivos marca
   o cartao na hora;
 - Sentinela: sem verificacao ha' mais de `SENTINELA_PARADA` (15 min, tres rodadas perdidas), o cartao Seguranca pede
   atencao (decisao 4; o limite e' escolha da sessao do prototipo, a confirmar com o dono);
@@ -230,6 +230,9 @@ def _backup(s: dict, agora: datetime.datetime) -> dict:
             dia = "hoje" if local.date() == tempo.para_local(agora).date() else local.strftime("em %d/%m")
             sino_ = _sino(f"Backup sem cópia há {_horas(ultimo, agora)} h",
                           f"Última cópia válida {dia} às {local.strftime('%H:%M')}", ultimo)
+        elif s["atrasado"] and agora - SUBIDA > backup.ATRASO_MAX:      # nenhuma, ou a pasta delas sem acesso
+            sino_ = _sino("Backup sem nenhuma cópia válida",
+                          f"Nenhuma cópia guardada desde que o servidor subiu, há {_horas(SUBIDA, agora)} h", SUBIDA)
         return _servico("backup", "falha", "falhou", "Falha", "ruim", sino=sino_, atrasado=bool(s["atrasado"]), **dados)
     return _servico("backup", "ok", "ok", "Em dia", "bom", atrasado=False, **dados)
 

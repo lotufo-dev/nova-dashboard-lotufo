@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from app import auth, backup, db, licitacoes, medicoes, seguranca, siga, sino
+from app import auth, backup, db, licitacoes, medicoes, monitoramento, seguranca, siga, sino
 from tests.conftest import novo_contrato
 
 SENHA = "senha-forte-123"
@@ -151,6 +151,17 @@ def test_backup_sem_copia_pelo_criterio_do_backup(client):
     _snapshot(30)
     [item] = _itens(admin)
     assert (item["titulo"], item["objeto"]) == ("Backup sem cópia há 30 h", "Última cópia válida em 01/12 às 04:00")
+
+
+def test_backup_sem_nenhuma_copia_tambem_avisa(client, monkeypatch):
+    """O pior caso: a pasta das copias vazia ou sem acesso. Sem data de copia, o tempo conta da subida do servidor."""
+    admin = _usuario("Administração", "admin")
+    monkeypatch.setattr(monitoramento, "SUBIDA", AGORA - datetime.timedelta(hours=1.5))
+    assert _itens(admin) == []                       # a primeira copia ainda pode estar saindo
+    monkeypatch.setattr(monitoramento, "SUBIDA", AGORA - datetime.timedelta(hours=24))
+    [item] = _itens(admin)
+    assert (item["titulo"], item["objeto"], item["destino"]["secao"]) == (
+        "Backup sem nenhuma cópia válida", "Nenhuma cópia guardada desde que o servidor subiu, há 24 h", "backup")
 
 
 def test_copia_externa_com_erro(client, monkeypatch, tmp_path):
