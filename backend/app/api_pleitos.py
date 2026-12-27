@@ -68,11 +68,13 @@ def _existe(conn, pid: int) -> None:
 
 def _detalhe(conn, pid: int) -> dict:
     d = pleitos.detalhe(conn, pid)
-    if d["origem"] == "sistema" and not d["corpo_carta"] and d["situacao"] != "enviado":
-        try:
+    if d["origem"] == "sistema" and d["situacao"] not in ("enviado", "descartado"):
+        try:        # tambem com a carta montada: a tela oferece trazer o texto com os dados de agora
             d["corpo_padrao"] = pleitos.corpo_padrao(conn, pid)
         except ValueError as e:
-            d["corpo_padrao"], d["erro_carta"] = None, str(e)
+            d["corpo_padrao"] = None
+            if not d["corpo_carta"]:
+                d["erro_carta"] = str(e)
     return d
 
 

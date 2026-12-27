@@ -163,3 +163,34 @@ describe("Baixar a carta", () => {
     expect(destino("Baixar a assinada")).toBeUndefined();
   });
 });
+
+describe("Texto padrão de agora", () => {
+  const AGORA = "Pedimos 90 dias a mais, de 19/12/2026 para 19/03/2027.";
+
+  it("traz para a caixa o texto com os dados de agora, e o Desfazer devolve o que estava escrito", async () => {
+    naTela({ ...PLEITO, corpo_padrao: AGORA, pendencias: [{ codigo: "carta_dado_velho", mensagem: "A carta traz dado antigo: fim da execução" }] });
+    escrever("Pedimos 90 dias a mais. Meu parágrafo.");
+    fireEvent.click(botao("Trazer o texto padrão de agora"));
+    expect(texto().value).toBe(AGORA);
+    expect(screen.queryByRole("button", { name: "Trazer o texto padrão de agora" })).toBeNull();
+    expect(screen.getByText(/ainda não está no PDF/)).toBeTruthy();         // falta montar
+    expect(api).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: /Desfazer/ }));
+    expect(texto().value).toBe("Pedimos 90 dias a mais. Meu parágrafo.");
+  });
+
+  it("a releitura que só traz outro texto padrão não mexe no que a pessoa escreve", () => {
+    const { rerender } = naTela({ ...PLEITO, corpo_padrao: "Texto de ontem." });
+    escrever("Pedimos 90 dias a mais. Meu parágrafo.");
+    rerender(<ProvedorMensagens><CartaoPleito p={{ ...PLEITO, corpo_padrao: AGORA }} podeEditar aoMudar={() => {}} /></ProvedorMensagens>);
+    expect(texto().value).toBe("Pedimos 90 dias a mais. Meu parágrafo.");
+  });
+
+  it("não aparece quando a caixa já tem o texto padrão nem para quem só consulta", () => {
+    naTela({ ...PLEITO, corpo_padrao: PLEITO.corpo_carta });
+    expect(screen.queryByRole("button", { name: "Trazer o texto padrão de agora" })).toBeNull();
+    cleanup();
+    render(<CartaoPleito p={{ ...PLEITO, corpo_padrao: AGORA }} podeEditar={false} aoMudar={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Trazer o texto padrão de agora" })).toBeNull();
+  });
+});

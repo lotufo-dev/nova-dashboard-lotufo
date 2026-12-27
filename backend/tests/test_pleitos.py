@@ -757,3 +757,72 @@ def test_previa_com_a_curva_sumida_lista_a_pendencia_sem_quebrar(cenario):
     pv = pleitos.previa_envio(c, pid)
     assert pleitos.CURVA_S_ILEGIVEL in [x["mensagem"] for x in pv["pendencias"]]
     assert {"nome": "Curva S.xlsx", "tamanho": curva["tamanho"], "sha256": curva["sha256"]} in pv["anexos"]
+
+
+def _velho(c, pid, hoje=None):
+    return [x["mensagem"] for x in pleitos.previa_envio(c, pid, hoje=hoje)["pendencias"] if x["codigo"] in ("carta_dado_velho", "fato_mudou")]
+
+
+def test_carta_de_prazo_montada_antes_do_aditivo_novo_vira_pendencia_ate_trazer_os_dados_de_agora(cenario):
+    """O termo novo leva a execucao adiante e a carta assinada segue pedindo a partir da data velha. Montar de novo com o
+    mesmo texto nao tira o aviso; o texto padrao de agora (a caixa vazia) tira, e o que a pessoa corrigiu a' mao tambem."""
+    c, ids = cenario
+    pid = pleitos.criar(c, ids["uid"], ids["contrato"], "prazo", "310", dias=90, justificativa="Interferências na via")
+    pleitos.montar(c, ids["uid"], pid)
+    velha = pleitos.detalhe(c, pid)["corpo_carta"]
+    assert "passa de 20/10/2026 para 18/01/2027" in velha and _velho(c, pid) == []
+    c.execute("INSERT INTO aditivos (contrato_id, tipo, delta_valor_centavos, nova_execucao_fim, status, data_assinatura, "
+              "numero, forma) VALUES (?, 'prazo', 0, '2026-12-19', 'assinado', '2026-06-12', '001/2026', 'termo_aditivo')",
+              (ids["contrato"],)); c.commit()
+    aviso = ("A carta traz dado antigo: histórico do contrato; fim da execução 20/10/2026 (agora 19/12/2026); novo fim da "
+             "execução 18/01/2027 (agora 19/03/2027). Traga o texto padrão de agora ou corrija o texto, "
+             "e monte a carta de novo")
+    assert _velho(c, pid) == [aviso]
+    pleitos.montar(c, ids["uid"], pid)                      # o mesmo texto, com a data de hoje
+    assert _velho(c, pid) == [aviso]
+    a_mao = velha.replace("passa de 20/10/2026 para 18/01/2027", "passa de 19/12/2026 para 19/03/2027")
+    pleitos.montar(c, ids["uid"], pid, a_mao)
+    assert _velho(c, pid) == ["A carta traz dado antigo: histórico do contrato. Traga o texto padrão de agora ou corrija o "
+                              "texto, e monte a carta de novo"]
+    pleitos.montar(c, ids["uid"], pid, "  ")                # a caixa vazia: o texto padrao de agora
+    nova = pleitos.detalhe(c, pid)["corpo_carta"]
+    assert "passa de 19/12/2026 para 19/03/2027" in nova and "O 1º termo aditivo" in nova and _velho(c, pid) == []
+
+
+def test_reiteracao_montada_de_novo_com_os_dias_da_carta_anterior_vira_pendencia(cenario):
+    """A espera se conta ate' a data da carta: montada no dia, esta' certa ate' sair; montada de novo com o texto velho, a
+    data e' nova e os dias sao os de antes."""
+    c, ids = cenario
+    _mtpar(c)
+    original = pleitos.criar(c, ids["uid"], ids["contrato"], "reajuste", "122")
+    _enviar(c, ids, original, D(2026, 6, 15))
+    pid = pleitos.criar(c, ids["uid"], ids["contrato"], "reajuste", "245", reemite_pleito_id=original,
+                        reemissao="reiteracao", hoje=D(2026, 9, 15))
+    pleitos.montar(c, ids["uid"], pid, hoje=D(2026, 9, 15))
+    assert "92 dias" in pleitos.detalhe(c, pid)["corpo_carta"]
+    assert _velho(c, pid, D(2026, 10, 30)) == []
+    pleitos.montar(c, ids["uid"], pid, hoje=D(2026, 10, 30))
+    assert _velho(c, pid, D(2026, 10, 30)) == ["A carta traz dado antigo: dias sem resposta 92 (agora 137). Traga o texto "
+                                               "padrão de agora ou corrija o texto, e monte a carta de novo"]
+
+
+def test_conclusao_de_obra_que_voltou_e_reiteracao_do_que_ja_foi_apostilado_viram_pendencia(cenario):
+    """O que se confere ao criar o oficio vale na previa e no envio: entre um e outro o fato pode ter mudado."""
+    c, ids = cenario
+    medicoes.marcar_final(c, ids["uid"], ids["medicao"], "2026-06-10")
+    fim = pleitos.criar(c, ids["uid"], ids["contrato"], "conclusao", "400")
+    pleitos.montar(c, ids["uid"], fim)
+    assert _velho(c, fim) == []
+    medicoes.desmarcar_final(c, ids["uid"], ids["medicao"], "marcada por engano")
+    assert _velho(c, fim) == ["A carta diz que a obra terminou, e o contrato não está mais em encerramento: confira antes de enviar"]
+    _mtpar(c)
+    original = pleitos.criar(c, ids["uid"], ids["contrato"], "reajuste", "122")
+    _enviar(c, ids, original, D(2026, 6, 15))
+    pid = pleitos.criar(c, ids["uid"], ids["contrato"], "reajuste", "245", reemite_pleito_id=original,
+                        reemissao="reiteracao", hoje=D(2026, 6, 15))
+    pleitos.montar(c, ids["uid"], pid)
+    assert _velho(c, pid) == []
+    c.execute("INSERT INTO instrumentos (contrato_id, chave, tipo, numero, data, dados, data_base_mes) VALUES "
+              "(?, 'ap-1', 'apostilamento_reajuste', '001/2026', '2026-06-20', '{\"ciclo\": 2026}', '2024-06')", (ids["contrato"],))
+    c.execute("UPDATE pleitos SET instrumento_chave='ap-1' WHERE id=?", (original,)); c.commit()
+    assert _velho(c, pid) == ["O ciclo já está apostilado: não há o que reiterar nem reemitir"]

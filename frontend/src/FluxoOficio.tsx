@@ -199,7 +199,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   // `contexto`: o que o rotulo do servidor nao diz e a tela precisa (no Reajuste, o ciclo do pleito)
   p: Pleito; podeEditar: boolean; aoMudar: () => void; desfecho?: string; contexto?: string;
 }) {
-  const [corpo, setCorpo] = useState(p.corpo_carta || p.corpo_padrao || "");
+  const textoLido = p.corpo_carta || p.corpo_padrao || "";
+  const [corpo, setCorpo] = useState(textoLido);
   const [ato, setAto] = useState<Ato | null>(null);               // em curso: so' o botao dele gira; os outros esperam
   // `reserva`: o envio do oficio que ficou retido (409): a recusa vem com o aviso que o resolve
   const [recusada, setRecusada] = useState<{ ato: Ato | "assinado"; motivo: string; reserva: Reserva | null } | null>(null);
@@ -215,9 +216,9 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   // a previa e' o retrato do oficio de quando abriu: o que vai no e-mail mudou, fecha, e a pessoa confere a nova
   const noEmail = [p.montado_sha256, p.assinado_sha256, p.numero_oficio, ...p.anexos.map(a => a.id)].join();
   useEffect(() => { setPrevia(null); }, [noEmail]);
-  useEffect(() => { setCorpo(p.corpo_carta || p.corpo_padrao || ""); }, [p.id, p.corpo_carta, p.corpo_padrao]);
+  useEffect(() => { setCorpo(textoLido); }, [p.id, textoLido]);
   const editavel = podeEditar && p.origem === "sistema" && !["enviado", "descartado"].includes(p.situacao);
-  const mudou = editavel && corpo.trim() !== (p.corpo_carta || p.corpo_padrao || "").trim();   // carta editada e ainda nao montada
+  const mudou = editavel && corpo.trim() !== textoLido.trim();   // carta editada e ainda nao montada
   useRascunho(mudou);
   // o PDF ja' montado nao e' o da caixa: baixar, assinar ou enviar agora levaria o texto de antes
   const naoMontada: Pendencia | null = mudou && p.nome_documento ? { codigo: "texto_mudou",
@@ -342,6 +343,12 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     if (faltaJustificativa) document.getElementById(`pl-just-${p.id}`)?.focus();
     return !faltaJustificativa;
   }
+  /** O texto que o servidor escreve com os dados de hoje (o aditivo que entrou, a data nova) no lugar do da caixa. */
+  function trazerPadrao(padrao: string) {
+    const antes = corpo;
+    setCorpo(padrao);
+    avisar({ titulo: "Texto padrão na caixa.", texto: "Confira e monte a carta.", desfazer: () => setCorpo(antes) });
+  }
   const itens = itensDoPleito(p);
   const falta = naoMontada ? [naoMontada, ...p.pendencias] : p.pendencias;
   const rotuloDoPdf = `Baixar para assinar${p.montado_paginas ? ` (${contar(p.montado_paginas, "página", "páginas")})` : ""}`;
@@ -400,6 +407,9 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                 <Botao tom={p.nome_documento ? "contorno" : "cheio"} {...botaoDe("montar")} gerundio="Montando…" onClick={() => { if (p.assinado_arquivo && !naoMontada) setTrocarAssinada(true); else void montar(); }}>Montar carta</Botao>
                 {naoMontada ? <Botao disabled>{rotuloDoPdf}</Botao> : p.nome_documento && (
                   <Baixar cara="botao" controle={carta} href={`/api/pleitos/${p.id}/documento?qual=montada`} nome={p.nome_documento}>{rotuloDoPdf}</Baixar>
+                )}
+                {p.corpo_padrao && p.corpo_padrao.trim() !== corpo.trim() && (
+                  <Botao tom="texto" disabled={ocupado} onClick={() => trazerPadrao(p.corpo_padrao!)}>Trazer o texto padrão de agora</Botao>
                 )}
               </div>
             )}

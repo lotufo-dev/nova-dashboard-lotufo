@@ -267,7 +267,7 @@ def criar(conn, usuario_id: int, contrato_id: int, tipo: str, numero_oficio: str
                             reemite_pleito_id if anterior else None, reemissao if anterior else None)).lastrowid
         auditoria.registrar(conn, usuario_id, "pleito.criar", "pleito", pid, None,
                             {"tipo": tipo, "numero_oficio": canon, "data_base_mes": data_base_mes, "ciclo": ciclo,
-                             "dias": dias, **({"reemite_pleito_id": anterior["id"], "reemissao": reemissao}
+                             "dias": dias, "fatos": _fatos(conn, _linha(conn, pid), hoje), **({"reemite_pleito_id": anterior["id"], "reemissao": reemissao}
                                               if anterior else {})})
         _trocar_curva_s(conn, usuario_id, tipo, contrato_id, pid)
     return pid
@@ -681,6 +681,63 @@ def corpo_padrao(conn, pleito_id: int, hoje: datetime.date | None = None) -> str
     return carta.preencher(_texto(conn, p, c, "carta_corpo"), _campos(conn, p, c, hoje)).strip()
 
 
+# O que a carta escreve e pode mudar depois dela: (campo do texto, o nome dele no aviso, se o valor cabe no aviso)
+_FATOS = (("historico", "histórico do contrato", False), ("fim_execucao", "fim da execução", True),
+          ("novo_fim_execucao", "novo fim da execução", True), ("pedido_vigencia", "pedido de vigência", False),
+          ("medicao_final", "medição final", True), ("data_final", "data da medição final", True),
+          ("oficio_anterior", "ofício cobrado", True), ("data_oficio_anterior", "data do ofício cobrado", True),
+          ("dias_sem_resposta", "dias sem resposta", True))
+DADO_VELHO = ("A carta traz dado antigo: {quais}. Traga o texto padrão de agora ou corrija o texto, e monte a carta de "
+              "novo")
+
+
+def _fatos(conn, p: dict, hoje: datetime.date) -> dict:
+    """Os valores que o texto da carta usa agora; vao na auditoria ao criar e ao montar, para `_dado_velho` comparar."""
+    campos = _campos(conn, p, _contrato(conn, p["contrato_id"]), hoje)
+    return {k: campos[k] for k, _, _ in _FATOS if campos.get(k)}
+
+
+def _cita(corpo: str, valor: str) -> bool:
+    """O texto traz o valor inteiro: "45" nao e' o de "145" nem o de "45/2026"."""
+    return re.search(rf"(?<![0-9]){re.escape(valor)}(?![0-9]|[/.,][0-9])", corpo) is not None
+
+
+def _dado_velho(conn, p: dict, hoje: datetime.date) -> str | None:
+    """O aviso da carta montada cujo texto ainda diz o que valia antes (entrou um aditivo, a medicao final mudou) e nao diz
+    o de agora. O valor que a pessoa tirou ou corrigiu a' mao nao e' acusado; montar de novo com o mesmo texto nao basta. A
+    carta de antes de a auditoria guardar os valores fica sem aviso. A espera sem resposta conta ate' a data da carta."""
+    guardados = [f for r in conn.execute(
+        "SELECT depois FROM audit_log WHERE entidade='pleito' AND entidade_id=? AND acao IN ('pleito.criar','pleito.montar') "
+        "ORDER BY id DESC", (str(p["id"]),)) if (f := json.loads(r["depois"] or "{}").get("fatos"))]
+    if not guardados:
+        return None
+    corpo, agora, quais = p["corpo_carta"] or "", _fatos(conn, p, hoje), []
+    if "dias_sem_resposta" in guardados[0]:
+        agora["dias_sem_resposta"] = guardados[0]["dias_sem_resposta"]
+    for campo, nome, curto in _FATOS:
+        novo = agora.get(campo)
+        if novo and _cita(corpo, novo):
+            continue
+        velho = next((f[campo] for f in guardados if f.get(campo) and f[campo] != novo and _cita(corpo, f[campo])), None)
+        if velho:
+            quais.append(f"{nome} {velho}" + (f" (agora {novo})" if novo else "") if curto else nome)
+    return DADO_VELHO.format(quais="; ".join(quais)) if quais else None
+
+
+OBRA_VOLTOU = "A carta diz que a obra terminou, e o contrato não está mais em encerramento: confira antes de enviar"
+
+
+def _fato_mudou(conn, p: dict) -> str | None:
+    """O que se confere ao criar o oficio (`criar`) e pode ter mudado ate' o envio: a obra que voltou e, na reiteracao ou
+    reemissao, o ciclo apostilado ou o pleito que ja' foi seguido por outro."""
+    c = _contrato(conn, p["contrato_id"])
+    if p["tipo"] == "conclusao":
+        return None if c.get("encerramento_iniciado_em") else OBRA_VOLTOU
+    if not p.get("reemite_pleito_id"):
+        return None
+    return _recusa_reemissao(conn, _linha(conn, p["reemite_pleito_id"]), p.get("reemissao") or "cronograma", _orgao(conn, c)[0])
+
+
 def _ac(f: dict | None) -> list[str]:
     """O "A/C" da carta: o fiscal do cadastro."""
     if not f or not (f["nome"] or f["email"]):      # o e-mail e' opcional (migracao 094): sem ele, o nome e' obrigatorio
@@ -727,7 +784,8 @@ def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje
     hoje = hoje or tempo.hoje_local()
     p = _linha(conn, pleito_id)
     _editavel(p)
-    corpo = (corpo or "").strip() or p["corpo_carta"] or corpo_padrao(conn, pleito_id, hoje)
+    # sem texto no pedido, o da ultima montagem; a caixa vazia pede o texto padrao, com os dados de agora
+    corpo = (p["corpo_carta"] or "" if corpo is None else corpo).strip() or corpo_padrao(conn, pleito_id, hoje)
     ct = _carta(conn, p, corpo, hoje)
     ct.marca = carta.marca_da_montagem([ct])
     pdf = carta.gerar(ct)           # PDF gerado pelo sistema: um documento so'
@@ -739,7 +797,7 @@ def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje
                      "assinado_arquivo=NULL, assinado_sha256=NULL, conferencia=NULL, situacao='montado' WHERE id=?",
                      (corpo, rel, sha, n, pleito_id))
         auditoria.registrar(conn, usuario_id, "pleito.montar", "pleito", pleito_id, None,
-                            {"sha256": sha, "paginas": n, "tamanho": len(pdf)})
+                            {"sha256": sha, "paginas": n, "tamanho": len(pdf), "fatos": _fatos(conn, p, hoje)})
         _trocar_curva_s(conn, usuario_id, p["tipo"], p["contrato_id"], pleito_id)
     return {"arquivo": rel, "sha256": sha, "paginas": n, "tamanho": len(pdf), "nome": nome_documento(conn, p)}
 
@@ -792,6 +850,10 @@ def pendencias(conn, p: dict, hoje: datetime.date, curvas_lidas: dict[int, bytes
             out.append({"codigo": "conferencia", "mensagem": a["mensagem"]})
     if p["situacao"] in ("montado", "assinado") and (ac_mudou := _ac_mudou(conn, p, hoje)):
         out.append({"codigo": "carta_ac", "mensagem": ac_mudou})
+    if p["situacao"] in ("montado", "assinado") and (mudou := _fato_mudou(conn, p)):
+        out.append({"codigo": "fato_mudou", "mensagem": mudou})
+    elif p["situacao"] in ("montado", "assinado") and (velho := _dado_velho(conn, p, hoje)):
+        out.append({"codigo": "carta_dado_velho", "mensagem": velho})
     repetido = oficios.usos(conn, p["numero_oficio"], ignorar=("pleito", p["id"])) if p["numero_oficio"] else []
     if repetido:
         out.append({"codigo": "oficio_repetido", "mensagem": f"Ofício {p['numero_oficio']} já usado em {', '.join(repetido)}"})
