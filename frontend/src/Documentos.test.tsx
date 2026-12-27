@@ -265,6 +265,19 @@ describe("Documentos: perfis", () => {
   });
 });
 
+describe("Documentos: PDFs arrastados", () => {
+  it("o PDF solto na área da janela Anexar entra uma vez só; em outro ponto dela, também", async () => {
+    abrir("/documentos", "engenharia");
+    await screen.findByRole("region", { name: "Certidões" });
+    const solto = (nome: string) => ({ dataTransfer: { types: ["Files"], files: [new File(["%PDF-1.4"], nome, { type: "application/pdf" })] } });
+    fireEvent.drop(document.body, solto("a.pdf"));
+    const janela = await screen.findByRole("dialog", { name: "Anexar PDF" });
+    fireEvent.drop(within(janela).getByRole("button", { name: /Arraste mais PDFs aqui/ }), solto("b.pdf"));
+    fireEvent.drop(janela, solto("c.pdf"));
+    expect(within(janela).getAllByRole("article").map(f => f.getAttribute("aria-label"))).toEqual(["a.pdf", "b.pdf", "c.pdf"]);
+  });
+});
+
 describe("Documentos: o ZIP de várias empresas", () => {
   it("vem com a empresa filtrada e as consorciadas marcadas, mostra a prévia de cada uma e baixa um ZIP só", async () => {
     abrir("/documentos?empresa=2");

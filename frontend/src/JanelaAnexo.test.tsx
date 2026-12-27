@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiErro, apiForm } from "./api";
@@ -537,6 +537,44 @@ it("Fechar esquece o pedido da abertura: o PDF que chega depois não herda empre
   clique.mockRestore();
 });
 
+it("fechada com um PDF ainda em leitura e aberta para outra linha: cada ficha fica com a empresa e o documento do pedido dela", async () => {
+  const respostas: ((v: unknown) => void)[] = [];
+  vi.mocked(apiForm).mockImplementation(() => new Promise(r => { respostas.push(r); }));
+  function DuasLinhas() {
+    const ref = useRef<AnexarRef>(null);
+    return (
+      <>
+        <button type="button" onClick={() => ref.current?.escolher("fgts", 2)}>Anexar FGTS da Beta</button>
+        <button type="button" onClick={() => ref.current?.escolher("estadual", 1)}>Anexar estadual da Alfa</button>
+        <JanelaAnexo ref={ref} empresas={EMPRESAS} aoGravar={vi.fn()} />
+      </>
+    );
+  }
+  const clique = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+  render(<DuasLinhas />);
+  fireEvent.click(screen.getByRole("button", { name: "Anexar FGTS da Beta" }));
+  anexar(pdf("foto-ruim.pdf"), pdf("crf.pdf"));
+  await within(ficha("foto-ruim.pdf")).findAllByText("Lendo…");
+  fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Anexar estadual da Alfa" }));
+  anexar(pdf("estadual.pdf"));
+  const semTexto = { ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." };
+  const valores = (nome: string) => ["Empresa", "Documento"].map(r => (within(ficha(nome)).getByLabelText(r) as HTMLSelectElement).value);
+  respostas[0](semTexto);
+  await within(ficha("foto-ruim.pdf")).findByText("Digite os dados");
+  expect(valores("foto-ruim.pdf")).toEqual(["2", "fgts"]);
+  // a lida da mesma empresa do pedido dela: sem o aviso de empresa trocada
+  await waitFor(() => expect(respostas.length).toBe(2));
+  respostas[1]({ ok: true, leitura: { ...LIDA, tipo: "fgts", tipo_nome: "FGTS", entidade_id: 2, entidade: "Construtora Beta Ltda" } });
+  await within(ficha("crf.pdf")).findByText("Confira");
+  expect(within(ficha("crf.pdf")).queryByText(/Este PDF é de/)).toBeNull();
+  await waitFor(() => expect(respostas.length).toBe(3));
+  respostas[2](semTexto);
+  await within(ficha("estadual.pdf")).findByText("Digite os dados");
+  expect(valores("estadual.pdf")).toEqual(["1", "estadual"]);
+  clique.mockRestore();
+});
+
 it("aberta por PDFs arrastados para a página (sem foco), ao fechar o foco vai para o `voltar` e não para o body", async () => {
   vi.mocked(apiForm).mockResolvedValue({ ok: true, leitura: LIDA });
   function Pagina() {
@@ -580,6 +618,23 @@ it("Fechar guarda o que falta salvar e avisa; o Anexar PDF reabre a fila sem ped
   expect(clique).not.toHaveBeenCalled();
   within(janela()).getByRole("article", { name: "cndt.pdf" });
   expect(within(janela()).queryByRole("article", { name: "cpd.pdf" })).toBeNull();   // o recusado sai ao fechar
+  clique.mockRestore();
+});
+
+it("recusado com a janela fechada: o botão da página conta o arquivo, e a volta à fila mostra o motivo", async () => {
+  let terminar!: (v: unknown) => void;
+  vi.mocked(apiForm).mockImplementationOnce(() => new Promise(r => { terminar = r; }));
+  const aoMudarPendentes = vi.fn();
+  const clique = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+  render(<Teste aoMudarPendentes={aoMudarPendentes} />);
+  anexar(pdf("cpd.pdf"));
+  fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
+  await act(async () => { terminar({ ok: false, motivo: "positiva", digitavel: false, mensagem: "Certidão positiva." }); });
+  expect(aoMudarPendentes).toHaveBeenLastCalledWith(1);
+  fireEvent.click(screen.getByRole("button", { name: "Anexar PDF" }));
+  expect(clique).not.toHaveBeenCalled();
+  within(ficha("cpd.pdf")).getByText("Certidão positiva.");
+  expect(aoMudarPendentes).toHaveBeenLastCalledWith(0);
   clique.mockRestore();
 });
 
@@ -627,4 +682,25 @@ it("Salvar as N lidas: o botão fica desligado no lote e a ficha corrigida no me
   await waitFor(() => expect(within(janela()).queryByRole("button", { name: /Salvando as lidas/ })).toBeNull());
   within(ficha("b.pdf")).getByText("Correção manual");
   expect(vi.mocked(apiForm)).toHaveBeenCalledTimes(3);      // duas leituras e so' a gravacao de a.pdf
+});
+
+it.each([["Salvar", "a.pdf"], ["Salvar as 2 lidas", null]])("%s: quando termina, o cursor não sai do campo de quem já digita em outro arquivo", async (botao, onde) => {
+  const gravacoes: ((v: unknown) => void)[] = [];
+  const semTexto = { ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." };
+  vi.mocked(apiForm).mockImplementation((rota, fd) => rota.endsWith("/ler")
+    ? Promise.resolve(["a.pdf", "d.pdf"].includes(((fd as FormData).get("arquivo") as File).name) ? { ok: true, leitura: LIDA } : semTexto)
+    : new Promise(r => { gravacoes.push(r); }));
+  render(<Teste />);
+  anexar(pdf("a.pdf"), pdf("b.pdf"), pdf("c.pdf"), pdf("d.pdf"));
+  await within(ficha("d.pdf")).findByText("Confira");
+  fireEvent.click((onde ? within(ficha(onde)) : within(janela())).getByRole("button", { name: botao }));
+  const validade = within(ficha("c.pdf")).getByLabelText("Validade");
+  validade.focus();
+  for (let i = 0; i < (onde ? 1 : 2); i++) {
+    await waitFor(() => expect(gravacoes.length).toBe(i + 1));
+    gravacoes[i]({ id: i + 1, leitura: "automatica", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2026-12-21" });
+    await within(ficha(i ? "d.pdf" : "a.pdf")).findByText(/^Salva:/);
+  }
+  await new Promise(r => setTimeout(r, 60));
+  expect(document.activeElement).toBe(validade);
 });

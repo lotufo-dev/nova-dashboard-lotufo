@@ -50,8 +50,24 @@ def test_csv_medicoes(client_admin):
     assert r.headers["content-type"].startswith("text/csv")
     assert "attachment" in r.headers["content-disposition"]
     corpo = r.content.decode("utf-8-sig")
-    assert corpo.splitlines()[0] == "numero;tipo;competencia;estado;valor_protocolado;valor_atestado;origem_protocolado"
-    assert "1;execucao;2026-07;protocolada;R$ 250,00;;manual" in corpo
+    # os nomes da tela e do glossario: o pedido nao se chama "protocolado", que e' a nota enviada ao orgao
+    assert corpo.splitlines() == ["Nº;Tipo;Competência;Situação;Solicitado (R$);Aprovado (R$);Base do valor",
+                                  "1;Execução;07/2026;Protocolada;R$ 250,00;;valor integral"]
+
+
+def test_csv_medicoes_do_consorcio_diz_que_o_valor_e_o_inteiro(client_admin):
+    from app import db
+    cid = _cenario(client_admin)
+    client_admin.post(f"/api/contratos/{cid}/medicoes", json={"numero": 2, "tipo": "execucao", "competencia": "2026-08"})
+    c = db.get_conn()
+    c.execute("UPDATE contratos SET percentual_direito_bp=4950 WHERE id=?", (cid,))
+    c.execute("UPDATE medicoes SET estado='planilha_gerada' WHERE numero=2")
+    c.commit()
+    c.close()
+    linhas = client_admin.get(f"/api/contratos/{cid}/medicoes.csv").content.decode("utf-8-sig").splitlines()[1:]
+    assert sorted(x.split(";", 3)[3] for x in linhas) == [
+        "Planilha/carta gerada;;;valor integral (parte da Lotufo: 49,5%)",
+        "Protocolada;R$ 250,00;;valor integral (parte da Lotufo: 49,5%)"]
 
 def test_csv_contrato_inexistente_404(client_admin):
     assert client_admin.get("/api/contratos/9999/medicoes.csv").status_code == 404

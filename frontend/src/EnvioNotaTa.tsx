@@ -10,7 +10,7 @@ import { contagem, faltasDoEnvio, fichasDoEmail, gruposDeAnexos, naEscolhaDoEnvi
          tamanhoDoArquivo } from "./envioAnexos";
 import { brl } from "./formato";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
-import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
+import JanelaAnexo, { FilaPorSalvar, type AnexarRef } from "./JanelaAnexo";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { prazoDoDesfazer, useMensagem, type Mensagem as Flutuante } from "./mensagemFlutuante";
 import LiberarEnvio, { envioReservado, podeTerFicadoRetido, type Reserva } from "./LiberarEnvio";
@@ -336,6 +336,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const [oficio, setOficio] = useState("");
   const [tentouOficio, setTentouOficio] = useState(false);
   const [versaoCert, setVersaoCert] = useState(0);
+  const [naFila, setNaFila] = useState(0);
   const [alvoCert, setAlvoCert] = useState<{ entidadeId: number; chave: string | null } | null>(null);
   // issue #997: a escolha das certidoes, aberta pela ficha do .zip (null: o padrao, aberta quando pede atencao)
   const [verCert, setVerCert] = useState<boolean | null>(null);
@@ -1064,6 +1065,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       {recusaDe("abrir")}
       {saiuDe && <Aviso tom="info" linha papel="status">{fraseSaiuDe(saiuDe)}.</Aviso>}
       {aviso && <Aviso tom="info" linha papel="status">{aviso}</Aviso>}
+      <FilaPorSalvar n={naFila} aoReabrir={() => anexar.current?.escolher()} />
       {pendencias.length > 0 && <span className="k-so-leitor" id={`${base}-falta`}>Falta: {pendencias.join("; ")}</span>}
     </>
   );
@@ -1156,7 +1158,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       )}
       {podeEditar && empresas && (
         <JanelaAnexo ref={anexar} empresas={empresas} empresaPadrao={alvoCert ? empresaDe(alvoCert.entidadeId) : undefined}
-          tipoPedido={alvoCert?.chave ?? undefined} aoGravar={depoisDaCertidao} anunciar={setAviso} />
+          tipoPedido={alvoCert?.chave ?? undefined} aoGravar={depoisDaCertidao} aoFicarNaFila={setNaFila} />
       )}
     </>
   );

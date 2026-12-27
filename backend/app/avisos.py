@@ -197,6 +197,13 @@ def no_farol(a: dict) -> bool:
     return "diretoria" in a["publico"] or a["tipo"] in TIPOS_DO_CONTRATO
 
 
+def da_obra(conn, contrato_id: int, publico: str, com_siga: bool = True) -> list[dict]:
+    """Os avisos da pagina da obra: os do perfil e os que contam no farol dela na lista de Obras (`no_farol`), para quem
+    ve o selo la' achar aqui o motivo dele."""
+    return [a for a in listar(conn, publico="todos", com_siga=com_siga)
+            if a["contrato_id"] == contrato_id and (publico in a["publico"] or no_farol(a))]
+
+
 _ABA_DA_PENDENCIA = {"reajuste": "reajuste", "garantia": "prazos", "execucao": "prazos"}    # a aba da obra onde o documento se confere
 
 

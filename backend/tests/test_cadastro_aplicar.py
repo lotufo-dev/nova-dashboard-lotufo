@@ -1460,6 +1460,52 @@ def test_ensaio_da_correcao_relata_e_nao_grava(conn):
     assert len(_pleito_auditoria(conn)) == 1
 
 
+def test_pedido_antigo_tirado_do_arquivo_sai_da_conta_e_volta_com_ele(conn):
+    """O pedido de reajuste posto na obra errada seguia como enviado, e o aviso do que falta pedir nao voltava."""
+    import datetime
+    hoje = datetime.date(2026, 6, 20)
+    com, sem = (_cad(contratos=[_contrato(pleitos_anteriores=p)]) for p in ([PLEITO_2026, PRAZO_ERRADO], [PRAZO_ERRADO]))
+    def falta_pedir():
+        return any(a["tipo"] == "reajuste_pleito" for a in reajuste_mod.avisos(conn, hoje))
+    def situacoes():
+        return dict(conn.execute("SELECT tipo, situacao FROM pleitos").fetchall())
+    cadastro_aplicar.aplicar(conn, 1, com)
+    assert not falta_pedir()
+    dito = f"MT-402/reajuste {conn.execute('SELECT numero_oficio FROM pleitos').fetchone()[0]}: "
+    ensaio = cadastro_aplicar.aplicar(conn, 1, sem, ensaio=True)
+    assert ensaio["pleitos"]["alterados"] == [dito + "saiu do arquivo e deixa de contar como enviado"]
+    assert situacoes() == {"reajuste": "enviado", "prazo": "enviado"}
+    cadastro_aplicar.aplicar(conn, 1, sem)
+    assert situacoes() == {"reajuste": "descartado", "prazo": "enviado"} and falta_pedir()
+    assert _pleito_auditoria(conn)[-1] == ({"situacao": "enviado"}, {"situacao": "descartado"})
+    assert cadastro_aplicar.aplicar(conn, 1, sem)["pleitos"] == {"criados": [], "alterados": [], "iguais": 1}
+    r = cadastro_aplicar.aplicar(conn, 1, com)
+    assert r["pleitos"]["alterados"] == [dito + "voltou ao arquivo e conta de novo como enviado"]
+    assert not falta_pedir() and situacoes() == {"reajuste": "enviado", "prazo": "enviado"}
+
+
+def test_pedido_tirado_do_arquivo_solta_o_termo_para_o_pedido_que_ficou(conn):
+    errado = {**PLEITO_2026, "oficio": "CT-777-LT-2026", "data": "2026-05-02"}
+    def aplicar(*pedidos):
+        cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(instrumentos=[AP_COMP], pleitos_anteriores=list(pedidos))]))
+        return dict(conn.execute("SELECT numero_oficio, instrumento_chave FROM pleitos").fetchall())
+    certo = PLEITO_2026["oficio"]
+    assert aplicar(PLEITO_2026, errado) == {certo: None, "CT-777-LT-2026": AP_COMP["chave"]}
+    assert aplicar(PLEITO_2026) == {certo: AP_COMP["chave"], "CT-777-LT-2026": None}
+
+
+def test_pedido_corrigido_nao_sai_da_conta_por_estar_no_arquivo_com_o_oficio_novo(conn):
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(pleitos_anteriores=[PRAZO_ERRADO])]))
+    novo = {**PRAZO_ERRADO, "oficio": "CT-007-LT-2026", "corrige": {"oficio": "CT-001-LT-2026", "data": None}}
+    for _ in range(2):
+        cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(pleitos_anteriores=[novo])]))
+        assert conn.execute("SELECT situacao FROM pleitos").fetchone()[0] == "enviado"
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato()]))
+    assert conn.execute("SELECT situacao FROM pleitos").fetchone()[0] == "descartado"
+    r = cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(pleitos_anteriores=[novo])]))
+    assert conn.execute("SELECT situacao FROM pleitos").fetchone()[0] == "enviado" and len(r["pleitos"]["alterados"]) == 1
+
+
 def test_correcao_troca_o_oficio_e_reaplicar_e_igual(conn):
     cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(pleitos_anteriores=[PRAZO_ERRADO])]))
     novo = {**PRAZO_ERRADO, "oficio": "CT-007-LT-2026", "corrige": {"oficio": "CT-001-LT-2026", "data": None}}
@@ -2864,6 +2910,73 @@ def test_aditivo_de_prazo_que_corrige_o_misto_troca_a_data_e_deixa_o_valor(conn)
     assert v["vigencia_fim_vigente"] == "2028-06-30"                  # a correcao nao diz a vigencia: fica a do termo
 
 
+def test_obra_com_numeros_sem_aspas_no_arquivo_se_aplica_de_novo_sem_travar_nem_mudar(conn, tmp_path):
+    import shutil
+    import yaml
+    from app import cadastro_arquivos
+    from tests.conftest import CADASTRO_EXEMPLO
+    raiz = tmp_path / "cadastro"
+    shutil.copytree(CADASTRO_EXEMPLO, raiz)
+    arq = raiz / "contratos" / "obra-propria.yaml"
+    obra = yaml.safe_load(arq.read_text("utf-8"))
+    obra.update(cno=123, numero_processo=456)
+    next(i for i in obra["instrumentos"] if i["chave"] == "par-01")["numero"] = 12
+    arq.write_text(yaml.safe_dump(obra, allow_unicode=True), "utf-8")
+    cadastro_aplicar.aplicar(conn, 1, cadastro_arquivos.preparar(raiz))
+    r = cadastro_aplicar.aplicar(conn, 1, cadastro_arquivos.preparar(raiz))
+    assert [(k, r[k]["alterados"]) for k in ("contratos", "instrumentos")] == [("contratos", []), ("instrumentos", [])]
+
+
+@pytest.mark.parametrize("chave", ["par-01", "ap-reaj-01", "end-01", "ta-01"])
+def test_seguir_o_aviso_do_campo_sem_uso_num_termo_aplicado_nao_trava_o_cadastro(conn, tmp_path, chave):
+    """O validar manda tirar o campo que ninguem le: com o termo ja' aplicado, tirar (ou por) nao e' alterar o termo. O que
+    o sistema le continua travado."""
+    import shutil
+    import yaml
+    from app import cadastro_arquivos
+    from tests.conftest import CADASTRO_EXEMPLO
+    raiz = tmp_path / "cadastro"
+    shutil.copytree(CADASTRO_EXEMPLO, raiz)
+    arq = raiz / "contratos" / "obra-propria.yaml"
+    original = arq.read_text("utf-8")
+
+    def aplica(**mudanca):
+        obra = yaml.safe_load(original)
+        next(i for i in obra["instrumentos"] if i["chave"] == chave).update(mudanca)
+        arq.write_text(yaml.safe_dump(obra, allow_unicode=True), "utf-8")
+        cad = cadastro_arquivos.preparar(raiz)
+        return [a for a in cad["avisos"] if "não conhece" in a], cadastro_aplicar.aplicar(conn, 1, cad)["instrumentos"]["alterados"]
+    avisos, _ = aplica(anotacao="x")
+    assert len(avisos) == 1 and avisos[0].endswith("confira o nome ou tire do arquivo")
+    assert aplica() == ([], [])
+    assert aplica(anotacao="y")[1] == []
+    with pytest.raises(ValueError, match="já aplicado não pode ser alterado"):
+        aplica(data="2026-01-02")
+
+
+def test_numero_lido_errado_num_termo_aplicado_entre_aspas_como_foi_lido_nao_trava(conn, tmp_path):
+    """`012` sem aspas foi gravado como 10. O numero do reinicio aplicado nao muda: o aviso manda escrever \"10\"."""
+    import shutil
+    from app import cadastro_arquivos
+    from tests.conftest import CADASTRO_EXEMPLO
+    import yaml
+    raiz = tmp_path / "cadastro"
+    shutil.copytree(CADASTRO_EXEMPLO, raiz)
+    arq = raiz / "contratos" / "obra-propria.yaml"
+    obra = yaml.safe_load(arq.read_text("utf-8"))
+    termo = next(i for i in obra["instrumentos"] if i["chave"] == "rei-01")
+
+    def aplica(numero):
+        termo["numero"] = numero
+        arq.write_text(yaml.safe_dump(obra, allow_unicode=True), "utf-8")
+        cad = cadastro_arquivos.preparar(raiz)
+        return [a for a in cad["avisos"] if "sem aspas" in a], cadastro_aplicar.aplicar(conn, 1, cad)["instrumentos"]["alterados"]
+    (aviso,), _ = aplica(10)
+    assert aviso == ('Obra Própria: instrumentos[rei-01].numero: sem aspas no arquivo, foi lido como 10; confira e escreva entre '
+                     'aspas. Se o termo já foi aplicado, escreva "10", como foi lido: o número gravado não muda')
+    assert aplica("10") == ([], [])
+
+
 def test_correcao_com_numero_inteiro_e_gravada(conn):
     # `numero: 3`, sem aspas: a correcao compara o numero como texto com o que o banco guarda
     original = _contrato()["valor_original_centavos"]
@@ -3262,6 +3375,25 @@ def test_termo_misto_certo_lancado_sem_corrige_sai_uma_vez_na_carta(conn):
     assert "'tas': 1," in repr(ficha_obra.da_obra(conn, 1))
 
 
+@pytest.mark.parametrize("errada", ["reajuste", "execucao"])
+def test_termo_misto_lancado_de_novo_com_a_natureza_certa_sai_uma_vez_quando_o_valor_do_errado_e_anulado(conn, errada):
+    """Sem `corrige`, o acrescimo e o reajuste do mesmo termo sao dois lancamentos. O que teve o valor anulado nao e'
+    nenhum dos dois: era o mesmo termo, digitado com a natureza trocada."""
+    from app import cronograma
+    certa = {"reajuste": "execucao", "execucao": "reajuste"}[errada]
+    errado = {**MISTO_1, "natureza": errada, "nova_execucao_fim": "2028-03-30"}
+    certo = {**MISTO_1, "chave": "ta-1-ret", "natureza": certa, "delta_valor_centavos": 5_01}
+    zero = {**VALOR_1, "chave": "ta-1-zero", "natureza": errada, "data": "2026-11-20", "delta_valor_centavos": 0}
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo]))
+    assert len(_carta(conn)) == 2                                     # os dois valores contam: nao se sabe
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo, zero]))
+    assert _carta(conn) == ["O 1º termo aditivo n.º 019/2024/01/01 foi assinado em 10/07/2026, com término da execução em "
+                            "30/03/2027 e da vigência em 28/06/2027."]
+    assert len(cronograma.curva_comparativa(conn, 1)["aditivos"]) == 1
+    termo, = contratos_mod.termos_que_valem(conn, 1)
+    assert (termo["natureza"], termo["delta_valor_centavos"], termo["nova_execucao_fim"]) == (certa, 5_01, "2027-03-30")
+
+
 def test_termo_misto_lancado_sem_corrige_com_a_data_errada_tem_saida(conn):
     errado = {**MISTO_1, "data": "2026-09-10", "nova_execucao_fim": "2028-03-30", "nova_vigencia_fim": "2028-06-28"}
     certo = {**MISTO_1, "chave": "ta-1-ret", "delta_valor_centavos": 5_01}
@@ -3307,6 +3439,53 @@ def test_correcao_sem_numero_e_so_o_termo_que_ela_corrige_diretamente(conn, veze
     assert _carta(conn) == [CARTA_3, "O 4º termo aditivo n.º 019/2024/01/04 foi assinado em 15/09/2026, com término da "
                                      f"execução em {dia}."]
     assert prazos.situacao(conn, 1, datetime.date(2026, 12, 26))["pedido"] is None        # o 4º atendeu o pedido
+
+
+def test_termo_sem_numero_corrigido_com_o_numero_e_um_termo_so_na_carta(conn):
+    from app import ficha_obra
+    original = {**MISTO_1, "numero": None, "nova_execucao_fim": "2028-03-30"}
+    certo = {**PRAZO_1, "data": MISTO_1["data"], "nova_execucao_fim": "2027-03-30", "nova_vigencia_fim": None}
+    cadastro_aplicar.aplicar(conn, 1, _inst([original, certo]))
+    assert _carta(conn) == ["O 1º termo aditivo n.º 019/2024/01/01 foi assinado em 10/07/2026, com término da execução em "
+                            "30/03/2027 e da vigência em 28/06/2027."]
+    assert "'tas': 1," in repr(ficha_obra.da_obra(conn, 1))
+
+
+def test_termo_seguinte_com_numero_nao_vira_o_acerto_sem_numero_que_ele_retifica(conn):
+    """O 4º retifica o 3º pelo acerto dele, lancado sem numero: o acerto ja' e' o 3º, e o 4º continua sendo outro termo.
+    O mesmo com o 5º, que entrou sem numero, foi acertado com o numero dele e e' retificado pelo 6º."""
+    acerto = {**TA_3, "chave": "ta-3-a", "corrige": "ta-3", "numero": None, "delta_valor_centavos": 5_01}
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, acerto, {**TA_4, "corrige": "ta-3-a"}]))
+    assert len(_carta(conn)) == 2 and _carta(conn)[0] == CARTA_3
+    com_numero = {**VALOR_1, "chave": "ta-5-a", "corrige": "ta-5", "numero": "019/2024/01/05", "data": "2026-10-10"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([
+        TA_3, acerto, {**TA_4, "corrige": "ta-3-a"}, {**TA_3, "chave": "ta-5", "numero": None, "data": "2026-10-10"}, com_numero,
+        {**TA_4, "chave": "ta-6", "corrige": "ta-5", "numero": "019/2024/01/06", "data": "2026-11-15"}]))
+    assert [t["numero"] for t in contratos_mod.termos_que_valem(conn, 1)] == [f"019/2024/01/0{n}" for n in (3, 4, 5, 6)]
+
+
+def test_termo_seguinte_com_numero_nao_engole_o_termo_sem_numero_que_ele_retifica(conn):
+    """O 3º entrou sem numero e o 4º, assinado depois, retifica o 3º: a carta cita os dois, cada um com a data dele, e o
+    pedido de prazo que o 4º atendeu continua atendido. Escrever o numero no 3º, ja' aplicado, acerta a carta."""
+    import datetime
+    from app import prazos
+    tres, quatro = {**TA_3, "numero": None}, {**TA_4, "corrige": "ta-3"}
+    pedido = {"pleitos_anteriores": [_pedido("prazo", "2026-08-20")]}
+    carta_4 = "O 4º termo aditivo n.º 019/2024/01/04 foi assinado em 15/09/2026, com término da execução em 30/05/2027."
+    cadastro_aplicar.aplicar(conn, 1, _inst([tres, quatro], **pedido))
+    assert _carta(conn) == [CARTA_3.replace("3º", "1º").replace("019/2024/01/03", "s/n"), carta_4]
+    assert prazos.situacao(conn, 1, datetime.date(2026, 12, 26))["pedido"] is None
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, quatro], **pedido))
+    assert _carta(conn) == [CARTA_3, carta_4]
+
+
+def test_termo_seguinte_entra_depois_do_acerto_sem_numero_do_anterior(conn):
+    tres = {**TA_3, "numero": None}
+    acerto = {**TA_4, "chave": "ta-3-a", "numero": None, "data": TA_3["data"], "nova_execucao_fim": "2027-04-30"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([tres, acerto]))
+    cadastro_aplicar.aplicar(conn, 1, _inst([tres, acerto, TA_4]))
+    assert [t["data_assinatura"] for t in contratos_mod.termos_que_valem(conn, 1)] == ["2026-07-10", "2026-09-15"]
+    assert contratos_mod.vigente(conn, 1)["execucao_fim_vigente"] == "2027-05-30"
 
 
 @pytest.mark.parametrize("numero", [None, "019/2024/01/03"])

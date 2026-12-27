@@ -146,7 +146,10 @@ def gravar(arquivo: UploadFile = File(...),
         em_outro = documentos.mesmo_pdf_em_outro_lugar(conn, dados, sha)
         tirada_de = documentos.lugares(conn, [i for i in revogar if i in em_outro])
     except ValueError as v:
-        raise HTTPException(409, str(v))
+        cid = documentos.devolver_arquivo(conn, usuario["id"], dados, sha, pdf)
+        if cid is None:
+            raise HTTPException(409, str(v))
+        return _salva(conn, cid, dados, sha, ocr, False, [])
     _, sha = arquivos.gravar_bytes("certidoes", pdf, "pdf")
     try:
         cid = documentos.gravar_certidao(conn, usuario["id"], dados, f"certidoes/{sha}.pdf", sha,
@@ -154,9 +157,13 @@ def gravar(arquivo: UploadFile = File(...),
                                          trocar_pdf=trocar_pdf)
     except ValueError as v:
         raise HTTPException(409 if "já está cadastrad" in str(v) else 422, str(v))
+    return _salva(conn, cid, dados, sha, ocr, lido is not None, tirada_de)
+
+
+def _salva(conn, cid: int, dados: dict, sha: str, ocr: bool, corrigido: bool, tirada_de: list[str]) -> dict:
     # a que ja' estava gravada igual (a correcao ou a troca so' tirou outra) segue com a leitura dela
     leitura = conn.execute("SELECT leitura FROM certidoes WHERE id=?", (cid,)).fetchone()[0]
-    return {"id": cid, "leitura": leitura, "ocr": ocr, "corrigido": lido is not None, "tirada_de": tirada_de,
+    return {"id": cid, "leitura": leitura, "ocr": ocr, "corrigido": corrigido, "tirada_de": tirada_de,
             "vale_outra": documentos.aviso_na_frente(conn, dados, sha),
             **{k: v for k, v in dados.items() if k != "evidencia"}}
 

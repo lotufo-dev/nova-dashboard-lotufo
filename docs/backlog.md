@@ -7,7 +7,6 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
-- 2026-12-26 Pleito anterior tirado do arquivo do contrato (`cadastro_aplicar._pleitos_anteriores`): continua no banco como enviado e cala o aviso de pleito não enviado, e o `aplicar` diz que nada mudou. Falta, no mínimo, avisar no `aplicar`, como já se faz com o fiscal.
 - 2026-12-26 Código invisível da montagem (`carta.marca_da_montagem`, `assinatura._MARCA`): ainda não foi visto num PDF devolvido pelo DocuSign de verdade. Conferir no primeiro assinado depois do deploy; se o DocuSign não o guardar, toda carta certa aparece como divergente (aviso, não trava), e a âncora `#ass-diretoria#` serve de testemunha para só acusar quando ela veio e o código não.
 - 2026-12-26 Período corrigido na revisão da planilha (`medicao_planilhas._anterior`): a medição seguinte ainda é sugerida pelo período congelado da anterior, e o reajuste atrasado já registrado segue com o período de antes, sem aviso.
 - 2026-12-26 Tratamento do fiscal corrigido no cadastro (Senhor para Senhora): "Montar de novo" na mesma medição ainda traz o vocativo da carta anterior; a medição seguinte já sai certa (`cartas_medicao.estado`).

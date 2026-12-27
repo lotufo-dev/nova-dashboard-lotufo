@@ -75,6 +75,20 @@ describe("a página da obra no kit", () => {
     expect(within(alerta).getByRole("link", { name: "Voltar para Obras" }).getAttribute("href")).toBe("/obras");
   });
 
+  it("os avisos são os da obra, com os que põem o selo na lista de Obras, também para a diretoria", async () => {
+    const aviso = { tipo: "reajuste_pleito", nivel: "acao", mensagem: "reajuste de 2026 não pedido", contrato_id: 7, obra: "082/2025 · Ponte do Rio Exemplo",
+      data: "2026-06-01", publico: ["operacao"], quem_age: "lotufo", destino: { tela: "contrato", id: 7, aba: "reajuste" } };
+    window.history.replaceState(null, "", "/obras/7");
+    api.mockImplementation(async (c: string) => {
+      if (c === "/api/contratos/7/cabecalho") return CAB;
+      if (c === "/api/inicio?contrato_id=7") return { avisos: [aviso] };
+      throw new Error(`sem dado: ${c}`);
+    });
+    render(<ProvedorMensagens><Pagina perfil="diretoria" /></ProvedorMensagens>);
+    await screen.findByText("reajuste de 2026 não pedido");
+    expect(screen.queryByText("Nenhum aviso.")).toBeNull();
+  });
+
   it("a falha de leitura mostra Tentar de novo", async () => {
     abrir("/obras/7", new Error("falhou"));
     expect(await screen.findByText("Não foi possível abrir a obra")).toBeTruthy();

@@ -627,6 +627,24 @@ describe("Envio da nota no kit", () => {
     expect(corpo).not.toHaveProperty("justificativa");
   });
 
+  it("a certidão que ficou por salvar na janela do anexo volta por Reabrir a fila, o botão que existe neste passo", async () => {
+    const comVencida: Envio = { ...ENVIO, itens: [{ chave: "certidoes:alfa", rotulo: "Certidões Alfa (5)", estado: "vencida", entidade_id: 1 }] };
+    responder(det({ envio: comVencida, pendencias: [], vencidas: [], certidoes: ["1:cnd_federal"],
+      certidoes_oferecidas: [{ chave: "1:cnd_federal", entidade_id: 1, entidade: "Construtora Alfa Ltda", tipo: "cnd_federal", rotulo: "CND Federal",
+        exigida: true, situacao: "vencida", certidao_id: 11, emissao: "2026-05-20", validade: "2026-11-20", marcada: true }] }));
+    apiForm.mockResolvedValue({ ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." });
+    montar({ envios: [comVencida] });
+    fireEvent.change(await screen.findByLabelText("Escolher PDFs para anexar"), { target: { files: [new File(["%PDF"], "foto.pdf", { type: "application/pdf" })] } });
+    const janela = () => within(screen.getByRole("dialog", { name: "Anexar PDF" }));
+    await janela().findByText("Digite os dados");
+    fireEvent.click(janela().getAllByRole("button", { name: "Fechar" })[0]);
+    expect(screen.getByText("Ficou 1 arquivo não salvo.")).toBeTruthy();
+    expect(screen.queryByText(/O botão Anexar PDF/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reabrir a fila" }));
+    expect(janela().getByRole("article", { name: "foto.pdf" })).toBeTruthy();
+    expect(screen.queryByText("Ficou 1 arquivo não salvo.")).toBeNull();
+  });
+
   it("issue #1031: a FRC sem a assinada mostra o mesmo selo \"não anexada\" da regularidade", async () => {
     const semAssinada: Envio = { ...ENVIO, itens: [ENVIO.itens[0],
       { chave: "frc:10", rotulo: "FRC assinada · 12ª Medição", estado: "falta", acao: "anexar_frc", medicao_id: 10 }] };

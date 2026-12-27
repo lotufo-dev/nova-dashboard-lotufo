@@ -327,7 +327,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "contrato.encerramento": "Obra em encerramento", "cronograma.nova_versao": "Nova versão do cronograma",
   "certidao.marcar_estado": "Situação da certidão alterada", "certidao_tipo.criar": "Tipo de certidão criado",
   "certidao.registrar": "Certidão registrada", "certidao.nao_se_aplica": "Certidão marcada como não se aplica",
-  "certidao.correcao_manual": "Certidão corrigida à mão",
+  "certidao.correcao_manual": "Certidão corrigida à mão", "certidao.arquivo_de_volta": "PDF da certidão guardado de novo",
   "regularidade.registrar": "Regularidade registrada", "regularidade.competencia_corrigida": "Competência da regularidade corrigida",
   "entidade.criar": "Entidade criada", "entidade.coligada_rm": "Coligada do RM da entidade", "entidade.desativar": "Entidade desativada",
   "correio.envio": "E-mail enviado", "correio.assinatura": "Assinatura de e-mail gravada", "correio.conta_conectada": "Conta Microsoft conectada",

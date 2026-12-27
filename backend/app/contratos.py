@@ -104,9 +104,9 @@ def aditivos_que_valem(conn: sqlite3.Connection, contrato_id: int, corretor: dic
 
 def termos_que_valem(conn: sqlite3.Connection, contrato_id: int) -> list[dict]:
     """Um item por termo assinado, para quem conta ou cita os termos (a carta de prazo, a curva, a contagem da obra). A
-    correcao com o mesmo numero, ou sem numero, e' o mesmo termo lancado de novo (`correcao_aditivo.mesmo_termo`; e o
-    misto repetido sem `corrige`, `correcao_aditivo.agrupar`): os dois viram um item so', com os dados da correcao e,
-    do corrigido, os campos que ela nao trouxe. A data de assinatura e' uma so', a de `correcao_aditivo.que_descreve`,
+    correcao com o mesmo numero, ou sem numero (nela, ou no corrigido da mesma data), e' o mesmo termo lancado de novo
+    (`correcao_aditivo._relancados`; e o misto repetido sem `corrige`, `correcao_aditivo.agrupar`): os dois viram um item
+    so', com os dados da correcao e, do corrigido, os campos que ela nao trouxe. A data de assinatura e' uma so', a de `correcao_aditivo.que_descreve`,
     e a ordem e' a dela. A correcao com numero proprio e' outro termo, e os dois ficam.
 
     `ids` e `chaves`: as linhas que formam o termo. `de_prazo`: trouxe alguma data, ainda que outro termo a tenha
@@ -140,7 +140,8 @@ def _termos(linhas: list[dict]) -> list[dict]:
         t["anulado"] = not sobrou and any(correcao_aditivo.anula_valor(x) and not x["corrigido"] for x in juntos)
         t["substituido"] = not sobrou and not t["anulado"] and any(x["trazia"] for x in juntos)
         termos.append(t)
-    return sorted(termos, key=lambda t: (t["data_assinatura"] or "", t["id"]))
+    # no mesmo dia, a ordem e' a do primeiro lancamento de cada termo: corrigir o 1º depois do 2º nao o passa na frente
+    return sorted(termos, key=lambda t: (t["data_assinatura"] or "", min(t["ids"])))
 
 
 def vigente(conn: sqlite3.Connection, contrato_id: int, corretor: dict | None = None) -> dict:

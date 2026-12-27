@@ -207,6 +207,19 @@ describe("Ofício", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("o Desfazer recusado porque o e-mail do ofício está saindo: o cartão se lê de novo, e o aviso do envio retido aparece", async () => {
+    const reservado = new ApiErro(409, "O envio deste documento já começou.", { mensagem: "O envio deste documento já começou.", codigo: "ENVIO_RESERVADO",
+      reservado_em: null, reservado_por_nome: "Engenharia", liberavel_a_partir_de: null });
+    const { aoMudar, rerender } = await removido(() => Promise.reject(reservado), async () => ({ ...COM_ANEXO, anexos: [] }));
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("O envio deste documento já começou.");
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    const reserva = { tabela: "pleitos" as const, id: 4, envio_reservado_em: "2026-12-26 14:05:00", reservado_por: "Engenharia" };
+    rerender(<ProvedorMensagens><CartaoPleito p={{ ...COM_ANEXO, anexos: [], exigidos: [{ tipo: "cronograma", rotulo: "Cronograma" }], reserva }} podeEditar aoMudar={aoMudar} /></ProvedorMensagens>);
+    expect(screen.getByRole("button", { name: "Liberar o envio" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("O envio deste documento já começou.");
+  });
+
   it.each([[0, "Sem conexão com o servidor.", 1], [409, "O prazo para desfazer passou", 0]])(
     "com a pessoa em outra aba, o Desfazer que falha (%s) diz no canto de que anexo e ofício é", async (status, motivo, botoes) => {
       const { rerender } = await removido(() => Promise.reject(new ApiErro(status, motivo)), async () => ({ ...COM_ANEXO, anexos: [] }));

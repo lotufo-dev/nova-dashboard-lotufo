@@ -83,6 +83,28 @@ def test_fila_do_inicio_da_diretoria_nao_traz_a_pendencia_de_cadastro(client_adm
     assert client_admin.get("/api/admin/pendencias-cadastro").status_code == 403
 
 
+@pytest.mark.parametrize("perfil", ["diretoria", "engenharia"])
+def test_a_pagina_da_obra_traz_os_avisos_que_poem_o_selo_na_lista_de_obras(client_admin, perfil):
+    """A lista marcava a obra com "Ação" (o reajuste que ninguem pediu), e a pagina dela dizia "Nenhum aviso" para a
+    diretoria. A fila geral do perfil continua com o recorte dela."""
+    from app import auth, db
+    cid = _obra_reajuste("Obra R", "099/2024")
+    outra = _obra_reajuste("Obra S", "098/2024")
+    c = db.get_conn()
+    auth.criar_usuario(c, "Pessoa", "pessoa@lotufo.com", "senha-forte-123", perfil)
+    c.close()
+    r = client_admin.post("/api/auth/login", json={"email": "pessoa@lotufo.com", "senha": "senha-forte-123"})
+    client_admin.cookies.set("sessao", r.cookies.get("sessao") or client_admin.cookies.get("sessao"))
+    def chave(a):
+        return a["tipo"], a["nivel"], a["mensagem"]
+    do_selo = {chave(a) for a in client_admin.get("/api/diretoria").json()["avisos"] if a["contrato_id"] == cid}
+    da_pagina = client_admin.get(f"/api/inicio?contrato_id={cid}").json()["avisos"]
+    assert "reajuste_pleito" in {t for t, _, _ in do_selo}
+    assert do_selo <= {chave(a) for a in da_pagina} and {a["contrato_id"] for a in da_pagina} == {cid}
+    geral = client_admin.get("/api/inicio").json()["avisos"]
+    assert ("reajuste_pleito" in {a["tipo"] for a in geral}) is (perfil == "engenharia") and outra != cid
+
+
 def test_dados_da_obra_e_404(client_admin):
     cid = _obra(client_admin)
     assert client_admin.get(f"/api/contratos/{cid}/cabecalho").json()["status"] == "ativo"

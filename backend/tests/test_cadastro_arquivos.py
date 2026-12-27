@@ -17,6 +17,9 @@ CONTRATO = {"nome_curto": "MT-402", "numero_instrumento": "019/2024/00/00-SINFRA
                               "delta_valor": "3.236.067,18", "objeto": "Carga inicial"}]}
 
 
+FISCAL = {"nome": "Fiscal de Exemplo", "email": "fiscal@orgao-a.exemplo.com.br", "desde": "2026-01-01"}
+
+
 def _escrever(raiz, orgaos=None, entidades=None, contratos=None):
     (raiz / "contratos").mkdir(parents=True, exist_ok=True)
     (raiz / "orgaos.yaml").write_text(yaml.safe_dump(orgaos or [ORGAO], allow_unicode=True), "utf-8")
@@ -290,6 +293,80 @@ def test_emails_faturamento_da_entidade_normalizados(tmp_path):
     assert next(e for e in cad["entidades"] if e["chave"] == "rivoli")["emails_faturamento"] == ["adm@zeta.exemplo.com.br"]
     assert cad["entidades"][0]["emails_faturamento"] == []
     assert cad["geral"] is None and cad["espelho"] == []
+
+
+@pytest.mark.parametrize("valor", ["90", "90 dias", True, -5])
+@pytest.mark.parametrize("campo", ["folga_vigencia_dias", "limite_mb_por_documento"])
+def test_numero_do_orgao_que_nao_e_numero_e_recusado(tmp_path, campo, valor):
+    """O texto "90" passava, e a lista de obras, os avisos e o envio da nota davam erro para todos."""
+    assert any(e.startswith(f"orgaos.yaml[0]: {campo}: use um número") for e in _erros(_escrever(tmp_path, orgaos=[{**ORGAO, campo: valor}])))
+    for certo in (90, None):
+        assert ca.preparar(_escrever(tmp_path, orgaos=[{**ORGAO, campo: certo}]))["orgaos"][0]["regras"][campo] == certo
+
+
+@pytest.mark.parametrize("campo", ["destinatarios_extras", "protocolo_para", "protocolo_assinados_para", "protocolo_copia"])
+def test_email_fora_de_lista_ou_invalido_e_recusado_na_obra_e_no_orgao(tmp_path, campo):
+    """Sem colchetes, o endereco virava uma letra por destinatario."""
+    def pasta(valor):
+        if campo == "destinatarios_extras":
+            return _escrever(tmp_path, contratos=[{**CONTRATO, campo: valor}])
+        return _escrever(tmp_path, orgaos=[{**ORGAO, campo: valor}])
+    assert any(f"{campo}: use uma lista de e-mails" in e for e in _erros(pasta("supervisora@exemplo.com.br")))
+    assert any(f"{campo}: e-mail inválido: 'supervisora'" in e for e in _erros(pasta(["supervisora"])))
+    for certo in (["Supervisora@exemplo.com.br"], [], None):
+        assert ca.preparar(pasta(certo))["avisos"] == []
+
+
+@pytest.mark.parametrize("campo", ["{periodo}", "{competencia", "{0}", "{medicao.x}"])
+def test_assunto_do_espelho_com_campo_que_o_envio_nao_preenche_e_recusado(tmp_path, campo):
+    """Passava no validar, e nenhuma obra conseguia mais abrir o envio do espelho ao faturamento."""
+    raiz = _escrever(tmp_path)
+    (raiz / "geral.yaml").write_text(GERAL, encoding="utf-8")
+    assert ca.preparar(raiz)["geral"]
+    (raiz / "geral.yaml").write_text(GERAL.replace("{competencia}", campo), encoding="utf-8")
+    assert _erros(raiz) == ["geral.yaml: faturamento.assunto: use só os campos {medicao}, {competencia}, {obra} e {instrumento}"]
+
+
+def test_numero_de_documento_sem_aspas_e_guardado_como_texto_com_aviso(tmp_path):
+    """Sem aspas, `012` chega do YAML como 10: o validar mostra o que leu e pede as aspas."""
+    raiz = _escrever(tmp_path, contratos=[{**CONTRATO, "cno": 123, "numero_processo": 456, "centro_custo_rm": 9.001, "fiscais": [FISCAL], "instrumentos": [
+        {"chave": "par-1", "tipo": "paralisacao", "data": "2026-05-04", "numero": "012"}]}])
+    arq = raiz / "contratos" / "mt-402.yaml"
+    arq.write_text(arq.read_text("utf-8").replace("numero: '012'", "numero: 012"), "utf-8")
+    cad = ca.preparar(raiz)
+    c = cad["contratos"][0]
+    assert (c["cno"], c["numero_processo"], c["centro_custo_rm"], c["instrumentos"][0]["numero"]) == ("123", "456", "9.001", "10")
+    ja = '. Se o termo já foi aplicado, escreva "10", como foi lido: o número gravado não muda'
+    assert cad["avisos"] == [f"MT-402: {campo}: sem aspas no arquivo, foi lido como {lido}; confira e escreva entre aspas{mais}"
+                             for campo, lido, mais in (("cno", "123", ""), ("numero_processo", "456", ""),
+                                                       ("centro_custo_rm", "9.001", ""), ("instrumentos[par-1].numero", "10", ja))]
+
+
+def test_campo_que_o_sistema_nao_conhece_avisa_e_diz_qual_parece(tmp_path):
+    """Uma letra errada no nome do campo apagava o fim da execucao, e o aviso de prazo sumia junto. So' avisa: recusar
+    pararia o cadastro que ja' tem um campo sem uso."""
+    obra = {**{k: v for k, v in CONTRATO.items() if k != "execucao_fim"}, "execucao_fin": "2026-08-28", "observacao": "x",
+            "fiscais": [FISCAL], "instrumentos": [
+                {"chave": "ap-1", "tipo": "apostilamento_prazo", "data": "2026-05-04", "nova_execucao": "2027-03-29",
+                 "nova_vigencia_fim": "2027-06-27"},
+                {"chave": "end-1", "tipo": "endosso_garantia", "data": "2026-05-10", "referente": "ap-1", "marco": "provisorio"}]}
+    orgao = {**{k: v for k, v in ORGAO.items() if k != "protocolo_para"}, "protocolo_pra": ["a@orgao-a.exemplo.com.br"],
+             "separa_reajuste": True, "junta_naturezas": False}
+    avisos = ca.preparar(_escrever(tmp_path, orgaos=[orgao], contratos=[obra]))["avisos"]
+    nao_usa = "o sistema não conhece este campo e não usa o que está nele"
+    assert avisos == [
+        f"orgaos.yaml[sinfra-suef1]: protocolo_pra: {nao_usa}; confira se é protocolo_para",
+        f"orgaos.yaml[sinfra-suef1]: separa_reajuste: {nao_usa}; quem junta ou separa o reajuste é junta_naturezas (true ou false)",
+        f"MT-402: execucao_fin: {nao_usa}; confira se é execucao_fim",
+        f"MT-402: observacao: {nao_usa}; confira o nome ou tire do arquivo",
+        f"MT-402: instrumentos[ap-1]: nova_execucao: {nao_usa}; confira se é nova_execucao_fim. Se o aplicar recusar a "
+        "troca num termo já aplicado, tire o campo e registre o certo num instrumento novo com `corrige`",
+        f"MT-402: instrumentos[end-1]: marco: {nao_usa}; confira o nome ou tire do arquivo"]
+
+
+def test_cadastro_de_exemplo_so_tem_campo_que_o_sistema_usa():
+    from tests.conftest import CADASTRO_EXEMPLO
+    assert [a for a in ca.preparar(CADASTRO_EXEMPLO)["avisos"] if "não conhece" in a] == []
 
 
 def test_copia_extras_do_contrato_normalizada_e_validada(tmp_path):
@@ -1743,6 +1820,35 @@ def test_dois_lancamentos_do_mesmo_termo_sem_corrige_avisam_que_os_valores_somam
         return [a for a in cad["avisos"] if "ta-03" in a]
     assert ["ta-03 e ta-03-ret" in a and "os valores somam" in a for a in avisos(ta, certo)] == [True]
     assert avisos(ta, {**certo, "corrige": "ta-03"}) == avisos(ta, certo, zero) == []
+
+
+def test_termo_com_numero_que_corrige_um_sem_numero_de_outra_data_pede_o_numero_do_antigo(tmp_path):
+    tres = {"chave": "ta-03", "tipo": "aditivo_prazo", "data": "2026-07-10", "nova_execucao_fim": "2027-03-30"}
+    quatro = {**tres, "chave": "ta-04", "data": "2026-09-15", "numero": "TA 4", "corrige": "ta-03", "nova_execucao_fim": "2027-05-30"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "ta-03" in a]
+    assert avisos(tres, quatro) == [
+        "MT-402: ta-04 corrige ta-03, que está sem número e tem outra data de assinatura: contam como dois termos. Escreva no "
+        "arquivo o número de ta-03, mesmo já aplicado; se os dois são o mesmo termo, é o número de ta-04"]
+    # com a mesma data e' o numero que faltava; com o numero escrito no antigo, sao dois termos
+    assert avisos(tres, {**quatro, "data": tres["data"]}) == avisos({**tres, "numero": "TA 3"}, quatro) == []
+
+
+def test_dois_lancamentos_do_mesmo_termo_com_naturezas_diferentes_e_prazo_avisam_para_usar_corrige(tmp_path):
+    ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",
+          "natureza": "reajuste", "nova_execucao_fim": "2027-06-30"}
+    certo = {**ta, "chave": "ta-03-ret", "natureza": "execucao"}
+    zero = {**ta, "chave": "ta-03-zero", "tipo": "aditivo_valor", "corrige": "ta-03", "delta_valor": "0,00"}
+    del zero["nova_execucao_fim"]
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "ta-03" in a]
+    assert ["ta-03 e ta-03-ret" in a and "saem duas vezes na carta" in a and "`corrige`" in a for a in avisos(ta, certo)] == [True]
+    # com `corrige`, com o valor do errado anulado, ou com o prazo num so', nao ha' o que avisar
+    assert avisos(ta, {**certo, "corrige": "ta-03"}) == avisos(ta, certo, zero) == []
+    so_valor = {**{k: v for k, v in certo.items() if k != "nova_execucao_fim"}, "tipo": "aditivo_valor"}
+    assert avisos(ta, so_valor) == []
 
 
 @pytest.mark.parametrize("inteira", [True, False])

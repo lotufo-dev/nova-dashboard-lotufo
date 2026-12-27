@@ -582,18 +582,38 @@ def _e_lista(itens: list[str]) -> str:
     return itens[0] if len(itens) == 1 else ", ".join(itens[:-1]) + " e " + itens[-1]
 
 
-def com_outro_pdf(conn, dados: dict, sha256: str, digitada: bool) -> list[dict]:
-    """As vigentes da mesma certidao (empresa, tipo, emissao, validade) gravadas com outro arquivo: as digitadas, em que o
-    arquivo pode ser o errado, ou as outras (lidas do proprio PDF, ou gravadas antes de o sistema guardar a leitura)."""
-    return [dict(r) for r in conn.execute(
-        "SELECT id, nome_original FROM certidoes WHERE entidade_id=? AND tipo_id=? AND emissao=? AND validade=? AND sha256<>? "
-        f"AND estado='vigente' AND leitura IS {'' if digitada else 'NOT '}'manual' ORDER BY id",
+def _sem_arquivo(certidao) -> bool:
+    """O PDF desta certidao nao esta' mais na pasta de dados (numa volta de copia, por exemplo). A linha antiga, de fora
+    da pasta das certidoes, nunca teve arquivo ali."""
+    return certidao["arquivo"].startswith("certidoes/") and not arquivos.caminho_seguro(certidao["arquivo"]).is_file()
+
+
+def devolver_arquivo(conn, usuario_id: int, dados: dict, sha256: str, pdf: bytes) -> int | None:
+    """A certidao ja' salva igual, com este mesmo PDF, cujo arquivo sumiu da pasta: ele volta para la'. None quando nao ha'
+    arquivo a devolver (e a repetida e' recusada como sempre)."""
+    cid = linha_igual(conn, dados, sha256)
+    if cid is None or not _sem_arquivo(r := conn.execute("SELECT arquivo FROM certidoes WHERE id=?", (cid,)).fetchone()):
+        return None
+    arquivos.gravar_bytes("certidoes", pdf, "pdf")
+    with db.mutacao(conn):
+        auditoria.registrar(conn, usuario_id, "certidao.arquivo_de_volta", "certidao", cid, None, {"arquivo": r["arquivo"]})
+    return cid
+
+
+def com_outro_pdf(conn, dados: dict, sha256: str, troca: bool) -> list[dict]:
+    """As vigentes da mesma certidao (empresa, tipo, emissao, validade) gravadas com outro arquivo. `troca`: as que este pode
+    substituir, porque foram digitadas (o arquivo pode ser o errado) ou porque o arquivo delas sumiu da pasta; senao, as
+    outras (lidas do proprio PDF, ou gravadas antes de o sistema guardar a leitura). `sumiu`: o arquivo nao esta' la'."""
+    linhas = [{**dict(r), "sumiu": _sem_arquivo(r)} for r in conn.execute(
+        "SELECT id, nome_original, leitura, arquivo FROM certidoes WHERE entidade_id=? AND tipo_id=? AND emissao=? "
+        "AND validade=? AND sha256<>? AND estado='vigente' ORDER BY id",
         (dados["entidade_id"], dados["tipo_id"], dados["emissao"], dados["validade"], sha256.lower()))]
+    return [x for x in linhas if (x["leitura"] == "manual" or x["sumiu"]) == troca]
 
 
 def ja_lida(conn, dados: dict, sha256: str) -> int | None:
     """A mesma certidao ja' vale, lida de outro arquivo: o deste nao tem o que trocar."""
-    return next((x["id"] for x in com_outro_pdf(conn, dados, sha256, digitada=False)), None)
+    return next((x["id"] for x in com_outro_pdf(conn, dados, sha256, troca=False)), None)
 
 
 def ja_guardada(conn, dados: dict, sha256: str) -> int | None:
@@ -613,7 +633,7 @@ def na_frente(conn, dados: dict, sha256: str) -> dict | None:
     vale = situacao(conn, dados["entidade_id"], tipo, tempo.hoje_local(), vencida_mais_recente=True)["certidao"]
     if vale is None or vale["sha256"] == sha256.lower():
         return None
-    return None if vale["id"] in [x["id"] for x in com_outro_pdf(conn, dados, sha256, digitada=False)] else vale
+    return None if vale["id"] in [x["id"] for x in com_outro_pdf(conn, dados, sha256, troca=False)] else vale
 
 
 def _pode_ser_o_pdf_errado(vale: dict, dados: dict) -> bool:
@@ -635,10 +655,10 @@ def aviso_na_frente(conn, dados: dict, sha256: str) -> str | None:
 
 
 def trocadas(conn, dados: dict, sha256: str) -> list[int]:
-    """As vigentes que o Trocar o PDF revoga, sempre digitadas: a mesma certidao com outro arquivo ou, quando esta ja'
+    """As vigentes que o Trocar o PDF revoga, digitadas ou sem o arquivo: a mesma certidao com outro arquivo ou, quando esta ja'
     esta' guardada (`ja_guardada`), a que vale no lugar dela (`aviso_na_frente`)."""
     if ja_guardada(conn, dados, sha256) is None:
-        return [x["id"] for x in com_outro_pdf(conn, dados, sha256, digitada=True)]
+        return [x["id"] for x in com_outro_pdf(conn, dados, sha256, troca=True)]
     vale = na_frente(conn, dados, sha256)
     return [vale["id"]] if vale and _pode_ser_o_pdf_errado(vale, dados) else []
 
@@ -657,7 +677,7 @@ def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: b
 
     A mesma certidao digitada com outro arquivo (que pode ser o PDF errado) so' entra se a pessoa disser que troca o PDF
     (`trocar_pdf`): quem grava revoga as de `trocadas`. A que o sistema leu do proprio PDF nao se troca: o arquivo dela e' o
-    certo, e a carta ja' assinada que a leva continua valendo. Corrigir so' tira este PDF de onde ele estava, e Trocar o
+    certo, e a carta ja' assinada que a leva continua valendo; a nao ser que o arquivo tenha sumido da pasta. Corrigir so' tira este PDF de onde ele estava, e Trocar o
     PDF so' tira a digitada que vale no lugar dela."""
     aqui = mesmo_pdf_vigente(conn, dados, sha256)
     em_outro = mesmo_pdf_em_outro_lugar(conn, dados, sha256)
@@ -677,10 +697,12 @@ def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: b
                          + (f". {aviso}" if aviso else "")
                          + (f". Este PDF também vale como certidão de {_e_lista(lugares(conn, tirar))}: se lá foi engano, "
                             "use Corrigir para tirá-lo de lá" if tirar else ""))
-    digitadas = com_outro_pdf(conn, dados, sha256, digitada=True)
-    if digitadas and not trocar_pdf:
-        raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])}) com outro arquivo"
-                         f"{_entre_parenteses(digitadas[-1]['nome_original'])}. Para guardar este no lugar dele, use "
+    outras = com_outro_pdf(conn, dados, sha256, troca=True)
+    if outras and not trocar_pdf:
+        nome = _entre_parenteses(outras[-1]["nome_original"])
+        raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})"
+                         + (f", mas o arquivo dela{nome} não está mais na pasta do sistema" if outras[-1]["sumiu"]
+                            else f" com outro arquivo{nome}") + ". Para guardar este no lugar dele, use "
                          "Trocar o PDF")
     if corrige:
         return aqui or em_outro
