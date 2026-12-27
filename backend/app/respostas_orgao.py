@@ -1226,30 +1226,31 @@ def arquivo_da_resposta(conn, medicao_id: int, arquivo_id: int) -> dict | None:
 
 
 def classificar(conn, usuario_id: int, medicao_id: int, resposta_id: int, classificacao: str, texto: str | None,
-                arquivo: tuple[str, bytes, str] | None) -> dict:
+                arquivo: tuple[str, bytes, str] | None, sem_arquivo: bool = False) -> dict:
     """Grava a classificacao da resposta (a ultima vale; cada troca fica na auditoria). "Outros" pede texto ou
     arquivo e guarda os dois; nas outras escolhas texto e arquivo sao recusados (o clique e' a classificacao).
+    Corrigir o proprio "Outros" sem arquivo novo mantem o documento que ele tem; `sem_arquivo`: a pessoa o tirou.
     LookupError: a resposta nao aparece nesta medicao. ValueError: escolha ou texto invalido."""
     if classificacao not in CLASSIFICACOES:
         raise ValueError("classificação desconhecida")
     texto = (texto or "").strip() or None
     if texto and len(texto) > TEXTO_MAX:
         raise ValueError(f"o texto passa de {TEXTO_MAX} caracteres")
-    if classificacao == "outros":
-        if not texto and arquivo is None:
-            raise ValueError("em Outros, escreva o que o órgão disse ou anexe o documento")
-    elif texto or arquivo is not None:
+    if classificacao != "outros" and (texto or arquivo is not None):
         raise ValueError("texto e arquivo só em Outros")
     gravado = arquivos.gravar_bytes("respostas", arquivo[1], arquivo[2]) if arquivo is not None else None
     with db.mutacao(conn):
-        antes = conn.execute(f"SELECT r.id, r.classificacao, r.classificacao_texto, e.tipo AS envio_tipo "
+        antes = conn.execute(f"SELECT r.id, r.classificacao, r.classificacao_texto, r.classificacao_arquivo_id, e.tipo AS envio_tipo "
                              "FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id "
                              f"WHERE r.id=? AND {_DA_MEDICAO}", (resposta_id, medicao_id, medicao_id)).fetchone()
         if antes is None:
             raise LookupError("Resposta não encontrada nesta medição")
         if antes["envio_tipo"] == ENVIO_DO_FATURAMENTO:     # #996: a resposta do faturamento fica no passo Notas
             raise ValueError("A resposta do faturamento não se classifica: a nota dela é validada no passo Notas")
-        arquivo_id = None
+        arquivo_id = (antes["classificacao_arquivo_id"] if classificacao == antes["classificacao"] == "outros" and not sem_arquivo
+                      else None)
+        if classificacao == "outros" and not texto and gravado is None and arquivo_id is None:
+            raise ValueError("em Outros, escreva o que o órgão disse ou anexe o documento")
         if gravado is not None:
             arquivo_id = conn.execute(
                 "INSERT INTO medicao_resposta_arquivos (resposta_id, nome, arquivo, sha256, tamanho, usuario_id) "
@@ -1259,8 +1260,9 @@ def classificar(conn, usuario_id: int, medicao_id: int, resposta_id: int, classi
                      "classificada_em=datetime('now'), classificacao_arquivo_id=? WHERE id=?",
                      (classificacao, texto, usuario_id, arquivo_id, resposta_id))
         auditoria.registrar(conn, usuario_id, "medicao.resposta_classificada", "medicao", medicao_id,
-                            {"classificacao": antes["classificacao"], "texto": antes["classificacao_texto"]},
-                            {"resposta_id": resposta_id, "classificacao": classificacao, "texto": texto,
+                            {"classificacao": antes["classificacao"], "texto": antes["classificacao_texto"],
+                             "arquivo_id": antes["classificacao_arquivo_id"]},
+                            {"resposta_id": resposta_id, "classificacao": classificacao, "texto": texto, "arquivo_id": arquivo_id,
                              "medicoes": _medicoes_da_resposta(conn, resposta_id),
                              **({"arquivo": {"id": arquivo_id, "nome": arquivo[0][:200], "sha256": gravado[1]}}
                                 if gravado else {})})

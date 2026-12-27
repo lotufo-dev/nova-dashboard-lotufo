@@ -187,3 +187,18 @@ def test_voltar_a_outros_nao_traz_os_documentos_da_classificacao_anterior(api, t
     assert _classificar(cl, mid, rid, "aprovou").json()["arquivos"] == []
     assert _classificar(cl, mid, rid, "outros", texto="Reunião marcada.").json()["arquivos"] == []
     assert _linha("SELECT COUNT(*) AS n FROM medicao_resposta_arquivos")["n"] == 1     # gravado, so' nao se mostra
+
+
+def test_corrigir_outros_mantem_o_documento_ate_a_pessoa_tirar(api, tmp_path):
+    cl, cid, _ = api
+    mid, rid = _respondida(cl, cid, tmp_path)
+    _classificar(cl, mid, rid, "outros", texto="Pediu reunao.", arquivo=("ata.pdf", PDF, "application/pdf"))
+    r = _classificar(cl, mid, rid, "outros", texto="Pediu reunião.").json()
+    assert (r["classificacao_texto"], [a["nome"] for a in r["arquivos"]]) == ("Pediu reunião.", ["ata.pdf"])
+    assert [a["nome"] for a in _classificar(cl, mid, rid, "outros").json()["arquivos"]] == ["ata.pdf"]     # so' o documento
+    # outro documento entra no lugar; o X tira o que ha'
+    r = _classificar(cl, mid, rid, "outros", texto="Pediu reunião.", arquivo=("ata 2.pdf", PDF, "application/pdf")).json()
+    assert [a["nome"] for a in r["arquivos"]] == ["ata 2.pdf"]
+    url = f"/api/medicoes/{mid}/respostas-orgao/{rid}/classificacao"
+    assert cl.post(url, data={"classificacao": "outros", "sem_arquivo": "true"}).status_code == 422       # ficaria vazia
+    assert cl.post(url, data={"classificacao": "outros", "texto": "Só o texto.", "sem_arquivo": "true"}).json()["arquivos"] == []

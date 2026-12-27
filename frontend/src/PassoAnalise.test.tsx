@@ -166,6 +166,8 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     fireEvent.click(within(revisao).getByRole("button", { name: "Registrar como Versão 3" }));
     expect(await screen.findByText("Versão 3 registrada.")).toBeTruthy();
     expect(aoRevisar).toHaveBeenCalledTimes(1);
+    apiForm.mockReset();
+    apiForm.mockResolvedValue({ versao: 2 });
   });
 
   it("a planilha da revisão é lida na hora: o valor antigo sai enquanto lê, o lido entra e o registro diz para esperar", async () => {
@@ -690,6 +692,29 @@ describe("Classificar a resposta com um clique (issue #957, P13)", () => {
     expect(screen.getByRole("link", { name: "Baixar" }).getAttribute("href")).toBe("/api/medicoes/5/respostas-orgao/arquivos/8");
     expect(screen.queryByRole("button", { name: "Trocar" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Classificar a resposta" })).toBeNull();
+  });
+
+  it("corrigir o texto de Outros mantém o documento, que a janela mostra; o X o tira", async () => {
+    responde({ ...R, classificacao: "outros", classificacao_texto: "Pediu reunao.", arquivos: [{ id: 8, nome: "ata.pdf", tamanho: 2048 }] });
+    apiForm.mockImplementation(async () => ({}));
+    ver(ENVIADA);
+    const abrir = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Trocar" }));
+      fireEvent.click(screen.getByRole("button", { name: "Outros" }));
+      return within(screen.getByRole("dialog", { name: "Outros" }));
+    };
+    let janela = await abrir();
+    expect(janela.getByText("ata.pdf")).toBeTruthy();
+    fireEvent.change(janela.getByRole("textbox"), { target: { value: "Pediu reunião." } });
+    fireEvent.click(janela.getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(["texto", "arquivo", "sem_arquivo"].map(k => apiForm.mock.calls[0][1].get(k))).toEqual(["Pediu reunião.", null, null]);
+    janela = await abrir();
+    fireEvent.click(janela.getByRole("button", { name: "Tirar ata.pdf" }));
+    expect(janela.queryByText("ata.pdf")).toBeNull();
+    fireEvent.click(janela.getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(2));
+    expect(apiForm.mock.calls[1][1].get("sem_arquivo")).toBe("true");
   });
 
   it("no passo feito as respostas continuam, com a classificação para quem opera", async () => {

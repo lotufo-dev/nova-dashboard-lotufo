@@ -74,7 +74,7 @@ def baixar_planilha_da_resposta(mid: ID, anexo_id: ID, usuario: dict = Depends(e
 @router.post("/api/medicoes/{mid}/respostas-orgao/{rid}/classificacao")
 def classificar_resposta(mid: ID, rid: ID, classificacao: str = Form(..., max_length=40),
                          texto: str | None = Form(None, max_length=respostas_orgao.TEXTO_MAX + 100),
-                         arquivo: UploadFile | None = File(None),
+                         arquivo: UploadFile | None = File(None), sem_arquivo: bool = Form(False),
                          usuario: dict = Depends(exigir("editar_cadastros")),
                          conn: sqlite3.Connection = Depends(conexao)):
     """#957 (P13): a classificacao da resposta, com um clique. "Outros" leva texto e/ou um documento (PDF ou .xlsx);
@@ -82,7 +82,7 @@ def classificar_resposta(mid: ID, rid: ID, classificacao: str = Form(..., max_le
     _medicao_existe(conn, mid)
     anexo = peca_validada(arquivo) if arquivo is not None and arquivo.filename else None
     try:
-        return respostas_orgao.classificar(conn, usuario["id"], mid, rid, classificacao, texto, anexo)
+        return respostas_orgao.classificar(conn, usuario["id"], mid, rid, classificacao, texto, anexo, sem_arquivo)
     except LookupError as e:
         raise HTTPException(404, str(e)) from None
     except ValueError as e:

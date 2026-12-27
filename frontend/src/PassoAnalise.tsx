@@ -255,20 +255,22 @@ function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
   const { agir, erro, ocupado } = useAgirLocal();
   const [texto, setTexto] = useState(resposta.classificacao === "outros" ? resposta.classificacao_texto ?? "" : "");
   const [arquivo, setArquivo] = useState<File | null>(null);
+  // o documento que a classificacao ja' guarda, ate' a pessoa tira-lo no X ou soltar outro no lugar
+  const [guardado, setGuardado] = useState(resposta.arquivos?.[0] ?? null);
   const envio = useEnvioDeArquivo({ antes: "Salvando…", depois: arquivo ? undefined : "Salvando…", oQue: "a classificação da resposta" });
   const [tentou, setTentou] = useState(false);
-  const falta = !texto.trim() && !arquivo ? "Escreva o que o órgão disse ou anexe o documento." : undefined;
+  const falta = !texto.trim() && !arquivo && !guardado ? "Escreva o que o órgão disse ou anexe o documento." : undefined;
   async function salvar() {
     setTentou(true);
     if (falta) { document.getElementById(`${p}-texto`)?.focus(); return; }
     const fd = new FormData();
     fd.append("classificacao", "outros");
     if (texto.trim()) fd.append("texto", texto.trim());
-    if (arquivo) fd.append("arquivo", arquivo);
+    if (arquivo) fd.append("arquivo", arquivo); else if (resposta.arquivos?.length && !guardado) fd.append("sem_arquivo", "true");
     const lista = `/api/medicoes/${medicaoId}/respostas-orgao`;
     const entrou = async () => {
       const x = (await api<RespostaOrgao[]>(lista)).find(y => y.id === resposta.id && y.classificacao === "outros" && mesmoTexto(texto, y.classificacao_texto));
-      if (!x || !arquivo) return x;
+      if (!x || !arquivo) return x && (x.arquivos ?? []).length === (guardado ? 1 : 0) ? x : null;
       for (const a of x.arquivos ?? []) if (!resposta.arquivos?.some(y => y.id === a.id) && await mesmoArquivo(arquivo, a)) return x;
       return null;
     };
@@ -292,6 +294,9 @@ function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
         {arquivo
           ? <Arquivo tipo={arquivo.name.toLowerCase().endsWith(".xlsx") ? "xls" : "pdf"} nome={arquivo.name} detalhe={fmtTamanho(arquivo.size)}
               acoes={<Tirar rotulo={`Tirar ${arquivo.name}`} desligado={ocupado} aoTirar={() => setArquivo(null)} />} />
+          : guardado
+          ? <Arquivo tipo={guardado.nome.toLowerCase().endsWith(".xlsx") ? "xls" : "pdf"} nome={guardado.nome} detalhe={fmtTamanho(guardado.tamanho)}
+              acoes={<Tirar rotulo={`Tirar ${guardado.nome}`} desligado={ocupado} aoTirar={() => setGuardado(null)} />} />
           : <Soltar texto="Arraste o documento" sub="PDF ou .xlsx" aceitar=".pdf,.xlsx" desligado={ocupado} aoEscolher={a => setArquivo(a[0] ?? null)} />}
         <BarraDoEnvio envio={envio} />
         {erro && <Recusa>{erro}</Recusa>}
