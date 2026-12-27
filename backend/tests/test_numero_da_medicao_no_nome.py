@@ -2,8 +2,8 @@
 de test_leitor_planilha), certas e da medicao lancada; so' o nome ou o titulo muda."""
 import pytest
 
-from app import leitor_planilha as lp
-from tests.test_leitor_planilha import c, controle, eap, reajuste, resumo, xlsx, V
+from app import comparacao_planilhas, leitor_planilha as lp
+from tests.test_leitor_planilha import c, controle, eap, reajuste, resumo, xlsx, E, V
 
 
 @pytest.mark.parametrize("nome, esperado", [
@@ -57,9 +57,14 @@ def _com_dois_numeros(nome, *abas):
 def _por_medicao(onze, doze):
     """Duas abas em que cada medicao tem a sua coluna, sem dizer de qual e' o arquivo: as duas colunas se leem."""
     ficha = eap(((11, onze), (12, doze)))
-    controle_ = controle(12, v=doze, com_reajuste=False)
-    controle_[1]["H5"] = onze
-    return ficha, controle_
+    return ficha, _quadro(onze, doze)
+
+
+def _quadro(onze, doze):
+    """O quadro de controle, com a linha de cada medicao."""
+    controle_ = controle(12, v=0.0, com_reajuste=False)
+    controle_[1].update({"H5": onze, "H6": doze})
+    return controle_
 
 
 def test_com_dois_numeros_o_total_que_so_um_deles_acha_preenche():
@@ -79,6 +84,41 @@ def test_com_dois_numeros_totais_diferentes_ou_zero_do_orgao_ficam_com_a_pessoa(
 def test_com_dois_numeros_o_motivo_e_o_do_numero_que_a_aba_diz():
     lido = _com_dois_numeros("Planilha.xlsx", resumo(12))
     assert lido["valor_centavos"] is None and lido["motivo"].startswith("só a aba Resumo diz o valor")
+
+
+@pytest.mark.parametrize("nome", ["12ª Medição.xlsx", "Planilha.xlsx"])
+@pytest.mark.parametrize("abas, motivo", [
+    ([eap(((11, 80000.0), (12, 99000.0))), _quadro(80000.0, V)], "a planilha diz valores diferentes para a medição"),
+    ([eap(((11, 80000.0), (12, V))), _quadro(80000.0, E("#REF!"))], "a célula do total está com erro (#REF!)"),
+    ([eap(((11, 80000.0), (12, V))), controle(11, v=80000.0, com_reajuste=False)], "só a aba 3 - Res. Medição (EAP) diz o valor"),
+], ids=["corrigida numa aba so", "formula com erro", "so a ficha tem a coluna"])
+def test_com_dois_numeros_a_coluna_do_orgao_que_nao_fecha_nao_vira_a_do_mes_anterior(abas, motivo, nome):
+    """A nossa 11ª e' a 12ª do orgao, e a planilha segue a numeracao dele: a coluna 11 e' a do mes anterior, de R$ 80.000,00."""
+    lido = _com_dois_numeros(nome, *abas)
+    assert lido["valor_centavos"] is None and motivo in lido["motivo"], lido
+    das_versoes = comparacao_planilhas.totais(xlsx(abas), None, 11, no_orgao=12)[0]       # "Comparar versoes" le do mesmo jeito
+    assert das_versoes["valor_centavos"] is None and motivo in das_versoes["motivo"]
+
+
+def test_com_dois_numeros_a_coluna_futura_zerada_nao_impede_a_leitura_pelo_nosso():
+    """A planilha com a NOSSA numeracao, e uma coluna ainda vazia para a medicao seguinte."""
+    for nome in ("12ª Medição.xlsx", "Planilha.xlsx"):
+        lido = _com_dois_numeros(nome, eap(((10, 80000.0), (11, V), (12, 0.0))), controle(11, com_reajuste=False))
+        assert (lido["valor_centavos"], lido["motivo"]) == (c(V), None)
+
+
+def test_com_dois_numeros_o_reajuste_que_nao_fecha_nao_vira_o_do_mes_anterior():
+    por_linha = ["Reajuste", {"A5": "MEDIÇÃO", "B5": "VALOR DAS MEDIÇÕES", "C5": "VALOR DO REAJUSTE (R$)",
+                              "A6": "11ª", "B6": 80000.0, "C6": 4000.0, "A7": "12ª", "B7": V, "C7": E("#REF!")}]
+    dados = xlsx([*_por_medicao(80000.0, V), por_linha])
+    lido = lp.ler_arquivos([("12ª Medição.xlsx", dados)], 11, no_orgao=12)["reajuste"]
+    assert lido["valor_centavos"] is None and "a célula do reajuste está com erro (#REF!)" in lido["motivo"]
+
+
+def test_com_dois_numeros_dois_arquivos_que_discordam_nao_viram_o_do_mes_anterior():
+    arqs = [("12ª Medição.xlsx", xlsx(_por_medicao(80000.0, V))), ("12ª Medição (2).xlsx", xlsx(_por_medicao(80000.0, 98000.0)))]
+    lido = lp.ler_arquivos(arqs, 11, no_orgao=12)["medicao"]
+    assert lido["valor_centavos"] is None and lido["motivo"].startswith("os arquivos dizem valores diferentes")
 
 
 @pytest.mark.planilha_a_parte

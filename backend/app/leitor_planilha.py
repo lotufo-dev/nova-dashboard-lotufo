@@ -905,9 +905,14 @@ def ler_conjunto(pastas: list[Pasta], N: int, medicao_centavos: int | None = Non
 
 
 def _de_um_dos_numeros(nosso: Leitura, do_orgao: Leitura, no_orgao: int) -> Leitura:
-    """A leitura que achou o total. Os dois numeros achando totais diferentes (uma aba com a coluna de cada medicao), ou zero
-    na do orgao (o nome que o sistema da' sempre diz esse numero, e zero e' tambem o da medicao futura): fica vazio."""
-    if do_orgao.valor is None:          # sem total nenhum, o motivo e' o da leitura com o numero que as abas dizem
+    """A leitura que achou o total. A do nosso numero so' vale quando a planilha nao tem nada com o do orgao: na que tem uma
+    coluna por medicao com a numeracao dele, a nossa e' a de um mes anterior, e a do orgao que nao fecha (corrigida numa aba
+    so', com erro de formula) fica vazia, com o motivo dela. Os dois numeros achando totais diferentes, ou zero na do orgao (o
+    nome que o sistema da' sempre diz esse numero, e zero e' tambem o da medicao futura): fica vazio."""
+    if do_orgao.valor is None:
+        if any(a.por_n and a.valor != 0 for a in do_orgao.achados):         # zero e' o que diz a coluna de uma medicao futura
+            return do_orgao
+        # sem total nenhum, o motivo e' o da leitura com o numero que as abas dizem
         return do_orgao if nosso.valor is None and nosso.avisos and not do_orgao.avisos else nosso
     if nosso.valor is None and do_orgao.valor:
         return do_orgao
@@ -948,6 +953,9 @@ def _ler_conjunto(pastas: list[Pasta], N: int, medicao_centavos: int | None, nom
     else:
         com_fonte = [r for r in rjs if any(a.tipo in ("RT", "RN") for a in r.achados)]
         rj = com_fonte[0] if com_fonte else (rjs[0] if rjs else Leitura(motivo="nenhum arquivo"))
+    for vazia, todas in ((med, meds), (rj, rjs)):       # `_de_um_dos_numeros` olha o que se achou em qualquer dos arquivos
+        if vazia.valor is None:
+            vazia.achados = [a for x in todas for a in x.achados]
     return med, rj
 
 
