@@ -485,7 +485,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         para: m.para, copia: m.copia, cco: m.cco, assunto: m.assunto, corpo: m.corpo,
         ...(exige ? { justificativa: justificativa.trim() } : {}),
         confirmadas: pendencias.length > 0 ? pendencias : null, certidoes: det?.certidoes ?? null, anexos: anexosVistos,
-        links: (det?.previa.links ?? []).map(l => l.id) }) });
+        links: (det?.previa.links ?? []).map(l => l.id),
+        sugeridos: det ? { para: det.previa.para, copia: det.previa.copia } : null }) });
     } catch (x) {
       setFazendo(null);
       if (!noPasso.current) { avisarQuemSaiu(semResposta(x) ? "Confira o envio da nota" : NAO_DEU.enviar, semResposta(x) ? SEM_RESPOSTA_DO_EMAIL : mensagem(x)); return; }

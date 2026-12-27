@@ -70,6 +70,7 @@ def _peca(cl, mid, tipo="boletim"):
 def _corpo(pv: dict, **extra) -> dict:
     return {"numero_oficio": "337", **{k: pv[k] for k in ("para", "copia", "assunto", "corpo")},
             "anexos_previa": [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in pv["anexos"]],
+            "sugeridos": {k: pv[k] for k in ("para", "copia")},
             "pendencias_previa": [p["mensagem"] for p in pv["pendencias"]], **extra}
 
 

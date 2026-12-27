@@ -7,7 +7,7 @@ import threading
 import pytest
 
 from app import correio, db, envio_reserva, planilha_envio, tempo
-from tests.test_api_planilha_envio import (_corpo, _enviada, _fora, _linha, _medicao, _peca, _planilha, _resposta_simulada,
+from tests.test_api_planilha_envio import (_corpo, _enviada, _fora, _linha, _medicao, _peca, _planilha, _pronta, _resposta_simulada,
                                            _revisar, _usuario, api)  # noqa: F401 (fixture)
 from tests.test_correio import _msg, caixa_com_recado_interno, conferir_que_o_recado_nao_foi
 from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, encerrar_o_envio, marca_final_falha, sempre_travado
@@ -22,6 +22,7 @@ def _complemento(cl, mid):
     assert pv.status_code == 200, pv.text
     pv = pv.json()
     corpo = {k: pv[k] for k in ("para", "copia", "assunto", "corpo")}
+    corpo["sugeridos"] = {k: pv[k] for k in ("para", "copia")}
     corpo["anexos_previa"] = [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in pv["anexos"]]
     return pv, corpo
 
@@ -62,6 +63,35 @@ def test_revisao_da_planilha_enviada_por_fora_abre_conversa_nova(api, tmp_path):
     assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="338")).status_code == 200
     [unico] = _enviados(tmp_path)
     assert unico["resposta"] is False
+
+
+@pytest.mark.parametrize("qual", ["planilha", "complemento"])
+def test_fiscal_trocado_com_o_email_aberto_pede_nova_conferencia(api, tmp_path, qual):
+    """O fiscal trocado no cadastro depois que a janela abriu: o e-mail nao vai ao antigo sem a pessoa ver."""
+    cl, cid, _ = api
+    velho, novo = "fiscal@exemplo.gov.br", "fiscal.nova@exemplo.gov.br"
+    if qual == "planilha":
+        mid, pv = _pronta(cl, cid)
+        url, corpo, ler = f"/api/medicoes/{mid}/envio-planilha", _corpo(pv), lambda: _corpo(cl.post(
+            f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "337"}).json())
+    else:
+        mid, _, _ = _enviada(cl, cid)
+        _foto(cl, mid)
+        url, (pv, corpo), ler = f"/api/medicoes/{mid}/envio-planilha/complemento", _complemento(cl, mid), lambda: _complemento(cl, mid)[1]
+    ja = len(_enviados(tmp_path))
+    assert velho in pv["para"]
+    c = db.get_conn()
+    c.execute("INSERT INTO contrato_fiscais (contrato_id, nome, email, desde) VALUES (?, 'Fiscal Nova', ?, '2026-06-01')", (cid, novo))
+    c.commit(); c.close()
+    r = cl.post(url, json=corpo)
+    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM", r.text
+    assert f"entrou: {novo}; saiu: {velho}" in r.json()["detail"]["mensagem"]
+    assert len(_enviados(tmp_path)) == ja
+    # a previa pedida de novo ja' traz a troca, e o envio sai
+    agora = ler()
+    assert novo in agora["para"] and velho not in agora["para"]
+    assert cl.post(url, json=agora).status_code == 200
+    assert _enviados(tmp_path)[-1]["para"] == agora["para"]
 
 
 def test_complemento_leva_so_o_documento_novo_em_resposta_na_conversa(api, tmp_path):

@@ -2154,7 +2154,7 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
            corpo: str, justificativa: str | None = None, hoje: datetime.date | None = None,
            cco: list[str] | None = None, anexos_previa: list[dict] | None = None,
            confirmadas: list[str] | None = None, certidoes_previa: list[str] | None = None,
-           links_previa: list[int] | None = None) -> int:
+           links_previa: list[int] | None = None, sugeridos: dict | None = None) -> int:
     """`confirmadas` (issue #213): as pendencias que a pessoa viu e confirmou. Com pendencia na previa, o envio so' sai
     com elas iguais as de agora, conferidas de novo sob o lock da reserva; a confirmacao (quem, quando, a lista) entra
     na auditoria na mesma transacao da reserva, antes do e-mail. A justificativa escrita so' e' exigida no reajuste sem
@@ -2162,10 +2162,12 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
     `certidoes_previa` (issue #956): as certidoes escolhidas que a previa mostrou; outra escolha agora recusa
     (AnexosMudaram), antes da reserva e de novo depois dela. None nao confere (a rota antiga de protocolos).
     `links_previa`: os links do OneDrive (ids) que a previa mostrou, conferidos do mesmo jeito: o que um colega tirou
-    continuaria no texto escrito, e o novo ficaria de fora."""
+    continuaria no texto escrito, e o novo ficaria de fora.
+    `sugeridos`: o Para e o Cc que a previa mostrou; a sugestao que mudou depois recusa
+    (`destinatarios.mudou_desde_a_previa`)."""
     hoje = hoje or tempo.hoje_local()
     ps = [_linha(conn, i) for i in protocolo_ids]
-    pv = previa_envio(conn, protocolo_ids, hoje=hoje)
+    pv = previa_envio(conn, protocolo_ids, remetente=usuario.get("email"), hoje=hoje)
     _, _, e, _ = _contexto(conn, ps[0])
     # Tudo o que recusa vem ANTES do e-mail (que nao se desfaz).
     for x in ps:
@@ -2196,6 +2198,8 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
         raise AnexosMudaram(SELECAO_MUDOU)
     if links_previa is not None and sorted(links_previa) != sorted(x["id"] for x in pv["links"]):
         raise AnexosMudaram(LINKS_MUDARAM)
+    if mudou := destinatarios.mudou_desde_a_previa(sugeridos, pv, para, copia):
+        raise AnexosMudaram(mudou)
     justificativa = (justificativa or "").strip() or None
     _conferir_confirmacao(pv["pendencias"], confirmadas)
     _conferir_justificativa(pv["pendencias"], justificativa)      # issue #278

@@ -1559,7 +1559,8 @@ def _corpo(d, **extra):
     # issue #100: o envio da nota leva sempre os anexos que a previa mostrou; issue #956: e a escolha das certidoes
     vistos = [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in d["previa"]["anexos"]]
     return {**{k: d["previa"][k] for k in ("para", "copia", "assunto", "corpo")}, "anexos": vistos,
-            "certidoes": d["certidoes"], "links": [x["id"] for x in d["previa"]["links"]], **extra}
+            "certidoes": d["certidoes"], "links": [x["id"] for x in d["previa"]["links"]],
+            "sugeridos": {k: d["previa"][k] for k in ("para", "copia")}, **extra}
 
 
 def test_cco_do_envio_da_nota_chega_ao_email_e_ao_registro(api, tmp_path):
@@ -1896,6 +1897,26 @@ def test_o_link_apagado_do_texto_vai_no_email_mesmo_assim(api, tmp_path, monkeyp
     # o texto que saiu fica guardado com o registro do envio
     guardado = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='correio.envio'").fetchone()[0])
     assert guardado["reserva"]["marca"]["corpo"] in saiu
+
+
+def test_fiscal_trocado_com_o_email_da_nota_aberto_pede_nova_conferencia(api, tmp_path):
+    """O e-mail aberto as 9h nao vai as 10h para o fiscal que o cadastro trocou no meio: a pessoa ve o novo e envia."""
+    cl, c, ids = api
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"],
+                                                    "medicao_ids": [ids["sinfra_exec"]]}).json()["protocolo_id"]
+    aberto = cl.get(f"/api/notas/envio/{pid}").json()
+    velho, novo = "fiscal@exemplo.gov.br", "fiscal.nova@exemplo.gov.br"
+    assert velho in aberto["previa"]["para"]
+    c.execute("UPDATE contrato_fiscais SET email=? WHERE contrato_id=?", (novo, ids["sinfra"])); c.commit()
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(aberto, confirmadas=aberto["pendencias"]))
+    assert r.status_code == 422 and r.json()["detail"] == {"codigo": "ANEXOS_MUDARAM", "mensagem": (
+        f"Quem recebe este e-mail mudou depois que ele foi aberto (entrou: {novo}; saiu: {velho}): confira o Para e o Cc e "
+        "envie novamente")}
+    assert not (tmp_path / "sim" / "enviados").exists()
+    # quem ja' tinha posto a fiscal nova no lugar do antigo segue; e o que a pessoa editou nao conta como mudanca
+    para = [x for x in aberto["previa"]["para"] if x != velho] + [novo, "colega@exemplo.com.br"]
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(aberto, para=para, confirmadas=aberto["pendencias"]))
+    assert r.status_code == 200, r.text
 
 
 def test_o_link_trocado_por_um_colega_recusa_o_email_aberto_antes(api, tmp_path, monkeypatch):

@@ -1102,7 +1102,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
     let naConversa: boolean | null | undefined;
     try {
       const anexos_previa = previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 }));
-      const comum = { para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo, anexos_previa };
+      const comum = { para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo, anexos_previa,
+        sugeridos: { para: previa.para, copia: previa.copia } };
       const r = await api<{ na_conversa?: boolean | null }>(base, { method: "POST", body: JSON.stringify(complemento ? comum : {
         ...comum, numero_oficio: previa.numero_oficio,
         // #953 (parte C) e #993: as pendencias confirmadas; a conferencia da carta que terminou depois muda a lista e o
@@ -1173,7 +1174,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
           {!daCarta && previa?.resposta && <Pares itens={[["Em resposta a", `${previa.resposta.assunto} · ${fmtData(previa.resposta.enviado_em)}`]]} />}
           {montando && !previa && <Carregando rotulo="Montando o e-mail…" linhas={4} />}
           {previa && (
-            <EmailEnvio key={`${previa.versao}-${previa.numero_oficio}-${previa.anexos.map(a => a.sha256).join(".")}`} ocupado={enviando}
+            <EmailEnvio key={`${previa.versao}-${previa.numero_oficio}-${[...previa.anexos.map(a => a.sha256), ...previa.para, ...previa.copia].join(".")}`} ocupado={enviando}
               inicial={{ para: previa.para, copia: previa.copia, cco: [], assunto: previa.assunto, corpo: previa.corpo }}
               aoEnviar={msg => void enviar(msg)}
               pe={(enviar, descartar) => { enviarDoEmail.current = enviar; return <div className="k-botao-lista">{descartar}</div>; }} />

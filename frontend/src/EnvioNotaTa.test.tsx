@@ -1523,6 +1523,24 @@ describe("Envio da nota no kit", () => {
     expect(aoMudar).not.toHaveBeenCalled();
   });
 
+  it("o fiscal trocado com o e-mail aberto: o envio leva quem a prévia sugeriu, e a recusa traz a fiscal nova no Para", async () => {
+    const motivo = "Quem recebe este e-mail mudou depois que ele foi aberto (entrou: nova@exemplo.gov.br; saiu: antigo@exemplo.gov.br): confira o Para e o Cc e envie novamente";
+    let para = ["antigo@exemplo.gov.br"];
+    responder(null, caminho => {
+      if (caminho === "/api/notas/envio/7") return det({ pendencias: [], envio: PRONTO, previa: { ...det().previa, para } });
+      if (caminho !== "/api/notas/envio/7/enviar") return undefined;
+      para = ["nova@exemplo.gov.br"];
+      return new ApiErro(422, motivo, { codigo: "ANEXOS_MUDARAM" });
+    });
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    expect(await screen.findByText("nova@exemplo.gov.br")).toBeTruthy();
+    expect(screen.queryByText("antigo@exemplo.gov.br")).toBeNull();
+    expect(screen.getByText(motivo)).toBeTruthy();
+    expect(JSON.parse(enviados()[0][1].body).sugeridos).toEqual({ para: ["antigo@exemplo.gov.br"], copia: ["fiscal@exemplo.com.br"] });
+  });
+
   const RESERVA = { mensagem: "Este envio foi iniciado às 10:05", codigo: "ENVIO_RESERVADO", reservado_em: "2026-12-16T10:05:00-04:00",
     reservado_por_nome: "Engenharia", liberavel_a_partir_de: "2026-12-16T10:20:00-04:00" };
   it("o envio retido por outra pessoa (409): o Liberar aparece junto do Enviar a nota, e confirma ali mesmo", async () => {

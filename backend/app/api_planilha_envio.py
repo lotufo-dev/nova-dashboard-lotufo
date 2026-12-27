@@ -11,6 +11,7 @@ from app import arquivos, envio_reserva, graph, medicao_planilhas, planilha_envi
 from app.api_auth import conexao
 from app.api_espelhos import _emails
 from app.api_medicoes import ID, _centavos, _erro_do_cliente, _medicao_existe, peca_validada
+from app.api_protocolos import Sugeridos
 from app.permissoes import exigir
 
 router = APIRouter()
@@ -39,6 +40,8 @@ class EnvioIn(BaseModel):
     # os anexos que a pessoa conferiu na previa (nome, tamanho e sha256): obrigatorio, como no envio da nota; mudou depois
     # dela, o envio recusa
     anexos_previa: list[AnexoConferido] = Field(max_length=60)
+    # o Para e o Cc que a previa sugeriu; outra sugestao agora recusa
+    sugeridos: Sugeridos | None = None
     # #953 (parte C): as pendencias que a pessoa viu e justificou na previa (as mensagens). A conferencia do assinado
     # termina sozinha e muda a lista: diferente da de agora, o envio recusa como os anexos (a tela reabre a previa).
     # Obrigatorio, como `anexos_previa`: a aba aberta antes do deploy recebe 422 e recarrega
@@ -276,7 +279,8 @@ def enviar(mid: ID, dados: EnvioIn, usuario: dict = Depends(exigir("editar_cadas
         eid = planilha_envio.enviar(
             conn, {"id": usuario["id"], "email": usuario["email"]}, mid, dados.numero_oficio, _emails(dados.para),
             _emails(dados.copia), dados.assunto.strip(), dados.corpo, [a.model_dump() for a in dados.anexos_previa],
-            dados.justificativa, cco=_emails(dados.cco), pendencias_previa=dados.pendencias_previa)
+            dados.justificativa, cco=_emails(dados.cco), pendencias_previa=dados.pendencias_previa,
+            sugeridos=dados.sugeridos and dados.sugeridos.model_dump())
     except envio_reserva.EnvioEmAndamento as e:
         conn.rollback()
         raise HTTPException(409, detail=e.detalhe()) from None
@@ -291,6 +295,7 @@ def enviar(mid: ID, dados: EnvioIn, usuario: dict = Depends(exigir("editar_cadas
 
 
 class ComplementoIn(BaseModel):
+    sugeridos: Sugeridos | None = None
     para: list[str] = Field(max_length=30)
     copia: list[str] = Field(max_length=30)
     cco: list[str] = Field(default_factory=list, max_length=30)
@@ -317,7 +322,8 @@ def enviar_complemento(mid: ID, dados: ComplementoIn, usuario: dict = Depends(ex
     try:
         r = planilha_envio.enviar_complemento(
             conn, {"id": usuario["id"], "email": usuario["email"]}, mid, _emails(dados.para), _emails(dados.copia),
-            dados.assunto.strip(), dados.corpo, [a.model_dump() for a in dados.anexos_previa], cco=_emails(dados.cco))
+            dados.assunto.strip(), dados.corpo, [a.model_dump() for a in dados.anexos_previa], cco=_emails(dados.cco),
+            sugeridos=dados.sugeridos and dados.sugeridos.model_dump())
     except envio_reserva.EnvioEmAndamento as e:
         conn.rollback()
         raise HTTPException(409, detail=e.detalhe()) from None

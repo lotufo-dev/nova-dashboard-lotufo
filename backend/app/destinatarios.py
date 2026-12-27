@@ -93,6 +93,20 @@ def sem_os_devolvidos(conn, contrato_id: int, *listas: list[str]) -> list[list[s
     return saida
 
 
+def mudou_desde_a_previa(vista: dict | None, previa: dict, para: list[str], copia: list[str]) -> str | None:
+    """A recusa do e-mail aberto antes de a sugestao mudar (o fiscal trocado no cadastro, o ultimo envio da obra), ou None.
+    `vista`: o Para e o Cc que a previa mostrou, e nao o que a pessoa editou; None nao confere (a tela de antes). Quem ja'
+    pos o novo e tirou o antigo segue."""
+    if vista is None:
+        return None
+    antes, agora, vao = ({x.strip().lower() for x in lista} for lista in (
+        vista["para"] + vista["copia"], previa["para"] + previa["copia"], para + copia))
+    partes = [f"{rotulo}: {', '.join(sorted(quem))}" for rotulo, quem in (
+        ("entrou", agora - antes - vao), ("saiu", (antes - agora) & vao)) if quem]
+    return (f"Quem recebe este e-mail mudou depois que ele foi aberto ({'; '.join(partes)}): confira o Para e o Cc e envie "
+            "novamente") if partes else None
+
+
 def sem_ser_fiscal(conn, c: dict) -> list[str]:
     """Os enderecos que o cadastro sugere por outro motivo que nao o fiscal: os do orgao (protocolo e copias) e os extras
     da obra."""

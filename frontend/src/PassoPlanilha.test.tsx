@@ -391,6 +391,29 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.queryByRole("dialog", { name: /com pendências/ })).toBeNull();
   });
 
+  it("o fiscal trocado com o e-mail aberto: o envio leva quem a prévia sugeriu, e a recusa traz a fiscal nova no Para", async () => {
+    const motivo = "Quem recebe este e-mail mudou depois que ele foi aberto (entrou: nova@exemplo.gov.br; saiu: antigo@exemplo.gov.br): confira o Para e o Cc e envie novamente";
+    let previas = 0;
+    api.mockImplementation(async (url: string) => {
+      if (url === "/api/medicoes/5") return detalhe();
+      if (url === "/api/medicoes/5/envio-planilha/previa") return { ...PREVIA, para: [previas++ === 0 ? "antigo@exemplo.gov.br" : "nova@exemplo.gov.br"] };
+      if (url === "/api/medicoes/5/envio-planilha") throw new ApiErro(422, motivo, { codigo: "ANEXOS_MUDARAM", mensagem: motivo });
+      return [];
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = screen.getByRole("dialog");
+    fireEvent.change(within(janela).getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Montar o e-mail" }));
+    expect(await within(janela).findByText("antigo@exemplo.gov.br")).toBeTruthy();
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    expect(await within(janela).findByText("nova@exemplo.gov.br")).toBeTruthy();
+    expect(within(janela).queryByText("antigo@exemplo.gov.br")).toBeNull();
+    expect(within(janela).getByText(motivo)).toBeTruthy();
+    const corpo = JSON.parse(api.mock.calls.find(c => c[0] === "/api/medicoes/5/envio-planilha")![1].body);
+    expect(corpo.sugeridos).toEqual({ para: ["antigo@exemplo.gov.br"], copia: PREVIA.copia });
+  });
+
   it("onde o sistema não envia (MT-PAR, SES), o motivo aparece e fica só o registro externo", async () => {
     const motivo = "Na SES-MT não há envio da planilha/carta: a medição vai com a nota";
     servidor(() => detalhe({}, { disponivel: false, motivo }));

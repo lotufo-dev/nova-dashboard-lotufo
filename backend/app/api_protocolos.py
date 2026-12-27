@@ -43,6 +43,12 @@ class AnexoVistoIn(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")      # o conteudo conferido, como a previa devolve
 
 
+class Sugeridos(BaseModel):
+    """O Para e o Cc que a previa sugeriu, antes de a pessoa editar (`destinatarios.mudou_desde_a_previa`)."""
+    para: list[Annotated[str, Field(max_length=320)]] = Field(max_length=60)
+    copia: list[Annotated[str, Field(max_length=320)]] = Field(max_length=60)
+
+
 # issue #213: a lista do aviso "ATENÇÃO" confirmada pela pessoa (cada item e' uma linha do que falta)
 Confirmadas = Annotated[list[Annotated[str, Field(max_length=2000)]] | None, Field(default=None, max_length=200)]
 

@@ -808,18 +808,20 @@ def previa_complemento(conn, medicao_id: int, remetente: str | None = None, hoje
 
 def enviar_complemento(conn, usuario: dict, medicao_id: int, para: list[str], copia: list[str], assunto: str,
                        corpo: str, anexos_previa: list[dict], cco: list[str] | None = None,
-                       hoje: datetime.date | None = None) -> dict:
+                       hoje: datetime.date | None = None, sugeridos: dict | None = None) -> dict:
     """Envia o complemento em resposta na conversa da medicao. Reserva antes do e-mail (uma linha em aberto por
     medicao: dois cliques disputam a mesma); o que vai e' relido sob a reserva e conferido com a previa.
     -> {envio_id, na_conversa}."""
     hoje = hoje or tempo.hoje_local()
-    pv = previa_complemento(conn, medicao_id, hoje=hoje)
+    pv = previa_complemento(conn, medicao_id, remetente=usuario.get("email"), hoje=hoje)
     para = [x.strip() for x in para if x.strip()]
     if not para:
         raise ValueError("Informe ao menos um destinatário")
     if pv["total"] > correio.MAX_TOTAL:
         raise ValueError("Anexos acima do limite do e-mail")
     _conferir_anexos(anexos_previa, pv["anexos"])
+    if mudou := destinatarios.mudou_desde_a_previa(sugeridos, pv, para, copia):
+        raise AnexosMudaram(mudou)
     with db.mutacao(conn):
         conn.execute(f"INSERT OR IGNORE INTO {TABELA_COMPLEMENTO} (medicao_id) VALUES (?)", (medicao_id,))
         linha = conn.execute(f"SELECT id FROM {TABELA_COMPLEMENTO} WHERE medicao_id=? AND envio_id IS NULL",
@@ -1019,18 +1021,22 @@ def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:
 
 def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[str], copia: list[str], assunto: str,
            corpo: str, anexos_previa: list[dict], justificativa: str | None = None, cco: list[str] | None = None,
-           hoje: datetime.date | None = None, pendencias_previa: list[str] | None = None) -> int:
+           hoje: datetime.date | None = None, pendencias_previa: list[str] | None = None,
+           sugeridos: dict | None = None) -> int:
     """`anexos_previa` (nome, tamanho e sha256) e' obrigatorio, como no envio da nota (gate Sol S1, PR #141): o e-mail leva
-    o que a pessoa conferiu na previa, e nada sai sem essa conferencia."""
+    o que a pessoa conferiu na previa, e nada sai sem essa conferencia. `sugeridos`: o Para e o Cc que ela mostrou
+    (`destinatarios.mudou_desde_a_previa`)."""
     hoje = hoje or tempo.hoje_local()
     # Tudo o que recusa vem ANTES do e-mail (que nao se desfaz).
-    pv = previa(conn, medicao_id, numero_oficio, hoje=hoje)
+    pv = previa(conn, medicao_id, numero_oficio, remetente=usuario.get("email"), hoje=hoje)
     para = [x.strip() for x in para if x.strip()]
     if not para:
         raise ValueError("Informe ao menos um destinatário")
     if pv["total"] > correio.MAX_TOTAL:
         raise ValueError("Anexos acima do limite do e-mail")
     _conferir_anexos(anexos_previa, pv["anexos"])
+    if mudou := destinatarios.mudou_desde_a_previa(sugeridos, pv, para, copia):
+        raise AnexosMudaram(mudou)
     if pv["pendencias"] and pendencias_previa is None:
         # #993: sem a lista confirmada na janela, o envio com pendencia nao sai (como protocolo._conferir_confirmacao)
         raise AnexosMudaram("Confirme a lista das pendências antes de enviar")
