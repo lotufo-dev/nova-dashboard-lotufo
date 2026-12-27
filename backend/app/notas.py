@@ -1002,8 +1002,12 @@ def motivo_da_trava(nota: dict, estado: str) -> str:
         com = f" (a nota esperada já está com a NF {sem['ocupada_por']})" if sem.get("ocupada_por") else ""
         return f"A NF {nota['numero']} não corresponde a nenhuma nota esperada pelo espelho{com}. {SEM_SAIDA}"
     if sem_espelho := next((d for d in travam if d.get("sem_espelho")), None):
-        return (f"As notas somam {dinheiro.format_brl(sem_espelho['nota'])}, e a medição, {dinheiro.format_brl(sem_espelho['espelho'])}: anexe a nota que "
-                f"falta ou reemita a NF {nota['numero']}")
+        soma, valor, cota = sem_espelho["nota"], sem_espelho["espelho"], sem_espelho.get("da_empresa")
+        if soma > valor:
+            return (f"As notas {'da empresa passam da parte dela na medição' if cota else 'passam da medição'} em {dinheiro.format_brl(soma - valor)}: "
+                    "reemita a que está errada ou, se uma delas é de outra medição, a correção de cadastro do dono a desliga desta")
+        return (f"As notas {'da empresa ' if cota else ''}somam {dinheiro.format_brl(soma)}, e a {'parte dela na ' if cota else ''}medição, "
+                f"{dinheiro.format_brl(valor)}: anexe a nota que falta ou reemita a NF {nota['numero']}")
     campos = ", ".join(NOME_CAMPO.get(d["campo"], d["campo"]) for d in travam)
     # so' o valor se digita (`_diferencas`): o erro pode ser da digitacao, e nao da nota
     return (f"A NF {nota['numero']} diverge do espelho em {campos}: {nao_segue(estado)}"
@@ -1690,7 +1694,7 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
             continue
         out.append({"tipo": "nota_divergente", "nota_id": r["nota_id"], "numero": r["numero"], "medicao_id": r["medicao_id"],
                     "contrato_id": r["contrato_id"], "dias": None,
-                    "mensagem": f"nota {r['numero']} diverge do espelho: "
+                    "mensagem": f"nota {r['numero']} diverge {'da medição' if any(d.get('sem_espelho') for d in difs) else 'do espelho'}: "
                                 + ", ".join(NOME_CAMPO.get(d["campo"], d["campo"]) for d in difs
                                             if d.get("grau") == "divergente")})
     # issue #562: nota alocada com valor maior que a medicao (nota de outra medicao?), na medicao ainda aberta

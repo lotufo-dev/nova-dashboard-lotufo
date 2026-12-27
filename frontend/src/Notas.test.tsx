@@ -197,6 +197,27 @@ describe("Notas: a tabela das notas esperadas", () => {
     expect(texto(within(janela).getByRole("table", { name: "Nota 2288: medição e soma das notas" }))).toMatch(/MediçãoSoma das notas.*400\.000,01.*300\.000,00/);
   });
 
+  it("sem espelho no sistema, as notas que passam da medição dizem quanto e não pedem outra nota; no consórcio, a conta é com a parte da empresa", async () => {
+    const PASSOU = [{ campo: "valor", espelho: 40_000_001, nota: 45_000_002, grau: "divergente", sem_espelho: true }];
+    responderValidar(comNota({ conferencia: PASSOU }, { a_validar: [aValidar(3, PASSOU)] }));
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Validar" }));
+    const janela = await screen.findByRole("dialog");
+    expect(texto(janela)).toMatch(/As notas passam da medição em R\$\s50\.000,01/);
+    expect(texto(janela)).toContain("Se uma delas é de outra medição, a correção de cadastro do dono a desliga desta.");
+    expect(texto(janela)).not.toContain("nota que falta");
+    cleanup(); api.mockReset();
+
+    const COTA = [{ campo: "valor", espelho: 50_000_004, nota: 30_000_000, grau: "divergente", sem_espelho: true, da_empresa: true }];
+    responderValidar(comNota({ conferencia: COTA }, { a_validar: [aValidar(3, COTA)] }));
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    expect(texto(document.body.querySelector(".k-tabela__detalhe") ?? await screen.findByText(/parte da empresa na medição/))).toMatch(/parte da empresa na medição/);
+    fireEvent.click(await screen.findByRole("button", { name: "Validar" }));
+    const outra = await screen.findByRole("dialog");
+    expect(texto(outra)).toContain("As notas não somam a parte da empresa na medição");
+    expect(within(outra).getByRole("columnheader", { name: "Parte da empresa na medição" })).toBeTruthy();
+  });
+
   it("grupo 3 com o valor digitado: a janela diz também como acertar a digitação", async () => {
     for (const digitada of [true, false]) {
       responderValidar(comNota({ conferencia: VALOR_DIFERENTE }, { a_validar: [{ ...aValidar(3, VALOR_DIFERENTE), digitada }] }));

@@ -5,7 +5,7 @@ import json
 
 import pypdf
 import pytest
-from app import arquivos, db, espelho_fora, espelhos, fila_medicoes, medicoes, notas, tempo
+from app import arquivos, db, dinheiro, espelho_fora, espelhos, fila_medicoes, medicoes, notas, tempo
 from tests.conftest import _pdf_com_texto
 from tests.test_api_espelhos import ambiente_api  # noqa: F401 (fixture)
 from tests.test_espelhos import _antes_do_espelho, _boletim, ambiente  # noqa: F401 (fixture)
@@ -301,10 +301,21 @@ def test_duas_notas_que_somam_o_aprovado_seguem_e_a_primeira_diz_que_falta_a_out
     assert notas.divergencias_da_medicao(conn, mid) == []
 
 
+def test_nota_a_mais_diz_quanto_passa_e_nao_pede_outra_nota(conn, _texto):  # noqa: F811
+    mid, _, anexar = _com_espelho_fora(conn, _texto, "Obra Própria", 40_000_001)
+    assert anexar(901, 40_000_001)["conferencia"] == []
+    anexar(902, 5_000_003, "Porto Esperidião")
+    passa = ("As notas passam da medição em R$ 50.000,03: reemita a que está errada ou, se uma delas é de outra medição, a correção de "
+             "cadastro do dono a desliga desta")
+    assert _travas(conn, mid) == [passa]
+    assert [a["mensagem"] for a in notas.avisos(conn)] == ["nota 902 diverge da medição: valor"]
+
+
 def test_nota_da_empresa_no_consorcio_se_confere_com_a_cota(conn, _texto):  # noqa: F811
     from app import contratos
     mid, bp, anexar = _com_espelho_fora(conn, _texto, "Obra Consórcio", 100_000_007)
     cota = contratos.cota(100_000_007, bp)
     assert bp < 10_000 and anexar(903, cota - 1)["conferencia"][0]["espelho"] == cota        # um centavo ao lado nao passa
-    assert len(_travas(conn, mid)) == 1
+    assert _travas(conn, mid) == [f"As notas da empresa somam {dinheiro.format_brl(cota - 1)}, e a parte dela na medição, {dinheiro.format_brl(cota)}: "
+                                  "anexe a nota que falta ou reemita a NF 903"]
     assert anexar(904, cota)["conferencia"] == []
