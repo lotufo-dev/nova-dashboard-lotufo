@@ -465,13 +465,21 @@ function avisar() {
   for (const f of ouvintes) f();
 }
 
+/** O instante em que a pessoa pediu a tela (o clique, o Voltar, o Avancar), para a medida de abertura (velocidade.ts): a
+ *  lista que abre com a resposta de antes se desenha inteira ANTES do efeito que mede. Vale uma vez; o filtro da mesma tela e a
+ *  troca que ninguem clicou (`substituir`) nao contam. */
+let pedidaEm: number | null = null;
+export function quandoFoiPedida(): number | null { const t = pedidaEm; pedidaEm = null; return t; }
+
 function aoVoltar() {
   guardarLugar();
   const anterior = ultimo;
-  if (anterior && haRascunho() && window.location.pathname !== anterior.href.split(/[?#]/)[0] && !confirmarSaida()) {
+  const outroCaminho = !!anterior && window.location.pathname !== anterior.href.split(/[?#]/)[0];
+  if (anterior && outroCaminho && haRascunho() && !confirmarSaida()) {
     window.history.pushState(anterior.estado, "", anterior.href);
     return;
   }
+  if (outroCaminho) pedidaEm = performance.now();
   entrada = entradaAtual();
   avisar();
   if (window.location.hash) desistir?.(); else devolverLugar(lugares.get(entrada) ?? 0);
@@ -529,6 +537,7 @@ export function ir(destino: Rota, opcoes: OpcoesIr = {}) {
       paraConta ? document.title.replace(/ · grupolotufo$/, "") : undefined);
   guardarLugar();
   desistir?.();
+  if (outroCaminho) pedidaEm = performance.now();
   entrada = novaEntrada();
   window.history.pushState({ ...(origem ? { origem } : {}), entrada }, "", href);
   // Tela (ou aba) nova comeca do topo; com secao, quem rola e' o App (a secao so' existe depois dos dados).
@@ -552,6 +561,7 @@ export function substituir(destino: Rota, opcoes: OpcoesSubstituir = {}) {
     : opcoes.semBusca ? "" : window.location.search.replace(/^\?/, "");
   const hash = opcoes.secao !== undefined ? `#${opcoes.secao}` : opcoes.semBusca ? "" : window.location.hash;
   window.history.replaceState(window.history.state, "", `${caminhoDe(destino)}${q ? `?${q}` : ""}${hash}`);
+  pedidaEm = null;
   avisar();
 }
 
