@@ -407,8 +407,6 @@ def _de_numero_antigo(conn, medicao_id: int) -> set[int]:
     """Obra propria: os PDFs da empresa cujo numero nao e' o de nenhuma nota ativa, com toda nota da medicao ja' com o seu PDF. E' o
     da nota que saiu de novo com outro numero, quando o faturamento so' troca o numero no lancamento: anexado o da nova, o
     antigo iria junto. Faltando nota ou PDF, ele pode ser o que falta, e segue. No consorcio, quem escolhe e' a FRC."""
-    if frc.de_consorcio(conn, medicao_id):
-        return set()
     antigos = {r[0] for r in conn.execute("""
         SELECT d.id FROM medicao_documentos d JOIN entidades e ON e.coligada_rm=?
         WHERE d.medicao_id=? AND d.tipo_doc='nfs' AND d.fonte='operacao' AND d.consorciada IS NULL
@@ -416,7 +414,7 @@ def _de_numero_antigo(conn, medicao_id: int) -> set[int]:
           AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.situacao='ativa' AND (n.documento_id=d.id OR (
               n.coligada=e.coligada_rm AND LTRIM(TRIM(n.numero),'0')=LTRIM(TRIM(d.numero_nf),'0'))))""",
                                           (_coligada_lotufo(conn), medicao_id))}
-    return antigos if antigos and _toda_nota_com_pdf(conn, medicao_id) else set()
+    return antigos if antigos and not frc.de_consorcio(conn, medicao_id) and _toda_nota_com_pdf(conn, medicao_id) else set()
 
 
 def documentos_sem_nota(conn, medicao_id: int) -> list[dict]:
