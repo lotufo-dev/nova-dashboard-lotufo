@@ -56,7 +56,7 @@ def novidades(conn, desde: datetime.datetime) -> list[dict]:
     d = _sql(desde)
     fatos: list[tuple[str, int, str, str | None]] = []       # (tipo, medicao_id, quando, quem respondeu)
     for r in conn.execute("SELECT r.medicao_id, r.criado_em, e.tipo AS envio_tipo FROM medicao_respostas_orgao r "
-                          "JOIN envios e ON e.id=r.envio_id WHERE r.criado_em > ?", (d,)):
+                          "JOIN envios e ON e.id=r.envio_id WHERE r.criado_em > ? ORDER BY r.id", (d,)):
         fatos.append(("resposta", r["medicao_id"], r["criado_em"], "Faturamento" if r["envio_tipo"] == "espelho" else None))
     # a passagem de estado: a troca direta (`medicao.estado`) e o boletim registrado (`medicao.valor_atestado`, que leva
     # a boletim_recebido); so' conta quando o estado mudou (a glosa num estado posterior nao e' "aprovada")
@@ -78,7 +78,7 @@ def novidades(conn, desde: datetime.datetime) -> list[dict]:
 
     ultimo: dict[tuple[str, int], tuple[str, str | None]] = {}
     for tipo, mid, quando, quem in fatos:
-        if (tipo, mid) not in ultimo or quando > ultimo[(tipo, mid)][0]:
+        if (tipo, mid) not in ultimo or quando >= ultimo[(tipo, mid)][0]:
             ultimo[(tipo, mid)] = (quando, quem)
     out = []
     for (tipo, mid), (quando, quem) in ultimo.items():
@@ -89,6 +89,9 @@ def novidades(conn, desde: datetime.datetime) -> list[dict]:
         out.append({"tipo": tipo, "titulo": titulo, "medicao_id": mid, "contrato_id": m["contrato_id"],
                     "medicao": medicoes.titulo(m), **nome_obra.campos(m),
                     "quando": _de_sql(quando).isoformat()})
+    # os do mesmo segundo (uma rodada do robo, uma leva de respostas) saem pela medicao e pelo tipo, e nao na ordem em que
+    # o banco os leu, que muda com os indices
+    out.sort(key=lambda x: (x["medicao_id"], x["tipo"]))
     out.sort(key=lambda x: x["quando"], reverse=True)
     return out[:MAX_ITENS]
 
