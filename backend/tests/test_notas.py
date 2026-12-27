@@ -1232,6 +1232,32 @@ def test_no_par_o_pdf_digitado_com_todos_os_dados_da_nota_da_outra_metade_se_ace
     assert _pedem_dados(conn, exe) == _pedem_dados(conn, reaj) == [] and _notas_ativas(conn) == 3 and auditoria.verificar_cadeia(conn)
 
 
+@pytest.mark.parametrize("no_rm", [False, True], ids=["fora-do-rm", "no-rm"])
+@pytest.mark.parametrize("como", ["lida", "digitada"])
+def test_no_par_acertado_o_valor_errado_a_nota_que_perdeu_a_vaga_volta_para_a_metade_dela(conn, usuario, par_integra, _texto, como, no_rm):
+    """A 4101 foi digitada com o valor da nota do reajuste e ocupou a vaga dela; a 4103, sem lugar no reajuste, ficou na medicao, onde
+    travava. Acertado o valor da 4101, as duas ficam cada uma na sua metade, sem ninguem soltar a 4103 de novo."""
+    exe, reaj, s_exe, (s_reaj,) = par_integra
+
+    def soltar(numero, lida=None):
+        _texto(_nota_como(lida, numero) if lida else "leiaute novo")
+        r = notas.anexar_no_par(conn, usuario, exe if numero == 4103 else reaj, _pdf_com_texto(f"nota {numero}"), f"NFS {numero}.pdf")
+        return r["medicao_id"], r["documento_id"]
+    assert _digita(conn, usuario, *soltar(4101), 4101, s_reaj["valor"])["medicao_id"] == reaj
+    if como == "lida":
+        assert soltar(4103, s_reaj)[0] == exe
+    else:
+        assert _digita(conn, usuario, *soltar(4103), 4103, s_reaj["valor"])["medicao_id"] == exe
+    if no_rm:
+        conn.execute("UPDATE notas_fiscais SET idmov=73, codtmv='2.2.01', confirmacao='confirmada' WHERE numero_int=4103"); conn.commit()
+    assert [x["grupo"] for x in notas.a_validar(conn, exe)] == [3]
+    assert _digita(conn, usuario, *soltar(4101), 4101, s_exe[0]["valor"])["medicao_id"] == exe
+    assert (_com_o_pdf_certo(conn, exe), _com_o_pdf_certo(conn, reaj)) == ({4101: "NFS 4101.pdf"}, {4103: "NFS 4103.pdf"})
+    assert notas.a_validar(conn, exe) == notas.a_validar(conn, reaj) == [] and _notas_ativas(conn) == 2
+    assert {(d["medicao_id"], d["numero_nf"]) for d in protocolo._docs_nota(conn, [exe, reaj])} == {(exe, "4101"), (reaj, "4103")}
+    assert auditoria.verificar_cadeia(conn)
+
+
 @pytest.mark.parametrize("no_rm, como", [(False, "lida"), (True, "lida"), (True, "digitada")])
 def test_no_par_o_pdf_certo_tira_a_nota_da_metade_em_que_o_numero_errado_a_pos(conn, usuario, par_integra, _texto, no_rm, como):
     """O PDF do reajuste foi digitado com o numero da nota da medicao, e a 4101 ficou no reajuste. O PDF dela, lido (ou com o valor

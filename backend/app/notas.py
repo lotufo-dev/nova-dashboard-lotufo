@@ -616,6 +616,7 @@ def _vinculo_que_segue(conn, n, valor_centavos: int):
 
 
 MOTIVO_NUMERO_DE_OUTRA = "O número foi digitado no PDF de outra nota"
+MOTIVO_OUTRA_METADE = "A outra metade do par espera o valor desta nota"
 
 
 def _recusa_do_numero(conn, medicao_id: int, nota_id: int) -> str:
@@ -640,21 +641,50 @@ def _recusa_do_numero(conn, medicao_id: int, nota_id: int) -> str:
         if n["leitura"] == "manual" and n["idmov"] is None else "")
 
 
-def _tirar_da_metade(conn, usuario: dict, nota_id: int, medicao_id: int, numero: str) -> None:
-    """O numero digitado no PDF errado pos a nota nesta metade do par: o vinculo que o PDF lhe deu se desfaz, e fica na auditoria."""
+def _tirar_da_metade(conn, usuario: dict, nota_id: int, medicao_id: int, numero: str, motivo: str = MOTIVO_NUMERO_DE_OUTRA) -> bool:
+    """A nota esta' na metade errada do par: o vinculo que o PDF lhe deu com esta se desfaz, e fica na auditoria. O do RM, nao."""
     from app import sincronizacao_rm   # import local: sincronizacao_rm importa notas
     a = conn.execute("SELECT id FROM nf_alocacoes WHERE nota_id=? AND medicao_id=? AND desfeita_em IS NULL AND partilhada=0 "
                      "AND regra='pdf'", (nota_id, medicao_id)).fetchone()
     if a is None:
-        return
+        return False
     m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
     if m["estado"] not in ESTADOS_DA_NOTA:
         raise ValueError(f"A nota {numero}, digitada neste PDF, já foi ao órgão na {medicoes.titulo(m)}: quem a tira de lá é a "
                          "correção de cadastro do dono")
-    conn.execute("UPDATE nf_alocacoes SET desfeita_em=datetime('now'), motivo_desfazer=? WHERE id=?", (MOTIVO_NUMERO_DE_OUTRA, a["id"]))
+    conn.execute("UPDATE nf_alocacoes SET desfeita_em=datetime('now'), motivo_desfazer=? WHERE id=?", (motivo, a["id"]))
     auditoria.registrar(conn, usuario["id"], "nf.desalocar", "medicao", medicao_id, {"nota_id": nota_id, "alocacao_id": a["id"]},
-                        {"motivo": MOTIVO_NUMERO_DE_OUTRA, "nf": numero})
+                        {"motivo": motivo, "nf": numero})
     sincronizacao_rm._reler_notas(conn, usuario["id"], medicao_id)
+    return True
+
+
+def _levar_a_metade_que_espera(conn, usuario: dict, medicao_id: int) -> None:
+    """No par, a nota cujo valor a metade em que o PDF a pos nao espera vai para a outra, se ela o espera: e' a regra de
+    `destino_no_par`, de novo, porque acertar um PDF digitado abre a vaga que ele ocupava por engano. So' antes de as duas
+    irem ao orgao. A que veio pela resposta do faturamento fica na medicao da resposta."""
+    from app import sincronizacao_rm   # import local: sincronizacao_rm importa notas
+    m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    par, lotufo = medicoes.outra_metade(conn, m), _coligada_lotufo(conn)
+    if par is None or any(x["estado"] not in ESTADOS_DA_NOTA for x in (m, par)):
+        return
+    for la, outra in ((m["id"], par["id"]), (par["id"], m["id"])):
+        vagas = {e["nota_id"]: e["valor"] for e in esperadas(conn, la)}      # a so' de municipio igual, com outro valor, nao segura
+        for n in _alocadas(conn, la) if vagas else []:
+            valor = n["valor_centavos"] if n["valor_pdf_centavos"] is None else n["valor_pdf_centavos"]
+            if (vagas.get(n["id"]) == valor or n["situacao"] != "ativa" or n["coligada"] != lotufo or n["pdf_em"] != la
+                    or not _livre_com_valor(conn, outra, valor) or conn.execute(
+                        "SELECT 1 FROM medicao_resposta_notas WHERE documento_id=? UNION ALL SELECT 1 FROM medicao_documentos d "
+                        "JOIN medicao_documentos la ON la.item_id=d.item_id AND la.medicao_id=? WHERE d.id=?",
+                        (n["documento_id"], outra, n["documento_id"])).fetchone()
+                    or not _tirar_da_metade(conn, usuario, n["id"], la, str(n["numero_int"]), MOTIVO_OUTRA_METADE)):
+                continue
+            conn.execute("UPDATE medicao_documentos SET medicao_id=? WHERE id=?", (outra, n["documento_id"]))
+            auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", outra,
+                                {"documento_id": n["documento_id"], "medicao_id": la},
+                                {"documento_id": n["documento_id"], "medicao_id": outra, "motivo": "nota do par"})
+            sincronizacao_rm.alocar(conn, usuario["id"], n["id"], outra, "manual", None, "pdf")
+            sincronizacao_rm._reler_notas(conn, usuario["id"], outra)
 
 
 def _largar_o_digitado(conn, usuario: dict, nota, lida: dict, documento_id: int, leitura: str | None) -> None:
@@ -1145,6 +1175,7 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
                 difs = conferencias_atuais(conn, medicao_id).get(nota_id, difs)
             else:       # o PDF que entrou pode ter mudado a vaga das outras notas da medicao
                 sincronizacao_rm._reler_notas(conn, usuario["id"], medicao_id, menos=nota_id)
+            _levar_a_metade_que_espera(conn, usuario, medicao_id)
         estado = medicoes.detalhe(conn, medicao_id)["estado"]
     # Obra de consorcio com FRC pela dashboard: a ultima nota esperada que chega gera a FRC sozinha; com nota esperando o
     # "Validar" (#996), quem gera e' o `validar`
@@ -1459,6 +1490,7 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
             difs = conferencias_atuais(conn, medicao_id).get(nota_id, difs)
         else:
             sincronizacao_rm._reler_notas(conn, usuario["id"], medicao_id, menos=nota_id)
+        _levar_a_metade_que_espera(conn, usuario, medicao_id)
     return {"nota_id": nota_id, "conferencia": difs, "faltam": faltam(conn, medicao_id), "trocou": trocou,
             "estado": medicoes.detalhe(conn, medicao_id)["estado"], "medicao_id": medicao_id}
 

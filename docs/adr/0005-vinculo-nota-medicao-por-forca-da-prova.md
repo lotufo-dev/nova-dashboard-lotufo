@@ -107,6 +107,8 @@ mesmo valor e um lançamento ativo só, que não está em outra medição nem co
   nota só volta à lista do passo Notas enquanto falta nota ou PDF na medição (`notas.documentos_sem_nota`).
 - No par medição e reajuste, o número errado pode pôr a nota na outra metade. O PDF certo (o que o sistema lê, ou o
   digitado com o valor do RM) a leva para a única metade que espera aquele valor, enquanto a outra não foi ao órgão.
+  Acertado um PDF, a nota que estava sem lugar por causa dele também vai para a metade que a espera, sem ninguém soltá-la
+  de novo (`notas._levar_a_metade_que_espera`). A que veio pela resposta do faturamento fica na medição da resposta.
 - Digitado de novo com outros dados, o PDF solta a nota que tinha: a que só existe aqui muda de número com ele, e a do RM
   fica sem os dados dele (`notas._soltar_a_nota_de_antes`). Se o número de agora é o de outro PDF digitado, os dois
   trocam de número, e a tela diz qual foi o outro. Recusar mandaria acertar primeiro o outro, que precisa deste número.
