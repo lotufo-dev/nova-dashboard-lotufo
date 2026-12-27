@@ -175,9 +175,9 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   }, [contratoId]);
 
   // a recusa e o arquivo que sobe nascem embaixo do espelho, que e' comprido: vem para a vista de quem clicou
-  const naLista = useRef<HTMLDivElement>(null), daEvidencia = useRef<HTMLDivElement>(null);
+  const naLista = useRef<HTMLDivElement>(null);
   useNaVista(passo.tipo === "lista" && recusa, () => naLista.current);
-  useNaVista(!!anexo.aVista || anexo.erro, () => daEvidencia.current);
+  useNaVista(!!anexo.aVista || anexo.erro, () => evidencia.current?.nextElementSibling);       // a ficha, logo depois do campo de arquivo
 
   if (regra === undefined && !erroCarga) return <Carregando rotulo="Carregando o espelho…" />;
   if (regra === undefined) {
@@ -547,8 +547,11 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
         );
       })}
 
+      {podeEditar && <input ref={evidencia} type="file" name="evidencia" accept="application/pdf" hidden
+        aria-label={`Anexar evidência do órgão à medição ${principal?.numero ?? ""}`.trim()}
+        onChange={ev => { const f = ev.currentTarget.files?.[0]; ev.currentTarget.value = ""; if (f) void anexarEvidencia(f); }} />}
       {/* tambem com o formulario do espelho aberto: o PDF continua subindo, e a recusa dele so' tem este lugar */}
-      {podeEditar && <div ref={daEvidencia}><FichaDoEnvio envio={anexo} aoTentar={f => void anexarEvidencia(f)} /></div>}
+      {podeEditar && <FichaDoEnvio envio={anexo} aoTentar={f => void anexarEvidencia(f)} />}
 
       {passo.tipo === "lista" && substituidos.length > 0 && (
         <Recolhe titulo={`Versões anteriores (${substituidos.length})`}>
@@ -566,10 +569,6 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
           </Lista>
         </Recolhe>
       )}
-
-      {podeEditar && <input ref={evidencia} type="file" name="evidencia" accept="application/pdf" hidden
-        aria-label={`Anexar evidência do órgão à medição ${principal?.numero ?? ""}`.trim()}
-        onChange={ev => { const f = ev.currentTarget.files?.[0]; ev.currentTarget.value = ""; if (f) void anexarEvidencia(f); }} />}
 
       {janelaFora}
       {janela?.tipo === "fora" && (
