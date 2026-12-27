@@ -418,6 +418,10 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   const deOutra = daMedicao.filter(e => e.situacao === "vigente" && larDoEspelho(e) !== medicao.id);
   const vigentes = daMedicao.filter(e => e.situacao === "vigente" && !deOutra.includes(e));
   const substituidos = daMedicao.filter(e => e.situacao === "substituido" && larDoEspelho(e) === medicao.id);
+  /** A versao que substituiu `esp` nesta medicao: a seguinte dela. A numeracao e' do nº da medicao, e a execucao e o projeto de
+   *  mesmo nº a dividem. */
+  const seguinteDe = (esp: EspelhoDetalhe) => espelhos.filter(e => e.versao > esp.versao && e.medicoes.some(x => x.id === medicao.id))
+    .map(e => e.versao).sort((a, b) => a - b)[0] as number | undefined;
   const principal = vigentes[0];
   /** Ate' a emissao da nota o espelho se gera de novo. */
   const seGera = (esp: EspelhoDetalhe) => {
@@ -626,7 +630,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
               return (
                 <LinhaLista key={e.id} icone="documento" titulo={`Versão ${e.versao} · gerada em ${dataHoraBR(e.criado_em)}`}
                   // o motivo de gerar de novo fica gravado na versao que saiu
-                  apoio={e.motivo ? `Motivo da versão ${e.versao + 1}: ${e.motivo}` : `Nº ${e.numero} · ${competenciaBR(e.competencia)}`}
+                  apoio={e.motivo ? `Motivo${seguinteDe(e) ? ` da versão ${seguinteDe(e)}` : ""}: ${e.motivo}` : `Nº ${e.numero} · ${competenciaBR(e.competencia)}`}
                   acao={arquivo ? <Baixar href={`/api/espelhos/${e.id}/arquivos/${arquivo.documento_id}`} nome={arquivo.nome}
                     aria-label={`Baixar a versão ${e.versao} (.docx)`}>.docx</Baixar> : undefined} />
               );
