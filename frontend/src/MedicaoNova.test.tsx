@@ -666,7 +666,8 @@ describe("Leitura da planilha: trocar ou tirar o arquivo (#952, segunda revisão
     fireEvent.click(screen.getByRole("button", { name: "Trocar: Planilha (.xlsx ou PDF)" }));
     fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [xlsx("v2.xlsx")] } });
     await waitFor(() => expect(valor()).toBe(""));
-    expect(screen.getByText("Planilha não lida: falta outra aba para conferir.")).toBeTruthy();
+    expect(await screen.findByText("Planilha não lida: falta outra aba para conferir.")).toBeTruthy();
+    expect(valor()).toBe("");
   });
 
   it("remover a planilha tira o valor lido, mas não o digitado", async () => {
@@ -683,6 +684,77 @@ describe("Leitura da planilha: trocar ou tirar o arquivo (#952, segunda revisão
     await waitFor(() => expect(apiForm.mock.calls.length).toBe(2));
     fireEvent.click(screen.getByRole("button", { name: "Remover: Planilha (.xlsx ou PDF)" }));
     expect(valor()).toBe("5.000,00");
+  });
+});
+
+describe("O campo que veio do arquivo acompanha o arquivo, até a pessoa digitar por cima", () => {
+  const xlsx = (nome: string) => new File(["PK"], nome, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const lido = (v: number, arquivo: string) => ({ valor_centavos: v, arquivo, origem: "Resumo!E10", confirmou: "Contr.Financ.!H6", motivo: null, avisos: [] });
+  const COM_BASE = { competencia: "2026-11", data_base_mes: "2025-03",
+    bases: [{ data_base_mes: "2025-03", aplica_a: null, ciclo: null, valor_centavos: null, origem: null, origem_texto: null, aviso: null }] };
+  const anexar = (f: File) => fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [f] } });
+  const campo = (rotulo: string) => screen.getByLabelText(rotulo) as HTMLInputElement;
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+
+  it("trocada a planilha, o valor e o reajuste da antiga saem na hora; o registro não leva o que não vale mais", async () => {
+    responder({ reajuste: COM_BASE });
+    let chegar!: (r: object) => void;
+    apiForm.mockImplementationOnce(async () => ({ medicao: lido(50000001, "v1.xlsx"), reajuste: lido(1234567, "v1.xlsx") }))
+      .mockImplementationOnce(() => new Promise(ok => { chegar = ok; }));
+    await abrir();
+    await formularioPronto();
+    await screen.findByLabelText("Reajuste");
+    anexar(xlsx("v1.xlsx"));
+    await waitFor(() => expect([campo("Valor solicitado").value, campo("Reajuste").value]).toEqual(["500.000,01", "12.345,67"]));
+    anexar(xlsx("v2.xlsx"));
+    expect([campo("Valor solicitado").value, campo("Reajuste").value]).toEqual(["", ""]);
+    await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(2));
+    await registrar();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("A planilha ainda está sendo lida: espere o valor ou digite.")).toBeTruthy();
+    expect(apiForm).toHaveBeenCalledTimes(2);
+    await act(async () => { chegar({ medicao: lido(48734567, "v2.xlsx"), reajuste: lido(1111111, "v2.xlsx") }); });
+    expect([campo("Valor solicitado").value, campo("Reajuste").value]).toEqual(["487.345,67", "11.111,11"]);
+    expect(screen.queryByText(/ainda está sendo lida/)).toBeNull();
+  });
+
+  it("o digitado por cima fica, com a planilha trocada", async () => {
+    responder();
+    apiForm.mockImplementation(async () => ({ medicao: lido(50000001, "v1.xlsx"), reajuste: { ...lido(0, ""), valor_centavos: null, motivo: "sem aba" } }));
+    await abrir();
+    await formularioPronto();
+    anexar(xlsx("v1.xlsx"));
+    await waitFor(() => expect(campo("Valor solicitado").value).toBe("500.000,01"));
+    fireEvent.change(campo("Valor solicitado"), { target: { value: "490.000,00" } });
+    anexar(xlsx("v2.xlsx"));
+    expect(campo("Valor solicitado").value).toBe("490.000,00");
+  });
+
+  const eml = (dia: string, nome = `${dia}.eml`) => new File([`From: obra@exemplo.com.br\r\nDate: ${dia} Dec 2026 10:15:00 -0400\r\n\r\nSegue.`], nome, { type: "message/rfc822" });
+  const anexarEml = async (f: File) => { await act(async () => { fireEvent.change(document.getElementById("nm-eml")!, { target: { files: [f] } }); }); };
+  async function externoPorEmail() {
+    responder();
+    await abrir({ busca: { porta: "externo" } });
+    await formularioPronto();
+    fireEvent.change(screen.getByLabelText("Meio"), { target: { value: "E-mail" } });
+  }
+
+  it("trocado ou removido o e-mail, a data que veio dele vai junto; a digitada fica", async () => {
+    await externoPorEmail();
+    await anexarEml(eml("03"));
+    await waitFor(() => expect(campo("Data do envio").value).toBe("2026-12-03"));
+    await anexarEml(eml("01"));
+    await waitFor(() => expect(campo("Data do envio").value).toBe("2026-12-01"));
+    await anexarEml(new File(["sem cabecalho"], "x.eml", { type: "message/rfc822" }));
+    await waitFor(() => expect(campo("Data do envio").value).toBe(""));
+    await anexarEml(eml("03"));
+    await waitFor(() => expect(campo("Data do envio").value).toBe("2026-12-03"));
+    fireEvent.click(screen.getByRole("button", { name: "Remover" }));
+    expect(campo("Data do envio").value).toBe("");
+    fireEvent.change(campo("Data do envio"), { target: { value: "2026-12-02" } });
+    await anexarEml(eml("01"));
+    expect(campo("Data do envio").value).toBe("2026-12-02");
+    expect(screen.queryByText(/Lida do e-mail anexado/)).toBeNull();
   });
 });
 
@@ -704,7 +776,7 @@ describe("Leitura da planilha que falha (#952)", () => {
     falhar = true;
     fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [xlsx("v2.xlsx")] } });
     await waitFor(() => expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe(""));
-    expect(screen.getByText("Planilha não lida: a leitura falhou no servidor.")).toBeTruthy();
+    expect(await screen.findByText("Planilha não lida: a leitura falhou no servidor.")).toBeTruthy();
   });
 });
 

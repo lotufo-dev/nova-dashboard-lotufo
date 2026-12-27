@@ -159,6 +159,10 @@ function notaDoLido(l: Lido | undefined, noCampo: number | null): { tipo: "ajuda
   return { tipo: "aviso", texto: `A planilha diz ${brl(l.valor_centavos)}, lido de ${de}.${avisos}` };
 }
 
+/** O campo que acompanha um arquivo (o valor da planilha, a data do e-mail): vale o lido dele ate' a pessoa digitar por
+ *  cima. `posto` e' o que o arquivo de antes pos no campo: trocado ou tirado o arquivo, isso sai na hora, e o digitado fica. */
+const acompanhaOArquivo = (noCampo: string, posto: string) => noCampo === "" || noCampo === posto;
+
 // ---------------------------------------------------------------------------------------------- reajuste junto
 
 // incompleta: a data-base digitada pela metade (#951), recusada no Registrar em vez de sumir
@@ -572,30 +576,24 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const paraLer = [s.planilha, linhaReajuste ? s.reajusteXlsx : null].filter((f): f is File => !!f);
   const { leitura, lendo: lendoPlanilha } = useLeitura(contratoId, paraLer, s.numero, s.valor);
   const preenchido = useRef<{ valor: string; reajuste: string }>({ valor: "", reajuste: "" });
-  // sem planilha lida (o arquivo saiu, virou PDF, ou a leitura nova nao preencheu), o valor que o leitor pos sai do
-  // campo: o campo nao fica com o valor de um arquivo que ja' nao vale; o digitado pela pessoa fica
-  const semLeitura = !paraLer.some(f => EXT_LIDA.test(f.name));
+  // enquanto le a planilha nova, sem planilha lida (o arquivo saiu, virou PDF) ou com a leitura que nao preencheu, o valor
+  // que o leitor pos sai do campo: o campo nao fica com o valor de um arquivo que ja' nao vale
   useEffect(() => {
-    if (!leitura && !semLeitura) return;            // lendo: espera a leitura nova
     const p: Partial<Estado> = {};
-    const v = leitura?.medicao.valor_centavos ?? null;
-    if (s.valor === "" || s.valor === preenchido.current.valor) {
-      const t = v !== null && v > 0 ? digitosParaBrl(String(v)) : "";
-      preenchido.current.valor = t;
-      if (t !== s.valor) p.valor = t;
-    }
-    const rj = leitura?.reajuste.valor_centavos ?? null;
-    const atual = s.reajuste.valor;
-    // #1078: o calculado nao entra no campo; so' o lido da planilha (documento) preenche o que a pessoa nao digitou
-    if (comReajuste && (atual === "" || atual === preenchido.current.reajuste)) {
+    const seguir = (campo: "valor" | "reajuste", noCampo: string, lido: number | null | undefined): string => {
+      if (!acompanhaOArquivo(noCampo, preenchido.current[campo])) return noCampo;
       // zero nao preenche: "0,00" registraria uma medicao de reajuste de R$ 0
-      const doLeitor = preenchido.current.reajuste !== "" && atual === preenchido.current.reajuste;
-      const t = rj !== null && rj > 0 ? centavosParaCampo(rj) : doLeitor ? "" : atual;
-      preenchido.current.reajuste = rj !== null && rj > 0 ? t : "";
-      if (t !== atual) p.reajuste = { ...s.reajuste, valor: t };
+      return (preenchido.current[campo] = lido && lido > 0 ? centavosParaCampo(lido) : "");
+    };
+    const valor = seguir("valor", s.valor, leitura?.medicao.valor_centavos);
+    if (valor !== s.valor) p.valor = valor;
+    if (comReajuste) {
+      // #1078: o calculado nao entra no campo; so' o lido da planilha (documento) preenche o que a pessoa nao digitou
+      const rj = seguir("reajuste", s.reajuste.valor, leitura?.reajuste.valor_centavos);
+      if (rj !== s.reajuste.valor) p.reajuste = { ...s.reajuste, valor: rj };
     }
     if (Object.keys(p).length) muda(p);
-  }, [leitura, semLeitura, reajSug, comReajuste]);    // eslint-disable-line react-hooks/exhaustive-deps
+  }, [leitura, reajSug, comReajuste]);    // eslint-disable-line react-hooks/exhaustive-deps
   const notaValor = notaDoLido(leitura?.medicao, pedido);
   // #1019: a planilha nao lida pelo mesmo motivo nos dois valores avisa uma vez, no valor da medicao
   const mesmoMotivo = !!leitura && leitura.medicao.valor_centavos === null && leitura.reajuste.valor_centavos === null
@@ -688,7 +686,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     if (!COMP.test(s.competencia)) e.competencia = "Competência no formato MM/AAAA, ex.: 11/2026";
     if (!DATA.test(s.inicio) || !DATA.test(s.fim)) e.periodo = "Informe o início e o fim do período.";
     else if (s.inicio > s.fim) e.periodo = "O início do período é depois do fim.";
-    if (!pedido) e.valor = "Informe o valor solicitado.";
+    if (!pedido) e.valor = lendoPlanilha ? "A planilha ainda está sendo lida: espere o valor ou digite." : "Informe o valor solicitado.";
     // #953 (Q9): a planilha de reajuste vai com a medicao de reajuste; sem o valor, nao ha' com o que ir
     if (linhaReajuste && !medicaoDeReajuste && (s.reajusteXlsx || (linhaReajustePdf && s.reajustePdf))) {
       e.reajusteValor = "Informe o reajuste: a planilha de reajuste anexada vai com ele.";
@@ -808,6 +806,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       a medição é criada em <b>Análise do órgão</b>.</>;
   const desl = registrando;
 
+  const trocarEml = (f: File | null) => setS(x => ({ ...x, eEml: f, eData: acompanhaOArquivo(x.eData, x.eDataDoEml) ? "" : x.eData, eDataDoEml: "" }));
+
   const envio = (
     <div className="k-form__secao">
       <h3 className="k-form__secao-titulo">Envio feito por fora</h3>
@@ -847,14 +847,15 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
                   const f = ev.currentTarget.files?.[0] ?? null;
                   ev.currentTarget.value = "";
                   if (!f) return;
-                  muda({ eEml: f });
-                  // a data do e-mail preenche a Data do envio vazia
-                  if (!s.eData) { const d = await dataDoEml(f); if (d) muda({ eData: d, eDataDoEml: d }); }
+                  trocarEml(f);
+                  // a data do e-mail preenche a Data do envio que a pessoa nao digitou
+                  const d = await dataDoEml(f);
+                  if (d) setS(x => (x.eEml === f && !x.eData ? { ...x, eData: d, eDataDoEml: d } : x));
                 }} />
               <span className="k-anexo__botao">Escolher arquivo</span>
               <span className="k-anexo__nome">{s.eEml ? `${s.eEml.name} · ${fmtTamanho(s.eEml.size)}` : "Nenhum arquivo escolhido"}</span>
             </label>
-            {s.eEml && <div className="k-campo__rodape"><button type="button" className="k-link k-link--perigo" disabled={desl} onClick={() => muda({ eEml: null })}>Remover</button></div>}
+            {s.eEml && <div className="k-campo__rodape"><button type="button" className="k-link k-link--perigo" disabled={desl} onClick={() => trocarEml(null)}>Remover</button></div>}
           </div>
         )}
       </div>
