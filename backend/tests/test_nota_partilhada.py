@@ -89,6 +89,7 @@ def test_o_pdf_da_nota_partilhada_entra_nas_duas_medicoes(cenario, _texto):  # n
     assert (documento(a), documento(b)) == (na_a, None)
     na_b = anexar(b)
     assert (documento(a), documento(b)) == (na_a, na_b)
+    assert [notas.documentos_sem_nota(c, m) for m in (a, b)] == [[], []]        # nenhuma pede de novo os dados do seu
     assert [(n["partilhada"], n["valor_vinculo_centavos"]) for m in (a, b) for n in medicoes.detalhe(c, m)["notas"]] == [
         (True, A), (True, B)]
 

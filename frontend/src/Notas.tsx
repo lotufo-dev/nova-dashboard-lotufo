@@ -39,7 +39,8 @@ type NotaVinculada = {
 export type NotaAValidar = { nota_id: number; numero: number | string; emissao: string | null; valor_centavos: number;
   grupo: 1 | 2 | 3; pela_resposta: boolean; diferencas: Diferenca[] };
 type Dados = { esperadas: Esperada[]; notas: NotaVinculada[]; faltam: number;
-  documentos_sem_nota?: { documento_id: number; nome: string; outra_empresa?: boolean }[];
+  /** `numero`: o que a pessoa digitou, quando a nota com ele esta' com outro PDF (um dos dois numeros esta' errado) */
+  documentos_sem_nota?: { documento_id: number; nome: string; numero?: string | null; outra_empresa?: boolean }[];
   /** o PDF lido de empresa que nao e' do contrato: vai no envio ate' alguem tirar */
   documentos_de_fora?: { documento_id: number; nome: string }[]; pode_declarar: boolean; a_validar?: NotaAValidar[];
   anexar_de_novo?: boolean;  // o RM corrigiu o numero da nota: o aviso da medicao pede o PDF de novo, mesmo com tudo anexado
@@ -649,7 +650,8 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
               <span className="k-lista__icone"><IconeKit nome={d.outra_empresa ? "arquivo" : "alerta"} /></span>
               <span className="k-lista__textos">
                 <span className="k-lista__titulo"><Baixar href={`/api/medicoes/${medicao.id}/documentos/${d.documento_id}`} nome={d.nome}>{d.nome}</Baixar></span>
-                <span className="k-lista__apoio">{d.outra_empresa ? "Nota de outra empresa do consórcio" : "PDF sem leitura"}</span>
+                <span className="k-lista__apoio">{d.outra_empresa ? "Nota de outra empresa do consórcio"
+                  : d.numero ? `Informado como NF ${d.numero}: confira o número` : "PDF sem leitura"}</span>
               </span>
               <span className="k-lista__acao">
                 <BotaoLink disabled={ocupado} onClick={() => { setTentouManual(false); setManual({ documento_id: d.documento_id, medicao_id: medicao.id, nome: d.nome, numero: "", emissao: "", valor: "",

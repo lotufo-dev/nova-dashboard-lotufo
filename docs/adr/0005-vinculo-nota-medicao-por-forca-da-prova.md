@@ -98,6 +98,12 @@ mesmo valor e um lançamento ativo só, que não está em outra medição nem co
   pessoa que o pôs ali.
 - O PDF que o sistema não lê, solto de novo, abre outra vez o formulário de número, data e valor, e a nota digitada se
   junta na hora como a lida. No par medição e reajuste, o arquivo volta para a metade que já o tem.
+- O número digitado pode ser o de outra nota da medição. Com outro valor, a tela recusa e diz qual PDF tem aquele número.
+  Se o valor digitado é o do RM, o errado é o outro: ele perde o número, sai do envio e volta a pedir os dados. Sem o RM
+  não há como saber, e a pessoa solta de novo o que está errado. Com o mesmo valor é segunda via, e o PDF que ficou sem
+  nota só volta à lista do passo Notas enquanto falta nota ou PDF na medição (`notas.documentos_sem_nota`).
+- A nota que o RM ainda não trouxe fica, como o lançamento do RM, com o último PDF e os dados dele. Só a que o sistema leu
+  não dá lugar à digitada na mesma medição.
 - No resto nada se mexe sozinho. A versão que tirava a nota da outra medição quando o vínculo era só pelo valor foi
   descartada: ela trocava o PDF de lugar quando o número errado era o de outra nota nossa, e travava o envio de uma nota
   certa. O aviso da medição (`nota_fora_da_medicao`) diz onde a nota está e o que a pessoa faz:

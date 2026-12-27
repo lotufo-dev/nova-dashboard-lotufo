@@ -661,6 +661,15 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     expect(screen.getByRole("button", { name: "Registrar nota" })).toBeTruthy();
   });
 
+  it("o PDF que a pessoa já digitou e ficou sem nota diz com que número foi informado", async () => {
+    api.mockResolvedValue({ ...DADOS, documentos_sem_nota: [{ documento_id: 12, nome: "NFS 4102.pdf", numero: "4101" }] });
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    const lista = within(await screen.findByRole("list", { name: "PDFs sem leitura" }));
+    expect(lista.getByText("Informado como NF 4101: confira o número")).toBeTruthy();
+    expect(lista.queryByText("PDF sem leitura")).toBeNull();
+    expect(lista.getByRole("button", { name: "Informar número, data e valor" })).toBeTruthy();
+  });
+
   it("o PDF de empresa fora do contrato aparece com o botão que o tira das notas", async () => {
     let fora = [{ documento_id: 13, nome: "NFS 7788.pdf" }];
     api.mockImplementation((_url: string, opts?: { method?: string }) => {
