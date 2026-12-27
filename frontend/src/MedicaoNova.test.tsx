@@ -138,6 +138,36 @@ describe("Nova medição no kit (#925)", () => {
     expect(screen.getByText("Anexe a carta de ofício assinada.")).toBeTruthy();
   });
 
+  it("competência com o ano de dois números (12/0026) pede o ano na própria tela, nas três portas", async () => {
+    const ano = "Confira o ano: digite os quatro números.";
+    responder();
+    const normal = api.getMockImplementation()!;
+    api.mockImplementation(async (url: string, op?: { method?: string }) => (url.endsWith("/espelho") && !op?.method
+      ? { regra: { situacao: "ativa", entradas: [{ chave: "exec", rotulo: "Execução", natureza: "execucao" }] }, espelhos: [] } : normal(url)));
+    await abrir({ busca: { porta: "externo" } });
+    await formularioPronto();
+    preencher();
+    fireEvent.change(screen.getByLabelText("Competência"), { target: { value: "12/0026" } });
+    await registrar();
+    expect(document.querySelector("#nm-competencia")!.closest(".k-campo")!.textContent).toContain(ano);
+    expect(document.activeElement?.id).toBe("nm-competencia");
+    cleanup();
+    await abrir({ busca: { porta: "espelho" } });
+    await waitFor(() => expect((screen.getByLabelText("Nº da medição") as HTMLInputElement).value).toBe("13"));
+    fireEvent.change(screen.getByLabelText("Competência"), { target: { value: "12/0026" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Conferir espelho" })); });
+    expect(document.querySelector("#nm-e-competencia")!.closest(".k-campo")!.textContent).toContain(ano);
+    cleanup();
+    responder({ regra: null });
+    await abrir();
+    await screen.findByRole("heading", { name: "Lançamento manual" });
+    await waitFor(() => expect((screen.getByLabelText("Nº") as HTMLInputElement).value).toBe("13"));
+    fireEvent.change(screen.getByLabelText("Competência"), { target: { value: "12/0026" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    expect(screen.getByText(ano)).toBeTruthy();
+    expect(api.mock.calls.some(([u, o]) => o?.method === "POST" || String(u).endsWith("/espelho/previa"))).toBe(false);
+  });
+
   it("envio externo: data obrigatória e não futura, meio com “Qual?”, o link do SIGA escolhe o meio, e a linha do efeito", async () => {
     responder();
     await abrir({ busca: { porta: "externo" } });

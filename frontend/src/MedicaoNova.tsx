@@ -70,6 +70,8 @@ const MEIOS: Meio[] = ["E-mail", "SIGA", "Protocolo no balcão", "Outro"];
 const NAO_IMPEDE = "Não impede o registro.";
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
 const COMP = /^\d{4}-(0[1-9]|1[0-2])$/;
+/** O que falta na competencia digitada: o formato, ou o ano ("12/0026", que o servidor recusava com o nome do campo do programa). */
+const faltaNaCompetencia = (c: string) => (COMP.test(c) ? anoImpossivel(`${c}-01`) : "Competência no formato MM/AAAA, ex.: 11/2026");
 const ord = (n: number | string) => `${n}ª`;
 /** O texto colado no "Nº do protocolo ou link do SIGA" que e' link (a mesma regra de `medicao_planilhas.e_link`). */
 const eLink = (t: string) => { const s = t.trim().toLowerCase(); return s.includes("://") || s.startsWith("www."); };
@@ -685,7 +687,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   function validar(): Erros {
     const e: Erros = tamanhos();
     if (!nOk || Number(s.numero) > 999) e.numero = "Informe o nº da medição (de 1 a 999).";
-    if (!COMP.test(s.competencia)) e.competencia = "Competência no formato MM/AAAA, ex.: 11/2026";
+    e.competencia = faltaNaCompetencia(s.competencia);
     if (!DATA.test(s.inicio) || !DATA.test(s.fim)) e.periodo = "Informe o início e o fim do período.";
     else if (s.inicio > s.fim) e.periodo = "O início do período é depois do fim.";
     else e.periodo = anoImpossivel(s.inicio) ?? anoImpossivel(s.fim);
@@ -1145,7 +1147,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
 
   const erros = tentou ? {
     numero: !nOk ? "Informe o nº da medição (de 1 a 999)." : undefined,
-    competencia: !COMP.test(f.competencia) ? "Competência no formato MM/AAAA, ex.: 11/2026" : undefined,
+    competencia: faltaNaCompetencia(f.competencia),
     periodo: !DATA.test(f.inicio) || !DATA.test(f.fim) ? "Informe o início e o fim do período." : f.inicio > f.fim ? "O início do período é depois do fim." : undefined,
   } : {};
 
@@ -1161,7 +1163,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
 
   async function conferir() {
     setTentou(true);
-    const invalido = !nOk ? "nm-e-numero" : !COMP.test(f.competencia) ? "nm-e-competencia"
+    const invalido = !nOk ? "nm-e-numero" : faltaNaCompetencia(f.competencia) ? "nm-e-competencia"
       : !DATA.test(f.inicio) || !DATA.test(f.fim) || f.inicio > f.fim ? "nm-e-inicio"
       : entradas.map(en => `nm-e-${en.chave}`).find(id => (document.getElementById(id) as HTMLInputElement | null)?.checkValidity() === false);
     if (invalido) { document.getElementById(invalido)?.focus(); return; }
@@ -1354,7 +1356,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
   async function registrar() {
     const e: typeof erros = {};
     if (!nOk) e.numero = "Informe o nº da medição (de 1 a 999).";
-    if (!COMP.test(competencia)) e.competencia = "Competência no formato MM/AAAA, ex.: 11/2026";
+    e.competencia = faltaNaCompetencia(competencia);
     if (tipo === "reajuste" && !reaj.valor) e.valor = "Informe o valor do reajuste.";
     setErros(e);
     if (e.numero) { document.getElementById("nm-m-numero")?.focus(); return; }
