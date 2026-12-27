@@ -597,30 +597,44 @@ describe("Trava", () => {
   const formulario = (gravando: boolean) => (
     <><Trava fechada={gravando}><label>Nº do ofício<input /></label></Trava><button type="button">Cancelar</button></>
   );
-  /** O navegador tira o foco do campo que se desliga (o jsdom, nao). */
-  const semFoco = () => act(() => campo().blur());
+  /** O Chrome tira o foco do campo no instante em que ele se desliga, com o React ainda mexendo na pagina (o jsdom, nao). */
+  function comoNoChrome() {
+    const escrever = Element.prototype.setAttribute;
+    vi.spyOn(HTMLFieldSetElement.prototype, "setAttribute").mockImplementation(function (this: Element, nome: string, valor: string) {
+      if (nome === "disabled" && this.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+      escrever.call(this, nome, valor);
+    });
+  }
+  afterEach(() => vi.restoreAllMocks());
 
   it("desliga os campos enquanto grava e, na recusa, devolve o foco a quem o tinha", () => {
+    comoNoChrome();
     const { rerender } = render(formulario(false));
     campo().focus();
     rerender(formulario(true));
     expect(campo().matches(":disabled")).toBe(true);
-    semFoco();
+    expect(document.activeElement).toBe(document.body);
     rerender(formulario(false));
     expect(campo().matches(":disabled")).toBe(false);
     expect(document.activeElement).toBe(campo());
   });
 
   it("quem estava em outro lugar, ou foi para ele no meio, fica onde está", () => {
+    comoNoChrome();
     const { rerender } = render(formulario(false));
-    rerender(formulario(true));
-    rerender(formulario(false));
+    const gravar = () => { rerender(formulario(true)); rerender(formulario(false)); };
+    gravar();
     expect(document.activeElement).toBe(document.body);
-    campo().focus();
+    act(() => campo().focus());
+    act(() => campo().blur());                          // saiu do campo antes de gravar
+    gravar();
+    expect(document.activeElement).toBe(document.body);
+    act(() => campo().focus());
     rerender(formulario(true));
-    semFoco();
-    screen.getByRole("button", { name: "Cancelar" }).focus();
+    act(() => screen.getByRole("button", { name: "Cancelar" }).focus());
     rerender(formulario(false));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancelar" }));
+    gravar();                                           // o campo de antes nao puxa o foco numa gravacao seguinte
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancelar" }));
   });
 });
