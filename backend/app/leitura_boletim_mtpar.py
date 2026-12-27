@@ -69,7 +69,8 @@ _ROTULO_VISTO = re.compile(r"Valor Total da " + _ORDINAL + r" ?Medicao", _I)
 # o valor "ao lado do rotulo": entre o rotulo e ele so' espaco e pontos de conducao
 _VISTO_AO_LADO = re.compile(r"Valor Total da " + _ORDINAL + r" ?Medicao[ .:_]*(" + _VALOR + r")(?! ?%)", _I)
 _FISCAL = re.compile(r"Fiscal ?- ?MT ?-? ?PAR", _I)
-_CAPA = re.compile(_ORDINAL + r" ?Medicao ?- ?" + _MES + r" ?/ ?\d{4}", _I)
+_CAPA = re.compile(_ORDINAL + r" ?Medicao ?- ?" + _MES + r" ?/ ?(\d{4})", _I)
+_PERIODO_CAPA = re.compile(r"Periodo: ?(\d{2}/\d{2}/\d{2}(?:\d{2})?) a (\d{2}/\d{2}/\d{2}(?:\d{2})?)(?!\d)", _I)
 # dados gerais: "N.º da Medição" com o valor noutro bloco ("26ª 01/07/2026 31/07/2026": numero, inicio e fim)
 _CAMPO_NUMERO = re.compile(r"(?<![\d/.,])(\d{1,3}) ?[ao°] (" + _DATA + r") (" + _DATA + r")", _I)
 # "26ª medição 01/07/2026 a 31/07/2026 31 89 R$ 1.000,00 R$ 2.000,00 ..." (dias do periodo e dias restantes, que
@@ -145,6 +146,25 @@ def _linhas_do_controle(planos: list[str]) -> dict[int, list[list[int]]]:
     return linhas
 
 
+def _iso_br(texto: str) -> str | None:
+    """"01/10/26" ou "01/10/2026" -> "2026-10-01"; data impossivel, None."""
+    dia, mes, ano = (int(x) for x in texto.split("/"))
+    return _iso(dia, mes, ano + 2000 if ano < 100 else ano)
+
+
+def _mes_e_periodo(planos: list[str], capa: str | None, numero: int | None) -> tuple[str | None, tuple[str, str] | None]:
+    """(competencia "AAAA-MM" da capa, periodo ISO da medicao `numero` na capa e no quadro). Cada um so' quando o boletim
+    diz um so': servem para avisar que ele e' de outro mes, nunca para preencher."""
+    if numero is None:
+        return None, None
+    meses = {f"{ano}-{_MESES.index(mes.lower()) + 1:02d}" for n, mes, ano in _CAPA.findall(capa or "") if int(n) == numero}
+    periodos = {(_iso_br(i), _iso_br(f)) for i, f in _PERIODO_CAPA.findall(capa or "")}
+    inicio = next((i for i, p in enumerate(planos) if re.search(r"CONTROLE FINANCEIRO", p, _I)), len(planos))
+    periodos |= {(_iso_br(i), _iso_br(f)) for p in planos[inicio:] for n, i, f, _ in _LINHA.findall(p) if int(n) == numero}
+    periodo = periodos.pop() if len(periodos) == 1 else None
+    return meses.pop() if len(meses) == 1 else None, periodo if periodo and all(periodo) else None
+
+
 def _do_controle(linhas: dict[int, list[list[int]]], numero: int | None, coluna: int) -> int | None:
     """O valor da `coluna` na linha da medicao `numero`, so' se a linha e' uma, fecha e tem a coluna. `coluna` 0 e'
     o valor a precos iniciais do periodo; 2, o reajuste do periodo (so' no quadro com as colunas de reajuste)."""
@@ -162,7 +182,7 @@ def _resultado(motivo: str | None, documento: str | None = None, campos: dict | 
     return {"ok": motivo is None, "motivo": motivo, "documento": documento, "campos": campos or {},
             "leituras": leituras or {"rotulo_centavos": None, "controle_centavos": None},
             "contratos": contratos or [], "contratos_do_quadro": contratos_do_quadro or [],
-            "numero_do_rotulo": numero_do_rotulo}
+            "numero_do_rotulo": numero_do_rotulo, "competencia": None, "periodo": None}
 
 
 def ler(paginas: list[str]) -> dict:
@@ -175,6 +195,7 @@ def ler(paginas: list[str]) -> dict:
     "TOTAL REAJUSTE") e `controle_centavos` (a linha da medicao no quadro de controle financeiro). `contratos` sao os
     numeros de instrumento da capa (ou da carta do reajuste) e `contratos_do_quadro`, os do quadro. `numero_do_rotulo`
     e' o numero da medicao no rotulo do Visto (None no reajuste e no Visto com dois numeros): a reserva de `recusa`.
+    `competencia` ("AAAA-MM") e `periodo` (ISO) sao os impressos no boletim da medicao, so' para `outro_mes`.
 
     `ok=False` com `motivo`: `sem-texto`, `modelo-nao-reconhecido` (nao e' boletim deste modelo), `numero-nao-lido`,
     `numero-divergente` (a capa e o rotulo do Visto, ou a carta e a planilha do reajuste, dizem medicoes diferentes), `valor-fora-do-rotulo` (o valor nao
@@ -226,8 +247,10 @@ def _ler_medicao(planos: list[str], visto: str, linhas: dict) -> dict:
     rotulo = _centavos(ao_lado[0][1]) if len(ao_lado) == 1 else None
     controle = _do_controle(linhas, numero, 0)
     quadro = [p for p in planos if re.search(r"CONTROLE FINANCEIRO", p, _I)]
-    return _fechar("medicao", numero, divergente, _data(visto), rotulo, controle,
-                   _contratos([capa] if capa else []), _contratos(quadro), do_rotulo)
+    competencia, periodo = _mes_e_periodo(planos, capa, numero)
+    return {**_fechar("medicao", numero, divergente, _data(visto), rotulo, controle,
+                      _contratos([capa] if capa else []), _contratos(quadro), do_rotulo),
+            "competencia": competencia, "periodo": periodo}
 
 
 def _numero_da_planilha(planilha: str, total: int | None) -> int | None:
@@ -309,6 +332,20 @@ def recusa(lido: dict, tipo: str, numero: int, instrumento: str | None) -> str |
     if situacao == "outra-obra":
         return (f"Este boletim é de outra obra: traz o contrato {', '.join(lido['contratos'])}, e o desta obra é o "
                 f"{da_obra}")
+    return None
+
+
+def outro_mes(lido: dict, competencia: str, periodo: tuple[str, str] | None) -> str | None:
+    """A frase do boletim cujo mes (ou, no mesmo mes, o periodo) impresso nao e' o da medicao; None quando confere ou nao
+    ha' com que comparar. So' avisa: a medicao pode ter nascido no mes errado, e quem registra confere."""
+    lida = lido.get("competencia")
+    if lida and lida != competencia:
+        mes = lambda c: f"{c[5:7]}/{c[:4]}"
+        return (f"Este boletim é de {mes(lida)}, e esta medição é de {mes(competencia)}: confira o mês da medição antes de "
+                "registrar")
+    if lido.get("periodo") and periodo and tuple(lido["periodo"]) != tuple(periodo):
+        br = lambda p: " a ".join(date.fromisoformat(d).strftime("%d/%m/%Y") for d in p)
+        return f"Este boletim traz o período de {br(lido['periodo'])}, e esta medição é de {br(periodo)}: confira"
     return None
 
 

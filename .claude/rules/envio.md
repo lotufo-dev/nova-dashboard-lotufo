@@ -54,6 +54,10 @@ paths:
   revisão e do complemento o envio retido se resolve dali, sem fechar o e-mail.
   Falha depois do envio diz que o e-mail saiu; falha no envio fica como "envio incerto" e não se repete sozinha.
   Reenviar exige intenção explícita.
+- **Espelho com o aprovado de antes.** O aprovado que mudou depois do espelho segura o envio ao faturamento (409
+  `APROVADO_MUDOU`) até a pessoa gerar de novo ou confirmar o valor do espelho; a confirmação vale para o aprovado que
+  ela viu. Gerar com a conferência aberta de antes de um colega gerar, enviar ou registrar outro boletim é recusado
+  (409 `CONFERENCIA_MUDOU`), com quem, quando e o que mudou.
 - **A última versão enviada é a vigente**: destinatários, cópias, assunto e texto seguem o último envio
   registrado; o histórico fica. A prévia ao órgão parte do Para e do Cc do último envio do mesmo contrato e da
   mesma etapa (`destinatarios.py`, #993): o fiscal vigente que nunca foi num envio da etapa, ou que não era o vigente no

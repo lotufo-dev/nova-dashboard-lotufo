@@ -82,7 +82,7 @@ def _inicio_dos_contratos(conn) -> dict[int, str | None]:
 
 def por_comecar(conn, competencia: str) -> set[int]:
     """As obras cujo contrato so' comeca depois da competencia: sem medicao nela, nao entram no Mes, nem como nao
-    iniciada na Fila (`fila_medicoes.lista`), nem no total de obras da Inicio (`inicio._obras`)."""
+    iniciada na Fila e na pagina da obra (`fila_medicoes.a_iniciar`), nem no total de obras da Inicio (`inicio._obras`)."""
     return {cid for cid, inicio in _inicio_dos_contratos(conn).items() if inicio and inicio > competencia}
 
 

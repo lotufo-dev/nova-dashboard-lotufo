@@ -91,7 +91,12 @@ def _contexto(conn, m: dict) -> tuple[dict, str, dict]:
 def _vigente(conn, medicao_id: int) -> dict | None:
     r = conn.execute("SELECT * FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao DESC LIMIT 1",
                      (medicao_id,)).fetchone()
-    return dict(r) if r else None
+    if r is None:
+        return None
+    # o reajuste com planilha propria acompanha o periodo corrigido na principal (`medicao_planilhas.periodos`)
+    from app import medicao_planilhas
+    inicio, fim = medicao_planilhas.periodos(conn, [medicao_id]).get(medicao_id, (r["periodo_inicio"], r["periodo_fim"]))
+    return {**dict(r), "periodo_inicio": inicio, "periodo_fim": fim}
 
 
 def _ultima_enviada(conn, m: dict) -> int:

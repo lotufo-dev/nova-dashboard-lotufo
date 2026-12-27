@@ -262,6 +262,9 @@ def detalhe(medicao_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_cs
         # issue #753: o modelo do boletim da obra e a pendencia "boletim não anexado" (como na lista da obra)
         d["boletim_modelo"] = medicoes.modelo_do_boletim(conn, d["contrato_id"])
         d["boletim_pendente"] = medicoes.boletim_pendente(conn, d, medicoes.passos_das_medicoes(conn)(d))
+        # a revisao da planilha do reajuste se confere contra o pedido da medicao dele (`leitor_planilha.ler_reajuste`)
+        principal = medicoes.outra_metade(conn, d) if d["tipo"] == "reajuste" else None
+        d["pedido_da_principal_centavos"] = principal["valor_protocolado_centavos"] if principal else None
         d["leitura_planilha"] = medicao_grupos.situacao(conn, medicao_id)   # issue #490: "planilha não lida"
         d.update(_envio_ao_orgao(conn, d))                         # issue #508: passo 2 da pagina da obra
         d["pacote_planilha"] = _pacote_planilha(conn, d)          # issue #508: medidor do pacote no passo 1
@@ -931,6 +934,7 @@ def _ler_boletim_mtpar(conn: sqlite3.Connection, medicao_id: int, pdf: bytes, us
     foi lida (fecha) e a leitura do rotulo nao existe ou e' a mesma quantia. Com o contrato por conferir nada e'
     oferecido (um clique registraria o valor do boletim de outra obra): a pessoa digita. O valor que entra pelo
     botao e' digitado pela pessoa (origem `manual`). O boletim de outra medicao, de outra obra ou do outro tipo volta em `recusa` e nada e' proposto."""
+    from app import leitura_boletim_mtpar
     lido, recusa, nao_conferido = _boletim_mtpar(conn, medicao_id, pdf)
     base = {"modelo": "mtpar", "lido": False, "fonte": None, "campos": {}, "avisos": [], "leituras": [], "recusa": None}
     if recusa:
@@ -969,6 +973,9 @@ def _ler_boletim_mtpar(conn: sqlite3.Connection, medicao_id: int, pdf: bytes, us
                       "aprovado")
     elif not lido["ok"]:
         avisos.append(f"{_SEM_VALOR_MTPAR[lido['motivo']]}: confira no PDF e digite o valor aprovado")
+    competencia = conn.execute("SELECT competencia FROM medicoes WHERE id=?", (medicao_id,)).fetchone()[0]
+    if mes := leitura_boletim_mtpar.outro_mes(lido, competencia, medicao_planilhas.periodos(conn, [medicao_id]).get(medicao_id)):
+        avisos.append(mes)
     if nao_conferido:
         avisos.append(f"{nao_conferido}. Confira no PDF se o boletim é desta obra e digite o valor aprovado")
     if len(campos) == 3:

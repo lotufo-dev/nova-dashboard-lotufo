@@ -5,8 +5,9 @@ import { Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVI
 import CampoValor from "./CampoValor";
 import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
 import { emailEnviado, envioNaoConfirmado, motivoDoEnvio, semResposta } from "./emailAoOrgao";
+import { LENDO_AINDA, useValorDaRevisao } from "./leituraPlanilha";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
-import { brl, digitosParaBrl, fmtQuantidade, fmtTamanho } from "./formato";
+import { brl, fmtQuantidade, fmtTamanho } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import AvisoEnvioRetido, { encerraORetido } from "./AvisoEnvioRetido";
 import { envioReservado, podeTerFicadoRetido, type Reserva } from "./LiberarEnvio";
@@ -25,6 +26,7 @@ import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
 import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
 import { dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
 import { anoImpossivel, DATA_MINIMA, fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
+import { coladoRecusado } from "./valorColado";
 
 // Passo 1 da pagina da medicao, "Planilha e carta", no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js:
 // pPlanilha0 e prevista; janelas.js: enviar-sistema e dar-baixa). A planilha registrada e nao enviada e' o passo da vez:
@@ -585,9 +587,10 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
   const [motivo, setMotivo] = useState("");
   const [inicio, setInicio] = useState(vigente.periodo_inicio);
   const [fim, setFim] = useState(vigente.periodo_fim);
-  const [valor, setValor] = useState(digitosParaBrl(String(vigente.valor_pedido_centavos)));
   const [oficio, setOficio] = useState<File | null>(null);
   const [planilha, setPlanilha] = useState<File | null>(null);
+  const { valor, setValor, lendo, nota } = useValorDaRevisao({ contratoId: d.contrato_id, numero: d.numero, tipo: d.tipo,
+    principal: d.pedido_da_principal_centavos, vigente: vigente.valor_pedido_centavos, planilha });
   const [tentou, setTentou] = useState(false);
   const envio = useEnvioDeArquivo({ antes: "Registrando…" });
   const avisos = useAvisosDoPeriodo(d, inicio);
@@ -597,7 +600,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
     motivo: tamanho(motivo) < MIN_MOTIVO ? `Escreva o motivo da revisão, com ${MIN_MOTIVO} caracteres ou mais.` : undefined,
     inicio: !inicio ? "Informe o início do período." : undefined,
     fim: !fim ? "Informe o fim do período." : undefined,
-    valor: !valor ? "Informe o valor solicitado." : undefined,
+    valor: !valor ? (lendo ? LENDO_AINDA : "Informe o valor solicitado.") : undefined,
     oficio: !oficio && !montada ? "Anexe a carta de ofício assinada." : undefined,
     planilha: !planilha ? "Anexe a planilha." : undefined,
   };
@@ -610,6 +613,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
       if (primeiro !== "oficio" && primeiro !== "planilha") document.getElementById(`${id}-${primeiro}`)?.focus();
       return;
     }
+    if (coladoRecusado(`${id}-valor`)) return;
     const fd = new FormData();
     fd.append("motivo", motivo.trim());
     fd.append("periodo_inicio", inicio);
@@ -649,7 +653,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
           <input id={`${id}-fim`} name="periodo_fim" type="date" className="k-campo__entrada" autoComplete="off" value={fim}
             {...invalido(erro("fim"), `${id}-fim`)} onChange={ev => setFim(ev.target.value)} />
         </Campo>
-        <Campo rotulo="Valor solicitado" id={`${id}-valor`} obrigatorio erro={erro("valor")}>
+        <Campo rotulo="Valor solicitado" id={`${id}-valor`} obrigatorio erro={erro("valor")} ajuda={nota?.tipo === "ajuda" ? nota.texto : undefined}>
           <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} onChange={setValor} />
         </Campo>
         {!montada && (
@@ -663,6 +667,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
             <Soltar linha texto="Arraste a planilha" aceitar=".xlsx,.pdf,application/pdf" erro={!!erro("planilha")} desligado={envio.enviando} aoEscolher={a => setPlanilha(a[0] ?? null)} />)}
         </CampoRotulo>
       </Grade>
+      {nota?.tipo === "aviso" && <div role="status"><Aviso tom="alerta" linha>{nota.texto}</Aviso></div>}
       {avisos.length > 0 && <div className="k-pilha k-pilha--2" role="status">{avisos.map(a => <Aviso key={a} tom="alerta" linha>{a}</Aviso>)}</div>}
       {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
       {envio.erro && <Recusa>{envio.erro}</Recusa>}
@@ -692,7 +697,7 @@ function FormReajusteAtrasado({ m, aoFechar, aoRegistrar }: {
   async function registrar() {
     setTentou(true);
     if (falta.valor) { document.getElementById(`${id}-valor`)?.focus(); return; }
-    if (falta.planilha) return;
+    if (coladoRecusado(`${id}-valor`) || falta.planilha) return;
     const fd = new FormData();
     fd.append("valor", valor);
     if (base) fd.append("data_base_mes", base);

@@ -322,7 +322,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // que falta nos outros. Devolve se a GRAVACAO foi aceita. A confirmacao vai na mensagem flutuante; a recusa, perto de
   // onde se agiu (na janela aberta, ou no alto).
   const recarregar = () => {
-    void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
+    void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
+    return carregar().catch(() => {});       // quem chama pode esperar a medicao relida (a recusa do Espelho)
   };
   // o registro desta medicao desfeito pela mensagem do canto; o de outra nao mexe no que se preenche aqui
   useAoDesfazerDeFora(id => { if (id !== null && idsDaPagina.includes(id)) { setDesfeitos(n => n + 1); recarregar(); } });

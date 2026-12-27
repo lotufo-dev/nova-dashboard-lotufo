@@ -216,10 +216,11 @@ def _br(iso: str | None) -> str:
 
 
 def _periodos(conn, m: dict) -> list[str]:
-    """Os periodos das versoes da planilha da medicao, como a carta os escreve; o primeiro e' o da versao vigente. O da
-    medicao congela no envio, e a revisao que corrige o periodo so' o tem na versao. Sem planilha, o da medicao."""
-    linhas = [dict(r) for r in conn.execute("SELECT periodo_inicio, periodo_fim FROM medicao_planilhas WHERE medicao_id=? "
-                                            "ORDER BY versao DESC", (m["id"],))] or [m]
+    """Os periodos da medicao, como a carta os escreve: primeiro o de agora (`medicao_planilhas.periodos`), depois os das
+    versoes da planilha dela."""
+    ini, fim = medicao_planilhas.periodos(conn, [m["id"]]).get(m["id"], (None, None))
+    linhas = [{"periodo_inicio": ini, "periodo_fim": fim}, *(dict(r) for r in conn.execute(
+        "SELECT periodo_inicio, periodo_fim FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao DESC", (m["id"],)))]
     return list(dict.fromkeys(f"{_br(x['periodo_inicio'])} a {_br(x['periodo_fim'])}"
                               if x.get("periodo_inicio") and x.get("periodo_fim") else "" for x in linhas))
 

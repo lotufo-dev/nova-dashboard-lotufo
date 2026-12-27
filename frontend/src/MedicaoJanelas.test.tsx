@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDarBaixa, JanelaDesmarcarFinal, JanelaFinal, JanelaLiberarEnvio,
@@ -129,9 +129,10 @@ describe("JanelaCorrigirValor", () => {
   it("no par pergunta de qual metade e grava o solicitado da escolhida", async () => {
     api.mockResolvedValue({});
     const agir = agirQueGrava();
-    // o espelho gerado trava o solicitado da medicao: so' o reajuste fica na lista, sem a pergunta
+    // o espelho gerado trava o solicitado da medicao: so' o reajuste fica na lista, sem a pergunta, e o campo diz de quem e'
     const { unmount } = render(<JanelaCorrigirValor {...props(agir, { m: medicao })} campo="protocolado" metades={[medicao, reajuste]} />);
     expect(screen.queryByRole("group", { name: "De qual metade" })).toBeNull();
+    expect(screen.getByLabelText(/^Valor solicitado do reajuste \(R\$\)/)).toBeTruthy();
     unmount();
 
     const editavel = { ...medicao, estado: "protocolada", valor_protocolado_origem: "manual" };
@@ -146,7 +147,96 @@ describe("JanelaCorrigirValor", () => {
     await waitFor(() => expect(api).toHaveBeenCalled());
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/32/valor");
     expect(corpoEnviado()).toEqual({ campo: "protocolado", valor: "500,00" });
-    expect(agir.mock.calls[0][1]).toBe("Valor solicitado corrigido.");
+    expect(agir.mock.calls[0][1]).toBe("Valor solicitado do reajuste corrigido.");
+  });
+
+  const digitar = (el: HTMLInputElement, texto: string) => {
+    for (const c of texto) fireEvent.input(el, { target: { value: el.value + c }, inputType: "insertText", data: c });
+  };
+  const doCampo = () => screen.getByLabelText(/^Valor (solicitado|aprovado)/) as HTMLInputElement;
+
+  it("o reajuste negativo continua negativo, e a medição não aceita o sinal", async () => {
+    api.mockResolvedValue({});
+    const negativo = { ...reajuste, valor_protocolado_centavos: -123456 };
+    const { unmount } = render(<JanelaCorrigirValor {...props(agirQueGrava(), { m: medicao })} campo="protocolado" metades={[medicao, negativo]} />);
+    expect(doCampo().value).toBe("-1.234,56");
+    fireEvent.input(doCampo(), { target: { value: "-1.234,5" }, inputType: "deleteContentBackward" });
+    digitar(doCampo(), "0");
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir" }));
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(corpoEnviado()).toEqual({ campo: "protocolado", valor: "-1.234,50" });
+    unmount();
+    render(<JanelaCorrigirValor {...props(agirQueGrava(), { m: { ...base, valor_protocolado_centavos: 100 } })} campo="protocolado" />);
+    digitar(doCampo(), "-");
+    expect(doCampo().value).toBe("1,00");
+  });
+
+  it("os valores digitados nas duas metades são gravados, cada um com a data dele", async () => {
+    api.mockResolvedValue({});
+    const par = [{ ...medicao, atestado_em: "2026-11-10" }, { ...reajuste, valor_atestado_centavos: 50000, atestado_em: "2026-11-10" }];
+    const agir = agirQueGrava(), aoFechar = vi.fn();
+    render(<JanelaCorrigirValor {...props(agir, { m: par[0], aoFechar })} campo="atestado" metades={par} />);
+    fireEvent.change(doCampo(), { target: { value: "8.000,01" } });
+    fireEvent.change(screen.getByLabelText("Data da aprovação"), { target: { value: "2026-11-20" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reajuste" }));
+    fireEvent.change(doCampo(), { target: { value: "490,00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir" }));
+    await waitFor(() => expect(aoFechar).toHaveBeenCalled());
+    expect(api.mock.calls.map(c => c[0])).toEqual(["/api/medicoes/31/valor", "/api/medicoes/32/valor"]);
+    expect([corpoEnviado(0), corpoEnviado(1)]).toEqual([{ campo: "atestado", valor: "8.000,01", data: "2026-11-20" },
+      { campo: "atestado", valor: "490,00", data: "2026-11-10" }]);
+    expect(agir.mock.calls.map(c => c[1])).toEqual(["Valor aprovado da 7ª medição corrigido.", "Valor aprovado do reajuste corrigido."]);
+  });
+
+  it("a metade recusada fica na janela, à vista, e a gravada não se repete", async () => {
+    api.mockResolvedValue({});
+    const par = [medicao, { ...reajuste, valor_atestado_centavos: 50000 }];
+    let vez = 0;
+    const agir = vi.fn<Agir>(async fn => { await fn(); vez += 1; return vez !== 2; }), aoFechar = vi.fn();
+    const janela = (p: Medicao[]) => <JanelaCorrigirValor {...props(agir, { m: p[0], aoFechar })} campo="atestado" metades={p} />;
+    const { rerender } = render(janela(par));
+    fireEvent.click(screen.getByRole("button", { name: "Reajuste" }));
+    fireEvent.change(doCampo(), { target: { value: "490,00" } });
+    fireEvent.click(screen.getByRole("button", { name: "7ª medição" }));
+    fireEvent.change(doCampo(), { target: { value: "8.000,01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir" }));
+    await waitFor(() => expect(agir).toHaveBeenCalledTimes(2));
+    expect(aoFechar).not.toHaveBeenCalled();
+    await waitFor(() => expect(doCampo().value).toBe("490,00"));
+    rerender(janela([{ ...medicao, valor_atestado_centavos: 800001 }, par[1]]));      // a pagina releu a que entrou
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir" }));
+    await waitFor(() => expect(aoFechar).toHaveBeenCalled());
+    expect(api.mock.calls.map(c => c[0])).toEqual(["/api/medicoes/31/valor", "/api/medicoes/32/valor", "/api/medicoes/32/valor"]);
+  });
+
+  it("a data impossível da metade que não está à vista segura as duas e leva a janela até ela", async () => {
+    api.mockResolvedValue({});
+    const par = [{ ...medicao, atestado_em: "2026-11-10" }, { ...reajuste, valor_atestado_centavos: 50000, atestado_em: "2026-11-10" }];
+    const agir = agirQueGrava();
+    render(<JanelaCorrigirValor {...props(agir, { m: par[0] })} campo="atestado" metades={par} />);
+    fireEvent.click(screen.getByRole("button", { name: "Reajuste" }));
+    fireEvent.change(screen.getByLabelText("Data da aprovação"), { target: { value: "0026-11-18" } });
+    fireEvent.click(screen.getByRole("button", { name: "7ª medição" }));
+    // a data desta metade está certa: o aviso é só da outra
+    expect(screen.queryByText("Confira o ano: digite os quatro números.")).toBeNull();
+    fireEvent.change(doCampo(), { target: { value: "8.000,01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir" }));
+    await waitFor(() => expect(screen.getByText("Confira o ano: digite os quatro números.")).toBeTruthy());
+    expect(screen.getByLabelText(/^Valor aprovado do reajuste/)).toBeTruthy();
+    expect(agir).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Data da aprovação"), { target: { value: "2026-11-18" } });
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir" }));
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+  });
+
+  it("com o valor colado recusado, nem troca de metade nem grava", () => {
+    const par = [medicao, { ...reajuste, valor_atestado_centavos: 50000 }];
+    render(<JanelaCorrigirValor {...props(agirQueGrava(), { m: medicao })} campo="atestado" metades={par} />);
+    fireEvent.paste(doCampo(), { clipboardData: { getData: () => "8000.01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reajuste" }));
+    expect(screen.getByLabelText(/^Valor aprovado da 7ª medição/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir" }));
+    expect(api).not.toHaveBeenCalled();
   });
 
   it("o aprovado leva a data da aprovação quando preenchida", async () => {
@@ -421,6 +511,32 @@ describe("JanelaAncoras", () => {
 });
 
 describe("JanelaReajusteAtrasado", () => {
+  const baseCom = (mes: string, valor: number | null) => ({ data_base_mes: mes, valor_centavos: valor, origem_texto: valor === null ? null : "previsto", aviso: null });
+  const janelaDoReajuste = () => render(<JanelaReajusteAtrasado {...props(agirQueGrava(), { m: { ...base, numero: 12, estado: "protocolada" } })} contratoId={4} />);
+  const doReajuste = () => screen.getByLabelText(/Valor do reajuste/) as HTMLInputElement;
+
+  it("o digitado antes de o previsto chegar fica, e o previsto aparece ao lado", async () => {
+    let responder: (v: unknown) => void = () => {};
+    api.mockReturnValue(new Promise(ok => { responder = ok; }));
+    janelaDoReajuste();
+    fireEvent.change(doReajuste(), { target: { value: "10,00" } });
+    await act(async () => { responder({ data_base_mes: "2025-03", bases: [baseCom("2025-03", 2345678)] }); });
+    expect(doReajuste().value).toBe("10,00");
+    expect(screen.getByText(/^Sugerido: R\$.23\.456,78, previsto$/)).toBeTruthy();
+  });
+
+  it("sem digitar, o previsto entra no campo e acompanha a data-base; digitado, a data-base não o troca", async () => {
+    api.mockResolvedValue({ data_base_mes: "2025-03", bases: [baseCom("2025-03", 2345678), baseCom("2026-03", 100000)] });
+    janelaDoReajuste();
+    await waitFor(() => expect(doReajuste().value).toBe("23.456,78"));
+    expect(screen.getByText("Sugerido: previsto")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Data-base/), { target: { value: "2026-03" } });
+    expect(doReajuste().value).toBe("1.000,00");
+    fireEvent.change(doReajuste(), { target: { value: "50,01" } });
+    fireEvent.change(screen.getByLabelText(/Data-base/), { target: { value: "2025-03" } });
+    expect(doReajuste().value).toBe("50,01");
+  });
+
   it("#1073: sugere o valor da data-base do cadastro, deixa escolher entre duas e grava sem planilha", async () => {
     api.mockResolvedValue({ data_base_mes: null, bases: [
       { data_base_mes: "2025-03", valor_centavos: 647244, origem_texto: "apostilado no termo 2", aviso: null },
@@ -437,6 +553,16 @@ describe("JanelaReajusteAtrasado", () => {
     fireEvent.change(await within(janela).findByLabelText(/Data-base/), { target: { value: "2025-03" } });
     expect((within(janela).getByLabelText(/Valor do reajuste/) as HTMLInputElement).value).toBe("6.472,44");
     expect(within(janela).getByText("Sugerido: apostilado no termo 2")).toBeTruthy();
+    // a data-base sem valor previsto nao fica com o da outra; o digitado fica
+    const valor = () => within(janela).getByLabelText(/Valor do reajuste/) as HTMLInputElement;
+    fireEvent.change(within(janela).getByLabelText(/Data-base/), { target: { value: "2026-03" } });
+    expect(valor().value).toBe("");
+    fireEvent.change(valor(), { target: { value: "50,00" } });
+    fireEvent.change(within(janela).getByLabelText(/Data-base/), { target: { value: "" } });
+    fireEvent.change(within(janela).getByLabelText(/Data-base/), { target: { value: "2026-03" } });
+    expect(valor().value).toBe("50,00");
+    fireEvent.change(valor(), { target: { value: "" } });
+    fireEvent.change(within(janela).getByLabelText(/Data-base/), { target: { value: "2025-03" } });
     fireEvent.click(within(janela).getByRole("button", { name: "Registrar reajuste" }));
     await waitFor(() => expect(aoFechar).toHaveBeenCalled());
     const [url, fd] = apiForm.mock.calls[0] as [string, FormData];

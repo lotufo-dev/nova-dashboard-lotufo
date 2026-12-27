@@ -17,6 +17,7 @@ import { useMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Janela, Selo } from "./pecasKit";
 import { anoImpossivel, DATA_MINIMA, fmtDataPura, hojeLocal } from "./tempo";
+import { coladoRecusado } from "./valorColado";
 
 // O boletim do orgao na pagina da medicao refeita no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js: pAnalise,
 // perguntaDif, totalVivo e pAnaliseMtpar; janelas.js: "boletim"). O formulario mora no passo Analise do orgao (caixa
@@ -251,6 +252,7 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
       return;
     }
     if (faltaCampo || erros.pergunta || erros.motivo || !arquivo) { focarPrimeiro(); return; }
+    if (coladoRecusado(`${p}-valor`)) return;
     const fd = new FormData();
     fd.append("valor", valor);
     fd.append("data", data);

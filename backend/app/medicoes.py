@@ -230,6 +230,7 @@ def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
     # issue #755: as notas desta medicao que o RM deixou de devolver; ditas como excluidas, fora de todo total
     d["notas_excluidas_rm"] = sincronizacao_rm.notas_excluidas_da_medicao(conn, medicao_id)
     d["encerrada_por_zero"] = encerrada_por_zero(conn, d)
+    d["pedido_da_planilha"] = pedido_da_planilha(conn, r)      # a tela nao oferece corrigir a' mao o que se recusa
     # Issue #514 (passo Pagamento): quantas notas da Lotufo esperadas ainda nao casaram (as saidas do espelho; sem
     # espelho, 1 enquanto nao houver nota). A cota so' se soma com todas casadas. Import local: notas importa este modulo.
     from app import notas as _notas
@@ -1000,6 +1001,14 @@ def listar(conn: sqlite3.Connection, contrato_id: int) -> list[dict]:
             "SELECT id FROM medicoes WHERE contrato_id=? ORDER BY tipo, numero", (contrato_id,))]
         return [detalhe(conn, i) for i in ids]
 
+
+def pedido_da_planilha(conn, m) -> bool:
+    """O pedido e' o da planilha/carta e nao muda a' mao em estado nenhum (`definir_valor`): congelou no envio dela
+    (#289; o do reajuste que foi junto, tambem) ou vem da versao registrada (#284)."""
+    return bool(m["planilha_enviada_em"]) or conn.execute(
+        "SELECT 1 FROM medicao_planilhas WHERE medicao_id=? LIMIT 1", (m["id"],)).fetchone() is not None
+
+
 def definir_valor(conn, usuario_id: int, medicao_id: int, campo: str, centavos: int, origem: str,
                   data: str | None = None) -> None:
     # fail-closed: `campo` vira NOME DE COLUNA no UPDATE abaixo. Um `assert` some com
@@ -1035,15 +1044,10 @@ def definir_valor(conn, usuario_id: int, medicao_id: int, campo: str, centavos: 
         if campo == "protocolado" and m["estado"] in ESTADOS_PLANILHA:
             # depois do boletim nem a revisao e' aceita: so' orienta a revisao onde ela existe (gate Sol, rodada 2)
             raise ValueError(PEDIDO_DEPOIS_DO_BOLETIM if m["estado"] == "boletim_recebido" else PEDIDO_POR_REVISAO)
-        # Issue #289 (PR #382): enviada a planilha/carta, o pedido nao muda a mao em estado nenhum (o espelho leva a
-        # medicao a `espelho_gerado`, fora de ESTADOS_PLANILHA)
-        if campo == "protocolado" and m["planilha_enviada_em"]:
-            raise ValueError(PEDIDO_ENVIADO)
-        # Issue #284: o espelho leva a medicao da planilha/carta adiante sem trocar o pedido; dali em diante ele
-        # tambem nao muda a mao (congela no envio da planilha, spec §2.1)
-        if campo == "protocolado" and conn.execute("SELECT 1 FROM medicao_planilhas WHERE medicao_id=? LIMIT 1",
-                                                   (medicao_id,)).fetchone():
-            raise ValueError("O pedido vem da planilha/carta e não se altera à mão")
+        # Issues #289 e #284: nem depois que o espelho leva a medicao adiante, fora de ESTADOS_PLANILHA (spec §2.1)
+        if campo == "protocolado" and pedido_da_planilha(conn, m):
+            raise ValueError(PEDIDO_ENVIADO if m["planilha_enviada_em"] else
+                             "O pedido vem da planilha/carta e não se altera à mão")
         # Issue #284 (gate Sol): com boletim registrado, o aprovado so' muda por boletim novo (com o documento);
         # o atesto digitado ficaria fora da lista de boletins e o espelho sairia por ele
         if campo == "atestado" and (m["encerrada_por_zero"] or tem_boletim(conn, medicao_id)):
@@ -2212,6 +2216,21 @@ def _datas_dos_passos(conn, m: dict) -> dict[int, datetime.date | None]:
 PASSOS_COM_SIGA = (2, 6)    # #664: o processo do orgao corre na Analise do orgao e no Pagamento
 
 
+def obras_a_iniciar(conn, competencia: str, obras: dict[int, dict] | None = None,
+                    sem_fluxo_medicao: set[int] | None = None) -> set[int]:
+    """As obras "não iniciadas" na competencia: ativas (fora a em encerramento, A-21), com fluxo de medicao e sem nenhuma
+    medicao que conte nela, de qualquer tipo (a prevista, a cancelada e a desistida nao contam; a prevista com baixa,
+    migracao 105, conta: a obra nao mediu naquele mes). A Fila e a pagina da obra leem por `fila_medicoes.a_iniciar`."""
+    obras = _obras_com_contratante(conn) if obras is None else obras
+    com_medicao = {r[0] for r in conn.execute(
+        "SELECT DISTINCT contrato_id FROM medicoes WHERE competencia=? "
+        "AND estado NOT IN ('prevista','cancelada','desistida')", (competencia,))}
+    fora = com_medicao | set(baixadas_na_competencia(conn, competencia)) | set(
+        sem_fluxo(conn) if sem_fluxo_medicao is None else sem_fluxo_medicao)
+    return {o["id"] for o in obras.values()
+            if o["estado"] == "ativo" and not o["encerramento_iniciado_em"] and o["id"] not in fora}
+
+
 def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: set[int],
                    hoje: datetime.date, com_siga: bool = True) -> list[dict]:
     """Uma linha por obra ativa (e por obra, ativa ou nao, com medicao na competencia): cada passo com a situacao
@@ -2226,7 +2245,7 @@ def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: se
     passos_de = passos_das_medicoes(conn)
     voltas = voltas_de_passo(conn)
     do_mes: dict[int, list[dict]] = {}
-    baixadas = baixadas_na_competencia(conn, mes)
+    a_iniciar = obras_a_iniciar(conn, mes, obras, sem_fluxo_medicao)
     for r in conn.execute(
             f"SELECT m.*, {SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em FROM medicoes m WHERE m.competencia=? "
             "AND m.estado NOT IN ('prevista','cancelada','desistida')", (mes,)):
@@ -2241,11 +2260,8 @@ def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: se
     quadro = []
     for o in sorted(obras.values(), key=lambda o: (_chave_nome(o["obra"]), o["id"])):
         ms = sorted(do_mes.get(o["id"], []), key=lambda m: (_ORDEM_TIPO.index(m["tipo"]), m["numero"], m["id"]))
-        # A-21: a obra em encerramento nao e' ativa; sem medicao na competencia ela nao tem o que mostrar nem iniciar
-        if o["id"] in sem_fluxo_medicao or (not ms and (o["estado"] != "ativo" or o["encerramento_iniciado_em"])):
-            continue
-        # a prevista do mes com baixa (migracao 105): a obra nao mediu nele, nada a mostrar nem a iniciar
-        if not ms and o["id"] in baixadas:
+        # sem medicao na competencia, so' a obra que tem o que iniciar
+        if o["id"] in sem_fluxo_medicao or (not ms and o["id"] not in a_iniciar):
             continue
         # por medicao: (medicao, passos que ela tem, passo da vez, dia de cada passo)
         partes = [(m, *passo_de[m["id"]], _datas_dos_passos(conn, m)) for m in ms]

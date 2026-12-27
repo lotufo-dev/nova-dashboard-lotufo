@@ -242,6 +242,34 @@ def test_gravar_bytes_regrava_arquivo_com_hash_que_nao_bate(ambiente):
     assert alvo.read_bytes() == b"conteudo bom"
 
 
+def _periodo_da_planilha(conn, mid, versao, inicio, fim):
+    conn.execute("INSERT INTO medicao_planilhas (medicao_id, versao, periodo_inicio, periodo_fim, valor_pedido_centavos, "
+                 "acumulado_anterior_centavos, origem, motivo) VALUES (?,?,?,?,100,0,'manual','revisado')", (mid, versao, inicio, fim))
+
+
+def test_previa_avisa_quando_o_periodo_do_espelho_nao_e_o_da_medicao(ambiente):
+    """A medicao que cobre dois meses: o espelho so' do ultimo pediria a nota com o periodo errado."""
+    conn, u, cid = ambiente
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, periodo_inicio, periodo_fim) "
+                 "VALUES (?, 2, 'execucao', '2026-10', 'prevista', '2026-09-01', '2026-10-31')", (cid,))
+    mid = conn.execute("SELECT MAX(id) FROM medicoes").fetchone()[0]
+    aviso = ("O período do espelho (01/10/2026 a 31/10/2026) é diferente do período da medição "
+             "(01/09/2026 a 31/10/2026): confira")
+    assert aviso in espelhos.previa(conn, cid, 2, "2026-10", {"medicao": 100})["avisos"]
+    dois = espelhos.validar_periodo("2026-10", "2026-09-01", "2026-10-31")
+    assert not any("período" in a for a in espelhos.previa(conn, cid, 2, "2026-10", {"medicao": 100}, dois)["avisos"])
+    # a planilha vigente manda sobre o periodo gravado na medicao
+    _periodo_da_planilha(conn, mid, 1, "2026-09-01", "2026-10-31"); _periodo_da_planilha(conn, mid, 2, "2026-10-01", "2026-10-31")
+    assert not any("período" in a for a in espelhos.previa(conn, cid, 2, "2026-10", {"medicao": 100})["avisos"])
+    assert any("período" in a for a in espelhos.previa(conn, cid, 2, "2026-10", {"medicao": 100}, dois)["avisos"])
+
+
+def test_medicao_sem_periodo_gravado_nao_avisa(ambiente):
+    conn, u, cid = ambiente
+    espelhos.gerar(conn, u, cid, 1, "2026-08", {"medicao": 100}, periodo=("2026-07-01", "2026-08-31"))
+    assert not any("período" in a for a in espelhos.previa(conn, cid, 1, "2026-08", {"medicao": 100})["avisos"])
+
+
 def test_periodo_fora_do_mes_civil_vai_no_docx_e_fica_gravado(ambiente):
     # Terminais BRT 1a: 01/07 a 31/08/2026 na competencia 08; mes inteiro = NULL (nao grava o obvio)
     conn, u, cid = ambiente
@@ -672,6 +700,25 @@ def test_digitado_diferente_do_aprovado_grava_e_mostra_a_diferenca(ambiente):
     assert espelhos.desatualizadas(conn, mid) == []
     _boletim(conn, u, mid, 11_999_99, "2026-02-12", sha="b")     # glosa depois do espelho: o aviso vem
     assert [d["situacao"] for d in espelhos.desatualizadas(conn, mid)] == [espelhos.APROVADO_MUDOU]
+
+
+def test_versao_nova_com_o_valor_da_anterior_continua_avisando_que_o_aprovado_mudou(ambiente):
+    """Gerar de novo sem trocar o valor nao e' escolha: o aviso so' sai com o aprovado novo ou com um valor digitado."""
+    conn, u, cid = ambiente
+    mid = _antes_do_espelho(conn, cid, 23, "planilha_enviada", pedido=600_000_01)
+    _boletim(conn, u, mid, 600_000_01)
+    situacoes = lambda: [d["situacao"] for d in espelhos.desatualizadas(conn, mid)]
+    espelhos.gerar(conn, u, cid, 23, "2026-01", {})
+    _boletim(conn, u, mid, 550_000_03, "2026-02-12", sha="b")
+    for _ in range(2):                                             # a segunda repeticao tambem nao cala
+        espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 600_000_01})
+        assert situacoes() == [espelhos.APROVADO_MUDOU]
+    espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 560_000_01})      # digitado: escolha de quem gerou
+    assert situacoes() == []
+    espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 560_000_01}, motivo="corrige o período")   # a mesma escolha
+    assert situacoes() == []
+    espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 550_000_03})
+    assert situacoes() == []
 
 
 def test_glosa_vira_evento_novo_e_o_espelho_usa_o_ultimo(ambiente):
@@ -1726,6 +1773,27 @@ def test_espelho_do_projeto_com_o_reajuste_dele_se_gera_de_novo_depois_da_execuc
                                        "WHERE em.espelho_id=?", (v2,))} == {"projeto", "reajuste"}
     assert conn.execute("SELECT COUNT(*) FROM medicoes WHERE tipo='reajuste'").fetchone()[0] == 1
     assert tuple(conn.execute("SELECT * FROM medicoes WHERE id=?", (exe,)).fetchone()) == antes
+
+
+def test_espelho_dos_tres_se_refaz_para_o_projeto_e_o_reajuste_depois_que_a_execucao_sai(ambiente_projeto):
+    """Execucao, projeto e reajuste num espelho so'. Com a nota da execucao emitida, o projeto com valor errado se gera de
+    novo com o reajuste, em espelho proprio, e o da execucao fica como estava. Antes disso, os tres se geram juntos."""
+    conn, u, cid = ambiente_projeto
+    v1 = espelhos.gerar(conn, u, cid, 4, "2026-10", {"medicao": 900_000_03, "projeto": 60_000_01, "reajuste": 1_234_57})
+    certo = {"projeto": 61_000_01, "reajuste": 1_234_57}
+    with pytest.raises(ValueError, match="acompanha a medição 4 de execução"):
+        espelhos.previa(conn, cid, 4, "2026-10", certo)
+    exe, proj, reaj = (_mid(conn, v1, t) for t in ("execucao", "projeto", "reajuste"))
+    medicoes.registrar_protocolo(conn, u["id"], exe, "2026-11-10", "CT-1", None, "manual")
+    antes = tuple(conn.execute("SELECT * FROM medicoes WHERE id=?", (exe,)).fetchone()), _estado_espelho(conn, v1)
+    with pytest.raises(ValueError, match="Medição 4 de reajuste está no mesmo espelho.*gere junto"):
+        espelhos.previa(conn, cid, 4, "2026-10", {"projeto": 61_000_01})
+    assert [m["tipo"] for m in espelhos.previa(conn, cid, 4, "2026-10", certo)["medicoes"]] == ["projeto", "reajuste"]
+    v2 = espelhos.gerar(conn, u, cid, 4, "2026-10", certo)
+    assert (tuple(conn.execute("SELECT * FROM medicoes WHERE id=?", (exe,)).fetchone()), _estado_espelho(conn, v1)) == antes
+    assert [notas._espelho_vigente(conn, m)["id"] for m in (exe, proj, reaj)] == [v1, v2, v2]
+    assert [tuple(r) for r in conn.execute("SELECT id, valor_protocolado_centavos FROM medicoes ORDER BY id")] == sorted([
+        (exe, 900_000_03), (proj, 61_000_01), (reaj, 1_234_57)])
 
 
 def test_execucao_prevista_com_baixa_nao_toma_o_reajuste_do_projeto(ambiente_projeto):

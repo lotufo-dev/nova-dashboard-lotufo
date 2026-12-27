@@ -5,9 +5,13 @@ se houver, o PDF (migracao 121), e leva a medicao de `boletim_recebido` a `espel
 documento e sem envio. A outra metade do par (`medicoes.outra_metade`), tambem com o boletim recebido, vai junto, como
 iria no espelho do sistema (um espelho por nº).
 
+O registro nao se apaga nem se repete. O PDF (o errado, o que faltou) se troca (`trocar_arquivo`): o de antes continua
+guardado, com a troca na auditoria e na linha do tempo.
+
 Gerar o espelho pelo sistema depois continua possivel (`medicoes.criar_para_espelho` aceita `espelho_enviado`): o
 registro fica como historia."""
 import datetime
+import json
 import sqlite3
 
 from app import arquivos, auditoria, db, medicoes, tempo
@@ -15,6 +19,7 @@ from app import arquivos, auditoria, db, medicoes, tempo
 MIN_JUSTIFICATIVA = 10
 TETO_JUSTIFICATIVA = 500
 ACAO = "medicao.espelho_fora"
+ACAO_ARQUIVO = "medicao.espelho_fora_arquivo"
 ORIGEM = "espelho feito fora do sistema"
 SEM_JUSTIFICATIVA = f"Informe a justificativa (ao menos {MIN_JUSTIFICATIVA} caracteres)"
 
@@ -101,6 +106,32 @@ def registrar(conn: sqlite3.Connection, usuario_id: int, medicao_id: int, feito_
     return seguiram
 
 
+def trocar_arquivo(conn: sqlite3.Connection, usuario_id: int, medicao_id: int, anexo: tuple[str, bytes]) -> bool:
+    """Troca (ou anexa, no registro sem arquivo) o PDF do espelho feito fora: `anexo` = (nome, bytes ja' validados). A outra
+    metade do par registrada junto, com o mesmo arquivo, troca tambem. O dia, a justificativa e quem registrou ficam.
+    Devolve False quando o PDF ja' e' o do registro."""
+    nome, dados = anexo
+    rel, sha = arquivos.gravar_bytes("anexos", dados, "pdf")
+    with db.mutacao(conn):
+        m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+        registro = lambda mid: conn.execute("SELECT * FROM medicao_espelhos_fora WHERE medicao_id=?", (mid,)).fetchone()
+        r = registro(medicao_id) if m is not None else None
+        if r is None:
+            raise ValueError("Esta medição não tem o espelho feito fora do sistema registrado")
+        if r["sha256"] == sha:
+            return False
+        par = medicoes.outra_metade(conn, m)
+        outro = registro(par["id"]) if par is not None else None
+        junto = outro is not None and all(outro[k] == r[k] for k in ("sha256", "feito_em", "justificativa"))
+        for x in (r, outro) if junto else (r,):
+            conn.execute("UPDATE medicao_espelhos_fora SET nome=?, arquivo=?, sha256=?, tamanho=? WHERE id=?",
+                         (nome, rel, sha, len(dados), x["id"]))
+            auditoria.registrar(conn, usuario_id, ACAO_ARQUIVO, "medicao", x["medicao_id"],
+                                {k: x[k] for k in ("nome", "arquivo", "sha256", "tamanho")},
+                                {"nome": nome, "arquivo": rel, "sha256": sha, "tamanho": len(dados)})
+    return True
+
+
 def da_medicao(conn, medicao_id: int) -> dict | None:
     r = conn.execute(
         "SELECT f.id, f.feito_em, f.justificativa, f.nome, f.tamanho, f.criado_em, u.nome AS usuario "
@@ -123,3 +154,12 @@ def eventos(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> None:
             out[r["medicao_id"]].append({"data": r["feito_em"],
                                          "texto": f"{texto}, registrado por {r['nome']}" if r["nome"]
                                          else f"{texto}, registrado pelo sistema"})
+        for r in conn.execute(
+                "SELECT a.entidade_id, a.criado_em, a.antes, a.depois, u.nome FROM audit_log a LEFT JOIN usuarios u "
+                "ON u.id=a.usuario_id WHERE a.acao=? AND a.entidade='medicao' AND a.entidade_id IN "
+                f"({','.join('?' * len(lote))}) ORDER BY a.id", (ACAO_ARQUIVO, *(str(x) for x in lote))):
+            antes, depois = json.loads(r["antes"] or "{}"), json.loads(r["depois"] or "{}")
+            feito = (f"trocado: {depois.get('nome')} no lugar de {antes['nome']}" if antes.get("nome")
+                     else f"anexado: {depois.get('nome')}")
+            out[int(r["entidade_id"])].append({"data": r["criado_em"], "texto": (
+                f"Arquivo do espelho feito fora do sistema {feito}, " + (f"por {r['nome']}" if r["nome"] else "pelo sistema"))})

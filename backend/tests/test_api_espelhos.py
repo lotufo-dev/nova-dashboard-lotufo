@@ -58,6 +58,117 @@ def test_fluxo_previa_gerar_baixar_enviar(client_admin, ambiente_api):
     assert client_admin.get(f"/api/contratos/{cid}/espelho").json()["espelhos"][0]["envio"]["para"] == pe["para"]
 
 
+def test_a_leitura_do_espelho_traz_o_periodo_de_cada_medicao(client_admin, ambiente_api):
+    """O formulario abre com o periodo da medicao: o da planilha vigente, senao o gravado nela; sem ele, nada."""
+    cid = ambiente_api
+    conn = db.get_conn()
+    ids = [conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, periodo_inicio, periodo_fim) "
+                        "VALUES (?,?,'execucao',?,'prevista',?,?)", (cid, n, comp, ini, fim)).lastrowid
+           for n, comp, ini, fim in ((1, "2026-08", None, None), (2, "2026-10", "2026-09-01", "2026-10-31"),
+                                     (3, "2026-12", "2026-12-01", "2026-12-31"))]
+    conn.execute("INSERT INTO medicao_planilhas (medicao_id, versao, periodo_inicio, periodo_fim, valor_pedido_centavos, "
+                 "acumulado_anterior_centavos, origem, motivo) VALUES (?,1,'2026-12-01','2026-12-31',100,0,'manual','revisado'), "
+                 "(?,2,'2026-11-01','2026-12-31',100,0,'manual','revisado')", (ids[2], ids[2]))
+    conn.commit(); conn.close()
+    assert client_admin.get(f"/api/contratos/{cid}/espelho").json()["periodos"] == {
+        str(ids[1]): ["2026-09-01", "2026-10-31"], str(ids[2]): ["2026-11-01", "2026-12-31"]}
+
+
+def test_a_leitura_do_espelho_diz_o_aprovado_de_agora_das_medicoes_desatualizadas(client_admin, ambiente_api):
+    cid = ambiente_api
+    g = client_admin.post(f"/api/contratos/{cid}/espelho", json={"numero": 23, "competencia": "2026-01", "entradas": {"medicao": "6.000,01"}})
+    mid = client_admin.get(f"/api/espelhos/{g.json()['espelho_id']}").json()["medicoes"][0]["id"]
+    ler = lambda: client_admin.get(f"/api/contratos/{cid}/espelho").json()["aprovado_mudou"]
+    assert ler() == {}
+    r = client_admin.put(f"/api/medicoes/{mid}/valor", json={"campo": "atestado", "valor": "5.500,03"})
+    assert r.status_code == 200, r.text
+    assert ler() == {str(mid): {"aprovado_centavos": 550003, "espelho_centavos": 600001}}
+
+
+def _aprovar(client, medicao_id, valor):
+    r = client.put(f"/api/medicoes/{medicao_id}/valor", json={"campo": "atestado", "valor": valor})
+    assert r.status_code == 200, r.text
+
+
+def _so_o_email(previa):
+    return {k: previa[k] for k in ("para", "copia", "assunto", "corpo")}
+
+
+def test_aprovado_que_mudou_segura_o_envio_ate_a_confirmacao(client_admin, ambiente_api, monkeypatch):
+    """O boletim novo chegou com a janela aberta (ou antes de ela abrir): o e-mail nao sai com o valor de antes sem a
+    pessoa dizer que e' isso; e a confirmacao vale para o aprovado que ela viu."""
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    d = client_admin.get(f"/api/espelhos/{eid}").json()
+    mid, valor = d["medicoes"][0]["id"], d["entradas"]["medicao"]
+    assert client_admin.get(f"/api/espelhos/{eid}/envio").json()["aprovado_mudou"] == []
+    _aprovar(client_admin, mid, "1.900,01")
+    mudou = [{"medicao_id": mid, "medicao": "Medição 40 de execução", "aprovado_centavos": 190001, "espelho_centavos": valor}]
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["codigo"] == "APROVADO_MUDOU" and r.json()["detail"]["aprovado_mudou"] == mudou
+    assert "o aprovado agora é R$ 1.900,01" in r.json()["detail"]["mensagem"]
+    assert falso.enviados == [] and _estado(eid) == ({"envio_id": None, "envio_reservado_em": None}, 0)
+    assert client_admin.get(f"/api/espelhos/{eid}/envio").json()["aprovado_mudou"] == mudou
+    _aprovar(client_admin, mid, "1.800,03")                        # mudou de novo depois de confirmar
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "aprovado_visto": {str(mid): 190001}})
+    assert r.status_code == 409 and falso.enviados == []
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "aprovado_visto": {str(mid): 180003}})
+    assert r.status_code == 200, r.text
+    assert len(falso.enviados) == 1
+
+
+def test_dois_envios_com_o_aprovado_mudado_confirmado_so_um_sai(client_admin, ambiente_api, monkeypatch):
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    mid = client_admin.get(f"/api/espelhos/{eid}").json()["medicoes"][0]["id"]
+    _aprovar(client_admin, mid, "1.900,01")
+    falso = CorreioFalso(espera=0.3)
+    monkeypatch.setattr(correio, "cliente", falso)
+    largada, respostas = threading.Barrier(2), []
+
+    def dispara():
+        largada.wait()
+        respostas.append(client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "aprovado_visto": {str(mid): 190001}}))
+
+    ts = [threading.Thread(target=dispara) for _ in range(2)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
+    assert len(falso.enviados) == 1
+
+
+def test_gerar_com_a_conferencia_de_antes_e_recusado_com_quem_e_o_que_mudou(client_admin, ambiente_api, monkeypatch):
+    """A conferencia aberta desde antes: o colega gerou e enviou o espelho, ou o orgao mandou outro aprovado."""
+    cid = ambiente_api
+    monkeypatch.setattr(correio, "cliente", CorreioFalso())
+    url = f"/api/contratos/{cid}/espelho"
+    corpo = {"numero": 23, "competencia": "2026-01", "entradas": {"medicao": "12.000,01"}}
+    visto = client_admin.post(f"{url}/previa", json=corpo).json()["conferido"]
+    colega = client_admin.post(url, json={**corpo, "entradas": {"medicao": "10.000,01"}, "conferido": visto})
+    assert colega.status_code == 201, colega.text
+    eid = colega.json()["espelho_id"]
+    mid = client_admin.get(f"/api/espelhos/{eid}").json()["medicoes"][0]["id"]
+    r = client_admin.post(url, json={**corpo, "conferido": visto})
+    assert r.status_code == 409, r.text
+    d = r.json()["detail"]
+    assert (d["codigo"], d["medicao_id"]) == ("CONFERENCIA_MUDOU", mid)
+    assert "Admin gerou a versão 1 deste espelho às " in d["mensagem"] and "enviou" not in d["mensagem"]
+
+    visto = client_admin.post(f"{url}/previa", json=corpo).json()["conferido"]
+    p = client_admin.get(f"/api/espelhos/{eid}/envio").json()
+    assert client_admin.post(f"/api/espelhos/{eid}/enviar", json=_so_o_email(p)).status_code == 200
+    d = client_admin.post(url, json={**corpo, "conferido": visto}).json()["detail"]
+    assert "Admin enviou a versão 1 deste espelho ao faturamento às " in d["mensagem"]
+
+    visto = client_admin.post(f"{url}/previa", json=corpo).json()["conferido"]
+    _aprovar(client_admin, mid, "11.000,03")
+    d = client_admin.post(url, json={**corpo, "conferido": visto}).json()["detail"]
+    assert "o valor da Medição 23 de execução agora é R$ 11.000,03" in d["mensagem"]
+    assert len(client_admin.get(url).json()["espelhos"]) == 1                    # nada foi gerado por cima
+    visto = client_admin.post(f"{url}/previa", json=corpo).json()["conferido"]
+    assert client_admin.post(url, json={**corpo, "conferido": visto}).status_code == 201
+
+
 def test_valor_invalido_e_obra_inexistente(client_admin, ambiente_api):
     cid = ambiente_api
     r = client_admin.post(f"/api/contratos/{cid}/espelho/previa",
@@ -263,6 +374,9 @@ def test_competencia_anterior_a_da_ultima_medicao_so_avisa(client_admin, ambient
     assert r.status_code == 200
     assert r.json()["avisos"] == ["Competência 07/2026 é anterior à da última medição (nº 5, 08/2026): confira"]
     r = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json={**corpo, "numero": 6, "competencia": "2026-09"})
+    assert r.status_code == 200 and r.json()["avisos"] == []
+    # a medicao de numero menor, com a seguinte ja' registrada, esta' em ordem
+    r = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json={**corpo, "numero": 4, "competencia": "2026-07"})
     assert r.status_code == 200 and r.json()["avisos"] == []
     # gerar de novo a propria medicao com outra competencia nao se compara consigo mesma
     r = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json={**corpo, "competencia": "2026-07"})

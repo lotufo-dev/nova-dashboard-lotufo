@@ -89,6 +89,21 @@ describe("Boletim no passo (issue #290, no kit)", () => {
     expect(document.activeElement).not.toBe(campo(/Nº no órgão/));
   });
 
+  it("com o valor colado recusado o boletim não se registra, e o foco volta ao campo", async () => {
+    const { aoConcluir } = abrir({ ...LIDA, campos: { ...LIDA.campos, valor_centavos: 1234567 } });
+    await waitFor(() => expect(campo(/Valor aprovado/).value).toBe("12.345,67"));
+    fireEvent.paste(campo(/Valor aprovado/), { clipboardData: { getData: () => "12000.00" } });
+    registrar();
+    await act(async () => {});
+    expect(enviado()).toBeUndefined();
+    expect(document.activeElement).toBe(campo(/Valor aprovado/));
+    fireEvent.change(campo(/Valor aprovado/), { target: { value: "12.345,60" } });
+    fireEvent.click(screen.getByLabelText(/Não aceitar agora/));
+    registrar();
+    await waitFor(() => expect(aoConcluir).toHaveBeenCalled());
+    expect(enviado()!.get("valor")).toBe("12.345,60");
+  });
+
   it("PDF sem leitura deixa os campos vazios; o clique diz o que falta em cada campo e nada é gravado", async () => {
     const { aoConcluir } = abrir({ lido: false, fonte: null, avisos: [], campos: {} });
     await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(1));

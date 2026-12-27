@@ -1,8 +1,11 @@
 """Issue #1029: o espelho feito fora do sistema destrava a medicao com o boletim recebido presa no passo Espelhos."""
 import datetime
+import io
+import json
 
+import pypdf
 import pytest
-from app import db, espelho_fora, espelhos, fila_medicoes, medicoes, notas, tempo
+from app import arquivos, db, espelho_fora, espelhos, fila_medicoes, medicoes, notas, tempo
 from tests.conftest import _pdf_com_texto
 from tests.test_api_espelhos import ambiente_api  # noqa: F401 (fixture)
 from tests.test_espelhos import _antes_do_espelho, _boletim, ambiente  # noqa: F401 (fixture)
@@ -166,6 +169,73 @@ def test_api_sem_arquivo_e_recusa_o_que_nao_e_pdf(client_admin, ambiente_api):  
     r = client_admin.post(f"/api/medicoes/{mid}/espelho-fora", data={"feito_em": "2026-02-12", "justificativa": JUST})
     assert r.status_code == 201, r.text
     assert client_admin.get(f"/api/medicoes/{mid}/espelho-fora/arquivo").status_code == 404
+
+
+def _pdf_com_senha() -> bytes:
+    w = pypdf.PdfWriter(clone_from=io.BytesIO(_pdf_com_texto("Espelho")))
+    w.encrypt("segredo-de-teste")
+    out = io.BytesIO(); w.write(out)
+    return out.getvalue()
+
+
+def _arquivo(nome: str, dados: bytes) -> dict:
+    return {"arquivo": (nome, dados, "application/pdf")}
+
+
+def test_api_recusa_o_pdf_que_nao_abre(client_admin, ambiente_api):  # noqa: F811
+    cid = ambiente_api
+    conn = db.get_conn()
+    u = {"id": conn.execute("SELECT id FROM usuarios").fetchone()[0]}
+    mid = _com_boletim(conn, u, cid)
+    conn.close()
+    for nome, dados in (("com-senha.pdf", _pdf_com_senha()), ("cortado.pdf", _pdf_com_texto("Espelho")[:60])):
+        r = client_admin.post(f"/api/medicoes/{mid}/espelho-fora", data={"feito_em": "2026-02-12", "justificativa": JUST},
+                              files=_arquivo(nome, dados))
+        assert r.status_code == 415, r.text
+        assert r.json()["detail"] == f"{nome} não abre: está corrompido ou protegido por senha. Envie outra cópia"
+    assert client_admin.get(f"/api/medicoes/{mid}").json()["estado"] == "boletim_recebido"
+
+
+def test_trocar_o_arquivo_guarda_o_de_antes_na_historia_e_vale_no_par(client_admin, ambiente_api):  # noqa: F811
+    cid = ambiente_api
+    conn = db.get_conn()
+    u = {"id": conn.execute("SELECT id FROM usuarios").fetchone()[0]}
+    mid = _com_boletim(conn, u, cid)
+    rid = conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
+                       "valor_protocolado_origem) VALUES (?,23,'reajuste','2026-01','boletim_recebido',1_000_01,'manual')",
+                       (cid,)).lastrowid
+    conn.commit(); conn.close()
+    url = f"/api/medicoes/{mid}/espelho-fora"
+    errado, certo = _pdf_com_texto("Espelho da vizinha"), _pdf_com_texto("Espelho certo")
+    assert client_admin.post(f"{url}/arquivo", files=_arquivo("certo.pdf", certo)).status_code == 422      # sem registro
+    assert client_admin.post(url, data={"feito_em": "2026-02-12", "justificativa": JUST},
+                             files=_arquivo("vizinha.pdf", errado)).status_code == 201
+    assert client_admin.post(f"{url}/arquivo", files=_arquivo("senha.pdf", _pdf_com_senha())).status_code == 415
+    r = client_admin.post(f"{url}/arquivo", files=_arquivo("certo.pdf", certo))
+    assert r.status_code == 200, r.text
+    assert (r.json()["repetido"], r.json()["espelho_fora"]["nome"]) == (False, "certo.pdf")
+    for m in (mid, rid):
+        assert client_admin.get(f"/api/medicoes/{m}/espelho-fora/arquivo").content == certo
+        d = client_admin.get(f"/api/medicoes/{m}").json()
+        assert (d["estado"], d["espelho_fora"]["feito_em"], d["espelho_fora"]["justificativa"]) == ("espelho_enviado", "2026-02-12", JUST)
+    conn = db.get_conn()
+    textos = [e["texto"] for e in medicoes.edicoes_valor(conn, [mid])[mid]]
+    assert "Arquivo do espelho feito fora do sistema trocado: certo.pdf no lugar de vizinha.pdf, por Admin" in textos
+    antes = json.loads(conn.execute("SELECT antes FROM audit_log WHERE acao=? AND entidade_id=?",
+                                    (espelho_fora.ACAO_ARQUIVO, str(mid))).fetchone()[0])
+    assert arquivos.caminho_seguro(antes["arquivo"]).read_bytes() == errado                # o de antes continua guardado
+    conn.close()
+    assert client_admin.post(f"{url}/arquivo", files=_arquivo("certo.pdf", certo)).json()["repetido"] is True
+
+
+def test_registro_sem_arquivo_recebe_o_pdf_depois(ambiente):
+    conn, u, cid = ambiente
+    mid = _com_boletim(conn, u, cid)
+    espelho_fora.registrar(conn, u["id"], mid, "2026-02-12", JUST)
+    assert espelho_fora.trocar_arquivo(conn, u["id"], mid, ("espelho.pdf", _pdf_com_texto("Espelho"))) is True
+    assert espelho_fora.da_medicao(conn, mid)["nome"] == "espelho.pdf"
+    assert "Arquivo do espelho feito fora do sistema anexado: espelho.pdf, por Maria" in [
+        e["texto"] for e in medicoes.edicoes_valor(conn, [mid])[mid]]
 
 
 def test_recusa_o_par_com_reajuste_negativo(ambiente):

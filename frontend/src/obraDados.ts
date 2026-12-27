@@ -33,6 +33,8 @@ export type Ficha = {
     leitura?: AndamentoDoServidor | null };
   ultima_medicao: { id: number; titulo: string; rotulo: string; competencia: string; valor_centavos: number | null;
     recebida_em: string | null; dias_apos_nota: number | null } | null;
+  /** a competencia em trabalho, quando a obra esta' "não iniciada" nela (`fila_medicoes.a_iniciar`, a conta da Fila) */
+  a_iniciar?: string | null;
 };
 
 /** Uma linha de GET /api/medicoes/andamento?contrato_id= (com quem, ha' quantos dias e o ato da vez). */

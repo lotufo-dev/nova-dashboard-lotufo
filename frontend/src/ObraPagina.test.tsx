@@ -59,6 +59,31 @@ describe("a página da obra no kit", () => {
     expect(within(abas).getAllByRole("link").filter(l => l.getAttribute("aria-current") === "page").map(l => l.textContent)).toEqual([aba]);
   });
 
+  // a conta e' do servidor (`fila_medicoes.a_iniciar`, a da Fila, com o Projeto): a tela mostra o que ele diz
+  it.each([["2026-11", "/obras/7/medicoes/nova?competencia=2026-11"], [null, "/obras/7/medicoes/nova"]])(
+    "Iniciar medição e Nova medição abrem na mesma competência, a que o cartão diz não iniciada (%s)", async (aIniciar, destino) => {
+      api.mockImplementation(async (c: string) => {
+        if (c === "/api/contratos/7/cabecalho") return CAB;
+        if (c === "/api/contratos/7/ficha") return { topo: { vigente_centavos: 100_01, medido_centavos: 1, saldo_centavos: 100_00, reajuste_centavos: 0 },
+          contrato: { original_centavos: 100_01, original_igual: true, tas: 0, data_base: null },
+          ritmo: { ritmo_centavos: null, necessario_centavos: null, competencias_restantes: null, conclusao: null, situacao: null, dias_alem: null },
+          ultima_medicao: null, a_iniciar: aIniciar };
+        if (c === "/api/contratos/7/medicoes" || c.startsWith("/api/medicoes/andamento")) return [];
+        throw new Error(`sem dado: ${c}`);
+      });
+      window.history.replaceState(null, "", "/obras/7");
+      render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+      if (aIniciar) {
+        const link = await screen.findByRole("link", { name: "Iniciar medição" });
+        expect(link.closest("li")!.textContent).toContain("nov/2026 · não iniciada");
+        expect(link.getAttribute("href")).toBe(destino);
+      } else {
+        expect(await screen.findByText("Nenhuma medição em andamento.")).toBeTruthy();
+        expect(screen.queryByRole("link", { name: "Iniciar medição" })).toBeNull();
+      }
+      expect(screen.getByRole("link", { name: "Nova medição" }).getAttribute("href")).toBe(destino);
+    });
+
   it("a obra paralisada leva o selo no alto", async () => {
     abrir("/obras/7", { ...CAB, status: "suspenso", paralisada_desde: "2026-08-03" });
     await screen.findByRole("heading", { level: 1 });

@@ -304,9 +304,15 @@ function JanelaNovaMedicao({ aoFechar, ir }: { aoFechar: () => void; ir: Ir }) {
     return `${compAbrev(comp)}: ${l.medicao} · ${ROTULO_DA_ETAPA[l.etapa]}${l.passo ? ` (${l.passo.nome})` : ""}`;
   };
   const sit = escolhida !== null ? situacaoDa(porObra.get(escolhida) ?? []) : null;
-  const continuar = () => { if (escolhida !== null) { aoFechar(); ir({ tela: "nova-medicao", obra: escolhida }); } };
+  // a obra "não iniciada" abre na competencia que a lista mostra, como o "Iniciar medição" da Fila; a que ja' mediu, na
+  // seguinte (a que a pagina sugere)
+  const continuar = () => {
+    if (escolhida === null) return;
+    aoFechar();
+    ir({ tela: "nova-medicao", obra: escolhida }, sit?.nao_iniciada && comp ? { busca: { competencia: comp } } : undefined);
+  };
   return (
-    <Janela titulo="Nova medição" texto="Escolha a obra. Na página seguinte, nº, período e competência vêm da medição anterior."
+    <Janela titulo="Nova medição" texto="Escolha a obra. Na página seguinte, o nº e o período vêm da medição anterior."
       largura="media" className="med-janela" aoFechar={aoFechar}
       pe={<>
         <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>

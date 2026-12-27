@@ -133,6 +133,26 @@ def test_montar_mtpar_carta_notas_e_certidoes_na_ordem_do_orgao(cenario):
     assert protocolo.detalhe(c, pid)["situacao"] == "montado"
 
 
+def test_carta_da_nota_leva_o_periodo_da_medicao_e_sem_ele_o_do_espelho(cenario):
+    """A medicao que cobre dois meses: a carta ao orgao diz o periodo dela, tambem quando o espelho saiu so' com o
+    ultimo mes (depois que a nota chega, o espelho nao se gera mais)."""
+    c, ids = cenario
+    mid = ids["mtpar_exec"]
+    c.execute("INSERT INTO espelhos (contrato_id, numero, competencia, versao, situacao, entradas, saidas, regra_sha256, "
+              "criado_por, periodo_inicio, periodo_fim) VALUES (?,23,'2026-09',1,'vigente','{}','[]','x',?,'2026-08-15','2026-09-30')",
+              (ids["mtpar"], ids["uid"]))
+    c.execute("INSERT INTO espelho_medicoes (espelho_id, medicao_id) VALUES (last_insert_rowid(), ?)", (mid,)); c.commit()
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [mid], "301")
+    def carta_montada():
+        return _textos(protocolo.montar(c, ids["uid"], pid)["arquivo"])[0]
+    assert "Ref.: 23ª medição (15/08/2026 a 30/09/2026" in " ".join(carta_montada().split())        # so' o espelho tem
+    c.execute("UPDATE medicoes SET periodo_inicio='2026-08-01', periodo_fim='2026-09-30' WHERE id=?", (mid,)); c.commit()
+    assert "Ref.: 23ª medição (01/08/2026 a 30/09/2026" in " ".join(carta_montada().split())
+    # o reajuste registrado com a planilha da medicao nao tem periodo proprio: a carta separada dele diz o da medicao
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"]], "302")
+    assert "(01/08/2026 a 30/09/2026" in " ".join(carta_montada().split())
+
+
 def test_obra_propria_pede_montar_de_novo_quando_entra_nota_que_o_pacote_nao_levou(cenario):
     """O pacote guarda as notas que levou (#873, migracao 096). A nota que passa a ir ao orgao depois da montagem pede montar
     de novo em qualquer obra: sem isso a tela lista a nota e o PDF assinado sai sem ela. Outra impressao de uma nota que ja'

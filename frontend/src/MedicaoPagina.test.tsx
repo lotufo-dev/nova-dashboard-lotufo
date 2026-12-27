@@ -1805,7 +1805,7 @@ describe("Página da medição: Análise do órgão, Espelhos e Notas", () => {
     fireEvent.change(within(caixa).getByLabelText(/Motivo/), { target: { value: "Fiscal pediu ajuste" } });
     const arquivos = caixa.querySelectorAll("input[type=file]");
     fireEvent.change(arquivos[0], { target: { files: [new File(["%PDF-1.4"], "o.pdf", { type: "application/pdf" })] } });
-    fireEvent.change(arquivos[1], { target: { files: [new File(["PK"], "p.xlsx")] } });
+    fireEvent.change(arquivos[1], { target: { files: [new File(["PK"], "p.pdf")] } });
     fireEvent.click(within(caixa).getByRole("button", { name: "Registrar revisão" }));
   }
 

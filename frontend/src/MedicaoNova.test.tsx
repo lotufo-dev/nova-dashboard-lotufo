@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
 import MedicaoNova from "./MedicaoNova";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
@@ -102,8 +103,8 @@ describe("Nova medição no kit (#925)", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
     const janela = screen.getByRole("dialog");
     expect(texto(within(janela).getByRole("heading", { level: 2 }))).toBe("Registrar a 13ª medição?");
-    expect([...janela.querySelectorAll("dt")].map(texto)).toEqual(["Valor solicitado", "Planilha (.xlsx ou PDF)"]);
-    expect([...janela.querySelectorAll("dd")].map(texto)).toEqual(["R$ 1.300.000,00", "planilha.pdf"]);
+    expect([...janela.querySelectorAll("dt")].map(texto)).toEqual(["Competência", "Valor solicitado", "Planilha (.xlsx ou PDF)"]);
+    expect([...janela.querySelectorAll("dd")].map(texto)).toEqual(["novembro de 2026", "R$ 1.300.000,00", "planilha.pdf"]);
     expect(within(janela).queryByRole("heading", { name: "Falta" })).toBeNull();
     fireEvent.click(within(janela).getByRole("button", { name: "Voltar" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -415,6 +416,57 @@ describe("Nova medição no kit (#925)", () => {
     expect(enviado().has("reajuste_justificativa")).toBe(false);
   });
 
+  const base = (mes: string, valor: number | null) => ({ data_base_mes: mes, aplica_a: mes === "2024-06" ? "itens de serviço" : "itens de material", ciclo: 1,
+    valor_centavos: valor, origem: valor === null ? null : "manual", origem_texto: valor === null ? null : "previsto", aviso: null });
+  const doReajuste = () => screen.getByLabelText("Reajuste") as HTMLInputElement;
+  const daBase = () => document.getElementById("nm-data-base") as HTMLSelectElement;
+
+  it("trocar a data-base tira do campo o calculado da outra; o digitado fica", async () => {
+    responder({ reajuste: { ...SEM_REAJUSTE, data_base_mes: "2024-06", bases: [base("2024-06", 3000001), base("2025-01", null)] } });
+    await abrir();
+    await formularioPronto();
+    fireEvent.click(await screen.findByRole("button", { name: "Usar o calculado" }));
+    expect(doReajuste().value).toBe("30.000,01");
+    fireEvent.change(daBase(), { target: { value: "2025-01" } });
+    expect(doReajuste().value).toBe("");
+    fireEvent.change(doReajuste(), { target: { value: "1.000,00" } });
+    fireEvent.change(daBase(), { target: { value: "2024-06" } });
+    expect(doReajuste().value).toBe("1.000,00");
+  });
+
+  it("com duas datas-base e nenhuma prevista, a tela não escolhe: o registro pede a escolha, e a confirmação a mostra", async () => {
+    responder({ reajuste: { ...SEM_REAJUSTE, data_base_mes: null, bases: [base("2024-06", null), base("2025-01", null)] } });
+    await abrir();
+    await formularioPronto();
+    await screen.findByLabelText("Reajuste");
+    expect([daBase().value, daBase().selectedOptions[0].textContent]).toEqual(["", "Escolha…"]);
+    preencher("1.300.000,00");
+    fireEvent.change(doReajuste(), { target: { value: "12.345,67" } });
+    await registrar();
+    expect(apiForm).not.toHaveBeenCalled();
+    expect(screen.getByText("Escolha a data-base do reajuste.")).toBeTruthy();
+    expect(document.activeElement).toBe(daBase());
+    fireEvent.change(daBase(), { target: { value: "2025-01" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    expect(texto(screen.getByRole("dialog"))).toContain("Reajuste, data-base 01/2025 · itens de materialR$ 12.345,67");
+    await registrar();
+    expect(enviado().get("reajuste_data_base")).toBe("2025-01");
+  });
+
+  it("zero no reajuste é o mesmo que vazio: nenhuma medição de reajuste, nem justificativa", async () => {
+    responder({ reajuste: { ...SEM_REAJUSTE, data_base_mes: "2024-06", bases: [base("2024-06", 3000001)] } });
+    await abrir();
+    await formularioPronto();
+    await screen.findByLabelText("Reajuste");
+    preencher("1.300.000,00");
+    fireEvent.change(doReajuste(), { target: { value: "0,00" } });
+    expect(screen.getByText("Sem valor, a medição de reajuste não é registrada agora.")).toBeTruthy();
+    expect(screen.queryByLabelText("Justificativa do valor")).toBeNull();
+    expect(texto(screen.getByRole("heading", { level: 1 }))).not.toContain("reajuste");
+    await registrar();
+    expect([...enviado().keys()].filter(k => k.startsWith("reajuste"))).toEqual([]);
+  });
+
   it("sem reajuste no contrato, nem a execução nem o projeto mostram o campo", async () => {
     for (const tipo of ["execucao", "projeto"]) {
       responder({ sug: { ...SUG, tipo } });
@@ -517,6 +569,69 @@ describe("Nova medição no kit (#925)", () => {
     expect(texto(contrato)).toContain("até 01/11/2026 Venceu há 33 dias");
   });
 
+  it("sem a leitura da anterior, o Contrato mostra um traço, e não “Primeira medição desta obra”", async () => {
+    const contrato = () => texto(screen.getByRole("region", { name: "Contrato" }));
+    responder();
+    const semLer = (rota: string) => { const ok = api.getMockImplementation()!;
+      api.mockImplementation(async (url: string) => { if (url.includes(rota)) throw new Error("fora do ar"); return ok(url); }); };
+    await abrir();
+    await formularioPronto();
+    semLer("/planilhas/avisos");
+    fireEvent.change(screen.getByLabelText("Nº da medição"), { target: { value: "15" } });
+    expect(contrato()).toContain("Medição anterior—");
+    await waitFor(() => expect(api.mock.calls.some(([u]) => String(u).includes("numero=15"))).toBe(true));
+    await act(async () => {});
+    expect(contrato()).toContain("Medição anterior—");
+    // o espelho direto e o lancamento manual, sem a sugestao
+    for (const [porta, regra, titulo] of [["espelho", "ativa", "Emitir espelho direto"], ["", null, "Lançamento manual"]] as const) {
+      cleanup();
+      responder({ regra });
+      semLer("/planilhas/sugestao");
+      await abrir({ busca: { porta } });
+      await screen.findByRole("heading", { name: titulo });
+      await waitFor(() => expect(contrato()).toContain("Medição anterior—"));
+    }
+  });
+
+  it("a leitura que falha ao trocar o Tipo diz o que houve e tenta de novo, com o preenchido no lugar", async () => {
+    responder();
+    await abrir();
+    await formularioPronto();
+    preencher("1.300.000,01");
+    const ok = api.getMockImplementation()!;
+    api.mockImplementation(async (url: string) => { if (url.includes("/planilhas/sugestao")) throw new ApiErro(500, "fora do ar"); return ok(url); });
+    fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "projeto" } });
+    const falha = (await screen.findByText("Não foi possível ler o nº e a competência da série de Projeto")).closest("[role=alert]")! as HTMLElement;
+    expect(screen.queryByText("Lendo a sugestão…")).toBeNull();
+    api.mockImplementation(async (url: string) => (url.includes("/planilhas/sugestao") ? { ...SUG, tipo: "projeto", numero: 2, numero_orgao: null, anterior: null } : ok(url)));
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect((screen.getByLabelText("Nº da medição") as HTMLInputElement).value).toBe("2"));
+    expect(screen.queryByText(/Não foi possível ler o nº/)).toBeNull();
+    expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("1.300.000,01");
+    expect(screen.getByText("planilha.pdf")).toBeTruthy();
+  });
+
+  it("a confirmação abre com o cursor em Voltar, e o Enter segurado nem registra nem a fecha", async () => {
+    responder();
+    await abrir();
+    await formularioPronto();
+    preencher();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    const voltar = within(screen.getByRole("dialog")).getByRole("button", { name: "Voltar" });
+    expect(document.activeElement).toBe(voltar);
+    expect(fireEvent.keyDown(voltar, { key: "Enter", repeat: true })).toBe(false);      // o navegador nao clica
+    expect(fireEvent.keyDown(voltar, { key: "Enter" })).toBe(true);
+    expect(apiForm).not.toHaveBeenCalled();
+  });
+
+  it("obra em consórcio: a dica da participação abre para dentro da página, pelo fim do selo no canto direito", async () => {
+    responder({ cab: { ...CAB, percentual_lotufo_bp: 5000 } });
+    await abrir();
+    await formularioPronto();
+    const dica = screen.getByText("Participação da Lotufo no consórcio: 50%").closest(".k-dica")!;
+    expect([dica.classList.contains("k-dica--fim"), dica.classList.contains("k-dica--inicio")]).toEqual([true, false]);
+  });
+
   it("diretoria: acesso restrito, sem formulário", async () => {
     responder();
     const { container } = await abrir({ perfil: "diretoria" });
@@ -546,6 +661,44 @@ describe("Nova medição no kit (#925)", () => {
   });
 });
 
+describe("Quem sai enquanto a Nova medição grava", () => {
+  beforeEach(() => { window.history.replaceState(null, "", "/obras/7/medicoes/nova"); });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); window.history.replaceState(null, "", "/"); });
+
+  /** Clica em Confirmar com o servidor demorando e troca de tela; devolve a resposta na mao. */
+  async function sair() {
+    let responderAgora!: { ok: (r: object) => void; nao: (e: Error) => void };
+    responder();
+    apiForm.mockImplementation(() => new Promise((ok, nao) => { responderAgora = { ok, nao }; }));
+    const pagina = (fora: boolean) => <ProvedorMensagens>{fora ? <p>outra tela</p>
+      : <MedicaoNova contratoId={7} usuario={usuario} origem={null} busca={{ porta: "protocolar" }} />}</ProvedorMensagens>;
+    const { rerender } = render(pagina(false));
+    await formularioPronto();
+    preencher();
+    await registrar();
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    window.history.pushState(null, "", "/obras/7/medicoes/55");
+    rerender(pagina(true));
+    return responderAgora;
+  }
+
+  it("continua onde está e recebe a mensagem com o caminho para a medição", async () => {
+    const r = await sair();
+    await act(async () => { r.ok({ medicao_id: 99, versao: 1, estado: "planilha", avisos: [] }); });
+    expect(window.location.pathname).toBe("/obras/7/medicoes/55");
+    expect(texto(screen.getByText("13ª medição registrada.").closest(".k-toast"))).toContain("045/2025 · Escola Alfa");
+    fireEvent.click(screen.getByRole("button", { name: "Abrir a medição" }));
+    expect(window.location.pathname).toBe("/obras/7/medicoes/99");
+  });
+
+  it("a recusa também chega a quem saiu", async () => {
+    const r = await sair();
+    await act(async () => { r.nao(new ApiErro(422, "A medição 13 já existe")); });
+    expect(window.location.pathname).toBe("/obras/7/medicoes/55");
+    expect(texto(screen.getByText("A 13ª medição não foi registrada.").closest(".k-toast"))).toContain("045/2025 · Escola Alfa. A medição 13 já existe");
+  });
+});
+
 describe("Nova medição: lançamento manual, na obra sem a planilha e carta", () => {
   beforeEach(() => { window.history.replaceState(null, "", "/obras/7/medicoes/nova"); });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
@@ -562,6 +715,75 @@ describe("Nova medição: lançamento manual, na obra sem a planilha e carta", (
     const post = api.mock.calls.find(([u, o]) => u === "/api/contratos/7/medicoes" && o?.method === "POST")!;
     expect(JSON.parse(post[1].body)).toEqual({ numero: 13, tipo: "execucao", competencia: "2026-11" });
     expect(window.location.pathname).toBe("/obras/7/medicoes/77");
+  });
+
+  it("reajuste com duas datas-base e nenhuma prevista: a pessoa escolhe a data-base", async () => {
+    const base = (mes: string) => ({ data_base_mes: mes, aplica_a: null, ciclo: 1, valor_centavos: null, origem: null, origem_texto: null, aviso: null });
+    responder({ regra: null, reajuste: { competencia: "2026-11", data_base_mes: null, bases: [base("2024-06"), base("2025-01")] } });
+    await abrir();
+    await waitFor(() => expect((screen.getByLabelText("Nº") as HTMLInputElement).value).toBe("13"));
+    fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "reajuste" } });
+    expect((await screen.findByLabelText("Data-base") as HTMLSelectElement).value).toBe("");
+    fireEvent.change(screen.getByLabelText("Valor"), { target: { value: "1.234,56" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    expect(screen.getByText("Escolha a data-base do reajuste.")).toBeTruthy();
+    expect(api.mock.calls.some(([, o]) => o?.method === "POST")).toBe(false);
+    fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "2025-01" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    expect(JSON.parse(api.mock.calls.find(([, o]) => o?.method === "POST")![1].body)).toMatchObject({ valor: "1.234,56", data_base_mes: "2025-01" });
+  });
+
+  it("reajuste: o previsto só entra no campo que a pessoa não digitou, também ao escolher a data-base", async () => {
+    const base = (mes: string, valor: number) => ({ data_base_mes: mes, aplica_a: null, ciclo: 1, valor_centavos: valor, origem: null, origem_texto: "previsto", aviso: null });
+    const previsto = { competencia: "2026-11", data_base_mes: "2024-06", bases: [base("2024-06", 2345678), base("2025-01", 100000)] };
+    responder({ regra: null });
+    const ok = api.getMockImplementation()!;
+    let chegar: (v: unknown) => void = () => {};
+    api.mockImplementation((url: string, o?: unknown) => (url.includes("/reajuste/sugestao") ? new Promise(r => { chegar = r; }) : ok(url, o)));
+    await abrir();
+    await waitFor(() => expect((screen.getByLabelText("Nº") as HTMLInputElement).value).toBe("13"));
+    fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "reajuste" } });
+    await waitFor(() => expect(api.mock.calls.some(([u]) => String(u).includes("/reajuste/sugestao"))).toBe(true));
+    const valor = screen.getByLabelText("Valor") as HTMLInputElement;
+    fireEvent.change(valor, { target: { value: "10,00" } });
+    await act(async () => { chegar(previsto); });
+    expect(valor.value).toBe("10,00");
+    expect(texto(document.getElementById("nm-reajuste")!.closest(".k-campo"))).toContain("Calculado: R$ 23.456,78");
+    fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "2025-01" } });
+    expect(valor.value).toBe("10,00");
+    fireEvent.change(valor, { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "2024-06" } });
+    expect(valor.value).toBe("23.456,78");
+    fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "2025-01" } });
+    expect(valor.value).toBe("1.000,00");
+  });
+
+  it("reajuste: o que se digita antes de o nº chegar fica inteiro; mudado o nº depois, o valor da outra medição sai", async () => {
+    const previsto = { competencia: "2026-11", data_base_mes: "2024-06",
+      bases: [{ data_base_mes: "2024-06", aplica_a: null, ciclo: 1, valor_centavos: 2345678, origem: null, origem_texto: "previsto", aviso: null }] };
+    responder({ regra: null, reajuste: previsto });
+    const ok = api.getMockImplementation()!;
+    let chegar: (() => void) | null = null, segurar = false;
+    api.mockImplementation((url: string, o?: unknown) => (segurar && url.includes("/planilhas/sugestao")
+      ? new Promise(r => { chegar = () => r(ok(url, o)); }) : ok(url, o)));
+    await abrir();
+    await waitFor(() => expect((screen.getByLabelText("Nº") as HTMLInputElement).value).toBe("13"));
+    segurar = true;
+    fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "reajuste" } });
+    await waitFor(() => expect(chegar).toBeTruthy());
+    const valor = screen.getByLabelText("Valor") as HTMLInputElement;
+    const teclar = (t: string) => { for (const d of t) fireEvent.input(valor, { target: { value: valor.value + d }, inputType: "insertText", data: d }); };
+    teclar("1234");
+    await act(async () => { chegar!(); });           // o nº chega no meio da digitacao
+    teclar("567");
+    expect(valor.value).toBe("12.345,67");
+    await waitFor(() => expect(texto(valor.closest(".k-campo"))).toContain("Calculado: R$ 23.456,78"));
+    expect(valor.value).toBe("12.345,67");
+    fireEvent.change(screen.getByLabelText("Nº"), { target: { value: "14" } });
+    expect(valor.value).toBe("");
+    await waitFor(() => expect(valor.value).toBe("23.456,78"));
+    fireEvent.change(screen.getByLabelText("Nº"), { target: { value: "15" } });      // o previsto da outra sai na hora
+    expect(valor.value).toBe("");
   });
 
   it("reajuste: data-base e valor, que aceita negativo", async () => {
@@ -698,7 +920,8 @@ describe("Leitura da planilha: trocar ou tirar o arquivo (#952, segunda revisão
     fireEvent.click(screen.getByRole("button", { name: "Trocar: Planilha (.xlsx ou PDF)" }));
     fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [xlsx("v2.xlsx")] } });
     await waitFor(() => expect(valor()).toBe(""));
-    expect(screen.getByText("Planilha não lida: falta outra aba para conferir.")).toBeTruthy();
+    expect(await screen.findByText("Planilha não lida: falta outra aba para conferir.")).toBeTruthy();
+    expect(valor()).toBe("");
   });
 
   it("remover a planilha tira o valor lido, mas não o digitado", async () => {
@@ -715,6 +938,116 @@ describe("Leitura da planilha: trocar ou tirar o arquivo (#952, segunda revisão
     await waitFor(() => expect(apiForm.mock.calls.length).toBe(2));
     fireEvent.click(screen.getByRole("button", { name: "Remover: Planilha (.xlsx ou PDF)" }));
     expect(valor()).toBe("5.000,00");
+  });
+});
+
+describe("O campo que veio do arquivo acompanha o arquivo, até a pessoa digitar por cima", () => {
+  const xlsx = (nome: string) => new File(["PK"], nome, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const lido = (v: number, arquivo: string) => ({ valor_centavos: v, arquivo, origem: "Resumo!E10", confirmou: "Contr.Financ.!H6", motivo: null, avisos: [] });
+  const COM_BASE = { competencia: "2026-11", data_base_mes: "2025-03",
+    bases: [{ data_base_mes: "2025-03", aplica_a: null, ciclo: null, valor_centavos: null, origem: null, origem_texto: null, aviso: null }] };
+  const anexar = (f: File) => fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [f] } });
+  const campo = (rotulo: string) => screen.getByLabelText(rotulo) as HTMLInputElement;
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+
+  it("trocada a planilha, o valor e o reajuste da antiga saem na hora; o registro não leva o que não vale mais", async () => {
+    responder({ reajuste: COM_BASE });
+    let chegar!: (r: object) => void;
+    apiForm.mockImplementationOnce(async () => ({ medicao: lido(50000001, "v1.xlsx"), reajuste: lido(1234567, "v1.xlsx") }))
+      .mockImplementationOnce(() => new Promise(ok => { chegar = ok; }));
+    await abrir();
+    await formularioPronto();
+    await screen.findByLabelText("Reajuste");
+    anexar(xlsx("v1.xlsx"));
+    await waitFor(() => expect([campo("Valor solicitado").value, campo("Reajuste").value]).toEqual(["500.000,01", "12.345,67"]));
+    anexar(xlsx("v2.xlsx"));
+    expect([campo("Valor solicitado").value, campo("Reajuste").value]).toEqual(["", ""]);
+    await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(2));
+    await registrar();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("A planilha ainda está sendo lida: espere o valor ou digite.")).toBeTruthy();
+    expect(apiForm).toHaveBeenCalledTimes(2);
+    await act(async () => { chegar({ medicao: lido(48734567, "v2.xlsx"), reajuste: lido(1111111, "v2.xlsx") }); });
+    expect([campo("Valor solicitado").value, campo("Reajuste").value]).toEqual(["487.345,67", "11.111,11"]);
+    expect(screen.queryByText(/ainda está sendo lida/)).toBeNull();
+  });
+
+  it("o digitado por cima fica, com a planilha trocada", async () => {
+    responder();
+    apiForm.mockImplementation(async () => ({ medicao: lido(50000001, "v1.xlsx"), reajuste: { ...lido(0, ""), valor_centavos: null, motivo: "sem aba" } }));
+    await abrir();
+    await formularioPronto();
+    anexar(xlsx("v1.xlsx"));
+    await waitFor(() => expect(campo("Valor solicitado").value).toBe("500.000,01"));
+    fireEvent.change(campo("Valor solicitado"), { target: { value: "490.000,00" } });
+    anexar(xlsx("v2.xlsx"));
+    expect(campo("Valor solicitado").value).toBe("490.000,00");
+  });
+
+  const colar = (rotulo: string, t: string) => fireEvent.paste(campo(rotulo), { clipboardData: { getData: () => t } });
+
+  it("com o valor ou o reajuste colado recusado, o registro não sai e o foco vai ao campo; a planilha lida libera", async () => {
+    responder({ reajuste: COM_BASE });
+    apiForm.mockImplementation(async () => ({ medicao: lido(50000001, "v1.xlsx"), reajuste: { ...lido(0, ""), valor_centavos: null, motivo: "sem aba" } }));
+    await abrir();
+    await formularioPronto();
+    await screen.findByLabelText("Reajuste");
+    preencher("100.000,00");
+    colar("Valor solicitado", "250000.00");
+    await registrar();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(campo("Valor solicitado"));
+    fireEvent.change(campo("Valor solicitado"), { target: { value: "250.000,00" } });
+    colar("Reajuste", "5000.00");
+    await registrar();
+    expect(apiForm).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(campo("Reajuste"));
+    // o campo vazio com a recusa: o valor que chega da planilha tira o aviso
+    fireEvent.change(campo("Valor solicitado"), { target: { value: "" } });
+    colar("Valor solicitado", "250000.00");
+    anexar(xlsx("v1.xlsx"));
+    await waitFor(() => expect(campo("Valor solicitado").value).toBe("500.000,01"));
+    expect(campo("Valor solicitado").validity.customError).toBe(false);
+  });
+
+  it("a troca por um arquivo recusado diz qual continua anexado", async () => {
+    responder();
+    await abrir();
+    await formularioPronto();
+    const linha = () => document.getElementById("nm-planilha")!.closest("tr")!;
+    anexar(pdf("v1.pdf"));
+    anexar(new File(["PK"], "v2.xlsm"));
+    expect(within(linha()).getByText("Formato não aceito: .xlsm. Use .xlsx ou PDF.")).toBeTruthy();
+    expect(within(linha()).getByText("Continua anexado: v1.pdf")).toBeTruthy();
+    anexar(pdf("v3.pdf"));
+    expect(texto(linha())).not.toContain("Continua anexado");
+  });
+
+  const eml = (dia: string, nome = `${dia}.eml`) => new File([`From: obra@exemplo.com.br\r\nDate: ${dia} Dec 2026 10:15:00 -0400\r\n\r\nSegue.`], nome, { type: "message/rfc822" });
+  const anexarEml = async (f: File) => { await act(async () => { fireEvent.change(document.getElementById("nm-eml")!, { target: { files: [f] } }); }); };
+  async function externoPorEmail() {
+    responder();
+    await abrir({ busca: { porta: "externo" } });
+    await formularioPronto();
+    fireEvent.change(screen.getByLabelText("Meio"), { target: { value: "E-mail" } });
+  }
+
+  it("trocado ou removido o e-mail, a data que veio dele vai junto; a digitada fica", async () => {
+    await externoPorEmail();
+    await anexarEml(eml("03"));
+    await waitFor(() => expect(campo("Data do envio").value).toBe("2026-12-03"));
+    await anexarEml(eml("01"));
+    await waitFor(() => expect(campo("Data do envio").value).toBe("2026-12-01"));
+    await anexarEml(new File(["sem cabecalho"], "x.eml", { type: "message/rfc822" }));
+    await waitFor(() => expect(campo("Data do envio").value).toBe(""));
+    await anexarEml(eml("03"));
+    await waitFor(() => expect(campo("Data do envio").value).toBe("2026-12-03"));
+    fireEvent.click(screen.getByRole("button", { name: "Remover" }));
+    expect(campo("Data do envio").value).toBe("");
+    fireEvent.change(campo("Data do envio"), { target: { value: "2026-12-02" } });
+    await anexarEml(eml("01"));
+    expect(campo("Data do envio").value).toBe("2026-12-02");
+    expect(screen.queryByText(/Lida do e-mail anexado/)).toBeNull();
   });
 });
 
@@ -736,7 +1069,7 @@ describe("Leitura da planilha que falha (#952)", () => {
     falhar = true;
     fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [xlsx("v2.xlsx")] } });
     await waitFor(() => expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe(""));
-    expect(screen.getByText("Planilha não lida: a leitura falhou no servidor.")).toBeTruthy();
+    expect(await screen.findByText("Planilha não lida: a leitura falhou no servidor.")).toBeTruthy();
   });
 });
 
@@ -874,6 +1207,8 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     await abrir({ busca: { porta: "espelho" } });
     await waitFor(() => expect((screen.getByLabelText("Nº da medição") as HTMLInputElement).value).toBe("13"));
     expect(screen.getByRole("heading", { name: "Emitir espelho direto" })).toBeTruthy();
+    // o periodo ocupa a metade da linha, como no Protocolar: num terco dela o ano das datas saia cortado
+    expect(screen.getByLabelText("Início do período").closest(".k-form__grade--4 > .k-form__dobro")).toBeTruthy();
     expect(screen.queryByText("Anexe a carta de ofício assinada.")).toBeNull();
     fireEvent.change(screen.getByLabelText("Execução"), { target: { value: "1.300.000,00" } });
     fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: "Órgão pediu o espelho antes da planilha" } });
@@ -883,6 +1218,7 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     const janela = screen.getByRole("dialog");
     expect(texto(within(janela).getByRole("heading", { level: 2 }))).toBe("Espelho da 13ª medição");
     expect(texto(janela)).toContain("Medição 13 de execução");
+    expect(document.activeElement).toBe(within(janela).getByRole("button", { name: "Voltar" }));
     await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Gerar espelho e abrir a medição" })); });
     const gerado = api.mock.calls.find(([u, o]) => String(u).endsWith("/contratos/7/espelho") && o?.method === "POST")!;
     expect(JSON.parse(gerado[1].body).motivo).toBe("Órgão pediu o espelho antes da planilha");
@@ -917,6 +1253,28 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Gerar espelho e abrir a medição" })); });
     await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes"));
     expect(api.mock.calls.filter(([u, o]) => String(u).endsWith("/contratos/7/espelho") && o?.method === "POST")).toHaveLength(1);
+  });
+
+  it("espelho direto: o colega gerou com a conferência aberta: a recusa diz o que houve e o nº leva à medição dele", async () => {
+    const conferido = { medicoes: { execucao: null }, valores: { execucao: null }, espelhos: [] };
+    const MSG = "O espelho não foi gerado: Engenharia gerou a versão 1 deste espelho às 13:27. Confira de novo antes de gerar.";
+    responder();
+    const normal = api.getMockImplementation()!;
+    api.mockImplementation(async (url: string, op?: { method?: string }) => {
+      if (url.endsWith("/espelho") && !op?.method) return { regra: { situacao: "ativa", entradas: [{ chave: "exec", rotulo: "Execução", natureza: "execucao" }] }, espelhos: [] };
+      if (url.endsWith("/espelho/previa")) return { saidas: [], medicoes: [{ tipo: "execucao", valor_centavos: 100, existente: null }], avisos: [], periodo: "11/2026", conferido };
+      if (url.endsWith("/espelho") && op?.method === "POST") throw new ApiErro(409, MSG, { codigo: "CONFERENCIA_MUDOU", medicao_id: 88 });
+      return normal(url);
+    });
+    await abrir({ busca: { porta: "espelho" } });
+    await waitFor(() => expect((screen.getByLabelText("Nº da medição") as HTMLInputElement).value).toBe("13"));
+    fireEvent.change(screen.getByLabelText("Execução"), { target: { value: "1,00" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Conferir espelho" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Gerar espelho e abrir a medição" })); });
+    const post = api.mock.calls.find(([u, o]) => String(u).endsWith("/contratos/7/espelho") && o?.method === "POST")!;
+    expect(JSON.parse(post[1].body).conferido).toEqual(conferido);
+    expect(screen.getByText(/Engenharia gerou a versão 1 deste espelho às 13:27/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Abrir a 13ª medição/ }).getAttribute("href")).toBe("/obras/7/medicoes/88");
   });
 
   it("espelho direto: o nº que já existe avisa ao digitar, com o link (#1078)", async () => {

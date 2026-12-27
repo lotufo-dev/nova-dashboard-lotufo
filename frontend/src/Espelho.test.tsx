@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
 import Espelho from "./Espelho";
@@ -140,6 +140,62 @@ describe("Espelho", () => {
     expect(JSON.parse(api.mock.lastCall![1].body)).toMatchObject({ periodo_inicio: "2026-02-05", periodo_fim: "2026-02-28" });
   });
 
+  // a medicao que cobre dois meses: o espelho so' do ultimo pediria a nota com o periodo errado
+  const DOIS_MESES = { regra: REGRA, espelhos: [], periodos: { 1: ["2026-09-01", "2026-10-31"] } };
+  const periodoNaTela = () => ["Período de", "até"].map(r => (screen.getByLabelText(r) as HTMLInputElement).value);
+
+  it("abre com o período da medição, e o manda ao servidor", async () => {
+    api.mockResolvedValueOnce(DOIS_MESES).mockResolvedValueOnce(PREVIA);
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} abrirForm inicial={{ numero: 2, competencia: "2026-10" }} />);
+    await screen.findByLabelText("Período de");
+    expect(periodoNaTela()).toEqual(["2026-09-01", "2026-10-31"]);
+    fireEvent.click(screen.getByRole("button", { name: "Conferir antes de gerar" }));
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(api.mock.lastCall![1].body)).toMatchObject({ periodo_inicio: "2026-09-01", periodo_fim: "2026-10-31" });
+  });
+
+  it("noutra competência o período é o mês dela, e volta ao da medição na competência da medição", async () => {
+    api.mockResolvedValueOnce(DOIS_MESES);
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} abrirForm inicial={{ numero: 2, competencia: "2026-10" }} />);
+    fireEvent.change(await screen.findByLabelText(/Competência/), { target: { value: "2026-11" } });
+    expect(periodoNaTela()).toEqual(["2026-11-01", "2026-11-30"]);
+    fireEvent.change(screen.getByLabelText(/Competência/), { target: { value: "2026-10" } });
+    expect(periodoNaTela()).toEqual(["2026-09-01", "2026-10-31"]);
+  });
+
+  it("gerar novamente um espelho que saiu com o mês inteiro abre com o período da medição; o período próprio do espelho fica", async () => {
+    const inicial = { numero: 10, competencia: "2026-05" }, periodos = { 1: ["2026-04-01", "2026-05-31"] };
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [ESPELHO], periodos });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} inicial={inicial} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar novamente" }));
+    expect(periodoNaTela()).toEqual(["2026-04-01", "2026-05-31"]);
+    cleanup();
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [{ ...ESPELHO, periodo_inicio: "2026-04-10", periodo_fim: "2026-05-31" }], periodos });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} inicial={inicial} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar novamente" }));
+    expect(periodoNaTela()).toEqual(["2026-04-10", "2026-05-31"]);
+  });
+
+  it("o aprovado mudou: gerar novamente abre com o aprovado de agora e diz o de antes; a outra medição fica com o dela", async () => {
+    api.mockResolvedValueOnce({ regra: REGRA, aprovado_mudou: { 1: { aprovado_centavos: 55000003, espelho_centavos: 60000001 } },
+      espelhos: [{ ...ESPELHO, medicoes: [...ESPELHO.medicoes, { id: 2, tipo: "reajuste", estado: "espelho_gerado" }] }] });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar novamente" }));
+    expect((screen.getByLabelText("Valor da medição") as HTMLInputElement).value).toBe("550.000,03");
+    expect((screen.getByLabelText("Valor do reajuste") as HTMLInputElement).value).toBe("30.000,00");
+    expect(screen.getByText(/O aprovado mudou depois do espelho \(execução\): ele leva R\$\s600\.000,01, e o aprovado agora é R\$\s550\.000,03\./)).toBeTruthy();
+  });
+
+  it("o aprovado mudou e a medição tem mais de um local: os valores antigos saem, para dividir o aprovado de agora", async () => {
+    const entradas = ["Terminal A", "Terminal B"].map((l, i) => ({ chave: `m${i}`, rotulo: `Valor da medição (${l})`, natureza: "medicao" }));
+    api.mockResolvedValueOnce({ regra: { ...REGRA, entradas }, aprovado_mudou: { 1: { aprovado_centavos: 55000003, espelho_centavos: 60000001 } },
+      espelhos: [{ ...ESPELHO, entradas: { m0: 60000000, m1: 1 } }] });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar novamente" }));
+    expect(entradas.map(e => (screen.getByLabelText(e.rotulo) as HTMLInputElement).value)).toEqual(["", ""]);
+    expect(screen.getByText(/o aprovado agora é R\$\s550\.000,03\. Divida o valor entre os campos\./)).toBeTruthy();
+  });
+
   // issue #190: valor como em caixa registradora; o que vai ao servidor e' o mesmo texto de antes
   it("digitar 5000000 no valor mostra 50.000,00 e manda \"50.000,00\"; o campo vazio segue vazio (vale zero)", async () => {
     api.mockResolvedValueOnce({ regra: REGRA, espelhos: [] });
@@ -235,6 +291,46 @@ describe("Espelho", () => {
       expect(baixarArquivo).toHaveBeenLastCalledWith(href, nome, expect.any(Function));
       expect(await screen.findByText(`Baixado: ${nome}`)).toBeTruthy();
     }
+  });
+
+  it("com a nota da execução emitida, o projeto e o reajuste do mesmo espelho se geram de novo na página deles", async () => {
+    const TRES = { ...REGRA, entradas: [...REGRA.entradas, { chave: "projeto", rotulo: "Valor do projeto", natureza: "projeto" }] };
+    const doEspelho = (daExecucao: string) => ({ ...ESPELHO, entradas: { medicao: 60000001, projeto: 6000001, reajuste: 123457 }, medicoes: [
+      { id: 1, tipo: "execucao", estado: daExecucao }, { id: 2, tipo: "projeto", estado: "espelho_gerado" }, { id: 3, tipo: "reajuste", estado: "espelho_gerado" }] });
+    const noProjeto = (daExecucao: string) => {
+      api.mockResolvedValueOnce({ regra: TRES, espelhos: [doEspelho(daExecucao)] });
+      montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={{ id: 2, tipo: "projeto" }} />);
+      return screen.findByRole("link", { name: "Abrir o espelho na 10ª Medição" });
+    };
+    await noProjeto("espelho_enviado");                 // antes da nota, os tres se geram juntos, na pagina da execucao
+    expect(screen.queryByRole("button", { name: "Gerar novamente" })).toBeNull();
+    cleanup();
+    await noProjeto("nota_emitida");
+    fireEvent.click(screen.getByRole("button", { name: "Gerar novamente" }));
+    const valor = (rotulo: string) => (screen.getByLabelText(rotulo) as HTMLInputElement).value;
+    // o valor da execucao nao vai: o espelho dela fica como esta'
+    expect(["Valor da medição", "Valor do projeto", "Valor do reajuste"].map(valor)).toEqual(["", "60.000,01", "1.234,57"]);
+  });
+
+  it("versões anteriores: cada linha diz o motivo da versão que a substituiu, como o servidor o guarda", async () => {
+    const versao = (v: number, motivo: string | null) => ({ ...ESPELHO, id: 10 + v, versao: v, situacao: "substituido", motivo });
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [{ ...ESPELHO, versao: 4 }, versao(3, null), versao(2, "faltou o CNO"), versao(1, "período certo")] });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByText("Versões anteriores (3)"));
+    const linha = (v: number) => screen.getByText(new RegExp(`^Versão ${v} ·`)).closest("li")!.textContent;
+    expect(linha(1)).toContain("Motivo da versão 2: período certo");
+    expect(linha(2)).toContain("Motivo da versão 3: faltou o CNO");
+    expect(linha(3)).not.toContain("Motivo");
+  });
+
+  it("versões anteriores: o motivo pula a versão que é da outra medição de mesmo nº", async () => {
+    // a numeracao das versoes e' do nº: a 2 e' do Projeto, e quem substituiu a 1 da execucao foi a 3
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [{ ...ESPELHO, versao: 3 },
+      { ...ESPELHO, id: 12, versao: 2, medicoes: [{ id: 8, tipo: "projeto", estado: "espelho_gerado" }] },
+      { ...ESPELHO, id: 11, versao: 1, situacao: "substituido", motivo: "período certo" }] });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByText("Versões anteriores (1)"));
+    expect(screen.getByText(/^Versão 1 ·/).closest("li")!.textContent).toContain("Motivo da versão 3: período certo");
   });
 
   it("o .docx recusado: o motivo e “Tentar novamente” na mensagem, com o espelho na tela", async () => {
@@ -365,6 +461,100 @@ describe("Espelho", () => {
     await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(1));
     expect(apiForm.mock.lastCall![0]).toBe("/api/medicoes/3/documentos");
     expect((await screen.findByText("Arquivo já anexado.")).closest(".k-toast")!.textContent).toContain("oficio.pdf já estava anexado a esta medição.");
+  });
+
+  const MUDOU = (aprovado: number) => [{ medicao_id: 1, medicao: "Medição 10 de execução", aprovado_centavos: aprovado, espelho_centavos: 60000001 }];
+  /** O servidor do envio: a prévia com `mudou`, e o POST que só aceita o aprovado `atual` confirmado. */
+  function envioComAprovado(mudou: ReturnType<typeof MUDOU>, atual: number) {
+    const posts: Record<string, unknown>[] = [];
+    api.mockImplementation((caminho: string, opts?: RequestInit) => {
+      if (caminho === "/api/contratos/1/espelho") return Promise.resolve({ regra: REGRA, espelhos: [ESPELHO],
+        aprovado_mudou: { 1: { aprovado_centavos: atual, espelho_centavos: 60000001 } } });
+      if (caminho === "/api/espelhos/7/envio") return Promise.resolve({ para: ["fat@exemplo.com.br"], copia: [], assunto: "Emissão NF",
+        corpo: "Bom dia.", anexos: [], total: 0, limite: 1, avisos: [], aprovado_mudou: mudou });
+      if (caminho === "/api/espelhos/7/enviar") {
+        const corpo = JSON.parse(String(opts?.body));
+        posts.push(corpo);
+        return corpo.aprovado_visto?.[1] === atual ? Promise.resolve({ envio_id: 10 })
+          : Promise.reject(new ApiErro(409, "O e-mail não foi enviado: o aprovado mudou", { codigo: "APROVADO_MUDOU", aprovado_mudou: MUDOU(atual) }));
+      }
+      return Promise.resolve([]);
+    });
+    return posts;
+  }
+  const CONFIRMO = "Confirmo o envio com o valor do espelho, diferente do aprovado";
+
+  it("o aprovado mudou com a janela aberta: o e-mail não sai, a janela diz os dois valores e só segue com a confirmação do de agora", async () => {
+    const posts = envioComAprovado([], 55000003);
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao faturamento" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Enviar ao faturamento" }));
+    expect(janela.queryByLabelText(CONFIRMO)).toBeNull();
+    fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
+    expect(await janela.findByText("O aprovado mudou depois do espelho.")).toBeTruthy();
+    expect(janela.getByText(/^O espelho leva R\$\s600\.000,01, e o aprovado agora é R\$\s550\.000,03\.$/)).toBeTruthy();
+    expect(posts[0].aprovado_visto).toBeUndefined();
+    fireEvent.click(janela.getByLabelText(CONFIRMO));
+    fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
+    expect(await screen.findByText("E-mail enviado ao faturamento.")).toBeTruthy();
+    expect(posts[1].aprovado_visto).toEqual({ 1: 55000003 });
+  });
+
+  it("o aprovado mudou antes de abrir a janela: ela já avisa, e Gerar novamente abre o formulário com o de agora", async () => {
+    envioComAprovado(MUDOU(55000003), 55000003);
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao faturamento" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Enviar ao faturamento" }));
+    fireEvent.click(janela.getByRole("button", { name: "Gerar novamente" }));
+    expect((await screen.findByLabelText("Valor da medição") as HTMLInputElement).value).toBe("550.000,03");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a conferência de antes não gera: a recusa diz o que mudou e volta ao formulário com o digitado", async () => {
+    const conferido = { medicoes: { execucao: 1 }, valores: { execucao: null }, espelhos: [] };
+    const MSG = "O espelho não foi gerado: Engenharia gerou a versão 1 deste espelho às 13:27. Confira de novo antes de gerar.";
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [] }).mockResolvedValueOnce({ ...PREVIA, conferido })
+      .mockRejectedValueOnce(new ApiErro(409, MSG, { codigo: "CONFERENCIA_MUDOU", medicao_id: 1 })).mockResolvedValue({ regra: REGRA, espelhos: [ESPELHO] });
+    const aoMudar = vi.fn();
+    montar(<Espelho contratoId={1} podeEditar aoMudar={aoMudar} medicao={MEDICAO} />);
+    await abrirFormulario();
+    preencher("10", "2026-05");
+    fireEvent.change(screen.getByLabelText("Valor da medição"), { target: { value: "600.000,01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Conferir antes de gerar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar espelho" }));
+    expect(await screen.findByText(MSG)).toBeTruthy();
+    expect(JSON.parse(api.mock.calls[2][1].body).conferido).toEqual(conferido);
+    expect((screen.getByLabelText("Valor da medição") as HTMLInputElement).value).toBe("600.000,01");
+    expect(aoMudar).toHaveBeenCalled();
+  });
+
+  it.each([["tira o passo da tela", true], ["deixa o passo na tela", false]])("a recusa da conferência de antes, quando a releitura da página %s", async (_, sai) => {
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [] })
+      .mockResolvedValueOnce({ ...PREVIA, conferido: { medicoes: { execucao: 1 }, valores: { execucao: null }, espelhos: [] } })
+      .mockRejectedValueOnce(new ApiErro(409, "O espelho não foi gerado: a versão 1 já foi enviada ao faturamento às 13:27. Confira de novo antes de gerar.",
+        { codigo: "CONFERENCIA_MUDOU", medicao_id: 1 })).mockResolvedValue({ regra: REGRA, espelhos: [ESPELHO] });
+    // a medicao que o colega ja' mandou ao faturamento foi para Notas: relida a pagina, o passo Espelhos sai da tela
+    function Pagina() {
+      const [notas, setNotas] = useState(false);
+      return notas ? <p>Notas</p> : <><Espelho contratoId={1} podeEditar aoMudar={async () => { await Promise.resolve(); if (sai) setNotas(true); }} medicao={MEDICAO} />
+        <button type="button" onClick={() => setNotas(true)}>Ir a Notas</button></>;
+    }
+    montar(<Pagina />);
+    await abrirFormulario();
+    preencher("10", "2026-05");
+    fireEvent.change(screen.getByLabelText("Valor da medição"), { target: { value: "600.000,01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Conferir antes de gerar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar espelho" }));
+    if (sai) {
+      expect(await screen.findByText("Notas")).toBeTruthy();
+      const aviso = screen.getByText("O espelho não foi gerado.").closest(".k-toast") as HTMLElement;
+      expect(within(aviso).getByText("A versão 1 já foi enviada ao faturamento às 13:27. Confira de novo antes de gerar.")).toBeTruthy();
+      return;
+    }
+    expect(await screen.findByText(/^O espelho não foi gerado: a versão 1/)).toBeTruthy();
+    await new Promise(ok => setTimeout(ok, 1100));
+    fireEvent.click(screen.getByRole("button", { name: "Ir a Notas" }));      // a pessoa sai depois de ler: nada se repete
+    expect(screen.queryByText(/O espelho não foi gerado/)).toBeNull();
   });
 
   it("versão já enviada: reenvio só com a confirmação marcada (S8)", async () => {
@@ -1050,6 +1240,40 @@ describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
     montar(<PassoEspelhos contratoId={1} podeEditar={false} aoMudar={() => {}} medicao={COM_BOLETIM} />);
     await screen.findByText("Aguardando o espelho da engenharia");
     expect(screen.queryByRole("button", { name: "Espelho feito fora do sistema" })).toBeNull();
+  });
+
+  const registrado = (espelhoFora: object, props: object = {}) => {
+    api.mockResolvedValue({ regra: REGRA, espelhos: [] });
+    const aoMudar = vi.fn();
+    montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={aoMudar} feito
+      medicao={{ id: 1, tipo: "execucao", estado: "espelho_enviado", espelhoFora: { ...FEITO, ...espelhoFora } }} {...props} />);
+    return aoMudar;
+  };
+  const escolher = (nome: string) => fireEvent.change(screen.getByLabelText("Arquivo do espelho feito fora do sistema"),
+    { target: { files: [new File(["%PDF"], nome, { type: "application/pdf" })] } });
+
+  it("o PDF errado se troca no passo; a recusa fica na ficha do arquivo, com o motivo", async () => {
+    const aoMudar = registrado({});
+    expect(await screen.findByRole("button", { name: "Trocar o arquivo" })).toBeTruthy();
+    apiForm.mockRejectedValueOnce(new ApiErro(415, "senha.pdf: O PDF está protegido por senha"));
+    escolher("senha.pdf");
+    expect(await screen.findByText(/protegido por senha/)).toBeTruthy();
+    expect(aoMudar).not.toHaveBeenCalled();
+    apiForm.mockResolvedValueOnce({ repetido: false });
+    escolher("certo.pdf");
+    expect((await screen.findByText("Arquivo do espelho trocado.")).closest(".k-toast")!.textContent).toContain("certo.pdf no lugar de espelho.pdf.");
+    expect(apiForm.mock.lastCall![0]).toBe("/api/medicoes/1/espelho-fora/arquivo");
+    expect((apiForm.mock.lastCall![1].get("arquivo") as File).name).toBe("certo.pdf");
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it("o registro sem arquivo oferece anexar; quem só consulta não troca nem anexa", async () => {
+    registrado({ nome: null, tamanho: null });
+    expect(await screen.findByRole("button", { name: "Anexar o arquivo do espelho (PDF)" })).toBeTruthy();
+    cleanup();
+    registrado({}, { podeEditar: false });
+    await screen.findByRole("link", { name: "Baixar espelho.pdf" });
+    expect(screen.queryByRole("button", { name: "Trocar o arquivo" })).toBeNull();
   });
 
   it("registrado, o passo mostra o feito em, a justificativa e o PDF para baixar", async () => {
