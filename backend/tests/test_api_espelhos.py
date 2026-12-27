@@ -850,6 +850,25 @@ def test_espelho_que_saiu_sem_a_marca_final_conclui_o_registro(client_admin, amb
     assert len(falso.enviados) == (2 if reenvio else 1)
 
 
+def test_cancelar_com_o_envio_do_espelho_retido_diz_a_saida_certa(client_admin, ambiente_api, monkeypatch):
+    """O e-mail que o sistema sabe que saiu se conclui: liberado, sairia de novo. O que ele nao sabe se saiu, a pessoa
+    confere nos Enviados de quem o iniciou."""
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    mid = client_admin.get(f"/api/espelhos/{eid}").json()["medicoes"][0]["id"]
+    c = db.get_conn()
+    c.execute("UPDATE espelhos SET envio_reservado_em=datetime('now','-20 minutes'), envio_reservado_por=1 WHERE id=?", (eid,)); c.commit()
+    r = client_admin.post(f"/api/medicoes/{mid}/estado", json={"estado": "cancelada"})
+    assert r.status_code == 422 and r.json()["detail"].endswith(
+        "confira a caixa de Enviados de Admin no Outlook: se o e-mail NÃO saiu, libere o envio; se saiu, registre o envio externo."), r.text
+    c.execute("UPDATE espelhos SET envio_reservado_em=NULL WHERE id=?", (eid,)); c.commit(); c.close()
+    monkeypatch.setattr(correio, "cliente", CorreioFalso())
+    marca_final_falha(monkeypatch)
+    assert client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo).status_code == 500
+    r = client_admin.post(f"/api/medicoes/{mid}/estado", json={"estado": "cancelada"})
+    assert r.status_code == 422 and "o espelho desta medição não foi concluído. Este e-mail já saiu em" in r.json()["detail"], r.text
+    assert r.json()["detail"].endswith("conclua o registro do envio.") and "libere" not in r.json()["detail"]
+
+
 def test_registro_por_fora_encerra_o_espelho_sem_confirmacao_e_nao_se_desfaz(client_admin, ambiente_api):
     eid, _ = _pronto(client_admin, ambiente_api)
     c = db.get_conn()
