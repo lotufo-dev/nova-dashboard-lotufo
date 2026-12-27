@@ -293,6 +293,17 @@ describe("Espelho", () => {
     }
   });
 
+  it("versões anteriores: cada linha diz o motivo da versão que a substituiu, como o servidor o guarda", async () => {
+    const versao = (v: number, motivo: string | null) => ({ ...ESPELHO, id: 10 + v, versao: v, situacao: "substituido", motivo });
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [{ ...ESPELHO, versao: 4 }, versao(3, null), versao(2, "faltou o CNO"), versao(1, "período certo")] });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByText("Versões anteriores (3)"));
+    const linha = (v: number) => screen.getByText(new RegExp(`^Versão ${v} ·`)).closest("li")!.textContent;
+    expect(linha(1)).toContain("Motivo da versão 2: período certo");
+    expect(linha(2)).toContain("Motivo da versão 3: faltou o CNO");
+    expect(linha(3)).not.toContain("Motivo");
+  });
+
   it("o .docx recusado: o motivo e “Tentar novamente” na mensagem, com o espelho na tela", async () => {
     api.mockResolvedValueOnce({ regra: REGRA, espelhos: [ESPELHO] });
     baixarArquivo.mockRejectedValueOnce(new ApiErro(404, "Arquivo não encontrado"));

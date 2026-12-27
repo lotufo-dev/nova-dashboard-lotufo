@@ -596,11 +596,11 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
         <Recolhe titulo={`Versões anteriores (${substituidos.length})`}>
           <Lista>
             {substituidos.map(e => {
-              const seguinte = daMedicao.find(o => o.numero === e.numero && o.versao === e.versao + 1);
               const arquivo = e.arquivos[0];
               return (
                 <LinhaLista key={e.id} icone="documento" titulo={`Versão ${e.versao} · gerada em ${dataHoraBR(e.criado_em)}`}
-                  apoio={seguinte?.motivo ? `Motivo da versão ${seguinte.versao}: ${seguinte.motivo}` : `Nº ${e.numero} · ${competenciaBR(e.competencia)}`}
+                  // o motivo de gerar de novo fica gravado na versao que saiu
+                  apoio={e.motivo ? `Motivo da versão ${e.versao + 1}: ${e.motivo}` : `Nº ${e.numero} · ${competenciaBR(e.competencia)}`}
                   acao={arquivo ? <Baixar href={`/api/espelhos/${e.id}/arquivos/${arquivo.documento_id}`} nome={arquivo.nome}
                     aria-label={`Baixar a versão ${e.versao} (.docx)`}>.docx</Baixar> : undefined} />
               );
