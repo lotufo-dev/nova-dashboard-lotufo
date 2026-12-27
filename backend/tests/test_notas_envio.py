@@ -2647,7 +2647,7 @@ def test_comprovante_que_nao_e_pdf_ou_passa_do_limite_e_recusado_em_portugues(ap
     assert r.status_code == 415 and r.json()["detail"] == "Somente PDF: c.png"
     r = cl.post(f"/api/protocolos/{pid}/numero-orgao", data={"numero": "X-1"},
                 files={"comprovante": ("c.pdf", b"nao e pdf", "application/pdf")})
-    assert r.status_code == 415 and "não é um PDF" in r.json()["detail"]
+    assert r.status_code == 415 and r.json()["detail"] == "O arquivo não é um PDF: renomear a extensão não converte o arquivo"
     grande = b"%PDF-1.4\n" + b"0" * arquivos.TETO_BYTES
     r = cl.post(f"/api/protocolos/{pid}/numero-orgao", data={"numero": "X-1"},
                 files={"comprovante": ("c.pdf", grande, "application/pdf")})

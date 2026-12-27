@@ -103,8 +103,7 @@ def blocos_validados(arquivo: UploadFile, teto_bytes: int = TETO_BYTES, tipo: st
     else:
         if ct != MIME:
             raise _tipo_errado(arquivo, aceita or "PDF", ".pdf")
-        magico, erro = MAGIC, ("O arquivo não é um PDF (assinatura '%PDF-' ausente) "
-                               "— renomear a extensão não converte o arquivo")
+        magico, erro = MAGIC, "O arquivo não é um PDF: renomear a extensão não converte o arquivo"
     origem = arquivo.file
     origem.seek(0)
     total = 0
