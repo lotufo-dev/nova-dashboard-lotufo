@@ -14,7 +14,8 @@ import openpyxl
 import pypdf
 import pytest
 
-from app import arquivos, cadastro_aplicar, cadastro_arquivos, espelho, espelhos, frc, leitura_pdf, medicoes, notas, notas_envio, protocolo
+from app import (arquivos, cadastro_aplicar, cadastro_arquivos, db, espelho, espelhos, frc, leitura_pdf, medicoes, notas, notas_envio,
+                 protocolo)
 from tests import ficticios
 from tests.conftest import CADASTRO_EXEMPLO, _pdf_com_texto
 from tests.test_notas import (CNPJ_BETA, CNPJ_PROPRIA, _fixture, _texto, conn, integra, par_integra,  # noqa: F401  (fixtures)
@@ -999,7 +1000,7 @@ def test_frc_assinada_solta_primeiro_como_nota_passa_a_valer_como_fatura(conn, u
 
 
 def _cancelar_no_rm(conn, numero):
-    from app import db, sincronizacao_rm
+    from app import sincronizacao_rm
     nid = conn.execute("SELECT id FROM notas_fiscais WHERE numero=?", (str(numero),)).fetchone()[0]
     with db.mutacao(conn):
         conn.execute("UPDATE notas_fiscais SET situacao='cancelada', idmov=992 WHERE id=?", (nid,))
@@ -1187,6 +1188,24 @@ def test_frc_sem_o_carimbo_do_docusign_aparece_na_confirmacao(conn, usuario, con
     assert pv["bloqueio"] is None
     assert [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == "frc_sem_carimbo"] == (
         ["14ª Medição: a FRC não tem o carimbo do DocuSign e parece não assinada"] if avisa else [])
+
+
+@pytest.mark.parametrize("antes", ["nfs", "documento do orgao"])
+def test_frc_sem_o_carimbo_que_entrou_primeiro_no_lugar_errado_tambem_avisa(conn, usuario, consorcio14, _texto, antes):  # noqa: F811
+    """O mesmo PDF, solto antes em Notas sem a marca de fatura, passa a valer como a FRC: a confirmacao tem de avisar que ele
+    nao tem o carimbo, como avisa quando ele entra direto."""
+    cid, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    pdf = _pdf_com_texto("a gerada salva de novo por outro programa")
+    _texto(_texto_da_frc(conn, mid))
+    doc = notas.anexar_pdf(conn, usuario, mid, pdf, "FRC 41.pdf", "nfs")["documento_id"]
+    if antes != "nfs":
+        with db.mutacao(conn):
+            notas.passar_a_documento_do_orgao(conn, usuario, mid, doc)
+    assert notas.anexar_pdf(conn, usuario, mid, pdf, "FRC 41.pdf", "fatura")["documento_id"] == doc
+    assert frc.situacao(conn, mid)["assinada"] and frc.sem_carimbo(conn, mid)
+    pv = protocolo.previa_envio(conn, [notas_envio.iniciar(conn, 1, cid, [mid])])
+    assert [x["codigo"] for x in pv["pendencias"] if x["codigo"] == "frc_sem_carimbo"] == ["frc_sem_carimbo"]
 
 
 # --- outra impressao da mesma nota ----------------------------------------------------------------------------------

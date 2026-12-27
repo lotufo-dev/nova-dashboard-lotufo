@@ -259,9 +259,10 @@ def _gravar_documento(conn, usuario, medicao_id, caminho: str, sha: str, tamanho
                                 {"documento_id": ja["id"], "frc_id": frc_id})
         # Arrastar de novo o mesmo PDF rele a nota quando a leitura guardada falhou (leiaute que o leitor
         # passou a reconhecer depois, como a nota nova da Guaxe em 09/10/2026); leitura boa nao e' trocada, a nao ser
-        # pela que diz que a nota esta' cancelada (a guardada antes de o leitor olhar isso).
+        # pela que diz que a nota esta' cancelada (a guardada antes de o leitor olhar isso). O que virou a fatura fica com
+        # o que se leu dela agora (o carimbo do DocuSign, `frc.sem_carimbo`).
         anterior = json.loads(ja["leitura"]) if ja["leitura"] else {}
-        if leitura and (ja["leitura"] is None or (ok and not anterior.get("ok"))
+        if leitura and (ja["leitura"] is None or (ok and not anterior.get("ok")) or (trocou and tipo_doc == "fatura")
                         or (lida.get("cancelada") and not anterior.get("cancelada"))):
             conn.execute("UPDATE medicao_documentos SET leitura=?, numero_nf=COALESCE(?, numero_nf), "
                          "consorciada=COALESCE(?, consorciada), municipio=COALESCE(?, municipio) WHERE id=?",
