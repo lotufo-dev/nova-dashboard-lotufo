@@ -24,6 +24,9 @@ LOGIN = "https://login.microsoftonline.com"
 TIMEOUT = 60
 # Codigos com que o login da Microsoft diz que ELE esta' fora do ar: nada sobre a conta da pessoa
 LOGIN_FORA = ("temporarily_unavailable", "server_error")
+# Codigos com que ele pede a pessoa de novo: o acesso revogado ou vencido, a verificacao em duas etapas que a TI ligou, a
+# autorizacao que falta. So' uma conexao nova resolve
+PEDE_A_PESSOA = ("invalid_grant", "interaction_required", "login_required", "consent_required")
 
 
 class ErroGraph(Exception):
@@ -39,8 +42,8 @@ class ErroGraph(Exception):
 
 
 class TokenRecusado(ErroGraph):
-    """A Microsoft recusou o refresh token salvo (`invalid_grant`: revogado, expirado por 90 dias sem uso, senha trocada
-    com revogacao). So' a conexao nova resolve: a tela diz "Precisa reconectar" (Minha conta, decisao 1 do dono em
+    """A Microsoft recusou o refresh token salvo (`PEDE_A_PESSOA`: revogado, expirado por 90 dias sem uso, senha trocada
+    com revogacao, nova confirmacao de acesso). So' a conexao nova resolve: a tela diz "Precisa reconectar" (Minha conta, decisao 1 do dono em
     03/12/2026). As outras falhas do token (rede, servidor) continuam `ErroGraph`: nada se afirma sobre a conta."""
 
 
@@ -182,8 +185,8 @@ class Token:
         if "access_token" not in r:
             # invalid_grant = refresh token revogado/expirado (90 dias sem uso, troca de
             # senha com revogacao...). A saida e' refazer o login; nada aqui e' segredo.
-            if r.get("error") == "invalid_grant":
-                raise TokenRecusado("Token Microsoft recusado (invalid_grant): conecte de novo em Minha conta")
+            if r.get("error") in PEDE_A_PESSOA:
+                raise TokenRecusado(f"Token Microsoft recusado ({r['error']}): conecte de novo em Minha conta")
             if r.get("error") in LOGIN_FORA:
                 raise ErroGraph(f"Login Microsoft inacessível ({r['error']})")
             raise ErroGraph(f"Token Microsoft recusado ({r.get('error', 'sem access_token')}): "
