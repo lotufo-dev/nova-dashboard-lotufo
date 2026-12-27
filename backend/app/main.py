@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
@@ -45,6 +46,23 @@ class Compressao(GZipMiddleware):
             await self.app(scope, receive, send)
             return
         await super().__call__(scope, receive, send)
+
+
+class SemCopiaNoNavegador:
+    """O navegador nao guarda o que vem da API. Sem ordem nenhuma ele guardava o arquivo por conta propria, um decimo da
+    idade dele: a carta montada de novo no mesmo endereco vinha a velha, e depois de Sair o arquivo ainda abria. A rota
+    que diz outra coisa fica com o que ela diz."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        async def enviar(mensagem):
+            if mensagem["type"] == "http.response.start":
+                MutableHeaders(scope=mensagem).setdefault("Cache-Control", "no-store")
+            await send(mensagem)
+        da_api = scope["type"] == "http" and scope["path"].startswith("/api/")
+        await self.app(scope, receive, enviar if da_api else send)
 
 
 class FrontendSpa(StaticFiles):
@@ -132,6 +150,7 @@ def create_app() -> FastAPI:
     app.add_middleware(LimiteDeCorpo)
     app.add_middleware(Compressao, minimum_size=COMPRESSAO_MINIMO_BYTES, compresslevel=COMPRESSAO_NIVEL,
                        exclude_content_types=SEM_COMPRESSAO)
+    app.add_middleware(SemCopiaNoNavegador)
     # #1008: o tempo de cada rota da API no log, com aviso acima do limite (app/tempo_rotas.py). Por fora de tudo, para
     # contar tambem o limite de corpo e a compressao.
     from app.tempo_rotas import TempoDasRotas
