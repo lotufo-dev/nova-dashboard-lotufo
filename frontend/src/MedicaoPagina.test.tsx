@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
 import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 import { pedidoAcabou, pedidoComecou, zerarPedidos } from "./velocidade";
 
 // A pagina da medicao no kit (prototipo final-kit, 03/12/2026): a faixa da situacao, os avisos, as abas dos passos com o
@@ -2086,6 +2087,21 @@ describe("Página da medição: Análise do órgão, Espelhos e Notas", () => {
     await waitFor(() => expect(lidas).toBe(4));
     await new Promise(r => setTimeout(r, 20));
     expect(screen.queryByText("Salvo, mas a página não foi recarregada.")).toBeNull();
+  });
+
+  // quem age no meio ou no pe' do passo nao ve o alto da pagina: so' lia "Versão 2 registrada", com o formulario de antes
+  it("a releitura que falha avisa também na mensagem flutuante, com o botão que relê", async () => {
+    let lidas = 0;
+    responder({ ...BASE, "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    trocar("/api/contratos/1/medicoes", () => { if (++lidas === 3) throw new ApiErro(503, "Servidor indisponível"); return [ENVIADA]; });
+    apiForm.mockResolvedValue({ ok: true });
+    render(<ProvedorMensagens><MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={null} /></ProvedorMensagens>);
+    await registrarRevisao(await painel("Análise do órgão"));
+    const flutuante = await waitFor(() => { const x = document.querySelector<HTMLElement>(".k-toast--alerta"); expect(x).not.toBeNull(); return x!; });
+    expect(flutuante.textContent).toContain("Salvo, mas a página não foi recarregada.");
+    fireEvent.click(within(flutuante).getByRole("button", { name: "Recarregar a página" }));
+    await waitFor(() => expect(lidas).toBe(4));
+    await waitFor(() => expect(screen.queryByText("Salvo, mas a página não foi recarregada.")).toBeNull());
   });
 
   it("Espelhos: o total se confere com o aprovado de cada medição (senão o pedido)", async () => {

@@ -97,6 +97,7 @@ function desdeDoSelo(quem: ComQuem, passo: number, estado?: string): string {
 const minuscula = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 const maiuscula = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const dia = (iso: string | null | undefined) => (!iso ? null : /^\d{4}-\d{2}-\d{2}$/.test(iso) ? fmtDataPura(iso) : fmtData(iso));
+const NAO_RECARREGOU = "Salvo, mas a página não foi recarregada.";
 const competenciaPorExtenso = (c: string) => `${fmtMesExtenso(c)} de ${c.slice(0, 4)}`;
 
 // o icone de cada evento da Linha do tempo, pelo que o evento diz
@@ -353,7 +354,12 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     const minha = ++releituraDoAto.current;
     const vale = () => minha === releituraDoAto.current;
     setNaoRecarregou(false);
-    void reler(vale).catch(() => { if (vale()) setNaoRecarregou(true); }).finally(() => { if (vale()) setRelendo(false); });
+    void reler(vale).catch(() => {
+      if (!vale()) return;
+      setNaoRecarregou(true);
+      // quem agiu no meio do passo nao ve o alto da pagina
+      mostrar({ titulo: NAO_RECARREGOU, tom: "alerta", chave: "nao-recarregou", acao: { rotulo: "Recarregar a página", aoClicar: recarregar } });
+    }).finally(() => { if (vale()) setRelendo(false); });
   };
   // Devolve se a GRAVACAO foi aceita, assim que o servidor confirma: a janela fecha ja', e a pagina se rele por tras, com os
   // botoes que gravam desligados ate' acabar. A confirmacao vai na mensagem flutuante; a recusa, perto de onde se agiu (na
@@ -932,7 +938,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   );
   const linhaDoTempo = <LinhaDoTempo eventos={eventos} aberto={tempoAberto} aoAbrir={() => setTempoAberto(true)} />;
   const topo = naoRecarregou ? (
-    <Aviso tom="alerta" titulo="Salvo, mas a página não foi recarregada." acoes={<Botao tom="contorno" pequeno onClick={recarregar}>Recarregar a página</Botao>}>
+    <Aviso tom="alerta" titulo={NAO_RECARREGOU} acoes={<Botao tom="contorno" pequeno onClick={recarregar}>Recarregar a página</Botao>}>
       Recarregue para ver o resultado.
     </Aviso>
   ) : erro && painel === null ? <Recusa>{erro}</Recusa> : null;
