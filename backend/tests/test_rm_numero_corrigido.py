@@ -853,12 +853,28 @@ def test_numero_digitado_que_nao_e_de_nota_nenhuma_se_acerta_soltando_o_pdf_de_n
     assert _ativas(conn, 3160) == [] and len(_ativas(conn, 3106)) == 1
     assert [(int(n["numero"]), n["valor_centavos"]) for n in sincronizacao_rm.notas_da_medicao(conn, mid)] == [(3106, s["valor"])]
     assert notas.a_validar(conn, mid) == [] and [d["numero_nf"] for d in protocolo._docs_nota(conn, [mid])] == ["3106"]
+
+
+def test_pdfs_digitados_cada_um_com_todos_os_dados_do_outro_se_acertam_mesmo_confirmados_no_rm(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
+    """Numero, data e valor certos, no PDF errado: nada diverge, nem do espelho nem do RM. Quem percebe solta o PDF de novo, a tela
+    oferece o formulario, e o outro volta a' lista, pedindo os dados. No PDF que o sistema leu nao ha' o que informar."""
+    mid = espelho_consorcio
+    s = dict(zip((3106, 3107), _saidas_da_empresa(conn, mid)))
+    for pdf, nota in ((3106, 3107), (3107, 3106)):
+        _digitar(conn, _soltar_escaneada(conn, mid, _texto, pdf), nota, s[nota]["valor"])
     _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
+    assert {n["confirmacao"] for n in sincronizacao_rm.notas_da_medicao(conn, mid)} == {"confirmada"}
     r = _soltar_escaneada(conn, mid, _texto, 3106)
-    assert not r["digitar_de_novo"] and r["pode_corrigir"]                      # falta o PDF da 3107, e este pode ser o dela
-    _digitar(conn, _soltar_escaneada(conn, mid, _texto, 3107), 3107, _saidas_da_empresa(conn, mid)[1]["valor"])
-    r = _soltar_escaneada(conn, mid, _texto, 3106)
-    assert not r["digitar_de_novo"] and not r["pode_corrigir"]                  # as duas confirmadas no RM, com PDF
+    assert not r["digitar_de_novo"] and r["pode_corrigir"]
+    notas.registrar_manual(conn, USUARIO, mid, r["documento_id"], 3106, "2026-07-15", s[3106]["valor"])
+    (outro,) = notas.documentos_sem_nota(conn, mid)
+    assert outro["nome"] == "imagem 3107.pdf"
+    notas.registrar_manual(conn, USUARIO, mid, outro["documento_id"], 3107, "2026-07-15", s[3107]["valor"])
+    assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
+    assert {d["nome"]: d["numero_nf"] for d in protocolo._docs_nota(conn, [mid])} == {"imagem 3106.pdf": "3106", "imagem 3107.pdf": "3107"}
+    assert notas.documentos_sem_nota(conn, mid) == [] and notas.a_validar(conn, mid) == []
+    _anexar_da_saida(conn, mid, _texto, s[3106], 3106)
+    assert not _anexar_da_saida(conn, mid, _texto, s[3106], 3106)["pode_corrigir"]
 
 
 def test_numeros_trocados_entre_os_dois_pdfs_digitados_se_acertam_quando_o_rm_chega(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811

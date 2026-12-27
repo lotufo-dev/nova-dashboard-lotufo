@@ -99,8 +99,7 @@ mesmo valor e um lançamento ativo só, que não está em outra medição nem co
 - O PDF que o sistema não lê, solto de novo quando há o que acertar, abre outra vez o formulário de número, data e valor,
   e a nota digitada se junta na hora como a lida. Há o que acertar quando o aviso pede o PDF, quando o que se digitou
   diverge do espelho ou do RM e quando outro PDF da medição espera os dados. Sem nada disso, a tela diz que o arquivo já
-  está anexado e, até o RM confirmar a nota digitada, oferece o formulário sem abri-lo. No par medição e reajuste, o
-  arquivo volta para a metade que já o tem.
+  está anexado e oferece o formulário, sem abri-lo. No par medição e reajuste, o arquivo volta para a metade que já o tem.
 - O número digitado pode ser o de outra nota da medição. Com outro valor, a tela recusa e diz qual PDF tem aquele número.
   Se o valor digitado é o do RM, o errado é o outro: ele perde o número, sai do envio e volta a pedir os dados. Sem o RM
   não há como saber, e a pessoa solta de novo o que está errado. Com o mesmo valor é segunda via, e o PDF que ficou sem

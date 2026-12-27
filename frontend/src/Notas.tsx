@@ -48,7 +48,7 @@ type Dados = { esperadas: Esperada[]; notas: NotaVinculada[]; faltam: number;
 type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; numero?: number; avisos?: string[]; cancelada?: boolean };
 type Anexado = { documento_id: number; repetido: boolean;
   digitar_de_novo?: boolean;     // arquivo repetido e sem leitura, cujos dados a pessoa informa outra vez (o aviso o pediu de novo)
-  pode_corrigir?: boolean;       // arquivo repetido cuja nota foi digitada e o RM ainda nao confirmou: o formulario se abre pelo botao
+  pode_corrigir?: boolean;       // arquivo repetido cuja nota foi digitada: o formulario nao se abre sozinho, so' pelo botao
   leitura: Leitura; nota_id: number | null;
   conferencia: Diferenca[]; faltam: number; estado: string;
   // issue #1027: a FRC assinada por fora com outro numero gerou de novo a FRC com o numero dela
