@@ -31,6 +31,13 @@ export type ProtocoloResumo = { id: number; etapa_rotulo: string; numero_oficio:
   medicoes: { id: number; titulo: string }[]; pendencias: { codigo: string; mensagem: string }[];
   siga?: { registrado_em: string | null } | null };
 
+/** O comeco do que a medicao mede, como no servidor (`medicoes.inicio_do_periodo`): o periodo quebrado comeca antes do mes da
+ *  competencia, e vale o que vem primeiro. */
+export function inicioDoPeriodo(m: { competencia: string; periodo_inicio?: string | null }): string {
+  const mes = `${m.competencia}-01`, dia = m.periodo_inicio?.slice(0, 10);
+  return dia && dia < mes ? dia : mes;
+}
+
 // Encerramentos por excecao: nem o atestado muda mais neles (espelha a guarda de medicoes.definir_valor).
 export const EXCECOES = ["cancelada", "desistida"];
 export const FINAIS = ["recebida", "cancelada", "desistida"];

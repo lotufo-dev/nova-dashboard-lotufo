@@ -511,7 +511,7 @@ def _fmt(centavos: int) -> str:
 def periodo_do_mes(competencia: str) -> tuple[str, str]:
     """(inicio, fim) ISO do mes civil da competencia."""
     ano, mes = int(competencia[:4]), int(competencia[5:7])
-    return f"{ano}-{mes:02d}-01", f"{ano}-{mes:02d}-{calendar.monthrange(ano, mes)[1]:02d}"
+    return f"{ano:04d}-{mes:02d}-01", f"{ano:04d}-{mes:02d}-{calendar.monthrange(ano, mes)[1]:02d}"
 
 
 def periodo(competencia: str, datas: tuple[str, str] | None = None) -> str:

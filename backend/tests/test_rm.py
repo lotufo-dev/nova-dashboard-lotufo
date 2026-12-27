@@ -1183,6 +1183,18 @@ def test_centro_igual_em_outra_coligada_nao_vaza(conn, cid, tmp_path):
     assert not _tem_nf(conn, m_cons)
 
 
+def test_falha_inesperada_nao_leva_o_texto_do_programa_para_a_tela(conn, tmp_path, caplog):
+    """O que nasce no Python e no banco (nome de coluna, endereco do servidor) fica no log; a tela le a frase da casa."""
+    class Quebrado:
+        def consultar(self, codigo):
+            raise RuntimeError("UNIQUE constraint failed: tabela.coluna em http://rm.exemplo.invalid:8051")
+    r = sincronizacao_rm.sincronizar(conn, Quebrado())
+    rodada = conn.execute("SELECT erro FROM rm_sincronizacoes ORDER BY id DESC LIMIT 1").fetchone()
+    assert r["estado"] == "failed"
+    assert r["erro"] == rodada["erro"] == sincronizacao_rm.ESTADO["ultimo_erro"] == sincronizacao_rm.ERRO_INESPERADO
+    assert "rm.exemplo.invalid" in caplog.text
+
+
 def test_falha_de_rede_fica_registrada_sem_segredo(conn, tmp_path):
     class Fora:
         def consultar(self, codigo, parametros=None):

@@ -13,7 +13,7 @@ import { Arquivo, Botao, BotaoLink, Campo, Grade, MensagemCampo, Recusa, Soltar,
 import type { Medicao } from "./Medicoes";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Janela } from "./pecasKit";
-import { fmtDataPura, fmtMesExtenso, hojeLocal } from "./tempo";
+import { anoImpossivel, DATA_MINIMA, fmtDataPura, fmtMesExtenso, hojeLocal } from "./tempo";
 
 // As janelas do "Mais ações" e o "Preparar PDF para assinatura" da pagina da medicao refeita no kit (prototipo aprovado
 // em 03/12/2026, prototipos/medicao/final-kit, janelas.js): cada uma desenha a Janela do kit inteira (titulo, "<obra> ·
@@ -148,7 +148,8 @@ export function JanelaRecebimento({ m, titulo, obra, salvando, agir, aoFechar, e
   const [data, setData] = useState("");
   const [motivo, setMotivo] = useState("");
   const [tentou, setTentou] = useState(false);
-  const faltaData = !data ? "Informe a data em que o dinheiro entrou." : undefined;
+  const faltaData = !data ? "Informe a data em que o dinheiro entrou."
+    : data > hojeLocal() ? "A data do recebimento não pode ser futura." : anoImpossivel(data);
   const faltaMotivo = tamanho(motivo) < MIN_TEXTO ? `Escreva o motivo, com pelo menos ${MIN_TEXTO} caracteres.` : undefined;
   const reajuste = m.tipo === "reajuste";
 
@@ -176,7 +177,7 @@ export function JanelaRecebimento({ m, titulo, obra, salvando, agir, aoFechar, e
         </Aviso>
         <Grade n={2}>
           <Campo rotulo="Data do recebimento" id={`${id}-data`} obrigatorio erro={erroData}>
-            <input id={`${id}-data`} name="data_baixa" type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()}
+            <input id={`${id}-data`} name="data_baixa" type="date" className="k-campo__entrada" autoComplete="off" min={DATA_MINIMA} max={hojeLocal()}
               value={data} {...invalido(erroData, `${id}-data`)} onChange={ev => setData(ev.target.value)} />
           </Campo>
           <div />

@@ -1051,8 +1051,7 @@ def registrar_envio_externo(conn, usuario_id: int, pleito_id: int, data: str, me
         dia = None
     if dia is None:
         raise ValueError("Data do envio inválida: use AAAA-MM-DD")
-    if dia > hoje:
-        raise ValueError("Data do envio futura")
+    tempo.conferir_data_digitada(dia, "A data do envio", hoje=hoje)
     protocolo = (protocolo or "").strip() or None
     if protocolo and len(protocolo) > 80:
         raise ValueError("Nº do protocolo longo demais")
@@ -1065,6 +1064,10 @@ def registrar_envio_externo(conn, usuario_id: int, pleito_id: int, data: str, me
         raise JaEnviado("Pleito já enviado")
     if p["situacao"] == "descartado":
         raise ValueError("Pleito descartado: não se registra o envio")
+    # a justificativa cobre a carta de antes da dashboard, e nao o ano digitado errado: pedido de antes do contrato nao ha'
+    inicio = conn.execute("SELECT vigencia_inicio FROM contratos WHERE id=?", (p["contrato_id"],)).fetchone()[0]
+    if inicio:
+        tempo.conferir_data_digitada(dia, "A data do envio", desde=(inicio, "ao início da vigência do contrato"), hoje=hoje)
     # `criado_em` e' gravado em UTC (datetime('now')); a data do envio e' a do calendario local
     criado = tempo.para_local(datetime.datetime.fromisoformat(str(p["criado_em"]))).date().isoformat()
     justificativa = (justificativa or "").strip() or None

@@ -19,7 +19,7 @@ router = APIRouter()
 
 class IniciarIn(BaseModel):
     contrato_id: int = Field(ge=1, le=MAX_INT64)
-    medicao_ids: list[int] = Field(min_length=1, max_length=10)
+    medicao_ids: list[Annotated[int, Field(ge=1, le=MAX_INT64)]] = Field(min_length=1, max_length=10)
     numero_oficio: str | None = Field(default=None, max_length=40)     # MTPAR/SES/prefeitura: ofício da carta
     manter: bool = False        # issue #925: a abertura automatica do passo nao recompoe o envio de outra aba
 

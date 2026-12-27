@@ -130,9 +130,9 @@ def _cuiaba(texto: str) -> dict:
     n["irrf_centavos"] = _moeda_apos("Vl. IRRF:", texto)
     n["inss_centavos"] = _moeda_apos("Vl. CP Retido:", texto)
 
-    # Totais impressos: a linha depois de "Total de Retenção ... IBS/CBS" traz 5 valores
-    # (retencao, CBS, IBS, liquido, total da nota).
-    m = _apos("Total de Retenção", texto, r"IBS/CBS\s*\n([^\n]+)")
+    # Totais impressos: depois de "Total de Retenção ... IBS/CBS" vem 5 valores (retencao, CBS, IBS, liquido, total da
+    # nota), na linha de baixo ou na mesma: onde a linha quebra depende da versao do extrator e do desalinho das celulas.
+    m = _apos("Total de Retenção", texto, r"IBS/CBS\s*([^\n]+)")
     tot = [centavos(x) for x in _MOEDA.findall(m.group(1))] if m else []
     n["retencao_total_centavos"], n["cbs_centavos"], n["ibs_centavos"], n["liquido_centavos"] = (
         (tot + [None] * 4)[:4])

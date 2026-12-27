@@ -30,8 +30,9 @@ NAO_CONFIGURADO = "Radar de licitações não configurado"
 TOKEN_INVALIDO = "Token do radar de licitações inválido ou ausente"
 
 Etapa = Literal["acompanhando", "em_analise", "proposta_enviada", "vencida", "perdida", "desistida", "encerrada"]
-# o link vira `href` na tela: so' endereco da internet, inteiro, sem espaco nem caractere de controle
-LINK = r"^(https?://[^\s\x00-\x1f\x7f]+)?$"
+# o link vira `href` na tela: so' endereco da internet, inteiro, sem espaco nem caractere de controle (o
+# "HTTPS://" em maiusculas, que o site do orgao escreve, e' o mesmo endereco)
+LINK = r"^((?i:https?)://[^\s\x00-\x1f\x7f]+)?$"
 HORA = r"^([01]\d|2[0-3]):[0-5]\d$"
 CHAVE = r"^\S(.*\S)?$"
 # data de documento: fora desta faixa e' erro de leitura, e a conta de dias uteis anda dia a dia

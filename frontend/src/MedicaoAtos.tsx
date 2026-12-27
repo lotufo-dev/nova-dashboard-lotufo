@@ -8,6 +8,7 @@ import { DA_PLANILHA, DO_ESPELHO, EXCECOES, type Metade } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import Selo from "./Selo";
 import Falha from "./Falha";
+import { anoImpossivel, DATA_MINIMA, hojeLocal } from "./tempo";
 
 // Os atos de UMA medicao (valor, recebimento, cancelar ou desistir, medicao final), num formulario
 // que a pagina da medicao abre numa janela. O protocolo feito fora virou o "Registrar envio feito fora do sistema"
@@ -133,7 +134,7 @@ export function FormProtocoloManual({ contratoId, m, salvando, agir, aoFechar, e
 
   // O botao nao fica apagado esperando o formulario valer (issue #11): o clique diz o que falta, junto do campo.
   const faltas = {
-    data: !proto.data ? "Informe a data do protocolo." : undefined,
+    data: !proto.data ? "Informe a data do protocolo." : proto.data > hojeLocal() ? "A data do protocolo não pode ser futura." : anoImpossivel(proto.data),
     apesar: comPendencia && !apesar
       ? "Marque “Protocolar apesar das pendências” e justifique, ou anexe os documentos em Documentos." : undefined,
     justificativa: comPendencia && apesar && justificativa.trim().length < MIN_JUSTIFICATIVA
@@ -168,7 +169,7 @@ export function FormProtocoloManual({ contratoId, m, salvando, agir, aoFechar, e
       <div className="form-inline">
         <div className="campo">
           <label className="campo__rotulo" htmlFor="campo-data">Data do protocolo</label>
-          <input id="campo-data" name="data_protocolo" autoComplete="off" type="date" className="entrada--media" required autoFocus
+          <input id="campo-data" name="data_protocolo" autoComplete="off" type="date" className="entrada--media" required autoFocus min={DATA_MINIMA} max={hojeLocal()}
             {...ligacao("data", "campo-data")}
             value={proto.data} onChange={ev => setProto({ ...proto, data: ev.target.value })} />
           <ErroCampo id="campo-data-erro" erro={erroDe("data")} />
@@ -440,11 +441,6 @@ export function FormDesmarcarFinal({ m, salvando, agir, aoFechar, erro }: Base) 
 
 /** Issue #287: registrar que o boletim foi assinado no DocuSign (data e envelope do e-mail de conclusao).
  *  Evento informativo: opcional, nao muda o estado e nao gera aviso. */
-function hojeLocal(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
 export function FormAssinatura({ m, salvando, agir, aoFechar, erro }: Base) {
   const [data, setData] = useState("");
   const [envelope, setEnvelope] = useState("");

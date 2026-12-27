@@ -1,6 +1,8 @@
 import datetime
+import time
 
 from app import feriados
+from app.feriados import dia_util, dias_uteis_entre
 
 D = datetime.date
 
@@ -32,10 +34,34 @@ def test_emissao_no_fim_de_semana_comeca_na_segunda():
 
 def test_dias_uteis_entre_conta_do_dia_do_envio_ate_ontem():
     """Issue #508: "com o órgão há N dias úteis" -- o dia do envio conta, hoje não; fim de semana e feriado não."""
-    from app.feriados import dias_uteis_entre
     qui = datetime.date(2026, 11, 5)
     assert dias_uteis_entre(qui, qui) == 0
     assert dias_uteis_entre(qui, datetime.date(2026, 11, 6)) == 1
     assert dias_uteis_entre(qui, datetime.date(2026, 11, 9)) == 2      # sabado e domingo nao contam
     assert dias_uteis_entre(datetime.date(2026, 10, 30), datetime.date(2026, 11, 3)) == 1   # 02/11 e' feriado
     assert dias_uteis_entre(datetime.date(2026, 11, 9), qui) == 0      # data futura nao conta negativo
+
+
+def test_dias_uteis_entre_da_o_mesmo_que_contar_dia_a_dia():
+    def um_a_um(desde, ate):
+        return sum(dia_util(desde + datetime.timedelta(days=i)) for i in range((ate - desde).days))
+    inicio = datetime.date(2022, 12, 20)
+    for i in range(0, 900, 7):
+        for tamanho in (0, 1, 2, 5, 6, 7, 8, 13, 40, 365, 366, 800):
+            desde = inicio + datetime.timedelta(days=i)
+            ate = desde + datetime.timedelta(days=tamanho)
+            assert dias_uteis_entre(desde, ate) == um_a_um(desde, ate), (desde, ate)
+    assert dias_uteis_entre(datetime.date(26, 9, 15), datetime.date(2026, 9, 16)) == um_a_um(
+        datetime.date(26, 9, 15), datetime.date(2026, 9, 16))
+
+
+def test_data_antiga_gravada_errada_nao_pesa_na_tela():
+    """Uma data com o ano 0026 fazia cada lista contar 730 mil dias, um a um, a cada abertura."""
+    desde, ate = datetime.date(26, 9, 15), datetime.date(2026, 9, 16)
+    dias_uteis_entre(desde, ate)
+    tempos = []
+    for _ in range(5):
+        a = time.perf_counter()
+        dias_uteis_entre(desde, ate)
+        tempos.append(time.perf_counter() - a)
+    assert min(tempos) < 0.02

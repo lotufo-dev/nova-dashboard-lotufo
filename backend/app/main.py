@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
@@ -45,6 +46,25 @@ class Compressao(GZipMiddleware):
             await self.app(scope, receive, send)
             return
         await super().__call__(scope, receive, send)
+
+
+class SemMoldura:
+    """Nenhuma pagina poe a dashboard numa moldura (um botao falso por cima do de envio): o cookie so' segura a de outro site,
+    e a de outra porta da mesma maquina conta como o mesmo. E o navegador respeita o tipo que a resposta diz."""
+    CABECALHOS = {"X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'",
+                  "X-Content-Type-Options": "nosniff"}
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        async def enviar(mensagem):
+            if mensagem["type"] == "http.response.start":
+                cabecalhos = MutableHeaders(scope=mensagem)
+                for nome, valor in self.CABECALHOS.items():
+                    cabecalhos[nome] = valor
+            await send(mensagem)
+        await self.app(scope, receive, enviar)
 
 
 class FrontendSpa(StaticFiles):
@@ -126,12 +146,14 @@ def create_app() -> FastAPI:
     conn.close()
 
     integridade.commit_atual()  # lido na subida: o /api/health nao chama o git na requisicao
-    app = FastAPI(title="Dashboard Lotufo")
+    # o mapa das rotas (/openapi.json, /docs, /redoc) abre sem login: so' em desenvolvimento
+    app = FastAPI(title="Dashboard Lotufo", openapi_url="/openapi.json" if os.environ.get("DASH_DEV") == "1" else None)
     # A-04 (10/10/2026): corpo acima do teto da' 413 antes de qualquer rota (ver app/limites.py).
     from app.limites import LimiteDeCorpo
     app.add_middleware(LimiteDeCorpo)
     app.add_middleware(Compressao, minimum_size=COMPRESSAO_MINIMO_BYTES, compresslevel=COMPRESSAO_NIVEL,
                        exclude_content_types=SEM_COMPRESSAO)
+    app.add_middleware(SemMoldura)
     # #1008: o tempo de cada rota da API no log, com aviso acima do limite (app/tempo_rotas.py). Por fora de tudo, para
     # contar tambem o limite de corpo e a compressao.
     from app.tempo_rotas import TempoDasRotas
@@ -185,6 +207,19 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=503, headers={"Retry-After": "1"},
                             content={"detail": "Banco de dados ocupado — tente novamente "
                                                "em instantes."})
+
+    @app.exception_handler(OverflowError)
+    @app.exception_handler(UnicodeEncodeError)
+    def valor_impossivel(request: Request, exc: Exception):
+        """A data ou o numero que passa do que o computador conta e o texto com meio emoji: quem pediu le a causa, em vez de
+        "servidor indisponivel, tente de novo". Vai para o log inteiro: pode ser um dado ja' gravado. Depois que um e-mail
+        saiu nao chega aqui (`correio.EnvioNaoRegistrado`)."""
+        if isinstance(exc, UnicodeEncodeError) and exc.reason != "surrogates not allowed":
+            raise exc
+        logging.getLogger("app.main").warning("valor impossivel em %s %s", request.method, request.url.path, exc_info=exc)
+        return JSONResponse(status_code=422, content={"detail": (
+            "Um dos valores está fora do limite aceito: confira as datas e os números" if isinstance(exc, OverflowError)
+            else "Um dos textos tem um caractere que o sistema não aceita: apague-o e digite de novo")})
 
     @app.exception_handler(RequestValidationError)
     def validacao(request: Request, exc: RequestValidationError):

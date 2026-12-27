@@ -7,7 +7,7 @@ import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { Botao } from "./medicaoKit";
 import type { Mensagem } from "./mensagemFlutuante";
 import { Aviso, Campo, Escolha, Janela, Soltar } from "./pecasKit";
-import { diaLocal, fmtDataPura } from "./tempo";
+import { anoImpossivel, DATA_MINIMA, diaLocal, fmtDataPura } from "./tempo";
 
 export const ROTULO_MEIO: Record<string, string> = { email: "e-mail", protocolo: "protocolo no órgão", siga_sei: "SIGA/SEI" };
 
@@ -43,9 +43,9 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
   const envio = useEnvioDeArquivo(REGISTRANDO);
   // a carta protocolada antes de existir na dashboard (issue #1082): a data real entra, com a justificativa
   const criado = p.criado_em ? diaLocal(p.criado_em) : null;
-  const antes = !!dia && !!criado && dia < criado;
+  const antes = !!dia && !anoImpossivel(dia) && !!criado && dia < criado;
   const justificativaCurta = antes && justificativa.trim().length < MIN_JUSTIFICATIVA;
-  const pronto = !!dia && dia <= hoje && !!meio && !justificativaCurta;
+  const pronto = !!dia && dia <= hoje && !anoImpossivel(dia) && !!meio && !justificativaCurta;
   async function gravar() {
     if (!pronto) return;
     const f = new FormData();
@@ -66,8 +66,8 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
       </>}>
       <div className="k-pilha k-pilha--4">
         <fieldset className="k-form__trava" disabled={envio.enviando}>
-          <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : undefined}>
-            <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
+          <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : anoImpossivel(dia)}>
+            <input type="date" min={DATA_MINIMA} max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
           </Campo>
           {antes && criado && (
             <Campo rotulo="Justificativa" variante="area"

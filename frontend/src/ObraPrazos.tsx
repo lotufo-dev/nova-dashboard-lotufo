@@ -17,7 +17,7 @@ import {
 } from "./pecasKit";
 import Reajuste from "./Reajuste";
 import type { Ir } from "./rota";
-import { fmtDataPura } from "./tempo";
+import { anoImpossivel, DATA_MINIMA, fmtDataPura } from "./tempo";
 
 // A aba Prazos e reajuste da pagina da obra (prototipo final-kit, 03/12/2026; docs/adr/0027): o Prazo (as linhas do
 // tempo da execucao e da vigencia, a folga, a paralisacao e o ritmo), os Pedidos e cartas (cada oficio com o
@@ -184,7 +184,7 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoRel
   const [protocolo, setProtocolo] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
   const envio = useEnvioDeArquivo(REGISTRANDO);
-  const pronto = !!tipo && !!dia && dia <= hoje && !!meio && (tipo !== "outro" || !!assunto.trim());
+  const pronto = !!tipo && !!dia && dia <= hoje && !anoImpossivel(dia) && !!meio && (tipo !== "outro" || !!assunto.trim());
   async function gravar() {
     if (!pronto) return;
     const f = new FormData();
@@ -222,8 +222,8 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar, aoRel
           <Campo rotulo="Nº do ofício" opcional ajuda="Ex.: 438. O sistema completa a sigla e o ano.">
             <input type="text" name="numero_oficio" autoComplete="off" spellCheck={false} maxLength={40} value={oficio} onChange={ev => setOficio(ev.target.value)} />
           </Campo>
-          <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : undefined}>
-            <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
+          <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : anoImpossivel(dia)}>
+            <input type="date" min={DATA_MINIMA} max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
           </Campo>
           <Escolha legenda="Meio" nome="meio-carta-externa" valor={meio} aoMudar={setMeio} arranjo="fileira"
             opcoes={[{ valor: "email", texto: "E-mail" }, { valor: "protocolo", texto: "Protocolo no órgão" }, { valor: "siga_sei", texto: "SIGA/SEI" }]} />
@@ -298,7 +298,7 @@ export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
   const [erro, setErro] = useState("");
   const [gravando, setGravando] = useState(false);
   const ja = p.resposta_prorrogacao;
-  const pronto = !!resultado && !!dia && dia <= hoje;
+  const pronto = !!resultado && !!dia && dia <= hoje && !anoImpossivel(dia);
   async function gravar() {
     if (!pronto || gravando) return;
     setGravando(true); setErro("");
@@ -327,8 +327,8 @@ export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
               {ja && <option value="sem_efeito">Sem efeito (anula a resposta registrada)</option>}
             </select>
           </Campo>
-          <Campo rotulo="Data da resposta" variante="data" erro={dia > hoje ? "A data não pode ser futura." : undefined}>
-            <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
+          <Campo rotulo="Data da resposta" variante="data" erro={dia > hoje ? "A data não pode ser futura." : anoImpossivel(dia)}>
+            <input type="date" min={DATA_MINIMA} max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
           </Campo>
           <Campo rotulo="Documento" opcional ajuda="Ofício ou despacho do órgão com a resposta.">
             <input type="text" maxLength={120} value={documento} onChange={ev => setDocumento(ev.target.value)} />

@@ -9,7 +9,7 @@ import { useMensagem } from "./mensagemFlutuante";
 import { mensagem, type Envio } from "./NotasAEnviar";
 import { brl } from "./formato";
 import { Janela } from "./pecasKit";
-import { hojeLocal } from "./tempo";
+import { anoImpossivel, DATA_MINIMA, hojeLocal } from "./tempo";
 
 // "Registrar envio externo" da nota (prototipo aprovado em 03/12/2026, final-kit/janelas.js, nota-fora): a janela unica
 // para o que ja' saiu por fora (e-mail pelo Outlook, protocolo no balcao do orgao) e para o reprotocolo da medicao ja'
@@ -142,7 +142,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
 
   // O botao nao fica apagado esperando o formulario valer (issue #11): o clique diz o que falta, junto do campo.
   const faltas = {
-    data: !data ? "Informe a data do envio." : data > hojeLocal() ? "A data do envio não pode ser futura." : undefined,
+    data: !data ? "Informe a data do envio." : data > hojeLocal() ? "A data do envio não pode ser futura." : anoImpossivel(data),
     obs: semApostilamento && obs.trim().length < MIN_JUSTIFICATIVA ? SEM_APOSTILAMENTO
       : modoNota && !obs.trim() && !(um && oficio.trim()) && !(um && processo.trim()) && !eml ? SEM_COMO : undefined,
     // #1080: com a data do envio no passado, a lista da tela (a de hoje) nao e' a do dia do envio: o servidor confere
@@ -169,7 +169,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
   function depoisDaFalha(x: unknown, feitos: string[], nomes: (c: string) => string) {
     const ja = feitos.length > 0 ? ` Já registrados: ${feitos.map(nomes).join(", ")}.` : "";
     if (feitos.length > 0) { setMarcados(m => m.filter(c => !feitos.includes(c))); setParcial(true); }
-    setErro(`O servidor recusou o registro: ${mensagem(x)}${ja} Os dados informados foram mantidos.`);
+    setErro(`O servidor recusou o registro: ${mensagem(x).replace(/\.?$/, ".")}${ja} Os dados informados foram mantidos.`);
   }
 
   async function registrarNota() {
@@ -285,7 +285,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
       <form id={id} className="k-pilha k-pilha--4" noValidate onSubmit={(ev: FormEvent) => { ev.preventDefault(); registrar(); }}>
         <Grade n={2}>
           <Campo rotulo="Data do envio" id={ids.data} obrigatorio ajuda="Não aceita data futura" erro={erroDe("data")}>
-            <input id={ids.data} name="enviado_em" type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()} value={data}
+            <input id={ids.data} name="enviado_em" type="date" className="k-campo__entrada" autoComplete="off" min={DATA_MINIMA} max={hojeLocal()} value={data}
               {...invalido(erroDe("data"), ids.data)} onChange={ev => setData(ev.target.value)} />
           </Campo>
           <Campo rotulo="Nº do ofício" id={`${id}-oficio`} ajuda={!um ? "Marque um envio só para informar ofício e processo." : undefined}>

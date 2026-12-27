@@ -15,7 +15,7 @@ import { DocumentosDaAbertura, type GrupoDocumentos } from "./documentosAbertura
 import { AnuncioCarga, Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Vazio, type TrechoCaminho } from "./pecasKit";
 import { centavosDoTexto, mesCivil, type Registrada, type TipoPlanilha } from "./PlanilhaCarta";
 import { ir, medicaoDaBusca, parseRota, trocarBusca, type Busca, type Origem, type Rota } from "./rota";
-import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
+import { anoImpossivel, DATA_MINIMA, fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
 import "./medicaoNova.css";
 
 // A Nova medicao no kit (#925, prototipo final aprovado pelo dono em 03/12/2026, prototipos/nova-medicao/final-kit):
@@ -688,6 +688,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     if (!COMP.test(s.competencia)) e.competencia = "Competência no formato MM/AAAA, ex.: 11/2026";
     if (!DATA.test(s.inicio) || !DATA.test(s.fim)) e.periodo = "Informe o início e o fim do período.";
     else if (s.inicio > s.fim) e.periodo = "O início do período é depois do fim.";
+    else e.periodo = anoImpossivel(s.inicio) ?? anoImpossivel(s.fim);
     if (!pedido) e.valor = "Informe o valor solicitado.";
     // #953 (Q9): a planilha de reajuste vai com a medicao de reajuste; sem o valor, nao ha' com o que ir
     if (linhaReajuste && !medicaoDeReajuste && (s.reajusteXlsx || (linhaReajustePdf && s.reajustePdf))) {
@@ -706,6 +707,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       if (!s.eData) e.eData = "Informe a data do envio.";
       else if (!DATA.test(s.eData)) e.eData = "Data no formato dd/mm/aaaa.";
       else if (s.eData > hojeLocal()) e.eData = "A data do envio não pode ser futura.";
+      else e.eData = anoImpossivel(s.eData);
       if (!s.eMeio) e.eMeio = "Informe o meio do envio.";
       if (s.eMeio === "Outro" && !s.eQual.trim()) e.eQual = "Informe o meio utilizado.";
     }
@@ -814,7 +816,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       <div className="k-form__grade k-form__grade--2">
         <Campo rotulo="Data do envio" variante="data" erro={erros.eData} aviso={dataDoEnvio?.tipo === "aviso" ? dataDoEnvio.texto : undefined}
           ajuda={dataDoEnvio?.tipo === "ajuda" ? dataDoEnvio.texto : undefined}>
-          <input id="nm-edata" type="date" max={hojeLocal()} value={s.eData} disabled={desl} onChange={ev => muda({ eData: ev.target.value })} />
+          <input id="nm-edata" type="date" min={DATA_MINIMA} max={hojeLocal()} value={s.eData} disabled={desl} onChange={ev => muda({ eData: ev.target.value })} />
         </Campo>
         <Campo rotulo="Meio" variante="lista" erro={erros.eMeio}
           ajuda={s.meioPeloLink && s.eMeio === "SIGA" ? "Escolhido pelo link do SIGA; altere se o envio foi feito por outro meio." : undefined}>
@@ -915,12 +917,12 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
               <span className="k-campo__rotulo" id="nm-r-periodo">Período</span>
               <div className="k-campo__intervalo" role="group" aria-labelledby="nm-r-periodo">
                 <div className="k-campo__controle">
-                  <input className="k-campo__entrada" id="nm-inicio" type="date" aria-label="Início do período" value={s.inicio} disabled={desl || lendo}
+                  <input className="k-campo__entrada" id="nm-inicio" type="date" min={DATA_MINIMA} aria-label="Início do período" value={s.inicio} disabled={desl || lendo}
                     aria-invalid={erros.periodo ? true : undefined} onChange={ev => muda({ inicio: ev.target.value })} />
                 </div>
                 <span className="k-campo__ate">a</span>
                 <div className="k-campo__controle">
-                  <input className="k-campo__entrada" id="nm-fim" type="date" aria-label="Fim do período" value={s.fim} disabled={desl || lendo}
+                  <input className="k-campo__entrada" id="nm-fim" type="date" min={DATA_MINIMA} aria-label="Fim do período" value={s.fim} disabled={desl || lendo}
                     aria-invalid={erros.periodo ? true : undefined} onChange={ev => muda({ fim: ev.target.value })} />
                 </div>
               </div>

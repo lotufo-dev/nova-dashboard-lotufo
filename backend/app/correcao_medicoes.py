@@ -715,10 +715,14 @@ def _protocolar(conn, uid, m, op, fonte):
     data = _data(op)
     if data is None:
         raise ValueError("diga a data do protocolo (AAAA-MM-DD)")
+    tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "a data do protocolo")
     processo, oficio = _texto(op, "processo"), _texto(op, "oficio")
     if conn.execute("SELECT 1 FROM medicao_protocolos WHERE medicao_id=? AND etapa='nota' AND desfeita_em IS NULL AND data=? "
                     "AND numero_processo IS ?", (m["id"], data, processo)).fetchone():
         raise _JaFeito(f"protocolo de {data} já registrado")
+    # do inicio do periodo, e nao da emissao da nota: o protocolo pode ter sido o da nota depois refeita, que o historico
+    # nem sempre tem ligada
+    tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "a data do protocolo", desde=medicoes.inicio_do_periodo(m))
     atual = m["estado"]
     if atual in ENCERRADAS:
         raise ValueError(f"medição {atual} não recebe protocolo (reabra antes)")
@@ -757,6 +761,9 @@ def _estado(conn, uid, m, op, fonte):
     data = _data(op)
     if data is not None and novo not in medicoes.COLUNA_DATA:
         raise ValueError(f"o estado {novo} não tem data")
+    if data is not None:
+        tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "a data", desde=(
+            medicoes.primeiro_envio_da_nota(conn, m) if novo == "recebida" else medicoes.inicio_do_periodo(m)))
     medicoes.mudar_estado(conn, uid, m["id"], novo, _texto(op, "motivo") or fonte, data=data, origem=ORIGEM)
     return []
 
@@ -875,6 +882,7 @@ def _registrar_recebimento(conn, uid, m, op, fonte):
         raise ValueError("diga a data do pagamento (data: AAAA-MM-DD): sem ela a medição fica fora do recebido do mês")
     if data > tempo.hoje_local().isoformat():
         raise ValueError(f"a data do pagamento ({data}) é depois de hoje")
+    tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "a data do pagamento")
     if m["estado"] == "recebida":
         if m["id"] in conciliacao.recebidas_a_mao(conn):
             gravada = (m["recebida_em"] or "")[:10]
@@ -893,6 +901,8 @@ def _registrar_recebimento(conn, uid, m, op, fonte):
             continue
         if a["emissao"] and data < a["emissao"]:
             raise ValueError(f"a data do pagamento ({data}) é anterior à emissão da {_fmt_nf(a)} ({a['emissao']})")
+    tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "a data do pagamento",
+                                 desde=medicoes.primeiro_envio_da_nota(conn, m))
     medicoes.mudar_estado(conn, uid, m["id"], "recebida", motivo, data, origem="manual")
     detalhes = [f"recebida à mão em {datetime.date.fromisoformat(data).strftime('%d/%m/%Y')}: sai do a receber"]
     if not ativas:
@@ -1168,10 +1178,9 @@ def _devolver(conn, uid, m, op, fonte):
         raise ValueError("aprovado, data_aprovacao e meio só valem com novo: boletim_recebido")
     if meio is not None and meio not in medicoes.MEIOS_BOLETIM:
         raise ValueError(f"meio desconhecido: {meio!r} (use {', '.join(medicoes.MEIOS_BOLETIM)})")
-    hoje = tempo.hoje_local().isoformat()
     for rotulo, d in (("data", data), ("data_aprovacao", data_aprovacao)):
-        if d is not None and d > hoje:
-            raise ValueError(f"{rotulo} não pode ser futura ({d})")
+        if d is not None:
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(d), rotulo)
     estado_novo = _estado_de_destino(conn, m, novo)
     if _ja_no_destino(m, estado_novo):
         raise _JaFeito(f"já {_rotulo_destino(m, estado_novo)}")
@@ -1207,7 +1216,9 @@ def _devolver(conn, uid, m, op, fonte):
         if aprovado is not None:
             medicoes.conferir_sinal(m["tipo"], aprovado)
     texto = f"Devolvida ({ORIGEM}): {motivo}"
-    detalhes = []
+    # a data errada da planilha/carta e do boletim se refaz: avisa, como na tela, e nao recusa
+    avisos = (medicoes.aviso_antes_do_periodo(m, d, rotulo) for rotulo, d in (("data", data), ("data_aprovacao", data_aprovacao)))
+    detalhes = [f"AVISO: {a}" for a in avisos if a]
     # o protocolo de nota que nao houve deixa de valer por marca: sai do "protocolado no dia" e do prazo do orgao
     desfeitos = [dict(r) for r in conn.execute(
         "SELECT id, data, numero_oficio, numero_processo, origem FROM medicao_protocolos WHERE medicao_id=? "

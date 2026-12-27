@@ -17,6 +17,7 @@ import unicodedata
 import zipfile
 
 from defusedxml import ElementTree       # XML de fora: sem entidade expandida (o openpyxl usa o mesmo)
+from openpyxl.chartsheet import Chartsheet
 from openpyxl.reader.excel import ExcelReader
 from openpyxl.utils import get_column_letter
 
@@ -242,6 +243,11 @@ class _Leitor(ExcelReader):
             self.archive.estourou = True    # o openpyxl embrulha o erro num ValueError: `ler` olha a marca
             raise PlanilhaNaoReconhecida(GRANDE_DEMAIS)
         super().read_worksheets()
+
+    def read_chartsheet(self, sheet, rel):
+        """Aba de grafico: so' guarda o lugar dela (os nomes definidos apontam para a aba pela posicao). O openpyxl abriria,
+        mesmo no modo read_only, as figuras coladas nela com a Pillow, dentro do servidor e sem prazo; nada dali e' lido."""
+        self.wb._add_sheet(Chartsheet(parent=self.wb, title=sheet.name))
 
 
 class _LeituraContada:

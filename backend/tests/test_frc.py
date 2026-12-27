@@ -1061,6 +1061,8 @@ def test_pdf_da_mesma_nf_refeita_no_rm_exige_correspondencia_exata(conn, usuario
 def test_cancelamento_da_nota_manual_tambem_retira_a_via_lida(conn, usuario, consorcio14, _texto, manual_primeiro):  # noqa: F811
     from app import leitura_nfse
     _, mid = consorcio14
+    conn.execute("UPDATE medicoes SET periodo_inicio='2026-07-01' WHERE id=?", (mid,))     # a nota de exemplo e' de julho
+    conn.commit()
     nota = NOTAS_FRC[2]
     lida = leitura_nfse.ler(_texto_da(nota))
     # a nota do texto e' de julho, e a digitada nao pode ser anterior ao mes medido

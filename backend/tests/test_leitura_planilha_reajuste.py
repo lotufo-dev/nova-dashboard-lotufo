@@ -56,6 +56,43 @@ def test_coluna_inicial_e_indice_variam_entre_as_obras():
     assert [x["valor_centavos"] for x in linhas] == [123456, 200000, 10]
 
 
+def test_figura_da_aba_de_grafico_nao_e_aberta(monkeypatch):
+    """A planilha vem de fora, e o openpyxl abria com a Pillow, dentro do servidor, a figura colada na aba de grafico (ele
+    le essa aba mesmo no modo read_only). A figura nao serve para nada na leitura: a aba fica so' como lugar."""
+    import zipfile
+    from openpyxl.chart import BarChart, Reference
+    from PIL import Image
+    wb = openpyxl.load_workbook(io.BytesIO(planilha_modelo()))
+    grafico = BarChart()
+    grafico.add_data(Reference(wb["Resumo"], min_col=3, min_row=7, max_row=10))
+    wb.create_chartsheet("Grafico", 0).add_chart(grafico)
+    buf, figura = io.BytesIO(), io.BytesIO()
+    wb.save(buf)
+    Image.new("RGB", (6, 4), "red").save(figura, "PNG")
+    desenho, rels = "xl/drawings/drawing1.xml", "xl/drawings/_rels/drawing1.xml.rels"
+    pic = ('<xdr:absoluteAnchor xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://'
+           'schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/'
+           'relationships"><xdr:pos x="0" y="0"/><xdr:ext cx="9" cy="9"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="9" name="Logo"/>'
+           '<xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId9"/><a:stretch/></xdr:blipFill><xdr:spPr/></xdr:pic>'
+           '<xdr:clientData/></xdr:absoluteAnchor>')
+    rel = ('<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+           'Target="/xl/media/logo.png"/></Relationships>')
+    com_figura, partes = io.BytesIO(), {n: zipfile.ZipFile(buf).read(n) for n in zipfile.ZipFile(buf).namelist()}
+    fim = partes[desenho].rindex(b"</")
+    partes[desenho] = partes[desenho][:fim] + pic.encode() + partes[desenho][fim:]
+    partes[rels] = partes[rels].replace(b"</Relationships>", rel.encode())
+    with zipfile.ZipFile(com_figura, "w", zipfile.ZIP_DEFLATED) as z:
+        for nome, conteudo in {**partes, "xl/media/logo.png": figura.getvalue()}.items():
+            z.writestr(nome, conteudo)
+    abertas, abrir = [], Image.open
+    monkeypatch.setattr(Image, "open", lambda *a, **k: (abertas.append(1), abrir(*a, **k))[1])
+    # a figura esta' mesmo la': a leitura comum do openpyxl a abre
+    openpyxl.load_workbook(io.BytesIO(com_figura.getvalue()), read_only=True)
+    assert abertas == [1]
+    assert [x["competencia"] for x in leitura.ler(com_figura.getvalue())] == ["2026-03", "2026-04", "2026-05"]
+    assert abertas == [1]
+
+
 def test_float_da_planilha_vira_centavos_sem_erro_de_arredondamento():
     linhas = leitura.ler(planilha_modelo([("1ª Medição", "01/04/2026 a 30/04/2026", 4.35),
                                           ("2ª Medição", "01/05/2026 a 31/05/2026", 0.29),

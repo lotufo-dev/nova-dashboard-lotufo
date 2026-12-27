@@ -502,7 +502,7 @@ def test_recebimento_manual_exige_a_data(client_admin):
     assert r.status_code == 422 and "Informe a data do recebimento" in r.json()["detail"]
     amanha = (datetime.date.today() + datetime.timedelta(days=2)).isoformat()
     r = client_admin.post(f"/api/medicoes/{mid}/estado", json={"estado": "recebida", "motivo": MOTIVO_RM, "data": amanha})
-    assert r.status_code == 422 and "depois de hoje" in r.json()["detail"]
+    assert r.status_code == 422 and "não pode ser futura" in r.json()["detail"]
     d = client_admin.get(f"/api/medicoes/{mid}").json()
     assert (d["estado"], d["recebida_em"]) == ("protocolada", None)
     # cancelar e desistir continuam sem data

@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from app import auditoria, db, medicoes, nome_obra, tempo, texto
 from app import avisos as registro_avisos
-from app.feriados import dia_util
+from app.feriados import dia_util, dias_uteis_entre
 
 SEM_IDENTIFICACAO = "Processo sem o código ou o número do SIGA"
 # Link de acompanhamento que o orgao manda por e-mail (issue #328): so' o dominio do SIGA, com o codigo em `n=`
@@ -56,6 +56,11 @@ ATRASO = datetime.timedelta(hours=2)
 # Relogio do robo adiantado (ou leitura com data errada) nao pode desligar o aviso de atraso ate' aquela data
 FOLGA_FUTURO = datetime.timedelta(minutes=10)
 LEITURA_NO_FUTURO = "Data da leitura no futuro: confira o relógio da máquina do robô"
+LEITURA_FORA_DA_FAIXA = "Data da leitura fora da faixa aceita: confira o relógio da máquina do robô"
+ANO_MINIMO_DA_LEITURA = 2020
+# A movimentacao fora desta faixa e' erro de leitura e nao entra (a regra do radar, `api_radar.Data`): a posterior a' leitura
+# deixava o processo parado parecendo em dia ate' aquela data, e o "Encerrar" nao encerrava. A folga cobre o relogio do orgao
+FOLGA_DA_MOVIMENTACAO = datetime.timedelta(days=1)
 # Horario em que o robo roda (hora de Cuiaba), nos dias uteis
 ROBO_INICIO, ROBO_FIM = datetime.time(8, 0), datetime.time(17, 30)
 # Processo parado no mesmo setor: aviso de atencao a partir de 5 dias uteis, de acao a partir de 10 (limites do
@@ -89,7 +94,7 @@ def normalizar_numero(numero: str | None) -> str:
 
 
 def _texto(valor) -> str:
-    return (valor or "").strip()
+    return (valor or "").replace("\x00", "").strip()       # so' o caractere nulo e' vazio, e o banco o recusava
 
 
 def _data_iso(data_br: str) -> str:
@@ -107,15 +112,6 @@ def _setor(situacao: str | None) -> str:
     ultimo_volume = (situacao or "").split(" | ")[-1]
     achado = re.search(r"\[\s*([^\[\],]+)", ultimo_volume)
     return achado.group(1).strip() if achado else ""
-
-
-def _dias_uteis(desde: datetime.date, hoje: datetime.date) -> int:
-    """Dias uteis de `desde` (inclusive) ate' `hoje` (exclusive), sem sabado, domingo e feriado nacional."""
-    dias, d = 0, desde
-    while d < hoje:
-        dias += dia_util(d)
-        d += datetime.timedelta(days=1)
-    return dias
 
 
 def tipo_da_movimentacao(evento: str | None) -> str:
@@ -204,8 +200,8 @@ def derivar(situacao: str | None, movimentacoes: list[dict], hoje: datetime.date
         "caixa_entrada": caixa_entrada,
         "com_quem": recebimento["at_pessoa"] if recebimento else "",
         "desde": desde,
-        "dias_uteis": _dias_uteis(datetime.date.fromisoformat(desde[:10]), hoje) if desde else None,
-        "dias_sem_movimentacao": _dias_uteis(datetime.date.fromisoformat(ultima["data"][:10]), hoje) if ultima else None,
+        "dias_uteis": dias_uteis_entre(datetime.date.fromisoformat(desde[:10]), hoje) if desde else None,
+        "dias_sem_movimentacao": dias_uteis_entre(datetime.date.fromisoformat(ultima["data"][:10]), hoje) if ultima else None,
         "hoje": sum(m["data"][:10] == hoje_iso for m in andamentos),
         "ultima": ultima,
         "protocolado_em": validas[0]["data"] if validas else None,
@@ -511,17 +507,27 @@ def _vincular(conn, processo_id: int) -> None:
 
 
 def gravar_leitura(conn, lido_em: datetime.datetime, processos: list[dict]) -> dict:
-    """Uma rodada do robo. Confere tudo antes de gravar: um processo invalido recusa a rodada inteira."""
+    """Uma rodada do robo. Confere tudo antes de gravar: um processo invalido recusa a rodada inteira. A movimentacao com data
+    impossivel fica de fora e o resto da rodada entra; a resposta e o log dizem quais foram (`movimentacoes_recusadas`)."""
+    if lido_em.year < ANO_MINIMO_DA_LEITURA:            # antes da conta com fuso, que estoura no ano 1
+        raise ValueError(LEITURA_FORA_DA_FAIXA)
     if lido_em > tempo.agora_utc() + FOLGA_FUTURO:
         raise ValueError(LEITURA_NO_FUTURO)
     lido = lido_em.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    conferidos = []
+    piso = f"{tempo.ANO_MINIMO}-01-01"
+    teto = (tempo.para_local(lido_em) + FOLGA_DA_MOVIMENTACAO).strftime("%Y-%m-%d %H:%M:%S")
+    conferidos, recusadas = [], []
     for p in processos:
         codigo, numero = _texto(p.get("codigo")) or None, sem_espacos(p.get("numero")) or None
         if not codigo and not numero:
             raise ValueError(SEM_IDENTIFICACAO)
-        movs = [(_data_iso(m["data"]), *(_texto(m.get(c)) for c in _CAMPOS_MOV))
-                for m in p.get("movimentacoes") or []]
+        movs = []
+        for m in p.get("movimentacoes") or []:
+            data = _data_iso(m["data"])
+            if piso <= data <= teto:
+                movs.append((data, *(_texto(m.get(c)) for c in _CAMPOS_MOV)))
+            else:
+                recusadas.append({"codigo": codigo, "numero": numero, "data": _texto(m["data"])})
         conferidos.append((codigo, numero, _texto(p.get("nome")) or None, p.get("situacao"), movs))
     novas = 0
     with db.mutacao(conn):
@@ -539,7 +545,11 @@ def gravar_leitura(conn, lido_em: datetime.datetime, processos: list[dict]) -> d
                     "at_lotacao, at_pessoa) VALUES (?,?,?,?,?,?,?)", (pid, *mov)).rowcount
             _vincular(conn, pid)
             _reabrir_com_movimentacao(conn, pid)
-    return {"gravados": len(conferidos), "novas_movimentacoes": novas}
+    resposta = {"gravados": len(conferidos), "novas_movimentacoes": novas}
+    if recusadas:
+        log.warning("leitura do SIGA: %d movimentacao(oes) com data impossivel ficaram de fora: %r", len(recusadas), recusadas[:20])
+        resposta["movimentacoes_recusadas"] = recusadas
+    return resposta
 
 
 def _reabrir_com_movimentacao(conn, processo_id: int) -> None:

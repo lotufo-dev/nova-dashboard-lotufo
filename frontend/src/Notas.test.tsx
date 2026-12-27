@@ -712,10 +712,12 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     expect(screen.getByRole("button", { name: "Registrar nota" })).toBeTruthy();
   });
 
-  it("data de emissão depois de hoje ou antes do mês medido não vai ao servidor e a tela diz o que conferir", async () => {
+  // o período quebrado começa antes do mês da competência (08/2026); sem ele, vale o mês
+  it.each([[undefined, "2026-08-01", "2026-07-31"], ["2026-07-16", "2026-07-16", "2026-07-15"]])(
+    "data de emissão depois de hoje ou antes do período medido não vai ao servidor e a tela diz o que conferir: %s", async (periodo_inicio, minimo, vespera) => {
     apiForm.mockResolvedValue(SEM_LEITURA);
     api.mockResolvedValue(DADOS);
-    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    montar(<Notas medicao={{ ...medicao, periodo_inicio }} podeEditar aoMudar={() => {}} />);
     await screen.findByRole("table");
     soltarEm(document, [pdf("scan.pdf")]);
     const item = (await screen.findByText(/scan\.pdf: o PDF não tem texto/)).closest("li")!;
@@ -725,13 +727,15 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     fireEvent.change(emissao, { target: { value: "2062-09-14" } });
     fireEvent.input(within(item).getByLabelText(/Valor bruto/), { target: { value: "1" }, inputType: "insertText", data: "1" });
     fireEvent.click(within(item).getByRole("button", { name: "Registrar nota" }));
-    expect(within(item).getByText("A data de emissão não pode ser depois de hoje: confira o dia e o ano na nota.")).toBeTruthy();
-    // nem antes do mês medido (08/2026): o ano passado, ou o ano com dois algarismos, que o campo guarda como 0026
-    expect(emissao.min).toBe("2026-08-01");
-    for (const antiga of ["2026-07-31", "2025-09-14", "0026-09-14"]) {
+    expect(within(item).getByText("A data de emissão não pode ser futura.")).toBeTruthy();
+    // nem antes do que se mediu: o ano passado, ou o ano com dois algarismos, que o campo guarda como 0026
+    expect(emissao.min).toBe(minimo);
+    for (const antiga of [vespera, "2025-09-14"]) {
       fireEvent.change(emissao, { target: { value: antiga } });
-      expect(within(item).getByText("A data de emissão é anterior à competência da medição (08/2026): confira o dia e o ano na nota.")).toBeTruthy();
+      expect(within(item).getByText(`A data de emissão é anterior ao início do período da medição (${minimo.split("-").reverse().join("/")}): confira a data.`)).toBeTruthy();
     }
+    fireEvent.change(emissao, { target: { value: "0026-09-14" } });
+    expect(within(item).getByText("Confira o ano: digite os quatro números.")).toBeTruthy();
     fireEvent.click(within(item).getByRole("button", { name: "Registrar nota" }));
     expect(api).toHaveBeenCalledTimes(2);                 // as duas leituras; nada gravado
   });

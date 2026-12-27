@@ -28,7 +28,7 @@ log = logging.getLogger("app.medicoes")
 # [0-9] em vez de \d de proposito: o \d do Python casa DIGITO UNICODE (arabe-indico,
 # devanagari...). "٢٠٢٦-07" passaria por aqui e so morreria no GLOB '[0-9]...' do
 # SQLite, como IntegrityError dentro do handler -> 500.
-COMPETENCIA = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
+COMPETENCIA = r"^(20[0-9]{2}|2100)-(0[1-9]|1[0-2])$"      # a faixa de `tempo.conferir_data_digitada`
 
 # Maior inteiro que o SQLite grava numa coluna INTEGER (int64). Acima disso o driver
 # levanta OverflowError DENTRO do handler -> 500. Mesmo teto de api_contratos.py.
@@ -337,9 +337,11 @@ def estado(medicao_id: ID, dados: EstadoIn,
         # medicao ficava recebida com `recebida_em` nulo, fora do recebido de qualquer mes e do prazo do orgao.
         if dados.data is None:
             raise HTTPException(422, "Informe a data do recebimento: sem ela a medição fica fora do recebido do mês")
-        if dados.data > tempo.hoje_local():
-            raise HTTPException(422, "A data do recebimento não pode ser depois de hoje")
     try:
+        if dados.estado == "recebida":
+            # aqui, e nao so' em `mudar_estado`: a medicao da carga nao tem a data da nota, e o registro nao se desfaz
+            m = medicoes.detalhe(conn, medicao_id)
+            tempo.conferir_data_digitada(dados.data, "A data do recebimento", desde=medicoes.primeiro_envio_da_nota(conn, m))
         medicoes.mudar_estado(conn, usuario["id"], medicao_id, dados.estado, motivo,
                               dados.data.isoformat() if dados.data else None,
                               origem="manual" if dados.estado == "recebida" else None)
@@ -398,8 +400,7 @@ def marcar_final(medicao_id: ID, dados: FinalIn, usuario: dict = Depends(exigir(
                  conn: sqlite3.Connection = Depends(conexao)):
     _medicao_existe(conn, medicao_id)
     try:
-        medicoes.marcar_final(conn, usuario["id"], medicao_id,
-                              (dados.data or tempo.hoje_local()).isoformat())
+        medicoes.marcar_final(conn, usuario["id"], medicao_id, dados.data.isoformat() if dados.data else None)
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     return medicoes.detalhe(conn, medicao_id)

@@ -3,9 +3,9 @@ import { brl } from "./formato";
 import { api, mensagemDeErro } from "./api";
 import { Baixar, FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
-import { notaAindaVai, tituloMedicao } from "./medicao";
+import { inicioDoPeriodo, notaAindaVai, tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
-import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
+import { anoImpossivel, DATA_MINIMA, fmtDataPura, hojeLocal } from "./tempo";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Aviso, Carregando, Falha, Janela, MaisAcoes, Selo, Vazio } from "./pecasKit";
@@ -282,14 +282,14 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     </>
   );
 
-  const inicioDaCompetencia = `${medicao.competencia}-01`;
+  // no par a nota pode ser da outra metade: sem o periodo desta, quem recusa a data e' o servidor
+  const primeiroDia = !medicao.periodo_inicio && nomes ? DATA_MINIMA : inicioDoPeriodo(medicao);
   const erroManual = (m: Manual) => ({
     emissor: dados?.consorcio && !m.emissor ? "Diga quem emitiu a nota." : undefined,
     numero: !/^\d{1,9}$/.test(m.numero) ? "Informe o número da nota, só com algarismos." : undefined,
-    emissao: !m.emissao ? "Informe a data de emissão."
-      : m.emissao > hojeLocal() ? "A data de emissão não pode ser depois de hoje: confira o dia e o ano na nota."
-      : m.emissao < inicioDaCompetencia
-        ? `A data de emissão é anterior à competência da medição (${fmtCompetencia(medicao.competencia)}): confira o dia e o ano na nota.` : undefined,
+    emissao: !m.emissao ? "Informe a data de emissão." : m.emissao > hojeLocal() ? "A data de emissão não pode ser futura."
+      : anoImpossivel(m.emissao) ?? (m.emissao < primeiroDia
+        ? `A data de emissão é anterior ao início do período da medição (${fmtDataPura(primeiroDia)}): confira a data.` : undefined),
     valor: !m.valor ? "Informe o valor bruto." : undefined,
   });
   const enviarManual = async () => {
@@ -581,7 +581,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
               onChange={ev => setManual({ ...m, numero: ev.target.value })} />
           </Campo>
           <Campo rotulo="Emissão" id={`nota-emissao-${medicao.id}`} obrigatorio erro={erros.emissao}>
-            <input id={`nota-emissao-${medicao.id}`} name="emissao" type="date" className="k-campo__entrada" autoComplete="off" min={inicioDaCompetencia} max={hojeLocal()}
+            <input id={`nota-emissao-${medicao.id}`} name="emissao" type="date" className="k-campo__entrada" autoComplete="off" min={primeiroDia} max={hojeLocal()}
               value={m.emissao} aria-invalid={erros.emissao ? true : undefined} onChange={ev => setManual({ ...m, emissao: ev.target.value })} />
           </Campo>
           <Campo rotulo="Valor bruto" id={`nota-valor-${medicao.id}`} obrigatorio erro={erros.valor}>

@@ -153,6 +153,8 @@ def situacao(conn: sqlite3.Connection, entidade_id: int, tipo: dict, hoje: datet
 # --- proximo protocolo e "Renovar agora" (#658) -------------------------------------------------
 
 def _um_mes_depois(d: datetime.date) -> datetime.date:
+    if (d.year, d.month) == (datetime.MAXYEAR, 12):
+        return datetime.date.max
     ano, mes = (d.year + 1, 1) if d.month == 12 else (d.year, d.month + 1)
     return datetime.date(ano, mes, min(d.day, calendar.monthrange(ano, mes)[1]))
 

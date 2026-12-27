@@ -99,6 +99,21 @@ describe("JanelaRecebimento", () => {
     expect(agir.mock.calls[0].slice(1)).toEqual(["Recebimento registrado.", { comemorar: true }]);
   });
 
+  it("pede o ano com quatro números e não aceita a data futura", () => {
+    const agir = agirQueGrava();
+    render(<JanelaRecebimento {...props(agir, { m: recebivel })} />);
+    const data = screen.getByLabelText(/^Data do recebimento/);
+    expect(data.getAttribute("min")).toBe("2000-01-01");
+    fireEvent.change(screen.getByLabelText(/^Motivo/), { target: { value: "Crédito no extrato" } });
+    for (const [dia, frase] of [["0026-12-20", "Confira o ano: digite os quatro números."], ["2099-12-20", "A data do recebimento não pode ser futura."]]) {
+      fireEvent.change(data, { target: { value: dia } });
+      fireEvent.click(screen.getByRole("button", { name: "Registrar recebimento" }));
+      expect(screen.getByText(frase)).toBeTruthy();
+      expect(data.getAttribute("aria-invalid")).toBe("true");
+    }
+    expect(agir).not.toHaveBeenCalled();
+  });
+
   it("fora do par o título é só Registrar recebimento", () => {
     render(<JanelaRecebimento {...props(agirQueGrava(), { m: { ...recebivel, tipo: "execucao" } })} />);
     expect(screen.getByRole("dialog", { name: "Registrar recebimento" })).toBeTruthy();

@@ -100,7 +100,21 @@ describe("Boletim no passo (issue #290, no kit)", () => {
     fireEvent.change(campo(/Data do boletim/), { target: { value: "2999-01-01" } });
     registrar();
     expect(screen.getByText("A data do boletim não pode ser futura.")).toBeTruthy();
+    fireEvent.change(campo(/Data do boletim/), { target: { value: "0026-08-10" } });
+    expect(screen.getByText("Confira o ano: digite os quatro números.")).toBeTruthy();
+    registrar();
     expect(enviado()).toBeUndefined();
+  });
+
+  it("boletim anterior ao envio da planilha: avisa com as duas datas e deixa registrar", async () => {
+    abrir(LIDA, { ...M, planilha_enviada_em: "2026-08-03" });
+    await waitFor(() => expect(campo(/Data do boletim/).value).toBe("2026-08-10"));
+    expect(screen.queryByText(/antes do envio da planilha/)).toBeNull();
+    fireEvent.change(campo(/Data do boletim/), { target: { value: "2025-08-10" } });
+    expect(screen.getByText("Boletim de 10/08/2025, antes do envio da planilha em 03/08/2026. Não impede o registro.")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(/Não aceitar agora/));
+    registrar();
+    await waitFor(() => expect(enviado()?.get("data")).toBe("2025-08-10"));
   });
 
   it("Sim, aceitar: o motivo de 10+ caracteres é obrigatório; grava o boletim e depois a diferença", async () => {

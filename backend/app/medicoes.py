@@ -562,6 +562,33 @@ def tem_boletim(conn, medicao_id: int) -> bool:
                         (medicao_id,)).fetchone() is not None
 
 
+def inicio_do_periodo(m) -> tuple[str, str]:
+    """(dia ISO, frase) do comeco do que a medicao mede: a nota e a carta dela nao saem antes. A
+    planilha/carta e o boletim de antes dele so' avisam na tela (docs/adr/0002): o registro errado se refaz.
+    O periodo quebrado comeca antes do mes da competencia; vale o que vem primeiro."""
+    return min(d[:10] for d in (m["periodo_inicio"], f"{m['competencia']}-01") if d), "ao início do período da medição"
+
+
+def aviso_antes_do_periodo(m, dia: str | None, rotulo: str) -> str | None:
+    """A frase da data de antes do periodo, para o relatorio da carga e da correcao (quem chama decide se avisa ou recusa);
+    None quando a data esta' certa ou nao veio."""
+    try:
+        if dia is not None:
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(dia), rotulo, desde=inicio_do_periodo(m))
+    except ValueError as e:
+        return str(e)
+    return None
+
+
+def primeiro_envio_da_nota(conn, m) -> tuple[str, str]:
+    """(dia ISO, frase): antes dele a nota da medicao nao podia ter saido. E' a emissao mais antiga entre TODAS as notas
+    que a medicao ja' teve, a cancelada e a desligada inclusive (o envio verdadeiro pode ter sido o da nota depois
+    refeita); sem nota nenhuma, o inicio do periodo."""
+    emissao = conn.execute("SELECT MIN(n.emissao) FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id "
+                           "WHERE a.medicao_id=?", (m["id"],)).fetchone()[0]
+    return (emissao, "à emissão da nota") if emissao else inicio_do_periodo(m)
+
+
 def conferir_boletim(conn: sqlite3.Connection, medicao_id: int, dados: dict):
     """Recusas do boletim (ValueError), sem gravar nada: a rota chama ANTES de gravar o PDF, e `registrar_boletim`
     de novo dentro da transacao. Devolve a medicao e o dia do boletim."""
@@ -569,8 +596,7 @@ def conferir_boletim(conn: sqlite3.Connection, medicao_id: int, dados: dict):
         dia = datetime.date.fromisoformat(dados["data"])
     except (TypeError, ValueError):
         raise ValueError("Data do boletim inválida")
-    if dia > tempo.hoje_local():
-        raise ValueError("A data do boletim não pode ser futura")
+    tempo.conferir_data_digitada(dia, "A data do boletim")
     if (dados.get("meio") or None) not in (None, *MEIOS_BOLETIM):
         raise ValueError("Meio do boletim inválido")
     if not (dados.get("numero_orgao") or "").strip():
@@ -990,6 +1016,8 @@ def definir_valor(conn, usuario_id: int, medicao_id: int, campo: str, centavos: 
         # ja e' barrado pelo congelamento.
         if m["estado"] in ("cancelada", "desistida"):
             raise ValueError(f"Medição em estado final ({m['estado']}) não recebe valores")
+        if data is not None:
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "A data do aprovado")
         # Congelamento barra ALTERACAO do protocolado, nao o primeiro preenchimento: uma
         # medicao protocolada pela deteccao (fase 6) ou registrada sem valor (pendencia
         # "protocolada sem valor" do painel) ainda precisa receber o valor do oficio uma
@@ -1164,6 +1192,9 @@ def registrar_protocolo(conn, usuario_id: int, medicao_id: int, data: str,
                               (medicao_id, data, protocolo_id, protocolo_id)).fetchone()
             if ja is not None:
                 return ja["id"], None
+        if exige_nota:      # a data digitada; nos outros caminhos ela ja' veio conferida ou e' o dia do envio
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "A data do envio",
+                                         desde=primeiro_envio_da_nota(conn, m))
         _recusar_marco_proprio(conn, m)
         if atual in ("cancelada", "desistida", "recebida"):
             raise ValueError(f"Medição em estado final ({atual}) não recebe protocolo")
@@ -2261,14 +2292,20 @@ def _chave_nome(nome: str | None) -> str:
 
 # --- bloco 7: medicao final (spec §2, §7.4) ---------------------------------------------------------
 
-def marcar_final(conn, usuario_id: int, medicao_id: int, data: str) -> None:
-    """A medicao final poe o contrato em encerramento (se ainda nao estava), com auditoria nos dois."""
+def marcar_final(conn, usuario_id: int, medicao_id: int, data: str | None = None) -> None:
+    """A medicao final poe o contrato em encerramento (se ainda nao estava), com auditoria nos dois. Sem `data` (a janela
+    nao tem o campo) vale hoje, sem conferir o periodo: a final pode ser marcada antes de o mes dela comecar."""
     with db.mutacao(conn):
         m = detalhe(conn, medicao_id)
         if m is None:
             raise ValueError("Medição não encontrada")
         if m["estado"] in ("cancelada", "desistida"):
             raise ValueError(f"Medição {m['estado']} não pode ser a final")
+        if data is None:
+            data = tempo.hoje_local().isoformat()
+        else:
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "A data da medição final",
+                                         desde=inicio_do_periodo(m))
         conn.execute("UPDATE medicoes SET final=1, final_em=? WHERE id=?", (data, medicao_id))
         conn.execute("UPDATE contratos SET encerramento_iniciado_em=COALESCE(encerramento_iniciado_em, ?) WHERE id=?",
                      (data, m["contrato_id"]))

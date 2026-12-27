@@ -152,6 +152,8 @@ describe("Nova medição no kit (#925)", () => {
     expect(screen.getByText("Informe o meio do envio.")).toBeTruthy();
     fireEvent.change(data, { target: { value: "2999-01-01" } });
     expect(screen.getByText("A data do envio não pode ser futura.")).toBeTruthy();
+    fireEvent.change(data, { target: { value: "0026-11-20" } });
+    expect(screen.getByText("Confira o ano: digite os quatro números.")).toBeTruthy();
     fireEvent.change(data, { target: { value: "2026-11-20" } });
     expect(screen.getByText("Antes do fim do período, 30/11/2026. Não impede o registro.")).toBeTruthy();
     fireEvent.change(data, { target: { value: "2026-10-28" } });              // antes do periodo: avisa, nao trava

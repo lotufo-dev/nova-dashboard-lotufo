@@ -395,21 +395,27 @@ def test_pdf_sem_texto_pede_digitacao_e_manual_vincula(conn, usuario, integra, _
     assert conn.execute("SELECT numero_nf FROM medicao_documentos WHERE id=?", (r["documento_id"],)).fetchone()[0] == "3102"
 
 
-def test_nota_digitada_com_data_de_emissao_futura_ou_anterior_a_competencia_e_recusada(conn, usuario, integra, _texto, monkeypatch):
+def test_nota_digitada_com_data_de_emissao_futura_ou_anterior_ao_periodo_e_recusada(conn, usuario, integra, _texto, monkeypatch):
     """O ano trocado na digitacao (2027 no lugar de 2026) nao entra: nota do dia vale, a de amanha nao."""
     _, mid, saidas = integra
     monkeypatch.setattr(notas.tempo, "hoje_local", lambda: datetime.date(2026, 7, 15))
     _texto("")
     doc = notas.anexar_pdf(conn, usuario, mid, PDF, "sem-texto.pdf")["documento_id"]
     for emissao in ("2026-07-16", "2027-07-15"):
-        with pytest.raises(ValueError, match="A data de emissão não pode ser depois de hoje"):
+        with pytest.raises(ValueError, match="A data de emissão não pode ser futura"):
             notas.registrar_manual(conn, usuario, mid, doc, 3102, emissao, saidas[1]["valor"])
-    # nem a anterior ao mes medido: o ano passado, ou o ano com dois algarismos (o campo de data guarda 0026)
+    # nem a anterior ao que se mediu: o ano passado, ou o ano com dois algarismos (o campo de data guarda 0026). O periodo
+    # quebrado comeca antes do mes da competencia, e a nota desses dias vale
     competencia = medicoes.detalhe(conn, mid)["competencia"]
-    vespera = (datetime.date.fromisoformat(f"{competencia}-01") - datetime.timedelta(days=1)).isoformat()
-    for emissao in (vespera, "2025-07-15", "0026-07-15"):
-        with pytest.raises(ValueError, match=f"anterior à competência da medição .{competencia[5:]}/{competencia[:4]}."):
-            notas.registrar_manual(conn, usuario, mid, doc, 3102, emissao, saidas[1]["valor"])
+    mes = datetime.date.fromisoformat(f"{competencia}-01")
+    for inicio in (mes, mes - datetime.timedelta(days=15)):
+        conn.execute("UPDATE medicoes SET periodo_inicio=? WHERE id=?", (inicio.isoformat(), mid))
+        conn.commit()
+        vespera = (inicio - datetime.timedelta(days=1)).isoformat()
+        for emissao, recusa in ((vespera, f"anterior ao início do período da medição .{inicio:%d/%m/%Y}."),
+                                ("2025-07-15", "anterior ao início do período"), ("0026-07-15", "está com o ano 26")):
+            with pytest.raises(ValueError, match=recusa):
+                notas.registrar_manual(conn, usuario, mid, doc, 3102, emissao, saidas[1]["valor"])
     assert conn.execute("SELECT COUNT(*) FROM notas_fiscais").fetchone()[0] == 0
     assert notas.registrar_manual(conn, usuario, mid, doc, 3102, "2026-07-15", saidas[1]["valor"])["conferencia"] == []
 

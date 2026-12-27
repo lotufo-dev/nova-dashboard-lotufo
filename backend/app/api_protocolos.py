@@ -22,7 +22,7 @@ TETO_PLANILHA = 25 * 1024 * 1024
 
 class CriarIn(BaseModel):
     etapa: Literal["unico", "medicao", "nota"]
-    medicao_ids: list[int] = Field(min_length=1, max_length=10)
+    medicao_ids: list[Annotated[int, Field(ge=1, le=MAX_INT64)]] = Field(min_length=1, max_length=10)
     numero_oficio: str | None = Field(default=None, max_length=40)
 
 

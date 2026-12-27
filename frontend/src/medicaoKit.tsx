@@ -67,18 +67,18 @@ export function BotaoLink({ icone, className, children, ...resto }: { icone?: No
 }
 
 /** A mensagem de erro do campo (.k-campo__mensagem), com o icone. */
-export function MensagemCampo({ id, children }: { id?: string; children: ReactNode }) {
-  return <p className="k-campo__mensagem" id={id}><IconeKit nome="erro" className="k-icone--14" />{children}</p>;
+export function MensagemCampo({ id, tom = "erro", children }: { id?: string; tom?: "erro" | "alerta"; children: ReactNode }) {
+  return <p className="k-campo__mensagem" id={id}><IconeKit nome={tom} className="k-icone--14" />{children}</p>;
 }
 
 /** O campo do kit (.k-campo): rotulo ligado ao controle (`id`), o asterisco do obrigatorio, o selo "Lido da capa"
- *  (`lido`, data-estado="certo"), a ajuda ou o erro (data-estado="erro"). `tipo="lista"` envolve o <select> com a seta;
+ *  (`lido`, data-estado="certo"), a ajuda, o erro (data-estado="erro") ou o aviso que nao impede (data-estado="aviso"). `tipo="lista"` envolve o <select> com a seta;
  *  `largo` ocupa a linha toda da grade. O controle (input, select, textarea) vem como filho, com a classe k-campo__entrada. */
-export function Campo({ rotulo, id, obrigatorio, ajuda, erro, lido, largo, tipo, className, children }: {
-  rotulo: ReactNode; id?: string; obrigatorio?: boolean; ajuda?: ReactNode; erro?: ReactNode; lido?: boolean; largo?: boolean;
+export function Campo({ rotulo, id, obrigatorio, ajuda, erro, aviso, lido, largo, tipo, className, children }: {
+  rotulo: ReactNode; id?: string; obrigatorio?: boolean; ajuda?: ReactNode; erro?: ReactNode; aviso?: ReactNode; lido?: boolean; largo?: boolean;
   tipo?: "lista" | "area"; className?: string; children: ReactNode;
 }) {
-  const estado = erro ? "erro" : lido ? "certo" : undefined;
+  const estado = erro ? "erro" : aviso ? "aviso" : lido ? "certo" : undefined;
   return (
     <div className={cx("k-campo", tipo && `k-campo--${tipo}`, largo && "k-form__largo", className)} data-estado={estado}>
       <label className="k-campo__rotulo" htmlFor={id}>
@@ -86,7 +86,7 @@ export function Campo({ rotulo, id, obrigatorio, ajuda, erro, lido, largo, tipo,
         {lido && <> <Selo tom="bom" pequeno>Lido da capa</Selo></>}
       </label>
       {tipo === "lista" ? <div className="k-campo__controle">{children}<IconeKit nome="baixo" className="k-campo__icone" /></div> : children}
-      {erro ? <MensagemCampo id={id ? `${id}-erro` : undefined}>{erro}</MensagemCampo> : ajuda ? <p className="k-campo__ajuda">{ajuda}</p> : null}
+      {erro ? <MensagemCampo id={id ? `${id}-erro` : undefined}>{erro}</MensagemCampo> : aviso ? <MensagemCampo tom="alerta">{aviso}</MensagemCampo> : ajuda ? <p className="k-campo__ajuda">{ajuda}</p> : null}
     </div>
   );
 }

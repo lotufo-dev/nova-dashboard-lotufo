@@ -1338,7 +1338,7 @@ def registrar_resposta(conn, usuario_id: int, pleito_id: int, resultado: str, da
     """Registra a resposta formal do orgao ao pleito enviado mais recente do ciclo (issue #586), com a auditoria.
     Havendo resposta anterior no mesmo pleito, a nova a corrige (`corrige_resposta_id`)."""
     hoje = hoje or tempo.hoje_local()
-    documento, texto = (documento or "").strip(), (texto or "").strip()
+    documento, texto = ((x or "").replace("\x00", "").strip() for x in (documento, texto))
     # o que nao depende do banco recusa antes de tomar a escrita
     if resultado not in RESULTADOS_RESPOSTA:
         raise ValueError("Resposta inválida: indeferido, deferido parcialmente ou registro sem efeito")

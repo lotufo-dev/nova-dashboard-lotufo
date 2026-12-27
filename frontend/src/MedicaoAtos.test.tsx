@@ -60,6 +60,11 @@ describe("FormProtocoloManual", () => {
     const data = screen.getByLabelText("Data do protocolo");
     expect(data.getAttribute("aria-invalid")).toBe("true");
     expect(document.getElementById(data.getAttribute("aria-describedby") ?? "")?.textContent).toContain("Informe a data do protocolo.");
+    for (const [dia, frase] of [["0026-10-13", "Confira o ano: digite os quatro números."], ["2999-10-13", "A data do protocolo não pode ser futura."]]) {
+      fireEvent.change(data, { target: { value: dia } });
+      expect(screen.getByText(frase)).toBeTruthy();
+      fireEvent.click(botao);
+    }
     expect(agir).not.toHaveBeenCalled();
     fireEvent.change(data, { target: { value: "2026-10-13" } });
     expect(screen.queryByText("Informe a data do protocolo.")).toBeNull();

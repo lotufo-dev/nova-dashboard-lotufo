@@ -1164,6 +1164,8 @@ def anexar_no_par(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, t
     """O anexo da area de envio da pagina da medicao (issue #1072): a nota vai para a metade do par a que pertence
     (`destino_no_par`); a FRC assinada que a medicao solta recusa e' tentada na outra metade (a recusa que sobe e' a
     da medicao em que foi solta). A resposta traz `medicao_id`, a medicao que recebeu o PDF."""
+    if tipo_doc not in ("nfs", "fatura"):       # antes de ler o PDF: a leitura e' so' da nota
+        raise ValueError("tipo_doc: use nfs (nota) ou fatura (FRC)")
     if tipo_doc == "fatura":
         try:
             return {**anexar_pdf(conn, usuario, medicao_id, pdf, nome, tipo_doc), "medicao_id": medicao_id}
@@ -1510,8 +1512,7 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
     from app import sincronizacao_rm   # import local: sincronizacao_rm importa notas
     if numero <= 0 or valor_centavos <= 0:
         raise ValueError("Número e valor da nota têm que ser positivos")
-    if datetime.date.fromisoformat(emissao) > tempo.hoje_local():
-        raise ValueError("A data de emissão não pode ser depois de hoje: confira o dia e o ano na nota")
+    tempo.conferir_data_digitada(datetime.date.fromisoformat(emissao), "A data de emissão")
     lida = {"ok": True, "leiaute": None, "numero": numero, "emissao": emissao, "competencia": emissao[:7],
             "valor_centavos": valor_centavos, "prestador_cnpj": None, "tomador_cnpj": None, "municipio": None,
             "natureza": None, "numero_medicao": None}
@@ -1523,10 +1524,6 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
             raise ValueError("Documento não encontrado nesta medição")
         if m["estado"] in ("cancelada", "desistida"):
             raise ValueError(f"Medição {m['estado']} não recebe nota")
-        # o limite para tras e' o das outras datas digitadas do ciclo (`espelho_fora._dia`): a nota sai depois do mes medido
-        if emissao < f"{m['competencia']}-01":
-            raise ValueError(f"A data de emissão é anterior à competência da medição ({m['competencia'][5:]}/"
-                             f"{m['competencia'][:4]}): confira o dia e o ano na nota")
         coligada = _coligada_lotufo(conn)
         if coligada is None:
             raise ValueError("Entidade Lotufo sem coligada do RM no cadastro")
@@ -1541,6 +1538,10 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
             documento_id = _levar_a_outra_metade(conn, usuario, documento_id, medicao_id, par)
             conn.execute("UPDATE notas_fiscais SET documento_id=? WHERE documento_id=?", (documento_id, pdf))
             medicao_id, m = par["id"], medicoes.detalhe(conn, par["id"])
+        # o limite do envio da nota sai desta emissao (`medicoes.primeiro_envio_da_nota`): o ano velho aqui o abriria. Conta
+        # do periodo da medicao em que a nota fica, a do par inclusive
+        tempo.conferir_data_digitada(datetime.date.fromisoformat(emissao), "A data de emissão",
+                                     desde=medicoes.inicio_do_periodo(m))
         antes, trocou = _soltar_a_nota_de_antes(conn, usuario, de, medicao_id, coligada, lida, documento_id)
         _conferir_numero_de_outra(conn, medicao_id, documento_id, coligada, numero, valor_centavos)
         nota_id = _upsert_nota_pdf(conn, usuario, coligada, lida, documento_id, "manual")
