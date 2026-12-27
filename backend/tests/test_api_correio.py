@@ -289,6 +289,22 @@ def test_a_conta_ligada_antes_aparece_pelo_ultimo_envio(client_admin, monkeypatc
     assert (c["conta"], c["conta_de"]) == ("maria.outra@lotufo.com", None)
 
 
+def test_a_tela_sabe_da_conexao_antes_de_o_servidor_perguntar_de_quem_e_a_conta(client_admin, monkeypatch):
+    # a Microsoft pode demorar a dizer de quem e' a conta: quem ligou nao espera por isso em "Aguardando a Microsoft"
+    conn = db.get_conn()
+    maria = auth.criar_usuario(conn, "Maria", "maria@lotufo.com", "senha-forte-123", "engenharia")
+    conn.close()
+    na_pergunta = []
+
+    def demora(*a, **k):
+        na_pergunta.append(api_correio._LOGINS[maria]["estado"])
+        return {"resultado": "ok", "conta": "maria@lotufo.com"}
+    monkeypatch.setattr(correio, "conferir_conta", demora)
+    monkeypatch.setitem(api_correio._LOGINS, maria, {"estado": "aguardando", "user_code": "ABC", "verification_uri": "x"})
+    _concluir_conexao(monkeypatch, maria, "maria@lotufo.com")
+    assert na_pergunta == ["ok"]
+
+
 def test_auditoria_fora_do_ar_nao_derruba_a_conexao(client_admin, monkeypatch):
     from app import auditoria
     conn = db.get_conn()

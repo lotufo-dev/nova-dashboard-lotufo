@@ -453,10 +453,10 @@ describe("MaisAcoes", () => {
     vi.spyOn(screen.getByRole("button", { name: "Ações" }), "getBoundingClientRect").mockReturnValue(caixa(vw - 60));
     fireEvent.click(screen.getByRole("button", { name: "Exportar" }));
     const exportar = screen.getByRole("menu", { name: "Exportar" });
-    expect([exportar.style.left, exportar.style.right]).toEqual(["12px", "auto"]);
+    expect([exportar.style.left, exportar.style.right]).toEqual(["16px", "auto"]);
     fireEvent.keyDown(exportar, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "Ações" }));
-    expect(screen.getByRole("menu", { name: "Ações" }).style.left).toBe(`${vw - 12 - 260}px`);
+    expect(screen.getByRole("menu", { name: "Ações" }).style.left).toBe(`${vw - 16 - 260}px`);
     vi.restoreAllMocks();
   });
 

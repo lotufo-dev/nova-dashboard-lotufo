@@ -139,6 +139,50 @@ def test_envio_por_fora_desfeito_sai_da_lista(conn, base):
     assert [(e["id"], e["quando"]) for e in registro_envios.listar(conn)["envios"]] == [(f"xp{certo}", "2026-11-22")]
 
 
+def test_email_retido_achado_nos_enviados_aparece(conn, base):
+    """O e-mail saiu e o sistema nao soube; a pessoa o achou nos Enviados e encerrou o envio (`envio.encerrar`): ele saiu em
+    nome da empresa. A versao da planilha/carta ja' entra pelo evento do envio, e nao pode aparecer duas vezes."""
+    from app import envio_reserva
+    dia = tempo.hoje_local() - datetime.timedelta(days=2)
+    preso = f"{dia.isoformat()} 14:00:00"
+    with db.mutacao(conn):
+        antigo = _envio(conn, base["uid"], "planilha", _carimbo(90), medicoes=[base["mid"]])      # fora do periodo da lista
+        rid = conn.execute("INSERT INTO medicao_respostas_orgao (medicao_id, envio_id, mensagem_id, remetente, recebida_em) "
+                           "VALUES (?, ?, 'm1', 'fiscal@orgao.exemplo.com.br', ?)", (base["mid"], antigo, preso)).lastrowid
+        esp = conn.execute("INSERT INTO espelhos (contrato_id, numero, competencia, versao, situacao, entradas, saidas, regra_sha256, "
+                           "criado_por, envio_externo_em, envio_externo_por, envio_externo_registrado_em, envio_reservado_em, "
+                           "envio_reservado_por) VALUES (?, 14, '2026-10', 1, 'vigente', '{}', '[]', 'x', ?, '2026-01-05', ?, "
+                           "'2026-01-05 12:00:00', ?, ?)", (base["cid"], base["uid"], base["uid"], preso, base["uid"])).lastrowid
+        conn.execute("INSERT INTO espelho_medicoes (espelho_id, medicao_id) VALUES (?,?)", (esp, base["mid"]))
+        # a versao 1 presa e a revisao ja' registrada: ela se encerra, em vez de se registrar por fora
+        plan, _ = [conn.execute("INSERT INTO medicao_planilhas (medicao_id, versao, valor_pedido_centavos, "
+                                "acumulado_anterior_centavos, origem, motivo) VALUES (?, ?, 100, 0, 'manual', 'revisão')",
+                                (base["mid"], v)).lastrowid for v in (1, 2)]
+        ids = {"espelhos": esp}
+        for tabela, colunas in (("medicao_complemento_envios", {"medicao_id": base["mid"]}),
+                                ("medicao_resposta_pedido_envios", {"medicao_id": base["mid"], "resposta_id": rid}),
+                                ("copia_dono_envios", {"arquivo": "dono.tar.age", "sha256": "x", "tamanho": 1, "rodada": 1, "parte": 2,
+                                                       "partes": 3}),
+                                ("medicao_planilha_envios", {"medicao_id": base["mid"], "planilha_id": plan})):
+            linha = {**colunas, "envio_reservado_em": preso, "envio_reservado_por": base["uid"]}
+            ids[tabela] = conn.execute(f"INSERT INTO {tabela} ({', '.join(linha)}) VALUES ({', '.join('?' * len(linha))})",
+                                       list(linha.values())).lastrowid
+    for tabela, id_ in ids.items():
+        assert envio_reserva.liberar_manual(conn, base["adm"], tabela, id_, "", False, consta_nos_enviados=True)
+    envios = registro_envios.listar(conn)["envios"]
+    assert sorted((e["tipo"], e["codigo"]) for e in envios) == [
+        ("dono", "copia_dono"), ("espelho", "espelho"), ("planilha", "planilha"), ("planilha", "planilha_complemento"),
+        ("resposta", "resposta_pedido")]
+    assert len({e["id"] for e in envios}) == 5
+    for e in envios:
+        assert (e["meio"], e["quando"], e["conta"], e["meio_externo"]) == ("externo", dia.isoformat(), "Administração", "E-mail")
+        if e["codigo"] == "planilha":
+            continue
+        assert e["observacao"] == "Consta nos Enviados de Engenharia"
+        assert ([m["titulo"] for m in e["medicoes"]], e["obra_numero"], e["assunto"]) == (
+            ([], None, "dono.tar.age, parte 2 de 3") if e["tipo"] == "dono" else (["14ª Medição"], "082/2025", None))
+
+
 def test_cartas_registradas_por_fora_aparecem(conn, base):
     """O pedido de prorrogacao, a conclusao e as outras cartas da obra tambem sairam em nome da empresa. A removida por
     engano, nao."""

@@ -27,6 +27,8 @@ export type Mensagem = {
   acao?: { rotulo: string; aoClicar: () => void };
   /** A mensagem nova toma o lugar da que tem a mesma chave: o "Baixado" no lugar do "Não foi possível baixar". */
   chave?: string;
+  /** So' tira da pilha a mensagem da mesma `chave`, sem por outra: o "Desfazendo…" quando a falha aparece no passo. */
+  sai?: boolean;
   icone?: NomeIconeKit;
   /** O tom do icone (.k-toast--info, .k-toast--alerta); sucesso e' o padrao, com o visto verde. */
   tom?: TomMensagem;
@@ -73,7 +75,9 @@ const VAO_DO_RODAPE = 12;
 /** A pilha depois de entrar `nova`: sai a da mesma `chave` e, passando do maximo, a mais antiga sem Desfazer (se todas
  *  tiverem, nenhuma sai). */
 export function empilhar<M extends Mensagem>(pilha: M[], nova: M): M[] {
-  const lista = [...(nova.chave ? pilha.filter(m => m.chave !== nova.chave) : pilha), nova];
+  const resto = nova.chave ? pilha.filter(m => m.chave !== nova.chave) : pilha;
+  if (nova.sai) return resto;
+  const lista = [...resto, nova];
   while (lista.length > MAXIMO_NA_PILHA) {
     const i = lista.findIndex(m => !m.desfazer && m !== nova);
     if (i < 0) break;

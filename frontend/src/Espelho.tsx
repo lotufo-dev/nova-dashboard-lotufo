@@ -313,9 +313,11 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
 
   // #798: o Desfazer da mensagem flutuante (15 s). A recusa (passou o prazo, outro ato depois) aparece no passo, nunca na
   // mensagem; com a pagina ja' em Notas, vai para quem chama.
-  const desfazerFora = (esp: EspelhoDetalhe, ate: number) => desfazerRegistro({
+  // `envioId`: o evento que o registro devolveu; o servidor desfaz esse, e nao o que outra pessoa registrou no meio
+  const desfazerFora = (esp: EspelhoDetalhe, ate: number, envioId?: number) => desfazerRegistro({
     oQue: "o registro do envio", ate, onde: [obra, tomador?.medicao ?? tituloMedicao({ numero: esp.numero, tipo: medicao.tipo })].filter(Boolean).join(", "), medicaoId: medicao.id, mostrar: mensagem, feito: { titulo: "Registro do envio desfeito." },
-    pedir: () => api(`/api/espelhos/${esp.id}/envio-externo/desfazer`, { method: "POST" }),
+    pedir: () => api(`/api/espelhos/${esp.id}/envio-externo/desfazer`, { method: "POST",
+      ...(envioId ? { body: JSON.stringify({ envio_auditoria_id: envioId }) } : {}) }),
     jaDesfeito: async () => {
       const lido = (await api<{ espelhos: EspelhoDetalhe[] }>(`/api/contratos/${contratoId}/espelho`)).espelhos.find(e => e.id === esp.id);
       return !!lido && !lido.envio_externo;
@@ -337,7 +339,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   // acabou de registrar ou de enviar) a lista e' lida de novo, para o passo atras da janela mostrar o que ja' vale.
   const registrarFora = async (esp: EspelhoDetalhe, enviadoEm: string, observacao: string): Promise<string | null> => {
     setRecusa("");
-    let r: { desfaz?: boolean };
+    let r: { desfaz?: boolean; envio_auditoria_id?: number };
     try {
       r = await api(`/api/espelhos/${esp.id}/envio-externo`, { method: "POST",
         body: JSON.stringify({ enviado_em: enviadoEm, ...(observacao ? { observacao } : {}) }) });
@@ -350,7 +352,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     // o registro que encerrou o envio retido (ou que ja' levou a medicao a' nota emitida) nao se desfaz: sem o botao
     const ate = prazoDoDesfazer();
     mensagem({ titulo: "Envio registrado.", ...(r?.desfaz === false ? {}
-      : { desfazer: () => { void desfazerFora(esp, ate); }, prazoAbsoluto: ate }) });
+      : { desfazer: () => { void desfazerFora(esp, ate, r?.envio_auditoria_id); }, prazoAbsoluto: ate }) });
     aoMudar();
     return null;
   };

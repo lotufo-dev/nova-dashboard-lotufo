@@ -261,8 +261,8 @@ describe("Seletor na beira da tela", () => {
       cleanup();
       return onde;
     };
-    expect(aberta(16, -140)).toEqual(["-4px", "auto"]);                       // sairia pela esquerda: começa a 12 px da beira
-    expect(aberta(vw - 140, 0)).toEqual([`${-12 - 260 + 140}px`, "auto"]);    // sairia pela direita
+    expect(aberta(16, -140)).toEqual(["0px", "auto"]);                        // sairia pela esquerda: começa na margem da página
+    expect(aberta(vw - 140, 0)).toEqual([`${-16 - 260 + 140}px`, "auto"]);    // sairia pela direita
     expect(aberta(400, -140)).toEqual(["", ""]);
   });
 });
@@ -280,8 +280,8 @@ describe("o painel do Filtrar na beira da tela", () => {
     cleanup();
     return onde;
   };
-  it("com zoom de 200%, o painel que sairia pela esquerda começa a 12 px da beira", () => {
-    expect(aberto(50, "absolute")).toEqual(["-38px", "auto"]);
+  it("com zoom de 200%, o painel que sairia pela esquerda começa na margem da página", () => {
+    expect(aberto(50, "absolute")).toEqual(["-34px", "auto"]);
     expect(aberto(500, "absolute")).toEqual(["", ""]);
   });
   it("no celular, a folha presa ao pé da tela fica como está", () => {
@@ -317,11 +317,11 @@ describe("marcar uma opção muda o lugar do gatilho", () => {
     <Seletor rotulo="Competência" multiplo opcoes={[{ valor: "r", texto: "Rodovia" }]} valor={marcados} aoMudar={v => aoMudar(v as string[])} />;
 
   it("o painel do Filtrar é preso de novo na tela, ao marcar e ao desmarcar", () => {
-    expect(marcar(filtros, ".k-filtros", ".k-filtros__painel", -188, 82)).toEqual(["", "-70px", ""]);
+    expect(marcar(filtros, ".k-filtros", ".k-filtros__painel", -188, 82)).toEqual(["", "-66px", ""]);
   });
   it("a lista do Seletor também, na beira direita", () => {
     const vw = document.documentElement.clientWidth || window.innerWidth;
-    expect(marcar(seletor, ".k-seletor", ".k-lista-solta", 0, vw - 140)).toEqual(["", `${-12 - 288 + 140}px`, ""]);
+    expect(marcar(seletor, ".k-seletor", ".k-lista-solta", 0, vw - 140)).toEqual(["", `${-16 - 288 + 140}px`, ""]);
   });
 });
 

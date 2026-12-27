@@ -154,7 +154,8 @@ export function Procura({ valor, aoMudar, rotulo, espera, largo, menu, desligado
 
 // -------------------------------------------------------------------------------------- lista que abre (uso interno)
 
-const BEIRA = 12;      // o quanto a lista solta fica longe da beira da tela, no minimo
+// o quanto a lista solta fica longe da beira da tela, no minimo: a margem da pagina, que corta o que passa dela (Início, Medições)
+const BEIRA = 16;
 
 /** Os limites da lista solta: a tela ou, dentro de uma .k-janela, a caixa da janela. */
 export function limitesDaLista(el: Element) {

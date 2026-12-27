@@ -763,6 +763,30 @@ describe("Espelho: o envio externo", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
+  it("o Desfazer diz qual registro desfazer: o que outra pessoa fez no meio fica, e a tela diz por quê", async () => {
+    const OUTRO = "Outro envio por fora deste espelho foi registrado depois deste: ele fica como está";
+    const corpos: unknown[] = [];
+    let registrado = false;
+    api.mockImplementation((caminho: string, opts?: RequestInit) => {
+      if (caminho === "/api/contratos/1/espelho") return Promise.resolve({ regra: REGRA, espelhos: [registrado ? POR_FORA : ESPELHO] });
+      if (caminho.endsWith("/desfazer")) {
+        corpos.push(JSON.parse(String(opts!.body)));
+        return Promise.reject(corpos.length === 1 ? new ApiErro(0, "Sem conexão com o servidor.") : new ApiErro(409, OUTRO));
+      }
+      if (opts?.method === "POST") { registrado = true; return Promise.resolve({ espelho_id: 7, envio_auditoria_id: 90, desfaz: true }); }
+      return Promise.resolve([]);
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
+    fireEvent.click(within((await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement).getByRole("button", { name: "Desfazer" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText(OUTRO, { exact: false })).toBeTruthy();
+    expect(corpos).toEqual([{ envio_auditoria_id: 90 }, { envio_auditoria_id: 90 }]);
+    expect(screen.getByText("Entregue ao faturamento fora do sistema em 20/10/2026")).toBeTruthy();
+    expect(screen.queryByText("Registro do envio desfeito.")).toBeNull();
+  });
+
   it("com a página já em Notas, o Desfazer sem resposta vai para quem chama, com a segunda chance", async () => {
     let vezes = 0, registrado = false;
     api.mockImplementation((caminho: string, opts?: RequestInit) => {

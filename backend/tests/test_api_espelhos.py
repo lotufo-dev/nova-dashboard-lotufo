@@ -426,7 +426,8 @@ def test_api_registro_por_fora_abre_as_notas_sem_mandar_email(client_admin, ambi
     r = client_admin.post(f"/api/espelhos/{eid}/envio-externo",
                           json={"enviado_em": "2026-10-20", "observacao": "pelo Outlook"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"espelho_id": eid, "enviado_em": "2026-10-20", "desfaz": True}
+    assert r.json() == {"espelho_id": eid, "enviado_em": "2026-10-20", "envio_auditoria_id": r.json()["envio_auditoria_id"],
+                        "desfaz": True}
     assert falso.enviados == [] and _estado(eid) == ({"envio_id": None, "envio_reservado_em": None}, 0)
     d = client_admin.get(f"/api/espelhos/{eid}").json()
     assert d["envio"] is None and d["medicoes"][0]["estado"] == "espelho_enviado"
@@ -567,6 +568,23 @@ def test_desfazer_o_envio_por_fora_do_espelho_volta_ao_espelho_gerado(client_adm
     assert json.loads(depois)["medicoes_voltaram"] == [mid]
     # o envio volta a poder ser registrado (ou mandado pelo sistema)
     assert client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-21"}).status_code == 200
+
+
+def test_desfazer_do_espelho_recebe_o_id_do_registro_e_nao_desfaz_o_que_outra_pessoa_fez_no_meio(client_admin, ambiente_api):
+    # o Desfazer chegou ao servidor e a resposta se perdeu; outra pessoa registra o envio certo; a tela tenta de novo
+    eid, _ = _pronto(client_admin, ambiente_api)
+    registrar = lambda dia: client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": dia}).json()["envio_auditoria_id"]
+    desfazer = lambda ev: client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer", json={"envio_auditoria_id": ev})
+    errado = registrar("2026-10-20")
+    assert desfazer(errado).status_code == 200
+    r = desfazer(errado)
+    assert r.status_code == 409 and "já foi desfeito" in r.json()["detail"]
+    certo = registrar("2026-10-21")
+    assert certo > errado
+    r = desfazer(errado)
+    assert r.status_code == 409 and "Outro envio por fora deste espelho" in r.json()["detail"]
+    assert _externo(eid)[0][0] == "2026-10-21"
+    assert desfazer(certo).status_code == 200 and _externo(eid)[0][0] is None
 
 
 def test_dois_desfazer_do_envio_do_espelho_simultaneos_dao_um_200_e_um_409(client_admin, ambiente_api):

@@ -10,7 +10,8 @@ Externo: o envio que a pessoa fez por fora e registrou depois: a nota ao orgao (
 com as medicoes e a data informada; as colunas `medicoes.envio_externo_*` guardam o mesmo), o espelho
 (`espelhos.envio_externo_*`), a planilha e carta (`medicao.planilha_envio` com origem externo, sem o registro
 desfeito), os documentos assinados (`medicao_assinados_envios` com origem externo) e as cartas da obra (o pleito com
-`envio_externo_*` e `cartas_externas`, sem a removida). `numero_protocolo` e' o processo no orgao; `numero_oficio`, o nosso.
+`envio_externo_*` e `cartas_externas`, sem a removida). Tambem o e-mail do sistema que ficou retido e a pessoa achou nos
+Enviados (`envio.encerrar`), que nao tem linha em `envios`. `numero_protocolo` e' o processo no orgao; `numero_oficio`, o nosso.
 
 Nao enviado (`falhas_envio`, docs/adr/0029): o e-mail que com certeza nao saiu e ainda nao se resolveu, com `falha`
 (`{motivo, texto, tentativas, primeira_em}`; `texto` e' o motivo como a tela o mostra). Vem primeiro e em qualquer
@@ -25,8 +26,8 @@ import datetime
 import json
 import re
 
-from app import (cartas_externas, cobranca_certidoes, copia_dono_envio, correio, falhas_envio, graph, medicao_planilhas, medicoes, nome_obra, pleitos,
-                 tempo)
+from app import (cartas_externas, cobranca_certidoes, copia_dono_envio, correio, envio_reserva, falhas_envio, graph, medicao_planilhas, medicoes,
+                 nome_obra, pleitos, tempo)
 
 # O motivo do e-mail que nao saiu, na frase da tela: o texto tecnico fica em `envios_falhos` e no log
 RECUSOU_A_CONTA, RECONECTAR = "A Microsoft recusou a conta de quem envia", "reconectar"
@@ -49,6 +50,10 @@ TIPOS = [("planilha", "Planilha e carta"), ("espelho", "Espelho ao faturamento")
          ("assinados", "Documentos assinados"), ("carta", "Carta da obra"),
          ("certidao", "Cobrança de certidão"), ("alerta", "Alerta de segurança"),
          ("dono", "Cópia de segurança por e-mail"), ("teste", "Teste de envio"), ("outro", "Outro envio")]
+# O tipo do e-mail retido que se encerrou, pela reserva dele (`envio_reserva.TABELAS`). A versao da planilha/carta fica de
+# fora: o encerramento dela grava o evento do envio (`planilha_envio.encerrar_versao`), que ja' entra na lista
+_ENCERRADO = {"medicao_complemento_envios": "planilha_complemento", "medicao_resposta_pedido_envios": "resposta_pedido",
+              "espelho": "espelho", "copia_dono_envio": "copia_dono"}
 PERIODOS = {"30": 30, "7": 7, "todo": None}
 _ALERTA = {"alerta": "Alerta", "resumo": "Resumo diário", "marco": "Marco"}
 
@@ -188,15 +193,17 @@ def _externos(conn, desde: str | None, obras: _Obras) -> list[dict]:
                          _medicoes_de(conn, d.get("medicoes") or []), observacao=d.get("observacao"),
                          numero_protocolo=d.get("numero_processo"), numero_oficio=d.get("numero_oficio"),
                          arquivo=bool(d.get("eml"))))
+    def do_espelho(espelho_id) -> list[dict]:
+        return [_medicao(m) for m in conn.execute(
+            "SELECT m.id, m.contrato_id, m.numero, m.tipo, m.competencia FROM espelho_medicoes em JOIN medicoes m "
+            "ON m.id=em.medicao_id WHERE em.espelho_id=? ORDER BY m.tipo='reajuste', m.numero", (espelho_id,))]
+
     for r in conn.execute("SELECT e.id, e.contrato_id, e.envio_externo_em, e.envio_externo_observacao, "
                           "e.envio_externo_registrado_em, u.nome FROM espelhos e LEFT JOIN usuarios u "
                           "ON u.id=e.envio_externo_por WHERE e.envio_externo_em IS NOT NULL "
                           "AND COALESCE(e.envio_externo_registrado_em, '') >= ? ORDER BY e.id", (corte,)):
-        ms = [_medicao(m) for m in conn.execute(
-            "SELECT m.id, m.contrato_id, m.numero, m.tipo, m.competencia FROM espelho_medicoes em JOIN medicoes m "
-            "ON m.id=em.medicao_id WHERE em.espelho_id=? ORDER BY m.tipo='reajuste', m.numero", (r["id"],))]
         out.append(linha(f"xe{r['id']}", "espelho", "espelho", r["envio_externo_em"], r["envio_externo_registrado_em"],
-                         r["nome"], ms, cid=r["contrato_id"], observacao=r["envio_externo_observacao"]))
+                         r["nome"], do_espelho(r["id"]), cid=r["contrato_id"], observacao=r["envio_externo_observacao"]))
     planilhas = conn.execute("SELECT a.id, a.entidade_id, a.depois, a.criado_em, u.nome FROM audit_log a LEFT JOIN usuarios u "
                              "ON u.id=a.usuario_id WHERE a.acao=? AND a.criado_em >= ? ORDER BY a.id",
                              (medicao_planilhas.ENVIO, corte)).fetchall()
@@ -231,6 +238,21 @@ def _externos(conn, desde: str | None, obras: _Obras) -> list[dict]:
                          cid=r["contrato_id"], assunto=assunto,
                          meio_externo=pleitos.ROTULO_MEIO.get(r["meio"], r["meio"]), numero_protocolo=r["protocolo"],
                          numero_oficio=r["numero_oficio"], arquivo=bool(r["arquivo"])))
+    for r in conn.execute("SELECT a.id, a.entidade, a.entidade_id, a.antes, a.depois, a.criado_em, u.nome, q.nome AS de "
+                          "FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
+                          "LEFT JOIN usuarios q ON q.id=json_extract(a.antes, '$.reservado_por') "
+                          "WHERE a.acao=? AND a.criado_em >= ? ORDER BY a.id", (envio_reserva.ACAO_ENCERRAR, corte)):
+        antes, d = medicoes._json_dict(r["antes"]) or {}, medicoes._json_dict(r["depois"]) or {}
+        codigo = _ENCERRADO.get(d.get("tabela") or r["entidade"])
+        if codigo is None:
+            continue
+        ms = (_medicoes_de(conn, [r["entidade_id"]]) if r["entidade"] == "medicao"
+              else do_espelho(r["entidade_id"]) if codigo == "espelho" else [])
+        # o e-mail e' do dia em que o envio comecou, como na versao encerrada da planilha/carta
+        dia = tempo.para_local(datetime.datetime.fromisoformat(antes["reservado_em"])).date().isoformat()
+        out.append(linha(f"xr{r['id']}", GRUPO[codigo], codigo, dia, r["criado_em"], r["nome"], ms, meio_externo="E-mail",
+                         assunto=f"{d.get('arquivo')}, parte {d.get('parte')} de {d.get('partes')}" if codigo == "copia_dono" else None,
+                         observacao=f"Consta nos Enviados de {r['de']}" if r["de"] else "Consta nos Enviados"))
     return out
 
 

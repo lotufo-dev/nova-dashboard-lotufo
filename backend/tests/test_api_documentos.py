@@ -833,6 +833,58 @@ def test_mesmo_pdf_de_certidao_cujo_arquivo_sumiu_volta_para_a_pasta(client_admi
     assert client_admin.post("/api/documentos/anexar", files=_arq("a.pdf"), data=dados).status_code == 409   # com o arquivo la', repetida
 
 
+@pytest.mark.parametrize("como", ["corrigida a mao", "digitada"])
+def test_pdf_que_sumiu_volta_mesmo_quando_o_lido_agora_e_outro(client_admin, monkeypatch, como):
+    """Alguem corrigiu a leitura, ou digitou outra data, e o arquivo sumiu da pasta: anexar o mesmo PDF era recusado como
+    ja' cadastrado, e so' voltava quem repetisse os dados iguaizinhos. Ele volta para a certidao que ja' vale, com os dados
+    dela, e a resposta diz isso."""
+    from app import arquivos
+    if como == "corrigida a mao":
+        _texto(monkeypatch, "trabalhista-alfa")
+        guardada = {"entidade_id": "1", "tipo": "trabalhista", "emissao": "2026-06-24", "validade": "2026-12-21",
+                    "natureza": "positiva_efeito_negativa", "corrigido": "1"}
+        agora = {}                                               # a leitura do PDF diz negativa
+    else:
+        _texto(monkeypatch, "")
+        guardada = {"entidade_id": "1", "tipo": "fgts", "emissao": "2026-09-01", "validade": "2026-10-01", "natureza": "negativa"}
+        agora = {**guardada, "validade": "2026-09-30"}
+    salva = client_admin.post("/api/documentos/anexar", files=_arq("a.pdf"), data=guardada)
+    assert salva.status_code == 201, salva.text
+    de_novo = client_admin.post("/api/documentos/anexar", files=_arq("a.pdf"), data=agora)
+    assert de_novo.status_code == 409 and "para mudar os dados, use Corrigir" in de_novo.json()["detail"]
+    _sumir_com_os_pdfs()
+    r = client_admin.post("/api/documentos/anexar", files=_arq("a.pdf"), data=agora)
+    assert r.status_code == 201, r.text
+    assert (r.json()["id"], r.json()["tipo"], r.json()["validade"], r.json()["natureza"], r.json()["leitura"]) == (
+        salva.json()["id"], guardada["tipo"], guardada["validade"], guardada["natureza"], "manual")
+    assert r.json()["arquivo_de_volta"] is True and salva.json()["arquivo_de_volta"] is False
+    assert [p.read_bytes() for p in arquivos.pasta_certidoes().glob("*.pdf")] == [_pdf_com_texto("x")]
+    assert _vigentes() == [(1, salva.json()["id"])]
+    # com o arquivo la', volta a ser a repetida que oferece Corrigir
+    assert client_admin.post("/api/documentos/anexar", files=_arq("a.pdf"), data=agora).status_code == 409
+
+
+def test_pdf_que_sumiu_volta_para_a_outra_empresa_e_a_pergunta_continua(client_admin, monkeypatch):
+    """O mesmo PDF vale em outra empresa: ele volta para la', e a pessoa ainda diz se foi engano ou se vale nas duas."""
+    from app import arquivos
+    _beta()
+    _texto(monkeypatch, "")
+    dados = {"entidade_id": "2", "tipo": "fgts", "emissao": "2026-09-01", "validade": "2026-10-01", "natureza": "negativa"}
+    salva = client_admin.post("/api/documentos/anexar", files=_arq("a.pdf"), data=dados)
+    assert salva.status_code == 201, salva.text
+    _sumir_com_os_pdfs()
+    na_outra = {**dados, "entidade_id": "1"}
+    r = client_admin.post("/api/documentos/anexar", files=_arq("a.pdf"), data=na_outra)
+    assert r.status_code == 409 and r.json()["detail"] == (
+        "Este PDF já está cadastrado como certidão vigente de Beta (FGTS). Se foi engano, use Corrigir para tirá-lo de lá; se ele "
+        "traz as duas certidões, use Salvar nas duas. O arquivo não estava mais na pasta do sistema e foi guardado de novo")
+    assert len(list(arquivos.pasta_certidoes().glob("*.pdf"))) == 1
+    assert _vigentes() == [(2, salva.json()["id"])]
+    assert "guardado de novo" not in client_admin.post("/api/documentos/anexar", files=_arq("a.pdf"), data=na_outra).json()["detail"]
+    r = client_admin.post("/api/documentos/anexar", files=_arq("a.pdf"), data={**na_outra, "nas_duas": "1"})
+    assert r.status_code == 201 and len(_vigentes()) == 2, r.text
+
+
 def test_certidao_lida_cujo_arquivo_sumiu_aceita_trocar_por_outro_pdf(client_admin, monkeypatch):
     _texto(monkeypatch, "trabalhista-alfa")
     antiga = client_admin.post("/api/documentos/anexar", files=_arq("antiga.pdf")).json()["id"]

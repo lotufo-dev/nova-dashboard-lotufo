@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { desfazerRegistro } from "./desfazerRegistro";
 import type { ComQuem } from "./filaMedicoes";
 import type { AtoDaLista, LinhaDaLista, LinhaDoMes, ListaMedicoes, Mes, SigaDaLinha, TomDaParada } from "./listaMedicoes";
 import type { Usuario } from "./Login";
@@ -115,6 +116,18 @@ const celulas = (tabela: HTMLElement, nome: string) => within(linhaDa(tabela, no
 describe("Medições: a Fila no kit, por responsável (#925)", () => {
   beforeEach(() => { responder(); });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+
+  it("o registro do envio desfeito pela mensagem do canto volta a medição ao passo dela, sem recarregar a página", async () => {
+    const tabela = await abrir();
+    expect(texto(celulas(tabela, "Ponte Mu")[0])).toContain("Notas");
+    const [lotufo, faturamento, orgao] = LISTA.grupos;
+    responder({ grupos: [{ ...lotufo, linhas: [...lotufo.linhas, linha(7, "Ponte Mu", 3, 0, 10000000, 10000000)] },
+      { ...faturamento, linhas: faturamento.linhas.filter(l => l.contrato_id !== 7) }, orgao] });
+    await act(() => desfazerRegistro({ medicaoId: 70, oQue: "o registro do envio", onde: "Ponte Mu, 7ª medição", ate: Date.now() + 55_000,
+      pedir: async () => ({}), jaDesfeito: async () => true, feito: { titulo: "Registro do envio desfeito." }, mostrar: () => {},
+      aoDesfazer: () => false, aoFalhar: () => false }));
+    await waitFor(() => expect(texto(celulas(tabela, "Ponte Mu")[0])).toContain("Espelhos"));
+  });
 
   it("abre com o título, as três vistas com a contagem na Fila, as colunas e os grupos por responsável", async () => {
     const tabela = await abrir();

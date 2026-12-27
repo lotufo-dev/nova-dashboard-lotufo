@@ -12,6 +12,9 @@
 @media (max-width: 1279px) { .lc-faixa { top: 80px; } }
 @media (max-width: 639px) { .lc-faixa { top: 76px; } }
 
+/* a recusa que vem para a vista no alto da pagina: abaixo da barra do topo, que fica presa */
+.lc-recusa-alto { scroll-margin: 96px 0; }
+
 /* a linha que sai da fila enquanto a decisao grava */
 .lc-pagina .k-tabela__linha[data-estado~="saindo"] > * { opacity: 0.45; }
 

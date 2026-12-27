@@ -279,12 +279,16 @@ def comando_da_analise(conn, certame_id: int) -> dict:
         return {**_comando(c), "sessao": sessao_de_analise(conn)}
 
 
-def analisar(conn, usuario_id: int, certame_id: int) -> dict:
+def analisar(conn, usuario_id: int, certame_id: int, atual: str | None = None) -> dict:
     """"Copiar e por em analise" (decisao 1 do dono, 03/12/2026): favorita, se ainda nao e'; sem etapa de dossie, poe
     em "Em analise"; devolve o comando e o que valia antes (`favoritou`, `etapa_antes`), para o Desfazer. A analise em
-    si acontece fora da dashboard."""
+    si acontece fora da dashboard. `atual`: a etapa que a tela mostrava ("" quando ainda nao era favorita). A etapa que
+    outra janela marcou depois (Proposta enviada, uma final) fica, e isto e' recusado, como em `mudar_etapa`; a de quem
+    so' acabou de favoritar segue para a analise."""
     with db.mutacao(conn):
         _exigir_corte(conn)
+        if atual and atual not in licitacoes.ROTULO_ETAPA:
+            raise ForaDaLista(ETAPA_INVALIDA)
         c = _certame(conn, certame_id)
         do_dossie = _etapa_do_dossie(c)
         fav = _favorita(conn, c["chave"])
@@ -293,6 +297,9 @@ def analisar(conn, usuario_id: int, certame_id: int) -> dict:
         # a descartada nao vira favorita pela analise: o Desfazer nao devolveria o descarte
         if favoritou and _descarte(conn, c["chave"]) is not None:
             raise Recusa(DESCARTADA_NAO_SE_ANALISA)
+        valendo = etapa_antes or licitacoes.ETAPA_PADRAO
+        if atual is not None and not do_dossie and valendo not in (atual, licitacoes.ETAPA_PADRAO, ETAPA_DA_ANALISE):
+            raise Recusa(ETAPA_MUDOU.format(licitacoes.ROTULO_ETAPA[valendo]))
         if favoritou:
             _criar_favorita(conn, usuario_id, c, None if do_dossie else ETAPA_DA_ANALISE)
             fav = _favorita(conn, c["chave"])

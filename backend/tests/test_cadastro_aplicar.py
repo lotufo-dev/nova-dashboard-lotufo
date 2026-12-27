@@ -3394,6 +3394,22 @@ def test_termo_misto_lancado_de_novo_com_a_natureza_certa_sai_uma_vez_quando_o_v
     assert (termo["natureza"], termo["delta_valor_centavos"], termo["nova_execucao_fim"]) == (certa, 5_01, "2027-03-30")
 
 
+@pytest.mark.parametrize("ordem", [1, -1])
+def test_prazo_e_reajuste_do_mesmo_termo_ja_aplicados_saem_uma_vez_com_o_corrige_no_de_prazo(conn, ordem):
+    """So' o reajuste traz valor, e nao ha' valor errado a anular: a saida que o aviso do cadastro da' e' o `corrige` no termo
+    so' de prazo, que entra mesmo depois de aplicado. O valor do contrato nao muda."""
+    prazo = {**PRAZO_1, "chave": "ta-1-p", "corrige": None, "data": MISTO_1["data"], "nova_execucao_fim": "2027-03-30",
+             "nova_vigencia_fim": "2027-06-28"}
+    par = [prazo, {**MISTO_1, "chave": "ta-1-r", "natureza": "reajuste"}][::ordem]
+    cadastro_aplicar.aplicar(conn, 1, _inst(par))
+    valor = contratos_mod.vigente(conn, 1)["valor_vigente_centavos"]
+    assert len(_carta(conn)) == 2
+    cadastro_aplicar.aplicar(conn, 1, _inst([{**i, "corrige": "ta-1-r"} if i["chave"] == "ta-1-p" else i for i in par]))
+    assert _carta(conn) == ["O 1º termo aditivo n.º 019/2024/01/01 foi assinado em 10/07/2026, com término da execução em "
+                            "30/03/2027 e da vigência em 28/06/2027."]
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == valor
+
+
 def test_termo_misto_lancado_sem_corrige_com_a_data_errada_tem_saida(conn):
     errado = {**MISTO_1, "data": "2026-09-10", "nova_execucao_fim": "2028-03-30", "nova_vigencia_fim": "2028-06-28"}
     certo = {**MISTO_1, "chave": "ta-1-ret", "delta_valor_centavos": 5_01}

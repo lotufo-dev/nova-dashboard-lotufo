@@ -1,6 +1,7 @@
 import { secaoDoAto } from "./filaMedicoes";
 import { useCallback, useEffect, useState } from "react";
 import { api, mensagemDeErro } from "./api";
+import { useAoDesfazerDeFora } from "./desfazerRegistro";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import {
@@ -57,6 +58,8 @@ export function useLeitura<T>(url: string | null) {
   }, [url, vez]);
   // a leitura que falhou recomeca do zero: os dados de outra competencia nao voltam enquanto a nova nao chega
   const tentar = useCallback(() => { setErro(""); setDados(null); setVez(v => v + 1); }, []);
+  // o registro do envio desfeito pela mensagem do canto volta a medicao de passo: a lista na tela le de novo
+  useAoDesfazerDeFora(medicaoId => { if (medicaoId !== null) setVez(v => v + 1); });
   return { dados, erro, lendo, tentar };
 }
 

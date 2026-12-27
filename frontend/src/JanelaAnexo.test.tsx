@@ -203,6 +203,18 @@ it("o mesmo PDF já vigente (409 'use Corrigir'): a ficha oferece Corrigir, que 
   expect(ultimoEnvio()[1].get("corrigido")).toBe("1");
 });
 
+it("o PDF que tinha sumido da pasta volta para a certidão já salva: a ficha mostra os dados dela e diz que não mudaram", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: true, leitura: LIDA })
+    .mockResolvedValueOnce({ id: 3, leitura: "manual", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2026-12-20", arquivo_de_volta: true });
+  render(<Teste />);
+  anexar(pdf("cndt.pdf"));
+  const c = await waitFor(() => { const f = ficha("cndt.pdf"); within(f).getByText("Confira"); return f; });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  expect((await within(c).findByText(/^Salva:/)).textContent).toBe("Salva: Construtora Alfa Ltda · Trabalhista (CNDT) · válida até "
+    + "20/12/2026 · informada manualmente. O arquivo voltou para a certidão que já estava salva, e os dados dela não mudaram");
+});
+
 it("o PDF sem texto digitado antes (409 'use Corrigir'): Corrigir volta aos campos digitados e manda corrigido=1", async () => {
   vi.mocked(apiForm)
     .mockResolvedValueOnce({ ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." })

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from app import (anexos_fora, arquivos, espelho_fora, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph, medicoes,
                  notas)
 from app.api_auth import conexao
-from app.api_medicoes import COMPETENCIA, ID, MAX_INT64, _contrato_existe, _medicao_existe, peca_validada
+from app.api_medicoes import COMPETENCIA, ID, MAX_INT64, DesfazerEnvioIn, _contrato_existe, _medicao_existe, peca_validada
 from app.permissoes import exigir
 
 router = APIRouter()
@@ -182,13 +182,15 @@ def envio_externo(espelho_id: ID, dados: EnvioExternoIn, usuario: dict = Depends
 
 
 @router.post("/api/espelhos/{espelho_id}/envio-externo/desfazer")
-def desfazer_envio_externo(espelho_id: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+def desfazer_envio_externo(espelho_id: ID, dados: DesfazerEnvioIn | None = None,
+                           usuario: dict = Depends(exigir("editar_cadastros")),
                            conn: sqlite3.Connection = Depends(conexao)):
     """O "Desfazer" (15 s na tela) do "Já enviei por fora": ate' 60 s, de quem registrou ou do administrador, sem nada
     depois (`espelhos.desfazer_envio_externo`). 403 de outro usuario, 409 do que nao se desfaz mais, 422 do resto."""
     from app.api_medicoes import desfazer_http
     _espelho(conn, espelho_id)
-    return desfazer_http(conn, lambda: espelhos.desfazer_envio_externo(conn, usuario, espelho_id))
+    envio_id = dados.envio_auditoria_id if dados else None
+    return desfazer_http(conn, lambda: espelhos.desfazer_envio_externo(conn, usuario, espelho_id, envio_id))
 
 
 # --- documentos locais da medicao (evidencia do orgao, spec §3 passo 1) ----------------------

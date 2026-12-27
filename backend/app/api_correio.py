@@ -112,8 +112,9 @@ def _acompanhar(usuario_id: int, cfg: dict, device_code: str, intervalo: int, ex
         if r != "pendente":
             if r == "ok":                # a conexao nova desfaz a recusa da antiga (docs/adr/0029)
                 falhas_envio.limpar_recusa_sem_conexao(usuario_id)
-                _auditar_conexao(usuario_id)
             _gravar(usuario_id, device_code, {"estado": r, "user_code": None, "verification_uri": None})
+            if r == "ok":                # depois de a tela saber: a Microsoft pode demorar a dizer de quem e' a conta
+                _auditar_conexao(usuario_id)
             return
     _gravar(usuario_id, device_code, {"estado": "expirado", "user_code": None, "verification_uri": None})
 

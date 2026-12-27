@@ -80,6 +80,13 @@ describe("celular", () => {
     expect(linha).toMatch(/grid-template-columns:[^;]*minmax\(calc\(var\(--alvo-minimo\) \* 2\.5\), max-content\)/);
   });
 
+  it("Processo do SIGA: o aviso do copiar o nº ancora no título, e não no botão, que no celular fica perto da beira", () => {
+    const estreita = blocoMedia(ler("ta-processo.css"), 767);
+    expect(estreita).toMatch(/\.k-titulo-pagina:has\(> \.processo-copiar\)\s*\{[^}]*position:\s*relative/);
+    expect(estreita).toMatch(/\.k-dica\.processo-copiar\s*\{[^}]*position:\s*static/);
+    expect(estreita).toMatch(/\.processo-copiar > \.k-dica__texto\s*\{[^}]*left:\s*0;[^}]*transform:\s*none/);
+  });
+
   it("alvos de toque: os atalhos do contratante em Obras e o link da medição no Mês têm 24 px ou mais", () => {
     const obras = blocoMedia(ler("ta-obras.css").slice(ler("ta-obras.css").indexOf(".ob-farol-estreito { display: none; }")), 767);
     expect(obras).toMatch(/\.ob-grupo__links \.k-link\s*\{[^}]*padding-block:\s*6px/);

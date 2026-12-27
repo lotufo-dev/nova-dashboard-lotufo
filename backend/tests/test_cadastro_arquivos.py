@@ -1851,6 +1851,29 @@ def test_dois_lancamentos_do_mesmo_termo_com_naturezas_diferentes_e_prazo_avisam
     assert avisos(ta, so_valor) == []
 
 
+def test_prazo_e_reajuste_do_mesmo_termo_so_falam_em_dois_valores_quando_os_dois_trazem_valor(tmp_path):
+    """O aditivo de prazo e o reajuste com o mesmo numero, data e prazo: so' um tem valor, e o aviso mandava anula'-lo."""
+    prazo = {"chave": "ta-02", "tipo": "aditivo_prazo", "data": "2026-10-05", "numero": "TA 2", "nova_vigencia_fim": "2027-06-30"}
+    reajuste = {**prazo, "chave": "ta-02-r", "tipo": "aditivo_misto", "natureza": "reajuste", "delta_valor": "5.000,01"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "ta-02" in a]
+    for par in ([prazo, reajuste], [reajuste, prazo]):
+        (aviso,) = avisos(*par)
+        assert aviso == (f"MT-402: {par[0]['chave']} e {par[1]['chave']} têm o mesmo número, a mesma data e prazo, com naturezas "
+                         "diferentes: saem duas vezes na carta. Se um corrige o outro, diga em `corrige`; no termo só de prazo, o "
+                         "campo entra mesmo depois de aplicado")
+    assert avisos({**prazo, "corrige": "ta-02-r"}, reajuste) == []                    # a saida que ele da'
+    acrescimo = {**reajuste, "chave": "ta-02-e", "natureza": "execucao"}
+    (aviso,) = avisos(acrescimo, reajuste)
+    assert "saem duas vezes na carta e os dois valores contam" in aviso and "delta_valor: 0,00" in aviso
+    # o valor de um deles ja' corrigido por outro lancamento: continuam contando dois
+    menor = {"chave": "ta-02-v", "tipo": "aditivo_valor", "data": "2026-10-05", "numero": "TA 2", "corrige": "ta-02-e",
+             "delta_valor": "500,01", "natureza": "execucao"}
+    (aviso,) = avisos(acrescimo, reajuste, menor)
+    assert "os dois valores contam" in aviso
+
+
 @pytest.mark.parametrize("inteira", [True, False])
 def test_correcao_sem_a_data_de_assinatura_e_recusada_com_os_outros_erros_do_arquivo(tmp_path, inteira):
     ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",

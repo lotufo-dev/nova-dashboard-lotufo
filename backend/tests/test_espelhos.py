@@ -1278,7 +1278,7 @@ def test_registro_por_fora_leva_a_espelho_enviado_sem_email_e_fica_na_linha_do_t
     eid = espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 12_345_67})
     mid = _mid(conn, eid, "execucao")
     r = espelhos.registrar_envio_externo(conn, u["id"], eid, "2026-02-10", "  pelo Outlook, ao faturamento  ")
-    assert r == {"espelho_id": eid, "enviado_em": "2026-02-10", "desfaz": True}
+    assert r == {"espelho_id": eid, "enviado_em": "2026-02-10", "envio_auditoria_id": r["envio_auditoria_id"], "desfaz": True}
     assert medicoes.detalhe(conn, mid)["estado"] == "espelho_enviado"
     assert _externo(conn, eid) == ("2026-02-10", "pelo Outlook, ao faturamento", u["id"], None, None)
     d = espelhos.detalhe(conn, eid)

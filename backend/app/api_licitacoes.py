@@ -164,10 +164,14 @@ def comando_da_analise(certame_id: ID, usuario: dict = Depends(exigir(EDITAR_LIC
         raise HTTPException(404, str(e)) from None
 
 
+class AnaliseIn(BaseModel):
+    atual: str | None = Field(default=None, max_length=30)    # a etapa que a tela mostrava; "" quando nao era favorita
+
+
 @router.post("/api/licitacoes/{certame_id}/analise")
-def analisar(certame_id: ID, usuario: dict = Depends(exigir(EDITAR_LICITACOES)),
+def analisar(certame_id: ID, dados: AnaliseIn | None = None, usuario: dict = Depends(exigir(EDITAR_LICITACOES)),
              conn: sqlite3.Connection = Depends(conexao)):
-    return {"id": certame_id, **_decidir(licitacoes_decisoes.analisar, conn, usuario, certame_id)}
+    return {"id": certame_id, **_decidir(licitacoes_decisoes.analisar, conn, usuario, certame_id, dados.atual if dados else None)}
 
 
 class DesfazerAnaliseIn(BaseModel):

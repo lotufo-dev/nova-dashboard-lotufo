@@ -41,8 +41,9 @@ Decidimos seis coisas.
    antes da troca saiu com o antigo.
 6. **Envios é a lista de tudo o que saiu em nome da empresa** (`GET /api/admin/envios`, `registro_envios.py`): os
    e-mails do sistema (`envios`, com anexos e medições), a cobrança de certidões (uma linha por rodada), os alertas de
-   segurança, a cópia de segurança por e-mail (as partes juntas) e os envios externos registrados (as colunas
-   `envio_externo_*` e os registros de planilha e assinados). Os últimos 30 dias por padrão. O e-mail de teste
+   segurança, a cópia de segurança por e-mail (as partes juntas), os envios externos registrados (as colunas
+   `envio_externo_*` e os registros de planilha e assinados) e o e-mail retido que a pessoa achou nos Enviados
+   (`envio.encerrar`). Os últimos 30 dias por padrão. O e-mail de teste
    redirecionado (`DASH_EMAIL_TESTE`) leva "teste, foi para <endereço>", lido da auditoria `correio.envio`, para não
    parecer que foi ao destinatário real.
 

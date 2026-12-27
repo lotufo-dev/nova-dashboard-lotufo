@@ -1,9 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ESPERA_ENTRE_REMOCOES, useUmaPorVez } from "./umaPorVez";
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 function Lista() {
   const [itens, setItens] = useState(["a", "b", "c"]);
@@ -11,19 +11,27 @@ function Lista() {
   return <>{itens.map(i => <button key={i} type="button" onClick={() => umaPorVez(() => setItens(l => l.filter(x => x !== i)))}>{i}</button>)}</>;
 }
 
+let agora = 1000;
+const primeiro = () => screen.getAllByRole("button")[0];
+const lista = () => screen.queryAllByRole("button").map(b => b.textContent).join("");
+/** Clica no X que está no alto, `depois` ms depois do clique anterior. */
+const clicar = (depois = 0) => { agora += depois; fireEvent.click(primeiro()); };
+beforeEach(() => { agora = 1000; vi.spyOn(performance, "now").mockImplementation(() => agora); });
+
 it("o segundo clique, que cai na linha de baixo, não a remove; depois da espera, remove", () => {
-  let agora = 1000;
-  vi.spyOn(performance, "now").mockImplementation(() => agora);
   render(<Lista />);
-  const primeiro = () => screen.getAllByRole("button")[0];
-  const lista = () => screen.queryAllByRole("button").map(b => b.textContent).join("");
-  fireEvent.click(primeiro());
-  for (const espera of [200, ESPERA_ENTRE_REMOCOES - 1]) {        // a espera conta do ultimo clique
-    agora += espera;
-    fireEvent.click(primeiro());
-    expect(lista()).toBe("bc");
-  }
-  agora += ESPERA_ENTRE_REMOCOES;
-  fireEvent.click(primeiro());
+  clicar();
+  clicar(200);
+  expect(lista()).toBe("bc");
+  clicar(ESPERA_ENTRE_REMOCOES - 201);        // 599 ms depois da remoção
+  expect(lista()).toBe("bc");
+  clicar(1);
   expect(lista()).toBe("c");
+});
+
+it("a espera conta da última remoção, e não do último clique: quem limpa vários em seguida não para no primeiro", () => {
+  render(<Lista />);
+  clicar();
+  for (let i = 0; i < 4; i++) clicar(500);      // um clique a cada meio segundo, no mesmo lugar
+  expect(lista()).toBe("");
 });

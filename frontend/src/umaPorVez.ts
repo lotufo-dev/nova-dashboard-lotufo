@@ -5,14 +5,15 @@ import { useRef } from "react";
 // lento que o sistema aceita (meio segundo).
 export const ESPERA_ENTRE_REMOCOES = 600;
 
-/** Guarda para o "remover" de uma lista: `umaPorVez(() => tirar(i))` age no primeiro clique e ignora os que vem logo atras,
- *  contados do ultimo clique. Uma guarda por lista, e nao por linha: quem recebe o segundo clique e' outra linha. */
+/** Guarda para o "remover" de uma lista: `umaPorVez(() => tirar(i))` age no primeiro clique e ignora os que vem logo atras.
+ *  A espera conta da ultima remocao, e nao do ultimo clique: quem limpa varios em seguida, um clique a cada meio segundo,
+ *  nao pode ficar parado no primeiro. Uma guarda por lista, e nao por linha: quem recebe o segundo clique e' outra linha. */
 export function useUmaPorVez(espera = ESPERA_ENTRE_REMOCOES): (acao: () => void) => void {
-  const ultimo = useRef(-Infinity);
+  const ultima = useRef(-Infinity);
   return acao => {
     const agora = performance.now();
-    const cedo = agora - ultimo.current < espera;
-    ultimo.current = agora;
-    if (!cedo) acao();
+    if (agora - ultima.current < espera) return;
+    ultima.current = agora;
+    acao();
   };
 }

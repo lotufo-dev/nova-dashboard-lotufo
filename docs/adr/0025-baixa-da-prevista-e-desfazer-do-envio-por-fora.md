@@ -54,9 +54,9 @@ garante nada. Por isso a mensagem do registro leva também um prazo no relógio 
 registro, 5 s antes dos 60 do servidor): nele o Desfazer sai, mesmo com a contagem parada, e quem volta à aba depois
 do prazo não clica para receber recusa. Pela tela, ninguém desfaz depois de 55 s.
 
-O desfazer da planilha/carta manda de volta o id do evento do envio que o registro devolveu
-(`envio_auditoria_id`): se outra pessoa registrou outro envio da mesma medição no meio, o servidor recusa (409) em vez
-de desfazer o envio dela. A evidência `.eml` que o registro gravou sai junto (a linha; o arquivo, só se nenhuma outra
+O desfazer da planilha/carta e o do espelho mandam de volta o id do evento do envio que o registro devolveu
+(`envio_auditoria_id`): se outra pessoa registrou outro envio da mesma medição (ou do mesmo espelho) no meio, o servidor
+recusa (409) em vez de desfazer o envio dela. A evidência `.eml` que o registro gravou sai junto (a linha; o arquivo, só se nenhuma outra
 linha o cita).
 
 O desfazer só vale para quem registrou (ou o administrador) e só se nada aconteceu depois do registro (403 de outra
@@ -65,7 +65,10 @@ apaga da auditoria.
 
 A falha do desfazer aparece no passo, e não na mensagem flutuante, enquanto o passo (ou a página dele) está na tela. Se a
 pessoa já foi para outra página, ela aparece numa mensagem no canto, que diz de qual obra e medição (ou de qual anexo e
-ofício) se trata e fica até ser fechada: o silêncio seria entendido como feito (26/12/2026).
+ofício) se trata e fica até ser fechada: o silêncio seria entendido como feito (26/12/2026). O mesmo com uma janela aberta
+por cima do passo: no alto da página a falha ficaria atrás dela e sumiria quando a janela fechasse.
+
+O clique já diz "Desfazendo…" no canto, até a resposta chegar.
 
 O desfazer aceito com o passo já fechado só faz a página daquela medição ler de novo, sem apagar o que se digita nela. A
 página de outra medição fica como está: a pessoa pode estar preenchendo a medição certa (26/12/2026).
