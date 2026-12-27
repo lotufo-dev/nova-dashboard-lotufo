@@ -993,13 +993,13 @@ def pacote(conn, medicao_id: int, numero_oficio: str = "", hoje: datetime.date |
     return f"Pacote - {_base(c, m, v['versao'])}.zip", buf.getvalue()
 
 
-def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:
+def _conferir_anexos(conferidos: list[dict], atuais: list[dict],
+                     e_agora: str = "abra a prévia de novo para conferir o que vai no e-mail") -> None:
     """Nome, tamanho e conteudo (sha256): a peca trocada por outra de mesmo nome e tamanho tambem recusa (gate Sol S5)."""
     def chave(lista):
         return sorted((a["nome"], a["tamanho"], a["sha256"]) for a in lista)
     if chave(conferidos) != chave(atuais):
-        raise AnexosMudaram("Os anexos mudaram depois da prévia: abra a prévia de novo para conferir o que vai no "
-                            "e-mail")
+        raise AnexosMudaram(f"Os anexos mudaram depois da prévia: {e_agora}")
 
 
 # --- envio -----------------------------------------------------------------------------------------

@@ -1123,6 +1123,9 @@ def _html(corpo: str) -> str:
     return "".join(f"<p>{escape(par).replace(chr(10), '<br>')}</p>" for par in corpo.strip().split("\n\n"))
 
 
+CONFIRA_A_PREVIA = "confira a prévia de agora antes de enviar"         # a tela a rele no lugar, com o e-mail escrito
+
+
 def _conferir_pendencias(vistas: list[str], atuais: list[dict]) -> None:
     """A lista de agora tem de ser a que a pessoa viu na previa e, se for o caso, justificou."""
     from app.protocolo import AnexosMudaram
@@ -1130,8 +1133,7 @@ def _conferir_pendencias(vistas: list[str], atuais: list[dict]) -> None:
     if sorted(vistas) == sorted(agora):
         return
     novas = [m for m in agora if m not in vistas]
-    raise AnexosMudaram(f"O que falta neste ofício mudou depois da prévia{f' ({novas[0]})' if novas else ''}: abra a prévia "
-                        "de novo para conferir antes de enviar")
+    raise AnexosMudaram(f"O que falta neste ofício mudou depois da prévia{f' ({novas[0]})' if novas else ''}: {CONFIRA_A_PREVIA}")
 
 
 def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str], assunto: str, corpo: str,
@@ -1161,7 +1163,7 @@ def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str
     if pendencias_previa is not None:
         _conferir_pendencias(pendencias_previa, pv["pendencias"])
     if anexos_previa is not None:
-        planilha_envio._conferir_anexos(anexos_previa, pv["anexos"])
+        planilha_envio._conferir_anexos(anexos_previa, pv["anexos"], CONFIRA_A_PREVIA)
     justificativa = (justificativa or "").strip() or None
     if pv["pendencias"] and len(justificativa or "") < MIN_JUSTIFICATIVA:
         raise ValueError(f"{texto.contar(len(pv['pendencias']), 'pendência', 'pendências')} na prévia: informe a justificativa "
@@ -1199,7 +1201,8 @@ def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str
         if novas:
             raise ValueError(f"{novas[0]}: a prévia mudou enquanto se preparava o envio e nada foi enviado; "
                              "confira de novo")
-        planilha_envio._conferir_anexos(pv["anexos"], pv_reservado["anexos"])      # trocado antes da reserva, na outra aba
+        # trocado antes da reserva, na outra aba
+        planilha_envio._conferir_anexos(pv["anexos"], pv_reservado["anexos"], CONFIRA_A_PREVIA)
         pv = pv_reservado                       # a auditoria registra as pendencias do que de fato saiu
         marca = {"hoje": hoje.isoformat(), "pendencias": pv["pendencias"], "justificativa": justificativa}
         envio_id = correio.enviar_e_registrar(conn, usuario, _tipo_envio(atual), para,

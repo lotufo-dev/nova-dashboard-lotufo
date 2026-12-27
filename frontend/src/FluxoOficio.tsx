@@ -1,6 +1,6 @@
 import { useRascunho } from "./rascunho";
 import { useEffect, useRef, useState } from "react";
-import { CaixaJustificativa } from "./CaixaAviso";
+import CaixaAviso, { CaixaJustificativa } from "./CaixaAviso";
 import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
 import { AvisoNumeroUsado, cartaMudou, DIAS_FORA, diasValidos, JanelaCorrigirOficio, soAlgarismos } from "./CorrigirOficio";
@@ -43,7 +43,7 @@ export type Pleito = {
   criado_em?: string | null;
   /** o e-mail do sistema que levou a carta; o PDF anexado no registro do envio feito por fora */
   envio_id?: number | null; envio_externo_arquivo?: string | null;
-  /** o conteudo da carta montada e o da assinada: mudaram, a previa aberta nao vale mais */
+  /** o conteudo da carta montada e o da assinada: mudaram, a previa aberta se rele */
   montado_sha256?: string | null; assinado_sha256?: string | null;
   /** o envio ao orgao reservado e nao concluido (preso, ou que saiu sem o registro final) */
   reserva?: EnvioReservadoLido | null;
@@ -220,9 +220,11 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const [motivo, setMotivo] = useState("");
   const [trocarAssinada, setTrocarAssinada] = useState(false);     // a pergunta antes de montar por cima da carta assinada
   const avisar = useMensagem();
-  // a previa e' o retrato do oficio de quando abriu: o que vai no e-mail mudou, fecha, e a pessoa confere a nova
-  const noEmail = [p.montado_sha256, p.assinado_sha256, p.numero_oficio, ...p.anexos.map(a => a.id)].join();
-  useEffect(() => { setPrevia(null); }, [noEmail]);
+  const [relendo, setRelendo] = useState(false);
+  const [previaNova, setPreviaNova] = useState(false);            // a previa aberta se releu: diz que os anexos ou o que falta mudaram
+  const agora = useRef({ montada: p.montado_sha256, previa });
+  agora.current = { montada: p.montado_sha256, previa };
+  const vezDaPrevia = useRef(0);
   // a releitura traz o texto de agora, menos por cima do que se escreveu e nao se montou: ai' o de la' aparece ao lado
   const lido = useRef({ id: p.id, texto: textoLido });
   const [outroTexto, setOutroTexto] = useState(false);
@@ -268,6 +270,34 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
       if (naPagina.current && podeTerFicadoRetido(e)) aoMudar();
     } finally { setAto(null); }
   }
+  /** A previa e' o retrato do oficio de quando abriu: mudou o que vai no e-mail, ela se rele no lugar, e pede a justificativa
+   *  outra vez. O que a pessoa escreveu no e-mail fica (`ComporEmail`, `acompanha`). */
+  async function relerPrevia() {
+    const vez = ++vezDaPrevia.current;
+    setRelendo(true);
+    try {
+      const nova = await api<Previa>(`/api/pleitos/${p.id}/previa`, { method: "POST" });
+      if (vez !== vezDaPrevia.current) return;
+      // a carta dela ainda nao e' a do cartao: ele se rele primeiro, e a previa vai atras
+      if ((nova.carta ?? null) !== (agora.current.montada ?? null)) { aoMudar(); return; }
+      const antes = agora.current.previa;
+      if (!antes) return;
+      setPrevia(aberta => aberta && nova);
+      const oQueVai = (x: Previa) => JSON.stringify([x.anexos, x.pendencias]);
+      if (oQueVai(antes) !== oQueVai(nova)) { setJustificativa(""); setTentou(false); setPreviaNova(true); }
+    } catch (e) {
+      if (vez === vezDaPrevia.current) setRecusada({ ato: "enviar", motivo: `A prévia não se atualizou. ${mensagem(e)}`, reserva: null });
+    } finally { if (vez === vezDaPrevia.current) setRelendo(false); }
+  }
+  const noEmail = [p.montado_sha256, p.assinado_sha256, p.numero_oficio, ...p.anexos.map(a => a.id), ...p.pendencias.map(x => x.mensagem)].join();
+  const reler = useRef(relerPrevia);
+  reler.current = relerPrevia;
+  const lidoNoEmail = useRef(noEmail);
+  useEffect(() => {
+    if (lidoNoEmail.current === noEmail) return;
+    lidoNoEmail.current = noEmail;
+    if (agora.current.previa) void reler.current();
+  }, [noEmail]);
   // resolvido o envio retido: concluido o registro, a previa nao tem mais o que mandar; so' liberado, ela fica com o e-mail escrito
   const avisoRetido = (envio: EnvioReservadoLido, recusa409?: Reserva) => podeEditar && (
     <AvisoEnvioRetido envio={envio} recusa={recusa409} obra={p.rotulo} titulo={p.numero_oficio ?? "ofício sem número"}
@@ -319,7 +349,6 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   });
   const atualizarCurva = () => agir("curva", async () => {
     await api(`/api/pleitos/${p.id}/curva-s`, { method: "POST" });
-    setPrevia(null);
     avisar({ titulo: "Curva S atualizada.", texto: p.numero_oficio ?? undefined });
     aoMudar();
   });
@@ -329,6 +358,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
       aoMudar();
       throw new RecusaDaTela("A carta foi montada de novo em outra tela. Confira o texto de agora e abra a prévia de novo.");
     }
+    vezDaPrevia.current++;
+    setRelendo(false); setPreviaNova(false);
     setPrevia(aberta);
     setJustificativa("");
     setTentou(false);
@@ -338,7 +369,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
       await api(`/api/pleitos/${p.id}/enviar`, { method: "POST", body: JSON.stringify({
         ...m, justificativa: justificativa || null, anexos_previa: previa?.anexos ?? [], pendencias_previa: previa?.pendencias.map(x => x.mensagem) ?? [] }) });
     } catch (e) {
-      if (e instanceof ApiErro && e.corpo?.codigo === "ANEXOS_MUDARAM") { setPrevia(null); aoMudar(); }     // mudou em outra tela
+      if (e instanceof ApiErro && e.corpo?.codigo === "ANEXOS_MUDARAM") { void relerPrevia(); aoMudar(); }     // mudou em outra tela
       if (!(e instanceof ApiErro && e.status === 0)) throw e;
       // a resposta se perdeu no caminho, e o e-mail nao se desfaz: quem diz se ele saiu e' o servidor
       const saiu = await api<Pleito>(`/api/pleitos/${p.id}`).then(x => x.situacao === "enviado", () => false);
@@ -364,6 +395,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   function validarAntes(): boolean {
     setTentou(true);
     if (naoMontada) { setRecusada({ ato: "enviar", motivo: comPontoFinal(naoMontada.mensagem), reserva: null }); return false; }
+    if (!p.nome_documento) { setRecusada({ ato: "enviar", motivo: "Monte a carta antes de enviar.", reserva: null }); return false; }
     if (curvaBloqueia) { setRecusada({ ato: "enviar", motivo: curvaBloqueia.mensagem, reserva: null }); return false; }
     if (faltaJustificativa) document.getElementById(`pl-just-${p.id}`)?.focus();
     return !faltaJustificativa;
@@ -503,10 +535,11 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
 
           {previa && (
             <div aria-label="Prévia do e-mail" className="ta-legado">
-              <ComporEmail key={p.id} ocupado={ato === "enviar"} bloqueado={ocupado} anexos={previa.anexos}
-                validarAntes={validarAntes}
+              <ComporEmail key={p.id} ocupado={ato === "enviar"} bloqueado={ocupado || relendo} anexos={previa.anexos}
+                validarAntes={validarAntes} acompanha
                 inicial={{ para: previa.para, copia: previa.copia, cco: [], assunto: previa.assunto, corpo: previa.corpo }}
-                antes={<>{previa.pendencias.length > 0 && (
+                antes={<>{previaNova && recusada?.ato !== "enviar" && <CaixaAviso nivel="atencao" role="status">O ofício mudou, e a prévia foi atualizada: confira antes de enviar.</CaixaAviso>}
+                {previa.pendencias.length > 0 && (
                   <>
                   <div className="campo ol-pendencias">
                     {/* issue #447: o motivo vem antes do pedido de justificativa */}

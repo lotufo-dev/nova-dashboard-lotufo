@@ -111,29 +111,95 @@ describe("A prévia aberta e o ofício que mudou depois dela", () => {
       anexos_previa: PREVIA.anexos, pendencias_previa: [falta[0].mensagem] });
   });
 
-  it.each<[string, Partial<Pleito>]>([
-    ["a carta montada de novo", { situacao: "montado", assinado_arquivo: null, assinado_sha256: null, conferencia: null, montado_sha256: "m2" }],
-    ["o assinado trocado", { assinado_sha256: "a2" }],
-    ["um anexo que entrou", { anexos: [{ id: 8, tipo: "outro", nome: "fotos.pdf", tamanho: 900 }] }],
-  ])("%s fecha a prévia: o e-mail se confere de novo", async (_caso, mais) => {
-    const lido: Pleito = { ...PLEITO, montado_sha256: "m1", assinado_sha256: "a1" };
-    const tela = await abrir(lido, () => Promise.resolve({}));
-    tela.rerender(cartao({ ...lido }));
-    expect(previaNaTela()).not.toBeNull();                       // a releitura que nao muda nada a deixa aberta
-    tela.rerender(cartao({ ...lido, ...mais }));
-    expect(previaNaTela()).toBeNull();
-    expect(botao("Prévia do e-mail").disabled).toBe(false);
+  const EMAIL = "Prezada fiscal, as fotos vão no ofício seguinte.";
+  const corpo = () => within(previaNaTela()!).getByRole("textbox", { name: "Corpo da mensagem" });
+  const justificativa = () => screen.queryByLabelText(/Justificativa/) as HTMLTextAreaElement | null;
+  const naLista = () => Array.from(previaNaTela()!.querySelectorAll(".ol-anexo__nome")).map(x => x.textContent);
+  function escreverEmail() {
+    corpo().innerHTML = `<div>${EMAIL}</div>`;
+    fireEvent.input(corpo());
+    const copia = within(previaNaTela()!).getByLabelText(/^Cc:/);
+    fireEvent.change(copia, { target: { value: "supervisora@exemplo.gov.br" } });
+    fireEvent.keyDown(copia, { key: "Enter" });
+  }
+  const FOTOS = { nome: "fotos.pdf", tamanho: 900, sha256: "f".repeat(64) };
+  const LIDO: Pleito = { ...PLEITO, montado_sha256: "m1", assinado_sha256: "a1" };
+  /** As proximas leituras da previa trazem isto. */
+  const servidorPassaA = (mais: object, envio: () => Promise<unknown> = () => Promise.resolve({})) => api.mockImplementation((caminho: string) =>
+    (caminho === "/api/pleitos/4/enviar" ? envio() : Promise.resolve(caminho === "/api/pleitos/4/previa" ? { ...PREVIA, carta: "m1", ...mais } : {})));
+
+  it("um anexo que entra com ela aberta atualiza a lista e o que falta; o e-mail e a cópia escritos ficam e saem", async () => {
+    const tela = await abrir(LIDO, () => Promise.resolve({}));
+    escreverEmail();
+    servidorPassaA({ anexos: [...PREVIA.anexos, FOTOS], pendencias: [] });
+    tela.rerender(cartao({ ...LIDO }));                          // a releitura que nao muda nada nao pede outra previa
+    expect(api.mock.calls.filter(c => c[0] === "/api/pleitos/4/previa")).toHaveLength(1);
+    tela.rerender(cartao({ ...LIDO, anexos: [{ id: 8, tipo: "outro", nome: "fotos.pdf", tamanho: 900 }] }));
+    await waitFor(() => expect(naLista()).toEqual(["Oficio 301.pdf", "fotos.pdf"]));
+    expect(corpo().textContent).toBe(EMAIL);
+    expect(justificativa()).toBeNull();                          // nada mais falta
+    expect(screen.getByText(/O ofício mudou, e a prévia foi atualizada/)).toBeTruthy();
+    fireEvent.click(botao("Enviar"));
+    await waitFor(() => expect(chamou("/api/pleitos/4/enviar")).toBe(true));
+    expect(JSON.parse(api.mock.calls.find(c => c[0] === "/api/pleitos/4/enviar")![1].body)).toMatchObject({
+      corpo: `<div>${EMAIL}</div>`, copia: ["supervisora@exemplo.gov.br"], anexos_previa: [...PREVIA.anexos, FOTOS], pendencias_previa: [] });
   });
 
-  it("mudou em outra tela: o servidor recusa, a prévia fecha, o motivo fica ao lado do botão e o ofício se lê de novo", async () => {
-    const aoMudar = vi.fn(), motivo = "O que falta neste ofício mudou depois da prévia (Carta ainda não assinada): abra a prévia de novo";
-    await abrir(PLEITO, () => Promise.reject(new ApiErro(422, motivo, { codigo: "ANEXOS_MUDARAM", mensagem: motivo })), aoMudar);
+  it("mudou em outra tela: o servidor recusa e diz por quê, a prévia se atualiza e pede a justificativa outra vez, com o e-mail escrito", async () => {
+    const aoMudar = vi.fn(), motivo = "O que falta neste ofício mudou depois da prévia (Carta ainda não assinada): confira a prévia de agora antes de enviar";
+    await abrir(LIDO, () => Promise.resolve({}), aoMudar);
+    escreverEmail();
+    servidorPassaA({ pendencias: [...falta, { codigo: "nao_assinado", mensagem: "Carta ainda não assinada" }] },
+      () => Promise.reject(new ApiErro(422, motivo, { codigo: "ANEXOS_MUDARAM", mensagem: motivo })));
     fireEvent.click(botao("Enviar"));
     expect((await screen.findByRole("alert")).textContent).toBe(motivo);
-    expect(previaNaTela()).toBeNull();
     expect(aoMudar).toHaveBeenCalledTimes(1);
-    fireEvent.click(botao("Prévia do e-mail"));                 // a previa nova pede a justificativa outra vez
-    expect((await screen.findByLabelText(/Justificativa/) as HTMLTextAreaElement).value).toBe("");
+    expect(await within(previaNaTela()!).findByText("Carta ainda não assinada")).toBeTruthy();
+    expect(justificativa()!.value).toBe("");
+    expect([corpo().textContent, previaNaTela()!.textContent!.includes("supervisora@exemplo.gov.br")]).toEqual([EMAIL, true]);
+  });
+
+  it("a carta montada de novo: a prévia espera o cartão mostrar a mesma carta antes de se atualizar", async () => {
+    const aoMudar = vi.fn();
+    const tela = await abrir(LIDO, () => Promise.resolve({}), aoMudar);
+    servidorPassaA({ carta: "m2", anexos: [{ ...PREVIA.anexos[0], sha256: "b".repeat(64), nome: "Oficio 302.pdf" }] });
+    tela.rerender(cartao({ ...LIDO, assinado_sha256: "a2" }, aoMudar));
+    await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
+    expect(naLista()).toEqual(["Oficio 301.pdf"]);
+    tela.rerender(cartao({ ...LIDO, situacao: "montado", assinado_arquivo: null, assinado_sha256: null, conferencia: null, montado_sha256: "m2" }, aoMudar));
+    await waitFor(() => expect(naLista()).toEqual(["Oficio 302.pdf"]));
+  });
+
+  it("o nº corrigido troca o assunto sugerido; o assunto que a pessoa escreveu fica, com o aviso para conferir", async () => {
+    const corrigido: Pleito = { ...LIDO, numero_oficio: "CT-302-EX-2026", situacao: "rascunho", montado_sha256: null, assinado_sha256: null, assinado_arquivo: null, nome_documento: null };
+    const assunto = () => within(previaNaTela()!).getByRole("textbox", { name: "Assunto" }) as HTMLTextAreaElement;
+    const NOVA = { carta: null, assunto: "Ofício 302/2026", anexos: [], pendencias: falta };
+    const tela = await abrir(LIDO, () => Promise.resolve({}));
+    servidorPassaA(NOVA);
+    tela.rerender(cartao(corrigido));
+    await waitFor(() => expect(assunto().value).toBe("Ofício 302/2026"));
+    expect(screen.queryByText(/ficou como você escreveu/)).toBeNull();
+    fireEvent.click(botao("Enviar"));                            // sem carta montada nada sai
+    expect(await screen.findByText("Monte a carta antes de enviar.")).toBeTruthy();
+    expect(chamou("/api/pleitos/4/enviar")).toBe(false);
+    cleanup(); api.mockReset();
+    const outra = await abrir(LIDO, () => Promise.resolve({}));
+    fireEvent.change(assunto(), { target: { value: "Ofício 301/2026 (urgente)" } });
+    servidorPassaA(NOVA);
+    outra.rerender(cartao(corrigido));
+    expect(await screen.findByText(/ficou como você escreveu: assunto/)).toBeTruthy();
+    expect(assunto().value).toBe("Ofício 301/2026 (urgente)");
+    fireEvent.change(assunto(), { target: { value: "Ofício 302/2026 (urgente)" } });
+    expect(screen.queryByText(/ficou como você escreveu/)).toBeNull();
+  });
+
+  it("sem resposta do servidor, a prévia fica com o que se escreveu e diz que não se atualizou", async () => {
+    const tela = await abrir(LIDO, () => Promise.resolve({}));
+    escreverEmail();
+    api.mockRejectedValue(new ApiErro(500, "Algo deu errado no servidor"));
+    tela.rerender(cartao({ ...LIDO, assinado_sha256: "a2" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("A prévia não se atualizou. Algo deu errado no servidor");
+    expect(corpo().textContent).toBe(EMAIL);
   });
 
   it("Montar carta com o PDF assinado anexado pergunta antes de jogar o assinado fora", async () => {
