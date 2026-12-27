@@ -1540,8 +1540,8 @@ def test_entrega_recusada_reabre_para_corrigir_e_reenviar_uma_unica_vez(api, tmp
 
 
 def test_endereco_que_devolveu_nao_volta_nos_outros_emails_da_obra(api, tmp_path):
-    """O cadastro segue com o endereco que nao existe: o complemento, os documentos assinados e a nota sugerem o que a
-    pessoa pos no reenvio, no lugar dele."""
+    """O cadastro segue com o endereco que nao existe: o complemento, os documentos assinados, o oficio da obra e a
+    nota sugerem o que a pessoa pos no reenvio, no lugar dele."""
     from tests.test_api_assinados_envio import _previa as _previa_assinados
     from tests.test_api_medicoes import _registrar_boletim
     velho, novo = "protocolo@orgao-a.exemplo.com.br", "protocolo.novo@orgao-a.exemplo.com.br"
@@ -1565,6 +1565,10 @@ def test_endereco_que_devolveu_nao_volta_nos_outros_emails_da_obra(api, tmp_path
     assert _registrar_boletim(cl, mid, data=tempo.hoje_local().isoformat()).status_code == 201
     assinados = _previa_assinados(cl, mid).json()
     assert novo in assinados["para"] and velho not in assinados["para"] + assinados["copia"]
+    oficio = cl.post(f"/api/contratos/{cid}/pleitos", json={
+        "tipo": "prazo", "numero_oficio": "500", "dias": 90, "justificativa": "Chuvas acima da média no trecho da obra."}).json()
+    oficio = cl.post(f"/api/pleitos/{oficio['id']}/previa").json()
+    assert novo in oficio["para"] and velho not in oficio["para"] + oficio["copia"]
 
     c = db.get_conn()                               # a medicao anda ate' a nota emitida, sem nota enviada antes na obra
     rel, sha = arquivos.gravar_bytes("notas", _pdf_com_texto("NFS-e 77"), "pdf")

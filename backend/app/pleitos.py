@@ -12,8 +12,8 @@ import re
 from html import escape
 
 from app import nome_obra
-from app import (ac_da_carta, arquivos, assinatura, auditoria, carta, correio, db, dinheiro, envio_reserva, espelhos,
-                 leitura_planilha_reajuste, medicoes, oficios, paineis, pdfs, prazos, reajuste, tempo, texto)
+from app import (ac_da_carta, arquivos, assinatura, auditoria, carta, correio, db, destinatarios, dinheiro, envio_reserva,
+                 espelhos, leitura_planilha_reajuste, medicoes, oficios, paineis, pdfs, prazos, reajuste, tempo, texto)
 from app import html_email
 
 TIPOS = ("reajuste", "prazo", "conclusao")
@@ -906,7 +906,7 @@ def previa_envio(conn, pleito_id: int, remetente: str | None = None, hoje: datet
     c = _contrato(conn, p["contrato_id"])
     _, regras, _ = _orgao(conn, c)
     textos, campos = _textos(conn, p), _campos(conn, p, c, hoje)
-    para, copia = _destinatarios(conn, regras, c, hoje)
+    para, copia = destinatarios.sem_os_devolvidos(conn, c["id"], *_destinatarios(conn, regras, c, hoje))
     if remetente:       # o e-mail de login e a conta do Outlook (podem ser diferentes), como no protocolo
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
