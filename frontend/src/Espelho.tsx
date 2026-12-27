@@ -47,6 +47,7 @@ const TETO_JUSTIFICATIVA_FORA = 500;         // espelho_fora.TETO_JUSTIFICATIVA
 const ESTADOS_ESPELHO = ["espelho_gerado", "espelho_enviado"];
 // "Gerar novamente" so' ate' a emissao da nota (prototipo: "disponível até a emissão da nota")
 const ANTES_DA_NOTA = ["prevista", "planilha_gerada", "planilha_enviada", "boletim_recebido", ...ESTADOS_ESPELHO];
+const passouDaNota = (estado: string | undefined) => !!estado && !ANTES_DA_NOTA.includes(estado);
 type ArquivoEspelho = { documento_id: number; saida: string; nome: string; tamanho: number };
 type Envio = { id: number; remetente: string; para: string[]; copia: string[]; assunto: string; enviado_em: string };
 // #798: o envio ao faturamento feito por fora, registrado na versao (o dia informado, sem hora)
@@ -230,14 +231,16 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
 
   // "Gerar novamente" parte dos valores da versao vigente (centavos -> "1.234,56"): quem corrige um
   // campo nao redigita os outros nem zera uma natureza sem querer. A medicao cujo aprovado mudou depois do espelho parte
-  // do aprovado de agora: com mais de um campo, eles ficam vazios para a pessoa dividir.
+  // do aprovado de agora: com mais de um campo, eles ficam vazios para a pessoa dividir. A que ja' teve a nota emitida nao
+  // entra na versao nova: o campo dela abre vazio, e o espelho dela fica como esta'.
   const brlPuro = (c: number) => brl(c).replace(/^R\$\s?/, "");
   const abrirForm = (base?: EspelhoDetalhe, mudou = aprovadoMudou) => {
     setRecusa("");
     const [pi, pf] = base?.periodo_inicio && base.periodo_fim ? [base.periodo_inicio, base.periodo_fim]
       : periodoDe(base ? base.competencia : inicial?.competencia ?? "");
     const camposDe = (tipo: string) => entradas.filter(e => TIPO_DA_NATUREZA[e.natureza] === tipo);
-    const mudadas = (base?.medicoes ?? []).filter(m => !m.superado && mudou[m.id] && camposDe(m.tipo).length > 0);
+    const saiu = new Set((base?.medicoes ?? []).filter(m => passouDaNota(m.estado)).map(m => m.tipo));
+    const mudadas = (base?.medicoes ?? []).filter(m => !m.superado && !saiu.has(m.tipo) && mudou[m.id] && camposDe(m.tipo).length > 0);
     const deAgora = Object.fromEntries(mudadas.flatMap(m => camposDe(m.tipo).map((e, _, campos) =>
       [e.chave, campos.length === 1 ? brlPuro(mudou[m.id].aprovado_centavos) : ""])));
     setAvisosDoForm(mudadas.map(m => {
@@ -249,7 +252,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     const novo = { numero: base ? String(base.numero) : inicial ? String(inicial.numero) : "",
       competencia: base ? base.competencia : inicial?.competencia ?? "",
       entradas: Object.fromEntries(entradas.map(e => {
-        const c = base?.entradas?.[e.chave];
+        const c = saiu.has(TIPO_DA_NATUREZA[e.natureza]) ? 0 : base?.entradas?.[e.chave];
         return [e.chave, deAgora[e.chave] ?? (c ? brlPuro(c) : "")];
       })), motivo: "", periodoInicio: pi, periodoFim: pf };
     baseForm.current = JSON.stringify(novo);
@@ -399,7 +402,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   /** Ate' a emissao da nota o espelho se gera de novo. */
   const seGera = (esp: EspelhoDetalhe) => {
     const estado = (esp.medicoes.find(x => x.id === medicao.id) ?? esp.medicoes.find(x => x.id === larDoEspelho(esp)))?.estado;
-    return !estado || ANTES_DA_NOTA.includes(estado);
+    return !passouDaNota(estado);
   };
   const dataEnvio = principal?.envio ? fmtData(principal.envio.enviado_em)
     : principal?.envio_externo ? dataBR(principal.envio_externo.enviado_em) : null;
@@ -516,11 +519,14 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
 
       {passo.tipo === "lista" && deOutra.map(esp => {
         const lar = esp.medicoes.find(x => x.id === larDoEspelho(esp));
+        // com a nota da casa emitida, la' nao se gera mais: as que ficaram se geram daqui
+        const daqui = podeEditar && lar && passouDaNota(lar.estado) && seGera(esp);
         return lar ? (
           <p className="k-texto" key={esp.id}>
             <Link className="k-link" para={{ tela: "medicao", obra: contratoId, id: lar.id }} secao="espelho">
               Abrir o espelho na {tituloMedicao({ numero: esp.numero, tipo: lar.tipo })}
             </Link>
+            {daqui && <>{" · "}<BotaoLink onClick={() => abrirForm(esp)}>Gerar novamente</BotaoLink></>}
           </p>
         ) : null;
       })}

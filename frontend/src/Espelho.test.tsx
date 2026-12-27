@@ -293,6 +293,25 @@ describe("Espelho", () => {
     }
   });
 
+  it("com a nota da execução emitida, o projeto e o reajuste do mesmo espelho se geram de novo na página deles", async () => {
+    const TRES = { ...REGRA, entradas: [...REGRA.entradas, { chave: "projeto", rotulo: "Valor do projeto", natureza: "projeto" }] };
+    const doEspelho = (daExecucao: string) => ({ ...ESPELHO, entradas: { medicao: 60000001, projeto: 6000001, reajuste: 123457 }, medicoes: [
+      { id: 1, tipo: "execucao", estado: daExecucao }, { id: 2, tipo: "projeto", estado: "espelho_gerado" }, { id: 3, tipo: "reajuste", estado: "espelho_gerado" }] });
+    const noProjeto = (daExecucao: string) => {
+      api.mockResolvedValueOnce({ regra: TRES, espelhos: [doEspelho(daExecucao)] });
+      montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={{ id: 2, tipo: "projeto" }} />);
+      return screen.findByRole("link", { name: "Abrir o espelho na 10ª Medição" });
+    };
+    await noProjeto("espelho_enviado");                 // antes da nota, os tres se geram juntos, na pagina da execucao
+    expect(screen.queryByRole("button", { name: "Gerar novamente" })).toBeNull();
+    cleanup();
+    await noProjeto("nota_emitida");
+    fireEvent.click(screen.getByRole("button", { name: "Gerar novamente" }));
+    const valor = (rotulo: string) => (screen.getByLabelText(rotulo) as HTMLInputElement).value;
+    // o valor da execucao nao vai: o espelho dela fica como esta'
+    expect(["Valor da medição", "Valor do projeto", "Valor do reajuste"].map(valor)).toEqual(["", "60.000,01", "1.234,57"]);
+  });
+
   it("versões anteriores: cada linha diz o motivo da versão que a substituiu, como o servidor o guarda", async () => {
     const versao = (v: number, motivo: string | null) => ({ ...ESPELHO, id: 10 + v, versao: v, situacao: "substituido", motivo });
     api.mockResolvedValueOnce({ regra: REGRA, espelhos: [{ ...ESPELHO, versao: 4 }, versao(3, null), versao(2, "faltou o CNO"), versao(1, "período certo")] });

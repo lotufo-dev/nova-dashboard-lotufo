@@ -1750,6 +1750,27 @@ def test_espelho_do_projeto_com_o_reajuste_dele_se_gera_de_novo_depois_da_execuc
     assert tuple(conn.execute("SELECT * FROM medicoes WHERE id=?", (exe,)).fetchone()) == antes
 
 
+def test_espelho_dos_tres_se_refaz_para_o_projeto_e_o_reajuste_depois_que_a_execucao_sai(ambiente_projeto):
+    """Execucao, projeto e reajuste num espelho so'. Com a nota da execucao emitida, o projeto com valor errado se gera de
+    novo com o reajuste, em espelho proprio, e o da execucao fica como estava. Antes disso, os tres se geram juntos."""
+    conn, u, cid = ambiente_projeto
+    v1 = espelhos.gerar(conn, u, cid, 4, "2026-10", {"medicao": 900_000_03, "projeto": 60_000_01, "reajuste": 1_234_57})
+    certo = {"projeto": 61_000_01, "reajuste": 1_234_57}
+    with pytest.raises(ValueError, match="acompanha a medição 4 de execução"):
+        espelhos.previa(conn, cid, 4, "2026-10", certo)
+    exe, proj, reaj = (_mid(conn, v1, t) for t in ("execucao", "projeto", "reajuste"))
+    medicoes.registrar_protocolo(conn, u["id"], exe, "2026-11-10", "CT-1", None, "manual")
+    antes = tuple(conn.execute("SELECT * FROM medicoes WHERE id=?", (exe,)).fetchone()), _estado_espelho(conn, v1)
+    with pytest.raises(ValueError, match="Medição 4 de reajuste está no mesmo espelho.*gere junto"):
+        espelhos.previa(conn, cid, 4, "2026-10", {"projeto": 61_000_01})
+    assert [m["tipo"] for m in espelhos.previa(conn, cid, 4, "2026-10", certo)["medicoes"]] == ["projeto", "reajuste"]
+    v2 = espelhos.gerar(conn, u, cid, 4, "2026-10", certo)
+    assert (tuple(conn.execute("SELECT * FROM medicoes WHERE id=?", (exe,)).fetchone()), _estado_espelho(conn, v1)) == antes
+    assert [notas._espelho_vigente(conn, m)["id"] for m in (exe, proj, reaj)] == [v1, v2, v2]
+    assert [tuple(r) for r in conn.execute("SELECT id, valor_protocolado_centavos FROM medicoes ORDER BY id")] == sorted([
+        (exe, 900_000_03), (proj, 61_000_01), (reaj, 1_234_57)])
+
+
 def test_execucao_prevista_com_baixa_nao_toma_o_reajuste_do_projeto(ambiente_projeto):
     conn, u, cid = ambiente_projeto
     conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado) "

@@ -113,8 +113,9 @@ def _existentes(conn, contrato_id, numero, competencia, principal: str | None = 
 def _reajuste_e_da_execucao(conn, contrato_id: int, numero: int, competencia: str, tipos) -> bool:
     """O projeto sai neste espelho sem a execucao de mesmo nº e competencia, que existe: o reajuste desse nº e mes e'
     o par da execucao (#951, a regra da planilha/carta em `medicao_planilhas.reajuste_do_numero`). O que ja' esta' com o
-    projeto, sem a execucao, no espelho vigente e' do projeto: gerar de novo e' a versao nova do mesmo par. A execucao
-    prevista com baixa nao mediu e nao tem par."""
+    projeto, sem a execucao, no espelho vigente e' do projeto: gerar de novo e' a versao nova do mesmo par. O mesmo vale no
+    espelho que levou os tres, depois que a execucao ja' passou dele (nota emitida em diante): os dois que ficaram se
+    geram juntos. A execucao prevista com baixa nao mediu e nao tem par."""
     if _principal(tipos) != "projeto":
         return False
     exe = medicao_planilhas.execucao_do_mesmo_numero(conn, contrato_id, numero, competencia)
@@ -122,7 +123,8 @@ def _reajuste_e_da_execucao(conn, contrato_id: int, numero: int, competencia: st
         return False
     r = medicoes.reajuste_da_chave(conn, contrato_id, numero, competencia, "projeto")
     juntos = [ms for ms in _medicoes_por_espelho(conn, contrato_id, numero).values() if r and r["id"] in {m["id"] for m in ms}]
-    return not any(_principal({m["tipo"] for m in ms}) == "projeto" for ms in juntos)
+    return not any(_principal({m["tipo"] for m in ms if m["tipo"] != "execucao" or m["estado"] in medicoes.ESTADOS_ESPELHO})
+                   == "projeto" for ms in juntos)
 
 
 def _recusar_reajuste_da_execucao(conn, contrato_id: int, numero: int, competencia: str, por_tipo: dict[str, int]) -> None:
