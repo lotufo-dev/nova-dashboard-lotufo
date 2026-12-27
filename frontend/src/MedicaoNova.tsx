@@ -871,8 +871,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
         </div>
         <div className="k-cartao__corpo">
           {lendo && erroSug && (
-            <Falha titulo={`Não foi possível ler o nº e a competência da série de ${s.tipo === "projeto" ? "Projeto" : "Execução"}`}
-              detalhe="O que foi preenchido continua aqui." aoTentar={() => setVez(v => v + 1)}>{erroSug}</Falha>
+            <div className="k-form__conjunto">
+              <Falha titulo={`Não foi possível ler o nº e a competência da série de ${s.tipo === "projeto" ? "Projeto" : "Execução"}`}
+                detalhe="O que foi preenchido continua aqui." aoTentar={() => setVez(v => v + 1)}>{erroSug}</Falha>
+            </div>
           )}
           <div className={`k-form__grade ${s.comNumeroOrgao ? "k-form__grade--4" : "k-form__grade--3"}`}>
             <Campo rotulo="Tipo" variante="lista">
