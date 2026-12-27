@@ -853,6 +853,8 @@ def pendencias(conn, p: dict, hoje: datetime.date, curvas_lidas: dict[int, bytes
         out.append({"codigo": "fato_mudou", "mensagem": mudou})
     elif p["situacao"] in ("montado", "assinado") and (velho := _dado_velho(conn, p, hoje)):
         out.append({"codigo": "carta_dado_velho", "mensagem": velho})
+    if p["situacao"] in ("montado", "assinado") and (some := carta.aviso_sem_desenho([p["corpo_carta"]])):
+        out.append({"codigo": "letra", "mensagem": some})
     repetido = oficios.usos(conn, p["numero_oficio"], ignorar=("pleito", p["id"])) if p["numero_oficio"] else []
     if repetido:
         out.append({"codigo": "oficio_repetido", "mensagem": f"Ofício {p['numero_oficio']} já usado em {', '.join(repetido)}"})

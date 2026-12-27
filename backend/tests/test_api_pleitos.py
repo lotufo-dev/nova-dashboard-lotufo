@@ -517,6 +517,17 @@ def test_a_carta_para_assinar_e_a_assinada_se_baixam_separadas(api):
     assert cl.get(f"/api/pleitos/{pid}/documento?qual=assinada").status_code == 404      # a carta nova ainda nao tem
 
 
+def test_simbolo_que_o_pdf_nao_desenha_aparece_no_que_falta_e_na_previa(api):
+    cl, cid, _ = api
+    pid, _ = _pronto(cl, cid)
+    aviso = {"codigo": "letra", "mensagem": "O PDF da carta sai sem estes símbolos, que a letra dela não tem: ✓ ☑. Troque-os "
+                                            "no texto e monte a carta de novo"}
+    corpo = cl.get(f"/api/pleitos/{pid}").json()["corpo_carta"]
+    assert aviso in cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": f"Itens: ✓ um, ☑ dois.\n\n{corpo}"}).json()["pendencias"]
+    assert aviso in cl.post(f"/api/pleitos/{pid}/previa").json()["pendencias"]
+    assert "letra" not in [x["codigo"] for x in cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": corpo}).json()["pendencias"]]
+
+
 def test_corpo_formatado_do_pleito_sai_sanitizado(api, tmp_path):
     """Issue #191: o HTML do editor passa pela lista fechada antes de ir ao orgao."""
     from tests.test_html_email import LIMPO, PERIGOSO, corpo_enviado

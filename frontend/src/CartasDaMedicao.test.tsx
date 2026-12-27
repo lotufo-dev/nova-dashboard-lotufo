@@ -366,6 +366,11 @@ describe("Cartas da medição (#953)", () => {
     expect(screen.getByText("Carta da medição sem PDF da planilha desta versão")).toBeTruthy();
   });
 
+  it("o símbolo do texto que o PDF não desenha aparece embaixo das cartas", () => {
+    montar({ ...ESTADO, cartas: [{ ...ESTADO.cartas[0], montada: { ...MONTADA, letra: "O PDF da carta sai sem estes símbolos, que a letra dela não tem: ✓" } }] });
+    expect(screen.getByText("Carta da medição: O PDF da carta sai sem estes símbolos, que a letra dela não tem: ✓")).toBeTruthy();
+  });
+
   it("página com o nome da diretoria e sem o campo de assinatura: o aviso do servidor aparece na carta", () => {
     montar({ ...ESTADO, cartas: [{ ...ESTADO.cartas[0], montada: { ...MONTADA, sem_campo: "Página 2 com o nome da diretoria e sem o campo de assinatura" } }] });
     expect(screen.getByText("Carta da medição: Página 2 com o nome da diretoria e sem o campo de assinatura")).toBeTruthy();

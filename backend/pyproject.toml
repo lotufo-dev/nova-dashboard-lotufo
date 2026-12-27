@@ -44,6 +44,8 @@ dependencies = [
     # de carta nem conversao Word->PDF no servidor. PINADO EXATO: o desenho do PDF e' conferido por
     # texto na assinatura (app/assinatura.py).
     "fpdf2==2.8.8",
+    # O fpdf2 ja' a traz: `carta.sem_desenho` le nela quais caracteres a letra da carta tem.
+    "fonttools==4.66.0",
     # Leitura do cadastro versionado (cadastro/*.yaml, spec 2026-09-21 §8). So' safe_load:
     # o cadastro e' dado, nunca objeto Python serializado.
     "PyYAML>=6.0,<7.0",

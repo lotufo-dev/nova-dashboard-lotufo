@@ -12,16 +12,19 @@ paragrafos; linha comecando por "# " e' titulo de secao (negrito); linha comecan
 A curva S que vai com a carta de prazo (issue #293) e' uma planilha (openpyxl), desenhada aqui tambem.
 """
 import datetime
+import functools
 import hashlib
 import io
 import json
 import os
 import re
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from decimal import Decimal
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from fontTools.ttLib import TTFont
 from fpdf import FPDF
 from PIL import Image
 from openpyxl import Workbook
@@ -45,6 +48,38 @@ _FONTES = (
 _ITEM = re.compile(r"^((?:[ivxlc]+|\d{1,2}))\.\s+(.*)$", re.IGNORECASE)
 _TROCAS_LATIN1 = {"–": "-", "—": "-", "“": '"', "”": '"', "‘": "'", "’": "'", "…": "..."}
 ALTURA = 5.5
+# O que vem colado do Excel e do Word e a letra da carta nao tem (o fpdf2 o tira sem avisar): a tabulacao que separa as
+# colunas, os hifens especiais (o que nao quebra linha, o sinal de menos), a bolinha das listas e o que nao se ve
+_COLADO = str.maketrans({"\t": "    ", **dict.fromkeys("\u2010\u2011\u2012\u2212", "-"), **dict.fromkeys("\uf0b7\uf0a7\u25cf\u25aa", "•"),
+                         **dict.fromkeys("\u00ad\u200b\u200c\u200d\u2060\ufeff", "")})
+_ESPACOS = re.compile("[\u2000-\u200a\u202f\u205f\u3000]")
+
+
+def como_se_ve(s: str) -> str:
+    """O texto colado como a pessoa o ve na caixa, com os caracteres que a letra da carta desenha; o acento que veio
+    separado se junta a' letra."""
+    return _ESPACOS.sub(" ", unicodedata.normalize("NFC", s).translate(_COLADO))
+
+
+@functools.lru_cache(maxsize=4)
+def _desenhos(fonte: Path) -> frozenset[int]:
+    with TTFont(str(fonte), lazy=True) as f:
+        return frozenset(f.getBestCmap())
+
+
+def sem_desenho(textos: list[str | None]) -> list[str]:
+    """Os simbolos do texto que nao saem no PDF, uma vez cada, na ordem em que aparecem."""
+    fonte = fonte_carta()
+    vistos = dict.fromkeys(ch for s in textos for ch in como_se_ve(s or "") if not ch.isspace())
+    if fonte is None:       # o plano B so' tem o latin-1, com as trocas de `_Doc.t`
+        return [ch for ch in vistos if ch not in _TROCAS_LATIN1 and ord(ch) > 255]
+    return [ch for ch in vistos if ord(ch) not in _desenhos(fonte[0])]
+
+
+def aviso_sem_desenho(textos: list[str | None]) -> str | None:
+    simbolos = sem_desenho(textos)
+    return (f"O PDF da carta sai sem estes símbolos, que a letra dela não tem: {' '.join(simbolos)}. Troque-os no texto e "
+            "monte a carta de novo") if simbolos else None
 
 
 def fonte_carta() -> tuple[Path, Path] | None:
@@ -191,6 +226,7 @@ class _Doc(FPDF):
         return largura
 
     def t(self, s: str) -> str:
+        s = como_se_ve(s)
         if self.unicode:
             return s
         for de, para in _TROCAS_LATIN1.items():

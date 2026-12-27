@@ -812,6 +812,12 @@ def _sem_campo(a: dict) -> str | None:
                "o campo de assinatura: se ela assina ali, ponha o campo no DocuSign"))
 
 
+def _letra(a: dict) -> str | None:
+    """Os simbolos do texto conferido que a letra da carta nao desenha."""
+    t = json.loads(a["texto"] or "{}")
+    return carta.aviso_sem_desenho([*t.get("destinatario", []), *t.get("ac", []), *(t.get(k) for k in TETO_TEXTO)])
+
+
 def receber_assinado(conn, usuario_id: int, medicao_id: int, papel: str, pdf: bytes) -> tuple[int, str]:
     """O PDF montado de volta do DocuSign. Trocar o assinado e' anexar de novo. Grava a marca de uma conferencia nova
     (parte C): devolve (carta_id, rodada), e quem chama a dispara depois do commit (`conferencia_cartas.disparar`)."""
@@ -940,6 +946,8 @@ def do_envio(conn, m: dict, v: dict) -> dict:
         pend += conferencia_cartas.pendencias(dict(a), rotulo, desat)
         if not desat and (sem_campo := _sem_campo(a)):
             pend.append({"codigo": "carta_sem_campo", "mensagem": f"{rotulo}: {sem_campo}"})
+        if letra := _letra(a):
+            pend.append({"codigo": "carta_letra", "mensagem": f"{rotulo}: {letra}"})
         partes, faltam = _partes_da_carta(conn, m, c, papel, v, a)
         for x in faltam:
             if x["exigido"]:
@@ -963,6 +971,7 @@ def _resumo(a: dict | None, desatualizada: bool, ac_mudou: str | None = None) ->
             "assinada_em": tempo.iso_utc(a["assinado_em"]) if a["assinado_em"] else None,
             "conferencia": conferencia_cartas.ler(a["conferencia"]) if a["assinado_arquivo"] else None,
             "sem_campo": None if desatualizada or a["origem"] != "montada" else _sem_campo(a),
+            "letra": _letra(a) if a["origem"] == "montada" else None,
             "ac_mudou": ac_mudou, "desatualizada": desatualizada}
 
 

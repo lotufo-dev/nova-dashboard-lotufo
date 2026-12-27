@@ -3,6 +3,7 @@ com as ancoras do DocuSign, o assinado, a carta pronta da obra sem texto e o que
 import hashlib
 import io
 import json
+import re
 
 import pypdf
 import pypdfium2 as pdfium
@@ -1078,6 +1079,20 @@ def test_pagina_com_o_nome_da_diretoria_e_sem_campo_e_apontada(api):
     voltou = _anexar_assinada(cl, mid, _assinar(montado, a_mao={2}))
     assert voltou["conferencia"]["ok"] and voltou["sem_campo"] is None
     assert "carta_sem_campo" not in _codigos(cl, mid)
+
+
+def test_simbolo_que_o_pdf_nao_desenha_e_apontado_na_tela_e_na_janela_de_envio(api):
+    """Texto colado com um simbolo que a letra da carta nao tem: ele some do PDF, e so' o registro do servidor sabia. A
+    tabulacao do Excel sai como espaco, sem aviso."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    m = _montar(cl, mid, corpo="Concreto (m3)\t10\t850,00\n\n✓ Conferido ☑\n\nAtenciosamente,").json()
+    aviso = ("O PDF da carta sai sem estes símbolos, que a letra dela não tem: ✓ ☑. Troque-os no texto e monte a carta de novo")
+    assert m["cartas"][0]["montada"]["letra"] == aviso
+    assert {"codigo": "carta_letra", "mensagem": f"Carta da medição: {aviso}"} in _previa(cl, mid).json()["pendencias"]
+    assert "10 850,00" in re.sub(r"\s+", " ", _paginas(cl.get(f"/api/medicoes/{mid}/cartas/{m['carta_id']}/montado").content)[0])
+    m = _montar(cl, mid, corpo="Conferido.\n\nAtenciosamente,").json()
+    assert m["cartas"][0]["montada"]["letra"] is None and "carta_letra" not in _codigos(cl, mid)
 
 
 def test_carta_com_todos_os_campos_nao_aponta_pagina_nenhuma(api):

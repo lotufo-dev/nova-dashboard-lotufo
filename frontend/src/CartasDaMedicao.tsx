@@ -19,7 +19,9 @@ export type Conferencia = { situacao: "conferindo" } | { situacao: "nao_terminou
   | { situacao: "terminou"; ok: boolean; avisos: { codigo: string; mensagem: string }[] };
 export type CartaMontada = { id: number; origem: "montada" | "pronta"; numero_oficio: string | null; na_carta: string | null;
   data: string | null; paginas: number | null; montada_em: string | null; assinada: boolean; assinada_em: string | null;
-  desatualizada: boolean; conferencia?: Conferencia | null; sem_campo?: string | null; ac_mudou?: string | null };
+  desatualizada: boolean; conferencia?: Conferencia | null; sem_campo?: string | null; ac_mudou?: string | null;
+  /** os simbolos do texto que a letra do PDF nao desenha */
+  letra?: string | null };
 export type CartaDoPasso = { papel: string; rotulo: string; data: string; destinatario: string[]; ac: string[]; ac_sugerido?: string[]; ac_aviso?: string | null; referencia: string;
   assunto: string; vocativo: string; corpo: string; numero_oficio: string | null; na_carta: string | null;
   montada: CartaMontada | null; faltam: { rotulo: string; exigido: boolean }[] };
@@ -213,6 +215,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
           {e.cartas.map(c => c.montada?.ac_mudou && <Aviso key={`${c.papel}-ac`} tom="alerta" linha>{c.montada.ac_mudou}</Aviso>)}
           {e.cartas.map(c => c.ac_aviso && <Aviso key={`${c.papel}-ac-aviso`} tom="alerta" linha>{c.ac_aviso}</Aviso>)}
           {e.cartas.map(c => c.montada?.sem_campo && <Aviso key={`${c.papel}-sem-campo`} tom="alerta" linha>{`${c.rotulo}: ${c.montada.sem_campo}`}</Aviso>)}
+          {e.cartas.map(c => c.montada?.letra && <Aviso key={`${c.papel}-letra`} tom="alerta" linha>{`${c.rotulo}: ${c.montada.letra}`}</Aviso>)}
           {e.cartas.flatMap(c => c.faltam.filter(f => f.exigido).map(f => (
             <Aviso key={`${c.papel}-${f.rotulo}`} tom="alerta" linha>{`${c.rotulo} sem ${noMeio(f.rotulo)}`}</Aviso>
           )))}
