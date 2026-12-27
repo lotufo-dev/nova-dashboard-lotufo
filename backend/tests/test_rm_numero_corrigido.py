@@ -6,7 +6,8 @@ import json
 
 import pytest
 
-from app import a_receber, auditoria, auth, avisos, correcao_medicoes, espelhos, fechamento, medicoes, notas, protocolo, sincronizacao_rm
+from app import (a_receber, auditoria, auth, avisos, correcao_medicoes, espelhos, fechamento, medicoes, notas, notas_envio, protocolo,
+                 sincronizacao_rm)
 from tests.conftest import _pdf_com_texto
 from tests.test_nota_partilhada import _liberar
 from tests.test_notas import _nota_como, _texto, integra, par_integra            # noqa: F401
@@ -398,6 +399,19 @@ def test_numeros_trocados_entre_as_duas_notas_da_medicao_se_acertam_anexando_de_
     assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
     assert _avisos(conn, mid) == [] and notas.a_validar(conn, mid) == []
     assert _avisos(conn, mid, "nota_divergente") == [] and notas.divergencias_da_medicao(conn, mid) == []
+
+
+def test_a_lista_do_envio_mostra_o_valor_que_o_pdf_diz_enquanto_o_lancamento_e_o_da_vizinha(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
+    """Ninguem anexou de novo: o PDF da 3107 esta' no lancamento da 3106. A lista de anexos e' dos PDFs, e cada um sai com o
+    seu valor, e nao com o do lancamento em que esta'."""
+    mid = espelho_consorcio
+    saidas = _saidas_da_empresa(conn, mid)
+    for s, n in zip(saidas, (3106, 3107)):
+        _anexar_da_saida(conn, mid, _texto, s, n)
+    _rodada(conn, tmp_path, _duas(conn, mid, 3107)[:1], [])
+    _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
+    envio, = [e for e in notas_envio.a_enviar(conn)["envios"] if mid in e["medicao_ids"]]
+    assert {n["numero"]: n["valor_centavos"] for n in envio["notas"]} == {"3106": saidas[0]["valor"], "3107": saidas[1]["valor"]}
 
 
 def test_lancamento_com_a_data_e_o_valor_de_um_pdf_da_obra_nao_vai_sozinho_para_outra_medicao_de_mesmo_valor(  # noqa: F811

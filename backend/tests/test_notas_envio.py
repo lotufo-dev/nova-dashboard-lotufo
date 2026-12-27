@@ -3743,6 +3743,22 @@ def test_nota_ligada_cujo_pdf_nao_vai_e_dita_e_pede_confirmacao(api, tmp_path):
     assert not [x for x in protocolo.pendencias(c, protocolo._linha(c, pid), HOJE) if x["codigo"] == "nota_sem_pdf"]
 
 
+def test_a_nota_sem_o_pdf_aparece_no_envio_com_o_valor_que_o_rm_da_hoje(api):
+    """O valor do dia do vinculo pode ter sido corrigido no RM (docs/adr/0005): vale o de hoje, o mesmo do passo Notas e do
+    Financeiro. Na nota partilhada, a parte desta medicao."""
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    nid = _ligar_do_rm(c, mid, 9024, 50_001, 9101)
+
+    def valores():
+        envio, = [x for x in cl.get("/api/notas/a-enviar").json()["envios"] if x["medicao_ids"] == [mid]]
+        return [x["valor_centavos"] for i in envio["itens"] if i["chave"] == "notas" for x in i["sem_pdf"]]
+    c.execute("UPDATE notas_fiscais SET valor_centavos=500010 WHERE id=?", (nid,)); c.commit()
+    assert valores() == [500_010]
+    c.execute("UPDATE nf_alocacoes SET partilhada=1 WHERE nota_id=?", (nid,)); c.commit()
+    assert valores() == [50_001]
+
+
 def test_no_consorcio_so_a_nota_da_propria_empresa_pede_o_pdf(conn, usuario, consorcio14, _texto):  # noqa: F811
     """A nota do proprio consorcio no RM (outra coligada) e' a FRC, e a nota que outra substituiu fica fora pela regra da
     FRC (docs/adr/0017): nenhuma das duas pede PDF."""

@@ -197,7 +197,7 @@ def _notas_sem_pdf(conn, m: dict, so: set[int] | None = None) -> list[dict]:
                and (so is None or n["id"] in so)]
     base = {"natureza": m["tipo"], "medicao_id": m["id"]}
     canceladas = {n["id"]: n["falta_a_nova"] for n in notas.canceladas_ligadas(conn, m["id"])}
-    return [{**base, "numero": _sem_zeros(n["numero"]), "valor_centavos": n["valor_alocado_centavos"],
+    return [{**base, "numero": _sem_zeros(n["numero"]), "valor_centavos": n["valor_vinculo_centavos"],
              **({"cancelada": True} if n["id"] in canceladas else {})} for n in ligadas if canceladas.get(n["id"], True)] \
         or [{**base, "numero": None, "valor_centavos": None}]
 
@@ -220,10 +220,11 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
     nfs = [d for d in docs if d["tipo_doc"] != "fatura"]
     # o numero da nota: o lido do PDF; sem ele (PDF que a leitura nao entendeu), o da nota ligada a este documento. Sem
     # nenhum dos dois o arquivo fica na medicao, fora do envio.
-    # issue #925: e o valor da nota ligada ao documento, para a lista de anexos do passo mostrar o valor de cada NF
+    # issue #925: e o valor da nota ligada ao documento, para a lista de anexos do passo mostrar o valor de cada NF. E' o que o
+    # PDF diz: o lancamento do RM em que ele esta' pode ser o da nota vizinha (docs/adr/0005)
     for d in nfs:
-        r = conn.execute("SELECT numero, valor_centavos FROM notas_fiscais WHERE documento_id=? ORDER BY id DESC LIMIT 1",
-                         (d["id"],)).fetchone()
+        r = conn.execute("SELECT numero, COALESCE(valor_pdf_centavos, valor_centavos) AS valor_centavos FROM notas_fiscais "
+                         "WHERE documento_id=? ORDER BY id DESC LIMIT 1", (d["id"],)).fetchone()
         if not d["numero_nf"]:
             d["numero_nf"] = _sem_zeros(r["numero"]) if r else None
         d["valor_nota"] = r["valor_centavos"] if r else None
