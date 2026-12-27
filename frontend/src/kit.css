@@ -1504,6 +1504,9 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 .k-tabela__linha--alerta > :first-child { box-shadow: var(--k-tabela-fio-alerta); }
 /* sobre o vermelho-50 a letra de apoio cinza-500 dá 4,42:1: na linha --ruim ela sobe a cinza-700 (o âmbar-50 passa: 4,66) */
 .k-tabela__linha--ruim :is(.k-tabela__sub, .k-tabela__numero, .k-tabela__espera, .k-vazio-valor, .k-parada__apoio:not(.k-parada__apoio--ruim)) { color: var(--ta-cinza-700); }
+/* e o relendo (acima), que é o cinza-500, também */
+:is(.k-tabela[data-estado~="relendo"], [data-estado~="relendo"] .k-tabela) .k-tabela__linha--ruim > *,
+:is(.k-tabela[data-estado~="relendo"], [data-estado~="relendo"] .k-tabela) .k-tabela__linha--ruim :is(.k-tabela__titulo, .k-tabela__numero, .k-tabela__sub) { color: var(--ta-cinza-700); }
 .k-tabela__linha--concluida > *, .k-tabela__linha--cancelada > *,
 .k-tabela__linha--concluida .k-tabela__titulo, .k-tabela__linha--cancelada .k-tabela__titulo { color: var(--ta-cinza-500); }
 .k-tabela__linha--cancelada .k-tabela__titulo { text-decoration: line-through; }
