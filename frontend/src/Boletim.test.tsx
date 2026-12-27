@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
 import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
 import { CaixaBoletim, JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, useAgirLocal } from "./Boletim";
@@ -474,6 +475,33 @@ describe("boletim da MT-PAR (issue #753)", () => {
     expect(screen.getByText(/^−R\$\s36,00$/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Aceitar a diferença" }));
     expect(screen.getByRole("dialog", { name: "Aceitar a diferença" })).toBeTruthy();
+  });
+
+  it("boletim novo do colega com a janela do aceite aberta: a recusa troca os valores, e o segundo clique aceita o que ela mostra", async () => {
+    const com = (id: number, aprovado: number) => ({ ...MT, estado: "boletim_recebido", valor_protocolado_centavos: 30000001, valor_atestado_centavos: aprovado,
+      boletins: [{ id, tem_arquivo: true, valor_centavos: aprovado, atestado_em: "2026-08-01" }] } as Medicao);
+    const vistos: unknown[] = [];
+    api.mockImplementation(async (_: string, o?: RequestInit) => {
+      const { visto } = JSON.parse(String(o?.body)); vistos.push(visto.aprovado_centavos);
+      if (visto.boletim_id !== 10) throw new ApiErro(409, "O aprovado agora é R$ 280.000,01. Confira a diferença e aceite de novo");
+      return { id: 1 };
+    });
+    function Pagina() {
+      const [x, setX] = useState(com(9, 29000001));
+      return <PassoBoletim ms={[x]} podeEditar aoMudar={() => {}} aoRecusar={() => setX(com(10, 28000001))} />;
+    }
+    render(<Pagina />);
+    fireEvent.click(screen.getByRole("button", { name: "Aceitar a diferença" }));
+    const janela = screen.getByRole("dialog", { name: "Aceitar a diferença" });
+    fireEvent.change(within(janela).getByLabelText(/^Motivo/), { target: { value: "glosa conferida com a obra" } });
+    const aceitar = () => fireEvent.click(within(janela).getByRole("button", { name: "Aceitar a diferença" }));
+    aceitar();
+    expect(await within(janela).findByText(/Confira a diferença e aceite de novo/)).toBeTruthy();
+    expect(janela.querySelector(".k-total")!.textContent).toMatch(/280\.000,01/);
+    expect((within(janela).getByLabelText(/^Motivo/) as HTMLTextAreaElement).value).toBe("glosa conferida com a obra");
+    aceitar();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(vistos).toEqual([29000001, 28000001]);
   });
 
   it("quem só consulta vê a situação do boletim, sem formulário nem botão", () => {

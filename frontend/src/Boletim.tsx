@@ -617,9 +617,11 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
     return feito ? null : semBoletim;
   });
   const [ancoras, setAncoras] = useState(false);
-  const [aceitando, setAceitando] = useState<Medicao | null>(null);
+  // o nº, e nao a medicao do clique: a releitura depois da recusa troca os valores da janela aberta
+  const [idAceitando, setIdAceitando] = useState<number | null>(null);
+  const aceitando = ms.find(x => x.id === idAceitando) ?? null;
   const local = useAgirLocal(undefined, aoRecusar);
-  const aceite = useAgirLocal(() => { setAceitando(null); aoMudar(); }, aoRecusar);
+  const aceite = useAgirLocal(() => { setIdAceitando(null); aoMudar(); }, aoRecusar);
   const datas = ms.map(x => boletimVigente(x)?.atestado_em).filter((d): d is string => !!d).sort();
   const faltaAlgum = ms.some(x => !boletimVigente(x) && !descontaNaNota(x));
   // a caixa aberta (filha) ja' focou no efeito dela, que roda antes deste
@@ -649,7 +651,7 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
                   Aprovado <strong className="k-num">{brl(b.valor_centavos ?? null)}</strong> · {dia(b.atestado_em)} ·{" "}
                   <a className="k-link" href={`/api/medicoes/${x.id}/boletins/${b.id}`} target="_blank" rel="noreferrer">Abrir o PDF</a>
                 </p>
-                <LinhaDiferenca m={x} aoAceitar={pode(x) ? () => setAceitando(x) : undefined} />
+                <LinhaDiferenca m={x} aoAceitar={pode(x) ? () => setIdAceitando(x.id) : undefined} />
                 {pode(x) && !descontaNaNota(x) && <div><BotaoLink onClick={() => setAberta(x.id)}>Registrar boletim novo</BotaoLink></div>}
               </>
             ) : pode(x) ? (
@@ -668,7 +670,7 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
       {ancoras && <JanelaAncoras aoFechar={() => setAncoras(false)} />}
       {aceitando && (
         <JanelaAceiteDiferenca m={aceitando} titulo={nomeMetade(aceitando)} salvando={aceite.ocupado} agir={aceite.agir} erro={aceite.erro}
-          aoFechar={() => setAceitando(null)} />
+          aoFechar={() => setIdAceitando(null)} />
       )}
     </>
   );
