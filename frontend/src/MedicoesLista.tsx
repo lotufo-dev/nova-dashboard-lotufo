@@ -1,7 +1,8 @@
 import { secaoDoAto } from "./filaMedicoes";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, mensagemDeErro } from "./api";
 import { useAoDesfazerDeFora } from "./desfazerRegistro";
+import { lembrar, useRelendo, type Vigiar } from "./memoria";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import {
@@ -39,25 +40,33 @@ const APOIO: Record<AbaMedicoes, string> = {
 };
 
 /** A leitura de uma resposta do servidor: os dados, a falha e o "Tentar novamente". `manter` deixa os dados de antes na
- *  tela enquanto a nova leitura nao chega (a troca de competencia do Mes). */
-export function useLeitura<T>(url: string | null) {
-  const [dados, setDados] = useState<T | null>(null);
+ *  tela enquanto a nova leitura nao chega (a troca de competencia do Mes). Com `vigiar` (`useRelendo`), e' a leitura de uma
+ *  tela de LISTA: abre com a ultima resposta desta aba (memoria.ts), se houver, e confere por tras. */
+export function useLeitura<T>(url: string | null, vigiar?: Vigiar) {
+  const [dados, setDados] = useState<T | null>(() => (vigiar ? lembrar<T>(url) : null) ?? null);
   const [erro, setErro] = useState("");
   const [lendo, setLendo] = useState(false);
   const [vez, setVez] = useState(0);
+  const naTela = useRef(dados === null ? null : url);      // o endereco da resposta que a tela mostra
   useEffect(() => {
     if (url === null) return;
     let vivo = true;
-    setLendo(true);
+    const antes = vigiar ? lembrar<T>(url) : undefined;
+    if (antes) { setDados(antes); naTela.current = url; }
+    // a resposta deste endereco ja' esta' na tela: a de antes (memoria.ts) ou, na releitura, a de antes do Desfazer
+    const relendo = naTela.current === url;
+    if (!relendo) setLendo(true);
     setErro("");      // a falha de outro endereco (a competencia anterior do Mes) nao fica na tela
-    api<T>(url)
-      .then(d => { if (vivo) { setDados(d); setErro(""); } })
-      .catch(e => { if (vivo) setErro(mensagemDeErro(e)); })
+    const ler = () => api<T>(url)
+      .then(d => { if (vivo) { naTela.current = url; setDados(d); setErro(""); } })
+      // a conferencia que falhou: o numero de antes sai, para a falha aparecer (o de outro endereco, a tela trata)
+      .catch(e => { if (vivo) { if (naTela.current === url) { naTela.current = null; setDados(null); } setErro(mensagemDeErro(e)); } })
       .finally(() => { if (vivo) setLendo(false); });
+    if (relendo && vigiar) vigiar(ler); else void ler();
     return () => { vivo = false; };
-  }, [url, vez]);
+  }, [url, vez, vigiar]);
   // a leitura que falhou recomeca do zero: os dados de outra competencia nao voltam enquanto a nova nao chega
-  const tentar = useCallback(() => { setErro(""); setDados(null); setVez(v => v + 1); }, []);
+  const tentar = useCallback(() => { naTela.current = null; setErro(""); setDados(null); setVez(v => v + 1); }, []);
   // o registro do envio desfeito pela mensagem do canto volta a medicao de passo: a lista na tela le de novo
   useAoDesfazerDeFora(medicaoId => { if (medicaoId !== null) setVez(v => v + 1); });
   return { dados, erro, lendo, tentar };
@@ -161,7 +170,8 @@ function CabecaDaTabela() {
 }
 
 function Fila({ usuario, busca, ir, aoContar }: { usuario: Usuario; busca: Busca; ir: Ir; aoContar: (n: number | null) => void }) {
-  const { dados, erro, tentar, lendo } = useLeitura<ListaMedicoes>("/api/medicoes/lista");
+  const [bloco, vigiar] = useRelendo();
+  const { dados, erro, tentar, lendo } = useLeitura<ListaMedicoes>("/api/medicoes/lista", vigiar);
   const [verConcluidas, setVerConcluidas] = useState(false);
   const opera = usuario.perfil !== "diretoria";
   const f = filtrosDaBusca(busca);
@@ -187,7 +197,7 @@ function Fila({ usuario, busca, ir, aoContar }: { usuario: Usuario; busca: Busca
       </div>
     </header>
   );
-  const cartao = (corpo: React.ReactNode) => <section className="k-cartao k-cartao--sem-recuo" aria-label="Fila de medições">{cabeca}{corpo}</section>;
+  const cartao = (corpo: React.ReactNode) => <section className="k-cartao k-cartao--sem-recuo" aria-label="Fila de medições" ref={bloco}>{cabeca}{corpo}</section>;
 
   if (!dados && erro) {
     return cartao(

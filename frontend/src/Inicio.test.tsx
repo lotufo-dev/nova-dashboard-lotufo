@@ -5,6 +5,8 @@ import Inicio, { type PainelInicio, type VencimentoDoPainel, type VencimentosDaI
 import type { AtoDaLista, LinhaDaLista, ListaMedicoes } from "./listaMedicoes";
 import type { ComQuem } from "./filaMedicoes";
 import type { Usuario } from "./Login";
+import { esquecer } from "./memoria";
+import { calado, jaLidas, piscouEsqueleto } from "./memoriaTeste";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
@@ -411,5 +413,59 @@ describe("Início no kit", () => {
     const abas = within(within(v).getByRole("group", { name: "Vencimentos" })).getAllByRole("button");
     expect(abas.map(limpo)).toEqual(["Próximos 30 dias1", "Vencidos0", "31 a 90 dias0"]);
     expect(within(v).getAllByRole("row")).toHaveLength(2);
+  });
+});
+
+describe("Início com a resposta de antes (memoria.ts)", () => {
+  afterEach(() => esquecer());
+
+  it("volta com os quatro blocos na tela antes de o servidor responder, e faz as mesmas perguntas", async () => {
+    const { pedidos } = await abrir();
+    cleanup();
+    await jaLidas({ "/api/inicio/painel": painel(), "/api/medicoes/lista": LISTA, "/api/siga/a-conferir": PROCESSOS,
+      [AVISOS_DA_INICIO]: { avisos: AVISOS, vencimentos: VENCIMENTOS } });
+    api.mockClear();
+    api.mockImplementation(calado);
+    expect(piscouEsqueleto(() => render(<Inicio ir={vi.fn()} usuario={OPERA} />))).toBe(false);
+    expect(screen.getByRole("link", { name: /Medido de outubro/ })).toBeTruthy();
+    expect(regiao(/^Medições/)).toBeTruthy();
+    expect(regiao(/^Vencimentos/)).toBeTruthy();
+    expect(screen.getByText("SIGA-2026/0123")).toBeTruthy();
+    expect(api.mock.calls.map(c => c[0])).toEqual(pedidos);
+  });
+
+  it("a conferência de um bloco que falha aparece no bloco, no lugar do que ele mostrava", async () => {
+    await jaLidas({ "/api/inicio/painel": painel(), "/api/medicoes/lista": LISTA });
+    api.mockImplementation((c: string) => (c === "/api/medicoes/lista" ? Promise.reject(new Error("falhou")) : calado()));
+    render(<Inicio ir={vi.fn()} usuario={OPERA} />);
+    expect(await screen.findByText("Não foi possível ler as medições.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /^Medições/ })).toBeNull();
+    expect(screen.getByRole("link", { name: /Medido de outubro/ })).toBeTruthy();
+  });
+
+  it.each([
+    ["/api/inicio/painel", "Não foi possível ler os números."],
+    [AVISOS_DA_INICIO, "Não foi possível ler os vencimentos."],
+  ])("a conferência de %s que falha aparece", async (caminho, frase) => {
+    await jaLidas({ "/api/inicio/painel": painel(), "/api/medicoes/lista": LISTA, "/api/siga/a-conferir": PROCESSOS,
+      [AVISOS_DA_INICIO]: { avisos: AVISOS, vencimentos: VENCIMENTOS } });
+    api.mockImplementation((c: string) => (c === caminho ? Promise.reject(new Error("falhou")) : calado()));
+    render(<Inicio ir={vi.fn()} usuario={OPERA} />);
+    expect(await screen.findByText(frase)).toBeTruthy();
+  });
+
+  it("a conferência do SIGA que falha aparece, no lugar dos processos de antes, e tentar de novo os traz", async () => {
+    await jaLidas({ "/api/inicio/painel": painel(), "/api/medicoes/lista": LISTA, "/api/siga/a-conferir": PROCESSOS });
+    let cair: (e: Error) => void = () => {};
+    api.mockImplementation((c: string) => (c === "/api/siga/a-conferir" ? new Promise((_ok, falha) => { cair = falha; }) : calado()));
+    render(<Inicio ir={vi.fn()} usuario={OPERA} />);
+    expect(screen.getByText("SIGA-2026/0123")).toBeTruthy();
+    await act(async () => { cair(new Error("falhou")); });
+    expect(screen.queryByText("SIGA-2026/0123")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível ler os processos do SIGA.");
+    api.mockImplementation(async () => PROCESSOS);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" })); });
+    expect(screen.getByText("SIGA-2026/0123")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

@@ -9,6 +9,7 @@ import type { Usuario } from "./Login";
 import { gruposDe, ITENS, itemAceso, paraDoItem } from "./menuMoldura";
 import { itemDe, temPagina } from "./navegacao";
 import { ProvedorMensagens } from "./mensagemFlutuante";
+import { Conferindo } from "./pecasKit";
 import { confirmarSaida, liberarSaida } from "./rascunho";
 import JanelaDoDia from "./JanelaDoDia";
 import Sino from "./Sino";
@@ -409,6 +410,7 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
           {!larga && (
             <div className="k-topo__linha-busca" id={`${id}-linha-busca`} hidden={!buscaAberta}>{buscaAberta && busca}</div>
           )}
+          <Conferindo />
         </header>
         <main className="k-conteudo" id="conteudo" tabIndex={-1}>
           {aviso && (

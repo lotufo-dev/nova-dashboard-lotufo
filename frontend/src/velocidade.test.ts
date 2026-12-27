@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { contarPedido, LIMITE_MS, medirAbertura, type Medida, nomeDaTela, pedidoAcabou, pedidoComecou, SILENCIO_MS, zerarPedidos } from "./velocidade";
+import { conferir, contarPedido, LIMITE_MS, medirAbertura, type Medida, nomeDaTela, pedidoAcabou, pedidoComecou, SILENCIO_MS, zerarPedidos } from "./velocidade";
 
 describe("tempo de abertura da tela medido no navegador (#1044)", () => {
   beforeEach(() => {
@@ -35,6 +35,25 @@ describe("tempo de abertura da tela medido no navegador (#1044)", () => {
     void contarPedido(new Promise(() => {}));           // a lista pediu mais, e nao voltou
     vi.advanceTimersByTime(SILENCIO_MS * 3);
     expect(enviar).not.toHaveBeenCalled();
+  });
+
+  it("a conferencia da lista que abriu com a resposta de antes nao segura a abertura; o resto da tela, sim", async () => {
+    const enviar = vi.fn<(m: Medida) => void>();
+    let conferiu = () => {}, chegou = () => {};
+    medirAbertura("inicio", "navegacao", enviar);
+    vi.advanceTimersByTime(100);                        // o pedaco da tela
+    void conferir(() => contarPedido(new Promise<void>(ok => { conferiu = ok; })));
+    void contarPedido(new Promise<void>(ok => { chegou = ok; }));      // um bloco que nunca tinha sido lido
+    vi.advanceTimersByTime(200);
+    chegou();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(enviar).not.toHaveBeenCalled();              // a conferencia ainda esta' no ar
+    conferiu();
+    await vi.advanceTimersByTimeAsync(SILENCIO_MS + 50);
+    const m = enviar.mock.calls[0][0];
+    expect(m.dados_ms).toBe(900);
+    expect(m.abrir_ms).toBeGreaterThanOrEqual(300);
+    expect(m.abrir_ms).toBeLessThan(350);
   });
 
   it("na entrada conta desde o inicio da pagina", () => {

@@ -6,6 +6,10 @@
 // `pedidoAcabou`, chamados por api.ts e sobDemanda.ts) e termina no primeiro quadro pintado depois do ultimo pedido,
 // quando nada novo comecou por SILENCIO_MS. Na entrada vai junto o maior conteudo pintado (LCP) do navegador.
 //
+// A lista que abre com a resposta de antes (memoria.ts) ja' serve enquanto o servidor confere: a conferencia (`conferir`) nao
+// segura o `abrir_ms`, so' o `dados_ms`, que continua indo ate' a ultima resposta. Uma linha do log com `dados` maior que o
+// tempo de abertura e' uma dessas voltas.
+//
 // A medida nunca atrasa nem quebra a tela: sai depois de a tela abrir, por um pedido que ninguem espera, e a falha e'
 // ignorada. Aba escondida no meio (o navegador freia os relogios dela), outra navegacao ou mais de LIMITE_MS: descartada.
 
@@ -17,19 +21,32 @@ export const LIMITE_MS = 60_000;
 export type TipoAbertura = "entrada" | "navegacao";
 export interface Medida { tela: string; tipo: TipoAbertura; abrir_ms: number; dados_ms: number; conteudo_ms: number | null }
 
-let pendentes = 0;
+let pendentes = 0;          // todos os pedidos no ar
+let conferencias = 0;       // destes, os que conferem uma lista que ja' esta' na tela
 const ouvintes = new Set<() => void>();
 const avisar = () => { for (const f of [...ouvintes]) f(); };
 
-export function pedidoComecou(): void { pendentes += 1; avisar(); }
-export function pedidoAcabou(): void { pendentes = Math.max(0, pendentes - 1); avisar(); }
+export function pedidoComecou(confere = false): void { pendentes += 1; if (confere) conferencias += 1; avisar(); }
+export function pedidoAcabou(confere = false): void {
+  pendentes = Math.max(0, pendentes - 1);
+  if (confere) conferencias = Math.max(0, conferencias - 1);
+  avisar();
+}
 /** So' para os testes: zera o contador entre um caso e outro. */
-export function zerarPedidos(): void { pendentes = 0; ouvintes.clear(); }
+export function zerarPedidos(): void { pendentes = 0; conferencias = 0; ouvintes.clear(); }
+
+let conferindo = false;
+/** Os pedidos que `ler` faz na hora conferem uma lista que ja' esta' na tela. */
+export function conferir<T>(ler: () => T): T {
+  conferindo = true;
+  try { return ler(); } finally { conferindo = false; }
+}
 
 /** Conta a promessa como um pedido da tela enquanto ela nao termina. */
 export function contarPedido<T>(p: Promise<T>): Promise<T> {
-  pedidoComecou();
-  return p.finally(pedidoAcabou);
+  const confere = conferindo;
+  pedidoComecou(confere);
+  return p.finally(() => pedidoAcabou(confere));
 }
 
 /** O nome da tela no log: a tela e a aba, pagina ou vista; nunca o id da obra nem a chave do contratante. */
@@ -83,18 +100,23 @@ export function medirAbertura(tela: string, tipo: TipoAbertura, enviar: (m: Medi
     enviar({ tela, tipo, abrir_ms: ms(pintado), dados_ms: ms(ultimoFim),
              conteudo_ms: tipo === "entrada" && lcp != null ? Math.round(lcp) : null });
   };
+  let vez = 0;               // a pintura marcada antes de outro pedido mexer na tela nao vale
   const aguardar = () => {
     clearTimeout(silencio);
-    if (pendentes > 0) return;
-    const marca = performance.now();
-    proximoQuadro(() => { if (!fim && pendentes === 0 && ultimoFim <= marca) pintado = performance.now(); });
-    silencio = setTimeout(concluir, SILENCIO_MS);
+    if (pendentes === 0) silencio = setTimeout(concluir, SILENCIO_MS);
   };
-  let antes = pendentes;
+  const pintar = () => {
+    const minha = ++vez;
+    if (pendentes === conferencias) proximoQuadro(() => { if (!fim && minha === vez) pintado = performance.now(); });
+  };
+  let antes = pendentes, conferindoAntes = conferencias;
   function mudou() {
     if (fim) return;
     if (pendentes < antes || pendentes === 0) ultimoFim = performance.now();
+    // o fim de uma conferencia nao abre a tela: a lista ja' estava nela
+    if (conferencias >= conferindoAntes) pintar();
     antes = pendentes;
+    conferindoAntes = conferencias;
     aguardar();
   }
   const desistir = () => { if (!fim) { parar(); aoDesistir(); } };
@@ -103,6 +125,7 @@ export function medirAbertura(tela: string, tipo: TipoAbertura, enviar: (m: Medi
   ouvintes.add(mudou);
   document.addEventListener("visibilitychange", escondeu);
   if (document.visibilityState === "hidden") { desistir(); return parar; }
+  pintar();
   aguardar();
   return parar;
 }

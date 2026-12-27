@@ -9,6 +9,8 @@ e' o trabalho do servidor; o download de um PDF grande numa rede lenta nao conta
 `POST /api/velocidade`, que grava no mesmo log, pelo mesmo logger, uma linha `tela <nome> <entrada|navegacao> <perfil>
 <ms> ms dados <ms> ms conteudo <ms|-> ms`; acima de `DASH_TELA_LENTA_MS` (padrao 3000) ela sai como aviso. O resumo
 abaixo poe as telas (metodo `TELA`) junto das rotas, as mais lentas primeiro.
+O `ms` da tela vai ate' ela servir e o `ms dados`, ate' a ultima resposta do servidor: na lista que abriu com a resposta
+de antes (frontend/src/memoria.ts) o segundo passa do primeiro, porque o servidor ainda confere por tras.
 
 Para ler o resumo depois de uns dias de uso (as rotas mais lentas primeiro):
     .venv\\Scripts\\python -m app.tempo_rotas C:\\DashboardLotufo\\logs\\dashboard.log*

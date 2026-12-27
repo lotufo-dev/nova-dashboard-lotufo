@@ -1,6 +1,6 @@
 import { secaoDoAto } from "./filaMedicoes";
 import { useEffect, useState, type ReactNode } from "react";
-import { Baixar, FalhaAoBaixar, useBaixar } from "./arquivosKit";
+import { Baixar, FalhaAoBaixar, useBaixar, type ControleDeBaixar } from "./arquivosKit";
 import { focarQuandoSair } from "./foco";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
@@ -15,6 +15,7 @@ import {
   Aprovado, BotaoAto, ChipsContratante, desde, Espera, Parada, Procura, SemData, SigaBloco, TextoComDica, TextoDaObra, Valor,
 } from "./MedicoesPecas";
 import { AnuncioCarga, Dica, Esqueleto, Falha, Vazio } from "./pecasKit";
+import { useConferindo, useRelendo } from "./memoria";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import { fmtDataHora, fmtDiaNoAno, mesAtualLocal } from "./tempo";
 
@@ -152,7 +153,8 @@ function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
 
 export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; busca: Busca; ir: Ir }) {
   const pedida = [busca.competencia, busca.mes].find(c => COMPETENCIA.test(c ?? "")) ?? "";
-  const { dados: lidos, erro, tentar, lendo } = useLeitura<Mes>(`/api/medicoes/mes${pedida ? `?competencia=${pedida}` : ""}`);
+  const [bloco, vigiar] = useRelendo();
+  const { dados: lidos, erro, tentar, lendo } = useLeitura<Mes>(`/api/medicoes/mes${pedida ? `?competencia=${pedida}` : ""}`, vigiar);
   const opera = usuario.perfil !== "diretoria";
   const contratante = busca.contratante || null;
   const etapa = etapaDaBusca(busca.etapa);
@@ -225,7 +227,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   }
 
   const cartaoComp = (
-    <section className="k-cartao k-cartao--sem-recuo med-comp" aria-label="Competência">
+    <section className="k-cartao k-cartao--sem-recuo med-comp" aria-label="Competência" ref={bloco}>
       <header className="k-cartao__cabeca">
         <div className="k-cartao__titulos">
           <div className="k-cartao__titulo-linha med-comp__linha">
@@ -283,9 +285,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
       <div className="k-cartao__titulos"><div className="k-cartao__titulo-linha">{titulo}</div></div>
       <div className="k-cartao__acoes k-cartao__acoes--esticar med-controles">
         <Procura valor={texto} aoMudar={v => trocarBusca({ busca: v })} />
-        {dados && !trocando
-          ? <Baixar cara="botao" controle={exportar} href={urlCsv} nome={`medicoes-${comp}.csv`}>Exportar CSV</Baixar>
-          : <button type="button" className="k-botao k-botao--contorno" disabled><IconeKit nome="baixar" />Exportar CSV</button>}
+        <ExportarCsv href={dados && !trocando ? urlCsv : null} nome={`medicoes-${comp}.csv`} controle={exportar} />
       </div>
     </header>
   );
@@ -428,12 +428,21 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
       {/* a falha e' do recorte pedido: trocado o mes ou o filtro, sai da tela, e a que ainda chegar vai na mensagem, com o
           nome do arquivo */}
       <FalhaAoBaixar controle={exportar} />
-      <section className="k-cartao k-cartao--sem-recuo" aria-busy={trocando || !dados} aria-label="Tabela da competência">
+      <section className="k-cartao k-cartao--sem-recuo" aria-busy={trocando || !dados} aria-label="Tabela da competência" ref={bloco}>
         {cabT}
         {corpo}
       </section>
     </>
   );
+}
+
+/** Exportar CSV: desligado sem a competencia na tela (`href` nulo) e enquanto a resposta de antes e' conferida (memoria.ts): o
+ *  arquivo sai do servidor, e a tela ainda mostraria outro valor. */
+function ExportarCsv({ href, nome, controle }: { href: string | null; nome: string; controle: ControleDeBaixar }) {
+  const conferindo = useConferindo();
+  return href && !conferindo
+    ? <Baixar cara="botao" controle={controle} href={href} nome={nome}>Exportar CSV</Baixar>
+    : <button type="button" className="k-botao k-botao--contorno" disabled><IconeKit nome="baixar" />Exportar CSV</button>;
 }
 
 /** Uma etapa da faixa, o botao que liga o filtro ?etapa= (desligado quando nao ha' linha), com a dica do que ela junta. */
