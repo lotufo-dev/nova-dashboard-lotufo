@@ -157,7 +157,7 @@ describe("Licitações no kit (ADR 0030)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Etapa: Acompanhando. Mudar a etapa de PME · CE 002/2026" }));
     expect(screen.getAllByRole("menuitemradio").map(i => i.textContent)).toEqual(ETAPAS.map(e => e.rotulo));
     await act(async () => { fireEvent.click(screen.getByRole("menuitemradio", { name: "Proposta enviada" })); });
-    expect(posts()).toEqual([["/api/licitacoes/2/etapa", JSON.stringify({ etapa: "proposta_enviada" })]]);
+    expect(posts()).toEqual([["/api/licitacoes/2/etapa", JSON.stringify({ etapa: "proposta_enviada", atual: "acompanhando" })]]);
     const desfazer = await within(faixa()).findByRole("button", { name: "Desfazer" });
     await act(async () => { fireEvent.click(desfazer); });
     await waitFor(() => expect(posts()).toContainEqual(["/api/licitacoes/2/etapa", JSON.stringify({ etapa: "acompanhando", atual: "proposta_enviada" })]));
@@ -179,6 +179,36 @@ describe("Licitações no kit (ADR 0030)", () => {
     await act(async () => { fireEvent.click(desfazer); });
     expect(within(faixa()).getByText(/A etapa mudou depois disso: agora é Proposta enviada/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Etapa: Proposta enviada. Mudar a etapa de PME · CE 002/2026" })).toBeTruthy();
+  });
+
+  it("escolher a etapa que outra janela já gravou não oferece Desfazer: a troca não foi desta página", async () => {
+    servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [FAV] }) });
+    mostrar("favoritas");
+    fireEvent.click(await screen.findByRole("button", { name: "Etapa: Acompanhando. Mudar a etapa de PME · CE 002/2026" }));
+    const servidor = api.getMockImplementation()!;
+    api.mockImplementation(async (caminho: string, init?: RequestInit) => init?.method === "POST" ? { id: 2, mudou: false } : servidor(caminho, init));
+    await act(async () => { fireEvent.click(screen.getByRole("menuitemradio", { name: "Proposta enviada" })); });
+    expect(faixa().textContent).toContain("já estava em Proposta enviada");
+    expect(within(faixa()).queryByRole("button", { name: "Desfazer" })).toBeNull();
+  });
+
+  it("trocar a etapa numa página atrasada é recusado com o motivo à vista, também quando a outra janela encerrou a favorita", async () => {
+    const RECUSA = "A etapa mudou depois disso: agora é Perdida, e ficou como está";
+    for (const vista of ["quadro", undefined] as const) {
+      servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [FAV] }) });
+      mostrar("favoritas", vista ? { vistaFavoritas: vista } : {});
+      fireEvent.click(await screen.findByRole("button", { name: "Etapa: Acompanhando. Mudar a etapa de PME · CE 002/2026" }));
+      servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [linha(2, { encerrada: true, favorita: favorita({ etapa: "perdida", etapa_rotulo: "Perdida" }) })] }) });
+      const servidor = api.getMockImplementation()!;
+      api.mockImplementation(async (caminho: string, init?: RequestInit) => {
+        if (init?.method === "POST") throw new ApiErro(409, RECUSA);
+        return servidor(caminho, init);
+      });
+      await act(async () => { fireEvent.click(screen.getByRole("menuitemradio", { name: "Em análise" })); });
+      expect(screen.getByRole("alert").textContent).toContain(RECUSA);
+      expect(screen.queryByRole("button", { name: "Desfazer" })).toBeNull();
+      cleanup();
+    }
   });
 
   it("a mudança diz o que mudou, e a suspensa leva o selo: na Triagem, nas Favoritas, no Quadro e no Calendário", async () => {

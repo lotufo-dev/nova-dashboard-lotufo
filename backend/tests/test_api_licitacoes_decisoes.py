@@ -385,6 +385,16 @@ def test_o_desfazer_da_etapa_nao_passa_por_cima_de_uma_etapa_mais_nova(admin):
     assert _decidir(admin, cid, "etapa", {"etapa": "acompanhando", "atual": "ganhamos"}).status_code == 422
 
 
+def test_escolher_a_etapa_que_outra_janela_ja_gravou_diz_que_nada_mudou(admin):
+    """Sem isso a pagina atrasada ofereceria Desfazer de uma troca que nao foi dela, e ele apagaria a da outra janela."""
+    _cortar()
+    cid = _ids()[CHAVE_A]
+    assert _decidir(admin, cid, "favorita").status_code == 200
+    troca = {"etapa": "proposta_enviada", "atual": "acompanhando"}
+    assert _decidir(admin, cid, "etapa", troca).json() == {"id": cid, "mudou": True}
+    assert _decidir(admin, cid, "etapa", troca).json() == {"id": cid, "mudou": False}
+
+
 def test_o_desfazer_do_favoritar_nao_tira_a_favorita_que_ja_mudou_de_etapa(admin):
     _cortar()
     ids = _ids()

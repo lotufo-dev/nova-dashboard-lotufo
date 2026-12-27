@@ -107,12 +107,17 @@ function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lis
   const cortado = dados.decisoes === "dashboard";
   const abertas = dados.favoritas.filter(l => !l.encerrada);
   const fechadas = dados.favoritas.filter(l => l.encerrada);
+  // a recusa fica na linha; a favorita que saiu da vista (encerrada em outra janela) leva a dela para o alto
+  const naVista = vista === "lista" && encerradas ? dados.favoritas : abertas;
 
+  // `atual`: a etapa que esta pagina mostrava. Se outra janela ja' gravou outra, o servidor recusa e a pagina le de novo
   const mudarEtapa = (l: LinhaLicitacao, etapa: string, rotulo: string) => {
     const antes = l.favorita!;
     const final = dados.etapas.find(e => e.etapa === etapa)?.final;
-    void decisoes.decidir(l, "etapa", { etapa }).then(r => {
+    void decisoes.decidir<{ mudou: boolean }>(l, "etapa", { etapa, atual: antes.etapa }).then(r => {
       if (r === null) return;
+      // a outra janela ja' tinha gravado esta mesma etapa: o Desfazer daqui apagaria a troca dela
+      if (r.mudou === false) { avisar({ texto: <><Forte l={l} /> já estava em {rotulo}.</> }); return; }
       avisar({
         texto: etapa === "encerrada" ? <><Forte l={l} /> foi encerrada e passou para a lista de encerradas.</>
           : <><Forte l={l} /> passou para {rotulo}{final ? " e foi para a lista de encerradas" : ""}.</>,
@@ -247,7 +252,7 @@ function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lis
   return (
     <>
       {erro && <Falha titulo="Não foi possível atualizar as favoritas." aoTentar={() => void tentar()} tentando={lendo}>{comPontoFinal(erro)}</Falha>}
-      {decisoes.falha && !remover && !dados.favoritas.some(l => l.id === decisoes.falha?.id) && <Falha titulo={`${decisoes.falha.nome}:`}>{comPontoFinal(decisoes.falha.texto)}</Falha>}
+      {decisoes.falha && !remover && !naVista.some(l => l.id === decisoes.falha?.id) && <Falha titulo={`${decisoes.falha.nome}:`}>{comPontoFinal(decisoes.falha.texto)}</Falha>}
       {cabeca}
       {corpo}
       {analise && (

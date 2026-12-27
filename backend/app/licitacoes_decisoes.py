@@ -190,9 +190,10 @@ def _etapa_do_dossie(c) -> str | None:
     return (json.loads(c["dados"]).get("dossie") or {}).get("etapa")
 
 
-def mudar_etapa(conn, usuario_id: int, certame_id: int, etapa: str, atual: str | None = None) -> None:
+def mudar_etapa(conn, usuario_id: int, certame_id: int, etapa: str, atual: str | None = None) -> bool:
     """Etapa da favorita sem etapa de dossie. Com dossie, a etapa vem dele (pelo radar) e nao se muda aqui.
-    `atual`: a etapa que o Desfazer gravou; se ja' vale outra (outra janela, a analise), ela fica e isto e' recusado."""
+    `atual`: a etapa que a tela mostrava, ou a que o Desfazer gravou; se ja' vale outra (outra janela, a analise), ela
+    fica e isto e' recusado. Falso quando a etapa pedida ja' era a que vale: nada foi gravado, e nao ha' o que desfazer."""
     with db.mutacao(conn):
         _exigir_corte(conn)                             # antes de tudo: sem o corte a resposta e' sempre a mesma
         if etapa not in licitacoes.ROTULO_ETAPA or (atual is not None and atual not in licitacoes.ROTULO_ETAPA):
@@ -204,13 +205,14 @@ def mudar_etapa(conn, usuario_id: int, certame_id: int, etapa: str, atual: str |
         if _etapa_do_dossie(c):
             raise Recusa(ETAPA_DO_DOSSIE)
         if fav["etapa"] == etapa:
-            return
+            return False
         valendo = fav["etapa"] or licitacoes.ETAPA_PADRAO
         if atual is not None and valendo != atual:
             raise Recusa(ETAPA_MUDOU.format(licitacoes.ROTULO_ETAPA[valendo]))
         conn.execute("UPDATE lic_favoritas SET etapa=?, etapa_em=? WHERE id=?", (etapa, _agora(), fav["id"]))
         auditoria.registrar(conn, usuario_id, "licitacoes.etapa", "licitacao", c["id"],
                             {"etapa": fav["etapa"]}, {"etapa": etapa})
+    return True
 
 
 def descartar(conn, usuario_id: int, certame_id: int, motivo: str, texto: str | None = None) -> None:

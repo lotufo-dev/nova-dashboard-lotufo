@@ -87,7 +87,7 @@ def resumo(conn: sqlite3.Connection = Depends(conexao), _=Depends(exigir(VER_LIC
 
 class EtapaIn(BaseModel):
     etapa: str = Field(max_length=30)                     # licitacoes_decisoes confere a lista, em portugues
-    atual: str | None = Field(default=None, max_length=30)    # so' o Desfazer manda: a etapa que ele gravou
+    atual: str | None = Field(default=None, max_length=30)    # a etapa que a tela mostrava (no Desfazer, a que ele gravou)
 
 
 class RemoverFavoritaIn(BaseModel):
@@ -136,8 +136,8 @@ def remover_favorita(certame_id: ID, dados: RemoverFavoritaIn | None = None, usu
 @router.post("/api/licitacoes/{certame_id}/etapa")
 def mudar_etapa(certame_id: ID, dados: EtapaIn, usuario: dict = Depends(exigir(EDITAR_LICITACOES)),
                 conn: sqlite3.Connection = Depends(conexao)):
-    _decidir(licitacoes_decisoes.mudar_etapa, conn, usuario, certame_id, dados.etapa, dados.atual)
-    return {"id": certame_id}
+    return {"id": certame_id,
+            "mudou": _decidir(licitacoes_decisoes.mudar_etapa, conn, usuario, certame_id, dados.etapa, dados.atual)}
 
 
 @router.post("/api/licitacoes/{certame_id}/descarte")
