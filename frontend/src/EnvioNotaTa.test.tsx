@@ -755,6 +755,17 @@ describe("Envio da nota no kit", () => {
       } finally { vi.useRealTimers(); }
     });
 
+    it("sem resposta, e com o servidor de volta: a lista se lê de novo, e o aviso do envio retido aparece na página", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { enviar, recarregarEnvios } = await enviarSemResposta({ andamento: null, enviado: false, envio_reservado_em: "2026-12-16 10:00:00" });
+        await enviar();
+        expect(recarregarEnvios).not.toHaveBeenCalled();
+        await act(() => vi.advanceTimersByTimeAsync(3000));
+        expect(recarregarEnvios).toHaveBeenCalled();
+      } finally { vi.useRealTimers(); }
+    });
+
     it("registrado por fora o envio que ficou sem resposta, ninguém manda enviar de novo", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {

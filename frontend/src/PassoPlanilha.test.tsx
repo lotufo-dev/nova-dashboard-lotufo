@@ -337,6 +337,10 @@ describe("Passo Planilha e carta: a vez", () => {
         naoSabe: "Não foi possível confirmar se o documento foi removido. Sem conexão com o servidor.", feito: "Documento removido." }],
       ["o anexo do passo não feito", { det: () => detalhe({ estado: "espelho_gerado", planilhas: [], anexos_fora: [], pode_anexar_fora: true, passos_nao_feitos: [1, 2] }), m: { ...M, estado: "espelho_gerado" } as Medicao,
         agir: async () => { fireEvent.click(await screen.findByRole("button", { name: "Anexar carta" })); await escolher(document.body, PDF); }, naoSabe: `laudo.pdf${SEM_RESPOSTA_DO_ENVIO}`, feito: "Carta anexada." }],
+      // o registro que encerra o envio retido nao se desfaz, e a resposta que o diria se perdeu
+      ["o envio externo que encerra o retido", { det: () => detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", saida: "por_fora" } }),
+        agir: async () => { await screen.findByRole("region", { name: "Registrar envio externo" }); await clicar("Registrar envio externo"); },
+        naoSabe: SEM_RESPOSTA_DO_REGISTRO, feito: "Envio registrado.", desfazer: false, fecha: "Registrar envio externo" }],
     ];
     it.each(CASOS)("%s: sem servidor, diz que não sabe; com ele de volta, termina como sempre", async (_nome, { det, m = M, agir, naoSabe, feito, desfazer, fecha }) => {
       const s = guarda(det()), aoMudar = vi.fn();
@@ -358,6 +362,17 @@ describe("Passo Planilha e carta: a vez", () => {
       await agir();
       expect(await screen.findByText(feito)).toBeTruthy();
       expect([alerta(), s.pedidos]).toEqual(["", 1]);
+    });
+
+    it("o envio externo da versão que via, com uma revisão que entrou no meio: a mensagem diz que ela ainda precisa ser enviada", async () => {
+      const s = guarda(detalhe());
+      passo();
+      await screen.findByRole("region", { name: "Registrar envio externo" });
+      await clicar("Registrar envio externo");
+      s.det = { ...s.det, planilhas: [V1, V2] };
+      s.fora = false;
+      await segundo();
+      expect((await screen.findByText("Envio da Versão 1 registrado.")).closest(".k-toast")!.textContent).toContain("A Versão 2 entrou enquanto esta página estava aberta");
     });
 
     it("o reajuste atrasado que entrou leva à página dele; quem já fechou o formulário só lê que entrou", async () => {
@@ -1411,6 +1426,28 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
       await act(() => vi.advanceTimersByTimeAsync(60_000));
       expect(screen.queryByText("Não foi possível enviar a planilha")).toBeNull();
       expect(screen.queryByRole("alert")).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("concluído no aviso o envio que ficou retido, a pergunta que seguia atrás dele não repete o fim", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const det = { atual: detalhe() }, { janela, envio } = await enviando(det), servidor = api.getMockImplementation()!;
+      det.atual = detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", ja_saiu: "Este e-mail já saiu em 02/09 às 10:00." } });
+      api.mockImplementation((url: string, op?: RequestInit) => {
+        if (url !== "/api/envios/liberar") return servidor(url, op);
+        det.atual = SAIU();
+        return Promise.resolve({ ok: true, concluido: "Registro do envio concluído." });
+      });
+      await act(async () => { envio.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
+      await act(() => vi.advanceTimersByTimeAsync(3000));          // retido: esperar não resolve, e a janela logo diz
+      expect(within(janela).getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+      fireEvent.click(within(janela).getByRole("button", { name: "Fechar" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Concluir registro" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Concluir registro" }));
+      expect(await screen.findByText("Registro do envio concluído.")).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.queryByText("Planilha enviada ao órgão.")).toBeNull();
     } finally { vi.useRealTimers(); }
   });
 

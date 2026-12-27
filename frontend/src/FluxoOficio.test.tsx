@@ -639,6 +639,30 @@ describe("Enviar o ofício ao órgão", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("concluído no aviso o envio que ficou retido, a pergunta que seguia atrás dele não repete o fim", async () => {
+    const reserva = { tabela: "pleitos" as const, id: 4, envio_reservado_em: "2026-11-12 14:05:00", reservado_por: "Engenharia", ja_saiu: "Este e-mail já saiu em 12/11 às 10:05." };
+    let agora: Pleito = { ...PLEITO, envio_reservado_em: reserva.envio_reservado_em, reserva };
+    api.mockImplementation(async (caminho: string) => {
+      if (caminho === "/api/pleitos/4/enviar") throw QUEDA;
+      if (caminho === "/api/envios/liberar") { agora = { ...PLEITO, situacao: "enviado" }; return { ok: true, concluido: "Registro do envio concluído." }; }
+      return caminho === "/api/pleitos/4" ? agora : { ...PREVIA, pendencias: [] };
+    });
+    const { rerender } = naTela(PLEITO);
+    fireEvent.click(botao("Prévia do e-mail"));
+    const enviar = await screen.findByRole("button", { name: "Enviar" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(enviar);
+      await passar(3 * LER_SITUACAO_MS);                       // retido: esperar não resolve, e o aviso logo oferece concluir
+      rerender(<ProvedorMensagens><CartaoPleito p={agora} podeEditar aoMudar={() => {}} /></ProvedorMensagens>);
+      fireEvent.click(botao("Concluir registro"));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Concluir registro" }));
+      await passar(60_000);
+      expect(api.mock.calls.filter(c => c[0] === "/api/envios/liberar")).toHaveLength(1);
+      expect(screen.queryByText("Ofício enviado ao órgão.")).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("com outro envio em andamento, o motivo vem com a liberação do envio preso", async () => {
     const reserva = { mensagem: "Este envio está em andamento", codigo: "ENVIO_RESERVADO", reservado_em: "2026-12-25T10:05:00-04:00",
       reservado_por_nome: "Engenharia de prova", liberavel_a_partir_de: "2026-12-25T10:20:00-04:00" };

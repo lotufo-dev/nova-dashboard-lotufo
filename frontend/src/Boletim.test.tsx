@@ -248,7 +248,7 @@ describe("Boletim no passo (issue #290, no kit)", () => {
       });
       api.mockImplementation(async (url: string, op?: RequestInit) => {
         if (s.fora) throw QUEDA;
-        if (url === "/api/medicoes/5") return { boletins: s.boletins, diferenca_aceita: s.aceita };
+        if (url === "/api/medicoes/5") return { valor_protocolado_centavos: M.valor_protocolado_centavos, boletins: s.boletins, diferenca_aceita: s.aceita };
         s.aceita = JSON.parse(op!.body as string);
         gravar("diferença");
         return { id: 3 };
@@ -282,6 +282,8 @@ describe("Boletim no passo (issue #290, no kit)", () => {
       await waitFor(() => expect(aoConcluir.mock.calls.map(c => c[0])).toEqual([true]));
       expect(await screen.findByText("Boletim registrado. Diferença aceita.")).toBeTruthy();
       expect([s.pedidos, recusa(), (s.aceita as { justificativa: string }).justificativa]).toEqual([["boletim", "diferença"], "", MOTIVO]);
+      // o aceite vale so' para o boletim que acabou de entrar, mesmo quando quem disse que ele entrou foi a pergunta
+      expect(s.aceita).toMatchObject({ visto: { boletim_id: 12, aprovado_centavos: 1200001, pedido_centavos: M.valor_protocolado_centavos } });
     });
 
     it("corrigir a data e registrar de novo leva a data corrigida", async () => {

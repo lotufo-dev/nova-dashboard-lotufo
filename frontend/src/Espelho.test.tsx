@@ -696,6 +696,51 @@ describe("Espelho", () => {
     expect(await screen.findByText("Registro concluído.")).toBeTruthy();
   });
 
+  // sem resposta, a janela segue perguntando se o e-mail saiu; resolvido por outro caminho, a pergunta dizia o fim de novo, ou mandava enviar outra vez
+  it.each(["concluído no aviso do passo", "concluído na janela do envio", "registrado por fora"])("o envio sem resposta, %s: ninguém mais pergunta por ele", async caso => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const QUEDA = new ApiErro(0, "Sem conexão com o servidor."), fora = caso === "registrado por fora";
+      let atual: object = ESPELHO, envios = 0;
+      api.mockImplementation(async (caminho: string) => {
+        if (caminho === "/api/contratos/1/espelho") return { regra: REGRA, espelhos: [atual] };
+        if (caminho === "/api/espelhos/7/envio") return { para: ["fat@exemplo.com.br"], copia: [], assunto: "Emissão NF", corpo: "Bom dia.", anexos: [], total: 0, limite: 1, avisos: [] };
+        if (caminho === "/api/espelhos/7/enviar") {
+          if (++envios > 1) throw new ApiErro(409, SAIU, { mensagem: SAIU, codigo: "ENVIO_RESERVADO", ja_saiu: true });
+          atual = retido(fora ? null : SAIU);
+          throw QUEDA;
+        }
+        if (caminho === "/api/envios/liberar") {
+          atual = { ...ESPELHO, envio: { id: 90, remetente: "eng@exemplo.com.br", para: ["fat@exemplo.com.br"], copia: [], assunto: "Emissão NF", enviado_em: "2026-11-12 14:05:00" } };
+          return { ok: true, concluido: "Registro concluído." };
+        }
+        if (caminho.endsWith("/envio-externo")) { atual = { ...ESPELHO, envio_externo: { enviado_em: "2026-11-12", observacao: null } }; return { desfaz: false, envio_auditoria_id: 5 }; }
+        return [];
+      });
+      montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar ao faturamento" }));
+      const janela = within(await screen.findByRole("dialog", { name: "Enviar ao faturamento" }));
+      fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
+      await act(() => vi.advanceTimersByTimeAsync(fora ? 121_000 : 3000));
+      expect(janela.getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+      if (caso === "concluído na janela do envio") {
+        // o segundo clique pergunta antes de mandar: o servidor diz que ficou retido, e a janela oferece concluir ali mesmo
+        fireEvent.change(janela.getByLabelText(/Assunto/), { target: { value: "Emissão NF, 2ª via" } });
+        fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
+        fireEvent.click(await janela.findByRole("button", { name: "Concluir registro" }));
+      } else {
+        fireEvent.click(janela.getByRole("button", { name: "Descartar" }));
+        fireEvent.click(await screen.findByRole("button", { name: fora ? "Registrar envio externo" : "Concluir registro" }));
+        fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: fora ? "Registrar" : "Concluir registro" }));
+      }
+      expect(await screen.findByText(fora ? "Envio registrado." : "Registro concluído.")).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.queryByText("E-mail enviado ao faturamento.")).toBeNull();
+      expect(screen.queryByText(/Não foi possível enviar o espelho/)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("a recusa do envio nasce no fim da janela, embaixo do e-mail: vem para a vista, com o que resolve o envio retido", async () => {
     const trazidos: Element[] = [];
     Element.prototype.scrollIntoView = function (this: Element) { trazidos.push(this); };
@@ -1117,6 +1162,19 @@ describe("Espelho: o envio externo", () => {
       expect([servidor.pedidos, aoMudar.mock.calls.length]).toEqual([1, 1]);
     });
 
+    it("o registro que encerra o envio retido não se desfaz, também quando a resposta que o diria se perdeu", async () => {
+      const reserva = { tabela: "espelhos", id: 7, envio_reservado_em: "2026-10-20 14:05:00", reservado_por: "Engenharia", ja_saiu: null };
+      let gravado: Record<string, string> | null = null;
+      const servidor = comQueda(() => (gravado ? { envio_externo: { observacao: null, ...gravado } } : { reserva }), (_c, corpo) => { gravado = corpo; });
+      passo();
+      fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+      fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
+      await screen.findByRole("alert");
+      servidor.volta();
+      await segundo();
+      expect(within(screen.getByText("Envio registrado.").closest<HTMLElement>(".k-toast")!).queryByRole("button", { name: "Desfazer" })).toBeNull();
+    });
+
     it("a data corrigida antes de ele voltar vai de verdade; recusada, a janela não a confirma", async () => {
       let gravado: Record<string, string> | null = null;
       const servidor = comQueda(() => ({ envio_externo: gravado && { observacao: null, ...gravado } }), (_c, corpo) => {
@@ -1440,6 +1498,19 @@ describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
     expect((await screen.findByText("Arquivo do espelho trocado.")).closest(".k-toast")!.textContent).toContain("certo.pdf no lugar de espelho.pdf.");
     expect(apiForm.mock.lastCall![0]).toBe("/api/medicoes/1/espelho-fora/arquivo");
     expect((apiForm.mock.lastCall![1].get("arquivo") as File).name).toBe("certo.pdf");
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it("a troca cuja resposta se perdeu: tentar de novo diz que trocou, e não que o arquivo já era esse", async () => {
+    const aoMudar = registrado({});
+    await screen.findByRole("button", { name: "Trocar o arquivo" });
+    apiForm.mockImplementation(async (_url: string, _fd: FormData, andar: (p: { enviados: number; total: number }) => void) => {
+      andar({ enviados: 4, total: 4 });
+      throw new ApiErro(0, "Sem conexão com o servidor.");
+    });
+    escolher("certo.pdf");
+    fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }).then(b => { apiForm.mockResolvedValue({ repetido: true }); return b; }));
+    expect((await screen.findByText("Arquivo do espelho trocado.")).closest(".k-toast")!.textContent).toContain("certo.pdf no lugar de espelho.pdf.");
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
