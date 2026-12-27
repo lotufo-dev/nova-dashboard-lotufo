@@ -1187,8 +1187,8 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
     if not e.carta:
         raise ValueError("Esta etapa não tem pacote para assinar: os arquivos vão soltos no e-mail")
     # o ano do numero e' o da data da carta: em janeiro, a de um envio de dezembro nao leva numero do ano novo
-    antigo, numero = p["numero_oficio"], oficios.na_data(conn, "protocolo", protocolo_id, p["numero_oficio"], dia)
-    p = {**p, "numero_oficio": numero, "corpo_carta": oficios.renumerar(p["corpo_carta"], antigo, numero)}
+    antigo, do_ano = p["numero_oficio"], oficios.na_data(conn, "protocolo", protocolo_id, p["numero_oficio"], dia)
+    p = {**p, "numero_oficio": do_ano, "corpo_carta": oficios.renumerar(p["corpo_carta"], antigo, do_ano)}
     # Issue #956 (docs/adr/0002, 07/12/2026): a certidao vencida escolhida entra no pacote; o envio a lista em alerta,
     # pelo que o pacote levou (`montado_certidoes`)
     # Corpo vazio nao e' carta: vale o texto ja' gravado ou, na falta dele, o padrao da familia.
@@ -1196,7 +1196,7 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
     # editado fica gravado (o padrao se refaz com os dados de agora). O texto usado vai na auditoria da montagem, e o
     # envio o grava (issue #448). A frase sai de `aps`, lido uma vez aqui, e vai no corpo, no assunto e no mapa.
     padrao = corpo_padrao(conn, protocolo_id, p)
-    recebido = oficios.renumerar((corpo or "").strip(), antigo, numero)
+    recebido = oficios.renumerar((corpo or "").strip(), antigo, do_ano)
     base = recebido or p["corpo_carta"] or padrao
     ms = _medicoes(conn, protocolo_id)
     aps = apostilamentos(conn, familia, ms)
@@ -1301,16 +1301,16 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
                                   "timbre": carta.textos_do_timbre(em)})
                       if familia in FAMILIAS_OFICIO_REAJUSTE else None,
                       None if certidoes_no_pacote is None else json.dumps(certidoes_no_pacote),
-                      json.dumps(montado_oficios, ensure_ascii=False), numero, protocolo_id))
+                      json.dumps(montado_oficios, ensure_ascii=False), do_ano, protocolo_id))
         auditoria.registrar(conn, usuario_id, "protocolo.montar", "protocolo", protocolo_id, None,
                             {"sha256": sha, "paginas": n, "tamanho": len(pdf), "corpo": base,       # issue #448
                              "oficios": [x["numero_oficio"] for x in montado_oficios],               # issue #956
                              "data_carta": dia.isoformat(), "data_informada": data_carta is not None,   # issue #1090
-                             **({"numero_antes": antigo} if antigo != numero else {}),
+                             **({"numero_antes": antigo} if antigo != do_ano else {}),
                              **({"certidoes": [x["chave"] for x in certidoes_no_pacote]}
                                 if certidoes_no_pacote is not None else {})})
     return {"arquivo": rel, "sha256": sha, "paginas": n, "tamanho": len(pdf), "nome": nome_arquivo(conn, p),
-            "numero_mudou": antigo != numero}
+            "numero_mudou": antigo != do_ano}
 
 
 # --- pendencias, detalhe e lista -------------------------------------------------------------------
