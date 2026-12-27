@@ -1498,6 +1498,25 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
     await waitFor(() => expect(leituras("/api/contratos/1/medicoes").length).toBeGreaterThan(antes));
   });
 
+  it("Tentar novamente, na abertura que falhou, traz a página inteira: o nome da obra e a base dos valores também", async () => {
+    responder({ "/api/contratos/1/cabecalho": { obra: "Hospital", orgao: "SES", instrumento: "CT 1/2026", percentual_lotufo_bp: 5000 } });
+    const inteira = api.getMockImplementation()!;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.mockImplementation(async () => { throw new TypeError("Failed to fetch"); });
+      pagina();
+      expect(await screen.findByText("Não foi possível abrir a medição")).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(2000);        // a segunda tentativa do cabecalho tambem caiu
+      api.mockImplementation(inteira);
+      const protocolos = leituras("/api/contratos/1/protocolos").length;
+      fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+      expect(await screen.findByRole("link", { name: "Hospital" })).toBeTruthy();
+      expect(await screen.findByText("Valores integrais do consórcio")).toBeTruthy();
+      expect(document.title).toContain("Hospital · 23ª Medição");
+      expect(leituras("/api/contratos/1/protocolos").length).toBe(protocolos + 1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("a rede que cai logo depois de um passo gravar: o aviso diz que salvou e que a página é a de antes, e recarregar o tira", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_enviado" }] });
     pagina();

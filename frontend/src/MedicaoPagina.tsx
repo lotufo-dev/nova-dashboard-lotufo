@@ -142,6 +142,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [tempoAberto, setTempoAberto] = useState(false);
   const protocolos = useProtocolos(contratoId);
   const geracao = useRef(0);
+  const [abertura, setAbertura] = useState(0);      // "Tentar novamente" da abertura que falhou: le tudo outra vez
   // Notas e FRC leem o mesmo anexo: o que um anexa, o outro recarrega
   const [versaoNotas, setVersaoNotas] = useState(0);
   const [versaoFrc, setVersaoFrc] = useState(0);
@@ -233,7 +234,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       .catch(() => { if (g === geracao.current) setCabFalhou(true); });
     carregar().catch(e => { if (g === geracao.current) setErro(mensagemDeErro(e)); });
     return () => { geracao.current += 1; };
-  }, [contratoId, medicaoId, carregar]);
+  }, [contratoId, medicaoId, carregar, abertura]);
 
   // A ancora (#passo-5, #boletim, ou as antigas #etapa-4, #notas...) abre o passo na pagina.
   useEffect(() => {
@@ -438,7 +439,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
             <h2 className="k-falha__titulo">Não foi possível abrir a medição</h2>
             <p className="k-falha__texto">{erro} Os dados não foram alterados.</p>
             <div className="k-falha__acao">
-              <Botao tom="contorno" pequeno onClick={() => { setErro(""); void carregar().catch(e => setErro(mensagemDeErro(e))); }}>Tentar novamente</Botao>
+              <Botao tom="contorno" pequeno onClick={() => { setAbertura(n => n + 1); setAtos(n => n + 1); void protocolos.carregar(); }}>Tentar novamente</Botao>
               <Link className="k-link" para={{ tela: "medicoes" }}>Voltar para Medições</Link>
             </div>
           </div>
