@@ -19,6 +19,7 @@ import { fraseSaiuDe, type EmpresaDoc, type SaiuDe } from "./matriz";
 import type { Metade } from "./medicao";
 import { Arquivo, Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, MensagemCampo, Nota, Pares, Recusa, Rodape,
          Soltar, Tirar, type Par } from "./medicaoKit";
+import { useNaVista } from "./naVista";
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
 import RegistrarFora from "./RegistrarFora";
@@ -329,6 +330,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const [remover, setRemover] = useState<string | null>(null);
   const [confirmar, setConfirmar] = useState<Mensagem | null>(null);
   const [erroJanela, setErroJanela] = useState("");
+  const recusaDaJanela = useRef<HTMLDivElement>(null);
+  useNaVista(erroJanela, () => recusaDaJanela.current);     // no fim da confirmacao, embaixo da lista do que vai e do que falta
   const [fora, setFora] = useState(false);
   const [oficio, setOficio] = useState("");
   const [tentouOficio, setTentouOficio] = useState(false);
@@ -1140,7 +1143,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
           {enviando
             ? <><ProgressoEnvio andamento={andamento} /><p className="k-texto">{PODE_SAIR}</p></>
             : <p className="k-texto">Depois de enviado, o e-mail não pode ser cancelado.</p>}
-          {erroJanela && <Recusa>{erroJanela}</Recusa>}
+          {erroJanela && <div ref={recusaDaJanela}><Recusa>{erroJanela}</Recusa></div>}
         </Janela>
       )}
       {fora && (

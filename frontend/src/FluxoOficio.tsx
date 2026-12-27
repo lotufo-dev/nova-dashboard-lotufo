@@ -14,6 +14,7 @@ import AvisoEnvioRetido, { retidoDaRecusa, type EnvioReservadoLido } from "./Avi
 import { envioReservado, podeTerFicadoRetido, type Reserva } from "./LiberarEnvio";
 import { Botao } from "./medicaoKit";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
+import { useNaVista } from "./naVista";
 import { Aviso, CabecaCartao, Campo, Janela, Selo } from "./pecasKit";
 
 // Fluxo do oficio (bloco 7): pleito de reajuste, pedido de prorrogacao e comunicacao de conclusao. Mesmo caminho
@@ -235,14 +236,20 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     <AvisoEnvioRetido envio={envio} recusa={recusa409} obra={p.rotulo} titulo={p.numero_oficio ?? "ofício sem número"}
       aoResolver={concluido => { setRecusada(null); if (concluido) { setPrevia(null); setDescartando(false); } aoMudar(); }} />
   );
+  // o envio retido aparece junto da recusa que o trouxe: a do 409 e, no envio que falhou no meio, a que a releitura achou.
+  // Sem ela, no alto do cartao
+  const retidoNaRecusa = !!recusada && (!!recusada.reserva || (recusada.ato === "enviar" && !!p.reserva));
   // a recusa fica junto do ato recusado: no alto do cartao, ficava fora da vista de quem clicou embaixo. A do e-mail que ja'
   // saiu e' a frase do proprio aviso, com o botao de concluir
   const recusa = (qual: Ato | "assinado") => recusada?.ato === qual && (
     <>
       {recusada.motivo && !recusada.reserva?.ja_saiu && <Aviso tom="ruim" linha papel="alert">{recusada.motivo}</Aviso>}
-      {recusada.reserva && avisoRetido(retidoDaRecusa("pleitos", p.id, recusada.reserva), recusada.reserva)}
+      {recusada.reserva ? avisoRetido(retidoDaRecusa("pleitos", p.id, recusada.reserva), recusada.reserva)
+        : qual === "enviar" && p.reserva && avisoRetido(p.reserva)}
     </>
   );
+  const respostaDoEnvio = useRef<HTMLDivElement>(null);
+  useNaVista(recusada && `${recusada.motivo}${retidoNaRecusa ? " (retido)" : ""}`, () => respostaDoEnvio.current);
   // a recusa sai com o lugar dela: o aviso do envio retido volta ao alto do cartao
   const fecharDescarte = () => { setDescartando(false); setRecusada(null); };
   /** O arquivo sobe assim que se escolhe: o nome, a porcentagem e o motivo da recusa ficam na ficha de `envio`. */
@@ -329,8 +336,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
         {cadeiaDoPleito(p).map((t, i) => <p key={i} className="k-texto k-texto--pequeno k-texto-fraco">{t}</p>)}
         {p.origem === "sistema" && p.situacao !== "enviado" && (<>
           {p.erro_carta && <Aviso tom="ruim" linha papel="alert">{p.erro_carta}</Aviso>}
-          {/* com a recusa que o traz (409), ele aparece la', junto do ato */}
-          {p.reserva && !recusada?.reserva && avisoRetido(p.reserva)}
+          {p.reserva && !retidoNaRecusa && avisoRetido(p.reserva)}
 
           {itens.length > 0 && (
             <div className="k-pilha k-pilha--2">
@@ -446,7 +452,10 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                     <ErroCampo id={`pl-just-${p.id}-erro`} erro={erroJustificativa} />
                     </CaixaJustificativa>}
                   </>
-                )}{recusada?.ato === "enviar" && <div style={{ padding: "var(--k-espaco-3) var(--k-espaco-3) 0" }}>{recusa("enviar")}</div>}</>}
+                )}{recusada?.ato === "enviar" && (
+                  // a margem de rolagem: abaixo da barra do alto e com o Enviar, que vem logo depois
+                  <div ref={respostaDoEnvio} className="k-pilha k-pilha--3" style={{ padding: "var(--k-espaco-3) var(--k-espaco-3) 0", scrollMarginBlock: 96 }}>{recusa("enviar")}</div>
+                )}</>}
                 aoEnviar={m => void enviar(m)} aoDescartar={() => { setPrevia(null); setRecusada(null); }} />
               {previa.total > previa.limite && (
                 <p className="notas__diverge">Anexos passam do limite: {mb(previa.total)} de {mb(previa.limite)} permitidos.</p>

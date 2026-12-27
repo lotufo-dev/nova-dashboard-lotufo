@@ -78,6 +78,31 @@ describe("Ofício", () => {
     await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
   });
 
+  it("o envio sem confirmação: a mensagem e o aviso do envio retido ficam juntos, ao lado do Enviar, e vêm para a vista", async () => {
+    const trazidos: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { trazidos.push(this); };
+    try {
+      const NAO_CONFIRMADO = "Não deu para confirmar se o e-mail saiu. NÃO envie de novo agora: confira a caixa de Enviados do Outlook.";
+      api.mockImplementation((caminho: string) => caminho === "/api/pleitos/4/previa" ? Promise.resolve({ ...PREVIA, pendencias: [] })
+        : Promise.reject(new ApiErro(500, NAO_CONFIRMADO)));
+      const cartao = (p: Pleito) => <CartaoPleito p={p} podeEditar aoMudar={() => {}} />;
+      const { rerender } = render(cartao(PLEITO));
+      fireEvent.click(await screen.findByRole("button", { name: "Prévia do e-mail" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar" }));
+      const mensagem = await screen.findByText(NAO_CONFIRMADO);
+      expect(trazidos.some(t => t.contains(mensagem))).toBe(true);
+      trazidos.length = 0;
+      rerender(cartao({ ...PLEITO, reserva: { tabela: "pleitos", id: 4, envio_reservado_em: "2026-11-12 14:05:00", reservado_por: "Engenharia" } }));
+      const liberar = screen.getByRole("button", { name: "Liberar o envio" });
+      expect(screen.getByLabelText("Prévia do e-mail").contains(liberar)).toBe(true);
+      expect(trazidos.some(t => t.contains(mensagem) && t.contains(liberar))).toBe(true);
+      // descartada a prévia, o aviso volta ao alto do cartão: a trava segue até alguém a resolver
+      fireEvent.click(within(screen.getByLabelText("Prévia do e-mail")).getByRole("button", { name: "Descartar" }));
+      expect(screen.queryByText(NAO_CONFIRMADO)).toBeNull();
+      expect(screen.getByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
+    } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
+  });
+
   it("liberado o envio retido, a prévia continua aberta com o e-mail escrito; concluído o registro, ela fecha", async () => {
     const reserva = { tabela: "pleitos" as const, id: 4, envio_reservado_em: "2026-11-12 14:05:00", reservado_por: "Engenharia" };
     let concluido: string | undefined;

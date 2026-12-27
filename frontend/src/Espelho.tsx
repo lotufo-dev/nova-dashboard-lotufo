@@ -15,6 +15,7 @@ import { Girador } from "./iconesKit";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Aviso, Carregando, Falha, Janela, Selo, Vazio } from "./pecasKit";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
+import { useNaVista } from "./naVista";
 import { Arquivo, Botao, BotaoLink, CaixaForm, Campo, EsperaLeitura, FeitoEm, Grade, LinhaLista, Lista, Nota,
          Recolhe, Recusa, Rodape, Traco } from "./medicaoKit";
 
@@ -848,6 +849,8 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoReler, aoCon
   const [jaEnviado, setJaEnviado] = useState(false);
   const [reservado, setReservado] = useState<Reserva | null>(null);
   const [erro, setErro] = useState("");
+  const respostaDoEnvio = useRef<HTMLDivElement>(null);
+  useNaVista(erro, () => respostaDoEnvio.current);     // no fim do corpo, que rola, com o Enviar no rodape'
   const [tentou, setTentou] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   useRascunho(JSON.stringify(m) !== JSON.stringify(inicial));   // e-mail editado e ainda nao enviado
@@ -930,11 +933,15 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoReler, aoCon
             <span className="k-marcar__texto">Confirmo o reenvio desta versão</span>
           </label>
         )}
-        {/* do e-mail que ja' saiu, a frase vem com o botao de concluir, logo abaixo */}
-        {erro && !reservado?.ja_saiu && <Recusa>{erro}</Recusa>}
-        {/* a liberacao do envio preso continua a peca da identidade antiga (usada por outras telas), na ilha dela */}
-        {reservado && <div className="ta-legado"><LiberarEnvio tabela="espelhos" id={espelho.id} reserva={reservado}
-          aoLiberar={concluido => { setErro(""); if (concluido) aoConcluir(concluido); else aoReler(); }} /></div>}
+        {(erro || reservado) && (
+          <div ref={respostaDoEnvio} className="k-pilha k-pilha--4">
+            {/* do e-mail que ja' saiu, a frase vem com o botao de concluir, logo abaixo */}
+            {erro && !reservado?.ja_saiu && <Recusa>{erro}</Recusa>}
+            {/* a liberacao do envio preso continua a peca da identidade antiga (usada por outras telas), na ilha dela */}
+            {reservado && <div className="ta-legado"><LiberarEnvio tabela="espelhos" id={espelho.id} reserva={reservado}
+              aoLiberar={concluido => { setErro(""); if (concluido) aoConcluir(concluido); else aoReler(); }} /></div>}
+          </div>
+        )}
       </div>
     </Janela>
   );

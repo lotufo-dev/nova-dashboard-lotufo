@@ -1513,6 +1513,20 @@ describe("Envio da nota no kit", () => {
     expect(screen.getByText("Trava removida. Confira os dados e envie de novo.").closest(".medicao-email__pe")).not.toBeNull();
   });
 
+  it("o envio sem confirmação: a mensagem que manda não repetir vem para a vista, embaixo da lista da confirmação", async () => {
+    const trazidos: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { trazidos.push(this); };
+    try {
+      const NAO_CONFIRMADO = "Não deu para confirmar se o e-mail saiu. NÃO envie de novo agora: confira a caixa de Enviados do Outlook.";
+      responder(det({ envio: PRONTO }), caminho => caminho === "/api/notas/envio/7/enviar" ? new ApiErro(500, NAO_CONFIRMADO) : undefined);
+      montar({ envios: [PRONTO] });
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+      fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+      const recusa = await within(confirmacao()).findByText(NAO_CONFIRMADO);
+      expect(trazidos.some(t => t.contains(recusa) && confirmacao().contains(t))).toBe(true);
+    } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
+  });
+
   it("o envio retido que recusou a FRC: o Liberar fica no cartão dela e sai na tentativa seguinte", async () => {
     responder(det({ envio: COM_FRC }));
     const pedidos = pedidosDeArquivo();

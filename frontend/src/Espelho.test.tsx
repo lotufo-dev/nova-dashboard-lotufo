@@ -481,6 +481,34 @@ describe("Espelho", () => {
     expect(await screen.findByText("Registro concluído.")).toBeTruthy();
   });
 
+  it("a recusa do envio nasce no fim da janela, embaixo do e-mail: vem para a vista, com o que resolve o envio retido", async () => {
+    const trazidos: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { trazidos.push(this); };
+    try {
+      const NAO_CONFIRMADO = "Não deu para confirmar se o e-mail saiu. NÃO envie de novo agora: confira a caixa de Enviados do Outlook.";
+      let tentativas = 0;
+      api.mockImplementation((caminho: string) => {
+        if (caminho === "/api/contratos/1/espelho") return Promise.resolve({ regra: REGRA, espelhos: [ESPELHO] });
+        if (caminho === "/api/espelhos/7/envio") return Promise.resolve({ para: ["fat@exemplo.com.br"], copia: [], assunto: "Emissão NF", corpo: "Bom dia.",
+          anexos: [], total: 0, limite: 1, avisos: [] });
+        if (caminho === "/api/espelhos/7/enviar") return Promise.reject(++tentativas === 1 ? new ApiErro(500, NAO_CONFIRMADO)
+          : new ApiErro(409, "Este envio está em andamento.", { mensagem: "Este envio está em andamento.", codigo: "ENVIO_RESERVADO", reservado_em: null,
+            reservado_por_nome: "Engenharia", liberavel_a_partir_de: null }));
+        return Promise.resolve([]);
+      });
+      montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar ao faturamento" }));
+      const janela = within(await screen.findByRole("dialog", { name: "Enviar ao faturamento" }));
+      const aVista = (el: HTMLElement) => trazidos.some(t => t.contains(el));
+      fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
+      expect(aVista(await janela.findByText(NAO_CONFIRMADO))).toBe(true);
+      trazidos.length = 0;
+      fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
+      const liberar = await janela.findByRole("button", { name: "Liberar envio" });
+      expect(aVista(liberar) && aVista(janela.getByRole("alert"))).toBe(true);
+    } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
+  });
+
   it("o e-mail ao faturamento sem destinatário ou com endereço inválido não sai", async () => {
     api.mockImplementation((caminho: string) => {
       if (caminho === "/api/contratos/1/espelho") return Promise.resolve({ regra: REGRA, espelhos: [ESPELHO] });
