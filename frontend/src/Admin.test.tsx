@@ -640,6 +640,20 @@ describe("Administração > Auditoria", () => {
     expect(new URLSearchParams(window.location.search).get("pessoa")).toBe("sistema");
   });
 
+  it("a falha do Carregar mais é do filtro em que aconteceu: trocar o filtro a tira da tela", async () => {
+    servir({ "/api/admin/auditoria": (url: string) => {
+      if (url.includes("antes_de=")) throw new ApiErro(500, "banco ocupado");
+      return pagina({ ha_mais: true, eventos: [evento(5, "auth.login", "2026-12-02 14:07:00")] });
+    } });
+    const { rerender } = abrir("auditoria");
+    const mais = await screen.findByRole("button", { name: "Carregar mais" });
+    await act(async () => { fireEvent.click(mais); });
+    expect(await screen.findByText(/banco ocupado/)).toBeTruthy();
+    rerender(<ProvedorMensagens><Admin aba="auditoria" busca={{ acao: "auth.login" }} ir={ir} eu={1} /></ProvedorMensagens>);
+    await screen.findByText("Entrada", { selector: "td" });
+    expect(screen.queryByText(/banco ocupado/)).toBeNull();
+  });
+
   it("a cadeia quebrada avisa no alto, com o responsável técnico", async () => {
     servir({ "/api/admin/auditoria": pagina({ cadeia_integra: false, eventos: [evento(1, "auth.login", "2026-12-02 14:07:00")] }) });
     abrir("auditoria");

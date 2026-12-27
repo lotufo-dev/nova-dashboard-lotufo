@@ -38,11 +38,11 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
   for (const [k, v] of Object.entries(filtros)) if (v) q.set(k, v);
   const url = `/api/admin/auditoria?${q.toString()}`;
   const { dados, erro, lendo, recarregar } = useLeitura<PaginaAuditoria>(url);
-  // as paginas carregadas a mais e as sequencias abertas valem para os filtros em que foram feitas (`url`): trocar um
+  // as paginas carregadas a mais, a falha ao busca-las e as sequencias abertas valem para os filtros em que foram feitas (`url`): trocar um
   // filtro volta a' primeira pagina, com tudo fechado
   const [maisDe, setMais] = useState<{ url: string; eventos: Evento[]; haMais: boolean } | null>(null);
   const [carregando, setCarregando] = useState(false);
-  const [erroMais, setErroMais] = useState("");
+  const [falhaMais, setFalhaMais] = useState({ url, texto: "" });
   const [abertasDe, setAbertas] = useState<{ url: string; chaves: Set<string> }>({ url, chaves: new Set() });
   const mais = maisDe?.url === url ? maisDe : null;
   const abertas = abertasDe.url === url ? abertasDe.chaves : new Set<string>();
@@ -58,11 +58,11 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
   async function carregarMais() {
     const ultimo = eventos.at(-1);
     if (!ultimo) return;
-    setCarregando(true); setErroMais("");
+    setCarregando(true); setFalhaMais({ url, texto: "" });
     try {
       const r = await api<PaginaAuditoria>(`${url}&antes_de=${ultimo.id}`);
       setMais(m => ({ url, eventos: [...(m?.url === url ? m.eventos : []), ...r.eventos], haMais: r.ha_mais }));
-    } catch (e) { setErroMais(mensagemDeErro(e)); } finally { setCarregando(false); }
+    } catch (e) { setFalhaMais({ url, texto: mensagemDeErro(e) }); } finally { setCarregando(false); }
   }
   const mudar = (k: string, v: string) => trocarBusca({ [k]: v || null });
   const limpar = () => trocarBusca({ acao: null, pessoa: null, de: null, ate: null });
@@ -170,7 +170,7 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
         {corpo}
         {dados && eventos.length > 0 && (
           <RodapeTabela esquerda={<>Mostrando <strong>{eventos.length.toLocaleString("pt-BR")}</strong> de <strong>{dados.total.toLocaleString("pt-BR")}</strong> · sequências da mesma pessoa no mesmo minuto ficam numa linha</>}
-            botoes={haMais ? <CarregarMais carregando={carregando} aoCarregar={() => void carregarMais()} /> : undefined} falha={erroMais} />
+            botoes={haMais ? <CarregarMais carregando={carregando} aoCarregar={() => void carregarMais()} /> : undefined} falha={falhaMais.url === url ? falhaMais.texto : ""} />
         )}
       </section>
     </div>
