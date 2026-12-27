@@ -230,6 +230,18 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: "O e-mail consta nos Enviados: encerrar" })).toBeTruthy();
   });
 
+  it("o registro externo recusado porque um colega já registrou o envio: o passo relido vira feito e o motivo segue no alto", async () => {
+    let atual = detalhe();
+    servidor(() => atual);
+    const RECUSA = "A versão 1 da planilha/carta já foi enviada: para enviar de novo, registre uma revisão";
+    apiForm.mockImplementation(async () => { atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }); throw new ApiErro(422, RECUSA); });
+    passo();
+    fireEvent.click(within(await screen.findByRole("region", { name: "Registrar envio externo" })).getByRole("button", { name: "Registrar envio externo" }));
+    expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Registrar envio externo" })).toBeNull();
+    expect((await screen.findByRole("alert")).textContent).toBe(RECUSA);      // sem ele, pareceria que o registro da pessoa entrou
+  });
+
   it("o Desfazer recusado aparece no passo; com o passo fora da tela, vai para a página", async () => {
     const MSG = "Passou o prazo para desfazer o registro do envio.";
     servidor(() => detalhe(), { "/api/medicoes/5/planilhas/envio-externo/desfazer": new ApiErro(409, MSG) });

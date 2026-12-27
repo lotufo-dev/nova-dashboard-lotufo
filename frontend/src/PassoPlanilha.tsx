@@ -36,6 +36,8 @@ import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from ".
 // mostra o que ele devolve. O registro do envio externo tem "Desfazer" de 15 s na mensagem flutuante.
 
 const ESTADOS_COM_ACAO = ["planilha_gerada", "planilha_enviada"];
+/** A vez do passo: a 1a versao ou a revisao ainda por enviar. */
+const naVez = (d: DetalhePlanilha) => d.estado === "planilha_gerada" || revisaoPendente(d);
 const MIN_MOTIVO = 10;               // motivo da revisao (prototipo: "10 caracteres ou mais")
 const MEIOS = ["SIGA", "E-mail", "Portal", "Balcão do órgão", "Outro"];
 
@@ -184,15 +186,23 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   }
   /** `comJanela`: a releitura pedida pela janela de envio aberta. A falha dela nao avisa a pagina, que trocaria o passo (e a
    *  janela, com o e-mail escrito) pela falha. */
-  async function carregar(comJanela = false) {
+  async function carregar(comJanela = false): Promise<DetalhePlanilha | null> {
     try {
       const x = await api<DetalhePlanilha>(`/api/medicoes/${m.id}`);
-      if (!montado.current) return;
+      if (!montado.current) return null;
       setD(x); setErroLeitura("");
       avisar(x);       // toda releitura certa avisa a pagina, para ela sair de uma falha anterior
+      return x;
     } catch {
       if (montado.current && !comJanela) avisos.current.aoRevisaoPendente?.(null);
+      return null;
     }
+  }
+  /** O registro externo recusado: outra pessoa pode ter registrado uma revisao (a versao do formulario muda) ou o proprio
+   *  envio. Neste, o passo relido vira "feito" e o formulario sai com o motivo, que passa para o alto do passo. */
+  async function relerDepoisDaRecusa(motivo: string) {
+    const x = await carregar(true);
+    if (x && !naVez(x)) setRecusa(motivo);
   }
   useEffect(() => {
     let vivo = true;
@@ -266,8 +276,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
     return <Traco />;
   }
   const pendente = revisaoPendente(d);
-  const gerada = d.estado === "planilha_gerada";
-  const vez = gerada || pendente;
+  const vez = naVez(d);
   const editavel = podeEditar && ESTADOS_COM_ACAO.includes(d.estado);
   // na vez (a 1a versao ou a revisao por enviar), o registro por fora, a carta e os documentos nao esperam o envio pelo
   // sistema estar disponivel: e' a carta por montar que o segura, e o orgao pelo portal so' tem o registro por fora
@@ -389,7 +398,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
               aoRevisar={() => { setConfirmacao(""); setPainel("revisao"); }}
               aoSistema={() => { setConfirmacao(""); setPainel("sistema"); }}
               aoReserva={r => setReserva(r)}
-              aoReler={() => void carregar(true)}
+              aoRecusa={motivo => void relerDepoisDaRecusa(motivo)}
               aoRegistrar={(envioId, desfaz) => {
                 setConfirmacao(""); setRecusa("");
                 mostrar({ titulo: "Envio registrado.", ...(desfaz ? { desfazer: () => { void desfazer(envioId); }, prazoAbsoluto: prazoDoDesfazer() } : {}) });
@@ -425,13 +434,13 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
 
 /** "Registrar envio externo": data (hoje; sem data futura), meio, oficio, processo ou link do SIGA e o .eml. No pe',
  *  "Registrar revisão" (link, sem revisao pendente), o registro (cheio) e "Enviar ao órgão" (contorno, a janela). */
-function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevisar, motivo, aoRevisar, aoSistema, aoReserva, aoReler, aoRegistrar }: {
+function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevisar, motivo, aoRevisar, aoSistema, aoReserva, aoRecusa, aoRegistrar }: {
   d: DetalhePlanilha; vigente: Versao; podeEnviar: boolean; podeRevisar: boolean; motivo: string | null;
   /** #954: o orgao recebe pelo portal: "Baixar pacote" no lugar de "Enviar ao órgão", e o meio comeca em "Portal" */
   pacote: boolean; pendencias: { mensagem: string }[];
   aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void;
   /** recusado, o passo se le de novo: a revisao que outra pessoa registrou no meio muda a versao e a saida do envio retido */
-  aoReler: () => void;
+  aoRecusa: (motivo: string) => void;
   /** `desfaz`: falso no registro que encerrou o envio retido, que nao tem o Desfazer */
   aoRegistrar: (envioId: number | undefined, desfaz: boolean) => void;
 }) {
@@ -478,7 +487,7 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
       r = await envio.enviar<{ envio_auditoria_id?: number; desfaz?: boolean }>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
     } catch (e) {                                       // o motivo esta' em envio.erro
       if (envioReservado(e)) aoReserva(e.corpo);
-      aoReler();
+      aoRecusa(mensagemDeErro(e));
       return;
     }
     aoRegistrar(r?.envio_auditoria_id, r?.desfaz !== false);
