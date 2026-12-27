@@ -50,7 +50,7 @@ function ouvirONavegador() {
 }
 
 /** Marca o formulario como sujo enquanto `sujo` for verdadeiro; ao desmontar, solta a marca. */
-export function useRascunho(sujo: boolean, de: Marca = "tela") {
+export function useRascunho(sujo: boolean, de: Exclude<Marca, "recarga"> = "tela") {
   const id = useRef(Symbol("rascunho"));
   useEffect(() => {
     if (!sujo) return;
@@ -59,6 +59,15 @@ export function useRascunho(sujo: boolean, de: Marca = "tela") {
     ouvirONavegador();
     return () => { sujos.delete(marca); ouvirONavegador(); };
   }, [sujo, de]);
+}
+
+/** O arquivo que comeca a subir: ate' se soltar, recarregar pergunta. Vai com o envio, e nao com a tela que o comecou: ele segue para
+ *  quem ja' foi a outra. */
+export function segurarRecarga(): () => void {
+  const marca = Symbol("subindo");
+  sujos.set(marca, "recarga");
+  ouvirONavegador();
+  return () => { sujos.delete(marca); ouvirONavegador(); };
 }
 
 /** As marcas de agora: a `Janela` as guarda ao abrir, e o que se sujou depois e' dela. */
@@ -76,7 +85,7 @@ export function esquecerRascunho(chave: string): void {
   ouvirONavegador();
 }
 /** A pagina que recarrega comeca sem nada guardado (os testes, entre um e outro). */
-export function esquecerTudo(): void { guardados.clear(); ouvirONavegador(); }
+export function esquecerTudo(): void { guardados.clear(); sujos.clear(); ouvirONavegador(); }
 export function rascunhoGuardado<T>(chave: string | undefined): T | undefined {
   return chave === undefined ? undefined : guardados.get(chave) as T | undefined;
 }

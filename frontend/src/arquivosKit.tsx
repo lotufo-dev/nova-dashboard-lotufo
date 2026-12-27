@@ -5,7 +5,7 @@ import { Girador, IconeKit } from "./iconesKit";
 import { useAvisarQuemSaiu, useMensagem, useRetirarMensagem, type Mensagem } from "./mensagemFlutuante";
 import { Falha } from "./pecasKit";
 import { conteudo, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
-import { useRascunho } from "./rascunho";
+import { segurarRecarga } from "./rascunho";
 import { cliqueSimples } from "./rota";
 
 // As pecas de arquivo do kit: baixar e enviar com retorno (pedido do dono, 25/12/2026: "quando eu clicar em baixar,
@@ -291,7 +291,6 @@ function useQuemEscolheu() {
  *  recusa pela mensagem flutuante (sem `avisa`, quem conta e' a fila). */
 export function useEnvioDeArquivo(frases?: FrasesDoEnvio, avisa = true): EnvioDeArquivo {
   const [estado, setEstado] = useState<EstadoDoEnvio>(SEM_ENVIO);
-  useRascunho(estado.enviando, "recarga");
   const emCurso = useRef(false), daTela = useRef<unknown>(null);          // o envio de quem e' o `estado`
   const reenvios = useRef(new Map<File, AbortController>());
   const conferir = usePedidoConferido();
@@ -313,10 +312,13 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio, avisa = true): EnvioDe
     emCurso.current = true; daTela.current = dados;
     lembrar();
     mudar({ ...SEM_ENVIO, enviando: true, arquivos });
-    const mandar = () => apiForm<T>(caminho, dados, progresso => {
-      subiu = entregue(progresso);
-      mudar(e => ({ ...e, progresso }));
-    }).catch((e: unknown) => { throw subiu && semResposta(e) ? new ApiErro(0, nome ? SEM_RESPOSTA_DO_ENVIO : SEM_RESPOSTA_DO_REGISTRO) : e; });
+    const mandar = () => {
+      const soltar = segurarRecarga();
+      return apiForm<T>(caminho, dados, progresso => {
+        subiu = entregue(progresso);
+        mudar(e => ({ ...e, progresso }));
+      }).catch((e: unknown) => { throw subiu && semResposta(e) ? new ApiErro(0, nome ? SEM_RESPOSTA_DO_ENVIO : SEM_RESPOSTA_DO_REGISTRO) : e; }).finally(soltar);
+    };
     const envio = conferir(mandar, reenvia ? async () => reenvia(await mandar()) : entrou, {
       ...fim, leva: dados, desistiu: reenvio?.signal,
       // fora de um formulario, outro arquivo na mesma rota e' outro envio, e nao a correcao do primeiro
@@ -461,8 +463,10 @@ export function useFilaDeEnvio<D = undefined>(o: {
   // a volta que ja' corre le a lista e as funcoes de agora, e nao as de quando comecou
   const lista = useRef(itens), agora = useRef({ ...o, envio }), subindo = useRef(false);
   useEffect(() => { agora.current = { ...o, envio }; });
+  const soltar = useRef<(() => void) | null>(null);                 // enquanto algum espera a vez, recarregar pergunta
   const guardar = (l: NaFila<D>[]) => {
     lista.current = l; setItens(l);
+    if (daVez()) soltar.current ??= segurarRecarga(); else { soltar.current?.(); soltar.current = null; }
     const recusados = l.filter(x => x.motivo !== undefined);
     if (recusados.length > 0) avisarQuemSaiu(null, () => recadoDosRecusados(recusados, chave)); else retirar(chave);
   };

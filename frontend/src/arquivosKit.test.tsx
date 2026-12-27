@@ -9,6 +9,7 @@ import {
 import { Botao, Recusa } from "./medicaoKit";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { Janela } from "./pecasKit";
+import { haRascunho } from "./rascunho";
 
 // O retorno de baixar e de enviar pelo caminho inteiro: o clique, o pedido (so' o fetch e o XMLHttpRequest sao de mentira),
 // o arquivo e a mensagem.
@@ -395,6 +396,13 @@ class Subida {
 }
 const pdf = (nome: string) => new File(["%PDF"], nome, { type: "application/pdf" });
 
+/** Recarregar ou fechar a aba agora faz o navegador perguntar? */
+function recarregarPergunta() {
+  const ev = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(ev);
+  return ev.defaultPrevented;
+}
+
 describe("enviar arquivo", () => {
   beforeEach(() => { Subida.todas = []; vi.stubGlobal("XMLHttpRequest", Subida); });
 
@@ -580,6 +588,18 @@ describe("enviar arquivo", () => {
       expect(screen.getByRole("alert").textContent).toBe("A planilha é de outra obra");
       expect(noServidor.lido).toBe(0);
     });
+  });
+
+  it("com o arquivo subindo, fechar a aba pergunta, também para quem já foi a outra página; trocar de página, não", async () => {
+    const { rerender } = render(<Tela><Formulario /></Tela>);
+    expect(recarregarPergunta()).toBe(false);
+    escolher("Planilha 13.xlsx");
+    fireEvent.click(botao());
+    expect([recarregarPergunta(), haRascunho(true)]).toEqual([true, false]);
+    rerender(<Tela><p>Outra página</p></Tela>);
+    expect([recarregarPergunta(), haRascunho(true)]).toEqual([true, false]);
+    await Subida.todas[0].responde(200, { versao: 2 });
+    expect(recarregarPergunta()).toBe(false);
   });
 
   it("quem saiu da página fica sabendo do envio que falhou", async () => {
@@ -889,6 +909,17 @@ describe("useFilaDeEnvio e FilaDoEnvio: vários arquivos, um atrás do outro", (
     await Subida.todas[3].responde(415, { detail: "O PDF está protegido por senha" });
     expect(mensagens()).toEqual([["Não foi possível enviar 3 arquivos", "a.pdf, d.pdf: O PDF está protegido por senha. c.pdf: Arquivo grande demais."]]);
     expect(fins()).toEqual([{ entraram: ["b.pdf"], restam: 3 }]);
+  });
+
+  it("quem sai da página com a fila andando ainda é perguntado ao fechar a aba, até o último; o recusado não segura", async () => {
+    const { rerender } = render(<Tela><Documentos /></Tela>);
+    soltar("a.pdf", "b.pdf");
+    rerender(<Tela><p>Outra página</p></Tela>);
+    expect(recarregarPergunta()).toBe(true);
+    await Subida.todas[0].responde(415, { detail: "O PDF está protegido por senha" });
+    expect(recarregarPergunta()).toBe(true);
+    await Subida.todas[1].responde(200, {});
+    expect(recarregarPergunta()).toBe(false);
   });
 
   it("a recusa que acabou de chegar vai com quem sai: a página pode trocar de passo sozinha antes de alguém a ler", async () => {
