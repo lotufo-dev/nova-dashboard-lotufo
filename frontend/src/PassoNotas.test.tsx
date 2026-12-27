@@ -297,9 +297,9 @@ describe("Resposta do faturamento no par", () => {
   it("a resposta ao espelho só do reajuste aparece; a do e-mail que levou os dois, uma vez", async () => {
     const r = (id: number, trecho: string) => ({ id, medicao_id: 1, remetente: "faturamento@exemplo.com.br", remetente_nome: "Faturamento",
       recebida_em: `2026-09-1${id}T13:00:00Z`, assunto: "RES: espelho", trecho, envio_tipo: "espelho", anexos: [], notas: [] });
-    api.mockImplementation(async (url: string) => url.endsWith("/frc") ? SEM_CONSORCIO
-      : url === "/api/medicoes/1/respostas-orgao" ? [r(1, "Nota da medição.")] : url === "/api/medicoes/2/respostas-orgao" ? [r(2, "Nota do reajuste."), r(1, "Nota da medição.")] : []);
-    render(<RespostasDoFaturamento medicaoIds={[1, 2]} />);
+    api.mockImplementation(async (url: string) => url.endsWith("/frc") ? SEM_CONSORCIO : NOTAS[url]
+      ?? (url === "/api/medicoes/1/respostas-orgao" ? [r(1, "Nota da medição.")] : url === "/api/medicoes/2/respostas-orgao" ? [r(2, "Nota do reajuste."), r(1, "Nota da medição.")] : []));
+    passo();        // o passo do par, e não o bloco com a lista já pronta
     const lista = await screen.findByRole("list", { name: "Resposta do faturamento" });
     expect(within(lista).getAllByRole("listitem").map(x => /Nota d[ao] [^.]+\./.exec(x.textContent!)![0])).toEqual(["Nota do reajuste.", "Nota da medição."]);
   });
