@@ -688,6 +688,8 @@ export function JanelaReajusteAtrasado({ m, contratoId, obra, salvando, agir, ao
     setBase(mes);
     const b = sug?.bases.find(x => x.data_base_mes === mes);
     if (b?.valor_centavos != null) setValor(brlCampo(b.valor_centavos));
+    // sem valor previsto na nova, o da outra data-base nao fica no campo; o digitado fica
+    else if (atual && valor === brlCampo(atual.valor_centavos)) setValor("");
   }
   async function salvar() {
     setTentou(true);

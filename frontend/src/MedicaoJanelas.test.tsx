@@ -427,6 +427,15 @@ describe("JanelaReajusteAtrasado", () => {
     fireEvent.change(await within(janela).findByLabelText(/Data-base/), { target: { value: "2025-03" } });
     expect((within(janela).getByLabelText(/Valor do reajuste/) as HTMLInputElement).value).toBe("6.472,44");
     expect(within(janela).getByText("Sugerido: apostilado no termo 2")).toBeTruthy();
+    // a data-base sem valor previsto nao fica com o da outra; o digitado fica
+    const valor = () => within(janela).getByLabelText(/Valor do reajuste/) as HTMLInputElement;
+    fireEvent.change(within(janela).getByLabelText(/Data-base/), { target: { value: "2026-03" } });
+    expect(valor().value).toBe("");
+    fireEvent.change(valor(), { target: { value: "50,00" } });
+    fireEvent.change(within(janela).getByLabelText(/Data-base/), { target: { value: "" } });
+    fireEvent.change(within(janela).getByLabelText(/Data-base/), { target: { value: "2026-03" } });
+    expect(valor().value).toBe("50,00");
+    fireEvent.change(within(janela).getByLabelText(/Data-base/), { target: { value: "2025-03" } });
     fireEvent.click(within(janela).getByRole("button", { name: "Registrar reajuste" }));
     await waitFor(() => expect(aoFechar).toHaveBeenCalled());
     const [url, fd] = apiForm.mock.calls[0] as [string, FormData];

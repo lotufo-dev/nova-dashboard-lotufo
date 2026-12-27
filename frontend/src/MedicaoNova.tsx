@@ -183,6 +183,8 @@ function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroValor, erro
   const centavos = valorComSinal(valor.valor);
   const daPlanilha = notaDoLido(lido, centavos);
   const calculado = calculadoDe(sug, valor);
+  // o calculado de uma data-base nao segue para a outra; o que a pessoa digitou, ou a planilha disse, fica
+  const daOutra = !!calculado && centavos === calculado.centavos && lido?.valor_centavos !== centavos;
   // #1078: o calculado fica ao lado, como dica; o campo so' o recebe pelo "Usar o calculado"
   const usar = calculado && centavos !== calculado.centavos && !desligado
     ? <> <button type="button" className="k-link" onClick={() => aoMudar({ ...valor, valor: centavosParaCampo(calculado.centavos), justificativa: "" })}>Usar o calculado</button></>
@@ -208,7 +210,7 @@ function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroValor, erro
         {sug.bases.length > 1 && (
           <Campo rotulo="Data-base" variante="lista" ajuda="Alterar a data-base altera o valor calculado.">
             <select id="nm-data-base" value={valor.dataBase} disabled={desligado}
-              onChange={ev => aoMudar({ ...valor, dataBase: ev.target.value })}>
+              onChange={ev => aoMudar({ ...valor, dataBase: ev.target.value, ...(daOutra ? { valor: "", justificativa: "" } : {}) })}>
               {sug.bases.map(b => <option key={b.data_base_mes} value={b.data_base_mes}>{rotuloBase(b)}</option>)}
             </select>
           </Campo>

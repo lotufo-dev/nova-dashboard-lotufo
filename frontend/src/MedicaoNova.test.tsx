@@ -383,6 +383,24 @@ describe("Nova medição no kit (#925)", () => {
     expect(enviado().has("reajuste_justificativa")).toBe(false);
   });
 
+  const base = (mes: string, valor: number | null) => ({ data_base_mes: mes, aplica_a: mes === "2024-06" ? "itens de serviço" : "itens de material", ciclo: 1,
+    valor_centavos: valor, origem: valor === null ? null : "manual", origem_texto: valor === null ? null : "previsto", aviso: null });
+  const doReajuste = () => screen.getByLabelText("Reajuste") as HTMLInputElement;
+  const daBase = () => document.getElementById("nm-data-base") as HTMLSelectElement;
+
+  it("trocar a data-base tira do campo o calculado da outra; o digitado fica", async () => {
+    responder({ reajuste: { ...SEM_REAJUSTE, data_base_mes: "2024-06", bases: [base("2024-06", 3000001), base("2025-01", null)] } });
+    await abrir();
+    await formularioPronto();
+    fireEvent.click(await screen.findByRole("button", { name: "Usar o calculado" }));
+    expect(doReajuste().value).toBe("30.000,01");
+    fireEvent.change(daBase(), { target: { value: "2025-01" } });
+    expect(doReajuste().value).toBe("");
+    fireEvent.change(doReajuste(), { target: { value: "1.000,00" } });
+    fireEvent.change(daBase(), { target: { value: "2024-06" } });
+    expect(doReajuste().value).toBe("1.000,00");
+  });
+
   it("sem reajuste no contrato, nem a execução nem o projeto mostram o campo", async () => {
     for (const tipo of ["execucao", "projeto"]) {
       responder({ sug: { ...SUG, tipo } });
