@@ -342,3 +342,28 @@ def test_no_consorcio_sem_espelho_o_lugar_e_a_parte_da_empresa(conn, usuario, pa
         notas.passar_pdf_ao_lancamento_novo(conn)
     ativas = [n["valor_alocado_centavos"] for n in notas._alocadas(conn, mid) if n["situacao"] == "ativa"]
     assert len(ativas) == seguem and sum(ativas) <= cota
+
+
+@pytest.mark.parametrize("no_vinculo, hoje, segue", [(VALOR, VALOR - 30_000_003, True), (VALOR - 30_000_003, VALOR, False)],
+                         ids=["corrigida para menos", "corrigida para mais"])
+def test_o_lugar_na_medicao_conta_o_valor_que_a_outra_nota_tem_hoje(conn, usuario, medicao, no_vinculo, hoje, segue):  # noqa: F811
+    """O RM corrigiu o valor da outra nota depois de ela ser ligada (docs/adr/0005: o vinculo da nota inteira vale o valor
+    atual dela). Com o do dia do vinculo, a refeita ficava solta tendo lugar, ou entrava somando mais que a medicao."""
+    mid, _ = medicao
+    conn.execute("UPDATE espelhos SET situacao='substituido'")
+    conn.execute("UPDATE medicoes SET estado='protocolada', valor_atestado_centavos=? WHERE id=?", (VALOR, mid))
+    doc = conn.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, item_id, arquivo) VALUES "
+                       "(?, 'operacao', 'nfs', 'NFS 501.pdf', '501', 'i7', 'notas/x.pdf')", (mid,)).lastrowid
+    for numero, idmov, valor, alocado, status, documento in ((501, 7, 30_000_003, 30_000_003, "C", doc), (520, 12, hoje, no_vinculo, "F", None),
+                                                             (501, 9, 30_000_003, None, "F", None)):
+        nid = conn.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, valor_pdf_centavos, "
+                           "situacao, status_rm, codtmv, documento_id) VALUES (1, ?, ?, ?, '2026-07-15', ?, ?, ?, ?, '2.2.01', ?)",
+                           (idmov, str(numero), numero, valor, valor if documento else None, "cancelada" if status == "C" else "ativa",
+                            status, documento)).lastrowid
+        if alocado is not None:
+            conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem, regra) "
+                         "VALUES (?,?,?,'manual','pdf')", (mid, nid, alocado))
+    conn.commit()
+    with db.mutacao(conn):
+        notas.passar_pdf_ao_lancamento_novo(conn)
+    assert sorted(n["idmov"] for n in notas._alocadas(conn, mid) if n["situacao"] == "ativa") == ([9, 12] if segue else [12])

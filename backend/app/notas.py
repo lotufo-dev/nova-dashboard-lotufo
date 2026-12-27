@@ -534,7 +534,7 @@ def _vinculo_que_segue(conn, n, valor_centavos: int):
     esp = esperadas(conn, m["id"])
     if esp:
         return a if m["estado"] in ESTADOS_DA_NOTA or any(e["nota_id"] is None for e in esp) else None
-    outras = [x["valor_alocado_centavos"] for x in _alocadas(conn, m["id"]) if x["coligada"] == n["coligada"]]
+    outras = [x["valor_vinculo_centavos"] for x in _alocadas(conn, m["id"]) if x["coligada"] == n["coligada"]]
     lugar = medicoes.valor_do_par(conn, m["id"], valor_da_medicao(m))
     if frc.de_consorcio(conn, m["id"]) and n["coligada"] == _coligada_lotufo(conn):
         # a nota da propria empresa em obra de consorcio vale a cota, como no casador (`sincronizacao_rm._candidatas`)
