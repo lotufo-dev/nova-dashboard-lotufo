@@ -6,7 +6,7 @@ import {
 import { Girador, IconeKit } from "./iconesKit";
 import { type EmpresaDoc } from "./documentosTela";
 import { fraseSaiuDe, type SaiuDe } from "./matriz";
-import { Campo, Janela, Selo, type TomSelo } from "./pecasKit";
+import { Aviso, Campo, Janela, Selo, type TomSelo } from "./pecasKit";
 // emissao/validade sao DATAS PURAS do papel que o orgao emitiu: fmtDataPura nao passa por fuso.
 import { fmtCompetencia, fmtDataPura } from "./tempo";
 import "./janelaAnexo.css";
@@ -20,7 +20,9 @@ import "./janelaAnexo.css";
  * entre as que o cabecalho cita). Na certidao lida do texto do PDF o tipo fica travado (o servidor confere tipo e datas
  * com o texto); "Regularidade mensal" so' aparece quando a leitura disse folha ou o PDF nao tem texto.
  * `empresaPadrao` e `tipoPedido` (Obra, Inicio, Envio da nota, pagina da empresa) abrem a janela ja' com a empresa e o
- * documento; a leitura de outra empresa vem com aviso. Fechar guarda o que falta salvar: o botao Anexar PDF reabre a fila.
+ * documento; a leitura de outra empresa vem com aviso. Fechar guarda o que falta salvar, e o que for
+ * recusado depois de fechada espera a pessoa ver o motivo: em Documentos o botao Anexar PDF
+ * reabre a fila; na Obra e no Envio da nota, que nao o tem, o aviso FilaPorSalvar.
  * Apolice e endosso nao entram aqui: sao do cadastro (Administracao). */
 
 type EstadoFicha = "fila" | "lendo" | "confira" | "digite" | "recusado" | "jacad" | "gravando" | "gravada";
@@ -38,6 +40,9 @@ const RESPOSTAS: { campo: Resposta; rotulo: string }[] = [
 
 type Ficha = {
   id: number; arquivo: File; url: string | null; estado: EstadoFicha;
+  /** A empresa e o documento da linha em que ESTE arquivo foi anexado. A janela pode ja' estar aberta para outra linha
+   *  quando a leitura termina. */
+  pedido: { tipo?: string; empresa?: EmpresaDoc };
   leitura?: Lida; regularidade?: LidaRegularidade;
   campos?: Campos;
   /** Corrigir: o que a leitura propos, para o "Desfazer correção". */
@@ -53,6 +58,8 @@ type Ficha = {
   respostas?: Resposta[];
   /** As empresas que a folha cita: a escolha da empresa fica entre elas. */
   candidatas?: number[];
+  /** Estava por salvar quando a janela fechou: se terminar recusada, a pessoa ainda nao viu o motivo (`naoVista`). */
+  ficou?: boolean;
 };
 
 /** De onde a janela foi aberta: o documento pedido (chave da certidao ou "regularidade") e a empresa. `voltar`: para
@@ -71,6 +78,9 @@ const SELO_FICHA: Record<EstadoFicha, [TomSelo, string]> = {
   recusado: ["ruim", "Recusado"], jacad: ["neutro", "Já cadastrada"], gravando: ["info", "Salvando…"], gravada: ["bom", "Salva"],
 };
 const PENDENTES: EstadoFicha[] = ["fila", "lendo", "confira", "digite", "gravando"];
+/** Terminou recusada com a janela fechada. Continua na fila ate' a janela abrir e fechar de novo. */
+const naoVista = (x: Ficha) => !!x.ficou && (x.estado === "recusado" || x.estado === "jacad");
+const volta = (x: Ficha) => PENDENTES.includes(x.estado) || naoVista(x);
 const MOTIVO_CORRIGIR = "Corrija o que a leitura errou e salve. A certidão fica marcada como informada manualmente.";
 const MOTIVO_CORRIGIR_DIGITADA = "Corrija os dados e salve. A certidão já salva com este PDF é substituída por esta.";
 /** A certidao ja' esta' salva igual e o PDF tambem vale em outro lugar ("Este PDF também vale como…"). */
@@ -111,14 +121,27 @@ const competenciaDoNome = (nome: string) => {
 /** "válida até dd/mm/aaaa" da recusa de repetida, para o selo "Já cadastrada · válida até …" (como no prototipo). */
 const validadeDaRepetida = (mensagem?: string) => /válida até (\d{2}\/\d{2}\/\d{4})/.exec(mensagem ?? "")?.[1];
 
+/** O aviso da pagina que abre a janela pela linha do documento e nao tem o botao Anexar PDF: o que ficou por salvar e a volta
+ *  a' fila. `n`: o de `aoFicarNaFila`. */
+export function FilaPorSalvar({ n, aoReabrir }: { n: number; aoReabrir: () => void }) {
+  if (!n) return null;
+  return (
+    <Aviso tom="alerta" papel="status" acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={aoReabrir}>Reabrir a fila</button>}>
+      {n === 1 ? "Ficou 1 arquivo não salvo." : `Ficaram ${n} arquivos não salvos.`}
+    </Aviso>
+  );
+}
+
 const JanelaAnexo = forwardRef<AnexarRef, {
   empresas: EmpresaDoc[]; empresaPadrao?: EmpresaDoc; tipoPedido?: string;
   aoGravar: (salvo: Salvo) => Promise<string | void> | string | void;
   /** O anuncio da pagina (fora da janela): o que ficou na fila quando a janela fecha. */
   anunciar?: (t: string) => void;
-  /** Quantos arquivos lidos esperam a pessoa salvar (Confira, Digite): o contador "N não salvas" do botao da pagina. */
+  /** Quantos arquivos ficaram por salvar com a janela fechada (zero com ela aberta): o `FilaPorSalvar` da pagina. */
+  aoFicarNaFila?: (n: number) => void;
+  /** Quantos arquivos lidos esperam a pessoa salvar (Confira, Digite) ou foram recusados com a janela fechada: o contador "N não salvas" do botao da pagina. */
   aoMudarPendentes?: (n: number) => void;
-}>(function JanelaAnexo({ empresas, empresaPadrao, tipoPedido, aoGravar, anunciar, aoMudarPendentes }, ref) {
+}>(function JanelaAnexo({ empresas, empresaPadrao, tipoPedido, aoGravar, anunciar, aoFicarNaFila, aoMudarPendentes }, ref) {
   const id = useId();
   const [fila, setFila] = useState<Ficha[]>([]);
   const [aberta, setAberta] = useState(false);
@@ -136,9 +159,8 @@ const JanelaAnexo = forwardRef<AnexarRef, {
   filaRef.current = fila;
 
   const tipoAtual = origem.tipo ?? tipoPedido;
-  const empresaAtual = (origem.entidade_id !== undefined ? empresas.find(e => e.entidade_id === origem.entidade_id) : undefined) ?? empresaPadrao;
-  const contexto = useRef({ tipo: tipoAtual, empresa: empresaAtual });
-  contexto.current = { tipo: tipoAtual, empresa: empresaAtual };
+  const empresaDe = (o: OrigemAnexo) => (o.entidade_id !== undefined ? empresas.find(e => e.entidade_id === o.entidade_id) : undefined) ?? empresaPadrao;
+  const empresaAtual = empresaDe(origem);
 
   const atualizar = (fid: number, mudanca: Partial<Ficha>) => setFila(f => f.map(x => (x.id === fid ? { ...x, ...mudanca } : x)));
   const falar = (t: string) => setFalado(t);
@@ -150,27 +172,37 @@ const JanelaAnexo = forwardRef<AnexarRef, {
     el.focus({ preventScroll: true });
   }, 0);
 
-  const porSalvar = fila.filter(x => x.estado === "confira" || x.estado === "digite").length;
+  /** A pessoa esta' num campo de outra ficha: levar o foco dali cortaria a data no meio. */
+  const digitaEmOutra = (fid?: number) => {
+    const onde = document.activeElement;
+    return !!onde?.matches("input, select, textarea") && !(fid !== undefined && domFicha(fid)?.contains(onde));
+  };
+
+  const porSalvar = fila.filter(x => x.estado === "confira" || x.estado === "digite" || (!aberta && naoVista(x))).length;
   useEffect(() => { aoMudarPendentes?.(porSalvar); }, [porSalvar, aoMudarPendentes]);
+  const naFila = aberta ? 0 : fila.filter(volta).length;
+  useEffect(() => { aoFicarNaFila?.(naFila); }, [naFila, aoFicarNaFila]);
 
   // as URLs do "Ver PDF" saem com a janela (a pagina que a usa pode sair com fila pendente)
   useEffect(() => () => { filaRef.current.forEach(x => soltarUrl(x.url)); }, []);
 
   const receber = (arquivos: File[], nova?: OrigemAnexo) => {
     if (!arquivos.length) return;
+    let desta = origem;
     if (nova) {
       const { voltar: alvo, ...pedido } = nova;
       if (alvo !== undefined) voltar.current = alvo;
       // so' o `voltar` (arrasto na pagina) nao troca o pedido; a escolha pelo botao sempre traz tipo e empresa
-      if ("tipo" in pedido || "entidade_id" in pedido) setOrigem(pedido);
+      if ("tipo" in pedido || "entidade_id" in pedido) { desta = pedido; setOrigem(pedido); }
     }
+    const pedidoDaFicha = { tipo: desta.tipo ?? tipoPedido, empresa: empresaDe(desta) };
     const fichas: Ficha[] = arquivos.map(arquivo => ({
-      id: ++seq.current, arquivo, url: ehPdf(arquivo) ? urlDe(arquivo) : null, estado: ehPdf(arquivo) ? "fila" : "recusado",
+      id: ++seq.current, arquivo, url: ehPdf(arquivo) ? urlDe(arquivo) : null, estado: ehPdf(arquivo) ? "fila" : "recusado", pedido: pedidoDaFicha,
       ...(ehPdf(arquivo) ? {} : { motivo: "Somente PDF." }),
     }));
     setFila(f => {
-      // a janela fechada e reaberta com arquivos novos so' guarda o que falta salvar
-      const fica = aberta ? f : f.filter(x => { const sai = !PENDENTES.includes(x.estado); if (sai) soltarUrl(x.url); return !sai; });
+      // a janela fechada e reaberta com arquivos novos so' guarda o que falta salvar ou ver
+      const fica = aberta ? f : f.filter(x => { const sai = !volta(x); if (sai) soltarUrl(x.url); return !sai; });
       return [...fica, ...fichas];
     });
     setAberta(true);
@@ -178,7 +210,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
 
   useImperativeHandle(ref, () => ({
     escolher: (tipo?: string, entidadeId?: number) => {
-      if (tipo === undefined && entidadeId === undefined && filaRef.current.some(x => PENDENTES.includes(x.estado))) { setAberta(true); return; }
+      if (tipo === undefined && entidadeId === undefined && filaRef.current.some(volta)) { setAberta(true); return; }
       pedidoDaEscolha.current = { tipo, entidade_id: entidadeId };
       entrada.current?.click();
     },
@@ -193,12 +225,11 @@ const JanelaAnexo = forwardRef<AnexarRef, {
     lendo.current = true;
     atualizar(prox.id, { estado: "lendo" });
     void ler(prox).finally(() => { lendo.current = false; setVoltaLeitura(n => n + 1); });
-  }, [fila, aberta, voltaLeitura]);   // ler usa o contexto do momento pelo ref
+  }, [fila, aberta, voltaLeitura]);
 
   // So' a outra empresa e' engano provavel. Outro documento da mesma empresa (o CRF e a municipal escolhidos juntos) e'
   // o uso normal da janela: a ficha ja' diz qual documento foi lido, sem aviso (#1103).
-  const avisoDaLeitura = (entidadeId: number, entidade: string): string | undefined => {
-    const { empresa } = contexto.current;
+  const avisoDaLeitura = ({ pedido: { empresa } }: Ficha, entidadeId: number, entidade: string): string | undefined => {
     return empresa && entidadeId !== empresa.entidade_id ? `Este PDF é de ${entidade}, não de ${empresa.entidade}.` : undefined;
   };
 
@@ -209,14 +240,14 @@ const JanelaAnexo = forwardRef<AnexarRef, {
       const r = await apiForm<RespostaLer>("/api/documentos/anexar/ler", fd);
       if (r.ok && "documento" in r.leitura && r.leitura.documento === "regularidade") {
         const l = r.leitura;
-        atualizar(f.id, { estado: "confira", regularidade: l, candidatas: l.candidatas, aviso: avisoDaLeitura(l.entidade_id, l.entidade) });
+        atualizar(f.id, { estado: "confira", regularidade: l, candidatas: l.candidatas, aviso: avisoDaLeitura(f, l.entidade_id, l.entidade) });
         falar(`${f.arquivo.name}: Confira.`);
       } else if (r.ok) {
         const l = r.leitura as Lida;
-        atualizar(f.id, { estado: "confira", leitura: l, aviso: avisoDaLeitura(l.entidade_id, l.entidade) });
+        atualizar(f.id, { estado: "confira", leitura: l, aviso: avisoDaLeitura(f, l.entidade_id, l.entidade) });
         falar(`${f.arquivo.name}: Confira.`);
       } else if (r.digitavel) {
-        const { tipo, empresa } = contexto.current;
+        const { tipo, empresa } = f.pedido;
         const base: Campos = {
           entidade_id: empresa ? String(empresa.entidade_id) : "", documento: tipo ?? "", emissao: "", validade: "",
           natureza: "negativa", competencia: competenciaDoNome(f.arquivo.name), numero: "",
@@ -298,7 +329,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
       const valeOutra = r.vale_outra ? `${r.vale_outra}.` : undefined;
       atualizar(f.id, { estado: "gravada", mensagem, valeOutra });
       falar(valeOutra ? `${mensagem}. ${valeOutra}` : mensagem);
-      if (focarProxima) {
+      if (focarProxima && !digitaEmOutra(f.id)) {
         focarDepois(() => {
           const prox = filaRef.current.find(x => x.id !== f.id && (x.estado === "confira" || x.estado === "digite"));
           return prox ? domFicha(prox.id) : null;
@@ -381,13 +412,13 @@ const JanelaAnexo = forwardRef<AnexarRef, {
   function irPendente() {
     const lista = filaRef.current;
     const x = lista.find(f => f.estado === "digite") ?? lista.find(f => f.estado === "confira");
-    if (x) focarDepois(() => domFicha(x.id));
+    if (x && !digitaEmOutra()) focarDepois(() => domFicha(x.id));
     const n = lista.filter(f => f.estado === "digite").length;
     if (n) falar(`${n === 1 ? "Falta 1 arquivo" : `Faltam ${n} arquivos`} com dados a digitar.`);
   }
 
   const fechar = () => {
-    const fica = filaRef.current.filter(x => PENDENTES.includes(x.estado));
+    const fica = filaRef.current.filter(x => PENDENTES.includes(x.estado)).map(x => ({ ...x, ficou: true }));
     filaRef.current.filter(x => !PENDENTES.includes(x.estado)).forEach(x => soltarUrl(x.url));
     setFila(fica);
     setAberta(false);

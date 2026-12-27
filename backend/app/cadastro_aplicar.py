@@ -11,7 +11,7 @@ from pathlib import Path
 from app import (ac_da_carta, arquivos, auditoria, carta, cobranca_orgao, contratos, correcao_aditivo, cronograma, db, dinheiro,
                  oficios, reajuste, tempo)
 from app.cadastro_arquivos import (NATUREZAS, STATUS_FINAIS, TIPOS_ADITIVO, TIPOS_COM_NATUREZA,
-                                   _corretor_de_reajuste, competencias_do_apostilamento)
+                                   _corretor_de_reajuste, competencias_do_apostilamento, que_o_sistema_le)
 
 
 class _Ensaio(Exception):
@@ -703,8 +703,10 @@ _CAMPOS_PLEITO = (("data", "enviado_em", "data"), ("dias", "dias", "dias"), ("ci
 
 def _pleitos_anteriores(conn, usuario_id, contrato_id, c, rel, avisos) -> None:
     """Bloco 7: pleitos enviados antes do sistema viram `pleitos` de origem 'cadastro', ja' enviados.
-    So' acrescenta (a chave e' contrato + tipo + oficio). Pleito ja' gravado com outro dado no YAML continua como
-    esta' e vira aviso; data e oficio se corrigem com `corrige` (issue #399, `_corrigir_pleito`)."""
+    A chave e' contrato + tipo + oficio. Pleito ja' gravado com outro dado no YAML continua como esta' e vira aviso; data
+    e oficio se corrigem com `corrige` (issue #399, `_corrigir_pleito`). O que saiu do arquivo deixa de contar
+    (`_pleitos_fora_do_arquivo`)."""
+    no_arquivo: set[int] = set()
     sigla = conn.execute("SELECT e.sigla_oficio FROM contratos k JOIN entidades e ON e.id=k.entidade_id "
                          "WHERE k.id=?", (contrato_id,)).fetchone()
     sigla = sigla[0] if sigla else "LT"
@@ -714,7 +716,7 @@ def _pleitos_anteriores(conn, usuario_id, contrato_id, c, rel, avisos) -> None:
     for p in c.get("pleitos_anteriores") or []:
         canon = oficios.canonico(p["oficio"], sigla, int(p["data"][:4]))
         if p.get("corrige"):
-            _corrigir_pleito(conn, usuario_id, contrato_id, c, p, canon, sigla, rel, avisos)
+            no_arquivo.add(_corrigir_pleito(conn, usuario_id, contrato_id, c, p, canon, sigla, rel, avisos))
             continue
         if any(t == p["tipo"] and b == (p["data_base"] or "") and _bate(canon, alvo, exato)
                for t, alvo, exato, b in corrigidos):
@@ -728,20 +730,42 @@ def _pleitos_anteriores(conn, usuario_id, contrato_id, c, rel, avisos) -> None:
              p.get("valor_centavos"), p.get("objeto")))   # issue #398: o pedido de valor
         rotulo = f"{c['nome_curto']}/{p['tipo']} {canon}"
         if cur.rowcount:
+            no_arquivo.add(cur.lastrowid)
             rel["criados"].append(rotulo)
             auditoria.registrar(conn, usuario_id, "cadastro.pleito", "pleito", cur.lastrowid, None,
                                 {**p, "numero_oficio": canon})
         else:
             rel["iguais"] += 1
             gravado = conn.execute(
-                "SELECT enviado_em, dias, ciclo, valor_centavos, objeto FROM pleitos WHERE contrato_id=? AND tipo=? "
+                "SELECT id, enviado_em, dias, ciclo, valor_centavos, objeto FROM pleitos WHERE contrato_id=? AND tipo=? "
                 "AND numero_oficio=? AND COALESCE(data_base_mes, '')=COALESCE(?, '') AND origem='cadastro'",
                 (contrato_id, p["tipo"], canon, p["data_base"])).fetchone()
+            if gravado is not None:
+                no_arquivo.add(gravado["id"])
             difere = [nome for chave, coluna, nome in _CAMPOS_PLEITO
                       if gravado is not None and p.get(chave) != gravado[coluna]]
             if difere:
                 avisos.append(f"{rotulo}: {', '.join(difere)} no YAML difere do gravado; o gravado fica "
                               "(para corrigir a data ou o ofício, use corrige: {oficio, data})")
+    _pleitos_fora_do_arquivo(conn, usuario_id, contrato_id, c["nome_curto"], no_arquivo, rel)
+
+
+def _pleitos_fora_do_arquivo(conn, usuario_id, contrato_id, obra: str, no_arquivo: set[int], rel) -> None:
+    """O pleito do cadastro que o arquivo nao tem mais (posto na obra errada) deixa de contar como enviado e solta o termo
+    que o atendia; a linha continua, como o fiscal que sai (`_fiscais_fora_do_arquivo`). O que volta ao arquivo volta a
+    contar. O pleito feito na tela nao entra aqui."""
+    for r in conn.execute("SELECT id, tipo, numero_oficio, situacao, instrumento_chave FROM pleitos WHERE contrato_id=? "
+                          "AND origem='cadastro' ORDER BY id", (contrato_id,)).fetchall():
+        saiu = r["id"] not in no_arquivo
+        if saiu == (r["situacao"] == "descartado"):
+            continue
+        antes = {"situacao": r["situacao"], "instrumento_chave": r["instrumento_chave"]}
+        depois = {"situacao": "descartado" if saiu else "enviado", "instrumento_chave": None}
+        conn.execute("UPDATE pleitos SET situacao=?, instrumento_chave=? WHERE id=?", (*depois.values(), r["id"]))
+        auditoria.registrar(conn, usuario_id, "cadastro.pleito", "pleito", r["id"], *_diferencas(antes, depois))
+        rel["alterados"].append(f"{obra}/{r['tipo']} {r['numero_oficio']}: " + (
+            "saiu do arquivo e deixa de contar como enviado" if saiu
+            else "voltou ao arquivo e conta de novo como enviado"))
 
 
 def _br(iso: str) -> str:
@@ -763,11 +787,11 @@ def _bate(numero: str | None, alvo: str, exato: bool) -> bool:
     return numero == alvo if exato else bool(numero) and numero.startswith(alvo) and len(numero) == len(alvo) + 4
 
 
-def _corrigir_pleito(conn, usuario_id, contrato_id, c, p, canon, sigla, rel, avisos) -> None:
+def _corrigir_pleito(conn, usuario_id, contrato_id, c, p, canon, sigla, rel, avisos) -> int:
     """Issue #399: `corrige: {oficio, data?}` troca `enviado_em` e `numero_oficio` de um pleito do cadastro ja' gravado
     (a carta real, nao a copia sem protocolo). Pleito da tela nao se corrige pelo YAML. Com a data trocada, a ligacao ao
     termo e' desfeita aqui e refeita pela data nova em `_apostilamentos_de_reajuste`, que roda logo depois; o prazo se
-    le' da data."""
+    le' da data. Devolve o id do pleito."""
     alvo = p["corrige"]
     nome = c["nome_curto"]
     escrito, exato = _alvo_escrito(p, sigla)
@@ -788,6 +812,8 @@ def _corrigir_pleito(conn, usuario_id, contrato_id, c, p, canon, sigla, rel, avi
                 "SELECT antes, depois FROM audit_log WHERE acao='cadastro.pleito' AND entidade='pleito' "
                 "AND entidade_id=? AND antes IS NOT NULL ORDER BY id DESC", (str(novo["id"]),)):
             antes, depois = json.loads(antes_txt), json.loads(depois_txt or "{}")
+            if not {"enviado_em", "numero_oficio"} & set(antes):        # so' saiu do arquivo ou voltou a ele
+                continue
             if (_bate(antes.get("numero_oficio", depois.get("numero_oficio", canon)), escrito, exato)
                     and (not alvo["data"] or (antes.get("enviado_em") or p["data"])[:10] == alvo["data"])
                     and depois.get("numero_oficio", canon) == canon
@@ -795,7 +821,7 @@ def _corrigir_pleito(conn, usuario_id, contrato_id, c, p, canon, sigla, rel, avi
                 _mesmo_ciclo(novo, p, nome)        # gate Sol, rodada 2: o "igual" nao engole ciclo trocado no YAML
                 rel["iguais"] += 1
                 _avisa_diferencas(novo, p, f"{nome}/{p['tipo']} {canon}", avisos)
-                return
+                return novo["id"]
     if exato:
         g = achar(escrito)
     else:
@@ -854,6 +880,7 @@ def _corrigir_pleito(conn, usuario_id, contrato_id, c, p, canon, sigla, rel, avi
         mudancas.append(f"ofício {canon_antigo} → {canon}")
     rel["alterados"].append(f"{nome}/{p['tipo']}: pleito {canon_antigo}: {', '.join(mudancas)}")
     _avisa_diferencas(g, p, f"{nome}/{p['tipo']} {canon}", avisos)
+    return g["id"]
 
 
 def _mesmo_ciclo(gravado, p, nome) -> None:
@@ -1478,8 +1505,12 @@ def _outro(conn, usuario_id, contrato_id, inst, rotulo, rel) -> None:
         auditoria.registrar(conn, usuario_id, "cadastro.instrumento", "instrumento", cur.lastrowid, None,
                             {"chave": inst["chave"], **novo})
         return
-    for campo in ("tipo", "numero", "data", "dados"):
-        if ja[campo] != novo[campo]:
+    def lido(termo) -> dict:
+        return {**{c: termo[c] for c in ("tipo", "numero", "data")},
+                "dados": _json(que_o_sistema_le(termo["tipo"], json.loads(termo["dados"] or "{}")))}
+    gravado, do_arquivo = lido(ja), lido(novo)
+    for campo in gravado:
+        if gravado[campo] != do_arquivo[campo]:
             raise ValueError(f"{rotulo}: instrumento já aplicado não pode ser alterado ({campo}); "
                              "registre um instrumento novo com `corrige`")
     if ja["pdf"] != inst["pdf"]:

@@ -25,10 +25,13 @@ def traz(a: dict, campo: str) -> bool:
     return bool(a[campo]) or (campo == VALOR and anula_valor(a))
 
 
+def _numero(x: dict) -> str:
+    return str(x["numero"] or "").strip()
+
+
 def mesmo_numero(x: dict, y: dict) -> bool:
     """O mesmo termo, lancado de novo para acertar a digitacao. Sem numero nao se sabe."""
-    numero = str(x["numero"] or "").strip()
-    return bool(numero) and numero == str(y["numero"] or "").strip()
+    return bool(_numero(x)) and _numero(x) == _numero(y)
 
 
 def mesma_forma(x: dict, y: dict) -> bool:
@@ -38,8 +41,7 @@ def mesma_forma(x: dict, y: dict) -> bool:
 def mesmo_termo(x: dict, y: dict) -> bool:
     """A correcao `x` e' o termo `y`, da mesma forma, lancado de novo: o mesmo numero ou, sem numero escrito na correcao,
     o termo que ela corrige diretamente. O apostilamento que retifica um aditivo e' outro documento."""
-    sem_numero = not str(x["numero"] or "").strip()
-    return mesma_forma(x, y) and (x["corrige_chave"] == y["chave_cadastro"] if sem_numero else mesmo_numero(x, y))
+    return mesma_forma(x, y) and (mesmo_numero(x, y) if _numero(x) else x["corrige_chave"] == y["chave_cadastro"])
 
 
 def substitui(x: dict, y: dict, campo: str) -> bool:
@@ -70,6 +72,17 @@ def _relancados(linhas: list[dict], acima: list[list[int]]) -> list[list[int]]:
         for k in acima[i]:
             if mesmo_termo(x, linhas[k]):
                 _junta(grupo, i, k)
+    # o termo lancado sem numero e corrigido com o numero que faltava: e' o mesmo, se a data de assinatura se repete e
+    # nenhum outro numero ja' e' dele. O termo seguinte, com numero e data proprios, que retifica o sem numero continua a'
+    # parte (`sem_numero_e_outra_data` avisa)
+    for i, x in enumerate(linhas):
+        numero, k = _numero(x), next(iter(acima[i]), None)
+        if (numero and k is not None and not _numero(linhas[k]) and mesma_forma(x, linhas[k])
+                and x["data_assinatura"] == linhas[k]["data_assinatura"]
+                and {_numero(linhas[j]) for j in grupo[k]} <= {"", numero}):
+            _junta(grupo, i, k)
+            if i > k:
+                grupo[i].sort(reverse=True)
     return grupo
 
 
@@ -153,19 +166,30 @@ def sem_o_corrigido(linhas: list[dict], sai: list[set]) -> list[dict]:
 
 def _repete(x: dict, y: dict) -> bool:
     """O mesmo termo lancado duas vezes sem `corrige`: numero, data de assinatura e forma iguais, e os dois trazem prazo.
-    O acrescimo e o reajuste do mesmo termo sao gravados em dois lancamentos e continuam dois."""
+    A natureza quem confere e' `agrupar`."""
     return (mesmo_numero(x, y) and bool(x["data_assinatura"]) and x["data_assinatura"] == y["data_assinatura"]
-            and mesma_forma(x, y) and (x["natureza"] == "reajuste") == (y["natureza"] == "reajuste")
-            and bool((set(x["trazia"]) & set(y["trazia"])) - {VALOR}))
+            and mesma_forma(x, y) and bool((set(x["trazia"]) & set(y["trazia"])) - {VALOR}))
+
+
+def _mesma_natureza(x: dict, y: dict) -> bool:
+    return (x["natureza"] == "reajuste") == (y["natureza"] == "reajuste")
+
+
+def _valor_anulado(juntos: list[dict]) -> bool:
+    """O termo cujo valor foi anulado (`anula_valor`) e que nao traz outro."""
+    return not any(x[VALOR] for x in juntos) and any(anula_valor(x) and not x["corrigido"] for x in juntos)
 
 
 def agrupar(linhas: list[dict]) -> list[list[dict]]:
     """Os lancamentos (`sem_o_corrigido`, na ordem em que foram gravados) juntos por termo assinado, do mais novo ao mais
-    antigo: a correcao com o termo que corrige (`mesmo_termo`) e o repetido sem `corrige` (`_repete`)."""
+    antigo: a correcao com o termo que corrige (`_relancados`) e o repetido sem `corrige` (`_repete`). O acrescimo e o
+    reajuste do mesmo termo sao gravados em dois lancamentos e continuam dois, a nao ser que o valor de um deles tenha
+    sido anulado: entao era o mesmo termo, digitado com a natureza trocada."""
     grupo = _relancados(linhas, _acima(linhas))
+    anulado = [_valor_anulado([linhas[k] for k in g]) for g in grupo]
     for i, x in enumerate(linhas):
         for k in range(i):
-            if _repete(x, linhas[k]):
+            if _repete(x, linhas[k]) and (_mesma_natureza(x, linhas[k]) or anulado[i] or anulado[k]):
                 _junta(grupo, i, k)
     return [[linhas[k] for k in g] for i, g in enumerate(grupo) if g[0] == i]
 
@@ -175,7 +199,7 @@ def que_descreve(juntos: list[dict]) -> dict:
     mais novo que, com os da mesma data, repete tudo o que os termos que ele corrige traziam. A correcao de uma parte so' nao muda a
     data: em geral ela leva a do dia do lancamento, e um pedido ainda sem resposta passaria por atendido. O que so'
     anula o valor nao descreve o termo, e o valor anulado nao precisa ser repetido."""
-    anulado = not any(x[VALOR] for x in juntos) and any(anula_valor(x) and not x["corrigido"] for x in juntos)
+    anulado = _valor_anulado(juntos)
     for x in juntos:
         if anula_valor(x):
             continue
@@ -197,11 +221,28 @@ def datas_diferentes(linhas: list[dict], sai: list[set]) -> list[tuple[list[str]
             # o aditivo assinado na tela nao tem chave: sai pelo numero
             chaves = [str(x["chave_cadastro"] or x["numero"]) for x in reversed(com_data)]
             sem_numero = ("; se são termos diferentes, escreva o número de cada um"
-                          if any(not str(x["numero"] or "").strip() for x in com_data) else "")
+                          if any(not _numero(x) for x in com_data) else "")
             out.append((chaves, f"{' e '.join(chaves)} são o mesmo termo com mais de uma data de assinatura; vale "
                                 f"{vale[8:10]}/{vale[5:7]}/{vale[:4]}. Confira com o termo assinado: a correção repete a "
                                 "data dele, e não a do dia do lançamento; para mudar a data, repete também tudo o que o "
                                 "termo traz (valor e prazos)" + sem_numero))
+    return out
+
+
+def sem_numero_e_outra_data(linhas: list[dict]) -> list[str]:
+    """O aviso do termo com numero que corrige um sem numero, de outra data de assinatura: contam como dois, e so' o numero
+    do antigo diz se sao."""
+    acima, out = _acima(linhas), []
+    grupo = _relancados(linhas, acima)
+    for i, x in enumerate(linhas):
+        k = next(iter(acima[i]), None)
+        if (k is None or not _numero(x) or any(_numero(linhas[j]) for j in grupo[k]) or not mesma_forma(x, linhas[k])
+                or not x["data_assinatura"] or not linhas[k]["data_assinatura"]):
+            continue
+        este, antigo = x["chave_cadastro"], linhas[k]["chave_cadastro"]
+        out.append(f"{este} corrige {antigo}, que está sem número e tem outra data de assinatura: contam como dois termos. "
+                   f"Escreva no arquivo o número de {antigo}, mesmo já aplicado; se os dois são o mesmo termo, é o número "
+                   f"de {este}")
     return out
 
 
@@ -242,6 +283,14 @@ def repetidos_que_somam(linhas: list[dict], sai: list[set]) -> list[list[str]]:
         if len({(x["acima"] or [x["chave_cadastro"]])[-1] for x in contam}) > 1:        # o termo de origem de cada um
             out.append([x["chave_cadastro"] for x in contam])
     return out
+
+
+def repetidos_com_outra_natureza(linhas: list[dict], sai: list[set]) -> list[list[str]]:
+    """As chaves dos lancamentos com o mesmo numero, a mesma data e prazo, um de reajuste e outro nao, que contam como dois
+    termos (`agrupar`): o acrescimo e o reajuste do mesmo termo, ou a natureza digitada errado e lancada de novo."""
+    termos = agrupar(sem_o_corrigido(linhas, sai))
+    return [[x["chave_cadastro"], y["chave_cadastro"]] for i, um in enumerate(termos) for outro in termos[i + 1:]
+            for x, y in [next(((x, y) for x in um for y in outro if _repete(x, y)), (None, None))] if x is not None]
 
 
 def valores_que_somam(linhas: list[dict], sai: list[set]) -> list[tuple[int, int]]:

@@ -788,6 +788,48 @@ def test_certidao_lida_do_pdf_nao_oferece_nem_aceita_trocar_o_pdf(client_admin, 
     assert _vigentes() == [(1, certa.json()["id"])]
 
 
+def _sumir_com_os_pdfs():
+    from app import arquivos
+    for p in arquivos.pasta_certidoes().glob("*.pdf"):
+        p.unlink()
+
+
+@pytest.mark.parametrize("lida", [True, False])
+def test_mesmo_pdf_de_certidao_cujo_arquivo_sumiu_volta_para_a_pasta(client_admin, monkeypatch, lida):
+    """O envio mandava anexar de novo, e a janela recusava como ja' cadastrada."""
+    from app import arquivos
+    _texto(monkeypatch, "trabalhista-alfa" if lida else "")
+    dados = {} if lida else {"entidade_id": "1", "tipo": "fgts", "emissao": "2026-09-01", "validade": "2026-10-01", "natureza": "negativa"}
+    salva = client_admin.post("/api/documentos/anexar", files=_arq("a.pdf"), data=dados)
+    assert salva.status_code == 201, salva.text
+    assert client_admin.post("/api/documentos/anexar", files=_arq("a.pdf"), data=dados).status_code == 409
+    _sumir_com_os_pdfs()
+    r = client_admin.post("/api/documentos/anexar", files=_arq("a.pdf"), data=dados)
+    assert (r.status_code, r.json().get("id")) == (201, salva.json()["id"]), r.text
+    assert [p.read_bytes() for p in arquivos.pasta_certidoes().glob("*.pdf")] == [_pdf_com_texto("x")]
+    assert _vigentes() == [(1, salva.json()["id"])]
+    c = db.get_conn()
+    try:
+        assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao='certidao.arquivo_de_volta' AND entidade_id=?",
+                         (str(salva.json()["id"]),)).fetchone()[0] == 1
+    finally:
+        c.close()
+    assert client_admin.post("/api/documentos/anexar", files=_arq("a.pdf"), data=dados).status_code == 409   # com o arquivo la', repetida
+
+
+def test_certidao_lida_cujo_arquivo_sumiu_aceita_trocar_por_outro_pdf(client_admin, monkeypatch):
+    _texto(monkeypatch, "trabalhista-alfa")
+    antiga = client_admin.post("/api/documentos/anexar", files=_arq("antiga.pdf")).json()["id"]
+    _sumir_com_os_pdfs()
+    r = _outro_pdf(client_admin)
+    assert r.status_code == 409 and r.json()["detail"] == (
+        "Esta certidão já está cadastrada (válida até 21/12/2026), mas o arquivo dela (antiga.pdf) não está mais na pasta do "
+        "sistema. Para guardar este no lugar dele, use Trocar o PDF")
+    r = _outro_pdf(client_admin, trocar_pdf="1")
+    assert r.status_code == 201 and r.json()["id"] != antiga, r.text
+    assert _vigentes() == [(1, r.json()["id"])]
+
+
 def test_corrigir_para_a_certidao_ja_lida_de_outro_arquivo_so_tira_o_pdf_de_la(client_admin, monkeypatch):
     """O arquivo digitado na empresa errada e' a mesma certidao que a certa ja' tem, lida de outro arquivo: a recusa diz
     onde ele esta', e Corrigir o tira de la' sem mexer na que ja' vale."""

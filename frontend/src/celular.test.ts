@@ -80,6 +80,12 @@ describe("celular", () => {
     expect(linha).toMatch(/grid-template-columns:[^;]*minmax\(calc\(var\(--alvo-minimo\) \* 2\.5\), max-content\)/);
   });
 
+  it("alvos de toque: os atalhos do contratante em Obras e o link da medição no Mês têm 24 px ou mais", () => {
+    const obras = blocoMedia(ler("ta-obras.css").slice(ler("ta-obras.css").indexOf(".ob-farol-estreito { display: none; }")), 767);
+    expect(obras).toMatch(/\.ob-grupo__links \.k-link\s*\{[^}]*padding-block:\s*6px/);
+    expect(blocoMedia(medicoesCss, 767)).toMatch(/\.med-mes \.k-tabela__sub > \.k-link\s*\{[^}]*display:\s*inline-block;[^}]*padding-block:\s*5px/);
+  });
+
   it("Medição (#925): a faixa quebra a linha, o lado desce para baixo do passo e as abas dos passos viram grade", () => {
     // a pagina da medicao no kit: a faixa do alto (passo, totais e o menu das excecoes) quebra em vez de alargar; a
     // grade 8 + 4 so' a partir de 1280 px (abaixo disso o Resumo e a Linha do tempo descem para baixo do passo)

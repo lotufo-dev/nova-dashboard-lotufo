@@ -20,13 +20,17 @@ router = APIRouter()
 
 
 @router.get("/api/inicio")
-def inicio(vencimentos: bool = Query(False), usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
+def inicio(vencimentos: bool = Query(False), contrato_id: int | None = Query(None, ge=1, le=MAX_INT64),
+           usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
     """A fila de avisos do perfil, a mesma em toda tela que a le. `vencimentos=1` (a pagina Inicio, #947): junto, os
-    proximos vencimentos, tirados da mesma leitura da fila (`inicio.avisos_e_vencimentos`); os avisos vem iguais."""
+    proximos vencimentos, tirados da mesma leitura da fila (`inicio.avisos_e_vencimentos`); os avisos vem iguais.
+    `contrato_id` (a pagina da obra): so' os avisos dela, com os que contam no farol da lista de Obras (`avisos.da_obra`)."""
     publico = "diretoria" if usuario.get("perfil") == "diretoria" else "operacao"
     # #881: os avisos do SIGA (o processo parado, o protocolo novo, o monitor sem leitura) so' para quem tem `ver_siga`
     com_siga = tem(usuario["perfil"], VER_SIGA)
+    if contrato_id is not None:
+        return {"avisos": avisos.da_obra(conn, contrato_id, publico, com_siga)}
     if vencimentos:
         return {**pagina_inicio.avisos_e_vencimentos(conn, publico, com_siga), "resumo": avisos.resumo_mes(conn)}
     return {"avisos": avisos.listar(conn, publico=publico, com_siga=com_siga), "resumo": avisos.resumo_mes(conn)}

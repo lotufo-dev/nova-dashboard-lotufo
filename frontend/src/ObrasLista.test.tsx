@@ -76,15 +76,44 @@ describe("a lista de Obras no kit", () => {
     expect(faixa.getByRole("button", { name: /^1 de 2 obras abaixo do ritmo/ })).toBeTruthy();
   });
 
-  it("o Em aberto da faixa é o do contratante inteiro, com a encerrada, como o Financeiro do link", async () => {
+  it("o Em aberto da faixa é o das obras à vista, com o das encerradas embaixo: os dois somados são o do Financeiro do link", async () => {
     const aberto = (n: number) => ({ vigente_centavos: 0, medido_centavos: 0, saldo_centavos: 0, em_aberto_centavos: n });
     abrir("/obras?contratante=sinfra", { contratos: [obra(1, "SINFRA", { posicao: aberto(100_000_00) }),
-      obra(2, "SINFRA", { estado: "encerrado", posicao: aberto(50_000_00) })] });
+      obra(2, "SINFRA", { estado: "encerrado", posicao: aberto(40_000_00) }), obra(4, "SINFRA", { estado: "rescindido", posicao: aberto(10_000_00) }),
+      obra(3, "DNIT", { estado: "encerrado", posicao: aberto(7_000_00) })] });
     await screen.findByRole("region", { name: "Tabela de obras" });
     const faixa = within(screen.getByRole("region", { name: "Números da carteira, na participação da Lotufo" }));
     const link = faixa.getByRole("link", { name: /^Em aberto/ });
-    expect(link.getAttribute("aria-label")).toMatch(/150\.000,00/);
+    // o mesmo valor da linha do contratante, que soma as obras embaixo dela
+    expect(link.getAttribute("aria-label")).toMatch(/100\.000,00/);
     expect(link.getAttribute("href")).toBe("/financeiro?contratante=sinfra");
+    await act(async () => { fireEvent.click(faixa.getByRole("button", { name: "+ R$ 50 mil em encerradas" })); });
+    expect(endereco()).toBe("/obras?contratante=sinfra&situacao=todas");
+    expect(faixa.getByRole("link", { name: /^Em aberto/ }).getAttribute("aria-label")).toMatch(/150\.000,00/);
+    expect(faixa.queryByRole("button", { name: /em encerradas/ })).toBeNull();
+  });
+
+  it("em outra situação, o resto do Em aberto não se chama de encerradas; sem nada fora, não há frase", async () => {
+    const aberto = (n: number) => ({ vigente_centavos: 0, medido_centavos: 0, saldo_centavos: 0, em_aberto_centavos: n });
+    abrir("/obras?situacao=paralisadas", { contratos: [obra(1, "SINFRA", { posicao: aberto(100_000_00) }),
+      obra(2, "SINFRA", { paralisada_desde: "2026-10-01", posicao: aberto(0) })] });
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    expect(screen.getByRole("button", { name: "+ R$ 100 mil em outras situações" })).toBeTruthy();
+    cleanup();
+    abrir("/obras", { contratos: [obra(1, "SINFRA", { posicao: aberto(100_000_00) })] });
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    expect(screen.queryByRole("button", { name: /^\+ R\$/ })).toBeNull();
+  });
+
+  it("o medido do mês conta a obra encerrada que mediu, como a Início e o Fechamento", async () => {
+    abrir("/obras", { contratos: [obra(1, "SINFRA"), obra(5, "SINFRA", { estado: "encerrado",
+      medido_mes: { competencia: "2026-11", valor_centavos: 5_000_00, referencia_competencia: null, referencia_centavos: null, medida: true, esperada: false } })] });
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    const mes = () => screen.getByText("Medido em novembro").closest(".k-numero")!.textContent;
+    expect(mes()).toContain("15 mil");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Situação:/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole("option", { name: /^Todas/ })); });
+    expect(mes()).toContain("15 mil");
   });
 
   it("sem `ver_siga` o grupo não leva o link dos processos", async () => {
@@ -125,6 +154,30 @@ describe("a lista de Obras no kit", () => {
     await screen.findByRole("region", { name: "Tabela de obras" });
     expect(tabela().getByText("Obra 1")).toBeTruthy();
     await waitFor(() => expect((screen.getByRole("button", { name: /^Farol:/ }) as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  it("o Exportar CSV espera o farol; se ele falhou, o arquivo e a mensagem dizem que não foi carregado", async () => {
+    const arquivos: Blob[] = [];
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (b: Blob) => { arquivos.push(b); return "blob:x"; }, revokeObjectURL: () => {} }));
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    let falhar: (e: unknown) => void = () => {};
+    api.mockImplementation((c: string) => (c === "/api/contratos" ? Promise.resolve(OBRAS) : new Promise((_, r) => { falhar = r; })));
+    window.history.replaceState(null, "", "/obras");
+    render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    const esperando = screen.getByRole("button", { name: "Lendo o farol…" });
+    expect(esperando.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(esperando);
+    expect(arquivos).toHaveLength(0);
+    await act(async () => { falhar(new Error("fora")); });
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    expect(screen.getByText(/^Baixado: obras-/)).toBeTruthy();
+    expect(screen.getByText("O farol não foi carregado: as colunas Farol e Aviso saíram como “não carregado”.")).toBeTruthy();
+    const linhas = (await arquivos[0].text()).trim().split("\r\n").slice(1);
+    expect(linhas).toHaveLength(3);
+    for (const l of linhas) expect(l.endsWith(";não carregado;não carregado")).toBe(true);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("#1010: o cabeçalho ordena pela coluna (a ordem do Ordenar), e de novo volta à ordem por contratante", async () => {

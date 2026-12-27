@@ -3,7 +3,7 @@ import { destinoDoAviso, semObra } from "./Alertas";
 import { ROTULO_DA_ACAO, secaoDoAto } from "./filaMedicoes";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
-import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
+import JanelaAnexo, { FilaPorSalvar, type AnexarRef } from "./JanelaAnexo";
 import { useBloco } from "./leituraDaObra";
 import { Link } from "./Link";
 import type { EmpresaDoc } from "./matriz";
@@ -168,7 +168,7 @@ function LinhaAviso({ a, hoje, ir }: { a: AvisoDaObra; hoje: string; ir: Ir }) {
 }
 
 function Avisos({ contratoId, versao, hoje, ir }: Pick<Props, "contratoId" | "versao" | "hoje" | "ir">) {
-  const { dados, tentar } = useBloco<{ avisos: AvisoDaObra[] }>("/api/inicio", versao);
+  const { dados, tentar } = useBloco<{ avisos: AvisoDaObra[] }>(`/api/inicio?contrato_id=${contratoId}`, versao);
   const [todos, setTodos] = useState(false);
   const { nossos, doOrgao } = avisosDaLateral(dados?.avisos ?? [], contratoId);
   const n = nossos.length + doOrgao.length;
@@ -210,10 +210,13 @@ function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick
   const rea = useBloco<Checklist>(`/api/contratos/${contratoId}/checklist-protocolo?natureza=reajuste`, versao);
   const painel = useBloco<{ empresas: EmpresaDoc[] }>(podeEditar ? "/api/documentos" : null, versao);
   const anexar = useRef<AnexarRef>(null);
-  const [aviso, setAviso] = useState("");
+  const [naFila, setNaFila] = useState(0);
   const faltam = documentosQueFaltam(med.dados ?? null, rea.dados ?? null);
   const ids = new Set([...(med.dados?.itens ?? []), ...(rea.dados?.itens ?? [])].map(i => i.entidade_id));
-  const empresas = (painel.dados?.empresas ?? []).filter(e => ids.has(e.entidade_id));
+  // a releitura que falha nao leva a janela do anexo junto, com os arquivos por salvar: valem as empresas da ultima leitura
+  const conhecidas = useRef<EmpresaDoc[]>([]);
+  if (painel.dados && ids.size) conhecidas.current = painel.dados.empresas.filter(e => ids.has(e.entidade_id));
+  const empresas = conhecidas.current;
   const naturezas: [string, Checklist | null | undefined][] = [["Medição", med.dados], ["Reajuste", rea.dados]];
   let corpo;
   if (med.dados === undefined || rea.dados === undefined) corpo = <Carregando rotulo="Verificando os documentos…" />;
@@ -222,7 +225,9 @@ function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick
   } else {
     corpo = (
       <div className="k-pilha k-pilha--4">
-        {aviso && <div className="k-aviso k-aviso--bom k-aviso--linha" role="status"><IconeKit nome="feito" className="k-aviso__icone" /><p className="k-aviso__texto">{aviso}</p></div>}
+        {podeEditar && painel.dados === null && faltam.length > 0 && (
+          <Falha variante="compacta" aoTentar={painel.tentar.agora} tentando={painel.tentar.emCurso}>Não foi possível preparar o Anexar.</Falha>
+        )}
         <dl className="k-pares k-pares--linha">
           {naturezas.map(([nome, ch]) => {
             const v = vereditoDaNatureza(ch ?? null);
@@ -267,12 +272,15 @@ function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick
   return (
     <section className={`k-cartao ob-ancora${secao === "documentos" ? " ob-realce" : ""}`} id="documentos" aria-labelledby="ob-t-doc">
       <CabecaCartao id="ob-t-doc" titulo="Documentos para protocolar" />
-      {corpo}
+      <div className="k-pilha k-pilha--4">
+        <FilaPorSalvar n={naFila} aoReabrir={() => anexar.current?.escolher()} />
+        {corpo}
+      </div>
       <div className="k-cartao__pe"><Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "contrato" }} secao="exigencias" ir={ir}>Ver exigências do órgão ›</Link></div>
       {podeEditar && empresas.length > 0 && (
         <JanelaAnexo ref={anexar} empresas={empresas}
           aoGravar={async () => aoMudar()}
-          anunciar={setAviso} />
+          aoFicarNaFila={setNaFila} />
       )}
     </section>
   );
