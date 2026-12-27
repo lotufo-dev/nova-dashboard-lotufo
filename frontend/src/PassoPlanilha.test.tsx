@@ -594,6 +594,30 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(janela.getByText("carta desta medição já enviada")).toBeTruthy();
   });
 
+  it("a leitura das cartas que falha diz a falha no lugar do bloco; a janela de envio lê de novo e não pede nº nem diz que há carta assinada", async () => {
+    const cartas = { medicao_id: 5, cadastrado: true, aviso: null, com_reajuste: false, carta_da_versao: false, com_envio: true, pronta: null, arquivos: [],
+      cartas: [{ papel: "medicao", rotulo: "Carta da medição", data: "2026-12-06", destinatario: [], ac: [], referencia: "",
+        assunto: "", vocativo: "", corpo: "", numero_oficio: "CT-072-EX-2026", na_carta: null, montada: null, faltam: [] }] };
+    let caido = true;
+    api.mockImplementation(async (url: string) => {
+      if (url === "/api/medicoes/5") return detalhe({ planilhas: [{ ...V1, sha256: null } as unknown as typeof V1] });
+      if (url === "/api/medicoes/5/cartas") { if (caido) throw new ApiErro(500, "erro"); return cartas; }
+      return url === "/api/medicoes/5/envio-planilha/previa" ? PREVIA : [];
+    });
+    passo();
+    const bloco = (await screen.findByText("Não foi possível ler as cartas da medição.")).closest("section, div.k-pilha")!;
+    expect(within(bloco as HTMLElement).getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Enviar ao órgão" }));
+    const janela = within(screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" }));
+    await waitFor(() => expect(api.mock.calls.filter(c => c[0] === "/api/medicoes/5/cartas")).toHaveLength(2));       // abrir a janela lê de novo
+    expect(janela.queryByLabelText(/Nº do ofício/)).toBeNull();
+    expect(janela.queryByText("Carta assinada")).toBeNull();
+    expect(janela.getByText("Carta da medição")).toBeTruthy();
+    caido = false;
+    fireEvent.click(await janela.findByRole("button", { name: "Tentar novamente" }));
+    expect(((await janela.findByLabelText("Assunto")) as HTMLTextAreaElement).value).toBe(PREVIA.assunto);
+  });
+
   it("envio pelo sistema com pendência abre a confirmação da lista e sai sem justificativa (#993)", async () => {
     servidor(() => detalhe(), { "/api/medicoes/5/envio-planilha/previa": { ...PREVIA, pendencias: [{ codigo: "peca", mensagem: "Falta a peça que o órgão exige: Memória de cálculo" }] } });
     passo();

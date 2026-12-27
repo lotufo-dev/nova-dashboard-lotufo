@@ -44,12 +44,14 @@ const conferindo = (e: EstadoCartas | null) =>
   !!e && [e.pronta, ...e.cartas.map(c => c.montada)].some(c => c?.conferencia?.situacao === "conferindo");
 
 /** O estado das cartas, lido de novo a cada `versao` (a pagina sobe o numero depois de cada gravacao) e, enquanto uma
- * conferencia roda, a cada `RELER_MS`. */
-export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | null, (e: EstadoCartas) => void, () => void] {
+ * conferencia roda, a cada `RELER_MS`. No fim, a leitura que falhou (e a nova tentativa em curso): sem ela a tela nao sabe se
+ * ha' cartas, nem o numero e a assinatura delas. */
+export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | null, (e: EstadoCartas) => void, () => void, { falhou: boolean; tentando: boolean }] {
   const [e, setE] = useState<EstadoCartas | null>(null);
   const [n, setN] = useState(0);
   const atual = useRef<EstadoCartas | null>(null);
   const falhas = useRef(0);
+  const [leitura, setLeitura] = useState({ falhou: false, tentando: false });
   useEffect(() => { atual.current = e; }, [e]);
   useEffect(() => {
     let vivo = true;
@@ -60,6 +62,7 @@ export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | n
       .then(x => {
         if (!vivo) return;
         falhas.current = 0;
+        setLeitura({ falhou: false, tentando: false });
         const novo = x && Array.isArray(x.cartas) ? x : null;
         setE(novo); seguir(novo);
       })
@@ -70,12 +73,13 @@ export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | n
         const antes = atual.current?.medicao_id === medicaoId ? atual.current : null;
         setE(antes);
         falhas.current += 1;
+        setLeitura({ falhou: true, tentando: false });
         const negado = erro instanceof ApiErro && (erro.status === 401 || erro.status === 403);
         if (!negado && falhas.current < FALHAS_MAX) seguir(antes);
       });
     return () => { vivo = false; if (espera) clearTimeout(espera); };
   }, [medicaoId, versao, n]);
-  return [e, setE, () => setN(x => x + 1)];
+  return [e, setE, () => { setLeitura(x => ({ ...x, tentando: true })); setN(x => x + 1); }, leitura];
 }
 
 function situacao(c: CartaMontada | null) {

@@ -168,7 +168,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   const [tentar, setTentar] = useState<TentarDesfazer | null>(null);       // sem resposta do servidor: tentar de novo
   const [reserva, setReserva] = useState<Reserva | null>(null);
   // #953 (parte B): as cartas que o sistema escreve; lidas de novo com a medicao
-  const [cartas, setCartas, relerCartas] = useCartas(m.id, `${m.estado}-${tentativa}-${desfeitos}`);
+  const [cartas, setCartas, relerCartas, leituraCartas] = useCartas(m.id, `${m.estado}-${tentativa}-${desfeitos}`);
 
   // o mais novo de cada aviso da pagina, sem refazer a leitura quando a pagina troca a funcao
   const avisos = useRef({ aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer });
@@ -273,10 +273,13 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   const ultimoOficio = envios.filter(e => e.numero_oficio && e.versao === vigente.versao).at(-1)?.numero_oficio ?? null;
 
   const conteudo = <ConteudoDoEnvio d={d} vigente={vigente} oficio={ultimoOficio} />;
-  const blocoCartas = (editar: boolean) => usaCartas(cartas) && (
+  // sem a leitura das cartas (e sem uma de antes para mostrar), nao se sabe o nº nem se estao assinadas
+  const semCartas = leituraCartas.falhou && cartas === null;
+  const falhaDasCartas = <Falha aoTentar={relerCartas} tentando={leituraCartas.tentando}>Não foi possível ler as cartas da medição.</Falha>;
+  const blocoCartas = (editar: boolean) => (semCartas ? <Bloco titulo="Cartas">{falhaDasCartas}</Bloco> : usaCartas(cartas) && (
     <CartasDaMedicao e={cartas} editavel={editar}
       aoMudar={(x?: EstadoCartas) => { if (x) setCartas(x); depois(); }} />
-  );
+  ));
   const tabelaVersoes = versoes.length > 1 && <Versoes d={d} versoes={versoes} />;
   const topo = (
     <>
@@ -393,7 +396,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
               podeRevisar={!pendente && !s.reserva} motivo={!s.disponivel ? s.motivo : null}
               // com o envio retido, a revisao espera: primeiro se sabe se a versao de agora saiu
               aoRevisar={() => setPainel("revisao")}
-              aoSistema={() => setPainel("sistema")}
+              aoSistema={() => { if (semCartas) relerCartas(); setPainel("sistema"); }}
               aoReserva={r => setReserva(r)} aoRecusar={recusado}
               aoRegistrar={(prazo, { envio_auditoria_id: envioId, desfaz, versao_por_enviar: porEnviar }) => {
                 setRecusa(""); duvida.resolvida();
@@ -412,7 +415,8 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
 
       {painel === "sistema" && (
         <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} aoFechar={() => setPainel(null)}
-          cartas={usaCartas(cartas) && cartas.cadastrado ? cartas : null}
+          cartas={usaCartas(cartas) && cartas.cadastrado ? cartas : null} semCartas={semCartas ? falhaDasCartas : null}
+          assinada={vigente.sha256 !== null || !!cartas?.pronta?.assinada}
           aoReserva={setReserva} aoReler={() => void carregar(true)} duvida={duvida}
           aoEnviado={(oficio, para, naConversa, aberta) => {
             if (aberta) setPainel(null);
@@ -1062,10 +1066,14 @@ const iconeDoAnexo = (n: string): NomeIconeKit => (/\.(zip|xlsx?)$/i.test(n) ? "
  *  "Confirmar e enviar" manda a lista confirmada junto. O envio (POST /api/medicoes/{id}/envio-planilha) confere os anexos da previa; se mudaram, a
  *  previa abre de novo. O envio retido (409) volta ao passo, onde ele se libera. Fechada com o e-mail saindo, o fim vai na
  *  mensagem; a conexao que cai no meio nao diz que ele nao saiu: quem diz e' o servidor (`situacao`). */
-function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, aoFechar, aoEnviado, aoReserva, aoReler, duvida }: {
+function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, semCartas, assinada, complemento, aoFechar, aoEnviado, aoReserva, aoReler, duvida }: {
   m: Medicao; d: DetalhePlanilha; vigente: Versao; titulo: string; obra: string; aoFechar: () => void;
   /** #953: com as cartas montadas no passo, o nº e' o da carta: a janela nao o pede e monta o e-mail ao abrir */
   cartas?: EstadoCartas | null;
+  /** a leitura das cartas falhou: a falha entra no lugar do nº, que so' se pede sabendo que nao ha' carta com ele */
+  semCartas?: ReactNode;
+  /** a carta que vem pronta esta' assinada, pelo que o servidor diz */
+  assinada?: boolean;
   /** #954: o complemento (os documentos novos, em resposta na conversa): sem nº do oficio nem justificativa */
   complemento?: boolean;
   /** `aoReler`: depois do erro que pode ter deixado o envio retido, o passo se le de novo: o e-mail que saiu sem o registro
@@ -1103,13 +1111,13 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
   const oficioMudou = !daCarta && !!previa && oficio.trim() !== oficioDaPrevia;
 
   useEffect(() => {
-    if (daCarta) return;
+    if (daCarta || semCartas) return;
     let vivo = true;
     // sem o nº lido, o campo fica vazio para a pessoa digitar
     api<{ na_carta?: string | null }>(`/api/medicoes/${d.id}/envio-planilha/numero`)
       .then(x => { if (vivo) setNaCarta(x?.na_carta ?? ""); }).catch(() => {});
     return () => { vivo = false; };
-  }, [daCarta, d.id]);
+  }, [daCarta, !semCartas, d.id]);      // eslint-disable-line react-hooks/exhaustive-deps
   const conferido = useNumeroDaCarta(!daCarta && /\d/.test(oficio) ? `/api/medicoes/${d.id}/cartas/numero?numero=${encodeURIComponent(oficio.trim())}` : null);
 
   // com as cartas do passo, o e-mail se monta ao abrir (nao ha' numero a digitar); tambem se as cartas chegam depois
@@ -1180,6 +1188,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
 
   function clicarEnviar() {
     if (!previa) {
+      if (semCartas) return;
       setTentouOficio(true);
       setRecusa(faltaOficio ? "" : "Monte o e-mail com o nº do ofício antes de enviar.");
       if (faltaOficio) document.getElementById(`${id}-oficio`)?.focus();
@@ -1204,7 +1213,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
       )}>
       <div className="k-grade k-grade--principal">
         <div className="k-grade__principal k-pilha" ref={miolo}>
-          {!daCarta && <form className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao" noValidate aria-label="Montar o e-mail"
+          {semCartas}
+          {!daCarta && !semCartas && <form className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao" noValidate aria-label="Montar o e-mail"
             onSubmit={ev => { ev.preventDefault(); void montar(); }}>
             <Campo rotulo="Nº do ofício" id={`${id}-oficio`} obrigatorio erro={erroOficio}
               ajuda={oficioMudou ? "Monte o e-mail de novo com este número." : naCarta && oficio === naCarta ? "Lido da carta assinada." : conferido?.na_carta}>
@@ -1258,7 +1268,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
               </Lista>
             ) : <Lista>
               {cartas ? cartas.cartas.map(c => <LinhaLista key={c.papel} icone="documento" titulo={c.rotulo} apoio={c.montada?.na_carta ?? undefined} />)
-                : <LinhaLista icone="documento" titulo={`Carta assinada${ver}`} apoio={d.pacote_planilha?.carta != null ? fmtTamanho(d.pacote_planilha.carta) : undefined} />}
+                : <LinhaLista icone="documento" titulo={`${assinada ? "Carta assinada" : "Carta da medição"}${ver}`} apoio={d.pacote_planilha?.carta != null ? fmtTamanho(d.pacote_planilha.carta) : undefined} />}
               <LinhaLista icone="planilha" titulo={`Planilha da ${d.numero}ª medição${ver}`} apoio={d.pacote_planilha?.planilha != null ? fmtTamanho(d.pacote_planilha.planilha) : undefined} />
             </Lista>
           )}
