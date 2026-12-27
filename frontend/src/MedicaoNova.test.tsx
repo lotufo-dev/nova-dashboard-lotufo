@@ -401,6 +401,25 @@ describe("Nova medição no kit (#925)", () => {
     expect(doReajuste().value).toBe("1.000,00");
   });
 
+  it("com duas datas-base e nenhuma prevista, a tela não escolhe: o registro pede a escolha, e a confirmação a mostra", async () => {
+    responder({ reajuste: { ...SEM_REAJUSTE, data_base_mes: null, bases: [base("2024-06", null), base("2025-01", null)] } });
+    await abrir();
+    await formularioPronto();
+    await screen.findByLabelText("Reajuste");
+    expect([daBase().value, daBase().selectedOptions[0].textContent]).toEqual(["", "Escolha…"]);
+    preencher("1.300.000,00");
+    fireEvent.change(doReajuste(), { target: { value: "12.345,67" } });
+    await registrar();
+    expect(apiForm).not.toHaveBeenCalled();
+    expect(screen.getByText("Escolha a data-base do reajuste.")).toBeTruthy();
+    expect(document.activeElement).toBe(daBase());
+    fireEvent.change(daBase(), { target: { value: "2025-01" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    expect(texto(screen.getByRole("dialog"))).toContain("Reajuste, data-base 01/2025 · itens de materialR$ 12.345,67");
+    await registrar();
+    expect(enviado().get("reajuste_data_base")).toBe("2025-01");
+  });
+
   it("sem reajuste no contrato, nem a execução nem o projeto mostram o campo", async () => {
     for (const tipo of ["execucao", "projeto"]) {
       responder({ sug: { ...SUG, tipo } });
@@ -548,6 +567,22 @@ describe("Nova medição: lançamento manual, na obra sem a planilha e carta", (
     const post = api.mock.calls.find(([u, o]) => u === "/api/contratos/7/medicoes" && o?.method === "POST")!;
     expect(JSON.parse(post[1].body)).toEqual({ numero: 13, tipo: "execucao", competencia: "2026-11" });
     expect(window.location.pathname).toBe("/obras/7/medicoes/77");
+  });
+
+  it("reajuste com duas datas-base e nenhuma prevista: a pessoa escolhe a data-base", async () => {
+    const base = (mes: string) => ({ data_base_mes: mes, aplica_a: null, ciclo: 1, valor_centavos: null, origem: null, origem_texto: null, aviso: null });
+    responder({ regra: null, reajuste: { competencia: "2026-11", data_base_mes: null, bases: [base("2024-06"), base("2025-01")] } });
+    await abrir();
+    await waitFor(() => expect((screen.getByLabelText("Nº") as HTMLInputElement).value).toBe("13"));
+    fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "reajuste" } });
+    expect((await screen.findByLabelText("Data-base") as HTMLSelectElement).value).toBe("");
+    fireEvent.change(screen.getByLabelText("Valor"), { target: { value: "1.234,56" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    expect(screen.getByText("Escolha a data-base do reajuste.")).toBeTruthy();
+    expect(api.mock.calls.some(([, o]) => o?.method === "POST")).toBe(false);
+    fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "2025-01" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    expect(JSON.parse(api.mock.calls.find(([, o]) => o?.method === "POST")![1].body)).toMatchObject({ valor: "1.234,56", data_base_mes: "2025-01" });
   });
 
   it("reajuste: data-base e valor, que aceita negativo", async () => {

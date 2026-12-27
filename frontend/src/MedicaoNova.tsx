@@ -119,6 +119,8 @@ function sugeridoDaBase(s: SugestaoReajuste, dataBase: string): string {
   const b = s.bases.find(x => x.data_base_mes === dataBase);
   return b?.valor_centavos == null ? "" : centavosParaCampo(b.valor_centavos);
 }
+const ESCOLHA_A_DATA_BASE = "Escolha a data-base do reajuste.";      // `reajuste.ESCOLHA_A_DATA_BASE`
+const faltaDataBase = (sug: SugestaoReajuste | null, valor: Reajuste) => (sug?.bases.length ?? 0) > 1 && !valor.dataBase;
 const rotuloBase = (b: BaseSugerida) => (b.aplica_a ? `${fmtCompetencia(b.data_base_mes)} · ${b.aplica_a}` : fmtCompetencia(b.data_base_mes));
 
 /** A sugestao de reajuste da competencia e do nº (`/reajuste/sugestao`): sem base, o reajuste nao aparece, fora o
@@ -153,7 +155,8 @@ function useReajuste(contratoId: number, competencia: string, numero: string, at
             else zerar();
             return;
           }
-          const dataBase = s.data_base_mes ?? s.bases[0].data_base_mes;
+          // com duas datas-base e nenhuma (ou as duas) com previsao, o servidor nao escolhe, e a tela tambem nao
+          const dataBase = s.data_base_mes ?? (s.bases.length === 1 ? s.bases[0].data_base_mes : "");
           atual.current.aoMudar({ dataBase, valor: preencher ? sugeridoDaBase(s, dataBase) : "" });
         })
         .catch(() => { if (vivo) { setSug(null); zerar(); } });
@@ -208,9 +211,10 @@ function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroValor, erro
             aoMudar={d => aoMudar({ ...valor, dataBase: d })} aoDigitar={t => aoMudar({ ...valor, dataBase: competenciaDaTela(t), incompleta: t !== "" && !competenciaDaTela(t) })} />
         )}
         {sug.bases.length > 1 && (
-          <Campo rotulo="Data-base" variante="lista" ajuda="Alterar a data-base altera o valor calculado.">
+          <Campo rotulo="Data-base" variante="lista" erro={erroDataBase} ajuda="Alterar a data-base altera o valor calculado.">
             <select id="nm-data-base" value={valor.dataBase} disabled={desligado}
               onChange={ev => aoMudar({ ...valor, dataBase: ev.target.value, ...(daOutra ? { valor: "", justificativa: "" } : {}) })}>
+              {!valor.dataBase && <option value="">Escolha…</option>}
               {sug.bases.map(b => <option key={b.data_base_mes} value={b.data_base_mes}>{rotuloBase(b)}</option>)}
             </select>
           </Campo>
@@ -636,6 +640,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       e.reajusteValor = "Informe o reajuste: a planilha de reajuste anexada vai com ele.";
     }
     if (reajuste !== null && s.reajuste.incompleta) e.reajusteDataBase = "Data-base no formato MM/AAAA, ex.: 04/2025";
+    if (medicaoDeReajuste && faltaDataBase(reajSug, s.reajuste)) e.reajusteDataBase = ESCOLHA_A_DATA_BASE;
     // #1078 (`medicao_planilhas._conferir_reajuste`): o valor diferente do calculado vai com a justificativa
     if (medicaoDeReajuste && justificativaDoReajuste(reajSug, s.reajuste) !== null
       && (s.reajuste.justificativa ?? "").trim().length < MIN_JUSTIFICATIVA_REAJUSTE) {
@@ -726,6 +731,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     );
   }
 
+  // a confirmacao diz a data-base so' onde houve escolha
+  const baseEscolhida = (reajSug?.bases.length ?? 0) > 1 ? reajSug!.bases.find(b => b.data_base_mes === s.reajuste.dataBase) : undefined;
   const ultimo = (confDoNumero?.avisos.length ?? 0) - 1;
   const avisosPeriodo = !lendo && confDoNumero ? confDoNumero.avisos.map((a, i) => <Mensagem key={a} tipo="aviso">{`${a}.`.replace(/\.\.$/, ".")}{i === ultimo ? ` ${NAO_IMPEDE}` : ""}</Mensagem>) : [];
   const existe = confDoNumero?.numero_existente;
@@ -926,7 +933,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
         </aside>
       </div>
       {confirmando && (
-        <JanelaConfirmar numero={s.numero} tipo={s.tipo} pedido={pedido} reajuste={reajuste} registrando={registrando} progresso={progresso}
+        <JanelaConfirmar numero={s.numero} tipo={s.tipo} pedido={pedido} reajuste={reajuste} dataBase={baseEscolhida ? rotuloBase(baseEscolhida) : null} registrando={registrando} progresso={progresso}
           envio={comEnvio ? `Enviada em ${fmtDataPura(s.eData)}${meioFrase}.` : null}
           protocolo={comEnvio && s.eProt.trim() ? s.eProt.trim() : null}
           vai={[...(oficio ? [[CARTA.rotulo, oficio.name] as [string, string]] : []), [PLANILHA.rotulo, s.planilha!.name],
@@ -939,8 +946,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
 }
 
 /** A confirmacao do Registrar (#952, sem motivo): os valores, o que vai e o que falta; "Confirmar" grava. */
-function JanelaConfirmar({ numero, tipo, pedido, reajuste, envio, protocolo, vai, falta, registrando, progresso, aoVoltar, aoConfirmar }: {
-  numero: string; tipo: TipoPlanilha; pedido: number | null; reajuste: number | null; envio: string | null;
+function JanelaConfirmar({ numero, tipo, pedido, reajuste, dataBase, envio, protocolo, vai, falta, registrando, progresso, aoVoltar, aoConfirmar }: {
+  numero: string; tipo: TipoPlanilha; pedido: number | null; reajuste: number | null; dataBase?: string | null; envio: string | null;
   /** #1078: o nº do protocolo ou o link do SIGA digitado no envio externo */
   protocolo?: string | null;
   vai: [string, string][]; falta: DocumentoDoCadastro[]; registrando: boolean; progresso?: ProgressoDoEnvio | null;
@@ -959,7 +966,7 @@ function JanelaConfirmar({ numero, tipo, pedido, reajuste, envio, protocolo, vai
         {registrando && <BarraDoEnvio progresso={progresso ?? null} arquivos={vai.length} depois="Arquivos enviados. Gravando a medição…" />}
         <dl className="k-total k-total--lista">
           <div className="k-total__linha"><dt className="k-total__rotulo">Valor solicitado</dt><dd className="k-total__valor">{pedido ? brl(pedido) : "—"}</dd></div>
-          {reajuste ? <div className="k-total__linha"><dt className="k-total__rotulo">Reajuste</dt><dd className="k-total__valor">{brl(reajuste)}</dd></div> : null}
+          {reajuste ? <div className="k-total__linha"><dt className="k-total__rotulo">Reajuste{dataBase ? `, data-base ${dataBase}` : ""}</dt><dd className="k-total__valor">{brl(reajuste)}</dd></div> : null}
           {protocolo ? <div className="k-total__linha"><dt className="k-total__rotulo">Protocolo</dt><dd className="k-total__valor nm-confirma__nome">{protocolo}</dd></div> : null}
         </dl>
         <section aria-labelledby="nm-t-vai">
@@ -1270,7 +1277,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
   const [numero, setNumero] = useState(inicial.numero ?? "");
   const [competencia, setCompetencia] = useState(inicial.competencia ?? "");
   const [reaj, setReaj] = useState<Reajuste>({ valor: "", dataBase: "" });
-  const [erros, setErros] = useState<{ numero?: string; competencia?: string; valor?: string }>({});
+  const [erros, setErros] = useState<{ numero?: string; competencia?: string; valor?: string; dataBase?: string }>({});
   const [registrando, setRegistrando] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
   const [anterior, setAnterior] = useState<Anterior | null>(null);
@@ -1305,11 +1312,13 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
     if (!nOk) e.numero = "Informe o nº da medição (de 1 a 999).";
     if (!COMP.test(competencia)) e.competencia = "Competência no formato MM/AAAA, ex.: 11/2026";
     if (tipo === "reajuste" && !reaj.valor) e.valor = "Informe o valor do reajuste.";
+    if (tipo === "reajuste" && faltaDataBase(sug, reaj)) e.dataBase = ESCOLHA_A_DATA_BASE;
     setErros(e);
     if (e.numero) { document.getElementById("nm-m-numero")?.focus(); return; }
     if (e.competencia) { document.getElementById("nm-m-competencia")?.focus(); return; }
     if (e.valor) { document.getElementById("nm-reajuste")?.focus(); return; }
     if (coladoRecusado("nm-reajuste")) return;
+    if (e.dataBase) { document.getElementById("nm-data-base")?.focus(); return; }
     setRegistrando(true); setRecusa(null);
     const corpo: Record<string, unknown> = { numero: Number(numero), tipo, competencia };
     if (tipo === "reajuste") { corpo.valor = reaj.valor; if (reaj.dataBase) corpo.data_base_mes = reaj.dataBase; }
@@ -1347,9 +1356,10 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
                 {tipo === "reajuste" && (
                   <div className="k-form__grade k-form__grade--2">
                     {sug && sug.bases.length > 0 && (
-                      <Campo rotulo="Data-base" variante="lista">
+                      <Campo rotulo="Data-base" variante="lista" erro={erros.dataBase}>
                         <select id="nm-data-base" value={reaj.dataBase}
-                          onChange={ev => { const d = ev.target.value; setReaj({ dataBase: d, valor: sugeridoDaBase(sug, d) }); }}>
+                          onChange={ev => { const d = ev.target.value; setReaj({ dataBase: d, valor: sugeridoDaBase(sug, d) || (reaj.dataBase ? "" : reaj.valor) }); }}>
+                          {!reaj.dataBase && <option value="">Escolha…</option>}
                           {sug.bases.map(b => <option key={b.data_base_mes} value={b.data_base_mes}>{rotuloBase(b)}</option>)}
                         </select>
                       </Campo>
