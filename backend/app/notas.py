@@ -1538,8 +1538,7 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
             documento_id = _levar_a_outra_metade(conn, usuario, documento_id, medicao_id, par)
             conn.execute("UPDATE notas_fiscais SET documento_id=? WHERE documento_id=?", (documento_id, pdf))
             medicao_id, m = par["id"], medicoes.detalhe(conn, par["id"])
-        # o limite do envio da nota sai desta emissao (`medicoes.primeiro_envio_da_nota`): o ano velho aqui o abriria. Conta
-        # do periodo da medicao em que a nota fica, a do par inclusive
+        # a nota nao sai antes do que se mediu: conta do periodo da medicao em que ela fica, a do par inclusive
         tempo.conferir_data_digitada(datetime.date.fromisoformat(emissao), "A data de emissão",
                                      desde=medicoes.inicio_do_periodo(m))
         antes, trocou = _soltar_a_nota_de_antes(conn, usuario, de, medicao_id, coligada, lida, documento_id)

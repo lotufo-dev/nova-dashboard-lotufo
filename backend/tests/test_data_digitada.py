@@ -113,7 +113,7 @@ def test_nota_digitada_recusa_o_ano_curto(api_notas):  # noqa: F811
     (None, "2025-09-10", "A data de emissão (10/09/2025) é anterior ao início do período da medição (01/09/2026): confira a data"),
     ("2026-08-26", "2026-08-25", "ao início do período da medição (26/08/2026)"), ("2026-08-26", "2026-08-26", None)])
 def test_nota_digitada_nao_e_de_antes_do_periodo(api_notas, inicio, dia, frase):  # noqa: F811
-    """O limite do envio da nota sai desta emissao: com o ano velho aqui, o envio com o ano velho tambem entrava."""
+    """A nota nao sai antes do que se mediu."""
     cl, c, ids = api_notas
     mid = ids["vg_exec"]
     c.execute("UPDATE medicoes SET estado='espelho_enviado', nota_emitida_em=NULL, periodo_inicio=? WHERE id=?", (inicio, mid))
@@ -226,6 +226,79 @@ def test_recebimento_a_mao_nao_vem_antes_da_nota_mais_antiga(client_admin):
     assert r.status_code == 422 and "anterior à emissão da nota (05/08/2026)" in r.json()["detail"], r.text
     assert _receber(client_admin, mid, "2026-08-05").status_code == 200
     c.close()
+
+
+# --- obra de consorcio: o orgao paga a fatura do consorcio, e a nota da empresa e' contra ele ---------------------------------
+
+def _do_consorcio(c, com_fatura):
+    """A 3a medicao (06/2025) como a carga do historico a deixa, sem a data da nota, com a nota que a empresa emitiu ao consorcio em
+    20/09 ligada e a fatura do consorcio, de 15/08, ligada ou nao."""
+    contrato = c.execute("SELECT id FROM contratos WHERE nome_curto='Obra Consórcio'").fetchone()[0]
+    mid = _medicao_da_carga(c, contrato, 3, valor=1_000_001)
+    for numero, coligada, emissao, valor in [(501, 1, "2025-09-20", 500_001), (701, 90, "2025-08-15", 1_000_001)][:2 if com_fatura else 1]:
+        nid = _nota_do_rm(c, numero, valor=valor)
+        c.execute("UPDATE notas_fiscais SET coligada=?, emissao=? WHERE id=?", (coligada, emissao, nid))
+        _ligar(c, mid, nid, valor)
+    return mid
+
+
+@pytest.fixture
+def tela(cenario, monkeypatch):  # noqa: F811
+    """A rota da tela, com a administracao, sobre o cadastro de exemplo."""
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    monkeypatch.setenv("DASH_SEM_JOBS", "1")
+    monkeypatch.setenv("DASH_SEM_FRONTEND", "1")
+    with TestClient(create_app(), base_url="https://testserver") as cl:         # o cookie da sessao so' volta em https
+        cl.headers["X-CSRF-Token"] = cl.post("/api/auth/login", json={"email": "leo@l.com", "senha": "senha-forte-123"}).json()["csrf"]
+        yield cl
+
+
+@pytest.mark.parametrize("com_fatura", [False, True], ids=["sem-a-fatura", "com-a-fatura"])
+def test_consorcio_o_dia_em_que_o_orgao_pagou_entra_antes_da_nota_da_empresa(cenario, tela, com_fatura):  # noqa: F811
+    """docs/adr/0006: a nota que a empresa emite ao consorcio pode sair depois de o orgao pagar. O registro nao se desfaz: a data
+    certa recusada so' deixava passar uma falsa. O ano velho continua recusado."""
+    c, _, uid = cenario
+    mid = _do_consorcio(c, com_fatura)
+    for dia in ("2024-09-10", "2025-05-31"):
+        r = _receber(tela, mid, dia)
+        assert r.status_code == 422 and "é anterior" in r.json()["detail"], r.text
+    r = _receber(tela, mid, "2025-09-10")
+    assert r.status_code == 200, r.text
+    assert _estado_e_data(c, mid) == ("recebida", "2025-09-10")
+
+
+@pytest.mark.parametrize("op", [{"operacao": "estado", "novo": "recebida", "motivo": "lote do histórico"},
+                                {"operacao": "registrar_recebimento", "motivo": "ordem bancária do órgão ao consórcio"}],
+                         ids=lambda op: op["operacao"])
+def test_consorcio_a_correcao_aceita_o_dia_em_que_o_orgao_pagou(cenario, op):  # noqa: F811
+    c, _, uid = cenario
+    mid = _do_consorcio(c, com_fatura=False)
+    assert "é anterior" in _erro_da_correcao(c, uid, mid, data="2024-09-10", **op)
+    assert _erro_da_correcao(c, uid, mid, data="2025-09-10", **op) == ""
+    assert _estado_e_data(c, mid) == ("recebida", "2025-09-10")
+
+
+def test_consorcio_o_novo_envio_ao_orgao_nao_espera_a_nota_da_empresa(cenario, tela):  # noqa: F811
+    c, _, uid = cenario
+    mid = _do_consorcio(c, com_fatura=False)
+    corpo = {"apesar_das_pendencias": True, "justificativa": "Entregue no balcão do órgão"}
+    r = tela.post(f"/api/medicoes/{mid}/protocolo", json={"data": "2024-08-20", **corpo})
+    assert r.status_code == 422 and "é anterior" in r.json()["detail"], r.text
+    r = tela.post(f"/api/medicoes/{mid}/protocolo", json={"data": "2025-08-20", **corpo})
+    assert r.status_code == 201, r.text
+
+
+def test_emissao_digitada_com_o_dia_errado_nao_barra_o_envio_verdadeiro(api_notas):  # noqa: F811
+    """Digitaram 15 no lugar de 10, e a nota foi entregue no dia 11: o limite do envio volta ao comeco do periodo, e o ano velho
+    continua recusado."""
+    cl, c, ids = api_notas
+    _nota(c, ids["mtpar_exec"], 987, "2026-09-15")
+    c.execute("UPDATE notas_fiscais SET leitura='manual', origem='pdf', idmov=NULL WHERE numero_int=987")
+    c.commit()
+    assert "é anterior" in _por_fora(cl, ids["mtpar_exec"], "2025-09-11").json()["detail"]
+    r = _por_fora(cl, ids["mtpar_exec"], "2026-09-11")
+    assert r.status_code == 200, r.text
 
 
 # --- a medicao final sem data digitada -------------------------------------------------------------------------------------

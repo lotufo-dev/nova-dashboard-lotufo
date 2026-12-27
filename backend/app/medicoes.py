@@ -583,10 +583,13 @@ def aviso_antes_do_periodo(m, dia: str | None, rotulo: str) -> str | None:
 def primeiro_envio_da_nota(conn, m) -> tuple[str, str]:
     """(dia ISO, frase): antes dele a nota da medicao nao podia ter saido. E' a emissao mais antiga entre TODAS as notas
     que a medicao ja' teve, a cancelada e a desligada inclusive (o envio verdadeiro pode ter sido o da nota depois
-    refeita); sem nota nenhuma, o inicio do periodo."""
-    emissao = conn.execute("SELECT MIN(n.emissao) FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id "
-                           "WHERE a.medicao_id=?", (m["id"],)).fetchone()[0]
-    return (emissao, "à emissão da nota") if emissao else inicio_do_periodo(m)
+    refeita). Conta do inicio do periodo sem nota nenhuma, com emissao digitada (o dia errado nela barraria o envio
+    verdadeiro) e em consorcio: o orgao recebe e paga a fatura dele, e a nota da empresa pode sair depois (docs/adr/0006)."""
+    emissao, digitada = conn.execute("SELECT MIN(n.emissao), MAX(n.leitura='manual') FROM nf_alocacoes a "
+                                     "JOIN notas_fiscais n ON n.id=a.nota_id WHERE a.medicao_id=?", (m["id"],)).fetchone()
+    if not emissao or digitada or notas_que_o_orgao_paga(conn, m)[0]:
+        return inicio_do_periodo(m)
+    return emissao, "à emissão da nota"
 
 
 def conferir_boletim(conn: sqlite3.Connection, medicao_id: int, dados: dict):
