@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import anexos_fora, arquivos, espelho_fora, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph, medicao_planilhas
+from app import anexos_fora, arquivos, espelho_fora, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph, leitura_pdf, medicao_planilhas
 from app.api_auth import conexao
 from app.api_medicoes import COMPETENCIA, ID, MAX_INT64, _contrato_existe, _medicao_existe, _pdf_validado, peca_validada
 from app.permissoes import exigir
@@ -270,6 +270,17 @@ def anexar_fora(medicao_id: ID, tipo: str = Form(..., max_length=20), arquivo: U
     return {"id": aid, "anexos_fora": anexos_fora.da_medicao(conn, medicao_id)}
 
 
+def _pdf_do_espelho_fora(arquivo: UploadFile) -> bytes:
+    """O PDF aberto num leitor de verdade; a recusa nao fala do orgao: este arquivo e' da empresa."""
+    try:
+        return _pdf_validado(arquivo)
+    except HTTPException as e:
+        if leitura_pdf.PDF_CORROMPIDO in str(e.detail):
+            raise HTTPException(e.status_code, f"{arquivo.filename or 'O PDF'} não abre: está corrompido ou protegido por "
+                                "senha. Envie outra cópia") from e
+        raise
+
+
 @router.post("/api/medicoes/{medicao_id}/espelho-fora", status_code=201)
 def registrar_espelho_fora(medicao_id: ID, feito_em: str = Form(..., max_length=10),
                            justificativa: str = Form(..., max_length=espelho_fora.TETO_JUSTIFICATIVA),
@@ -286,7 +297,7 @@ def registrar_espelho_fora(medicao_id: ID, feito_em: str = Form(..., max_length=
     anexo = None
     if arquivo is not None and arquivo.filename:
         nome = arquivo.filename[-200:]
-        anexo = (nome, _pdf_validado(arquivo))            # abre num leitor de verdade: o que nao abre nao entra
+        anexo = (nome, _pdf_do_espelho_fora(arquivo))            # abre num leitor de verdade: o que nao abre nao entra
     try:
         seguiram = espelho_fora.registrar(conn, usuario["id"], medicao_id, feito_em, justificativa, anexo)
     except ValueError as e:
@@ -302,7 +313,7 @@ def trocar_arquivo_do_espelho_fora(medicao_id: ID, arquivo: UploadFile = File(..
     _medicao_existe(conn, medicao_id)
     if espelho_fora.da_medicao(conn, medicao_id) is None:               # recusa antes de ler o arquivo
         raise HTTPException(422, "Esta medição não tem o espelho feito fora do sistema registrado")
-    dados = _pdf_validado(arquivo)
+    dados = _pdf_do_espelho_fora(arquivo)
     try:
         trocou = espelho_fora.trocar_arquivo(conn, usuario["id"], medicao_id, ((arquivo.filename or "espelho.pdf")[-200:], dados))
     except ValueError as e:

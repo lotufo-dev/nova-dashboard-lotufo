@@ -191,7 +191,8 @@ def test_api_recusa_o_pdf_que_nao_abre(client_admin, ambiente_api):  # noqa: F81
     for nome, dados in (("com-senha.pdf", _pdf_com_senha()), ("cortado.pdf", _pdf_com_texto("Espelho")[:60])):
         r = client_admin.post(f"/api/medicoes/{mid}/espelho-fora", data={"feito_em": "2026-02-12", "justificativa": JUST},
                               files=_arquivo(nome, dados))
-        assert r.status_code == 415 and nome in r.json()["detail"], r.text
+        assert r.status_code == 415, r.text
+        assert r.json()["detail"] == f"{nome} não abre: está corrompido ou protegido por senha. Envie outra cópia"
     assert client_admin.get(f"/api/medicoes/{mid}").json()["estado"] == "boletim_recebido"
 
 
