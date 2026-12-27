@@ -61,6 +61,8 @@ export type Medicao = {
   data_base_mes?: string | null;      // a da medicao de reajuste (#276)
   espelho_em?: string | null; espelho_origem?: string | null;
   congelada: number; protocolos: Protocolo[]; notas?: Nota[];
+  /** o pedido foi (ou vai) pela planilha/carta e nao se corrige a' mao em estado nenhum (`medicoes.pedido_da_planilha`) */
+  pedido_da_planilha?: boolean;
   notas_excluidas_rm?: NotaExcluidaRm[];
   notas_faltam?: number;      // #514: notas da Lotufo esperadas (saidas do espelho) ainda sem nota casada
   notas_a_validar?: number;   // #996: notas que esperam o "Validar" do passo Notas (o envio da nota trava)

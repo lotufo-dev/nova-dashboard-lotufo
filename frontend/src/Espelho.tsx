@@ -36,6 +36,8 @@ export type Saida = {
 // justificativa); `travados` = o valor que veio da medicao (aprovado do boletim, senao pedido)
 export type Previa = { saidas: Saida[]; medicoes: { tipo: string; valor_centavos: number; existente: string | null; sem_boletim?: boolean }[];
   avisos: string[]; periodo: string;
+  /** o que a conferencia mostrou (`espelhos._conferido`): volta na geracao, que recusa se ja' mudou (409 CONFERENCIA_MUDOU) */
+  conferido?: unknown;
   travados?: { tipo: string; valor_centavos: number; fonte: "boletim" | "atestado" | "pedido"; opcional: boolean; sem_boletim: boolean;
     /** #955 (P16): o valor no espelho menos o travado, quando a pessoa digitou outro (nao trava); null = igual ou fora */
     diferenca_centavos?: number | null }[] };
@@ -48,6 +50,7 @@ const TETO_JUSTIFICATIVA_FORA = 500;         // espelho_fora.TETO_JUSTIFICATIVA
 const ESTADOS_ESPELHO = ["espelho_gerado", "espelho_enviado"];
 // "Gerar novamente" so' ate' a emissao da nota (prototipo: "disponível até a emissão da nota")
 const ANTES_DA_NOTA = ["prevista", "planilha_gerada", "planilha_enviada", "boletim_recebido", ...ESTADOS_ESPELHO];
+const passouDaNota = (estado: string | undefined) => !!estado && !ANTES_DA_NOTA.includes(estado);
 type ArquivoEspelho = { documento_id: number; saida: string; nome: string; tamanho: number };
 type Envio = { id: number; remetente: string; para: string[]; copia: string[]; assunto: string; enviado_em: string };
 // #798: o envio ao faturamento feito por fora, registrado na versao (o dia informado, sem hora)
@@ -62,10 +65,18 @@ type EspelhoDetalhe = {
   reserva?: EnvioReservadoLido | null;
 };
 type PreviaEnvio = { para: string[]; copia: string[]; assunto: string; corpo: string;
-  anexos: { nome: string; tamanho: number }[]; total: number; limite: number; avisos: string[] };
+  anexos: { nome: string; tamanho: number }[]; total: number; limite: number; avisos: string[]; aprovado_mudou?: MudouNoEnvio[] };
+/** O aprovado de agora de uma medicao do espelho que sai com o de antes (`espelhos.aprovado_mudou`). */
+type MudouNoEnvio = { medicao_id: number; medicao: string; aprovado_centavos: number; espelho_centavos: number };
 type Mensagem = { para: string[]; copia: string[]; cco: string[]; assunto: string; corpo: string };
+/** O 409 de quem confirma o que ja' mudou: a conferencia de antes (`gerar`) ou o aprovado de antes (`enviar`). */
+export const conferenciaMudou = (e: unknown): e is ApiErro => e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "CONFERENCIA_MUDOU";
 /** A medicao que o espelho feito fora levou a Notas. */
 type Seguiu = { id: number; tipo: string; numero: number };
+
+/** O aprovado mudou depois do espelho (`espelhos.desatualizadas`): o de agora e o valor que o espelho leva (null no antigo). */
+type AprovadoMudou = { aprovado_centavos: number; espelho_centavos: number | null };
+const TIPO_DA_NATUREZA: Record<string, string> = { medicao: "execucao", projeto: "projeto", reajuste: "reajuste" };   // espelho.TIPO_POR_NATUREZA
 
 const TIPO: Record<string, string> = { execucao: "execução", reajuste: "reajuste", projeto: "projeto" };
 
@@ -90,7 +101,9 @@ const temIbsCbs = (s: Saida[]) => s.some(x => x.ibs !== null || x.cbs !== null);
 export type Referencia = { valor: number; fonte: "aprovado" | "pedido" };
 
 export type PropsEspelho = {
-  contratoId: number; podeEditar: boolean; aoMudar: () => void;
+  contratoId: number; podeEditar: boolean;
+  /** a pagina se le de novo; a promessa, quando vem, termina com a medicao relida */
+  aoMudar: () => void | Promise<unknown>;
   /** `estado` e `espelhoFora` (#1029): a medicao com o boletim recebido, ainda sem espelho, pode registrar o espelho
    *  feito fora do sistema; o registro feito aparece no passo. */
   medicao: { id: number; tipo: string; estado?: string; espelhoFora?: EspelhoFora | null };
@@ -125,6 +138,10 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   const mensagem = useMensagem();
   const [regra, setRegra] = useState<Regra | null | undefined>(undefined);
   const [espelhos, setEspelhos] = useState<EspelhoDetalhe[]>([]);
+  // o periodo da medicao desta pagina (a planilha vigente dela), que pode cobrir mais de um mes
+  const [periodoDaMedicao, setPeriodoDaMedicao] = useState<[string, string] | null>(null);
+  const [aprovadoMudou, setAprovadoMudou] = useState<Record<number, AprovadoMudou>>({});
+  const [avisosDoForm, setAvisosDoForm] = useState<string[]>([]);      // o que mudou desde a versao de que o formulario partiu
   const [passo, setPasso] = useState<Passo>({ tipo: "lista" });
   const [form, setForm] = useState<{ numero: string; competencia: string; entradas: Record<string, string>; motivo: string;
     periodoInicio: string; periodoFim: string }>(
@@ -147,15 +164,37 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   const alvoEvidencia = useRef<EspelhoDetalhe | null>(null);
   const baseForm = useRef(JSON.stringify(form));   // o formulario como abriu: so' conta como rascunho o que mudou
   useRascunho(passo.tipo !== "lista" && JSON.stringify(form) !== baseForm.current);
-  useEffect(() => { montado.current = true; return () => { montado.current = false; }; }, []);
+  // a recusa que manda reler a pagina: se a releitura tira o passo da tela (o colega ja' enviou, e a medicao foi para
+  // Notas), a frase sairia junto sem ninguem ler; ai' ela vai para a mensagem flutuante, que espera a pessoa fechar
+  const porLer = useRef<{ titulo: string; texto: string } | null>(null);
+  const avisar = useRef(mensagem);
+  useEffect(() => { avisar.current = mensagem; });
+  useEffect(() => {
+    montado.current = true;
+    return () => {
+      montado.current = false;
+      if (porLer.current) avisar.current({ ...porLer.current, tom: "alerta", permanente: true });
+    };
+  }, []);
+  const relerComRecusa = (titulo: string, frase: string) => {
+    const texto = frase.replace(`${titulo}: `, "");
+    porLer.current = { titulo: `${titulo}.`, texto: `${texto.charAt(0).toUpperCase()}${texto.slice(1)}` };
+    void carregar().catch(() => {});
+    // passada a releitura (e o desenho dela), quem sai do passo e' a pessoa, com a frase lida
+    void Promise.resolve(aoMudar()).finally(() => { setTimeout(() => { porLer.current = null; }, 1000); });
+  };
 
   const carregar = async () => {
     const g = geracao.current;
-    const r = await api<{ regra: Regra | null; espelhos: EspelhoDetalhe[] }>(`/api/contratos/${contratoId}/espelho`);
+    const r = await api<{ regra: Regra | null; espelhos: EspelhoDetalhe[]; periodos?: Record<number, [string, string]>;
+      aprovado_mudou?: Record<number, AprovadoMudou> }>(`/api/contratos/${contratoId}/espelho`);
     if (g !== geracao.current) return;
-    setRegra(r.regra); setEspelhos(r.espelhos); setErroCarga("");
+    setRegra(r.regra); setEspelhos(r.espelhos); setPeriodoDaMedicao(r.periodos?.[medicao.id] ?? null);
+    setAprovadoMudou(r.aprovado_mudou ?? {}); setErroCarga("");
     return r;
   };
+  /** O periodo com que o formulario abre: o da medicao, na competencia dela; sem ele (ou noutra competencia), o mes inteiro. */
+  const periodoDe = (competencia: string, daMedicao = periodoDaMedicao) => (daMedicao && competencia === inicial?.competencia ? daMedicao : mesCivil(competencia));
 
   useEffect(() => {
     geracao.current += 1;
@@ -167,7 +206,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
         if (!abrirLogo || !podeEditar || r?.regra?.situacao !== "ativa" || g !== geracao.current) return;
         // medicao prevista (do cronograma): o formulario abre com o numero e a competencia dela
         if (inicial) {
-          const [pi, pf] = mesCivil(inicial.competencia);
+          const [pi, pf] = periodoDe(inicial.competencia, r.periodos?.[medicao.id] ?? null);
           const novo = { numero: String(inicial.numero), competencia: inicial.competencia, entradas: {}, motivo: "", periodoInicio: pi, periodoFim: pf };
           baseForm.current = JSON.stringify(novo);
           setForm(novo);
@@ -210,11 +249,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
       {feito && <FeitoEm data={dataBR(medicao.espelhoFora.feito_em)} extra=" · espelho feito fora do sistema" atual={atual} aoIrAtual={aoIrAtual} />}
       <Nota>Espelho feito fora do sistema em {dataBR(medicao.espelhoFora.feito_em)}
         {medicao.espelhoFora.usuario ? `, registrado por ${medicao.espelhoFora.usuario}` : ""}: “{medicao.espelhoFora.justificativa}”.</Nota>
-      {medicao.espelhoFora.nome && (
-        <Arquivo nome={medicao.espelhoFora.nome} detalhe={medicao.espelhoFora.tamanho != null ? fmtTamanho(medicao.espelhoFora.tamanho) : undefined}
-          acoes={<Baixar icone href={`/api/medicoes/${medicao.id}/espelho-fora/arquivo`} nome={medicao.espelhoFora.nome}
-            aria-label={`Baixar ${medicao.espelhoFora.nome}`}>Baixar</Baixar>} />
-      )}
+      <ArquivoDoEspelhoFora medicaoId={medicao.id} registro={medicao.espelhoFora} podeEditar={podeEditar} aoMudar={aoMudar} />
     </>
   );
   const janelaFora = janela?.tipo === "espelho-fora" && (
@@ -229,17 +264,30 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   const entradas = regra.entradas;
 
   // "Gerar novamente" parte dos valores da versao vigente (centavos -> "1.234,56"): quem corrige um
-  // campo nao redigita os outros nem zera uma natureza sem querer.
+  // campo nao redigita os outros nem zera uma natureza sem querer. A medicao cujo aprovado mudou depois do espelho parte
+  // do aprovado de agora: com mais de um campo, eles ficam vazios para a pessoa dividir. A que ja' teve a nota emitida nao
+  // entra na versao nova: o campo dela abre vazio, e o espelho dela fica como esta'.
   const brlPuro = (c: number) => brl(c).replace(/^R\$\s?/, "");
-  const abrirForm = (base?: EspelhoDetalhe) => {
+  const abrirForm = (base?: EspelhoDetalhe, mudou = aprovadoMudou) => {
     setRecusa("");
     const [pi, pf] = base?.periodo_inicio && base.periodo_fim ? [base.periodo_inicio, base.periodo_fim]
-      : mesCivil(base ? base.competencia : inicial?.competencia ?? "");
+      : periodoDe(base ? base.competencia : inicial?.competencia ?? "");
+    const camposDe = (tipo: string) => entradas.filter(e => TIPO_DA_NATUREZA[e.natureza] === tipo);
+    const saiu = new Set((base?.medicoes ?? []).filter(m => passouDaNota(m.estado)).map(m => m.tipo));
+    const mudadas = (base?.medicoes ?? []).filter(m => !m.superado && !saiu.has(m.tipo) && mudou[m.id] && camposDe(m.tipo).length > 0);
+    const deAgora = Object.fromEntries(mudadas.flatMap(m => camposDe(m.tipo).map((e, _, campos) =>
+      [e.chave, campos.length === 1 ? brlPuro(mudou[m.id].aprovado_centavos) : ""])));
+    setAvisosDoForm(mudadas.map(m => {
+      const { aprovado_centavos: agora, espelho_centavos: antes } = mudou[m.id];
+      const qual = mudadas.length > 1 || base!.medicoes.length > 1 ? ` (${TIPO[m.tipo] ?? m.tipo})` : "";
+      return `O aprovado mudou depois do espelho${qual}: ${antes === null ? "" : `ele leva ${brl(antes)}, e `}o aprovado agora é ${brl(agora)}.`
+        + (camposDe(m.tipo).length > 1 ? " Divida o valor entre os campos." : "");
+    }));
     const novo = { numero: base ? String(base.numero) : inicial ? String(inicial.numero) : "",
       competencia: base ? base.competencia : inicial?.competencia ?? "",
       entradas: Object.fromEntries(entradas.map(e => {
-        const c = base?.entradas?.[e.chave];
-        return [e.chave, c ? brlPuro(c) : ""];
+        const c = saiu.has(TIPO_DA_NATUREZA[e.natureza]) ? 0 : base?.entradas?.[e.chave];
+        return [e.chave, deAgora[e.chave] ?? (c ? brlPuro(c) : "")];
       })), motivo: "", periodoInicio: pi, periodoFim: pf };
     baseForm.current = JSON.stringify(novo);
     setForm(novo); setTentouForm(false);
@@ -285,13 +333,18 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     try {
       await api<{ espelho_id: number }>(`/api/contratos/${contratoId}/espelho`, {
         method: "POST", body: JSON.stringify({ ...corpoEspelho(),
+          ...(passo.tipo === "previa" && passo.previa.conferido ? { conferido: passo.previa.conferido } : {}),
           ...(semBoletim ? { justificativa_sem_boletim: justificativa.trim() } : {}) }) });
       baseForm.current = JSON.stringify(form);   // gravado: nada mais a perder
       await carregar();
       setPasso({ tipo: "lista" });
       mensagem({ titulo: `Espelho nº ${form.numero} gerado.` });
       aoMudar();
-    } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); }
+    } catch (e) {
+      setRecusa(mensagemDeErro(e));
+      // a conferencia desta tela nao vale mais: volta ao formulario, com o digitado, e a pagina se le de novo
+      if (conferenciaMudou(e)) { setPasso({ tipo: "form" }); relerComRecusa("O espelho não foi gerado", mensagemDeErro(e)); }
+    } finally { setOcupado(null); }
   };
 
   const abrirEnvio = async (esp: EspelhoDetalhe) => {
@@ -300,6 +353,16 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
       const p = await api<PreviaEnvio>(`/api/espelhos/${esp.id}/envio`);
       setJanela({ tipo: "faturamento", espelho: esp, previa: p });
     } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); }
+  };
+
+  /** Da janela do envio, com o aprovado mudado: le o de agora e abre o formulario com ele. */
+  const gerarDaJanela = async (esp: EspelhoDetalhe) => {
+    setJanela(null);
+    try {
+      const r = await carregar();
+      if (r) abrirForm(r.espelhos.find(e => e.id === esp.id) ?? esp, r.aprovado_mudou ?? {});
+    } catch (e) { setRecusa(mensagemDeErro(e)); }
+    aoMudar();
   };
 
   // #1006: o fim da tarefa e' um marco (o visto com o anel) e diz o que saiu e para quem
@@ -344,7 +407,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
       r = await api(`/api/espelhos/${esp.id}/envio-externo`, { method: "POST",
         body: JSON.stringify({ enviado_em: enviadoEm, ...(observacao ? { observacao } : {}) }) });
     } catch (e) {
-      if (e instanceof ApiErro && e.status === 409) { void carregar().catch(() => {}); aoMudar(); }
+      if (e instanceof ApiErro && e.status === 409) relerComRecusa("O envio não foi registrado", mensagemDeErro(e));
       return mensagemDeErro(e);
     }
     setJanela(null);
@@ -382,7 +445,16 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   const deOutra = daMedicao.filter(e => e.situacao === "vigente" && larDoEspelho(e) !== medicao.id);
   const vigentes = daMedicao.filter(e => e.situacao === "vigente" && !deOutra.includes(e));
   const substituidos = daMedicao.filter(e => e.situacao === "substituido" && larDoEspelho(e) === medicao.id);
+  /** A versao que substituiu `esp` nesta medicao: a seguinte dela. A numeracao e' do nº da medicao, e a execucao e o projeto de
+   *  mesmo nº a dividem. */
+  const seguinteDe = (esp: EspelhoDetalhe) => espelhos.filter(e => e.versao > esp.versao && e.medicoes.some(x => x.id === medicao.id))
+    .map(e => e.versao).sort((a, b) => a - b)[0] as number | undefined;
   const principal = vigentes[0];
+  /** Ate' a emissao da nota o espelho se gera de novo. */
+  const seGera = (esp: EspelhoDetalhe) => {
+    const estado = (esp.medicoes.find(x => x.id === medicao.id) ?? esp.medicoes.find(x => x.id === larDoEspelho(esp)))?.estado;
+    return !passouDaNota(estado);
+  };
   const dataEnvio = principal?.envio ? fmtData(principal.envio.enviado_em)
     : principal?.envio_externo ? dataBR(principal.envio_externo.enviado_em) : null;
 
@@ -407,9 +479,9 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
             <Campo rotulo="Competência" id="esp-competencia" obrigatorio erro={erroCompetencia}>
               <CampoCompetencia id="esp-competencia" name="competencia" className="k-campo__entrada" value={form.competencia}
                 onChange={v => {
-                  // trocar a competencia volta o periodo ao mes inteiro dela: um periodo proprio da
-                  // competencia anterior nao pode seguir calado para a nova
-                  const [ni, nf] = mesCivil(v);
+                  // trocar a competencia volta o periodo ao dela: um periodo proprio da competencia anterior nao
+                  // pode seguir calado para a nova
+                  const [ni, nf] = periodoDe(v);
                   setForm({ ...form, competencia: v, periodoInicio: ni, periodoFim: nf });
                 }} />
             </Campo>
@@ -422,6 +494,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
                 onChange={e => setForm({ ...form, periodoFim: e.target.value })} />
             </Campo>
           </Grade>
+          {avisosDoForm.map(a => <Aviso tom="alerta" key={a}>{a}</Aviso>)}
           {/* #1084: os valores por natureza (Medição, Reajuste), com titulo; com varios locais, em tabela */}
           <EspelhoEntradas entradas={entradas} tipoMedicao={medicao.tipo} valores={form.entradas}
             aoMudar={(chave, v) => setForm(f => ({ ...f, entradas: { ...f.entradas, [chave]: v } }))} />
@@ -497,11 +570,14 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
 
       {passo.tipo === "lista" && deOutra.map(esp => {
         const lar = esp.medicoes.find(x => x.id === larDoEspelho(esp));
+        // com a nota da casa emitida, la' nao se gera mais: as que ficaram se geram daqui
+        const daqui = podeEditar && lar && passouDaNota(lar.estado) && seGera(esp);
         return lar ? (
           <p className="k-texto" key={esp.id}>
             <Link className="k-link" para={{ tela: "medicao", obra: contratoId, id: lar.id }} secao="espelho">
               Abrir o espelho na {tituloMedicao({ numero: esp.numero, tipo: lar.tipo })}
             </Link>
+            {daqui && <>{" · "}<BotaoLink onClick={() => abrirForm(esp)}>Gerar novamente</BotaoLink></>}
           </p>
         ) : null;
       })}
@@ -518,8 +594,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
         const soLeitura = superadas.length > 0;
         // #798: enviado pelo sistema, enviado por fora (o dia informado) ou ainda nao enviado
         const foiEnviado = !!esp.envio || !!esp.envio_externo;
-        const estado = (esp.medicoes.find(x => x.id === medicao.id) ?? esp.medicoes.find(x => x.id === larDoEspelho(esp)))?.estado;
-        const regeravel = podeEditar && !soLeitura && (!estado || ANTES_DA_NOTA.includes(estado));
+        const regeravel = podeEditar && !soLeitura && seGera(esp);
         const gerarNovamente = regeravel && <BotaoLink onClick={() => abrirForm(esp)}>Gerar novamente</BotaoLink>;
         const anexar = podeEditar && (
           <BotaoLink icone="clipe" aria-disabled={anexo.enviando || undefined}
@@ -582,11 +657,11 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
         <Recolhe titulo={`Versões anteriores (${substituidos.length})`}>
           <Lista>
             {substituidos.map(e => {
-              const seguinte = daMedicao.find(o => o.numero === e.numero && o.versao === e.versao + 1);
               const arquivo = e.arquivos[0];
               return (
                 <LinhaLista key={e.id} icone="documento" titulo={`Versão ${e.versao} · gerada em ${dataHoraBR(e.criado_em)}`}
-                  apoio={seguinte?.motivo ? `Motivo da versão ${seguinte.versao}: ${seguinte.motivo}` : `Nº ${e.numero} · ${competenciaBR(e.competencia)}`}
+                  // o motivo de gerar de novo fica gravado na versao que saiu
+                  apoio={e.motivo ? `Motivo${seguinteDe(e) ? ` da versão ${seguinteDe(e)}` : ""}: ${e.motivo}` : `Nº ${e.numero} · ${competenciaBR(e.competencia)}`}
                   acao={arquivo ? <Baixar href={`/api/espelhos/${e.id}/arquivos/${arquivo.documento_id}`} nome={arquivo.nome}
                     aria-label={`Baixar a versão ${e.versao} (.docx)`}>.docx</Baixar> : undefined} />
               );
@@ -606,6 +681,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
       )}
       {janela?.tipo === "faturamento" && (
         <JanelaFaturamento key={janela.espelho.id} espelho={janela.espelho} previa={janela.previa} aoFechar={() => setJanela(null)}
+          aoGerar={seGera(janela.espelho) ? () => void gerarDaJanela(janela.espelho) : undefined}
           aoEnviar={para => enviado(janela.previa.anexos.length, para)} aoReler={() => void carregar().catch(() => {})}
           aoConcluir={frase => { setJanela(null); mensagem({ titulo: frase }); void carregar().catch(() => {}); aoMudar(); }} />
       )}
@@ -787,6 +863,46 @@ function JanelaEnvioExterno({ espelho, aoFechar, aoRegistrar }: {
   );
 }
 
+/** O PDF do espelho feito fora: baixar e, para quem edita, trocar o errado (ou anexar o que faltou). O registro em si nao
+ *  se desfaz; o arquivo de antes fica guardado, com a troca na linha do tempo. */
+function ArquivoDoEspelhoFora({ medicaoId, registro, podeEditar, aoMudar }: {
+  medicaoId: number; registro: EspelhoFora; podeEditar: boolean; aoMudar: () => void;
+}) {
+  const mensagem = useMensagem();
+  const envio = useEnvioDeArquivo();
+  const entrada = useRef<HTMLInputElement>(null);
+  const url = `/api/medicoes/${medicaoId}/espelho-fora/arquivo`;
+  async function trocar(arquivo: File) {
+    const fd = new FormData();
+    fd.append("arquivo", arquivo);
+    let r: { repetido: boolean };
+    try { r = await envio.enviar(url, fd); } catch { return; }      // o motivo fica na ficha do arquivo
+    mensagem(r.repetido ? { titulo: "Este já é o arquivo do espelho.", texto: arquivo.name }
+      : registro.nome ? { titulo: "Arquivo do espelho trocado.", texto: `${arquivo.name} no lugar de ${registro.nome}.` }
+      : { titulo: "Arquivo do espelho anexado.", texto: arquivo.name });
+    aoMudar();
+  }
+  const botao = podeEditar && (
+    <BotaoLink icone={registro.nome ? undefined : "clipe"} aria-disabled={envio.enviando || undefined}
+      onClick={() => { if (!envio.enviando) entrada.current?.click(); }}>{registro.nome ? "Trocar o arquivo" : "Anexar o arquivo do espelho (PDF)"}</BotaoLink>
+  );
+  return (
+    <>
+      {registro.nome ? (
+        <Arquivo nome={registro.nome} detalhe={registro.tamanho != null ? fmtTamanho(registro.tamanho) : undefined}
+          acoes={<><Baixar icone href={url} nome={registro.nome} aria-label={`Baixar ${registro.nome}`}>Baixar</Baixar>{botao}</>} />
+      ) : botao && <div>{botao}</div>}
+      {podeEditar && (
+        <>
+          <input ref={entrada} type="file" name="arquivo" accept="application/pdf,.pdf" hidden aria-label="Arquivo do espelho feito fora do sistema"
+            onChange={ev => { const f = ev.currentTarget.files?.[0]; ev.currentTarget.value = ""; if (f) void trocar(f); }} />
+          <FichaDoEnvio envio={envio} aoTentar={f => void trocar(f)} />
+        </>
+      )}
+    </>
+  );
+}
+
 /** "Espelho feito fora do sistema" (#1029): o dia, a justificativa e, se houver, o PDF. Nenhum documento e' gerado e
  *  nada e' enviado; a medicao (e o par com o boletim recebido) passa a Notas. */
 function JanelaEspelhoFora({ medicaoId, alcance, aoFechar, aoRegistrar }: {
@@ -854,10 +970,12 @@ const enderecos = (t: string) => t.split(/[\s,;]+/).map(x => x.trim().toLowerCas
 /** "Enviar ao faturamento": o e-mail com os .docx do espelho, pela conta de quem clica (janela larga do kit). A versao ja'
  *  enviada (pelo sistema ou por fora) so' vai de novo com a confirmacao marcada (S8, 10/10/2026); o 409 ESPELHO_JA_ENVIADO
  *  de quem tinha a tela aberta quando outro acabou de enviar tambem mostra a confirmacao. O envio preso (409
- *  ENVIO_RESERVADO) mostra a liberacao. Depois de qualquer recusa ou erro o passo se le de novo, atras da janela: o e-mail
- *  que saiu sem o registro final, ou que nao se sabe se saiu, aparece nele com o aviso do envio retido. */
-function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoReler, aoConcluir }: {
-  espelho: EspelhoDetalhe; previa: PreviaEnvio; aoFechar: () => void; aoEnviar: (para: string[]) => void; aoReler: () => void;
+ *  ENVIO_RESERVADO) mostra a liberacao. O aprovado que mudou depois do espelho, antes ou durante a janela aberta (409
+ *  APROVADO_MUDOU), avisa, oferece gerar de novo e so' manda o valor de antes com a confirmacao do aprovado de agora.
+ *  Depois de qualquer recusa ou erro o passo se le de novo, atras da janela: o e-mail que saiu sem o registro final, ou que
+ *  nao se sabe se saiu, aparece nele com o aviso do envio retido. */
+function JanelaFaturamento({ espelho, previa, aoFechar, aoGerar, aoEnviar, aoReler, aoConcluir }: {
+  espelho: EspelhoDetalhe; previa: PreviaEnvio; aoFechar: () => void; aoGerar?: () => void; aoEnviar: (para: string[]) => void; aoReler: () => void;
   /** o e-mail ja' tinha saido e o registro foi concluido daqui: a janela nao tem mais o que enviar */
   aoConcluir: (frase: string) => void;
 }) {
@@ -867,6 +985,8 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoReler, aoCon
   const [remetente, setRemetente] = useState<string | null>(null);
   const [reenviar, setReenviar] = useState(false);
   const [jaEnviado, setJaEnviado] = useState(false);
+  const [mudou, setMudou] = useState(previa.aprovado_mudou ?? []);
+  const [comValorDeAntes, setComValorDeAntes] = useState(false);
   const [reservado, setReservado] = useState<Reserva | null>(null);
   const [erro, setErro] = useState("");
   const respostaDoEnvio = useRef<HTMLDivElement>(null);
@@ -895,11 +1015,17 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoReler, aoCon
     setErro(""); setReservado(null); setOcupado(true);
     const msg: Mensagem = { para, copia, cco, assunto: m.assunto.trim(), corpo: m.corpo };
     try {
-      await api(`/api/espelhos/${espelho.id}/enviar`, { method: "POST", body: JSON.stringify(reenviar ? { ...msg, reenviar: true } : msg) });
+      await api(`/api/espelhos/${espelho.id}/enviar`, { method: "POST", body: JSON.stringify({ ...msg, ...(reenviar ? { reenviar: true } : {}),
+        ...(mudou.length && comValorDeAntes ? { aprovado_visto: Object.fromEntries(mudou.map(x => [x.medicao_id, x.aprovado_centavos])) } : {}) }) });
     } catch (e) {
       setErro(mensagemDeErro(e));
       if (envioReservado(e)) setReservado(e.corpo);
       if (e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "ESPELHO_JA_ENVIADO") setJaEnviado(true);
+      if (e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "APROVADO_MUDOU") {
+        // os valores ficam no aviso do alto; junto do botao, o que fazer
+        setErro("O e-mail não foi enviado: o aprovado mudou. Gere o espelho de novo ou confirme o envio com o valor do espelho.");
+        setMudou(e.corpo.aprovado_mudou); setComValorDeAntes(false);
+      }
       setOcupado(false);
       aoReler();
       return;
@@ -925,6 +1051,11 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoReler, aoCon
       <div className="k-form k-pilha k-pilha--4">
         <Aviso tom="info">O e-mail é enviado pela sua conta. A medição passa a Notas (responsável: faturamento).</Aviso>
         {previa.avisos.map(a => <Aviso tom="alerta" key={a}>{a}</Aviso>)}
+        {mudou.length > 0 && (
+          <Aviso tom="alerta" titulo="O aprovado mudou depois do espelho." acoes={aoGerar && <Botao pequeno disabled={ocupado} onClick={aoGerar}>Gerar novamente</Botao>}>
+            {mudou.map(x => `${mudou.length > 1 ? `${x.medicao}: o` : "O"} espelho leva ${brl(x.espelho_centavos)}, e o aprovado agora é ${brl(x.aprovado_centavos)}.`).join(" ")}
+          </Aviso>
+        )}
         <Grade n={2}>
           <Campo rotulo="De" id={`${base}-de`}>
             <input id={`${base}-de`} className="k-campo__entrada" readOnly value={remetente ?? "sua conta Microsoft"} />
@@ -951,6 +1082,12 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoReler, aoCon
           <label className="k-marcar">
             <input className="k-marcar__caixa" type="checkbox" checked={reenviar} onChange={ev => setReenviar(ev.target.checked)} />
             <span className="k-marcar__texto">Confirmo o reenvio desta versão</span>
+          </label>
+        )}
+        {mudou.length > 0 && (
+          <label className="k-marcar">
+            <input className="k-marcar__caixa" type="checkbox" checked={comValorDeAntes} onChange={ev => setComValorDeAntes(ev.target.checked)} />
+            <span className="k-marcar__texto">Confirmo o envio com o valor do espelho, diferente do aprovado</span>
           </label>
         )}
         {(erro || reservado) && (

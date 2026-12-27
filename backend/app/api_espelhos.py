@@ -5,14 +5,28 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import (anexos_fora, arquivos, espelho_fora, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph, medicoes,
-                 notas)
+from app import (anexos_fora, arquivos, espelho_fora, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph,
+                 leitura_pdf, medicao_planilhas, medicoes, notas)
 from app.api_auth import conexao
-from app.api_medicoes import COMPETENCIA, ID, MAX_INT64, DesfazerEnvioIn, _contrato_existe, _medicao_existe, peca_validada
+from app.api_medicoes import (COMPETENCIA, ID, MAX_INT64, DesfazerEnvioIn, _contrato_existe, _medicao_existe, _pdf_validado,
+                              peca_validada)
 from app.permissoes import exigir
 
 router = APIRouter()
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+class EspelhoVisto(BaseModel):
+    id: int
+    versao: int
+    enviado: bool
+
+
+class ConferidoIn(BaseModel):
+    """O `conferido` da previa, devolvido como veio (`espelhos._conferido`)."""
+    medicoes: dict[str, int | None] = Field(max_length=5)
+    valores: dict[str, int | None] = Field(max_length=5)
+    espelhos: list[EspelhoVisto] = Field(max_length=50)
 
 
 class EspelhoIn(BaseModel):
@@ -26,6 +40,8 @@ class EspelhoIn(BaseModel):
     periodo_fim: str | None = Field(default=None, max_length=10)
     # issue #284: "seguir sem boletim" na medicao que ja' existia antes do espelho (vai para a auditoria)
     justificativa_sem_boletim: str | None = Field(default=None, max_length=500)
+    # so' na geracao: diferente do de agora, 409 `CONFERENCIA_MUDOU`
+    conferido: ConferidoIn | None = None
 
 
 class EnvioIn(BaseModel):
@@ -35,6 +51,8 @@ class EnvioIn(BaseModel):
     assunto: str = Field(min_length=1, max_length=300)
     corpo: str = Field(max_length=20000)
     reenviar: bool = False          # versao ja' enviada: so' manda de novo confirmado (S8, 10/10/2026)
+    # {medicao: aprovado} confirmado para o espelho com o valor de antes (409 `APROVADO_MUDOU`)
+    aprovado_visto: dict[int, int] | None = Field(default=None, max_length=5)
 
 
 def _centavos(entradas: dict[str, str]) -> dict[str, int]:
@@ -71,7 +89,13 @@ def regra_e_espelhos(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=F
     r = espelhos.regra_do_contrato(conn, contrato_id)
     regra = None if r is None else {"situacao": r["situacao"], "entradas": r["regra"]["entradas"],
                                     "saidas": len(r["regra"]["saidas"])}
-    return {"regra": regra, "espelhos": espelhos.listar(conn, contrato_id)}
+    ids = [r[0] for r in conn.execute("SELECT id FROM medicoes WHERE contrato_id=?", (contrato_id,))]
+    # o periodo de cada medicao, com que o formulario do espelho abre; e o aprovado de agora das que ainda se geram de novo
+    # e tem espelho com o de antes: "Gerar novamente" parte dele
+    mudou = {x["id"]: {"aprovado_centavos": x["aprovado_centavos"], "espelho_centavos": x["espelho_centavos"]}
+             for x in espelhos.desatualizadas(conn) if x["contrato_id"] == contrato_id and x["situacao"] != espelhos.NOTA_EMITIDA}
+    return {"regra": regra, "espelhos": espelhos.listar(conn, contrato_id), "periodos": medicao_planilhas.periodos(conn, ids),
+            "aprovado_mudou": mudou}
 
 
 @router.post("/api/contratos/{contrato_id}/espelho/previa")
@@ -93,7 +117,11 @@ def gerar(contrato_id: ID, dados: EspelhoIn, usuario: dict = Depends(exigir("edi
         eid = espelhos.gerar(conn, usuario, contrato_id, dados.numero, dados.competencia,
                              _centavos(dados.entradas), dados.motivo,
                              espelhos.validar_periodo(dados.competencia, dados.periodo_inicio, dados.periodo_fim),
-                             justificativa_sem_boletim=dados.justificativa_sem_boletim)
+                             justificativa_sem_boletim=dados.justificativa_sem_boletim,
+                             conferido=dados.conferido.model_dump() if dados.conferido else None)
+    except espelhos.ConferenciaMudou as e:
+        conn.rollback()
+        raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:
         conn.rollback()
         raise HTTPException(422, str(e)) from None
@@ -150,7 +178,8 @@ def enviar(espelho_id: ID, dados: EnvioIn, usuario: dict = Depends(exigir("edita
     try:
         eid = espelhos.enviar(conn, {"id": usuario["id"], "email": usuario["email"]}, espelho_id,
                               _emails(dados.para), _emails(dados.copia), dados.assunto.strip(), dados.corpo,
-                              cco=_emails(dados.cco), reenviar=dados.reenviar)
+                              cco=_emails(dados.cco), reenviar=dados.reenviar,
+                              aprovado_visto=dados.aprovado_visto)
     except envio_reserva.EnvioEmAndamento as e:
         conn.rollback()
         raise HTTPException(409, detail=e.detalhe()) from None
@@ -254,6 +283,17 @@ def anexar_fora(medicao_id: ID, tipo: str = Form(..., max_length=20), arquivo: U
     return {"id": aid, "anexos_fora": anexos_fora.da_medicao(conn, medicao_id)}
 
 
+def _pdf_do_espelho_fora(arquivo: UploadFile) -> bytes:
+    """O PDF aberto num leitor de verdade; a recusa nao fala do orgao: este arquivo e' da empresa."""
+    try:
+        return _pdf_validado(arquivo)
+    except HTTPException as e:
+        if leitura_pdf.PDF_CORROMPIDO in str(e.detail):
+            raise HTTPException(e.status_code, f"{arquivo.filename or 'O PDF'} não abre: está corrompido ou protegido por "
+                                "senha. Envie outra cópia") from e
+        raise
+
+
 @router.post("/api/medicoes/{medicao_id}/espelho-fora", status_code=201)
 def registrar_espelho_fora(medicao_id: ID, feito_em: str = Form(..., max_length=10),
                            justificativa: str = Form(..., max_length=espelho_fora.TETO_JUSTIFICATIVA),
@@ -270,12 +310,28 @@ def registrar_espelho_fora(medicao_id: ID, feito_em: str = Form(..., max_length=
     anexo = None
     if arquivo is not None and arquivo.filename:
         nome = arquivo.filename[-200:]
-        anexo = (nome, b"".join(arquivos.blocos_validados(arquivo)))
+        anexo = (nome, _pdf_do_espelho_fora(arquivo))            # abre num leitor de verdade: o que nao abre nao entra
     try:
         seguiram = espelho_fora.registrar(conn, usuario["id"], medicao_id, feito_em, justificativa, anexo)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return {"medicoes": seguiram, "espelho_fora": espelho_fora.da_medicao(conn, medicao_id)}
+
+
+@router.post("/api/medicoes/{medicao_id}/espelho-fora/arquivo")
+def trocar_arquivo_do_espelho_fora(medicao_id: ID, arquivo: UploadFile = File(...),
+                                   usuario: dict = Depends(exigir("editar_cadastros")),
+                                   conn: sqlite3.Connection = Depends(conexao)):
+    """O PDF errado (ou o que faltou) no registro do espelho feito fora: o de antes fica guardado, na historia."""
+    _medicao_existe(conn, medicao_id)
+    if espelho_fora.da_medicao(conn, medicao_id) is None:               # recusa antes de ler o arquivo
+        raise HTTPException(422, "Esta medição não tem o espelho feito fora do sistema registrado")
+    dados = _pdf_do_espelho_fora(arquivo)
+    try:
+        trocou = espelho_fora.trocar_arquivo(conn, usuario["id"], medicao_id, ((arquivo.filename or "espelho.pdf")[-200:], dados))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return {"repetido": not trocou, "espelho_fora": espelho_fora.da_medicao(conn, medicao_id)}
 
 
 @router.get("/api/medicoes/{medicao_id}/espelho-fora/arquivo")

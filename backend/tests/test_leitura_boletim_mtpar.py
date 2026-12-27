@@ -17,6 +17,27 @@ def test_valor_colado_ao_rotulo_e_igual_ao_do_controle_financeiro_e_proposto():
     assert (r["contratos"], r["contratos_do_quadro"], r["numero_do_rotulo"]) == (["45/2025"], ["45/2025"], 7)
 
 
+def test_o_mes_e_o_periodo_impressos_no_boletim():
+    r = leitor.ler([bm.capa(5, "Novembro/2026", periodo="01/10/26 a 30/11/26"), bm.visto(5)])
+    assert (r["competencia"], r["periodo"]) == ("2026-11", ("2026-10-01", "2026-11-30"))
+    # o quadro diz outro periodo para a mesma medicao: nenhum vale
+    r = leitor.ler([bm.capa(5, periodo="01/10/26 a 30/11/26"), bm.visto(5), bm.controle([bm.linha(5, VALOR)])])
+    assert (r["competencia"], r["periodo"]) == ("2026-07", None)
+    r = leitor.ler(bm.sem_capa_reconhecida(bm.boletim(numero=7)))
+    assert (r["competencia"], r["periodo"]) == (None, ("2026-07-01", "2026-07-31"))
+
+
+def test_aviso_do_boletim_de_outro_mes_ou_de_outro_periodo():
+    lido = leitor.ler([bm.capa(5, "Novembro/2026", periodo="01/10/26 a 30/11/26"), bm.visto(5)])
+    assert leitor.outro_mes(lido, "2026-11", ("2026-10-01", "2026-11-30")) is None
+    assert leitor.outro_mes(lido, "2026-11", None) is None                       # a medicao sem periodo gravado
+    assert leitor.outro_mes(lido, "2026-10", ("2026-10-01", "2026-10-31")) == (
+        "Este boletim é de 11/2026, e esta medição é de 10/2026: confira o mês da medição antes de registrar")
+    assert leitor.outro_mes(lido, "2026-11", ("2026-11-01", "2026-11-30")) == (
+        "Este boletim traz o período de 01/10/2026 a 30/11/2026, e esta medição é de 01/11/2026 a 30/11/2026: confira")
+    assert leitor.outro_mes(leitor.ler(["texto de outro documento"]), "2026-10", None) is None
+
+
 def test_valor_em_bloco_separado_dos_rotulos_vai_para_a_conferencia_com_a_leitura_do_quadro():
     r = leitor.ler(bm.boletim(valor=VALOR, colado=False))
     assert (r["ok"], r["motivo"]) == (False, "valor-fora-do-rotulo")

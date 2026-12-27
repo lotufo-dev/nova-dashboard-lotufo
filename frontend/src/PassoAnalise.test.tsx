@@ -125,6 +125,13 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     fireEvent.change(within(revisao).getByLabelText(/Motivo/), { target: { value: "Fiscal pediu a retirada do item 3.2" } });
     const [entrada] = revisao.querySelectorAll<HTMLInputElement>("input[type=file]");
     fireEvent.change(entrada, { target: { files: [new File(["PK"], "planilha-rev01.xlsx")] } });
+    // o valor colado que o campo recusa nao vai calado com o antigo
+    const valor = within(revisao).getByLabelText(/Valor solicitado/);
+    fireEvent.paste(valor, { clipboardData: { getData: () => "11000.00" } });
+    fireEvent.click(within(revisao).getByRole("button", { name: "Registrar revisão" }));
+    expect(apiForm).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(valor);
+    fireEvent.paste(valor, { clipboardData: { getData: () => "11.000,01" } });
     fireEvent.click(within(revisao).getByRole("button", { name: "Registrar revisão" }));
     await waitFor(() => expect(apiForm).toHaveBeenCalled());
     const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
@@ -132,6 +139,41 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     expect(fd.get("oficio")).toBeNull();
     expect((fd.get("planilha") as File).name).toBe("planilha-rev01.xlsx");
     await waitFor(() => expect(aoRevisar).toHaveBeenCalled());
+    apiForm.mockClear();
+  });
+
+  it("a planilha da revisão é lida na hora: o valor antigo sai enquanto lê, o lido entra e o registro diz para esperar", async () => {
+    let chegar!: (r: unknown) => void;
+    apiForm.mockImplementationOnce(() => new Promise(ok => { chegar = ok; }));
+    ver(ENVIADA, { ...PLANILHA, contrato_id: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Registrar solicitação de revisão" }));
+    const revisao = screen.getByRole("region", { name: "Solicitação de revisão" });
+    const valor = () => (within(revisao).getByLabelText(/Valor solicitado/) as HTMLInputElement).value;
+    fireEvent.change(within(revisao).getByLabelText(/Motivo/), { target: { value: "Fiscal pediu a retirada do item 3.2" } });
+    fireEvent.change(revisao.querySelectorAll("input[type=file]")[1], { target: { files: [new File(["PK"], "planilha-rev01.xlsx")] } });
+    expect(valor()).toBe("");
+    fireEvent.click(within(revisao).getByRole("button", { name: "Registrar revisão" }));
+    expect(within(revisao).getByText("A planilha ainda está sendo lida: espere o valor ou digite.")).toBeTruthy();
+    await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(1));
+    expect(apiForm.mock.calls[0][0]).toBe("/api/contratos/1/planilhas/leitura");
+    const vazio = { valor_centavos: null, arquivo: null, origem: null, confirmou: null, motivo: "sem aba", avisos: [] };
+    await act(async () => { chegar({ medicao: { ...vazio, valor_centavos: 1100001, arquivo: "planilha-rev01.xlsx", origem: "Resumo!E10", confirmou: "Medição!H6", motivo: null }, reajuste: vazio }); });
+    expect(valor()).toBe("11.000,01");
+    expect(within(revisao).getByText("Lido de Resumo!E10, conferido com Medição!H6 (planilha-rev01.xlsx).")).toBeTruthy();
+    apiForm.mockClear();
+  });
+
+  it("a revisão da planilha do reajuste recebe o total do reajuste, e não o da medição", async () => {
+    const lido = { arquivo: "reajuste-v2.xlsx", confirmou: "Controle!F8", motivo: null, avisos: [] };
+    apiForm.mockImplementationOnce(async () => ({ medicao: { ...lido, valor_centavos: 888_888_87, origem: "Resumo!E10" },
+      reajuste: { ...lido, valor_centavos: 41_000_03, origem: "Reajuste!H12" } }));
+    ver({ ...ENVIADA, tipo: "reajuste" }, { ...PLANILHA, contrato_id: 1, pedido_da_principal_centavos: 888_888_87 });
+    fireEvent.click(screen.getByRole("button", { name: "Registrar solicitação de revisão" }));
+    const revisao = screen.getByRole("region", { name: "Solicitação de revisão" });
+    fireEvent.change(revisao.querySelectorAll("input[type=file]")[1], { target: { files: [new File(["PK"], "reajuste-v2.xlsx")] } });
+    expect(await within(revisao).findByText(/Lido de Reajuste!H12/)).toBeTruthy();
+    expect((within(revisao).getByLabelText(/Valor solicitado/) as HTMLInputElement).value).toBe("41.000,03");
+    expect((apiForm.mock.calls[0][1] as FormData).get("medicao_valor")).toBe("888.888,87");
     apiForm.mockClear();
   });
 
@@ -144,7 +186,7 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     fireEvent.change(within(revisao).getByLabelText(/Motivo/), { target: { value: "Fiscal pediu a retirada do item 3.2" } });
     const [oficio, planilha] = revisao.querySelectorAll<HTMLInputElement>("input[type=file]");
     fireEvent.change(oficio, { target: { files: [new File(["%PDF"], "oficio.pdf", { type: "application/pdf" })] } });
-    fireEvent.change(planilha, { target: { files: [new File(["PK"], "planilha-rev01.xlsx")] } });
+    fireEvent.change(planilha, { target: { files: [new File(["PK"], "planilha-rev01.pdf")] } });
     const registrar = within(revisao).getByRole("button", { name: "Registrar revisão" });
     fireEvent.click(registrar);
     expect(registrar.textContent).toBe("Registrando…");
@@ -156,7 +198,7 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     await act(async () => { recusar(new ApiErro(422, "A planilha não abre")); });
     expect(within(revisao).getByRole("alert").textContent).toBe("A planilha não abre");
     expect(registrar.textContent).toBe("Registrar revisão");
-    expect(within(revisao).getByText("planilha-rev01.xlsx")).toBeTruthy();
+    expect(within(revisao).getByText("planilha-rev01.pdf")).toBeTruthy();
     apiForm.mockClear();
   });
 

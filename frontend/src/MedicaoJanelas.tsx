@@ -5,7 +5,8 @@ import {
 } from "./ancoras";
 import { FalhaAoBaixar, useBaixar } from "./arquivosKit";
 import CampoValor from "./CampoValor";
-import { contar } from "./formato";
+import { brl, contar } from "./formato";
+import { acompanhaOArquivo } from "./leituraPlanilha";
 import type { Liberacao, Reserva, Saida } from "./LiberarEnvio";
 import { brlCampo, valorEditavel, type Agir } from "./MedicaoAtos";
 import type { Metade } from "./medicao";
@@ -14,6 +15,7 @@ import type { Medicao } from "./Medicoes";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Janela } from "./pecasKit";
 import { fmtDataPura, fmtMesExtenso, hojeLocal } from "./tempo";
+import { coladoRecusado } from "./valorColado";
 
 // As janelas do "Mais ações" e o "Preparar PDF para assinatura" da pagina da medicao refeita no kit (prototipo aprovado
 // em 03/12/2026, prototipos/medicao/final-kit, janelas.js): cada uma desenha a Janela do kit inteira (titulo, "<obra> ·
@@ -69,7 +71,8 @@ const invalido = (erro: string | undefined, id: string) =>
 
 /** Corrigir o valor aprovado (`campo="atestado"`) ou o solicitado (`"protocolado"`). `metades`: o grupo da pagina (no par,
  *  a medicao e o reajuste); so' entram as que aceitam a edicao, e com mais de uma a janela pergunta de qual metade
- *  (.k-segmentos), como no prototipo. Mesma chamada do FormValor: PUT /api/medicoes/{id}/valor. */
+ *  (.k-segmentos), como no prototipo. Na pagina do par o campo diz de qual metade e' o valor, tambem com uma so' editavel.
+ *  Corrigir grava cada metade que mudou. Mesma chamada do FormValor: PUT /api/medicoes/{id}/valor. */
 export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar, erro, campo, metades }: BaseJanela & {
   campo: "protocolado" | "atestado"; metades?: Medicao[];
 }) {
@@ -80,28 +83,37 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
   const alvo = lista.find(x => x.id === qual) ?? lista[0];
   const centavos = (x: Medicao) => (campo === "protocolado" ? x.valor_protocolado_centavos : x.valor_atestado_centavos);
   const [valores, setValores] = useState<Record<number, string>>(() => Object.fromEntries(lista.map(x => [x.id, brlCampo(centavos(x))])));
-  const [data, setData] = useState(alvo.atestado_em ?? "");
+  const [datas, setDatas] = useState<Record<number, string>>(() => Object.fromEntries(lista.map(x => [x.id, x.atestado_em ?? ""])));
   const [tentou, setTentou] = useState(false);
   const valor = valores[alvo.id] ?? "";
   const aprovado = campo === "atestado";
   const erroValor = tentou && !valor ? "Informe o valor." : undefined;
+  const rotulo = aprovado ? "Valor aprovado" : "Valor solicitado";
+  const rotuloDe = (x: Medicao) => (metades && metades.length > 1 ? `${rotulo} ${x.tipo === "reajuste" ? "do reajuste" : `da ${nomeDaMetade(x)}`}` : rotulo);
 
   async function salvar() {
     setTentou(true);
-    const entrada = document.getElementById(`${id}-valor`) as HTMLInputElement | null;
-    // valor colado em formato que o servidor recusa: o campo segura o erro e nada e' gravado (CampoValor, C3)
-    if (!valor || entrada?.validity.customError) { entrada?.focus(); return; }
-    const ok = await agir(() => api(`/api/medicoes/${alvo.id}/valor`, {
-      method: "PUT", body: JSON.stringify({
-        campo, valor,
-        // a data so' viaja com o aprovado (o servidor recusa com o solicitado) e so' preenchida: vazia, a anterior fica
-        ...(aprovado && data ? { data } : {}),
-      }),
-    }), aprovado ? "Valor aprovado corrigido." : "Valor solicitado corrigido.");
-    if (ok) aoFechar();
+    if (coladoRecusado(`${id}-valor`)) return;
+    const mudou = (x: Medicao) => (valores[x.id] ?? "") !== brlCampo(centavos(x)) || (aprovado && (datas[x.id] ?? "") !== (x.atestado_em ?? ""));
+    const mudadas = lista.filter(mudou);
+    const gravar = mudadas.length ? mudadas : [alvo];
+    const vazia = gravar.find(x => !valores[x.id]);
+    if (vazia) { setQual(vazia.id); document.getElementById(`${id}-valor`)?.focus(); return; }
+    // uma de cada vez, com a pagina relida no meio: se a segunda for recusada, a primeira ja' aparece gravada
+    for (const x of gravar) {
+      const data = datas[x.id];
+      const ok = await agir(() => api(`/api/medicoes/${x.id}/valor`, {
+        method: "PUT", body: JSON.stringify({
+          campo, valor: valores[x.id],
+          // a data so' viaja com o aprovado (o servidor recusa com o solicitado) e so' preenchida: vazia, a anterior fica
+          ...(aprovado && data ? { data } : {}),
+        }),
+      }), `${rotuloDe(x)} corrigido.`);
+      if (!ok) { setQual(x.id); return; }
+    }
+    aoFechar();
   }
 
-  const rotuloValor = aprovado ? "Valor aprovado (R$)" : "Valor solicitado (R$)";
   return (
     <Janela titulo={aprovado ? "Corrigir o valor aprovado" : "Corrigir o valor solicitado"} largura="media" formulario aoFechar={aoFechar}
       texto={`${obra} · ${titulo}${aprovado ? " · aprovado registrado sem o PDF do boletim" : ""}`}
@@ -113,7 +125,7 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
             <div className="k-segmentos" role="group" aria-labelledby={`${id}-metade`}>
               {lista.map(x => (
                 <button key={x.id} type="button" className="k-segmentos__opcao" aria-pressed={x.id === alvo.id}
-                  onClick={() => { setQual(x.id); if (aprovado) setData(x.atestado_em ?? ""); }}>
+                  onClick={() => { if (!coladoRecusado(`${id}-valor`)) setQual(x.id); }}>
                   {x.tipo === "reajuste" ? "Reajuste" : `${x.numero}ª medição`}
                 </button>
               ))}
@@ -121,15 +133,16 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
           </div>
         )}
         <Grade n={aprovado ? 2 : 1}>
-          <Campo rotulo={rotuloValor} id={`${id}-valor`} obrigatorio erro={erroValor}
+          <Campo rotulo={`${rotuloDe(alvo)} (R$)`} id={`${id}-valor`} obrigatorio erro={erroValor}
             ajuda={aprovado ? undefined : "Somente quando o valor não vier da planilha nem do espelho"}>
-            <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor}
+            {/* so' o solicitado do reajuste pode ser negativo (#589): o servidor recusa o sinal nos outros */}
+            <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} comSinal={!aprovado && alvo.tipo === "reajuste"}
               onChange={v => setValores(atual => ({ ...atual, [alvo.id]: v }))} />
           </Campo>
           {aprovado && (
             <Campo rotulo="Data da aprovação" id={`${id}-data`}>
               <input id={`${id}-data`} name="data_atesto" type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()}
-                value={data} onChange={ev => setData(ev.target.value)} />
+                value={datas[alvo.id] ?? ""} onChange={ev => { const d = ev.target.value; setDatas(atual => ({ ...atual, [alvo.id]: d })); }} />
             </Campo>
           )}
         </Grade>
@@ -675,6 +688,13 @@ export function JanelaReajusteAtrasado({ m, contratoId, obra, salvando, agir, ao
   const [base, setBase] = useState("");
   const [valor, setValor] = useState("");
   const [tentou, setTentou] = useState(false);
+  // o previsto da data-base so' ocupa o campo que a pessoa nao digitou: chegar depois, ou trocar a data-base, nao apaga o digitado
+  const posto = useRef("");
+  const sugerir = (centavos: number | null | undefined) => {
+    const antes = posto.current, novo = centavos == null ? "" : brlCampo(centavos);
+    posto.current = novo;
+    setValor(v => (acompanhaOArquivo(v, antes) ? novo : v));
+  };
   useEffect(() => {
     let vivo = true;
     const q = new URLSearchParams({ competencia: m.competencia, numero: String(m.numero), tipo: m.tipo });
@@ -684,23 +704,24 @@ export function JanelaReajusteAtrasado({ m, contratoId, obra, salvando, agir, ao
       const escolhida = s.bases.find(b => b.data_base_mes === s.data_base_mes) ?? (s.bases.length === 1 ? s.bases[0] : undefined);
       if (escolhida) {
         setBase(escolhida.data_base_mes);
-        if (escolhida.valor_centavos !== null) setValor(brlCampo(escolhida.valor_centavos));
+        sugerir(escolhida.valor_centavos);
       }
     }).catch(() => { if (vivo) setSug({ bases: [], data_base_mes: null }); });
     return () => { vivo = false; };
   }, [contratoId, m.competencia, m.numero, m.tipo]);
   const atual = sug?.bases.find(b => b.data_base_mes === base);
   const erroValor = tentou && !valor ? "Informe o valor do reajuste." : undefined;
+  const previsto = atual?.valor_centavos != null && valor !== brlCampo(atual.valor_centavos) ? `${brl(atual.valor_centavos)}, ` : "";
   const erroBase = tentou && (sug?.bases.length ?? 0) > 1 && !base ? "Escolha a data-base." : undefined;
 
   function escolher(mes: string) {
     setBase(mes);
-    const b = sug?.bases.find(x => x.data_base_mes === mes);
-    if (b?.valor_centavos != null) setValor(brlCampo(b.valor_centavos));
+    sugerir(sug?.bases.find(x => x.data_base_mes === mes)?.valor_centavos);
   }
   async function salvar() {
     setTentou(true);
     if (!valor) { document.getElementById(`${id}-valor`)?.focus(); return; }
+    if (coladoRecusado(`${id}-valor`)) return;
     if ((sug?.bases.length ?? 0) > 1 && !base) { document.getElementById(`${id}-base`)?.focus(); return; }
     const fd = new FormData();
     fd.append("valor", valor);
@@ -725,7 +746,7 @@ export function JanelaReajusteAtrasado({ m, contratoId, obra, salvando, agir, ao
             </Campo>
           )}
           <Campo rotulo="Valor do reajuste" id={`${id}-valor`} obrigatorio erro={erroValor}
-            ajuda={atual?.origem_texto ? `Sugerido: ${atual.origem_texto}` : undefined}>
+            ajuda={atual?.origem_texto ? `Sugerido: ${previsto}${atual.origem_texto}` : undefined}>
             <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required autoFocus value={valor} onChange={setValor} />
           </Campo>
         </Grade>

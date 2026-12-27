@@ -2,7 +2,7 @@
 reajuste e o envio pelo sistema num e-mail so' dele (decisao do dono de 16/12/2026: carta e envio pelo sistema)."""
 import pytest
 
-from app import db, medicoes
+from app import db, medicao_planilhas, medicoes, planilha_envio
 from tests.conftest import _pdf_com_texto
 from tests.test_api_medicoes import XLSX
 from tests.test_cartas_medicao import TEXTOS, _carta
@@ -76,6 +76,70 @@ def test_reajuste_atrasado_leva_o_periodo_da_ultima_versao_da_principal(api):
     for tabela, coluna in (("medicoes", "id"), ("medicao_planilhas", "medicao_id")):
         (m,) = _linhas(f"SELECT periodo_inicio, periodo_fim FROM {tabela} WHERE {coluna}=?", rid)
         assert (m["periodo_inicio"], m["periodo_fim"]) == ("2026-06-16", "2026-07-15")
+
+
+TEXTO_COM_PERIODO = {**TEXTOS, "reajuste": {"assunto": "Assunto: reajuste da {numero} medição", "corpo":
+                                            "Encaminhamos o reajustamento da {numero_2} medição, período {periodo}.\n\nAtenciosamente,"}}
+
+
+def _corrigir_periodo(cl, mid, inicio="2026-06-16", fim="2026-07-15"):
+    r = cl.post(f"/api/medicoes/{mid}/planilhas", data={"periodo_inicio": inicio, "periodo_fim": fim, "valor": "12.000,00",
+                                                        "motivo": "período corrigido"},
+                files={"planilha": ("planilha.xlsx", b"PK\x03\x04rev" + inicio.encode() + b"\x00" * 64, XLSX)})
+    assert r.status_code == 201, r.text
+
+
+def test_periodo_corrigido_na_principal_chega_ao_reajuste_ja_registrado(api):
+    """A carta e o e-mail do reajuste registrado antes da revisao dizem o periodo de agora, e a carta ja' montada avisa."""
+    cl, aplicar = api
+    _, mid = _principal(cl, aplicar, carta_medicao={"reajuste": "carta_separada", "textos": TEXTO_COM_PERIODO})
+    rid = _atrasado(cl, mid).json()["medicao_id"]
+    r = cl.post(f"/api/medicoes/{rid}/planilha-arquivos", data={"tipo": "reajuste_pdf"},
+                files={"arquivo": _pdf("planilha de reajuste", "reajuste.pdf")})
+    assert r.status_code == 200, r.text
+    carta = _estado(cl, rid)["cartas"][0]
+    assert "período 01/07/2026 a 31/07/2026" in carta["corpo"]
+    montar = {"numero_oficio": "405", **{k: carta[k] for k in ("data", "destinatario", "ac", "referencia", "assunto", "vocativo", "corpo")}}
+    assert cl.post(f"/api/medicoes/{rid}/cartas/reajuste/montar", json=montar).status_code == 200
+    _corrigir_periodo(cl, mid)
+    assert "período 16/06/2026 a 15/07/2026" in _estado(cl, rid)["cartas"][0]["corpo"]
+    assert "carta_periodo" in [p["codigo"] for p in _previa(cl, rid).json()["pendencias"]]
+    c = db.get_conn()
+    try:
+        v = planilha_envio._vigente(c, rid)
+        assert (v["periodo_inicio"], v["periodo_fim"]) == ("2026-06-16", "2026-07-15")
+        assert medicao_planilhas.periodos(c, [mid, rid]) == {mid: ("2026-06-16", "2026-07-15"), rid: ("2026-06-16", "2026-07-15")}
+    finally:
+        c.close()
+
+
+def test_periodo_proprio_do_reajuste_nao_acompanha_a_principal(api):
+    cl, aplicar = api
+    _, mid = _principal(cl, aplicar, carta_medicao=_carta())
+    rid = _atrasado(cl, mid).json()["medicao_id"]
+    _corrigir_periodo(cl, rid, "2026-07-10", "2026-07-20")
+    _corrigir_periodo(cl, mid)
+    c = db.get_conn()
+    try:
+        assert medicao_planilhas.periodos(c, [rid]) == {rid: ("2026-07-10", "2026-07-20")}
+    finally:
+        c.close()
+
+
+def test_periodo_corrigido_na_revisao_vale_para_a_medicao_seguinte(api):
+    """A sugestao, a anterior da tela e o aviso de dias pulados partem da versao mais nova da planilha."""
+    cl, aplicar = api
+    cid, mid = _principal(cl, aplicar, carta_medicao=_carta())
+    _corrigir_periodo(cl, mid)
+    c = db.get_conn()
+    try:
+        s = medicao_planilhas.sugestao(c, cid, "execucao")
+        assert (s["numero"], s["periodo_inicio"], s["periodo_fim"]) == (5, "2026-07-16", "2026-08-31")
+        assert (s["anterior"]["periodo_inicio"], s["anterior"]["periodo_fim"]) == ("2026-06-16", "2026-07-15")
+        assert medicao_planilhas.avisos(c, cid, "execucao", 5, "2026-08", "2026-07-16") == []
+        assert "terminou em 15/07/2026" in medicao_planilhas.avisos(c, cid, "execucao", 5, "2026-08", "2026-08-01")[0]
+    finally:
+        c.close()
 
 
 def test_reajuste_negativo_e_recusado_sem_gravar(api):
@@ -200,6 +264,16 @@ def test_a_planilha_do_reajuste_atrasado_se_revisa_como_a_da_medicao(api):
     assert r.status_code == 201, r.text
     assert [v["acumulado_anterior_centavos"] for v in _linhas(
         "SELECT acumulado_anterior_centavos FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao", rid)] == [0, 0]
+
+
+def test_o_detalhe_do_reajuste_traz_o_pedido_da_medicao_dele(api):
+    """A revisao da planilha so' de reajuste se confere contra esse valor; na propria medicao ele nao vem."""
+    cl, aplicar = api
+    _, mid = _principal(cl, aplicar)
+    rid = _atrasado(cl, mid).json()["medicao_id"]
+    d = cl.get(f"/api/medicoes/{mid}").json()
+    assert d["valor_protocolado_centavos"] and d["pedido_da_principal_centavos"] is None
+    assert cl.get(f"/api/medicoes/{rid}").json()["pedido_da_principal_centavos"] == d["valor_protocolado_centavos"]
 
 
 def test_a_resposta_do_orgao_na_conversa_do_reajuste_le_o_total_do_reajuste(client_admin, monkeypatch):

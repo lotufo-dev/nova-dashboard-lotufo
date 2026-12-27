@@ -5,7 +5,7 @@ O nivel do prazo vem de `prazos.situacao` (`prazos.nivel_do_prazo`), a mesma reg
 import datetime
 import sqlite3
 
-from app import contratos, medicoes, paineis, prazos, tempo
+from app import contratos, diretoria, fila_medicoes, medicoes, paineis, prazos, tempo
 
 
 def _d(iso: str | None) -> datetime.date | None:
@@ -43,6 +43,7 @@ def _em_andamento(conn, contrato_id: int) -> dict | None:
 
 def da_obra(conn: sqlite3.Connection, contrato_id: int, hoje: datetime.date | None = None) -> dict:
     hoje = hoje or tempo.hoje_local()
+    em_trabalho = diretoria._mes(hoje, -1)
     v = contratos.vigente(conn, contrato_id)
     # TAs: assinados e nao cancelados, sem o de reajuste (valor corrigido por indice, nao termo do contrato) e sem o
     # que outro termo corrige; o termo lancado de novo com o mesmo numero conta uma vez (`contratos.termos_que_valem`).
@@ -72,4 +73,6 @@ def da_obra(conn: sqlite3.Connection, contrato_id: int, hoje: datetime.date | No
                          "original_igual": v["valor_original_centavos"] == v["valor_vigente_execucao_centavos"],
                          "tas": tas, "data_base": base or None},
             "ultima_medicao": _ultima(conn, contrato_id), "em_andamento": _em_andamento(conn, contrato_id),
+            # a competencia em trabalho, quando a obra esta' "não iniciada" nela: a mesma conta da Fila
+            "a_iniciar": em_trabalho if contrato_id in fila_medicoes.a_iniciar(conn, em_trabalho) else None,
             "vencimentos": venc}

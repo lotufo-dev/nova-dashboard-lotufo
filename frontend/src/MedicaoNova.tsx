@@ -1,21 +1,24 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, apiForm, mensagemDeErro, type ProgressoDoEnvio } from "./api";
 import { BarraDoEnvio, textoDoProgresso } from "./arquivosKit";
 import CampoValor from "./CampoValor";
-import { Extrato, MIN_JUSTIFICATIVA_SEM_BOLETIM, type Entrada, type Previa } from "./Espelho";
+import { conferenciaMudou, Extrato, MIN_JUSTIFICATIVA_SEM_BOLETIM, type Entrada, type Previa } from "./Espelho";
 import { competenciaDaTela, competenciaParaTela, mascaraCompetencia } from "./CampoCompetencia";
 import type { BaseSugerida, SugestaoReajuste } from "./CampoReajuste";
 import { brl, digitosParaBrl, fmtTamanho } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { compLonga } from "./listaMedicoes";
+import { acompanhaOArquivo, EXT_LIDA, LENDO_AINDA, notaDoLido, TETO_PLANILHA_XLSX, useLeitura, type Lido } from "./leituraPlanilha";
 import type { Usuario } from "./Login";
+import { useMensagem } from "./mensagemFlutuante";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { DocumentosDaAbertura, type GrupoDocumentos } from "./documentosAbertura";
 import { AnuncioCarga, Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Vazio, type TrechoCaminho } from "./pecasKit";
 import { centavosDoTexto, mesCivil, type Registrada, type TipoPlanilha } from "./PlanilhaCarta";
 import { ir, medicaoDaBusca, parseRota, trocarBusca, type Busca, type Origem, type Rota } from "./rota";
 import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
+import { coladoRecusado } from "./valorColado";
 import "./medicaoNova.css";
 
 // A Nova medicao no kit (#925, prototipo final aprovado pelo dono em 03/12/2026, prototipos/nova-medicao/final-kit):
@@ -71,6 +74,8 @@ const NAO_IMPEDE = "Não impede o registro.";
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
 const COMP = /^\d{4}-(0[1-9]|1[0-2])$/;
 const ord = (n: number | string) => `${n}ª`;
+/** "13ª medição", "2ª medição de Projeto", "4ª medição de reajuste". */
+const nomeDaNova = (numero: string, tipo: string) => `${ord(numero)} medição${tipo === "projeto" ? " de Projeto" : tipo === "reajuste" ? " de reajuste" : ""}`;
 /** O texto colado no "Nº do protocolo ou link do SIGA" que e' link (a mesma regra de `medicao_planilhas.e_link`). */
 const eLink = (t: string) => { const s = t.trim().toLowerCase(); return s.includes("://") || s.startsWith("www."); };
 
@@ -104,61 +109,6 @@ function CampoCompetenciaKit({ id, valor, aoMudar, aoDigitar, erro, desligado, r
   );
 }
 
-// ------------------------------------------------------------------------------------------ leitura da planilha
-
-/** Um valor lido da planilha (#952, `leitor_planilha`): o valor com a celula de origem e a que confirmou, ou o motivo
- *  de ficar vazio. */
-type Lido = { valor_centavos: number | null; arquivo: string | null; origem: string | null; confirmou: string | null; motivo: string | null; avisos: string[] };
-type Leitura = { chave: string; medicao: Lido; reajuste: Lido };
-const EXT_LIDA = /\.(xlsx|xlsm)$/i;
-
-/** A leitura das planilhas anexadas (a da medicao e, #953 Q9, a de reajuste em arquivo separado), em segundo plano (o
- *  registro nunca espera por ela). A chave sao os arquivos e o nº: trocar um deles le de novo. `medicaoValor` (o
- *  digitado) so' confere o reajuste de um arquivo so' de reajuste. */
-function useLeitura(contratoId: number, arquivos: File[], numero: string, medicaoValor: string): { leitura: Leitura | null; lendo: boolean } {
-  const [leitura, setLeitura] = useState<Leitura | null>(null);
-  const [lendo, setLendo] = useState(false);
-  // #1019: a .xlsx acima do teto ja' e' recusada no campo; ler daria um segundo aviso, contraditorio
-  const lidas = arquivos.filter(f => EXT_LIDA.test(f.name) && f.size <= TETO_PLANILHA_XLSX);
-  const chave = lidas.length && /^\d{1,3}$/.test(numero) && Number(numero) >= 1
-    ? `${lidas.map(f => `${f.name}|${f.size}|${f.lastModified}`).join("/")}|${numero}` : "";
-  const valor = useRef(medicaoValor);
-  useEffect(() => { valor.current = medicaoValor; });
-  useEffect(() => {
-    setLeitura(null);
-    if (!chave) { setLendo(false); return; }
-    let vivo = true;
-    setLendo(true);
-    const t = setTimeout(() => {
-      const fd = new FormData();
-      fd.append("numero", numero);
-      if (valor.current) fd.append("medicao_valor", valor.current);
-      for (const f of lidas) fd.append("planilha", f);
-      apiForm<Omit<Leitura, "chave">>(`/api/contratos/${contratoId}/planilhas/leitura`, fd)
-        .then(r => { if (vivo) setLeitura({ ...r, chave }); })
-        .catch(() => {                                         // sem a leitura, a pessoa digita
-          if (!vivo) return;
-          const falha: Lido = { valor_centavos: null, arquivo: null, origem: null, confirmou: null, motivo: "a leitura falhou no servidor", avisos: [] };
-          setLeitura({ chave, medicao: falha, reajuste: falha });
-        })
-        .finally(() => { if (vivo) setLendo(false); });
-    }, 300);
-    return () => { vivo = false; clearTimeout(t); };
-  }, [contratoId, chave]);    // eslint-disable-line react-hooks/exhaustive-deps
-  return { leitura: leitura && leitura.chave === chave ? leitura : null, lendo };
-}
-
-/** O que a tela diz embaixo do campo: de onde veio o valor que esta' no campo, a planilha que diz outro, ou por que
- *  a planilha nao foi lida. */
-function notaDoLido(l: Lido | undefined, noCampo: number | null): { tipo: "ajuda" | "aviso"; texto: string } | null {
-  if (!l) return null;
-  if (l.valor_centavos === null) return { tipo: "aviso", texto: `Planilha não lida: ${l.motivo ?? "sem motivo informado"}.` };
-  const de = `${l.origem}, conferido com ${l.confirmou}`;
-  const avisos = l.avisos.length ? ` ${l.avisos.map(a => `${a.charAt(0).toUpperCase()}${a.slice(1)}.`).join(" ")}` : "";
-  if (noCampo === l.valor_centavos) return { tipo: "ajuda", texto: `Lido de ${de} (${l.arquivo}).${avisos}` };
-  return { tipo: "aviso", texto: `A planilha diz ${brl(l.valor_centavos)}, lido de ${de}.${avisos}` };
-}
-
 // ---------------------------------------------------------------------------------------------- reajuste junto
 
 // incompleta: a data-base digitada pela metade (#951), recusada no Registrar em vez de sumir
@@ -172,21 +122,34 @@ function sugeridoDaBase(s: SugestaoReajuste, dataBase: string): string {
   const b = s.bases.find(x => x.data_base_mes === dataBase);
   return b?.valor_centavos == null ? "" : centavosParaCampo(b.valor_centavos);
 }
+const ESCOLHA_A_DATA_BASE = "Escolha a data-base do reajuste.";      // `reajuste.ESCOLHA_A_DATA_BASE`
+const faltaDataBase = (sug: SugestaoReajuste | null, valor: Reajuste) => (sug?.bases.length ?? 0) > 1 && !valor.dataBase;
 const rotuloBase = (b: BaseSugerida) => (b.aplica_a ? `${fmtCompetencia(b.data_base_mes)} · ${b.aplica_a}` : fmtCompetencia(b.data_base_mes));
 
 /** A sugestao de reajuste da competencia e do nº (`/reajuste/sugestao`): sem base, o reajuste nao aparece, fora o
  *  contrato com reajuste e sem data-base no cadastro (#951, `data_base_digitavel`: a data-base e' digitada). Trocar a
- *  chave volta o campo a' sugestao nova; o digitado para uma competencia nao vai para outra.
- *  `preencher` (#1078): o lancamento a' mao poe o sugerido no campo; o reajuste junto da planilha/carta nao (o campo
+ *  chave tira do campo o que o sistema pos; o digitado para uma medicao nao vai para outra, mas o digitado enquanto o nº
+ *  ou a competencia ainda chegavam (`chegando`) fica: e' da medicao que chegar.
+ *  `preencher` (#1078): o lancamento a' mao poe o sugerido no campo que a pessoa nao digitou; o reajuste junto da planilha/carta nao (o campo
  *  vem vazio, com o calculado ao lado: o valor sem documento nao entra sem a pessoa digitar). */
 function useReajuste(contratoId: number, competencia: string, numero: string, ativo: boolean, valor: Reajuste, aoMudar: (r: Reajuste) => void,
-  tipo = "", preencher = true) {
+  { tipo = "", preencher = true, chegando = false }: { tipo?: string; preencher?: boolean; chegando?: boolean } = {}) {
   const [sug, setSug] = useState<SugestaoReajuste | null>(null);
-  const atual = useRef({ valor, aoMudar });
-  useEffect(() => { atual.current = { valor, aoMudar }; });
+  // a medicao que o nº e a competencia dizem; vazia enquanto falta um deles
+  const chave = !chegando && COMP.test(competencia) && /^\d{1,3}$/.test(numero) ? `${tipo}|${competencia}|${numero}` : "";
+  const doSistema = useRef<string[]>([]);   // os valores que a ultima sugestao podia pôr no campo
+  const digitadoPara = useRef("");          // a chave na hora em que a pessoa digitou o valor que esta' no campo
+  const atual = useRef({ valor, aoMudar, chave });
+  useEffect(() => { atual.current = { valor, aoMudar, chave }; });
+  useEffect(() => { digitadoPara.current = valor.valor ? atual.current.chave : ""; }, [valor.valor]);
   useEffect(() => {
     let vivo = true;
-    const zerar = () => { const v = atual.current.valor; if (v.valor || v.dataBase) atual.current.aoMudar({ valor: "", dataBase: "" }); };
+    const zerar = () => {
+      const { valor: v, chave: agora } = atual.current;
+      const fica = ativo && !!v.valor && !doSistema.current.includes(v.valor)
+        && (!agora || !digitadoPara.current || digitadoPara.current === agora);
+      if ((v.valor && !fica) || v.dataBase) atual.current.aoMudar({ valor: fica ? v.valor : "", dataBase: "" });
+    };
     setSug(null);
     zerar();
     if (!ativo || !COMP.test(competencia)) return () => { vivo = false; };
@@ -198,21 +161,27 @@ function useReajuste(contratoId: number, competencia: string, numero: string, at
           if (!vivo) return;
           const s = { ...r, bases: r.bases ?? [] };
           setSug(s);
+          doSistema.current = [...s.bases, ...(s.pedido_da_prevista ? [s.pedido_da_prevista] : [])]
+            .flatMap(b => (b.valor_centavos == null ? [] : [centavosParaCampo(b.valor_centavos)]));
+          // o que o sistema pos saiu no comeco desta leitura: o que ha' no campo agora a pessoa digitou, e fica
+          const digitado = atual.current.valor.valor;
           if (s.bases.length === 0) {
             // #951: sem data-base no cadastro, o pedido que a prevista desse nº ja' tem vem no campo (nada vai sem a
             // pessoa ver)
             const p = s.data_base_digitavel ? s.pedido_da_prevista : null;
-            if (p) atual.current.aoMudar({ valor: preencher ? centavosParaCampo(p.valor_centavos) : "", dataBase: p.data_base_mes ?? "" });
-            else zerar();
+            if (p) atual.current.aoMudar({ valor: digitado || (preencher ? centavosParaCampo(p.valor_centavos) : ""), dataBase: p.data_base_mes ?? "" });
             return;
           }
-          const dataBase = s.data_base_mes ?? s.bases[0].data_base_mes;
-          atual.current.aoMudar({ dataBase, valor: preencher ? sugeridoDaBase(s, dataBase) : "" });
+          // com duas datas-base e nenhuma (ou as duas) com previsao, o servidor nao escolhe, e a tela tambem nao
+          const dataBase = s.data_base_mes ?? (s.bases.length === 1 ? s.bases[0].data_base_mes : "");
+          atual.current.aoMudar({ dataBase, valor: digitado || (preencher ? sugeridoDaBase(s, dataBase) : "") });
         })
-        .catch(() => { if (vivo) { setSug(null); zerar(); } });
+        .catch(() => { if (vivo) setSug(null); });
     }, 250);
     return () => { vivo = false; clearTimeout(t); };
   }, [contratoId, competencia, numero, ativo, tipo, preencher]);
+  // o digitado antes de a chave chegar passa a ser da que chegou
+  useEffect(() => { if (chave && !digitadoPara.current) digitadoPara.current = chave; }, [chave]);
   return sug;
 }
 
@@ -236,6 +205,8 @@ function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroValor, erro
   const centavos = valorComSinal(valor.valor);
   const daPlanilha = notaDoLido(lido, centavos);
   const calculado = calculadoDe(sug, valor);
+  // o calculado de uma data-base nao segue para a outra; o que a pessoa digitou, ou a planilha disse, fica
+  const daOutra = !!calculado && centavos === calculado.centavos && lido?.valor_centavos !== centavos;
   // #1078: o calculado fica ao lado, como dica; o campo so' o recebe pelo "Usar o calculado"
   const usar = calculado && centavos !== calculado.centavos && !desligado
     ? <> <button type="button" className="k-link" onClick={() => aoMudar({ ...valor, valor: centavosParaCampo(calculado.centavos), justificativa: "" })}>Usar o calculado</button></>
@@ -259,9 +230,10 @@ function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroValor, erro
             aoMudar={d => aoMudar({ ...valor, dataBase: d })} aoDigitar={t => aoMudar({ ...valor, dataBase: competenciaDaTela(t), incompleta: t !== "" && !competenciaDaTela(t) })} />
         )}
         {sug.bases.length > 1 && (
-          <Campo rotulo="Data-base" variante="lista" ajuda="Alterar a data-base altera o valor calculado.">
+          <Campo rotulo="Data-base" variante="lista" erro={erroDataBase} ajuda="Alterar a data-base altera o valor calculado.">
             <select id="nm-data-base" value={valor.dataBase} disabled={desligado}
-              onChange={ev => aoMudar({ ...valor, dataBase: ev.target.value })}>
+              onChange={ev => aoMudar({ ...valor, dataBase: ev.target.value, ...(daOutra ? { valor: "", justificativa: "" } : {}) })}>
+              {!valor.dataBase && <option value="">Escolha…</option>}
               {sug.bases.map(b => <option key={b.data_base_mes} value={b.data_base_mes}>{rotuloBase(b)}</option>)}
             </select>
           </Campo>
@@ -282,11 +254,11 @@ function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroValor, erro
   );
 }
 /** #1078 (`medicao_planilhas._conferir_reajuste`): o reajuste digitado diferente do calculado da data-base pede a
- *  justificativa. Devolve o calculado quando pede; senao null. */
+ *  justificativa. Devolve o calculado quando pede; senao null. O zero e' "nao tem reajuste": nada se registra. */
 function justificativaDoReajuste(sug: SugestaoReajuste | null, valor: Reajuste): number | null {
   const centavos = valorComSinal(valor.valor);
   const b = sug?.bases.find(x => x.data_base_mes === valor.dataBase);
-  return centavos !== null && b?.valor_centavos != null && centavos !== b.valor_centavos ? b.valor_centavos : null;
+  return centavos && b?.valor_centavos != null && centavos !== b.valor_centavos ? b.valor_centavos : null;
 }
 /** "1.234,56" ou "-1.234,56" -> centavos com sinal; vazio -> null. */
 function valorComSinal(t: string): number | null {
@@ -341,7 +313,9 @@ function CartaoSaldo({ tipo, numero, acumulado, saldo, pedido, reajuste, carrega
 }
 
 function CartaoContrato({ contratoId, cab, anterior, projeto, bases, carregando, idTitulo = "nm-t-contrato" }: {
-  contratoId: number; cab: Cabecalho | null; anterior: Anterior | null; projeto: boolean; bases: BaseSugerida[]; carregando: boolean;
+  contratoId: number; cab: Cabecalho | null; projeto: boolean; bases: BaseSugerida[]; carregando: boolean;
+  /** `null`: o servidor disse que nao ha' anterior; `undefined`: ainda nao se sabe (lendo, ou a leitura falhou) */
+  anterior: Anterior | null | undefined;
   /** o espelho direto, montado ao lado do formulario da planilha, tem o seu */
   idTitulo?: string;
 }) {
@@ -372,7 +346,7 @@ function CartaoContrato({ contratoId, cab, anterior, projeto, bases, carregando,
               </dd>
               {per(anterior) && <dd className="k-pares__valor"><span className="k-apoio k-apoio--pequeno k-num">{per(anterior)}</span></dd>}
             </>
-          ) : <dd className="k-pares__valor">Primeira medição desta obra</dd>}
+          ) : <dd className="k-pares__valor">{anterior === null ? `Primeira medição${projeto ? " de Projeto" : ""} desta obra` : <Traco />}</dd>}
         </div>
         {bases.length > 0 && (
           <div className="k-pares__par">
@@ -403,6 +377,28 @@ function AvisoDaObra({ obra }: { obra: Conferencia["obra"] | undefined }) {
   return <Aviso tom="alerta" titulo={titulo} papel="status">{texto}</Aviso>;
 }
 
+// ------------------------------------------------------------------------------------------- o fim do registro
+
+/** O servidor respondeu ao registro. Com a pessoa ainda na Nova medicao, a pagina segue para a medicao (ou mostra a
+ *  recusa). Quem saiu enquanto gravava fica onde esta', com o que digita la': o fim, ou a recusa, vai na mensagem flutuante,
+ *  que espera ser lida. As duas devolvem se a pessoa ainda estava aqui. */
+function useFimDoRegistro(obra: string): { seguir: (destino: Rota, feito: string) => boolean; recusado: (erro: unknown, naoFeito: string) => boolean } {
+  const mostrar = useMensagem();
+  const naTela = useRef(false);
+  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
+  return {
+    seguir(destino, feito) {
+      if (naTela.current) ir(destino, { forcar: true });
+      else mostrar({ titulo: feito, texto: `${obra}.`, permanente: true, acao: { rotulo: destino.tela === "medicao" ? "Abrir a medição" : "Abrir a obra", aoClicar: () => ir(destino) } });
+      return naTela.current;
+    },
+    recusado(erro, naoFeito) {
+      if (!naTela.current) mostrar({ titulo: naoFeito, texto: `${obra}. ${mensagemDeErro(erro)}`, tom: "alerta", permanente: true });
+      return naTela.current;
+    },
+  };
+}
+
 // ------------------------------------------------------------------------------------------------ formulario
 
 type Erros = Partial<Record<"numero" | "competencia" | "periodo" | "valor" | "reajusteValor" | "reajusteDataBase" | "reajusteJust" | "oficio" | "planilha"
@@ -419,7 +415,6 @@ const EXTS_COMPLEMENTAR = ["pdf", "xlsx"];   // `api_medicoes.peca_validada`
 const MB = 1024 * 1024;
 const TETO_OFICIO = 10 * MB;       // `arquivos.TETO_BYTES`
 const TETO_PLANILHA = 25 * MB;     // `api_medicoes.TETO_PLANILHA`: a planilha em PDF
-const TETO_PLANILHA_XLSX = 40 * MB;   // `api_medicoes.TETO_PLANILHA_XLSX` (#1019): a .xlsx da obra grande, lida pelo leitor
 const TETO_REGISTRO = 44 * MB;
 const TETO_COMPLEMENTARES = 40 * MB;   // `api_medicoes.TETO_DOCUMENTOS_NA_ABERTURA`, somados     // `limites.TETO_MULTIPART` menos a folga do multipart (`assinados_envio.TETO_REGISTRO`)
 const SEM_MEMORIA = "Anexe a planilha em PDF ou uma versão sem as abas de memória.";
@@ -489,8 +484,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const topo = useRef<HTMLDivElement>(null);
   const muda = (p: Partial<Estado>) => setS(x => ({ ...x, ...p }));
   const envioNaObra = (cab.passos_medicao ?? [1]).includes(1);
+  // o nº do endereco e' de uma serie: trocado o Tipo, ele sai, com o mes que veio junto (a prevista dessa serie). O mes que
+  // veio sozinho e' o que a pessoa escolheu na Fila, e vale para qualquer Tipo
   const inicialNumero = trocouTipo ? undefined : inicial.numero;
-  const inicialComp = trocouTipo ? undefined : inicial.competencia;
+  const inicialComp = trocouTipo && inicial.numero !== undefined ? undefined : inicial.competencia;
 
   // a sugestao do tipo (e da competencia que veio da Fila ou da janela Iniciar processo)
   useEffect(() => {
@@ -528,19 +525,20 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   }, [contratoId, s.tipo, s.numero, s.competencia, s.inicio, s.fim]);
 
   // #951 (P01): o reajuste da mesma competencia acompanha a planilha/carta de execucao e a de projeto
-  const reajSug = useReajuste(contratoId, s.competencia, s.numero, !!sug, s.reajuste, r => muda({ reajuste: r }), s.tipo, false);
+  const reajSug = useReajuste(contratoId, s.competencia, s.numero, !!sug, s.reajuste, r => muda({ reajuste: r }), { tipo: s.tipo, preencher: false });
   const comReajuste = !!reajSug && (reajSug.bases.length > 0 || !!reajSug.data_base_digitavel);
   const lendo = !sug || sug.tipo !== s.tipo;
   const confDoNumero = conf && conf.chave === chave ? conf : null;
   const nOk = /^\d{1,3}$/.test(s.numero) && Number(s.numero) >= 1;
   const doSugerido = sug && String(sug.numero) === s.numero && sug.tipo === s.tipo;
-  const anterior = confDoNumero ? confDoNumero.anterior : doSugerido ? sug!.anterior : null;
+  const anterior = confDoNumero ? confDoNumero.anterior : doSugerido ? sug!.anterior : undefined;
   // #995: o acumulado da execucao depende da competencia (o projeto entra pela competencia): o da sugestao so' na dela
   const daSugestao = doSugerido && sug!.competencia === s.competencia;
   const acumulado = confDoNumero ? confDoNumero.acumulado_anterior_centavos : daSugestao ? sug!.acumulado_anterior_centavos : null;
   const saldo = confDoNumero ? confDoNumero.saldo_centavos : daSugestao ? sug!.saldo_centavos : null;
   const pedido = centavosDoTexto(s.valor);
-  const reajuste = comReajuste ? valorComSinal(s.reajuste.valor) : null;
+  // zero e' "nao tem": como o campo vazio, nao registra a medicao de reajuste
+  const reajuste = (comReajuste && valorComSinal(s.reajuste.valor)) || null;
   const comEnvio = envioNaObra && porta === "externo";
   const cartaOpcional = porta === "registrar";
   // #953 (Q4): no Protocolar a carta nao se anexa: o sistema a monta (ou, sem texto cadastrado, ela se anexa) no passo
@@ -572,30 +570,24 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const paraLer = [s.planilha, linhaReajuste ? s.reajusteXlsx : null].filter((f): f is File => !!f);
   const { leitura, lendo: lendoPlanilha } = useLeitura(contratoId, paraLer, s.numero, s.valor);
   const preenchido = useRef<{ valor: string; reajuste: string }>({ valor: "", reajuste: "" });
-  // sem planilha lida (o arquivo saiu, virou PDF, ou a leitura nova nao preencheu), o valor que o leitor pos sai do
-  // campo: o campo nao fica com o valor de um arquivo que ja' nao vale; o digitado pela pessoa fica
-  const semLeitura = !paraLer.some(f => EXT_LIDA.test(f.name));
+  // enquanto le a planilha nova, sem planilha lida (o arquivo saiu, virou PDF) ou com a leitura que nao preencheu, o valor
+  // que o leitor pos sai do campo: o campo nao fica com o valor de um arquivo que ja' nao vale
   useEffect(() => {
-    if (!leitura && !semLeitura) return;            // lendo: espera a leitura nova
     const p: Partial<Estado> = {};
-    const v = leitura?.medicao.valor_centavos ?? null;
-    if (s.valor === "" || s.valor === preenchido.current.valor) {
-      const t = v !== null && v > 0 ? digitosParaBrl(String(v)) : "";
-      preenchido.current.valor = t;
-      if (t !== s.valor) p.valor = t;
-    }
-    const rj = leitura?.reajuste.valor_centavos ?? null;
-    const atual = s.reajuste.valor;
-    // #1078: o calculado nao entra no campo; so' o lido da planilha (documento) preenche o que a pessoa nao digitou
-    if (comReajuste && (atual === "" || atual === preenchido.current.reajuste)) {
+    const seguir = (campo: "valor" | "reajuste", noCampo: string, lido: number | null | undefined): string => {
+      if (!acompanhaOArquivo(noCampo, preenchido.current[campo])) return noCampo;
       // zero nao preenche: "0,00" registraria uma medicao de reajuste de R$ 0
-      const doLeitor = preenchido.current.reajuste !== "" && atual === preenchido.current.reajuste;
-      const t = rj !== null && rj > 0 ? centavosParaCampo(rj) : doLeitor ? "" : atual;
-      preenchido.current.reajuste = rj !== null && rj > 0 ? t : "";
-      if (t !== atual) p.reajuste = { ...s.reajuste, valor: t };
+      return (preenchido.current[campo] = lido && lido > 0 ? centavosParaCampo(lido) : "");
+    };
+    const valor = seguir("valor", s.valor, leitura?.medicao.valor_centavos);
+    if (valor !== s.valor) p.valor = valor;
+    if (comReajuste) {
+      // #1078: o calculado nao entra no campo; so' o lido da planilha (documento) preenche o que a pessoa nao digitou
+      const rj = seguir("reajuste", s.reajuste.valor, leitura?.reajuste.valor_centavos);
+      if (rj !== s.reajuste.valor) p.reajuste = { ...s.reajuste, valor: rj };
     }
     if (Object.keys(p).length) muda(p);
-  }, [leitura, semLeitura, reajSug, comReajuste]);    // eslint-disable-line react-hooks/exhaustive-deps
+  }, [leitura, reajSug, comReajuste]);    // eslint-disable-line react-hooks/exhaustive-deps
   const notaValor = notaDoLido(leitura?.medicao, pedido);
   // #1019: a planilha nao lida pelo mesmo motivo nos dois valores avisa uma vez, no valor da medicao
   const mesmoMotivo = !!leitura && leitura.medicao.valor_centavos === null && leitura.reajuste.valor_centavos === null
@@ -688,12 +680,13 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     if (!COMP.test(s.competencia)) e.competencia = "Competência no formato MM/AAAA, ex.: 11/2026";
     if (!DATA.test(s.inicio) || !DATA.test(s.fim)) e.periodo = "Informe o início e o fim do período.";
     else if (s.inicio > s.fim) e.periodo = "O início do período é depois do fim.";
-    if (!pedido) e.valor = "Informe o valor solicitado.";
+    if (!pedido) e.valor = lendoPlanilha ? LENDO_AINDA : "Informe o valor solicitado.";
     // #953 (Q9): a planilha de reajuste vai com a medicao de reajuste; sem o valor, nao ha' com o que ir
     if (linhaReajuste && !medicaoDeReajuste && (s.reajusteXlsx || (linhaReajustePdf && s.reajustePdf))) {
       e.reajusteValor = "Informe o reajuste: a planilha de reajuste anexada vai com ele.";
     }
     if (reajuste !== null && s.reajuste.incompleta) e.reajusteDataBase = "Data-base no formato MM/AAAA, ex.: 04/2025";
+    if (medicaoDeReajuste && faltaDataBase(reajSug, s.reajuste)) e.reajusteDataBase = ESCOLHA_A_DATA_BASE;
     // #1078 (`medicao_planilhas._conferir_reajuste`): o valor diferente do calculado vai com a justificativa
     if (medicaoDeReajuste && justificativaDoReajuste(reajSug, s.reajuste) !== null
       && (s.reajuste.justificativa ?? "").trim().length < MIN_JUSTIFICATIVA_REAJUSTE) {
@@ -721,6 +714,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     const e = validar();
     const primeiro = ORDEM.find(([k]) => e[k]);
     if (primeiro) { document.getElementById(primeiro[1])?.focus(); return; }
+    if (coladoRecusado("nm-valor", "nm-reajuste")) return;
     const grande = Object.keys(grandes)[0];
     if (grande) { document.getElementById(`${grande === REAJUSTE_XLSX.chave ? REAJUSTE_XLSX.id : `nm-doc-${grande}`}-anexar`)?.focus(); return; }
     if (lendo) return;
@@ -729,8 +723,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     setConfirmando(true);
   }
 
+  const fim = useFimDoRegistro(cab.obra);
   async function gravar() {
     setRegistrando(true); setRecusa(null);
+    const nome = nomeDaNova(s.numero, s.tipo);
     const fd = new FormData();
     fd.append("numero", s.numero);
     fd.append("tipo", s.tipo);
@@ -762,8 +758,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       setProgresso(null);
       const r = await apiForm<Registrada>(`/api/contratos/${contratoId}/planilhas`, fd, setProgresso);
       aoSujar(null);
-      ir({ tela: "medicao", obra: contratoId, id: r.medicao_id }, { forcar: true });
+      fim.seguir({ tela: "medicao", obra: contratoId, id: r.medicao_id }, `${nome} registrada.`);
     } catch (err) {
+      if (!fim.recusado(err, `A ${nome} não foi registrada.`)) return;
       setRecusa(mensagemDeErro(err));
       setRegistrando(false);
       setProgresso(null);
@@ -783,6 +780,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     );
   }
 
+  // a confirmacao diz a data-base so' onde houve escolha
+  const baseEscolhida = (reajSug?.bases.length ?? 0) > 1 ? reajSug!.bases.find(b => b.data_base_mes === s.reajuste.dataBase) : undefined;
   const ultimo = (confDoNumero?.avisos.length ?? 0) - 1;
   const avisosPeriodo = !lendo && confDoNumero ? confDoNumero.avisos.map((a, i) => <Mensagem key={a} tipo="aviso">{`${a}.`.replace(/\.\.$/, ".")}{i === ultimo ? ` ${NAO_IMPEDE}` : ""}</Mensagem>) : [];
   const existe = confDoNumero?.numero_existente;
@@ -807,6 +806,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     : <>Registra também {efeitoReaj && <>{efeitoReaj}, e </>}o envio ao órgão{DATA.test(s.eData) && s.eData <= hojeLocal() ? ` em ${fmtDataPura(s.eData)}` : ""}{meioFrase};
       a medição é criada em <b>Análise do órgão</b>.</>;
   const desl = registrando;
+
+  const trocarEml = (f: File | null) => setS(x => ({ ...x, eEml: f, eData: acompanhaOArquivo(x.eData, x.eDataDoEml) ? "" : x.eData, eDataDoEml: "" }));
 
   const envio = (
     <div className="k-form__secao">
@@ -847,14 +848,15 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
                   const f = ev.currentTarget.files?.[0] ?? null;
                   ev.currentTarget.value = "";
                   if (!f) return;
-                  muda({ eEml: f });
-                  // a data do e-mail preenche a Data do envio vazia
-                  if (!s.eData) { const d = await dataDoEml(f); if (d) muda({ eData: d, eDataDoEml: d }); }
+                  trocarEml(f);
+                  // a data do e-mail preenche a Data do envio que a pessoa nao digitou
+                  const d = await dataDoEml(f);
+                  if (d) setS(x => (x.eEml === f && !x.eData ? { ...x, eData: d, eDataDoEml: d } : x));
                 }} />
               <span className="k-anexo__botao">Escolher arquivo</span>
               <span className="k-anexo__nome">{s.eEml ? `${s.eEml.name} · ${fmtTamanho(s.eEml.size)}` : "Nenhum arquivo escolhido"}</span>
             </label>
-            {s.eEml && <div className="k-campo__rodape"><button type="button" className="k-link k-link--perigo" disabled={desl} onClick={() => muda({ eEml: null })}>Remover</button></div>}
+            {s.eEml && <div className="k-campo__rodape"><button type="button" className="k-link k-link--perigo" disabled={desl} onClick={() => trocarEml(null)}>Remover</button></div>}
           </div>
         )}
       </div>
@@ -880,11 +882,17 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
         <div className="k-cartao__cabeca">
           <div className="k-cartao__titulos">
             <h2 className="k-titulo-bloco" id="nm-t-planilha">{PORTAS[porta].titulo}</h2>
-            {lendo && <p className="k-apoio" role="status">Lendo a sugestão…</p>}
+            {lendo && !erroSug && <p className="k-apoio" role="status">Lendo a sugestão…</p>}
           </div>
           <div className="k-cartao__acoes"><button type="button" className="k-link" disabled={desl} onClick={aoTrocar}>Trocar</button></div>
         </div>
         <div className="k-cartao__corpo">
+          {lendo && erroSug && (
+            <div className="k-form__conjunto">
+              <Falha titulo={`Não foi possível ler o nº e a competência da série de ${s.tipo === "projeto" ? "Projeto" : "Execução"}`}
+                detalhe="O que foi preenchido continua aqui." aoTentar={() => setVez(v => v + 1)}>{erroSug}</Falha>
+            </div>
+          )}
           <div className={`k-form__grade ${s.comNumeroOrgao ? "k-form__grade--4" : "k-form__grade--3"}`}>
             <Campo rotulo="Tipo" variante="lista">
               <select id="nm-tipo" value={s.tipo} disabled={desl}
@@ -980,7 +988,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
         </aside>
       </div>
       {confirmando && (
-        <JanelaConfirmar numero={s.numero} tipo={s.tipo} pedido={pedido} reajuste={reajuste} registrando={registrando} progresso={progresso}
+        <JanelaConfirmar numero={s.numero} tipo={s.tipo} competencia={s.competencia} pedido={pedido} reajuste={reajuste} dataBase={baseEscolhida ? rotuloBase(baseEscolhida) : null} registrando={registrando} progresso={progresso}
           envio={comEnvio ? `Enviada em ${fmtDataPura(s.eData)}${meioFrase}.` : null}
           protocolo={comEnvio && s.eProt.trim() ? s.eProt.trim() : null}
           vai={[...(oficio ? [[CARTA.rotulo, oficio.name] as [string, string]] : []), [PLANILHA.rotulo, s.planilha!.name],
@@ -992,28 +1000,32 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   );
 }
 
+/** O Enter que abriu a janela e continua apertado nao clica no botao em que o cursor nasce (Voltar): a pessoa le antes. */
+const semRepetir = (ev: KeyboardEvent) => { if (ev.repeat) ev.preventDefault(); };
+
 /** A confirmacao do Registrar (#952, sem motivo): os valores, o que vai e o que falta; "Confirmar" grava. */
-function JanelaConfirmar({ numero, tipo, pedido, reajuste, envio, protocolo, vai, falta, registrando, progresso, aoVoltar, aoConfirmar }: {
-  numero: string; tipo: TipoPlanilha; pedido: number | null; reajuste: number | null; envio: string | null;
+function JanelaConfirmar({ numero, tipo, competencia, pedido, reajuste, dataBase, envio, protocolo, vai, falta, registrando, progresso, aoVoltar, aoConfirmar }: {
+  numero: string; tipo: TipoPlanilha; competencia: string; pedido: number | null; reajuste: number | null; dataBase?: string | null; envio: string | null;
   /** #1078: o nº do protocolo ou o link do SIGA digitado no envio externo */
   protocolo?: string | null;
   vai: [string, string][]; falta: DocumentoDoCadastro[]; registrando: boolean; progresso?: ProgressoDoEnvio | null;
   aoVoltar: () => void; aoConfirmar: () => void;
 }) {
-  const nome = `${ord(numero)} medição${tipo === "projeto" ? " de Projeto" : ""}`;
+  const nome = nomeDaNova(numero, tipo);
   return (
     <Janela titulo={envio ? `Registrar a ${nome} e o envio externo?` : `Registrar a ${nome}?`} largura="media" aoFechar={() => { if (!registrando) aoVoltar(); }}
       pe={<>
-        <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoVoltar}>Voltar</button>
-        <button type="button" className="k-botao k-botao--cheio" data-foco-inicial aria-busy={registrando || undefined} aria-disabled={registrando || undefined}
+        <button type="button" className="k-botao k-botao--contorno" data-foco-inicial onKeyDown={semRepetir} disabled={registrando} onClick={aoVoltar}>Voltar</button>
+        <button type="button" className="k-botao k-botao--cheio" aria-busy={registrando || undefined} aria-disabled={registrando || undefined}
           onClick={() => { if (!registrando) aoConfirmar(); }}>{registrando ? "Registrando…" : "Confirmar"}</button>
       </>}>
       <div className="k-pilha k-pilha--4">
         {envio && <p className="k-texto">{envio}</p>}
         {registrando && <BarraDoEnvio progresso={progresso ?? null} arquivos={vai.length} depois="Arquivos enviados. Gravando a medição…" />}
         <dl className="k-total k-total--lista">
+          <div className="k-total__linha"><dt className="k-total__rotulo">Competência</dt><dd className="k-total__valor">{compLonga(competencia)}</dd></div>
           <div className="k-total__linha"><dt className="k-total__rotulo">Valor solicitado</dt><dd className="k-total__valor">{pedido ? brl(pedido) : "—"}</dd></div>
-          {reajuste ? <div className="k-total__linha"><dt className="k-total__rotulo">Reajuste</dt><dd className="k-total__valor">{brl(reajuste)}</dd></div> : null}
+          {reajuste ? <div className="k-total__linha"><dt className="k-total__rotulo">Reajuste{dataBase ? `, data-base ${dataBase}` : ""}</dt><dd className="k-total__valor">{brl(reajuste)}</dd></div> : null}
           {protocolo ? <div className="k-total__linha"><dt className="k-total__rotulo">Protocolo</dt><dd className="k-total__valor nm-confirma__nome">{protocolo}</dd></div> : null}
         </dl>
         <section aria-labelledby="nm-t-vai">
@@ -1091,7 +1103,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
   aoTitulo: (t: { titulo: string; complemento: string | null }) => void;
 }) {
   const [f, setF] = useState({ numero: "", competencia: "", inicio: "", fim: "", valores: {} as Record<string, string>, motivo: "" });
-  const [anterior, setAnterior] = useState<Anterior | null>(null);
+  const [anterior, setAnterior] = useState<Anterior | null>();
   const [lendo, setLendo] = useState(true);
   const [tentou, setTentou] = useState(false);
   const [ocupado, setOcupado] = useState<null | "conferir" | "gerar">(null);
@@ -1170,6 +1182,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
   }
 
   const semBoletim = previa?.medicoes.some(m => m.sem_boletim) ?? false;
+  const fim = useFimDoRegistro(cab.obra);
   async function gerar() {
     if (semBoletim && justificativa.trim().length < MIN_JUSTIFICATIVA_SEM_BOLETIM) {
       setErroJustificativa(`Informe a justificativa (ao menos ${MIN_JUSTIFICATIVA_SEM_BOLETIM} caracteres).`);
@@ -1180,14 +1193,20 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
     let r: { espelho_id: number };
     try {
       r = await api<{ espelho_id: number }>(`/api/contratos/${contratoId}/espelho`, { method: "POST",
-        body: JSON.stringify({ ...corpo(), ...(semBoletim ? { justificativa_sem_boletim: justificativa.trim() } : {}) }) });
-    } catch (e) { setRecusa(mensagemDeErro(e)); setPrevia(null); setOcupado(null); return; }
+        body: JSON.stringify({ ...corpo(), ...(previa?.conferido ? { conferido: previa.conferido } : {}), ...(semBoletim ? { justificativa_sem_boletim: justificativa.trim() } : {}) }) });
+    } catch (e) {
+      if (!fim.recusado(e, `O espelho da ${ord(f.numero)} medição não foi gerado.`)) return;
+      setRecusa(mensagemDeErro(e)); setPrevia(null); setOcupado(null);
+      // outra pessoa registrou esta medicao com a conferencia aberta: o nº aponta para ela
+      if (conferenciaMudou(e) && e.corpo.medicao_id) setExistente({ numero: f.numero, medicao_id: e.corpo.medicao_id });
+      return;
+    }
     // gravado: daqui em diante nada se repete (gerar de novo faria a versao 2); sem ler qual medicao, abre a obra
     aoSujar(null);
     const esp = await api<{ medicoes: { id: number; tipo: string }[] }>(`/api/espelhos/${r.espelho_id}`).catch(() => null);
     const destino = esp?.medicoes.find(m => m.tipo !== "reajuste") ?? esp?.medicoes[0];
-    if (destino) ir({ tela: "medicao", obra: contratoId, id: destino.id }, { forcar: true });
-    else ir({ tela: "obra", id: contratoId, aba: "medicoes" }, { forcar: true });
+    fim.seguir(destino ? { tela: "medicao", obra: contratoId, id: destino.id } : { tela: "obra", id: contratoId, aba: "medicoes" },
+      `Espelho da ${ord(f.numero)} medição gerado.`);
   }
 
   const total = previa ? previa.medicoes.reduce((t, m) => t + m.valor_centavos, 0) : 0;
@@ -1208,7 +1227,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
                 <div className="k-cartao__acoes"><button type="button" className="k-link" onClick={aoTrocar}>Trocar</button></div>
               </div>
               <div className="k-cartao__corpo">
-                <div className="k-form__grade k-form__grade--3">
+                <div className="k-form__grade k-form__grade--4">
                   <Campo rotulo="Nº da medição" variante="numero" erro={erros.numero}
                     aviso={jaTem ? <>A {ord(f.numero)} já existe nesta obra.{" "}
                       <Link className="k-link k-link--icone" para={{ tela: "medicao", obra: contratoId, id: jaTem.medicao_id }} ir={ir} target="_blank" rel="noopener"
@@ -1218,7 +1237,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
                   </Campo>
                   <CampoCompetenciaKit id="nm-e-competencia" valor={f.competencia} erro={erros.competencia}
                     aoMudar={c => { const [ini, fim] = c ? periodoSugerido(c, anterior?.periodo_fim) : ["", ""]; muda(c ? { competencia: c, inicio: ini, fim } : { competencia: "" }); }} />
-                  <div className="k-campo k-campo--data" data-estado={erros.periodo ? "erro" : undefined}>
+                  <div className="k-campo k-campo--data k-form__dobro" data-estado={erros.periodo ? "erro" : undefined}>
                     <span className="k-campo__rotulo" id="nm-e-r-periodo">Período</span>
                     <div className="k-campo__intervalo" role="group" aria-labelledby="nm-e-r-periodo">
                       <div className="k-campo__controle">
@@ -1266,9 +1285,9 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
       {previa && (
         <Janela titulo={`Espelho da ${ord(f.numero)} medição`} largura="larga" aoFechar={() => { if (!ocupado) setPrevia(null); }}
           pe={<>
-            <button type="button" className="k-botao k-botao--contorno" disabled={!!ocupado} onClick={() => setPrevia(null)}>Voltar</button>
+            <button type="button" className="k-botao k-botao--contorno" data-foco-inicial onKeyDown={semRepetir} disabled={!!ocupado} onClick={() => setPrevia(null)}>Voltar</button>
             {jaExiste.length === 0 && (
-              <button type="button" className="k-botao k-botao--cheio" data-foco-inicial aria-busy={ocupado === "gerar" || undefined}
+              <button type="button" className="k-botao k-botao--cheio" aria-busy={ocupado === "gerar" || undefined}
                 aria-disabled={ocupado === "gerar" || undefined} onClick={() => { if (!ocupado) void gerar(); }}>
                 {ocupado === "gerar" ? "Gerando…" : "Gerar espelho e abrir a medição"}
               </button>
@@ -1282,6 +1301,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
               </Aviso>
             )}
             <dl className="k-total k-total--lista">
+              <div className="k-total__linha"><dt className="k-total__rotulo">Competência</dt><dd className="k-total__valor">{compLonga(f.competencia)}</dd></div>
               <div className="k-total__linha"><dt className="k-total__rotulo">Período no espelho</dt><dd className="k-total__valor">{previa.periodo}</dd></div>
               {previa.medicoes.map(m => (
                 <div className="k-total__linha" key={m.tipo}>
@@ -1315,32 +1335,47 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
   contratoId: number; cab: Cabecalho; inicial: { numero?: string; competencia?: string; tipo?: TipoManual };
   aoSujar: (texto: string | null) => void; aoCancelar: () => void; aoTitulo: (t: { titulo: string; complemento: string | null }) => void;
 }) {
-  const [tipo, setTipo] = useState<TipoManual>(inicial.tipo ?? "execucao");
+  // sem o nº nem a serie no endereco, o Tipo e' o da ultima medicao da obra (#567), ate' a pessoa escolher outro
+  const [escolhido, setTipo] = useState<TipoManual | null>(inicial.tipo ?? (inicial.numero ? "execucao" : null));
+  const [sugerido, setSugerido] = useState<TipoManual>("execucao");
+  const tipo = escolhido ?? sugerido;
   const [numero, setNumero] = useState(inicial.numero ?? "");
   const [competencia, setCompetencia] = useState(inicial.competencia ?? "");
   const [reaj, setReaj] = useState<Reajuste>({ valor: "", dataBase: "" });
-  const [erros, setErros] = useState<{ numero?: string; competencia?: string; valor?: string }>({});
+  const [erros, setErros] = useState<{ numero?: string; competencia?: string; valor?: string; dataBase?: string }>({});
   const [registrando, setRegistrando] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
-  const [anterior, setAnterior] = useState<Anterior | null>(null);
+  const [anterior, setAnterior] = useState<Anterior | null>();
   const [lendo, setLendo] = useState(true);
-  // o nº e a competencia sugeridos (a mesma conta da planilha e carta) quando nada veio da janela
+  // o nº e a competencia sugeridos (a mesma conta da planilha e carta) acompanham a serie ate' a pessoa digitar por cima; o
+  // nº do endereco vale na serie dele
+  const serie = escolhido === null ? null : escolhido === "projeto" ? "projeto" : "execucao";
+  const doEndereco = serie === (inicial.tipo === "projeto" ? "projeto" : "execucao") ? inicial.numero : undefined;
+  const posto = useRef({ numero, competencia });
   useEffect(() => {
     let vivo = true;
-    const serie = tipo === "projeto" ? "projeto" : "execucao";
+    const por = (novo: { numero: string; competencia: string }) => {
+      const antes = posto.current;
+      posto.current = novo;
+      setNumero(n => (acompanhaOArquivo(n, antes.numero) ? novo.numero : n));
+      setCompetencia(c => (acompanhaOArquivo(c, antes.competencia) ? novo.competencia : c));
+    };
     setLendo(true);
-    api<Sugestao>(`/api/contratos/${contratoId}/planilhas/sugestao?tipo=${serie}`)
+    setAnterior(undefined);
+    por({ numero: doEndereco ?? "", competencia: posto.current.competencia });      // o nº da outra serie sai na hora
+    api<Sugestao>(`/api/contratos/${contratoId}/planilhas/sugestao${serie ? `?tipo=${serie}` : ""}`)
       .then(r => {
         if (!vivo) return;
         setAnterior(r.anterior);
-        if (!inicial.numero) setNumero(n => n || String(r.numero));
-        if (!inicial.competencia) setCompetencia(c => c || r.competencia);
+        if (serie === null) setSugerido(r.tipo);
+        por({ numero: doEndereco ?? String(r.numero), competencia: inicial.competencia ?? r.competencia });
       })
       .catch(() => { /* sem sugestao, a pessoa digita */ })
       .finally(() => { if (vivo) setLendo(false); });
     return () => { vivo = false; };
-  }, [contratoId, tipo, inicial.numero, inicial.competencia]);
-  const sug = useReajuste(contratoId, competencia, numero, tipo === "reajuste", reaj, setReaj);
+  }, [contratoId, serie, doEndereco, inicial.competencia]);
+  const sug = useReajuste(contratoId, competencia, numero, tipo === "reajuste", reaj, setReaj, { chegando: lendo });
+  const calculado = calculadoDe(sug, reaj);
   const nOk = /^\d{1,3}$/.test(numero) && Number(numero) >= 1;
   const tp = tipo === "projeto" ? " de Projeto" : tipo === "reajuste" ? " de reajuste" : "";
   useEffect(() => {
@@ -1349,23 +1384,30 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
   }, [nOk, numero, tp, competencia, aoTitulo]);
   useEffect(() => { aoSujar(reaj.valor && tipo === "reajuste" ? "O valor digitado não será guardado." : null); }, [reaj.valor, tipo, aoSujar]);
 
+  const fim = useFimDoRegistro(cab.obra);
   async function registrar() {
     const e: typeof erros = {};
     if (!nOk) e.numero = "Informe o nº da medição (de 1 a 999).";
     if (!COMP.test(competencia)) e.competencia = "Competência no formato MM/AAAA, ex.: 11/2026";
     if (tipo === "reajuste" && !reaj.valor) e.valor = "Informe o valor do reajuste.";
+    if (tipo === "reajuste" && faltaDataBase(sug, reaj)) e.dataBase = ESCOLHA_A_DATA_BASE;
     setErros(e);
     if (e.numero) { document.getElementById("nm-m-numero")?.focus(); return; }
     if (e.competencia) { document.getElementById("nm-m-competencia")?.focus(); return; }
     if (e.valor) { document.getElementById("nm-reajuste")?.focus(); return; }
+    if (coladoRecusado("nm-reajuste")) return;
+    if (e.dataBase) { document.getElementById("nm-data-base")?.focus(); return; }
     setRegistrando(true); setRecusa(null);
     const corpo: Record<string, unknown> = { numero: Number(numero), tipo, competencia };
     if (tipo === "reajuste") { corpo.valor = reaj.valor; if (reaj.dataBase) corpo.data_base_mes = reaj.dataBase; }
     try {
       const r = await api<{ id: number }>(`/api/contratos/${contratoId}/medicoes`, { method: "POST", body: JSON.stringify(corpo) });
       aoSujar(null);
-      ir({ tela: "medicao", obra: contratoId, id: r.id }, { forcar: true });
-    } catch (err) { setRecusa(mensagemDeErro(err)); setRegistrando(false); }
+      fim.seguir({ tela: "medicao", obra: contratoId, id: r.id }, `${nomeDaNova(numero, tipo)} registrada.`);
+    } catch (err) {
+      if (!fim.recusado(err, `A ${nomeDaNova(numero, tipo)} não foi registrada.`)) return;
+      setRecusa(mensagemDeErro(err)); setRegistrando(false);
+    }
   }
 
   return (
@@ -1395,14 +1437,15 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
                 {tipo === "reajuste" && (
                   <div className="k-form__grade k-form__grade--2">
                     {sug && sug.bases.length > 0 && (
-                      <Campo rotulo="Data-base" variante="lista">
+                      <Campo rotulo="Data-base" variante="lista" erro={erros.dataBase}>
                         <select id="nm-data-base" value={reaj.dataBase}
-                          onChange={ev => { const d = ev.target.value; setReaj({ dataBase: d, valor: sugeridoDaBase(sug, d) }); }}>
+                          onChange={ev => { const d = ev.target.value; setReaj({ dataBase: d, valor: acompanhaOArquivo(reaj.valor, sugeridoDaBase(sug, reaj.dataBase)) ? sugeridoDaBase(sug, d) : reaj.valor }); }}>
+                          {!reaj.dataBase && <option value="">Escolha…</option>}
                           {sug.bases.map(b => <option key={b.data_base_mes} value={b.data_base_mes}>{rotuloBase(b)}</option>)}
                         </select>
                       </Campo>
                     )}
-                    <Campo rotulo="Valor" variante="reais" prefixo="R$" erro={erros.valor} ajuda={erros.valor ? undefined : "Aceita valor negativo, quando o índice cai."}>
+                    <Campo rotulo="Valor" variante="reais" prefixo="R$" erro={erros.valor} ajuda={erros.valor ? undefined : calculado && calculado.centavos !== valorComSinal(reaj.valor) ? calculado.texto : "Aceita valor negativo, quando o índice cai."}>
                       <CampoValor id="nm-reajuste" name="reajuste" value={reaj.valor} comSinal onChange={v => setReaj({ ...reaj, valor: v })} />
                     </Campo>
                   </div>
@@ -1414,7 +1457,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
         {nOk && <p className="k-texto nm-o-rodape nm-efeito"><IconeKit nome="info" className="k-icone--16 nm-efeito__icone" /> Cria a <b>{ord(numero)} medição{tp}</b> como prevista; as notas e o protocolo entram na página dela.</p>}
         <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
           <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoCancelar}>Cancelar</button>
-          <button type="submit" className="k-botao k-botao--cheio" aria-busy={registrando || undefined} aria-disabled={registrando || undefined}>
+          <button type="submit" className="k-botao k-botao--cheio" disabled={lendo} aria-busy={registrando || undefined} aria-disabled={registrando || undefined}>
             {registrando ? "Registrando…" : "Registrar e abrir a medição"}
           </button>
         </div>
@@ -1488,7 +1531,7 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
   const sair = () => { const d = destinoDaSaida(contratoId, origem); ir(d.rota, d.busca && Object.keys(d.busca).length ? { busca: d.busca } : {}); };
   const cancelar = () => (sujo ? setDescartar(true) : sair());
   const consorcio = cab && cab.percentual_lotufo_bp < 10000 ? (
-    <Dica texto={`Participação da Lotufo no consórcio: ${(cab.percentual_lotufo_bp / 100).toLocaleString("pt-BR")}%`} posicao="baixo" alinhar="inicio">
+    <Dica texto={`Participação da Lotufo no consórcio: ${(cab.percentual_lotufo_bp / 100).toLocaleString("pt-BR")}%`} posicao="baixo" alinhar="fim">
       <span className="k-selo k-selo--neutro" tabIndex={0}>Consórcio · valores integrais</span>
     </Dica>
   ) : null;
@@ -1529,7 +1572,7 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
         {!porta && <EscolhaDaPorta portas={portas} aoEscolher={escolher} />}
         {portaPlanilha && (
           <div hidden={porta !== portaPlanilha}>
-            <FormularioPlanilha contratoId={contratoId} cab={cab} tipoInicial={tipo || (numero || competencia ? "execucao" : undefined)} inicial={inicial}
+            <FormularioPlanilha contratoId={contratoId} cab={cab} tipoInicial={tipo || (numero ? "execucao" : undefined)} inicial={inicial}
               porta={portaPlanilha} visivel={porta === portaPlanilha} aoTrocar={() => escolher(null)}
               aoSujar={setSujoPlanilha} aoCancelar={cancelar} aoTitulo={setTitulo} />
           </div>

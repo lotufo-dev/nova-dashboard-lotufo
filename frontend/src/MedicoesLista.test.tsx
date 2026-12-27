@@ -329,7 +329,17 @@ describe("Medições: a janela Nova medição (#925)", () => {
     fireEvent.click(within(lista).getByRole("option", { name: /Sede Alfa/ }));
     expect(within(janela).queryByRole("status")).toBeNull();
     fireEvent.click(continuar);
-    expect(window.location.pathname).toBe("/obras/1/medicoes/nova");
+    // a competencia que a lista mostra ("nov/26 não iniciada"), a mesma do "Iniciar medição" da Fila
+    expect(window.location.pathname + window.location.search).toBe("/obras/1/medicoes/nova?competencia=2026-11");
+  });
+
+  it("a obra que já mediu a competência da lista abre sem ela: a página sugere a seguinte", async () => {
+    await abrir();
+    fireEvent.click(screen.getByRole("button", { name: "Nova medição" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Nova medição" }));
+    fireEvent.click(await janela.findByRole("option", { name: /Rodovia Gama/ }));
+    fireEvent.click(janela.getByRole("button", { name: "Continuar" }));
+    expect(window.location.pathname + window.location.search).toBe("/obras/12/medicoes/nova");
   });
 
   it("só continua com uma obra visível e não recupera uma escolha que saiu da busca", async () => {

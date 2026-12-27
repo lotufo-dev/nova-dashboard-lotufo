@@ -551,6 +551,25 @@ def test_lista_nao_iniciada_so_a_obra_ativa_com_fluxo_e_sem_medicao_que_conte(co
     assert r["numeros"]["abertas"] == sum(len(g["linhas"]) for g in r["grupos"]) == sum(r["numeros"]["com"].values())
 
 
+def test_pagina_da_obra_diz_nao_iniciada_pela_mesma_conta_da_fila(conn, cenario):
+    """A obra que ja' mediu Projeto na competencia em trabalho esta' iniciada nela; a so' com prevista, nao."""
+    from app import ficha_obra
+    c = conn
+    sinfra = c.execute("SELECT orgao_id FROM contratos WHERE id=?", (cenario["a"],)).fetchone()[0]
+    so_projeto, so_prevista = _obra(c, "Obra Projeto", sinfra), _obra(c, "Obra Prevista", sinfra)
+    _medicao(c, so_projeto, 1, "planilha_enviada", tipo="projeto", pedido=5001, planilha_enviada_em="2026-11-16")
+    _medicao(c, so_prevista, 1, "prevista")
+    baixada = _obra(c, "Obra Baixa", sinfra)
+    c.execute("UPDATE medicoes SET baixa_em='2026-11-16', baixa_motivo='não mediu no mês' WHERE id=?",
+              (_medicao(c, baixada, 1, "prevista", tipo="reajuste"),))
+    _obra(c, "Obra Encerrando", sinfra, encerramento_iniciado_em="2026-10-01")
+    c.commit()
+    na_fila = {x["contrato_id"] for g in fila_medicoes.lista(c, HOJE)["grupos"] for x in g["linhas"] if x["medicao_id"] is None}
+    na_obra = {r[0]: ficha_obra.da_obra(c, r[0], HOJE)["a_iniciar"] for r in c.execute("SELECT id FROM contratos").fetchall()}
+    assert {cid for cid, comp in na_obra.items() if comp} == na_fila
+    assert (na_obra[so_projeto], na_obra[so_prevista]) == (None, MES)
+
+
 def test_rota_da_lista(client_admin):
     r = client_admin.get("/api/medicoes/lista")
     assert r.status_code == 200, r.text

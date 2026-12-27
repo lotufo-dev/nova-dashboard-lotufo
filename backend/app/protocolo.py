@@ -19,7 +19,7 @@ from html import escape
 from app import nome_obra
 from app import (ac_da_carta, arquivos, assinatura, auditoria, carta, cadastro_arquivos, checklist, correio, db,
                  documentos, envio_reserva, espelhos, frc, leitura_pdf, medicoes, oficios, pdfs, tempo)
-from app import ancoras_docusign, conferencia_cartas, destinatarios, html_email, reajuste, siga
+from app import ancoras_docusign, conferencia_cartas, destinatarios, html_email, medicao_planilhas, reajuste, siga
 
 TIPOS_PECA = cadastro_arquivos.TIPOS_PECA
 ROTULO_NATUREZA = {"execucao": "Medição", "projeto": "Projeto", "reajuste": "Reajuste"}
@@ -193,6 +193,11 @@ def _medicoes(conn, protocolo_id: int) -> list[dict]:
 
 
 def _periodo(conn, m: dict) -> str:
+    """O periodo da medicao, que o boletim assinado e o resumo dela tambem dizem; sem ele, o do espelho; senao, o mes.
+    Pela medicao a carta sai certa mesmo com o espelho so' do ultimo mes, que depois da nota nao se gera mais."""
+    if da_medicao := medicao_planilhas.periodos(conn, [m["id"]]).get(m["id"]):
+        ini, fim = (datetime.date.fromisoformat(d) for d in da_medicao)
+        return f"{ini:%d/%m/%Y} a {fim:%d/%m/%Y}"
     e = conn.execute(
         "SELECT e.periodo_inicio, e.periodo_fim FROM espelho_medicoes em JOIN espelhos e ON e.id=em.espelho_id "
         "WHERE em.medicao_id=? AND e.situacao='vigente' ORDER BY e.versao DESC LIMIT 1", (m["id"],)).fetchone()

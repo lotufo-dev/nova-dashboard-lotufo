@@ -270,7 +270,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "medicao.anexo_fora": "Planilha ou carta anexada depois do passo",
   "medicao.carta_montada": "Carta da medição montada", "medicao.carta_assinada": "Carta assinada da medição anexada",
   "medicao.carta_pronta": "Carta pronta da medição anexada",
-  "medicao.espelho_fora": "Espelho feito por fora registrado", "medicao.espelho_fora_arquivo": "PDF do espelho feito por fora anexado",
+  "medicao.espelho_fora": "Espelho feito por fora registrado", "medicao.espelho_fora_arquivo": "PDF do espelho feito por fora anexado ou trocado",
   "medicao.resposta_classificada": "Resposta do órgão classificada",
   "medicao.pedido_respondido_fora": "Pedido do órgão respondido por fora", "medicao.pedido_reaberto": "Pedido do órgão reaberto",
   "medicao.resposta_pedido_anexo": "Anexo da resposta ao pedido do órgão", "medicao.resposta_pedido_anexo_tirado": "Anexo da resposta ao pedido do órgão retirado",

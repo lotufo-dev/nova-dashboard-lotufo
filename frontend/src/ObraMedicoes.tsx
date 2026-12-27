@@ -19,6 +19,8 @@ import { fmtDataPura, fmtMesAno, hojeLocal } from "./tempo";
 type Props = {
   c: Cabecalho; contratoId: number; podeEditar: boolean; medicoes: Medicao[] | null | undefined; tentarMedicoes: TentarBloco;
   andamento: LinhaAndamentoObra[] | null | undefined; busca: Busca; versao: number; ir: Ir;
+  /** a competencia em que a obra esta' "não iniciada" (`Ficha.a_iniciar`): "Nova medição" abre nela, como o cartao ao lado */
+  aIniciar?: string | null;
 };
 
 const RECENTES = 6;
@@ -58,7 +60,7 @@ function selosDaLinha(m: Medicao): [tom: "ruim" | "alerta", texto: string][] {
   return s;
 }
 
-function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, tentarMedicoes, andamento, busca, versao, ir }: Props) {
+function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, tentarMedicoes, andamento, busca, versao, ir, aIniciar }: Props) {
   const frescor = useBloco<Frescor>("/api/rm/status", versao).dados;
   const custoLido = useBloco<CustoObra>(`/api/contratos/${contratoId}/custo`, versao).dados;
   const csv = useBaixar();
@@ -75,7 +77,8 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, tentarMedicoes, a
   const acoes = (
     <>
       {podeEditar && !encerrada && !c.sem_fluxo_medicao && (
-        <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "nova-medicao", obra: contratoId }} ir={ir}>
+        <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "nova-medicao", obra: contratoId }}
+          busca={aIniciar ? { competencia: aIniciar } : undefined} ir={ir}>
           <IconeKit nome="somar" className="k-icone--16" />Nova medição
         </Link>
       )}

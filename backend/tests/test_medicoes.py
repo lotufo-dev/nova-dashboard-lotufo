@@ -1104,6 +1104,25 @@ def test_planilha_sem_reajuste_nao_cria_a_de_reajuste(conn, contrato_id):
     assert conn.execute("SELECT COUNT(*) FROM medicoes WHERE tipo='reajuste'").fetchone()[0] == 0
 
 
+def test_detalhe_diz_se_o_pedido_e_da_planilha_e_o_servidor_recusa_a_mesma_medicao(conn, contrato_id):
+    """O "Corrigir o valor solicitado" some da tela so' onde `definir_valor` recusaria: com versao da planilha/carta, ou
+    com o pedido que ja' foi no envio dela; na medicao lancada a' mao, continua."""
+    def lancar(numero, tipo, enviada=None):
+        return conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
+                            "valor_protocolado_origem, planilha_enviada_em) VALUES (?,?,?,'2026-07','nota_emitida',10001,'manual',?)",
+                            (contrato_id, numero, tipo, enviada)).lastrowid
+    com_versao, no_envio, a_mao = lancar(1, "execucao"), lancar(2, "reajuste", "2026-08-05"), lancar(3, "reajuste")
+    conn.execute("INSERT INTO medicao_planilhas (medicao_id, versao, valor_pedido_centavos, acumulado_anterior_centavos, "
+                 "origem) VALUES (?,1,10001,0,'manual')", (com_versao,))
+    conn.commit()
+    assert {i: medicoes.detalhe(conn, i)["pedido_da_planilha"] for i in (com_versao, no_envio, a_mao)} == {
+        com_versao: True, no_envio: True, a_mao: False}
+    for mid in (com_versao, no_envio):
+        with pytest.raises(ValueError, match="planilha/carta"):
+            medicoes.definir_valor(conn, 1, mid, "protocolado", 20002, "manual")
+    medicoes.definir_valor(conn, 1, a_mao, "protocolado", 20002, "manual")
+
+
 def test_envio_da_planilha_congela_o_pedido_do_reajuste_e_definir_valor_recusa(conn, contrato_id):
     """Issue #590: enviada a planilha/carta (aqui por fora), `definir_valor` recusa o pedido do reajuste de mesmo nº
     e competencia; o atestado (glosa) segue livre e a de reajuste continua prevista."""

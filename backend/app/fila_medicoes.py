@@ -343,6 +343,12 @@ def baixas_na(conn) -> set[tuple[int, str]]:
     return {(cid, comp) for _, cid, comp in _baixadas(conn) if comp}
 
 
+def a_iniciar(conn, competencia: str) -> set[int]:
+    """As obras "não iniciadas" na competencia (`medicoes.obras_a_iniciar`, sem as que so' tem medicao com baixa nela).
+    REGRA UNICA da linha "não iniciada" da Fila e do cartao da pagina da obra (`ficha_obra`)."""
+    return medicoes.obras_a_iniciar(conn, competencia) - {cid for cid, comp in baixas_na(conn) if comp == competencia}
+
+
 def ultimas_competencias(conn, antes: str) -> dict[int, str]:
     """{obra: a competencia da ultima medicao (execucao ou projeto, enviada) antes de `antes`}: o "última em" da obra
     nao iniciada na Fila e no Mes. A obra sem nenhuma fica de fora ("sem medições")."""
@@ -466,12 +472,11 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
                 if do_orgao and com_siga else {})
     for x in abertas:
         x["siga"] = siga_da_linha(posicoes, x["medicao_ids"]) if x["com_quem"] == "orgao" and com_siga else None
-    # a obra ativa sem medicao na competencia em trabalho: com a Lotufo, para iniciar (a medicao com baixa conta como
-    # existente: o `iniciar` do quadro nao a descarta)
+    # a obra ativa sem medicao na competencia em trabalho: com a Lotufo, para iniciar
     ultimas = ultimas_competencias(conn, em_trabalho)
-    com_baixa_na = baixas_na(conn)
+    sem_medicao = a_iniciar(conn, em_trabalho)
     for x in base["quadro"]:
-        if not x["iniciar"] or (x["contrato_id"], em_trabalho) in com_baixa_na:
+        if x["contrato_id"] not in sem_medicao:
             continue
         tem = passos_de({"contrato_id": x["contrato_id"], "tipo": "execucao", "estado": "prevista", "planilha_enviada_em": None})
         do_passo, barra = _barra_da_lista(tem, PASSO_NAO_INICIADA)

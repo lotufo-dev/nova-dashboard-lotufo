@@ -55,6 +55,13 @@ describe("itensMaisAcoes", () => {
     expect(itens[4].separadorAntes).toBeUndefined();
   });
 
+  it("o pedido que veio da planilha não se corrige à mão; no par, sobra a metade lançada à mão", () => {
+    const daPlanilha: Medicao = { ...base, tipo: "execucao", estado: "nota_emitida", congelada: 0, valor_protocolado_origem: "manual", protocolos: [], pedido_da_planilha: true };
+    const aMao: Medicao = { ...daPlanilha, id: 99, tipo: "reajuste", pedido_da_planilha: false };
+    expect(rotulos(ctx({ m: daPlanilha, grupo: [daPlanilha] }))).not.toContain("Corrigir o valor solicitado");
+    expect(rotulos(ctx({ m: daPlanilha, grupo: [daPlanilha, aMao] }))).toContain("Corrigir o valor solicitado");
+  });
+
   it("com a nota já enviada não há desistência", () => {
     expect(rotulos(ctx())).not.toContain("Registrar desistência");
   });

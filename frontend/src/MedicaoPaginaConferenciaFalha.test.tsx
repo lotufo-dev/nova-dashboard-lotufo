@@ -62,7 +62,7 @@ async function registrarRevisao() {
   fireEvent.change(form.querySelector("textarea")!, { target: { value: "Ajuste no item 3" } });
   const [oficio, planilha] = form.querySelectorAll<HTMLInputElement>("input[type='file']");
   fireEvent.change(oficio, { target: { files: [new File(["%PDF-1.4"], "o.pdf", { type: "application/pdf" })] } });
-  fireEvent.change(planilha, { target: { files: [new File(["PK"], "p.xlsx")] } });
+  fireEvent.change(planilha, { target: { files: [new File(["PK"], "p.pdf")] } });
   fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
 }
 

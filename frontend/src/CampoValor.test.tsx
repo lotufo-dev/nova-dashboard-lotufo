@@ -78,7 +78,8 @@ describe("CampoValor: cursor, zero, colar inválido e ajuda", () => {
   afterEach(cleanup);
 
   it("S1: com o cursor no início, o dígito entra no fim e o cursor volta ao fim", () => {
-    render(<Campo inicial="12,34" />);
+    render(<Campo />);
+    digitar("1234");
     campo().focus();
     campo().setSelectionRange(0, 0);
     editar("512,34", "insertText", "5");     // o 5 digitado antes do 1
@@ -191,7 +192,8 @@ describe("CampoValor: edição pelo tipo do evento", () => {
   });
 
   it("composição (IME): só o fim dela entra", () => {
-    render(<Campo inicial="1,23" />);
+    render(<Campo />);
+    digitar("123");
     fireEvent.input(campo(), { target: { value: "1,235" }, inputType: "insertCompositionText", data: "5", isComposing: true });
     expect(campo().value).toBe("1,23");
     fireEvent.compositionEnd(campo(), { data: "5" });
@@ -206,7 +208,8 @@ describe("CampoValor: edição pelo tipo do evento", () => {
     fireEvent.compositionEnd(campo(), { data: "7" });
     expect(campo().value).toBe("0,07");
     cleanup();
-    render(<Campo inicial="12,34" />);
+    render(<Campo />);
+    digitar("1234");
     campo().setSelectionRange(5, 5);
     fireEvent.compositionStart(campo(), { data: "" });
     fireEvent.compositionEnd(campo(), { data: "7" });
@@ -225,6 +228,81 @@ describe("CampoValor: edição pelo tipo do evento", () => {
     expect(campo().validity.valid).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
     expect(enviar).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("CampoValor: o valor que muda por fora do campo", () => {
+  afterEach(cleanup);
+  it("tira a recusa do que se colou antes; o sinal sozinho continua sem valer", () => {
+    function PorFora() {
+      const [v, setV] = useState("");
+      return <><label htmlFor="v">Valor</label><CampoValor id="v" name="v" value={v} comSinal onChange={setV} /><button type="button" onClick={() => setV("10,00")}>ler</button></>;
+    }
+    render(<PorFora />);
+    colar("8900000.00");
+    expect(campo().validity.customError).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "ler" }));
+    expect(campo().validity.customError).toBe(false);
+    editar("", "deleteContentBackward");
+    editar("-", "insertText", "-");
+    expect(campo().validity.customError).toBe(true);
+  });
+});
+
+describe("CampoValor: o valor que não foi digitado aqui se troca inteiro", () => {
+  afterEach(cleanup);
+  function ComPrevisto({ comSinal = false }: { comSinal?: boolean }) {
+    const [v, setV] = useState("23.456,78");
+    return <><label htmlFor="v">Valor</label><CampoValor id="v" name="v" value={v} comSinal={comSinal} autoFocus onChange={setV} />
+      <button type="button" onClick={() => setV("999,99")}>ler</button></>;
+  }
+  // o que o navegador faz com a tecla: o selecionado sai e o texto entra no lugar dele
+  const teclar = (texto: string) => {
+    for (const c of texto) {
+      const el = campo();
+      editar(el.value.slice(0, el.selectionStart!) + c + el.value.slice(el.selectionEnd!), "insertText", c);
+    }
+  };
+
+  it("com o cursor já no campo, 10.000,00 digitado por cima do previsto dá 10.000,00", () => {
+    render(<ComPrevisto />);
+    expect([campo().selectionStart, campo().selectionEnd]).toEqual([0, 9]);
+    teclar("1000000");
+    expect(campo().value).toBe("10.000,00");
+  });
+
+  it("vale também ao clicar no campo, depois da letra que não entra e quando o valor chega com o cursor nele", () => {
+    render(<ComPrevisto />);
+    campo().setSelectionRange(3, 3);
+    fireEvent.click(campo());
+    teclar("x5");
+    expect(campo().value).toBe("0,05");
+    fireEvent.click(screen.getByRole("button", { name: "ler" }));
+    expect([campo().selectionStart, campo().selectionEnd]).toEqual([0, 6]);
+    teclar("12");
+    expect(campo().value).toBe("0,12");
+    fireEvent.click(campo());                 // o digitado aqui nao se seleciona: o numero seguinte entra no fim
+    teclar("3");
+    expect(campo().value).toBe("1,23");
+  });
+
+  it("a seleção que o navegador desfez depois do clique não mistura os dois valores", () => {
+    render(<ComPrevisto />);
+    fireEvent.click(campo());
+    campo().setSelectionRange(3, 3);          // o clique num campo ja' selecionado deixa so' o cursor
+    teclar("1000000");
+    expect(campo().value).toBe("10.000,00");
+    cleanup();
+    render(<ComPrevisto comSinal />);
+    campo().setSelectionRange(9, 9);
+    teclar("-1000000");
+    expect(campo().value).toBe("-10.000,00");
+  });
+
+  it("o reajuste negativo: o sinal digitado por cima do previsto começa do zero", () => {
+    render(<ComPrevisto comSinal />);
+    teclar("-1000000");
+    expect(campo().value).toBe("-10.000,00");
   });
 });
 
