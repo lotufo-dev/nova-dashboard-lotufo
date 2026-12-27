@@ -65,6 +65,15 @@ def sem_quem_saiu(conn, contrato_id: int, *listas: list[str], menos=()) -> list[
     return [[x for x in lista if x.strip().lower() not in fora] for lista in listas]
 
 
+def sem_ser_fiscal(conn, c: dict) -> list[str]:
+    """Os enderecos que o cadastro sugere por outro motivo que nao o fiscal: os do orgao (protocolo e copias) e os extras
+    da obra."""
+    o = conn.execute("SELECT regras FROM orgaos WHERE id=?", (c["orgao_id"],)).fetchone()
+    regras = json.loads((o and o["regras"]) or "{}")
+    return [str(x) for k in ("protocolo_para", "protocolo_assinados_para", "protocolo_copia") for x in regras.get(k) or []] \
+        + _lista(c["destinatarios_extras"]) + _lista(c["copia_extras"])
+
+
 def _email_do_fiscal(conn, contrato_id: int, dia: datetime.date) -> str | None:
     f = carta.fiscal_vigente(conn, contrato_id, dia.isoformat())
     return (f["email"] or "").strip().lower() or None if f else None

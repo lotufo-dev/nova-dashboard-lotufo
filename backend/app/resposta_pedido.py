@@ -232,8 +232,10 @@ def previa(conn, medicao_id: int, resposta_id: int, escolhidos: list[str], remet
     r = _resposta(conn, medicao_id, resposta_id)
     ultimo = _ultimo_envio(conn, r["conversa_id"])
     anexos = _anexos(conn, medicao_id, resposta_id, escolhidos, hoje)
-    para, copia = destinatarios.sem_quem_saiu(conn, _contrato(conn, medicao_id)["id"],
-                                              *([str(x) for x in json.loads(ultimo[k] or "[]")] for k in ("para", "copia")))
+    c = _contrato(conn, medicao_id)
+    para, copia = destinatarios.sem_quem_saiu(
+        conn, c["id"], *([str(x) for x in json.loads(ultimo[k] or "[]")] for k in ("para", "copia")),
+        menos=destinatarios.sem_ser_fiscal(conn, c))
     if r["remetente"] and r["remetente"].lower() not in {x.lower() for x in para + copia}:
         para.append(r["remetente"].lower())
     if remetente:

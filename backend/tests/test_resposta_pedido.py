@@ -127,6 +127,28 @@ def test_resposta_ao_pedido_nao_vai_ao_fiscal_tirado_do_cadastro(api, tmp_path):
     assert _previa(cl, mid, rid)[0]["para"] == ["protocolo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"]
 
 
+@pytest.mark.parametrize("motivo", ["copia_da_obra", "extra_da_obra", "protocolo_do_orgao"])
+def test_resposta_ao_pedido_vai_a_quem_deixou_de_ser_fiscal_e_o_cadastro_sugere_por_outro_motivo(api, tmp_path, motivo):
+    """Quem era fiscal e passou a receber copia da obra saiu da lista de fiscais e continua no cadastro: a planilha e a nota
+    vao a ele, e a resposta ao pedido na mesma conversa tambem."""
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    antiga = "antiga@orgao-a.exemplo.com.br"
+    _sql("UPDATE envios SET para=?, copia=? WHERE conversa_id=?", json.dumps(["protocolo@orgao-a.exemplo.com.br"]),
+         json.dumps(["engenharia@lotufo.com", antiga]), CONVERSA)
+    assert _anexar(cl, mid, rid).status_code == 200
+    _sql("INSERT INTO contrato_fiscais (contrato_id, nome, email, desde, fora_do_cadastro_em) VALUES (?,?,?,?,?)",
+         cid, "Fiscal Antiga", antiga, "2026-01-01", "2026-11-10 10:00:00")
+    assert _previa(cl, mid, rid)[0]["copia"] == ["engenharia@lotufo.com"]
+    if motivo == "protocolo_do_orgao":
+        _sql("UPDATE orgaos SET regras=json_set(COALESCE(regras,'{}'), '$.protocolo_para', json(?)) "
+             "WHERE id=(SELECT orgao_id FROM contratos WHERE id=?)", json.dumps([antiga]), cid)
+    else:
+        coluna = {"copia_da_obra": "copia_extras", "extra_da_obra": "destinatarios_extras"}[motivo]
+        _sql(f"UPDATE contratos SET {coluna}=? WHERE id=?", json.dumps([antiga]), cid)
+    assert _previa(cl, mid, rid)[0]["copia"] == ["engenharia@lotufo.com", antiga]
+
+
 def test_so_o_pedido_de_documento_da_conversa_da_nota_se_responde_pelo_sistema(api, tmp_path):
     cl, cid, _ = api
     # na conversa da planilha, o pedido sai pelo complemento
