@@ -200,6 +200,20 @@ describe("Boletim no passo (issue #290, no kit)", () => {
     expect(screen.queryByRole("button", { name: "Registrar boletim" })).toBeNull();
   });
 
+  it("aprovado negativo no reajuste pedido positivo: o sinal fica no campo, a tela diz na hora o que fazer e nada é registrado", async () => {
+    abrir({ lido: false, fonte: null, avisos: [], campos: {} }, { ...M, tipo: "reajuste", valor_protocolado_centavos: 100001 });
+    await waitFor(() => expect(campo(/Nº no órgão/).disabled).toBe(false));
+    fireEvent.change(campo(/Nº no órgão/), { target: { value: "7" } });
+    fireEvent.change(campo(/Data do boletim/), { target: { value: "2026-08-10" } });
+    fireEvent.paste(campo(/Valor aprovado/), { clipboardData: { getData: () => "-1.000,01" } });
+    expect(campo(/Valor aprovado/).value).toBe("-1.000,01");
+    expect(screen.getByText(/aprovado com valor negativo não vira boletim, porque é descontado na nota da medição\. Gere o espelho/)).toBeTruthy();
+    expect(screen.queryByText(/A diferença é aceita\?/)).toBeNull();
+    registrar();
+    await waitFor(() => expect(document.activeElement).toBe(campo(/Valor aprovado/)));
+    expect(enviado()).toBeUndefined();
+  });
+
   it("tirar o PDF tira o que veio da leitura e mantém o que a pessoa digitou", async () => {
     const { container } = abrir(LIDA);
     await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));

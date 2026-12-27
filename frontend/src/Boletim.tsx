@@ -4,7 +4,7 @@ import { BarraDoEnvio, SEM_RESPOSTA_DO_ENVIO, useEnvioDeArquivo } from "./arquiv
 import CampoValor from "./CampoValor";
 import { brl, fmtTamanho } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
-import { EXCECOES, tituloMedicao } from "./medicao";
+import { APROVADO_NEGATIVO, descontaNaNota, EXCECOES, tituloMedicao } from "./medicao";
 import { brlCampo, type Agir } from "./MedicaoAtos";
 import { JanelaAncoras, type BaseJanela } from "./MedicaoJanelas";
 import {
@@ -46,10 +46,10 @@ export const MIN_MOTIVO_DIFERENCA = 10;     // medicoes.MIN_JUSTIFICATIVA_DIFERE
 /** Conta por caractere (code point), como o len() do servidor. */
 const tamanho = (t: string) => [...t.trim()].length;
 
-/** "12.345,67" -> 1234567 (centavos inteiros, sem ponto flutuante); vazio -> null. */
+/** "12.345,67" -> 1234567 (centavos inteiros, sem ponto flutuante), com o sinal do reajuste; vazio -> null. */
 function centavos(valor: string): number | null {
   const d = valor.replace(/\D/g, "");
-  return d ? Number(d) : null;
+  return d ? (valor.startsWith("-") ? -Number(d) : Number(d)) : null;
 }
 
 /** A diferenca em percentual do pedido, para a pergunta: "2,8%"; abaixo de 0,1%, com duas casas ("0,02%"). */
@@ -62,10 +62,7 @@ export function percentual(diferenca: number, pedido: number): string {
 /** O boletim vigente com o PDF (o ultimo registrado). */
 export const boletimVigente = (m: Medicao) => (m.boletins ?? []).filter(b => b.tem_arquivo).at(-1) ?? null;
 
-/** O reajuste de pedido negativo desconta na nota da medicao (#589): nao recebe boletim (o servidor tambem recusa), porque o
- *  aprovado nao tem sinal e o desconto viraria cobranca. */
-export const descontaNaNota = (m: Medicao) => m.tipo === "reajuste" && (m.valor_protocolado_centavos ?? 0) < 0;
-const SemBoletimPorDesconto = () => (
+export const SemBoletimPorDesconto = () => (
   <Aviso tom="info" linha>Reajuste negativo não recebe boletim, porque é descontado na nota da medição. Gere o espelho com a medição e o reajuste juntos.</Aviso>
 );
 
@@ -175,7 +172,8 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
     ...(lido.data !== undefined && data === lido.data ? ["data" as const] : []),
     ...(lido.valor !== undefined && aprovado === lido.valor ? ["valor" as const] : []),
   ]);
-  const menos = pedido !== null && aprovado !== null && aprovado < pedido ? pedido - aprovado : null;
+  const negativo = aprovado !== null && aprovado < 0;
+  const menos = pedido !== null && aprovado !== null && !negativo && aprovado < pedido ? pedido - aprovado : null;
   const aceitar = menos !== null && resposta === "sim";
 
   async function escolher(f: File | null) {
@@ -225,12 +223,12 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
     pdf: !arquivo ? "Arraste ou escolha o PDF do boletim." : undefined,
     numero: !numero.trim() ? "Informe o nº do boletim no órgão." : undefined,
     data: !data ? "Informe a data do boletim." : data > hoje ? "A data do boletim não pode ser futura." : undefined,
-    valor: aprovado === null ? "Informe o valor aprovado." : undefined,
+    valor: aprovado === null ? "Informe o valor aprovado." : negativo ? APROVADO_NEGATIVO : undefined,
     pergunta: menos !== null && !resposta ? "Responda se a diferença é aceita." : undefined,
     motivo: aceitar && tamanho(motivo) < MIN_MOTIVO_DIFERENCA
       ? `Escreva o motivo, com ${MIN_MOTIVO_DIFERENCA} caracteres ou mais.` : undefined,
   };
-  const mostra = (k: keyof typeof erros) => (tentou ? erros[k] : undefined);
+  const mostra = (k: keyof typeof erros) => (tentou || (k === "valor" && negativo) ? erros[k] : undefined);
   const faltaCampo = !!(erros.pdf || erros.numero || erros.data || erros.valor);
   // o pe' diz o que ainda falta responder antes de registrar
   const faltas = [erros.pergunta ? "se a diferença é aceita" : null, erros.motivo ? "o motivo da diferença aceita" : null]
@@ -351,7 +349,8 @@ function CamposBoletim({ f }: { f: FormBoletim }) {
             aria-invalid={f.mostra("data") ? true : undefined} aria-describedby={f.mostra("data") ? `${p}-data-erro` : undefined} />
         </Campo>
         <Campo rotulo="Valor aprovado" id={`${p}-valor`} obrigatorio lido={f.lidos.has("valor")} erro={f.mostra("valor")}>
-          <CampoValor id={`${p}-valor`} name="valor" className="k-campo__entrada k-num" value={f.valor} onChange={f.setValor} />
+          <CampoValor id={`${p}-valor`} name="valor" className="k-campo__entrada k-num" value={f.valor} onChange={f.setValor}
+            comSinal={f.m.tipo === "reajuste"} />
         </Campo>
         {!mtpar && (
           <Campo rotulo="Meio" id={`${p}-meio`} tipo="lista">
@@ -370,7 +369,7 @@ function CamposBoletim({ f }: { f: FormBoletim }) {
       <TotalVivo pedido={brl(f.pedido)} aprovado={f.aprovado === null ? <Traco /> : brl(f.aprovado)}
         diferenca={f.pedido === null || f.aprovado === null ? <Traco />
           : `${brl(f.aprovado - f.pedido)}${f.menos !== null && f.pedido ? ` (−${percentual(f.menos, f.pedido)})` : ""}`}
-        negativa={f.menos !== null} />
+        negativa={f.aprovado !== null && f.pedido !== null && f.aprovado < f.pedido} />
       {f.menos !== null && f.pedido !== null && <PerguntaDiferenca f={f} menos={f.menos} pedido={f.pedido} />}
       {f.envio.enviando && <BarraDoEnvio progresso={f.envio.progresso} arquivos={f.envio.arquivos.length} />}
       {f.erro && (

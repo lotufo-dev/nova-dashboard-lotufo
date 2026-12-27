@@ -134,6 +134,23 @@ describe("JanelaCorrigirValor", () => {
     expect(agir.mock.calls[0][1]).toBe("Valor solicitado corrigido.");
   });
 
+  it("no reajuste, o menos digitado fica no solicitado; no aprovado, a janela diz que ele é descontado na nota", async () => {
+    api.mockResolvedValue({});
+    const x: Medicao = { ...reajuste, valor_protocolado_origem: "manual" };
+    const colar = (rotulo: RegExp) => fireEvent.paste(screen.getByLabelText(rotulo), { clipboardData: { getData: () => "-1.000,01" } });
+    const { unmount } = render(<JanelaCorrigirValor {...props(agirQueGrava(), { m: x })} campo="protocolado" />);
+    colar(/^Valor solicitado/);
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir" }));
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(corpoEnviado()).toEqual({ campo: "protocolado", valor: "-1.000,01" });
+    unmount(); api.mockClear();
+    render(<JanelaCorrigirValor {...props(agirQueGrava(), { m: x })} campo="atestado" />);
+    colar(/^Valor aprovado/);
+    expect(screen.getByText(/não vira boletim, porque é descontado na nota da medição/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir" }));
+    expect(api).not.toHaveBeenCalled();
+  });
+
   it("o aprovado leva a data da aprovação quando preenchida", async () => {
     api.mockResolvedValue({});
     render(<JanelaCorrigirValor {...props(agirQueGrava(), { m: medicao })} campo="atestado" />);

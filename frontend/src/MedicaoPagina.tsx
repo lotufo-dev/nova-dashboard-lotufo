@@ -16,12 +16,12 @@ import RegistrarFora from "./RegistrarFora";
 import { PASSOS, passoDe as passoDoEstado, passoInicial, passosDa, situacaoDoPasso } from "./Passos";
 import PassoAnalise, { processoDa } from "./PassoAnalise";
 import PassoPagamento from "./PassoPagamento";
-import { descontaNaNota, JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, precisaAceite } from "./Boletim";
+import { JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, precisaAceite } from "./Boletim";
 import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDesmarcarFinal, JanelaFinal,
          JanelaLiberarEnvio, JanelaReajusteAtrasado, JanelaRecebimento, JanelaSemAOutra } from "./MedicaoJanelas";
 import { itensMaisAcoes } from "./medicaoMaisAcoes";
 import type { Usuario } from "./Login";
-import { DA_PLANILHA, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
+import { descontaNaNota, DA_PLANILHA, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
          type EspelhoResumo, type Evento, type MedicaoBase, type ParDaMedicao } from "./medicao";
 import type { Agir } from "./MedicaoAtos";
 import { ROTULO_ESTADO, type Medicao } from "./Medicoes";

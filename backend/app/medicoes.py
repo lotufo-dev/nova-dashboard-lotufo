@@ -554,14 +554,25 @@ def desconta_na_nota(m) -> bool:
 
 REAJUSTE_NEGATIVO_SEM_BOLETIM = ("Reajuste negativo não recebe boletim, porque é descontado na nota da medição. Gere o "
                                  "espelho com a medição e o reajuste juntos, sem o boletim dele")
+# o pedido foi positivo (indice provisorio) e o orgao aprovou negativo
+APROVADO_NEGATIVO_SEM_BOLETIM = ("Reajuste aprovado com valor negativo não vira boletim, porque é descontado na nota da "
+                                 "medição. Gere o espelho com a medição e o reajuste juntos, digitando o reajuste com o "
+                                 "sinal de menos")
+
+
+def conferir_sinal_do_aprovado(tipo: str, centavos: int) -> None:
+    """O valor digitado com menos nao e' erro de formato: a recusa diz o que fazer com ele."""
+    if centavos < 0:
+        raise ValueError(APROVADO_NEGATIVO_SEM_BOLETIM if tipo == "reajuste" else "O aprovado não aceita valor negativo")
 
 
 def boletim_pendente(conn, m, passos) -> bool:
     """Issue #753: a medicao que tem o passo do boletim sem a planilha/carta enviada (MT-PAR), seguiu sem o boletim e
     ainda espera a nota, o envio ou o pagamento. O passo nao trava; a pagina da medicao diz a pendencia. O reajuste
-    negativo nao recebe boletim, e por isso nao tem pendencia dele."""
+    negativo nao recebe boletim, e por isso nao tem pendencia dele; nem o que o espelho ja' descontou na nota."""
     return (PASSO_BOLETIM in passos and 1 not in passos and m["estado"] in ESTADOS_DEPOIS_DO_BOLETIM
-            and not desconta_na_nota(m) and modelo_do_boletim(conn, m["contrato_id"]) is not None and not tem_boletim(conn, m["id"]))
+            and not desconta_na_nota(m) and modelo_do_boletim(conn, m["contrato_id"]) is not None and not tem_boletim(conn, m["id"])
+            and not (m["tipo"] == "reajuste" and absorvida(conn, m["id"])))
 
 
 def diferenca(m) -> int | None:
@@ -1046,8 +1057,10 @@ def definir_valor(conn, usuario_id: int, medicao_id: int, campo: str, centavos: 
             raise ValueError(APROVADO_PELO_BOLETIM)
         # Issue #589: o pedido do reajuste aceita sinal; o aprovado digitado nao (o evento de atesto, migracao 039,
         # guarda so' valor sem sinal)
-        if campo == "atestado" and centavos < 0:
-            raise ValueError("O aprovado não aceita valor negativo")
+        if campo == "atestado":
+            if desconta_na_nota(m):
+                raise ValueError(REAJUSTE_NEGATIVO_SEM_BOLETIM)
+            conferir_sinal_do_aprovado(m["tipo"], centavos)
         conferir_sinal(m["tipo"], centavos)
         if campo == "protocolado":
             # issue #276 (revisor, rodada 2 da PR #580): o pedido nao entra por aqui numa 2a medicao de reajuste da

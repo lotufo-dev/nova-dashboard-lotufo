@@ -1617,6 +1617,20 @@ def test_reajuste_negativo_recusa_o_boletim_e_diz_que_desconta_na_nota(client_ad
     assert _registrar_boletim(client_admin, positivo, valor="1.000,01").status_code == 201
 
 
+def test_boletim_com_menos_diz_que_o_reajuste_desconta_na_nota_e_nao_culpa_a_virgula(client_admin):
+    """O pedido foi positivo (indice provisorio) e o orgao aprovou negativo."""
+    cid = _contrato(client_admin)
+    rea = _inserir_medicao(cid, 7, "reajuste", "planilha_enviada", 1_000_01)
+    exe = _inserir_medicao(cid, 7, "execucao", "planilha_enviada", 300_000_00)
+    for mid, frase in ((rea, "Reajuste aprovado com valor negativo não vira boletim"), (exe, "O aprovado não aceita valor negativo")):
+        for valor in ("-1.000,01", "−1.000,01"):
+            r = _registrar_boletim(client_admin, mid, valor=valor)
+            assert r.status_code == 422 and r.json()["detail"].startswith(frase), r.text
+        r = client_admin.put(f"/api/medicoes/{mid}/valor", json={"campo": "atestado", "valor": "-1.000,01"})
+        assert r.status_code == 422 and r.json()["detail"].startswith(frase), r.text
+        assert _atestos(mid) == []
+
+
 # --- a pagina aberta desde antes: o clique vale para o que a pessoa lia -----------------------------------------------
 
 def test_envio_por_fora_e_da_versao_que_a_tela_mostrava_e_a_revisao_do_meio_segue_por_enviar(client_admin):
@@ -2917,7 +2931,9 @@ def test_reajuste_aceita_valor_negativo_e_execucao_recusa(client_admin):
     assert r.status_code == 200, r.text
     assert client_admin.get(f"/api/medicoes/{rid}").json()["valor_protocolado_centavos"] == -1_234_57
     r = client_admin.put(f"/api/medicoes/{rid}/valor", json={"campo": "atestado", "valor": "-1,00"})
-    assert r.status_code == 422 and r.json()["detail"] == "O aprovado não aceita valor negativo"
+    assert r.status_code == 422 and r.json()["detail"].startswith("Reajuste negativo não recebe boletim")
+    r = client_admin.put(f"/api/medicoes/{rid}/valor", json={"campo": "atestado", "valor": "1.234,57"})
+    assert r.status_code == 422 and "descontado na nota da medição" in r.json()["detail"]
     for tipo, n in (("execucao", 1), ("projeto", 2)):
         mid = client_admin.post(f"/api/contratos/{cid}/medicoes",
                                 json={"numero": n, "tipo": tipo, "competencia": "2026-07"}).json()["id"]

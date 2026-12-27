@@ -1,13 +1,13 @@
 import { useEffect, useId, useState } from "react";
 import { api, apiForm, mensagemDeErro } from "./api";
 import { Baixar, BarraDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
-import { boletimVigente, CaixaBoletim, descontaNaNota, JanelaAceiteDiferenca, LinhaBoletim, LinhaDiferenca, precisaAceite, useAgirLocal } from "./Boletim";
+import { boletimVigente, CaixaBoletim, JanelaAceiteDiferenca, LinhaBoletim, LinhaDiferenca, precisaAceite, useAgirLocal } from "./Boletim";
 import CampoValor from "./CampoValor";
 import { digitosParaBrl, fmtTamanho } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { diasUteis } from "./listaMedicoes";
-import { EXCECOES } from "./medicao";
+import { descontaNaNota, EXCECOES } from "./medicao";
 import { JanelaAncoras } from "./MedicaoJanelas";
 import {
   Arquivo, Bloco, Botao, BotaoLink, CaixaForm, Campo, CampoRotulo, EsperaLeitura, FeitoEm, Grade, NaoFeito, Nota, Pares, Recusa, Rodape,

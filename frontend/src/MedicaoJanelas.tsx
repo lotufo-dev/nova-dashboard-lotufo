@@ -8,7 +8,7 @@ import CampoValor from "./CampoValor";
 import { contar } from "./formato";
 import type { Reserva } from "./LiberarEnvio";
 import { brlCampo, valorEditavel, type Agir } from "./MedicaoAtos";
-import type { Metade } from "./medicao";
+import { APROVADO_NEGATIVO, type Metade } from "./medicao";
 import { Arquivo, Botao, BotaoLink, Campo, Grade, MensagemCampo, Recusa, Soltar, Tirar } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
 import { recusaEm, useNaVista } from "./naVista";
@@ -84,13 +84,14 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
   const [tentou, setTentou] = useState(false);
   const valor = valores[alvo.id] ?? "";
   const aprovado = campo === "atestado";
-  const erroValor = tentou && !valor ? "Informe o valor." : undefined;
+  const negativo = aprovado && /^-.*\d/.test(valor);
+  const erroValor = negativo ? APROVADO_NEGATIVO : tentou && !valor ? "Informe o valor." : undefined;
 
   async function salvar() {
     setTentou(true);
     const entrada = document.getElementById(`${id}-valor`) as HTMLInputElement | null;
     // valor colado em formato que o servidor recusa: o campo segura o erro e nada e' gravado (CampoValor, C3)
-    if (!valor || entrada?.validity.customError) { entrada?.focus(); return; }
+    if (!valor || negativo || entrada?.validity.customError) { entrada?.focus(); return; }
     const ok = await agir(() => api(`/api/medicoes/${alvo.id}/valor`, {
       method: "PUT", body: JSON.stringify({
         campo, valor,
@@ -123,7 +124,7 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
         <Grade n={aprovado ? 2 : 1}>
           <Campo rotulo={rotuloValor} id={`${id}-valor`} obrigatorio erro={erroValor}
             ajuda={aprovado ? undefined : "Somente quando o valor não vier da planilha nem do espelho"}>
-            <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor}
+            <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} comSinal={alvo.tipo === "reajuste"}
               onChange={v => setValores(atual => ({ ...atual, [alvo.id]: v }))} />
           </Campo>
           {aprovado && (

@@ -861,7 +861,10 @@ def registrar_boletim(medicao_id: ID,
     diferenca. A origem (`aceito` ou `manual`) o servidor decide contra as leituras da capa que ele fez (#290)."""
     _medicao_existe(conn, medicao_id)
     try:
-        dados = {"valor_centavos": _centavos(valor), "data": data.isoformat(), "numero_orgao": numero_orgao,
+        tipo = conn.execute("SELECT tipo FROM medicoes WHERE id=?", (medicao_id,)).fetchone()[0]
+        centavos = _centavos(valor, com_sinal=True)
+        medicoes.conferir_sinal_do_aprovado(tipo, centavos)
+        dados = {"valor_centavos": centavos, "data": data.isoformat(), "numero_orgao": numero_orgao,
                  "meio": meio, "observacao": observacao}
         medicoes.conferir_boletim(conn, medicao_id, dados)      # recusa antes de gravar o PDF
     except ValueError as e:

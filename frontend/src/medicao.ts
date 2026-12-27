@@ -240,3 +240,10 @@ function competencia(aaaamm: string): string {
   const m = aaaamm.match(/^(\d{4})-(\d{2})/);
   return m ? `${m[2]}/${m[1]}` : aaaamm;
 }
+
+/** O reajuste de pedido negativo desconta na nota da medicao (#589): nao recebe boletim (o servidor tambem recusa), porque o
+ *  aprovado nao tem sinal e o desconto viraria cobranca. */
+export const descontaNaNota = (m: { tipo: string; valor_protocolado_centavos: number | null }) => m.tipo === "reajuste" && (m.valor_protocolado_centavos ?? 0) < 0;
+/** O pedido foi positivo e o orgao aprovou negativo: o servidor recusa com a mesma frase. */
+export const APROVADO_NEGATIVO = "Reajuste aprovado com valor negativo não vira boletim, porque é descontado na nota da medição. "
+  + "Gere o espelho com a medição e o reajuste juntos, digitando o reajuste com o sinal de menos.";

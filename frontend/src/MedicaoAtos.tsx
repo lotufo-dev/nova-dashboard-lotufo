@@ -4,7 +4,7 @@ import CampoValor from "./CampoValor";
 import ErroCampo from "./ErroCampo";
 import { api, apiForm } from "./api";
 import { Link } from "./Link";
-import { DA_PLANILHA, DO_ESPELHO, EXCECOES, type Metade } from "./medicao";
+import { DA_PLANILHA, descontaNaNota, DO_ESPELHO, EXCECOES, type Metade } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import Selo from "./Selo";
 import Falha from "./Falha";
@@ -37,7 +37,9 @@ export function valorEditavel(m: Medicao, campo: "protocolado" | "atestado", pod
     && !(campo === "protocolado" && m.valor_protocolado_origem === "espelho")
     && !(campo === "protocolado" && m.congelada === 1 && m.valor_protocolado_centavos !== null)
     // #284: com boletim do orgao registrado, o aprovado so' muda por boletim novo (o servidor recusa a edicao)
-    && !(campo === "atestado" && (m.boletins ?? []).some(b => b.tem_arquivo));
+    && !(campo === "atestado" && (m.boletins ?? []).some(b => b.tem_arquivo))
+    // o reajuste de pedido negativo desconta na nota da medicao: nao tem aprovado proprio (o servidor recusa)
+    && !(campo === "atestado" && descontaNaNota(m));
 }
 
 // `erro`: a recusa do servidor aparece DENTRO do formulario, perto de onde se agiu (a pagina da medicao e'
