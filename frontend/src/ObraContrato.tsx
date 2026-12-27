@@ -151,7 +151,7 @@ export default function ObraContrato({ contratoId, secao, ir }: { contratoId: nu
         {cadastro}
       </section>
 
-      <section className={`k-cartao k-cartao--sem-recuo ob-ancora${realce("instrumentos")}`} id="instrumentos" aria-labelledby="ob-t-ins">
+      <section className={`k-cartao k-cartao--sem-recuo${realce("instrumentos")}`} id="instrumentos" aria-labelledby="ob-t-ins">
         <CabecaCartao id="ob-t-ins" titulo="Instrumentos" apoio="Aditivos, apostilamentos, paralisações, reinícios e endossos" />
         {carregandoIns ? <div className="k-cartao__corpo"><Carregando rotulo="Carregando os instrumentos…" /></div>
           : aditivos === null ? <div className="k-cartao__corpo"><Falha variante="compacta">Não foi possível ler os instrumentos.</Falha></div> : (
@@ -188,7 +188,7 @@ export default function ObraContrato({ contratoId, secao, ir }: { contratoId: nu
         )}
       </section>
 
-      <section className="k-cartao k-cartao--sem-recuo ob-ancora" id="cronograma" aria-labelledby="ob-t-cron">
+      <section className="k-cartao k-cartao--sem-recuo" id="cronograma" aria-labelledby="ob-t-cron">
         <CabecaCartao id="ob-t-cron" titulo="Cronograma" apoio="O cronograma entra pelo cadastro; a tela só mostra as versões." />
         {versoes === undefined ? <div className="k-cartao__corpo"><Carregando rotulo="Carregando o cronograma…" linhas={1} /></div>
           : versoes === null ? <div className="k-cartao__corpo"><Falha variante="compacta">Não foi possível ler o cronograma.</Falha></div>
@@ -221,7 +221,7 @@ export default function ObraContrato({ contratoId, secao, ir }: { contratoId: nu
             )}
       </section>
 
-      <section className={`k-cartao k-cartao--sem-recuo ob-ancora${realce("exigencias")}`} id="exigencias" aria-labelledby="ob-t-ex">
+      <section className={`k-cartao k-cartao--sem-recuo${realce("exigencias")}`} id="exigencias" aria-labelledby="ob-t-ex">
         <CabecaCartao id="ob-t-ex" titulo="Exigências do órgão" apoio={<>A situação atual está em{" "}
           <Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "ficha" }} secao="documentos" ir={ir}>Documentos para protocolar</Link></>} />
         {chMed === undefined || chRea === undefined ? <div className="k-cartao__corpo"><Carregando rotulo="Carregando as exigências…" /></div>

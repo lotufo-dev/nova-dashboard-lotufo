@@ -754,9 +754,10 @@
   .k-menu__fechar { display: inline-flex; position: absolute; top: var(--k-espaco-5); right: var(--k-espaco-3); }
 }
 
-/* a coluna da direita e o topo preso ao alto */
+/* a coluna da direita e o topo preso ao alto; o que a página traz para a vista (a âncora, o foco, a recusa) para abaixo dele */
 .k-casca__principal { min-width: 0; }
 .k-casca__topo { position: sticky; top: 0; z-index: var(--k-camada-topo); }
+html:has(.k-casca__topo) { scroll-padding-top: 96px; }
 .k-casca--com-faixa > .k-casca__principal { padding-bottom: var(--k-espaco-12); }
 
 /* ------------------------------------------------------------------ menu lateral

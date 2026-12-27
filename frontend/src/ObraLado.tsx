@@ -277,7 +277,7 @@ function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick
     );
   }
   return (
-    <section className={`k-cartao ob-ancora${secao === "documentos" ? " ob-realce" : ""}`} id="documentos" aria-labelledby="ob-t-doc">
+    <section className={`k-cartao${secao === "documentos" ? " ob-realce" : ""}`} id="documentos" aria-labelledby="ob-t-doc">
       <CabecaCartao id="ob-t-doc" titulo="Documentos para protocolar" />
       {corpo}
       <div className="k-cartao__pe"><Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "contrato" }} secao="exigencias" ir={ir}>Ver exigências do órgão ›</Link></div>
