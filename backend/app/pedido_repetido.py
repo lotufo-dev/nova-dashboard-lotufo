@@ -3,8 +3,8 @@
 Quando a conexao cai no meio de um POST, o navegador o manda de novo sozinho, no mesmo clique. O servidor executava os dois, e a
 pessoa lia a recusa do segundo ("Senha atual não confere", "já está registrado") pelo que o primeiro tinha gravado. A tela da' um
 numero a cada clique que grava (`X-Pedido`, em frontend/src/api.ts): o mesmo numero, na mesma sessao e na mesma rota, espera o
-primeiro acabar e leva a resposta dele. O primeiro que nao chegou inteiro nao conta: o segundo e' que vale. So' em memoria: o
-servidor e' um processo so', e o reinicio esquece.
+primeiro acabar e leva a resposta dele. "O primeiro" e' o que chegou inteiro: o cortado no meio do corpo (o arquivo que subia) nao
+se guarda nem segura o seguinte, que passa a valer. So' em memoria: o servidor e' um processo so', e o reinicio esquece.
 """
 import asyncio
 import hashlib
@@ -12,11 +12,13 @@ import re
 import time
 
 from starlette.requests import cookie_parser
+from starlette.responses import JSONResponse
 
 _NUMERO = re.compile(r"[0-9a-f-]{16,64}")
 VALE_POR = 300          # segundos depois da resposta
 TETO_RESPOSTA = 256 * 1024          # a maior (um arquivo que nasce de um POST) nao se guarda: ela le, e repetir nao faz mal
 TETO_GUARDADOS = 1000
+COMECO = 64 * 1024          # o corpo ate' aqui se espera inteiro antes da rota (ha' rota que grava sem le'-lo); o arquivo maior a rota le' subindo
 
 
 class _Pedido:
@@ -58,32 +60,60 @@ class PedidoRepetido:
         for k in {*velhos, *prontos[:max(0, len(self.vistos) - TETO_GUARDADOS)]}:
             del self.vistos[k]
 
+    async def _vez(self, chave) -> tuple[_Pedido | None, _Pedido | None]:
+        """Com o corpo inteiro: o mesmo pedido ja' respondido, ou o lugar de primeiro para este."""
+        while primeiro := self.vistos.get(chave):
+            await primeiro.pronto.wait()
+            if primeiro.inteira:
+                return primeiro, None
+        self._limpar()
+        este = self.vistos[chave] = _Pedido()
+        return None, este
+
     async def __call__(self, scope, receive, send):
         if (chave := _chave(scope)) is None:
             await self.app(scope, receive, send)
             return
-        while primeiro := self.vistos.get(chave):
-            await primeiro.pronto.wait()
-            if primeiro.inteira:
-                while (await receive()).get("more_body"):       # o corpo repetido, que ninguem le
-                    pass
-                for m in primeiro.mensagens:
-                    await send(m)
+        lidas, tamanho, inteiro = [], 0, False
+        while not inteiro and tamanho < COMECO:
+            m = await receive()
+            if m["type"] != "http.request":
+                await JSONResponse({"detail": "O pedido não chegou inteiro ao servidor"}, status_code=400)(scope, receive, send)
                 return
-        self._limpar()
-        este = self.vistos[chave] = _Pedido()
+            lidas.append(m)
+            tamanho, inteiro = tamanho + len(m.get("body") or b""), not m.get("more_body")
+        primeiro, este = await self._vez(chave) if inteiro else (None, None)
+
+        async def receber():
+            nonlocal primeiro, este, inteiro
+            m = lidas.pop(0) if lidas else await receive()
+            if not inteiro and m["type"] == "http.request" and not m.get("more_body"):
+                inteiro = True
+                primeiro, este = await self._vez(chave)
+            return {"type": "http.disconnect"} if primeiro else m       # a rota larga este, que leva a resposta do primeiro
 
         async def guardar(m):
-            este.juntar(m)
+            if primeiro:
+                return
+            if este:
+                este.juntar(m)
             try:
                 await send(m)
             except OSError:             # quem pediu ja' caiu: a resposta fica para a repeticao
                 pass
 
-        try:
-            await self.app(scope, receive, guardar)
-        finally:
-            if not este.inteira:
-                del self.vistos[chave]
-            este.em = time.monotonic()
-            este.pronto.set()
+        if primeiro is None:
+            try:
+                await self.app(scope, receber, guardar)
+            except Exception:
+                if primeiro is None:
+                    raise
+            finally:
+                if este:
+                    if not este.inteira:
+                        del self.vistos[chave]
+                    este.em = time.monotonic()
+                    este.pronto.set()
+        if primeiro:
+            for m in primeiro.mensagens:
+                await send(m)

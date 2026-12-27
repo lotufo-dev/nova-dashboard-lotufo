@@ -1,10 +1,12 @@
 """O POST que o navegador repete sozinho quando a conexao cai: uma gravacao so', e a resposta e' a do primeiro."""
 import asyncio
+import json
 
 import pytest
 
 from app import auth, db, pedido_repetido
 from app.pedido_repetido import PedidoRepetido
+from tests.conftest import _png
 
 NUMERO = "0123456789abcdef0123456789abcdef"
 
@@ -79,10 +81,64 @@ def test_a_conexao_que_caiu_antes_da_resposta_nao_faz_gravar_de_novo():
     assert app.feitos == 1
 
 
-def test_o_primeiro_que_nao_chegou_inteiro_nao_conta():
+def test_o_primeiro_que_quebrou_no_servidor_nao_conta():
     app = _App(cai=True)
     primeiro, segundo = _pedir(PedidoRepetido(app), *[("/api/gravar", "s1", NUMERO)] * 2)
     assert isinstance(primeiro, ConnectionError) and segundo == b"vez 1"
+
+
+_BORDA = b"borda-do-formulario"
+_IMAGEM = (b"--" + _BORDA + b'\r\nContent-Disposition: form-data; name="folga"\r\n\r\n' + b"x" * 200 * 1024        # sobe em varias partes
+           + b"\r\n--" + _BORDA + b'\r\nContent-Disposition: form-data; name="arquivo"; filename="assinatura.png"\r\nContent-Type: image/png\r\n\r\n'
+           + _png() + b"\r\n--" + _BORDA + b"--\r\n")
+_SENHA = json.dumps({"senha_atual": "senha-forte-123", "senha_nova": "senha-mais-forte-456"}).encode()
+_CASOS = {"formulario": ("/api/auth/senha", b"application/json", _SENHA, "usuario.senha_trocada"),
+          "arquivo": ("/api/correio/assinatura", b"multipart/form-data; boundary=" + _BORDA, _IMAGEM, "correio.assinatura")}
+
+
+@pytest.mark.parametrize("queda", ["o servidor soube", "o servidor ainda nao soube", "nenhuma, os dois sobem juntos"])
+@pytest.mark.parametrize("caso", _CASOS)
+def test_o_pedido_cortado_no_meio_do_corpo_nao_vale_pelo_que_o_navegador_repete(client_admin, caso, queda):
+    """No sistema de verdade: a rede pisca com o corpo subindo, e o navegador manda de novo, inteiro. O segundo grava, sem esperar o
+    cortado, que pode ficar aberto; o terceiro, igual, leva a resposta do segundo."""
+    caminho, tipo, corpo, acao = _CASOS[caso]
+    sessao = list(client_admin.cookies.jar)[-1].value
+    cabecalhos = [(b"content-type", tipo), (b"content-length", b"%d" % len(corpo)), (b"x-pedido", NUMERO.encode()),
+                  (b"cookie", f"sessao={sessao}".encode()), (b"x-csrf-token", client_admin.headers["X-CSRF-Token"].encode())]
+
+    async def pedir(ate):
+        partes = [corpo[i:min(i + 60_000, ate)] for i in range(0, ate, 60_000)]
+        respostas = []
+
+        async def receive():
+            if partes:
+                await asyncio.sleep(0)
+                parte = partes.pop(0)
+                return {"type": "http.request", "body": parte, "more_body": bool(partes) or ate < len(corpo)}
+            if ate < len(corpo) and queda == "o servidor ainda nao soube":
+                await asyncio.Event().wait()
+            return {"type": "http.disconnect"}
+
+        async def send(m):
+            respostas.append(m)
+        await client_admin.app({"type": "http", "http_version": "1.1", "method": "POST", "scheme": "http", "path": caminho, "raw_path": caminho.encode(),
+                                "query_string": b"", "root_path": "", "headers": cabecalhos, "client": ("127.0.0.1", 1), "server": ("testserver", 80)},
+                               receive, send)
+        return respostas[0]["status"], b"".join(m.get("body", b"") for m in respostas[1:])
+
+    async def rodar():
+        cortado = asyncio.create_task(pedir(len(corpo) if "juntos" in queda else len(corpo) // 2))
+        await asyncio.sleep(0 if "juntos" in queda else 0.05)
+        repetidos = [await asyncio.wait_for(pedir(len(corpo)), 10) for _ in range(2)]
+        if "juntos" in queda:
+            repetidos.append(await cortado)
+        cortado.cancel()
+        return repetidos
+    respostas = asyncio.run(rodar())
+    assert respostas[0][0] == 200 and all(r == respostas[0] for r in respostas), respostas
+    c = db.get_conn()
+    assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao=?", (acao,)).fetchone()[0] == 1
+    c.close()
 
 
 @pytest.mark.parametrize("outro", [("/api/gravar", "s2", NUMERO), ("/api/gravar?q=x", "s1", NUMERO), ("/api/gravar", "s1", "a" * 32),
