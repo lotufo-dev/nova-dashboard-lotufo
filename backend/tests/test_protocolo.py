@@ -1311,9 +1311,10 @@ def test_carta_da_ses_le_o_aprovado_senao_o_pedido(tmp_path, monkeypatch):
     monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "t.db"))
     c = db.get_conn()
     db.migrate(c)
-    ms = [{"id": 999_001, "numero": 41, "tipo": "execucao", "valor_protocolado_centavos": 12_345_67,
+    da_medicao = {"contrato_id": 1, "competencia": "2026-05", "numero_orgao": None}
+    ms = [{**da_medicao, "id": 999_001, "numero": 41, "tipo": "execucao", "valor_protocolado_centavos": 12_345_67,
            "valor_atestado_centavos": 12_000_01},
-          {"id": 999_002, "numero": 41, "tipo": "reajuste", "valor_protocolado_centavos": 1_000_00,
+          {**da_medicao, "id": 999_002, "numero": 41, "tipo": "reajuste", "valor_protocolado_centavos": 1_000_00,
            "valor_atestado_centavos": None}]
     texto = protocolo._lista(c, {"id": 999_999, "etapa": "unico", "natureza": "execucao"}, "ses", {}, ms)
     c.close()
