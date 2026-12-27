@@ -666,7 +666,7 @@ function useFimDaCarga() {
  *  moldura, presa embaixo da barra do topo: quem voltou para o meio da lista tambem a ve. A regiao viva fica sempre na
  *  pagina, para o leitor de tela ler o texto que entra nela. */
 export function Conferindo() {
-  const ha = useConferindo();
+  const ha = useConferindo(true);
   return <div className="k-conferindo" aria-live="polite">{ha && <EmConferencia />}</div>;
 }
 function EmConferencia() {

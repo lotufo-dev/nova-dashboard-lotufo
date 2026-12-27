@@ -69,15 +69,16 @@ const noAr = new Set<Conferencia>();          // as da tela aberta: ao sair, ela
 const ouvintes = new Set<() => void>();
 const avisar = () => { for (const f of [...ouvintes]) f(); };
 
-/** Ha' conferencia no ar que ja' passou de 1 s? */
-export function useConferindo(): boolean {
+/** Ha' conferencia no ar? Com `demorada`, so' a que ja' passou de 1 s. Quem usa e' uma peca pequena (o aviso, o botao de
+ *  exportar): a tabela nao se redesenha com ela. O fim entra no mesmo desenho da resposta que chegou. */
+export function useConferindo(demorada = false): boolean {
   const [ha, setHa] = useState(false);
   useEffect(() => {
-    const ver = () => setHa([...noAr].some(c => c.demorou));
+    const ver = () => setHa([...noAr].some(c => c.demorou || !demorada));
     ver();
     ouvintes.add(ver);
     return () => { ouvintes.delete(ver); };
-  }, []);
+  }, [demorada]);
   return ha;
 }
 
@@ -98,6 +99,7 @@ export function useRelendo(): [bloco: (el: HTMLElement | null) => void, vigiar: 
     const esta: Conferencia = { demorou: false };
     let cinza = false;
     noAr.add(esta);
+    avisar();
     const espera = setTimeout(() => { cinza = true; mudar(1); }, ESPERA_MS);
     const demora = setTimeout(() => { esta.demorou = true; avisar(); }, DEMORA_MS);
     const fim = () => {

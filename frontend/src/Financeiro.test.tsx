@@ -520,4 +520,18 @@ describe("Financeiro com a resposta de antes (memoria.ts)", () => {
     expect(await screen.findByText("Não foi possível carregar o Em aberto.")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Notas em aberto" })).toBeNull();
   });
+
+  it.each([
+    ["Em aberto", "/financeiro", "/api/a-receber", () => emAberto()],
+    ["Fechamento", "/financeiro/fechamento", "/api/fechamento", () => fechamento()],
+  ])("%s: Exportar CSV espera a conferência, para o arquivo e a tela não discordarem", async (_aba, url, caminho, dados) => {
+    await jaLidas({ [caminho]: dados() });
+    let responder: (d: unknown) => void = () => {};
+    api.mockImplementation(() => new Promise(ok => { responder = ok; }));
+    reabrir(url);
+    const exportar = () => screen.getByRole("button", { name: "Exportar CSV" }) as HTMLButtonElement;
+    expect(exportar().disabled).toBe(true);
+    await act(async () => { responder(dados()); });
+    expect(exportar().disabled).toBe(false);
+  });
 });

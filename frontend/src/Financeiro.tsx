@@ -5,7 +5,7 @@ import FinanceiroEmAberto, { CarregandoEmAberto } from "./FinanceiroEmAberto";
 import FinanceiroFechamento, { CarregandoFechamento } from "./FinanceiroFechamento";
 import { Girador, IconeKit } from "./iconesKit";
 import type { Usuario } from "./Login";
-import { lembrar, useRelendo } from "./memoria";
+import { lembrar, useConferindo, useRelendo } from "./memoria";
 import { useMensagem } from "./mensagemFlutuante";
 import { Abas, CabecaPagina, Dica, Falha, Periodo } from "./pecasKit";
 import type { AbaFinanceiro, Busca, Ir } from "./rota";
@@ -54,11 +54,13 @@ function SemAcesso() {
   );
 }
 
-/** O botao Exportar CSV: "Exportando…" com o girador enquanto o arquivo sai; com `recorte`, a dica diz o que vai nele. */
+/** O botao Exportar CSV: "Exportando…" com o girador enquanto o arquivo sai; com `recorte`, a dica diz o que vai nele.
+ *  Desligado enquanto a lista de antes e' conferida: o arquivo sai do servidor, e a tela ainda mostraria outro valor. */
 function BotaoCsv({ indo, desligado, recorte, aoClicar }: { indo: boolean; desligado?: boolean; recorte?: string; aoClicar: () => void }) {
+  const conferindo = useConferindo();
   const botao = indo
     ? <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-busy="true" aria-disabled="true"><Girador />Exportando…</button>
-    : <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" disabled={desligado} onClick={aoClicar}><IconeKit nome="baixar" />Exportar CSV</button>;
+    : <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" disabled={desligado || conferindo} onClick={aoClicar}><IconeKit nome="baixar" />Exportar CSV</button>;
   return recorte ? <Dica texto={recorte} posicao="baixo" alinhar="fim">{botao}</Dica> : botao;
 }
 

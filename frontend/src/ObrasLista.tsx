@@ -5,7 +5,7 @@ import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { contratanteDaObra, ehDoContratante, mesesDoMedido, nomeDaObra, posicaoDe, type ObraLista } from "./listaObras";
 import { brl } from "./Medicoes";
-import { lembrar, useRelendo } from "./memoria";
+import { lembrar, useConferindo, useRelendo } from "./memoria";
 import { useMensagem } from "./mensagemFlutuante";
 import {
   buscaDoRecorte, casaBusca, casaFarol, casaTermina, csvDasObras, curto, emAbertoDe, estadoDe, faixaDoRanking, naSituacao,
@@ -233,6 +233,26 @@ function baixarTexto(texto: string, nome: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Exportar, em botoes ou, na tela estreita, num menu. O CSV e' montado com o que esta' na tela: fica desligado enquanto a
+ *  lista de antes e' conferida (memoria.ts), para nao sair com o valor velho. O QDOP le o servidor. */
+function Exportar({ aoCsv, aoQdop }: { aoCsv: () => void; aoQdop: () => void }) {
+  const conferindo = useConferindo();
+  return (
+    <>
+      <div className="k-botao-lista ob-acoes-largas">
+        <button type="button" className="k-botao k-botao--contorno" disabled={conferindo} onClick={aoCsv}><IconeKit nome="baixar" />Exportar CSV</button>
+        <button type="button" className="k-botao k-botao--contorno" onClick={aoQdop}><IconeKit nome="planilha" />Exportar QDOP</button>
+      </div>
+      <span className="ob-acoes-estreitas">
+        <MaisAcoes rotulo="Exportar" soIcone itens={[
+          { rotulo: "Exportar CSV", aoEscolher: aoCsv, desligado: conferindo, motivo: conferindo ? "Conferindo…" : undefined },
+          { rotulo: "Exportar QDOP", aoEscolher: aoQdop },
+        ]} />
+      </span>
+    </>
+  );
+}
+
 /** `siga`: o perfil abre a tela SIGA (`ver_siga`, #829); sem ela, o grupo nao leva o link dos processos. */
 export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; siga?: boolean; ir: Ir }) {
   const [lista, setLista] = useState<ObraLista[] | null | undefined>(() => lembrar<ObraLista[]>("/api/contratos"));
@@ -246,7 +266,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
 
   useEffect(() => {
     let vivo = true;
-    const deAntes = lembrar("/api/contratos");
+    const deAntes = lembrar("/api/contratos") ?? lembrar("/api/diretoria");
     setErro("");
     const obras = api<ObraLista[]>("/api/contratos").then(l => { if (vivo) setLista(l); })
       .catch(e => { if (vivo) { setLista(null); setErro(mensagemDeErro(e)); } });
@@ -301,17 +321,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
   const cabeca = (
     <CabecaPagina titulo="Obras" caminho={caminho} ir={ir}
       apoio="Valores na participação da Lotufo. Medições e boletins ficam no valor integral."
-      acoes={lista ? (
-        <>
-          <div className="k-botao-lista ob-acoes-largas">
-            <button type="button" className="k-botao k-botao--contorno" onClick={exportarCsv}><IconeKit nome="baixar" />Exportar CSV</button>
-            <button type="button" className="k-botao k-botao--contorno" onClick={() => setQdop(true)}><IconeKit nome="planilha" />Exportar QDOP</button>
-          </div>
-          <span className="ob-acoes-estreitas">
-            <MaisAcoes rotulo="Exportar" soIcone itens={[{ rotulo: "Exportar CSV", aoEscolher: exportarCsv }, { rotulo: "Exportar QDOP", aoEscolher: () => setQdop(true) }]} />
-          </span>
-        </>
-      ) : undefined} />
+      acoes={lista ? <Exportar aoCsv={exportarCsv} aoQdop={() => setQdop(true)} /> : undefined} />
   );
 
   if (lista === null) {

@@ -182,4 +182,30 @@ describe("a lista de Obras com a resposta de antes (memoria.ts)", () => {
     expect(await screen.findByText("Não foi possível carregar as obras.")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Tabela de obras" })).toBeNull();
   });
+
+  it("Exportar CSV espera a conferência: o arquivo nunca sai com o valor de antes", async () => {
+    await deAntes();
+    const nova = OBRAS.map(o => (o.id === 1 ? { ...o, posicao: { ...o.posicao!, medido_centavos: 777_000_00 } } : o));
+    let responder: (o: unknown) => void = () => {};
+    api.mockImplementation((c: string) => (c === "/api/contratos" ? new Promise(ok => { responder = ok; }) : Promise.resolve(PAINEL)));
+    window.history.replaceState(null, "", "/obras");
+    render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+    await act(async () => {});                          // o farol ja' respondeu; as obras, nao
+    const arquivos: Blob[] = [];
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (b: Blob) => { arquivos.push(b); return "blob:x"; }, revokeObjectURL: () => {} }));
+    const exportar = () => screen.getByRole("button", { name: "Exportar CSV" }) as HTMLButtonElement;
+    expect(exportar().disabled).toBe(true);
+    fireEvent.click(exportar());
+    expect(arquivos).toHaveLength(0);
+    expect((screen.getByRole("button", { name: "Exportar QDOP" }) as HTMLButtonElement).disabled).toBe(false);   // ele le o servidor
+    // no celular, o mesmo ato no menu
+    fireEvent.click(screen.getByRole("button", { name: "Exportar" }));
+    expect(screen.getByRole("menuitem", { name: /Exportar CSV/ }).getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { responder(nova); });
+    expect(exportar().disabled).toBe(false);
+    fireEvent.click(exportar());
+    expect(arquivos).toHaveLength(1);
+    expect(await arquivos[0].text()).toContain("777000,00");
+    vi.unstubAllGlobals();
+  });
 });
