@@ -1113,6 +1113,20 @@ def test_simbolo_que_o_pdf_nao_desenha_e_apontado_na_tela_e_na_janela_de_envio(a
     assert m["cartas"][0]["montada"]["letra"] is None and "carta_letra" not in _codigos(cl, mid)
 
 
+def test_carta_que_ja_foi_ao_orgao_nao_manda_trocar_o_simbolo(api):
+    """Enviada com a pendencia confirmada, a carta nao se monta mais: a pagina nao pede o que o servidor recusa. A revisao
+    ainda por enviar volta a avisar."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    _montar(cl, mid, corpo="✓ Conferido\n\nAtenciosamente,")
+    assert _estado(cl, mid)["cartas"][0]["montada"]["letra"]
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(_previa(cl, mid).json())).status_code == 200
+    assert _estado(cl, mid)["cartas"][0]["montada"]["letra"] is None
+    assert _montar(cl, mid, numero="405").status_code == 422
+    assert _revisar(cl, mid).status_code == 201
+    assert "✓" in _montar(cl, mid, numero="405", corpo="✓ Conferido\n\nAtenciosamente,").json()["cartas"][0]["montada"]["letra"]
+
+
 def test_carta_com_todos_os_campos_nao_aponta_pagina_nenhuma(api):
     cl, aplicar = api
     mid, _, montado = _montada(cl, aplicar)

@@ -993,7 +993,8 @@ def do_envio(conn, m: dict, v: dict) -> dict:
 
 # --- parte B: o que a tela mostra -----------------------------------------------------------------------------
 
-def _resumo(a: dict | None, desatualizada: bool, ac_mudou: str | None = None) -> dict | None:
+def _resumo(a: dict | None, desatualizada: bool, ac_mudou: str | None = None, saiu: bool = False) -> dict | None:
+    """`saiu`: a carta de versao que ja' foi ao orgao. Ela nao se monta mais, e o aviso que manda monta-la nao aparece."""
     if a is None:
         return None
     return {"id": a["id"], "origem": a["origem"], "numero_oficio": a["numero_oficio"],
@@ -1003,7 +1004,7 @@ def _resumo(a: dict | None, desatualizada: bool, ac_mudou: str | None = None) ->
             "assinada_em": tempo.iso_utc(a["assinado_em"]) if a["assinado_em"] else None,
             "conferencia": conferencia_cartas.ler(a["conferencia"]) if a["assinado_arquivo"] else None,
             "sem_campo": None if desatualizada or a["origem"] != "montada" else _sem_campo(a),
-            "letra": _letra(a) if a["origem"] == "montada" else None,
+            "letra": _letra(a) if a["origem"] == "montada" and not saiu else None,
             "ac_mudou": ac_mudou, "desatualizada": desatualizada}
 
 
@@ -1025,6 +1026,7 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
                        if t in arqs else None}
                       for t in arquivos_pedidos(conn, m, c)]
     cartas, primeiro, anterior = [], None, None
+    saiu = v is not None and v["versao"] <= planilha_envio._ultima_enviada(conn, m)
     cadastro = cadastro_da_medicao(conn, m, c)
     do_cadastro = _ac_do_cadastro(conn, c, cadastro, hoje) if s["cartas"] else []
     for sug in s["cartas"]:
@@ -1049,7 +1051,7 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
                        "ac_sugerido": do_cadastro,
                        "ac_aviso": _ac_de_antes(conn, m, c, v, cadastro, sug["papel"], texto["ac"], hoje),
                        "numero_oficio": numero, "na_carta": oficios.na_carta(numero) if numero else None,
-                       "montada": _resumo(a, desat, _ac_mudou(conn, m, c, v, a, do_cadastro) if a and v else None),
+                       "montada": _resumo(a, desat, _ac_mudou(conn, m, c, v, a, do_cadastro) if a and v else None, saiu),
                        "faltam": _partes_da_carta(conn, m, c, sug["papel"], v, a)[1]})
         primeiro = primeiro or numero
     pronta = None
