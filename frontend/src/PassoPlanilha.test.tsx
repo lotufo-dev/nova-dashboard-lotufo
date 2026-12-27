@@ -383,6 +383,35 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(await screen.findByRole("table", { name: "Versões da planilha e carta" })).toBeTruthy();
   });
 
+  it("a versão que o colega já enviou: a recusa fica no alto do passo relido, e não some com o formulário", async () => {
+    const JA = "A versão 1 da planilha/carta já foi enviada: para enviar de novo, registre uma revisão";
+    let atual = detalhe();
+    servidor(() => atual);
+    const aoRecusar = vi.fn();
+    apiForm.mockImplementation(async () => { atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }); throw new ApiErro(422, JA); });
+    passo({ aoRecusar });
+    const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
+    expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
+    expect(screen.getByText(JA)).toBeTruthy();
+    expect(aoRecusar).toHaveBeenCalledTimes(1);
+  });
+
+  it("a revisão que entrou no meio: a confirmação diz o nº que o servidor deu e a que perdeu a vez", async () => {
+    servidor(() => detalhe());
+    apiForm.mockResolvedValue({ versao: 3 });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
+    const form = screen.getByRole("region", { name: "Registrar revisão Versão 2" });
+    fireEvent.change(within(form).getByLabelText(/^Motivo/), { target: { value: "ajuste pedido pelo órgão" } });
+    for (const [i, nome] of ["oficio.pdf", "planilha.xlsx"].entries()) {
+      fireEvent.change(form.querySelectorAll("input[type=file]")[i === 0 ? 0 : form.querySelectorAll("input[type=file]").length - 1],
+        { target: { files: [new File(["x"], nome)] } });
+    }
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
+    expect(await screen.findByText(/Revisão registrada: Versão 3 .*Ela ficou no lugar da Versão 2, que entrou enquanto esta página estava aberta\./)).toBeTruthy();
+  });
+
   it("Registrar revisão diz quanto dos arquivos já subiu e que o servidor confere; a recusa deixa tudo preenchido", async () => {
     servidor(() => detalhe());
     const envio = envioNaMao();

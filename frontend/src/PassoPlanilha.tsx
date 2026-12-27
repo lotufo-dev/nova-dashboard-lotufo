@@ -75,6 +75,8 @@ export type PropsPassoPlanilha = {
   atual?: string | null; aoIrAtual?: () => void;
   /** depois de cada gravacao: a pagina le de novo */
   aoMudar: () => void;
+  /** a recusa do servidor: a pagina se rele, porque outra pessoa pode ter agido antes */
+  aoRecusar?: (e: unknown) => void;
   /** ha' revisao registrada e nao enviada (o espelho espera por ela); null quando a leitura falhou */
   aoRevisaoPendente?: (pendente: boolean | null) => void;
   /** o envio da planilha/carta esta' saindo pelo sistema (ou preso) */
@@ -156,7 +158,7 @@ function Prevista({ m, contratoId, titulo, obra, podeEditar, admin, aoMudar }: P
 
 type Painel = null | "revisao" | "sistema" | "liberar" | "complemento" | "reajuste";
 
-function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer }: PropsPassoPlanilha) {
+function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer, aoRecusar }: PropsPassoPlanilha) {
   const mostrar = useMensagem();
   const [d, setD] = useState<DetalhePlanilha | null>(null);
   const [erroLeitura, setErroLeitura] = useState("");
@@ -200,8 +202,18 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
     return () => { vivo = false; };
   }, [m.id, m.estado, tentativa]);
 
+  /** A recusa do registro do envio ou da revisao, que o formulario ja' mostra: le o passo de novo. Se a releitura tira o
+   *  formulario da tela (o colega ja' enviou esta versao), a frase fica no alto do passo. */
+  const [recusaDoForm, setRecusaDoForm] = useState("");
+  function recusado(e: unknown) {
+    setRecusaDoForm(mensagemDeErro(e));
+    void carregar();
+    aoRecusar?.(e);
+  }
+
   /** Depois de um ato aceito: le o passo de novo e avisa a pagina. */
   function depois() {
+    setRecusaDoForm("");
     void carregar();
     relerCartas();
     avisos.current.aoMudar();
@@ -261,6 +273,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   const podeEnviar = editavel && s.disponivel;
   // #954: no orgao pelo portal a revisao tambem se registra por fora (o pacote vai pelo portal)
   const podeFora = editavel && (gerada || s.disponivel || (!!s.pacote && pendente));
+  const formAberto = painel === "revisao" ? editavel && vez : podeFora && vez;
   const ultimoOficio = envios.filter(e => e.numero_oficio).at(-1)?.numero_oficio ?? null;
 
   const conteudo = <ConteudoDoEnvio d={d} vigente={vigente} oficio={ultimoOficio} />;
@@ -273,6 +286,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
     <>
       {confirmacao && <Confirmacao>{confirmacao}</Confirmacao>}
       {recusa && <Recusa>{recusa}</Recusa>}
+      {!recusa && recusaDoForm && !formAberto && <Recusa>{recusaDoForm}</Recusa>}
     </>
   );
 
@@ -359,10 +373,11 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       {painel === "revisao" ? (
         <>
           <Pares itens={[["Versão vigente", rotuloVersao(vigente.versao)], ["Período", periodo(vigente)], ["Solicitado", brl(vigente.valor_pedido_centavos)]]} />
-          <FormRevisao d={d} vigente={vigente} aoFechar={() => setPainel(null)}
-            aoRegistrar={proxima => {
+          <FormRevisao d={d} vigente={vigente} aoFechar={() => setPainel(null)} aoRecusar={recusado}
+            aoRegistrar={(proxima, noLugarDe) => {
               setPainel(null); setRecusa("");
-              setConfirmacao(`Revisão registrada: ${proxima} da ${d.numero}ª medição. Falta ${s.carta_montada ? "montar a carta e " : ""}registrar o envio da ${proxima} ao órgão.`);
+              setConfirmacao(`Revisão registrada: ${proxima} da ${d.numero}ª medição. Falta ${s.carta_montada ? "montar a carta e " : ""}registrar o envio da ${proxima} ao órgão.`
+                + (noLugarDe ? ` Ela ficou no lugar da ${noLugarDe}, que entrou enquanto esta página estava aberta.` : ""));
               depois();
             }} />
         </>
@@ -375,7 +390,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
               podeRevisar={editavel && !pendente} motivo={(gerada || pendente) && !s.disponivel ? s.motivo : null}
               aoRevisar={() => { setConfirmacao(""); setPainel("revisao"); }}
               aoSistema={() => { setConfirmacao(""); setPainel("sistema"); }}
-              aoReserva={r => setReserva(r)}
+              aoReserva={r => setReserva(r)} aoRecusar={recusado}
               aoRegistrar={(envioId, porEnviar) => {
                 setConfirmacao(""); setRecusa("");
                 mostrar({ titulo: porEnviar ? `Envio da ${rotuloVersao(vigente.versao)} registrado.` : "Envio registrado.",
@@ -416,13 +431,13 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
 
 /** "Registrar envio externo": data (hoje; sem data futura), meio, oficio, processo ou link do SIGA e o .eml. No pe',
  *  "Registrar revisão" (link, sem revisao pendente), o registro (cheio) e "Enviar ao órgão" (contorno, a janela). */
-function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias, podeRevisar, motivo, aoRevisar, aoSistema, aoReserva, aoRegistrar }: {
+function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias, podeRevisar, motivo, aoRevisar, aoSistema, aoReserva, aoRegistrar, aoRecusar }: {
   d: DetalhePlanilha; vigente: Versao; pendente: boolean; podeEnviar: boolean; podeRevisar: boolean; motivo: string | null;
   /** #954: o orgao recebe pelo portal: "Baixar pacote" no lugar de "Enviar ao órgão", e o meio comeca em "Portal" */
   pacote: boolean; pendencias: { mensagem: string }[];
   aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void;
   /** `porEnviar`: a revisao que entrou enquanto a pessoa registrava o envio da versao que via */
-  aoRegistrar: (envioId?: number, porEnviar?: number | null) => void;
+  aoRegistrar: (envioId?: number, porEnviar?: number | null) => void; aoRecusar: (e: unknown) => void;
 }) {
   const id = useId();
   const [data, setData] = useState(hojeLocal());
@@ -465,6 +480,7 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
       r = await envio.enviar<typeof r>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
     } catch (e) {                                       // o motivo esta' em envio.erro
       if (envioReservado(e)) aoReserva(e.corpo);
+      else aoRecusar(e);
       return;
     }
     aoRegistrar(r?.envio_auditoria_id, r?.versao_por_enviar);
@@ -542,8 +558,10 @@ function useAvisosDoPeriodo(d: DetalhePlanilha, inicio: string): string[] {
  *  planilha. A mesma chamada do Revisao da identidade antiga: POST /api/medicoes/{id}/planilhas (Form).
  *  #954 (parte D): na obra com o texto da carta cadastrado (`carta_montada`), sem o oficio assinado: a carta da revisao
  *  e' montada no bloco "Cartas", como a da abertura. */
-function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
-  d: DetalhePlanilha; vigente: Versao; aoFechar: () => void; aoRegistrar: (proxima: string) => void;
+function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
+  d: DetalhePlanilha; vigente: Versao; aoFechar: () => void; aoRecusar: (e: unknown) => void;
+  /** `noLugarDe`: a revisao de outra pessoa que entrou com esta pagina aberta e perdeu a vez para esta */
+  aoRegistrar: (versao: string, noLugarDe?: string) => void;
 }) {
   const id = useId();
   const [motivo, setMotivo] = useState("");
@@ -581,8 +599,11 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
     fd.append("valor", valor);
     if (oficio && !montada) fd.append("oficio", oficio);
     fd.append("planilha", planilha!);
-    try { await envio.enviar(`/api/medicoes/${d.id}/planilhas`, fd); } catch { return; }       // o motivo esta' em envio.erro
-    aoRegistrar(proxima);
+    let r: { versao?: number } | null;
+    try { r = await envio.enviar<{ versao?: number } | null>(`/api/medicoes/${d.id}/planilhas`, fd); }
+    catch (e) { aoRecusar(e); return; }       // o motivo esta' em envio.erro
+    const nova = r?.versao ?? vigente.versao + 1;
+    aoRegistrar(rotuloVersao(nova), nova > vigente.versao + 1 ? rotuloVersao(nova - 1) : undefined);
   }
 
   const arquivo = (f: File | null, tirar: () => void, soltar: ReactNode) => f

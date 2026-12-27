@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useDirecao, useMarcaDeslizante, useSaidaDoPasso } from "./movimentoQueOrienta";
 import type { Aviso as AvisoDoServidor } from "./Alertas";
-import { api, mensagemDeErro } from "./api";
+import { api, ApiErro, mensagemDeErro } from "./api";
 import { semRSOrfao } from "./avisos";
 import { baseDosValores, brl } from "./formato";
 import { type Referencia } from "./Espelho";
@@ -219,6 +219,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     }).catch(() => {});
     setMedicoes(lista); setLeituraLista(n => n + 1); setAndamento(abertas); setEspelhos(esp.espelhos ?? []); setRegraAtiva(esp.regra?.situacao === "ativa");
     setPar(duas && Array.isArray(duas.metades) ? duas : null);
+    return lista;
   }, [contratoId, medicaoId]);
 
   useEffect(() => {
@@ -309,6 +310,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const recarregar = () => {
     void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
   };
+  // a recusa pode ser porque outra pessoa agiu antes: a pagina passa a mostrar a medicao de agora
+  const recusou = (e: unknown) => e instanceof ApiErro && [404, 409, 422].includes(e.status);
+  const reler = () => { void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1); return carregar(); };
   const agir: Agir = async (fn, mensagemFeito, opcoes) => {
     setErro(""); setNaoRecarregou(false); setSalvando(true);
     let gravou = false;
@@ -321,9 +325,18 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       await protocolos.carregar();
       await envios.carregar();
     } catch (e) {
-      if (gravou) setNaoRecarregou(true); else setErro(mensagemDeErro(e));
+      if (gravou) setNaoRecarregou(true); else { setErro(mensagemDeErro(e)); if (recusou(e)) void reler().catch(() => {}); }
     } finally { setSalvando(false); }
     return gravou;
+  };
+  /** O passo mostra a recusa perto do botao. A releitura pode tira-lo da tela (o colega ja' tinha feito o ato): ai' a
+   *  frase fica no alto da pagina, para a pessoa saber por que o passo mudou. */
+  const aoRecusar = (e: unknown) => {
+    if (!recusou(e)) return;
+    const antes = m?.estado, g = geracao.current;
+    reler().then(lista => {
+      if (g === geracao.current && lista?.find(x => x.id === medicaoId)?.estado !== antes) setErro(mensagemDeErro(e));
+    }).catch(() => {});
   };
 
   const obra = cab?.obra ?? "Obra";
@@ -507,7 +520,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const passoPlanilha = (
     <PassoPlanilha key={tentativa} m={m} contratoId={contratoId} titulo={titulo} obra={obraTexto} podeEditar={podeEditar} admin={admin}
       atual={feitoDe(1) ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar}
-      aoRevisaoPendente={p => setRevisaoDe({ chave: chaveRevisao, valor: p === null ? "falhou" : p ? "pendente" : "livre" })}
+      aoRecusar={aoRecusar} aoRevisaoPendente={p => setRevisaoDe({ chave: chaveRevisao, valor: p === null ? "falhou" : p ? "pendente" : "livre" })}
       aoEnvioReservado={r => setReservaDe({ chave: chaveRevisao, reservado: r })}
       aoFalharDesfazer={frase => setErro(frase)} />
   );
@@ -543,10 +556,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     if (n === 2) {
       if (passoBoletim) {
         return <>{planilhaMtpar}<PassoBoletim key={grupo.map(x => x.id).join("-")} ms={grupo} podeEditar={podeEditar}
-          feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarBoletim} aoFocar={consumirAncora} aoMudar={recarregar} /></>;
+          feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarBoletim} aoFocar={consumirAncora} aoMudar={recarregar} aoRecusar={aoRecusar} /></>;
       }
       return <>{falhaConferencia}<PassoAnalise m={m} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} naoFeito={passosNaoFeitos.includes(2)} atual={nomeAtual}
-        aoIrAtual={irAtual} focarBoletim={focarBoletim} aoFocar={consumirAncora} comSiga={processosSiga !== null} aoMudar={recarregar}
+        aoIrAtual={irAtual} focarBoletim={focarBoletim} aoFocar={consumirAncora} comSiga={processosSiga !== null} aoMudar={recarregar} aoRecusar={aoRecusar}
         aoRevisar={() => { setRevisaoDe(null); setPlanilhaDe(null); recarregar(); }} /></>;
     }
     if (n === 3) {
@@ -565,6 +578,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
             podeEditar: podeEditar && notasAbertas(mx), podeDesfazer: admin && notasAbertas(mx),
             podeEditarFrc: podeEditar && !FINAIS.includes(mx.estado) }))}
           aoMudarNotas={() => { recarregar(); setVersaoFrc(v => v + 1); }}
+          aoRecusar={aoRecusar}
           aoMudarFrc={() => { recarregar(); setVersaoNotas(v => v + 1); }}
           feito={feitoDe(4)} feitoEm={dia(m.nota_emitida_em)} atual={nomeAtual} aoIrAtual={irAtual}
           diasParado={atual === 4 ? linha?.parada?.dias_uteis : null} />

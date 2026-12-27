@@ -1673,6 +1673,25 @@ def test_cancelar_com_a_pagina_de_antes_recusa_e_diz_onde_a_medicao_esta(client_
     assert cancelar("protocolada").status_code == 200
 
 
+def test_quem_cancela_depois_do_colega_le_quem_ja_cancelou(client_admin):
+    """No lugar de "Transição inválida: cancelada → cancelada"."""
+    cid = _contrato(client_admin)
+    mid = _inserir_medicao(cid, 7, "execucao", "prevista", None)
+    cancelar = {"estado": "cancelada", "estado_visto": "prevista"}
+    assert client_admin.post(f"/api/medicoes/{mid}/estado", json=cancelar).status_code == 200
+    r = client_admin.post(f"/api/medicoes/{mid}/estado", json=cancelar)
+    assert r.status_code == 422 and r.json()["detail"].startswith("Esta medição já está cancelada, por Admin, em "), r.text
+    # o pagamento que entrou pelo RM com a janela aberta
+    paga = _inserir_medicao(cid, 8, "execucao", "protocolada", 1_000_01)
+    from app import db, medicoes
+    conn = db.get_conn()
+    medicoes.mudar_estado(conn, None, paga, "recebida", None, "2026-09-10")
+    conn.close()
+    r = client_admin.post(f"/api/medicoes/{paga}/estado", json={"estado": "cancelada", "estado_visto": "protocolada"})
+    assert r.status_code == 422 and "recebida, pela baixa no RM, em " in r.json()["detail"], r.text
+    assert r.json()["detail"].endswith("não pode mais ser cancelada")
+
+
 def test_capa_de_outro_numero_nao_vai_ao_par(client_admin, monkeypatch):
     _capa_lida(monkeypatch)                                       # a capa e' da 7a
     cid = _contrato(client_admin)

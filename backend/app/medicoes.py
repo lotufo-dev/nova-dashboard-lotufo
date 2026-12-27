@@ -1309,6 +1309,22 @@ def nota_depois_do_pagamento(conn, m, data: str) -> tuple[str, str] | None:
     return (marco, nome) if data < marco else None
 
 
+def _quem_encerrou(conn, medicao_id: int, estado: str) -> str:
+    """", por Fulano, em 26/12/2026 às 13:29": quem levou a medicao a este estado, pela auditoria; vazio sem o registro."""
+    r = conn.execute("SELECT a.criado_em, a.usuario_id, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
+                     "WHERE a.entidade='medicao' AND a.entidade_id=? AND a.acao='medicao.estado' "
+                     "AND json_extract(a.depois, '$.estado')=? ORDER BY a.id DESC LIMIT 1", (str(medicao_id), estado)).fetchone()
+    if r is None:
+        return ""
+    em = tempo.para_local(datetime.datetime.fromisoformat(r["criado_em"]))
+    quem = f"por {r['nome']}" if r["nome"] else "pela baixa no RM" if estado == "recebida" else "pelo sistema"
+    return f", {quem}, em {em:%d/%m/%Y às %H:%M}"
+
+
+_NAO_MAIS = {"recebida": "não pode mais ser recebida", "cancelada": "não pode mais ser cancelada",
+             "desistida": "não aceita mais a desistência"}
+
+
 def mudar_estado(conn, usuario_id: int, medicao_id: int, novo: str, motivo: str | None,
                  data: str | None = None, origem: str | None = None, estado_visto: str | None = None) -> None:
     """`origem` (issue #203): quem o servidor sabe que fez a transicao ("manual" pela rota de estado, "corte" pelo
@@ -1322,6 +1338,10 @@ def mudar_estado(conn, usuario_id: int, medicao_id: int, novo: str, motivo: str 
         motivo_antes = m["motivo_represamento"]
         if origem != ACOMPANHA_A_EXECUCAO:
             _recusar_marco_proprio(conn, m)
+        if atual in _NAO_MAIS and novo in _NAO_MAIS:
+            # quem chega depois do colega (ou da baixa do RM) le quem ja' encerrou a medicao, e nao os codigos dos estados
+            raise ValueError(f"Esta medição já está {rotulo_estado(atual)}{_quem_encerrou(conn, medicao_id, atual)}"
+                        + ("" if atual == novo else f": {_NAO_MAIS[novo]}"))
         if novo not in alcancaveis(conn, m):
             dica = ""
             if atual == "prevista" and novo == "protocolada":

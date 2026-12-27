@@ -113,9 +113,10 @@ type Acao = "manual" | "validar" | "declarar" | "desfazer" | "tirar";
 /** Um PDF da fila de anexos, com a marca "é a fatura do consórcio" de quando foi solto. */
 type PdfNaFila = { arquivo: File; fatura: boolean };
 
-export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFechar, rotulo, comFrc = false, forte = false,
+export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoRecusar, aoFechar, rotulo, comFrc = false, forte = false,
   feito = false, faltaNaFrc = false, aoContar, faltaValidar, soltar, comBalao, recarga = 0, nomes, textoSoltar }: {
   medicao: Medicao; podeEditar: boolean; aoMudar: () => void; aoFechar?: () => void;
+  aoRecusar?: (e: unknown) => void;     // a recusa do servidor: a pagina se rele
   podeDesfazer?: boolean;   // issue #71: so' o admin desfaz o vinculo de uma nota com a medicao
   rotulo?: string;          // issue #188: o bloco da execucao ou do reajuste na pagina da medicao
   comFrc?: boolean;         // obra de consorcio: a marca "é a fatura do consórcio (FRC)" ao lado da area de soltar
@@ -202,7 +203,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     } catch (e) {
       setRecusa({ onde: qual, texto: mensagemDeErro(e) });
       // o servidor recusou porque a medicao ja' e' outra: a lista (e a janela aberta) passa a mostrar a de agora
-      if (e instanceof ApiErro && e.status === 409) carregar().catch(() => {});
+      if (e instanceof ApiErro && e.status === 409) { carregar().catch(() => {}); aoRecusar?.(e); }
     } finally { setAcao(null); }
   };
 

@@ -116,8 +116,8 @@ function leiturasDiferentes(leituras: LeituraDoValor[], aprovado: number | null)
 
 /** O `agir` de quem mostra a recusa ali mesmo (o formulario no passo, a janela aberta do passo): grava, mostra a
  *  confirmacao na mensagem flutuante e guarda o erro para a peca mostrar perto do botao. Nao rele a pagina: `depois`
- *  (quando dado) roda depois de gravar; o formulario do boletim chama a releitura so' no fim da sequencia. */
-export function useAgirLocal(depois?: () => void): { agir: Agir; erro: string; ocupado: boolean } {
+ *  (quando dado) roda depois de gravar; `aoRecusar`, na recusa (a pagina se rele: outra pessoa pode ter agido antes); o formulario do boletim chama a releitura so' no fim da sequencia. */
+export function useAgirLocal(depois?: () => void, aoRecusar?: (e: unknown) => void): { agir: Agir; erro: string; ocupado: boolean } {
   const mostrar = useMensagem();
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
@@ -130,6 +130,7 @@ export function useAgirLocal(depois?: () => void): { agir: Agir; erro: string; o
       return true;
     } catch (e) {
       setErro(mensagemDeErro(e));
+      aoRecusar?.(e);
       return false;
     } finally { setOcupado(false); }
   };
@@ -598,7 +599,7 @@ const nomeMetade = (x: Medicao) => tituloMedicao(x).replace(/Medição/g, "medi�
  *  metade da pagina (a medicao e, no par, o reajuste, que tem o PDF proprio): o boletim anexado, com o aprovado, a data,
  *  a diferenca e o PDF, ou o formulario para soltar o boletim assinado (um aberto por vez). O passo nao trava: sem
  *  boletim a medicao segue. A recusa aparece dentro do cartao; gravado, a pagina rele (`aoMudar`). */
-export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, aoFocar, aoMudar }: {
+export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, aoFocar, aoMudar, aoRecusar }: {
   ms: Medicao[]; podeEditar: boolean;
   /** o passo ja' foi feito (aberto depois): "Feito em" no alto */
   feito?: boolean; atual?: string | null; aoIrAtual?: () => void;
@@ -607,6 +608,7 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
   focar?: boolean; aoFocar?: () => void;
   /** depois de gravar: a pagina le de novo (a confirmacao ja' saiu na mensagem flutuante) */
   aoMudar: () => void;
+  aoRecusar?: (e: unknown) => void;
 }) {
   const pode = (x: Medicao) => podeEditar && !EXCECOES.includes(x.estado);
   // o formulario ja' abre na primeira metade sem boletim; um de cada vez
@@ -617,8 +619,8 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
   });
   const [ancoras, setAncoras] = useState(false);
   const [aceitando, setAceitando] = useState<Medicao | null>(null);
-  const local = useAgirLocal();
-  const aceite = useAgirLocal(() => { setAceitando(null); aoMudar(); });
+  const local = useAgirLocal(undefined, aoRecusar);
+  const aceite = useAgirLocal(() => { setAceitando(null); aoMudar(); }, aoRecusar);
   const datas = ms.map(x => boletimVigente(x)?.atestado_em).filter((d): d is string => !!d).sort();
   const faltaAlgum = ms.some(x => !boletimVigente(x) && !descontaNaNota(x));
   // a caixa aberta (filha) ja' focou no efeito dela, que roda antes deste

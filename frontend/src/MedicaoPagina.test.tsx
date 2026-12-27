@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
 import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
 
@@ -1495,6 +1496,57 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
     const fd = apiForm.mock.calls.find(c => c[0] === "/api/medicoes/5/boletim")![1] as FormData;
     expect([fd.get("numero_orgao"), fd.get("data"), fd.get("valor")]).toEqual(["7", "2026-08-10", "12.345,67"]);
     await waitFor(() => expect(leituras("/api/contratos/1/medicoes").length).toBeGreaterThan(antes));
+  });
+
+  it("a recusa de quem chegou depois do colega relê a medição; com o passo fora da tela, a frase fica no alto", async () => {
+    const JA = "Medição 23 de execução está cancelada: não recebe boletim";
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada", { valor_protocolado_centavos: 1234567 }),
+      "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    apiForm.mockImplementation(async (url: string) => {
+      if (url.endsWith("/boletim/leitura")) return { lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1234567 } };
+      throw new ApiErro(422, JA);
+    });
+    pagina();
+    const caixa = within(await painel("Análise do órgão")).getByRole("region", { name: "Boletim" });
+    fireEvent.change(caixa.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF-1.4"], "boletim.pdf", { type: "application/pdf" })] } });
+    await waitFor(() => expect((within(caixa).getByLabelText(/Nº no órgão/) as HTMLInputElement).value).toBe("7"));
+    trocar("/api/contratos/1/medicoes", () => enviadaEm("cancelada", { valor_protocolado_centavos: 1234567 }));
+    fireEvent.click(within(caixa).getByRole("button", { name: "Registrar boletim" }));
+    await waitFor(() => expect(selo()?.textContent).toBe("Cancelada"));
+    expect(screen.queryByRole("button", { name: "Registrar boletim" })).toBeNull();
+    expect(screen.getByText(JA)).toBeTruthy();
+  });
+
+  it("a recusa que não muda o passo aparece uma vez só, na caixa, e a página também se relê", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada", { valor_protocolado_centavos: 1234567 }),
+      "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    apiForm.mockImplementation(async (url: string) => {
+      if (url.endsWith("/boletim/leitura")) return { lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1234567 } };
+      throw new ApiErro(422, "Este boletim já está registrado");
+    });
+    pagina();
+    const caixa = within(await painel("Análise do órgão")).getByRole("region", { name: "Boletim" });
+    fireEvent.change(caixa.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF-1.4"], "boletim.pdf", { type: "application/pdf" })] } });
+    await waitFor(() => expect((within(caixa).getByLabelText(/Nº no órgão/) as HTMLInputElement).value).toBe("7"));
+    const antes = leituras("/api/contratos/1/medicoes").length;
+    fireEvent.click(within(caixa).getByRole("button", { name: "Registrar boletim" }));
+    await waitFor(() => expect(leituras("/api/contratos/1/medicoes").length).toBe(antes + 1));
+    expect(screen.getAllByText(/Este boletim já está registrado/)).toHaveLength(1);
+    expect((within(caixa).getByLabelText(/Nº no órgão/) as HTMLInputElement).value).toBe("7");       // o digitado fica
+  });
+
+  it("cancelar depois do colega: a janela diz quem cancelou, e a página atrás dela já é a de agora", async () => {
+    const JA = "Esta medição já está cancelada, por Outra Pessoa, em 26/12/2026 às 13:29";
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada") });
+    pagina();
+    await abrirMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Cancelar a medição" }));
+    const janela = await screen.findByRole("dialog");
+    trocar("/api/contratos/1/medicoes", () => enviadaEm("cancelada"));
+    trocar("/api/medicoes/5/estado", () => { throw new ApiErro(422, JA); });
+    fireEvent.click(within(janela).getByRole("button", { name: "Cancelar a medição" }));
+    expect(await within(janela).findByText(JA)).toBeTruthy();
+    await waitFor(() => expect(selo()?.textContent).toBe("Cancelada"));
   });
 
   it("#boletim abre a Análise do órgão com o foco no formulário do boletim", async () => {

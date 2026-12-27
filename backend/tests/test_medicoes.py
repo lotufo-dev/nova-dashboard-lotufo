@@ -57,7 +57,7 @@ def test_transicoes_de_estado(conn, contrato_id):
     with pytest.raises(ValueError, match="Transição inválida"):
         medicoes.mudar_estado(conn, 1, mid, "nf_emitida", None)   # bloco 3: a NF entra pela nota, nao por botao
     medicoes.mudar_estado(conn, 1, mid, "recebida", None)          # recebida direto de protocolada
-    with pytest.raises(ValueError, match="Transição inválida"):
+    with pytest.raises(ValueError, match="já está recebida, por .+: não pode mais ser cancelada"):
         medicoes.mudar_estado(conn, 1, mid, "cancelada", None)  # recebida e final
 
 
