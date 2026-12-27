@@ -5,6 +5,7 @@
   4. `.claude/settings.json` nao tem regra `ask` e mantem a `deny` de force push (docs/adr/0014).
   5. O pacote que `backend/app` importa consta no `pyproject.toml`, a unica lista do servidor que o GitHub le para avisar
      de falha de seguranca (o `requirements.lock` ele nao le).
+  6. Todo robo do GitHub (`.github/workflows`) so' le o repositorio: a chave dele nao escreve codigo.
 Os ganchos rodam de verdade (git e sh; o .ps1 roda onde houver pwsh, como na CI do Ubuntu)."""
 import ast
 import json
@@ -18,6 +19,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 RAIZ = Path(__file__).resolve().parents[2]
 APP = RAIZ / "backend" / "app"
@@ -370,3 +372,14 @@ def test_pacote_importado_pelo_app_consta_no_pyproject():
     declarados = {re.match(r"[A-Za-z0-9._-]+", d)[0].lower() for d in projeto["dependencies"]}
     faltam = {NOME_DO_PACOTE.get(i, i) for i in importados - set(sys.stdlib_module_names) - VEM_COM_OUTRO - {"app"}} - declarados
     assert faltam == set()
+
+
+# --- 6. os robos do GitHub so' leem ----------------------------------------------------------------
+
+def test_robos_do_github_so_leem_o_repositorio():
+    for arq in sorted((RAIZ / ".github" / "workflows").glob("*.y*ml")):
+        robo = yaml.safe_load(arq.read_text(encoding="utf-8"))
+        # sem o campo no alto, cada job sem `permissions` herda o padrao do GitHub, que pode ser leitura e escrita
+        assert robo.get("permissions") == {"contents": "read"}, arq.name
+        for nome, job in robo["jobs"].items():
+            assert set(job.get("permissions", {}).values()) <= {"read"}, f"{arq.name}: {nome}"
