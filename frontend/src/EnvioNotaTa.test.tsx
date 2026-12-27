@@ -1371,7 +1371,7 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(enviar);
     await act(async () => {});
     expect(enviados()).toHaveLength(0);
-    TEMPO_DE_VER.ms = 0;
+    await waitFor(() => expect(enviar.matches(":disabled, [aria-disabled=true]")).toBe(false), { timeout: 3000 });
     fireEvent.click(enviar);
     await waitFor(() => expect(enviados()).toHaveLength(1));
   });

@@ -1,4 +1,4 @@
-import { cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Botao } from "./medicaoKit";
 import { TEMPO_DE_VER } from "./tempoDeVer";
@@ -15,10 +15,11 @@ describe("o botão que manda e-mail", () => {
     clicar();
     expect(mandou).toHaveBeenCalledTimes(1);              // ele diz o que falta para montar
     rerender(botao(UM));
-    vi.advanceTimersByTime(700);
+    act(() => { vi.advanceTimersByTime(700); });
     clicar();
     expect(mandou).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(400);
+    expect(screen.getByRole("button").getAttribute("aria-disabled")).toBe("true");
+    act(() => { vi.advanceTimersByTime(400); });
     clicar();
     expect(mandou).toHaveBeenCalledTimes(2);
     rerender(botao(OUTRO));

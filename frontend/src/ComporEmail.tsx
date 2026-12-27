@@ -262,7 +262,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
   };
   const cedo = useCedoParaMandar(JSON.stringify([inicial, anexos]));       // a caixa abre no lugar do botao que a pediu
   function enviar() {
-    if (cedo()) return;
+    if (cedo) return;
     setTentou(true);
     const { m: lido, soltos: sobrou } = recolher();
     const falta = campoComSolto(sobrou);
@@ -366,7 +366,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
       {antes}
       {aConferir.length > 0 && <CaixaAviso nivel="atencao" role="status">O e-mail sugerido mudou. Confira o que ficou como você escreveu: {aConferir.join(", ")}.</CaixaAviso>}
       <div className="ol-topo">
-        <button type="button" className="ol-enviar" disabled={ocupado || bloqueado} onClick={enviar}>
+        <button type="button" className="ol-enviar" disabled={ocupado || bloqueado || cedo} onClick={enviar}>
           <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path fill="currentColor"
             d="M2.2 2.3a.5.5 0 0 1 .6-.1l15 7.5a.5.5 0 0 1 0 .9l-15 7.5a.5.5 0 0 1-.7-.6L4.4 10 2.1 2.9a.5.5 0 0 1 .1-.6ZM5.3 10.5l-1.9 5.6L16.4 10 3.4 3.9l1.9 5.6H11a.5.5 0 0 1 0 1H5.3Z" /></svg>
           {ocupado ? "Enviando…" : rotuloEnviar}

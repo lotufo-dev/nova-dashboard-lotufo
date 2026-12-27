@@ -20,7 +20,7 @@ export type TomBotao = "cheio" | "contorno" | "perigo" | "texto";
  *  (girador, aria-busy e o clique preso enquanto grava; com `gerundio`, o texto vira ele: "Enviando…"; guarda a largura do
  *  clique, para o vizinho nao andar). O segundo clique de um clique duplo nao age: o primeiro ja' agiu, e ele cairia de novo no mesmo
  *  ato ou no botao que tomou o lugar. O Enter que continua apertado tambem nao clica de novo. `manda`: o e-mail que este clique manda
- *  (nada, se ele ainda nao manda): no primeiro segundo dele na tela, o clique nao vale (tempoDeVer.ts). */
+ *  (nada, se ele ainda nao manda): no primeiro segundo dele na tela, o botao fica apagado (tempoDeVer.ts). */
 export function Botao({ tom = "contorno", pequeno, igual, icone, ocupado, gerundio, manda, className, children, onClick, onKeyDown, ...resto }: {
   tom?: TomBotao; pequeno?: boolean; igual?: boolean; icone?: NomeIconeKit; ocupado?: boolean; gerundio?: string; manda?: unknown;
   children: ReactNode;
@@ -31,9 +31,9 @@ export function Botao({ tom = "contorno", pequeno, igual, icone, ocupado, gerund
     <button type="button" {...resto} onKeyDown={ev => { if (ev.repeat && ev.key === "Enter") ev.preventDefault(); onKeyDown?.(ev); }}
       className={cx("k-botao", `k-botao--${tom}`, pequeno && "k-botao--pequeno", igual && "medicao-botao--igual", className)}
       style={ocupado ? { ...resto.style, minWidth: largura } : resto.style}
-      aria-busy={ocupado || undefined} aria-disabled={ocupado || resto["aria-disabled"] || undefined}
+      aria-busy={ocupado || undefined} aria-disabled={ocupado || cedo || resto["aria-disabled"] || undefined}
       onClick={ev => {
-        if (ocupado || ev.detail > 1 || cedo() || resto["aria-disabled"] === true || resto["aria-disabled"] === "true") { ev.preventDefault(); return; }
+        if (ocupado || ev.detail > 1 || cedo || resto["aria-disabled"] === true || resto["aria-disabled"] === "true") { ev.preventDefault(); return; }
         setLargura(getComputedStyle(ev.currentTarget).width);
         onClick?.(ev);
       }}>

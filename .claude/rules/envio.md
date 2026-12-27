@@ -91,7 +91,7 @@ paths:
   nome do arquivo. O PDF que só passa dos tetos da leitura abriu, e segue.
 - **O envio confere o que a tela mostrou**: anexos, certidões, links, pendências e quem a prévia sugeriu no Para e no Cc
   (`destinatarios.mudou_desde_a_previa`). Mudou, recusa com `ANEXOS_MUDARAM` e a prévia se lê de novo.
-- **Ninguém manda o que não viu.** No primeiro segundo de cada e-mail na tela, o clique que o mandaria não vale
+- **Ninguém manda o que não viu.** No primeiro segundo de cada e-mail na tela, o botão que o manda fica apagado
   (`tempoDeVer.ts`): o Enviar costuma nascer no lugar do botão que montou o e-mail.
 - **Refazer o envio soma** (`notas_envio.iniciar`): juntar outra nota ou trocar o nº do ofício leva ao envio novo os
   documentos, os links e a escolha das certidões dos que ele substitui (`protocolo.herdar`). A carta já montada ou assinada

@@ -295,7 +295,7 @@ describe("Responder com documento: o arquivo subindo e o e-mail saindo", () => {
     fireEvent.click(enviar);
     await act(async () => {});
     expect(saidas()).toBe(0);
-    TEMPO_DE_VER.ms = 0;                                              // passado o tempo
+    await waitFor(() => expect(enviar.matches(":disabled, [aria-disabled=true]")).toBe(false), { timeout: 3000 });
     fireEvent.click(enviar);
     await waitFor(() => expect(saidas()).toBe(1));
   });
