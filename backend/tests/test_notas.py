@@ -1184,6 +1184,33 @@ def test_numeros_errados_em_cadeia_a_recusa_diz_cada_vez_qual_pdf_acertar(conn, 
     assert _pedem_dados(conn, exe) == _pedem_dados(conn, reaj) == [] and _notas_ativas(conn) == 3
 
 
+@pytest.mark.parametrize("quando", ["na hora", "depois das outras"])
+def test_no_par_o_pdf_digitado_com_todos_os_dados_da_nota_da_outra_metade_se_acerta(conn, usuario, par_integra, _texto, quando):
+    """No PDF do reajuste a pessoa digitou numero, data e valor da nota da medicao, e ele foi para a medicao. Informados os dados
+    certos, ele vai para o reajuste com a nota dele, e nada fica na medicao. Com a medicao ja' completa, ele continua a pedir os
+    dados: a nota que falta e' a da outra metade."""
+    exe, reaj, s_exe, (s_reaj,) = par_integra
+    valor = {4101: s_exe[0]["valor"], 4102: s_exe[1]["valor"], 4103: s_reaj["valor"]}
+    _texto("leiaute novo")
+
+    def soltar(numero):
+        r = notas.anexar_no_par(conn, usuario, reaj, _pdf_com_texto(f"nota {numero}"), f"NFS {numero}.pdf")
+        assert not r["repetido"] or r["digitar_de_novo"] or r["pode_corrigir"]
+        return r["medicao_id"], r["documento_id"]
+    assert _digita(conn, usuario, *soltar(4103), 4101, valor[4101])["medicao_id"] == exe
+    outras = [4101, 4102] if quando == "depois das outras" else []
+    for numero in outras:
+        _digita(conn, usuario, *soltar(numero), numero, valor[numero])
+    if outras:
+        assert notas.faltam(conn, exe) == 0 and _pedem_dados(conn, exe) == ["NFS 4103.pdf"]
+    assert _digita(conn, usuario, *soltar(4103), 4103, valor[4103])["medicao_id"] == reaj
+    for numero in {4101, 4102} - set(outras):
+        _digita(conn, usuario, *soltar(numero), numero, valor[numero])
+    assert (_com_o_pdf_certo(conn, exe), _com_o_pdf_certo(conn, reaj)) == (
+        {4101: "NFS 4101.pdf", 4102: "NFS 4102.pdf"}, {4103: "NFS 4103.pdf"})
+    assert _pedem_dados(conn, exe) == _pedem_dados(conn, reaj) == [] and _notas_ativas(conn) == 3 and auditoria.verificar_cadeia(conn)
+
+
 @pytest.mark.parametrize("no_rm, como", [(False, "lida"), (True, "lida"), (True, "digitada")])
 def test_no_par_o_pdf_certo_tira_a_nota_da_metade_em_que_o_numero_errado_a_pos(conn, usuario, par_integra, _texto, no_rm, como):
     """O PDF do reajuste foi digitado com o numero da nota da medicao, e a 4101 ficou no reajuste. O PDF dela, lido (ou com o valor

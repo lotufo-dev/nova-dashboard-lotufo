@@ -391,11 +391,16 @@ def _partilhadas_fora(conn, medicao_id: int) -> set[int]:
 
 
 def _toda_nota_com_pdf(conn, medicao_id: int) -> bool:
-    """Toda nota que o espelho espera da empresa chegou, e cada uma das ligadas aqui tem PDF nesta medicao. Sem espelho nao ha'
-    como saber o que se espera."""
-    esp, lotufo = esperadas_do_espelho(conn, medicao_id), _coligada_lotufo(conn)
-    return bool(esp) and all(e["nota_id"] is not None for e in esp) and all(
-        n["pdf_em"] == medicao_id for n in _alocadas(conn, medicao_id) if n["situacao"] == "ativa" and n["coligada"] == lotufo)
+    """Toda nota que o espelho espera da empresa chegou, e cada uma das ligadas tem PDF, na medicao e na outra metade do par (o
+    numero digitado errado pode ter levado para uma o PDF da outra). Sem espelho nao ha' como saber o que se espera."""
+    lotufo = _coligada_lotufo(conn)
+    par = medicoes.outra_metade(conn, conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone())
+    for mid in (medicao_id, *([par["id"]] if par is not None else [])):
+        esp = esperadas_do_espelho(conn, mid)
+        if not esp or any(e["nota_id"] is None for e in esp) or any(
+                n["pdf_em"] != mid for n in _alocadas(conn, mid) if n["situacao"] == "ativa" and n["coligada"] == lotufo):
+            return False
+    return True
 
 
 def _de_numero_antigo(conn, medicao_id: int) -> set[int]:
@@ -624,8 +629,8 @@ def _recusa_do_numero(conn, medicao_id: int, nota_id: int) -> str:
                         LEFT JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL
                         WHERE n.id=? ORDER BY a.medicao_id=? DESC LIMIT 1""", (nota_id, medicao_id)).fetchone()
     com = f"com o PDF {n['nome']}, de {dinheiro.format_brl(n['valor'])}" if n["nome"] else ""
-    if n["medicao_id"] == medicao_id:
-        frase = f"A nota {n['numero_int']} já está nesta medição {com}".rstrip()
+    if n["medicao_id"] in (None, medicao_id):
+        frase = f"A nota {n['numero_int']} já está {'nesta medição' if n['medicao_id'] else 'registrada'} {com}".rstrip()
     else:
         frase = f"A nota {n['numero_int']} já está vinculada a outra medição"
         par = medicoes.outra_metade(conn, conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone())
@@ -637,12 +642,22 @@ def _recusa_do_numero(conn, medicao_id: int, nota_id: int) -> str:
         if n["leitura"] == "manual" and n["idmov"] is None else "")
 
 
+def _tirar_da_metade(conn, usuario: dict, nota_id: int, medicao_id: int, numero: str) -> None:
+    """O numero digitado no PDF errado pos a nota nesta metade do par: o vinculo se desfaz, e fica na auditoria."""
+    from app import sincronizacao_rm   # import local: sincronizacao_rm importa notas
+    for a in conn.execute("SELECT id FROM nf_alocacoes WHERE nota_id=? AND medicao_id=? AND desfeita_em IS NULL AND partilhada=0",
+                          (nota_id, medicao_id)).fetchall():
+        conn.execute("UPDATE nf_alocacoes SET desfeita_em=datetime('now'), motivo_desfazer=? WHERE id=?", (MOTIVO_NUMERO_DE_OUTRA, a["id"]))
+        auditoria.registrar(conn, usuario["id"], "nf.desalocar", "medicao", medicao_id, {"nota_id": nota_id, "alocacao_id": a["id"]},
+                            {"motivo": MOTIVO_NUMERO_DE_OUTRA, "nf": numero})
+    sincronizacao_rm._reler_notas(conn, usuario["id"], medicao_id)
+
+
 def _largar_o_digitado(conn, usuario: dict, nota, lida: dict, documento_id: int, leitura: str | None) -> None:
     """A nota passa a outro PDF, com outro valor. O que a pessoa tinha digitado com este numero e' de outra nota: perde o numero, sai
     do envio e volta a pedir os dados (`documentos_sem_nota`). Com o valor igual pode ser a segunda via. No par, o numero
     errado pode ter posto a nota na outra metade: o vinculo se desfaz, se o PDF de agora e' certo (o sistema o leu, ou ele tem
     o valor do RM) e aquela metade ainda nao foi ao orgao."""
-    from app import sincronizacao_rm   # import local: sincronizacao_rm importa notas
     de = conn.execute("SELECT d.medicao_id, d.numero_nf, m.estado FROM medicao_documentos d JOIN medicoes m ON m.id=d.medicao_id "
                       "WHERE d.id=? AND d.id<>?", (nota["documento_id"], documento_id)).fetchone()
     if (de is None or nota["leitura"] != "manual" or nota["valor_pdf_centavos"] == lida["valor_centavos"]
@@ -654,12 +669,7 @@ def _largar_o_digitado(conn, usuario: dict, nota, lida: dict, documento_id: int,
         certo = leitura != "manual" or (nota["idmov"] is not None and nota["valor_centavos"] == lida["valor_centavos"])
         if par is None or par["id"] != de["medicao_id"] or not certo or de["estado"] not in ESTADOS_DA_NOTA:
             return
-        for a in conn.execute("SELECT id FROM nf_alocacoes WHERE nota_id=? AND medicao_id=? AND desfeita_em IS NULL AND partilhada=0",
-                              (nota["id"], par["id"])).fetchall():
-            conn.execute("UPDATE nf_alocacoes SET desfeita_em=datetime('now'), motivo_desfazer=? WHERE id=?", (MOTIVO_NUMERO_DE_OUTRA, a["id"]))
-            auditoria.registrar(conn, usuario["id"], "nf.desalocar", "medicao", par["id"], {"nota_id": nota["id"], "alocacao_id": a["id"]},
-                                {"motivo": MOTIVO_NUMERO_DE_OUTRA, "nf": str(lida["numero"])})
-        sincronizacao_rm._reler_notas(conn, usuario["id"], par["id"])
+        _tirar_da_metade(conn, usuario, nota["id"], par["id"], str(lida["numero"]))
     conn.execute("UPDATE medicao_documentos SET numero_nf=NULL WHERE id=?", (nota["documento_id"],))
 
 
@@ -1381,7 +1391,16 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
         da_resposta = conn.execute("SELECT 1 FROM medicao_resposta_notas WHERE documento_id=?",
                                    (documento_id,)).fetchone()
         if par is not None and da_resposta is None and _metade_da_digitada(conn, m, par, lida, coligada) == par["id"]:
+            # digitado antes com os dados da nota desta metade, o PDF leva a nota dele junto (`_trocar_o_numero_digitado`)
+            velha = conn.execute("SELECT id, numero_int FROM notas_fiscais WHERE documento_id=? AND idmov IS NULL AND leitura='manual' "
+                                 "AND situacao='ativa'", (documento_id,)).fetchone()
+            if velha is not None and m["estado"] not in ESTADOS_DA_NOTA:
+                raise ValueError(f"A nota {velha['numero_int']}, digitada neste PDF, já foi ao órgão na {medicoes.titulo(m)}: quem a "
+                                 "tira de lá é a correção de cadastro do dono")
             documento_id = _levar_a_outra_metade(conn, usuario, documento_id, medicao_id, par)
+            if velha is not None:
+                conn.execute("UPDATE notas_fiscais SET documento_id=? WHERE id=?", (documento_id, velha["id"]))
+                _tirar_da_metade(conn, usuario, velha["id"], medicao_id, str(velha["numero_int"]))
             medicao_id, m = par["id"], medicoes.detalhe(conn, par["id"])
         _conferir_numero_de_outra(conn, medicao_id, documento_id, coligada, numero, valor_centavos)
         antes = _trocar_o_numero_digitado(conn, usuario, medicao_id, coligada, lida, documento_id)
