@@ -350,7 +350,7 @@ const ROTULO_ENTIDADE: Record<string, string> = {
   medicao: "Medição", boletim: "Boletim da medição", contrato: "Obra", usuario: "Usuário", entidade: "Entidade", orgao: "Órgão", instrumento: "Instrumento",
   aditivo: "Aditivo", cadastro: "Cadastro", cadastro_geral: "Cadastro geral", certidao: "Certidão", certidao_tipo: "Tipo de certidão",
   regularidade: "Regularidade", protocolo: "Protocolo", pleito: "Pleito", envio: "E-mail", nota: "Nota", nf: "Nota",
-  fila_antiga: "Fila antiga", copia_dono: "Cópia de segurança por e-mail",
+  fila_antiga: "Fila antiga", copia_dono: "Cópia de segurança por e-mail", copia_dono_envio: "Cópia de segurança por e-mail",
   nota_fiscal: "Nota fiscal", baixa: "Título", espelho: "Espelho", carta_externa: "Carta enviada por fora", frc_consorcio: "FRC do consórcio",
   siga_processo: "Processo do SIGA", licitacao: "Licitação", licitacao_par: "Par de licitações", licitacoes: "Licitações",
   rm_sincronizacao: "Sincronização com o RM", alerta_seguranca_envio: "E-mail de alerta de segurança", integridade: "Arquivos do sistema", sentinela: "Sentinela",
