@@ -313,7 +313,20 @@ def corrigir(conn, usuario_id: int, pleito_id: int, numero_oficio: str, dias: in
         conn.execute(f"UPDATE pleitos SET {', '.join(f'{k}=?' for k in novo)}, corpo_carta=?, montado_arquivo=NULL, "
                      "montado_sha256=NULL, montado_paginas=NULL, assinado_arquivo=NULL, assinado_sha256=NULL, conferencia=NULL, "
                      "situacao='rascunho' WHERE id=?", (*novo.values(), agora["corpo_carta"] if mexido else None, pleito_id))
-        auditoria.registrar(conn, usuario_id, "pleito.corrigir", "pleito", pleito_id, antes, novo)
+        auditoria.registrar(conn, usuario_id, "pleito.corrigir", "pleito", pleito_id, antes,
+                            {**novo, "ano_digitado": _ano_digitado(conn, agora, numero_oficio, novo["numero_oficio"])})
+
+
+def _ano_digitado(conn, p: dict, digitado: str, canon: str) -> bool | None:
+    """Se o ano do numero corrigido foi escolha da pessoa, como a criacao guarda. A janela traz o numero inteiro: o ano que
+    ela nao mudou continua valendo como antes."""
+    if not re.search(r"(?<![0-9])20[0-9]{2}(?![0-9])", digitado):
+        return False
+    if canon[-4:] != (p["numero_oficio"] or "")[-4:]:
+        return True
+    r = conn.execute("SELECT json_extract(depois, '$.ano_digitado') FROM audit_log WHERE entidade='pleito' AND entidade_id=? "
+                     "AND acao IN ('pleito.criar','pleito.corrigir') ORDER BY id DESC LIMIT 1", (str(p["id"]),)).fetchone()
+    return None if r is None or r[0] is None else bool(r[0])
 
 
 # A curva S gerada mora numa pasta so' dela: o `arquivo` "curvas/<sha>.xlsx" e' o que a distingue de um anexo

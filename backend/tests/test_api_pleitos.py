@@ -603,7 +603,13 @@ def test_numero_dias_e_justificativa_se_corrigem_ate_o_envio_e_a_carta_se_monta_
     c = db.get_conn()
     ev = [json.loads(x[0]) for x in c.execute("SELECT depois FROM audit_log WHERE acao='pleito.corrigir' ORDER BY id")]
     c.close()
-    assert [x["dias"] for x in ev] == [120, 60]
+    assert [(x["dias"], x["ano_digitado"]) for x in ev] == [(120, False), (60, False)]
+    assert cl.post(f"/api/pleitos/{pid}/corrigir", json={**novo, "numero_oficio": "CT-091-LT-2026", "dias": 50}).status_code == 200
+    assert cl.post(f"/api/pleitos/{pid}/corrigir", json={**novo, "numero_oficio": "CT-091-LT-2027", "dias": 50}).status_code == 200
+    c = db.get_conn()
+    anos = [x[0] for x in c.execute("SELECT json_extract(depois, '$.ano_digitado') FROM audit_log WHERE acao='pleito.corrigir' ORDER BY id")]
+    c.close()
+    assert anos == [0, 0, 0, 1]             # a janela manda o numero inteiro: so' o ano trocado e' escolha da pessoa
     # quem tinha a carta de antes na tela nao monta por cima da correcao
     r = cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": texto, "carta_vista": "a" * 64})
     assert r.status_code == 409 and "Este pedido foi corrigido por" in r.json()["detail"]["mensagem"], r.text
