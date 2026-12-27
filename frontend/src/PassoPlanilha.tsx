@@ -330,10 +330,10 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         {painel === "complemento" && (
           <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} complemento aoFechar={() => setPainel(null)}
             recusado={reserva} aoReserva={setReserva} aoReler={() => void carregar(true)} aoResolver={resolvidoNaJanela} duvida={duvida}
-            aoEnviado={(_, para, naConversa, aberta) => {
+            aoEnviado={(_, para, r, aberta) => {
               if (aberta) setPainel(null);
               setRecusa("");
-              mostrar(emailEnviado("Complemento enviado ao órgão.", para, ondeSaiu(naConversa)));
+              mostrar(emailEnviado("Complemento enviado ao órgão.", para, r, ondeSaiu(r.na_conversa)));
               depois();
             }} />
         )}
@@ -423,10 +423,10 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} aoFechar={() => setPainel(null)}
           cartas={usaCartas(cartas) && cartas.cadastrado ? cartas : null}
           recusado={reserva} aoReserva={setReserva} aoReler={() => void carregar(true)} aoResolver={resolvidoNaJanela} duvida={duvida}
-          aoEnviado={(oficio, para, naConversa, aberta) => {
+          aoEnviado={(oficio, para, r, aberta) => {
             if (aberta) setPainel(null);
             setRecusa("");
-            mostrar(emailEnviado("Planilha enviada ao órgão.", para, `Ofício ${oficio}. ${ondeSaiu(naConversa)}`.trim()));
+            mostrar(emailEnviado("Planilha enviada ao órgão.", para, r, `Ofício ${oficio}. ${ondeSaiu(r.na_conversa)}`.trim()));
             depois();
           }} />
       )}
@@ -1088,7 +1088,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
   recusado: Reserva | null;
   /** `aoReler`: depois do erro que pode ter deixado o envio retido, o passo se le de novo: o e-mail que saiu sem o registro
    *  final, ou que nao se sabe se saiu, aparece com o aviso do envio retido, e quem o resolve ali encerra a `duvida` daqui. */
-  aoEnviado: (oficio: string, para: string[], naConversa: boolean | null | undefined, aberta: boolean) => void; aoReserva: (r: Reserva) => void; aoReler: () => void;
+  aoEnviado: (oficio: string, para: string[], r: { na_conversa?: boolean | null }, aberta: boolean) => void; aoReserva: (r: Reserva) => void; aoReler: () => void;
   aoResolver: (concluido?: string) => void;
   duvida: DuvidaDoEmail;
 }) {
@@ -1170,7 +1170,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
     try {
       await conferir<{ na_conversa?: boolean | null }>(() => mandarEmail(() => api(base, { method: "POST", body: leva }), situacao), duvida.saiu(situacao, aoReler), {
         leva, lugar: miolo.current, desistiu: duvida.sinal(), dizer: setRecusa,
-        feito: (r, aberta) => { setEnviando(false); setConfirmar(null); aoEnviado(previa.numero_oficio, msg.para, r.na_conversa, aberta); },
+        feito: (r, aberta) => { setEnviando(false); setConfirmar(null); aoEnviado(previa.numero_oficio, msg.para, r, aberta); },
         recado: () => e => envioNaoConfirmado(e, complemento ? "o complemento" : "a planilha", `${obra}, ${titulo}`),
       });
     } catch (e) {

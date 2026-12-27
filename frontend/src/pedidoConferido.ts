@@ -23,6 +23,9 @@ export type FimDoPedido<T> = {
   /** `feito` fecha ou troca o que a pessoa preenche: quem ja' mexe nele quando o servidor volta nao o perde. `dizer` conta que o
    *  primeiro entrou, e `feito` espera o clique seguinte ou o formulario se fechar. */
   formulario?: boolean;
+  /** A tentativa de antes entrou, e o que mudou depois nao: isto e' o que ela gravou, para a tela dar o caminho ate' la'. Vem antes do
+   *  `dizer` e da recusa da correcao que falam dela. */
+  jaEntrou?: (r: T) => void;
   /** Onde se preenche, quando nao e' onde se clica (a janela de confirmacao se fecha na recusa). */
   lugar?: Element | null;
   /** O ato, para quem ja' saiu da tela; lido na hora da recusa. */
@@ -32,6 +35,8 @@ export type FimDoPedido<T> = {
 };
 
 export const JA_ENTROU = "A primeira tentativa entrou, com os dados de antes. O que mudou depois ainda não foi salvo.";
+/** O tom do motivo na tela: o que entrou nao e' falha. */
+export const tomDaRecusa = (motivo: unknown) => (motivo === JA_ENTROU ? "alerta" as const : "ruim" as const);
 export const NAO_ENTROU = "A conexão caiu antes de o pedido chegar ao servidor: nada foi feito. Tente novamente.";
 
 /** De quanto em quanto tempo se pergunta: de segundo em segundo no comeco, cada vez mais espacado depois. */
@@ -42,8 +47,9 @@ const dormir = (ms: number) => new Promise<void>(r => { setTimeout(r, ms); });
 export const NEGATIVAS = 10;
 /** Quando se para de perguntar: por uns dois minutos ele disse que nao, ou por umas duas horas nao respondeu. */
 const NEGATIVAS_NO_FIM = 50, PERGUNTAS = 400;
-/** Onde mora o que se preenche, e como se sabe que a pessoa voltou a ele. */
-const FORMULARIO = "dialog, form, .k-cartao", MEXER = ["input", "change", "click", "drop"];
+/** Onde mora o que se preenche, e como se sabe que a pessoa voltou a ele. O clique so' num botao (o X do arquivo, a opcao da lista): num
+ *  texto ou num campo, nada mudou ainda. O colar entra porque o `CampoValor` o trata, e o navegador nao manda o "input" dele. */
+const FORMULARIO = "dialog, form, .k-cartao", MEXER = ["input", "change", "click", "drop", "paste"], BOTAO = "button, [role=button], [role=option]";
 
 type Duvida = { ato: string; leva: string; entrou: Entrou<unknown>; fim: FimDoPedido<unknown>; lugar: Node; recusa: unknown; achado?: unknown;
   /** a tentativa anterior, com outro conteudo e tambem sem resposta */
@@ -58,8 +64,8 @@ const comChave = (recado: Recado, chave: string): Recado => (typeof recado === "
 /** Das tentativas sem resposta, a que entrou: esta ou, com outro conteudo, uma de antes dela. O mesmo registro que responde pelas duas
  *  e' o da de antes: o que mudou nao esta' nele. */
 async function aQueEntrou(d: Duvida): Promise<Duvida | undefined> {
-  // so' a falha do servidor deixa a pergunta sem resposta
-  const achado = await d.entrou().catch((e: unknown) => { if (e instanceof ApiErro) throw e; return null; });
+  // so' a falha do servidor deixa a pergunta sem resposta, ou o arquivo que mudou, quando perguntar e' manda'-lo de novo
+  const achado = await d.entrou().catch((e: unknown) => { if (e instanceof ApiErro || e instanceof RecusaDaTela) throw e; return null; });
   const antes = d.antes && await aQueEntrou(d.antes);
   if (!achado || (antes && JSON.stringify(antes.achado) === JSON.stringify(achado))) return antes;
   d.achado = achado;
@@ -78,8 +84,8 @@ export function usePedidoConferido(): <T>(pedido: () => Promise<T>, entrou?: Ent
 
   /** `contada`: quem corrige ja' sabe que esta entrou. */
   const vigiar = useCallback(async function vigiar(d: Duvida, contada = false): Promise<void> {
-    const { ato, lugar, fim: { dizer, recado, formulario, desistiu } } = d;
-    const mexer = () => { d.mexeu = true; };
+    const { ato, lugar, fim: { dizer, recado, formulario, desistiu, jaEntrou } } = d;
+    const mexer = (ev: Event) => { if (ev.type !== "click" || (ev.target as Element).closest?.(BOTAO)) d.mexeu = true; };
     let viva = !desistiu?.aborted;
     d.parar = () => { viva = false; for (const x of MEXER) lugar.removeEventListener(x, mexer, true); };
     if (!viva) return;
@@ -101,6 +107,7 @@ export function usePedidoConferido(): <T>(pedido: () => Promise<T>, entrou?: Ent
         basta ||= !!motivo || (recusa.status === 401 && !naTela.current);       // quem saiu da tela sem sessao nao volta a ela
       }
       if (!viva) return;                          // o clique seguinte ja' cuida dela
+      if (primeira) jaEntrou?.(primeira.achado);
       if (motivo && !(recado && avisarQuemSaiu(new RecusaDaTela(motivo), comChave(recado(), id + ato)))) dizer?.(motivo);
       if (d.achado) break;
       if (primeira || basta) d.parar();
@@ -108,7 +115,7 @@ export function usePedidoConferido(): <T>(pedido: () => Promise<T>, entrou?: Ent
       if (basta) return;
     }
     if (formulario && d.mexeu) {
-      if (!contada && naTela.current && lugar.isConnected) dizer?.(JA_ENTROU);
+      if (!contada && naTela.current && lugar.isConnected) { jaEntrou?.(d.achado); dizer?.(JA_ENTROU); }
       while (viva && naTela.current && lugar.isConnected) await dormir(MS_PERGUNTA);
     }
     if (!viva) return;
@@ -147,6 +154,7 @@ export function usePedidoConferido(): <T>(pedido: () => Promise<T>, entrou?: Ent
       try { quem = await aQueEntrou(esta); } catch { sabe = false; }
       if (quem === esta) return terminou(esta.achado as T);
       // o servidor recusou a correcao, e o motivo pode ser a de antes, que entrou
+      if (quem) fim.jaEntrou?.(quem.achado as T);
       if (!caiu && quem && e instanceof ApiErro) erro = new ApiErro(e.status, `${comPontoFinal(e.message)} ${JA_ENTROU}`, e.corpo, e.retryAfter);
       esta.recusa = recusar(erro, sabe);
       if (caiu) void vigiar(esta);

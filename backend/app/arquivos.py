@@ -77,7 +77,14 @@ def caminho_seguro(relativo: str) -> Path:
     return alvo
 
 
-def blocos_validados(arquivo: UploadFile, teto_bytes: int = TETO_BYTES, tipo: str = "pdf"):
+def _tipo_errado(arquivo: UploadFile, serve: str, ext: str) -> HTTPException:
+    """A recusa do tipo em palavras da pessoa: o que serve ali e o nome do arquivo, como a tela diz antes de mandar."""
+    nome = (arquivo.filename or "")[-200:]
+    frase = f"O navegador não reconheceu o arquivo como {serve}" if nome.lower().endswith(ext) else f"Somente {serve}"
+    return HTTPException(415, f"{frase}: {nome}" if nome else frase)
+
+
+def blocos_validados(arquivo: UploadFile, teto_bytes: int = TETO_BYTES, tipo: str = "pdf", aceita: str | None = None):
     """Itera o upload em blocos de 64 KB, recusando ANTES de consumir.
 
     O content-type e os magic bytes barram o arquivo errado no primeiro bloco, e o
@@ -85,22 +92,22 @@ def blocos_validados(arquivo: UploadFile, teto_bytes: int = TETO_BYTES, tipo: st
     o conteudo inteiro chega a ser consumido.
 
     `teto_bytes` e `tipo` (bloco 5): o pacote de protocolo assinado vai a 40 MB, e a planilha
-    editavel da SINFRA e' `.xlsx` (zip: assinatura "PK\\x03\\x04").
+    editavel da SINFRA e' `.xlsx` (zip: assinatura "PK\\x03\\x04"). `aceita`: tudo o que a rota recebe ("PDF ou .xlsx"),
+    para a recusa do tipo, quando ela escolhe o `tipo` pelo nome do arquivo.
     """
     # split(';'): "application/pdf; charset=binary" e' content-type valido.
     ct = (arquivo.content_type or "").split(";")[0].strip().lower()
     if tipo == "xlsx":
         if ct not in (MIME_XLSX, "application/octet-stream"):
-            raise HTTPException(415, f"Envie uma planilha .xlsx; recebido: {arquivo.content_type!r}")
+            raise _tipo_errado(arquivo, aceita or "planilha .xlsx", ".xlsx")
         magico, erro = MAGIC_XLSX, "O arquivo não é uma planilha .xlsx"
     elif tipo == "zip":
         if ct not in MIMES_ZIP:
-            raise HTTPException(415, f"Envie um arquivo .zip; recebido: {arquivo.content_type!r}")
+            raise _tipo_errado(arquivo, aceita or ".zip", ".zip")
         magico, erro = MAGIC_XLSX, "O arquivo não é um .zip"
     else:
         if ct != MIME:
-            raise HTTPException(415, f"Envie um PDF ({MIME}); "
-                                     f"recebido: {arquivo.content_type!r}")
+            raise _tipo_errado(arquivo, aceita or "PDF", ".pdf")
         magico, erro = MAGIC, ("O arquivo não é um PDF: trocar o final do nome não converte o arquivo. Salve ou exporte "
                                "como PDF e anexe de novo")
     origem = arquivo.file
@@ -151,7 +158,7 @@ def _abre(dados: bytes, tipo: str) -> bool:
     return tipo == "zip" or "[Content_Types].xml" in nomes and any(n.startswith("xl/") for n in nomes)
 
 
-def anexo_que_abre(arquivo: UploadFile, teto_bytes: int, tipo: str = "pdf") -> tuple[str, bytes]:
+def anexo_que_abre(arquivo: UploadFile, teto_bytes: int, tipo: str = "pdf", aceita: str | None = None) -> tuple[str, bytes]:
     """(nome, bytes) do anexo que vai ao orgao: as guardas de `blocos_validados` e a abertura de verdade, com o nome do
     arquivo na recusa. O nome sai sem a pasta e com a extensao do tipo: sem ela, quem recebe nao abre com dois cliques."""
     nome = (arquivo.filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip() or "anexo"
@@ -159,7 +166,7 @@ def anexo_que_abre(arquivo: UploadFile, teto_bytes: int, tipo: str = "pdf") -> t
         nome += f".{tipo}"
     nome = nome[-200:]
     try:
-        dados = b"".join(blocos_validados(arquivo, teto_bytes=teto_bytes, tipo=tipo))
+        dados = b"".join(blocos_validados(arquivo, teto_bytes=teto_bytes, tipo=tipo, aceita=aceita))
         try:
             abre = _abre(dados, tipo)
         except leitura_pdf.PdfComSenha as e:
@@ -167,6 +174,8 @@ def anexo_que_abre(arquivo: UploadFile, teto_bytes: int, tipo: str = "pdf") -> t
         if not abre:
             raise HTTPException(415, NAO_ABRE[tipo])
     except HTTPException as e:
+        if e.detail.endswith((arquivo.filename or nome)[-200:]):      # a recusa do tipo ja' diz qual arquivo
+            raise
         raise HTTPException(e.status_code, f"{arquivo.filename or nome}: {e.detail}") from e
     return nome, dados
 

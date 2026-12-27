@@ -791,6 +791,7 @@ describe("a resposta que se perde", () => {
     expect(screen.queryByText("Resposta classificada: Outros.")).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(10 * MS_PERGUNTA); });
     expect(alerta()).toBe(JA_ENTROU);
+    expect(screen.getByRole("alert").className).toContain("k-aviso--alerta");
   });
 });
 

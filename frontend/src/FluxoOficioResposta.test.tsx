@@ -92,6 +92,8 @@ const clicar = async (nome: string, dentro: ParentNode = document.body) => { fir
 const texto = () => document.getElementById("carta-pleito-4") as HTMLTextAreaElement;
 const escrever = (valor: string) => fireEvent.change(texto(), { target: { value: valor } });
 const alerta = () => screen.queryAllByRole("alert").map(x => x.textContent).join(" | ");
+/** O tom do motivo na tela: a tentativa que entrou e' aviso, e nao falha. */
+const amarelo = () => screen.getAllByRole("alert").map(x => x.classList.contains("k-aviso--alerta"));
 const vistas = (s: { pedidos: [string, Record<string, unknown>][] }) => s.pedidos.filter(x => x[0] === "montar").map(x => [x[1].corpo, x[1].carta_vista]);
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -121,7 +123,7 @@ describe("Montar a carta com a resposta perdida", () => {
     escrever(`${PADRAO} Mais um parágrafo.`);
     s.fora = false;
     await passar(MS_PERGUNTA);
-    expect([alerta(), screen.queryByText("Carta montada.")]).toEqual([JA_ENTROU, null]);
+    expect([alerta(), amarelo(), screen.queryByText("Carta montada.")]).toEqual([JA_ENTROU, [true], null]);
     expect(texto().value).toBe(`${PADRAO} Mais um parágrafo.`);
     expect([texto().closest("details")!.open, document.activeElement]).toEqual([true, texto()]);          // a primeira montagem recolhe o texto
     expect(screen.getByText(/O texto da carta mudou e ainda não está no PDF/)).toBeTruthy();
@@ -242,6 +244,16 @@ describe("Corrigir o ofício com a resposta perdida", () => {
     await corrigir("150");
     expect([screen.queryByRole("dialog"), alerta(), s.agora.dias]).toEqual([null, "", 150]);
     expect(s.pedidos.at(-1)![1].visto).toEqual({ numero_oficio: "CT-301-EX-2026", dias: 120, justificativa: "Interferências na via", montado_sha256: null, assinado_sha256: null });
+  });
+
+  it("quem segue mexendo quando o servidor volta lê, em amarelo, que a primeira tentativa entrou", async () => {
+    const s = servidor(MONTADO);
+    render(<Tela inicial={MONTADO} />);
+    await corrigir("120");
+    fireEvent.change(campo("Dias de prorrogação"), { target: { value: "150" } });
+    s.fora = false;
+    await passar(MS_PERGUNTA);
+    expect([within(janela()).getByRole("alert").textContent, amarelo(), campo("Dias de prorrogação").value]).toEqual([JA_ENTROU, [true], "150"]);
   });
 
   it("a carta que a colega montou com o pedido desta tela não se perde; a que ela corrigiu também não", async () => {

@@ -71,6 +71,18 @@ describe("cantos concêntricos (#1012)", () => {
   });
 });
 
+describe("área de toque do link", () => {
+  // na célula estreita os dois ficam um embaixo do outro, e os 40 px do segundo cobriam o primeiro: "Ofício" baixava a planilha
+  it("dois links na mesma célula da tabela não se cobrem; o que está sozinho guarda os 40 px", () => {
+    const semArea = [...kit.matchAll(/^([^\n{]*\.k-link[^\n{]*)::before \{ content: none; \}/gm)].map(m => m[1]);
+    const tabela = document.createElement("table");
+    tabela.className = "k-tabela";
+    tabela.innerHTML = '<tr><td><a class="k-link">Ofício</a><span></span> · <a class="k-link">Planilha</a><span></span></td><td><a class="k-link">Abrir</a><span></span></td></tr>';
+    const perde = (a: Element) => semArea.some(s => a.matches(s));
+    expect([...tabela.querySelectorAll("a")].map(a => [a.textContent, perde(a)])).toEqual([["Ofício", true], ["Planilha", true], ["Abrir", false]]);
+  });
+});
+
 describe("lista solta que rola", () => {
   it("a opção não encolhe quando a lista tem altura máxima: a lista rola e a segunda linha não sobe na opção de baixo", () => {
     expect(kit).toMatch(/\.k-lista-solta__item\s*\{[^}]*flex-shrink:\s*0/);

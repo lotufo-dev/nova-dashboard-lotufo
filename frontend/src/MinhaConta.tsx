@@ -721,7 +721,7 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
         texto={<Apoio>A imagem vai no fim de todo e-mail que o sistema envia em seu nome. O sistema não lê a assinatura do Outlook.</Apoio>}
         corpo={<>
           {area}
-          <FichaDoEnvio envio={envio} aoTentar={f => void receberArquivo(f)} />
+          <FichaDoEnvio envio={envio} desligado={removendo} aoTentar={f => void receberArquivo(f)} />
           {(assin === "erro" || assin === "incerta") && <AvisoLinha tom="ruim"><Forte>{assinErro}</Forte>
             {assin === "erro" && tem ? " A imagem anterior foi mantida." : ""}</AvisoLinha>}
           {assin === "gravada" && (

@@ -335,7 +335,8 @@ def anexo(pid: ID, tipo: Literal[pleitos.TIPOS_ANEXO] = Form(...),
           conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
     ext = "xlsx" if (arquivo.filename or "").lower().endswith(".xlsx") else "pdf"
-    nome, dados = arquivos.anexo_que_abre(arquivo, TETO_PLANILHA if ext == "xlsx" else pdfs.TETO_BYTES_PACOTE, ext)
+    nome, dados = arquivos.anexo_que_abre(arquivo, TETO_PLANILHA if ext == "xlsx" else pdfs.TETO_BYTES_PACOTE, ext,
+                                          "PDF ou .xlsx")
     try:
         pleitos.adicionar_anexo(conn, usuario["id"], pid, tipo, nome, dados, ext)
     except envio_reserva.EnvioEmAndamento as e:         # e-mail saindo: os anexos sao os que vao nele

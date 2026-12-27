@@ -443,10 +443,10 @@ describe("o Desfazer de uma remoção", () => {
 
 
   /** O servidor que devolve o anexo, ou nao, conforme o teste. */
-  function comServidor({ trazer, voltou = async () => false, soAqui }: { trazer: () => Promise<unknown>; voltou?: () => Promise<boolean>; soAqui?: boolean }) {
+  function comServidor({ trazer, voltou = async () => false, soAqui, reler }: { trazer: () => Promise<unknown>; voltou?: () => Promise<boolean>; soAqui?: boolean; reler?: () => unknown }) {
     function Tela() {
       const desfazer = useDesfazer();
-      return <button type="button" onClick={() => void desfazer({ chave: "anexo-3", nome: "fotos.pdf", feito: "Anexo de volta.", trazer, voltou, soAqui })}>Desfazer</button>;
+      return <button type="button" onClick={() => void desfazer({ chave: "anexo-3", nome: "fotos.pdf", feito: "Anexo de volta.", trazer, voltou, soAqui, reler })}>Desfazer</button>;
     }
     render(<ProvedorMensagens><Tela /></ProvedorMensagens>);
     fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
@@ -489,7 +489,9 @@ describe("o Desfazer de uma remoção", () => {
 
   it("nem a pergunta tem resposta: pede para conferir; a tentativa que o servidor recusa por já ter voltado vale como feita", async () => {
     let rede = false;
+    const lista: string[] = [], reler = vi.fn(() => { if (rede) lista.push("fotos.pdf"); });
     comServidor({
+      reler,
       trazer: async () => { throw rede ? new ApiErro(409, "A remoção já foi desfeita") : new ApiErro(0, "Sem conexão com o servidor."); },
       voltou: async () => { if (!rede) throw new ApiErro(0, "Sem conexão com o servidor."); return true; },
     });
@@ -498,6 +500,7 @@ describe("o Desfazer de uma remoção", () => {
     rede = true;
     fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
     await responder();
+    expect(lista).toEqual(["fotos.pdf"]);                         // a tela se le' tambem depois da segunda tentativa
     expect(screen.queryByRole("alert")).toBeNull();
     expect(textoDe("status")).toEqual(["Anexo de volta.", "fotos.pdf"]);
   });

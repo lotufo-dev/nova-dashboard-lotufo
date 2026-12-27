@@ -13,7 +13,6 @@ import type { EspelhoFora, Medicao } from "./Medicoes";
 // data-hora no fuso de Cuiaba (tempo.ts), e nao no do navegador; competencia em MM/AAAA
 import { fmtCompetencia as competenciaBR, fmtData, fmtDataHora as dataHoraBR, fmtDataPura as dataBR, hojeLocal } from "./tempo";
 import AvisoEnvioRetido, { encerraORetido, type EnvioReservadoLido } from "./AvisoEnvioRetido";
-import { Girador } from "./iconesKit";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Aviso, Carregando, Falha, Janela, Selo, Trava, Vazio } from "./pecasKit";
 import { desfazerAte, prazoDoDesfazer, useMensagem, useRetirarMensagem } from "./mensagemFlutuante";
@@ -606,8 +605,9 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, aoRecusar, ao
         const gerarNovamente = regeravel && <BotaoLink onClick={() => abrirForm(esp)}>Gerar novamente</BotaoLink>;
         const subindo = anexo.enviando && alvoEvidencia?.id === esp.id;
         const anexar = podeEditar && (
-          <BotaoLink icone={subindo ? undefined : "clipe"} aria-busy={subindo || undefined} aria-disabled={anexo.enviando || undefined}
-            onClick={() => { if (!anexo.enviando) escolherEvidencia(esp); }}>{subindo ? <><Girador className="k-icone--16" />{anexo.texto}</> : "Anexar o que o órgão mandou (PDF)"}</BotaoLink>
+          <BotaoLink icone="clipe" ocupado={subindo} gerundio={anexo.texto} aria-disabled={anexo.enviando} onClick={() => escolherEvidencia(esp)}>
+            Anexar o que o órgão mandou (PDF)
+          </BotaoLink>
         );
         const soltos = esp.arquivos.filter(a => !esp.saidas.some(x => x.chave === a.saida));
         return (
@@ -649,8 +649,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, aoRecusar, ao
             {podeEditar && (soLeitura || foiEnviado) && (
               <div className="k-botao-lista">
                 {!soLeitura && (
-                  <BotaoLink aria-busy={ocupado === "envio" || undefined} aria-disabled={ocupado !== null || undefined}
-                    onClick={() => { if (ocupado === null) void abrirEnvio(esp); }}>{ocupado === "envio" ? <><Girador className="k-icone--16" />Abrindo…</> : "Reenviar"}</BotaoLink>
+                  <BotaoLink ocupado={ocupado === "envio"} gerundio="Abrindo…" aria-disabled={ocupado !== null} onClick={() => void abrirEnvio(esp)}>Reenviar</BotaoLink>
                 )}
                 {gerarNovamente}
                 {anexar}
@@ -916,9 +915,9 @@ function ArquivoDoEspelhoFora({ medicaoId, registro, podeEditar, aoMudar }: {
     } }).catch(() => {});      // o motivo fica na ficha do arquivo
   }
   const botao = podeEditar && (
-    <BotaoLink icone={registro.nome || envio.enviando ? undefined : "clipe"} aria-busy={envio.enviando || undefined} aria-disabled={envio.enviando || undefined}
-      onClick={() => { if (!envio.enviando) entrada.current?.click(); }}>{envio.enviando ? <><Girador className="k-icone--16" />{envio.texto}</>
-        : registro.nome ? "Trocar o arquivo" : "Anexar o arquivo do espelho (PDF)"}</BotaoLink>
+    <BotaoLink icone={registro.nome ? undefined : "clipe"} ocupado={envio.enviando} gerundio={envio.texto} onClick={() => entrada.current?.click()}>
+      {registro.nome ? "Trocar o arquivo" : "Anexar o arquivo do espelho (PDF)"}
+    </BotaoLink>
   );
   return (
     <>

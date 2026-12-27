@@ -365,6 +365,8 @@
 .k-link { position: relative; }
 .k-link::before { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, var(--k-alvo-toque)); height: max(100%, var(--k-alvo-toque)); transform: translate(-50%, -50%); }
 :where(.k-texto, .k-apoio, .k-aviso__texto, .k-falha__texto, .k-vazio__texto, .k-campo__ajuda, .k-form__nota, .k-janela__texto, .k-mensagem__corpo) .k-link::before { content: none; }
+/* na célula de tabela, os links podem quebrar um embaixo do outro: a área do segundo cobriria o primeiro */
+.k-tabela td > .k-link:not(:only-of-type)::before { content: none; }
 
 /* ------------------------------------------------------------------ cartão
    .k-cartao: a caixa branca de todo conteúdo (borda cinza-200, canto 16, sem sombra, recuo 20 no celular e 24 a partir de
@@ -2617,7 +2619,7 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 .k-anexo-arquivo[data-estado~="erro"] { border-color: var(--ta-vermelho-200); background: var(--ta-vermelho-50); }
 .k-anexo-arquivo[data-estado~="erro"] .k-anexo-arquivo__icone { background: var(--ta-branco); color: var(--ta-vermelho-600); }
 .k-anexo-arquivo[data-estado~="erro"] .k-anexo-arquivo__detalhe { color: var(--ta-vermelho-700); }
-.k-anexo-arquivo[data-estado~="erro"] .k-link:not(.k-link--perigo) { color: var(--ta-marca-forte); }   /* sobre o vermelho-50 (a marca dava 4,42:1) */
+.k-anexo-arquivo[data-estado~="erro"] .k-link:not(.k-link--perigo, :disabled) { color: var(--ta-marca-forte); }   /* sobre o vermelho-50 (a marca dava 4,42:1) */
 
 /* ================================================================== ÁREA DE SOLTAR
    .k-soltar: arrastar ou clicar para escolher (Dropzone do TailAdmin: tracejado cinza-300 sobre cinza-50, canto 12, recuo 40

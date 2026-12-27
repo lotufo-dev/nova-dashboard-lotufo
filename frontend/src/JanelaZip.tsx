@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ApiErro, baixarArquivo } from "./api";
+import { api, ApiErro, baixarArquivo, RecusaDaTela } from "./api";
 import { ddmm, papelDe, previaZip, resultadoZip, type ConteudoZip, type EmpresaDoc } from "./documentosTela";
 import { Girador, IconeKit } from "./iconesKit";
 import { Janela } from "./pecasKit";
@@ -62,7 +62,7 @@ export default function JanelaZip({ empresas, hoje, filtro, grava, aoFechar, aoA
       setResultado({ conteudo, data });
       setEstado("resultado");
     } catch (e) {
-      setFalhaBaixar(e instanceof ApiErro && e.status === 422 ? e.message : "Não foi possível gerar o ZIP: o servidor não respondeu. Tente novamente.");
+      setFalhaBaixar((e instanceof ApiErro && e.status === 422) || e instanceof RecusaDaTela ? e.message : "Não foi possível gerar o ZIP: o servidor não respondeu. Tente novamente.");
       setEstado("form");
     }
   };

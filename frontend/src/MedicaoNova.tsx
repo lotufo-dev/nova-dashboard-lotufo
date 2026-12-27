@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, apiForm, mensagemDeErro, SEM_CONEXAO, semResposta, type ProgressoDoEnvio } from "./api";
+import { api, apiForm, mensagemDeErro, RecusaDaTela, SEM_CONEXAO, semResposta, type ProgressoDoEnvio } from "./api";
 import { BarraDoEnvio, textoDoProgresso, useSemPiscar } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { conferenciaMudou, Extrato, MIN_JUSTIFICATIVA_SEM_BOLETIM, type Entrada, type Previa } from "./Espelho";
@@ -11,12 +11,13 @@ import { Link } from "./Link";
 import { compLonga } from "./listaMedicoes";
 import { acompanhaOArquivo, EXT_LIDA, LENDO_AINDA, notaDoLido, TETO_PLANILHA_XLSX, useLeitura, type Lido } from "./leituraPlanilha";
 import type { Usuario } from "./Login";
+import { Botao } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
 import { useNaVista } from "./naVista";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { DocumentosDaAbertura, type GrupoDocumentos } from "./documentosAbertura";
 import { AnuncioCarga, Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Trava, Vazio, type TrechoCaminho } from "./pecasKit";
-import { JA_ENTROU, mesmoArquivo, usePedidoConferido, type Entrou } from "./pedidoConferido";
+import { JA_ENTROU, mesmoArquivo, tomDaRecusa, usePedidoConferido, type Entrou } from "./pedidoConferido";
 import { avisoDoEmail, centavosDoTexto, mesCivil, type Registrada, type TipoPlanilha } from "./PlanilhaCarta";
 import { ir, medicaoDaBusca, parseRota, trocarBusca, type Busca, type Origem, type Rota } from "./rota";
 import { anoImpossivel, DATA_MINIMA, fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
@@ -280,21 +281,27 @@ const falasDaMedicao = (nome: string) => ({ recusou: "O servidor recusou o regis
 const falasDoEspelho = (numero: string) => ({ recusou: "O servidor recusou o espelho", naoDeu: `O espelho da ${ord(numero)} medição não foi gerado`,
   se: `se o espelho da ${ord(numero)} medição foi gerado`, feito: `Espelho da ${ord(numero)} medição gerado` });
 
+/** `abrir`: o que a tentativa de antes gravou tem pagina. `escolher`: o arquivo que mudou no computador nao serve mais. */
+type RecusaDoRegistro = { titulo: string; motivo: string; abrir?: () => void; escolher?: boolean };
+
 /** O registro que abre a pagina da medicao, e a recusa dele no alto do formulario (`lugar`). A resposta que se perde nao diz que o
  *  servidor recusou. Quem saiu enquanto gravava fica onde esta', com o que digita la': o fim, ou a recusa, vai na mensagem
  *  flutuante, com a obra, e espera ser lido. */
 function useRegistro(falas: ReturnType<typeof falasDaMedicao>, obra: string) {
   const conferir = usePedidoConferido(), mostrar = useMensagem();
-  const [recusa, setRecusa] = useState<{ titulo: string; motivo: string } | null>(null);
+  const [recusa, setRecusa] = useState<RecusaDoRegistro | null>(null);
   const lugar = useRef<HTMLFormElement>(null);
+  const abrir = useRef<(() => void) | undefined>(undefined);       // a pagina do que a tentativa de antes gravou
   function recusar(e: unknown) {
     const motivo = mensagemDeErro(e);
-    if (!semResposta(e)) setRecusa({ titulo: falas.recusou, motivo });
+    if (e instanceof RecusaDaTela) setRecusa({ titulo: falas.naoDeu, motivo, abrir: abrir.current, escolher: true });
+    else if (!semResposta(e)) setRecusa({ titulo: falas.recusou, motivo, abrir: abrir.current });
     else setRecusa(motivo === SEM_CONEXAO ? { titulo: falas.naoDeu, motivo } : { titulo: `Não foi possível confirmar ${falas.se}`, motivo: SEM_CONEXAO });
   }
   /** Devolve a recusa, ou `null` se gravou. `destino`: a pagina que se abre para quem ainda esta' nesta. */
   async function gravar<T>(pedido: () => Promise<T>, entrou: Entrou<T>, leva: string | FormData, destino: (r: T) => Rota | Promise<Rota>): Promise<unknown> {
     setRecusa(null);
+    abrir.current = undefined;
     try {
       await conferir(pedido, entrou, { leva, formulario: true, lugar: lugar.current, recado: () => ({ naoDeu: falas.naoDeu, se: falas.se, onde: obra }),
         feito: async r => {
@@ -303,19 +310,21 @@ function useRegistro(falas: ReturnType<typeof falasDaMedicao>, obra: string) {
           else mostrar({ titulo: `${falas.feito}.`, texto: `${obra}.`, permanente: true,
             acao: { rotulo: para.tela === "medicao" ? "Abrir a medição" : "Abrir a obra", aoClicar: () => ir(para) } });
         },
-        dizer: motivo => setRecusa(motivo ? { titulo: motivo === JA_ENTROU ? falas.feito : falas.naoDeu, motivo } : null) });
+        jaEntrou: r => { abrir.current = () => void Promise.resolve(destino(r)).then(para => ir(para, { forcar: true })); },
+        dizer: motivo => setRecusa(motivo ? { titulo: motivo === JA_ENTROU ? falas.feito : falas.naoDeu, motivo, abrir: abrir.current } : null) });
       return null;
     } catch (e) { recusar(e); return e; }
   }
   return { recusa, lugar, gravar, recusar, limpar: () => setRecusa(null) };
 }
 
-function RecusaNoAlto({ recusa, mantidos }: { recusa: { titulo: string; motivo: string } | null; mantidos: string }) {
+function RecusaNoAlto({ recusa, mantidos }: { recusa: RecusaDoRegistro | null; mantidos: string }) {
   const alerta = useRef<HTMLDivElement>(null);
   useNaVista(recusa, () => alerta.current);
   return recusa && (
     <div className="nm-o-alerta" ref={alerta}>
-      <Aviso tom="ruim" papel="alert" titulo={recusa.titulo}>{recusa.motivo.replace(/\.?$/, ".")} {mantidos}</Aviso>
+      <Aviso tom={tomDaRecusa(recusa.motivo)} papel="alert" titulo={recusa.titulo}
+        acoes={recusa.abrir && <Botao pequeno onClick={recusa.abrir}>Abrir a medição</Botao>}>{recusa.motivo.replace(/\.?$/, ".")}{!recusa.escolher && ` ${mantidos}`}</Aviso>
     </div>
   );
 }
@@ -1018,9 +1027,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
           {efeito && <p className="k-texto nm-o-rodape nm-efeito"><IconeKit nome="info" className="k-icone--16 nm-efeito__icone" /> {efeito}</p>}
           <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
             <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoCancelar}>Cancelar</button>
-            <button type="submit" className="k-botao k-botao--cheio" disabled={lendo && !registrando} aria-busy={registrando || undefined} aria-disabled={registrando || undefined}>
-              {registrando ? textoDoProgresso(progresso, { antes: "Registrando…", depois: "Gravando…" }) : "Registrar e abrir a medição"}
-            </button>
+            <Botao type="submit" tom="cheio" disabled={lendo && !registrando} ocupado={registrando}
+              gerundio={textoDoProgresso(progresso, { antes: "Registrando…", depois: "Gravando…" })}>Registrar e abrir a medição</Botao>
           </div>
         </form>
         <aside className="k-grade__lado k-pilha k-pilha--6 nm-lado" aria-label="Saldo e contrato">
@@ -1056,11 +1064,10 @@ function JanelaConfirmar({ numero, tipo, competencia, pedido, reajuste, dataBase
   const andamento = useMemo(() => ({ arquivos: vai, progresso: progresso ?? null }), [vai, progresso]);
   const aVista = useSemPiscar(registrando ? andamento : null);
   return (
-    <Janela titulo={envio ? `Registrar a ${nome} e o envio externo?` : `Registrar a ${nome}?`} largura="media" aoFechar={() => { if (!registrando) aoVoltar(); }}
+    <Janela titulo={envio ? `Registrar a ${nome} e o envio externo?` : `Registrar a ${nome}?`} largura="media" presa={registrando} aoFechar={aoVoltar}
       pe={<>
         <button type="button" className="k-botao k-botao--contorno" data-foco-inicial onKeyDown={semRepetir} disabled={registrando} onClick={aoVoltar}>Voltar</button>
-        <button type="button" className="k-botao k-botao--cheio" aria-busy={registrando || undefined} aria-disabled={registrando || undefined}
-          onClick={() => { if (!registrando) aoConfirmar(); }}>{registrando ? "Registrando…" : "Confirmar"}</button>
+        <Botao tom="cheio" ocupado={registrando} gerundio="Registrando…" onClick={aoConfirmar}>Confirmar</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
         {envio && <p className="k-texto">{envio}</p>}
@@ -1320,23 +1327,18 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
         </Trava>
         <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
           <button type="button" className="k-botao k-botao--contorno" disabled={!!ocupado} onClick={aoCancelar}>Cancelar</button>
-          <button type="submit" className="k-botao k-botao--cheio" disabled={lendo} aria-busy={ocupado === "conferir" || undefined}>
-            {ocupado === "conferir" ? "Conferindo…" : "Conferir espelho"}
-          </button>
+          <Botao type="submit" tom="cheio" disabled={lendo} ocupado={ocupado === "conferir"} gerundio="Conferindo…">Conferir espelho</Botao>
         </div>
       </form>
       <aside className="k-grade__lado k-pilha k-pilha--6 nm-lado" aria-label="Contrato">
         <CartaoContrato contratoId={contratoId} cab={cab} anterior={anterior} projeto={false} bases={[]} carregando={lendo} idTitulo="nm-e-t-contrato" />
       </aside>
       {previa && (
-        <Janela titulo={`Espelho da ${ord(f.numero)} medição`} largura="larga" aoFechar={() => { if (!ocupado) setPrevia(null); }}
+        <Janela titulo={`Espelho da ${ord(f.numero)} medição`} largura="larga" presa={!!ocupado} aoFechar={() => setPrevia(null)}
           pe={<>
             <button type="button" className="k-botao k-botao--contorno" data-foco-inicial onKeyDown={semRepetir} disabled={!!ocupado} onClick={() => setPrevia(null)}>Voltar</button>
             {jaExiste.length === 0 && (
-              <button type="button" className="k-botao k-botao--cheio" aria-busy={ocupado === "gerar" || undefined}
-                aria-disabled={ocupado === "gerar" || undefined} onClick={() => { if (!ocupado) void gerar(); }}>
-                {ocupado === "gerar" ? "Gerando…" : "Gerar espelho e abrir a medição"}
-              </button>
+              <Botao tom="cheio" ocupado={ocupado === "gerar"} gerundio="Gerando…" onClick={() => void gerar()}>Gerar espelho e abrir a medição</Botao>
             )}
           </>}>
           <div className="k-pilha k-pilha--4">
@@ -1505,9 +1507,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
         {nOk && <p className="k-texto nm-o-rodape nm-efeito"><IconeKit nome="info" className="k-icone--16 nm-efeito__icone" /> Cria a <b>{ord(numero)} medição{tp}</b> como prevista; as notas e o protocolo entram na página dela.</p>}
         <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
           <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoCancelar}>Cancelar</button>
-          <button type="submit" className="k-botao k-botao--cheio" disabled={lendo} aria-busy={registrando || undefined} aria-disabled={registrando || undefined}>
-            {registrando ? "Registrando…" : "Registrar e abrir a medição"}
-          </button>
+          <Botao type="submit" tom="cheio" disabled={lendo} ocupado={registrando} gerundio="Registrando…">Registrar e abrir a medição</Botao>
         </div>
       </form>
       <aside className="k-grade__lado k-pilha k-pilha--6 nm-lado" aria-label="Contrato">

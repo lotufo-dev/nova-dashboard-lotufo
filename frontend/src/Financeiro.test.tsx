@@ -233,7 +233,7 @@ describe("Financeiro: Em aberto", () => {
     expect(within(chips).queryByRole("button", { name: /^SINFRA · 0|^SINFRA 0/ })).toBeNull();
     expect(tabela().querySelectorAll("tr.fin-linha")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
-    expect(baixarArquivo).toHaveBeenCalledWith("/api/a-receber.csv?contratante=sinfra", "em-aberto-sinfra-2026-12-04.csv");
+    expect(baixarArquivo).toHaveBeenCalledWith("/api/a-receber.csv?contratante=sinfra", "em-aberto-sinfra-2026-12-04.csv", expect.any(Function));
   });
 
   it("o número do alto é o total e os anos que o servidor mandou, sem somar de novo na tela", async () => {
@@ -333,12 +333,16 @@ describe("Financeiro: Em aberto", () => {
   it("o CSV baixa o recorte e avisa o que veio nele; a falha oferece tentar de novo", async () => {
     abrir("/financeiro?contratante=sinfra");
     fireEvent.click(await screen.findByRole("button", { name: "Exportar CSV" }));
-    expect(baixarArquivo).toHaveBeenCalledWith("/api/a-receber.csv?contratante=sinfra", "em-aberto-sinfra-2026-12-04.csv");
+    expect(baixarArquivo).toHaveBeenCalledWith("/api/a-receber.csv?contratante=sinfra", "em-aberto-sinfra-2026-12-04.csv", expect.any(Function));
     expect(await screen.findByText("Baixado: em-aberto-sinfra-2026-12-04.csv")).toBeTruthy();
     expect(texto(document.querySelector(".k-toast-pilha"))).toContain("SINFRA · 2 notas, mais 1 À parte, marcada como fora do total");
-    baixarArquivo.mockRejectedValueOnce(new Error("falhou"));
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(503, "Banco de dados ocupado"));
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
-    expect(await screen.findByText("Não foi possível gerar o CSV.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Baixando…" }).getAttribute("aria-busy")).toBe("true");      // a mesma palavra das outras telas
+    expect(texto(await screen.findByRole("alert"))).toContain("Não foi possível baixar. Banco de dados ocupado.");
+    baixarArquivo.mockResolvedValueOnce("em-aberto-sinfra-2026-12-04.csv");
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 });
 
@@ -527,7 +531,7 @@ describe("Financeiro: Fechamento", () => {
   it("o CSV do ano", async () => {
     abrir("/financeiro/fechamento?ano=2025");
     fireEvent.click(await screen.findByRole("button", { name: "Exportar CSV" }));
-    expect(baixarArquivo).toHaveBeenCalledWith("/api/fechamento.csv?ano=2025", "fechamento-2025.csv");
+    expect(baixarArquivo).toHaveBeenCalledWith("/api/fechamento.csv?ano=2025", "fechamento-2025.csv", expect.any(Function));
     expect(await screen.findByText("Baixado: fechamento-2025.csv")).toBeTruthy();
   });
 

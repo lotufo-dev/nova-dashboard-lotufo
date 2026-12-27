@@ -251,6 +251,18 @@ describe("AncorasDocusign: o retorno de ler e de montar", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Sem conexão com o servidor.Tentar novamente");
   });
 
+  it.each([["a conexão caiu", new ApiErro(0, "Sem conexão com o servidor.")], ["o PDF foi recusado", new ApiErro(422, "PDF inválido")]])(
+    "quem saiu no meio da leitura não é avisado de um envio que não existe: %s", async (_caso, erro) => {
+      let acabar!: (e: unknown) => void;
+      apiForm.mockImplementation((_c: string, _d: FormData, p: (x: ProgressoDoEnvio) => void) => new Promise((_ok, nao) => { p({ enviados: 4, total: 4 }); acabar = nao; }));
+      const { rerender } = render(<ProvedorMensagens><AncorasDocusign /></ProvedorMensagens>);
+      fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [pdf("contrato.pdf")] } });
+      fireEvent.click(await screen.findByRole("button", { name: "Ver as páginas com âncora" }));
+      rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+      await act(async () => acabar(erro));
+      expect(document.querySelector(".k-toast")).toBeNull();
+    });
+
   it("o pacote que muda durante a leitura: as páginas do anterior não aparecem", async () => {
     const s = pendente<ProgressoDoEnvio, { paginas: typeof PAGINAS }>(apiForm, 2);
     render(pagina());

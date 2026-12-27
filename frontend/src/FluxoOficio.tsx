@@ -20,7 +20,7 @@ import { desfazerAte, prazoDoDesfazer, useMensagem, useRetirarMensagem, type Rec
 import { useNaVista } from "./naVista";
 import { mudouDeAno, renumerado } from "./numeroOficio";
 import { Aviso, CabecaCartao, Campo, Janela, Selo, Trava } from "./pecasKit";
-import { JA_ENTROU, mesmoArquivo, mesmoOficio, mesmoTexto, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
+import { JA_ENTROU, mesmoArquivo, mesmoOficio, mesmoTexto, tomDaRecusa, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
 
 // Fluxo do oficio (bloco 7): pleito de reajuste, pedido de prorrogacao e comunicacao de conclusao. Mesmo caminho
 // do protocolo (bloco 5), com um documento so': numero do oficio -> anexos -> carta -> assinado -> previa -> envio.
@@ -210,7 +210,7 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
           </>
         )}
       </Trava>
-      {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
+      {erro && <Aviso tom={tomDaRecusa(erro)} linha papel="alert">{erro}</Aviso>}
       <div className="k-botao-lista">
         <Botao type="submit" tom="cheio" ocupado={ocupado} gerundio="Criando…">Criar ofício</Botao>
         <Botao onClick={aoCancelar} disabled={ocupado}>Cancelar</Botao>
@@ -357,7 +357,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   // saiu e' a frase do proprio aviso, com o botao de concluir
   const recusa = (qual: Ato | "assinado") => recusada?.ato === qual && (
     <>
-      {recusada.motivo && !(recusada.reserva ?? (qual === "enviar" ? p.reserva : null))?.ja_saiu && <Aviso tom="ruim" linha papel="alert">{recusada.motivo}</Aviso>}
+      {recusada.motivo && !(recusada.reserva ?? (qual === "enviar" ? p.reserva : null))?.ja_saiu && <Aviso tom={tomDaRecusa(recusada.motivo)} linha papel="alert">{recusada.motivo}</Aviso>}
       {recusada.reserva ? avisoRetido(retidoDaRecusa("pleitos", p.id, recusada.reserva), recusada.reserva)
         : qual === "enviar" && p.reserva && avisoRetido(p.reserva)}
     </>
@@ -471,7 +471,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
       return x.reserva?.ja_saiu ? "retido" : x.envio_reservado_em ? "saindo" : "nao";
     };
     return agir<object>("enviar", "enviar", duvida.saiu(ler, aoMudar), {
-      leva, desistiu: duvida.sinal(), feito: () => { setPrevia(null); setAcabou(true); avisar(emailEnviado("Ofício enviado ao órgão.", m.para)); return aoMudar(); },
+      leva, desistiu: duvida.sinal(), feito: r => { setPrevia(null); setAcabou(true); avisar(emailEnviado("Ofício enviado ao órgão.", m.para, r)); return aoMudar(); },
     }, () => mandarEmail(() => api<object>(`/api/pleitos/${p.id}/enviar`, { method: "POST", body: leva }), ler));
   };
   const descartar = () => agir<Pleito>("descartar", "descartar", seJa(x => x.situacao === "descartado"), {
@@ -533,11 +533,12 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                   aoAnexar={(tipo, input) => { const f = escolhido(input); if (f) anexarPeca(tipo, f); }}
                   aoRemover={(id, nome) => void removerAnexo(id, nome)} />
               </div>
-              <FichaDoEnvio envio={peca} aoTentar={f => anexarPeca(tipoDaPeca, f)} />
-              {recusa("anexos")}
-              {semVolta && <RecusaDoDesfazer frase={semVolta.frase} tentar={semVolta.tentar} />}
+              <FichaDoEnvio envio={peca} desligado={ocupado} aoTentar={f => anexarPeca(tipoDaPeca, f)} />
             </div>
           )}
+          {recusa("anexos")}
+          {/* fora da lista: o anexo que nao voltou pode ser o unico dela */}
+          {semVolta && <RecusaDoDesfazer frase={semVolta.frase} tentar={semVolta.tentar} />}
 
           {/* issue #272: a previsao por competencia se confere antes de montar a carta */}
           {/* a reiteracao nao traz cronograma (#277): a previsao e' a do pleito reiterado */}
@@ -579,7 +580,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
               <AnexarNaHora envio={assinado} rotulo="Anexar o PDF assinado" desligado={ocupado || !!naoMontada} aoEscolher={anexarAssinado}>
                 {p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}
               </AnexarNaHora>
-              <FichaDoEnvio calada envio={assinado} aoTentar={anexarAssinado} />
+              <FichaDoEnvio calada envio={assinado} desligado={ocupado || !!naoMontada} aoTentar={anexarAssinado} />
               {p.assinado_arquivo && <Baixar icone style={{ justifySelf: "start" }} href={`/api/pleitos/${p.id}/documento?qual=assinada`}
                 nome={p.nome_documento}>Baixar a assinada</Baixar>}
               {recusa("assinado")}

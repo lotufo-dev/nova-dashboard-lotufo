@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "./api";
 import { BarraDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import type { Pleito } from "./FluxoOficio";
@@ -6,9 +6,10 @@ import { IconeKit } from "./iconesKit";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { Botao } from "./medicaoKit";
 import type { Mensagem } from "./mensagemFlutuante";
+import { useNaVista } from "./naVista";
 import type { PleitoObra } from "./ObraPrazos";
 import { Aviso, Campo, Escolha, Janela, Soltar, Trava } from "./pecasKit";
-import { mesmoArquivo, mesmoTexto } from "./pedidoConferido";
+import { mesmoArquivo, mesmoTexto, tomDaRecusa } from "./pedidoConferido";
 import { anoImpossivel, DATA_MINIMA, diaLocal, fmtDataPura } from "./tempo";
 
 export const ROTULO_MEIO: Record<string, string> = { email: "e-mail", protocolo: "protocolo no órgão", siga_sei: "SIGA/SEI" };
@@ -37,8 +38,8 @@ export const SEM_MEIO = "Escolha por onde a carta foi enviada.";
 /** A recusa no fim do corpo da janela, junto dos botoes. O corpo rola e quem clicou pode estar no alto dele: ela vem a' vista. */
 export function FimDaJanela({ motivo }: { motivo: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (motivo) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [motivo]);
-  return motivo ? <div ref={ref}><Aviso tom="ruim" linha papel="alert">{motivo}</Aviso></div> : null;
+  useNaVista(motivo, () => ref.current);
+  return motivo ? <div ref={ref}><Aviso tom={tomDaRecusa(motivo)} linha papel="alert">{motivo}</Aviso></div> : null;
 }
 
 /** Registrar envio externo do oficio (decisao 7, docs/adr/0027), nos Pedidos e cartas e no Reajuste: a carta que saiu por

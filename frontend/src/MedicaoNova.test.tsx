@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiErro } from "./api";
+import { ApiErro, RecusaDaTela } from "./api";
 import { demorar } from "./arquivosTeste";
 import type { Usuario } from "./Login";
 import MedicaoNova from "./MedicaoNova";
@@ -120,6 +120,21 @@ describe("Nova medição no kit (#925)", () => {
       numero_orgao: "13", enviada: "nao" });
     expect(fd.has("oficio")).toBe(false);
     expect(window.location.pathname).toBe("/obras/7/medicoes/99");
+  });
+
+  it("enquanto registra, a janela fica presa, sem o X que não responderia, e o botão gira", async () => {
+    responder();
+    apiForm.mockReturnValue(new Promise(() => {}));
+    await abrir();
+    await formularioPronto();
+    preencher();
+    fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" }));
+    const janela = within(screen.getByRole("dialog"));
+    expect(janela.getByRole("button", { name: "Fechar" })).toBeTruthy();
+    fireEvent.click(janela.getByRole("button", { name: "Confirmar" }));
+    const gravando = janela.getByRole("button", { name: "Registrando…" });
+    expect([gravando.getAttribute("aria-busy"), !!gravando.querySelector(".k-girador")]).toEqual(["true", true]);
+    expect(janela.queryByRole("button", { name: "Fechar" })).toBeNull();
   });
 
   it("envio externo: os arquivos são obrigatórios e, escolhidos, aparecem com Trocar e Remover", async () => {
@@ -320,6 +335,17 @@ describe("Nova medição no kit (#925)", () => {
     expect(screen.getByRole("button", { name: "Registrar e abrir a medição" })).toBeTruthy();
   });
 
+  it("o arquivo que mudou no computador nem sai dele: a página não culpa o servidor nem diz que os arquivos foram mantidos", async () => {
+    responder();
+    apiForm.mockRejectedValue(new RecusaDaTela("O arquivo planilha.pdf mudou no computador depois de escolhido. Escolha-o de novo."));
+    await abrir();
+    await formularioPronto();
+    preencher();
+    await registrar();
+    expect(texto(await screen.findByRole("alert")))
+      .toBe("A 13ª medição não foi registradaO arquivo planilha.pdf mudou no computador depois de escolhido. Escolha-o de novo.");
+  });
+
   // o servidor registrava, a resposta se perdia, e a página dizia "O servidor recusou o registro"
   describe("a resposta que se perde", () => {
     const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
@@ -378,8 +404,45 @@ describe("Nova medição no kit (#925)", () => {
       s.fora = false;
       fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: "1.200.000,00" } });
       await registrar();
-      await waitFor(() => expect(alerta()).toBe(`O servidor recusou o registro13ª Medição já existe neste contrato. ${JA_ENTROU} Os dados preenchidos e os arquivos foram mantidos.`));
+      await waitFor(() => expect(alerta()).toBe(`O servidor recusou o registro13ª Medição já existe neste contrato. ${JA_ENTROU} Os dados preenchidos e os arquivos foram mantidos.Abrir a medição`));
       expect(window.location.pathname).toBe("/obras/7/medicoes/nova");
+      fireEvent.click(screen.getByRole("button", { name: "Abrir a medição" }));
+      await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes/99"));
+    });
+
+    it("quem corrigia quando o servidor voltou lê que a medição entrou, em alerta e não em falha, com o botão que a abre", async () => {
+      const s = servidor();
+      apiForm.mockReset().mockImplementation(async () => { s.registradas = [{ id: 99, valor: 130000000 }]; s.fora = true; throw QUEDA; });
+      render(pagina());
+      await formularioPronto();
+      preencher();
+      await registrar();
+      fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: "1.200.000,00" } });
+      s.fora = false;
+      await segundo();
+      await waitFor(() => expect(alerta()).toBe(`13ª medição registrada${JA_ENTROU} Os dados preenchidos e os arquivos foram mantidos.Abrir a medição`));
+      expect(screen.getByRole("alert").className).toContain("k-aviso--alerta");
+      fireEvent.click(screen.getByRole("button", { name: "Abrir a medição" }));
+      await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes/99"));
+    });
+
+    // colar no campo de valor troca o que está nele sem o navegador dizer "input"
+    it("quem colou outro valor antes de o servidor voltar não perde a correção", async () => {
+      const s = servidor();
+      apiForm.mockReset().mockImplementation(async () => { s.registradas = [{ id: 99, valor: 130000000 }]; s.fora = true; throw QUEDA; });
+      window.history.replaceState(null, "", "/obras/7/medicoes/nova");
+      render(pagina());
+      await formularioPronto();
+      preencher();
+      await registrar();
+      const campo = screen.getByLabelText("Valor solicitado") as HTMLInputElement;
+      fireEvent.click(campo);
+      fireEvent.paste(campo, { clipboardData: { getData: () => "1.200.000,00" } });
+      s.fora = false;
+      await segundo();
+      await waitFor(() => expect(alerta()).toContain(JA_ENTROU));
+      expect(window.location.pathname).toBe("/obras/7/medicoes/nova");
+      expect(campo.value).toBe("1.200.000,00");
     });
 
     it("quem já saiu da página não é levado dela: lê que ficou registrada", async () => {

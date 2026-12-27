@@ -7,7 +7,7 @@ import { guardandoOFoco } from "./foco";
 import { inicioDoPeriodo, notaAindaVai, tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { anoImpossivel, DATA_MINIMA, fmtDataPura, hojeLocal } from "./tempo";
-import { prazoDoDesfazer, useDesfazer, useMensagem } from "./mensagemFlutuante";
+import { prazoDoDesfazer, useDesfazer, useMensagem, useRelerAberta } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Aviso, Carregando, Falha, Janela, MaisAcoes, Selo, Vazio } from "./pecasKit";
 import { Botao, BotaoLink, Bloco, CabecaBloco, Campo, Grade, MensagemCampo, Nota, Recusa, Rodape, Soltar, Traco } from "./medicaoKit";
@@ -158,6 +158,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoRe
     const d = await api<Dados>(`/api/medicoes/${medicao.id}/notas`);
     if (g === geracao.current) setDados(d);
   };
+  const relerAberto = useRelerAberta(`notas-${medicao.id}`, carregar);
 
   useEffect(() => {
     geracao.current += 1;
@@ -263,7 +264,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoRe
     },
     aoAcabar: async ({ entraram }) => {
       if (entraram.length === 0) return;
-      await carregar().catch(e => setRecusa({ onde: "anexo", texto: mensagemDeErro(e) }));
+      await relerAberto().catch(e => setRecusa({ onde: "anexo", texto: mensagemDeErro(e) }));
       aoMudar();
     },
   });
@@ -343,10 +344,9 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoRe
   // a recusa sai na mensagem: ao desfazer, a pessoa pode ja' estar em outro passo da pagina
   const devolver = async (d: { documento_id: number; nome: string }) => {
     await trazerDeVolta({ chave: `nota-tirada-${d.documento_id}`, nome: d.nome, feito: "PDF de volta às notas.",
+      reler: async () => { await relerAberto().catch(() => {}); aoMudar(); },
       trazer: () => api(`/api/medicoes/${medicao.id}/notas/documentos/${d.documento_id}/desfazer-remocao`, { method: "POST", body: "{}" }),
       voltou: async () => !!(await api<Dados>(`/api/medicoes/${medicao.id}/notas`)).documentos_de_fora?.some(x => x.documento_id === d.documento_id) });
-    await carregar().catch(() => {});
-    aoMudar();
   };
 
   const enviarDesfazer = async () => {

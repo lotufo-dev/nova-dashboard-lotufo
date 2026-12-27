@@ -239,9 +239,25 @@ describe("Envio da nota no kit", () => {
     // o e-mail se monta de novo uma vez so', no fim
     expect(lidos()).toBe(antes + 1);
     expect([caixa(/CND Federal/).checked, caixa(/CND Estadual/).checked]).toEqual([true, true]);
-    expect(screen.queryByText(/Salvando…/)).toBeNull();
     await sairDaVista();
+    expect(screen.queryByText(/Salvando…/)).toBeNull();
     expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("a gravação que passa pouco da espera não faz “Salvando…” piscar: uma vez na tela, dá para ler", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const servidor = escolhaNoServidor(["1:federal"]);
+      montar({ envios: [PRONTO] });
+      fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+      fireEvent.click(caixa(/CND Federal/));
+      await act(() => vi.advanceTimersByTimeAsync(320));
+      expect(screen.getByText("0 de 2 no envio · Salvando…")).toBeTruthy();
+      await act(async () => servidor.posts[0].aceitar());
+      expect(screen.getByText("0 de 2 no envio · Salvando…")).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      expect(screen.getByText("0 de 2 no envio")).toBeTruthy();
+    } finally { vi.useRealTimers(); }
   });
 
   it("com o mesmo texto do servidor, o e-mail não se monta de novo: a caixa clicada continua com o foco e a tela não pula", async () => {
@@ -694,7 +710,8 @@ describe("Envio da nota no kit", () => {
       const { aoMudar, enviar } = await enviarSemResposta(SAIU);
       await enviar();
       await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
-      expect(aoMudar.mock.calls[0][0]).toMatchObject({ titulo: "Nota enviada ao órgão.", marco: true, texto: expect.stringMatching(/^Para protocolo@exemplo\.com\.br, às \d{2}:\d{2}\.$/) });
+      expect(aoMudar.mock.calls[0][0]).toMatchObject({ titulo: "Nota enviada ao órgão.", marco: true,
+        texto: "Para protocolo@exemplo.com.br." });                  // a hora daqui e' a de quem ficou sabendo, e nao a do e-mail
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(screen.queryByRole("alert")).toBeNull();
     });
@@ -1284,6 +1301,79 @@ describe("Envio da nota no kit", () => {
     expect((await screen.findByText("Anexo de volta.")).closest(".k-toast")!.textContent).toContain("fotos.pdf");
     expect(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  /** O passo do envio, que se fecha e se abre de novo dentro da mesma pagina. */
+  function comOutroPasso() {
+    const passo = (aberto: boolean) => aberto
+      ? <EnvioNotaTa envios={[PRONTO]} medicaoId={10} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={() => Promise.resolve()} aoAnexarItem={() => {}}
+          aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{(email, anexos) => <>{email}{anexos}</>}</EnvioNotaTa>
+      : <p>Notas</p>;
+    const { rerender } = render(passo(true), { wrapper: ProvedorMensagens });
+    const sair = () => rerender(passo(false));
+    return { sair, irEVoltar: async () => { sair(); rerender(passo(true)); await screen.findByText("NFS 2318.pdf"); } };
+  }
+
+  it("o Desfazer clicado depois de ir a outro passo e voltar, ou na segunda tentativa: o anexo aparece na lista que está aberta", async () => {
+    let dentro = true, cai = true;
+    responder(null, caminho => {
+      if (caminho === "/api/notas/envio/7") return COM_DOCUMENTO(dentro);
+      if (caminho.endsWith("/remover")) { dentro = false; return {}; }
+      if (!caminho.endsWith("/desfazer-remocao")) return undefined;
+      if (cai) return new ApiErro(0, "Sem conexão com o servidor.");
+      dentro = true;
+      return {};
+    });
+    const { irEVoltar } = comOutroPasso();
+    fireEvent.click(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" }));
+    await screen.findByText("Anexo removido.");
+    await irEVoltar();
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    await screen.findByText("Confira se fotos.pdf voltou").catch(() => screen.findByText(/Não foi possível trazer fotos.pdf/));
+    cai = false;
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    await screen.findByText("Anexo de volta.");
+    expect(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })).toBeTruthy();
+  });
+
+  it("o documento que termina de subir depois de ir a outro passo e voltar aparece na lista que está aberta", async () => {
+    let dentro = false, responde: (v: unknown) => void = () => {};
+    responder(null, caminho => (caminho === "/api/notas/envio/7" ? COM_DOCUMENTO(dentro) : undefined));
+    apiForm.mockImplementation(() => new Promise(r => { responde = r; }));
+    const { irEVoltar } = comOutroPasso();
+    fireEvent.click(await screen.findByText("Anexar documento ou link do OneDrive"));
+    fireEvent.change(document.querySelector(".medicao-recolhe input[type=file]")!, { target: { files: [pdf("fotos.pdf")] } });
+    await irEVoltar();
+    dentro = true;
+    await act(async () => responde({}));
+    expect(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })).toBeTruthy();
+  });
+
+  it("quem foi a outro passo com o documento em dúvida lê uma vez só que ele entrou", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const semServidor = new ApiErro(0, "Sem conexão com o servidor.");
+      let dentro = false, fora = false;
+      responder(null, caminho => {
+        if (fora) return semServidor;
+        if (caminho !== "/api/notas/envio/7") return undefined;
+        const d = COM_DOCUMENTO(dentro);
+        return { ...d, extras: (d.extras as object[]).map(x => ({ ...x, nome: "fotos.pdf", tamanho: pdf("fotos.pdf").size, sha256: undefined })) };
+      });
+      apiForm.mockImplementation(async (_rota: string, _fd: FormData, andamento: (p: object) => void) => {
+        andamento({ enviados: 10, total: 10 }); dentro = fora = true; throw semServidor;
+      });
+      const mensagens = () => [...document.querySelectorAll(".k-toast")].map(t => t.textContent);
+      const { sair } = comOutroPasso();
+      fireEvent.click(await screen.findByText("Anexar documento ou link do OneDrive"));
+      fireEvent.change(document.querySelector(".medicao-recolhe input[type=file]")!, { target: { files: [pdf("fotos.pdf")] } });
+      await screen.findByRole("alert");
+      sair();
+      expect(mensagens()).toEqual([expect.stringContaining("Confira se fotos.pdf entrou")]);
+      fora = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(mensagens()).toEqual(["Documento anexado.fotos.pdf"]);
+    } finally { vi.useRealTimers(); }
   });
 
   // o texto cita os anexos ("Seguem, em anexo, …"): ia o de antes, com o anexo que voltou sem ser citado

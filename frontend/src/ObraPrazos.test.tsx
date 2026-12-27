@@ -172,6 +172,15 @@ describe.each(CASOS)("Janela $titulo: a resposta se perde e o servidor fica fora
     expect(caso.pedir.mock.calls.filter(c => c[0] === caso.rota)).toHaveLength(1);
   });
 
+  it("quem corrige quando ele volta lê que a primeira entrou, em alerta e não em falha", async () => {
+    await perder();
+    caso.corrigir();
+    servidor.fora = false;
+    await passar(MS_PERGUNTA);
+    const aviso = screen.getByRole("alert");
+    expect([aviso.textContent, aviso.className]).toEqual([JA_ENTROU, expect.stringContaining("k-aviso--alerta")]);
+  });
+
   it("o campo corrigido vai ao servidor no segundo clique, e a janela só confirma o que ele gravou", async () => {
     const { aoGravar } = await perder();
     servidor.fora = false;

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiErro, baixarArquivoJson } from "./api";
+import { ApiErro, ARQUIVO_MUDOU, baixarArquivoJson } from "./api";
 import {
   AnexarNaHora, Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, FilaDoEnvio, MS_A_VISTA, MS_ATE_MOSTRAR, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM,
   SEM_RESPOSTA_DO_ENVIO, SEM_RESPOSTA_DO_REGISTRO, textoDoProgresso, useBaixar, useEnvioDeArquivo, useFilaDeEnvio,
@@ -63,6 +63,7 @@ describe("um botão que troca de arquivo", () => {
     fireEvent.click(botao);                                          // o de outubro ainda vem: nao se pede outra vez
     expect(s.pedir).toHaveBeenCalledTimes(2);
     await s.responde(arquivo("outubro.csv"));
+    fireEvent.pointerDown(document.body);
     await s.responde(arquivo("novembro.csv"));
     expect(salvos).toEqual(["outubro.csv", "novembro.csv"]);
   });
@@ -167,6 +168,35 @@ describe("Baixar", () => {
     }
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getAllByRole("status").map(m => m.textContent)).toEqual(["Baixado: medicoes.csv"]);
+  });
+
+  // o Chrome salva um arquivo por clique: o segundo que chega sem ninguem tocar na pagina ele segura, sem dizer nada a' tela
+  it("dois downloads que se cruzam: o segundo não diz “Baixado” sem estar na pasta, e espera o clique em Salvar", async () => {
+    const s = servidor();
+    render(<Tela><Baixar href="/api/a.docx" nome="a.docx">Baixar A</Baixar><Baixar href="/api/b.docx" nome="b.docx" detalhe="Empresa B">Baixar B</Baixar></Tela>);
+    fireEvent.click(screen.getByRole("link", { name: "Baixar A" }));
+    fireEvent.click(screen.getByRole("link", { name: "Baixar B" }));
+    await s.responde(arquivo("Espelho A.docx"));
+    await s.responde(arquivo("Espelho B.docx"));
+    const mensagens = () => [...document.querySelectorAll(".k-toast")].map(m => [".k-toast__titulo", ".k-toast__texto"].map(c => m.querySelector(c)?.textContent));
+    expect(salvos).toEqual(["Espelho A.docx"]);
+    expect(mensagens()).toEqual([["Baixado: Espelho A.docx", undefined], ["Espelho B.docx chegou", "O navegador só salva um arquivo por clique."]]);
+    expect(screen.getByRole("link", { name: "Baixar B" }).getAttribute("aria-busy")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(salvos).toEqual(["Espelho A.docx", "Espelho B.docx"]);
+    expect(mensagens()[1]).toEqual(["Baixado: Espelho B.docx", "Empresa B"]);
+  });
+
+  it("quem tocou na página entre um arquivo e outro recebe os dois direto", async () => {
+    const s = servidor();
+    render(<Tela><Baixar href="/api/a.docx" nome="a.docx">Baixar A</Baixar><Baixar href="/api/b.docx" nome="b.docx">Baixar B</Baixar></Tela>);
+    fireEvent.click(screen.getByRole("link", { name: "Baixar A" }));
+    fireEvent.click(screen.getByRole("link", { name: "Baixar B" }));
+    await s.responde(arquivo("a.docx"));
+    fireEvent.pointerDown(document.body);
+    await s.responde(arquivo("b.docx"));
+    expect(salvos).toEqual(["a.docx", "b.docx"]);
+    expect(screen.queryByRole("button", { name: "Salvar" })).toBeNull();
   });
 
   it("continua sendo link: abrir em outra aba e copiar o endereço ficam com o navegador, também enquanto baixa", async () => {
@@ -394,6 +424,8 @@ class Subida {
   async cai() { await act(async () => { this.onerror!(); }); }
 }
 const pdf = (nome: string) => new File(["%PDF"], nome, { type: "application/pdf" });
+/** O arquivo que mudou no disco depois de escolhido: o navegador nao o le' mais, e o pedido com ele cai sem sair do computador. */
+const salvoPorCima = (nome: string) => Object.assign(pdf(nome), { slice: () => ({ arrayBuffer: async () => { throw new DOMException("could not be read", "NotReadableError"); } }) });
 
 describe("enviar arquivo", () => {
   beforeEach(() => { Subida.todas = []; vi.stubGlobal("XMLHttpRequest", Subida); });
@@ -786,6 +818,19 @@ describe("enviar arquivo", () => {
     expect(screen.getByTestId("anexados").textContent).toBe("");
   });
 
+  it("o arquivo salvo por cima depois de escolhido: a ficha pede para escolher de novo, e não culpa a conexão nem repete o que não tem como dar certo", async () => {
+    render(<Tela><Anexos /></Tela>);
+    fireEvent.change(screen.getByLabelText("Anexar"), { target: { files: [salvoPorCima("assinado.pdf")] } });
+    await Subida.todas[0].cai();
+    await passar(0);
+    expect(ficha()!.textContent).toBe(`assinado.pdf${ARQUIVO_MUDOU}`);
+    expect(screen.queryByRole("button", { name: "Tentar novamente" })).toBeNull();
+    await passar(60_000);
+    expect(Subida.todas).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Desistir de assinado.pdf" }));
+    expect(ficha()).toBeNull();
+  });
+
   it("as frases: as do kit, e as da tela que diz o que o servidor faz", () => {
     const parte = { enviados: 0.4 * MB, total: MB }, tudo = { enviados: MB, total: MB };
     expect([null, parte, tudo].map(p => textoDoProgresso(p))).toEqual(["Enviando…", "Enviando… 40%", "Conferindo…"]);
@@ -874,6 +919,20 @@ describe("useFilaDeEnvio e FilaDoEnvio: vários arquivos, um atrás do outro", (
     await Subida.todas[2].responde(200, {});
     expect(fins()[1]).toEqual({ entraram: ["c.pdf"], restam: 1 });
     expect(andando()).toBe("parada");
+  });
+
+  it("o arquivo salvo por cima e escolhido de novo toma o lugar da ficha recusada", async () => {
+    render(<Tela><Documentos /></Tela>);
+    fireEvent.change(screen.getByLabelText("Documentos"), { target: { files: [salvoPorCima("a.pdf"), pdf("b.pdf")] } });
+    await Subida.todas[0].cai();
+    await passar(0);
+    await Subida.todas[1].responde(200, {});
+    expect(fichas()).toEqual([`a.pdf${ARQUIVO_MUDOU}`]);
+    soltar("a.pdf");
+    await Subida.todas[2].responde(200, {});
+    await passar(MS_A_VISTA);
+    expect(fichas()).toEqual([]);
+    expect(fins().at(-1)).toEqual({ entraram: ["a.pdf"], restam: 0 });
   });
 
   const mensagens = () => [...document.querySelectorAll(".k-toast")].map(m => [".k-toast__titulo", ".k-toast__texto"].map(c => m.querySelector(c)?.textContent));
@@ -968,6 +1027,31 @@ describe("useFilaDeEnvio e FilaDoEnvio: vários arquivos, um atrás do outro", (
       expect(lidos).toEqual([{ numero: 171, repetido: false }]);
       expect(fichas()).toEqual([]);
       expect(entrou).not.toHaveBeenCalled();
+    });
+
+    it("o que nem chegou a subir inteiro não vai sozinho depois: não há dúvida a tirar, e quem manda é a pessoa", async () => {
+      render(<Tela><Notas reenvia /></Tela>);
+      soltar("a.pdf");
+      Subida.todas[0].subiu(1, MB);
+      await Subida.todas[0].cai();
+      expect(fichas()).toEqual(["a.pdfSem conexão com o servidor."]);
+      await passar(60_000);
+      expect(Subida.todas).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+      await Subida.todas[1].responde(200, { numero: 171 });
+      expect(fins().at(-1)).toEqual({ entraram: ["a.pdf"], restam: 0 });
+    });
+
+    it("quem saiu da página com a dúvida lê que o arquivo entrou, em vez de a mensagem só sumir", async () => {
+      const { rerender } = render(<Tela><Notas reenvia /></Tela>);
+      soltar("a.pdf");
+      await cair(0);
+      await Subida.todas[1].cai();
+      rerender(<Tela><p>Outra página</p></Tela>);
+      expect(mensagens()).toEqual([["Confira se a.pdf entrou", SEM_RESPOSTA_DO_ENVIO]]);
+      await passar(1000);
+      await Subida.todas[2].responde(200, { numero: 171, repetido: true });
+      expect(mensagens()).toEqual([["Documento anexado.", "a.pdf"]]);
     });
 
     it("e quem desiste no X para isso: ninguém manda o que ele largou", async () => {

@@ -37,6 +37,8 @@ function Carta({ desatento, aoGravar = () => {} }: { desatento?: boolean; aoGrav
     <>
       {aberta && (
         <form onSubmit={ev => ev.preventDefault()}>
+          <p>Carta de prorrogação</p>
+          <button type="button">Tirar o arquivo</button>
           <input aria-label="Data" value={data} onChange={ev => setData(ev.target.value)} />
           <button type="button" onClick={() => { setErro(""); void registrar(); }}>Registrar</button>
           <button type="button" onClick={() => setAberta(false)}>Cancelar</button>
@@ -207,6 +209,28 @@ describe("a correção depois da resposta que se perdeu", () => {
     servidor.fora = false;
     await passar(MS_PERGUNTA);
     expect(gravada()).toBe("16/12");
+  });
+
+  it.each([["o texto", () => screen.getByText("Carta de prorrogação")], ["o campo, sem mudar nada", () => screen.getByLabelText("Data")]])(
+    "clicar n%s do formulário não é corrigir: com o servidor de volta, ele se fecha como sempre", async (_onde, alvo) => {
+      servidor.perde = true;
+      abrir();
+      await registrar();
+      fireEvent.click(alvo());
+      servidor.fora = false;
+      await passar(MS_PERGUNTA);
+      expect(gravada()).toBe("16/12");
+      expect(erro()).toBeUndefined();
+    });
+
+  it("o botão do formulário que troca o que vai (o X do arquivo) é corrigir", async () => {
+    servidor.perde = true;
+    abrir();
+    await registrar();
+    fireEvent.click(screen.getByRole("button", { name: "Tirar o arquivo" }));
+    servidor.fora = false;
+    await passar(MS_PERGUNTA);
+    expect(erro()).toBe(JA_ENTROU);
   });
 });
 

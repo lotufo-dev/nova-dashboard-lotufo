@@ -11,7 +11,7 @@ import { brl, fmtPercentualDoCadastro } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Botao } from "./medicaoKit";
 import { useMensagem, useReleitura } from "./mensagemFlutuante";
-import { mesmoTexto, usePedidoConferido } from "./pedidoConferido";
+import { mesmoTexto, tomDaRecusa, usePedidoConferido } from "./pedidoConferido";
 import { partesDoEnvio, pleitoEmLinha } from "./Prazos";
 import { Aviso, CabecaCartao, Campo, Carregando, Falha, Selo, Trava, Vazio, type TomSelo } from "./pecasKit";
 
@@ -177,7 +177,7 @@ function FormResposta({ contratoId, pleito, registradas, anulavel, aoGravar, aoC
           </Campo>
         </div>
       </Trava>
-      {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
+      {erro && <Aviso tom={tomDaRecusa(erro)} linha papel="alert">{erro}</Aviso>}
       <div className="k-botao-lista">
         <Botao pequeno onClick={aoCancelar} disabled={gravando}>Cancelar</Botao>
         <Botao type="submit" tom="cheio" pequeno ocupado={gravando} gerundio="Registrando…">Registrar resposta</Botao>

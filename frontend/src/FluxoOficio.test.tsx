@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import { demorar, sairDaVista } from "./arquivosTeste";
@@ -217,6 +218,29 @@ describe("Ofício", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("o Desfazer que falha no ofício sem outro anexo: o motivo aparece, e tentar de novo traz o anexo para a lista", async () => {
+    let dentro = true, cai = true;
+    api.mockImplementation(async (c: string) => {
+      if (c.endsWith("/remover")) dentro = false;
+      if (c.endsWith("/desfazer-remocao")) { if (cai) throw new ApiErro(0, "Sem conexão com o servidor."); dentro = true; }
+      return { ...COM_ANEXO, anexos: dentro ? COM_ANEXO.anexos : [] };
+    });
+    function Aba() {
+      const [p, setP] = useState(COM_ANEXO);
+      return <CartaoPleito p={p} podeEditar aoMudar={async () => setP({ ...COM_ANEXO, anexos: dentro ? COM_ANEXO.anexos : [] })} />;
+    }
+    render(<ProvedorMensagens><Aba /></ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Remover fotos.pdf" }));
+    await screen.findByText("Anexo removido.");
+    await waitFor(() => expect(screen.queryByText("fotos.pdf", { selector: ".checklist-pecas__arquivo" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Não foi possível desfazer a remoção do anexo. Sem conexão com o servidor.");
+    cai = false;
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByRole("button", { name: "Remover fotos.pdf" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("o Desfazer recusado porque o e-mail do ofício está saindo: o cartão se lê de novo, e o aviso do envio retido aparece", async () => {
     const reservado = new ApiErro(409, "O envio deste documento já começou.", { mensagem: "O envio deste documento já começou.", codigo: "ENVIO_RESERVADO",
       reservado_em: null, reservado_por_nome: "Engenharia", liberavel_a_partir_de: null });
@@ -411,6 +435,7 @@ describe("Um aviso por ato no cartão do ofício", () => {
       fora = false;
       await passar(MS_PERGUNTA);
       expect(screen.getByRole("alert").textContent).toBe(JA_ENTROU);
+      expect(screen.getByRole("alert").className).toContain("k-aviso--alerta");      // a carta foi montada: nada falhou
       expect(texto.value).toBe("Texto corrigido");
       expect(screen.queryByText("Carta montada.")).toBeNull();
       fireEvent.click(botao("Montar carta"));
@@ -833,9 +858,11 @@ describe("Anexar arquivo ao ofício", () => {
     escolher("Anexar Cronograma físico-financeiro", CRONOGRAMA);
     await screen.findByRole("alert");
     fireEvent.click(botao("Montar carta"));
+    expect((botao("Tentar novamente") as HTMLButtonElement).disabled).toBe(true);      // o link aceso que nao faz nada parece arquivo enviado
     fireEvent.click(botao("Tentar novamente"));
     expect(apiForm).toHaveBeenCalledTimes(1);
     await montar.responder({});
+    expect((botao("Tentar novamente") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(botao("Tentar novamente"));
     expect(await screen.findByText("Documento anexado.")).toBeTruthy();
     expect(apiForm).toHaveBeenCalledTimes(2);

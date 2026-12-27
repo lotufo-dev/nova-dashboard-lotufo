@@ -16,7 +16,7 @@ import type { Medicao } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Janela, Selo, Trava } from "./pecasKit";
-import { JA_ENTROU, mesmoArquivo, mesmoTexto, NAO_ENTROU, usePedidoConferido } from "./pedidoConferido";
+import { JA_ENTROU, mesmoArquivo, mesmoTexto, NAO_ENTROU, tomDaRecusa, usePedidoConferido } from "./pedidoConferido";
 import { anoImpossivel, DATA_MINIMA, fmtDataPura, hojeLocal } from "./tempo";
 import { coladoRecusado } from "./valorColado";
 
@@ -436,7 +436,7 @@ function CamposBoletim({ f }: { f: FormBoletim }) {
       {f.menos !== null && f.pedido !== null && <PerguntaDiferenca f={f} menos={f.menos} pedido={f.pedido} />}
       <BarraDoEnvio envio={f.envio} />
       {f.erro && (
-        <Recusa>{f.gravado ? (
+        <Recusa tom={tomDaRecusa(f.erro)}>{f.gravado ? (
           f.erro === JA_ENTROU || f.erro.includes(SE_ACEITA) ? <><strong>O boletim foi registrado.</strong> {f.erro}</>
             : <><strong>O boletim foi registrado, mas a diferença não foi aceita.</strong> {f.erro === NAO_ENTROU ? f.erro : `${comPontoFinal(f.erro)} Tente aceitar de novo.`}</>
         ) : f.erro === JA_ENTROU || f.erro === SEM_RESPOSTA_DO_ENVIO ? f.erro      // entrou, ou pode ter entrado: nao se diz que nao registrou
