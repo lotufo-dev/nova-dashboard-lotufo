@@ -628,3 +628,19 @@ def test_medicao_id_com_a_chave_de_antes_da_troca_vale_no_mesmo_arquivo_e_ao_rod
     # nem a chave que esta medicao nunca teve
     item = _rodar(c, uid, [{**ops[2], "numero": 7}])["itens"][0]
     assert item["situacao"] == "erro" and "numero: 7" in item["erro"], item
+
+
+def test_obra_escrita_como_o_relatorio_a_mostra_e_a_mesma_obra(cenario):
+    """O relatorio diz a obra com o numero na frente do nome; copiado para o arquivo, ele nao pode dar "nao encontrada"."""
+    c, cid, uid = cenario
+    mid = _medicao(c, cid, 3)
+    op = {"operacao": "protocolar", "medicao_id": mid, "obra": "Obra Própria", "data": "2025-07-10", "fonte": "recibo"}
+    como_no_relatorio = _rodar(c, uid, [op], ensaio=True)["itens"][0]["alvo"].split(": ")[0]
+    assert como_no_relatorio != "Obra Própria"
+    for obra in (como_no_relatorio, como_no_relatorio.upper()):
+        item = _rodar(c, uid, [{**op, "obra": obra}], ensaio=True)["itens"][0]
+        assert item["situacao"] == "feito", item
+        por_chave = {"operacao": "protocolar", "obra": obra, "numero": 3, "tipo": "execucao", "data": "2025-07-10", "fonte": "recibo"}
+        assert _rodar(c, uid, [por_chave], ensaio=True)["itens"][0]["situacao"] == "feito"
+    item = _rodar(c, uid, [{**op, "obra": "Obra que não existe"}], ensaio=True)["itens"][0]
+    assert item["situacao"] == "erro" and "não encontrada no banco" in item["erro"], item

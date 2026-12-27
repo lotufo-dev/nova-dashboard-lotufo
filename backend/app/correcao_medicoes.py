@@ -157,9 +157,11 @@ def _medicao_por_id(conn, mid: int):
 
 
 def _contrato(conn, obra: str) -> int:
+    """A obra pelo nome curto, a chave do cadastro, ou como o relatorio a mostra (`nome_obra.exibicao`)."""
     alvo = slug(obra)
-    achados = [r["id"] for r in conn.execute("SELECT id, nome_curto FROM contratos WHERE nome_curto IS NOT NULL")
-               if slug(r["nome_curto"]) == alvo]
+    todos = conn.execute(f"SELECT c.id, {nome_obra.COLUNAS} FROM contratos c WHERE c.nome_curto IS NOT NULL").fetchall()
+    achados = [r["id"] for r in todos if slug(r["nome_curto"]) == alvo] or \
+        [r["id"] for r in todos if slug(nome_obra.exibicao(r)) == alvo]
     if len(achados) != 1:
         raise ValueError(f"obra {obra!r} não encontrada no banco" if not achados
                          else f"obra {obra!r} corresponde a mais de um contrato")
