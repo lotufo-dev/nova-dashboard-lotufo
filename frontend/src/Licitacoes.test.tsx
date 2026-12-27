@@ -194,9 +194,9 @@ describe("Licitações no kit (ADR 0030)", () => {
 
   it("trocar a etapa numa página atrasada é recusado com o motivo à vista, também quando a outra janela encerrou a favorita", async () => {
     const RECUSA = "A etapa mudou depois disso: agora é Perdida, e ficou como está";
-    for (const vista of ["quadro", undefined] as const) {
+    for (const extra of [{ vistaFavoritas: "quadro" as const }, {}, { busca: { encerradas: "1" } }]) {
       servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [FAV] }) });
-      mostrar("favoritas", vista ? { vistaFavoritas: vista } : {});
+      mostrar("favoritas", extra);
       fireEvent.click(await screen.findByRole("button", { name: "Etapa: Acompanhando. Mudar a etapa de PME · CE 002/2026" }));
       servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [linha(2, { encerrada: true, favorita: favorita({ etapa: "perdida", etapa_rotulo: "Perdida" }) })] }) });
       const servidor = api.getMockImplementation()!;
@@ -206,6 +206,8 @@ describe("Licitações no kit (ADR 0030)", () => {
       });
       await act(async () => { fireEvent.click(screen.getByRole("menuitemradio", { name: "Em análise" })); });
       expect(screen.getByRole("alert").textContent).toContain(RECUSA);
+      // no alto, e não na linha que foi para a tabela das encerradas, embaixo de tudo
+      expect(screen.getByRole("alert").closest("table")).toBeNull();
       expect(screen.queryByRole("button", { name: "Desfazer" })).toBeNull();
       cleanup();
     }

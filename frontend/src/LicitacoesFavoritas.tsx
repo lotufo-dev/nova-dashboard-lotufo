@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { comPontoFinal } from "./api";
 import { IconeKit } from "./iconesKit";
 import type { DaPagina } from "./Licitacoes";
@@ -10,6 +10,7 @@ import {
   desfazerPor, Forte, JanelaDaAnalise, JanelaDeRemover, MenuSolto, Moeda, MudancaDaLinha, NomeDaLicitacao, CelulaDaLicitacao, Prazo, Recado,
   SeloDosDias, SelosDoDossie, SeloSuspensa, Traco, Valor, dataHora,
 } from "./LicitacoesPecas";
+import { useNaVista } from "./naVista";
 import { Carregando, Falha, MaisAcoes, Segmentos, Selo, Vazio, type ItemMenu } from "./pecasKit";
 import { mesDaBusca, type Busca, type VistaFavoritas } from "./rota";
 import { fmtDiaNoAno, fmtMesExtenso } from "./tempo";
@@ -91,6 +92,13 @@ function useFavoritas(pagina: DaPagina) {
   return { ...r, decisoes };
 }
 
+/** A recusa da favorita que a releitura tirou de onde se clicou: no alto da pagina, trazida para a vista. */
+function RecusaNoAlto({ nome, children }: { nome: string; children: ReactNode }) {
+  const caixa = useRef<HTMLDivElement>(null);
+  useNaVista(children, () => caixa.current);
+  return <div ref={caixa} className="lc-recusa-alto"><Falha titulo={`${nome}:`}>{children}</Falha></div>;
+}
+
 /** A lista e o quadro: os mesmos dados (GET /api/licitacoes/favoritas). */
 function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lista" | "quadro"; busca: Busca }) {
   const { dados, erro, lendo, tentar, decisoes } = useFavoritas(pagina);
@@ -107,8 +115,9 @@ function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lis
   const cortado = dados.decisoes === "dashboard";
   const abertas = dados.favoritas.filter(l => !l.encerrada);
   const fechadas = dados.favoritas.filter(l => l.encerrada);
-  // a recusa fica na linha; a favorita que saiu da vista (encerrada em outra janela) leva a dela para o alto
-  const naVista = vista === "lista" && encerradas ? dados.favoritas : abertas;
+  // a recusa fica na linha; a favorita que outra janela encerrou sai dali e leva a dela para o alto, tambem com a tabela
+  // das encerradas aberta, que fica embaixo de tudo. So' a favorita em aberto troca de etapa
+  const recusaNoAlto = decisoes.falha && !remover && !abertas.some(l => l.id === decisoes.falha?.id) ? decisoes.falha : null;
 
   // `atual`: a etapa que esta pagina mostrava. Se outra janela ja' gravou outra, o servidor recusa e a pagina le de novo
   const mudarEtapa = (l: LinhaLicitacao, etapa: string, rotulo: string) => {
@@ -156,7 +165,7 @@ function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lis
         )}</td>
         <td className="k-tabela__num" data-rotulo="Valor"><Valor l={l} /></td>
         <td data-rotulo="Mudanças"><Mudancas l={l} cortado={cortado && !enc} /></td>
-        {pode && <td className="k-tabela__acao">{mais(l, enc)}{decisoes.falha?.id === l.id && !remover && <Recado>{decisoes.falha.texto}</Recado>}</td>}
+        {pode && <td className="k-tabela__acao">{mais(l, enc)}{!enc && decisoes.falha?.id === l.id && !remover && <Recado>{decisoes.falha.texto}</Recado>}</td>}
       </tr>
     );
   };
@@ -252,7 +261,7 @@ function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lis
   return (
     <>
       {erro && <Falha titulo="Não foi possível atualizar as favoritas." aoTentar={() => void tentar()} tentando={lendo}>{comPontoFinal(erro)}</Falha>}
-      {decisoes.falha && !remover && !naVista.some(l => l.id === decisoes.falha?.id) && <Falha titulo={`${decisoes.falha.nome}:`}>{comPontoFinal(decisoes.falha.texto)}</Falha>}
+      {recusaNoAlto && <RecusaNoAlto nome={recusaNoAlto.nome}>{comPontoFinal(recusaNoAlto.texto)}</RecusaNoAlto>}
       {cabeca}
       {corpo}
       {analise && (
