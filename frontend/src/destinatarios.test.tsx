@@ -157,12 +157,21 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
   });
 
   it("a vírgula com espaço separa enquanto se digita; colada, fica escrita até o Enter", () => {
-    digitar("fiscal@orgao-b.exemplo.com.br,");
-    expect(cc().value).toBe("fiscal@orgao-b.exemplo.com.br,");
+    digitar("fiscal@orgao-b.exemplo.com,");
+    expect(cc().value).toBe("fiscal@orgao-b.exemplo.com,");
     digitar(" ");
     expect(cc().value).toBe("");
-    expect(screen.getByTitle("fiscal@orgao-b.exemplo.com.br")).toBeTruthy();
-    digitar("a@orgao-b.exemplo.com.br,b@orgao-b.exemplo.com.br"); tecla("Enter");
+    expect(screen.getByTitle("fiscal@orgao-b.exemplo.com")).toBeTruthy();
+    digitar("a@orgao-b.exemplo.com,b@orgao-b.exemplo.com"); tecla("Enter");
+    expect(enviado()?.copia).toEqual(["fiscal@orgao-b.exemplo.com", "a@orgao-b.exemplo.com", "b@orgao-b.exemplo.com"]);
+  });
+
+  it("depois do .br nada continua: a vírgula fecha o endereço, e a lista abre para o próximo nome", async () => {
+    digitar("fiscal@orgao-b.exemplo.com.br,mar");
+    expect(cc().value).toBe("mar");
+    await esperarLista();
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    escrever(""); digitar("a@orgao-b.exemplo.com.br,b@orgao-b.exemplo.com.br"); tecla("Enter");
     expect(enviado()?.copia).toEqual(["fiscal@orgao-b.exemplo.com.br", "a@orgao-b.exemplo.com.br", "b@orgao-b.exemplo.com.br"]);
   });
 

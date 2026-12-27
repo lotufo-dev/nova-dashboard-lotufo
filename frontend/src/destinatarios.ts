@@ -136,8 +136,10 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
     else if (escolhida && ["Enter", "Tab", ";", ","].includes(ev.key)) { ev.preventDefault(); escolher(escolhida); }
     else if (ev.key === "Enter" && texto.trim()) { ev.preventDefault(); confirmarTexto(); }
     // as outras teclas que separam so' confirmam o texto inteiro. Com texto que nao entra, o Tab segue para o proximo campo
-    // (a saida o confirma), e o ponto e virgula e o espaco ficam escritos, para o texto se ler por inteiro
-    else if ((ev.key === "Tab" || ev.key === ";" || (ev.key === " " && texto.endsWith(","))) && texto.trim()) {
+    // (a saida o confirma), e o ponto e virgula e o espaco ficam escritos, para o texto se ler por inteiro. A virgula pode
+    // ser o ponto que faltou ("orgao.mt,gov.br"), menos depois do .br, que nada continua
+    else if (texto.trim() && (ev.key === "Tab" || ev.key === ";" || (ev.key === " " && texto.endsWith(","))
+      || (ev.key === "," && /\.br$/i.test(texto.trim())))) {
       if (!lerEnderecos(texto).sobras.length) { ev.preventDefault(); confirmarTexto(); }
     // so' o toque novo tira um destinatario: a tecla segurada para apagar o texto para no campo vazio
     } else if (ev.key === "Backspace" && !ev.repeat && !texto && recusados.length) { ev.preventDefault(); corrigir(recusados[recusados.length - 1]); }
