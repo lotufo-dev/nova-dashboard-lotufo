@@ -76,8 +76,11 @@ def test_vaga_propria_das_ancoras_nao_toma_a_das_outras_leituras(client_admin, d
         assert leitura_pdf.paginas_com_limite(dois[0]) == 1
         # so' a espera pela vaga das ancoras encurta, para o teste nao esperar 10 s
         monkeypatch.setattr(leitura_pdf, "TEMPO_LIMITE_S", 0.2)
-        r = client_admin.post("/api/ancoras-docusign/pdf", files=_arquivos(*dois), data={"papeis": PAPEIS})
-        assert r.status_code == 422 and r.json()["detail"] == leitura_pdf._LOTADO
+        # a recusa de fila leva codigo: a janela tenta de novo sozinha, sem ler a frase
+        for rota in ("paginas", "pdf"):
+            r = client_admin.post(f"/api/ancoras-docusign/{rota}", files=_arquivos(*dois), data={"papeis": PAPEIS})
+            assert r.status_code == 422
+            assert r.json()["detail"] == {"codigo": "LEITURA_OCUPADA", "mensagem": leitura_pdf._LOTADO}
     finally:
         ancoras_docusign._VAGA.release()
     assert client_admin.post("/api/ancoras-docusign/pdf", files=_arquivos(*dois),
