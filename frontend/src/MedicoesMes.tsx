@@ -57,12 +57,12 @@ function Feito({ data, hoje }: { data: string | null; hoje: string }) {
 /** A celula da etapa da vez: o selo de A enviar ou Nao iniciada, o "desde" do protocolo ou os dias sem movimentacao. */
 function CelulaDaVez({ l, coluna, hoje }: { l: LinhaDoMes; coluna: ColunaMes; hoje: string }) {
   if (coluna === "em_analise" && l.nao_iniciada) return <span className="k-selo k-selo--neutro k-selo--pequeno">Não iniciada</span>;
-  const dias = l.parada?.dias_uteis;
+  const parada = l.parada && l.parada.dias_uteis !== null ? l.parada : null;
   if (coluna === "em_analise" && l.etapa === "a_enviar") {
     return (
       <span className="med-vez__pilha">
         <span className="k-selo k-selo--neutro k-selo--pequeno">A enviar</span>
-        {dias !== null && dias !== undefined && <Parada dias={dias} tom={l.parada?.tom} />}
+        {parada && <Parada parada={parada} />}
       </span>
     );
   }
@@ -76,13 +76,13 @@ function CelulaDaVez({ l, coluna, hoje }: { l: LinhaDoMes; coluna: ColunaMes; ho
     );
   }
   const passo = l.passo?.nome ?? "";
-  if (dias === null || dias === undefined) return <SemData apoio={passo} />;
-  let apoio: ReactNode = [passo, desde(l.parada?.desde, hoje)].filter(Boolean).join(" · ");
+  if (!parada) return <SemData apoio={passo} />;
+  let apoio: ReactNode = [passo, desde(parada.desde, hoje)].filter(Boolean).join(" · ");
   if (coluna === "boletim" && l.boletim_em) {
     const quem = l.com_quem === "faturamento" ? ", sob responsabilidade do faturamento " : ", ";
-    apoio = <TextoComDica texto={`Boletim recebido em ${fmtDiaNoAno(l.boletim_em, hoje)}. Passo atual: ${passo}${quem}${desde(l.parada?.desde, hoje)}.`} alinhar="inicio">{apoio}</TextoComDica>;
+    apoio = <TextoComDica texto={`Boletim recebido em ${fmtDiaNoAno(l.boletim_em, hoje)}. Passo atual: ${passo}${quem}${desde(parada.desde, hoje)}.`} alinhar="inicio">{apoio}</TextoComDica>;
   }
-  return <Parada dias={dias} tom={l.parada?.tom} apoio={apoio} />;
+  return <Parada parada={parada} apoio={apoio} />;
 }
 
 /** A acao da linha do Mes: a recebida nao tem; a protocolada espera o pagamento (dias corridos desde o protocolo); as
@@ -94,6 +94,8 @@ function AtoDoMes({ l, opera, competencia, hoje, ir, trocando }: { l: LinhaDoMes
     const texto = n === null || n === undefined ? "" : n <= 0 ? "em aberto desde hoje" : `em aberto há ${n} ${n === 1 ? "dia" : "dias"}`;
     return <div className="med-siga"><Espera>Aguardando pagamento</Espera>{texto && <span className="k-parada__apoio">{texto}</span>}</div>;
   }
+  // a obra sem o passo "Envio da nota" espera o pagamento na etapa Nota; os dias uteis ja' estao na celula da vez
+  if (l.com_quem === "orgao" && l.passo?.numero === 6) return <Espera>Aguardando pagamento</Espera>;
   if (l.com_quem === "orgao") return <SigaBloco siga={l.siga} hoje={hoje} ir={ir} quebra />;
   if (l.com_quem === "faturamento") {
     if (l.acao === "anexar_nota" && opera && l.medicao_id !== null) {

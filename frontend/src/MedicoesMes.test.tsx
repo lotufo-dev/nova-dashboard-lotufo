@@ -23,14 +23,14 @@ const linha = (contrato_id: number, obra: string, contratante: string, etapa: Et
 });
 const feito = (data: string | null) => ({ situacao: "feito" as const, data });
 const GAMA = linha(12, "Rodovia Gama", "SINFRA", "em_analise", { passo: { numero: 2, nome: "Análise do órgão" }, com_quem: "orgao", siga: SIGA,
-  parada: { dias_uteis: 12, desde: "2026-11-13", tom: "alerta" }, etapas: { em_analise: { situacao: "atual", data: "2026-11-13" } },
+  parada: { dias_uteis: 12, desde: "2026-11-13", hoje: false, tom: "alerta" }, etapas: { em_analise: { situacao: "atual", data: "2026-11-13" } },
   pedido_centavos: 10000000 });
 const MU = linha(7, "Ponte Mu", "SINFRA", "protocolado", { protocolo: { desde: "2026-11-10", em_aberto_dias: 22, revisao: 2 },
   etapas: { em_analise: feito("2026-10-05"), boletim: feito("2026-10-20"), nota: feito(null), protocolado: { situacao: "atual", data: "2026-11-10" } },
   pedido_centavos: 5000000, aprovado_centavos: 4900000, aprovado_com_pedido_centavos: 4900000, pedido_do_aprovado_centavos: 5000000,
   abaixo_do_pedido_centavos: 100000 });
 const DELTA = linha(21, "Hospital Delta", "SES-MT", "boletim", { passo: { numero: 3, nome: "Espelhos" }, com_quem: "lotufo", acao: "gerar_espelho",
-  parada: { dias_uteis: 12, desde: "2026-11-13", tom: "alerta" }, boletim_em: "2026-11-13", etapas: { em_analise: feito("2026-10-02"), boletim: { situacao: "atual", data: "2026-11-13" } },
+  parada: { dias_uteis: 12, desde: "2026-11-13", hoje: false, tom: "alerta" }, boletim_em: "2026-11-13", etapas: { em_analise: feito("2026-10-02"), boletim: { situacao: "atual", data: "2026-11-13" } },
   pedido_centavos: 3000000, aprovado_centavos: 3000000, aprovado_com_pedido_centavos: 3000000, pedido_do_aprovado_centavos: 3000000, abaixo_do_pedido_centavos: 0 });
 const DELTA_R = linha(21, "Hospital Delta", "SES-MT", "recebido", { medicao_id: 211, medicao: "9ª de reajuste",
   etapas: { em_analise: feito("2026-10-02"), boletim: feito("2026-10-15"), nota: feito("2026-10-20"), protocolado: feito("2026-10-22"), recebido: { situacao: "atual", data: "2026-11-25" } } });
@@ -179,6 +179,17 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     expect(reajuste.querySelector(".k-tabela__titulo")).toBeNull();
     expect(texto(within(reajuste).getAllByRole("cell")[4])).toBe("25/11");
     expect(texto(within(reajuste).getAllByRole("cell")[7])).toBe("");
+  });
+
+  it("a obra que não envia a nota ao órgão aguarda o pagamento na etapa Nota, sem cor nos dias", async () => {
+    const dados = mes("2026-10");
+    dados.grupos[0].linhas.push(linha(33, "Escola Beta", "SES-MT", "nota", { passo: { numero: 6, nome: "Pagamento" }, com_quem: "orgao",
+      parada: { dias_uteis: 27, desde: "2026-10-22", hoje: false, tom: "neutro" }, etapas: { nota: { situacao: "atual", data: "2026-10-22" } } }));
+    api.mockResolvedValueOnce(dados);
+    const tr = linhaDa(await abrir(), "33ª medição");
+    expect(texto(tr.querySelector("td.k-tabela__acao"))).toBe("Aguardando pagamento");
+    expect(texto(tr.querySelector("td.med-vez"))).toBe("27 dias úteisPagamento · desde 22/10");
+    expect(tr.querySelector("td.med-vez .k-parada")!.className.trim()).toBe("k-parada");
   });
 
   it("o ato da vez: a não iniciada leva à Nova medição na competência; o órgão mostra o SIGA; quem consulta lê \"Próximo:\"", async () => {

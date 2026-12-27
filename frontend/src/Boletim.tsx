@@ -5,7 +5,7 @@ import CampoValor from "./CampoValor";
 import { useFocoNaCaixa } from "./foco";
 import { brl, fmtTamanho } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
-import { APROVADO_NEGATIVO, descontaNaNota, EXCECOES, inicioDoPeriodo, tituloMedicao } from "./medicao";
+import { APROVADO_NEGATIVO, descontaNaNota, diferencaDoAprovado, EXCECOES, inicioDoPeriodo, tituloMedicao } from "./medicao";
 import { brlCampo, type Agir } from "./MedicaoAtos";
 import { JanelaAncoras, type BaseJanela } from "./MedicaoJanelas";
 import {
@@ -72,9 +72,9 @@ export const SemBoletimPorDesconto = () => (
 /** Issue #288/#286: o boletim vigente traz o aprovado abaixo do pedido (ou a capa do SMO diverge do cadastro) e a
  *  diferenca ainda nao foi aceita. Cancelada e desistida nao aceitam nada. */
 export function precisaAceite(m: Medicao): boolean {
-  const pedido = m.valor_protocolado_centavos, aprovado = m.valor_atestado_centavos;
-  if (!boletimVigente(m) || EXCECOES.includes(m.estado) || pedido === null || aprovado === null || m.diferenca_aceita) return false;
-  return aprovado < pedido || (m.capa_divergencias ?? []).length > 0;
+  const diferenca = diferencaDoAprovado(m);
+  if (!boletimVigente(m) || EXCECOES.includes(m.estado) || diferenca === null || m.diferenca_aceita) return false;
+  return diferenca < 0 || (m.capa_divergencias ?? []).length > 0;
 }
 
 /** Issue #625: o boletim do SMO vai tambem ao par (execucao <-> reajuste) quando a capa aprovada traz o valor dele;
@@ -204,8 +204,11 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
     ...(lido.data !== undefined && data === lido.data ? ["data" as const] : []),
     ...(lido.valor !== undefined && aprovado === lido.valor ? ["valor" as const] : []),
   ]);
+  // o aprovado negativo nao se pergunta, se recusa (`erros.valor`); a tela o mostra abaixo do pedido do mesmo jeito
   const negativo = aprovado !== null && aprovado < 0;
-  const menos = pedido !== null && aprovado !== null && !negativo && aprovado < pedido ? pedido - aprovado : null;
+  const diferenca = diferencaDoAprovado({ valor_protocolado_centavos: pedido, valor_atestado_centavos: aprovado });
+  const abaixo = diferenca !== null && diferenca < 0;
+  const menos = abaixo && !negativo ? -diferenca : null;
   const aceitar = menos !== null && resposta === "sim";
 
   async function escolher(f: File | null) {
@@ -322,7 +325,7 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
   const usar = (l: LeituraDoValor) => { setValor(brlCampo(l.valor_centavos)); setUsado(l.valor_centavos); };
   return {
     p, m, mtpar, arquivo, lendo, erroLeitura, recusaLeitura, avisos, leituras, numero, setNumero, data, setData, valor, setValor,
-    meio, setMeio, lido, lidos, usar, resposta, setResposta, motivo, setMotivo, tentou, gravado, pedido, aprovado, menos, erros,
+    meio, setMeio, lido, lidos, usar, resposta, setResposta, motivo, setMotivo, tentou, gravado, pedido, aprovado, abaixo, menos, erros,
     mostra, avisoData, faltaCampo, faltaTxt, escolher, tirar, registrar, salvando, erro, hoje, envio,
     travado: lendo || salvando || !!gravado,
     difereDoLido: leiturasDiferentes(leituras, aprovado),
@@ -432,7 +435,7 @@ function CamposBoletim({ f }: { f: FormBoletim }) {
       <TotalVivo pedido={brl(f.pedido)} aprovado={f.aprovado === null ? <Traco /> : brl(f.aprovado)}
         diferenca={f.pedido === null || f.aprovado === null ? <Traco />
           : `${brl(f.aprovado - f.pedido)}${f.menos !== null && f.pedido ? ` (−${percentual(f.menos, f.pedido)})` : ""}`}
-        negativa={f.aprovado !== null && f.pedido !== null && f.aprovado < f.pedido} />
+        negativa={f.abaixo} />
       {f.menos !== null && f.pedido !== null && <PerguntaDiferenca f={f} menos={f.menos} pedido={f.pedido} />}
       <BarraDoEnvio envio={f.envio} />
       {f.erro && (
@@ -576,7 +579,8 @@ export function JanelaAceiteDiferenca({ m, titulo, obra, salvando, agir, aoFecha
   const [motivo, setMotivo] = useState("");
   const [tentou, setTentou] = useState(false);
   const pedido = m.valor_protocolado_centavos, aprovado = m.valor_atestado_centavos;
-  const menos = pedido !== null && aprovado !== null && aprovado < pedido ? pedido - aprovado : null;
+  const diferenca = diferencaDoAprovado(m);
+  const menos = diferenca !== null && diferenca < 0 ? -diferenca : null;
   const divergencias = m.capa_divergencias ?? [];
   const falta = tamanho(motivo) < MIN_MOTIVO_DIFERENCA ? `Escreva o motivo, com ${MIN_MOTIVO_DIFERENCA} caracteres ou mais.` : undefined;
   async function salvar() {
@@ -627,13 +631,12 @@ const dia = (iso: string | null | undefined) => (iso ? fmtDataPura(iso.slice(0, 
 /** A diferenca do aprovado vigente contra o pedido, com o selo "aceita" (e o motivo) ou "não aceita"; nada sem
  *  diferenca abaixo do pedido. `aoAceitar` poe o "Aceitar a diferença" ao lado do "não aceita". */
 export function LinhaDiferenca({ m, aoAceitar }: { m: Medicao; aoAceitar?: () => void }) {
-  const pedido = m.valor_protocolado_centavos, aprovado = m.valor_atestado_centavos;
-  const abaixo = pedido !== null && aprovado !== null && aprovado < pedido;
+  const diferenca = diferencaDoAprovado(m) ?? 0, abaixo = diferenca < 0;
   if (!abaixo && !precisaAceite(m)) return null;
   const aceita = m.diferenca_aceita;
   return (
     <p className="k-texto medicao-selos-quebram">
-      Diferença {abaixo && <strong className={aceita ? "k-num" : "k-num k-num--negativo"}>{brl(aprovado! - pedido!)}</strong>}{" "}
+      Diferença {abaixo && <strong className={aceita ? "k-num" : "k-num k-num--negativo"}>{brl(diferenca)}</strong>}{" "}
       {aceita ? <><Selo>aceita</Selo> <span className="k-texto-fraco">{aceita.justificativa}</span></>
         : <><Selo tom="ruim">não aceita</Selo>{aoAceitar && <> <BotaoLink onClick={aoAceitar}>Aceitar a diferença</BotaoLink></>}</>}
     </p>

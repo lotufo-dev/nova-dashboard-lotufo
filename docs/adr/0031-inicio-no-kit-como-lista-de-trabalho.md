@@ -12,8 +12,8 @@ Decidimos cinco coisas.
    `GET /api/medicoes/lista`, a Fila de Medições; os avisos de `GET /api/inicio`, com `quem_age`; os processos do SIGA
    sem medição de `GET /api/siga/a-conferir`, só para quem tem `ver_siga` e opera. Cada número fica com uma definição
    só (`.claude/rules/paineis.md`), e a falha de uma leitura mostra a falha no bloco dela sem derrubar os outros.
-   Desde 08/12/2026 (issue #947) os vencimentos vêm com os avisos, em `GET /api/inicio?vencimentos=1`: os dois saem
-   da fila de avisos, que é a parte cara da página, e o servidor a lia duas vezes por abertura. O painel ficou só com
+   Desde 08/12/2026 (issue #947) os vencimentos vêm com os avisos, em `GET /api/inicio?vencimentos=1`: os dois leem
+   a fila de avisos, que é a parte cara da página, e o servidor a lia duas vezes por abertura. O painel ficou só com
    os números, que pintam primeiro.
 2. **Nenhuma conta de dinheiro mudou.** O Medido abre o Fechamento do mês; o Protocolado e as obras protocoladas
    abrem o Mês das medições, onde aparece o mesmo número (`resumo_medicoes._protocolado_ate`, na mesma altura). A
@@ -50,6 +50,14 @@ Decidimos cinco coisas.
 5. **Os Vencimentos ganham três abas** (Próximos 30 dias, Vencidos, 31 a 90 dias) e os filtros Assunto e
    Contratante, guardados no endereço (`?aba=`, `?assunto=`, `?contratante=`). O botão de cada linha diz o ato do
    grupo (Solicitar prorrogação, Enviar pleito, Anexar, Anexar apólice) e vai ao destino do aviso.
+   Desde 27/12/2026 a tabela sai das datas, e não só dos avisos: do vencido até noventa dias à frente (`docs/adr/0008`)
+   entram o fim da execução e o da vigência das obras com prazo a cobrar, cada certidão exigida e a garantia. Antes, a
+   aba "Próximos 30 dias" só mostrava a certidão a 7 ou 15 dias do fim, e a execução sumia da tabela ao vencer ou quando
+   a prorrogação era pedida. Agora a data continua, a linha diz "Prorrogação pedida em …, sem resposta" (decisão 09 do
+   dono, de 18/12/2026) e o botão vira "Abrir". A régua dos avisos não mudou, e a execução vencida sem pedido segue
+   também em "A conferir", à vista de quem age. A contagem do Assunto é a soma das três abas. A aba mostra doze linhas
+   antes de "Ver todas"; o prazo da obra aparece sempre, mesmo além da décima segunda, para as certidões do mês não o
+   esconderem.
 
 ## Consequências
 

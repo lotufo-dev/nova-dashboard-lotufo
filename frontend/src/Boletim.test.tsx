@@ -395,6 +395,7 @@ describe("Boletim no passo (issue #290, no kit)", () => {
     expect(campo(/Valor aprovado/).value).toBe("-1.000,01");
     expect(screen.getByText(/aprovado com valor negativo não vira boletim, porque é descontado na nota da medição\. Gere o espelho/)).toBeTruthy();
     expect(screen.queryByText(/A diferença é aceita\?/)).toBeNull();
+    expect(screen.getByText("−R$ 2.000,02").className).toContain("k-num--negativo");      // abaixo do pedido, em vermelho, sem a pergunta
     registrar();
     await waitFor(() => expect(document.activeElement).toBe(campo(/Valor aprovado/)));
     expect(enviado()).toBeUndefined();
@@ -697,6 +698,22 @@ describe("boletim da MT-PAR (issue #753)", () => {
     expect(screen.getByText(/descontado na nota da medição/)).toBeTruthy();
     expect(screen.queryByText("Não anexado")).toBeNull();
     expect(screen.queryByRole("button", { name: "Anexar o boletim assinado" })).toBeNull();
+  });
+
+  it("dois centavos a menos são arredondamento do órgão: não pergunta ao registrar nem marca \"não aceita\" no cartão", async () => {
+    abrir(LIDA);
+    await waitFor(() => expect(campo(/Valor aprovado/).value).toBe("12.000,01"));
+    expect(screen.getByText(/A diferença é aceita\?/)).toBeTruthy();
+    fireEvent.change(campo(/Valor aprovado/), { target: { value: "12.345,65" } });
+    expect(screen.queryByText(/A diferença é aceita\?/)).toBeNull();
+    fireEvent.change(campo(/Valor aprovado/), { target: { value: "12.345,61" } });
+    expect(screen.getByText(/A diferença é aceita\?/)).toBeTruthy();
+    cleanup();
+    const aprovado = MT.valor_protocolado_centavos! - 2;
+    render(<PassoBoletim ms={[{ ...MT, estado: "boletim_recebido", valor_atestado_centavos: aprovado, atestado_em: "2026-08-01",
+      boletins: [{ id: 9, tem_arquivo: true, valor_centavos: aprovado, atestado_em: "2026-08-01" }] } as Medicao]} podeEditar aoMudar={vi.fn()} />);
+    expect(screen.queryByText("não aceita")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Aceitar a diferença" })).toBeNull();
   });
 
   it("diferença não aceita no cartão anexado: o selo e o \"Aceitar a diferença\"", () => {

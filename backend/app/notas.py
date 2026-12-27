@@ -1006,11 +1006,40 @@ def a_validar_desde(conn) -> dict[int, str]:
             (x["nota_id"],)).fetchone() for x in esperam]
         pior = max((x["grupo"] for x in esperam), default=1)
         if estado == "espelho_enviado" and pior > 1:
-            chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["criado_em"])
-                        and not (pior == 3 and _respondido_pelo_outlook_depois(conn, mid, c["no_correio"]))]
+            # chegada a nota que atende o espelho, a mensagem depois dela nao pede mais nada (pode ser o agradecimento): a errada
+            # fica na medicao, a' espera do cancelamento no RM. So' a diferenca de valor, tomador ou municipio pede outra
+            errada = any(any(d["campo"] in CAMPOS_QUE_TRAVAM and d["campo"] != "sem_saida" and d.get("grau") == "divergente"
+                             for d in x["diferencas"]) and not _ja_veio_a_certa(conn, mid, x["nota_id"], esperam)
+                         for x in esperam)
+            ate = None if errada else max(c["no_correio"] for c in chegadas)
+            chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["no_correio"])
+                        and not (pior == 3 and _respondido_pelo_outlook_depois(conn, mid, c["no_correio"], ate))]
+        elif estado == "espelho_enviado":
+            # so' notas certas: se outra foi pedida no meio (e a errada o RM ja' cancelou), conta a primeira que chegou depois do pedido
+            chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["no_correio"])] or chegadas
         if chegadas:
             out[mid] = min(c["criado_em"] for c in chegadas)
     return out
+
+
+def _ja_veio_a_certa(conn, medicao_id: int, errada_id: int, esperam: list[dict]) -> bool:
+    """Alguma das notas que esperam atende, em valor, tomador e municipio, a saida do espelho para a qual a nota `errada_id`
+    veio? Quem ocupa a saida nao responde: a de tomador ou municipio errado tem o valor dela e continua ali, com a certa
+    de sobra, ate' o RM cancelar a errada. A saida e' a do valor da nota (entre duas de mesmo valor, a que ela ocupa); no
+    valor errado, a que ela ocupa ou, se a certa ja' a tomou, a do mesmo municipio."""
+    lidas = {n["id"]: _lida_da_nota(n) for n in _alocadas(conn, medicao_id)}
+    errada = lidas[errada_id]
+    municipio = (errada["municipio"] or "").lower()
+
+    def sinais(e: dict) -> tuple:
+        return (e["valor"] == errada["valor_centavos"], e["nota_id"] == errada_id,
+                bool(municipio) and (e["municipio"] or "").lower() == municipio)
+    saida = max(esperadas(conn, medicao_id), key=sinais, default=None)
+    if saida is None or not any(sinais(saida)):
+        return False
+    contrato = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (medicao_id,)).fetchone()[0]
+    cnpj = _cnpj_do_orgao(conn, contrato)
+    return any(grupo(conferir(saida, lidas[x["nota_id"]], cnpj, ("valor",))) < 3 for x in esperam)
 
 
 def _espelho_saiu_depois(conn, medicao_id: int, chegou_em: str) -> bool:
@@ -1024,14 +1053,15 @@ def _espelho_saiu_depois(conn, medicao_id: int, chegou_em: str) -> bool:
         {"m": medicao_id, "em": chegou_em, "dia": medicoes._dia(chegou_em).isoformat()}).fetchone()[0] == 1
 
 
-def _respondido_pelo_outlook_depois(conn, medicao_id: int, chegou_em: str) -> bool:
-    """Quem mandou o espelho escreveu na conversa dele, pelo Outlook, depois de `chegou_em`: o mesmo sinal que fecha o
-    pedido do orgao (#1017; o corpo nao se guarda, e qualquer mensagem conta)."""
+def _respondido_pelo_outlook_depois(conn, medicao_id: int, chegou_em: str, ate: str | None = None) -> bool:
+    """Quem mandou o espelho escreveu na conversa dele, pelo Outlook, depois de `chegou_em` (e, com `ate`, ate' ali): o
+    mesmo sinal que fecha o pedido do orgao (#1017; o corpo nao se guarda, e qualquer mensagem conta)."""
     from app import respostas_orgao     # import local: respostas_orgao importa este modulo
     return conn.execute(
         "SELECT 1 FROM medicao_mensagens_proprias p JOIN envios v ON v.conversa_id=p.conversa_id AND v.tipo='espelho' "
         "JOIN envio_medicoes em ON em.envio_id=v.id WHERE em.medicao_id=? AND p.enviada_em > ? "
-        f"AND {respostas_orgao._DE_FORA_DO_SISTEMA} LIMIT 1", (medicao_id, chegou_em)).fetchone() is not None
+        "AND (? IS NULL OR p.enviada_em <= ?) "
+        f"AND {respostas_orgao._DE_FORA_DO_SISTEMA} LIMIT 1", (medicao_id, chegou_em, ate, ate)).fetchone() is not None
 
 
 def nao_segue(estado: str) -> str:

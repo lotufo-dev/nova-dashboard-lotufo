@@ -155,15 +155,15 @@ def test_painel_e_o_mesmo_para_admin_diretoria_e_engenharia(client_admin, monkey
     cid = _obra(client_admin)
     em = lambda dias: (tempo.hoje_local() + datetime.timedelta(days=dias)).isoformat()
     monkeypatch.setattr(avisos, "FONTES", [lambda conn, hoje: [
-        avisos.aviso("execucao_vencendo", "atencao", "Obra X: execução", cid, "Obra X", data=em(10), sentido="prazo",
+        avisos.aviso("endosso_garantia", "atencao", "Obra X: endosso", cid, "Obra X", data=em(10), sentido="prazo",
                      publico=("operacao",)),
-        avisos.aviso("garantia_vencendo", "atencao", "Obra X: garantia", cid, "Obra X", data=em(20), sentido="prazo",
+        avisos.aviso("garantia_aquem_execucao", "atencao", "Obra X: garantia", cid, "Obra X", data=em(20), sentido="prazo",
                      publico=("diretoria",))]])
     painel = client_admin.get("/api/inicio/painel").json()
     do_admin = client_admin.get("/api/inicio?vencimentos=1").json()
     vencimentos = do_admin["vencimentos"]
-    assert [x["tipo"] for x in vencimentos["itens"]] == ["execucao_vencendo", "garantia_vencendo"]
-    assert [a["tipo"] for a in do_admin["avisos"]] == ["execucao_vencendo"]
+    assert [x["tipo"] for x in vencimentos["itens"]] == ["endosso_garantia", "garantia_aquem_execucao"]
+    assert [a["tipo"] for a in do_admin["avisos"]] == ["endosso_garantia"]
     c = db.get_conn()
     for perfil in ("diretoria", "engenharia"):
         auth.criar_usuario(c, perfil.capitalize(), f"{perfil}@lotufo.com", "senha-forte-123", perfil)
@@ -174,7 +174,7 @@ def test_painel_e_o_mesmo_para_admin_diretoria_e_engenharia(client_admin, monkey
         assert client_admin.get("/api/inicio/painel").json() == painel
         do_perfil = client_admin.get("/api/inicio?vencimentos=1").json()
         assert do_perfil["vencimentos"] == vencimentos
-        assert [a["tipo"] for a in do_perfil["avisos"]] == ["garantia_vencendo" if perfil == "diretoria" else "execucao_vencendo"]
+        assert [a["tipo"] for a in do_perfil["avisos"]] == ["garantia_aquem_execucao" if perfil == "diretoria" else "endosso_garantia"]
 
 
 def test_painel_do_inicio_exige_login(client):

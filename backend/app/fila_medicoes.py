@@ -68,7 +68,8 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
              "com_quem": "lotufo" | "faturamento" | "orgao" | None,
              "passo": {"numero": 0..6, "nome": str | None, "posicao": n | None, "total": n},
              "passos": [{"numero", "nome", "situacao": "feito" | "atual" | "futuro"}, ...],
-             "parada": {"dias_uteis": n | None, "desde": "AAAA-MM-DD" | None, "tom": "neutro" | "alerta" | "ruim" | None} | None,
+             "parada": {"dias_uteis": n | None, "desde": "AAAA-MM-DD" | None, "hoje": bool,
+                        "tom": "neutro" | "alerta" | "ruim" | None} | None,
              "acao": "iniciar_medicao" | "enviar_planilha" | "enviar_revisao" | "registrar_boletim" | "gerar_espelho"
                      | "enviar_espelho" | "validar_nota"
                      | "anexar_nota" | "enviar_nota" | None,
@@ -420,6 +421,14 @@ def tom_na_lista(dias: int | None) -> str | None:
     return "ruim" if dias >= DIAS_RUIM_NA_LISTA else "alerta" if dias >= DIAS_ALERTA_NA_LISTA else "neutro"
 
 
+def parada_na_lista(parada: dict) -> dict:
+    """O `parada` das vistas Fila, Mes e 12 meses, da leitura unica (`_parada`), com o tom do criterio 10/20. No Pagamento ela
+    nunca acusa (a espera e' do orgao, docs/adr/0023), e o tom tambem nao: so' tem cor o que ela diz que vence ou venceu."""
+    dias = parada["dias_uteis"]
+    return {"dias_uteis": dias, "desde": parada["desde"], "hoje": parada["hoje"],
+            "tom": "neutro" if parada["situacao"] in ("feito", "andamento") else tom_na_lista(dias)}
+
+
 def _nome_na_lista(ms: list[dict]) -> str:
     """O nome da medicao na linha: "12ª medição", "12ª medição e reajuste", "Reajuste da 12ª medição",
     "3ª medição de projeto" (os mesmos casos de `medicoes.titulo`) e "3ª medição de projeto e reajuste" (09/12/2026)."""
@@ -488,8 +497,7 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
                 "medicao": _nome_na_lista(ms), "competencia": m["competencia"],
                 "com_quem": com_quem(passo, m["estado"], pedido, nota) if aberta else None,
                 "passo": do_passo, "passos": barra,
-                "parada": {"dias_uteis": parada["dias_uteis"], "desde": parada["desde"],
-                           "tom": tom_na_lista(parada["dias_uteis"])} if parada else None,
+                "parada": parada_na_lista(parada) if parada else None,
                 "acao": ("corrigir_reenviar" if m["id"] in reenvios else
                          acao_na_lista(passo, m["estado"], parada["dias_uteis"] if parada else None, pedido, nota)
                          if aberta else None),
