@@ -286,7 +286,8 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       <>
         {topo}
         <FeitoEm data={data} atual={atual} aoIrAtual={aoIrAtual} />
-        {s.reserva && editavel && (
+        {/* tambem depois do boletim: a versao que ficou retida segura o espelho ate' alguem a resolver */}
+        {s.reserva && podeEditar && (
           <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>{s.reserva.ja_saiu ? "Concluir registro" : "Liberar o envio"}</Botao>}>
             {s.reserva.ja_saiu ?? `Envio iniciado e não concluído${s.reserva.reservado_por ? ` por ${s.reserva.reservado_por}` : ""}.`}
           </Aviso>
@@ -373,12 +374,13 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
           <Pares itens={[["Versão", rotuloVersao(vigente.versao)], ["Período", periodo(vigente)], ["Solicitado", brl(vigente.valor_pedido_centavos)],
             ["Registrada em", registradaEm]]} />
           {editavel && (
-            <FormEnvioExterno d={d} vigente={vigente} pendente={pendente} podeEnviar={podeEnviar} pacote={!!s.pacote} pendencias={s.pendencias_pacote ?? []}
+            <FormEnvioExterno d={d} vigente={vigente} podeEnviar={podeEnviar} pacote={!!s.pacote} pendencias={s.pendencias_pacote ?? []}
               podeRevisar={!pendente && !s.reserva} motivo={!s.disponivel ? s.motivo : null}
               // com o envio retido, a revisao espera: primeiro se sabe se a versao de agora saiu
               aoRevisar={() => { setConfirmacao(""); setPainel("revisao"); }}
               aoSistema={() => { setConfirmacao(""); setPainel("sistema"); }}
               aoReserva={r => setReserva(r)}
+              aoReler={() => void carregar(true)}
               aoRegistrar={(envioId, desfaz) => {
                 setConfirmacao(""); setRecusa("");
                 mostrar({ titulo: "Envio registrado.", ...(desfaz ? { desfazer: () => { void desfazer(envioId); }, prazoAbsoluto: prazoDoDesfazer() } : {}) });
@@ -414,11 +416,13 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
 
 /** "Registrar envio externo": data (hoje; sem data futura), meio, oficio, processo ou link do SIGA e o .eml. No pe',
  *  "Registrar revisão" (link, sem revisao pendente), o registro (cheio) e "Enviar ao órgão" (contorno, a janela). */
-function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias, podeRevisar, motivo, aoRevisar, aoSistema, aoReserva, aoRegistrar }: {
-  d: DetalhePlanilha; vigente: Versao; pendente: boolean; podeEnviar: boolean; podeRevisar: boolean; motivo: string | null;
+function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevisar, motivo, aoRevisar, aoSistema, aoReserva, aoReler, aoRegistrar }: {
+  d: DetalhePlanilha; vigente: Versao; podeEnviar: boolean; podeRevisar: boolean; motivo: string | null;
   /** #954: o orgao recebe pelo portal: "Baixar pacote" no lugar de "Enviar ao órgão", e o meio comeca em "Portal" */
   pacote: boolean; pendencias: { mensagem: string }[];
   aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void;
+  /** recusado, o passo se le de novo: a revisao que outra pessoa registrou no meio muda a versao e a saida do envio retido */
+  aoReler: () => void;
   /** `desfaz`: falso no registro que encerrou o envio retido, que nao tem o Desfazer */
   aoRegistrar: (envioId: number | undefined, desfaz: boolean) => void;
 }) {
@@ -465,18 +469,19 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
       r = await envio.enviar<{ envio_auditoria_id?: number; desfaz?: boolean }>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
     } catch (e) {                                       // o motivo esta' em envio.erro
       if (envioReservado(e)) aoReserva(e.corpo);
+      aoReler();
       return;
     }
     aoRegistrar(r?.envio_auditoria_id, r?.desfaz !== false);
   }
 
   return (
-    <CaixaForm titulo={`Registrar envio externo${pendente ? rev : ""}`} sub="Envio feito pelo SIGA, por e-mail ou no balcão: registre aqui"
+    <CaixaForm titulo={`Registrar envio externo${rev}`} sub="Envio feito pelo SIGA, por e-mail ou no balcão: registre aqui"
       aoEnviar={() => void registrar()}
       pe={(
         <>
           <LadoRodape>{podeRevisar && <BotaoLink onClick={aoRevisar}>Registrar revisão</BotaoLink>}</LadoRodape>
-          <Botao tom="cheio" igual icone="lapis" type="submit" ocupado={ocupado} gerundio={envio.texto}>{`Registrar envio externo${pendente ? rev : ""}`}</Botao>
+          <Botao tom="cheio" igual icone="lapis" type="submit" ocupado={ocupado} gerundio={envio.texto}>{`Registrar envio externo${rev}`}</Botao>
           {podeEnviar && <Botao igual icone="correio" disabled={ocupado} onClick={aoSistema}>{d.envio_planilha.falha_entrega ? "Corrigir e reenviar" : "Enviar ao órgão"}</Botao>}
           {pacote && <Botao igual icone="baixar" disabled={ocupado} ocupado={zip.baixando} gerundio={zip.texto} onClick={baixarPacote}>Baixar pacote</Botao>}
         </>

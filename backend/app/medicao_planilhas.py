@@ -936,10 +936,19 @@ def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, di
     if m["estado"] == "planilha_enviada" and vigente["versao"] <= max(_versao_enviada(conn, medicao_id), 1):
         raise ValueError(f"A versão {vigente['versao']} da planilha/carta já foi enviada: para enviar de novo, "
                          "registre uma revisão")
+    # o envio retido de uma versao anterior se resolve antes: quem o acha nos Enviados chega aqui pela mensagem dele, e o
+    # registro gravaria como enviada a revisao, que nao saiu. Com a vigente tambem retida, o registro e' o dela
+    rid = _reserva_da_versao(conn, vigente["id"])
+    if rid is None and (anterior := conn.execute(
+            f"SELECT p.versao FROM {RESERVA} e JOIN medicao_planilhas p ON p.id=e.planilha_id WHERE e.medicao_id=? "
+            "AND e.envio_id IS NULL AND e.envio_reservado_em IS NOT NULL ORDER BY p.versao LIMIT 1",
+            (medicao_id,)).fetchone()) is not None:
+        raise ValueError(f"O envio da versão {anterior['versao']} não foi concluído: resolva-o no aviso do envio retido antes "
+                         f"de registrar o da versão {vigente['versao']}")
     # a versao que esta' saindo pelo sistema (reserva ativa) nao se registra por fora: seriam dois envios da mesma. A
     # presa, que o sistema nao sabe se saiu, este registro encerra
     try:
-        if (rid := _reserva_da_versao(conn, vigente["id"])) is not None:
+        if rid is not None:
             envio_reserva.conferir_por_fora(conn, RESERVA, rid)
     except envio_reserva.EnvioEmAndamento as e:
         raise ValueError(str(e)) from None

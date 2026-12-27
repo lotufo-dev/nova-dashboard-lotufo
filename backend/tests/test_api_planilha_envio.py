@@ -1721,3 +1721,36 @@ def test_versao_retida_com_revisao_ainda_se_libera_quando_o_email_nao_saiu(api, 
     assert r.status_code == 200, r.text
     d = _medicao(cl, mid)
     assert (d["estado"], d["envio_planilha"]["envios"], d["valor_protocolado_centavos"]) == ("planilha_gerada", [], 13_000_00)
+
+
+def test_registro_externo_da_revisao_espera_a_versao_anterior_retida(api, monkeypatch):
+    """A pagina que ja' estava aberta quando um colega registrou a revisao segue a mensagem do envio sem confirmacao ("se
+    saiu, registre o envio externo"): o registro seria o da versao 2, que nao saiu, e a trava da 1a ficaria. Resolvida a 1a
+    no aviso dela, o da 2a entra."""
+    cl, cid, _ = api
+    mid = _incerta_e_revista(cl, cid, monkeypatch)
+    r = _fora(cl, mid)
+    assert r.status_code == 422 and r.json()["detail"] == (
+        "O envio da versão 1 não foi concluído: resolva-o no aviso do envio retido antes de registrar o da versão 2"), r.text
+    d = _medicao(cl, mid)
+    assert (d["estado"], d["envio_planilha"]["envios"]) == ("planilha_gerada", [])
+    assert _linha("SELECT COUNT(*) AS n FROM audit_log WHERE acao='medicao.planilha_envio'") == {"n": 0}
+    encerrar_o_envio(cl, "medicao_planilha_envios", d["envio_planilha"]["reserva"]["id"])
+    r = _fora(cl, mid, enviado_em=tempo.hoje_local().isoformat())
+    assert r.status_code == 201 and (r.json()["versao"], r.json()["desfaz"]) == (2, True), r.text
+    assert [(e["versao"], e["origem"]) for e in _medicao(cl, mid)["envio_planilha"]["envios"]] == [(1, "externo"), (2, "externo")]
+
+
+def test_registro_externo_encerra_a_versao_vigente_retida_mesmo_com_a_anterior_tambem_retida(api, monkeypatch):
+    """As duas sairam pelo sistema sem confirmacao: o registro externo e' o da vigente, e a anterior segue com o aviso dela."""
+    cl, cid, _ = api
+    mid = _incerta_e_revista(cl, cid, monkeypatch)
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+    with monkeypatch.context() as mp:
+        mp.setattr(correio, "cliente", CorreioFalso(falha=correio.EnvioIncerto(None, "x", [])))
+        assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="338")).status_code == 500
+    passar_minutos("medicao_planilha_envios")
+    r = _fora(cl, mid)
+    assert r.status_code == 201 and (r.json()["versao"], r.json()["desfaz"]) == (2, False), r.text
+    s = _medicao(cl, mid)["envio_planilha"]
+    assert [(e["versao"], e["origem"]) for e in s["envios"]] == [(2, "externo")] and s["reserva"]["saida"] == "encerrar"

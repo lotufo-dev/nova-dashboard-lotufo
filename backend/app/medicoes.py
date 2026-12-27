@@ -1460,7 +1460,7 @@ def conferir_espelho_da_planilha(conn, ja: dict, numero: int, tipo: str, compete
         if saiu := envio_reserva.ja_saiu(conn, "medicao_planilha_envios", presa["id"]):
             raise ValueError(f"Envio da planilha/carta da {nome_medicao(numero, tipo)}: {saiu}")
         raise ValueError(f"A planilha/carta da {nome_medicao(numero, tipo)} está sendo enviada ao protocolo: aguarde "
-                         "o envio terminar (ou libere o envio preso) antes de gerar o espelho")
+                         "o envio terminar, ou resolva o envio retido no passo Planilha e carta, antes de gerar o espelho")
     # revisao registrada e ainda nao enviada (rodada extra, PR #382): o espelho a levaria a `espelho_gerado`, onde ela
     # nao sai mais por caminho nenhum. A vigente tem de ser a ultima enviada (pelo sistema ou por fora).
     # #753: na MT-PAR a planilha/carta nunca e' enviada ao orgao e o boletim entra na so' gerada: a revisao registrada

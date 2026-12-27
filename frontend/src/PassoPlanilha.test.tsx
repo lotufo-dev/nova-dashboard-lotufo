@@ -203,8 +203,29 @@ describe("Passo Planilha e carta: a vez", () => {
   it("com a versão anterior retida, o aviso encerra o envio dela e o registro externo não promete encerrá-lo", async () => {
     servidor(() => detalhe({ planilhas: [V1, V2] }, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", saida: "encerrar" } }));
     passo();
-    expect(await screen.findByRole("button", { name: "Registrar envio externo" })).toBeTruthy();
+    // o botao diz de qual versao e' o registro, tambem antes do primeiro envio
+    expect(await screen.findByRole("button", { name: "Registrar envio externo · Versão 2" })).toBeTruthy();
     expect(screen.queryByText(/Este registro encerra o envio retido/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Liberar o envio" }));
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "O e-mail consta nos Enviados: encerrar" })).toBeTruthy();
+  });
+
+  it("o registro externo recusado relê o passo: a revisão que um colega registrou no meio e o aviso da versão retida aparecem", async () => {
+    let atual = detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", saida: "por_fora" } });
+    servidor(() => atual);
+    const RECUSA = "O envio da versão 1 não foi concluído: resolva-o no aviso do envio retido antes de registrar o da versão 2";
+    apiForm.mockImplementation(async () => {
+      atual = detalhe({ planilhas: [V1, V2] }, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", saida: "encerrar" } });
+      throw new ApiErro(422, RECUSA);
+    });
+    passo();
+    const form = within(await screen.findByRole("region", { name: "Registrar envio externo" }));
+    fireEvent.change(form.getByLabelText("Nº do ofício"), { target: { value: "338" } });
+    fireEvent.click(form.getByRole("button", { name: "Registrar envio externo" }));
+    const relido = within(await screen.findByRole("region", { name: "Registrar envio externo · Versão 2" }));
+    expect(relido.getByRole("alert").textContent).toBe(RECUSA);
+    expect(relido.queryByText(/Este registro encerra o envio retido/)).toBeNull();
+    expect((relido.getByLabelText("Nº do ofício") as HTMLInputElement).value).toBe("338");          // o digitado fica
     fireEvent.click(screen.getByRole("button", { name: "Liberar o envio" }));
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: "O e-mail consta nos Enviados: encerrar" })).toBeTruthy();
   });
@@ -767,6 +788,18 @@ describe("Passo Planilha e carta: feito", () => {
     expect(screen.getByText("Carta CT-318-LT-2026 assinada")).toBeTruthy();
     expect(screen.queryByRole("region", { name: /Registrar envio externo/ })).toBeNull();
   });
+
+  it.each([true, false])("a versão que ficou retida segue com o aviso depois do boletim, que o espelho espera ela se resolver (quem edita: %s)", async podeEditar => {
+    servidor(() => detalhe({ ...ENVIADA, estado: "boletim_recebido", planilhas: [V1, V2] }, { disponivel: false, envios: [externo(2)],
+      reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", saida: "encerrar" } }));
+    passo({ podeEditar });
+    await screen.findByRole("table", { name: "Envios da planilha e carta" });
+    expect(!!screen.queryByText("Envio iniciado e não concluído por Engenharia.")).toBe(podeEditar);
+    if (!podeEditar) return;
+    fireEvent.click(screen.getByRole("button", { name: "Liberar o envio" }));
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "O e-mail consta nos Enviados: encerrar" })).toBeTruthy();
+  });
+
   it("#966: Registrar reajuste atrasado pede valor e planilha, grava e leva à página do reajuste", async () => {
     servidor(() => detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }));
     apiForm.mockResolvedValue({ medicao_id: 77, versao: 1, estado: "planilha_gerada" });

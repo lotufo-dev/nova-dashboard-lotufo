@@ -947,7 +947,7 @@ def test_planilha_gerada_saindo_pelo_sistema_segura_tambem_a_previa(ambiente):
     conn.execute("INSERT INTO medicao_planilha_envios (medicao_id, planilha_id, envio_reservado_em, "
                  "envio_reservado_por) VALUES (?,?,datetime('now'),?)", (mid, pid, u["id"]))
     conn.commit()
-    with pytest.raises(ValueError, match="sendo enviada ao protocolo"):
+    with pytest.raises(ValueError, match="sendo enviada ao protocolo.*resolva o envio retido no passo Planilha e carta"):
         espelhos.previa(conn, cid, 23, "2026-01", {"medicao": 12_345_67})
     with pytest.raises(ValueError, match="sendo enviada"):
         espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 12_345_67}, justificativa_sem_boletim=JUSTIFICATIVA)
