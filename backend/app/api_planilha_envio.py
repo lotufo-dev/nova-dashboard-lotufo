@@ -89,6 +89,22 @@ def classificar_resposta(mid: ID, rid: ID, classificacao: str = Form(..., max_le
         raise HTTPException(422, str(e)) from None
 
 
+class LinkMantidoIn(BaseModel):
+    link: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/api/medicoes/{mid}/siga-link-mantido")
+def manter_o_link_do_siga(mid: ID, dados: LinkMantidoIn, usuario: dict = Depends(exigir("editar_cadastros")),
+                          conn: sqlite3.Connection = Depends(conexao)):
+    """O orgao mandou outro link do SIGA e a pessoa conferiu: o processo da medicao continua o de agora."""
+    _medicao_existe(conn, mid)
+    try:
+        respostas_orgao.manter_o_link(conn, usuario["id"], mid, dados.link)
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    return {"ok": True}
+
+
 class RespondiForaIn(BaseModel):
     dia: str = Field(min_length=10, max_length=10)
 

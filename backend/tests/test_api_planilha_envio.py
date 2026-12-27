@@ -1091,6 +1091,32 @@ def _codigos_da_medicao(cl, mid):
     return [p["codigo"] for p in _processos(cl) if p["medicao_id"] == mid]
 
 
+def test_link_corrigido_noutra_leitura_nao_troca_sozinho_e_a_medicao_diz_ate_alguem_decidir(api, tmp_path, com_siga):
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    da_medicao = lambda: next(m for m in cl.get(f"/api/contratos/{cid}/medicoes").json() if m["id"] == mid)["siga_outro_link"]
+    codigo = lambda: [p["codigo"] for p in _processos(cl) if p["medicao_id"] == mid]
+    ler = lambda: cl.post("/api/correio/respostas/ler").json()["novas"]
+    _resposta_simulada(tmp_path, conversa, texto=f"Acompanhe em {LINK_SIGA}")
+    ler()
+    assert codigo() == ["AbCdEf1234"] and da_medicao() is None
+    certo = LINK_SIGA.replace("AbCdEf1234", "ZzYyXx9876")
+    _resposta_simulada(tmp_path, conversa, nome="002", recebida_em="2026-11-11T09:00:00Z", texto=f"Desconsiderar, o certo é {certo}")
+    (nova,) = ler()
+    assert codigo() == ["AbCdEf1234"]                                       # o e-mail nao troca o processo
+    assert da_medicao() == {"link": certo, "em": "2026-11-11T09:00:00Z", "resposta_id": nova["id"]}
+    # a pessoa fica com o de agora: o aviso sai; outro link do orgao volta a avisar, e trocar por ele tambem o tira
+    url = f"/api/medicoes/{mid}/siga-link-mantido"
+    assert cl.post(url, json={"link": LINK_SIGA}).status_code == 422
+    assert cl.post(url, json={"link": certo}).status_code == 200 and da_medicao() is None
+    outro = LINK_SIGA.replace("AbCdEf1234", "QqWwEe5555")
+    _resposta_simulada(tmp_path, conversa, nome="003", recebida_em="2026-11-12T09:00:00Z", texto=f"Agora sim: {outro}")
+    ler()
+    assert da_medicao()["link"] == outro
+    assert cl.post(f"/api/siga/medicoes/{mid}/link", json={"link": outro}).status_code == 200
+    assert codigo() == ["QqWwEe5555"] and da_medicao() is None
+
+
 def test_link_do_siga_corrigido_pelo_orgao_na_mesma_leitura_vale_o_corrigido(api, tmp_path, com_siga):
     """Duas mensagens lidas juntas: vale o link da mais nova que traz um link novo. A que so' cita um link ja' escrito
     antes (a citacao embaixo de "Ciente", ou a resposta da propria empresa) nao o traz de volta."""

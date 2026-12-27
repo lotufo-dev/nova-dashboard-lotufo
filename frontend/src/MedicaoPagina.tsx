@@ -877,6 +877,19 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       acoes: <>{botaoPasso(passoDasRespostas, "Ver a mensagem", false, "respostas")}
         {podeEditar && <Botao tom="contorno" pequeno onClick={() => { setAlvoReenvio(deste); abrir("reenvio"); }}>Registrar novo envio</Botao>}</> });
   });
+  // o orgao mandou outro link do SIGA depois do que ja' estava ligado: o sistema nao troca sozinho (o e-mail pode citar um antigo)
+  grupo.filter(x => x.siga_outro_link).forEach(x => {
+    const { link, em } = x.siga_outro_link!;
+    avisos.push({ chave: `siga-outro-${x.id}`, tom: "alerta", nome: "outro link do SIGA",
+      texto: `${grupo.length > 1 ? `${tituloMedicao(x)}: o` : "O"} órgão mandou outro link do SIGA em ${dia(em)}. Continua valendo o processo de antes.`,
+      acoes: <>
+        <a className="k-botao k-botao--contorno k-botao--pequeno" href={link} target="_blank" rel="noreferrer"><IconeKit nome="externo" />Abrir o novo</a>
+        {podeEditar && <Botao tom="contorno" pequeno disabled={salvando} onClick={() => void agir(() => api(`/api/siga/medicoes/${x.id}/link`,
+          { method: "POST", body: JSON.stringify({ link }) }), "Processo do SIGA trocado pelo que o órgão mandou.")}>Trocar pelo novo</Botao>}
+        {podeEditar && <Botao tom="contorno" pequeno disabled={salvando} onClick={() => void agir(() => api(`/api/medicoes/${x.id}/siga-link-mantido`,
+          { method: "POST", body: JSON.stringify({ link }) }), "Processo do SIGA mantido.")}>Manter o de antes</Botao>}
+      </> });
+  });
   // o orgao respondeu e ninguem classificou: o alto da pagina diz, mesmo com o sino dispensado
   const respondeu = grupo.map(x => x.orgao_respondeu_em).filter((x): x is string => !!x).sort().at(-1) ?? null;
   if (respondeu) {

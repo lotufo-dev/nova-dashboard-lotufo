@@ -193,6 +193,27 @@ describe("Página da medição: as respostas por e-mail do órgão", () => {
     expect(await painel("Planilha e carta")).toBeTruthy();
   });
 
+  it("outro link do SIGA que o órgão mandou depois: a página diz e a pessoa troca ou mantém", async () => {
+    const link = "https://siga.exemplo.com.br/acompanhar?n=ZzYy";
+    let lista = [{ ...MEDICAO, passos: [1, 2, 3, 4, 5, 6], siga_outro_link: { link, em: "2026-11-11T09:00:00Z", resposta_id: 2 } as object | null }];
+    const posts: unknown[] = [];
+    responder();
+    api.mockImplementation(((base) => async (u: string, o?: RequestInit) => {
+      if (o?.method === "POST") { posts.push([u, JSON.parse(o.body as string)]); lista = [{ ...lista[0], siga_outro_link: null }]; return {}; }
+      return u === "/api/contratos/1/medicoes" ? lista : base(u, o);
+    })(api.getMockImplementation()!));
+    pagina("diretoria");
+    await screen.findByText("O órgão mandou outro link do SIGA em 11/11/2026. Continua valendo o processo de antes.");
+    expect(screen.queryByRole("button", { name: "Trocar pelo novo" })).toBeNull();
+    cleanup();
+    pagina();
+    expect((await screen.findByRole("link", { name: "Abrir o novo" })).getAttribute("href")).toBe(link);
+    expect(screen.getByRole("button", { name: "Manter o de antes" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Trocar pelo novo" }));
+    await waitFor(() => expect(screen.queryByText(/outro link do SIGA/)).toBeNull());
+    expect(posts).toEqual([["/api/siga/medicoes/5/link", { link }]]);
+  });
+
   it("no par, mostra a resposta das duas metades, e o pedido no reajuste deixa a página com a Lotufo", async () => {
     const passos = [1, 2, 3, 4, 5, 6], doReajuste = resposta(2, "Falta a memória do índice.", { medicao_id: 6, classificacao: "pediu_documento", pedido_aberto: true });
     const dosDois = resposta(1, "Recebido.");

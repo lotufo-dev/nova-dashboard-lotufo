@@ -367,6 +367,51 @@ def _pode_ler(usuario_id: int) -> bool:
     return bool(cfg["simulador"]) or bool(cfg["client_id"] and correio.conectado(usuario_id))
 
 
+OUTRO_LINK, LINK_MANTIDO = "medicao.siga_outro_link", "medicao.siga_link_mantido"
+
+
+def outros_links(conn, contrato_id: int) -> dict[int, dict]:
+    """As medicoes da obra em que o orgao mandou, numa resposta, outro link do SIGA, diferente do processo que ja' estava
+    ligado: {medicao_id: {link, em, resposta_id}}. O sistema nao troca sozinho (o e-mail pode citar um processo antigo): a
+    pagina diz e a pessoa troca, ou mantem o de agora (`manter_o_link`). Vale o ultimo; trocado, mantido ou com a medicao
+    encerrada, sai."""
+    out = {}
+    for r in conn.execute(
+            "SELECT m.id, a.id AS evento, json_extract(a.depois, '$.link') AS link, json_extract(a.depois, '$.codigo') AS codigo, "
+            "json_extract(a.depois, '$.recebida_em') AS em, json_extract(a.depois, '$.resposta_id') AS resposta_id FROM medicoes m "
+            "JOIN audit_log a ON a.id=(SELECT MAX(x.id) FROM audit_log x WHERE x.entidade='medicao' "
+            "AND x.entidade_id=CAST(m.id AS TEXT) AND x.acao=?) "
+            f"WHERE m.contrato_id=? AND m.estado NOT IN ({','.join('?' * len(ESTADOS_FECHADOS))}) "
+            "AND NOT EXISTS (SELECT 1 FROM audit_log y WHERE y.entidade='medicao' AND y.entidade_id=CAST(m.id AS TEXT) AND y.acao=? "
+            "AND y.id>a.id)", (OUTRO_LINK, contrato_id, *ESTADOS_FECHADOS, LINK_MANTIDO)):
+        # o que ja' e' o da medicao, ou que entretanto foi para outra, nao se oferece
+        if conn.execute("SELECT 1 FROM siga_processos WHERE medicao_id=? AND codigo=?", (r["id"], r["codigo"])).fetchone() is None \
+                and siga.link_livre(conn, r["id"], r["link"]):
+            out[r["id"]] = {"link": r["link"], "em": r["em"], "resposta_id": r["resposta_id"]}
+    return out
+
+
+def manter_o_link(conn, usuario_id: int, medicao_id: int, link: str) -> None:
+    """A pessoa conferiu o outro link do SIGA (`outros_links`) e fica com o processo de agora."""
+    with db.mutacao(conn):
+        contrato = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (medicao_id,)).fetchone()[0]
+        outro = outros_links(conn, contrato).get(medicao_id)
+        if outro is None or outro["link"] != link:
+            raise ValueError("O link do SIGA desta medição mudou enquanto a página estava aberta: confira de novo")
+        auditoria.registrar(conn, usuario_id, LINK_MANTIDO, "medicao", medicao_id, None, {"link": link})
+
+
+def _outro_link(conn, medicao_id: int, link: str) -> str | None:
+    """O codigo do link, quando a medicao ja' tem outro processo do SIGA e este poderia ser o dela."""
+    try:
+        codigo = siga.extrair_codigo(link)
+    except ValueError:
+        return None
+    tem = {r[0] for r in conn.execute("SELECT codigo FROM siga_processos WHERE medicao_id=? AND protocolo_id IS NULL "
+                                      "AND codigo IS NOT NULL", (medicao_id,))}
+    return codigo if codigo and tem and codigo not in tem and siga.link_livre(conn, medicao_id, link) else None
+
+
 def _protocolo_siga(conn, medicao_id: int, link: str) -> int | None:
     """Issue #667: o link de acompanhamento do SIGA no corpo da resposta cria (ou liga) o processo da medicao, pelo
     caminho do link colado no passo de analise (`siga.acompanhar_link_da_medicao`, sem usuario: ninguem colou). -> id
@@ -546,6 +591,9 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                      p["valor_lido_centavos"], p["motivo"])).lastrowid for p in planilhas]
                 # issue #667: o link e' procurado no corpo INTEIRO (pode vir depois do trecho), que nao e' gravado.
                 # So' a primeira resposta com o processo leva a marca (a que cita o mesmo link depois, nao)
+                if msg["id"] == com_link and (outro := _outro_link(conn, envio["medicao_id"], link)):
+                    auditoria.registrar(conn, usuario["id"], OUTRO_LINK, "medicao", envio["medicao_id"], None,
+                                        {"link": link, "codigo": outro, "resposta_id": rid, "recebida_em": msg["recebida_em"]})
                 pid = _protocolo_siga(conn, envio["medicao_id"], link) if msg["id"] == com_link else None
                 if pid is not None and not conn.execute(
                         "SELECT 1 FROM medicao_respostas_orgao WHERE medicao_id=? AND siga_processo_id=?",
