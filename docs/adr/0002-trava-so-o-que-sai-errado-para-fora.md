@@ -130,7 +130,9 @@ Sobras da #950 (P28 e P37), issue #993.
   quem saiu da obra é pior que o de repetir um endereço.
 - **O "A/C" da carta segue a mesma ideia** (decidido na construção, 26/12/2026). O que a pessoa escreve no "A/C" vale para
   as próximas cartas do contrato até o cadastro mudar o fiscal ou o texto da obra; aí vale o do cadastro. A carta já
-  montada com o "A/C" de antes é apontada no passo e na janela de envio, sem travar.
+  montada com o "A/C" de antes é apontada no passo e na janela de envio, sem travar. Na obra com o "A/C" escrito no
+  texto, a troca feita só na lista de fiscais não muda a carta: se ele, ou o que a pessoa escreveu, cita quem deixou de
+  ser o fiscal, o passo e a janela pedem para conferir.
 
 ## Emenda de 23/12/2026: o apostilamento que não diz o mês final vale até o próximo reajuste
 

@@ -564,6 +564,26 @@ def test_ac_escrito_no_texto_da_obra_com_o_fiscal_de_antes_e_apontado(api, fisca
     assert _estado(cl, quinta)["cartas"][0]["ac_aviso"] is None and "carta_ac" not in _codigos(cl, quinta)
 
 
+def test_ac_escrito_a_mao_com_o_fiscal_que_saiu_e_apontado_na_carta_seguinte(api):
+    """O texto da obra diz so' o setor, e a pessoa poe o nome da fiscal na carta: ele vale para as seguintes. Trocado o
+    fiscal so' na lista, o texto da obra nao muda, e a carta seguinte sairia com o nome de quem saiu, sem aviso."""
+    cl, aplicar = api
+    texto = _carta(ac=["A/C: Setor de Medições"])
+    cid = aplicar(carta_medicao=texto, fiscais=[FISCAL])
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid, ac=["A/C: Beatriz Exemplo"]).status_code == 200
+    assert _estado(cl, mid)["cartas"][0]["ac_aviso"] is None
+    aplicar(carta_medicao=texto, fiscais=[FISCAL, FISCAL_NOVO])
+    aviso = "Carta da medição aos cuidados de Beatriz Exemplo, e o fiscal da obra agora é Carlos Exemplo: confira o A/C"
+    quinta = _medicao(cl, cid, numero=5)
+    (carta,) = _estado(cl, quinta)["cartas"]
+    assert (carta["ac"], carta["ac_aviso"]) == (["A/C: Beatriz Exemplo"], aviso)
+    assert _montar(cl, quinta, numero="405", ac=carta["ac"]).status_code == 200
+    assert [p["mensagem"] for p in _previa(cl, quinta).json()["pendencias"] if p["codigo"] == "carta_ac"] == [aviso]
+    assert _montar(cl, quinta, numero="405", ac=["A/C: Setor de Medições"]).status_code == 200
+    assert _estado(cl, quinta)["cartas"][0]["ac_aviso"] is None and "carta_ac" not in _codigos(cl, quinta)
+
+
 def test_ac_do_texto_da_obra_so_e_apontado_quando_cita_um_fiscal_de_antes(api):
     """Um setor ou outra pessoa no "A/C" nao e' engano. O nome corrigido na lista e deixado errado no texto e'."""
     cl, aplicar = api

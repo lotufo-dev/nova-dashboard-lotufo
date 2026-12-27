@@ -345,10 +345,11 @@ def _ac_mudou(conn, m: dict, c: dict, v: dict, a: dict, do_cadastro: list[str]) 
 
 def _ac_de_antes(conn, m: dict, c: dict, v: dict | None, cadastro: dict, papel: str, ac: list[str],
                  hoje: datetime.date) -> str | None:
-    """O aviso da carta que segue o "A/C" escrito no texto da obra e traz um fiscal que deu lugar a outro. O "A/C" que a
-    pessoa trocou nao e' apontado, nem a carta que ja' saiu."""
+    """Na obra com o "A/C" escrito no texto, o aviso da carta que traz um fiscal que deu lugar a outro: o do texto ou o que a
+    pessoa escreveu numa carta e vale para as seguintes (a troca feita so' na lista nao muda nenhum dos dois). A carta que
+    ja' saiu nao e' apontada."""
     from app import planilha_envio
-    if ac != cadastro.get("ac") or (v and v["versao"] <= planilha_envio._ultima_enviada(conn, m)):
+    if cadastro.get("ac") is None or (v and v["versao"] <= planilha_envio._ultima_enviada(conn, m)):
         return None
     velho = ac_da_carta.fiscal_de_antes(conn, c["id"], ac, hoje)
     if velho is None:
