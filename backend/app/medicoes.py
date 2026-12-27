@@ -561,6 +561,17 @@ def inicio_do_periodo(m) -> tuple[str, str]:
     return min(d[:10] for d in (m["periodo_inicio"], f"{m['competencia']}-01") if d), "ao início do período da medição"
 
 
+def aviso_antes_do_periodo(m, dia: str | None, rotulo: str) -> str | None:
+    """A frase da data de antes do periodo, para o relatorio da carga e da correcao (quem chama decide se avisa ou recusa);
+    None quando a data esta' certa ou nao veio."""
+    try:
+        if dia is not None:
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(dia), rotulo, desde=inicio_do_periodo(m))
+    except ValueError as e:
+        return str(e)
+    return None
+
+
 def primeiro_envio_da_nota(conn, m) -> tuple[str, str]:
     """(dia ISO, frase): antes dele a nota da medicao nao podia ter saido. E' a emissao mais antiga entre TODAS as notas
     que a medicao ja' teve, a cancelada e a desligada inclusive (o envio verdadeiro pode ter sido o da nota depois

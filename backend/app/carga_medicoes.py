@@ -270,6 +270,19 @@ def _chave(numero, tipo, competencia):
     return numero, tipo, competencia if tipo == "reajuste" else None
 
 
+# A linha `nova` com data de antes do periodo da medicao (o ano velho digitado): a da nota e a do pagamento contam prazo e
+# nao se desfazem, e a linha e' recusada; a da planilha/carta e a do boletim se refazem, e o ensaio so' avisa, como a tela.
+# A medicao que ja' existe so' recebe da carga a data da aprovacao, com o aprovado novo: das outras a linha nao reclama
+RECUSA_ANTES_DO_PERIODO = (("data do protocolo da nota", "data_protocolo_nota"), ("data do recebimento", "data_recebimento"))
+AVISO_ANTES_DO_PERIODO = (("data do envio", "data_envio"), ("data da aprovação", "data_aprovacao"))
+
+
+def _antes_do_periodo(d: dict, datas, inicio: str | None = None) -> list[str]:
+    from app import medicoes   # import local: medicoes importa sincronizacao_rm, que importa notas
+    m = {"competencia": d["competencia"], "periodo_inicio": d["periodo"][0] if d["periodo"] else inicio}
+    return [a for rotulo, campo in datas if (a := medicoes.aviso_antes_do_periodo(m, d[campo], rotulo))]
+
+
 def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
     """Relatorio do ensaio. `obra` padrao: o nome do arquivo sem extensao. So' le o banco."""
     obra = obra or caminho.stem
@@ -277,7 +290,7 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
     janela = _janela(conn, contrato)
     existentes = {_chave(m["numero"], m["tipo"], m["competencia"]): m for m in conn.execute(
         "SELECT id, contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, valor_atestado_centavos, "
-        "planilha_enviada_em, nota_emitida_em, nf_emitida_em, congelada FROM medicoes WHERE contrato_id=?", (contrato["id"],))}
+        "planilha_enviada_em, nota_emitida_em, nf_emitida_em, congelada, periodo_inicio FROM medicoes WHERE contrato_id=?", (contrato["id"],))}
     lidas = []
     for n_linha, bruto in ler_csv(caminho):
         tipo_csv = bruto.get("tipo", "")
@@ -335,6 +348,8 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
         elif m is None and d["data_recebimento"] and not d["fonte"]:
             linhas.append({**item, "categoria": "erro",
                            "detalhe": "recebimento sem fonte: diga na coluna fonte o documento que prova o pagamento"})
+        elif m is None and (erro := _antes_do_periodo(d, RECUSA_ANTES_DO_PERIODO)):
+            linhas.append({**item, "categoria": "erro", "detalhe": erro[0]})
         elif m is None:
             # docs/adr/0006: a medicao nova nasce no estado que as colunas da linha provam (`etapa_da_linha`)
             etapa = etapa_da_linha(d)
@@ -344,6 +359,8 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
             elif etapa != "protocolada":
                 nova["entra_como"] = ROTULO_ETAPA[etapa] + (
                     " (sem a data do envio)" if etapa == "em_analise" and not d["data_envio"] else "")
+            if avisos := _antes_do_periodo(d, AVISO_ANTES_DO_PERIODO):
+                nova["avisos"] = avisos
             linhas.append(nova)
         elif m["estado"] in ESTADOS_TERMINAIS:
             linhas.append({**item, "categoria": "conflito", "detalhe": f"no banco a medição está {m['estado']}"})
@@ -366,6 +383,9 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
                 categoria, difs = "correção", [f"competência: banco {m['competencia']}, CSV {d['competencia']}", *difs]
             linhas.append({**item, "categoria": categoria, "detalhe": "; ".join(difs + vazios),
                            "dados": d, "medicao_id": m["id"]})
+            if d["valor_aprovado"] not in (None, m["valor_atestado_centavos"]) and (
+                    avisos := _antes_do_periodo(d, AVISO_ANTES_DO_PERIODO[1:], m["periodo_inicio"])):
+                linhas[-1]["avisos"] = avisos
     _conferir_correcoes(conn, linhas, existentes)
     _avisar_nfs(conn, contrato["id"], linhas)
     totais = {c: sum(1 for li in linhas if li["categoria"] == c) for c in CATEGORIAS}

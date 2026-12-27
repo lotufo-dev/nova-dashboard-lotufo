@@ -11,6 +11,8 @@ from tests.test_cartas_medicao import _carta
 from tests.test_cartas_montadas import _abrir, _medicao, _montar, _texto, _estado
 from tests.test_cartas_montadas import api as api_cartas  # noqa: F401
 from tests.test_cli_cadastro import _com_exemplo_aplicado
+from tests.test_correcao_medicoes import _estado as _estado_no_banco, _ligar, _medicao as _medicao_da_carga, _nota as _nota_do_rm
+from tests.test_correcao_medicoes import _rodar, cenario  # noqa: F401
 from tests.test_notas_envio import api as api_notas  # noqa: F401
 
 ANO = "confira o ano, com quatro números"
@@ -105,6 +107,25 @@ def test_nota_digitada_recusa_o_ano_curto(api_notas):  # noqa: F811
     _, c, ids = api_notas
     with pytest.raises(ValueError, match="A data de emissão está com o ano 26"):
         notas.registrar_manual(c, {"id": 1, "perfil": "engenharia"}, ids["vg_exec"], 1, 987, "0026-09-10", 1_000_001)
+
+
+@pytest.mark.parametrize("inicio, dia, frase", [
+    (None, "2025-09-10", "A data de emissão (10/09/2025) é anterior ao início do período da medição (01/09/2026): confira a data"),
+    ("2026-08-26", "2026-08-25", "ao início do período da medição (26/08/2026)"), ("2026-08-26", "2026-08-26", None)])
+def test_nota_digitada_nao_e_de_antes_do_periodo(api_notas, inicio, dia, frase):  # noqa: F811
+    """O limite do envio da nota sai desta emissao: com o ano velho aqui, o envio com o ano velho tambem entrava."""
+    cl, c, ids = api_notas
+    mid = ids["vg_exec"]
+    c.execute("UPDATE medicoes SET estado='espelho_enviado', nota_emitida_em=NULL, periodo_inicio=? WHERE id=?", (inicio, mid))
+    did = c.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, item_id) VALUES (?, 'upload', 'nfs', 'nota.pdf', 'x')",
+                    (mid,)).lastrowid
+    c.commit()
+    r = cl.post(f"/api/medicoes/{mid}/notas/manual", json={"documento_id": did, "numero": 987, "emissao": dia, "valor": "10.000,01"})
+    gravadas = c.execute("SELECT COUNT(*) FROM notas_fiscais WHERE numero_int=987").fetchone()[0]
+    if frase is None:
+        assert r.status_code == 200 and gravadas == 1, r.text
+    else:
+        assert r.status_code == 422 and frase in r.json()["detail"] and gravadas == 0, r.text
 
 
 # --- a planilha, o boletim, o aprovado, a medicao final e a carta da medicao ----------------------------------------------
@@ -239,10 +260,90 @@ def test_carga_recusa_boletim_e_protocolo_no_futuro_ou_no_ano_curto(tmp_path, mo
         ("erro", f"data do envio está com o ano 25: {ANO}")]
 
 
+def test_carga_recusa_a_nota_e_o_pagamento_de_antes_do_periodo_e_avisa_o_resto(tmp_path, monkeypatch):
+    """O protocolo da nota e o recebimento contam prazo; o envio e a aprovacao so' avisam, como na tela."""
+    conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    arq = _csv(tmp_path,
+               "5;execucao;2025-08;10.000,01;10.000,01;05/09/2025;SMO;PROC-5;;10/09/2024;;;exemplo 5",
+               "6;execucao;2025-09;10.000,01;10.000,01;05/10/2025;SMO;PROC-6;;10/10/2025;15/01/2025;;exemplo 6",
+               "7;execucao;2025-10;10.000,01;10.000,01;18/11/2024;SMO;PROC-7;02/11/2024;;;;exemplo 7",
+               "8;execucao;2025-11;10.000,01;10.000,01;05/12/2025;SMO;PROC-8;02/12/2025;10/12/2025;15/01/2026;;exemplo 8")
+    linhas = carga_medicoes.ensaiar(conn, arq)["linhas"]
+    assert [(li["categoria"], li["detalhe"]) for li in linhas] == [
+        ("erro", "data do protocolo da nota (10/09/2024) é anterior ao início do período da medição (01/08/2025): confira a data"),
+        ("erro", "data do recebimento (15/01/2025) é anterior ao início do período da medição (01/09/2025): confira a data"),
+        ("nova", ""), ("nova", "")]
+    assert linhas[2]["avisos"] == [
+        "data do envio (02/11/2024) é anterior ao início do período da medição (01/10/2025): confira a data",
+        "data da aprovação (18/11/2024) é anterior ao início do período da medição (01/10/2025): confira a data"]
+    assert "avisos" not in linhas[3]
+
+
+def test_carga_conta_do_periodo_da_linha_e_nao_reclama_da_medicao_que_ja_existe(tmp_path, monkeypatch):
+    """O periodo quebrado comeca antes do mes. A medicao ja' gravada nao recebe estas datas: a linha nao vira erro."""
+    conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
+                 "valor_protocolado_origem) VALUES (?, 6, 'execucao', '2025-09', 'protocolada', 1000001, 'manual')", (cid,))
+    conn.execute("UPDATE medicoes SET valor_atestado_centavos=1000001 WHERE numero=6")
+    conn.commit()
+    arq = tmp_path / "obra-propria.csv"
+    arq.write_text("nº;tipo;competência;período;valor pedido;valor aprovado;data do protocolo da nota;fonte\n"
+                   "5;execucao;2025-08;26/07/2025 a 25/08/2025;10.000,01;;26/07/2025;exemplo 5\n"
+                   "6;execucao;2025-09;;10.000,01;;10/10/2024;exemplo 6\n", "utf-8")
+    assert [li["categoria"] for li in carga_medicoes.ensaiar(conn, arq)["linhas"]] == ["nova", "incompleta"]
+    # o aprovado novo da que ja' existe entra com a data da linha: a de antes do periodo dela avisa
+    conn.execute("UPDATE medicoes SET periodo_inicio='2025-08-26' WHERE numero=6")
+    conn.commit()
+    for dia, avisos in (("05/10/2024", ["data da aprovação (05/10/2024) é anterior ao início do período da medição (26/08/2025): "
+                                        "confira a data"]), ("28/08/2025", [])):
+        linha, = carga_medicoes.ensaiar(conn, _csv(tmp_path, f"6;execucao;2025-09;10.000,01;9.000,01;{dia};SMO;;;;;;exemplo 6"))["linhas"]
+        assert linha["categoria"] == "valor diferente" and linha.get("avisos", []) == avisos
+
+
+def _erro_da_correcao(c, uid, mid, **op):
+    return _rodar(c, uid, [{"medicao_id": mid, "fonte": "documento de exemplo", **op}])["itens"][0].get("erro") or ""
+
+
+def test_correcao_recusa_o_protocolo_de_antes_do_periodo(cenario):  # noqa: F811
+    c, cid, uid = cenario                                                           # a medicao e' de 06/2025
+    mid = _medicao_da_carga(c, cid, 1, estado="nota_emitida")
+    _ligar(c, mid, _nota_do_rm(c, 501))                                             # emitida em 01/07/2025
+    frase = "a data do protocolo (10/07/2024) é anterior ao início do período da medição (01/06/2025): confira a data"
+    for op in ({"operacao": "protocolar"}, {"operacao": "estado", "novo": "protocolada"}):
+        assert frase in _erro_da_correcao(c, uid, mid, data="2024-07-10", **op)
+    assert _estado_no_banco(c, mid) == "nota_emitida"
+    # o protocolo verdadeiro da nota depois refeita, de antes da emissao da que esta' ligada, continua entrando
+    assert _erro_da_correcao(c, uid, mid, operacao="protocolar", data="2025-06-28") == ""
+    assert _estado_no_banco(c, mid) == "protocolada"
+
+
+def test_correcao_recusa_o_recebimento_em_lote_com_o_ano_velho(cenario):  # noqa: F811
+    c, cid, uid = cenario
+    sem_nota, com_nota = _medicao_da_carga(c, cid, 1), _medicao_da_carga(c, cid, 2)
+    _ligar(c, com_nota, _nota_do_rm(c, 502))
+    recebida = {"operacao": "estado", "novo": "recebida", "motivo": "lote do histórico"}
+    assert "é anterior ao início do período da medição (01/06/2025)" in _erro_da_correcao(c, uid, sem_nota, data="2024-09-01", **recebida)
+    assert "é anterior à emissão da nota (01/07/2025)" in _erro_da_correcao(c, uid, com_nota, data="2025-06-30", **recebida)
+    assert _estado_no_banco(c, sem_nota) == _estado_no_banco(c, com_nota) == "protocolada"
+    assert _erro_da_correcao(c, uid, sem_nota, data="2025-09-01", **recebida) == ""
+
+
+def test_devolver_com_o_ano_velho_avisa_no_relatorio(cenario):  # noqa: F811
+    c, cid, uid = cenario
+    op = {"operacao": "devolver", "novo": "boletim_recebido", "aprovado": "1.000,01", "motivo": "aprovada e sem nota",
+          "fonte": "ofício de exemplo"}
+    velho, certo = _medicao_da_carga(c, cid, 1), _medicao_da_carga(c, cid, 2)
+    itens = _rodar(c, uid, [{**op, "medicao_id": velho, "data": "2024-07-02", "data_aprovacao": "2024-07-20"},
+                            {**op, "medicao_id": certo, "data": "2025-07-02", "data_aprovacao": "2025-07-20"}])["itens"]
+    avisos = [[d for d in i["detalhes"] if d.startswith("AVISO: data")] for i in itens]
+    assert avisos == [["AVISO: data (02/07/2024) é anterior ao início do período da medição (01/06/2025): confira a data",
+                       "AVISO: data_aprovacao (20/07/2024) é anterior ao início do período da medição (01/06/2025): confira a data"], []]
+
+
 def test_correcao_recusa_protocolo_e_recebimento_no_futuro(tmp_path, monkeypatch):
     from app import correcao_medicoes
     conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
-    m = {"id": 1, "estado": "nota_emitida", "contrato_id": cid}
+    m = {"id": 1, "estado": "nota_emitida", "contrato_id": cid, "competencia": "2025-06", "periodo_inicio": None}
     for ato, op in ((correcao_medicoes._protocolar, {}), (correcao_medicoes._estado, {"novo": "recebida"}),
                     (correcao_medicoes._estado, {"novo": "protocolada"})):
         for dia, frase in (("2062-01-10", "não pode ser futura"), ("0026-01-10", "ano 26")):

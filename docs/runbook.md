@@ -612,12 +612,12 @@ Separador `;`, codificação UTF-8 (ou CP1252 do Excel), uma linha de cabeçalho
 | `período` | período medido, texto livre (`10/03/2025 a 30/04/2025`) |
 | `valor pedido` | valor cheio protocolado (obrigatória); vira o valor congelado da medição |
 | `valor aprovado` | valor aprovado pelo órgão (obrigatória; pode ficar vazio na linha, e então não há atesto) |
-| `data da aprovação` | data do atesto |
+| `data da aprovação` | data do atesto; antes do início do período da medição, o ensaio avisa |
 | `meio` | como veio a aprovação: `e-mail`, `smo`, `ofício`, `carimbo`, `protocolo físico`, `ci` ou `outro`; meio desconhecido é erro da linha |
 | `nº do processo no órgão` | processo do órgão |
-| `data do protocolo da nota` | data em que a nota foi protocolada no órgão |
-| `data do envio` | opcional: data em que a planilha/carta foi enviada ao órgão (a medição em análise conta a idade dela) |
-| `data do recebimento` | opcional: data do pagamento que o documento da `fonte` prova; a medição nova entra recebida, e a `fonte` é obrigatória |
+| `data do protocolo da nota` | data em que a nota foi protocolada no órgão; na medição nova, antes do início do período (sem ele, do mês da competência) é erro da linha |
+| `data do envio` | opcional: data em que a planilha/carta foi enviada ao órgão (a medição em análise conta a idade dela); antes do início do período, o ensaio avisa |
+| `data do recebimento` | opcional: data do pagamento que o documento da `fonte` prova; a medição nova entra recebida, e a `fonte` é obrigatória; antes do início do período é erro da linha |
 | `NF` | Número da nota no RM da empresa do contrato. Uma nota por inteiro só pode ser usada em uma medição. Para dividir, use `ligar_nf` com o valor de cada parte. |
 | `fonte` | de onde veio o dado (boletim, planilha, ofício); fica no atesto e na auditoria |
 | `cancelar` | Nº da medição que substitui a duplicata. Para reajustes, a substituta deve ter a mesma competência. |
@@ -711,6 +711,8 @@ O arquivo é uma lista de operações; cada uma diz a medição (`medicao_id`, o
 - {operacao: protocolar, medicao_id: 13, data: 2025-07-10, processo: PROC-0001, fonte: recibo do protocolo}
 - {operacao: estado, medicao_id: 14, novo: recebida, data: 2025-09-01, motivo: baixa no extrato, fonte: extrato}
 ```
+
+A data de `protocolar` e de `estado` anterior ao início do período da medição é recusada (a de `novo: recebida`, a anterior à emissão da nota mais antiga ligada a ela); a de `devolver` só avisa no relatório.
 
 Tudo numa transação: uma operação inválida recusa o arquivo inteiro e o relatório diz qual e por quê. Nada se apaga (vínculo de NF vira `desfeita_em`); cada operação grava `medicao.correcao_cadastro` no `audit_log` com antes, depois, fonte e origem "correção de cadastro". O ensaio executa e desfaz no fim (relatório do que seria gravado). Rodar de novo o mesmo arquivo sai como "já feito". `ligar_nf` confere coligada, nota ativa e livre e o centro de custo da obra (`forcar_centro: true` registra a exceção) e a cobertura do valor (`parcial: true` dispensa a conferência, mas a medição com cobertura parcial fica protocolada até a nota que falta ser ligada e paga: a sincronização com o RM não a fecha); `reabrir` e `ligar_nf` passam a medição a recebida se o RM já tem a baixa e as notas cobrem o valor. Número de NF que se repete na coligada (outra série, outro movimento) é recusado com a lista das notas (idmov, série, emissão, valor): diga qual com `{idmov: N}` ou `{numero: N, serie: S}`. `cancelar` com `duplicata_de: <id>` e `motivo` cancela também a medição recebida que duplica outra do mesmo contrato (a verdadeira não muda): as notas são desligadas (voltam livres para `ligar_nf`; o casador do RM não as religa sozinho) e o motivo e a verdadeira ficam na auditoria.
 

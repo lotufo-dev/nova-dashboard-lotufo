@@ -627,6 +627,9 @@ def _protocolar(conn, uid, m, op, fonte):
     if conn.execute("SELECT 1 FROM medicao_protocolos WHERE medicao_id=? AND etapa='nota' AND desfeita_em IS NULL AND data=? "
                     "AND numero_processo IS ?", (m["id"], data, processo)).fetchone():
         raise _JaFeito(f"protocolo de {data} já registrado")
+    # do inicio do periodo, e nao da emissao da nota: o protocolo pode ter sido o da nota depois refeita, que o historico
+    # nem sempre tem ligada
+    tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "a data do protocolo", desde=medicoes.inicio_do_periodo(m))
     atual = m["estado"]
     if atual in ENCERRADAS:
         raise ValueError(f"medição {atual} não recebe protocolo (reabra antes)")
@@ -666,7 +669,8 @@ def _estado(conn, uid, m, op, fonte):
     if data is not None and novo not in medicoes.COLUNA_DATA:
         raise ValueError(f"o estado {novo} não tem data")
     if data is not None:
-        tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "a data")
+        tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "a data", desde=(
+            medicoes.primeiro_envio_da_nota(conn, m) if novo == "recebida" else medicoes.inicio_do_periodo(m)))
     medicoes.mudar_estado(conn, uid, m["id"], novo, _texto(op, "motivo") or fonte, data=data, origem=ORIGEM)
     return []
 
@@ -1115,7 +1119,9 @@ def _devolver(conn, uid, m, op, fonte):
         if aprovado is not None:
             medicoes.conferir_sinal(m["tipo"], aprovado)
     texto = f"Devolvida ({ORIGEM}): {motivo}"
-    detalhes = []
+    # a data errada da planilha/carta e do boletim se refaz: avisa, como na tela, e nao recusa
+    avisos = (medicoes.aviso_antes_do_periodo(m, d, rotulo) for rotulo, d in (("data", data), ("data_aprovacao", data_aprovacao)))
+    detalhes = [f"AVISO: {a}" for a in avisos if a]
     # o protocolo de nota que nao houve deixa de valer por marca: sai do "protocolado no dia" e do prazo do orgao
     desfeitos = [dict(r) for r in conn.execute(
         "SELECT id, data, numero_oficio, numero_processo, origem FROM medicao_protocolos WHERE medicao_id=? "

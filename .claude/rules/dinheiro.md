@@ -62,4 +62,6 @@ Os termos (pedido, aprovado, faturado, medido, cota, valor cheio, vínculo) est�
 - **Data digitada** passa por `tempo.conferir_data_digitada`: recusa a futura, a de ano impossível (o campo do navegador lê
   "26" como o ano 26) e a anterior ao fato que a antecede. O envio da nota conta da emissão mais antiga entre todas as
   notas da medição, a cancelada inclusive (`medicoes.primeiro_envio_da_nota`): o envio pode ter sido o da nota refeita.
+  A emissão digitada, o protocolo da correção e os da linha nova da carga contam do início do período. A planilha/carta e o
+  boletim de antes dele só avisam, na tela e no relatório da carga e da correção.
 - Teste de dinheiro leva caso de centavo ímpar e de rateio com resíduo.

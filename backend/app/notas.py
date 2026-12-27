@@ -784,6 +784,10 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
                                 {"documento_id": documento_id, "medicao_id": medicao_id},
                                 {"documento_id": documento_id, "medicao_id": par["id"], "motivo": "nota do par"})
             medicao_id, m = par["id"], medicoes.detalhe(conn, par["id"])
+        # o limite do envio da nota sai desta emissao (`medicoes.primeiro_envio_da_nota`): o ano velho aqui o abriria. Conta
+        # do periodo da medicao em que a nota fica, a do par inclusive
+        tempo.conferir_data_digitada(datetime.date.fromisoformat(emissao), "A data de emissão",
+                                     desde=medicoes.inicio_do_periodo(m))
         nota_id = _upsert_nota_pdf(conn, coligada, lida, documento_id, "manual")
         conn.execute("UPDATE medicao_documentos SET numero_nf=? WHERE id=?", (str(numero), documento_id))
         auditoria.registrar(conn, usuario["id"], "nota.manual", "medicao", medicao_id, None,
