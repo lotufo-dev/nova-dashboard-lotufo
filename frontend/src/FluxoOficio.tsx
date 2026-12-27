@@ -202,7 +202,12 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const avisar = useMensagem();
   useEffect(() => { setCorpo(p.corpo_carta || p.corpo_padrao || ""); }, [p.id, p.corpo_carta, p.corpo_padrao]);
   const editavel = podeEditar && p.origem === "sistema" && !["enviado", "descartado"].includes(p.situacao);
-  useRascunho(editavel && corpo.trim() !== (p.corpo_carta || p.corpo_padrao || "").trim());   // carta editada e ainda nao montada
+  const mudou = editavel && corpo.trim() !== (p.corpo_carta || p.corpo_padrao || "").trim();   // carta editada e ainda nao montada
+  useRascunho(mudou);
+  // o PDF ja' montado nao e' o da caixa: baixar, assinar ou enviar agora levaria o texto de antes
+  const naoMontada: Pendencia | null = mudou && p.nome_documento ? { codigo: "texto_mudou",
+    mensagem: `O texto da carta mudou e ainda não está no PDF: monte a carta de novo${p.assinado_arquivo
+      ? " (o PDF assinado deixa de valer e a carta nova precisa ser assinada)" : ""}` } : null;
 
   // um envio por botao: a ficha do assinado nao fala pela da peca
   const peca = useEnvioDeArquivo();
@@ -254,7 +259,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const fecharDescarte = () => { setDescartando(false); setRecusada(null); };
   /** O arquivo sobe assim que se escolhe: o nome, a porcentagem e o motivo da recusa ficam na ficha de `envio`. */
   async function anexar(qual: "anexos" | "assinado", envio: EnvioDeArquivo, f: File, feito: string, extras: Record<string, string> = {}) {
-    if (ocupado) return;
+    if (ocupado || (qual === "assinado" && naoMontada)) return;
     const fd = new FormData();
     fd.append("arquivo", f);
     for (const [k, v] of Object.entries(extras)) fd.append(k, v);
@@ -316,11 +321,14 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   // o clique em Enviar chega aqui antes do envio: a justificativa que falta aparece junto do campo, com o foco nele
   function validarAntes(): boolean {
     setTentou(true);
+    if (naoMontada) { setRecusada({ ato: "enviar", motivo: comPontoFinal(naoMontada.mensagem), reserva: null }); return false; }
     if (curvaBloqueia) { setRecusada({ ato: "enviar", motivo: curvaBloqueia.mensagem, reserva: null }); return false; }
     if (faltaJustificativa) document.getElementById(`pl-just-${p.id}`)?.focus();
     return !faltaJustificativa;
   }
   const itens = itensDoPleito(p);
+  const falta = naoMontada ? [naoMontada, ...p.pendencias] : p.pendencias;
+  const rotuloDoPdf = `Baixar${p.montado_paginas ? ` (${contar(p.montado_paginas, "página", "páginas")})` : ""}`;
 
   const situacao = p.situacao === "enviado" ? `enviado ${p.enviado_em ? fmtDataPura(p.enviado_em.slice(0, 10)) : ""}`.trim() : p.situacao;
   return (
@@ -374,10 +382,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
               <div className="k-botao-lista">
                 {/* primario so' enquanto a carta nao foi montada: depois dela o passo e' assinar e enviar */}
                 <Botao tom={p.nome_documento ? "contorno" : "cheio"} {...botaoDe("montar")} gerundio="Montando…" onClick={() => void montar()}>Montar carta</Botao>
-                {p.nome_documento && (
-                  <Baixar cara="botao" controle={carta} href={`/api/pleitos/${p.id}/documento`} nome={p.nome_documento}>
-                    Baixar{p.montado_paginas ? ` (${contar(p.montado_paginas, "página", "páginas")})` : ""}
-                  </Baixar>
+                {naoMontada ? <Botao disabled>{rotuloDoPdf}</Botao> : p.nome_documento && (
+                  <Baixar cara="botao" controle={carta} href={`/api/pleitos/${p.id}/documento`} nome={p.nome_documento}>{rotuloDoPdf}</Baixar>
                 )}
               </div>
             )}
@@ -391,10 +397,10 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
               {/* .k-anexo--botao: o k-botao por cima do input escondido, com o foco visivel (:focus-within). Do tamanho do botao e
                   sem o fundo de campo desligado do .k-anexo, que cobriria a linha inteira enquanto o arquivo sobe */}
               <label className="k-anexo k-anexo--botao" style={{ justifySelf: "start", background: "none" }} aria-busy={assinado.enviando || undefined}>
-                <span className="k-botao k-botao--contorno k-botao--pequeno" aria-disabled={(ocupado && !assinado.enviando) || undefined}>
+                <span className="k-botao k-botao--contorno k-botao--pequeno" aria-disabled={((ocupado || !!naoMontada) && !assinado.enviando) || undefined}>
                   {assinado.enviando ? assinado.texto : p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}
                 </span>
-                <input type="file" accept="application/pdf" className="k-so-leitor" aria-label="Anexar o PDF assinado" disabled={ocupado}
+                <input type="file" accept="application/pdf" className="k-so-leitor" aria-label="Anexar o PDF assinado" disabled={ocupado || !!naoMontada}
                   onChange={ev => { const f = escolhido(ev.currentTarget); if (f) anexarAssinado(f); }} />
               </label>
               <FichaDoEnvio envio={assinado} aoTentar={anexarAssinado} />
@@ -406,10 +412,10 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
             <Aviso tom="alerta" titulo="O assinado não confere com a carta montada">{p.conferencia.avisos.map(a => a.mensagem).join(" · ")}</Aviso>
           )}
 
-          {p.pendencias.length > 0 && (
+          {falta.length > 0 && (
             <div className="k-pilha k-pilha--2">
               <h4 className="k-form__legenda">O que falta</h4>
-              <ListaPendencias itens={p.pendencias} />
+              <ListaPendencias itens={falta} />
               {/* issue #447: a curva S fora dos dados de agora se troca sem montar de novo (a carta assinada fica) */}
               {editavel && p.pendencias.some(x => x.codigo === "curva_s") && (
                 <div className="k-botao-lista">
@@ -423,7 +429,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           {editavel && (
             <div className="k-botao-lista">
               {p.nome_documento && !previa && (
-                <Botao tom="cheio" {...botaoDe("previa")} gerundio="Abrindo a prévia…" onClick={() => void abrirPrevia()}>Prévia do e-mail</Botao>
+                <Botao tom="cheio" {...botaoDe("previa")} disabled={ocupado && ato !== "previa" || !!naoMontada} gerundio="Abrindo a prévia…" onClick={() => void abrirPrevia()}>Prévia do e-mail</Botao>
               )}
               <Botao tom="texto" pequeno disabled={ocupado} onClick={() => { setMotivo(""); setRecusada(null); setDescartando(true); }}>Descartar</Botao>
             </div>
