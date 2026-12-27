@@ -1295,6 +1295,9 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel, avisos) -> None:
         if i["tipo"] in TIPOS_ADITIVO and i["chave"] not in aplicadas:
             novas.add(len(linhas))
             linhas.append(como_linha(i))
+    for i in sorted(novas):
+        if motivo := correcao_aditivo.recusa_da_diferenca(linhas, i):
+            raise ValueError(f"{nome}/{linhas[i]['chave_cadastro']}: {motivo}")
     sai, conflitos = correcao_aditivo.resolver(linhas)
     for conflito in conflitos:
         if conflito["novo"] not in novas and conflito["outro"] in novas:

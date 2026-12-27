@@ -72,32 +72,40 @@ def _corrige_valor_de(linhas: list[dict], acima: list[list[int]], i: int) -> int
     return next((k for k in acima[i] if traz(linhas[k], VALOR)), None)
 
 
-def _direta(linhas: list[dict], acima: list[list[int]], i: int) -> int | None:
-    """O lancamento que `i` acerta pela diferenca (sinal contrario ao do valor que ela corrige), ou None."""
-    x, k = linhas[i], _corrige_valor_de(linhas, acima, i)
-    if k is None or x[VALOR] * linhas[k][VALOR] >= 0 or "reajuste" in (x["natureza"], linhas[k]["natureza"]):
-        return None
-    return k
-
-
-def cadeias_do_valor(linhas: list[dict], acima: list[list[int]]) -> tuple[list[int], list[int | None]]:
+def cadeias_do_valor(linhas: list[dict], acima: list[list[int]] | None = None, grupo: list[list[int]] | None = None,
+                     ) -> tuple[list[int], list[int | None]]:
     """De cada linha, onde comeca a cadeia do valor dela e, quando essa cadeia e' a de uma diferenca, o lancamento que ela
     acerta (None: a cadeia e' a do valor inteiro do termo).
 
     E' diferenca o valor de sinal contrario ao do valor corrigido: o cadastro estorna e ajusta assim os termos ja'
     aplicados, e ler a diferenca como o valor inteiro descontaria o que o corrigido nunca chegou a somar. So' quem esta' na
-    mesma cadeia se substitui: a diferenca comeca a dela, e quem a corrige com o mesmo sinal continua nela. No reajuste nao
-    ha' diferenca: quem conta e' o motor (`reajuste.aditivo_de_reajuste`), que troca um pelo outro."""
-    direta = [_direta(linhas, acima, i) for i in range(len(linhas))]
-    raiz, base = [], []
-    for i in range(len(linhas)):
-        k, vistos = i, {i}
-        while direta[k] is None and (j := _corrige_valor_de(linhas, acima, k)) is not None and j not in vistos:
-            vistos.add(j)
-            k = j
-        raiz.append(k if direta[k] is not None else acima[i][-1] if acima[i] else i)
-        base.append(direta[k])
-    return raiz, base
+    mesma cadeia se substitui: a diferenca comeca a dela, e quem a corrige com o mesmo sinal continua nela. O zero anula a
+    diferenca, e o valor que corrige esse zero volta a falar do termo. No reajuste nao ha' diferenca: quem conta e' o motor
+    (`reajuste.aditivo_de_reajuste`), que troca um pelo outro."""
+    acima = acima or _acima(linhas)
+    grupo = grupo or _relancados(linhas, acima)
+    prontas: dict[int, tuple[int, int | None]] = {}
+    abertas: set[int] = set()
+
+    def cadeia(i: int) -> tuple[int, int | None]:
+        x, k = linhas[i], _corrige_valor_de(linhas, acima, i)
+        if i in prontas:
+            return prontas[i]
+        if k is None or i in abertas:                       # em `abertas`: `corrige` em roda
+            return acima[i][-1] if acima[i] else i, None
+        abertas.add(i)
+        raiz, base = cadeia(k)
+        while x[VALOR] and not linhas[k][VALOR] and base is not None and grupo[k] is grupo[base]:
+            k = base
+            raiz, base = cadeia(k)
+        if x[VALOR] * linhas[k][VALOR] < 0 and "reajuste" not in (x["natureza"], linhas[k]["natureza"]):
+            raiz, base = i, k
+        abertas.discard(i)
+        prontas[i] = (raiz, base)
+        return raiz, base
+
+    pares = [cadeia(i) for i in range(len(linhas))]
+    return [r for r, _ in pares], [b for _, b in pares]
 
 
 def _relancados(linhas: list[dict], acima: list[list[int]]) -> list[list[int]]:
@@ -153,7 +161,7 @@ def resolver(linhas: list[dict]) -> tuple[list[set], list[dict]]:
     correcao direta. Ele so' sai pela correcao direta, e o resto vira conflito."""
     acima = _acima(linhas)
     grupo = _relancados(linhas, acima)
-    raiz, base = cadeias_do_valor(linhas, acima)
+    raiz, base = cadeias_do_valor(linhas, acima, grupo)
     sai: list[set] = [set() for _ in linhas]
     conflitos = []
 
@@ -210,7 +218,8 @@ def sem_o_corrigido(linhas: list[dict], sai: list[set]) -> list[dict]:
     `acima` as chaves dos termos que ela corrige (`_acima`), `diferenca` se ela acerta o proprio termo pela diferenca (a de
     outro termo assinado, com numero proprio, e' o valor daquele termo)."""
     out, cadeias = [], _acima(linhas)
-    grupo, (_, base) = _relancados(linhas, cadeias), cadeias_do_valor(linhas, cadeias)
+    grupo = _relancados(linhas, cadeias)
+    _, base = cadeias_do_valor(linhas, cadeias, grupo)
     for a, perdeu, acima, k, juntos in zip(linhas, sai, cadeias, base, grupo):
         trazia = [k for k in CAMPOS if traz(a, k)]
         corrigido = [k for k in trazia if k in perdeu]
@@ -385,22 +394,46 @@ def misto_sem_valor(linhas: list[dict]) -> list[int]:
             and (k := _com_valor_abaixo(linhas, i)) is not None and linhas[k][VALOR]]
 
 
+def _da_diferenca(linhas: list[dict], i: int) -> int | None:
+    """A diferenca do proprio termo que a linha `i` corrige com o sinal contrario, ou None."""
+    grupo = _relancados(linhas, _acima(linhas))
+    raiz, base = cadeias_do_valor(linhas, None, grupo)
+    k = base[i] if raiz[i] == i else None
+    return k if k is not None and base[k] is not None and grupo[i] is grupo[k] is grupo[base[k]] else None
+
+
+def recusa_da_diferenca(linhas: list[dict], i: int) -> str | None:
+    """O que o `aplicar` nao aceita numa diferenca nova, porque nao da' para saber o que se quis: a que leva data (a data
+    se troca e a diferenca soma, e um `corrige` so' nao serve aos dois) e a de sinal contrario a outra diferenca."""
+    x, grupo = linhas[i], _relancados(linhas, _acima(linhas))
+    raiz, base = cadeias_do_valor(linhas, None, grupo)
+    if raiz[i] != i or base[i] is None or grupo[i] is not grupo[base[i]]:
+        return None
+    if (k := _da_diferenca(linhas, i)) is not None:
+        dele = linhas[k]["chave_cadastro"]
+        return (f"o valor tem o sinal contrário ao da diferença {dele}. Para acertar a diferença, registre ela inteira, com o "
+                f"sinal de {dele}. Para dizer o valor inteiro do termo, anule antes a diferença (aditivo_valor com corrige: "
+                f"{dele} e delta_valor: 0,00) e corrija {linhas[base[k]]['chave_cadastro']}")
+    if any(x[c] for c in CAMPOS if c != VALOR):
+        return ("a diferença não leva data; no lugar deste, registre dois lançamentos: a diferença num aditivo_valor e a data "
+                f"num aditivo_prazo, os dois com corrige: {x['corrige_chave']}")
+    return None
+
+
 def avisos_da_diferenca(linhas: list[dict], sai: list[set]) -> list[str]:
     """O que o `validar` diz da correcao de sinal contrario ao do valor corrigido quando ela pode nao ser o que se quis."""
     out, acima = [], _acima(linhas)
-    _, base = cadeias_do_valor(linhas, acima)
     for i, x in enumerate(linhas):
         k = _corrige_valor_de(linhas, acima, i)
-        if k is None or x["cancelado_em"] or x[VALOR] * linhas[k][VALOR] >= 0:
+        if k is None or x["cancelado_em"] or VALOR in sai[i] or x[VALOR] * linhas[k][VALOR] >= 0:
             continue
         este, dele = x["chave_cadastro"], linhas[k]["chave_cadastro"]
-        if _direta(linhas, acima, i) is None:
+        if "reajuste" in (x["natureza"], linhas[k]["natureza"]):
             if VALOR in sai[k]:
                 out.append(f"{este} corrige {dele} com o sinal contrário: onde há reajuste, a correção traz o valor inteiro "
                            "certo, não a diferença (para anular, delta_valor: 0,00)")
-        elif base[k] is not None:
-            out.append(f"{este} corrige a diferença {dele} com o sinal contrário ao dela, e os dois somam. Se {este} traz o "
-                       f"valor inteiro do termo, anule {dele} (delta_valor: 0,00) e corrija o termo")
+        elif _da_diferenca(linhas, i) is not None:
+            out.append(f"{este} corrige a diferença {dele} com o sinal contrário ao dela, e os dois somam: confira o valor")
     for juntos in agrupar(sem_o_corrigido(linhas, sai)):
         inteiro = sum(x[VALOR] for x in juntos if not x["diferenca"])
         if inteiro * sum(x[VALOR] for x in juntos) < 0:
@@ -426,7 +459,7 @@ def correcoes_por_parte(linhas: list[dict], x: dict) -> str | None:
     if not juntos:
         return None
     sai, _ = resolver(linhas)
-    base = cadeias_do_valor(linhas, _acima(linhas))[1]
+    _, base = cadeias_do_valor(linhas)
     onde: dict[str, list[str]] = {}
     for campo in (c for c in CAMPOS if traz(x, c)):
         trazem = [k for k in juntos if traz(linhas[k], campo) and not linhas[k]["cancelado_em"]]
@@ -474,7 +507,7 @@ def _sem(linhas: list[dict], i: int) -> list[dict]:
 def _anule_a_diferenca(linhas: list[dict], c: dict) -> str | None:
     """O que fazer quando `novo` traz o valor inteiro do que `outro` ja' acertou pela diferenca. Mandar corrigir `outro` nao
     serve: o valor inteiro entraria no lugar da diferenca."""
-    raiz, base = cadeias_do_valor(linhas, _acima(linhas))
+    raiz, base = cadeias_do_valor(linhas)
     if c["campo"] != VALOR or c["acima"] or base[c["outro"]] is None or raiz[c["novo"]] != raiz[base[c["outro"]]]:
         return None
     outro = linhas[c["outro"]]["chave_cadastro"]
@@ -502,7 +535,7 @@ def aviso(linhas: list[dict], c: dict) -> str:
     if antes := _anule_a_diferenca(linhas, c):
         return (f"{outro} acerta o valor de {linhas[c['origem']]['chave_cadastro']} pela diferença, e {novo} traz o valor "
                 f"inteiro: vale o de {novo}. Se {novo} ainda não foi aplicado, {antes}")
-    if c["campo"] == VALOR and c["ficou"] and not c["acima"]:
+    if c["campo"] == VALOR and c["ficou"] and not c["acima"] and cadeias_do_valor(linhas)[1][c["novo"]] is not None:
         return (f"{novo} acerta pela diferença o valor de {linhas[c['origem']]['chave_cadastro']}, que {outro} já trocou: os "
                 f"dois contam. Se {novo} ainda não foi aplicado, use corrige: {outro}")
     partes = correcoes_por_parte(_sem(linhas, c["novo"]), linhas[c["novo"]])

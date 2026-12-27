@@ -1779,6 +1779,8 @@ def test_valor_da_correcao_zero_anula_e_a_diferenca_avisa(tmp_path):
     assert ["desconta mais do que ele soma" in a for a in avisos(ta, errado, {**certo, "delta_valor": "-530,03"})] == [True]
     assert ["corrige a diferença ta-03-ret com o sinal contrário" in a
             for a in avisos(ta, errado, {**certo, "delta_valor": "400,03"})] == [True]
+    zero = {**corr, "chave": "ta-03-zero", "corrige": "ta-03-ret2", "delta_valor": "0,00"}
+    assert avisos(ta, errado, {**certo, "delta_valor": "400,03"}, zero) == []
     # onde ha' reajuste a correcao substitui: o estorno descontaria o termo duas vezes
     reaj = {**ta, "natureza": "reajuste"}
     for x in ({**reaj, "chave": "ta-03-ret", "corrige": "ta-03"}, corr):

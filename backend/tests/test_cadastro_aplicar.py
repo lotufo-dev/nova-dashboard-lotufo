@@ -3145,6 +3145,42 @@ def test_obedecer_as_recusas_da_o_valor_que_se_lancou(conn, acertos):
     assert (_vigente(conn), t["data_assinatura"], t["nova_execucao_fim"]) == (75_07, "2026-11-11", "2027-06-30"), recusas
 
 
+@pytest.mark.parametrize("alvo", ["zero", "carga"])
+def test_valor_inteiro_depois_de_anulada_a_diferenca_vale_sozinho(conn, alvo):
+    """O zero anula a diferenca, e nao o termo: o valor que corrige o zero ("a correcao corrige a correcao") e' o do termo."""
+    antes = [CARGA, _estorno("dif", -30_01), _estorno("zero", 0, corrige="dif")]
+    cadastro_aplicar.aplicar(conn, 1, _inst(antes))
+    assert _vigente(conn) == 3_000_01
+    antes.append(_estorno("inteiro", 80_05, corrige=alvo))
+    cadastro_aplicar.aplicar(conn, 1, _inst(antes))
+    assert _vigente(conn) == 80_05
+    # a diferenca nova, por cima do zero antigo, e' recusada: o valor que vale e' o do lancamento inteiro
+    with pytest.raises(ValueError, match="inteiro já corrige o valor de carga"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([*antes, _estorno("dif2", -1_00, corrige="zero")]))
+
+
+def test_diferenca_ambigua_e_recusada_com_a_saida(conn):
+    antes = [{**CARGA, "tipo": "aditivo_misto", "nova_execucao_fim": "2027-06-30"}, _estorno("dif", -30_01)]
+    cadastro_aplicar.aplicar(conn, 1, _inst(antes))
+    # para acertar a diferenca, a diferenca inteira; para dizer o valor do termo, anular a diferenca antes
+    with pytest.raises(ValueError, match=r"sinal contrário ao da diferença dif\..*corrige: dif e delta_valor: 0,00\) e corrija carga"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([*antes, _estorno("menos", 10_01, corrige="dif")]))
+    com_data = _estorno("com-data", -5_03, tipo="aditivo_misto", nova_execucao_fim="2027-07-30")
+    with pytest.raises(ValueError, match="a diferença não leva data; .*os dois com corrige: carga"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([*antes, com_data]))
+    antes += [_estorno("dif2", -5_03), _estorno("data", 0, tipo="aditivo_prazo", natureza=None, nova_execucao_fim="2027-07-30")]
+    cadastro_aplicar.aplicar(conn, 1, _inst(antes))
+    assert (_vigente(conn), contratos_mod.vigente(conn, 1)["execucao_fim_vigente"]) == (3_000_01 - 30_01 - 5_03, "2027-07-30")
+
+
+def test_termo_assinado_que_reduz_outro_e_muda_o_prazo_entra(conn):
+    termo = {**TA_CERTO, "tipo": "aditivo_misto", "nova_execucao_fim": "2027-06-30"}
+    reduz = {**termo, "chave": "ta-reduz", "numero": "019/2024/01/10", "corrige": "ta-certo", "delta_valor_centavos": -600_03,
+             "nova_execucao_fim": "2027-08-30"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([termo, reduz]))
+    assert (_vigente(conn), contratos_mod.vigente(conn, 1)["execucao_fim_vigente"]) == (3_000_01 - 600_03, "2027-08-30")
+
+
 def test_supressao_acertada_para_menos_guarda_a_data_dela(conn):
     """O termo com numero proprio que reduz outro tem a sua data: o acerto dele, lancado depois, nao a muda."""
     reduz = {**TA_CERTO, "chave": "ta-reduz", "numero": "019/2024/01/10", "corrige": "ta-certo", "delta_valor_centavos": -600_03}
