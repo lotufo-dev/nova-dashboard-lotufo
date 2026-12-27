@@ -599,6 +599,26 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     expect(screen.queryByRole("button", { name: "Informar número, data e valor" })).toBeNull();
   });
 
+  it("a recusa manda soltar outro PDF de novo: o formulário dele se abre pela linha, com o primeiro ainda aberto", async () => {
+    api.mockImplementation((_url: string, opts?: { method?: string }) => opts?.method === "POST"
+      ? Promise.reject(new ApiErro(422, "A nota 4101 já está nesta medição")) : Promise.resolve(DADOS));
+    apiForm.mockResolvedValueOnce(SEM_LEITURA).mockResolvedValueOnce({ ...SEM_LEITURA, documento_id: 10, repetido: true, digitar_de_novo: true });
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("NFS 4101.pdf"), pdf("NFS 4102.pdf")]);
+    const form = within(await screen.findByRole("form", { name: "Informar número, data e valor de NFS 4101.pdf" }));
+    const outro = within((await screen.findByText(/^NFS 4102\.pdf: o PDF não tem texto/)).closest("li")!);
+    fireEvent.change(form.getByLabelText(/Número da nota/), { target: { value: "4101" } });
+    fireEvent.change(form.getByLabelText(/Emissão/), { target: { value: "2026-09-14" } });
+    fireEvent.input(form.getByLabelText(/Valor bruto/), { target: { value: "1" }, inputType: "insertText", data: "1" });
+    fireEvent.click(form.getByRole("button", { name: "Registrar nota" }));
+    expect((await form.findByRole("alert")).textContent).toBe("A nota 4101 já está nesta medição");
+    fireEvent.click(await outro.findByRole("button", { name: "Informar número, data e valor" }));
+    expect(outro.getByRole("form", { name: "Informar número, data e valor de NFS 4102.pdf" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Registrar nota" })).toHaveLength(1);
+    expect(screen.queryByText("A nota 4101 já está nesta medição")).toBeNull();          // a recusa era do outro
+  });
+
   it("ao corrigir um PDF que trocou de número com outro, a tela diz qual foi o outro", async () => {
     api.mockImplementation((_url: string, opts?: { method?: string }) => Promise.resolve(opts?.method === "POST"
       ? { nota_id: 5, conferencia: [], faltam: 0, estado: "espelho_enviado", trocou: { nome: "NFS 4102.pdf", numero: 4102 } }

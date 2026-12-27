@@ -611,9 +611,10 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
       {(linhas.length > 0 || (podeEditar && manual && !manualNaLista)) && (
         <ul className="k-lista k-lista--compacta">
           {linhas.map((l, i) => itemLinha(l, i, !podeEditar || l.manual === undefined ? undefined
-            : manual ? (l.manual === manual.documento_id ? formManual(manual) : undefined)
-            // o arquivo de novo nao entra na lista "PDFs sem leitura" enquanto a nota antiga o tem: abre-se por aqui
-            : l.deNovo && <span className="k-lista__acao"><BotaoLink disabled={ocupado} onClick={() => { setTentouManual(false); setManual(l.deNovo!); }}>
+            : manual && l.manual === manual.documento_id ? formManual(manual)
+            // o arquivo de novo nao entra na lista "PDFs sem leitura" enquanto a nota antiga o tem: abre-se por aqui, tambem com
+            // outro formulario aberto (a recusa de um numero manda acertar primeiro este)
+            : l.deNovo && <span className="k-lista__acao"><BotaoLink disabled={ocupado} onClick={() => { setTentouManual(false); setRecusa(null); setManual(l.deNovo!); }}>
                 Informar número, data e valor</BotaoLink></span>))}
           {podeEditar && manual && !manualNaLista && itemLinha({ icone: "erro", titulo: `${manual.nome}: PDF sem leitura`, apoio: "Informar número, data e valor" },
             linhas.length, formManual(manual))}
@@ -680,7 +681,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
                   : d.numero ? `Informado como NF ${d.numero}: confira o número` : "PDF sem leitura"}</span>
               </span>
               <span className="k-lista__acao">
-                <BotaoLink disabled={ocupado} onClick={() => { setTentouManual(false); setManual({ documento_id: d.documento_id, medicao_id: medicao.id, nome: d.nome, numero: "", emissao: "", valor: "",
+                <BotaoLink disabled={ocupado} onClick={() => { setTentouManual(false); setRecusa(null); setManual({ documento_id: d.documento_id, medicao_id: medicao.id, nome: d.nome, numero: "", emissao: "", valor: "",
                   emissor: d.outra_empresa ? "lotufo" : undefined }); }}>
                   {d.outra_empresa ? "É nota da Lotufo" : "Informar número, data e valor"}</BotaoLink>
               </span>
