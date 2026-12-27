@@ -133,6 +133,20 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     }
   });
 
+  it("o passo Espelhos diz por que o reajuste negativo do par não tem boletim, até o espelho ser gerado", async () => {
+    const reajuste = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "prevista", valor_protocolado_centavos: -100001 };
+    const par = [{ ...MEDICAO, estado: "boletim_recebido" }, reajuste];
+    responder({ "/api/contratos/1/medicoes": par });
+    pagina();
+    await painel("Espelhos");
+    expect(screen.getByText(/Reajuste negativo não recebe boletim, porque é descontado na nota da medição/)).toBeTruthy();
+    cleanup();
+    responder({ "/api/contratos/1/medicoes": [par[0], { ...reajuste, valor_protocolado_centavos: 100001 }] });
+    pagina();
+    await painel("Espelhos");
+    expect(screen.queryByText(/não recebe boletim/)).toBeNull();
+  });
+
   it("#passo-2 abre a Análise do órgão já feita", async () => {
     irPara("passo-2");
     responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("espelho_gerado") });

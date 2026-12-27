@@ -1101,6 +1101,48 @@ def test_reajuste_negativo_abate_no_espelho_da_execucao_e_segue_os_marcos_dela(a
     assert json.loads(motivo)["origem"] == medicoes.ACOMPANHA_A_EXECUCAO
 
 
+@pytest.mark.parametrize("digitado", [{}, {"reajuste": -10_01}], ids=["em branco", "digitado"])
+@pytest.mark.parametrize("estado", ["prevista", "planilha_gerada", "planilha_enviada"])
+def test_reajuste_negativo_entra_no_espelho_da_medicao_sem_boletim_nem_justificativa(ambiente_projeto, estado, digitado):
+    """Ele nunca recebe boletim: contado como "sem boletim", ficava fora com o campo em branco (a nota saia sem o desconto) e,
+    digitado, pedia o boletim que o sistema recusa."""
+    conn, u, cid = ambiente_projeto
+    xid = _antes_do_espelho(conn, cid, 3, "planilha_enviada", pedido=1_000_01)
+    _boletim(conn, u, xid, 1_000_01)
+    rid = _reajuste_negativo(conn, cid)
+    conn.execute("UPDATE medicoes SET estado=? WHERE id=?", (estado, rid)); conn.commit()
+    p = espelhos.previa(conn, cid, 3, "2026-01", digitado)
+    assert [(m["tipo"], m["valor_centavos"], m["sem_boletim"]) for m in p["medicoes"]] == [
+        ("execucao", 1_000_01, False), ("reajuste", -10_01, False)]
+    assert [s["valor"] for s in p["saidas"]] == [990_00]
+    assert [(t["tipo"], t["opcional"], t["sem_boletim"], t["diferenca_centavos"]) for t in p["travados"]] == [
+        ("execucao", False, False, None), ("reajuste", False, False, None)]
+    eid = espelhos.gerar(conn, u, cid, 3, "2026-01", digitado)
+    assert espelhos.detalhe(conn, eid)["entradas"] == {"medicao": 1_000_01, "reajuste": -10_01}
+    assert {medicoes.detalhe(conn, x)["estado"] for x in (xid, rid)} == {"espelho_gerado"}
+
+
+def test_aprovado_positivo_gravado_antes_num_reajuste_negativo_nao_vira_cobranca_no_espelho(ambiente_projeto):
+    conn, u, cid = ambiente_projeto
+    xid = _antes_do_espelho(conn, cid, 3, "planilha_enviada", pedido=1_000_01)
+    _boletim(conn, u, xid, 1_000_01)
+    rid = _reajuste_negativo(conn, cid)
+    conn.execute("UPDATE medicoes SET valor_atestado_centavos=? WHERE id=?", (10_01, rid)); conn.commit()
+    assert [s["valor"] for s in espelhos.previa(conn, cid, 3, "2026-01", {})["saidas"]] == [990_00]
+
+
+def test_reajuste_positivo_aprovado_negativo_desconta_pelo_espelho_e_nao_cobra_boletim(ambiente_projeto):
+    conn, u, cid = ambiente_projeto
+    conn.execute("UPDATE orgaos SET familia='mtpar' WHERE id=(SELECT orgao_id FROM contratos WHERE id=?)", (cid,)); conn.commit()
+    xid = _antes_do_espelho(conn, cid, 3, "planilha_enviada", pedido=1_000_01)
+    _boletim(conn, u, xid, 1_000_01)
+    rid = _reajuste_negativo(conn, cid, valor=10_01)
+    espelhos.gerar(conn, u, cid, 3, "2026-01", {"reajuste": -10_01}, justificativa_sem_boletim=JUSTIFICATIVA)
+    m = medicoes.detalhe(conn, rid)
+    assert m["estado"] == "espelho_gerado" and medicoes.absorvida(conn, rid)
+    assert not medicoes.boletim_pendente(conn, m, [2, 3, 4, 5, 6])
+
+
 def test_execucao_negativa_no_espelho_e_recusada(ambiente_projeto):
     conn, u, cid = ambiente_projeto
     with pytest.raises(ValueError, match="valor negativo só no reajuste"):

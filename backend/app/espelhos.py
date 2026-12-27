@@ -140,6 +140,8 @@ def _travados(conn, existentes: dict[str, dict]) -> dict[str, tuple[int, str]]:
     for tipo, m in existentes.items():
         if m["estado"] in (*medicoes.ESTADOS_ANTES_DO_ESPELHO, *medicoes.ESTADOS_ESPELHO):
             v = medicoes.valor_travado(m)
+            if v is not None and medicoes.desconta_na_nota(m):
+                v = m["valor_protocolado_centavos"], "pedido"      # o aprovado gravado antes da recusa nao tem o sinal
             if v is not None:
                 # a fonte diz de onde veio o aprovado: do boletim (com o PDF) ou do atestado digitado, que tambem
                 # vale (decisao do dono de 03/11/2026)
@@ -150,9 +152,11 @@ def _travados(conn, existentes: dict[str, dict]) -> dict[str, tuple[int, str]]:
 
 def _sem_boletim(conn, existentes: dict[str, dict], tipos) -> list[dict]:
     """Medicoes geradas agora que ja' existiam antes do espelho e nao tem o boletim do orgao (decisao do dono de
-    03/11/2026): so' seguem com justificativa. Gerar de novo um espelho ja' gerado nao pede nada."""
+    03/11/2026): so' seguem com justificativa. Gerar de novo um espelho ja' gerado nao pede nada. O reajuste negativo
+    nao conta: ele nunca recebe boletim, e fora daqui o desconto entra sozinho na nota da medicao."""
     return [m for t, m in sorted(existentes.items())
-            if t in tipos and m["estado"] in medicoes.ESTADOS_SEM_BOLETIM and not medicoes.tem_boletim(conn, m["id"])]
+            if t in tipos and m["estado"] in medicoes.ESTADOS_SEM_BOLETIM and not medicoes.desconta_na_nota(m)
+            and not medicoes.tem_boletim(conn, m["id"])]
 
 
 def _vigentes(conn, contrato_id, numero) -> list[tuple]:

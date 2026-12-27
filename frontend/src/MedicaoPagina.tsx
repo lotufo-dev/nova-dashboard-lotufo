@@ -16,7 +16,7 @@ import RegistrarFora from "./RegistrarFora";
 import { PASSOS, passoDe as passoDoEstado, passoInicial, passosDa, situacaoDoPasso } from "./Passos";
 import PassoAnalise, { processoDa } from "./PassoAnalise";
 import PassoPagamento from "./PassoPagamento";
-import { JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, precisaAceite } from "./Boletim";
+import { JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, precisaAceite, SemBoletimPorDesconto } from "./Boletim";
 import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDesmarcarFinal, JanelaFinal,
          JanelaLiberarEnvio, JanelaReajusteAtrasado, JanelaRecebimento, JanelaSemAOutra } from "./MedicaoJanelas";
 import { itensMaisAcoes } from "./medicaoMaisAcoes";
@@ -536,7 +536,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         ["Período", periodoTexto(vigentePlanilha.periodo_inicio, vigentePlanilha.periodo_fim) ?? "—"]]} />
     </Bloco>
   );
-  const passoEspelhos = (
+  const passoEspelhos = <>
+    {/* sem isto, nada dizia por que o reajuste nao tem "Registrar boletim" na obra sem o passo da Analise */}
+    {podeEditar && !espVigente && grupo.some(descontaNaNota) && <SemBoletimPorDesconto />}
     <PassoEspelhos contratoId={contratoId} podeEditar={podeEditar} aoMudar={recarregar}
       medicao={{ id: m.id, tipo: m.tipo, estado: m.estado, espelhoFora: m.espelho_fora ?? null }}
       alcanceFora={grupo.filter(x => x.estado === "boletim_recebido").map(x => tituloMedicao(x))}
@@ -545,7 +547,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       feito={feitoDe(3)} atual={nomeAtual} aoIrAtual={irAtual}
       tomador={cab ? { orgao: cab.orgao, instrumento: cab.instrumento, medicao: titulo } : null}
       aoFalharDesfazer={frase => setErro(frase)} />
-  );
+  </>;
   // docs/adr/0006: na medicao recebida, quem administra ainda anexa o PDF da nota e desfaz o vinculo
   const notasAbertas = (mx: Medicao) => !FINAIS.includes(mx.estado) || (mx.estado === "recebida" && admin);
   const comSiga = processosSiga !== null && (processosSiga.some(p => p.contrato_id === contratoId)
