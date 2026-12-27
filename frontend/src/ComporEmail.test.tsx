@@ -318,5 +318,7 @@ describe("limparHtml", () => {
     expect(limparHtml('<a href="https://x.exemplo.com.br/d?a=1&amp;b=2">diário de obra</a>.')).toBe("diário de obra: https://x.exemplo.com.br/d?a=1&amp;b=2 .");
     expect(limparHtml('<a href="https://www.x.exemplo.com.br/">x.exemplo.com.br</a>')).toBe("x.exemplo.com.br");
     expect(limparHtml('<a href="mailto:fiscal@orgao-a.exemplo.com.br">Fiscal</a><a href="#topo">topo</a>')).toBe("Fiscal: fiscal@orgao-a.exemplo.com.br topo");
+    expect(limparHtml('<table><tr><td>Diário</td><td><p><a href="https://x.exemplo.com.br/d">abrir</a></p></td><td>12/2026</td></tr></table>'))
+      .toBe("<div><div>Diário | abrir: https://x.exemplo.com.br/d | 12/2026</div></div>");
   });
 });
