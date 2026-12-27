@@ -93,7 +93,8 @@ ROTAS = (
     "/api/paineis/alertas",
     "/api/rm/status",
     "/api/rm/reconciliacao",
-    "/api/siga",
+    "/api/siga",                        # a lista leva so' a movimentacao mais recente; o historico e' o da rota de baixo
+    "/api/siga/processos/{processo}",
     "/api/siga/a-conferir",
     "/api/licitacoes/triagem",          # 25/11/2026 (#908): as duas leituras das Licitacoes, do administrador
     "/api/licitacoes/favoritas",
@@ -115,6 +116,7 @@ FONTES = {
     "protocolo": (("/api/contratos/{contrato}/protocolos", ("protocolos",)),),
     "pleito": (("/api/contratos/{contrato}/reajuste", ("pleitos",)), ("/api/contratos/{contrato}/prazos", ("pleitos",))),
     "espelho": (("/api/contratos/{contrato}/espelho", ("espelhos",)),),
+    "processo": (("/api/siga", ("processos",)),),
 }
 
 # Rotas GET que ficam de fora, com o motivo. A chave e' o caminho como o backend declara.
@@ -183,9 +185,7 @@ FORA = {
     # as abas da pagina do contratante (#818): o recorte por contratante de rotas que ja' estao no retrato
     "/api/contratantes/{chave}/medicoes": _RECORTE,
     "/api/contratantes/{chave}/siga": _RECORTE,
-    # a pagina do processo do SIGA (04/12/2026): o detalhe de um processo que ja' esta' no retrato em /api/siga, e as
-    # medicoes da obra para a janela de vincular, que ja' estao no retrato por obra
-    "/api/siga/processos/{processo_id}": "detalhe de um processo que já está no retrato em /api/siga",
+    # a pagina do processo do SIGA (04/12/2026): as medicoes da obra para a janela de vincular
     "/api/siga/obras/{contrato_id}/medicoes": "lista de escolha da janela de vincular; as medições da obra já estão no retrato",
 }
 
