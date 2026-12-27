@@ -27,7 +27,7 @@ function linha(id: number, obra: string, passo: number, dias: number | null, ped
     medicao: passo === 0 ? null : `${id}ª medição`, competencia: "2026-10", com_quem: QUEM[passo],
     passo: { numero: passo, nome: passo >= 1 && passo <= 5 ? NOMES[passo - 1] : null, posicao: passo >= 1 && passo <= 5 ? passo : null, total: 5 },
     passos: NOMES.map((nome, i) => ({ numero: i + 1, nome, situacao: i + 1 < passo ? "feito" : i + 1 === passo ? "atual" : "futuro" })),
-    parada: passo === 0 || passo === 6 ? null : { dias_uteis: dias, desde: dias === null ? null : "2026-11-20", tom: tom(dias) },
+    parada: passo === 0 || passo === 6 ? null : { dias_uteis: dias, desde: dias === null ? null : "2026-11-20", hoje: false, tom: tom(dias) },
     acao: ATO[passo], nota_enviada_em: null, siga: null,
     pedido_centavos: pedido, aprovado_centavos: aprovado, aprovado_com_pedido_centavos: ha ? aprovado : null, pedido_do_aprovado_centavos: ha ? pedido : null,
     abaixo_do_pedido_centavos: ha ? Math.max(0, pedido - aprovado) : null, acima_do_pedido_centavos: ha ? Math.max(0, aprovado - pedido) : null,
@@ -174,6 +174,17 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     expect(parada("Maternidade Beta")).toBe("k-parada");
     expect(texto(celulas(tabela, "Terminais Kapa")[1].querySelector(".k-parada__dias"))).toBe("sem data");
     expect(texto(celulas(tabela, "Sede Alfa")[1])).toBe("—");
+  });
+
+  it("“hoje” só no dia do evento: o do sábado, lido na segunda, diz “menos de 1 dia útil”, no passo e no SIGA", async () => {
+    const parada = { dias_uteis: 0, desde: "2026-11-28", hoje: false, tom: "neutro" as const };
+    const lista = { ...LISTA, grupos: [{ com_quem: "orgao" as const, linhas: [
+      linha(1, "Sede Alfa", 2, 0, null, null, { parada, siga: { ...SIGA, dias_sem_movimentacao: 0, situacao_tempo: "andamento" } }),
+      linha(2, "Sede Beta", 2, 0, null, null, { parada: { ...parada, desde: LISTA.hoje, hoje: true }, siga: { ...SIGA, dias_sem_movimentacao: 0, situacao_tempo: "feito" } })] }] };
+    api.mockImplementation(async () => lista);
+    await abrir();
+    const paradas = [...document.querySelectorAll("tbody .k-parada__dias")].map(e => texto(e));
+    expect(paradas).toEqual(["menos de 1 dia útil", "sem movimentação há menos de 1 dia útil", "hoje", "movimentado hoje"]);
   });
 
   it("a não iniciada diz a última medição da obra, ou \"sem medições\"", async () => {

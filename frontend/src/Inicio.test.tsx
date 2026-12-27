@@ -49,7 +49,7 @@ function linha(id: number, obra: string, passo: number, dias: number | null, ext
     medicao: passo === 0 ? null : `${id}ª medição`, competencia: "2026-11", com_quem: QUEM[passo],
     passo: { numero: passo, nome: passo >= 1 ? NOMES[passo - 1] : null, posicao: passo >= 1 ? passo : null, total: 5 },
     passos: NOMES.map((nome, i) => ({ numero: i + 1, nome, situacao: i + 1 < passo ? "feito" : i + 1 === passo ? "atual" : "futuro" })),
-    parada: passo === 0 ? null : { dias_uteis: dias, desde: dias === null ? null : "2026-11-20", tom: dias !== null && dias >= 20 ? "ruim" : "neutro" },
+    parada: passo === 0 ? null : { dias_uteis: dias, desde: dias === null ? null : "2026-11-20", hoje: false, tom: dias !== null && dias >= 20 ? "ruim" : "neutro" },
     acao: ATO[passo], nota_enviada_em: null, siga: null,
     pedido_centavos: null, aprovado_centavos: null, aprovado_com_pedido_centavos: null, pedido_do_aprovado_centavos: null,
     abaixo_do_pedido_centavos: null, acima_do_pedido_centavos: null,

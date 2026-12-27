@@ -18,7 +18,7 @@ resposta e' o contrato entre o servidor e a tela:
              "medicao_id", "medicao_ids", "numero", "medicao": "12ª medição" | None, "nao_iniciada": bool,
              "ultima_competencia": "AAAA-MM" | None,          # so' na nao iniciada: a da ultima medicao da obra
              "etapa": uma de ETAPAS, "etapas": {coluna: {"situacao", "data"}},   # so' as colunas que a obra tem
-             "passo": {"numero", "nome"} | None, "com_quem", "acao", "parada": {"dias_uteis", "desde", "tom"} | None,
+             "passo": {"numero", "nome"} | None, "com_quem", "acao", "parada": {"dias_uteis", "desde", "hoje", "tom"} | None,
              "boletim_em", "protocolo": {"desde", "em_aberto_dias", "revisao": n | None} | None,   # revisao: o N do "Rev. N"
              "siga",                                          # nulo sem `ver_siga`
              "valor_centavos", "pedido_centavos", "aprovado_centavos", <comparaveis de fila_medicoes._comparar>}

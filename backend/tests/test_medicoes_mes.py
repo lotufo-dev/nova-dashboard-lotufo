@@ -26,7 +26,7 @@ def test_mes_traz_cada_obra_etapa_por_etapa_no_valor_cheio(conn, cenario):
     a = linhas[ids["a5"]]
     assert (a["medicao"], a["medicao_ids"], a["passo"], a["com_quem"], a["acao"]) == (
         "5ª medição e reajuste", [ids["a5"], ids["a5r"]], {"numero": 3, "nome": "Espelhos"}, "lotufo", "enviar_espelho")
-    assert a["parada"] == {"dias_uteis": 10, "desde": "2026-11-04", "tom": "alerta"}
+    assert a["parada"] == {"dias_uteis": 10, "desde": "2026-11-04", "hoje": False, "tom": "alerta"}
     assert a["etapas"]["em_analise"] == {"situacao": "feito", "data": "2026-10-20"}
     assert a["etapas"]["boletim"]["situacao"] == "atual" and a["boletim_em"] == "2026-11-03"
     assert (a["pedido_centavos"], a["aprovado_centavos"], a["valor_centavos"]) == (103002, 102998, 102998)

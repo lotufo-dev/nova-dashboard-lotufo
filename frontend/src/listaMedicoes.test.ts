@@ -75,7 +75,7 @@ describe("listaMedicoes (#925)", () => {
       gerar_espelho: "Gerar espelho", enviar_espelho: "Enviar ao faturamento", validar_nota: "Validar a nota", enviar_nota: "Enviar a nota",
       anexar_nota: "Anexar PDF da nota", atender_pedido: "Atender pedido",
     });
-    expect([diasUteis(0), diasUteis(1), diasUteis(12)]).toEqual(["hoje", "1 dia útil", "12 dias úteis"]);
+    expect([diasUteis(0), diasUteis(1), diasUteis(12)]).toEqual(["menos de 1 dia útil", "1 dia útil", "12 dias úteis"]);
   });
 });
 

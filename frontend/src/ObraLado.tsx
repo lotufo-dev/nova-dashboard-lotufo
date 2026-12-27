@@ -14,6 +14,7 @@ import {
   aguardaPagamento, avisosDaLateral, competenciaEmTrabalho, documentosQueFaltam, idadeDoAviso, PASSOS_MEDICAO, RESPONSAVEL, SELO_DO_NIVEL,
   tomDaParada, vereditoDaNatureza, type AvisoDaObra, type Cabecalho, type Checklist, type Ficha, type LinhaAndamentoObra,
 } from "./obraDados";
+import { textoDoTempo } from "./parada";
 import { CabecaCartao, Carregando, Contador, Falha, Parada, Prazo, Selo, Vazio } from "./pecasKit";
 import type { Ir } from "./rota";
 import { seloDoProcesso, type PainelSiga, type ProcessoSiga } from "./siga";
@@ -32,7 +33,6 @@ type Props = {
 // a medicao que so' espera o pagamento sai do cartao (`aguardaPagamento`): ela esta' na aba Medicoes ("Aguardando
 // pagamento") e no Financeiro; o cartao diz quantas sao e leva a' aba (#1081).
 const ORDEM_QUEM: Record<string, number> = { lotufo: 0, faturamento: 2, orgao: 3 };
-const dias = (n: number) => `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia útil" : "dias úteis"}`;
 
 function useLer<T>(url: string | null, versao: number): { dados: T | null | undefined; recarregar: () => void } {
   const [dados, setDados] = useState<T | null | undefined>(undefined);
@@ -103,7 +103,7 @@ function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andam
                   <span className="k-texto k-num">{brl(l.valor_centavos)}</span>
                   <PassosBarra nome={PASSOS_MEDICAO[n - 1] ?? l.passo.nome} passo={n - 1} total={5} />
                   <Parada tom={tom}
-                    dias={l.parada?.dias_uteis == null ? "Sem data da última movimentação" : l.parada.hoje ? "Movimentada hoje" : `Sem movimentação há ${dias(l.parada.dias_uteis)}`}
+                    dias={l.parada?.dias_uteis == null ? "Sem data da última movimentação" : l.parada.hoje ? "Movimentada hoje" : `Sem movimentação há ${textoDoTempo(l.parada)}`}
                     apoio={l.com_quem ? `Responsável: ${RESPONSAVEL[l.com_quem]}` : undefined} />
                   {abaixoDoPedido(m) && (
                     <span className="k-pilha k-pilha--linha k-pilha--1"><Selo tom="alerta" pequeno className="ob-selo--quebra">aprovado abaixo do solicitado</Selo></span>

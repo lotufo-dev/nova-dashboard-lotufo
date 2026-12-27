@@ -27,6 +27,7 @@ import { ROTULO_ESTADO, type Medicao } from "./Medicoes";
 import { useProtocolos } from "./Protocolo";
 import type { ComQuem } from "./filaMedicoes";
 import { diasUteis, type ListaMedicoes } from "./listaMedicoes";
+import { fraseDoTempo } from "./parada";
 import type { PainelSiga, ProcessoSiga } from "./siga";
 import { type Origem, type Rota, useRota } from "./rota";
 import { Link } from "./Link";
@@ -51,7 +52,7 @@ type Cabecalho = { obra: string; obra_numero?: string | null; orgao: string; ins
   contratante?: string | null; contratante_chave?: string | null };
 // #925: com quem esta' e o tempo parado, da mesma leitura da lista de Medicoes (so' na leitura de uma obra)
 type LinhaAndamento = { id: number; proximo_passo: string; desde: string; com_quem?: ComQuem; nota_a_validar?: boolean; passo?: { numero: number };
-  parada?: { dias_uteis: number | null; desde?: string | null } | null };
+  parada?: { dias_uteis: number | null; desde?: string | null; hoje: boolean } | null };
 type Painel = "protocolado" | "atestado" | "recebimento" | "cancelada" | "desistida" | "final" | "desfinal" | "boletim"
   | "diferenca" | "sozinha" | "liberar" | "ancoras" | "reajuste" | null;
 // a posicao da medicao na fila de Medicoes (a mesma ordem da lista: grupos por quem age, linhas na ordem do servidor)
@@ -610,7 +611,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // a encerrada (cancelada, desistida) parou no primeiro passo sem data (prototipo: "Cancelada no passo Análise do órgão")
   const passoParado = passosDaConta.find(n => !datas[n]) ?? 6;
   const nomeFaixa = semValor ? "Encerrada sem valor" : encerrada ? PASSOS[passoParado - 1] : atual > 6 ? "Recebida" : atual === 0 ? (ROTULO_ESTADO[m.estado] ?? m.estado) : PASSOS[atual - 1];
-  const desdeTxt = quem && diasParada !== null && diasParada > 0 && linha?.parada?.desde && !m.baixa_em
+  const desdeTxt = quem && linha?.parada?.desde && !linha.parada.hoje && !m.baixa_em
     ? `Desde ${fmtDataPura(linha.parada.desde.slice(0, 10))} (${desdeDoSelo(quem, atual, m.estado, linha.nota_a_validar)})` : null;
   let fimFaixa: string | null;
   if (m.baixa_em) fimFaixa = `Baixa registrada em ${dia(m.baixa_em)}${m.baixa_por_nome ? ` por ${m.baixa_por_nome}` : ""} · fora da Fila de Medições e da Início`;
@@ -635,7 +636,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   } else if (quem && atual >= 1 && atual <= 6) {
     const tom = atual === 6 || diasParada === null ? "neutro" : diasParada >= limites.dias_ruim ? "ruim" : diasParada >= limites.dias_alerta ? "alerta" : "neutro";
     const texto = `Aguardando ${AGUARDANDO[quem]}`
-      + (diasParada === null ? "" : diasParada === 0 ? " desde hoje" : ` há ${diasUteis(diasParada)}`);
+      + (linha?.parada && diasParada !== null ? ` ${fraseDoTempo(linha.parada)}` : "");
     const leitor = tom === "ruim" ? `, atrasada: ${limites.dias_ruim} dias úteis ou mais` : tom === "alerta" ? `, atenção: de ${limites.dias_alerta} a ${limites.dias_ruim - 1} dias úteis` : "";
     const criterio = atual === 6 ? "No Pagamento, o selo fica sem cor."
       : `Mesmo critério da lista de Medições: até ${limites.dias_alerta - 1} dias úteis sem cor, de ${limites.dias_alerta} a ${limites.dias_ruim - 1} âmbar (atenção), ${limites.dias_ruim} ou mais vermelho (atrasada).`;

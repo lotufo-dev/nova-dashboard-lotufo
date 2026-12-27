@@ -24,8 +24,9 @@ function Pagina({ perfil = "engenharia" }: { perfil?: string }) {
   if (rota.tela !== "obra") return <p data-testid="fora">{rota.tela}</p>;
   return <ObraPagina contratoId={rota.id} usuario={usuario(perfil)} aba={rota.aba} busca={busca} ir={ir} />;
 }
-function abrir(url: string, cab: Cabecalho | Error = CAB) {
+function abrir(url: string, cab: Cabecalho | Error = CAB, respostas: Record<string, unknown> = {}) {
   api.mockImplementation(async (c: string) => {
+    if (c in respostas) return respostas[c];
     if (c === "/api/contratos/7/cabecalho") { if (cab instanceof Error) throw cab; return cab; }
     throw new Error(`sem dado: ${c}`);
   });
@@ -63,6 +64,15 @@ describe("a página da obra no kit", () => {
     abrir("/obras/7", { ...CAB, status: "suspenso", paralisada_desde: "2026-08-03" });
     await screen.findByRole("heading", { level: 1 });
     expect(screen.getByText(/^Paralisada/)).toBeTruthy();
+  });
+
+  it("a medição movimentada no sábado, lida na segunda, está parada há menos de 1 dia útil; “hoje”, só no dia", async () => {
+    const linha = (id: number, hoje: boolean) => ({ id, titulo: `${id}ª medição`, competencia: "2026-11", numero: id, estado: "planilha_enviada",
+      valor_centavos: 100, passo: { numero: 2, nome: "Análise do órgão" }, com_quem: "orgao", acao: null,
+      parada: { desde: "2027-01-02", dias_uteis: 0, hoje, situacao: "andamento", revisao: null } });
+    abrir("/obras/7", CAB, { "/api/medicoes/andamento?contrato_id=7": [linha(3, false), linha(4, true)] });
+    const itens = (await screen.findAllByText(/^(Sem movimentação há|Movimentada hoje)/)).map(e => e.textContent);
+    expect(itens).toEqual(["Sem movimentação há menos de 1 dia útil", "Movimentada hoje"]);
   });
 
   it.each([

@@ -56,12 +56,12 @@ function Feito({ data, hoje }: { data: string | null; hoje: string }) {
 /** A celula da etapa da vez: o selo de A enviar ou Nao iniciada, o "desde" do protocolo ou os dias sem movimentacao. */
 function CelulaDaVez({ l, coluna, hoje }: { l: LinhaDoMes; coluna: ColunaMes; hoje: string }) {
   if (coluna === "em_analise" && l.nao_iniciada) return <span className="k-selo k-selo--neutro k-selo--pequeno">Não iniciada</span>;
-  const dias = l.parada?.dias_uteis;
+  const parada = l.parada && l.parada.dias_uteis !== null ? l.parada : null;
   if (coluna === "em_analise" && l.etapa === "a_enviar") {
     return (
       <span className="med-vez__pilha">
         <span className="k-selo k-selo--neutro k-selo--pequeno">A enviar</span>
-        {dias !== null && dias !== undefined && <Parada dias={dias} tom={l.parada?.tom} />}
+        {parada && <Parada parada={parada} />}
       </span>
     );
   }
@@ -75,13 +75,13 @@ function CelulaDaVez({ l, coluna, hoje }: { l: LinhaDoMes; coluna: ColunaMes; ho
     );
   }
   const passo = l.passo?.nome ?? "";
-  if (dias === null || dias === undefined) return <SemData apoio={passo} />;
-  let apoio: ReactNode = [passo, desde(l.parada?.desde, hoje)].filter(Boolean).join(" · ");
+  if (!parada) return <SemData apoio={passo} />;
+  let apoio: ReactNode = [passo, desde(parada.desde, hoje)].filter(Boolean).join(" · ");
   if (coluna === "boletim" && l.boletim_em) {
     const quem = l.com_quem === "faturamento" ? ", sob responsabilidade do faturamento " : ", ";
-    apoio = <TextoComDica texto={`Boletim recebido em ${fmtDiaNoAno(l.boletim_em, hoje)}. Passo atual: ${passo}${quem}${desde(l.parada?.desde, hoje)}.`} alinhar="inicio">{apoio}</TextoComDica>;
+    apoio = <TextoComDica texto={`Boletim recebido em ${fmtDiaNoAno(l.boletim_em, hoje)}. Passo atual: ${passo}${quem}${desde(parada.desde, hoje)}.`} alinhar="inicio">{apoio}</TextoComDica>;
   }
-  return <Parada dias={dias} tom={l.parada?.tom} apoio={apoio} />;
+  return <Parada parada={parada} apoio={apoio} />;
 }
 
 /** A acao da linha do Mes: a recebida nao tem; a protocolada espera o pagamento (dias corridos desde o protocolo); as

@@ -464,8 +464,8 @@ describe("Página da medição: a faixa da situação", () => {
   beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
   afterEach(() => { cleanup(); api.mockReset(); });
 
-  const andamento = (dias: number | null, com_quem = "orgao") =>
-    ({ "/api/medicoes/andamento?contrato_id=1": [{ id: 5, proximo_passo: "x", desde: "2026-11-05", com_quem, parada: { dias_uteis: dias, desde: "2026-11-05" } }] });
+  const andamento = (dias: number | null, com_quem = "orgao", hoje = false) =>
+    ({ "/api/medicoes/andamento?contrato_id=1": [{ id: 5, proximo_passo: "x", desde: "2026-11-05", com_quem, parada: { dias_uteis: dias, desde: "2026-11-05", hoje } }] });
   const ENVIADA = { "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"),
     "/api/medicoes/5": detalhePlanilha("planilha_enviada") };
 
@@ -480,16 +480,18 @@ describe("Página da medição: a faixa da situação", () => {
     expect(within(faixa()).queryByRole("button", { name: /boletim/ })).toBeNull();
   });
 
-  it("o selo segue a lista de Medições: sem cor até 9 dias úteis, âmbar de 10 a 19, vermelho de 20 em diante; “desde hoje” no 0", async () => {
-    const casos: [number, string, string][] = [[9, "neutro", "Aguardando o órgão há 9 dias úteis"],
+  it("o selo segue a lista de Medições: sem cor até 9 dias úteis, âmbar de 10 a 19, vermelho de 20 em diante; “desde hoje” só no dia do evento", async () => {
+    const casos: [number, string, string, boolean?][] = [[9, "neutro", "Aguardando o órgão há 9 dias úteis"],
       [10, "alerta", "Aguardando o órgão há 10 dias úteis, atenção: de 10 a 19 dias úteis"],
       [20, "ruim", "Aguardando o órgão há 20 dias úteis, atrasada: 20 dias úteis ou mais"],
-      [0, "neutro", "Aguardando o órgão desde hoje"]];
-    for (const [dias, tom, texto] of casos) {
-      responder({ ...ENVIADA, ...andamento(dias) });
+      [0, "neutro", "Aguardando o órgão desde hoje", true],
+      [0, "neutro", "Aguardando o órgão há menos de 1 dia útil"]];       // o evento do sabado, lido na segunda
+    for (const [dias, tom, texto, hoje] of casos) {
+      responder({ ...ENVIADA, ...andamento(dias, "orgao", hoje) });
       pagina();
       await waitFor(() => expect(selo()?.textContent).toBe(texto));
       expect(selo()!.className).toContain(`k-selo--${tom}`);
+      expect(faixa().textContent!.includes("Desde 05/11/2026")).toBe(!hoje);
       cleanup();
     }
   });

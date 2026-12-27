@@ -104,7 +104,6 @@ function LinhaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; ho
   // na nao iniciada, "sem medições" ou "última em" no lugar do nome da medicao, como no prototipo
   const apoio = [naoIniciada ? ultimaMedicao(l.ultima_competencia) : l.medicao, `competência ${compCurta(l.competencia)}`,
     l.contratante].filter(Boolean).join(" · ");
-  const dias = l.parada?.dias_uteis;
   const passo = l.passo.posicao !== null ? l.passo.posicao - 1 : -1;
   return (
     <tr className="k-tabela__linha">
@@ -115,8 +114,8 @@ function LinhaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; ho
       <td data-rotulo="Passo"><PassosBarra nome={naoIniciada ? "Não iniciada" : l.passo.nome ?? "—"} passo={naoIniciada ? -1 : passo} total={l.passo.total || 5} /></td>
       <td data-rotulo="Sem movimentação">
         {naoIniciada ? <span className="k-vazio-valor" aria-label="sem valor">—</span>
-          : dias === null || dias === undefined ? <SemData />
-          : <Parada dias={dias} tom={l.parada?.tom} apoio={desde(l.parada?.desde, hoje)} />}
+          : !l.parada || l.parada.dias_uteis === null ? <SemData />
+          : <Parada parada={l.parada} apoio={desde(l.parada.desde, hoje)} />}
       </td>
       <td className="k-tabela__num" data-rotulo="Solicitado"><Valor centavos={l.pedido_centavos} /></td>
       <td className="k-tabela__num" data-rotulo="Aprovado"><Aprovado l={l} /></td>

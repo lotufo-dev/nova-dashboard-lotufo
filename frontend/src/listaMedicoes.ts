@@ -1,4 +1,5 @@
 import type { Acao, ComQuem, Comparados, ComparadosDaLinha } from "./filaMedicoes";
+import { textoDoTempo } from "./parada";
 import type { ObraResumo } from "./resumoMedicoes";
 import type { Busca } from "./rota";
 import { fmtMesAno, fmtMesCurto, fmtMesExtenso } from "./tempo";
@@ -21,6 +22,8 @@ export type SigaDaLinha =
   | { sem_processo: false; processo_id: number; setor: string | null; link: string | null;
       dias_sem_movimentacao: number | null; sobrestado: boolean; lido_em: string | null; situacao_tempo: string | null };
 
+/** Ha' quanto tempo a linha esta' no passo da vez. Zero dias uteis nao quer dizer hoje: `hoje` diz (`parada.ts`). */
+export type ParadaDaLista = { dias_uteis: number | null; desde: string | null; hoje: boolean; tom: TomDaParada | null };
 /** Uma linha da Fila: a medicao aberta (ou com o reajuste dela), a obra sem medicao na competencia em trabalho (sem
  *  `medicao_id`, passo 0) ou a concluida no mes (passo 6, com a nota enviada, sem `com_quem` nem `parada`). */
 export type LinhaDaLista = ComparadosDaLinha & {
@@ -29,7 +32,7 @@ export type LinhaDaLista = ComparadosDaLinha & {
   com_quem: ComQuem | null;
   passo: { numero: number; nome: string | null; posicao: number | null; total: number };
   passos: PassoDaLista[];
-  parada: { dias_uteis: number | null; desde: string | null; tom: TomDaParada | null } | null;
+  parada: ParadaDaLista | null;
   acao: AtoDaLista | null; nota_enviada_em: string | null; siga?: SigaDaLinha | null;
   /** So' na nao iniciada: a competencia da ultima medicao da obra (nula: "sem medições"). */
   ultima_competencia?: string | null;
@@ -62,7 +65,7 @@ export type LinhaDoMes = ComparadosDaLinha & {
   nao_iniciada: boolean; ultima_competencia: string | null; etapa: EtapaMes;
   etapas: Partial<Record<ColunaMes, { situacao: SituacaoDaEtapa; data: string | null }>>;
   passo: { numero: number; nome: string } | null; com_quem: ComQuem | null; acao: AtoDaLista | null;
-  parada: { dias_uteis: number | null; desde: string | null; tom: TomDaParada | null } | null;
+  parada: ParadaDaLista | null;
   boletim_em: string | null; protocolo: { desde: string | null; em_aberto_dias: number | null; revisao: number | null } | null;
   siga: SigaDaLinha | null; valor_centavos: number | null;
 };
@@ -215,5 +218,5 @@ export function filtrosDaBusca(busca: Busca): Filtros {
 /** O valor de um filtro de varias escolhas para a busca do endereco; vazio vira nulo (sai da URL). */
 export const paraBusca = (escolhas: string[]) => (escolhas.length ? escolhas.join(SEPARADOR) : null);
 
-/** "hoje", "1 dia útil", "6 dias úteis". */
-export const diasUteis = (n: number) => (n === 0 ? "hoje" : `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia útil" : "dias úteis"}`);
+/** "menos de 1 dia útil", "1 dia útil", "6 dias úteis": so' a conta, que nao diz se o evento foi hoje (`textoDoTempo` diz). */
+export const diasUteis = (n: number) => textoDoTempo({ dias_uteis: n, hoje: false });

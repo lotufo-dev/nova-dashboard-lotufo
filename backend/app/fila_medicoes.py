@@ -68,7 +68,8 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
              "com_quem": "lotufo" | "faturamento" | "orgao" | None,
              "passo": {"numero": 0..6, "nome": str | None, "posicao": n | None, "total": n},
              "passos": [{"numero", "nome", "situacao": "feito" | "atual" | "futuro"}, ...],
-             "parada": {"dias_uteis": n | None, "desde": "AAAA-MM-DD" | None, "tom": "neutro" | "alerta" | "ruim" | None} | None,
+             "parada": {"dias_uteis": n | None, "desde": "AAAA-MM-DD" | None, "hoje": bool,
+                        "tom": "neutro" | "alerta" | "ruim" | None} | None,
              "acao": "iniciar_medicao" | "enviar_planilha" | "enviar_revisao" | "registrar_boletim" | "gerar_espelho"
                      | "enviar_espelho" | "validar_nota"
                      | "anexar_nota" | "enviar_nota" | None,
@@ -399,7 +400,7 @@ def parada_na_lista(parada: dict) -> dict:
     """O `parada` das vistas Fila, Mes e 12 meses, da leitura unica (`_parada`), com o tom do criterio 10/20. No Pagamento ela
     nunca acusa (a espera e' do orgao, docs/adr/0023), e o tom tambem nao: so' tem cor o que ela diz que vence ou venceu."""
     dias = parada["dias_uteis"]
-    return {"dias_uteis": dias, "desde": parada["desde"],
+    return {"dias_uteis": dias, "desde": parada["desde"], "hoje": parada["hoje"],
             "tom": "neutro" if parada["situacao"] in ("feito", "andamento") else tom_na_lista(dias)}
 
 
