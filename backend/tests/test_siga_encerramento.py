@@ -360,6 +360,57 @@ def test_processo_da_planilha_que_cede_ao_da_nota_nao_volta_como_proposta(conn):
     assert _propostas(conn) == {"PRC777": None}
 
 
+def _como_antes(conn):
+    """A auditoria de antes de a troca do link e a categoria corrigida gravarem o vinculo desfeito."""
+    assert conn.execute("DELETE FROM audit_log WHERE acao='siga.vinculo_desfeito'").rowcount; conn.commit()
+
+
+def test_troca_de_link_antiga_tambem_nao_volta_como_proposta(conn):
+    """O link trocado antes de existir o registro do vinculo desfeito: a auditoria da troca ja' diz qual processo saiu."""
+    uid = _usuario(conn)
+    _obra_exemplo(conn)
+    for codigo in ("ERRADO01", "CERTO001"):
+        with db.mutacao(conn):
+            siga.registrar_link_medicao(conn, uid, 71, codigo, "ORGAO-PRO-2026/00020")
+    _como_antes(conn)
+    _a_mao(conn, 71, "ORGAO-PRO-2026/00020")
+    assert _propostas(conn) == {"ERRADO01": None}
+    siga.desfazer_vinculo(conn, uid, _pid(conn, "CERTO001"))           # nem o robo o liga pelo numero igual
+    siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, 10), [{"codigo": "ERRADO01", "situacao": SITUACAO_COFIN}])
+    assert _processo(conn, "ERRADO01")[2] is None
+    conn.execute("UPDATE siga_processos SET nome='8ª Medição - Ponte do Exemplo' WHERE codigo='ERRADO01'"); conn.commit()
+    assert _propostas(conn)["ERRADO01"] == 81                          # outra medicao da obra ainda se propoe
+
+
+def test_troca_de_link_antiga_no_protocolo_vale_para_as_medicoes_dele(conn):
+    uid = _usuario(conn)
+    _obra_exemplo(conn)
+    pid = conn.execute("INSERT INTO protocolos (contrato_id, etapa, natureza, usuario_id, situacao) "
+                       "VALUES (9, 'unico', 'execucao', ?, 'enviado')", (uid,)).lastrowid
+    conn.execute("INSERT INTO protocolo_medicoes (protocolo_id, medicao_id) VALUES (?, 71)", (pid,)); conn.commit()
+    for codigo in ("ERRADO01", "CERTO001"):
+        with db.mutacao(conn):
+            siga.registrar_link_protocolo(conn, uid, pid, codigo, None)
+    _como_antes(conn)
+    assert _propostas(conn) == {"ERRADO01": None}
+
+
+@pytest.mark.parametrize("como", ["corrigiu a categoria", "ligou a outra medicao"])
+def test_medicao_que_a_correcao_antiga_tirou_nao_volta_como_proposta(conn, como):
+    """O processo da 7ª que alguem corrigiu: desfeita a correcao, a 7ª continua fora da proposta dele."""
+    uid = _usuario(conn)
+    _obra_exemplo(conn)
+    pid = _processo_da_7a(conn)
+    siga.vincular_medicao(conn, uid, pid, 71)
+    if como == "corrigiu a categoria":
+        siga.classificar(conn, uid, pid, "medicoes", 9, 81, None)
+        _como_antes(conn)
+    else:
+        siga.vincular_medicao(conn, uid, pid, 81)
+    siga.desfazer_vinculo(conn, uid, pid)
+    assert _propostas(conn) == {"PRC777": None}
+
+
 def test_categoria_corrigida_pela_pessoa_fica_depois_da_leitura(conn):
     """A correcao que tira a medicao do processo vale como o vinculo desfeito: o robo nao o religa pelo numero igual."""
     uid = _usuario(conn)

@@ -538,7 +538,8 @@ def _vincular(conn, processo_id: int) -> None:
     if achado:
         contrato_id, protocolo_id, medicao_id = achado
         # trocado pelo link que alguem colou: so' nao volta a' medicao de que saiu; o de outra medicao ainda se liga
-        if any(d["usuario_id"] is not None and d["medicao_id"] == medicao_id for d in desfeitos):
+        if any(d["usuario_id"] is not None and d["medicao_id"] == medicao_id for d in desfeitos) \
+                or (processo_id, medicao_id) in _trocados(conn):
             return
         # issue #328: o processo que um link novo substituiu nao volta ao protocolo (ou a' medicao) pelo numero igual
         ocupantes = conn.execute("SELECT id, codigo, numero FROM siga_processos WHERE id<>? AND (protocolo_id=? OR "
@@ -1198,12 +1199,24 @@ def _medicao_do_nome(nome: str | None) -> tuple[int, str] | None:
 
 
 def _vinculos_desfeitos(conn) -> set[tuple[int, int]]:
-    """Os pares (processo, medicao) cujo vinculo alguem desfez pela tela (#881) ou que outro processo substituiu
-    (`_soltar`), pelo registro que fica na auditoria. Ligar de novo a' mao e desfazer outra vez deixa o mesmo par: continua de fora."""
-    return {(int(r[0]), int(r[1])) for r in conn.execute(
-        "SELECT entidade_id, json_extract(antes, '$.medicao_id') FROM audit_log "
-        "WHERE acao='siga.vinculo_desfeito' AND entidade='siga_processo'")
-        if str(r[0]).isdigit() and r[1] is not None}
+    """Os pares (processo, medicao) cujo vinculo alguem desfez ou trocou pela tela (#881) ou que outro processo
+    substituiu (`_soltar`, `_trocados`), pelo registro que fica na auditoria. Ligar de novo a' mao e desfazer outra vez
+    deixa o mesmo par: continua de fora."""
+    return _trocados(conn) | {(int(r[0]), int(r[1])) for r in conn.execute(
+        "SELECT entidade_id, json_extract(antes, '$.medicao_id') m FROM audit_log WHERE entidade='siga_processo' "
+        "AND acao IN ('siga.vinculo_desfeito', 'siga.classificacao', 'siga.vinculo_medicao') "
+        "AND m IS NOT NULL AND m IS NOT json_extract(depois, '$.medicao_id')") if str(r[0]).isdigit()}
+
+
+def _trocados(conn) -> set[tuple[int, int]]:
+    """Os pares (processo, medicao) em que alguem colou outro link no lugar, pelo registro da propria troca
+    (`protocolo.siga`, com o codigo de antes): vale tambem para a troca feita antes de `_soltar` deixar o dela."""
+    return {(r[0], r[1]) for r in conn.execute(
+        "SELECT sp.id, COALESCE(pm.medicao_id, CAST(a.entidade_id AS INTEGER)) FROM audit_log a "
+        "JOIN siga_processos sp ON sp.codigo=json_extract(a.antes, '$.codigo') "
+        "LEFT JOIN protocolo_medicoes pm ON a.entidade='protocolo' AND pm.protocolo_id=CAST(a.entidade_id AS INTEGER) "
+        "WHERE a.acao='protocolo.siga' AND a.antes IS NOT NULL "
+        "AND (a.entidade='medicao' OR a.entidade='protocolo' AND pm.medicao_id IS NOT NULL)")}
 
 
 def _titulo_do_nome(nome: str | None) -> str | None:
