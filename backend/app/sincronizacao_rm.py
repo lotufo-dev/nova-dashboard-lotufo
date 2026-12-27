@@ -1113,6 +1113,16 @@ def _casar_entre(conn, nf, candidatas: list[dict], coligadas_com_centro: set, ex
                  "espelho, boletim ou planilha; ou sem data registrada): sem alocacao automatica a essa medicao",
                  nf["numero"], nf["serie"] or "", nf["coligada"], nf["valor_centavos"] / 100)
     candidatas = [m for m in universo if m["id"] not in antigas]
+    # Um PDF anexado nesta obra diz a data e o valor desta nota, mas esta' num lancamento de outro valor (que teve o numero
+    # dela por um tempo): ela pode ser a nota desse PDF, e nao a de outra medicao de mesmo valor. Nao liga sozinha.
+    if conn.execute("""SELECT 1 FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL
+                       JOIN medicoes m ON m.id=a.medicao_id WHERE n.id<>? AND n.coligada=? AND n.situacao='ativa'
+                         AND n.idmov IS NOT NULL AND n.documento_id IS NOT NULL AND n.valor_pdf_centavos=? AND n.valor_centavos<>?
+                         AND n.emissao IS ? AND (? IS NULL OR m.contrato_id=?) LIMIT 1""",
+                    (nf["id"], nf["coligada"], nf["valor_centavos"], nf["valor_centavos"], nf["emissao"], alvo, alvo)).fetchone():
+        log.info("NF %s/%s da coligada %s (R$ %.2f) com a data e o valor de um PDF desta obra que esta' noutro lancamento: sem "
+                 "alocacao automatica", nf["numero"], nf["serie"] or "", nf["coligada"], nf["valor_centavos"] / 100)
+        return "ambigua"
     # Bloco 3: saida esperada do espelho com o valor EXATO da NF -- a chave mais forte por valor (docs/adr/0005).
     por_saida = [m for m in candidatas if nf["valor_centavos"] in m["esperadas"]]
     if len(por_saida) == 1:

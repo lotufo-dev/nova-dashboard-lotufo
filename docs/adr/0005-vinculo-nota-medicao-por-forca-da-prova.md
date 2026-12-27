@@ -110,6 +110,8 @@ mesmo valor e um lançamento ativo só, que não está em outra medição nem co
   dobro, e o em aberto ficaria errado sem ninguém saber. Nela quem anexa o PDF é o administrador (`docs/adr/0006`).
 - Enquanto a pessoa não age, a nota certa não trava o envio: na conferência com o espelho, a vaga é da nota cujo PDF diz
   aquele valor, e só depois da que tem aquele valor no RM. O lançamento pode estar com o valor da nota vizinha.
+- Pelo mesmo motivo, o lançamento novo com a data e o valor de um PDF da obra que está noutro lançamento não liga sozinho
+  pelo valor: ele pode ser a nota desse PDF, e não a de outra medição que espera o mesmo valor. Conta como ambíguo.
 - Desfeito o vínculo, a sincronização seguinte junta a nota ao PDF dela, e a medição que a perdeu relê as notas que
   ficaram: a certa ocupa a vaga, e o passo Notas fecha se nada falta.
 - Não junta quando o PDF está numa medição cancelada ou desistida, que não recebe nota: o lançamento fica em "NFs sem

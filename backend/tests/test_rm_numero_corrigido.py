@@ -400,6 +400,29 @@ def test_numeros_trocados_entre_as_duas_notas_da_medicao_se_acertam_anexando_de_
     assert _avisos(conn, mid, "nota_divergente") == [] and notas.divergencias_da_medicao(conn, mid) == []
 
 
+def test_lancamento_com_a_data_e_o_valor_de_um_pdf_da_obra_nao_vai_sozinho_para_outra_medicao_de_mesmo_valor(  # noqa: F811
+        conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
+    """A 13a espera notas dos mesmos valores da 12a. O lancamento da 3106 teve o numero da 3107 e ficou com o PDF dela: a 3107,
+    quando chega, pode ser a do PDF, e nao vai para a 13a pelo valor. Seguindo o aviso, cada nota fica na 12a."""
+    mid = espelho_consorcio
+    cid = medicoes.detalhe(conn, mid)["contrato_id"]
+    eid = espelhos.gerar(conn, USUARIO, cid, 13, "2026-07", {"medicao": 1000000007})
+    seguinte = conn.execute("SELECT m.id FROM espelho_medicoes em JOIN medicoes m ON m.id=em.medicao_id WHERE em.espelho_id=? "
+                            "AND m.tipo='execucao'", (eid,)).fetchone()[0]
+    _enviar_espelho(conn, eid, [seguinte], em="2026-07-02 14:00:00")
+    saidas = _saidas_da_empresa(conn, mid)
+    for s, n in zip(saidas, (3106, 3107)):
+        _anexar_da_saida(conn, mid, _texto, s, n)
+    _rodada(conn, tmp_path, _duas(conn, mid, 3107)[:1], [])
+    for _ in range(2):
+        r = _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
+    assert _de(conn, seguinte) == [] and r["sugestoes"] == 1            # conta entre as "Ambíguas" da rodada
+    for s, n in zip(saidas, (3106, 3107)):
+        _anexar_da_saida(conn, mid, _texto, s, n)
+    _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
+    assert (sorted(_de(conn, mid)), _de(conn, seguinte), _avisos(conn, mid)) == ([(7, "pdf"), (8, "pdf")], [], [])
+
+
 def _anexar_e_protocolar_as_duas(conn, tmp_path, mid, _texto, valor_da_outra):
     """A 27a com o PDF da 3106 e a 28a com o da 3107, as duas ja' enviadas ao orgao."""
     outra = _refeita(conn, valor=valor_da_outra)
