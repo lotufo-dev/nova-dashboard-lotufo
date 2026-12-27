@@ -365,6 +365,12 @@ def test_registrar_recebimento_recusas(cenario):
     eng = c.execute("SELECT id FROM usuarios WHERE email='engenharia@exemplo.com.br'").fetchone()[0]
     assert "só o administrador" in _rodar(c, eng, [{**REGISTRAR, "medicao_id": mid}])["itens"][0]["erro"]
     assert _estado(c, mid) == "protocolada"
+    # sem nota ligada, o pagamento nao vem antes do comeco do periodo (o ano velho digitado): este registro nao se desfaz
+    sem_nota = _medicao(c, cid, 33, valor=1_000_001)
+    inicio_do_mes = _linha(c, sem_nota)["competencia"]
+    velho = f"{int(inicio_do_mes[:4]) - 1}{inicio_do_mes[4:]}-15"
+    erro = _rodar(c, uid, [{**REGISTRAR, "medicao_id": sem_nota, "data": velho}])["itens"][0]["erro"]
+    assert "anterior ao início do período da medição" in erro and _estado(c, sem_nota) == "protocolada"
     # a medicao ja' recebida por outro caminho (o corte) nao vira registro a' mao: volta antes pelo desfazer
     medicoes.mudar_estado(c, uid, mid, "recebida", "corte de 22/09/2026: x", None, origem="corte")
     c.commit()

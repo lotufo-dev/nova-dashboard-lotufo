@@ -333,9 +333,11 @@ def estado(medicao_id: ID, dados: EstadoIn,
         # medicao ficava recebida com `recebida_em` nulo, fora do recebido de qualquer mes e do prazo do orgao.
         if dados.data is None:
             raise HTTPException(422, "Informe a data do recebimento: sem ela a medição fica fora do recebido do mês")
-        if dados.data > tempo.hoje_local():
-            raise HTTPException(422, "A data do recebimento não pode ser depois de hoje")
     try:
+        if dados.estado == "recebida":
+            # aqui, e nao so' em `mudar_estado`: a medicao da carga nao tem a data da nota, e o registro nao se desfaz
+            m = medicoes.detalhe(conn, medicao_id)
+            tempo.conferir_data_digitada(dados.data, "A data do recebimento", desde=medicoes.primeiro_envio_da_nota(conn, m))
         medicoes.mudar_estado(conn, usuario["id"], medicao_id, dados.estado, motivo,
                               dados.data.isoformat() if dados.data else None,
                               origem="manual" if dados.estado == "recebida" else None)

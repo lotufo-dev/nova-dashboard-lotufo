@@ -800,6 +800,8 @@ def _registrar_recebimento(conn, uid, m, op, fonte):
     for a in ativas:
         if a["emissao"] and data < a["emissao"]:
             raise ValueError(f"a data do pagamento ({data}) é anterior à emissão da {_fmt_nf(a)} ({a['emissao']})")
+    tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "a data do pagamento",
+                                 desde=medicoes.primeiro_envio_da_nota(conn, m))
     medicoes.mudar_estado(conn, uid, m["id"], "recebida", motivo, data, origem="manual")
     detalhes = [f"recebida à mão em {datetime.date.fromisoformat(data).strftime('%d/%m/%Y')}: sai do a receber"]
     if not ativas:

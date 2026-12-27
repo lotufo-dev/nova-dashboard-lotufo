@@ -163,6 +163,50 @@ def test_boletim_aprovado_e_medicao_final_recusam_o_ano_curto(api_cartas):  # no
     assert cl.post(f"/api/medicoes/{mid}/final", json={}).status_code == 200
 
 
+# --- o recebimento registrado a' mao ---------------------------------------------------------------------------------------
+
+def _estado_e_data(c, mid):
+    return tuple(c.execute("SELECT estado, recebida_em FROM medicoes WHERE id=?", (mid,)).fetchone())
+
+
+def _protocolada_sem_a_data_da_nota(client_admin):
+    """Como a carga do historico a deixa: protocolada, com `nota_emitida_em` vazio (a trava da nota nao a alcanca)."""
+    from tests.test_api_medicoes import _protocolada
+    from app import db
+    mid, c = _protocolada(client_admin), db.get_conn()
+    c.execute("UPDATE medicoes SET competencia='2026-07', periodo_inicio='2026-06-26', nota_emitida_em=NULL WHERE id=?", (mid,)); c.commit()
+    return mid, c
+
+
+def _receber(cl, mid, dia):
+    return cl.post(f"/api/medicoes/{mid}/estado", json={"estado": "recebida", "data": dia,
+                                                       "motivo": "Crédito no extrato, sem a baixa no RM"})
+
+
+def test_recebimento_a_mao_recusa_a_data_impossivel_na_medicao_sem_a_data_da_nota(client_admin):
+    mid, c = _protocolada_sem_a_data_da_nota(client_admin)
+    for dia, frase in (("0026-09-10", f"A data do recebimento está com o ano 26: {ANO}"),
+                       ("2025-09-10", "A data do recebimento (10/09/2025) é anterior ao início do período da medição (26/06/2026)"),
+                       ("2026-06-25", "anterior ao início do período"), ("2999-01-01", "não pode ser futura")):
+        r = _receber(client_admin, mid, dia)
+        assert r.status_code == 422 and frase in r.json()["detail"], r.text
+        assert _estado_e_data(c, mid) == ("protocolada", None)
+    assert _receber(client_admin, mid, "2026-09-10").status_code == 200
+    assert _estado_e_data(c, mid) == ("recebida", "2026-09-10")
+    c.close()
+
+
+def test_recebimento_a_mao_nao_vem_antes_da_nota_mais_antiga(client_admin):
+    """O pagamento pode ser o da nota depois refeita: conta a emissao mais antiga, e nao a da ativa."""
+    mid, c = _protocolada_sem_a_data_da_nota(client_admin)
+    _nota(c, mid, 987, "2026-08-05", situacao="cancelada", desfeita="2026-09-12 10:00:00")
+    _nota(c, mid, 990, "2026-09-12")
+    r = _receber(client_admin, mid, "2026-08-04")
+    assert r.status_code == 422 and "anterior à emissão da nota (05/08/2026)" in r.json()["detail"], r.text
+    assert _receber(client_admin, mid, "2026-08-05").status_code == 200
+    c.close()
+
+
 # --- a carga e a correcao do historico ---------------------------------------------------------------------------------------
 
 def test_carga_recusa_boletim_e_protocolo_no_futuro_ou_no_ano_curto(tmp_path, monkeypatch):
