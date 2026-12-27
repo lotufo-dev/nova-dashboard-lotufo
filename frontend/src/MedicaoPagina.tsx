@@ -324,7 +324,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // que falta nos outros. Devolve se a GRAVACAO foi aceita. A confirmacao vai na mensagem flutuante; a recusa, perto de
   // onde se agiu (na janela aberta, ou no alto).
   const lerTudo = () => { setAtos(n => n + 1); return [carregar(), protocolos.carregar(), envios.carregar()] as const; };
+  const tirarRecusa = () => mostrar({ titulo: "", chave: "recusa", sai: true });       // um ato deu certo: a de antes ja' nao vale
   const recarregar = () => {
+    tirarRecusa();
     // o ato ja' entrou: se a releitura cai, o aviso do alto diz que o passo na tela e' o de antes
     const g = geracao.current;
     const releu = (falhou: boolean) => { if (g === geracao.current) setNaoRecarregou(falhou); };
@@ -332,22 +334,27 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   };
   /** A recusa do servidor, que quem agiu ja' mostra perto do botao. Pode ser porque outra pessoa agiu antes: a pagina passa a
    *  mostrar a medicao de agora. Se a releitura tira da tela o lugar da frase (o passo andou, a janela ou a caixa deixou de
-   *  existir), ela vai para a mensagem flutuante, que fica ate' a pessoa fechar. `titulo`: o comeco da frase que vira o
-   *  titulo da mensagem ("O espelho não foi gerado"). */
+   *  existir), ela vai para a mensagem flutuante, que fica ate' a pessoa fechar. Quem clica de novo depois dela (repete o ato,
+   *  fecha a janela, vai a outro passo) ja' a leu, e a frase nao volta por cima do que deu certo em seguida. `titulo`: o
+   *  comeco da frase que vira o titulo da mensagem ("O espelho não foi gerado"). */
   const aoRecusar = (e: unknown, titulo?: string) => {
     if (!(e instanceof ApiErro && [404, 409, 422].includes(e.status))) return;
     const frase = mensagemDeErro(e), g = geracao.current;
-    let levada = false;
+    let encerrada = false;
+    const agiu = (ev: Event) => {
+      if (ev instanceof KeyboardEvent ? ev.key === "Escape" : (ev.target as Element | null)?.closest?.("button, a")) encerrar();
+    };
+    const encerrar = () => { encerrada = true; for (const ev of ["click", "keydown"]) document.removeEventListener(ev, agiu, true); };
+    for (const ev of ["click", "keydown"]) document.addEventListener(ev, agiu, true);
     const conferir = () => {
-      if (levada || g !== geracao.current || recusaNaTela(frase)) return;
-      levada = true;
+      if (encerrada || g !== geracao.current || recusaNaTela(frase)) return;
+      encerrar();
       mostrar({ titulo: titulo ? `${titulo}.` : comPontoFinal(frase), texto: titulo && maiuscula(frase.replace(`${titulo}: `, "")),
         tom: "alerta", permanente: true, chave: "recusa" });
     };
-    // de novo 1 s depois: a planilha/carta e as notas, lidas depois da medicao, tambem mudam o passo da vez. Dai' em diante,
-    // quem tira a frase da tela e' a pessoa
+    // de novo 1 s depois: a planilha/carta e as notas, lidas depois da medicao, tambem mudam o passo da vez
     void Promise.allSettled(lerTudo())
-      .then(() => { setTimeout(conferir); setTimeout(conferir, 1000); });
+      .then(() => { setTimeout(conferir); setTimeout(() => { conferir(); encerrar(); }, 1000); });
   };
   // o registro desta medicao desfeito pela mensagem do canto; o de outra nao mexe no que se preenche aqui
   useAoDesfazerDeFora(id => { if (id !== null && idsDaPagina.includes(id)) { setDesfeitos(n => n + 1); recarregar(); } });
@@ -357,6 +364,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     try {
       const resposta = await fn();
       gravou = true;
+      tirarRecusa();
       setAtos(n => n + 1);
       if (mensagemFeito) mostrar({ titulo: typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito, comemorar: opcoes?.comemorar });
       await carregar();
