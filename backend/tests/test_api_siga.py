@@ -1187,6 +1187,23 @@ def test_movimentacao_de_data_impossivel_fica_de_fora_e_o_resto_entra(client_adm
     assert {k: depois[k] for k in ("dias_sem_movimentacao", "desde")} == {k: antes[k] for k in ("dias_sem_movimentacao", "desde")}
 
 
+def test_movimentacao_de_data_impossivel_gravada_antes_sai_da_conta_na_leitura_seguinte(client_admin, com_token):
+    """Entrou quando a data no futuro ainda era aceita, e o processo parado parecia em dia ate' ela. O robo a manda de novo,
+    a leitura a deixa de fora, e o que a leitura nao traz sai da conta (a linha fica no banco)."""
+    assert _ler(client_admin).status_code == 200
+    antes = _processo(client_admin)
+    conn = db.get_conn()
+    conn.execute("INSERT INTO siga_movimentacoes (processo_id, data, evento, cad_lotacao, cad_pessoa, at_lotacao, at_pessoa) "
+                 "VALUES (?, '2027-12-20 08:15:00', 'Despacho', '', '', '', '')", (antes["id"],))
+    conn.commit()
+    assert _processo(client_admin)["dias_sem_movimentacao"] == 0
+    assert _ler(client_admin, "20/12/2027 08:15:00", lido_em="2026-10-28T11:30:00-04:00").status_code == 200
+    depois = _processo(client_admin)
+    assert depois["dias_sem_movimentacao"] == antes["dias_sem_movimentacao"] > 10 and len(depois["movimentacoes"]) == 1
+    assert conn.execute("SELECT COUNT(*) FROM siga_movimentacoes WHERE retirada_em IS NOT NULL").fetchone()[0] == 1
+    conn.close()
+
+
 def test_encerrar_encerra_mesmo_quando_o_siga_mandou_data_no_futuro(client_admin, com_token):
     _ler(client_admin, "20/12/2027 08:15:00")
     pid = _processo(client_admin)["id"]
