@@ -63,17 +63,20 @@ def _moeda_apos(rotulo: str, texto: str) -> int | None:
     return centavos(m.group(1)) if m else None
 
 
-def _leiaute(texto: str) -> str | None:
-    if "Número da Nota Fiscal" in texto and ("Vl. do Serviço" in texto or "ISSQN" in texto):
-        return "cuiaba"
+def _leiautes(texto: str) -> list[str]:
+    """Os modelos de nota cujas marcas estao no texto. Mais de um: o PDF junta notas de modelos diferentes (a da empresa e
+    a da consorciada)."""
     plano = re.sub(r"\s+", " ", texto)
+    achados = []
+    if "Número da Nota Fiscal" in texto and ("Vl. do Serviço" in texto or "ISSQN" in texto):
+        achados.append("cuiaba")
     if "Documento Auxiliar da NFS-e" in plano and re.search(r"CHAVE DE ACESSO DA NFS-[Ee]", plano):
-        return "danfse"
+        achados.append("danfse")
     # A Guaxe trocou o quadro "RETENÇÕES FEDERAIS" por "TRIBUTAÇÃO FEDERAL" a partir da 15ª do Integra (09/10/2026)
     if "Centi Soluções" in plano and ("RETENÇÕES FEDERAIS" in plano or "TRIBUTAÇÃO FEDERAL" in plano) \
             and "Número da Nota" in plano:
-        return "centi"
-    return None
+        achados.append("centi")
+    return achados
 
 
 def _descricao(n: dict, desc: str) -> None:
@@ -337,13 +340,17 @@ def _centi(texto: str) -> dict:
 def ler(texto: str) -> dict:
     """{ok, motivo, leiaute, ...campos}. `ok=False` com motivo `sem-texto`, `leiaute-desconhecido`,
     `sem-numero` (rascunho) ou `campos-ausentes:<lista>` (campo obrigatorio que nao foi achado e
-    qualquer campo lido com dois valores diferentes, no DANFSe, ou dois numeros de nota nos outros: leitura ambigua nao
-    vira nota). O `numero` nessa lista e' sempre o do PDF com mais de uma nota (`MAIS_DE_UMA`)."""
+    qualquer campo lido com dois valores diferentes, no DANFSe, ou dois numeros de nota nos outros, ou notas de
+    modelos diferentes no mesmo PDF: leitura ambigua nao vira nota). O `numero` nessa lista e' sempre o do PDF com mais
+    de uma nota (`MAIS_DE_UMA`)."""
     if not (texto or "").strip():
         return {"ok": False, "motivo": "sem-texto", "leiaute": None}
-    leiaute = _leiaute(texto)
-    if leiaute is None:
+    leiautes = _leiautes(texto)
+    if not leiautes:
         return {"ok": False, "motivo": "leiaute-desconhecido", "leiaute": None}
+    leiaute = leiautes[0]
+    if len(leiautes) > 1:
+        return {"ok": False, "motivo": "campos-ausentes:numero", "leiaute": leiaute}
     n = {"cuiaba": _cuiaba, "danfse": _danfse, "centi": _centi}[leiaute](texto)
     ambiguos = n.pop("ambiguos", [])
     if n["numero"] is None and "numero" not in ambiguos:
