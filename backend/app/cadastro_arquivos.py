@@ -915,9 +915,13 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
                       f"contrato. Se {x} é o mesmo termo com a natureza certa, repita o número de {y}")
     avisos += [f"{c['nome_curto']}: {texto}" for _, texto in correcao_aditivo.datas_diferentes(aditivos, sai)]
     avisos += [f"{c['nome_curto']}: {texto}" for _, texto in correcao_aditivo.datas_de_outro_termo(aditivos, sai)]
+    correcoes = {a["chave_cadastro"] for a in aditivos if a["corrige_chave"]}
     for chaves in correcao_aditivo.repetidos_que_somam(aditivos, sai):
-        avisos.append(f"{c['nome_curto']}: {' e '.join(chaves)} têm o mesmo número, a mesma data e prazo: são um termo só, "
-                      "e os valores somam. Se um corrige o outro, diga em `corrige` antes de aplicar")
+        avisos.append(f"{c['nome_curto']}: {' e '.join(chaves)} " + (
+            "são o mesmo termo, lançado duas vezes, e os valores somam. Se o termo tem um valor só, anule o que sobra "
+            "(aditivo_valor com `corrige` e delta_valor: 0,00)" if correcoes & set(chaves) else
+            "têm o mesmo número, a mesma data e prazo: são um termo só, e os valores somam. Se um corrige o outro, diga em "
+            "`corrige` antes de aplicar"))
     for conflito in conflitos:
         x, y = aditivos[conflito["novo"]], aditivos[conflito["outro"]]
         recusado = (conflito["campo"] == correcao_aditivo.VALOR and x["natureza"] == y["natureza"] == "reajuste"

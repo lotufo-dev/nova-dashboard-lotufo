@@ -232,10 +232,14 @@ def datas_de_outro_termo(linhas: list[dict], sai: list[set]) -> list[tuple[str, 
 
 
 def repetidos_que_somam(linhas: list[dict], sai: list[set]) -> list[list[str]]:
-    """As chaves dos lancamentos do mesmo termo, sem `corrige` entre eles, em que mais de um valor conta."""
-    grupos = [[x["chave_cadastro"] for x in reversed(juntos) if x[VALOR] and not x["corrige_chave"]]
-              for juntos in agrupar(sem_o_corrigido(linhas, sai))]
-    return [g for g in grupos if len(g) > 1]
+    """As chaves dos lancamentos do mesmo termo, sem `corrige` entre eles, em que mais de um valor conta. Corrigir um deles
+    nao tira o outro da conta: o aviso fica ate' sobrar um valor so'."""
+    out = []
+    for juntos in agrupar(sem_o_corrigido(linhas, sai)):
+        contam = [x for x in reversed(juntos) if x[VALOR]]
+        if len({(x["acima"] or [x["chave_cadastro"]])[-1] for x in contam}) > 1:        # o termo de origem de cada um
+            out.append([x["chave_cadastro"] for x in contam])
+    return out
 
 
 def valores_que_somam(linhas: list[dict], sai: list[set]) -> list[tuple[int, int]]:

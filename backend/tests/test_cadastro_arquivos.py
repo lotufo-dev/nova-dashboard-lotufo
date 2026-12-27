@@ -1775,3 +1775,21 @@ def test_termo_relancado_depois_de_outro_termo_mudar_o_que_ele_dizia_avisa_no_va
     # o valor nao se ignora: vale o gravado por ultimo, e o aviso nao manda corrigir o outro termo
     assert ["ta-04 é outro termo e muda o valor que ta-03-ret também traz" in a and "tire o valor dele" in a
             for a in avisos(ta, outro, ret)] == [True]
+
+
+def test_aviso_de_valores_que_somam_fica_enquanto_dois_valores_contam(tmp_path):
+    """O termo lancado duas vezes sem `corrige`: corrigir o valor de um nao tira o do outro da conta."""
+    ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",
+          "natureza": "execucao", "nova_execucao_fim": "2027-06-30"}
+    repetido = {**ta, "chave": "ta-03-b"}
+    valor = {"chave": "ta-03-valor", "tipo": "aditivo_valor", "data": "2026-10-05", "numero": "TA 3", "corrige": "ta-03",
+             "delta_valor": "500,01", "natureza": "execucao"}
+    zero = {**valor, "chave": "ta-03-b-zero", "corrige": "ta-03-b", "delta_valor": "0,00"}
+
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "os valores somam" in a]
+    assert len(avisos(ta, repetido)) == 1
+    (aviso,) = avisos(ta, repetido, valor)              # contam os dois: 500,01 e 5.000,01
+    assert "ta-03-valor" in aviso and "ta-03-b" in aviso and "anule o que sobra" in aviso
+    assert avisos(ta, repetido, valor, zero) == []
