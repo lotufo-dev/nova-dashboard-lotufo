@@ -2864,6 +2864,23 @@ def test_aditivo_de_prazo_que_corrige_o_misto_troca_a_data_e_deixa_o_valor(conn)
     assert v["vigencia_fim_vigente"] == "2028-06-30"                  # a correcao nao diz a vigencia: fica a do termo
 
 
+def test_obra_com_numeros_sem_aspas_no_arquivo_se_aplica_de_novo_sem_travar_nem_mudar(conn, tmp_path):
+    import shutil
+    import yaml
+    from app import cadastro_arquivos
+    from tests.conftest import CADASTRO_EXEMPLO
+    raiz = tmp_path / "cadastro"
+    shutil.copytree(CADASTRO_EXEMPLO, raiz)
+    arq = raiz / "contratos" / "obra-propria.yaml"
+    obra = yaml.safe_load(arq.read_text("utf-8"))
+    obra.update(cno=123, numero_processo=456)
+    next(i for i in obra["instrumentos"] if i["chave"] == "par-01")["numero"] = 12
+    arq.write_text(yaml.safe_dump(obra, allow_unicode=True), "utf-8")
+    cadastro_aplicar.aplicar(conn, 1, cadastro_arquivos.preparar(raiz))
+    r = cadastro_aplicar.aplicar(conn, 1, cadastro_arquivos.preparar(raiz))
+    assert [(k, r[k]["alterados"]) for k in ("contratos", "instrumentos")] == [("contratos", []), ("instrumentos", [])]
+
+
 def test_correcao_com_numero_inteiro_e_gravada(conn):
     # `numero: 3`, sem aspas: a correcao compara o numero como texto com o que o banco guarda
     original = _contrato()["valor_original_centavos"]

@@ -324,6 +324,20 @@ def test_assunto_do_espelho_com_campo_que_o_envio_nao_preenche_e_recusado(tmp_pa
     assert _erros(raiz) == ["geral.yaml: faturamento.assunto: use só os campos {medicao}, {competencia}, {obra} e {instrumento}"]
 
 
+def test_numero_de_documento_sem_aspas_e_guardado_como_texto_com_aviso(tmp_path):
+    """Sem aspas, `012` chega do YAML como 10: o validar mostra o que leu e pede as aspas."""
+    raiz = _escrever(tmp_path, contratos=[{**CONTRATO, "cno": 123, "numero_processo": 456, "centro_custo_rm": 9.001, "instrumentos": [
+        {"chave": "par-1", "tipo": "paralisacao", "data": "2026-05-04", "numero": "012"}]}])
+    arq = raiz / "contratos" / "mt-402.yaml"
+    arq.write_text(arq.read_text("utf-8").replace("numero: '012'", "numero: 012"), "utf-8")
+    cad = ca.preparar(raiz)
+    c = cad["contratos"][0]
+    assert (c["cno"], c["numero_processo"], c["centro_custo_rm"], c["instrumentos"][0]["numero"]) == ("123", "456", "9.001", "10")
+    assert cad["avisos"] == [f"MT-402: {campo}: sem aspas no arquivo, foi lido como {lido}; confira e escreva entre aspas"
+                             for campo, lido in (("cno", "123"), ("numero_processo", "456"), ("centro_custo_rm", "9.001"),
+                                                 ("instrumentos[par-1].numero", "10"))]
+
+
 def test_copia_extras_do_contrato_normalizada_e_validada(tmp_path):
     cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "copia_extras": [" Eng.Obra@Lotufo.com ", "eng.obra@lotufo.com"]}]))
     assert cad["contratos"][0]["copia_extras"] == ["eng.obra@lotufo.com"]

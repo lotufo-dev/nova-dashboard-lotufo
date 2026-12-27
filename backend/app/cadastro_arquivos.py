@@ -755,13 +755,21 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
     copia_extras = _emails(bruto.get("copia_extras"), "copia_extras", falha)
     destinatarios_extras = _emails(bruto.get("destinatarios_extras"), "destinatarios_extras", falha)
 
+    def texto(v, campo):
+        """O numero de um documento, guardado como texto. Sem aspas ele ja' pode ter chegado diferente do escrito (o YAML le
+        `012` como 10)."""
+        if v is None or isinstance(v, str):
+            return v
+        avisos.append(f"{nome or onde}: {campo}: sem aspas no arquivo, foi lido como {v}; confira e escreva entre aspas")
+        return str(v)
+
     c = {"nome_curto": nome, "numero_instrumento": str(bruto.get("numero_instrumento") or ""),
          "orgao": bruto.get("orgao"), "entidade": bruto.get("entidade"),
          "objeto": bruto.get("objeto"), "municipio": bruto.get("municipio"),
          "lei": None if bruto.get("lei") is None else str(bruto["lei"]),
-         "cno": bruto.get("cno"),
-         "numero_processo": bruto.get("numero_processo"),
-         "centro_custo_rm": bruto.get("centro_custo_rm"), "status": bruto.get("status"),
+         "cno": texto(bruto.get("cno"), "cno"),
+         "numero_processo": texto(bruto.get("numero_processo"), "numero_processo"),
+         "centro_custo_rm": texto(bruto.get("centro_custo_rm"), "centro_custo_rm"), "status": bruto.get("status"),
          # 2026-09-25: centros que a obra usou antes do atual (notas antigas; so' a conciliacao do legado olha)
          "centros_custo_anteriores_rm": [str(x).strip() for x in bruto.get("centros_custo_anteriores_rm") or []
                                          if str(x).strip()],
@@ -869,6 +877,7 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
         inst = _instrumento(bruto_i or {}, f"{onde}: instrumentos[{i}]", erros)
         if inst is None:
             continue
+        texto(bruto_i.get("numero"), f"instrumentos[{inst['chave']}].numero")
         if inst["chave"] in vistos:
             falha("instrumentos", f"chave repetida: {inst['chave']}")
         vistos.add(inst["chave"])
