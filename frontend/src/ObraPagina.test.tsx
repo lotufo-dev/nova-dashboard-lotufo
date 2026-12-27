@@ -59,6 +59,22 @@ describe("a página da obra no kit", () => {
     expect(within(abas).getAllByRole("link").filter(l => l.getAttribute("aria-current") === "page").map(l => l.textContent)).toEqual([aba]);
   });
 
+  it("Iniciar medição abre na competência que o cartão diz não iniciada, também na noite do último dia do mês", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T21:00:00-04:00") });       // em UTC ja' e' janeiro
+    try {
+      api.mockImplementation(async (c: string) => {
+        if (c === "/api/contratos/7/cabecalho") return CAB;
+        if (c === "/api/contratos/7/medicoes" || c.startsWith("/api/medicoes/andamento")) return [];
+        throw new Error(`sem dado: ${c}`);
+      });
+      window.history.replaceState(null, "", "/obras/7");
+      render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+      const link = await screen.findByRole("link", { name: "Iniciar medição" });
+      expect(link.closest("li")!.textContent).toContain("nov/2026 · não iniciada");
+      expect(link.getAttribute("href")).toBe("/obras/7/medicoes/nova?competencia=2026-11");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("a obra paralisada leva o selo no alto", async () => {
     abrir("/obras/7", { ...CAB, status: "suspenso", paralisada_desde: "2026-08-03" });
     await screen.findByRole("heading", { level: 1 });

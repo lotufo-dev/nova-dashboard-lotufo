@@ -3197,6 +3197,17 @@ def test_leitura_do_boletim_da_mtpar_propoe_numero_data_e_valor_e_o_registro_e_a
     assert "diferenca_das_leituras" not in boletim and "contrato_nao_conferido" not in boletim
 
 
+def test_boletim_da_mtpar_de_outro_mes_avisa_e_nao_impede(client_admin):
+    from tests import boletim_mtpar as bm
+    _, mid = _prevista_mtpar(client_admin)                         # competencia 07/2026
+    paginas = [bm.capa(7, "Agosto/2026", periodo="01/07/26 a 31/08/26"), *bm.boletim(numero=7, valor=VALOR_MTPAR)[1:]]
+    corpo = _ler_mtpar(client_admin, mid, paginas)
+    assert corpo["avisos"] == [
+        "Este boletim é de 08/2026, e esta medição é de 07/2026: confira o mês da medição antes de registrar"]
+    assert corpo["campos"]["valor_centavos"] == VALOR_MTPAR
+    assert _registrar_mtpar(client_admin, mid, paginas).status_code == 201
+
+
 def test_valor_fora_do_rotulo_vai_para_a_conferencia_com_as_duas_leituras(client_admin):
     from tests import boletim_mtpar as bm
     _, mid = _prevista_mtpar(client_admin)

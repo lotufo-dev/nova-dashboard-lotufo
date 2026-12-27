@@ -17,7 +17,7 @@ import {
 import { CabecaCartao, Carregando, Contador, Falha, Parada, Prazo, Selo, Vazio } from "./pecasKit";
 import type { Ir } from "./rota";
 import { seloDoProcesso, type PainelSiga, type ProcessoSiga } from "./siga";
-import { fmtDataPura, fmtMesAno } from "./tempo";
+import { fmtDataPura, fmtMesAno, hojeLocal } from "./tempo";
 
 // A lateral da pagina da obra (prototipo final-kit, 03/12/2026): o que a obra pede agora. Medicoes em andamento (com
 // quem esta', ha' quantos dias e o ato da vez), os Avisos que nao tem outro lugar na pagina (Acoes pendentes e
@@ -59,7 +59,7 @@ function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andam
     .sort((a, b) => (ORDEM_QUEM[a.com_quem ?? ""] ?? 9) - (ORDEM_QUEM[b.com_quem ?? ""] ?? 9)
       || (b.parada?.dias_uteis ?? 0) - (a.parada?.dias_uteis ?? 0));
   const ativa = c.status === "ativo" && !c.sem_fluxo_medicao;
-  const comp = competenciaEmTrabalho(new Date().toISOString().slice(0, 10));
+  const comp = competenciaEmTrabalho(hojeLocal());
   const semNaCompetencia = ativa && medicoes != null
     && !medicoes.some(m => m.competencia === comp && m.tipo === "execucao" && m.estado !== "cancelada" && m.estado !== "desistida");
   const azul = linhas.findIndex(l => l.com_quem === "lotufo" && l.acao);
@@ -83,7 +83,7 @@ function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andam
               {podeEditar && (
                 <span className="k-lista__acao">
                   <Link className={`k-botao ${azul < 0 ? "k-botao--cheio" : "k-botao--contorno"} k-botao--pequeno`}
-                    para={{ tela: "nova-medicao", obra: contratoId }} ir={ir}>
+                    para={{ tela: "nova-medicao", obra: contratoId }} busca={{ competencia: comp }} ir={ir}>
                     <IconeKit nome="somar" className="k-icone--16" />Iniciar medição
                   </Link>
                 </span>

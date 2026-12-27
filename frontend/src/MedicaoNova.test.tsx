@@ -102,8 +102,8 @@ describe("Nova medição no kit (#925)", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
     const janela = screen.getByRole("dialog");
     expect(texto(within(janela).getByRole("heading", { level: 2 }))).toBe("Registrar a 13ª medição?");
-    expect([...janela.querySelectorAll("dt")].map(texto)).toEqual(["Valor solicitado", "Planilha (.xlsx ou PDF)"]);
-    expect([...janela.querySelectorAll("dd")].map(texto)).toEqual(["R$ 1.300.000,00", "planilha.pdf"]);
+    expect([...janela.querySelectorAll("dt")].map(texto)).toEqual(["Competência", "Valor solicitado", "Planilha (.xlsx ou PDF)"]);
+    expect([...janela.querySelectorAll("dd")].map(texto)).toEqual(["novembro de 2026", "R$ 1.300.000,00", "planilha.pdf"]);
     expect(within(janela).queryByRole("heading", { name: "Falta" })).toBeNull();
     fireEvent.click(within(janela).getByRole("button", { name: "Voltar" }));
     expect(screen.queryByRole("dialog")).toBeNull();

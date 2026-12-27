@@ -934,7 +934,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
         </aside>
       </div>
       {confirmando && (
-        <JanelaConfirmar numero={s.numero} tipo={s.tipo} pedido={pedido} reajuste={reajuste} dataBase={baseEscolhida ? rotuloBase(baseEscolhida) : null} registrando={registrando} progresso={progresso}
+        <JanelaConfirmar numero={s.numero} tipo={s.tipo} competencia={s.competencia} pedido={pedido} reajuste={reajuste} dataBase={baseEscolhida ? rotuloBase(baseEscolhida) : null} registrando={registrando} progresso={progresso}
           envio={comEnvio ? `Enviada em ${fmtDataPura(s.eData)}${meioFrase}.` : null}
           protocolo={comEnvio && s.eProt.trim() ? s.eProt.trim() : null}
           vai={[...(oficio ? [[CARTA.rotulo, oficio.name] as [string, string]] : []), [PLANILHA.rotulo, s.planilha!.name],
@@ -947,8 +947,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
 }
 
 /** A confirmacao do Registrar (#952, sem motivo): os valores, o que vai e o que falta; "Confirmar" grava. */
-function JanelaConfirmar({ numero, tipo, pedido, reajuste, dataBase, envio, protocolo, vai, falta, registrando, progresso, aoVoltar, aoConfirmar }: {
-  numero: string; tipo: TipoPlanilha; pedido: number | null; reajuste: number | null; dataBase?: string | null; envio: string | null;
+function JanelaConfirmar({ numero, tipo, competencia, pedido, reajuste, dataBase, envio, protocolo, vai, falta, registrando, progresso, aoVoltar, aoConfirmar }: {
+  numero: string; tipo: TipoPlanilha; competencia: string; pedido: number | null; reajuste: number | null; dataBase?: string | null; envio: string | null;
   /** #1078: o nº do protocolo ou o link do SIGA digitado no envio externo */
   protocolo?: string | null;
   vai: [string, string][]; falta: DocumentoDoCadastro[]; registrando: boolean; progresso?: ProgressoDoEnvio | null;
@@ -966,6 +966,7 @@ function JanelaConfirmar({ numero, tipo, pedido, reajuste, dataBase, envio, prot
         {envio && <p className="k-texto">{envio}</p>}
         {registrando && <BarraDoEnvio progresso={progresso ?? null} arquivos={vai.length} depois="Arquivos enviados. Gravando a medição…" />}
         <dl className="k-total k-total--lista">
+          <div className="k-total__linha"><dt className="k-total__rotulo">Competência</dt><dd className="k-total__valor">{compLonga(competencia)}</dd></div>
           <div className="k-total__linha"><dt className="k-total__rotulo">Valor solicitado</dt><dd className="k-total__valor">{pedido ? brl(pedido) : "—"}</dd></div>
           {reajuste ? <div className="k-total__linha"><dt className="k-total__rotulo">Reajuste{dataBase ? `, data-base ${dataBase}` : ""}</dt><dd className="k-total__valor">{brl(reajuste)}</dd></div> : null}
           {protocolo ? <div className="k-total__linha"><dt className="k-total__rotulo">Protocolo</dt><dd className="k-total__valor nm-confirma__nome">{protocolo}</dd></div> : null}
@@ -1241,6 +1242,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
               </Aviso>
             )}
             <dl className="k-total k-total--lista">
+              <div className="k-total__linha"><dt className="k-total__rotulo">Competência</dt><dd className="k-total__valor">{compLonga(f.competencia)}</dd></div>
               <div className="k-total__linha"><dt className="k-total__rotulo">Período no espelho</dt><dd className="k-total__valor">{previa.periodo}</dd></div>
               {previa.medicoes.map(m => (
                 <div className="k-total__linha" key={m.tipo}>

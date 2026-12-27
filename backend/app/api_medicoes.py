@@ -930,6 +930,7 @@ def _ler_boletim_mtpar(conn: sqlite3.Connection, medicao_id: int, pdf: bytes, us
     foi lida (fecha) e a leitura do rotulo nao existe ou e' a mesma quantia. Com o contrato por conferir nada e'
     oferecido (um clique registraria o valor do boletim de outra obra): a pessoa digita. O valor que entra pelo
     botao e' digitado pela pessoa (origem `manual`). O boletim de outra medicao, de outra obra ou do outro tipo volta em `recusa` e nada e' proposto."""
+    from app import leitura_boletim_mtpar
     lido, recusa, nao_conferido = _boletim_mtpar(conn, medicao_id, pdf)
     base = {"modelo": "mtpar", "lido": False, "fonte": None, "campos": {}, "avisos": [], "leituras": [], "recusa": None}
     if recusa:
@@ -968,6 +969,9 @@ def _ler_boletim_mtpar(conn: sqlite3.Connection, medicao_id: int, pdf: bytes, us
                       "aprovado")
     elif not lido["ok"]:
         avisos.append(f"{_SEM_VALOR_MTPAR[lido['motivo']]}: confira no PDF e digite o valor aprovado")
+    competencia = conn.execute("SELECT competencia FROM medicoes WHERE id=?", (medicao_id,)).fetchone()[0]
+    if mes := leitura_boletim_mtpar.outro_mes(lido, competencia, medicao_planilhas.periodos(conn, [medicao_id]).get(medicao_id)):
+        avisos.append(mes)
     if nao_conferido:
         avisos.append(f"{nao_conferido}. Confira no PDF se o boletim é desta obra e digite o valor aprovado")
     if len(campos) == 3:
