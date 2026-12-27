@@ -97,6 +97,34 @@ def _numero_int(numero) -> int | None:
     return int(s) if s.isdigit() else None
 
 
+def _obras_do_centro(conn, coligada: int, centro: str | None) -> dict[int, str]:
+    """{contrato_id: nome} das obras que o cadastro declara no centro de custo: o atual e os anteriores do contrato, na
+    coligada dele, e o da empresa em obra de consorcio, na coligada da empresa. Vazio: o cadastro nao diz de quem e'."""
+    from app import notas    # import local: notas importa este modulo
+    centro = (centro or "").strip()
+    if not centro:
+        return {}
+    empresa = notas._coligada_lotufo(conn)
+    return {c["id"]: c["nome"] for c in conn.execute(
+        "SELECT c.id, COALESCE(c.nome_curto, c.numero_instrumento) AS nome, c.centro_custo_rm, c.centros_custo_anteriores_rm, c.centro_custo_empresa_rm, e.coligada_rm "
+        "FROM contratos c JOIN entidades e ON e.id=COALESCE(c.entidade_id, 1)")
+        if (c["coligada_rm"] == coligada
+            and centro in [(x or "").strip() for x in (c["centro_custo_rm"], *json.loads(c["centros_custo_anteriores_rm"] or "[]"))])
+        or (coligada == empresa and centro == (c["centro_custo_empresa_rm"] or "").strip())}
+
+
+def digitada_de_outra_obra(conn, digitada, do_rm, contrato_id: int) -> str | None:
+    """O nome da obra do lancamento `do_rm`, pelo centro de custo, quando ela nao e' a da nota `digitada` com o numero dele: um
+    algarismo trocado cai na nota vizinha, de outra obra, emitida no mesmo dia. So' o numero lido do PDF, ou a data e o
+    valor digitados iguais aos dois do RM, provam que e' a mesma nota; nos outros casos as duas ficam separadas, e
+    `notas._fora_da_medicao` pede para conferir o numero."""
+    if digitada["leitura"] != "manual" or (digitada["emissao"] == do_rm["emissao"]
+                                           and digitada["valor_centavos"] == do_rm["valor_centavos"]):
+        return None
+    obras = _obras_do_centro(conn, do_rm["coligada"], do_rm["centro_custo"])
+    return None if contrato_id in obras else " ou ".join(sorted(obras.values())) or None
+
+
 def _confirmar_nota_do_pdf(conn, coligada: int, idmov: int, numero_int, emissao, valor: int, linha: dict,
                            situacao: str) -> int | None:
     """A nota ja' entrou pelo PDF (idmov NULL, mesma coligada e numero, emissao OU valor iguais): preenche com
@@ -104,12 +132,18 @@ def _confirmar_nota_do_pdf(conn, coligada: int, idmov: int, numero_int, emissao,
     A emissao lida do PDF (data do portal) nao e' sobrescrita: nos pares reais e' a mesma do RM."""
     if numero_int is None:
         return None
-    cands = conn.execute("""SELECT id, valor_pdf_centavos FROM notas_fiscais WHERE coligada=? AND idmov IS NULL
-                            AND numero_int=? AND (emissao=? OR valor_centavos=?)""",
+    cands = conn.execute("""SELECT n.id, n.valor_pdf_centavos, n.leitura, n.emissao, n.valor_centavos,
+                                   (SELECT m.contrato_id FROM nf_alocacoes a JOIN medicoes m ON m.id=a.medicao_id
+                                    WHERE a.nota_id=n.id AND a.desfeita_em IS NULL ORDER BY a.id LIMIT 1) AS contrato_id
+                            FROM notas_fiscais n WHERE n.coligada=? AND n.idmov IS NULL
+                            AND n.numero_int=? AND (n.emissao=? OR n.valor_centavos=?)""",
                          (coligada, numero_int, emissao, valor)).fetchall()
     if len(cands) != 1:
         return None
     r = cands[0]
+    do_rm = {"coligada": coligada, "emissao": emissao, "valor_centavos": valor, "centro_custo": linha.get("CODCCUSTO")}
+    if r["contrato_id"] is not None and digitada_de_outra_obra(conn, r, do_rm, r["contrato_id"]):
+        return None
     conf = "confirmada" if r["valor_pdf_centavos"] == valor else "divergente"
     conn.execute("""UPDATE notas_fiscais SET idmov=?, numero=?, serie=?, emissao=COALESCE(emissao, ?), valor_centavos=?,
                     codtmv=?, status_rm=?, campo_livre1=?, centro_custo=?, tomador=?,
@@ -241,7 +275,8 @@ def juntar_pdf_ao_lancamento(conn, usuario_id=None, medicao_id: int | None = Non
         rm_, a, a_rm = do_rm[0], a_pdf[0], conn.execute(vinculos, (do_rm[0]["id"],)).fetchall()
         if medicao_id is not None and a["medicao_id"] != medicao_id:
             continue
-        if conn.execute("SELECT estado FROM medicoes WHERE id=?", (a["medicao_id"],)).fetchone()[0] in ESTADOS_ENCERRADOS:
+        m = conn.execute("SELECT estado, contrato_id FROM medicoes WHERE id=?", (a["medicao_id"],)).fetchone()
+        if m["estado"] in ESTADOS_ENCERRADOS or digitada_de_outra_obra(conn, pdf, rm_, m["contrato_id"]):
             continue
         if any(x["partilhada"] for x in (a, *a_rm)) or any(x["medicao_id"] != a["medicao_id"] for x in a_rm):
             continue
