@@ -25,11 +25,15 @@ describe("a espera pelo arquivo da tela", () => {
     expect(espera.querySelectorAll(".k-esqueleto").length).toBeGreaterThan(3);
     const daRaiz = () => document.documentElement.style.getPropertyValue("--k-espera-esqueleto");
     expect(daRaiz()).toBe("");
-    const tirar = vi.spyOn(document.documentElement.style, "removeProperty");
+    // pela hora de cada escrita, e nao pelo valor lido agora: com a maquina cheia ele ja' saiu quando a tela aparece aqui
+    const { style } = document.documentElement, escritas: { valor: string | null; em: number }[] = [];
+    const [por, tirar] = [style.setProperty.bind(style), style.removeProperty.bind(style)];
+    vi.spyOn(style, "setProperty").mockImplementation((nome, valor) => { escritas.push({ valor, em: performance.now() }); por(nome, valor); });
+    vi.spyOn(style, "removeProperty").mockImplementation(nome => { escritas.push({ valor: null, em: performance.now() }); return tirar(nome); });
     await act(async () => { arquivo.chegar(); });
     expect(await screen.findByRole("heading", { name: "Âncoras de exemplo" })).toBeTruthy();
-    expect(daRaiz()).toBe("0s");                      // o jsdom nao anima: a espera conta como visivel
-    expect(tirar).not.toHaveBeenCalled();
-    await waitFor(() => expect(daRaiz()).toBe(""), { timeout: FOLGA_MS * 10 });
+    await waitFor(() => expect(escritas.map(e => e.valor)).toEqual(["0s", null]), { timeout: 4_000 });      // o jsdom nao anima: a espera conta como visivel
+    expect(escritas[1].em - escritas[0].em).toBeGreaterThan(FOLGA_MS / 2);       // fica ate' os dados da tela chegarem
+    expect(daRaiz()).toBe("");
   });
 });
