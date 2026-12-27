@@ -3,7 +3,9 @@ import datetime
 import io
 import json
 import pathlib
+import random
 import re
+import time
 
 import pypdf
 import pytest
@@ -1580,3 +1582,25 @@ def test_pacote_e_anexos_sem_a_nota_antiga_ou_pdf_nao_identificado(cenario, situ
         protocolo.receber_assinado(c, ids["uid"], pid, assinado_antigo)
     protocolo.receber_assinado(c, ids["uid"], pid, _assinar(protocolo._bytes(novo["montado_arquivo"])))
     assert c.execute("SELECT count(*) FROM medicao_documentos WHERE medicao_id=?", (mid,)).fetchone()[0] == 3
+
+
+# --- a citacao do termo escrita diferente: a mesma trava, sem travar o servidor --------------------------------------
+
+@pytest.mark.parametrize("texto", ["[apostil" * 2500, "[citação" * 2500, "[termo de " * 2500, "[" * 20_000, "[" + " " * 20_000,
+                                   "[\n" * 10_000, "[termo" + " " * 20_000, "apostil\n" * 2500, "]" * 20_000,
+                                   ("Encaminhamos o termo de apostilamento, conforme o [anexo 1 e a planilha. " * 280)[:20_000]])
+def test_texto_de_carta_no_teto_da_tela_se_confere_na_hora(texto):
+    """A tela aceita 20.000 letras: com "[" sem fechar repetido, a busca segurava o servidor inteiro por mais de um minuto."""
+    inicio = time.process_time()
+    assert protocolo.marcador_torto(texto) is False
+    assert time.process_time() - inicio < 1
+    assert protocolo.marcador_torto(texto + " [citação do termo [nº 3] de apostilamento]") is True
+
+
+def test_trava_da_citacao_recusa_o_mesmo_de_antes():
+    antes = re.compile(r"\[\s*(?:cita[cç][aã]o|[^\]\n]*(?:termo\s+de\s+apost|apostil))[^\]\n]*\]", re.IGNORECASE)
+    pecas = ["[", "]", " ", "\n", "citação", "Citacao", "termo", "de", "apost", "apostilamento", "x", "termo de apost", "termo\nde apost"]
+    sorteio = random.Random(1)
+    textos = ["".join(sorteio.choices(pecas, k=sorteio.randint(1, 14))) for _ in range(40_000)]
+    assert [t for t in textos if bool(antes.search(t)) != protocolo.marcador_torto(t)] == []
+    assert 1000 < sum(protocolo.marcador_torto(t) for t in textos) < 39_000

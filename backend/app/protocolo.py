@@ -70,8 +70,8 @@ TEXTO_SEM_O_TERMO = ("O texto da carta não cita o termo de apostilamento de ago
 _GUID = r"[0-9A-Fa-f]{8}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{12}"
 _CAMPO_SEM_DADO = re.compile(r"\{(?!" + _GUID + r"\})[^{}\s]+\}")
 # Issue #448: o marcador legivel escrito diferente (sem acento, com erro) nao e' convertido: sairia cru no oficio
-_MARCADOR_TORTO = re.compile(r"\[\s*(?:cita[cç][aã]o|[^\]\n]*(?:termo\s+de\s+apost|apostil))[^\]\n]*\]",
-                             re.IGNORECASE)
+_ABRE_CITACAO = re.compile(r"\[\s*cita[cç][aã]o", re.IGNORECASE)
+_CITA_O_TERMO = re.compile(r"termo\s+de\s+apost|apostil", re.IGNORECASE)
 MARCADOR_TORTO = (f"O texto da carta tem a citação do termo escrita diferente: use exatamente {MARCADOR_NA_TELA} "
                   "(ou apague-a)")
 NUMERO_ORGAO_VAZIO = "Informe o número do protocolo no órgão"
@@ -79,6 +79,23 @@ NUMERO_ORGAO_VAZIO = "Informe o número do protocolo no órgão"
 # da Lotufo. Comparacao exata do host: "...sharepoint.com.evil.test" nao passa. Issue #118: os hosts vem de
 # DASH_SHAREPOINT_HOSTS (separados por virgula; repositorio publico); sem a variavel, nenhum link passa.
 VARIAVEL_HOSTS_LINK = "DASH_SHAREPOINT_HOSTS"
+
+
+def marcador_torto(texto: str) -> bool:
+    """Ha' no texto um trecho entre colchetes que tenta citar o termo: "[citação..." ou "[... apostil...", fechado na mesma
+    linha. Olha cada citacao uma vez: numa expressao so', um texto cheio de "[" sem fechar segurava o servidor por minutos."""
+    def fecha(i: int) -> bool:
+        fim = texto.find("]", i)
+        return fim >= 0 and texto.find("\n", i, fim) < 0
+
+    def abre(i: int) -> bool:
+        quebra = texto.rfind("\n", 0, i)
+        ultima = max(quebra, texto.rfind("]", 0, i))
+        # o "[" na mesma linha, ou no fim da linha de cima, so' com espaco depois dele
+        return texto.find("[", ultima + 1, i) >= 0 or (ultima == quebra >= 0 and texto[:quebra].rstrip().endswith("["))
+
+    return (any(fecha(m.end()) for m in _ABRE_CITACAO.finditer(texto))
+            or any(fecha(m.end()) and abre(m.start()) for m in _CITA_O_TERMO.finditer(texto)))
 
 
 def dominios_link() -> tuple[str, ...]:
@@ -1120,7 +1137,7 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
         if recebido or not refazer_texto or _renderizar(base, "") != _renderizar(padrao, ""):
             raise ValueError(TEXTO_SEM_O_TERMO)
         base = padrao
-    if _MARCADOR_TORTO.search(base):
+    if marcador_torto(base):
         raise ValueError(MARCADOR_TORTO)
     editado = None if base.strip() == padrao.strip() else base
     frase = frase_do_apostilamento(aps)
