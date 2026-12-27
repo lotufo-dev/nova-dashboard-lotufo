@@ -939,3 +939,22 @@ def test_envio_pelo_graph_informa_o_anexo_e_os_bytes_de_cada_bloco(conn, rede, m
                       (andamento_envio.ANEXOS, 2, 2, "zip.zip", total, total),
                       (andamento_envio.ENVIANDO, 2, 2, None, total, total)]
     assert andamento_envio.ler("protocolos", 99) is None
+
+
+def test_sugestao_de_nomes_nao_pergunta_a_microsoft(client_admin, monkeypatch, tmp_path):
+    """Decisao de 17/11/2026: o diretorio da Microsoft nao e' usado. Com a conta conectada, a sugestao sai so' do que o sistema
+    conhece (nada fica preso esperando a rede), e o Conectar pede so' o que o envio e a leitura usam."""
+    pedidos = []
+    monkeypatch.setattr(correio, "_http", lambda *a, **k: pedidos.append(a) or {})
+    monkeypatch.setattr(graph.Token, "acesso", lambda self: "token")
+    monkeypatch.setattr(correio, "conectado", lambda uid: True)
+    monkeypatch.delenv("DASH_GRAPH_SIMULADOR", raising=False)
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path / "tokens"))
+    monkeypatch.setenv("DASH_GRAPH_CLIENT_ID", "c")
+    r = client_admin.get("/api/correio/contatos", params={"q": "admin"})
+    assert r.status_code == 200 and [x["email"] for x in r.json()] == ["admin@lotufo.com"]
+    assert pedidos == []
+    escopos = []
+    monkeypatch.setattr(graph, "iniciar_device_code", lambda t, c, e: escopos.append(e) or (_ for _ in ()).throw(graph.ErroGraph("x")))
+    client_admin.post("/api/correio/conectar")
+    assert escopos == ["offline_access User.Read Mail.Send Mail.ReadWrite"]

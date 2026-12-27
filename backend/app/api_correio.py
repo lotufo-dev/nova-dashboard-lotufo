@@ -116,7 +116,7 @@ def conectar(usuario: dict = Depends(exigir("editar_cadastros"))):
     # Da reserva ate' o acompanhamento rodando, qualquer falha (Microsoft, resposta incompleta, thread que nao sobe)
     # desfaz a reserva: o "aguardando" nunca fica preso sem ninguem para conclui-lo ou expira-lo.
     try:
-        d = graph.iniciar_device_code(cfg["tenant"], cfg["client_id"], correio.ESCOPOS_LOGIN)
+        d = graph.iniciar_device_code(cfg["tenant"], cfg["client_id"], correio.ESCOPOS)
         login = {"estado": "aguardando", "user_code": d["user_code"], "verification_uri": d["verification_uri"]}
         acompanhamento = threading.Thread(target=_acompanhar, daemon=True, args=(
             uid, cfg, d["device_code"], int(d["interval"]), time.time() + int(d["expires_in"])))
