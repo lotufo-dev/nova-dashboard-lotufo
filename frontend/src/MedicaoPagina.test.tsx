@@ -7,7 +7,7 @@ import type { AoMudar } from "./MedicaoAtos";
 import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { MS_PERGUNTA } from "./pedidoConferido";
-import { esquecerRascunho, guardarRascunho, rascunhoGuardado } from "./rascunho";
+import { esquecerRascunho, guardarRascunho, rascunhoGuardado, useRascunho } from "./rascunho";
 import { ir, irHref } from "./rota";
 import { EVENTO_RESPOSTAS_LIDAS } from "./respostasOrgao";
 import { pedidoAcabou, pedidoComecou, zerarPedidos } from "./velocidade";
@@ -354,6 +354,19 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     expect([confirmar.mock.calls.length, numero().value]).toEqual([0, "12/2026"]);
     act(() => ir({ tela: "medicao", obra: 1, id: 5 }, { secao: "passo-1" }));
     expect([confirmar.mock.calls.length, numero().value]).toEqual([1, "12/2026"]);
+    confirmar.mockRestore();
+  });
+
+  it("a resposta no sino, na obra sem a Análise, aparece no passo aberto: com algo preenchido nele, o link também não pergunta", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, passos: [3, 4, 5, 6] }] });
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+    irPara("");
+    const Preenchido = () => { useRascunho(true); return null; };
+    render(<><Preenchido /><MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={null} /></>);
+    await painel("Pagamento");
+    act(() => ir({ tela: "medicao", obra: 1, id: 5 }, { secao: "respostas" }));
+    expect(confirmar).not.toHaveBeenCalled();
+    await painel("Pagamento");
     confirmar.mockRestore();
   });
 

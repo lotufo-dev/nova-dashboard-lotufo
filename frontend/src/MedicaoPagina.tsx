@@ -178,6 +178,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [alvoReenvio, setAlvoReenvio] = useState<Medicao[]>([]);
   // o passo aberto no lugar do da vez (clique na aba ou ancora); null = o da vez
   const [vendo, setVendo] = useState<number | null>(null);
+  const respostasNoPasso = useRef<number | null>(null);       // o passo em que as respostas por e-mail estao, ou abririam
   const passoNaTela = useRef<number | null>(null);       // o passo aberto, seja o da vez ou o escolhido
   const [focarBoletim, setFocarBoletim] = useState(false);
   const [avisosAbertos, setAvisosAbertos] = useState(false);
@@ -297,7 +298,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     geracao.current += 1;
     const g = geracao.current;
     setCab(null); setMedicoes(null); setPar(null); setPendencias([]); setErro(""); setNaoRecarregou(null); setPainel(null); setVendo(null);
-    setCabFalhou(false); atualAnterior.current = null;
+    setCabFalhou(false); atualAnterior.current = null; respostasNoPasso.current = null;
     // o navegador abre seis conexoes por vez: a do cabecalho, que so' da' o nome da obra ao caminho, fica por ultimo
     carregar().catch(e => { if (g === geracao.current) setErro(mensagemDeErro(e)); });
     // o numero da medicao esta' no endereco: o detalhe sai junto com a lista, e quem o usa no primeiro desenho o recebe
@@ -339,7 +340,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // acima esquece o passo escolhido.
   useEffect(() => {
     const n = /^passo-([1-6])$/.exec(secao);
-    const alvo = n ? Number(n[1]) : SECAO_PASSO[secao];
+    // as respostas podem ja' estar no passo aberto (a obra sem a Analise): nada sai da tela
+    const alvo = n ? Number(n[1]) : secao === "respostas" ? respostasNoPasso.current ?? SECAO_PASSO.respostas : SECAO_PASSO[secao];
     if (alvo && (alvo === passoNaTela.current || confirmarSaida())) setVendo(alvo);
     setFocarBoletim(secao === "boletim");
   }, [secao, medicaoId, abertura]);
@@ -654,6 +656,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const respostas = !naAnalise && (aberta === passoDasRespostas || (!passos.includes(2) && aberta >= 5)) && (
     <RespostasPorEmail medicoes={grupo} siga={processosSiga && { processos: processosSiga }} podeEditar={podeEditar} aoMudar={recarregar} />
   );
+  respostasNoPasso.current = respostas ? aberta : passoDasRespostas;
   const metades = par?.metades.length === 2 ? par.metades : [];
   const medicaoDa = (id: number) => medicoes.find(x => x.id === id);
   // #208: o misto que ficou vigente para outra medicao (superado para esta) nao e' o espelho desta
