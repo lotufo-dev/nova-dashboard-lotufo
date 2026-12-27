@@ -44,6 +44,10 @@ dependencies = [
     # de carta nem conversao Word->PDF no servidor. PINADO EXATO: o desenho do PDF e' conferido por
     # texto na assinatura (app/assinatura.py).
     "fpdf2==2.8.8",
+    # Figuras do papel timbrado e da FRC (app/carta.py, app/frc.py importam direto). Ela ja' vinha com o fpdf2; esta'
+    # declarada porque o GitHub so' le este arquivo, e nao o requirements.lock: sem a linha, aviso de seguranca da
+    # Pillow nao aparece no repositorio.
+    "pillow>=13.0,<14.0",
     # Leitura do cadastro versionado (cadastro/*.yaml, spec 2026-09-21 §8). So' safe_load:
     # o cadastro e' dado, nunca objeto Python serializado.
     "PyYAML>=6.0,<7.0",
