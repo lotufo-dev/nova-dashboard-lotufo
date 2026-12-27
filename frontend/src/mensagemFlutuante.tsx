@@ -13,7 +13,8 @@ import { EVENTO_JANELA } from "./pecasKit";
 // Com uma Janela aberta, a pilha vai para dentro da janela de cima (fora dela, o veu da <dialog> a deixaria inerte) e
 // sobe para a camada de cima do navegador (popover="manual"), para nao ficar atras do veu nem presa na caixa da janela.
 // A pilha e' um no' so', movido entre a casca e a janela (as mensagens entram nele por portal): a regiao viva e as
-// mensagens sobrevivem ao abrir e fechar de janela, e o "Salvar e fechar" e' anunciado.
+// mensagens sobrevivem ao abrir e fechar de janela, e o "Salvar e fechar" e' anunciado. Nada disso tapa o botao da
+// janela: a confirmacao do passo anterior, sem botao, sai quando a janela abre; as outras sobem para cima do rodape dela.
 
 export type TomMensagem = "sucesso" | "info" | "alerta";
 
@@ -63,11 +64,15 @@ export function useMensagem(): Mostrar {
   return useContext(Contexto);
 }
 
-type NaPilha = Mensagem & { id: number };
+type NaPilha = Mensagem & { id: number; em: number };       // `em`: quando nasceu (ms)
+/** A mensagem dita no mesmo ato que abre a janela ("Ofício salvo.") ainda nao foi lida: fica. */
+const ACABOU_DE_NASCER = 800;
+/** O vao entre a pilha e o rodape da janela que ela taparia. */
+const VAO_DO_RODAPE = 12;
 
 /** A pilha depois de entrar `nova`: sai a da mesma `chave` e, passando do maximo, a mais antiga sem Desfazer (se todas
  *  tiverem, nenhuma sai). */
-export function empilhar(pilha: NaPilha[], nova: NaPilha): NaPilha[] {
+export function empilhar<M extends Mensagem>(pilha: M[], nova: M): M[] {
   const lista = [...(nova.chave ? pilha.filter(m => m.chave !== nova.chave) : pilha), nova];
   while (lista.length > MAXIMO_NA_PILHA) {
     const i = lista.findIndex(m => !m.desfazer && m !== nova);
@@ -86,7 +91,7 @@ function janelaDeCima(): HTMLElement | null {
 export function ProvedorMensagens({ acimaDoRodape, children }: { acimaDoRodape?: boolean; children: ReactNode }) {
   const [pilha, setPilha] = useState<NaPilha[]>([]);
   const seq = useRef(0);
-  const mostrar = useCallback<Mostrar>(m => { seq.current += 1; const nova = { ...m, id: seq.current }; setPilha(p => empilhar(p, nova)); }, []);
+  const mostrar = useCallback<Mostrar>(m => { seq.current += 1; const nova = { ...m, id: seq.current, em: Date.now() }; setPilha(p => empilhar(p, nova)); }, []);
   const sair = useCallback((id: number) => setPilha(p => p.filter(m => m.id !== id)), []);
 
   // UM no' de pilha, criado uma vez e so' movido: a regiao viva continua a mesma (o leitor de tela anuncia o que entra
@@ -98,19 +103,54 @@ export function ProvedorMensagens({ acimaDoRodape, children }: { acimaDoRodape?:
   });
   useLayoutEffect(() => { no.className = `k-toast-pilha${acimaDoRodape ? " k-toast-pilha--acima-do-rodape" : ""}`; }, [no, acimaDoRodape]);
   useLayoutEffect(() => {
+    let conhecidas = new Set<Element>(document.querySelectorAll("dialog[open]"));
+    let acompanhada: Element | null = null;
+    // no canto, a pilha pode cair sobre o rodape da janela, onde esta' o botao principal: ai' ela sobe para cima dele
+    const assentar = () => {
+      no.style.bottom = "";
+      const pe = acompanhada?.querySelector(".k-janela__pe")?.getBoundingClientRect();
+      const p = no.getBoundingClientRect();
+      if (pe && p.height > 0 && p.left < pe.right && p.right > pe.left && p.top < pe.bottom && p.bottom > pe.top) {
+        no.style.bottom = `${window.innerHeight - pe.top + VAO_DO_RODAPE}px`;
+      }
+    };
+    const observador = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(assentar);
+    const acompanhar = (janela: Element | null) => {
+      if (janela !== acompanhada) {
+        for (const ev of ["animationend", "transitionend"]) {      // a janela entra crescendo: a medida certa e' a do fim
+          acompanhada?.removeEventListener(ev, assentar);
+          janela?.addEventListener(ev, assentar);
+        }
+        observador?.disconnect();
+        acompanhada = janela;
+        if (janela) { observador?.observe(no); observador?.observe(janela); }
+      }
+      assentar();
+    };
     const levar = () => {
       const janela = janelaDeCima();
+      if (janela && !conhecidas.has(janela)) {
+        const agora = Date.now();
+        setPilha(p => p.filter(m => m.desfazer || m.acao || m.permanente || m.tom === "alerta" || agora - m.em < ACABOU_DE_NASCER));
+      }
+      conhecidas = new Set(document.querySelectorAll("dialog[open]"));
       const destino = janela ?? document.querySelector<HTMLElement>(".k-casca") ?? document.body;
       const comPopover = typeof no.showPopover === "function";
       if (comPopover && no.hasAttribute("popover")) { try { no.hidePopover(); } catch { /* ja' escondida */ } }
       if (no.parentElement !== destino) mover(no, destino);
-      if (!comPopover) return;
       // de novo a cada janela: o popover mostrado depois do showModal fica acima dele na camada de cima
-      if (janela) { no.setAttribute("popover", "manual"); no.showPopover(); } else no.removeAttribute("popover");
+      if (comPopover) { if (janela) { no.setAttribute("popover", "manual"); no.showPopover(); } else no.removeAttribute("popover"); }
+      acompanhar(janela);
     };
     levar();
     document.addEventListener(EVENTO_JANELA, levar);
-    return () => { document.removeEventListener(EVENTO_JANELA, levar); no.remove(); };
+    window.addEventListener("resize", assentar);
+    return () => {
+      acompanhar(null);
+      window.removeEventListener("resize", assentar);
+      document.removeEventListener(EVENTO_JANELA, levar);
+      no.remove();
+    };
   }, [no]);
 
   return (

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiErro, LIMITE_SIGA, mensagemDeErro } from "./api";
+import { guardandoOFoco } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { nomeDaObra, type ObraLista } from "./listaObras";
-import { AnuncioCarga, Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada } from "./pecasKit";
+import { AnuncioCarga, Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada, TentarNovamente } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import {
   buscaDosFiltros, CATEGORIAS, codigoDoLink, diasUteis, ehNumeroDeProcesso, filtrosDaBusca, filtrosDoPainel, guardarBuscaDaLista, jaAcompanhado, naoLidoPorExtenso, naSituacao,
@@ -569,14 +570,15 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
     </div>
   );
 
+  const tentarDeNovo = <TentarNovamente tentando={tentando} icone={<Icone nome="atualizar" tam={16} />}
+    aoTentar={() => { setTentando(true); void carregar().finally(() => setTentando(false)); }} />;
+
   if (!dados) {
     if (erro) {
       // `aviso--falha`: a marca (sem estilo) que a prova usa para separar a falha de leitura do aviso de estado
       return <>{cabeca()}<div className="k-pilha aviso--falha">
         <Aviso tom="ruim" titulo={`Não foi possível ler os processos do SIGA: ${erro}.`} papel="alert"
-          acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-busy={tentando || undefined}
-            onClick={() => { setTentando(true); void carregar().finally(() => setTentando(false)); }}>
-            {tentando ? <Girador className="k-icone--16" /> : <Icone nome="atualizar" tam={16} />}Tentar novamente</button>}>
+          acoes={tentarDeNovo}>
           Os números e a lista aparecem quando a leitura for concluída.
         </Aviso>
       </div></>;
@@ -676,7 +678,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
       )}
       {falhaAtualizar && lidaEm && (
         <Aviso tom="alerta" titulo={`Não foi possível atualizar às ${falhaAtualizar.hora}: ${falhaAtualizar.motivo}.`} papel="alert"
-          acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => void carregar()}><Icone nome="atualizar" tam={16} />Tentar novamente</button>}>
+          acoes={tentarDeNovo}>
           A lista exibida é das {fmtHora(lidaEm)}{dados.lido_em ? ` e mostra a leitura automática das ${fmtHora(dados.lido_em)}` : ""}.
         </Aviso>
       )}
@@ -726,7 +728,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
     fora = vivos.filter(p => p.contrato_id === null && (!filtros.categoria || p.categoria === filtros.categoria)
       && passaNosFiltros(p, { ...filtros, contratantes: [], obra: null }, texto, unidades, robo)).length;
   }
-  const botaoLimpar = <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={limpar}>Limpar filtros</button>;
+  const botaoLimpar = <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>;
   const nomeCategoria = filtros.categoria ? CATEGORIAS.find(c => c.categoria === filtros.categoria)?.rotulo : undefined;
 
   let corpo: ReactNode;
@@ -740,7 +742,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
       botoes = <>{!encAberto && <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-controls="sg-enc" onClick={() => setEncAberto(true)}>Ver os encerrados ({encVis.length})</button>}{alemDaCategoria && botaoLimpar}</>;
     } else if (alemDaCategoria) {
       msg = "Nenhum processo com esses filtros.";
-      botoes = <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={limpar}>Limpar filtros</button>;
+      botoes = <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>;
     } else msg = `Nenhum processo em andamento${emCat}.`;
     corpo = (
       <tbody><tr className="k-tabela__vazia"><td colSpan={COLUNAS}>

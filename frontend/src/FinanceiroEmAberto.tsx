@@ -7,7 +7,7 @@ import {
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { seloDaRevisao, textoDoTempo } from "./parada";
-import { AnuncioCarga, Aviso, DicaIcone, Esqueleto, NumeroQueConta, Seletor, Selo, Vazio } from "./pecasKit";
+import { AnuncioCarga, Aviso, cliqueNaLinha, DicaIcone, Esqueleto, NumeroQueConta, Seletor, Selo, Vazio } from "./pecasKit";
 import { buscaDaOrdem, CabecaOrdenavel, ordemDaBusca, ordenarPor, useDeslize, type Chave, type OrdemColuna } from "./ordenacao";
 import { trocarBusca, type Busca, type Ir, type Rota } from "./rota";
 import { fmtDataPura, fmtDiaNoAno } from "./tempo";
@@ -204,7 +204,7 @@ function TabelaNotas({ grupos, ir, perfil, hoje, busca }: { grupos: GrupoEmAbert
           const aberto = !fechados[chave];
           return [
             <tbody key={`${chave}-cab`}>
-              <tr className="k-tabela__grupo k-tabela__grupo--abre">
+              <tr className="k-tabela__grupo k-tabela__grupo--abre" onClick={cliqueNaLinha}>
                 <th scope="rowgroup" colSpan={4}>
                   <button className="k-tabela__grupo-botao" type="button" aria-expanded={aberto}
                     onClick={() => setFechados(f => ({ ...f, [chave]: aberto }))}>
@@ -253,7 +253,7 @@ function TempoSemMovimento({ l, hoje }: { l: LinhaEmAberto; hoje: string }) {
 function LinhaNota({ l, ir, perfil, hoje }: { l: LinhaEmAberto; ir: Ir; perfil: string; hoje: string }) {
   const proc = textoDoProcesso(l.processo);
   return (
-    <tr className="k-tabela__linha k-tabela__linha--clicavel fin-linha" data-deslize={`${l.medicao_id}-${l.nota_id ?? "s"}`}>
+    <tr className="k-tabela__linha k-tabela__linha--clicavel fin-linha" onClick={cliqueNaLinha} data-deslize={`${l.medicao_id}-${l.nota_id ?? "s"}`}>
       <th scope="row" className="k-tabela__principal">
         <Link className="k-tabela__titulo k-tabela__alvo" para={paraMedicao(l)} secao="passo-6" ir={ir}><NomeDaObra o={l} /></Link>
         <span className="k-tabela__sub">{nomeDaMedicao({ numero: l.medicao_numero, tipo: l.tipo })} · competência {mesAno(l.competencia)}</span>
@@ -338,7 +338,7 @@ function APartesDoRecorte({ a, grupos, perfil, ir, anoInicial }: { a: APartes; g
               <tbody>{sm.map(x => <LinhaSolta key={x.nota_id} x={x} par={pares.find(p => p.nota_id === x.nota_id)} perfil={perfil} ir={ir} />)}</tbody>
               <tfoot className="k-tabela__pe">
                 <tr>
-                  <th scope="row" colSpan={3}>Subtotal</th>
+                  <th scope="row" colSpan={3}><span className="k-tabela__preso">Subtotal</span></th>
                   <td className="k-tabela__num">{brl(a.notas_sem_medicao_centavos)}</td>
                   {!diretoria && <td />}
                 </tr>
@@ -363,7 +363,7 @@ function APartesDoRecorte({ a, grupos, perfil, ir, anoInicial }: { a: APartes; g
               </thead>
               <tbody>
                 {a.anteriores.map(l => (
-                  <tr key={`${l.medicao_id}-${l.nota_id ?? "s"}`} className="k-tabela__linha k-tabela__linha--clicavel fin-linha">
+                  <tr key={`${l.medicao_id}-${l.nota_id ?? "s"}`} className="k-tabela__linha k-tabela__linha--clicavel fin-linha" onClick={cliqueNaLinha}>
                     <th scope="row" className="k-tabela__principal">
                       <Link className="k-tabela__titulo k-tabela__alvo" para={paraMedicao(l)} secao="passo-6" ir={ir}><NomeDaObra o={l} /></Link>
                       <span className="k-tabela__sub">{nomeDaMedicao({ numero: l.medicao_numero, tipo: l.tipo })} · competência {mesAno(l.competencia)}</span>
@@ -378,7 +378,7 @@ function APartesDoRecorte({ a, grupos, perfil, ir, anoInicial }: { a: APartes; g
                 ))}
               </tbody>
               <tfoot className="k-tabela__pe">
-                <tr><th scope="row" colSpan={3}>Subtotal</th><td className="k-tabela__num">{brl(a.anteriores_centavos)}</td><td className="fin-ir" /></tr>
+                <tr><th scope="row" colSpan={3}><span className="k-tabela__preso">Subtotal</span></th><td className="k-tabela__num">{brl(a.anteriores_centavos)}</td><td className="fin-ir" /></tr>
               </tfoot>
             </table>
           </div>

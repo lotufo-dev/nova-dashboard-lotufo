@@ -39,7 +39,7 @@ const valores = (busca: Busca, f: string) => (busca[f] ?? "").split(SEPARADOR).f
 const dataLonga = (d: string) => fmtDataPura(d);
 
 export default function LicitacoesTodas({ pagina, vista, busca }: { pagina: DaPagina; vista: VistaTodas; busca: Busca }) {
-  const { dados, erro, tentar } = useLicitacoes<RespostaTodas>(pedidoDeTodas(vista, busca));
+  const { dados, erro, lendo, velhos, tentar } = useLicitacoes<RespostaTodas>(pedidoDeTodas(vista, busca));
   const decisoes = useDecisoes(tentar);
   const [pag, setPag] = useState(1);
   const [analise, setAnalise] = useState<LinhaDeTodas | null>(null);
@@ -60,14 +60,15 @@ export default function LicitacoesTodas({ pagina, vista, busca }: { pagina: DaPa
 
   if (!dados || dados.vista !== vista) {
     return erro
-      ? <Falha variante="corpo" titulo="Não foi possível ler as licitações." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>
+      ? <Falha variante="corpo" titulo="Não foi possível ler as licitações." aoTentar={() => void tentar()} tentando={lendo}>{comPontoFinal(erro)}</Falha>
       : <section className="k-cartao"><Carregando rotulo="Carregando as licitações…" /></section>;
   }
 
   const pode = dados.pode_decidir;
   const n = dados.linhas.length;
   const filtrou = temFiltro(busca);
-  const conta = filtrou ? `${n.toLocaleString("pt-BR")} de ${dados.total.toLocaleString("pt-BR")} licitações` : `${dados.total.toLocaleString("pt-BR")} licitações`;
+  // o filtro mudou e a resposta dele nao chegou: a lista na tela e' a de antes, e a conta nao fala por ela
+  const conta = velhos ? (lendo ? "Lendo…" : "") : filtrou ? `${n.toLocaleString("pt-BR")} de ${dados.total.toLocaleString("pt-BR")} licitações` : `${dados.total.toLocaleString("pt-BR")} licitações`;
   const grupos = dados.filtros.filter(f => f.opcoes.length > 0).map(f => ({
     titulo: f.rotulo,
     opcoes: f.opcoes.map(o => ({ valor: o.valor, texto: o.rotulo, contagem: o.n })),
@@ -153,7 +154,8 @@ export default function LicitacoesTodas({ pagina, vista, busca }: { pagina: DaPa
   );
 
   let corpo;
-  if (n === 0) {
+  if (n === 0 && velhos && lendo) corpo = <Carregando rotulo="Lendo as licitações…" />;
+  else if (n === 0) {
     corpo = dados.total === 0
       ? <Vazio>{vista === "grande-vulto" ? "Nenhuma licitação de grande vulto nesta leitura." : "Nenhuma licitação nesta leitura."}</Vazio>
       : <Vazio tipo="filtro" aoLimparFiltros={() => { limpar(); trocarBusca({ q: null }); }}>Nenhuma licitação com esses filtros.</Vazio>;
@@ -161,7 +163,7 @@ export default function LicitacoesTodas({ pagina, vista, busca }: { pagina: DaPa
     corpo = (
       <>
         <div className="k-cartao__rolagem">
-          <table ref={deslize} className="k-tabela k-tabela--blocos">
+          <table ref={deslize} className="k-tabela k-tabela--blocos" data-estado={velhos ? "relendo" : undefined} aria-busy={(velhos && lendo) || undefined}>
             <thead className="k-tabela__cabeca"><tr>
               {cabeca("padrao", "Nota", true)}<th scope="col">Licitação</th><th scope="col">Tipo de obra</th><th scope="col">Local</th>
               {cabeca("valor", "Valor", true)}{cabeca("prazo", "Sessão", false)}<th scope="col" className="k-tabela__acao">Decisão</th>
@@ -209,7 +211,7 @@ export default function LicitacoesTodas({ pagina, vista, busca }: { pagina: DaPa
 
   return (
     <>
-      {erro && <Falha titulo="Não foi possível atualizar as licitações." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>}
+      {erro && <Falha titulo="Não foi possível atualizar as licitações." aoTentar={() => void tentar()} tentando={lendo}>{comPontoFinal(erro)}</Falha>}
       {decisoes.falha && !dados.linhas.some(l => l.id === decisoes.falha?.id) && <Falha titulo={`${decisoes.falha.nome}:`}>{comPontoFinal(decisoes.falha.texto)}</Falha>}
       <section className="k-cartao k-cartao--sem-recuo" aria-labelledby="lc-t-todas">
         <header className="k-cartao__cabeca">

@@ -443,6 +443,23 @@ describe("MaisAcoes", () => {
     expect(menu.style.bottom).toBe("48px");    // 40 de baixo + 8 de vao
   });
 
+  it("a lista que passaria da beira da tela é presa dentro dela, dos dois lados", () => {
+    const caixa = (left: number) => ({ top: 100, bottom: 136, left, right: left + 36, width: 36, height: 36, x: left, y: 100, toJSON() {} }) as DOMRect;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(260);
+    render(<><MaisAcoes soIcone rotulo="Exportar" itens={[{ rotulo: "Exportar CSV", aoEscolher: () => {} }]} />
+      <MaisAcoes soIcone esquerda rotulo="Ações" itens={[{ rotulo: "Redefinir senha", aoEscolher: () => {} }]} /></>);
+    vi.spyOn(screen.getByRole("button", { name: "Exportar" }), "getBoundingClientRect").mockReturnValue(caixa(16));
+    vi.spyOn(screen.getByRole("button", { name: "Ações" }), "getBoundingClientRect").mockReturnValue(caixa(vw - 60));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar" }));
+    const exportar = screen.getByRole("menu", { name: "Exportar" });
+    expect([exportar.style.left, exportar.style.right]).toEqual(["12px", "auto"]);
+    fireEvent.keyDown(exportar, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Ações" }));
+    expect(screen.getByRole("menu", { name: "Ações" }).style.left).toBe(`${vw - 12 - 260}px`);
+    vi.restoreAllMocks();
+  });
+
   it("numa tabela dentro de uma Janela, a lista é medida pela caixa da janela (o fixed fica preso a ela)", () => {
     render(<Janela titulo="T" aoFechar={() => {}}>
       <Tabela rotulo="Itens" colunas={[{ rotulo: "Item" }, { rotulo: "Ações", soLeitor: true }]}>

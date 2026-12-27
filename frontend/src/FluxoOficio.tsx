@@ -11,6 +11,7 @@ import { fmtCompetencia, fmtDataPura, fmtHora } from "./tempo";
 import Pendencias from "./Pendencias";
 import PleitoPrevisao from "./PleitoPrevisao";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
+import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
 import { Botao } from "./medicaoKit";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { Aviso, CabecaCartao, Campo, Janela, Selo } from "./pecasKit";
@@ -207,22 +208,33 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   /** O estado do botao de um ato: gira se e' ele que age, espera desligado se e' outro. */
   const botaoDe = (qual: Ato) => ({ ocupado: ato === qual, disabled: ocupado && ato !== qual });
 
+  const oficio = `ofício${p.numero_oficio ? ` ${p.numero_oficio}` : ""}`;
   const naPagina = useRef(false);
   useEffect(() => { naPagina.current = true; return () => { naPagina.current = false; }; }, []);
 
   async function agir(qual: Ato, f: () => Promise<unknown>) {
-    setAto(qual); setRecusada(null);
+    setAto(qual); setRecusada(null); setSemVolta(null);
     try { await f(); } catch (e) {
       const motivo = mensagem(e);
       setRecusada({ ato: qual, motivo, reserva: envioReservado(e) ? e.corpo : null });
       // quem ja' saiu da pagina le na mensagem: o silencio seria entendido como feito
       if (!naPagina.current && ATOS[qual]) {
-        const oficio = `ofício${p.numero_oficio ? ` ${p.numero_oficio}` : ""}`;
         avisar({ titulo: motivo === ENVIO_SEM_RESPOSTA ? `Envio do ${oficio} sem confirmação` : `Não foi possível ${ATOS[qual]} ${oficio}`,
           texto: comPontoFinal(motivo), tom: "alerta", permanente: true });
       }
     } finally { setAto(null); }
   }
+  const [semVolta, setSemVolta] = useState<{ frase: string; tentar: TentarDesfazer | null } | null>(null);
+  const devolverAnexo = (id: number, nome: string, ate: number) => {
+    setRecusada(null); setSemVolta(null);
+    return desfazerRegistro({
+      oQue: "a remoção do anexo", ate, onde: `${nome}, no ${oficio}`, medicaoId: null, mostrar: avisar, feito: { titulo: "Anexo de volta.", texto: nome },
+      pedir: () => api(`/api/pleitos/${p.id}/anexos/${id}/desfazer-remocao`, { method: "POST" }),
+      jaDesfeito: async () => (await api<Pleito>(`/api/pleitos/${p.id}`)).anexos.some(a => a.id === id),
+      aoFalhar: (frase, tentar) => { setSemVolta({ frase, tentar: tentar ?? null }); return naPagina.current; },
+      aoDesfazer: () => { setSemVolta(null); aoMudar(); return naPagina.current; },
+    });
+  };
   // a recusa fica junto do ato recusado: no alto do cartao, ficava fora da vista de quem clicou embaixo
   const recusa = (qual: Ato | "assinado") => recusada?.ato === qual && (
     <>
@@ -325,17 +337,14 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                   aoRemover={(id, nome) => void agir("anexos", async () => {
                     // #1046: remove no primeiro clique; o Desfazer (15 s) devolve o anexo, e a recusa aparece no cartao
                     await api(`/api/pleitos/${p.id}/anexos/${id}/remover`, { method: "POST" });
-                    avisar({ titulo: "Anexo removido.", texto: nome, prazoAbsoluto: prazoDoDesfazer(),
-                      desfazer: () => void agir("anexos", async () => {
-                        await api(`/api/pleitos/${p.id}/anexos/${id}/desfazer-remocao`, { method: "POST" });
-                        avisar({ titulo: "Anexo de volta.", texto: nome });
-                        aoMudar();
-                      }) });
+                    const ate = prazoDoDesfazer();
+                    avisar({ titulo: "Anexo removido.", texto: nome, prazoAbsoluto: ate, desfazer: () => void devolverAnexo(id, nome, ate) });
                     aoMudar();
                   })} />
               </div>
               <FichaDoEnvio envio={peca} aoTentar={f => anexarPeca(tipoDaPeca, f)} />
               {recusa("anexos")}
+              {semVolta && <RecusaDoDesfazer frase={semVolta.frase} tentar={semVolta.tentar} />}
             </div>
           )}
 

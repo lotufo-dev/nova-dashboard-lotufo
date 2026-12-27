@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { EtapaMes, LinhaDoMes, Mes, SigaDaLinha } from "./listaMedicoes";
@@ -125,6 +125,8 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Competência anterior: outubro de 2026" })); });
     expect(busca()).toEqual({ competencia: "2026-10" });
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Voltar para a competência atual" })); });
+    // o botao some: quem usa o teclado continua no titulo da competencia
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("H2"));
     expect(busca()).toEqual({});
   });
 

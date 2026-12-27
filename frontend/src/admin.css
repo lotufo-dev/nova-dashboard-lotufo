@@ -111,3 +111,6 @@
   .k-cartao__linha.ad-fora-celular, .k-cartao__acoes.ad-fora-celular { display: none; }
   .ad-so-celular .k-filtros__painel .k-campo { width: 100%; }
 }
+
+/* a falha do "Carregar mais", na largura do rodape, embaixo do botao */
+.ad-pe-falha { flex: 1 1 100%; min-width: 0; }

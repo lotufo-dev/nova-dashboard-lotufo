@@ -38,6 +38,48 @@ describe("celular", () => {
     expect(blocoMedia(medicoesCss, 767)).toMatch(/\.med-siga, \.med-siga \.k-parada\s*\{[^}]*align-items:\s*flex-start/);
   });
 
+  it("coluna presa: a faixa do grupo, que ocupa várias colunas, não fica presa por cima do total; só o nome dela", () => {
+    const kitCss = ler("kit.css");
+    expect(kitCss).toMatch(/\.k-tabela--coluna-presa > \* > tr > :first-child\[colspan\]\s*\{[^}]*position:\s*static/);
+    expect(kitCss).toMatch(/:first-child\[colspan\]\) > :is\([^)]*\.k-tabela__grupo-botao[^)]*\)\s*\{[^}]*position:\s*sticky/);
+  });
+
+  it("passos da medição em mais de uma fileira: a marca que desliza sai e o fio azul volta ao passo aberto", () => {
+    const estreita = blocoMedia(ler("medicao.css"), 767);
+    expect(estreita).toMatch(/\.k-passos__lista\[data-marca\]::after\s*\{[^}]*content:\s*none/);
+    expect(estreita).toMatch(/\.k-passos__lista\[data-marca\] \.k-passos__aba\[aria-selected="true"\]\s*\{[^}]*border-bottom-color:\s*var\(--ta-marca\)/);
+  });
+
+  it("números: três colunas só quando o valor de nove dígitos cabe na caixa (zoom de 200% num notebook)", () => {
+    // as regras de container do kit que valem numa fileira de `n` numeros com dinheiro, com `largura` px
+    const regras = [...ler("kit.css").matchAll(/@container k-numeros \(min-width: ([\d.]+)px\)(?: and \(max-width: ([\d.]+)px\))? \{ ([^\n]*) \}\n/g)]
+      .map(([, de, ate, regra]) => ({ de: Number(de), ate: ate ? Number(ate) : Infinity, regra }));
+    const arranjo = (n: number, largura: number) => {
+      const valem = regras.filter(r => largura >= r.de && largura <= r.ate && r.regra.split("{")[0].includes(`.k-numeros--${n}`));
+      const colunas = Number(valem.map(r => r.regra.match(/--k-numeros-colunas: (\d)/)?.[1]).filter(Boolean).at(-1) ?? 1);
+      return { colunas, letra: valem.some(r => /\.k-numero__valor \{ font-size: var\(--ta-texto-20\)/.test(r.regra)) ? 20 : 24 };
+    };
+    // "R$ 109.550.000,36" em 24 px ocupa 211 px, mais 24 de recuo; a vizinha cobre o que passa da celula
+    const cabe = (n: number, largura: number) => { const { colunas, letra } = arranjo(n, largura); return (largura - (colunas - 1)) / colunas >= 211 * letra / 24 + 24; };
+    // a letra menor vale para o dinheiro em qualquer peca (a Inicio escreve o valor sem .k-moeda), menos na contagem com icone
+    expect(regras.find(r => r.regra.includes("--ta-texto-20"))!.regra).toMatch(/^\.k-numeros--3:not\(\.k-numeros--soltos, \.k-numeros--em-linha\) \.k-numero__valor \{/);
+    // o passo Pagamento da medicao: 659 px de fileira a 1366 e 708 a 1440, com os tres lado a lado
+    expect(arranjo(3, 659)).toEqual({ colunas: 3, letra: 20 });
+    expect(arranjo(3, 708)).toEqual({ colunas: 3, letra: 24 });
+    for (let largura = 640; largura <= 900; largura += 1) {
+      expect(arranjo(3, largura).colunas, `3 a ${largura}`).toBe(3);
+      expect(cabe(3, largura), `3 a ${largura}`).toBe(true);
+    }
+    for (const n of [5, 6]) for (let largura = 640; largura <= 900; largura += 1) if (arranjo(n, largura).colunas === 3) expect(cabe(n, largura), `${n} a ${largura}`).toBe(true);
+    for (const n of [5, 6]) expect(arranjo(n, 720).colunas).toBe(3);
+  });
+
+  it("Avisos: a coluna da ação cresce com o texto, em vez de cortar na borda do cartão", () => {
+    // a largura fixa (100 px) com o texto numa linha so' deixava "Cobrar o apostilamento" passar da borda
+    const linha = ler("avisosPagina.css").match(/\.avs-linha\s*\{[^}]*\}/)![0];
+    expect(linha).toMatch(/grid-template-columns:[^;]*minmax\(calc\(var\(--alvo-minimo\) \* 2\.5\), max-content\)/);
+  });
+
   it("Medição (#925): a faixa quebra a linha, o lado desce para baixo do passo e as abas dos passos viram grade", () => {
     // a pagina da medicao no kit: a faixa do alto (passo, totais e o menu das excecoes) quebra em vez de alargar; a
     // grade 8 + 4 so' a partir de 1280 px (abaixo disso o Resumo e a Linha do tempo descem para baixo do passo)

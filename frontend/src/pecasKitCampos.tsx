@@ -1,6 +1,6 @@
 import {
   cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState,
-  type DragEvent, type FocusEvent, type KeyboardEvent, type ReactElement, type ReactNode,
+  type DragEvent, type FocusEvent, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject,
 } from "react";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { useMarcaDeslizante } from "./movimentoQueOrienta";
@@ -154,6 +154,40 @@ export function Procura({ valor, aoMudar, rotulo, espera, largo, menu, desligado
 
 // -------------------------------------------------------------------------------------- lista que abre (uso interno)
 
+const BEIRA = 12;      // o quanto a lista solta fica longe da beira da tela, no minimo
+
+/** Os limites da lista solta: a tela ou, dentro de uma .k-janela, a caixa da janela. */
+export function limitesDaLista(el: Element) {
+  const tela = { top: 0, left: 0, bottom: window.innerHeight, right: document.documentElement.clientWidth || window.innerWidth };
+  return el.closest(".k-janela")?.getBoundingClientRect() ?? tela;
+}
+
+/** O lado esquerdo da lista de `largo` px que abriria em `esquerda`, preso entre os limites: nenhuma opcao fora da tela. */
+export const dentroDosLimites = (esquerda: number, largo: number, b: { left: number; right: number }) =>
+  Math.max(b.left + BEIRA, Math.min(esquerda, b.right - BEIRA - largo));
+
+/** A lista ou o painel `solta` abre do lado que a folha manda, a partir da `raiz`; se passar da beira da tela (o gatilho
+ *  perto dela, o celular, o zoom), e' preso dentro. Aberta, mede de novo a cada desenho: marcar uma opcao muda o texto do
+ *  gatilho, e ele cresce ou cai de linha. A folha presa ao pe' da tela (position: fixed) fica como esta'. */
+export function usePresoNaTela(aberto: boolean, raiz: RefObject<HTMLElement>, solta: RefObject<HTMLElement>) {
+  useLayoutEffect(() => {
+    if (!aberto) return;
+    const prender = () => {
+      const l = solta.current;
+      const r = raiz.current?.getBoundingClientRect();
+      if (!l || !r) return;
+      l.style.left = l.style.right = "";
+      if (getComputedStyle(l).position === "fixed") return;
+      const esquerda = r.left + l.offsetLeft;      // offsetLeft: sem a escala da entrada
+      const preso = dentroDosLimites(esquerda, l.offsetWidth, limitesDaLista(l));
+      if (Math.abs(preso - esquerda) >= 1) { l.style.left = `${preso - r.left}px`; l.style.right = "auto"; }
+    };
+    prender();
+    window.addEventListener("resize", prender);
+    return () => window.removeEventListener("resize", prender);
+  });
+}
+
 /** Abre, fecha no clique fora e no Esc (que devolve o foco ao gatilho). */
 function useAbreFecha<G extends HTMLElement>() {
   const [aberto, setAberto] = useState(false);
@@ -170,10 +204,11 @@ function useAbreFecha<G extends HTMLElement>() {
     // o Esc fecha a lista e nao a Janela em volta (o "cancel" da <dialog> vem do keydown)
     if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); fechar(); }
   };
-  // o foco que sai para outro controle (Tab) fecha sem puxar o foco de volta; o clique fora e' do mousedown
+  // o foco que sai para outro controle (Tab) fecha sem puxar o foco de volta; o clique fora e' do mousedown. O clique
+  // no nome de uma opcao leva o foco para a area em volta que aceita foco (o <main> da moldura): isso nao e' sair
   const noFoco = (ev: FocusEvent) => {
     const para = ev.relatedTarget as Node | null;
-    if (aberto && para && !raiz.current?.contains(para)) setAberto(false);
+    if (aberto && para && !raiz.current?.contains(para) && !para.contains(raiz.current)) setAberto(false);
   };
   return { aberto, setAberto, raiz, gatilho, fechar, noEsc, noFoco };
 }
@@ -216,6 +251,8 @@ export function Seletor({
     const l = opcoesDom();
     (l.find(el => el.getAttribute("aria-selected") === "true") ?? (busca ? lista.current?.querySelector<HTMLElement>(".k-procura__campo") : null) ?? l[0])?.focus();
   }, [aberto]);   // o foco entra na lista so' ao abrir
+
+  usePresoNaTela(aberto, raiz, lista);
 
   const escolher = (v: string) => {
     if (multiplo) aoMudar(escolhidos.includes(v) ? escolhidos.filter(x => x !== v) : [...escolhidos, v]);
@@ -270,7 +307,7 @@ export function Seletor({
           <div className="k-seletor__pe">
             <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno"
               onClick={() => aoMudar(opcoes.filter(o => !o.desligado).map(o => o.valor))}>Marcar todas</button>
-            <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" disabled={!escolhidos.length} onClick={() => aoMudar([])}>Limpar</button>
+            <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" disabled={!escolhidos.length} onClick={() => { aoMudar([]); opcoesDom()[0]?.focus(); }}>Limpar</button>
           </div>
         )}
       </div>
@@ -359,11 +396,13 @@ export function Filtros({ grupos, aoLimpar, esquerda, rotulo = "Filtros", extra 
   const id = useId();
   const { aberto, setAberto, raiz, gatilho, fechar, noEsc, noFoco } = useAbreFecha<HTMLButtonElement>();
   const painel = useRef<HTMLDivElement>(null);
+  usePresoNaTela(aberto, raiz, painel);
   const ligados = grupos.reduce((n, g) => n + g.marcados.length, 0);
-  useLayoutEffect(() => {
-    // a primeira caixa (o ✕ do topo so' aparece no celular), ou o primeiro botao do pe'
-    if (aberto) (painel.current?.querySelector<HTMLElement>("input:not([disabled])") ?? painel.current?.querySelector<HTMLElement>(".k-filtros__pe button:not([disabled])"))?.focus();
-  }, [aberto]);
+  // a primeira caixa (o ✕ do topo so' aparece no celular), ou o primeiro botao do pe'; tambem depois de limpar, que
+  // desliga o botao em uso
+  const focarPrimeiro = () => (painel.current?.querySelector<HTMLElement>("input:not([disabled])")
+    ?? painel.current?.querySelector<HTMLElement>(".k-filtros__pe button:not([disabled])"))?.focus();
+  useLayoutEffect(() => { if (aberto) focarPrimeiro(); }, [aberto]);
   return (
     <div className="k-filtros" ref={raiz} onBlur={noFoco}>
       <button ref={gatilho} type="button" className="k-botao k-botao--contorno" aria-haspopup="dialog" aria-expanded={aberto}
@@ -394,7 +433,7 @@ export function Filtros({ grupos, aoLimpar, esquerda, rotulo = "Filtros", extra 
         ))}
         {extra}
         <div className="k-filtros__pe">
-          <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" disabled={!ligados} onClick={aoLimpar}>Limpar filtros</button>
+          <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" disabled={!ligados} onClick={() => { aoLimpar(); focarPrimeiro(); }}>Limpar filtros</button>
           <span className="k-texto-fraco">{ligados === 1 ? "1 ligado" : `${ligados} ligados`}</span>
         </div>
       </div>

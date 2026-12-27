@@ -414,6 +414,41 @@ describe("Administração > Conferência com o RM", () => {
     expect(await screen.findByText("Fila antiga arquivada.")).toBeTruthy();
   });
 
+  it("Arquivar que falha: a janela continua aberta, com o motivo dentro dela", async () => {
+    const detectadas = [{ ...OBRA, id: 1, numero: 1, tipo: "execucao", competencia: "2024-05", valor_centavos: 1000, detectada_em: "2026-01-10 10:00:00" }];
+    servir({ "/api/admin/conferencia": conferencia({ fila_antiga: { arquivada: null, detectadas, notas: 0 } }),
+             "/api/admin/fila-antiga/arquivar": () => { throw new ApiErro(0, "Sem conexão com o servidor."); } });
+    abrir("conferencia", { grupo: "detectadas" });
+    fireEvent.click(await screen.findByRole("button", { name: "Arquivar a fila antiga" }));
+    await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Arquivar a fila" })); });
+    expect(within(screen.getByRole("dialog", { name: "Arquivar a fila antiga?" })).getByRole("alert").textContent).toContain("Sem conexão com o servidor.");
+  });
+
+  it("Carregar mais que falha: o motivo fica no rodapé, embaixo do botão, que gira enquanto carrega", async () => {
+    const vinc = { ...OBRA, id: 9, medicao_id: 70, desfeita_em: "2026-12-01 10:00:00", motivo_desfazer: "x", numero: "77",
+                   serie: null, titulo: "Medição 3", estado: "recebida", vinculada_agora: true };
+    let falhar: (e: Error) => void = () => {};
+    servir({
+      "/api/admin/conferencia": conferencia({ alocacoes_desfeitas: [vinc], totais: { alocacoes_desfeitas: 2 }, ha_mais: { alocacoes_desfeitas: true } }),
+      "/api/rm/reconciliacao": () => new Promise((_, nao) => { falhar = nao; }),
+    });
+    abrir("conferencia", { grupo: "vinculos" });
+    fireEvent.click(await screen.findByRole("button", { name: "Carregar mais" }));
+    const pe = screen.getByRole("button", { name: "Carregando…" }).closest<HTMLElement>(".k-cartao__pe")!;
+    await act(async () => { falhar(new ApiErro(0, "Sem conexão com o servidor.")); });
+    expect(within(pe).getByRole("alert").textContent).toContain("Sem conexão com o servidor.");
+    expect(within(pe).getByRole("button", { name: "Carregar mais" })).toBeTruthy();
+  });
+
+  it("Gerar a cópia de segurança que falha: o motivo fica no cartão da cópia", async () => {
+    servir({ "/api/admin/copia-dono": () => { throw new ApiErro(0, "Sem conexão com o servidor."); } });
+    abrir("monitoramento");
+    const botao = await screen.findByRole("button", { name: /Gerar cópia de segurança por e-mail agora/ });
+    await act(async () => { fireEvent.click(botao); });
+    expect(within(botao.closest<HTMLElement>("article")!).getByRole("alert").textContent).toContain("Sem conexão com o servidor.");
+    expect(screen.getAllByText("Sem conexão com o servidor.")).toHaveLength(1);
+  });
+
   it("os vínculos mais antigos chegam pelo Carregar mais, sem dizer se a medição tem nota hoje", async () => {
     const vinc = { ...OBRA, id: 9, medicao_id: 70, desfeita_em: "2026-12-01 10:00:00", motivo_desfazer: "nota substituída", numero: "77",
                    serie: null, titulo: "Medição 3", estado: "recebida", vinculada_agora: true };
@@ -655,6 +690,28 @@ describe("Administração > Envios", () => {
     expect(externo.textContent).toContain("registrado por Engenharia");
     fireEvent.click(within(coluna).getByRole("button", { name: /Externo/ }));
     expect(new URLSearchParams(window.location.search).get("meio")).toBe("externo");
+  });
+
+  it("Limpar filtros pelo teclado: o botão sai e o foco fica no cartão dos envios", async () => {
+    servir({ "/api/admin/envios": resposta });
+    const { rerender } = abrir("envios", { tipo: "nota" });
+    const botao = await screen.findByRole("button", { name: "Limpar filtros" });
+    botao.focus();
+    fireEvent.click(botao);
+    rerender(<ProvedorMensagens><Admin aba="envios" busca={{}} ir={ir} eu={1} /></ProvedorMensagens>);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("region", { name: "Envios" })));
+  });
+
+  it("o painel do Filtrar que passaria da beira direita abre dentro da tela", async () => {
+    servir({ "/api/admin/envios": resposta });
+    abrir("envios");
+    const gatilho = await screen.findByRole("button", { name: /Filtrar/ });
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    vi.spyOn(gatilho.closest(".k-filtros")!, "getBoundingClientRect").mockReturnValue({ left: vw - 130, right: vw - 30, width: 100 } as DOMRect);
+    const painel = document.getElementById(gatilho.getAttribute("aria-controls")!)!;
+    vi.spyOn(painel, "offsetWidth", "get").mockReturnValue(288);
+    fireEvent.click(gatilho);
+    expect(painel.style.left).toBe(`${-12 - 288 + 130}px`);
   });
 
   it("a falha logo depois de trocar o período fica sob os filtros; sem filtro, toma a aba", async () => {

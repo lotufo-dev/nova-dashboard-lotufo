@@ -4,7 +4,8 @@ import {
   acoesPorArea, agruparSequencias, diaHora, objetoDaCorrecaoDeNota, objetoDoAcesso, rotaDoObjeto, rotuloAcao, rotuloObjeto,
   type Evento, type PaginaAuditoria,
 } from "./administracao";
-import { FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, useLeitura } from "./adminPecas";
+import { CarregarMais, FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, useLeitura } from "./adminPecas";
+import { guardandoOFoco } from "./foco";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { Aviso, Falha, Selo } from "./pecasKit";
@@ -80,7 +81,7 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
   else if (!eventos.length) {
     corpo = filtrou
       ? <div className="k-vazio"><h3 className="k-titulo-bloco">Nenhum evento com esses filtros.</h3>
-          <div className="k-vazio__acoes"><button type="button" className="k-link ad-link-botao" onClick={limpar}>Limpar filtros</button></div></div>
+          <div className="k-vazio__acoes"><button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(limpar)}>Limpar filtros</button></div></div>
       : <div className="k-vazio"><h3 className="k-titulo-bloco">Nenhum evento registrado.</h3>
           <p className="k-vazio__texto">A cadeia da auditoria começa no primeiro evento registrado.</p></div>;
   } else {
@@ -158,20 +159,18 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
               {(dados?.pessoas ?? []).map(p => <option key={p.id} value={String(p.id)}>{p.nome}</option>)}
               {dados?.tem_sistema && <option value="sistema">Sistema</option>}</>)}
             {campoData("de", "De")}{campoData("ate", "Até")}
-            {filtrou && <button type="button" className="k-link ad-link-botao" onClick={limpar}>Limpar filtros</button>}
+            {filtrou && <button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>}
           </div>
           <div className="k-cartao__linha k-filtros__resumo">
             {dados ? <span className="k-filtros__contagem"><strong>{dados.total.toLocaleString("pt-BR")}</strong> {dados.total === 1 ? "evento" : "eventos"}{filtrou ? " com esses filtros" : ""}</span>
               : <span className="k-esqueleto k-esqueleto--curto" aria-hidden="true" />}
           </div>
           {erro && dados && <div className="k-cartao__linha"><FalhaDaReleitura erro={erro} aoTentar={() => void recarregar()} tentando={lendo} /></div>}
-          {erroMais && <div className="k-cartao__linha"><Aviso tom="ruim" linha papel="alert">{erroMais}</Aviso></div>}
         </div>
         {corpo}
         {dados && eventos.length > 0 && (
           <RodapeTabela esquerda={<>Mostrando <strong>{eventos.length.toLocaleString("pt-BR")}</strong> de <strong>{dados.total.toLocaleString("pt-BR")}</strong> · sequências da mesma pessoa no mesmo minuto ficam numa linha</>}
-            botoes={haMais ? <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-busy={carregando || undefined}
-              onClick={() => { if (!carregando) void carregarMais(); }}>Carregar mais</button> : undefined} />
+            botoes={haMais ? <CarregarMais carregando={carregando} aoCarregar={() => void carregarMais()} /> : undefined} falha={erroMais} />
         )}
       </section>
     </div>

@@ -4,6 +4,7 @@ import { IconeKit } from "./iconesKit";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { FINAIS, tituloMedicao } from "./medicao";
 import { Arquivo, Botao, Campo, CampoRotulo, Grade, MensagemCampo, Recusa, Soltar, Tirar } from "./medicaoKit";
+import { recusaEm, useNaVista } from "./naVista";
 import type { Medicao } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
 import { mensagem, type Envio } from "./NotasAEnviar";
@@ -155,12 +156,17 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
   const erroDe = (c: Chave) => (tentou ? faltas[c] : undefined);
   const ids: Record<Chave, string> = { data: `${id}-data`, obs: `${id}-obs`, apesar: `${id}-apesar`, justificativa: `${id}-just` };
 
+  // o que explica o clique parado nasce embaixo da parte visivel do corpo da janela: vem para a vista, a cada clique
+  const [parou, setParou] = useState<{ campo: string } | null>(null);
+  useNaVista(parou, () => parou && document.getElementById(`${parou.campo}-erro`));
+  useNaVista(erro, () => recusaEm(document.getElementById(id)));
+
   const fechar = () => { if (parcial) aoRecarregar(); aoFechar(); };
 
   function registrar() {
     setTentou(true);
     const primeira = (Object.keys(faltas) as Chave[]).find(c => faltas[c]);
-    if (primeira) { document.getElementById(ids[primeira])?.focus(); return; }
+    if (primeira) { document.getElementById(ids[primeira])?.focus(); setParou({ campo: ids[primeira] }); return; }
     if (marcados.length === 0) { setErro("Marque o conteúdo deste envio."); return; }
     void (modoNota ? registrarNota() : registrarReprotocolo());
   }

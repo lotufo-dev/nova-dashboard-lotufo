@@ -258,6 +258,9 @@
 .k-pagina :focus-visible:where(:not(.ta-legado *)), .k-pagina [data-estado~="foco"] { outline: 2px solid var(--ta-marca); outline-offset: 2px; }
 .k-pagina :focus:not(:focus-visible) { outline: none; }
 .k-pagina [tabindex="-1"]:focus-visible, .k-pagina dialog:focus-visible { outline: none; }
+/* o lugar que guarda o foco do teclado quando o botão em uso sai da tela (foco.ts): sem contorno, a pessoa não saberia onde está */
+.k-pagina [data-foco-guardado]:focus-visible { outline: 2px solid var(--ta-marca); outline-offset: 2px; }
+.k-pagina .k-cartao[data-foco-guardado]:focus-visible { outline-offset: -2px; }   /* a caixa em volta do cartão cortaria os lados */
 .k-foco-dentro :focus-visible, .k-foco-dentro [data-estado~="foco"] { outline-offset: -2px; }
 
 /* ------------------------------------------------------------------ pilha: espaço entre blocos
@@ -1461,7 +1464,8 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
    .k-tabela__linha: a linha de dado. --sub: a sub-linha recuada sob a de cima, sem repetir o nome (medição e reajuste em
      passos diferentes).
    --clicavel: a linha inteira leva ao mesmo lugar do nome; o <a class="k-tabela__titulo k-tabela__alvo"> estica por cima da
-     linha (um link só no teclado) e o que fica em __acoes e __acima continua por cima dele. Estados: :hover /
+     linha (um link só no teclado) e o que fica em __acoes e __acima continua por cima dele. Na tabela --coluna-presa ele só
+     cobre a célula presa: a linha (e a faixa --abre) leva também onClick={cliqueNaLinha} (pecasKit.tsx). Estados: :hover /
      data-estado="passar" (fundo cinza-50, nome azul); foco no link / data-estado="foco" (fundo cinza-50 e contorno de 2 px
      por dentro).
    Situação do dado (variação, não estado; C2): --ruim (parada demais: fundo vermelho-50 e fio vermelho de 3 px na beira,
@@ -1577,15 +1581,19 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 .k-tabela--presa > .k-tabela__cabeca > tr > th { position: sticky; top: 0; z-index: 2; }
 .k-tabela--coluna-presa > * > tr > :first-child { position: sticky; left: 0; z-index: 1; }
 .k-tabela--coluna-presa.k-tabela--presa > .k-tabela__cabeca > tr > :first-child { z-index: 3; }
+/* a primeira célula que ocupa várias colunas (a faixa do grupo, o Subtotal do pé) não é a coluna presa: rolando de lado ela
+   taparia o valor ao lado. Nela só o nome (.k-tabela__preso no pé) fica preso. */
+.k-tabela--coluna-presa > * > tr > :first-child[colspan] { position: static; }
+:where(.k-tabela--coluna-presa > * > tr > :first-child[colspan]) > :is(.k-tabela__grupo-nome, .k-tabela__grupo-botao, .k-tabela__preso) { position: sticky; left: var(--k-espaco-4); z-index: 1; background: var(--k-tabela-fundo); }
 
 /* ------------------------------------------------------------------ tela estreita */
 @media (max-width: 1023px) {
-  .k-tabela--coluna-presa > * > tr > :first-child { border-right: 1px solid var(--ta-cinza-200); }
+  .k-tabela--coluna-presa > * > tr > :first-child:not([colspan]) { border-right: 1px solid var(--ta-cinza-200); }
 }
 @media (max-width: 767px) {
   .k-tabela .k-tabela__principal { min-width: 0; }
   .k-tabela > tbody > .k-tabela__detalhe > td { padding: var(--k-espaco-3) var(--k-espaco-4) var(--k-espaco-4); }
-  .k-tabela--coluna-presa > * > tr > :first-child { width: var(--k-tabela-coluna-presa); min-width: var(--k-tabela-coluna-presa);
+  .k-tabela--coluna-presa > * > tr > :first-child:not([colspan]) { width: var(--k-tabela-coluna-presa); min-width: var(--k-tabela-coluna-presa);
     max-width: var(--k-tabela-coluna-presa); white-space: normal; }
 
   /* --blocos: cada linha vira um cartão: o nome em cima, na largura toda; as outras células em pares de rótulo (data-rotulo
@@ -2214,8 +2222,8 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
      quando cada número é um filtro independente com ícone (SIGA, Licitações).
    --em-linha: todas numa linha, em qualquer largura (até 4 contagens curtas, Documentos › Certidões).
    Arranjo pela largura da fileira (1102 / 976 / 720 / 358 px de conteúdo): --2: 1 coluna, 2 a partir de 520. --3: 1, 3 a
-   partir de 640. --4: 2 × 2, 4 a partir de 900. --5: 1 abaixo de 420, 2, 3 + 2 a partir de 560, 5 a partir de 1200.
-   --6: 2 × 3, 3 + 3 a partir de 560, 6 a partir de 960. Abaixo de 560 a célula tem recuo 16, valor 18 e rótulo 12.
+   partir de 640. --4: 2 × 2, 4 a partir de 900. --5: 1 abaixo de 420, 2, 3 + 2 a partir de 720, 5 a partir de 1200.
+   --6: 2 × 3, 3 + 3 a partir de 720, 6 a partir de 960. Abaixo de 560 a célula tem recuo 16, valor 18 e rótulo 12.
    Variáveis locais da grade: --k-numeros-vao, --k-numeros-colunas, --k-numeros-base. */
 .k-numeros { container: k-numeros / inline-size; width: 100%; min-width: 0; margin: 0; overflow: hidden; }
 .k-numeros__grade { --k-numeros-vao: 1px; --k-numeros-colunas: 1; --k-numeros-base: 220px;
@@ -2237,8 +2245,13 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 @container k-numeros (max-width: 299px) { .k-numeros--4 .k-numeros__grade, .k-numeros--6 .k-numeros__grade { --k-numeros-colunas: 1; } }
 @container k-numeros (max-width: 419px) { .k-numeros--5 .k-numeros__grade { --k-numeros-colunas: 1; } }
 @container k-numeros (min-width: 520px) { .k-numeros--2 .k-numeros__grade { --k-numeros-colunas: 2; } }
-@container k-numeros (min-width: 560px) { .k-numeros--5 .k-numeros__grade, .k-numeros--6 .k-numeros__grade { --k-numeros-colunas: 3; } }
+/* cinco e seis: três colunas só com 720 px de fileira; antes disso o valor de nove dígitos passava da caixa e a vizinha
+   cobria os centavos */
+@container k-numeros (min-width: 720px) { :is(.k-numeros--5, .k-numeros--6) .k-numeros__grade { --k-numeros-colunas: 3; } }
+/* três: lado a lado desde 640 px (o passo Pagamento a 1366 e a 1440 tem 659 e 708); até 707, onde o valor de nove dígitos
+   em 24 não caberia, a letra é 20 */
 @container k-numeros (min-width: 640px) { .k-numeros--3 .k-numeros__grade { --k-numeros-colunas: 3; } }
+@container k-numeros (min-width: 640px) and (max-width: 707.98px) { .k-numeros--3:not(.k-numeros--soltos, .k-numeros--em-linha) .k-numero__valor { font-size: var(--ta-texto-20); } }
 @container k-numeros (min-width: 720px) { .k-numeros--soltos .k-numeros__grade { --k-numeros-vao: var(--k-espaco-6); } }
 @container k-numeros (min-width: 900px) { .k-numeros--4 .k-numeros__grade { --k-numeros-colunas: 4; } }
 @container k-numeros (min-width: 960px) { .k-numeros--6 .k-numeros__grade { --k-numeros-colunas: 6; } }

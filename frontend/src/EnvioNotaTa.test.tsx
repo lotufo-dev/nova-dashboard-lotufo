@@ -539,12 +539,17 @@ describe("Envio da nota no kit", () => {
   });
 
   it("a recusa do servidor fica na janela de confirmação, sem dar a nota como enviada", async () => {
+    const trazidos: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { trazidos.push(this); };
     responder(det({ pendencias: [] }), c => (c === "/api/notas/envio/7/enviar" ? new ApiErro(502, "O Outlook não respondeu") : undefined));
     const { aoMudar } = montar({ envios: [PRONTO] });
     fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
     fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
     expect(await within(confirmacao()).findByText(/O Outlook não respondeu/)).toBeTruthy();
     expect(aoMudar).not.toHaveBeenCalled();
+    // o motivo nasce no fim do corpo da janela: vem para a vista (o jsdom não tem scrollIntoView)
+    expect(trazidos.at(-1)?.textContent).toContain("O Outlook não respondeu");
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   });
 
   it("a conexão que cai durante o envio: o e-mail pode ter saído, e a janela diz isso enquanto a página confere", async () => {
