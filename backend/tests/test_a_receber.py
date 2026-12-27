@@ -195,6 +195,23 @@ def test_pagina_da_medicao_recebida_mostra_o_repasse_que_falta(exemplo):
     assert pagina[a_mao]["valor_centavos"] == 0
 
 
+def test_abrir_a_medicao_nao_le_os_titulos_das_notas_das_outras_obras(contratantes, monkeypatch):
+    """A lista de medicoes da obra leva o Em aberto de cada uma, e lia para isso os titulos do RM de todas as notas do sistema,
+    com a base do Fechamento montada duas vezes: abrir uma medicao ficava mais lento a cada nota de outra obra."""
+    c, ids = contratantes
+    _lancar_dois_anos(c, ids)
+    cid = ids["Escola"]
+    da_obra = {r[0] for r in c.execute("SELECT a.nota_id FROM nf_alocacoes a JOIN medicoes m ON m.id=a.medicao_id "
+                                       "WHERE m.contrato_id=? AND a.desfeita_em IS NULL", (cid,))}
+    todas = {r[0] for r in c.execute("SELECT nota_id FROM nf_alocacoes WHERE desfeita_em IS NULL")}
+    lidas, bases, no_rm, ler = [], [], fechamento._no_rm, fechamento._ler_medicoes
+    monkeypatch.setattr(fechamento, "_no_rm", lambda conn, n: lidas.append(n) or no_rm(conn, n))
+    monkeypatch.setattr(fechamento, "_ler_medicoes", lambda conn: bases.append(1) or ler(conn))
+    api_medicoes.listar(cid, None, c)
+    assert da_obra < todas and set(lidas) <= da_obra
+    assert len(bases) == 1
+
+
 def _recebidas(c, cid, numero, dias):
     """Medicoes recebidas, cada uma `dias[i]` dias depois do protocolo: a amostra que antes dava o prazo do orgao."""
     for i, d in enumerate(dias):

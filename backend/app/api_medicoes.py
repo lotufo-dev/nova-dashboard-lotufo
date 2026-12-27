@@ -183,8 +183,9 @@ def _pacote_planilha(conn: sqlite3.Connection, d: dict) -> dict | None:
 def listar(contrato_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
     _contrato_existe(conn, contrato_id)
-    # issue #559: lista e dados complementares (notas, envio ao orgao) de um retrato so' do banco
-    with db.leitura(conn):
+    # issue #559: lista e dados complementares (notas, envio ao orgao) de um retrato so' do banco, com a base do Fechamento
+    # (a cota em consorcio e o Em aberto partem dela) lida uma vez
+    with db.memo_de_leitura(conn):
         lista = medicoes.listar(conn, contrato_id)
         # issue #508: a barra de passos da pagina da obra so' tem "Planilha e carta" e "Análise do órgão" onde a
         # planilha/carta vai ao orgao (nunca na MT-PAR, planilha_envio.FAMILIAS_SEM_ENVIO)
