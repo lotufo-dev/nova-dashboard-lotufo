@@ -24,6 +24,7 @@ CABECALHO_FECHAMENTO = ["Competência", "Contratante", "Obra", "Medição", "Not
 
 SITUACAO_DA_LINHA = {"nota": "Nota em aberto", "repasse": "Aguardando repasse", "sem_nota": "Sem nota vinculada"}
 SITUACAO_DA_MEDICAO = {"aprovada_sem_protocolo": "Aprovada, sem protocolo", "em_analise": "Em análise no órgão",
+                       "no_passo": "No passo {}",
                        "sem_nota": "Sem nota vinculada", "aguarda_repasse": "Aguardando repasse",
                        "paga_em_parte": "Paga em parte", "em_aberto": "Em aberto", "recebida": "Recebida",
                        "sem_valor": "Encerrada sem valor", "sem_atualizacao": "Sem atualização do RM desde {}"}
@@ -38,6 +39,8 @@ def _situacao_da_medicao(x: dict) -> str:
     if s == "sem_atualizacao":
         desde = min((n["sem_atualizacao_desde"] for n in x["notas"] if n.get("sem_atualizacao_desde")), default=None)
         return texto.format(_data(desde)) if desde else "Sem atualização do RM"
+    if s == "no_passo":
+        return texto.format(x["passo"])
     return texto
 
 

@@ -1871,6 +1871,60 @@ def test_dois_envios_simultaneos_com_o_que_falta_e_a_vencida_um_sai(api, monkeyp
     assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 1 and len(_confirmacoes(c)) == 1
 
 
+def _pronto_na_sinfra(cl, ids):
+    """O envio da nota da medicao e do reajuste, no mesmo e-mail."""
+    pid = cl.post("/api/notas/envio/iniciar", json={
+        "contrato_id": ids["sinfra"], "medicao_ids": [ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    return pid, _corpo(d, confirmadas=d["pendencias"])
+
+
+@pytest.mark.parametrize("metade", ["sinfra_exec", "sinfra_reaj"])
+def test_medicao_com_o_email_da_nota_saindo_nao_se_cancela(api, monkeypatch, metade):
+    """Dois pedidos ao mesmo tempo: o envio da nota sai e o cancelamento de qualquer metade que vai nele e' recusado,
+    dizendo quem envia. Terminado o envio, a pessoa decide de novo."""
+    cl, c, ids = api
+    pid, corpo = _pronto_na_sinfra(cl, ids)
+    original, saindo, seguir, envio = correio.enviar_e_registrar, threading.Event(), threading.Event(), []
+
+    def lento(*a, **k):
+        saindo.set()
+        assert seguir.wait(timeout=20)
+        return original(*a, **k)
+    monkeypatch.setattr(correio, "enviar_e_registrar", lento)
+    fio = threading.Thread(target=lambda: envio.append(cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo)))
+    fio.start()
+    try:
+        assert saindo.wait(timeout=20)
+        r = cl.post(f"/api/medicoes/{ids[metade]}/estado", json={"estado": "cancelada"})
+    finally:
+        seguir.set()
+        fio.join(timeout=60)
+    assert envio[0].status_code == 200, envio[0].text
+    assert r.status_code == 422 and "O e-mail com a nota desta medição está saindo" in r.json()["detail"], r.text
+    assert "aguarde o envio terminar" in r.json()["detail"]
+    assert {x[0] for x in c.execute("SELECT estado FROM medicoes WHERE id IN (?,?)",
+                                    (ids["sinfra_exec"], ids["sinfra_reaj"]))} == {"protocolada"}
+    assert cl.post(f"/api/medicoes/{ids['sinfra_exec']}/estado", json={"estado": "cancelada"}).status_code == 200
+
+
+def test_medicao_cancelada_entre_a_leitura_e_a_reserva_nao_leva_a_nota_ao_orgao(api, monkeypatch):
+    cl, c, ids = api
+    pid, corpo = _pronto_na_sinfra(cl, ids)
+    recusar, cancelou = notas_envio.recusar_se_espera, []
+
+    def no_lock(conn, m):       # a primeira leitura sob o lock: a outra pessoa cancelou depois da conferencia da tela
+        if not cancelou:
+            cancelou.append(True)
+            conn.execute("UPDATE medicoes SET estado='cancelada' WHERE id=?", (ids["sinfra_exec"],))
+        return recusar(conn, m)
+    monkeypatch.setattr(notas_envio, "recusar_se_espera", no_lock)
+    monkeypatch.setattr(protocolo, "_conferir_confirmacao", lambda *a: None)     # a lista do que falta nao e' o assunto
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo)
+    assert r.status_code == 422 and "está cancelada" in r.json()["detail"], r.text
+    assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
+
+
 def test_duas_aberturas_simultaneas_do_envio_criam_um_protocolo(api, monkeypatch):
     """Issue #925: o passo Envio da nota abre o envio sozinho; duas abas ao mesmo tempo recebem o mesmo protocolo."""
     cl, c, ids = api
@@ -2996,6 +3050,12 @@ def test_projeto_e_reajuste_em_envios_separados_sao_irmas(svc):
 
 # --- issue #169: a FRC assinada do envio e' a da FRC vigente ----------------------------------------
 
+def _mudar_a_frc(conn, mid):
+    """As notas da FRC gerada deixam de ser as de agora: gerar de novo faz outra (sem mudanca, a assinada seguiria valendo)."""
+    conn.execute("UPDATE frcs SET notas='[]' WHERE medicao_id=? AND substituida_em IS NULL", (mid,))
+    conn.commit()
+
+
 def test_assinada_de_frc_anterior_recusa_o_envio(conn, usuario, consorcio14, _texto, tmp_path, monkeypatch):  # noqa: F811
     """Gate Sol na PR #168: as notas mudam, a FRC e' gerada de novo e a assinada anexada e' a da versao anterior. O
     item nao fica pronto e o servidor recusa o envio (bloqueio, sem justificativa possivel) antes de reservar."""
@@ -3008,6 +3068,7 @@ def test_assinada_de_frc_anterior_recusa_o_envio(conn, usuario, consorcio14, _te
     test_frc._assinar(conn, usuario, mid, _texto, f"FRC {n} assinada.pdf")
     pid = notas_envio.iniciar(conn, usuario["id"], cid, [mid])
     assert notas_envio.detalhe_envio(conn, pid)["bloqueio"] is None
+    _mudar_a_frc(conn, mid)
     frc.gerar(conn, usuario, mid, n)                       # FRC gerada de novo: a assinada anexada e' da anterior
     d = notas_envio.detalhe_envio(conn, pid)
     item = next(i for i in d["envio"]["itens"] if i["chave"] == f"frc:{mid}")
@@ -3040,6 +3101,9 @@ def test_pdf_assinado_da_versao_anterior_com_o_mesmo_numero_e_recusado(conn, usu
     trocada = ("lotufo", 2290, *test_frc.NOTAS_FRC[2][2:])       # a nota de Cuiaba reemitida com outro numero
     test_frc._anexar(conn, usuario, mid, _texto, [trocada])
     assert frc.situacao(conn, mid)["frc"]["desatualizada"] is True
+    with pytest.raises(ValueError, match="A nota 2290 espera o Validar"):      # a mais, ate' a substituida sair no RM
+        frc.gerar(conn, usuario, mid, n)
+    test_frc._cancelar_no_rm(conn, test_frc.NOTAS_FRC[2][1])
     frc.gerar(conn, usuario, mid, n)
     assert frc.situacao(conn, mid)["frc"]["numero"] == n and "2290" in test_frc._texto_da_frc(conn, mid)
     with pytest.raises(ValueError, match=f"Este PDF não é a FRC nº {n} vigente"):
@@ -3075,6 +3139,7 @@ def test_pacote_montado_com_a_assinada_velha_exige_montar_de_novo(conn, usuario,
     assert "notas" in protocolo._contexto(conn, protocolo._linha(conn, pid))[2].partes
     protocolo.montar(conn, usuario["id"], pid)
     assert json.loads(protocolo._linha(conn, pid)["montado_frcs"]) == [velha]
+    _mudar_a_frc(conn, mid)
     frc.gerar(conn, usuario, mid, test_frc.ULTIMA + 1)
     nova = test_frc._assinar(conn, usuario, mid, _texto, "FRC v2 assinada.pdf")["documento_id"]
     assert frc.assinada(conn, mid)["documento"]["id"] == nova

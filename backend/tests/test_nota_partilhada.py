@@ -94,6 +94,29 @@ def test_o_pdf_da_nota_partilhada_entra_nas_duas_medicoes(cenario, _texto):  # n
         (True, A), (True, B)]
 
 
+def test_a_conferencia_da_nota_partilhada_compara_a_parte_da_medicao(cenario, _texto):  # noqa: F811
+    """Sem espelho, a nota de R$ 3.000,03 que vale R$ 1.000,01 nesta medicao e o resto na outra esta' certa: nao espera o
+    "Validar" nem trava o envio. O valor inteiro do PDF continua conferido com o do RM, e a parte, com o da medicao."""
+    c, cid, uid = cenario
+    a, b, nid = _duas(c, cid, uid, "nota_emitida", "nota_emitida")
+    usuario = {"id": uid, "email": "leo@l.com"}
+    emissao = c.execute("SELECT emissao FROM notas_fiscais WHERE id=?", (nid,)).fetchone()[0]
+
+    def anexar(mid, valor=NOTA):
+        _texto("leiaute desconhecido")
+        r = notas.anexar_pdf(c, usuario, mid, _pdf_com_texto(f"nota 856 {mid} {valor}"), "NFS 856.pdf")
+        return notas.registrar_manual(c, usuario, mid, r["documento_id"], 856, emissao, valor)
+    for mid in (a, b):
+        anexar(mid)
+        assert (notas.conferencias_atuais(c, mid), notas.a_validar(c, mid)) == ({nid: []}, [])
+    # a medicao que passou a valer outra coisa: a parte diverge
+    c.execute("UPDATE medicoes SET valor_protocolado_centavos=? WHERE id=?", (B + 1, b)); c.commit()
+    assert notas.conferencias_atuais(c, b)[nid] == [{"campo": "valor", "espelho": B + 1, "nota": B, "grau": "divergente"}]
+    # o PDF de outro valor nao passa por ser partilhada
+    anexar(a, NOTA + 100)
+    assert notas.conferencias_atuais(c, a)[nid] == [{"campo": "valor", "espelho": NOTA, "nota": NOTA + 100, "grau": "divergente"}]
+
+
 @pytest.mark.parametrize("como", ["situacao='cancelada', status_rm='C'", "situacao='cancelada', excluida_rm_em=datetime('now')"],
                          ids=["cancelada", "apagada"])
 def test_a_nota_partilhada_que_sai_do_rm_sai_do_envio_das_duas_medicoes(cenario, _texto, como):  # noqa: F811
@@ -133,6 +156,7 @@ def test_desfazer_um_vinculo_numa_medicao_nao_troca_a_conferencia_da_nota_partil
     c, cid, uid = cenario
     a, b, nid = _duas(c, cid, uid)
     usuario = {"id": uid, "email": "leo@l.com"}
+    c.execute("UPDATE medicoes SET valor_protocolado_centavos=? WHERE id=?", (B + 1, b)); c.commit()       # a parte diverge so' na B
     for mid in (a, b):
         _texto("leiaute desconhecido")
         r = notas.anexar_pdf(c, usuario, mid, _pdf_com_texto("nota 856"), "NFS 856.pdf")
@@ -140,12 +164,12 @@ def test_desfazer_um_vinculo_numa_medicao_nao_troca_a_conferencia_da_nota_partil
 
     def na_b():
         return [(d["campo"], d["espelho"], d["nota"]) for d in notas.divergencias_da_medicao(c, b)]
-    assert na_b() == [("valor", B, NOTA)]
+    assert na_b() == [("valor", B + 1, B)]
     extra = _cobranca(c, 857, 50_001)
     _ligar(c, a, extra, 50_001)
     sincronizacao_rm.desalocar(c, uid, a, next(n["alocacao_id"] for n in medicoes.detalhe(c, a)["notas"] if n["nota_id"] == extra),
                                "nota de outra medição")
-    assert na_b() == [("valor", B, NOTA)] and notas.divergencias_da_medicao(c, a) == []
+    assert na_b() == [("valor", B + 1, B)] and notas.divergencias_da_medicao(c, a) == []
 
 
 def test_as_partes_somam_no_maximo_o_valor_da_nota(cenario):

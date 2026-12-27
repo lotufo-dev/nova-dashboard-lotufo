@@ -15,6 +15,9 @@ const nota = (nota_id: number, numero: string, bruto: number, devido: number, re
   nota_id, coligada: 1, numero, serie: null, emissao: "2026-11-13", valor_centavos: bruto, recebido_centavos: recebido,
   devido_centavos: devido, falta_centavos: Math.max(0, devido - recebido), da_lotufo: true, da_cota: true, recebido_em: null,
   origem: "rm", regra: null, ...extra });
+// o Em aberto da medicao, das linhas do Financeiro (fechamento.em_aberto_por_medicao)
+const aberto = (valor: number, extra: Record<string, unknown> = {}) =>
+  ({ valor_centavos: valor, repasse_centavos: 0, sem_nota_centavos: 0, sem_atualizacao_centavos: 0, sem_atualizacao_desde: null, ...extra });
 // o resumo pronto do servidor (sincronizacao_rm.pagamento_cota)
 const cota = (total: number | null, recebido: number | null, falta: number | null, parcial = false, extra: Record<string, unknown> = {}) =>
   ({ notas_faltam: 0, completo: total !== null, total_centavos: total, recebido_centavos: recebido, falta_centavos: falta, parcial, ...extra });
@@ -26,7 +29,7 @@ const MEDICAO = { id: 5, numero: 16, tipo: "execucao", competencia: "2026-10", e
   valor_atestado_origem: null, atestado_em: null, nf_emitida_em: null, recebida_em: null, congelada: 1,
   protocolos: [protocolo(9, "2026-11-14")],
   notas: [nota(1, "2351", 400000000, 360000000), nota(2, "2352", 60000000, 55000000)], notas_faltam: 0,
-  pagamento_cota: cota(415000000, 0, 415000000), documentos: [] } as unknown as Medicao;
+  pagamento_cota: cota(415000000, 0, 415000000), em_aberto: aberto(460000000), documentos: [] } as unknown as Medicao;
 const com = (extra: Record<string, unknown>) => ({ ...MEDICAO, ...extra }) as unknown as Medicao;
 
 function montar(extra: Partial<Parameters<typeof PassoPagamento>[0]> = {}) {
@@ -68,7 +71,8 @@ describe("Passo Pagamento no kit", () => {
   it("aguardando, em consórcio: em aberto na participação da Lotufo, a data do envio e os dias corridos, sem prazo nem atraso", () => {
     montar();
     expect(numeros()).toEqual({
-      "Em aberto": ["R$ 4.150.000,00", "na participação da Lotufo (49%) · valor integral R$ 9.000.000,00"],
+      "Em aberto": ["R$ 4.600.000,00", "na participação da Lotufo (49%) · valor integral R$ 9.000.000,00"
+        + "a entrar na conta, sem os impostos retidos: R$ 4.150.000,00"],
       "Nota enviada em": ["14/11/2026", "registrada fora do sistema"],
       "Em aberto há": ["8 dias", "desde o envio da nota, em 14/11/2026"],
     });
@@ -89,9 +93,9 @@ describe("Passo Pagamento no kit", () => {
     ]);
   });
 
-  it("obra só da Lotufo: o em aberto fala das notas pelos títulos do RM, sem a nota da participação", () => {
+  it("obra só da Lotufo: o em aberto é o do Financeiro, com o que entra na conta embaixo, sem a nota da participação", () => {
     montar({ percentualBp: 10000 });
-    expect(numeros()["Em aberto"]).toEqual(["R$ 4.150.000,00", "das notas desta medição, pelos títulos do RM"]);
+    expect(numeros()["Em aberto"]).toEqual(["R$ 4.600.000,00", "a entrar na conta, sem os impostos retidos: R$ 4.150.000,00"]);
     expect(screen.queryByText(/participação da Lotufo/)).toBeNull();
   });
 
@@ -128,7 +132,7 @@ describe("Passo Pagamento no kit", () => {
   it("recebida: nada em aberto, a data do recebimento e quantos dias depois do envio; o selo Recebida", () => {
     montar({ grupo: [com({ estado: "recebida", recebida_em: "2026-11-20",
       notas: [nota(1, "2351", 400000000, 360000000, 360000000, { recebido_em: "2026-11-20" }), nota(2, "2352", 60000000, 55000000, 55000000)],
-      pagamento_cota: cota(415000000, 415000000, 0) })] });
+      pagamento_cota: cota(415000000, 415000000, 0), em_aberto: aberto(0) })] });
     expect(numeros()["Em aberto"]).toEqual(["R$ 0,00", "sem valores a receber"]);
     expect(numeros()["Recebida em"]).toEqual(["20/11/2026", "6 dias depois do envio da nota"]);
     expect(numeros()["Em aberto há"]).toBeUndefined();
@@ -137,14 +141,37 @@ describe("Passo Pagamento no kit", () => {
     expect(screen.getByRole("progressbar", { name: "Recebido" }).getAttribute("aria-valuenow")).toBe("100");
   });
 
+  it("recebida do consórcio sem o repasse: o que falta aparece, com quem deve, e o selo Recebida fica", () => {
+    montar({ grupo: [com({ estado: "recebida", recebida_em: "2026-11-20", em_aberto: aberto(460000000, { repasse_centavos: 460000000 }) })] });
+    expect(numeros()["Em aberto"]).toEqual(["R$ 4.600.000,00", "o consórcio ainda não repassou a parte da Lotufo"
+      + "a entrar na conta, sem os impostos retidos: R$ 4.150.000,00"]);
+    expect(screen.getByText("Recebida")).toBeTruthy();
+  });
+
+  it("recebida à mão com o título ainda aberto no RM: nada a receber, como no Financeiro", () => {
+    montar({ percentualBp: 10000, grupo: [com({ estado: "recebida", recebida_em: "2026-11-20", em_aberto: aberto(0) })] });
+    expect(numeros()["Em aberto"]).toEqual(["R$ 0,00", "sem valores a receber"]);
+  });
+
+  it("paga em parte, sem nota vinculada ou sem atualização do RM: o apoio diz só o que muda a leitura do valor", () => {
+    montar({ percentualBp: 10000, grupo: [com({ em_aberto: aberto(415000000) })] });
+    expect(numeros()["Em aberto"]).toEqual(["R$ 4.150.000,00", ""]);
+    cleanup();
+    montar({ percentualBp: 10000, grupo: [com({ notas: [], pagamento_cota: null, em_aberto: aberto(900000000, { sem_nota_centavos: 900000000 }) })] });
+    expect(numeros()["Em aberto"]).toEqual(["R$ 9.000.000,00", "pelo valor da medição, sem nota vinculada"]);
+    cleanup();
+    montar({ percentualBp: 10000, grupo: [com({ em_aberto: aberto(0, { sem_atualizacao_centavos: 460000000, sem_atualizacao_desde: "2026-09-03" }) })] });
+    expect(numeros()["Em aberto"]).toEqual(["R$ 0,00", "R$ 4.600.000,00 sem atualização do RM desde 03/09/2026, fora do em aberto"]);
+  });
+
   it("nota e título excluídos no RM aparecem ditos como excluídos, fora das somas", () => {
     montar({ grupo: [com({
       notas: [nota(1, "2351", 400000000, 360000000, 0, { titulos_excluidos_rm: [
         { valor_original_centavos: 360000000, valor_baixado_centavos: 0, excluida_rm_em: "2026-11-17 18:00:00" }] })],
       notas_excluidas_rm: [{ nota_id: 7, coligada: 1, numero: "2340", serie: null, emissao: "2026-11-10",
         valor_centavos: 60000000, excluida_rm_em: "2026-11-17 18:00:00" }],
-      pagamento_cota: cota(360000000, 0, 360000000) })] });
-    expect(numeros()["Em aberto"][0]).toBe("R$ 3.600.000,00");
+      pagamento_cota: cota(360000000, 0, 360000000), em_aberto: aberto(400000000) })] });
+    expect(numeros()["Em aberto"][0]).toBe("R$ 4.000.000,00");
     expect(linhas()[0]).toMatch(/em abertotítulo de R\$ 3\.600\.000,00 excluído no RM$/);
     expect(linhas()[1]).toBe("Nota 2340medição · 10/11/2026600.000,00———excluída no RM");
     expect(screen.getByText("A Nota 2340 foi excluída no RM e fica fora das somas.")).toBeTruthy();
@@ -152,15 +179,17 @@ describe("Passo Pagamento no kit", () => {
 
   it("o em aberto que vem de nota divergente do espelho ganha o selo; sem divergência, não", () => {
     montar({ grupo: [com({ pagamento_cota: cota(415000000, 0, 415000000, false, { falta_divergente_centavos: 55000000 }) })] });
-    expect(screen.getByText("Nota divergente do espelho")).toBeTruthy();
+    // o apoio e' uma fileira flexivel: o texto e o selo vao num filho so', um embaixo do outro, para o selo nao ser cortado
+    const apoio = screen.getByText("Nota divergente do espelho").closest(".k-numero__apoio")!;
+    expect(apoio.childNodes).toHaveLength(1);
     cleanup();
     montar();
     expect(screen.queryByText("Nota divergente do espelho")).toBeNull();
   });
 
-  it("resumo incompleto do servidor: o em aberto fica “—”, sem barra", () => {
+  it("resumo incompleto do servidor: sem o que entra na conta e sem barra", () => {
     montar({ grupo: [com({ notas: [nota(1, "2351", 400000000, 0)], pagamento_cota: cota(null, null, null) })] });
-    expect(numeros()["Em aberto"][0]).toBe("—");
+    expect(numeros()["Em aberto"][1]).not.toContain("a entrar na conta");
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(linhas()[0]).toMatch(/sem título no RM$/);
   });

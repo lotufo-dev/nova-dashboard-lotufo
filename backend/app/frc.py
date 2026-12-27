@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 
 from fpdf import FPDF
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.cell.text import InlineFont
 from openpyxl.drawing.image import Image as ImagemXlsx
@@ -255,6 +255,17 @@ def _bloqueio(ck: dict) -> str | None:
     return "Nota sem leitura confiável — " + "; ".join(ruins) if ruins else None
 
 
+def _espera_validar(conn, medicao_id: int) -> str | None:
+    """A nota que espera o "Validar" (#996) pode estar errada e ser reemitida: a FRC so' se gera depois dele, sozinha ou
+    pelo botao."""
+    from app import notas       # import local: notas importa este modulo
+    esperam = [str(x["numero"]) for x in notas.a_validar(conn, medicao_id)]
+    if not esperam:
+        return None
+    return ((f"A nota {esperam[0]} espera" if len(esperam) == 1 else f"As notas {', '.join(esperam)} esperam")
+            + " o Validar: a FRC é gerada depois dele")
+
+
 def _linhas(ck: dict, cad: dict) -> list[dict]:
     """Linhas de INFORMACOES COMPLEMENTARES: por consorciada (ordem do cadastro), depois pelo numero da nota."""
     ordem = {c["chave"]: i for i, c in enumerate(cad["dados"]["consorciadas"])}
@@ -305,7 +316,7 @@ def situacao(conn, medicao_id: int) -> dict:
     reimpressas = [i["numero"] for i in ck["itens"]
                    if i["situacao"] == "anexada" and (i["emissor"], _encurtado(i["numero"])) in outras]
     itens = [{k: v for k, v in i.items() if not k.startswith("_")} for i in ck["itens"]]
-    bloqueio = _bloqueio(ck)
+    bloqueio = _bloqueio(ck) or _espera_validar(conn, medicao_id)
     # Rodada 3 da PR #179 (decisao de produto de 15/10/2026): sem espelho vigente com as notas esperadas e sem FRC gerada,
     # a dashboard nao gera a FRC e a feita a' mao nao vale: o anexo e o envio ficam bloqueados (SEM_ESPELHO).
     doc, recusa = (None, SEM_ESPELHO) if vig is None and not itens else \
@@ -592,7 +603,7 @@ def preparar(conn, medicao_id: int, numero: int) -> dict:
     if not isinstance(numero, int) or numero < 1:
         raise ValueError("Número da FRC tem que ser um inteiro positivo")
     ck = checklist(conn, m)
-    bloqueio = _bloqueio(ck)
+    bloqueio = _bloqueio(ck) or _espera_validar(conn, medicao_id)
     if bloqueio:
         raise ValueError(bloqueio)
     usada = conn.execute("SELECT medicao_id FROM frcs WHERE consorcio=? AND numero=? AND substituida_em IS NULL "
@@ -635,8 +646,31 @@ def _mesmas_notas(a: list[dict], b: list[dict]) -> bool:
     return not livres
 
 
+def _impresso(rel_xlsx: str) -> dict | None:
+    """O que a planilha da FRC diz, celula a celula, menos a data em que foi gerada; None sem o arquivo no disco."""
+    p = arquivos.caminho_seguro(rel_xlsx)
+    if not p.is_file():
+        return None
+    with p.open("rb") as f:
+        ws = load_workbook(f, rich_text=True).active
+        return {c.coordinate: str(c.value) for linha in ws.iter_rows() for c in linha
+                if c.value is not None and c.coordinate != CELULA_DA_DATA}
+
+
+def _assinada_segue(conn, medicao_id: int, anterior: dict | None, prep: dict) -> bool:
+    """A FRC gerada de novo diz o mesmo que a vigente (numero, notas, valores, periodo e cadastro), e a assinada dela esta'
+    valendo: troca-la faria a diretoria assinar outra vez um documento igual."""
+    if anterior is None or anterior["numero"] != prep["numero"] or not _mesmas_notas(json.loads(anterior["notas"]), prep["linhas"]):
+        return False
+    if _escolher_assinada(_faturas(conn, medicao_id), anterior, False)[0] is None:
+        return False
+    antes = _impresso(anterior["xlsx"])
+    return antes is not None and antes == _impresso(prep["xlsx"][0])
+
+
 def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -> dict:
-    """Grava no banco a FRC do `preparar` como a vigente da medicao (a anterior fica substituida) e a auditoria.
+    """Grava no banco a FRC do `preparar` como a vigente da medicao (a anterior fica substituida) e a auditoria. Com a
+    assinada valendo e nada diferente (`_assinada_segue`), nada se grava: devolve a vigente, com `mantida`.
     `pela_assinada` (issue #1027): a FRC gerada de novo com o numero da assinada feita por fora; vai na auditoria."""
     medicao_id, numero, tot, linhas, hoje = prep["medicao_id"], prep["numero"], prep["totais"], prep["linhas"], prep["data"]
     consorcio = prep["consorcio"]
@@ -655,6 +689,8 @@ def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -
         if pela_assinada and (anterior is None or anterior["id"] != pela_assinada["frc_id"]
                               or not _mesmas_notas(json.loads(anterior["notas"]), linhas)):
             raise ValueError("A FRC mudou enquanto o PDF da assinada era lido: anexe a assinada de novo")
+        if not pela_assinada and _assinada_segue(conn, medicao_id, anterior, prep):
+            return {"id": anterior["id"], "numero": numero, "mantida": True, **{f"{k}_centavos": v for k, v in tot.items()}}
         if anterior:
             conn.execute("UPDATE frcs SET substituida_em=datetime('now') WHERE id=?", (anterior["id"],))
         cur = conn.execute(
@@ -671,7 +707,7 @@ def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -
                              "liquido": tot["liquido"], "notas": [x["numero"] for x in linhas],
                              "pdf_sha256": sha_pdf, "xlsx_sha256": sha_xlsx,
                              **({"pela_assinada": pela_assinada} if pela_assinada else {})})
-    return {"id": cur.lastrowid, "numero": numero, **{f"{k}_centavos": v for k, v in tot.items()}}
+    return {"id": cur.lastrowid, "numero": numero, "mantida": False, **{f"{k}_centavos": v for k, v in tot.items()}}
 
 
 def gerar_se_completa(conn, usuario: dict, medicao_id: int) -> dict | None:
@@ -885,6 +921,9 @@ _FINO = Side(style="thin", color="000000")
 _CINZA = PatternFill("solid", fgColor="D9D9D9")
 # A grade e as fontes vao 1,5x maiores que no PDF (Arial no Excel pede folga) e o "ajustar a 1 pagina" devolve ao A4.
 ESCALA = 1.5
+
+
+CELULA_DA_DATA = "F3"       # "Data de Geração", no cabecalho
 
 
 def desenhar_xlsx(doc: dict) -> bytes:

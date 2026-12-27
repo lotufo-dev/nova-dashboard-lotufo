@@ -142,6 +142,8 @@ def _travados(conn, existentes: dict[str, dict]) -> dict[str, tuple[int, str]]:
     for tipo, m in existentes.items():
         if m["estado"] in (*medicoes.ESTADOS_ANTES_DO_ESPELHO, *medicoes.ESTADOS_ESPELHO):
             v = medicoes.valor_travado(m)
+            if v is not None and medicoes.desconta_na_nota(m):
+                v = m["valor_protocolado_centavos"], "pedido"      # o aprovado gravado antes da recusa nao tem o sinal
             if v is not None:
                 # a fonte diz de onde veio o aprovado: do boletim (com o PDF) ou do atestado digitado, que tambem
                 # vale (decisao do dono de 03/11/2026)
@@ -152,9 +154,11 @@ def _travados(conn, existentes: dict[str, dict]) -> dict[str, tuple[int, str]]:
 
 def _sem_boletim(conn, existentes: dict[str, dict], tipos) -> list[dict]:
     """Medicoes geradas agora que ja' existiam antes do espelho e nao tem o boletim do orgao (decisao do dono de
-    03/11/2026): so' seguem com justificativa. Gerar de novo um espelho ja' gerado nao pede nada."""
+    03/11/2026): so' seguem com justificativa. Gerar de novo um espelho ja' gerado nao pede nada. O reajuste negativo
+    nao conta: ele nunca recebe boletim, e fora daqui o desconto entra sozinho na nota da medicao."""
     return [m for t, m in sorted(existentes.items())
-            if t in tipos and m["estado"] in medicoes.ESTADOS_SEM_BOLETIM and not medicoes.tem_boletim(conn, m["id"])]
+            if t in tipos and m["estado"] in medicoes.ESTADOS_SEM_BOLETIM and not medicoes.desconta_na_nota(m)
+            and not medicoes.tem_boletim(conn, m["id"])]
 
 
 def _vigentes(conn, contrato_id, numero) -> list[tuple]:
@@ -905,6 +909,7 @@ def enviar(conn, usuario: dict, espelho_id: int, para: list[str], copia: list[st
         agora = detalhe(conn, espelho_id)
         if agora["envio_externo_em"] != d["envio_externo_em"]:
             raise _ja_enviado_por_fora(agora["envio_externo"])
+        _recusar_medicao_fechada(agora, "o espelho não pode ser enviado")      # cancelada entre a leitura e a reserva
         # o boletim novo que chegou com a janela aberta: a confirmacao vale so' para o aprovado que a pessoa viu
         mudou = aprovado_mudou(conn, agora)
         if any((aprovado_visto or {}).get(x["medicao_id"]) != x["aprovado_centavos"] for x in mudou):

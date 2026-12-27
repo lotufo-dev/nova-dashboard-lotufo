@@ -967,6 +967,81 @@ def test_no_par_o_arquivo_solto_de_novo_volta_para_a_metade_que_o_tem(conn, tmp_
     assert _avisos(conn, exe) == _avisos(conn, reaj) == []
 
 
+def _vizinha(numero=3107, centro="5.001.001"):
+    """A nota seguinte da empresa, emitida no mesmo dia, de outra obra (a de consorcio, no centro da empresa nela)."""
+    return _nf(8, 3000000.02, coligada=1, numero=f"{numero:09d}", centro_custo=centro, emissao=EMISSAO)
+
+
+@pytest.mark.parametrize("ordem", ["o RM antes", "o RM depois"])
+def test_numero_digitado_errado_nao_pega_a_nota_de_outra_obra(conn, tmp_path, espelho_consorcio, obra_propria, _texto, ordem):  # noqa: F811
+    """A 3106 digitada como 3107: a data igual bastava para a 27a pegar a nota da obra de consorcio, com o pagamento dela. As
+    duas ficam separadas, o aviso pede para conferir o numero, e a outra obra segue com a nota dela."""
+    mid, _ = obra_propria
+    rm = [_vizinha(), _lancada(7, 3106)]
+    if ordem == "o RM antes":
+        _rodada(conn, tmp_path, rm[:1], [])
+    _digitar(conn, _soltar_escaneada(conn, mid, _texto, 3106), 3107, VALOR)
+    _protocolar(conn, mid, "2026-07-20")
+    _rodada(conn, tmp_path, rm[:1], [_baixa(2, 8, 2700000.02, 2700000.02, 1, _dia("2026-09-10"))])
+    assert _de(conn, mid) == [(None, "pdf")] and medicoes.detalhe(conn, mid)["estado"] == "protocolada"
+    assert _dinheiro(conn, mid) == (VALOR, 0, VALOR)
+    assert _avisos(conn, mid) == ["nota 3107 digitada aqui é, no RM, de Obra Consórcio, por R$ 3.000.000,02: confira o número e o valor no "
+                                  "PDF; se um deles está errado, anexe de novo o PDF aqui, digitando o certo"]
+    assert notas.pede_o_pdf_de_novo(conn, mid)
+    # a pessoa digita o certo no mesmo PDF, e tudo se acerta
+    r = _soltar_escaneada(conn, mid, _texto, 3106)
+    _digitar(conn, r, 3106, VALOR)
+    _rodada(conn, tmp_path, rm, [])
+    assert (_de(conn, mid), _avisos(conn, mid)) == ([(7, "pdf")], [])
+    assert _ativas(conn, 3107)[0][0] == 8
+
+
+@pytest.mark.parametrize("ordem", ["o RM antes", "o RM depois"])
+def test_numero_digitado_errado_nao_pega_a_nota_de_obra_fora_do_cadastro(conn, tmp_path, obra_propria, _texto, ordem):  # noqa: F811
+    """O centro de custo da vizinha nao e' de nenhuma obra daqui: a medicao pegava a nota e o pagamento dela, sem aviso."""
+    mid, _ = obra_propria
+    rm = [_vizinha(centro="7.777.777")]
+    if ordem == "o RM antes":
+        _rodada(conn, tmp_path, rm, [])
+    _digitar(conn, _soltar_escaneada(conn, mid, _texto, 3106), 3107, VALOR)
+    _protocolar(conn, mid, "2026-07-20")
+    _rodada(conn, tmp_path, rm, [_baixa(2, 8, 2700000.02, 2700000.02, 1, _dia("2026-09-10"))])
+    assert _de(conn, mid) == [(None, "pdf")] and medicoes.detalhe(conn, mid)["estado"] == "protocolada"
+    assert _dinheiro(conn, mid) == (VALOR, 0, VALOR)
+    assert _avisos(conn, mid) == ["nota 3107 digitada aqui é, no RM, de outra obra (centro de custo 7.777.777), por R$ 3.000.000,02: confira "
+                                  "o número e o valor no PDF; se um deles está errado, anexe de novo o PDF aqui, digitando o certo"]
+    assert notas.pede_o_pdf_de_novo(conn, mid)
+    _digitar(conn, _soltar_escaneada(conn, mid, _texto, 3106), 3106, VALOR)
+    _rodada(conn, tmp_path, [*rm, _lancada(7, 3106)], [])
+    assert (_de(conn, mid), _avisos(conn, mid)) == ([(7, "pdf")], [])
+
+
+@pytest.mark.parametrize("centro, valor, emissao", [("", 3000000_01, "2026-07-15"), ("7.777.777", 3000000_02, "2026-07-15"), ("7.777.777", 3000000_02, "2026-07-16")],
+                         ids=["sem centro no RM", "tudo igual", "só a data difere"])
+def test_nota_digitada_sem_prova_de_que_e_de_outra_obra_continua_ligando(conn, tmp_path, obra_propria, _texto, centro, valor, emissao):  # noqa: F811
+    mid, _ = obra_propria
+    r = _soltar_escaneada(conn, mid, _texto, 3107)
+    notas.registrar_manual(conn, USUARIO, mid, r["documento_id"], 3107, emissao, valor)
+    _rodada(conn, tmp_path, [_vizinha(centro=centro)], [])
+    assert _de(conn, mid) == [(8, "pdf")]
+
+
+def test_nota_digitada_com_a_data_e_o_valor_do_rm_vale_mesmo_no_centro_de_outra_obra(conn, tmp_path, espelho_consorcio, obra_propria, _texto):  # noqa: F811
+    """O centro de custo lancado errado no RM nao separa a nota que confere no numero, na data e no valor."""
+    mid, _ = obra_propria
+    no_rm = _nf(9, VALOR / 100, coligada=1, numero="000003106", centro_custo="5.001.001", emissao=EMISSAO)
+    _digitar(conn, _soltar_escaneada(conn, mid, _texto, 3106), 3106, VALOR)
+    _rodada(conn, tmp_path, [no_rm], [])
+    assert _ativas(conn) == [(9, "confirmada", True)] and _avisos(conn, mid) == []
+
+
+def test_a_recusa_da_nota_de_outra_medicao_diz_qual_e(conn, tmp_path, espelho_consorcio, obra_propria, _texto):  # noqa: F811
+    mid, _ = obra_propria
+    _anexar(conn, mid, _texto)
+    with pytest.raises(ValueError, match=r"A nota 3106 já está vinculada a outra medição \(27ª Medição de Obra Própria\): confira o número"):
+        _digitar(conn, _soltar_escaneada(conn, espelho_consorcio, _texto, 3107), 3106, 999_99)
+
+
 def test_no_par_o_numero_da_outra_nota_digitado_por_engano_continua_recusado(conn, par_integra, _texto):  # noqa: F811
     exe, reaj, s_exe, (s_reaj,) = par_integra
     _digitar(conn, _soltar_escaneada(conn, reaj, _texto, 3106), 3106, s_exe[0]["valor"])

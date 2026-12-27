@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
 import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
 import { CaixaBoletim, JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, useAgirLocal } from "./Boletim";
@@ -259,6 +260,27 @@ describe("Boletim no passo (issue #290, no kit)", () => {
     expect(screen.getAllByText("Lido da capa")).toHaveLength(2);
   });
 
+  it("reajuste negativo: em vez do formulário, que perderia o sinal, diz que ele é descontado na nota", () => {
+    montar({ ...M, tipo: "reajuste", valor_protocolado_centavos: -100001 });
+    expect(screen.getByText(/Reajuste negativo não recebe boletim, porque é descontado na nota da medição/)).toBeTruthy();
+    expect(screen.queryByLabelText(/Valor aprovado/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Registrar boletim" })).toBeNull();
+  });
+
+  it("aprovado negativo no reajuste pedido positivo: o sinal fica no campo, a tela diz na hora o que fazer e nada é registrado", async () => {
+    abrir({ lido: false, fonte: null, avisos: [], campos: {} }, { ...M, tipo: "reajuste", valor_protocolado_centavos: 100001 });
+    await waitFor(() => expect(campo(/Nº no órgão/).disabled).toBe(false));
+    fireEvent.change(campo(/Nº no órgão/), { target: { value: "7" } });
+    fireEvent.change(campo(/Data do boletim/), { target: { value: "2026-08-10" } });
+    fireEvent.paste(campo(/Valor aprovado/), { clipboardData: { getData: () => "-1.000,01" } });
+    expect(campo(/Valor aprovado/).value).toBe("-1.000,01");
+    expect(screen.getByText(/aprovado com valor negativo não vira boletim, porque é descontado na nota da medição\. Gere o espelho/)).toBeTruthy();
+    expect(screen.queryByText(/A diferença é aceita\?/)).toBeNull();
+    registrar();
+    await waitFor(() => expect(document.activeElement).toBe(campo(/Valor aprovado/)));
+    expect(enviado()).toBeUndefined();
+  });
+
   it("tirar o PDF tira o que veio da leitura e mantém o que a pessoa digitou", async () => {
     const { container } = abrir(LIDA);
     await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
@@ -366,7 +388,8 @@ describe("JanelaAceiteDiferenca (issue #288)", () => {
     fireEvent.click(within(janela).getByRole("button", { name: "Aceitar a diferença" }));
     await waitFor(() => expect(aoFechar).toHaveBeenCalled());
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/5/diferenca-aceita");
-    expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ justificativa: "glosa de itens não executados" });
+    expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ justificativa: "glosa de itens não executados",
+      visto: { boletim_id: 9, aprovado_centavos: 1200001, pedido_centavos: 1234567 } });      // o corte que a janela mostrou
   });
 
   it("a capa do SMO divergente do cadastro é aceita junto (issue #286)", () => {
@@ -500,6 +523,16 @@ describe("boletim da MT-PAR (issue #753)", () => {
     expect(screen.getByRole("button", { name: "Preparar PDF para assinatura" })).toBeTruthy();
   });
 
+  it("o reajuste negativo do par não pede boletim: o passo fica feito com o da medição", () => {
+    const boletim = { id: 9, valor_centavos: 1234567, atestado_em: "2026-08-10", meio: null, numero_orgao: "7", tem_arquivo: true };
+    render(<ProvedorMensagens><PassoBoletim ms={[{ ...M, estado: "nota_emitida", boletim_modelo: "mtpar", boletins: [boletim] } as unknown as Medicao,
+      { ...M, id: 6, tipo: "reajuste", estado: "nota_emitida", boletim_modelo: "mtpar", valor_protocolado_centavos: -100001 } as Medicao]}
+      podeEditar feito aoMudar={() => {}} /></ProvedorMensagens>);
+    expect(screen.getByText(/descontado na nota da medição/)).toBeTruthy();
+    expect(screen.queryByText("Não anexado")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Anexar o boletim assinado" })).toBeNull();
+  });
+
   it("diferença não aceita no cartão anexado: o selo e o \"Aceitar a diferença\"", () => {
     const x = { ...MT, estado: "boletim_recebido", valor_atestado_centavos: 1230967, atestado_em: "2026-08-01",
       boletins: [{ id: 9, tem_arquivo: true, valor_centavos: 1230967, atestado_em: "2026-08-01" }] } as Medicao;
@@ -508,6 +541,33 @@ describe("boletim da MT-PAR (issue #753)", () => {
     expect(screen.getByText(/^−R\$\s36,00$/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Aceitar a diferença" }));
     expect(screen.getByRole("dialog", { name: "Aceitar a diferença" })).toBeTruthy();
+  });
+
+  it("boletim novo do colega com a janela do aceite aberta: a recusa troca os valores, e o segundo clique aceita o que ela mostra", async () => {
+    const com = (id: number, aprovado: number) => ({ ...MT, estado: "boletim_recebido", valor_protocolado_centavos: 30000001, valor_atestado_centavos: aprovado,
+      boletins: [{ id, tem_arquivo: true, valor_centavos: aprovado, atestado_em: "2026-08-01" }] } as Medicao);
+    const vistos: unknown[] = [];
+    api.mockImplementation(async (_: string, o?: RequestInit) => {
+      const { visto } = JSON.parse(String(o?.body)); vistos.push(visto.aprovado_centavos);
+      if (visto.boletim_id !== 10) throw new ApiErro(409, "O aprovado agora é R$ 280.000,01. Confira a diferença e aceite de novo");
+      return { id: 1 };
+    });
+    function Pagina() {
+      const [x, setX] = useState(com(9, 29000001));
+      return <PassoBoletim ms={[x]} podeEditar aoMudar={() => {}} aoRecusar={() => setX(com(10, 28000001))} />;
+    }
+    render(<Pagina />);
+    fireEvent.click(screen.getByRole("button", { name: "Aceitar a diferença" }));
+    const janela = screen.getByRole("dialog", { name: "Aceitar a diferença" });
+    fireEvent.change(within(janela).getByLabelText(/^Motivo/), { target: { value: "glosa conferida com a obra" } });
+    const aceitar = () => fireEvent.click(within(janela).getByRole("button", { name: "Aceitar a diferença" }));
+    aceitar();
+    expect(await within(janela).findByText(/Confira a diferença e aceite de novo/)).toBeTruthy();
+    expect(janela.querySelector(".k-total")!.textContent).toMatch(/280\.000,01/);
+    expect((within(janela).getByLabelText(/^Motivo/) as HTMLTextAreaElement).value).toBe("glosa conferida com a obra");
+    aceitar();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(vistos).toEqual([29000001, 28000001]);
   });
 
   it("quem só consulta vê a situação do boletim, sem formulário nem botão", () => {

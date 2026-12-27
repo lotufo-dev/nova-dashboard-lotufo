@@ -1450,7 +1450,8 @@ def test_capa_com_valor_negativo_nao_propoe_nada(client_admin, monkeypatch):
                             json={"numero": 7, "tipo": "reajuste", "competencia": "2026-07"}).json()["id"]
     corpo = _ler_capa(client_admin, mid).json()
     assert (corpo["lido"], corpo["campos"]) == (False, {})
-    assert corpo["avisos"] == ["A capa traz valor negativo; confira o boletim e digite os valores"]
+    [aviso] = corpo["avisos"]
+    assert "descontado na nota da medição" in aviso and "digite" not in aviso
 
 
 # --- issue #625: o boletim do SMO registra tambem o par (execucao <-> reajuste de mesmo nº e competencia) ----------
@@ -1602,6 +1603,110 @@ def test_valor_negativo_do_par_fica_sem_boletim_com_o_motivo(client_admin, monke
     assert r.status_code == 201, r.text
     assert r.json()["par"] == {"motivo": "Reajuste nº 7 sem boletim: a capa traz valor negativo"}
     assert _atestos(rea) == []
+
+
+def test_reajuste_negativo_recusa_o_boletim_e_diz_que_desconta_na_nota(client_admin):
+    """O valor do boletim nao tem sinal: registrado, o desconto de R$ 1.000,01 viraria cobranca de R$ 1.000,01."""
+    cid = _contrato(client_admin)
+    _inserir_medicao(cid, 7, "execucao", "boletim_recebido", 300_000_00)
+    for numero, estado in ((7, "planilha_enviada"), (8, "prevista"), (9, "espelho_gerado")):
+        rea = _inserir_medicao(cid, numero, "reajuste", estado, -1_000_01)
+        for r in (_registrar_boletim(client_admin, rea, valor="1.000,01"), _ler_capa(client_admin, rea)):
+            assert r.status_code == 422, r.text
+            assert "descontado na nota da medição" in r.json()["detail"] and "sem o boletim" in r.json()["detail"]
+        d = client_admin.get(f"/api/medicoes/{rea}").json()
+        assert (d["estado"], d["valor_atestado_centavos"], _atestos(rea)) == (estado, None, [])
+    positivo = _inserir_medicao(cid, 10, "reajuste", "planilha_enviada", 1_000_01)
+    assert _registrar_boletim(client_admin, positivo, valor="1.000,01").status_code == 201
+
+
+def test_boletim_com_menos_diz_que_o_reajuste_desconta_na_nota_e_nao_culpa_a_virgula(client_admin):
+    """O pedido foi positivo (indice provisorio) e o orgao aprovou negativo."""
+    cid = _contrato(client_admin)
+    rea = _inserir_medicao(cid, 7, "reajuste", "planilha_enviada", 1_000_01)
+    exe = _inserir_medicao(cid, 7, "execucao", "planilha_enviada", 300_000_00)
+    for mid, frase in ((rea, "Reajuste aprovado com valor negativo não vira boletim"), (exe, "O aprovado não aceita valor negativo")):
+        for valor in ("-1.000,01", "−1.000,01"):
+            r = _registrar_boletim(client_admin, mid, valor=valor)
+            assert r.status_code == 422 and r.json()["detail"].startswith(frase), r.text
+        r = client_admin.put(f"/api/medicoes/{mid}/valor", json={"campo": "atestado", "valor": "-1.000,01"})
+        assert r.status_code == 422 and r.json()["detail"].startswith(frase), r.text
+        assert _atestos(mid) == []
+
+
+# --- a pagina aberta desde antes: o clique vale para o que a pessoa lia -----------------------------------------------
+
+def test_envio_por_fora_e_da_versao_que_a_tela_mostrava_e_a_revisao_do_meio_segue_por_enviar(client_admin):
+    cid = _contrato(client_admin)
+    mid = _nova_planilha(client_admin, cid).json()["medicao_id"]                         # versao 1: R$ 12.345,67
+    r = client_admin.post(f"/api/medicoes/{mid}/planilhas", files=_arquivos_planilha("oficio corrigido"),
+                          data={"motivo": "corrigido por outra pessoa", "periodo_inicio": "2026-07-02",
+                                "periodo_fim": "2026-07-31", "valor": "11.000,01"})
+    assert r.status_code == 201, r.text
+    antes = client_admin.get(f"/api/medicoes/{mid}").json()
+    r = _enviar_por_fora(client_admin, mid, versao=1)
+    assert r.status_code == 201 and (r.json()["versao"], r.json()["versao_por_enviar"]) == (1, 2), r.text
+    d = client_admin.get(f"/api/medicoes/{mid}").json()
+    assert (d["estado"], d["valor_protocolado_centavos"]) == ("planilha_enviada", 12_345_67)    # o que o orgao recebeu
+    assert [e["versao"] for e in d["envio_planilha"]["envios"]] == [1]
+    # o Desfazer volta o pedido da revisao, que era o de antes
+    desfaz = client_admin.post(f"/api/medicoes/{mid}/planilhas/envio-externo/desfazer", json={
+        "envio_auditoria_id": r.json()["envio_auditoria_id"]})
+    assert desfaz.status_code == 200, desfaz.text
+    volta = client_admin.get(f"/api/medicoes/{mid}").json()
+    assert [volta[k] for k in ("estado", "valor_protocolado_centavos", "periodo_inicio", "periodo_fim")] == [
+        antes[k] for k in ("estado", "valor_protocolado_centavos", "periodo_inicio", "periodo_fim")]
+    # de novo, e a revisao ainda se registra; a versao 1, com a 2 ja' no orgao, nao
+    assert _enviar_por_fora(client_admin, mid, versao=1).status_code == 201
+    assert _enviar_por_fora(client_admin, mid, versao=2, enviado_em="2026-08-04").json()["versao_por_enviar"] is None
+    velha = _enviar_por_fora(client_admin, mid, versao=1, enviado_em="2026-08-04")
+    assert velha.status_code == 422 and "A versão 2 da planilha/carta já foi enviada" in velha.json()["detail"]
+    assert client_admin.get(f"/api/medicoes/{mid}").json()["valor_protocolado_centavos"] == 12_345_67
+
+
+def test_aceite_da_diferenca_vale_so_para_a_que_a_janela_mostrava(client_admin):
+    mid = _planilha_enviada(client_admin)                                                # pedido 12.345,67
+    b1 = _registrar_boletim(client_admin, mid, valor="12.000,01").json()
+    lido = {"boletim_id": b1["id"], "aprovado_centavos": 12_000_01, "pedido_centavos": 12_345_67}
+    b2 = _registrar_boletim(client_admin, mid, valor="9.000,01", numero="SMO 15/2026", texto="outro").json()
+
+    def aceitar(**visto):
+        return client_admin.post(f"/api/medicoes/{mid}/diferenca-aceita",
+                                 json={"justificativa": "glosa pequena do item 3.1", "visto": visto})
+    r = aceitar(**lido)
+    assert r.status_code == 409 and "aprovado agora é R$ 9.000,01" in r.json()["detail"], r.text
+    assert client_admin.get(f"/api/medicoes/{mid}").json()["diferenca_aceita"] is None
+    assert aceitar(**{**lido, "boletim_id": b2["id"], "aprovado_centavos": 9_000_01}).status_code == 201
+
+
+def test_cancelar_com_a_pagina_de_antes_recusa_e_diz_onde_a_medicao_esta(client_admin):
+    """A janela de quem nao recarregou nao diz que a nota ja' foi ao orgao: o cancelamento volta para a pessoa conferir."""
+    mid = _inserir_medicao(_contrato(client_admin), 7, "execucao", "protocolada", 1_234_567_89)
+
+    def cancelar(visto):
+        return client_admin.post(f"/api/medicoes/{mid}/estado", json={"estado": "cancelada", "estado_visto": visto})
+    r = cancelar("nota_emitida")
+    assert r.status_code == 409 and "agora está protocolada, com a nota já enviada ao órgão" in r.json()["detail"], r.text
+    assert cancelar("protocolada").status_code == 200
+
+
+def test_quem_cancela_depois_do_colega_le_quem_ja_cancelou(client_admin):
+    """No lugar de "Transição inválida: cancelada → cancelada"."""
+    cid = _contrato(client_admin)
+    mid = _inserir_medicao(cid, 7, "execucao", "prevista", None)
+    cancelar = {"estado": "cancelada", "estado_visto": "prevista"}
+    assert client_admin.post(f"/api/medicoes/{mid}/estado", json=cancelar).status_code == 200
+    r = client_admin.post(f"/api/medicoes/{mid}/estado", json=cancelar)
+    assert r.status_code == 422 and r.json()["detail"].startswith("Esta medição já está cancelada, por Admin, em "), r.text
+    # o pagamento que entrou pelo RM com a janela aberta
+    paga = _inserir_medicao(cid, 8, "execucao", "protocolada", 1_000_01)
+    from app import db, medicoes
+    conn = db.get_conn()
+    medicoes.mudar_estado(conn, None, paga, "recebida", None, "2026-09-10")
+    conn.close()
+    r = client_admin.post(f"/api/medicoes/{paga}/estado", json={"estado": "cancelada", "estado_visto": "protocolada"})
+    assert r.status_code == 422 and "recebida, pela baixa no RM, em " in r.json()["detail"], r.text
+    assert r.json()["detail"].endswith("não pode mais ser cancelada")
 
 
 def test_capa_de_outro_numero_nao_vai_ao_par(client_admin, monkeypatch):
@@ -2829,7 +2934,9 @@ def test_reajuste_aceita_valor_negativo_e_execucao_recusa(client_admin):
     assert r.status_code == 200, r.text
     assert client_admin.get(f"/api/medicoes/{rid}").json()["valor_protocolado_centavos"] == -1_234_57
     r = client_admin.put(f"/api/medicoes/{rid}/valor", json={"campo": "atestado", "valor": "-1,00"})
-    assert r.status_code == 422 and r.json()["detail"] == "O aprovado não aceita valor negativo"
+    assert r.status_code == 422 and r.json()["detail"].startswith("Reajuste negativo não recebe boletim")
+    r = client_admin.put(f"/api/medicoes/{rid}/valor", json={"campo": "atestado", "valor": "1.234,57"})
+    assert r.status_code == 422 and "descontado na nota da medição" in r.json()["detail"]
     for tipo, n in (("execucao", 1), ("projeto", 2)):
         mid = client_admin.post(f"/api/contratos/{cid}/medicoes",
                                 json={"numero": n, "tipo": tipo, "competencia": "2026-07"}).json()["id"]
@@ -3544,6 +3651,13 @@ def test_medicao_da_mtpar_segue_sem_boletim_com_a_pendencia(client_admin):
     for estado in ("recebida", "cancelada", "desistida"):
         _no_estado(outra, estado)
         assert client_admin.get(f"/api/medicoes/{outra}").json()["boletim_pendente"] is False, estado
+
+
+def test_reajuste_negativo_da_mtpar_nao_fica_com_a_pendencia_do_boletim(client_admin):
+    cid, _ = _prevista_mtpar(client_admin)
+    for pedido, pendente in ((-1_000_01, False), (1_000_01, True)):
+        rea = _inserir_medicao(cid, 7 if pendente else 8, "reajuste", "nota_emitida", pedido)
+        assert client_admin.get(f"/api/medicoes/{rea}").json()["boletim_pendente"] is pendente
 
 
 def test_mtpar_sem_boletim_nao_gera_aviso_de_prazo_do_boletim(client_admin):

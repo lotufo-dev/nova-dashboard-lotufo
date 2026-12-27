@@ -111,7 +111,9 @@ export type MedicaoSemNota = DaObra & { medicao_id: number; numero: number; tipo
                                         rotulo_estado: string; titulo: string; valor_centavos: number | null; desvinculada: boolean;
                                         parada: ParadaConf };
 export type DivergenciaConf = DaObra & { medicao_id: number; titulo: string; competencia: string | null; valor_centavos: number;
-                                         alocado_centavos: number };
+                                         alocado_centavos: number;
+                                         /** consorcio: as notas da empresa contra a cota dela, e nao contra o valor cheio */
+                                         na_cota?: boolean };
 export type VinculoDesfeito = DaObra & { id: number; medicao_id: number; desfeita_em: string; motivo_desfazer: string; numero: string;
                                          serie: string | null; titulo: string; estado: string;
                                          /** null: a linha veio do "Carregar mais" (a rota do RM nao diz se a medicao tem nota hoje) */

@@ -74,6 +74,7 @@ Quando a baixa é mesmo anterior à nota paga, a medição continua esperando, c
 com as outras obras e o evento dela na auditoria lista a recusa (`recebimentos_recusados`). Quase sempre é data digitada
 errada no RM, e corrigi-la lá resolve; mas a nota pode mesmo ter saído dias depois do pagamento (2 pares em 624, na
 medida abaixo). Nesse caso o administrador registra o recebimento à mão, com data a partir da emissão da nota.
+Na nota cancelada e refeita vale a emissão da que está ligada, e não a da antiga, que a medição guarda como data da nota.
 O registro à mão, pela tela ou pela correção de cadastro, usa a mesma comparação e recusa na hora. Em consórcio sem a
 fatura ligada não há nota do órgão com que comparar, e vale a data que o administrador informa, desde que não seja de
 antes do início do período da medição (o ano velho digitado).

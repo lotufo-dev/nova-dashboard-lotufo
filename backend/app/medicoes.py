@@ -93,6 +93,11 @@ def estado_no_fluxo(conn, contrato_id: int, tipo: str, etapa: str) -> str:
     return "prevista"
 
 
+class Mudou(ValueError):
+    """O pedido partiu de uma pagina aberta antes: o que a pessoa lia ja' nao e' o que esta' gravado. A rota responde 409, a
+    frase diz o que mudou e a tela se rele."""
+
+
 def nome_medicao(numero, tipo: str) -> str:
     """"Medição 32 de execução" para mensagem de erro."""
     return f"Medição {numero} de {ROTULO_TIPO.get(tipo, tipo)}"
@@ -543,11 +548,32 @@ def modelo_do_boletim(conn, contrato_id: int) -> str | None:
     return "mtpar" if familia_do_contrato(conn, contrato_id) in FAMILIAS_PASSO_BOLETIM else None
 
 
+def desconta_na_nota(m) -> bool:
+    """O reajuste de pedido negativo nao tem nota nem boletim proprios: o espelho o abate na nota da medicao (#589)."""
+    return m["tipo"] == "reajuste" and (m["valor_protocolado_centavos"] or 0) < 0
+
+
+REAJUSTE_NEGATIVO_SEM_BOLETIM = ("Reajuste negativo não recebe boletim, porque é descontado na nota da medição. Gere o "
+                                 "espelho com a medição e o reajuste juntos, sem o boletim dele")
+# o pedido foi positivo (indice provisorio) e o orgao aprovou negativo
+APROVADO_NEGATIVO_SEM_BOLETIM = ("Reajuste aprovado com valor negativo não vira boletim, porque é descontado na nota da "
+                                 "medição. Gere o espelho com a medição e o reajuste juntos, digitando o reajuste com o "
+                                 "sinal de menos")
+
+
+def conferir_sinal_do_aprovado(tipo: str, centavos: int) -> None:
+    """O valor digitado com menos nao e' erro de formato: a recusa diz o que fazer com ele."""
+    if centavos < 0:
+        raise ValueError(APROVADO_NEGATIVO_SEM_BOLETIM if tipo == "reajuste" else "O aprovado não aceita valor negativo")
+
+
 def boletim_pendente(conn, m, passos) -> bool:
     """Issue #753: a medicao que tem o passo do boletim sem a planilha/carta enviada (MT-PAR), seguiu sem o boletim e
-    ainda espera a nota, o envio ou o pagamento. O passo nao trava; a pagina da medicao diz a pendencia."""
+    ainda espera a nota, o envio ou o pagamento. O passo nao trava; a pagina da medicao diz a pendencia. O reajuste
+    negativo nao recebe boletim, e por isso nao tem pendencia dele; nem o que o espelho ja' descontou na nota."""
     return (PASSO_BOLETIM in passos and 1 not in passos and m["estado"] in ESTADOS_DEPOIS_DO_BOLETIM
-            and modelo_do_boletim(conn, m["contrato_id"]) is not None and not tem_boletim(conn, m["id"]))
+            and not desconta_na_nota(m) and modelo_do_boletim(conn, m["contrato_id"]) is not None and not tem_boletim(conn, m["id"])
+            and not (m["tipo"] == "reajuste" and absorvida(conn, m["id"])))
 
 
 def diferenca(m) -> int | None:
@@ -611,6 +637,9 @@ def conferir_boletim(conn: sqlite3.Connection, medicao_id: int, dados: dict):
     if m["estado"] in ("cancelada", "desistida"):
         raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} está {rotulo_estado(m['estado'])}: "
                          "não recebe boletim")
+    if desconta_na_nota(m):
+        # o aprovado do boletim nao tem sinal: registrado, o desconto viraria cobranca
+        raise ValueError(REAJUSTE_NEGATIVO_SEM_BOLETIM)
     if m["estado"] == "planilha_gerada" and modelo_do_boletim(conn, m["contrato_id"]) is None:
         # spec §2.1: o boletim vem depois do envio da planilha/carta (pelo sistema ou registrado por fora). Na MT-PAR
         # nao ha' esse envio (#753): o boletim entra na planilha/carta so' gerada
@@ -850,9 +879,12 @@ def diferenca_aceita(conn, medicao_id: int) -> dict | None:
     return {**dict(r), "diferenca_centavos": r["aprovado_centavos"] - r["pedido_centavos"]}
 
 
-def aceitar_diferenca(conn: sqlite3.Connection, usuario_id: int, medicao_id: int, justificativa: str | None) -> int:
+def aceitar_diferenca(conn: sqlite3.Connection, usuario_id: int, medicao_id: int, justificativa: str | None,
+                      visto: dict | None = None) -> int:
     """Aceita a diferenca do boletim vigente abaixo do pedido, com justificativa: o aviso "aprovado abaixo do pedido"
-    some para a operacao e a diretoria. Evento append-only (migracao 073) ligado ao boletim vigente."""
+    some para a operacao e a diretoria. Evento append-only (migracao 073) ligado ao boletim vigente. `visto`: o boletim, o
+    aprovado e o pedido que a janela mostrava; se ja' sao outros, o aceite seria de um corte que a pessoa nao leu
+    (`Mudou`)."""
     justificativa = (justificativa or "").strip()
     if len(justificativa) < MIN_JUSTIFICATIVA_DIFERENCA:
         raise ValueError(f"Informe a justificativa (ao menos {MIN_JUSTIFICATIVA_DIFERENCA} caracteres)")
@@ -872,6 +904,12 @@ def aceitar_diferenca(conn: sqlite3.Connection, usuario_id: int, medicao_id: int
         aprovado, pedido = m["valor_atestado_centavos"], m["valor_protocolado_centavos"]
         if pedido is None or aprovado is None:
             raise ValueError("Sem o pedido da medição não há como aceitar a diferença")
+        boletim = conn.execute("SELECT MAX(id) FROM medicao_atestos WHERE medicao_id=? AND arquivo IS NOT NULL",
+                               (medicao_id,)).fetchone()[0]
+        if visto is not None and visto != {"boletim_id": boletim, "aprovado_centavos": aprovado, "pedido_centavos": pedido}:
+            from app.dinheiro import format_brl
+            raise Mudou(f"O boletim desta medição mudou enquanto esta página estava aberta: o aprovado agora é "
+                        f"{format_brl(aprovado)}, para um pedido de {format_brl(pedido)}. Confira a diferença e aceite de novo")
         if conn.execute("SELECT 1 FROM medicao_diferencas_aceitas WHERE atesto_id=? AND pedido_centavos=?",
                         (vigente, pedido)).fetchone():
             raise ValueError("A diferença deste boletim já foi aceita")
@@ -1054,8 +1092,10 @@ def definir_valor(conn, usuario_id: int, medicao_id: int, campo: str, centavos: 
             raise ValueError(APROVADO_PELO_BOLETIM)
         # Issue #589: o pedido do reajuste aceita sinal; o aprovado digitado nao (o evento de atesto, migracao 039,
         # guarda so' valor sem sinal)
-        if campo == "atestado" and centavos < 0:
-            raise ValueError("O aprovado não aceita valor negativo")
+        if campo == "atestado":
+            if desconta_na_nota(m):
+                raise ValueError(REAJUSTE_NEGATIVO_SEM_BOLETIM)
+            conferir_sinal_do_aprovado(m["tipo"], centavos)
         conferir_sinal(m["tipo"], centavos)
         if campo == "protocolado":
             # issue #276 (revisor, rodada 2 da PR #580): o pedido nao entra por aqui numa 2a medicao de reajuste da
@@ -1305,12 +1345,12 @@ def notas_que_o_orgao_paga(conn, m) -> tuple[bool, list]:
 
 def nota_depois_do_pagamento(conn, m, data: str) -> tuple[str, str] | None:
     """A emissao que barra o recebimento em `data` (o pagamento nao vem antes da nota que ele paga): (emissao, "NF" ou
-    "nota"), ou None. A comparacao e' com o marco gravado na medicao; quando ele barraria, vale a emissao de hoje das
-    notas que o orgao paga: em consorcio o marco e' o da nota da empresa, que pode sair depois de o orgao pagar a fatura
-    (docs/adr/0006), e o RM pode ter corrigido a data da nota depois. Consorcio sem a fatura ligada nao tem com o que
-    comparar; obra propria sem nota ligada fica com o marco."""
+    "nota"), ou None. A comparacao e' com a emissao de hoje das notas que o orgao paga, e nao com o marco gravado na
+    medicao: em consorcio o marco e' o da nota da empresa, que pode sair depois de o orgao pagar a fatura (docs/adr/0006);
+    a nota cancelada e refeita deixa nele a emissao da antiga, e o RM pode ter corrigido a data da nota. Consorcio sem a
+    fatura ligada nao tem com o que comparar; obra propria sem nota ligada fica com o marco."""
     marco, nome = (m["nf_emitida_em"], "NF") if m["nf_emitida_em"] else (m["nota_emitida_em"], "nota")
-    if not marco or data >= marco:
+    if not marco:
         return None
     consorcio, pagas = notas_que_o_orgao_paga(conn, m)
     paga = max((n["emissao"] for n in pagas if n["emissao"]), default=None)
@@ -1320,10 +1360,27 @@ def nota_depois_do_pagamento(conn, m, data: str) -> tuple[str, str] | None:
     return (marco, nome) if data < marco else None
 
 
+def _quem_encerrou(conn, medicao_id: int, estado: str) -> str:
+    """", por Fulano, em 26/12/2026 às 13:29": quem levou a medicao a este estado, pela auditoria; vazio sem o registro."""
+    r = conn.execute("SELECT a.criado_em, a.usuario_id, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
+                     "WHERE a.entidade='medicao' AND a.entidade_id=? AND a.acao='medicao.estado' "
+                     "AND json_extract(a.depois, '$.estado')=? ORDER BY a.id DESC LIMIT 1", (str(medicao_id), estado)).fetchone()
+    if r is None:
+        return ""
+    em = tempo.para_local(datetime.datetime.fromisoformat(r["criado_em"]))
+    quem = f"por {r['nome']}" if r["nome"] else "pela baixa no RM" if estado == "recebida" else "pelo sistema"
+    return f", {quem}, em {em:%d/%m/%Y às %H:%M}"
+
+
+_NAO_MAIS = {"recebida": "não pode mais ser recebida", "cancelada": "não pode mais ser cancelada",
+             "desistida": "não aceita mais a desistência"}
+
+
 def mudar_estado(conn, usuario_id: int, medicao_id: int, novo: str, motivo: str | None,
-                 data: str | None = None, origem: str | None = None) -> None:
+                 data: str | None = None, origem: str | None = None, estado_visto: str | None = None) -> None:
     """`origem` (issue #203): quem o servidor sabe que fez a transicao ("manual" pela rota de estado, "corte" pelo
-    comando do corte), gravada na auditoria; quem digita o motivo nao a controla."""
+    comando do corte), gravada na auditoria; quem digita o motivo nao a controla. `estado_visto`: o estado que a tela
+    mostrava a quem encerra; se ja' e' outro, a janela nao disse o que devia (a nota que foi ao orgao, por exemplo)."""
     if data is not None and novo not in COLUNA_DATA:
         raise ValueError(f"O estado {novo} não tem data de marco (só nota emitida, lançada no RM e recebida)")
     with db.mutacao(conn):
@@ -1332,11 +1389,23 @@ def mudar_estado(conn, usuario_id: int, medicao_id: int, novo: str, motivo: str 
         motivo_antes = m["motivo_represamento"]
         if origem != ACOMPANHA_A_EXECUCAO:
             _recusar_marco_proprio(conn, m)
+        if atual in _NAO_MAIS and novo in _NAO_MAIS:
+            # quem chega depois do colega (ou da baixa do RM) le quem ja' encerrou a medicao, e nao os codigos dos estados
+            raise ValueError(f"Esta medição já está {rotulo_estado(atual)}{_quem_encerrou(conn, medicao_id, atual)}"
+                        + ("" if atual == novo else f": {_NAO_MAIS[novo]}"))
         if novo not in alcancaveis(conn, m):
             dica = ""
             if atual == "prevista" and novo == "protocolada":
                 dica = " (protocolar é pelo registro de protocolo, que congela o valor)"
             raise ValueError(f"Transição inválida: {atual} → {novo}{dica}")
+        if estado_visto is not None and estado_visto != atual:
+            raise Mudou(f"Esta medição mudou enquanto a página estava aberta: agora está {rotulo_estado(atual)}"
+                        f"{', com a nota já enviada ao órgão' if atual in ESTADOS_DE_NOVO_PROTOCOLO else ''}. "
+                        "Confira a página e, se ainda for o caso, repita")
+        if novo in ("cancelada", "desistida"):
+            from app import envio_reserva   # import local, como em conferir_espelho_da_planilha
+            envio_reserva.recusar_medicao_em_envio(
+                conn, medicao_id, "cancelar a medição" if novo == "cancelada" else "registrar a desistência")
         # COALESCE: motivo=None PRESERVA o motivo anterior em vez de apaga-lo (uma transicao
         # sem motivo novo nao e' um pedido de esquecer o antigo).
         # `AND estado=?`: a transicao so vale a partir do estado que foi validado. Se outro

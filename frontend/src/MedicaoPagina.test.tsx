@@ -1,7 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
 import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 
 // A pagina da medicao no kit (prototipo final-kit, 03/12/2026): a faixa da situacao, os avisos, as abas dos passos com o
 // painel aberto e a coluna com o Resumo e a Linha do tempo. Os passos tem teste proprio (PassoAnalise, PassoNotas,
@@ -31,10 +33,22 @@ vi.mock("./PassoPlanilha", () => ({
 vi.mock("./Frc", () => ({
   FrcConsorcio: ({ medicaoId }: { medicaoId: number }) => <div data-frc={medicaoId} />,
 }));
-vi.mock("./Notas", () => ({
-  Notas: ({ aoMudar, rotulo, medicao, podeDesfazer, podeEditar }: { aoMudar: () => void; rotulo?: string; medicao: { id: number }; podeDesfazer?: boolean; podeEditar?: boolean }) =>
-    <div data-medicao={medicao.id} data-desfazer={String(!!podeDesfazer)} data-editar={String(!!podeEditar)}>{rotulo}<button type="button" onClick={aoMudar}>Anexar nota (teste)</button></div>,
-}));
+const JA_VALIDADA = "A nota 170 já foi validada, por Outra Pessoa";
+vi.mock("./Notas", async () => {
+  const { useState } = await import("react");
+  return {
+    Notas: ({ aoMudar, aoRecusar, rotulo, medicao, podeDesfazer, podeEditar }: { aoMudar: () => void; aoRecusar?: (e: unknown) => void; rotulo?: string; medicao: { id: number }; podeDesfazer?: boolean; podeEditar?: boolean }) => {
+      const [recusa, setRecusa] = useState("");
+      return (
+        <div data-medicao={medicao.id} data-desfazer={String(!!podeDesfazer)} data-editar={String(!!podeEditar)}>{rotulo}
+          <button type="button" onClick={aoMudar}>Anexar nota (teste)</button>
+          <button type="button" onClick={() => { setRecusa(JA_VALIDADA); aoRecusar?.(new ApiErro(409, JA_VALIDADA)); }}>Validar (teste)</button>
+          {recusa && <p role="alert">{recusa}</p>}
+        </div>
+      );
+    },
+  };
+});
 
 const usuario = { id: 1, nome: "Admin Exemplo", email: "admin@exemplo.com.br", perfil: "admin" } as Usuario;
 const MEDICAO = { id: 5, numero: 23, tipo: "execucao", competencia: "2026-09", estado: "protocolada",
@@ -61,6 +75,10 @@ const leituras = (caminho: string) => api.mock.calls.filter(c => c[0] === caminh
 const irPara = (secao: string, id = 5) => window.history.replaceState(null, "", `/obras/1/medicoes/${id}#${secao}`);
 const pagina = (perfil: Usuario["perfil"] = "admin", id = 5) =>
   render(<MedicaoPagina contratoId={1} medicaoId={id} usuario={{ ...usuario, perfil }} origem={null} />);
+/** Com a pilha da mensagem flutuante, que mora na moldura. */
+const paginaComMensagens = () =>
+  render(<ProvedorMensagens><MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={null} /></ProvedorMensagens>);
+const flutuante = () => document.querySelector(".k-toast-pilha")?.textContent ?? "";
 
 // as pecas da pagina, pelo papel
 const abas = () => screen.getByRole("tablist", { name: "Passos da medição" });
@@ -130,6 +148,20 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
       expect(document.getElementById(`passo-${["", "", "", "Espelhos", "Notas", "Envio da nota"].indexOf(passo)}`)).not.toBeNull();
       cleanup();
     }
+  });
+
+  it("o passo Espelhos diz por que o reajuste negativo do par não tem boletim, até o espelho ser gerado", async () => {
+    const reajuste = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "prevista", valor_protocolado_centavos: -100001 };
+    const par = [{ ...MEDICAO, estado: "boletim_recebido" }, reajuste];
+    responder({ "/api/contratos/1/medicoes": par });
+    pagina();
+    await painel("Espelhos");
+    expect(screen.getByText(/Reajuste negativo não recebe boletim, porque é descontado na nota da medição/)).toBeTruthy();
+    cleanup();
+    responder({ "/api/contratos/1/medicoes": [par[0], { ...reajuste, valor_protocolado_centavos: 100001 }] });
+    pagina();
+    await painel("Espelhos");
+    expect(screen.queryByText(/não recebe boletim/)).toBeNull();
   });
 
   it("#passo-2 abre a Análise do órgão já feita", async () => {
@@ -1550,6 +1582,169 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
     const fd = apiForm.mock.calls.find(c => c[0] === "/api/medicoes/5/boletim")![1] as FormData;
     expect([fd.get("numero_orgao"), fd.get("data"), fd.get("valor")]).toEqual(["7", "2026-08-10", "12.345,67"]);
     await waitFor(() => expect(leituras("/api/contratos/1/medicoes").length).toBeGreaterThan(antes));
+  });
+
+  it("Tentar novamente, na abertura que falhou, traz a página inteira: o nome da obra, a base dos valores e o passo do endereço também", async () => {
+    irPara("passo-4");
+    responder({ "/api/contratos/1/cabecalho": { obra: "Hospital", orgao: "SES", instrumento: "CT 1/2026", percentual_lotufo_bp: 5000 } });
+    const inteira = api.getMockImplementation()!;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.mockImplementation(async () => { throw new TypeError("Failed to fetch"); });
+      pagina();
+      expect(await screen.findByText("Não foi possível abrir a medição")).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(2000);        // a segunda tentativa do cabecalho tambem caiu
+      api.mockImplementation(inteira);
+      const protocolos = leituras("/api/contratos/1/protocolos").length;
+      fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+      expect(await screen.findByRole("link", { name: "Hospital" })).toBeTruthy();
+      expect(await screen.findByText("Valores integrais do consórcio")).toBeTruthy();
+      expect(document.title).toContain("Hospital · 23ª Medição");
+      expect(leituras("/api/contratos/1/protocolos").length).toBe(protocolos + 1);
+      expect(aba(/^Notas/).getAttribute("aria-selected")).toBe("true");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("ir para outra medição por um endereço com passo abre o passo, mesmo com o da vez diferente nas duas", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida" }, { ...MEDICAO, id: 6, numero: 24 }] });
+    irPara("passo-4");
+    const { rerender } = pagina();
+    await waitFor(() => expect(aba(/^Notas/).getAttribute("aria-selected")).toBe("true"));
+    rerender(<MedicaoPagina contratoId={1} medicaoId={6} usuario={usuario} origem={null} />);
+    await screen.findByRole("heading", { level: 1, name: /24ª medição/ });
+    await waitFor(() => expect(aba(/^Notas/).getAttribute("aria-selected")).toBe("true"));
+  });
+
+  it("a rede que cai logo depois de um passo gravar: o aviso diz que salvou e que a página é a de antes, e recarregar o tira", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_enviado" }] });
+    pagina();
+    const anexar = await screen.findByRole("button", { name: "Anexar nota (teste)" });
+    let fora = true;
+    trocar("/api/contratos/1/medicoes", () => {
+      if (fora) throw new TypeError("Failed to fetch");
+      return [{ ...MEDICAO, estado: "nota_emitida" }];
+    });
+    fireEvent.click(anexar);                 // o passo gravou e pede a releitura
+    expect(await screen.findByText("Salvo, mas a página não foi recarregada.")).toBeTruthy();
+    expect(daVez()).toBe("Notas");
+    fora = false;
+    fireEvent.click(screen.getByRole("button", { name: "Recarregar a página" }));
+    await waitFor(() => expect(daVez()).toBe("Envio da nota"));
+    expect(screen.queryByText("Salvo, mas a página não foi recarregada.")).toBeNull();
+  });
+
+  it("a recusa de quem chegou depois do colega relê a medição; com o passo fora da tela, a frase vai para a mensagem flutuante", async () => {
+    const JA = "Medição 23 de execução está cancelada: não recebe boletim";
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada", { valor_protocolado_centavos: 1234567 }),
+      "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    apiForm.mockImplementation(async (url: string) => {
+      if (url.endsWith("/boletim/leitura")) return { lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1234567 } };
+      throw new ApiErro(422, JA);
+    });
+    paginaComMensagens();
+    const caixa = within(await painel("Análise do órgão")).getByRole("region", { name: "Boletim" });
+    fireEvent.change(caixa.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF-1.4"], "boletim.pdf", { type: "application/pdf" })] } });
+    await waitFor(() => expect((within(caixa).getByLabelText(/Nº no órgão/) as HTMLInputElement).value).toBe("7"));
+    trocar("/api/contratos/1/medicoes", () => enviadaEm("cancelada", { valor_protocolado_centavos: 1234567 }));
+    fireEvent.click(within(caixa).getByRole("button", { name: "Registrar boletim" }));
+    await waitFor(() => expect(selo()?.textContent).toBe("Cancelada"));
+    expect(screen.queryByRole("button", { name: "Registrar boletim" })).toBeNull();
+    await waitFor(() => expect(flutuante()).toContain(JA));
+    expect(screen.getAllByText(new RegExp(JA))).toHaveLength(1);
+  });
+
+  it("validar depois do colega: a página vai para o Envio da nota, e a frase vai junto, sem sumir sozinha", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida", notas_a_validar: 1 }] });
+    paginaComMensagens();
+    const validar = await screen.findByRole("button", { name: "Validar (teste)" });
+    fireEvent.click(validar);                // nada mudou: a frase fica onde a pessoa clicou, uma vez so'
+    expect(screen.getByRole("alert").textContent).toBe(JA_VALIDADA);
+    await act(() => new Promise(ok => setTimeout(ok, 1200)));
+    expect(flutuante()).toBe("");
+    trocar("/api/contratos/1/medicoes", () => [{ ...MEDICAO, estado: "nota_emitida", notas_a_validar: 0 }]);     // o estado e' o mesmo
+    fireEvent.click(validar);
+    await waitFor(() => expect(daVez()).toBe("Envio da nota"));
+    await waitFor(() => expect(flutuante()).toContain(JA_VALIDADA));
+    expect(screen.getAllByText(new RegExp(JA_VALIDADA))).toHaveLength(1);
+  });
+
+  it("boletim do reajuste que o colega cancelou: a recusa fica no passo, e o formulário da medição não se abre no lugar", async () => {
+    const JA = "Medição 23 de reajuste está cancelada: não recebe boletim";
+    const x = { ...MEDICAO, estado: "planilha_gerada", boletim_modelo: "mtpar", passos: [2, 3, 4, 5, 6], com_envio_planilha: false };
+    const reajuste = { ...x, id: 6, tipo: "reajuste", valor_protocolado_centavos: 100001 };
+    responder({ "/api/contratos/1/medicoes": [x, reajuste], "/api/medicoes/5": detalhePlanilha("planilha_gerada") });
+    apiForm.mockImplementation(async (url: string) => {
+      if (url.endsWith("/boletim/leitura")) return { lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 100001 } };
+      throw new ApiErro(422, JA);
+    });
+    paginaComMensagens();
+    const passo = within(await painel("Análise do órgão"));
+    fireEvent.click(passo.getByRole("button", { name: "Anexar o boletim assinado" }));
+    const caixa = passo.getByRole("region", { name: /Boletim · .*[Rr]eajuste/ });
+    fireEvent.change(caixa.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF-1.4"], "boletim.pdf", { type: "application/pdf" })] } });
+    await waitFor(() => expect((within(caixa).getByLabelText(/Nº no órgão/) as HTMLInputElement).value).toBe("7"));
+    trocar("/api/contratos/1/medicoes", () => [x, { ...reajuste, estado: "cancelada" }]);
+    fireEvent.click(within(caixa).getByRole("button", { name: "Registrar boletim" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: /Boletim · / })).toBeNull());
+    expect(screen.getAllByText(new RegExp(JA))).toHaveLength(1);
+    expect(screen.queryByLabelText(/Valor aprovado/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Anexar o boletim assinado" }));       // o da medicao, limpo
+    expect(screen.queryByText(new RegExp(JA))).toBeNull();
+  });
+
+  it("liberar o envio que o colega já liberou: a janela fecha com a frase na mensagem flutuante, e não volta sozinha", async () => {
+    const JA = "Este envio não está reservado";
+    const comEnvio = (reservado: string | null) => ({ envios: [{ ...ENVIO_COMECADO, envio_reservado_em: reservado }], contadores: {} });
+    const PRESO = comEnvio("2026-10-16T10:05:00-04:00");
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida" }], "/api/notas/a-enviar": PRESO });
+    paginaComMensagens();
+    fireEvent.click(await screen.findByRole("button", { name: "Liberar o envio" }));
+    const janela = screen.getByRole("dialog", { name: "Liberar o envio retido" });
+    fireEvent.click(within(janela).getByRole("checkbox"));
+    fireEvent.change(within(janela).getByRole("textbox"), { target: { value: "conferi os enviados e não saiu" } });
+    trocar("/api/notas/a-enviar", () => comEnvio(null));
+    trocar("/api/envios/liberar", () => { throw new ApiErro(422, JA); });
+    fireEvent.click(within(janela).getByRole("button", { name: "Liberar envio" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(flutuante()).toContain(JA));
+    // outro envio fica retido depois: o aviso do alto volta, a janela nao
+    trocar("/api/notas/a-enviar", () => PRESO);
+    fireEvent.click(aba(/^Notas/));
+    fireEvent.click(await screen.findByRole("button", { name: "Anexar nota (teste)" }));
+    expect(await screen.findByRole("button", { name: "Liberar o envio" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a recusa que não muda o passo aparece uma vez só, na caixa, e a página também se relê", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada", { valor_protocolado_centavos: 1234567 }),
+      "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    apiForm.mockImplementation(async (url: string) => {
+      if (url.endsWith("/boletim/leitura")) return { lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1234567 } };
+      throw new ApiErro(422, "Este boletim já está registrado");
+    });
+    pagina();
+    const caixa = within(await painel("Análise do órgão")).getByRole("region", { name: "Boletim" });
+    fireEvent.change(caixa.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF-1.4"], "boletim.pdf", { type: "application/pdf" })] } });
+    await waitFor(() => expect((within(caixa).getByLabelText(/Nº no órgão/) as HTMLInputElement).value).toBe("7"));
+    const antes = leituras("/api/contratos/1/medicoes").length;
+    fireEvent.click(within(caixa).getByRole("button", { name: "Registrar boletim" }));
+    await waitFor(() => expect(leituras("/api/contratos/1/medicoes").length).toBe(antes + 1));
+    expect(screen.getAllByText(/Este boletim já está registrado/)).toHaveLength(1);
+    expect((within(caixa).getByLabelText(/Nº no órgão/) as HTMLInputElement).value).toBe("7");       // o digitado fica
+  });
+
+  it("cancelar depois do colega: a janela diz quem cancelou, e a página atrás dela já é a de agora", async () => {
+    const JA = "Esta medição já está cancelada, por Outra Pessoa, em 26/12/2026 às 13:29";
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada") });
+    pagina();
+    await abrirMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Cancelar a medição" }));
+    const janela = await screen.findByRole("dialog");
+    trocar("/api/contratos/1/medicoes", () => enviadaEm("cancelada"));
+    trocar("/api/medicoes/5/estado", () => { throw new ApiErro(422, JA); });
+    fireEvent.click(within(janela).getByRole("button", { name: "Cancelar a medição" }));
+    expect(await within(janela).findByText(JA)).toBeTruthy();
+    await waitFor(() => expect(selo()?.textContent).toBe("Cancelada"));
   });
 
   it("#boletim abre a Análise do órgão com o foco no formulário do boletim", async () => {

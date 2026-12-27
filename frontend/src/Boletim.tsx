@@ -5,7 +5,7 @@ import CampoValor from "./CampoValor";
 import { useFocoNaCaixa } from "./foco";
 import { brl, fmtTamanho } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
-import { EXCECOES, inicioDoPeriodo, tituloMedicao } from "./medicao";
+import { APROVADO_NEGATIVO, descontaNaNota, EXCECOES, inicioDoPeriodo, tituloMedicao } from "./medicao";
 import { brlCampo, type Agir } from "./MedicaoAtos";
 import { JanelaAncoras, type BaseJanela } from "./MedicaoJanelas";
 import {
@@ -48,10 +48,10 @@ export const MIN_MOTIVO_DIFERENCA = 10;     // medicoes.MIN_JUSTIFICATIVA_DIFERE
 /** Conta por caractere (code point), como o len() do servidor. */
 const tamanho = (t: string) => [...t.trim()].length;
 
-/** "12.345,67" -> 1234567 (centavos inteiros, sem ponto flutuante); vazio -> null. */
+/** "12.345,67" -> 1234567 (centavos inteiros, sem ponto flutuante), com o sinal do reajuste; vazio -> null. */
 function centavos(valor: string): number | null {
   const d = valor.replace(/\D/g, "");
-  return d ? Number(d) : null;
+  return d ? (valor.startsWith("-") ? -Number(d) : Number(d)) : null;
 }
 
 /** A diferenca em percentual do pedido, para a pergunta: "2,8%"; abaixo de 0,1%, com duas casas ("0,02%"). */
@@ -63,6 +63,10 @@ export function percentual(diferenca: number, pedido: number): string {
 
 /** O boletim vigente com o PDF (o ultimo registrado). */
 export const boletimVigente = (m: Medicao) => (m.boletins ?? []).filter(b => b.tem_arquivo).at(-1) ?? null;
+
+export const SemBoletimPorDesconto = () => (
+  <Aviso tom="info" linha>Reajuste negativo não recebe boletim, porque é descontado na nota da medição. Gere o espelho com a medição e o reajuste juntos.</Aviso>
+);
 
 /** Issue #288/#286: o boletim vigente traz o aprovado abaixo do pedido (ou a capa do SMO diverge do cadastro) e a
  *  diferenca ainda nao foi aceita. Cancelada e desistida nao aceitam nada. */
@@ -78,6 +82,13 @@ type RespostaBoletim = { par?: { medicao_id: number; tipo: string; numero: numbe
   | { motivo: string } | null;
   /** a capa e' de outro contrato: a frase do servidor */
   outra_obra?: string | null };
+
+/** O aceite logo depois do registro vale para o boletim que acabou de entrar, e so' para ele. */
+function vistoNoRegistro(resposta: unknown) {
+  const r = resposta as { id?: number; aprovado_centavos?: number; pedido_centavos?: number | null } | null;
+  return typeof r?.id === "number" && typeof r.aprovado_centavos === "number" && typeof r.pedido_centavos === "number"
+    ? { visto: { boletim_id: r.id, aprovado_centavos: r.aprovado_centavos, pedido_centavos: r.pedido_centavos } } : {};
+}
 
 export function confirmacaoBoletim(m: Medicao, resposta: unknown): string {
   const { par, outra_obra: outraObra } = (resposta as RespostaBoletim | null) ?? {};
@@ -104,8 +115,8 @@ function leiturasDiferentes(leituras: LeituraDoValor[], aprovado: number | null)
 
 /** O `agir` de quem mostra a recusa ali mesmo (o formulario no passo, a janela aberta do passo): grava, mostra a
  *  confirmacao na mensagem flutuante e guarda o erro para a peca mostrar perto do botao. Nao rele a pagina: `depois`
- *  (quando dado) roda depois de gravar; o formulario do boletim chama a releitura so' no fim da sequencia. */
-export function useAgirLocal(depois?: () => void): { agir: Agir; erro: string; ocupado: boolean } {
+ *  (quando dado) roda depois de gravar; `aoRecusar`, na recusa (a pagina se rele: outra pessoa pode ter agido antes); o formulario do boletim chama a releitura so' no fim da sequencia. */
+export function useAgirLocal(depois?: () => void, aoRecusar?: (e: unknown) => void): { agir: Agir; erro: string; ocupado: boolean; limpar: () => void } {
   const mostrar = useMensagem();
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
@@ -118,10 +129,11 @@ export function useAgirLocal(depois?: () => void): { agir: Agir; erro: string; o
       return true;
     } catch (e) {
       setErro(mensagemDeErro(e));
+      aoRecusar?.(e);
       return false;
     } finally { setOcupado(false); }
   };
-  return { agir, erro, ocupado };
+  return { agir, erro, ocupado, limpar: () => setErro("") };
 }
 
 // --------------------------------------------------------------------------------------------- o formulario do boletim
@@ -162,7 +174,8 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
     ...(lido.data !== undefined && data === lido.data ? ["data" as const] : []),
     ...(lido.valor !== undefined && aprovado === lido.valor ? ["valor" as const] : []),
   ]);
-  const menos = pedido !== null && aprovado !== null && aprovado < pedido ? pedido - aprovado : null;
+  const negativo = aprovado !== null && aprovado < 0;
+  const menos = pedido !== null && aprovado !== null && !negativo && aprovado < pedido ? pedido - aprovado : null;
   const aceitar = menos !== null && resposta === "sim";
 
   async function escolher(f: File | null) {
@@ -212,12 +225,12 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
     pdf: !arquivo ? "Arraste ou escolha o PDF do boletim." : undefined,
     numero: !numero.trim() ? "Informe o nº do boletim no órgão." : undefined,
     data: !data ? "Informe a data do boletim." : data > hoje ? "A data do boletim não pode ser futura." : anoImpossivel(data),
-    valor: aprovado === null ? "Informe o valor aprovado." : undefined,
+    valor: aprovado === null ? "Informe o valor aprovado." : negativo ? APROVADO_NEGATIVO : undefined,
     pergunta: menos !== null && !resposta ? "Responda se a diferença é aceita." : undefined,
     motivo: aceitar && tamanho(motivo) < MIN_MOTIVO_DIFERENCA
       ? `Escreva o motivo, com ${MIN_MOTIVO_DIFERENCA} caracteres ou mais.` : undefined,
   };
-  const mostra = (k: keyof typeof erros) => (tentou ? erros[k] : undefined);
+  const mostra = (k: keyof typeof erros) => (tentou || (k === "valor" && negativo) ? erros[k] : undefined);
   // anterior ao envio da planilha/carta ou ao periodo medido (a obra da MT-PAR nao tem o envio): provavel engano de data, mas
   // avisa e segue (o envio e' que pode estar errado)
   const enviada = m.planilha_enviada_em?.slice(0, 10);
@@ -246,7 +259,7 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
       if (!aceitar) { aoConcluir(); return; }
       if (erros.motivo) { focarPrimeiro(); return; }
       const ok = await agir(() => api(`/api/medicoes/${m.id}/diferenca-aceita`, {
-        method: "POST", body: JSON.stringify({ justificativa: motivo.trim() }),
+        method: "POST", body: JSON.stringify({ justificativa: motivo.trim(), ...vistoNoRegistro(gravado.resposta) }),
       }), () => `${confirmacaoBoletim(m, gravado.resposta)} Diferença aceita.`);
       if (ok) aoConcluir();
       return;
@@ -267,7 +280,7 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
     if (!aceitar) { aoConcluir(); return; }
     setGravado({ resposta: respostaServidor });
     const ok2 = await agir(() => api(`/api/medicoes/${m.id}/diferenca-aceita`, {
-      method: "POST", body: JSON.stringify({ justificativa: motivo.trim() }),
+      method: "POST", body: JSON.stringify({ justificativa: motivo.trim(), ...vistoNoRegistro(respostaServidor) }),
     }), () => `${confirmacaoBoletim(m, respostaServidor)} Diferença aceita.`);
     if (ok2) aoConcluir();
   }
@@ -365,7 +378,8 @@ function CamposBoletim({ f }: { f: FormBoletim }) {
             aria-invalid={f.mostra("data") ? true : undefined} aria-describedby={f.mostra("data") ? `${p}-data-erro` : undefined} />
         </Campo>
         <Campo rotulo="Valor aprovado" id={`${p}-valor`} obrigatorio lido={f.lidos.has("valor")} erro={f.mostra("valor")}>
-          <CampoValor id={`${p}-valor`} name="valor" className="k-campo__entrada k-num" value={f.valor} onChange={f.setValor} />
+          <CampoValor id={`${p}-valor`} name="valor" className="k-campo__entrada k-num" value={f.valor} onChange={f.setValor}
+            comSinal={f.m.tipo === "reajuste"} />
         </Campo>
         {!mtpar && (
           <Campo rotulo="Meio" id={`${p}-meio`} tipo="lista">
@@ -384,7 +398,7 @@ function CamposBoletim({ f }: { f: FormBoletim }) {
       <TotalVivo pedido={brl(f.pedido)} aprovado={f.aprovado === null ? <Traco /> : brl(f.aprovado)}
         diferenca={f.pedido === null || f.aprovado === null ? <Traco />
           : `${brl(f.aprovado - f.pedido)}${f.menos !== null && f.pedido ? ` (−${percentual(f.menos, f.pedido)})` : ""}`}
-        negativa={f.menos !== null} />
+        negativa={f.aprovado !== null && f.pedido !== null && f.aprovado < f.pedido} />
       {f.menos !== null && f.pedido !== null && <PerguntaDiferenca f={f} menos={f.menos} pedido={f.pedido} />}
       {f.envio.enviando && <BarraDoEnvio progresso={f.envio.progresso} arquivos={f.envio.arquivos.length} />}
       {f.erro && (
@@ -471,6 +485,17 @@ export function CaixaBoletim({ m, agir, salvando, erro, aoConcluir, titulo = "Bo
   const f = useFormBoletim({ m, agir, salvando, erro, aoConcluir });
   const idCaixa = id ?? `${f.p}-caixa`;
   useFocar(idCaixa, focar);
+  if (descontaNaNota(m)) {
+    return (
+      <CaixaForm titulo={titulo} h={h} id={idCaixa}
+        pe={aoRevisao || aoCancelar ? <>
+          {aoCancelar && <Botao onClick={aoCancelar}>Cancelar</Botao>}
+          {aoRevisao && <Botao onClick={aoRevisao}>Registrar solicitação de revisão</Botao>}
+        </> : undefined}>
+        <SemBoletimPorDesconto />
+      </CaixaForm>
+    );
+  }
   return (
     <CaixaForm titulo={titulo} h={h} lado={lado} sub={sub} id={idCaixa} aoEnviar={() => void f.registrar()}
       pe={<>
@@ -520,8 +545,10 @@ export function JanelaAceiteDiferenca({ m, titulo, obra, salvando, agir, aoFecha
   async function salvar() {
     setTentou(true);
     if (falta) { document.getElementById(`${p}-motivo`)?.focus(); return; }
+    const b = boletimVigente(m);
     const ok = await agir(() => api(`/api/medicoes/${m.id}/diferenca-aceita`, {
-      method: "POST", body: JSON.stringify({ justificativa: motivo.trim() }),
+      method: "POST", body: JSON.stringify({ justificativa: motivo.trim(),
+        ...(b && pedido !== null && aprovado !== null ? { visto: { boletim_id: b.id, aprovado_centavos: aprovado, pedido_centavos: pedido } } : {}) }),
     }), "Diferença aceita.");
     if (ok) aoFechar();
   }
@@ -600,7 +627,7 @@ const nomeMetade = (x: Medicao) => tituloMedicao(x).replace(/Medição/g, "medi�
  *  metade da pagina (a medicao e, no par, o reajuste, que tem o PDF proprio): o boletim anexado, com o aprovado, a data,
  *  a diferenca e o PDF, ou o formulario para soltar o boletim assinado (um aberto por vez). O passo nao trava: sem
  *  boletim a medicao segue. A recusa aparece dentro do cartao; gravado, a pagina rele (`aoMudar`). */
-export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, aoFocar, aoMudar }: {
+export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, aoFocar, aoMudar, aoRecusar }: {
   ms: Medicao[]; podeEditar: boolean;
   /** o passo ja' foi feito (aberto depois): "Feito em" no alto */
   feito?: boolean; atual?: string | null; aoIrAtual?: () => void;
@@ -609,20 +636,24 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
   focar?: boolean; aoFocar?: () => void;
   /** depois de gravar: a pagina le de novo (a confirmacao ja' saiu na mensagem flutuante) */
   aoMudar: () => void;
+  aoRecusar?: (e: unknown) => void;
 }) {
   const pode = (x: Medicao) => podeEditar && !EXCECOES.includes(x.estado);
   // o formulario ja' abre na primeira metade sem boletim; um de cada vez
   const [aberta, setAberta] = useState<number | null>(() => {
-    const semBoletim = ms.find(x => pode(x) && !boletimVigente(x))?.id ?? null;
+    const semBoletim = ms.find(x => pode(x) && !boletimVigente(x) && !descontaNaNota(x))?.id ?? null;
     if (focar) return semBoletim ?? ms.find(pode)?.id ?? null;
     return feito ? null : semBoletim;
   });
   const [ancoras, setAncoras] = useState(false);
-  const [aceitando, setAceitando] = useState<Medicao | null>(null);
-  const local = useAgirLocal();
-  const aceite = useAgirLocal(() => { setAceitando(null); aoMudar(); });
+  // o nº, e nao a medicao do clique: a releitura depois da recusa troca os valores da janela aberta
+  const [idAceitando, setIdAceitando] = useState<number | null>(null);
+  const aceitando = ms.find(x => x.id === idAceitando) ?? null;
+  const local = useAgirLocal(undefined, aoRecusar);
+  const abrir = (id: number) => { local.limpar(); setAberta(id); };
+  const aceite = useAgirLocal(() => { setIdAceitando(null); aoMudar(); }, aoRecusar);
   const datas = ms.map(x => boletimVigente(x)?.atestado_em).filter((d): d is string => !!d).sort();
-  const faltaAlgum = ms.some(x => !boletimVigente(x));
+  const faltaAlgum = ms.some(x => !boletimVigente(x) && !descontaNaNota(x));
   // a caixa aberta (filha) ja' focou no efeito dela, que roda antes deste
   useEffect(() => { if (focar) aoFocar?.(); }, [focar, aoFocar]);
 
@@ -634,6 +665,7 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
       {ms.map(x => {
         const b = boletimVigente(x);
         const nome = ms.length > 1 ? `Boletim · ${nomeMetade(x)}` : "Boletim";
+        if (!b && descontaNaNota(x)) return <CaixaForm key={x.id} titulo={nome} h="h4"><SemBoletimPorDesconto /></CaixaForm>;
         const selo = b ? <Selo tom="bom">Anexado</Selo> : <Selo tom="alerta">Não anexado</Selo>;
         if (aberta === x.id && pode(x)) {
           return (
@@ -649,17 +681,19 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
                   Aprovado <strong className="k-num">{brl(b.valor_centavos ?? null)}</strong> · {dia(b.atestado_em)} ·{" "}
                   <a className="k-link" href={`/api/medicoes/${x.id}/boletins/${b.id}`} target="_blank" rel="noreferrer">Abrir o PDF</a>
                 </p>
-                <LinhaDiferenca m={x} aoAceitar={pode(x) ? () => setAceitando(x) : undefined} />
-                {pode(x) && <div><BotaoLink onClick={() => setAberta(x.id)}>Registrar boletim novo</BotaoLink></div>}
+                <LinhaDiferenca m={x} aoAceitar={pode(x) ? () => setIdAceitando(x.id) : undefined} />
+                {pode(x) && !descontaNaNota(x) && <div><BotaoLink onClick={() => abrir(x.id)}>Registrar boletim novo</BotaoLink></div>}
               </>
             ) : pode(x) ? (
               <div className="k-botao-lista">
-                <Botao pequeno icone="clipe" onClick={() => setAberta(x.id)}>Anexar o boletim assinado</Botao>
+                <Botao pequeno icone="clipe" onClick={() => abrir(x.id)}>Anexar o boletim assinado</Botao>
               </div>
             ) : <Traco />}
           </CaixaForm>
         );
       })}
+      {/* a metade do formulario aberto saiu da pagina (cancelada por outra pessoa): a recusa dela fica no lugar */}
+      {local.erro && aberta !== null && !ms.some(x => x.id === aberta) && <Recusa>{local.erro}</Recusa>}
       {podeEditar && (!feito || faltaAlgum) && (
         <Rodape lado={<Nota>Para colher a assinatura do fiscal no DocuSign:</Nota>}>
           <BotaoLink onClick={() => setAncoras(true)}>Preparar PDF para assinatura</BotaoLink>
@@ -668,7 +702,7 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
       {ancoras && <JanelaAncoras aoFechar={() => setAncoras(false)} />}
       {aceitando && (
         <JanelaAceiteDiferenca m={aceitando} titulo={nomeMetade(aceitando)} salvando={aceite.ocupado} agir={aceite.agir} erro={aceite.erro}
-          aoFechar={() => setAceitando(null)} />
+          aoFechar={() => setIdAceitando(null)} />
       )}
     </>
   );

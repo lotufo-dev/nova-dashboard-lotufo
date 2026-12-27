@@ -107,6 +107,15 @@ describe("FRC do consórcio (passo Notas)", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
+  it("gerar novamente com a assinada valendo e nada diferente: diz que nada mudou e que ela continua valendo", async () => {
+    api.mockResolvedValueOnce({ ...gerada(false), assinada: true }).mockResolvedValueOnce({ ...gerada(false), assinada: true, mantida: true });
+    montar(<FrcConsorcio medicaoId={7} podeEditar versao={0} aoMudar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar novamente" }));
+    expect(await screen.findByText("Nada mudou na FRC nº 22.")).toBeTruthy();
+    expect(screen.getByText("A assinada continua valendo.")).toBeTruthy();
+    expect(screen.getByText("FRC assinada").textContent).toBe("FRC assinada: feito");
+  });
+
   it("issue #169: FRC desatualizada não oferece download", async () => {
     api.mockResolvedValue(gerada(true));
     montar(<FrcConsorcio medicaoId={7} podeEditar versao={0} aoMudar={() => {}} />);

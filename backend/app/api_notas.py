@@ -205,10 +205,11 @@ def frc_gerar(medicao_id: ID, dados: FrcIn, usuario: dict = Depends(exigir("edit
               conn: sqlite3.Connection = Depends(conexao)):
     _medicao_existe(conn, medicao_id)
     try:
-        frc.gerar(conn, usuario, medicao_id, dados.numero)
+        r = frc.gerar(conn, usuario, medicao_id, dados.numero)
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
-    return frc.situacao(conn, medicao_id)
+    # `mantida`: a assinada vale para a mesma fatura, e nada foi gerado
+    return {**frc.situacao(conn, medicao_id), "mantida": r["mantida"]}
 
 
 @router.get("/api/medicoes/{medicao_id}/frc/{formato}")
@@ -232,8 +233,14 @@ def frc_baixar(medicao_id: ID, formato: str, _=Depends(exigir("ver_paineis", com
                         headers={"X-Content-Type-Options": "nosniff"})
 
 
+class NotaVista(BaseModel):
+    nota_id: int
+    diferencas: list[dict]
+
+
 class ValidarIn(BaseModel):
     confirmar: bool = False
+    vistas: list[NotaVista] | None = None       # as notas e as diferencas que a tela mostrava
 
 
 @router.post("/api/medicoes/{medicao_id}/notas/validar")
@@ -243,8 +250,9 @@ def validar(medicao_id: ID, dados: ValidarIn, usuario: dict = Depends(exigir("ed
     quando nada espera mais (o outro clique ao mesmo tempo ja' validou)."""
     _medicao_existe(conn, medicao_id)
     try:
-        return notas.validar(conn, usuario, medicao_id, dados.confirmar)
-    except (notas.NaoSegue, notas.ConfirmarDiferencas) as e:
+        return notas.validar(conn, usuario, medicao_id, dados.confirmar,
+                             None if dados.vistas is None else [v.model_dump() for v in dados.vistas])
+    except (notas.NaoSegue, notas.ConfirmarDiferencas, medicoes.Mudou) as e:
         conn.rollback()
         raise HTTPException(409, str(e)) from None
     except ValueError as e:

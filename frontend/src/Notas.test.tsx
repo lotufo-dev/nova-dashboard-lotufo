@@ -142,7 +142,7 @@ describe("Notas: a tabela das notas esperadas", () => {
     montar(<Notas medicao={medicao} podeEditar aoMudar={aoMudar} />);
     fireEvent.click(await screen.findByRole("button", { name: "Validar" }));
     await waitFor(() => expect(posts()).toEqual([["/api/medicoes/1/notas/validar",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ confirmar: false }) })]]));
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ confirmar: false, vistas: [{ nota_id: 5, diferencas: [] }] }) })]]));
     expect(await screen.findByText("Notas validadas.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(aoMudar).toHaveBeenCalled();
@@ -160,8 +160,24 @@ describe("Notas: a tabela das notas esperadas", () => {
     expect(posts()).toEqual([]);
     fireEvent.click(within(janela).getByRole("button", { name: "Confirmar" }));
     await waitFor(() => expect(posts()).toEqual([["/api/medicoes/1/notas/validar",
-      expect.objectContaining({ body: JSON.stringify({ confirmar: true }) })]]));
+      expect.objectContaining({ body: JSON.stringify({ confirmar: true, vistas: [{ nota_id: 5, diferencas: ISS_ACIMA }] }) })]]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("a nota que chega com a janela aberta não se valida junto: a recusa diz qual, e a janela passa a mostrá-la", async () => {
+    const MUDOU = "As notas a validar mudaram enquanto esta página estava aberta: chegou a NF 2289. Confira e valide de novo";
+    let dados = comNota(ISS_DIVERGE, { a_validar: [aValidar(2, ISS_ACIMA)] });
+    api.mockImplementation(async (url: string, opts?: { method?: string }) => {
+      if (opts?.method === "POST") throw new ApiErro(409, MUDOU);
+      return url.endsWith("/notas") ? dados : {};
+    });
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Validar" }));
+    const janela = await screen.findByRole("dialog");
+    dados = comNota(ISS_DIVERGE, { a_validar: [aValidar(2, ISS_ACIMA), { ...aValidar(2, ISS_ACIMA), nota_id: 6, numero: 2289 }] });
+    fireEvent.click(within(janela).getByRole("button", { name: "Confirmar" }));
+    expect(await within(janela).findByText(MUDOU)).toBeTruthy();
+    expect(await within(janela).findByRole("table", { name: "Nota 2289: espelho e nota" })).toBeTruthy();
   });
 
   it("grupo 3 (valor bruto, tomador ou município): a janela não deixa seguir e diz o que fazer", async () => {
@@ -534,6 +550,15 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
   const SEM_LEITURA = { documento_id: 9, repetido: false, nota_id: null, conferencia: [], faltam: 1,
     estado: "espelho_enviado", leitura: { ok: false, motivo: "sem-texto" } };
+
+  it("o PDF com duas notas não lê nenhuma e pede um PDF para cada uma", async () => {
+    apiForm.mockResolvedValue({ ...SEM_LEITURA, leitura: { ok: false, motivo: "campos-ausentes:numero" } });
+    api.mockResolvedValue(DADOS);
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("duas.pdf")]);
+    expect(await screen.findByText("duas.pdf: o PDF traz mais de uma nota: anexe um PDF para cada uma")).toBeTruthy();
+  });
 
   it("o PDF sem texto abre o formulário na linha dele; vazio não vai; digitar 5000000 manda \"50.000,00\"", async () => {
     apiForm.mockResolvedValue(SEM_LEITURA);

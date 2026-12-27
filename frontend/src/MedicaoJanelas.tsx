@@ -9,7 +9,7 @@ import { brl, contar } from "./formato";
 import { acompanhaOArquivo } from "./leituraPlanilha";
 import type { Liberacao, Reserva, Saida } from "./LiberarEnvio";
 import { brlCampo, valorEditavel, type Agir } from "./MedicaoAtos";
-import type { Metade } from "./medicao";
+import { APROVADO_NEGATIVO, type Metade } from "./medicao";
 import { Arquivo, Botao, BotaoLink, Campo, Grade, MensagemCampo, Recusa, Soltar, Tirar } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
 import { recusaEm, useNaVista } from "./naVista";
@@ -88,7 +88,8 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
   const [saiuDaData, setSaiuDaData] = useState<number | null>(null);    // o ano se digita algarismo por algarismo: so' se confere no fim
   const valor = valores[alvo.id] ?? "";
   const aprovado = campo === "atestado";
-  const erroValor = tentou && !valor ? "Informe o valor." : undefined;
+  const negativo = (x: Medicao) => aprovado && /^-.*\d/.test(valores[x.id] ?? "");
+  const erroValor = negativo(alvo) ? APROVADO_NEGATIVO : tentou && !valor ? "Informe o valor." : undefined;
   const faltaNaData = (x: Medicao) => {
     const d = datas[x.id] ?? "";
     return !aprovado ? undefined : d > hojeLocal() ? "A data da aprovação não pode ser futura." : anoImpossivel(d);
@@ -103,8 +104,8 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
     const mudou = (x: Medicao) => (valores[x.id] ?? "") !== brlCampo(centavos(x)) || (aprovado && (datas[x.id] ?? "") !== (x.atestado_em ?? ""));
     const mudadas = lista.filter(mudou);
     const gravar = mudadas.length ? mudadas : [alvo];
-    const vazia = gravar.find(x => !valores[x.id]);
-    if (vazia) { setQual(vazia.id); document.getElementById(`${id}-valor`)?.focus(); return; }
+    const semValor = gravar.find(x => !valores[x.id] || negativo(x));
+    if (semValor) { setQual(semValor.id); document.getElementById(`${id}-valor`)?.focus(); return; }
     const comDataErrada = gravar.find(faltaNaData);
     if (comDataErrada) { setQual(comDataErrada.id); document.getElementById(`${id}-data`)?.focus(); return; }
     // uma de cada vez, com a pagina relida no meio: se a segunda for recusada, a primeira ja' aparece gravada
@@ -143,8 +144,9 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
         <Grade n={aprovado ? 2 : 1}>
           <Campo rotulo={`${rotuloDe(alvo)} (R$)`} id={`${id}-valor`} obrigatorio erro={erroValor}
             ajuda={aprovado ? undefined : "Somente quando o valor não vier da planilha nem do espelho"}>
-            {/* so' o solicitado do reajuste pode ser negativo (#589): o servidor recusa o sinal nos outros */}
-            <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} comSinal={!aprovado && alvo.tipo === "reajuste"}
+            {/* o reajuste aceita o sinal: no solicitado ele vale (#589); no aprovado, o campo guarda o menos e a tela diz o que
+                fazer com ele. Na medicao o servidor recusa */}
+            <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} comSinal={alvo.tipo === "reajuste"}
               onChange={v => setValores(atual => ({ ...atual, [alvo.id]: v }))} />
           </Campo>
           {aprovado && (
@@ -275,7 +277,7 @@ export function JanelaCancelarOuDesistir({ m, salvando, agir, aoFechar, erro, es
 
   async function salvar() {
     const ok = await agir(() => api(`/api/medicoes/${m.id}/estado`, {
-      method: "POST", body: JSON.stringify(motivo.trim() ? { estado, motivo: motivo.trim() } : { estado }),
+      method: "POST", body: JSON.stringify({ estado, estado_visto: m.estado, ...(motivo.trim() ? { motivo: motivo.trim() } : {}) }),
     }), cancelar ? "Medição cancelada." : "Desistência registrada.");
     if (ok) aoFechar();
   }
