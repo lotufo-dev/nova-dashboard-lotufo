@@ -3,6 +3,7 @@ import { api, ApiErro, mensagemDeErro } from "./api";
 import { useAoDesfazerDeFora } from "./desfazerRegistro";
 import { baseDosValores, brl, contar } from "./formato";
 import { TentarJuntos, useBloco, useTentativa } from "./leituraDaObra";
+import { useApareceJunto } from "./leituraJunta";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
 import ObraContrato from "./ObraContrato";
@@ -219,7 +220,18 @@ function Obra({ contratoId, usuario, aba, busca, secao, ir }: PropsDaObra) {
 
   const { dados: ficha, tentar: tentarFicha } = useBloco<Ficha>(`/api/contratos/${contratoId}/ficha`, versao, !c);
 
-  // o Em aberto percorre as medicoes todas: em leitura propria, o nome da obra nao espera por ele
+  // a lista de medicoes serve a aba Medicoes e a lateral (selo "aprovado abaixo do solicitado", competencia nao iniciada)
+  const { dados: medicoes, tentar: tentarMedicoes } = useBloco<Medicao[]>(`/api/contratos/${contratoId}/medicoes`, versao, !c);
+
+  // com quem esta' cada medicao aberta, ha' quantos dias e o ato da vez: a lateral e a tabela da aba Medicoes
+  const { dados: andamento, tentar: tentarAndamento } = useBloco<LinhaAndamentoObra[]>(`/api/medicoes/andamento?contrato_id=${contratoId}`, versao, !c);
+
+  // na aba Medicoes, a lateral e a tabela (e os nove pedidos delas) so' entram com a lista de medicoes lida: antes disso eles
+  // disputavam o servidor com ela, e a tabela aparecia mais tarde. Com a rede ruim a espera tem fim, senao tudo chegaria depois
+  const comLista = useApareceJunto(medicoes !== undefined);
+
+  // o Em aberto percorre as medicoes todas: em leitura propria, o nome da obra nao espera por ele; e por
+  // ultimo, para a lista de medicoes nao esperar uma ligacao que ele ocupe
   // (nulo: o total nao foi liberado, ou a leitura falhou, com o motivo em `falhaEmAberto`)
   const [emAberto, setEmAberto] = useState<EmAbertoDaObra | null | undefined>(undefined);
   const [falhaEmAberto, setFalhaEmAberto] = useState("");
@@ -233,12 +245,6 @@ function Obra({ contratoId, usuario, aba, busca, secao, ir }: PropsDaObra) {
       .finally(() => { if (vivo) setRelendoEmAberto(false); });
     return () => { vivo = false; };
   }, [contratoId, versao, vezEmAberto]);
-
-  // a lista de medicoes serve a aba Medicoes e a lateral (selo "aprovado abaixo do solicitado", competencia nao iniciada)
-  const { dados: medicoes, tentar: tentarMedicoes } = useBloco<Medicao[]>(`/api/contratos/${contratoId}/medicoes`, versao, !c);
-
-  // com quem esta' cada medicao aberta, ha' quantos dias e o ato da vez: a lateral e a tabela da aba Medicoes
-  const { dados: andamento, tentar: tentarAndamento } = useBloco<LinhaAndamentoObra[]>(`/api/medicoes/andamento?contrato_id=${contratoId}`, versao, !c);
 
   useEffect(() => {
     document.title = `${c ? c.obra : "Obra"} · ${NOME_DA_ABA[atual]} · grupolotufo`;
@@ -306,9 +312,7 @@ function Obra({ contratoId, usuario, aba, busca, secao, ir }: PropsDaObra) {
     <div className="k-pilha k-pilha--6">
       {cabeca}
       <Resumo c={c} ficha={ficha} emAberto={emAberto} falhaEmAberto={falhaEmAberto} tentar={tentarFicha} relendoEmAberto={relendoEmAberto} contratoId={contratoId} ir={ir} />
-      {/* na aba Medicoes, a lateral e a tabela (e os nove pedidos delas) so' entram com a lista de medicoes lida: antes disso eles
-          disputavam o servidor com ela, e a tabela aparecia mais tarde */}
-      {atual === "medicoes" && medicoes === undefined ? espera : <div className="k-grade k-grade--principal ob-grade">
+      {atual === "medicoes" && !comLista ? espera : <div className="k-grade k-grade--principal ob-grade">
         <ObraLado c={c} contratoId={contratoId} podeEditar={podeEditar} verSiga={pode(usuario, "ver_siga")} ficha={ficha}
           medicoes={medicoes} andamento={andamento} tentarAndamento={tentarAndamento} versao={versao} aoMudar={mudou} secao={secao} hoje={hoje} ir={ir} />
         <div className="k-grade__principal k-pilha k-pilha--6">

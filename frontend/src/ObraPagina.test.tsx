@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ESPERA_MAXIMA_MS } from "./leituraJunta";
 import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
 import { ProvedorMensagens } from "./mensagemFlutuante";
@@ -215,6 +216,19 @@ describe("o nome sai na hora e nada muda de lugar depois de aparecer", () => {
   }
   const resumo = () => screen.queryByRole("region", { name: "Resumo do contrato" });
   const celulas = () => [...resumo()!.querySelectorAll(".k-numeros__grade > *")];
+
+  it("com a rede ruim, a lateral e as abas não esperam a lista além de meio segundo: os pedidos delas saem junto", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const soltar = abrirPresa(), daLateral = () => api.mock.calls.filter(c => c[0] === "/api/inicio?contrato_id=7").length;
+      await soltar(obra("cabecalho"), CAB);
+      await soltar(obra("ficha"), FICHA);
+      expect([daLateral(), screen.queryByRole("navigation", { name: "Abas da obra" })]).toEqual([0, null]);
+      await act(async () => { vi.advanceTimersByTime(ESPERA_MAXIMA_MS); });
+      expect(daLateral()).toBe(1);
+      expect(screen.getByRole("navigation", { name: "Abas da obra" })).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
 
   it("o cabeçalho basta para o nome e o caminho; o cartão do alto espera a ficha, e a lateral e a tabela, a lista de medições", async () => {
     const soltar = abrirPresa();
