@@ -14,6 +14,9 @@
   Os nomes sao o sha256 do conteudo e nunca mudam de conteudo: uma copia de cada arquivo
   serve a todos os snapshots (o disco nao cresce 48 vezes) e o backup nunca apaga o que
   guardou (um snapshot antigo pode citar arquivo que ja saiu da pasta de dados).
+- Banco vazio (sem nenhum usuario) ou com menos da metade do tamanho da ultima copia boa nunca entra na rotacao: as
+  48 boas ficam, e a rodada conta como falha (`BancoSuspeito`). A copia externa confere o mesmo contra a mais nova de
+  fora (`_conferir_com_a_externa`). A subida em cima de um banco que sumiu e' recusada (`exigir_banco`).
 - `ESTADO` guarda o resultado da ultima rodada; /api/health o expoe por `estado()`.
 """
 
@@ -76,6 +79,69 @@ class SnapshotInvalido(Exception):
     pass
 
 
+BANCO_VAZIO = "o banco está sem nenhum usuário; as cópias com dados foram mantidas"
+BANCO_MENOR = "o banco ficou com menos da metade do tamanho da última cópia; as cópias anteriores foram mantidas"
+# A copia do banco que encolheu, uma so', trocada a cada rodada: fora da rotacao (o nome nao casa com `_NOME`)
+COPIA_MENOR = "dashboard-MENOR-QUE-A-ANTERIOR.db"
+
+
+class BancoSuspeito(SnapshotInvalido):
+    """O banco no ar parece ter perdido dados; a mensagem e' nossa, sem caminho."""
+
+
+class BancoSumiu(RuntimeError):
+    """A subida encontrou o banco ausente ou vazio onde devia haver dados."""
+
+
+def sem_dados(banco: Path) -> bool:
+    """Banco sem nenhuma tabela (o arquivo sumiu e alguem o abriu: o SQLite cria um vazio) ou sem nenhum usuario
+    (o sistema nunca apaga usuario). Banco sem a tabela `usuarios` e com outras nao e' julgado aqui."""
+    conn = sqlite3.connect(f"file:{banco}?mode=ro", uri=True)
+    try:
+        if conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone() is None:
+            return True
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usuarios'").fetchone() is None:
+            return False
+        return conn.execute("SELECT 1 FROM usuarios LIMIT 1").fetchone() is None
+    finally:
+        conn.close()
+
+
+def _copias_com_dados(pasta: Path, so_horarias: bool = False):
+    """As copias que abrem e tem dados, da mais nova para a mais antiga (abre uma por vez: quem quer a primeira so' le
+    uma)."""
+    def gravada_em(a: Path) -> float:
+        try:
+            return a.stat().st_mtime
+        except OSError:
+            return 0                # a rotacao de outro processo a tirou no meio
+    copias = [a for a in pasta.glob(PADRAO) if a.name != COPIA_MENOR and (not so_horarias or _NOME.match(a.name))]
+    for copia in sorted(copias, key=gravada_em, reverse=True):
+        try:
+            if not sem_dados(copia):
+                yield copia
+        except sqlite3.Error:
+            continue                # nao abre: nao serve de comparacao
+
+
+def exigir_banco(banco: Path, pasta_backups: Path, autorizada: bool) -> None:
+    """Na subida, fora de dev: banco ausente ou vazio com copia guardada (ou, no servidor oficial, mesmo sem copia) e'
+    banco perdido. Criar outro por cima apagaria o rastro: `BancoSumiu`, e nada e' criado."""
+    if banco.exists():
+        try:
+            if not sem_dados(banco):
+                return
+        except sqlite3.Error:
+            return                  # existe e nao se le: a abertura logo adiante acusa
+    copia = next(_copias_com_dados(pasta_backups), None)
+    if copia is None and not autorizada:
+        return
+    achada = f"A cópia mais nova com dados é {copia.name}." if copia else "Nenhuma cópia com dados na pasta de backups."
+    raise BancoSumiu(f"O arquivo do banco sumiu ou está vazio, e o servidor não sobe para não começar do zero. {achada} "
+                     "Siga 'Restaurar o banco a partir de um snapshot' em docs/runbook.md. Se for a primeira subida "
+                     "deste servidor, crie antes o primeiro administrador (seção 'Contas').")
+
+
 def _limpar_tmp_abandonados(pasta_destino: Path, agora: float) -> None:
     """Remove SO os .tmp velhos o bastante para nao serem de ninguem vivo.
 
@@ -111,6 +177,17 @@ def verificar_snapshot(arquivo: Path) -> None:
         raise SnapshotInvalido(f"{arquivo.name}: integrity_check = {r[0] if r else None!r}")
 
 
+def _apagar_antiga(*arquivos: Path) -> None:
+    """Tira da pasta a copia que saiu da retencao. A que nao se deixa apagar (aberta em outro programa, no Windows)
+    fica para a rodada seguinte: a copia nova ja' esta' gravada e conferida, e as outras antigas saem."""
+    try:
+        for a in arquivos:
+            a.unlink(missing_ok=True)
+    except OSError as e:
+        log.warning("copia antiga %s nao pode ser apagada agora (%s); fica para a proxima limpeza",
+                    arquivos[0].name, type(e).__name__)
+
+
 def criar_snapshot(origem_db: Path, pasta_destino: Path) -> Path:
     pasta_destino.mkdir(parents=True, exist_ok=True)
 
@@ -142,12 +219,21 @@ def criar_snapshot(origem_db: Path, pasta_destino: Path) -> Path:
     except SnapshotInvalido:
         parcial.unlink(missing_ok=True)
         raise
+    if sem_dados(parcial):
+        if next(_copias_com_dados(pasta_destino), None) is not None:
+            parcial.unlink(missing_ok=True)
+            raise BancoSuspeito(BANCO_VAZIO)
+    else:
+        anterior = next(_copias_com_dados(pasta_destino, so_horarias=True), None)
+        if anterior is not None and parcial.stat().st_size * 2 < anterior.stat().st_size:
+            parcial.replace(pasta_destino / COPIA_MENOR)    # pode ser o trabalho de hoje: guardada, mas fora da rotacao
+            raise BancoSuspeito(BANCO_MENOR)
     parcial.replace(destino)  # rename atomico no mesmo volume
 
     # So os horarios (dashboard-AAAAMMDD-HHMMSS.db): os PRE-* nao entram na conta nem sao apagados.
     antigos = sorted(a for a in pasta_destino.glob(PADRAO) if _NOME.match(a.name))
     for velho in antigos[:-MANTER] if len(antigos) > MANTER else []:
-        velho.unlink()
+        _apagar_antiga(velho)
     return destino
 
 
@@ -164,6 +250,18 @@ def _sha256(arquivo: Path) -> str:
 def _data_do_nome(arquivo: Path) -> datetime.date | None:
     m = _NOME.match(arquivo.name)
     return datetime.date(int(m[1]), int(m[2]), int(m[3])) if m else None
+
+
+def _conferir_com_a_externa(snapshot: Path, pasta_externa: Path) -> None:
+    """A mesma regra da rotacao local, contra a copia mais nova de fora: a pasta externa pode ter copias que esta
+    maquina nao tem (servidor trocado, disco perdido, outra maquina em preparo com a mesma pasta)."""
+    copias = [a for a in pasta_externa.glob(PADRAO) if _NOME.match(a.name)]
+    if not copias:
+        return
+    if sem_dados(snapshot):
+        raise BancoSuspeito(BANCO_VAZIO)
+    if snapshot.stat().st_size * 2 < max(copias, key=lambda a: a.name).stat().st_size:
+        raise BancoSuspeito(BANCO_MENOR)
 
 
 def copiar_externo(snapshot: Path, pasta_externa: Path) -> Path:
@@ -209,8 +307,7 @@ def rotacionar_externo(pasta_externa: Path) -> None:
             manter.add(ultimo_por_periodo[periodo])
     for _, a in arquivos:
         if a not in manter:
-            a.unlink(missing_ok=True)
-            (pasta_externa / f"{a.name}.sha256").unlink(missing_ok=True)
+            _apagar_antiga(a, pasta_externa / f"{a.name}.sha256")
 
 
 # --- arquivos ao lado do banco (issue #55) ---------------------------------------------
@@ -233,6 +330,8 @@ def _motivo(e: BaseException) -> str:
         return "a pasta não respondeu a tempo"
     if isinstance(e, OSError) and e.errno is None and e.filename is None and len(e.args) == 1:
         return str(e)  # levantado pelo nosso codigo, com texto nosso (sem caminho)
+    if isinstance(e, BancoSuspeito):
+        return str(e)
     if isinstance(e, SnapshotInvalido):
         return "o snapshot não passou no ensaio de restauração"
     if isinstance(e, sqlite3.OperationalError) and "locked" in str(e):
@@ -553,8 +652,10 @@ def _copiou_hoje(pasta_externa: Path, hoje: datetime.date) -> bool:
 def rodada(origem_db: Path, pasta_destino: Path, pasta_externa: Path | None) -> None:
     """Rodada do banco: snapshot + ensaio; copia externa do banco se ainda nao houve hoje.
     Os arquivos sao de outra thread (`rodada_arquivos`): copia lenta ou pendurada nao pode
-    parar os snapshots."""
+    parar os snapshots. Sem snapshot nao ha' o que levar para fora: se a externa do dia ainda nao saiu, ela falha pelo
+    mesmo motivo."""
     agora = tempo.para_local(tempo.agora_utc())
+    falha = None
     try:
         snapshot = criar_snapshot(origem_db, pasta_destino)
         ESTADO["ultimo_snapshot"] = agora.isoformat(timespec="seconds")
@@ -562,7 +663,7 @@ def rodada(origem_db: Path, pasta_destino: Path, pasta_externa: Path | None) -> 
     except Exception as e:
         ESTADO["ultimo_snapshot_erro"] = f"{agora.isoformat(timespec='seconds')}: {_motivo(e)}"
         log.exception("snapshot falhou")
-        return
+        falha = e
     if pasta_externa is None:
         return
     try:
@@ -571,6 +672,9 @@ def rodada(origem_db: Path, pasta_destino: Path, pasta_externa: Path | None) -> 
         # calada e o health segue dizendo "sem erro" para sempre.
         if _copiou_hoje(pasta_externa, agora.date()):
             return
+        if falha is not None:
+            raise falha
+        _conferir_com_a_externa(snapshot, pasta_externa)
         copiar_externo(snapshot, pasta_externa)
         ESTADO["ultima_copia_externa"] = agora.isoformat(timespec="seconds")
         ESTADO["ultima_copia_externa_erro"] = None
@@ -698,6 +802,17 @@ def _snapshots_locais(local: Path) -> list[os.stat_result]:
     return stats
 
 
+def _sem_acesso(local: Path) -> bool:
+    """A pasta existe e o sistema nao deixa lista-la: as copias podem estar la', e ninguem sabe quantas."""
+    try:
+        with os.scandir(local):
+            return False
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
 def _erro_para_tela(bruto: str | None, mensagem: str) -> tuple[str | None, str | None]:
     """`ESTADO` guarda "<iso>: <excecao>", e a excecao traz caminho, compartilhamento e maquina.
     A tela recebe so' o momento e uma frase fixa; o detalhe fica no log do servidor (`log.exception`)."""
@@ -719,6 +834,12 @@ def _erro_dos_arquivos(bruto: str | None) -> tuple[str | None, str | None]:
     return (m[1], m[2]) if m else (None, bruto)
 
 
+def _erro_do_banco(bruto: str | None, mensagem: str) -> tuple[str | None, str | None]:
+    """O banco que esvaziou ou encolheu vai a' tela com a frase propria (sem caminho); o resto, com a frase fixa."""
+    em, frase = _erro_dos_arquivos(bruto)
+    return (em, frase) if frase in (BANCO_VAZIO, BANCO_MENOR) else _erro_para_tela(bruto, mensagem)
+
+
 def situacao(local: Path, externa_configurada: bool, agora: datetime.datetime) -> dict:
     """Saude do backup para a tela de Administracao (issue #31).
 
@@ -731,9 +852,9 @@ def situacao(local: Path, externa_configurada: bool, agora: datetime.datetime) -
     ultimo = max(stats, key=lambda s: s.st_mtime) if stats else None
     ultimo_em = datetime.datetime.fromtimestamp(ultimo.st_mtime, datetime.timezone.utc) if ultimo else None
     e = estado()  # com o que so' se sabe na leitura (copia dos arquivos sem terminar, worker parado)
-    snap_erro_em, snap_erro = _erro_para_tela(e["ultimo_snapshot_erro"], "não foi possível gravar o snapshot")
-    copia_erro_em, copia_erro = _erro_para_tela(e["ultima_copia_externa_erro"],
-                                                "não foi possível fazer a cópia externa")
+    snap_erro_em, snap_erro = _erro_do_banco(e["ultimo_snapshot_erro"], "não foi possível gravar o snapshot")
+    copia_erro_em, copia_erro = _erro_do_banco(e["ultima_copia_externa_erro"],
+                                               "não foi possível fazer a cópia externa")
     arq_erro_em, arq_erro = _erro_dos_arquivos(e["ultima_copia_arquivos_erro"])
     arq_ext_erro_em, arq_ext_erro = _erro_dos_arquivos(e["ultima_copia_externa_arquivos_erro"])
     from app import copia_dono  # import tardio: copia_dono importa este modulo
@@ -768,6 +889,7 @@ def situacao(local: Path, externa_configurada: bool, agora: datetime.datetime) -
         "ultimo_backup": tempo.para_local(ultimo_em).isoformat(timespec="seconds") if ultimo_em else None,
         "tamanho_bytes": ultimo.st_size if ultimo else None,
         "guardados": len(stats),
+        "pasta_sem_acesso": _sem_acesso(local),
         "copia_externa_configurada": externa_configurada,
         "atrasado": ultimo_em is None or agora - ultimo_em > ATRASO_MAX,
     }

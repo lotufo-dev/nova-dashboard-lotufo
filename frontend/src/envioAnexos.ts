@@ -23,7 +23,7 @@ export type AcaoAnexo =
   | { tipo: "frc"; medicaoId: number }
   | { tipo: "certidao"; entidadeId: number; chave: string | null }
   | { tipo: "documentos" }
-  | { tipo: "notas" }
+  | { tipo: "notas"; rotulo?: string }
   | { tipo: "extra"; id: number }
   | { tipo: "link"; id: number };
 
@@ -35,14 +35,16 @@ export type LinhaAnexo = {
   naEscolha?: boolean;
 };
 export type GrupoAnexos = { titulo: "Notas fiscais" | "Certidões" | "Documentos"; linhas: LinhaAnexo[] };
-export type AnexoPrevia = { nome: string; tamanho: number; origem?: string };
+/** `sha256`: o conteudo do arquivo; o envio o devolve e o servidor recusa se mudou */
+export type AnexoPrevia = { nome: string; tamanho: number; sha256?: string; origem?: string };
 export type LinkPrevia = { id: number; nome: string; url: string };
 export type Extra = { id: number; nome: string; tamanho: number };
 /** Issue #956 (P19): uma certidão da escolha do envio (protocolo.certidoes_oferecidas). `chave` = "entidade:tipo"; a
  *  exigida sem certidão vem sem `certidao_id` e nunca marcada. */
 export type CertidaoOferecida = { chave: string; entidade_id: number; entidade: string; tipo: string; rotulo: string; exigida: boolean;
   situacao: string; certidao_id: number | null; emissao: string | null; validade: string | null; marcada: boolean;
-  /** a que o pacote montado levou e que hoje nao existe mais (revogada): sem caixa, pede montar de novo */
+  /** a que o pacote montado levou foi revogada: pede montar de novo. Sem outra no lugar, `certidao_id` vazio e sem caixa;
+   *  com outra (o PDF trocado), a linha e' a de hoje e a caixa segue */
   revogada?: boolean };
 
 const tipoDe = (chave: string) => chave.split(":")[0];
@@ -63,16 +65,24 @@ function mesDe(c: string | null | undefined): string | null {
 function notasFiscais(e: Envio): LinhaAnexo[] {
   const itemNotas = e.itens.find(i => i.chave === "notas");
   const semPdf = itemNotas && itemNotas.estado !== "ok" ? itemNotas.sem_pdf ?? [] : [];
+  const semLeitura = itemNotas && itemNotas.estado !== "ok" ? itemNotas.sem_leitura ?? [] : [];
   // a natureza ao lado da NF só quando o envio mistura medição e reajuste: é o que diz qual nota é qual
-  const mistura = new Set([...e.notas, ...semPdf].map(n => n.natureza === "reajuste")).size > 1;
+  const mistura = new Set([...e.notas, ...semPdf, ...semLeitura].map(n => n.natureza === "reajuste")).size > 1;
   const sufixo = (n: { natureza: string }) => (mistura ? ` · ${natureza(n)}` : "");
   const linhas: LinhaAnexo[] = e.notas.map((n, k) => ({
-    chave: `nf-${n.numero ?? n.arquivo ?? k}-${n.natureza}`, texto: `${nomeDaNota(n)}${sufixo(n)}`, apoio: n.municipio ?? null,
-    valor: n.valor_centavos, estado: "ok" }));
+    chave: `nf-${n.numero ?? n.arquivo ?? k}-${n.natureza}`, texto: `${nomeDaNota(n)}${sufixo(n)}`, apoio: n.de_fora ? "de empresa fora do contrato" : n.municipio ?? null,
+    valor: n.valor_centavos, estado: n.de_fora ? "aviso" : "ok" }));
   semPdf.forEach((n, k) => linhas.push({
     chave: `sem-pdf-${n.medicao_id}-${n.numero ?? k}`, texto: `${n.numero ? `Nota ${n.numero}` : "Nota fiscal"}${sufixo(n)}`,
-    apoio: n.numero ? "falta o PDF" : "falta a nota", valor: n.valor_centavos, estado: "falta", acao: { tipo: "notas" } }));
-  if (itemNotas && itemNotas.estado !== "ok" && semPdf.length === 0) {
+    apoio: n.cancelada ? "cancelada: falta a nova" : n.numero ? "falta o PDF" : "falta a nota", valor: n.valor_centavos, estado: "falta",
+    // o PDF da cancelada seria recusado, e a nova chega pelo faturamento ou pelo passo Notas
+    acao: n.cancelada ? undefined : { tipo: "notas" } }));
+  // a de outra empresa do consórcio só vale pelo PDF que o sistema lê: quem já disse que é dela não tem o que informar
+  semLeitura.forEach((n, k) => linhas.push({
+    chave: `sem-leitura-${n.medicao_id}-${k}`, texto: `${n.arquivo}${sufixo(n)}`,
+    apoio: n.outra_empresa ? "de outra empresa, sem leitura: falta o PDF original" : "sem leitura, fora do e-mail", estado: "falta",
+    acao: n.outra_empresa ? { tipo: "notas" } : { tipo: "notas", rotulo: "Informar dados" } }));
+  if (itemNotas?.estado === "falta" && semPdf.length + semLeitura.length === 0) {
     linhas.push({ chave: "notas", texto: "Nota fiscal", estado: "falta", acao: { tipo: "notas" } });
   }
   for (const i of e.itens) {
@@ -151,7 +161,7 @@ function documentosDe(e: Envio, anexos: AnexoPrevia[], links: LinkPrevia[], extr
     if (t === "regularidade") {
       const mes = i.estado === "ok" ? mesDe(i.detalhe) : mesDe(i.competencia);
       linhas.push({ chave: i.chave, texto: mes ? `${i.rotulo} de ${mes}` : i.rotulo,
-        apoio: i.estado === "ok" && regularidade ? tamanhoDoArquivo(regularidade) : null, estado: i.estado === "ok" ? "ok" : "falta",
+        apoio: i.estado === "ok" && regularidade ? tamanhoDoArquivo(regularidade) : i.vai ? `vai a de ${mesDe(i.vai)}` : null, estado: i.estado === "ok" ? "ok" : "falta",
         acao: i.estado !== "ok" && i.entidade_id ? { tipo: "regularidade", entidadeId: i.entidade_id } : undefined });
     } else if (!["notas", "consorcio", "frc", "certidoes"].includes(t)) {
       linhas.push(linhaGenerica(i));

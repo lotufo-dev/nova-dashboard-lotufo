@@ -9,6 +9,8 @@ e' o trabalho do servidor; o download de um PDF grande numa rede lenta nao conta
 `POST /api/velocidade`, que grava no mesmo log, pelo mesmo logger, uma linha `tela <nome> <entrada|navegacao> <perfil>
 <ms> ms dados <ms> ms conteudo <ms|-> ms`; acima de `DASH_TELA_LENTA_MS` (padrao 3000) ela sai como aviso. O resumo
 abaixo poe as telas (metodo `TELA`) junto das rotas, as mais lentas primeiro.
+O `ms` da tela vai ate' ela servir e o `ms dados`, ate' a ultima resposta do servidor: na lista que abriu com a resposta
+de antes (frontend/src/memoria.ts) o segundo passa do primeiro, porque o servidor ainda confere por tras.
 
 Para ler o resumo depois de uns dias de uso (as rotas mais lentas primeiro):
     .venv\\Scripts\\python -m app.tempo_rotas C:\\DashboardLotufo\\logs\\dashboard.log*
@@ -27,6 +29,7 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 
 from app.api_auth import exigir_csrf
+from app.logs import METODO_MAX
 
 log = logging.getLogger("app.tempo_rotas")
 
@@ -86,7 +89,7 @@ class TempoDasRotas:
             status = medido.get("status", 500)   # a excecao que escapou vira 500 no servidor
             lenta = ms >= self.limite
             log.log(logging.WARNING if lenta else logging.INFO, "%s %s %s %s %d ms",
-                    "rota lenta" if lenta else "rota", scope["method"], _molde(scope), status, round(ms))
+                    "rota lenta" if lenta else "rota", scope["method"][:METODO_MAX], _molde(scope), status, round(ms))
 
 
 router = APIRouter(prefix="/api")

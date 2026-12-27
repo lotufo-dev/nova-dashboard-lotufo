@@ -4,7 +4,7 @@ import datetime
 import sqlite3
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -22,7 +22,7 @@ TETO_PLANILHA = 25 * 1024 * 1024
 
 class CriarIn(BaseModel):
     etapa: Literal["unico", "medicao", "nota"]
-    medicao_ids: list[int] = Field(min_length=1, max_length=10)
+    medicao_ids: list[Annotated[int, Field(ge=1, le=MAX_INT64)]] = Field(min_length=1, max_length=10)
     numero_oficio: str | None = Field(default=None, max_length=40)
 
 
@@ -40,6 +40,13 @@ class PreviaIn(BaseModel):
 class AnexoVistoIn(BaseModel):
     nome: str = Field(max_length=500)
     tamanho: int
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")      # o conteudo conferido, como a previa devolve
+
+
+class Sugeridos(BaseModel):
+    """O Para e o Cc que a previa sugeriu, antes de a pessoa editar (`destinatarios.mudou_desde_a_previa`)."""
+    para: list[Annotated[str, Field(max_length=320)]] = Field(max_length=60)
+    copia: list[Annotated[str, Field(max_length=320)]] = Field(max_length=60)
 
 
 # issue #213: a lista do aviso "ATENÇÃO" confirmada pela pessoa (cada item e' uma linha do que falta)
@@ -59,6 +66,10 @@ class EnvioIn(PreviaIn):
     confirmadas: Confirmadas = None
 
 
+class NumeroOficioIn(BaseModel):
+    numero_oficio: str = Field(min_length=1, max_length=40)
+
+
 class DescartarIn(BaseModel):
     motivo: str = Field(min_length=1, max_length=500)
 
@@ -68,11 +79,11 @@ def _existe(conn, pid: int) -> None:
         raise HTTPException(404, "Protocolo não encontrado")
 
 
-def _detalhe(conn, pid: int) -> dict:
-    d = protocolo.detalhe(conn, pid)
+def _com_o_texto(conn, d: dict) -> dict:
+    """O detalhe (`protocolo.detalhe`) com o texto da carta como a tela o mostra e, sem texto gravado, o padrao."""
     if d["tem_carta"] and not d["corpo_carta"] and d["situacao"] != "enviado":
         try:
-            d["corpo_padrao"] = protocolo.corpo_padrao(conn, pid)
+            d["corpo_padrao"] = protocolo.corpo_padrao(conn, d["id"])
         except ValueError as e:
             d["corpo_padrao"], d["erro_carta"] = None, str(e)
     # issue #448: a tela mostra o marcador {apostilamento} como texto legivel (e o devolve assim ao montar)
@@ -80,6 +91,10 @@ def _detalhe(conn, pid: int) -> dict:
     if "corpo_padrao" in d:
         d["corpo_padrao"] = protocolo.para_tela(d["corpo_padrao"])
     return d
+
+
+def _detalhe(conn, pid: int) -> dict:
+    return _com_o_texto(conn, protocolo.detalhe(conn, pid))
 
 
 def _arquivo(rel: str | None, nome: str) -> FileResponse:
@@ -96,14 +111,16 @@ def _arquivo(rel: str | None, nome: str) -> FileResponse:
 
 
 @router.get("/api/contratos/{contrato_id}/protocolos")
-def listar(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
-           conn: sqlite3.Connection = Depends(conexao)):
+def listar(contrato_id: ID, medicao: int | None = Query(default=None, ge=1, le=MAX_INT64),
+           _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+    """Os envios da obra. `?medicao=`: so' os dela e os da outra metade do par, para a pagina da medicao; o resto da
+    resposta e' o mesmo."""
     _contrato_existe(conn, contrato_id)
     try:
-        d = protocolo.listar(conn, contrato_id)
+        d = protocolo.listar(conn, contrato_id, medicao)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
-    d["protocolos"] = [_detalhe(conn, p["id"]) for p in d["protocolos"]]     # com o corpo padrao da carta
+    d["protocolos"] = [_com_o_texto(conn, p) for p in d["protocolos"]]
     return d
 
 
@@ -128,13 +145,10 @@ def detalhe(pid: ID, _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sql
 def peca(pid: ID, tipo: TipoPeca = Form(...), arquivo: UploadFile = File(...),
          usuario: dict = Depends(exigir("editar_cadastros")), conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
-    nome = (arquivo.filename or "peca")[-200:]
-    if nome.lower().endswith(".xlsx"):
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=TETO_PLANILHA, tipo="xlsx")), "xlsx"
-    elif nome.lower().endswith(".zip"):     # so' documento complementar (protocolo.adicionar_peca confere)
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE, tipo="zip")), "zip"
-    else:
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE)), "pdf"
+    # o .zip e' so' documento complementar (protocolo.adicionar_peca confere)
+    ext = next((x for x in ("xlsx", "zip") if (arquivo.filename or "").lower().endswith(f".{x}")), "pdf")
+    nome, dados = arquivos.anexo_que_abre(arquivo, TETO_PLANILHA if ext == "xlsx" else pdfs.TETO_BYTES_PACOTE, ext,
+                                          "PDF, .xlsx ou .zip")
     try:
         protocolo.adicionar_peca(conn, usuario["id"], pid, tipo, nome, dados, ext)
     except envio_reserva.EnvioEmAndamento as e:     # issue #536: a tela oferece "Liberar envio" pelo `codigo`
@@ -214,18 +228,32 @@ def desfazer_remocao_peca(pid: ID, peca_id: ID, usuario: dict = Depends(exigir("
     return _detalhe(conn, pid)
 
 
+@router.post("/api/protocolos/{pid}/numero-oficio")
+def numero_oficio(pid: ID, dados: NumeroOficioIn, usuario: dict = Depends(exigir("editar_cadastros")),
+                  conn: sqlite3.Connection = Depends(conexao)):
+    """Corrige o numero do oficio antes do envio; a carta volta a "a montar"."""
+    _existe(conn, pid)
+    try:
+        protocolo.trocar_numero(conn, usuario["id"], pid, dados.numero_oficio)
+    except envio_reserva.EnvioEmAndamento as e:
+        raise HTTPException(409, detail=e.detalhe()) from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return _detalhe(conn, pid)
+
+
 @router.post("/api/protocolos/{pid}/montar")
 def montar(pid: ID, dados: MontarIn, usuario: dict = Depends(exigir("editar_cadastros")),
            conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
     try:
-        protocolo.montar(conn, usuario["id"], pid, protocolo.da_tela(dados.corpo), refazer_texto=dados.refazer_texto,
-                         data_carta=dados.data)
+        r = protocolo.montar(conn, usuario["id"], pid, protocolo.da_tela(dados.corpo), refazer_texto=dados.refazer_texto,
+                             data_carta=dados.data)
     except envio_reserva.EnvioEmAndamento as e:     # issue #536
         raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
-    return _detalhe(conn, pid)
+    return {**_detalhe(conn, pid), "numero_mudou": r["numero_mudou"]}
 
 
 @router.get("/api/protocolos/{pid}/pacote")

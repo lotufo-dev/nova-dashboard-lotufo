@@ -526,3 +526,26 @@ def test_numero_e_data_que_nao_cabem_juntos_saem_um_embaixo_do_outro(tmp_path, m
     longa = "Município de Nome Muito Comprido de Exemplo do Estado/MT, 16 de setembro de 2026."
     pdf = carta.gerar(_carta(local_data=longa))
     assert _onde(pdf, "Município")[1] > _onde(pdf, "CT/301")[1] + 3
+
+
+def test_texto_colado_do_excel_e_do_word_sai_no_pdf_como_a_pessoa_ve():
+    """A letra da carta nao tem a tabulacao, os hifens especiais nem a bolinha do Word, e o PDF saia sem eles: as colunas
+    grudavam num numero so' ("10850,00") e "SEC-PRO-2026" virava "SECPRO2026"."""
+    _fonte_real()
+    corpo = ("Serviço\tQuantidade\tPreço\n\nConcreto (m3)\t10\t850,00\n\nProcesso SEC\u2011PRO\u20112026, saldo \u2212 12\u2009345,00.\n\n"
+             "\uf0b7\tprimeiro item\n\nA medic\u0327a\u0303o\u200b seguiu.\n\nAtenciosamente,")
+    t = re.sub(r"[ \n]+", " ", _texto(carta.gerar(_carta(corpo=corpo, assunto="Processo SEC\u20112026"))))
+    for trecho in ("Serviço Quantidade Preço", "Concreto (m3) 10 850,00", "SEC-PRO-2026, saldo - 12 345,00", "• primeiro item",
+                   "A medição seguiu.", "Processo SEC-2026"):
+        assert trecho in t, (trecho, t)
+
+
+def test_o_que_a_letra_da_carta_nao_desenha_volta_na_lista():
+    _fonte_real()
+    assert carta.sem_desenho(["Item\tpronto ✓ e ☑, SEC\u20112026", "Outro ✓"]) == ["✓", "☑"]
+    assert carta.sem_desenho(["Texto comum, com “aspas”, travessão – e 3ª medição\n\u200b", None]) == []
+
+
+def test_sem_a_letra_unicode_a_lista_e_a_do_que_viraria_interrogacao(monkeypatch, tmp_path):
+    _sem_candidatas(monkeypatch, tmp_path)
+    assert carta.sem_desenho(["Medição – “ok” ✓"]) == ["✓"]

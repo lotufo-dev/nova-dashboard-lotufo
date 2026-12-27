@@ -249,6 +249,6 @@ def test_o_cabecalho_da_obra_na_carta_nao_ganha_o_numero(obras):
         assert busca.normalizar(nome_obra.exibicao(v)) == "901/2025 · pavimentacao vila alfa"
         # o nome do arquivo que vai ao orgao: o nome curto, sem o numero e sem a barra dele
         m = {"numero": 3, "tipo": "execucao", "competencia": "2026-10"}
-        assert planilha_envio._base(v, m, 1) == "Vila Alfa - 03ª Medição (10.2026)"
+        assert planilha_envio._base(v, m, "") == "Vila Alfa - 03ª Medição (10.2026)"
     finally:
         conn.close()

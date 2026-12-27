@@ -2,8 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { api, EVENTO_SESSAO_VOLTOU } from "./api";
 import { EVENTO_CONTA_MICROSOFT } from "./contaMicrosoft";
 import { IconeKit } from "./iconesKit";
-import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
+import { TentarNovamente } from "./pecasKit";
+import { apareceuNaTela, EVENTO_LEITURA_FEITA, EVENTO_RESPOSTAS_LIDAS, EVENTO_RESPOSTAS_NA_TELA } from "./respostasOrgao";
 import { cliqueSimples, hrefDe, type AbaAdmin, type Ir, type Rota } from "./rota";
+import { diaHora, diaLocal } from "./tempo";
+import { useUmaPorVez } from "./umaPorVez";
+import { depoisDaTela, semContar } from "./velocidade";
 
 // O SINO do topo (moldura do kit, decisoes do dono de 03/12/2026, docs/identidade-ta.md, secao "Moldura"): o que falhou
 // ou chegou e pede olhar, cada item com o link para onde se resolve. O servidor junta os itens com o recorte do perfil e
@@ -15,7 +19,8 @@ import { cliqueSimples, hrefDe, type AbaAdmin, type Ir, type Rota } from "./rota
 // desenha). A resposta do orgao tem o X de dispensar, que a marca como vista, como abri-la.
 
 type Destino =
-  | { tipo: "medicao"; contrato_id: number; medicao_id: number; passo?: "envio" | "analise" | "notas" | "planilha" }
+  | { tipo: "medicao"; contrato_id: number; medicao_id: number; passo?: "envio" | "analise" | "notas" | "planilha" | "espelhos" }
+  | { tipo: "prazos"; contrato_id: number }
   | { tipo: "conta" }
   // a aba e o cartao da Administracao onde o item se resolve (`sino.py`: Monitoramento, ancora do cartao do servico)
   | { tipo: "admin"; aba?: string; secao?: string };
@@ -24,7 +29,13 @@ export type ItemSino = {
   id: string; tipo: "falha" | "resposta"; nivel: number; titulo: string; objeto: string; quando: string; destino: Destino;
   /** so' na resposta do orgao: a medicao e a ultima resposta mostrada, para marcar como vista */
   medicao_id?: number; ate?: number;
+  /** as que a pessoa ainda nao viu: o aviso sai sozinho quando todas passaram pela tela */
+  ids?: number[];
+  /** a linha da medicao: o que alguem escreveu, ou o aviso de que o e-mail ao orgao ou o do espelho voltou */
+  grupo?: "resposta" | "faturamento" | "empresa" | "terceiro" | "devolucao" | "devolucao_espelho";
 };
+/** Cada linha tem o seu visto: dispensar o e-mail devolvido nao da' a resposta da mesma medicao como vista. */
+const chaveDaLinha = (i: ItemSino) => `${i.grupo ?? "resposta"}:${i.medicao_id}`;
 
 /** Le de novo a cada 5 minutos (a leitura das respostas do orgao tambem roda a cada 5; o sino rele depois de cada uma). */
 const INTERVALO_MS = 5 * 60_000;
@@ -44,11 +55,12 @@ export const EVENTO_ABRIR_SINO = "sino-abrir";
 
 const ABAS: readonly AbaAdmin[] = ["conferencia", "usuarios", "auditoria", "cadastro", "envios"];
 
-const PASSO: Record<string, string> = { planilha: "passo-1", analise: "passo-2", notas: "passo-4", envio: "passo-5" };
+const PASSO: Record<string, string> = { planilha: "passo-1", analise: "respostas", espelhos: "passo-3", notas: "passo-4", envio: "passo-5" };
 
 export function rotaDoDestino(d: Destino): { para: Rota; secao?: string } {
   switch (d.tipo) {
     case "medicao": return { para: { tela: "medicao", obra: d.contrato_id, id: d.medicao_id }, secao: d.passo ? PASSO[d.passo] : undefined };
+    case "prazos": return { para: { tela: "obra", id: d.contrato_id, aba: "prazos" } };
     case "conta": return { para: { tela: "conta" } };
     case "admin": {
       const aba = d.aba && d.aba !== "monitoramento" && (ABAS as readonly string[]).includes(d.aba) ? d.aba as AbaAdmin : undefined;
@@ -57,24 +69,19 @@ export function rotaDoDestino(d: Destino): { para: Rota; secao?: string } {
   }
 }
 
-const dois = (n: number) => String(n).padStart(2, "0");
-/** "há 40 min", "hoje às 07:00", "ontem às 16:40", "28/11 às 09:10" (o mesmo jeito do prototipo aprovado). */
+/** "há 40 min", "hoje às 07:00", "ontem às 16:40", "28/11 às 09:10" (o mesmo jeito do prototipo aprovado), em Cuiaba. */
 export function quandoFoi(iso: string, agora = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   const min = Math.floor((agora.getTime() - d.getTime()) / 60_000);
-  const hora = `${dois(d.getHours())}:${dois(d.getMinutes())}`;
   if (min >= 0 && min < 60) return min <= 1 ? "agora" : `há ${min} min`;
-  const dia = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const dias = Math.round((dia(agora) - dia(d)) / 86_400_000);
-  if (dias === 0) return `hoje às ${hora}`;
-  if (dias === 1) return `ontem às ${hora}`;
-  return `${dois(d.getDate())}/${dois(d.getMonth() + 1)} às ${hora}`;
+  return diaHora(iso, diaLocal(agora.toISOString()) ?? undefined);
 }
 
 export default function Sino({ ir }: { ir: Ir }) {
   const [itens, setItens] = useState<ItemSino[] | null>(null);
   const [falhou, setFalhou] = useState(false);
+  const [lendo, setLendo] = useState(false);
   const [aberto, setAberto] = useState(false);
   const [abaixo, setAbaixo] = useState(0);
   const [vistos, setVistos] = useState<Set<string>>(lerVistos);
@@ -82,8 +89,11 @@ export default function Sino({ ir }: { ir: Ir }) {
   const botao = useRef<HTMLButtonElement>(null);
   const lista = useRef<HTMLUListElement>(null);
   const fechar = useRef<HTMLButtonElement>(null);
-  // as respostas dispensadas nesta sessao (medicao -> ultima resposta vista): a leitura que chega depois nao as traz de volta
-  const vistas = useRef(new Map<number, number>());
+  // as respostas dispensadas nesta sessao (linha -> ultima resposta vista): a leitura que chega depois nao as traz de volta
+  const vistas = useRef(new Map<string, number>());
+  const umaPorVez = useUmaPorVez();
+  // a ultima resposta que o sino ja' conhece; null ate' a primeira leitura (a pagina aberta acabou de ler as dela)
+  const conhecida = useRef<number | null>(null);
 
   // Duas leituras podem estar no ar (a do intervalo e a do fim da leitura das respostas): so' a ultima pedida vale, e
   // nenhuma grava depois de a peca sair da tela.
@@ -94,18 +104,24 @@ export default function Sino({ ir }: { ir: Ir }) {
   const ler = useCallback(() => {
     const meu = ++pedido.current;
     const vale = () => vivo.current && meu === pedido.current;
-    api<{ itens: ItemSino[] }>("/api/sino")
+    setLendo(true);
+    semContar(() => api<{ itens: ItemSino[] }>("/api/sino"))
       .then(r => {
         if (!vale()) return;
         setFalhou(false);
+        // a resposta que o servidor (a cada 10 minutos) ou um colega leu: a pagina aberta ainda nao a tem
+        const ultima = Math.max(0, ...(r?.itens ?? []).map(i => (i.tipo === "resposta" ? i.ate ?? 0 : 0)));
+        if (conhecida.current !== null && ultima > conhecida.current) window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS));
+        conhecida.current = Math.max(ultima, conhecida.current ?? 0);
         setItens((r?.itens ?? []).filter(i => !(i.tipo === "resposta" && i.medicao_id !== undefined
-          && (i.ate ?? 0) <= (vistas.current.get(i.medicao_id) ?? -1))));
+          && (i.ate ?? 0) <= (vistas.current.get(chaveDaLinha(i)) ?? -1))));
       })
-      .catch(() => { if (vale()) setFalhou(true); });
+      .catch(() => { if (vale()) setFalhou(true); })
+      .finally(() => { if (vale()) setLendo(false); });
   }, []);
 
   useEffect(() => {
-    ler();
+    const desistir = depoisDaTela(ler);
     const id = window.setInterval(ler, INTERVALO_MS);
     window.addEventListener(EVENTO_LEITURA_FEITA, ler);
     // o 401 da leitura abre a janela "Sessao expirada" (api.ts); quando a sessao volta, o sino le de novo na hora
@@ -115,6 +131,7 @@ export default function Sino({ ir }: { ir: Ir }) {
     const abrir = () => { ler(); setAberto(true); };
     window.addEventListener(EVENTO_ABRIR_SINO, abrir);
     return () => {
+      desistir();
       window.clearInterval(id);
       window.removeEventListener(EVENTO_LEITURA_FEITA, ler);
       window.removeEventListener(EVENTO_SESSAO_VOLTOU, ler);
@@ -157,11 +174,19 @@ export default function Sino({ ir }: { ir: Ir }) {
 
   function marcarVista(i: ItemSino) {
     if (i.tipo !== "resposta" || i.medicao_id === undefined) return;
-    vistas.current.set(i.medicao_id, i.ate ?? 0);
+    vistas.current.set(chaveDaLinha(i), i.ate ?? 0);
     setItens(atual => (atual ?? []).filter(x => x.id !== i.id));
     // falhou: a resposta volta na proxima leitura
-    api(`/api/correio/respostas/vistas/${i.medicao_id}`, { method: "POST", body: JSON.stringify({ ate: i.ate }) }).catch(() => {});
+    api(`/api/correio/respostas/vistas/${i.medicao_id}`, { method: "POST", body: JSON.stringify({ ate: i.ate, grupo: i.grupo }) }).catch(() => {});
   }
+
+  // o clique no aviso so' leva ate' ele: visto, so' quando cada mensagem dele aparece na pagina (ou no X)
+  useEffect(() => {
+    const ver = () => { for (const i of itens ?? []) if (i.tipo === "resposta" && (i.ids ?? [i.ate]).every(apareceuNaTela)) marcarVista(i); };
+    ver();
+    window.addEventListener(EVENTO_RESPOSTAS_NA_TELA, ver);
+    return () => window.removeEventListener(EVENTO_RESPOSTAS_NA_TELA, ver);
+  }, [itens]);
 
   function dispensar(i: ItemSino, pos: number) {
     marcarVista(i);
@@ -184,12 +209,16 @@ export default function Sino({ ir }: { ir: Ir }) {
     setVistos(new Set(ids));
   }, [aberto, itens, falhou, vistos]);
   const temFalha = lista_.some(i => i.tipo === "falha");
-  const rotulo = falhou ? "Notificações, não foi possível ler" : n ? `Notificações, ${n} ${n === 1 ? "item" : "itens"}` : "Sem notificações";
+  // antes da primeira leitura, so' o nome: "Sem notificações" afirmaria o que ainda nao se sabe
+  const rotulo = falhou ? "Notificações, não foi possível ler" : itens === null ? "Notificações"
+    : n ? `Notificações, ${n} ${n === 1 ? "item" : "itens"}` : "Sem notificações";
 
   return (
     <div className="k-sino" ref={caixa}>
       <button ref={botao} type="button" className="k-botao k-botao--contorno k-botao--icone k-topo__botao k-topo__botao--sino"
-        aria-haspopup="dialog" aria-expanded={aberto} aria-controls="painel-sino" aria-label={rotulo} onClick={() => setAberto(a => !a)}>
+        aria-haspopup="dialog" aria-expanded={aberto} aria-controls="painel-sino" aria-label={rotulo}
+        // quem abre antes da primeira leitura nao espera a tela terminar
+        onClick={() => { if (!aberto && itens === null && !falhou) ler(); setAberto(a => !a); }}>
         <IconeKit nome="sino" />
         {pulsa && <span className="k-sino__pulso" aria-hidden="true" data-testid="sino-pulso" />}
         <span className={`k-sino__numero ${temFalha ? "k-sino__numero--ruim" : "k-sino__numero--info"}`} aria-hidden="true" hidden={n === 0}>
@@ -210,7 +239,7 @@ export default function Sino({ ir }: { ir: Ir }) {
               <div className="k-falha" role="alert">
                 <IconeKit nome="octo" className="k-falha__icone" />
                 <p className="k-falha__texto">Não foi possível carregar as notificações agora.</p>
-                <button type="button" className="k-botao k-botao--contorno k-botao--pequeno k-falha__acao" onClick={ler}>Tentar novamente</button>
+                <TentarNovamente aoTentar={ler} tentando={lendo} className="k-botao k-botao--contorno k-botao--pequeno k-falha__acao" />
               </div>
             </li>
           )}
@@ -224,8 +253,10 @@ export default function Sino({ ir }: { ir: Ir }) {
               <li key={i.id} className={`k-sino__linha${resposta ? " k-sino__linha--dispensavel" : ""}`}>
                 <a className="k-sino__item" href={hrefDe(para, undefined, secao)}
                   onClick={ev => {
-                    marcarVista(i);
-                    if (cliqueSimples(ev)) { ev.preventDefault(); setAberto(false); ir(para, secao ? { secao } : undefined); }
+                    if (!cliqueSimples(ev)) return;
+                    ev.preventDefault(); setAberto(false); ir(para, secao ? { secao } : undefined);
+                    // a pagina dela pode ja' estar aberta, lida antes de a resposta chegar
+                    if (resposta && !apareceuNaTela(i.ate)) window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS));
                   }}>
                   <span className={`k-sino__icone ${resposta ? "k-sino__icone--info" : "k-sino__icone--ruim"}`}><IconeKit nome={resposta ? "balao" : "octo"} /></span>
                   <span className="k-sino__texto">
@@ -236,7 +267,7 @@ export default function Sino({ ir }: { ir: Ir }) {
                 </a>
                 {resposta && (
                   <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-sino__dispensar"
-                    aria-label={`Dispensar: ${i.titulo}, ${i.objeto}`} onClick={() => dispensar(i, pos)}>
+                    aria-label={`Dispensar: ${i.titulo}, ${i.objeto}`} onClick={() => umaPorVez(() => dispensar(i, pos))}>
                     <IconeKit nome="x" />
                   </button>
                 )}

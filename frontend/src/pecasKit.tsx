@@ -1,12 +1,15 @@
 import {
   Children, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
-  type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject,
+  type CSSProperties, type KeyboardEvent, type MouseEvent as CliqueNoReact, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { guardandoOFoco } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
+import { useConferindo } from "./memoria";
 import { useMarcaDeslizante, useNumeroQueConta } from "./movimentoQueOrienta";
-import { Dica, type PosicaoDica } from "./pecasKitCampos";
+import { AVISO_JANELA, marcasDeRascunho, sujouDepois, useRascunho } from "./rascunho";
+import { dentroDosLimites, Dica, limitesDaLista, type PosicaoDica } from "./pecasKitCampos";
 import type { Busca, Ir, Rota } from "./rota";
 
 // As pecas React do kit (03/12/2026, migracao das 14 telas aprovadas): o HTML do catalogo em componente, so' com as
@@ -30,19 +33,28 @@ export type LarguraJanela = "estreita" | "media" | "larga" | "tela-cheia";
 /** O aviso, no document, de que uma Janela abriu ou fechou (a pilha das mensagens flutuantes muda de lugar). */
 export const EVENTO_JANELA = "k-janela-mudou";
 
+type CampoDeTexto = HTMLInputElement | HTMLTextAreaElement;
+const SEM_TEXTO = ["checkbox", "radio", "file", "search", "button", "submit", "hidden"];
+/** O campo em que se escreve. O do e-mail fica de fora: ele se guarda sozinho (`data-guardado`). */
+const deTexto = (el: EventTarget): el is CampoDeTexto => (el instanceof HTMLTextAreaElement
+  || (el instanceof HTMLInputElement && !SEM_TEXTO.includes(el.type))) && !el.closest("[data-guardado]");
+
 /** A janela do kit (.k-janela) numa <dialog> aberta com showModal(): o navegador prende o foco e o Esc pede para fechar
- *  (o `aoFechar` decide). `presa` (.k-janela--presa): sem X e sem Esc, so' o botao do pe' tira. O foco vai para o
+ *  (o `aoFechar` decide). `presa` (.k-janela--presa): sem X e sem Esc, so' o botao do pe' tira; e' como fica a janela que
+ *  esta' gravando, para o X nao parecer que fecha. O foco vai para o
  *  `focoInicial` (ou a propria janela, com "janela": a lista longa que a pessoa le antes de agir), para o elemento com
  *  `data-foco-inicial` ou para o primeiro controle, e volta para quem abriu ao fechar.
  *  Nao fecha no clique fora (isso e' da gaveta). Vai por portal para a casca (.k-casca), fora da ilha .ta-legado, cujas
  *  regras de titulo e de botao vazariam para dentro dela. `focoAoFechar`: para onde o foco volta quando ninguem tinha
  *  o foco ao abrir (a janela aberta por arrasto). Ao abrir e ao fechar avisa a pilha das mensagens flutuantes
- *  (EVENTO_JANELA), que sobe para a janela de cima para nao ficar atras do veu. */
+ *  (EVENTO_JANELA), que sobe para a janela de cima para nao ficar atras do veu. O Esc e o X perguntam antes de perder o que
+ *  se digitou nela ou o que o `useRascunho` marcou com ela aberta; o botao do pe' (Cancelar) nao, porque ali a pessoa pediu.
+ *  `guarda`: a janela que ao reabrir mostra tudo como estava nao pergunta. */
 export function Janela({
   titulo, texto, aoFechar, aberta = true, presa, largura, formulario, perigo, simbolo, aoLadoDoTitulo, pe, focoInicial,
-  className, rotulo, focoAoFechar, children,
+  className, rotulo, focoAoFechar, guarda, children,
 }: {
-  titulo: ReactNode; texto?: ReactNode; aoFechar: () => void; aberta?: boolean; presa?: boolean; largura?: LarguraJanela;
+  titulo: ReactNode; texto?: ReactNode; aoFechar: () => void; aberta?: boolean; presa?: boolean; guarda?: boolean; largura?: LarguraJanela;
   formulario?: boolean; perigo?: boolean; simbolo?: NomeIconeKit; aoLadoDoTitulo?: ReactNode; pe?: ReactNode;
   focoInicial?: RefObject<HTMLElement | null> | "janela"; className?: string; rotulo?: string;
   focoAoFechar?: () => HTMLElement | null | undefined; children?: ReactNode;
@@ -53,6 +65,21 @@ export function Janela({
   const fechandoPorNos = useRef(false);
   const focoAoFecharRef = useRef(focoAoFechar);
   focoAoFecharRef.current = focoAoFechar;
+
+  const digitado = useRef(new Map<CampoDeTexto, string>());     // cada campo de texto da janela, com o valor de quando recebeu o foco
+  const marcasDeAntes = useRef(new Set<symbol>());
+  const [mexida, setMexida] = useState(false);
+  useRascunho(aberta && mexida && !guarda, "janela");
+  useLayoutEffect(() => {
+    if (!aberta) return;
+    marcasDeAntes.current = marcasDeRascunho();
+    digitado.current.clear();
+    setMexida(false);
+  }, [aberta]);
+  const verDigitado = () => setMexida([...digitado.current].some(([campo, antes]) => campo.isConnected && campo.value !== antes));
+  const pedirParaFechar = () => {
+    if (guarda || !(mexida || sujouDepois(marcasDeAntes.current)) || window.confirm(AVISO_JANELA)) aoFechar();
+  };
 
   // a casca e' procurada depois de montar: na primeira pintura da pagina ela nasce junto com a janela
   const [destino, setDestino] = useState<HTMLElement | null>(null);
@@ -92,11 +119,18 @@ export function Janela({
   const caixa = (
     <dialog ref={ref} className={classes} aria-modal="true" aria-labelledby={rotulo ? undefined : `${id}-t`} aria-label={rotulo}
       aria-describedby={texto ? `${id}-d` : undefined} tabIndex={-1}
-      onCancel={ev => { ev.preventDefault(); if (!presa) aoFechar(); }}
-      onClose={() => {
-        // fechada por fora (o segundo Esc do Chrome passa por cima do cancel): presa reabre; a outra avisa quem manda
+      // o React entrega tambem o cancel e o close da janela aberta de dentro desta: fechar a confirmacao fecharia as duas
+      onCancel={ev => { if (ev.target !== ev.currentTarget) return; ev.preventDefault(); if (!presa) pedirParaFechar(); }}
+      onFocus={ev => { if (deTexto(ev.target) && !digitado.current.has(ev.target)) digitado.current.set(ev.target, ev.target.value); }}
+      onInput={verDigitado} onChange={verDigitado}
+      onClose={ev => {
+        if (ev.target !== ev.currentTarget) return;
         if (fechandoPorNos.current) { fechandoPorNos.current = false; return; }
-        if (presa && ref.current) { ref.current.showModal(); document.dispatchEvent(new Event(EVENTO_JANELA)); } else aoFechar();
+        // fechada por fora (insistir no Esc do Chrome passa por cima do cancel): a presa volta, e a outra avisa quem manda. Se
+        // a tela nao aceitou fechar (esta' gravando), volta tambem: sumiria com o estado ainda aberto, levando a recusa que
+        // ia chegar, e o botao que a abre nao faria mais nada
+        const voltar = () => { if (ref.current && !ref.current.open) { ref.current.showModal(); document.dispatchEvent(new Event(EVENTO_JANELA)); } };
+        if (presa) voltar(); else { pedirParaFechar(); setTimeout(voltar); }
       }}>
       <div className="k-janela__cabeca">
         {simbolo && <span className="k-janela__simbolo"><IconeKit nome={simbolo} /></span>}
@@ -110,7 +144,7 @@ export function Janela({
       {pe && <div className="k-janela__pe k-botao-lista k-botao-lista--rodape">{pe}</div>}
       {!presa && (
         <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-janela__fechar" aria-label="Fechar"
-          onClick={aoFechar}>
+          onClick={pedirParaFechar}>
           <IconeKit nome="x" />
         </button>
       )}
@@ -365,9 +399,10 @@ export function Abas<C extends string>({ rotulo, abas, atual, ir, aoEscolher, id
 
 // ------------------------------------------------------------------------------------------------- cartao de numero
 
-/** O cartao de numero (.k-numero): rotulo, valor e apoio. `carregando` desenha o esqueleto no lugar do valor. Dentro de
- *  uma fileira (<Numeros>) e' celula, sem .k-cartao. `aoClicar` faz a porta que filtra (.k-numero--porta, botao com
- *  aria-pressed); `para` faz a porta que leva a outra tela (link). */
+/** O cartao de numero (.k-numero): rotulo, valor e apoio. `carregando` poe a barra cinza no lugar do valor, na altura da linha
+ *  final (kit.css, data-estado="carregando"); o `apoio` que vier com ele nao aparece, so' guarda o lugar: com a forma do que vai
+ *  chegar, o cartao ja' nasce na altura certa. Dentro de uma fileira (<Numeros>) e' celula, sem .k-cartao. `aoClicar` faz a
+ *  porta que filtra (.k-numero--porta, botao com aria-pressed); `para` faz a porta que leva a outra tela (link). */
 export function CartaoNumero({ rotulo, valor, apoio, tom, tomApoio, solto = true, carregando, aoClicar, ligado, para, busca, ir }: {
   rotulo: ReactNode; valor: ReactNode; apoio?: ReactNode; tom?: "bom" | "ruim" | "alerta"; tomApoio?: "bom" | "ruim" | "alerta";
   solto?: boolean; carregando?: boolean; aoClicar?: () => void; ligado?: boolean; para?: Rota; busca?: Record<string, string>; ir?: Ir;
@@ -376,9 +411,11 @@ export function CartaoNumero({ rotulo, valor, apoio, tom, tomApoio, solto = true
     <>
       <span className="k-numero__rotulo">{rotulo}</span>
       {carregando
-        ? <span className="k-esqueleto k-esqueleto--numero" aria-hidden="true" />
+        ? <span className="k-numero__valor" aria-hidden="true">{"\u00a0"}</span>
         : <span className={cx("k-numero__valor", tom && `k-numero__valor--${tom}`)}>{valor}</span>}
-      {apoio && !carregando && <span className={cx("k-numero__apoio", tomApoio && `k-numero__apoio--${tomApoio}`)}>{apoio}</span>}
+      {/* carregando: na largura toda, como o final, para o apoio quebrar nas mesmas linhas */}
+      {apoio && <span className={cx("k-numero__apoio", tomApoio && `k-numero__apoio--${tomApoio}`)}
+        style={carregando ? { visibility: "hidden", width: "100%" } : undefined}>{apoio}</span>}
     </>
   );
   const classes = cx(solto && "k-cartao", "k-numero", (aoClicar || para) && "k-numero--porta");
@@ -392,11 +429,13 @@ export function CartaoNumero({ rotulo, valor, apoio, tom, tomApoio, solto = true
   return <div className={classes} aria-busy={carregando || undefined} data-estado={estado}>{miolo}</div>;
 }
 
-/** A fileira de numeros (.k-numeros): um cartao so', de borda a borda, com 2 a 6 celulas. */
-export function Numeros({ rotulo, children }: { rotulo: string; children: ReactNode }) {
+/** A fileira de numeros (.k-numeros): um cartao so', de borda a borda, com 2 a 6 celulas. `base` escreve em cima, uma vez,
+ *  a base de todos os valores ("Valores na participação da Lotufo"). */
+export function Numeros({ rotulo, base, children }: { rotulo: string; base?: string; children: ReactNode }) {
   const n = Math.min(6, Math.max(2, Children.toArray(children).filter(isValidElement).length));
   return (
     <section className={`k-cartao k-cartao--sem-recuo k-numeros k-numeros--${n}`} aria-label={rotulo}>
+      {base && <div className="k-cartao__cabeca"><span className="k-rotulo">{base}</span></div>}
       <div className="k-numeros__grade">{children}</div>
     </section>
   );
@@ -411,11 +450,14 @@ export type ItemMenu = { rotulo: string; aoEscolher: () => void; icone?: NomeIco
 /** O menu das excecoes (.k-mais): o "Mais acoes ▾" do cabecalho ou o ⋯ da linha (`soIcone`, com `rotulo` como nome).
  *  Setas, Home/End e Esc no menu; Esc e o clique fora devolvem o foco ao gatilho. Some sem item. O item desligado
  *  continua no caminho das setas (WAI-ARIA) e o `motivo` e' a descricao dele. A lista abre em position: fixed, medida
- *  pelo gatilho, para a rolagem da tabela (.k-cartao__rolagem) nao cortar; vira para cima quando nao cabe embaixo.
+ *  pelo gatilho, para a rolagem da tabela (.k-cartao__rolagem) nao cortar; vira para cima quando nao cabe embaixo e e'
+ *  presa dentro da tela quando passaria da beira.
  *  Dentro de uma .k-janela (container-type: o fixed fica preso a ela) a medida e' pela caixa da janela, e a tabela que
  *  rola dentro da janela tambem nao corta. */
-export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, cima }: {
+export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, cima, desligado }: {
   rotulo?: string; soIcone?: boolean; itens: ItemMenu[]; esquerda?: boolean; cima?: boolean;
+  /** fica no lugar, com o foco, e nao abre (a pagina ainda se rele depois de um ato) */
+  desligado?: boolean;
 }) {
   const id = useId();
   const [aberto, setAberto] = useState(false);
@@ -439,16 +481,19 @@ export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, c
     const alto = menu.current?.offsetHeight ?? 0;
     // dentro de uma .k-janela (container-type), o fixed e' medido pela caixa da janela, nao pela tela; o corpo que rola
     // nao corta, porque o bloco de referencia e' a janela
-    const janela = g.closest(".k-janela");
-    const tela = { top: 0, left: 0, bottom: window.innerHeight, right: document.documentElement.clientWidth || window.innerWidth };
-    const b = janela ? janela.getBoundingClientRect() : tela;
+    const b = limitesDaLista(g);
+    // do lado do gatilho; se passar da beira, a lista e' presa dentro da tela
+    const largo = menu.current?.offsetWidth ?? 0;
+    const doGatilho = esquerda ? r.left : r.right - largo;
+    const lado = dentroDosLimites(doGatilho, largo, b);
+    const preso = largo > 0 && Math.abs(lado - doGatilho) >= 1;
     const paraCima = cima || (alto > 0 && r.bottom + VAO_LISTA + alto > b.bottom && r.top - VAO_LISTA - alto >= b.top);
     setPosicao({
       position: "fixed",
       // a lista nasce do gatilho (#1009): do canto que encosta nele
-      transformOrigin: `${paraCima ? "bottom" : "top"} ${esquerda ? "left" : "right"}`,
+      transformOrigin: `${paraCima ? "bottom" : "top"} ${preso ? `${r.left + r.width / 2 - lado}px` : esquerda ? "left" : "right"}`,
       ...(paraCima ? { top: "auto", bottom: b.bottom - r.top + VAO_LISTA } : { top: r.bottom - b.top + VAO_LISTA, bottom: "auto" }),
-      ...(esquerda ? { left: r.left - b.left, right: "auto" } : { right: b.right - r.right, left: "auto" }),
+      ...(preso ? { left: lado - b.left, right: "auto" } : esquerda ? { left: r.left - b.left, right: "auto" } : { right: b.right - r.right, left: "auto" }),
     });
   }, [cima, esquerda]);
 
@@ -462,6 +507,7 @@ export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, c
 
   if (!itens.length) return null;
   const abrir = (onde: "primeiro" | "ultimo") => {
+    if (desligado) return;
     setAberto(true);
     setTimeout(() => { const l = itensDoMenu(); (onde === "primeiro" ? l[0] : l[l.length - 1])?.focus(); }, 0);
   };
@@ -484,6 +530,7 @@ export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, c
       <button ref={gatilho} type="button"
         className={soIcone ? "k-botao k-botao--texto k-botao--pequeno k-botao--icone" : "k-botao k-botao--contorno"}
         aria-label={soIcone ? rotulo : undefined} aria-haspopup="menu" aria-expanded={aberto} aria-controls={`${id}-menu`}
+        aria-disabled={desligado || undefined}
         onClick={() => (aberto ? fechar() : abrir("primeiro"))} onKeyDown={noGatilho}>
         {soIcone ? <IconeKit nome="mais" /> : <>{rotulo}<IconeKit nome="baixo" className="k-botao__seta" /></>}
       </button>
@@ -539,6 +586,15 @@ export function Tabela({ rotulo, colunas, blocos, carregando, cabeca, children }
   );
 }
 
+/** O clique em qualquer ponto da linha (ou da faixa do grupo) vale o clique no link ou no botao dela, com as mesmas teclas
+ *  (Ctrl abre em outra aba). So' para a tabela com a coluna presa, onde o link esticado nao sai da primeira celula; no
+ *  teclado continua um link so'. O clique num link ou botao da linha e o fim de uma selecao de texto ficam de fora. */
+export function cliqueNaLinha(ev: CliqueNoReact<HTMLTableRowElement>) {
+  if ((ev.target as Element).closest("a, button, input, label") || window.getSelection()?.toString()) return;
+  ev.currentTarget.querySelector(".k-tabela__alvo, .k-tabela__grupo-botao")?.dispatchEvent(new MouseEvent("click",
+    { bubbles: true, cancelable: true, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey, shiftKey: ev.shiftKey }));
+}
+
 /** A linha que abre um grupo (.k-tabela__grupo): nome, contagem e nota, na largura toda. */
 export function LinhaGrupo({ nome, contagem, nota, colunas }: { nome: ReactNode; contagem?: number; nota?: ReactNode; colunas: number }) {
   return (
@@ -579,10 +635,24 @@ export function Vazio({ tipo, acoes, aoLimparFiltros, children }: {
       {(acoes || filtro) && (
         <div className="k-vazio__acoes">
           {acoes}
-          {filtro && <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={aoLimparFiltros}>Limpar filtros</button>}
+          {filtro && <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" 
+            onClick={guardandoOFoco(aoLimparFiltros)}>Limpar filtros</button>}
         </div>
       )}
     </div>
+  );
+}
+
+/** O "Tentar novamente": enquanto tenta, gira e nao aceita outro clique (cada clique a mais faria outro pedido, e a espera
+ *  crescia). Continua focavel (aria-disabled, nao disabled). `icone`: o desenho dele parado. */
+export function TentarNovamente({ aoTentar, tentando, className = "k-botao k-botao--contorno k-botao--pequeno", icone }: {
+  aoTentar: () => void; tentando?: boolean; className?: string; icone?: ReactNode;
+}) {
+  return (
+    <button type="button" className={className} aria-busy={tentando || undefined} aria-disabled={tentando || undefined}
+      onClick={() => { if (!tentando) aoTentar(); }}>
+      {tentando ? <Girador /> : icone}Tentar novamente
+    </button>
   );
 }
 
@@ -598,10 +668,8 @@ export function Falha({ titulo, detalhe, aoTentar, tentando, variante, children 
       <p className="k-falha__texto">{children}</p>
       {detalhe && <p className="k-falha__detalhe">{detalhe}</p>}
       {aoTentar && (
-        <button type="button" className={cx("k-botao", variante === "compacta" ? "k-botao--texto" : "k-botao--contorno", "k-botao--pequeno", "k-falha__acao")}
-          aria-busy={tentando || undefined} aria-disabled={tentando || undefined} onClick={() => { if (!tentando) aoTentar(); }}>
-          {tentando && <Girador />}Tentar novamente
-        </button>
+        <TentarNovamente aoTentar={aoTentar} tentando={tentando}
+          className={cx("k-botao", variante === "compacta" ? "k-botao--texto" : "k-botao--contorno", "k-botao--pequeno", "k-falha__acao")} />
       )}
     </div>
   );
@@ -639,6 +707,12 @@ function regiaoDoAnuncio(): HTMLElement {
  *  quando a ultima carga da tela sai, "Carregamento concluído." numa regiao viva unica do documento (a peca que
  *  anunciaria o fim ja' saiu da tela). Toda tela em esqueleto usa esta peca no lugar do proprio <p role="status">. */
 export function AnuncioCarga({ rotulo }: { rotulo: string }) {
+  useFimDaCarga();
+  return <span className="k-so-leitor" role="status">{rotulo}</span>;
+}
+
+/** So' o fim: "Carregamento concluído." quando sair da tela a ultima carga de quem usa. */
+function useFimDaCarga() {
   useEffect(() => {
     cargasNaTela += 1;
     window.clearTimeout(relogioDoAnuncio);
@@ -653,7 +727,18 @@ export function AnuncioCarga({ rotulo }: { rotulo: string }) {
       }, 100);
     };
   }, []);
-  return <span className="k-so-leitor" role="status">{rotulo}</span>;
+}
+
+/** "Conferindo…": a lista que abriu com a resposta de antes (memoria.ts) ainda espera o servidor depois de 1 s. Uma so', da
+ *  moldura, presa embaixo da barra do topo: quem voltou para o meio da lista tambem a ve. A regiao viva fica sempre na
+ *  pagina, para o leitor de tela ler o texto que entra nela. */
+export function Conferindo() {
+  const ha = useConferindo(true);
+  return <div className="k-conferindo" aria-live="polite">{ha && <EmConferencia />}</div>;
+}
+function EmConferencia() {
+  useFimDaCarga();
+  return <span className="k-conferindo__texto"><Girador className="k-icone--16 k-girador--marca" />Conferindo…</span>;
 }
 
 /** O bloco em esqueleto enquanto a leitura nao chega: aria-busy, o aviso para o leitor de tela (AnuncioCarga) e a espera
@@ -780,7 +865,7 @@ export function Parada({ dias, apoio, tom, apoioRuim, semData, nada }: {
 
 // as pecas de formulario e de filtro moram em pecasKitCampos.tsx; a tela importa tudo daqui
 export {
-  Campo, Dica, Escolha, Filtros, Marcar, Procura, Segmentos, Seletor, Soltar, VeuSoltar,
+  Campo, Dica, Escolha, Filtros, Marcar, Procura, Segmentos, Seletor, Soltar, Trava, VeuSoltar,
   type GrupoFiltro, type OpcaoEscolha, type OpcaoSeletor, type PosicaoDica, type Segmento,
 } from "./pecasKitCampos";
 

@@ -316,6 +316,53 @@ def test_trocar_senha_nao_sobrescreve_redefinicao_concorrente(tmp_path, monkeypa
     assert auth.autenticar(conn, "leo@lotufo.com", "senha-do-admin-99") is not None
 
 
+# --- a sessao so' nasce se a senha conferida ainda e' a guardada e a conta continua ativa ----------
+
+def _entrar_com_mudanca_no_meio(client, monkeypatch, mudar):
+    """O login confere a senha; antes de a sessao nascer, `mudar(conn)` grava por outra conexao."""
+    real = auth.autenticar
+
+    def autenticar(conn, email, senha):
+        u = real(conn, email, senha)
+        outra = db.get_conn()
+        try:
+            mudar(outra)
+        finally:
+            outra.close()
+        return u
+
+    monkeypatch.setattr(auth, "autenticar", autenticar)
+    r = client.post("/api/auth/login", json={"email": "leo@lotufo.com", "senha": "senha-forte-123"})
+    monkeypatch.setattr(auth, "autenticar", real)
+    conn = db.get_conn()
+    try:
+        sessoes = conn.execute("SELECT COUNT(*) FROM sessoes").fetchone()[0]
+        acoes = [a["acao"] for a in conn.execute("SELECT acao FROM audit_log WHERE acao LIKE 'auth.%' ORDER BY id")]
+    finally:
+        conn.close()
+    return r, sessoes, acoes
+
+
+def test_login_com_a_senha_velha_e_recusado_se_ela_foi_redefinida_no_meio(client, monkeypatch):
+    uid = _seed()
+    r, sessoes, acoes = _entrar_com_mudanca_no_meio(
+        client, monkeypatch, lambda c: auth.redefinir_senha(c, None, uid, "senha-do-admin-99"))
+    assert (r.status_code, sessoes, acoes) == (401, 0, ["auth.login_falha"])
+    assert "sessao" not in r.cookies
+    _login(client, senha="senha-do-admin-99")
+
+
+def test_login_e_recusado_se_a_conta_foi_desativada_no_meio(client, monkeypatch):
+    uid = _seed()
+
+    def desativar(c):
+        with db.mutacao(c):
+            c.execute("UPDATE usuarios SET ativo=0 WHERE id=?", (uid,))
+
+    r, sessoes, acoes = _entrar_com_mudanca_no_meio(client, monkeypatch, desativar)
+    assert (r.status_code, sessoes, acoes) == (401, 0, ["auth.login_falha"])
+
+
 # --- #4: canal de tempo no login ------------------------------------------------------------
 # Conta existente com senha errada roda um verify argon2 E grava o contador (BEGIN IMMEDIATE e
 # commit com pagina alterada, que custa a escrita no WAL). "E-mail inexistente" e "conta
@@ -609,3 +656,32 @@ def test_origem_gravada_e_a_conexao_mesmo_com_x_forwarded_for(client):
                                        headers={"X-Forwarded-For": "192.0.2.77"})
     assert r.status_code == 200
     assert _ultimo("auth.login")[1]["origem"] == "10.0.0.24"
+
+
+def test_senha_atual_errada_na_troca_entra_na_auditoria_com_a_pessoa_e_a_origem(client):
+    import json
+    uid = _seed()
+    c = _de(client, "10.0.0.25")
+    csrf = _login(c)[0]["csrf"]
+
+    def trocar(atual, nova="senha-nova-456"):
+        return c.post("/api/auth/senha", json={"senha_atual": atual, "senha_nova": nova},
+                      headers={"X-CSRF-Token": csrf, "User-Agent": CHROME_WINDOWS})
+
+    # a senha nova curta e' recusada antes de conferir a atual: nao e' tentativa
+    assert trocar("chute-errado-0", "curta").status_code == 422
+    for i in range(5):
+        assert trocar(f"chute-errado-{i}").status_code == 422
+    assert trocar("senha-forte-123").status_code == 422      # suspensa: nem a senha certa troca
+    conn = db.get_conn()
+    try:
+        linhas = conn.execute("SELECT usuario_id, entidade, entidade_id, depois FROM audit_log "
+                              "WHERE acao='usuario.senha_recusada' ORDER BY id").fetchall()
+        assert auditoria.verificar_cadeia(conn)
+    finally:
+        conn.close()
+    acesso = {"origem": "10.0.0.25", "navegador": CHROME_WINDOWS}
+    assert {(e["usuario_id"], e["entidade"], e["entidade_id"]) for e in linhas} == {(uid, "usuario", str(uid))}
+    assert [json.loads(e["depois"]) for e in linhas] == (
+        [{**acesso, "motivo": "Senha atual não confere"}] * 4 + [{**acesso, "motivo": "Conta temporariamente suspensa"}] * 2)
+    assert "chute-errado" not in str([e["depois"] for e in linhas])

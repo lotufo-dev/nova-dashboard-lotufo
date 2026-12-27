@@ -1,11 +1,15 @@
 """Issue #1029: o espelho feito fora do sistema destrava a medicao com o boletim recebido presa no passo Espelhos."""
 import datetime
+import io
+import json
 
+import pypdf
 import pytest
-from app import db, espelho_fora, espelhos, fila_medicoes, medicoes, notas, tempo
+from app import arquivos, db, dinheiro, espelho_fora, espelhos, fila_medicoes, leitura_pdf, medicoes, notas, tempo
 from tests.conftest import _pdf_com_texto
 from tests.test_api_espelhos import ambiente_api  # noqa: F401 (fixture)
 from tests.test_espelhos import _antes_do_espelho, _boletim, ambiente  # noqa: F401 (fixture)
+from tests.test_notas import _texto, conn  # noqa: F401 (fixtures)
 
 JUST = "espelho e notas emitidos por fora em agosto"
 
@@ -168,6 +172,74 @@ def test_api_sem_arquivo_e_recusa_o_que_nao_e_pdf(client_admin, ambiente_api):  
     assert client_admin.get(f"/api/medicoes/{mid}/espelho-fora/arquivo").status_code == 404
 
 
+def _pdf_com_senha() -> bytes:
+    w = pypdf.PdfWriter(clone_from=io.BytesIO(_pdf_com_texto("Espelho")))
+    w.encrypt("segredo-de-teste")
+    out = io.BytesIO(); w.write(out)
+    return out.getvalue()
+
+
+def _arquivo(nome: str, dados: bytes) -> dict:
+    return {"arquivo": (nome, dados, "application/pdf")}
+
+
+def test_api_recusa_o_pdf_que_nao_abre(client_admin, ambiente_api):  # noqa: F811
+    cid = ambiente_api
+    conn = db.get_conn()
+    u = {"id": conn.execute("SELECT id FROM usuarios").fetchone()[0]}
+    mid = _com_boletim(conn, u, cid)
+    conn.close()
+    for nome, dados, motivo in (("com-senha.pdf", _pdf_com_senha(), leitura_pdf.PDF_COM_SENHA),
+                                ("cortado.pdf", _pdf_com_texto("Espelho")[:60], leitura_pdf.PDF_CORROMPIDO)):
+        r = client_admin.post(f"/api/medicoes/{mid}/espelho-fora", data={"feito_em": "2026-02-12", "justificativa": JUST},
+                              files=_arquivo(nome, dados))
+        assert r.status_code == 415, r.text
+        assert r.json()["detail"] == f"{nome}: {motivo}"
+    assert client_admin.get(f"/api/medicoes/{mid}").json()["estado"] == "boletim_recebido"
+
+
+def test_trocar_o_arquivo_guarda_o_de_antes_na_historia_e_vale_no_par(client_admin, ambiente_api):  # noqa: F811
+    cid = ambiente_api
+    conn = db.get_conn()
+    u = {"id": conn.execute("SELECT id FROM usuarios").fetchone()[0]}
+    mid = _com_boletim(conn, u, cid)
+    rid = conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
+                       "valor_protocolado_origem) VALUES (?,23,'reajuste','2026-01','boletim_recebido',1_000_01,'manual')",
+                       (cid,)).lastrowid
+    conn.commit(); conn.close()
+    url = f"/api/medicoes/{mid}/espelho-fora"
+    errado, certo = _pdf_com_texto("Espelho da vizinha"), _pdf_com_texto("Espelho certo")
+    assert client_admin.post(f"{url}/arquivo", files=_arquivo("certo.pdf", certo)).status_code == 422      # sem registro
+    assert client_admin.post(url, data={"feito_em": "2026-02-12", "justificativa": JUST},
+                             files=_arquivo("vizinha.pdf", errado)).status_code == 201
+    assert client_admin.post(f"{url}/arquivo", files=_arquivo("senha.pdf", _pdf_com_senha())).status_code == 415
+    r = client_admin.post(f"{url}/arquivo", files=_arquivo("certo.pdf", certo))
+    assert r.status_code == 200, r.text
+    assert (r.json()["repetido"], r.json()["espelho_fora"]["nome"]) == (False, "certo.pdf")
+    for m in (mid, rid):
+        assert client_admin.get(f"/api/medicoes/{m}/espelho-fora/arquivo").content == certo
+        d = client_admin.get(f"/api/medicoes/{m}").json()
+        assert (d["estado"], d["espelho_fora"]["feito_em"], d["espelho_fora"]["justificativa"]) == ("espelho_enviado", "2026-02-12", JUST)
+    conn = db.get_conn()
+    textos = [e["texto"] for e in medicoes.edicoes_valor(conn, [mid])[mid]]
+    assert "Arquivo do espelho feito fora do sistema trocado: certo.pdf no lugar de vizinha.pdf, por Admin" in textos
+    antes = json.loads(conn.execute("SELECT antes FROM audit_log WHERE acao=? AND entidade_id=?",
+                                    (espelho_fora.ACAO_ARQUIVO, str(mid))).fetchone()[0])
+    assert arquivos.caminho_seguro(antes["arquivo"]).read_bytes() == errado                # o de antes continua guardado
+    conn.close()
+    assert client_admin.post(f"{url}/arquivo", files=_arquivo("certo.pdf", certo)).json()["repetido"] is True
+
+
+def test_registro_sem_arquivo_recebe_o_pdf_depois(ambiente):
+    conn, u, cid = ambiente
+    mid = _com_boletim(conn, u, cid)
+    espelho_fora.registrar(conn, u["id"], mid, "2026-02-12", JUST)
+    assert espelho_fora.trocar_arquivo(conn, u["id"], mid, ("espelho.pdf", _pdf_com_texto("Espelho"))) is True
+    assert espelho_fora.da_medicao(conn, mid)["nome"] == "espelho.pdf"
+    assert "Arquivo do espelho feito fora do sistema anexado: espelho.pdf, por Maria" in [
+        e["texto"] for e in medicoes.edicoes_valor(conn, [mid])[mid]]
+
+
 def test_recusa_o_par_com_reajuste_negativo(ambiente):
     conn, u, cid = ambiente
     mid = _com_boletim(conn, u, cid)
@@ -189,3 +261,62 @@ def test_recusa_com_revisao_da_planilha_registrada_e_nao_enviada(ambiente, monke
     with pytest.raises(ValueError, match="revisão da planilha"):
         espelho_fora.registrar(conn, u["id"], mid, "2026-02-12", JUST)
     assert medicoes.detalhe(conn, mid)["estado"] == "boletim_recebido"
+
+
+# --- a conferencia da nota sem espelho no sistema: a soma das notas, e a cota no consorcio (docs/adr/0005) ---------------
+
+def _com_espelho_fora(conn, texto, obra, aprovado):
+    from app import cadastro_aplicar, cadastro_arquivos
+    from tests.conftest import CADASTRO_EXEMPLO
+    cadastro_aplicar.aplicar(conn, 1, cadastro_arquivos.preparar(CADASTRO_EXEMPLO), ensaio=False)
+    cid, bp = conn.execute("SELECT id, percentual_direito_bp FROM contratos WHERE nome_curto=?", (obra,)).fetchone()
+    mid = conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
+                       "valor_protocolado_origem) VALUES (?,21,'execucao','2026-08','planilha_enviada',?,'manual')",
+                       (cid, aprovado)).lastrowid
+    conn.commit()
+    medicoes.registrar_boletim(conn, 1, mid, {"valor_centavos": aprovado, "data": "2026-09-05", "numero_orgao": "SMO 21"},
+                               {"arquivo": "boletins/a.pdf", "sha256": "a" * 64})
+    espelho_fora.registrar(conn, 1, mid, "2026-09-06", JUST)
+    base = espelhos.previa(conn, cid, 40, "2026-08", {"medicao": 100_000})["saidas"][0]
+
+    def anexar(numero, valor, municipio="Cáceres"):
+        from tests.test_notas import PDF, _nota_como
+        texto(_nota_como({**base, "valor": valor, "inss": valor * 44 // 1000, "iss": valor * 20 // 1000,
+                           "irrf": valor * 12 // 1000, "municipio": municipio}, numero))
+        return notas.anexar_pdf(conn, {"id": 1, "email": "u@l.com"}, mid, PDF + str(numero).encode(), f"NFS {numero}.pdf")
+    return mid, bp, anexar
+
+
+def _travas(conn, mid):
+    return [notas.motivo_da_trava(x, "espelho_enviado") for x in notas.a_validar(conn, mid)]
+
+
+def test_duas_notas_que_somam_o_aprovado_seguem_e_a_primeira_diz_que_falta_a_outra(conn, _texto):  # noqa: F811
+    mid, _, anexar = _com_espelho_fora(conn, _texto, "Obra Própria", 40_000_001)
+    anexar(901, 30_000_000)
+    assert _travas(conn, mid) == ["As notas somam R$ 300.000,00, e a medição, R$ 400.000,01: anexe a nota que falta ou reemita a NF 901"]
+    assert medicoes.detalhe(conn, mid)["estado"] == "espelho_enviado"
+    assert anexar(902, 10_000_001, "Porto Esperidião")["conferencia"] == []
+    assert _travas(conn, mid) == [] and medicoes.detalhe(conn, mid)["estado"] == "nota_emitida"
+    # a conferencia gravada da primeira acompanha: o envio ao orgao nao pede confirmacao de uma diferenca que nao ha'
+    assert notas.divergencias_da_medicao(conn, mid) == []
+
+
+def test_nota_a_mais_diz_quanto_passa_e_nao_pede_outra_nota(conn, _texto):  # noqa: F811
+    mid, _, anexar = _com_espelho_fora(conn, _texto, "Obra Própria", 40_000_001)
+    assert anexar(901, 40_000_001)["conferencia"] == []
+    anexar(902, 5_000_003, "Porto Esperidião")
+    passa = ("As notas passam da medição em R$ 50.000,03: reemita a que está errada ou, se uma delas é de outra medição, a correção de "
+             "cadastro do dono a desliga desta")
+    assert _travas(conn, mid) == [passa]
+    assert [a["mensagem"] for a in notas.avisos(conn)] == ["nota 902 diverge da medição: valor"]
+
+
+def test_nota_da_empresa_no_consorcio_se_confere_com_a_cota(conn, _texto):  # noqa: F811
+    from app import contratos
+    mid, bp, anexar = _com_espelho_fora(conn, _texto, "Obra Consórcio", 100_000_007)
+    cota = contratos.cota(100_000_007, bp)
+    assert bp < 10_000 and anexar(903, cota - 1)["conferencia"][0]["espelho"] == cota        # um centavo ao lado nao passa
+    assert _travas(conn, mid) == [f"As notas da empresa somam {dinheiro.format_brl(cota - 1)}, e a parte dela na medição, {dinheiro.format_brl(cota)}: "
+                                  "anexe a nota que falta ou reemita a NF 903"]
+    assert anexar(904, cota)["conferencia"] == []

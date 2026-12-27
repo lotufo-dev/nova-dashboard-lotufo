@@ -57,6 +57,25 @@ def hoje_local() -> datetime.date:
     return para_local(agora_utc()).date()
 
 
+# A faixa de uma data de obra digitada: o mesmo piso das datas que vem do RM (`rm.ANO_MINIMO`) e o mesmo teto do radar
+# (`api_radar.Data`)
+ANO_MINIMO, ANO_MAXIMO = 2000, 2100
+
+
+def conferir_data_digitada(dia: datetime.date, rotulo: str, *, desde: tuple[str, str] | None = None,
+                           futura: bool = False, hoje: datetime.date | None = None) -> None:
+    """Recusa (ValueError) a data impossivel que a pessoa digitou: a depois de hoje (menos com `futura`, a do periodo da
+    medicao), a de ano fora da faixa (o campo do navegador le "20/12/26" como o ano 26) e a anterior a `desde`, (dia ISO,
+    "ao início do período"), antes do qual o fato nao podia ter acontecido."""
+    if not futura and dia > (hoje or hoje_local()):
+        raise ValueError(f"{rotulo} não pode ser futura")
+    if not ANO_MINIMO <= dia.year <= ANO_MAXIMO:
+        raise ValueError(f"{rotulo} está com o ano {dia.year}: confira o ano, com quatro números")
+    if desde and dia.isoformat() < desde[0][:10]:
+        limite = datetime.date.fromisoformat(desde[0][:10])
+        raise ValueError(f"{rotulo} ({dia:%d/%m/%Y}) é anterior {desde[1]} ({limite:%d/%m/%Y}): confira a data")
+
+
 def iso_local(local_str: str) -> str:
     """'AAAA-MM-DD HH:MM:SS' ja' em hora de Cuiaba (data de documento, ex.: movimentacao do SIGA) -> ISO com o fuso
     explicito ('2026-10-19T10:00:00-04:00'), para a tela nao a ler como UTC."""

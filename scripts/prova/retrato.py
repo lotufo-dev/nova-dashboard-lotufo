@@ -49,6 +49,7 @@ ROTAS = (
     "/api/contratos",
     "/api/contratos/{contrato}",
     "/api/contratos/{contrato}/cabecalho",
+    "/api/contratos/{contrato}/em-aberto",      # 26/12/2026: saiu do cabecalho, para o nome da obra nao esperar a conta
     "/api/contratos/{contrato}/ficha",
     "/api/contratos/{contrato}/cadastro",
     "/api/contratos/{contrato}/aditivos",
@@ -93,7 +94,8 @@ ROTAS = (
     "/api/paineis/alertas",
     "/api/rm/status",
     "/api/rm/reconciliacao",
-    "/api/siga",
+    "/api/siga",                        # a lista leva so' a movimentacao mais recente; o historico e' o da rota de baixo
+    "/api/siga/processos/{processo}",
     "/api/siga/a-conferir",
     "/api/licitacoes/triagem",          # 25/11/2026 (#908): as duas leituras das Licitacoes, do administrador
     "/api/licitacoes/favoritas",
@@ -115,6 +117,7 @@ FONTES = {
     "protocolo": (("/api/contratos/{contrato}/protocolos", ("protocolos",)),),
     "pleito": (("/api/contratos/{contrato}/reajuste", ("pleitos",)), ("/api/contratos/{contrato}/prazos", ("pleitos",))),
     "espelho": (("/api/contratos/{contrato}/espelho", ("espelhos",)),),
+    "processo": (("/api/siga", ("processos",)),),
 }
 
 # Rotas GET que ficam de fora, com o motivo. A chave e' o caminho como o backend declara.
@@ -137,6 +140,8 @@ FORA = {
     # com a situacao do RM e o tempo parado, que mudam a cada rodada e a cada dia
     "/api/admin/conferencia": _SESSAO,
     "/api/admin/usuarios/{alvo_id}/acessos": _SESSAO,
+    "/api/admin/usuarios/{alvo_id}/respostas-esperadas": "o número que a janela Desativar mostra, por usuário; as medições "
+                                                         "com a leitura parada já estão no retrato por obra",
     "/api/admin/contas-microsoft": _CORREIO,
     "/api/correio/status": _CORREIO,
     "/api/correio/remetente": _CORREIO,
@@ -145,6 +150,7 @@ FORA = {
     "/api/correio/respostas/nao-vistas": _CORREIO,
     "/api/contratos/{contrato_id}/reajuste/sugestao": _PARAMETRO,
     "/api/contratos/{contrato_id}/planilhas/avisos": _PARAMETRO,
+    "/api/contratos/{contrato_id}/numero-oficio": _PARAMETRO,
     "/api/busca": _PARAMETRO,    # busca unica do topo (#819): so' responde a' pergunta (?q=) que a tela manda
     "/api/sino": "junta a saúde do servidor e a conta de quem está logado; os fatos de origem já têm retrato",
     "/api/contratos/{contrato_id}/medicoes.csv": _ARQUIVO,
@@ -175,6 +181,8 @@ FORA = {
     # #1017: a janela "Responder com documento" de uma resposta; os fatos (respostas, certidoes, CNO) ja' tem retrato
     "/api/medicoes/{mid}/respostas-orgao/{rid}/resposta": "o que a janela Responder com documento mostra, por resposta; a prova abre a janela",
     "/api/medicoes/{mid}/cartas/numero": _PARAMETRO,
+    "/api/medicoes/{mid}/envio-planilha/numero": "le o PDF da carta pronta; a janela de envio e' quem o pede",
+    "/api/notas/envio/numero": _PARAMETRO,
     "/api/medicoes/{mid}/planilha-arquivos/{arquivo_id}": _ARQUIVO,
     "/api/pleitos/{pid}/documento": _ARQUIVO,
     "/api/protocolos/{pid}/pacote": _ARQUIVO,
@@ -183,9 +191,7 @@ FORA = {
     # as abas da pagina do contratante (#818): o recorte por contratante de rotas que ja' estao no retrato
     "/api/contratantes/{chave}/medicoes": _RECORTE,
     "/api/contratantes/{chave}/siga": _RECORTE,
-    # a pagina do processo do SIGA (04/12/2026): o detalhe de um processo que ja' esta' no retrato em /api/siga, e as
-    # medicoes da obra para a janela de vincular, que ja' estao no retrato por obra
-    "/api/siga/processos/{processo_id}": "detalhe de um processo que já está no retrato em /api/siga",
+    # a pagina do processo do SIGA (04/12/2026): as medicoes da obra para a janela de vincular
     "/api/siga/obras/{contrato_id}/medicoes": "lista de escolha da janela de vincular; as medições da obra já estão no retrato",
 }
 

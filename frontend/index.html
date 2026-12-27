@@ -7,9 +7,24 @@
     <!-- As fontes (Archivo e Barlow, pelo @font-face de src/tokens.css; Outfit, da identidade TA, pelo de src/ta-tokens.css)
          sao servidas pelo proprio app, de public/fonts: "rede interna, sem nuvem". Nada aqui pode apontar para fora. -->
     <title>grupolotufo</title>
+    <link rel="preload" href="/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- A abertura: 1 s em branco e, depois, o girador do kit (.k-girador--marca de 24 px, kit.css), ja' na primeira pintura, sem esperar o
+         JS nem a folha de estilo. O `Abrindo` (Login.tsx) continua a mesma conta. abertura.test.tsx confere os valores com os do kit. -->
+    <style>
+      .abertura { position: fixed; inset: 0; display: grid; place-items: center; background: #ffffff; }
+      .abertura svg { width: 24px; height: 24px; fill: none; stroke: #465fff; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+        animation: abertura-girar 1s linear infinite, abertura-esperar 0s linear 1s both; }
+      @keyframes abertura-girar { to { transform: rotate(360deg); } }
+      @keyframes abertura-esperar { from { visibility: hidden; } to { visibility: visible; } }
+      @media (prefers-reduced-motion: reduce) { .abertura svg { animation-duration: 2.4s, 0s; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="abertura" role="status" aria-label="Conferindo a sessão">
+        <svg class="k-girador" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

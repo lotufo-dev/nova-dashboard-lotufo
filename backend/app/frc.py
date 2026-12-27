@@ -15,13 +15,15 @@ desenhado sobre a FRC 21 real (14/09/2026); outro consorcio mostra INDISPONIVEL.
 """
 import collections
 import datetime
+import hashlib
 import io
 import json
 import re
+import zipfile
 from pathlib import Path
 
 from fpdf import FPDF
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.cell.text import InlineFont
 from openpyxl.drawing.image import Image as ImagemXlsx
@@ -46,10 +48,13 @@ def _data_br(iso: str) -> str:
 def numero_na_frc(leitura: dict) -> str:
     """Numero da nota como a FRC imprime. O Centi (Guaxe) numera AAAA + 7 digitos ('20260000204'); a FRC 21 real
     escreve '2026204'. Os demais leiautes saem como lidos."""
-    s = str(leitura["numero"])
-    if leitura.get("leiaute") == "centi" and len(s) == 11 and s[:2] == "20":
-        return s[:4] + str(int(s[4:]))
-    return s
+    return _encurtado(leitura["numero"]) if leitura.get("leiaute") == "centi" else str(leitura["numero"])
+
+
+def _encurtado(numero) -> str:
+    """AAAA + 7 digitos -> AAAA + o numero sem os zeros ('20260000204' -> '2026204'); os demais como estao."""
+    s = str(numero)
+    return s[:4] + str(int(s[4:])) if len(s) == 11 and s[:2] == "20" else s
 
 
 # --- consorcio, cadastro e numeracao -----------------------------------------------------------------
@@ -167,7 +172,10 @@ def checklist(conn, m: dict) -> dict:
         itens.append(item)
     sobras = [{"documento_id": x["documento_id"], "nome": x["nome"], "numero": numero_na_frc(x["leitura"]),
                "empresa": nomes.get(x["empresa"], "empresa fora do cadastro") if x["empresa"] else "empresa fora do cadastro",
-               "emissor": x["empresa"], "municipio": x["leitura"].get("municipio")}
+               "emissor": x["empresa"], "municipio": x["leitura"].get("municipio"),
+               "mesma_nota": any(i["situacao"] == "anexada" and i["emissor"] == x["empresa"]
+                                 and _encurtado(i["numero"]) == _encurtado(x["leitura"]["numero"])
+                                 and i["_leitura"]["valor_centavos"] == x["leitura"]["valor_centavos"] for i in itens)}
               for x in lidas if x["documento_id"] not in usados]
     return {"itens": itens, "nao_lidas": nao_lidas, "sobras": sobras, "tem_espelho": esp is not None}
 
@@ -194,6 +202,21 @@ def de_consorcio(conn, medicao_id: int) -> bool:
     return _contexto(conn, medicao_id)[1] is not None
 
 
+def falta_gerar(conn, medicao_id: int) -> bool:
+    """A FRC desta medicao (consorcio com a FRC no cadastro) ainda nao foi gerada: a nota de alguma consorciada pode estar
+    para chegar. So' le' o banco (nao abre PDF, como o `checklist`)."""
+    return _contexto(conn, medicao_id)[2] is not None and _vigente(conn, medicao_id) is None
+
+
+def falta_a_nova(conn, medicao_id: int) -> bool:
+    """Uma impressao mostrou cancelada uma nota desta medicao, e a FRC espera a que a substitui: a da consorciada nao e'
+    nota ligada (`notas.canceladas_sem_a_nova`)."""
+    from app import notas          # import local: notas importa este modulo
+    m, ent, _ = _contexto(conn, medicao_id)
+    return (ent is not None and bool(notas._canceladas_no_pdf(conn, medicao_id))
+            and any(i["situacao"] == "falta" for i in checklist(conn, m)["itens"]))
+
+
 def fora_do_envio(conn, medicao_id: int) -> set[int]:
     """Issue #873 (docs/adr/0017): os PDFs de nota da medicao (ids de `medicao_documentos`) que NAO vao ao orgao.
 
@@ -206,10 +229,12 @@ def fora_do_envio(conn, medicao_id: int) -> set[int]:
     municipio lido diferente) e o nao lido podem ser a nota que falta. O envio ainda exige identificacao fiscal
     e exclui os documentos inativos, inclusive na obra propria.
     O documento nao se apaga nem se marca: continua na medicao, como historico.
-    Obra propria e medicao sem espelho: nada fica fora (a nota da propria empresa segue o vinculo, `notas.py`)."""
+    Medicao sem espelho: nada fica fora. Obra propria: so' a nota de outra empresa que veio pela resposta do faturamento
+    (a nota da propria empresa segue o vinculo, `notas.py`)."""
+    from app import respostas_orgao          # import local: respostas_orgao importa este modulo
     m, ent, _ = _contexto(conn, medicao_id)
     if ent is None:
-        return set()
+        return respostas_orgao.guardadas_de_outra_empresa(conn, medicao_id)
     ck = checklist(conn, m)
     if not ck["itens"]:
         return set()
@@ -230,6 +255,17 @@ def _bloqueio(ck: dict) -> str | None:
                + ", ".join(faltam)
     ruins = [f"NF {i['numero']} ({i['empresa']}): {i['problema']}" for i in ck["itens"] if i["problema"]]
     return "Nota sem leitura confiável — " + "; ".join(ruins) if ruins else None
+
+
+def _espera_validar(conn, medicao_id: int) -> str | None:
+    """A nota que espera o "Validar" (#996) pode estar errada e ser reemitida: a FRC so' se gera depois dele, sozinha ou
+    pelo botao."""
+    from app import notas       # import local: notas importa este modulo
+    esperam = [str(x["numero"]) for x in notas.a_validar(conn, medicao_id)]
+    if not esperam:
+        return None
+    return ((f"A nota {esperam[0]} espera" if len(esperam) == 1 else f"As notas {', '.join(esperam)} esperam")
+            + " o Validar: a FRC é gerada depois dele")
 
 
 def _linhas(ck: dict, cad: dict) -> list[dict]:
@@ -268,24 +304,27 @@ def situacao(conn, medicao_id: int) -> dict:
     ult = ultima(conn, cad["consorcio"])
     frc = None
     if vig:
-        linhas_vig = json.loads(vig["notas"])
-        atuais = sorted((i["documento_id"], json.dumps(i["valores"], sort_keys=True)) for i in ck["itens"]
-                        if i["situacao"] == "anexada" and i["valores"])
-        antes = sorted((x["documento_id"], json.dumps({k: x[k] for k in ("bruto", *TRIBUTOS, "retencoes", "liquido")},
-                                                      sort_keys=True)) for x in linhas_vig)
+        cnpj = {x["chave"]: x["cnpj"] for x in cad["dados"]["consorciadas"]}
+        atuais = [{"documento_id": i["documento_id"], "numero": i["numero"], "cnpj": cnpj.get(i["emissor"]), **i["valores"]}
+                  for i in ck["itens"] if i["situacao"] == "anexada" and i["valores"]]
         frc = {"numero": vig["numero"], "data_geracao": vig["data_geracao"], "gerada_em": vig["gerada_em"],
                "gerada_por": (conn.execute("SELECT nome FROM usuarios WHERE id=?", (vig["gerada_por"],)).fetchone()
                               or [None])[0],
                "bruto_centavos": vig["bruto_centavos"], "liquido_centavos": vig["liquido_centavos"],
-               "desatualizada": atuais != antes}
+               "desatualizada": not _mesmas_notas(atuais, json.loads(vig["notas"]))}
+    # a nota que chegou em mais de uma impressao: a assinada continua valendo, e o envio avisa. Nem todo leiaute diz que a
+    # nota foi cancelada. Olha as impressoes, e nao a FRC: gera-la de novo, ou com o numero da assinada, nao confere a nota
+    outras = {(x["emissor"], _encurtado(x["numero"])) for x in ck["sobras"] if x["mesma_nota"]}
+    reimpressas = [i["numero"] for i in ck["itens"]
+                   if i["situacao"] == "anexada" and (i["emissor"], _encurtado(i["numero"])) in outras]
     itens = [{k: v for k, v in i.items() if not k.startswith("_")} for i in ck["itens"]]
-    bloqueio = _bloqueio(ck)
+    bloqueio = _bloqueio(ck) or _espera_validar(conn, medicao_id)
     # Rodada 3 da PR #179 (decisao de produto de 15/10/2026): sem espelho vigente com as notas esperadas e sem FRC gerada,
     # a dashboard nao gera a FRC e a feita a' mao nao vale: o anexo e o envio ficam bloqueados (SEM_ESPELHO).
     doc, recusa = (None, SEM_ESPELHO) if vig is None and not itens else \
         _escolher_assinada(_faturas(conn, medicao_id), vig, bool(frc and frc["desatualizada"]))
     return {"disponivel": True, "consorcio": ent["nome"], "motivo": None, "itens": itens,
-            "nao_lidas": ck["nao_lidas"], "sobras": ck["sobras"],
+            "nao_lidas": ck["nao_lidas"], "sobras": ck["sobras"], "reimpressas": reimpressas,
             "completa": bool(itens) and all(i["situacao"] == "anexada" for i in itens),
             "bloqueio": bloqueio, "ultima": ult, "sugerido": vig["numero"] if vig else ult + 1, "frc": frc,
             "assinada": doc is not None, "assinada_documento": doc, "assinada_recusa": recusa,
@@ -307,18 +346,48 @@ SEM_ESPELHO = ("A medição não tem espelho vigente com as notas esperadas: sem
 CORROMPIDO = ("O PDF da FRC assinada está inválido ou corrompido: baixe de novo do DocuSign o PDF assinado e anexe "
               "aqui")
 
+# O PDF que a dashboard gera sai sem assinatura e traz tudo o que a conferencia da assinada procura (numero, valores e
+# notas): e' reconhecido pelo arquivo, igual a um de `frcs`
+GERADA_SEM_ASSINATURA = ("Este PDF é a FRC gerada pela dashboard, sem assinatura: assine no DocuSign e anexe o PDF que "
+                         "ele devolve")
+
 DESATUALIZADA = "As notas mudaram depois desta FRC: gere de novo na etapa 3 (Nota fiscal) antes de baixar"
 
 
 def _faturas(conn, medicao_id: int) -> list[dict]:
     return [dict(r) for r in conn.execute(
-        "SELECT id, nome, frc_id FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='fatura' "
-        "AND arquivo IS NOT NULL ORDER BY id", (medicao_id,))]
+        "SELECT id, nome, frc_id, EXISTS (SELECT 1 FROM frcs f WHERE f.pdf_sha256=d.sha256) AS gerada "
+        "FROM medicao_documentos d WHERE medicao_id=? AND tipo_doc='fatura' AND arquivo IS NOT NULL ORDER BY id",
+        (medicao_id,))]
+
+
+def _nao_e_a_vigente(numero: int) -> str:
+    return (f"Este PDF não é a FRC nº {numero} vigente (número, notas ou valores não batem): baixe a FRC gerada, assine no "
+            "DocuSign e anexe a assinada dela")
+
+
+def recusar_a_gerada(conn, medicao_id: int, pdf: bytes) -> None:
+    """Antes de ler e gravar o PDF anexado como FRC assinada: o que a propria dashboard gerou nao tem assinatura. So'
+    manda assinar o que imprime a FRC vigente desta medicao; o de uma FRC trocada ou de outra medicao manda baixar a
+    vigente. Chamada depois de `precisa_ler`: a medicao tem FRC vigente."""
+    geradas = [dict(r) for r in conn.execute("SELECT * FROM frcs WHERE pdf_sha256=?", (arquivos.sha_de(pdf),))]
+    if geradas:
+        vig = _vigente(conn, medicao_id)
+        raise ValueError(GERADA_SEM_ASSINATURA if any(esperados(g) == esperados(vig) for g in geradas)
+                         else _nao_e_a_vigente(vig["numero"]))
+
+
+def sem_carimbo(conn, medicao_id: int) -> bool:
+    """A FRC assinada que vai no envio foi lida no anexo e nao tem o carimbo do DocuSign (a gerada, salva de novo por
+    outro programa). A anexada antes de o carimbo ser guardado nao diz nada."""
+    doc = assinada(conn, medicao_id)["documento"]
+    r = conn.execute("SELECT leitura FROM medicao_documentos WHERE id=?", (doc["id"],)).fetchone() if doc else None
+    return bool(r and r["leitura"]) and json.loads(r["leitura"]).get("docusign") is False
 
 
 def _escolher_assinada(docs: list[dict], vig: dict | None, desatualizada: bool) -> tuple[dict | None, str | None]:
     """(a assinada que vale, ou None; por que a anexada nao vale, ou None quando nenhuma foi anexada)."""
-    validas = [d for d in docs if vig and d["frc_id"] == vig["id"]]
+    validas = [d for d in docs if vig and d["frc_id"] == vig["id"] and not d["gerada"]]
     if validas and not desatualizada:
         return {"id": validas[-1]["id"], "nome": validas[-1]["nome"]}, None
     if not docs:
@@ -329,6 +398,9 @@ def _escolher_assinada(docs: list[dict], vig: dict | None, desatualizada: bool) 
     if desatualizada:
         return None, (f"As notas mudaram depois da FRC nº {vig['numero']}: gere de novo na etapa 3 (Nota fiscal), "
                       "assine no DocuSign e anexe aqui")
+    if any(d["gerada"] and d["frc_id"] == vig["id"] for d in docs):
+        return None, (f"A FRC nº {vig['numero']} anexada é a gerada pela dashboard, sem assinatura: assine no DocuSign e "
+                      "anexe aqui")
     return None, (f"A FRC assinada anexada não é a da FRC nº {vig['numero']} vigente: baixe a FRC gerada, assine no "
                   "DocuSign e anexe aqui")
 
@@ -381,7 +453,7 @@ def ler_assinada(pdf: bytes) -> dict:
     (rodada 3 da PR #179: nada de "PDF inválido (PdfReadError): ..." na tela)."""
     try:
         return {"texto": leitura_pdf.texto_de_pdf_com_limite(pdf), "erro": None}
-    except leitura_pdf.TextoInadequado as e:
+    except (leitura_pdf.TextoInadequado, leitura_pdf.PdfComSenha) as e:
         return {"texto": None, "erro": e}
     except ValueError:
         return {"texto": None, "erro": ValueError(CORROMPIDO)}
@@ -399,14 +471,26 @@ def _no_texto(texto: str, esperado: str) -> bool:
 
 def esperados(vig: dict) -> list[str]:
     """O que a FRC `vig` (linha de `frcs`) imprime e o PDF assinado tem que trazer: numero, bruto, liquido e o numero
-    de cada nota."""
+    de cada nota, encurtado (`_no_texto_a_nota` aceita os dois jeitos de escreve-lo)."""
     return [f"{vig['numero']:05d}", _br(vig["bruto_centavos"]), _br(vig["liquido_centavos"]),
-            *(str(x["numero"]) for x in json.loads(vig["notas"]))]
+            *(_encurtado(x["numero"]) for x in json.loads(vig["notas"]))]
+
+
+def _no_texto_a_nota(texto: str, encurtado: str) -> bool:
+    """A nota no texto, com o numero encurtado ou inteiro ('2026204' ou '20260000204'): a FRC gerada aqui escreve o da
+    impressao que chegou, e a do consorcio, o que ele costuma usar. E' a mesma nota."""
+    m = re.fullmatch(r"(20\d\d)([1-9]\d{0,6})", encurtado)
+    return _no_texto(texto, encurtado) or bool(m) and _no_texto(texto, m[1] + m[2].zfill(7))
+
+
+def _notas_e_valores_no_texto(texto: str, vig: dict) -> bool:
+    _, bruto, liquido, *numeros = esperados(vig)
+    return _no_texto(texto, bruto) and _no_texto(texto, liquido) and all(_no_texto_a_nota(texto, n) for n in numeros)
 
 
 def no_texto(texto: str, vig: dict) -> bool:
     """A FRC `vig` inteira no texto (cada item de `esperados` como palavra inteira, ver `_no_texto`)."""
-    return all(_no_texto(texto, e) for e in esperados(vig))
+    return _no_texto(texto, esperados(vig)[0]) and _notas_e_valores_no_texto(texto, vig)
 
 
 def para_assinar(conn, medicao_id: int, lida: dict | None) -> int | None:
@@ -431,8 +515,7 @@ def para_assinar(conn, medicao_id: int, lida: dict | None) -> int | None:
     if not texto.strip():
         raise ValueError(SEM_TEXTO)
     if not no_texto(texto, vig):
-        raise ValueError(f"Este PDF não é a FRC nº {n} vigente (número, notas ou valores não batem): baixe a FRC "
-                         "gerada, assine no DocuSign e anexe a assinada dela")
+        raise ValueError(_nao_e_a_vigente(n))
     return vig["id"]
 
 
@@ -469,7 +552,7 @@ def numero_da_assinada(conn, medicao_id: int, lida: dict | None) -> int | None:
     if lida is None or lida["erro"] is not None or not (lida["texto"] or "").strip():
         return None
     vig, texto = _vigente(conn, medicao_id), lida["texto"]
-    if no_texto(texto, vig) or not all(_no_texto(texto, e) for e in esperados(vig)[1:]):
+    if no_texto(texto, vig) or not _notas_e_valores_no_texto(texto, vig):
         return None
     achados = _numeros_de_frc(texto) - {int(e) for e in esperados(vig)[3:] if e.isdigit()}
     if len(achados) != 1 or vig["numero"] in achados:
@@ -496,7 +579,7 @@ def preparar_pela_assinada(conn, medicao_id: int, lida: dict | None, nome: str) 
 def nome_arquivo(conn, medicao_id: int, ext: str) -> str:
     m, ent, _ = _contexto(conn, medicao_id)
     vig = _vigente(conn, medicao_id)
-    return f"FRC {vig['numero']} - {ent['nome'].upper()} ({medicoes.titulo(m).upper()}).{ext}"
+    return f"FRC {vig['numero']} - {ent['nome'].upper()} ({medicoes.titulo(medicoes.no_orgao(conn, m)).upper()}).{ext}"
 
 
 def gerar(conn, usuario: dict, medicao_id: int, numero: int) -> dict:
@@ -522,7 +605,7 @@ def preparar(conn, medicao_id: int, numero: int) -> dict:
     if not isinstance(numero, int) or numero < 1:
         raise ValueError("Número da FRC tem que ser um inteiro positivo")
     ck = checklist(conn, m)
-    bloqueio = _bloqueio(ck)
+    bloqueio = _bloqueio(ck) or _espera_validar(conn, medicao_id)
     if bloqueio:
         raise ValueError(bloqueio)
     usada = conn.execute("SELECT medicao_id FROM frcs WHERE consorcio=? AND numero=? AND substituida_em IS NULL "
@@ -540,7 +623,7 @@ def preparar(conn, medicao_id: int, numero: int) -> dict:
         raise ValueError(f"Cadastro da FRC sem descrição para {medicoes.titulo(m).lower()}")
     hoje = tempo.hoje_local().isoformat()
     doc = {"numero": numero, "data": _data_br(hoje), "dados": cad["dados"], "linhas": linhas, "totais": tot,
-           "descricao": modelo.format(n=m["numero"], inicio=_data_br(inicio), fim=_data_br(fim)),
+           "descricao": modelo.format(n=medicoes.no_orgao(conn, m)["numero"], inicio=_data_br(inicio), fim=_data_br(fim)),
            "nome_consorcio": cad["dados"]["prestador"]["razao_social"]}
     pdf = desenhar_pdf(doc)
     xlsx = desenhar_xlsx(doc)
@@ -550,14 +633,49 @@ def preparar(conn, medicao_id: int, numero: int) -> dict:
             "totais": tot, "pdf": (rel_pdf, sha_pdf), "xlsx": (rel_xlsx, sha_xlsx)}
 
 
-def _conteudo(linhas: list[dict]) -> list[tuple]:
-    """As notas e os valores de uma FRC, para comparar duas versoes dela."""
-    return sorted((x["documento_id"], str(x["numero"]), *(x[k] for k in ("bruto", *TRIBUTOS, "retencoes", "liquido")))
-                  for x in linhas)
+def _mesmas_notas(a: list[dict], b: list[dict]) -> bool:
+    """As duas listas de linhas trazem as mesmas notas com os mesmos valores, uma a uma? A mesma nota pode ter varias
+    impressoes: outro arquivo com a empresa, o numero e os valores iguais nao muda o que a FRC soma. A do portal nacional
+    traz o numero inteiro que a do Centi encurta na FRC (`numero_na_frc`): compara-se o encurtado dos dois lados."""
+    livres = list(b)
+    for x in a:
+        igual = next((y for y in livres if all(x[k] == y[k] for k in ("bruto", *TRIBUTOS, "retencoes", "liquido"))
+                      and (x["documento_id"] == y["documento_id"]
+                           or (x["cnpj"], _encurtado(x["numero"])) == (y["cnpj"], _encurtado(y["numero"])))), None)
+        if igual is None:
+            return False
+        livres.remove(igual)
+    return not livres
+
+
+def _impresso(rel_xlsx: str) -> dict | None:
+    """O que a planilha da FRC diz, celula a celula, menos a data em que foi gerada, e as imagens dela (o logo e o QR do
+    consorcio), pelo conteudo; None sem o arquivo no disco."""
+    p = arquivos.caminho_seguro(rel_xlsx)
+    if not p.is_file():
+        return None
+    with p.open("rb") as f:
+        ws = load_workbook(f, rich_text=True).active
+        celulas = {c.coordinate: str(c.value) for linha in ws.iter_rows() for c in linha
+                   if c.value is not None and c.coordinate != CELULA_DA_DATA}
+        with zipfile.ZipFile(f) as z:
+            return {**celulas, **{n: hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if n.startswith("xl/media/")}}
+
+
+def _assinada_segue(conn, medicao_id: int, anterior: dict | None, prep: dict) -> bool:
+    """A FRC gerada de novo diz o mesmo que a vigente (numero, notas, valores, periodo, cadastro e imagens), e a assinada dela esta'
+    valendo: troca-la faria a diretoria assinar outra vez um documento igual."""
+    if anterior is None or anterior["numero"] != prep["numero"] or not _mesmas_notas(json.loads(anterior["notas"]), prep["linhas"]):
+        return False
+    if _escolher_assinada(_faturas(conn, medicao_id), anterior, False)[0] is None:
+        return False
+    antes = _impresso(anterior["xlsx"])
+    return antes is not None and antes == _impresso(prep["xlsx"][0])
 
 
 def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -> dict:
-    """Grava no banco a FRC do `preparar` como a vigente da medicao (a anterior fica substituida) e a auditoria.
+    """Grava no banco a FRC do `preparar` como a vigente da medicao (a anterior fica substituida) e a auditoria. Com a
+    assinada valendo e nada diferente (`_assinada_segue`), nada se grava: devolve a vigente, com `mantida`.
     `pela_assinada` (issue #1027): a FRC gerada de novo com o numero da assinada feita por fora; vai na auditoria."""
     medicao_id, numero, tot, linhas, hoje = prep["medicao_id"], prep["numero"], prep["totais"], prep["linhas"], prep["data"]
     consorcio = prep["consorcio"]
@@ -574,8 +692,10 @@ def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -
         # issue #1027: so' troca o numero. A FRC vigente tem que ser a que o PDF conferiu (ninguem gerou de novo enquanto
         # o PDF era lido) e as notas e os valores tem que ser os dela, linha a linha
         if pela_assinada and (anterior is None or anterior["id"] != pela_assinada["frc_id"]
-                              or _conteudo(json.loads(anterior["notas"])) != _conteudo(linhas)):
+                              or not _mesmas_notas(json.loads(anterior["notas"]), linhas)):
             raise ValueError("A FRC mudou enquanto o PDF da assinada era lido: anexe a assinada de novo")
+        if not pela_assinada and _assinada_segue(conn, medicao_id, anterior, prep):
+            return {"id": anterior["id"], "numero": numero, "mantida": True, **{f"{k}_centavos": v for k, v in tot.items()}}
         if anterior:
             conn.execute("UPDATE frcs SET substituida_em=datetime('now') WHERE id=?", (anterior["id"],))
         cur = conn.execute(
@@ -592,7 +712,7 @@ def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -
                              "liquido": tot["liquido"], "notas": [x["numero"] for x in linhas],
                              "pdf_sha256": sha_pdf, "xlsx_sha256": sha_xlsx,
                              **({"pela_assinada": pela_assinada} if pela_assinada else {})})
-    return {"id": cur.lastrowid, "numero": numero, **{f"{k}_centavos": v for k, v in tot.items()}}
+    return {"id": cur.lastrowid, "numero": numero, "mantida": False, **{f"{k}_centavos": v for k, v in tot.items()}}
 
 
 def gerar_se_completa(conn, usuario: dict, medicao_id: int) -> dict | None:
@@ -806,6 +926,9 @@ _FINO = Side(style="thin", color="000000")
 _CINZA = PatternFill("solid", fgColor="D9D9D9")
 # A grade e as fontes vao 1,5x maiores que no PDF (Arial no Excel pede folga) e o "ajustar a 1 pagina" devolve ao A4.
 ESCALA = 1.5
+
+
+CELULA_DA_DATA = "F3"       # "Data de Geração", no cabecalho
 
 
 def desenhar_xlsx(doc: dict) -> bytes:

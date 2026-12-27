@@ -72,7 +72,8 @@ _TIPOS = {"reajuste": "reajuste", "projeto": "projeto"}
 
 
 def _palavras(pergunta: str) -> list[str]:
-    return [p.strip(",;:()") for p in normalizar(pergunta).split() if p.strip(",;:()")]
+    """Sem a que nao tem letra nem numero: o nome da obra copiado da tela traz o ponto do meio ("077/2025 · Urbanização")."""
+    return [p.strip(",;:()") for p in normalizar(pergunta).split() if _compacto(p)]
 
 
 def ler_pergunta(pergunta: str) -> dict:

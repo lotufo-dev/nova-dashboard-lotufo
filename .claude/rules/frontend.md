@@ -92,8 +92,14 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
   da pessoa: código interno, nome de exceção e "Failed to fetch" ficam fora da tela.
 - **Remover e desfazer, sem "tem certeza?".** A remoção age no primeiro clique e a mensagem flutuante oferece o
   Desfazer de 15 s (`useMensagem` com `desfazer` e `prazoDoDesfazer`), que o servidor honra por `desfazer.JANELA`.
-  Motivo: decisão do dono (#1004, #1046). Fica a confirmação só no que sai para o órgão ou o faturamento (o envio e o
-  e-mail editado, que não se guarda).
+  Motivo: decisão do dono (#1004, #1046). Fica a confirmação só no que sai para o órgão ou o faturamento e onde se
+  perde texto digitado que não volta.
+- **O que se escreveu ou anexou não some sem a pessoa querer** (`rascunho.ts`). O formulário com coisa digitada declara
+  `useRascunho(sujo)`, e trocar de tela ou de passo, o Voltar e o recarregar perguntam antes. A `Janela` vê sozinha o que se
+  digita nela e pergunta no Esc e no X (o arquivo escolhido, só pelo `useRascunho`); no botão Cancelar, não. O e-mail ao órgão
+  se guarda (`chave` do `EmailEnvio`), o da nota por todas as medições que ele leva (`rascunhoDaNota`): fecha e volta como estava,
+  sem pergunta; só o Descartar pergunta. O ato que tira o e-mail de cena (enviado, registrado por fora) o esquece, senão recarregar
+  pergunta à toa. O que segue na página entre as abas dela marca `"pagina"`. Janela que grava fica `presa`.
 - **Quem só consulta** (diretoria) não vê botão de escrita; o 403 vira "Seu perfil só consulta esta tela…".
 - **Filtro de uma mesma lista vai na busca do endereço** (`?categoria=aditivos`, `?familia=nota`), com `.escolha` e a
   quantidade em `.escolha__n`; vista diferente da tela vai no caminho (`/medicoes/quadro`), com `.aba`. A opção sem
@@ -107,11 +113,22 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
 - **Número que é porta continua com cara de número.** O valor que leva à página que o explica é um link sem
   sublinhado em repouso; o sublinhado aparece ao passar o mouse e ao receber o foco. Nome (obra, contratante) que é
   link fica sublinhado. Motivo: o dono aprovou a aparência dos números; a porta não pode mudá-la.
+- **Voltar cai na linha em que a pessoa estava.** O roteador guarda a rolagem de cada página do histórico e a devolve no
+  Voltar, no Avançar e no F5, quando a página tem altura para ela (`rota.tsx`, "O LUGAR"). A tela não rola por conta
+  própria ao abrir; o endereço com âncora (`#passo-5`) segue a regra dele (`useRolarAteSecao`).
 - **Link para página que ainda não tem rota vai pelo endereço escrito**, navegando pelo roteador (`irHref`), e a peça
   que cria a rota não precisa voltar à tela que aponta para ela.
-- **Página nova entra em quatro lugares, e só neles:** o tipo `Rota`, `parseRota` e `caminhoDe` (`rota.tsx`); a área
+- **Lista já vista abre com a resposta de antes** (`memoria.ts`): Fila, Mês, 12 meses, Obras, Início, SIGA, Financeiro e
+  Documentos. A última resposta fica na aba por 5 minutos; a tela abre com ela, faz ao servidor a mesma pergunta de
+  sempre e troca o que mudou. Toda gravação apaga tudo. Passou de 0,3 s conferindo, o bloco fica no cinza de relendo
+  (`useRelendo`); passou de 1 s, a moldura escreve "Conferindo…" (`Conferindo`). O Exportar CSV da lista fica desligado
+  até a conferência terminar (`useConferindo`); a que falha aparece, nunca atrás de um número velho. A releitura da
+  lista que já está na tela (o Desfazer feito de fora) segue o mesmo caminho, pelo `useLeitura`. A página da obra e a da
+  medição, onde se age, esperam o servidor. Quem recebe a resposta não a altera: copia antes de ordenar.
+- **Página nova entra em seis lugares, e só neles:** o tipo `Rota`, `parseRota` e `caminhoDe` (`rota.tsx`); a área
   dela em `AREAS` e o recorte em `RECORTE_DA_PAGINA` (`navegacao.ts`) e o item ou a aba em `menuMoldura.ts`, se for do
-  menu; a linha em `App.tsx`; e a
+  menu; o arquivo dela em `PEDACOS` e, para quem a abre, em `telasDe` (`sobDemanda.ts`); as leituras sem as quais ela não
+  se desenha, em `LEITURAS` (`adiantar.ts`), só o que ela pede ao abrir; a linha em `App.tsx`; e a
   tela em `scripts/prova/telas.mjs`. Página nova no menu herda o recorte de uma tela que o perfil já via, ou a issue
   diz que o perfil ganhou a tela. Motivo: o teste "nenhum perfil ganhou tela com as áreas" (`navegacao.test.ts`) só
   protege se o recorte de cada página nova for declarado.

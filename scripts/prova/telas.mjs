@@ -31,7 +31,7 @@
 //            existe). Sem medicao nesse estado a tela sai como "sem registro", que nao reprova. `--medicao` manda
 //
 // Todo item do menu de um perfil precisa de uma tela aqui para esse perfil: a prova reprova o item sem tela.
-import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha, regraComLocais, medicaoComBoletimSemEspelho,
+import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, EM_ABERTO_DA_OBRA, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha, regraComLocais, medicaoComBoletimSemEspelho,
          fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo, vencimentosSimulados,
          medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, conferenciaComBaixadas,
          medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoComPlanilhaEnviada, detalheComVersaoRecebida, respostaComPlanilhas, comparacaoDaVersaoRecebida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
@@ -48,6 +48,7 @@ import { cabecalhoDeNomeLongo, documentosDeRotuloLongo } from "./simulados.mjs";
 import { cartasDaProva, detalheComPlanilhaGerada, medicaoComPlanilhaGerada } from "./simulados.mjs";   // #953, parte B
 import { aReceberComNotas } from "./simulados.mjs";   // o Em aberto do Financeiro (docs/adr/0023)
 import { detalheComAnexosLongos, detalheDoConsorcio, notasComAnexosLongos, notasDoConsorcio } from "./simulados.mjs";
+import { comOficio } from "./simulados.mjs";   // o oficio em elaboracao da aba Prazos (25/12)
 import { cadastroComTermoDeReajuste, REAJUSTE_COMPLETO } from "./simulados.mjs";   // o reajuste da obra no kit (16/12)   // #997: os anexos dentro do e-mail
 // peca "inicio" (19/11/2026, #805): a matriz obra por competencia no Resumo das medicoes
 import { matrizEmVolume, matrizVazia } from "./simulados.mjs";
@@ -67,6 +68,7 @@ const VE_LICITACOES = ["admin"];                // quem tem `ver_licitacoes` (ba
 const SEM_LICITACOES = ["engenharia", "diretoria"];
 
 const MEDICAO = "/obras/:obra/medicoes/:medicao";
+const ENVIAR_O_OFICIO = [{ clicar: '#pedidos button:has-text("Prévia do e-mail")' }, { clicar: "#pedidos .ol-enviar" }];
 // A medicao que ainda aceita cada ato da pagina (`medicaoQue`), pelo mesmo criterio da pagina e do servidor:
 // `PROXIMOS` de frontend/src/medicao.ts (espelho de `medicoes.TRANSICOES`) para cancelar e desistir; o recebimento
 // manual (`PassoPagamento`: so' o admin) em `protocolada`, `nf_emitida` ou na que recebe sem protocolo (#743); o
@@ -141,6 +143,8 @@ const comNotaDaResposta = grupo => [
   { caminho: /^\/api\/medicoes\/\d+\/respostas-orgao$/, corpo: respostaDoFaturamento },
 ];
 const VALIDAR = [...passo("Notas"), { clicar: '#passo-4 button:has-text("Validar")' }];
+// o arquivo que o servidor recusa: a ficha dele, com o motivo e o "Tentar novamente"
+const arquivoRecusado = caminho => ({ metodo: "POST", caminho, status: 415, corpo: { detail: "O PDF está protegido por senha: salve sem a senha e anexe de novo" } });
 // 10/12/2026: o passo Notas feito em obra de consorcio, com a FRC a' espera da nota da consorciada (ver simulados.mjs)
 const comFrcEsperandoConsorciada = [
   { caminho: MEDICOES_DA_OBRA, ajustar: medicaoComNotaEmitida },
@@ -271,6 +275,11 @@ export const TELAS = [
     simular: [{ caminho: /^\/api\/medicoes\/mes$/, ajustar: r => ({ ...r, grupos: [], encerramento: [] }) }] },
   { rota: "medicoes", id: "medicoes-mes-erro", caminho: "/medicoes/mes", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/medicoes\/mes$/) },
+  // o Exportar CSV do Mes: o fim ("Baixado: …", na mensagem flutuante) e a recusa, com o motivo acima da tabela
+  { rota: "medicoes", id: "medicoes-mes-csv", caminho: "/medicoes/mes", perfis: SO_ADMIN, antes: ".med-comp .k-periodo", espera: ".k-toast",
+    passos: [{ clicar: '#conteudo a:has-text("Exportar CSV")' }] },
+  { rota: "medicoes", id: "medicoes-mes-csv-falha", caminho: "/medicoes/mes", perfis: SO_ADMIN, antes: ".med-comp .k-periodo", espera: "#conteudo .k-falha", erro: true,
+    simular: falha(/^\/api\/medicoes\/mes\.csv$/), passos: [{ clicar: '#conteudo a:has-text("Exportar CSV")' }] },
   // o endereco antigo do Resumo das medicoes abre o Mes
   { rota: "medicoes", id: "medicoes-resumo-antigo", caminho: "/resumo-medicoes", destino: "/medicoes/mes", perfis: ["diretoria"], espera: ".med-comp .k-periodo" },
   { rota: "medicoes", id: "medicoes-12-meses", caminho: "/medicoes/12-meses", perfis: TODOS, espera: ".med-m12 .k-legenda" },
@@ -424,11 +433,31 @@ export const TELAS = [
     ] } }],
     passos: [{ arquivo: ['#conteudo input[type=file]', "pacote.pdf"] }, { preencher: ["#ancoras-fiscal", "Ana Souza"] },
       { clicar: '#conteudo button:has-text("Ver as páginas com âncora")' }] },
+  // montar o PDF recusado: o motivo no cartao das paginas
+  { rota: "ancoras-docusign", id: "ancoras-docusign-recusa", caminho: "/ancoras-docusign", perfis: SO_ADMIN, antes: ".anc-pagina", espera: ".anc-pagina .k-falha", erro: true,
+    simular: [{ metodo: "POST", caminho: /^\/api\/ancoras-docusign\/pdf$/, status: 422,
+      corpo: { detail: "Nenhuma página recebeu âncora: informe o nome de quem assina como está impresso, ou marque as páginas que recebem o rodapé." } }],
+    passos: [{ arquivo: ['#conteudo input[type=file]', "13ª medição - Rodovia de Exemplo.pdf"] }, { clicar: '#conteudo button:has-text("Baixar PDF com âncoras")' }] },
 
   // ---- Pagina da obra: as seis abas e a falha
   { rota: "obra", id: "obra", caminho: "/obras/:obra", perfis: TODOS, espera: OBRA_GRADE },
   { rota: "obra", id: "obra-medicoes", caminho: "/obras/:obra/medicoes", perfis: TODOS, espera: OBRA_GRADE },
+  // o Exportar CSV: o fim ("Baixado: …", na mensagem flutuante) e a recusa, com o motivo acima da tabela
+  { rota: "obra", id: "obra-medicoes-csv", caminho: "/obras/:obra/medicoes", perfis: SO_ADMIN, antes: OBRA_GRADE, espera: ".k-toast",
+    passos: [{ clicar: '#medicoes a:has-text("Exportar CSV")' }] },
+  { rota: "obra", id: "obra-medicoes-csv-falha", caminho: "/obras/:obra/medicoes", perfis: SO_ADMIN, antes: OBRA_GRADE, espera: "#conteudo .k-falha", erro: true,
+    simular: falha(/^\/api\/contratos\/\d+\/medicoes\.csv$/), passos: [{ clicar: '#medicoes a:has-text("Exportar CSV")' }] },
   { rota: "obra", id: "obra-prazos", caminho: "/obras/:obra/prazos", perfis: TODOS, espera: OBRA_GRADE },
+  // o oficio em elaboracao: o cartao com a carta assinada, o e-mail recusado (o motivo encostado no Enviar) e o que saiu (a
+  // mensagem flutuante diz para quem); e a janela que registra a carta enviada por fora
+  { rota: "obra", id: "obra-oficio", caminho: "/obras/:obra/prazos", perfis: OPERA, espera: "#pedidos .checklist-pecas", simular: comOficio() },
+  { rota: "obra", id: "obra-oficio-recusado", caminho: "/obras/:obra/prazos", perfis: SO_ADMIN, antes: "#pedidos .checklist-pecas",
+    espera: "#pedidos .ol-janela [role=alert]", passos: ENVIAR_O_OFICIO,
+    simular: comOficio({ status: 422, corpo: { detail: "Anexos acima do limite do e-mail" } }) },
+  { rota: "obra", id: "obra-oficio-enviado", caminho: "/obras/:obra/prazos", perfis: SO_ADMIN, antes: "#pedidos .checklist-pecas",
+    espera: ".k-toast .k-marco", passos: ENVIAR_O_OFICIO, simular: comOficio({ corpo: { envio_id: 1 } }) },
+  { rota: "obra", id: "obra-registrar-carta", caminho: "/obras/:obra/prazos", perfis: SO_ADMIN, antes: "#pedidos", espera: "dialog[open] .k-form__trava",
+    passos: [{ clicar: '#pedidos button:has-text("Registrar carta enviada")' }] },
   { rota: "obra", id: "obra-reajuste", caminho: "/obras/:obra/reajuste", perfis: TODOS, espera: OBRA_GRADE },
   // o cartao de cada data-base no kit, com pleito reiterado, tabela, linha do tempo e ciclo anterior apostilado (16/12)
   { rota: "obra", id: "obra-reajuste-completo", caminho: "/obras/:obra/reajuste", perfis: TODOS, espera: "#db-2024-06 table",
@@ -436,6 +465,11 @@ export const TELAS = [
       { caminho: /^\/api\/contratos\/\d+\/cadastro$/, ajustar: cadastroComTermoDeReajuste }] },
   { rota: "obra", id: "obra-documentos", caminho: "/obras/:obra/documentos", perfis: TODOS, espera: OBRA_GRADE },
   { rota: "obra", id: "obra-contrato", caminho: "/obras/:obra/contrato", perfis: TODOS, espera: OBRA_GRADE },
+  // o Em aberto do alto vem em leitura propria: com valor (a porta do Financeiro) e sem ele, o traco no lugar do numero
+  { rota: "obra", id: "obra-em-aberto", caminho: "/obras/:obra", perfis: TODOS, espera: '[aria-label="Resumo do contrato"] a.k-numero--porta',
+    simular: [{ caminho: /^\/api\/contratos\/\d+\/em-aberto$/, corpo: EM_ABERTO_DA_OBRA }] },
+  { rota: "obra", id: "obra-em-aberto-falha", caminho: "/obras/:obra", perfis: SO_ADMIN, espera: '[aria-label="Resumo do contrato"] .k-numero--sem-dado .k-falha', erro: true,
+    simular: falha(/^\/api\/contratos\/\d+\/em-aberto$/) },
   // o que a obra de exemplo nao tem: o custo lancado no RM, a paralisacao e o encerramento
   { rota: "obra", id: "obra-medicoes-custo", caminho: "/obras/:obra/medicoes", perfis: TODOS, espera: OBRA_GRADE,
     simular: [{ caminho: /^\/api\/contratos\/\d+\/custo$/, corpo: CUSTO_DA_OBRA }] },
@@ -473,6 +507,12 @@ export const TELAS = [
     espera: 'table[aria-label="Cartas da medição"]', simular: comCartasMontadas, passos: passo("Planilha e carta") },
   { rota: "medicao", id: "medicao-planilha-montar", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     simular: comCartasMontadas, passos: [...passo("Planilha e carta"), { clicar: '#conteudo button:has-text("Montar PDF")' }] },
+  // a carta assinada que o servidor recusou: a ficha com o motivo e "Tentar novamente" (nao leva `erro`: ele cobra a peca Falha)
+  { rota: "medicao", id: "medicao-planilha-anexo-recusado", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED,
+    espera: '#passo-1 .k-anexo-arquivo[data-estado="erro"]',
+    simular: [...comCartasMontadas, { caminho: /^\/api\/medicoes\/\d+\/cartas\/[a-z_]+\/assinada$/, metodo: "POST", status: 422, corpo: { detail: "O PDF não abre" } }],
+    passos: [...passo("Planilha e carta"), { clicar: '#passo-1 button:has-text("Anexar assinada")' },
+      { arquivo: ['#passo-1 input[type=file][accept="application/pdf,.pdf"]', "carta assinada.pdf"] }] },
   { rota: "medicao", id: "medicao-analise", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: PASSOS_MED,
     passos: passo("Análise do órgão") },
   // #954 (parte C): as versoes com o fato e a planilha na resposta do orgao, com a janela "Usar como versão"
@@ -480,6 +520,9 @@ export const TELAS = [
     espera: 'table[aria-label="Versões da planilha e carta"]', simular: comVersaoRecebida, passos: passo("Planilha e carta") },
   { rota: "medicao", id: "medicao-comparar-versoes", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
     espera: 'table[aria-label="Totais da versão 1 e da versão 2"]', simular: comVersaoRecebida,
+    passos: [...passo("Planilha e carta"), { clicar: 'summary:has-text("Comparar versões")' }] },
+  { rota: "medicao", id: "medicao-comparar-falha", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: "#passo-1 details .k-falha", erro: true,
+    simular: [...comVersaoRecebida.slice(0, 3), ...falha(/^\/api\/medicoes\/\d+\/planilhas\/comparacao$/)],
     passos: [...passo("Planilha e carta"), { clicar: 'summary:has-text("Comparar versões")' }] },
   { rota: "medicao", id: "medicao-analise-resposta", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
     espera: '#passo-2 ol[aria-label="Respostas por e-mail"]', simular: comVersaoRecebida, passos: passo("Análise do órgão") },
@@ -518,6 +561,10 @@ export const TELAS = [
     simular: comEspelhoGerado, passos: passo("Espelhos") },
   { rota: "medicao", id: "medicao-espelho-email", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     simular: comEspelhoGerado, passos: [...passo("Espelhos"), { clicar: '#passo-3 button:has-text("Enviar ao faturamento")' }] },
+  // o que o orgao mandou, recusado: a ficha do arquivo embaixo dos atos do espelho
+  { rota: "medicao", id: "medicao-espelho-anexo-recusado", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: '#passo-3 .k-anexo-arquivo[data-estado="erro"]',
+    simular: [...comEspelhoGerado, arquivoRecusado(/^\/api\/medicoes\/\d+\/documentos$/)],
+    passos: [...passo("Espelhos"), { clicar: '#passo-3 button:has-text("Anexar o que o órgão mandou")' }, { arquivo: ["#passo-3 input[name=evidencia]", "ofício do órgão nº 1234-2026, com a planilha de medição corrigida.pdf"] }] },
   // issue #1084: o Gerar espelho com os valores por local, em tabela (Medicao de projeto e Reajuste, total embaixo)
   { rota: "medicao", id: "medicao-espelho-locais", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED,
     espera: '#passo-3 table.espelho-entradas', simular: comEspelhoPorLocal, passos: passo("Espelhos") },
@@ -547,6 +594,23 @@ export const TELAS = [
     simular: comAnexosLongos(true), passos: abrirEnvio },
   { rota: "medicao", id: "medicao-envio-confirmar", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: `${JANELA_KIT} [aria-label="Vai vencida"]`,
     simular: comEnvioAberto(false), passos: [...abrirEnvio, { clicar: '#passo-5 button:has-text("Enviar a nota")' }] },
+  // cada ato do Envio da nota responde no lugar dele: o processo gravado em edicao, o documento e a regularidade que o
+  // servidor recusou, a certidao que nao foi salva (a caixa volta) e o anexo removido, com o Desfazer na mensagem
+  { rota: "medicao", id: "medicao-envio-processo", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: "#passo-5 input[name=numero_orgao]",
+    passos: [...passo("Envio da nota"), { clicar: '#passo-5 button[aria-label^="Trocar o processo"]' }] },
+  { rota: "medicao", id: "medicao-envio-anexo-recusado", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: '#passo-5 .medicao-recolhe .k-anexo-arquivo[data-estado="erro"]',
+    simular: [...comEnvioAberto(false), arquivoRecusado(/^\/api\/protocolos\/\d+\/pecas$/)],
+    passos: [...abrirEnvio, { clicar: '#passo-5 summary:has-text("Anexar documento ou link do OneDrive")' },
+      { arquivo: ["#passo-5 .medicao-recolhe input[type=file]", "Relatório fotográfico de abril de 2025, trecho norte da Rodovia de Exemplo.pdf"] }] },
+  { rota: "medicao", id: "medicao-envio-falta-recusada", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: '#conteudo .k-lista__item .k-anexo-arquivo[data-estado="erro"]',
+    simular: [...comEnvioAberto(false), arquivoRecusado(/^\/api\/documentos\/regularidades$/)],
+    passos: [...abrirEnvio, { arquivo: ['#conteudo input[aria-label^="Anexar Regularidade"]', "Regularidade mensal da Construtora Alfa, competência abril de 2025.pdf"] }] },
+  { rota: "medicao", id: "medicao-envio-certidao-recusada", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: "#passo-5 .medicao-certidoes [role=alert]",
+    simular: [...comEnvioAberto(false), { metodo: "POST", caminho: /^\/api\/notas\/envio\/\d+\/certidoes$/, status: 503, corpo: { detail: "O servidor não respondeu a tempo" } }],
+    passos: [...abrirEnvio, ...ABRIR_CERTIDOES, { clicar: "#passo-5 .medicao-certidoes input[type=checkbox]" }] },
+  { rota: "medicao", id: "medicao-envio-anexo-removido", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: '.k-toast button[aria-label="Desfazer"]',
+    simular: [...comAnexosLongos(true), { metodo: "POST", caminho: /^\/api\/protocolos\/\d+\/pecas\/\d+\/remover$/ }],
+    passos: [...abrirEnvio, { clicar: '#passo-5 .medicao-anexos button[aria-label^="Remover Diário de obra"]' }] },
   { rota: "medicao", id: "medicao-nota-divergente", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: "#passo-4 table",
     simular: comEnvioAberto(true), passos: passo("Notas") },
   // issue #996: a resposta do faturamento no passo Notas (a nota lida e o PDF nao lido) e as janelas do "Validar":
@@ -556,6 +620,10 @@ export const TELAS = [
   // 10/12/2026: passo Notas feito em consorcio e a FRC esperando a nota da consorciada: a area de soltar continua
   { rota: "medicao", id: "medicao-notas-frc-consorciada", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED,
     espera: "#passo-4 .k-soltar", simular: comFrcEsperandoConsorciada, passos: passo("Notas") },
+  // o PDF da nota recusado: a ficha dele com o motivo, embaixo da area de soltar
+  { rota: "medicao", id: "medicao-notas-recusa", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: '#passo-4 .k-anexo-arquivo[data-estado="erro"]',
+    simular: [arquivoRecusado(/^\/api\/medicoes\/\d+\/notas$/), ...comFrcEsperandoConsorciada],
+    passos: [...passo("Notas"), { arquivo: ["#passo-4 .k-soltar input[type=file]", "NFS-e 812 - Engenharia Beta - 3ª medição da Rodovia de Exemplo.pdf"] }] },
   { rota: "medicao", id: "medicao-validar-grupo-2", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     simular: comNotaDaResposta(2), passos: VALIDAR },
   { rota: "medicao", id: "medicao-validar-grupo-3", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
@@ -638,6 +706,12 @@ export const TELAS = [
   { rota: "conta", id: "conta-conectada", caminho: "/conta", perfis: OPERA, espera: "#conta-microsoft .k-selo--bom",
     simular: [{ caminho: /^\/api\/correio\/status$/, corpo: CONTA_CONECTADA },
       { metodo: "POST", caminho: /^\/api\/correio\/conferir$/, corpo: { ...CONTA_CONECTADA, conferencia: "ok", conta: "pessoa@exemplo.com.br" } }] },
+  // a assinatura removida no primeiro clique, com o Desfazer na mensagem (a imagem que ele devolveria e' simulada)
+  { rota: "conta", id: "conta-assinatura-removida", caminho: "/conta", perfis: SO_ADMIN, antes: "#assinatura .k-link--perigo", espera: '.k-toast button[aria-label="Desfazer"]',
+    simular: [{ caminho: /^\/api\/correio\/status$/, corpo: CONTA_CONECTADA }, { caminho: /^\/api\/correio\/assinatura$/, corpo: {} },
+      { metodo: "POST", caminho: /^\/api\/correio\/conferir$/, corpo: { ...CONTA_CONECTADA, conferencia: "ok", conta: "pessoa@exemplo.com.br" } },
+      { metodo: "DELETE", caminho: /^\/api\/correio\/assinatura$/, corpo: { ...CONTA_CONECTADA, assinatura: false } }],
+    passos: [{ clicar: "#assinatura .k-link--perigo" }] },
   { rota: "conta", id: "conta-reconectar", caminho: "/conta", perfis: OPERA, espera: "#conta-microsoft .k-selo--ruim",
     simular: [{ caminho: /^\/api\/correio\/status$/, corpo: CONTA_RECUSADA },
       { metodo: "POST", caminho: /^\/api\/correio\/conferir$/, corpo: { ...CONTA_RECUSADA, conferencia: "reconectar", conta: null } }] },

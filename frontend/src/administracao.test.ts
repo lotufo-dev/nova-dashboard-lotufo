@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   acoesPorArea, agruparSequencias, areaDaAcao, campoDoErroDeUsuario, contagemCadastro, contagemConferencia, contagemMonitoramento,
-  contatoTecnico, diaCurto, diaHora, filtrarEnvios, grupoInicial, gruposVisiveis, linhasDoGrupo, objetoDaCorrecaoDeNota,
-  pendenciasAgrupadas, porObra, rotaDoObjeto, rotuloAcao, textoDaObra, usuariosOrdenados,
+  contatoTecnico, diaCurto, diaHora, filtrarEnvios, grupoInicial, gruposVisiveis, linhasDoGrupo, objetoDaCorrecaoDeNota, mudancaDoUsuario, objetoDoAcesso,
+  pendenciasAgrupadas, porObra, rotaDoObjeto, rotuloAcao, rotuloObjeto, textoDaObra, usuariosOrdenados,
   type Conferencia, type Envio, type Evento, type Servico, type Usuario,
 } from "./administracao";
 
@@ -141,26 +141,33 @@ describe("administração", () => {
     expect(filtrarEnvios(l, { conta: "Outra" }).map(e => e.id)).toEqual(["b"]);
   });
 
+  it("auditoria: a troca de senha recusada mostra o motivo, a origem e o navegador", () => {
+    expect(rotuloAcao("usuario.senha_recusada")).toBe("Troca de senha recusada");
+    const depois = JSON.stringify({ origem: "10.0.0.12", navegador: "Edge 131", motivo: "Conta temporariamente suspensa" });
+    expect(objetoDoAcesso({ acao: "usuario.senha_recusada", depois })).toBe("Conta temporariamente suspensa · Origem 10.0.0.12 · Edge 131");
+    expect(objetoDoAcesso({ acao: "auth.login", depois })).toBe("Origem 10.0.0.12 · Edge 131");
+  });
+
   it("auditoria: toda ação que o servidor grava tem rótulo; a desconhecida fica legível (B-11, 10/10/2026)", () => {
     // levantadas com grep de auditoria.registrar em backend/app (10/10/2026), mais as que scripts gravaram no banco
     const acoes = ["aditivo.assinar", "aditivo.atualizar", "aditivo.cancelar", "aditivo.carga", "aditivo.criar", "auth.login",
       "auth.login_falha", "auth.logout", "cadastro.aplicar", "cadastro.consorciadas", "cadastro.contrato", "cadastro.datas_base",
       "cadastro.entidade", "cadastro.espelho", "cadastro.fiscal", "cadastro.geral", "cadastro.instrumento", "cadastro.orgao",
-      "cadastro.pleito", "cadastro.cronograma", "certidao.marcar_estado", "certidao.nao_se_aplica", "certidao.registrar", "certidao_tipo.criar",
+      "cadastro.pleito", "cadastro.cronograma", "certidao.marcar_estado", "certidao.nao_se_aplica", "certidao.registrar", "certidao.arquivo_de_volta", "certidao_tipo.criar",
       "contrato.atualizar", "contrato.criar", "contrato.encerramento", "contrato.mudar_estado", "correio.assinatura",
-      "correio.envio", "cronograma.nova_versao", "entidade.coligada_rm", "entidade.criar", "entidade.desativar", "envio.liberar",
+      "correio.envio", "cronograma.nova_versao", "entidade.coligada_rm", "entidade.criar", "entidade.desativar", "envio.liberar", "envio.concluir", "envio.encerrar",
       "espelho.enviar", "espelho.envio_externo", "espelho.gerar", "frc.gerar", "medicao.criar", "medicao.documento", "medicao.estado",
       "medicao.faturada_legado", "medicao.final", "medicao.numero_orgao", "medicao.protocolo", "medicao.recebida_com_diferenca",
       "medicao.recebida_em",
       "medicao.remover_teste", "medicao.planilha_envio", "medicao.planilha_peca",
       "medicao.valor_atestado", "medicao.valor_protocolado", "nf.alocar", "nf.desalocar", "nota.conferencia", "nota.confirmacao",
-      "nota.justificar", "nota.manual", "nota.validacao", "medicao.resposta_nota", "medicao.resposta_nota_tentativa", "notas.envio_externo", "pleito.anexo", "pleito.anexo_removido", "pleito.anexo_restaurado", "pleito.assinado",
-      "pleito.criar", "pleito.curva_s", "pleito.curva_s_removida", "pleito.descartar", "pleito.enviar", "pleito.envio_externo", "pleito.montar", "prorrogacao.resposta", "protocolo.assinado", "protocolo.criar",
+      "nota.juntada", "nota.justificar", "nota.manual", "nota.validacao", "medicao.resposta_nota", "medicao.resposta_nota_tentativa", "notas.envio_externo", "pleito.anexo", "pleito.anexo_removido", "pleito.anexo_restaurado", "pleito.assinado",
+      "pleito.criar", "pleito.corrigir", "pleito.curva_s", "pleito.curva_s_removida", "pleito.descartar", "pleito.enviar", "pleito.envio_externo", "pleito.montar", "prorrogacao.resposta", "protocolo.assinado", "protocolo.criar",
       "protocolo.descartar", "protocolo.enviar", "protocolo.link", "protocolo.link_removido", "protocolo.montar",
       "protocolo.numero_orgao", "protocolo.peca", "protocolo.peca_removida", "protocolo.peca_restaurada", "protocolo.siga", "regularidade.competencia_corrigida",
       "regularidade.registrar", "rm.sincronizacao", "seguranca.alerta", "seguranca.alerta_resolvido", "seguranca.sentinela",
       "seguranca.sentinela.ponto", "siga.vinculo", "usuario.atualizar", "usuario.criar", "usuario.desbloquear",
-      "usuario.senha_redefinida", "usuario.senha_trocada"];
+      "usuario.senha_recusada", "usuario.senha_redefinida", "usuario.senha_trocada"];
     expect(acoes.filter(a => /[._]/.test(rotuloAcao(a)) || rotuloAcao(a) === a)).toEqual([]);
     expect(rotuloAcao("frc.gerar")).toBe("FRC gerada");
     expect(rotuloAcao("seguranca.alerta")).toBe("Alerta de segurança");          // issue #422
@@ -169,6 +176,8 @@ describe("administração", () => {
     expect(rotuloAcao("pleito.curva_s")).toBe("Curva S do pleito gerada");          // issue #293
     expect(rotuloAcao("pleito.curva_s_removida")).toBe("Curva S do pleito retirada");
     expect(rotuloAcao("medicao.valor_atestado")).toBe("Atestado alterado");
+    expect(rotuloAcao("medicao.boletim_contrato_por_ocr")).toBe("Boletim com contrato de outra obra lido por OCR");
+    expect(rotuloObjeto({ entidade: "boletim", entidade_id: "7" })).toBe("Boletim da medição");
     expect(rotuloAcao("envio.liberar")).toBe("Envio liberado à mão");
     expect(rotuloAcao("siga.vinculo")).toBe("Processo do SIGA ligado ao protocolo ou à medição");   // #327, #328
     expect(rotuloAcao("protocolo.siga")).toBe("Link do SIGA registrado");
@@ -180,6 +189,42 @@ describe("administração", () => {
     expect(rotuloAcao("espelho.envio_externo")).toBe("Envio externo do espelho registrado");   // #798
     expect(rotuloAcao("medicao.reajuste_congelado")).toBe("Pedido do reajuste congelado no envio da planilha e carta");   // #590
     expect(rotuloAcao("algo.novo_aqui")).toBe("Algo novo aqui");
+  });
+
+  it("auditoria: o objeto é o nome que o servidor manda; sem nome, só o tipo, nunca o id do banco", () => {
+    expect(rotuloObjeto({ entidade: "nota_fiscal", entidade_id: "41", objeto: "Nota 153 · 082/2025 · Rodovia" })).toBe("Nota 153 · 082/2025 · Rodovia");
+    expect(rotuloObjeto({ entidade: "nota_fiscal", entidade_id: "41", objeto: null })).toBe("Nota fiscal");
+    expect(rotuloObjeto({ entidade: "rm_sincronizacao", entidade_id: "49", objeto: null })).toBe("Sincronização com o RM");
+    // a chave escrita do cadastro nao e' id do banco
+    expect(rotuloObjeto({ entidade: "cadastro_geral", entidade_id: "sessao_analise" })).toBe("Cadastro geral: sessao analise");
+    expect(rotuloObjeto({ entidade: null, entidade_id: null })).toBe("—");
+  });
+
+  it("auditoria: a mudança na conta de uma pessoa diz o que mudou", () => {
+    const mudou = (antes: object | null, depois: object, acao = "usuario.atualizar") =>
+      mudancaDoUsuario({ acao, antes: antes && JSON.stringify(antes), depois: JSON.stringify(depois) });
+    expect(mudou({ perfil: "diretoria", ativo: 1 }, { perfil: "admin" })).toEqual({ acao: "Perfil alterado", detalhe: "de Diretoria para Administrador" });
+    expect(mudou({ perfil: "diretoria", ativo: 1 }, { ativo: false })).toEqual({ acao: "Usuário desativado", detalhe: null });
+    expect(mudou({ perfil: "diretoria", ativo: 0 }, { ativo: true })).toEqual({ acao: "Usuário reativado", detalhe: null });
+    expect(mudou({ perfil: "diretoria", ativo: 0 }, { ativo: true, perfil: "engenharia" }))
+      .toEqual({ acao: "Usuário reativado", detalhe: "de Diretoria para Engenharia" });
+    expect(mudou(null, { nome: "Maria Exemplo", email: "maria@exemplo.com.br", perfil: "admin" }, "usuario.criar"))
+      .toEqual({ acao: "Usuário criado", detalhe: "como Administrador" });
+    // a conta Microsoft que passou a enviar pela pessoa, e de quem ela e' quando e' de outra
+    const ligou = (depois: object) => mudou(null, depois, "correio.conta_conectada");
+    expect(ligou({ conta: "maria@exemplo.com.br" })).toEqual({ acao: "Conta Microsoft conectada", detalhe: "com maria@exemplo.com.br" });
+    expect(ligou({ conta: "jose@exemplo.com.br", login_de: "José Exemplo" }))
+      .toEqual({ acao: "Conta Microsoft conectada", detalhe: "com jose@exemplo.com.br, o login de José Exemplo" });
+    expect(ligou({ conta: null })).toEqual({ acao: "Conta Microsoft conectada", detalhe: "sem resposta da Microsoft sobre qual é a conta" });
+    // gravado igual, registro ilegivel, outra acao: o nome comum da acao
+    expect(mudou({ perfil: "admin", ativo: 1 }, { perfil: "admin" })).toBeNull();
+    expect(mudancaDoUsuario({ acao: "usuario.atualizar", antes: "{", depois: null })).toBeNull();
+    expect(mudou({ perfil: "admin" }, { perfil: "diretoria" }, "contrato.atualizar")).toBeNull();
+    // no mesmo minuto, a linha juntada diz as mudancas que ha' dentro
+    const e = (id: number, depois: object, ativo = 1) => ({ ...ev(id, "usuario.atualizar", "2026-12-02 14:06:00", 1),
+      antes: JSON.stringify({ perfil: "diretoria", ativo }), depois: JSON.stringify(depois) });
+    const [seq] = agruparSequencias([e(3, { ativo: true }, 0), e(2, { ativo: false }), e(1, { perfil: "admin" })]);
+    expect(seq.tipo === "sequencia" && seq.resumo).toBe("usuário reativado, usuário desativado, perfil alterado");
   });
 
   it("auditoria: o objeto do evento leva à tela dele; sem tela, fica texto (#21)", () => {

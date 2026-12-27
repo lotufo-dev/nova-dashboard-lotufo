@@ -2,6 +2,7 @@
 // A situacao de cada certidao (em dia, vencendo, vencida, faltando) e' do servidor; aqui so' se conta, filtra e ordena.
 import { contar } from "./formato";
 import { situacaoDoNivel } from "./situacao";
+import { fmtCompetencia } from "./tempo";
 
 export type CertidaoDoc = { id: number; emissao: string; validade: string; natureza: string | null;
   leitura?: string | null };    // "manual" = digitada (A-19, 10/10/2026)
@@ -20,6 +21,10 @@ export type RenovarDoc = {
   proximo_protocolo: string | null;
 };
 export type RegularidadeDoc = { situacao: "ok" | "atrasada" | "faltando"; competencia: string | null; esperada: string };
+/** O mes (e a empresa, `entidade`, quando era outra) em que a folha do DP estava anexada antes: um arquivo vale num lugar
+ *  so', e aquele volta a faltar. A frase e' a mesma em toda tela que anexa a folha. */
+export type SaiuDe = { competencia: string; entidade: string | null };
+export const fraseSaiuDe = (s: SaiuDe) => `Este arquivo saiu de ${s.entidade ? `${s.entidade}, ` : ""}${fmtCompetencia(s.competencia)}`;
 export type Garantia = { apolice: string | null; vigencia_fim: string; dias: number; origem: "contrato" | "endosso";
   situacao: "ok" | "vencendo" | "vencida" | "baixada" };
 export type ObraDoc = { contrato_id: number; obra: string; obra_numero?: string | null; entidade_id?: number; garantia: Garantia | null;

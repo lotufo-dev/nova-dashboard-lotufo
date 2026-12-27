@@ -187,7 +187,6 @@
   --k-duracao-visto: 240ms;                /* o visto da confirmação saltando */
   --k-duracao-anel: 600ms;                 /* o anel em volta do visto do fim da tarefa longa */
   --k-atraso-anel: 100ms;
-  --k-duracao-traco: 100ms;                /* o "Salvo" subindo e, logo depois, o traço do visto se desenhando (vídeo 5) */                  /* o anel sai do visto ainda no salto dele, não depois (vídeo 3) */
   --k-espera-esqueleto: 300ms;             /* o esqueleto só aparece se a leitura passar disto (regra da casca) */
 
   /* área de toque (conferência): a área que recebe o clique nas peças desenhadas com menos de 40 px (o X do chip, o ⓘ, a
@@ -258,6 +257,9 @@
 .k-pagina :focus-visible:where(:not(.ta-legado *)), .k-pagina [data-estado~="foco"] { outline: 2px solid var(--ta-marca); outline-offset: 2px; }
 .k-pagina :focus:not(:focus-visible) { outline: none; }
 .k-pagina [tabindex="-1"]:focus-visible, .k-pagina dialog:focus-visible { outline: none; }
+/* o lugar que guarda o foco do teclado quando o botão em uso sai da tela (foco.ts): sem contorno, a pessoa não saberia onde está */
+.k-pagina [data-foco-guardado]:focus-visible { outline: 2px solid var(--ta-marca); outline-offset: 2px; }
+.k-pagina .k-cartao[data-foco-guardado]:focus-visible { outline-offset: -2px; }   /* a caixa em volta do cartão cortaria os lados */
 .k-foco-dentro :focus-visible, .k-foco-dentro [data-estado~="foco"] { outline-offset: -2px; }
 
 /* ------------------------------------------------------------------ pilha: espaço entre blocos
@@ -326,7 +328,7 @@
      zero, em vermelho -700, escrito com o sinal de menos U+2212 ("−R$ 1.200,00").
    .k-link: o link azul, em <a> ou em <button> (Trocar, Remover, Ver PDF, Ver mais); --fraco: o link cinza de navegação
      ("← Voltar para…"); --perigo: a ação de link que apaga ("Remover"); --icone: com ícone; aria-disabled="true" ou
-     disabled: apagado. */
+     disabled: apagado; agindo ("Baixando…"): aria-busy="true" com aria-disabled="true" e o .k-girador, sem apagar. */
 .k-titulo-pagina { margin: 0; font-size: var(--ta-texto-20); line-height: 30px; font-weight: 600; color: var(--ta-cinza-800); }
 .k-apoio { margin: var(--k-espaco-1) 0 0; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 400; color: var(--ta-cinza-500); }
 .k-apoio--pequeno { margin-top: 2px; font-size: var(--ta-texto-12); line-height: 16px; }
@@ -351,13 +353,19 @@
 .k-link--perigo, .k-link--perigo:hover, .k-link--perigo[data-estado~="passar"] { color: var(--ta-vermelho-700); }
 .k-pagina .k-link--perigo:focus-visible, .k-pagina .k-link--perigo[data-estado~="foco"] { outline-color: var(--ta-vermelho-600); }
 .k-link--icone { display: inline-flex; align-items: center; gap: var(--k-espaco-1); }
-.k-link[aria-disabled="true"], .k-link:disabled { color: var(--ta-cinza-400); text-decoration: none; cursor: not-allowed; }
-.k-link[aria-disabled="true"] { pointer-events: none; }
+.k-link[aria-disabled="true"]:where(:not([aria-busy="true"])), .k-link:disabled { color: var(--ta-cinza-400); text-decoration: none; cursor: not-allowed; }
+.k-link[aria-disabled="true"]:where(:not([aria-busy="true"])) { pointer-events: none; }
+/* agindo, a cor fica (é para ler) e o ponteiro também: sem ele, o segundo clique cairia na linha atrás do link. O girador no
+   link sem ícone entra no texto corrido, sem fazer dele uma caixa: a linha não muda de altura. */
+.k-link[aria-busy="true"] { text-decoration: none; white-space: nowrap; cursor: progress; font-variant-numeric: tabular-nums; }
+.k-link:not(.k-link--icone) > .k-girador { margin-right: var(--k-espaco-1); }
 /* área de toque do link solto ("Limpar filtros", "Ver todos", "Trocar"): 40 px sem mexer no desenho. Dentro de texto corrido
    o ::before sai, para não cobrir a linha de cima e a de baixo. */
 .k-link { position: relative; }
 .k-link::before { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, var(--k-alvo-toque)); height: max(100%, var(--k-alvo-toque)); transform: translate(-50%, -50%); }
 :where(.k-texto, .k-apoio, .k-aviso__texto, .k-falha__texto, .k-vazio__texto, .k-campo__ajuda, .k-form__nota, .k-janela__texto, .k-mensagem__corpo) .k-link::before { content: none; }
+/* na célula de tabela, os links podem quebrar um embaixo do outro: a área do segundo cobriria o primeiro */
+.k-tabela td > .k-link:not(:only-of-type)::before { content: none; }
 
 /* ------------------------------------------------------------------ cartão
    .k-cartao: a caixa branca de todo conteúdo (borda cinza-200, canto 16, sem sombra, recuo 20 no celular e 24 a partir de
@@ -532,18 +540,10 @@
 /* pressionado (#1006): afunda no toque e volta ao soltar; não espera a resposta do servidor. Agindo ou desligado, não afunda. */
 .k-botao:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--k-escala-pressionado));
   transition-duration: var(--k-duracao-curta), var(--k-duracao-curta), var(--k-duracao-curta), var(--k-duracao-imediata); }
-/* confirmado (#1006; vídeo 5, "Animate useful feedback"): o texto vira o feito ("Salvo") subindo de leve e o visto se
-   desenha logo depois, como no vídeo (troca em ~100 ms, traço em ~100 ms); a região viva ao lado (.k-so-leitor,
-   role=status) anuncia. Volta ao texto normal sozinho (useConfirmacao). O desfoque da troca do vídeo ficou de fora
-   (decisão do dono de 15/12/2026: nada de texto saindo do desfoque). */
-.k-botao__visto { color: var(--ta-verde-600); }
-.k-botao__visto path { stroke-dasharray: 21; animation: k-visto-traco var(--k-duracao-traco) var(--curva-entrar) var(--k-duracao-traco) both; }
-.k-botao__feito { display: inline-block; animation: k-feito-sobe var(--k-duracao-traco) var(--curva-entrar) both; }
-.k-botao--cheio .k-botao__visto, .k-botao--perigo .k-botao__visto { color: currentColor; }
 .k-botao:not(.k-botao--icone):has(> .k-icone:first-child:not(:last-child)) { padding-left: var(--k-espaco-4); }
 .k-botao:not(.k-botao--icone):has(> .k-icone:last-child:not(:first-child)) { padding-right: var(--k-espaco-4); }
 .k-botao:disabled, .k-botao[aria-disabled="true"] { cursor: not-allowed; box-shadow: none; }
-.k-botao[aria-busy="true"] { cursor: progress; }
+.k-botao[aria-busy="true"] { cursor: progress; font-variant-numeric: tabular-nums; }   /* a porcentagem sobe sem o botão tremer */
 
 /* cheio: a ação principal */
 .k-botao--cheio { background: var(--ta-marca); border-color: var(--ta-marca); color: var(--ta-branco); }
@@ -619,13 +619,14 @@
    --rodape: A FILEIRA DE BOTÕES DO FIM, a única do kit: rodapé de formulário (.k-form__acoes), de janela (.k-janela__pe), de
    gaveta (.k-gaveta__pe) e de cartão de seção. À direita; abaixo de 640 px em coluna, na largura toda, com o principal (o
    último no código) em cima. .k-botao-lista__lado: o que fica à esquerda (um link, "Excluir rascunho", a nota); vem primeiro no
-   código e no celular desce para o fim. A zona do rodapé (recuo, fio) é da peça; a fileira é esta. */
+   código e no celular desce para o fim. A zona do rodapé (recuo, fio) é da peça; a fileira é esta. O botão dentro de uma .k-dica
+   (parado, com o porquê) ocupa a mesma largura dos outros. */
 .k-botao-lista { display: flex; flex-wrap: wrap; align-items: center; gap: var(--k-espaco-3); min-width: 0; }
 .k-botao-lista--fim, .k-botao-lista--rodape { justify-content: flex-end; }
 .k-botao-lista__lado { margin-right: auto; min-width: 0; }
 @media (max-width: 639px) {
   .k-botao-lista--rodape { flex-direction: column-reverse; align-items: stretch; }
-  .k-botao-lista--rodape > .k-botao { display: flex; width: 100%; }
+  .k-botao-lista--rodape > .k-botao, .k-botao-lista--rodape > .k-dica, .k-botao-lista--rodape > .k-dica > .k-botao { display: flex; width: 100%; }
   .k-botao-lista--rodape > .k-botao-lista__lado { margin-right: 0; text-align: center; }
 }
 
@@ -672,13 +673,11 @@
 /* #1006: o visto que confirma salta de leve (passa um pouco do tamanho e assenta); o anel do fim da tarefa longa abre e some */
 @keyframes k-visto-salta { from { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.12); opacity: 1; } to { transform: none; opacity: 1; } }
 /* o anel (vídeo 3, "um movimento extra reforça o principal"): nasce na borda do visto e abre até 1,6 vez, sumindo */
-@keyframes k-visto-traco { from { stroke-dashoffset: 21; } to { stroke-dashoffset: 0; } }
-@keyframes k-feito-sobe { from { opacity: 0; transform: translateY(6px); } }
 @keyframes k-anel { from { transform: scale(1); opacity: 0.6; } to { transform: scale(1.6); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   /* fora da .k-pagina também (a <dialog> da janela, a pilha de mensagens no topo): o botão não afunda e o visto aparece parado */
   .k-botao:active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
-  .k-botao__visto, .k-botao__visto path, .k-botao__feito, .k-marco, .k-marco::after { animation: none !important; }
+  .k-marco, .k-marco::after { animation: none !important; }
   .k-pagina *, .k-pagina *::before, .k-pagina *::after { transition: none !important; scroll-behavior: auto !important; }
   .k-pagina *:not(.k-girador), .k-pagina *::before, .k-pagina *::after { animation: none !important; }
   /* as partes que o "*" nao pega (#1009): o bloco que abre, o veu da janela e a passagem de uma pagina para outra */
@@ -693,8 +692,9 @@
 /* ------------------------------------------------------------------ só para quem ouve a tela
    .k-so-leitor: o nome que não aparece mas é lido (cabeçalho "Ação" da coluna do ato). Ponha num elemento comum (span, div);
    posto direto numa <table>, a largura de 1 px não vale e a página ganha rolagem lateral a 390 px.
+   A letra é a da tela: o aviso do fim da carga mora no <body>, fora da .ta, e herdava a Archivo (90 KB baixados por um texto que ninguém vê).
    .k-so-leitor-estreito: visível a partir de 640 px, só para o leitor abaixo disso (o rótulo "Ordenar" no celular). */
-.k-so-leitor { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+.k-so-leitor { font-family: var(--ta-fonte); position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 @media (max-width: 639px) {
   .k-so-leitor-estreito { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 }
@@ -749,9 +749,10 @@
   .k-menu__fechar { display: inline-flex; position: absolute; top: var(--k-espaco-5); right: var(--k-espaco-3); }
 }
 
-/* a coluna da direita e o topo preso ao alto */
+/* a coluna da direita e o topo preso ao alto; o que a página traz para a vista (a âncora, o foco, a recusa) para abaixo dele */
 .k-casca__principal { min-width: 0; }
 .k-casca__topo { position: sticky; top: 0; z-index: var(--k-camada-topo); }
+html:has(.k-casca__topo) { scroll-padding-top: 96px; }
 .k-casca--com-faixa > .k-casca__principal { padding-bottom: var(--k-espaco-12); }
 
 /* ------------------------------------------------------------------ menu lateral
@@ -804,6 +805,13 @@
 .k-topo__linha-busca { padding: var(--k-espaco-3); border-top: 1px solid var(--ta-cinza-200); }
 .k-topo__botao { color: var(--ta-cinza-500); }
 .k-topo__botao--busca, .k-topo__botao--sino { color: var(--ta-cinza-700); }
+/* .k-conferindo: "Conferindo…", com o .k-girador, enquanto a lista que abriu com a resposta de antes espera o servidor por mais
+     de 1 s (memoria.ts). Dentro do .k-casca__topo, pendurada embaixo da barra: não empurra a lista, acompanha a rolagem e
+     deixa o clique passar. */
+.k-conferindo { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); pointer-events: none; }
+.k-conferindo__texto { display: flex; align-items: center; gap: var(--k-espaco-2); margin-top: var(--k-espaco-2); padding: 3px var(--k-espaco-3);
+  border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-pilula); background: var(--ta-branco); box-shadow: var(--ta-sombra-sm);
+  color: var(--ta-cinza-700); font-size: var(--ta-texto-14); line-height: 20px; white-space: nowrap; }
 
 /* ------------------------------------------------------------------ busca única
    .k-busca: procurar obra, medição, processo, nota ou entidade no sistema todo (uma só, no topo). Texto de espera padrão
@@ -1396,6 +1404,13 @@
 .k-tabela[data-estado~="relendo"] > :is(tbody, tfoot) { pointer-events: none; }
 .k-tabela[data-estado~="relendo"] > :is(tbody, tfoot) > tr > *,
 .k-tabela[data-estado~="relendo"] :is(.k-tabela__titulo, .k-tabela__numero, .k-tabela__sub, .k-tabela__grupo-nome) { color: var(--ta-cinza-500); }
+/* No app: a tela de lista que abriu com a resposta de antes (memoria.ts) e ainda espera a conferência. O mesmo cinza, com o
+   estado no bloco em volta da tabela e dos números. Aqui o clique continua valendo: a pergunta é a mesma e a linha leva ao
+   mesmo lugar. */
+[data-estado~="relendo"] .k-tabela > :is(tbody, tfoot) > tr > *,
+[data-estado~="relendo"] .k-tabela :is(.k-tabela__titulo, .k-tabela__numero, .k-tabela__sub, .k-tabela__grupo-nome),
+[data-estado~="relendo"] .k-numero .k-numero__valor,
+[data-estado~="relendo"] .k-faixa-etapas .k-faixa-etapas__valor { color: var(--ta-cinza-500); }
 
 /* ------------------------------------------------------------------ cabeçalho
    .k-tabela__cabeca (thead): 44 px, rótulo 12/16 500 cinza-500 sem quebra, fundo --ta-cabeca-tabela, fio cinza-200 em cima e
@@ -1457,7 +1472,8 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
    .k-tabela__linha: a linha de dado. --sub: a sub-linha recuada sob a de cima, sem repetir o nome (medição e reajuste em
      passos diferentes).
    --clicavel: a linha inteira leva ao mesmo lugar do nome; o <a class="k-tabela__titulo k-tabela__alvo"> estica por cima da
-     linha (um link só no teclado) e o que fica em __acoes e __acima continua por cima dele. Estados: :hover /
+     linha (um link só no teclado) e o que fica em __acoes e __acima continua por cima dele. Na tabela --coluna-presa ele só
+     cobre a célula presa: a linha (e a faixa --abre) leva também onClick={cliqueNaLinha} (pecasKit.tsx). Estados: :hover /
      data-estado="passar" (fundo cinza-50, nome azul); foco no link / data-estado="foco" (fundo cinza-50 e contorno de 2 px
      por dentro).
    Situação do dado (variação, não estado; C2): --ruim (parada demais: fundo vermelho-50 e fio vermelho de 3 px na beira,
@@ -1481,6 +1497,9 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 .k-tabela__linha--alerta > :first-child { box-shadow: var(--k-tabela-fio-alerta); }
 /* sobre o vermelho-50 a letra de apoio cinza-500 dá 4,42:1: na linha --ruim ela sobe a cinza-700 (o âmbar-50 passa: 4,66) */
 .k-tabela__linha--ruim :is(.k-tabela__sub, .k-tabela__numero, .k-tabela__espera, .k-vazio-valor, .k-parada__apoio:not(.k-parada__apoio--ruim)) { color: var(--ta-cinza-700); }
+/* e o relendo (acima), que é o cinza-500, também */
+:is(.k-tabela[data-estado~="relendo"], [data-estado~="relendo"] .k-tabela) .k-tabela__linha--ruim > *,
+:is(.k-tabela[data-estado~="relendo"], [data-estado~="relendo"] .k-tabela) .k-tabela__linha--ruim :is(.k-tabela__titulo, .k-tabela__numero, .k-tabela__sub) { color: var(--ta-cinza-700); }
 .k-tabela__linha--concluida > *, .k-tabela__linha--cancelada > *,
 .k-tabela__linha--concluida .k-tabela__titulo, .k-tabela__linha--cancelada .k-tabela__titulo { color: var(--ta-cinza-500); }
 .k-tabela__linha--cancelada .k-tabela__titulo { text-decoration: line-through; }
@@ -1573,15 +1592,19 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 .k-tabela--presa > .k-tabela__cabeca > tr > th { position: sticky; top: 0; z-index: 2; }
 .k-tabela--coluna-presa > * > tr > :first-child { position: sticky; left: 0; z-index: 1; }
 .k-tabela--coluna-presa.k-tabela--presa > .k-tabela__cabeca > tr > :first-child { z-index: 3; }
+/* a primeira célula que ocupa várias colunas (a faixa do grupo, o Subtotal do pé) não é a coluna presa: rolando de lado ela
+   taparia o valor ao lado. Nela só o nome (.k-tabela__preso no pé) fica preso. */
+.k-tabela--coluna-presa > * > tr > :first-child[colspan] { position: static; }
+:where(.k-tabela--coluna-presa > * > tr > :first-child[colspan]) > :is(.k-tabela__grupo-nome, .k-tabela__grupo-botao, .k-tabela__preso) { position: sticky; left: var(--k-espaco-4); z-index: 1; background: var(--k-tabela-fundo); }
 
 /* ------------------------------------------------------------------ tela estreita */
 @media (max-width: 1023px) {
-  .k-tabela--coluna-presa > * > tr > :first-child { border-right: 1px solid var(--ta-cinza-200); }
+  .k-tabela--coluna-presa > * > tr > :first-child:not([colspan]) { border-right: 1px solid var(--ta-cinza-200); }
 }
 @media (max-width: 767px) {
   .k-tabela .k-tabela__principal { min-width: 0; }
   .k-tabela > tbody > .k-tabela__detalhe > td { padding: var(--k-espaco-3) var(--k-espaco-4) var(--k-espaco-4); }
-  .k-tabela--coluna-presa > * > tr > :first-child { width: var(--k-tabela-coluna-presa); min-width: var(--k-tabela-coluna-presa);
+  .k-tabela--coluna-presa > * > tr > :first-child:not([colspan]) { width: var(--k-tabela-coluna-presa); min-width: var(--k-tabela-coluna-presa);
     max-width: var(--k-tabela-coluna-presa); white-space: normal; }
 
   /* --blocos: cada linha vira um cartão: o nome em cima, na largura toda; as outras células em pares de rótulo (data-rotulo
@@ -2178,7 +2201,7 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 .k-faixa-etapas[data-estado~="carregando"] .k-faixa-etapas__valor, .k-faixa-etapas[data-estado~="carregando"] .k-faixa-etapas__quantidade,
 .k-total[data-estado~="carregando"] .k-total__valor {
   width: fit-content; min-width: min(7em, 100%); color: transparent; background: var(--ta-cinza-100); border-radius: var(--ta-raio-pilula);
-  user-select: none; animation: k-pulsar var(--k-duracao-pulso) var(--k-curva-pulso) infinite; }
+  user-select: none; animation: k-pulsar var(--k-duracao-pulso) var(--k-curva-pulso) infinite, k-esqueleto-espera 0s linear var(--k-espera-esqueleto) both; }
 .k-numero[data-estado~="carregando"] .k-numero__valor *, .k-numeros[data-estado~="carregando"] .k-numero__valor *,
 .k-numero[data-estado~="carregando"] .k-numero__apoio *, .k-numeros[data-estado~="carregando"] .k-numero__apoio *,
 .k-total[data-estado~="carregando"] .k-total__valor * { visibility: hidden; }
@@ -2210,8 +2233,8 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
      quando cada número é um filtro independente com ícone (SIGA, Licitações).
    --em-linha: todas numa linha, em qualquer largura (até 4 contagens curtas, Documentos › Certidões).
    Arranjo pela largura da fileira (1102 / 976 / 720 / 358 px de conteúdo): --2: 1 coluna, 2 a partir de 520. --3: 1, 3 a
-   partir de 640. --4: 2 × 2, 4 a partir de 900. --5: 1 abaixo de 420, 2, 3 + 2 a partir de 560, 5 a partir de 1200.
-   --6: 2 × 3, 3 + 3 a partir de 560, 6 a partir de 960. Abaixo de 560 a célula tem recuo 16, valor 18 e rótulo 12.
+   partir de 640. --4: 2 × 2, 4 a partir de 900. --5: 1 abaixo de 420, 2, 3 + 2 a partir de 720, 5 a partir de 1200.
+   --6: 2 × 3, 3 + 3 a partir de 720, 6 a partir de 960. Abaixo de 560 a célula tem recuo 16, valor 18 e rótulo 12.
    Variáveis locais da grade: --k-numeros-vao, --k-numeros-colunas, --k-numeros-base. */
 .k-numeros { container: k-numeros / inline-size; width: 100%; min-width: 0; margin: 0; overflow: hidden; }
 .k-numeros__grade { --k-numeros-vao: 1px; --k-numeros-colunas: 1; --k-numeros-base: 220px;
@@ -2233,8 +2256,13 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 @container k-numeros (max-width: 299px) { .k-numeros--4 .k-numeros__grade, .k-numeros--6 .k-numeros__grade { --k-numeros-colunas: 1; } }
 @container k-numeros (max-width: 419px) { .k-numeros--5 .k-numeros__grade { --k-numeros-colunas: 1; } }
 @container k-numeros (min-width: 520px) { .k-numeros--2 .k-numeros__grade { --k-numeros-colunas: 2; } }
-@container k-numeros (min-width: 560px) { .k-numeros--5 .k-numeros__grade, .k-numeros--6 .k-numeros__grade { --k-numeros-colunas: 3; } }
+/* cinco e seis: três colunas só com 720 px de fileira; antes disso o valor de nove dígitos passava da caixa e a vizinha
+   cobria os centavos */
+@container k-numeros (min-width: 720px) { :is(.k-numeros--5, .k-numeros--6) .k-numeros__grade { --k-numeros-colunas: 3; } }
+/* três: lado a lado desde 640 px (o passo Pagamento a 1366 e a 1440 tem 659 e 708); até 707, onde o valor de nove dígitos
+   em 24 não caberia, a letra é 20 */
 @container k-numeros (min-width: 640px) { .k-numeros--3 .k-numeros__grade { --k-numeros-colunas: 3; } }
+@container k-numeros (min-width: 640px) and (max-width: 707.98px) { .k-numeros--3:not(.k-numeros--soltos, .k-numeros--em-linha) .k-numero__valor { font-size: var(--ta-texto-20); } }
 @container k-numeros (min-width: 720px) { .k-numeros--soltos .k-numeros__grade { --k-numeros-vao: var(--k-espaco-6); } }
 @container k-numeros (min-width: 900px) { .k-numeros--4 .k-numeros__grade { --k-numeros-colunas: 4; } }
 @container k-numeros (min-width: 960px) { .k-numeros--6 .k-numeros__grade { --k-numeros-colunas: 6; } }
@@ -2554,7 +2582,9 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
    .k-anexo: o campo de arquivo do TailAdmin (File Input): "Escolher arquivo" à esquerda e o nome à direita, 44 px, canto 10.
      Use para um arquivo opcional e discreto (o .eml do envio). Recebe k-janela__anexo e k-janela__anexo-nome.
    Partes: __botao ("Escolher arquivo" / "Trocar arquivo"), __nome (o nome ou "Nenhum arquivo escolhido").
-   Variação: --botao: só o .k-botao da base por cima do input escondido ("Anexar", "Anexar PDF", "Escolher a imagem").
+   Variação: --botao: só o .k-botao da base por cima do input escondido ("Anexar", "Anexar PDF", "Escolher a imagem"), do
+     tamanho dele; o estado é o do .k-botao (aria-busy, aria-disabled), e o input leva aria-disabled, não disabled, para não
+     perder o foco.
    Estados: passar, foco (:focus-within), preenchido (arquivo escolhido: o nome escurece), erro (data-estado~="erro" nele ou
      no .k-campo), disabled no input. */
 .k-anexo { display: flex; align-items: center; width: 100%; min-width: 0; height: var(--k-controle-altura); border: 1px solid var(--ta-cinza-300); border-radius: var(--ta-raio-10);
@@ -2562,13 +2592,13 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 .k-anexo__botao { align-self: stretch; display: flex; align-items: center; gap: var(--k-espaco-2); flex: none; padding: 0 var(--k-espaco-4); border-right: 1px solid var(--ta-cinza-200);
   background: var(--ta-cinza-50); color: var(--ta-cinza-700); font-weight: 500; white-space: nowrap; transition: background-color var(--k-duracao-curta) var(--curva-mover); }
 .k-anexo__nome { flex: 1; min-width: 0; padding: 0 var(--k-espaco-4); color: var(--ta-cinza-500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k-anexo--botao { display: inline-flex; width: auto; height: auto; border: 0; border-radius: var(--ta-raio-10); background: transparent; box-shadow: none; overflow: visible; }
+.k-anexo--botao { display: inline-flex; justify-self: start; width: auto; height: auto; border: 0; border-radius: var(--ta-raio-10); background: transparent; box-shadow: none; overflow: visible; }
 .k-anexo:hover .k-anexo__botao, .k-anexo[data-estado~="passar"] .k-anexo__botao { background: var(--ta-cinza-100); color: var(--ta-cinza-800); }
 .k-anexo:focus-within, .k-anexo[data-estado~="foco"] { outline: none; border-color: var(--ta-marca-claro); box-shadow: var(--k-anel-foco); }
 .k-anexo[data-estado~="preenchido"] .k-anexo__nome { color: var(--ta-cinza-800); }
 .k-anexo[data-estado~="erro"], .k-campo[data-estado~="erro"] .k-anexo { border-color: var(--ta-vermelho-600); box-shadow: var(--k-anel-erro); }
 .k-anexo[data-estado~="erro"]:has(:focus-visible), .k-campo[data-estado~="erro"] .k-anexo:has(:focus-visible) { outline: 2px solid var(--ta-vermelho-600); outline-offset: 2px; }
-.k-anexo:has(:disabled) { background: var(--ta-cinza-50); border-color: var(--ta-cinza-200); box-shadow: none; cursor: not-allowed; }
+.k-anexo:not(.k-anexo--botao):has(:disabled) { background: var(--ta-cinza-50); border-color: var(--ta-cinza-200); box-shadow: none; cursor: not-allowed; }
 .k-anexo:has(:disabled) :is(.k-anexo__botao, .k-anexo__nome) { color: var(--ta-cinza-400); }
 .k-anexo--botao:focus-within, .k-anexo--botao[data-estado~="foco"] { border-color: transparent; box-shadow: none; outline: 2px solid var(--ta-marca); outline-offset: 2px; }
 
@@ -2596,7 +2626,7 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 .k-anexo-arquivo[data-estado~="erro"] { border-color: var(--ta-vermelho-200); background: var(--ta-vermelho-50); }
 .k-anexo-arquivo[data-estado~="erro"] .k-anexo-arquivo__icone { background: var(--ta-branco); color: var(--ta-vermelho-600); }
 .k-anexo-arquivo[data-estado~="erro"] .k-anexo-arquivo__detalhe { color: var(--ta-vermelho-700); }
-.k-anexo-arquivo[data-estado~="erro"] .k-link:not(.k-link--perigo) { color: var(--ta-marca-forte); }   /* sobre o vermelho-50 (a marca dava 4,42:1) */
+.k-anexo-arquivo[data-estado~="erro"] .k-link:not(.k-link--perigo, :disabled) { color: var(--ta-marca-forte); }   /* sobre o vermelho-50 (a marca dava 4,42:1) */
 
 /* ================================================================== ÁREA DE SOLTAR
    .k-soltar: arrastar ou clicar para escolher (Dropzone do TailAdmin: tracejado cinza-300 sobre cinza-50, canto 12, recuo 40
@@ -2988,10 +3018,11 @@ dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(-
    --rotulo: linha de 12 px (barra de 10 em 16). --titulo: título de cartão ou de página (barra de 20). --numero: número grande
    solto (barra de 20). --selo: 24 px, canto 8. --botao: 44 px, canto 10. --icone: quadrado de 48, canto 12. --redondo: 40.
    data-estado~="parado": sem pulso (vitrine e fotos).
-   .k-esqueleto-espera: envolve o bloco em esqueleto para ele só aparecer se a leitura passar de 300 ms (regra da casca); antes
-     disso o espaço fica reservado e vazio. */
+   A espera: a barra só aparece se a leitura passar de 300 ms (regra da casca, --k-espera-esqueleto); antes disso o espaço fica
+     reservado e vazio, e a resposta rápida não pisca. A regra mora na própria barra, no gráfico e no número carregando.
+   .k-esqueleto-espera: a mesma espera no bloco inteiro, quando ele traz mais que barras (a caixa do cartão, o cabeçalho). */
 .k-esqueleto { display: block; width: 100%; height: 12px; margin: var(--k-espaco-1) 0; border-radius: var(--ta-raio-pilula); background: var(--ta-cinza-100);
-  animation: k-pulsar var(--k-duracao-pulso) var(--k-curva-pulso) infinite; }
+  animation: k-pulsar var(--k-duracao-pulso) var(--k-curva-pulso) infinite, k-esqueleto-espera 0s linear var(--k-espera-esqueleto) both; }
 .k-esqueleto--curto { width: 33%; }
 .k-esqueleto--medio { width: 60%; }
 .k-esqueleto--longo { width: 85%; }
@@ -3004,7 +3035,7 @@ dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(-
 .k-esqueleto--redondo { width: 40px; height: 40px; margin: 0; border-radius: var(--ta-raio-redondo); }
 .k-esqueleto[data-estado~="parado"] { animation: none; }
 .k-esqueleto-espera { animation: k-esqueleto-espera 0s linear var(--k-espera-esqueleto) both; }
-@keyframes k-esqueleto-espera { from { visibility: hidden; } to { visibility: visible; } }
+@keyframes k-esqueleto-espera { from { visibility: hidden; } }   /* sem o "to": a barra dentro do que está escondido continua escondida */
 
 /* .k-esqueleto-lista: itens de lista carregando (Esperando outros, linha do tempo, cartões da Saúde): o ícone redondo de 40 e
      duas barras por item (__item, __textos), com o fio entre os itens.
@@ -3016,7 +3047,7 @@ dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(-
 .k-esqueleto-lista__item:last-child { padding-bottom: 0; border-bottom: 0; }
 .k-esqueleto-lista__textos { flex: 1; min-width: 0; }
 .k-esqueleto-grafico { display: block; width: 100%; height: var(--k-grafico-altura); border-radius: var(--ta-raio-8); background: var(--ta-cinza-100);
-  animation: k-pulsar var(--k-duracao-pulso) var(--k-curva-pulso) infinite; }
+  animation: k-pulsar var(--k-duracao-pulso) var(--k-curva-pulso) infinite, k-esqueleto-espera 0s linear var(--k-espera-esqueleto) both; }
 .k-esqueleto-grafico--baixo { height: var(--k-grafico-altura-baixa); }
 .k-esqueleto-grafico[data-estado~="parado"] { animation: none; }
 
@@ -3129,15 +3160,19 @@ dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(-
    data-estado~="entrou": a entrada já animou (a pilha movida para uma janela não repete a animação).
    data-estado~="saindo": a saída (para quem anima e para a vitrine).
    .k-toast-pilha[popover]: com uma janela (<dialog>) aberta, a pilha vai para dentro dela e sobe para a camada de cima do
-     navegador (popover="manual"); aqui sai o que o navegador põe no popover (moldura, fundo, centro) e fica o canto. */
+     navegador (popover="manual"); aqui sai o que o navegador põe no popover (moldura, fundo, centro) e fica o canto. Na de
+     tela cheia, acima do rodapé (a fileira de 44 com 16 em volta; no celular, duas empilhadas); onde ainda cobriria os
+     botões da janela, a pilha sobe para cima deles (medido em mensagemFlutuante.tsx). */
 .k-toast-pilha { position: fixed; right: var(--k-espaco-6); bottom: var(--k-espaco-6); z-index: var(--k-camada-aviso); display: grid; gap: var(--k-espaco-3);
   width: min(var(--k-toast-largura), calc(100% - 32px)); }
 .k-toast-pilha[popover] { top: auto; left: auto; height: auto; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; overflow: visible; }
 .k-toast-pilha[popover]:not(:popover-open) { display: none; }
 .k-toast-pilha--acima-do-rodape { bottom: calc(var(--k-faixa-altura) + var(--k-espaco-6)); }
+.k-janela--tela-cheia > .k-toast-pilha[popover] { bottom: calc(76px + var(--k-espaco-4)); }
 @media (max-width: 639px) {
   .k-toast-pilha, .k-toast-pilha[popover] { left: var(--k-espaco-4); right: var(--k-espaco-4); bottom: var(--k-espaco-4); width: auto; }
   .k-toast-pilha--acima-do-rodape { bottom: calc(var(--k-faixa-altura) + var(--k-espaco-4)); }
+  :is(.k-janela--formulario, .k-janela--tela-cheia) > .k-toast-pilha[popover] { bottom: calc(132px + var(--k-espaco-4)); }
 }
 .k-toast { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 2px var(--k-espaco-3); width: 100%; max-width: var(--k-toast-largura);
   padding: var(--k-espaco-4) 56px var(--k-espaco-4) var(--k-espaco-4); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12); background: var(--ta-branco);
@@ -3152,8 +3187,8 @@ dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(-
   animation: k-anel var(--k-duracao-anel) var(--curva-entrar) var(--k-atraso-anel) both; }
 .k-toast--info .k-toast__icone { color: var(--ta-ceu-700); }
 .k-toast--alerta .k-toast__icone { color: var(--ta-ambar-600); }
-.k-toast__titulo { grid-column: 2; margin: 0; font-size: var(--ta-texto-16); line-height: 24px; font-weight: 500; color: var(--ta-cinza-800); }
-.k-toast__texto { grid-column: 2; margin: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); }
+.k-toast__titulo { grid-column: 2; margin: 0; font-size: var(--ta-texto-16); line-height: 24px; font-weight: 500; color: var(--ta-cinza-800); overflow-wrap: anywhere; }
+.k-toast__texto { grid-column: 2; margin: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); overflow-wrap: anywhere; }   /* nome de arquivo comprido */
 .k-toast__acoes { grid-column: 2; display: flex; flex-wrap: wrap; gap: var(--k-espaco-2); margin-top: var(--k-espaco-3); }
 .k-toast > .k-toast__fechar { position: absolute; top: 10px; right: 10px; }
 .k-toast--fixo { padding-right: var(--k-espaco-4); }

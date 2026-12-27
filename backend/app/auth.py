@@ -48,6 +48,7 @@ def _escrita_dummy(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE usuarios SET tentativas_falhas = tentativas_falhas - 1 WHERE id=?", (alvo,))
 
 def criar_usuario(conn: sqlite3.Connection, nome: str, email: str, senha: str, perfil: str) -> int:
+    _conferir_tamanho(senha)
     # _ph.hash e' caro (~135ms) e nao toca no banco: sai de dentro do bloco para nao
     # segurar o lock de escrita durante o hash. (Quando o chamador ja abriu a
     # transacao -- POST /api/admin/usuarios, que precisa do mesmo commit da
@@ -113,6 +114,12 @@ def autenticar(conn: sqlite3.Connection, email: str, senha: str) -> dict | None:
         conn.execute("UPDATE usuarios SET tentativas_falhas=0, bloqueado_ate=NULL WHERE id=?",
                      (row["id"],))
     return dict(row)
+
+def acesso_mantido(conn: sqlite3.Connection, conferido: dict) -> bool:
+    """A conta que `autenticar` devolveu continua ativa e com a senha que foi conferida. Vale dentro da transacao que
+    cria a sessao: depois dela, desativar ou redefinir a senha ja' encontra a sessao para encerrar."""
+    return conn.execute("SELECT 1 FROM usuarios WHERE id=? AND ativo=1 AND senha_hash=?",
+                        (conferido["id"], conferido["senha_hash"])).fetchone() is not None
 
 # #3 (limite de login por origem; decisao do dono de 19/10/2026): no maximo 20 tentativas erradas por IP em 15 minutos. Acima disso o
 # login responde 429 ANTES de conferir a senha, entao a tentativa nao conta contra a conta (o lockout de
@@ -242,10 +249,12 @@ def conta_suspensa(conn: sqlite3.Connection, usuario_id: int) -> bool:
     return bool(ate and ate["bloqueado_ate"] and datetime.fromisoformat(ate["bloqueado_ate"]) > _agora())
 
 
-def trocar_senha(conn: sqlite3.Connection, usuario_id: int, atual: str, nova: str, token_atual: str) -> None:
+def trocar_senha(conn: sqlite3.Connection, usuario_id: int, atual: str, nova: str, token_atual: str,
+                 acesso: dict | None = None) -> None:
     """O proprio usuario troca a senha. A atual passa pelo MESMO verificador do login (`autenticar`):
     errar aqui conta para o bloqueio, senao uma sessao roubada viraria um chute de senha sem limite.
-    As outras sessoes do usuario caem; a atual (token_atual) continua."""
+    As outras sessoes do usuario caem; a atual (token_atual) continua.
+    A atual errada vira evento com o `acesso` (origem e navegador), como a entrada recusada; nunca a senha tentada."""
     _conferir_tamanho(nova)
     if nova == atual:
         raise ValueError("A senha nova tem que ser diferente da atual")
@@ -256,9 +265,11 @@ def trocar_senha(conn: sqlite3.Connection, usuario_id: int, atual: str, nova: st
     if autenticar(conn, _usuario(conn, usuario_id)["email"], atual) is None:
         # Minha conta, decisao 6 do dono (03/12/2026): a conta suspensa (5 erros, 15 minutos, o bloqueio do login) diz
         # so' isso; de 1 a 4 erros, "nao confere". A sessao aberta continua.
-        if conta_suspensa(conn, usuario_id):
-            raise ContaSuspensa()
-        raise ValueError("Senha atual não confere")
+        recusa = ContaSuspensa() if conta_suspensa(conn, usuario_id) else ValueError("Senha atual não confere")
+        with db.mutacao(conn):
+            auditoria.registrar(conn, usuario_id, "usuario.senha_recusada", "usuario", str(usuario_id),
+                                depois={**(acesso or {}), "motivo": str(recusa).rstrip(".")})
+        raise recusa
     senha_hash = _ph.hash(nova)
     with db.mutacao(conn):
         if conn.execute("SELECT 1 FROM sessoes WHERE token_hash=? AND usuario_id=?",

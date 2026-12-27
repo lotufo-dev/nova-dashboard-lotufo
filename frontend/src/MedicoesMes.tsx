@@ -1,11 +1,13 @@
 import { secaoDoAto } from "./filaMedicoes";
 import { useEffect, useState, type ReactNode } from "react";
+import { Baixar, FalhaAoBaixar, useBaixar, type ControleDeBaixar } from "./arquivosKit";
+import { focarQuandoSair } from "./foco";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import {
   casaBusca, COLUNAS_MES, compCurta, compLonga, COMPETENCIA, compSoma, compTitulo, contagemPorContratante, ETAPA_NA_BUSCA,
-  etapaDaBusca, ETAPAS_MES, ROTULO_DA_ETAPA, ROTULO_DO_ATO, ultimaMedicao, type ColunaMes, type EtapaMes, type LinhaDoMes, type Mes,
+  etapaDaBusca, ETAPAS_MES, ondeIniciar, ROTULO_DA_ETAPA, ROTULO_DO_ATO, ultimaMedicao, type ColunaMes, type EtapaMes, type LinhaDoMes, type Mes,
 } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import { useLeitura } from "./MedicoesLista";
@@ -13,6 +15,7 @@ import {
   Aprovado, BotaoAto, ChipsContratante, desde, Espera, Parada, Procura, SemData, SigaBloco, TextoComDica, TextoDaObra, Valor,
 } from "./MedicoesPecas";
 import { AnuncioCarga, Dica, Esqueleto, Falha, Vazio } from "./pecasKit";
+import { useConferindo, useRelendo } from "./memoria";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import { fmtDataHora, fmtDiaNoAno, mesAtualLocal } from "./tempo";
 
@@ -32,9 +35,9 @@ const EVENTO: Record<ColunaMes, string> = {
 const JUNTA: Record<EtapaMes, string> = {
   sem_valor: "Aprovada com R$ 0,00 e encerrada sem cobrança.",
   a_enviar: "Obra ativa sem medição na competência, ou planilha registrada e ainda não enviada. Na Fila: Não iniciada ou Planilha e carta.",
-  em_analise: "Planilha enviada, sem boletim. Na Fila: Análise do órgão.",
+  em_analise: "Planilha enviada, sem boletim. Na Fila: Análise do órgão ou, com revisão por enviar, Planilha e carta.",
   boletim: "Boletim recebido, nota ainda não emitida. Na Fila: Espelhos ou Notas.",
-  nota: "Nota emitida e ainda não protocolada. Na Fila: Envio da nota.",
+  nota: "Nota emitida e ainda não protocolada. Na Fila: Envio da nota ou, com nota por validar, Notas. Fora da Fila: aguardando pagamento, na obra sem o Envio da nota.",
   protocolado: "Nota protocolada no órgão, sem baixa no RM. Não está mais na Fila (Concluídas no mês).",
   recebido: "Baixa lida do RM.",
 };
@@ -55,12 +58,12 @@ function Feito({ data, hoje }: { data: string | null; hoje: string }) {
 /** A celula da etapa da vez: o selo de A enviar ou Nao iniciada, o "desde" do protocolo ou os dias sem movimentacao. */
 function CelulaDaVez({ l, coluna, hoje }: { l: LinhaDoMes; coluna: ColunaMes; hoje: string }) {
   if (coluna === "em_analise" && l.nao_iniciada) return <span className="k-selo k-selo--neutro k-selo--pequeno">Não iniciada</span>;
-  const dias = l.parada?.dias_uteis;
+  const parada = l.parada && l.parada.dias_uteis !== null ? l.parada : null;
   if (coluna === "em_analise" && l.etapa === "a_enviar") {
     return (
       <span className="med-vez__pilha">
         <span className="k-selo k-selo--neutro k-selo--pequeno">A enviar</span>
-        {dias !== null && dias !== undefined && <Parada dias={dias} tom={l.parada?.tom} />}
+        {parada && <Parada parada={parada} />}
       </span>
     );
   }
@@ -74,13 +77,13 @@ function CelulaDaVez({ l, coluna, hoje }: { l: LinhaDoMes; coluna: ColunaMes; ho
     );
   }
   const passo = l.passo?.nome ?? "";
-  if (dias === null || dias === undefined) return <SemData apoio={passo} />;
-  let apoio: ReactNode = [passo, desde(l.parada?.desde, hoje)].filter(Boolean).join(" · ");
+  if (!parada) return <SemData apoio={passo} />;
+  let apoio: ReactNode = [passo, desde(parada.desde, hoje)].filter(Boolean).join(" · ");
   if (coluna === "boletim" && l.boletim_em) {
     const quem = l.com_quem === "faturamento" ? ", sob responsabilidade do faturamento " : ", ";
-    apoio = <TextoComDica texto={`Boletim recebido em ${fmtDiaNoAno(l.boletim_em, hoje)}. Passo atual: ${passo}${quem}${desde(l.parada?.desde, hoje)}.`} alinhar="inicio">{apoio}</TextoComDica>;
+    apoio = <TextoComDica texto={`Boletim recebido em ${fmtDiaNoAno(l.boletim_em, hoje)}. Passo atual: ${passo}${quem}${desde(parada.desde, hoje)}.`} alinhar="inicio">{apoio}</TextoComDica>;
   }
-  return <Parada dias={dias} tom={l.parada?.tom} apoio={apoio} />;
+  return <Parada parada={parada} apoio={apoio} />;
 }
 
 /** A acao da linha do Mes: a recebida nao tem; a protocolada espera o pagamento (dias corridos desde o protocolo); as
@@ -92,6 +95,8 @@ function AtoDoMes({ l, opera, competencia, hoje, ir, trocando }: { l: LinhaDoMes
     const texto = n === null || n === undefined ? "" : n <= 0 ? "em aberto desde hoje" : `em aberto há ${n} ${n === 1 ? "dia" : "dias"}`;
     return <div className="med-siga"><Espera>Aguardando pagamento</Espera>{texto && <span className="k-parada__apoio">{texto}</span>}</div>;
   }
+  // a obra sem o passo "Envio da nota" espera o pagamento na etapa Nota; os dias uteis ja' estao na celula da vez
+  if (l.com_quem === "orgao" && l.passo?.numero === 6) return <Espera>Aguardando pagamento</Espera>;
   if (l.com_quem === "orgao") return <SigaBloco siga={l.siga} hoje={hoje} ir={ir} quebra />;
   if (l.com_quem === "faturamento") {
     if (l.acao === "anexar_nota" && opera && l.medicao_id !== null) {
@@ -104,12 +109,13 @@ function AtoDoMes({ l, opera, competencia, hoje, ir, trocando }: { l: LinhaDoMes
   }
   if (l.com_quem !== "lotufo") return null;
   if (!l.acao) return <Espera>Responsável: Lotufo</Espera>;
-  const rotulo = ROTULO_DO_ATO[l.acao];
+  const inicio = l.medicao_id === null ? ondeIniciar(l.contrato_id, competencia, l.prevista) : null;
+  const rotulo = inicio?.ato ?? ROTULO_DO_ATO[l.acao];
   if (!opera) return <Espera>Próximo: {rotulo}</Espera>;
   const nome = `${rotulo}: ${l.medicao ? `${l.medicao} de ` : ""}${l.obra}`;
-  return l.medicao_id === null
-    ? <BotaoAto para={{ tela: "nova-medicao", obra: l.contrato_id }} busca={{ competencia }} ir={ir} rotulo={nome} desligado={trocando}>{rotulo}</BotaoAto>
-    : <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao={l.passo ? secaoDoAto(l.acao, l.passo.numero) : undefined} ir={ir} rotulo={nome} desligado={trocando}>{rotulo}</BotaoAto>;
+  return inicio
+    ? <BotaoAto para={inicio.para} busca={inicio.busca} ir={ir} rotulo={nome} desligado={trocando}>{rotulo}</BotaoAto>
+    : <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id! }} secao={l.passo ? secaoDoAto(l.acao, l.passo.numero) : undefined} ir={ir} rotulo={nome} desligado={trocando}>{rotulo}</BotaoAto>;
 }
 
 function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
@@ -124,7 +130,7 @@ function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
         <span className="k-tabela__sub">
           {l.medicao && l.medicao_id !== null
             ? <Link className="k-link k-link--fraco" para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} ir={ir}>{l.medicao}</Link>
-            : l.nao_iniciada ? ultimaMedicao(l.ultima_competencia) : ""}
+            : l.nao_iniciada ? ultimaMedicao(l.ultima_competencia, l.prevista) : ""}
         </span>
         {l.etapa === "sem_valor" && <span className="k-tabela__sub">{ROTULO_DA_ETAPA.sem_valor}</span>}
       </th>
@@ -147,18 +153,22 @@ function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
 
 export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; busca: Busca; ir: Ir }) {
   const pedida = [busca.competencia, busca.mes].find(c => COMPETENCIA.test(c ?? "")) ?? "";
-  const { dados, erro, tentar, lendo } = useLeitura<Mes>(`/api/medicoes/mes${pedida ? `?competencia=${pedida}` : ""}`);
+  const [bloco, vigiar] = useRelendo();
+  const { dados: lidos, erro, tentar, lendo } = useLeitura<Mes>(`/api/medicoes/mes${pedida ? `?competencia=${pedida}` : ""}`, vigiar);
   const opera = usuario.perfil !== "diretoria";
   const contratante = busca.contratante || null;
   const etapa = etapaDaBusca(busca.etapa);
   const texto = busca.busca ?? "";
-  // a competencia do titulo: a pedida, ja' na troca; sem pedido, a do servidor (ou a de hoje menos um, enquanto le)
+  // a competencia do titulo: a pedida, ja' na troca; sem pedido no endereco, a em trabalho (nunca a da ultima leitura, que
+  // na volta para a atual ainda e' a de outro mes)
   const [atual, setAtual] = useState(pedida);
   useEffect(() => { setAtual(pedida); }, [pedida]);
-  const emTrabalho = dados?.em_trabalho ?? compSoma(mesAtualLocal(), -1);
-  const comp = atual || dados?.competencia || emTrabalho;
+  const emTrabalho = lidos?.em_trabalho ?? compSoma(mesAtualLocal(), -1);
+  const comp = atual || emTrabalho;
+  // a leitura do mes pedido falhou e a que ficou e' de outro: nada dela vai para a tela (faixa, contratantes, contagem)
+  const dados = erro && lidos?.competencia !== comp ? null : lidos;
   const trocando = !!dados && lendo && dados.competencia !== comp;
-  const primeira = dados?.primeira ?? "2025-01";
+  const primeira = lidos?.primeira ?? "2025-01";
   const ir_ = (c: string) => trocarBusca({ competencia: c === emTrabalho ? null : c, mes: null, etapa: null });
 
   const todas = dados ? dados.grupos.flatMap(g => g.linhas) : [];
@@ -217,7 +227,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   }
 
   const cartaoComp = (
-    <section className="k-cartao k-cartao--sem-recuo med-comp" aria-label="Competência">
+    <section className="k-cartao k-cartao--sem-recuo med-comp" aria-label="Competência" ref={bloco}>
       <header className="k-cartao__cabeca">
         <div className="k-cartao__titulos">
           <div className="k-cartao__titulo-linha med-comp__linha">
@@ -225,7 +235,10 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
             {trocando && <span role="status" aria-label={`Carregando ${compLonga(comp)}`}><IconeKit nome="repetir" className="k-girador k-girador--marca" /></span>}
             {comp === emTrabalho
               ? <span className="k-selo k-selo--info k-selo--pequeno">Competência atual</span>
-              : <button type="button" className="k-link" onClick={() => ir_(emTrabalho)}>Voltar para a competência atual</button>}
+              : <button type="button" className="k-link" onClick={ev => {
+                focarQuandoSair(ev.currentTarget, ev.currentTarget.parentElement?.querySelector("h2"));       // fica no titulo da competencia
+                ir_(emTrabalho);
+              }}>Voltar para a competência atual</button>}
             <span className="k-apoio">valor integral, como no boletim</span>
           </div>
         </div>
@@ -246,6 +259,8 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   if (contratante) csv.set("contratante", contratante);
   if (etapa) csv.set("etapa", etapa);
   if (texto) csv.set("busca", texto);
+  const urlCsv = `/api/medicoes/mes.csv?${csv.toString()}`;
+  const exportar = useBaixar(urlCsv);
   const titulo = etapa
     ? (
       <span className="k-chip k-chip--ficha">
@@ -270,9 +285,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
       <div className="k-cartao__titulos"><div className="k-cartao__titulo-linha">{titulo}</div></div>
       <div className="k-cartao__acoes k-cartao__acoes--esticar med-controles">
         <Procura valor={texto} aoMudar={v => trocarBusca({ busca: v })} />
-        {dados && !trocando
-          ? <a className="k-botao k-botao--contorno" href={`/api/medicoes/mes.csv?${csv.toString()}`} download><IconeKit nome="baixar" />Exportar CSV</a>
-          : <button type="button" className="k-botao k-botao--contorno" disabled><IconeKit nome="baixar" />Exportar CSV</button>}
+        <ExportarCsv href={dados && !trocando ? urlCsv : null} nome={`medicoes-${comp}.csv`} controle={exportar} />
       </div>
     </header>
   );
@@ -322,14 +335,6 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
           </table>
         </div>
       </>
-    );
-  } else if (erro && !trocando && dados.competencia !== comp) {
-    corpo = (
-      <div className="k-cartao__corpo med-miolo">
-        <Falha titulo={`Não foi possível ler ${compLonga(comp)}.`} aoTentar={tentar} tentando={lendo}>
-          {erro} Nenhum número de outro mês é mostrado no lugar.
-        </Falha>
-      </div>
     );
   } else if (todas.length === 0) {
     corpo = (
@@ -420,12 +425,24 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   return (
     <>
       {cartaoComp}
-      <section className="k-cartao k-cartao--sem-recuo" aria-busy={trocando || !dados} aria-label="Tabela da competência">
+      {/* a falha e' do recorte pedido: trocado o mes ou o filtro, sai da tela, e a que ainda chegar vai na mensagem, com o
+          nome do arquivo */}
+      <FalhaAoBaixar controle={exportar} />
+      <section className="k-cartao k-cartao--sem-recuo" aria-busy={trocando || !dados} aria-label="Tabela da competência" ref={bloco}>
         {cabT}
         {corpo}
       </section>
     </>
   );
+}
+
+/** Exportar CSV: desligado sem a competencia na tela (`href` nulo) e enquanto a resposta de antes e' conferida (memoria.ts): o
+ *  arquivo sai do servidor, e a tela ainda mostraria outro valor. */
+function ExportarCsv({ href, nome, controle }: { href: string | null; nome: string; controle: ControleDeBaixar }) {
+  const conferindo = useConferindo();
+  return href && !conferindo
+    ? <Baixar cara="botao" controle={controle} href={href} nome={nome}>Exportar CSV</Baixar>
+    : <button type="button" className="k-botao k-botao--contorno" disabled><IconeKit nome="baixar" />Exportar CSV</button>;
 }
 
 /** Uma etapa da faixa, o botao que liga o filtro ?etapa= (desligado quando nao ha' linha), com a dica do que ela junta. */

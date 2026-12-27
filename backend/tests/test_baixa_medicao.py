@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from app import tempo
 from tests.conftest import novo_contrato
 
 
@@ -173,6 +174,19 @@ def test_a_sugestao_da_proxima_medicao_pula_a_prevista_com_baixa(client_admin):
     assert sugestao() == (5, "2026-07")
     assert client_admin.post(f"/api/medicoes/{quinta}/baixa", json={"motivo": "Obra parada"}).status_code == 200
     assert sugestao() == (6, "2026-08")
+
+
+def test_lancamento_manual_sugere_a_seguinte_a_prevista_que_ja_existe(client_admin):
+    """O lancamento a' mao cria a medicao: a prevista que ja' existe seria recusada (`nova`)."""
+    cid, quinta = _prevista(client_admin, numero=5, competencia="2026-07")
+
+    def sugestao(**q):
+        s = client_admin.get(f"/api/contratos/{cid}/planilhas/sugestao", params={"tipo": "execucao", **q}).json()
+        return s["numero"], s["competencia"]
+
+    assert (sugestao(), sugestao(nova=True)) == ((5, "2026-07"), (6, "2026-08"))
+    assert client_admin.post(f"/api/medicoes/{quinta}/baixa", json={"motivo": "Obra parada"}).status_code == 200
+    assert sugestao(nova=True) == (6, tempo.hoje_local().isoformat()[:7])          # a obra nao mediu na competencia dela
 
 
 def test_a_medicao_que_sai_da_prevista_perde_a_baixa_e_nao_a_recupera_ao_voltar(client_admin):

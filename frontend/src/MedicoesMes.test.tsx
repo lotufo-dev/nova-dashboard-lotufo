@@ -1,12 +1,16 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import type { EtapaMes, LinhaDoMes, Mes, SigaDaLinha } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import MedicoesMes from "./MedicoesMes";
+import { ProvedorMensagens } from "./mensagemFlutuante";
+import { esquecer } from "./memoria";
+import { calado, jaLidas, piscouEsqueleto } from "./memoriaTeste";
 import { ir, trocarBusca, useRota } from "./rota";
 
-const { api } = vi.hoisted(() => ({ api: vi.fn() }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
+const { api, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), baixarArquivo: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, baixarArquivo }));
 
 // Obras e valores inventados. A resposta é a de GET /api/medicoes/mes (`medicoes_mes.mes`), no valor integral.
 const usuario = { id: 1, nome: "Pessoa da Engenharia", email: "eng@exemplo.com.br", perfil: "admin" } as Usuario;
@@ -21,14 +25,14 @@ const linha = (contrato_id: number, obra: string, contratante: string, etapa: Et
 });
 const feito = (data: string | null) => ({ situacao: "feito" as const, data });
 const GAMA = linha(12, "Rodovia Gama", "SINFRA", "em_analise", { passo: { numero: 2, nome: "Análise do órgão" }, com_quem: "orgao", siga: SIGA,
-  parada: { dias_uteis: 12, desde: "2026-11-13", tom: "alerta" }, etapas: { em_analise: { situacao: "atual", data: "2026-11-13" } },
+  parada: { dias_uteis: 12, desde: "2026-11-13", hoje: false, tom: "alerta" }, etapas: { em_analise: { situacao: "atual", data: "2026-11-13" } },
   pedido_centavos: 10000000 });
 const MU = linha(7, "Ponte Mu", "SINFRA", "protocolado", { protocolo: { desde: "2026-11-10", em_aberto_dias: 22, revisao: 2 },
   etapas: { em_analise: feito("2026-10-05"), boletim: feito("2026-10-20"), nota: feito(null), protocolado: { situacao: "atual", data: "2026-11-10" } },
   pedido_centavos: 5000000, aprovado_centavos: 4900000, aprovado_com_pedido_centavos: 4900000, pedido_do_aprovado_centavos: 5000000,
   abaixo_do_pedido_centavos: 100000 });
 const DELTA = linha(21, "Hospital Delta", "SES-MT", "boletim", { passo: { numero: 3, nome: "Espelhos" }, com_quem: "lotufo", acao: "gerar_espelho",
-  parada: { dias_uteis: 12, desde: "2026-11-13", tom: "alerta" }, boletim_em: "2026-11-13", etapas: { em_analise: feito("2026-10-02"), boletim: { situacao: "atual", data: "2026-11-13" } },
+  parada: { dias_uteis: 12, desde: "2026-11-13", hoje: false, tom: "alerta" }, boletim_em: "2026-11-13", etapas: { em_analise: feito("2026-10-02"), boletim: { situacao: "atual", data: "2026-11-13" } },
   pedido_centavos: 3000000, aprovado_centavos: 3000000, aprovado_com_pedido_centavos: 3000000, pedido_do_aprovado_centavos: 3000000, abaixo_do_pedido_centavos: 0 });
 const DELTA_R = linha(21, "Hospital Delta", "SES-MT", "recebido", { medicao_id: 211, medicao: "9ª de reajuste",
   etapas: { em_analise: feito("2026-10-02"), boletim: feito("2026-10-15"), nota: feito("2026-10-20"), protocolado: feito("2026-10-22"), recebido: { situacao: "atual", data: "2026-11-25" } } });
@@ -100,6 +104,21 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     expect(linhas[0].querySelectorAll(".med-feito")).toHaveLength(1);
   });
 
+  it("a dica da etapa diz também o passo da Fila quando a vez voltou à Lotufo: a revisão por enviar e a nota por validar", async () => {
+    const tabela = await abrir();
+    const dica = (nome: string) => texto(within(tabela).getByRole("columnheader", { name: new RegExp(`^${nome}`) }));
+    expect(dica("Em análise")).toContain("Na Fila: Análise do órgão ou, com revisão por enviar, Planilha e carta.");
+    expect(dica("Nota")).toContain("Na Fila: Envio da nota ou, com nota por validar, Notas. Fora da Fila: aguardando pagamento, na obra sem o Envio da nota.");
+  });
+
+  it("a obra não iniciada que já lançou a medição à mão abre a página dela", async () => {
+    const dados = mes("2026-10");
+    dados.grupos[0].linhas = [{ ...ALFA, prevista: { id: 15, medicao: "1ª medição", a_mao: true } }];
+    api.mockResolvedValueOnce(dados);
+    const alfa = linhaDa(await abrir(), "1ª medição prevista");
+    expect(within(alfa).getByRole("link", { name: "Abrir a medição: Sede Alfa" }).getAttribute("href")).toBe("/obras/1/medicoes/15");
+  });
+
   it("mostra R$ 0,00 no total quando só há encerramento sem valor", async () => {
     const dados = mes("2026-10");
     dados.faixas.todos = { etapas: [{ etapa: "sem_valor", linhas: 1, obras: 1, valor_centavos: 0 }],
@@ -123,6 +142,8 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Competência anterior: outubro de 2026" })); });
     expect(busca()).toEqual({ competencia: "2026-10" });
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Voltar para a competência atual" })); });
+    // o botao some: quem usa o teclado continua no titulo da competencia
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("H2"));
     expect(busca()).toEqual({});
   });
 
@@ -160,6 +181,17 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     expect(reajuste.querySelector(".k-tabela__titulo")).toBeNull();
     expect(texto(within(reajuste).getAllByRole("cell")[4])).toBe("25/11");
     expect(texto(within(reajuste).getAllByRole("cell")[7])).toBe("");
+  });
+
+  it("a obra que não envia a nota ao órgão aguarda o pagamento na etapa Nota, sem cor nos dias", async () => {
+    const dados = mes("2026-10");
+    dados.grupos[0].linhas.push(linha(33, "Escola Beta", "SES-MT", "nota", { passo: { numero: 6, nome: "Pagamento" }, com_quem: "orgao",
+      parada: { dias_uteis: 27, desde: "2026-10-22", hoje: false, tom: "neutro" }, etapas: { nota: { situacao: "atual", data: "2026-10-22" } } }));
+    api.mockResolvedValueOnce(dados);
+    const tr = linhaDa(await abrir(), "33ª medição");
+    expect(texto(tr.querySelector("td.k-tabela__acao"))).toBe("Aguardando pagamento");
+    expect(texto(tr.querySelector("td.med-vez"))).toBe("27 dias úteisPagamento · desde 22/10");
+    expect(tr.querySelector("td.med-vez .k-parada")!.className.trim()).toBe("k-parada");
   });
 
   it("o ato da vez: a não iniciada leva à Nova medição na competência; o órgão mostra o SIGA; quem consulta lê \"Próximo:\"", async () => {
@@ -211,6 +243,55 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     expect(await screen.findByRole("table", { name: "Obras da competência" })).toBeTruthy();
   });
 
+  it("a falha ao trocar de mês tira da tela a faixa, os contratantes e a contagem do mês anterior", async () => {
+    let falhar = false;
+    api.mockImplementation(async (url: string) => {
+      if (falhar) throw new Error("falhou");
+      return mes(url.endsWith("competencia=2026-10") ? "2026-10" : "2026-11");
+    });
+    await abrir("/medicoes/mes");
+    const daFaixa = () => screen.queryByRole("group", { name: /^Etapas da competência/ });
+    expect(texto(daFaixa())).toContain("3 de 4 obras já enviaram");
+    falhar = true;
+    await act(async () => { trocarBusca({ competencia: "2026-10" }); });
+    const alerta = await screen.findByRole("alert");
+    expect(texto(alerta)).toContain("Nenhum número de outro mês é mostrado no lugar.");
+    expect(texto(screen.getByRole("heading", { level: 2, name: "Outubro de 2026" }))).toBe("Outubro de 2026");
+    expect(daFaixa()).toBeNull();
+    const pagina = texto(document.body);
+    for (const doOutroMes of ["187.000,00", "obras já enviaram", "obras ativas", "SES-MT", "SINFRA"]) expect(pagina).not.toContain(doOutroMes);
+    // as setas continuam: dá para voltar ao mês que tinha aberto ou ler de novo o que falhou
+    expect((screen.getByRole("button", { name: "Próxima competência" }) as HTMLButtonElement).disabled).toBe(false);
+    // enquanto a nova leitura não chega, os números do outro mês não voltam
+    let chegar: (m: Mes) => void = () => {};
+    api.mockImplementation(() => new Promise<Mes>(r => { chegar = r; }));
+    fireEvent.click(within(alerta).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Carregando as medições")).toBeTruthy();
+    expect(texto(document.body)).not.toContain("187.000,00");
+    await act(async () => { chegar(mes("2026-10")); });
+    expect(await screen.findByRole("table", { name: "Obras da competência" })).toBeTruthy();
+    expect(texto(daFaixa())).toContain("3 de 4 obras já enviaram");
+  });
+
+  it.each(["Próxima competência", "Voltar para a competência atual"])("a volta à competência atual por \"%s\" mostra que está lendo e, se falha, avisa e tira os números do outro mês", async (botao) => {
+    await abrir("/medicoes/mes?competencia=2026-10");
+    let recusar: (e: Error) => void = () => {};
+    api.mockImplementation(() => new Promise((_, r) => { recusar = r; }));
+    fireEvent.click(screen.getByRole("button", { name: botao }));
+    // o endereço da atual não leva a competência; o título já é o dela enquanto a leitura não chega
+    expect(window.location.search).toBe("");
+    expect(screen.getByRole("heading", { level: 2, name: "Novembro de 2026" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "Carregando novembro de 2026" })).toBeTruthy();
+    await act(async () => { recusar(new Error("falhou")); });
+    const alerta = await screen.findByRole("alert");
+    expect(texto(alerta.querySelector(".k-falha__titulo"))).toBe("Não foi possível ler novembro de 2026.");
+    expect(texto(document.body)).not.toContain("187.000,00");
+    responder();
+    fireEvent.click(within(alerta).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByRole("table", { name: "Obras da competência" })).toBeTruthy();
+    expect(texto(screen.getByRole("group", { name: /^Etapas da competência/ }))).toContain("187.000,00");
+  });
+
   it("a falha de uma competência some quando o endereço muda para outra, antes da resposta nova", async () => {
     let soltar: (m: Mes) => void = () => {};
     api.mockImplementation(async (url: string) => {
@@ -237,5 +318,150 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     expect(titulo.querySelector(".k-tabela__numero")?.textContent).toBe("082/2025 ·");
     const nova = linhasDa(tabela).find(tr => tr.querySelector(".k-tabela__titulo")?.textContent === "Ponte Nova")!;
     expect(texto(nova.querySelector("th .k-tabela__sub"))).toBe("sem medições");
+  });
+});
+
+describe("Exportar CSV da competência", () => {
+  beforeEach(() => { responder(); });
+  afterEach(() => { cleanup(); api.mockReset(); baixarArquivo.mockReset(); window.history.replaceState(null, "", "/"); });
+  const abrirComMensagens = async (endereco = "/medicoes/mes?competencia=2026-10&contratante=SINFRA") => {
+    window.history.replaceState(null, "", endereco);
+    render(<ProvedorMensagens><Tela /></ProvedorMensagens>);
+    await screen.findByRole("table", { name: "Obras da competência" });
+  };
+  const exportar = () => screen.getByRole("link", { name: "Exportar CSV" });
+  const falha = () => screen.queryByText("Não foi possível baixar.")?.closest<HTMLElement>(".k-falha") ?? null;
+
+  it("“Baixando…” no clique, um pedido só, e no fim “Baixado” com o nome do arquivo", async () => {
+    let entregar!: (nome: string) => void;
+    baixarArquivo.mockReturnValue(new Promise<string>(ok => { entregar = ok; }));
+    await abrirComMensagens();
+    expect(exportar().className).toBe("k-botao k-botao--contorno");       // em repouso, o mesmo botão de antes
+    fireEvent.click(exportar());
+    fireEvent.click(screen.getByRole("link", { name: "Baixando…" }));
+    expect(baixarArquivo.mock.calls.map(c => c.slice(0, 2))).toEqual([["/api/medicoes/mes.csv?competencia=2026-10&contratante=SINFRA", "medicoes-2026-10.csv"]]);
+    await act(async () => { entregar("medicoes-2026-10-sinfra.csv"); });
+    expect(await screen.findByText("Baixado: medicoes-2026-10-sinfra.csv")).toBeTruthy();
+    expect(exportar()).toBeTruthy();
+  });
+
+  it("na falha, o motivo e “Tentar novamente” acima da tabela, que continua na tela", async () => {
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(0, "Sem conexão com o servidor.")).mockResolvedValueOnce("medicoes-2026-10-sinfra.csv");
+    await abrirComMensagens();
+    fireEvent.click(exportar());
+    await screen.findByText("Não foi possível baixar.");
+    expect(falha()!.textContent).toContain("Sem conexão com o servidor.");
+    expect(falha()!.nextElementSibling).toBe(screen.getByRole("region", { name: "Tabela da competência" }));
+    fireEvent.click(within(falha()!).getByRole("button", { name: "Tentar novamente" }));
+    expect(falha()).toBeNull();
+    expect(await screen.findByText("Baixado: medicoes-2026-10-sinfra.csv")).toBeTruthy();
+  });
+
+  // o botao do outro mes girava com o arquivo deste, e o clique nele nao fazia nada
+  it("trocado o mês com o arquivo a caminho, o botão baixa o do mês novo, e os dois chegam", async () => {
+    const entregar: ((nome: string) => void)[] = [];
+    baixarArquivo.mockImplementation(() => new Promise<string>(ok => { entregar.push(ok); }));
+    await abrirComMensagens("/medicoes/mes?competencia=2026-10");
+    fireEvent.click(exportar());
+    await act(async () => { trocarBusca({ competencia: "2026-09" }); });
+    fireEvent.click(exportar());
+    expect(baixarArquivo.mock.calls.map(c => c[1])).toEqual(["medicoes-2026-10.csv", "medicoes-2026-09.csv"]);
+    expect(screen.getByRole("link", { name: "Baixando…" })).toBeTruthy();
+    await act(async () => { entregar[1]("medicoes-2026-09.csv"); });
+    await act(async () => { entregar[0]("medicoes-2026-10.csv"); });
+    expect(await screen.findByText("Baixado: medicoes-2026-09.csv")).toBeTruthy();
+    expect(await screen.findByText("Baixado: medicoes-2026-10.csv")).toBeTruthy();
+    expect(exportar()).toBeTruthy();
+  });
+
+  it("a falha é do recorte pedido: trocado o mês, ela sai; a que chega depois diz de qual arquivo é", async () => {
+    let recusar!: (e: Error) => void;
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(500, "Falhou")).mockReturnValueOnce(new Promise((_, erro) => { recusar = erro; }));
+    await abrirComMensagens();
+    fireEvent.click(exportar());
+    await screen.findByText("Não foi possível baixar.");
+    await act(async () => { trocarBusca({ competencia: "2026-09" }); });
+    expect(falha()).toBeNull();
+    fireEvent.click(exportar());
+    await act(async () => { trocarBusca({ competencia: "2026-08" }); });
+    await act(async () => { recusar(new ApiErro(500, "Falhou")); });
+    expect(await screen.findByText("Não foi possível baixar medicoes-2026-09.csv")).toBeTruthy();
+    expect(falha()).toBeNull();
+  });
+});
+
+describe("Medições: o Mês com a resposta de antes (memoria.ts)", () => {
+  afterEach(() => { cleanup(); esquecer(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+  const url = (c: string) => `/api/medicoes/mes?competencia=${c}`;
+
+  it("volta com a competência na tela antes de o servidor responder, e pergunta de novo", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10") });
+    api.mockImplementation(calado);
+    window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+    expect(piscouEsqueleto(() => render(<Tela />))).toBe(false);
+    expect(linhasDa(screen.getByRole("table", { name: "Obras da competência" })).length).toBeGreaterThan(0);
+    expect(api.mock.calls.map(c => c[0])).toEqual([url("2026-10")]);
+  });
+
+  it("ir a uma competência já vista mostra a dela na hora, sem o cinza da troca nem o número da outra", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10"), [url("2026-09")]: mes("2026-09") });
+    api.mockImplementation(calado);
+    window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+    render(<Tela />);
+    act(() => trocarBusca({ competencia: "2026-09" }));
+    const tabela = screen.getByRole("table", { name: "Obras da competência" });
+    expect(tabela.hasAttribute("data-estado")).toBe(false);
+    expect(screen.getByRole("heading", { level: 2, name: "Setembro de 2026" })).toBeTruthy();
+    expect(screen.queryByRole("status", { name: /^Carregando/ })).toBeNull();
+    // a que nao foi vista continua como sempre: a anterior no cinza ate' chegar
+    act(() => trocarBusca({ competencia: "2026-08" }));
+    expect(screen.getByRole("table", { name: "Obras da competência" }).getAttribute("data-estado")).toBe("relendo");
+  });
+
+  it("Exportar CSV espera a conferência: o arquivo e a tela nunca dizem valores diferentes", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10"), [url("2026-09")]: mes("2026-09") });
+    let responder: (d: unknown) => void = () => {};
+    api.mockImplementation(() => new Promise(ok => { responder = ok; }));
+    const desligado = () => {
+      expect(screen.queryByRole("link", { name: "Exportar CSV" })).toBeNull();
+      expect((screen.getByRole("button", { name: "Exportar CSV" }) as HTMLButtonElement).disabled).toBe(true);
+    };
+    const destino = () => screen.getByRole("link", { name: "Exportar CSV" }).getAttribute("href");
+    window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+    render(<Tela />);
+    desligado();
+    await act(async () => { responder(mes("2026-10")); });
+    expect(destino()).toBe("/api/medicoes/mes.csv?competencia=2026-10");
+    // ir a outra competencia ja' vista tambem abre com a resposta de antes
+    act(() => trocarBusca({ competencia: "2026-09" }));
+    desligado();
+    await act(async () => { responder(mes("2026-09")); });
+    expect(destino()).toBe("/api/medicoes/mes.csv?competencia=2026-09");
+  });
+
+  it("trocar de competência no meio da conferência: a nova não fica cinza nem segura o Exportar CSV pela resposta da anterior", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10") });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      api.mockImplementation((c: string) => (c === url("2026-10") ? calado() : Promise.resolve(mes("2026-08"))));
+      window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+      render(<Tela />);
+      act(() => { vi.advanceTimersByTime(300); });
+      const cartao = () => screen.getByRole("region", { name: "Tabela da competência" });
+      expect(cartao().getAttribute("data-estado")).toBe("relendo");
+      await act(async () => { trocarBusca({ competencia: "2026-08" }); });
+      expect(screen.getByRole("heading", { level: 2, name: "Agosto de 2026" })).toBeTruthy();
+      expect(cartao().hasAttribute("data-estado")).toBe(false);
+      expect(screen.getByRole("link", { name: "Exportar CSV" }).getAttribute("href")).toBe("/api/medicoes/mes.csv?competencia=2026-08");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("a conferência que falha tira o número de antes e diz qual competência não foi lida", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10") });
+    api.mockRejectedValue(new Error("falhou"));
+    window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+    render(<Tela />);
+    expect(await screen.findByText("Não foi possível ler outubro de 2026.")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Obras da competência" })).toBeNull();
   });
 });

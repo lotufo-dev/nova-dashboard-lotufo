@@ -674,7 +674,13 @@ def test_listar_traz_o_medido_do_mes_fechado_igual_ao_do_fechamento(client_admin
                                            "referencia_competencia": "2026-08", "referencia_centavos": 0,
                                            "medida": False, "esperada": True}
     f = fechamento.fechamento(conn, hoje)
+    # a soma das obras, com a que mediu e ja' se encerrou, e' o medido da Início
+    conn.execute(ins, (parada, 1, "execucao", "2026-09", "boletim_recebido", 3_000_01, 3_000_01))
+    conn.execute("UPDATE contratos SET estado='encerrado' WHERE id=?", (parada,))
+    conn.commit()
     conn.close()
+    assert sum(c["medido_mes"]["valor_centavos"] for c in client_admin.get("/api/contratos").json()) == 47_530_01 + 3_000_01 \
+        == client_admin.get("/api/inicio/painel").json()["medido"]["valor_centavos"]
     do_fechamento = {m["competencia"]: {o["contrato_id"]: o["medido_centavos"] for o in m["obras"]} for m in f["meses"]}
     assert lista[cid]["medido_mes"]["valor_centavos"] == do_fechamento["2026-09"][cid]
     assert lista[cid]["medido_mes"]["referencia_centavos"] == do_fechamento["2026-08"][cid]
@@ -715,3 +721,112 @@ def test_n_de_m_obras_medidas_nao_espera_a_obra_que_ainda_nao_comecou(client_adm
     lista = {c["id"]: c for c in client_admin.get("/api/contratos").json()}
     assert lista[comecou]["medido_mes"]["esperada"] is True
     assert lista[depois]["medido_mes"]["esperada"] is False
+    # a Inicio le a mesma regra: com obra que devia medir e nao mediu, o medido e' parcial; quando todas mediram, nao
+    from app import db
+
+    def parcial():
+        obras = [x["medido_mes"] for x in client_admin.get("/api/contratos").json()]
+        na_inicio = client_admin.get("/api/inicio/painel").json()["medido"]["parcial"]
+        assert na_inicio is any(x["esperada"] and not x["medida"] for x in obras)
+        return na_inicio
+    assert parcial() is True
+    conn = db.get_conn()
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                 "VALUES (?, 1, 'execucao', '2026-09', 'planilha_enviada', 100001)", (comecou,))
+    conn.commit(); conn.close()
+    assert parcial() is False
+    # a ultima medicao de uma obra em encerramento, registrada e por enviar, tambem falta nas duas telas
+    conn = db.get_conn()
+    conn.execute("UPDATE contratos SET encerramento_iniciado_em='2026-10-10' WHERE id=?", (depois,))
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                 "VALUES (?, 1, 'execucao', '2026-09', 'planilha_gerada', 200003)", (depois,))
+    conn.commit()
+    assert parcial() is True
+    # o reajuste enviado nao faz a obra contar como medida
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                 "VALUES (?, 1, 'reajuste', '2026-09', 'planilha_enviada', 101)", (depois,))
+    conn.commit()
+    assert parcial() is True
+    conn.execute("UPDATE medicoes SET estado='planilha_enviada' WHERE contrato_id=? AND tipo='execucao'", (depois,))
+    conn.commit(); conn.close()
+    assert parcial() is False
+
+
+def test_inicio_obras_e_fila_concordam_sobre_qual_obra_falta_medir(client_admin, monkeypatch):
+    """A Inicio ("parcial · falta obra a medir") e a lista de Obras ("N de M obras medidas") leem a mesma regra
+    (`fechamento.MedicaoDoMes`), e a Fila nao pede medicao da obra que as duas deixam de fora: a sem fluxo de medicao, a que
+    teve baixa no mes e a de contrato que so' comeca depois, sem a data do inicio da execucao no cadastro."""
+    import datetime
+    from app import db, tempo
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 10, 15))      # a competencia e' 2026-09
+    mediu = novo_contrato({**NOVO, "execucao_inicio": "2026-01-05"})
+    outra = novo_contrato({**NOVO, "numero_instrumento": "IC 085/2025"})
+    conn = db.get_conn()
+
+    def medir(cid, numero, competencia, valor):
+        conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                     "VALUES (?, ?, 'execucao', ?, 'planilha_enviada', ?)", (cid, numero, competencia, valor))
+    medir(mediu, 1, "2026-08", 700_001)
+    medir(mediu, 2, "2026-09", 500_001)
+
+    def telas():
+        """(a Inicio e' parcial, a lista de Obras tem obra por medir, a Fila pede a medicao da outra obra)"""
+        conn.commit()
+        medido = client_admin.get("/api/inicio/painel").json()["medido"]
+        assert medido["parcial"] is (medido["anterior"] is None)
+        obras = [x["medido_mes"] for x in client_admin.get("/api/contratos").json() if x["estado"] not in ("encerrado", "rescindido")]
+        fila = [x for g in client_admin.get("/api/medicoes/lista").json()["grupos"] for x in g["linhas"]]
+        return (medido["parcial"], any(x["esperada"] and not x["medida"] for x in obras),
+                any(x["contrato_id"] == outra and x["competencia"] == "2026-09" for x in fila))
+
+    def mudar(**campos):
+        conn.execute(f"UPDATE contratos SET {', '.join(f'{k}=?' for k in campos)} WHERE id=?", (*campos.values(), outra))
+    assert telas() == (True, True, True)
+    # contrato novo, sem a data do inicio da execucao: vale o da vigencia
+    mudar(vigencia_inicio="2026-10-05")
+    assert telas() == (False, False, False)
+    mudar(vigencia_inicio="2026-09-30")
+    assert telas() == (True, True, True)
+    # o fluxo da medicao nao e' feito pela empresa
+    mudar(passos_medicao="[]")
+    assert telas() == (False, False, False)
+    mudar(passos_medicao=None)
+    # a paralisada depois do mes trabalhou nele e ainda o mede; a parada o mes inteiro, nao, mesmo que ja' tenha reiniciado
+    conn.execute("INSERT INTO instrumentos (contrato_id, chave, tipo, data, dados) VALUES (?, 'par-1', 'paralisacao', '2026-10-05', '{}')", (outra,))
+    assert telas() == (True, True, True)
+    conn.execute("UPDATE instrumentos SET data='2026-08-20' WHERE contrato_id=?", (outra,))
+    conn.execute("INSERT INTO instrumentos (contrato_id, chave, tipo, data, dados) VALUES (?, 'rei-1', 'reinicio', '2026-10-05', '{}')", (outra,))
+    assert telas()[:2] == (False, False)
+    conn.execute("DELETE FROM instrumentos WHERE contrato_id=?", (outra,))
+    # obra sem servico no mes: a prevista espera, e a baixa a tira das tres
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado) VALUES (?, 1, 'execucao', '2026-09', 'prevista')", (outra,))
+    assert telas()[:2] == (True, True)
+    conn.execute("UPDATE medicoes SET baixa_em='2026-10-10 12:00:00' WHERE contrato_id=?", (outra,))
+    assert telas() == (False, False, False)
+    # a prevista esquecida numa obra encerrada nao segura o mes
+    conn.execute("UPDATE medicoes SET baixa_em=NULL WHERE contrato_id=?", (outra,))
+    mudar(estado="encerrado")
+    assert telas() == (False, False, False)
+    conn.close()
+
+
+def test_n_de_m_obras_medidas_nao_espera_a_sem_fluxo_nem_a_que_teve_baixa(client_admin, monkeypatch):
+    """A obra cujo fluxo de medicao nao e' da empresa (`passos_medicao: []`) e a que teve baixa na prevista do mes
+    (docs/adr/0025) nao tem o que medir: ficam fora do "N de M obras medidas", como no arco da Inicio. A baixa vale so' na
+    competencia dela, e a obra com outros passos no cadastro continua esperada."""
+    import datetime
+    from app import db, tempo
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 10, 15))      # competencia fechada: 2026-09
+    ids = {k: novo_contrato({**NOVO, "numero_instrumento": f"IC 09{n}/2025"}) for n, k in enumerate(
+        ("com_fluxo", "sem_fluxo", "baixa", "baixa_de_agosto", "prevista"))}
+    conn = db.get_conn()
+    conn.execute("UPDATE contratos SET passos_medicao='[]' WHERE id=?", (ids["sem_fluxo"],))
+    conn.execute("UPDATE contratos SET passos_medicao='[\"espelhos\",\"notas\",\"pagamento\"]' WHERE id=?", (ids["com_fluxo"],))
+    for k, competencia, baixa in (("baixa", "2026-09", "2026-10-02 12:00:00"), ("baixa_de_agosto", "2026-08", "2026-10-02 12:00:00"),
+                                  ("prevista", "2026-09", None)):
+        conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, baixa_em) "
+                     "VALUES (?, 1, 'execucao', ?, 'prevista', ?)", (ids[k], competencia, baixa))
+    conn.commit(); conn.close()
+    lista = {c["id"]: c["medido_mes"] for c in client_admin.get("/api/contratos").json()}
+    assert {k: lista[i]["esperada"] for k, i in ids.items()} == {
+        "com_fluxo": True, "sem_fluxo": False, "baixa": False, "baixa_de_agosto": True, "prevista": True}

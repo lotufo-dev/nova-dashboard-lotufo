@@ -48,7 +48,7 @@ export type SigaDoProtocolo = { codigo: string; link: string | null; setor: stri
   lido_em: string | null; registrado_em: string | null };
 export type Lista = { familia: string; etapas: Etapa[]; pecas: PecaCfg[]; medicoes: Medicao[]; protocolos: ProtocoloDet[] };
 type Previa = { para: string[]; copia: string[]; assunto: string; corpo: string;
-  anexos: { nome: string; tamanho: number }[]; total: number; limite: number; pendencias: Pendencia[];
+  anexos: { nome: string; tamanho: number; sha256?: string }[]; total: number; limite: number; pendencias: Pendencia[];
   /** issue #278: reajuste sem apostilamento que cubra a competencia: o envio pede justificativa escrita */
   exige_justificativa?: boolean };
 
@@ -313,25 +313,27 @@ function NumeroOrgao({ p, podeEditar, aoMudar }: { p: ProtocoloDet; podeEditar: 
 }
 
 /** Leitura dos protocolos da obra (etapas da familia, pecas do orgao, medicoes elegiveis e protocolos), a
- *  mesma para a obra e para a pagina de uma medicao, com guarda de geracao: resposta de outra obra nao
- *  escreve no estado. */
-export function useProtocolos(contratoId: number, versao = 0) {
+ *  mesma para a obra e para a pagina de uma medicao. So' a leitura mais nova vale: a resposta de outra obra, ou a
+ *  de antes de um ato, nao escreve no estado. `da`: a pagina de uma medicao pede so' os dela, e so' depois de se
+ *  desenhar (`pronta`), para nao disputar o servidor com o que o desenho espera. */
+export function useProtocolos(contratoId: number, versao = 0, da?: { medicaoId: number; pronta: boolean }) {
   const [dados, setDados] = useState<Lista | null>(null);
   const [erro, setErro] = useState("");
-  const geracao = useRef(0);
+  const leitura = useRef(0);
+  const caminho = `/api/contratos/${contratoId}/protocolos${da ? `?medicao=${da.medicaoId}` : ""}`;
+  const pronta = da?.pronta ?? true;
   const carregar = useCallback(async () => {
-    const g = geracao.current;
+    const minha = ++leitura.current;
     try {
-      const d = await api<Lista>(`/api/contratos/${contratoId}/protocolos`);
-      if (g === geracao.current) { setDados(d); setErro(""); }
-    } catch (e) { if (g === geracao.current) setErro(mensagem(e)); }
-  }, [contratoId]);
+      const d = await api<Lista>(caminho);
+      if (minha === leitura.current) { setDados(d); setErro(""); }
+    } catch (e) { if (minha === leitura.current) setErro(mensagem(e)); }
+  }, [caminho]);
   useEffect(() => {
-    geracao.current += 1;
     setDados(null); setErro("");
-    void carregar();
-    return () => { geracao.current += 1; };
-  }, [carregar]);
+    if (pronta) void carregar();
+    return () => { leitura.current += 1; };
+  }, [carregar, pronta]);
   // `versao` subiu: outro cartao da pagina mudou o que esta leitura mostra. Le de novo sem zerar `dados`
   // (zerar fecharia o formulario aberto); trocar de obra ja' le pelo efeito acima.
   const versaoLida = useRef(versao);
@@ -407,7 +409,7 @@ function EnvioProtocolos({ marcados, protocolos, podeEditar, aoEnviado, nivel = 
         protocolo_ids: previa!.ids, ...m, confirmadas: confirmadas.length > 0 ? confirmadas : null,
         ...(exige ? { justificativa: justificativa.trim() } : {}),
         // revisor R3 (PR #92): os anexos vistos; documento anexado depois da previa faz o servidor recusar
-        anexos: previa!.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho })) }) });
+        anexos: previa!.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 })) }) });
       setPrevia(null);
       setFeito("Enviado. O e-mail saiu da sua conta Microsoft e ficou registrado.");
       await aoEnviado();

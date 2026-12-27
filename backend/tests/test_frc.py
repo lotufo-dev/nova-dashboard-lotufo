@@ -14,10 +14,12 @@ import openpyxl
 import pypdf
 import pytest
 
-from app import arquivos, cadastro_aplicar, cadastro_arquivos, espelho, espelhos, frc, leitura_pdf, medicoes, notas, notas_envio, protocolo
+from app import (arquivos, cadastro_aplicar, cadastro_arquivos, db, espelho, espelhos, frc, leitura_pdf, medicoes, notas, notas_envio,
+                 protocolo)
 from tests import ficticios
 from tests.conftest import CADASTRO_EXEMPLO, _pdf_com_texto
-from tests.test_notas import CNPJ_BETA, CNPJ_PROPRIA, _fixture, _texto, conn, usuario  # noqa: F401  (fixtures)
+from tests.test_notas import (CNPJ_BETA, CNPJ_PROPRIA, _fixture, _texto, conn, integra, par_integra,  # noqa: F401  (fixtures)
+                              usuario)
 
 # Gera PDF com a fonte da lista de candidatas de app/carta.py (Liberation Sans no Linux da CI).
 pytestmark = pytest.mark.pdf
@@ -241,6 +243,23 @@ def test_checklist_com_nota_faltando_bloqueia(conn, usuario, consorcio14, _texto
         frc.gerar(conn, usuario, mid, ULTIMA + 1)
 
 
+def test_o_botao_de_gerar_tambem_espera_o_validar(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A nota com o INSS menor que o do espelho espera o "Validar" (#996). A geracao automatica ja' esperava; o botao gerava a
+    fatura com o valor que a tela dizia estar errado."""
+    _, mid = consorcio14
+    lista = [(*n[:4], n[4] - 500_000, *n[5:]) if n[0] == "lotufo" and n[2] == "Cuiabá" else n for n in NOTAS_FRC]
+    errada = next(n for n in lista if n not in NOTAS_FRC)
+    _anexar(conn, usuario, mid, _texto, lista)
+    s = frc.situacao(conn, mid)
+    assert (s["completa"], s["frc"]) == (True, None)
+    assert s["bloqueio"] == f"A nota {errada[1]} espera o Validar: a FRC é gerada depois dele"
+    with pytest.raises(ValueError, match="espera o Validar"):
+        frc.gerar(conn, usuario, mid, ULTIMA + 1)
+    assert conn.execute("SELECT COUNT(*) FROM frcs WHERE medicao_id=?", (mid,)).fetchone()[0] == 0
+    assert notas.validar(conn, usuario, mid, True)["frc_gerada"] == ULTIMA + 1
+    assert frc.situacao(conn, mid)["bloqueio"] is None
+
+
 def test_nota_sem_leitura_confiavel_bloqueia_e_rascunho_nao_conta(conn, usuario, consorcio14, _texto):  # noqa: F811
     _, mid = consorcio14
     _anexar(conn, usuario, mid, _texto, NOTAS_FRC[:3])
@@ -347,8 +366,11 @@ def _texto_da_frc(conn, mid) -> str:
     return pypdf.PdfReader(io.BytesIO(p.read_bytes())).pages[0].extract_text() if p else "qualquer coisa"
 
 
+CARIMBO = "Docusign Envelope ID: 1A2B3C4D-0000-4000-8000-00000000000A\n"
+
+
 def _assinar(conn, usuario, mid, _texto, nome, texto=None):  # noqa: F811
-    _texto(texto if texto is not None else _texto_da_frc(conn, mid))
+    _texto(texto if texto is not None else CARIMBO + _texto_da_frc(conn, mid))
     return notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto(nome), nome, tipo_doc="fatura")
 
 
@@ -361,6 +383,8 @@ def test_assinada_de_frc_substituida_nao_deixa_o_item_pronto(conn, usuario, cons
     velha = _assinar(conn, usuario, mid, _texto, f"FRC {n} assinada.pdf")["documento_id"]
     assert conn.execute("SELECT frc_id FROM medicao_documentos WHERE id=?", (velha,)).fetchone()[0] == primeira
     assert _item_frc(conn, cid, mid)[0]["estado"] == "ok"
+    conn.execute("UPDATE frcs SET notas='[]' WHERE id=?", (primeira,))
+    conn.commit()
     frc.gerar(conn, usuario, mid, n)                       # notas trocadas, FRC gerada de novo: a assinada e' da velha
     item, faltas = _item_frc(conn, cid, mid)
     recusa = f"A FRC assinada anexada não é a da FRC nº {n} vigente: baixe a FRC gerada, assine no DocuSign e anexe aqui"
@@ -376,6 +400,41 @@ def test_assinada_de_frc_substituida_nao_deixa_o_item_pronto(conn, usuario, cons
     item, faltas = _item_frc(conn, cid, mid)
     assert (item["estado"], item["detalhe"], faltas) == ("ok", f"Assinada anexada · FRC {n} assinada de novo.pdf", [])
     assert [d["id"] for d in protocolo._docs_nota(conn, [mid]) if d["tipo_doc"] == "fatura"] == [nova]
+
+
+def test_gerar_de_novo_sem_nada_mudar_mantem_a_assinada(conn, usuario, consorcio14, _texto, monkeypatch):  # noqa: F811
+    """Um clique por engano em "Gerar novamente" fazia a diretoria assinar outra vez um documento igual. O que muda de verdade
+    (o numero, o periodo, o cadastro) gera a nova; sem a assinada, gerar de novo segue como sempre."""
+    cid, mid = consorcio14
+    n = ULTIMA + 1
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    sem_assinada = frc.gerar(conn, usuario, mid, n)
+    assert sem_assinada["mantida"] is False
+    _assinar(conn, usuario, mid, _texto, f"FRC {n} assinada.pdf")
+    amanha = frc.tempo.hoje_local() + __import__("datetime").timedelta(days=1)
+    monkeypatch.setattr(frc.tempo, "hoje_local", lambda: amanha)            # a data de geracao nao conta como mudanca
+    r = frc.gerar(conn, usuario, mid, n)
+    assert (r["id"], r["mantida"]) == (sem_assinada["id"], True)
+    assert frc.situacao(conn, mid)["assinada"] is True and _item_frc(conn, cid, mid)[0]["estado"] == "ok"
+    monkeypatch.setattr(frc, "_periodo", lambda m, ck: ("2026-07-16", "2026-08-31"))
+    assert frc.gerar(conn, usuario, mid, n)["mantida"] is False
+    assert frc.situacao(conn, mid)["assinada"] is False
+
+
+@pytest.mark.parametrize("imagem, outra", [("qr", "logo"), ("logo", "qr")])
+def test_gerar_de_novo_com_a_imagem_do_consorcio_trocada_gera_a_nova(conn, usuario, _texto, imagem, outra):  # noqa: F811
+    """O QR (ou o logo) trocado no cadastro nao muda nenhuma celula da planilha: "Gerar novamente" dizia que nada mudou, e a FRC
+    assinada seguia com a imagem de antes."""
+    cadastro_aplicar.aplicar(conn, 1, cadastro_arquivos.preparar(CADASTRO_EXEMPLO), ensaio=False)
+    _, mid = _medicao14(conn, usuario)
+    n = ULTIMA + 1
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    _assinar(conn, usuario, mid, _texto, f"FRC {n} assinada.pdf")
+    assert frc.gerar(conn, usuario, mid, n)["mantida"] is True
+    dados = json.loads(conn.execute("SELECT dados FROM frc_consorcios").fetchone()[0])
+    conn.execute("UPDATE frc_consorcios SET dados=?", (json.dumps({**dados, imagem: dados[outra]}),)); conn.commit()
+    assert frc.gerar(conn, usuario, mid, n)["mantida"] is False
+    assert frc.situacao(conn, mid)["assinada"] is False
 
 
 # Issue #873: a consorciada Beta emite outra nota de Varzea Grande no lugar da primeira (mesmos valores, outro numero).
@@ -699,8 +758,9 @@ def test_assinada_com_outro_numero_gera_de_novo_com_o_numero_dela_e_liga(conn, u
     r = _assinar(conn, usuario, mid, _texto, "FRC 43 assinada por fora.pdf", texto=por_fora)
     assert r["frc_renumerada"] == 43
     nova = frc._vigente(conn, mid)
-    assert (nova["numero"], nova["bruto_centavos"], nova["liquido_centavos"], frc._conteudo(json.loads(nova["notas"]))) \
-        == (43, velha["bruto_centavos"], velha["liquido_centavos"], frc._conteudo(json.loads(velha["notas"])))
+    assert (nova["numero"], nova["bruto_centavos"], nova["liquido_centavos"]) \
+        == (43, velha["bruto_centavos"], velha["liquido_centavos"])
+    assert frc._mesmas_notas(json.loads(nova["notas"]), json.loads(velha["notas"]))
     assert conn.execute("SELECT substituida_em IS NOT NULL FROM frcs WHERE id=?", (velha["id"],)).fetchone()[0] == 1
     assert conn.execute("SELECT frc_id FROM medicao_documentos WHERE id=?", (r["documento_id"],)).fetchone()[0] == nova["id"]
     s = frc.situacao(conn, mid)
@@ -972,8 +1032,29 @@ def test_numero_tomado_durante_o_desenho_e_recusado_na_gravacao(conn, usuario, c
     assert conn.execute("SELECT COUNT(*) FROM frcs WHERE numero=? AND substituida_em IS NULL", (n + 1,)).fetchone()[0] == 1
 
 
+def test_frc_assinada_solta_primeiro_como_nota_passa_a_valer_como_fatura(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Sem marcar "É a fatura do consórcio", a assinada entra como nota sem leitura; solta de novo com a marca, conferida
+    contra a FRC vigente, ela vale. A nota lida nao vira fatura, nem a fatura vira nota sem ser lida como nota."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    lida = conn.execute("SELECT id FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs' ORDER BY id", (mid,)).fetchone()[0]
+    pdf = _pdf_com_texto("frc assinada")
+    _texto("FATURA DE RECEBIMENTO DE CONSORCIO\n" + "\n".join(frc.esperados(frc._vigente(conn, mid))))
+    a = notas.anexar_pdf(conn, usuario, mid, pdf, "FRC assinada.pdf", "nfs")
+    assert not frc.situacao(conn, mid)["assinada"]
+    b = notas.anexar_pdf(conn, usuario, mid, pdf, "FRC assinada.pdf", "fatura")
+    assert (b["documento_id"], b["repetido"]) == (a["documento_id"], False)
+    assert frc.situacao(conn, mid)["assinada_documento"]["id"] == a["documento_id"]
+    assert [d["id"] for d in protocolo._docs_nota(conn, [mid]) if d["tipo_doc"] == "fatura"] == [a["documento_id"]]
+    assert notas.anexar_pdf(conn, usuario, mid, pdf, "FRC assinada.pdf", "nfs")["repetido"]           # segue fatura
+    assert frc.situacao(conn, mid)["assinada"]
+    sha = conn.execute("SELECT item_id FROM medicao_documentos WHERE id=?", (lida,)).fetchone()[0]
+    notas._gravar_documento(conn, usuario, mid, "notas/x.pdf", sha, 1, "x.pdf", "fatura", None)
+    assert conn.execute("SELECT tipo_doc FROM medicao_documentos WHERE id=?", (lida,)).fetchone()[0] == "nfs"
+
+
 def _cancelar_no_rm(conn, numero):
-    from app import db, sincronizacao_rm
+    from app import sincronizacao_rm
     nid = conn.execute("SELECT id FROM notas_fiscais WHERE numero=?", (str(numero),)).fetchone()[0]
     with db.mutacao(conn):
         conn.execute("UPDATE notas_fiscais SET situacao='cancelada', idmov=992 WHERE id=?", (nid,))
@@ -1021,7 +1102,9 @@ def test_pdf_da_mesma_nf_refeita_no_rm_exige_correspondencia_exata(conn, usuario
                         "SELECT coligada,101,numero,numero_int,emissao,valor_centavos+?,serie FROM notas_fiscais WHERE id=?",
                         (diferenca, anexo["nota_id"])).lastrowid
     conn.commit()
-    vale = status != "C" and not diferenca
+    with db.mutacao(conn):
+        notas.passar_pdf_ao_lancamento_novo(conn)       # a sincronizacao que trouxe o lancamento novo faz isto na mesma rodada
+    vale = not diferenca        # cancelado ou apagado, o lancamento refeito igual e' a mesma nota (docs/adr/0015)
     assert [d["id"] for d in protocolo._docs_nota(conn, [mid])] == ([anexo["documento_id"]] if vale else [])
     if vale:
         _texto(_texto_da(NOTAS_FRC[2]))
@@ -1032,8 +1115,12 @@ def test_pdf_da_mesma_nf_refeita_no_rm_exige_correspondencia_exata(conn, usuario
 def test_cancelamento_da_nota_manual_tambem_retira_a_via_lida(conn, usuario, consorcio14, _texto, manual_primeiro):  # noqa: F811
     from app import leitura_nfse
     _, mid = consorcio14
+    conn.execute("UPDATE medicoes SET periodo_inicio='2026-07-01' WHERE id=?", (mid,))     # a nota de exemplo e' de julho
+    conn.commit()
     nota = NOTAS_FRC[2]
     lida = leitura_nfse.ler(_texto_da(nota))
+    # a nota do texto e' de julho, e a digitada nao pode ser anterior ao mes medido
+    conn.execute("UPDATE medicoes SET competencia=? WHERE id=?", (lida["emissao"][:7], mid)); conn.commit()
     ids = []
     for manual in (manual_primeiro, not manual_primeiro):
         if manual:
@@ -1047,3 +1134,384 @@ def test_cancelamento_da_nota_manual_tambem_retira_a_via_lida(conn, usuario, con
     _cancelar_no_rm(conn, 2284)
     assert not protocolo._docs_nota(conn, [mid])
     assert not any(i["situacao"] == "anexada" for i in frc.situacao(conn, mid)["itens"])
+
+
+# --- a FRC sem assinatura solta no lugar da assinada --------------------------------------------------------------
+
+GERADA = "sem assinatura"
+NAO_VIGENTE = r"^Este PDF não é a FRC nº {} vigente .*: baixe a FRC gerada, assine no DocuSign"
+
+
+def _frc_gerada(conn, mid) -> bytes:
+    return frc.arquivo(conn, mid, "pdf").read_bytes()
+
+
+def test_frc_gerada_solta_no_lugar_da_assinada_e_recusada(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """O PDF que "Baixar PDF" entrega traz o numero, os valores e as notas, e passava por assinado: agora e' recusado.
+    O de uma FRC trocada manda baixar a vigente, e nada entra na medicao."""
+    cid, mid = consorcio14
+    n = ULTIMA + 1
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    primeira = _frc_gerada(conn, mid)
+    _texto(_texto_da_frc(conn, mid))
+    with pytest.raises(ValueError, match=GERADA):
+        notas.anexar_no_par(conn, usuario, mid, primeira, f"FRC {n}.pdf", "fatura")
+    frc.gerar(conn, usuario, mid, n + 1)            # gerada de novo com outro numero: a anterior nao renumera nada
+    with pytest.raises(ValueError, match=NAO_VIGENTE.format(n + 1)):
+        notas.anexar_pdf(conn, usuario, mid, primeira, f"FRC {n}.pdf", tipo_doc="fatura")
+    assert (frc._vigente(conn, mid)["numero"], _faturas(conn, mid)) == (n + 1, 0)
+    item, faltas = _item_frc(conn, cid, mid)
+    assert item["estado"] == "falta" and faltas == ["14ª Medição: FRC assinada não anexada"]
+
+
+def test_frc_gerada_antes_da_troca_da_nota_manda_baixar_a_vigente(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A FRC 41 gerada duas vezes, com a nota trocada no meio: quem solta o PDF velho nao e' mandado assina-lo; quem solta
+    o de agora, sim."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    velha = _frc_gerada(conn, mid)
+    _anexar(conn, usuario, mid, _texto, [NOTA_TROCADA])
+    frc.gerar(conn, usuario, mid, ULTIMA + 1)
+    for envia in (notas.anexar_no_par, notas.anexar_pdf):
+        with pytest.raises(ValueError, match=NAO_VIGENTE.format(ULTIMA + 1)):
+            envia(conn, usuario, mid, velha, "FRC 41.pdf", tipo_doc="fatura")
+    with pytest.raises(ValueError, match=GERADA):
+        notas.anexar_no_par(conn, usuario, mid, _frc_gerada(conn, mid), "FRC 41 (1).pdf", "fatura")
+    assert _faturas(conn, mid) == 0
+
+
+def test_frc_gerada_igual_a_vigente_manda_assinar(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Gerada de novo sem nada mudar: o PDF anterior imprime o mesmo que o vigente, e assina-lo serve."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    anterior = _frc_gerada(conn, mid) + b"\n%anterior"
+    conn.execute("UPDATE frcs SET pdf_sha256=?", (arquivos.sha_de(anterior),))
+    conn.commit()
+    frc.gerar(conn, usuario, mid, ULTIMA + 1)
+    with pytest.raises(ValueError, match=GERADA):
+        notas.anexar_pdf(conn, usuario, mid, anterior, "FRC 41.pdf", tipo_doc="fatura")
+
+
+def _medicao15_com_frc(conn, usuario, cid, _texto) -> int:  # noqa: F811
+    eid = espelhos.gerar(conn, usuario, cid, 15, "2026-09", {"medicao": _soma(3)})
+    mid = conn.execute("SELECT m.id FROM espelho_medicoes em JOIN medicoes m ON m.id=em.medicao_id "
+                       "WHERE em.espelho_id=? AND m.tipo='execucao'", (eid,)).fetchone()[0]
+    medicoes.marcar_espelho_enviado(conn, 1, mid)
+    _anexar(conn, usuario, mid, _texto, [(e, n + 1000, *v) for e, n, *v in NOTAS_FRC])
+    assert frc._vigente(conn, mid)["numero"] == ULTIMA + 2
+    return mid
+
+
+def test_frc_gerada_de_outra_medicao_manda_baixar_a_desta(conn, usuario, consorcio14, _texto, monkeypatch):  # noqa: F811
+    """A da 15a solta na 14a. So' quando a outra medicao e' a outra metade do par, que recebe a assinada pela mesma area,
+    a gerada dela so' falta assinar."""
+    cid, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    outra = _medicao15_com_frc(conn, usuario, cid, _texto)
+    with pytest.raises(ValueError, match=NAO_VIGENTE.format(ULTIMA + 1)):
+        notas.anexar_no_par(conn, usuario, mid, _frc_gerada(conn, outra), "FRC 42.pdf", "fatura")
+    monkeypatch.setattr(medicoes, "outra_metade", lambda _conn, m: {"id": outra} if m["id"] == mid else None)
+    with pytest.raises(ValueError, match=GERADA):
+        notas.anexar_no_par(conn, usuario, mid, _frc_gerada(conn, outra), "FRC 42.pdf", "fatura")
+
+
+def test_frc_gerada_ja_anexada_como_assinada_deixa_de_valer(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A que entrou antes da recusa nao vai ao orgao: o envio fica bloqueado com o motivo ate' chegar a assinada."""
+    cid, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    vig = frc._vigente(conn, mid)
+    conn.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, item_id, arquivo, sha256, frc_id) "
+                 "VALUES (?, 'operacao', 'fatura', 'FRC 41.pdf', ?, ?, ?, ?)",
+                 (mid, vig["pdf_sha256"], vig["pdf"], vig["pdf_sha256"], vig["id"]))
+    conn.commit()
+    item, _ = _item_frc(conn, cid, mid)
+    assert (item["estado"], item["acao"], item["bloqueia"]) == ("falta", "anexar_frc", True) and GERADA in item["detalhe"]
+    assert not [d for d in protocolo._docs_nota(conn, [mid]) if d["tipo_doc"] == "fatura"]
+    pid = notas_envio.iniciar(conn, 1, cid, [mid])
+    assert GERADA in protocolo.previa_envio(conn, [pid])["bloqueio"]
+    _assinar(conn, usuario, mid, _texto, "FRC 41 assinada.pdf")
+    assert _item_frc(conn, cid, mid)[0]["estado"] == "ok" and protocolo.previa_envio(conn, [pid])["bloqueio"] is None
+
+
+@pytest.mark.parametrize("carimbo, avisa", [("", True), (CARIMBO, False)], ids=["sem", "com"])
+def test_frc_sem_o_carimbo_do_docusign_aparece_na_confirmacao(conn, usuario, consorcio14, _texto, carimbo, avisa):  # noqa: F811
+    """A gerada salva de novo por outro programa ja' nao e' o mesmo arquivo: a confirmacao do envio avisa."""
+    cid, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    _assinar(conn, usuario, mid, _texto, "FRC 41.pdf", texto=carimbo + _texto_da_frc(conn, mid))
+    pid = notas_envio.iniciar(conn, 1, cid, [mid])
+    pv = protocolo.previa_envio(conn, [pid])
+    assert pv["bloqueio"] is None
+    assert [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == "frc_sem_carimbo"] == (
+        ["14ª Medição: a FRC não tem o carimbo do DocuSign e parece não assinada"] if avisa else [])
+
+
+@pytest.mark.parametrize("antes", ["nfs", "documento do orgao"])
+def test_frc_sem_o_carimbo_que_entrou_primeiro_no_lugar_errado_tambem_avisa(conn, usuario, consorcio14, _texto, antes):  # noqa: F811
+    """O mesmo PDF, solto antes em Notas sem a marca de fatura, passa a valer como a FRC: a confirmacao tem de avisar que ele
+    nao tem o carimbo, como avisa quando ele entra direto."""
+    cid, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    pdf = _pdf_com_texto("a gerada salva de novo por outro programa")
+    _texto(_texto_da_frc(conn, mid))
+    doc = notas.anexar_pdf(conn, usuario, mid, pdf, "FRC 41.pdf", "nfs")["documento_id"]
+    if antes != "nfs":
+        with db.mutacao(conn):
+            notas.passar_a_documento_do_orgao(conn, usuario, mid, doc)
+    assert notas.anexar_pdf(conn, usuario, mid, pdf, "FRC 41.pdf", "fatura")["documento_id"] == doc
+    assert frc.situacao(conn, mid)["assinada"] and frc.sem_carimbo(conn, mid)
+    pv = protocolo.previa_envio(conn, [notas_envio.iniciar(conn, 1, cid, [mid])])
+    assert [x["codigo"] for x in pv["pendencias"] if x["codigo"] == "frc_sem_carimbo"] == ["frc_sem_carimbo"]
+
+
+# --- outra impressao da mesma nota ----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("nota", NOTAS_FRC, ids=lambda n: f"{n[0]}-{n[2]}")
+def test_outra_impressao_da_mesma_nota_nao_derruba_a_assinada(conn, usuario, consorcio14, _texto, nota):  # noqa: F811
+    """A mesma nota (empresa, numero e valores) em outro arquivo: o que a FRC imprime nao muda, e a assinada continua
+    valendo. So' uma das impressoes, a ultima, vai ao orgao."""
+    cid, mid = consorcio14
+    n = ULTIMA + 1
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    assinada = _assinar(conn, usuario, mid, _texto, f"FRC {n} assinada.pdf")["documento_id"]
+    _texto(_texto_da(nota))
+    outra = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outra impressao"), "NFSE de novo.pdf")["documento_id"]
+    s = frc.situacao(conn, mid)
+    assert outra in {i["documento_id"] for i in s["itens"]} and [x["mesma_nota"] for x in s["sobras"]] == [True]
+    assert (s["frc"]["desatualizada"], s["assinada"], s["assinada_recusa"]) == (False, True, None)
+    assert _item_frc(conn, cid, mid)[0]["estado"] == "ok"
+    vao = [d["id"] for d in protocolo._docs_nota(conn, [mid])]
+    assert len(vao) == len(NOTAS_FRC) + 1 and outra in vao and assinada in vao
+
+
+def _danfse(nota) -> str:
+    """A nota da Beta na impressao do portal nacional: o mesmo CNPJ, numero, municipio e valores."""
+    _, numero, municipio, bruto, inss, iss, irrf = nota
+    f, so = espelho._fmt, lambda s: "".join(ch for ch in s if ch.isdigit())          # noqa: E731
+    t = _fixture("3106-mt402-danfse.txt")
+    i = t.index("51034031")                 # a chave: municipio(7) ambiente(1) inscricao(1) CNPJ(14) numero(13) ...
+    t = t[:i + 9] + so(BETA) + f"{numero:013d}" + t[i + 36:]
+    t = t.replace(LOTUFO, BETA).replace("NÚMERO DA NFS-E  3106", f"NÚMERO DA NFS-E  {numero}")
+    t = t.replace("Local da Prestação / Sigla UF / País  Cuiabá", f"Local da Prestação / Sigla UF / País  {municipio}")
+    for de, para in (("719.190,72", bruto), ("31.644,39", inss), ("8.630,29", irrf), ("14.383,81", iss),
+                     ("54.658,49", inss + iss + irrf), ("664.532,23", bruto - inss - iss - irrf)):
+        t = t.replace(de, f(para))
+    return t
+
+
+@pytest.mark.parametrize("primeira, segunda", [(_texto_da, _danfse), (_danfse, _texto_da)],
+                         ids=["portal-depois", "portal-antes"])
+def test_impressao_do_portal_nacional_nao_derruba_a_assinada(conn, usuario, consorcio14, _texto, primeira, segunda):  # noqa: F811
+    """O sistema do municipio numera ano + 7 digitos e a FRC imprime o numero encurtado; no portal nacional o numero sai
+    inteiro. E' a mesma nota."""
+    cid, mid = consorcio14
+    beta = next(x for x in NOTAS_FRC if x[0] == "beta")
+    _anexar(conn, usuario, mid, _texto, [x for x in NOTAS_FRC if x != beta])
+    _texto(primeira(beta))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("primeira impressao"), "NFSE.pdf")
+    _assinar(conn, usuario, mid, _texto, "FRC assinada.pdf")
+    _texto(segunda(beta))
+    r = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("segunda impressao"), "NFSE de novo.pdf")
+    assert (r["leitura"]["ok"], r["leitura"]["numero"]) == (True, beta[1])
+    s = frc.situacao(conn, mid)
+    assert r["documento_id"] in {i["documento_id"] for i in s["itens"]}
+    assert (s["frc"]["desatualizada"], s["assinada"], s["assinada_recusa"]) == (False, True, None)
+    # outra nota da mesma empresa, com os mesmos valores, continua pedindo a FRC de novo
+    _texto(segunda((beta[0], beta[1] + 5, *beta[2:])))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outra nota"), "NFSE outra.pdf")
+    s = frc.situacao(conn, mid)
+    assert s["frc"]["desatualizada"] is True and [x["mesma_nota"] for x in s["sobras"]] == [False, False]
+
+
+def test_assinada_com_outro_numero_depois_da_impressao_do_portal_renumera(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A FRC gerada de novo pode imprimir a nota com o numero inteiro do portal: a assinada por fora, que tem o
+    encurtado, serve."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    por_fora = CARIMBO + _texto_da_frc(conn, mid).replace("00041", "00043")
+    _texto(_danfse(next(x for x in NOTAS_FRC if x[0] == "beta")))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("portal"), "NFSE do portal.pdf")
+    assert _assinar(conn, usuario, mid, _texto, "FRC 43 por fora.pdf", texto=por_fora)["frc_renumerada"] == 43
+    assert frc.situacao(conn, mid)["assinada"] is True
+
+
+@pytest.mark.parametrize("primeira", [_danfse, _texto_da], ids=["portal", "municipio"])
+@pytest.mark.parametrize("numero, renumerada", [("00041", None), ("00043", 43)])
+def test_assinada_do_consorcio_escreve_a_nota_do_outro_jeito(conn, usuario, consorcio14, _texto, primeira, numero, renumerada):  # noqa: F811
+    """A FRC gerada escreve a nota como a impressao que chegou, com o numero inteiro ou encurtado; a do consorcio traz o
+    outro jeito. E' a mesma nota, e a assinada serve de primeira. Outra nota continua recusada."""
+    _, mid = consorcio14
+    beta = next(x for x in NOTAS_FRC if x[0] == "beta")
+    _anexar(conn, usuario, mid, _texto, [x for x in NOTAS_FRC if x != beta])
+    _texto(primeira(beta))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("a impressao que chegou"), "NFSE.pdf")
+    inteiro, curto = str(beta[1]), frc._encurtado(beta[1])
+    daqui, dela = (inteiro, curto) if primeira is _danfse else (curto, inteiro)
+    gerada = CARIMBO + _texto_da_frc(conn, mid)
+    assert daqui in gerada and dela not in gerada
+    gerada = gerada.replace("00041", numero)
+    with pytest.raises(ValueError, match=NAO_VIGENTE.format(41)):
+        _assinar(conn, usuario, mid, _texto, "de outra nota.pdf", texto=gerada.replace(daqui, str(int(dela) + 5)))
+    r = _assinar(conn, usuario, mid, _texto, "FRC do consorcio.pdf", texto=gerada.replace(daqui, dela))
+    assert r["frc_renumerada"] == renumerada and frc.situacao(conn, mid)["assinada"] is True
+
+
+def test_impressao_com_um_centavo_de_diferenca_derruba_a_assinada(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Mesmo numero com outro valor nao e' a mesma nota: um centavo no bruto ja' pede a FRC de novo."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    _assinar(conn, usuario, mid, _texto, "FRC assinada.pdf")
+    empresa, numero, municipio, bruto, *tributos = next(x for x in NOTAS_FRC if x[0] == "beta")
+    _texto(_texto_da((empresa, numero, municipio, bruto + 1, *tributos)))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outro valor"), "NFSE outro valor.pdf")
+    s = frc.situacao(conn, mid)
+    assert (s["frc"]["desatualizada"], s["assinada"], [x["mesma_nota"] for x in s["sobras"]]) == (True, False, [False])
+
+
+def test_assinada_com_outro_numero_depois_de_outra_impressao_renumera(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A renumeracao pela assinada compara as mesmas notas, e nao os arquivos delas."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    _texto(_texto_da(NOTAS_FRC[0]))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outra impressao"), "NFSE de novo.pdf")
+    r = _assinar(conn, usuario, mid, _texto, "FRC 43 por fora.pdf", texto=_texto_da_frc(conn, mid).replace("00041", "00043"))
+    assert r["frc_renumerada"] == 43 and frc.situacao(conn, mid)["assinada"] is True
+
+
+def _cancelada(nota) -> str:
+    """A impressao do portal nacional tirada depois do cancelamento."""
+    t = _danfse(nota)
+    assert t.count("NFS-e gerada") == 1
+    return t.replace("NFS-e gerada", "NFS-e Cancelada por Substituição")
+
+
+@pytest.mark.parametrize("ordem", [["cancelada"], ["nova", "cancelada"], ["cancelada", "nova"]], ids="+".join)
+def test_impressao_da_nota_cancelada_tira_todas_as_vias_e_trava_a_assinada(conn, usuario, consorcio14, _texto, ordem):  # noqa: F811
+    """A consorciada cancela a nota que a FRC assinada soma: a impressao que diz isso tira do envio todas as vias daquela
+    nota, e so' a nota nova, quando chega, ocupa o lugar dela."""
+    cid, mid = consorcio14
+    beta = next(x for x in NOTAS_FRC if x[0] == "beta")
+    nova = (beta[0], beta[1] + 5, *beta[2:])
+    velha = _anexar(conn, usuario, mid, _texto, NOTAS_FRC)[NOTAS_FRC.index(beta)]["documento_id"]
+    _assinar(conn, usuario, mid, _texto, "FRC assinada.pdf")
+    chegou = {}
+    for qual in ordem:
+        _texto(_cancelada(beta) if qual == "cancelada" else _danfse(nova))
+        chegou[qual] = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto(qual), f"{qual}.pdf")
+    assert (chegou["cancelada"]["leitura"]["cancelada"], chegou["cancelada"]["nota_id"]) == (True, None)
+    s = frc.situacao(conn, mid)
+    assert (s["frc"]["desatualizada"], s["assinada"]) == (True, False)
+    vao = {d["id"] for d in protocolo._docs_nota(conn, [mid])}
+    assert not vao & {velha, chegou["cancelada"]["documento_id"]}
+    assert s["completa"] is ("nova" in ordem) and ("nova" not in ordem or chegou["nova"]["documento_id"] in vao)
+    pid = notas_envio.iniciar(conn, 1, cid, [mid])
+    assert "As notas mudaram depois da FRC" in protocolo.previa_envio(conn, [pid])["bloqueio"]
+    with pytest.raises(ValueError, match="está cancelada"):         # outra via da cancelada nao a traz de volta
+        _texto(_texto_da(beta))
+        notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outra via"), "outra via.pdf")
+
+
+def test_cancelada_solta_na_area_do_par_tira_a_nota_da_metade_em_que_ela_esta(conn, usuario, par_integra, _texto):  # noqa: F811
+    """O espelho do reajuste mudou de valor depois da nota da consorciada: a impressao cancelada, solta na area unica da
+    medicao e do reajuste, cai na execucao, e a nota sai do envio do reajuste do mesmo jeito."""
+    exe, reaj = par_integra[:2]
+
+    def saida_do_reajuste(valor):
+        esp = notas._espelho_vigente(conn, exe)
+        beta = next(s for s in esp["saidas"] if s["emissor"] == "beta")
+        outras = [s for s in esp["saidas"] if s["chave"] != "reajuste-beta"]
+        conn.execute("UPDATE espelhos SET saidas=? WHERE id=?", (json.dumps([
+            *outras, {**beta, "chave": "reajuste-beta", "natureza": "reajuste", "municipio": "Várzea Grande", "valor": valor}]), esp["id"]))
+        conn.commit()
+    saida_do_reajuste(777_777)
+    nota = ("beta", 20260000300, "Várzea Grande", 777_777, 1_000, 1_000, 1_000)
+    _texto(_danfse(nota))
+    assert notas.anexar_no_par(conn, usuario, exe, _pdf_com_texto("boa"), "300.pdf")["medicao_id"] == reaj
+    assert [d["nome"] for d in protocolo._docs_nota(conn, [reaj])] == ["300.pdf"]
+    saida_do_reajuste(888_888)
+    _texto(_cancelada(nota))
+    assert notas.anexar_no_par(conn, usuario, exe, _pdf_com_texto("cancelada"), "300 cancelada.pdf")["medicao_id"] == exe
+    assert protocolo._docs_nota(conn, [reaj]) == []
+
+
+def test_impressao_da_nota_propria_cancelada_nao_vira_nota(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A nota da propria empresa cancelada, solta antes do RM saber: guardada sem virar nota da medicao."""
+    _, mid = consorcio14
+    lotufo = NOTAS_FRC[2]
+    _texto(_cancelada(lotufo).replace(BETA, LOTUFO).replace("".join(c for c in BETA if c.isdigit()),
+                                                           "".join(c for c in LOTUFO if c.isdigit())))
+    r = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("cancelada"), "cancelada.pdf")
+    assert (r["leitura"]["ok"], r["leitura"]["cancelada"], r["nota_id"]) == (True, True, None)
+    assert conn.execute("SELECT COUNT(*) FROM notas_fiscais").fetchone()[0] == 0
+    assert protocolo._docs_nota(conn, [mid]) == []
+
+
+def test_impressao_cancelada_guardada_antes_da_leitura_da_situacao_se_acerta_soltando_de_novo(  # noqa: F811
+        conn, usuario, consorcio14, _texto):  # noqa: F811
+    _, mid = consorcio14
+    beta = next(x for x in NOTAS_FRC if x[0] == "beta")
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    _assinar(conn, usuario, mid, _texto, "FRC assinada.pdf")
+    _texto(_cancelada(beta))
+    pdf = _pdf_com_texto("cancelada")
+    doc = notas.anexar_pdf(conn, usuario, mid, pdf, "cancelada.pdf")["documento_id"]
+    conn.execute("UPDATE medicao_documentos SET leitura=json_remove(leitura, '$.cancelada') WHERE id=?", (doc,))
+    conn.commit()
+    assert frc.situacao(conn, mid)["assinada"] is True
+    assert notas.anexar_pdf(conn, usuario, mid, pdf, "cancelada.pdf")["repetido"] is True
+    assert frc.situacao(conn, mid)["assinada"] is False
+
+
+def _avisos_de_reimpressa(conn, cid, mid):
+    pv = protocolo.previa_envio(conn, [notas_envio.iniciar(conn, 1, cid, [mid])])
+    return [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == "nota_reimpressa"]
+
+
+def test_nota_que_chega_mais_de_uma_vez_aparece_na_confirmacao(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Nem toda impressao diz que a nota foi cancelada: a assinada continua valendo e a confirmacao do envio avisa, uma
+    vez por nota. A nota nova, quando chega por ultimo, ocupa o lugar e o aviso sai."""
+    cid, mid = consorcio14
+    beta = next(x for x in NOTAS_FRC if x[0] == "beta")
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    _assinar(conn, usuario, mid, _texto, "FRC assinada.pdf")
+    assert _avisos_de_reimpressa(conn, cid, mid) == []
+    for impressao, numero in ((_texto_da, frc._encurtado(beta[1])), (_danfse, str(beta[1]))):
+        _texto(impressao(beta))
+        notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto(f"de novo {numero}"), f"NFSE {numero} de novo.pdf")
+        assert frc.situacao(conn, mid)["assinada"] is True
+        assert _avisos_de_reimpressa(conn, cid, mid) == [
+            f"14ª Medição: a NF {numero} chegou mais de uma vez: confira se ela não foi cancelada"]
+    _texto(_texto_da((beta[0], beta[1] + 5, *beta[2:])))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("nova"), "NFSE nova.pdf")
+    assert _avisos_de_reimpressa(conn, cid, mid) == []
+
+
+@pytest.mark.parametrize("caminho", ["assinada-41", "assinada-43", "gerada-de-novo", "nota-nova-no-meio", "antes-da-frc"])
+def test_aviso_da_nota_que_chegou_mais_de_uma_vez_nao_sai_com_a_frc(conn, usuario, consorcio14, _texto, caminho):  # noqa: F811
+    """O aviso olha as impressoes que chegaram, e nao a FRC: gerar de novo, ou anexar a assinada que o consorcio numerou
+    por fora, nao o tira sem ninguem ter conferido a nota."""
+    cid, mid = consorcio14
+    beta = next(x for x in NOTAS_FRC if x[0] == "beta")
+    chegam = [("de novo", beta)]
+    if caminho == "antes-da-frc":
+        _anexar(conn, usuario, mid, _texto, [beta])
+        _texto(_texto_da(beta))
+        notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("de novo"), "NFSE de novo.pdf")
+        chegam = []
+        _anexar(conn, usuario, mid, _texto, [x for x in NOTAS_FRC if x != beta])
+    else:
+        _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    assinada = CARIMBO + _texto_da_frc(conn, mid)
+    if caminho == "nota-nova-no-meio":
+        chegam.insert(0, ("nova", (beta[0], beta[1] + 5, *beta[2:])))
+    for nome, nota in chegam:
+        _texto(_texto_da(nota))
+        notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto(nome), f"NFSE {nome}.pdf")
+        if caminho in ("gerada-de-novo", "nota-nova-no-meio"):
+            frc.gerar(conn, usuario, mid, ULTIMA + 1)
+    if caminho.startswith("assinada"):
+        n = int(caminho[-2:])
+        _assinar(conn, usuario, mid, _texto, "FRC assinada.pdf", texto=assinada.replace("00041", f"{n:05d}"))
+        assert (frc.situacao(conn, mid)["frc"]["numero"], frc.situacao(conn, mid)["assinada"]) == (n, True)
+    assert frc.situacao(conn, mid)["frc"]["desatualizada"] is False
+    assert len(_avisos_de_reimpressa(conn, cid, mid)) == 1

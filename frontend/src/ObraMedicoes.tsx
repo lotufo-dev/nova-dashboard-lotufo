@@ -1,12 +1,13 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { api } from "./api";
+import { type CSSProperties, type ReactNode } from "react";
+import { Baixar, FalhaAoBaixar, useBaixar } from "./arquivosKit";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
+import { useBloco } from "./leituraDaObra";
 import { Link } from "./Link";
-import { notasDivergentes, resumoNotas, separarMedicoes, tituloMedicao } from "./medicao";
+import { aprovadoDe, diferencaDoAprovado, notasDivergentes, resumoNotas, separarMedicoes, tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { PassosBarra, Traco } from "./MedicoesPecas";
-import { competenciaEmTrabalho, escala, PASSOS_MEDICAO, type Cabecalho, type LinhaAndamentoObra } from "./obraDados";
+import { competenciaEmTrabalho, escala, PASSOS_MEDICAO, type Cabecalho, type LinhaAndamentoObra, type TentarBloco } from "./obraDados";
 import { CabecaCartao, Carregando, Contador, Falha, LinhaVazia, Segmentos, Selo, Vazio } from "./pecasKit";
 import type { Busca, Ir } from "./rota";
 import { fmtDataPura, fmtMesAno, hojeLocal } from "./tempo";
@@ -16,8 +17,11 @@ import { fmtDataPura, fmtMesAno, hojeLocal } from "./tempo";
 // na pagina da medicao; aqui so' se le e se abre.
 
 type Props = {
-  c: Cabecalho; contratoId: number; podeEditar: boolean; medicoes: Medicao[] | null | undefined;
-  andamento: LinhaAndamentoObra[] | null | undefined; busca: Busca; versao: number; aoMudar: () => void; ir: Ir;
+  c: Cabecalho; contratoId: number; podeEditar: boolean; medicoes: Medicao[] | null | undefined; tentarMedicoes: TentarBloco;
+  andamento: LinhaAndamentoObra[] | null | undefined; busca: Busca; versao: number; ir: Ir;
+  /** a competencia em que a obra esta' "não iniciada" (`Ficha.a_iniciar`): "Nova medição" abre nela, como o cartao ao lado. A
+   *  que ja' se lancou a' mao tem a pagina dela, e a nova e' a seguinte */
+  aIniciar?: string | null;
 };
 
 const RECENTES = 6;
@@ -51,27 +55,15 @@ function custoPorMedicao(itens: Medicao[], custo: CustoObra | null): Map<number,
 function selosDaLinha(m: Medicao): [tom: "ruim" | "alerta", texto: string][] {
   const s: [tom: "ruim" | "alerta", texto: string][] = [];
   if (notasDivergentes(m).length) s.push(["ruim", "nota diverge do espelho"]);
-  if (m.valor_atestado_centavos !== null && m.valor_protocolado_centavos !== null
-    && m.valor_atestado_centavos < m.valor_protocolado_centavos && !m.diferenca_aceita) s.push(["alerta", "aprovado abaixo do solicitado"]);
+  if ((diferencaDoAprovado(m) ?? 0) < 0 && !m.diferenca_aceita) s.push(["alerta", "aprovado abaixo do solicitado"]);
   if (m.boletim_pendente) s.push(["alerta", "seguiu sem o boletim"]);
   return s;
 }
 
-function useLer<T>(url: string | null, versao: number): { dados: T | null | undefined; recarregar: () => void } {
-  const [dados, setDados] = useState<T | null | undefined>(undefined);
-  const [vez, setVez] = useState(0);
-  useEffect(() => {
-    if (!url) { setDados(null); return; }
-    let vivo = true;
-    api<T>(url).then(d => { if (vivo) setDados(d); }).catch(() => { if (vivo) setDados(null); });
-    return () => { vivo = false; };
-  }, [url, versao, vez]);
-  return { dados, recarregar: () => { setDados(undefined); setVez(v => v + 1); } };
-}
-
-function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca, versao, aoMudar, ir }: Props) {
-  const frescor = useLer<Frescor>("/api/rm/status", versao).dados;
-  const custoLido = useLer<CustoObra>(`/api/contratos/${contratoId}/custo`, versao).dados;
+function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, tentarMedicoes, andamento, busca, versao, ir, aIniciar }: Props) {
+  const frescor = useBloco<Frescor>("/api/rm/status", versao).dados;
+  const custoLido = useBloco<CustoObra>(`/api/contratos/${contratoId}/custo`, versao).dados;
+  const csv = useBaixar();
   const custo = custoLido && !custoLido.sem_cadastro && Array.isArray(custoLido.linhas) ? custoLido : null;
   const itens = medicoes ?? [];
   const { emAndamento, anteriores } = separarMedicoes(itens);
@@ -85,14 +77,15 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
   const acoes = (
     <>
       {podeEditar && !encerrada && !c.sem_fluxo_medicao && (
-        <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "nova-medicao", obra: contratoId }} ir={ir}>
+        <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "nova-medicao", obra: contratoId }}
+          busca={aIniciar ? { competencia: aIniciar } : undefined} ir={ir}>
           <IconeKit nome="somar" className="k-icone--16" />Nova medição
         </Link>
       )}
       {itens.length > 0 && (
-        <a className="k-botao k-botao--contorno k-botao--pequeno" href={`/api/contratos/${contratoId}/medicoes.csv`}>
-          <IconeKit nome="baixar" className="k-icone--16" />Exportar CSV
-        </a>
+        <Baixar cara="botao" pequeno controle={csv} href={`/api/contratos/${contratoId}/medicoes.csv`} nome={`medicoes-contrato-${contratoId}.csv`}>
+          Exportar CSV
+        </Baixar>
       )}
     </>
   );
@@ -136,7 +129,7 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
           ) : <div>{passo}</div>}
         </td>
         <td className="k-tabela__num" data-rotulo="Solicitado (R$)">{numero(m.valor_protocolado_centavos)}</td>
-        <td className="k-tabela__num" data-rotulo="Aprovado (R$)">{numero(m.valor_atestado_centavos)}</td>
+        <td className="k-tabela__num" data-rotulo="Aprovado (R$)">{numero(aprovadoDe(m))}</td>
         {custo && <td className="k-tabela__num k-texto-fraco" data-rotulo="Custo lançado no RM (R$)">{numero(custos.get(m.id))}</td>}
         <td className="ob-c-largo" data-rotulo="Nota e recebimento">
           {notas === "—" && !m.recebida_em ? <Traco /> : <>{notas === "—" ? "" : notas}
@@ -150,7 +143,7 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
   );
   let corpo: ReactNode;
   if (medicoes === undefined) corpo = <div className="k-cartao__corpo"><Carregando rotulo="Carregando as medições…" /></div>;
-  else if (medicoes === null) corpo = <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={aoMudar}>Não foi possível ler as medições da obra.</Falha></div>;
+  else if (medicoes === null) corpo = <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={tentarMedicoes.agora} tentando={tentarMedicoes.emCurso}>Não foi possível ler as medições da obra.</Falha></div>;
   else if (!itens.length) {
     corpo = <div className="k-cartao__rolagem"><table className="k-tabela"><tbody><LinhaVazia colunas={cols.length}>Nenhuma medição.</LinhaVazia></tbody></table></div>;
   } else {
@@ -168,19 +161,22 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
     );
   }
   return (
-    <section className="k-cartao k-cartao--sem-recuo ob-ancora" id="medicoes" aria-labelledby="ob-t-med">
-      <CabecaCartao id="ob-t-med" titulo={titulo} acoes={acoes}
-        apoio="Valores em R$. A linha abre a medição no passo atual; o custo lançado no RM fica fora de qualquer total." />
-      {corpo}
-      {anteriores.length > RECENTES && (
-        <div className="k-cartao__pe">
-          <span className="k-texto k-texto--pequeno k-texto-fraco">{todas ? `Todas as ${anteriores.length} anteriores` : `As ${RECENTES} mais recentes de ${anteriores.length} anteriores`}</span>
-          <Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "ficha" }} busca={todas ? undefined : { anteriores: "todas" }} ir={ir}>
-            {todas ? `Ver só as ${RECENTES} mais recentes` : `Ver todas (${anteriores.length})`}
-          </Link>
-        </div>
-      )}
-    </section>
+    <>
+      <FalhaAoBaixar controle={csv} />
+      <section className="k-cartao k-cartao--sem-recuo" id="medicoes" aria-labelledby="ob-t-med">
+        <CabecaCartao id="ob-t-med" titulo={titulo} acoes={acoes}
+          apoio="Valores em R$. A linha abre a medição no passo atual; o custo lançado no RM fica fora de qualquer total." />
+        {corpo}
+        {anteriores.length > RECENTES && (
+          <div className="k-cartao__pe">
+            <span className="k-texto k-texto--pequeno k-texto-fraco">{todas ? `Todas as ${anteriores.length} anteriores` : `As ${RECENTES} mais recentes de ${anteriores.length} anteriores`}</span>
+            <Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "ficha" }} busca={todas ? undefined : { anteriores: "todas" }} ir={ir}>
+              {todas ? `Ver só as ${RECENTES} mais recentes` : `Ver todas (${anteriores.length})`}
+            </Link>
+          </div>
+        )}
+      </section>
+    </>
   );
 }
 
@@ -387,8 +383,8 @@ function TabelaCurva({ pontos, todos, contratoId, hoje, ir }: { pontos: PontoCur
 }
 
 function PrevistoMedido({ c, contratoId, busca, versao, ir }: Pick<Props, "c" | "contratoId" | "busca" | "versao" | "ir">) {
-  const curva = useLer<Curva>(`/api/contratos/${contratoId}/curva`, versao);
-  const versoes = useLer<VersaoCronograma[]>(`/api/contratos/${contratoId}/cronograma/versoes`, versao).dados;
+  const curva = useBloco<Curva>(`/api/contratos/${contratoId}/curva`, versao);
+  const versoes = useBloco<VersaoCronograma[]>(`/api/contratos/${contratoId}/cronograma/versoes`, versao).dados;
   const vigente = (versoes ?? []).find(v => v.vigente)?.numero ?? null;
   const tabela = busca.vista === "tabela";
   const hoje = hojeLocal();
@@ -396,7 +392,7 @@ function PrevistoMedido({ c, contratoId, busca, versao, ir }: Pick<Props, "c" | 
   const apoio = `${tabela ? "Valores de cada competência, em R$" : "Acumulado por competência, em milhões de R$"} e no valor integral${vigente ? `; o previsto vem da versão ${vigente} do cronograma` : ""}.`;
   let corpo: ReactNode;
   if (curva.dados === undefined) corpo = <div className="k-cartao__corpo"><Carregando rotulo="Carregando o previsto × medido…" /></div>;
-  else if (curva.dados === null) corpo = <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={curva.recarregar}>Não foi possível ler o previsto × medido.</Falha></div>;
+  else if (curva.dados === null) corpo = <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={curva.tentar.agora} tentando={curva.tentar.emCurso}>Não foi possível ler o previsto × medido.</Falha></div>;
   else if (!pontos.length) corpo = <div className="k-cartao__corpo"><Vazio>Sem cronograma e sem medição: nada a comparar.</Vazio></div>;
   else if (tabela) corpo = <TabelaCurva pontos={pontos} todos={busca.meses === "todos"} contratoId={contratoId} hoje={hoje} ir={ir} />;
   else corpo = <div className="k-cartao__corpo"><Grafico pontos={pontos} versao={vigente} hoje={hoje} /></div>;
@@ -405,7 +401,7 @@ function PrevistoMedido({ c, contratoId, busca, versao, ir }: Pick<Props, "c" | 
     ir({ tela: "obra", id: contratoId, aba: "ficha" }, { busca: v === "tabela" ? { ...resto, vista: "tabela" } : resto, secao: "previsto" });
   };
   return (
-    <section className="k-cartao k-cartao--sem-recuo ob-ancora" id="previsto" aria-labelledby="ob-t-pm">
+    <section className="k-cartao k-cartao--sem-recuo" id="previsto" aria-labelledby="ob-t-pm">
       <CabecaCartao id="ob-t-pm" apoio={apoio}
         titulo={<>Previsto × medido{c.percentual_lotufo_bp < 10000 && <> <Selo tom="neutro" pequeno>valor integral</Selo></>}</>}
         acoes={curva.dados ? <Segmentos rotulo="Vista" atual={tabela ? "tabela" : "grafico"} aoEscolher={vista}

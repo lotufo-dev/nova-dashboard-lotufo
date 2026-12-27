@@ -3,6 +3,7 @@
 As planilhas sao sinteticas: o mesmo desenho do modelo "Mem. e Cron. - Prev. de Reajuste" (aba Resumo, cabecalho
 MEDICAO | PERIODO | VALORES e, embaixo, A PI | INDICE | REAJUSTE | TOTAL), com numeros inventados."""
 import io
+import time
 
 import openpyxl
 import pytest
@@ -53,6 +54,43 @@ def test_coluna_inicial_e_indice_variam_entre_as_obras():
     """Uma obra comeca na coluna A com INDICE; outra na B, sem INDICE (as duas existem nos pleitos de 2026)."""
     linhas = leitura.ler(planilha_modelo(coluna_inicial=2, com_indice=False))
     assert [x["valor_centavos"] for x in linhas] == [123456, 200000, 10]
+
+
+def test_figura_da_aba_de_grafico_nao_e_aberta(monkeypatch):
+    """A planilha vem de fora, e o openpyxl abria com a Pillow, dentro do servidor, a figura colada na aba de grafico (ele
+    le essa aba mesmo no modo read_only). A figura nao serve para nada na leitura: a aba fica so' como lugar."""
+    import zipfile
+    from openpyxl.chart import BarChart, Reference
+    from PIL import Image
+    wb = openpyxl.load_workbook(io.BytesIO(planilha_modelo()))
+    grafico = BarChart()
+    grafico.add_data(Reference(wb["Resumo"], min_col=3, min_row=7, max_row=10))
+    wb.create_chartsheet("Grafico", 0).add_chart(grafico)
+    buf, figura = io.BytesIO(), io.BytesIO()
+    wb.save(buf)
+    Image.new("RGB", (6, 4), "red").save(figura, "PNG")
+    desenho, rels = "xl/drawings/drawing1.xml", "xl/drawings/_rels/drawing1.xml.rels"
+    pic = ('<xdr:absoluteAnchor xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://'
+           'schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/'
+           'relationships"><xdr:pos x="0" y="0"/><xdr:ext cx="9" cy="9"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="9" name="Logo"/>'
+           '<xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId9"/><a:stretch/></xdr:blipFill><xdr:spPr/></xdr:pic>'
+           '<xdr:clientData/></xdr:absoluteAnchor>')
+    rel = ('<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+           'Target="/xl/media/logo.png"/></Relationships>')
+    com_figura, partes = io.BytesIO(), {n: zipfile.ZipFile(buf).read(n) for n in zipfile.ZipFile(buf).namelist()}
+    fim = partes[desenho].rindex(b"</")
+    partes[desenho] = partes[desenho][:fim] + pic.encode() + partes[desenho][fim:]
+    partes[rels] = partes[rels].replace(b"</Relationships>", rel.encode())
+    with zipfile.ZipFile(com_figura, "w", zipfile.ZIP_DEFLATED) as z:
+        for nome, conteudo in {**partes, "xl/media/logo.png": figura.getvalue()}.items():
+            z.writestr(nome, conteudo)
+    abertas, abrir = [], Image.open
+    monkeypatch.setattr(Image, "open", lambda *a, **k: (abertas.append(1), abrir(*a, **k))[1])
+    # a figura esta' mesmo la': a leitura comum do openpyxl a abre
+    openpyxl.load_workbook(io.BytesIO(com_figura.getvalue()), read_only=True)
+    assert abertas == [1]
+    assert [x["competencia"] for x in leitura.ler(com_figura.getvalue())] == ["2026-03", "2026-04", "2026-05"]
+    assert abertas == [1]
 
 
 def test_float_da_planilha_vira_centavos_sem_erro_de_arredondamento():
@@ -526,3 +564,87 @@ def test_abas_que_apontam_para_a_mesma_parte_ou_abas_demais_sao_recusadas(monkey
     with pytest.raises(leitura.PlanilhaNaoReconhecida) as e:
         leitura.ler(planilha_modelo())
     assert e.value.motivo == "a planilha é grande demais para o modelo"
+
+
+def _aba_resumo(linhas) -> bytes:
+    wb = openpyxl.Workbook()
+    wb.active.title = "Resumo"
+    for linha in linhas:
+        wb.active.append(list(linha))
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+V = None
+_SUB = ["A PI", "ÍNDICE", "REAJUSTE", "TOTAL"]
+_CAB = [["MEDIÇÃO", "PERÍODO", "VALORES"], [V, V, *_SUB]]
+_UMA = ["1ª Medição", "01/03/2027 a 31/03/2027", 100000.0, 0.02, 2345.67, 102345.67]
+_OUTRA = ["1ª Medição", "01/03/2027 a 31/03/2027", 900000.0, 0.05, 48765.43, 948765.43]
+
+
+@pytest.mark.parametrize("linhas", [
+    [["MEDIÇÃO", "PERÍODO", "TABELA A", V, V, V, "TABELA B"], [V, V, *_SUB, *_SUB], [*_UMA, *_OUTRA[2:]], ["TOTAIS"]],
+    [["TABELA A", *[V] * 6, "TABELA B"], [*["MEDIÇÃO", "PERÍODO", *_SUB, V] * 2], [*_UMA, V, *_OUTRA], ["TOTAIS"]],
+    [["TABELA A"], *_CAB, _UMA, ["TOTAIS"], [], ["TABELA B"], *_CAB, _OUTRA, ["TOTAIS"]],
+], ids=["lado a lado", "lado a lado com o periodo repetido", "uma embaixo da outra"])
+def test_duas_tabelas_de_reajuste_na_aba_nao_sao_reconhecidas(linhas):
+    """Com uma tabela por data-base, a leitura nao sabe qual e' a do pedido: a pessoa digita, em vez de receber calada
+    o valor da primeira."""
+    with pytest.raises(leitura.PlanilhaNaoReconhecida) as e:
+        leitura.ler(_aba_resumo(linhas))
+    assert e.value.motivo == "a aba Resumo tem mais de uma tabela de reajuste"
+
+
+def test_texto_e_valor_depois_dos_totais_continuam_lidos():
+    linhas = leitura.ler(_aba_resumo([*_CAB, _UMA, ["TOTAIS", V, 1, V, 2345.67], [], ["REAJUSTE", 2345.67], ["Obs.: MEDIÇÃO 1"]]))
+    assert [(x["competencia"], x["valor_centavos"]) for x in linhas] == [("2027-03", 234567)]
+
+
+@pytest.mark.parametrize("periodo, competencia", [
+    ("23/02/2026 a 31/3/2026", "2026-03"), ("26/08/2026 a 25/09/26", "2026-09"), ("1/4/26 a 30/4/26", "2026-04"),
+    ("26/08/2026 a 25/9/2026", "2026-09"), ("01/04 a 30/04/2026", "2026-04"), ("30/04/2026", "2026-04"),
+    ("01/04/2026 a 30/04/2026 (30 dias)", "2026-04"),
+    # com o periodo inteiro lido, a observacao depois dele nao atrapalha
+    ("01/04/2026 a 30/04/2026 - 30 dias", "2026-04"), ("01/04/2026 a 30/04/2026 – 1ª etapa", "2026-04"),
+    ("01/04/2026 a 30/04/2026 - 4ª medição", "2026-04"), ("01/04 a 30/04/2026 - 30 dias", "2026-04"),
+    ("26/08/2026 a 25/09/2026/", "2026-09"), ("26/08/2026 a 25/09/2026.", "2026-09"),
+    # o fim que nao se le nao cede o lugar ao comeco: a competencia sairia um mes antes
+    ("26/08/2026 a 25/09", None), ("26/08/2026 a 25.09.2026", None), ("26/08/2026 a 25 de setembro de 2026", None),
+    ("26/08/2026 até 31/02/2026", None), ("26/08/2026 - 25-09-2026", None),
+    ("26/08/2026 ao dia 25/09", None), ("26/08/2026 — 25/09", None), ("26/08/2026 / 25/09", None),
+    ("26/08/2026 a setembro/2026", None), ("26/08/2026 a set/26", None), ("26/08/2026 a", None),
+    ("26/08/2026 a 25/09/20226", None), ("a partir de 26/08/2026", None),
+    ("26/07/2026 a 25/08/2026 e 26/08/2026 a 25/09", None), ("26/07/2026 a 25/08/2026 e 25 de setembro", None),
+    ("26/08/2026 até o dia 25/09/2026", "2026-09"), ("26/08/2026\n25/09/2026", "2026-09"), ("26/08 e 25/09/2026", "2026-09"),
+    # a data da observacao nao e' o fim: a competencia sairia um mes depois
+    ("01/12/2026 a 31/12/2026 (rev. 10/01/27)", None), ("01/04/2026 a 30/04/2026 – ofício de 4/5/2026", None),
+    ("01/04/2026 a 30/04/2026 - 10/05/2026", None), ("01/04 a 30/04/2026 (rev. 10/05/26)", None),
+    ("01/04 a 30/04/2026 - 10/05/26", None), ("01/04 e 30/04/2026 - 10/05/26", None), ("01 a 30/04/2026 - 10/05/26", None),
+    ("01 a 30/04/2026 - 30 dias", "2026-04"), ("Medição 1 - 26/08/2026 a setembro/2026", None), ("30/04/2026 (aditivo de 15/05/26)", None),
+    # o periodo que nao esta' em dia/mes/ano tambem nao cede o lugar a' data da observacao
+    ("abril/2026 (rev. 10/05/26)", None), ("01.04.2026 a 30.04.2026 (rev. 10/05/26)", None),
+    ("01/04 a 30/04 (rev. 10/05/26)", None), ("01/04 a 30/04 (rev. 10/05/2026)", None), ("até 30/04/2026", "2026-04")])
+def test_competencia_e_o_mes_do_fim_do_periodo_tambem_com_a_data_curta(periodo, competencia):
+    dados = planilha_modelo([("1ª Medição", periodo, 1000.01)])
+    if competencia is None:
+        with pytest.raises(leitura.PlanilhaNaoReconhecida) as e:
+            leitura.ler(dados)
+        assert e.value.motivo == "não deu para ler a data do fim do período de 1ª Medição"
+    else:
+        assert [x["competencia"] for x in leitura.ler(dados)] == [competencia]
+
+
+def test_celula_de_periodo_cheia_de_espacos_nao_prende_o_servidor():
+    """A celula mais comprida que o Excel guarda, so' de espacos entre as duas datas: um arquivo de 6 KB prendia a leitura
+    por dezenas de segundos, e o servidor nao respondia a mais ninguem."""
+    espacos = " " * (32_767 - len("01/04/2026x30/04/2026"))
+    inicio = time.process_time()
+    for liga, competencia in (("a", "2026-04"), ("x", None)):
+        dados = planilha_modelo([("1ª Medição", f"01/04/2026{espacos}{liga}30/04/2026", 1000.01)])
+        if competencia is None:
+            with pytest.raises(leitura.PlanilhaNaoReconhecida):
+                leitura.ler(dados)
+        else:
+            assert [x["competencia"] for x in leitura.ler(dados)] == [competencia]
+    assert time.process_time() - inicio < 2.0

@@ -1,11 +1,13 @@
 import { secaoDoAto } from "./filaMedicoes";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, mensagemDeErro } from "./api";
+import { useAoDesfazerDeFora } from "./desfazerRegistro";
+import { lembrar, useRelendo, type Vigiar } from "./memoria";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import {
   casaBusca, compAbrev, compCurta, competenciasDe, compSoma, contagemPorContratante, contratantesDe, filtrar,
-  ETAPAS_MES, filtrosDaBusca, GRUPO_DE_QUEM, paraBusca, ROTULO_DA_ETAPA, ROTULO_DO_ATO, ultimaMedicao, type LinhaDaLista, type LinhaDoMes,
+  ETAPAS_MES, filtrosDaBusca, GRUPO_DE_QUEM, ondeIniciar, paraBusca, ROTULO_DA_ETAPA, ROTULO_DO_ATO, ultimaMedicao, type LinhaDaLista, type LinhaDoMes,
   type ListaMedicoes, type Mes,
 } from "./listaMedicoes";
 import type { Usuario } from "./Login";
@@ -18,7 +20,7 @@ import {
 import { AnuncioCarga, Abas, Aviso, CabecaPagina, Esqueleto, Falha, Janela, Vazio } from "./pecasKit";
 import { Procura as ProcuraKit, Seletor } from "./pecasKitCampos";
 import { trocarBusca, type AbaMedicoes, type Busca, type Ir, type Rota } from "./rota";
-import { fmtDiaNoAno, mesAtualLocal } from "./tempo";
+import { diaLocal, fmtDiaNoAno, mesAtualLocal } from "./tempo";
 import "./medicoesLista.css";
 
 // Medicoes no kit (issue #925, docs/adr/0024): tres vistas, cada uma no proprio endereco. A Fila ("/medicoes") e' toda
@@ -28,7 +30,7 @@ import "./medicoesLista.css";
 // (`fila_medicoes.lista`, `medicoes_mes.mes`, `medicoes_mes.doze_meses`); a tela so' filtra e desenha. Os filtros
 // (?contratante=, ?busca=, ?competencia=, ?etapa=) ficam no endereco.
 
-export const DICA_PASSO = "Passo indica o que falta fazer. No Mês e nos 12 meses aparece a etapa, que indica o que já aconteceu: Planilha e carta = A enviar; Análise do órgão = Em análise; Espelhos e Notas = Boletim; Envio da nota = Nota.";
+export const DICA_PASSO = "Passo indica o que falta fazer. No Mês e nos 12 meses aparece a etapa, que indica o que já aconteceu: Planilha e carta = A enviar ou, com revisão por enviar, Em análise; Análise do órgão = Em análise; Espelhos e Notas = Boletim ou, com a nota emitida por validar, Nota; Envio da nota = Nota.";
 export const DICA_CRITERIO = "Sem movimentação: dias úteis desde o último evento da medição (quando o responsável é o órgão, desde o envio da planilha). Cinza abaixo de 10, âmbar de 10 a 19, vermelho a partir de 20. O \"sem movimentação há… no SIGA\" da coluna do órgão é outra contagem: dias úteis sem movimentação do processo no SIGA, com o critério do SIGA (vermelho a partir de 10).";
 
 const APOIO: Record<AbaMedicoes, string> = {
@@ -38,24 +40,36 @@ const APOIO: Record<AbaMedicoes, string> = {
 };
 
 /** A leitura de uma resposta do servidor: os dados, a falha e o "Tentar novamente". `manter` deixa os dados de antes na
- *  tela enquanto a nova leitura nao chega (a troca de competencia do Mes). */
-export function useLeitura<T>(url: string | null) {
-  const [dados, setDados] = useState<T | null>(null);
+ *  tela enquanto a nova leitura nao chega (a troca de competencia do Mes). Com `vigiar` (`useRelendo`), e' a leitura de uma
+ *  tela de LISTA: abre com a ultima resposta desta aba (memoria.ts), se houver, e confere por tras. */
+export function useLeitura<T>(url: string | null, vigiar?: Vigiar) {
+  const [dados, setDados] = useState<T | null>(() => (vigiar ? lembrar<T>(url) : null) ?? null);
   const [erro, setErro] = useState("");
   const [lendo, setLendo] = useState(false);
   const [vez, setVez] = useState(0);
+  const naTela = useRef(dados === null ? null : url);      // o endereco da resposta que a tela mostra
   useEffect(() => {
     if (url === null) return;
     let vivo = true;
-    setLendo(true);
+    const antes = vigiar ? lembrar<T>(url) : undefined;
+    if (antes) { setDados(antes); naTela.current = url; }
+    // a resposta deste endereco ja' esta' na tela: a de antes (memoria.ts) ou, na releitura, a de antes do Desfazer
+    const relendo = naTela.current === url;
+    if (!relendo) setLendo(true);
     setErro("");      // a falha de outro endereco (a competencia anterior do Mes) nao fica na tela
-    api<T>(url)
-      .then(d => { if (vivo) { setDados(d); setErro(""); } })
-      .catch(e => { if (vivo) setErro(mensagemDeErro(e)); })
+    const ler = () => api<T>(url)
+      .then(d => { if (vivo) { naTela.current = url; setDados(d); setErro(""); } })
+      // a conferencia que falhou: o numero de antes sai, para a falha aparecer (o de outro endereco, a tela trata)
+      .catch(e => { if (vivo) { if (naTela.current === url) { naTela.current = null; setDados(null); } setErro(mensagemDeErro(e)); } })
       .finally(() => { if (vivo) setLendo(false); });
-    return () => { vivo = false; };
-  }, [url, vez]);
-  const tentar = useCallback(() => { setErro(""); setVez(v => v + 1); }, []);
+    let encerrar = () => {};
+    if (relendo && vigiar) encerrar = vigiar(ler); else void ler();
+    return () => { vivo = false; encerrar(); };
+  }, [url, vez, vigiar]);
+  // a leitura que falhou recomeca do zero: os dados de outra competencia nao voltam enquanto a nova nao chega
+  const tentar = useCallback(() => { naTela.current = null; setErro(""); setDados(null); setVez(v => v + 1); }, []);
+  // o registro do envio desfeito pela mensagem do canto volta a medicao de passo: a lista na tela le de novo
+  useAoDesfazerDeFora(medicaoId => { if (medicaoId !== null) setVez(v => v + 1); });
   return { dados, erro, lendo, tentar };
 }
 
@@ -78,7 +92,8 @@ function AtoDaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; ho
     return <Espera relogio>Responsável: faturamento</Espera>;
   }
   if (l.acao === null) return <Espera relogio>Responsável: Lotufo</Espera>;
-  const rotulo = ROTULO_DO_ATO[l.acao];
+  const inicio = l.medicao_id === null ? ondeIniciar(l.contrato_id, l.competencia, l.prevista) : null;
+  const rotulo = inicio?.ato ?? ROTULO_DO_ATO[l.acao];
   if (!opera) return <Espera>Próximo: {rotulo}</Espera>;
   const nome = `${rotulo}: ${l.medicao ? `${l.medicao} de ` : ""}${l.obra}`;
   // #1029: o espelho ja' feito por fora destrava a medicao no mesmo passo (a outra saida do "Gerar espelho")
@@ -92,30 +107,39 @@ function AtoDaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; ho
       </span>
     );
   }
-  return l.medicao_id !== null
-    ? <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao={secaoDoAto(l.acao, l.passo.numero)} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>
-    : <BotaoAto para={{ tela: "nova-medicao", obra: l.contrato_id }} busca={{ competencia: l.competencia }} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>;
+  return inicio
+    ? <BotaoAto para={inicio.para} busca={inicio.busca} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>
+    : <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id! }} secao={secaoDoAto(l.acao, l.passo.numero)} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>;
+}
+
+/** O orgao respondeu e ninguem classificou: fica na linha, com o sino dispensado ou nao, e leva ate' a resposta. */
+function Respondeu({ l, hoje, ir }: { l: LinhaDaLista; hoje: string; ir: Ir }) {
+  if (!l.orgao_respondeu_em || l.medicao_id === null) return null;
+  return (
+    <span className="k-tabela__sub"><Link className="k-link" para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao="respostas" ir={ir}
+      aria-label={`Ver a resposta do órgão: ${l.medicao ?? "medição"} de ${l.obra}`}>Órgão respondeu em {fmtDiaNoAno(diaLocal(l.orgao_respondeu_em), hoje)}</Link></span>
+  );
 }
 
 function LinhaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; hoje: string; ir: Ir }) {
   const naoIniciada = l.medicao_id === null;
   const destino: Rota = naoIniciada ? { tela: "obra", id: l.contrato_id, aba: "medicoes" } : { tela: "medicao", obra: l.contrato_id, id: l.medicao_id! };
   // na nao iniciada, "sem medições" ou "última em" no lugar do nome da medicao, como no prototipo
-  const apoio = [naoIniciada ? ultimaMedicao(l.ultima_competencia) : l.medicao, `competência ${compCurta(l.competencia)}`,
+  const apoio = [naoIniciada ? ultimaMedicao(l.ultima_competencia, l.prevista) : l.medicao, `competência ${compCurta(l.competencia)}`,
     l.contratante].filter(Boolean).join(" · ");
-  const dias = l.parada?.dias_uteis;
   const passo = l.passo.posicao !== null ? l.passo.posicao - 1 : -1;
   return (
     <tr className="k-tabela__linha">
       <th scope="row" className="k-tabela__principal">
         <NomeDaObra l={l} para={destino} ir={ir} />
         <span className="k-tabela__sub">{apoio}</span>
+        <Respondeu l={l} hoje={hoje} ir={ir} />
       </th>
       <td data-rotulo="Passo"><PassosBarra nome={naoIniciada ? "Não iniciada" : l.passo.nome ?? "—"} passo={naoIniciada ? -1 : passo} total={l.passo.total || 5} /></td>
       <td data-rotulo="Sem movimentação">
         {naoIniciada ? <span className="k-vazio-valor" aria-label="sem valor">—</span>
-          : dias === null || dias === undefined ? <SemData />
-          : <Parada dias={dias} tom={l.parada?.tom} apoio={desde(l.parada?.desde, hoje)} />}
+          : !l.parada || l.parada.dias_uteis === null ? <SemData />
+          : <Parada parada={l.parada} apoio={desde(l.parada.desde, hoje)} />}
       </td>
       <td className="k-tabela__num" data-rotulo="Solicitado"><Valor centavos={l.pedido_centavos} /></td>
       <td className="k-tabela__num" data-rotulo="Aprovado"><Aprovado l={l} /></td>
@@ -131,6 +155,7 @@ function LinhaConcluida({ l, hoje, ir }: { l: LinhaDaLista; hoje: string; ir: Ir
       <th scope="row" className="k-tabela__principal">
         <NomeDaObra l={l} para={l.medicao_id !== null ? { tela: "medicao", obra: l.contrato_id, id: l.medicao_id } : { tela: "obra", id: l.contrato_id, aba: "medicoes" }} ir={ir} />
         <span className="k-tabela__sub">{[l.medicao, `competência ${compCurta(l.competencia)}`, l.contratante].filter(Boolean).join(" · ")}</span>
+        <Respondeu l={l} hoje={hoje} ir={ir} />
       </th>
       <td data-rotulo="Passo"><PassosBarra nome={`Nota enviada${dia ? ` ${dia}` : ""}`} passo={5} total={l.passo.total || 5} tudoFeito /></td>
       <td data-rotulo="Sem movimentação" />
@@ -157,7 +182,8 @@ function CabecaDaTabela() {
 }
 
 function Fila({ usuario, busca, ir, aoContar }: { usuario: Usuario; busca: Busca; ir: Ir; aoContar: (n: number | null) => void }) {
-  const { dados, erro, tentar, lendo } = useLeitura<ListaMedicoes>("/api/medicoes/lista");
+  const [bloco, vigiar] = useRelendo();
+  const { dados, erro, tentar, lendo } = useLeitura<ListaMedicoes>("/api/medicoes/lista", vigiar);
   const [verConcluidas, setVerConcluidas] = useState(false);
   const opera = usuario.perfil !== "diretoria";
   const f = filtrosDaBusca(busca);
@@ -183,7 +209,7 @@ function Fila({ usuario, busca, ir, aoContar }: { usuario: Usuario; busca: Busca
       </div>
     </header>
   );
-  const cartao = (corpo: React.ReactNode) => <section className="k-cartao k-cartao--sem-recuo" aria-label="Fila de medições">{cabeca}{corpo}</section>;
+  const cartao = (corpo: React.ReactNode) => <section className="k-cartao k-cartao--sem-recuo" aria-label="Fila de medições" ref={bloco}>{cabeca}{corpo}</section>;
 
   if (!dados && erro) {
     return cartao(
@@ -296,13 +322,21 @@ function JanelaNovaMedicao({ aoFechar, ir }: { aoFechar: () => void; ir: Ir }) {
   const comp = dados?.competencia ?? "";
   const texto = (l: LinhaDoMes | null) => {
     if (!l) return "";
-    if (l.nao_iniciada) return `${compAbrev(comp)} não iniciada`;
+    if (l.nao_iniciada) return l.prevista?.a_mao ? `${compAbrev(comp)}: ${l.prevista.medicao} prevista` : `${compAbrev(comp)} não iniciada`;
     return `${compAbrev(comp)}: ${l.medicao} · ${ROTULO_DA_ETAPA[l.etapa]}${l.passo ? ` (${l.passo.nome})` : ""}`;
   };
   const sit = escolhida !== null ? situacaoDa(porObra.get(escolhida) ?? []) : null;
-  const continuar = () => { if (escolhida !== null) { aoFechar(); ir({ tela: "nova-medicao", obra: escolhida }); } };
+  // a obra "não iniciada" abre na competencia que a lista mostra, como o "Iniciar medição" da Fila; a que ja' mediu, na
+  // seguinte (a que a pagina sugere)
+  const continuar = () => {
+    if (escolhida === null) return;
+    aoFechar();
+    if (!sit?.nao_iniciada || !comp) { ir({ tela: "nova-medicao", obra: escolhida }); return; }
+    const { para, busca } = ondeIniciar(escolhida, comp, sit.prevista);
+    ir(para, busca && { busca });
+  };
   return (
-    <Janela titulo="Nova medição" texto="Escolha a obra. Na página seguinte, nº, período e competência vêm da medição anterior."
+    <Janela titulo="Nova medição" texto="Escolha a obra. Na página seguinte, o nº e o período vêm da medição anterior."
       largura="media" className="med-janela" aoFechar={aoFechar}
       pe={<>
         <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>

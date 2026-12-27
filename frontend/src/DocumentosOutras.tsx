@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Baixar } from "./arquivosKit";
 import {
   celulasRegularidade, competenciasRegularidade, dataBR, ddmm, empresasDaRegularidade, grupoDaObra, gruposDeGarantias, obrasDoFiltro, papelDe,
   rotuloMes, situacaoGarantia, type EmpresaDoc, type IconeDoc, type ObraDoc, type TomDoc,
@@ -82,8 +83,9 @@ export function AbaRegularidade({ empresas, todas, empresa, hoje, grava, aoAnexa
                   let h: ReactNode;
                   if (celula.estado === "anexada") {
                     h = <>
-                      <a className="k-selo k-selo--bom k-selo--pequeno k-selo--glifo k-selo--botao" href={`/api/documentos/regularidades/${celula.id}/arquivo`}
-                        target="_blank" rel="noopener noreferrer" aria-label={`Anexada: abrir o PDF de ${rot}`}><IconeKit nome="visto" />Anexada</a>
+                      {/* o servidor sempre mandou o PDF como anexo: o clique o baixava por uma aba em branco */}
+                      <Baixar className="k-selo k-selo--bom k-selo--pequeno k-selo--glifo k-selo--botao" href={`/api/documentos/regularidades/${celula.id}/arquivo`}
+                        nome={`regularidade-${competencia}.pdf`} aria-label={`Anexada: baixar o PDF de ${rot}`}><IconeKit nome="visto" />Anexada</Baixar>
                       {recentes.has(`${e.entidade_id}-${competencia}`) && <span className="k-tabela__sub doc-texto-bom">salva agora</span>}
                     </>;
                   } else if (celula.estado === "aguardando") {

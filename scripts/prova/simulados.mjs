@@ -425,6 +425,10 @@ export const respostaDaConsorciada = reg => [{
     valor_centavos: null }],
 }];
 
+// O Em aberto do alto da obra (GET /api/contratos/{id}/em-aberto, docs/adr/0027), que saiu do cabecalho em 26/12/2026:
+// valores compridos e uma parte fora do total, a celula mais alta que a tela desenha.
+export const EM_ABERTO_DA_OBRA = { valor_centavos: 2345678901, linhas: 13, a_parte_centavos: 1234567809 };
+
 // A obra com cadastro de custo: a aba Medicoes ganha a coluna do custo lancado no RM por competencia.
 export const CUSTO_DA_OBRA = {
   linhas: [{ competencia: "2025-04", custo_centavos: 35000000 }, { competencia: "2025-05", custo_centavos: 40000000 },
@@ -831,6 +835,23 @@ export const prazosEmEncerramento = prazos => ({
   ...prazos, situacao: { ...prazos.situacao, paralisacao: null,
     encerramento: { desde: "2026-10-01", marcos: { recebimento_provisorio: "2026-10-15" }, conclusao_comunicada: false } },
 });
+
+// O oficio em elaboracao (25/12/2026): o cadastro de exemplo so' traz os ja' enviados, e o cartao dele nunca abria na prova.
+// Aqui, o pedido de prazo com a carta assinada, pronto para a previa do e-mail. Numero e nomes inventados.
+const OFICIO_SIMULADO = { id: 9601, tipo: "prazo", rotulo: "Pedido de prorrogação", origem: "sistema", numero_oficio: "CT-601-EX-2026",
+  data_base_mes: null, ciclo: null, dias: 90, justificativa: "Atraso na liberação da frente de serviço.", situacao: "assinado",
+  corpo_carta: "Pedimos a prorrogação do prazo de execução por 90 dias.", montado_paginas: 2, assinado_arquivo: "pleitos/exemplo.pdf",
+  nome_documento: "CT-601-EX-2026 - Obra de Exemplo - Pedido de prorrogação.pdf", conferencia: { ok: true, avisos: [], paginas_montado: 2, certificado: 0 },
+  pendencias: [], enviado_em: null, envio_justificativa: null, criado_em: "2026-12-01 12:00:00",
+  anexos: [{ id: 9611, tipo: "cronograma", nome: "cronograma da obra.pdf", tamanho: 340_000 }], exigidos: [{ tipo: "cronograma", rotulo: "Cronograma físico-financeiro" }] };
+const PREVIA_DO_OFICIO = { para: ["protocolo@exemplo.gov.br"], copia: ["engenharia@exemplo.com.br"], assunto: "CT-601-EX-2026: pedido de prazo, Obra de Exemplo",
+  corpo: "Bom dia.\n\nSegue o pedido de prorrogação.", anexos: [{ nome: OFICIO_SIMULADO.nome_documento, tamanho: 180_000 }], total: 180_000, limite: 26_214_400, pendencias: [] };
+/** `envio`: a resposta do servidor ao Enviar ({ corpo } ou { status, corpo }). */
+export const comOficio = envio => [
+  { caminho: /^\/api\/contratos\/\d+\/prazos$/, ajustar: prazos => ({ ...prazos, pleitos: [OFICIO_SIMULADO, ...prazos.pleitos] }) },
+  { caminho: /^\/api\/pleitos\/9601\/previa$/, metodo: "POST", corpo: PREVIA_DO_OFICIO },
+  ...(envio ? [{ caminho: /^\/api\/pleitos\/9601\/enviar$/, metodo: "POST", ...envio }] : []),
+];
 
 // #803: a obra com a execucao em dia, que a de exemplo nao tem (a dela venceu e nao ha' medicao na janela do ritmo:
 // o painel "Prazo" mostra "—" no ritmo, no necessario e na conclusao). O fim da execucao vai para o ultimo dia do mes
@@ -1640,7 +1661,7 @@ const SIGA_DO_PROTOTIPO = {
   "014/2023|18ª medição": () => ({ setor: "UNJUR", dias_sem_movimentacao: 23, sobrestado: true, lido_em: null, processo_id: 8812 }),
   "082/2025|12ª medição": hoje => ({ setor: "SUPE", dias_sem_movimentacao: 11, sobrestado: false, processo_id: 9120,
     lido_em: `${dataEm(Date.parse(`${hoje}T00:00:00Z`), -6)}T09:00:00-04:00` }),
-  "176/2025|17ª medição e reajuste": () => ({ setor: "GCONT", dias_sem_movimentacao: 0, sobrestado: false, lido_em: null, processo_id: 12204 }),
+  "176/2025|17ª medição e reajuste": () => ({ setor: "GCONT", dias_sem_movimentacao: 0, situacao_tempo: "feito", sobrestado: false, lido_em: null, processo_id: 12204 }),
 };
 const sigaNaLista = (numero, medicao, hoje) => {
   const s = SIGA_DO_PROTOTIPO[`${numero}|${medicao}`];
@@ -1656,7 +1677,7 @@ function linhaDaLista([numero, nome, medicao, contratante, passo, dias, pedido, 
     medicao, competencia: mesAntes(resposta.em_trabalho, antes), com_quem: QUEM_DO_PASSO[passo] ?? null,
     passo: { numero: passo, nome: noPasso ? PASSOS_DA_LISTA[passo - 1] : null, posicao: noPasso ? passo : null, total: 5 },
     passos: PASSOS_DA_LISTA.map((n, p) => ({ numero: p + 1, nome: n, situacao: p + 1 < passo ? "feito" : p + 1 === passo ? "atual" : "futuro" })),
-    parada: noPasso ? { dias_uteis: dias, desde: dias === null ? null : diaUtilAntes(resposta.hoje, dias), tom: tomNaLista(dias) } : null,
+    parada: noPasso ? { dias_uteis: dias, desde: dias === null ? null : diaUtilAntes(resposta.hoje, dias), hoje: dias === 0, tom: tomNaLista(dias) } : null,
     // o faturamento parado ha' 7 dias uteis ou mais ganha o "Anexar PDF da nota" (`limites.dias_anexar_nota`)
     acao: passo === 4 ? (dias >= 7 ? "anexar_nota" : null) : ATO_DO_PASSO[passo] ?? null,
     siga: QUEM_DO_PASSO[passo] === "orgao" ? sigaNaLista(numero, medicao, resposta.hoje) : null,

@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import os
 import sqlite3
@@ -7,11 +8,12 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
 from app import backup as backup_mod
-from app import correio, db, instalacao, integridade, logs
+from app import correio, db, envio_reserva, instalacao, integridade, leitura_pdf, logs
 
 # Issue #947: o servidor mandava tudo cru (o JS da tela com 1,3 MB, o CSS com 316 KB, o JSON do Fechamento com 657 KB).
 # Texto sai em gzip para o navegador que o aceita; o nivel 4 custa 43 ms no JS inteiro, medido na producao, e ele so'
@@ -45,6 +47,42 @@ class Compressao(GZipMiddleware):
             await self.app(scope, receive, send)
             return
         await super().__call__(scope, receive, send)
+
+
+class SemMoldura:
+    """Nenhuma pagina poe a dashboard numa moldura (um botao falso por cima do de envio): o cookie so' segura a de outro site,
+    e a de outra porta da mesma maquina conta como o mesmo. E o navegador respeita o tipo que a resposta diz."""
+    CABECALHOS = {"X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'",
+                  "X-Content-Type-Options": "nosniff"}
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        async def enviar(mensagem):
+            if mensagem["type"] == "http.response.start":
+                cabecalhos = MutableHeaders(scope=mensagem)
+                for nome, valor in self.CABECALHOS.items():
+                    cabecalhos[nome] = valor
+            await send(mensagem)
+        await self.app(scope, receive, enviar)
+
+
+class SemCopiaNoNavegador:
+    """O navegador nao guarda o que vem da API. Sem ordem nenhuma ele guardava o arquivo por conta propria, um decimo da
+    idade dele: a carta montada de novo no mesmo endereco vinha a velha, e depois de Sair o arquivo ainda abria. A rota
+    que diz outra coisa fica com o que ela diz."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        async def enviar(mensagem):
+            if mensagem["type"] == "http.response.start":
+                MutableHeaders(scope=mensagem).setdefault("Cache-Control", "no-store")
+            await send(mensagem)
+        da_api = scope["type"] == "http" and scope["path"].startswith("/api/")
+        await self.app(scope, receive, enviar if da_api else send)
 
 
 class FrontendSpa(StaticFiles):
@@ -101,6 +139,17 @@ _VALIDACAO = {
 }
 
 
+PAGINA_DE_ANTES = ("Esta página foi aberta antes da atualização do sistema. Nada foi enviado nem gravado: copie o que "
+                   "escreveu, recarregue a página (F5) e repita.")
+
+
+def _pagina_de_antes(request: Request, erros) -> bool:
+    """A pagina aberta antes de uma atualizacao grava sem o campo que passou a ser obrigatorio. Ela nao manda `X-Dash-Tela`
+    (frontend/src/api.ts); o robo de fora, que tambem nao manda, vem sem o `X-CSRF-Token` da sessao."""
+    return (request.method not in ("GET", "HEAD") and "x-csrf-token" in request.headers and "x-dash-tela" not in request.headers
+            and any(e.get("type") == "missing" for e in erros))
+
+
 def _msg_validacao(erro: dict) -> str:
     traduzir = _VALIDACAO.get(erro.get("type"))
     try:
@@ -109,22 +158,52 @@ def _msg_validacao(erro: dict) -> str:
         return "valor inválido"
 
 
+@contextlib.asynccontextmanager
+async def _no_ar(app: FastAPI):
+    """O que so' existe com o servidor no ar, e nunca na linha de comando: os dois leitores de PDF ja' abertos
+    (`leitura_pdf.LEITORES_PRONTOS`), que nascem por tras depois da subida e saem com o servidor. `DASH_SEM_LEITOR_PRONTO=1`
+    desliga (a suite roda assim): cada leitura volta a abrir o seu programa na hora."""
+    from app import leitura_pdf
+    ligados = os.environ.get("DASH_SEM_LEITOR_PRONTO") != "1"
+    if ligados:
+        leitura_pdf.ligar_leitores()
+    try:
+        yield
+    finally:
+        if ligados:
+            leitura_pdf.desligar_leitores()
+
+
 def create_app() -> FastAPI:
     logs.configurar()  # antes de qualquer coisa que possa logar (migracoes, backup)
+    # Issue #417: a instalacao e' conferida uma vez, na subida (arquivo assinado para esta maquina); fora do servidor
+    # oficial ela sobe em modo copia, sem envio de e-mail e sem RM.
+    inst = instalacao.conferir()["instalacao"]
+    copia = inst == instalacao.NAO_AUTORIZADA
+    if inst != instalacao.DEV:      # antes de `get_conn`, que criaria o arquivo que falta
+        try:
+            backup_mod.exigir_banco(db.db_path(), backup_mod.pasta_local(), inst == instalacao.AUTORIZADA)
+        except backup_mod.BancoSumiu as e:
+            logging.getLogger("app.main").critical("%s", e)     # o uvicorn que nao sobe so' escreve no console
+            raise
     conn = db.get_conn()
     db.migrate(conn)
     conn.close()
-    # Issue #417: a instalacao e' conferida uma vez, na subida (arquivo assinado para esta maquina); fora do servidor
-    # oficial ela sobe em modo copia, sem envio de e-mail e sem RM.
-    copia = instalacao.conferir()["instalacao"] == instalacao.NAO_AUTORIZADA
 
     integridade.commit_atual()  # lido na subida: o /api/health nao chama o git na requisicao
-    app = FastAPI(title="Dashboard Lotufo")
+    # o mapa das rotas (/openapi.json, /docs, /redoc) abre sem login: so' em desenvolvimento
+    app = FastAPI(title="Dashboard Lotufo", openapi_url="/openapi.json" if os.environ.get("DASH_DEV") == "1" else None,
+                  lifespan=_no_ar)
     # A-04 (10/10/2026): corpo acima do teto da' 413 antes de qualquer rota (ver app/limites.py).
     from app.limites import LimiteDeCorpo
     app.add_middleware(LimiteDeCorpo)
     app.add_middleware(Compressao, minimum_size=COMPRESSAO_MINIMO_BYTES, compresslevel=COMPRESSAO_NIVEL,
                        exclude_content_types=SEM_COMPRESSAO)
+    app.add_middleware(SemMoldura)
+    app.add_middleware(SemCopiaNoNavegador)
+    # o POST que o navegador repete sozinho quando a conexao cai leva a resposta do primeiro (app/pedido_repetido.py)
+    from app.pedido_repetido import PedidoRepetido
+    app.add_middleware(PedidoRepetido)
     # #1008: o tempo de cada rota da API no log, com aviso acima do limite (app/tempo_rotas.py). Por fora de tudo, para
     # contar tambem o limite de corpo e a compressao.
     from app.tempo_rotas import TempoDasRotas
@@ -179,11 +258,31 @@ def create_app() -> FastAPI:
                             content={"detail": "Banco de dados ocupado — tente novamente "
                                                "em instantes."})
 
+    @app.exception_handler(OverflowError)
+    @app.exception_handler(UnicodeEncodeError)
+    def valor_impossivel(request: Request, exc: Exception):
+        """A data ou o numero que passa do que o computador conta e o texto com meio emoji: quem pediu le a causa, em vez de
+        "servidor indisponivel, tente de novo". Vai para o log inteiro: pode ser um dado ja' gravado. Depois que um e-mail
+        saiu nao chega aqui (`correio.EnvioNaoRegistrado`)."""
+        if isinstance(exc, UnicodeEncodeError) and exc.reason != "surrogates not allowed":
+            raise exc
+        logging.getLogger("app.main").warning("valor impossivel em %s %s", request.method, request.url.path, exc_info=exc)
+        return JSONResponse(status_code=422, content={"detail": (
+            "Um dos valores está fora do limite aceito: confira as datas e os números" if isinstance(exc, OverflowError)
+            else "Um dos textos tem um caractere que o sistema não aceita: apague-o e digite de novo")})
+
+    @app.exception_handler(leitura_pdf.LeituraOcupada)
+    def leitura_ocupada(request: Request, exc: leitura_pdf.LeituraOcupada):
+        """As vagas de leitura de PDF ocupadas: a frase ja' manda tentar de novo. Nada foi gravado."""
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
+
     @app.exception_handler(RequestValidationError)
     def validacao(request: Request, exc: RequestValidationError):
         """A lista `detail` com `loc` (a tela diz o campo) e `msg` em portugues; sem `input`, que ecoava o corpo."""
         # gate Sol S3 (10/10/2026): no JSON torto o pydantic poe a POSICAO do erro na `loc` ("body", 5); a tela
         # mostraria "5" como nome de campo
+        if _pagina_de_antes(request, exc.errors()):
+            return JSONResponse(status_code=422, content={"detail": PAGINA_DE_ANTES})
         return JSONResponse(status_code=422, content={"detail": [
             {"type": e.get("type"), "loc": ["body"] if e.get("type") == "json_invalid" else list(e.get("loc", ())),
              "msg": _msg_validacao(e)} for e in exc.errors()]})
@@ -197,19 +296,24 @@ def create_app() -> FastAPI:
     @app.exception_handler(correio.EnvioNaoRegistrado)
     def envio_nao_registrado(request: Request, exc: correio.EnvioNaoRegistrado):
         """O e-mail SAIU e o banco nao gravou (A-03, 10/10/2026). Nao e' o 503 acima: "tente novamente"
-        mandaria o segundo e-mail ao orgao. A reserva do envio fica, e repetir da' 409 ate' alguem liberar."""
+        mandaria o segundo e-mail ao orgao. A reserva do envio fica, e repetir da' 409 ate' alguem concluir o registro
+        (`envio_reserva.liberar_manual`) ou, sem o e-mail em `envios`, fizer o que `exc.saida` diz."""
+        depois = f" e, daqui a 15 minutos, {envio_reserva.se_saiu(exc.saida)}" if exc.saida else ""
         return JSONResponse(status_code=500, content={
-            "detail": "O e-mail SAIU, mas o registro no sistema falhou. NÃO envie de novo: confira a caixa de "
-                      f"Enviados do Outlook e avise o administrador. Assunto: {exc.assunto}."})
+            "detail": "O e-mail SAIU, mas o registro no sistema falhou. NÃO envie de novo: "
+                      + ("daqui a 15 minutos, conclua o registro no aviso do envio retido. " if exc.envio_id is not None
+                         else f"confira a caixa de Enviados do Outlook{depois}. ")
+                      + f"Assunto: {exc.assunto}."})
 
     @app.exception_handler(correio.EnvioIncerto)
     def envio_incerto(request: Request, exc: correio.EnvioIncerto):
-        """A conexao caiu no proprio /send (gate Sol S2): nao se sabe se saiu. A reserva fica; liberar so' depois
-        de conferir os Enviados e de passados 15 minutos (envio_reserva.IDADE_MINIMA_LIBERACAO)."""
+        """A conexao caiu no proprio /send (gate Sol S2): nao se sabe se saiu. A reserva fica; liberar (ou fazer o que
+        `exc.saida` diz) so' depois de conferir os Enviados e de passados 15 minutos (envio_reserva.IDADE_MINIMA_LIBERACAO)."""
+        depois = f"; se saiu, {envio_reserva.se_saiu(exc.saida)}" if exc.saida else ""
         return JSONResponse(status_code=500, content={
             "detail": "Não deu para confirmar se o e-mail saiu (a conexão com o Microsoft 365 caiu no envio). NÃO "
-                      "envie de novo agora: confira a caixa de Enviados do Outlook; se não saiu, libere o envio "
-                      "depois de 15 minutos."})
+                      "envie de novo agora: confira a caixa de Enviados do Outlook. Daqui a 15 minutos, libere o "
+                      f"envio se ele não saiu{depois}."})
 
     from app.api_aditivos import router as aditivos_router
     from app.api_admin import router as admin_router

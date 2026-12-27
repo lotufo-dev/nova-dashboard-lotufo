@@ -1,19 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { destinoDoAviso, semObra } from "./Alertas";
-import { api } from "./api";
 import { ROTULO_DA_ACAO, secaoDoAto } from "./filaMedicoes";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
-import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
+import JanelaAnexo, { FilaPorSalvar, type AnexarRef } from "./JanelaAnexo";
+import { useBloco } from "./leituraDaObra";
 import { Link } from "./Link";
+import { ondeIniciar } from "./listaMedicoes";
 import type { EmpresaDoc } from "./matriz";
-import { tituloMedicao, type MedicaoBase } from "./medicao";
+import { diferencaDoAprovado, tituloMedicao, type MedicaoBase } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { PassosBarra } from "./MedicoesPecas";
 import {
-  aguardaPagamento, avisosDaLateral, competenciaEmTrabalho, documentosQueFaltam, idadeDoAviso, PASSOS_MEDICAO, RESPONSAVEL, SELO_DO_NIVEL,
-  tomDaParada, vereditoDaNatureza, type AvisoDaObra, type Cabecalho, type Checklist, type Ficha, type LinhaAndamentoObra,
+  aguardaPagamento, avisosDaLateral, documentosQueFaltam, idadeDoAviso, PASSOS_MEDICAO, RESPONSAVEL, SELO_DO_NIVEL,
+  tomDaParada, vereditoDaNatureza, type AvisoDaObra, type Cabecalho, type Checklist, type Ficha, type LinhaAndamentoObra, type TentarBloco,
 } from "./obraDados";
+import { textoDoTempo } from "./parada";
 import { CabecaCartao, Carregando, Contador, Falha, Parada, Prazo, Selo, Vazio } from "./pecasKit";
 import type { Ir } from "./rota";
 import { seloDoProcesso, type PainelSiga, type ProcessoSiga } from "./siga";
@@ -26,65 +28,51 @@ import { fmtDataPura, fmtMesAno } from "./tempo";
 
 type Props = {
   c: Cabecalho; contratoId: number; podeEditar: boolean; verSiga: boolean; ficha: Ficha | null | undefined;
-  medicoes: Medicao[] | null | undefined; andamento: LinhaAndamentoObra[] | null | undefined; versao: number; aoMudar: () => void; secao?: string; hoje: string; ir: Ir;
+  medicoes: Medicao[] | null | undefined; andamento: LinhaAndamentoObra[] | null | undefined; tentarAndamento: TentarBloco; versao: number; aoMudar: () => void; secao?: string; hoje: string; ir: Ir;
 };
 
 // a medicao que so' espera o pagamento sai do cartao (`aguardaPagamento`): ela esta' na aba Medicoes ("Aguardando
 // pagamento") e no Financeiro; o cartao diz quantas sao e leva a' aba (#1081).
 const ORDEM_QUEM: Record<string, number> = { lotufo: 0, faturamento: 2, orgao: 3 };
-const dias = (n: number) => `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia útil" : "dias úteis"}`;
-
-function useLer<T>(url: string | null, versao: number): { dados: T | null | undefined; recarregar: () => void } {
-  const [dados, setDados] = useState<T | null | undefined>(undefined);
-  const [vez, setVez] = useState(0);
-  useEffect(() => {
-    if (!url) { setDados(null); return; }
-    let vivo = true;
-    api<T>(url).then(d => { if (vivo) setDados(d); }).catch(() => { if (vivo) setDados(null); });
-    return () => { vivo = false; };
-  }, [url, versao, vez]);
-  return { dados, recarregar: () => { setDados(undefined); setVez(v => v + 1); } };
-}
 
 /** "aprovado abaixo do solicitado": o boletim veio menor que o pedido e ninguem aceitou a diferenca. */
 function abaixoDoPedido(m: Medicao | undefined): boolean {
-  return !!m && m.valor_atestado_centavos !== null && m.valor_protocolado_centavos !== null
-    && m.valor_atestado_centavos < m.valor_protocolado_centavos && !m.diferenca_aceita;
+  return !!m && (diferencaDoAprovado(m) ?? 0) < 0 && !m.diferenca_aceita;
 }
 
-function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andamento: dados, aoMudar: recarregar, processos, ir }: Props & { processos: ProcessoSiga[] }) {
+function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andamento: dados, tentarAndamento, processos, ir }: Props & { processos: ProcessoSiga[] }) {
   const porId = new Map((medicoes ?? []).map(m => [m.id, m]));
   const pagamento = (dados ?? []).filter(aguardaPagamento).length;
   const linhas = (dados ?? []).filter(l => !aguardaPagamento(l))
     .sort((a, b) => (ORDEM_QUEM[a.com_quem ?? ""] ?? 9) - (ORDEM_QUEM[b.com_quem ?? ""] ?? 9)
       || (b.parada?.dias_uteis ?? 0) - (a.parada?.dias_uteis ?? 0));
   const ativa = c.status === "ativo" && !c.sem_fluxo_medicao;
-  const comp = competenciaEmTrabalho(new Date().toISOString().slice(0, 10));
-  const semNaCompetencia = ativa && medicoes != null
-    && !medicoes.some(m => m.competencia === comp && m.tipo === "execucao" && m.estado !== "cancelada" && m.estado !== "desistida");
+  const aIniciar = (ativa && ficha?.a_iniciar) || null;
+  const prevista = ficha?.a_iniciar_prevista;
+  const inicio = aIniciar ? ondeIniciar(contratoId, aIniciar, prevista) : null;
   const azul = linhas.findIndex(l => l.com_quem === "lotufo" && l.acao);
   const visiveis = linhas.slice(0, 4);
   const u = ficha?.ultima_medicao;
   let corpo;
-  if (dados === undefined) corpo = <Carregando rotulo="Carregando as medições em andamento…" />;
-  else if (dados === null) corpo = <Falha variante="compacta" aoTentar={recarregar}>Não foi possível ler as medições em andamento.</Falha>;
+  if (dados === undefined || (dados && ficha === undefined)) corpo = <Carregando rotulo="Carregando as medições em andamento…" />;
+  else if (dados === null) corpo = <Falha variante="compacta" aoTentar={tentarAndamento.agora} tentando={tentarAndamento.emCurso}>Não foi possível ler as medições em andamento.</Falha>;
   else if (c.sem_fluxo_medicao) corpo = <Vazio>Esta obra não tem fluxo de medição no cadastro.</Vazio>;
-  else if (!linhas.length && !semNaCompetencia) corpo = <Vazio>{pagamento ? "Nenhuma medição antes do pagamento." : "Nenhuma medição em andamento."}</Vazio>;
+  else if (!linhas.length && !aIniciar) corpo = <Vazio>{pagamento ? "Nenhuma medição antes do pagamento." : "Nenhuma medição em andamento."}</Vazio>;
   else {
     corpo = (
       <>
         <ul className="k-lista">
-          {semNaCompetencia && (
+          {inicio && aIniciar && (
             <li className="k-lista__item">
               <span className="k-lista__textos">
-                <span className="k-lista__titulo">{fmtMesAno(comp)} · não iniciada</span>
-                <span className="k-lista__apoio">competência em trabalho, ainda sem medição</span>
+                <span className="k-lista__titulo">{prevista?.a_mao ? `${prevista.medicao} · ${fmtMesAno(aIniciar)}` : `${fmtMesAno(aIniciar)} · não iniciada`}</span>
+                <span className="k-lista__apoio">{prevista ? "competência em trabalho, medição prevista" : "competência em trabalho, ainda sem medição"}</span>
               </span>
               {podeEditar && (
                 <span className="k-lista__acao">
                   <Link className={`k-botao ${azul < 0 ? "k-botao--cheio" : "k-botao--contorno"} k-botao--pequeno`}
-                    para={{ tela: "nova-medicao", obra: contratoId }} ir={ir}>
-                    <IconeKit nome="somar" className="k-icone--16" />Iniciar medição
+                    para={inicio.para} busca={inicio.busca} ir={ir}>
+                    {!prevista?.a_mao && <IconeKit nome="somar" className="k-icone--16" />}{inicio.ato}
                   </Link>
                 </span>
               )}
@@ -103,7 +91,7 @@ function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andam
                   <span className="k-texto k-num">{brl(l.valor_centavos)}</span>
                   <PassosBarra nome={PASSOS_MEDICAO[n - 1] ?? l.passo.nome} passo={n - 1} total={5} />
                   <Parada tom={tom}
-                    dias={l.parada?.dias_uteis == null ? "Sem data da última movimentação" : l.parada.hoje ? "Movimentada hoje" : `Sem movimentação há ${dias(l.parada.dias_uteis)}`}
+                    dias={l.parada?.dias_uteis == null ? "Sem data da última movimentação" : l.parada.hoje ? "Movimentada hoje" : `Sem movimentação há ${textoDoTempo(l.parada)}`}
                     apoio={l.com_quem ? `Responsável: ${RESPONSAVEL[l.com_quem]}` : undefined} />
                   {abaixoDoPedido(m) && (
                     <span className="k-pilha k-pilha--linha k-pilha--1"><Selo tom="alerta" pequeno className="ob-selo--quebra">aprovado abaixo do solicitado</Selo></span>
@@ -180,7 +168,7 @@ function LinhaAviso({ a, hoje, ir }: { a: AvisoDaObra; hoje: string; ir: Ir }) {
 }
 
 function Avisos({ contratoId, versao, hoje, ir }: Pick<Props, "contratoId" | "versao" | "hoje" | "ir">) {
-  const { dados, recarregar } = useLer<{ avisos: AvisoDaObra[] }>("/api/inicio", versao);
+  const { dados, tentar } = useBloco<{ avisos: AvisoDaObra[] }>(`/api/inicio?contrato_id=${contratoId}`, versao);
   const [todos, setTodos] = useState(false);
   const { nossos, doOrgao } = avisosDaLateral(dados?.avisos ?? [], contratoId);
   const n = nossos.length + doOrgao.length;
@@ -188,7 +176,7 @@ function Avisos({ contratoId, versao, hoje, ir }: Pick<Props, "contratoId" | "ve
   const vNossos = nossos.slice(0, corte), vOrgao = doOrgao.slice(0, Math.max(0, corte - vNossos.length));
   let corpo;
   if (dados === undefined) corpo = <Carregando rotulo="Carregando os avisos…" />;
-  else if (dados === null) corpo = <Falha variante="compacta" aoTentar={recarregar}>Não foi possível verificar os avisos.</Falha>;
+  else if (dados === null) corpo = <Falha variante="compacta" aoTentar={tentar.agora} tentando={tentar.emCurso}>Não foi possível verificar os avisos.</Falha>;
   else if (!n) corpo = <Vazio>Nenhum aviso.</Vazio>;
   else {
     corpo = (
@@ -218,31 +206,37 @@ function Avisos({ contratoId, versao, hoje, ir }: Pick<Props, "contratoId" | "ve
 }
 
 function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick<Props, "contratoId" | "podeEditar" | "versao" | "aoMudar" | "secao" | "ir">) {
-  const med = useLer<Checklist>(`/api/contratos/${contratoId}/checklist-protocolo`, versao);
-  const rea = useLer<Checklist>(`/api/contratos/${contratoId}/checklist-protocolo?natureza=reajuste`, versao);
-  const painel = useLer<{ empresas: EmpresaDoc[] }>(podeEditar ? "/api/documentos" : null, versao);
+  const med = useBloco<Checklist>(`/api/contratos/${contratoId}/checklist-protocolo`, versao);
+  const rea = useBloco<Checklist>(`/api/contratos/${contratoId}/checklist-protocolo?natureza=reajuste`, versao);
+  const painel = useBloco<{ empresas: EmpresaDoc[] }>(podeEditar ? "/api/documentos" : null, versao);
   const anexar = useRef<AnexarRef>(null);
-  const [aviso, setAviso] = useState("");
+  const [naFila, setNaFila] = useState(0);
   const faltam = documentosQueFaltam(med.dados ?? null, rea.dados ?? null);
   const ids = new Set([...(med.dados?.itens ?? []), ...(rea.dados?.itens ?? [])].map(i => i.entidade_id));
-  const empresas = (painel.dados?.empresas ?? []).filter(e => ids.has(e.entidade_id));
-  const naturezas: [string, Checklist | null | undefined][] = [["Medição", med.dados], ["Reajuste", rea.dados]];
+  // a releitura que falha nao leva a janela do anexo junto, com os arquivos por salvar: valem as empresas da ultima leitura
+  const conhecidas = useRef<EmpresaDoc[]>([]);
+  if (painel.dados && ids.size) conhecidas.current = painel.dados.empresas.filter(e => ids.has(e.entidade_id));
+  const empresas = conhecidas.current;
+  const naturezas = [["Medição", med], ["Reajuste", rea]] as const;
   let corpo;
   if (med.dados === undefined || rea.dados === undefined) corpo = <Carregando rotulo="Verificando os documentos…" />;
   else if (med.dados === null && rea.dados === null) {
-    corpo = <Falha variante="compacta" aoTentar={() => { med.recarregar(); rea.recarregar(); }}>Não foi possível ler os documentos.</Falha>;
+    corpo = <Falha variante="compacta" aoTentar={med.tentar.agora} tentando={med.tentar.emCurso || rea.tentar.emCurso}>Não foi possível ler os documentos.</Falha>;
   } else {
     corpo = (
       <div className="k-pilha k-pilha--4">
-        {aviso && <div className="k-aviso k-aviso--bom k-aviso--linha" role="status"><IconeKit nome="feito" className="k-aviso__icone" /><p className="k-aviso__texto">{aviso}</p></div>}
+        {podeEditar && painel.dados === null && faltam.length > 0 && (
+          <Falha variante="compacta" aoTentar={painel.tentar.agora} tentando={painel.tentar.emCurso}>Não foi possível preparar o Anexar.</Falha>
+        )}
         <dl className="k-pares k-pares--linha">
-          {naturezas.map(([nome, ch]) => {
-            const v = vereditoDaNatureza(ch ?? null);
+          {naturezas.map(([nome, bloco]) => {
+            const v = vereditoDaNatureza(bloco.dados ?? null);
             return (
               <div className="k-pares__par" key={nome}>
                 <dt className="k-pares__rotulo k-texto--forte">{nome}</dt>
                 <dd className="k-pares__valor">
-                  {!v ? <span className="k-vazio-valor">—</span>
+                  {/* sem a leitura, um traco pareceria "nada falta" */}
+                  {!v ? <Falha variante="compacta" aoTentar={bloco.tentar.agora} tentando={bloco.tentar.emCurso}>Não foi possível ler.</Falha>
                     : v.tom === "neutro" ? <span className="k-texto k-texto--pequeno k-texto-fraco">Sem exigência cadastrada</span>
                       : <Selo tom={v.tom} pequeno>{v.texto}</Selo>}
                 </dd>
@@ -277,14 +271,17 @@ function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick
     );
   }
   return (
-    <section className={`k-cartao ob-ancora${secao === "documentos" ? " ob-realce" : ""}`} id="documentos" aria-labelledby="ob-t-doc">
+    <section className={`k-cartao${secao === "documentos" ? " ob-realce" : ""}`} id="documentos" aria-labelledby="ob-t-doc">
       <CabecaCartao id="ob-t-doc" titulo="Documentos para protocolar" />
-      {corpo}
+      <div className="k-pilha k-pilha--4">
+        <FilaPorSalvar n={naFila} aoReabrir={() => anexar.current?.escolher()} />
+        {corpo}
+      </div>
       <div className="k-cartao__pe"><Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "contrato" }} secao="exigencias" ir={ir}>Ver exigências do órgão ›</Link></div>
       {podeEditar && empresas.length > 0 && (
         <JanelaAnexo ref={anexar} empresas={empresas}
-          aoGravar={async () => { med.recarregar(); rea.recarregar(); aoMudar(); }}
-          anunciar={setAviso} />
+          aoGravar={async () => aoMudar()}
+          aoFicarNaFila={setNaFila} />
       )}
     </section>
   );
@@ -326,14 +323,19 @@ function ProcessosNoSiga({ contratoId, processos, ir }: { contratoId: number; pr
 
 export default function ObraLado(props: Props) {
   const { contratoId, verSiga, versao } = props;
-  const siga = useLer<PainelSiga>(verSiga ? "/api/siga" : null, versao);
+  const siga = useBloco<Pick<PainelSiga, "lido_em" | "processos">>(verSiga ? `/api/siga?obra=${contratoId}` : null, versao);
   const processos = (siga.dados?.processos ?? []).filter(p => p.contrato_id === contratoId && !p.encerrado);
   return (
     <aside className="k-grade__lado k-pilha k-pilha--6" aria-label="Pendências da obra">
       <MedicoesEmAndamento {...props} processos={processos} />
       <Avisos contratoId={contratoId} versao={versao} hoje={props.hoje} ir={props.ir} />
       <Documentos {...props} />
-      <ProcessosNoSiga contratoId={contratoId} processos={processos} ir={props.ir} />
+      {verSiga && siga.dados === null ? (
+        <section className="k-cartao" aria-labelledby="ob-t-siga">
+          <CabecaCartao id="ob-t-siga" titulo="Processos no SIGA" />
+          <Falha variante="compacta" aoTentar={siga.tentar.agora} tentando={siga.tentar.emCurso}>Não foi possível ler os processos do SIGA.</Falha>
+        </section>
+      ) : <ProcessosNoSiga contratoId={contratoId} processos={processos} ir={props.ir} />}
     </aside>
   );
 }

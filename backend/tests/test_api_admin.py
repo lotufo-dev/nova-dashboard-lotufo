@@ -127,6 +127,67 @@ def test_auditoria_traz_a_obra_da_medicao_e_do_protocolo(client_admin):
     assert por_acao["auth.login"]["contrato_id"] is None
 
 
+def test_auditoria_diz_o_nome_do_objeto_e_nao_o_id_do_banco(client_admin):
+    """Administracao > Auditoria: a pessoa, a nota pelo numero dela, a medicao com a obra. O id do banco nao diz nada a
+    ninguem, e parece numero de nota ou de medicao."""
+    from app import auditoria
+    from tests.conftest import novo_contrato
+    cid = novo_contrato({"orgao": "SINFRA", "numero_instrumento": "IC 1/2026", "objeto": "Obra",
+                         "valor_original": "100.000,00"})
+    mid = client_admin.post(f"/api/contratos/{cid}/medicoes",
+                            json={"numero": 8, "tipo": "execucao", "competencia": "2026-07"}).json()["id"]
+    maria = client_admin.post("/api/admin/usuarios", json={"nome": "Maria Exemplo", "email": "maria@exemplo.com.br",
+                                                           "senha": "senha-forte-123", "perfil": "diretoria"}).json()["id"]
+    conn = db.get_conn()
+    with db.mutacao(conn):
+        nota = conn.execute("INSERT INTO notas_fiscais (coligada, numero, numero_int, emissao, valor_centavos, origem) "
+                            "VALUES (1, '000000153', 153, '2026-07-10', 100, 'pdf')").lastrowid
+        conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem) VALUES (?,?,100,'manual')", (mid, nota))
+        pid = conn.execute("INSERT INTO protocolos (contrato_id, etapa, natureza, usuario_id) VALUES (?,?,?,1)",
+                           (cid, "unico", "execucao")).lastrowid
+        conn.execute("INSERT INTO protocolo_medicoes (protocolo_id, medicao_id) VALUES (?,?)", (pid, mid))
+        for acao, entidade, eid in (("nota.confirmacao", "nota_fiscal", nota), ("medicao.valor_atestado", "medicao", mid),
+                                    ("protocolo.criar", "protocolo", pid), ("contrato.atualizar", "contrato", cid),
+                                    ("medicao.remover_teste", "medicao", 99999), ("cadastro.geral", "cadastro_geral", "sessao_analise")):
+            auditoria.registrar(conn, None, acao, entidade, eid)
+    conn.close()
+    por_acao = {e["acao"]: e["objeto"] for e in client_admin.get("/api/admin/auditoria").json()["eventos"]}
+    assert por_acao["usuario.criar"] == "Maria Exemplo" and maria
+    assert por_acao["nota.confirmacao"] == "Nota 153 · IC 1/2026"
+    assert por_acao["medicao.valor_atestado"] == "8ª Medição · IC 1/2026"
+    assert por_acao["protocolo.criar"] == "Protocolo: 8ª Medição · IC 1/2026"
+    assert por_acao["contrato.atualizar"] == "IC 1/2026"
+    # o que sumiu, e o que nao tem nome, vai nulo: a tela diz so' o tipo
+    assert por_acao["medicao.remover_teste"] is None and por_acao["cadastro.geral"] is None
+    assert por_acao["auth.login"] is None
+
+
+def test_auditoria_sabe_nomear_cada_objeto_no_banco_de_verdade(client_admin):
+    """As consultas dos nomes rodam contra o esquema atual: coluna que mudar de nome quebra aqui, e nao na tela."""
+    from app import auditoria, auditoria_objeto
+    conn = db.get_conn()
+    with db.mutacao(conn):
+        for entidade in (*auditoria_objeto._NOMES, "medicao", "boletim", "espelho", "protocolo", "licitacao"):
+            auditoria.registrar(conn, None, "teste.objeto", entidade, 1)
+    conn.close()
+    r = client_admin.get("/api/admin/auditoria", params={"acao": "teste.objeto"})
+    assert r.status_code == 200 and len(r.json()["eventos"]) == len(auditoria_objeto._NOMES) + 5
+
+
+def test_auditoria_so_diz_a_licitacao_a_quem_ve_licitacoes(client_admin, monkeypatch):
+    from app import auditoria, permissoes
+    conn = db.get_conn()
+    with db.mutacao(conn):
+        lid = conn.execute("INSERT INTO lic_certames (chave, resumo, dados) VALUES ('c1', 'a1b2c3d4', "
+                           "'{\"sigla_orgao\": \"PME\", \"edital\": \"CE 001/2026\"}')").lastrowid
+        auditoria.registrar(conn, None, "licitacoes.favorita", "licitacao", lid)
+    conn.close()
+    nome = lambda: client_admin.get("/api/admin/auditoria", params={"acao": "licitacoes.favorita"}).json()["eventos"][0]["objeto"]
+    assert nome() == "PME · CE 001/2026"
+    monkeypatch.setitem(permissoes.PERFIS, "admin", permissoes.PERFIS["admin"] - {"ver_licitacoes"})
+    assert nome() is None
+
+
 def test_saude_traz_a_ultima_leitura_os_processos_e_o_atraso_do_monitor_do_siga(client_admin, monkeypatch):
     # issue #330: sem leitura, nulo; com leitura, o instante (UTC, com fuso explicito), a contagem e se esta' atrasado
     from app import tempo

@@ -1,10 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PassoNotas, type MetadeNotas } from "./PassoNotas";
+import { ApiErro } from "./api";
+import { PassoNotas, RespostasDoFaturamento, type MetadeNotas } from "./PassoNotas";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
-const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
 
 const execucao = { id: 1, numero: 27, tipo: "execucao", competencia: "2026-08", estado: "espelho_enviado" } as any;
 const reajuste = { ...execucao, id: 2, tipo: "reajuste" };
@@ -31,12 +33,12 @@ const passo = (props: Partial<Parameters<typeof PassoNotas>[0]> = {}) => render(
   </ProvedorMensagens>);
 
 describe("PassoNotas", () => {
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
 
   it("no par: “Notas fiscais” com o selo somado nas metades e uma tabela por metade, com o título dela", async () => {
     servidor();
     passo();
-    expect(screen.getByRole("heading", { level: 3, name: "Notas fiscais" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 3, name: "Notas fiscais" })).toBeTruthy();
     const selo = await screen.findByText("1 de 3");
     expect(selo.className).toContain("k-selo--alerta");
     for (const rotulo of ["Execução · 27ª Medição", "Reajuste da 27ª Medição"]) {
@@ -62,6 +64,19 @@ describe("PassoNotas", () => {
     expect(screen.getAllByRole("table")).toHaveLength(2);
     expect(screen.queryByRole("button")).toBeNull();
     expect(document.querySelector(".k-soltar")).toBeNull();
+  });
+
+  it("a diretoria lê o responsável da mesma leitura do alto da página: a Lotufo com a nota por validar, o faturamento quando ela foi pedida de novo", async () => {
+    servidor();
+    const lendo = (x: typeof PAR[number], i: number) => ({ ...x, medicao: { ...x.medicao, notas_a_validar: i }, podeEditar: false, podeEditarFrc: false });
+    const { unmount } = passo({ metades: PAR.map(lendo), comALotufo: true });
+    expect(screen.getByText("Responsável: Lotufo")).toBeTruthy();
+    expect(screen.queryByText("Responsável: faturamento")).toBeNull();
+    await screen.findByText("1 de 3");
+    unmount();
+    passo({ metades: PAR.map(lendo) });
+    expect(screen.getByText("Responsável: faturamento")).toBeTruthy();
+    await screen.findByText("1 de 3");
   });
 
   it("parado há 7 dias úteis ou mais, a área de soltar chama a atenção; com 6, não", async () => {
@@ -110,6 +125,20 @@ describe("PassoNotas", () => {
     await screen.findByText("1 de 3");
     // feito nao chama atencao, mesmo parado
     expect(document.querySelector('.k-soltar[data-estado="passar"]')).toBeNull();
+  });
+
+  it("no par, com o passo feito, a área de envio volta quando uma das metades pede o PDF de novo", async () => {
+    const completa = (id: number, extra = {}) => ({ esperadas: [esperada("a", id)], notas: [nota(id)], faltam: 0, pode_declarar: false, ...extra });
+    let pede = false;
+    api.mockImplementation(async (url: string) => (url.endsWith("/frc") ? SEM_CONSORCIO
+      : url === "/api/medicoes/1/notas" ? completa(5, { anexar_de_novo: pede }) : completa(6)));
+    const { unmount } = passo({ feito: true });
+    await screen.findByText("2 de 2");
+    expect(document.querySelector(".k-soltar")).toBeNull();
+    unmount();
+    pede = true;
+    passo({ feito: true });
+    await waitFor(() => expect(document.querySelectorAll(".k-soltar")).toHaveLength(1));
   });
 
   it("em consórcio: “Valores integrais do consórcio”, a marca da FRC e a fatura da metade, sem segunda área de soltar", async () => {
@@ -163,6 +192,49 @@ describe("PassoNotas", () => {
     await waitFor(() => expect(aoMudarFrc).toHaveBeenCalledTimes(1));
   });
 
+  it("a FRC recusada ao baixar: a tabela das notas relê, e a fatura fica na tela com o motivo da recusa", async () => {
+    const MOTIVO = "As notas mudaram depois desta FRC: gere de novo antes de baixar.";
+    servidor({ disponivel: true, consorcio: "Consórcio Alfa-Beta", motivo: null, itens: [], nao_lidas: [], sobras: [], bloqueio: null, sugerido: 22,
+      assinada: false, frc: { numero: 22, data_geracao: "2026-10-09", gerada_em: "", gerada_por: null, bruto_centavos: 1, liquido_centavos: 1, desatualizada: false } });
+    baixarArquivo.mockRejectedValue(new ApiErro(409, MOTIVO));
+    // como a pagina da medicao: a FRC que muda troca a versao das notas
+    function Pagina() {
+      const [versao, setVersao] = useState(0);
+      return <PassoNotas metades={[metade(execucao, "Execução · 27ª Medição")]} versaoNotas={versao} versaoFrc={0} aoMudarNotas={() => {}}
+        aoMudarFrc={() => setVersao(v => v + 1)} />;
+    }
+    render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+    const pdf = await screen.findByRole("link", { name: "Baixar PDF" });
+    const fatura = screen.getByRole("region", { name: "Fatura do consórcio" });
+    const leituras = () => api.mock.calls.filter(c => c[0] === "/api/medicoes/1/notas").length;
+    const antes = leituras();
+    fireEvent.click(pdf);
+    await waitFor(() => expect(leituras()).toBe(antes + 1));
+    expect((await screen.findByRole("alert")).textContent).toContain(MOTIVO);
+    expect(screen.getByRole("region", { name: "Fatura do consórcio" })).toBe(fatura);     // a mesma, nao outra no lugar
+  });
+
+  it("no par, a FRC gerada numa metade relê a da outra: o número sugerido anda junto", async () => {
+    let ultima = 21;
+    const frc = () => ({ disponivel: true, consorcio: "Consórcio Alfa-Beta", motivo: null, itens: [], nao_lidas: [], sobras: [], bloqueio: null,
+      sugerido: ultima + 1, assinada: false, frc: null });
+    api.mockImplementation(async (url: string, opts?: { method?: string }) => {
+      if (opts?.method === "POST") { ultima += 1; return { ...frc(), sugerido: 22, frc: { numero: 22, data_geracao: "2026-10-09", gerada_em: "", gerada_por: null,
+        bruto_centavos: 1, liquido_centavos: 1, desatualizada: false } }; }
+      return url.endsWith("/frc") ? frc() : NOTAS[url];
+    });
+    function Pagina() {
+      const [versao, setVersao] = useState(0);
+      return <PassoNotas metades={PAR} versaoNotas={versao} versaoFrc={0} aoMudarNotas={() => {}} aoMudarFrc={() => setVersao(v => v + 1)} />;
+    }
+    render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+    const numeros = () => screen.getAllByLabelText("Número da FRC").map(c => (c as HTMLInputElement).value);
+    await waitFor(() => expect(numeros()).toEqual(["22", "22"]));
+    fireEvent.click(screen.getAllByRole("button", { name: "Gerar a FRC" })[0]);
+    await screen.findByText("FRC nº 22 gerada.");
+    await waitFor(() => expect(numeros()[1]).toBe("23"));
+  });
+
   // #996: a resposta do faturamento ao e-mail do espelho aparece no passo Notas, com a nota que ela trouxe
   it("a resposta do faturamento: remetente, “resposta ao espelho”, trecho e a nota lida do PDF (nº, data, valor) ou o motivo", async () => {
     const resposta = { id: 9, medicao_id: 1, remetente: "faturamento@exemplo.com.br", remetente_nome: "Faturamento",
@@ -184,7 +256,55 @@ describe("PassoNotas", () => {
     expect(lista.textContent).not.toContain("Em análise.");
     expect(lista.textContent?.replace(/\s/g, " ")).toContain("Nota nº 2285 · 14/09/2026 · R$ 1.000,00");
     expect(lista.textContent).toContain("o PDF não tem texto");
-    expect(within(lista).getAllByRole("link", { name: "Baixar" })[0].getAttribute("href")).toBe("/api/medicoes/1/documentos/3");
+    const [nota] = within(lista).getAllByRole("link", { name: "Baixar" });
+    expect(nota.getAttribute("href")).toBe("/api/medicoes/1/documentos/3");
+    baixarArquivo.mockResolvedValueOnce("NFS 2285.pdf");
+    fireEvent.click(nota);
+    expect(nota.textContent).toBe("Baixando…");
+    expect(await screen.findByText("Baixado: NFS 2285.pdf")).toBeTruthy();
+  });
+
+  // a resposta do faturamento fica acima das notas: chegando depois, empurrava a tabela e a area de envio (ate' 358 px)
+  it("as notas e a área de envio aparecem junto com a resposta do faturamento, com as três leituras pedidas de uma vez", async () => {
+    let chegar = (_: unknown) => {};
+    api.mockImplementation(async (url: string) => url.endsWith("/respostas-orgao") ? new Promise(r => { chegar = r; })
+      : url.endsWith("/frc") ? SEM_CONSORCIO : NOTAS[url]);
+    passo({ metades: [metade(execucao, "Execução · 27ª Medição")] });
+    expect(api.mock.calls.map(c => c[0]).sort()).toEqual(["/api/medicoes/1/frc", "/api/medicoes/1/notas", "/api/medicoes/1/respostas-orgao"]);
+    await new Promise(r => setTimeout(r, 30));
+    expect(screen.queryByRole("heading", { name: "Notas fiscais" })).toBeNull();
+    chegar([]);
+    expect(await screen.findByRole("heading", { name: "Notas fiscais" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Notas esperadas: Execução · 27ª Medição" })).toBeTruthy();
+    expect(document.querySelectorAll(".k-soltar")).toHaveLength(1);
+  });
+
+  // o foco vai a' secao uma vez, assim que ela existe (useRolarAteSecao): dentro do bloco escondido, o navegador nao o aceitava
+  it("a seção #notas está à vista desde o primeiro desenho, para o link direto pôr o foco nela", async () => {
+    servidor();
+    passo();
+    const secao = document.getElementById("notas")!;
+    expect(secao.closest("[hidden]")).toBeNull();
+    expect(secao.textContent).toContain("Carregando as notas…");
+    await screen.findByText("1 de 3");
+    expect(document.getElementById("notas")).toBe(secao);
+    expect(secao.contains(screen.getByRole("heading", { name: "Notas fiscais" }))).toBe(true);
+  });
+
+  it("a resposta que demora segura as notas no máximo meio segundo; a que falha, nem isso", async () => {
+    api.mockImplementation(async (url: string) => url.endsWith("/respostas-orgao") ? new Promise(() => {})
+      : url.endsWith("/frc") ? SEM_CONSORCIO : NOTAS[url]);
+    const { unmount } = passo();
+    const antes = performance.now();
+    expect(await screen.findByRole("heading", { name: "Notas fiscais" }, { timeout: 2000 })).toBeTruthy();
+    expect(performance.now() - antes).toBeGreaterThan(400);
+    unmount();
+    api.mockImplementation(async (url: string) => {
+      if (url.endsWith("/respostas-orgao")) throw new Error("fora do ar");
+      return url.endsWith("/frc") ? SEM_CONSORCIO : NOTAS[url];
+    });
+    passo();
+    expect(await screen.findByRole("heading", { name: "Notas fiscais" }, { timeout: 400 })).toBeTruthy();
   });
 
   it("sem resposta do faturamento, o bloco não aparece", async () => {
@@ -209,7 +329,7 @@ describe("PassoNotas: o Validar no par", () => {
     passo({ metades });
   }
   const validarNoBloco = async (rotulo: string) =>
-    fireEvent.click(await within(screen.getByRole("region", { name: rotulo })).findByRole("button", { name: "Validar" }));
+    fireEvent.click(await within(await screen.findByRole("region", { name: rotulo })).findByRole("button", { name: "Validar" }));
 
   it("a nota do reajuste ainda espera: a mensagem diz o que falta, no lugar do Envio da nota", async () => {
     validarExecucao([metade({ ...execucao, estado: "nota_emitida", notas_a_validar: 1 }, "Execução · 27ª Medição"),
@@ -224,5 +344,29 @@ describe("PassoNotas: o Validar no par", () => {
       metade({ ...reajuste, estado: "nota_emitida", notas_a_validar: 0 }, "Reajuste da 27ª Medição")]);
     await validarNoBloco("Execução · 27ª Medição");
     expect(await screen.findByText("A medição segue para o Envio da nota.")).toBeTruthy();
+  });
+});
+
+describe("Resposta do faturamento no par", () => {
+  afterEach(() => { cleanup(); api.mockReset(); });
+
+  it("a resposta ao espelho só do reajuste aparece; a do e-mail que levou os dois, uma vez", async () => {
+    const r = (id: number, trecho: string) => ({ id, medicao_id: 1, remetente: "faturamento@exemplo.com.br", remetente_nome: "Faturamento",
+      recebida_em: `2026-09-1${id}T13:00:00Z`, assunto: "RES: espelho", trecho, envio_tipo: "espelho", anexos: [], notas: [] });
+    api.mockImplementation(async (url: string) => url.endsWith("/frc") ? SEM_CONSORCIO : NOTAS[url]
+      ?? (url === "/api/medicoes/1/respostas-orgao" ? [r(1, "Nota da medição.")] : url === "/api/medicoes/2/respostas-orgao" ? [r(2, "Nota do reajuste."), r(1, "Nota da medição.")] : []));
+    passo();        // o passo do par, e não o bloco com a lista já pronta
+    const lista = await screen.findByRole("list", { name: "Resposta do faturamento" });
+    expect(within(lista).getAllByRole("listitem").map(x => /Nota d[ao] [^.]+\./.exec(x.textContent!)![0])).toEqual(["Nota do reajuste.", "Nota da medição."]);
+  });
+
+  it("a leitura que falha diz a falha, em vez de sumir com o bloco; Tentar novamente a traz", async () => {
+    let caido = true;
+    api.mockImplementation(async () => { if (caido) throw new Error("fora do ar"); return []; });
+    render(<RespostasDoFaturamento medicaoIds={[1]} />);
+    expect(await screen.findByText("Não foi possível ler a resposta do faturamento.")).toBeTruthy();
+    caido = false;
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect(screen.queryByText("Não foi possível ler a resposta do faturamento.")).toBeNull());
   });
 });

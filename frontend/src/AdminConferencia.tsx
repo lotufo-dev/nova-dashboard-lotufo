@@ -5,7 +5,7 @@ import {
   type BaixadaMenor, type Conferencia, type Detectada, type DivergenciaConf, type GrupoConf, type MedicaoSemNota,
   type NotaSemMedicao, type RecebidaSemBaixa, type VinculoDesfeito,
 } from "./administracao";
-import { FalhaDaAba, Fraco, LinhasEsqueleto, MedicaoLink, ObraCelula, RodapeTabela, SeloP, Sub, Traco } from "./adminPecas";
+import { CarregarMais, FalhaDaAba, Fraco, LinhasEsqueleto, MedicaoLink, ObraCelula, RodapeTabela, SeloP, Sub, Traco } from "./adminPecas";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
@@ -77,7 +77,7 @@ function Celulas({ g, r, ir, hoje }: { g: GrupoConf; r: unknown; ir: Ir; hoje: s
     case "diverg": {
       const x = r as DivergenciaConf;
       return [<ObraCelula o={x} ir={ir} />, <MedicaoLink contrato={x.contrato_id} medicao={x.medicao_id} secao={SECAO_NOTAS} ir={ir}>{x.titulo}</MedicaoLink>,
-              fmtCompetencia(x.competencia), brl(x.valor_centavos), brl(x.alocado_centavos),
+              fmtCompetencia(x.competencia), x.na_cota ? <>{brl(x.valor_centavos)}<Sub>na participação da Lotufo</Sub></> : brl(x.valor_centavos), brl(x.alocado_centavos),
               <span className="k-num k-num--negativo">{brl(x.alocado_centavos - x.valor_centavos)}</span>];
     }
     case "vinculos": {
@@ -131,7 +131,8 @@ export default function AdminConferencia({ c, erro, lendo, recarregar, busca, ir
   const [carregandoMais, setCarregandoMais] = useState(false);
   const [arquivar, setArquivar] = useState(false);
   const [arquivando, setArquivando] = useState(false);
-  const [erroAcao, setErroAcao] = useState("");
+  const [erroMais, setErroMais] = useState("");
+  const [erroArquivar, setErroArquivar] = useState("");
 
   if (erro && !c) return <FalhaDaAba nome="a Conferência com o RM" erro={erro} aoTentar={() => void recarregar()} tentando={lendo} />;
   if (!c) {
@@ -170,7 +171,7 @@ export default function AdminConferencia({ c, erro, lendo, recarregar, busca, ir
   async function carregarAnteriores() {
     const ultimaLinha = [...c!.alocacoes_desfeitas, ...anteriores].at(-1);
     if (!ultimaLinha) return;
-    setCarregandoMais(true); setErroAcao("");
+    setCarregandoMais(true); setErroMais("");
     try {
       const r = await api<{ alocacoes_desfeitas: DesfeitaDoRm[]; ha_mais: { alocacoes_desfeitas: boolean } }>(
         `/api/rm/reconciliacao?desfeitas_apos=${ultimaLinha.id}&desfeitas_desde=${c!.desfeitas_desde}`);
@@ -180,18 +181,18 @@ export default function AdminConferencia({ c, erro, lendo, recarregar, busca, ir
       }));
       setAnteriores(a => [...a, ...novas.filter(x => !a.some(y => y.id === x.id))]);
       setHaMaisAnteriores(r.ha_mais.alocacoes_desfeitas);
-    } catch (e) { setErroAcao(mensagemDeErro(e)); } finally { setCarregandoMais(false); }
+    } catch (e) { setErroMais(mensagemDeErro(e)); } finally { setCarregandoMais(false); }
   }
 
   async function confirmarArquivar() {
-    setArquivando(true); setErroAcao("");
+    setArquivando(true); setErroArquivar("");
     try {
       await api("/api/admin/fila-antiga/arquivar", { method: "POST" });
       setArquivar(false);
       trocarBusca({ grupo: null });
       mostrar({ titulo: "Fila antiga arquivada.", texto: "O grupo Detectadas a conferir deixou de aparecer. O registro está na Auditoria." });
       void recarregar();
-    } catch (e) { setErroAcao(mensagemDeErro(e)); setArquivar(false); } finally { setArquivando(false); }
+    } catch (e) { setErroArquivar(mensagemDeErro(e)); } finally { setArquivando(false); }
   }
 
   const soma = (l: unknown[], f: (r: never) => number) => l.reduce<number>((s, r) => s + f(r as never), 0);
@@ -201,12 +202,11 @@ export default function AdminConferencia({ c, erro, lendo, recarregar, busca, ir
     if (g === "vinculos") {
       const haMais = haMaisAnteriores ?? c.ha_mais.alocacoes_desfeitas;
       rodape = <RodapeTabela esquerda={<>Mostrando os últimos 30 dias · <strong>{linhas.length}</strong> {linhas.length === 1 ? "vínculo" : "vínculos"}</>}
-        botoes={haMais ? <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-busy={carregandoMais || undefined}
-          onClick={() => { if (!carregandoMais) void carregarAnteriores(); }}>Carregar mais</button> : undefined} />;
+        botoes={haMais ? <CarregarMais carregando={carregandoMais} aoCarregar={() => void carregarAnteriores()} /> : undefined} falha={erroMais} />;
     } else if (g === "detectadas") {
       rodape = <RodapeTabela esquerda={mostrando} botoes={<>
         {!maisDetectadas && linhas.length > DETECTADAS_POR_VEZ && <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setMaisDetectadas(true)}>Carregar mais</button>}
-        <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setArquivar(true)}>Arquivar a fila antiga</button></>} />;
+        <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => { setErroArquivar(""); setArquivar(true); }}>Arquivar a fila antiga</button></>} />;
     } else if (g === "recebidas") {
       rodape = <RodapeTabela esquerda={<><strong>{linhas.length}</strong> {linhas.length === 1 ? "nota" : "notas"} · <strong>{brl(soma(linhas, (r: RecebidaSemBaixa) => r.falta_centavos))}</strong> em aberto no RM · da mais antiga para a mais nova</>}
         direita="A medição abre na seção Pagamento." />;
@@ -296,18 +296,18 @@ export default function AdminConferencia({ c, erro, lendo, recarregar, busca, ir
             </div>
           </div>
           {!zerada && <div className="k-cartao__linha k-filtros__resumo"><span><strong className="k-texto--forte">{info.nome}</strong> · {info.desc}</span></div>}
-          {erroAcao && <div className="k-cartao__linha"><Aviso tom="ruim" linha papel="alert">{erroAcao}</Aviso></div>}
         </div>
         {corpo}
         {rodape}
       </section>
       {arquivar && (
-        <Janela titulo="Arquivar a fila antiga?" largura="media" aoFechar={() => setArquivar(false)}
-          pe={<><button type="button" className="k-botao k-botao--contorno" onClick={() => setArquivar(false)}>Cancelar</button>
+        <Janela titulo="Arquivar a fila antiga?" largura="media" presa={arquivando} aoFechar={() => setArquivar(false)}
+          pe={<><button type="button" className="k-botao k-botao--contorno" disabled={arquivando} onClick={() => setArquivar(false)}>Cancelar</button>
             <button type="button" className="k-botao k-botao--cheio" aria-busy={arquivando || undefined}
               onClick={() => { if (!arquivando) void confirmarArquivar(); }}>{arquivando ? "Arquivando…" : "Arquivar a fila"}</button></>}>
           <p className="k-texto">{`As ${c.fila_antiga.detectadas.length} medições detectadas${c.fila_antiga.notas ? ` e as ${c.fila_antiga.notas} notas sugeridas` : ""} pela fila antiga vão para o arquivo. Nenhuma medição nem nota é alterada.`}</p>
           <Aviso tom="info" linha>O grupo Detectadas a conferir deixa de aparecer, e o arquivamento fica registrado na Auditoria.</Aviso>
+          {erroArquivar && <Aviso tom="ruim" linha papel="alert">{erroArquivar}</Aviso>}
         </Janela>
       )}
     </div>

@@ -1,10 +1,12 @@
-import { Fragment, useId, useState, type ReactNode } from "react";
+import { Fragment, useId, useRef, useState, type ReactNode } from "react";
 import { diaCurto, diaHora, filtrarEnvios, textoDaObra, type Envio, type FiltroEnvios, type RespostaEnvios } from "./administracao";
 import { FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, SeloP, Sub, Traco, useLeitura } from "./adminPecas";
 import { fmtTamanho } from "./formato";
+import { guardandoOFoco } from "./foco";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { Falha, Janela, Pares } from "./pecasKit";
+import { usePresoNaTela } from "./pecasKitCampos";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 
 // Administracao > Envios (prototipo aprovado de 03/12/2026): tudo o que saiu em nome da empresa, pelo sistema ou
@@ -15,7 +17,7 @@ const POR_VEZ = 14;
 const PERIODOS: { id: "30" | "7" | "todo"; rotulo: string }[] = [
   { id: "30", rotulo: "Últimos 30 dias" }, { id: "7", rotulo: "Últimos 7 dias" }, { id: "todo", rotulo: "Todo o período" },
 ];
-const PASSO: Record<string, string> = { nota: "passo-5", espelho: "passo-3", planilha: "passo-1", assinados: "passo-2" };
+const PASSO: Record<string, string> = { nota: "passo-5", espelho: "passo-3", planilha: "passo-1", assinados: "passo-2", resposta: "passo-2" };
 
 const quando = (e: Envio) => (e.so_dia ? diaCurto(e.quando) : diaHora(e.quando));
 function DataDupla({ e }: { e: Envio }) {
@@ -43,8 +45,11 @@ function ObraEMedicao({ e, ir }: { e: Envio; ir: Ir }) {
   );
 }
 
+// a que o servico de e-mail nao confirmou pode ter saido: o selo nao diz que nao saiu
+const seloDaFalha = (e: Envio) => (e.falha?.incerta ? <SeloP tom="alerta">Não confirmado</SeloP> : <SeloP tom="ruim">Não enviado</SeloP>);
+
 function Para({ e }: { e: Envio }) {
-  if (e.meio === "externo") return <span className="k-tabela__curta">{[e.meio_externo, e.numero_protocolo].filter(Boolean).join(" · ") || "registrado"}</span>;
+  if (e.meio === "externo") return <span className="k-tabela__curta">{[e.meio_externo, e.numero_protocolo].filter(Boolean).join(" · ") || (e.numero_oficio ? `ofício ${e.numero_oficio}` : "registrado")}</span>;
   if (e.tipo === "certidao" && e.rodada) return <>{`${e.certidoes ?? 0} certidões`}</>;
   if (!e.para.length) return <Traco />;
   return <><span className="ad-corta" title={e.para.join(", ")}>{e.para[0]}</span>{e.para.length > 1 && <Sub>{`e mais ${e.para.length - 1}`}</Sub>}
@@ -61,11 +66,16 @@ function JanelaEnvio({ e, nomeTipo, ir, aoFechar }: { e: Envio; nomeTipo: string
   </> : <Traco />;
   const lista = (l: string[]) => (l.length ? l.join(", ") : "—");
   let itens: [string, ReactNode][];
-  if (e.meio === "externo") {
+  if (e.falha) {
+    itens = [["Tipo", <>{nomeTipo} {seloDaFalha(e)}</>],
+             ["Motivo", e.falha.texto],
+             ["Última tentativa", quando(e)], ["Tentativas", String(e.falha.tentativas)], ["Conta", e.conta ?? "—"],
+             ["Assunto", e.assunto ?? "—"], ["Obra e medição", obraMed]];
+  } else if (e.meio === "externo") {
     itens = [["Tipo", <>{nomeTipo} <SeloP tom="neutro">Externo</SeloP></>], ["Meio", e.meio_externo ?? "Externo"], ["Data informada", quando(e)],
-             ["Nº do protocolo", e.numero_protocolo ?? "—"], ["Obra e medição", obraMed], ["Observação", e.observacao ?? "—"],
+             ["Nº do protocolo", e.numero_protocolo ?? "—"], ["Nº do ofício", e.numero_oficio ?? "—"], ...(e.assunto ? [["Assunto", e.assunto] as [string, ReactNode]] : []), ["Obra e medição", obraMed], ["Observação", e.observacao ?? "—"],
              ["Registrado por", `${e.conta ?? "—"}${e.registrado_em ? `, ${diaHora(e.registrado_em)}` : ""}`],
-             ["E-mail anexado", e.arquivo ? "sim" : "não"], ...(e.versao ? [["Versão", String(e.versao)] as [string, ReactNode]] : [])];
+             [e.tipo === "carta" ? "Carta anexada" : "E-mail anexado", e.arquivo ? "sim" : "não"], ...(e.versao ? [["Versão", String(e.versao)] as [string, ReactNode]] : [])];
   } else if (e.tipo === "certidao" && e.rodada) {
     itens = [["Tipo", nomeTipo], ["Meio", "Pelo sistema"], ["Data e hora", quando(e)], ["Conta", e.conta ?? "—"],
              ["Certidões cobradas", String(e.certidoes ?? 0)],
@@ -93,6 +103,8 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
   const [abertas, setAbertas] = useState<Set<string>>(new Set());
   const [aberto, setAberto] = useState<string | null>(null);
   const [painel, setPainel] = useState(false);
+  const raizFiltrar = useRef<HTMLDivElement>(null), painelFiltrar = useRef<HTMLDivElement>(null);
+  usePresoNaTela(painel, raizFiltrar, painelFiltrar);
 
   const f: FiltroEnvios = { tipo: busca.tipo || undefined, meio: busca.meio === "sistema" || busca.meio === "externo" ? busca.meio : undefined,
                             conta: busca.conta || undefined, obra: /^\d+$/.test(busca.obra ?? "") ? busca.obra : undefined };
@@ -114,7 +126,9 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
   const alternar = (k: string) => setAbertas(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
 
   const rodadas = l.filter(e => e.rodada);
-  const sis = l.filter(e => e.meio === "sistema" && !e.rodada).length;
+  const sis = l.filter(e => e.meio === "sistema" && !e.rodada && !e.falha).length;
+  const naoConfirmados = l.filter(e => e.falha?.incerta).length;
+  const naoEnviados = l.filter(e => e.falha).length - naoConfirmados;
   const fora = l.filter(e => e.meio === "externo").length;
   const cob = rodadas.reduce((s, e) => s + (e.certidoes ?? 0), 0);
   const intervalo = dados ? (dados.desde ? `${diaCurto(dados.desde)} a ${diaCurto(dados.ate)}` : `até ${diaCurto(dados.ate)}`) : "";
@@ -150,12 +164,12 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
     corpo = filtrou ? (
       <div className="k-vazio"><h3 className="k-titulo-bloco">{periodo === "todo" ? "Nenhum envio com esses filtros." : `Nenhum envio com esses filtros ${periodo === "7" ? "nos últimos 7 dias" : "nos últimos 30 dias"}.`}</h3>
         {periodo !== "todo" && <p className="k-vazio__texto">Um envio mais antigo pode estar fora do período.</p>}
-        <div className="k-vazio__acoes">{periodo !== "todo" && <button type="button" className="k-link ad-link-botao" onClick={() => mudar("periodo", "todo")}>Ver todo o período</button>}
-          <button type="button" className="k-link ad-link-botao" onClick={limpar}>Limpar filtros</button></div></div>
+        <div className="k-vazio__acoes">{periodo !== "todo" && <button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(() => mudar("periodo", "todo"))}>Ver todo o período</button>}
+          <button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(limpar)}>Limpar filtros</button></div></div>
     ) : (
       <div className="k-vazio"><h3 className="k-titulo-bloco">{dados.desde ? `Nenhum envio entre ${intervalo.replace(" a ", " e ")}.` : "Nenhum envio registrado."}</h3>
         <p className="k-vazio__texto">Nada foi enviado em nome da empresa neste período, nem registrado como envio externo.</p>
-        {periodo !== "todo" && <div className="k-vazio__acoes"><button type="button" className="k-link ad-link-botao" onClick={() => mudar("periodo", "todo")}>Ver todo o período</button></div>}</div>
+        {periodo !== "todo" && <div className="k-vazio__acoes"><button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(() => mudar("periodo", "todo"))}>Ver todo o período</button></div>}</div>
     );
   } else {
     const mostra = mais ? l : l.slice(0, POR_VEZ);
@@ -196,13 +210,13 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
             }
             return (
               <tr key={e.id} className="k-tabela__linha k-tabela__linha--clicavel" tabIndex={0} aria-label={`${nomeTipo(e.tipo)}, ${quando(e)}: ver os detalhes`}
-                onClick={() => setAberto(e.id)} onKeyDown={ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setAberto(e.id); } }}>
+                onClick={() => setAberto(e.id)} onKeyDown={ev => { if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); setAberto(e.id); } }}>
                 <td className="k-tabela__curta" data-rotulo="Data e hora"><DataDupla e={e} /></td>
-                <td data-rotulo="Tipo">{nomeTipo(e.tipo)}{e.meio === "externo" && <Sub><SeloP tom="neutro">Externo</SeloP></Sub>}</td>
+                <td data-rotulo="Tipo">{nomeTipo(e.tipo)}{e.meio === "externo" && <Sub><SeloP tom="neutro">Externo</SeloP></Sub>}{e.falha && <Sub>{seloDaFalha(e)}</Sub>}</td>
                 <td data-rotulo="Obra e medição" onClick={soOLink}><ObraEMedicao e={e} ir={ir} /></td>
                 <td data-rotulo="Para"><Para e={e} /></td>
                 <td data-rotulo="Conta">{e.meio === "externo" ? <><Fraco>registrado por</Fraco> {e.conta ?? "—"}</> : e.conta ?? <Traco />}</td>
-                <td className="k-tabela__num" data-rotulo="Anexos">{e.anexos}</td>
+                <td className="k-tabela__num" data-rotulo="Anexos">{e.falha ? <Traco /> : e.anexos}</td>
               </tr>
             );
           })}</tbody>
@@ -229,7 +243,7 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
             <p className="k-apoio">Tudo o que foi enviado em nome da empresa, pelo sistema ou registrado como envio externo.</p></div>
           <div className="k-cartao__acoes ad-filtros-env ad-fora-celular">
             {sel("conta", "Conta", f.conta ?? "", opConta)}{sel("obra", "Obra", f.obra ?? "", opObra, "ad-filtro--obra")}{sel("periodo", "Período", periodo, opPeriodo)}
-            {(filtrou || periodo !== "30") && <button type="button" className="k-link ad-link-botao" onClick={limpar}>Limpar filtros</button>}
+            {(filtrou || periodo !== "30") && <button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>}
           </div>
           <div className="k-cartao__linha k-filtros__estreito ad-estreito ad-fora-celular">
             <div className="k-pilha k-pilha--linha ad-filtros">{sel("tipo", "Tipo", f.tipo ?? "", opTipo)}{sel("meio", "Meio", f.meio ?? "", opMeio)}</div>
@@ -237,11 +251,11 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
           <div className="k-cartao__linha ad-so-celular">
             <div className="k-pilha k-pilha--linha ad-filtros">
               {sel("tipo", "Tipo", f.tipo ?? "", opTipo, undefined, "-cc")}{sel("obra", "Obra", f.obra ?? "", opObra, undefined, "-cc")}
-              <div className="k-filtros">
+              <div className="k-filtros" ref={raizFiltrar}>
                 <button type="button" className="k-botao k-botao--contorno" aria-haspopup="dialog" aria-expanded={painel} aria-controls={`${id}-painel`} onClick={() => setPainel(p => !p)}>
                   <svg className="k-icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M6 12h12M10 18h4" /></svg>Filtrar
                   {nPainel > 0 && <> <span className="k-contador k-contador--ativo">{nPainel}</span></>}</button>
-                <div className="k-filtros__painel k-filtros__painel--esquerda" id={`${id}-painel`} role="dialog" aria-label="Filtros" hidden={!painel}>
+                <div ref={painelFiltrar} className="k-filtros__painel k-filtros__painel--esquerda" id={`${id}-painel`} role="dialog" aria-label="Filtros" hidden={!painel}>
                   <div className="k-filtros__topo"><span className="k-titulo-bloco">Filtros</span>
                     <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label="Fechar" onClick={() => setPainel(false)}><IconeKit nome="x" /></button></div>
                   <div className="k-pilha k-pilha--3">{sel("meio", "Meio", f.meio ?? "", opMeio, undefined, "-cc", true)}{sel("conta", "Conta", f.conta ?? "", opConta, undefined, "-cc", true)}{sel("periodo", "Período", periodo, opPeriodo, undefined, "-cc", true)}</div>
@@ -253,7 +267,9 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
           <div className="k-cartao__linha k-filtros__resumo ad-resumo">
             {dados ? <><span className="k-filtros__contagem"><strong>{sis + rodadas.length}</strong> pelo sistema
               {rodadas.length > 0 && ` (${sis} ${sis === 1 ? "e-mail" : "e-mails"} e ${rodadas.length} ${rodadas.length === 1 ? "rodada" : "rodadas"} de cobrança, com ${cob} ${cob === 1 ? "cobrança" : "cobranças"})`}
-              {" · "}<strong>{fora}</strong> {fora === 1 ? "envio externo registrado" : "envios externos registrados"}</span><span>{intervalo}</span></>
+              {" · "}<strong>{fora}</strong> {fora === 1 ? "envio externo registrado" : "envios externos registrados"}
+              {naoEnviados > 0 && <>{" · "}<strong>{naoEnviados}</strong> {naoEnviados === 1 ? "não enviado" : "não enviados"}</>}
+              {naoConfirmados > 0 && <>{" · "}<strong>{naoConfirmados}</strong> não confirmado</>}</span><span>{intervalo}</span></>
               : <span className="k-esqueleto k-esqueleto--medio" aria-hidden="true" />}
           </div>
           {erro && dados && <div className="k-cartao__linha"><FalhaDaReleitura erro={erro} aoTentar={() => void recarregar()} tentando={lendo} /></div>}

@@ -59,8 +59,62 @@ tinha as de antes.
   depois da certa faz a errada valer, e arrastar de novo o PDF certo não muda a ordem (o mesmo arquivo não entra
   duas vezes). Isso já era assim na FRC; agora vale também para o envio. Fica no `docs/backlog.md`.
 - **A obra própria continua mandando todos os PDFs de nota anexados**, inclusive o de nota cancelada ou
-  desconsiderada. É outro defeito, com outra fonte de verdade, e está no `docs/backlog.md`.
+  desconsiderada. É outro defeito, com outra fonte de verdade, e está no `docs/backlog.md`. Exceção de 26/12/2026: a
+  nota de outra empresa que chegou pela resposta do faturamento (a do subempreiteiro, para controle) não vai, inclusive
+  a que já estava guardada na medição. A que a pessoa anexou à mão continua indo.
+- **A nota que a própria impressão mostra cancelada não vai** (26/12/2026), nem ela nem as outras vias da mesma nota, em
+  obra própria ou de consórcio, mesmo que a impressão tenha caído em outra medição (aí, com o mesmo valor: cada
+  prefeitura numera as suas, e o número volta noutra nota): a nota da consorciada não está no RM, e a impressão é a
+  única fonte. Na obra própria ela segue ligada até o RM registrar o cancelamento, e o envio diz
+  que falta a nova. O passo Notas diz o mesmo: ela não se valida nem fecha o passo, e a vez é do faturamento. Só a do portal
+  nacional diz a situação. Nas outras, a via que chega depois da FRC não derruba a assinada (é a mesma nota). Se a nota que vai
+  chegou em mais de uma via, antes ou depois da FRC, a confirmação do envio pede para conferir se ela não foi cancelada;
+  gerar a FRC de novo, ou com o número da assinada, não tira o aviso.
 - **Duas saídas da mesma empresa no mesmo município não são distinguidas.** O `checklist` da FRC casa por
   município antes do valor; com duas saídas assim, a troca de uma nota pode deixar de fora a nota válida da outra.
   O cadastro de exemplo não tem esse caso; fica no `docs/backlog.md`.
 - **A tela do envio não diz qual PDF ficou de fora.** Isso aparece só no quadro da FRC, no passo da nota.
+
+## Emendas de 25/12/2026
+
+Com elas, deixam de valer as consequências acima que dizem que a obra própria manda todos os PDFs de nota anexados, que
+nela não há como tirar um anexado por engano e que só a obra de consórcio bloqueia o pacote montado.
+
+- **A nota desligada da medição sai do envio e da FRC.** O vínculo desfeito à mão (`desligar_nf` da correção de
+  cadastro) diz que a nota é de outra medição, então o PDF dela deixa de ir ao órgão com esta, na obra própria e na de
+  consórcio (`notas.documentos_desligados`). O PDF continua na medição, como histórico, e volta ao envio se o vínculo
+  for refeito. A correção diz, no ensaio e na gravação, qual PDF saiu do envio.
+- **O PDF de nota cancelada, desconsiderada ou excluída no RM não vai ao órgão, salvo se o lançamento foi refeito.**
+  Cancelar o lançamento não é cancelar a nota (`docs/adr/0015`): com lançamento ativo da mesma empresa, número e
+  valor (o do lançamento antigo ou o lido do PDF; a data e a série podem ter sido o erro corrigido), a nota é a mesma.
+  Lançada em dobro, ela segue por um dos lançamentos. O número é o que o PDF mostra: o do lançamento pode ter sido
+  corrigido depois de ele pegar o PDF da nota vizinha. O vínculo pelo documento (`docs/adr/0005`) segue com o PDF: na
+  mesma sincronização, os dois passam ao lançamento novo, com a conferência e o "Validar"
+  (`notas.passar_pdf_ao_lancamento_novo`). Por isso a nota de outra medição, solta por engano, continua travando o
+  envio, e só a correção de cadastro a desliga. O PDF só vale com o lançamento novo ligado à mesma medição. Não passam o
+  vínculo desfeito à mão, o que já está em outra medição (lá a tela pede o arquivo) nem, onde nada travaria uma nota a
+  mais (medição sem espelho ou já protocolada), o que não tem mais lugar porque outra nota cobre a medição.
+  A nota partilhada tem um PDF em cada medição e sai do envio de todas; lançada de novo, volta quando a correção de
+  cadastro a religa.
+- **O PDF da nota que saiu de novo com outro número não vai junto com o da nova.** Quando o faturamento só troca o número
+  no lançamento, o antigo some do RM sem cancelamento. Na obra própria com espelho, o PDF cujo número não é o de nenhuma
+  nota ativa sai do envio assim que cada nota esperada tem o seu PDF. Faltando nota ou PDF ele segue, porque pode ser o
+  que falta (`notas._de_numero_antigo`).
+- **O PDF de nota sem número, nem lido nem digitado, não vai ao órgão, e o envio diz qual ficou de fora.** O passo
+  "Envio da nota" e a janela de confirmação listam o arquivo pelo nome (`protocolo.notas_sem_leitura`), e o e-mail só
+  sai com a confirmação. Digitados o número, a data e o valor no passo Notas, ele vai; no consórcio isso só vale para a
+  nota da própria empresa, e a de outra consorciada precisa do PDF que o sistema lê. O PDF que a FRC completa dispensa
+  continua fora sem aviso.
+- **A nota ligada à medição cujo PDF não vai é dita no envio.** Com o PDF de uma nota no e-mail e o de outra faltando, o
+  passo e a janela dizem o número da que falta (`protocolo.notas_sem_o_pdf`), e o e-mail só sai com a confirmação. Na
+  obra de consórcio vale só para a nota da própria empresa; a que a FRC trocou por outra continua fora sem aviso.
+- **A nota que entra depois de montar pede montar de novo em qualquer obra.** Onde a nota vai dentro da carta assinada, a
+  tela listava a nota digitada, anexada ou refeita no RM depois da montagem, e o PDF saía sem ela. O envio e o anexo do
+  assinado agora esperam montar de novo (`protocolo.notas_do_pacote_mudaram`), como já era no consórcio. Na obra própria
+  outra impressão de uma nota que já está na carta não exige nova assinatura. A nota da própria empresa anexada por engano
+  sai pela correção de cadastro. A de empresa fora do contrato não tem vínculo a desfazer: sai em "Tirar das notas", no
+  passo Notas (`notas.tirar_documento_de_fora`, com o Desfazer das outras remoções), ou solta em "Anexar o que o órgão
+  mandou". Tirada a que entrou depois de montar, o pacote volta a valer como estava. Enquanto ninguém a tira, ela vai ao
+  órgão, como antes, e o motivo da trava diz qual é o PDF. Dispensar a nova montagem por causa dela foi rejeitado: a tela
+  a listaria sem ela estar na carta.
+  A que a resposta do faturamento guardou na obra própria não vai (exceção acima) e não aparece para ser tirada.

@@ -58,12 +58,14 @@ export type Numeros = {
   // o que falta nas notas que o RM deixou de informar: fora do em aberto (protocolado - recebido = em aberto + este)
   sem_atualizacao_centavos?: number | null;
 };
-export type Situacao = "sem_valor" | "aprovada_sem_protocolo" | "em_analise" | "sem_nota" | "aguarda_repasse" | "paga_em_parte" | "em_aberto"
+export type Situacao = "sem_valor" | "aprovada_sem_protocolo" | "em_analise" | "no_passo" | "sem_nota" | "aguarda_repasse" | "paga_em_parte" | "em_aberto"
   | "sem_atualizacao" | "recebida";
 export type MedicaoDoMes = Numeros & {
   medicao_id: number; contrato_id: number; obra: string; obra_numero: string | null; numero: number; tipo: string;
   competencia: string; notas: { nota_id: number; numero: string; sem_atualizacao_desde?: string | null }[]; acima_do_pedido_centavos: number;
   situacao: Situacao | null;
+  /** o passo da vez, em `no_passo` */
+  passo?: string | null;
 };
 export type ObraDoMes = Numeros & { contrato_id: number; obra: string; obra_numero: string | null; medicoes: MedicaoDoMes[]; sem_protocolo: number };
 export type MesDoAno = Numeros & { competencia: string; obras: ObraDoMes[]; sem_protocolo: number; aprovadas_sem_protocolo: number };

@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, apiForm, baixarArquivo, mensagemDeErro } from "./api";
+import { api, ApiErro, apiForm, mensagemDeErro } from "./api";
+import { Baixar } from "./arquivosKit";
 import { brl } from "./formato";
+import { motivoLeitura } from "./Notas";
+import type { AoMudar } from "./MedicaoAtos";
 import { fmtDataPura } from "./tempo";
 import { useMensagem } from "./mensagemFlutuante";
 import { Aviso, Falha, Selo } from "./pecasKit";
-import { Arquivo, Bloco, Botao, BotaoLink, CaixaForm, Campo, LinhaLista, Nota, Recusa, Soltar, Traco } from "./medicaoKit";
+import { Arquivo, Bloco, Botao, CaixaForm, Campo, LinhaLista, Nota, Recusa, Soltar, Traco } from "./medicaoKit";
 
 // FRC (Fatura de Recebimento de Consorcio) gerada pela dashboard (2026-10-09), no passo Notas de obra de consorcio, no kit
 // (prototipo aprovado em 03/12/2026, final-kit/passos.js pNotasConsorcio): o cartao "Fatura do consórcio" com o que falta
@@ -20,10 +23,12 @@ type Item = {
 export type SituacaoFrc = {
   disponivel: boolean; consorcio: string | null; motivo: string | null; itens?: Item[];
   nao_lidas?: { documento_id: number; nome: string; motivo: string | null }[];
-  sobras?: { documento_id: number; nome: string; numero: string; empresa: string }[];
+  sobras?: { documento_id: number; nome: string; numero: string; empresa: string; mesma_nota?: boolean }[];
   completa?: boolean; bloqueio?: string | null; ultima?: number; sugerido?: number; assinada?: boolean;
   frc?: { numero: number; data_geracao: string; gerada_em: string; gerada_por: string | null; bruto_centavos: number;
           liquido_centavos: number; desatualizada: boolean } | null;
+  /** na resposta do Gerar: nada mudou desde a FRC assinada, que continua valendo */
+  mantida?: boolean;
 };
 
 const MOTIVO: Record<string, string> = {
@@ -32,7 +37,7 @@ const MOTIVO: Record<string, string> = {
 };
 
 export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, semSoltar = false }: {
-  medicaoId: number; podeEditar: boolean; versao: number; aoMudar: () => void;
+  medicaoId: number; podeEditar: boolean; versao: number; aoMudar: AoMudar;
   aoLer?: (s: SituacaoFrc) => void;
   /** o passo Notas ja' tem a area de soltar das notas (a mesma rota): a da FRC nao se repete */
   semSoltar?: boolean;
@@ -83,22 +88,19 @@ export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, se
     try {
       const r = await api<SituacaoFrc>(`/api/medicoes/${medicaoId}/frc`, { method: "POST", body: JSON.stringify({ numero: Number(numero) }) });
       setS(r); setNumero(String(r.sugerido ?? numero)); aoLer?.(r);
-      mensagem({ titulo: `FRC nº ${r.frc?.numero} gerada.` });
+      mensagem(r.mantida ? { titulo: `Nada mudou na FRC nº ${r.frc?.numero}.`, texto: "A assinada continua valendo." }
+        : { titulo: `FRC nº ${r.frc?.numero} gerada.` });
       aoMudar();
     } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); }
   }
 
-  // issue #169: a FRC que ficou desatualizada depois de a tela carregar e' recusada pelo servidor; a tela recarrega
-  async function baixar(formato: "pdf" | "xlsx") {
-    setRecusa("");
-    try {
-      await baixarArquivo(`/api/medicoes/${medicaoId}/frc/${formato}`, `FRC.${formato}`);
-    } catch (e) {
-      setRecusa(mensagemDeErro(e));
-      await carregar().catch(() => undefined);
-      aoMudar();
-    }
-  }
+  // issue #169: a FRC que mudou depois de a tela carregar (409: as notas; 404: saiu) e' recusada pelo servidor: a mensagem diz
+  // o motivo e a tela rele. A rede que cai nao muda a FRC: nada mais se le
+  const aoFalharBaixar = (e: unknown) => {
+    if (!(e instanceof ApiErro) || (e.status !== 409 && e.status !== 404)) return;
+    void carregar().catch(() => undefined);
+    aoMudar({ gravou: false });
+  };
 
   const numeroOk = /^\d{1,5}$/.test(numero) && Number(numero) > 0;
   const anexadas = itens.filter(i => i.situacao === "anexada" && !i.problema).length;
@@ -111,12 +113,10 @@ export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, se
       {s.frc.gerada_por ? ` por ${s.frc.gerada_por}` : ""} · bruto <span className="k-num">{brl(s.frc.bruto_centavos)}</span>
       {" "}· líquido <span className="k-num">{brl(s.frc.liquido_centavos)}</span></>
   ) : s.consorcio;
-  const baixas = gerada && (
-    <>
-      <BotaoLink icone="baixar" onClick={() => void baixar("pdf")}>Baixar PDF</BotaoLink>
-      <BotaoLink icone="baixar" onClick={() => void baixar("xlsx")}>Baixar planilha</BotaoLink>
-    </>
+  const arquivo = (formato: "pdf" | "xlsx", rotulo: string) => (
+    <Baixar icone href={`/api/medicoes/${medicaoId}/frc/${formato}`} nome={`FRC ${s.frc?.numero}.${formato}`} aoFalhar={aoFalharBaixar}>{rotulo}</Baixar>
   );
+  const arquivos = gerada && <>{arquivo("pdf", "Baixar PDF")}{arquivo("xlsx", "Baixar planilha")}</>;
 
   return (
     <div className="k-pilha k-pilha--4">
@@ -156,7 +156,7 @@ export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, se
                       <th scope="row"><span className="k-tabela__titulo">{d.empresa}</span></th>
                       <td data-rotulo="Nota">Nota {d.numero}</td>
                       <td className="k-tabela__num" data-rotulo="Valor"><Traco /></td>
-                      <td data-rotulo="Situação"><Selo pequeno tom="neutro">não corresponde a nenhuma nota esperada</Selo></td>
+                      <td data-rotulo="Situação"><Selo pequeno tom="neutro">{d.mesma_nota ? "outra impressão da mesma nota" : "não corresponde a nenhuma nota esperada"}</Selo></td>
                     </tr>
                   ))}
                   {(s.nao_lidas ?? []).map(d => (
@@ -164,7 +164,7 @@ export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, se
                       <th scope="row"><span className="k-tabela__titulo">{d.nome}</span></th>
                       <td data-rotulo="Nota"><Traco /></td>
                       <td className="k-tabela__num" data-rotulo="Valor"><Traco /></td>
-                      <td data-rotulo="Situação"><Selo pequeno tom="neutro">{`não conta: ${MOTIVO[d.motivo ?? ""] ?? "não foi possível ler"}`}</Selo></td>
+                      <td data-rotulo="Situação"><Selo pequeno tom="neutro">{`não conta: ${MOTIVO[d.motivo ?? ""] ?? (d.motivo ? motivoLeitura(d.motivo) : "não foi possível ler")}`}</Selo></td>
                     </tr>
                   ))}
                 </tbody>
@@ -181,12 +181,12 @@ export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, se
                 onChange={ev => setNumero(ev.target.value.replace(/\D/g, "").slice(0, 5))} />
             </Campo>
             <div className="k-botao-lista">
-              {baixas}
+              {arquivos}
               <Botao tom={gerada ? "contorno" : "cheio"} ocupado={ocupado === "gerar"} disabled={!!s.bloqueio || !numeroOk || ocupado === "anexo"}
                 onClick={() => void gerar()}>{s.frc ? "Gerar novamente" : "Gerar a FRC"}</Botao>
             </div>
           </div>
-        ) : baixas ? <div className="k-botao-lista">{baixas}</div> : null}
+        ) : arquivos ? <div className="k-botao-lista">{arquivos}</div> : null}
         {recusa && <Recusa>{recusa}</Recusa>}
       </CaixaForm>
       {podeEditar && !semSoltar && (

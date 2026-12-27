@@ -1,7 +1,10 @@
 import { useRascunho } from "./rascunho";
+import { useCedoParaMandar } from "./tempoDeVer";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { api } from "./api";
+import CaixaAviso from "./CaixaAviso";
+import { campoComSolto, NADA_SOLTO, recolherSoltos, useDestinatarios, type Campo, type Contato, type Solto } from "./destinatarios";
 import EditorCorpo from "./EditorCorpo";
 import ErroCampo from "./ErroCampo";
 import { fmtTamanho as tamanho } from "./formato";
@@ -15,13 +18,13 @@ function buscar<T>(caminho: string): Promise<T> {
 // Envio de e-mail como no Outlook (pedido do dono em 2026-09-25): "De:" com a conta Microsoft,
 // destinatarios em etiquetas com sugestao enquanto digita, botao "Para" que abre "Adicionar Destinatarios",
 // Cc e Cco, "Adicionar um assunto", anexos em cartoes e a assinatura de quem envia no fim do corpo.
-// Sugestoes: GET /api/correio/contatos (cadastro da dashboard + diretorio Microsoft quando a conta permite).
+// Sugestoes: GET /api/correio/contatos (so' o que a dashboard conhece).
 
 export type Mensagem = { para: string[]; copia: string[]; cco: string[]; assunto: string; corpo: string };
-type Contato = { nome: string | null; email: string };
-type Campo = "para" | "copia" | "cco";
 const ROTULO: Record<Campo, string> = { para: "Para", copia: "Cc", cco: "Cco" };
-const EMAIL = /^[^\s@;,]+@[^\s@;,]+\.[^\s@;,]{2,}$/;
+/** O nome do campo no aviso do que ficou como a pessoa escreveu. */
+const NO_AVISO: Record<keyof Mensagem, string> = { ...ROTULO, assunto: "assunto", corpo: "texto" };
+const igual = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const CORES = ["var(--cor-papel-escuro)"];   // o avatar da fundacao e' um so' tom neutro (#719)
 
 function iniciais(c: Contato): string {
@@ -48,91 +51,66 @@ const IconeFechar = () => (
 );
 
 
-function Destinatarios({ campo, valor, nomes, aoMudar, aoAbrirCatalogo, direita, idCampo, erro, ta = false }: {
+function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, aoAbrirCatalogo, direita, idCampo, erro, ta = false }: {
   campo: Campo; valor: string[]; nomes: Map<string, string | null>;
-  aoMudar: (v: string[]) => void; aoAbrirCatalogo: () => void; direita?: React.ReactNode;
+  aoMudar: (v: string[]) => void; solto: Solto; aoDigitar: (s: Solto) => void; aoAbrirCatalogo: () => void; direita?: React.ReactNode;
   idCampo: string; erro?: string;     // `erro`: a recusa do clique em Enviar, mostrada logo abaixo do campo
   /** issue #925: a linha da caixa de e-mail da identidade TA (o passo Envio da nota); a mesma logica, outras classes */
   ta?: boolean;
 }) {
   const k = (nome: string) => `${ta ? "ta-env-" : "ol-"}${nome}`;
-  const [texto, setTexto] = useState("");
-  const [sugestoes, setSugestoes] = useState<Contato[]>([]);
-  const [ativa, setAtiva] = useState(0);
-  const entrada = useRef<HTMLInputElement>(null);
+  const { entrada, escrever, sugestoes, ativa, escolher, teclas, colar, entrar, sair, corrigir, tirar, tirarRecusado, erro: erroTexto } =
+    useDestinatarios({ valor, aoMudar, solto, aoDigitar });
+  const erroCampo = erroTexto ?? erro;
   const lista = useId();          // liga o campo (combobox) a' lista de sugestoes para o leitor de tela
 
-  useEffect(() => {
-    const q = texto.trim();
-    if (q.length < 2) { setSugestoes([]); return; }
-    let vivo = true;
-    const t = setTimeout(() => {
-      buscar<Contato[]>(`/api/correio/contatos?q=${encodeURIComponent(q)}`)
-        .then(l => { if (vivo) { setSugestoes(l.filter(c => !valor.includes(c.email))); setAtiva(0); } })
-        .catch(() => { if (vivo) setSugestoes([]); });
-    }, 200);
-    return () => { vivo = false; clearTimeout(t); };
-  }, [texto, valor]);
-
-  const adicionar = (email: string, focar = true) => {
-    const e = email.trim().toLowerCase();
-    if (e && EMAIL.test(e) && !valor.includes(e)) aoMudar([...valor, e]);
-    setTexto(""); setSugestoes([]);
-    if (focar) entrada.current?.focus();
-  };
-
-  const confirmar = () => {
-    if (sugestoes.length > 0) adicionar(sugestoes[ativa].email);
-    else if (EMAIL.test(texto.trim())) adicionar(texto);
-  };
-
-  const teclas = (ev: React.KeyboardEvent<HTMLInputElement>) => {
-    if (ev.key === "ArrowDown" && sugestoes.length) { ev.preventDefault(); setAtiva(a => (a + 1) % sugestoes.length); }
-    else if (ev.key === "ArrowUp" && sugestoes.length) { ev.preventDefault(); setAtiva(a => (a - 1 + sugestoes.length) % sugestoes.length); }
-    else if (ev.key === "Enter" || ev.key === "Tab" || ev.key === ";" || ev.key === ",") {
-      if (texto.trim()) { ev.preventDefault(); confirmar(); }
-    } else if (ev.key === "Backspace" && !texto && valor.length) aoMudar(valor.slice(0, -1));
-    else if (ev.key === "Escape") setSugestoes([]);
-  };
-
   return (
-    <>
     <div className={k("linha")}>
       <button type="button" className={k("rotulo")} onClick={aoAbrirCatalogo}
         title={`Escolher destinatários (${ROTULO[campo]})`}>{ROTULO[campo]}</button>
+      <div className={k("coluna")}>
       <div className={k("campo")} onClick={() => entrada.current?.focus()}>
         {valor.map(e => (
           <span className={k("chip")} key={e} title={e}>
             {!ta && <IconePessoa />}
             <span className={k("chip__nome")}>{nomes.get(e) || e}</span>
             <button type="button" aria-label={`Remover ${nomes.get(e) || e}`}
-              onClick={ev => { ev.stopPropagation(); aoMudar(valor.filter(x => x !== e)); }}><IconeFechar /></button>
+              onClick={ev => { ev.stopPropagation(); tirar(e); }}><IconeFechar /></button>
           </span>
         ))}
-        <input ref={entrada} id={idCampo} className={k("entrada")} value={texto} aria-label={`${ROTULO[campo]}: digite um nome ou e-mail`}
-          aria-invalid={erro ? true : undefined} aria-describedby={erro ? `${idCampo}-erro` : undefined}
+        {/* o texto que nao entrou: o clique nele o devolve ao campo para corrigir */}
+        {solto.recusados.map(r => (
+          <span className={`${k("chip")} ${k("chip--recusada")}`} key={r} title={r}>
+            <button type="button" className={`${k("chip__nome")} ${k("chip__corrigir")}`} aria-label={`Corrigir ${r}`}
+              onClick={ev => { ev.stopPropagation(); corrigir(r); }}>{r}</button>
+            <button type="button" aria-label={`Remover ${r}`}
+              onClick={ev => { ev.stopPropagation(); tirarRecusado(r); }}><IconeFechar /></button>
+          </span>
+        ))}
+        <input ref={entrada} id={idCampo} className={k("entrada")} value={solto.texto} aria-label={`${ROTULO[campo]}: digite um nome ou e-mail`}
+          aria-invalid={erroCampo ? true : undefined} aria-describedby={erroCampo ? `${idCampo}-erro` : undefined}
           role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
-          aria-activedescendant={sugestoes.length > 0 ? `${lista}-${ativa}` : undefined}
+          aria-activedescendant={sugestoes[ativa] ? `${lista}-${ativa}` : undefined}
           autoComplete="off" spellCheck={false}
-          onChange={e => setTexto(e.target.value)} onKeyDown={teclas}
-          onBlur={() => { if (EMAIL.test(texto.trim())) adicionar(texto, false); else setTimeout(() => setSugestoes([]), 150); }} />
-        {sugestoes.length > 0 && (
-          <ul className={k("sugestoes")} role="listbox" id={lista} aria-label={`Sugestões para ${ROTULO[campo]}`}>
-            {sugestoes.map((c, i) => (
-              <li key={c.email} id={`${lista}-${i}`} role="option" aria-selected={i === ativa} className={`${k("sugestao")}${i === ativa ? ` ${k("sugestao--ativa")}` : ""}`}
-                onMouseDown={ev => { ev.preventDefault(); adicionar(c.email); }} onMouseEnter={() => setAtiva(i)}>
-                <Avatar c={c} />
-                <span className={k("sugestao__texto")}><span className={k("sugestao__nome")}>{c.nome || c.email}</span>
-                  <span className={k("sugestao__email")}>{c.email}</span></span>
-              </li>
-            ))}
-          </ul>
-        )}
+          onChange={e => escrever(e.target.value)} onKeyDown={teclas} onPaste={colar} onFocus={entrar} onBlur={sair} />
         {direita && <span className={k("campo__direita")}>{direita}</span>}
       </div>
+      {/* a lista vem depois do aviso e abre embaixo dele, e nao por cima */}
+      <ErroCampo id={`${idCampo}-erro`} erro={erroCampo} />
+      {sugestoes.length > 0 && (
+        <ul className={k("sugestoes")} role="listbox" id={lista} aria-label={`Sugestões para ${ROTULO[campo]}`}>
+          {sugestoes.map((c, i) => (
+            <li key={c.email} id={`${lista}-${i}`} role="option" aria-selected={i === ativa} className={`${k("sugestao")}${i === ativa ? ` ${k("sugestao--ativa")}` : ""}`}
+              onMouseDown={ev => { ev.preventDefault(); escolher(c); }}>
+              <Avatar c={c} />
+              <span className={k("sugestao__texto")}><span className={k("sugestao__nome")}>{c.nome || c.email}</span>
+                <span className={k("sugestao__email")}>{c.email}</span></span>
+            </li>
+          ))}
+        </ul>
+      )}
+      </div>
     </div>
-    <ErroCampo id={`${idCampo}-erro`} erro={erro} />
-    </>
   );
 }
 
@@ -225,11 +203,13 @@ function Catalogo({ campo, inicial, aoSalvar, aoCancelar }: {
 // `bloqueado`: o envio nao pode sair nem tentado (o motivo esta' na tela de quem abriu). O que falta preencher nao
 // bloqueia o botao: o clique mostra o erro junto do campo (issue #11); `validarAntes` e' a parte de quem abriu
 // (ex.: a justificativa que fica acima do e-mail) -- mostra o proprio erro e devolve false se nao pode enviar.
+// `acompanha`: quem abriu troca o `inicial` com o e-mail na tela (o oficio mudou, e a previa se releu). O campo em que a
+// pessoa nao mexeu passa ao de agora; o que ela escreveu fica, e um aviso diz quais conferir. Sem ele, `inicial` so' vale ao abrir.
 // `aoMexer`: avisa quem abriu se o e-mail difere do que abriu (ex.: para avisar antes de uma acao que remonta o e-mail).
-export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes, aoEnviar, aoDescartar, validarAntes, rotuloEnviar = "Enviar", aoMexer, ta }: {
+export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes, aoEnviar, aoDescartar, validarAntes, rotuloEnviar = "Enviar", aoMexer, acompanha, ta }: {
   inicial: Mensagem; anexos: { nome: string; tamanho?: number }[]; ocupado: boolean; bloqueado?: boolean;
   antes?: React.ReactNode; aoEnviar: (m: Mensagem) => void; aoDescartar: () => void; validarAntes?: () => boolean;
-  rotuloEnviar?: string; aoMexer?: (mexido: boolean) => void;
+  rotuloEnviar?: string; aoMexer?: (mexido: boolean) => void; acompanha?: boolean;
   /** issue #925: a caixa de e-mail da identidade TA (passo Envio da nota). Os anexos ficam fora dela (o cartao ao
    *  lado); `depois` entra acima do rodape (a justificativa) e `acoes` recebe o `enviar` e desenha os botoes do rodape. */
   ta?: { depois?: React.ReactNode; acoes: (enviar: () => void) => React.ReactNode };
@@ -237,13 +217,34 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
   const base = useId();
   const [tentou, setTentou] = useState(false);
   const [m, setM] = useState<Mensagem>(inicial);
+  const [soltos, setSoltos] = useState(NADA_SOLTO);      // o que esta' escrito e ainda nao virou destinatario
+  const solto = campoComSolto(soltos);
+  const mexido = !!solto || !igual(m, inicial);
+  // o texto com que o editor do corpo (que nao e' controlado) abriu: trocar o `inicial` dele apagaria o que se escreveu
+  const [versaoCorpo, setVersaoCorpo] = useState(0);
+  const [corpoAberto, setCorpoAberto] = useState(inicial.corpo);
+  const [mantido, setMantido] = useState<Partial<Mensagem>>({});
+  const lido = useRef(inicial);
+  useEffect(() => {
+    const antes = lido.current;
+    lido.current = inicial;
+    if (!acompanha || igual(antes, inicial)) return;
+    const mudou = (Object.keys(inicial) as (keyof Mensagem)[]).filter(k => !igual(antes[k], inicial[k]) && !igual(m[k], inicial[k]));
+    const daPessoa = mudou.filter(k => !igual(m[k], antes[k]));
+    const de = (origem: Mensagem, campos: (keyof Mensagem)[]) => Object.fromEntries(campos.map(k => [k, origem[k]]));
+    const troca = mudou.filter(k => !daPessoa.includes(k));
+    setM(x => ({ ...x, ...de(inicial, troca) }));
+    if (troca.includes("corpo")) { setCorpoAberto(inicial.corpo); setVersaoCorpo(v => v + 1); }
+    setMantido(x => ({ ...x, ...de(m, daPessoa) }));
+  }, [acompanha, inicial, m]);
+  const aConferir = (Object.keys(mantido) as (keyof Mensagem)[]).filter(k => igual(m[k], mantido[k])).map(k => NO_AVISO[k]);
   const [comCco, setComCco] = useState(inicial.cco.length > 0);
   const [catalogo, setCatalogo] = useState<Campo | null>(null);
   const [remetente, setRemetente] = useState<string | null>(null);
   const [nomes, setNomes] = useState<Map<string, string | null>>(new Map());
   const [assinatura, setAssinatura] = useState<"carregando" | "sim" | "nao">("carregando");
   const versao = useMemo(() => Date.now(), []);
-  useRascunho(JSON.stringify(m) !== JSON.stringify(inicial));   // e-mail editado e ainda nao enviado
+  useRascunho(mexido);   // e-mail editado e ainda nao enviado
 
   useEffect(() => {
     buscar<{ remetente: string | null }>("/api/correio/remetente").then(r => setRemetente(r.remetente)).catch(() => setRemetente(null));
@@ -254,20 +255,28 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
   const erroPara = tentou && m.para.length === 0 ? "Informe ao menos um destinatário." : undefined;
   const erroAssunto = tentou && !m.assunto.trim() ? "Informe o assunto." : undefined;
 
+  const recolher = () => {
+    const r = recolherSoltos(m, soltos);
+    setM(r.m); setSoltos(r.soltos);
+    return r;
+  };
+  const cedo = useCedoParaMandar(JSON.stringify([inicial, anexos]));       // a caixa abre no lugar do botao que a pediu
   function enviar() {
+    if (cedo) return;
     setTentou(true);
+    const { m: lido, soltos: sobrou } = recolher();
+    const falta = campoComSolto(sobrou);
     const deFora = validarAntes ? validarAntes() : true;
     if (!deFora) return;          // quem abriu ja' mostrou o erro dele e levou o foco (o campo fica acima do e-mail)
-    if (m.para.length === 0) document.getElementById(`${base}-para`)?.focus();
+    if (falta) document.getElementById(`${base}-${falta}`)?.focus();      // o aviso ja' diz o que nao entrou
+    else if (lido.para.length === 0) document.getElementById(`${base}-para`)?.focus();
     else if (!m.assunto.trim()) document.getElementById(`${base}-assunto`)?.focus();
-    else aoEnviar(m);
+    else aoEnviar(lido);
   }
 
   // issue #28: descartar o que a pessoa escreveu pede confirmacao; sem nada mudado desde que abriu, nao ha' o
   // que perder e fecha direto. Confirmado, o e-mail volta ao que abriu (quem esta' embutido nao fecha a janela).
   const [confirmarDescarte, setConfirmarDescarte] = useState(false);
-  const [versaoCorpo, setVersaoCorpo] = useState(0);
-  const mexido = JSON.stringify(m) !== JSON.stringify(inicial);
   const avisarMexido = useRef(aoMexer);
   useEffect(() => { avisarMexido.current = aoMexer; });
   useEffect(() => { avisarMexido.current?.(mexido); }, [mexido]);
@@ -280,18 +289,20 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
     // roteador ainda o veria sujo e perguntaria de novo o que a pessoa acabou de confirmar.
     flushSync(() => {
       setConfirmarDescarte(false);
-      setM(inicial); setComCco(inicial.cco.length > 0); setTentou(false);
+      setM(inicial); setSoltos(NADA_SOLTO); setComCco(inicial.cco.length > 0); setTentou(false);
+      setMantido({}); setCorpoAberto(inicial.corpo);
       setVersaoCorpo(v => v + 1);          // o editor do corpo nao e' controlado: remonta com o texto do inicio
     });
     aoDescartar();
   }
 
   const campo = (c: Campo, direita?: React.ReactNode) => (
-    <Destinatarios campo={c} valor={m[c]} nomes={nomes} aoMudar={v => setM({ ...m, [c]: v })} ta={!!ta}
-      aoAbrirCatalogo={() => setCatalogo(c)} direita={direita} idCampo={`${base}-${c}`} erro={c === "para" ? erroPara : undefined} />
+    <Destinatarios campo={c} valor={m[c]} nomes={nomes} aoMudar={v => setM(x => ({ ...x, [c]: v }))}
+      solto={soltos[c]} aoDigitar={s => setSoltos(x => ({ ...x, [c]: s }))} ta={!!ta}
+      aoAbrirCatalogo={() => { recolher(); setCatalogo(c); }} direita={direita} idCampo={`${base}-${c}`} erro={c === "para" ? erroPara : undefined} />
   );
   const lixeira = (classe: string) => (
-    <button type="button" className={classe} onClick={descartar} title="Descartar" aria-label="Descartar">
+    <button type="button" className={classe} disabled={ocupado} onClick={descartar} title="Descartar" aria-label="Descartar">
       <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="currentColor"
         d="M8.5 4h3a1.5 1.5 0 0 0-3 0Zm-1 0a2.5 2.5 0 0 1 5 0h5a.5.5 0 0 1 0 1h-1.05l-1.2 10.34A3 3 0 0 1 12.27 18H7.73a3 3 0 0 1-2.98-2.66L3.55 5H2.5a.5.5 0 0 1 0-1h5ZM5.74 15.23A2 2 0 0 0 7.73 17h4.54a2 2 0 0 0 1.99-1.77L15.44 5H4.56l1.18 10.23Z" /></svg>
     </button>
@@ -353,8 +364,9 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
   return (
     <div className="ol-janela">
       {antes}
+      {aConferir.length > 0 && <CaixaAviso nivel="atencao" role="status">O e-mail sugerido mudou. Confira o que ficou como você escreveu: {aConferir.join(", ")}.</CaixaAviso>}
       <div className="ol-topo">
-        <button type="button" className="ol-enviar" disabled={ocupado || bloqueado} onClick={enviar}>
+        <button type="button" className="ol-enviar" disabled={ocupado || bloqueado || cedo} onClick={enviar}>
           <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path fill="currentColor"
             d="M2.2 2.3a.5.5 0 0 1 .6-.1l15 7.5a.5.5 0 0 1 0 .9l-15 7.5a.5.5 0 0 1-.7-.6L4.4 10 2.1 2.9a.5.5 0 0 1 .1-.6ZM5.3 10.5l-1.9 5.6L16.4 10 3.4 3.9l1.9 5.6H11a.5.5 0 0 1 0 1H5.3Z" /></svg>
           {ocupado ? "Enviando…" : rotuloEnviar}
@@ -399,7 +411,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
         </ul>
       )}
       <div className="ol-corpo">
-        <EditorCorpo key={versaoCorpo} inicial={inicial.corpo} aoMudar={corpo => setM(x => ({ ...x, corpo }))} />
+        <EditorCorpo key={versaoCorpo} inicial={acompanha ? corpoAberto : inicial.corpo} aoMudar={corpo => setM(x => ({ ...x, corpo }))} />
         <div className="ol-assinatura">
           {assinatura !== "nao" && (
             <img src={`/api/correio/assinatura?v=${versao}`} loading="lazy" decoding="async" alt="Sua assinatura"

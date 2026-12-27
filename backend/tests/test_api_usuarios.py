@@ -273,6 +273,28 @@ def test_redefinir_senha_derruba_sessoes_e_a_nova_entra(client_admin):
     eventos = [e for e in client_admin.get("/api/admin/auditoria").json()["eventos"] if e["acao"] == "usuario.senha_redefinida"]
     assert len(eventos) == 1 and "senha-nova-456" not in str(eventos[0])
 
+def test_desativar_derruba_sessoes_e_reativar_pede_a_senha(client_admin):
+    uid = client_admin.post("/api/admin/usuarios", json=NOVO).json()["id"]
+    admin = _entrar(client_admin, "admin@lotufo.com", "senha-forte-123")
+    antiga = _entrar(client_admin, NOVO["email"], NOVO["senha"])
+    _como(client_admin, *admin)
+    assert client_admin.put(f"/api/admin/usuarios/{uid}", json={"ativo": False}).status_code == 200
+    assert client_admin.put(f"/api/admin/usuarios/{uid}", json={"ativo": True}).status_code == 200
+    assert client_admin.get("/api/auth/eu").status_code == 200  # a sessao de quem desativou continua
+    _como(client_admin, *antiga)
+    assert client_admin.get("/api/auth/eu").status_code == 401  # a de antes nao volta com a reativacao
+    _entrar(client_admin, NOVO["email"], NOVO["senha"])         # com a senha que tinha, entra
+
+
+def test_mudar_so_o_perfil_nao_derruba_a_sessao(client_admin):
+    uid = client_admin.post("/api/admin/usuarios", json=NOVO).json()["id"]
+    admin = _entrar(client_admin, "admin@lotufo.com", "senha-forte-123")
+    aberta = _entrar(client_admin, NOVO["email"], NOVO["senha"])
+    _como(client_admin, *admin)
+    assert client_admin.put(f"/api/admin/usuarios/{uid}", json={"perfil": "diretoria"}).status_code == 200
+    _como(client_admin, *aberta)
+    assert client_admin.get("/api/auth/eu").status_code == 200
+
 def test_redefinir_senha_zera_bloqueio(client_admin):
     uid = client_admin.post("/api/admin/usuarios", json=NOVO).json()["id"]
     _bloquear(NOVO["email"])

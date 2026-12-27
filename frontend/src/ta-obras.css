@@ -101,6 +101,8 @@
   .ta .ob-tabela .ob-grupo-estreito { display: table-row; }
   .ta .ob-tabela > tbody > .k-tabela__grupo.ob-linha-inteira .ob-presa { padding: 10px var(--k-espaco-4); }
   .ta .ob-grupo-estreito__l1 { display: flex; align-items: center; gap: var(--k-espaco-2); }
+  /* cada atalho abre uma tela diferente: 28 px de altura para o dedo, com a mesma letra */
+  .ta .ob-grupo__links .k-link { padding-block: 6px; }
   .ta .ob-grupo-estreito__total { margin-left: auto; font-size: var(--ta-texto-14); }
 }
 

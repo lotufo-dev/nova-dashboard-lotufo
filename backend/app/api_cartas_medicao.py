@@ -23,7 +23,8 @@ class CartaIn(BaseModel):
     data: datetime.date | None = None
     destinatario: list[str] = Field(min_length=1, max_length=cartas_medicao.TETO_LINHAS)
     ac: list[str] = Field(default_factory=list, max_length=cartas_medicao.TETO_LINHAS)
-    referencia: str = Linha
+    ac_sugerido: list[str] | None = Field(default=None, max_length=cartas_medicao.TETO_LINHAS)   # o de quando a janela abriu
+    referencia: str = Field(min_length=1, max_length=cartas_medicao.TETO_REFERENCIA)
     assunto: str = Linha
     vocativo: str = Linha
     corpo: str = Field(min_length=1, max_length=cartas_medicao.TETO_CORPO)
@@ -56,6 +57,8 @@ def _campos(dados: "CartaIn") -> dict:
     campos["data"] = dados.data.isoformat() if dados.data else None
     campos["destinatario"] = _linhas(dados.destinatario, "destinatario")
     campos["ac"] = _linhas(dados.ac, "ac")
+    if dados.ac_sugerido is not None:
+        campos["ac_sugerido"] = _linhas(dados.ac_sugerido, "ac_sugerido")
     if not campos["destinatario"]:
         raise HTTPException(422, "Informe o destinatário da carta")
     return campos
@@ -81,12 +84,13 @@ def cartas(mid: ID, numero: str | None = Query(None, max_length=40),
 
 @router.get("/api/medicoes/{mid}/cartas/numero")
 def numero(mid: ID, numero: str = Query(..., min_length=1, max_length=40), data: datetime.date | None = None,
-           usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
+           papel: Papel | None = None, usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
-    """Um numero de carta como sai nela e onde mais ja' foi usado (aviso, nao trava). O ano e' o da data da carta."""
+    """Um numero de carta como sai nela e onde mais ja' foi usado (aviso, nao trava). O ano e' o da data da carta.
+    `papel`: a carta que se numera, para avisar do numero igual ao da outra carta da medicao."""
     _medicao_existe(conn, mid)
     try:
-        return cartas_medicao.numero(conn, mid, numero, data)
+        return cartas_medicao.numero(conn, mid, numero, data, papel)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
 
@@ -186,7 +190,7 @@ def arquivo_validado(tipo: str, arquivo: UploadFile) -> tuple[str, bytes]:
         raise HTTPException(422, "Arquivo desconhecido: use o PDF da planilha, a planilha de reajuste ou o PDF dela")
     nome = (arquivo.filename or cartas_medicao.ARQUIVOS[tipo][0])[-200:]
     if cartas_medicao.ARQUIVOS[tipo][1] == "xlsx":
-        return nome, b"".join(arquivos.blocos_validados(arquivo, teto_bytes=TETO_PLANILHA_XLSX, tipo="xlsx"))
+        return arquivos.anexo_que_abre(arquivo, TETO_PLANILHA_XLSX, "xlsx")
     pdf = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE))
     arquivos.conferir_bytes_parseaveis(pdf, pacote=True)
     return nome, pdf

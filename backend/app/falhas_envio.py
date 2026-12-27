@@ -2,13 +2,14 @@
 docs/adr/0029; migracao 108).
 
 Duas fontes, so' de fatos que o proprio sistema viu:
-- a RECUSA da conta (`conta_microsoft_recusas`): a Microsoft respondeu `invalid_grant` ao renovar o token da pessoa
+- a RECUSA da conta (`conta_microsoft_recusas`): a Microsoft pediu a pessoa de novo (`graph.PEDE_A_PESSOA`) ao renovar o token da pessoa
   (`graph.TokenRecusado`), num envio ou na conferencia ao abrir Minha conta. Guarda a data da primeira recusa ate' a
   conta voltar a funcionar: um envio que sai, a conferencia boa ou a conexao nova tiram a linha;
 - o ENVIO QUE NAO SAIU (`envios_falhos`): o Graph recusou antes de enviar (o e-mail com certeza nao saiu; o "envio
   incerto" nao entra aqui, ele segura a reserva e tem o proprio aviso). Um por objeto (`tipo` + `chave`); quem chama
   `correio.enviar_e_registrar` com `falha=` decide o objeto. O mesmo objeto que sai depois resolve a linha; na cobranca
-  de certidoes, a rodada que sai resolve todas as que ficaram (ela cobra a lista do dia, que inclui a de antes).
+  de certidoes, a rodada que sai resolve todas as que ficaram (ela cobra a lista do dia, que inclui a de antes), e a
+  rodada do dia util sem nada a cobrar tambem.
 
 `situacao(conn, usuario_id)` e' a leitura unica da conta para o avatar, o sino, Minha conta e a Inicio. Nada aqui le ou
 grava token: a recusa vem da excecao, e o detalhe gravado e' a mensagem que a tela ja' mostra.
@@ -26,6 +27,11 @@ log = logging.getLogger("app.falhas_envio")
 # O envio automatico que cobra a lista do dia: a rodada que sai substitui as que nao sairam antes.
 SUBSTITUI_AS_ANTERIORES = {"cobranca_certidoes"}
 COBRANCA = "cobranca_certidoes"
+# o detalhe da falha do envio automatico cujo remetente do cadastro nao tem conta ativa (desativado, ou login trocado)
+SEM_QUEM_ENVIE = "Ninguém com conta ativa envia este e-mail"
+OFICIOS = ("pleito_reajuste", "pleito_reiteracao", "carta_prazo", "conclusao")          # `pleitos._tipo_envio`
+_FIM = ("cancelada", "desistida")
+ETAPAS_DA_NOTA = ("nota", "unico")       # as de `protocolo.ETAPAS_DA_NOTA`, que importa o correio
 DETALHE_MAX = 300
 
 
@@ -124,6 +130,52 @@ def abertas(conn, tipo: str | None = None) -> list[dict]:
         f"WHERE f.resolvido_em IS NULL {onde} ORDER BY f.ultima_em DESC, f.id DESC", params)]
 
 
+def superada(conn, falha: dict) -> bool:
+    """A falha segue aberta, mas nao ha' mais o que enviar: o protocolo que saiu por fora ou foi descartado, a nota de
+    medicao que ja' passou da protocolacao (registrada a' mao), a resposta de um pedido do orgao que ja' foi atendido, o oficio
+    enviado ou descartado, o espelho que outra versao substituiu ou que saiu por fora, e a planilha/carta, o complemento e os
+    assinados que ja' foram por outro caminho.
+    Conferido na leitura: reaberto o pedido ou desfeita a protocolacao, a falha volta a aparecer."""
+    if falha["tipo"] == "resposta_pedido":
+        from app import respostas_orgao      # import local: respostas_orgao importa este modulo
+        return not respostas_orgao.pedido_aberto(conn, falha["medicao_id"], falha["objeto_id"])
+    if falha["tipo"] in OFICIOS:
+        r = conn.execute("SELECT situacao FROM pleitos WHERE id=?", (falha["objeto_id"],)).fetchone()
+        return r is None or r["situacao"] in ("enviado", "descartado")
+    if falha["tipo"] in ("espelho", "planilha", "planilha_complemento", "assinados"):
+        return _medicao_ja_seguiu(conn, falha)
+    if falha["tipo"] != "protocolo":
+        return False
+    p = conn.execute("SELECT situacao, etapa FROM protocolos WHERE id=?", (falha["objeto_id"],)).fetchone()
+    if p is None:
+        return False
+    if p["situacao"] in ("enviado", "descartado"):
+        return True
+    m = conn.execute("SELECT estado FROM medicoes WHERE id=?", (falha["medicao_id"],)).fetchone()
+    return (p["etapa"] in ETAPAS_DA_NOTA and m is not None
+            and m["estado"] in ("protocolada", "recebida", "cancelada", "desistida"))
+
+
+def _medicao_ja_seguiu(conn, falha: dict) -> bool:
+    m = conn.execute("SELECT * FROM medicoes WHERE id=?", (falha["medicao_id"],)).fetchone()
+    if m is None or m["estado"] in _FIM:
+        return True
+    if falha["tipo"] == "espelho":
+        e = conn.execute("SELECT situacao, envio_externo_em FROM espelhos WHERE id=?", (falha["objeto_id"],)).fetchone()
+        return (e is None or e["situacao"] != "vigente" or e["envio_externo_em"] is not None
+                or m["estado"] in ("nota_emitida", "protocolada", "recebida"))
+    if falha["tipo"] == "assinados":
+        return conn.execute("SELECT 1 FROM medicao_assinados_envios WHERE ? IN (medicao_id, reajuste_id) AND criado_em>=? "
+                            "AND (origem='externo' OR envio_id IS NOT NULL)", (m["id"], falha["ultima_em"])).fetchone() is not None
+    from app import planilha_envio      # import local: planilha_envio importa o correio, que importa este modulo
+    if falha["tipo"] == "planilha_complemento":
+        return planilha_envio._recusa_complemento(conn, dict(m)) is not None
+    if m["estado"] not in planilha_envio.ESTADOS_ENVIO:       # o boletim chegou: a planilha/carta nao se envia mais
+        return True
+    v = planilha_envio._vigente(conn, m["id"])
+    return v is None or v["versao"] <= planilha_envio._ultima_enviada(conn, dict(m))
+
+
 # --- a leitura unica --------------------------------------------------------------------------------------
 
 def situacao(conn, usuario_id: int, arquivo_token=None) -> dict:
@@ -134,8 +186,8 @@ def situacao(conn, usuario_id: int, arquivo_token=None) -> dict:
     if em is None:
         return {"recusada_em": None, "nao_enviados": 0, "cobrancas": 0}
     desde = em.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    linhas = conn.execute("SELECT tipo FROM envios_falhos WHERE usuario_id=? AND resolvido_em IS NULL AND ultima_em >= ?",
-                          (usuario_id, desde)).fetchall()
+    linhas = [f for f in abertas(conn) if f["usuario_id"] == usuario_id and f["ultima_em"] >= desde
+              and not superada(conn, f)]                    # a mesma conta de Envios e do sino
     return {"recusada_em": tempo.para_local(em).isoformat(timespec="seconds"), "nao_enviados": len(linhas),
             "cobrancas": sum(1 for r in linhas if r["tipo"] == COBRANCA)}
 

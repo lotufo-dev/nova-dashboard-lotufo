@@ -4,7 +4,11 @@
 export type Lida = {
   tipo: string; tipo_nome: string; natureza: string; entidade_id: number; entidade: string;
   emissao: string; validade: string; numero: string | null; validade_calculada: boolean; ocr?: boolean;
+  /** as outras certidoes que o mesmo PDF traz, pelo rotulo ("federal", "do FGTS") */
+  outras?: string[];
 };
+/** As certidoes que este PDF ja' guarda. */
+export type SalvoComo = { entidade_id: number; tipo: string; nome: string }[];
 // `lidos` (gate Sol S6, 10/10/2026): datas lidas fora do prazo normal; a digitacao abre ja' preenchida com elas.
 // A folha do DP lida pelo "Anexar PDF" unico (#513): a empresa vem do cabecalho, a competencia tambem.
 // `candidatas` (04/12/2026): as empresas do cadastro que o cabecalho da folha cita; a correcao so' escolhe entre elas.
@@ -13,8 +17,8 @@ export type LidaRegularidade = { documento: "regularidade"; competencia: string;
 export type LidosCertidao = { entidade_id: number; tipo: string; emissao: string; validade: string; natureza: string };
 /** `competencia` null: PDF longo sem o cabecalho da folha ("pdf-longo", #1071), a pessoa digita o mes. */
 export type LidosRegularidade = { documento: "regularidade"; competencia: string | null; candidatas?: number[] };
-export type RespostaLer = { ok: true; leitura: Lida | LidaRegularidade } | { ok: false; motivo: string; mensagem: string; digitavel: boolean;
-  lidos?: LidosCertidao | LidosRegularidade };
+export type RespostaLer = { ok: true; leitura: Lida | LidaRegularidade; salvo_como?: SalvoComo } | { ok: false; motivo: string; mensagem: string; digitavel: boolean;
+  lidos?: LidosCertidao | LidosRegularidade; salvo_como?: SalvoComo };
 
 export const TIPOS: { chave: string; rotulo: string }[] = [
   { chave: "federal", rotulo: "Federal (RFB/PGFN)" }, { chave: "fgts", rotulo: "FGTS (CRF)" },

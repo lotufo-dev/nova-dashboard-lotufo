@@ -78,7 +78,25 @@ def test_arquivo_com_hash_fica_no_navegador_e_o_index_e_conferido_a_cada_uso(tmp
         # o erro nao leva a ordem de guardar: o .js que falta hoje pode existir na versao seguinte
         falta = c.get("/assets/nao-existe.js")
         assert falta.status_code == 404 and "cache-control" not in falta.headers
-        assert "cache-control" not in c.get("/api/health").headers
+        # o que vem da API nao fica no navegador: ver test_o_navegador_nao_guarda_o_que_vem_da_api
+        assert c.get("/api/health").headers["cache-control"] == "no-store"
+
+
+def test_o_navegador_nao_guarda_o_que_vem_da_api(tmp_path, monkeypatch):
+    """Sem a ordem, o navegador guardava o arquivo por um decimo da idade dele: a carta montada de novo vinha a velha, e
+    depois de Sair o arquivo ainda abria. A rota que diz outra coisa fica com o que ela diz."""
+    from starlette.responses import FileResponse, JSONResponse
+    from starlette.routing import Route
+    app = _app_com_dist(tmp_path, monkeypatch)
+    pdf = tmp_path / "carta.pdf"
+    pdf.write_bytes(b"%PDF-1.4 carta")
+    app.router.routes.insert(0, Route("/api/prova/carta", lambda request: FileResponse(pdf)))
+    app.router.routes.insert(0, Route("/api/prova/propria", lambda request: JSONResponse({}, headers={"Cache-Control": "private, max-age=60"})))
+    with TestClient(app) as c:
+        carta = c.get("/api/prova/carta")
+        assert carta.status_code == 200 and carta.headers.get("cache-control") == "no-store"
+        assert c.get("/api/prova/propria").headers["cache-control"] == "private, max-age=60"
+        assert c.get("/api/nao-existe").headers.get("cache-control") == "no-store"
 
 
 def test_texto_sai_comprimido_e_o_que_ja_e_comprimido_passa_como_esta(tmp_path, monkeypatch):
@@ -112,3 +130,28 @@ def test_texto_sai_comprimido_e_o_que_ja_e_comprimido_passa_como_esta(tmp_path, 
         # o navegador (ou o robo) que nao aceita gzip recebe o texto cru
         cru = c.get("/assets/index-AbC123.js", headers={"Accept-Encoding": "identity"})
         assert "content-encoding" not in cru.headers and cru.text == texto
+
+
+def test_nenhuma_pagina_de_fora_poe_a_dashboard_numa_moldura(tmp_path, monkeypatch):
+    # outra porta da mesma maquina conta como o mesmo site para o cookie: a pagina dela mostrava a dashboard ja' logada,
+    # com os botoes de envio por baixo de um botao falso
+    with TestClient(_app_com_dist(tmp_path, monkeypatch)) as c:
+        for caminho, status in (("/", 200), ("/obras/7", 200), ("/api/health", 200), ("/api/auth/eu", 401), ("/api/nao-existe", 404)):
+            r = c.get(caminho)
+            assert r.status_code == status
+            assert (r.headers.get("x-frame-options"), r.headers.get("content-security-policy"),
+                    r.headers.get_list("x-content-type-options")) == ("DENY", "frame-ancestors 'none'", ["nosniff"]), caminho
+
+
+def test_o_mapa_das_rotas_so_abre_em_desenvolvimento(tmp_path, monkeypatch):
+    monkeypatch.setenv("DASH_DEV", "1")
+    with TestClient(_app_com_dist(tmp_path, monkeypatch)) as c:
+        assert c.get("/openapi.json").status_code == 200
+    monkeypatch.setenv("DASH_DEV", "0")
+    outra = tmp_path / "producao"
+    outra.mkdir()
+    with TestClient(_app_com_dist(outra, monkeypatch)) as c:
+        assert c.get("/openapi.json").status_code == 404
+        for caminho in ("/docs", "/redoc"):                 # caem na tela, como qualquer endereco sem ponto
+            assert "swagger" not in c.get(caminho).text.lower() and "redoc" not in c.get(caminho).text.lower()
+        assert c.get("/api/health").json()["status"] == "ok"        # o vigia e o deploy continuam lendo sem entrar

@@ -93,12 +93,16 @@ describe("Prazos", () => {
     expect((screen.getByLabelText("Dias de prorrogação") as HTMLInputElement).value).toBe("");
   });
 
-  it("sugestão de 1 dia no singular, e o campo tem o teto do pedido", async () => {
+  it("sugestão de 1 dia no singular, e o campo cobra o teto do pedido", async () => {
     api.mockResolvedValue({ situacao: situacao(), historico: "", sugestao: sugestao({ dias: 1 }), pleitos: [] });
     render(<Prazos contratoId={1} podeEditar={true} />);
     fireEvent.click(await screen.findByRole("button", { name: "Pedir prorrogação" }));
     expect(screen.getByText(/^Sugestão: 1 dia \(/)).toBeTruthy();
-    expect((screen.getByLabelText("Dias de prorrogação") as HTMLInputElement).max).toBe("3650");
+    const campo = screen.getByLabelText("Dias de prorrogação") as HTMLInputElement;
+    fireEvent.change(campo, { target: { value: "3651" } });
+    fireEvent.submit(campo.form!);
+    expect(screen.getByText("Informe de 1 a 3.650 dias.")).toBeTruthy();
+    expect(api.mock.calls.some(([, op]) => (op as RequestInit | undefined)?.method === "POST")).toBe(false);
   });
 
   // issue #398: pedido de aditivo de valor do cadastro (RPFO), ligado ao aditivo de valor assinado depois

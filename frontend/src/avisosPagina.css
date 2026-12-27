@@ -53,7 +53,7 @@
 .avs-lista { list-style: none; margin: 0; padding: 0; }
 .avs-linha {
   position: relative; display: grid; align-items: start; gap: var(--espaco-mini) var(--espaco-p);
-  grid-template-columns: calc(var(--alvo-minimo) * 3) minmax(0, 1fr) calc(var(--alvo-minimo) * 2.5);
+  grid-template-columns: calc(var(--alvo-minimo) * 3) minmax(0, 1fr) minmax(calc(var(--alvo-minimo) * 2.5), max-content);
   padding: var(--espaco-p) var(--avs-margem); border-bottom: var(--borda-linha);
 }
 .avs-linha:last-child { border-bottom: 0; }
@@ -70,6 +70,8 @@
 .avs-linha__assunto { color: var(--cor-texto-secundario); text-align: right; white-space: nowrap; }
 /* o selo de dias e' uma frase de tempo ("há 64 dias"), nao um rotulo de estado: fica como esta' escrita */
 .avs-dias .selo__texto::first-letter { text-transform: none; }
+/* "há 28 dias úteis" nao cabe na coluna: a unidade desce, em vez de virar reticencias */
+.avs-linha .avs-dias, .avs-linha .avs-dias .selo__texto { white-space: normal; }
 
 /* Vencidos por obra: o nome abre os avisos da obra (teclado e leitor de tela), com a seta que gira, como no
    Fechamento; a linha inteira tambem abre */

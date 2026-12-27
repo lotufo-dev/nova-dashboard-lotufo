@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { contarPedido, LIMITE_MS, medirAbertura, type Medida, nomeDaTela, pedidoAcabou, pedidoComecou, SILENCIO_MS, zerarPedidos } from "./velocidade";
+import { ir, substituir } from "./rota";
+import { conferir, contarPedido, depoisDaTela, FOLGA_MS, LIMITE_MS, medirAbertura, type Medida, nomeDaTela, pedidoAcabou, pedidoComecou, quandoSossegar, semContar,
+  SILENCIO_MS, TETO_DA_MOLDURA_MS, zerarPedidos } from "./velocidade";
 
 describe("tempo de abertura da tela medido no navegador (#1044)", () => {
   beforeEach(() => {
@@ -35,6 +37,46 @@ describe("tempo de abertura da tela medido no navegador (#1044)", () => {
     void contarPedido(new Promise(() => {}));           // a lista pediu mais, e nao voltou
     vi.advanceTimersByTime(SILENCIO_MS * 3);
     expect(enviar).not.toHaveBeenCalled();
+  });
+
+  it("a conferencia da lista que abriu com a resposta de antes nao segura a abertura; o resto da tela, sim", async () => {
+    const enviar = vi.fn<(m: Medida) => void>();
+    let conferiu = () => {}, chegou = () => {};
+    medirAbertura("inicio", "navegacao", enviar);
+    vi.advanceTimersByTime(100);                        // o pedaco da tela
+    void conferir(() => contarPedido(new Promise<void>(ok => { conferiu = ok; })));
+    void contarPedido(new Promise<void>(ok => { chegou = ok; }));      // um bloco que nunca tinha sido lido
+    vi.advanceTimersByTime(200);
+    chegou();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(enviar).not.toHaveBeenCalled();              // a conferencia ainda esta' no ar
+    conferiu();
+    await vi.advanceTimersByTimeAsync(SILENCIO_MS + 50);
+    const m = enviar.mock.calls[0][0];
+    expect(m.dados_ms).toBe(900);
+    expect(m.abrir_ms).toBeGreaterThanOrEqual(300);
+    expect(m.abrir_ms).toBeLessThan(350);
+  });
+
+  it("na troca de tela conta desde o clique: a lista que abre com a resposta de antes se desenha antes de a medida comecar", () => {
+    const abriu = (pedir: () => void, desenho = 300) => {
+      const enviar = vi.fn<(m: Medida) => void>();
+      vi.advanceTimersByTime(5_000);
+      pedir();
+      vi.advanceTimersByTime(desenho);                  // a lista grande se desenha
+      medirAbertura("medicoes/fila", "navegacao", enviar);
+      vi.advanceTimersByTime(SILENCIO_MS + 50);
+      return enviar.mock.calls[0][0].abrir_ms;
+    };
+    window.history.replaceState(null, "", "/obras/7/medicoes/70");
+    const doClique = abriu(() => ir({ tela: "medicoes" }));
+    expect(doClique).toBeGreaterThanOrEqual(300);
+    expect(doClique).toBeLessThan(350);
+    // o filtro nao troca de tela, e a troca que ninguem clicou (o endereco antigo) conta de quando a tela muda
+    expect(abriu(() => ir({ tela: "medicoes" }, { busca: { competencia: "2026-10" } }))).toBeLessThan(50);
+    ir({ tela: "obras" });
+    expect(abriu(() => substituir({ tela: "medicoes" }))).toBeLessThan(50);
+    window.history.replaceState(null, "", "/");
   });
 
   it("na entrada conta desde o inicio da pagina", () => {
@@ -87,5 +129,102 @@ describe("tempo de abertura da tela medido no navegador (#1044)", () => {
     expect(nomeDaTela({ tela: "contratante", chave: "sinfra" })).toBe("contratante");
     expect(nomeDaTela({ tela: "documentos", pagina: "garantias" })).toBe("documentos/garantias");
     expect(nomeDaTela({ tela: "licitacoes-favoritas", vista: "quadro" })).toBe("licitacoes-favoritas/quadro");
+  });
+});
+
+describe("a moldura por último: sino, conta de e-mail, janela do dia e respostas", () => {
+  beforeEach(() => { zerarPedidos(); vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "requestAnimationFrame"] }); });
+  afterEach(() => vi.useRealTimers());
+
+  it("sai junta quando os dados da tela chegaram; o pedido novo da tela a segura de novo", () => {
+    const sino = vi.fn(), conta = vi.fn();
+    depoisDaTela(sino);
+    depoisDaTela(conta);
+    pedidoComecou();                                    // a tela pede logo depois de a moldura montar
+    vi.advanceTimersByTime(2_000);
+    pedidoAcabou();
+    vi.advanceTimersByTime(FOLGA_MS - 1);
+    pedidoComecou();                                    // a segunda leva da tela
+    vi.advanceTimersByTime(1_000);
+    expect(sino).not.toHaveBeenCalled();
+    pedidoAcabou();
+    vi.advanceTimersByTime(FOLGA_MS - 1);
+    expect(sino).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect([sino.mock.calls.length, conta.mock.calls.length]).toEqual([1, 1]);
+    vi.advanceTimersByTime(TETO_DA_MOLDURA_MS);
+    expect(sino).toHaveBeenCalledTimes(1);
+  });
+
+  it("com a tela demorando, sai em 6 s; quem saiu da tela antes não pede nada", () => {
+    const sino = vi.fn(), desistiu = vi.fn();
+    pedidoComecou();
+    depoisDaTela(sino);
+    depoisDaTela(desistiu)();
+    vi.advanceTimersByTime(TETO_DA_MOLDURA_MS - 1);
+    expect(sino).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(sino).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(TETO_DA_MOLDURA_MS);
+    expect(desistiu).not.toHaveBeenCalled();
+  });
+
+  it("fica fora do tempo da tela: a caixa de e-mail que leva 5 s não faz lenta a tela pronta em 200 ms", () => {
+    const enviar = vi.fn<(m: Medida) => void>();
+    medirAbertura("inicio", "navegacao", enviar);
+    pedidoComecou();                                    // o dado da tela
+    depoisDaTela(() => { void semContar(() => contarPedido(new Promise(ok => setTimeout(ok, 5_000)))); });
+    vi.advanceTimersByTime(200);
+    pedidoAcabou();
+    vi.advanceTimersByTime(SILENCIO_MS);
+    expect(enviar).toHaveBeenCalledTimes(1);
+    expect(enviar.mock.calls[0][0].dados_ms).toBe(200);
+    expect(enviar.mock.calls[0][0].abrir_ms).toBeLessThan(300);
+    // o pedido seguinte da tela volta a contar
+    const depois = vi.fn();
+    void contarPedido(new Promise(() => {}));
+    depoisDaTela(depois);
+    vi.advanceTimersByTime(FOLGA_MS * 2);
+    expect(depois).not.toHaveBeenCalled();
+  });
+});
+
+describe("quandoSossegar: a vez do que só completa a tela", () => {
+  beforeEach(() => { zerarPedidos(); vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+  afterEach(() => vi.useRealTimers());
+
+  it("espera os pedidos no ar, inclusive o que os efeitos do desenho ainda vão fazer, e chama uma vez só", () => {
+    const fn = vi.fn();
+    quandoSossegar(fn, 500);
+    expect(fn).not.toHaveBeenCalled();                  // nada no ar ainda, mas o desenho nem acabou de pedir
+    pedidoComecou(); pedidoComecou();
+    vi.advanceTimersByTime(200);
+    pedidoAcabou();
+    expect(fn).not.toHaveBeenCalled();
+    pedidoAcabou(); pedidoComecou();                    // a leitura que vem logo depois da outra
+    vi.advanceTimersByTime(100);
+    expect(fn).not.toHaveBeenCalled();
+    pedidoAcabou();
+    vi.advanceTimersByTime(0);
+    expect(fn).toHaveBeenCalledTimes(1);
+    pedidoComecou(); pedidoAcabou();
+    vi.advanceTimersByTime(1000);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("sem pedido nenhum, a vez vem em seguida; com pedido que não volta, no teto; cancelada, nunca", () => {
+    const seguida = vi.fn(), teto = vi.fn(), cancelada = vi.fn();
+    quandoSossegar(seguida, 500);
+    vi.advanceTimersByTime(0);
+    expect(seguida).toHaveBeenCalledTimes(1);
+    pedidoComecou();
+    quandoSossegar(teto, 500);
+    quandoSossegar(cancelada, 500)();
+    vi.advanceTimersByTime(499);
+    expect(teto).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(teto).toHaveBeenCalledTimes(1);
+    pedidoAcabou();
+    expect(cancelada).not.toHaveBeenCalled();
   });
 });

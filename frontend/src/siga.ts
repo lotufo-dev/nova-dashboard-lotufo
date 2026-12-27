@@ -51,6 +51,8 @@ export type ProcessoSiga = {
   // desde/dias_uteis: a entrada no setor e o tempo nele (so' informacao). #840: dias_sem_movimentacao conta da `ultima`
   // (fora Marcacao e Anotacao), e `hoje` sao as movimentacoes de hoje fora Marcacao e Anotacao
   desde: string | null; dias_uteis: number | null; dias_sem_movimentacao: number | null; hoje: number; ultima: Movimentacao | null;
+  // `movimentacoes`: na lista (/api/siga, com e sem ?obra=) vem so' a mais recente, para saber se ha' alguma; o historico
+  // inteiro e' o da pagina do processo (/api/siga/processos/:id)
   protocolado_em: string | null; movimentacoes: Movimentacao[];
   // 04/12/2026: a ultima leitura do processo e se ele andou nela (movimentacao nova que nao e' marcacao)
   lido_em?: string | null; andou_na_ultima_leitura?: boolean;
@@ -65,6 +67,9 @@ export type Robo = {
   // travado: o Windows recusou o disparo dele ou o robo nao comecou; o clique de novo dispara outra vez
   pedidos: { id: number; processo_id: number | null; usuario: string; pedido_em: string; travado: boolean }[];
   avisos: AvisoRobo[];
+  // a ultima rodada terminada: a falha dela, quantos processos chegaram e os que ela nao leu (tambem os lidos ha' pouco,
+  // que nao avisam)
+  ultima?: { id: number; iniciada_em: string; falha: string | null; lidos?: number; nao_lidos: { processo_id: number | null; motivo: string }[] } | null;
 };
 
 // #805: a faixa de numeros (so' os vivos; parados = os criticos) e os limites do tempo parado, do servidor
@@ -81,6 +86,13 @@ export type PainelSiga = {
 /** Ha' pedido que o robo ainda vai atender sozinho? O travado nao conta: a tela nao rele a cada 5 s por ele. */
 export function roboAtivo(robo: Robo): boolean {
   return robo.rodada !== null || robo.pedidos.some(p => !p.travado);
+}
+
+/** A resposta de antes (memoria.ts) sem o que o robo fazia naquela hora: rodada e pedidos so' valem ditos agora pelo
+ *  servidor, senao a volta a' tela anunciaria uma leitura concluida que nao houve. */
+export function semRodada(p: PainelSiga): PainelSiga {
+  if (p.robo.estado === "parado" && !p.robo.rodada && p.robo.pedidos.length === 0) return p;
+  return { ...p, robo: { ...p.robo, estado: "parado", rodada: null, pedidos: [] } };
 }
 
 /** O botao de atualizar um processo (`processoId`) ou todos (null) enquanto o pedido nao foi atendido: "lendo" com a
@@ -166,7 +178,7 @@ export function sigla(lotacao: string | null): string {
   return (lotacao ?? "").split("/")[0].trim();
 }
 
-const ehTransferencia = (m: Movimentacao) => /transfer/i.test(m.evento ?? "");
+const ehTransferencia = (m: Movimentacao) => /transfer/i.test(tituloDoEvento(m.evento));
 
 /** Quem fez / quem tem: na transferencia, quem passou (cadastro); nas demais, a pessoa e o setor atribuidos. */
 export function quemDaMovimentacao(m: Movimentacao): string {
@@ -348,6 +360,14 @@ export function textoDoAviso(a: AvisoRobo): string {
   return t;
 }
 
+/** Por que a leitura pedida para o processo nao chegou, para depois de ":", ou "" quando o servidor nao sabe. */
+export function motivoDaLeituraPerdida(robo: Robo, processoId: number): string {
+  const deste = robo.ultima?.nao_lidos.find(n => n.processo_id === processoId)?.motivo;
+  const aviso = robo.avisos.find(a => a.tipo === "sem_inicio" || a.tipo === "disparo" || a.tipo === "nao_terminou");
+  const texto = (aviso ? textoDoAviso(aviso).split(". ")[0] : robo.ultima?.falha ?? deste ?? "").trim().replace(/\.$/, "");
+  return texto.replace(/^[A-ZÀ-Ú](?=[a-zà-ú ])/, c => c.toLowerCase());
+}
+
 /** O "nao lido" do processo por extenso ("Não lido às 11:00: a página não abriu"), ou null. */
 export function naoLidoPorExtenso(robo: Robo, processoId: number): string | null {
   const resto = naoLidoDe(robo, processoId);
@@ -479,11 +499,16 @@ export function fimNoSiga(movs: Movimentacao[]): string {
   return fim ? `No SIGA: ${fim.charAt(0).toUpperCase()}${fim.slice(1)}. ` : "";
 }
 
+/** A medicao esta' na Analise do orgao, a' espera do boletim. A revisao por enviar mantem o estado e devolve a vez ao passo 1. */
+export function aguardaBoletim(m: MedicaoDoProcesso): boolean {
+  return m.estado === "planilha_enviada" && m.passo === 2;
+}
+
 /** O passo da medicao com o detalhe do estado, no cartao Processo ("Análise do órgão · aguardando o boletim"). */
 export function passoDaMedicao(m: MedicaoDoProcesso): string {
-  const detalhe: Record<string, string> = { planilha_enviada: " · aguardando o boletim", boletim_recebido: " · boletim registrado" };
   if (m.estado === "recebida") return "Recebida";
-  return `${m.passo_nome ?? "—"}${detalhe[m.estado] ?? ""}`;
+  const detalhe = aguardaBoletim(m) ? " · aguardando o boletim" : m.estado === "boletim_recebido" ? " · boletim registrado" : "";
+  return `${m.passo_nome ?? "—"}${detalhe}`;
 }
 
 /** A previa do nome na janela de categoria e na de acompanhar: "<obra> · <o que e'>". */

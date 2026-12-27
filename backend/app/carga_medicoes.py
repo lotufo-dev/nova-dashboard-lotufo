@@ -21,7 +21,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-from app import auditoria, contratos, db, dinheiro
+from app import auditoria, contratos, db, dinheiro, tempo
 from app.cadastro_arquivos import slug
 
 TIPOS = ("execucao", "projeto", "reajuste")
@@ -99,13 +99,22 @@ def _data(texto: str, campo: str) -> str | None:
     raise ValueError(f"{campo} inválida: {texto!r} (use DD/MM/AAAA)")
 
 
-def _valor(texto: str, campo: str) -> int | None:
+def _valor(texto: str, campo: str, tipo: str = "execucao") -> int | None:
+    """Issue #589: so' o pedido do reajuste aceita valor negativo, como na tela (`medicoes.definir_valor`)."""
+    from app import medicoes   # import local: medicoes importa sincronizacao_rm, que importa notas
     if not texto:
         return None
     try:
-        return dinheiro.parse_brl(texto)
+        valor = dinheiro.parse_brl_com_sinal(texto)
     except ValueError as e:
         raise ValueError(f"{campo}: {texto!r}: {e}") from None
+    try:
+        medicoes.conferir_sinal(tipo, valor)
+    except ValueError as e:
+        raise ValueError(f"{campo}: {e}") from None
+    if campo == "valor aprovado" and valor < 0:
+        raise ValueError(f"{campo}: O aprovado não aceita valor negativo")
+    return valor
 
 
 def _ler_texto(caminho: Path) -> str:
@@ -202,20 +211,22 @@ def _interpretar(bruto: dict, janela: tuple[str, str] | None) -> dict:
         raise ValueError(f"meio desconhecido: {meio!r} (use e-mail, SMO, ofício, carimbo, CI ou outro)")
     data_envio = _data(bruto.get("data_envio", ""), "data do envio")
     data_recebimento = _data(bruto.get("data_recebimento", ""), "data do recebimento")
-    hoje = datetime.date.today().isoformat()
-    for rotulo, dia in (("data do envio", data_envio), ("data do recebimento", data_recebimento)):
-        if dia is not None and dia > hoje:
-            raise ValueError(f"{rotulo} não pode ser futura ({dia})")
+    data_aprovacao = _data(bruto.get("data_aprovacao", ""), "data da aprovação")
+    data_protocolo_nota = _data(bruto.get("data_protocolo_nota", ""), "data do protocolo da nota")
+    for rotulo, dia in (("data do envio", data_envio), ("data do recebimento", data_recebimento),
+                        ("data da aprovação", data_aprovacao), ("data do protocolo da nota", data_protocolo_nota)):
+        if dia is not None:
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(dia), rotulo)
     return {"numero": int(numero), "tipo": tipo, "competencia": competencia,
             "data_envio": data_envio, "data_recebimento": data_recebimento,
             "numero_orgao": int(numero_orgao) if numero_orgao else None,
             "periodo": _periodo(bruto.get("periodo", "")),
-            "valor_pedido": _valor(bruto.get("valor_pedido", ""), "valor pedido"),
-            "valor_aprovado": _valor(bruto.get("valor_aprovado", ""), "valor aprovado"),
-            "data_aprovacao": _data(bruto.get("data_aprovacao", ""), "data da aprovação"),
+            "valor_pedido": _valor(bruto.get("valor_pedido", ""), "valor pedido", tipo),
+            "valor_aprovado": _valor(bruto.get("valor_aprovado", ""), "valor aprovado", tipo),
+            "data_aprovacao": data_aprovacao,
             "meio": MEIOS[_normalizar(meio)] if meio else None,
             "processo_orgao": bruto.get("processo_orgao") or None,
-            "data_protocolo_nota": _data(bruto.get("data_protocolo_nota", ""), "data do protocolo da nota"),
+            "data_protocolo_nota": data_protocolo_nota,
             "nfs": _nfs(bruto.get("nf", "")),
             "fonte": bruto.get("fonte") or None,
             "cancelar": int(cancelar) if cancelar else None,
@@ -241,6 +252,8 @@ def _periodo(texto: str) -> tuple[str, str] | None:
     ini, fim = _data(partes[0], "data de início do período"), _data(partes[1], "data de fim do período")
     if ini > fim:
         raise ValueError(f"período invertido: {texto!r}")
+    for dia, rotulo in ((ini, "o início do período"), (fim, "o fim do período")):
+        tempo.conferir_data_digitada(datetime.date.fromisoformat(dia), rotulo, futura=True)
     return ini, fim
 
 
@@ -266,6 +279,19 @@ def _chave(numero, tipo, competencia):
     return numero, tipo, competencia if tipo == "reajuste" else None
 
 
+# A linha `nova` com data de antes do periodo da medicao (o ano velho digitado): a da nota e a do pagamento contam prazo e
+# nao se desfazem, e a linha e' recusada; a da planilha/carta e a do boletim se refazem, e o ensaio so' avisa, como a tela.
+# A medicao que ja' existe so' recebe da carga a data da aprovacao, com o aprovado novo: das outras a linha nao reclama
+RECUSA_ANTES_DO_PERIODO = (("data do protocolo da nota", "data_protocolo_nota"), ("data do recebimento", "data_recebimento"))
+AVISO_ANTES_DO_PERIODO = (("data do envio", "data_envio"), ("data da aprovação", "data_aprovacao"))
+
+
+def _antes_do_periodo(d: dict, datas, inicio: str | None = None) -> list[str]:
+    from app import medicoes   # import local: medicoes importa sincronizacao_rm, que importa notas
+    m = {"competencia": d["competencia"], "periodo_inicio": d["periodo"][0] if d["periodo"] else inicio}
+    return [a for rotulo, campo in datas if (a := medicoes.aviso_antes_do_periodo(m, d[campo], rotulo))]
+
+
 def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
     """Relatorio do ensaio. `obra` padrao: o nome do arquivo sem extensao. So' le o banco."""
     obra = obra or caminho.stem
@@ -273,7 +299,7 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
     janela = _janela(conn, contrato)
     existentes = {_chave(m["numero"], m["tipo"], m["competencia"]): m for m in conn.execute(
         "SELECT id, contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, valor_atestado_centavos, "
-        "planilha_enviada_em, nota_emitida_em, nf_emitida_em, congelada FROM medicoes WHERE contrato_id=?", (contrato["id"],))}
+        "planilha_enviada_em, nota_emitida_em, nf_emitida_em, congelada, periodo_inicio FROM medicoes WHERE contrato_id=?", (contrato["id"],))}
     lidas = []
     for n_linha, bruto in ler_csv(caminho):
         tipo_csv = bruto.get("tipo", "")
@@ -331,15 +357,20 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
         elif m is None and d["data_recebimento"] and not d["fonte"]:
             linhas.append({**item, "categoria": "erro",
                            "detalhe": "recebimento sem fonte: diga na coluna fonte o documento que prova o pagamento"})
+        elif m is None and (erro := _antes_do_periodo(d, RECUSA_ANTES_DO_PERIODO)):
+            linhas.append({**item, "categoria": "erro", "detalhe": erro[0]})
         elif m is None:
             # docs/adr/0006: a medicao nova nasce no estado que as colunas da linha provam (`etapa_da_linha`)
             etapa = etapa_da_linha(d)
-            nova = {**item, "categoria": "nova", "detalhe": "", "dados": d, "etapa": etapa}
+            nova = {**item, "categoria": "nova", "detalhe": "", "dados": d, "etapa": etapa,
+                    "lido": _lido(d)}
             if etapa == "boletim_recebido" and d["valor_aprovado"] == 0:
                 nova["entra_como"] = "aprovada com R$ 0,00 (encerra se não houver valor no par)"
             elif etapa != "protocolada":
                 nova["entra_como"] = ROTULO_ETAPA[etapa] + (
                     " (sem a data do envio)" if etapa == "em_analise" and not d["data_envio"] else "")
+            if avisos := _antes_do_periodo(d, AVISO_ANTES_DO_PERIODO):
+                nova["avisos"] = avisos
             linhas.append(nova)
         elif m["estado"] in ESTADOS_TERMINAIS:
             linhas.append({**item, "categoria": "conflito", "detalhe": f"no banco a medição está {m['estado']}"})
@@ -362,13 +393,29 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
                 categoria, difs = "correção", [f"competência: banco {m['competencia']}, CSV {d['competencia']}", *difs]
             linhas.append({**item, "categoria": categoria, "detalhe": "; ".join(difs + vazios),
                            "dados": d, "medicao_id": m["id"]})
+            if d["valor_aprovado"] not in (None, m["valor_atestado_centavos"]) and (
+                    avisos := _antes_do_periodo(d, AVISO_ANTES_DO_PERIODO[1:], m["periodo_inicio"])):
+                linhas[-1]["avisos"] = avisos
     _conferir_correcoes(conn, linhas, existentes)
     _avisar_nfs(conn, contrato["id"], linhas)
     totais = {c: sum(1 for li in linhas if li["categoria"] == c) for c in CATEGORIAS}
-    avisos_nf = {"janela": sum(1 for li in linhas if li.get("aviso_nf") == "janela"),
-                 "nao_encontrada": sum(1 for li in linhas if li.get("aviso_nf") == "nao_encontrada")}
+    avisos_nf = {k: sum(1 for li in linhas if li.get("aviso_nf") == k) for k in ("janela", "nao_encontrada", "nao_liga")}
     return {"obra": obra, "contrato": contrato["nome_curto"], "contrato_id": contrato["id"], "linhas": linhas,
             "totais": totais, "avisos_nf": avisos_nf}
+
+
+def _lido(d: dict) -> str:
+    """O que a linha nova traz, como a gravacao vai gravar: quem confere o ensaio compara com o documento."""
+    br = lambda dia: datetime.date.fromisoformat(dia).strftime("%d/%m/%Y")
+    aprovado = None if d["valor_aprovado"] is None else dinheiro.format_brl(d["valor_aprovado"]) + (
+        f" em {br(d['data_aprovacao'])}" if d["data_aprovacao"] else "")
+    periodo = f"{br(d['periodo'][0])} a {br(d['periodo'][1])}" if d["periodo"] else None
+    return "; ".join(f"{rotulo} {valor}" for rotulo, valor in (
+        ("pedido", dinheiro.format_brl(d["valor_pedido"])), ("aprovado", aprovado), ("período", periodo),
+        ("envio em", d["data_envio"] and br(d["data_envio"])),
+        ("protocolo da nota em", d["data_protocolo_nota"] and br(d["data_protocolo_nota"])),
+        ("recebimento em", d["data_recebimento"] and br(d["data_recebimento"])),
+        ("processo", d["processo_orgao"]), ("NF", "/".join(d["nfs"]))) if valor)
 
 
 ROTULO_ETAPA = {"em_analise": "em análise no órgão", "boletim_recebido": "aprovada, à espera da nota",
@@ -409,18 +456,22 @@ def _numero_nf(nf: str) -> int | None:
 def _avisar_nfs(conn, contrato_id: int, linhas: list[dict]) -> None:
     """Linha `nova` cuja NF nao esta' no banco ganha `aviso_nf`: `janela` se a competencia e' anterior a' janela
     do RM (a nota so' existe la' fora: `conciliacao antiga` liga depois), `nao_encontrada` se esta' dentro dela
-    (possivel erro de digitacao). NF já vinculada ou repetida em outra linha é conflito para a nova medição:
+    (possivel erro de digitacao) e `nao_liga` se ela existe e a gravacao nao vai liga-la, com o motivo
+    (`_conferir_nfs`, a mesma conferencia da gravacao); a que vai ligar sai em `liga`. NF já vinculada ou repetida em outra linha é conflito para a nova medição:
     a carga não conhece o valor de cada parte da nota."""
     achado = conn.execute("SELECT e.coligada_rm FROM contratos c JOIN entidades e "
                           "ON e.id=COALESCE(c.entidade_id, 1) WHERE c.id=?", (contrato_id,)).fetchone()
     coligada = achado[0] if achado else None
     inicio = _inicio_janela_rm()
+    from app import diretoria    # import local: diretoria importa sincronizacao_rm
+    mapa = diretoria._mapa_contratos(conn)
     # Mesmo fora da janela do RM, o CSV pode identificar a nota numa medição já carregada.
     vistas = {}
     for li in linhas:
         if li["categoria"] not in ("nova", "cancelamento") and "dados" in li:
             for nf in li["dados"]["nfs"]:
                 vistas[int(nf) if nf.isdigit() else nf] = li["linha"]
+            _avisar_nf_solta(conn, li, coligada)
     for li in linhas:
         if li["categoria"] != "nova":
             continue
@@ -447,6 +498,67 @@ def _avisar_nfs(conn, contrato_id: int, linhas: list[dict]) -> None:
             else:
                 li.setdefault("avisos", []).append(f"NF {nf} não encontrada no RM")
                 li.setdefault("aviso_nf", "nao_encontrada")
+        if li["categoria"] == "nova" and li["dados"]["nfs"] and not (li.get("aviso_nf") and len(li["dados"]["nfs"]) == 1):
+            _avisar_vinculo(conn, li, contrato_id, coligada, mapa)
+
+
+def _avisar_vinculo(conn, li: dict, contrato_id: int, coligada: int | None, mapa: tuple) -> None:
+    """O que a gravacao vai fazer com as notas da linha nova: ligar (e a medicao que o RM ja' da' como paga) ou nao."""
+    rotulo = "/".join(li["dados"]["nfs"])
+    notas, motivo = _conferir_nfs(conn, li["dados"], contrato_id, coligada, mapa)
+    if motivo:
+        li.setdefault("avisos", []).append(f"NF {rotulo} não liga ({motivo}); a medição entra "
+                                           f"{ROTULO_ETAPA[li['etapa']]} sem nota")
+        li.setdefault("aviso_nf", "nao_liga")
+        return
+    li["liga"] = f"NF {rotulo} liga ({dinheiro.format_brl(sum(n['valor_centavos'] for n in notas))})"
+    paga, dia = _paga_no_rm(conn, [n["id"] for n in notas])
+    if paga:
+        li["liga"] += "; a medição entra recebida" + (
+            f" em {datetime.date.fromisoformat(dia[:10]).strftime('%d/%m/%Y')}" if dia else "") + " (baixa no RM)"
+
+
+def _paga_no_rm(conn, nota_ids: list[int]) -> tuple[bool, str | None]:
+    """As notas que cobrem a medicao estao pagas no RM, pela conta de `sincronizacao_rm._leitura_do_recebimento` (que
+    pede a medicao ja' gravada com o vinculo), e o dia da ultima baixa."""
+    from app import diretoria, sincronizacao_rm   # import local: ambos importam medicoes
+    faltas = [sincronizacao_rm._falta_por_titulo(conn, n) for n in nota_ids]
+    recebidos = [sincronizacao_rm._recebido_da_nota(conn, n) for n in nota_ids]
+    paga = (all(devido > 0 for _, devido, _ in recebidos) and None not in faltas
+            and sum(faltas) <= diretoria.TOLERANCIA_CENTAVOS)
+    return paga, max((dia for _, _, dia in recebidos if dia), default=None)
+
+
+def _avisar_nf_solta(conn, li: dict, coligada: int | None) -> None:
+    """A linha de medicao que ja' existe nao liga nota. Se nenhuma nota com o numero da NF dela esta' nesta medicao, o
+    ensaio lista cada uma que tem esse numero e onde ela esta'. So' os fatos, sem concluir qual e' a certa nem se o CSV
+    esta' velho: o numero se repete no RM (outra prefeitura, outra serie), e quem desempata e' o documento."""
+    if coligada is None:
+        return
+    from app import correcao_medicoes, medicoes, nome_obra, sincronizacao_rm   # import local: todos importam medicoes
+    mid = li["medicao_id"]
+    aqui = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (mid,)).fetchone()[0]
+    for nf in li["dados"]["nfs"]:
+        notas = conn.execute("SELECT * FROM notas_fiscais WHERE coligada=? AND situacao='ativa' AND (numero=? OR numero_int=?) "
+                             "ORDER BY id", (coligada, nf, _numero_nf(nf))).fetchall()
+        em = {n["id"]: conn.execute("SELECT m.* FROM nf_alocacoes a JOIN medicoes m ON m.id=a.medicao_id WHERE a.nota_id=? "
+                                    "AND a.desfeita_em IS NULL ORDER BY m.id", (n["id"],)).fetchall() for n in notas}
+        if not notas or any(m["id"] == mid for ms in em.values() for m in ms):
+            continue
+        lista = []
+        for n in notas:
+            desligada = conn.execute("SELECT motivo_desfazer FROM nf_alocacoes WHERE medicao_id=? AND nota_id=? AND desfeita_em "
+                                     "IS NOT NULL AND motivo_desfazer LIKE ? ORDER BY id DESC LIMIT 1",
+                                     (mid, n["id"], sincronizacao_rm.MOTIVO_A_MAO + "%")).fetchone()
+            onde = " e na ".join(f"{medicoes.nome_medicao(m['numero'], m['tipo']).lower()} ({m['competencia']})"
+                                 + (f" da obra {nome_obra.do_contrato(conn, m['contrato_id'])}" if m["contrato_id"] != aqui else "")
+                                 for m in em[n["id"]])
+            lista.append(correcao_medicoes._descrever_nota(n) + (f", desligada desta medição ({desligada[0]})" if desligada else "")
+                         + (f", na {onde}" if onde else ", sem medição"))
+        li.setdefault("avisos", []).append(
+            f"NF {nf} não está ligada a esta medição, e a carga não liga nota em medição que já existe. Com esse número há: "
+            + "; ".join(lista) + ". Confira no documento"
+            + ("" if all(em.values()) else ": se for desta medição, ligue com ligar_nf (corrigir-medicoes)"))
 
 
 def _classificar_cancelamento(item: dict, d: dict, m, existentes: dict, grupos: dict) -> dict:
@@ -813,23 +925,34 @@ def _vincular_nfs(conn, usuario_id: int, medicao_id: int, d: dict, contrato_id: 
     """Vincula as NFs do CSV, TODAS ou nenhuma. Devolve (complemento do relatorio, vinculou).
 
     Cada NF precisa estar no RM da empresa do contrato, ser desta obra pelo centro de custo (o atual ou um dos
-    anteriores, a mesma chave da diretoria) e estar livre; e as notas juntas precisam cobrir o valor da medicao.
+    anteriores, a mesma chave da diretoria) e estar livre; e as notas juntas precisam somar o valor da medicao.
     Faltando qualquer uma, nenhuma entra (revisor da #259): uma nota vinculada que cobre so' parte (medicao em duas
     notas, padrao MT-388, com uma fora do CSV) ficaria ligada sem nunca fechar, porque a sincronizacao com o RM so'
     recebe a medicao cujas notas vigentes cobrem o valor (issue #714). A medicao fica protocolada sem nota, e a nota
-    segue no a receber pelo centro de custo, como hoje."""
+    segue no a receber pelo centro de custo, como hoje. A conferencia e' `_conferir_nfs`, a mesma do ensaio."""
     from app import sincronizacao_rm   # import local: importa medicoes e notas
     if not d["nfs"]:
         return "", False
     rotulo = "/".join(d["nfs"])
+    notas, motivo = _conferir_nfs(conn, d, contrato_id, coligada, mapa)
+    if motivo:
+        return f"; NF {rotulo} não vinculada ({motivo})", False
+    for n in notas:
+        sincronizacao_rm.alocar(conn, usuario_id, n["id"], medicao_id, "manual", None, "carga_historico")
+    return f"; NF {rotulo} vinculada", True
+
+
+def _conferir_nfs(conn, d: dict, contrato_id: int, coligada: int | None, mapa: tuple) -> tuple[list, str | None]:
+    """As notas do RM que a linha nova `d` vai ligar, ou o motivo de nenhuma ligar (as regras de `_vincular_nfs`). So'
+    le: o ensaio diz por ela o que a gravacao vai fazer."""
     if coligada is None:
-        return f"; NF {rotulo} não vinculada (empresa do contrato sem coligada no RM)", False
+        return [], "empresa do contrato sem coligada no RM"
     _, por_centro, por_coligada = mapa
     centros = {cc for (col, cc), donos in por_centro.items() if col == coligada and contrato_id in donos}
     # Contrato sem centro so' se identifica pela coligada quando ela isola a obra (consorcio: uma coligada, um
     # contrato), como na diretoria; na Lotufo (muitas obras, uma coligada) nao ha' como saber de que obra e' a NF
     if not centros and por_coligada.get(coligada) != [contrato_id]:
-        return f"; NF {rotulo} não vinculada (o contrato não tem centro de custo do RM no cadastro)", False
+        return [], "o contrato não tem centro de custo do RM no cadastro"
     achadas, problemas = [], []
     for nf in d["nfs"]:
         numero = _numero_nf(nf)
@@ -855,14 +978,18 @@ def _vincular_nfs(conn, usuario_id: int, medicao_id: int, d: dict, contrato_id: 
         else:
             achadas.append(notas[0])
     if problemas:
-        return f"; NF {rotulo} não vinculada ({'; '.join(problemas)})", False
-    valor = conn.execute("SELECT COALESCE(valor_atestado_centavos, valor_protocolado_centavos) FROM medicoes "
-                         "WHERE id=?", (medicao_id,)).fetchone()[0]
+        return [], "; ".join(problemas)
+    # o valor com que a medicao nova nasce (`_criar`): o aprovado, senao o pedido
+    valor = d["valor_aprovado"] if d["valor_aprovado"] is not None else d["valor_pedido"]
     soma = sum(n["valor_centavos"] for n in achadas)
     # Sem tolerancia: a de R$ 1,00 (issue #35) e' do pagamento do titulo, nao da nota que fatura a medicao
     if soma < valor:
-        return (f"; NF {rotulo} não vinculada (as notas somam {dinheiro.format_brl(soma)} e a medição vale "
-                f"{dinheiro.format_brl(valor)}: falta nota no CSV)"), False
-    for n in achadas:
-        sincronizacao_rm.alocar(conn, usuario_id, n["id"], medicao_id, "manual", None, "carga_historico")
-    return f"; NF {rotulo} vinculada", True
+        return [], (f"as notas somam {dinheiro.format_brl(soma)} e a medição vale {dinheiro.format_brl(valor)}: "
+                    "falta nota no CSV")
+    # Nota maior que a medicao e' sinal de nota de outra medicao (`notas.acima_da_medicao`), e a baixa dela daria esta
+    # como recebida; quem confere no documento liga pela correcao de cadastro
+    if soma > valor:
+        return [], (f"as notas somam {dinheiro.format_brl(soma)}, mais que a medição, que vale {dinheiro.format_brl(valor)}: "
+                    "confira o número da nota; se ela é mesmo desta medição, use ligar_nf depois da carga; se é de mais de "
+                    "uma, com o valor de cada parte")
+    return achadas, None

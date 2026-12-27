@@ -386,7 +386,8 @@ def _sql_das_partes() -> str:
     protocolo e' a do PRIMEIRO protocolo da nota (a que comeca a contar o prazo do orgao), como no Inicio. Os
     parametros sao `_FORA`, e quem chama completa o filtro."""
     marcas = ",".join("?" * len(_FORA))
-    return (f"SELECT m.*, c.percentual_direito_bp AS pct, {medicoes.SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em FROM medicoes m "
+    return (f"SELECT m.*, {medicoes.SQL_APROVADO} AS aprovado_com_sinal, c.percentual_direito_bp AS pct, "
+            f"{medicoes.SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em FROM medicoes m "
             f"JOIN contratos c ON c.id=m.contrato_id WHERE m.estado NOT IN ({marcas}) ")
 
 
@@ -400,7 +401,7 @@ def partes_das_competencias(conn, competencias) -> dict[str, list[dict]]:
     passos_de = medicoes.passos_das_medicoes(conn)
     marcas = ",".join("?" * len(competencias))
     for r in conn.execute(_sql_das_partes() + f"AND m.competencia IN ({marcas})", (*_FORA, *competencias)):
-        p = _medicao(conn, dict(r), passos_de)
+        p = _medicao(conn, medicoes.com_o_sinal(r), passos_de)
         if p is not None:
             out[p["competencia"]].append(p)
     return out
@@ -430,7 +431,7 @@ def _resumo(conn, hoje: datetime.date | None, mes: str | None, contratante: str 
     do_mes, anteriores, da_anterior = [], [], []
     for r in conn.execute(sql + "AND (m.competencia IN (?,?) OR (m.competencia<? AND m.estado<>'recebida'))",
                           (*_FORA, mes, anterior, mes)):
-        p = _medicao(conn, dict(r), passos_de)
+        p = _medicao(conn, medicoes.com_o_sinal(r), passos_de)
         if p is None:
             continue
         if p["competencia"] == mes:

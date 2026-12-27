@@ -225,6 +225,50 @@ def test_rodada_registra_erro_da_copia_sem_derrubar(tmp_path, monkeypatch):
     assert "rede fora" in backup.ESTADO["ultima_copia_externa_erro"]
 
 
+def _presa(monkeypatch, *presas):
+    """Copia aberta em outro programa: no Windows (a producao) o unlink dela falha com acesso negado."""
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self in presas:
+            raise PermissionError(13, "Permission denied", str(self))
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+
+def test_copia_antiga_presa_nao_impede_a_rodada_nem_a_limpeza_das_outras(tmp_path, monkeypatch, caplog):
+    origem, destino, fora = _origem(tmp_path), tmp_path / "backups", tmp_path / "externo"
+    destino.mkdir()
+    for i in range(50):
+        (destino / f"dashboard-20260101-{i:06d}.db").write_bytes(b"velho")
+    presa = destino / "dashboard-20260101-000000.db"
+    with monkeypatch.context() as m:
+        _presa(m, presa)
+        backup.rodada(origem, destino, fora)
+    assert backup.ESTADO["ultimo_snapshot_erro"] is None
+    assert len(list(fora.glob("dashboard-*.db"))) == 1            # a copia para fora saiu
+    assert presa.exists() and presa.name in caplog.text
+    assert len(list(destino.glob("dashboard-*.db"))) == 48 + 1    # as outras antigas sairam
+    time.sleep(1.1)  # o carimbo do nome e' por segundo
+    backup.rodada(origem, destino, fora)                          # solta: sai na rodada seguinte
+    assert not presa.exists() and len(list(destino.glob("dashboard-*.db"))) == 48
+
+
+def test_copia_externa_antiga_presa_nao_vira_erro_da_copia(tmp_path, monkeypatch):
+    origem, fora = _origem(tmp_path), tmp_path / "externo"
+    fora.mkdir()
+    for d in range(1, 29):
+        (fora / f"dashboard-202001{d:02d}-030000.db").write_bytes(b"x")
+        (fora / f"dashboard-202001{d:02d}-030000.db.sha256").write_text("x", encoding="utf-8")
+    presa = fora / "dashboard-20200101-030000.db"
+    _presa(monkeypatch, presa)
+    backup.rodada(origem, tmp_path / "backups", fora)
+    assert backup.ESTADO["ultima_copia_externa_erro"] is None
+    assert presa.exists() and (fora / f"{presa.name}.sha256").exists()   # o par continua inteiro
+    assert not (fora / "dashboard-20200102-030000.db").exists()          # as outras fora da retencao sairam
+
+
 # --- arquivos ao lado do banco (issue #55): notas, espelhos, modelos e evidencias -----
 
 @pytest.fixture(autouse=True)
@@ -994,3 +1038,184 @@ def test_situacao_traz_a_copia_dos_arquivos(tmp_path, monkeypatch):
     assert s["ultima_copia_arquivos_erro"] == "1 arquivo(s) sem cópia: notas/x.pdf (acesso negado)"
     assert s["ultima_copia_externa_arquivos_erro_em"] is None
     assert s["ultima_copia_externa_arquivos_erro"] == "a cópia está rodando há 3 horas sem terminar"
+
+
+# --- banco vazio ou encolhido nunca toma o lugar das copias boas ------------------------------------------------
+
+def _banco_com_dados(caminho, usuarios=2, linhas=400):
+    """Banco com `usuarios` (a tabela que diz se ha' dado) e um volume qualquer em `t`."""
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(caminho)
+    conn.executescript("CREATE TABLE usuarios (id INTEGER PRIMARY KEY); CREATE TABLE t (x)")
+    conn.executemany("INSERT INTO usuarios VALUES (?)", [(i,) for i in range(1, usuarios + 1)])
+    conn.executemany("INSERT INTO t VALUES (?)", [("x" * 1000,)] * linhas)
+    conn.commit()
+    conn.close()
+    return caminho
+
+
+@pytest.fixture
+def relogio(monkeypatch):
+    """Cada chamada de `passar(horas)` adianta o relogio do backup (o carimbo do nome da copia sai dele)."""
+    import datetime
+    agora = [datetime.datetime(2026, 10, 16, 20, 0, tzinfo=datetime.timezone.utc)]
+    monkeypatch.setattr(backup.tempo, "agora_utc", lambda: agora[0])
+    for chave in list(backup.ESTADO):
+        monkeypatch.setitem(backup.ESTADO, chave, None)
+
+    def passar(horas=1):
+        agora[0] += datetime.timedelta(hours=horas)
+    return passar
+
+
+def _horarias(pasta):
+    return sorted(a.name for a in pasta.glob("dashboard-*.db") if backup._NOME.match(a.name))
+
+
+def _usuarios(banco):
+    conn = sqlite3.connect(banco)
+    try:
+        return conn.execute("SELECT COUNT(*) FROM usuarios").fetchone()[0]
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("vazio", ["sem_tabela", "sem_usuario"])
+def test_banco_vazio_nao_empurra_as_copias_boas(tmp_path, relogio, vazio):
+    """O arquivo do banco some e volta vazio: 48 rodadas depois as 48 copias com dados continuam la'."""
+    banco, copias = _banco_com_dados(tmp_path / "dados" / "dashboard.db"), tmp_path / "dados" / "backups"
+    for _ in range(48):
+        relogio()
+        backup.rodada(banco, copias, None)
+    boas = _horarias(copias)
+    assert len(boas) == 48
+
+    banco.unlink()
+    if vazio == "sem_usuario":
+        _banco_com_dados(banco, usuarios=0, linhas=400)
+    for _ in range(48):
+        relogio()
+        backup.rodada(banco, copias, None)
+    assert _horarias(copias) == boas
+    assert all(_usuarios(copias / nome) == 2 for nome in boas)
+    assert backup.situacao(copias, False, backup.tempo.agora_utc())["ultimo_snapshot_erro"] == backup.BANCO_VAZIO
+
+
+def test_banco_muito_menor_fica_a_parte_e_nao_entra_na_rotacao(tmp_path, relogio):
+    """Encolheu para menos da metade: a copia do que esta' no ar fica num arquivo so' dela, trocado a cada rodada."""
+    banco, copias = _banco_com_dados(tmp_path / "dados" / "dashboard.db"), tmp_path / "dados" / "backups"
+    relogio()
+    backup.rodada(banco, copias, None)
+    boas = _horarias(copias)
+    conn = sqlite3.connect(banco)
+    conn.execute("DELETE FROM t WHERE rowid > 100")
+    conn.commit()
+    conn.close()
+    for _ in range(3):
+        relogio()
+        backup.rodada(banco, copias, None)
+    assert _horarias(copias) == boas
+    assert _usuarios(copias / backup.COPIA_MENOR) == 2
+    assert backup.situacao(copias, False, backup.tempo.agora_utc())["ultimo_snapshot_erro"] == backup.BANCO_MENOR
+
+
+def test_banco_que_diminui_pouco_continua_com_copia(tmp_path, relogio):
+    banco, copias = _banco_com_dados(tmp_path / "dados" / "dashboard.db"), tmp_path / "dados" / "backups"
+    relogio()
+    backup.rodada(banco, copias, None)
+    conn = sqlite3.connect(banco)
+    conn.execute("DELETE FROM t WHERE rowid > 300")
+    conn.commit()
+    conn.close()
+    relogio()
+    backup.rodada(banco, copias, None)
+    assert len(_horarias(copias)) == 2 and backup.ESTADO["ultimo_snapshot_erro"] is None
+
+
+def test_copia_externa_com_dados_nao_recebe_banco_vazio(tmp_path, relogio):
+    """Sem copia local para comparar (a pasta de dados inteira sumiu), a externa ainda e' protegida."""
+    fora = tmp_path / "externo"
+    relogio()
+    backup.rodada(_banco_com_dados(tmp_path / "antes" / "dashboard.db"), tmp_path / "antes" / "backups", fora)
+    boas = _horarias(fora)
+    relogio(24)
+    backup.rodada(_banco_com_dados(tmp_path / "depois" / "dashboard.db", usuarios=0), tmp_path / "depois" / "backups", fora)
+    assert len(boas) == 1 and _horarias(fora) == boas
+    assert backup.BANCO_VAZIO in backup.ESTADO["ultima_copia_externa_erro"]
+
+
+def test_copia_externa_nao_recebe_banco_muito_menor_de_outra_maquina(tmp_path, relogio):
+    """Maquina nova em preparo, so' com o primeiro administrador e a mesma pasta externa: ela faz a copia primeiro
+    todo dia, e nem assim a do servidor oficial perde o lugar."""
+    fora = tmp_path / "externo"
+    oficial = _banco_com_dados(tmp_path / "oficial" / "dashboard.db", usuarios=5)
+    nova = _banco_com_dados(tmp_path / "nova" / "dashboard.db", usuarios=1, linhas=20)
+    relogio()
+    backup.rodada(oficial, oficial.parent / "backups", fora)
+    for _ in range(8):
+        relogio(23)
+        backup.rodada(nova, nova.parent / "backups", fora)
+        assert backup.situacao(nova.parent / "backups", True, backup.tempo.agora_utc())["ultima_copia_externa_erro"] == \
+            backup.BANCO_MENOR
+        relogio()
+        backup.rodada(oficial, oficial.parent / "backups", fora)
+        assert backup.ESTADO["ultima_copia_externa_erro"] is None
+    assert len(_horarias(fora)) == 7
+    assert {_usuarios(fora / nome) for nome in _horarias(fora)} == {5}
+
+
+def test_copia_externa_aceita_o_tamanho_menor_com_as_maiores_fora_do_lugar(tmp_path, relogio):
+    """O tamanho menor esta' certo: movidas as maiores da pasta externa, como diz o runbook, a rotina segue."""
+    fora = tmp_path / "externo"
+    relogio()
+    antes = _banco_com_dados(tmp_path / "antes" / "dashboard.db")
+    backup.rodada(antes, antes.parent / "backups", fora)
+    menor = _banco_com_dados(tmp_path / "depois" / "dashboard.db", linhas=20)
+    relogio(24)
+    backup.rodada(menor, menor.parent / "backups", fora)
+    assert backup.BANCO_MENOR in backup.ESTADO["ultima_copia_externa_erro"] and len(_horarias(fora)) == 1
+    guardadas = tmp_path / "guardadas"
+    guardadas.mkdir()
+    for copia in list(fora.glob("dashboard-*.db*")):
+        copia.rename(guardadas / copia.name)
+    relogio()
+    backup.rodada(menor, menor.parent / "backups", fora)
+    assert backup.ESTADO["ultima_copia_externa_erro"] is None and len(_horarias(fora)) == 1
+
+
+def _externa(copias):
+    return backup.situacao(copias, True, backup.tempo.agora_utc())["ultima_copia_externa_erro"]
+
+
+def test_copia_externa_do_dia_que_nao_sai_por_banco_suspeito_e_falha(tmp_path, relogio):
+    """O banco encolheu e a rotina espera alguem: a copia externa do dia tambem nao sai, e o cartao dela diz isso. A de
+    um dia ja' feito continua valendo; com o banco de volta, a copia sai e o erro some."""
+    banco, copias, fora = tmp_path / "dados" / "dashboard.db", tmp_path / "dados" / "backups", tmp_path / "externo"
+    relogio()                                                   # 17h em Cuiaba
+    backup.rodada(_banco_com_dados(banco), copias, fora)
+    banco.unlink()
+    relogio()
+    backup.rodada(_banco_com_dados(banco, linhas=20), copias, fora)
+    assert backup.ESTADO["ultimo_snapshot_erro"] and _externa(copias) is None       # a de hoje ja' saiu
+    relogio(24)
+    backup.rodada(banco, copias, fora)
+    assert _externa(copias) == backup.BANCO_MENOR and len(_horarias(fora)) == 1
+    banco.unlink()
+    relogio()
+    backup.rodada(_banco_com_dados(banco), copias, fora)
+    assert _externa(copias) is None and len(_horarias(fora)) == 2
+
+
+def test_copia_externa_do_dia_que_nao_sai_por_falta_do_snapshot_e_falha(tmp_path, relogio, monkeypatch):
+    """Qualquer motivo que pare a copia de hora em hora para tambem a externa; sem pasta externa, nada se acusa."""
+    banco, copias = _banco_com_dados(tmp_path / "dados" / "dashboard.db"), tmp_path / "dados" / "backups"
+
+    def cheio(*a):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(backup, "criar_snapshot", cheio)
+    relogio()
+    backup.rodada(banco, copias, None)
+    assert backup.ESTADO["ultima_copia_externa_erro"] is None
+    backup.rodada(banco, copias, tmp_path / "externo")
+    assert _externa(copias).startswith("não foi possível fazer a cópia externa")
+    assert "disco cheio" in backup.ESTADO["ultima_copia_externa_erro"]

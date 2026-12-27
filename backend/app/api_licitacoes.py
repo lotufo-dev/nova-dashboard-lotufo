@@ -87,6 +87,11 @@ def resumo(conn: sqlite3.Connection = Depends(conexao), _=Depends(exigir(VER_LIC
 
 class EtapaIn(BaseModel):
     etapa: str = Field(max_length=30)                     # licitacoes_decisoes confere a lista, em portugues
+    atual: str | None = Field(default=None, max_length=30)    # a etapa que a tela mostrava (no Desfazer, a que ele gravou)
+
+
+class RemoverFavoritaIn(BaseModel):
+    desfazer: bool = False                                # o Desfazer de quem acabou de favoritar
 
 
 class DescarteIn(BaseModel):
@@ -122,17 +127,17 @@ def favoritar(certame_id: ID, usuario: dict = Depends(exigir(EDITAR_LICITACOES))
 
 
 @router.post("/api/licitacoes/{certame_id}/favorita/remover")
-def remover_favorita(certame_id: ID, usuario: dict = Depends(exigir(EDITAR_LICITACOES)),
+def remover_favorita(certame_id: ID, dados: RemoverFavoritaIn | None = None, usuario: dict = Depends(exigir(EDITAR_LICITACOES)),
                      conn: sqlite3.Connection = Depends(conexao)):
-    _decidir(licitacoes_decisoes.remover_favorita, conn, usuario, certame_id)
+    _decidir(licitacoes_decisoes.remover_favorita, conn, usuario, certame_id, dados is not None and dados.desfazer)
     return {"id": certame_id}
 
 
 @router.post("/api/licitacoes/{certame_id}/etapa")
 def mudar_etapa(certame_id: ID, dados: EtapaIn, usuario: dict = Depends(exigir(EDITAR_LICITACOES)),
                 conn: sqlite3.Connection = Depends(conexao)):
-    _decidir(licitacoes_decisoes.mudar_etapa, conn, usuario, certame_id, dados.etapa)
-    return {"id": certame_id}
+    return {"id": certame_id,
+            "mudou": _decidir(licitacoes_decisoes.mudar_etapa, conn, usuario, certame_id, dados.etapa, dados.atual)}
 
 
 @router.post("/api/licitacoes/{certame_id}/descarte")
@@ -159,10 +164,14 @@ def comando_da_analise(certame_id: ID, usuario: dict = Depends(exigir(EDITAR_LIC
         raise HTTPException(404, str(e)) from None
 
 
+class AnaliseIn(BaseModel):
+    atual: str | None = Field(default=None, max_length=30)    # a etapa que a tela mostrava; "" quando nao era favorita
+
+
 @router.post("/api/licitacoes/{certame_id}/analise")
-def analisar(certame_id: ID, usuario: dict = Depends(exigir(EDITAR_LICITACOES)),
+def analisar(certame_id: ID, dados: AnaliseIn | None = None, usuario: dict = Depends(exigir(EDITAR_LICITACOES)),
              conn: sqlite3.Connection = Depends(conexao)):
-    return {"id": certame_id, **_decidir(licitacoes_decisoes.analisar, conn, usuario, certame_id)}
+    return {"id": certame_id, **_decidir(licitacoes_decisoes.analisar, conn, usuario, certame_id, dados.atual if dados else None)}
 
 
 class DesfazerAnaliseIn(BaseModel):

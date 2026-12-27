@@ -54,13 +54,17 @@ type Documento = {
 
 export type Medicao = {
   id: number; numero: number; tipo: string; competencia: string; estado: string;
+  numero_orgao?: number | null;       // o nº da medicao no orgao, quando e' outro
   valor_protocolado_centavos: number | null; valor_protocolado_origem: string | null;
   valor_atestado_centavos: number | null; valor_atestado_origem: string | null;
+  aprovado_com_sinal_centavos?: number | null;       // o que vale como aprovado em toda tela (`aprovadoDe`, medicao.ts)
   atestado_em: string | null; nf_emitida_em: string | null; recebida_em: string | null;
   nota_emitida_em?: string | null;
   data_base_mes?: string | null;      // a da medicao de reajuste (#276)
   espelho_em?: string | null; espelho_origem?: string | null;
   congelada: number; protocolos: Protocolo[]; notas?: Nota[];
+  /** o pedido foi (ou vai) pela planilha/carta e nao se corrige a' mao em estado nenhum (`medicoes.pedido_da_planilha`) */
+  pedido_da_planilha?: boolean;
   notas_excluidas_rm?: NotaExcluidaRm[];
   notas_faltam?: number;      // #514: notas da Lotufo esperadas (saidas do espelho) ainda sem nota casada
   notas_a_validar?: number;   // #996: notas que esperam o "Validar" do passo Notas (o envio da nota trava)
@@ -71,17 +75,35 @@ export type Medicao = {
     recebido_centavos: number | null; falta_centavos: number | null; parcial: boolean;
     /** issue #562: o que falta receber das notas da cota que divergem do espelho (null enquanto o resumo nao fecha) */
     falta_divergente_centavos?: number | null } | null;
+  /** o Em aberto da medicao (e da metade do par), das mesmas linhas do Financeiro (docs/adr/0023): o valor bruto da nota
+   *  que falta entrar; null antes da cobranca */
+  em_aberto?: { valor_centavos: number; repasse_centavos: number; sem_nota_centavos: number; sem_atualizacao_centavos: number;
+    sem_atualizacao_desde: string | null } | null;
   documentos?: Documento[];
   final?: number; final_em?: string | null;       // bloco 7: medicao final poe o contrato em encerramento
   // #284: boletins do orgao, do 1o ao vigente (#290: tambem na lista da obra, que a pagina da medicao le)
   boletins?: { id: number; tem_arquivo: boolean; valor_centavos?: number; atestado_em?: string | null;
-    meio?: string | null; numero_orgao?: string | null }[];
+    meio?: string | null; numero_orgao?: string | null; sha256?: string | null }[];
   /** #753: "mtpar" na obra cujo boletim é o do modelo da MT-PAR (leitor e passo próprios); nas outras, nulo */
   boletim_modelo?: string | null;
   /** #753: a medição seguiu sem o boletim e ainda não foi recebida (o passo do boletim não trava) */
   boletim_pendente?: boolean;
   /** #841: o processo do SIGA da medição (ainda não recebida) foi arquivado ou juntado: falta o link do protocolo novo */
   siga_protocolo_novo?: boolean;
+  /** ninguem le a conversa com o orgao, ou a do espelho com o faturamento: a conta de quem enviou o ultimo e-mail parou,
+   *  e a resposta nao entra */
+  respostas_sem_leitura?: { nome: string; motivo: "desativada" | "desconectada" | "recusada"; de: "orgao" | "faturamento" }[] | null;
+  /** o ultimo e-mail da nota voltou como nao entregue, sem sinal de que ela chegou; `para`: os enderecos que
+   *  voltaram, quando o aviso diz; `parcial`: algum endereco do orgao pode ter recebido */
+  /** numa resposta, o orgao mandou outro link do SIGA, diferente do processo da medicao: a pessoa troca ou mantem */
+  siga_outro_link?: { link: string; em: string; resposta_id: number } | null;
+  /** o orgao respondeu por e-mail e ninguem classificou: o instante da resposta mais nova */
+  orgao_respondeu_em?: string | null;
+  /** outra pessoa de fora, que nao e' do orgao (a consorciada em copia), escreveu na conversa e ninguem classificou */
+  terceiro_escreveu?: { quem: string; em: string } | null;
+  /** o mesmo para a planilha/carta mandada a mais de um endereço, que não volta sozinha a "planilha gerada" */
+  planilha_devolvida?: { envio_id: number; para: string | null; parcial: boolean } | null;
+  nota_devolvida?: { envio_id: number; para: string | null; parcial: boolean } | null;
   // #359: o aprovado mudou depois do espelho vigente (na nota emitida, o espelho nao se gera mais), ou o espelho
   // antigo nao se confere
   espelho_desatualizado?: "aprovado_mudou" | "nota_emitida" | "nao_conferido" | null;
@@ -106,6 +128,8 @@ export type Medicao = {
     diferenca_centavos: number } | null;
   // #286: a capa do SMO do boletim vigente divergente do cadastro (prazos, valores, acumulado), uma frase por item
   capa_divergencias?: string[];
+  /** a capa do boletim vigente e' de outro contrato: a frase do servidor ("A capa deste boletim é do contrato…") */
+  capa_outra_obra?: string | null;
   /** a prevista que nao vai acontecer: a administracao deu baixa (sai da Fila e da Inicio), com o motivo e quem */
   baixa_em?: string | null; baixa_motivo?: string | null; baixa_por_nome?: string | null;
   /** #1029: o espelho feito fora do sistema registrado no passo Espelhos (o dia, a justificativa, o PDF se houver) */

@@ -21,6 +21,10 @@
 /* o Motivo da diferença aceita fica recuado sob a opção "Sim, aceitar" */
 .medicao-recuo { padding-left: 28px; }
 
+/* o passo que espera para aparecer inteiro (Analise do orgao, Notas) ja' ocupa a altura dele: com a pagina numa coluna so',
+   o Resumo subia para a vista e descia de novo quando o formulario chegava */
+.medicao-espera { min-height: 60vh; }
+
 /* o editor do e-mail (Para, Cc, Cco, Assunto, barra de formatação, corpo editável e remetente) dentro da .k-mensagem */
 .medicao-email__campos { display: grid; min-width: 0; }
 .medicao-email__linha { display: flex; align-items: flex-start; gap: var(--k-espaco-3); min-width: 0; padding: var(--k-espaco-2) 0; border-bottom: 1px solid var(--ta-cinza-100); }
@@ -79,11 +83,15 @@
   .medicao-pagina .k-passos__aba { width: 100%; min-width: 0; justify-content: flex-start; padding: 0 var(--k-espaco-1); }
   .medicao-pagina .k-passos__aba:not([aria-selected="true"]) { border-bottom-color: var(--ta-cinza-200); }
   .medicao-pagina .k-passos__aba > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  /* a marca que desliza (kit.css, #1009) só anda de lado, no pé da lista: em mais de uma fileira ela cairia sob outro passo */
+  .medicao-pagina .k-passos__lista[data-marca]::after { content: none; }
+  .medicao-pagina .k-passos__lista[data-marca] .k-passos__aba[aria-selected="true"] { border-bottom-color: var(--ta-marca); }
 }
 @media (max-width: 639px) { .medicao-pagina .k-passos__lista { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-/* valores longos (e-mails do órgão) nos pares da confirmação do envio: quebram em vez de passar da caixa a 390 px */
-.medicao-quebra .k-pares__valor { overflow-wrap: anywhere; }
+/* valores longos (e-mails do órgão) nos pares da confirmação do envio, e o link escrito num aviso: quebram em vez de passar da caixa
+   a 390 px */
+.medicao-quebra .k-pares__valor, .k-aviso__texto.medicao-quebra { overflow-wrap: anywhere; }
 
 /* tabela curta sem a caixa que rola (Notas vinculadas fora das esperadas): as células ficam sem fundo próprio, para não
    cobrir a borda arredondada do cartão; o ⋯ dela abre solto (app.js, position: fixed) */
@@ -96,12 +104,24 @@
 .medicao-envio__entrada, .medicao-envio__assunto {
   box-sizing: border-box; width: 100%; min-height: 32px; margin: 0; padding: 6px 0; border: 0; background: transparent;
   color: var(--ta-cinza-800); font: inherit; font-size: var(--ta-texto-14); line-height: 20px; outline: none;
+  scroll-margin-bottom: 96px;      /* o Enviar que volta ao campo o deixa com o aviso, embaixo dele, a' vista */
 }
+/* o texto que não entrou como destinatário: ficha vermelha, com o símbolo do erro; o clique no texto o devolve ao campo */
+.medicao-envio__recusada, .medicao-envio__recusada:hover:not(:disabled) { padding-left: var(--k-espaco-2); border-color: var(--ta-vermelho-200); background: var(--ta-vermelho-50); color: var(--ta-vermelho-700); }
+.medicao-envio__recusada > .k-chip__tirar { color: inherit; }
+.medicao-envio__corrigir { margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
+.medicao-envio__corrigir:hover { text-decoration: underline; }
 .medicao-envio__assunto { resize: none; overflow: hidden; field-sizing: content; font-weight: 500; }
 .medicao-email__linha:focus-within { border-bottom-color: var(--ta-marca); }
 .medicao-email__corpo[contenteditable="true"] { min-height: 120px; outline: none; }
 .medicao-email__corpo[contenteditable="true"]:focus-visible { box-shadow: inset 2px 0 0 var(--ta-marca); padding-left: var(--k-espaco-2); }
 .medicao-envio__assinatura img { display: block; max-width: 100%; height: auto; }
+/* o aviso ocupa a linha de baixo do campo, e a lista de sugestões passa a abrir embaixo dele */
+.medicao-email__valor > .k-campo__mensagem { flex: 1 0 100%; }
+/* é erro, e não ajuda: a linha do e-mail não é um .k-campo, que o pintaria */
+.medicao-email__campos .k-campo__mensagem { color: var(--ta-vermelho-700); }
+.medicao-email__valor:has(> .k-campo__mensagem) { position: relative; }
+.medicao-email__valor:has(> .k-campo__mensagem) > .medicao-envio__digitar { position: static; }
 .medicao-envio__digitar > .k-lista-solta { left: 0; right: auto; min-width: 260px; max-width: min(360px, 90vw); }
 
 /* Issue #997: os anexos dentro do e-mail. Uma ficha (.k-anexo-arquivo do kit, mais baixa) por arquivo, em colunas
@@ -135,3 +155,6 @@
 .espelho-entradas td { min-width: 9.5rem; }
 .espelho-entradas .k-campo__entrada { width: 100%; text-align: right; }
 .espelho-entradas__total th, .espelho-entradas__total td { font-weight: 600; }
+
+/* a falha que vem para a vista (a pagina rolada): acima da mensagem do canto (a folga do alto e' da pagina, no kit.css) */
+.medicao-recusa { scroll-margin-bottom: 96px; }

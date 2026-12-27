@@ -22,13 +22,18 @@ export type ItemEnvio = {
   chave: string; rotulo: string; detalhe?: string | null; estado: "ok" | "aviso" | "falta" | "vencida";
   acao?: string | null; entidade_id?: number | null; competencia?: string | null; medicao_id?: number | null;
   frc_gerada?: number | null;   // issue #148: numero da FRC gerada (sem assinatura) vigente, no item da FRC
+  vai?: string | null;          // na regularidade que falta: o mes da folha anterior, que vai no lugar da pedida
+  detalhe_por_fora?: string;    // e a frase sem esse mes: o registro por fora nao diz qual folha foi no e-mail
   bloqueia?: boolean;           // o item trava o envio sem ser certidao vencida (FRC assinada recusada, notas_envio._itens)
   // no item "notas": as notas das medicoes do envio que ainda nao tem o PDF anexado (as ja' ligadas a' medicao, com o
-  // numero; sem nota ligada, uma linha sem numero)
-  sem_pdf?: { numero: string | null; natureza: string; medicao_id: number; valor_centavos: number | null }[];
+  // numero; sem nota ligada, uma linha sem numero). `cancelada`: a impressao diz que a nota foi cancelada, e falta a nova
+  sem_pdf?: { numero: string | null; natureza: string; medicao_id: number; valor_centavos: number | null; cancelada?: boolean }[];
+  // e os PDFs de nota anexados que ficam fora do e-mail porque o numero nao foi lido nem digitado
+  sem_leitura?: { arquivo: string; natureza: string; medicao_id: number; outra_empresa?: boolean }[];
 };
 // `numero` nulo: o PDF anexado que a leitura nao entendeu e que nao esta' ligado a nenhuma nota; vale o nome do arquivo
-export type NotaEnvio = { numero: string | null; natureza: string; municipio?: string | null; arquivo?: string | null; valor_centavos: number | null };
+// `de_fora`: a nota de uma empresa que nao e' do contrato (a do fornecedor, solta em Notas), que vai no e-mail
+export type NotaEnvio = { numero: string | null; natureza: string; municipio?: string | null; arquivo?: string | null; valor_centavos: number | null; de_fora?: boolean };
 
 /** Como a nota aparece numa linha: "NF 2322"; sem o numero, o nome do arquivo anexado (nunca "NF" sozinho). */
 export const rotuloDaNota = (n: { numero: string | null; arquivo?: string | null }) =>
@@ -38,7 +43,9 @@ export type Envio = {
   grupo: string; a_pedido: boolean; medicao_ids: number[]; descricao: string; notas: NotaEnvio[];
   valor_centavos: number; emitida_em: string | null; dias: number | null; situacao: string;
   aviso: string | null; itens: ItemEnvio[]; protocolo_id: number | null;
+  reservado_por?: string | null;        // quem iniciou o envio preso: a conta em que se confere os Enviados
   envio_reservado_em?: string | null;   // so' leitura: o e-mail do envio comecado pode estar saindo (so' entao ha' o que liberar)
+  envio_ja_saiu?: string | null;        // o e-mail saiu e falta concluir o registro (a frase diz quando e por qual conta)
   envio_andamento?: Andamento | null;   // issue #1018: o pedido que envia esta' vivo (anexo N de M); sem ele, a reserva e' retida
   irmas?: Irma[];   // issue #172: SINFRA e Pref. VG: a medicao/reajuste irma com nota emitida fora deste envio
   // issue #188: onde o orgao junta, a outra metade ainda sem as notas segura o envio (situacao "esperando")
@@ -72,11 +79,13 @@ export const pedeOficio = (familia: string) => familia !== "sinfra";
 
 /** Inicia (ou reabre) o protocolo do envio com estas medicoes; devolve o id. O numero do oficio (so' onde o orgao
  *  pede carta) vem da janela da etapa 4. */
-export async function iniciarEnvio(contratoId: number, medicaoIds: number[], numeroOficio?: string, manter = false): Promise<number> {
+export async function iniciarEnvio(contratoId: number, medicaoIds: number[], numeroOficio?: string, manter = false,
+  descartarCarta = false): Promise<number> {
   const corpo: Record<string, unknown> = { contrato_id: contratoId, medicao_ids: medicaoIds };
   if (numeroOficio !== undefined) corpo.numero_oficio = numeroOficio.trim();
   // issue #925: a abertura automatica do passo devolve o envio que ja' existe, sem recompor o de outra aba
   if (manter) corpo.manter = true;
+  if (descartarCarta) corpo.descartar_carta = true;       // a pessoa leu que a carta montada ou assinada se perde
   const r = await api<{ protocolo_id: number }>("/api/notas/envio/iniciar", { method: "POST",
     body: JSON.stringify(corpo) });
   return r.protocolo_id;

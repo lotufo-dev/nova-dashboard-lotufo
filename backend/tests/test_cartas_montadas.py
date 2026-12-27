@@ -3,6 +3,7 @@ com as ancoras do DocuSign, o assinado, a carta pronta da obra sem texto e o que
 import hashlib
 import io
 import json
+import re
 
 import pypdf
 import pypdfium2 as pdfium
@@ -10,13 +11,13 @@ import pytest
 from fpdf import FPDF
 from PIL import Image
 
-from app import cadastro_aplicar, conferencia_cartas, db, leitura_pdf, planilha_envio
+from app import assinatura, cadastro_aplicar, conferencia_cartas, db, leitura_pdf, planilha_envio
 from tests.conftest import _pdf_com_texto
 from tests.test_api_medicoes import XLSX
 from tests.test_api_nova_medicao import _auditoria
 from tests.test_api_planilha_envio import PECAS, _cadastro
 from tests.test_cartas_medicao import _carta
-from tests.test_protocolo import CARTAS
+from tests.test_protocolo import CARTAS, _digitalizada
 
 DIRETORIA = "Diretora Exemplo"
 ANCORA = "#ass-diretoria#"
@@ -50,10 +51,11 @@ def _em_form(pdf: bytes) -> bytes:
 
 
 def _assinar(pdf: bytes, envelope: str | None = ENVELOPE, sem_assinatura=(), certificado=True, em_form=False,
-             logo_em_todas=False) -> bytes:
+             logo_em_todas=False, a_mao=()) -> bytes:
     """O PDF como o DocuSign o devolve (conferido nas cartas reais): o carimbo "Docusign Envelope ID" em todas as
     paginas, a assinatura como imagem em cada ancora (menos nas paginas de `sem_assinatura`) e o certificado no fim.
-    `em_form`: o original dentro de um Form; `logo_em_todas`: uma imagem a mais em toda pagina (um logotipo)."""
+    `em_form`: o original dentro de um Form; `logo_em_todas`: uma imagem a mais em toda pagina (um logotipo); `a_mao`:
+    paginas sem ancora assinadas num campo posto a' mao no DocuSign."""
     png = io.BytesIO()
     Image.new("RGB", (40, 12), (20, 20, 120)).save(png, format="PNG")
     ancoras = [t.count(ANCORA) for t in _paginas(pdf)]
@@ -69,7 +71,7 @@ def _assinar(pdf: bytes, envelope: str | None = ENVELOPE, sem_assinatura=(), cer
         if logo_em_todas:
             camada.image(io.BytesIO(png.getvalue()), x=larg - 60, y=10, w=40, h=12)
         if i + 1 not in sem_assinatura:
-            for k in range(ancoras[i]):
+            for k in range(ancoras[i] or (i + 1 in a_mao)):
                 camada.image(io.BytesIO(png.getvalue()), x=60 + 50 * k, y=alt / 2, w=40, h=12)
     sobre = pypdf.PdfReader(io.BytesIO(bytes(camada.output())))
     escritor = pypdf.PdfWriter(clone_from=leitor)
@@ -129,7 +131,9 @@ def _estado(cl, mid) -> dict:
 
 
 def _texto(carta: dict, numero="404", **extra) -> dict:
-    return {"numero_oficio": numero, **{k: carta[k] for k in ("data", "destinatario", "ac", "referencia", "assunto",
+    """O que a janela "Montar PDF" devolve: o texto conferido e o A/C que o cadastro sugeria quando ela abriu."""
+    return {**({"ac_sugerido": carta["ac_sugerido"]} if "ac_sugerido" in carta else {}),
+            "numero_oficio": numero, **{k: carta[k] for k in ("data", "destinatario", "ac", "referencia", "assunto",
                                                               "vocativo", "corpo")}, **extra}
 
 
@@ -401,6 +405,404 @@ def test_carta_do_reajuste_herda_destinatario_e_ac_da_carta_da_medicao(api):
     assert reajuste["destinatario"] == ["À Secretaria Nova"] and reajuste["ac"] == ["A/C: fiscal novo"]
 
 
+FISCAL = {"nome": "Beatriz Exemplo", "email": "fiscal@exemplo.gov.br", "desde": "2026-01-01", "cargo": "Engenheira Fiscal",
+          "tratamento": "Senhora", "portaria": "Portaria 010/2026"}
+FISCAL_NOVO = {"nome": "Carlos Exemplo", "email": "fiscal2@exemplo.gov.br", "desde": "2026-07-20",
+               "cargo": "Engenheiro Fiscal", "tratamento": "Senhor", "portaria": "Portaria 099/2026"}
+
+
+@pytest.mark.parametrize("carta_antiga", [False, True])
+@pytest.mark.parametrize("ac", [None, ["A/C: Beatriz Exemplo", "Setor de Medições"]])
+def test_troca_de_fiscal_no_cadastro_vale_na_carta_seguinte(api, ac, carta_antiga):
+    """O A/C da ultima carta, editado ou nao, so' vale ate' o cadastro mudar; vale tambem na carta montada antes de o
+    sistema guardar o A/C sugerido (`carta_antiga`), e na mesma medicao, ao montar de novo."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid, **({"ac": ac} if ac else {})).status_code == 200
+    if carta_antiga:
+        c = db.get_conn()
+        c.execute("UPDATE medicao_cartas SET texto=json_remove(texto, '$.ac_sugerido')"); c.commit(); c.close()
+    proxima = _medicao(cl, cid, numero=5)
+    assert _estado(cl, proxima)["cartas"][0]["ac"] == (ac or ["A/C: Beatriz Exemplo", "Engenheira Fiscal",
+                                                              "Portaria 010/2026"])
+    assert aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO]) == cid
+    for medicao in (proxima, mid):
+        (carta,) = _estado(cl, medicao)["cartas"]
+        assert carta["ac"] == ["A/C: Carlos Exemplo", "Engenheiro Fiscal", "Portaria 099/2026"]
+        assert carta["vocativo"] == "Prezado Senhor," and carta["ac_sugerido"] == carta["ac"]
+    # o A/C mudado depois da troca volta a valer para as proximas (Q11)
+    assert _montar(cl, proxima, numero="405", ac=["A/C: Setor de Protocolo"]).status_code == 200
+    assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == ["A/C: Setor de Protocolo"]
+
+
+def test_tratamento_corrigido_no_cadastro_vale_ao_montar_de_novo(api):
+    """So' o tratamento muda (Senhor para Senhora): o A/C e' o mesmo, e a carta montada de novo comecava com o vocativo
+    errado. O que a pessoa escreveu no lugar do sugerido fica."""
+    cl, aplicar = api
+    errado = {**FISCAL, "tratamento": "Senhor"}
+    cid = aplicar(carta_medicao=_carta(), fiscais=[errado])
+    mid, a_mao = _medicao(cl, cid), _medicao(cl, cid, numero=5)
+    assert _montar(cl, mid).status_code == 200
+    assert _montar(cl, a_mao, numero="405", vocativo="Prezados Senhores,").status_code == 200
+    vocativo = lambda m: _estado(cl, m)["cartas"][0]["vocativo"]                     # noqa: E731
+    assert vocativo(mid) == "Prezado Senhor,"
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    assert vocativo(mid) == "Prezada Senhora," and vocativo(a_mao) == "Prezados Senhores,"
+    # o vocativo do texto da obra tambem se corrige no cadastro
+    aplicar(carta_medicao=_carta(vocativo="Ilustríssima Senhora,"), fiscais=[FISCAL])
+    assert vocativo(mid) == "Ilustríssima Senhora," and vocativo(a_mao) == "Prezados Senhores,"
+
+
+def test_fiscal_tirado_do_cadastro_sai_da_carta_e_do_email(api):
+    """O fiscal de outra obra, posto por engano e tirado do arquivo: nem o "A/C" nem o Para o trazem."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO])
+    mid = _medicao(cl, cid)
+    assert _estado(cl, mid)["cartas"][0]["ac"][0] == "A/C: Carlos Exemplo"
+    assert _montar(cl, mid).status_code == 200
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    (carta,) = _estado(cl, mid)["cartas"]
+    assert carta["ac"][0] == "A/C: Beatriz Exemplo" and carta["vocativo"] == "Prezada Senhora,"
+    para = _previa(cl, mid).json()["para"]
+    assert FISCAL["email"] in para and FISCAL_NOVO["email"] not in para
+
+
+def test_nome_do_fiscal_corrigido_no_cadastro_vale_na_carta(api):
+    """O nome escrito errado (ou outra pessoa no e-mail geral do orgao), corrigido com o mesmo e-mail e a mesma data."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[{**FISCAL, "nome": "Beatris Exemplo"}])
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid).status_code == 200
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    assert _estado(cl, mid)["cartas"][0]["ac"][0] == "A/C: Beatriz Exemplo"
+    assert _estado(cl, mid)["cartas"][0]["montada"]["ac_mudou"] == (
+        "Carta da medição diz A/C: Beatris Exemplo, e o cadastro agora diz A/C: Beatriz Exemplo: confira e monte a carta de novo")
+
+
+def _enviada(cl, cid, numero, sem=()) -> list[str]:
+    """Abre, monta e envia a medicao, tirando `sem` do Para; devolve o Para da previa."""
+    mid = _medicao(cl, cid, numero=numero)
+    assert _montar(cl, mid, numero=f"4{numero:02d}").status_code == 200
+    pv = _previa(cl, mid).json()
+    pv = {**pv, "para": [x for x in pv["para"] if x not in sem]}
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
+    assert r.status_code == 200, r.text
+    return pv["para"]
+
+
+def _para(cl, cid, numero) -> list[str]:
+    mid = _medicao(cl, cid, numero=numero)
+    assert _montar(cl, mid, numero=f"4{numero:02d}").status_code == 200
+    return _previa(cl, mid).json()["para"]
+
+
+def test_fiscal_titular_que_volta_depois_do_substituto_volta_ao_email(api):
+    """A titular ja' foi num envio, o substituto recebeu o ultimo, e o arquivo traz a titular de novo numa linha nova."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    assert FISCAL["email"] in _enviada(cl, cid, 4)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO])
+    assert FISCAL_NOVO["email"] in _enviada(cl, cid, 5)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO, {**FISCAL, "desde": "2026-07-28"}])
+    para = _para(cl, cid, 6)
+    assert para.count(FISCAL["email"]) == 1 and FISCAL_NOVO["email"] not in para
+    # tirada a' mao num envio de depois da volta, segue fora: ai' foi a pessoa
+    _enviada(cl, cid, 7, sem=[FISCAL["email"]])
+    assert not {FISCAL["email"], FISCAL_NOVO["email"]} & set(_para(cl, cid, 8))
+
+
+def test_fiscal_certo_volta_ao_email_quando_a_pessoa_so_tirou_o_errado(api):
+    """A previa trazia o fiscal de outra obra no lugar do certo; a pessoa apagou o errado e enviou. Corrigido o cadastro,
+    o certo volta: foi o sistema que o tirou, nao ela."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    _enviada(cl, cid, 4)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO])
+    para = _enviada(cl, cid, 5, sem=[FISCAL_NOVO["email"]])
+    assert not {FISCAL["email"], FISCAL_NOVO["email"]} & set(para)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    assert _para(cl, cid, 6).count(FISCAL["email"]) == 1
+
+
+@pytest.mark.parametrize("errado", [
+    [FISCAL, FISCAL_NOVO], [{**FISCAL, "email": "outro.endereco@exemplo.gov.br"}]], ids=["outra_obra", "email_trocado"])
+def test_email_ao_fiscal_tirado_do_cadastro_nao_o_traz_de_volta(api, errado):
+    """O erro so' se descobre porque um e-mail saiu ao fiscal errado. Corrigido o cadastro, o Para do proximo volta ao
+    fiscal certo, mesmo ele ja' tendo ido num envio; o que a pessoa acrescentou no ultimo envio continua."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    assert FISCAL["email"] in _enviada(cl, cid, 4)
+    aplicar(carta_medicao=_carta(), fiscais=errado)
+    assert errado[-1]["email"] in _enviada(cl, cid, 5) and FISCAL["email"] not in _enviada(cl, cid, 6)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    mid = _medicao(cl, cid, numero=7)
+    assert _montar(cl, mid, numero="407").status_code == 200
+    pv = _previa(cl, mid).json()
+    assert errado[-1]["email"] not in pv["para"] + pv["copia"] and pv["para"].count(FISCAL["email"]) == 1
+    pv["para"] = [x for x in pv["para"] if x != FISCAL["email"]] + ["setor@exemplo.gov.br"]
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
+    assert r.status_code == 200, r.text
+    # o fiscal certo tirado a' mao num envio de depois da correcao segue fora, como sempre foi
+    mid = _medicao(cl, cid, numero=8)
+    assert _montar(cl, mid, numero="408").status_code == 200
+    para = _previa(cl, mid).json()["para"]
+    assert "setor@exemplo.gov.br" in para and FISCAL["email"] not in para and errado[-1]["email"] not in para
+
+
+def test_ac_do_contrato_trocado_no_cadastro_vale_na_carta_seguinte(api):
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(ac=["A/C: Setor A"]))
+    assert _montar(cl, _medicao(cl, cid)).status_code == 200
+    aplicar(carta_medicao=_carta(ac=["A/C: Setor B"]))
+    assert _estado(cl, _medicao(cl, cid, numero=5))["cartas"][0]["ac"] == ["A/C: Setor B"]
+
+
+@pytest.mark.parametrize("fiscais", [[FISCAL_NOVO], [FISCAL, FISCAL_NOVO]], ids=["trocado", "acrescentado"])
+def test_ac_escrito_no_texto_da_obra_com_o_fiscal_de_antes_e_apontado(api, fiscais):
+    """O "A/C" de `carta_medicao.ac` vence a lista de fiscais. Trocado so' o fiscal, a carta segue com o nome de antes, e o
+    passo e a janela de envio dizem isso, antes e depois de montar; o A/C que a pessoa corrige a' mao cala o aviso."""
+    cl, aplicar = api
+    texto = _carta(ac=["A/C: Eng.ª BEATRIZ EXEMPLO", "Engenheira Fiscal"])
+    cid = aplicar(carta_medicao=texto, fiscais=[FISCAL])
+    mid = _medicao(cl, cid)
+    assert _estado(cl, mid)["cartas"][0]["ac_aviso"] is None
+    assert _montar(cl, mid).status_code == 200 and "carta_ac" not in _codigos(cl, mid)
+    aplicar(carta_medicao=texto, fiscais=fiscais)
+    aviso = "Carta da medição aos cuidados de Beatriz Exemplo, e o fiscal da obra agora é Carlos Exemplo: confira o A/C"
+    (carta,) = _estado(cl, mid)["cartas"]
+    assert carta["ac"] == texto["ac"] and carta["ac_aviso"] == aviso
+    pv = _previa(cl, mid).json()
+    assert [p["mensagem"] for p in pv["pendencias"] if p["codigo"] == "carta_ac"] == [aviso]
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))         # e' aviso: confirmado, o e-mail sai
+    assert r.status_code == 200, r.text
+    assert _estado(cl, mid)["cartas"][0]["ac_aviso"] is None                    # a carta que ja' saiu nao o traz
+    quinta = _medicao(cl, cid, numero=5)
+    assert _estado(cl, quinta)["cartas"][0]["ac_aviso"] == aviso                # antes de montar
+    assert _montar(cl, quinta, numero="405", ac=["A/C: Carlos Exemplo"]).status_code == 200
+    assert _estado(cl, quinta)["cartas"][0]["ac_aviso"] is None and "carta_ac" not in _codigos(cl, quinta)
+
+
+def test_ac_escrito_a_mao_com_o_fiscal_que_saiu_e_apontado_na_carta_seguinte(api):
+    """O texto da obra diz so' o setor, e a pessoa poe o nome da fiscal na carta: ele vale para as seguintes. Trocado o
+    fiscal so' na lista, o texto da obra nao muda, e a carta seguinte sairia com o nome de quem saiu, sem aviso."""
+    cl, aplicar = api
+    texto = _carta(ac=["A/C: Setor de Medições"])
+    cid = aplicar(carta_medicao=texto, fiscais=[FISCAL])
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid, ac=["A/C: Beatriz Exemplo"]).status_code == 200
+    assert _estado(cl, mid)["cartas"][0]["ac_aviso"] is None
+    aplicar(carta_medicao=texto, fiscais=[FISCAL, FISCAL_NOVO])
+    aviso = "Carta da medição aos cuidados de Beatriz Exemplo, e o fiscal da obra agora é Carlos Exemplo: confira o A/C"
+    quinta = _medicao(cl, cid, numero=5)
+    (carta,) = _estado(cl, quinta)["cartas"]
+    assert (carta["ac"], carta["ac_aviso"]) == (["A/C: Beatriz Exemplo"], aviso)
+    assert _montar(cl, quinta, numero="405", ac=carta["ac"]).status_code == 200
+    assert [p["mensagem"] for p in _previa(cl, quinta).json()["pendencias"] if p["codigo"] == "carta_ac"] == [aviso]
+    assert _montar(cl, quinta, numero="405", ac=["A/C: Setor de Medições"]).status_code == 200
+    assert _estado(cl, quinta)["cartas"][0]["ac_aviso"] is None and "carta_ac" not in _codigos(cl, quinta)
+
+
+def test_ac_do_texto_da_obra_so_e_apontado_quando_cita_um_fiscal_de_antes(api):
+    """Um setor ou outra pessoa no "A/C" nao e' engano. O nome corrigido na lista e deixado errado no texto e'."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(ac=["A/C: Setor de Medições"]), fiscais=[FISCAL, FISCAL_NOVO])
+    mid = _medicao(cl, cid)
+    aviso = lambda: _estado(cl, mid)["cartas"][0]["ac_aviso"]                    # noqa: E731
+    assert aviso() is None
+    aplicar(carta_medicao=_carta(ac=["A/C: Beatriz Exemplo"]), fiscais=[{**FISCAL, "nome": "Beatriz"}])
+    assert aviso() is None                              # o vigente esta' no texto
+    aplicar(carta_medicao=_carta(ac=["A/C: Beatriz Exemplo"]), fiscais=[FISCAL])
+    aplicar(carta_medicao=_carta(ac=["A/C: Beatriz Exemplo"]), fiscais=[{**FISCAL, "nome": "Diana Exemplo"}])
+    assert aviso() == "Carta da medição aos cuidados de Beatriz Exemplo, e o fiscal da obra agora é Diana Exemplo: confira o A/C"
+    aplicar(carta_medicao=_carta(ac=["A/C: Beatriz Exemplo"]), fiscais=[])
+    assert aviso() == "Carta da medição aos cuidados de Beatriz Exemplo, que não é mais fiscal da obra no cadastro: confira o A/C"
+
+
+@pytest.mark.parametrize("na_lista, no_texto", [
+    ("Beatriz Maria Exemplo", "A/C: Eng.ª Beatriz Exemplo"),
+    ("Beatriz Exemplo da Silva", "A/C: Beatriz Exemplo - Fiscal"),
+    ("Eng. Beatriz M. Exemplo", "A/C Beatriz Maria Exemplo Fiscal do Contrato"),
+], ids=["nome_do_meio", "ultimo_sobrenome", "titulo_e_abreviado"])
+def test_ac_do_texto_da_obra_com_o_fiscal_de_antes_escrito_de_outro_jeito_e_apontado(api, na_lista, no_texto):
+    """A lista costuma trazer o nome inteiro da portaria, e o texto da carta, o de uso."""
+    cl, aplicar = api
+    texto, antes = _carta(ac=[no_texto]), {**FISCAL, "nome": na_lista}
+    cid = aplicar(carta_medicao=texto, fiscais=[antes])
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid).status_code == 200 and "carta_ac" not in _codigos(cl, mid)
+    aplicar(carta_medicao=texto, fiscais=[antes, FISCAL_NOVO])
+    aviso = f"Carta da medição aos cuidados de {na_lista}, e o fiscal da obra agora é Carlos Exemplo: confira o A/C"
+    assert _estado(cl, mid)["cartas"][0]["ac_aviso"] == aviso
+    assert [p["mensagem"] for p in _previa(cl, mid).json()["pendencias"] if p["codigo"] == "carta_ac"] == [aviso]
+
+
+def test_aviso_do_ac_do_texto_diz_o_nome_como_a_carta_o_traz(api):
+    """O nome ja' foi escrito de dois jeitos na lista: vale o que esta' inteiro no "A/C", nao o mais comprido."""
+    cl, aplicar = api
+    texto = _carta(ac=["A/C: Beatriz Exemplo"])
+    cid = aplicar(carta_medicao=texto, fiscais=[{**FISCAL, "nome": "Beatriz Maria Exemplo"}])
+    aplicar(carta_medicao=texto, fiscais=[FISCAL])
+    aplicar(carta_medicao=texto, fiscais=[FISCAL_NOVO])
+    assert _estado(cl, _medicao(cl, cid))["cartas"][0]["ac_aviso"] == \
+        "Carta da medição aos cuidados de Beatriz Exemplo, e o fiscal da obra agora é Carlos Exemplo: confira o A/C"
+
+
+@pytest.mark.parametrize("linha, nome, traz", [
+    ("A/C: Beatriz Exemplo", "BEATRIZ EXEMPLO", True),
+    ("A/C: Beatriz Exemplo e Carlos Exemplo", "Carlos de Exemplo", True),
+    ("A/C: Dra. Beatriz", "Beatriz Exemplo", True),
+    ("A/C: Fiscal Beatriz", "Beatriz Exemplo", True),
+    ("A/C: João Souza e Silva", "João Souza e Silva", True),
+    ("A/C: Ana Maria Exemplo", "Ana Paula Exemplo", False),
+    ("A/C: Ana Maria", "Maria Exemplo", False),
+    ("A/C: Beatriz Exemplo e Carlos Modelo", "Beatriz Modelo", False),
+    ("A/C: Setor de Medições", "Beatriz Exemplo", False),
+    ("A/C: Setor A", "Ana Exemplo", False),
+    ("A/C: Beatriz Exemplo", "Fiscal de Outra Obra", False),
+    ("A/C: Beatriz Exemplo", None, False),
+])
+def test_ac_traz_a_pessoa_com_o_mesmo_primeiro_nome_e_sobrenomes_que_batem(linha, nome, traz):
+    from app import ac_da_carta
+    assert ac_da_carta.cita([linha, "Fiscal do Contrato"], nome) is traz
+
+
+def test_ac_com_as_mesmas_linhas_em_outra_ordem_nao_e_apontado(api):
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(ac=["A/C: Setor A", "Setor B"]))
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid).status_code == 200
+    aplicar(carta_medicao=_carta(ac=["Setor B", "A/C: Setor A"]))
+    assert _estado(cl, mid)["cartas"][0]["montada"]["ac_mudou"] is None and "carta_ac" not in _codigos(cl, mid)
+
+
+def _carta_de_antes():
+    """As cartas montadas antes de o sistema guardar o A/C sugerido (e o que entrou nelas)."""
+    c = db.get_conn()
+    c.execute("UPDATE medicao_cartas SET texto=json_remove(texto, '$.ac_sugerido', '$.sem_campo', '$.levou')")
+    c.commit(); c.close()
+
+
+AC_A, AC_B = ["A/C: Beatriz Exemplo, Portaria 010/2026"], ["A/C: Carlos Exemplo, Portaria 099/2026"]
+
+
+@pytest.mark.parametrize("antes, depois, sai, entra", [
+    ({"carta_medicao": _carta(ac=AC_A), "fiscais": [FISCAL]},
+     {"carta_medicao": _carta(ac=AC_B), "fiscais": [FISCAL, FISCAL_NOVO]}, AC_A, AC_B),
+    ({"carta_medicao": _carta(), "fiscais": [FISCAL]},
+     {"carta_medicao": _carta(), "fiscais": [{**FISCAL, "portaria": "Portaria 077/2026"}]},
+     ["A/C: Beatriz Exemplo", "Engenheira Fiscal", "Portaria 010/2026"],
+     ["A/C: Beatriz Exemplo", "Engenheira Fiscal", "Portaria 077/2026"]),
+    ({"carta_medicao": _carta(ac=AC_A), "fiscais": [FISCAL]}, {"carta_medicao": _carta(), "fiscais": [FISCAL]},
+     AC_A, ["A/C: Beatriz Exemplo", "Engenheira Fiscal", "Portaria 010/2026"]),
+], ids=["ac_do_contrato", "portaria", "ac_do_contrato_tirado"])
+def test_ac_de_carta_de_antes_segue_o_cadastro_quando_ninguem_o_editou(api, antes, depois, sai, entra):
+    """A carta sem o A/C sugerido guardado: a auditoria diz o que o cadastro sugeria. Vale tambem se, ainda na versao
+    antiga, a medicao seguinte repetiu o A/C velho depois da troca."""
+    cl, aplicar = api
+    cid = aplicar(**antes)
+    mid = _medicao(cl, cid)
+    assert _estado(cl, mid)["cartas"][0]["ac"] == sai and _montar(cl, mid).status_code == 200
+    _carta_de_antes()
+    assert _estado(cl, mid)["cartas"][0]["ac"] == sai
+    aplicar(**depois)
+    quinta = _medicao(cl, cid, numero=5)
+    assert _estado(cl, quinta)["cartas"][0]["ac"] == entra and _estado(cl, mid)["cartas"][0]["ac"] == entra
+    assert _montar(cl, quinta, numero="405", ac=sai).status_code == 200
+    _carta_de_antes()
+    assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == entra
+
+
+def test_ac_editado_numa_carta_de_antes_vale_ate_o_cadastro_mudar(api):
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(ac=AC_A), fiscais=[FISCAL])
+    aplicar(carta_medicao=_carta(ac=AC_B), fiscais=[FISCAL])
+    assert _montar(cl, _medicao(cl, cid), ac=["A/C: Setor de Protocolo"]).status_code == 200
+    _carta_de_antes()
+    assert _estado(cl, _medicao(cl, cid, numero=5))["cartas"][0]["ac"] == ["A/C: Setor de Protocolo"]
+    aplicar(carta_medicao=_carta(ac=AC_A), fiscais=[FISCAL])
+    assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == AC_A
+
+
+@pytest.mark.parametrize("editado", [False, True])
+def test_troca_de_fiscal_com_a_janela_de_montar_aberta_nao_prende_o_ac_antigo(api, editado):
+    """O cadastro muda entre abrir a janela e clicar em "Montar PDF": o nome que estava nela nao e' escolha da pessoa, e
+    a proxima carta segue o cadastro. Depois de abrir de novo, o A/C que ela escreve volta a valer."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    mid = _medicao(cl, cid)
+    (janela,) = _estado(cl, mid)["cartas"]
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO])
+    if editado:
+        janela["ac"] = [*janela["ac"], "Setor de Medições"]
+    assert cl.post(f"/api/medicoes/{mid}/cartas/medicao/montar", json=_texto(janela)).status_code == 200
+    novo = ["A/C: Carlos Exemplo", "Engenheiro Fiscal", "Portaria 099/2026"]
+    assert _estado(cl, mid)["cartas"][0]["ac"] == novo
+    assert _estado(cl, _medicao(cl, cid, numero=5))["cartas"][0]["ac"] == novo
+    assert _montar(cl, mid, ac=["A/C: Setor de Protocolo"]).status_code == 200
+    assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == ["A/C: Setor de Protocolo"]
+
+
+@pytest.mark.parametrize("carta_antiga", [False, True])
+def test_carta_montada_com_o_ac_que_o_cadastro_trocou_e_apontada(api, carta_antiga):
+    """O fiscal de outra obra saiu do cadastro com a carta ja' assinada: a tela e a janela de envio dizem os dois nomes,
+    sem travar. Montada de novo, o aviso some; a carta que ja' saiu nao o traz."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO])
+    mid = _medicao(cl, cid)
+    m = _montar(cl, mid).json()
+    _anexar_assinada(cl, mid, _assinar(cl.get(f"/api/medicoes/{mid}/cartas/{m['carta_id']}/montado").content))
+    if carta_antiga:
+        _carta_de_antes()
+    assert _estado(cl, mid)["cartas"][0]["montada"]["ac_mudou"] is None and "carta_ac" not in _codigos(cl, mid)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    aviso = ("Carta da medição diz A/C: Carlos Exemplo, Engenheiro Fiscal, Portaria 099/2026, e o cadastro agora diz A/C: "
+             "Beatriz Exemplo, Engenheira Fiscal, Portaria 010/2026: confira e monte a carta de novo")
+    assert _estado(cl, mid)["cartas"][0]["montada"]["ac_mudou"] == aviso
+    pv = _previa(cl, mid).json()
+    assert {"codigo": "carta_ac", "mensagem": aviso} in pv["pendencias"]
+    assert _montar(cl, mid).status_code == 200 and "carta_ac" not in _codigos(cl, mid)
+    aplicar(carta_medicao=_carta(), fiscais=[{**FISCAL, "portaria": "Portaria 077/2026"}])
+    pv = _previa(cl, mid).json()
+    assert [p["mensagem"] for p in pv["pendencias"] if p["codigo"] == "carta_ac"] == [
+        "Carta da medição diz Portaria 010/2026, e o cadastro agora diz Portaria 077/2026: confira e monte a carta de novo"]
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))         # e' aviso: confirmado, o e-mail sai
+    assert r.status_code == 200, r.text
+    assert _estado(cl, mid)["cartas"][0]["montada"]["ac_mudou"] is None
+
+
+def test_ac_que_a_pessoa_escreveu_nao_e_apontado_ate_o_cadastro_mudar(api):
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid, ac=["A/C: Setor de Protocolo"]).status_code == 200 and "carta_ac" not in _codigos(cl, mid)
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO])
+    assert "carta_ac" in _codigos(cl, mid)
+    assert _montar(cl, mid, ac=["A/C: Setor de Protocolo"]).status_code == 200 and "carta_ac" not in _codigos(cl, mid)
+
+
+def test_fiscal_da_epoca_desfaz_as_mudancas_do_cadastro(api):
+    """Cada mudanca que o `cadastro aplicar` audita (fiscal novo, tirado, de volta, e-mail, nome e descricao) se desfaz."""
+    import datetime
+
+    from app import ac_da_carta
+    _, aplicar = api
+    passos = [[FISCAL], [FISCAL, FISCAL_NOVO], [FISCAL], [{**FISCAL, "portaria": "Portaria 077/2026"}],
+              [{**FISCAL, "nome": "Beatriz de Exemplo", "cargo": "Arquiteta"}], [FISCAL], [{**FISCAL, "email": None}], [FISCAL_NOVO], [FISCAL, {**FISCAL_NOVO, "cargo": "Arquiteto"}], []]
+    vistos = []
+    for fiscais in passos:
+        cid = aplicar(carta_medicao=_carta(), fiscais=fiscais)
+        vistos.append(_linhas("SELECT MAX(id) AS id FROM audit_log")[0]["id"])
+    c = db.get_conn()
+    try:
+        for fiscais, marco in zip(passos, vistos):
+            f = ac_da_carta.fiscal(c, cid, marco, datetime.date(2026, 8, 1))
+            assert (f and {k: f[k] for k in FISCAL}) == (fiscais[-1] if fiscais else None)
+        assert ac_da_carta.fiscal(c, cid, vistos[1], datetime.date(2026, 3, 1))["nome"] == FISCAL["nome"]
+    finally:
+        c.close()
+
+
 def test_ac_de_medicao_cancelada_nao_vale_para_as_proximas(api):
     cl, aplicar = api
     cid = aplicar(carta_medicao=_carta())
@@ -442,6 +844,21 @@ def test_numero_de_carta_montada_avisa_na_outra_medicao(api):
     assert cl.get(f"/api/medicoes/{mid}/cartas/numero", params={"numero": "404"}).json()["usos"] == []
     assert cl.get(f"/api/medicoes/{outra}/cartas/numero", params={"numero": "404", "data": "2027-01-05"}).json()[
         "numero_oficio"] == "CT-404-LT-2027"
+
+
+def test_carta_email_e_arquivos_dizem_o_numero_da_medicao_no_orgao(api):
+    """O orgao conhece a nossa 4a como 9a: a carta (a do reajuste tambem), o assunto e os nomes levam o 9."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta("carta_separada")), numero_orgao="9", reajuste_valor="1.000,01",
+                   arquivos={"planilha_pdf": _pdf("planilha", "planilha.pdf"), "reajuste_pdf": _pdf("reajuste", "reajuste.pdf")})
+    for papel, numero in (("medicao", "404"), ("reajuste", "405")):
+        carta_id = _montar(cl, mid, papel, numero).json()["carta_id"]
+        carta = _paginas(cl.get(f"/api/medicoes/{mid}/cartas/{carta_id}/montado").content)[0]
+        assert "9ª" in carta and "4ª" not in carta, papel
+    pv = _previa(cl, mid).json()
+    assert "9ª Medição" in pv["assunto"] and "4ª" not in pv["assunto"] + pv["corpo"]
+    assert len(pv["anexos"]) == 3 and all("09ª Medição" in a["nome"] for a in pv["anexos"])
+    assert cl.get(f"/api/medicoes/{mid}").json()["numero"] == 4          # dentro do sistema segue o nosso
 
 
 # --- vai no oficio ------------------------------------------------------------------------------------------
@@ -666,6 +1083,72 @@ def test_ancora_sem_assinatura_vira_pendencia_sem_travar(api):
                        "mensagem": "Carta da medição: Página 2 sem a assinatura na âncora da diretoria."}
 
 
+def _planilha_com_dois_nomes() -> bytes:
+    pdf = FPDF(orientation="L")
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=10)
+    pdf.text(20, 20, "PLANILHA DE MEDICAO")
+    pdf.text(30, 155, DIRETORIA)
+    pdf.text(170, 155, "Engenheiro Exemplo Junior")
+    return bytes(pdf.output())
+
+
+def test_pagina_com_o_nome_da_diretoria_e_sem_campo_e_apontada(api):
+    """O nome da diretoria divide a linha com outro: a pagina vai ao DocuSign sem o campo. A tela e a janela de envio
+    dizem qual e', antes de assinar e depois, ate' a pagina voltar assinada."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()),
+                   arquivos={"planilha_pdf": ("p.pdf", _planilha_com_dois_nomes(), "application/pdf")})
+    m = _montar(cl, mid).json()
+    montado = cl.get(f"/api/medicoes/{mid}/cartas/{m['carta_id']}/montado").content
+    assert ANCORA not in _paginas(montado)[1]
+    antes = ("Página 2 com o nome da diretoria e sem o campo de assinatura: se ela assina ali, ponha o campo no DocuSign")
+    assert m["cartas"][0]["montada"]["sem_campo"] == antes
+    assert {"codigo": "carta_sem_campo", "mensagem": f"Carta da medição: {antes}"} in _previa(cl, mid).json()["pendencias"]
+    voltou = _anexar_assinada(cl, mid, _assinar(montado))
+    assert voltou["conferencia"]["ok"] and voltou["sem_campo"] == (
+        "Página 2 com o nome da diretoria e sem a assinatura: se ela assina ali, ponha o campo no DocuSign e assine de novo")
+    assert "carta_sem_campo" in _codigos(cl, mid)
+    voltou = _anexar_assinada(cl, mid, _assinar(montado, a_mao={2}))
+    assert voltou["conferencia"]["ok"] and voltou["sem_campo"] is None
+    assert "carta_sem_campo" not in _codigos(cl, mid)
+
+
+def test_simbolo_que_o_pdf_nao_desenha_e_apontado_na_tela_e_na_janela_de_envio(api):
+    """Texto colado com um simbolo que a letra da carta nao tem: ele some do PDF, e so' o registro do servidor sabia. A
+    tabulacao do Excel sai como espaco, sem aviso."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    m = _montar(cl, mid, corpo="Concreto (m3)\t10\t850,00\n\n✓ Conferido ☑\n\nAtenciosamente,").json()
+    aviso = ("O PDF da carta sai sem estes símbolos, que a letra dela não tem: ✓ ☑. Troque-os no texto e monte a carta de novo")
+    assert m["cartas"][0]["montada"]["letra"] == aviso
+    assert {"codigo": "carta_letra", "mensagem": f"Carta da medição: {aviso}"} in _previa(cl, mid).json()["pendencias"]
+    assert "10 850,00" in re.sub(r"\s+", " ", _paginas(cl.get(f"/api/medicoes/{mid}/cartas/{m['carta_id']}/montado").content)[0])
+    m = _montar(cl, mid, corpo="Conferido.\n\nAtenciosamente,").json()
+    assert m["cartas"][0]["montada"]["letra"] is None and "carta_letra" not in _codigos(cl, mid)
+
+
+def test_carta_que_ja_foi_ao_orgao_nao_manda_trocar_o_simbolo(api):
+    """Enviada com a pendencia confirmada, a carta nao se monta mais: a pagina nao pede o que o servidor recusa. A revisao
+    ainda por enviar volta a avisar."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    _montar(cl, mid, corpo="✓ Conferido\n\nAtenciosamente,")
+    assert _estado(cl, mid)["cartas"][0]["montada"]["letra"]
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(_previa(cl, mid).json())).status_code == 200
+    assert _estado(cl, mid)["cartas"][0]["montada"]["letra"] is None
+    assert _montar(cl, mid, numero="405").status_code == 422
+    assert _revisar(cl, mid).status_code == 201
+    assert "✓" in _montar(cl, mid, numero="405", corpo="✓ Conferido\n\nAtenciosamente,").json()["cartas"][0]["montada"]["letra"]
+
+
+def test_carta_com_todos_os_campos_nao_aponta_pagina_nenhuma(api):
+    cl, aplicar = api
+    mid, _, montado = _montada(cl, aplicar)
+    assert _estado(cl, mid)["cartas"][0]["montada"]["sem_campo"] is None
+    assert _anexar_assinada(cl, mid, _assinar(montado))["sem_campo"] is None
+
+
 def test_pdf_que_nao_passou_pelo_docusign(api):
     """O montado anexado como assinado: um aviso so', sem repetir a falta de cada ancora."""
     cl, aplicar = api
@@ -680,6 +1163,77 @@ def test_assinado_de_outra_carta(api):
     mid, _, _ = _montada(cl, aplicar)
     m = _anexar_assinada(cl, mid, _assinar(_pdf_com_texto("outra carta qualquer, de outra obra")))
     assert "pagina_diferente" in {a["codigo"] for a in m["conferencia"]["avisos"]}
+
+
+def _planilha_impressa(total: str) -> bytes:
+    """Uma pagina cheia de numeros: entre duas versoes, so' o total muda."""
+    pdf = FPDF(orientation="L")
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=8)
+    for i in range(30):
+        pdf.cell(0, 4.5, f"{i + 1}.1 SERVICO DE EXEMPLO M3 100,00 200,00 300,00", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 6, f"TOTAL DA MEDICAO R$ {total}", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 6, DIRETORIA, new_x="LMARGIN", new_y="NEXT")
+    return bytes(pdf.output())
+
+
+def test_assinado_da_montagem_anterior_nao_passa_como_conferido(api):
+    """A carta foi montada de novo com a planilha certa e o assinado que volta e' o da montagem de antes: a tela e a
+    janela de envio apontam a pagina. O assinado da montagem de agora passa, tambem com o original dentro de Form."""
+    cl, aplicar = api
+    antiga, nova = _planilha_impressa("112.345,67"), _planilha_impressa("12.345,67")
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()), arquivos={"planilha_pdf": ("p.pdf", antiga, "application/pdf")})
+
+    def montado() -> bytes:
+        carta = _montar(cl, mid)
+        assert carta.status_code == 200, carta.text
+        return cl.get(f"/api/medicoes/{mid}/cartas/{carta.json()['carta_id']}/montado").content
+    velho = _assinar(montado())
+    r = cl.post(f"/api/medicoes/{mid}/planilha-arquivos", data={"tipo": "planilha_pdf"},
+                files={"arquivo": ("p2.pdf", nova, "application/pdf")})
+    assert r.status_code == 200, r.text
+    agora = montado()
+    aviso = ("Página 2 do assinado não bate com o pacote montado: a 2 é o mesmo documento com outro texto (12.345,67 "
+             "do montado não está no assinado).")
+    assert [a["mensagem"] for a in _anexar_assinada(cl, mid, velho)["conferencia"]["avisos"]] == [
+        assinatura.OUTRA_MONTAGEM, aviso]
+    assert {"codigo": "carta_conferencia", "mensagem": f"Carta da medição: {aviso}"} in _previa(cl, mid).json()["pendencias"]
+    for em_form in (False, True):
+        assert _anexar_assinada(cl, mid, _assinar(agora, em_form=em_form))["conferencia"]["ok"]
+
+
+@pytest.mark.parametrize("o_que", ["fiscal", "planilha_digitalizada", "valor_tirado_do_texto"])
+def test_assinado_de_outra_montagem_e_acusado_sem_numero_novo(api, o_que):
+    """O que mudou entre as montagens nao deixa numero faltando no assinado de antes: so' o nome do fiscal, a planilha
+    digitalizada (sem texto) ou um valor tirado do texto. O codigo invisivel da montagem acusa, na tela e na janela."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    mid = _medicao(cl, cid, arquivos={"planilha_pdf": (
+        "p.pdf", _digitalizada("TOTAL R$ 112.345,67"), "application/pdf")})
+
+    def montado(**extra) -> bytes:
+        m = _montar(cl, mid, **extra)
+        assert m.status_code == 200, m.text
+        return cl.get(f"/api/medicoes/{mid}/cartas/{m.json()['carta_id']}/montado").content
+    corpo = _estado(cl, mid)["cartas"][0]["corpo"]
+    velho = _assinar(montado(**({"corpo": f"{corpo}\n\nValor de R$ 112.345,67."} if "valor" in o_que else {})))
+    if o_que == "fiscal":
+        aplicar(carta_medicao=_carta(), fiscais=[FISCAL, {**FISCAL_NOVO, "portaria": None}])
+    elif o_que == "planilha_digitalizada":
+        r = cl.post(f"/api/medicoes/{mid}/planilha-arquivos", data={"tipo": "planilha_pdf"},
+                    files={"arquivo": ("p2.pdf", _digitalizada("TOTAL R$ 12.345,67"), "application/pdf")})
+        assert r.status_code == 200, r.text
+    agora = montado(corpo=corpo)
+    assert not any("#mont-" in t for t in (assinatura.sem_marca(t) for t in assinatura.textos(agora)))
+    voltou = _anexar_assinada(cl, mid, velho)["conferencia"]
+    assert assinatura.OUTRA_MONTAGEM in [a["mensagem"] for a in voltou["avisos"]] and not voltou["ok"]
+    assert {"codigo": "carta_conferencia", "mensagem": f"Carta da medição: {assinatura.OUTRA_MONTAGEM}"} in \
+        _previa(cl, mid).json()["pendencias"]
+    for em_form in (False, True):
+        assert _anexar_assinada(cl, mid, _assinar(agora, em_form=em_form))["conferencia"]["ok"]
+    # montada de novo sem mudar nada, a carta e' a mesma: o assinado que ja' voltou serve
+    montado(corpo=corpo)
+    assert _anexar_assinada(cl, mid, _assinar(agora))["conferencia"]["ok"]
 
 
 def test_carta_pronta_sem_carimbo_do_docusign(api):
@@ -957,3 +1511,119 @@ def test_dois_envios_simultaneos_com_a_carta_montada_mandam_um_email_so(api, mon
     assert [x.status_code for x in respostas] == [409, 409, 409, 409]
     assert isinstance(respostas[3].json()["detail"], dict)        # o detalhe da reserva, nao "ja' terminou"
     assert len(falso.enviados) == 1
+
+
+# --- o documento da carta que chega depois do envio ------------------------------------------------------------
+
+def _enviada_sem_a_memoria(cl, aplicar) -> int:
+    cid = aplicar(PECAS_NO_OFICIO, carta_medicao=_carta())
+    _regra_ativa(cid)
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid).status_code == 200
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(_previa(cl, mid).json()))
+    assert r.status_code == 200, r.text
+    return mid
+
+
+def _memoria(cl, mid, texto="memoria de calculo"):
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/pecas", data={"tipo": "boletim"},
+                files={"arquivo": _pdf(texto, "memoria.pdf")})
+    assert r.status_code == 200, r.text
+
+
+def _complemento(cl, mid) -> dict:
+    return cl.get(f"/api/medicoes/{mid}").json()["envio_planilha"]["complemento"]
+
+
+def _corpo_do_complemento(cl, mid) -> dict:
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento/previa").json()
+    return {k: v for k, v in _corpo(pv).items() if k != "pendencias_previa"}
+
+
+@pytest.mark.parametrize("carta_antiga", [False, True])
+def test_documento_da_carta_anexado_depois_do_envio_sai_no_complemento(api, carta_antiga):
+    """`carta_antiga`: a montada antes de guardar o que levou; ali quem decide e' a hora do anexo."""
+    cl, aplicar = api
+    mid = _enviada_sem_a_memoria(cl, aplicar)
+    if carta_antiga:
+        _carta_de_antes()
+        c = db.get_conn()       # no teste, tudo cai no mesmo segundo
+        c.execute("UPDATE medicao_cartas SET criado_em=datetime('now', '-1 hour')"); c.commit(); c.close()
+    assert not _complemento(cl, mid)["disponivel"]
+    _memoria(cl, mid)
+    assert _complemento(cl, mid) == {"disponivel": True, "documentos": ["memoria.pdf"]}
+    corpo = _corpo_do_complemento(cl, mid)
+    assert "memória de cálculo da medição" in corpo["corpo"]
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 200, r.text
+    assert not _complemento(cl, mid)["disponivel"]
+
+
+def test_documento_anexado_enquanto_a_carta_e_montada_sai_no_complemento(api, monkeypatch):
+    """Outra pessoa anexa a memoria durante a montagem: a hora da carta e' depois da do anexo, mas ela nao a levou."""
+    from app import ancoras_docusign
+    cl, aplicar = api
+    cid = aplicar(PECAS_NO_OFICIO, carta_medicao=_carta())
+    _regra_ativa(cid)
+    mid = _medicao(cl, cid)
+    montar, feito = ancoras_docusign.com_limite, []
+
+    def no_meio(*a, **k):
+        if not feito:
+            feito.append(1)
+            _memoria(cl, mid)
+        return montar(*a, **k)
+    monkeypatch.setattr(ancoras_docusign, "com_limite", no_meio)
+    m = _montar(cl, mid)
+    assert m.status_code == 200, m.text
+    pdf = cl.get(f"/api/medicoes/{mid}/cartas/{m.json()['carta_id']}/montado").content
+    assert feito and "memoria de calculo" not in " ".join(_paginas(pdf))
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(_previa(cl, mid).json()))
+    assert r.status_code == 200, r.text
+    assert _complemento(cl, mid) == {"disponivel": True, "documentos": ["memoria.pdf"]}
+
+
+@pytest.mark.parametrize("carta_antiga", [False, True])
+def test_documento_que_foi_dentro_da_carta_nao_sai_no_complemento(api, carta_antiga):
+    """Nem o mesmo arquivo tirado e anexado de novo; o corrigido, sim."""
+    cl, aplicar = api
+    cid = aplicar(PECAS_NO_OFICIO, carta_medicao=_carta())
+    _regra_ativa(cid)
+    mid = _medicao(cl, cid)
+    _memoria(cl, mid)
+    assert _montar(cl, mid).status_code == 200
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(_previa(cl, mid).json()))
+    assert r.status_code == 200, r.text
+    if carta_antiga:
+        _carta_de_antes()
+        c = db.get_conn()
+        c.execute("UPDATE medicao_cartas SET criado_em=datetime('now', '-1 hour')")
+        c.execute("UPDATE medicao_planilha_pecas SET criado_em=datetime('now', '-2 hours')"); c.commit(); c.close()
+    assert not _complemento(cl, mid)["disponivel"]
+    (peca,) = cl.get(f"/api/medicoes/{mid}").json()["envio_planilha"]["pecas"]
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha/pecas/{peca['id']}/remover").status_code == 200
+    _memoria(cl, mid)
+    assert not _complemento(cl, mid)["disponivel"]
+    _memoria(cl, mid, "memoria de calculo corrigida")
+    assert _complemento(cl, mid)["documentos"] == ["memoria.pdf"]
+
+
+def test_dois_complementos_simultaneos_com_o_documento_da_carta_mandam_um_email_so(api, monkeypatch):
+    import threading
+
+    from app import correio
+    from tests.test_envio_reserva import CorreioFalso
+    cl, aplicar = api
+    mid = _enviada_sem_a_memoria(cl, aplicar)
+    _memoria(cl, mid)
+    corpo, respostas = _corpo_do_complemento(cl, mid), []
+
+    def no_meio():
+        t = threading.Thread(target=lambda: respostas.append(
+            cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)))
+        t.start(); t.join()
+    falso = CorreioFalso(no_meio=no_meio)
+    monkeypatch.setattr(correio, "cliente", falso)
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 200, r.text
+    assert [x.status_code for x in respostas] == [409] and len(falso.enviados) == 1

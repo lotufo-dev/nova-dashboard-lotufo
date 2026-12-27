@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { api } from "./api";
+import { useState, type ReactNode } from "react";
 import { brl, fmtPercentualDoCadastro } from "./formato";
+import { useBloco } from "./leituraDaObra";
 import { Link } from "./Link";
 import { instrumentosDaObra, type AditivoApi, type InstrumentoCadastro, type InstrumentoPrazo, type LinhaInstrumento } from "./obra";
 import type { Checklist } from "./obraDados";
@@ -27,20 +27,9 @@ const TIPO_CADASTRO: Record<string, string> = { paralisacao: "Paralisação", re
   endosso_garantia: "Endosso do seguro-garantia", apostilamento_reajuste: "Apostilamento de reajuste" };
 const ORIGEM_DOCUMENTO: Record<string, string> = { contratual: "Contrato", aditivo: "Termo aditivo", carta: "Carta de repactuação", smo: "Curva do SMO" };
 
-function useLer<T>(url: string): T | null | undefined {
-  const [dados, setDados] = useState<T | null | undefined>(undefined);
-  useEffect(() => {
-    let vivo = true;
-    setDados(undefined);
-    api<T>(url).then(d => { if (vivo) setDados(d); }).catch(() => { if (vivo) setDados(null); });
-    return () => { vivo = false; };
-  }, [url]);
-  return dados;
-}
-
 /** Uma linha de Instrumentos: data, nome, efeito, delta do valor e situacao. */
 export function linhaDoInstrumento(l: LinhaInstrumento): { data: string | null; nome: string; numero: string; efeito: string[]; delta: number | null;
-  situacao: "assinado" | "andamento" | "cancelado" | "retroativo" | null } {
+  situacao: "assinado" | "andamento" | "cancelado" | "retroativo" | null; corrigido: AditivoApi["corrigido"] } {
   if (l.de === "cadastro") {
     const i = l.instrumento;
     const ef: string[] = [];
@@ -50,14 +39,15 @@ export function linhaDoInstrumento(l: LinhaInstrumento): { data: string | null; 
       if (typeof i.dados.eficacia === "string") ef.push(`eficácia ${data(i.dados.eficacia)}`);
       if (typeof i.dados.data_base === "string") ef.push(`data-base ${fmtCompetencia(i.dados.data_base.slice(0, 7))}`);
     }
-    return { data: i.data, nome: TIPO_CADASTRO[i.tipo] ?? i.tipo, numero: i.numero ?? "s/n", efeito: ef, delta: null, situacao: null };
+    return { data: i.data, nome: TIPO_CADASTRO[i.tipo] ?? i.tipo, numero: i.numero ?? "s/n", efeito: ef, delta: null, situacao: null, corrigido: null };
   }
   const a = l.aditivo;
   const ef = [a.objeto, a.nova_execucao_fim && `execução até ${data(a.nova_execucao_fim)}`, a.nova_vigencia_fim && `vigência até ${data(a.nova_vigencia_fim)}`]
     .filter((x): x is string => !!x);
   return { data: a.data_assinatura, nome: `${a.forma === "apostilamento" ? "Apostilamento" : "Termo aditivo"} ${ROTULO_TIPO[a.tipo] ?? a.tipo}`,
     numero: a.numero ?? "s/n", efeito: ef, delta: a.delta_valor_centavos || null,
-    situacao: a.cancelado_em ? "cancelado" : l.retroativo ? "retroativo" : a.status === "assinado" ? "assinado" : "andamento" };
+    situacao: a.cancelado_em ? "cancelado" : l.retroativo ? "retroativo" : a.status === "assinado" ? "assinado" : "andamento",
+    corrigido: a.corrigido ?? null };
 }
 
 /** As exigencias do orgao, por documento: se a medicao e o reajuste o exigem e de quais empresas. */
@@ -78,7 +68,10 @@ export function exigenciasDoOrgao(medicao: Checklist | null, reajuste: Checklist
   return [...m.values()].map(l => ({ ...l, empresas: [...l.empresas] })).sort((a, b) => a.documento.localeCompare(b.documento, "pt-BR"));
 }
 
-function Situacao({ s }: { s: ReturnType<typeof linhaDoInstrumento>["situacao"] }) {
+const CORRIGIDO = { inteiro: "corrigido", valor: "valor corrigido", prazo: "prazo corrigido", valor_e_prazo: "valor e prazo corrigidos" };
+
+function Situacao({ s, corrigido }: { s: ReturnType<typeof linhaDoInstrumento>["situacao"]; corrigido: AditivoApi["corrigido"] }) {
+  if (corrigido) return <span className="k-texto-fraco">{CORRIGIDO[corrigido]}</span>;
   if (s === "assinado") return <>Assinado</>;
   if (s === "andamento") return <Selo tom="info" pequeno>em andamento</Selo>;
   if (s === "retroativo") return <Selo tom="alerta" pequeno>retroativo</Selo>;
@@ -87,20 +80,20 @@ function Situacao({ s }: { s: ReturnType<typeof linhaDoInstrumento>["situacao"] 
 }
 
 export default function ObraContrato({ contratoId, secao, ir }: { contratoId: number; secao?: string; ir: Ir }) {
-  const det = useLer<Detalhe>(`/api/contratos/${contratoId}`);
-  const cad = useLer<Cadastro>(`/api/contratos/${contratoId}/cadastro`);
-  const aditivos = useLer<AditivoApi[]>(`/api/contratos/${contratoId}/aditivos`);
-  const prazos = useLer<{ situacao: { instrumentos: InstrumentoPrazo[] } }>(`/api/contratos/${contratoId}/prazos`);
-  const versoes = useLer<VersaoCronograma[]>(`/api/contratos/${contratoId}/cronograma/versoes`);
-  const chMed = useLer<Checklist>(`/api/contratos/${contratoId}/checklist-protocolo`);
-  const chRea = useLer<Checklist>(`/api/contratos/${contratoId}/checklist-protocolo?natureza=reajuste`);
+  const { dados: det, tentar: tentarDet } = useBloco<Detalhe>(`/api/contratos/${contratoId}`);
+  const { dados: cad, tentar: tentarCad } = useBloco<Cadastro>(`/api/contratos/${contratoId}/cadastro`);
+  const { dados: aditivos, tentar: tentarAditivos } = useBloco<AditivoApi[]>(`/api/contratos/${contratoId}/aditivos`);
+  const { dados: prazos } = useBloco<{ situacao: { instrumentos: InstrumentoPrazo[] } }>(`/api/contratos/${contratoId}/prazos`);
+  const { dados: versoes, tentar: tentarVersoes } = useBloco<VersaoCronograma[]>(`/api/contratos/${contratoId}/cronograma/versoes`);
+  const { dados: chMed, tentar: tentarChMed } = useBloco<Checklist>(`/api/contratos/${contratoId}/checklist-protocolo`);
+  const { dados: chRea, tentar: tentarChRea } = useBloco<Checklist>(`/api/contratos/${contratoId}/checklist-protocolo?natureza=reajuste`);
   const [todos, setTodos] = useState(false);
   const [verVersoes, setVerVersoes] = useState(false);
   const realce = (id: string) => (secao === id ? " ob-realce" : "");
 
   let cadastro: ReactNode;
   if (det === undefined) cadastro = <Carregando rotulo="Carregando o cadastro…" />;
-  else if (det === null) cadastro = <Falha variante="compacta">Não foi possível ler o cadastro do contrato.</Falha>;
+  else if (det === null) cadastro = <Falha variante="compacta" aoTentar={tentarDet.agora} tentando={tentarDet.emCurso}>Não foi possível ler o cadastro do contrato.</Falha>;
   else {
     const bases = cad?.datas_base ?? [];
     cadastro = (
@@ -117,7 +110,7 @@ export default function ObraContrato({ contratoId, secao, ir }: { contratoId: nu
         <div className="k-pilha k-pilha--2">
           <h3 className="k-titulo-bloco k-titulo-bloco--pequeno">Fiscais</h3>
           {cad === undefined ? <Carregando rotulo="Carregando os fiscais…" linhas={1} />
-            : cad === null ? <Falha variante="compacta">Não foi possível ler os fiscais.</Falha>
+            : cad === null ? <Falha variante="compacta" aoTentar={tentarCad.agora} tentando={tentarCad.emCurso}>Não foi possível ler os fiscais.</Falha>
               : !cad.fiscais.length ? <Vazio>Nenhum fiscal no cadastro.</Vazio> : (
                 <ul className="k-lista">
                   {cad.fiscais.map(f => (
@@ -151,10 +144,10 @@ export default function ObraContrato({ contratoId, secao, ir }: { contratoId: nu
         {cadastro}
       </section>
 
-      <section className={`k-cartao k-cartao--sem-recuo ob-ancora${realce("instrumentos")}`} id="instrumentos" aria-labelledby="ob-t-ins">
+      <section className={`k-cartao k-cartao--sem-recuo${realce("instrumentos")}`} id="instrumentos" aria-labelledby="ob-t-ins">
         <CabecaCartao id="ob-t-ins" titulo="Instrumentos" apoio="Aditivos, apostilamentos, paralisações, reinícios e endossos" />
         {carregandoIns ? <div className="k-cartao__corpo"><Carregando rotulo="Carregando os instrumentos…" /></div>
-          : aditivos === null ? <div className="k-cartao__corpo"><Falha variante="compacta">Não foi possível ler os instrumentos.</Falha></div> : (
+          : aditivos === null ? <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={tentarAditivos.agora} tentando={tentarAditivos.emCurso}>Não foi possível ler os instrumentos.</Falha></div> : (
             <div className="k-cartao__rolagem">
               <table className="k-tabela k-tabela--compacta k-tabela--coluna-presa">
                 <caption className="k-so-leitor">Instrumentos do contrato, do mais novo ao mais antigo</caption>
@@ -167,12 +160,12 @@ export default function ObraContrato({ contratoId, secao, ir }: { contratoId: nu
                   {visIns.map(l => {
                     const r = linhaDoInstrumento(l);
                     return (
-                      <tr key={l.chave} className={`k-tabela__linha${r.situacao === "cancelado" ? " k-tabela__linha--cancelada" : ""}`}>
+                      <tr key={l.chave} className={`k-tabela__linha${r.situacao === "cancelado" || r.corrigido === "inteiro" ? " k-tabela__linha--cancelada" : ""}`}>
                         <th scope="row" className="k-num">{data(r.data)}</th>
                         <td>{r.nome}<span className="k-tabela__sub">{r.numero}</span></td>
                         <td>{r.efeito.length ? r.efeito.map((e, i) => <div key={i}>{e}</div>) : <span className="k-vazio-valor">—</span>}</td>
                         <td className="k-tabela__num">{r.delta === null ? <span className="k-vazio-valor">—</span> : `${r.delta > 0 ? "+ " : "− "}${brl(Math.abs(r.delta))}`}</td>
-                        <td><Situacao s={r.situacao} /></td>
+                        <td><Situacao s={r.situacao} corrigido={r.corrigido} /></td>
                       </tr>
                     );
                   })}
@@ -188,10 +181,10 @@ export default function ObraContrato({ contratoId, secao, ir }: { contratoId: nu
         )}
       </section>
 
-      <section className="k-cartao k-cartao--sem-recuo ob-ancora" id="cronograma" aria-labelledby="ob-t-cron">
+      <section className="k-cartao k-cartao--sem-recuo" id="cronograma" aria-labelledby="ob-t-cron">
         <CabecaCartao id="ob-t-cron" titulo="Cronograma" apoio="O cronograma entra pelo cadastro; a tela só mostra as versões." />
         {versoes === undefined ? <div className="k-cartao__corpo"><Carregando rotulo="Carregando o cronograma…" linhas={1} /></div>
-          : versoes === null ? <div className="k-cartao__corpo"><Falha variante="compacta">Não foi possível ler o cronograma.</Falha></div>
+          : versoes === null ? <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={tentarVersoes.agora} tentando={tentarVersoes.emCurso}>Não foi possível ler o cronograma.</Falha></div>
             : !versoes.length ? <div className="k-cartao__corpo"><Vazio>Nenhuma versão.</Vazio></div> : (
               <>
                 <div className="k-cartao__corpo">
@@ -221,11 +214,11 @@ export default function ObraContrato({ contratoId, secao, ir }: { contratoId: nu
             )}
       </section>
 
-      <section className={`k-cartao k-cartao--sem-recuo ob-ancora${realce("exigencias")}`} id="exigencias" aria-labelledby="ob-t-ex">
+      <section className={`k-cartao k-cartao--sem-recuo${realce("exigencias")}`} id="exigencias" aria-labelledby="ob-t-ex">
         <CabecaCartao id="ob-t-ex" titulo="Exigências do órgão" apoio={<>A situação atual está em{" "}
           <Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "ficha" }} secao="documentos" ir={ir}>Documentos para protocolar</Link></>} />
         {chMed === undefined || chRea === undefined ? <div className="k-cartao__corpo"><Carregando rotulo="Carregando as exigências…" /></div>
-          : chMed === null && chRea === null ? <div className="k-cartao__corpo"><Falha variante="compacta">Não foi possível ler as exigências.</Falha></div> : (
+          : chMed === null && chRea === null ? <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={tentarChMed.agora} tentando={tentarChMed.emCurso || tentarChRea.emCurso}>Não foi possível ler as exigências.</Falha></div> : (
             <div className="k-cartao__rolagem">
               <table className="k-tabela k-tabela--compacta k-tabela--coluna-presa">
                 <caption className="k-so-leitor">Documentos que o órgão exige no protocolo</caption>

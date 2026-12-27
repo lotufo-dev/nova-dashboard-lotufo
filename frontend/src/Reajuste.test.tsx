@@ -1,13 +1,21 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { haRascunho } from "./rascunho";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import Reajuste from "./Reajuste";
+import CartoesDoReajuste, { useReajuste } from "./Reajuste";
+import { ApiErro } from "./api";
 import { brl } from "./formato";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 
 // a celula da tabela por competencia leva o valor sem o "R$" (o titulo diz a moeda)
 const rs = (centavos: number) => brl(centavos).replace(/R\$\s/, "");
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+
+/** Como na aba Prazos e reajuste (ObraPrazos.tsx): quem le e' ela, e o Reajuste desenha. */
+function Reajuste(p: { contratoId: number; podeEditar: boolean }) {
+  return <CartoesDoReajuste {...p} leitura={useReajuste(p.contratoId)} />;
+}
 
 describe("Reajuste", () => {
   afterEach(() => { cleanup(); api.mockReset(); });
@@ -587,6 +595,26 @@ describe("Reajuste", () => {
     expect(JSON.parse(opcoes.body)).toEqual({ reemissao: "reiteracao", numero_oficio: "245" });
   });
 
+  it("no pleito em elaboração, Registrar envio externo leva a carta a enviada e a aba se lê de novo", async () => {
+    let situacao = "assinado";
+    api.mockImplementation(async (caminho: string) => caminho.endsWith("/reajuste")
+      ? { ciclos: [cicloPendente(10)], pleitos: [enviado({ id: 10, numero_oficio: "CT-122-LT-2026", situacao, enviado_em: null })] }
+      : { instrumentos: [] });
+    apiForm.mockImplementation(async () => { situacao = "enviado"; return {}; });
+    const { unmount } = render(<Reajuste contratoId={7} podeEditar={false} />);
+    expect((await screen.findAllByText(/CT-122-LT-2026/)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Registrar envio externo" })).toBeNull();      // quem so' consulta
+    unmount();
+    render(<Reajuste contratoId={7} podeEditar />);
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+    const janela = within(screen.getByRole("dialog", { name: "Registrar envio externo" }));
+    fireEvent.click(janela.getByLabelText("E-mail"));
+    fireEvent.click(janela.getByRole("button", { name: "Registrar envio" }));
+    await waitFor(() => expect(apiForm.mock.calls[0]?.[0]).toBe("/api/pleitos/10/envio-externo"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Registrar envio externo" })).toBeNull());
+  });
+
   it("mostra a cadeia: o original diz quem o reiterou e a reiteração diz o que reitera", async () => {
     const reit = { id: 11, numero_oficio: "CT-245-LT-2026", situacao: "enviado", enviado_em: "2026-10-30", reemissao: "reiteracao" };
     api.mockImplementation(async (caminho: string) => caminho.endsWith("/reajuste")
@@ -648,6 +676,7 @@ describe("Reajuste", () => {
     fireEvent.change(within(form).getByLabelText("Data"), { target: { value: "2026-10-20" } });
     fireEvent.change(within(form).getByLabelText("Documento"), { target: { value: "Ofício 77/2026 do órgão" } });
     fireEvent.change(within(form).getByLabelText("Texto"), { target: { value: "Índice não previsto" } });
+    expect(haRascunho()).toBe(true);      // trocar de aba com ela preenchida pergunta
     fireEvent.click(within(form).getByRole("button", { name: "Registrar resposta" }));
     await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/pleitos/10/respostas")).toBe(true));
     const [, opcoes] = api.mock.calls.find(c => c[0] === "/api/pleitos/10/respostas")!;
@@ -677,5 +706,130 @@ describe("Reajuste", () => {
     const [, opcoes] = api.mock.calls.find(c => c[0] === "/api/pleitos/10/respostas")!;
     expect(JSON.parse(opcoes.body)).toEqual({ resultado: "sem_efeito", data: "2026-10-21",
       documento: "Registro errado", texto: "Lançado no pleito errado" });
+  });
+
+  // a resposta gravou e a leitura seguinte caiu: o Reajuste inteiro virava "Não foi possível ler o reajuste"
+  it("releitura que falha depois de um ato: o reajuste fica na tela, e a mensagem oferece tentar de novo", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    let caiu = false, leituras = 0;
+    api.mockImplementation(async (caminho: string) => {
+      if (caminho.endsWith("/respostas")) { caiu = true; return { id: 3 }; }
+      if (!caminho.endsWith("/reajuste")) return { instrumentos: [] };
+      leituras += 1;
+      if (caiu) { caiu = false; throw new ApiErro(0, "Sem conexão com o servidor."); }
+      return { ciclos: [cicloPendente(10)], pleitos: [enviado({ id: 10, numero_oficio: "CT-122-LT-2026", enviado_em: "2026-06-15" })] };
+    });
+    render(<ProvedorMensagens><Reajuste contratoId={7} podeEditar /></ProvedorMensagens>);
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar resposta do órgão" }));
+    const form = screen.getByRole("form", { name: /^Resposta do órgão/ });
+    for (const [campo, value] of [["Resposta", "indeferido"], ["Data", "2026-10-20"], ["Documento", "Ofício 77/2026"], ["Texto", "Sem índice"]]) {
+      fireEvent.change(within(form).getByLabelText(campo), { target: { value } });
+    }
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar resposta" }));
+    const falha = (await screen.findByText("Não foi possível atualizar o reajuste")).closest<HTMLElement>(".k-toast")!;
+    expect(falha.textContent).toContain("Sem conexão com o servidor.");
+    expect(screen.getByRole("region", { name: /^Data-base 06\/2024/ })).toBeTruthy();
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect(leituras).toBe(3));
+    expect(screen.queryByText("Não foi possível atualizar o reajuste")).toBeNull();
+  });
+
+  // 25/12/2026: o botao so' ficava cinza, e o formulario sumia sem dizer que a resposta entrou
+  describe("o retorno de registrar a resposta do órgão", () => {
+    let tela!: ReturnType<typeof render>;
+    async function preencher(gravar: () => Promise<unknown>, resultado = "indeferido", extra: Record<string, unknown> = {}, lido: () => object = () => ({})) {
+      Element.prototype.scrollIntoView = vi.fn();
+      api.mockImplementation(async (caminho: string) => caminho.endsWith("/reajuste")
+        ? { ciclos: [{ ...cicloPendente(10), ...extra }], pleitos: [enviado({ id: 10, numero_oficio: "CT-122-LT-2026", enviado_em: "2026-06-15" })], ...lido() }
+        : caminho.endsWith("/respostas") ? gravar() : { instrumentos: [] });
+      tela = render(<ProvedorMensagens><Reajuste contratoId={7} podeEditar /></ProvedorMensagens>);
+      fireEvent.click(await screen.findByRole("button", { name: "Registrar resposta do órgão" }));
+      const form = screen.getByRole("form", { name: "Resposta do órgão ao pleito CT-122-LT-2026" });
+      for (const [campo, value] of [["Resposta", resultado], ["Data", "2026-10-20"], ["Documento", "Ofício 77/2026"], ["Texto", "Índice não previsto"]]) {
+        fireEvent.change(within(form).getByLabelText(campo), { target: { value } });
+      }
+      fireEvent.click(within(form).getByRole("button", { name: "Registrar resposta" }));
+      return form;
+    }
+    const gravacoes = () => api.mock.calls.filter(c => c[0] === "/api/pleitos/10/respostas");
+
+    it("gira em “Registrando…”, não registra duas e confirma o que entrou e em qual pleito", async () => {
+      let responder!: (v: unknown) => void;
+      const form = await preencher(() => new Promise(ok => { responder = ok; }));
+      const girando = within(form).getByRole("button", { name: "Registrando…" });
+      expect(girando.querySelector(".k-girador")).not.toBeNull();
+      expect((within(form).getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+      for (const campo of ["Resposta", "Data", "Documento", "Texto"]) expect(within(form).getByLabelText(campo).closest("fieldset")?.disabled).toBe(true);
+      fireEvent.click(girando);
+      fireEvent.submit(form);
+      expect(gravacoes()).toHaveLength(1);
+      await act(async () => { responder({ id: 3 }); });
+      const aviso = (await screen.findByText("Resposta do órgão registrada.")).closest<HTMLElement>(".k-toast")!;
+      expect(aviso.querySelector(".k-toast__texto")!.textContent).toBe("CT-122-LT-2026: indeferido em 20/10/2026.");
+    });
+
+    const SEM_RESPOSTA = () => Promise.reject(new ApiErro(0, "Sem conexão com o servidor."));
+    const linhaDoTempo = (...ids: number[]) => ({ linhas_do_tempo: [{ data_base_mes: "2024-06", ciclo: 2026, termo: null, aditivos: [],
+      respostas: ids.map(id => ({ ...indeferimento, id, pleito_id: 10, ...(id === 3 && { data: "2026-10-20", documento: "Ofício 77/2026", texto: "Índice não previsto" }) })) }] });
+
+    it("a resposta do servidor que se perde, com o registro lá: confirma e fecha o formulário", async () => {
+      let gravou = false;
+      const form = await preencher(() => { gravou = true; return SEM_RESPOSTA(); }, "indeferido", {}, () => linhaDoTempo(...(gravou ? [2, 3] : [2])));
+      expect(await screen.findByText("Resposta do órgão registrada.")).toBeTruthy();
+      expect(form.isConnected).toBe(false);
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    // a data nova aparecia confirmada, e a obra ficava com a de antes
+    it("a data corrigida depois da resposta que se perdeu é a que vai, e a que se confirma", async () => {
+      let fora = false;
+      const datas: string[] = [];
+      const form = await preencher(async () => {
+        datas.push(JSON.parse(gravacoes().at(-1)![1].body).data);
+        if (datas.length > 1) return { id: 4 };
+        fora = true;
+        return SEM_RESPOSTA();
+      }, "indeferido", {}, () => { if (fora) throw new ApiErro(0, "Sem conexão com o servidor."); return linhaDoTempo(...(datas.length ? [2, 3] : [2])); });
+      expect((await within(form).findByRole("alert")).textContent).toBe("Não foi possível confirmar se a resposta do órgão foi registrada. Sem conexão com o servidor.");
+      fora = false;
+      fireEvent.change(within(form).getByLabelText("Data"), { target: { value: "2026-10-22" } });
+      fireEvent.click(within(form).getByRole("button", { name: "Registrar resposta" }));
+      const aviso = (await screen.findByText("Resposta do órgão registrada.")).closest<HTMLElement>(".k-toast")!;
+      expect(aviso.querySelector(".k-toast__texto")!.textContent).toBe("CT-122-LT-2026: indeferido em 22/10/2026.");
+      expect(datas).toEqual(["2026-10-20", "2026-10-22"]);
+    });
+
+    it("a resposta que se perde, sem o registro lá: o motivo fica no formulário", async () => {
+      const form = await preencher(SEM_RESPOSTA, "indeferido", {}, () => linhaDoTempo(2));
+      expect((await within(form).findByRole("alert")).textContent).toBe("Sem conexão com o servidor.");
+    });
+
+    it.each([
+      ["recusou", new ApiErro(422, "Data da resposta futura"), "Não foi possível registrar a resposta do órgão", "Pleito CT-122-LT-2026. Data da resposta futura."],
+      ["não respondeu", new ApiErro(0, "Sem conexão com o servidor."), "Confira se a resposta do órgão foi registrada", "Pleito CT-122-LT-2026. A resposta do servidor não chegou."],
+    ])("quem saiu da página no meio lê na mensagem quando o servidor %s", async (_caso, erro, titulo, texto) => {
+      let recusar!: (e: unknown) => void;
+      await preencher(() => new Promise((_ok, erro_) => { recusar = erro_; }));
+      tela.rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+      await act(async () => { recusar(erro); });
+      const alerta = await screen.findByRole("alert");
+      expect([".k-toast__titulo", ".k-toast__texto"].map(c => alerta.querySelector(c)!.textContent)).toEqual([titulo, texto]);
+    });
+
+    it("sem efeito: diz que a resposta de antes foi anulada", async () => {
+      await preencher(async () => ({ id: 4 }), "sem_efeito", { situacao: "indeferido", dias: null, resposta: indeferimento });
+      const aviso = (await screen.findByText("Resposta do órgão anulada.")).closest<HTMLElement>(".k-toast")!;
+      expect(aviso.querySelector(".k-toast__texto")!.textContent).toBe("CT-122-LT-2026");
+    });
+
+    it("recusada, o motivo fica junto do botão, com o que foi preenchido", async () => {
+      const form = await preencher(() => Promise.reject(new ApiErro(422, "Data da resposta anterior ao envio do pleito")));
+      const recusa = await within(form).findByRole("alert");
+      expect(recusa.textContent).toBe("Data da resposta anterior ao envio do pleito");
+      expect(recusa.nextElementSibling!.contains(within(form).getByRole("button", { name: "Registrar resposta" }))).toBe(true);
+      const documento = within(form).getByLabelText("Documento") as HTMLInputElement;
+      expect(documento.value).toBe("Ofício 77/2026");
+      expect(documento.closest("fieldset")?.disabled).toBe(false);
+    });
   });
 });

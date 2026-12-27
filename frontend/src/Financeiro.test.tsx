@@ -5,6 +5,8 @@ import Financeiro from "./Financeiro";
 import { aParteVazia, emAberto, fechamento, linha } from "./financeiroTeste";
 import type { GrupoEmAberto, RespostaEmAberto } from "./financeiroDados";
 import type { Usuario } from "./Login";
+import { esquecer } from "./memoria";
+import { calado, jaLidas, piscouEsqueleto } from "./memoriaTeste";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { caminhoDe, useRota } from "./rota";
 
@@ -113,6 +115,22 @@ describe("Financeiro: Em aberto", () => {
     expect(texto(numero)).toContain("2026: R$ 180.000,00 · 2025: R$ 50.000,00");
   });
 
+  it("o clique no valor, na data ou na seta abre a medição, como a tela promete; no subtotal, fecha o grupo", async () => {
+    abrir("/financeiro");
+    await screen.findByRole("region", { name: "Notas em aberto" });
+    const linha0 = () => tabela().querySelector<HTMLElement>("tr.fin-linha")!;
+    const grupo = within(tabela()).getByRole("button", { name: /SINFRA/ });
+    fireEvent.click(grupo.closest("tr")!.querySelector("td.k-tabela__num")!);
+    expect(grupo.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(grupo);
+    expect(grupo.getAttribute("aria-expanded")).toBe("true");
+    // Ctrl + clique e' outra aba: esta fica onde esta'
+    fireEvent.click(linha0().querySelector("td.k-tabela__num")!, { ctrlKey: true });
+    expect(endereco()).toBe("/financeiro");
+    fireEvent.click(linha0().querySelector("td.k-tabela__num")!);
+    expect(screen.getByTestId("fora").textContent).toBe("/obras/7/medicoes/11");
+  });
+
   it("a linha diz o processo, os dias úteis sem movimentação, o repasse do consórcio e abre a medição no passo Pagamento", async () => {
     abrir("/financeiro");
     await screen.findByRole("region", { name: "Notas em aberto" });
@@ -217,7 +235,7 @@ describe("Financeiro: Em aberto", () => {
     expect(within(chips).queryByRole("button", { name: /^SINFRA · 0|^SINFRA 0/ })).toBeNull();
     expect(tabela().querySelectorAll("tr.fin-linha")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
-    expect(baixarArquivo).toHaveBeenCalledWith("/api/a-receber.csv?contratante=sinfra", "em-aberto-sinfra-2026-12-04.csv");
+    expect(baixarArquivo).toHaveBeenCalledWith("/api/a-receber.csv?contratante=sinfra", "em-aberto-sinfra-2026-12-04.csv", expect.any(Function));
   });
 
   it("o número do alto é o total e os anos que o servidor mandou, sem somar de novo na tela", async () => {
@@ -317,12 +335,16 @@ describe("Financeiro: Em aberto", () => {
   it("o CSV baixa o recorte e avisa o que veio nele; a falha oferece tentar de novo", async () => {
     abrir("/financeiro?contratante=sinfra");
     fireEvent.click(await screen.findByRole("button", { name: "Exportar CSV" }));
-    expect(baixarArquivo).toHaveBeenCalledWith("/api/a-receber.csv?contratante=sinfra", "em-aberto-sinfra-2026-12-04.csv");
+    expect(baixarArquivo).toHaveBeenCalledWith("/api/a-receber.csv?contratante=sinfra", "em-aberto-sinfra-2026-12-04.csv", expect.any(Function));
     expect(await screen.findByText("Baixado: em-aberto-sinfra-2026-12-04.csv")).toBeTruthy();
     expect(texto(document.querySelector(".k-toast-pilha"))).toContain("SINFRA · 2 notas, mais 1 À parte, marcada como fora do total");
-    baixarArquivo.mockRejectedValueOnce(new Error("falhou"));
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(503, "Banco de dados ocupado"));
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
-    expect(await screen.findByText("Não foi possível gerar o CSV.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Baixando…" }).getAttribute("aria-busy")).toBe("true");      // a mesma palavra das outras telas
+    expect(texto(await screen.findByRole("alert"))).toContain("Não foi possível baixar. Banco de dados ocupado.");
+    baixarArquivo.mockResolvedValueOnce("em-aberto-sinfra-2026-12-04.csv");
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 });
 
@@ -379,6 +401,18 @@ describe("Financeiro: Fechamento", () => {
     expect(screen.getByText("Em análise no órgão")).toBeTruthy();
   });
 
+  it("a medição que ainda está com a Lotufo ou com o faturamento diz o passo, e não que está no órgão", async () => {
+    const f = fechamento();
+    const md = f.meses.at(-1)!.obras[0].medicoes[0];
+    md.situacao = "no_passo"; md.passo = "Espelhos";
+    abrir("/financeiro/fechamento", "engenharia", { fech: f });
+    await screen.findByRole("region", { name: "Números de 2026" });
+    fireEvent.click(screen.getByRole("button", { name: "Abrir dezembro" }));
+    fireEvent.click(screen.getByRole("button", { name: "Abrir as medições de Ponte do Rio Exemplo" }));
+    expect(screen.getByText("No passo Espelhos")).toBeTruthy();
+    expect(screen.queryByText("Em análise no órgão")).toBeNull();
+  });
+
   it("o mês do endereço (?mes=, o atalho do Início) abre o ano dele, com o mês e as obras abertos", async () => {
     abrir("/financeiro/fechamento?mes=2025-11");
     await screen.findByRole("region", { name: "Números de 2025" });
@@ -387,6 +421,26 @@ describe("Financeiro: Fechamento", () => {
     // fechar o mês tira o mês do endereço
     fireEvent.click(screen.getByRole("button", { name: "Fechar novembro" }));
     expect(endereco()).toBe("/financeiro/fechamento?ano=2025");
+  });
+
+  it("o mês do endereço sem lançamento ganha a linha dele, com traços, e a página rola até ela", async () => {
+    const f = fechamento();
+    f.meses = f.meses.filter(m => m.competencia !== "2026-12");
+    const rolou: string[] = [];
+    const antes = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) { rolou.push(this.id); };
+    try {
+      abrir("/financeiro/fechamento?mes=2026-12", "diretoria", { fech: f });
+      await screen.findByRole("region", { name: "Números de 2026" });
+    } finally { Element.prototype.scrollIntoView = antes; }
+    const linhas = () => [...document.querySelectorAll(".fin-tabela-ano tbody tr")].map(texto);
+    expect(linhas().at(-1)).toBe("Dezembro (competência atual)Nenhum lançamento—————");
+    expect(rolou).toContain("fin-mes-2026-12");
+    // sem o mês no endereço, a tabela continua só com os meses que têm lançamento
+    cleanup();
+    abrir("/financeiro/fechamento", "diretoria", { fech: f });
+    await screen.findByRole("region", { name: "Números de 2026" });
+    expect(linhas().some(l => l.startsWith("Dezembro"))).toBe(false);
   });
 
   it("comparar: a competência atual parcial, sem variação; o acumulado até o último mês encerrado e o ano inteiro", async () => {
@@ -479,7 +533,7 @@ describe("Financeiro: Fechamento", () => {
   it("o CSV do ano", async () => {
     abrir("/financeiro/fechamento?ano=2025");
     fireEvent.click(await screen.findByRole("button", { name: "Exportar CSV" }));
-    expect(baixarArquivo).toHaveBeenCalledWith("/api/fechamento.csv?ano=2025", "fechamento-2025.csv");
+    expect(baixarArquivo).toHaveBeenCalledWith("/api/fechamento.csv?ano=2025", "fechamento-2025.csv", expect.any(Function));
     expect(await screen.findByText("Baixado: fechamento-2025.csv")).toBeTruthy();
   });
 
@@ -489,5 +543,55 @@ describe("Financeiro: Fechamento", () => {
     render(<ProvedorMensagens><Pagina perfil="engenharia" /></ProvedorMensagens>);
     expect(screen.getByRole("status").textContent).toBe("Carregando o Fechamento");
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/fechamento"));
+  });
+});
+
+describe("Financeiro com a resposta de antes (memoria.ts)", () => {
+  afterEach(() => esquecer());
+  const reabrir = (url: string) => {
+    window.history.replaceState(null, "", url);
+    render(<ProvedorMensagens><Pagina perfil="engenharia" /></ProvedorMensagens>);
+  };
+
+  it.each([
+    ["Em aberto", "/financeiro", "/api/a-receber", () => emAberto(), "Notas em aberto"],
+    ["Em aberto de uma obra", "/financeiro?obra=7", "/api/a-receber?obra=7", () => emAberto(), "Notas em aberto"],
+    ["Fechamento", "/financeiro/fechamento", "/api/fechamento", () => fechamento(), "Números de 2026"],
+  ])("%s: volta com os valores na tela antes de o servidor responder, e pergunta de novo", async (_aba, url, caminho, dados, bloco) => {
+    await jaLidas({ [caminho]: dados() });
+    api.mockImplementation(calado);
+    expect(piscouEsqueleto(() => reabrir(url))).toBe(false);
+    expect(screen.getByRole("region", { name: bloco })).toBeTruthy();
+    expect(api.mock.calls.map(c => c[0])).toEqual([caminho]);
+  });
+
+  it("a conferência que falha aparece, no lugar dos valores de antes", async () => {
+    await jaLidas({ "/api/a-receber": emAberto() });
+    api.mockRejectedValue(new Error("caiu"));
+    reabrir("/financeiro");
+    expect(await screen.findByText("Não foi possível carregar o Em aberto.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Notas em aberto" })).toBeNull();
+  });
+
+  it.each([
+    ["Em aberto", "/financeiro", "/api/a-receber", () => emAberto()],
+    ["Fechamento", "/financeiro/fechamento", "/api/fechamento", () => fechamento()],
+  ])("%s: Exportar CSV espera a conferência, para o arquivo e a tela não discordarem", async (_aba, url, caminho, dados) => {
+    await jaLidas({ [caminho]: dados() });
+    let responder: (d: unknown) => void = () => {};
+    api.mockImplementation(() => new Promise(ok => { responder = ok; }));
+    reabrir(url);
+    const exportar = () => screen.getByRole("button", { name: "Exportar CSV" }) as HTMLButtonElement;
+    expect(exportar().disabled).toBe(true);
+    await act(async () => { responder(dados()); });
+    expect(exportar().disabled).toBe(false);
+  });
+
+  it("a conferência do Fechamento que falha aparece, no lugar dos valores de antes", async () => {
+    await jaLidas({ "/api/fechamento": fechamento() });
+    api.mockRejectedValue(new Error("caiu"));
+    reabrir("/financeiro/fechamento");
+    expect(await screen.findByText("Não foi possível carregar o Fechamento.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Números de 2026" })).toBeNull();
   });
 });

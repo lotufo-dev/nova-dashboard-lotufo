@@ -164,3 +164,63 @@ def test_assinado_de_outro_pacote_inteiro_nao_multiplica_as_contas(monkeypatch):
     trocado = montado[:]                                   # a ordem trocada de verdade continua achada
     trocado[3], trocado[7] = trocado[7], trocado[3]
     assert "a 4 do assinado é a 8 do montado" in _mensagens(assinatura.conferir(montado, _carimbar(trocado)))["ordem_trocada"]
+
+
+def _certidao(emissao: str, validade: str, codigo: str) -> str:
+    return ("CERTIDAO NEGATIVA DE DEBITOS RELATIVOS AOS TRIBUTOS FEDERAIS E A DIVIDA ATIVA DA UNIAO. Nome: CONSTRUTORA "
+            "ALFA LTDA. Ressalvado o direito de a Fazenda Nacional cobrar e inscrever quaisquer dividas que vierem a ser "
+            "apuradas, e certificado que nao constam pendencias em seu nome, relativas a creditos tributarios. Esta "
+            "certidao e valida para o estabelecimento matriz e suas filiais. A aceitacao desta certidao esta condicionada "
+            "a verificacao de sua autenticidade na Internet. Certidao emitida gratuitamente. "
+            f"Emitida as 10:21:33 do dia {emissao}. Valida ate {validade}. Codigo de controle: {codigo}.")
+
+
+def test_outra_emissao_da_certidao_e_outro_valor_na_planilha_sao_apontados():
+    """A pagina que so' muda em numeros passa dos 90% de semelhanca: quem acusa e' o numero que falta."""
+    antiga, nova = _certidao("10/06/2026", "07/12/2026", "1A2B.3C4D"), _certidao("24/12/2026", "22/06/2027", "9F8E.7D6C")
+    linhas = "\n".join(f"{i}.1 SERVICO DE EXEMPLO M3 100,00 200,00" for i in range(1, 30))
+    p1, p2 = f"PLANILHA\n{linhas}\nTOTAL R$ 112.345,67", f"PLANILHA\n{linhas}\nTOTAL R$ 12.345,67"
+    assert assinatura._bate(assinatura._plano(nova), assinatura._plano(antiga)) >= assinatura.LIMIAR
+    m = _mensagens(assinatura.conferir([CARTA, nova, p2], _carimbar([CARTA, antiga, p1])))
+    assert m == {"pagina_diferente": (
+        "Páginas 2, 3 do assinado não batem com o pacote montado: a 2 é o mesmo documento com outro texto (data "
+        "10/06/2026 no assinado; 24/12/2026 no montado); a 3 é o mesmo documento com outro texto (12.345,67 do montado "
+        "não está no assinado).")}
+    assert assinatura.conferir([CARTA, nova, p2], _carimbar([CARTA, nova, p2]))["ok"]
+    # a certidao de duas empresas, quase igual, em ordem trocada: e' a ordem, nao outro documento
+    assert list(_mensagens(assinatura.conferir([CARTA, nova, antiga], _carimbar([CARTA, antiga, nova])))) == ["ordem_trocada"]
+
+
+def test_folha_cortada_pelo_leitor_nao_acusa_numero_no_assinado_certo():
+    """A folha com mais letras que o teto do leitor chega so' com o comeco e o fim, e o carimbo muda o ponto do corte:
+    os numeros de perto dele ficam de fora de um dos lados. A folha inteira segue com a conferencia dos numeros."""
+    from app import leitura_pdf
+
+    class Pagina:
+        def __init__(self, texto):
+            self.extract_text = lambda: texto
+
+    def folha(linhas: int, total: str) -> str:
+        return "\n".join(f"{i}.1 SERVICO M3 {i * 7919 % 99991},{i % 100:02d}" for i in range(1, linhas)) + f"\nTOTAL {total}"
+
+    def lidas(texto: str) -> tuple[list[str], list[str]]:
+        return ([CARTA, leitura_pdf._texto_da_pagina(Pagina(texto))],
+                _carimbar([CARTA]) + [leitura_pdf._texto_da_pagina(Pagina(_carimbar([texto])[0]))])
+    grande = folha(1200, "12.345,67")
+    montado, assinado = lidas(grande)
+    assert len(grande) > leitura_pdf.TETO_CARACTERES_PAGINA
+    so_do_montado = set(montado[1].split()) - set(assinado[1].split())
+    assert any("," in x for x in so_do_montado)          # o corte tirou numeros do assinado certo
+    assert assinatura.conferir(montado, assinado)["ok"]
+    # a folha que so' passa do teto com o carimbo
+    justa = folha(1200, "12.345,67")[-(leitura_pdf.TETO_CARACTERES_PAGINA - 10):]
+    assert assinatura.conferir(*lidas(justa))["ok"]
+    pequena = folha(300, "12.345,67")
+    assert not assinatura.conferir([CARTA, pequena], _carimbar([CARTA, folha(300, "112.345,67")]))["ok"]
+
+
+def test_espaco_e_quebra_que_o_docusign_muda_nao_acusam_numero():
+    montado = "PLANILHA DA MEDICAO item 1 item 2 item 3 total R$ 12.345,67 em 24/12/2026"
+    for assinado in (montado.replace("12.345,67", "12.345 ,67"), montado.replace("24/12/2026", "24/12/\n2026"),
+                     montado.replace(" ", "\n")):
+        assert assinatura.conferir([montado], _carimbar([assinado]))["ok"], assinado

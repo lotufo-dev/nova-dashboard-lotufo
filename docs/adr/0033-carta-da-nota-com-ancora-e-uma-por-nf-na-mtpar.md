@@ -28,8 +28,9 @@ Decidimos assim.
    302/2026"). O número já usado em outro envio avisa, um por um, sem travar. O texto da carta editado sem a lista das
    notas não monta com duas notas ou mais, porque cada carta precisa levar só a sua. Com uma nota, a carta única de
    sempre. A SES e as prefeituras continuam com uma carta por protocolo.
-   A carta é por nota, não por PDF: a mesma NFS-e anexada duas vezes (impressa de novo) é uma carta só, com os dois PDFs
-   atrás dela. As cartas seguem a ordem do número da NF, não a do anexo. O número do ofício escrito no texto
+   A carta é por nota, não por PDF: a mesma NFS-e anexada duas vezes (impressa de novo) é uma carta só. Desde
+   27/12/2026 vai atrás dela o último PDF anexado, e não os dois, quando o sistema sabe que é a mesma nota (número,
+   emissor e valor iguais, sem outro município); na dúvida, seguem os dois. As cartas seguem a ordem do número da NF, não a do anexo. O número do ofício escrito no texto
    (`{oficio}`, `{oficio_barra}` ou a edição) vira o de cada carta. O nome do PDF no e-mail cita todos os números. O
    pacote montado antes da migração 116 continua com a carta única que levou.
 4. **Medição e reajuste em e-mails separados.** Na MT-PAR, na SES e nas prefeituras que não juntam as naturezas, a
@@ -48,3 +49,6 @@ aviso de número repetido olha essa lista também, só enquanto o pacote vale (m
 A nota cancelada ou desvinculada ainda conta como nota do envio se o PDF dela continua na medição: a lista dos PDFs
 (`_docs_nota`) é a mesma do envio de carta única, e tirar o PDF muda o que vai ao órgão. É a dívida já registrada
 em `docs/backlog.md` (19/11/2026, PDF de nota cancelada no envio), que pede análise própria.
+
+Emenda de 26/12/2026: o parágrafo acima deixou de valer. A nota cancelada ou desligada da medição não conta mais como
+nota do envio nem ganha carta; a cancelada e refeita no RM continua contando (`docs/adr/0017`, emendas de 25/12/2026).

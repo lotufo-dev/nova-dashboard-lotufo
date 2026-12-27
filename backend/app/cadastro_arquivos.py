@@ -5,6 +5,7 @@ NAO toca o banco: devolve a estrutura que `cadastro_aplicar` grava. Todos os err
 acumulados (um cadastro com tres problemas mostra os tres) e levantados de uma vez.
 """
 import datetime
+import difflib
 import hashlib
 import ipaddress
 import json
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from app import cartas_medicao, cobranca_orgao, dinheiro, entidades, espelho, espelho_docx, reajuste, tempo
+from app import cartas_medicao, cobranca_orgao, correcao_aditivo, dinheiro, entidades, espelho, espelho_docx, reajuste, tempo
 from app.leitura_planilha_medicao import titulo_comparavel
 from app.medicoes import CHAVES_PASSO
 
@@ -77,6 +78,47 @@ NATUREZAS = ("execucao", "reajuste")
 TIPOS_COM_NATUREZA = ("aditivo_valor", "aditivo_misto")
 
 
+# O que cada tipo de termo diz a mais (vai em `dados`). Fora daqui, o campo nao vale nada: ver `_fora_do_modelo`
+_SO_DO_REAJUSTE = {"data_base", "ciclo"}
+_CAMPOS_DO_TIPO = {
+    "aditivo_valor": _SO_DO_REAJUSTE, "aditivo_misto": _SO_DO_REAJUSTE,
+    "apostilamento_reajuste": _SO_DO_REAJUSTE | {"eficacia", "periodo", "competencias", "percentual", "valor"},
+    "endosso_garantia": {"apolice", "vigencia_fim", "referente"}, "marco_encerramento": {"marco"}}
+_CAMPOS_CONTRATO = {
+    "nome_curto", "numero_instrumento", "numero_curto", "nome_exibicao", "orgao", "entidade", "objeto", "objeto_completo",
+    "objeto_carta", "municipio", "lei", "cno", "cno_pdf", "garantia", "art", "numero_processo", "centro_custo_rm",
+    "centros_custo_anteriores_rm", "centro_custo_empresa_rm", "tipos_cobranca_extras_rm", "valor_original", "percentual_lotufo",
+    "execucao_inicio", "execucao_fim", "vigencia_inicio", "vigencia_fim", "folga_vigencia_dias", "status", "status_desde",
+    "sem_reajuste", "datas_base", "fiscais", "destinatarios_extras", "copia_extras", "passos_medicao", "pecas_no_oficio",
+    "documentos_medicao", "documentos_reajuste", "carta_medicao", "custo", "instrumentos", "pleitos_anteriores", "cronograma",
+    "cronograma_superadas"}
+_CAMPOS_ORGAO = {
+    "chave", "nome", "cnpj", "familia", "nome_qdop", "tipo_contratante", "protocolo_para", "protocolo_assinados_para",
+    "protocolo_copia", "canal", "junta_naturezas", "limite_mb_por_documento", "folga_vigencia_dias", "vigencia_automatica",
+    "prazo_boletim_dias", "pacote_assinado", "documentos_medicao", "documentos_reajuste", "ordem_certidoes",
+    "pecas_pleito_reajuste", "carta_destinatario", "pecas"}
+_CAMPO_TROCADO = {"separa_reajuste": "quem junta ou separa o reajuste é junta_naturezas (true ou false)"}
+
+
+def que_o_sistema_le(tipo: str, dados: dict) -> dict:
+    """Os `dados` do termo sem o campo que ninguem le (o do aviso de `_fora_do_modelo`): por ou tirar um nao altera o termo."""
+    conhecidos = {"objeto", "corrige"} | _CAMPOS_DO_TIPO.get(tipo, set())
+    return {k: v for k, v in dados.items() if k in conhecidos}
+
+
+def _fora_do_modelo(bruto: dict, conhecidos: set[str], onde: str, avisos: list[str], termo: bool = False) -> None:
+    """O campo com o nome errado nao vale nada, e o certo fica vazio sem ninguem saber. Avisa em vez de recusar: o cadastro
+    que ja' existe pode ter um campo sem uso, e recusar pararia o aplicar de todas as obras. `termo`: o termo ja' aplicado
+    nao se altera, entao o campo certo pode ser recusado nele."""
+    for k in [str(k) for k in bruto if k not in conhecidos]:
+        parecido = difflib.get_close_matches(k, conhecidos - set(bruto), 1)
+        dica = _CAMPO_TROCADO.get(k) or (f"confira se é {parecido[0]}" if parecido else "confira o nome ou tire do arquivo")
+        if termo and parecido:
+            dica += (". Se o aplicar recusar a troca num termo já aplicado, tire o campo e registre o certo num instrumento "
+                     "novo com `corrige`")
+        avisos.append(f"{onde}: {k}: o sistema não conhece este campo e não usa o que está nele; {dica}")
+
+
 def _reajuste_com_valor(inst: dict) -> bool:
     """O instrumento do cadastro que `reajuste.aditivo_de_reajuste` conta: aditivo de valor ou misto, natureza
     reajuste, delta diferente de zero."""
@@ -84,7 +126,7 @@ def _reajuste_com_valor(inst: dict) -> bool:
                 and inst.get("delta_valor_centavos"))
 
 
-def _corretor_de_valor(inst: dict) -> bool:
+def _corretor_de_reajuste(inst: dict) -> bool:
     """Issue #410: o aditivo de reajuste com valor que corrige outro termo; ele substitui o corrigido no vigente
     (`contratos.vigente`, pelo criterio de `reajuste.aditivo_de_reajuste`), entao cada termo tem no maximo um."""
     return bool(inst.get("corrige") and _reajuste_com_valor(inst))
@@ -130,6 +172,8 @@ def _protocolo_do_orgao(o: dict, onde: str, erros: list[str]) -> None:
     # issue #954: como o orgao recebe a planilha/carta (por e-mail, o sistema envia; pelo portal, monta o pacote)
     if "canal" in o and o["canal"] not in ("email", "portal"):
         erros.append(f"{onde}: canal: use email ou portal")
+    for campo in ("protocolo_para", "protocolo_assinados_para", "protocolo_copia"):
+        _emails(o.get(campo), campo, lambda c, msg: erros.append(f"{onde}: {c}: {msg}"))
     if o.get("carta_destinatario") is not None and not _textos(o["carta_destinatario"]):
         erros.append(f"{onde}: carta_destinatario: use uma lista de linhas de texto")
     for i, p in enumerate(o.get("pecas") or []):
@@ -224,7 +268,8 @@ def _instrumento(bruto: dict, onde: str, erros: list[str]) -> dict | None:
     if tipo not in TIPOS_ADITIVO and tipo not in TIPOS_OUTROS:
         falha("tipo", f"tipo desconhecido: {tipo!r}")
         return None
-    inst = {"chave": chave, "tipo": tipo, "numero": bruto.get("numero"), "objeto": bruto.get("objeto"),
+    numero = bruto.get("numero")       # `numero: 3`, sem aspas, chega inteiro do YAML; o banco guarda texto
+    inst = {"chave": chave, "tipo": tipo, "numero": None if numero is None else str(numero), "objeto": bruto.get("objeto"),
             "corrige": bruto.get("corrige"), "pdf": bruto.get("pdf"), "delta_valor_centavos": 0,
             "nova_execucao_fim": None, "nova_vigencia_fim": None, "ordinal": None,
             "dados": {k: v for k, v in bruto.items() if k not in _CAMPOS_INSTRUMENTO}}
@@ -256,7 +301,8 @@ def _instrumento(bruto: dict, onde: str, erros: list[str]) -> dict | None:
             falha("natureza", f"use {' ou '.join(NATUREZAS)}")
         else:
             inst["natureza"] = natureza
-    if tipo in ("aditivo_valor",) and inst["delta_valor_centavos"] == 0:
+    if tipo == "aditivo_valor" and inst["delta_valor_centavos"] == 0 and (
+            not inst["corrige"] or bruto.get("delta_valor") in (None, "")):      # zero escrito, com `corrige`, anula
         falha("delta_valor", "aditivo de valor sem delta")
     if tipo in ("aditivo_prazo", "apostilamento_prazo") and not (
             inst["nova_execucao_fim"] or inst["nova_vigencia_fim"]):
@@ -676,6 +722,21 @@ def _arquivo_do_cadastro(raiz: Path, rel, campo: str, falha) -> str | None:
     return str(p)
 
 
+def _emails(valor, campo: str, falha) -> list[str]:
+    """Lista de e-mails do cadastro, em minusculas e sem repeticao. Um endereco solto, sem os colchetes, seria lido letra
+    por letra."""
+    if valor is None:
+        return []
+    if not isinstance(valor, list):
+        falha(campo, "use uma lista de e-mails (um por linha, com hífen)")
+        return []
+    emails = list(dict.fromkeys(str(e).strip().lower() for e in valor))
+    for em in emails:
+        if not _EMAIL.match(em):
+            falha(campo, f"e-mail inválido: {em!r}")
+    return emails
+
+
 def _garantia(bruto: dict, raiz: Path, c: dict, falha) -> None:
     """Issue #65: `garantia` e' `{apolice, vigencia_fim, arquivo}`; o endosso a substitui. A ART saiu do
     contrato (#239): `art: null` ainda passa, com valor e' recusada."""
@@ -733,29 +794,30 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
         falha("lei", f"use uma de {LEIS}")
     if bruto.get("status") not in STATUS:
         falha("status", f"use um de {STATUS}")
-    copia_extras = bruto.get("copia_extras")
-    if copia_extras is None:
-        copia_extras = []
-    if not isinstance(copia_extras, list):
-        falha("copia_extras", "use uma lista de e-mails (um por linha, com hífen)")
-        copia_extras = []
-    copia_extras = list(dict.fromkeys(str(e).strip().lower() for e in copia_extras))
-    for em in copia_extras:
-        if not _EMAIL.match(em):
-            falha("copia_extras", f"e-mail inválido: {em!r}")
+    _fora_do_modelo(bruto, _CAMPOS_CONTRATO, nome or onde, avisos)
+    copia_extras = _emails(bruto.get("copia_extras"), "copia_extras", falha)
+    destinatarios_extras = _emails(bruto.get("destinatarios_extras"), "destinatarios_extras", falha)
+
+    def texto(v, campo, mais=""):
+        """O numero de um documento, guardado como texto. Sem aspas ele ja' pode ter chegado diferente do escrito (o YAML le
+        `012` como 10)."""
+        if v is None or isinstance(v, str):
+            return v
+        avisos.append(f"{nome or onde}: {campo}: sem aspas no arquivo, foi lido como {v}; confira e escreva entre aspas{mais}")
+        return str(v)
 
     c = {"nome_curto": nome, "numero_instrumento": str(bruto.get("numero_instrumento") or ""),
          "orgao": bruto.get("orgao"), "entidade": bruto.get("entidade"),
          "objeto": bruto.get("objeto"), "municipio": bruto.get("municipio"),
          "lei": None if bruto.get("lei") is None else str(bruto["lei"]),
-         "cno": bruto.get("cno"),
-         "numero_processo": bruto.get("numero_processo"),
-         "centro_custo_rm": bruto.get("centro_custo_rm"), "status": bruto.get("status"),
+         "cno": texto(bruto.get("cno"), "cno"),
+         "numero_processo": texto(bruto.get("numero_processo"), "numero_processo"),
+         "centro_custo_rm": texto(bruto.get("centro_custo_rm"), "centro_custo_rm"), "status": bruto.get("status"),
          # 2026-09-25: centros que a obra usou antes do atual (notas antigas; so' a conciliacao do legado olha)
          "centros_custo_anteriores_rm": [str(x).strip() for x in bruto.get("centros_custo_anteriores_rm") or []
                                          if str(x).strip()],
          "sem_reajuste": bool(bruto.get("sem_reajuste", False)),
-         "destinatarios_extras": [str(e).strip().lower() for e in bruto.get("destinatarios_extras") or []],
+         "destinatarios_extras": destinatarios_extras,
          # 2026-10-14: copia que muda por obra (engenheiro da obra); soma-se a protocolo_copia do orgao
          "copia_extras": copia_extras,
          "valor_original_centavos": 0, "percentual_direito_bp": 10000,
@@ -836,17 +898,17 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
         # O e-mail e' opcional: so' entra o endereco que aparece em documento ou mensagem do proprio orgao. Sem ele o
         # fiscal vale como A/C da carta (nome, cargo, portaria) e nao e' destinatario; ai' e' o nome que o identifica.
         email = str(f.get("email") or "").strip().lower() or None
-        nome = str(f.get("nome") or "").strip()
-        if email is None and not nome:
+        nome_fiscal = str(f.get("nome") or "").strip()
+        if email is None and not nome_fiscal:
             falha(f"fiscais[{i}]", "sem email, o nome é obrigatório")
             continue
         if f.get("tratamento") is not None and f["tratamento"] not in TRATAMENTOS:
             falha(f"fiscais[{i}].tratamento", f"use {' ou '.join(TRATAMENTOS)}")
-        if not nome:
+        if not nome_fiscal:
             avisos.append(f"Contrato {c['nome_curto']}: fiscal {email} sem nome")
-        if email is None and any(x["email"] is None and x["nome"].strip() == nome and x["desde"] == desde
+        if email is None and any(x["email"] is None and x["nome"].strip() == nome_fiscal and x["desde"] == desde
                                  for x in c["fiscais"]):
-            falha(f"fiscais[{i}]", f"fiscal {nome} sem email repetido na mesma data")
+            falha(f"fiscais[{i}]", f"fiscal {nome_fiscal} sem email repetido na mesma data")
             continue
         c["fiscais"].append({"nome": str(f.get("nome") or ""), "email": email,
                              "desde": desde, "cargo": f.get("cargo"), "tratamento": f.get("tratamento"),
@@ -858,6 +920,11 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
         inst = _instrumento(bruto_i or {}, f"{onde}: instrumentos[{i}]", erros)
         if inst is None:
             continue
+        _fora_do_modelo(bruto_i, _CAMPOS_INSTRUMENTO | _CAMPOS_DO_TIPO.get(inst["tipo"], set()),
+                        f"{nome or onde}: instrumentos[{inst['chave']}]", avisos, termo=True)
+        # o numero do aditivo aplicado se corrige no proprio arquivo; o dos outros termos nao (`cadastro_aplicar._outro`)
+        texto(bruto_i.get("numero"), f"instrumentos[{inst['chave']}].numero", "" if inst["tipo"] in TIPOS_ADITIVO else
+              f'. Se o termo já foi aplicado, escreva "{inst["numero"]}", como foi lido: o número gravado não muda')
         if inst["chave"] in vistos:
             falha("instrumentos", f"chave repetida: {inst['chave']}")
         vistos.add(inst["chave"])
@@ -880,12 +947,57 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
     # Issue #410 (gate Sol, rodada 1, PR #452): duas correcoes de reajuste do mesmo termo somariam as duas no vigente
     corretores: dict[str, str] = {}
     for inst in c["instrumentos"]:
-        if _corretor_de_valor(inst):
-            if inst["corrige"] in corretores:
-                falha("instrumentos", f"{inst['chave']} e {corretores[inst['corrige']]} corrigem {inst['corrige']}; "
-                                      f"a correção da correção corrige a correção (corrige: "
-                                      f"{corretores[inst['corrige']]})")
-            corretores.setdefault(inst["corrige"], inst["chave"])
+        if _corretor_de_reajuste(inst):
+            outro = corretores.setdefault(inst["corrige"], inst["chave"])
+            if outro != inst["chave"]:
+                falha("instrumentos", f"{inst['chave']} e {outro} corrigem {inst['corrige']}; "
+                                      f"a correção da correção corrige a correção (corrige: {outro})")
+    # As outras correcoes repetidas so' avisam: o que ja' foi aplicado nao se altera, e recusar aqui travaria o cadastro
+    # de todas as obras. A que ainda nao foi gravada, o aplicar recusa.
+    aditivos = [correcao_aditivo.do_cadastro(i, TIPOS_ADITIVO[i["tipo"]])
+                for i in sorted(c["instrumentos"], key=lambda i: str(i["data"])) if i["tipo"] in TIPOS_ADITIVO]
+    sai, conflitos = correcao_aditivo.resolver(aditivos)
+    chave = {i: a["chave_cadastro"] for i, a in enumerate(aditivos)}
+    for i in correcao_aditivo.zero_sem_efeito(aditivos, sai):
+        falha("instrumentos", f"{chave[i]}: valor zero não anula nada em {aditivos[i]['corrige_chave']}; confira o termo "
+                              "corrigido, que precisa ter valor e a mesma natureza ou o mesmo número")
+    contam = {a["chave_cadastro"] for i, a in enumerate(aditivos)
+              if a[correcao_aditivo.VALOR] and correcao_aditivo.VALOR not in sai[i]}
+    for inst in c["instrumentos"]:
+        if inst["tipo"] == "apostilamento_reajuste" and inst["corrige"] in contam:
+            avisos.append(f"{c['nome_curto']}: {inst['chave']} corrige {inst['corrige']}, que é aditivo de valor: o valor "
+                          f"de {inst['corrige']} continua contando; para anular, aditivo_valor com corrige: "
+                          f"{inst['corrige']} e delta_valor: 0,00")
+    for i in correcao_aditivo.misto_sem_valor(aditivos):
+        avisos.append(f"{c['nome_curto']}: {chave[i]} corrige {aditivos[i]['corrige_chave']} sem dizer o valor: o valor "
+                      "corrigido continua contando")
+    avisos += [f"{c['nome_curto']}: {texto}" for texto in correcao_aditivo.avisos_da_diferenca(aditivos, sai)]
+    for i, j in correcao_aditivo.valores_que_somam(aditivos, sai):
+        x, y = aditivos[i]["chave_cadastro"], aditivos[j]["chave_cadastro"]
+        avisos.append(f"{c['nome_curto']}: {x} corrige {y} com outra natureza e outro número: os dois valores contam no "
+                      f"contrato. Se {x} é o mesmo termo com a natureza certa, repita o número de {y}")
+    avisos += [f"{c['nome_curto']}: {texto}" for _, texto in correcao_aditivo.datas_diferentes(aditivos, sai)]
+    avisos += [f"{c['nome_curto']}: {texto}" for _, texto in correcao_aditivo.datas_de_outro_termo(aditivos, sai)]
+    avisos += [f"{c['nome_curto']}: {texto}" for texto in correcao_aditivo.sem_numero_e_outra_data(aditivos)]
+    correcoes = {a["chave_cadastro"] for a in aditivos if a["corrige_chave"]}
+    for chaves in correcao_aditivo.repetidos_que_somam(aditivos, sai):
+        avisos.append(f"{c['nome_curto']}: {' e '.join(chaves)} " + (
+            "são o mesmo termo, lançado duas vezes, e os valores somam. Se o termo tem um valor só, anule o que sobra "
+            "(aditivo_valor com `corrige` e delta_valor: 0,00)" if correcoes & set(chaves) else
+            "têm o mesmo número, a mesma data e prazo: são um termo só, e os valores somam. Se um corrige o outro, diga em "
+            "`corrige` antes de aplicar"))
+    for chaves, dois_valores in correcao_aditivo.repetidos_com_outra_natureza(aditivos, sai):
+        avisos.append(f"{c['nome_curto']}: {' e '.join(chaves)} têm o mesmo número, a mesma data e prazo, com naturezas "
+                      "diferentes: saem duas vezes na carta" + (
+            " e os dois valores contam. Se um corrige o outro, diga em `corrige` antes de aplicar; se já foram aplicados, anule o "
+            "valor do errado (aditivo_valor com `corrige` e delta_valor: 0,00)" if dois_valores else
+            ". Se um corrige o outro, diga em `corrige`; no termo só de prazo, o campo entra mesmo depois de aplicado"))
+    for conflito in conflitos:
+        x, y = aditivos[conflito["novo"]], aditivos[conflito["outro"]]
+        recusado = (conflito["campo"] == correcao_aditivo.VALOR and x["natureza"] == y["natureza"] == "reajuste"
+                    and x["corrige_chave"] == y["corrige_chave"])
+        if not recusado:
+            avisos.append(f"{c['nome_curto']}: {correcao_aditivo.aviso(aditivos, conflito)}")
     # Bloco 7: folga propria do contrato (vence a do orgao; na MTPAR varia por contrato), campos dos
     # instrumentos e pleitos enviados antes do sistema.
     c["folga_vigencia_dias"] = None
@@ -1185,6 +1297,7 @@ def preparar(raiz: Path) -> dict:
         if not isinstance(o, dict) or not _CHAVE.match(str(o.get("chave") or "")):
             erros.append(f"{onde}: chave: inválida ou ausente")
             continue
+        _fora_do_modelo(o, _CAMPOS_ORGAO, f"orgaos.yaml[{o['chave']}]", avisos)
         if o.get("familia") not in FAMILIAS:
             erros.append(f"{onde}: familia: use uma de {FAMILIAS}")
         if not o.get("nome"):
@@ -1208,6 +1321,13 @@ def preparar(raiz: Path) -> dict:
         # orgao nao tem o aviso (MT-PAR, sem o passo do pedido)
         if "prazo_boletim_dias" in o and _inteiro(o["prazo_boletim_dias"], 1) is None:
             erros.append(f"{onde}: prazo_boletim_dias: use um inteiro maior que zero")
+        # o prazo da obra e o tamanho do PDF fazem conta com estes dois: texto ("90") derrubava as telas
+        if o.get("folga_vigencia_dias") is not None and _inteiro(o["folga_vigencia_dias"], 0) is None:
+            erros.append(f"{onde}: folga_vigencia_dias: use um número inteiro de dias, sem aspas (ex.: 90): "
+                         f"{o['folga_vigencia_dias']!r}")
+        mb = o.get("limite_mb_por_documento")
+        if mb is not None and (isinstance(mb, bool) or not isinstance(mb, (int, float)) or not 0 <= mb < math.inf):
+            erros.append(f"{onde}: limite_mb_por_documento: use um número de megabytes, sem aspas (ex.: 25): {mb!r}")
         # Issue #628: os relatorios que o pacote assinado tem de trazer, pelo titulo impresso, por natureza; sem a
         # chave, o orgao nao tem a conferencia
         if "pacote_assinado" in o:
@@ -1337,6 +1457,10 @@ def _geral(raiz: Path, erros: list[str]) -> dict | None:
     for ph in ("{medicao}", "{obra}"):
         if ph not in str(f.get("assunto") or ""):
             erros.append(f"geral.yaml: faturamento.assunto: precisa conter {ph}")
+    try:                                      # `espelhos.previa_envio` preenche so' estes quatro
+        str(f.get("assunto") or "").format(medicao="", competencia="", obra="", instrumento="")
+    except (KeyError, IndexError, ValueError, AttributeError):
+        erros.append("geral.yaml: faturamento.assunto: use só os campos {medicao}, {competencia}, {obra} e {instrumento}")
     out = {"faturamento": {"para": para, "copia": copia, "assunto": str(f.get("assunto") or "").strip(),
                            "corpo": str(f.get("corpo") or "").strip()}}
     # Bloco 8: o total a receber so' vai para a tela da diretoria depois de conciliado; modelo do QDOP.

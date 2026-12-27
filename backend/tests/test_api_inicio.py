@@ -83,13 +83,35 @@ def test_fila_do_inicio_da_diretoria_nao_traz_a_pendencia_de_cadastro(client_adm
     assert client_admin.get("/api/admin/pendencias-cadastro").status_code == 403
 
 
+@pytest.mark.parametrize("perfil", ["diretoria", "engenharia"])
+def test_a_pagina_da_obra_traz_os_avisos_que_poem_o_selo_na_lista_de_obras(client_admin, perfil):
+    """A lista marcava a obra com "Ação" (o reajuste que ninguem pediu), e a pagina dela dizia "Nenhum aviso" para a
+    diretoria. A fila geral do perfil continua com o recorte dela."""
+    from app import auth, db
+    cid = _obra_reajuste("Obra R", "099/2024")
+    outra = _obra_reajuste("Obra S", "098/2024")
+    c = db.get_conn()
+    auth.criar_usuario(c, "Pessoa", "pessoa@lotufo.com", "senha-forte-123", perfil)
+    c.close()
+    r = client_admin.post("/api/auth/login", json={"email": "pessoa@lotufo.com", "senha": "senha-forte-123"})
+    client_admin.cookies.set("sessao", r.cookies.get("sessao") or client_admin.cookies.get("sessao"))
+    def chave(a):
+        return a["tipo"], a["nivel"], a["mensagem"]
+    do_selo = {chave(a) for a in client_admin.get("/api/diretoria").json()["avisos"] if a["contrato_id"] == cid}
+    da_pagina = client_admin.get(f"/api/inicio?contrato_id={cid}").json()["avisos"]
+    assert "reajuste_pleito" in {t for t, _, _ in do_selo}
+    assert do_selo <= {chave(a) for a in da_pagina} and {a["contrato_id"] for a in da_pagina} == {cid}
+    geral = client_admin.get("/api/inicio").json()["avisos"]
+    assert ("reajuste_pleito" in {a["tipo"] for a in geral}) is (perfil == "engenharia") and outra != cid
+
+
 def test_dados_da_obra_e_404(client_admin):
     cid = _obra(client_admin)
     assert client_admin.get(f"/api/contratos/{cid}/cabecalho").json()["status"] == "ativo"
     assert set(client_admin.get(f"/api/contratos/{cid}/cadastro").json()) == {"datas_base", "fiscais", "aditivos",
                                                                             "instrumentos"}
     assert client_admin.get(f"/api/contratos/{cid}/notas").json()[0]["titulo"] == "1ª Medição"
-    for rota in ("cabecalho", "cadastro", "notas"):
+    for rota in ("cabecalho", "em-aberto", "cadastro", "notas"):
         assert client_admin.get(f"/api/contratos/999/{rota}").status_code == 404
 
 
@@ -102,7 +124,7 @@ def test_painel_do_inicio(client_admin):
     p = r.json()
     # issue #947: os vencimentos, o sexto bloco, saem com os avisos (`/api/inicio?vencimentos=1`)
     assert set(p) == {"hoje", "competencia", "medido", "protocolado", "por_contratante", "obras", "etapas", "meses"}
-    assert set(p["medido"]) == {"valor_centavos", "anterior"} and set(p["protocolado"]) == {"valor_centavos", "anterior"}
+    assert set(p["medido"]) == {"valor_centavos", "anterior", "parcial"} and set(p["protocolado"]) == {"valor_centavos", "anterior", "sem_envio_centavos"}
     assert set(p["etapas"]) == {"em_analise_centavos", "boletim_centavos", "protocolado_centavos"}
     assert len(p["meses"]) == 12 and p["meses"][-1]["competencia"] == p["competencia"]
     assert p["obras"]["ativas"] == 1
@@ -133,15 +155,15 @@ def test_painel_e_o_mesmo_para_admin_diretoria_e_engenharia(client_admin, monkey
     cid = _obra(client_admin)
     em = lambda dias: (tempo.hoje_local() + datetime.timedelta(days=dias)).isoformat()
     monkeypatch.setattr(avisos, "FONTES", [lambda conn, hoje: [
-        avisos.aviso("execucao_vencendo", "atencao", "Obra X: execução", cid, "Obra X", data=em(10), sentido="prazo",
+        avisos.aviso("endosso_garantia", "atencao", "Obra X: endosso", cid, "Obra X", data=em(10), sentido="prazo",
                      publico=("operacao",)),
-        avisos.aviso("garantia_vencendo", "atencao", "Obra X: garantia", cid, "Obra X", data=em(20), sentido="prazo",
+        avisos.aviso("garantia_aquem_execucao", "atencao", "Obra X: garantia", cid, "Obra X", data=em(20), sentido="prazo",
                      publico=("diretoria",))]])
     painel = client_admin.get("/api/inicio/painel").json()
     do_admin = client_admin.get("/api/inicio?vencimentos=1").json()
     vencimentos = do_admin["vencimentos"]
-    assert [x["tipo"] for x in vencimentos["itens"]] == ["execucao_vencendo", "garantia_vencendo"]
-    assert [a["tipo"] for a in do_admin["avisos"]] == ["execucao_vencendo"]
+    assert [x["tipo"] for x in vencimentos["itens"]] == ["endosso_garantia", "garantia_aquem_execucao"]
+    assert [a["tipo"] for a in do_admin["avisos"]] == ["endosso_garantia"]
     c = db.get_conn()
     for perfil in ("diretoria", "engenharia"):
         auth.criar_usuario(c, perfil.capitalize(), f"{perfil}@lotufo.com", "senha-forte-123", perfil)
@@ -152,7 +174,7 @@ def test_painel_e_o_mesmo_para_admin_diretoria_e_engenharia(client_admin, monkey
         assert client_admin.get("/api/inicio/painel").json() == painel
         do_perfil = client_admin.get("/api/inicio?vencimentos=1").json()
         assert do_perfil["vencimentos"] == vencimentos
-        assert [a["tipo"] for a in do_perfil["avisos"]] == ["garantia_vencendo" if perfil == "diretoria" else "execucao_vencendo"]
+        assert [a["tipo"] for a in do_perfil["avisos"]] == ["garantia_aquem_execucao" if perfil == "diretoria" else "endosso_garantia"]
 
 
 def test_painel_do_inicio_exige_login(client):

@@ -30,6 +30,7 @@ MOTIVO_INVALIDO = "Escolha o motivo do descarte"
 TEXTO_SO_NO_OUTRO = "O texto do motivo vale só para o motivo Outro"
 TEXTO_LONGO = "O motivo escrito passa de 120 caracteres"
 NADA_A_DESFAZER = "Esta análise já foi desfeita ou mudou depois: atualize a página"
+ETAPA_MUDOU = "A etapa mudou depois disso: agora é {}, e ficou como está"
 TEXTO_MAX = 120
 FAVORITA_NAO_SE_DESCARTA = "Favorita não se descarta: tire a favorita"
 JA_DESCARTADA = "Esta licitação já foi descartada"
@@ -168,14 +169,17 @@ def favoritar(conn, usuario_id: int, certame_id: int) -> None:
         _criar_favorita(conn, usuario_id, c, None)
 
 
-def remover_favorita(conn, usuario_id: int, certame_id: int) -> None:
-    """Tira a favorita: a linha fica, com a data e o autor."""
+def remover_favorita(conn, usuario_id: int, certame_id: int, desfazer: bool = False) -> None:
+    """Tira a favorita: a linha fica, com a data e o autor. `desfazer`: e' o Desfazer de quem acabou de favoritar, sem
+    a confirmacao do "Remover dos favoritos"; so' vale enquanto ninguem escolheu etapa para ela."""
     with db.mutacao(conn):
         _exigir_corte(conn)
         c = _certame(conn, certame_id)
         fav = _favorita(conn, c["chave"])
         if fav is None:
             raise Recusa(NAO_FAVORITA)
+        if desfazer and fav["etapa"] is not None:
+            raise Recusa(ETAPA_MUDOU.format(licitacoes.ROTULO_ETAPA[fav["etapa"]]))
         conn.execute("UPDATE lic_favoritas SET removida_em=?, removida_por=? WHERE id=?",
                      (_agora(), usuario_id, fav["id"]))
         auditoria.registrar(conn, usuario_id, "licitacoes.favorita.remover", "licitacao", c["id"],
@@ -186,11 +190,13 @@ def _etapa_do_dossie(c) -> str | None:
     return (json.loads(c["dados"]).get("dossie") or {}).get("etapa")
 
 
-def mudar_etapa(conn, usuario_id: int, certame_id: int, etapa: str) -> None:
-    """Etapa da favorita sem etapa de dossie. Com dossie, a etapa vem dele (pelo radar) e nao se muda aqui."""
+def mudar_etapa(conn, usuario_id: int, certame_id: int, etapa: str, atual: str | None = None) -> bool:
+    """Etapa da favorita sem etapa de dossie. Com dossie, a etapa vem dele (pelo radar) e nao se muda aqui.
+    `atual`: a etapa que a tela mostrava, ou a que o Desfazer gravou; se ja' vale outra (outra janela, a analise), ela
+    fica e isto e' recusado. Falso quando a etapa pedida ja' era a que vale: nada foi gravado, e nao ha' o que desfazer."""
     with db.mutacao(conn):
         _exigir_corte(conn)                             # antes de tudo: sem o corte a resposta e' sempre a mesma
-        if etapa not in licitacoes.ROTULO_ETAPA:
+        if etapa not in licitacoes.ROTULO_ETAPA or (atual is not None and atual not in licitacoes.ROTULO_ETAPA):
             raise ForaDaLista(ETAPA_INVALIDA)
         c = _certame(conn, certame_id)
         fav = _favorita(conn, c["chave"])
@@ -199,10 +205,14 @@ def mudar_etapa(conn, usuario_id: int, certame_id: int, etapa: str) -> None:
         if _etapa_do_dossie(c):
             raise Recusa(ETAPA_DO_DOSSIE)
         if fav["etapa"] == etapa:
-            return
+            return False
+        valendo = fav["etapa"] or licitacoes.ETAPA_PADRAO
+        if atual is not None and valendo != atual:
+            raise Recusa(ETAPA_MUDOU.format(licitacoes.ROTULO_ETAPA[valendo]))
         conn.execute("UPDATE lic_favoritas SET etapa=?, etapa_em=? WHERE id=?", (etapa, _agora(), fav["id"]))
         auditoria.registrar(conn, usuario_id, "licitacoes.etapa", "licitacao", c["id"],
                             {"etapa": fav["etapa"]}, {"etapa": etapa})
+    return True
 
 
 def descartar(conn, usuario_id: int, certame_id: int, motivo: str, texto: str | None = None) -> None:
@@ -269,12 +279,16 @@ def comando_da_analise(conn, certame_id: int) -> dict:
         return {**_comando(c), "sessao": sessao_de_analise(conn)}
 
 
-def analisar(conn, usuario_id: int, certame_id: int) -> dict:
+def analisar(conn, usuario_id: int, certame_id: int, atual: str | None = None) -> dict:
     """"Copiar e por em analise" (decisao 1 do dono, 03/12/2026): favorita, se ainda nao e'; sem etapa de dossie, poe
     em "Em analise"; devolve o comando e o que valia antes (`favoritou`, `etapa_antes`), para o Desfazer. A analise em
-    si acontece fora da dashboard."""
+    si acontece fora da dashboard. `atual`: a etapa que a tela mostrava ("" quando ainda nao era favorita). A etapa que
+    outra janela marcou depois (Proposta enviada, uma final) fica, e isto e' recusado, como em `mudar_etapa`; a de quem
+    so' acabou de favoritar segue para a analise."""
     with db.mutacao(conn):
         _exigir_corte(conn)
+        if atual and atual not in licitacoes.ROTULO_ETAPA:
+            raise ForaDaLista(ETAPA_INVALIDA)
         c = _certame(conn, certame_id)
         do_dossie = _etapa_do_dossie(c)
         fav = _favorita(conn, c["chave"])
@@ -283,6 +297,9 @@ def analisar(conn, usuario_id: int, certame_id: int) -> dict:
         # a descartada nao vira favorita pela analise: o Desfazer nao devolveria o descarte
         if favoritou and _descarte(conn, c["chave"]) is not None:
             raise Recusa(DESCARTADA_NAO_SE_ANALISA)
+        valendo = etapa_antes or licitacoes.ETAPA_PADRAO
+        if atual is not None and not do_dossie and valendo not in (atual, licitacoes.ETAPA_PADRAO, ETAPA_DA_ANALISE):
+            raise Recusa(ETAPA_MUDOU.format(licitacoes.ROTULO_ETAPA[valendo]))
         if favoritou:
             _criar_favorita(conn, usuario_id, c, None if do_dossie else ETAPA_DA_ANALISE)
             fav = _favorita(conn, c["chave"])

@@ -134,6 +134,11 @@ describe("ComporEmail", () => {
     render(<ComporEmail ocupado={false} anexos={[]} aoEnviar={() => {}} aoDescartar={aoDescartar2} inicial={inicial} />);
     fireEvent.click(screen.getByRole("button", { name: "Descartar" }));
     expect(aoDescartar2).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    // com o e-mail saindo, a lixeira parecia cancelar o envio
+    render(<ComporEmail ocupado anexos={[]} aoEnviar={() => {}} aoDescartar={aoDescartar2} inicial={inicial} />);
+    expect((screen.getByRole("button", { name: "Descartar" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("e-mail editado e não enviado pede confirmação ao trocar de tela (issue #27)", async () => {
@@ -260,7 +265,8 @@ describe("ComporEmail: formatação do corpo", () => {
       + '<a href="https://x.exemplo.com.br">link</a><script>alert(2)</script></p></body></html>';
     fireEvent.paste(corpo, { clipboardData: { getData: (t: string) => (t === "text/html" ? word : "texto") } });
     expect(comandos()).toEqual([["insertHTML",
-      '<p><b><span style="color: rgb(192, 0, 0)">Atenção</span></b><span style="background-color: yellow"> prazo</span>link</p>']]);
+      '<p><b><span style="color: rgb(192, 0, 0)">Atenção</span></b><span style="background-color: yellow"> prazo</span>link: https://x.exemplo.com.br </p>']]);
+    expect(screen.getByText("Imagem não vai no corpo do e-mail. Para mandar, anexe o arquivo.")).toBeTruthy();
   });
 
   // revisor na PR #195: arrastar de outra janela e soltar no corpo passa pela mesma limpeza do colar
@@ -268,7 +274,7 @@ describe("ComporEmail: formatação do corpo", () => {
     const corpo = abrir();
     const html = '<p style="font-size:30pt"><b>Prazo</b> <a href="https://x.exemplo.com.br">aqui</a><img src="https://x.exemplo.com.br/a.png"></p>';
     fireEvent.drop(corpo, { dataTransfer: { getData: (t: string) => (t === "text/html" ? html : "") } });
-    expect(comandos()).toEqual([["insertHTML", "<p><b>Prazo</b> aqui</p>"]]);
+    expect(comandos()).toEqual([["insertHTML", "<p><b>Prazo</b> aqui: https://x.exemplo.com.br </p>"]]);
     exec.mockClear();
     fireEvent.drop(corpo, { dataTransfer: { getData: (t: string) => (t === "text/plain" ? "só texto" : "") } });
     expect(comandos()).toEqual([["insertText", "só texto"]]);
@@ -301,8 +307,18 @@ describe("limparHtml", () => {
       .toBe("<div>Primeiro</div><div>Segundo</div><div>Terceiro</div><div>Quarto</div><div>Quinto</div><div>Sexto</div>");
   });
 
-  it("tabela e título colados viram linhas, e não texto grudado", () => {
-    expect(limparHtml("<h2>Itens</h2><table><tr><td>Item 1</td><td>R$ 100,00</td></tr></table>"))
-      .toBe("<div>Itens</div><div><div><div>Item 1</div><div>R$ 100,00</div></div></div>");
+  it("tabela colada vira uma linha por linha dela, com as células separadas; a que só arruma o texto vira linhas", () => {
+    expect(limparHtml("<h2>Itens</h2><table><tr><th>Serviço</th><th>Aprovado</th></tr><tr><td><p>Item 1</p></td><td> R$\n 100,00</td></tr></table>"))
+      .toBe("<div>Itens</div><div><div>Serviço | Aprovado</div><div>Item 1 | R$ 100,00</div></div>");
+    expect(limparHtml("<table><tr><td><p>Um</p><p>Dois</p></td><td>Três</td></tr></table>"))
+      .toBe("<div><div><div><p>Um</p><p>Dois</p></div><div>Três</div></div></div>");
+  });
+
+  it("link com nome leva o endereço; o que já o mostra, não repete", () => {
+    expect(limparHtml('<a href="https://x.exemplo.com.br/d?a=1&amp;b=2">diário de obra</a>.')).toBe("diário de obra: https://x.exemplo.com.br/d?a=1&amp;b=2 .");
+    expect(limparHtml('<a href="https://www.x.exemplo.com.br/">x.exemplo.com.br</a>')).toBe("x.exemplo.com.br");
+    expect(limparHtml('<a href="mailto:fiscal@orgao-a.exemplo.com.br">Fiscal</a><a href="#topo">topo</a>')).toBe("Fiscal: fiscal@orgao-a.exemplo.com.br topo");
+    expect(limparHtml('<table><tr><td>Diário</td><td><p><a href="https://x.exemplo.com.br/d">abrir</a></p></td><td>12/2026</td></tr></table>'))
+      .toBe("<div><div>Diário | abrir: https://x.exemplo.com.br/d | 12/2026</div></div>");
   });
 });

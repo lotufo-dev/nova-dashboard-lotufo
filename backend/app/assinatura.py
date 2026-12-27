@@ -6,10 +6,15 @@ Tres regras, sobre o texto de cada pagina (o carimbo do DocuSign sai como texto 
 (3) todas as N paginas tem o carimbo "Docusign Envelope ID: <GUID>", o mesmo em todas.
 Pega pagina trocada e, sobretudo, PDF que ainda nao foi assinado (o CT-286 da Orla foi protocolado
 sem nenhuma pagina carimbada). Comparacao por semelhanca e nao por igualdade: o DocuSign reescreve o
-PDF e o extrator devolve espacos e quebras diferentes.
+PDF e o extrator devolve espacos e quebras diferentes. A semelhanca sozinha nao ve a outra emissao da certidao nem a
+planilha com outro total (a pagina so' muda em numeros, 97% igual): por isso todo numero do montado tem de estar no
+assinado (`_numeros_que_faltam`). E o assinado tem de trazer o codigo invisivel da montagem de agora
+(`carta.marca_da_montagem`), que acusa a diferenca que o texto nao mostra: a pagina digitalizada, o nome trocado, o valor
+tirado. O PDF montado antes de a carta levar o codigo confere so' pelo texto.
 """
 import re
 import unicodedata
+from collections import Counter
 from difflib import SequenceMatcher
 
 from app import leitura_pdf, pdfs
@@ -18,6 +23,18 @@ LIMIAR = 0.90
 _ENVELOPE = re.compile(r"DOCUSIGN\s+ENVELOPE\s+ID\s*:?\s*([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})",
                        re.IGNORECASE)
 _CERTIFICADO = re.compile(r"CERTIFICADO\s+DE\s+CONCLUS|CERTIFICATE\s+OF\s+COMPLETION", re.IGNORECASE)
+
+
+_MARCA = re.compile(r"#\s*mont-((?:[0-9a-f]\s*){32})#")
+OUTRA_MONTAGEM = "O assinado não é o do PDF montado agora: anexe o assinado desta montagem."
+
+
+def sem_marca(texto: str) -> str:
+    return _MARCA.sub(" ", texto or "")
+
+
+def _marcas(paginas: list[str]) -> set[str]:
+    return {re.sub(r"\s", "", m) for t in paginas for m in _MARCA.findall(t or "")}
 
 
 # O texto que a assinatura do DocuSign poe na pagina: o rotulo, o nome de quem assinou e o codigo (hex e "..."). A
@@ -66,7 +83,7 @@ def sem_bloco_de_assinatura(texto: str) -> str:
 
 
 def _plano(texto: str) -> str:
-    t = _ENVELOPE.sub(" ", texto or "")
+    t = _ENVELOPE.sub(" ", sem_marca(texto))
     t = "".join(unicodedata.normalize("NFKD", c)[:1] for c in t)
     return re.sub(r"[^0-9A-Z]", "", t.upper())
 
@@ -89,6 +106,32 @@ def _bate(m: str, s: str) -> float:
     return SequenceMatcher(None, m, s, autojunk=False).ratio()
 
 
+_NUMERO = re.compile(r"\d[\d./,:-]*")
+
+
+def _numeros_que_faltam(montado: str, assinado: str) -> list[str]:
+    """Os numeros (data, valor, codigo) da pagina montada que a assinada nao traz, como estao impressos. Conta como
+    faltando so' o que falta pelos dois jeitos de ler: numero a numero e, no texto sem espaco nem pontuacao (`_plano`),
+    a sequencia de algarismos em que ele cai. Um espaco a mais que o extrator ponha no assinado nao acusa nada.
+    A folha que o leitor cortou (`leitura_pdf._texto_da_pagina`: so' o comeco e o fim) fica de fora: o carimbo muda o
+    ponto do corte, e o numero que falta no lido pode estar no arquivo. Dela, o codigo da montagem diz se e' a mesma."""
+    if max(len(montado or ""), len(assinado or "")) > leitura_pdf.TETO_CARACTERES_PAGINA:
+        return []
+    def lidos(t: str) -> list[str]:
+        return [x.rstrip("./,:-") for x in _NUMERO.findall(_ENVELOPE.sub(" ", sem_marca(t)))]
+    so_digitos = lambda x: re.sub(r"\D", "", x)                                              # noqa: E731
+    tem = Counter(so_digitos(x) for x in lidos(assinado))
+    faltam = []
+    for x in lidos(montado):
+        if tem[so_digitos(x)] > 0:
+            tem[so_digitos(x)] -= 1
+        else:
+            faltam.append(x)
+    if not faltam or not Counter(re.findall(r"\d+", _plano(montado))) - Counter(re.findall(r"\d+", _plano(assinado))):
+        return []
+    return faltam
+
+
 # Abaixo do LIMIAR, mas ainda o mesmo documento (outra emissao da certidao, a carta com outra data ou outro texto):
 # a partir daqui a pagina e' "o mesmo documento com outro texto"; abaixo, "outro documento".
 PARECIDA = 0.5
@@ -108,13 +151,16 @@ def _datas(texto: str) -> list[str]:
     return vistas
 
 
-def _motivo(i: int, montado: str, assinado: str, semelhanca: float) -> str:
+def _motivo(i: int, montado: str, assinado: str, semelhanca: float, faltam: list[str]) -> str:
     if semelhanca < PARECIDA:
         return f"a {i} é outro documento"
     motivo = f"a {i} é o mesmo documento com outro texto"
     dm, da = _datas(montado), _datas(assinado)
-    if dm and da and dm != da:
-        motivo += f" (data {da[0]} no assinado; {dm[0]} no montado)"
+    so_m, so_a = [d for d in dm if d not in da], [d for d in da if d not in dm]
+    if so_m and so_a:
+        motivo += f" (data {so_a[0]} no assinado; {so_m[0]} no montado)"
+    elif faltam:
+        motivo += f" ({faltam[0]} do montado não está no assinado)"
     return motivo
 
 
@@ -160,10 +206,13 @@ def conferir(montado: list[str], assinado: list[str]) -> dict:
         avisos.append({"codigo": "oficio_diferente", "mensagem": (
             f"A carta assinada é do ofício {outro}; este envio é do ofício {oficio}." if outro else
             f"A carta assinada não traz o nº do ofício deste envio ({oficio}).")})
+    elif (desta := _marcas(montado)) and not desta & _marcas(assinado):
+        avisos.append({"codigo": "outra_montagem", "mensagem": OUTRA_MONTAGEM})
     planos_m = [_plano(t) for t in montado]
     planos_a = [_plano(t) for t in assinado[:comum]]
     semelhanca = [_bate(planos_m[i], planos_a[i]) for i in range(comum)]
-    diferentes = [i for i in range(comum) if semelhanca[i] < LIMIAR]
+    faltam = [_numeros_que_faltam(montado[i], assinado[i]) for i in range(comum)]
+    diferentes = [i for i in range(comum) if semelhanca[i] < LIMIAR or faltam[i]]
     # issue #1090: a pagina do assinado que e' outra pagina do montado (mesmo conteudo, outra ordem) e' a parte
     trocadas: list[tuple[int, int]] = []
     motivos: list[tuple[int, str]] = []
@@ -182,14 +231,14 @@ def conferir(montado: list[str], assinado: list[str]) -> dict:
             if parte < 0.6:
                 continue
             contas += 1
-            if _bate(planos_m[k], planos_a[i]) >= LIMIAR:
+            if _bate(planos_m[k], planos_a[i]) >= LIMIAR and not _numeros_que_faltam(montado[k], assinado[i]):
                 j = k
                 break
         if j is not None:
             livres.discard(j)
             trocadas.append((i + 1, j + 1))
         else:
-            motivos.append((i + 1, _motivo(i + 1, montado[i], assinado[i], semelhanca[i])))
+            motivos.append((i + 1, _motivo(i + 1, montado[i], assinado[i], semelhanca[i], faltam[i])))
     if motivos:
         avisos.append({"codigo": "pagina_diferente", "mensagem": (
             f"{_paginas([p for p, _ in motivos])} do assinado {'não bate' if len(motivos) == 1 else 'não batem'} "
@@ -228,6 +277,11 @@ def conferir(montado: list[str], assinado: list[str]) -> dict:
 def textos(pdf: bytes) -> list[str]:
     """O texto de cada pagina de um pacote (montado ou assinado), com o teto de paginas do pacote."""
     return leitura_pdf.textos_por_pagina_com_limite(pdf, pdfs.TETO_PAGINAS_PACOTE)
+
+
+def tem_carimbo(texto: str) -> bool:
+    """O texto do PDF traz o carimbo do DocuSign ("Docusign Envelope ID: ...")?"""
+    return _ENVELOPE.search(texto or "") is not None
 
 
 def paginas_com(paginas: list[str], frase: str) -> list[str]:
@@ -277,8 +331,9 @@ def _paginas_pdfium(pdf: bytes, ancora: str) -> list[tuple[int, int]]:
 
 def conferir_carta(opcoes: dict) -> dict:
     """Roda no subprocesso de `leitura_pdf.com_limite` (os PDFs vem de fora). `opcoes`: `assinado` (bytes), `montado`
-    (bytes ou None) e `ancora` (o texto da ancora). Com o montado, a conferencia do pacote (`conferir`) e a de cada
-    ancora; sem ele (carta pronta da obra sem texto, Q14), so' se passou pelo DocuSign."""
+    (bytes ou None), `ancora` (o texto da ancora) e `sem_campo` (paginas com o nome da diretoria e sem ancora). Com o
+    montado, a conferencia do pacote (`conferir`) e a de cada ancora; sem ele (carta pronta da obra sem texto, Q14), so'
+    se passou pelo DocuSign."""
     from app import leitura_pdf
     try:        # o assinado vem de fora: o que nao se le e' resultado da conferencia, nao falha dela
         assinado = leitura_pdf.textos_por_pagina(opcoes["assinado"], TETO_PAGINAS_CARTA)
@@ -301,7 +356,10 @@ def conferir_carta(opcoes: dict) -> dict:
     m = _paginas_pdfium(opcoes["montado"], opcoes["ancora"])
     comum = min(len(m), len(a))
     ganho = [a[i][1] - m[i][1] for i in range(comum)]
-    base = max(0, min((ganho[i] for i in range(comum) if not m[i][0]), default=0))
+    # a pagina com o nome da diretoria e sem ancora (`sem_campo`) pode ter sido assinada com o campo posto a' mao: nao
+    # entra na linha de base, e sai da lista se ganhou imagem
+    sem_campo = set(opcoes.get("sem_campo") or [])
+    base = max(0, min((ganho[i] for i in range(comum) if not m[i][0] and i + 1 not in sem_campo), default=0))
     faltam = [i + 1 for i in range(comum) if m[i][0] and ganho[i] - base < m[i][0]]
     faltam += [i + 1 for i in range(comum, len(m)) if m[i][0]]
     nao_assinado = any(x["codigo"] == "nao_assinado" for x in r["avisos"])
@@ -312,6 +370,7 @@ def conferir_carta(opcoes: dict) -> dict:
         r["avisos"].append({"codigo": "ancora_sem_assinatura",
                             "mensagem": f"{_paginas(faltam)} sem a assinatura na âncora da diretoria."})
     r["ok"] = not r["avisos"]
+    r["sem_campo"] = sorted(p for p in sem_campo if p > comum or ganho[p - 1] - base < 1)
     r["ancoras"] = sum(x[0] for x in m)
     r["ancoras_sem_assinatura"] = sum(m[i - 1][0] for i in faltam)
     return r

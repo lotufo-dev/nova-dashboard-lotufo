@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { destinoDoAviso, semEmpresa, semObra, type Aviso } from "./Alertas";
 import { api } from "./api";
 import {
-  acaoDoAviso, ASSUNTOS, assuntoDaBusca, assuntoDoAviso, daAgenda, diasAteOAviso, diasPorExtenso, ondeEstao, porSecao, rotuloDoAssunto,
+  acaoDoAviso, ASSUNTOS, assuntoDaBusca, assuntoDoAviso, daAgenda, diasDoAviso, ondeEstao, porSecao, rotuloDoAssunto,
   semRSOrfao, vencidosPorObra, type GrupoVencido, type Secao,
 } from "./avisos";
 import Contador from "./Contador";
@@ -42,13 +42,13 @@ const chaveDe = (a: Aviso, i: number) => `${a.tipo}-${a.contrato_id}-${a.entidad
 /** Uma linha por aviso: os dias, a obra (ou a empresa), o que e' e a acao que ele pede. A linha inteira e' o link para onde o
  *  aviso se resolve. `semQuem`: dentro do grupo da obra, que ja' diz o nome. */
 function LinhaAviso({ a, secao, semQuem = false }: { a: Aviso; secao: Secao; semQuem?: boolean }) {
-  const destino = destinoDoAviso(a), dias = diasAteOAviso(a);
+  const destino = destinoDoAviso(a), dias = diasDoAviso(a);
   const quem = semQuem ? "" : a.obra ?? a.entidade ?? "";
   // a obra (ou a empresa) tem linha propria: a mensagem perde o "Nome: " do comeco
   const texto = semRSOrfao((a.obra ? semObra(a) : semEmpresa(a)).mensagem);
   return (
     <li className="avs-linha">
-      {dias !== null && <Selo situacao={SITUACAO_DA_SECAO[secao]} className="avs-dias">{diasPorExtenso(dias)}</Selo>}
+      {dias && <Selo situacao={SITUACAO_DA_SECAO[secao]} className="avs-dias">{dias}</Selo>}
       <span className="avs-linha__corpo">
         {quem && <span className="avs-linha__obra">{quem}</span>}
         <span className="avs-linha__fato">
@@ -127,7 +127,7 @@ function Vencidos({ grupos }: { grupos: GrupoVencido[] }) {
                         <span className="avs-vencido__assuntos">{g.assuntos.map(rotuloDoAssunto).join(" · ")}</span>
                       </th>
                       <td className="col-num num avs-vencido__n" data-unidade={g.itens.length === 1 ? "aviso" : "avisos"}>{g.itens.length.toLocaleString("pt-BR")}</td>
-                      <td className="avs-vencido__antigo"><Selo situacao="critico" className="avs-dias">{diasPorExtenso(-g.maisAntigo)}</Selo></td>
+                      <td className="avs-vencido__antigo"><Selo situacao="critico" className="avs-dias">{g.antigo}</Selo></td>
                     </tr>
                     {aberto && (
                       <tr className="avs-vencido__itens" id={itens}>

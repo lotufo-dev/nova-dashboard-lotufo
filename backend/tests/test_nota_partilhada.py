@@ -5,9 +5,11 @@ import json
 
 import pytest
 
-from app import db, diretoria, fechamento, medicoes, sincronizacao_rm
+from app import db, diretoria, fechamento, medicoes, notas, protocolo, sincronizacao_rm
+from tests.conftest import _pdf_com_texto
 from tests.test_correcao_medicoes import _ativas, _estado, _ligar, _medicao, _nota, _rodar, cenario  # noqa: F401
 from tests.test_db import _aplicar, _banco_antes_de
+from tests.test_notas import _texto  # noqa: F401  (fixture)
 
 ARQUIVO = "093_nota_partilhada.sql"
 A, B, NOTA = 100_001, 200_002, 300_003          # a nota fatura as duas medicoes, ao centavo
@@ -66,6 +68,130 @@ def test_ligar_nf_aceita_a_mesma_nota_em_duas_medicoes_pelo_valor_de_cada_parte(
     assert [(n["partilhada"], n["valor_vinculo_centavos"], n["valor_centavos"]) for n in medicoes.detalhe(c, a)["notas"]] == [
         (True, A, NOTA)]
     assert sincronizacao_rm.reconciliacao(c)["divergencias"] == []
+
+
+def test_o_pdf_da_nota_partilhada_entra_nas_duas_medicoes(cenario, _texto):  # noqa: F811
+    """Cada medicao leva o PDF ao orgao no seu e-mail: a que nao o tem pede o arquivo, e ele entra nela sem sair da outra."""
+    c, cid, uid = cenario
+    a, b, nid = _duas(c, cid, uid)
+    usuario = {"id": uid, "email": "leo@l.com"}
+    emissao = c.execute("SELECT emissao FROM notas_fiscais WHERE id=?", (nid,)).fetchone()[0]
+
+    def anexar(mid):
+        _texto("leiaute desconhecido")
+        r = notas.anexar_pdf(c, usuario, mid, _pdf_com_texto("nota 856"), "NFS 856.pdf")
+        assert notas.registrar_manual(c, usuario, mid, r["documento_id"], 856, emissao, NOTA)["nota_id"] == nid
+        return r["documento_id"]
+
+    def documento(mid):
+        return medicoes.detalhe(c, mid)["notas"][0]["documento_id"]
+    na_a = anexar(a)
+    assert (documento(a), documento(b)) == (na_a, None)
+    na_b = anexar(b)
+    assert (documento(a), documento(b)) == (na_a, na_b)
+    assert [notas.documentos_sem_nota(c, m) for m in (a, b)] == [[], []]        # nenhuma pede de novo os dados do seu
+    assert [(n["partilhada"], n["valor_vinculo_centavos"]) for m in (a, b) for n in medicoes.detalhe(c, m)["notas"]] == [
+        (True, A), (True, B)]
+
+
+def test_a_conferencia_da_nota_partilhada_compara_a_parte_da_medicao(cenario, _texto):  # noqa: F811
+    """Sem espelho, a nota de R$ 3.000,03 que vale R$ 1.000,01 nesta medicao e o resto na outra esta' certa: nao espera o
+    "Validar" nem trava o envio. O valor inteiro do PDF continua conferido com o do RM, e a parte, com o da medicao."""
+    c, cid, uid = cenario
+    a, b, nid = _duas(c, cid, uid, "nota_emitida", "nota_emitida")
+    usuario = {"id": uid, "email": "leo@l.com"}
+    emissao = c.execute("SELECT emissao FROM notas_fiscais WHERE id=?", (nid,)).fetchone()[0]
+
+    def anexar(mid, valor=NOTA):
+        _texto("leiaute desconhecido")
+        r = notas.anexar_pdf(c, usuario, mid, _pdf_com_texto(f"nota 856 {mid} {valor}"), "NFS 856.pdf")
+        return notas.registrar_manual(c, usuario, mid, r["documento_id"], 856, emissao, valor)
+    for mid in (a, b):
+        anexar(mid)
+        assert (notas.conferencias_atuais(c, mid), notas.a_validar(c, mid)) == ({nid: []}, [])
+    # a medicao que passou a valer outra coisa: a parte diverge
+    c.execute("UPDATE medicoes SET valor_protocolado_centavos=? WHERE id=?", (B + 1, b)); c.commit()
+    assert notas.conferencias_atuais(c, b)[nid] == [{"campo": "valor", "espelho": B + 1, "nota": B, "grau": "divergente", "sem_espelho": True}]
+    # o PDF de outro valor nao passa por ser partilhada
+    anexar(a, NOTA + 100)
+    assert notas.conferencias_atuais(c, a)[nid] == [{"campo": "valor", "espelho": NOTA, "nota": NOTA + 100, "grau": "divergente"}]
+
+
+def test_outra_nota_numa_medicao_nao_mexe_na_que_divide_a_nota_com_ela(cenario, _texto):  # noqa: F811
+    """A B vale mais que a parte dela na nota partilhada, e a diferenca vem noutra nota: as duas somam a medicao ao centavo,
+    e a A, em que ninguem mexeu, continua sem diferenca, sem aviso e sem pendencia."""
+    c, cid, uid = cenario
+    a, b, nid = _duas(c, cid, uid, "nota_emitida", "nota_emitida")
+    usuario = {"id": uid, "email": "leo@l.com"}
+    emissao = c.execute("SELECT emissao FROM notas_fiscais WHERE id=?", (nid,)).fetchone()[0]
+
+    def anexar(mid, numero, valor):
+        _texto("leiaute desconhecido")
+        r = notas.anexar_pdf(c, usuario, mid, _pdf_com_texto(f"nota {numero} {mid}"), f"NFS {numero}.pdf")
+        return notas.registrar_manual(c, usuario, mid, r["documento_id"], numero, emissao, valor)
+    anexar(a, 856, NOTA)
+    c.execute("UPDATE medicoes SET valor_protocolado_centavos=? WHERE id=?", (B + 50_001, b)); c.commit()
+    assert [notas.motivo_da_trava(x, "nota_emitida") for x in notas.a_validar(c, b)] == [
+        "As notas somam R$ 2.000,02, e a medição, R$ 2.500,03: anexe a nota que falta ou reemita a NF 856"]
+    anexar(b, 900, 50_001)
+    gravada = c.execute("SELECT conferencia FROM notas_fiscais WHERE id=?", (nid,)).fetchone()[0]
+    assert json.loads(gravada) == [] and notas.divergencias_da_medicao(c, a) == [] and notas.avisos(c) == []
+    assert notas.a_validar(c, b) == [] and notas.a_validar(c, a) == []
+
+
+@pytest.mark.parametrize("como", ["situacao='cancelada', status_rm='C'", "situacao='cancelada', excluida_rm_em=datetime('now')"],
+                         ids=["cancelada", "apagada"])
+def test_a_nota_partilhada_que_sai_do_rm_sai_do_envio_das_duas_medicoes(cenario, _texto, como):  # noqa: F811
+    """Ha' um PDF em cada medicao, e a nota aponta para um so': a que saiu do RM deixava o envio de uma e seguia no da outra,
+    ao lado da nota que a substituiu. Lancada de novo e religada pela correcao de cadastro, volta nas duas."""
+    c, cid, uid = cenario
+    a, b, nid = _duas(c, cid, uid)
+    usuario = {"id": uid, "email": "leo@l.com"}
+
+    def anexar(mid, numero, valor):
+        _texto("leiaute desconhecido")
+        r = notas.anexar_pdf(c, usuario, mid, _pdf_com_texto(f"nota {numero}"), f"NFS {numero}.pdf")
+        notas.registrar_manual(c, usuario, mid, r["documento_id"], numero, "2025-07-15", valor)
+
+    def vao():
+        return [[d["numero_nf"] for d in protocolo._docs_nota(c, [m])] for m in (a, b)]
+    anexar(a, 856, NOTA); anexar(b, 856, NOTA)
+    assert vao() == [["856"], ["856"]]
+    with db.mutacao(c):
+        c.execute(f"UPDATE notas_fiscais SET {como} WHERE id=?", (nid,))
+        sincronizacao_rm._desfazer_alocacoes_de_nf_cancelada(c, nid, "856")
+    assert vao() == [[], []] and [notas.documentos_sem_nota(c, m) for m in (a, b)] == [[], []]
+    anexar(a, 870, A)
+    assert vao() == [["870"], []]
+    # o mesmo lancamento feito de novo no RM: a parte de cada medicao se religa pela correcao (docs/adr/0005)
+    c.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, situacao, centro_custo, codtmv) "
+              "SELECT coligada, 1999, numero, numero_int, emissao, valor_centavos, 'ativa', centro_custo, codtmv FROM notas_fiscais WHERE id=?",
+              (nid,)); c.commit()
+    rel = _rodar(c, uid, [{**_parte(m, v), "nfs": [{"idmov": 1999, "valor": v}]} for m, v in ((a, "1.000,01"), (b, "2.000,02"))])
+    assert rel["feitos"] == 2, rel
+    assert vao() == [["856", "870"], ["856"]]
+
+
+def test_desfazer_um_vinculo_numa_medicao_nao_troca_a_conferencia_da_nota_partilhada_na_outra(cenario, _texto):  # noqa: F811
+    """A nota partilhada tem uma conferencia gravada so', a da medicao em que esta' o PDF dela. Reler as notas da outra
+    medicao punha ali a comparacao com o valor da outra, e o envio mostrava a diferenca de outra medicao."""
+    c, cid, uid = cenario
+    a, b, nid = _duas(c, cid, uid)
+    usuario = {"id": uid, "email": "leo@l.com"}
+    c.execute("UPDATE medicoes SET valor_protocolado_centavos=? WHERE id=?", (B + 1, b)); c.commit()       # a parte diverge so' na B
+    for mid in (a, b):
+        _texto("leiaute desconhecido")
+        r = notas.anexar_pdf(c, usuario, mid, _pdf_com_texto("nota 856"), "NFS 856.pdf")
+        notas.registrar_manual(c, usuario, mid, r["documento_id"], 856, "2025-07-15", NOTA)
+
+    def na_b():
+        return [(d["campo"], d["espelho"], d["nota"]) for d in notas.divergencias_da_medicao(c, b)]
+    assert na_b() == [("valor", B + 1, B)]
+    extra = _cobranca(c, 857, 50_001)
+    _ligar(c, a, extra, 50_001)
+    sincronizacao_rm.desalocar(c, uid, a, next(n["alocacao_id"] for n in medicoes.detalhe(c, a)["notas"] if n["nota_id"] == extra),
+                               "nota de outra medição")
+    assert na_b() == [("valor", B + 1, B)] and notas.divergencias_da_medicao(c, a) == []
 
 
 def test_as_partes_somam_no_maximo_o_valor_da_nota(cenario):

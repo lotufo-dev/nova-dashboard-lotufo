@@ -27,7 +27,8 @@ Decidimos cinco coisas.
    O Protocolado de uma competência sai de
    `fechamento.protocolado_das_competencias(conn, competencias, contratos_ids=None)`.
 3. **Quem usa.** O Financeiro (as duas abas, `a_receber.py` e `fechamento.py`) e as duas exportações CSV
-   (`financeiro_csv.py`). A lista de Obras e a página da obra adotam `fechamento.em_aberto_por_obra` quando forem
+   (`financeiro_csv.py`) e o passo Pagamento da página da medição (`fechamento.em_aberto_por_medicao`, com o líquido dos
+   títulos embaixo, "a entrar na conta"). A lista de Obras e a página da obra adotam `fechamento.em_aberto_por_obra` quando forem
    refeitas no kit, na próxima onda; até lá, o "a receber" delas (`diretoria.a_receber_na_cota`) continua como no
    `docs/adr/0006`, e a regra `paineis.md` diz isso. **Ainda fora da conta única, até a onda 2:** a lista de Obras, a
    página da obra e o a receber antigo do `/api/inicio` (o número da Início).

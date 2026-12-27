@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
-import { casaBusca, diasUteis, type SigaDaLinha } from "./listaMedicoes";
+import { casaBusca, diasUteis, type ParadaDaLista, type SigaDaLinha } from "./listaMedicoes";
+import { textoDoTempo } from "./parada";
 import { Dica, Parada as ParadaKit, Procura as ProcuraKit } from "./pecasKit";
 import type { Ir, Rota } from "./rota";
 import { diaLocal, fmtDiaNoAno } from "./tempo";
@@ -69,8 +70,8 @@ export function Aprovado({ l, nota }: {
 const TOM_DA_PARADA: Record<string, "alerta" | "ruim" | "bom"> = { alerta: "alerta", ruim: "ruim", bom: "bom" };
 
 /** Os dias uteis sem movimentacao, com o tom que o servidor leu (critério 10/20) e o apoio embaixo (a Parada do kit). */
-export function Parada({ dias, tom, apoio }: { dias: number; tom?: string | null; apoio?: ReactNode }) {
-  return <ParadaKit dias={diasUteis(dias)} tom={TOM_DA_PARADA[tom ?? ""]} apoio={apoio || undefined} />;
+export function Parada({ parada, apoio }: { parada: ParadaDaLista; apoio?: ReactNode }) {
+  return <ParadaKit dias={textoDoTempo(parada)} tom={TOM_DA_PARADA[parada.tom ?? ""]} apoio={apoio || undefined} />;
 }
 
 /** O passo sem a data do evento que o abriu: "sem data", com a dica que explica por que a linha esta' no fim. */
@@ -124,7 +125,7 @@ export function SigaBloco({ siga, hoje, ir, quebra }: { siga: SigaDaLinha | null
   const quebrar = quebra ? <br /> : " ";
   let estado: ReactNode, tom = "";
   if (siga.sobrestado) estado = <>sobrestado{dias !== null && <> há {diasUteis(dias)}</>}</>;
-  else if (dias === 0) { estado = "movimentado hoje"; tom = " k-parada--bom"; }
+  else if (siga.situacao_tempo === "feito") { estado = "movimentado hoje"; tom = " k-parada--bom"; }
   else if (dias !== null) { estado = <>sem movimentação{quebrar}há {diasUteis(dias)}</>; if (dias >= 10) tom = " k-parada--ruim"; }
   else estado = "processo no SIGA";
   return (

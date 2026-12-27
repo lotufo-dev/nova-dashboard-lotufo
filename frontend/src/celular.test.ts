@@ -38,6 +38,61 @@ describe("celular", () => {
     expect(blocoMedia(medicoesCss, 767)).toMatch(/\.med-siga, \.med-siga \.k-parada\s*\{[^}]*align-items:\s*flex-start/);
   });
 
+  it("coluna presa: a faixa do grupo, que ocupa várias colunas, não fica presa por cima do total; só o nome dela", () => {
+    const kitCss = ler("kit.css");
+    expect(kitCss).toMatch(/\.k-tabela--coluna-presa > \* > tr > :first-child\[colspan\]\s*\{[^}]*position:\s*static/);
+    expect(kitCss).toMatch(/:first-child\[colspan\]\) > :is\([^)]*\.k-tabela__grupo-botao[^)]*\)\s*\{[^}]*position:\s*sticky/);
+  });
+
+  it("passos da medição em mais de uma fileira: a marca que desliza sai e o fio azul volta ao passo aberto", () => {
+    const estreita = blocoMedia(ler("medicao.css"), 767);
+    expect(estreita).toMatch(/\.k-passos__lista\[data-marca\]::after\s*\{[^}]*content:\s*none/);
+    expect(estreita).toMatch(/\.k-passos__lista\[data-marca\] \.k-passos__aba\[aria-selected="true"\]\s*\{[^}]*border-bottom-color:\s*var\(--ta-marca\)/);
+  });
+
+  it("números: três colunas só quando o valor de nove dígitos cabe na caixa (zoom de 200% num notebook)", () => {
+    // as regras de container do kit que valem numa fileira de `n` numeros com dinheiro, com `largura` px
+    const regras = [...ler("kit.css").matchAll(/@container k-numeros \(min-width: ([\d.]+)px\)(?: and \(max-width: ([\d.]+)px\))? \{ ([^\n]*) \}\n/g)]
+      .map(([, de, ate, regra]) => ({ de: Number(de), ate: ate ? Number(ate) : Infinity, regra }));
+    const arranjo = (n: number, largura: number) => {
+      const valem = regras.filter(r => largura >= r.de && largura <= r.ate && r.regra.split("{")[0].includes(`.k-numeros--${n}`));
+      const colunas = Number(valem.map(r => r.regra.match(/--k-numeros-colunas: (\d)/)?.[1]).filter(Boolean).at(-1) ?? 1);
+      return { colunas, letra: valem.some(r => /\.k-numero__valor \{ font-size: var\(--ta-texto-20\)/.test(r.regra)) ? 20 : 24 };
+    };
+    // "R$ 109.550.000,36" em 24 px ocupa 211 px, mais 24 de recuo; a vizinha cobre o que passa da celula
+    const cabe = (n: number, largura: number) => { const { colunas, letra } = arranjo(n, largura); return (largura - (colunas - 1)) / colunas >= 211 * letra / 24 + 24; };
+    // a letra menor vale para o dinheiro em qualquer peca (a Inicio escreve o valor sem .k-moeda), menos na contagem com icone
+    expect(regras.find(r => r.regra.includes("--ta-texto-20"))!.regra).toMatch(/^\.k-numeros--3:not\(\.k-numeros--soltos, \.k-numeros--em-linha\) \.k-numero__valor \{/);
+    // o passo Pagamento da medicao: 659 px de fileira a 1366 e 708 a 1440, com os tres lado a lado
+    expect(arranjo(3, 659)).toEqual({ colunas: 3, letra: 20 });
+    expect(arranjo(3, 708)).toEqual({ colunas: 3, letra: 24 });
+    for (let largura = 640; largura <= 900; largura += 1) {
+      expect(arranjo(3, largura).colunas, `3 a ${largura}`).toBe(3);
+      expect(cabe(3, largura), `3 a ${largura}`).toBe(true);
+    }
+    for (const n of [5, 6]) for (let largura = 640; largura <= 900; largura += 1) if (arranjo(n, largura).colunas === 3) expect(cabe(n, largura), `${n} a ${largura}`).toBe(true);
+    for (const n of [5, 6]) expect(arranjo(n, 720).colunas).toBe(3);
+  });
+
+  it("Avisos: a coluna da ação cresce com o texto, em vez de cortar na borda do cartão", () => {
+    // a largura fixa (100 px) com o texto numa linha so' deixava "Cobrar o apostilamento" passar da borda
+    const linha = ler("avisosPagina.css").match(/\.avs-linha\s*\{[^}]*\}/)![0];
+    expect(linha).toMatch(/grid-template-columns:[^;]*minmax\(calc\(var\(--alvo-minimo\) \* 2\.5\), max-content\)/);
+  });
+
+  it("Processo do SIGA: o aviso do copiar o nº ancora no título, e não no botão, que no celular fica perto da beira", () => {
+    const estreita = blocoMedia(ler("ta-processo.css"), 767);
+    expect(estreita).toMatch(/\.k-titulo-pagina:has\(> \.processo-copiar\)\s*\{[^}]*position:\s*relative/);
+    expect(estreita).toMatch(/\.k-dica\.processo-copiar\s*\{[^}]*position:\s*static/);
+    expect(estreita).toMatch(/\.processo-copiar > \.k-dica__texto\s*\{[^}]*left:\s*0;[^}]*transform:\s*none/);
+  });
+
+  it("alvos de toque: os atalhos do contratante em Obras e o link da medição no Mês têm 24 px ou mais", () => {
+    const obras = blocoMedia(ler("ta-obras.css").slice(ler("ta-obras.css").indexOf(".ob-farol-estreito { display: none; }")), 767);
+    expect(obras).toMatch(/\.ob-grupo__links \.k-link\s*\{[^}]*padding-block:\s*6px/);
+    expect(blocoMedia(medicoesCss, 767)).toMatch(/\.med-mes \.k-tabela__sub > \.k-link\s*\{[^}]*display:\s*inline-block;[^}]*padding-block:\s*5px/);
+  });
+
   it("Medição (#925): a faixa quebra a linha, o lado desce para baixo do passo e as abas dos passos viram grade", () => {
     // a pagina da medicao no kit: a faixa do alto (passo, totais e o menu das excecoes) quebra em vez de alargar; a
     // grade 8 + 4 so' a partir de 1280 px (abaixo disso o Resumo e a Linha do tempo descem para baixo do passo)
@@ -52,6 +107,14 @@ describe("celular", () => {
     const css = ler("medicao.css");
     expect(blocoMedia(css, 767)).toMatch(/\.medicao-pagina \.k-passos__lista\s*\{[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/);
     expect(css).toMatch(/@media \(max-width: 639px\)\s*\{\s*\.medicao-pagina \.k-passos__lista\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
+  });
+
+  it("a mensagem flutuante fica acima do rodapé da janela de tela cheia: em cima dele, cobria o Enviar que ela manda clicar", () => {
+    const kit = ler("kit.css");
+    expect(kit).toMatch(/\.k-janela--tela-cheia > \.k-toast-pilha\[popover\]\s*\{ bottom:\s*calc\(76px \+ /);
+    // no celular toda janela de formulário é de tela cheia, com os dois botões do rodapé empilhados
+    const celular = kit.slice(kit.indexOf("  .k-toast-pilha, .k-toast-pilha[popover] { left:"));
+    expect(celular.slice(0, celular.indexOf("\n}"))).toMatch(/:is\(\.k-janela--formulario, \.k-janela--tela-cheia\) > \.k-toast-pilha\[popover\]\s*\{ bottom:\s*calc\(132px \+ /);
   });
 
   it("Topo (issue #13, #814): o caminho das páginas antigas corre como texto e o topo não alarga a página em 375 px", () => {

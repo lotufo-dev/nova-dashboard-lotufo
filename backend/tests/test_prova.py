@@ -620,6 +620,7 @@ def test_ids_saem_da_api_e_as_rotas_sao_abertas_uma_por_registro():
         "/api/contratos/1/reajuste": {"pleitos": [{"id": 3}]},
         "/api/contratos/2/prazos": {"pleitos": [{"id": 3}, {"id": 8}]},
         "/api/contratos/1/espelho": {"detail": "sem regra"},
+        "/api/siga": {"processos": [{"id": 7}, {"id": 6}]},
     }
     pedidas = []
 
@@ -628,7 +629,8 @@ def test_ids_saem_da_api_e_as_rotas_sao_abertas_uma_por_registro():
         return {"status": 200, "corpo": respostas.get(rota, {})}
 
     ids = retrato.ids_dos_marcadores(ler)
-    assert ids == {"contrato": [1, 2], "medicao": [4, 5], "protocolo": [9], "pleito": [3, 8], "espelho": []}
+    assert ids == {"contrato": [1, 2], "medicao": [4, 5], "protocolo": [9], "pleito": [3, 8], "espelho": [],
+                   "processo": [6, 7]}
     caminhos = retrato.rotas_do_retrato(ids)
     assert "/api/contratos/1/ficha" in caminhos and "/api/contratos/2/ficha" in caminhos
     assert [c for c in caminhos if c.startswith("/api/medicoes/") and c.endswith("/par")] == [
@@ -641,9 +643,34 @@ def test_ids_saem_da_api_e_as_rotas_sao_abertas_uma_por_registro():
     assert so_um["contrato"] == [1] and so_um["medicao"] == [] and so_um["pleito"] == [3]
 
 
+def test_movimentacao_antiga_que_some_de_um_processo_do_siga_aparece_no_retrato(client_admin):
+    """A lista do SIGA leva so' a movimentacao mais recente: quem guarda o historico no retrato e' a pagina de cada
+    processo, aberta com os ids da lista."""
+    from app import db, siga, tempo
+    conn = db.get_conn()
+    siga.gravar_leitura(conn, tempo.agora_utc(), [
+        {"codigo": f"ABC12{n}", "numero": f"ORGAO-PRO-2026/0001{n}", "nome": None, "situacao": "1º Volume - Aguardando Andamento [COFIN, [X]]",
+         "movimentacoes": [{"data": f"0{dia}/09/2026 09:00:00", "evento": "Despacho", "at_lotacao": f"SETOR{dia}/ORGAO",
+                            "at_pessoa": None, "cad_lotacao": None, "cad_pessoa": None} for dia in (1, 2, 3)]}
+        for n in (1, 2)])
+
+    def tirar():
+        def ler(rota):
+            r = client_admin.get(rota)
+            return {"status": r.status_code, "corpo": r.json()}
+        return {rota: ler(rota) for rota in retrato.rotas_do_retrato(retrato.ids_dos_marcadores(ler)) if "/siga" in rota}
+    antes = tirar()
+    assert retrato.comparar(antes, tirar()) == []
+    with db.mutacao(conn):
+        assert conn.execute("DELETE FROM siga_movimentacoes WHERE processo_id=2 AND data LIKE '2026-09-02%'").rowcount == 1
+    conn.close()
+    mudou = [linha for linha in retrato.comparar(antes, tirar()) if not linha.startswith("  ")]
+    assert [linha.split(":")[0] for linha in mudou] == ["/api/siga/processos/2"]
+
+
 def test_nome_do_arquivo_de_cada_rota_e_unico_e_sem_barra():
     caminhos = retrato.rotas_do_retrato({"contrato": [1, 12], "medicao": [1], "protocolo": [1], "pleito": [1],
-                                         "espelho": [1]})
+                                         "espelho": [1], "processo": [1]})
     nomes = [retrato.arquivo_da_rota(c) for c in caminhos]
     assert len(set(nomes)) == len(nomes)
     assert all("/" not in n and n.endswith(".json") for n in nomes)

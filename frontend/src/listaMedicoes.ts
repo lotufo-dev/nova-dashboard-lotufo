@@ -1,6 +1,7 @@
 import type { Acao, ComQuem, Comparados, ComparadosDaLinha } from "./filaMedicoes";
+import { textoDoTempo } from "./parada";
 import type { ObraResumo } from "./resumoMedicoes";
-import type { Busca } from "./rota";
+import type { Busca, Rota } from "./rota";
 import { fmtMesAno, fmtMesCurto, fmtMesExtenso } from "./tempo";
 
 // Medicoes, tres vistas no kit (issue #925, docs/adr/0024): a Fila (GET /api/medicoes/lista, `fila_medicoes.lista`),
@@ -21,6 +22,12 @@ export type SigaDaLinha =
   | { sem_processo: false; processo_id: number; setor: string | null; link: string | null;
       dias_sem_movimentacao: number | null; sobrestado: boolean; lido_em: string | null; situacao_tempo: string | null };
 
+/** Ha' quanto tempo a linha esta' no passo da vez. Zero dias uteis nao quer dizer hoje: `hoje` diz (`parada.ts`). */
+export type ParadaDaLista = { dias_uteis: number | null; desde: string | null; hoje: boolean; tom: TomDaParada | null };
+/** A prevista que a obra "não iniciada" ja' tem na competencia (`fila_medicoes.previstas_na`). `a_mao`: a obra lanca a
+ *  medicao a' mao, e a Nova medicao recusaria a que ja' existe; nas outras, a Nova medicao a continua. */
+export type PrevistaDoMes = { id: number; medicao: string; a_mao: boolean };
+
 /** Uma linha da Fila: a medicao aberta (ou com o reajuste dela), a obra sem medicao na competencia em trabalho (sem
  *  `medicao_id`, passo 0) ou a concluida no mes (passo 6, com a nota enviada, sem `com_quem` nem `parada`). */
 export type LinhaDaLista = ComparadosDaLinha & {
@@ -29,14 +36,21 @@ export type LinhaDaLista = ComparadosDaLinha & {
   com_quem: ComQuem | null;
   passo: { numero: number; nome: string | null; posicao: number | null; total: number };
   passos: PassoDaLista[];
-  parada: { dias_uteis: number | null; desde: string | null; tom: TomDaParada | null } | null;
+  parada: ParadaDaLista | null;
   acao: AtoDaLista | null; nota_enviada_em: string | null; siga?: SigaDaLinha | null;
+  /** o orgao respondeu por e-mail e ninguem classificou: o instante da resposta mais nova */
+  orgao_respondeu_em?: string | null;
   /** So' na nao iniciada: a competencia da ultima medicao da obra (nula: "sem medições"). */
-  ultima_competencia?: string | null;
+  ultima_competencia?: string | null; prevista?: PrevistaDoMes | null;
 };
 export type GrupoDaLista = { com_quem: ComQuem; linhas: LinhaDaLista[] };
 export type ListaMedicoes = {
   hoje: string; em_trabalho: string; obras: ObraResumo[];
+  /** "X de Y obras enviaram" da competencia em trabalho, a conta da faixa do Mes (ausente so' no servidor antigo). */
+  planilhas?: Pick<FaixaDoMes, "obras" | "obras_enviaram"> & {
+    /** As obras com a medicao registrada e sem planilha a enviar, pelo numero do passo da vez. */
+    esperam?: { passo: number; obras: number }[];
+  };
   limites: { dias_alerta: number; dias_ruim: number; dias_anexar_nota?: number };
   numeros: { abertas: number; com: Record<ComQuem, number>; concluidas: number };
   grupos: GrupoDaLista[]; concluidas: LinhaDaLista[];
@@ -54,10 +68,10 @@ export type LinhaDoMes = ComparadosDaLinha & {
   contrato_id: number; obra: string; obra_numero?: string | null; contratante: string | null; encerrando: boolean;
   /** O contrato ativo (a obra encerrada com medicao na competencia aparece no Mes, mas nao na janela "Nova medição"). */
   ativa: boolean; inicio: string | null; medicao_id: number | null; medicao_ids: number[]; numero: number | null; medicao: string | null;
-  nao_iniciada: boolean; ultima_competencia: string | null; etapa: EtapaMes;
+  nao_iniciada: boolean; ultima_competencia: string | null; prevista?: PrevistaDoMes | null; etapa: EtapaMes;
   etapas: Partial<Record<ColunaMes, { situacao: SituacaoDaEtapa; data: string | null }>>;
   passo: { numero: number; nome: string } | null; com_quem: ComQuem | null; acao: AtoDaLista | null;
-  parada: { dias_uteis: number | null; desde: string | null; tom: TomDaParada | null } | null;
+  parada: ParadaDaLista | null;
   boletim_em: string | null; protocolo: { desde: string | null; em_aberto_dias: number | null; revisao: number | null } | null;
   siga: SigaDaLinha | null; valor_centavos: number | null;
 };
@@ -118,8 +132,8 @@ export const GRUPO_DE_QUEM: Record<ComQuem, { rotulo: string; nota: string }> = 
 };
 /** O texto do botao da linha: o nome do ato. */
 export const ROTULO_DO_ATO: Record<AtoDaLista, string> = {
-  corrigir_reenviar: "Corrigir e reenviar", iniciar_medicao: "Iniciar medição", enviar_planilha: "Enviar ao órgão", registrar_boletim: "Registrar boletim",
-  gerar_espelho: "Gerar espelho", enviar_espelho: "Enviar ao faturamento", enviar_nota: "Enviar a nota",
+  corrigir_reenviar: "Corrigir e reenviar", iniciar_medicao: "Iniciar medição", enviar_planilha: "Enviar ao órgão", enviar_revisao: "Enviar revisão", registrar_boletim: "Registrar boletim",
+  gerar_espelho: "Gerar espelho", enviar_espelho: "Enviar ao faturamento", validar_nota: "Validar a nota", enviar_nota: "Enviar a nota",
   anexar_nota: "Anexar PDF da nota", atender_pedido: "Atender pedido",
 };
 
@@ -127,8 +141,15 @@ export const ROTULO_DO_ATO: Record<AtoDaLista, string> = {
 
 /** "nov/2026". */
 export const compCurta = fmtMesAno;
-/** O apoio da obra nao iniciada na Fila e no Mes: "última em set/2026" ou, sem medicao nenhuma, "sem medições". */
-export const ultimaMedicao = (comp: string | null | undefined) => comp ? `última em ${fmtMesAno(comp)}` : "sem medições";
+/** O apoio da obra nao iniciada na Fila e no Mes: a que ja' se lancou a' mao ali, "última em set/2026" ou, sem medicao nenhuma,
+ *  "sem medições". Nas outras, a Nova medicao continua a primeira prevista, que pode ser a de outro mes: nada diz o nº. */
+export const ultimaMedicao = (comp: string | null | undefined, prevista?: PrevistaDoMes | null) =>
+  prevista?.a_mao ? `${prevista.medicao} prevista` : comp ? `última em ${fmtMesAno(comp)}` : "sem medições";
+/** Onde se inicia a medicao da obra "não iniciada": a Nova medicao, na competencia da linha; a que ja' se lancou a' mao, na
+ *  pagina dela. */
+export const ondeIniciar = (obra: number, competencia: string, prevista?: PrevistaDoMes | null): { para: Rota; busca?: Busca; ato: string } =>
+  prevista?.a_mao ? { para: { tela: "medicao", obra, id: prevista.id }, ato: "Abrir a medição" }
+    : { para: { tela: "nova-medicao", obra }, busca: { competencia }, ato: ROTULO_DO_ATO.iniciar_medicao };
 /** "nov/26". */
 export const compAbrev = fmtMesCurto;
 /** "novembro de 2026". */
@@ -210,5 +231,5 @@ export function filtrosDaBusca(busca: Busca): Filtros {
 /** O valor de um filtro de varias escolhas para a busca do endereco; vazio vira nulo (sai da URL). */
 export const paraBusca = (escolhas: string[]) => (escolhas.length ? escolhas.join(SEPARADOR) : null);
 
-/** "hoje", "1 dia útil", "6 dias úteis". */
-export const diasUteis = (n: number) => (n === 0 ? "hoje" : `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia útil" : "dias úteis"}`);
+/** "menos de 1 dia útil", "1 dia útil", "6 dias úteis": so' a conta, que nao diz se o evento foi hoje (`textoDoTempo` diz). */
+export const diasUteis = (n: number) => textoDoTempo({ dias_uteis: n, hoje: false });

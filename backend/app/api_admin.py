@@ -1,11 +1,12 @@
 import datetime
+import json
 import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query
-from app import (alertas_seguranca, auditoria, avisos, backup, conferencia_rm, copia_dono, copia_dono_envio, correio,
-                 envio_reserva, graph, instalacao, licitacoes, monitoramento, registro_envios, seguranca,
+from app import (alertas_seguranca, auditoria, auditoria_objeto, avisos, backup, conferencia_rm, copia_dono, copia_dono_envio, correio,
+                 envio_reserva, falhas_envio, graph, instalacao, licitacoes, monitoramento, registro_envios, seguranca,
                  sentinela, siga, tempo)
 from app.api_auth import conexao
-from app.permissoes import exigir
+from app.permissoes import VER_LICITACOES, exigir, tem
 
 router = APIRouter(prefix="/api/admin")
 MAX_INT64 = 9223372036854775807
@@ -25,7 +26,8 @@ def listar_auditoria(limite: int = Query(default=100, ge=1, le=500),
     Filtros no servidor (Administracao > Auditoria, prototipo de 03/12/2026): `acao` exata, `pessoa` (o id do usuario,
     ou "sistema" para o evento sem usuario), `de` e `ate` (dias de Cuiaba, inclusive). `total` conta os eventos com os
     filtros; `acoes` e `pessoas` sao as opcoes dos filtros (o que existe na auditoria inteira), e `usuario_nome` o nome
-    de quem fez, para a coluna Quem."""
+    de quem fez, para a coluna Quem. `objeto` e `contrato_id` de cada evento: o nome do objeto como as outras telas o
+    escrevem, no lugar do id do banco, e a obra dele (`auditoria_objeto`)."""
     onde, params = ["a.id < ?"], [MAX_INT64 if antes_de is None else antes_de]
     filtros, fparams = [], []
     if acao:
@@ -37,16 +39,12 @@ def listar_auditoria(limite: int = Query(default=100, ge=1, le=500),
     if de:
         filtros.append("a.criado_em >= ?"); fparams.append(tempo.inicio_do_dia_utc(de.isoformat()))
     if ate:
+        ate = min(ate, tempo.hoje_local())      # "31/12/9999" e' "sem fim", e o dia seguinte a ele nao existe
         filtros.append("a.criado_em < ?")
         fparams.append(tempo.inicio_do_dia_utc((ate + datetime.timedelta(days=1)).isoformat()))
     # as clausulas sao frases fixas daqui; o que vem do cliente vai so' nos parametros
     linhas = conn.execute(
-        # `contrato_id`: a obra do objeto, para a tela levar da medicao ou do protocolo ate' ela (o evento so' guarda o id
-        # da medicao/protocolo); nulo quando o objeto nao e' dessas entidades ou ja' nao existe.
-        "SELECT a.*, u.nome AS usuario_nome, CASE a.entidade "
-        "  WHEN 'medicao' THEN (SELECT contrato_id FROM medicoes WHERE id = CAST(a.entidade_id AS INTEGER)) "
-        "  WHEN 'protocolo' THEN (SELECT contrato_id FROM protocolos WHERE id = CAST(a.entidade_id AS INTEGER)) "
-        f"END AS contrato_id FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id WHERE {' AND '.join(onde + filtros)} "
+        f"SELECT a.*, u.nome AS usuario_nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id WHERE {' AND '.join(onde + filtros)} "
         "ORDER BY a.id DESC LIMIT ?",
         # um a mais que o pedido so' para saber se ainda ha' anteriores
         (*params, *fparams, limite + 1)).fetchall()
@@ -58,7 +56,8 @@ def listar_auditoria(limite: int = Query(default=100, ge=1, le=500),
     sistema = conn.execute("SELECT 1 FROM audit_log WHERE usuario_id IS NULL LIMIT 1").fetchone() is not None
     return {"cadeia_integra": auditoria.verificar_cadeia(conn) if antes_de is None else None,
             "ha_mais": len(linhas) > limite, "total": total, "acoes": acoes, "pessoas": pessoas,
-            "tem_sistema": sistema, "eventos": [dict(l) for l in linhas[:limite]]}
+            "tem_sistema": sistema,
+            "eventos": auditoria_objeto.nomear(conn, [dict(l) for l in linhas[:limite]], tem(usuario["perfil"], VER_LICITACOES))}
 
 
 @router.get("/backup")
@@ -186,17 +185,34 @@ def _ultima_aplicacao(conn) -> dict | None:
     return {"aplicado_em": tempo.iso_utc(r["aplicado_em"]), "usuario_id": r["usuario_id"], "usuario": r["nome"]}
 
 
+def _conta_que_envia(conn, usuario_id: int) -> str | None:
+    """O endereco da conta Microsoft ligada, pelo que a auditoria guardou por ultimo: a ligacao ou, na conta ligada antes
+    de ela ficar registrada, o envio."""
+    r = conn.execute("SELECT depois FROM audit_log WHERE usuario_id=? AND acao IN ('correio.conta_conectada', 'correio.envio') "
+                     "ORDER BY id DESC LIMIT 1", (usuario_id,)).fetchone()
+    d = json.loads(r["depois"]) if r else {}
+    return (d.get("conta") or d.get("remetente") or "").lower() or None
+
+
 @router.get("/contas-microsoft")
 def contas_microsoft(usuario: dict = Depends(exigir("administrar", com_csrf=False)),
                      conn: sqlite3.Connection = Depends(conexao)):
     """Quem tem a conta Microsoft conectada (bloco 9). Cada pessoa conecta a propria em Minha conta;
-    aqui so' se ve. `token_em` = quando o arquivo do token foi gravado pela ultima vez."""
+    aqui so' se ve. `token_em` = quando o arquivo do token foi gravado pela ultima vez; `recusada_em` = desde quando a
+    Microsoft nao aceita mais a conta (`falhas_envio`, a mesma leitura do avatar e do sino); `conta` = o endereco que
+    envia por ela, da ultima ligacao ou do ultimo envio (nulo enquanto nao se sabe), e `conta_de` = de quem e', quando
+    ele e' o login de outra pessoa."""
+    logins = {u["email"].lower(): u for u in conn.execute("SELECT id, nome, email FROM usuarios")}
     contas = []
     for u in conn.execute("SELECT id, nome, email, perfil FROM usuarios WHERE ativo=1 ORDER BY nome"):
         token_em = None
         if correio.conectado(u["id"]):
             mtime = correio.arquivo_token(u["id"]).stat().st_mtime
             token_em = datetime.datetime.fromtimestamp(mtime, datetime.timezone.utc).isoformat(timespec="seconds")
+        conta = _conta_que_envia(conn, u["id"]) if token_em else None
+        dona = logins.get(conta)
         contas.append({"usuario_id": u["id"], "nome": u["nome"], "email": u["email"], "perfil": u["perfil"],
-                       "conectada": token_em is not None, "token_em": token_em})
+                       "conectada": token_em is not None, "token_em": token_em, "conta": conta,
+                       "conta_de": dona["nome"] if dona and dona["id"] != u["id"] else None,
+                       "recusada_em": falhas_envio.situacao_da_conta(conn, u["id"])["recusada_em"]})
     return contas

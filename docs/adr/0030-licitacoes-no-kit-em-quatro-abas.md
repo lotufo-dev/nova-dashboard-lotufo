@@ -14,8 +14,10 @@ Decidimos oito coisas.
 2. **Decisão grava na hora e se desfaz pela faixa** (decisões 1 e 2): favoritar, descartar, mudar a etapa, responder
    um par e pôr em análise gravam no clique, e a faixa do alto diz o que se fez, com Desfazer. O Desfazer é uma
    decisão nova no servidor (tirar a favorita, desfazer o descarte, voltar a etapa, refazer o par,
-   `POST /api/licitacoes/{id}/analise/desfazer`); nada se apaga (`.claude/rules/licitacoes.md`). Só "Remover dos
-   favoritos" pede confirmação, porque tira a licitação de todas as listas.
+   `POST /api/licitacoes/{id}/analise/desfazer`); nada se apaga (`.claude/rules/licitacoes.md`). Ele não passa por cima
+   de uma etapa mais nova, gravada em outra janela: é recusado, e a faixa diz a etapa que vale. A troca pelo menu
+   manda a etapa que a página mostrava, e na página atrasada também é recusada: sem isso, o Desfazer dela voltaria a
+   uma etapa que já não valia. O mesmo vale para "Copiar e pôr em análise", que tiraria a etapa nova sem dizer. Só "Remover dos favoritos" pede confirmação, porque tira a licitação de todas as listas.
 3. **Analisar o edital só grava no botão da janela** (decisão 1): abrir a janela lê o comando
    (`GET .../analise/comando`) sem gravar; "Copiar e pôr em análise" grava (favorita na etapa Em análise) e devolve o
    que valia antes, para o Desfazer. O Desfazer só tira a favorita que a própria análise criou, por quem desfaz e

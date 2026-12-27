@@ -579,6 +579,23 @@ def test_faturado_soma_as_notas_da_medicao_com_centavo_impar(cenario):
     assert (x["estado"], x["faturado_centavos"]) == ("faturada", 500_07)
 
 
+def test_faturado_segue_o_valor_corrigido_da_nota_e_a_parte_da_partilhada(cenario):
+    """docs/adr/0005: o vinculo da nota inteira vale o valor atual da nota (o RM corrige um zero a mais); o de parte vale o
+    valor gravado nele. E' o mesmo valor do Financeiro."""
+    c, ids = cenario
+    cid = ids["contrato"]
+    inteira = _medicao(c, cid, 1, "2026-07", "nota_emitida", pedido=500_01, aprovado=500_01)
+    _nota(c, inteira, 5000_10)
+    de_parte = _medicao(c, cid, 2, "2026-08", "nota_emitida", pedido=200_03, aprovado=200_03)
+    _nota(c, de_parte, 200_03)
+    c.execute("UPDATE nf_alocacoes SET partilhada=1 WHERE medicao_id=?", (de_parte,))
+    for medicao, valor in ((inteira, 500_01), (de_parte, 700_07)):
+        c.execute("UPDATE notas_fiscais SET valor_centavos=? WHERE numero=?", (valor, f"NF-{medicao}"))
+    c.commit()
+    x = _por_competencia(c, cid)
+    assert (x["2026-07"]["faturado_centavos"], x["2026-08"]["faturado_centavos"]) == (500_01, 200_03)
+
+
 def test_complemento_na_mesma_competencia_nao_esconde_a_medicao_recebida(cenario):
     c, ids = cenario
     cid = ids["contrato"]

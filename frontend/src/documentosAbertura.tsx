@@ -59,7 +59,7 @@ export function DocumentosDaAbertura({ grupos, anexos, aoAnexar, erros = {}, des
     if (!linha || semCampo(linha) || !arquivos.length) return;
     const recusa = recusaDoArquivo(linha, arquivos);
     setRecusas(r => { const n = { ...r }; if (recusa) n[chave] = recusa; else delete n[chave]; return n; });
-    if (recusa) { setAnuncio(recusa); return; }
+    if (recusa) { const fica = anexos[chave]; setAnuncio(fica ? `${recusa} Continua anexado: ${fica.name}.` : recusa); return; }
     atual.current.aoAnexar(chave, arquivos[0]);
     setAnuncio(`Anexado: ${arquivos[0].name} em ${linha.rotulo}.`);
   }
@@ -121,7 +121,7 @@ export function DocumentosDaAbertura({ grupos, anexos, aoAnexar, erros = {}, des
           <table className="nm-docs__tabela" aria-labelledby={`nm-t-${g.linhas[0]?.id ?? g.titulo}`}>
             <tbody>
               {g.linhas.map(l => (
-                <Linha key={l.chave} linha={l} arquivo={anexos[l.chave] ?? null} erro={recusas[l.chave] ?? erros[l.chave]}
+                <Linha key={l.chave} linha={l} arquivo={anexos[l.chave] ?? null} erro={recusas[l.chave] ?? erros[l.chave]} recusado={!!recusas[l.chave]}
                   sobre={sobre === l.chave} desligado={desligado}
                   aoEscolher={a => anexar(l.chave, a)}
                   aoRemover={() => {
@@ -148,8 +148,10 @@ export function DocumentosDaAbertura({ grupos, anexos, aoAnexar, erros = {}, des
   );
 }
 
-function Linha({ linha, arquivo, erro, sobre, desligado, aoEscolher, aoRemover }: {
+function Linha({ linha, arquivo, erro, recusado, sobre, desligado, aoEscolher, aoRemover }: {
   linha: LinhaDocumento; arquivo: File | null; erro?: string; sobre: boolean; desligado?: boolean;
+  /** o erro e' do arquivo que nao entrou: o anexado antes continua, e a linha diz qual e' */
+  recusado?: boolean;
   aoEscolher: (a: File[]) => void; aoRemover: () => void;
 }) {
   const entrada = useRef<HTMLInputElement>(null);
@@ -173,8 +175,12 @@ function Linha({ linha, arquivo, erro, sobre, desligado, aoEscolher, aoRemover }
       <th scope="row" className="nm-doc__rotulo"><span className="nm-doc__texto">{linha.rotulo} {selos}</span></th>
       <td className="nm-doc__acoes">
         <div className="nm-doc__arquivo">
-          {erro ? <span className="nm-doc__erro" id={idErro} title={erro}><IconeKit nome="erro" className="k-icone--14" />{erro}</span>
-            : arquivo ? <span className="nm-doc__nome" title={arquivo.name}>{arquivo.name}</span> : null}
+          {erro ? (
+            <span className="nm-doc__recusa" id={idErro}>
+              <span className="nm-doc__erro" title={erro}><IconeKit nome="erro" className="k-icone--14" />{erro}</span>
+              {recusado && arquivo && <span className="nm-doc__nome" title={arquivo.name}>Continua anexado: {arquivo.name}</span>}
+            </span>
+          ) : arquivo ? <span className="nm-doc__nome" title={arquivo.name}>{arquivo.name}</span> : null}
           {arquivo && (
             <button type="button" className="k-botao k-botao--contorno k-botao--pequeno nm-doc__remover" disabled={desligado} aria-label={`Remover: ${linha.rotulo}`}
               onClick={aoRemover}>Remover</button>

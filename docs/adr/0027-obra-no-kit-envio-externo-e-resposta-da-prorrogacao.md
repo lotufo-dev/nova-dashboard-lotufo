@@ -7,8 +7,9 @@ Documentos, porque o código já apontava para ele.
 Decidimos quatro coisas.
 
 1. **A página do contratante sai.** O endereço antigo (`/obras/contratante/<chave>` e as abas dele) abre a lista de
-   Obras no chip do contratante (`/obras?contratante=<chave>`). O Em aberto da obra vem no `GET
-   /api/contratos/{id}/cabecalho`, pela mesma conta do Financeiro (`docs/adr/0023`).
+   Obras no chip do contratante (`/obras?contratante=<chave>`). O Em aberto da obra vem em leitura própria, `GET
+   /api/contratos/{id}/em-aberto`, pela mesma conta do Financeiro (`docs/adr/0023`). Até 26/12/2026 ele vinha no
+   cabeçalho, e o nome da obra esperava uma conta que percorre as medições de todas as obras.
 2. **A carta que saiu fora do sistema pode ser registrada** (decisão 7 do dono): pedido de prorrogação, comunicação de
    conclusão e pleito de reajuste. O registro põe o pleito em "enviado" na data informada, com o meio (e-mail,
    protocolo no órgão, SIGA/SEI), o número do protocolo e o PDF opcional. Nenhum e-mail sai. A migração 106 só

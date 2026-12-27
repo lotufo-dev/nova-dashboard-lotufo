@@ -1,5 +1,8 @@
 import { useEffect } from "react";
 import { api } from "./api";
+import type { EnvioReservadoLido } from "./AvisoEnvioRetido";
+import { esquecer } from "./memoria";
+import { depoisDaTela, semContar } from "./velocidade";
 
 // Issue #644: a resposta do orgao chega pela conversa do e-mail que a dashboard enviou. Desde a #957 o servidor le
 // sozinho, a cada 10 minutos, as conversas de todos (cada uma com a conta de quem enviou); a tela ainda dispara a
@@ -25,8 +28,16 @@ export type RespostaOrgao = {
   atendimento?: AtendimentoDoPedido | null;
   /** #1017: o pedido de documento aberto na conversa da nota: "Responder com documento" */
   responde_pelo_sistema?: boolean;
+  /** a resposta com documento reservada e nao concluida (presa, ou que saiu sem o registro final) */
+  reserva?: EnvioReservadoLido | null;
   /** #996: na resposta do faturamento, cada PDF anexado: a nota que ele virou, ou o motivo de nao ter virado */
   notas?: NotaDaResposta[];
+  /** quem escreveu foi o servidor de e-mail: "nao_entregue" (voltou) ou "aviso" (atraso, retransmissao) */
+  aviso_automatico?: "nao_entregue" | "aviso" | null;
+  /** quem escreveu e' do dominio de quem enviou (um colega): nao e' o orgao */
+  da_empresa?: boolean;
+  /** a resposta automatica de quem esta' fora */
+  ausencia?: boolean;
 };
 
 export type AtendimentoDoPedido = {
@@ -61,28 +72,42 @@ export type PlanilhaDaResposta = {
   motivo: string | null; recusa: string | null;
   /** false: grande demais ou recusada pelo e-mail; fica so' com o nome e o motivo */
   baixada: boolean;
+  /** a versao vigente, quando ela e' posterior a esta resposta: a planilha so' vira versao pelo botao */
+  chegou_antes_da?: number | null;
+  /** a versao vigente, quando ela saiu por fora no dia desta resposta: nao se sabe qual veio antes */
+  mesmo_dia_da?: number | null;
 };
 
-/** Disparado na janela quando uma leitura registrou resposta nova: a tela aberta rele a lista dela. */
+/** Disparado na janela quando ha' resposta nova: a que a leitura desta aba registrou, e a que o servidor ou outra pessoa leu e
+ *  o sino soube primeiro. A tela aberta rele a lista dela. */
 export const EVENTO_RESPOSTAS_LIDAS = "respostas-orgao-lidas";
 /** Issue #654: disparado depois de TODA leitura que o servidor respondeu, com ou sem resposta nova: o aviso flutuante
  *  rele as respostas nao vistas (a que outra sessao da mesma pessoa registrou tambem aparece). */
 export const EVENTO_LEITURA_FEITA = "respostas-orgao-leitura-feita";
 const INTERVALO_MS = 5 * 60_000;
 
+/** As respostas que a pessoa ja' teve na tela nesta sessao. O sino so' da' por visto o aviso cuja resposta esta' aqui. */
+const NA_TELA = new Set<number>();
+export const EVENTO_RESPOSTAS_NA_TELA = "respostas-orgao-na-tela";
+export function mostradaNaTela(ids: number[]) {
+  for (const id of ids) NA_TELA.add(id);
+  window.dispatchEvent(new Event(EVENTO_RESPOSTAS_NA_TELA));
+}
+export const apareceuNaTela = (id: number | undefined) => id !== undefined && NA_TELA.has(id);
+
 /** `ativo`: so' para quem envia e-mail (quem so' consulta nao dispara leitura). Falha nao aparece na tela. */
 export function useLeituraDasRespostas(ativo: boolean) {
   useEffect(() => {
     if (!ativo) return;
-    const ler = () => api<{ novas?: RespostaOrgao[] }>("/api/correio/respostas/ler", { method: "POST" })
+    const ler = () => semContar(() => api<{ novas?: RespostaOrgao[] }>("/api/correio/respostas/ler", { method: "POST" }))
       .then(r => {
-        if (r?.novas?.length) window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS));
+        if (r?.novas?.length) { esquecer(); window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS)); }
         window.dispatchEvent(new Event(EVENTO_LEITURA_FEITA));
       })
       .catch(() => {});
-    ler();
+    const desistir = depoisDaTela(ler);
     const id = window.setInterval(ler, INTERVALO_MS);
-    return () => window.clearInterval(id);
+    return () => { desistir(); window.clearInterval(id); };
   }, [ativo]);
 }
 

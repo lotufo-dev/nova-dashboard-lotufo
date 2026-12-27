@@ -8,8 +8,14 @@ juntam linhas: a cobranca de certidoes conta uma vez por rodada (as certidoes co
 
 Externo: o envio que a pessoa fez por fora e registrou depois: a nota ao orgao (`notas.envio_externo` da auditoria,
 com as medicoes e a data informada; as colunas `medicoes.envio_externo_*` guardam o mesmo), o espelho
-(`espelhos.envio_externo_*`), a planilha e carta (`medicao.planilha_envio` com origem externo) e os documentos
-assinados (`medicao_assinados_envios` com origem externo).
+(`espelhos.envio_externo_*`), a planilha e carta (`medicao.planilha_envio` com origem externo, sem o registro
+desfeito), os documentos assinados (`medicao_assinados_envios` com origem externo) e as cartas da obra (o pleito com
+`envio_externo_*` e `cartas_externas`, sem a removida). Tambem o e-mail do sistema que ficou retido e a pessoa achou nos
+Enviados (`envio.encerrar`), que nao tem linha em `envios`. `numero_protocolo` e' o processo no orgao; `numero_oficio`, o nosso.
+
+Nao enviado (`falhas_envio`, docs/adr/0029): o e-mail que com certeza nao saiu e ainda nao se resolveu, com `falha`
+(`{motivo, texto, tentativas, primeira_em}`; `texto` e' o motivo como a tela o mostra). Vem primeiro e em qualquer
+periodo: e' aonde o sino leva. A cobranca de certidoes que pode nao ter saido vem junto, com `falha.incerta`.
 
 Cada envio: `{id, tipo, codigo, meio, quando, so_dia, conta, para, copia, cco, assunto, anexos, lista_anexos,
 contrato_id, obra, obra_numero, medicoes, ...}`. `tipo` e' o grupo da tela (`TIPOS`); `codigo`, o tipo gravado.
@@ -18,19 +24,36 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 
-from app import medicao_planilhas, medicoes, nome_obra, tempo
+from app import (cartas_externas, cobranca_certidoes, copia_dono_envio, correio, envio_reserva, falhas_envio, graph, medicao_planilhas, medicoes,
+                 nome_obra, pleitos, tempo)
+
+# O motivo do e-mail que nao saiu, na frase da tela: o texto tecnico fica em `envios_falhos` e no log
+RECUSOU_A_CONTA, RECONECTAR = "A Microsoft recusou a conta de quem envia", "reconectar"
+SEM_CONEXAO, CONECTAR = "A conta de quem envia não estava conectada", "conectar"
+_FRASE = {copia_dono_envio.SERVICO_FORA: "O serviço de e-mail não respondeu.",
+          copia_dono_envio.SERVICO_RECUSOU: "O serviço de e-mail recusou o envio."}
+SEM_MICROSOFT = "O envio de e-mail não está configurado neste servidor."
+DESVIO_ERRADO = "O redirecionamento de teste está mal configurado: nada foi enviado."
+SEM_QUEM_ENVIE = f"{falhas_envio.SEM_QUEM_ENVIE}: reative a conta de quem enviava ou troque quem envia no cadastro."
+FALHOU = "O envio pelo serviço de e-mail falhou; o detalhe está no log do servidor."
 
 # O grupo da tela de cada tipo gravado em `envios.tipo` (o codigo `copia_dono` fica: a tela o chama "Cópia de
 # segurança por e-mail", decisao de 03/12/2026)
-GRUPO = {"planilha": "planilha", "espelho": "espelho", "protocolo": "nota", "assinados": "assinados",
+GRUPO = {"planilha": "planilha", "planilha_complemento": "planilha", "resposta_pedido": "resposta", "espelho": "espelho", "protocolo": "nota", "assinados": "assinados",
          "pleito_reajuste": "carta", "pleito_reiteracao": "carta", "carta_prazo": "carta", "conclusao": "carta",
          "cobranca_certidoes": "certidao", "alertas_seguranca": "alerta", "copia_dono": "dono", "teste": "teste"}
 # A ordem e o nome de cada grupo na tela (coluna Tipo e filtro)
 TIPOS = [("planilha", "Planilha e carta"), ("espelho", "Espelho ao faturamento"), ("nota", "Nota ao órgão"),
-         ("assinados", "Documentos assinados"), ("carta", "Carta de reajuste ou prazo"),
+         ("resposta", "Resposta ao órgão"),
+         ("assinados", "Documentos assinados"), ("carta", "Carta da obra"),
          ("certidao", "Cobrança de certidão"), ("alerta", "Alerta de segurança"),
          ("dono", "Cópia de segurança por e-mail"), ("teste", "Teste de envio"), ("outro", "Outro envio")]
+# O tipo do e-mail retido que se encerrou, pela reserva dele (`envio_reserva.TABELAS`). A versao da planilha/carta fica de
+# fora: o encerramento dela grava o evento do envio (`planilha_envio.encerrar_versao`), que ja' entra na lista
+_ENCERRADO = {"medicao_complemento_envios": "planilha_complemento", "medicao_resposta_pedido_envios": "resposta_pedido",
+              "espelho": "espelho", "copia_dono_envio": "copia_dono"}
 PERIODOS = {"30": 30, "7": 7, "todo": None}
 _ALERTA = {"alerta": "Alerta", "resumo": "Resumo diário", "marco": "Marco"}
 
@@ -160,7 +183,7 @@ def _externos(conn, desde: str | None, obras: _Obras) -> list[dict]:
                 "quando": (quando or "")[:10] or None, "so_dia": True,
                 "registrado_em": tempo.iso_utc(registrado) if registrado else None, "conta": conta,
                 "para": [], "copia": [], "cco": [], "assunto": None, "lista_anexos": [], "anexos": 0, **obras.campos(cid),
-                "medicoes": [{**m, **obras.campos(m["contrato_id"])} for m in ms], **extra}
+                "medicoes": [{**m, **obras.campos(m["contrato_id"])} for m in ms], "numero_oficio": None, **extra}
 
     for r in conn.execute("SELECT a.id, a.depois, a.criado_em, u.nome FROM audit_log a LEFT JOIN usuarios u "
                           "ON u.id=a.usuario_id WHERE a.acao='notas.envio_externo' AND a.criado_em >= ? ORDER BY a.id",
@@ -168,31 +191,121 @@ def _externos(conn, desde: str | None, obras: _Obras) -> list[dict]:
         d = medicoes._json_dict(r["depois"]) or {}
         out.append(linha(f"xn{r['id']}", "nota", "protocolo", d.get("enviado_em"), r["criado_em"], r["nome"],
                          _medicoes_de(conn, d.get("medicoes") or []), observacao=d.get("observacao"),
-                         numero_protocolo=d.get("numero_oficio"), arquivo=bool(d.get("eml"))))
+                         numero_protocolo=d.get("numero_processo"), numero_oficio=d.get("numero_oficio"),
+                         arquivo=bool(d.get("eml"))))
+    def do_espelho(espelho_id) -> list[dict]:
+        return [_medicao(m) for m in conn.execute(
+            "SELECT m.id, m.contrato_id, m.numero, m.tipo, m.competencia FROM espelho_medicoes em JOIN medicoes m "
+            "ON m.id=em.medicao_id WHERE em.espelho_id=? ORDER BY m.tipo='reajuste', m.numero", (espelho_id,))]
+
     for r in conn.execute("SELECT e.id, e.contrato_id, e.envio_externo_em, e.envio_externo_observacao, "
                           "e.envio_externo_registrado_em, u.nome FROM espelhos e LEFT JOIN usuarios u "
                           "ON u.id=e.envio_externo_por WHERE e.envio_externo_em IS NOT NULL "
                           "AND COALESCE(e.envio_externo_registrado_em, '') >= ? ORDER BY e.id", (corte,)):
-        ms = [_medicao(m) for m in conn.execute(
-            "SELECT m.id, m.contrato_id, m.numero, m.tipo, m.competencia FROM espelho_medicoes em JOIN medicoes m "
-            "ON m.id=em.medicao_id WHERE em.espelho_id=? ORDER BY m.tipo='reajuste', m.numero", (r["id"],))]
         out.append(linha(f"xe{r['id']}", "espelho", "espelho", r["envio_externo_em"], r["envio_externo_registrado_em"],
-                         r["nome"], ms, cid=r["contrato_id"], observacao=r["envio_externo_observacao"]))
-    for r in conn.execute("SELECT a.id, a.entidade_id, a.depois, a.criado_em, u.nome FROM audit_log a LEFT JOIN usuarios u "
-                          "ON u.id=a.usuario_id WHERE a.acao=? AND a.criado_em >= ? ORDER BY a.id",
-                          (medicao_planilhas.ENVIO, corte)):
+                         r["nome"], do_espelho(r["id"]), cid=r["contrato_id"], observacao=r["envio_externo_observacao"]))
+    planilhas = conn.execute("SELECT a.id, a.entidade_id, a.depois, a.criado_em, u.nome FROM audit_log a LEFT JOIN usuarios u "
+                             "ON u.id=a.usuario_id WHERE a.acao=? AND a.criado_em >= ? ORDER BY a.id",
+                             (medicao_planilhas.ENVIO, corte)).fetchall()
+    desfeitos = medicao_planilhas.envios_desfeitos(conn, list({r["entidade_id"] for r in planilhas}))
+    for r in planilhas:
         d = medicoes._json_dict(r["depois"]) or {}
-        if d.get("origem") != "externo":
+        if d.get("origem") != "externo" or r["id"] in desfeitos:
             continue
         out.append(linha(f"xp{r['id']}", "planilha", "planilha", d.get("enviado_em"), r["criado_em"], r["nome"],
                          _medicoes_de(conn, [r["entidade_id"]]), meio_externo=d.get("meio"),
-                         numero_protocolo=d.get("numero_protocolo"), versao=d.get("versao")))
+                         numero_protocolo=d.get("numero_protocolo"), numero_oficio=d.get("numero_oficio"),
+                         versao=d.get("versao")))
     for r in conn.execute("SELECT a.id, a.medicao_id, a.reajuste_id, a.assinado_em, a.motivo, a.criado_em, a.eml, u.nome "
                           "FROM medicao_assinados_envios a LEFT JOIN usuarios u ON u.id=a.usuario_id "
                           "WHERE a.origem='externo' AND a.criado_em >= ? ORDER BY a.id", (corte,)):
         out.append(linha(f"xa{r['id']}", "assinados", "assinados", r["assinado_em"], r["criado_em"], r["nome"],
                          _medicoes_de(conn, [r["medicao_id"], r["reajuste_id"]]), observacao=r["motivo"],
                          arquivo=bool(r["eml"])))
+    for r in conn.execute("SELECT p.*, u.nome FROM pleitos p LEFT JOIN usuarios u ON u.id=p.envio_externo_por "
+                          "WHERE p.envio_externo_registrado_em >= ? AND p.situacao='enviado' ORDER BY p.id", (corte,)):
+        p = dict(r)
+        out.append(linha(f"xc{p['id']}", "carta", pleitos._tipo_envio(p), p["enviado_em"], p["envio_externo_registrado_em"],
+                         p["nome"], [], cid=p["contrato_id"], assunto=pleitos._rotulo(p),
+                         meio_externo=pleitos.ROTULO_MEIO.get(p["envio_externo_meio"], p["envio_externo_meio"]),
+                         numero_protocolo=p["envio_externo_protocolo"], numero_oficio=p["numero_oficio"],
+                         observacao=p["envio_justificativa"], arquivo=bool(p["envio_externo_arquivo"])))
+    for r in conn.execute("SELECT ce.*, u.nome FROM cartas_externas ce LEFT JOIN usuarios u ON u.id=ce.registrado_por "
+                          "WHERE ce.removida_em IS NULL AND ce.registrado_em >= ? ORDER BY ce.id", (corte,)):
+        tipo = None if r["tipo"] == "outro" else cartas_externas.TIPOS[r["tipo"]]       # "Outra carta": o assunto diz qual
+        assunto = ": ".join(x for x in (tipo, r["assunto"]) if x)
+        out.append(linha(f"xo{r['id']}", "carta", "carta_externa", r["enviado_em"], r["registrado_em"], r["nome"], [],
+                         cid=r["contrato_id"], assunto=assunto,
+                         meio_externo=pleitos.ROTULO_MEIO.get(r["meio"], r["meio"]), numero_protocolo=r["protocolo"],
+                         numero_oficio=r["numero_oficio"], arquivo=bool(r["arquivo"])))
+    for r in conn.execute("SELECT a.id, a.entidade, a.entidade_id, a.antes, a.depois, a.criado_em, u.nome, q.nome AS de "
+                          "FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
+                          "LEFT JOIN usuarios q ON q.id=json_extract(a.antes, '$.reservado_por') "
+                          "WHERE a.acao=? AND a.criado_em >= ? ORDER BY a.id", (envio_reserva.ACAO_ENCERRAR, corte)):
+        antes, d = medicoes._json_dict(r["antes"]) or {}, medicoes._json_dict(r["depois"]) or {}
+        codigo = _ENCERRADO.get(d.get("tabela") or r["entidade"])
+        if codigo is None:
+            continue
+        ms = (_medicoes_de(conn, [r["entidade_id"]]) if r["entidade"] == "medicao"
+              else do_espelho(r["entidade_id"]) if codigo == "espelho" else [])
+        # o e-mail e' do dia em que o envio comecou, como na versao encerrada da planilha/carta
+        dia = tempo.para_local(datetime.datetime.fromisoformat(antes["reservado_em"])).date().isoformat()
+        out.append(linha(f"xr{r['id']}", GRUPO[codigo], codigo, dia, r["criado_em"], r["nome"], ms, meio_externo="E-mail",
+                         assunto=f"{d.get('arquivo')}, parte {d.get('parte')} de {d.get('partes')}" if codigo == "copia_dono" else None,
+                         observacao=f"Consta nos Enviados de {r['de']}" if r["de"] else "Consta nos Enviados"))
+    return out
+
+
+def _precisa_reconectar(conn, usuario_id: int | None) -> bool:
+    """A conta que falhou ainda nao envia AGORA (sem conexao ou recusada): depois de a pessoa reconectar, o e-mail segue
+    na lista ate' sair, e o motivo nao a manda reconectar de novo."""
+    if usuario_id is None or correio.configuracao()["simulador"]:
+        return False
+    return (not correio.conectado(usuario_id)
+            or falhas_envio.situacao_da_conta(conn, usuario_id)["recusada_em"] is not None)
+
+
+def _motivo_da_falha(conn, f: dict) -> str:
+    """Traduzido na leitura (vale para as falhas ja' gravadas), pela mesma triagem da copia de seguranca por e-mail."""
+    detalhe = f["detalhe"] or ""
+    if detalhe.startswith("Microsoft 365 não configurado"):
+        return SEM_MICROSOFT
+    if detalhe == falhas_envio.SEM_QUEM_ENVIE:
+        return SEM_QUEM_ENVIE
+    if detalhe.startswith("Redirecionamento de e-mail de teste"):
+        return DESVIO_ERRADO
+    http = re.match(r"Graph respondeu HTTP (\d{3})", detalhe)
+    causa = copia_dono_envio.motivo(graph.ErroGraph(detalhe, status=int(http[1]) if http else None))
+    if f["motivo"] == "reconectar" or causa == copia_dono_envio.RECONECTAR:
+        frase, falta = (SEM_CONEXAO, CONECTAR) if "não está conectada" in detalhe else (RECUSOU_A_CONTA, RECONECTAR)
+        return frase + (f": a pessoa precisa {falta} em Minha conta." if _precisa_reconectar(conn, f["usuario_id"]) else ".")
+    return _FRASE.get(causa, FALHOU)
+
+
+def _nao_enviados(conn, obras: _Obras) -> list[dict]:
+    out = []
+    for f in falhas_envio.abertas(conn):                # da mais nova para a mais antiga
+        if falhas_envio.superada(conn, f):
+            continue
+        ms = _medicoes_de(conn, [f["medicao_id"]])
+        cid = f["contrato_id"] or (ms[0]["contrato_id"] if ms else None)
+        out.append({"id": f"f{f['id']}", "envio_id": None, "tipo": GRUPO.get(f["tipo"], "outro"), "codigo": f["tipo"],
+                    "meio": "sistema", "quando": tempo.iso_utc(f["ultima_em"]), "so_dia": False, "conta": f["conta"],
+                    "usuario_id": f["usuario_id"], "para": [], "copia": [], "cco": [], "assunto": f["assunto"],
+                    "lista_anexos": [], "anexos": 0, **obras.campos(cid),
+                    "medicoes": [{**m, **obras.campos(m["contrato_id"])} for m in ms],
+                    "falha": {"motivo": f["motivo"], "texto": _motivo_da_falha(conn, f), "tentativas": f["tentativas"],
+                              "primeira_em": tempo.iso_utc(f["primeira_em"])}})
+    c = cobranca_certidoes.nao_confirmada(conn, tempo.para_local(tempo.agora_utc()))
+    if c is not None:
+        quem = c["conta"] or "quem envia"
+        out.append({"id": f"i{c['em']}", "envio_id": None, "tipo": "certidao", "codigo": falhas_envio.COBRANCA, "meio": "sistema",
+                    "quando": tempo.iso_utc(c["em"]), "so_dia": False, "conta": c["conta"], "usuario_id": None, "para": [],
+                    "copia": [], "cco": [], "assunto": f"Certidões a renovar ({c['certidoes']})", "lista_anexos": [],
+                    "anexos": 0, **obras.campos(None), "medicoes": [],
+                    "falha": {"motivo": "erro", "incerta": True, "tentativas": 1, "primeira_em": tempo.iso_utc(c["em"]),
+                              "texto": f"O serviço de e-mail não confirmou o envio: confira os Enviados de {quem}. A lista "
+                                       "sai de novo no próximo dia útil."}})
     return out
 
 
@@ -203,7 +316,8 @@ def _chave(e: dict) -> str:
 
 def listar(conn, periodo: str = "30", hoje: datetime.date | None = None) -> dict:
     """Os envios do periodo (`PERIODOS`: os ultimos 30 ou 7 dias, ou todo), do mais novo ao mais antigo, com os
-    tipos da tela. O periodo conta pelo envio (pelo sistema) ou pelo registro (externo). `desde` e' o primeiro dia."""
+    tipos da tela; antes deles, os que nao sairam. O periodo conta pelo envio (pelo sistema) ou pelo registro (externo).
+    `desde` e' o primeiro dia."""
     hoje = hoje or tempo.hoje_local()
     dias = PERIODOS[periodo]
     desde = _desde_utc(dias, hoje)
@@ -211,4 +325,5 @@ def listar(conn, periodo: str = "30", hoje: datetime.date | None = None) -> dict
     envios = _do_sistema(conn, desde, obras) + _externos(conn, desde, obras)
     envios.sort(key=_chave, reverse=True)
     return {"periodo": periodo, "desde": None if dias is None else (hoje - datetime.timedelta(days=dias)).isoformat(),
-            "ate": hoje.isoformat(), "tipos": [{"id": t, "nome": n} for t, n in TIPOS], "envios": envios}
+            "ate": hoje.isoformat(), "tipos": [{"id": t, "nome": n} for t, n in TIPOS],
+            "envios": _nao_enviados(conn, obras) + envios}

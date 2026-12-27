@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
+import { desmarcarSessao } from "./adiantar";
 import { api } from "./api";
 import Busca from "./Busca";
 import { ehMac } from "./buscaDados";
@@ -9,10 +10,12 @@ import type { Usuario } from "./Login";
 import { gruposDe, ITENS, itemAceso, paraDoItem } from "./menuMoldura";
 import { itemDe, temPagina } from "./navegacao";
 import { ProvedorMensagens } from "./mensagemFlutuante";
-import { confirmarSaida, liberarSaida } from "./rascunho";
+import { Conferindo } from "./pecasKit";
+import { confirmarRecarga, liberarSaida } from "./rascunho";
 import JanelaDoDia from "./JanelaDoDia";
 import Sino from "./Sino";
 import type { Ir, Rota } from "./rota";
+import { depoisDaTela, semContar } from "./velocidade";
 import "./ta-tokens.css";
 // a reposicao da TA entra antes do kit: ela (uma classe) perde para toda peca do kit
 import "./ta-casca.css";
@@ -70,10 +73,12 @@ function Avatar({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
 
   useEffect(() => {
     if (!envia) return;
-    api<StatusCorreio>("/api/correio/status").then(s => setSituacao(situacaoDoAvatar(s))).catch(() => {});
+    const desistir = depoisDaTela(() => {
+      semContar(() => api<StatusCorreio>("/api/correio/status")).then(s => setSituacao(situacaoDoAvatar(s))).catch(() => {});
+    });
     const mudou = (ev: Event) => setSituacao(situacaoDoAvatar((ev as CustomEvent<StatusCorreio>).detail));
     window.addEventListener(EVENTO_CONTA_MICROSOFT, mudou);
-    return () => window.removeEventListener(EVENTO_CONTA_MICROSOFT, mudou);
+    return () => { desistir(); window.removeEventListener(EVENTO_CONTA_MICROSOFT, mudou); };
   }, [envia]);
 
   const itensDoMenu = () => Array.from(lista.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
@@ -95,10 +100,11 @@ function Avatar({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
   // rascunho, mas ja' sem sessao.
   async function sair() {
     if (saindo) return;
-    if (!confirmarSaida()) return;
+    if (!confirmarRecarga()) return;
     setErro(false); setSaindo(true);
     try {
       await api("/api/auth/logout", { method: "POST" });
+      desmarcarSessao();
       // o endereco volta para "/" antes de recarregar: quem entra depois cai na propria Inicio, e nao na tela de quem saiu
       history.replaceState(null, "", "/");
       liberarSaida();
@@ -402,13 +408,14 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
                 </button>
               )}
               {usuario.perfil !== "diretoria" && <Sino ir={ir} />}
-              {usuario.perfil !== "diretoria" && <JanelaDoDia ir={ir} usuarioId={usuario.id} />}
+              {usuario.perfil !== "diretoria" && <JanelaDoDia rota={rota} ir={ir} usuarioId={usuario.id} />}
               <Avatar usuario={usuario} ir={ir} />
             </div>
           </div>
           {!larga && (
             <div className="k-topo__linha-busca" id={`${id}-linha-busca`} hidden={!buscaAberta}>{buscaAberta && busca}</div>
           )}
+          <Conferindo />
         </header>
         <main className="k-conteudo" id="conteudo" tabIndex={-1}>
           {aviso && (

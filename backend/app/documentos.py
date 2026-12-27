@@ -153,6 +153,8 @@ def situacao(conn: sqlite3.Connection, entidade_id: int, tipo: dict, hoje: datet
 # --- proximo protocolo e "Renovar agora" (#658) -------------------------------------------------
 
 def _um_mes_depois(d: datetime.date) -> datetime.date:
+    if (d.year, d.month) == (datetime.MAXYEAR, 12):
+        return datetime.date.max
     ano, mes = (d.year + 1, 1) if d.month == 12 else (d.year, d.month + 1)
     return datetime.date(ano, mes, min(d.day, calendar.monthrange(ano, mes)[1]))
 
@@ -263,9 +265,12 @@ def folha_do_pdf(pdf: bytes) -> tuple[str | None, str]:
     """(competencia "AAAA-MM", texto da pagina do cabecalho da folha do DP) -- a 1a das `PAGINAS_DA_FOLHA` primeiras
     paginas que traz o cabecalho "... 4.001.001 08/2026 Per:0" (o extrator cola o codigo da empresa na data:
     "4.001.00108/2026 Per:0"). Sem cabecalho: (None, texto da 1a pagina). Uma leitura so' do PDF: a empresa e' lida
-    na MESMA pagina da competencia (issue #1071)."""
+    na MESMA pagina da competencia (issue #1071). Com o servidor ocupado nao se sabe se e' folha: `LeituraOcupada`
+    sobe, para a folha nao entrar sem conferencia nem ser recusada como outra coisa."""
     try:
         paginas = leitura_pdf.paginas_iniciais_com_limite(pdf, PAGINAS_DA_FOLHA) or []
+    except leitura_pdf.LeituraOcupada:
+        raise
     except (leitura_pdf.TextoInadequado, ValueError):
         return None, ""
     for pagina in paginas:
@@ -342,12 +347,24 @@ def conferir_empresa_da_folha(conn, entidade_id: int, pdf: bytes) -> None:
                          "confira o arquivo ou a empresa")
 
 
-def conferir_regularidade(conn, entidade_id: int, competencia: str) -> None:
-    """Guardas baratas da regularidade; a rota as chama ANTES de gravar o PDF (gate Sol, achado 6)."""
+# Regularidade append-only: desfazer um engano e' anexar de novo. O mesmo arquivo e' a folha de UMA empresa e de UM mes,
+# e vale o ultimo anexo dele: a folha anexada na empresa e no mes certos sai dos errados, e a anexada de novo volta a
+# ser a do mes. As linhas trocadas ficam na tabela e na auditoria.
+_ULTIMO_ANEXO = "NOT EXISTS (SELECT 1 FROM regularidades d WHERE d.sha256=r.sha256 AND d.id>r.id)"
+
+
+def conferir_regularidade(conn, entidade_id: int, competencia: str, lida_no_pdf: bool = False) -> None:
+    """Guardas baratas da regularidade; a rota as chama ANTES de gravar o PDF (gate Sol, achado 6). O mes corrente so'
+    quando e' o do cabecalho da folha (`lida_no_pdf`): digitado, e' engano, e iria ao orgao na frente dos certos."""
     if not _COMPETENCIA.match(competencia or ""):
         raise ValueError(f"Competência inválida: {competencia!r} (use AAAA-MM)")
-    if competencia > tempo.hoje_local().isoformat()[:7]:
+    if int(competencia[:4]) < tempo.ANO_MINIMO:
+        raise ValueError(f"A competência {_mes_br(competencia)} está com o ano {int(competencia[:4])}: confira o ano, com quatro números")
+    corrente = tempo.hoje_local().isoformat()[:7]
+    if competencia > corrente:
         raise ValueError(f"A competência {_mes_br(competencia)} ainda não aconteceu")
+    if competencia == corrente and not lida_no_pdf:
+        raise ValueError(f"A competência {_mes_br(competencia)} ainda não acabou: confira o mês da folha")
     e = entidades.detalhe(conn, entidade_id)
     if e is None:
         raise ValueError(f"Entidade {entidade_id} não encontrada")
@@ -356,13 +373,15 @@ def conferir_regularidade(conn, entidade_id: int, competencia: str) -> None:
 
 
 def registrar_regularidade(conn, usuario_id: int, entidade_id: int, competencia: str, arquivo: str,
-                           sha256: str, tamanho: int, nome_original: str | None, lido: dict | None = None) -> int:
+                           sha256: str, tamanho: int, nome_original: str | None, lido: dict | None = None,
+                           lida_no_pdf: bool = False) -> int:
     """`lido`: a pessoa corrigiu a empresa que a leitura da folha propos (ou escolheu a que ela nao achou); a
     auditoria ganha, na mesma transacao, `regularidade.correcao_manual` com o lido e o gravado."""
     with db.mutacao(conn):
-        conferir_regularidade(conn, entidade_id, competencia)
-        if conn.execute("SELECT 1 FROM regularidades WHERE entidade_id=? AND competencia=? AND sha256=?",
-                        (entidade_id, competencia, sha256)).fetchone():
+        conferir_regularidade(conn, entidade_id, competencia, lida_no_pdf)
+        vale = conn.execute(f"SELECT sha256 FROM regularidades r WHERE entidade_id=? AND competencia=? AND {_ULTIMO_ANEXO} "
+                            "ORDER BY id DESC LIMIT 1", (entidade_id, competencia)).fetchone()
+        if vale is not None and vale["sha256"] == sha256:
             raise ValueError("Este arquivo já está anexado para essa competência")
         cur = conn.execute(
             "INSERT INTO regularidades (entidade_id, competencia, arquivo, sha256, tamanho, nome_original, usuario_id) "
@@ -377,9 +396,22 @@ def registrar_regularidade(conn, usuario_id: int, entidade_id: int, competencia:
     return rid
 
 
+def saiu_de(conn, regularidade_id: int) -> dict | None:
+    """De onde o anexo `regularidade_id` tirou o arquivo: o mes e a empresa (`entidade`, None quando e' a mesma) em que
+    ele valia ate' ali (`_ULTIMO_ANEXO`). None quando o arquivo e' novo ou foi anexado de novo no mesmo lugar."""
+    r = conn.execute("SELECT d.competencia, d.entidade_id, d.competencia=r.competencia AS mesmo_mes, "
+                     "d.entidade_id=r.entidade_id AS mesma_empresa FROM regularidades r JOIN regularidades d "
+                     "ON d.sha256=r.sha256 AND d.id<r.id WHERE r.id=? ORDER BY d.id DESC LIMIT 1",
+                     (regularidade_id,)).fetchone()
+    if r is None or (r["mesmo_mes"] and r["mesma_empresa"]):
+        return None
+    return {"competencia": r["competencia"],
+            "entidade": None if r["mesma_empresa"] else _nome(entidades.detalhe(conn, r["entidade_id"]))}
+
+
 def regularidade_vigente(conn, entidade_id: int) -> dict | None:
-    r = conn.execute("SELECT * FROM regularidades WHERE entidade_id=? ORDER BY competencia DESC, id DESC LIMIT 1",
-                     (entidade_id,)).fetchone()
+    r = conn.execute(f"SELECT * FROM regularidades r WHERE entidade_id=? AND {_ULTIMO_ANEXO} "
+                     "ORDER BY competencia DESC, id DESC LIMIT 1", (entidade_id,)).fetchone()
     return dict(r) if r else None
 
 
@@ -430,9 +462,13 @@ def ler(conn, texto: str) -> dict:
 
 
 def problema_nas_datas(tipo_chave: str, emissao: str, validade: str) -> str | None:
-    """Emissao futura ou validade acima do teto do tipo (A-19, S5): a frase para a pessoa, ou None."""
+    """Emissao futura ou de ano impossivel, ou validade acima do teto do tipo (A-19, S5): a frase para a pessoa, ou None."""
     if _d(emissao) > tempo.hoje_local():
         return "A data de emissão não pode ser futura: confira as datas no documento"
+    try:
+        tempo.conferir_data_digitada(_d(emissao), "A data de emissão")
+    except ValueError as e:
+        return str(e)
     dias, teto = (_d(validade) - _d(emissao)).days, VALIDADE_MAXIMA_DIAS[tipo_chave]
     if dias > teto:
         return (f"Validade de {dias} dias passa do máximo de {teto} para certidão {ROTULO[tipo_chave]}: "
@@ -471,15 +507,13 @@ def dados_manuais(conn, entidade_id: int, tipo_chave: str, emissao: str, validad
             "natureza": natureza, "numero": (numero or "").strip() or None}
 
 
-def ja_cadastrada(conn, dados: dict, exceto: list[int] | tuple[int, ...] = ()) -> bool:
-    """A mesma certidao (empresa, tipo, emissao, validade) ja' esta' gravada e vigente? `exceto`: as linhas que a
-    correcao vai revogar (o mesmo PDF) nao contam -- salvo se a correcao nao muda nada nelas (natureza e numero
-    iguais): o clique repetido segue 409, sem revogar nem auditar."""
-    linhas = conn.execute("SELECT id, natureza, numero FROM certidoes WHERE entidade_id=? AND tipo_id=? AND emissao=? "
-                          "AND validade=? AND estado='vigente'", (dados["entidade_id"], dados["tipo_id"],
-                                                                  dados["emissao"], dados["validade"])).fetchall()
-    return any(r[0] not in exceto or (r[1] == dados["natureza"] and (r[2] or None) == (dados.get("numero") or None))
-               for r in linhas)
+def linha_igual(conn, dados: dict, sha256: str) -> int | None:
+    """A certidao vigente gravada com este PDF e com todos os dados iguais (a repetida de verdade)."""
+    r = conn.execute("SELECT id FROM certidoes WHERE entidade_id=? AND tipo_id=? AND emissao=? AND validade=? AND "
+                     "natureza IS ? AND COALESCE(numero, '')=? AND sha256=? AND estado='vigente' ORDER BY id",
+                     (dados["entidade_id"], dados["tipo_id"], dados["emissao"], dados["validade"], dados["natureza"],
+                      dados.get("numero") or "", sha256.lower())).fetchone()
+    return r[0] if r else None
 
 
 def conferir_com_o_texto(conn, texto: str, dados: dict, lidos: dict | None = None) -> None:
@@ -533,6 +567,175 @@ def mesmo_pdf_diferente(conn, dados: dict, sha256: str) -> bool:
     return False
 
 
+def mesmo_pdf_em_outro_lugar(conn, dados: dict, sha256: str) -> list[int]:
+    """As vigentes deste PDF em outra empresa ou outro tipo."""
+    aqui = mesmo_pdf_vigente(conn, dados, sha256)
+    return [i for i in mesmo_pdf_vigente(conn, dados, sha256, qualquer=True) if i not in aqui]
+
+
+def lugares(conn, ids: list[int]) -> list[str]:
+    """"Beta (municipal)" de cada certidao, na ordem, uma vez cada."""
+    out = [conn.execute("SELECT c.entidade_id, t.chave, t.nome FROM certidoes c JOIN certidao_tipos t ON t.id=c.tipo_id "
+                        "WHERE c.id=?", (i,)).fetchone() for i in ids]
+    return list(dict.fromkeys(f"{_nome(entidades.detalhe(conn, r['entidade_id']))} ({ROTULO.get(r['chave'], r['nome'])})"
+                              for r in out))
+
+
+def salvo_como(conn, sha256: str) -> list[dict]:
+    """As certidoes vigentes que este mesmo PDF ja' guarda: a correcao diz antes qual delas sai."""
+    return [{**dict(conn.execute("SELECT c.entidade_id, t.chave AS tipo FROM certidoes c JOIN certidao_tipos t ON t.id=c.tipo_id "
+                                 "WHERE c.id=?", (i,)).fetchone()), "nome": lugares(conn, [i])[0]}
+            for i in mesmo_pdf_vigente(conn, {}, sha256, qualquer=True)]
+
+
+def _e_lista(itens: list[str]) -> str:
+    return itens[0] if len(itens) == 1 else ", ".join(itens[:-1]) + " e " + itens[-1]
+
+
+def _sem_arquivo(certidao) -> bool:
+    """O PDF desta certidao nao esta' mais na pasta de dados (numa volta de copia, por exemplo). A linha antiga, de fora
+    da pasta das certidoes, nunca teve arquivo ali."""
+    return certidao["arquivo"].startswith("certidoes/") and not arquivos.caminho_seguro(certidao["arquivo"]).is_file()
+
+
+def devolver_arquivo(conn, usuario_id: int, dados: dict, sha256: str, pdf: bytes) -> dict | None:
+    """O arquivo de uma certidao que vale sumiu da pasta e a pessoa anexou este mesmo PDF: ele volta para la', mesmo que a
+    leitura de agora traga outros dados (alguem ja' tinha corrigido a certidao) ou que ela seja de outra empresa ou tipo.
+    Devolve `id` e os dados da certidao que o recebeu, como ela esta' salva: a igual a' de agora, senao a da mesma empresa e
+    tipo, senao a do outro lugar. None quando nao ha' arquivo a devolver (e a repetida e' recusada como sempre)."""
+    igual = linha_igual(conn, dados, sha256)
+    ids = [*([] if igual is None else [igual]), *mesmo_pdf_vigente(conn, dados, sha256),
+           *mesmo_pdf_vigente(conn, dados, sha256, qualquer=True)]
+    for cid in dict.fromkeys(ids):
+        r = conn.execute("SELECT c.id, c.arquivo, c.entidade_id, c.tipo_id, t.chave AS tipo, t.nome AS tipo_nome, c.emissao, "
+                         "c.validade, c.natureza, c.numero FROM certidoes c JOIN certidao_tipos t ON t.id=c.tipo_id WHERE c.id=?",
+                         (cid,)).fetchone()
+        if not _sem_arquivo(r):
+            continue
+        arquivos.gravar_bytes("certidoes", pdf, "pdf")
+        with db.mutacao(conn):
+            auditoria.registrar(conn, usuario_id, "certidao.arquivo_de_volta", "certidao", cid, None, {"arquivo": r["arquivo"]})
+        return {**{k: r[k] for k in r.keys() if k != "arquivo"}, "entidade": _nome(entidades.detalhe(conn, r["entidade_id"]))}
+    return None
+
+
+def com_outro_pdf(conn, dados: dict, sha256: str, troca: bool) -> list[dict]:
+    """As vigentes da mesma certidao (empresa, tipo, emissao, validade) gravadas com outro arquivo. `troca`: as que este pode
+    substituir, porque foram digitadas (o arquivo pode ser o errado) ou porque o arquivo delas sumiu da pasta; senao, as
+    outras (lidas do proprio PDF, ou gravadas antes de o sistema guardar a leitura). `sumiu`: o arquivo nao esta' la'."""
+    linhas = [{**dict(r), "sumiu": _sem_arquivo(r)} for r in conn.execute(
+        "SELECT id, nome_original, leitura, arquivo FROM certidoes WHERE entidade_id=? AND tipo_id=? AND emissao=? "
+        "AND validade=? AND sha256<>? AND estado='vigente' ORDER BY id",
+        (dados["entidade_id"], dados["tipo_id"], dados["emissao"], dados["validade"], sha256.lower()))]
+    return [x for x in linhas if (x["leitura"] == "manual" or x["sumiu"]) == troca]
+
+
+def ja_lida(conn, dados: dict, sha256: str) -> int | None:
+    """A mesma certidao ja' vale, lida de outro arquivo: o deste nao tem o que trocar."""
+    return next((x["id"] for x in com_outro_pdf(conn, dados, sha256, troca=False)), None)
+
+
+def ja_guardada(conn, dados: dict, sha256: str) -> int | None:
+    """A certidao ja' esta' salva e fica como esta': gravada igual com este PDF, ou lida de outro arquivo."""
+    return linha_igual(conn, dados, sha256) or ja_lida(conn, dados, sha256)
+
+
+def _entre_parenteses(nome: str | None) -> str:
+    return f" ({nome})" if nome else ""
+
+
+def na_frente(conn, dados: dict, sha256: str) -> dict | None:
+    """A certidao que vale (a que vai no pacote) para a empresa e o tipo, quando nao e' esta, ja' gravada: outra de
+    validade maior ou, na mesma validade, de emissao mais nova. `None` se a que vale e' a deste PDF ou esta mesma
+    certidao, lida de outro arquivo."""
+    tipo = dict(conn.execute("SELECT * FROM certidao_tipos WHERE id=?", (dados["tipo_id"],)).fetchone())
+    vale = situacao(conn, dados["entidade_id"], tipo, tempo.hoje_local(), vencida_mais_recente=True)["certidao"]
+    if vale is None or vale["sha256"] == sha256.lower():
+        return None
+    return None if vale["id"] in [x["id"] for x in com_outro_pdf(conn, dados, sha256, troca=False)] else vale
+
+
+def _pode_ser_o_pdf_errado(vale: dict, dados: dict) -> bool:
+    """A que vale no lugar desta pode ser esta mesma certidao com o arquivo errado: so' a digitada. Se esta ja' venceu e a
+    outra nao, a outra e' a renovacao, e tira-la deixaria a empresa so' com a vencida."""
+    return vale["leitura"] == "manual" and not dados["validade"] < tempo.hoje_local().isoformat() <= vale["validade"]
+
+
+def aviso_na_frente(conn, dados: dict, sha256: str) -> str | None:
+    """A frase da ficha quando esta certidao esta' gravada e outra e' a que vale. A digitada pode ser o PDF errado
+    com a data um pouco maior: a pessoa a tira com Trocar o PDF."""
+    vale = na_frente(conn, dados, sha256)
+    if vale is None:
+        return None
+    sujeito = "A mais recente" if vale["validade"] < tempo.hoje_local().isoformat() else "A que vale"     # a vencida nao vale
+    return (f"{sujeito} continua sendo a de {_br(vale['validade'])}, emitida em {_br(vale['emissao'])}"
+            + _entre_parenteses(vale["nome_original"])
+            + (". Se ela é esta certidão com o PDF errado, use Trocar o PDF" if _pode_ser_o_pdf_errado(vale, dados) else ""))
+
+
+def trocadas(conn, dados: dict, sha256: str) -> list[int]:
+    """As vigentes que o Trocar o PDF revoga, digitadas ou sem o arquivo: a mesma certidao com outro arquivo ou, quando esta ja'
+    esta' guardada (`ja_guardada`), a que vale no lugar dela (`aviso_na_frente`)."""
+    if ja_guardada(conn, dados, sha256) is None:
+        return [x["id"] for x in com_outro_pdf(conn, dados, sha256, troca=True)]
+    vale = na_frente(conn, dados, sha256)
+    return [vale["id"]] if vale and _pode_ser_o_pdf_errado(vale, dados) else []
+
+
+def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: bool = False,
+                      trocar_pdf: bool = False) -> list[int]:
+    """A recusa de repetida (ValueError), a mesma na rota (antes de o PDF ir para o disco) e na transacao que grava.
+    Devolve as linhas vigentes deste PDF que a correcao vai revogar (nenhuma, sem correcao): a da mesma empresa e tipo,
+    quando existe (o PDF que traz duas certidoes tem uma corrigida e a outra fica); sem ela, as de todos os outros
+    lugares (o PDF foi salvo na empresa ou no tipo errado). Quando a digitada ja' esta' gravada igual e o PDF tambem vale
+    em outro lugar, corrigir e' tira-lo de la' (o Salvar nas duas clicado por engano): a igual fica como esta'.
+
+    Sem correcao, o mesmo PDF ja' vigente e' recusado tambem quando esta' em outra empresa ou outro tipo (ADR 0002): a
+    foto digitada na empresa errada continuaria valendo la' e iria no pacote dela. So' nesse caso a pessoa pode dizer
+    que o PDF traz mesmo as duas certidoes (`nas_duas`).
+
+    A mesma certidao digitada com outro arquivo (que pode ser o PDF errado) so' entra se a pessoa disser que troca o PDF
+    (`trocar_pdf`): quem grava revoga as de `trocadas`. A que o sistema leu do proprio PDF nao se troca: o arquivo dela e' o
+    certo, e a carta ja' assinada que a leva continua valendo; a nao ser que o arquivo tenha sumido da pasta. Corrigir so' tira este PDF de onde ele estava, e Trocar o
+    PDF so' tira a digitada que vale no lugar dela."""
+    aqui = mesmo_pdf_vigente(conn, dados, sha256)
+    em_outro = mesmo_pdf_em_outro_lugar(conn, dados, sha256)
+    onde = lugares(conn, em_outro)
+    igual = linha_igual(conn, dados, sha256)
+
+    if ja_guardada(conn, dados, sha256) is not None:
+        if trocar_pdf and trocadas(conn, dados, sha256):
+            return []
+        # de onde Corrigir tira este PDF: dos outros lugares; quando a guardada e' de outro arquivo, primeiro desta mesma
+        # empresa e tipo, onde ele esta' com outros dados
+        tirar = em_outro if igual is not None else aqui or em_outro
+        if corrige and tirar and not nas_duas:
+            return [i for i in aqui if i != igual and i not in tirar] + tirar
+        aviso = aviso_na_frente(conn, dados, sha256)
+        raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})"
+                         + (f". {aviso}" if aviso else "")
+                         + (f". Este PDF também vale como certidão de {_e_lista(lugares(conn, tirar))}: se lá foi engano, "
+                            "use Corrigir para tirá-lo de lá" if tirar else ""))
+    outras = com_outro_pdf(conn, dados, sha256, troca=True)
+    if outras and not trocar_pdf:
+        nome = _entre_parenteses(outras[-1]["nome_original"])
+        raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})"
+                         + (f", mas o arquivo dela{nome} não está mais na pasta do sistema" if outras[-1]["sumiu"]
+                            else f" com outro arquivo{nome}") + ". Para guardar este no lugar dele, use "
+                         "Trocar o PDF")
+    if corrige:                     # `nas_duas`: a corrigida entra e a que o mesmo PDF ja' guardava continua
+        return aqui or ([] if nas_duas else em_outro)
+    if aqui:
+        raise ValueError(f"Este PDF já está cadastrado como certidão vigente de {dados['entidade']} "
+                         f"({dados['tipo_nome']}): para mudar os dados, use Corrigir"
+                         + (f". Ele também vale como certidão de {_e_lista(onde)}, que continua como está" if onde else ""))
+    if onde and not nas_duas:
+        raise ValueError(f"Este PDF já está cadastrado como certidão vigente de {_e_lista(onde)}. Se foi engano, use "
+                         "Corrigir para tirá-lo de lá; se ele traz "
+                         f"{'as duas certidões' if len(onde) == 1 else 'mesmo todas as certidões'}, use Salvar nas duas")
+    return []
+
+
 _CAMPOS_DA_LEITURA = ("entidade_id", "tipo", "emissao", "validade", "natureza", "numero")
 
 
@@ -543,33 +746,35 @@ def resumo_da_leitura(dados: dict) -> dict:
 
 
 def gravar_certidao(conn, usuario_id: int, dados: dict, arquivo: str, sha256: str,
-                    nome_original: str | None, leitura: str, ocr: bool = False, lido: dict | None = None) -> int:
+                    nome_original: str | None, leitura: str, ocr: bool = False, lido: dict | None = None,
+                    nas_duas: bool = False, trocar_pdf: bool = False) -> int:
     """Grava a certidao. `lido`: a pessoa corrigiu o que o leitor propos (decisao 7 do dono na tela Documentos,
     03/12/2026); a auditoria ganha, na mesma transacao, o evento `certidao.correcao_manual` com o lido e o corrigido.
 
-    O mesmo PDF ja' vigente para a empresa e o tipo (04/12/2026): sem correcao, recusa (seria uma segunda linha e a
-    vigente continuaria a de maior validade); com correcao, a anterior e' revogada na mesma transacao, com a
+    O mesmo PDF ja' vigente (04/12/2026): sem correcao, recusa (seria uma segunda linha; `conferir_repetida`); com
+    correcao, a anterior e' revogada na mesma transacao, com a
     auditoria de `certidao.marcar_estado` -- nao ha' tela de revogar, e a correcao e' justamente a troca dela. Na
-    correcao, o mesmo PDF e' procurado em QUALQUER empresa e tipo (gravado antes no tipo errado pelo OCR ou pela
-    digitacao do PDF sem texto), a revogacao vem antes da conferencia de repetida (corrigir so' a natureza ou o numero
+    correcao sem linha deste PDF nesta empresa e tipo, ele e' procurado em QUALQUER empresa e tipo (gravado antes no tipo
+    errado pelo OCR ou pela digitacao do PDF sem texto), a revogacao vem antes da conferencia de repetida (corrigir so' a natureza ou o numero
     nao e' repetida) e os ids revogados vao no `lido` da auditoria."""
     with db.mutacao(conn):      # BEGIN IMMEDIATE: a conferencia e o INSERT nao se intercalam com outro escritor
-        anteriores = mesmo_pdf_vigente(conn, dados, sha256, qualquer=lido is not None)
-        if ja_cadastrada(conn, dados, exceto=anteriores if lido is not None else ()):
-            raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})")
+        anteriores = conferir_repetida(conn, dados, sha256, lido is not None, nas_duas, trocar_pdf)
+        for trocada in trocadas(conn, dados, sha256) if trocar_pdf else []:
+            certidoes.marcar_estado(conn, usuario_id, trocada, "revogada", "substituída por outro PDF da mesma certidão")
         if lido is not None:
             for anterior in anteriores:
                 certidoes.marcar_estado(conn, usuario_id, anterior, "revogada", "substituída pela correção manual")
             if anteriores:
                 lido = {**lido, "revogadas": anteriores}
-        if anteriores and lido is None:
-            raise ValueError(f"Este PDF já está cadastrado como certidão vigente de {dados['entidade']} "
-                             f"({dados['tipo_nome']}): para mudar os dados, use Corrigir")
-        cid = certidoes.registrar(conn, usuario_id, dados["entidade_id"], dados["tipo_id"], dados["emissao"],
-                                  dados["validade"], arquivo, sha256, "upload", dados.get("numero"),
-                                  natureza=dados["natureza"], leitura=leitura, nome_original=nome_original,
-                                  observacao=OBS_OCR if ocr else None)
-        if lido is not None:
+        # a que ja' estava gravada igual, ou lida de outro arquivo, fica (a correcao tirou o PDF de outro lugar; a troca
+        # tirou a que valia no lugar dela)
+        cid = igual = ja_guardada(conn, dados, sha256)
+        if cid is None:
+            cid = certidoes.registrar(conn, usuario_id, dados["entidade_id"], dados["tipo_id"], dados["emissao"],
+                                      dados["validade"], arquivo, sha256, "upload", dados.get("numero"),
+                                      natureza=dados["natureza"], leitura=leitura, nome_original=nome_original,
+                                      observacao=OBS_OCR if ocr else None)
+        if lido is not None and (igual is None or anteriores):
             auditoria.registrar(conn, usuario_id, "certidao.correcao_manual", "certidao", cid,
                                 lido, resumo_da_leitura(dados))
         return cid
@@ -580,7 +785,7 @@ def gravar_certidao(conn, usuario_id: int, dados: dict, arquivo: str, sha256: st
 def _regularidades_anexadas(conn, entidade_id: int, limite: int = 24) -> list[dict]:
     """As ultimas regularidades anexadas da entidade (a mais recente primeiro): competencia e dia do anexo."""
     return [{"id": r["id"], "competencia": r["competencia"], "anexada_em": tempo.para_local(datetime.datetime.fromisoformat(r["criado_em"])).date().isoformat()}
-            for r in conn.execute("SELECT id, competencia, criado_em FROM regularidades WHERE entidade_id=? "
+            for r in conn.execute(f"SELECT id, competencia, criado_em FROM regularidades r WHERE entidade_id=? AND {_ULTIMO_ANEXO} "
                                   "ORDER BY competencia DESC, id DESC LIMIT ?", (entidade_id, limite))]
 
 
@@ -609,8 +814,9 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
     com_docs = {r[0] for r in conn.execute(
         "SELECT entidade_id FROM certidoes UNION SELECT entidade_id FROM regularidades")}
     ordem = {"lotufo": 0, "consorcio": 1, "consorciada": 2}
-    # a empresa contratada de toda obra ativa entra (a garantia dela mora na pagina da empresa, #161)
-    contratadas = {contratos.entidade_de(r) for r in conn.execute("SELECT entidade_id FROM contratos WHERE estado='ativo'")}
+    # a empresa contratada de toda obra ativa ou suspensa entra (a garantia dela mora na pagina da empresa, #161)
+    contratadas = {contratos.entidade_de(r) for r in conn.execute(
+        "SELECT entidade_id FROM contratos WHERE estado IN ('ativo','suspenso')")}
     ents = sorted((e for e in entidades.listar(conn)
                    if e["id"] in cert or e["id"] in regs or e["id"] in com_docs or e["id"] in contratadas),
                   key=lambda e: (ordem.get(e["papel"], 9), _nome(e)))
@@ -648,12 +854,14 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
                          "regularidades_anexadas": _regularidades_anexadas(conn, e["id"]),
                          # #651: mes anterior ao primeiro PDF da empresa nao e' cobrado (a lista acima tem teto)
                          "primeira_regularidade": conn.execute(
-                             "SELECT MIN(competencia) FROM regularidades WHERE entidade_id=?", (e["id"],)).fetchone()[0]})
-    # Issue #65: garantia (com validade) por contrato ativo, junto das certidoes.
+                             f"SELECT MIN(competencia) FROM regularidades r WHERE entidade_id=? AND {_ULTIMO_ANEXO}",
+                             (e["id"],)).fetchone()[0]})
+    # Issue #65: garantia (com validade) por contrato ativo ou suspenso (a obra paralisada segue com a garantia ate' a
+    # baixa), junto das certidoes.
     obras = []
     for r in conn.execute("SELECT c.id, c.entidade_id, c.orgao, c.cno, c.art, c.garantia_apolice, c.garantia_arquivo, "
                           "c.cno_arquivo, o.familia, o.regras FROM contratos c "
-                          "LEFT JOIN orgaos o ON o.id=c.orgao_id WHERE c.estado='ativo' "
+                          "LEFT JOIN orgaos o ON o.id=c.orgao_id WHERE c.estado IN ('ativo','suspenso') "
                           f"ORDER BY {nome_obra.SQL_OBRA}, c.id"):
         g = garantias.garantia(conn, r["id"], hoje)
         obras.append({"contrato_id": r["id"], **nomes[r["id"]], "entidade_id": contratos.entidade_de(r),
@@ -669,24 +877,40 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
     return {"hoje": hoje.isoformat(), "empresas": empresas, "contratos": obras, "renovar_agora": renovar}
 
 
+def _certidoes_exigidas(conn, cert: dict[int, dict[int, dict]], hoje: datetime.date):
+    """(empresa, [(rotulo, situacao)]) de cada empresa ativa, com as certidoes que as obras ativas exigem dela (`cert`, de
+    `_exigidos_ativos`), na ordem de TIPOS."""
+    for eid in sorted(cert):
+        e = entidades.detalhe(conn, eid)
+        if e is None or not e["ativo"]:
+            continue
+        yield e, [(ROTULO.get(t["chave"], t["nome"]), situacao(conn, eid, t, hoje)) for t in sorted(
+            cert[eid].values(), key=lambda t: TIPOS.index(t["chave"]) if t["chave"] in TIPOS else 99)]
+
+
+def vencimentos(conn, hoje: datetime.date, ate_dias: int) -> list[dict]:
+    """Cada certidao exigida com a validade dela, das vencidas ate' `ate_dias` a' frente, para os Vencimentos da Inicio. Sai
+    da data, e nao do aviso, que so' nasce a 7 ou 15 dias do fim (`limiar`). A que falta nao tem data e fica fora."""
+    cert, contrato_de, _, _ = _exigidos_ativos(conn)
+    return [{"entidade_id": e["id"], "entidade": _nome(e), "contrato_id": contrato_de[e["id"]], "rotulo": rot,
+             "data": s["certidao"]["validade"][:10]}
+            for e, certidoes_dela in _certidoes_exigidas(conn, cert, hoje) for rot, s in certidoes_dela
+            if s["certidao"] and (_d(s["certidao"]["validade"][:10]) - hoje).days <= ate_dias]
+
+
 def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
     """Spec §11: 'Documentos da empresa' (uma linha por empresa) e 'Regularidade do mes' (dia 10)."""
     hoje = hoje or tempo.hoje_local()
     cert, contrato_de, regs, _ = _exigidos_ativos(conn)
     out = []
-    for eid in sorted(cert):
-        e = entidades.detalhe(conn, eid)
-        if e is None or not e["ativo"]:
-            continue
-        partes, grave, validades, por_certidao = [], False, [], []
-        for t in sorted(cert[eid].values(), key=lambda t: TIPOS.index(t["chave"]) if t["chave"] in TIPOS else 99):
-            s = situacao(conn, eid, t, hoje)
-            rot = ROTULO.get(t["chave"], t["nome"])
+    for e, certidoes_dela in _certidoes_exigidas(conn, cert, hoje):
+        eid = e["id"]
+        partes, grave, validades = [], False, []
+        for rot, s in certidoes_dela:
             if s["situacao"] == "vencida":
                 partes.append(f"{rot} vencida em {_br(s['certidao']['validade'])}")
                 grave = True
                 validades.append(s["certidao"]["validade"])
-                por_certidao.append({"rotulo": rot, "validade": s["certidao"]["validade"][:10]})
             elif s["situacao"] == "faltando":
                 partes.append(f"{rot} sem certidão")
                 grave = True
@@ -694,7 +918,6 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
                 partes.append(f"{rot} vence hoje" if s["dias"] == 0 else
                               f"{rot} vence em {texto.dias(s['dias'])}")
                 validades.append(s["certidao"]["validade"])
-                por_certidao.append({"rotulo": rot, "validade": s["certidao"]["validade"][:10]})
         if partes:
             # D10 (o dono, 2026-09-26): certidao vencida ou faltando e' CRITICO, no aviso e na tela
             # (a matriz de Documentos e o checklist ja' a mostram em vermelho, como pendencia que trava).
@@ -703,10 +926,7 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
             out.append({"tipo": "documentos_empresa", "nivel": "critico" if grave else "atencao",
                         "entidade_id": eid, "entidade": _nome(e), "contrato_id": contrato_de[eid],
                         "mensagem": f"{_nome(e)}: {'; '.join(partes)}",
-                        "data": min(validades)[:10] if validades else None,
-                        # 30/11/2026 (Inicio, "Proximos vencimentos"): cada certidao que venceu ou vence, com a validade
-                        # dela, para a tabela abrir uma linha por certidao (as que faltam nao tem data e ficam fora)
-                        "certidoes": por_certidao})
+                        "data": min(validades)[:10] if validades else None})
     if hoje.day >= DIA_REGULARIDADE:
         for eid in sorted(regs):
             s = situacao_regularidade(conn, eid, hoje)
@@ -884,8 +1104,8 @@ def importar_pasta(conn, usuario_id: int, pasta: Path, ensaio: bool, hoje: datet
                 try:
                     cid = gravar_certidao(conn, usuario_id, lido, f"certidoes/{sha}.pdf", sha, Path(nome).name,
                                           "automatica", ocr=ocr)
-                except ValueError:
-                    rel["repetidas"].append({"arquivo": nome})
+                except ValueError as e:
+                    rel["repetidas"].append({"arquivo": nome, "motivo": str(e)})
                     continue
                 rel["gravadas"].append({"arquivo": nome, "id": cid, "entidade": lido["entidade"],
                                         "tipo": lido["tipo"], "validade": lido["validade"],

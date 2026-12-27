@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from app import auth, backup, db, licitacoes, monitoramento, seguranca, sentinela, siga, sino
+from app import auth, backup, db, licitacoes, monitoramento, seguranca, sentinela, siga, sino, tempo
 
 UTC = datetime.timezone.utc
 AGORA = datetime.datetime(2026, 12, 2, 14, 0, tzinfo=UTC)          # quarta, 10:00 em Cuiaba
@@ -148,6 +148,34 @@ def test_siga_pedido_nao_tira_o_atraso(client, monkeypatch):
     assert (s["nivel"], s["estado"], s["selo"], s["tom"]) == ("ok", "pedida", "Em andamento", "info")
 
 
+def _leitura_do_siga(lido):
+    conn = db.get_conn()
+    siga.gravar_leitura(conn, lido, [{"codigo": "ABC123", "nome": "Processo Alfa", "situacao": "1º Volume", "movimentacoes": []}])
+    conn.close()
+
+
+def test_siga_parado_continua_atrasado_fora_do_horario_ate_chegar_leitura(client, monkeypatch):
+    """O robo parou na terca as 15h. O horario dele acaba as 17h30, e o cartao segue Atrasado de noite, de manha antes
+    das 10h, no feriado e no sabado; a leitura que chega o devolve. A noite de um dia normal nao e' atraso."""
+    def cuiaba(dia, hora, minuto=0, mes=12, ano=2026):
+        return datetime.datetime(ano, mes, dia, hora, minuto, tzinfo=tempo._TZ).astimezone(UTC)
+
+    def selo(agora):
+        monkeypatch.setattr(tempo, "agora_utc", lambda: agora)
+        s = _situacao(agora)["siga"]
+        assert bool(s["sino"]) is (s["selo"] == "Atrasado")
+        return s["selo"]
+    monkeypatch.setattr(tempo, "agora_utc", lambda: cuiaba(29, 15))
+    _leitura_do_siga(cuiaba(29, 15))
+    assert selo(cuiaba(29, 16, 59)) == "Em dia"
+    for agora in (cuiaba(29, 17, 20), cuiaba(29, 17, 31), cuiaba(30, 7), cuiaba(30, 8, 30), cuiaba(1, 11, mes=1, ano=2027),
+                  cuiaba(2, 11, mes=1, ano=2027), cuiaba(4, 9, 30, mes=1, ano=2027)):
+        assert selo(agora) == "Atrasado", agora
+    monkeypatch.setattr(tempo, "agora_utc", lambda: cuiaba(4, 16, 10, mes=1, ano=2027))
+    _leitura_do_siga(cuiaba(4, 16, 10, mes=1, ano=2027))
+    assert [selo(cuiaba(d, h, mes=1, ano=2027)) for d, h in ((4, 17), (4, 23), (5, 9))] == ["Em dia"] * 3
+
+
 def test_siga_nao_acionado_e_falha(client, monkeypatch):
     monkeypatch.setenv("DASH_SIGA_TAREFA", "RoboSiga")
     monkeypatch.setattr(siga, "saude", lambda conn: {"ultima_leitura": "2026-12-02T10:10:00+00:00", "atrasado": True,
@@ -227,6 +255,32 @@ def test_copia_externa_nao_configurada_nenhuma_e_falha(client, monkeypatch, tmp_
     e = _situacao()["externa"]
     assert (e["nivel"], e["erro"]) == ("falha", "o destino externo recusou a senha")
     assert e["sino"][0]["titulo"] == "Cópia externa dos arquivos não feita"
+    monkeypatch.setitem(backup.ESTADO, "ultima_copia_externa_arquivos_erro", None)
+    monkeypatch.setitem(backup.ESTADO, "ultima_copia_externa_erro", "2026-12-02T04:20:00-04:00: sem acesso")
+    assert _situacao()["externa"]["sino"][0]["titulo"] == "Cópia externa do banco não feita"
+
+
+def test_copia_externa_sem_copia_nova_do_banco_ha_mais_de_26_horas_e_falha(client, monkeypatch, tmp_path):
+    """A copia de fora e' uma por dia. Sem erro nenhum ela pode deixar de sair daqui: outra maquina copiou primeiro na
+    mesma pasta, ou a copia ficou presa na rede."""
+    _snapshot(1)
+    monkeypatch.setenv("DASH_BACKUP_EXTERNO", str(tmp_path / "externo"))
+    monkeypatch.setitem(backup.ESTADO, "ultima_copia_externa_arquivos", "2026-12-02T09:10:00-04:00")
+    monkeypatch.setitem(backup.ESTADO, "ultima_copia_externa", "2026-12-01T08:10:00-04:00")     # ha' 25h50
+    assert _situacao()["externa"]["nivel"] == "ok"
+    monkeypatch.setitem(backup.ESTADO, "ultima_copia_externa", "2026-12-01T07:50:00-04:00")
+    e = _situacao()["externa"]
+    assert (e["nivel"], e["selo"], e["erro"]) == \
+        ("falha", "Atrasada", "nenhuma cópia nova saiu deste servidor desde 01/12 às 07:50")
+    assert (e["erro_arquivos"], e["sino"][0]["titulo"]) == (False, "Cópia externa do banco não feita há 26 h")
+    # depois de religar, a data da ultima se perde (mora na memoria): as 26 horas contam da subida
+    monkeypatch.setitem(backup.ESTADO, "ultima_copia_externa", None)
+    monkeypatch.setattr(monitoramento, "SUBIDA", AGORA - datetime.timedelta(hours=25))
+    assert _situacao()["externa"]["nivel"] == "ok"
+    monkeypatch.setattr(monitoramento, "SUBIDA", AGORA - datetime.timedelta(hours=27))
+    e = _situacao()["externa"]
+    assert (e["selo"], e["erro"]) == ("Atrasada", "nenhuma cópia nova saiu deste servidor desde 01/12 às 07:00")
+    assert e["sino"][0]["quando"] == "2026-12-01T07:00:00-04:00"
 
 
 def test_copia_por_email_nao_configurada_e_neutra(client):
@@ -260,6 +314,48 @@ def test_emails_automaticos_remetente_conectado_e_sem_remetente(client, monkeypa
     _geral("alertas_seguranca", {"para": ["resp@exemplo.com.br"]})
     e = _situacao()["emails"]
     assert (e["nivel"], e["linhas"][1]["selo"]) == ("falha", "Sem remetente no cadastro")
+
+
+@pytest.mark.parametrize("queda, motivo", [("fora", "o último envio falhou"), ("incerto", "pode não ter saído")])
+def test_alerta_de_seguranca_que_nao_sai_pede_atencao_com_o_motivo(client, monkeypatch, tmp_path, queda, motivo):
+    """A rodada dos alertas de verdade, com o envio falhando antes de sair e no proprio envio: o cartao nao diz
+    "Em dia", e o motivo vai junto. Volta a "Em dia" quando um alerta sai."""
+    from app import alertas_seguranca, correio, graph
+    monkeypatch.setenv("DASH_GRAPH_CLIENT_ID", "cliente-teste")
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path))
+    monkeypatch.setitem(alertas_seguranca.ESTADO, "erro", None)
+    monkeypatch.setitem(alertas_seguranca.ESTADO, "falhou_em", None)
+    monkeypatch.setattr(alertas_seguranca, "_INCERTOS", set())
+    uid = _usuario()
+    (tmp_path / f"usuario-{uid}.txt").write_text("token", encoding="utf-8")
+    _geral("alertas_seguranca", {"para": ["resp@exemplo.com.br"], "enviada_por": ["admin@exemplo.com.br"]})
+    assert _situacao()["emails"]["nivel"] == "ok"
+
+    def cai(*a, **k):
+        raise graph.ErroGraph("sem resposta") if queda == "fora" else correio.EnvioIncerto(None, "Resumo", ["resp@exemplo.com.br"])
+    monkeypatch.setattr(correio, "enviar_e_registrar", cai)
+    conn = db.get_conn()
+    alertas_seguranca.rodada(conn, AGORA)                       # 10:00: o resumo do dia
+    conn.close()
+    e = _situacao()["emails"]
+    assert (e["nivel"], e["selo"], e["atencao"]) == ("atencao", "Atenção", "problema no envio dos alertas de segurança")
+    assert motivo in e["alertas_erro"]
+
+    monkeypatch.setitem(alertas_seguranca.ESTADO, "erro", None)
+    conn = db.get_conn()
+    with db.mutacao(conn):
+        conn.execute("UPDATE alertas_seguranca_envios SET envio_reservado_em=NULL")
+    conn.close()
+    assert _situacao()["emails"]["nivel"] == "ok"
+
+
+def test_alertas_de_seguranca_fora_do_cadastro_nao_pedem_atencao(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path))
+    uid = _usuario()
+    (tmp_path / f"usuario-{uid}.txt").write_text("token", encoding="utf-8")
+    _geral("cobranca_certidoes", {"para": ["resp@exemplo.com.br"], "enviada_por": ["admin@exemplo.com.br"]})
+    e = _situacao()["emails"]
+    assert (e["nivel"], e["alertas_erro"]) == ("ok", None)
 
 
 def test_seguranca_cadeia_critico_alertas_e_sentinela_parada(client, monkeypatch):

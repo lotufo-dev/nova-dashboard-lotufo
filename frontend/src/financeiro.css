@@ -3,7 +3,7 @@
 
 /* A seta › no fim da linha clicavel do Em aberto: cinza, fica azul e anda 2 px com o mouse. */
 .k-tabela > * > tr > .fin-ir { width: 1%; padding-left: 0; padding-right: var(--k-espaco-3); }
-.k-tabela > tbody > .fin-linha > .fin-ir { background: transparent; pointer-events: none; }
+.k-tabela > tbody > .fin-linha > .fin-ir { background: transparent; }
 .fin-ir__seta { color: var(--ta-cinza-400); transition: transform var(--k-duracao-curta) var(--curva-mover), color var(--k-duracao-curta) var(--curva-mover); }
 .fin-linha:hover .fin-ir__seta, .fin-linha:focus-within .fin-ir__seta { color: var(--ta-marca); transform: translateX(2px); }
 /* #1013 (decisao do dono, 15/12/2026): A Receber e' tela de valor; no celular continua tabela, com a obra presa a'
@@ -24,7 +24,6 @@
   .k-tabela > tbody > .fin-obra > :first-child { padding-left: var(--k-espaco-5); }
   .k-tabela > tbody > .fin-med > :first-child { padding-left: var(--k-espaco-8); }
 }
-.fin-mes-corpo { scroll-margin-top: 96px; }
 
 /* Lista de links dentro do aviso (as medicoes citadas nos avisos de divergencia) */
 .fin-aviso__lista { display: flex; flex-wrap: wrap; gap: 2px var(--k-espaco-5); margin: var(--k-espaco-1) 0 0; padding: 0; list-style: none; }

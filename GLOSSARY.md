@@ -142,7 +142,7 @@ _Avoid_: valor protocolado (fora da coluna da lista de Medições)
 O valor que o órgão fixa no boletim. Na MT-PAR, o "Valor Total da Nª Medição" da página do "Visto" do boletim
 assinado e, no reajuste, o "TOTAL REAJUSTE" do boletim dele. Sem o valor do boletim gravado, a medição só conta como
 aprovada depois da nota emitida (a nota prova que o órgão aprovou), pelo valor do pedido; antes disso fica só no
-medido.
+medido. O reajuste que desconta não tem boletim: o aprovado dele é o que o espelho da execução descontou, com o sinal.
 _Avoid_: valor atestado
 
 **Faturado**:
@@ -440,7 +440,17 @@ _Avoid_: pendente, enviada e aprovada como situações da lista (saíram com a #
 **Com quem está**:
 Quem tem de agir na medição, pelo passo da vez: a Lotufo (planilha e carta, espelhos, envio da nota), o faturamento
 (emissão da nota) ou o órgão (análise e pagamento). Na MT-PAR, o passo do boletim fica com a Lotufo enquanto nada foi
-ao órgão. Com pedido do órgão em aberto, a medição fica com a Lotufo em qualquer passo.
+ao órgão. Com pedido do órgão em aberto, a medição fica com a Lotufo em qualquer passo. A revisão da planilha e carta
+registrada e ainda não enviada devolve a medição ao passo Planilha e carta, com a Lotufo, contando do dia da revisão.
+A nota que já chegou e espera o "Validar" também: passo Notas, com a Lotufo, contando do dia em que ela chegou. Se
+ela difere do espelho além do arredondamento (valor, tomador, município, imposto ou líquido) e ele sai de novo ao
+faturamento, a medição volta ao faturamento, contando do novo envio, até chegar outra nota. Quando a diferença não deixa
+validar (valor, tomador ou município), a mensagem que quem enviou o espelho manda pelo Outlook, na conversa dele, depois
+de a nota chegar, também a devolve ao faturamento, contando do último espelho enviado; chegada a certa no lugar da
+errada, a mensagem posterior não pede outra, ainda que a errada espere o cancelamento no RM ou falte a nota de outro
+município. Na medição e reajuste, basta a nota de um dos dois. O reajuste que foi ao órgão com planilha e carta próprias se separa da medição
+enquanto só um dos dois tem revisão por enviar: cada um com o seu responsável. A nota que a própria impressão mostra
+cancelada não espera o "Validar": a vez é do faturamento, contando do último espelho enviado, até chegar a nova.
 
 _Avoid_: responsável (é uma pessoa; aqui é a Lotufo, o faturamento ou o órgão)
 
@@ -551,7 +561,8 @@ O perfil que cuida de usuários, auditoria, pendências do cadastro e exceções
 O que foi cobrado e ainda não entrou, pela competência da medição e pelo valor bruto da nota: a nota protocolada não
 paga (a paga em parte, pelo que falta nos títulos), o repasse sem baixa e a medição protocolada sem nota ligada. É o
 número do Fechamento e o total da página Em aberto, que o mostra nota a nota. A nota sem medição ligada e a competência
-anterior a 2025 ficam à parte, fora do total (`docs/adr/0006`).
+anterior a 2025 ficam à parte, fora do total (`docs/adr/0006`). O reajuste negativo abatido no espelho da execução não
+tem nota própria nem linha no em aberto: o par conta na execução, pelo líquido.
 _Avoid_: a receber para este número (é outra conta)
 
 **A receber (o número)**:

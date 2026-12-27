@@ -52,15 +52,14 @@ def ativos(conn) -> list[dict]:
 def _de_documentos(conn, hoje: datetime.date) -> list[dict]:
     return [{**aviso(a["tipo"], a["nivel"], a["mensagem"], a.get("contrato_id"), obra(conn, a.get("contrato_id")),
                      destino={"tela": "documentos"}, data=a.get("data"), sentido="prazo" if a.get("data") else None),
-             "entidade_id": a["entidade_id"], "entidade": a.get("entidade"),
-             # a certidao a certidao do aviso da empresa (`documentos.avisos`), para a tabela de vencimentos da Inicio
-             **({"certidoes": a["certidoes"]} if "certidoes" in a else {})}
+             "entidade_id": a["entidade_id"], "entidade": a.get("entidade")}
             for a in documentos.avisos(conn, hoje)]
 
 
 # D10 (2026-09-26): nota divergente do espelho e' CRITICO, como a aba Notas ja' a mostra.
 _NIVEL_NOTA = {"nota_divergente": "critico", "nota_acima_da_medicao": "critico", "notas_pagas_nao_cobrem": "critico",
-               "nota_ausente_rm": "atencao", "nota_cancelada_rm": "acao"}
+               "pagamento_antes_da_nota": "critico", "nota_fora_da_medicao": "critico", "nota_ausente_rm": "atencao",
+               "nota_cancelada_rm": "acao"}
 
 
 def _de_notas(conn, hoje: datetime.date) -> list[dict]:
@@ -194,6 +193,13 @@ TIPOS_DO_CONTRATO = frozenset({
 def no_farol(a: dict) -> bool:
     """Se o aviso conta no farol da obra (`TIPOS_DO_CONTRATO`, ou o publico da diretoria)."""
     return "diretoria" in a["publico"] or a["tipo"] in TIPOS_DO_CONTRATO
+
+
+def da_obra(conn, contrato_id: int, publico: str, com_siga: bool = True) -> list[dict]:
+    """Os avisos da pagina da obra: os do perfil e os que contam no farol dela na lista de Obras (`no_farol`), para quem
+    ve o selo la' achar aqui o motivo dele."""
+    return [a for a in listar(conn, publico="todos", com_siga=com_siga)
+            if a["contrato_id"] == contrato_id and (publico in a["publico"] or no_farol(a))]
 
 
 _ABA_DA_PENDENCIA = {"reajuste": "reajuste", "garantia": "prazos", "execucao": "prazos"}    # a aba da obra onde o documento se confere

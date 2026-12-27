@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { useFocoNaCaixa } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Selo } from "./pecasKit";
+import { tomDaRecusa } from "./pedidoConferido";
+import { useCedoParaMandar } from "./tempoDeVer";
 import "./medicao.css";
 
 // As pecas pequenas da pagina da medicao refeita no kit (prototipo aprovado em 03/12/2026, prototipos/medicao/final-kit,
@@ -12,73 +15,76 @@ const cx = (...partes: (string | false | null | undefined)[]) => partes.filter(B
 
 export type TomBotao = "cheio" | "contorno" | "perigo" | "texto";
 
-/** Quanto tempo o botao fica no feito ("Salvo") antes de voltar ao texto normal (#1006). */
-export const MS_CONFIRMACAO = 2000;
-
-/** A confirmacao no proprio botao (#1006): `texto` e' o feito ("Salvo", "Copiado"); `anuncio`, a frase que o leitor de tela
- *  ouve ("Processo salvo."); `ativa`, se ela esta' na tela agora. */
-export type Confirmacao = { texto: string; anuncio: string; ativa: boolean };
-
-/** Liga a confirmacao do botao por MS_CONFIRMACAO e devolve ao texto normal; chamar de novo reinicia a conta. */
-export function useConfirmacao(texto: string, anuncio = texto, ms = MS_CONFIRMACAO): [Confirmacao, () => void] {
-  const [ativa, setAtiva] = useState(false);
-  const relogio = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(relogio.current), []);
-  const confirmar = useCallback(() => {
-    window.clearTimeout(relogio.current);
-    setAtiva(true);
-    relogio.current = window.setTimeout(() => setAtiva(false), ms);
-  }, [ms]);
-  return [{ texto, anuncio, ativa }, confirmar];
-}
-
 /** O botao do kit: `tom` (cheio no ato principal do passo; contorno no par dele), `pequeno` (36 px, dentro de peca),
  *  `igual` (a mesma largura do irmao: o por fora e o pelo sistema lado a lado), `icone` antes do texto, `ocupado`
- *  (girador, aria-busy e o clique preso enquanto grava; com `gerundio`, o texto vira ele: "Enviando…") e `confirmacao`
- *  (#1006, de useConfirmacao: o texto vira o feito com o visto e a regiao viva ao lado o anuncia). */
-export function Botao({ tom = "contorno", pequeno, igual, icone, ocupado, gerundio, confirmacao, className, children, onClick, ...resto }: {
-  tom?: TomBotao; pequeno?: boolean; igual?: boolean; icone?: NomeIconeKit; ocupado?: boolean; gerundio?: string;
-  confirmacao?: Confirmacao; children: ReactNode;
+ *  (girador, aria-busy e o clique preso enquanto grava; com `gerundio`, o texto vira ele: "Enviando…"; guarda a largura do
+ *  clique, para o vizinho nao andar). O segundo clique de um clique duplo nao age: o primeiro ja' agiu, e ele cairia de novo no mesmo
+ *  ato ou no botao que tomou o lugar. O Enter que continua apertado tambem nao clica de novo. `manda`: o e-mail que este clique manda
+ *  (nada, se ele ainda nao manda): no primeiro segundo dele na tela, o botao fica apagado (tempoDeVer.ts). */
+export function Botao({ tom = "contorno", pequeno, igual, icone, ocupado, gerundio, manda, className, children, onClick, onKeyDown, ...resto }: {
+  tom?: TomBotao; pequeno?: boolean; igual?: boolean; icone?: NomeIconeKit; ocupado?: boolean; gerundio?: string; manda?: unknown;
+  children: ReactNode;
 } & ButtonHTMLAttributes<HTMLButtonElement>) {
-  const confirmado = !ocupado && !!confirmacao?.ativa;
-  const botao = (
-    <button type="button" {...resto}
+  const [largura, setLargura] = useState<string>();
+  const cedo = useCedoParaMandar(manda);
+  return (
+    <button type="button" {...resto} onKeyDown={ev => { if (ev.repeat && ev.key === "Enter") ev.preventDefault(); onKeyDown?.(ev); }}
       className={cx("k-botao", `k-botao--${tom}`, pequeno && "k-botao--pequeno", igual && "medicao-botao--igual", className)}
-      data-estado={confirmado ? "confirmado" : undefined}
-      aria-busy={ocupado || undefined} aria-disabled={ocupado || resto["aria-disabled"] || undefined}
-      onClick={ev => { if (ocupado || resto["aria-disabled"] === true || resto["aria-disabled"] === "true") { ev.preventDefault(); return; } onClick?.(ev); }}>
+      style={ocupado ? { ...resto.style, minWidth: largura } : resto.style}
+      aria-busy={ocupado || undefined} aria-disabled={ocupado || cedo || resto["aria-disabled"] || undefined}
+      onClick={ev => {
+        if (ocupado || ev.detail > 1 || cedo || resto["aria-disabled"] === true || resto["aria-disabled"] === "true") { ev.preventDefault(); return; }
+        setLargura(getComputedStyle(ev.currentTarget).width);
+        onClick?.(ev);
+      }}>
       {ocupado ? <><Girador />{gerundio ?? children}</>
-        : confirmado ? <><IconeKit nome="visto" className="k-botao__visto" /><span className="k-botao__feito">{confirmacao!.texto}</span></>
         : <>{icone && <IconeKit nome={icone} />}{children}</>}
     </button>
   );
-  if (!confirmacao) return botao;
-  // a regiao viva existe antes do feito (o leitor de tela so' anuncia a mudanca de uma regiao que ja' estava la')
-  return <>{botao}<span className="k-so-leitor" role="status">{confirmado ? confirmacao.anuncio : ""}</span></>;
 }
 
-/** O link do kit em forma de botao (ato que nao sai da pagina): "Registrar revisão", "Preparar PDF para assinatura". */
-export function BotaoLink({ icone, className, children, ...resto }: { icone?: NomeIconeKit; children: ReactNode } & ButtonHTMLAttributes<HTMLButtonElement>) {
+/** O link do kit em forma de botao (ato que nao sai da pagina): "Registrar revisão", "Preparar PDF para assinatura".
+ *  O segundo clique de um duplo nao age, como no `Botao`: cairia no link que subiu para o lugar do botao clicado.
+ *  `ocupado` e `gerundio` como no `Botao`, com a largura do clique; o gerundio que nao cabe nela fica para o leitor de tela, e so' o
+ *  girador aparece. */
+export function BotaoLink({ icone, ocupado, gerundio, className, children, onClick, ...resto }: {
+  icone?: NomeIconeKit; ocupado?: boolean; gerundio?: string; children: ReactNode;
+} & ButtonHTMLAttributes<HTMLButtonElement>) {
+  const link = useRef<HTMLButtonElement>(null);
+  const [largura, setLargura] = useState<string>(), [soGira, setSoGira] = useState(false);
+  useLayoutEffect(() => {
+    if (!ocupado) setSoGira(false);
+    else if (largura && link.current!.offsetWidth > Math.ceil(parseFloat(largura))) setSoGira(true);
+  }, [ocupado, gerundio, largura]);
+  const parado = ocupado || resto["aria-disabled"] === true || resto["aria-disabled"] === "true";
   return (
-    <button type="button" {...resto} className={cx("k-link", icone && "k-link--icone", className)}>
-      {icone && <IconeKit nome={icone} />}{children}
+    <button type="button" {...resto} ref={link} className={cx("k-link", icone && "k-link--icone", className)}
+      style={ocupado ? { ...resto.style, minWidth: largura } : resto.style}
+      aria-busy={ocupado || undefined} aria-disabled={parado || undefined}
+      onClick={ev => {
+        if (parado || ev.detail > 1) { ev.preventDefault(); return; }
+        setLargura(getComputedStyle(ev.currentTarget).width);
+        onClick?.(ev);
+      }}>
+      {ocupado ? <><Girador className={icone ? undefined : "k-icone--16"} />{soGira ? <span className="k-so-leitor">{gerundio ?? children}</span> : gerundio ?? children}</>
+        : <>{icone && <IconeKit nome={icone} />}{children}</>}
     </button>
   );
 }
 
 /** A mensagem de erro do campo (.k-campo__mensagem), com o icone. */
-export function MensagemCampo({ id, children }: { id?: string; children: ReactNode }) {
-  return <p className="k-campo__mensagem" id={id}><IconeKit nome="erro" className="k-icone--14" />{children}</p>;
+export function MensagemCampo({ id, tom = "erro", children }: { id?: string; tom?: "erro" | "alerta"; children: ReactNode }) {
+  return <p className="k-campo__mensagem" id={id}><IconeKit nome={tom} className="k-icone--14" />{children}</p>;
 }
 
 /** O campo do kit (.k-campo): rotulo ligado ao controle (`id`), o asterisco do obrigatorio, o selo "Lido da capa"
- *  (`lido`, data-estado="certo"), a ajuda ou o erro (data-estado="erro"). `tipo="lista"` envolve o <select> com a seta;
+ *  (`lido`, data-estado="certo"), a ajuda, o erro (data-estado="erro") ou o aviso que nao impede (data-estado="aviso"). `tipo="lista"` envolve o <select> com a seta;
  *  `largo` ocupa a linha toda da grade. O controle (input, select, textarea) vem como filho, com a classe k-campo__entrada. */
-export function Campo({ rotulo, id, obrigatorio, ajuda, erro, lido, largo, tipo, className, children }: {
-  rotulo: ReactNode; id?: string; obrigatorio?: boolean; ajuda?: ReactNode; erro?: ReactNode; lido?: boolean; largo?: boolean;
+export function Campo({ rotulo, id, obrigatorio, ajuda, erro, aviso, lido, largo, tipo, className, children }: {
+  rotulo: ReactNode; id?: string; obrigatorio?: boolean; ajuda?: ReactNode; erro?: ReactNode; aviso?: ReactNode; lido?: boolean; largo?: boolean;
   tipo?: "lista" | "area"; className?: string; children: ReactNode;
 }) {
-  const estado = erro ? "erro" : lido ? "certo" : undefined;
+  const estado = erro ? "erro" : aviso ? "aviso" : lido ? "certo" : undefined;
   return (
     <div className={cx("k-campo", tipo && `k-campo--${tipo}`, largo && "k-form__largo", className)} data-estado={estado}>
       <label className="k-campo__rotulo" htmlFor={id}>
@@ -86,7 +92,7 @@ export function Campo({ rotulo, id, obrigatorio, ajuda, erro, lido, largo, tipo,
         {lido && <> <Selo tom="bom" pequeno>Lido da capa</Selo></>}
       </label>
       {tipo === "lista" ? <div className="k-campo__controle">{children}<IconeKit nome="baixo" className="k-campo__icone" /></div> : children}
-      {erro ? <MensagemCampo id={id ? `${id}-erro` : undefined}>{erro}</MensagemCampo> : ajuda ? <p className="k-campo__ajuda">{ajuda}</p> : null}
+      {erro ? <MensagemCampo id={id ? `${id}-erro` : undefined}>{erro}</MensagemCampo> : aviso ? <MensagemCampo tom="alerta">{aviso}</MensagemCampo> : ajuda ? <p className="k-campo__ajuda">{ajuda}</p> : null}
     </div>
   );
 }
@@ -95,8 +101,9 @@ export function Campo({ rotulo, id, obrigatorio, ajuda, erro, lido, largo, tipo,
 export function CampoRotulo({ rotulo, obrigatorio, largo, erro, children }: {
   rotulo: ReactNode; obrigatorio?: boolean; largo?: boolean; erro?: ReactNode; children: ReactNode;
 }) {
+  const campo = useFocoNaCaixa<HTMLDivElement>();       // a area de soltar que vira o arquivo escolhido (e a volta)
   return (
-    <div className={cx("k-campo", largo && "k-form__largo")} data-estado={erro ? "erro" : undefined}>
+    <div ref={campo} className={cx("k-campo", largo && "k-form__largo")} data-estado={erro ? "erro" : undefined}>
       <span className="k-campo__rotulo">{rotulo}{obrigatorio && <> <span className="k-campo__obrigatorio" aria-hidden="true">*</span></>}</span>
       {children}
       {erro && <MensagemCampo>{erro}</MensagemCampo>}
@@ -113,7 +120,11 @@ export function Soltar({ texto, sub, linha, forte, erro, aceitar, varios, aoEsco
 }) {
   const entrada = useRef<HTMLInputElement>(null);
   const [passando, setPassando] = useState(false);
-  const receber = (lista: FileList | null) => { const a = lista ? Array.from(lista) : []; if (a.length && aoEscolher && !desligado) aoEscolher(varios ? a : a.slice(0, 1)); };
+  const receber = (lista: FileList | null) => {
+    const a = lista ? Array.from(lista) : [];
+    // dentro da trava (.k-form__trava) o navegador desliga o botao e o campo, mas nao o arquivo solto na caixa
+    if (a.length && aoEscolher && !desligado && !entrada.current?.matches(":disabled")) aoEscolher(varios ? a : a.slice(0, 1));
+  };
   const estado = [forte || passando ? "passar" : "", erro ? "erro" : ""].filter(Boolean).join(" ") || undefined;
   const pede = (
     <span className="k-soltar__pede">
@@ -159,10 +170,11 @@ export function Arquivo({ tipo = "pdf", nome, detalhe, acoes, estado }: {
   );
 }
 
-/** O X que tira um arquivo anexado. */
+/** O X que tira um arquivo anexado. O segundo clique de um clique duplo nao age: o X do arquivo seguinte ja' subiu para o lugar. */
 export function Tirar({ rotulo, aoTirar, desligado }: { rotulo: string; aoTirar: () => void; desligado?: boolean }) {
   return (
-    <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={rotulo} disabled={desligado} onClick={aoTirar}>
+    <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={rotulo}
+      aria-disabled={desligado || undefined} onClick={ev => { if (!desligado && ev.detail <= 1) aoTirar(); }}>
       <IconeKit nome="x" />
     </button>
   );
@@ -288,8 +300,9 @@ export function EsperaLeitura({ texto, sub }: { texto: string; sub?: ReactNode }
 
 /** Uma linha da lista compacta (.k-lista__item): icone, titulo, apoio, valor e o ato. */
 export function LinhaLista({ icone, titulo, apoio, valor, acao }: { icone: NomeIconeKit; titulo: ReactNode; apoio?: ReactNode; valor?: ReactNode; acao?: ReactNode }) {
+  const linha = useFocoNaCaixa<HTMLLIElement>();       // o "Anexar" que vira "Remover": o foco fica na linha do arquivo
   return (
-    <li className="k-lista__item">
+    <li className="k-lista__item" ref={linha}>
       <span className="k-lista__icone"><IconeKit nome={icone} /></span>
       <span className="k-lista__textos"><span className="k-lista__titulo">{titulo}</span>{apoio && <span className="k-lista__apoio">{apoio}</span>}</span>
       {valor && <span className="k-num">{valor}</span>}
@@ -319,21 +332,11 @@ export function TotalVivo({ pedido, aprovado, diferenca, negativa, rotuloPedido 
 /** O traco do valor que falta. */
 export const Traco = () => <span className="k-vazio-valor">—</span>;
 
-/** A confirmacao no alto do passo depois de um ato (o Success Alert do kit, numa linha). */
-export function Confirmacao({ children }: { children: ReactNode }) {
+/** A recusa do servidor dentro do formulario, perto do botao, sem perder o digitado. O que ja' tinha entrado vai em alerta. */
+export function Recusa({ children, tom = tomDaRecusa(children) }: { tom?: "ruim" | "alerta"; children: ReactNode }) {
   return (
-    <div className="k-aviso k-aviso--bom k-aviso--linha" role="status">
-      <IconeKit nome="feito" className="k-aviso__icone" />
-      <p className="k-aviso__texto">{children}</p>
-    </div>
-  );
-}
-
-/** A recusa do servidor dentro do formulario, perto do botao, sem perder o digitado. */
-export function Recusa({ children }: { children: ReactNode }) {
-  return (
-    <div className="k-aviso k-aviso--ruim" role="alert">
-      <IconeKit nome="octo" className="k-aviso__icone" />
+    <div className={`k-aviso k-aviso--${tom}`} role="alert">
+      <IconeKit nome={tom === "ruim" ? "octo" : "alerta"} className="k-aviso__icone" />
       <p className="k-aviso__texto">{children}</p>
     </div>
   );

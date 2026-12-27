@@ -144,6 +144,13 @@ def tipo_no_texto(texto: str) -> str | None:
     return next((t for t, rx in _ASSINATURAS if rx.search(p)), None)
 
 
+def outras_no_texto(texto: str, tipo: str) -> list[str]:
+    """As certidoes que o PDF traz alem da que se leu, pelo rotulo: ele junta mais de uma, e as datas achadas podem ser as da
+    outra. A de Varzea Grande e a de Cuiaba nao contam uma pela outra (o endereco da empresa cita a prefeitura vizinha)."""
+    p = plano(texto)
+    return [ROTULO[t] for t, rx in _ASSINATURAS if t != tipo and rx.search(p) and not {t, tipo} <= {"municipal", "municipal_vg"}]
+
+
 def data_no_texto(texto: str, iso: str) -> bool:
     """A data (AAAA-MM-DD) aparece no texto? Confere a data que a pessoa trocou contra o PDF de texto legivel
     (ADR 0002). Aceita o que o extrator e os emissores produzem: barra, ponto ou hifen como separador, com espacos em

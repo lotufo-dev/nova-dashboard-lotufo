@@ -54,13 +54,35 @@ garante nada. Por isso a mensagem do registro leva também um prazo no relógio 
 registro, 5 s antes dos 60 do servidor): nele o Desfazer sai, mesmo com a contagem parada, e quem volta à aba depois
 do prazo não clica para receber recusa. Pela tela, ninguém desfaz depois de 55 s.
 
-O desfazer da planilha/carta manda de volta o id do evento do envio que o registro devolveu
-(`envio_auditoria_id`): se outra pessoa registrou outro envio da mesma medição no meio, o servidor recusa (409) em vez
-de desfazer o envio dela. A evidência `.eml` que o registro gravou sai junto (a linha; o arquivo, só se nenhuma outra
+O desfazer da planilha/carta e o do espelho mandam de volta o id do evento do envio que o registro devolveu
+(`envio_auditoria_id`): se outra pessoa registrou outro envio da mesma medição (ou do mesmo espelho) no meio, o servidor
+recusa (409) em vez de desfazer o envio dela. A evidência `.eml` que o registro gravou sai junto (a linha; o arquivo, só se nenhuma outra
 linha o cita).
 
 O desfazer só vale para quem registrou (ou o administrador) e só se nada aconteceu depois do registro (403 de outra
 pessoa; 409 do prazo vencido ou do que já seguiu). Ele é um evento novo na auditoria com o antes completo: nada se
-apaga da auditoria. A falha do desfazer aparece no passo, nunca na mensagem flutuante, que já foi embora.
+apaga da auditoria.
+
+A falha do desfazer aparece no passo, e não na mensagem flutuante, enquanto o passo (ou a página dele) está na tela. Se a
+pessoa já foi para outra página, ela aparece numa mensagem no canto, que diz de qual obra e medição (ou de qual anexo e
+ofício) se trata e fica até ser fechada: o silêncio seria entendido como feito (26/12/2026). O mesmo com uma janela aberta
+por cima do passo: no alto da página a falha ficaria atrás dela e sumiria quando a janela fechasse.
+
+O clique já diz "Desfazendo…" no canto, até a resposta chegar.
+
+O desfazer aceito com o passo já fechado só faz a página daquela medição ler de novo, sem apagar o que se digita nela. A
+página de outra medição fica como está: a pessoa pode estar preenchendo a medição certa (26/12/2026).
+
+Se foi a rede que falhou (o servidor não respondeu), a tela confere se ele chegou a desfazer. Se não chegou, o recado
+oferece "Tentar novamente" até os 55 s do registro. Se a conferência também falhar, a tela não nega: diz que não dá para
+saber, e o "Tentar novamente" segue valendo depois do prazo, quando só confere. A recusa que vem depois de um pedido sem
+resposta também se confere antes de aparecer ("já foi desfeito" é o desfazer que deu certo). A recusa do servidor não tem
+segunda chance (26/12/2026).
+
+**O registro que encerrou um envio retido não se desfaz** (26/12/2026). Quando o sistema não sabe se o e-mail dele saiu e
+a pessoa o acha nos Enviados, o registro por fora encerra a reserva; desfeito, o envio reabriria sem trava e o e-mail
+poderia sair outra vez. O mesmo vale para o espelho cujo registro já levou a medição à nota emitida. Como o desfazer seria
+sempre recusado, a resposta do registro diz se ele cabe (`desfaz`) e a mensagem sai sem o botão; antes de gravar, a tela
+avisa que o registro encerra o envio retido e não se desfaz.
 
 A nota registrada por fora ainda não tem desfazer (falta a rota): está no `docs/backlog.md`.

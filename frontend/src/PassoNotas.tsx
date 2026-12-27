@@ -1,22 +1,26 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { Baixar } from "./arquivosKit";
 import { brl } from "./formato";
 import { FrcConsorcio, type SituacaoFrc } from "./Frc";
+import { useApareceJunto } from "./leituraJunta";
+import type { AoMudar } from "./MedicaoAtos";
 import type { Medicao } from "./Medicoes";
 import { Notas, type ContagemNotas } from "./Notas";
-import { Selo } from "./pecasKit";
+import { Carregando, Falha, Selo } from "./pecasKit";
 import { diaMes } from "./Passos";
 import { Arquivo, Bloco, CabecaBloco, EsperaLeitura, FeitoEm } from "./medicaoKit";
-import { doFaturamento, EVENTO_RESPOSTAS_LIDAS, type NotaDaResposta, type RespostaOrgao } from "./respostasOrgao";
+import { doFaturamento, type NotaDaResposta } from "./respostasOrgao";
 import { fmtDataPura, fmtHora } from "./tempo";
-import { CorpoResposta } from "./CorpoResposta";
+import { useMostradas, useRespostas } from "./useRespostas";
+import { AvisoDoServidorDeEmail, CorpoResposta } from "./CorpoResposta";
 
 // O passo 4 da pagina da medicao (Notas), no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js pNotas e
 // pNotasConsorcio): o corpo que a pagina poe no painel do passo aberto, no lugar do bloco antigo (Notas + FRC por metade).
 // "Notas fiscais" com o selo "n de N" somado nas metades; uma tabela por metade (a execucao e o reajuste da mesma
 // competencia, issue #188) e, abaixo das duas, UMA area de envio (issue #1072, pedido do dono de 16/12/2026): o
 // servidor le cada PDF e o vincula a' metade a que pertence (`notas.destino_no_par`); em consorcio, a "Fatura do
-// consórcio" da metade. A diretoria so' le: "Responsável: faturamento" e as tabelas.
+// consórcio" da metade. A diretoria so' le: "Responsável: faturamento" (ou Lotufo, quando a vez e' dela) e
+// as tabelas.
 
 /** Espelho sem nota ha' tantos dias uteis no passo: a area de soltar chama a atencao (pedidos comuns de 03/12/2026). */
 export const DIAS_PARA_CHAMAR_ATENCAO = 7;
@@ -36,8 +40,10 @@ export type PropsPassoNotas = {
   versaoNotas: number;
   /** muda quando as notas mudam: a FRC rele */
   versaoFrc: number;
-  aoMudarNotas: () => void;
-  aoMudarFrc: () => void;
+  aoMudarNotas: AoMudar;
+  aoMudarFrc: AoMudar;
+  /** a recusa do servidor: a pagina se rele, porque outra pessoa pode ter agido antes */
+  aoRecusar?: (e: unknown) => void;
   /** passo feito: o "Feito em …" no alto e a area de soltar so' quando ainda falta nota */
   feito?: boolean;
   feitoEm?: string | null;
@@ -45,6 +51,8 @@ export type PropsPassoNotas = {
   aoIrAtual?: () => void;
   /** dias uteis da medicao no passo (/api/medicoes/andamento, `parada.dias_uteis`) */
   diasParado?: number | null;
+  /** a vez e' da Lotufo (`com_quem` da mesma leitura): a nota chegou e espera o "Validar", ou o orgao fez um pedido */
+  comALotufo?: boolean;
 };
 
 /** #996: a nota que um PDF da resposta virou (numero, emissao, valor) ou o motivo de nao ter virado. */
@@ -57,38 +65,33 @@ function detalheDaNota(n: NotaDaResposta): string {
 }
 
 /** #996: a resposta do faturamento ao e-mail do espelho, com a nota que ela trouxe; a conferencia com o espelho fica na
- *  tabela das notas, logo abaixo. Relida quando a leitura das respostas registra resposta nova. */
-export function RespostasDoFaturamento({ medicaoId, aoChegar }: { medicaoId: number; aoChegar?: () => void }) {
-  const [respostas, setRespostas] = useState<RespostaOrgao[]>([]);
-  const chegou = useRef(aoChegar);
-  useEffect(() => { chegou.current = aoChegar; }, [aoChegar]);
-  useEffect(() => {
-    let vivo = true;
-    let primeira = true;
-    const ler = () => api<RespostaOrgao[]>(`/api/medicoes/${medicaoId}/respostas-orgao`)
-      .then(r => {
-        if (!vivo) return;
-        setRespostas(Array.isArray(r) ? r.filter(doFaturamento) : []);
-        if (!primeira) chegou.current?.();
-        primeira = false;
-      }).catch(() => {});
-    ler();
-    window.addEventListener(EVENTO_RESPOSTAS_LIDAS, ler);
-    return () => { vivo = false; window.removeEventListener(EVENTO_RESPOSTAS_LIDAS, ler); };
-  }, [medicaoId]);
-  if (respostas.length === 0) return null;
+ *  tabela das notas, logo abaixo. Relida quando a leitura das respostas registra resposta nova. `aoLer`: a primeira leitura
+ *  voltou (ou falhou), e ja' se sabe se o bloco existe. */
+export function RespostasDoFaturamento({ medicaoIds, aoChegar, aoLer }: {
+  /** as duas metades do par: o espelho so' do reajuste tem a resposta dele */
+  medicaoIds: number[]; aoChegar?: () => void; aoLer?: () => void;
+}) {
+  const { respostas, leu, falhou, tentando, tentar } = useRespostas(medicaoIds, doFaturamento, aoChegar);
+  const avisar = useRef(aoLer);
+  useEffect(() => { avisar.current = aoLer; }, [aoLer]);
+  useEffect(() => { if (leu) avisar.current?.(); }, [leu]);
+  const caixa = useRef<HTMLDivElement>(null);
+  useMostradas(caixa, respostas);
+  if (respostas.length === 0 && !falhou) return null;
   return (
-    <Bloco titulo="Resposta do faturamento">
-      <ol className="k-pilha k-pilha--3" aria-label="Resposta do faturamento">
+    <div ref={caixa}><Bloco titulo="Resposta do faturamento">
+      {falhou && <Falha aoTentar={tentar} tentando={tentando}>Não foi possível ler a resposta do faturamento.</Falha>}
+      {respostas.length > 0 && <ol className="k-pilha k-pilha--3" aria-label="Resposta do faturamento">
         {respostas.map(r => (
           <li key={r.id}>
             <article className="k-cartao k-mensagem">
-              <div className="k-mensagem__cabeca">
+              <div className="k-mensagem__cabeca" data-resposta={r.trecho ? undefined : r.id}>
                 <span className="k-mensagem__remetente">{r.remetente_nome || r.remetente}
-                  <span className="k-mensagem__endereco">resposta ao espelho</span></span>
+                  <span className="k-mensagem__endereco">{r.aviso_automatico ? "E-mail do espelho" : "resposta ao espelho"}</span></span>
                 <time className="k-mensagem__data" dateTime={r.recebida_em}>{diaMes(r.recebida_em)} {fmtHora(r.recebida_em)}</time>
               </div>
-              {r.trecho && <CorpoResposta texto={r.trecho} />}
+              {r.trecho && <div data-resposta={r.id}><CorpoResposta texto={r.trecho} /></div>}
+              {r.aviso_automatico && <AvisoDoServidorDeEmail aviso={r.aviso_automatico} />}
               {r.anexos.length > 0 && (
                 <ul className="k-mensagem__anexos">
                   {r.anexos.map(a => {
@@ -96,7 +99,7 @@ export function RespostasDoFaturamento({ medicaoId, aoChegar }: { medicaoId: num
                     return (
                       <li key={a}>
                         <Arquivo tipo={a.toLowerCase().endsWith(".xlsx") ? "xls" : "pdf"} nome={a} detalhe={n ? detalheDaNota(n) : undefined}
-                          acoes={n?.documento_id ? <a className="k-link" href={`/api/medicoes/${n.medicao_id}/documentos/${n.documento_id}`}>Baixar</a> : undefined} />
+                          acoes={n?.documento_id ? <Baixar href={`/api/medicoes/${n.medicao_id}/documentos/${n.documento_id}`} nome={a}>Baixar</Baixar> : undefined} />
                       </li>
                     );
                   })}
@@ -105,23 +108,23 @@ export function RespostasDoFaturamento({ medicaoId, aoChegar }: { medicaoId: num
             </article>
           </li>
         ))}
-      </ol>
-    </Bloco>
+      </ol>}
+    </Bloco></div>
   );
 }
 
-export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMudarFrc, feito = false, feitoEm, atual, aoIrAtual,
-  diasParado }: PropsPassoNotas) {
+export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMudarFrc, aoRecusar, feito = false, feitoEm, atual, aoIrAtual,
+  diasParado, comALotufo = false }: PropsPassoNotas) {
   const [contagens, setContagens] = useState<Record<number, ContagemNotas>>({});
   const [consorcios, setConsorcios] = useState<Record<number, string>>({});
   const contar = useCallback((id: number, c: ContagemNotas) => setContagens(atual => (
-    atual[id]?.feitas === c.feitas && atual[id]?.total === c.total ? atual : { ...atual, [id]: c })), []);
+    atual[id]?.feitas === c.feitas && atual[id]?.total === c.total && atual[id]?.deNovo === c.deNovo ? atual : { ...atual, [id]: c })), []);
   // a FRC ainda espera nota de consorciada: o passo fecha so' com as notas da Lotufo, e a area de soltar tem de continuar
   const [faltaNaFrc, setFaltaNaFrc] = useState<Record<number, boolean>>({});
   const lerFrc = useCallback((id: number, s: SituacaoFrc) => {
     setConsorcios(atual => {
-      const nome = s.disponivel || s.consorcio ? s.consorcio ?? "consórcio" : "";
-      return (atual[id] ?? "") === nome ? atual : { ...atual, [id]: nome };
+      const nome = s.disponivel || s.consorcio ? s.consorcio ?? "consórcio" : "";     // "": lida, e nao e' consorcio
+      return atual[id] === nome ? atual : { ...atual, [id]: nome };
     });
     const falta = s.disponivel && (s.itens ?? []).some(i => i.situacao === "falta");
     setFaltaNaFrc(atual => ((atual[id] ?? false) === falta ? atual : { ...atual, [id]: falta }));
@@ -135,7 +138,10 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
   const [recarga, setRecarga] = useState(0);
   const dona = [...metades].reverse().find(x => x.podeEditar)?.medicao.id;
   const par = metades.length > 1;
-  const comBalao = dona !== undefined && (!feito || feitas < total || ids.some(id => !!faltaNaFrc[id]));
+  // a resposta do faturamento fica acima das notas, e as tabelas e a fatura acima da area de envio: tudo aparece junto
+  const [respostasLidas, setRespostasLidas] = useState(false);
+  const junto = useApareceJunto(respostasLidas && ids.every(id => !!contagens[id] && consorcios[id] !== undefined));
+  const comBalao = dona !== undefined && (!feito || feitas < total || ids.some(id => !!faltaNaFrc[id] || !!contagens[id]?.deNovo));
   const nomes = Object.fromEntries(metades.map(x => [x.medicao.id, x.rotulo ?? ""]));
   const aoMudarMetade = () => { if (par) setRecarga(v => v + 1); aoMudarNotas(); };
   const leitura = metades.every(x => !x.podeEditar && !x.podeDesfazer && !x.podeEditarFrc);
@@ -147,27 +153,32 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
     return outra ? `Falta validar a nota ${outra.tipo === "reajuste" ? "do reajuste" : outra.tipo === "projeto" ? "do projeto" : "da medição"}.` : undefined;
   };
 
-  return (
-    <div className="k-pilha k-pilha--6" id="notas">
+  // montado desde ja', escondido: as tres leituras do passo saem juntas, e nao uma depois da outra
+  const corpo = (
+    <div className="k-pilha k-pilha--6" hidden={!junto}>
       {feito && feitoEm && <FeitoEm data={feitoEm} atual={atual} aoIrAtual={aoIrAtual} />}
-      {!feito && leitura && <EsperaLeitura texto="Responsável: faturamento" />}
-      {metades[0] && <RespostasDoFaturamento medicaoId={metades[0].medicao.id} aoChegar={aoMudarNotas} />}
+      {!feito && leitura && <EsperaLeitura texto={comALotufo ? "Responsável: Lotufo" : "Responsável: faturamento"} />}
+      {metades.length > 0 && <RespostasDoFaturamento medicaoIds={ids} aoChegar={() => aoMudarNotas({ gravou: false })} aoLer={() => setRespostasLidas(true)} />}
       <CabecaBloco h="h3" titulo="Notas fiscais" sub={consorcio ? "Valores integrais do consórcio" : undefined}
         lado={total > 0 ? <Selo pequeno tom={feitas === total ? "bom" : "alerta"}>{`${feitas} de ${total}`}</Selo> : undefined} />
       {metades.map(x => (
-        <Fragment key={`${x.medicao.id}-${versaoNotas}`}>
-          <Notas medicao={x.medicao} rotulo={x.rotulo} podeEditar={x.podeEditar} podeDesfazer={x.podeDesfazer}
-            aoMudar={aoMudarMetade} comFrc={par ? consorcio : !!consorcios[x.medicao.id]} forte={forte} feito={feito}
+        <Fragment key={x.medicao.id}>
+          {/* uma FRC mudou: a tabela das notas nasce de novo, e as faturas do par releem (o numero sugerido anda). Remontada, a
+              fatura perderia o que mostra */}
+          <Notas key={versaoNotas} medicao={x.medicao} rotulo={x.rotulo} podeEditar={x.podeEditar} podeDesfazer={x.podeDesfazer}
+            aoMudar={aoMudarMetade} aoRecusar={aoRecusar} comFrc={par ? consorcio : !!consorcios[x.medicao.id]} forte={forte} feito={feito}
             faltaNaFrc={!!faltaNaFrc[x.medicao.id]} aoContar={c => contar(x.medicao.id, c)}
             faltaValidar={faltaValidarAlem(x.medicao.id)}
             {...(par ? { soltar: comBalao && x.medicao.id === dona, comBalao, recarga, nomes,
               textoSoltar: "Arraste os PDFs das notas da medição e do reajuste" } : {})} />
-          <FrcConsorcio medicaoId={x.medicao.id} podeEditar={x.podeEditarFrc} versao={versaoFrc} aoMudar={aoMudarFrc}
+          <FrcConsorcio medicaoId={x.medicao.id} podeEditar={x.podeEditarFrc} versao={versaoFrc + versaoNotas} aoMudar={aoMudarFrc}
             aoLer={s => lerFrc(x.medicao.id, s)} semSoltar />
         </Fragment>
       ))}
     </div>
   );
+  // a ancora (#notas) fica fora do bloco escondido: nele, o link direto rolava ate' aqui sem levar o foco do teclado
+  return <div id="notas">{!junto && <div className="medicao-espera"><Carregando rotulo="Carregando as notas…" /></div>}{corpo}</div>;
 }
 
 export default PassoNotas;

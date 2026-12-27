@@ -93,6 +93,11 @@ def estado_no_fluxo(conn, contrato_id: int, tipo: str, etapa: str) -> str:
     return "prevista"
 
 
+class Mudou(ValueError):
+    """O pedido partiu de uma pagina aberta antes: o que a pessoa lia ja' nao e' o que esta' gravado. A rota responde 409, a
+    frase diz o que mudou e a tela se rele."""
+
+
 def nome_medicao(numero, tipo: str) -> str:
     """"Medição 32 de execução" para mensagem de erro."""
     return f"Medição {numero} de {ROTULO_TIPO.get(tipo, tipo)}"
@@ -112,9 +117,9 @@ def conferir_sinal(tipo: str, centavos: int | None) -> None:
 
 def reajuste_da_chave(conn, contrato_id: int, numero: int, competencia: str, tipo_principal: str | None = None):
     """Issue #959 (migracao 124): a medicao de reajuste de nº `numero` que acompanha a principal (`tipo_principal`;
-    sem ele, a execucao e, sem ela, o projeto) na `competencia`. O reajuste e' um por contrato, nº e competencia: com
-    o Projeto e a Execucao em series de nº proprias, o reajuste nº 4 do Projeto de 03/2026 e o da Execucao de 11/2026
-    convivem. Na ordem:
+    sem ele, a que esta' na `competencia` pedida; sem nenhuma nela, a execucao e, sem ela, o projeto) na
+    `competencia`. O reajuste e' um por contrato, nº e competencia: com o Projeto e a Execucao em series de nº
+    proprias, o reajuste nº 4 do Projeto de 03/2026 e o da Execucao de 11/2026 convivem. Na ordem:
     1. o reajuste do nº nessa competencia;
     2. o par de hoje da principal desse nº que o espelho ainda alcanca (antes dele ou nele), na competencia em que ela
        esta': trocar a competencia da planilha/carta ou do espelho e' correcao, e o reajuste vai junto (ou recusa,
@@ -126,6 +131,13 @@ def reajuste_da_chave(conn, contrato_id: int, numero: int, competencia: str, tip
                      (contrato_id, numero, competencia)).fetchone()
     if r is not None:
         return r
+    if tipo_principal is None:
+        # o reajuste que sai depois da principal dele (ela ja' protocolada ou recebida) e' o dela, e nao o da outra
+        # medicao de mesmo nº em outro mes
+        p = conn.execute("SELECT tipo FROM medicoes WHERE contrato_id=? AND numero=? AND tipo<>'reajuste' AND competencia=? "
+                         "AND estado NOT IN ('cancelada', 'desistida') ORDER BY tipo LIMIT 1",
+                         (contrato_id, numero, competencia)).fetchone()
+        tipo_principal = p["tipo"] if p else None
     alcance = (*ESTADOS_ANTES_DO_ESPELHO, *ESTADOS_ESPELHO)
     marcas = ",".join("?" * len(alcance))
     for tipo in (tipo_principal,) if tipo_principal else ("execucao", "projeto"):
@@ -191,7 +203,8 @@ def detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
 
 
 def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
-    r = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    r = conn.execute(f"SELECT m.*, {SQL_APROVADO} AS aprovado_com_sinal_centavos FROM medicoes m WHERE m.id=?",
+                     (medicao_id,)).fetchone()
     if r is None:
         return None
     d = dict(r)
@@ -200,6 +213,7 @@ def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
     from app import capa_smo        # import local: capa_smo importa avisos, que importa documentos e notas
     # issue #286: a capa do SMO do boletim vigente contra o cadastro (o que hoje e' aviso)
     d["capa_divergencias"] = [x["mensagem"] for x in capa_smo.divergencias(conn, medicao_id)]
+    d["capa_outra_obra"] = capa_smo.do_boletim_de_outra_obra(conn, r)      # a frase, ou None
     # Issue #283: `protocolos` e' so' o da nota (o que conta como protocolo nas telas e nos marcos); o nº do SIGA da
     # planilha/carta (etapa 'planilha', migracao 054) vem a' parte
     d["protocolos"] = [dict(p) for p in conn.execute(
@@ -222,6 +236,7 @@ def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
     # issue #755: as notas desta medicao que o RM deixou de devolver; ditas como excluidas, fora de todo total
     d["notas_excluidas_rm"] = sincronizacao_rm.notas_excluidas_da_medicao(conn, medicao_id)
     d["encerrada_por_zero"] = encerrada_por_zero(conn, d)
+    d["pedido_da_planilha"] = pedido_da_planilha(conn, r)      # a tela nao oferece corrigir a' mao o que se recusa
     # Issue #514 (passo Pagamento): quantas notas da Lotufo esperadas ainda nao casaram (as saidas do espelho; sem
     # espelho, 1 enquanto nao houver nota). A cota so' se soma com todas casadas. Import local: notas importa este modulo.
     from app import notas as _notas
@@ -534,11 +549,32 @@ def modelo_do_boletim(conn, contrato_id: int) -> str | None:
     return "mtpar" if familia_do_contrato(conn, contrato_id) in FAMILIAS_PASSO_BOLETIM else None
 
 
+def desconta_na_nota(m) -> bool:
+    """O reajuste de pedido negativo nao tem nota nem boletim proprios: o espelho o abate na nota da medicao (#589)."""
+    return m["tipo"] == "reajuste" and (m["valor_protocolado_centavos"] or 0) < 0
+
+
+REAJUSTE_NEGATIVO_SEM_BOLETIM = ("Reajuste negativo não recebe boletim, porque é descontado na nota da medição. Gere o "
+                                 "espelho com a medição e o reajuste juntos, sem o boletim dele")
+# o pedido foi positivo (indice provisorio) e o orgao aprovou negativo
+APROVADO_NEGATIVO_SEM_BOLETIM = ("Reajuste aprovado com valor negativo não vira boletim, porque é descontado na nota da "
+                                 "medição. Gere o espelho com a medição e o reajuste juntos, digitando o reajuste com o "
+                                 "sinal de menos")
+
+
+def conferir_sinal_do_aprovado(tipo: str, centavos: int) -> None:
+    """O valor digitado com menos nao e' erro de formato: a recusa diz o que fazer com ele."""
+    if centavos < 0:
+        raise ValueError(APROVADO_NEGATIVO_SEM_BOLETIM if tipo == "reajuste" else "O aprovado não aceita valor negativo")
+
+
 def boletim_pendente(conn, m, passos) -> bool:
     """Issue #753: a medicao que tem o passo do boletim sem a planilha/carta enviada (MT-PAR), seguiu sem o boletim e
-    ainda espera a nota, o envio ou o pagamento. O passo nao trava; a pagina da medicao diz a pendencia."""
+    ainda espera a nota, o envio ou o pagamento. O passo nao trava; a pagina da medicao diz a pendencia. O reajuste
+    negativo nao recebe boletim, e por isso nao tem pendencia dele; nem o que o espelho ja' descontou na nota."""
     return (PASSO_BOLETIM in passos and 1 not in passos and m["estado"] in ESTADOS_DEPOIS_DO_BOLETIM
-            and modelo_do_boletim(conn, m["contrato_id"]) is not None and not tem_boletim(conn, m["id"]))
+            and not desconta_na_nota(m) and modelo_do_boletim(conn, m["contrato_id"]) is not None and not tem_boletim(conn, m["id"])
+            and not (m["tipo"] == "reajuste" and absorvida(conn, m["id"])))
 
 
 def diferenca(m) -> int | None:
@@ -554,6 +590,36 @@ def tem_boletim(conn, medicao_id: int) -> bool:
                         (medicao_id,)).fetchone() is not None
 
 
+def inicio_do_periodo(m) -> tuple[str, str]:
+    """(dia ISO, frase) do comeco do que a medicao mede: a nota e a carta dela nao saem antes. A
+    planilha/carta e o boletim de antes dele so' avisam na tela (docs/adr/0002): o registro errado se refaz.
+    O periodo quebrado comeca antes do mes da competencia; vale o que vem primeiro."""
+    return min(d[:10] for d in (m["periodo_inicio"], f"{m['competencia']}-01") if d), "ao início do período da medição"
+
+
+def aviso_antes_do_periodo(m, dia: str | None, rotulo: str) -> str | None:
+    """A frase da data de antes do periodo, para o relatorio da carga e da correcao (quem chama decide se avisa ou recusa);
+    None quando a data esta' certa ou nao veio."""
+    try:
+        if dia is not None:
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(dia), rotulo, desde=inicio_do_periodo(m))
+    except ValueError as e:
+        return str(e)
+    return None
+
+
+def primeiro_envio_da_nota(conn, m) -> tuple[str, str]:
+    """(dia ISO, frase): antes dele a nota da medicao nao podia ter saido. E' a emissao mais antiga entre TODAS as notas
+    que a medicao ja' teve, a cancelada e a desligada inclusive (o envio verdadeiro pode ter sido o da nota depois
+    refeita). Conta do inicio do periodo sem nota nenhuma, com emissao digitada (o dia errado nela barraria o envio
+    verdadeiro) e em consorcio: o orgao recebe e paga a fatura dele, e a nota da empresa pode sair depois (docs/adr/0006)."""
+    emissao, digitada = conn.execute("SELECT MIN(n.emissao), MAX(n.leitura='manual') FROM nf_alocacoes a "
+                                     "JOIN notas_fiscais n ON n.id=a.nota_id WHERE a.medicao_id=?", (m["id"],)).fetchone()
+    if not emissao or digitada or notas_que_o_orgao_paga(conn, m)[0]:
+        return inicio_do_periodo(m)
+    return emissao, "à emissão da nota"
+
+
 def conferir_boletim(conn: sqlite3.Connection, medicao_id: int, dados: dict):
     """Recusas do boletim (ValueError), sem gravar nada: a rota chama ANTES de gravar o PDF, e `registrar_boletim`
     de novo dentro da transacao. Devolve a medicao e o dia do boletim."""
@@ -561,8 +627,7 @@ def conferir_boletim(conn: sqlite3.Connection, medicao_id: int, dados: dict):
         dia = datetime.date.fromisoformat(dados["data"])
     except (TypeError, ValueError):
         raise ValueError("Data do boletim inválida")
-    if dia > tempo.hoje_local():
-        raise ValueError("A data do boletim não pode ser futura")
+    tempo.conferir_data_digitada(dia, "A data do boletim")
     if (dados.get("meio") or None) not in (None, *MEIOS_BOLETIM):
         raise ValueError("Meio do boletim inválido")
     if not (dados.get("numero_orgao") or "").strip():
@@ -573,6 +638,9 @@ def conferir_boletim(conn: sqlite3.Connection, medicao_id: int, dados: dict):
     if m["estado"] in ("cancelada", "desistida"):
         raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} está {rotulo_estado(m['estado'])}: "
                          "não recebe boletim")
+    if desconta_na_nota(m):
+        # o aprovado do boletim nao tem sinal: registrado, o desconto viraria cobranca
+        raise ValueError(REAJUSTE_NEGATIVO_SEM_BOLETIM)
     if m["estado"] == "planilha_gerada" and modelo_do_boletim(conn, m["contrato_id"]) is None:
         # spec §2.1: o boletim vem depois do envio da planilha/carta (pelo sistema ou registrado por fora). Na MT-PAR
         # nao ha' esse envio (#753): o boletim entra na planilha/carta so' gerada
@@ -585,7 +653,8 @@ def conferir_boletim(conn: sqlite3.Connection, medicao_id: int, dados: dict):
                                (medicao_id,)).fetchone()[0] or 0
         if vigente > planilha_envio._ultima_enviada(conn, dict(m)):
             raise ValueError("A planilha/carta tem revisão registrada e não enviada: envie ao protocolo (ou registre o "
-                             "envio por fora) antes do boletim do órgão")
+                             "envio por fora) antes do boletim do órgão. Se ela foi registrada por engano, volte à versão "
+                             "enviada no passo Planilha e carta")
     return m, dia
 
 
@@ -597,7 +666,8 @@ def registrar_boletim(conn: sqlite3.Connection, usuario_id: int, medicao_id: int
     prevista, porque o protocolo nao recebe `boletim_recebido`. Na MT-PAR (#753) a planilha/carta so' gerada tambem
     vai a `boletim_recebido`. O pedido nao muda.
     Issue #625: com a capa do SMO aprovada, o mesmo boletim vai tambem ao par (execucao <-> reajuste de mesmo nº e
-    competencia), na mesma transacao, com o valor dele lido da capa (`par` na resposta)."""
+    competencia), na mesma transacao, com o valor dele lido da capa (`par` na resposta). `outra_obra`: a frase de quando
+    a capa e' de outro contrato, para a confirmacao."""
     meio = dados.get("meio") or None
     numero = (dados.get("numero_orgao") or "").strip() or None
     observacao = (dados.get("observacao") or "").strip() or None
@@ -618,8 +688,11 @@ def registrar_boletim(conn: sqlite3.Connection, usuario_id: int, medicao_id: int
         # issue #1108: aprovada com R$ 0,00 (ela e o par), nao ha' espelho nem nota: a medicao se encerra aqui
         if medicao_id in encerrar_aprovadas_zero(conn, usuario_id, medicao_id, dia.isoformat()):
             novo = "recebida"
+        from app import capa_smo        # import local: capa_smo importa avisos, que importa documentos e notas
+        outra_obra = capa_smo.outra_obra(conn, m["contrato_id"], anexo.get("contrato_da_capa"), capa_smo.DESTE_BOLETIM,
+                                         bool(anexo.get("contrato_por_ocr")))
     return {"id": aid, "estado": novo, "pedido_centavos": pedido, "aprovado_centavos": valor,
-            "diferenca_centavos": None if pedido is None else valor - pedido, "par": par}
+            "diferenca_centavos": None if pedido is None else valor - pedido, "par": par, "outra_obra": outra_obra}
 
 
 def _boletim_repetido(conn, medicao_id: int, valor: int, dia, sha256: str, numero, meio, observacao) -> bool:
@@ -657,7 +730,8 @@ def _gravar_boletim(conn, usuario_id: int, m, dia, valor: int, origem: str, meio
         (m["id"], valor, origem, dia.isoformat(), usuario_id, meio, numero, anexo["arquivo"], anexo["sha256"],
          observacao, m["valor_protocolado_centavos"])).lastrowid
     from app import capa_smo    # issue #286: a capa do SMO lida do PDF, para a conferencia contra o cadastro
-    capa_smo.gravar(conn, aid, m["id"], anexo.get("capa"))
+    if not anexo.get("contrato_da_capa"):       # a de outra obra nao se compara com este cadastro
+        capa_smo.gravar(conn, aid, m["id"], anexo.get("capa"))
     antes = {"estado": atual, "valor_atestado_centavos": m["valor_atestado_centavos"],
              "valor_atestado_origem": m["valor_atestado_origem"], "atestado_em": m["atestado_em"]}
     if reaberta:
@@ -675,6 +749,10 @@ def _gravar_boletim(conn, usuario_id: int, m, dia, valor: int, origem: str, meio
             boletim["diferenca_das_leituras"] = difere
     if anexo.get("contrato_nao_conferido"):
         boletim["contrato_nao_conferido"] = anexo["contrato_nao_conferido"]     # #753: a obra ficou por conferir
+    if anexo.get("contrato_da_capa"):
+        boletim["contrato_da_capa"] = anexo["contrato_da_capa"]     # a capa do SMO e' de outra obra (a pagina diz)
+        if anexo.get("contrato_por_ocr"):
+            boletim["contrato_por_ocr"] = True
     auditoria.registrar(conn, usuario_id, "medicao.valor_atestado", "medicao", m["id"], antes, {
         "estado": novo, "valor_atestado_centavos": valor, "valor_atestado_origem": origem,
         "atestado_em": dia.isoformat(), "boletim": boletim})
@@ -687,10 +765,14 @@ def outra_metade(conn, m):
     medicao principal, a de execucao quando existe; sem ela, a de projeto. Com execucao de mesmo nº e competencia, o
     projeto fica sozinho (`medicao_planilhas.execucao_do_mesmo_numero`). No par com o projeto, o reajuste previsto sem
     pedido (o criado com as planilhas antigas e nunca espelhado) nao e' metade: nao segura o envio do projeto. Com a
-    execucao, ele continua sendo a metade dela."""
+    execucao, ele continua sendo a metade dela. A execucao prevista com baixa nao mediu no mes, nunca tera' nota e nao tem
+    par (como no espelho, `espelhos._reajuste_e_da_execucao`): o reajuste fica com o projeto."""
+    if m["tipo"] == "execucao" and m["estado"] == "prevista" and m["id"] in ids_com_baixa(conn):
+        return None
+
     def ativa(tipo):
         return conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=? AND competencia=? "
-                            "AND estado NOT IN ('cancelada', 'desistida')",
+                            f"AND estado NOT IN ('cancelada', 'desistida') AND NOT (tipo='execucao' AND {SQL_COM_BAIXA})",
                             (m["contrato_id"], m["numero"], tipo, m["competencia"])).fetchone()
 
     def previsto_sem_pedido(r):
@@ -727,6 +809,17 @@ def _numero_no_orgao(x, par) -> int:
     return x["numero_orgao"] or (par["numero_orgao"] if x["tipo"] == "reajuste" else None) or x["numero"]
 
 
+def no_orgao(conn, m) -> dict:
+    """A medicao com o nº que o orgao usa no lugar do nosso, para o que sai da empresa (nota, carta, e-mail e nome dos
+    arquivos): e' o que vai no empenho e no pagamento (docs/decisoes-motores-2026-10-20.md, D6). Dentro do sistema segue o
+    nosso."""
+    par = m["tipo"] == "reajuste" and conn.execute(
+        "SELECT numero_orgao FROM medicoes WHERE contrato_id=? AND numero=? AND competencia=? AND tipo<>'reajuste' "
+        "AND estado NOT IN ('cancelada', 'desistida') ORDER BY tipo LIMIT 1",
+        (m["contrato_id"], m["numero"], m["competencia"])).fetchone()
+    return {**dict(m), "numero": _numero_no_orgao(m, par or {"numero_orgao": None})}
+
+
 def _registrar_no_par(conn, usuario_id: int, m, dia, dados: dict, meio, numero, observacao, anexo: dict) -> dict | None:
     """Issue #625: o PDF do SMO com a capa APROVADA vale tambem para o par de `m`: o mesmo evento (arquivo, sha256,
     data, nº, meio, observacao) com o valor do par lido da capa e origem `aceito` (a leitura e' a que o servidor fez
@@ -743,6 +836,9 @@ def _registrar_no_par(conn, usuario_id: int, m, dia, dados: dict, meio, numero, 
     # qualquer evento de atesto, fica como esta' (boletim antigo registrado de novo nao volta o aprovado dele)
     if conn.execute("SELECT 1 FROM medicao_atestos WHERE medicao_id=? LIMIT 1", (b["id"],)).fetchone():
         return {"motivo": f"{nome} já tem boletim"}
+    if anexo.get("contrato_nao_conferido"):
+        # a capa e' de outra obra (`outra_obra` na resposta diz qual): o valor do reajuste dela nao entra aqui
+        return {"motivo": f"{nome} sem boletim"}
     # a capa de outra medicao nao vira boletim no par (na medicao aberta a leitura ja' avisou); sem o nº lido nao ha'
     # como saber de qual e' (code-review). O nº do orgao e' o de cada medicao; o reajuste sem nº do orgao usa o da
     # execucao do par, que e' onde a planilha/carta o grava (a regra de `capa_smo._somas_ate`; revisor, R2)
@@ -800,9 +896,12 @@ def diferenca_aceita(conn, medicao_id: int) -> dict | None:
     return {**dict(r), "diferenca_centavos": r["aprovado_centavos"] - r["pedido_centavos"]}
 
 
-def aceitar_diferenca(conn: sqlite3.Connection, usuario_id: int, medicao_id: int, justificativa: str | None) -> int:
+def aceitar_diferenca(conn: sqlite3.Connection, usuario_id: int, medicao_id: int, justificativa: str | None,
+                      visto: dict | None = None) -> int:
     """Aceita a diferenca do boletim vigente abaixo do pedido, com justificativa: o aviso "aprovado abaixo do pedido"
-    some para a operacao e a diretoria. Evento append-only (migracao 073) ligado ao boletim vigente."""
+    some para a operacao e a diretoria. Evento append-only (migracao 073) ligado ao boletim vigente. `visto`: o boletim, o
+    aprovado e o pedido que a janela mostrava; se ja' sao outros, o aceite seria de um corte que a pessoa nao leu
+    (`Mudou`)."""
     justificativa = (justificativa or "").strip()
     if len(justificativa) < MIN_JUSTIFICATIVA_DIFERENCA:
         raise ValueError(f"Informe a justificativa (ao menos {MIN_JUSTIFICATIVA_DIFERENCA} caracteres)")
@@ -822,6 +921,12 @@ def aceitar_diferenca(conn: sqlite3.Connection, usuario_id: int, medicao_id: int
         aprovado, pedido = m["valor_atestado_centavos"], m["valor_protocolado_centavos"]
         if pedido is None or aprovado is None:
             raise ValueError("Sem o pedido da medição não há como aceitar a diferença")
+        boletim = conn.execute("SELECT MAX(id) FROM medicao_atestos WHERE medicao_id=? AND arquivo IS NOT NULL",
+                               (medicao_id,)).fetchone()[0]
+        if visto is not None and visto != {"boletim_id": boletim, "aprovado_centavos": aprovado, "pedido_centavos": pedido}:
+            from app.dinheiro import format_brl
+            raise Mudou(f"O boletim desta medição mudou enquanto esta página estava aberta: o aprovado agora é "
+                        f"{format_brl(aprovado)}, para um pedido de {format_brl(pedido)}. Confira a diferença e aceite de novo")
         if conn.execute("SELECT 1 FROM medicao_diferencas_aceitas WHERE atesto_id=? AND pedido_centavos=?",
                         (vigente, pedido)).fetchone():
             raise ValueError("A diferença deste boletim já foi aceita")
@@ -934,6 +1039,8 @@ def edicoes_valor(conn: sqlite3.Connection, medicao_ids: list[int]) -> dict[int,
     from app import resposta_pedido, respostas_orgao     # #1017: o pedido do orgao e como foi atendido
     respostas_orgao.eventos(conn, list(out), out)
     resposta_pedido.eventos(conn, list(out), out)
+    from app import protocolo             # a carta da nota que se descartou
+    protocolo.eventos_descarte(conn, list(out), out)
     from app import espelhos              # issue #798: o envio do espelho registrado como feito por fora
     espelhos.eventos_envio_externo(conn, list(out), out)
     from app import espelho_fora          # issue #1029: o espelho feito fora do sistema
@@ -950,6 +1057,14 @@ def listar(conn: sqlite3.Connection, contrato_id: int) -> list[dict]:
         ids = [r["id"] for r in conn.execute(
             "SELECT id FROM medicoes WHERE contrato_id=? ORDER BY tipo, numero", (contrato_id,))]
         return [detalhe(conn, i) for i in ids]
+
+
+def pedido_da_planilha(conn, m) -> bool:
+    """O pedido e' o da planilha/carta e nao muda a' mao em estado nenhum (`definir_valor`): congelou no envio dela
+    (#289; o do reajuste que foi junto, tambem) ou vem da versao registrada (#284)."""
+    return bool(m["planilha_enviada_em"]) or conn.execute(
+        "SELECT 1 FROM medicao_planilhas WHERE medicao_id=? LIMIT 1", (m["id"],)).fetchone() is not None
+
 
 def definir_valor(conn, usuario_id: int, medicao_id: int, campo: str, centavos: int, origem: str,
                   data: str | None = None) -> None:
@@ -970,6 +1085,8 @@ def definir_valor(conn, usuario_id: int, medicao_id: int, campo: str, centavos: 
         # ja e' barrado pelo congelamento.
         if m["estado"] in ("cancelada", "desistida"):
             raise ValueError(f"Medição em estado final ({m['estado']}) não recebe valores")
+        if data is not None:
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "A data do aprovado")
         # Congelamento barra ALTERACAO do protocolado, nao o primeiro preenchimento: uma
         # medicao protocolada pela deteccao (fase 6) ou registrada sem valor (pendencia
         # "protocolada sem valor" do painel) ainda precisa receber o valor do oficio uma
@@ -984,23 +1101,20 @@ def definir_valor(conn, usuario_id: int, medicao_id: int, campo: str, centavos: 
         if campo == "protocolado" and m["estado"] in ESTADOS_PLANILHA:
             # depois do boletim nem a revisao e' aceita: so' orienta a revisao onde ela existe (gate Sol, rodada 2)
             raise ValueError(PEDIDO_DEPOIS_DO_BOLETIM if m["estado"] == "boletim_recebido" else PEDIDO_POR_REVISAO)
-        # Issue #289 (PR #382): enviada a planilha/carta, o pedido nao muda a mao em estado nenhum (o espelho leva a
-        # medicao a `espelho_gerado`, fora de ESTADOS_PLANILHA)
-        if campo == "protocolado" and m["planilha_enviada_em"]:
-            raise ValueError(PEDIDO_ENVIADO)
-        # Issue #284: o espelho leva a medicao da planilha/carta adiante sem trocar o pedido; dali em diante ele
-        # tambem nao muda a mao (congela no envio da planilha, spec §2.1)
-        if campo == "protocolado" and conn.execute("SELECT 1 FROM medicao_planilhas WHERE medicao_id=? LIMIT 1",
-                                                   (medicao_id,)).fetchone():
-            raise ValueError("O pedido vem da planilha/carta e não se altera à mão")
+        # Issues #289 e #284: nem depois que o espelho leva a medicao adiante, fora de ESTADOS_PLANILHA (spec §2.1)
+        if campo == "protocolado" and pedido_da_planilha(conn, m):
+            raise ValueError(PEDIDO_ENVIADO if m["planilha_enviada_em"] else
+                             "O pedido vem da planilha/carta e não se altera à mão")
         # Issue #284 (gate Sol): com boletim registrado, o aprovado so' muda por boletim novo (com o documento);
         # o atesto digitado ficaria fora da lista de boletins e o espelho sairia por ele
         if campo == "atestado" and (m["encerrada_por_zero"] or tem_boletim(conn, medicao_id)):
             raise ValueError(APROVADO_PELO_BOLETIM)
         # Issue #589: o pedido do reajuste aceita sinal; o aprovado digitado nao (o evento de atesto, migracao 039,
         # guarda so' valor sem sinal)
-        if campo == "atestado" and centavos < 0:
-            raise ValueError("O aprovado não aceita valor negativo")
+        if campo == "atestado":
+            if desconta_na_nota(m):
+                raise ValueError(REAJUSTE_NEGATIVO_SEM_BOLETIM)
+            conferir_sinal_do_aprovado(m["tipo"], centavos)
         conferir_sinal(m["tipo"], centavos)
         if campo == "protocolado":
             # issue #276 (revisor, rodada 2 da PR #580): o pedido nao entra por aqui numa 2a medicao de reajuste da
@@ -1052,10 +1166,29 @@ def _recusar_marco_proprio(conn, m) -> None:
     protocolar so' ele deixaria a execucao contando o valor cheio contra a nota liquida."""
     if m["tipo"] == "reajuste" and absorvida(conn, m["id"]):
         raise ValueError(f"Este reajuste acompanha a execução nº {m['numero']}: faça a ação na execução")
-_ABSORVIDAS = ("SELECT DISTINCT r.id, r.estado FROM espelho_medicoes ex JOIN espelhos e ON e.id=ex.espelho_id "
-               "JOIN medicoes x ON x.id=ex.medicao_id JOIN espelho_medicoes er ON er.espelho_id=e.id "
-               "JOIN medicoes r ON r.id=er.medicao_id WHERE e.situacao='vigente' AND x.tipo='execucao' "
-               "AND r.tipo='reajuste' AND er.valor_com_sinal_centavos < 0")
+_PAR_ABSORVIDO = ("FROM espelho_medicoes ex JOIN espelhos e ON e.id=ex.espelho_id "
+                  "JOIN medicoes x ON x.id=ex.medicao_id JOIN espelho_medicoes er ON er.espelho_id=e.id "
+                  "JOIN medicoes r ON r.id=er.medicao_id WHERE e.situacao='vigente' AND x.tipo='execucao' "
+                  "AND r.tipo='reajuste' AND er.valor_com_sinal_centavos < 0")
+_ABSORVIDAS = f"SELECT DISTINCT r.id, r.estado {_PAR_ABSORVIDO}"
+# O reajuste que desconta vale, em toda conta e tela, o que o espelho vigente da execucao descontou, com o sinal: o orgao pode
+# aprovar negativo um pedido positivo, e isso nao vira boletim (`APROVADO_NEGATIVO_SEM_BOLETIM`). Fora do espelho, o aprovado
+# positivo de um pedido negativo e' o gravado antes de o sinal ser recusado: vale o pedido, como na geracao do espelho
+# (`espelhos._travados`). Com o alias `m` da medicao. A coluna gravada so' serve para corrigi-la, para o aceite da
+# diferenca e para saber se o aprovado mudou depois do espelho (`espelhos.desatualizadas`).
+SQL_APROVADO = ("CASE WHEN m.tipo<>'reajuste' THEN m.valor_atestado_centavos ELSE COALESCE("
+                f"(SELECT er.valor_com_sinal_centavos {_PAR_ABSORVIDO} AND r.id=m.id ORDER BY e.id DESC LIMIT 1), "
+                "CASE WHEN m.valor_protocolado_centavos<0 AND m.valor_atestado_centavos>0 THEN m.valor_protocolado_centavos "
+                "ELSE m.valor_atestado_centavos END) END")
+SQL_VALOR = f"COALESCE({SQL_APROVADO}, m.valor_protocolado_centavos)"        # o aprovado e, sem ele, o pedido
+
+
+def com_o_sinal(r) -> dict:
+    """A linha lida com `{SQL_APROVADO} AS aprovado_com_sinal`, com ele no lugar do aprovado gravado: a leitura das telas
+    que so' mostram e somam."""
+    d = dict(r)
+    d["valor_atestado_centavos"] = d.pop("aprovado_com_sinal")
+    return d
 
 
 def absorvidas(conn, execucao_id: int) -> list[dict]:
@@ -1065,19 +1198,24 @@ def absorvidas(conn, execucao_id: int) -> list[dict]:
 
 def valor_do_par(conn, medicao_id: int, valor: int | None) -> int | None:
     """Issue #589 (revisor da PR #608): o valor que a nota, a fatura, o titulo e a alocacao da execucao cobrem: o
-    dela (`valor`, o aprovado senao o pedido) mais o dos reajustes negativos que o espelho dela absorveu. Fora da
-    execucao que absorveu, o proprio `valor`. Unico ponto da conta: todo lugar que compara a execucao com nota usa
-    este."""
+    dela (`valor`, o aprovado senao o pedido) mais o que o espelho dela descontou dos reajustes que absorveu
+    (`SQL_APROVADO`). Fora da execucao que absorveu, o proprio `valor`. Unico ponto da conta: todo lugar que compara a
+    execucao com nota usa este."""
     if valor is None:
         return None
-    return valor + sum(conn.execute(
-        "SELECT COALESCE(valor_atestado_centavos, valor_protocolado_centavos, 0) FROM medicoes WHERE id=?",
-        (a["id"],)).fetchone()[0] for a in absorvidas(conn, medicao_id))
+    return valor + sum(conn.execute(f"SELECT {SQL_APROVADO} FROM medicoes m WHERE m.id=?", (a["id"],)).fetchone()[0]
+                       for a in absorvidas(conn, medicao_id))
 
 
 def absorvida(conn, medicao_id: int) -> bool:
     """A medicao e' um reajuste negativo absorvido pelo espelho vigente de uma execucao (issue #589)."""
-    return conn.execute(_ABSORVIDAS + " AND r.id=? LIMIT 1", (medicao_id,)).fetchone() is not None
+    return execucao_que_absorveu(conn, medicao_id) is not None
+
+
+def execucao_que_absorveu(conn, medicao_id: int) -> int | None:
+    """A execucao cujo espelho vigente absorveu este reajuste negativo (issue #589); None se nenhum o absorveu."""
+    r = conn.execute(f"SELECT x.id {_PAR_ABSORVIDO} AND r.id=? ORDER BY e.id DESC LIMIT 1", (medicao_id,)).fetchone()
+    return r[0] if r else None
 
 
 def _protocolar_absorvidas(conn, usuario_id: int, execucao_id: int, linha: tuple) -> None:
@@ -1137,6 +1275,9 @@ def registrar_protocolo(conn, usuario_id: int, medicao_id: int, data: str,
                               (medicao_id, data, protocolo_id, protocolo_id)).fetchone()
             if ja is not None:
                 return ja["id"], None
+        if exige_nota:      # a data digitada; nos outros caminhos ela ja' veio conferida ou e' o dia do envio
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "A data do envio",
+                                         desde=primeiro_envio_da_nota(conn, m))
         _recusar_marco_proprio(conn, m)
         if atual in ("cancelada", "desistida", "recebida"):
             raise ValueError(f"Medição em estado final ({atual}) não recebe protocolo")
@@ -1225,10 +1366,70 @@ MOTIVO_RECEBIMENTO_MINIMO = 10
 COLUNA_DATA = {"nota_emitida": "nota_emitida_em", "nf_emitida": "nf_emitida_em", "recebida": "recebida_em"}
 
 
+def notas_que_o_orgao_paga(conn, m) -> tuple[bool, list]:
+    """(a obra e' de consorcio, as notas ativas ligadas a' medicao da coligada do contrato). O orgao paga a nota da entidade
+    do contrato: em consorcio, a fatura dele; a nota que a empresa emite pela cota e' contra o consorcio (docs/adr/0006)."""
+    e = conn.execute("""SELECT e.papel, e.coligada_rm FROM contratos c JOIN entidades e ON e.id=COALESCE(c.entidade_id, 1)
+                        WHERE c.id=?""", (m["contrato_id"],)).fetchone()
+    if e is None:
+        return False, []
+    return e["papel"] == "consorcio", conn.execute(
+        """SELECT n.* FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id WHERE a.medicao_id=?
+           AND a.desfeita_em IS NULL AND n.situacao='ativa' AND n.coligada=? ORDER BY n.id""",
+        (m["id"], e["coligada_rm"])).fetchall()
+
+
+def emissao_da_nota_paga(conn, m) -> tuple[bool, str | None]:
+    """(a obra e' de consorcio, a emissao de hoje da nota ligada que o orgao paga; com mais de uma, a mais nova)."""
+    consorcio, pagas = notas_que_o_orgao_paga(conn, m)
+    return consorcio, max((n["emissao"] for n in pagas if n["emissao"]), default=None)
+
+
+def limite_do_recebimento(conn, m) -> tuple[str, str]:
+    """(dia ISO, frase): antes dele o recebimento registrado a' mao nao pode ter sido (docs/adr/0006). Vale a nota LIGADA, e nao a
+    da cancelada que ela refez, tambem na medicao da carga, sem a data da nota guardada. Sem ela (em consorcio, sem a fatura
+    dele), o de `primeiro_envio_da_nota`."""
+    paga = emissao_da_nota_paga(conn, m)[1]
+    return (paga, "à emissão da nota") if paga else primeiro_envio_da_nota(conn, m)
+
+
+def nota_depois_do_pagamento(conn, m, data: str) -> tuple[str, str] | None:
+    """A emissao que barra o recebimento em `data` (o pagamento nao vem antes da nota que ele paga): (emissao, "NF" ou
+    "nota"), ou None. A comparacao e' com a emissao de hoje das notas que o orgao paga, e nao com o marco gravado na
+    medicao: em consorcio o marco e' o da nota da empresa, que pode sair depois de o orgao pagar a fatura (docs/adr/0006);
+    a nota cancelada e refeita deixa nele a emissao da antiga, e o RM pode ter corrigido a data da nota. Consorcio sem a
+    fatura ligada nao tem com o que comparar; obra propria sem nota ligada fica com o marco."""
+    marco, nome = (m["nf_emitida_em"], "NF") if m["nf_emitida_em"] else (m["nota_emitida_em"], "nota")
+    if not marco:
+        return None
+    consorcio, paga = emissao_da_nota_paga(conn, m)
+    if paga is None and consorcio:
+        return None
+    marco = paga or marco
+    return (marco, nome) if data < marco else None
+
+
+def _quem_encerrou(conn, medicao_id: int, estado: str) -> str:
+    """", por Fulano, em 26/12/2026 às 13:29": quem levou a medicao a este estado, pela auditoria; vazio sem o registro."""
+    r = conn.execute("SELECT a.criado_em, a.usuario_id, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
+                     "WHERE a.entidade='medicao' AND a.entidade_id=? AND a.acao='medicao.estado' "
+                     "AND json_extract(a.depois, '$.estado')=? ORDER BY a.id DESC LIMIT 1", (str(medicao_id), estado)).fetchone()
+    if r is None:
+        return ""
+    em = tempo.para_local(datetime.datetime.fromisoformat(r["criado_em"]))
+    quem = f"por {r['nome']}" if r["nome"] else "pela baixa no RM" if estado == "recebida" else "pelo sistema"
+    return f", {quem}, em {em:%d/%m/%Y às %H:%M}"
+
+
+_NAO_MAIS = {"recebida": "não pode mais ser recebida", "cancelada": "não pode mais ser cancelada",
+             "desistida": "não aceita mais a desistência"}
+
+
 def mudar_estado(conn, usuario_id: int, medicao_id: int, novo: str, motivo: str | None,
-                 data: str | None = None, origem: str | None = None) -> None:
+                 data: str | None = None, origem: str | None = None, estado_visto: str | None = None) -> None:
     """`origem` (issue #203): quem o servidor sabe que fez a transicao ("manual" pela rota de estado, "corte" pelo
-    comando do corte), gravada na auditoria; quem digita o motivo nao a controla."""
+    comando do corte), gravada na auditoria; quem digita o motivo nao a controla. `estado_visto`: o estado que a tela
+    mostrava a quem encerra; se ja' e' outro, a janela nao disse o que devia (a nota que foi ao orgao, por exemplo)."""
     if data is not None and novo not in COLUNA_DATA:
         raise ValueError(f"O estado {novo} não tem data de marco (só nota emitida, lançada no RM e recebida)")
     with db.mutacao(conn):
@@ -1237,11 +1438,23 @@ def mudar_estado(conn, usuario_id: int, medicao_id: int, novo: str, motivo: str 
         motivo_antes = m["motivo_represamento"]
         if origem != ACOMPANHA_A_EXECUCAO:
             _recusar_marco_proprio(conn, m)
+        if atual in _NAO_MAIS and novo in _NAO_MAIS:
+            # quem chega depois do colega (ou da baixa do RM) le quem ja' encerrou a medicao, e nao os codigos dos estados
+            raise ValueError(f"Esta medição já está {rotulo_estado(atual)}{_quem_encerrou(conn, medicao_id, atual)}"
+                        + ("" if atual == novo else f": {_NAO_MAIS[novo]}"))
         if novo not in alcancaveis(conn, m):
             dica = ""
             if atual == "prevista" and novo == "protocolada":
                 dica = " (protocolar é pelo registro de protocolo, que congela o valor)"
             raise ValueError(f"Transição inválida: {atual} → {novo}{dica}")
+        if estado_visto is not None and estado_visto != atual:
+            raise Mudou(f"Esta medição mudou enquanto a página estava aberta: agora está {rotulo_estado(atual)}"
+                        f"{', com a nota já enviada ao órgão' if atual in ESTADOS_DE_NOVO_PROTOCOLO else ''}. "
+                        "Confira a página e, se ainda for o caso, repita")
+        if novo in ("cancelada", "desistida"):
+            from app import envio_reserva   # import local, como em conferir_espelho_da_planilha
+            envio_reserva.recusar_medicao_em_envio(
+                conn, medicao_id, "cancelar a medição" if novo == "cancelada" else "registrar a desistência")
         # COALESCE: motivo=None PRESERVA o motivo anterior em vez de apaga-lo (uma transicao
         # sem motivo novo nao e' um pedido de esquecer o antigo).
         # `AND estado=?`: a transicao so vale a partir do estado que foi validado. Se outro
@@ -1256,10 +1469,10 @@ def mudar_estado(conn, usuario_id: int, medicao_id: int, novo: str, motivo: str 
                 ultimo = max((p["data"] for p in m["protocolos"]), default=None)
                 if ultimo and data < ultimo:
                     raise ValueError(f"Data da NF ({data}) anterior ao último protocolo ({ultimo})")
-            elif novo == "recebida" and m["nf_emitida_em"] and data < m["nf_emitida_em"]:
-                raise ValueError(f"Data da baixa ({data}) anterior à emissão da NF ({m['nf_emitida_em']})")
-            elif novo == "recebida" and m["nota_emitida_em"] and data < m["nota_emitida_em"]:
-                raise ValueError(f"Data da baixa ({data}) anterior à emissão da nota ({m['nota_emitida_em']})")
+            elif novo == "recebida" and origem != ACOMPANHA_A_EXECUCAO:      # o absorvido leva a data ja' conferida
+                barra = nota_depois_do_pagamento(conn, m, data)
+                if barra is not None:
+                    raise ValueError(f"Data da baixa ({data}) anterior à emissão da {barra[1]} ({barra[0]})")
             # `nota_emitida` nao tem checagem de ordem: a nota vem ANTES do protocolo (spec §2).
         extra_sql = f", {col_data}=?" if col_data else ""
         extra_par = [data] if col_data else []
@@ -1320,7 +1533,8 @@ def alcancaveis(conn, m) -> set[str]:
 # espelho (`espelhos._calcular` recusa "todos os valores estão zerados"), nota, protocolo nem pagamento: ela se
 # encerra como `recebida` no dia do boletim, com o motivo abaixo e a origem na auditoria. Antes ficava em Espelhos
 # para sempre. O par (execucao <-> reajuste de mesmo nº e competencia) sai no mesmo espelho: so' se encerram juntas,
-# quando a outra metade tambem nao tem valor (aprovado zero, ou sem boletim e sem pedido).
+# quando a outra metade tambem nao tem valor (aprovado zero, ou sem boletim e sem pedido). O reajuste negativo nao segura a
+# medicao zerada: ele desconta na nota dela, que nao vai existir, e continua previsto.
 MOTIVO_APROVADA_ZERO = "Aprovada com R$ 0,00 no boletim: sem espelho, nota nem pagamento"
 ORIGEM_APROVADA_ZERO = "aprovada com R$ 0,00"
 
@@ -1336,7 +1550,7 @@ def aprovada_zero(conn, m) -> bool:
     if m["estado"] != "boletim_recebido" or m["valor_atestado_centavos"] != 0 or not _sem_cobranca(conn, m):
         return False
     outra = outra_metade(conn, m)
-    return outra is None or (_sem_valor(outra) and _sem_cobranca(conn, outra))
+    return outra is None or ((_sem_valor(outra) or desconta_na_nota(outra)) and _sem_cobranca(conn, outra))
 
 
 def encerrada_por_zero(conn, m) -> bool:
@@ -1396,10 +1610,14 @@ def conferir_espelho_da_planilha(conn, ja: dict, numero: int, tipo: str, compete
             and conn.execute("SELECT 1 FROM medicao_planilhas WHERE medicao_id=? LIMIT 1", (ja["id"],)).fetchone() is None):
         return
     # uma versao saindo pelo sistema (reserva ativa) segura o espelho: o e-mail ainda vai registrar o envio dela
-    if conn.execute("SELECT 1 FROM medicao_planilha_envios WHERE medicao_id=? AND envio_id IS NULL "
-                    "AND envio_reservado_em IS NOT NULL", (ja["id"],)).fetchone() is not None:
+    presa = conn.execute("SELECT id FROM medicao_planilha_envios WHERE medicao_id=? AND envio_id IS NULL "
+                         "AND envio_reservado_em IS NOT NULL", (ja["id"],)).fetchone()
+    if presa is not None:
+        from app import envio_reserva
+        if saiu := envio_reserva.ja_saiu(conn, "medicao_planilha_envios", presa["id"]):
+            raise ValueError(f"Envio da planilha/carta da {nome_medicao(numero, tipo)}: {saiu}")
         raise ValueError(f"A planilha/carta da {nome_medicao(numero, tipo)} está sendo enviada ao protocolo: aguarde "
-                         "o envio terminar (ou libere o envio preso) antes de gerar o espelho")
+                         "o envio terminar, ou resolva o envio retido no passo Planilha e carta, antes de gerar o espelho")
     # revisao registrada e ainda nao enviada (rodada extra, PR #382): o espelho a levaria a `espelho_gerado`, onde ela
     # nao sai mais por caminho nenhum. A vigente tem de ser a ultima enviada (pelo sistema ou por fora).
     # #753: na MT-PAR a planilha/carta nunca e' enviada ao orgao e o boletim entra na so' gerada: a revisao registrada
@@ -1419,19 +1637,25 @@ def conferir_espelho_da_planilha(conn, ja: dict, numero: int, tipo: str, compete
                          f"{ja['competencia'][5:7]}/{ja['competencia'][:4]}: gere o espelho nessa competência")
 
 
+PELA_CHAVE = object()
+
+
 def criar_para_espelho(conn, usuario_id: int, contrato_id: int, numero: int, tipo: str,
-                       competencia: str, valor_centavos: int, reajuste_id: int | None = None) -> int:
+                       competencia: str, valor_centavos: int, reajuste_id=PELA_CHAVE) -> int:
     """A medicao nasce ao gerar o espelho (spec §2). Gerar de novo atualiza o valor enquanto a
     medicao nao foi protocolada; depois disso correcao e' fora do escopo (nao ha' glosa pos-protocolo).
     Issue #284: a medicao que ja' existe antes do espelho (prevista, planilha/carta, boletim) vai a `espelho_gerado`
     sem trocar o pedido; com valor travado (aprovado ou pedido), o pedido nunca e' sobrescrito pelo espelho."""
     with db.mutacao(conn):
         # issue #959: o reajuste deste espelho e' o que o espelho achou antes de mexer nas medicoes (`reajuste_id`,
-        # de `espelhos._existentes`); sem ele, o da chave (`reajuste_da_chave`)
+        # de `espelhos._existentes`): None e' "nao ha'", e nasce um novo, como a previa disse; quem nao procurou antes
+        # (`PELA_CHAVE`) fica com o da chave (`reajuste_da_chave`)
         if tipo != "reajuste":
             ja = conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=?",
                               (contrato_id, numero, tipo)).fetchone()
-        elif reajuste_id is not None:
+        elif reajuste_id is None:
+            ja = None
+        elif reajuste_id is not PELA_CHAVE:
             ja = conn.execute("SELECT * FROM medicoes WHERE id=? AND contrato_id=? AND numero=? AND tipo='reajuste'",
                               (reajuste_id, contrato_id, numero)).fetchone()
         else:
@@ -1622,7 +1846,7 @@ def revisoes_do_protocolo(conn, medicao_id: int | None = None) -> dict[int, dict
 def em_andamento(conn, contrato_id: int | None = None, estado: str | None = None) -> list[dict]:
     """Medicoes entre o espelho e o pagamento, com o proximo passo e a data do ultimo marco. O marco do protocolo e' o
     PRIMEIRO protocolo da nota (issue #914, `SQL_PRIMEIRO_PROTOCOLO`)."""
-    sql = (f"SELECT m.*, {nome_obra.COLUNAS}, o.familia, {SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em "
+    sql = (f"SELECT m.*, {nome_obra.COLUNAS}, o.familia, {SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em, {SQL_VALOR} AS valor "
            "FROM medicoes m JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id "
            f"WHERE m.estado IN ({','.join('?' * len(PROXIMO_PASSO))})")
     args: list = list(PROXIMO_PASSO)
@@ -1635,14 +1859,18 @@ def em_andamento(conn, contrato_id: int | None = None, estado: str | None = None
     out = []
     linhas = conn.execute(sql + f" ORDER BY {nome_obra.SQL_OBRA}, c.id, m.numero DESC, m.tipo", args).fetchall()
     passos_de = passos_das_medicoes(conn)
+    voltas = voltas_de_passo(conn, contrato_id)
     for r in linhas:
         passos = passos_de(r)
-        passo = passo_do_estado(r["estado"], passos)
+        passo = passo_da_vez(r, passos, voltas)
+        volta = voltas.get(r["id"])
+        volta = volta if volta and volta["passo"] == passo else None
         # dia de Cuiaba (`_dia`) nos marcos e no criado_em: carimbo UTC das 20h as 24h cairia no dia seguinte
         brutos = [r["espelho_em"], r["nota_emitida_em"], r["protocolado_em"]]
         # marcos do motor so' no estado deles: atesto/glosa posterior numa medicao adiante nao rebaixa o "desde"
         if r["estado"] == "planilha_enviada":
             brutos.append(r["planilha_enviada_em"])
+            brutos.append(volta and volta["em"])
         if r["estado"] == "boletim_recebido":
             brutos.append(r["atestado_em"])
         marcos = [d.isoformat() for d in map(_dia, brutos) if d]
@@ -1651,7 +1879,7 @@ def em_andamento(conn, contrato_id: int | None = None, estado: str | None = None
                     **nome_obra.campos(r), "numero": r["numero"], "tipo": r["tipo"],
                     "titulo": titulo(r), "competencia": r["competencia"], "estado": r["estado"],
                     # #284: o valor da linha e' o que vale para a nota (aprovado, senao pedido), em todo estado
-                    "valor_centavos": (valor_travado(r) or (r["valor_protocolado_centavos"],))[0],
+                    "valor_centavos": r["valor"],
                     # #653: o nome do passo da vez (os seis de `PASSOS`), e o passo com o numero para a ancora
                     "proximo_passo": PASSOS[passo - 1], "passo": {"numero": passo, "nome": PASSOS[passo - 1]},
                     "desde": max(marcos) if marcos else (criado.isoformat() if criado else ""),
@@ -1659,6 +1887,8 @@ def em_andamento(conn, contrato_id: int | None = None, estado: str | None = None
                     "espelho_em": r["espelho_em"], "nota_emitida_em": r["nota_emitida_em"],
                     "protocolado_em": r["protocolado_em"], "planilha_enviada_em": r["planilha_enviada_em"],
                     "atestado_em": r["atestado_em"],
+                    # a vez que voltou a' Lotufo sem mudar o estado (`voltas_de_passo`): o passo e desde quando
+                    "volta": volta, "nota_a_validar": bool(volta) and passo == PASSO_NOTAS,
                     # #743: a nota emitida na obra sem o passo "Envio da nota" ja' espera o pagamento
                     "recebe_sem_protocolo": recebe_sem_protocolo(r["estado"], passos)})
     return out
@@ -1726,7 +1956,8 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
 
     "Parada ha'" conta do marco da SITUACAO ATUAL, nunca do criado_em (lancar a medicao nao e' marco de nada):
     enviar ao faturamento = o espelho vigente gerado; aguardando nota = o e-mail ao faturamento; enviar nota = a
-    emissao da nota; aguardando pagamento = o PRIMEIRO envio ao orgao (o primeiro protocolo da nota, issue #914) ou,
+    emissao da nota; a planilha/carta enviada com revisao por enviar = o registro da revisao; a nota que espera o
+    "Validar" = o dia em que o PDF dela chegou; aguardando pagamento = o PRIMEIRO envio ao orgao (o primeiro protocolo da nota, issue #914) ou,
     na obra sem o passo "Envio da nota" (#743), a emissao da nota. Sem marco, `dias` nulo ("—"). `revisao` e' a de
     `revisoes_do_protocolo` (nula na medicao que nao foi reapresentada).
 
@@ -1736,7 +1967,8 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
     fica em linha propria, com o titulo de sempre. Aguardando o pagamento, o par so' vira uma linha quando os dois
     tem o mesmo marco e a mesma revisao (issue #914): protocolados em dias diferentes, ou um reapresentado e o outro
     nao, cada um conta os proprios dias e tem a propria data esperada, e a linha unica mostraria de um o que e' do
-    outro (a pagina Em aberto, que lista nota a nota, os mostraria diferentes)."""
+    outro (a pagina Em aberto, que lista nota a nota, os mostraria diferentes). Pela mesma razao, a revisao por enviar
+    de so' uma das metades, com o reajuste de envio proprio, separa as duas (`revisao_de_uma_metade`)."""
     hoje = hoje or tempo.hoje_local()
     obras = _obras_com_contratante(conn) if obras is None else obras
     andamento = em_andamento(conn) if andamento is None else andamento
@@ -1756,6 +1988,7 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
 
     planilha_de = dict(conn.execute("SELECT medicao_id, MIN(criado_em) FROM medicao_planilhas GROUP BY medicao_id").fetchall())
     revisoes = revisoes_do_protocolo(conn)
+    passos_de = passos_das_medicoes(conn)
 
     def marco(m: dict) -> datetime.date | None:
         # os tres estados do motor (spec motores §2.1): o marco e' o do proprio estado
@@ -1799,10 +2032,16 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
         if par and situacao == "aguardando-pagamento" and (
                 marco(par[0]) != marco(par[1]) or revisoes.get(par[0]["id"]) != revisoes.get(par[1]["id"])):
             par = []
+        if par and revisao_de_uma_metade(par, passos_de, {m["id"]: m["volta"] for m in par}):
+            par = []
         partes = ([par] if par else []) + [[m] for m in ms if m not in par]
         for p in partes:
             principal = p[0]
-            datas = [d for d in (marco(m) for m in p) if d]
+            # a vez que voltou a' Lotufo conta do dia da volta: o da chegada da nota que espera o "Validar", mesmo com o
+            # espelho mandado de novo depois dela; o do registro da revisao, nunca antes do ultimo envio
+            voltas = [_dia(m["volta"]["em"]) if m["volta"]["passo"] == PASSO_NOTAS
+                      else max(filter(None, (marco(m), _dia(m["volta"]["em"])))) for m in p if m["volta"]]
+            datas = voltas or [d for d in (marco(m) for m in p) if d]
             valores = [m["valor_centavos"] for m in p if m["valor_centavos"] is not None]
             d = min(datas) if datas else None
             o = obras.get(cid, {})
@@ -1815,8 +2054,9 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
                 "proximo_passo": principal["proximo_passo"],
                 # medicao + reajuste na mesma linha: o passo da menos adiantada
                 "passo": min((m["passo"] for m in p), key=lambda x: x["numero"]),
-                "com_quem": "Órgão" if situacao in SITUACOES_COM_O_ORGAO else "Lotufo",
+                "com_quem": "Órgão" if situacao in SITUACOES_COM_O_ORGAO and not voltas else "Lotufo",
                 "valor_centavos": sum(valores) if valores else None,
+                "nota_a_validar": any(m["nota_a_validar"] for m in p),
                 "marco": d.isoformat() if d else None, "dias": (hoje - d).days if d else None,
                 # #914: a revisao so' acompanha a linha que espera o pagamento (o par, so' com a mesma, acima)
                 "revisao": revisoes.get(principal["id"]) if situacao == "aguardando-pagamento" else None})
@@ -1973,6 +2213,47 @@ def passo_do_estado(estado: str, passos) -> int:
     return next((p for p in passos if p >= n), passos[-1])
 
 
+PASSO_PLANILHA, PASSO_NOTAS = 1, 4
+
+
+def voltas_de_passo(conn, contrato_id: int | None = None) -> dict[int, dict]:
+    """As medicoes cuja vez esta' com a Lotufo num passo que o estado nao diz, como na pagina da medicao:
+    {medicao_id: {"passo", "em": o carimbo do que a trouxe}}. (1) A revisao da planilha/carta registrada e nao enviada:
+    passo 1; o estado continua `planilha_enviada`, porque a versao anterior segue em analise. (2) A nota que espera o
+    "Validar" (#996), com o espelho enviado ou com a nota emitida: passo Notas. A nota de uma metade vale para a outra
+    (`outra_metade`) no mesmo estado: a pagina das duas e' uma so', e o "Validar" tambem. Nasce aqui para a Fila, o Mes
+    e a pagina dizerem o mesmo, inclusive onde as metades ficam em linhas separadas. Com `contrato_id`, so' as da obra.
+    A conta confere cada nota que espera, e a mesma resposta a pede ate' seis vezes (a Fila): dentro de
+    `db.memo_de_leitura`, uma vez so'."""
+    return db.lembrado(conn, ("voltas_de_passo", contrato_id), lambda: _voltas_de_passo(conn, contrato_id))
+
+
+def _voltas_de_passo(conn, contrato_id: int | None) -> dict[int, dict]:
+    from app import notas, planilha_envio       # import local: os dois importam este modulo
+    das_notas = notas.a_validar_desde(conn, contrato_id)
+    for mid, em in list(das_notas.items()):
+        m = conn.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone()
+        outra = outra_metade(conn, m)
+        if outra is not None and outra["estado"] == m["estado"]:
+            das_notas.setdefault(outra["id"], em)
+    return {**{i: {"passo": PASSO_NOTAS, "em": em} for i, em in das_notas.items()},
+            **{i: {"passo": PASSO_PLANILHA, "em": em} for i, em in planilha_envio.revisoes_a_enviar(conn, contrato_id).items()}}
+
+
+def revisao_de_uma_metade(par, passos_de, voltas: dict[int, dict | None]) -> bool:
+    """O reajuste do `par` (principal, reajuste) tem planilha/carta e envio proprios (#966: so' ele, entre os reajustes,
+    tem o passo "Planilha e carta") e so' uma das duas medicoes tem revisao por enviar: a outra segue com o orgao, e cada
+    uma fica na propria linha. O reajuste que foi na carta da principal acompanha a revisao dela."""
+    com_revisao = [(voltas.get(m["id"]) or {}).get("passo") == PASSO_PLANILHA for m in par]
+    return any(com_revisao) and not all(com_revisao) and PASSO_PLANILHA in passos_de(par[1])
+
+
+def passo_da_vez(m, passos, voltas: dict[int, dict]) -> int:
+    """O `passo_do_estado`, com a volta que o estado nao guarda (`voltas_de_passo`)."""
+    volta = voltas.get(m["id"])
+    return volta["passo"] if volta and volta["passo"] in passos else passo_do_estado(m["estado"], passos)
+
+
 def passos_do_cadastro(conn) -> dict[int, tuple[int, ...]]:
     """Issue #660: contrato -> os passos (numeros) da chave `passos_medicao` do cadastro. O contrato sem a chave nao
     entra (vale a familia do orgao); a tupla vazia e' a obra cujo fluxo da medicao nao e' feito pela empresa."""
@@ -2060,6 +2341,21 @@ def _datas_dos_passos(conn, m: dict) -> dict[int, datetime.date | None]:
 PASSOS_COM_SIGA = (2, 6)    # #664: o processo do orgao corre na Analise do orgao e no Pagamento
 
 
+def obras_a_iniciar(conn, competencia: str, obras: dict[int, dict] | None = None,
+                    sem_fluxo_medicao: set[int] | None = None) -> set[int]:
+    """As obras "não iniciadas" na competencia: ativas (fora a em encerramento, A-21), com fluxo de medicao e sem nenhuma
+    medicao que conte nela, de qualquer tipo (a prevista, a cancelada e a desistida nao contam; a prevista com baixa,
+    migracao 105, conta: a obra nao mediu naquele mes). A Fila e a pagina da obra leem por `fila_medicoes.a_iniciar`."""
+    obras = _obras_com_contratante(conn) if obras is None else obras
+    com_medicao = {r[0] for r in conn.execute(
+        "SELECT DISTINCT contrato_id FROM medicoes WHERE competencia=? "
+        "AND estado NOT IN ('prevista','cancelada','desistida')", (competencia,))}
+    fora = com_medicao | set(baixadas_na_competencia(conn, competencia)) | set(
+        sem_fluxo(conn) if sem_fluxo_medicao is None else sem_fluxo_medicao)
+    return {o["id"] for o in obras.values()
+            if o["estado"] == "ativo" and not o["encerramento_iniciado_em"] and o["id"] not in fora}
+
+
 def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: set[int],
                    hoje: datetime.date, com_siga: bool = True) -> list[dict]:
     """Uma linha por obra ativa (e por obra, ativa ou nao, com medicao na competencia): cada passo com a situacao
@@ -2072,27 +2368,25 @@ def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: se
     (#853: a posicao do processo e' leitura do SIGA, de quem tem `ver_siga`)."""
     from app import siga                # import local: siga importa este modulo
     passos_de = passos_das_medicoes(conn)
+    voltas = voltas_de_passo(conn)
     do_mes: dict[int, list[dict]] = {}
-    baixadas = baixadas_na_competencia(conn, mes)
+    a_iniciar = obras_a_iniciar(conn, mes, obras, sem_fluxo_medicao)
     for r in conn.execute(
-            f"SELECT m.*, {SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em FROM medicoes m WHERE m.competencia=? "
-            "AND m.estado NOT IN ('prevista','cancelada','desistida')", (mes,)):
-        do_mes.setdefault(r["contrato_id"], []).append(dict(r))
+            f"SELECT m.*, {SQL_APROVADO} AS aprovado_com_sinal, {SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em FROM medicoes m "
+            "WHERE m.competencia=? AND m.estado NOT IN ('prevista','cancelada','desistida')", (mes,)):
+        do_mes.setdefault(r["contrato_id"], []).append(com_o_sinal(r))
     passo_de = {}       # medicao -> (passos que ela tem, passo da vez)
     for m in (m for ms in do_mes.values() for m in ms):
         tem = passos_de(m)
-        passo_de[m["id"]] = (tem, passo_do_estado(m["estado"], tem))
+        passo_de[m["id"]] = (tem, passo_da_vez(m, tem, voltas))
     # #664: a posicao do processo vivo do SIGA, de uma vez, so' das medicoes que estao num passo em que o processo corre
     siga_de = siga.posicao_das_medicoes(
         conn, [i for i, (_, atual) in passo_de.items() if atual in PASSOS_COM_SIGA], hoje) if com_siga else {}
     quadro = []
     for o in sorted(obras.values(), key=lambda o: (_chave_nome(o["obra"]), o["id"])):
         ms = sorted(do_mes.get(o["id"], []), key=lambda m: (_ORDEM_TIPO.index(m["tipo"]), m["numero"], m["id"]))
-        # A-21: a obra em encerramento nao e' ativa; sem medicao na competencia ela nao tem o que mostrar nem iniciar
-        if o["id"] in sem_fluxo_medicao or (not ms and (o["estado"] != "ativo" or o["encerramento_iniciado_em"])):
-            continue
-        # a prevista do mes com baixa (migracao 105): a obra nao mediu nele, nada a mostrar nem a iniciar
-        if not ms and o["id"] in baixadas:
+        # sem medicao na competencia, so' a obra que tem o que iniciar
+        if o["id"] in sem_fluxo_medicao or (not ms and o["id"] not in a_iniciar):
             continue
         # por medicao: (medicao, passos que ela tem, passo da vez, dia de cada passo)
         partes = [(m, *passo_de[m["id"]], _datas_dos_passos(conn, m)) for m in ms]
@@ -2142,14 +2436,20 @@ def _chave_nome(nome: str | None) -> str:
 
 # --- bloco 7: medicao final (spec §2, §7.4) ---------------------------------------------------------
 
-def marcar_final(conn, usuario_id: int, medicao_id: int, data: str) -> None:
-    """A medicao final poe o contrato em encerramento (se ainda nao estava), com auditoria nos dois."""
+def marcar_final(conn, usuario_id: int, medicao_id: int, data: str | None = None) -> None:
+    """A medicao final poe o contrato em encerramento (se ainda nao estava), com auditoria nos dois. Sem `data` (a janela
+    nao tem o campo) vale hoje, sem conferir o periodo: a final pode ser marcada antes de o mes dela comecar."""
     with db.mutacao(conn):
         m = detalhe(conn, medicao_id)
         if m is None:
             raise ValueError("Medição não encontrada")
         if m["estado"] in ("cancelada", "desistida"):
             raise ValueError(f"Medição {m['estado']} não pode ser a final")
+        if data is None:
+            data = tempo.hoje_local().isoformat()
+        else:
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "A data da medição final",
+                                         desde=inicio_do_periodo(m))
         conn.execute("UPDATE medicoes SET final=1, final_em=? WHERE id=?", (data, medicao_id))
         conn.execute("UPDATE contratos SET encerramento_iniciado_em=COALESCE(encerramento_iniciado_em, ?) WHERE id=?",
                      (data, m["contrato_id"]))

@@ -1,11 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { desmarcarSessao, marcarSessao } from "./adiantar";
 import { dicaDaAdministracao } from "./adminDica";
-import { api, definirPessoaDaSessao, enviarMedida, EVENTO_SESSAO_VOLTOU, ouvirSessaoExpirada, setCsrf } from "./api";
+import { api, ApiErro, definirPessoaDaSessao, enviarMedida, EVENTO_SESSAO_VOLTOU, mensagemDeErro, ouvirSessaoExpirada, setCsrf } from "./api";
 import Caminho from "./Caminho";
 import { lembrarEnderecoAntigo } from "./documentosTela";
+import LimiteDaTela from "./LimiteDaTela";
 import ObrasLista from "./ObrasLista";
 import Inicio from "./Inicio";
-import Login, { Abrindo, type Usuario } from "./Login";
+import Login, { Abrindo, AbrirSemServidor, type Usuario } from "./Login";
 import MedicoesLista from "./MedicoesLista";
 import { entradaDe, itemDe, ROTULO, tituloDe, vistaDe } from "./navegacao";
 import { useVistaPublicada } from "./nomesDoCaminho";
@@ -15,38 +17,59 @@ import { abasDe } from "./menuMoldura";
 import Moldura, { type DicaDoAviso } from "./Moldura";
 import { useLeituraDasRespostas } from "./respostasOrgao";
 import SessaoExpirada from "./SessaoExpirada";
-import { carregarComRecarga } from "./sobDemanda";
-import { medirAbertura, nomeDaTela } from "./velocidade";
+import { Carregando } from "./pecasKit";
+import { guardarNaFolga, PEDACOS, telasDe, telaSobDemanda } from "./sobDemanda";
+import { depoisDaTela, medirAbertura, nomeDaTela, semContar } from "./velocidade";
 import { buscaDoFinanceiroAntigo, buscaDosAvisos, caminhoDe, ehDetalhe, useRolarAteSecao, useRota, type Rota } from "./rota";
 
 // #1008: o pacote de entrada levava todas as telas (1,31 MB de JS). As que nao sao o dia a dia de quem abre a dashboard
 // (a Inicio e as listas de Obras e de Medicoes) chegam sob demanda, na primeira vez que a pessoa as abre; o navegador guarda o pedaco pelo
 // cache dos arquivos com hash (main.py).
-const AbrirEnvio = lazy(() => carregarComRecarga(() => import("./AbrirEnvio")));
-const Admin = lazy(() => carregarComRecarga(() => import("./Admin")));
-const AncorasDocusign = lazy(() => carregarComRecarga(() => import("./AncorasDocusign")));
-const AvisosPagina = lazy(() => carregarComRecarga(() => import("./AvisosPagina")));
-const Documentos = lazy(() => carregarComRecarga(() => import("./Documentos")));
-const Financeiro = lazy(() => carregarComRecarga(() => import("./Financeiro")));
-const Licitacoes = lazy(() => carregarComRecarga(() => import("./Licitacoes")));
-const MedicaoNova = lazy(() => carregarComRecarga(() => import("./MedicaoNova")));
-const MedicaoPagina = lazy(() => carregarComRecarga(() => import("./MedicaoPagina")));
-const MinhaConta = lazy(() => carregarComRecarga(() => import("./MinhaConta")));
-const ObraPagina = lazy(() => carregarComRecarga(() => import("./ObraPagina")));
-const ProcessoPagina = lazy(() => carregarComRecarga(() => import("./ProcessoPagina")));
-const SigaPagina = lazy(() => carregarComRecarga(() => import("./SigaPagina")));
+const AbrirEnvio = telaSobDemanda(PEDACOS["notas-envio"]);
+const Admin = telaSobDemanda(PEDACOS.admin);
+const AncorasDocusign = telaSobDemanda(PEDACOS["ancoras-docusign"]);
+const AvisosPagina = telaSobDemanda(PEDACOS.avisos);
+const Documentos = telaSobDemanda(PEDACOS.documentos);
+const Financeiro = telaSobDemanda(PEDACOS.financeiro);
+const Licitacoes = telaSobDemanda(PEDACOS.licitacoes);
+const MedicaoNova = telaSobDemanda(PEDACOS["nova-medicao"]);
+const MedicaoPagina = telaSobDemanda(PEDACOS.medicao);
+const MinhaConta = telaSobDemanda(PEDACOS.conta);
+const ObraPagina = telaSobDemanda(PEDACOS.obra);
+const ProcessoPagina = telaSobDemanda(PEDACOS["siga-processo"]);
+const SigaPagina = telaSobDemanda(PEDACOS.siga);
 
 // A entrada por perfil e o caminho de cada rota moram em navegacao.ts; o menu, em menuMoldura.ts; a moldura (menu, topo,
 // sino, avatar), em Moldura.tsx. O App so' escolhe a tela. Todo perfil entra pelo Inicio (decisao do dono, 08/10/2026).
 
 // Issue #417: fora do servidor oficial a dashboard sobe em modo copia (sem envio de e-mail e sem RM) e o
 // /api/health diz `instalacao: nao-autorizada`. A faixa vermelha do kit fica em toda tela, presa ao pe da janela: na
-// moldura (Moldura.tsx), no Entrar e na abertura (Login.tsx).
+// moldura (Moldura.tsx) e no Entrar (Login.tsx).
+
+/** A area da pagina enquanto o pedaco da tela nao chega: o esqueleto da casa, depois de 300 ms. Se ele chegou a aparecer, o da tela
+ *  que toma o lugar nao espera outros 300 ms: as barras sumiriam para voltar logo em seguida. */
+function EsperaDaTela() {
+  const caixa = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = caixa.current!;
+    return () => {
+      if (getComputedStyle(el).visibility !== "visible") return;
+      const { style } = document.documentElement;
+      style.setProperty("--k-espera-esqueleto", "0s");
+      depoisDaTela(() => style.removeProperty("--k-espera-esqueleto"));
+    };
+  }, []);
+  return <div ref={caixa} className="k-cartao k-esqueleto-espera" aria-busy="true"><Carregando rotulo="Carregando a página…" linhas={6} /></div>;
+}
+
+/** O tempo da pergunta "quem esta' logado?", o mesmo da tentativa de entrar (entrarComum.tsx). */
+const SEM_RESPOSTA = { ms: 15_000, mensagem: "O servidor não respondeu." };
 
 export default function App() {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
   const { rota, busca, secao, origem, ir, substituir } = useRota();
   const [carregando, setCarregando] = useState(true);
+  const [semServidor, setSemServidor] = useState<string | null>(null);       // o motivo de nao se saber quem esta' logado
   const [copia, setCopia] = useState(false);
   // O endereco aberto nao era do perfil: a Inicio abre com o aviso azul no alto (moldura aprovada, 03/12/2026). `na`: a
   // tela onde o aviso vale; `de`: a tela recusada, que ainda e' a rota no instante do redirecionamento. Navegar para
@@ -60,8 +83,10 @@ export default function App() {
     // quem esta' logado nesta aba: o 403 de CSRF velho (api.ts) decide por ele entre ler o token novo e recarregar
     definirPessoaDaSessao(usuario?.id ?? null);
     if (!usuario) return;
+    marcarSessao();
     return ouvirSessaoExpirada(() => setSessaoExpirada(true));
   }, [usuario]);
+  useEffect(() => (usuario ? guardarNaFolga(telasDe(usuario)) : undefined), [usuario]);
   const sessaoVoltou = useCallback(() => {
     setSessaoExpirada(false);
     window.dispatchEvent(new Event(EVENTO_SESSAO_VOLTOU));
@@ -76,17 +101,19 @@ export default function App() {
 
   useEffect(() => {
     // O health e' aberto (sem login). Relido a cada 5 minutos: a leitura que falhou (servidor reiniciando) e o servidor
-    // que reiniciou em modo copia com a aba aberta aparecem sem F5; a falha mantem o que ja' se sabia.
-    const ler = () => api<{ instalacao?: string }>("/api/health")
+    // que reiniciou em modo copia com a aba aberta aparecem sem F5; a falha mantem o que ja' se sabia. A faixa e' da moldura: a
+    // primeira leitura espera a primeira tela (a do endereco ou o Entrar), como o sino.
+    if (carregando) return;
+    const ler = () => semContar(() => api<{ instalacao?: string }>("/api/health"))
       .then(s => setCopia(s?.instalacao === "nao-autorizada")).catch(() => {});
-    ler();
+    const desistir = depoisDaTela(ler);
     const id = window.setInterval(ler, 5 * 60_000);
-    return () => window.clearInterval(id);
-  }, []);
+    return () => { desistir(); window.clearInterval(id); };
+  }, [carregando]);
 
   // #1044: o tempo de abertura de cada tela, medido aqui no navegador, vai para o log do servidor (velocidade.ts). A
   // primeira tela de quem abriu a dashboard pelo endereco com a sessao valendo conta desde o inicio da pagina
-  // ("entrada"); depois de entrar pela tela Entrar e nas trocas de tela, desde a troca ("navegacao"). A medida
+  // ("entrada"); nas trocas de tela, desde o clique, e depois de entrar pela tela Entrar, desde a troca ("navegacao"). A medida
   // cancelada (redirecionamento, outra tela antes de abrir) nao gasta a entrada; a descartada por aba escondida ou por
   // passar do limite gasta, senao a tela seguinte contaria desde o inicio da pagina.
   const entradaPeloEndereco = useRef(false);
@@ -102,13 +129,19 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chaveDaTela]);
 
-  useEffect(() => {
+  const perguntarQuemEsta = useCallback(() =>
     // apos F5 a sessao volta pelo cookie, mas o token CSRF vive so em memoria:
     // restaurar aqui, senao toda mutacao da 403 ate o proximo login.
-    api<Usuario & { csrf: string }>("/api/auth/eu")
-      .then(eu => { setCsrf(eu.csrf); entradaPeloEndereco.current = true; setUsuario(eu); })
-      .catch(() => {}).finally(() => setCarregando(false));
-  }, []);
+    api<Usuario & { csrf: string }>("/api/auth/eu", { limite: SEM_RESPOSTA })
+      .then(eu => { setCsrf(eu.csrf); entradaPeloEndereco.current = true; setSemServidor(null); setUsuario(eu); })
+      .catch(e => {
+        // so' o 401 diz que nao ha' sessao. Sem resposta (rede, servidor fora ou com defeito), pedir a senha a quem ja' esta' logado
+        // derrubaria a sessao das outras abas a' toa
+        const semSessao = e instanceof ApiErro && e.status === 401;
+        if (semSessao) desmarcarSessao();
+        setSemServidor(semSessao ? null : mensagemDeErro(e));
+      }).finally(() => setCarregando(false)), []);
+  useEffect(() => { void perguntarQuemEsta(); }, [perguntarQuemEsta]);
 
   // "/" (ou caminho desconhecido) vira a entrada do perfil SEM empilhar historico: quem entrou por "/" e
   // clica em Voltar sai do app, como em qualquer site. A admin so' existe para admin — outro perfil que cole
@@ -212,7 +245,8 @@ export default function App() {
   useRolarAteSecao(usuario ? secao : "", caminhoDe(rota));
 
   // Abrindo: a pergunta "ha' sessao?" ainda no ar (em branco, o girador depois de 1 s)
-  if (carregando) return <Abrindo copia={copia} />;
+  if (carregando) return <Abrindo />;
+  if (!usuario && semServidor) return <AbrirSemServidor motivo={semServidor} tentar={perguntarQuemEsta} />;
   // Depois do login a URL que a pessoa abriu continua valendo (o efeito acima so'
   // troca "/" e o que ela nao pode ver): o link do e-mail leva a obra, nao a entrada.
   if (!usuario) return <Login aoEntrar={setUsuario} copia={copia} />;
@@ -229,8 +263,8 @@ export default function App() {
       janela={sessaoExpirada
         ? <SessaoExpirada usuario={usuario} aoEntrar={sessaoVoltou} aoEntrarComOutraConta={entrarComOutraConta} />
         : null}>
-      {/* a tela que chega sob demanda: a moldura fica de pe' e a area da pagina, em branco, ate' o pedaco chegar */}
-      <Suspense fallback={<div className="pagina" aria-busy="true" />}>{pagina}</Suspense>
+      {/* a tela que chega sob demanda: a moldura fica de pe' e a area da pagina, em esqueleto, ate' o pedaco chegar */}
+      <LimiteDaTela chave={caminhoDe(rota)}><Suspense fallback={<EsperaDaTela />}>{pagina}</Suspense></LimiteDaTela>
     </Moldura>
   );
 

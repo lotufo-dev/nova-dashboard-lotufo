@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  api, ApiErro, apiForm, baixarArquivo, definirPessoaDaSessao, lerRetryAfter, mensagemDeErro, ouvirSessaoExpirada, SESSAO_EXPIRADA_GRAVACAO,
-  SESSAO_EXPIRADA_LEITURA, SESSAO_RENOVADA, setCsrf, TEMPO_ESGOTADO,
+import { ArquivoEsperaClique,
+  api, ApiErro, apiForm, ARQUIVO_MUDOU, baixarArquivo, baixarArquivoForm, baixarArquivoJson, definirPessoaDaSessao, lerRetryAfter, mensagemDeErro, ouvirSessaoExpirada, RecusaDaTela,
+  SESSAO_EXPIRADA_GRAVACAO, SESSAO_EXPIRADA_LEITURA, SESSAO_RENOVADA, setCsrf, TEMPO_ESGOTADO,
 } from "./api";
 
 function responde(status: number, corpo: unknown) {
@@ -35,7 +35,41 @@ describe("api: detail do servidor", () => {
   });
 });
 
+describe("api: a marca da tela", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("toda leitura diz que a tela já lê o Em aberto da obra à parte; sem isso o servidor a toma pela aba de antes", async () => {
+    responde(200, {});
+    await api("/api/contratos/7/cabecalho");
+    const [, opcoes] = vi.mocked(fetch).mock.calls[0];
+    expect((opcoes!.headers as Record<string, string>)["X-Dash-Tela"]).toBe("2");
+  });
+
+  // sem a marca, o servidor toma o campo que falta pela pagina aberta antes da atualizacao e manda recarregar
+  it("o que grava também diz, no JSON, no formulário e no arquivo que nasce de um pedido", async () => {
+    responde(422, { detail: "não" });
+    const fd = new FormData();
+    const pedidos = [() => api("/api/x", { method: "POST", body: "{}" }), () => apiForm("/api/x", fd),
+      () => baixarArquivoForm("/api/x", fd, "a.pdf"), () => baixarArquivoJson("/api/x", "{}", "a.pdf")];
+    for (const p of pedidos) await p().catch(() => {});
+    expect(vi.mocked(fetch).mock.calls.map(([, o]) => (o!.headers as Record<string, string>)["X-Dash-Tela"])).toEqual(["2", "2", "2", "2"]);
+  });
+});
+
 describe("api: falha de rede", () => {
+  it("cada clique que grava leva um número seu, que o navegador repete se a conexão cai; a leitura não leva", async () => {
+    const f = vi.fn(async (_url: string, _init?: RequestInit) => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", f);
+    await api("/api/a", { method: "POST" });
+    await api("/api/a", { method: "POST" });
+    await apiForm("/api/b", new FormData());
+    await api("/api/a");
+    const numeros = f.mock.calls.map(c => (c[1]!.headers as Record<string, string>)["X-Pedido"]);
+    expect(numeros.slice(0, 3).every(n => /^[0-9a-f]{32}$/.test(n))).toBe(true);
+    expect(new Set(numeros).size).toBe(4);
+    expect(numeros[3]).toBeUndefined();
+  });
+
   afterEach(() => { vi.unstubAllGlobals(); });
 
   it("sem rede, fetch rejeita em inglês e a tela recebe a frase em português", async () => {
@@ -43,6 +77,22 @@ describe("api: falha de rede", () => {
     const erro = await api("/api/x").catch(e => e);
     expect(mensagemDeErro(erro)).toBe("Sem conexão com o servidor.");
     expect(mensagemDeErro(erro)).not.toContain("Failed to fetch");
+  });
+
+  it("com mais de um arquivo no pedido, a frase diz qual mudou no computador", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    const arquivo = (nome: string, mudou: boolean) => Object.assign(new File(["x"], nome),
+      { slice: () => ({ arrayBuffer: async () => { if (mudou) throw new DOMException("could not be read", "NotReadableError"); } }) });
+    const frase = async (...arquivos: File[]) => {
+      const fd = new FormData();
+      for (const f of arquivos) fd.append("arquivos", f);
+      return mensagemDeErro(await apiForm("/api/x", fd).catch(e => e));
+    };
+    expect(await frase(arquivo("a.pdf", true))).toBe(ARQUIVO_MUDOU);
+    expect(await frase(arquivo("a.pdf", false), arquivo("b.xlsx", true))).toBe("O arquivo b.xlsx mudou no computador depois de escolhido. Escolha-o de novo.");
+    expect(await frase(arquivo("a.pdf", true), arquivo("b.xlsx", true)))
+      .toBe("Os arquivos a.pdf e b.xlsx mudaram no computador depois de escolhidos. Escolha-os de novo.");
+    expect(await frase(arquivo("a.pdf", false), arquivo("b.xlsx", false))).toBe("Sem conexão com o servidor.");
   });
 
   it("fonte externa que passa do tempo limite: o pedido é cancelado e a tela recebe o motivo em uma frase (#1007)", async () => {
@@ -78,6 +128,11 @@ describe("api: falha de rede", () => {
     expect(mensagemDeErro("boom")).toBe("Algo deu errado. Tente de novo.");
     expect(mensagemDeErro(new ApiErro(500, "Servidor indisponível."))).toBe("Servidor indisponível.");
   });
+
+  it("a recusa que a própria tela dá mostra o motivo; o Error comum continua escondido", () => {
+    expect(mensagemDeErro(new RecusaDaTela("Somente PDF ou .zip: ata.docx"))).toBe("Somente PDF ou .zip: ata.docx");
+    expect(mensagemDeErro(new Error("Cannot read properties of undefined"))).toBe("Algo deu errado. Tente de novo.");
+  });
 });
 
 describe("baixarArquivo (issue #169)", () => {
@@ -93,15 +148,106 @@ describe("baixarArquivo (issue #169)", () => {
     expect(clique).not.toHaveBeenCalled();
   });
 
-  it("baixa com o nome que o servidor deu", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("pdf", { status: 200, headers: {
-      "Content-Disposition": "attachment; filename*=utf-8''FRC%2022%20-%20CONS%C3%93RCIO.pdf" } })));
-    URL.createObjectURL = vi.fn(() => "blob:x");          // o jsdom nao tem
+  // o arquivo salvo: o nome com que o navegador o gravou e o conteudo (o jsdom nao tem createObjectURL)
+  function vigiarSalvo() {
+    const salvo: { nome: string; blob: Blob | null } = { nome: "", blob: null };
+    URL.createObjectURL = vi.fn((b: Blob) => { salvo.blob = b; return "blob:x"; }) as typeof URL.createObjectURL;
     URL.revokeObjectURL = vi.fn();
-    let nome = "";
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { nome = this.download; });
-    await baixarArquivo("/api/medicoes/7/frc/pdf", "FRC.pdf");
-    expect(nome).toBe("FRC 22 - CONSÓRCIO.pdf");
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { salvo.nome = this.download; });
+    return salvo;
+  }
+  /** A pessoa clicou: o navegador salva um arquivo por clique. */
+  const clicar = () => window.dispatchEvent(new Event("pointerdown"));
+  function serveArquivo(corpo: BodyInit, headers: Record<string, string> = {}) {
+    clicar();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(corpo, { status: 200, headers })));
+  }
+  /** O corpo em pedacos; com `cai`, a conexao se perde depois deles. */
+  function emPedacos(pedacos: string[], cai = false) {
+    const fila = pedacos.map(x => new TextEncoder().encode(x));
+    return new ReadableStream<Uint8Array>({
+      pull(c) {
+        const p = fila.shift();
+        if (p) c.enqueue(p); else if (cai) c.error(new TypeError("network error")); else c.close();
+      },
+    });
+  }
+
+  it("baixa com o nome que o servidor deu e o devolve; sem o cabeçalho, vale o nome da tela", async () => {
+    const salvo = vigiarSalvo();
+    serveArquivo("pdf", { "Content-Disposition": "attachment; filename*=utf-8''FRC%2022%20-%20CONS%C3%93RCIO.pdf" });
+    expect(await baixarArquivo("/api/medicoes/7/frc/pdf", "FRC.pdf")).toBe("FRC 22 - CONSÓRCIO.pdf");
+    expect(salvo.nome).toBe("FRC 22 - CONSÓRCIO.pdf");
+    serveArquivo("pdf");
+    expect(await baixarArquivo("/api/medicoes/7/frc/pdf", "FRC.pdf")).toBe("FRC.pdf");
+    expect(salvo.nome).toBe("FRC.pdf");
+  });
+
+  it("a carta montada de novo no mesmo endereço não vem da cópia guardada pelo navegador", async () => {
+    const salvo = vigiarSalvo();
+    let noServidor = "carta de ontem", guardada: string | null = null;
+    // o navegador de verdade: sem Cache-Control na resposta, ele devolve a copia que tem sem perguntar ao servidor
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit = {}) => {
+      if (guardada === null || ["no-cache", "no-store", "reload"].includes(init.cache ?? "default")) guardada = noServidor;
+      return new Response(guardada);
+    }));
+    clicar();
+    await baixarArquivo("/api/pleitos/3/documento", "carta.pdf");
+    noServidor = "carta corrigida";
+    clicar();
+    await baixarArquivo("/api/pleitos/3/documento", "carta.pdf");
+    expect(await salvo.blob!.text()).toBe("carta corrigida");
+  });
+
+  it("nome mal escrito no cabeçalho não perde o arquivo", async () => {
+    const salvo = vigiarSalvo();
+    serveArquivo("pdf", { "Content-Disposition": "attachment; filename*=utf-8''100%25%20%E0.pdf" });
+    expect(await baixarArquivo("/api/x", "FRC.pdf")).toBe("FRC.pdf");
+    expect(await salvo.blob!.text()).toBe("pdf");
+  });
+
+  it("conta o que chega quando o servidor diz o tamanho, e o arquivo sai inteiro", async () => {
+    const salvo = vigiarSalvo();
+    serveArquivo(emPedacos(["1234", "56", "7890"]), { "Content-Length": "10", "Content-Type": "application/pdf" });
+    const vistos: number[] = [];
+    await baixarArquivo("/api/x", "a.pdf", p => { expect(p.total).toBe(10); vistos.push(p.recebidos); });
+    expect(vistos).toEqual([4, 6, 10]);
+    expect(await salvo.blob!.text()).toBe("1234567890");
+    expect(salvo.blob!.type).toBe("application/pdf");
+  });
+
+  it.each([
+    ["sem o tamanho", {}],
+    ["com o corpo comprimido (o tamanho é o do comprimido)", { "Content-Length": "4", "Content-Encoding": "gzip" }],
+  ])("%s, não há porcentagem para dizer", async (_caso, headers) => {
+    const salvo = vigiarSalvo();
+    serveArquivo(emPedacos(["1234", "567890"]), headers as Record<string, string>);
+    const aoProgresso = vi.fn();
+    await baixarArquivo("/api/x", "a.csv", aoProgresso);
+    expect(aoProgresso).not.toHaveBeenCalled();
+    expect(await salvo.blob!.text()).toBe("1234567890");
+  });
+
+  it("o segundo que chega sem outro clique não é dado por salvo: diz o que houve e se salva quando a pessoa clicar", async () => {
+    const salvo = vigiarSalvo();
+    serveArquivo("a");
+    await baixarArquivo("/api/a", "a.pdf");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("b")));
+    const espera = await baixarArquivo("/api/b", "b.pdf").catch(e => e) as ArquivoEsperaClique;
+    expect(espera).toBeInstanceOf(ArquivoEsperaClique);
+    expect(mensagemDeErro(espera)).toBe("O arquivo chegou, mas o navegador só salva um por clique. Baixe-o de novo.");
+    expect(salvo.nome).toBe("a.pdf");
+    espera.salvar();
+    expect(salvo.nome).toBe("b.pdf");
+  });
+
+  it.each([["contando", true], ["sem contar", false]])("a conexão que cai no meio diz o que houve e não salva o pedaço (%s)", async (_caso, contando) => {
+    const salvo = vigiarSalvo();
+    serveArquivo(emPedacos(["1234"], true), { "Content-Length": "10" });
+    const erro = (await baixarArquivo("/api/x", "a.pdf", contando ? () => {} : undefined).catch(e => e)) as ApiErro;
+    expect(erro).toBeInstanceOf(ApiErro);
+    expect(mensagemDeErro(erro)).toBe("A conexão caiu antes do fim do arquivo.");
+    expect(salvo.blob).toBeNull();
   });
 });
 

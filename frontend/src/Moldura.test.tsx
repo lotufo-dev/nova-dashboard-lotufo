@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { marcarSessao } from "./adiantar";
 import type { Usuario } from "./Login";
 import Moldura, { iniciais } from "./Moldura";
 import { abasDe, itemAceso, paraDoItem } from "./menuMoldura";
@@ -345,6 +346,7 @@ describe("Moldura", () => {
   it("Sair confirmado: o endereço volta para '/' antes de recarregar (quem entra depois cai na própria Início)", async () => {
     const real = window.location;
     const ordem: string[] = [];
+    marcarSessao();
     const recarregar = vi.fn(() => { ordem.push(`reload ${real.pathname}`); });
     window.history.replaceState(null, "", "/obras/7/medicoes/3");
     vi.spyOn(window, "location", "get").mockReturnValue({ get pathname() { return real.pathname; }, reload: recarregar } as unknown as Location);
@@ -355,6 +357,7 @@ describe("Moldura", () => {
       fireEvent.click(screen.getByRole("menuitem", { name: "Sair" }));
       await waitFor(() => expect(recarregar).toHaveBeenCalled());
       expect(ordem).toEqual(["reload /"]);
+      expect(localStorage.getItem("dashboard:sessao-valeu-em")).toBeNull();      // a página do Entrar não adianta nada (adiantar.ts)
       expect(api).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
     } finally {
       vi.restoreAllMocks();

@@ -8,11 +8,12 @@ enviada, e a revisao so' acrescenta a versao. So' total e periodo (D3): a planil
 Modulo proprio, ao lado de `medicoes.py`: o boletim, a assinatura e a lista em andamento (issues irmas) mexem la'.
 """
 import datetime
+import json
 import logging
 import re
 from urllib.parse import urlsplit
 
-from app import arquivos, auditoria, contratos, db, dinheiro, espelho, medicoes, reajuste, tempo
+from app import arquivos, auditoria, contratos, db, dinheiro, envio_reserva, espelho, leitor_planilha, medicoes, reajuste, tempo
 from app.medicoes import ESTADOS_NO_MEDIDO, LOTE_AUDITORIA, _data_br, _json_dict, nome_medicao, rotulo_estado
 
 log = logging.getLogger("app.medicao_planilhas")
@@ -28,8 +29,10 @@ ESTADOS_NO_ACUMULADO = (*ESTADOS_NO_MEDIDO, "planilha_gerada")
 
 
 def _mes_seguinte(competencia: str) -> str:
+    if competencia >= "9999-12":        # o ultimo mes do calendario, gravado antes do limite da competencia
+        return competencia
     ano, mes = int(competencia[:4]), int(competencia[5:7])
-    return f"{ano + mes // 12}-{mes % 12 + 1:02d}"
+    return f"{ano + mes // 12:04d}-{mes % 12 + 1:02d}"
 
 
 def _mes_br(competencia: str) -> str:
@@ -62,12 +65,17 @@ def acumulado_anterior(conn, contrato_id: int, tipo: str, numero: int, competenc
 
 
 def _anterior(conn, contrato_id: int, tipo: str, numero: int):
-    """A medicao imediatamente anterior (maior numero abaixo deste), fora prevista, cancelada e desistida."""
-    return conn.execute(
+    """A medicao imediatamente anterior (maior numero abaixo deste), fora prevista, cancelada e desistida, com o periodo
+    de agora (`periodos`: a revisao depois do envio so' o corrige na versao da planilha)."""
+    r = conn.execute(
         "SELECT id, numero, competencia, periodo_inicio, periodo_fim, valor_protocolado_centavos "
         "FROM medicoes WHERE contrato_id=? AND tipo=? "
         f"AND numero<? AND estado NOT IN ({','.join('?' * len(FORA_DO_ACUMULADO))}) ORDER BY numero DESC LIMIT 1",
         (contrato_id, tipo, numero, *FORA_DO_ACUMULADO)).fetchone()
+    if r is None:
+        return None
+    inicio, fim = periodos(conn, [r["id"]]).get(r["id"], (r["periodo_inicio"], r["periodo_fim"]))
+    return {**dict(r), "periodo_inicio": inicio, "periodo_fim": fim}
 
 
 def avisos(conn, contrato_id: int, tipo: str, numero: int, competencia: str, inicio: str) -> list[str]:
@@ -112,7 +120,7 @@ def periodo_sugerido(conn, contrato_id: int, tipo: str, numero: int, competencia
     periodo quebrado continua de onde parou); senao, do dia 1 (a anterior sem periodo, ou longe da competencia)."""
     inicio, fim = espelho.periodo_do_mes(competencia)
     ant = _anterior(conn, contrato_id, tipo, numero)
-    if ant is None or not ant["periodo_fim"]:
+    if ant is None or not ant["periodo_fim"] or ant["periodo_fim"] >= datetime.date.max.isoformat():     # nao ha' dia seguinte
         return inicio, fim
     seguinte = (datetime.date.fromisoformat(ant["periodo_fim"]) + datetime.timedelta(days=1)).isoformat()
     primeiro = datetime.date.fromisoformat(inicio)
@@ -181,26 +189,29 @@ def tipo_da_ultima(conn, contrato_id: int) -> str:
     return r["tipo"] if r is not None else "execucao"
 
 
-def sugestao(conn, contrato_id: int, tipo: str | None = None, competencia: str | None = None) -> dict:
+def sugestao(conn, contrato_id: int, tipo: str | None = None, competencia: str | None = None, nova: bool = False) -> dict:
     """Nº (ultimo + 1; o do orgao tambem, onde ja' difere, D6), competencia (a da 1a prevista, senao o mes
     seguinte ao da ultima, senao o mes corrente), periodo (`periodo_sugerido`: do dia seguinte ao fim da anterior),
     a medicao anterior (`anterior_da_tela`), acumulado, saldo e os documentos complementares da abertura (#952).
     Sem tipo, o da ultima medicao da obra (issue #567: a obra so' de projeto sugere a proxima de projeto). Tudo de
     um retrato so' (db.leitura): uma medicao gravada no meio nao mistura o nº de depois com a competencia de antes.
-    `competencia` (#925): a escolhida pela pessoa no lugar da sugerida (o nº continua o sugerido)."""
+    `competencia` (#925): a escolhida pela pessoa no lugar da sugerida (o nº continua o sugerido). `nova`: o lancamento a'
+    mao cria a medicao, e a prevista que ja' existe seria recusada: a sugestao e' a seguinte a ela."""
     from app import cartas_medicao, planilha_envio      # import local: os dois importam este modulo
     with db.leitura(conn):
-        s = _sugestao(conn, contrato_id, tipo_da_ultima(conn, contrato_id) if tipo is None else tipo, competencia)
+        s = _sugestao(conn, contrato_id, tipo_da_ultima(conn, contrato_id) if tipo is None else tipo, competencia, nova)
         # #952: os documentos complementares que a abertura oferece para este tipo
         return {**s, "documentos": planilha_envio.documentos_da_abertura(conn, contrato_id, s["tipo"]),
+                "limite_do_email": planilha_envio.limite_do_email(conn, contrato_id),
                 **cartas_medicao.na_abertura(conn, contrato_id)}
 
 
-def _sugestao(conn, contrato_id: int, tipo: str, escolhida: str | None = None) -> dict:
+def _sugestao(conn, contrato_id: int, tipo: str, escolhida: str | None = None, nova: bool = False) -> dict:
     # a prevista com baixa nao e' a proxima: a obra nao mediu naquela competencia (medicoes.SQL_COM_BAIXA)
-    prevista = conn.execute(
+    previstas = conn.execute(
         "SELECT numero, competencia FROM medicoes WHERE contrato_id=? AND tipo=? AND estado='prevista' "
-        f"AND NOT ({medicoes.SQL_COM_BAIXA}) ORDER BY competencia, numero LIMIT 1", (contrato_id, tipo)).fetchone()
+        f"AND NOT ({medicoes.SQL_COM_BAIXA}) ORDER BY competencia, numero", (contrato_id, tipo)).fetchall()
+    prevista = previstas[0] if previstas and not nova else None
     ultima = conn.execute(
         "SELECT numero, competencia, numero_orgao FROM medicoes WHERE contrato_id=? AND tipo=? "
         f"AND estado NOT IN ({','.join('?' * len(FORA_DO_ACUMULADO))}) ORDER BY numero DESC LIMIT 1",
@@ -211,8 +222,8 @@ def _sugestao(conn, contrato_id: int, tipo: str, escolhida: str | None = None) -
                          (contrato_id, tipo)).fetchone()[0] or 0
     if prevista is not None:
         numero, competencia = prevista["numero"], prevista["competencia"]
-    elif ultima is not None:
-        numero, competencia = maior + 1, _mes_seguinte(ultima["competencia"])
+    elif ultima is not None or previstas:
+        numero, competencia = maior + 1, _mes_seguinte(max(r["competencia"] for r in (ultima, *previstas) if r is not None))
     else:
         numero, competencia = maior + 1, tempo.hoje_local().isoformat()[:7]
     competencia = escolhida or competencia
@@ -226,7 +237,20 @@ def _sugestao(conn, contrato_id: int, tipo: str, escolhida: str | None = None) -
             **_saldo(conn, contrato_id, tipo, acumulado, None)}
 
 
+def para_o_leitor(conn, contrato_id: int, numero: int, no_orgao: int | None, competencia: str | None) -> dict:
+    """O que o leitor da planilha (`leitor_planilha.ler_com_limite`) precisa alem do nosso nº, onde o da medicao no orgao e'
+    outro: ele e o que separa a planilha dela da de outra da obra que no orgao tem o NOSSO nº."""
+    if no_orgao in (None, numero):
+        return {}
+    r = conn.execute("SELECT numero, tipo, competencia FROM medicoes WHERE contrato_id=? AND numero_orgao=? AND numero<>? "
+                     "AND tipo<>'reajuste' ORDER BY competencia DESC, id DESC LIMIT 1", (contrato_id, numero, numero)).fetchone()
+    outra = r and f"{medicoes.titulo(r).replace('Medição', 'medição')} ({_mes_br(r['competencia'])})"
+    return {"no_orgao": no_orgao, "desta": leitor_planilha.Desta(competencia, outra)}
+
+
 def _conferir_periodo(inicio: str, fim: str) -> None:
+    for d, rotulo in ((inicio, "O início do período"), (fim, "O fim do período")):
+        tempo.conferir_data_digitada(datetime.date.fromisoformat(d), rotulo, futura=True)
     if inicio > fim:
         raise ValueError("Período inválido: o início é depois do fim")
 
@@ -377,6 +401,22 @@ def _justificativa_do_reajuste(conn, usuario_id: int, rid: int, dados: dict, cal
         "justificativa": (dados.get("reajuste_justificativa") or "").strip()})
 
 
+class RevisaoMaisNova(ValueError):
+    """Outra versao entrou depois da que a pessoa tinha na tela. Avisa e espera ela confirmar (`versao_vista` passa a ser a
+    nova): a versao dela tomaria o lugar da outra sem ninguem saber."""
+    def __init__(self, conn, r):
+        quem = "chegou na resposta do órgão" if r["id"] in {x[0] for x in conn.execute(
+            "SELECT planilha_id FROM medicao_resposta_planilhas WHERE medicao_id=?", (r["medicao_id"],))} else \
+            f"foi registrada{' por ' + r['usuario'] if r['usuario'] else ''}"
+        super().__init__(f"A versão {r['versao']} {quem} em {tempo.para_local(datetime.datetime.fromisoformat(r['criado_em'])):%d/%m/%Y, às %H:%M}, "
+                         f"com {dinheiro.format_brl(r['valor_pedido_centavos'])}, depois de esta página abrir. Confira antes: "
+                         "a sua entra no lugar dela")
+        self.versao = r["versao"]
+
+    def detalhe(self) -> dict:
+        return {"codigo": "REVISAO_MAIS_NOVA", "mensagem": str(self), "versao": self.versao}
+
+
 def conferir_revisao(conn, medicao_id: int, dados: dict):
     """Recusas da revisao (ValueError), sem gravar nada; mesmo uso de `conferir_registro`. Devolve a medicao."""
     if not (dados.get("motivo") or "").strip():
@@ -388,6 +428,10 @@ def conferir_revisao(conn, medicao_id: int, dados: dict):
                          "a planilha/carta só se revisa antes do boletim do órgão")
     if conn.execute("SELECT 1 FROM medicao_planilhas WHERE medicao_id=?", (medicao_id,)).fetchone() is None:
         raise ValueError("Esta medição não tem planilha/carta registrada para revisar")
+    if (vista := dados.get("versao_vista")) is not None and (nova := conn.execute(
+            "SELECT p.*, u.nome AS usuario FROM medicao_planilhas p LEFT JOIN usuarios u ON u.id=p.usuario_id "
+            "WHERE p.medicao_id=? AND p.versao>? ORDER BY p.versao DESC LIMIT 1", (medicao_id, vista)).fetchone()) is not None:
+        raise RevisaoMaisNova(conn, nova)
     return m
 
 
@@ -494,11 +538,12 @@ def _reajuste_foi_na_carta(conn, p: dict) -> bool:
         ultima = conn.execute("SELECT COALESCE(MAX(versao), 0) FROM medicao_planilhas WHERE medicao_id=?",
                               (p["id"],)).fetchone()[0]
     return ultima > 0 and conn.execute(
-        "SELECT 1 FROM medicao_cartas mc JOIN medicao_planilhas v ON v.id=mc.planilha_id WHERE mc.medicao_id=? "
-        "AND mc.papel IN ('reajuste','medicao_reajuste') AND v.versao<=? "
+        "SELECT 1 FROM medicao_cartas mc JOIN medicao_planilhas v ON v.id=mc.planilha_id WHERE mc.medicao_id=:m "
+        "AND mc.papel IN ('reajuste','medicao_reajuste') AND v.versao<=:u AND v.versao NOT IN (SELECT value FROM json_each(:d)) "
         "UNION ALL SELECT 1 FROM medicao_planilha_arquivos a JOIN medicao_planilhas v ON v.id=a.planilha_id "
-        "WHERE a.medicao_id=? AND a.tipo IN ('reajuste_xlsx','reajuste_pdf','reajuste_carta') AND v.versao<=? LIMIT 1",
-        (p["id"], ultima, p["id"], ultima)).fetchone() is not None
+        "WHERE a.medicao_id=:m AND a.tipo IN ('reajuste_xlsx','reajuste_pdf','reajuste_carta') AND v.versao<=:u "
+        "AND v.versao NOT IN (SELECT value FROM json_each(:d)) LIMIT 1",
+        {"m": p["id"], "u": ultima, "d": json.dumps(sorted(descartadas(conn, p["id"])))}).fetchone() is not None
 
 
 def com_passo_da_planilha(conn, p: dict) -> bool:
@@ -565,12 +610,40 @@ def conferir_reajuste_atrasado(conn, principal_id: int, dados: dict) -> tuple[di
     return p, r, base, ciclo
 
 
-def _periodo_da_principal(p: dict) -> tuple[str, str]:
-    if p["periodo_inicio"] and p["periodo_fim"]:
-        return p["periodo_inicio"], p["periodo_fim"]
-    from app import espelho
-    ini, fim = espelho.periodo_do_mes(p["competencia"])
-    return ini, fim
+def periodos(conn, medicao_ids: list[int]) -> dict[int, tuple[str, str]]:
+    """{medicao: (inicio, fim)}: o periodo da ultima versao da planilha dela (o da medicao congela no envio, e a revisao
+    que o corrige so' o tem na versao); sem versao, o gravado na medicao. O reajuste que foi na planilha da principal nao
+    tem periodo proprio: e' o dela. O registrado depois (`registrar_reajuste_atrasado`) leva o da principal daquele dia, e
+    acompanha a revisao que a corrige; o periodo que a principal nunca teve e' do reajuste, e fica. Sem nenhum, a medicao
+    fica de fora. O espelho e a carta da nota dizem este periodo: a medicao pode cobrir mais de um mes."""
+    out: dict[int, tuple[str, str]] = {}
+    principal: dict[int, int] = {}
+    for i in range(0, len(medicao_ids), 500):
+        lote = medicao_ids[i:i + 500]
+        for r in conn.execute(
+                "SELECT m.*, p.periodo_inicio AS p_ini, p.periodo_fim AS p_fim "
+                "FROM medicoes m LEFT JOIN medicao_planilhas p ON p.medicao_id=m.id AND p.versao=(SELECT MAX(versao) "
+                f"FROM medicao_planilhas WHERE medicao_id=m.id) WHERE m.id IN ({','.join('?' * len(lote))})", lote):
+            if r["p_ini"] and r["p_fim"]:
+                out[r["id"]] = (r["p_ini"], r["p_fim"])
+            elif r["periodo_inicio"] and r["periodo_fim"]:
+                out[r["id"]] = (r["periodo_inicio"], r["periodo_fim"])
+            if r["tipo"] == "reajuste" and (par := medicoes.outra_metade(conn, r)) is not None and (
+                    r["id"] not in out or _ja_foi_o_periodo(conn, par["id"], out[r["id"]])):
+                principal[r["id"]] = par["id"]
+    das_principais = periodos(conn, sorted(set(principal.values()))) if principal else {}
+    return out | {rid: das_principais[pid] for rid, pid in principal.items() if pid in das_principais}
+
+
+def _ja_foi_o_periodo(conn, medicao_id: int, periodo: tuple[str, str]) -> bool:
+    """Alguma versao da planilha da medicao teve este periodo."""
+    return conn.execute("SELECT 1 FROM medicao_planilhas WHERE medicao_id=? AND periodo_inicio=? AND periodo_fim=? LIMIT 1",
+                        (medicao_id, *periodo)).fetchone() is not None
+
+
+def _periodo_da_principal(conn, p: dict) -> tuple[str, str]:
+    """O da principal (`periodos`), ou o mes dela."""
+    return periodos(conn, [p["id"]]).get(p["id"]) or espelho.periodo_do_mes(p["competencia"])
 
 
 def registrar_reajuste_atrasado(conn, usuario_id: int, principal_id: int, dados: dict, anexos: dict | None) -> dict:
@@ -586,7 +659,7 @@ def registrar_reajuste_atrasado(conn, usuario_id: int, principal_id: int, dados:
         p, r, base, ciclo = conferir_reajuste_atrasado(conn, principal_id, dados)
         valor = dados["valor_centavos"]
         medicoes.conferir_sinal("reajuste", valor)
-        ini, fim = _periodo_da_principal(p)
+        ini, fim = _periodo_da_principal(conn, p)
         if r is None:
             rid = medicoes.criar(conn, usuario_id, {"contrato_id": p["contrato_id"], "numero": p["numero"],
                                                     "tipo": "reajuste", "competencia": p["competencia"],
@@ -635,7 +708,7 @@ def _fato(r) -> tuple[str, str]:
 def versoes(conn, medicao_id: int) -> list[dict]:
     """Todas as versoes da planilha/carta, da 1a a vigente (a tela mostra todas, spec §2.1 Revisoes), cada uma com o
     fato que o sistema sabe dela (`fato`, `fato_em`, #954)."""
-    saida = []
+    saida, de_volta = [], versoes_de_volta(conn, medicao_id)
     for r in conn.execute(
             "SELECT p.id, p.versao, p.periodo_inicio, p.periodo_fim, p.valor_pedido_centavos, "
             "p.acumulado_anterior_centavos, p.sha256, p.sha256_planilha, p.origem, p.motivo, p.criado_em, "
@@ -647,6 +720,7 @@ def versoes(conn, medicao_id: int) -> list[dict]:
             "WHERE p.medicao_id=? ORDER BY p.versao", (medicao_id,)):
         d = dict(r)
         d["fato"], d["fato_em"] = _fato(r)
+        d["volta_a"] = de_volta.get(r["versao"])       # repete a versao que o orgao tem: conta como enviada
         del d["recebida_em"], d["enviada_em"]
         saida.append(d)
     return saida
@@ -657,6 +731,88 @@ def versao_recebida(conn, medicao_id: int) -> int:
     volta (conta como enviada em `planilha_envio._ultima_enviada`)."""
     return conn.execute("SELECT MAX(p.versao) FROM medicao_resposta_planilhas rp JOIN medicao_planilhas p "
                         "ON p.id=rp.planilha_id WHERE rp.medicao_id=?", (medicao_id,)).fetchone()[0] or 0
+
+
+def versoes_de_volta(conn, medicao_id: int) -> dict[int, int]:
+    """{versao: a versao enviada que ela repete}: as de `voltar_a_enviada`, pelos eventos da auditoria (append-only)."""
+    return {r["versao"]: r["enviada"] for r in conn.execute(
+        "SELECT json_extract(depois, '$.versao') AS versao, json_extract(depois, '$.volta.enviada') AS enviada FROM audit_log "
+        "WHERE entidade='medicao' AND entidade_id=? AND acao='medicao.planilha' AND json_extract(depois, '$.volta') IS NOT NULL",
+        (str(medicao_id),))}
+
+
+def descartadas(conn, medicao_id: int) -> set[int]:
+    """As versoes que sairam da vez sem ir ao orgao: as registradas entre a enviada e a que a repete (`voltar_a_enviada`).
+    A que depois se registrou como enviada por fora foi, e sai daqui."""
+    volta = versoes_de_volta(conn, medicao_id)
+    return {x for nova, enviada in volta.items() for x in range(enviada + 1, nova)} - versoes_enviadas(conn, medicao_id) if volta else set()
+
+
+def a_que_o_orgao_tem(conn, medicao_id: int, versao: int) -> int:
+    """A versao que `versao` repete (`versoes_de_volta`), que e' a que foi ao orgao; ela mesma, quando nao repete outra."""
+    volta = versoes_de_volta(conn, medicao_id)
+    while versao in volta:
+        versao = volta[versao]
+    return versao
+
+
+def _repetir(conn, usuario_id: int, medicao_id: int, enviada: int, nova: int, texto: str, volta: dict) -> int:
+    """Dentro da transacao: a versao `nova`, igual a' `enviada`, com o `texto` por motivo e o `volta` no evento."""
+    e = conn.execute("SELECT * FROM medicao_planilhas WHERE medicao_id=? AND versao=?", (medicao_id, enviada)).fetchone()
+    dados = {"periodo_inicio": e["periodo_inicio"], "periodo_fim": e["periodo_fim"], "valor_centavos": e["valor_pedido_centavos"]}
+    anexos = {k: e[k] for k in ("arquivo", "sha256", "arquivo_planilha", "sha256_planilha")}
+    pid = _gravar_versao(conn, usuario_id, medicao_id, nova, dados, e["acumulado_anterior_centavos"], anexos, texto)
+    auditoria.registrar(conn, usuario_id, "medicao.planilha", "medicao", medicao_id, None, {
+        "motivo": texto, **_evento(dados, nova, pid, e["acumulado_anterior_centavos"], anexos, []), "volta": {"enviada": enviada, **volta}})
+    return pid
+
+
+class VersaoDescartada(ValueError):
+    """O registro do envio por fora de uma versao que outra pessoa descartou: avisa e espera a confirmacao (`descartada_vista`)."""
+    def __init__(self, conn, medicao_id: int, versao: int):
+        r = next(x for x in conn.execute(
+            "SELECT a.criado_em, a.depois, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id WHERE a.entidade='medicao' "
+            "AND a.entidade_id=? AND a.acao='medicao.planilha' AND json_extract(a.depois, '$.volta') IS NOT NULL "
+            "AND json_extract(a.depois, '$.versao')>? ORDER BY a.id", (str(medicao_id), versao)))
+        porque = _json_dict(r["depois"])["volta"].get("porque")
+        super().__init__(f"A versão {versao} foi descartada{' por ' + r['nome'] if r['nome'] else ''} em "
+                         f"{tempo.para_local(datetime.datetime.fromisoformat(r['criado_em'])):%d/%m/%Y, às %H:%M}"
+                         f"{f' ({porque})' if porque else ''}. Se ela foi ao órgão, registre assim mesmo: ela volta a ser a versão da medição")
+
+    def detalhe(self) -> dict:
+        return {"codigo": "VERSAO_DESCARTADA", "mensagem": str(self)}
+
+
+MIN_MOTIVO_DA_VOLTA = 10
+
+
+def voltar_a_enviada(conn, usuario_id: int, medicao_id: int, versao: int, motivo: str) -> dict:
+    """A revisao `versao`, registrada por engano e ainda nao enviada, sai da vez: entra uma versao igual a' que o orgao tem
+    (`volta` na auditoria), que ja' conta como enviada (`planilha_envio._ultima_enviada`) e nao vai a ele de novo. A
+    descartada e o que ja' foi ao orgao ficam na lista das versoes: a versao registrada nao se altera nem se apaga (042)."""
+    from app import planilha_envio
+    motivo = (motivo or "").strip()
+    if len(motivo) < MIN_MOTIVO_DA_VOLTA:
+        raise ValueError(f"Escreva o motivo, com {MIN_MOTIVO_DA_VOLTA} caracteres ou mais")
+    with db.mutacao(conn):
+        m = dict(conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone())
+        if m["estado"] != "planilha_enviada":
+            raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} está {rotulo_estado(m['estado'])}: só se descarta a revisão "
+                             "registrada depois do envio e antes do boletim do órgão")
+        vigente = conn.execute("SELECT MAX(versao) FROM medicao_planilhas WHERE medicao_id=?", (medicao_id,)).fetchone()[0]
+        enviada = planilha_envio._ultima_enviada(conn, m)
+        if vigente is None or vigente <= enviada:
+            raise ValueError("Não há revisão por enviar nesta medição")
+        # a maior das que foram a ele ou vieram dele, sem as copias: a descartada pode se registrar como enviada depois de outra entrar
+        enviada = max(planilha_envio.versoes_enviadas(conn, m) | {versao_recebida(conn, medicao_id), 1})
+        if vigente != versao:
+            raise medicoes.Mudou(f"A versão {vigente} entrou enquanto esta página estava aberta. Confira antes de descartar")
+        if planilha_envio._reserva(conn, medicao_id) is not None:
+            raise ValueError("Há um envio da planilha/carta não concluído: resolva-o no aviso do envio retido antes de descartar a revisão")
+        nova = vigente + 1
+        pid = _repetir(conn, usuario_id, medicao_id, enviada, nova, f"Volta à versão {enviada}, que o órgão tem: {motivo}",
+                       {"descartada": vigente, "porque": motivo})
+    return {"medicao_id": medicao_id, "versao": nova, "planilha_id": pid, "enviada": enviada, "descartada": vigente}
 
 
 ESTADO_DA_RECEBIDA = "planilha_enviada"
@@ -691,13 +847,61 @@ def recusa_da_recebida(conn, medicao_id: int, anexo: dict) -> str | None:
     return None
 
 
+def _em_utc(texto: str) -> datetime.datetime:
+    d = datetime.datetime.fromisoformat(texto.replace("Z", "+00:00"))
+    return (d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)).astimezone(datetime.timezone.utc)
+
+
+def _a_que_vale(conn, medicao_id: int) -> dict | None:
+    """A versao vigente, com o fato dela; a que so' repete a enviada (`volta_a`) vale pelo fato da que ela repete."""
+    todas = {v["versao"]: v for v in versoes(conn, medicao_id)}
+    return todas[a_que_o_orgao_tem(conn, medicao_id, max(todas))] if todas else None
+
+
+def mais_nova_que_a_resposta(conn, medicao_id: int, recebida_em: str) -> int | None:
+    """O numero da versao vigente quando ela e' posterior a' resposta de `recebida_em` (None: a resposta e' a mais nova).
+    A resposta pode ser lida muito depois de escrita (conta desconectada, conversa lida por outra pessoa): a planilha
+    dela nao vira versao sozinha por cima de uma revisao que saiu, ou de outra resposta que chegou, depois. A 1a versao
+    nao conta: a conversa nasce com o envio dela. O envio por fora so' tem o dia: a resposta do mesmo dia, de antes do
+    registro, tambem espera a escolha de quem opera (`mesmo_dia_do_envio_por_fora`)."""
+    from app import planilha_envio
+    v = _a_que_vale(conn, medicao_id)
+    if v is None or v["versao"] == 1:
+        return None
+    chegou = _em_utc(recebida_em)
+    if v["fato"] == FATO_RECEBIDA:
+        return v["versao"] if chegou < _em_utc(v["fato_em"]) else None
+    if v["fato"] == FATO_ENVIADA:
+        return v["versao"] if chegou <= _em_utc(v["fato_em"]) else None
+    fora = [e for e in planilha_envio.envios(conn, medicao_id)
+            if e["origem"] == "externo" and e["versao"] == v["versao"] and e["enviado_em"]]
+    if not fora:
+        return None
+    dia, dia_do_envio = tempo.para_local(chegou).date().isoformat(), fora[-1]["enviado_em"][:10]
+    antes = dia < dia_do_envio or (dia == dia_do_envio and chegou <= _em_utc(fora[-1]["registrado_em"]))
+    return v["versao"] if antes else None
+
+
+def mesmo_dia_do_envio_por_fora(conn, medicao_id: int, recebida_em: str) -> bool:
+    """A resposta e' do dia em que a versao vigente saiu por fora, sem hora: o orgao pode ter respondido antes ou depois de
+    recebe-la, e a tela nao afirma nenhum dos dois."""
+    from app import planilha_envio
+    v = _a_que_vale(conn, medicao_id)
+    if v is None or v["fato"] in (FATO_RECEBIDA, FATO_ENVIADA):
+        return False
+    fora = [e for e in planilha_envio.envios(conn, medicao_id)
+            if e["origem"] == "externo" and e["versao"] == v["versao"] and e["enviado_em"]]
+    return bool(fora) and tempo.para_local(_em_utc(recebida_em)).date().isoformat() == fora[-1]["enviado_em"][:10]
+
+
 def usar_recebida(conn, usuario_id: int | None, medicao_id: int, anexo_id: int,
                   valor_centavos: int | None = None) -> dict:
     """A planilha .xlsx da resposta do orgao vira a proxima versao (#954, decisao do dono em 06/12/2026). Sozinha
     (`usuario_id` None, origem 'detectado') quando o leitor achou o total da medicao no arquivo: o total lido e' o da
     versao. Pela tela ("Usar como versao", origem 'aceito') quando nao achou: o total e' o que a pessoa conferiu
     (`valor_centavos`). O periodo e' o da versao anterior; o acumulado e' calculado na hora (`acumulado_anterior`);
-    a versao nao tem oficio (o orgao mandou so' a planilha). ValueError com o motivo da recusa (`recusa_da_recebida`)."""
+    a versao nao tem oficio (o orgao mandou so' a planilha). Sozinha, a resposta anterior a' versao vigente nao vira
+    versao (`mais_nova_que_a_resposta`); pela tela, a escolha e' da pessoa. ValueError com o motivo da recusa (`recusa_da_recebida`)."""
     with db.mutacao(conn):
         a = conn.execute("SELECT rp.*, r.recebida_em FROM medicao_resposta_planilhas rp JOIN medicao_respostas_orgao r "
                          "ON r.id=rp.resposta_id WHERE rp.id=? AND rp.medicao_id=?", (anexo_id, medicao_id)).fetchone()
@@ -706,6 +910,8 @@ def usar_recebida(conn, usuario_id: int | None, medicao_id: int, anexo_id: int,
         a = dict(a)
         if recusa := recusa_da_recebida(conn, medicao_id, a):
             raise ValueError(recusa)
+        if usuario_id is None and (nova := mais_nova_que_a_resposta(conn, medicao_id, a["recebida_em"])):
+            raise ValueError(f"A resposta chegou antes da versão {nova}")
         valor = valor_centavos if valor_centavos is not None else a["valor_lido_centavos"]
         if valor is None:
             raise ValueError("Informe o total da medição nesta planilha")
@@ -831,9 +1037,13 @@ def liberar_reajuste_devolvido(conn, usuario_id: int, mid: int, evento_id: int) 
 
 
 def _versao_enviada(conn, medicao_id: int) -> int:
-    """A maior versao ja' enviada, pelos eventos de envio da auditoria (append-only, como `notas_envio.liberacao`);
-    0 sem evento. Quem chama trata `planilha_enviada` sem evento como a 1a enviada."""
-    maior = 0
+    """A maior das `versoes_enviadas`; 0 sem evento. Quem chama trata `planilha_enviada` sem evento como a 1a enviada."""
+    return max(versoes_enviadas(conn, medicao_id), default=0)
+
+
+def versoes_enviadas(conn, medicao_id: int) -> set[int]:
+    """As versoes ja' enviadas, pelos eventos de envio da auditoria (append-only, como `notas_envio.liberacao`)."""
+    versoes = set()
     devolvidos = {r[0] for r in conn.execute(
         "SELECT d.envio_id FROM medicao_planilha_devolucoes d JOIN medicao_planilhas p ON p.id=d.planilha_id "
         "WHERE p.medicao_id=?", (medicao_id,))}
@@ -847,42 +1057,71 @@ def _versao_enviada(conn, medicao_id: int) -> int:
             continue
         v = evento.get("versao")
         if isinstance(v, int):
-            maior = max(maior, v)
-    return maior
+            versoes.add(v)
+    return versoes
+
+
+_DA_VERSAO = ("valor_protocolado_centavos", "periodo_inicio", "periodo_fim")     # o que a medicao leva da versao
+
+
+RESERVA = "medicao_planilha_envios"
+
+
+def _reserva_da_versao(conn, planilha_id: int) -> int | None:
+    r = conn.execute(f"SELECT id FROM {RESERVA} WHERE planilha_id=? AND envio_id IS NULL "
+                     "AND envio_reservado_em IS NOT NULL", (planilha_id,)).fetchone()
+    return r["id"] if r else None
 
 
 def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, dict]:
     """Recusas do "enviado por fora" (ValueError), sem gravar nada: a rota chama antes de ler o .eml e
     `registrar_envio_externo` de novo sob o lock. Devolve (medicao, versao vigente da planilha/carta).
-    Na 1a vez a medicao esta' em `planilha_gerada`; depois, so' uma revisao ainda nao enviada vai (E3)."""
+    Na 1a vez a medicao esta' em `planilha_gerada`; depois, so' uma revisao ainda nao enviada vai (E3).
+    `dados["versao"]`: a que a pessoa tinha na tela, e e' dela o envio; a revisao que entrou no meio continua por enviar.
+    A que outra pessoa descartou no meio so' se registra com `dados["descartada_vista"]` (`VersaoDescartada`)."""
     try:
         data = datetime.date.fromisoformat(dados.get("enviado_em") or "")
     except (TypeError, ValueError):
         raise ValueError("Data do envio inválida (use AAAA-MM-DD)") from None
-    if data > tempo.hoje_local():
-        raise ValueError("A data do envio não pode ser futura")
+    tempo.conferir_data_digitada(data, "A data do envio")
     if not (dados.get("meio") or "").strip():
         raise ValueError("Informe o meio do envio (como a planilha/carta foi enviada)")
     m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
-    vigente = conn.execute("SELECT id, versao FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao DESC LIMIT 1",
-                           (medicao_id,)).fetchone()
+    vigente = conn.execute("SELECT * FROM medicao_planilhas WHERE medicao_id=? AND versao<=COALESCE(?, versao) "
+                           "ORDER BY versao DESC LIMIT 1", (medicao_id, dados.get("versao"))).fetchone()
     if vigente is None:
         raise ValueError("Esta medição não tem planilha/carta registrada para enviar")
     if m["estado"] not in ESTADOS_ENVIO:
         raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} está {rotulo_estado(m['estado'])}: "
                          "a planilha/carta só se envia antes do boletim do órgão")
+    if vigente["versao"] in (volta := versoes_de_volta(conn, medicao_id)):
+        raise ValueError(f"A versão {vigente['versao']} é igual à versão {volta[vigente['versao']]}, que o órgão já tem: para enviar "
+                         "de novo, registre uma revisão")
     if m["estado"] == "planilha_enviada" and vigente["versao"] == versao_recebida(conn, medicao_id):
         raise ValueError(f"A versão {vigente['versao']} da planilha/carta veio do órgão na resposta do e-mail: "
                          "para enviar de novo, registre uma revisão")
-    if m["estado"] == "planilha_enviada" and vigente["versao"] <= max(_versao_enviada(conn, medicao_id), 1):
-        raise ValueError(f"A versão {vigente['versao']} da planilha/carta já foi enviada: para enviar de novo, "
+    if m["estado"] == "planilha_enviada" and vigente["versao"] <= (enviada := max(_versao_enviada(conn, medicao_id), 1)):
+        raise ValueError(f"A versão {enviada} da planilha/carta já foi enviada: para enviar de novo, "
                          "registre uma revisão")
-    # a versao que esta' saindo pelo sistema (reserva ativa) nao se registra por fora: seriam dois envios da mesma
-    reservada = conn.execute("SELECT 1 FROM medicao_planilha_envios WHERE planilha_id=? AND envio_id IS NULL "
-                             "AND envio_reservado_em IS NOT NULL", (vigente["id"],)).fetchone()
-    if reservada is not None:
-        raise ValueError(f"A versão {vigente['versao']} da planilha/carta está sendo enviada pelo sistema: aguarde o "
-                         "envio terminar (ou libere o envio preso) antes de registrar o envio por fora")
+    if not dados.get("descartada_vista") and vigente["versao"] in descartadas(conn, medicao_id):
+        raise VersaoDescartada(conn, medicao_id, vigente["versao"])
+    # o envio retido de uma versao anterior se resolve antes: quem o acha nos Enviados chega aqui pela mensagem dele, e o
+    # registro gravaria como enviada a revisao, que nao saiu. Com a vigente tambem retida, o registro e' o dela. O retido de
+    # uma revisao que entrou depois da versao da tela nao diz nada desta
+    rid = _reserva_da_versao(conn, vigente["id"])
+    if rid is None and (anterior := conn.execute(
+            f"SELECT p.versao FROM {RESERVA} e JOIN medicao_planilhas p ON p.id=e.planilha_id WHERE e.medicao_id=? "
+            "AND e.envio_id IS NULL AND e.envio_reservado_em IS NOT NULL AND p.versao<? ORDER BY p.versao LIMIT 1",
+            (medicao_id, vigente["versao"])).fetchone()) is not None:
+        raise ValueError(f"O envio da versão {anterior['versao']} não foi concluído: resolva-o no aviso do envio retido antes "
+                         f"de registrar o da versão {vigente['versao']}")
+    # a versao que esta' saindo pelo sistema (reserva ativa) nao se registra por fora: seriam dois envios da mesma. A
+    # presa, que o sistema nao sabe se saiu, este registro encerra
+    try:
+        if rid is not None:
+            envio_reserva.conferir_por_fora(conn, RESERVA, rid)
+    except envio_reserva.EnvioEmAndamento as e:
+        raise ValueError(str(e)) from None
     if m["estado"] == "planilha_enviada" and m["planilha_enviada_em"] and data.isoformat() < m["planilha_enviada_em"]:
         raise ValueError(f"A data do envio da revisão é anterior ao primeiro envio ({_data_br(m['planilha_enviada_em'])})")
     oficio_e_processo(conn, dict(m), dados, data)       # recusa o oficio sem numero e o link do SIGA invalido
@@ -947,10 +1186,11 @@ def oficio_da_carta(pdf: bytes | None) -> str | None:
     return f"{numero}/{ano}"
 
 
-def oficio_da_carta_vigente(conn, medicao_id: int) -> str | None:
-    """#1079: o nº lido da carta da versao vigente da planilha/carta (o envio por fora sem o nº digitado)."""
-    r = conn.execute("SELECT arquivo FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao DESC LIMIT 1",
-                     (medicao_id,)).fetchone()
+def oficio_da_carta_vigente(conn, medicao_id: int, versao: int | None = None) -> str | None:
+    """#1079: o nº lido da carta da versao vigente da planilha/carta, ou da `versao` que a pessoa enviou (o envio por fora
+    sem o nº digitado)."""
+    r = conn.execute("SELECT arquivo FROM medicao_planilhas WHERE medicao_id=? AND versao<=COALESCE(?, versao) "
+                     "ORDER BY versao DESC LIMIT 1", (medicao_id, versao)).fetchone()
     if r is None or not r["arquivo"]:
         return None
     try:
@@ -1025,6 +1265,13 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
         with db.mutacao(conn):
             try:
                 m, vigente = conferir_envio_externo(conn, medicao_id, dados)     # de novo, sob o lock
+                rid = _reserva_da_versao(conn, vigente["id"])
+                encerrada = envio_reserva.encerrar_por_fora(conn, RESERVA, rid) if rid is not None else None
+                nova = conn.execute("SELECT MAX(versao) FROM medicao_planilhas WHERE medicao_id=? AND versao>?",
+                                    (medicao_id, vigente["versao"])).fetchone()[0]      # a revisao que entrou no meio
+                # a que entrou por o colega ter descartado esta nao se envia: o descarte deixa de valer
+                depois_do_descarte = nova if nova in versoes_de_volta(conn, medicao_id) else None
+                nova = None if depois_do_descarte else nova
                 campos = oficio_e_processo(conn, m, dados, datetime.date.fromisoformat(data))
                 protocolo_ = campos["numero_protocolo"]
                 rel = None
@@ -1039,6 +1286,13 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                 antes, reajuste_id = None, None
                 if m["estado"] == "planilha_gerada":
                     antes = {k: m[k] for k in ("estado", "planilha_enviada_em", "planilha_envio_origem")}
+                    if nova is not None:
+                        # o pedido e' o da versao que foi ao orgao, como no envio pelo sistema, e nao o da revisao
+                        antes |= {k: m[k] for k in _DA_VERSAO}
+                        conn.execute("UPDATE medicoes SET valor_protocolado_centavos=?, periodo_inicio=?, periodo_fim=? "
+                                     "WHERE id=? AND estado='planilha_gerada'",
+                                     (vigente["valor_pedido_centavos"], vigente["periodo_inicio"], vigente["periodo_fim"],
+                                      medicao_id))
                     # o pedido congela pelo estado, como no envio pelo sistema; `congelada` e' do protocolo da nota
                     # (ele tambem congela o valor original do contrato)
                     cur = conn.execute(
@@ -1076,12 +1330,19 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                     "numero_protocolo": protocolo_, "eml": rel,
                     # pagina da medicao (04/12/2026): o oficio e o link do SIGA do envio por fora
                     "numero_oficio": campos["numero_oficio"], "link_siga": campos["link_siga"],
+                    **({"reserva_encerrada": encerrada} if encerrada else {}),
                     "desfazer": desfazer})
                 envio_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]     # o evento acima
                 if cria_siga:
                     _gravar_numero_siga(conn, usuario_id, m, protocolo_)
                 if campos["link_siga"]:
                     siga.acompanhar_link_da_medicao(conn, usuario_id, medicao_id, campos["link_siga"])
+                repetida = None
+                if depois_do_descarte:
+                    versao = depois_do_descarte + 1
+                    repetida = {"medicao_id": medicao_id, "versao": versao, "planilha_id": _repetir(
+                        conn, usuario_id, medicao_id, vigente["versao"], versao,
+                        f"Volta à versão {vigente['versao']}, registrada como enviada ao órgão depois de descartada", {})}
             except BaseException:
                 if gravado.get("novo"):         # ainda sob o lock: o arquivo que ESTE registro criou sai
                     try:
@@ -1095,9 +1356,12 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
             notas_envio._remover_eml_sem_registro(conn, gravado["rel"])
         raise
     # `envio_auditoria_id`: o evento deste envio, que o Desfazer da tela manda de volta (desfaz este, e nao outro);
+    # `desfaz`: falso no registro que encerrou o envio retido e no da versao descartada (a tela nao oferece o Desfazer);
+    # `repetida`: a versao que entrou, igual a' descartada que foi ao orgao;
+    # `versao_por_enviar`: a revisao que entrou enquanto a pessoa registrava, e que ela ainda nao viu;
     # `eml`: o que a Nova medicao (`registrar_com_envio`) limpa se a transacao de fora voltar atras
     return {"medicao_id": medicao_id, "estado": "planilha_enviada", "versao": vigente["versao"],
-            "envio_auditoria_id": envio_id,
+            "envio_auditoria_id": envio_id, "desfaz": encerrada is None and repetida is None, "versao_por_enviar": nova, "repetida": repetida,
             "eml": {"rel": gravado["rel"], "novo": bool(gravado.get("novo"))} if gravado.get("rel") else None}
 
 
@@ -1179,6 +1443,8 @@ def desfazer_envio_externo(conn, usuario: dict, medicao_id: int, envio_id: int |
         if ev["id"] in envios_desfeitos(conn, [medicao_id]):
             raise desfazer.NaoDesfaz("Este envio por fora já foi desfeito")
         desfazer.conferir(usuario, ev["usuario_id"], ev["criado_em"])
+        if d.get("reserva_encerrada"):
+            raise desfazer.NaoDesfaz(desfazer.ENCERROU_O_ENVIO)
         o_que = d.get("desfazer") or {}
         antes_ev = conn.execute("SELECT antes FROM audit_log WHERE id=?", (ev["id"],)).fetchone()["antes"]
         antes_ev = _json_dict(antes_ev) if antes_ev else None
@@ -1198,6 +1464,10 @@ def desfazer_envio_externo(conn, usuario: dict, medicao_id: int, envio_id: int |
                                (antes_ev["estado"], antes_ev.get("planilha_enviada_em"),
                                 antes_ev.get("planilha_envio_origem"), medicao_id))
             db.exigir_uma_linha(cur, "A medição mudou enquanto o envio era desfeito: confira e tente de novo")
+            if "valor_protocolado_centavos" in antes_ev:        # o envio era de versao anterior a' vigente: volta o dela
+                conn.execute("UPDATE medicoes SET valor_protocolado_centavos=?, periodo_inicio=?, periodo_fim=? WHERE id=?",
+                             (*(antes_ev[k] for k in _DA_VERSAO), medicao_id))
+                feito.update({k: antes_ev[k] for k in _DA_VERSAO})
             feito.update(estado=antes_ev["estado"], planilha_enviada_em=antes_ev.get("planilha_enviada_em"),
                          planilha_envio_origem=antes_ev.get("planilha_envio_origem"))
         if reajuste_id is not None:
@@ -1282,8 +1552,7 @@ def conferir_envio_da_nova(dados: dict) -> None:
         data = datetime.date.fromisoformat(dados.get("enviado_em") or "")
     except (TypeError, ValueError):
         raise ValueError("Informe a data do envio (AAAA-MM-DD)") from None
-    if data > tempo.hoje_local():
-        raise ValueError("A data do envio não pode ser futura")
+    tempo.conferir_data_digitada(data, "A data do envio")
     if not (dados.get("meio") or "").strip():
         raise ValueError("Informe o meio do envio (como a planilha/carta foi enviada)")
     texto = (dados.get("numero_protocolo") or "").strip()
@@ -1369,6 +1638,14 @@ def eventos_geracao(conn, medicao_ids: list[int], out: dict[int, list[dict]]) ->
             versao = d.get("versao")
             if not isinstance(versao, int):
                 versao = 1
+            if isinstance(d.get("volta"), dict):
+                # a descartada que depois se registrou como enviada foi ao orgao; a volta a ela e' o proprio envio, ja' dito
+                if saiu := d["volta"].get("descartada"):
+                    foi = saiu not in descartadas(conn, int(r["entidade_id"]))
+                    out[int(r["entidade_id"])].append({"data": dia_local(r["criado_em"]), "texto": (
+                        f"Revisão {saiu} da planilha/carta descartada{'' if foi else ', sem ter ido ao órgão'} ({d.get('motivo')})")
+                        + (f" por {r['nome']}" if r["nome"] else "")})
+                continue
             texto = "Planilha/carta gerada" if versao == 1 else f"Versão {versao} da planilha/carta gerada"
             if isinstance(d.get("recebida"), dict):     # #954: a planilha da resposta do orgao, sem "pelo sistema"
                 texto = f"Versão {versao} da planilha/carta recebida na resposta do órgão"

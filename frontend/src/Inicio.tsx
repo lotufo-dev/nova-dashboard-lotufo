@@ -4,14 +4,16 @@ import { destinoDoAviso, type Aviso } from "./Alertas";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
-import { ROTULO_DO_ATO, compCurta, type LinhaDaLista, type ListaMedicoes } from "./listaMedicoes";
+import { ROTULO_DO_ATO, compCurta, ondeIniciar, ultimaMedicao, type LinhaDaLista, type ListaMedicoes } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import { useLeitura } from "./MedicoesLista";
 import { BotaoAto, desde, Espera, NomeDaObra, PassosBarra, SemData, SigaBloco, Parada as ParadaMed } from "./MedicoesPecas";
+import { textoDoTempo } from "./parada";
 import { AnuncioCarga, CabecaCartao, CartaoNumero, Carregando, Dica, EsqueletoLinhas, Falha, NumeroQueConta, Numeros, Segmentos, Selo, Seletor, Vazio } from "./pecasKit";
+import { useRelendo } from "./memoria";
 import { pode } from "./permissoes";
 import { trocarBusca, useRota, type Ir, type Rota } from "./rota";
-import { fmtDataPura, fmtMesExtenso } from "./tempo";
+import { fmtDataPura, fmtMesExtenso, hojeLocal } from "./tempo";
 import { variacao } from "./valores";
 import "./inicio.css";
 
@@ -32,12 +34,16 @@ export type VencimentoDoPainel = {
   tipo: string; grupo: GrupoVencimento; providencia: string; detalhe: string | null; contrato_id: number | null;
   obra: string | null; contratante: string | null; entidade_id: number | null; empresa: string | null;
   data: string; dias: number; situacao: Tom; destino: Aviso["destino"]; data_base_mes: string | null;
+  /** a prorrogacao ja' foi pedida: a providencia diz em que pe' esta', e nao ha' outra a solicitar. */
+  pedido_em_curso?: boolean;
 };
 export type PainelInicio = {
   hoje: string;
   competencia: string;
-  medido: { valor_centavos: number; anterior: Referencia };
-  protocolado: { valor_centavos: number; anterior: (NonNullable<Referencia> & { ate: string }) | null };
+  /** `parcial`: falta a medicao de obra que devia medir no mes; vem sem a referencia. */
+  medido: { valor_centavos: number; anterior: Referencia; parcial?: boolean };
+  /** `sem_envio_centavos`: o que o Fechamento soma a mais, das obras sem o passo "Envio da nota". */
+  protocolado: { valor_centavos: number; anterior: (NonNullable<Referencia> & { ate: string }) | null; sem_envio_centavos?: number };
   obras: { protocoladas: number; ativas: number; percentual_por_mil: number | null };
 };
 export type VencimentosDaInicio = {
@@ -45,7 +51,8 @@ export type VencimentosDaInicio = {
   grupos: { id: GrupoVencimento; rotulo: string; quantidade: number }[];
   limites: { critico_ate_dias: number; breve_ate_dias: number };
 };
-type AvisoDaInicio = Aviso & { quem_age?: "lotufo" | "orgao"; data?: string | null };
+/** `medicao` e `processos` so' vem no aviso do protocolo novo: o nome da medicao e os processos encerrados dela. */
+type AvisoDaInicio = Aviso & { quem_age?: "lotufo" | "orgao"; data?: string | null; medicao?: string; processos?: number[] };
 export type AvisosDaInicio = { avisos: AvisoDaInicio[]; vencimentos: VencimentosDaInicio };
 type ProcessoAConferir = {
   id: number; numero: string; nome: string | null; contrato_id: number | null; obra: string | null; o_que_e: string | null;
@@ -56,9 +63,10 @@ const NA_TELA = 8;            // linhas de cada tabela antes de "Ver todas"
 const NA_SUBLISTA = 3;        // itens de cada sublista de Aguardando terceiros antes de "Ver todas"
 const PROXIMOS_DIAS = 30;     // a aba "Próximos 30 dias"; depois, "31 a 90 dias"
 const ATE_DIAS = 90;
-// os avisos que esperam o orgao e nao sao do SIGA: os pedidos sem resposta (o SIGA parado vem pelas medicoes e pelos
-// outros processos)
-const SO_DO_SIGA = new Set(["siga_parado", "siga_protocolo_novo", "siga_sem_leitura"]);
+// os avisos do SIGA fora de "A conferir" e dos "Pedidos sem resposta": o processo parado vem pelas medicoes e pelos outros
+// processos, e o monitor sem leitura nao e' de obra nenhuma. O protocolo novo (processo arquivado ou juntado) e' ato da
+// Lotufo sem outro lugar na pagina: entra em "A conferir"
+const SO_DO_SIGA = new Set(["siga_parado", "siga_sem_leitura"]);
 // os avisos de ato da Lotufo que ja' tem lugar proprio nesta pagina (a planilha e os tipos dos Vencimentos,
 // `inicio.PROVIDENCIA`)
 const COM_LUGAR = new Set(["planilha_nao_enviada", "reajuste_pleito", "execucao_vencendo", "vigencia_vencendo", "endosso_garantia",
@@ -74,10 +82,11 @@ function mesDaReferencia(referencia: string, atual: string): string {
   return referencia.slice(0, 4) === atual.slice(0, 4) ? mes : `${mes} de ${referencia.slice(0, 4)}`;
 }
 
-/** A variacao do numero: o selo (subiu, caiu, estavel) e a referencia ao lado ("sobre outubro até 02/11"). */
+/** A variacao do numero: o selo (subiu, caiu, estavel) e a referencia ao lado ("sobre outubro até 02/11"). Sem referencia (os
+ *  primeiros dias do mes, ou os numeros a caminho), a linha fica em branco na mesma altura. */
 function Variacao({ atual, referencia, competencia, ate }: { atual: number; referencia: Referencia; competencia: string; ate?: string }) {
   const v = referencia ? variacao(atual, referencia.valor_centavos) : null;
-  if (!referencia || !v) return null;
+  if (!referencia || !v) return <span className="k-selo k-selo--pequeno" style={{ visibility: "hidden" }}>—</span>;
   const mes = mesDaReferencia(referencia.competencia, competencia);
   const sobre = `sobre ${mes}${ate ? ` até ${fmtDataPura(ate).slice(0, 5)}` : ""}`;
   const tom = v.direcao === "estavel" ? "neutro" : v.direcao === "subiu" ? "bom" : "ruim";
@@ -107,10 +116,14 @@ function useAberto() {
   return { aberto: (k: string) => !!abertos[k], alternar: (k: string) => setAbertos(a => ({ ...a, [k]: !a[k] })) };
 }
 
-const diasUteis = (n: number) => `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia útil" : "dias úteis"}`;
-
 function faltaPlanilha(l: LinhaDaLista): boolean {
   return l.medicao_id === null || l.acao === "enviar_planilha" || l.acao === "corrigir_reenviar";
+}
+
+/** O que falta nas obras registradas que nao mandam planilha, pelo numero do passo da vez (o da Fila de Medições). */
+function oQueFalta(passo: number, obras: number): string {
+  if (passo === 2) return `${obras === 1 ? "espera" : "esperam"} o boletim`;
+  return passo === 3 ? "com espelho por gerar" : passo === 4 ? "com nota por emitir" : passo === 5 ? "com nota por enviar" : "à espera do pagamento";
 }
 
 function destinoDaLinha(l: LinhaDaLista): Rota {
@@ -120,19 +133,19 @@ function destinoDaLinha(l: LinhaDaLista): Rota {
 /** O ato da linha da Lotufo: o botao para a pagina onde ele se faz (a diretoria le "Próximo: <ato>"). */
 function Ato({ l, opera, ir }: { l: LinhaDaLista; opera: boolean; ir: Ir }) {
   if (l.acao === null) return <Espera relogio>Responsável: Lotufo</Espera>;
-  const rotulo = ROTULO_DO_ATO[l.acao];
+  const inicio = l.medicao_id === null ? ondeIniciar(l.contrato_id, l.competencia, l.prevista) : null;
+  const rotulo = inicio?.ato ?? ROTULO_DO_ATO[l.acao];
   if (!opera) return <Espera>Próximo: {rotulo}</Espera>;
   const nome = `${rotulo}: ${l.medicao ? `${l.medicao} de ` : ""}${l.obra}`;
-  return l.medicao_id !== null
-    ? <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao={secaoDoAto(l.acao, l.passo.numero)} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>
-    : <BotaoAto para={{ tela: "nova-medicao", obra: l.contrato_id }} busca={{ competencia: l.competencia }} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>;
+  return inicio
+    ? <BotaoAto para={inicio.para} busca={inicio.busca} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>
+    : <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id! }} secao={secaoDoAto(l.acao, l.passo.numero)} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>;
 }
 
 function SemMovimentacao({ l, hoje }: { l: LinhaDaLista; hoje: string }) {
-  const dias = l.parada?.dias_uteis;
   if (l.medicao_id === null) return <span className="k-vazio-valor" aria-label="sem valor">—</span>;
-  if (dias === null || dias === undefined) return <SemData />;
-  return <ParadaMed dias={dias} tom={l.parada?.tom} apoio={desde(l.parada?.desde, hoje)} />;
+  if (!l.parada || l.parada.dias_uteis === null) return <SemData />;
+  return <ParadaMed parada={l.parada} apoio={desde(l.parada.desde, hoje)} />;
 }
 
 /** O cartao de uma tabela da Inicio, com o "Ver todas" no pe'. */
@@ -182,11 +195,33 @@ function CartaoTabelaCarregando({ titulo, colunas }: { titulo: string; colunas: 
   );
 }
 
-/** Os tres numeros do mes em esqueleto, nos rotulos sem o mes (ele vem com o painel). */
-function NumerosCarregando() {
+// a base dos dois valores do alto; as Medicoes ficam no valor integral (docs/adr/0024)
+const BASE_DOS_VALORES = "Valores na participação da Lotufo";
+
+/** O apoio do terceiro numero: a barra das obras protocoladas e a base da conta. */
+function ApoioDasObras({ protocoladas, ativas }: { protocoladas: number; ativas: number }) {
+  const pct = ativas > 0 ? Math.round((protocoladas / ativas) * 100) : 0;
   return (
-    <Numeros rotulo="Números do mês">
-      {["Medido", "Protocolado", "Obras com a medição protocolada"].map(r => <CartaoNumero key={r} solto={false} carregando rotulo={r} valor="" />)}
+    <>
+      <span className="k-progresso k-progresso--sem-rotulo" role="progressbar" aria-label="Obras protocoladas" aria-valuenow={protocoladas}
+        aria-valuemin={0} aria-valuemax={ativas}>
+        <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ width: `${pct}%` }} /></span>
+      </span>
+      <span className="k-numero__apoio">de {ativas.toLocaleString("pt-BR")} ativas · conta as já recebidas</span>
+    </>
+  );
+}
+
+/** Os tres numeros do mes em esqueleto, ja' nas medidas finais: o rotulo com o mes (o painel abre na competencia em trabalho, o
+ *  mes anterior ao de hoje) e o lugar da linha de apoio, para a pagina nao descer quando os numeros chegam. */
+function NumerosCarregando() {
+  const mes = fmtMesExtenso(hojeLocal(), 1);
+  const variacao = <Variacao atual={0} referencia={null} competencia="" />;
+  return (
+    <Numeros rotulo="Números do mês" base={BASE_DOS_VALORES}>
+      <CartaoNumero solto={false} carregando rotulo={`Medido de ${mes}`} valor="" apoio={variacao} />
+      <CartaoNumero solto={false} carregando rotulo={`Protocolado de ${mes}`} valor="" apoio={variacao} />
+      <CartaoNumero solto={false} carregando rotulo={`Obras com a medição de ${mes} protocolada`} valor="" apoio={<ApoioDasObras protocoladas={0} ativas={10} />} />
     </Numeros>
   );
 }
@@ -196,22 +231,20 @@ function NumerosCarregando() {
 function NumerosDoMes({ p, ir }: { p: PainelInicio; ir: Ir }) {
   const mes = fmtMesExtenso(p.competencia);
   const o = p.obras;
-  const pct = o.ativas > 0 ? Math.round((o.protocoladas / o.ativas) * 100) : 0;
   return (
-    <Numeros rotulo={`Números de ${mes}`}>
+    <Numeros rotulo={`Números de ${mes}`} base={BASE_DOS_VALORES}>
       <CartaoNumero solto={false} rotulo={`Medido de ${mes}`} valor={<NumeroQueConta valor={p.medido.valor_centavos} formatar={brl} chave="inicio-medido" />} para={{ tela: "financeiro", aba: "fechamento" }} busca={{ mes: p.competencia }} ir={ir}
-        apoio={<Variacao atual={p.medido.valor_centavos} referencia={p.medido.anterior} competencia={p.competencia} />} />
-      <CartaoNumero solto={false} rotulo={`Protocolado de ${mes}`} valor={<NumeroQueConta valor={p.protocolado.valor_centavos} formatar={brl} chave="inicio-protocolado" />} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}
-        apoio={<Variacao atual={p.protocolado.valor_centavos} referencia={p.protocolado.anterior} competencia={p.competencia} ate={p.protocolado.anterior?.ate} />} />
+        apoio={p.medido.parcial ? "parcial · falta obra a medir"
+          : <Variacao atual={p.medido.valor_centavos} referencia={p.medido.anterior} competencia={p.competencia} />} />
+      <CartaoNumero solto={false} rotulo={`Protocolado de ${mes}`} valor={<NumeroQueConta valor={p.protocolado.valor_centavos} formatar={brl} chave="inicio-protocolado" />} para={{ tela: "financeiro", aba: "fechamento" }} busca={{ mes: p.competencia }} ir={ir}
+        apoio={<span className="k-pilha k-pilha--1">
+          {(p.protocolado.anterior || !p.protocolado.sem_envio_centavos)
+            && <Variacao atual={p.protocolado.valor_centavos} referencia={p.protocolado.anterior} competencia={p.competencia} ate={p.protocolado.anterior?.ate} />}
+          {p.protocolado.sem_envio_centavos ? <span className="k-numero__apoio">no Financeiro, mais {brl(p.protocolado.sem_envio_centavos)} de obra sem envio da nota</span> : null}
+        </span>} />
       <CartaoNumero solto={false} rotulo={`Obras com a medição de ${mes} protocolada`} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}
         valor={<>{o.protocoladas.toLocaleString("pt-BR")} <span className="k-numero__unidade">de {o.ativas.toLocaleString("pt-BR")} obras</span></>}
-        apoio={<>
-          <span className="k-progresso k-progresso--sem-rotulo" role="progressbar" aria-label="Obras protocoladas" aria-valuenow={o.protocoladas}
-            aria-valuemin={0} aria-valuemax={o.ativas}>
-            <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ width: `${pct}%` }} /></span>
-          </span>
-          <span className="k-numero__apoio">na etapa Protocolado · de {o.ativas.toLocaleString("pt-BR")} obras ativas</span>
-        </>} />
+        apoio={<ApoioDasObras protocoladas={o.protocoladas} ativas={o.ativas} />} />
     </Numeros>
   );
 }
@@ -238,20 +271,20 @@ function Medicoes({ linhas, hoje, opera, ir, abertos }: { linhas: LinhaDaLista[]
 }
 
 /** Planilhas e cartas da competencia em trabalho: as obras ativas que ainda nao enviaram (a nao iniciada e a medicao
- *  no passo da planilha), com "X de Y obras enviaram" pela mesma lista. */
+ *  no passo da planilha). O "X de Y obras enviaram" vem do servidor, o mesmo da faixa do Mes: a obra registrada sem o
+ *  passo da planilha, que nao esta' entre as linhas que faltam e tambem nao enviou, vem em `esperam`, pelo passo da vez. */
 function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera: boolean; ir: Ir; abertos: ReturnType<typeof useAberto> }) {
   const mes = fmtMesExtenso(lista.em_trabalho);
   const doMes = lista.grupos.flatMap(g => g.linhas).filter(l => l.competencia === lista.em_trabalho);
   const faltam = doMes.filter(faltaPlanilha)
     .sort((a, b) => Number(a.medicao_id === null) - Number(b.medicao_id === null) || (b.parada?.dias_uteis ?? -1) - (a.parada?.dias_uteis ?? -1)
       || a.obra.localeCompare(b.obra, "pt-BR"));
-  const total = lista.obras.length;
-  const enviaram = Math.max(0, total - faltam.length);
+  const { obras: total, obras_enviaram: enviaram, esperam = [] } = lista.planilhas ?? { obras: 0, obras_enviaram: 0 };
   const vis = abertos.aberto("planilhas") ? faltam : faltam.slice(0, NA_TELA);
   const pct = total > 0 ? Math.round((enviaram / total) * 100) : 0;
-  const conta = (
+  const conta = lista.planilhas && (
     <div className="k-pilha k-pilha--2 in-planilhas-conta">
-      <span className="k-texto k-texto-fraco"><strong className="k-num">{enviaram} de {total}</strong> obras enviaram</span>
+      <span className="k-texto k-texto-fraco"><strong className="k-num">{enviaram} de {total}</strong> obras enviaram{esperam.map(e => ` · ${e.obras} ${oQueFalta(e.passo, e.obras)}`).join("")}</span>
       <span className="k-progresso k-progresso--sem-rotulo" role="progressbar" aria-label="Planilhas enviadas" aria-valuenow={enviaram} aria-valuemin={0} aria-valuemax={total}>
         <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ width: `${pct}%` }} /></span>
       </span>
@@ -259,14 +292,14 @@ function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera:
   );
   return (
     <CartaoTabela id="in-planilhas" titulo={`Planilhas e cartas de ${mes}`} linha={conta} colunas={["Obra", "Situação", "Sem movimentação"]}
-      linhas={faltam.length} chave="planilhas" abertos={abertos} vazio="Todas as obras enviaram a planilha e a carta.">
+      linhas={faltam.length} chave="planilhas" abertos={abertos} vazio="Nenhuma obra por enviar.">
       {vis.map(l => {
         const nao = l.medicao_id === null;
         return (
           <tr key={`${l.contrato_id}-${l.medicao_id}`} className="k-tabela__linha">
             <th scope="row" className="k-tabela__principal">
               <NomeDaObra l={l} para={destinoDaLinha(l)} ir={ir} />
-              <span className="k-tabela__sub">{[l.contratante, l.medicao].filter(Boolean).join(" · ")}</span>
+              <span className="k-tabela__sub">{[l.contratante, l.medicao ?? (l.prevista?.a_mao && ultimaMedicao(null, l.prevista))].filter(Boolean).join(" · ")}</span>
             </th>
             <td data-rotulo="Situação"><Selo pequeno tom={nao ? "neutro" : "alerta"}>{nao ? "Não iniciada" : l.acao === "corrigir_reenviar" ? "Não entregue" : "Registrada, não enviada"}</Selo></td>
             <td data-rotulo="Sem movimentação"><SemMovimentacao l={l} hoje={lista.hoje} /></td>
@@ -352,7 +385,9 @@ function Vencimentos({ v, opera, ir }: { v: VencimentosDaInicio; opera: boolean;
   const conta = (f: Fatia) => v.itens.filter(i => naFatia(i, f) && passa(i)).length;
   const linhas = v.itens.filter(i => naFatia(i, fatia) && passa(i))
     .sort((a, b) => (fatia === "vencidos" ? a.dias - b.dias : a.dias - b.dias));
-  const vis = todos ? linhas : linhas.slice(0, v.na_tela * 2);
+  // o corte so' esconde certidao, garantia e reajuste: o prazo da obra fica a' vista (decisao 09 do dono)
+  const aVista = linhas.filter((i, n) => n < v.na_tela * 2 || i.grupo === "prazo");
+  const vis = todos ? linhas : aVista;
   const filtros = (
     <div className="k-pilha k-pilha--linha k-pilha--2 in-filtros">
       <Seletor rotulo="Assunto" prefixo="Assunto:" valor={assunto} espera="Todos" aoMudar={x => trocarBusca({ assunto: String(x) || null })}
@@ -399,7 +434,7 @@ function Vencimentos({ v, opera, ir }: { v: VencimentosDaInicio; opera: boolean;
                       <td data-rotulo="Data" className="k-num">{fmtDataPura(i.data)}</td>
                       <td data-rotulo="Prazo"><Selo pequeno tom={prazo.tom}>{prazo.texto}</Selo></td>
                       <td className="k-tabela__acao">
-                        {d && (opera
+                        {d && (opera && !i.pedido_em_curso
                           ? <BotaoAto para={d.para} secao={d.secao} busca={d.busca} ir={ir} cheio={false} rotulo={`${ATO_DO_VENCIMENTO[i.grupo]}: ${titulo}, ${i.obra ?? i.empresa ?? ""}`}>{ATO_DO_VENCIMENTO[i.grupo]}</BotaoAto>
                           : <Link className="k-link" para={d.para} secao={d.secao} busca={d.busca} ir={ir}>Abrir</Link>)}
                       </td>
@@ -409,8 +444,8 @@ function Vencimentos({ v, opera, ir }: { v: VencimentosDaInicio; opera: boolean;
               </tbody>
             </table>
           </div>
-          {linhas.length > v.na_tela * 2 && (
-            <div className="k-cartao__pe"><VerTodas total={linhas.length} na={v.na_tela * 2} aberto={todos} aoAlternar={() => setTodos(!todos)} /></div>
+          {linhas.length > aVista.length && (
+            <div className="k-cartao__pe"><VerTodas total={linhas.length} na={aVista.length} aberto={todos} aoAlternar={() => setTodos(!todos)} /></div>
           )}
         </>
       )}
@@ -420,13 +455,51 @@ function Vencimentos({ v, opera, ir }: { v: VencimentosDaInicio; opera: boolean;
 
 /* ------------------------------------------------------------------------------------------------- a pagina */
 
+/** Uma linha por processo: a medicao e o reajuste enviados num protocolo so' geram dois avisos do mesmo processo parado. */
+function umPorProcesso(avisos: AvisoDaInicio[]): AvisoDaInicio[] {
+  const vistos = new Set<number>();
+  return avisos.filter(a => {
+    const processo = processoDoAviso(a);
+    if (processo === null) return true;
+    if (vistos.has(processo)) return false;
+    vistos.add(processo);
+    return true;
+  });
+}
+
+function processoDoAviso(a: AvisoDaInicio): number | null {
+  return a.destino?.tela === "siga" ? a.destino.processo ?? null : null;
+}
+
+/** As medicoes que pedem o protocolo novo do mesmo processo numa linha so' ("7ª Medição e Reajuste da 7ª Medição: …"): um
+ *  protocolo novo resolve todas. */
+function juntarProtocoloNovo(avisos: AvisoDaInicio[]): AvisoDaInicio[] {
+  const saida: AvisoDaInicio[] = [];
+  const doProcesso = new Map<string, AvisoDaInicio>();
+  for (const a of avisos) {
+    const chave = a.tipo === "siga_protocolo_novo" && a.medicao && a.processos?.length ? a.processos.join(",") : null;
+    const linha = chave === null ? undefined : doProcesso.get(chave);
+    if (linha) {
+      const nomes = linha.medicao ?? "";
+      linha.medicao = `${nomes} e ${a.medicao}`;
+      linha.mensagem = linha.medicao + linha.mensagem.slice(nomes.length);
+      continue;
+    }
+    const nova = { ...a };
+    if (chave !== null) doProcesso.set(chave, nova);
+    saida.push(nova);
+  }
+  return saida;
+}
+
 export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
   const opera = usuario.perfil !== "diretoria";
   const verSiga = pode(usuario, "ver_siga");
-  const painel = useLeitura<PainelInicio>("/api/inicio/painel");
-  const lista = useLeitura<ListaMedicoes>("/api/medicoes/lista");
-  const avisos = useLeitura<AvisosDaInicio>("/api/inicio?vencimentos=1");
-  const processos = useLeitura<ProcessoAConferir[]>(verSiga && opera ? "/api/siga/a-conferir" : null);
+  const [bloco, vigiar] = useRelendo();
+  const painel = useLeitura<PainelInicio>("/api/inicio/painel", vigiar);
+  const lista = useLeitura<ListaMedicoes>("/api/medicoes/lista", vigiar);
+  const avisos = useLeitura<AvisosDaInicio>("/api/inicio?vencimentos=1", vigiar);
+  const processos = useLeitura<ProcessoAConferir[]>(verSiga && opera ? "/api/siga/a-conferir" : null, vigiar);
   const abertos = useAberto();
 
   const titulo = <h1 className="k-so-leitor">Início</h1>;
@@ -448,7 +521,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
       ato: opera ? <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "siga-processo", id: x.id }} ir={ir}>
         {x.medicao_proposta ? "Vincular à medição" : "Abrir o processo"}</Link> : undefined,
     })),
-    ...lidos.filter(a => (a.quem_age ?? "lotufo") === "lotufo" && !COM_LUGAR.has(a.tipo) && !SO_DO_SIGA.has(a.tipo)).map((a, n) => {
+    ...juntarProtocoloNovo(lidos.filter(a => (a.quem_age ?? "lotufo") === "lotufo" && !COM_LUGAR.has(a.tipo) && !SO_DO_SIGA.has(a.tipo))).map((a, n) => {
       const d = destinoDoAviso(a);
       return {
         chave: `aviso-${a.tipo}-${a.contrato_id}-${n}`, tipo: a.obra ? "Obra" : "Aviso", obra: a.obra,
@@ -464,7 +537,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
     .map(x => ({
       chave: `med-${x.contrato_id}-${x.medicao_id}`,
       titulo: <Link className="k-link" para={destinoDaLinha(x)} ir={ir}>{[x.medicao, x.obra].filter(Boolean).join(" · ")}</Link>,
-      apoio: <>competência {compCurta(x.competencia)}{x.parada?.dias_uteis !== null && x.parada?.dias_uteis !== undefined && <> · enviada há {diasUteis(x.parada.dias_uteis)}</>}</>,
+      apoio: <>competência {compCurta(x.competencia)}{x.parada && x.parada.dias_uteis !== null && <> · enviada {x.parada.hoje ? "hoje" : `há ${textoDoTempo(x.parada)}`}</>}</>,
       extra: verSiga && x.siga && !x.siga.sem_processo ? <SigaBloco siga={x.siga} hoje={l?.hoje ?? ""} ir={ir} /> : undefined,
       ato: x.acao === "registrar_boletim" && x.medicao_id !== null
         ? (opera ? <BotaoAto para={{ tela: "medicao", obra: x.contrato_id, id: x.medicao_id }} secao="passo-2" ir={ir} cheio={false}>Registrar boletim</BotaoAto>
@@ -481,11 +554,16 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
     };
   };
   const pedidos = doOrgao.filter(a => !SO_DO_SIGA.has(a.tipo)).map(itemDeAviso);
-  const outrosSiga = verSiga ? doOrgao.filter(a => a.tipo === "siga_parado" && !comOrgao.some(x => x.contrato_id === a.contrato_id)).map(itemDeAviso) : [];
+  // pela medicao, e nao pela obra: a medicao em analise ja' mostra o processo dela na propria linha; o da outra medicao da
+  // mesma obra (a que espera o pagamento) fica aqui. Cada processo aparece uma vez na pagina
+  const comLinha = new Set(comOrgao.flatMap(x => x.medicao_ids));
+  const naLinha = new Set(comOrgao.flatMap(x => x.siga && !x.siga.sem_processo ? [x.siga.processo_id] : []));
+  const outrosSiga = verSiga ? umPorProcesso(doOrgao.filter(a => a.tipo === "siga_parado" && !comLinha.has(a.medicao_id ?? 0)
+    && !naLinha.has(processoDoAviso(a) ?? 0))).map(itemDeAviso) : [];
   const fat: ItemEspera[] = comFaturamento.map(x => ({
     chave: `fat-${x.contrato_id}-${x.medicao_id}`,
     titulo: <Link className="k-link" para={destinoDaLinha(x)} ir={ir}>{[x.medicao, x.obra].filter(Boolean).join(" · ")}</Link>,
-    apoio: <>competência {compCurta(x.competencia)}{x.parada?.dias_uteis != null && <> · espelho enviado há {diasUteis(x.parada.dias_uteis)}</>}</>,
+    apoio: <>competência {compCurta(x.competencia)}{x.parada && x.parada.dias_uteis !== null && <> · espelho enviado há {textoDoTempo(x.parada)}</>}</>,
     ato: x.medicao_id !== null
       ? (opera ? <BotaoAto para={{ tela: "medicao", obra: x.contrato_id, id: x.medicao_id }} secao="passo-4" ir={ir} cheio={false}>Anexar PDF da nota</BotaoAto>
         : <Espera>Próximo: Anexar PDF da nota</Espera>)
@@ -495,7 +573,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
   const nAcoes = comLotufo.length + conferir.length + (l ? l.grupos.flatMap(g => g.linhas).filter(x => x.competencia === l.em_trabalho && faltaPlanilha(x)).length : 0);
 
   return (
-    <div className="ta-inicio in-pagina k-pilha k-pilha--6">
+    <div className="ta-inicio in-pagina k-pilha k-pilha--6" ref={bloco}>
       {titulo}
       {!p && !painel.erro && <AnuncioCarga rotulo="Carregando o início…" />}
       {painel.erro && !p
@@ -515,6 +593,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
                 <Planilhas lista={l} opera={opera} ir={ir} abertos={abertos} />
               </>}
           {avisos.erro && <Falha titulo="Não foi possível ler os avisos." aoTentar={avisos.tentar}>{avisos.erro}</Falha>}
+          {processos.erro && !processos.dados && <Falha titulo="Não foi possível ler os processos do SIGA." aoTentar={processos.tentar}>{processos.erro}</Falha>}
           <AConferir itens={conferir} abertos={abertos} />
         </section>
         <section className="k-grade__lado k-pilha k-pilha--6" aria-labelledby="in-esperando">

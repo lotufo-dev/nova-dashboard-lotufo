@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { eventosDaMedicao, itensOQueFalta, larDoEspelho, metadeQueEspera, passoDe, PROXIMOS, protocolosDa, resumoNotas,
-         rotuloDoBloco, separarMedicoes, tituloMedicao,
+import { diferencaDoAprovado, eventosDaMedicao, itensOQueFalta, larDoEspelho, metadeQueEspera, passoDe, PROXIMOS, protocolosDa, resumoNotas,
+         rotuloDoBloco, separarMedicoes, tituloMedicao, TOLERANCIA_DO_PEDIDO_CENTAVOS,
          type EspelhoResumo, type MedicaoBase, type Metade, type ProtocoloResumo } from "./medicao";
 
 // issue #284: os estados do motor de medicao se encerram a mao, como no servidor (medicoes.TRANSICOES)
@@ -9,6 +11,17 @@ describe("PROXIMOS", () => {
     for (const estado of ["planilha_gerada", "planilha_enviada", "boletim_recebido"]) {
       expect(PROXIMOS[estado]).toEqual(["cancelada", "desistida"]);
     }
+  });
+});
+
+describe("diferencaDoAprovado", () => {
+  const de = (pedido: number | null, aprovado: number | null) =>
+    diferencaDoAprovado({ valor_protocolado_centavos: pedido, valor_atestado_centavos: aprovado });
+  it("até o limite do servidor é arredondamento do órgão, para cima ou para baixo; sem um dos dois valores, não há", () => {
+    const servidor = readFileSync(join(process.cwd(), "..", "backend", "app", "fechamento.py"), "utf8");
+    expect(Number(/^TOLERANCIA_DO_PEDIDO_CENTAVOS = (\d+)/m.exec(servidor)![1])).toBe(TOLERANCIA_DO_PEDIDO_CENTAVOS);
+    expect([de(100, 95), de(100, 105), de(100, 94), de(100, 106), de(0, 0)]).toEqual([0, 0, -6, 6, 0]);
+    expect([de(null, 100), de(100, null)]).toEqual([null, null]);
   });
 });
 

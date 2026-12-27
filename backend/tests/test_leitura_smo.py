@@ -22,9 +22,16 @@ def test_capa_de_texto_aprovada_com_oficio_na_frente():
         "acumulado_pi_centavos": 876543210, "acumulado_reajuste_centavos": 45678901,
         "acumulado_total_centavos": 922222111,
         "vigencia_fim": "2027-02-24", "execucao_fim": "2026-11-06", "dias_paralisados": 12,
-        "valor_contrato_centavos": 2000000000, "valor_aditivo_centavos": 150000000,
+        "valor_contrato_centavos": 2000000000, "valor_aditivo_centavos": 150000000, "contrato": "0/2025",
     }
     assert r["faltando"] == [] and r["avisos"] == []
+
+
+def test_contrato_da_capa_vem_do_campo_contrato_e_nao_da_data_nem_do_oficio():
+    texto = _txt("capa-texto-aprovada.txt").replace(": 000/2025 -", ": 082/2025 -")
+    assert leitura_smo.ler(texto)["campos"]["contrato"] == "82/2025"
+    assert "contrato" not in leitura_smo.ler(texto.replace(": 082/2025 -", ": ilegível -"))["campos"]
+    assert _ler_ocr(_txt("capa-ocr.txt"))["campos"]["contrato"] == "2/2025"
 
 
 def test_valores_sao_centavos_inteiros():

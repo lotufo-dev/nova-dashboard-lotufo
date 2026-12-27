@@ -1,7 +1,7 @@
-import { cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Campo, Escolha, Filtros, Janela, Marcar, Procura, Segmentos, Seletor, Soltar, VeuSoltar } from "./pecasKit";
 
@@ -235,6 +235,117 @@ describe("Filtros", () => {
     expect(painel.hidden).toBe(false);
     fireEvent.blur(within(painel).getByRole("checkbox"), { relatedTarget: screen.getByRole("button", { name: "Depois" }) });
     expect(painel.hidden).toBe(true);
+  });
+});
+
+/** O clique do mouse como o navegador faz: ao apertar, o foco vai para o ancestral focavel mais perto (o <main> da
+ *  moldura tem tabIndex -1); ao soltar, o clique, se o alvo ainda estiver na tela. */
+function clicarComOMouse(alvo: HTMLElement) {
+  fireEvent.mouseDown(alvo);
+  act(() => { (alvo.closest<HTMLElement>("input, button, a[href], [tabindex]") ?? document.body).focus(); });
+  fireEvent.mouseUp(alvo);
+  if (!alvo.closest("[hidden]")) fireEvent.click(alvo);
+}
+
+describe("Seletor na beira da tela", () => {
+  it("a lista que passaria da beira é presa dentro da tela; a que cabe fica onde a folha a pôs", () => {
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const aberta = (left: number, offsetLeft: number) => {
+      const { container } = render(<Seletor rotulo="Assunto" opcoes={[{ valor: "a", texto: "Todos" }]} valor="a" aoMudar={() => {}} />);
+      vi.spyOn(container.querySelector(".k-seletor")!, "getBoundingClientRect").mockReturnValue({ left, right: left + 120, width: 120 } as DOMRect);
+      const lista = container.querySelector<HTMLElement>(".k-lista-solta")!;
+      vi.spyOn(lista, "offsetWidth", "get").mockReturnValue(260);
+      vi.spyOn(lista, "offsetLeft", "get").mockReturnValue(offsetLeft);
+      fireEvent.click(screen.getByRole("button", { name: "Assunto" }));
+      const onde = [lista.style.left, lista.style.right];
+      cleanup();
+      return onde;
+    };
+    expect(aberta(16, -140)).toEqual(["0px", "auto"]);                        // sairia pela esquerda: começa na margem da página
+    expect(aberta(vw - 140, 0)).toEqual([`${-16 - 260 + 140}px`, "auto"]);    // sairia pela direita
+    expect(aberta(400, -140)).toEqual(["", ""]);
+  });
+});
+
+describe("o painel do Filtrar na beira da tela", () => {
+  const aberto = (left: number, posicao: "absolute" | "fixed") => {
+    const { container } = render(<Filtros aoLimpar={() => {}} grupos={[{ titulo: "Tipo", marcados: [], aoMudar: () => {}, opcoes: [{ valor: "r", texto: "Rodovia" }] }]} />);
+    vi.spyOn(container.querySelector(".k-filtros")!, "getBoundingClientRect").mockReturnValue({ left, right: left + 100, width: 100 } as DOMRect);
+    const painel = container.querySelector<HTMLElement>(".k-filtros__painel")!;
+    painel.style.position = posicao;
+    vi.spyOn(painel, "offsetWidth", "get").mockReturnValue(288);
+    vi.spyOn(painel, "offsetLeft", "get").mockReturnValue(-188);
+    fireEvent.click(screen.getByRole("button", { name: /Filtrar/ }));
+    const onde = [painel.style.left, painel.style.right];
+    cleanup();
+    return onde;
+  };
+  it("com zoom de 200%, o painel que sairia pela esquerda começa na margem da página", () => {
+    expect(aberto(50, "absolute")).toEqual(["-34px", "auto"]);
+    expect(aberto(500, "absolute")).toEqual(["", ""]);
+  });
+  it("no celular, a folha presa ao pé da tela fica como está", () => {
+    expect(aberto(50, "fixed")).toEqual(["", ""]);
+  });
+});
+
+describe("marcar uma opção muda o lugar do gatilho", () => {
+  // o gatilho estava em 400 (a lista cabe); com a marca, o texto dele muda, ele cai de linha e vai para `depois`
+  const marcar = (peca: (marcados: string[], aoMudar: (v: string[]) => void) => ReactElement, raiz: string, solta: string, offsetLeft: number, depois: number) => {
+    let left = 400;
+    function Tela() {
+      const [marcados, setMarcados] = useState<string[]>([]);
+      return peca(marcados, v => { left = v.length ? depois : 400; setMarcados(v); });
+    }
+    const { container } = render(<Tela />);
+    vi.spyOn(container.querySelector(raiz)!, "getBoundingClientRect").mockImplementation(() => ({ left, right: left + 100, width: 100 }) as DOMRect);
+    const lista = container.querySelector<HTMLElement>(solta)!;
+    vi.spyOn(lista, "offsetWidth", "get").mockReturnValue(288);
+    vi.spyOn(lista, "offsetLeft", "get").mockReturnValue(offsetLeft);
+    fireEvent.click(container.querySelector(`${raiz} button`)!);
+    const onde = [lista.style.left];
+    fireEvent.click(screen.getByRole("checkbox", { name: /Rodovia/ }));
+    onde.push(lista.style.left);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Rodovia/ }));
+    onde.push(lista.style.left);
+    cleanup();
+    return onde;
+  };
+  const filtros = (marcados: string[], aoMudar: (v: string[]) => void) =>
+    <Filtros aoLimpar={() => {}} grupos={[{ titulo: "Tipo", marcados, aoMudar, opcoes: [{ valor: "r", texto: "Rodovia" }] }]} />;
+  const seletor = (marcados: string[], aoMudar: (v: string[]) => void) =>
+    <Seletor rotulo="Competência" multiplo opcoes={[{ valor: "r", texto: "Rodovia" }]} valor={marcados} aoMudar={v => aoMudar(v as string[])} />;
+
+  it("o painel do Filtrar é preso de novo na tela, ao marcar e ao desmarcar", () => {
+    expect(marcar(filtros, ".k-filtros", ".k-filtros__painel", -188, 82)).toEqual(["", "-66px", ""]);
+  });
+  it("a lista do Seletor também, na beira direita", () => {
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    expect(marcar(seletor, ".k-seletor", ".k-lista-solta", 0, vw - 140)).toEqual(["", `${-16 - 288 + 140}px`, ""]);
+  });
+});
+
+describe("clique no nome da opção, dentro da área de conteúdo da moldura (que aceita foco)", () => {
+  it("em Filtros, marca a opção e o painel continua aberto", () => {
+    const aoMudar = vi.fn();
+    render(<main tabIndex={-1}><Filtros aoLimpar={() => {}} grupos={[{ titulo: "Tipo", marcados: [], aoMudar, opcoes: [{ valor: "r", texto: "Rodovia" }] }]} /></main>);
+    fireEvent.click(screen.getByRole("button", { name: /Filtrar/ }));
+    clicarComOMouse(screen.getByText("Rodovia"));
+    expect(aoMudar).toHaveBeenCalledWith(["r"]);
+    expect(screen.getByRole("dialog", { name: "Filtros" }).hidden).toBe(false);
+  });
+
+  it("no Seletor de vários, marca a opção e a lista continua aberta; o foco em outro controle ainda fecha", () => {
+    const aoMudar = vi.fn();
+    render(<main tabIndex={-1}><Seletor rotulo="Competência" multiplo opcoes={[{ valor: "10", texto: "out/2026" }]} valor={[]} aoMudar={aoMudar} />
+      <button type="button">Depois</button></main>);
+    fireEvent.click(screen.getByRole("button", { name: "Competência" }));
+    clicarComOMouse(screen.getByText("out/2026"));
+    expect(aoMudar).toHaveBeenCalledWith(["10"]);
+    expect(screen.getByRole("group", { name: "Competência" }).hidden).toBe(false);
+    act(() => { screen.getByRole("checkbox", { name: "out/2026" }).focus(); });
+    act(() => { screen.getByRole("button", { name: "Depois" }).focus(); });
+    expect(screen.queryByRole("group", { name: "Competência" })).toBeNull();
   });
 });
 

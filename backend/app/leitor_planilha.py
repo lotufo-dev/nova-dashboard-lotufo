@@ -19,13 +19,16 @@ import io
 import math
 import posixpath
 import re
+import threading
+import time
 import unicodedata
 import zipfile
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from defusedxml import ElementTree       # XML de fora: sem entidade expandida
 
-from app import dinheiro
+from app import dinheiro, leitura_pdf
 from app.leitura_planilha_medicao import (COMPRESSOES, GRANDE_DEMAIS, MAX_BYTES_ARQUIVO, MAX_BYTES_RELS,
                                           MAX_BYTES_TEXTOS, MAX_ENTRADAS, MAX_TEXTOS, PlanilhaRecusada,
                                           _recusar_indice_grande)
@@ -39,7 +42,15 @@ MAX_LINHAS = 20_000
 MAX_CELULAS = 1_500_000                 # somadas as abas visiveis; a maior real tem ~510 mil (~215 bytes cada)
 MAX_MESCLADAS = 50_000
 MAX_ROTULOS = 500                       # celulas que casam um mesmo grupo de rotulo numa aba (os lacos cruzam pares)
+MAX_ACHADOS = 5_000                     # totais achados numa aba: os rotulos abaixo do teto ainda se cruzam aos milhares
 ROTULOS_DEMAIS = "a planilha repete rótulos de total demais para ler"
+# a leitura `ler_com_limite`: uma por vez, e o prazo conta desde a espera pela vaga. A maior de verdade (510 mil celulas) leva
+# poucos segundos; a do teto de celulas, 25 s (#1019)
+PRAZO_S = 60.0
+_VAGA = threading.BoundedSemaphore(1)
+DEMOROU = "a leitura da planilha demorou demais e foi interrompida; digite o valor"
+OCUPADO = "o servidor estava lendo outra planilha; digite o valor ou anexe de novo em alguns minutos"
+NAO_LEU = "a planilha não pôde ser lida; digite o valor"
 MAX_BYTES_WORKBOOK = 30_000_000         # inteiro: o calcPr (calculo manual) vem depois dos nomes definidos
 MAX_BYTES_ESTILOS = 30_000_000          # a real chega a 11 MB
 MAX_BYTES_ABA = 150_000_000             # cada aba lida; a maior aba visivel real tem ~56 MB descompactada
@@ -391,7 +402,7 @@ POR_N = {"hp_medicao_n", "hp_valor_n_medicao"}          # cabecalhos que ja' diz
 
 
 def norm(s) -> str:
-    s = unicodedata.normalize("NFKD", str(s))
+    s = unicodedata.normalize("NFKD", str(s).replace("°", "º"))      # "12° MEDIÇÃO": o sinal de grau como ordinal
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
     s = s.replace("\xa0", " ").upper()
     s = re.sub(r"\.{2,}", " ", s)               # pontilhado "Total Nesta Medição ........"
@@ -442,6 +453,7 @@ class _Ix:
         self.alt = {(r1, c1): r2 - r1 + 1 for (r1, c1, r2, c2) in aba.mescladas}
         self._rot: dict[str, list] = {}
         self._linhas: dict[int, list[int]] | None = None
+        self.achados = 0
 
     def casa(self, grupo_ou_id: str, texto: str) -> str | None:
         for i in GRUPOS.get(grupo_ou_id, [grupo_ou_id]):
@@ -487,6 +499,9 @@ class _Ix:
 
 def _achado(tipo, ix: _Ix, r, c, n, vocab, por_n=False) -> Achado:
     v, cel = n
+    ix.achados += 1
+    if ix.achados > MAX_ACHADOS:
+        raise PlanilhaRecusada(ROTULOS_DEMAIS)
     return Achado(tipo, ix.aba.nome, r, c, v, frozenset(vocab), cel.f if cel.tem_f else None, por_n=por_n,
                   erro=cel.erro)
 
@@ -612,20 +627,32 @@ def _quadro(ix: _Ix, id_grupo: str, tipo: str) -> list[Achado]:
 def _razao(ix: _Ix, id_coluna: str, tipo: str) -> list[Achado]:
     """Razao por medicao: coluna "Medição" com "8ª" e a coluna pedida na mesma linha."""
     out = []
+    cabs: dict[int, list] = {}          # por linha e por coluna: os tres rotulos cruzados um a um davam 125 milhoes de voltas
+    for (mr, mc), idm in ix.rotulos("lg_cab_medicao"):
+        cabs.setdefault(mr, []).append((mc, idm))
+    linhas: dict[int, list] = {}
+    for (r, c), idl in ix.rotulos("lg_linha_n"):
+        linhas.setdefault(c, []).append((r, idl))
     for (hr, hc), idc in ix.rotulos(id_coluna):
-        for (mr, mc), idm in ix.rotulos("lg_cab_medicao"):
-            if mr != hr or mc >= hc:
+        for mc, idm in cabs.get(hr, []):
+            if mc >= hc:
                 continue
-            for (r, c), idl in ix.rotulos("lg_linha_n"):
-                if c == mc and r > hr:
+            for r, idl in linhas.get(mc, []):
+                if r > hr:
                     n = ix.num(r, hc)
                     if n is not None:
                         out.append(_achado(tipo, ix, r, hc, n, {idc, idm, idl}, por_n=True))
     return out
 
 
-_RX_N1 = re.compile(r"(?<![\d/.,-])0*(\d{1,3}) ?\.?[AO]?\.? ?(?:\([^)]{0,40}\) ?)?-? ?MEDICAO\b")
-_RX_N2 = re.compile(r"\bMEDICAO (?:N\.?O?\.? ?)?0*(\d{1,3})(?![\d/.,])")
+# o numero depois de "MEDICAO": o seguido de "/" e o mes seguido do ano ("09_2026", "09-2026", "09 2026") sao a competencia;
+# o ponto so' desfaz a leitura quando vem outro algarismo ("100.000,00"), porque o de "Medição 54.xlsx" e' o da extensao
+_DEPOIS = r"(?:N\.?O?\.? ?)?(?!(?:0?[1-9]|1[0-2])[-_ ]20\d{2}(?!\d))0*(\d{1,3})(?![\d/]|[.,]\d)"
+_RX_N2 = re.compile(rf"\bMEDICAO {_DEPOIS}")
+# "12ª MEDIÇÃO", "12ª - MEDIÇÃO", "12ª (DÉCIMA SEGUNDA) MEDIÇÃO"; sem o ordinal, so' o numero encostado e sem outro depois
+# da palavra: em "MT 388 - MEDIÇÃO 54" e em "LOTE 2 - MEDIÇÃO 1" o numero da medicao e' o de depois
+_RX_N1 = re.compile(r"(?<![\d/.,-])0*(\d{1,3})(?: ?\.?[AO]\.? ?(?:\([^)]{0,40}\) ?)?-? ?MEDICAO\b"
+                    rf"| ?MEDICAO\b(?! ?-? ?{_DEPOIS}))")
 
 
 def numeros_declarados(texto_norm: str) -> set[int]:
@@ -650,10 +677,47 @@ def numeros_no_nome(nome_arquivo: str | None) -> set[int]:
     return {n for n in s if 0 < n <= MAX_N}
 
 
-def _nome_diz_outra(nome_arquivo: str | None, N: int) -> str | None:
+# o mes no nome: "(07.2026)", como o sistema escreve, "09_2026", "09-2026". O dia inteiro ("10.11.2026") e' o de quem salvou
+_RX_DIA = re.compile(r"(?<!\d)\d{1,2}([-_. ])\d{1,2}\1\d{4}(?!\d)")
+_RX_MES = re.compile(r"(?<!\d)(0?[1-9]|1[0-2])[-_. ](20\d{2})(?!\d)")
+
+
+def meses_no_nome(nome_arquivo: str | None) -> set[str]:
+    """As competencias ("AAAA-MM") que o nome do arquivo diz."""
+    return {f"{ano}-{int(mes):02d}" for mes, ano in _RX_MES.findall(_RX_DIA.sub(" ", nome_arquivo or ""))}
+
+
+class Desta(NamedTuple):
+    """Onde o nosso numero e o do orgao diferem, o que separa a planilha desta medicao da de outra da mesma obra."""
+    competencia: str | None         # a desta, "AAAA-MM"
+    outra: str | None               # a que no orgao tem o NOSSO numero, como se le: "11ª medição (06/2026)"
+
+
+def _pode_ser_da_outra(nome_arquivo: str | None, N: int, no_orgao: int, desta: Desta | None) -> str | None:
+    """O total saiu so' pelo nosso numero, que no orgao e' o de outra medicao da obra (a nossa 12ª e' a 13ª dele, e a 12ª dele e' a
+    nossa 11ª): devolvida na conversa errada, a planilha dela entraria como a desta. O numero do orgao ou o mes desta, no nome
+    do arquivo, dizem que e' ela; o mes de outra, ou nada, fica com a pessoa."""
+    if desta is None or no_orgao in numeros_no_nome(nome_arquivo):
+        return None
+    if desta.competencia and (meses := meses_no_nome(nome_arquivo)):
+        if desta.competencia in meses:
+            return None
+        return (f"o nome do arquivo diz {' e '.join(_mes_br(m) for m in sorted(meses))}, e a medição lançada é a de "
+                f"{_mes_br(desta.competencia)}")
+    return desta.outra and (f"a planilha diz {N}ª medição, e no órgão esse número é o da nossa {desta.outra}: confira de qual das "
+                            "duas ela é")
+
+
+def _mes_br(competencia: str) -> str:
+    return f"{competencia[5:7]}/{competencia[:4]}"
+
+
+def _nome_diz_outra(nome_arquivo: str | None, N: int, nossos: tuple[int, ...] = ()) -> str | None:
+    """`nossos`: os dois numeros da medicao, o da Lotufo e o do orgao, quando sao diferentes; o nome pode dizer qualquer um."""
     s = numeros_no_nome(nome_arquivo)
-    if s and N not in s:
-        return f"o nome do arquivo diz {max(s)}ª medição, e a medição lançada é a {N}ª"
+    if s and not s & {N, *nossos}:
+        return (f"o nome do arquivo diz {max(s)}ª medição, e a medição lançada é a "
+                + (f"{nossos[0]}ª ({nossos[1]}ª no órgão)" if nossos else f"{N}ª"))
     return None
 
 
@@ -705,12 +769,12 @@ def _testemunhas(achados: list[Achado]) -> list[Achado]:
 CALCULO_MANUAL = "a planilha está com cálculo manual: os valores guardados podem estar desatualizados"
 
 
-def ler_medicao(pasta: Pasta, N: int, nome_arquivo: str | None = None) -> Leitura:
+def ler_medicao(pasta: Pasta, N: int, nome_arquivo: str | None = None, nossos: tuple[int, ...] = ()) -> Leitura:
     L = Leitura(arquivo=nome_arquivo)
     if pasta.calculo_manual:
         L.motivo = CALCULO_MANUAL
         return L
-    if outra := _nome_diz_outra(nome_arquivo, N):
+    if outra := _nome_diz_outra(nome_arquivo, N, nossos):
         L.motivo = outra
         return L
     ach = achados_medicao(pasta, N)
@@ -789,14 +853,15 @@ def achados_reajuste(pasta: Pasta, N: int) -> list[Achado]:
 
 
 def ler_reajuste(pasta: Pasta, N: int, medicao_centavos: int | None = None,
-                 leitura_medicao: Leitura | None = None, nome_arquivo: str | None = None) -> Leitura:
+                 leitura_medicao: Leitura | None = None, nome_arquivo: str | None = None,
+                 nossos: tuple[int, ...] = ()) -> Leitura:
     """`medicao_centavos`: o valor da medicao conhecido de fora (lido no arquivo de medicao enviado junto, ou ja'
     lancado). Sem ele, vale o valor da medicao lido e conferido neste mesmo arquivo."""
     L = Leitura(arquivo=nome_arquivo)
     if pasta.calculo_manual:
         L.motivo = CALCULO_MANUAL
         return L
-    if outra := _nome_diz_outra(nome_arquivo, N):
+    if outra := _nome_diz_outra(nome_arquivo, N, nossos):
         L.motivo = outra
         return L
     ach = achados_reajuste(pasta, N)
@@ -848,7 +913,7 @@ def ler_reajuste(pasta: Pasta, N: int, medicao_centavos: int | None = None,
     # (b) a base sobre a qual a aba calcula o reajuste e' o valor da medicao
     if conf is None:
         if medicao_centavos is None:
-            lm = leitura_medicao if leitura_medicao is not None else ler_medicao(pasta, N, nome_arquivo)
+            lm = leitura_medicao if leitura_medicao is not None else ler_medicao(pasta, N, nome_arquivo, nossos)
             medicao_centavos = lm.valor
         if medicao_centavos is not None:
             # a base (VALOR REVISIVEL, VALOR DAS MEDICOES) ou o quadro P.I dentro da propria aba de reajuste (onde ele
@@ -865,13 +930,47 @@ def ler_reajuste(pasta: Pasta, N: int, medicao_centavos: int | None = None,
 
 
 # ---------------------------------------------------------------- arquivos enviados juntos
-def ler_conjunto(pastas: list[Pasta], N: int, medicao_centavos: int | None = None,
-                 nomes: list[str | None] | None = None) -> tuple[Leitura, Leitura]:
+def ler_conjunto(pastas: list[Pasta], N: int, medicao_centavos: int | None = None, nomes: list[str | None] | None = None,
+                 no_orgao: int | None = None, desta: Desta | None = None) -> tuple[Leitura, Leitura]:
+    """(medicao, reajuste) de `_ler_conjunto`. `no_orgao`: o nº da medicao no orgao. Quando ele e' outro, o nome do arquivo
+    pode dizer qualquer um dos dois (o sistema manda a planilha com o do orgao), e as abas tambem: le-se com cada um. `desta`: o que
+    diz se a planilha pode ser a de outra medicao; sem ele nao se pergunta (as versoes ja' registradas)."""
+    if no_orgao in (None, N):
+        return _ler_conjunto(pastas, N, medicao_centavos, nomes)
+    lidos = [_ler_conjunto(pastas, n, medicao_centavos, nomes, (N, no_orgao)) for n in (N, no_orgao)]
+    return tuple(_de_um_dos_numeros(*par, N, no_orgao, desta) for par in zip(*lidos))
+
+
+def _de_um_dos_numeros(nosso: Leitura, do_orgao: Leitura, N: int, no_orgao: int, desta: Desta | None = None) -> Leitura:
+    """A leitura que achou o total. A do nosso numero so' vale quando a planilha nao tem nada com o do orgao: na que tem uma
+    coluna por medicao com a numeracao dele, a nossa e' a de um mes anterior, e a do orgao que nao fecha (corrigida numa aba
+    so', com erro de formula) fica vazia, com o motivo dela. Os dois numeros achando totais diferentes, ou zero na do orgao (o
+    nome que o sistema da' sempre diz esse numero, e zero e' tambem o da medicao futura): fica vazio."""
+    if do_orgao.valor is None:
+        if any(a.por_n and a.valor != 0 for a in do_orgao.achados):         # zero e' o que diz a coluna de uma medicao futura
+            return do_orgao
+        if nosso.valor is not None and (duvida := _pode_ser_da_outra(nosso.arquivo, N, no_orgao, desta)):
+            return Leitura(arquivo=nosso.arquivo, motivo=duvida)
+        # sem total nenhum, o motivo e' o da leitura com o numero que as abas dizem
+        return do_orgao if nosso.valor is None and nosso.avisos and not do_orgao.avisos else nosso
+    if nosso.valor is None and do_orgao.valor:
+        return do_orgao
+    if nosso.valor == do_orgao.valor:
+        return nosso
+    return Leitura(arquivo=nosso.arquivo, motivo=(
+        f"a planilha diz 0,00 em {do_orgao.origem.onde} para a {no_orgao}ª medição: zero é também o que diz a coluna de uma "
+        "medição futura" if nosso.valor is None else
+        f"a planilha tem um total para o nosso número ({nosso.origem.onde} = {_brl(nosso.valor)}) e outro para o do órgão "
+        f"({do_orgao.origem.onde} = {_brl(do_orgao.valor)})"))
+
+
+def _ler_conjunto(pastas: list[Pasta], N: int, medicao_centavos: int | None, nomes: list[str | None] | None,
+                  nossos: tuple[int, ...] = ()) -> tuple[Leitura, Leitura]:
     """(medicao, reajuste) para os arquivos da MESMA medicao. Cada arquivo e' lido sozinho; dois arquivos que
     preenchem valores diferentes deixam vazio. O reajuste de um arquivo so' de reajuste e' conferido contra a medicao
     lida no outro (ou contra `medicao_centavos`, o valor ja' lancado)."""
     nomes = nomes or [None] * len(pastas)
-    meds = [ler_medicao(p, N, nm) for p, nm in zip(pastas, nomes)]
+    meds = [ler_medicao(p, N, nm, nossos) for p, nm in zip(pastas, nomes)]
     lidos = [m for m in meds if m.valor is not None]
     if len({m.valor for m in lidos}) > 1:
         med = Leitura(motivo="os arquivos dizem valores diferentes para a medição: "
@@ -882,7 +981,7 @@ def ler_conjunto(pastas: list[Pasta], N: int, medicao_centavos: int | None = Non
     else:
         med = meds[0] if meds else Leitura(motivo="nenhum arquivo")
     base = med.valor if med.valor is not None else medicao_centavos
-    rjs = [ler_reajuste(p, N, base, nome_arquivo=nm) for p, nm in zip(pastas, nomes)]
+    rjs = [ler_reajuste(p, N, base, nome_arquivo=nm, nossos=nossos) for p, nm in zip(pastas, nomes)]
     lidos = [r for r in rjs if r.valor is not None]
     if len({r.valor for r in lidos}) > 1:
         rj = Leitura(motivo="os arquivos dizem valores diferentes para o reajuste: "
@@ -893,6 +992,9 @@ def ler_conjunto(pastas: list[Pasta], N: int, medicao_centavos: int | None = Non
     else:
         com_fonte = [r for r in rjs if any(a.tipo in ("RT", "RN") for a in r.achados)]
         rj = com_fonte[0] if com_fonte else (rjs[0] if rjs else Leitura(motivo="nenhum arquivo"))
+    for vazia, todas in ((med, meds), (rj, rjs)):       # `_de_um_dos_numeros` olha o que se achou em qualquer dos arquivos
+        if vazia.valor is None:
+            vazia.achados = [a for x in todas for a in x.achados]
     return med, rj
 
 
@@ -902,11 +1004,34 @@ def _json(L: Leitura) -> dict:
             "motivo": L.motivo or None, "avisos": list(L.avisos)}
 
 
-def ler_arquivos(arquivos: list[tuple[str, bytes]], N: int, medicao_centavos: int | None = None) -> dict:
+def _vazia(motivo: str) -> dict:
+    vazio = {"valor_centavos": None, "arquivo": None, "origem": None, "confirmou": None, "motivo": motivo}
+    return {"medicao": {**vazio, "avisos": []}, "reajuste": {**vazio, "avisos": []}}
+
+
+def ler_com_limite(arquivos: list[tuple[str, bytes]], N: int, medicao_centavos: int | None = None,
+                   prazo: float | None = None, no_orgao: int | None = None, desta: Desta | None = None) -> dict:
+    """`ler_arquivos` num subprocesso, como a leitura de PDF (`leitura_pdf.com_limite`): a planilha pesada, que pode vir
+    de fora, nao segura as telas dos outros, e a que passa do prazo volta sem valor, com o motivo. Nunca levanta."""
+    if not any((nome or "").lower().endswith(EXTENSOES) for nome, _dados in arquivos):
+        return ler_arquivos(arquivos, N, medicao_centavos, no_orgao, desta)      # nada a abrir: sem o custo do processo
+    ate = time.monotonic() + (PRAZO_S if prazo is None else prazo)
+    try:
+        return leitura_pdf.com_limite(b"", "planilha", None, (arquivos, N, medicao_centavos, no_orgao, desta), ate=ate, vagas=_VAGA)
+    except leitura_pdf.LeituraOcupada:
+        return _vazia(OCUPADO)
+    except leitura_pdf.LeituraDemorou:
+        return _vazia(DEMOROU)
+    except ValueError:                  # o processo morreu (memoria) ou o leitor quebrou: o motivo tecnico fica no log
+        return _vazia(NAO_LEU)
+
+
+def ler_arquivos(arquivos: list[tuple[str, bytes]], N: int, medicao_centavos: int | None = None,
+                 no_orgao: int | None = None, desta: Desta | None = None) -> dict:
     """A leitura dos arquivos anexados a abertura da medicao N: {"medicao": {...}, "reajuste": {...}}, cada um com
     `valor_centavos` (ou None), `arquivo` (o nome do lido), `origem` e `confirmou` ("Aba!Célula"), `motivo` (por que
     ficou vazio) e `avisos`. So' .xlsx e .xlsm entram; os outros (PDF) sao ignorados. Arquivo que nao abre: vazio com
-    o motivo. `medicao_centavos`: a medicao ja' lancada, so' para conferir o reajuste."""
+    o motivo. `medicao_centavos`: a medicao ja' lancada, so' para conferir o reajuste. `no_orgao` e `desta`: `ler_conjunto`."""
     pastas, nomes, recusas = [], [], []
     for nome, dados in arquivos:
         if not (nome or "").lower().endswith(EXTENSOES):
@@ -917,12 +1042,9 @@ def ler_arquivos(arquivos: list[tuple[str, bytes]], N: int, medicao_centavos: in
         except PlanilhaRecusada as e:
             recusas.append(f"{nome}: {e}")
     if not pastas:
-        motivo = "; ".join(recusas) or "nenhuma planilha .xlsx anexada"
-        vazio = {"valor_centavos": None, "arquivo": None, "origem": None, "confirmou": None, "motivo": motivo,
-                 "avisos": []}
-        return {"medicao": dict(vazio), "reajuste": dict(vazio)}
+        return _vazia("; ".join(recusas) or "nenhuma planilha .xlsx anexada")
     try:
-        med, rj = ler_conjunto(pastas, N, medicao_centavos, nomes)
+        med, rj = ler_conjunto(pastas, N, medicao_centavos, nomes, no_orgao, desta)
     except PlanilhaRecusada as e:
         med = rj = Leitura(motivo=str(e))
     saida = {"medicao": _json(med), "reajuste": _json(rj)}

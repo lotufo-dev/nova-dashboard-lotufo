@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { comPontoFinal } from "./api";
 import { IconeKit } from "./iconesKit";
 import type { DaPagina } from "./Licitacoes";
@@ -7,9 +7,10 @@ import {
   type DiaDoCalendario, type LinhaLicitacao, type PrazoNoCalendario, type RespostaCalendario, type RespostaFavoritas,
 } from "./licitacoesDados";
 import {
-  desfazerPor, Forte, JanelaDaAnalise, JanelaDeRemover, MenuSolto, Moeda, NomeDaLicitacao, CelulaDaLicitacao, Prazo, Recado,
-  SeloDosDias, SelosDoDossie, Traco, Valor, dataHora,
+  desfazerPor, Forte, JanelaDaAnalise, JanelaDeRemover, MenuSolto, Moeda, MudancaDaLinha, NomeDaLicitacao, CelulaDaLicitacao, Prazo, Recado,
+  SeloDosDias, SelosDoDossie, SeloSuspensa, Traco, Valor, dataHora,
 } from "./LicitacoesPecas";
+import { useNaVista } from "./naVista";
 import { Carregando, Falha, MaisAcoes, Segmentos, Selo, Vazio, type ItemMenu } from "./pecasKit";
 import { mesDaBusca, type Busca, type VistaFavoritas } from "./rota";
 import { fmtDiaNoAno, fmtMesExtenso } from "./tempo";
@@ -58,7 +59,7 @@ function Etapa({ l, dados, decisoes, aoMudar, encerrada }: {
       {decisoes && !f.etapa_do_dossie && !encerrada
         ? <MenuEtapa l={l} dados={dados} decisoes={decisoes} aoMudar={(e, r) => aoMudar(l, e, r)} />
         : <><Selo pequeno>{f.etapa_rotulo}</Selo>{f.etapa_do_dossie && <span className="k-tabela__sub">do dossiê</span>}</>}
-      <SelosDoDossie selos={f.selos} />
+      <SelosDoDossie selos={f.selos} suspensa={l.suspensa} />
     </div>
   );
 }
@@ -69,9 +70,7 @@ function Mudancas({ l, cortado }: { l: LinhaLicitacao; cortado: boolean }) {
   const resto = f.mudancas.length - MUDANCAS_A_VISTA;
   return (
     <div className="k-pilha k-pilha--1">
-      {f.mudancas.slice(0, MUDANCAS_A_VISTA).map(m => !m.vista && cortado
-        ? <span key={m.chave} className="k-texto k-texto--forte"><span className="lc-ponto" aria-hidden="true" />{m.rotulo} <span className="k-texto-fraco k-num">{fmtDiaNoAno(m.data) ?? m.data}</span><span className="k-so-leitor"> (não vista)</span></span>
-        : <span key={m.chave} className="k-texto k-texto-fraco">{m.rotulo} <span className="k-num">{fmtDiaNoAno(m.data) ?? m.data}</span></span>)}
+      {f.mudancas.slice(0, MUDANCAS_A_VISTA).map(m => <MudancaDaLinha key={m.chave} m={m} nova={!m.vista && cortado} />)}
       {resto > 0 && <span className="k-texto k-texto--pequeno k-texto-fraco">e mais {resto.toLocaleString("pt-BR")}</span>}
     </div>
   );
@@ -93,32 +92,45 @@ function useFavoritas(pagina: DaPagina) {
   return { ...r, decisoes };
 }
 
+/** A recusa da favorita que a releitura tirou de onde se clicou: no alto da pagina, trazida para a vista. */
+function RecusaNoAlto({ nome, children }: { nome: string; children: ReactNode }) {
+  const caixa = useRef<HTMLDivElement>(null);
+  useNaVista(children, () => caixa.current);
+  return <div ref={caixa} className="lc-recusa-alto"><Falha titulo={`${nome}:`}>{children}</Falha></div>;
+}
+
 /** A lista e o quadro: os mesmos dados (GET /api/licitacoes/favoritas). */
 function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lista" | "quadro"; busca: Busca }) {
-  const { dados, erro, tentar, decisoes } = useFavoritas(pagina);
+  const { dados, erro, lendo, tentar, decisoes } = useFavoritas(pagina);
   const [encerradas, setEncerradas] = useState(busca.encerradas === "1");
   const [analise, setAnalise] = useState<LinhaLicitacao | null>(null);
   const [remover, setRemover] = useState<LinhaLicitacao | null>(null);
   const { avisar } = pagina;
   if (!dados) {
     return erro
-      ? <Falha variante="corpo" titulo="Não foi possível ler as favoritas." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>
+      ? <Falha variante="corpo" titulo="Não foi possível ler as favoritas." aoTentar={() => void tentar()} tentando={lendo}>{comPontoFinal(erro)}</Falha>
       : <section className="k-cartao"><Carregando rotulo="Carregando as favoritas…" /></section>;
   }
   const pode = dados.pode_decidir ? decisoes : null;
   const cortado = dados.decisoes === "dashboard";
   const abertas = dados.favoritas.filter(l => !l.encerrada);
   const fechadas = dados.favoritas.filter(l => l.encerrada);
+  // a recusa fica na linha; a favorita que outra janela encerrou sai dali e leva a dela para o alto, tambem com a tabela
+  // das encerradas aberta, que fica embaixo de tudo. So' a favorita em aberto troca de etapa
+  const recusaNoAlto = decisoes.falha && !remover && !abertas.some(l => l.id === decisoes.falha?.id) ? decisoes.falha : null;
 
+  // `atual`: a etapa que esta pagina mostrava. Se outra janela ja' gravou outra, o servidor recusa e a pagina le de novo
   const mudarEtapa = (l: LinhaLicitacao, etapa: string, rotulo: string) => {
     const antes = l.favorita!;
     const final = dados.etapas.find(e => e.etapa === etapa)?.final;
-    void decisoes.decidir(l, "etapa", { etapa }).then(r => {
+    void decisoes.decidir<{ mudou: boolean }>(l, "etapa", { etapa, atual: antes.etapa }).then(r => {
       if (r === null) return;
+      // a outra janela ja' tinha gravado esta mesma etapa: o Desfazer daqui apagaria a troca dela
+      if (r.mudou === false) { avisar({ texto: <><Forte l={l} /> já estava em {rotulo}.</> }); return; }
       avisar({
         texto: etapa === "encerrada" ? <><Forte l={l} /> foi encerrada e passou para a lista de encerradas.</>
           : <><Forte l={l} /> passou para {rotulo}{final ? " e foi para a lista de encerradas" : ""}.</>,
-        desfazer: desfazerPor(`/api/licitacoes/${l.id}/etapa`, { etapa: antes.etapa }, tentar, avisar, <>Desfeito: <Forte l={l} /> voltou para {antes.etapa_rotulo}.</>),
+        desfazer: desfazerPor(`/api/licitacoes/${l.id}/etapa`, { etapa: antes.etapa, atual: etapa }, tentar, avisar, <>Desfeito: <Forte l={l} /> voltou para {antes.etapa_rotulo}.</>),
       });
     });
   };
@@ -153,7 +165,7 @@ function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lis
         )}</td>
         <td className="k-tabela__num" data-rotulo="Valor"><Valor l={l} /></td>
         <td data-rotulo="Mudanças"><Mudancas l={l} cortado={cortado && !enc} /></td>
-        {pode && <td className="k-tabela__acao">{mais(l, enc)}{decisoes.falha?.id === l.id && !remover && <Recado>{decisoes.falha.texto}</Recado>}</td>}
+        {pode && <td className="k-tabela__acao">{mais(l, enc)}{!enc && decisoes.falha?.id === l.id && !remover && <Recado>{decisoes.falha.texto}</Recado>}</td>}
       </tr>
     );
   };
@@ -206,8 +218,8 @@ function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lis
                                 : <span><Selo pequeno>{f.etapa_rotulo}</Selo>{f.etapa_do_dossie && <span className="k-tabela__sub">do dossiê</span>}</span>}
                               {mais(l, false)}
                             </div>
-                            <div className="k-pilha k-pilha--1"><NomeDaLicitacao l={l} fora /><p className="k-texto k-texto--pequeno">{l.objeto}</p></div>
-                            <SelosDoDossie selos={f.selos} />
+                            <div className="k-pilha k-pilha--1"><NomeDaLicitacao l={l} fora />{l.suspensa && <span><SeloSuspensa /></span>}<p className="k-texto k-texto--pequeno">{l.objeto}</p></div>
+                            <SelosDoDossie selos={f.selos} suspensa={l.suspensa} />
                             {cortado && f.mudancas_novas > 0 && (
                               <p className="k-texto k-texto--pequeno k-texto--forte"><span className="lc-ponto" aria-hidden="true" />{f.mudancas_novas} {f.mudancas_novas > 1 ? "mudanças novas" : "mudança nova"}</p>
                             )}
@@ -248,8 +260,8 @@ function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lis
   }
   return (
     <>
-      {erro && <Falha titulo="Não foi possível atualizar as favoritas." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>}
-      {decisoes.falha && !remover && !dados.favoritas.some(l => l.id === decisoes.falha?.id) && <Falha titulo={`${decisoes.falha.nome}:`}>{comPontoFinal(decisoes.falha.texto)}</Falha>}
+      {erro && <Falha titulo="Não foi possível atualizar as favoritas." aoTentar={() => void tentar()} tentando={lendo}>{comPontoFinal(erro)}</Falha>}
+      {recusaNoAlto && <RecusaNoAlto nome={recusaNoAlto.nome}>{comPontoFinal(recusaNoAlto.texto)}</RecusaNoAlto>}
       {cabeca}
       {corpo}
       {analise && (
@@ -275,6 +287,7 @@ function Evento({ p }: { p: PrazoNoCalendario }) {
     <li className="k-calendario__evento">
       <span className="k-calendario__hora">{p.rotulo}{p.hora ? ` ${p.hora}` : ""}</span>
       {!p.licitacao.encerrada && <SeloDosDias dias={p.dias_uteis} hoje={p.hoje} situacao={p.situacao} passado={p.passado} />}
+      {p.licitacao.suspensa && <SeloSuspensa />}
       <span className="k-texto k-texto--pequeno">
         {href ? <a className="k-link" href={href} target="_blank" rel="noopener noreferrer" title={p.licitacao.objeto}>{nome} ↗</a> : nome}
       </span>
@@ -296,7 +309,7 @@ function Dia({ d, coluna }: { d: DiaDoCalendario; coluna: number }) {
 /** O calendario dos prazos das favoritas em aberto (GET /api/licitacoes/calendario?mes=), um mes por vez. */
 function Calendario({ pagina, busca }: { pagina: DaPagina; busca: Busca }) {
   const mes = mesDaBusca(busca);
-  const { dados, erro, tentar } = useLicitacoes<RespostaCalendario>(`/api/licitacoes/calendario${mes ? `?mes=${mes}` : ""}`);
+  const { dados, erro, lendo, tentar } = useLicitacoes<RespostaCalendario>(`/api/licitacoes/calendario${mes ? `?mes=${mes}` : ""}`);
   const { aoLer } = pagina;
   useEffect(() => { if (dados) aoLer(dados.leitura, dados.decisoes); }, [dados, aoLer]);
   const cabeca = (
@@ -307,7 +320,7 @@ function Calendario({ pagina, busca }: { pagina: DaPagina; busca: Busca }) {
   );
   if (!dados) {
     return <>{cabeca}{erro
-      ? <Falha variante="corpo" titulo="Não foi possível ler o calendário." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>
+      ? <Falha variante="corpo" titulo="Não foi possível ler o calendário." aoTentar={() => void tentar()} tentando={lendo}>{comPontoFinal(erro)}</Falha>
       : <section className="k-cartao"><Carregando rotulo="Carregando o calendário…" /></section>}</>;
   }
   const ir = (m?: string) => pagina.ir({ tela: "licitacoes-favoritas", vista: "calendario" }, { busca: m ? { mes: m } : {} });

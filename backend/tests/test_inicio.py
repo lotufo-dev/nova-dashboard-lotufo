@@ -50,10 +50,13 @@ def test_painel_tem_so_os_seis_blocos_da_tela(cenario, monkeypatch):
     assert set(p) == {"hoje", "competencia", "medido", "protocolado", "por_contratante", "obras", "etapas", "meses"}
     assert p["competencia"] == "2026-09" and p["hoje"] == "2026-10-09"
     assert lidas == []
-    # as fontes de verdade: a obra do cenario termina a execucao em 20/10 e a data-base 11/2025 faz aniversario em 01/11
+    # as fontes de verdade: a obra do cenario termina a execucao em 20/10 e a vigencia em 30/12, e a data-base 11/2025 faz
+    # aniversario em 01/11
     assert [(x["tipo"], x["data"], x["situacao"]) for x in inicio.vencimentos(c, HOJE)["itens"]] == [
-        ("execucao_vencendo", "2026-10-20", "critico"), ("reajuste_pleito", "2026-11-01", "breve")]
+        ("execucao_vencendo", "2026-10-20", "critico"), ("reajuste_pleito", "2026-11-01", "breve"),
+        ("vigencia_vencendo", "2026-12-30", "neutro")]
     monkeypatch.setattr(avisos, "FONTES", [])
+    _sem_prazo(c)
     assert inicio.vencimentos(c, HOJE) == {"itens": [], "total": 0, "na_tela": 6,
                                 "grupos": [{"id": "reajuste", "rotulo": "Reajuste", "quantidade": 0},
                                            {"id": "prazo", "rotulo": "Prazo", "quantidade": 0},
@@ -79,7 +82,8 @@ def test_medido_da_competencia_em_trabalho(cenario):
     _medicao(c, cid, 6, "2026-10-09 12:00:00", 50_000, competencia="2026-08")  # lancada hoje, competencia passada
     _medicao(c, cid, 8, "2026-10-09 14:00:00", 9, competencia="2026-10")       # o mes corrente nao entra no numero
     p = inicio.painel(c, HOJE)
-    assert p["medido"] == {"valor_centavos": 1_000_005, "anterior": {"competencia": "2026-08", "valor_centavos": 450_999}}
+    assert p["medido"] == {"valor_centavos": 1_000_005, "anterior": {"competencia": "2026-08", "valor_centavos": 450_999},
+                           "parcial": False}
 
 
 def test_medido_do_alto_e_o_ultimo_mes_e_o_mes_do_fechamento(cenario):
@@ -111,7 +115,7 @@ def test_referencia_do_medido_so_com_lastro(cenario):
     c, cid = cenario
     _medicao(c, cid, 1, "2026-10-05 12:00:00", 300_001, competencia="2026-09")
     _medicao(c, cid, 2, "2026-09-05 12:00:00", 999, estado="cancelada", competencia="2026-08")
-    assert inicio.painel(c, HOJE)["medido"] == {"valor_centavos": 300_001, "anterior": None}
+    assert inicio.painel(c, HOJE)["medido"] == {"valor_centavos": 300_001, "anterior": None, "parcial": False}
 
 
 def test_referencia_do_medido_anterior_ao_ano_inicial_fica_nula(cenario):
@@ -123,8 +127,90 @@ def test_referencia_do_medido_anterior_ao_ano_inicial_fica_nula(cenario):
     _medicao(c, cid, 4, "2026-01-05 12:00:00", 90_001, competencia="2025-12")
     _medicao(c, cid, 5, "2026-02-05 12:00:00", 100_001, competencia="2026-01")
     p = inicio.painel(c, D(2025, 2, 10))
-    assert (p["competencia"], p["medido"]) == ("2025-01", {"valor_centavos": 80_001, "anterior": None})
+    assert (p["competencia"], p["medido"]) == ("2025-01", {"valor_centavos": 80_001, "anterior": None, "parcial": False})
     assert inicio.painel(c, D(2026, 2, 10))["medido"]["anterior"] == {"competencia": "2025-12", "valor_centavos": 90_001}
+
+
+def test_medido_do_mes_que_ainda_se_mede_e_parcial_e_nao_se_compara(cenario):
+    """Decisao 08 do dono: enquanto falta a medicao de uma obra que devia medir na competencia, o medido e' a soma
+    conhecida, "parcial", sem a variacao (que acusava queda de 100% todo comeco de mes). Quem devia medir e' a mesma
+    regra da lista de Obras (`fechamento.MedicaoDoMes`), com a obra sem fluxo de medicao e a que teve baixa no mes, que
+    nunca vao medir nele, de fora."""
+    from app import auth, medicoes
+    c, a = cenario
+    agosto = {"competencia": "2026-08", "valor_centavos": 700_001}
+
+    def medido():
+        return inicio.painel(c, HOJE)["medido"]
+    _medicao(c, a, 1, "2026-09-05 12:00:00", 700_001, competencia="2026-08")
+    assert medido() == {"valor_centavos": 0, "anterior": None, "parcial": True}
+    _medicao(c, a, 2, "2026-10-05 12:00:00", 500_001, competencia="2026-09")
+    assert medido() == {"valor_centavos": 500_001, "anterior": agosto, "parcial": False}
+    # mais uma obra que devia medir, e a planilha dela so' gerada: continua parcial ate' o envio
+    b = _obra_de(c, "orgao_b", "Órgão B", "prefeitura", "CT 11/2025")
+    m = _medicao(c, b, 1, "2026-10-06 12:00:00", 3, estado="planilha_gerada")
+    assert medido() == {"valor_centavos": 500_001, "anterior": None, "parcial": True}
+    c.execute("UPDATE medicoes SET estado='planilha_enviada' WHERE id=?", (m,)); c.commit()
+    assert medido() == {"valor_centavos": 500_004, "anterior": agosto, "parcial": False}
+    # quem nao vai medir em setembro nao segura a comparacao: sem fluxo de medicao, em encerramento, a comecar em
+    # outubro, encerrada, paralisada e com baixa na prevista do mes
+    fora = {nome: _obra_de(c, f"orgao_{n}", f"Órgão {n}", "prefeitura", f"CT {n}/2025")
+            for n, nome in enumerate(("sem fluxo", "encerramento", "depois", "encerrada", "paralisada", "baixa"), 20)}
+    assert medido()["parcial"] is True
+    c.execute("UPDATE contratos SET passos_medicao='[]' WHERE id=?", (fora["sem fluxo"],))
+    c.execute("UPDATE contratos SET encerramento_iniciado_em='2026-09-10' WHERE id=?", (fora["encerramento"],))
+    c.execute("UPDATE contratos SET execucao_inicio='2026-10-01' WHERE id=?", (fora["depois"],))
+    c.execute("UPDATE contratos SET estado='encerrado' WHERE id=?", (fora["encerrada"],))
+    c.execute("INSERT INTO instrumentos (contrato_id, chave, tipo, data, dados) VALUES (?, 'paralisacao-1', 'paralisacao', "
+              "'2026-08-20', '{}')", (fora["paralisada"],))
+    prevista = _medicao(c, fora["baixa"], 1, "2026-10-06 12:00:00", None, estado="prevista")
+    assert medido()["parcial"] is True
+    medicoes.dar_baixa(c, auth.criar_usuario(c, "Administração", "adm@exemplo.com.br", "senha-forte-123", "admin"), prevista,
+                       "Obra sem serviço no mês")
+    assert medido() == {"valor_centavos": 500_004, "anterior": agosto, "parcial": False}
+    # a paralisacao conta pelo mes que se mede, e nao pela situacao de hoje: so' a obra parada setembro inteiro fica de fora
+    for eventos, parcial in (
+            ([("paralisacao", "2026-09-10")], True), ([("paralisacao", "2026-10-05")], True), ([("paralisacao", "2026-09-01")], False),
+            ([("paralisacao", "2026-08-20"), ("reinicio", "2026-09-15")], True),
+            ([("paralisacao", "2026-08-20"), ("reinicio", "2026-09-15"), ("paralisacao", "2026-09-20")], True),
+            ([("paralisacao", "2026-08-20"), ("reinicio", "2026-10-02")], False)):
+        c.execute("DELETE FROM instrumentos WHERE contrato_id=?", (fora["paralisada"],))
+        c.executemany("INSERT INTO instrumentos (contrato_id, chave, tipo, data, dados) VALUES (?, ?, ?, ?, '{}')",
+                      [(fora["paralisada"], f"evento-{n}", tipo, data) for n, (tipo, data) in enumerate(eventos)])
+        c.commit()
+        assert medido()["parcial"] is parcial, eventos
+
+
+def test_medicao_registrada_e_por_enviar_deixa_o_medido_parcial_em_qualquer_situacao_da_obra(cenario):
+    """Decisao 08 do dono: enquanto falta o valor de alguma medicao prevista, sem variacao. A ultima medicao marcada como
+    final poe a obra em encerramento e continua por enviar; e o reajuste enviado nao mede a execucao que falta."""
+    from app import auth, medicoes
+    c, a = cenario
+    b = _obra_de(c, "orgao_b", "Órgão B", "prefeitura", "CT 11/2025")
+    agosto = {"competencia": "2026-08", "valor_centavos": 800_001}
+    _medicao(c, a, 1, "2026-09-05 12:00:00", 100_000, competencia="2026-08")
+    _medicao(c, b, 1, "2026-09-05 12:00:00", 700_001, competencia="2026-08")
+    _medicao(c, a, 2, "2026-10-05 12:00:00", 100_000)
+    m = _medicao(c, b, 2, "2026-10-06 12:00:00", 700_003, estado="planilha_gerada")
+
+    def medido():
+        return inicio.painel(c, HOJE)["medido"]
+    falta = {"valor_centavos": 100_000, "anterior": None, "parcial": True}
+    assert medido() == falta
+    uid = auth.criar_usuario(c, "Engenharia", "eng@exemplo.com.br", "senha-forte-123", "engenharia")
+    medicoes.marcar_final(c, uid, m, "2026-10-08")
+    assert c.execute("SELECT encerramento_iniciado_em FROM contratos WHERE id=?", (b,)).fetchone()[0]
+    assert medido() == falta
+    c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+              "VALUES (?, 2, 'reajuste', '2026-09', 'espelho_gerado', 1001)", (b,)); c.commit()
+    assert medido() == {**falta, "valor_centavos": 101_001}
+    # rescindido o contrato, a medicao registrada continua por enviar; a so' prevista ja' nao segura o mes
+    c.execute("UPDATE contratos SET estado='rescindido' WHERE id=?", (b,)); c.commit()
+    assert medido() == {**falta, "valor_centavos": 101_001}
+    c.execute("UPDATE medicoes SET estado='prevista' WHERE id=?", (m,)); c.commit()
+    assert medido() == {"valor_centavos": 101_001, "anterior": agosto, "parcial": False}
+    c.execute("UPDATE medicoes SET estado='planilha_enviada' WHERE id=?", (m,)); c.commit()
+    assert medido() == {"valor_centavos": 801_004, "anterior": agosto, "parcial": False}
 
 
 def test_nota_do_rm_sem_medicao_lancada_nao_entra_no_medido(cenario):
@@ -137,7 +223,7 @@ def test_nota_do_rm_sem_medicao_lancada_nao_entra_no_medido(cenario):
     c.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, emissao, valor_centavos, situacao, centro_custo, codtmv) "
               "VALUES (?, 501, '501', '2026-10-06', 700001, 'ativa', '9.001.002', '2.2.01')", (col,))
     c.commit()
-    assert inicio.painel(c, D(2026, 11, 18))["medido"] == {"valor_centavos": 500_001, "anterior": None}
+    assert inicio.painel(c, D(2026, 11, 18))["medido"] == {"valor_centavos": 500_001, "anterior": None, "parcial": False}
 
 
 def test_a_receber_so_com_total_liberado_e_na_cota(cenario):
@@ -185,7 +271,8 @@ def test_protocolado_e_o_acumulado_do_resumo_com_a_mesma_altura(cenario):
     _no_mes(c, alfa, 7, "protocolada", 10_000, "2026-08", protocolo="2026-09-15")          # depois da altura: fora
     p = inicio.painel(c, HOJE)
     assert p["protocolado"] == {"valor_centavos": 65_003,
-                                "anterior": {"competencia": "2026-08", "ate": "2026-09-09", "valor_centavos": 20_000}}
+                                "anterior": {"competencia": "2026-08", "ate": "2026-09-09", "valor_centavos": 20_000},
+                                "sem_envio_centavos": 0}
     assert p["etapas"] == {"em_analise_centavos": 3_500, "boletim_centavos": 4_501, "protocolado_centavos": 65_003}
     # a mesma conta da pagina Resumo das medicoes, na mesma competencia
     r = resumo_medicoes.resumo(c, HOJE)
@@ -196,6 +283,38 @@ def test_protocolado_e_o_acumulado_do_resumo_com_a_mesma_altura(cenario):
     assert r["medido"]["valor_centavos"] == p["medido"]["valor_centavos"] == 74_004
 
 
+def test_protocolado_diz_o_que_o_fechamento_soma_da_obra_sem_o_envio_da_nota(cenario):
+    """O cartao abre o Fechamento do mes: o numero da Inicio mais `sem_envio_centavos` e' o protocolado que ele mostra.
+    Na obra sem o passo "Envio da nota", a nota emitida conta la' (docs/adr/0006), recebida ou nao. Cota de 50% e centavo
+    impar; a nota emitida da obra COM o passo ainda nao conta em nenhum dos dois."""
+    from app import fechamento
+    c, a = cenario
+    sem_envio = _obra_de(c, "orgao_b", "Órgão B", "prefeitura", "CT 11/2025")
+    c.execute("UPDATE contratos SET passos_medicao=?, percentual_direito_bp=5000 WHERE id=?",
+              ('["planilha","analise","espelhos","notas","pagamento"]', sem_envio))
+
+    def com_nota(cid, numero, estado, valor, **extra):
+        mid = _no_mes(c, cid, numero, estado, valor, "2026-09", nota_emitida_em="2026-10-05", **extra)
+        nota = c.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, emissao, valor_centavos, situacao, codtmv) "
+                         "VALUES (1, ?, ?, '2026-10-05', ?, 'ativa', '2.2.01')", (mid, str(mid), valor)).lastrowid
+        c.execute("INSERT INTO nf_alocacoes (nota_id, medicao_id, valor_alocado_centavos, origem) VALUES (?, ?, ?, 'manual')",
+                  (nota, mid, valor))
+        c.commit()
+
+    def confere():
+        p = inicio.painel(c, HOJE)["protocolado"]
+        [mes] = [m for m in fechamento.fechamento(c, HOJE)["meses"] if m["competencia"] == "2026-09"]
+        assert p["valor_centavos"] + p["sem_envio_centavos"] == mes["protocolado_centavos"]
+        return p["valor_centavos"], p["sem_envio_centavos"]
+    com_nota(a, 1, "protocolada", 70_001, protocolo="2026-10-06")
+    com_nota(a, 2, "nota_emitida", 9_999)
+    assert confere() == (70_001, 0)
+    com_nota(sem_envio, 1, "nota_emitida", 100_001)
+    assert confere() == (70_001, 50_001)
+    com_nota(sem_envio, 2, "recebida", 30_003)
+    assert confere() == (70_001, 65_003)
+
+
 def test_protocolado_sem_lastro_na_referencia_fica_sem_variacao(cenario):
     # na referencia, a medicao protocolada sem a data do protocolo nao da' para situar no dia de corte: sem lastro, sem
     # variacao. Ate' hoje, o estado basta: a protocolada sem data conta no numero
@@ -203,7 +322,7 @@ def test_protocolado_sem_lastro_na_referencia_fica_sem_variacao(cenario):
     _no_mes(c, cid, 1, "protocolada", 8_000, "2026-08")
     _no_mes(c, cid, 2, "protocolada", 5_000, "2026-09")
     p = inicio.painel(c, HOJE)
-    assert p["protocolado"] == {"valor_centavos": 5_000, "anterior": None}
+    assert p["protocolado"] == {"valor_centavos": 5_000, "anterior": None, "sem_envio_centavos": 0}
     assert p["meses"][-2] == {"competencia": "2026-08", "medido_centavos": 8_000, "protocolado_centavos": 8_000}
 
 
@@ -389,11 +508,30 @@ def test_obras_sem_obra_ativa_fica_sem_percentual(cenario):
     assert inicio.painel(c, HOJE)["obras"] == {"protocoladas": 0, "ativas": 0, "percentual_por_mil": None}
 
 
-# --- proximos vencimentos: a fila de avisos, so' os tipos com providencia, com prazo e data ---
+# --- proximos vencimentos: o que tem data, do vencido a noventa dias ---
 
 def _fila_fixa(monkeypatch, lista):
     from app import avisos
     monkeypatch.setattr(avisos, "FONTES", [lambda conn, hoje: lista])
+
+
+def _sem_prazo(c):
+    """A obra do cenario sem data de prazo: so' a fila traz vencimento."""
+    c.execute("UPDATE contratos SET execucao_fim=NULL, vigencia_fim=NULL")
+    c.commit()
+
+
+def _certidoes(c, *certidoes) -> int:
+    """A empresa da obra com as certidoes (chave, emissao, validade), todas exigidas."""
+    c.execute("UPDATE contratos SET orgao_id=NULL")
+    eid = c.execute("SELECT id FROM entidades WHERE papel='lotufo'").fetchone()[0]
+    for chave, emissao, validade in certidoes:
+        c.execute("UPDATE certidao_tipos SET aplicavel_por_padrao=1 WHERE chave=?", (chave,))
+        c.execute("INSERT INTO certidoes (entidade_id, tipo_id, emissao, validade, arquivo, sha256, origem) VALUES (?, "
+                  "(SELECT id FROM certidao_tipos WHERE chave=?), ?, ?, 'certidoes/x.pdf', 'x', 'upload')",
+                  (eid, chave, emissao, validade))
+    c.commit()
+    return eid
 
 
 def test_vencimentos_tipos_ordem_tom_e_grupos(cenario, monkeypatch):
@@ -404,26 +542,26 @@ def test_vencimentos_tipos_ordem_tom_e_grupos(cenario, monkeypatch):
     def av(tipo, data, sentido="prazo", destino=prazos, natureza="fato", **extra):
         return {**avisos.aviso(tipo, "atencao", f"Obra A: {tipo}", cid, "Obra A", destino=destino, data=data,
                                sentido=sentido, natureza=natureza), **extra}
+    c.execute("UPDATE contratos SET execucao_fim='2026-10-25', vigencia_fim='2026-11-23'")     # 16 e 45 dias: vence em breve
+    eid = _certidoes(c, ("fgts", "2026-09-13", "2026-10-12"), ("federal", "2026-06-03", "2026-11-30"))
     _fila_fixa(monkeypatch, [
         av("reajuste_pleito", "2026-10-24", destino={"tela": "contrato", "id": cid, "aba": "reajuste"},
            data_base_mes="2025-11"),                                          # 15 dias: critico
-        av("execucao_vencendo", "2026-10-25"),                                # 16: vence em breve
-        av("vigencia_vencendo", "2026-11-23"),                                # 45: vence em breve
         av("endosso_garantia", "2026-11-24"),                                 # 46: neutro
-        av("garantia_vencendo", "2026-10-05", destino={"tela": "documentos"}, entidade_id=1),    # vencida ha' 4 dias
-        av("garantia_vencendo", "2026-09-05", natureza="ausencia"),           # pendencia de cadastro: fora
-        av("documentos_empresa", "2026-10-12", destino={"tela": "documentos"}, entidade_id=1,
-           entidade="Construtora Alfa Ltda", certidoes=[{"rotulo": "FGTS", "validade": "2026-10-12"},
-                                                        {"rotulo": "CND federal", "validade": "2026-11-30"}]),
-        av("instrumento_pendente", "2026-10-01"),                             # a prorrogacao ja' foi pedida: fora
+        av("garantia_aquem_execucao", "2026-10-05", destino={"tela": "documentos"}, entidade_id=1),    # ha' 4 dias
+        av("garantia_aquem_execucao", "2026-09-05", natureza="ausencia"),     # pendencia de cadastro: fora
+        # a certidao, o prazo da obra e a garantia saem da propria data: o aviso deles nao repete a linha
+        av("documentos_empresa", "2026-10-12", destino={"tela": "documentos"}, entidade_id=1),
+        av("execucao_vencendo", "2026-10-25"), av("vigencia_vencendo", "2026-11-23"), av("garantia_vencendo", "2026-10-30"),
+        av("instrumento_pendente", "2026-10-25"),
         av("regularidade_mes", "2026-10-10", destino={"tela": "documentos"}), # rotina do mes: fora
         av("reajuste_apostilamento", "2026-08-01", sentido="desde"),          # nao e' prazo: fora
-        av("execucao_vencendo", None, sentido=None),                          # sem data: fora
+        av("endosso_garantia", None, sentido=None),                           # sem data: fora
         av("siga_processo_parado", "2026-10-20"),                             # o SIGA nao entra
     ])
     v = inicio.vencimentos(c, HOJE)
     assert [(x["tipo"], x["data"], x["dias"], x["situacao"]) for x in v["itens"]] == [
-        ("garantia_vencendo", "2026-10-05", -4, "critico"),
+        ("garantia_aquem_execucao", "2026-10-05", -4, "critico"),
         ("documentos_empresa", "2026-10-12", 3, "critico"),
         ("reajuste_pleito", "2026-10-24", 15, "critico"),
         ("execucao_vencendo", "2026-10-25", 16, "breve"),
@@ -436,40 +574,144 @@ def test_vencimentos_tipos_ordem_tom_e_grupos(cenario, monkeypatch):
         "tipo": "reajuste_pleito", "grupo": "reajuste", "providencia": "Pedir reajuste", "detalhe": "Data-base 11/2025",
         "contrato_id": cid, "obra": "Obra A", "contratante": "MTPAR", "entidade_id": None, "empresa": None,
         "data": "2026-10-24", "dias": 15, "situacao": "critico",
-        "destino": {"tela": "contrato", "id": cid, "aba": "reajuste"}, "data_base_mes": "2025-11"}
+        "destino": {"tela": "contrato", "id": cid, "aba": "reajuste"}, "data_base_mes": "2025-11",
+        "pedido_em_curso": False}
     certidao = v["itens"][1]
     assert (certidao["grupo"], certidao["providencia"], certidao["detalhe"]) == ("certidao", "Renovar certidão", "FGTS")
     assert (certidao["obra"], certidao["contratante"], certidao["empresa"], certidao["entidade_id"]) == (
-        None, None, "Construtora Alfa Ltda", 1)
+        None, None, c.execute("SELECT COALESCE(nome_curto, nome) FROM entidades WHERE id=?", (eid,)).fetchone()[0], eid)
     assert [(x["providencia"], x["detalhe"]) for x in v["itens"][3:6]] == [
         ("Pedir prorrogação", "Fim da execução"), ("Pedir prorrogação", "Fim da vigência"),
         ("Entregar endosso", "Endosso do seguro-garantia")]
-    assert v["itens"][0]["providencia"] == "Renovar garantia" and v["itens"][0]["entidade_id"] == 1
+    assert v["itens"][0]["providencia"] == "Endossar garantia" and v["itens"][0]["entidade_id"] == 1
 
 
-def test_vencimentos_trazem_todos_ate_o_teto(cenario, monkeypatch):
+def test_vencimentos_trazem_todos_com_qualquer_quantidade_de_vencidos(cenario, monkeypatch):
+    """As abas da tela (Proximos 30 dias, Vencidos, 31 a 90 dias) contam as linhas que chegam: 65 vencidos acumulados nao
+    tiram da resposta o que ainda vai vencer, e as linhas batem com o total e com a contagem do assunto."""
     from app import avisos
     c, cid = cenario
+    _sem_prazo(c)
+    dias = [*range(-65, 0), 0, 5, 30, 31, 90]
     _fila_fixa(monkeypatch, [
-        avisos.aviso("vigencia_vencendo", "atencao", "x", cid, "Obra A",
-                     data=(HOJE + datetime.timedelta(days=n)).isoformat(), sentido="prazo") for n in range(61)])
+        avisos.aviso("endosso_garantia", "atencao", "x", cid, "Obra A",
+                     data=(HOJE + datetime.timedelta(days=n)).isoformat(), sentido="prazo") for n in dias])
     v = inicio.vencimentos(c, HOJE)
-    assert (len(v["itens"]), v["total"], v["grupos"][1]["quantidade"]) == (60, 61, 61)
-    assert v["itens"][0]["dias"] == 0 and v["itens"][-1]["dias"] == 59
+    assert [x["dias"] for x in v["itens"]] == dias
+    assert len(v["itens"]) == v["total"] == v["grupos"][3]["quantidade"] == 70
 
 
-def test_vencimentos_a_certidao_do_aviso_da_empresa_chega_a_fila(cenario, monkeypatch):
-    # o aviso das certidoes (`documentos.avisos`) leva a lista certidao a certidao ate' a fila (`avisos._de_documentos`)
-    from app import avisos, documentos
+def _pedido_de_prazo(c, cid, enviado_em):
+    c.execute("INSERT INTO pleitos (contrato_id, tipo, situacao, numero_oficio, enviado_em) "
+              "VALUES (?, 'prazo', 'enviado', 'OF 1/2026', ?)", (cid, enviado_em))
+    c.commit()
+    return c.execute("SELECT MAX(id) FROM pleitos").fetchone()[0]
+
+
+def _do_prazo(c, hoje):
+    return [(x["detalhe"], x["data"], x["dias"], x["providencia"], x["pedido_em_curso"])
+            for x in inicio.vencimentos(c, hoje)["itens"] if x["grupo"] == "prazo"]
+
+
+def test_vencimentos_trazem_o_fim_do_prazo_do_vencido_a_noventa_dias(cenario):
+    """docs/adr/0008: a data do prazo aparece ate' noventa dias antes, continua depois de vencida e com a prorrogacao
+    pedida (decisao 09 do dono, de 18/12/2026), que a linha diz. Nao depende da regua dos avisos (60 dias)."""
+    c, cid = cenario                                       # execucao ate' 20/10/2026, vigencia ate' 30/12/2026
+    pedir = ("Pedir prorrogação", False)
+    execucao, vigencia = ("Fim da execução", "2026-10-20"), ("Fim da vigência", "2026-12-30")
+    assert _do_prazo(c, D(2026, 7, 21)) == []
+    assert _do_prazo(c, D(2026, 7, 22)) == [(*execucao, 90, *pedir)]
+    assert _do_prazo(c, HOJE) == [(*execucao, 11, *pedir), (*vigencia, 82, *pedir)]
+    assert _do_prazo(c, D(2027, 1, 10)) == [(*execucao, -82, *pedir), (*vigencia, -11, *pedir)]
+    pid = _pedido_de_prazo(c, cid, "2026-10-01 10:00:00")
+    c.execute("INSERT INTO usuarios (id, nome, email, senha_hash, perfil) VALUES (1, 'Engenharia', 'u@lotufo.com', 'x', 'admin')")
+    pedido = ("Prorrogação pedida em 01/10/2026, sem resposta", True)
+    assert _do_prazo(c, HOJE) == [(*execucao, 11, *pedido), (*vigencia, 82, *pedido)]
+    assert _do_prazo(c, D(2026, 10, 21))[0] == (*execucao, -1, *pedido)
+    c.execute("INSERT INTO prorrogacao_respostas (pleito_id, resultado, data, usuario_id) VALUES (?, 'deferido', '2026-10-05', 1)", (pid,))
+    c.commit()
+    assert _do_prazo(c, HOJE)[0] == (*execucao, 11, "Prorrogação deferida em 05/10/2026, falta o termo aditivo", True)
+    c.execute("INSERT INTO prorrogacao_respostas (pleito_id, resultado, data, usuario_id) VALUES (?, 'indeferido', '2026-10-06', 1)", (pid,))
+    c.commit()
+    assert _do_prazo(c, HOJE)[0] == (*execucao, 11, *pedir)
+
+
+def test_vencimentos_so_da_obra_com_prazo_a_cobrar(cenario):
+    """A mesma obra que os avisos cobram: a paralisada nao tem execucao a contar, o orgao que prorroga a vigencia sozinho nao
+    a tem a vencer, e a obra em encerramento, suspensa ou encerrada fica fora."""
     c, cid = cenario
-    monkeypatch.setattr(documentos, "avisos", lambda conn, hoje: [
-        {"tipo": "documentos_empresa", "nivel": "atencao", "entidade_id": 1, "entidade": "Construtora Alfa Ltda",
-         "contrato_id": cid, "mensagem": "Construtora Alfa Ltda: FGTS vence em 5 dias", "data": "2026-10-14",
-         "certidoes": [{"rotulo": "FGTS", "validade": "2026-10-14"}]}])
-    monkeypatch.setattr(avisos, "FONTES", [avisos._de_documentos])
-    itens = inicio.vencimentos(c, HOJE)["itens"]
-    assert [(x["detalhe"], x["data"], x["empresa"]) for x in itens] == [("FGTS", "2026-10-14", "Construtora Alfa Ltda")]
+    detalhes = lambda: [x[0] for x in _do_prazo(c, HOJE)]
+    c.execute("INSERT INTO instrumentos (contrato_id, chave, tipo, data, dados) VALUES (?, 'P1', 'paralisacao', '2026-10-01', '{}')", (cid,))
+    assert detalhes() == ["Fim da vigência"]
+    c.execute("DELETE FROM instrumentos")
+    c.execute("UPDATE orgaos SET regras=json_set(regras, '$.vigencia_automatica', json('true'))")
+    assert detalhes() == ["Fim da execução"]
+    c.execute("UPDATE contratos SET encerramento_iniciado_em='2026-10-01'")
+    assert detalhes() == []
+    for estado in ("suspenso", "encerrado"):
+        c.execute("UPDATE contratos SET encerramento_iniciado_em=NULL, estado=?", (estado,))
+        assert detalhes() == []
 
+
+def test_vencimentos_trazem_cada_certidao_ate_noventa_dias(cenario):
+    """Cada certidao exigida com a data dela, da vencida a noventa dias, e nao so' na regua dos avisos (7 ou 15 dias): a
+    aba "Próximos 30 dias" mostra tudo o que vence em 30 dias, como Documentos. A que falta nao tem data."""
+    c, cid = cenario
+    c.execute("UPDATE certidao_tipos SET aplicavel_por_padrao=1 WHERE chave='estadual'")       # exigida e sem registro
+    eid = _certidoes(c, ("federal", "2026-07-12", "2027-01-08"), ("fgts", "2026-10-08", "2026-11-06"),
+                     ("trabalhista", "2026-04-02", "2026-09-29"), ("municipal", "2026-07-12", "2026-10-10"))
+    do_grupo = lambda hoje: [(x["detalhe"], x["data"], x["dias"]) for x in inicio.vencimentos(c, hoje)["itens"]
+                             if x["grupo"] == "certidao"]
+    assert do_grupo(HOJE) == [("trabalhista", "2026-09-29", -10), ("municipal", "2026-10-10", 1), ("FGTS", "2026-11-06", 28)]
+    assert do_grupo(D(2026, 10, 10))[-1] == ("federal", "2027-01-08", 90)
+    linha = next(x for x in inicio.vencimentos(c, HOJE)["itens"] if x["detalhe"] == "FGTS")
+    assert (linha["tipo"], linha["providencia"], linha["obra"], linha["contratante"], linha["entidade_id"]) == (
+        "documentos_empresa", "Renovar certidão", None, None, eid)
+    assert linha["empresa"] and linha["destino"] == {"tela": "documentos"}
+
+
+def test_vencimentos_trazem_a_garantia_ate_noventa_dias_e_a_vencida_fica_no_cadastro(cenario):
+    c, cid = cenario
+    _sem_prazo(c)
+    c.execute("UPDATE contratos SET garantia_apolice='AP-1', garantia_vigencia_fim='2026-12-30'")
+    c.commit()
+    da_garantia = lambda hoje: [(x["detalhe"], x["obra"], x["contratante"], x["dias"], x["destino"])
+                                for x in inicio.vencimentos(c, hoje)["itens"] if x["grupo"] == "garantia"]
+    assert da_garantia(D(2026, 9, 30)) == []
+    assert da_garantia(HOJE) == [("Garantia contratual", "Obra A", "MTPAR", 82, {"tela": "documentos"})]
+    assert [x[3] for x in da_garantia(D(2026, 12, 20))] == [10]             # uma linha, tambem na regua do aviso
+    assert da_garantia(D(2026, 12, 31)) == []
+
+
+def test_vencimentos_trazem_a_garantia_da_obra_suspensa_ate_a_baixa(cenario):
+    """A suspensao (obra paralisada) nao da' baixa na garantia: ela vence do mesmo jeito, e a data segue nos Vencimentos, como
+    nos avisos. O prazo da obra suspensa, que nao corre, continua fora."""
+    c, cid = cenario
+    c.execute("UPDATE contratos SET garantia_apolice='AP-1', garantia_vigencia_fim='2026-12-30'")
+    c.commit()
+    linhas = lambda: [(x["grupo"], x["obra"], x["contratante"], x["dias"]) for x in inicio.vencimentos(c, HOJE)["itens"]
+                      if x["grupo"] in ("garantia", "prazo")]
+    assert linhas() == [("prazo", "Obra A", "MTPAR", 11), ("garantia", "Obra A", "MTPAR", 82), ("prazo", "Obra A", "MTPAR", 82)]
+    c.execute("UPDATE contratos SET estado='suspenso'")
+    assert linhas() == [("garantia", "Obra A", "MTPAR", 82)]
+    c.execute("INSERT INTO instrumentos (contrato_id, chave, tipo, data, dados) VALUES (?, 'B1', 'marco_encerramento', "
+              "'2026-10-01', '{\"marco\": \"baixa_garantia\"}')", (cid,))
+    assert linhas() == []
+    c.execute("DELETE FROM instrumentos")
+    c.execute("UPDATE contratos SET estado='encerrado'")
+    assert linhas() == []
+
+
+def test_contagem_do_assunto_so_conta_o_que_cabe_nas_abas(cenario, monkeypatch):
+    from app import avisos
+    c, cid = cenario
+    _sem_prazo(c)
+    _fila_fixa(monkeypatch, [
+        avisos.aviso("garantia_aquem_execucao", "acao", "x", cid, "Obra A", sentido="prazo",
+                     data=(HOJE + datetime.timedelta(days=n)).isoformat()) for n in (-5, 10, 90, 91, 338)])
+    v = inicio.vencimentos(c, HOJE)
+    assert [x["dias"] for x in v["itens"]] == [-5, 10, 90]
+    assert (v["total"], v["grupos"][3]["quantidade"]) == (3, 3)
 
 
 def test_avisos_e_vencimentos_saem_de_uma_leitura_so_da_fila(cenario, monkeypatch):
@@ -479,13 +721,14 @@ def test_avisos_e_vencimentos_saem_de_uma_leitura_so_da_fila(cenario, monkeypatc
     perfil e com ou sem o SIGA na fila."""
     from app import avisos
     c, cid = cenario
+    _sem_prazo(c)
 
     def av(tipo, data, publico, nivel="atencao", sentido="prazo"):
         return avisos.aviso(tipo, nivel, f"Obra A: {tipo}", cid, "Obra A", data=data, sentido=sentido, publico=publico)
-    da_operacao = [av("vigencia_vencendo", "2026-11-23", ("operacao",)),
+    da_operacao = [av("endosso_garantia", "2026-11-23", ("operacao",)),
                    av("regularidade_mes", "2026-10-10", ("operacao",), nivel="acao"),
-                   av("execucao_vencendo", "2026-10-25", ("operacao", "diretoria"), nivel="critico")]
-    da_diretoria = [av("garantia_vencendo", "2026-10-05", ("diretoria",)),
+                   av("garantia_aquem_execucao", "2026-10-25", ("operacao", "diretoria"), nivel="critico")]
+    da_diretoria = [av("reajuste_pleito", "2026-10-05", ("diretoria",)),
                     av("obra_paralisada", "2026-09-01", ("diretoria",), nivel="acao", sentido="desde")]
     do_siga = [av("siga_parado", "2026-10-01", ("operacao",), sentido="desde")]
     lidas = []
@@ -496,7 +739,7 @@ def test_avisos_e_vencimentos_saem_de_uma_leitura_so_da_fila(cenario, monkeypatc
     monkeypatch.setattr(avisos, "FONTES", [fonte("operacao", da_operacao), fonte("diretoria", da_diretoria), avisos._de_siga])
 
     sem_siga = inicio.vencimentos(c, HOJE)
-    assert [x["tipo"] for x in sem_siga["itens"]] == ["garantia_vencendo", "execucao_vencendo", "vigencia_vencendo"]
+    assert [x["tipo"] for x in sem_siga["itens"]] == ["reajuste_pleito", "garantia_aquem_execucao", "endosso_garantia"]
     for publico in ("operacao", "diretoria"):
         for com_siga in (True, False):
             separado = avisos.listar(c, HOJE, publico=publico, com_siga=com_siga)
@@ -507,7 +750,7 @@ def test_avisos_e_vencimentos_saem_de_uma_leitura_so_da_fila(cenario, monkeypatc
             assert r["avisos"] == separado and r["vencimentos"] == sem_siga
     # o recorte e' de verdade: a diretoria nao le o aviso so' da operacao, e o SIGA so' entra para quem o ve
     tipos = lambda publico, com_siga: [a["tipo"] for a in inicio.avisos_e_vencimentos(c, publico, com_siga, HOJE)["avisos"]]
-    assert tipos("diretoria", True) == ["execucao_vencendo", "obra_paralisada", "garantia_vencendo"]
+    assert tipos("diretoria", True) == ["garantia_aquem_execucao", "obra_paralisada", "reajuste_pleito"]
     assert "siga_parado" in tipos("operacao", True) and "siga_parado" not in tipos("operacao", False)
 
 

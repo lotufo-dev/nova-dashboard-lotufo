@@ -39,6 +39,18 @@ def test_le_nota_3105_cultural_mtpar():
     assert n["avisos"] == []
 
 
+@pytest.mark.parametrize("nome", ["3101-regiao-oeste.txt", "3102-integra-vg.txt", "3103-leblon.txt",
+                                  "3104-regiao-oeste-reaj.txt", "3105-cultural-mtpar.txt"])
+def test_totais_de_cuiaba_independem_da_quebra_de_linha(nome):
+    """O extrator pode juntar a linha dos rotulos com a dos valores (celulas desalinhadas): retencao, CBS, IBS e liquido
+    sumiam sem aviso, e a conferencia "bruto menos retencao" deixava de rodar."""
+    texto = _txt(nome)
+    junto = re.sub(r"(Total de Retenção[^\n]*IBS/CBS) *\n", r"\1 ", texto)
+    assert junto != texto
+    certa = leitura_nfse.ler(texto)
+    assert certa["liquido_centavos"] and leitura_nfse.ler(junto) == certa
+
+
 def test_le_nota_de_varzea_grande_pelo_portal_de_cuiaba():
     n = leitura_nfse.ler(_txt("3102-integra-vg.txt"))
     assert n["ok"] and n["municipio"] == "Várzea Grande"
@@ -122,6 +134,18 @@ def test_le_danfse_3106_mt402():
     assert (n["cbs_centavos"], n["ibs_centavos"], n["retencao_total_centavos"], n["liquido_centavos"]) == (
         244280, 27142, 5465849, 66453223)
     assert (n["natureza"], n["numero_medicao"], n["avisos"]) == ("medicao", 27, [])
+
+
+@pytest.mark.parametrize("arquivo, gerada", [("3106-mt402-danfse.txt", "SITUAÇÃO DA NFS-E  NFS-e gerada"),
+                                             ("3107-danfse-emissor-nacional.txt", "SITUAÇÃO DA NFS-e\nNFS-e Gerada")])
+@pytest.mark.parametrize("situacao, cancelada", [
+    ("NFS-e Gerada", False), ("NFS-e de Substituição Gerada", False), ("NFS-e Cancelada", True),
+    ("NFS-e Cancelada por Substituição", True), ("NFS-e Substituída", True)])
+def test_danfse_diz_se_a_nota_esta_cancelada(arquivo, gerada, situacao, cancelada):
+    t = _txt(arquivo)
+    assert t.count(gerada) == 1
+    n = leitura_nfse.ler(t.replace(gerada, gerada[:18] + "\n" + situacao))
+    assert (n["ok"], n["cancelada"]) == (True, cancelada)
 
 
 def test_danfse_independe_das_quebras_de_linha():
@@ -261,6 +285,30 @@ def test_danfse_leitura_ambigua_nao_e_proposta(a_mais, campo):
         assert n == {"ok": False, "motivo": f"campos-ausentes:{campo}", "leiaute": "danfse"}
     # o mesmo valor impresso duas vezes (segunda via na mesma pagina) nao e' ambiguidade
     assert leitura_nfse.ler(t + "VALOR DA OPERAÇÃO / SERVIÇO\nR$987.654,33\n") == leitura_nfse.ler(t)
+
+
+@pytest.mark.parametrize("a, b, ambos", [
+    ("3101-regiao-oeste.txt", "3102-integra-vg.txt", True), ("3101-regiao-oeste.txt", "3101-regiao-oeste.txt", False),
+    ("2026812-integra-beta-vg.txt", "2026913-integra-beta-cba-tributacao-federal.txt", True),
+    ("2026812-integra-beta-vg.txt", "2026812-integra-beta-vg.txt", False)])
+def test_pdf_com_duas_notas_nao_propoe_a_primeira(a, b, ambos):
+    """A segunda nota do PDF seguiria calada com a primeira; a segunda via, com o mesmo numero, continua lida."""
+    n = leitura_nfse.ler(_txt(a) + "\n" + _txt(b))
+    if ambos:
+        assert n == {"ok": False, "motivo": "campos-ausentes:numero", "leiaute": n["leiaute"]}
+        assert leitura_nfse.MAIS_DE_UMA.search(n["motivo"])
+    else:
+        assert n["ok"] and n["numero"] == leitura_nfse.ler(_txt(a))["numero"]
+
+
+@pytest.mark.parametrize("a, b", [("3102-integra-vg.txt", "2026812-integra-beta-vg.txt"), (NACIONAL, "2026812-integra-beta-vg.txt"),
+                                  (NACIONAL, "3101-regiao-oeste.txt")], ids=["empresa e consorciada", "nacional e consorciada", "nacional e Cuiabá"])
+def test_pdf_com_notas_de_modelos_diferentes_nao_propoe_nenhuma(a, b):
+    """A da consorciada seguiria calada dentro do PDF da empresa, e a medicao continuaria a cobra-la."""
+    for x, y in ((a, b), (b, a)):
+        n = leitura_nfse.ler(_txt(x) + "\n" + _txt(y))
+        assert (n["ok"], n["motivo"]) == (False, "campos-ausentes:numero")
+        assert leitura_nfse.MAIS_DE_UMA.search(n["motivo"])
 
 
 def test_danfse_com_duas_chaves_de_acesso_nao_e_proposto():

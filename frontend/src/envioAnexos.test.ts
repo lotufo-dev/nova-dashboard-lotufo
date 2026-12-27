@@ -42,11 +42,52 @@ describe("gruposDeAnexos", () => {
     expect(contagem(g.flatMap(x => x.linhas))).toEqual({ prontas: 7, total: 9 });
   });
 
+  it("a folha de um mês anterior que vai no lugar da pedida aparece na linha do que falta", () => {
+    const item = { ...envio().itens[2], vai: "2026-10" };
+    const [documentos] = gruposDeAnexos(envio({ notas: [], itens: [item] }), null, null).slice(-1);
+    expect(documentos.linhas.map(l => [l.texto, l.apoio, l.estado, l.acao?.tipo])).toEqual([
+      ["Regularidade mensal de novembro de 2026", "vai a de outubro de 2026", "falta", "regularidade"]]);
+  });
+
   it("a nota sem PDF vira linha que falta, com o número e o caminho para o passo Notas", () => {
     const e = envio({ notas: [], itens: [{ chave: "notas", rotulo: "Notas fiscais (0)", estado: "falta",
       sem_pdf: [{ numero: "2318", natureza: "execucao", medicao_id: 10, valor_centavos: 100 }] }] });
     const [notas] = gruposDeAnexos(e, null, null);
     expect(notas.linhas).toEqual([expect.objectContaining({ texto: "Nota 2318", apoio: "falta o PDF", estado: "falta", acao: { tipo: "notas" } })]);
+  });
+
+  it("a nota cancelada diz que falta a nova, sem oferecer anexar o PDF dela, que seria recusado", () => {
+    const e = envio({ notas: [], itens: [{ chave: "notas", rotulo: "Notas fiscais (0)", estado: "falta",
+      sem_pdf: [{ numero: "3106", natureza: "execucao", medicao_id: 10, valor_centavos: 100, cancelada: true }] }] });
+    const [linha] = gruposDeAnexos(e, null, null)[0].linhas;
+    expect([linha.texto, linha.apoio, linha.estado, linha.acao]).toEqual(["Nota 3106", "cancelada: falta a nova", "falta", undefined]);
+  });
+
+  it("a nota ligada cujo PDF não vai aparece ao lado das que vão, com o número e o caminho para o passo Notas", () => {
+    const e = envio({ itens: [{ chave: "notas", rotulo: "Notas fiscais (2)", estado: "falta",
+      sem_pdf: [{ numero: "2320", natureza: "execucao", medicao_id: 10, valor_centavos: 100 }] }] });
+    const [notas] = gruposDeAnexos(e, null, null);
+    expect(notas.linhas.map(l => [l.texto, l.apoio ?? null, l.estado, l.acao?.tipo ?? null])).toEqual([
+      ["Nota 2318 · medição", "Cidade de Exemplo", "ok", null], ["Nota 2319 · reajuste", "Cidade de Exemplo", "ok", null],
+      ["Nota 2320 · medição", "falta o PDF", "falta", "notas"]]);
+  });
+
+  it("o PDF de nota sem leitura aparece como o que falta, com o nome do arquivo e o caminho para o passo Notas", () => {
+    const e = envio({ itens: [{ chave: "notas", rotulo: "Notas fiscais (2)", estado: "falta", sem_pdf: [],
+      sem_leitura: [{ arquivo: "NFS nova.pdf", natureza: "execucao", medicao_id: 10 }] }] });
+    const [notas] = gruposDeAnexos(e, null, null);
+    expect(notas.linhas.map(l => [l.texto, l.apoio ?? null, l.estado, l.acao?.tipo ?? null])).toEqual([
+      ["Nota 2318 · medição", "Cidade de Exemplo", "ok", null], ["Nota 2319 · reajuste", "Cidade de Exemplo", "ok", null],
+      ["NFS nova.pdf · medição", "sem leitura, fora do e-mail", "falta", "notas"]]);
+    // o PDF já está anexado: o botão não pode dizer "Anexar"
+    expect(notas.linhas[2].acao).toEqual({ tipo: "notas", rotulo: "Informar dados" });
+  });
+
+  it("o PDF sem leitura já dito de outra empresa do consórcio pede o original dela, e não os dados", () => {
+    const e = envio({ itens: [{ chave: "notas", rotulo: "Notas fiscais (2)", estado: "falta", sem_pdf: [],
+      sem_leitura: [{ arquivo: "NFS parceira.pdf", natureza: "execucao", medicao_id: 10, outra_empresa: true }] }] });
+    const linha = gruposDeAnexos(e, null, null)[0].linhas[2];
+    expect([linha.texto, linha.apoio, linha.acao]).toEqual(["NFS parceira.pdf · medição", "de outra empresa, sem leitura: falta o PDF original", { tipo: "notas" }]);
   });
 
   it("a FRC recusada trava (não é só falta) e a regularidade em dia diz o mês do arquivo", () => {

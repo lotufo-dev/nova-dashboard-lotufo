@@ -129,3 +129,13 @@ def test_data_no_texto_nos_formatos_que_os_emissores_e_o_extrator_produzem(trech
 ])
 def test_data_no_texto_nao_casa_data_vizinha(trecho, iso):
     assert not lc.data_no_texto(trecho, iso)
+
+
+def test_pdf_que_junta_certidoes_diz_quais_ficaram_de_fora_e_a_sozinha_nao_acusa_outra():
+    textos = {p.stem: p.read_text(encoding="utf-8") for p in FIX.glob("*.txt")}
+    assert len(textos) > 5
+    for nome, texto in textos.items():
+        if tipo := lc.tipo_no_texto(texto):
+            assert lc.outras_no_texto(texto, tipo) == [], nome
+    federal, estadual = (next(t for t in textos.values() if lc.tipo_no_texto(t) == x) for x in ("federal", "estadual"))
+    assert lc.outras_no_texto(estadual + "\n" + federal, "federal") == ["estadual"]

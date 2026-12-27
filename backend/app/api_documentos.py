@@ -8,6 +8,7 @@ PDF, ADR 0002), grava com `leitura='manual'` e a auditoria guarda o lido e o cor
 pasta de dados.
 """
 import datetime
+import hashlib
 import sqlite3
 import urllib.parse
 from typing import Literal
@@ -22,6 +23,7 @@ from app.permissoes import exigir
 
 router = APIRouter()
 MAX_INT64 = 9223372036854775807
+ARQUIVO_DE_VOLTA = "O arquivo não estava mais na pasta do sistema e foi guardado de novo"
 
 
 class _PdfLongo(HTTPException):
@@ -38,7 +40,9 @@ def _texto(pdf: bytes, status_inadequado: int = 422) -> str:
         raise _PdfLongo(status_inadequado, str(e))
     except leitura_pdf.TextoInadequado as e:
         raise HTTPException(status_inadequado, str(e))
-    except Exception:      # pypdf no filho: corrompido, cifrado, truncado
+    except leitura_pdf.PdfComSenha as e:
+        raise HTTPException(415, str(e))
+    except Exception:      # pypdf no filho: corrompido, truncado
         raise HTTPException(415, leitura_pdf.PDF_CORROMPIDO)
 
 
@@ -57,10 +61,13 @@ def ler(arquivo: UploadFile = File(...), usuario: dict = Depends(exigir("editar_
     """PDF -> leitura para a pessoa conferir. NAO grava nada. PDF sem texto passa pelo OCR local."""
     pdf = b"".join(arquivos.blocos_validados(arquivo))
     texto, ocr = documentos.texto_para_leitura(pdf, _texto(pdf))
+    salvo = {"salvo_como": x} if (x := documentos.salvo_como(conn, hashlib.sha256(pdf).hexdigest())) else {}
     try:
-        return {"ok": True, "leitura": {**documentos.ler(conn, texto), "ocr": ocr}}
+        dados = documentos.ler(conn, texto)
+        outras = {"outras": x} if (x := leitura_certidao.outras_no_texto(texto, dados["tipo"])) else {}
+        return {"ok": True, "leitura": {**dados, "ocr": ocr, **outras}, **salvo}
     except leitura_certidao.Recusa as e:
-        return {"ok": False, "motivo": e.motivo, "mensagem": str(e),
+        return {"ok": False, **salvo, "motivo": e.motivo, "mensagem": str(e),
                 "digitavel": e.motivo in leitura_certidao.DIGITAVEIS, **({"lidos": e.lidos} if e.lidos else {})}
 
 
@@ -73,6 +80,8 @@ def gravar(arquivo: UploadFile = File(...),
            natureza: Literal["negativa", "positiva_efeito_negativa"] | None = Form(default=None),
            numero: str | None = Form(default=None, max_length=100),
            corrigido: bool = Form(default=False),
+           nas_duas: bool = Form(default=False),      # o PDF ja' salvo em outra empresa ou tipo traz as duas certidoes
+           trocar_pdf: bool = Form(default=False),    # a mesma certidao ja' salva com outro arquivo: este entra no lugar
            usuario: dict = Depends(exigir("editar_cadastros")),
            conn: sqlite3.Connection = Depends(conexao)):
     # Guarda barata ANTES dos bytes e do subprocesso (como no upload da fase 3): entidade que nao
@@ -135,23 +144,40 @@ def gravar(arquivo: UploadFile = File(...),
         else:
             dados, leitura, ocr = manuais, "manual", False
     # Tudo o que recusa vem ANTES de o PDF ir para o disco (gate Sol, achado 7); a conferencia de
-    # repetida se refaz dentro da transacao em `gravar_certidao`. Na correcao, as linhas do mesmo PDF (de qualquer
-    # empresa e tipo) vao ser revogadas: nao contam como repetida (corrigir so' a natureza ou o numero).
-    sha_pdf = arquivos.sha_de(pdf)
-    revogaveis = documentos.mesmo_pdf_vigente(conn, dados, sha_pdf, qualquer=True) if lido is not None else []
-    if documentos.ja_cadastrada(conn, dados, exceto=revogaveis):
-        validade = datetime.date.fromisoformat(dados["validade"]).strftime("%d/%m/%Y")
-        raise HTTPException(409, f"Esta certidão já está cadastrada (válida até {validade})")
-    if lido is None and documentos.mesmo_pdf_vigente(conn, dados, sha_pdf):
-        raise HTTPException(409, f"Este PDF já está cadastrado como certidão vigente de {dados['entidade']} "
-                                 f"({dados['tipo_nome']}): para mudar os dados, use Corrigir")
+    # repetida se refaz dentro da transacao em `gravar_certidao`. Na correcao, as linhas do mesmo PDF que vao ser
+    # revogadas nao contam como repetida (corrigir so' a natureza ou o numero).
+    sha = arquivos.sha_de(pdf)
+    try:
+        revogar = documentos.conferir_repetida(conn, dados, sha, lido is not None, nas_duas, trocar_pdf)
+        # de onde a correcao tira o PDF (outra empresa ou outro tipo), para a ficha dizer
+        em_outro = documentos.mesmo_pdf_em_outro_lugar(conn, dados, sha)
+        tirada_de = documentos.lugares(conn, [i for i in revogar if i in em_outro])
+    except ValueError as v:
+        recebeu = documentos.devolver_arquivo(conn, usuario["id"], dados, sha, pdf)
+        if recebeu is None:
+            raise HTTPException(409, str(v))
+        # em outra empresa ou outro tipo, a pergunta continua: foi engano la', ou o PDF vale nas duas?
+        if (recebeu["entidade_id"], recebeu["tipo_id"]) != (dados["entidade_id"], dados["tipo_id"]):
+            raise HTTPException(409, f"{v}. {ARQUIVO_DE_VOLTA}")
+        cid = recebeu.pop("id")
+        return {**_salva(conn, cid, recebeu, sha, ocr, False, []), "arquivo_de_volta": True}
     _, sha = arquivos.gravar_bytes("certidoes", pdf, "pdf")
     try:
         cid = documentos.gravar_certidao(conn, usuario["id"], dados, f"certidoes/{sha}.pdf", sha,
-                                         arquivo.filename, leitura, ocr=ocr, lido=lido)
+                                         arquivo.filename, leitura, ocr=ocr, lido=lido, nas_duas=nas_duas,
+                                         trocar_pdf=trocar_pdf)
     except ValueError as v:
         raise HTTPException(409 if "já está cadastrad" in str(v) else 422, str(v))
-    return {"id": cid, "leitura": leitura, "ocr": ocr, "corrigido": lido is not None,
+    return _salva(conn, cid, dados, sha, ocr, lido is not None, tirada_de)
+
+
+def _salva(conn, cid: int, dados: dict, sha: str, ocr: bool, corrigido: bool, tirada_de: list[str]) -> dict:
+    # a que ja' estava gravada igual (a correcao ou a troca so' tirou outra) segue com a leitura dela
+    leitura = conn.execute("SELECT leitura FROM certidoes WHERE id=?", (cid,)).fetchone()[0]
+    return {"id": cid, "leitura": leitura, "ocr": ocr, "corrigido": corrigido, "tirada_de": tirada_de,
+            "vale_outra": documentos.aviso_na_frente(conn, dados, sha),
+            # a certidao ja' estava salva, sem o arquivo na pasta: o PDF voltou para ela, e os dados sao os dela
+            "arquivo_de_volta": False,
             **{k: v for k, v in dados.items() if k != "evidencia"}}
 
 
@@ -190,7 +216,7 @@ def regularidade(arquivo: UploadFile = File(...),
         raise HTTPException(422, "Não foi possível ler a competência no PDF: informe o mês em Documentos")
     # Guardas de dominio ANTES de gravar o PDF (gate Sol, achado 6): recusa nao deixa arquivo orfao.
     try:
-        documentos.conferir_regularidade(conn, entidade_id, competencia)
+        documentos.conferir_regularidade(conn, entidade_id, competencia, lida_no_pdf=do_pdf is not None)
     except ValueError as v:
         raise HTTPException(422, str(v))
     pasta = arquivos.pasta("regularidades")
@@ -198,10 +224,11 @@ def regularidade(arquivo: UploadFile = File(...),
     try:
         rid = documentos.registrar_regularidade(conn, usuario["id"], entidade_id, competencia,
                                                 f"regularidades/{sha}.pdf", sha,
-                                                (pasta / f"{sha}.pdf").stat().st_size, arquivo.filename, lido=lido)
+                                                (pasta / f"{sha}.pdf").stat().st_size, arquivo.filename, lido=lido,
+                                                lida_no_pdf=do_pdf is not None)
     except ValueError as v:
         raise HTTPException(422, str(v))
-    return {"id": rid, "corrigido": lido is not None}
+    return {"id": rid, "corrigido": lido is not None, "saiu_de": documentos.saiu_de(conn, rid)}
 
 
 @router.get("/api/documentos/regularidades/{rid}/arquivo")
@@ -336,7 +363,7 @@ def anexar_ler(arquivo: UploadFile = File(...), usuario: dict = Depends(exigir("
             # e' a regularidade digitada (empresa e competencia); a rota da regularidade confere o resto.
             return {"ok": False, "motivo": "pdf-longo", "digitavel": True,
                     "lidos": {"documento": "regularidade", "competencia": None, "candidatas": []},
-                    "mensagem": f"{e.detail.split(' — ')[0]}: não é uma certidão, e o cabeçalho da folha do DP não "
+                    "mensagem": f"{e.detail.split(',')[0]}: não é uma certidão, e o cabeçalho da folha do DP não "
                                 f"apareceu nas primeiras {documentos.PAGINAS_DA_FOLHA}. Se for a regularidade mensal, "
                                 "informe a empresa e a competência."}
         return {**r, "documento": "certidao"} if r.get("ok") else r
@@ -357,11 +384,14 @@ def anexar(arquivo: UploadFile = File(...),
            natureza: Literal["negativa", "positiva_efeito_negativa"] | None = Form(default=None),
            numero: str | None = Form(default=None, max_length=100),
            corrigido: bool = Form(default=False),
+           nas_duas: bool = Form(default=False),      # o PDF ja' salvo em outra empresa ou tipo traz as duas certidoes
+           trocar_pdf: bool = Form(default=False),    # a mesma certidao ja' salva com outro arquivo: este entra no lugar
            usuario: dict = Depends(exigir("editar_cadastros")),
            conn: sqlite3.Connection = Depends(conexao)):
     f = _folha(conn, arquivo)
     if f is None:
-        g = gravar(arquivo, entidade_id, tipo, emissao, validade, natureza, numero, corrigido, usuario, conn)
+        g = gravar(arquivo, entidade_id, tipo, emissao, validade, natureza, numero, corrigido, nas_duas, trocar_pdf,
+                   usuario, conn)
         return {**g, "documento": "certidao"}
     if f["entidade_id"] is None:
         raise HTTPException(422, "Folha do DP: empresa não identificada no cadastro")

@@ -28,16 +28,22 @@ def nivel_do_prazo(dias: int | None, limite: int = DIAS_EXECUCAO) -> str:
     return "critico" if dias <= DIAS_CRITICO else "atencao" if dias <= limite else "normal"
 
 
-def _niveis(estado: str, s: dict) -> tuple[str, str]:
-    """(nivel da execucao, nivel da vigencia) da obra: QUANDO ha' prazo a cobrar, a regra unica dos avisos e das
-    telas. So' a obra ativa e fora do encerramento tem prazo a cobrar. A execucao da obra paralisada nao conta
-    (D16: Lei 14.133, art. 115, par. 5o), nem a sem prazo conhecido (#662: `dias_execucao` nulo). A vigencia que o
-    orgao prorroga junto com a execucao tambem nao."""
+def _dias_a_cobrar(estado: str, s: dict) -> tuple[int | None, int | None]:
+    """(dias ate' o fim da execucao, dias ate' o fim da vigencia) da obra, nulos onde nao ha' prazo a cobrar: a regra
+    unica dos avisos, das telas e dos Vencimentos da Inicio. So' a obra ativa e fora do encerramento tem prazo a cobrar.
+    A execucao da obra paralisada nao conta (D16: Lei 14.133, art. 115, par. 5o), nem a sem prazo conhecido (#662:
+    `dias_execucao` nulo). A vigencia que o orgao prorroga junto com a execucao tambem nao."""
     if estado != "ativo" or s["encerramento"]:
-        return "normal", "normal"
-    execucao = "normal" if s["paralisacao"] else nivel_do_prazo(s["dias_execucao"], DIAS_EXECUCAO)
-    vigencia = "normal" if s["vigencia_automatica"] else nivel_do_prazo(s["dias_vigencia"], DIAS_VIGENCIA)
-    return execucao, vigencia
+        return None, None
+    return None if s["paralisacao"] else s["dias_execucao"], None if s["vigencia_automatica"] else s["dias_vigencia"]
+
+
+def _niveis(estado: str, s: dict) -> tuple[str, str]:
+    """(nivel da execucao, nivel da vigencia) da obra, dos prazos a cobrar (`_dias_a_cobrar`)."""
+    execucao, vigencia = _dias_a_cobrar(estado, s)
+    return nivel_do_prazo(execucao, DIAS_EXECUCAO), nivel_do_prazo(vigencia, DIAS_VIGENCIA)
+
+
 ENDOSSO_PRAZO, ENDOSSO_JANELA = 5, 60
 
 
@@ -54,15 +60,20 @@ def _br(s: str | None) -> str:
 
 
 def _instrumentos_prazo(conn, contrato_id: int) -> list[dict]:
-    """Aditivos e apostilamentos de prazo assinados, em ordem, cada um com a execucao que ele prorroga e o
-    sinal de retroativo (assinado depois do fim da execucao anterior)."""
+    """Aditivos e apostilamentos de prazo assinados, em ordem, cada um com a execucao que ele prorroga, o sinal de
+    retroativo (assinado depois do fim da execucao anterior) e `contado`, a posicao entre os termos de prazo da mesma
+    forma. O que outro termo corrigiu fica de fora e guarda o lugar na contagem; a correcao com o mesmo numero e o
+    corrigido sao um termo so' (`contratos.termos_que_valem`)."""
     c = conn.execute("SELECT execucao_fim FROM contratos WHERE id=?", (contrato_id,)).fetchone()
     exe_ant = c["execucao_fim"] if c else None
-    out = []
-    for a in conn.execute("SELECT * FROM aditivos WHERE contrato_id=? AND status='assinado' "
-                          "AND (nova_execucao_fim IS NOT NULL OR nova_vigencia_fim IS NOT NULL) "
-                          "ORDER BY data_assinatura, id", (contrato_id,)):
-        a = dict(a)
+    out, conta = [], {}
+    for a in contratos.termos_que_valem(conn, contrato_id):
+        if not a["de_prazo"]:
+            continue
+        forma = a.get("forma") or "termo_aditivo"
+        a["contado"] = conta[forma] = conta.get(forma, 0) + 1
+        if not a["nova_execucao_fim"] and not a["nova_vigencia_fim"]:
+            continue
         a["retroativo"] = bool(exe_ant and a["data_assinatura"] and a["data_assinatura"] > exe_ant)
         a["execucao_anterior"] = exe_ant
         exe_ant = a["nova_execucao_fim"] or exe_ant
@@ -105,6 +116,19 @@ def _paralisacao(conn, contrato_id: int) -> dict | None:
     if eventos and eventos[-1]["tipo"] == "paralisacao":
         return {"desde": eventos[-1]["data"], "numero": eventos[-1]["numero"]}
     return None
+
+
+def paradas_na_competencia(conn, competencia: str) -> set[int]:
+    """As obras paralisadas a competencia inteira (AAAA-MM): a ordem ja' valia no dia 1º e nenhum reinicio saiu ate' o fim do
+    mes. A paralisada no meio do mes, ou depois dele, trabalhou nele e ainda tem o que medir; a reiniciada nele, tambem."""
+    paradas: set[int] = set()
+    for r in conn.execute("SELECT contrato_id, tipo, data FROM instrumentos WHERE tipo IN ('paralisacao','reinicio') "
+                          "AND substr(data, 1, 7) <= ? ORDER BY data, id", (competencia,)):
+        if r["tipo"] == "reinicio":
+            paradas.discard(r["contrato_id"])
+        elif r["data"][:10] <= f"{competencia}-01":
+            paradas.add(r["contrato_id"])
+    return paradas
 
 
 def _regras(conn, c: dict) -> dict:
@@ -224,7 +248,7 @@ def situacao(conn, contrato_id: int, hoje: datetime.date | None = None) -> dict:
     if insts:
         ult = insts[-1]
         endossos = _outros(conn, contrato_id, "endosso_garantia")
-        entregue = any((e["dados"].get("referente") and e["dados"]["referente"] == ult.get("chave_cadastro"))
+        entregue = any((e["dados"].get("referente") and e["dados"]["referente"] in ult["chaves"])
                        or e["data"] >= (ult["data_assinatura"] or "") for e in endossos)
         assinado = _d(ult["data_assinatura"])
         dias = (hoje - assinado).days if assinado else None
@@ -286,9 +310,9 @@ def pedidos_de_valor(conn, contrato_id: int) -> list[dict]:
     ligacao por data do pedido de prorrogacao, em `situacao`), ou None (sem resposta). O ordinal do termo e' o de
     `_ordinal`, contado entre os termos aditivos assinados do contrato na falta dele."""
     aditivos, conta = [], {}
-    for a in conn.execute("SELECT * FROM aditivos WHERE contrato_id=? AND status='assinado' "
-                          "AND data_assinatura IS NOT NULL ORDER BY data_assinatura, id", (contrato_id,)):
-        a = dict(a)
+    for a in contratos.termos_que_valem(conn, contrato_id):
+        if not a["data_assinatura"] or a["anulado"]:
+            continue
         forma = a.get("forma") or "termo_aditivo"
         conta[forma] = conta.get(forma, 0) + 1
         # acrescimo de execucao: supressao (delta negativo) e aditivo de reajuste (SES, #262) nao respondem a RPFO
@@ -312,17 +336,15 @@ def historico_texto(conn, contrato_id: int) -> str:
     c = conn.execute("SELECT * FROM contratos WHERE id=?", (contrato_id,)).fetchone()
     linhas = [f"O Contrato n.º {c['numero_instrumento']} tem execução original até "
               f"{_br(c['execucao_fim'])} e vigência original até {_br(c['vigencia_fim'])}."]
-    conta: dict[str, int] = {}
     for a in _instrumentos_prazo(conn, contrato_id):
         forma = a.get("forma") or "termo_aditivo"
-        conta[forma] = conta.get(forma, 0) + 1
         nome = "termo aditivo" if forma == "termo_aditivo" else "termo de apostilamento"
         partes = []
         if a["nova_execucao_fim"]:
             partes.append(f"término da execução em {_br(a['nova_execucao_fim'])}")
         if a["nova_vigencia_fim"]:
-            partes.append(f"da vigência em {_br(a['nova_vigencia_fim'])}")
-        linhas.append(f"O {_ordinal(a, conta[forma])}º {nome} n.º {a['numero'] or 's/n'} foi assinado em "
+            partes.append(f"{'' if partes else 'término '}da vigência em {_br(a['nova_vigencia_fim'])}")
+        linhas.append(f"O {_ordinal(a, a['contado'])}º {nome} n.º {a['numero'] or 's/n'} foi assinado em "
                       f"{_br(a['data_assinatura'])}, com {' e '.join(partes)}.")
     return "\n\n".join(linhas)
 
@@ -546,13 +568,36 @@ def ritmo_na_cota(conn, contrato_id: int, hoje: datetime.date, percentual_bp: in
     return r
 
 
+def vencimentos(conn, hoje: datetime.date, ate_dias: int) -> list[dict]:
+    """O fim da execucao e o da vigencia de cada obra com prazo a cobrar (`_dias_a_cobrar`), dos vencidos ate' `ate_dias` a'
+    frente, para os Vencimentos da Inicio. Sai da data, e nao dos avisos, que tem regua propria e mudam de tipo quando o
+    prazo vence ou a prorrogacao e' pedida. `pedido`: a prorrogacao em curso (`_pedido_em_curso`), ou None."""
+    out = []
+    for c in conn.execute(f"SELECT c.id, {nome_obra.COLUNAS} FROM contratos c WHERE c.estado='ativo'").fetchall():
+        s = situacao(conn, c["id"], hoje)
+        execucao, vigencia = _dias_a_cobrar("ativo", s)
+        for tipo, data, dias in (("execucao_vencendo", s["execucao_fim"], execucao),
+                                 ("vigencia_vencendo", s["vigencia_fim"], vigencia)):
+            if dias is not None and dias <= ate_dias:
+                out.append({"tipo": tipo, "contrato_id": c["id"], "obra": nome_obra.exibicao(c), "data": data[:10],
+                            "pedido": s["pedido"], "destino": {"tela": "contrato", "id": c["id"], "aba": "prazos"}})
+    return out
+
+
 def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
     hoje = hoje or tempo.hoje_local()
     out = []
-    for c in conn.execute(f"SELECT c.id, {nome_obra.COLUNAS} FROM contratos c WHERE c.estado='ativo'"):
+    for c in conn.execute(f"SELECT c.id, c.estado, {nome_obra.COLUNAS} FROM contratos c WHERE c.estado IN ('ativo','suspenso')"):
         nome, cid = nome_obra.exibicao(c), c["id"]
         s = situacao(conn, cid, hoje)
         destino = {"tela": "contrato", "id": cid, "aba": "prazos"}
+        paralisada = _av.aviso("obra_paralisada", "atencao", f"paralisada desde {_br(s['paralisacao']['desde'])}",
+                               cid, nome, publico=("diretoria",), destino=destino, data=s["paralisacao"]["desde"],
+                               sentido="desde") if s["paralisacao"] else None
+        if c["estado"] == "suspenso":
+            # o contrato suspenso (como a casa cadastra a obra paralisada) nao tem aviso de prazo: so' o da paralisacao
+            out += [paralisada] if paralisada else []
+            continue
         if s["encerramento"]:
             desde = _d(s["encerramento"]["desde"])
             if not s["encerramento"]["conclusao_comunicada"] and desde:
@@ -571,11 +616,8 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
                                  f"execução; último prazo de execução registrado: {_br(sem_prazo['execucao_fim'])}",
                                  cid, nome, destino=destino, data=sem_prazo["aditivo_em"], sentido="desde",
                                  natureza="ausencia"))
-        if s["paralisacao"]:
-            out.append(_av.aviso("obra_paralisada", "atencao",
-                                 f"paralisada desde {_br(s['paralisacao']['desde'])}", cid, nome,
-                                 publico=("diretoria",), destino=destino,
-                                 data=s["paralisacao"]["desde"], sentido="desde"))
+        if paralisada:
+            out.append(paralisada)
         else:
             dias = s["dias_execucao"]
             if s["pedido"]:

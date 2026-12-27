@@ -1,5 +1,6 @@
 import { porAtraso, type Aviso, type Nivel } from "./Alertas";
 import type { ComQuem, Acao } from "./filaMedicoes";
+import type { PrevistaDoMes } from "./listaMedicoes";
 import type { Parada } from "./parada";
 import type { TomSelo } from "./pecasKit";
 import type { AndamentoDoServidor } from "./valores";
@@ -10,7 +11,7 @@ import type { AndamentoDoServidor } from "./valores";
 
 export type StatusObra = "ativo" | "suspenso" | "em_encerramento" | "encerrado" | "rescindido";
 
-/** GET /api/contratos/{id}/cabecalho (`contratos.cabecalho` + o Em aberto da obra, docs/adr/0027). */
+/** GET /api/contratos/{id}/cabecalho (`contratos.cabecalho` e o contratante): o nome, os prazos e a situacao. */
 export type Cabecalho = {
   id: number; obra: string; obra_numero?: string | null; orgao: string; instrumento: string;
   contratante?: string | null; contratante_chave?: string | null; percentual_lotufo_bp: number;
@@ -18,11 +19,13 @@ export type Cabecalho = {
   execucao_fim: string | null; dias_execucao: number | null; vigencia_fim: string | null; dias_vigencia: number | null;
   execucao_sem_prazo?: boolean; nivel_execucao?: NivelPrazo; nivel_vigencia?: NivelPrazo;
   status: StatusObra; status_desde?: string | null; paralisada_desde?: string | null; sem_fluxo_medicao?: boolean;
-  /** O mesmo numero do Financeiro › Em aberto da obra (soma do `total` de `fechamento.em_aberto`); nulo para quem nao
-   *  ve o Financeiro (`diretoria._liberado`). `a_parte`: o que o Financeiro mostra fora da soma. */
-  em_aberto?: { valor_centavos: number; linhas: number; a_parte_centavos: number } | null;
 };
 export type NivelPrazo = "critico" | "atencao" | "normal";
+
+/** GET /api/contratos/{id}/em-aberto (docs/adr/0027), em leitura propria porque percorre todas as medicoes: o mesmo numero
+ *  do Financeiro › Em aberto da obra (soma do `total` de `fechamento.em_aberto`); a resposta e' nula enquanto o total nao
+ *  for liberado (`diretoria._liberado`). `a_parte`: o que o Financeiro mostra fora da soma. */
+export type EmAbertoDaObra = { valor_centavos: number; linhas: number; a_parte_centavos: number };
 
 /** GET /api/contratos/{id}/ficha: os numeros do alto e o ritmo (`prazos.ritmo_e_prazo`). */
 export type Ficha = {
@@ -33,6 +36,8 @@ export type Ficha = {
     leitura?: AndamentoDoServidor | null };
   ultima_medicao: { id: number; titulo: string; rotulo: string; competencia: string; valor_centavos: number | null;
     recebida_em: string | null; dias_apos_nota: number | null } | null;
+  /** a competencia em trabalho, quando a obra esta' "não iniciada" nela (`fila_medicoes.a_iniciar`, a conta da Fila) */
+  a_iniciar?: string | null; a_iniciar_prevista?: PrevistaDoMes | null;
 };
 
 /** Uma linha de GET /api/medicoes/andamento?contrato_id= (com quem, ha' quantos dias e o ato da vez). */
@@ -167,3 +172,6 @@ export function competenciaEmTrabalho(hoje: string): string {
   const a = Number(hoje.slice(0, 4)), m = Number(hoje.slice(5, 7));
   return m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, "0")}`;
 }
+
+/** O "Tentar novamente" de um bloco da pagina: `agora` le de novo so' aquele bloco; `emCurso`, a leitura dele andando. */
+export type TentarBloco = { emCurso: boolean; agora: () => void };

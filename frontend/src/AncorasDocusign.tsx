@@ -1,7 +1,8 @@
-import { useState } from "react";
-import { apiForm, baixarArquivoForm, mensagemDeErro } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { baixarArquivoForm, comPontoFinal, mensagemDeErro } from "./api";
+import { BarraDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
 import { contar } from "./formato";
-import { Girador, IconeKit } from "./iconesKit";
+import { Botao, Recusa } from "./medicaoKit";
 import { Aviso, CabecaCartao, CabecaPagina, Campo, Falha, Marcar, Selo, Soltar } from "./pecasKit";
 import { avisosDasAncoras, formulario, PAPEIS, RODAPE, ROTULO_MOTIVO, ROTULO_PAPEL, SEM_NOMES, URL_BASE, type Motivo, type PaginaAncora, type Papel } from "./ancoras";
 import "./ta-ancoras.css";
@@ -17,19 +18,31 @@ const cx = (...partes: (string | false | null | undefined)[]) => partes.filter(B
 
 export default function AncorasDocusign() {
   const [arquivos, setArquivos] = useState<File[]>([]);
+  const [foraDoPacote, setForaDoPacote] = useState("");      // os que não são PDF, do último que se soltou
   const [nomes, setNomes] = useState<Record<Papel, string>>(SEM_NOMES);
   const [mostrar, setMostrar] = useState(false);
   const [paginas, setPaginas] = useState<PaginaAncora[] | null>(null);
   const [marcar, setMarcar] = useState<Set<number>>(new Set());
   const [desmarcar, setDesmarcar] = useState<Set<number>>(new Set());
-  const [acao, setAcao] = useState<"analisar" | "baixar" | null>(null);
-  const ocupado = acao !== null;
-  const [erro, setErro] = useState<string | null>(null);
+  const leitura = useEnvioDeArquivo({ depois: "Lendo o pacote…" }, false);      // so' le: quem saiu nao tem o que conferir
+  const pdf = useBaixar();
+  const [chegando, setChegando] = useState(false);     // o PDF ficou pronto no servidor e começou a chegar
+  const [recusa, setRecusa] = useState("");            // a de montar e baixar; a de ler fica em `leitura.erro`
+  // Ler não grava nada: na conexão que cai com o pacote entregue, não há o que conferir antes de repetir.
+  const erroAoLer = leitura.erro === SEM_RESPOSTA_DO_ENVIO ? "Sem conexão com o servidor." : leitura.erro;
+  // Soma quando o pacote muda e quando a página sai: a resposta de um pacote que não é mais o da tela não aparece nela.
+  const versao = useRef(0);
+  useEffect(() => () => { versao.current += 1; }, []);
 
-  // Mudou arquivo ou nome: a leitura das páginas e as marcações perdem o sentido.
-  function invalidar() { setPaginas(null); setMarcar(new Set()); setDesmarcar(new Set()); setErro(null); }
+  // Mudou arquivo ou nome: a leitura das páginas, as marcações e a recusa perdem o sentido.
+  function invalidar() {
+    versao.current += 1;
+    setPaginas(null); setMarcar(new Set()); setDesmarcar(new Set()); setRecusa(""); leitura.esquecer();
+  }
   function adicionar(novos: File[]) {
-    const pdfs = novos.filter(a => a.type === "application/pdf" || a.name.toLowerCase().endsWith(".pdf"));
+    const ehPdf = (a: File) => a.type === "application/pdf" || a.name.toLowerCase().endsWith(".pdf");
+    const pdfs = novos.filter(ehPdf);
+    setForaDoPacote(novos.filter(a => !ehPdf(a)).map(a => a.name).join(", "));
     if (pdfs.length === 0) return;
     setArquivos(atual => [...atual, ...pdfs]);
     invalidar();
@@ -37,18 +50,32 @@ export default function AncorasDocusign() {
   function tirar(i: number) { setArquivos(atual => atual.filter((_, k) => k !== i)); invalidar(); }
 
   async function analisar() {
-    setAcao("analisar"); setErro(null);
+    const deste = versao.current;
+    setRecusa("");
+    let r: { paginas: PaginaAncora[] };
     try {
-      const r = await apiForm<{ paginas: PaginaAncora[] }>(`${URL_BASE}/paginas`, formulario(arquivos, nomes, [], []));
-      setPaginas(r.paginas); setMarcar(new Set()); setDesmarcar(new Set());
-    } catch (e) { setErro(mensagemDeErro(e)); } finally { setAcao(null); }
+      r = await leitura.enviar(`${URL_BASE}/paginas`, formulario(arquivos, nomes, [], []));
+    } catch { if (deste !== versao.current) leitura.esquecer(); return; }
+    if (deste !== versao.current) return;
+    setPaginas(r.paginas); setMarcar(new Set()); setDesmarcar(new Set());
   }
-  async function baixar() {
-    setAcao("baixar"); setErro(null);
-    try {
-      await baixarArquivoForm(`${URL_BASE}/pdf`, formulario(arquivos, nomes, [...marcar], [...desmarcar], mostrar), "pacote-com-ancoras.pdf");
-    } catch (e) { setErro(mensagemDeErro(e)); } finally { setAcao(null); }
+  // O pacote grande leva perto de um minuto (#1093): quem sai da página recebe o PDF, ou a recusa, na mensagem.
+  function baixar() {
+    const deste = versao.current, primeiro = arquivos[0].name;
+    const dados = formulario(arquivos, nomes, [...marcar], [...desmarcar], mostrar);
+    const nome = `${primeiro.replace(/\.pdf$/i, "")} com âncoras.pdf`;
+    setRecusa(""); leitura.esquecer(); setChegando(false);
+    void pdf.baixar(p => baixarArquivoForm(`${URL_BASE}/pdf`, dados, nome, x => { setChegando(true); p(x); }), {
+      nome, detalhe: arquivos.length > 1 ? `${primeiro} e mais ${arquivos.length - 1}` : primeiro,
+      aoFalhar: e => {
+        if (deste !== versao.current) return false;
+        setRecusa(comPontoFinal(mensagemDeErro(e)));
+        return true;
+      },
+    });
   }
+  /** "Tentar novamente": a falha sai da tela, e o foco vai para o botão da ação. */
+  function deNovo(idDoBotao: string, agir: () => unknown) { document.getElementById(idDoBotao)?.focus(); agir(); }
 
   function alternar(conj: Set<number>, set: (s: Set<number>) => void, n: number) {
     const novo = new Set(conj);
@@ -82,6 +109,7 @@ export default function AncorasDocusign() {
             <div className="k-pilha k-pilha--3">
               <Soltar rotulo="Escolher PDFs" multiplo variante="compacta" titulo="Arraste os PDFs do pacote" texto="ou clique para escolher"
                 solte="Solte para juntar ao pacote" tipos="Só PDF" aoEscolher={adicionar} />
+              {foraDoPacote && <Recusa>Somente PDF: {foraDoPacote}</Recusa>}
               {arquivos.length > 0 && (
                 <ol className="k-soltar__lista" aria-label="PDFs do pacote, na ordem em que serão juntados">
                   {arquivos.map((a, i) => (
@@ -119,18 +147,16 @@ export default function AncorasDocusign() {
               <Selo>{contar(atuais.length - com, "sem âncora", "sem âncora")}</Selo>
             </> : undefined} />
           <div className="k-cartao__corpo k-pilha k-pilha--4">
-            {erro && <Falha>{erro}</Falha>}
+            {erroAoLer && <Falha aoTentar={() => deNovo("anc-ler", analisar)}>{erroAoLer}</Falha>}
+            {recusa && <Falha aoTentar={() => deNovo("anc-baixar", baixar)}><strong>Não foi possível baixar.</strong> {recusa}</Falha>}
             {avisos.map(a => <Aviso key={a} tom="alerta">{a}</Aviso>)}
             <div className="k-pilha k-pilha--linha k-pilha--3">
-              <button type="button" className={cx("k-botao", lidas ? "k-botao--contorno" : "k-botao--cheio")} disabled={ocupado || semPacote}
-                aria-busy={acao === "analisar" || undefined} onClick={analisar}>
-                {acao === "analisar" ? <><Girador />Lendo o pacote…</> : lidas ? "Ler de novo" : "Ver as páginas com âncora"}
-              </button>
-              <button type="button" className={cx("k-botao", lidas ? "k-botao--cheio" : "k-botao--contorno")} disabled={ocupado || semPacote}
-                aria-busy={acao === "baixar" || undefined} onClick={baixar}>
-                {acao === "baixar" ? <><Girador />Montando o PDF…</> : <><IconeKit nome="baixar" />Baixar PDF com âncoras</>}
-              </button>
+              <Botao id="anc-ler" tom={lidas ? "contorno" : "cheio"} ocupado={leitura.enviando} gerundio={leitura.texto} disabled={semPacote || pdf.baixando}
+                onClick={() => void analisar()}>{lidas ? "Ler de novo" : "Ver as páginas com âncora"}</Botao>
+              <Botao id="anc-baixar" tom={lidas ? "cheio" : "contorno"} icone="baixar" ocupado={pdf.baixando} gerundio={chegando ? pdf.texto : "Montando o PDF…"}
+                disabled={semPacote || leitura.enviando} onClick={baixar}>Baixar PDF com âncoras</Botao>
             </div>
+            <BarraDoEnvio envio={leitura} depois="Lendo o pacote…" />
             <Marcar texto="Mostrar âncoras" ajuda="Versão de conferência: o texto das âncoras sai em vermelho." marcado={mostrar} aoMudar={setMostrar} />
           </div>
           {lidas && (atuais.length === 0 ? <p className="k-texto-fraco anc-vazio">Nenhuma página.</p> : (

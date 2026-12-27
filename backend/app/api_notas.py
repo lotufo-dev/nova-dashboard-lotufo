@@ -2,12 +2,13 @@
 vincular nota do RM e validar (issue #996)."""
 import datetime
 import sqlite3
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import arquivos, dinheiro, frc, leitura_pdf, medicoes, notas, notas_envio, sincronizacao_rm
+from app import arquivos, desfazer, dinheiro, frc, leitura_pdf, medicoes, notas, notas_envio, sincronizacao_rm
 from app.api_auth import conexao
 from app.api_medicoes import ID, MAX_INT64, _erro_do_cliente, _medicao_existe
 from app.permissoes import exigir
@@ -20,6 +21,11 @@ class ManualIn(BaseModel):
     numero: int = Field(ge=1, le=999_999_999)
     emissao: datetime.date
     valor: str = Field(min_length=1, max_length=40)
+    emissor: Literal["lotufo", "outra"] | None = None       # obra de consorcio: quem emitiu a nota
+
+
+class DocumentoIn(BaseModel):
+    documento_id: int = Field(ge=1, le=MAX_INT64)
 
 
 class JustificativaIn(BaseModel):
@@ -36,25 +42,26 @@ def listar(medicao_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
     _medicao_existe(conn, medicao_id)
     m = medicoes.detalhe(conn, medicao_id)
-    # PDFs de nota anexados que ainda nao viraram nota (sem texto / leiaute desconhecido e a pessoa
-    # nao digitou na hora): continuam a' espera dos dados, tambem depois de recarregar a tela. A nota de
-    # consorciada LIDA (migracao 032 guarda a leitura) nao vira nota fiscal e nao espera nada: fica de fora.
-    sem_nota = [dict(r) for r in conn.execute("""
-        SELECT d.id AS documento_id, d.nome FROM medicao_documentos d
-        WHERE d.medicao_id=? AND d.tipo_doc='nfs' AND d.fonte='operacao'
-          AND (d.leitura IS NULL OR json_extract(d.leitura, '$.ok') IS NOT 1)
-          AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.documento_id=d.id) ORDER BY d.id""", (medicao_id,))]
     # issue #996: a conferencia de cada nota com PDF contra o espelho vigente de AGORA (o espelho gerado de novo muda o
     # resultado sem novo anexo), as notas que esperam o "Validar" e de que resposta do faturamento veio cada PDF
     atuais = notas.conferencias_atuais(conn, medicao_id)
     da_resposta = {r[0] for r in conn.execute(
         "SELECT nota_id FROM medicao_resposta_notas WHERE medicao_id=? AND nota_id IS NOT NULL", (medicao_id,))}
-    lista = [{**n, "conferencia": atuais.get(n["nota_id"], n["conferencia"]), "pela_resposta": n["nota_id"] in da_resposta}
+    # a que a impressao mostra cancelada segue na lista ate' o RM: a tela diz que ela nao conta e se a nova ja' chegou
+    canceladas = {n["id"]: n["falta_a_nova"] for n in notas.canceladas_ligadas(conn, medicao_id)}
+    lista = [{**n, "conferencia": atuais.get(n["nota_id"], n["conferencia"]), "pela_resposta": n["nota_id"] in da_resposta,
+              "cancelada": n["nota_id"] in canceladas, "falta_a_nova": canceladas.get(n["nota_id"], False)}
              for n in sincronizacao_rm.notas_da_medicao(conn, medicao_id)]
+    de_outra = notas.documentos_de_outra_empresa(conn, medicao_id)
     return {"esperadas": notas.esperadas(conn, medicao_id),
             "notas": lista,
             "faltam": notas.faltam(conn, medicao_id),
-            "documentos_sem_nota": sem_nota,
+            "anexar_de_novo": notas.pede_o_pdf_de_novo(conn, medicao_id),
+            # em consorcio, o dito de outra empresa fica na lista sem pedir os dados
+            "documentos_sem_nota": [{**d, "outra_empresa": d["documento_id"] in de_outra}
+                                    for d in notas.documentos_sem_nota(conn, medicao_id)],
+            "documentos_de_fora": notas.documentos_de_fora(conn, medicao_id),
+            "consorcio": frc.de_consorcio(conn, medicao_id),        # a nota digitada precisa dizer quem a emitiu
             "pode_declarar": m["estado"] in medicoes.ESTADOS_ESPELHO,
             "a_validar": notas.a_validar(conn, medicao_id)}
 
@@ -79,11 +86,55 @@ def manual(medicao_id: ID, dados: ManualIn, usuario: dict = Depends(exigir("edit
            conn: sqlite3.Connection = Depends(conexao)):
     _medicao_existe(conn, medicao_id)
     try:
+        notas.conferir_emissor_da_digitada(conn, medicao_id, dados.emissor)
         valor = dinheiro.parse_brl(dados.valor)
         return notas.registrar_manual(conn, usuario, medicao_id, dados.documento_id, dados.numero,
                                       dados.emissao.isoformat(), valor)
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
+
+
+@router.post("/api/medicoes/{medicao_id}/notas/documentos/{documento_id}/tirar")
+def tirar_documento(medicao_id: ID, documento_id: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+                    conn: sqlite3.Connection = Depends(conexao)):
+    """O PDF de nota de empresa fora do contrato, solto por engano em Notas, sai do envio e fica como documento da medicao."""
+    _medicao_existe(conn, medicao_id)
+    try:
+        notas.tirar_documento_de_fora(conn, usuario, medicao_id, documento_id)
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    return {"ok": True}
+
+
+@router.post("/api/medicoes/{medicao_id}/notas/documentos/{documento_id}/desfazer-remocao")
+def desfazer_remocao_documento(medicao_id: ID, documento_id: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+                               conn: sqlite3.Connection = Depends(conexao)):
+    """O Desfazer do "Tirar das notas": 403 de outro usuario, 409 do prazo passado, do ja' desfeito e da medicao que ja' foi ao
+    orgao, 422 do resto."""
+    _medicao_existe(conn, medicao_id)
+    try:
+        notas.desfazer_tirar_documento_de_fora(conn, usuario, medicao_id, documento_id)
+    except desfazer.SemPermissao as e:
+        conn.rollback()
+        raise HTTPException(403, str(e)) from None
+    except desfazer.NaoDesfaz as e:
+        conn.rollback()
+        raise HTTPException(409, str(e)) from None
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    return {"ok": True}
+
+
+@router.post("/api/medicoes/{medicao_id}/notas/de-outra-empresa")
+def de_outra_empresa(medicao_id: ID, dados: DocumentoIn, usuario: dict = Depends(exigir("editar_cadastros")),
+                     conn: sqlite3.Connection = Depends(conexao)):
+    """Obra de consorcio: o PDF sem leitura e' de outra empresa e fica so' como arquivo."""
+    _medicao_existe(conn, medicao_id)
+    try:
+        notas.dizer_de_outra_empresa(conn, usuario, medicao_id, dados.documento_id)
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    return {"ok": True}
 
 
 @router.post("/api/medicoes/{medicao_id}/notas/completa")
@@ -154,10 +205,11 @@ def frc_gerar(medicao_id: ID, dados: FrcIn, usuario: dict = Depends(exigir("edit
               conn: sqlite3.Connection = Depends(conexao)):
     _medicao_existe(conn, medicao_id)
     try:
-        frc.gerar(conn, usuario, medicao_id, dados.numero)
+        r = frc.gerar(conn, usuario, medicao_id, dados.numero)
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
-    return frc.situacao(conn, medicao_id)
+    # `mantida`: a assinada vale para a mesma fatura, e nada foi gerado
+    return {**frc.situacao(conn, medicao_id), "mantida": r["mantida"]}
 
 
 @router.get("/api/medicoes/{medicao_id}/frc/{formato}")
@@ -181,8 +233,14 @@ def frc_baixar(medicao_id: ID, formato: str, _=Depends(exigir("ver_paineis", com
                         headers={"X-Content-Type-Options": "nosniff"})
 
 
+class NotaVista(BaseModel):
+    nota_id: int
+    diferencas: list[dict]
+
+
 class ValidarIn(BaseModel):
     confirmar: bool = False
+    vistas: list[NotaVista] | None = None       # as notas e as diferencas que a tela mostrava
 
 
 @router.post("/api/medicoes/{medicao_id}/notas/validar")
@@ -192,8 +250,9 @@ def validar(medicao_id: ID, dados: ValidarIn, usuario: dict = Depends(exigir("ed
     quando nada espera mais (o outro clique ao mesmo tempo ja' validou)."""
     _medicao_existe(conn, medicao_id)
     try:
-        return notas.validar(conn, usuario, medicao_id, dados.confirmar)
-    except (notas.NaoSegue, notas.ConfirmarDiferencas) as e:
+        return notas.validar(conn, usuario, medicao_id, dados.confirmar,
+                             None if dados.vistas is None else [v.model_dump() for v in dados.vistas])
+    except (notas.NaoSegue, notas.ConfirmarDiferencas, medicoes.Mudou) as e:
         conn.rollback()
         raise HTTPException(409, str(e)) from None
     except ValueError as e:

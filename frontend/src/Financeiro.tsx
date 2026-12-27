@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiErro, baixarArquivo } from "./api";
+import { FalhaAoBaixar, useBaixar, type ControleDeBaixar } from "./arquivosKit";
 import { anosAteHoje, chaveDoRecorte, diaEHora, estadoDoFechamento, nomeDoCsvEmAberto, recorteDoEmAberto, type BaixasRm, type Metrica, type RespostaEmAberto, type RespostaFechamento, type Vista } from "./financeiroDados";
 import FinanceiroEmAberto, { CarregandoEmAberto } from "./FinanceiroEmAberto";
 import FinanceiroFechamento, { CarregandoFechamento } from "./FinanceiroFechamento";
 import { Girador, IconeKit } from "./iconesKit";
 import type { Usuario } from "./Login";
-import { useMensagem } from "./mensagemFlutuante";
+import { lembrar, useConferindo, useRelendo } from "./memoria";
 import { Abas, CabecaPagina, Dica, Falha, Periodo } from "./pecasKit";
 import type { AbaFinanceiro, Busca, Ir } from "./rota";
 import "./financeiro.css";
@@ -17,6 +18,14 @@ import "./financeiro.css";
 // pagina guarda tambem o endereco de cada aba, para a volta cair onde a pessoa estava.
 
 type Leitura<T> = { estado: "lendo" } | { estado: "ok"; dado: T } | { estado: "erro"; erro: unknown };
+const rotaDoEmAberto = (obra: string) => `/api/a-receber${obra ? `?obra=${obra}` : ""}`;
+/** O que a aba mostra ate' a resposta chegar: a de antes (memoria.ts), se houver, ou o esqueleto. */
+const inicial = <T,>(caminho: string): Leitura<T> => {
+  const antes = lembrar<T>(caminho);
+  return antes ? { estado: "ok", dado: antes } : { estado: "lendo" };
+};
+/** A resposta que chegou; a mesma de antes deixa o estado como esta' (a tela nao se redesenha). */
+const lida = <T,>(l: Leitura<T> | null, dado: T): Leitura<T> => (l?.estado === "ok" && l.dado === dado ? l : { estado: "ok", dado });
 
 const SEM_ACESSO = (e: unknown) => e instanceof ApiErro && e.status === 403;
 
@@ -45,39 +54,54 @@ function SemAcesso() {
   );
 }
 
-/** O botao Exportar CSV: "Exportando…" com o girador enquanto o arquivo sai; com `recorte`, a dica diz o que vai nele. */
-function BotaoCsv({ indo, desligado, recorte, aoClicar }: { indo: boolean; desligado?: boolean; recorte?: string; aoClicar: () => void }) {
-  const botao = indo
-    ? <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-busy="true" aria-disabled="true"><Girador />Exportando…</button>
-    : <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" disabled={desligado} onClick={aoClicar}><IconeKit nome="baixar" />Exportar CSV</button>;
+/** O botao Exportar CSV: "Baixando…" com o girador enquanto o arquivo vem; com `recorte`, a dica diz o que vai nele.
+ *  Desligado enquanto a lista de antes e' conferida: o arquivo sai do servidor, e a tela ainda mostraria outro valor. */
+function BotaoCsv({ controle, desligado, recorte, aoClicar }: { controle: ControleDeBaixar; desligado?: boolean; recorte?: string; aoClicar: () => void }) {
+  const conferindo = useConferindo();
+  const botao = controle.baixando
+    ? <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-busy="true" aria-disabled="true"><Girador />{controle.texto}</button>
+    : <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" disabled={desligado || conferindo} onClick={aoClicar}><IconeKit nome="baixar" />Exportar CSV</button>;
   return recorte ? <Dica texto={recorte} posicao="baixo" alinhar="fim">{botao}</Dica> : botao;
 }
 
 export default function Financeiro({ aba, busca, ir, usuario }: { aba: AbaFinanceiro; busca: Busca; ir: Ir; usuario: Usuario }) {
-  const [emAberto, setEmAberto] = useState<{ obra: string; leitura: Leitura<RespostaEmAberto> } | null>(null);
-  const [fech, setFech] = useState<Leitura<RespostaFechamento> | null>(null);
-  const [csv, setCsv] = useState<{ indo: AbaFinanceiro | null; erro: AbaFinanceiro | null }>({ indo: null, erro: null });
-  const mensagem = useMensagem();
+  const [emAbertoLido, setEmAberto] = useState<{ obra: string; leitura: Leitura<RespostaEmAberto> } | null>(null);
+  const [fechLido, setFech] = useState<Leitura<RespostaFechamento> | null>(null);
+  const csv = useBaixar(aba);
+  const [bloco, vigiar] = useRelendo();
   // o endereco de cada aba, para voltar a ela como estava
   const memoria = useRef<Record<AbaFinanceiro, Busca>>({ "em-aberto": {}, fechamento: {} });
   useEffect(() => { memoria.current[aba] = busca; }, [aba, busca]);
   const obra = /^[1-9][0-9]{0,14}$/.test(busca.obra ?? "") ? busca.obra : "";
+  // a aba que o efeito ainda vai pedir ja' desenha a resposta de antes, se houver: nem um quadro de esqueleto
+  const emAberto = aba === "em-aberto" && emAbertoLido?.obra !== obra
+    ? { obra, leitura: inicial<RespostaEmAberto>(rotaDoEmAberto(obra)) } : emAbertoLido;
+  const fech = aba === "fechamento" && !fechLido ? inicial<RespostaFechamento>("/api/fechamento") : fechLido;
 
   const lerEmAberto = useCallback((o: string) => {
-    setEmAberto({ obra: o, leitura: { estado: "lendo" } });
-    api<RespostaEmAberto>(`/api/a-receber${o ? `?obra=${o}` : ""}`)
-      .then(dado => setEmAberto(a => (a && a.obra === o ? { obra: o, leitura: { estado: "ok", dado } } : a)))
+    const caminho = rotaDoEmAberto(o);
+    const deAntes = inicial<RespostaEmAberto>(caminho);
+    setEmAberto({ obra: o, leitura: deAntes });
+    const ler = () => api<RespostaEmAberto>(caminho)
+      .then(dado => setEmAberto(a => {
+        if (a?.obra !== o) return a;
+        const l = lida(a.leitura, dado);
+        return l === a.leitura ? a : { obra: o, leitura: l };
+      }))
       .catch(erro => setEmAberto(a => (a && a.obra === o ? { obra: o, leitura: { estado: "erro", erro } } : a)));
-  }, []);
+    if (deAntes.estado === "ok") vigiar(ler); else void ler();
+  }, [vigiar]);
   const lerFechamento = useCallback(() => {
-    setFech({ estado: "lendo" });
-    api<RespostaFechamento>("/api/fechamento").then(dado => setFech({ estado: "ok", dado })).catch(erro => setFech({ estado: "erro", erro }));
-  }, []);
+    const deAntes = inicial<RespostaFechamento>("/api/fechamento");
+    setFech(deAntes);
+    const ler = () => api<RespostaFechamento>("/api/fechamento").then(dado => setFech(l => lida(l, dado))).catch(erro => setFech({ estado: "erro", erro }));
+    if (deAntes.estado === "ok") vigiar(ler); else void ler();
+  }, [vigiar]);
 
   useEffect(() => {
-    if (aba === "em-aberto" && (!emAberto || emAberto.obra !== obra)) lerEmAberto(obra);
-    if (aba === "fechamento" && !fech) lerFechamento();
-  }, [aba, obra, emAberto, fech, lerEmAberto, lerFechamento]);
+    if (aba === "em-aberto" && emAbertoLido?.obra !== obra) lerEmAberto(obra);
+    if (aba === "fechamento" && !fechLido) lerFechamento();
+  }, [aba, obra, emAbertoLido, fechLido, lerEmAberto, lerFechamento]);
 
   const irPara = (a: AbaFinanceiro, b: Busca) => ir(a === "fechamento" ? { tela: "financeiro", aba: "fechamento" } : { tela: "financeiro" }, { busca: b });
   const trocarAba = (a: AbaFinanceiro) => { if (a !== aba) irPara(a, memoria.current[a]); };
@@ -99,10 +123,9 @@ export default function Financeiro({ aba, busca, ir, usuario }: { aba: AbaFinanc
   const verEmAberto = (contratante: string | null) =>
     irPara("em-aberto", { ...(contratante ? { contratante } : {}), vindo: estado.ano });
 
-  const exportar = (qual: AbaFinanceiro) => {
-    setCsv({ indo: qual, erro: null });
+  const exportar = () => {
     let caminho: string, nome: string, texto: string;
-    if (qual === "em-aberto") {
+    if (aba === "em-aberto") {
       const r = emAberto?.leitura.estado === "ok" ? emAberto.leitura.dado : null;
       const q = new URLSearchParams();
       const chave = chaveDoRecorte(r?.contratantes ?? [], busca.contratante);
@@ -116,12 +139,9 @@ export default function Financeiro({ aba, busca, ir, usuario }: { aba: AbaFinanc
       nome = `fechamento-${estado.ano}.csv`;
       texto = "uma linha por medição do ano";
     }
-    baixarArquivo(caminho, nome)
-      .then(() => { setCsv({ indo: null, erro: null }); mensagem({ titulo: `Baixado: ${nome}`, texto }); })
-      .catch(() => setCsv({ indo: null, erro: qual }));
+    void csv.baixar(p => baixarArquivo(caminho, nome, p), { nome, detalhe: texto });
   };
-  const erroCsv = (qual: AbaFinanceiro) => csv.erro === qual
-    ? <Falha aoTentar={() => exportar(qual)}><strong>Não foi possível gerar o CSV.</strong></Falha> : null;
+  const erroCsv = <FalhaAoBaixar controle={csv} />;
 
   const fechOk = fech?.estado === "ok" ? fech.dado : null;
   const aberto = emAberto?.leitura.estado === "ok" ? emAberto.leitura.dado : null;
@@ -145,8 +165,8 @@ export default function Financeiro({ aba, busca, ir, usuario }: { aba: AbaFinanc
     } else {
       painel = (
         <FinanceiroEmAberto r={l.dado} busca={busca} ir={ir} perfil={usuario.perfil} mudar={b => irPara("em-aberto", b)}
-          erroCsv={erroCsv("em-aberto")}
-          csv={<BotaoCsv indo={csv.indo === "em-aberto"} recorte={recorteDoEmAberto(l.dado, busca)} aoClicar={() => exportar("em-aberto")} />} />
+          erroCsv={erroCsv}
+          csv={<BotaoCsv controle={csv} recorte={recorteDoEmAberto(l.dado, busca)} aoClicar={exportar} />} />
       );
     }
   } else if (!fech || fech.estado === "lendo") painel = <CarregandoFechamento />;
@@ -156,8 +176,8 @@ export default function Financeiro({ aba, busca, ir, usuario }: { aba: AbaFinanc
   } else {
     painel = (
       <FinanceiroFechamento f={fech.dado} {...estado} ir={ir} perfil={usuario.perfil} mudar={mudarFechamento} verEmAberto={verEmAberto}
-        erroCsv={erroCsv("fechamento")}
-        csv={desligado => <BotaoCsv indo={csv.indo === "fechamento"} desligado={desligado} aoClicar={() => exportar("fechamento")} />} />
+        erroCsv={erroCsv}
+        csv={desligado => <BotaoCsv controle={csv} desligado={desligado} aoClicar={exportar} />} />
     );
   }
 
@@ -166,7 +186,7 @@ export default function Financeiro({ aba, busca, ir, usuario }: { aba: AbaFinanc
       <CabecaPagina titulo="Financeiro" apoio="Valores na participação da Lotufo." acoes={<Baixas b={baixas} />} />
       <Abas rotulo="Vistas do Financeiro" atual={aba} aoEscolher={trocarAba} idPainel="fin-painel" lado={periodo}
         abas={[{ chave: "em-aberto", rotulo: "Em aberto" }, { chave: "fechamento", rotulo: "Fechamento" }]} />
-      <div className="k-abas__painel k-grade" id="fin-painel" role="tabpanel" aria-label={aba === "fechamento" ? "Fechamento" : "Em aberto"}>
+      <div className="k-abas__painel k-grade" id="fin-painel" role="tabpanel" aria-label={aba === "fechamento" ? "Fechamento" : "Em aberto"} ref={bloco}>
         {painel}
       </div>
     </>

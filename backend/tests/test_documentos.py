@@ -112,6 +112,63 @@ def test_regularidade_vale_a_maior_competencia_e_repetida_e_recusada(conn):
         documentos.registrar_regularidade(conn, 1, 1, "2026-12", "regularidades/c.pdf", "c" * 64, 10, None)
 
 
+def _folha(conn, competencia, letra):
+    return documentos.registrar_regularidade(conn, 1, 1, competencia, f"regularidades/{letra}.pdf", letra * 64, 10, None)
+
+
+def _anexadas(conn):
+    return [(x["id"], x["competencia"]) for x in documentos._regularidades_anexadas(conn, 1)]
+
+
+def test_folha_certa_anexada_de_novo_volta_a_valer(conn):
+    """A previa anexada por engano depois da folha final: anexar a final de novo a poe na frente, e nada se apaga."""
+    _folha(conn, "2026-07", "a")
+    previa = _folha(conn, "2026-07", "b")
+    assert documentos.regularidade_vigente(conn, 1)["id"] == previa
+    final = _folha(conn, "2026-07", "a")
+    assert documentos.regularidade_vigente(conn, 1)["id"] == final
+    assert _anexadas(conn) == [(final, "2026-07"), (previa, "2026-07")]
+    assert conn.execute("SELECT COUNT(*) FROM regularidades").fetchone()[0] == 3
+    with pytest.raises(ValueError, match="já está anexad"):      # a que ja' vale continua recusada
+        _folha(conn, "2026-07", "a")
+
+
+def test_folha_anexada_no_mes_certo_sai_do_mes_errado(conn):
+    """O mes digitado errado: o mesmo arquivo anexado no mes certo deixa de valer no errado, que iria ao orgao."""
+    _folha(conn, "2026-08", "a")                                # e' a folha de 06/2026
+    certa = _folha(conn, "2026-06", "a")
+    assert _anexadas(conn) == [(certa, "2026-06")]
+    assert documentos.regularidade_vigente(conn, 1)["id"] == certa
+    assert documentos.situacao_regularidade(conn, 1, D(2026, 9, 23))["situacao"] == "atrasada"
+    julho = _folha(conn, "2026-07", "b")
+    assert documentos.regularidade_vigente(conn, 1)["id"] == julho
+
+
+def test_folha_anexada_na_empresa_certa_sai_da_errada(conn):
+    """A folha salva na empresa errada: anexada na certa, deixa de valer na errada, que iria ao orgao com ela."""
+    _consorcio(conn)
+
+    def anexa(entidade, competencia, letra):
+        return documentos.registrar_regularidade(conn, 1, entidade, competencia, f"regularidades/{letra}.pdf", letra * 64, 10, None)
+    setembro, errada = anexa(2, "2026-06", "a"), anexa(2, "2026-07", "b")
+    assert documentos.regularidade_vigente(conn, 2)["id"] == errada and documentos.saiu_de(conn, errada) is None
+    certa = anexa(1, "2026-07", "b")
+    assert documentos.regularidade_vigente(conn, 1)["id"] == certa
+    assert documentos.regularidade_vigente(conn, 2)["id"] == setembro       # volta a valer a que a empresa tinha
+    assert documentos.saiu_de(conn, certa) == {"competencia": "2026-07", "entidade": "Complexo Leblon"}
+    assert conn.execute("SELECT COUNT(*) FROM regularidades").fetchone()[0] == 3
+
+
+def test_mes_corrente_da_folha_so_com_o_cabecalho_do_pdf(conn, monkeypatch):
+    monkeypatch.setattr(documentos.tempo, "hoje_local", lambda: D(2026, 9, 30))
+    with pytest.raises(ValueError, match="09/2026 ainda não acabou"):
+        documentos.conferir_regularidade(conn, 1, "2026-09")
+    documentos.conferir_regularidade(conn, 1, "2026-09", lida_no_pdf=True)
+    documentos.conferir_regularidade(conn, 1, "2026-08")
+    with pytest.raises(ValueError, match="10/2026 ainda não aconteceu"):
+        documentos.conferir_regularidade(conn, 1, "2026-10", lida_no_pdf=True)
+
+
 def test_ler_resolve_empresa_e_recusa_cnpj_de_fora(conn):
     texto = (FIX / "federal-alfa.txt").read_text(encoding="utf-8")
     r = documentos.ler(conn, texto)
@@ -157,10 +214,10 @@ def test_avisos_uma_linha_por_empresa_e_regularidade_do_mes(conn):
     assert "municipal vencida em 20/09/2026" in doc[0]["mensagem"] and "FGTS vence em 4 dias" in doc[0]["mensagem"]
     assert "estadual" in doc[0]["mensagem"]             # exigida no reajuste e nunca anexada
     assert doc[0]["data"] == "2026-09-20"               # A8: a validade que pesa primeiro (a vencida)
-    # 30/11/2026 (Inicio, "Proximos vencimentos"): cada certidao que venceu ou vence, com a validade; a que falta
-    # (estadual) nao tem data e fica fora da lista
-    assert doc[0]["certidoes"] == [{"rotulo": "FGTS", "validade": "2026-09-27"},
-                                   {"rotulo": "municipal", "validade": "2026-09-20"}]
+    # os Vencimentos da Inicio: cada certidao com a validade, fora da regua do aviso; a que falta (estadual) nao tem data
+    datas = lambda hoje, ate: [(v["entidade_id"], v["rotulo"], v["data"]) for v in documentos.vencimentos(conn, hoje, ate)]
+    assert datas(D(2026, 9, 23), 90) == [(1, "FGTS", "2026-09-27"), (1, "municipal", "2026-09-20")]
+    assert datas(D(2026, 9, 1), 19) == [(1, "municipal", "2026-09-20")]
     reg =[a for a in av if a["tipo"] == "regularidade_mes"]
     assert len(reg) == 1 and "07/2026" in reg[0]["mensagem"]
     assert [a for a in documentos.avisos(conn, D(2026, 9, 9)) if a["tipo"] == "regularidade_mes"] == []
@@ -525,17 +582,31 @@ def test_situacao_da_cobranca_automatica(conn):
                  (json.dumps({"para": ["engenharia@exemplo.com.br"], "enviada_por": ["u@l.com"]}),))
     conn.execute("INSERT INTO cobranca_certidoes_envios (certidao_tipo, entidade_id, enviado_em, motivo) VALUES "
                  "(1, 1, '2026-09-22 12:02:00', 'renovar 2026-09-22'), (2, 1, '2026-09-22 12:02:01', 'renovar 2026-09-22')")
-    conn.commit()
+
+    def saiu(em):
+        conn.execute("INSERT INTO envios (tipo, para, copia, assunto, enviado_em, usuario_id, remetente) VALUES "
+                     "('cobranca_certidoes', '[]', '[]', 'x', ?, (SELECT MIN(id) FROM usuarios), 'u@l.com')", (em,))
+        conn.commit()
+    saiu("2026-09-22 12:02:03")
     s = cc.situacao(conn, agora, 3)
     assert s == {"ultima": "2026-09-22T08:02", "certidoes": 2, "para": ["engenharia@exemplo.com.br"],
-                 "nao_enviada_hoje": True}
+                 "nao_enviada_hoje": True, "nao_confirmada": None}
     assert cc.situacao(conn, agora.replace(hour=8, minute=30), 3)["nao_enviada_hoje"] is False   # ainda no horario
     assert cc.situacao(conn, agora, 0)["nao_enviada_hoje"] is False                               # nada a renovar
     assert cc.situacao(conn, datetime.datetime(2026, 9, 26, 15, 0), 3)["nao_enviada_hoje"] is False  # sabado
     conn.execute("INSERT INTO cobranca_certidoes_envios (certidao_tipo, entidade_id, enviado_em, motivo) VALUES "
                  "(1, 1, '2026-09-23 12:01:00', 'renovar 2026-09-23')")
     conn.commit()
+    # o dia foi marcado e nenhum e-mail ficou registrado (o servidor caiu, ou a Microsoft nao respondeu)
+    assert cc.situacao(conn, datetime.datetime(2026, 9, 23, 8, 10), 3)["nao_confirmada"] is None      # ainda pode estar saindo
     s = cc.situacao(conn, agora, 3)
+    assert (s["ultima"], s["certidoes"], s["nao_enviada_hoje"], s["nao_confirmada"]) == (
+        "2026-09-22T08:02", 2, False, "2026-09-23T08:01")
+    assert cc.situacao(conn, datetime.datetime(2026, 9, 24, 8, 30), 3)["nao_confirmada"] == "2026-09-23T08:01"
+    assert cc.situacao(conn, datetime.datetime(2026, 9, 24, 9, 30), 3)["nao_confirmada"] is None      # a lista ja' saiu de novo
+    saiu("2026-09-23 12:01:02")
+    s = cc.situacao(conn, agora, 3)
+    assert s["nao_confirmada"] is None
     assert (s["ultima"], s["certidoes"], s["nao_enviada_hoje"]) == ("2026-09-23T08:01", 1, False)
     # sem destinatario no cadastro, a cobranca nao sai por desenho: a de amanha nao vira "nao saiu"
     conn.execute("DELETE FROM cadastro_geral WHERE chave='cobranca_certidoes'")

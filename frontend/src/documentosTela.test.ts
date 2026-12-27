@@ -89,6 +89,11 @@ describe("cobrança automática", () => {
     expect(textoCobranca({ ultima: "2026-11-30T08:00", certidoes: 1, para: [], nao_enviada_hoje: true }, "2026-12-02", 1))
       .toEqual({ falha: true, valor: "Não enviada hoje", apoio: "última em 30/11 às 08:00 · 1 a renovar não foi cobrada hoje" });
     expect(textoCobranca({ ultima: null, certidoes: 0, para: [], nao_enviada_hoje: true }, "2026-12-02", 0)?.apoio).toBe("nenhuma enviada antes");
+    // o dia foi marcado e nenhum e-mail ficou registrado
+    expect(textoCobranca({ ultima: "2026-12-01T08:00", certidoes: 4, para: [], nao_enviada_hoje: false, nao_confirmada: "2026-12-02T08:05" }, "2026-12-02", 4))
+      .toEqual({ falha: true, valor: "Não confirmada", apoio: "o e-mail de hoje às 08:05 pode não ter saído · última em 01/12 às 08:00" });
+    expect(textoCobranca({ ultima: null, certidoes: 0, para: [], nao_enviada_hoje: false, nao_confirmada: "2026-12-01T08:05" }, "2026-12-02", 4)?.apoio)
+      .toBe("o e-mail de 01/12 às 08:05 pode não ter saído");
     expect(textoCobranca(null, "2026-12-02", 3)).toBeNull();
     expect(textoCobranca({ ultima: null, certidoes: 0, para: [], nao_enviada_hoje: false }, "2026-12-02", 0)).toBeNull();
   });

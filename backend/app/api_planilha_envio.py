@@ -11,6 +11,7 @@ from app import arquivos, envio_reserva, graph, medicao_planilhas, planilha_envi
 from app.api_auth import conexao
 from app.api_espelhos import _emails
 from app.api_medicoes import ID, _centavos, _erro_do_cliente, _medicao_existe, peca_validada
+from app.api_protocolos import Sugeridos
 from app.permissoes import exigir
 
 router = APIRouter()
@@ -39,6 +40,8 @@ class EnvioIn(BaseModel):
     # os anexos que a pessoa conferiu na previa (nome, tamanho e sha256): obrigatorio, como no envio da nota; mudou depois
     # dela, o envio recusa
     anexos_previa: list[AnexoConferido] = Field(max_length=60)
+    # o Para e o Cc que a previa sugeriu; outra sugestao agora recusa
+    sugeridos: Sugeridos | None = None
     # #953 (parte C): as pendencias que a pessoa viu e justificou na previa (as mensagens). A conferencia do assinado
     # termina sozinha e muda a lista: diferente da de agora, o envio recusa como os anexos (a tela reabre a previa).
     # Obrigatorio, como `anexos_previa`: a aba aberta antes do deploy recebe 422 e recarrega
@@ -74,7 +77,7 @@ def baixar_planilha_da_resposta(mid: ID, anexo_id: ID, usuario: dict = Depends(e
 @router.post("/api/medicoes/{mid}/respostas-orgao/{rid}/classificacao")
 def classificar_resposta(mid: ID, rid: ID, classificacao: str = Form(..., max_length=40),
                          texto: str | None = Form(None, max_length=respostas_orgao.TEXTO_MAX + 100),
-                         arquivo: UploadFile | None = File(None),
+                         arquivo: UploadFile | None = File(None), sem_arquivo: bool = Form(False),
                          usuario: dict = Depends(exigir("editar_cadastros")),
                          conn: sqlite3.Connection = Depends(conexao)):
     """#957 (P13): a classificacao da resposta, com um clique. "Outros" leva texto e/ou um documento (PDF ou .xlsx);
@@ -82,11 +85,27 @@ def classificar_resposta(mid: ID, rid: ID, classificacao: str = Form(..., max_le
     _medicao_existe(conn, mid)
     anexo = peca_validada(arquivo) if arquivo is not None and arquivo.filename else None
     try:
-        return respostas_orgao.classificar(conn, usuario["id"], mid, rid, classificacao, texto, anexo)
+        return respostas_orgao.classificar(conn, usuario["id"], mid, rid, classificacao, texto, anexo, sem_arquivo)
     except LookupError as e:
         raise HTTPException(404, str(e)) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
+
+
+class LinkMantidoIn(BaseModel):
+    link: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/api/medicoes/{mid}/siga-link-mantido")
+def manter_o_link_do_siga(mid: ID, dados: LinkMantidoIn, usuario: dict = Depends(exigir("editar_cadastros")),
+                          conn: sqlite3.Connection = Depends(conexao)):
+    """O orgao mandou outro link do SIGA e a pessoa conferiu: o processo da medicao continua o de agora."""
+    _medicao_existe(conn, mid)
+    try:
+        respostas_orgao.manter_o_link(conn, usuario["id"], mid, dados.link)
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    return {"ok": True}
 
 
 class RespondiForaIn(BaseModel):
@@ -244,6 +263,14 @@ def usar_planilha_da_resposta(mid: ID, anexo_id: ID, dados: UsarComoVersaoIn,
     return r
 
 
+@router.get("/api/medicoes/{mid}/envio-planilha/numero")
+def numero_da_carta(mid: ID, usuario: dict = Depends(exigir("editar_cadastros", com_csrf=False)),
+                    conn: sqlite3.Connection = Depends(conexao)):
+    """O nº escrito na carta pronta e assinada, para a janela de envio nao pedir o que a carta ja' diz."""
+    _medicao_existe(conn, mid)
+    return {"na_carta": planilha_envio.numero_da_carta(conn, mid)}
+
+
 @router.post("/api/medicoes/{mid}/envio-planilha/previa")
 def previa(mid: ID, dados: PreviaIn, usuario: dict = Depends(exigir("editar_cadastros")),
            conn: sqlite3.Connection = Depends(conexao)):
@@ -276,7 +303,8 @@ def enviar(mid: ID, dados: EnvioIn, usuario: dict = Depends(exigir("editar_cadas
         eid = planilha_envio.enviar(
             conn, {"id": usuario["id"], "email": usuario["email"]}, mid, dados.numero_oficio, _emails(dados.para),
             _emails(dados.copia), dados.assunto.strip(), dados.corpo, [a.model_dump() for a in dados.anexos_previa],
-            dados.justificativa, cco=_emails(dados.cco), pendencias_previa=dados.pendencias_previa)
+            dados.justificativa, cco=_emails(dados.cco), pendencias_previa=dados.pendencias_previa,
+            sugeridos=dados.sugeridos and dados.sugeridos.model_dump())
     except envio_reserva.EnvioEmAndamento as e:
         conn.rollback()
         raise HTTPException(409, detail=e.detalhe()) from None
@@ -291,6 +319,7 @@ def enviar(mid: ID, dados: EnvioIn, usuario: dict = Depends(exigir("editar_cadas
 
 
 class ComplementoIn(BaseModel):
+    sugeridos: Sugeridos | None = None
     para: list[str] = Field(max_length=30)
     copia: list[str] = Field(max_length=30)
     cco: list[str] = Field(default_factory=list, max_length=30)
@@ -317,7 +346,8 @@ def enviar_complemento(mid: ID, dados: ComplementoIn, usuario: dict = Depends(ex
     try:
         r = planilha_envio.enviar_complemento(
             conn, {"id": usuario["id"], "email": usuario["email"]}, mid, _emails(dados.para), _emails(dados.copia),
-            dados.assunto.strip(), dados.corpo, [a.model_dump() for a in dados.anexos_previa], cco=_emails(dados.cco))
+            dados.assunto.strip(), dados.corpo, [a.model_dump() for a in dados.anexos_previa], cco=_emails(dados.cco),
+            sugeridos=dados.sugeridos and dados.sugeridos.model_dump())
     except envio_reserva.EnvioEmAndamento as e:
         conn.rollback()
         raise HTTPException(409, detail=e.detalhe()) from None

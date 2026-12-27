@@ -4,10 +4,13 @@ dono de 16/12/2026: qualquer mensagem) fecham o pedido; "Reabrir" o devolve. Tud
 import json
 import threading
 
-from app import arquivos, correio, db, respostas_orgao
+import pytest
+
+from app import arquivos, correio, db, falhas_envio, graph, registro_envios, respostas_orgao, sino
 from tests.test_api_planilha_envio import _linha, _medicao, _planilha, _resposta_simulada, api  # noqa: F401 (fixture)
 from tests.test_classificacao_resposta import _classificar, _com_quem, _respondida
-from tests.test_envio_reserva import CorreioFalso
+from tests.test_correio import caixa_com_recado_interno, conferir_que_o_recado_nao_foi
+from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, encerrar_o_envio, marca_final_falha
 from tests.test_respostas_servidor import _envio_da_medicao, _rodada
 
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
@@ -113,6 +116,40 @@ def test_responder_com_documento_sai_na_conversa_da_nota_e_fecha_o_pedido_nas_du
     assert cl.post(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta", json=corpo).status_code == 422
 
 
+def test_resposta_ao_pedido_nao_vai_ao_fiscal_tirado_do_cadastro(api, tmp_path):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    _sql("UPDATE envios SET para=? WHERE conversa_id=?",
+         json.dumps(["protocolo@orgao-a.exemplo.com.br", "outra.obra@orgao-a.exemplo.com.br"]), CONVERSA)
+    assert _anexar(cl, mid, rid).status_code == 200
+    assert "outra.obra@orgao-a.exemplo.com.br" in _previa(cl, mid, rid)[0]["para"]
+    _sql("INSERT INTO contrato_fiscais (contrato_id, nome, email, desde, fora_do_cadastro_em) VALUES (?,?,?,?,?)",
+         cid, "Fiscal de Outra Obra", "outra.obra@orgao-a.exemplo.com.br", "2026-06-01", "2026-11-10 10:00:00")
+    assert _previa(cl, mid, rid)[0]["para"] == ["protocolo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"]
+
+
+@pytest.mark.parametrize("motivo", ["copia_da_obra", "extra_da_obra", "protocolo_do_orgao"])
+def test_resposta_ao_pedido_vai_a_quem_deixou_de_ser_fiscal_e_o_cadastro_sugere_por_outro_motivo(api, tmp_path, motivo):
+    """Quem era fiscal e passou a receber copia da obra saiu da lista de fiscais e continua no cadastro: a planilha e a nota
+    vao a ele, e a resposta ao pedido na mesma conversa tambem."""
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    antiga = "antiga@orgao-a.exemplo.com.br"
+    _sql("UPDATE envios SET para=?, copia=? WHERE conversa_id=?", json.dumps(["protocolo@orgao-a.exemplo.com.br"]),
+         json.dumps(["engenharia@lotufo.com", antiga]), CONVERSA)
+    assert _anexar(cl, mid, rid).status_code == 200
+    _sql("INSERT INTO contrato_fiscais (contrato_id, nome, email, desde, fora_do_cadastro_em) VALUES (?,?,?,?,?)",
+         cid, "Fiscal Antiga", antiga, "2026-01-01", "2026-11-10 10:00:00")
+    assert _previa(cl, mid, rid)[0]["copia"] == ["engenharia@lotufo.com"]
+    if motivo == "protocolo_do_orgao":
+        _sql("UPDATE orgaos SET regras=json_set(COALESCE(regras,'{}'), '$.protocolo_para', json(?)) "
+             "WHERE id=(SELECT orgao_id FROM contratos WHERE id=?)", json.dumps([antiga]), cid)
+    else:
+        coluna = {"copia_da_obra": "copia_extras", "extra_da_obra": "destinatarios_extras"}[motivo]
+        _sql(f"UPDATE contratos SET {coluna}=? WHERE id=?", json.dumps([antiga]), cid)
+    assert _previa(cl, mid, rid)[0]["copia"] == ["engenharia@lotufo.com", antiga]
+
+
 def test_so_o_pedido_de_documento_da_conversa_da_nota_se_responde_pelo_sistema(api, tmp_path):
     cl, cid, _ = api
     # na conversa da planilha, o pedido sai pelo complemento
@@ -193,6 +230,18 @@ def test_anexo_trocado_depois_da_previa_recusa_o_envio(api, tmp_path):
     assert respostas_orgao.pedidos_abertos(db.get_conn()).keys() == {mid}
 
 
+def test_o_recado_de_um_colega_na_conversa_da_nota_nao_vai_citado_ao_orgao(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    _sql("UPDATE envios SET mensagem_id='<nota@x>' WHERE conversa_id=?", CONVERSA)
+    graph_falso = caixa_com_recado_interno(monkeypatch, tmp_path, CONVERSA, "<nota@x>")
+    assert _anexar(cl, mid, rid).status_code == 200
+    _, corpo = _previa(cl, mid, rid)
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo)
+    assert r.status_code == 200 and r.json()["na_conversa"] is True, r.text
+    conferir_que_o_recado_nao_foi(graph_falso)
+
+
 def test_respondi_por_fora_fecha_o_pedido_com_dia_e_quem_e_reabrir_devolve(api, tmp_path):
     cl, cid, _ = api
     (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
@@ -217,6 +266,54 @@ def test_respondi_por_fora_fecha_o_pedido_com_dia_e_quem_e_reabrir_devolve(api, 
     assert any(t == f"Pedido do órgão reaberto por {nome}" for t in _textos(cl, mid))
     # o registro por fora nao se apaga
     assert _linha("SELECT COUNT(*) AS n FROM medicao_pedidos_fora")["n"] == 1
+
+
+def test_resposta_que_nao_saiu_some_de_envios_quando_o_pedido_e_respondido_por_fora(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path / "tokens"))
+    (tmp_path / "tokens").mkdir()
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    _anexar(cl, mid, rid)
+    _, corpo = _previa(cl, mid, rid)
+    url = f"/api/medicoes/{mid}/respostas-orgao/{rid}"
+
+    def nao_enviados():
+        c = db.get_conn()
+        try:
+            return [e["codigo"] for e in registro_envios.listar(c, "7")["envios"] if e.get("falha")]
+        finally:
+            c.close()
+    with monkeypatch.context() as m:
+        m.setattr(correio, "cliente", CorreioFalso(falha=graph.TokenRecusado("a Microsoft recusou")))
+        assert cl.post(f"{url}/resposta", json=corpo).status_code == 422
+    assert nao_enviados() == ["resposta_pedido"]
+    assert cl.post(f"{url}/respondi-por-fora", json={"dia": "2026-11-11"}).status_code == 200
+    assert nao_enviados() == []
+    assert cl.post(f"{url}/reabrir").status_code == 200         # o pedido volta: a resposta continua sem sair
+    assert nao_enviados() == ["resposta_pedido"]
+
+
+def test_minha_conta_nao_conta_o_email_que_se_resolveu_por_fora(api, tmp_path, monkeypatch):
+    """A conta segue recusada: Minha conta para de contar o e-mail junto com Envios e o sino."""
+    cl, cid, _ = api
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path / "tokens"))
+    (tmp_path / "tokens").mkdir()
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    _anexar(cl, mid, rid)
+    _, corpo = _previa(cl, mid, rid)
+    url = f"/api/medicoes/{mid}/respostas-orgao/{rid}"
+    with monkeypatch.context() as m:
+        m.setattr(correio, "cliente", CorreioFalso(falha=graph.TokenRecusado("a Microsoft recusou")))
+        assert cl.post(f"{url}/resposta", json=corpo).status_code == 422
+    c = db.get_conn()
+    item, = sino._nao_enviados(c)           # o aviso abre o passo em que esta' o "Responder com documento"
+    assert (item["titulo"], item["destino"]["passo"]) == ("Resposta não enviada: recusada pela conta Microsoft", "analise")
+    uid = falhas_envio.abertas(c)[0]["usuario_id"]
+    assert falhas_envio.situacao(c, uid)["nao_enviados"] == 1
+    assert cl.post(f"{url}/respondi-por-fora", json={"dia": "2026-11-11"}).status_code == 200
+    s = falhas_envio.situacao(c, uid)
+    assert s["recusada_em"] and s["nao_enviados"] == 0
+    c.close()
 
 
 def test_mensagem_mandada_pelo_outlook_na_conversa_fecha_o_pedido(api, tmp_path):
@@ -270,6 +367,7 @@ def test_falha_antes_do_email_solta_a_reserva(api, tmp_path, monkeypatch):
 def test_envio_incerto_segura_a_reserva_e_so_sai_pela_liberacao(api, tmp_path, monkeypatch):
     cl, cid, _ = api
     (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    assert _resposta(cl, mid, rid)["reserva"] is None
     corpo, r = _envio_incerto(cl, mid, rid, monkeypatch, correio.EnvioIncerto(None, "x", []))
     assert r.status_code >= 500                 # o e-mail pode ter saido: a tela manda conferir os Enviados
     linha = _linha("SELECT id, envio_reservado_em FROM medicao_resposta_pedido_envios")
@@ -279,6 +377,7 @@ def test_envio_incerto_segura_a_reserva_e_so_sai_pela_liberacao(api, tmp_path, m
     assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO"
     s = cl.get(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta").json()
     assert (s["reserva"]["tabela"], s["reserva"]["id"]) == ("medicao_resposta_pedido_envios", linha["id"])
+    assert _resposta(cl, mid, rid)["reserva"] == s["reserva"]       # o cartao da resposta, sem abrir a janela
     # a liberacao com justificativa, depois de conferir os Enviados (reserva antiga, mais de 15 minutos)
     _sql("UPDATE medicao_resposta_pedido_envios SET envio_reservado_em=datetime('now','-20 minutes')")
     r = cl.post("/api/envios/liberar", json={"tabela": "medicao_resposta_pedido_envios", "id": linha["id"],
@@ -298,3 +397,60 @@ def test_copia_do_email_do_sistema_na_conversa_nao_conta_como_outlook(api, tmp_p
                        recebida_em="2026-11-11T12:00:00Z", texto="o e-mail do sistema, em Enviados")
     _rodada()
     assert respostas_orgao.pedidos_abertos(db.get_conn()).keys() == {mid}
+
+
+@pytest.mark.parametrize("de", ["postmaster@lotufo.com", "mailer-daemon@lotufo.com",
+                                "MicrosoftExchange329e71ec88ae4615bbc36ab6ce41109e@lotufo.com"])
+def test_aviso_automatico_de_nao_entrega_nao_atende_o_pedido_do_orgao(api, tmp_path, de):
+    """O aviso do servidor de e-mail da propria empresa nao e' mensagem de ninguem: o pedido continua na fila."""
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    _resposta_simulada(tmp_path, CONVERSA, nome="002", de=de, recebida_em="2026-11-11T09:00:00Z",
+                       assunto="Não entregue: Nota fiscal - 1ª medição",
+                       texto="Não foi possível entregar a mensagem a antigo@orgao-a.exemplo.com.br. 550 5.4.7")
+    assert _rodada() == 1
+    x = _resposta(cl, mid, rid)
+    assert (x["pedido_aberto"], x["atendimento"]) == (True, None)
+    assert _com_quem(cl, mid) == [("lotufo", "atender_pedido")]
+    # o aviso gravado como mensagem da empresa por uma leitura antiga tambem deixa de valer
+    _sql("INSERT INTO medicao_mensagens_proprias (conversa_id, mensagem_id, remetente, enviada_em) "
+         "VALUES (?,'<antiga@simulado>',?,'2026-11-11 09:00:00')", CONVERSA, de.lower())
+    x = _resposta(cl, mid, rid)
+    assert (x["pedido_aberto"], x["atendimento"]) == (True, None)
+    # a mensagem de uma pessoa da empresa continua fechando
+    _resposta_simulada(tmp_path, CONVERSA, nome="003", de="engenharia@lotufo.com", recebida_em="2026-11-12T09:00:00Z")
+    _rodada()
+    assert _resposta(cl, mid, rid)["atendimento"]["por"] == "engenharia@lotufo.com"
+
+
+def test_resposta_que_saiu_sem_a_marca_final_conclui_o_registro(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    (m1, m2), rid = _pedido_na_nota(cl, cid, tmp_path, duas=True)
+    assert _anexar(cl, m1, rid).status_code == 200
+    _, corpo = _previa(cl, m1, rid)
+    marca_final_falha(monkeypatch)
+    assert cl.post(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta", json=corpo).status_code == 500
+    s = cl.get(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta").json()
+    assert "Este e-mail já saiu" in s["reserva"]["ja_saiu"] and len(s["arquivos"]) == 1
+    for m in (m1, m2):
+        assert _resposta(cl, m, rid)["reserva"] == s["reserva"]
+    concluir_o_registro(cl, s["reserva"]["tabela"], s["reserva"]["id"])
+    for m in (m1, m2):
+        x = _resposta(cl, m, rid)
+        assert (x["pedido_aberto"], x["atendimento"]["como"], x["reserva"]) == (False, "sistema", None)
+    assert cl.get(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta").json()["arquivos"] == []
+
+
+def test_resposta_achada_nos_enviados_se_encerra_e_fecha_o_pedido(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    assert _anexar(cl, mid, rid).status_code == 200
+    _, corpo = _previa(cl, mid, rid)
+    with monkeypatch.context() as mp:
+        mp.setattr(correio, "cliente", CorreioFalso(falha=correio.EnvioIncerto(None, "x", [])))
+        r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo)
+    assert r.status_code == 500 and "se saiu, encerre o envio" in r.json()["detail"]
+    reserva = cl.get(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta").json()["reserva"]
+    encerrar_o_envio(cl, reserva["tabela"], reserva["id"])
+    x = _resposta(cl, mid, rid)
+    assert (x["pedido_aberto"], x["atendimento"]["como"], x["reserva"]) == (False, "fora", None)

@@ -68,16 +68,17 @@ histórico; tela nova usa as peças do kit (`pecasKit.tsx`, `docs/identidade-vis
 - **A letra-base das telas refeitas antes do kit continua 16/1.5** (`ta-casca.css`): o `.k-pagina` (14/20) ganharia na
   raiz. A tela refeita no kit, com raiz `k-`, fica com a base do kit.
 - **O que a moldura usa e o kit não desenha** fica em `moldura.css`, com prefixo `moldura-`.
-- **Na tela refeita no kit, use as peças React do kit** (`pecasKit.tsx`, `mensagemFlutuante.tsx`, `emitirCertidao.tsx`,
-  `JanelaAnexo.tsx`), não as antigas (`pecasTa.tsx`, `Janela.tsx`, `Selo.tsx`, `Falha.tsx`, `Contador.tsx`), que ficam nas
-  telas que ainda as usam até cada uma ser refeita. Peça que falta nasce em `pecasKit.tsx` (as de formulário e filtro em
-  `pecasKitCampos.tsx`, reexportadas por `pecasKit.tsx`), com o HTML do catálogo e só classes `k-`, e com teste de
-  comportamento e de acessibilidade ao lado. Os testes passam pela `<dialog>` de verdade: `src/testesNavegador.ts` dá ao
-  jsdom o `showModal`, o `close` e o Esc que ele não tem.
+- **Na tela refeita no kit, use as peças React do kit** (`pecasKit.tsx`, `mensagemFlutuante.tsx`, `arquivosKit.tsx`,
+  `emitirCertidao.tsx`, `JanelaAnexo.tsx`), não as antigas (`pecasTa.tsx`, `Janela.tsx`, `Selo.tsx`, `Falha.tsx`,
+  `Contador.tsx`), que ficam nas telas que ainda as usam até cada uma ser refeita. Peça que falta nasce em
+  `pecasKit.tsx` (as de formulário e filtro em `pecasKitCampos.tsx`, reexportadas por `pecasKit.tsx`; as de baixar e
+  enviar arquivo em `arquivosKit.tsx`), com o HTML do catálogo e só classes `k-`, e com teste de comportamento e de
+  acessibilidade ao lado. Os testes passam pela `<dialog>` de verdade: `src/testesNavegador.ts` dá ao jsdom o
+  `showModal`, o `close` e o Esc que ele não tem.
 
 | Para… | Use |
 |---|---|
-| formulário curto, confirmação ou registro sem sair da página | `Janela` (`<dialog>` com `showModal`: foco preso, Esc fecha, o foco volta a quem abriu ou a `focoAoFechar`, quando ninguém tinha o foco, como na janela aberta por arrasto; `presa` sem X nem Esc, e reabre se o navegador a fechar por fora; larguras `estreita`, `media`, `larga`, `tela-cheia`; `formulario` com corpo que rola). Vai por portal para a casca, fora da ilha `.ta-legado`. Não fecha no clique fora. Avisa `EVENTO_JANELA` ao abrir e fechar |
+| formulário curto, confirmação ou registro sem sair da página | `Janela` (`<dialog>` com `showModal`: foco preso, Esc fecha, o foco volta a quem abriu ou a `focoAoFechar`, quando ninguém tinha o foco, como na janela aberta por arrasto; `presa` sem X nem Esc, e reabre se o navegador a fechar por fora: é como fica toda janela enquanto grava, para o X não parecer que fecha; larguras `estreita`, `media`, `larga`, `tela-cheia`; `formulario` com corpo que rola). Vai por portal para a casca, fora da ilha `.ta-legado`. Não fecha no clique fora. Avisa `EVENTO_JANELA` ao abrir e fechar |
 | completar o que está na tela (valor cheio, régua de um selo, destino de uma seta) | `Dica` em volta do gatilho; o ⓘ ao lado de um rótulo é `DicaIcone` ("Sobre …"). O Esc que esconde a dica não fecha a janela em volta |
 | filtro aplicado que a pessoa tira | `Ficha` dentro de `Fichas` (o "Limpar filtros" aparece com mais de uma); `focoAoEsvaziar` diz para onde o foco vai quando a última sai (sem ele, o controle de filtro do cartão) |
 | filtro que liga e desliga, com contagem | `Chip` dentro de `Chips` |
@@ -86,6 +87,7 @@ histórico; tela nova usa as peças do kit (`pecasKit.tsx`, `docs/identidade-vis
 | duas a quatro vistas do mesmo dado ("Gráfico \| Tabela") | `Segmentos` (não muda de página; isso é `Abas`) |
 | buscar dentro da lista | `Procura` (o ✕ "Limpar a busca" volta o foco ao campo) |
 | campo de formulário | `Campo` em volta do `input`/`select`/`textarea` (rótulo, `ajuda`, `erro` com `role="alert"`, `aviso`, `certo`, `variante`, `prefixo`/`sufixo`, `obrigatorio`/`opcional`) |
+| os campos do formulário enquanto ele grava | `Trava` (`fechada`) em volta deles: desliga todos de uma vez e, na recusa, devolve o foco a quem o tinha |
 | marcar uma opção sim/não; escolher uma de 2 a 5 à vista | `Marcar` (`misto` para "algumas"); `Escolha` (`cartao` com a frase da consequência) |
 | anexar arrastando ou clicando | `Soltar` (`compacta`, `linha`); o véu da página inteira é `VeuSoltar` |
 | situação de uma linha | `Selo` com `tom` (`bom`, `ruim`, `alerta`, `info`, `neutro`; o glifo vem com o tom, e o neutro nunca tem); `acao` só no farol de obra; `pequeno` na tabela; `aoClicar` no selo que filtra (`aria-pressed` sempre) |
@@ -101,9 +103,24 @@ histórico; tela nova usa as peças do kit (`pecasKit.tsx`, `docs/identidade-vis
 | andar de ano ou de mês | `Periodo` (o valor no meio e os dois passos; o passo sem `aoIr` fica desligado) |
 | lista sem item | `Vazio` (`filtro` traz "Limpar filtros") |
 | a leitura de um bloco falhou | `Falha` do kit, com `aoTentar` ("Tentar novamente") |
-| bloco que ainda não chegou | `Carregando` (espera de 300 ms) ou `Esqueleto` solto |
+| bloco que ainda não chegou | `Carregando` ou `Esqueleto` solto; a espera de 300 ms antes de aparecer mora na própria barra (`kit.css`) |
+| lista que abriu com a resposta de antes e ainda confere | nada na tela: `useRelendo` (`memoria.ts`) põe o cinza aos 0,3 s, e a moldura escreve "Conferindo…" depois de 1 s |
 | aviso de estado (não falha) | `Aviso` |
-| confirmar um ato, com Desfazer quando houver volta | `useMensagem()` (`mensagemFlutuante.tsx`): 6 s; com `desfazer`, 15 s contando no botão (para com o foco dentro, não com o mouse). Empilham até 3, a mais nova embaixo, e um Desfazer pendente não some por outra mensagem. Nada conta com a aba escondida. `tom`: `sucesso` (padrão), `info` (`.k-toast--info`, ícone azul-céu), `alerta` (`.k-toast--alerta`, âmbar, `role="alert"`), com `permanente` quando a pessoa precisa voltar para ler. Com uma `Janela` aberta, a pilha vai para dentro dela e sobe para a camada de cima. O provedor está na `Moldura`. Erro de formulário nunca vai nela |
+| confirmar um ato, com Desfazer quando houver volta | `useMensagem()` (`mensagemFlutuante.tsx`): 6 s; com `desfazer`, 15 s contando no botão (para com o foco dentro, não com o mouse). Empilham até 3, a mais nova embaixo; nem o Desfazer pendente nem a `permanente` somem por outra mensagem. Nada conta com a aba escondida. `tom`: `sucesso` (padrão), `info` (`.k-toast--info`, ícone azul-céu), `alerta` (`.k-toast--alerta`, âmbar, `role="alert"`), com `permanente` quando a pessoa precisa voltar para ler. `acao` põe um botão nela ("Tentar novamente"); a mensagem nova com a mesma `chave` toma o lugar da antiga, e `useRetirarMensagem()` tira a que deixou de valer. Com uma `Janela` aberta, a pilha vai para dentro dela e sobe para a camada de cima; ao abrir, a confirmação sem botão que já estava na tela sai. Na de tela cheia, a pilha fica acima do rodapé; nas outras, a que cairia por cima dele sobe. O provedor está na `Moldura`. Erro de formulário nunca vai nela |
+| desfazer uma remoção | `useDesfazer()` (`mensagemFlutuante.tsx`) no `desfazer` da mensagem: "Trazendo de volta…" no clique e, no lugar dela, o fim ou o motivo. `voltou` pergunta ao servidor quando a resposta se perde; `reler` lê a tela depois de cada tentativa, com `useRelerAberta(chave, carregar)`, que relê a que está aberta agora, também para quem foi a outro passo e voltou |
+| desfazer um registro que o servidor só desfaz por um prazo (o envio por fora, o anexo do ofício) | `desfazerRegistro()` (`desfazerRegistro.tsx`): "Desfazendo…" no clique; a falha aparece no passo, com `RecusaDoDesfazer`, ou no canto, com a obra, para quem já saiu dele ou tem uma janela por cima. "Tentar novamente" só enquanto o servidor aceita |
+| ler a tela de novo depois de um ato | `useReleitura(titulo)` (`mensagemFlutuante.tsx`): `falhou(erro, deNovo)` diz que a tela não se atualizou, com "Tentar novamente", e `deuCerto()` tira a mensagem; sair da tela também a tira |
+| o ato em forma de link (`BotaoLink`, `medicaoKit.tsx`) que demora | `ocupado` e `gerundio`, como no `Botao`: gira na largura do clique, e o vizinho não anda |
+| trazer para a vista a recusa ou o andamento que nasce fora dela | `useNaVista(quando, achar)` (`naVista.ts`): só mexe na página se a resposta estiver escondida |
+| a recusa de quem já saiu da página | `useAvisarQuemSaiu()`: na mensagem flutuante, "Não foi possível…" (`naoDeu`) quando o servidor recusou e "Confira se…" (`se`) quando a resposta se perdeu; com a tela aberta devolve `false`, e a recusa é dela |
+| gravar com a rede que pode cair | `usePedidoConferido()` (`pedidoConferido.ts`): `conferir(pedido, entrou, fim)`. `entrou` lê o servidor e devolve o registro igual a tudo o que se mandou, e nenhum outro (`mesmoArquivo`, `mesmoOficio`, `mesmoTexto`); a tela pergunta na hora e, com o servidor fora, até ele voltar. `fim.feito` é o que a tela faz quando entrou, na hora ou depois; `fim.leva`, o corpo do pedido: outro conteúdo é a correção, e vai de verdade; `fim.formulario`, quando `feito` fecha o que se preenche; `fim.dizer` troca o motivo que está na tela, e `tomDaRecusa(motivo)` dá o tom: a tentativa que entrou é alerta, e não falha; `fim.jaEntrou` recebe o que ela gravou, para a tela dar o caminho até lá; `fim.recado` é o de quem já saiu. A correção que dá certo pergunta também pela tentativa de antes: se ela entrou, a mensagem flutuante diz que ficaram as duas |
+| gravar o que nenhuma leitura mostra (a senha trocada, a análise do edital) | `useMesmoPedido()` (`pedidoConferido.ts`): sem resposta, a tela diz que não sabe, e o clique seguinte com o mesmo conteúdo repete o mesmo pedido (`X-Pedido`), que o servidor responde sem fazer de novo |
+| o botão que manda o e-mail | `manda` no `Botao` (`tempoDeVer.ts`), com o e-mail que ele manda agora: no primeiro segundo de cada e-mail na tela, ele fica apagado. O botão nasce no lugar do que montou o e-mail, e o segundo Enter ou o clique impaciente mandaria o que ninguém viu. No que troca de papel no mesmo lugar, `key` própria, e o foco vai para o e-mail |
+| mandar um e-mail | `mandarEmail(pedir, ler)` (`emailAoOrgao.ts`), dentro do `conferir` com `duvida.saiu(ler, reler)` (`useDuvidaDoEmail()`): a conexão que cai espera o servidor dizer se o e-mail saiu; só sem ele a tela manda olhar o Outlook. `ler` diz `saiu`, `saindo`, `retido` (parou no meio: esperar não resolve) ou `nao`; saindo ou retido, `reler` lê a tela de novo, uma vez, porque é a leitura que traz o aviso do envio retido. `fim.desistiu` é o `duvida.sinal()`: quem resolve o envio por outro caminho (libera, conclui, registra por fora) chama `duvida.resolvida()`, e ninguém pergunta mais. `emailEnviado` e `envioNaoConfirmado` são as mensagens do fim |
+| baixar um arquivo | `Baixar` (`arquivosKit.tsx`) no lugar do `<a>` para a rota dele, com `href` e `nome` (o que a falha diz e o de reserva): `cara` "link", "botao" (`tom`, `pequeno`) ou "icone". No clique, "Baixando…" com o girador, e a porcentagem no que demora; no fim, "Baixado: " e o nome que o servidor deu. O navegador salva um arquivo por clique: o que chega sem outro toque na página, com dois a caminho, espera no "Salvar" da mensagem. Onde "Baixando…" não cabe, o arquivo rápido só gira, sem empurrar o vizinho. A falha leva o motivo e "Tentar novamente": na mensagem flutuante ou, com `useBaixar` e uma `<FalhaAoBaixar>` montada, no lugar que a tela der (acima do cartão, no corpo da janela). O arquivo que nasce de um POST usa `useBaixar` com o botão da tela; no botão que troca de arquivo (o mês, o filtro), `useBaixar(endereço)` dá a cada um o seu andamento |
+| enviar arquivo por um formulário | `useEnvioDeArquivo` (`arquivosKit.tsx`), com `envio.enviar(rota, FormData)` no lugar do `apiForm`. O botão leva `ocupado={envio.enviando}` e `gerundio={envio.texto}`: "Enviando… 40%" e, com tudo entregue, "Conferindo…" (o servidor ainda lê o arquivo). `envio.erro` é o motivo da recusa, e o arquivo escolhido só se limpa quando o envio dá certo. No formulário, `<BarraDoEnvio envio={envio}>` sempre montada, perto do botão: só aparece no que passa de 300 ms. O terceiro argumento do `enviar` é o `entrou`, e o quarto o `fim` do `usePedidoConferido`, com `reenvia` onde o servidor reconhece o arquivo que já tem (perguntar é mandar de novo) |
+| anexar um arquivo que sobe assim que se escolhe | `AnexarNaHora` (o botão, com o girador e o andamento) e, embaixo, `<FichaDoEnvio calada>`, com o nome, a barra, o motivo da recusa e "Tentar novamente" com o mesmo arquivo (`desligado` enquanto outro ato da tela corre); na área de soltar um arquivo só, a `FichaDoEnvio` sozinha |
+| anexar vários arquivos de uma vez | `useFilaDeEnvio` e `<FilaDoEnvio>` (`arquivosKit.tsx`): sobem um atrás do outro, os soltos no meio entram na fila, e o recusado fica com o motivo e "Tentar novamente" sem segurar os outros. `aoAcabar` é a hora de ler a tela de novo; roda outra vez se o servidor disser depois que um deles entrou. Quem sai da página lê os recusados numa mensagem só e, do que o servidor disse depois que entrou, "Documento anexado."; `dizOFim` na tela cujo `aoAcabar` já mostra a sua |
 | emitir uma certidão no site do emissor | `BotaoEmitir` (`emitirCertidao.tsx`): abre o site em outra aba e copia o CNPJ, com a mensagem |
 | anexar PDF de certidão ou da folha do DP, de qualquer tela | `JanelaAnexo`, com `empresaPadrao` e `tipoPedido` quando a tela já sabe a empresa e o documento; `ref.escolher()` abre a escolha (ou reabre a fila pendente) e `ref.receber(arquivos)` recebe o que foi arrastado |
 
@@ -116,14 +133,22 @@ A moldura aprovada em 03/12/2026 (`Moldura.tsx`, `menuMoldura.ts`, `Sino.tsx`, `
   a Início no alto e os grupos Operação, Gestão e Sistema; o item aceso é o da área (`itemAceso`).
 - **Topo**: a busca (Ctrl K, ⌘ K ou "/"; abaixo de 1280, a lupa abre a linha da busca), o sino e o menu da conta. A
   diretoria não tem sino. O ponto vermelho no avatar avisa a conta Microsoft desconectada.
+- **A moldura por último**: o sino, a conta de e-mail, a leitura das respostas e a faixa da instalação pedem os dados juntos,
+  quando os da primeira tela chegaram, ou em 6 s (`depoisDaTela`, em `velocidade.ts`), e ficam fora do tempo de abertura que o
+  app manda para o log (`semContar`). A janela do dia pede antes deles, com a moldura, porque abre por cima da página; se a
+  pessoa já clicou, digitou ou rolou nela, a janela espera a próxima tela (`usoDaTela.ts`).
 - **Sino**: lê `GET /api/sino` ao abrir e a cada 5 minutos. A falha leva ao passo onde se resolve; só a resposta do
-  órgão tem o X, que a marca como vista.
+  órgão tem o X, que a marca como vista. O clique nela só leva à página: ela conta como vista quando a primeira linha
+  do texto dela aparece na tela (`useMostradas`, `useRespostas.ts`), e o aviso com mais de uma mensagem, quando todas apareceram.
 - **Aviso da página**: endereço fora do perfil leva à Início com o aviso azul no alto do `main` ("Acesso restrito à
   Administração." ou "Essa página não está liberada para o seu perfil."), que fecha no X e sai ao ir para outra tela.
 - **Instalação não autorizada**: a faixa vermelha do kit (`.k-faixa-instalacao`) no pé da moldura.
 - **Sessão expirada**: o 401 de qualquer pedido abre a janela presa do kit por cima da página, sem desmontá-la
   (`SessaoExpirada.tsx`, `docs/adr/0022`). A tela Entrar, fora da moldura, é a `.k-entrar` do kit (`Login.tsx`), com o
   mesmo formulário da janela (`entrarComum.tsx`); o que o kit não desenha fica em `entrar.css`, prefixo `entrar-`.
+- **Abertura**: enquanto a sessão é conferida, 1 s em branco e depois o girador do kit. Quem o desenha é o `index.html`, já na
+  primeira pintura; a folha de estilo baixa sem segurar essa pintura (`folhaSemSegurar`, em `vite.config.ts`) e nenhuma tela
+  aparece antes de ela valer (`abertura.ts`).
 - **Página antiga na moldura**: o `Caminho` de hoje no alto (o título das telas de lista) e, nas áreas com mais de uma
   vista (Medições, Documentos, Financeiro, Licitações), as abas provisórias de `abasDe`, com os nomes de hoje. A tela
   refeita no kit traz o próprio cabeçalho e as abas dela, e o caminho e a fileira provisória saem dela.

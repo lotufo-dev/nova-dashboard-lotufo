@@ -2,12 +2,14 @@
 reajuste e o envio pelo sistema num e-mail so' dele (decisao do dono de 16/12/2026: carta e envio pelo sistema)."""
 import pytest
 
-from app import db, medicoes
+from app import db, medicao_planilhas, medicoes, planilha_envio
 from tests.conftest import _pdf_com_texto
 from tests.test_api_medicoes import XLSX
+from tests.test_api_planilha_envio import PECAS
 from tests.test_cartas_medicao import TEXTOS, _carta
-from tests.test_cartas_montadas import (DIRETORIA, _assinar, _conferencia_na_hora, _corpo, _estado, _linhas,  # noqa: F401
-                                        _medicao, _pdf, _previa, _regra_ativa, api)
+from tests.test_cartas_montadas import (DIRETORIA, _assinar, _complemento, _conferencia_na_hora, _corpo,  # noqa: F401
+                                        _corpo_do_complemento, _estado, _linhas,
+                                        _medicao, _montar, _paginas, _pdf, _previa, _regra_ativa, api)
 
 
 def _sair(mid):
@@ -57,6 +59,89 @@ def test_registra_o_reajuste_com_a_planilha_propria_e_o_passo(api):
     assert "reajustamento da 04ª medição (07/2026)" in e["cartas"][0]["corpo"]
     # a principal nao ganha a carta do reajuste na revisao: o reajuste tem a sua
     assert [x["papel"] for x in _estado(cl, mid)["cartas"]] == ["medicao"]
+
+
+def test_reajuste_atrasado_leva_o_periodo_da_ultima_versao_da_principal(api):
+    """O periodo da medicao congela no primeiro envio; a revisao que o corrigiu so' o tem na versao da planilha."""
+    cl, aplicar = api
+    textos = {**TEXTOS, "reajuste": {"assunto": "Assunto: reajuste da {numero} medição", "corpo":
+                                     "Encaminhamos o reajustamento da {numero_2} medição, período {periodo}.\n\nAtenciosamente,"}}
+    _, mid = _principal(cl, aplicar, carta_medicao={"reajuste": "carta_separada", "textos": textos})
+    r = cl.post(f"/api/medicoes/{mid}/planilhas", data={"periodo_inicio": "2026-06-16", "periodo_fim": "2026-07-15",
+                                                        "valor": "12.000,00", "motivo": "período corrigido"},
+                files={"planilha": ("planilha.xlsx", b"PK\x03\x04rev" + b"\x00" * 64, XLSX)})
+    assert r.status_code == 201, r.text
+    r = _atrasado(cl, mid)
+    assert r.status_code == 201, r.text
+    rid = r.json()["medicao_id"]
+    assert "período 16/06/2026 a 15/07/2026" in _estado(cl, rid)["cartas"][0]["corpo"]
+    for tabela, coluna in (("medicoes", "id"), ("medicao_planilhas", "medicao_id")):
+        (m,) = _linhas(f"SELECT periodo_inicio, periodo_fim FROM {tabela} WHERE {coluna}=?", rid)
+        assert (m["periodo_inicio"], m["periodo_fim"]) == ("2026-06-16", "2026-07-15")
+
+
+TEXTO_COM_PERIODO = {**TEXTOS, "reajuste": {"assunto": "Assunto: reajuste da {numero} medição", "corpo":
+                                            "Encaminhamos o reajustamento da {numero_2} medição, período {periodo}.\n\nAtenciosamente,"}}
+
+
+def _corrigir_periodo(cl, mid, inicio="2026-06-16", fim="2026-07-15"):
+    r = cl.post(f"/api/medicoes/{mid}/planilhas", data={"periodo_inicio": inicio, "periodo_fim": fim, "valor": "12.000,00",
+                                                        "motivo": "período corrigido"},
+                files={"planilha": ("planilha.xlsx", b"PK\x03\x04rev" + inicio.encode() + b"\x00" * 64, XLSX)})
+    assert r.status_code == 201, r.text
+
+
+def test_periodo_corrigido_na_principal_chega_ao_reajuste_ja_registrado(api):
+    """A carta e o e-mail do reajuste registrado antes da revisao dizem o periodo de agora, e a carta ja' montada avisa."""
+    cl, aplicar = api
+    _, mid = _principal(cl, aplicar, carta_medicao={"reajuste": "carta_separada", "textos": TEXTO_COM_PERIODO})
+    rid = _atrasado(cl, mid).json()["medicao_id"]
+    r = cl.post(f"/api/medicoes/{rid}/planilha-arquivos", data={"tipo": "reajuste_pdf"},
+                files={"arquivo": _pdf("planilha de reajuste", "reajuste.pdf")})
+    assert r.status_code == 200, r.text
+    carta = _estado(cl, rid)["cartas"][0]
+    assert "período 01/07/2026 a 31/07/2026" in carta["corpo"]
+    montar = {"numero_oficio": "405", **{k: carta[k] for k in ("data", "destinatario", "ac", "referencia", "assunto", "vocativo", "corpo")}}
+    assert cl.post(f"/api/medicoes/{rid}/cartas/reajuste/montar", json=montar).status_code == 200
+    _corrigir_periodo(cl, mid)
+    assert "período 16/06/2026 a 15/07/2026" in _estado(cl, rid)["cartas"][0]["corpo"]
+    assert "carta_periodo" in [p["codigo"] for p in _previa(cl, rid).json()["pendencias"]]
+    c = db.get_conn()
+    try:
+        v = planilha_envio._vigente(c, rid)
+        assert (v["periodo_inicio"], v["periodo_fim"]) == ("2026-06-16", "2026-07-15")
+        assert medicao_planilhas.periodos(c, [mid, rid]) == {mid: ("2026-06-16", "2026-07-15"), rid: ("2026-06-16", "2026-07-15")}
+    finally:
+        c.close()
+
+
+def test_periodo_proprio_do_reajuste_nao_acompanha_a_principal(api):
+    cl, aplicar = api
+    _, mid = _principal(cl, aplicar, carta_medicao=_carta())
+    rid = _atrasado(cl, mid).json()["medicao_id"]
+    _corrigir_periodo(cl, rid, "2026-07-10", "2026-07-20")
+    _corrigir_periodo(cl, mid)
+    c = db.get_conn()
+    try:
+        assert medicao_planilhas.periodos(c, [rid]) == {rid: ("2026-07-10", "2026-07-20")}
+    finally:
+        c.close()
+
+
+def test_periodo_corrigido_na_revisao_vale_para_a_medicao_seguinte(api):
+    """A sugestao, a anterior da tela e o aviso de dias pulados partem da versao mais nova da planilha."""
+    cl, aplicar = api
+    cid, mid = _principal(cl, aplicar, carta_medicao=_carta())
+    _corrigir_periodo(cl, mid)
+    c = db.get_conn()
+    try:
+        s = medicao_planilhas.sugestao(c, cid, "execucao")
+        assert (s["numero"], s["periodo_inicio"], s["periodo_fim"]) == (5, "2026-07-16", "2026-08-31")
+        assert (s["anterior"]["periodo_inicio"], s["anterior"]["periodo_fim"]) == ("2026-06-16", "2026-07-15")
+        assert medicao_planilhas.avisos(c, cid, "execucao", 5, "2026-08", "2026-07-16") == []
+        assert "terminou em 15/07/2026" in medicao_planilhas.avisos(c, cid, "execucao", 5, "2026-08", "2026-08-01")[0]
+    finally:
+        c.close()
 
 
 def test_reajuste_negativo_e_recusado_sem_gravar(api):
@@ -183,6 +268,17 @@ def test_a_planilha_do_reajuste_atrasado_se_revisa_como_a_da_medicao(api):
         "SELECT acumulado_anterior_centavos FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao", rid)] == [0, 0]
 
 
+def test_o_detalhe_do_reajuste_traz_o_pedido_da_medicao_dele(api):
+    """A revisao da planilha so' de reajuste se confere contra esse valor; na propria medicao ele nao vem."""
+    cl, aplicar = api
+    _, mid = _principal(cl, aplicar)
+    rid = _atrasado(cl, mid).json()["medicao_id"]
+    d = cl.get(f"/api/medicoes/{mid}").json()
+    assert d["valor_protocolado_centavos"] and (d["pedido_da_principal_centavos"], d["tipo_da_principal"]) == (None, None)
+    r = cl.get(f"/api/medicoes/{rid}").json()
+    assert (r["pedido_da_principal_centavos"], r["tipo_da_principal"]) == (d["valor_protocolado_centavos"], "execucao")
+
+
 def test_a_resposta_do_orgao_na_conversa_do_reajuste_le_o_total_do_reajuste(client_admin, monkeypatch):
     """A planilha de reajuste traz o valor da medicao (a base do calculo): a versao recebida do reajuste nao pode
     pegar esse total."""
@@ -284,6 +380,23 @@ def test_recusa_o_reajuste_que_ja_foi_com_a_planilha_da_principal(api):
     assert r.status_code == 422 and "já foi ao órgão com a planilha/carta dela" in r.json()["detail"]
 
 
+def test_o_reajuste_so_na_revisao_descartada_ainda_e_atrasado(api):
+    """A planilha de reajuste foi anexada a uma revisao que se descartou: ela nao foi ao orgao, e o registro continua aberto."""
+    from tests.test_cartas_montadas import _revisar, _xlsx
+    cl, aplicar = api
+    _, mid = _principal(cl, aplicar, carta_medicao=_carta())
+    c = db.get_conn()
+    cid = c.execute("SELECT contrato_id FROM medicoes WHERE id=?", (mid,)).fetchone()[0]
+    medicoes.criar(c, 1, {"contrato_id": cid, "numero": 4, "tipo": "reajuste", "competencia": "2026-07"})
+    c.commit(); c.close()
+    assert _revisar(cl, mid).status_code == 201
+    r = cl.post(f"/api/medicoes/{mid}/planilha-arquivos", data={"tipo": "reajuste_xlsx"}, files={"arquivo": _xlsx()})
+    assert r.status_code == 200, r.text
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/voltar", json={"versao": 2, "motivo": "o reajuste vai em carta propria"})
+    assert r.status_code == 201, r.text
+    assert _atrasado(cl, mid).status_code == 201
+
+
 def test_o_reajuste_atrasado_nao_avisa_periodo_fora_de_ordem(api):
     from app import avisos_medicao
     cl, aplicar = api
@@ -298,3 +411,57 @@ def test_o_reajuste_atrasado_nao_avisa_periodo_fora_de_ordem(api):
         assert avisos_medicao.fora_de_ordem(c, dict(c.execute("SELECT * FROM medicoes WHERE id=?", (rid,)).fetchone())) is None
     finally:
         c.close()
+
+
+def test_documento_que_vai_na_carta_entra_na_do_reajuste_atrasado(api):
+    """O documento de reajuste marcado "vai no oficio" era aceito e nao ia a lugar nenhum: nem na carta, nem no e-mail, nem no
+    complemento. A falta dele fica na lista ate' anexar; os da medicao seguem fora desta carta."""
+    cl, aplicar = api
+    pecas = [{**PECAS[0], "no_oficio": True}, PECAS[1],
+             {"tipo": "outro", "rotulo": "Memória de cálculo do reajuste", "exigida": True, "no_oficio": True, "naturezas": ["reajuste"]},
+             PECAS[3]]
+    _, mid = _principal(cl, lambda **k: aplicar(pecas, **k), carta_medicao=_carta())
+    rid = _atrasado(cl, mid).json()["medicao_id"]
+    faltam = lambda: [x["rotulo"] for x in _estado(cl, rid)["cartas"][0]["faltam"]]                              # noqa: E731
+    assert faltam() == ["PDF da planilha de reajuste", "Memória de cálculo do reajuste"]
+    assert cl.post(f"/api/medicoes/{rid}/envio-planilha/pecas", data={"tipo": "outro"},
+                   files={"arquivo": _pdf("memoria do reajuste", "memoria.pdf")}).status_code == 200
+    assert cl.post(f"/api/medicoes/{rid}/planilha-arquivos", data={"tipo": "reajuste_pdf"},
+                   files={"arquivo": _pdf("planilha de reajuste", "reajuste.pdf")}).status_code == 200
+    assert faltam() == []
+    m = _montar(cl, rid, papel="reajuste", numero="406")
+    assert m.status_code == 200, m.text
+    texto = " ".join(_paginas(cl.get(f"/api/medicoes/{rid}/cartas/{m.json()['carta_id']}/montado").content))
+    assert "planilha de reajuste" in texto and "memoria do reajuste" in texto
+
+
+@pytest.mark.parametrize("antes_do_envio", [False, True])
+def test_documento_da_carta_do_reajuste_atrasado_anexado_depois_do_envio_sai_no_complemento(api, antes_do_envio):
+    """A carta ja' saiu e nao se monta de novo: o documento que ela nao levou sai no complemento, como na da medicao, e uma vez
+    so'. O que foi dentro dela nao volta."""
+    cl, aplicar = api
+    pecas = [{**PECAS[0], "no_oficio": True}, PECAS[1],
+             {"tipo": "outro", "rotulo": "Memória de cálculo do reajuste", "exigida": True, "no_oficio": True, "naturezas": ["reajuste"]},
+             PECAS[3]]
+    _, mid = _principal(cl, lambda **k: aplicar(pecas, **k), carta_medicao=_carta())
+    rid = _atrasado(cl, mid).json()["medicao_id"]
+
+    def anexar():
+        r = cl.post(f"/api/medicoes/{rid}/envio-planilha/pecas", data={"tipo": "outro"},
+                    files={"arquivo": _pdf("memoria do reajuste", "memoria.pdf")})
+        assert r.status_code == 200, r.text
+    assert cl.post(f"/api/medicoes/{rid}/planilha-arquivos", data={"tipo": "reajuste_pdf"},
+                   files={"arquivo": _pdf("planilha de reajuste", "reajuste.pdf")}).status_code == 200
+    if antes_do_envio:
+        anexar()
+    assert _montar(cl, rid, papel="reajuste", numero="406").status_code == 200
+    r = cl.post(f"/api/medicoes/{rid}/envio-planilha", json=_corpo(_previa(cl, rid).json()))
+    assert r.status_code == 200, r.text
+    assert not _complemento(cl, rid)["disponivel"]
+    if antes_do_envio:
+        return
+    anexar()
+    assert _complemento(cl, rid) == {"disponivel": True, "documentos": ["memoria.pdf"]}
+    r = cl.post(f"/api/medicoes/{rid}/envio-planilha/complemento", json=_corpo_do_complemento(cl, rid))
+    assert r.status_code == 200, r.text
+    assert not _complemento(cl, rid)["disponivel"]

@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
-import { NovoProtocolo, ProtocolosDaMedicao } from "./Protocolo";
+import { NovoProtocolo, ProtocolosDaMedicao, useProtocolos } from "./Protocolo";
 import { ir } from "./rota";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
@@ -18,6 +18,36 @@ const PROT = { id: 9, etapa: "unico", etapa_rotulo: "Protocolo", tem_carta: true
   envio_id: null, numero_orgao: null, justificativa: null, criado_em: "2026-09-16" };
 const LISTA = { familia: "mtpar", etapas: [{ chave: "unico", rotulo: "Protocolo", carta: true }], pecas: [],
   medicoes: [MEDICAO], protocolos: [] as typeof PROT[] };
+
+describe("useProtocolos", () => {
+  afterEach(() => { cleanup(); api.mockReset(); });
+
+  it("na página de uma medição, espera a vez e pede só os dela; na obra, sai na hora e pede todos", async () => {
+    api.mockResolvedValue(LISTA);
+    const { result, rerender } = renderHook(({ pronta }: { pronta: boolean }) => useProtocolos(1, 0, { medicaoId: 5, pronta }),
+      { initialProps: { pronta: false } });
+    expect(api).not.toHaveBeenCalled();
+    rerender({ pronta: true });
+    await waitFor(() => expect(result.current.dados).toEqual(LISTA));
+    expect(api.mock.calls).toEqual([["/api/contratos/1/protocolos?medicao=5"]]);
+    api.mockClear();
+    const obra = renderHook(() => useProtocolos(1));
+    await waitFor(() => expect(obra.result.current.dados).toEqual(LISTA));
+    expect(api.mock.calls).toEqual([["/api/contratos/1/protocolos"]]);
+  });
+
+  it("só a leitura mais nova vale: a de antes de um ato, chegando por último, não desfaz a de depois", async () => {
+    const presas: ((v: unknown) => void)[] = [];
+    api.mockImplementation(() => new Promise(r => { presas.push(r); }));
+    const { result } = renderHook(() => useProtocolos(1));
+    act(() => { void result.current.carregar(); });
+    const depois = { ...LISTA, protocolos: [PROT] };
+    await act(async () => { presas[1](depois); });
+    expect(result.current.dados).toEqual(depois);
+    await act(async () => { presas[0](LISTA); });
+    expect(result.current.dados).toEqual(depois);
+  });
+});
 
 describe("Protocolo", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
@@ -177,7 +207,7 @@ describe("Protocolo", () => {
 
   // issue #10: o e-mail leva exatamente os protocolos vistos na prévia
   const PREVIA = { para: ["protocolo@exemplo.com.br"], copia: [], assunto: "CT-301-LT-2026 - 23ª Medição - Obra",
-    corpo: "Bom dia.", anexos: [{ nome: "CT.pdf", tamanho: 2048 }], total: 2048, limite: 26214400, pendencias: [] };
+    corpo: "Bom dia.", anexos: [{ nome: "CT.pdf", tamanho: 2048, sha256: "a".repeat(64) }], total: 2048, limite: 26214400, pendencias: [] };
   const DOIS = { ...LISTA, protocolos: [PROT, { ...PROT, id: 10, numero_oficio: "CT-302-LT-2026" }] };
 
   it("marcar outro protocolo com a prévia aberta fecha a prévia", async () => {
@@ -213,7 +243,7 @@ describe("Protocolo", () => {
     expect(corpos(ENVIO)).toEqual([[9, 10]]);
     // revisor R3 (PR #92): o envio leva os anexos vistos na prévia, para o servidor recusar se mudaram
     const envio = JSON.parse(api.mock.calls.find(c => c[0] === ENVIO)![1].body);
-    expect(envio.anexos).toEqual([{ nome: "CT.pdf", tamanho: 2048 }]);
+    expect(envio.anexos).toEqual([{ nome: "CT.pdf", tamanho: 2048, sha256: "a".repeat(64) }]);
   });
 
   // revisor R1 (PR #92): peça anexada ou removida, pacote montado de novo ou assinado trocado com a prévia aberta

@@ -4,10 +4,12 @@ import CampoValor from "./CampoValor";
 import ErroCampo from "./ErroCampo";
 import { api, apiForm } from "./api";
 import { Link } from "./Link";
-import { DA_PLANILHA, DO_ESPELHO, EXCECOES, type Metade } from "./medicao";
+import { DA_PLANILHA, descontaNaNota, DO_ESPELHO, EXCECOES, type Metade } from "./medicao";
 import type { Medicao } from "./Medicoes";
+import type { FimDoPedido } from "./pedidoConferido";
 import Selo from "./Selo";
 import Falha from "./Falha";
+import { anoImpossivel, DATA_MINIMA, hojeLocal } from "./tempo";
 
 // Os atos de UMA medicao (valor, recebimento, cancelar ou desistir, medicao final), num formulario
 // que a pagina da medicao abre numa janela. O protocolo feito fora virou o "Registrar envio feito fora do sistema"
@@ -16,9 +18,17 @@ import Falha from "./Falha";
 
 // `feito`: a frase de sucesso que a tela anuncia (role=status) quando a gravacao e' aceita.
 // `feito` pode depender da resposta da gravacao (issue #625: o boletim que foi tambem ao par)
-/** `opcoes.comemorar`: a confirmacao vem com a comemoracao curta (so' o fim do ciclo, o Recebido; #1012). */
-export type Agir = (fn: () => Promise<unknown>, feito?: string | ((resposta: unknown) => string),
-  opcoes?: { comemorar?: boolean }) => Promise<boolean>;
+/** O fim da gravacao, para quem a confere no servidor quando a resposta se perde (`usePedidoConferido`): o ato termina na hora ou
+ *  quando ele voltar. */
+export type FimDaGravacao = Required<Pick<FimDoPedido<unknown>, "feito" | "dizer">>;
+/** `opcoes.comemorar`: a confirmacao vem com a comemoracao curta (so' o fim do ciclo, o Recebido; #1012). `depois`: o que a tela
+ *  faz com o ato feito; segura o botao ate' acabar. `aberto` falso: quem clicou ja' tinha fechado o formulario. */
+export type Agir = (fn: (fim?: FimDaGravacao) => Promise<unknown>, feito?: string | ((resposta: unknown) => string),
+  opcoes?: { comemorar?: boolean; depois?: (aberto: boolean, resposta: unknown) => unknown }) => Promise<boolean>;
+
+/** O passo pede que a pagina se releia. `gravou: false`: nada foi salvo por quem esta' na tela (o servidor recusou porque
+ *  outra pessoa ja' mudou, ou chegou uma resposta), e o aviso da releitura que falha nao diz "Salvo". */
+export type AoMudar = (x?: { gravou: boolean }) => unknown;
 
 // Valor para o campo de texto: "50.000,00" (sem "R$"), no formato que o parse_brl do servidor aceita.
 export function brlCampo(centavos: number | null): string {
@@ -29,15 +39,19 @@ export function brlCampo(centavos: number | null): string {
 /** O protocolado congela no 1o protocolo (marco externo); o atestado segue editavel para registrar glosa --
  *  exceto em cancelada/desistida, onde o servidor recusa os dois campos. Congelada AINDA SEM valor e' a
  *  excecao: o servidor aceita esse primeiro preenchimento, e so' ele. Valor que veio do espelho nao se edita
- *  a mao em estado nenhum: muda gerando o espelho de novo (testes de quebra 10/10/2026, A-16). */
+ *  a mao em estado nenhum: muda gerando o espelho de novo (testes de quebra 10/10/2026, A-16). Nem o que foi pela
+ *  planilha/carta. */
 export function valorEditavel(m: Medicao, campo: "protocolado" | "atestado", podeEditar: boolean): boolean {
   return podeEditar && !EXCECOES.includes(m.estado)
     && !(campo === "protocolado" && DO_ESPELHO.includes(m.estado))
     && !(campo === "protocolado" && DA_PLANILHA.includes(m.estado))
     && !(campo === "protocolado" && m.valor_protocolado_origem === "espelho")
+    && !(campo === "protocolado" && m.pedido_da_planilha)
     && !(campo === "protocolado" && m.congelada === 1 && m.valor_protocolado_centavos !== null)
     // #284: com boletim do orgao registrado, o aprovado so' muda por boletim novo (o servidor recusa a edicao)
-    && !(campo === "atestado" && (m.boletins ?? []).some(b => b.tem_arquivo));
+    && !(campo === "atestado" && (m.boletins ?? []).some(b => b.tem_arquivo))
+    // o reajuste de pedido negativo desconta na nota da medicao: nao tem aprovado proprio (o servidor recusa)
+    && !(campo === "atestado" && descontaNaNota(m));
 }
 
 // `erro`: a recusa do servidor aparece DENTRO do formulario, perto de onde se agiu (a pagina da medicao e'
@@ -133,7 +147,7 @@ export function FormProtocoloManual({ contratoId, m, salvando, agir, aoFechar, e
 
   // O botao nao fica apagado esperando o formulario valer (issue #11): o clique diz o que falta, junto do campo.
   const faltas = {
-    data: !proto.data ? "Informe a data do protocolo." : undefined,
+    data: !proto.data ? "Informe a data do protocolo." : proto.data > hojeLocal() ? "A data do protocolo não pode ser futura." : anoImpossivel(proto.data),
     apesar: comPendencia && !apesar
       ? "Marque “Protocolar apesar das pendências” e justifique, ou anexe os documentos em Documentos." : undefined,
     justificativa: comPendencia && apesar && justificativa.trim().length < MIN_JUSTIFICATIVA
@@ -168,7 +182,7 @@ export function FormProtocoloManual({ contratoId, m, salvando, agir, aoFechar, e
       <div className="form-inline">
         <div className="campo">
           <label className="campo__rotulo" htmlFor="campo-data">Data do protocolo</label>
-          <input id="campo-data" name="data_protocolo" autoComplete="off" type="date" className="entrada--media" required autoFocus
+          <input id="campo-data" name="data_protocolo" autoComplete="off" type="date" className="entrada--media" required autoFocus min={DATA_MINIMA} max={hojeLocal()}
             {...ligacao("data", "campo-data")}
             value={proto.data} onChange={ev => setProto({ ...proto, data: ev.target.value })} />
           <ErroCampo id="campo-data-erro" erro={erroDe("data")} />
@@ -440,11 +454,6 @@ export function FormDesmarcarFinal({ m, salvando, agir, aoFechar, erro }: Base) 
 
 /** Issue #287: registrar que o boletim foi assinado no DocuSign (data e envelope do e-mail de conclusao).
  *  Evento informativo: opcional, nao muda o estado e nao gera aviso. */
-function hojeLocal(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
 export function FormAssinatura({ m, salvando, agir, aoFechar, erro }: Base) {
   const [data, setData] = useState("");
   const [envelope, setEnvelope] = useState("");

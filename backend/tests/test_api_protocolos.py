@@ -6,7 +6,7 @@ import urllib.parse
 
 import pytest
 
-from app import auditoria, auth, cadastro_aplicar, correio, db, graph, medicoes, protocolo
+from app import arquivos, auditoria, auth, cadastro_aplicar, correio, db, graph, leitura_pdf, medicoes, protocolo
 from tests.test_envio_reserva import CorreioFalso, sempre_travado
 from tests.test_protocolo import CARTAS, _assinar, _contrato, _pdf
 
@@ -78,6 +78,95 @@ def test_fluxo_completo_pela_api(api):
                                               **({"justificativa": "Assinado na mão pelo diretor"} if pv["pendencias"] else {})})
     assert r.status_code == 200, r.text
     assert cl.get(f"/api/protocolos/{pid}").json()["situacao"] == "enviado"
+
+
+def test_numero_do_oficio_se_corrige_ate_o_envio_sem_perder_anexo_nem_certidoes(api, monkeypatch):
+    cl, cid, mid = api
+    pid = cl.post(f"/api/contratos/{cid}/protocolos",
+                  json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "060"}).json()["id"]
+    cl.post(f"/api/protocolos/{pid}/pecas", data={"tipo": "anexo"}, files=_pdf_upload(_pdf("Croqui"), "croqui.pdf"))
+    cl.post(f"/api/notas/envio/{pid}/certidoes", json={"certidoes": []})
+    cl.post(f"/api/protocolos/{pid}/montar", json={"corpo": "Encaminhamos pelo CT/060/LT/2026 a medição."})
+    pac = cl.get(f"/api/protocolos/{pid}/pacote").content
+    cl.post(f"/api/protocolos/{pid}/assinado", files=_pdf_upload(_assinar(pac)))
+
+    r = cl.post(f"/api/protocolos/{pid}/numero-oficio", json={"numero_oficio": "080"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert (d["id"], d["numero_oficio"], d["situacao"]) == (pid, "CT-080-LT-2026", "rascunho")
+    assert "CT/080/LT/2026" in d["corpo_carta"] and "060" not in d["corpo_carta"]
+    det = cl.get(f"/api/notas/envio/{pid}").json()
+    assert [x["nome"] for x in det["extras"]] == ["croqui.pdf"] and det["certidoes"] == []
+    c = db.get_conn()
+    try:
+        antes, depois = c.execute("SELECT antes, depois FROM audit_log WHERE acao='protocolo.corrigir'").fetchone()
+        antes = json.loads(antes)
+        assert (antes["numero_oficio"], antes["situacao"]) == ("CT-060-LT-2026", "assinado") and antes["montado_sha256"] and antes["assinado_sha256"]
+        assert json.loads(depois) == {"numero_oficio": "CT-080-LT-2026", "ano_digitado": False}
+        # com o e-mail saindo, o numero nao muda por baixo dele
+        c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now') WHERE id=?", (pid,)); c.commit()
+    finally:
+        c.close()
+    r = cl.post(f"/api/protocolos/{pid}/numero-oficio", json={"numero_oficio": "081"})
+    assert r.status_code == 409
+    assert cl.get(f"/api/protocolos/{pid}").json()["numero_oficio"] == "CT-080-LT-2026"
+
+
+def test_carta_assinada_com_o_numero_de_antes_nao_entra(api, monkeypatch):
+    """O numero trocado enquanto a carta estava para assinar, ou enquanto ela era montada: a do numero antigo nao vai."""
+    cl, cid, mid = api
+    pid = cl.post(f"/api/contratos/{cid}/protocolos",
+                  json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "060"}).json()["id"]
+    cl.post(f"/api/protocolos/{pid}/montar", json={})
+    velha = _assinar(cl.get(f"/api/protocolos/{pid}/pacote").content)
+    assert cl.post(f"/api/protocolos/{pid}/numero-oficio", json={"numero_oficio": "080"}).status_code == 200
+    r = cl.post(f"/api/protocolos/{pid}/assinado", files=_pdf_upload(velha))
+    assert (r.status_code, r.json()["detail"]) == (422, protocolo.CARTA_MUDOU)
+    d = cl.get(f"/api/protocolos/{pid}").json()
+    assert (d["situacao"], d["assinado_sha256"]) == ("rascunho", None)
+    # nem a montada com ele vai no e-mail, mesmo com o que falta confirmado
+    pv = cl.post("/api/protocolos/envio/previa", json={"protocolo_ids": [pid]}).json()
+    r = cl.post("/api/protocolos/envio", json={"protocolo_ids": [pid], **{k: pv[k] for k in ("para", "copia", "assunto", "corpo")},
+                                               "confirmadas": [x["mensagem"] for x in pv["pendencias"]]})
+    assert (r.status_code, r.json()["detail"]) == (422, "Monte o pacote antes de enviar") and pv["anexos"] == []
+    assert cl.get(f"/api/protocolos/{pid}/pacote").status_code == 404
+
+    # trocado entre a leitura do assinado e a gravacao dele
+    assert cl.post(f"/api/protocolos/{pid}/montar", json={}).status_code == 200
+    montada, gravar = _assinar(cl.get(f"/api/protocolos/{pid}/pacote").content), arquivos.gravar_bytes
+
+    def troca_no_meio(*a):
+        monkeypatch.setattr(arquivos, "gravar_bytes", gravar)
+        assert cl.post(f"/api/protocolos/{pid}/numero-oficio", json={"numero_oficio": "081"}).status_code == 200
+        return gravar(*a)
+    monkeypatch.setattr(arquivos, "gravar_bytes", troca_no_meio)
+    r = cl.post(f"/api/protocolos/{pid}/assinado", files=_pdf_upload(montada))
+    assert (r.status_code, r.json()["detail"]) == (422, protocolo.CARTA_MUDOU)
+
+    # trocado enquanto a carta e' montada: o PDF do numero de antes nao fica no lugar da carta
+    juntar = leitura_pdf.juntar_com_limite
+
+    def troca_na_montagem(partes):
+        monkeypatch.setattr(leitura_pdf, "juntar_com_limite", juntar)
+        assert cl.post(f"/api/protocolos/{pid}/numero-oficio", json={"numero_oficio": "082"}).status_code == 200
+        return juntar(partes)
+    monkeypatch.setattr(leitura_pdf, "juntar_com_limite", troca_na_montagem)
+    r = cl.post(f"/api/protocolos/{pid}/montar", json={})
+    assert (r.status_code, r.json()["detail"]) == (422, protocolo.NUMERO_MUDOU)
+    d = cl.get(f"/api/protocolos/{pid}").json()
+    assert (d["numero_oficio"], d["situacao"]) == ("CT-082-LT-2026", "rascunho")
+
+
+def test_numero_ja_usado_avisa_enquanto_se_digita(api):
+    cl, cid, mid = api
+    pid = cl.post(f"/api/contratos/{cid}/protocolos",
+                  json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "301"}).json()["id"]
+    q = {"contrato_id": cid, "numero": "301"}
+    r = cl.get("/api/notas/envio/numero", params=q).json()
+    assert r["na_carta"] == "CT/301/LT/2026" and len(r["usos"]) == 1 and "Obra MTPAR" in r["usos"][0]
+    assert cl.get("/api/notas/envio/numero", params={**q, "protocolo_id": pid}).json()["usos"] == []      # o proprio
+    assert cl.get("/api/notas/envio/numero", params={**q, "numero": "sem número"}).status_code == 422
+    assert cl.get("/api/notas/envio/numero", params={**q, "contrato_id": 9999}).status_code == 404
 
 
 def test_erros_de_entrada(api):
@@ -214,16 +303,42 @@ def test_envio_recusa_se_os_anexos_mudaram_depois_da_previa(api, monkeypatch):
     pid, corpo = _pronto(cl, cid, mid)
     falso = CorreioFalso()
     monkeypatch.setattr(correio, "cliente", falso)
-    vistos = [{"nome": a["nome"], "tamanho": a["tamanho"]}
+    vistos = [{k: a[k] for k in ("nome", "tamanho", "sha256")}
               for a in cl.post("/api/protocolos/envio/previa", json={"protocolo_ids": [pid]}).json()["anexos"]]
     assert vistos
     r = cl.post("/api/protocolos/envio", json={**corpo, "anexos": vistos[:-1]})
-    assert r.status_code == 422 and "anexos mudaram" in r.json()["detail"]
+    assert r.status_code == 422 and f"anexos mudaram depois da prévia (entrou: {vistos[-1]['nome']})" in r.json()["detail"]
     assert _estado(pid) == ({"situacao": "assinado", "envio_id": None, "envio_reservado_em": None}, 0)
     assert falso.enviados == []
     r = cl.post("/api/protocolos/envio", json={**corpo, "anexos": vistos})
     assert r.status_code == 200, r.text
     assert len(falso.enviados) == 1
+
+
+def test_dois_envios_com_a_mesma_previa_conferida_saem_uma_vez(api, monkeypatch):
+    """A conferencia do conteudo dos anexos vem antes e depois da reserva: dois POST simultaneos, um 200 e um 409; com o
+    conteudo de outra previa, nenhum sai."""
+    cl, cid, mid = api
+    pid, corpo = _pronto(cl, cid, mid)
+    falso = CorreioFalso(espera=0.3)
+    monkeypatch.setattr(correio, "cliente", falso)
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    corpo = {**{k: corpo[k] for k in ("para", "copia", "assunto", "corpo", "justificativa", "confirmadas")},
+             "anexos": [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in d["previa"]["anexos"]]}
+
+    def dois(corpo):
+        largada, respostas = threading.Barrier(2), []
+
+        def dispara():
+            largada.wait()
+            respostas.append(cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo))
+        ts = [threading.Thread(target=dispara) for _ in range(2)]
+        [t.start() for t in ts]; [t.join() for t in ts]
+        return sorted(r.status_code for r in respostas)
+    assert dois({**corpo, "anexos": [{**a, "sha256": "0" * 64} for a in corpo["anexos"]]}) == [422, 422]
+    assert falso.enviados == [] and _estado(pid)[0]["envio_reservado_em"] is None
+    assert dois(corpo) == [200, 409]
+    assert len(falso.enviados) == 1 and _estado(pid)[1] == 1
 
 
 def test_falha_antes_do_email_destrava_e_a_segunda_tentativa_vai(api, monkeypatch):
@@ -276,7 +391,7 @@ def test_envio_de_nota_em_andamento_responde_409(api):
         c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now'), envio_reservado_por=? WHERE id=?",
                   (_admin(c)["id"], pid))
     c.close()
-    vistos = [{"nome": a["nome"], "tamanho": a["tamanho"]}
+    vistos = [{k: a[k] for k in ("nome", "tamanho", "sha256")}
               for a in cl.get(f"/api/notas/envio/{pid}").json()["previa"]["anexos"]]
     r = cl.post(f"/api/notas/envio/{pid}/enviar",
                 json={**{k: corpo[k] for k in ("para", "copia", "assunto", "corpo", "justificativa", "confirmadas")},
@@ -349,7 +464,7 @@ def test_envio_incerto_no_graph_segura_a_reserva(api, monkeypatch):
                                                                                      corpo["para"])))
     r = cl.post("/api/protocolos/envio", json=corpo)
     assert r.status_code == 500 and "Não deu para confirmar se o e-mail saiu" in r.json()["detail"], r.text
-    assert "depois de 15 minutos" in r.json()["detail"]
+    assert "Daqui a 15 minutos, libere o envio se ele não saiu" in r.json()["detail"]
     p, envios = _estado(pid)
     assert p["envio_reservado_em"] is not None and p["situacao"] == "assinado" and envios == 0
     monkeypatch.setattr(correio, "cliente", CorreioFalso())
@@ -1003,3 +1118,68 @@ def test_montar_com_a_data_da_carta_pela_api(api):
     r = cl.post(f"/api/protocolos/{pid}/montar", json={"data": "2026-08-31"})
     assert r.status_code == 422 and "antes de 01/09/2026" in r.json()["detail"]
     assert cl.post(f"/api/protocolos/{pid}/montar", json={"data": "2026-09-05"}).status_code == 200
+
+
+# --- a lista dos envios da obra (velocidade, 26/12/2026) --------------------------------------------------------------
+
+def _medicao_da_obra(cid, numero, tipo, competencia="2026-09", estado="nota_emitida"):
+    c = db.get_conn()
+    mid = c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                    "VALUES (?,?,?,?,?,100001)", (cid, numero, tipo, competencia, estado)).lastrowid
+    c.commit(); c.close()
+    return mid
+
+
+def _envio_da(cl, cid, mid, oficio):
+    r = cl.post(f"/api/contratos/{cid}/protocolos",
+                json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": oficio})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_lista_dos_envios_confere_cada_um_uma_vez_so_e_igual_ao_detalhe(api, monkeypatch):
+    """`protocolo.listar` ja' traz cada envio conferido, e a rota conferia todos de novo: metade do pedido."""
+    cl, cid, mid = api
+    montado = _envio_da(cl, cid, mid, "301")
+    assert cl.post(f"/api/protocolos/{montado}/montar", json={"corpo": "Segue a nota."}).status_code == 200
+    rascunho = _envio_da(cl, cid, _medicao_da_obra(cid, 24, "execucao", "2026-10"), "302")
+    conferidos, detalhe = [], protocolo.detalhe
+    monkeypatch.setattr(protocolo, "detalhe", lambda conn, pid, *a: conferidos.append(pid) or detalhe(conn, pid, *a))
+    lista = cl.get(f"/api/contratos/{cid}/protocolos").json()["protocolos"]
+    assert conferidos == [rascunho, montado]                       # uma vez cada um, do mais novo ao mais antigo
+    assert lista == [cl.get(f"/api/protocolos/{pid}").json() for pid in (rascunho, montado)]
+    assert lista[0]["corpo_padrao"] and lista[0]["corpo_carta"] is None             # sem texto gravado, o padrao
+    assert lista[1]["corpo_carta"] == "Segue a nota." and "corpo_padrao" not in lista[1]
+
+
+def test_envios_de_uma_medicao_sao_os_dela_e_os_da_outra_metade(api, monkeypatch):
+    cl, cid, mid = api
+    reajuste = _medicao_da_obra(cid, 23, "reajuste")
+    # mesmo numero em outra competencia nao e' metade desta (`medicoes.outra_metade`)
+    outro_mes = _medicao_da_obra(cid, 23, "reajuste", "2026-08")
+    seguinte = _medicao_da_obra(cid, 24, "execucao", "2026-10")
+    sem_envio = _medicao_da_obra(cid, 25, "execucao", "2026-11")
+    da_execucao, do_reajuste, do_outro_mes, da_seguinte = (
+        _envio_da(cl, cid, m, str(n)) for n, m in enumerate((mid, reajuste, outro_mes, seguinte), start=301))
+    descartado = _envio_da(cl, cid, mid, "305")
+    assert cl.post(f"/api/protocolos/{descartado}/descartar", json={"motivo": "errado"}).status_code == 200
+    base = f"/api/contratos/{cid}/protocolos"
+    todos = cl.get(base).json()
+    assert [p["id"] for p in todos["protocolos"]] == [da_seguinte, do_outro_mes, do_reajuste, da_execucao]
+
+    def da(medicao):
+        r = cl.get(base, params={"medicao": medicao})
+        assert r.status_code == 200, r.text
+        # o recorte so' tira envios: o que fica e o resto da resposta sao os mesmos da lista inteira
+        assert {**r.json(), "protocolos": None} == {**todos, "protocolos": None}
+        assert [p for p in todos["protocolos"] if p in r.json()["protocolos"]] == r.json()["protocolos"]
+        return [p["id"] for p in r.json()["protocolos"]]
+    assert da(mid) == da(reajuste) == [do_reajuste, da_execucao]
+    assert da(outro_mes) == [do_outro_mes] and da(seguinte) == [da_seguinte]
+    assert da(sem_envio) == da(999_999) == []
+    assert cl.get(base, params={"medicao": 0}).status_code == 422
+    # so' os da medicao sao conferidos: e' o que a pagina dela deixa de esperar
+    conferidos, detalhe = [], protocolo.detalhe
+    monkeypatch.setattr(protocolo, "detalhe", lambda conn, pid, *a: conferidos.append(pid) or detalhe(conn, pid, *a))
+    da(seguinte)
+    assert conferidos == [da_seguinte]

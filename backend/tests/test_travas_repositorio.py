@@ -3,13 +3,18 @@
   2. `.githooks/commit-msg` recusa assunto fora de `tipo: descricao` sem acento; commit de merge passa.
   3. `.claude/hooks/barrar-instalacao` barra `npm ci`, `npm install` e `pip install` dentro de worktree.
   4. `.claude/settings.json` nao tem regra `ask` e mantem a `deny` de force push (docs/adr/0014).
+  5. O pacote que `backend/app` importa consta no `pyproject.toml`, a unica lista do servidor que o GitHub le para avisar
+     de falha de seguranca (o `requirements.lock` ele nao le).
 Os ganchos rodam de verdade (git e sh; o .ps1 roda onde houver pwsh, como na CI do Ubuntu)."""
+import ast
 import json
 import os
 import re
 import shutil
 import signal
 import subprocess
+import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -344,3 +349,24 @@ def test_o_settings_versionado_recusa_force_push(ferramenta):
     cfg = json.loads((RAIZ / ".claude" / "settings.json").read_text(encoding="utf-8"))
     esperadas = {f"{ferramenta}(git push {forma})" for forma in ("*--force*", "-f *", "* -f", "* -f *", "* +*")}
     assert esperadas <= set(cfg["permissions"].get("deny", []))
+
+
+# --- 5. pacotes importados constam no pyproject ----------------------------------------------------
+
+NOME_DO_PACOTE = {"PIL": "pillow", "argon2": "argon2-cffi", "fontTools": "fonttools", "fpdf": "fpdf2", "yaml": "pyyaml"}
+VEM_COM_OUTRO = {"starlette", "pydantic",       # do fastapi, que diz a faixa deles
+                 "defusedxml"}                  # do fpdf2
+
+
+def test_pacote_importado_pelo_app_consta_no_pyproject():
+    importados = set()
+    for arq in APP.rglob("*.py"):
+        for no in ast.walk(ast.parse(arq.read_text(encoding="utf-8"))):
+            if isinstance(no, ast.Import):
+                importados |= {a.name.split(".")[0] for a in no.names}
+            elif isinstance(no, ast.ImportFrom) and no.level == 0:
+                importados.add(no.module.split(".")[0])
+    projeto = tomllib.loads((RAIZ / "backend" / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    declarados = {re.match(r"[A-Za-z0-9._-]+", d)[0].lower() for d in projeto["dependencies"]}
+    faltam = {NOME_DO_PACOTE.get(i, i) for i in importados - set(sys.stdlib_module_names) - VEM_COM_OUTRO - {"app"}} - declarados
+    assert faltam == set()

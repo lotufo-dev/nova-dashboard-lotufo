@@ -12,12 +12,14 @@ export type NotaDaMedicao = { nota_id: number; numero: string; serie: string | n
 export type MedicaoBase = {
   id: number; numero: number; tipo: string; competencia: string; estado: string;
   valor_protocolado_centavos: number | null; valor_atestado_centavos: number | null;
+  /** O aprovado que vale em toda tela e soma: no reajuste que o espelho descontou, o descontado, com o sinal (`medicoes.SQL_APROVADO`). */
+  aprovado_com_sinal_centavos?: number | null;
   atestado_em: string | null; recebida_em: string | null; nota_emitida_em?: string | null;
   encerrada_por_zero?: boolean;
   final?: number; final_em?: string | null; protocolos: MarcoProtocolo[]; notas?: NotaDaMedicao[];
   // B-02 (10/10/2026): da auditoria, texto pronto do servidor; #290: a linha do boletim traz o id do PDF
   // #627: a assinatura com o PDF assinado traz o id dele
-  edicoes_valor?: { data: string; texto: string; boletim_id?: number; assinatura_id?: number; detalhe?: string }[];
+  edicoes_valor?: { data: string; texto: string; boletim_id?: number; assinatura_id?: number; carta_descartada_id?: number; detalhe?: string }[];
   siga_registrado_em?: string | null;                  // issue #328: quando o link do SIGA do envio por fora foi gravado
   planilha_siga?: { data: string; numero: string | null } | null;   // issue #283: nº do SIGA da planilha/carta
 };
@@ -31,9 +33,25 @@ export type ProtocoloResumo = { id: number; etapa_rotulo: string; numero_oficio:
   medicoes: { id: number; titulo: string }[]; pendencias: { codigo: string; mensagem: string }[];
   siga?: { registrado_em: string | null } | null };
 
+/** O comeco do que a medicao mede, como no servidor (`medicoes.inicio_do_periodo`): o periodo quebrado comeca antes do mes da
+ *  competencia, e vale o que vem primeiro. */
+export function inicioDoPeriodo(m: { competencia: string; periodo_inicio?: string | null }): string {
+  const mes = `${m.competencia}-01`, dia = m.periodo_inicio?.slice(0, 10);
+  return dia && dia < mes ? dia : mes;
+}
+
 // Encerramentos por excecao: nem o atestado muda mais neles (espelha a guarda de medicoes.definir_valor).
 export const EXCECOES = ["cancelada", "desistida"];
 export const FINAIS = ["recebida", "cancelada", "desistida"];
+// Ate' cinco centavos por medicao, no valor cheio, e' arredondamento do orgao e conta como igual (GLOSSARY, "Diferença";
+// espelha fechamento.TOLERANCIA_DO_PEDIDO_CENTAVOS).
+export const TOLERANCIA_DO_PEDIDO_CENTAVOS = 5;
+/** O aprovado menos o solicitado de UMA medicao, zero no arredondamento do orgao; sem um dos dois, nao ha' diferenca. */
+export function diferencaDoAprovado(m: Pick<MedicaoBase, "valor_protocolado_centavos" | "valor_atestado_centavos">): number | null {
+  if (m.valor_protocolado_centavos === null || m.valor_atestado_centavos === null) return null;
+  const d = m.valor_atestado_centavos - m.valor_protocolado_centavos;
+  return Math.abs(d) <= TOLERANCIA_DO_PEDIDO_CENTAVOS ? 0 : d;
+}
 // Estados em que a medicao nasceu no espelho (bloco 2): o valor vem da regra da obra, nao se edita a mao.
 export const DO_ESPELHO = ["espelho_gerado", "espelho_enviado"];
 // Issue #281: da planilha/carta ao boletim o pedido so' muda por revisao da planilha (espelha
@@ -109,9 +127,16 @@ export function antesDoProtocolo(estado: string): boolean {
   return ["prevista", "espelho_gerado", "espelho_enviado", "nota_emitida"].includes(estado);
 }
 
+const PROTOCOLADAS = ["protocolada", "nf_emitida", "recebida"];
+
+/** A nota ainda vai ao orgao: a medicao nao foi protocolada nem encerrada. */
+export function notaAindaVai(estado: string): boolean {
+  return ![...PROTOCOLADAS, "cancelada", "desistida"].includes(estado);
+}
+
 /** Depois do protocolo o valor e' o protocolado (congelado no protocolo); antes, o valor da medicao. */
 export function rotuloDoValor(estado: string): string {
-  return ["protocolada", "nf_emitida", "recebida"].includes(estado) ? "protocolado" : "valor da medição";
+  return PROTOCOLADAS.includes(estado) ? "protocolado" : "valor da medição";
 }
 
 /** Notas que divergem do espelho e ainda nao foram justificadas: o campo, o do espelho e o da nota. */
@@ -136,7 +161,7 @@ export function protocolosDa<P extends ProtocoloResumo>(protocolos: P[], medicao
 }
 
 /** `detalhe`: a observacao digitada no registro, na linha de baixo do evento (#1079) */
-export type Evento = { data: string; texto: string; href?: string; detalhe?: string };
+export type Evento = { data: string; texto: string; href?: string; detalhe?: string; rotulo?: string };
 
 /** Linha do tempo da medicao, do mais antigo ao mais novo, com quem fez quando a API diz. */
 export function eventosDaMedicao(m: MedicaoBase, espelhos: EspelhoResumo[], protocolos: ProtocoloResumo[]): Evento[] {
@@ -171,6 +196,7 @@ export function eventosDaMedicao(m: MedicaoBase, espelhos: EspelhoResumo[], prot
   for (const e of m.edicoes_valor ?? []) {
     out.push(e.boletim_id ? { data: e.data, texto: e.texto, href: `/api/medicoes/${m.id}/boletins/${e.boletim_id}` }
       : e.assinatura_id ? { data: e.data, texto: e.texto, href: `/api/medicoes/${m.id}/assinados/${e.assinatura_id}` }
+      : e.carta_descartada_id ? { data: e.data, texto: e.texto, href: `/api/protocolos/${e.carta_descartada_id}/assinado`, rotulo: "Ver a carta" }
       : { data: e.data, texto: e.texto, ...(e.detalhe ? { detalhe: e.detalhe } : {}) });
   }
   return out.sort((a, b) => a.data.localeCompare(b.data));
@@ -233,3 +259,13 @@ function competencia(aaaamm: string): string {
   const m = aaaamm.match(/^(\d{4})-(\d{2})/);
   return m ? `${m[2]}/${m[1]}` : aaaamm;
 }
+
+/** O aprovado que a tela mostra e soma. O gravado (`valor_atestado_centavos`) fica para corrigi-lo e para aceitar a diferenca. */
+export const aprovadoDe = (m: Pick<MedicaoBase, "valor_atestado_centavos" | "aprovado_com_sinal_centavos">) => m.aprovado_com_sinal_centavos ?? m.valor_atestado_centavos;
+
+/** O reajuste de pedido negativo desconta na nota da medicao (#589): nao recebe boletim (o servidor tambem recusa), porque o
+ *  aprovado nao tem sinal e o desconto viraria cobranca. */
+export const descontaNaNota = (m: { tipo: string; valor_protocolado_centavos: number | null }) => m.tipo === "reajuste" && (m.valor_protocolado_centavos ?? 0) < 0;
+/** O pedido foi positivo e o orgao aprovou negativo: o servidor recusa com a mesma frase. */
+export const APROVADO_NEGATIVO = "Reajuste aprovado com valor negativo não vira boletim, porque é descontado na nota da medição. "
+  + "Gere o espelho com a medição e o reajuste juntos, digitando o reajuste com o sinal de menos.";

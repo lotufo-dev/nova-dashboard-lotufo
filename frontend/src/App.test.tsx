@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { ApiErro, avisarSessaoExpirada } from "./api";
@@ -6,6 +6,10 @@ import { emAberto, fechamento } from "./financeiroTeste";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
+
+// o sino, a faixa e a conta esperam os dados da tela: com a maquina cheia passa do 1 s que a biblioteca espera
+configure({ asyncUtilTimeout: 15_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 // as permissoes que /api/auth/eu informa para cada perfil (backend/app/permissoes.py); desde a #829 os tres tem
 // `ver_siga`; desde a #908 so' o administrador tem `ver_licitacoes`
@@ -357,7 +361,7 @@ describe("App: instalação não autorizada", () => {
       return { status: "ok", banco: "ok", instalacao, instalacao_motivo: instalacao === "nao-autorizada" ? "ausente" : null };
     }
     if (caminho === "/api/auth/eu") {
-      if (!logado) throw new Error("sem sessão");
+      if (!logado) throw new ApiErro(401, "sem sessão");
       return eu("admin");
     }
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
@@ -419,7 +423,7 @@ describe("App: instalação não autorizada", () => {
       window.history.replaceState(null, "", "/inicio");
       render(<App />);
       await screen.findByRole("heading", { level: 1, name: "Início" });
-      expect(api).toHaveBeenCalledWith("/api/health");
+      await waitFor(() => expect(api).toHaveBeenCalledWith("/api/health"));
       expect(screen.queryByText(FAIXA)).toBeNull();
       expect(document.querySelector(".k-faixa-instalacao")).toBeNull();
       cleanup(); api.mockReset();
@@ -464,7 +468,7 @@ describe("App: a moldura em toda rota logada", () => {
     expect(screen.queryByRole("navigation", { name: "Navegação principal" })).toBeNull();
     expect(screen.getByRole("link", { name: "Pular para o conteúdo" })).toBeTruthy();
     // o topo do kit: o sino (quem envia) e o avatar
-    expect(screen.getByRole("button", { name: "Sem notificações" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Sem notificações" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Engenharia de Exemplo, Engenharia: abrir o menu da conta/ })).toBeTruthy();
   });
 
@@ -1086,10 +1090,69 @@ describe("App: a janela Sessão expirada", () => {
   });
 
   it("na tela Entrar (sem sessão), o aviso não abre janela nenhuma", async () => {
-    servir(() => { throw new Error("sem sessão"); });
+    servir(() => { throw new ApiErro(401, "sem sessão"); });
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Entrar" });
     act(() => { avisarSessaoExpirada(); });
     expect(janelas()).toHaveLength(0);
+  });
+});
+
+// a abertura com a rede ou o servidor fora: so' o 401 diz que nao ha' sessao, e so' ele leva a' tela Entrar
+describe("App: a pergunta de quem está logado sem resposta", () => {
+  let resposta: () => unknown = () => null;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    window.history.replaceState(null, "", "/obras");
+    servir(caminho => (caminho === "/api/auth/eu" ? resposta() : []));
+  });
+  afterEach(() => { cleanup(); api.mockReset(); vi.useRealTimers(); window.history.replaceState(null, "", "/"); });
+  const passar = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const recusar = (status: number, mensagem: string) => () => { throw new ApiErro(status, mensagem); };
+  const perguntas = () => api.mock.calls.filter(c => c[0] === "/api/auth/eu").length;
+
+  it.each([["a rede caiu", 0, "Sem conexão com o servidor."], ["o servidor falhou", 500, "Servidor indisponível — tente novamente em instantes."]])(
+    "%s: diz o motivo sem pedir a senha, e Tentar novamente abre a tela com a sessão que já valia", async (_, status, motivo) => {
+      resposta = recusar(status, motivo);
+      render(<App />);
+      await passar();
+      expect(screen.getByRole("alert").textContent).toContain(motivo);
+      expect(screen.queryByLabelText("Senha")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+      await passar();
+      expect(screen.getByRole("alert").textContent).toContain(motivo);
+      expect(perguntas()).toBe(2);
+      resposta = () => eu("diretoria");
+      fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+      await passar();
+      expect(menu()).toBeTruthy();
+      expect(window.location.pathname).toBe("/obras");
+    });
+
+  it("tenta sozinha a cada 5 s, e para quando a tela abre", async () => {
+    resposta = recusar(0, "Sem conexão com o servidor.");
+    render(<App />);
+    await passar();                                  // a falha na tela: daqui contam os 5 s
+    await passar(4_999);
+    expect(perguntas()).toBe(1);
+    await passar(1);
+    expect(perguntas()).toBe(2);
+    await passar(5_000);
+    expect(perguntas()).toBe(3);
+    resposta = () => eu("diretoria");
+    await passar(5_000);
+    expect(menu()).toBeTruthy();
+    await passar(20_000);
+    expect(perguntas()).toBe(4);
+  });
+
+  it("a sessão acabou enquanto o servidor estava fora: aí sim, a tela Entrar", async () => {
+    resposta = recusar(0, "Sem conexão com o servidor.");
+    render(<App />);
+    await passar();
+    resposta = recusar(401, "Sessão inválida ou expirada");
+    await passar(5_000);
+    expect(screen.getByLabelText("Senha")).toBeTruthy();
+    expect(screen.queryByText("Sem conexão com o servidor.")).toBeNull();
   });
 });

@@ -63,7 +63,8 @@ export const ASSUNTO_DO_TIPO: Readonly<Record<string, Exclude<Assunto, "outros">
   capa_acumulado_divergente: "medicoes",
   espelho_desatualizado: "medicoes", espelho_nao_conferido: "medicoes",
   nota_divergente: "medicoes", nota_acima_da_medicao: "medicoes", notas_pagas_nao_cobrem: "medicoes",
-  recebida_notas_nao_cobrem: "medicoes", nota_ausente_rm: "medicoes", nota_cancelada_rm: "medicoes",
+  pagamento_antes_da_nota: "medicoes", recebida_notas_nao_cobrem: "medicoes", nota_fora_da_medicao: "medicoes",
+  nota_ausente_rm: "medicoes", nota_cancelada_rm: "medicoes",
   // o processo do SIGA: o parado, o monitor sem leitura e a medicao cujo processo foi arquivado ou juntado (#881)
   siga_parado: "siga", siga_sem_leitura: "siga", siga_protocolo_novo: "siga",
 };
@@ -86,7 +87,8 @@ export const ACAO_DO_TIPO: Readonly<Record<string, string>> = {
   capa_acumulado_divergente: "Conferir a capa",
   espelho_desatualizado: "Gerar o espelho de novo", espelho_nao_conferido: "Conferir o espelho",
   nota_divergente: "Conferir a nota", nota_acima_da_medicao: "Conferir a nota", notas_pagas_nao_cobrem: "Conferir as notas",
-  recebida_notas_nao_cobrem: "Conferir as notas", nota_ausente_rm: "Conferir no RM", nota_cancelada_rm: "Conferir no RM",
+  pagamento_antes_da_nota: "Conferir no RM", recebida_notas_nao_cobrem: "Conferir as notas", nota_fora_da_medicao: "Conferir a nota",
+  nota_ausente_rm: "Conferir no RM", nota_cancelada_rm: "Conferir no RM",
   siga_parado: "Cobrar o andamento", siga_sem_leitura: "Ver o monitor do SIGA", siga_protocolo_novo: "Vincular o protocolo",
 };
 
@@ -208,24 +210,38 @@ export function daAgenda(avisos: Aviso[], hoje?: string): Aviso[] {
 
 /** As secoes na ordem da tela: vencido = o mais antigo primeiro; a vencer = o mais proximo primeiro. */
 export function porSecao(avisos: Aviso[], hoje?: string): { id: Secao; rotulo: string; itens: Aviso[] }[] {
-  const ordem = (x: Aviso, y: Aviso) => (diasAteOAviso(x, hoje) ?? 0) - (diasAteOAviso(y, hoje) ?? 0)
+  const ordem = (x: Aviso, y: Aviso) => corridos(x, hoje) - corridos(y, hoje)
     || (x.data ?? "").localeCompare(y.data ?? "");
   return SECOES.map(s => ({ ...s, itens: avisos.filter(a => secaoDoAviso(a, hoje) === s.id).sort(ordem) }));
 }
 
+// O aviso do processo parado no SIGA traz dias UTEIS, os da tela SIGA (#840); os outros, corridos
+const EM_DIAS_UTEIS = new Set(["siga_parado"]);
+
+/** Os dias de calendario ate' o aviso, para por na ordem: o que conta dias uteis vai pela data do fato. */
+function corridos(a: Aviso, hoje?: string): number {
+  return diasAteOAviso(EM_DIAS_UTEIS.has(a.tipo) && a.data ? { ...a, dias: null } : a, hoje) ?? 0;
+}
+
+/** Os dias do aviso como o selo os escreve, com a unidade deles ("há 13 dias úteis"); "" sem data. */
+export function diasDoAviso(a: Aviso): string {
+  const d = diasAteOAviso(a);
+  return d === null ? "" : diasPorExtenso(d, EM_DIAS_UTEIS.has(a.tipo));
+}
+
 /** Os dias com sinal, por extenso, como o selo os escreve: "há 3 dias" no que passou, "hoje", "em 5 dias". */
-export function diasPorExtenso(d: number): string {
-  const n = Math.abs(d), txt = `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia" : "dias"}`;
+export function diasPorExtenso(d: number, uteis = false): string {
+  const n = Math.abs(d), txt = `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia" : "dias"}${uteis ? n === 1 ? " útil" : " úteis" : ""}`;
   return d < 0 ? `há ${txt}` : d === 0 ? "hoje" : `em ${txt}`;
 }
 
 // ---- Vencidos por obra (#805): o vencido deixa de ser lista corrida; a decisao da #656 (todos, sem limite de idade) fica ----
 
 /** Uma obra (ou uma empresa, no aviso sem obra) com os vencidos dela: `itens` do mais antigo ao mais novo,
- *  `assuntos` na ordem das abas (o resumo da linha) e `maisAntigo` em dias, positivo. */
+ *  `assuntos` na ordem das abas (o resumo da linha), `maisAntigo` em dias corridos, positivo, e `antigo`, o selo dele. */
 export type GrupoVencido = {
   chave: string; nome: string; contratoId: number | null; entidadeId: number | null;
-  assuntos: Assunto[]; itens: Aviso[]; maisAntigo: number;
+  assuntos: Assunto[]; itens: Aviso[]; maisAntigo: number; antigo: string;
 };
 
 /** Os vencidos agrupados pela obra (`contrato_id`); o aviso sem obra, pela empresa (`entidade_id`); o resto, num
@@ -238,9 +254,9 @@ export function vencidosPorObra(avisos: Aviso[], hoje?: string): GrupoVencido[] 
     const chave = a.contrato_id !== null ? `obra-${a.contrato_id}` : a.entidade_id != null ? `empresa-${a.entidade_id}` : "sem-obra";
     const g = grupos.get(chave) ?? { chave, contratoId: a.contrato_id, entidadeId: a.contrato_id === null ? a.entidade_id ?? null : null,
       nome: a.contrato_id !== null ? a.obra ?? `Obra ${a.contrato_id}` : a.entidade_id != null ? a.entidade ?? `Empresa ${a.entidade_id}` : "Sem obra",
-      assuntos: [], itens: [], maisAntigo: 0 };
+      assuntos: [], itens: [], maisAntigo: 0, antigo: diasDoAviso(a) };
     g.itens.push(a);
-    g.maisAntigo = Math.max(g.maisAntigo, -(diasAteOAviso(a, hoje) ?? 0));
+    g.maisAntigo = Math.max(g.maisAntigo, -corridos(a, hoje));
     grupos.set(chave, g);
   }
   for (const g of grupos.values()) {

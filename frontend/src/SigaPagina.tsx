@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiErro, LIMITE_SIGA, mensagemDeErro } from "./api";
+import { guardandoOFoco } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { nomeDaObra, type ObraLista } from "./listaObras";
-import { AnuncioCarga, Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada } from "./pecasKit";
+import { ConfirmarOutroProcesso, outrosProcessos, rotuloDaMedicao, semProcessoAntes } from "./medicaoComOutroProcesso";
+import { lembrar, useRelendo } from "./memoria";
+import { AnuncioCarga, Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada, TentarNovamente, Trava } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import {
   buscaDosFiltros, CATEGORIAS, codigoDoLink, diasUteis, ehNumeroDeProcesso, filtrosDaBusca, filtrosDoPainel, guardarBuscaDaLista, jaAcompanhado, naoLidoPorExtenso, naSituacao,
-  passaNosFiltros, previaDoNome, roboAtivo, ROTULO_ENCERRADO_KIT, situacaoDoBotao, textoDoAviso, tituloDoEvento,
+  passaNosFiltros, previaDoNome, roboAtivo, ROTULO_ENCERRADO_KIT, semRodada, situacaoDoBotao, textoDoAviso, tituloDoEvento,
   unidadesDe, type Categoria, type FiltrosSiga, type MedicaoDaObraSiga, type PainelSiga, type ProcessoSiga, type Robo, type SituacaoFiltro,
 } from "./siga";
 import { buscaDaOrdem, CabecaOrdenavel, ordemDaBusca, ordenarPor, useDeslize, type Chave, type OrdemColuna } from "./ordenacao";
-import { fmtData, fmtHora, fmtMesAno, hojeLocal, diaLocal } from "./tempo";
+import { fmtData, fmtHora, hojeLocal, diaLocal } from "./tempo";
 import "./ta-siga.css";
 
 // A tela SIGA no kit (04/12/2026, prototipo aprovado siga/final-kit): "onde esta' cada processo e qual esta' parado ha'
@@ -184,7 +187,9 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
   const [link, setLink] = useState("");
   const [categoria, setCategoria] = useState<Categoria | "">("");
   const [obra, setObra] = useState<Escolha>(undefined);
-  const [medicao, setMedicao] = useState("");
+  const [medicao, trocarMedicao] = useState("");
+  const [confirma, setConfirma] = useState(false);
+  const setMedicao = (v: string) => { trocarMedicao(v); setConfirma(false); };
   const [complemento, setComplemento] = useState("");
   const [obras, setObras] = useState<ObraLista[] | null>(null);
   const [obrasErro, setObrasErro] = useState(false);
@@ -217,7 +222,9 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
   const obraEscolhida = typeof obra === "number" ? obras?.find(o => o.id === obra) ?? null : null;
   const medicoesDaObra = medicoes && medicoes.obra === obra ? medicoes.lista : null;
   const semMedicao = categoria === "medicoes" && medicoesDaObra !== null && medicoesDaObra.length === 0;
-  const tituloMedicao = medicoesDaObra?.find(m => String(m.id) === medicao)?.titulo ?? null;
+  const escolhida = categoria === "medicoes" ? medicoesDaObra?.find(m => String(m.id) === medicao) ?? null : null;
+  const tituloMedicao = escolhida?.titulo ?? null;
+  const pedeConfirmacao = outrosProcessos(escolhida) !== null;
   const previa = previaDoNome(categoria, obraEscolhida ? nomeDaObra(obraEscolhida) : null, tituloMedicao, complemento);
 
   const falta: string[] = [];
@@ -226,6 +233,7 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
   if (categoria && categoria !== "outros" && typeof obra !== "number") falta.push("a obra");
   if (categoria === "outros" && obra === undefined) falta.push("a obra (ou Sem obra)");
   if (categoria === "medicoes" && !semMedicao && !medicao) falta.push("a medição");
+  if (pedeConfirmacao && !confirma) falta.push("a confirmação da medição");
   if (categoria === "outros" && obra === null && !complemento.trim()) falta.push("o complemento");
   const desligado = falta.length > 0 || gravando || existente !== null || semMedicao;
 
@@ -271,7 +279,7 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
   const topo = erroTopo;
 
   return (
-    <Janela titulo="Acompanhar processo" largura="media" formulario aoFechar={() => { if (!gravando) aoFechar(); }}
+    <Janela titulo="Acompanhar processo" largura="media" formulario presa={gravando} aoFechar={aoFechar}
       texto="Cole o link enviado pelo órgão. O processo é incluído na lista e lido automaticamente em seguida."
       pe={<>
         <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar} disabled={gravando}>Cancelar</button>
@@ -281,7 +289,7 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
           {gravando ? <><Girador />Acompanhando…</> : "Acompanhar"}
         </button>
       </>}>
-      <fieldset className="k-form__trava" disabled={gravando}>
+      <Trava fechada={gravando}>
         {topo && (
           <Aviso tom="ruim" titulo={topo.texto} papel="alert">
             {topo.id !== null && <button type="button" className="k-link" onClick={() => aoAbrirExistente(topo.id as number)}>Abrir o processo</button>}
@@ -365,12 +373,13 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
             <div className="k-campo__controle">
               <select id="sg-j-med" className="k-campo__entrada" value={medicao} onChange={ev => setMedicao(ev.target.value)}>
                 <option value="">Escolha a medição em aberto</option>
-                {medicoesDaObra.map(m => <option key={m.id} value={m.id}>{m.titulo}{m.competencia ? ` · ${fmtMesAno(m.competencia)}` : ""}</option>)}
+                {semProcessoAntes(medicoesDaObra).map(m => <option key={m.id} value={m.id}>{rotuloDaMedicao(m)}</option>)}
               </select>
               <IconeKit nome="baixo" className="k-campo__icone" />
             </div>
           </div>
         ))}
+        {pedeConfirmacao && escolhida && <ConfirmarOutroProcesso id="sg-j-confirma" m={escolhida} ato="Ao acompanhar" confirma={confirma} aoMudar={setConfirma} />}
         {categoria && categoria !== "medicoes" && (
           <div className={`k-campo${prefixo ? " sg-compl" : ""}`} style={prefixo ? { ["--sg-prefixo" as string]: `${prefixo.length}ch` } : undefined}>
             <label className="k-campo__rotulo" htmlFor="sg-j-compl">Complemento {complementoObrigatorio
@@ -397,7 +406,7 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
             : "A prévia do nome aparece quando a categoria e a obra estiverem escolhidas."}</p>
         </div>
         {desligado && !gravando && !existente && falta.length > 0 && <p className="k-form__nota" id="sg-falta">Para acompanhar, preencha: {juntarComE(falta)}.</p>}
-      </fieldset>
+      </Trava>
     </Janela>
   );
 }
@@ -487,11 +496,15 @@ function PainelFiltrar({ processos, filtros, visiveis, mudar, limpar }: {
 // `podeEditar`: os botoes que gravam (Acompanhar processo); o App passa `editar_cadastros` (#829). O Solicitar leitura
 // segue o `pode_atualizar` do servidor (robo configurado e quem pode pedir).
 export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Busca; ir: Ir; podeEditar?: boolean }) {
-  const [dados, setDados] = useState<PainelSiga | null>(null);
+  const [dados, setDados] = useState<PainelSiga | null>(() => {
+    const antes = lembrar<PainelSiga>("/api/siga");
+    return antes ? semRodada(antes) : null;
+  });
   const [erro, setErro] = useState("");
   const [tentando, setTentando] = useState(false);
-  const [falhaAtualizar, setFalhaAtualizar] = useState<{ hora: string; motivo: string } | null>(null);
-  const [lidaEm, setLidaEm] = useState<string | null>(null);
+  const [falhaAtualizar, setFalhaAtualizar] = useState<{ hora: string; motivo: string; lidaEm: string | null } | null>(null);
+  const lidaEm = useRef<string | null>(null);      // a ultima resposta do servidor nesta abertura; nula com a de antes na tela
+  const [bloco, vigiar] = useRelendo();
   const [texto, setTexto] = useState("");
   const [encAberto, setEncAberto] = useState(false);
   const [encMostrar, setEncMostrar] = useState(ENCERRADOS_POR_VEZ);
@@ -500,8 +513,9 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
   const [destaque, setDestaque] = useState<number | null>(null);
   const [pedidoErro, setPedidoErro] = useState("");
   const [pedindo, setPedindo] = useState(false);
-  const [concluida, setConcluida] = useState(false);
-  const comRoboAntes = useRef(false);
+  // o fim da leitura acompanhada na tela: "" quando tudo se leu, ou o que faltou
+  const [fim, setFim] = useState<string | null>(null);
+  const acompanhada = useRef<{ antes: number; hora: string | null } | null>(null);
 
   useEffect(() => { guardarBuscaDaLista(busca); }, [busca]);
   const ordem = ordemDaBusca(busca.ordem, Object.keys(CHAVES_SIGA));
@@ -510,29 +524,45 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
   const carregar = useCallback(async () => {
     try {
       const d = await api<PainelSiga>("/api/siga");
-      setDados(d); setErro(""); setFalhaAtualizar(null); setLidaEm(new Date().toISOString());
+      lidaEm.current = new Date().toISOString();
+      setDados(d); setErro(""); setFalhaAtualizar(null);
     } catch (e) {
       const motivo = mensagemDeErro(e).replace(/\.$/, "");
       setErro(motivo);
-      setFalhaAtualizar({ hora: fmtHora(new Date().toISOString()), motivo });
+      if (lidaEm.current === null) setDados(null);      // a conferencia que falhou: a lista de antes sai, para a falha aparecer
+      setFalhaAtualizar({ hora: fmtHora(new Date().toISOString()), motivo, lidaEm: lidaEm.current });
     }
   }, []);
-  useEffect(() => { void carregar(); }, [carregar]);
+  useEffect(() => {
+    if (lembrar("/api/siga")) vigiar(carregar); else void carregar();
+  }, [carregar, vigiar]);
   const comRobo = dados !== null && roboAtivo(dados.robo);
   useEffect(() => {
     const relogio = window.setInterval(() => { void carregar(); }, comRobo ? RELER_COM_ROBO_MS : RELER_A_CADA_MS);
     return () => window.clearInterval(relogio);
   }, [carregar, comRobo]);
-  // fim da leitura acompanhada na tela: o resultado fica alguns segundos como "concluída", depois no lugar da hora
+  // fim da leitura acompanhada na tela: o resultado fica alguns segundos no lugar da hora. "Concluída" so' com a rodada
+  // acompanhada terminada, sem falha, com leitura gravada e sem processo de fora
   useEffect(() => {
-    if (comRoboAntes.current && !comRobo) {
-      setConcluida(true);
-      const t = window.setTimeout(() => setConcluida(false), 10_000);
-      comRoboAntes.current = comRobo;
-      return () => window.clearTimeout(t);
+    if (!dados) return;
+    const { rodada, ultima } = dados.robo;
+    if (roboAtivo(dados.robo)) {
+      const a = acompanhada.current ?? { antes: ultima?.id ?? 0, hora: null };
+      acompanhada.current = rodada ? { antes: rodada.id - 1, hora: rodada.iniciada_em } : a;
+    } else if (acompanhada.current) {
+      const { antes, hora } = acompanhada.current;
+      acompanhada.current = null;
+      const terminou = !!ultima && ultima.id > antes, inicio = hora ?? (terminou ? ultima.iniciada_em : null);
+      const n = terminou ? ultima.nao_lidos.length : 0;
+      setFim(!terminou || ultima.falha !== null || ultima.lidos === 0 ? `A leitura ${inicio ? `das ${fmtHora(inicio)}` : "solicitada"} não foi concluída`
+        : n ? `Leitura das ${fmtHora(ultima.iniciada_em)}: ${n === 1 ? "1 processo não lido" : `${n} processos não lidos`}` : "");
     }
-    comRoboAntes.current = comRobo;
-  }, [comRobo]);
+  }, [dados]);
+  useEffect(() => {
+    if (fim === null) return;
+    const t = window.setTimeout(() => setFim(null), 10_000);
+    return () => window.clearTimeout(t);
+  }, [fim]);
   useEffect(() => {
     if (!sucesso) return;
     const t = window.setTimeout(() => setSucesso(null), 8_000);
@@ -569,17 +599,27 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
     </div>
   );
 
+  const tentarDeNovo = <TentarNovamente tentando={tentando} icone={<Icone nome="atualizar" tam={16} />}
+    aoTentar={() => { setTentando(true); void carregar().finally(() => setTentando(false)); }} />;
+  const janelaAcompanhar = janela && (
+    <AcompanharProcesso processos={processos} aoFechar={() => setJanela(false)}
+      aoAbrirExistente={id => { setJanela(false); ir({ tela: "siga-processo", id }); }}
+      aoGravar={async (id, nome) => {
+        await carregar();
+        setJanela(false); setSucesso({ id, nome }); setDestaque(id);
+        rolarAte(`tr[data-id="${id}"]`);
+      }} />
+  );
+
   if (!dados) {
     if (erro) {
       // `aviso--falha`: a marca (sem estilo) que a prova usa para separar a falha de leitura do aviso de estado
       return <>{cabeca()}<div className="k-pilha aviso--falha">
         <Aviso tom="ruim" titulo={`Não foi possível ler os processos do SIGA: ${erro}.`} papel="alert"
-          acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-busy={tentando || undefined}
-            onClick={() => { setTentando(true); void carregar().finally(() => setTentando(false)); }}>
-            {tentando ? <Girador className="k-icone--16" /> : <Icone nome="atualizar" tam={16} />}Tentar novamente</button>}>
+          acoes={tentarDeNovo}>
           Os números e a lista aparecem quando a leitura for concluída.
         </Aviso>
-      </div></>;
+      </div>{janelaAcompanhar}</>;
     }
     return <>{cabeca()}<div className="k-pilha">
       <div className="k-numeros k-numeros--soltos k-numeros--4" data-estado="carregando" aria-busy="true"><div className="k-numeros__grade">
@@ -619,8 +659,10 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
     leitura = <span className="sg-leitura sg-leitura--robo" role="status"><Girador className="k-icone--16 k-girador--marca" />Lendo o SIGA · início às {fmtHora(robo.rodada.iniciada_em)} · {robo.rodada.tipo === "automatica" ? "leitura automática" : "leitura solicitada na tela"}</span>;
   } else if (robo.estado === "na_fila" && pedidoMaisAntigo) {
     leitura = <span className="sg-leitura sg-leitura--robo" role="status"><Icone nome="relogio" tam={16} />Solicitada às {fmtHora(pedidoMaisAntigo.pedido_em)} · aguardando a leitura automática</span>;
-  } else if (dados.lido_em && !dados.atrasado && ehHoje(dados.lido_em) && (concluida || andaram > 0)) {
-    leitura = concluida
+  } else if (fim) {
+    leitura = <span className="sg-leitura sg-leitura--atrasada" role="status"><Icone nome="alerta" tam={16} />{fim}</span>;
+  } else if (dados.lido_em && !dados.atrasado && ehHoje(dados.lido_em) && (fim !== null || andaram > 0)) {
+    leitura = fim !== null
       ? <span className="sg-leitura sg-leitura--feita" role="status"><Icone nome="feito" tam={16} /><span>Leitura das {fmtHora(dados.lido_em)} concluída<br /><span className="sg-ponto"> · </span>{linkAndaram}{linkNaoLidos}</span></span>
       : <span className="sg-leitura sg-leitura--feita"><Icone nome="relogio" tam={16} /><span>Última leitura às {fmtHora(dados.lido_em)}<br /><span className="sg-ponto"> · </span>{linkAndaram}{linkNaoLidos}</span></span>;
   } else if (dados.lido_em) {
@@ -640,15 +682,6 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
   );
   const acompanhar = podeEditar && (
     <button type="button" className="k-botao k-botao--contorno" onClick={() => setJanela(true)}><IconeKit nome="somar" />Acompanhar processo</button>
-  );
-  const janelaAcompanhar = janela && (
-    <AcompanharProcesso processos={processos} aoFechar={() => setJanela(false)}
-      aoAbrirExistente={id => { setJanela(false); ir({ tela: "siga-processo", id }); }}
-      aoGravar={async (id, nome) => {
-        await carregar();
-        setJanela(false); setSucesso({ id, nome }); setDestaque(id);
-        rolarAte(`tr[data-id="${id}"]`);
-      }} />
   );
 
   // --- avisos da tela
@@ -674,10 +707,10 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
           <p className="k-aviso__texto"><strong>Os dias e setores abaixo podem estar desatualizados.</strong> Solicitar leitura faz uma nova tentativa; a falha também aparece nos avisos da Administração.</p>
         </div>
       )}
-      {falhaAtualizar && lidaEm && (
+      {falhaAtualizar?.lidaEm && (
         <Aviso tom="alerta" titulo={`Não foi possível atualizar às ${falhaAtualizar.hora}: ${falhaAtualizar.motivo}.`} papel="alert"
-          acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => void carregar()}><Icone nome="atualizar" tam={16} />Tentar novamente</button>}>
-          A lista exibida é das {fmtHora(lidaEm)}{dados.lido_em ? ` e mostra a leitura automática das ${fmtHora(dados.lido_em)}` : ""}.
+          acoes={tentarDeNovo}>
+          A lista exibida é das {fmtHora(falhaAtualizar.lidaEm)}{dados.lido_em ? ` e mostra a leitura automática das ${fmtHora(dados.lido_em)}` : ""}.
         </Aviso>
       )}
     </>
@@ -726,7 +759,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
     fora = vivos.filter(p => p.contrato_id === null && (!filtros.categoria || p.categoria === filtros.categoria)
       && passaNosFiltros(p, { ...filtros, contratantes: [], obra: null }, texto, unidades, robo)).length;
   }
-  const botaoLimpar = <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={limpar}>Limpar filtros</button>;
+  const botaoLimpar = <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>;
   const nomeCategoria = filtros.categoria ? CATEGORIAS.find(c => c.categoria === filtros.categoria)?.rotulo : undefined;
 
   let corpo: ReactNode;
@@ -740,7 +773,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
       botoes = <>{!encAberto && <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-controls="sg-enc" onClick={() => setEncAberto(true)}>Ver os encerrados ({encVis.length})</button>}{alemDaCategoria && botaoLimpar}</>;
     } else if (alemDaCategoria) {
       msg = "Nenhum processo com esses filtros.";
-      botoes = <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={limpar}>Limpar filtros</button>;
+      botoes = <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>;
     } else msg = `Nenhum processo em andamento${emCat}.`;
     corpo = (
       <tbody><tr className="k-tabela__vazia"><td colSpan={COLUNAS}>
@@ -770,7 +803,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
   return (
     <>
       {cabeca(acoes)}
-      <div className="k-pilha">
+      <div className="k-pilha" ref={bloco}>
         {avisos}
         <div className="k-numeros k-numeros--soltos k-numeros--4" role="group" aria-label="Filtrar pela situação"><div className="k-numeros__grade">
           {cartao(null, "Acompanhados", "orgao", "neutro")}

@@ -1,8 +1,9 @@
 """Leitura de contratos. Bloco 9: a escrita saiu; contrato entra pelo cadastro versionado."""
 import json
 import sqlite3
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 
 from app import (contratos, custo_obra, db, diretoria, fechamento, ficha_obra, medicoes, nome_obra, notas, paineis, prazos,
                  tempo)
@@ -21,14 +22,6 @@ def _existe(conn: sqlite3.Connection, contrato_id: int) -> None:
     """
     if conn.execute("SELECT id FROM contratos WHERE id=?", (contrato_id,)).fetchone() is None:
         raise HTTPException(404, "Contrato não encontrado")
-
-
-def _espera_medicao(c: dict, prazo: dict, competencia: str) -> bool:
-    """A obra que devia medir na competencia: ativa, sem encerramento iniciado, nao paralisada e com a execucao ja'
-    comecada ate' o fim dela (sem inicio no cadastro, conta como comecada)."""
-    inicio = c.get("execucao_inicio")
-    return (c["estado"] == "ativo" and not c.get("encerramento_iniciado_em") and not prazo["paralisada_desde"]
-            and (not inicio or inicio[:7] <= competencia))
 
 
 @router.get("")
@@ -61,6 +54,7 @@ def _listar(conn: sqlite3.Connection) -> list[dict]:
     # - `medido_mes`: o medido da ultima competencia fechada e o da anterior a ela (a referencia da variacao), o
     #   mesmo numero que o Fechamento mostra para a obra naquele mes (`fechamento.medido_do_mes_fechado`).
     do_mes = fechamento.medido_do_mes_fechado(conn, hoje)
+    regra_do_mes = fechamento.MedicaoDoMes(conn, do_mes)
     saida = []
     for c in contratos.listar(conn):
         o = orgaos[c["id"]]
@@ -83,10 +77,10 @@ def _listar(conn: sqlite3.Connection) -> list[dict]:
                                      "referencia_centavos": (do_mes["referencia_por_obra"].get(c["id"], 0)
                                                              if do_mes["referencia_competencia"] else None),
                                      # "N de M obras medidas" (tela Obras, decisao 1 de 03/12/2026): a obra tem medicao
-                                     # na competencia (`medida`) e devia ter (`esperada`: ativa, sem encerramento
-                                     # iniciado e nao paralisada); a variacao so' aparece quando todas mediram
-                                     "medida": c["id"] in do_mes["por_obra"],
-                                     "esperada": _espera_medicao(c, prazo, do_mes["competencia"])}})
+                                     # na competencia (`medida`) e devia ter (`esperada`); a variacao so' aparece quando
+                                     # todas mediram. A regra e' a da Inicio (`fechamento.MedicaoDoMes`)
+                                     "medida": regra_do_mes.medida(c["id"]),
+                                     "esperada": regra_do_mes.esperada(c)}})
     return saida
 
 
@@ -117,12 +111,23 @@ def custo(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
 
 @router.get("/{contrato_id}/cabecalho")
 def cabecalho(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
-              conn: sqlite3.Connection = Depends(conexao)):
+              conn: sqlite3.Connection = Depends(conexao), x_dash_tela: Annotated[str | None, Header()] = None):
+    """O nome, o contratante, os prazos e a situacao da obra: o que a pagina da obra, a da medicao e a Nova medicao
+    escrevem primeiro. So' leitura barata, a mesma seja qual for o numero de medicoes (`test_velocidade_leitura`): a conta
+    que percorre todas elas sai em rota propria, como o Em aberto, abaixo, para o nome nao esperar por ela.
+    A aba aberta antes dessa mudanca nao manda `X-Dash-Tela` (api.ts) e ainda procura o Em aberto aqui: para ela, ele vai."""
     _existe(conn, contrato_id)
-    # A3: faturado e a receber da obra, em valor cheio, ao lado do valor vigente.
     # #805: o contratante e a chave da pagina dele, para o caminho "Obras > contratante > obra".
-    return {**contratos.cabecalho(conn, contrato_id), **diretoria.da_obra(conn, contrato_id),
-            **diretoria.contratante_da_obra(conn, contrato_id), "em_aberto": em_aberto_da_obra(conn, contrato_id)}
+    c = {**contratos.cabecalho(conn, contrato_id), **diretoria.contratante_da_obra(conn, contrato_id)}
+    return c if x_dash_tela else {**c, "em_aberto": em_aberto_da_obra(conn, contrato_id)}
+
+
+@router.get("/{contrato_id}/em-aberto")
+def em_aberto(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
+              conn: sqlite3.Connection = Depends(conexao)):
+    """O Em aberto do alto da pagina da obra (`em_aberto_da_obra`); nulo enquanto o total nao for liberado."""
+    _existe(conn, contrato_id)
+    return em_aberto_da_obra(conn, contrato_id)
 
 
 def em_aberto_da_obra(conn: sqlite3.Connection, contrato_id: int) -> dict | None:

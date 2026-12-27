@@ -71,11 +71,11 @@ describe("listaMedicoes (#925)", () => {
   it("o botão diz o ato; o faturamento parado ganha o Anexar PDF da nota", () => {
     expect(ROTULO_DO_ATO).toEqual({
       corrigir_reenviar: "Corrigir e reenviar",
-      iniciar_medicao: "Iniciar medição", enviar_planilha: "Enviar ao órgão", registrar_boletim: "Registrar boletim",
-      gerar_espelho: "Gerar espelho", enviar_espelho: "Enviar ao faturamento", enviar_nota: "Enviar a nota",
+      iniciar_medicao: "Iniciar medição", enviar_planilha: "Enviar ao órgão", enviar_revisao: "Enviar revisão", registrar_boletim: "Registrar boletim",
+      gerar_espelho: "Gerar espelho", enviar_espelho: "Enviar ao faturamento", validar_nota: "Validar a nota", enviar_nota: "Enviar a nota",
       anexar_nota: "Anexar PDF da nota", atender_pedido: "Atender pedido",
     });
-    expect([diasUteis(0), diasUteis(1), diasUteis(12)]).toEqual(["hoje", "1 dia útil", "12 dias úteis"]);
+    expect([diasUteis(0), diasUteis(1), diasUteis(12)]).toEqual(["menos de 1 dia útil", "1 dia útil", "12 dias úteis"]);
   });
 });
 

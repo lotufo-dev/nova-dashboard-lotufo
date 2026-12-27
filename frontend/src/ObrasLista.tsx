@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { type Aviso } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
-import { IconeKit } from "./iconesKit";
+import { guardandoOFoco } from "./foco";
+import { Girador, IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { contratanteDaObra, ehDoContratante, mesesDoMedido, nomeDaObra, posicaoDe, type ObraLista } from "./listaObras";
 import { brl } from "./Medicoes";
+import { lembrar, useConferindo, useRelendo } from "./memoria";
 import { useMensagem } from "./mensagemFlutuante";
 import {
   buscaDoRecorte, casaBusca, casaFarol, casaTermina, csvDasObras, curto, emAbertoDe, estadoDe, faixaDoRanking, naSituacao,
@@ -15,7 +17,8 @@ import {
 import ObrasQdop from "./ObrasQdop";
 import { CabecaOrdenavel, useDeslize, type OrdemColuna, type Sentido } from "./ordenacao";
 import {
-  AnuncioCarga, CabecaPagina, CartaoNumero, Chip, Chips, Contador, Dica, Esqueleto, EsqueletoLinhas, Falha, MaisAcoes, Procura, Seletor, Selo, type TomSelo,
+  AnuncioCarga, CabecaPagina, CartaoNumero, Chip, Chips, Contador, Dica, Esqueleto, EsqueletoLinhas, Falha, MaisAcoes, Procura, Seletor, Selo, TentarNovamente,
+  type TomSelo,
 } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import { fmtDataPura, hojeLocal } from "./tempo";
@@ -232,24 +235,59 @@ function baixarTexto(texto: string, nome: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Exportar, em botoes ou, na tela estreita, num menu. O CSV e' montado com o que esta' na tela: fica desligado enquanto a
+ *  lista de antes e' conferida (memoria.ts), para nao sair com o valor velho, e enquanto o farol nao chega (`esperaFarol`),
+ *  para nao sair com as colunas dele vazias. O QDOP le o servidor. */
+function Exportar({ esperaFarol, aoCsv, aoQdop }: { esperaFarol: boolean; aoCsv: () => void; aoQdop: () => void }) {
+  const conferindo = useConferindo();
+  return (
+    <>
+      <div className="k-botao-lista ob-acoes-largas">
+        <button type="button" className="k-botao k-botao--contorno" disabled={conferindo && !esperaFarol} aria-busy={esperaFarol || undefined} aria-disabled={esperaFarol || undefined} onClick={aoCsv}>
+          {esperaFarol ? <><Girador />Lendo o farol…</> : <><IconeKit nome="baixar" />Exportar CSV</>}
+        </button>
+        <button type="button" className="k-botao k-botao--contorno" onClick={aoQdop}><IconeKit nome="planilha" />Exportar QDOP</button>
+      </div>
+      <span className="ob-acoes-estreitas">
+        <MaisAcoes rotulo="Exportar" soIcone itens={[
+          { rotulo: "Exportar CSV", aoEscolher: aoCsv, desligado: esperaFarol || conferindo, motivo: esperaFarol ? "Lendo o farol…" : conferindo ? "Conferindo…" : undefined },
+          { rotulo: "Exportar QDOP", aoEscolher: aoQdop },
+        ]} />
+      </span>
+    </>
+  );
+}
+
 /** `siga`: o perfil abre a tela SIGA (`ver_siga`, #829); sem ela, o grupo nao leva o link dos processos. */
 export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; siga?: boolean; ir: Ir }) {
-  const [lista, setLista] = useState<ObraLista[] | null | undefined>(undefined);
+  const [lista, setLista] = useState<ObraLista[] | null | undefined>(() => lembrar<ObraLista[]>("/api/contratos"));
   const [erro, setErro] = useState("");
-  const [painel, setPainel] = useState<Painel | null | undefined>(undefined);
+  const [painel, setPainel] = useState<Painel | null | undefined>(() => lembrar<Painel>("/api/diretoria"));
   const [tentativa, setTentativa] = useState(0);
+  const [tentando, setTentando] = useState(false);
   const [reajAberto, setReajAberto] = useState(false);
   const [qdop, setQdop] = useState(false);
+  const [bloco, vigiar] = useRelendo();
   const mensagem = useMensagem();
 
   useEffect(() => {
     let vivo = true;
-    setErro("");
-    api<ObraLista[]>("/api/contratos").then(l => { if (vivo) setLista(l); })
-      .catch(e => { if (vivo) { setLista(null); setErro(mensagemDeErro(e)); } });
-    api<Painel>("/api/diretoria").then(p => { if (vivo) setPainel(p); }).catch(() => { if (vivo) setPainel(null); });
+    const obras = () => api<ObraLista[]>("/api/contratos").then(l => { if (vivo) setLista(l); })
+      .catch(e => { if (vivo) { setLista(null); setErro(mensagemDeErro(e)); } })
+      .finally(() => { if (vivo) setTentando(false); });
+    if (lembrar("/api/contratos")) vigiar(obras); else void obras();
     return () => { vivo = false; };
-  }, [tentativa]);
+  }, [tentativa, vigiar]);
+  // o farol le a parte: o "Tentar novamente" dele nao rele a lista, que ja' esta' na tela
+  const [tentandoFarol, setTentandoFarol] = useState(false);
+  const [tentativaFarol, setTentativaFarol] = useState(0);
+  useEffect(() => {
+    let vivo = true;
+    const farol = () => api<Painel>("/api/diretoria").then(p => { if (vivo) setPainel(p); }).catch(() => { if (vivo) setPainel(null); })
+      .finally(() => { if (vivo) setTentandoFarol(false); });
+    if (lembrar("/api/diretoria")) vigiar(farol); else void farol();
+    return () => { vivo = false; };
+  }, [tentativa, tentativaFarol, vigiar]);
   useEffect(() => { document.title = "Obras · grupolotufo"; }, []);
 
   const r = recorteDaBusca(busca);
@@ -281,40 +319,39 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
   const visiveis = escopo.filter(o => casa(o));
   const filtrando = !!(r.q || (r.farol && !semFarol) || r.termina);
   const nums = numerosDe(escopo);
-  // o Em aberto e' o do contratante inteiro, qualquer situacao (a encerrada ainda pode ter nota em aberto): o mesmo
-  // numero que o Financeiro mostra no link ao lado, que recorta so' pelo contratante
-  nums.emAberto = numerosDe(todas.filter(doContratante)).emAberto;
+  // o Em aberto e' o das obras a' vista, como o da linha do contratante; o das outras (a encerrada ainda pode ter nota em
+  // aberto) vai embaixo, e os dois somados sao o do Financeiro, que recorta so' pelo contratante (tela aprovada em 03/12/2026)
+  const inteiro = numerosDe(todas.filter(doContratante));
+  if (inteiro.emAberto !== null) nums.emAberto ??= 0;
+  const foraDaVista = (inteiro.emAberto ?? 0) - (nums.emAberto ?? 0);
+  // o medido do mes e' o da carteira: a obra que mediu e ja' se encerrou esta' nele (o mesmo da Início)
+  if (r.situacao === "andamento") nums.mes = inteiro.mes;
   const nomeCt = contratanteValido ? chaves.get(contratanteValido) ?? contratanteValido : null;
   const hoje = hojeLocal();
 
+  // o farol le a parte: antes dele, a planilha sairia com a obra critica em branco, como a que esta' em dia
+  const esperaFarol = painel === undefined;
   const exportarCsv = () => {
+    if (esperaFarol) return;
     const nome = nomeDoCsv({ ...r, contratante: contratanteValido }, hoje);
-    baixarTexto(csvDasObras(ordenar(visiveis, r.ordem === "contratante" ? "contratante" : r.ordem), farois), nome);
-    mensagem({ titulo: `Baixado: ${nome}` });
+    baixarTexto(csvDasObras(ordenar(visiveis, r.ordem === "contratante" ? "contratante" : r.ordem), semFarol ? null : farois), nome);
+    mensagem(semFarol ? { titulo: `Baixado: ${nome}`, tom: "alerta", texto: "O farol não foi carregado: as colunas Farol e Aviso saíram como “não carregado”." }
+      : { titulo: `Baixado: ${nome}` });
   };
 
   const caminho = nomeCt ? [{ rotulo: "Obras", para: { tela: "obras" as const } }, { rotulo: nomeCt }] : [{ rotulo: "Obras" }];
   const cabeca = (
     <CabecaPagina titulo="Obras" caminho={caminho} ir={ir}
       apoio="Valores na participação da Lotufo. Medições e boletins ficam no valor integral."
-      acoes={lista ? (
-        <>
-          <div className="k-botao-lista ob-acoes-largas">
-            <button type="button" className="k-botao k-botao--contorno" onClick={exportarCsv}><IconeKit nome="baixar" />Exportar CSV</button>
-            <button type="button" className="k-botao k-botao--contorno" onClick={() => setQdop(true)}><IconeKit nome="planilha" />Exportar QDOP</button>
-          </div>
-          <span className="ob-acoes-estreitas">
-            <MaisAcoes rotulo="Exportar" soIcone itens={[{ rotulo: "Exportar CSV", aoEscolher: exportarCsv }, { rotulo: "Exportar QDOP", aoEscolher: () => setQdop(true) }]} />
-          </span>
-        </>
-      ) : undefined} />
+      acoes={lista ? <Exportar esperaFarol={esperaFarol} aoCsv={exportarCsv} aoQdop={() => setQdop(true)} /> : undefined} />
   );
 
   if (lista === null) {
     return (
       <div className="k-pilha k-pilha--6">
         {cabeca}
-        <div className="k-cartao"><Falha variante="corpo" titulo="Não foi possível carregar as obras." aoTentar={() => setTentativa(n => n + 1)}>{erro}</Falha></div>
+        <div className="k-cartao"><Falha variante="corpo" titulo="Não foi possível carregar as obras." tentando={tentando}
+          aoTentar={() => { setTentando(true); setTentativa(n => n + 1); }}>{erro}</Falha></div>
       </div>
     );
   }
@@ -410,6 +447,11 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
             </Link>
           </span>
           {nums.emAberto === null && <span className="k-numero__apoio">em conferência com o RM</span>}
+          {foraDaVista !== 0 && (
+            <span className="k-numero__apoio"><button type="button" className="k-link" onClick={guardandoOFoco(() => mudar({ situacao: "todas" }))}>
+              {foraDaVista > 0 ? "+ " : ""}{curto(foraDaVista)} em {r.situacao === "andamento" ? "encerradas" : "outras situações"}
+            </button></span>
+          )}
         </div>
         <div className="k-numero"><span className="k-numero__rotulo">Medido em {meses?.extenso ?? "—"}</span><span className="k-numero__valor">{celMes}</span><span className="k-numero__apoio">{apoioMes}</span></div>
         {nums.comLeitura > 0 ? (
@@ -499,7 +541,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
         <tr className="k-tabela__vazia ob-linha-inteira"><td colSpan={7}>
           <div className="k-vazio k-vazio--tabela k-vazio--filtro ob-presa">
             <p className="k-vazio__texto">{filtrando ? "Nenhuma obra com esses filtros." : "Nenhuma obra nesta situação."}</p>
-            {filtrando && <div className="k-vazio__acoes"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={limpar}><IconeKit nome="x" />Limpar filtros</button></div>}
+            {filtrando && <div className="k-vazio__acoes"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={guardandoOFoco(limpar)}><IconeKit nome="x" />Limpar filtros</button></div>}
           </div>
         </td></tr>
       </tbody>
@@ -527,7 +569,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
         <div className="k-cartao__titulos">
           <div className="k-cartao__titulo-linha">
             <h2 className="k-titulo-cartao" aria-live="polite">{conta}</h2>
-            {filtrando && <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={limpar}>Limpar filtros</button>}
+            {filtrando && <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>}
           </div>
           {r.situacao !== "andamento" && (
             <p className="k-apoio k-apoio--pequeno">Situação: {NOMES_SITUACAO[r.situacao]} · <button type="button" className="k-link" onClick={() => mudar({ situacao: "andamento" })}>voltar a Em andamento</button></p>
@@ -558,10 +600,10 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
   );
 
   return (
-    <div className="k-pilha k-pilha--6">
+    <div className="k-pilha k-pilha--6" ref={bloco}>
       {cabeca}
       {r.contratante && !contratanteValido && <div className="k-aviso k-aviso--info" role="status"><IconeKit nome="info" className="k-aviso__icone" /><p className="k-aviso__titulo">Contratante não encontrado; a lista mostra todos.</p></div>}
-      {semFarol && <div className="k-aviso k-aviso--alerta" role="alert"><IconeKit nome="alerta" className="k-aviso__icone" /><p className="k-aviso__titulo">O farol não foi carregado; Farol e Situação ficam sem os avisos.</p><div className="k-aviso__acoes"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setTentativa(n => n + 1)}>Tentar novamente</button></div></div>}
+      {semFarol && <div className="k-aviso k-aviso--alerta" role="alert"><IconeKit nome="alerta" className="k-aviso__icone" /><p className="k-aviso__titulo">O farol não foi carregado; Farol e Situação ficam sem os avisos.</p><div className="k-aviso__acoes"><TentarNovamente tentando={tentandoFarol} aoTentar={() => { setTentandoFarol(true); setTentativaFarol(n => n + 1); }} /></div></div>}
       <div className="k-pilha k-pilha--linha k-pilha--separada ob-escopo">
         <Chips rotulo="Contratante">
           <Chip rotulo="Todos" contagem={naSit.length} ligado={!contratanteValido} aoAlternar={() => mudar({ contratante: "" })} />

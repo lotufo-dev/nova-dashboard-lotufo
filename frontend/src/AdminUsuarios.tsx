@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import { api, ApiErro, comPontoFinal, mensagemDeErro } from "./api";
+import { api, ApiErro, comPontoFinal, mensagemDeErro, semResposta } from "./api";
 import {
   campoDoErroDeUsuario, diaHora, PERFIS, SENHA_MINIMA, usuariosOrdenados, type ContaMicrosoft, type Usuario,
 } from "./administracao";
@@ -7,7 +7,8 @@ import { FalhaDaAba, IconeAd, LinhasEsqueleto, RodapeTabela, SeloP, Sub, Traco, 
 import { IconeKit } from "./iconesKit";
 import { useMensagem } from "./mensagemFlutuante";
 import { rotuloPerfil } from "./navegacao";
-import { Aviso, Esqueleto, Falha, Janela, MaisAcoes, Selo, type ItemMenu } from "./pecasKit";
+import { Aviso, Esqueleto, Falha, Janela, MaisAcoes, Selo, TentarNovamente, type ItemMenu } from "./pecasKit";
+import { useMesmoPedido, usePedidoConferido } from "./pedidoConferido";
 import { fmtDataHora, fmtHora } from "./tempo";
 import type { Acesso } from "./Acessos";
 
@@ -46,8 +47,8 @@ function Perfis({ nome, escolhido, aoEscolher, curto }: { nome: string; escolhid
   );
 }
 
-const Rodape = ({ aoFechar, acao }: { aoFechar: () => void; acao: ReactNode }) => (
-  <><button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>{acao}</>
+const Rodape = ({ aoFechar, acao, gravando }: { aoFechar: () => void; acao: ReactNode; gravando: boolean }) => (
+  <><button type="button" className="k-botao k-botao--contorno" disabled={gravando} onClick={aoFechar}>Cancelar</button>{acao}</>
 );
 const BotaoGravar = ({ texto, gravando, textoGravando, onClick, perigo, desligado }: {
   texto: string; gravando: boolean; textoGravando: string; onClick: () => void; perigo?: boolean; desligado?: boolean;
@@ -67,21 +68,22 @@ function JanelaNovo({ aoFechar, aoCriar }: { aoFechar: () => void; aoCriar: (nom
   const [senha, setSenha] = useState("");
   const [gravando, setGravando] = useState(false);
   const [erro, setErro] = useState("");
+  const pedir = useMesmoPedido();
   const campo = erro ? campoDoErroDeUsuario(erro) : null;
   async function criar() {
     if (!nome.trim() || !email.trim()) { setErro("Preencha o nome e o e-mail."); return; }
     if (senha.length < SENHA_MINIMA) { setErro(`A senha inicial precisa ter pelo menos ${SENHA_MINIMA} caracteres.`); return; }
     setGravando(true); setErro("");
     try {
-      await api("/api/admin/usuarios", { method: "POST", body: JSON.stringify({ nome: nome.trim(), email: email.trim(), perfil, senha }) });
+      await pedir("/api/admin/usuarios", JSON.stringify({ nome: nome.trim(), email: email.trim(), perfil, senha }));
       aoCriar(nome.trim());
-    } catch (e) { setErro(mensagemDeErro(e)); } finally { setGravando(false); }
+    } catch (e) { setErro(semResposta(e) ? "Não deu para confirmar se a conta foi criada: a conexão caiu. Clique em Criar usuário de novo." : mensagemDeErro(e)); } finally { setGravando(false); }
   }
   const erroDe = (c: string) => (campo === c ? erro : undefined);
   return (
-    <Janela titulo="Novo usuário" largura="media" formulario aoFechar={aoFechar}
+    <Janela titulo="Novo usuário" largura="media" formulario presa={gravando} aoFechar={aoFechar}
       texto="A pessoa entra com a senha inicial e conecta a conta Microsoft em Minha conta."
-      pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar texto="Criar usuário" textoGravando="Criando…" gravando={gravando} onClick={() => void criar()} />} />}>
+      pe={<Rodape gravando={gravando} aoFechar={aoFechar} acao={<BotaoGravar texto="Criar usuário" textoGravando="Criando…" gravando={gravando} onClick={() => void criar()} />} />}>
       {[["nome", "Nome", nome, setNome, "Nome e sobrenome", "text"], ["email", "E-mail", email, setEmail, "nome@empresa.com.br", "email"]].map(([c, rotulo, v, set, ph, tipo]) => (
         <div key={c as string} className="k-campo" data-estado={erroDe(c as string) ? "erro" : undefined}>
           <label className="k-campo__rotulo" htmlFor={`${id}-${c}`}>{rotulo as string}</label>
@@ -101,11 +103,11 @@ function JanelaNovo({ aoFechar, aoCriar }: { aoFechar: () => void; aoCriar: (nom
 }
 
 function JanelaAcessos({ u, aoFechar }: { u: Usuario; aoFechar: () => void }) {
-  const { dados, erro, recarregar } = useLeitura<Acesso[]>(`/api/admin/usuarios/${u.id}/acessos`);
+  const { dados, erro, lendo, recarregar } = useLeitura<Acesso[]>(`/api/admin/usuarios/${u.id}/acessos`);
   return (
     <Janela titulo={`Últimos acessos de ${u.nome}`} largura="larga" aoFechar={aoFechar} texto="Do mais novo ao mais antigo."
       pe={<button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Fechar</button>}>
-      {erro ? <Falha variante="compacta" aoTentar={() => void recarregar()}>{erro}</Falha>
+      {erro ? <Falha variante="compacta" aoTentar={() => void recarregar()} tentando={lendo}>{erro}</Falha>
         : !dados ? <Esqueleto forma="longo" />
           : dados.length === 0 ? <p className="k-texto">Nenhum acesso registrado.</p> : (
             <div className="k-cartao__rolagem">
@@ -132,15 +134,25 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
   const id = useId();
   const [senha, setSenha] = useState("");
   const [desbloquear, setDesbloquear] = useState(true);
+  // a resposta do orgao se le com a conta de quem enviou: a janela diz quantas medicoes ficam sem leitura
+  const esperadas = useLeitura<{ medicoes: number; emails?: string[] }>(j.tipo === "desativar" ? `/api/admin/usuarios/${u.id}/respostas-esperadas` : null);
+  const semLeitura = esperadas.dados?.medicoes ?? 0;
+  const param = esperadas.dados?.emails ?? [];
   const [perfil, setPerfil] = useState(u.perfil);
   const [gravando, setGravando] = useState(false);
   const [erro, setErro] = useState("");
   // a senha ja' redefinida quando o desbloqueio (segundo pedido) falhou: o clique seguinte so' tenta o desbloqueio
   const [senhaFeita, setSenhaFeita] = useState(false);
   const bloqueada = !!u.bloqueado_ate;
-  async function gravar(fazer: () => Promise<void>, msg: string, texto?: string) {
+  const conferir = usePedidoConferido();
+  /** `ja`: a conta como o servidor a tem agora, se o ato ja' esta' nela (a resposta que se perde nao diz que nao gravou). */
+  async function gravar(fazer: () => Promise<void>, msg: string, ja: ((x: Usuario) => boolean) | null, texto?: string) {
     setGravando(true); setErro("");
-    try { await fazer(); aoFeito(msg, texto); } catch (e) { setErro(mensagemDeErro(e)); } finally { setGravando(false); }
+    try {
+      await conferir<unknown>(fazer, ja ? async () => (await api<Usuario[]>("/api/admin/usuarios")).find(x => x.id === u.id && ja(x)) : undefined, {
+        ato: j.tipo, leva: `${perfil} ${senhaFeita}`, dizer: setErro, feito: () => aoFeito(msg, texto),
+        recado: () => ({ naoDeu: `A conta de ${u.nome} não foi alterada`, se: `se a conta de ${u.nome} foi alterada` }) });
+    } catch (e) { setErro(mensagemDeErro(e)); } finally { setGravando(false); }
   }
   const put = (corpo: object) => api(`/api/admin/usuarios/${u.id}`, { method: "PUT", body: JSON.stringify(corpo) }).then(() => undefined);
   const falha = erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>;
@@ -148,8 +160,8 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
     case "senha": {
       const curta = senha.length > 0 && senha.length < SENHA_MINIMA;
       return (
-        <Janela titulo={`Redefinir senha de ${u.nome}`} largura="media" formulario aoFechar={aoFechar}
-          pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar texto={senhaFeita ? "Desbloquear" : "Redefinir senha"} textoGravando={senhaFeita ? "Desbloqueando…" : "Redefinindo…"} gravando={gravando}
+        <Janela titulo={`Redefinir senha de ${u.nome}`} largura="media" formulario presa={gravando} aoFechar={aoFechar}
+          pe={<Rodape gravando={gravando} aoFechar={aoFechar} acao={<BotaoGravar texto={senhaFeita ? "Desbloquear" : "Redefinir senha"} textoGravando={senhaFeita ? "Desbloqueando…" : "Redefinindo…"} gravando={gravando}
             desligado={!senhaFeita && senha.length < SENHA_MINIMA}
             onClick={() => void gravar(async () => {
               if (!senhaFeita) {
@@ -163,7 +175,7 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
                   throw new ApiErro(e instanceof ApiErro ? e.status : 0, `A senha foi redefinida, mas o desbloqueio falhou: ${comPontoFinal(mensagemDeErro(e))} Tente desbloquear de novo.`);
                 }
               }
-            }, bloqueada && desbloquear ? `Senha de ${u.nome} redefinida e conta desbloqueada.` : `Senha de ${u.nome} redefinida.`)} />} />}>
+            }, bloqueada && desbloquear ? `Senha de ${u.nome} redefinida e conta desbloqueada.` : `Senha de ${u.nome} redefinida.`, null)} />} />}>
           {!senhaFeita && <CampoSenha id={`${id}-senha-nova`} senha={senha} aoMudar={setSenha} erro={curta ? `A senha precisa ter pelo menos ${SENHA_MINIMA} caracteres.` : undefined} />}
           {bloqueada && (
             <label className="k-marcar"><input className="k-marcar__caixa" type="checkbox" checked={desbloquear} onChange={ev => setDesbloquear(ev.target.checked)} />
@@ -176,38 +188,43 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
     }
     case "perfil":
       return (
-        <Janela titulo={`Alterar perfil de ${u.nome}`} largura="media" formulario aoFechar={aoFechar} texto={`Hoje: ${rotuloPerfil(u.perfil)}.`}
-          pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar texto="Salvar" textoGravando="Salvando…" gravando={gravando} desligado={perfil === u.perfil}
-            onClick={() => void gravar(() => put({ perfil }), `Perfil de ${u.nome} alterado.`)} />} />}>
+        <Janela titulo={`Alterar perfil de ${u.nome}`} largura="media" formulario presa={gravando} aoFechar={aoFechar} texto={`Hoje: ${rotuloPerfil(u.perfil)}.`}
+          pe={<Rodape gravando={gravando} aoFechar={aoFechar} acao={<BotaoGravar texto="Salvar" textoGravando="Salvando…" gravando={gravando} desligado={perfil === u.perfil}
+            onClick={() => void gravar(() => put({ perfil }), `Perfil de ${u.nome} alterado.`, x => x.perfil === perfil)} />} />}>
           <Perfis nome={`${id}-perfil`} escolhido={perfil} aoEscolher={setPerfil} curto />
           {perfil === "admin" && u.perfil !== "admin" && <Aviso tom="alerta" linha>Concede acesso total ao sistema, inclusive a esta Administração.</Aviso>}
-          {erro && <Aviso tom="ruim" linha papel="alert">{`O servidor recusou: ${erro}`}</Aviso>}
+          {falha}
         </Janela>
       );
     case "desativar":
       return (
-        <Janela titulo={`Desativar ${u.nome}?`} largura="media" perigo simbolo="alerta" aoFechar={aoFechar}
-          pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar perigo texto="Desativar" textoGravando="Desativando…" gravando={gravando}
-            onClick={() => void gravar(() => put({ ativo: false }), `${u.nome} desativado.`, "A linha foi para o fim da lista.")} />} />}>
+        <Janela titulo={`Desativar ${u.nome}?`} largura="media" perigo simbolo="alerta" presa={gravando} aoFechar={aoFechar}
+          pe={<Rodape gravando={gravando} aoFechar={aoFechar} acao={<BotaoGravar perigo texto="Desativar" textoGravando="Desativando…" gravando={gravando}
+            onClick={() => void gravar(() => put({ ativo: false }), `${u.nome} desativado.`, x => !x.ativo, "A linha foi para o fim da lista.")} />} />}>
           <p className="k-texto">{`${u.nome} perde o acesso imediatamente; o histórico é mantido. É possível reativar depois pelo menu de ações.`}</p>
+          {semLeitura > 0 && <Aviso tom="alerta" papel="status">{`${semLeitura === 1 ? "1 medição aberta espera" : `${semLeitura} medições abertas esperam`} resposta a e-mail enviado por ${u.nome}. Com a conta desativada, essas respostas deixam de entrar no sistema: será preciso acompanhá-las no Outlook.`}</Aviso>}
+          {param.length > 0 && <Aviso tom="alerta" papel="status">{param.length === 1
+            ? `Este e-mail automático sai da conta de ${u.nome} e deixa de sair: ${param[0]}. Para continuar, troque antes quem envia no cadastro.`
+            : `Estes e-mails automáticos saem da conta de ${u.nome} e deixam de sair: ${param.join(", ")}. Para continuarem, troque antes quem envia no cadastro.`}</Aviso>}
+          {esperadas.erro && <Aviso tom="alerta" linha papel="status">Não foi possível conferir se há medições esperando resposta a e-mail desta pessoa nem se ela envia e-mail automático.</Aviso>}
           {falha}
         </Janela>
       );
     case "reativar":
       return (
-        <Janela titulo={`Reativar ${u.nome}?`} largura="media" aoFechar={aoFechar}
-          pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar texto="Reativar" textoGravando="Reativando…" gravando={gravando}
-            onClick={() => void gravar(() => put({ ativo: true }), `${u.nome} reativado.`)} />} />}>
+        <Janela titulo={`Reativar ${u.nome}?`} largura="media" presa={gravando} aoFechar={aoFechar}
+          pe={<Rodape gravando={gravando} aoFechar={aoFechar} acao={<BotaoGravar texto="Reativar" textoGravando="Reativando…" gravando={gravando}
+            onClick={() => void gravar(() => put({ ativo: true }), `${u.nome} reativado.`, x => !!x.ativo)} />} />}>
           <p className="k-texto">{`${u.nome} volta a entrar com o perfil ${rotuloPerfil(u.perfil)} e a senha que tinha.`}</p>
           {falha}
         </Janela>
       );
     case "desbloquear":
       return (
-        <Janela titulo={`Desbloquear ${u.nome}?`} largura="media" aoFechar={aoFechar}
-          pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar texto="Desbloquear" textoGravando="Desbloqueando…" gravando={gravando}
+        <Janela titulo={`Desbloquear ${u.nome}?`} largura="media" presa={gravando} aoFechar={aoFechar}
+          pe={<Rodape gravando={gravando} aoFechar={aoFechar} acao={<BotaoGravar texto="Desbloquear" textoGravando="Desbloqueando…" gravando={gravando}
             onClick={() => void gravar(() => api(`/api/admin/usuarios/${u.id}/desbloquear`, { method: "POST" }).then(() => undefined),
-              `${u.nome} desbloqueado às ${fmtHora(new Date().toISOString())}.`)} />} />}>
+              `${u.nome} desbloqueado às ${fmtHora(new Date().toISOString())}.`, x => !x.bloqueado_ate)} />} />}>
           <p className="k-texto">{`A conta está bloqueada até ${fmtHora(u.bloqueado_ate ?? "")} por senhas erradas. Desbloqueada, ${u.nome} volta a entrar com a senha que tem.`}</p>
           {falha}
         </Janela>
@@ -247,7 +264,7 @@ export default function AdminUsuarios({ eu, busca }: { eu: number; busca: Record
           <button type="button" className="k-botao k-botao--cheio k-botao--pequeno" disabled={!lista} onClick={() => setJanela({ tipo: "novo" })}>
             <IconeAd nome="maisSinal" />Novo usuário</button>
         </div>
-        {contas.erro && <div className="k-cartao__linha"><Aviso tom="alerta" linha acoes={<button type="button" className="k-link ad-link-botao" onClick={() => void contas.recarregar()}>Tentar novamente</button>}>Não foi possível ler as contas Microsoft.</Aviso></div>}
+        {contas.erro && <div className="k-cartao__linha"><Aviso tom="alerta" linha acoes={<TentarNovamente className="k-link ad-link-botao" aoTentar={() => void contas.recarregar()} tentando={contas.lendo} />}>Não foi possível ler as contas Microsoft.</Aviso></div>}
       </div>
       {!lista ? <LinhasEsqueleto linhas={4} colunas={6} /> : (
         <div className="ad-rolagem-usu">
@@ -270,14 +287,16 @@ export default function AdminUsuarios({ eu, busca }: { eu: number; busca: Record
                     <span className="k-pilha k-pilha--linha k-pilha--2"><Selo tom="alerta">{`Bloqueado até ${fmtHora(u.bloqueado_ate)}`}</Selo>
                       <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setJanela({ tipo: "desbloquear", u })}>Desbloquear</button></span>
                   ) : "Ativo"}</td>
-                  <td data-rotulo="Conta Microsoft">{!u.ativo || contas.erro || !contas.dados ? <Traco />
-                    : c?.conectada ? <><SeloP tom="bom">Conectada</SeloP>{c.token_em && <Sub>{`desde ${diaHora(c.token_em).replace(/ às .*/, "")}`}</Sub>}</>
+                  <td className="ad-quebra" data-rotulo="Conta Microsoft">{!u.ativo || contas.erro || !contas.dados ? <Traco />
+                    : c?.recusada_em ? <><SeloP tom="ruim">Precisa reconectar</SeloP><Sub>{`desde ${diaHora(c.recusada_em).replace(/ às .*/, "")}`}</Sub></>
+                    : c?.conectada ? <><SeloP tom="bom">Conectada</SeloP>{c.conta_de && <Sub><SeloP tom="alerta">Conta de outra pessoa</SeloP></Sub>}
+                      {c.conta && c.conta !== u.email.toLowerCase() && <Sub>{[c.conta, c.conta_de].filter(Boolean).join(" · ")}</Sub>}{c.token_em && <Sub>{`desde ${diaHora(c.token_em).replace(/ às .*/, "")}`}</Sub>}</>
                       : <SeloP tom="neutro">Não conectada</SeloP>}</td>
                   <td data-rotulo="Último acesso">{u.ultimo_acesso ? (
                     <span className="k-pilha k-pilha--1"><button type="button" className="k-link ad-link-botao" onClick={() => setJanela({ tipo: "acessos", u })}>
                       {diaHora(u.ultimo_acesso.data)}{u.ultimo_acesso.origem && <Sub>{u.ultimo_acesso.origem}</Sub>}</button></span>
                   ) : <Traco />}</td>
-                  <td className="k-tabela__acao"><span className="k-tabela__acoes"><MaisAcoes soIcone esquerda rotulo={`Ações de ${u.nome}`} itens={itens(u)} /></span></td>
+                  <td className="k-tabela__acao"><span className="k-tabela__acoes"><MaisAcoes soIcone rotulo={`Ações de ${u.nome}`} itens={itens(u)} /></span></td>
                 </tr>
               );
             })}</tbody>
@@ -285,7 +304,7 @@ export default function AdminUsuarios({ eu, busca }: { eu: number; busca: Record
         </div>
       )}
       {lista && <RodapeTabela esquerda={`${ativos.length} ${ativos.length === 1 ? "conta ativa" : "contas ativas"} · ${inativos} ${inativos === 1 ? "inativa" : "inativas"}`}
-        direita={contas.dados ? <>Contas Microsoft conectadas: <strong>{ativos.filter(u => conta.get(u.id)?.conectada).length} de {ativos.length}</strong></> : undefined} />}
+        direita={contas.dados ? <>Contas Microsoft conectadas: <strong>{ativos.filter(u => conta.get(u.id)?.conectada && !conta.get(u.id)?.recusada_em).length} de {ativos.length}</strong></> : undefined} />}
       {janela?.tipo === "novo" && <JanelaNovo aoFechar={() => setJanela(null)}
         aoCriar={nome => feito(`Usuário ${nome} criado.`, "A pessoa entra com a senha inicial e conecta a conta Microsoft em Minha conta.")} />}
       {janela?.tipo === "acessos" && <JanelaAcessos u={janela.u} aoFechar={() => setJanela(null)} />}

@@ -7,7 +7,7 @@ import datetime
 import pytest
 
 from app import db, fila_medicoes, medicoes_mes
-from tests.test_fila_medicoes import HOJE, MES, _da_lista, _medicao, _obra, cenario, conn  # noqa: F401  (fixtures)
+from tests.test_fila_medicoes import HOJE, MES, _da_lista, _medicao, _obra, _orgao, cenario, conn  # noqa: F401  (fixtures)
 
 
 def _linhas(r):
@@ -26,7 +26,7 @@ def test_mes_traz_cada_obra_etapa_por_etapa_no_valor_cheio(conn, cenario):
     a = linhas[ids["a5"]]
     assert (a["medicao"], a["medicao_ids"], a["passo"], a["com_quem"], a["acao"]) == (
         "5ª medição e reajuste", [ids["a5"], ids["a5r"]], {"numero": 3, "nome": "Espelhos"}, "lotufo", "enviar_espelho")
-    assert a["parada"] == {"dias_uteis": 10, "desde": "2026-11-04", "tom": "alerta"}
+    assert a["parada"] == {"dias_uteis": 10, "desde": "2026-11-04", "hoje": False, "tom": "alerta"}
     assert a["etapas"]["em_analise"] == {"situacao": "feito", "data": "2026-10-20"}
     assert a["etapas"]["boletim"]["situacao"] == "atual" and a["boletim_em"] == "2026-11-03"
     assert (a["pedido_centavos"], a["aprovado_centavos"], a["valor_centavos"]) == (103002, 102998, 102998)
@@ -48,6 +48,48 @@ def test_protocolado_conta_dias_corridos_do_primeiro_protocolo_sem_prazo_do_orga
     assert h["protocolo"]["em_aberto_dias"] == 8
     assert (g["parada"], g["com_quem"], g["acao"]) == (None, None, None)
     assert "atrasado" not in str(g) and "alem_do_prazo" not in str(g)
+
+
+def test_obra_que_nao_envia_a_nota_espera_o_pagamento_sem_tom_de_critico(conn, cenario):
+    """docs/adr/0023: no Pagamento, nunca critico. A obra sem o passo "Envio da nota" continua na etapa Nota, mas a vez e' do
+    orgao, como na pagina da medicao. Onde a nota ainda depende do nosso envio, o vermelho continua."""
+    ids = cenario
+    conn.execute("UPDATE medicoes SET nota_emitida_em='2026-10-13' WHERE id IN (?, ?)", (ids["p1"], ids["b12"]))
+    conn.commit()
+    linhas = _linhas(medicoes_mes.mes(conn, HOJE))
+    p, b = linhas[ids["p1"]], linhas[ids["b12"]]
+    unica = fila_medicoes.paradas(conn, HOJE)[ids["p1"]]
+    assert (unica["situacao"], unica["dias_uteis"] >= fila_medicoes.DIAS_RUIM_NA_LISTA) == ("andamento", True)
+    assert (p["etapa"], p["passo"], p["com_quem"], p["acao"]) == ("nota", {"numero": 6, "nome": "Pagamento"}, "orgao", None)
+    assert (p["parada"]["dias_uteis"], p["parada"]["desde"], p["parada"]["tom"]) == (unica["dias_uteis"], "2026-10-13", "neutro")
+    assert (b["etapa"], b["com_quem"], b["parada"]["tom"]) == ("nota", "lotufo", "ruim")
+    celula = {o["contrato_id"]: o["celulas"][-1] for g in medicoes_mes.doze_meses(conn, HOJE)["grupos"] for o in g["obras"]}
+    assert (celula[ids["p"]]["etapa"], celula[ids["p"]]["passo"], celula[ids["p"]]["situacao"]) == ("nota", "Pagamento", "andamento")
+    assert celula[ids["b"]]["situacao"] == "critico"
+
+
+def test_protocolado_de_novo_em_outro_dia_leva_so_o_numero_da_revisao(conn, cenario):
+    """A tela escreve "Rev. N": o Mes manda o numero das reapresentacoes, e nao o conjunto com as datas (que a tela
+    nao desenha e derrubava a pagina inteira). O "desde" segue o do primeiro protocolo (#914)."""
+    ids = cenario
+    conn.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem) VALUES (?, '2026-11-12', 'manual')", (ids["h4"],))
+    conn.commit()
+    assert _linhas(medicoes_mes.mes(conn, HOJE))[ids["h4"]]["protocolo"] == {
+        "desde": "2026-11-10", "em_aberto_dias": 8, "revisao": 1}
+    conn.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem) VALUES (?, '2026-11-16', 'manual')", (ids["h4"],))
+    conn.commit()
+    assert _linhas(medicoes_mes.mes(conn, HOJE))[ids["h4"]]["protocolo"]["revisao"] == 2
+
+
+def test_protocolado_de_novo_com_o_pedido_do_orgao_aberto_continua_com_a_revisao(conn, cenario, monkeypatch):
+    """O orgao devolveu a nota e o pedido segue aberto: o tempo parado conta do pedido, e a linha nao perde o "Rev. N"."""
+    ids = cenario
+    conn.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem) VALUES (?, '2026-11-12', 'manual')", (ids["h4"],))
+    conn.commit()
+    monkeypatch.setattr(medicoes_mes.fila_medicoes, "pedidos", lambda conn: {ids["h4"]: datetime.date(2026, 11, 11)})
+    x = _linhas(medicoes_mes.mes(conn, HOJE))[ids["h4"]]
+    assert (x["acao"], x["parada"]["desde"]) == ("atender_pedido", "2026-11-11")
+    assert x["protocolo"] == {"desde": "2026-11-10", "em_aberto_dias": 8, "revisao": 1}
 
 
 def test_nao_iniciada_e_obra_em_encerramento(conn, cenario):
@@ -84,6 +126,82 @@ def test_faixa_e_subtotal_do_contratante(conn, cenario):
     assert [g["contratante"] for g in r["grupos"]] == ["SINFRA", "MTPAR"]
     assert sinfra["obras"] == 10
     assert sinfra["pedido_centavos"] == sum(x["pedido_centavos"] or 0 for x in sinfra["linhas"])
+
+
+def test_obras_que_enviaram_na_lista_e_no_mes_sao_o_mesmo_numero(conn, cenario):
+    """A Inicio (que le a lista) e o Mes dizem "X de Y obras enviaram" pela mesma conta: a obra em encerramento sem
+    medicao no mes nao conta, e a nao iniciada e a que so' tem a planilha gerada nao contam como enviadas."""
+    ids = cenario
+
+    def iguais(esperado):
+        faixa = medicoes_mes.mes(conn, HOJE)["faixas"]["todos"]
+        planilhas = fila_medicoes.lista(conn, HOJE)["planilhas"]
+        assert planilhas == {"obras": faixa["obras"], "obras_enviaram": faixa["obras_enviaram"],
+                             "esperam": [{"passo": 2, "obras": 1}]}
+        assert (planilhas["obras_enviaram"], planilhas["obras"]) == esperado
+    iguais((8, 11))
+    # entrou em encerramento sem ter enviado nada: sai da conta, e ninguem passou a ter enviado
+    conn.execute("UPDATE contratos SET encerramento_iniciado_em='2026-11-01' WHERE id=?", (ids["x"],))
+    conn.commit()
+    iguais((8, 10))
+    # na virada do mes nenhuma medicao da competencia nova existe ainda: zero enviaram
+    dezembro = datetime.date(2026, 12, 4)
+    r = fila_medicoes.lista(conn, dezembro)
+    faixa = medicoes_mes.mes(conn, dezembro)["faixas"]["todos"]
+    assert r["planilhas"] == {"obras": faixa["obras"], "obras_enviaram": 0, "esperam": []} and faixa["obras_enviaram"] == 0
+
+
+def test_enviaram_mais_as_linhas_a_enviar_mais_as_que_esperam_da_o_total(conn, cenario):
+    """Inicio: "X de Y obras enviaram", as linhas a enviar embaixo e as registradas sem o passo da planilha fecham com o
+    total, e cada uma destas conta no passo que a Fila mostra: so' a MT-PAR espera o boletim; na Saude e na prefeitura falta
+    o espelho. A obra que so' comeca depois da competencia nao entra em nenhum dos tres, nem no total do alto da pagina."""
+    from app import inicio
+    ids = cenario
+
+    def confere():
+        r = fila_medicoes.lista(conn, HOJE)
+        n = r["planilhas"]
+        a_enviar = {x["contrato_id"] for g in r["grupos"] for x in g["linhas"]
+                    if x["competencia"] == MES and x["acao"] in ("iniciar_medicao", "enviar_planilha")}
+        esperam = {e["passo"]: e["obras"] for e in n["esperam"]}
+        assert n["obras_enviaram"] + len(a_enviar) + sum(esperam.values()) == n["obras"]
+        na_fila = [x["passo"]["numero"] for g in r["grupos"] for x in g["linhas"]
+                   if x["competencia"] == MES and x["acao"] in ("registrar_boletim", "gerar_espelho")]
+        assert esperam == {p: na_fila.count(p) for p in set(na_fila)}
+        return n, a_enviar, inicio.painel(conn, HOJE)["obras"]["ativas"]
+    n, a_enviar, no_alto = confere()
+    assert (n["esperam"], a_enviar) == ([{"passo": 2, "obras": 1}], {ids["d"], ids["x"]})
+    conn.execute("UPDATE contratos SET execucao_inicio='2026-11-03' WHERE id=?", (ids["d"],))   # comeca no mes seguinte
+    conn.commit()
+    depois, a_enviar, alto_depois = confere()
+    assert a_enviar == {ids["x"]}
+    assert (depois["obras"], alto_depois) == (n["obras"] - 1, no_alto - 1)
+    # com a planilha registrada, a obra volta a' lista e ao total
+    _medicao(conn, ids["d"], 1, "planilha_gerada")
+    assert confere()[1] == {ids["x"], ids["d"]}
+    # a Saude e a prefeitura nao tem o passo do boletim: registrada a planilha, falta o espelho
+    for chave, familia in (("saude", "ses"), ("municipio", "prefeitura")):
+        o = _obra(conn, f"Obra {chave}", _orgao(conn, chave, f"Órgão {chave}", familia))
+        assert o in confere()[1]                    # nao iniciada: entre as linhas a enviar
+        _medicao(conn, o, 1, "planilha_gerada", pedido=70001)
+        assert o not in confere()[1]
+    assert confere()[0]["esperam"] == [{"passo": 2, "obras": 1}, {"passo": 3, "obras": 2}]
+
+
+def test_obra_so_com_o_passo_do_pagamento_e_planilha_registrada_nao_derruba_a_fila(conn, cenario):
+    """O cadastro aceita `passos_medicao: [pagamento]`. Com a planilha registrada, a medicao dessa obra nao tem passo da vez no
+    Mes (o Pagamento encerra a fila); a leitura da Fila e a da Inicio continuam, e a obra segue no total."""
+    from app import inicio
+    ids = cenario
+    antes = fila_medicoes.lista(conn, HOJE)["planilhas"]
+    conn.execute("UPDATE contratos SET passos_medicao='[\"pagamento\"]' WHERE id=?", (ids["d"],))
+    m = _medicao(conn, ids["d"], 1, "planilha_gerada", pedido=70001)
+    linha = _linhas(medicoes_mes.mes(conn, HOJE))[m]
+    assert (linha["etapa"], linha["passo"]) == ("a_enviar", None)
+    depois = fila_medicoes.lista(conn, HOJE)["planilhas"]
+    assert (depois["obras"], depois["obras_enviaram"]) == (antes["obras"], antes["obras_enviaram"])
+    assert depois["esperam"] == [*antes["esperam"], {"passo": 6, "obras": 1}]       # so' falta o pagamento
+    assert inicio.painel(conn, HOJE)["competencia"] == MES
 
 
 def test_competencia_anterior_e_futura(conn, cenario):
@@ -202,7 +320,7 @@ def test_doze_meses_sem_atraso_com_o_inicio_do_contrato(conn, cenario):
 def test_situacao_da_celula_segue_o_criterio_10_20():
     ctx = object.__new__(medicoes_mes._Contexto)
     def celula(etapa, dias):
-        return ctx.situacao({"etapa": etapa, "parada": {"dias_uteis": dias}})
+        return ctx.situacao({"etapa": etapa, "parada": {"dias_uteis": dias, "tom": fila_medicoes.tom_na_lista(dias)}})
     assert [celula("boletim", d) for d in (None, 0, 9, 10, 19, 20)] == [
         "andamento", "andamento", "andamento", "breve", "breve", "critico"]
     assert celula("protocolado", 80) == "andamento" and celula("recebido", 80) == "recebida"

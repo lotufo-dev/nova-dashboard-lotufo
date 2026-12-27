@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, mensagemDeErro } from "./api";
-import { CartaoPleito, NovoPleito, cadeiaDoPleito, type Pleito, type Reemissao } from "./FluxoOficio";
+import { BaixarCartaEnviada, CartaoPleito, NovoPleito, cadeiaDoPleito, type Pleito, type Reemissao } from "./FluxoOficio";
 import { focarPorId } from "./foco";
+import { JanelaEnvioExterno } from "./JanelaEnvioExterno";
 import { cicloDoApostilamento, reajustePorDataBase, termosCorrigidos, type BaseDoTermo, type CicloApi,
   type InstrumentoCadastro } from "./obra";
 import { Link } from "./Link";
-import { fmtCompetencia as mesAno, fmtDataPura } from "./tempo";
+import { fmtCompetencia as mesAno, fmtDataPura, hojeLocal } from "./tempo";
 import { brl, fmtPercentualDoCadastro } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
+import { useTentativa } from "./leituraDaObra";
+import { Botao } from "./medicaoKit";
+import { useMensagem, useReleitura } from "./mensagemFlutuante";
+import { mesmoTexto, tomDaRecusa, usePedidoConferido } from "./pedidoConferido";
+import { useRascunho } from "./rascunho";
 import { partesDoEnvio, pleitoEmLinha } from "./Prazos";
-import { Aviso, CabecaCartao, Campo, Carregando, Falha, Selo, Vazio, type TomSelo } from "./pecasKit";
+import { Aviso, CabecaCartao, Campo, Carregando, Falha, Selo, Trava, Vazio, type TomSelo } from "./pecasKit";
 
 // O Reajuste da aba Prazos e reajuste da obra (bloco 7; spec §7.2), no kit (prototipo final-kit da Obra, 03/12/2026):
 // um cartao por data-base, com ancora (`#db-2023-01`): o ciclo corrente (situacao, apostilamento, resposta do orgao), os
@@ -112,9 +118,10 @@ function SituacaoDaCompetencia({ x }: { x: Competencia }) {
   );
 }
 
-/** Issue #586: o formulario da resposta do orgao ao pleito vigente do ciclo. */
-function FormResposta({ pleito, anulavel, aoGravar, aoCancelar }: { pleito: Pleito; anulavel: boolean;
-    aoGravar: () => void; aoCancelar: () => void }) {
+/** Issue #586: o formulario da resposta do orgao ao pleito vigente do ciclo. `registradas`: as que o ciclo ja' tem, para
+ *  reconhecer a que acabou de entrar. `naTela`: o formulario ainda esta' aberto. */
+function FormResposta({ contratoId, pleito, registradas, anulavel, aoGravar, aoCancelar }: { contratoId: number; pleito: Pleito;
+    registradas: RespostaOrgao[]; anulavel: boolean; aoGravar: (naTela: boolean) => void; aoCancelar: () => void }) {
   // sem escolha previa: o indeferimento fecha o ciclo e tem de ser escolhido
   const [resultado, setResultado] = useState<RespostaOrgao["resultado"] | "">("");
   const [data, setData] = useState("");
@@ -122,45 +129,61 @@ function FormResposta({ pleito, anulavel, aoGravar, aoCancelar }: { pleito: Plei
   const [texto, setTexto] = useState("");
   const [erro, setErro] = useState("");
   const [gravando, setGravando] = useState(false);
+  useRascunho(!!(resultado || data || documento.trim() || texto.trim()));
+  const avisar = useMensagem();
+  const conferir = usePedidoConferido();
   const id = `resposta-${pleito.id}`;
   async function gravar(e: React.FormEvent) {
     e.preventDefault();
+    if (gravando || !resultado) return;
+    const leva = JSON.stringify({ resultado, data, documento, texto }), oficio = pleito.numero_oficio ?? undefined;
     setGravando(true); setErro("");
     try {
-      await api(`/api/pleitos/${pleito.id}/respostas`, { method: "POST",
-        body: JSON.stringify({ resultado, data, documento, texto }) });
-      aoGravar();
+      await conferir<unknown>(() => api(`/api/pleitos/${pleito.id}/respostas`, { method: "POST", body: leva }), async () => {
+        const { linhas_do_tempo } = await api<{ linhas_do_tempo?: LinhaDoTempoApi[] }>(`/api/contratos/${contratoId}/reajuste`);
+        return linhas_do_tempo?.flatMap(t => t.respostas ?? []).find(r => r.pleito_id === pleito.id && r.resultado === resultado
+          && r.data === data && mesmoTexto(documento, r.documento) && mesmoTexto(texto, r.texto) && !registradas.some(x => x.id === r.id));
+      }, {
+        leva, formulario: true, dizer: setErro,
+        feito: (_r, naTela) => {
+          avisar(resultado === "sem_efeito" ? { titulo: "Resposta do órgão anulada.", texto: oficio }
+            : { titulo: "Resposta do órgão registrada.", texto: `${oficio ? `${oficio}: ` : ""}${RESULTADO_RESPOSTA[resultado].toLowerCase()} em ${fmtDataPura(data)}.` });
+          aoGravar(naTela);
+        },
+        recado: () => ({ naoDeu: "Não foi possível registrar a resposta do órgão", se: "se a resposta do órgão foi registrada",
+          onde: `Pleito ${pleito.numero_oficio ?? "sem número"}` }),
+      });
     } catch (er) { setErro(mensagemDeErro(er)); } finally { setGravando(false); }
   }
   return (
     <form className="k-form" onSubmit={gravar} aria-label={`Resposta do órgão ao pleito ${pleito.numero_oficio ?? "sem número"}`}>
-      {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
-      <div className="k-form__grade k-form__grade--2">
-        <Campo rotulo="Resposta" variante="lista">
-          <select id={`${id}-resultado`} value={resultado} required
-            onChange={e => setResultado(e.target.value as RespostaOrgao["resultado"])}>
-            <option value="">Escolha</option>
-            <option value="indeferido">{RESULTADO_RESPOSTA.indeferido}</option>
-            <option value="deferido_parcial">{RESULTADO_RESPOSTA.deferido_parcial}</option>
-            {anulavel && <option value="sem_efeito">{RESULTADO_RESPOSTA.sem_efeito}</option>}
-          </select>
-        </Campo>
-        <Campo rotulo="Data" variante="data">
-          <input id={`${id}-data`} type="date" value={data} onChange={e => setData(e.target.value)} required />
-        </Campo>
-        <Campo rotulo="Documento" className="k-form__largo">
-          <input id={`${id}-documento`} type="text" maxLength={300} value={documento}
-            onChange={e => setDocumento(e.target.value)} required />
-        </Campo>
-        <Campo rotulo="Texto" variante="area" className="k-form__largo">
-          <textarea id={`${id}-texto`} rows={2} maxLength={2000} value={texto} onChange={e => setTexto(e.target.value)} required />
-        </Campo>
-      </div>
+      <Trava fechada={gravando}>
+        <div className="k-form__grade k-form__grade--2">
+          <Campo rotulo="Resposta" variante="lista">
+            <select id={`${id}-resultado`} value={resultado} required
+              onChange={e => setResultado(e.target.value as RespostaOrgao["resultado"])}>
+              <option value="">Escolha</option>
+              <option value="indeferido">{RESULTADO_RESPOSTA.indeferido}</option>
+              <option value="deferido_parcial">{RESULTADO_RESPOSTA.deferido_parcial}</option>
+              {anulavel && <option value="sem_efeito">{RESULTADO_RESPOSTA.sem_efeito}</option>}
+            </select>
+          </Campo>
+          <Campo rotulo="Data" variante="data">
+            <input id={`${id}-data`} type="date" value={data} onChange={e => setData(e.target.value)} required />
+          </Campo>
+          <Campo rotulo="Documento" className="k-form__largo">
+            <input id={`${id}-documento`} type="text" maxLength={300} value={documento}
+              onChange={e => setDocumento(e.target.value)} required />
+          </Campo>
+          <Campo rotulo="Texto" variante="area" className="k-form__largo">
+            <textarea id={`${id}-texto`} rows={2} maxLength={2000} value={texto} onChange={e => setTexto(e.target.value)} required />
+          </Campo>
+        </div>
+      </Trava>
+      {erro && <Aviso tom={tomDaRecusa(erro)} linha papel="alert">{erro}</Aviso>}
       <div className="k-botao-lista">
-        <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={aoCancelar}>Cancelar</button>
-        <button type="submit" className="k-botao k-botao--cheio k-botao--pequeno" disabled={gravando} aria-busy={gravando || undefined}>
-          Registrar resposta
-        </button>
+        <Botao pequeno onClick={aoCancelar} disabled={gravando}>Cancelar</Botao>
+        <Botao type="submit" tom="cheio" pequeno ocupado={gravando} gerundio="Registrando…">Registrar resposta</Botao>
       </div>
     </form>
   );
@@ -356,7 +379,7 @@ type DesfechoPleito = { tom: TomSelo; texto: string; partes: string[] };
 function LinhaPleito({ p, desfecho, contexto }: { p: Pleito; desfecho: DesfechoPleito; contexto?: string }) {
   const apoio = [...desfecho.partes, ...cadeiaDoPleito(p)];
   return (
-    <li className="k-lista__item ob-ancora" id={`oficio-${p.id}`}>
+    <li className="k-lista__item" id={`oficio-${p.id}`}>
       <span className="k-lista__textos">
         <span className="k-lista__titulo" id={`pleito-${p.id}`}>
           {p.rotulo}{contexto ? ` (${contexto})` : ""}{p.numero_oficio ? ` · ${p.numero_oficio}` : ""}
@@ -366,7 +389,7 @@ function LinhaPleito({ p, desfecho, contexto }: { p: Pleito; desfecho: DesfechoP
           <span className="k-texto k-texto--pequeno">Enviado com ressalva: {p.envio_justificativa}</span>
         )}
       </span>
-      <span className="k-lista__acao"><Selo tom={desfecho.tom} pequeno className="ob-selo--quebra">{desfecho.texto}</Selo></span>
+      <span className="k-lista__acao"><Selo tom={desfecho.tom} pequeno className="ob-selo--quebra">{desfecho.texto}</Selo><BaixarCartaEnviada p={p} /></span>
     </li>
   );
 }
@@ -421,31 +444,55 @@ function desfechoDoPleito(p: Pleito, apostilamentos: InstrumentoCadastro[], c?: 
 // pleito que ainda se trabalha: feito no sistema, nem enviado nem descartado (o mesmo corte do CartaoPleito)
 const emAberto = (p: Pleito) => p.origem === "sistema" && p.situacao !== "enviado" && p.situacao !== "descartado";
 
-export default function Reajuste({ contratoId, podeEditar }: { contratoId: number; podeEditar: boolean }) {
-  const [dados, setDados] = useState<{ ciclos: Ciclo[]; pleitos: Pleito[]; competencias?: CompetenciaApostilada[];
-    bases_dos_termos?: BaseDoTermo[]; aditivos_de_reajuste?: InstrumentoCadastro[];
-    competencias_por_ciclo?: GrupoDoCiclo[]; linhas_do_tempo?: LinhaDoTempoApi[] } | null>(null);
+type DadosReajuste = { ciclos: Ciclo[]; pleitos: Pleito[]; competencias?: CompetenciaApostilada[];
+  bases_dos_termos?: BaseDoTermo[]; aditivos_de_reajuste?: InstrumentoCadastro[];
+  competencias_por_ciclo?: GrupoDoCiclo[]; linhas_do_tempo?: LinhaDoTempoApi[] };
+type LeituraDoReajuste = { dados: DadosReajuste | null; apostilamentos: InstrumentoCadastro[]; erro: string;
+  carregar: () => Promise<void>; tentar: () => void };
+
+/** As duas leituras do Reajuste, o calendario e os termos do cadastro, pedidas juntas. Quem as pede e' a aba, ao abrir
+ *  (ObraPrazos.tsx): saem com a dos prazos, e nao uma depois da outra, a cada ida e volta ao servidor. */
+export function useReajuste(contratoId: number): LeituraDoReajuste {
+  const [dados, setDados] = useState<DadosReajuste | null>(null);
   const [apostilamentos, setApostilamentos] = useState<InstrumentoCadastro[]>([]);
   const [erro, setErro] = useState("");
+  const naTela = useRef<number | null>(null), semNada = useRef(false);     // a obra cujo reajuste ja' foi lido; a leitura falhou sem ele
+  const { falhou, deuCerto } = useReleitura("Não foi possível atualizar o reajuste");
+  const { vez, tentar } = useTentativa();
+  const carregar = useCallback(async function carregar() {
+    const calendario = api<DadosReajuste>(`/api/contratos/${contratoId}/reajuste`);
+    const cadastro = api<{ instrumentos: InstrumentoCadastro[] }>(`/api/contratos/${contratoId}/cadastro`);
+    cadastro.catch(() => {});      // com as duas falhas, vale o motivo da primeira; a segunda nao fica solta
+    try {
+      const lido = await calendario, termos = (await cadastro).instrumentos;
+      setApostilamentos(termos.filter(i => i.tipo === "apostilamento_reajuste"));
+      setDados(lido);
+      naTela.current = contratoId;
+      deuCerto();
+    } catch (e) {
+      if (naTela.current === contratoId) falhou(e, () => void carregar()); else { semNada.current = true; setErro(mensagemDeErro(e)); }
+    }
+  }, [contratoId, falhou, deuCerto]);
+  useEffect(() => { void carregar(); }, [carregar]);
+  useEffect(() => { if (semNada.current) { semNada.current = false; setErro(""); void carregar(); } }, [vez]);
+  return { dados, apostilamentos, erro, carregar, tentar };
+}
+
+export default function Reajuste({ contratoId, podeEditar, leitura }: { contratoId: number; podeEditar: boolean; leitura: LeituraDoReajuste }) {
+  const { dados, apostilamentos, erro, carregar, tentar } = leitura;
   const [novo, setNovo] = useState<string | null>(null);            // data-base do pleito sendo criado
   // reiteracao ou reemissao sendo criada: a data-base, o pleito anterior e o que se faz com ele
   const [reemitir, setReemitir] = useState<{ dataBase: string; anterior: Pleito; reemissao: Reemissao } | null>(null);
   const [respondendo, setRespondendo] = useState<string | null>(null);   // data-base com o formulario da resposta (#586)
+  const [fora, setFora] = useState<Pleito | null>(null);            // o oficio com a janela do envio externo aberta
   // para onde o foco vai quando o formulario fecha: o botao que o abriu (cancelar) ou o pleito criado
   const [foco, setFoco] = useState<string | null>(null);
 
-  const carregar = useCallback(async () => {
-    try {
-      setDados(await api(`/api/contratos/${contratoId}/reajuste`));
-      const cad = await api<{ instrumentos: InstrumentoCadastro[] }>(`/api/contratos/${contratoId}/cadastro`);
-      setApostilamentos(cad.instrumentos.filter(i => i.tipo === "apostilamento_reajuste"));
-    } catch (e) { setErro(mensagemDeErro(e)); }
-  }, [contratoId]);
-  useEffect(() => { void carregar(); }, [carregar]);
+  const avisar = useMensagem();
   // o pleito criado so' existe depois que a lista recarrega: tenta de novo a cada leitura
   useEffect(() => { if (foco && focarPorId(foco)) setFoco(null); }, [foco, dados]);
 
-  if (erro) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler o reajuste" aoTentar={() => { setErro(""); void carregar(); }}>{erro}</Falha></section>;
+  if (erro) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler o reajuste" aoTentar={tentar}>{erro}</Falha></section>;
   if (!dados) return <section className="k-cartao"><Carregando rotulo="Carregando o reajuste…" linhas={4} /></section>;
   const grupos = dados.competencias_por_ciclo ?? [];
   if (dados.ciclos.length === 0 && dados.pleitos.length === 0 && apostilamentos.length === 0 && grupos.length === 0) {
@@ -486,7 +533,15 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
     <LinhaPleito key={p.id} p={p} desfecho={desfechoDoPleito(p, termos, ciclo)} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
   ));
   const emTrabalho = (ps: Pleito[]) => ps.filter(p => !pleitoEmLinha(p)).map(p => (
-    <CartaoPleito key={p.id} p={p} podeEditar={podeEditar} aoMudar={() => void carregar()} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
+    <div key={p.id} className="k-pilha k-pilha--2">
+      <CartaoPleito p={p} podeEditar={podeEditar} aoMudar={carregar} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
+      {/* como nos Pedidos e cartas: a carta que saiu por fora, e a que o sistema nao sabe se saiu e a pessoa achou nos Enviados */}
+      {podeEditar && p.situacao !== "descartado" && !p.reserva?.ja_saiu && (
+        <div className="k-botao-lista">
+          <Botao pequeno onClick={() => setFora(p)}>Registrar envio externo</Botao>
+        </div>
+      )}
+    </div>
   ));
   const listaDePleitos = (ps: Pleito[], ciclo?: Ciclo) => {
     const linhas = linhasDe(ps, ciclo);
@@ -629,7 +684,7 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
         return (
           // o cartao e' a data-base: o ciclo, os pleitos dele, a tabela e a linha do tempo; o aviso de reajuste cai na
           // ancora dele
-          <section className="k-cartao k-cartao--sem-recuo ob-ancora" id={`db-${db.data_base_mes}`} key={db.data_base_mes} aria-labelledby={titulo}>
+          <section className="k-cartao k-cartao--sem-recuo" id={`db-${db.data_base_mes}`} key={db.data_base_mes} aria-labelledby={titulo}>
             <header className="k-cartao__cabeca">
               <div className="k-cartao__titulos">
                 <div className="k-cartao__titulo-linha">
@@ -652,8 +707,8 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
               </div>
               {respondendo === db.data_base_mes && vigente && secaoForm(`titulo-resposta-${db.data_base_mes}`,
                 `Resposta do órgão ao pleito ${vigente.numero_oficio ?? "sem número"}`,
-                <FormResposta pleito={vigente} anulavel={!!c.resposta}
-                  aoGravar={() => { setRespondendo(null); setFoco(`db-${db.data_base_mes}`); void carregar(); }}
+                <FormResposta contratoId={contratoId} pleito={vigente} registradas={respostasDoCiclo} anulavel={!!c.resposta}
+                  aoGravar={aberto => { if (aberto) { setRespondendo(null); setFoco(`db-${db.data_base_mes}`); } void carregar(); }}
                   aoCancelar={() => { setRespondendo(null); setFoco(`responder-${db.data_base_mes}`); }} />)}
               {reemitindo && (
                 <section className="k-cartao" aria-labelledby={`titulo-reemitir-${db.data_base_mes}`}>
@@ -661,7 +716,7 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
                     titulo={`${ACAO_REEMISSAO[reemitindo.reemissao].titulo} ${reemitindo.anterior.numero_oficio ?? "sem número"}`} />
                   <NovoPleito contratoId={contratoId} tipo="reajuste" dataBase={db.data_base_mes}
                     reemite={{ id: reemitindo.anterior.id, reemissao: reemitindo.reemissao }}
-                    aoCriar={p => { setReemitir(null); setFoco(`oficio-${p.id}`); void carregar(); }}
+                    aoCriar={(p, aberto) => { if (aberto) { setReemitir(null); setFoco(`oficio-${p.id}`); } void carregar(); }}
                     aoCancelar={() => { setReemitir(null); setFoco(`reemitir-${reemitindo.reemissao}-${db.data_base_mes}`); }} />
                 </section>
               )}
@@ -669,7 +724,7 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
                 <section className="k-cartao" aria-labelledby={`titulo-novo-${db.data_base_mes}`}>
                   <CabecaCartao nivel={3} id={`titulo-novo-${db.data_base_mes}`} titulo={`Novo pleito da data-base ${mesAno(db.data_base_mes)}`} />
                   <NovoPleito contratoId={contratoId} tipo="reajuste" dataBase={db.data_base_mes}
-                    aoCriar={p => { setNovo(null); setFoco(`oficio-${p.id}`); void carregar(); }}
+                    aoCriar={(p, aberto) => { if (aberto) { setNovo(null); setFoco(`oficio-${p.id}`); } void carregar(); }}
                     aoCancelar={() => { setNovo(null); setFoco(`enviar-pleito-${db.data_base_mes}`); }} />
                 </section>
               )}
@@ -722,6 +777,8 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
           ))}
         </section>
       )}
+      {fora && <JanelaEnvioExterno p={fora} hoje={hojeLocal()} aoFechar={() => setFora(null)}
+        aoGravar={(feito, aberta) => { if (aberta) setFora(null); avisar(feito); void carregar(); }} />}
     </div>
   );
 }

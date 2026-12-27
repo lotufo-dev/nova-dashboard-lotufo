@@ -6,7 +6,8 @@ fica nos instrumentos).
 
 Aviso de garantia, como o das certidoes: atencao a 30 dias do fim, acao a 15; operacao e diretoria. Vencida
 (issue #649): o que se sabe e' que o ultimo documento registrado venceu, entao o aviso e' de natureza "ausencia" e
-vira pendencia de cadastro do admin (`avisos.pendencias_cadastro`), fora da fila de avisos. Contrato em encerramento continua avisando ate' o marco `baixa_garantia`; encerrado nao avisa.
+vira pendencia de cadastro do admin (`avisos.pendencias_cadastro`), fora da fila de avisos. Contrato em encerramento ou
+suspenso (obra paralisada) continua avisando ate' o marco `baixa_garantia`; encerrado nao avisa.
 Contrato sem data de garantia no cadastro nao avisa (nao ha' o que contar).
 
 Segundo aviso (issue #294, D10 de 20/10/2026): `garantia_aquem_execucao`, "Endosso necessario ate' dd/mm", quando a
@@ -60,12 +61,26 @@ def garantia(conn, contrato_id: int, hoje: datetime.date | None = None) -> dict 
             "situacao": "baixada" if baixada else situacao}
 
 
+def vencimentos(conn, hoje: datetime.date, ate_dias: int) -> list[dict]:
+    """[{contrato_id, entidade_id (a contratada), data}] do fim da garantia dos contratos ativos e suspensos, os mesmos de
+    `avisos`, de hoje ate' `ate_dias` a' frente, para os Vencimentos da Inicio: sai da data, e nao do aviso, que so' nasce a
+    `LIMIAR_ATENCAO` dias. A vencida fica fora: e' pendencia de cadastro (issue #649), como nos avisos."""
+    from app import contratos
+    out = []
+    for r in conn.execute("SELECT id, entidade_id FROM contratos WHERE estado IN ('ativo','suspenso') ORDER BY id").fetchall():
+        g = garantia(conn, r["id"], hoje)
+        if g and not g["baixada"] and 0 <= g["dias"] <= ate_dias:
+            out.append({"contrato_id": r["id"], "entidade_id": contratos.entidade_de(r), "data": g["vigencia_fim"][:10]})
+    return out
+
+
 def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
     """[{tipo, nivel, natureza, publico, contrato_id, dias, data, mensagem}] dos contratos ativos (inclui em
-    encerramento)."""
+    encerramento) e suspensos."""
     hoje = hoje or tempo.hoje_local()
     out = []
-    for r in conn.execute("SELECT id, encerramento_iniciado_em FROM contratos WHERE estado='ativo' ORDER BY id"):
+    for r in conn.execute("SELECT id, encerramento_iniciado_em FROM contratos WHERE estado IN ('ativo','suspenso') "
+                          "ORDER BY id"):
         cid = r["id"]
         g = garantia(conn, cid, hoje)
         if g and not g["baixada"] and g["dias"] <= LIMIAR_ATENCAO:
@@ -112,8 +127,8 @@ def avisos_cobertura(conn, hoje: datetime.date | None = None) -> list[dict]:
     hoje = hoje or tempo.hoje_local()
     out = []
     # contrato em encerramento ja' nao ganha prazo: pedir endosso para a execucao que acabou nao leva a nada
-    for r in conn.execute("SELECT id FROM contratos WHERE estado='ativo' AND encerramento_iniciado_em IS NULL "
-                          "ORDER BY id"):
+    for r in conn.execute("SELECT id FROM contratos WHERE estado IN ('ativo','suspenso') "
+                          "AND encerramento_iniciado_em IS NULL ORDER BY id"):
         cid = r["id"]
         g = garantia(conn, cid, hoje)
         exigida = cobertura_exigida(conn, cid) if g and not g["baixada"] else None

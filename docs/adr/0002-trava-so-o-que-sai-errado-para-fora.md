@@ -27,12 +27,26 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
   lido por OCR, ou sem texto, aceita o digitado, com a auditoria. Com texto legível, o tipo que o leitor leu errado se
   conserta no regex do leitor, não na tela.
 - Corrigir sem mudar nada grava como leitura automática, sem auditoria. Corrigir revoga, na mesma transação e antes da
-  conferência de repetida (`certidao.marcar_estado`), as linhas vigentes do mesmo PDF em qualquer empresa e tipo (o PDF
-  sem texto digitado no tipo errado, a natureza ou o número trocados), porque não há tela de revogar e a vigente seria
+  conferência de repetida (`certidao.marcar_estado`), a linha vigente do mesmo PDF na mesma empresa e tipo (a natureza, a
+  data ou o número trocados) ou, sem ela, as de qualquer empresa e tipo (o PDF sem texto digitado no tipo ou na empresa
+  errada; a ficha diz de onde ele saiu). O PDF que traz duas certidões tem uma corrigida sem perder a outra.
+  Quando a digitada já está gravada igual e o PDF também vale em outro lugar (o "Salvar nas duas" clicado por engano), a
+  recusa diz onde e Corrigir o tira de lá, sem mexer na que está certa.
+  Isso porque não há tela de revogar e a vigente seria
   a de maior validade; os ids revogados vão no lido da auditoria. A correção que não muda nada na linha vigente
   continua repetida (409); o digitado igual ao lido só é "sem mudança" quando não há linha vigente do mesmo PDF
   diferente dele (voltar ao lido depois de uma correção errada revoga e audita). Sem `corrigido`, o mesmo PDF de novo é recusado e a janela oferece Corrigir, também na ficha
-  digitada.
+  digitada. Vale também quando o PDF está salvo em outra empresa ou outro tipo (a foto digitada na empresa errada
+  continuaria valendo lá e iria no pacote dela): a recusa diz onde ele está, e a pessoa usa Corrigir, que o tira de lá,
+  ou "Salvar nas duas" (`nas_duas=1`), quando o PDF traz mesmo as duas certidões. A mesma certidão (empresa,
+  tipo, emissão e validade) já digitada com outro arquivo entra por "Trocar o PDF" (`trocar_pdf=1`): a recusa diz o nome
+  do arquivo salvo, e a de antes é revogada na mesma transação, com a auditoria. A que o sistema leu do próprio PDF não
+  se troca (o arquivo dela é o certo, e trocá-lo prenderia a carta já assinada que a leva): é repetida, e Corrigir só tira
+  o PDF anexado de onde ele estava por engano. A exceção é o arquivo que sumiu da pasta de dados: o mesmo PDF volta para a
+  certidão já salva, com os dados dela, e outro PDF dela entra por "Trocar o PDF". Quando a certidão entra, ou é repetida, e a que vale continua sendo outra
+  (validade maior ou emissão mais nova), a ficha diz qual é; se essa outra foi digitada, pode ser o PDF errado com a data trocada, e
+  "Trocar o PDF" revoga só ela, e a já salva fica como está. A anexada que já venceu, com a outra ainda válida, não oferece
+  a troca: a outra é a renovação. A regra de valer a de maior validade não muda.
 - A folha do DP também vai no pacote: a rota da regularidade recusa o PDF que é uma certidão (a assinatura bate e não há o cabeçalho da folha com a
   competência: a folha cita a prefeitura nas retenções) e a
   empresa escolhida que a folha não cita quando cita outra do cadastro (nome ou CNPJ). Folha que não cita empresa
@@ -68,7 +82,10 @@ confirmada não tivesse. O erro que sai para fora e não se desfaz continua send
   não guardou o que levou, o retrato se refaz pelo cadastro e a escolha se compara com ele; a revogação se data pela
   hora da auditoria ou, sem ela, pela data local, e a do mesmo dia da montagem só avisa; a exigida anexada depois tem
   aviso próprio e entra na confirmação como a que não vai, sem travar, e desmarcá-la libera); a revogada depois da montagem, nos dois
-  pacotes, fica sem caixa, "revogada: monte de novo", e pede montar de novo; a marcada que o pacote não leva pede
+  pacotes, fica "revogada: monte de novo" e pede montar de novo, sem caixa se não há outra no lugar e com a de hoje se
+  há (o PDF trocado, ou tirado da empresa errada; a correção que mantém o mesmo PDF não trava nem
+  conta como renovação, porque a carta está certa: vale a data corrigida, e a que já venceu entra na lista do que vai
+  vencido); a marcada que o pacote não leva pede
   montar de novo ou desmarcá-la; a mudada depois da prévia faz o envio recusar,
   como os anexos (#100), para a pessoa conferir de novo. A marcada sem o PDF na pasta de dados abre a prévia e trava
   o envio, com o nome dela, até anexar de novo ou desmarcar.
@@ -87,12 +104,14 @@ confirmada não tivesse. O erro que sai para fora e não se desfaz continua send
 Sobras da #950 (P28 e P37), issue #993.
 
 - **Planilha e carta ao órgão sem motivo** (P28). O envio da planilha e carta pelo sistema com pendência (peça que o
-  órgão exige faltando, carta sem assinatura detectada, anexos acima do limite) deixa de pedir a justificativa de 10
+  órgão exige faltando, carta sem assinatura detectada) deixa de pedir a justificativa de 10
   caracteres. Ao clicar em enviar com pendência, a janela de confirmação lista o que vai e o que falta; "Confirmar e
   enviar" manda o e-mail. O servidor confere que a lista confirmada (`pendencias_previa`) é a de agora, e a lista
   diferente recusa como os anexos mudados (a tela abre a prévia de novo). A auditoria (`medicao.planilha_envio`) grava
   a lista; a coluna `justificativa` fica, sem ser exigida. Os quatro envios ficam iguais: medição ao órgão,
-  complemento, espelho ao faturamento e nota ao órgão.
+  complemento, espelho ao faturamento e nota ao órgão. Anexos que somam mais de 25 MB não saem: o e-mail não os leva.
+  A Nova medição e a revisão avisam ao anexar, sem impedir o registro, e no envio o botão fica desligado, com a saída
+  (a planilha mais leve, ou o envio por fora registrado).
 - **Para e Cc do último envio** (P37). A prévia do envio parte do Para e do Cc do último e-mail que o sistema mandou
   do mesmo contrato e da mesma etapa: a planilha e carta (a primeira versão, a revisão ou o complemento, de qualquer
   medição do contrato) e cada etapa do protocolo (`protocolos.etapa`: a nota, o protocolo único, a medição assinada
@@ -100,14 +119,23 @@ Sobras da #950 (P28 e P37), issue #993.
   vale para o próximo envio. O envio registrado por fora não conta: dele não se sabe o Para.
 - **O cadastro que mudou depois do último envio** (decidido na construção). A troca de fiscal se decide pelo que foi
   enviado, não pela data `desde` (a da portaria costuma ser anterior ao cadastro): o fiscal vigente que nunca esteve
-  num envio desta etapa do contrato entra no Para, e os outros e-mails de fiscal do contrato saem do Para e do Cc; o
-  fiscal que já foi num envio segue o último envio. Os outros endereços do cadastro (protocolo do órgão, cópias,
+  num envio desta etapa do contrato entra no Para, e os outros e-mails de fiscal do contrato saem do Para e do Cc.
+  Vale o mesmo para o vigente que já foi num envio, se no último o cadastro dizia outro (o titular que volta depois do
+  substituto, o erro corrigido): quem o deixou de fora foi o sistema. Se o vigente é o mesmo do último envio, a prévia
+  segue o último envio, e o fiscal que a pessoa tirou continua fora. O fiscal que saiu do arquivo do contrato (posto na
+  obra errada, e-mail trocado por engano) sai do Para e do Cc mesmo que o último envio o tenha levado, e o vigente volta ao lugar;
+  o endereço que o cadastro sugere por outro motivo fica. Os outros endereços do cadastro (protocolo do órgão, cópias,
   extras do contrato) que nunca estiveram num envio desta etapa do contrato entram na lista, no lugar que o cadastro
   dá a eles (a cópia nova da obra no Cc). O cadastro não guarda a data de cada endereço, e disso vêm dois limites
   aceitos: o endereço do cadastro que a pessoa tira desde o primeiro envio volta a cada prévia, como antes; e o que
-  saiu do cadastro (fora o fiscal que deu lugar a outro) segue no e-mail até a pessoa tirá-lo uma vez na prévia. Por
+  saiu do cadastro (fora o fiscal) segue no e-mail até a pessoa tirá-lo uma vez na prévia. Por
   quê: a troca de fiscal e a cópia nova da obra não podem se perder atrás de um envio antigo, e o erro de mandar a
   quem saiu da obra é pior que o de repetir um endereço.
+- **O "A/C" da carta segue a mesma ideia** (decidido na construção, 26/12/2026). O que a pessoa escreve no "A/C" vale para
+  as próximas cartas do contrato até o cadastro mudar o fiscal ou o texto da obra; aí vale o do cadastro. A carta já
+  montada com o "A/C" de antes é apontada no passo e na janela de envio, sem travar. Na obra com o "A/C" escrito no
+  texto, a troca feita só na lista de fiscais não muda a carta: se ele, ou o que a pessoa escreveu, cita quem deixou de
+  ser o fiscal, o passo e a janela pedem para conferir.
 
 ## Emenda de 23/12/2026: o apostilamento que não diz o mês final vale até o próximo reajuste
 

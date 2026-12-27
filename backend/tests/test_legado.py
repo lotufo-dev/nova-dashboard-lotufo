@@ -48,7 +48,12 @@ def _semear(conn):
 def test_ensaio_relata_e_nao_grava(conn):
     a, b, c, d, e = _semear(conn)
     rel = legado.remapear(conn, 1, ensaio=True)
+    lista = rel.pop("medicoes")
     assert rel == {"nf_emitida_para_protocolada": 2, "prevista_sem_valor_cancelada": 1, "recebida_mantida": 1, "ensaio": True}
+    # o ensaio diz quais medicoes mudam, nao so' quantas
+    assert [x.split(": ", 1)[1] for x in lista] == [
+        "medição 1 de execução (2026-03) → protocolada", "medição 5 de execução (2026-05) → protocolada",
+        "medição 3 de execução (2026-05) → cancelada"]
     assert medicoes.detalhe(conn, a)["estado"] == "nf_emitida"
     assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE json_extract(depois, '$.motivo')=?", (legado.MOTIVO,)).fetchone()[0] == 0
     # a conexao continua usavel depois do rollback do ensaio
@@ -69,6 +74,21 @@ def test_remapeia_audita_e_e_idempotente(conn):
     assert auditoria.verificar_cadeia(conn)
     de_novo = legado.remapear(conn, 1, ensaio=False)
     assert (de_novo["nf_emitida_para_protocolada"], de_novo["prevista_sem_valor_cancelada"]) == (0, 0)
+
+
+def test_rodar_de_novo_diz_quando_foi_feito_e_nao_cancela_a_medicao_criada_depois(conn, tmp_path, capsys):
+    """O remapeamento e' um ato so': a prevista sem valor criada pela tela depois dele e' medicao de hoje."""
+    a, *_ = _semear(conn)
+    legado.remapear(conn, 1, ensaio=False)
+    cid = medicoes.detalhe(conn, a)["contrato_id"]
+    nova = medicoes.criar(conn, 1, {"contrato_id": cid, "numero": 9, "tipo": "execucao", "competencia": "2026-09"})
+    for ensaio in (True, False):
+        rel = legado.remapear(conn, 1, ensaio=ensaio)
+        assert rel["ja_feito_em"] and rel["prevista_sem_valor_cancelada"] == 0 and rel["medicoes"] == []
+    assert medicoes.detalhe(conn, nova)["estado"] == "prevista"
+    assert cli.main(["legado", "remapear", "--usuario", "u@l.com"]) == 0
+    saida = capsys.readouterr().out
+    assert "JÁ FEITO em " in saida and "nada foi gravado" in saida and "APLICADO" not in saida
 
 
 def test_cli_legado_remapear(tmp_path, monkeypatch, capsys):

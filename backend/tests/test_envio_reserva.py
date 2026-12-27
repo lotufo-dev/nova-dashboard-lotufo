@@ -1,6 +1,8 @@
 """Envio unico e registrado (pacote 1 da fase 4, testes de quebra de 10/10/2026): reserva atomica antes do
 e-mail, registro que insiste quando o banco esta' travado e simulador que nao sobrescreve arquivo."""
+import ast
 import json
+import pathlib
 import sqlite3
 import threading
 import time
@@ -48,6 +50,76 @@ class CorreioFalso:
 
 def sempre_travado(*a, **k):
     raise sqlite3.OperationalError("database is locked")
+
+
+def marca_final_falha(monkeypatch):
+    """O e-mail sai e fica em `envios`; a marca final, que comeca soltando a reserva, pega o banco ocupado uma vez."""
+    from app import envio_reserva
+    original, vezes = envio_reserva.liberar, []
+
+    def ocupado_uma_vez(conn, tabela, id_):
+        vezes.append(1)
+        if len(vezes) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return original(conn, tabela, id_)
+    monkeypatch.setattr(envio_reserva, "liberar", ocupado_uma_vez)
+
+
+def passar_minutos(tabela, minutos=20):
+    c = db.get_conn()
+    c.execute(f"UPDATE {tabela} SET envio_reservado_em=datetime(envio_reservado_em, ?)", (f"-{minutos} minutes",))
+    c.execute("UPDATE envios SET enviado_em=datetime(enviado_em, ?)", (f"-{minutos} minutes",))
+    c.commit()
+    c.close()
+
+
+# a recusa de quem registra o envio externo antes de passados os 15 minutos do envio pelo sistema
+CEDO_PARA_REGISTRAR = r"Envio iniciado há \d+ min por .+: aguarde até \d\d:\d\d para registrar o envio externo$"
+
+
+def concluir_o_registro(cl, tabela, id_) -> dict:
+    """O "Concluir registro" da tela, sem motivo nem declaracao. Devolve o evento `envio.concluir`, ja' conferido."""
+    pedido = {"tabela": tabela, "id": id_, "justificativa": "", "conferi_enviados": False}
+    r = cl.post("/api/envios/liberar", json=pedido)
+    assert r.status_code == 422 and r.json()["detail"].endswith("para concluir o registro"), r.text
+    assert "saindo" not in r.json()["detail"]            # a tela ja' disse que o e-mail saiu
+    passar_minutos(tabela)
+    r = cl.post("/api/envios/liberar", json=pedido)
+    assert r.status_code == 200 and "O registro do envio foi concluído" in r.json()["concluido"], r.text
+    c = db.get_conn()
+    linha = c.execute(f"SELECT envio_id, envio_reservado_em FROM {tabela} WHERE id=?", (id_,)).fetchone()
+    eventos = [r[0] for r in c.execute("SELECT depois FROM audit_log WHERE acao='envio.concluir'")]
+    enviados = c.execute("SELECT id FROM envios ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert c.execute("SELECT 1 FROM audit_log WHERE acao='envio.liberar'").fetchone() is None
+    c.close()
+    assert tuple(linha) == (enviados, None) and len(eventos) == 1
+    r = cl.post("/api/envios/liberar", json=pedido)      # o segundo clique nao conclui de novo
+    assert r.status_code == 422
+    return json.loads(eventos[0])
+
+
+def encerrar_o_envio(cl, tabela, id_) -> dict:
+    """"O e-mail consta nos Enviados: encerrar", sem motivo nem a declaracao de que ele nao consta: dois cliques juntos, um
+    so' vale. Devolve o evento `envio.encerrar`."""
+    pedido = {"tabela": tabela, "id": id_, "justificativa": "", "conferi_enviados": False, "consta_nos_enviados": True}
+    r = cl.post("/api/envios/liberar", json=pedido)
+    assert r.status_code == 422 and r.json()["detail"].endswith("para encerrar o envio"), r.text
+    passar_minutos(tabela)
+    respostas = []
+    cliques = [threading.Thread(target=lambda: respostas.append(cl.post("/api/envios/liberar", json=pedido))) for _ in "ab"]
+    for t in cliques:
+        t.start()
+    for t in cliques:
+        t.join()
+    assert sorted(r.status_code for r in respostas) == [200, 422], [r.text for r in respostas]
+    assert any("consta nos Enviados. Não envie de novo" in r.json().get("concluido", "") for r in respostas)
+    c = db.get_conn()
+    assert c.execute(f"SELECT envio_reservado_em FROM {tabela} WHERE id=?", (id_,)).fetchone()[0] is None
+    eventos = [r[0] for r in c.execute("SELECT depois FROM audit_log WHERE acao='envio.encerrar'")]
+    assert c.execute("SELECT 1 FROM audit_log WHERE acao='envio.liberar'").fetchone() is None
+    c.close()
+    assert len(eventos) == 1
+    return json.loads(eventos[0])
 
 
 def _protocolo(c, ids):
@@ -135,6 +207,54 @@ def test_liberar_manual_recusa_envio_que_pode_estar_saindo(cenario):
     assert _reserva(c, pid) == (None, None)
 
 
+@pytest.mark.parametrize("arquivo", sorted(
+    a.name for a in pathlib.Path(correio.__file__).parent.glob("*.py")
+    if "envio_reserva.reservar(" in a.read_text(encoding="utf-8")))
+def test_todo_envio_com_reserva_diz_ao_correio_qual_e_ela(arquivo):
+    """`liberar_manual` so' sabe que o e-mail esta' saindo, ou que saiu, pela reserva que o envio informa."""
+    texto = (pathlib.Path(correio.__file__).parent / arquivo).read_text(encoding="utf-8")
+    chamadas = [n for n in ast.walk(ast.parse(texto)) if isinstance(n, ast.Call)
+                and getattr(n.func, "attr", None) == "enviar_e_registrar"]
+    assert chamadas and all(any(k.arg == "reserva" for k in n.keywords) for n in chamadas)
+
+
+def test_toda_tabela_com_reserva_sabe_concluir_o_registro():
+    import importlib
+    from app import envio_reserva
+    assert set(envio_reserva._MARCAR) == set(envio_reserva.TABELAS)
+    for modulo, funcao in envio_reserva._MARCAR.values():
+        assert callable(getattr(importlib.import_module(f"app.{modulo}"), funcao))
+
+
+def test_a_saida_de_quem_achou_o_email_e_a_mesma_na_recusa_na_leitura_e_na_liberacao(cenario):
+    """O registro do envio externo so' e' oferecido onde ele existe; nos outros envios, o encerramento."""
+    from app import envio_reserva
+    c, ids = cenario
+    pid = _protocolo(c, ids)
+    assert envio_reserva.saida(c, "protocolos", pid) == envio_reserva.POR_FORA
+    for tabela in ("medicao_complemento_envios", "medicao_resposta_pedido_envios", "copia_dono_envios"):
+        assert envio_reserva.saida(c, tabela, 1) == envio_reserva.ENCERRAR
+    _reservar_ha(c, pid, ids["uid"], 20)
+    assert envio_reserva.leitura(c, "protocolos", pid)["saida"] == "por_fora"
+    recusa = envio_reserva.reservado(c, "protocolos", pid)
+    assert recusa.detalhe()["saida"] == "por_fora" and "se saiu, registre o envio externo" in str(recusa)
+    # o registro por fora de quem achou o e-mail antes dos 15 minutos: ate' quando esperar, com o mesmo codigo
+    c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now','-2 minutes') WHERE id=?", (pid,)); c.commit()
+    with pytest.raises(envio_reserva.EnvioEmAndamento, match=CEDO_PARA_REGISTRAR) as e:
+        envio_reserva.conferir_por_fora(c, "protocolos", pid)
+    assert e.value.detalhe()["codigo"] == "ENVIO_RESERVADO" and "há 2 min" in str(e.value)
+    c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now','-20 minutes') WHERE id=?", (pid,)); c.commit()
+    assert envio_reserva.conferir_por_fora(c, "protocolos", pid)["id"] == pid
+    # o que tem registro por fora nao se encerra
+    with pytest.raises(ValueError, match="registre o envio externo"):
+        envio_reserva.liberar_manual(c, ids["uid"], "protocolos", pid, "", False, consta_nos_enviados=True)
+    # o protocolo da medicao assinada nao tem registro por fora: a frase nao o promete
+    with db.mutacao(c):
+        c.execute("UPDATE protocolos SET etapa='medicao' WHERE id=?", (pid,))
+    assert envio_reserva.saida(c, "protocolos", pid) is None
+    assert str(envio_reserva.reservado(c, "protocolos", pid)).endswith("se saiu, não envie de novo.")
+
+
 def test_erro_de_reserva_vem_estruturado(cenario):
     """Gate Sol S6: a tela decide pelo codigo, nao pelo texto."""
     import datetime
@@ -149,7 +269,8 @@ def test_erro_de_reserva_vem_estruturado(cenario):
     em, livre = datetime.datetime.fromisoformat(e.reservado_em), datetime.datetime.fromisoformat(e.liberavel_a_partir_de)
     assert livre - em == datetime.timedelta(minutes=15) and em.utcoffset() == datetime.timedelta(hours=-4)
     assert e.detalhe() == {"mensagem": str(e), "codigo": "ENVIO_RESERVADO", "reservado_em": e.reservado_em,
-                           "reservado_por_nome": "Maria", "liberavel_a_partir_de": e.liberavel_a_partir_de}
+                           "reservado_por_nome": "Maria", "liberavel_a_partir_de": e.liberavel_a_partir_de,
+                           "saida": "por_fora"}
     eid = correio.registrar_envio(c, ids["uid"], "protocolo", "maria@l.com", ["x@orgao.gov.br"], [], "A", None, [])
     with db.mutacao(c):
         c.execute("UPDATE protocolos SET envio_id=?, envio_reservado_em=NULL, envio_reservado_por=NULL WHERE id=?",
@@ -285,6 +406,39 @@ def _protocolo_pronto(c, ids):
     pid = _protocolo(c, ids)
     protocolo.receber_assinado(c, ids["uid"], pid, _assinar(_montado(c, ids, pid)))
     return pid, protocolo.previa_envio(c, [pid], remetente="maria@l.com")
+
+
+def test_resposta_cortada_do_send_segura_a_trava_e_so_um_dos_dois_envios_chega_ao_graph(cenario, monkeypatch, tmp_path):
+    """Dois cliques ao mesmo tempo e um depois: a resposta cortada do /send nao solta a reserva para nenhum deles."""
+    from app import envio_reserva
+    from tests.test_correio import CORTADAS, GraphQueCorta
+    c, ids = cenario
+    pid, pv = _protocolo_pronto(c, ids)
+    monkeypatch.delenv("DASH_GRAPH_SIMULADOR", raising=False)
+    monkeypatch.setenv("DASH_GRAPH_CLIENT_ID", "cliente")
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path / "tokens"))
+    rede = GraphQueCorta("/send", CORTADAS[0]).ligar(monkeypatch)
+    erros, juntos = [], threading.Barrier(2)
+
+    def enviar(esperar=True):
+        x = db.get_conn()
+        try:
+            if esperar:
+                juntos.wait(10)
+            protocolo.enviar(x, ids["usuario"], [pid], pv["para"], pv["copia"], pv["assunto"], pv["corpo"])
+        except Exception as e:      # noqa: BLE001 - o teste confere o tipo de cada recusa
+            erros.append(type(e))
+        finally:
+            x.close()
+    fios = [threading.Thread(target=enviar) for _ in range(2)]
+    for f in fios:
+        f.start()
+    for f in fios:
+        f.join()
+    enviar(esperar=False)
+    assert sorted(e.__name__ for e in erros) == ["EnvioEmAndamento", "EnvioEmAndamento", "EnvioIncerto"]
+    assert erros[-1] is envio_reserva.EnvioEmAndamento and _reserva(c, pid)[1] == ids["uid"]
+    assert [u for _, u in rede.pedidos].count("/me/messages/R/send") == 1
 
 
 def _dev_sem_simulador(monkeypatch, liberado: bool):

@@ -13,8 +13,10 @@ proxima versao da planilha da medicao; e, na conversa do e-mail do espelho, o PD
 """
 import base64
 import datetime
+import fnmatch
 import hashlib
 import html
+import http.client
 import json
 import logging
 import os
@@ -26,19 +28,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from app import andamento_envio, arquivos, auditoria, db, falhas_envio, graph, instalacao
+from app import andamento_envio, arquivos, auditoria, db, envio_reserva, falhas_envio, graph, instalacao
 
 log = logging.getLogger("app.correio")
 
 ESCOPOS = "offline_access User.Read Mail.Send Mail.ReadWrite"
-# Sugestao de destinatarios como no Outlook (2026-09-25): pessoas com quem a conta fala e o diretorio da
-# empresa. Nenhuma das duas exige consentimento de administrador. O ENVIO continua pedindo so' ESCOPOS: quem
-# conectou antes delas envia normalmente e fica com as sugestoes do cadastro ate conectar de novo.
-ESCOPOS_DIRETORIO = "People.Read User.ReadBasic.All"
-ESCOPOS_LOGIN = f"{ESCOPOS} {ESCOPOS_DIRETORIO}"
 # Assinatura de quem envia: imagem que a pessoa sobe em Minha conta (o Graph nao le a assinatura do Outlook).
 ASSINATURA_MAX = 1024 * 1024
 ASSINATURA_CID = "assinatura-remetente"
@@ -120,11 +117,24 @@ def redirecionamento() -> str | None:
     return fonte
 
 
+# o envio de teste redirecionado (`envios` v) nao foi ao orgao: a conversa, os destinatarios e os anexos dele nao contam
+NAO_REDIRECIONADO = ("NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.acao='correio.envio' AND a.entidade='envio' "
+                     "AND a.entidade_id=CAST(v.id AS TEXT) AND json_extract(a.depois, '$.redirecionado_para') IS NOT NULL)")
+# O que serve de base para uma resposta: o e-mail que saiu novo (sem `na_conversa` na auditoria, nada vai citado) ou a
+# resposta que so' cita outro destes (com a `reserva`). A resposta sem `reserva` e' de antes desta regra e pode trazer
+# outra mensagem citada, tambem com `na_conversa: false`: o Exchange pode te-la posto, ja' com a citacao, noutra conversa.
+# Afirmativa de proposito: sem o evento na auditoria nao se sabe o que ele cita, e ele nao serve
+SO_CITA_O_SISTEMA = ("EXISTS (SELECT 1 FROM audit_log a WHERE a.acao='correio.envio' AND a.entidade='envio' "
+                     "AND a.entidade_id=CAST(v.id AS TEXT) AND (json_extract(a.depois, '$.na_conversa') IS NULL "
+                     "OR json_extract(a.depois, '$.reserva') IS NOT NULL))")
+
+
 def registrar_envio(conn, usuario_id: int, tipo: str, remetente: str, para: list[str],
                     copia: list[str], assunto: str, mensagem_id: str | None,
                     anexos: list[tuple[str, bytes]], cco: list[str] | None = None,
                     redirecionado_para: str | None = None, conversa_id: str | None = None,
-                    falha_chave: str | None = None, na_conversa: bool | None = None) -> int:
+                    falha_chave: str | None = None, na_conversa: bool | None = None,
+                    reserva: tuple[str, list[int]] | None = None, marca: dict | None = None) -> int:
     """`conversa_id` (issue #644): a conversa do e-mail no Outlook de quem enviou; e' por ela, e so' por ela, que as
     respostas sao lidas depois. Na mesma transacao (docs/adr/0029): a conta que enviou nao esta' mais recusada pela
     Microsoft, e a falha aberta do mesmo objeto (`falha_chave`) fecha."""
@@ -150,6 +160,10 @@ def registrar_envio(conn, usuario_id: int, tipo: str, remetente: str, para: list
                              "assunto": assunto, "mensagem_id": mensagem_id, "anexos": resumo,
                              # #954: pedido como resposta na conversa anterior; False = saiu como e-mail novo
                              **({"na_conversa": na_conversa} if na_conversa is not None else {}),
+                             # a reserva que este e-mail cumpriu e o que a marca final grava: se ela falhar,
+                             # `envio_reserva.liberar_manual` sabe que saiu e conclui o registro
+                             **({"reserva": {"tabela": reserva[0], "ids": list(reserva[1]), "marca": marca or {}}}
+                                if reserva else {}),
                              # teste em producao: o e-mail NAO foi aos destinatarios acima, foi so' para este endereco
                              **({"redirecionado_para": redirecionado_para} if redirecionado_para else {})})
     return eid
@@ -162,6 +176,7 @@ class EnvioNaoRegistrado(RuntimeError):
     def __init__(self, mensagem_id: str | None, assunto: str, para: list[str], envio_id: int | None = None):
         super().__init__(f"e-mail enviado e nao registrado: {assunto}")
         self.mensagem_id, self.assunto, self.para, self.envio_id = mensagem_id, assunto, para, envio_id
+        self.saida: str | None = None       # o que faz quem achar o e-mail nos Enviados (`envio_reserva.saida`)
 
 
 class EnvioIncerto(EnvioNaoRegistrado):
@@ -179,6 +194,36 @@ def depois_do_envio(assunto: str, para: list[str], envio_id: int):
     except Exception as e:
         log.critical("E-mail ENVIADO (envio %s) e nao marcado (%r): %s para %s", envio_id, e, assunto, para)
         raise EnvioNaoRegistrado(None, assunto, para, envio_id) from e
+
+
+# Quem assina o aviso do servidor de e-mail (nao entregue, atrasado, retransmitido): nao e' pessoa da empresa nem do
+# orgao. No formato do LIKE, para a leitura (`aviso_automatico`) e as consultas (`sql_aviso_automatico`) usarem a mesma lista
+REMETENTES_AUTOMATICOS = ("postmaster@%", "mailer-daemon@%", "microsoftexchange%@%")
+
+
+def aviso_automatico(remetente: str | None) -> bool:
+    de = (remetente or "").strip().lower()
+    return any(fnmatch.fnmatchcase(de, padrao.replace("%", "*")) for padrao in REMETENTES_AUTOMATICOS)
+
+
+_NAO_ENTREGUE = re.compile(r"^(?:n[aã]o entreg(?:ue|a)|undeliverable|delivery status notification \(failure\)|"
+                           r"mail delivery failed|undelivered mail returned to sender)(?!\w)", re.I)
+
+
+def assunto_de_nao_entrega(assunto: str | None) -> bool:
+    return bool(_NAO_ENTREGUE.match((assunto or "").strip()))
+
+
+def tipo_do_aviso(remetente: str | None, assunto: str | None) -> str | None:
+    """"nao_entregue" (o e-mail voltou), "aviso" (atraso, retransmissao) ou None: quem escreveu foi uma pessoa."""
+    if not aviso_automatico(remetente):
+        return None
+    return "nao_entregue" if assunto_de_nao_entrega(assunto) else "aviso"
+
+
+def sql_aviso_automatico(coluna: str) -> str:
+    """A mesma pergunta em SQL (`coluna` e' escrita no codigo, nunca vem de fora)."""
+    return "(" + " OR ".join(f"LOWER({coluna}) LIKE '{p}'" for p in REMETENTES_AUTOMATICOS) + ")"
 
 
 def contas_do_usuario(conn, email_login: str) -> set[str]:
@@ -206,9 +251,10 @@ def _http(metodo: str, url: str, corpo: bytes | None = None, headers: dict | Non
             bruto = r.read()
     except urllib.error.HTTPError as e:
         raise graph.ErroGraph(f"Graph respondeu HTTP {e.code} ao enviar o e-mail", status=e.code) from None
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise graph.ErroGraph(f"Graph inacessível ({e.__class__.__name__})") from None
-    return json.loads(bruto.decode("utf-8")) if bruto.strip() else {}
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+        # HTTPException: a resposta chegou cortada. Sem `status`, como a conexao que cai sem resposta nenhuma
+        raise graph.ConexaoCaiu(f"Graph inacessível ({e.__class__.__name__})") from None
+    return graph.json_da_resposta(bruto, "Graph") if bruto.strip() else {}
 
 
 def _enderecos(lista: list[str]) -> list[dict]:
@@ -245,6 +291,8 @@ def consulta_da_conversa(conversa_id: str | None) -> str:
 class ClienteCorreio:
     conversa_do_ultimo_envio: str | None = None
     respondeu: bool = False         # #954: o ultimo envio saiu como resposta na conversa pedida
+    # os e-mails que o sistema mandou na conversa (`envios.mensagem_id`): `responder` so' responde a um deles
+    mensagens_do_sistema: frozenset[str] = frozenset()
 
     def __init__(self, token: graph.Token, timeout: int | None = None):
         self.token = token
@@ -343,11 +391,13 @@ class ClienteCorreio:
     def responder(self, conversa_id, para, copia, assunto, corpo_html, anexos, cco=(), inline=()) -> str | None:
         """Issue #954 (P14): o e-mail sai como resposta na conversa `conversa_id`, a do envio anterior da medicao, pela
         caixa de quem clica. A conversa e' achada pela mesma consulta unica da leitura (`consulta_da_conversa`); a
-        resposta vai a' mensagem mais recente dela, com o historico citado abaixo do texto. Destinatarios, assunto e
-        texto sao os da janela, nao os da mensagem respondida. Sem a conversa na caixa de quem clica (outra pessoa
-        enviou e esta nao estava em copia), sai como e-mail novo: `respondeu` diz qual foi."""
+        resposta vai ao ultimo e-mail que o SISTEMA mandou nela (`mensagens_do_sistema`), citado abaixo do texto: e' o
+        que o orgao ja' recebeu. A conversa na caixa da pessoa tambem guarda mensagem interna (o pedido encaminhado a
+        um colega e a resposta dele), e essa nunca se cita. Destinatarios, assunto e texto sao os da janela, nao os da
+        mensagem respondida. Sem o e-mail do sistema na caixa de quem clica (outra pessoa enviou e esta nao estava em
+        copia), sai como e-mail novo: `respondeu` diz qual foi."""
         _conferir_tamanho([*anexos, *((n, d) for n, d, _ in inline)])
-        mensagens = self.mensagens_da_conversa(conversa_id)
+        mensagens = [m for m in self.mensagens_da_conversa(conversa_id) if m["id"] in self.mensagens_do_sistema]
         if not mensagens:
             return self.enviar(para, copia, assunto, corpo_html, anexos, cco=cco, inline=inline)
         alvo = max(mensagens, key=lambda x: x["recebida_em"])
@@ -407,8 +457,8 @@ class ClienteCorreio:
             self._apagar_rascunho(mid)
             raise
         # Ponto sem volta (gate Sol S2, 10/10/2026): so' o /send manda o e-mail. Recusa com 4xx e' certeza de que
-        # nada saiu; sem resposta, 5xx ou resposta ilegivel o Graph pode ter aceitado -- nao se apaga nada (a
-        # mensagem pode ja' estar em Enviados) e a reserva fica (EnvioIncerto).
+        # nada saiu; qualquer outra falha (sem resposta, 5xx, resposta cortada ou ilegivel) o Graph pode ter aceitado
+        # -- nao se apaga nada (a mensagem pode ja' estar em Enviados) e a reserva fica (EnvioIncerto).
         try:
             self._json("POST", f"/me/messages/{mid}/send")
         except graph.ErroGraph as e:
@@ -417,8 +467,8 @@ class ClienteCorreio:
                 raise
             log.critical("Envio INCERTO (%s): %s para %s", e, assunto, para)
             raise EnvioIncerto(None, assunto, para) from e
-        except ValueError as e:
-            log.critical("Envio INCERTO (resposta ilegivel do /send): %s para %s", assunto, para)
+        except Exception as e:
+            log.critical("Envio INCERTO (%r no /send): %s para %s", e, assunto, para)
             raise EnvioIncerto(None, assunto, para) from e
         return rascunho.get("internetMessageId")
 
@@ -542,8 +592,8 @@ def cliente(usuario_id: int, email_usuario: str = ""):
     return ClienteCorreio(graph.Token(cfg["tenant"], cfg["client_id"], arquivo_token(usuario_id), ESCOPOS))
 
 
-def _falhou(conn, usuario: dict, tipo: str, assunto: str, falha: dict | None, erro: graph.ErroGraph) -> None:
-    """O Graph recusou antes de enviar (o e-mail com certeza nao saiu; docs/adr/0029). A recusa do token marca a conta
+def _falhou(conn, usuario: dict, tipo: str, assunto: str, falha: dict | None, erro: Exception) -> None:
+    """O envio parou antes de sair (o e-mail com certeza nao saiu; docs/adr/0029). A recusa do token marca a conta
     ("Precisa reconectar"); o objeto (`falha`) fica registrado quando a causa e' essa recusa ou quando quem chama pede
     toda falha (`toda_falha`: o envio automatico, que ninguem ve na hora). Nada aqui encobre o erro original: falha
     ao registrar so' vai ao log."""
@@ -591,32 +641,52 @@ def conferir_conta(conn, usuario: dict) -> dict:
 
 def enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: list[str], assunto: str,
                        corpo_html: str, anexos: list[tuple[str, bytes]], cco: list[str] | None = None,
-                       falha: dict | None = None, conversa: str | None = None) -> int:
+                       falha: dict | None = None, conversa: str | None = None,
+                       reserva: tuple[str, list[int]] | None = None, marca: dict | None = None) -> int:
     """Envia e SO' ENTAO registra: falha de envio nao deixa rastro de envio. Com assinatura cadastrada, ela vai
     no fim do corpo como imagem (anexo embutido, como o Outlook faz). Instalacao nao autorizada (issue #417): recusa
     antes de tudo, inclusive no envio que nao passa pela reserva (teste de envio, cobranca de certidoes).
 
     `falha` (docs/adr/0029): o objeto do envio, `{chave, contrato_id?, medicao_id?, objeto_id?, toda_falha?}`. Se o
-    Graph recusar antes de enviar, a falha fica em `envios_falhos` (o sino e Minha conta a mostram); se sair, a falha
+    envio parar antes de sair, a falha fica em `envios_falhos` (o sino e Minha conta a mostram); se sair, a falha
     aberta do mesmo objeto fecha na transacao do registro.
 
     `conversa` (issue #954, P14): o e-mail sai como resposta nessa conversa (`ClienteCorreio.responder`); o registro
-    guarda, na auditoria, se saiu na conversa ou como e-mail novo (`na_conversa`)."""
+    guarda, na auditoria, se saiu na conversa ou como e-mail novo (`na_conversa`).
+
+    `reserva`: a tabela e as linhas reservadas para este e-mail (`envio_reserva.reservar`). Enquanto ele sai, o andamento
+    delas fica vivo; registrado, a auditoria as guarda. E' por ai' que `envio_reserva.liberar_manual` recusa ou conclui o registro.
+    `marca`: o que o `marcar_enviado` do modulo grava depois do e-mail e o banco nao guarda (o oficio, a justificativa, as
+    pendencias confirmadas). Vai com a reserva na auditoria; o que nao vira JSON recusa aqui, antes do e-mail."""
+    json.dumps(marca)
     instalacao.exigir_envio()
     cco = list(cco or [])
-    destino_teste = redirecionamento()      # antes de tudo: mal configurado, nada sai
+    tabela, ids = reserva or ("", [])
+    saida = envio_reserva.saida(conn, tabela, ids[0]) if ids else None
     try:
-        return _enviar_e_registrar(conn, usuario, tipo, para, copia, assunto, corpo_html, anexos, cco, destino_teste,
-                                   (falha or {}).get("chave"), conversa)
-    except graph.ErroGraph as e:
+        destino_teste = redirecionamento()      # antes de tudo: mal configurado, nada sai
+        with ExitStack() as vivos:
+            for id_ in reversed(ids):       # a primeira por ultimo: e' nela que o andamento dos anexos aparece
+                vivos.enter_context(andamento_envio.acompanhar(tabela, id_))
+            return _enviar_e_registrar(conn, usuario, tipo, para, copia, assunto, corpo_html, anexos, cco,
+                                       destino_teste, (falha or {}).get("chave"), conversa, reserva, marca)
+    except EnvioNaoRegistrado as e:     # saiu, ou pode ter saido: segura a reserva e nao e' "nao enviado"
+        e.saida = saida
+        raise
+    except Exception as e:              # nao so' o Graph: o envio automatico parado por outro erro so' ficaria no log
         _falhou(conn, usuario, tipo, assunto, falha, e)
         raise
 
 
 def _enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: list[str], assunto: str,
                         corpo_html: str, anexos: list[tuple[str, bytes]], cco: list[str], destino_teste: str | None,
-                        falha_chave: str | None, conversa: str | None = None) -> int:
+                        falha_chave: str | None, conversa: str | None = None,
+                        reserva: tuple[str, list[int]] | None = None, marca: dict | None = None) -> int:
     c = cliente(usuario["id"], usuario.get("email", ""))
+    if conversa:
+        c.mensagens_do_sistema = frozenset(r[0] for r in conn.execute(
+            f"SELECT v.mensagem_id FROM envios v WHERE v.conversa_id=? AND v.mensagem_id IS NOT NULL "
+            f"AND {NAO_REDIRECIONADO} AND {SO_CITA_O_SISTEMA}", (conversa,)))
     remetente = c.remetente()
     # Quem envia nao vai em copia de si mesmo: compara com a conta do Outlook, nao com o login (09/10/2026).
     copia = [x for x in copia if x.lower() != (remetente or "").lower()]
@@ -658,7 +728,8 @@ def _enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: 
         try:
             return registrar_envio(conn, usuario["id"], tipo, remetente, para, copia, assunto, mensagem_id, anexos,
                                    cco=cco, redirecionado_para=destino_teste, conversa_id=conversa_id,
-                                   falha_chave=falha_chave, na_conversa=na_conversa if conversa else None)
+                                   falha_chave=falha_chave, na_conversa=na_conversa if conversa else None,
+                                   reserva=reserva, marca=marca)
         except Exception as e:
             erro = e
             if not db.eh_lock(e):
@@ -910,41 +981,13 @@ def _contatos_locais(conn, usuario_id: int) -> dict[str, str | None]:
     return out
 
 
-def _diretorio(usuario_id: int, q: str, todos: bool) -> list[dict]:
-    """Pessoas (/me/people) e usuarios da empresa (/users) pelo Graph. Sem a permissao (conta conectada antes
-    de 2026-09-25) ou fora do ar: lista vazia, e ficam as sugestoes do cadastro."""
-    cfg = configuracao()
-    if cfg["simulador"] or not cfg["client_id"] or not conectado(usuario_id):
-        return []
-    c = ClienteCorreio(graph.Token(cfg["tenant"], cfg["client_id"], arquivo_token(usuario_id), ESCOPOS_DIRETORIO))
-    out = []
-    try:
-        if q:
-            r = c._json("GET", "/me/people?" + urllib.parse.urlencode({"$search": f'"{q}"', "$top": "10"}))
-            for p in r.get("value", []):
-                for e in p.get("scoredEmailAddresses") or []:
-                    out.append({"nome": p.get("displayName"), "email": (e.get("address") or "").lower()})
-        filtro = {"$select": "displayName,mail", "$top": "200" if todos else "10", "$orderby": "displayName"}
-        if q:
-            filtro["$search"] = f'"displayName:{q}" OR "mail:{q}"'
-        r = c._json("GET", "/users?" + urllib.parse.urlencode(filtro), headers={"ConsistencyLevel": "eventual"})
-        out += [{"nome": u.get("displayName"), "email": (u.get("mail") or "").lower()} for u in r.get("value", [])]
-    except graph.ErroGraph as e:
-        log.info("diretorio Microsoft indisponivel para o usuario %s: %s", usuario_id, e)
-    return [x for x in out if _EMAIL.fullmatch(x["email"] or "")]
-
-
 def contatos(conn, usuario_id: int, q: str = "", todos: bool = False) -> list[dict]:
-    """Sugestoes de destinatario: cadastro da dashboard e diretorio Microsoft, sem repetir e-mail."""
+    """Sugestoes de destinatario: so' o que a dashboard conhece. O diretorio da Microsoft fica fora (decisao de 17/11/2026,
+    docs/backlog.md): a consulta a cada pausa da digitacao, presa, segurava ate' o Enviar."""
     q = (q or "").strip().lower()
-    vistos: dict[str, dict] = {}
-    for e, nome in _contatos_locais(conn, usuario_id).items():
-        if not q or q in e or q in (nome or "").lower():
-            vistos[e] = {"nome": nome, "email": e}
-    for x in _diretorio(usuario_id, q, todos):
-        if x["email"] not in vistos or not vistos[x["email"]]["nome"]:
-            vistos[x["email"]] = x
-    lista = sorted(vistos.values(), key=lambda x: ((x["nome"] or x["email"]).lower()))
+    achados = [{"nome": nome, "email": e} for e, nome in _contatos_locais(conn, usuario_id).items()
+               if not q or q in e or q in (nome or "").lower()]
+    lista = sorted(achados, key=lambda x: ((x["nome"] or x["email"]).lower()))
     if q:   # quem comeca com o texto vem primeiro, como no Outlook
         lista.sort(key=lambda x: not ((x["nome"] or "").lower().startswith(q) or x["email"].startswith(q)))
     return lista[:200 if todos else 10]

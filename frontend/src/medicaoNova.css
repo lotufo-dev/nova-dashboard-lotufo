@@ -37,6 +37,8 @@
 .nm-porta__titulo { color: var(--ta-cinza-800); font-size: var(--ta-texto-16); line-height: 24px; font-weight: 600; }
 
 /* Os documentos (#952, components.md): linha de 60 px com ou sem arquivo; o nome, "Remover" e "Trocar" na mesma linha. */
+/* o aviso do que passa do e-mail, embaixo dos documentos */
+.nm-docs + .k-aviso { margin-top: var(--k-espaco-4); }
 .nm-docs__tabela { width: 100%; border-collapse: collapse; table-layout: auto; }
 .nm-doc > th, .nm-doc > td { height: 60px; padding: 0 var(--k-espaco-3); border-bottom: 1px solid var(--ta-cinza-100); vertical-align: middle; }
 .nm-doc:last-child > th, .nm-doc:last-child > td { border-bottom: 0; }
@@ -49,6 +51,7 @@
 .nm-doc__arquivo { display: flex; align-items: center; justify-content: flex-end; gap: var(--k-espaco-3); min-width: 0; }
 .nm-doc__arquivo > .k-botao { flex: none; }
 .nm-doc__nome, .nm-doc__erro { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ta-texto-14); line-height: 20px; }
+.nm-doc__recusa { display: flex; flex: 0 1 auto; flex-direction: column; min-width: 0; text-align: right; }
 .nm-doc__nome { color: var(--ta-cinza-700); }
 .nm-doc__erro { color: var(--ta-vermelho-700); }
 .nm-doc__erro .k-icone { margin-right: var(--k-espaco-1); vertical-align: -2px; }
@@ -57,7 +60,13 @@
 /* o arquivo sobre a linha: borda de 2 px e fundo azul do kit, por dentro (a altura não muda) */
 .nm-doc[data-estado~="sobre"] > th, .nm-doc[data-estado~="sobre"] > td { background: var(--ta-marca-50); }
 .nm-doc[data-estado~="sobre"] { outline: 2px solid var(--ta-marca); outline-offset: -2px; }
-@media (max-width: 600px) { .nm-doc__texto { width: auto; max-width: none; } }
+@media (max-width: 600px) {
+  .nm-doc__texto { width: auto; max-width: none; }
+  /* o motivo da recusa e o arquivo que continua anexado se leem inteiros, em cima dos botoes */
+  .nm-doc__arquivo:has(.nm-doc__recusa) { flex-wrap: wrap; padding: var(--k-espaco-3) 0; }
+  .nm-doc__recusa { flex-basis: 100%; }
+  .nm-doc__recusa > span { white-space: normal; overflow-wrap: anywhere; }
+}
 
 /* A pílula do arrasto, embaixo e no centro, com a nuvem metade sobre a borda de cima (o efeito do Google Drive). */
 .nm-solta { position: fixed; left: 50%; bottom: var(--k-espaco-6); z-index: var(--k-camada-gaveta); display: flex; flex-direction: column; align-items: center;

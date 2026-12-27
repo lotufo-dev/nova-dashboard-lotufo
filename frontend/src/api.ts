@@ -1,3 +1,5 @@
+import { buscar, TELA } from "./adiantar";
+import { ehDeLista, esquecer, lerLista, mudaListas } from "./memoria";
 import { contarPedido } from "./velocidade";
 
 let csrf: string | null = null;
@@ -18,6 +20,17 @@ export class ApiErro extends Error {
   }
 }
 
+export const SEM_CONEXAO = "Sem conexão com o servidor.";
+/** A recusa que a propria tela da', antes de qualquer pedido (o arquivo de tipo errado, ou que mudou no disco): a frase ja' vem pronta para a
+ *  pessoa e `mensagemDeErro` a mostra como esta'. */
+export class RecusaDaTela extends Error {}
+
+/** O arquivo salvo por cima (ou apagado) depois de escolhido: o navegador se recusa a manda'-lo, e o mesmo `File` nunca mais da' certo. */
+export const ARQUIVO_MUDOU = "O arquivo mudou no computador depois de escolhido. Escolha-o de novo.";
+/** O pedido saiu e a resposta nao chegou (a rede caiu, o servidor reiniciou): nao se sabe se o servidor fez, e a tela nao diz
+ *  que ele nao fez. */
+export const semResposta = (e: unknown): boolean => e instanceof ApiErro && e.status === 0;
+
 // A GERACAO DA SESSAO: soma a cada CSRF novo guardado (entrar pela tela, pela janela "Sessao expirada" ou pela conferencia
 // de /api/auth/eu). Cada pedido guarda a geracao em que saiu: um 401 que ja' estava no ar quando a pessoa entrou de novo
 // e' da sessao velha e nao reabre a janela.
@@ -32,7 +45,10 @@ export function setCsrf(token: string | null) {
 }
 
 /** O App diz quem esta' logado nesta aba (null ao sair). */
-export function definirPessoaDaSessao(id: number | null) { pessoaDaSessao = id; }
+export function definirPessoaDaSessao(id: number | null) {
+  if (pessoaDaSessao !== null && id !== pessoaDaSessao) esquecer();     // a memoria das listas e' de quem as leu
+  pessoaDaSessao = id;
+}
 
 /** `Retry-After` em segundos: o numero de segundos ou a data HTTP (RFC 9110). */
 export function lerRetryAfter(valor: string | null, agora = Date.now()): number | null {
@@ -130,6 +146,9 @@ export const TEMPO_ESGOTADO = "TEMPO_ESGOTADO";
 
 async function pedir(caminho: string, init: RequestInit, limite?: LimiteDoPedido): Promise<Resposta> {
   const minha = geracao;
+  // a gravacao apaga a memoria das listas (memoria.ts) antes de sair e, no fim, depois de voltar, de' certo ou nao
+  const grava = mudaListas(caminho, init.method);
+  if (grava) esquecer();
   const corte = limite ? new AbortController() : null;
   let esgotou = false;
   const relogio = corte && limite ? setTimeout(() => { esgotou = true; corte.abort(); }, limite.ms) : undefined;
@@ -140,13 +159,26 @@ async function pedir(caminho: string, init: RequestInit, limite?: LimiteDoPedido
   }
   try {
     // #1044: o pedido conta para o tempo de abertura da tela (velocidade.ts)
-    return { r: await contarPedido(fetch(caminho, corte ? { ...init, signal: corte.signal } : init)), geracao: minha };
+    return { r: await contarPedido(buscar(caminho, corte ? { ...init, signal: corte.signal } : init)), geracao: minha };
   } catch {
     if (esgotou && limite) throw new ApiErro(0, limite.mensagem, { codigo: TEMPO_ESGOTADO });
-    throw new ApiErro(0, "Sem conexão com o servidor.");
+    throw await porqueNaoFoi(init.body);
   } finally {
     clearTimeout(relogio);
+    if (grava) esquecer();
   }
+}
+
+/** O pedido que nao saiu: a rede, ou um arquivo dele que o navegador nao le' mais. */
+async function porqueNaoFoi(corpo: unknown): Promise<Error> {
+  const arquivos = corpo instanceof FormData ? [...corpo.values()].filter(v => v instanceof File) : [];
+  const mudou = await Promise.all(arquivos.map(f => f.slice(0, 1).arrayBuffer().then(() => false, e => e instanceof DOMException)));
+  const nomes = arquivos.filter((_, i) => mudou[i]).map(f => f.name);
+  if (nomes.length === 0) return new ApiErro(0, SEM_CONEXAO);
+  // o arquivo unico a pessoa sabe qual e', e a ficha dele ja' diz o nome
+  return new RecusaDaTela(arquivos.length === 1 ? ARQUIVO_MUDOU
+    : nomes.length === 1 ? `O arquivo ${nomes[0]} mudou no computador depois de escolhido. Escolha-o de novo.`
+    : `Os arquivos ${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)} mudaram no computador depois de escolhidos. Escolha-os de novo.`);
 }
 
 /** O `ApiErro` de uma resposta recusada. O 401 de sessao avisa a janela "Sessao expirada" e leva a frase geral; o 403 de
@@ -154,6 +186,7 @@ async function pedir(caminho: string, init: RequestInit, limite?: LimiteDoPedido
 async function erroDaResposta(caminho: string, { r, geracao: doPedido }: Resposta, metodo: string): Promise<ApiErro> {
   const corpo = await r.json().catch(() => ({}));
   const retry = lerRetryAfter(r.headers?.get?.("Retry-After") ?? null);
+  if (r.status === 401) esquecer();
   const comAviso = !SEM_AVISO_DE_SESSAO.has(caminhoSemBusca(caminho));
   if (r.status === 401 && comAviso) {
     // 401 de um pedido que saiu antes de a pessoa entrar de novo: a sessao dele ja' acabou e a nova esta' valendo
@@ -183,19 +216,28 @@ async function renovarCsrf(doPedido: number): Promise<void> {
   if (eu.csrf) setCsrf(eu.csrf);
 }
 
+/** O numero de um clique que grava (`X-Pedido`): o pedido que o navegador repete sozinho quando a conexao cai leva a resposta do
+ *  primeiro, sem gravar de novo (backend/app/pedido_repetido.py). O `crypto.randomUUID` so' existe em https. */
+export const novoPedido = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+
 export async function api<T = unknown>(caminho: string, opts: RequestInit & { limite?: LimiteDoPedido } = {}): Promise<T> {
   const { limite, ...init } = opts;
-  const headers: Record<string, string> = { "Content-Type": "application/json", ...(init.headers as any) };
+  const grava = !["GET", "HEAD"].includes((opts.method ?? "GET").toUpperCase());
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...TELA, ...(grava && { "X-Pedido": novoPedido() }), ...(init.headers as any) };
   if (csrf) headers["X-CSRF-Token"] = csrf;
-  const resposta = await pedir(caminho, { credentials: "include", ...init, headers }, limite);
-  if (!resposta.r.ok) throw await erroDaResposta(caminho, resposta, (opts.method ?? "GET").toUpperCase());
-  return resposta.r.json();
+  const metodo = (opts.method ?? "GET").toUpperCase();
+  const responder = async () => {
+    const resposta = await pedir(caminho, { credentials: "include", ...init, headers }, limite);
+    if (!resposta.r.ok) throw await erroDaResposta(caminho, resposta, metodo);
+    return resposta.r;
+  };
+  return metodo === "GET" && ehDeLista(caminho) ? lerLista<T>(caminho, responder) : (await responder()).json();
 }
 
 /** #1044: a medida de abertura da tela para o log do servidor. Pedido que ninguem espera: fora da contagem dos pedidos da
  *  tela, sem a janela "Sessao expirada" no 401 e com a falha ignorada; `keepalive` o leva mesmo se a pagina for embora. */
 export function enviarMedida(caminho: string, corpo: unknown): void {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...TELA };
   if (!csrf) return;
   headers["X-CSRF-Token"] = csrf;
   try {
@@ -221,7 +263,7 @@ export function enviarMedida(caminho: string, corpo: unknown): void {
 export type ProgressoDoEnvio = { enviados: number; total: number };
 
 export async function apiForm<T = unknown>(caminho: string, dados: FormData, aoProgresso?: (p: ProgressoDoEnvio) => void): Promise<T> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...TELA, "X-Pedido": novoPedido() };
   if (csrf) headers["X-CSRF-Token"] = csrf;
   const resposta = aoProgresso && typeof XMLHttpRequest !== "undefined"
     ? await pedirComProgresso(caminho, dados, headers, aoProgresso)
@@ -235,6 +277,7 @@ export async function apiForm<T = unknown>(caminho: string, dados: FormData, aoP
 function pedirComProgresso(caminho: string, dados: FormData, headers: Record<string, string>,
   aoProgresso: (p: ProgressoDoEnvio) => void): Promise<Resposta> {
   const minha = geracao;
+  esquecer();
   return contarPedido(new Promise<Resposta>((resolver, rejeitar) => {
     const x = new XMLHttpRequest();
     x.open("POST", caminho);
@@ -251,50 +294,106 @@ function pedirComProgresso(caminho: string, dados: FormData, headers: Record<str
       const corpo = x.status === 204 || x.status === 304 ? null : x.responseText;
       resolver({ r: new Response(corpo, { status: x.status, headers: h }), geracao: minha });
     };
-    x.onerror = () => rejeitar(new ApiErro(0, "Sem conexão com o servidor."));
-    x.onabort = () => rejeitar(new ApiErro(0, "Sem conexão com o servidor."));
+    x.onerror = () => void porqueNaoFoi(dados).then(rejeitar);
+    x.onabort = () => rejeitar(new ApiErro(0, SEM_CONEXAO));
     x.send(dados);
-  }));
+  })).finally(esquecer);
 }
 
+/** Quanto do arquivo ja' chegou, em bytes, ao baixar (o envio e' o `ProgressoDoEnvio`). */
+export type ProgressoAoBaixar = { recebidos: number; total: number };
+type AoChegar = (p: ProgressoAoBaixar) => void;
+
 /** Download que pode ser recusado (issue #169: FRC desatualizada). Um `<a href>` abriria o JSON do erro no lugar da
- * tela; aqui a recusa vira `ApiErro` com a mensagem do servidor, e o arquivo baixa com o nome que o servidor deu. */
-export async function baixarArquivo(caminho: string, nomePadrao: string): Promise<void> {
-  await salvarResposta(caminho, "GET", await pedir(caminho, { credentials: "include" }), nomePadrao);
+ * tela; aqui a recusa vira `ApiErro` com a mensagem do servidor, e o arquivo baixa com o nome que o servidor deu, que a
+ * funcao devolve ("Baixado: <nome>"). `aoProgresso` conta o que chega, quando o servidor diz o tamanho. Na tela, quem
+ * baixa e' a peca `Baixar` (arquivosKit.tsx), que ja' traz o retorno do clique. `no-cache`: a carta e a FRC se montam de
+ * novo no mesmo endereco, e o navegador, sem perguntar ao servidor, entregava a copia guardada da versao anterior. */
+export async function baixarArquivo(caminho: string, nomePadrao: string, aoProgresso?: AoChegar): Promise<string> {
+  return salvarResposta(caminho, "GET", await pedir(caminho, { credentials: "include", cache: "no-cache" }), nomePadrao, aoProgresso);
 }
 
 /** Igual a `baixarArquivo`, mas o arquivo nasce de um POST de multipart (ferramentas que recebem PDFs e devolvem um PDF). */
-export async function baixarArquivoForm(caminho: string, dados: FormData, nomePadrao: string): Promise<void> {
-  const headers: Record<string, string> = {};
+export async function baixarArquivoForm(caminho: string, dados: FormData, nomePadrao: string, aoProgresso?: AoChegar): Promise<string> {
+  const headers: Record<string, string> = { ...TELA };
   if (csrf) headers["X-CSRF-Token"] = csrf;
-  await salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers }), nomePadrao);
+  return salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers }), nomePadrao, aoProgresso);
 }
 
 /** Igual a `baixarArquivo`, mas o arquivo nasce de um POST com corpo JSON (a previa da carta da medicao, #953). */
-export async function baixarArquivoJson(caminho: string, corpo: string, nomePadrao: string): Promise<void> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+export async function baixarArquivoJson(caminho: string, corpo: string, nomePadrao: string, aoProgresso?: AoChegar): Promise<string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...TELA };
   if (csrf) headers["X-CSRF-Token"] = csrf;
-  await salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: corpo, headers }), nomePadrao);
+  return salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: corpo, headers }), nomePadrao, aoProgresso);
 }
 
-async function salvarResposta(caminho: string, metodo: string, resposta: Resposta, nomePadrao: string): Promise<void> {
-  const { r } = resposta;
-  if (!r.ok) throw await erroDaResposta(caminho, resposta, metodo);
+/** O nome do Content-Disposition; sem ele, ou com ele mal escrito, o que a tela deu. */
+function nomeDaResposta(r: Response, nomePadrao: string): string {
   const disp = r.headers.get("Content-Disposition") ?? "";
   const utf8 = /filename\*=utf-8''([^;]+)/i.exec(disp);
-  const simples = /filename="?([^";]+)"?/i.exec(disp);
-  const nome = utf8 ? decodeURIComponent(utf8[1]) : simples ? simples[1] : nomePadrao;
-  const url = URL.createObjectURL(await r.blob());
-  const a = document.createElement("a");
-  a.href = url; a.download = nome;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);     // Firefox e Safari cancelam se revogar ja' no clique
+  if (utf8) { try { return decodeURIComponent(utf8[1]); } catch { return nomePadrao; } }
+  return /filename="?([^";]+)"?/i.exec(disp)?.[1] ?? nomePadrao;
 }
 
-/** Texto de erro para a tela. `ApiErro` ja traz mensagem em portugues (inclusive a falha de rede, status 0);
- * qualquer outra coisa lancada (bug de codigo, erro nativo) nao pode vazar "TypeError: ..." em ingles. */
+/** O corpo inteiro, avisando a cada pedaco que chega. O Content-Length da resposta comprimida e' o do comprimido, e aqui o
+ *  corpo ja' vem aberto: sem conta certa, sem porcentagem. */
+async function lerCorpo(r: Response, aoProgresso?: AoChegar): Promise<Blob> {
+  const total = r.headers.get("Content-Encoding") ? 0 : Number(r.headers.get("Content-Length"));
+  if (!aoProgresso || !r.body || !(total > 0)) return r.blob();
+  const leitor = r.body.getReader();
+  const pedacos: Uint8Array<ArrayBuffer>[] = [];
+  let recebidos = 0;
+  for (;;) {
+    const { done, value } = await leitor.read();
+    if (done) return new Blob(pedacos, { type: r.headers.get("Content-Type") ?? "" });
+    pedacos.push(value);
+    recebidos += value.byteLength;
+    aoProgresso({ recebidos, total });
+  }
+}
+
+/** O arquivo chegou inteiro, mas o navegador so' o salva com outro clique. Quem baixa pelo `useBaixar` poe o botao; nas outras telas, a
+ *  frase diz o que fazer. */
+export class ArquivoEsperaClique extends RecusaDaTela {
+  nome: string;
+  salvar: () => void;
+  constructor(nome: string, salvar: () => void) {
+    super("O arquivo chegou, mas o navegador só salva um por clique. Baixe-o de novo.");
+    this.nome = nome;
+    this.salvar = salvar;
+  }
+}
+
+// O navegador deixa a pagina salvar um arquivo a cada toque da pessoa. Com dois a caminho na rede lenta, ele segura o segundo e nao diz
+// nada a' tela, que anunciava "Baixado" para os dois.
+let semToque = false;
+if (typeof window !== "undefined") for (const x of ["pointerdown", "keydown", "click"]) window.addEventListener(x, () => { semToque = false; }, true);
+
+async function salvarResposta(caminho: string, metodo: string, resposta: Resposta, nomePadrao: string, aoProgresso?: AoChegar): Promise<string> {
+  const { r } = resposta;
+  if (!r.ok) throw await erroDaResposta(caminho, resposta, metodo);
+  const nome = nomeDaResposta(r, nomePadrao);
+  let corpo: Blob;
+  // a rede que cai com o arquivo a caminho rejeita a leitura com um TypeError em ingles; pela metade, nada se salva
+  try { corpo = await lerCorpo(r, aoProgresso); } catch { throw new ApiErro(0, "A conexão caiu antes do fim do arquivo."); }
+  const salvar = () => {
+    const url = URL.createObjectURL(corpo);
+    const a = document.createElement("a");
+    a.href = url; a.download = nome;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);     // Firefox e Safari cancelam se revogar ja' no clique
+    semToque = true;
+  };
+  if (semToque) throw new ArquivoEsperaClique(nome, salvar);
+  salvar();
+  return nome;
+}
+
+/** Texto de erro para a tela. `ApiErro` ja traz mensagem em portugues (inclusive a falha de rede, status 0), e a
+ * `RecusaDaTela` tambem; qualquer outra coisa lancada (bug de codigo, erro nativo, `new Error`) nao pode vazar
+ * "TypeError: ..." em ingles. */
 export function mensagemDeErro(e: unknown): string {
-  if (e instanceof ApiErro) return e.message;
+  if (e instanceof ApiErro || e instanceof RecusaDaTela) return e.message;
   console.error(e);
   return "Algo deu errado. Tente de novo.";
 }

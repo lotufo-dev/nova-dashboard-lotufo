@@ -4,7 +4,8 @@ O modelo "Mem. e Cron. - Prev. de Reajuste" tem a aba `Resumo` com uma linha por
 MEDICAO | PERIODO | VALORES e, na linha de baixo, A PI | (INDICE) | REAJUSTE | TOTAL. A coluna inicial varia
 entre as obras (A ou B) e o INDICE nem sempre existe, entao as colunas sao achadas pelo texto do cabecalho.
 A competencia e' o mes do FIM do periodo ("23/02/2026 a 31/03/2026" e' 03/2026: a 1a medicao pode comecar no
-mes anterior). O valor e' a coluna REAJUSTE, em reais, que a planilha ja' trunca em 2 casas.
+mes anterior). O valor e' a coluna REAJUSTE, em reais, que a planilha ja' trunca em 2 casas. Uma tabela so': com duas
+(uma por data-base, lado a lado ou uma embaixo da outra) a leitura nao sabe qual e' a do pedido.
 
 Deterministico (openpyxl, sem custo de API). O que nao casa com o modelo levanta `PlanilhaNaoReconhecida` e a
 pessoa digita a previsao (fila humana, origem `manual`). Nada aqui grava: quem grava e' `pleitos`.
@@ -16,6 +17,7 @@ import unicodedata
 import zipfile
 
 from defusedxml import ElementTree       # XML de fora: sem entidade expandida (o openpyxl usa o mesmo)
+from openpyxl.chartsheet import Chartsheet
 from openpyxl.reader.excel import ExcelReader
 from openpyxl.utils import get_column_letter
 
@@ -41,8 +43,17 @@ MAX_ABAS = 200                         # o modelo tem poucas abas; cada uma o op
 # o teto conta o que sai da descompressao; BZIP2/LZMA descompactam a parte inteira antes de devolver o primeiro
 # pedaco (o teto nao os segura). O Excel grava so' estes dois
 COMPRESSOES = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+DUAS_TABELAS = "a aba Resumo tem mais de uma tabela de reajuste"
 GRANDE_DEMAIS = "a planilha é grande demais para o modelo"
-_DATA = re.compile(r"([0-9]{2})/([0-9]{2})/([0-9]{4})")
+# periodo digitado a' mao traz tambem "25/9/2026" e "25/09/26"
+_DATA = re.compile(r"(?<![0-9/])([0-9]{1,2})/([0-9]{1,2})/([0-9]{4}|[0-9]{2})(?!/?[0-9])")
+# o que cerca as datas lidas, para saber se a ultima e' mesmo o fim do periodo (`_fim_do_periodo`)
+_OUTRA_DATA = re.compile(r"(?<![0-9])[0-9]{1,2}\s*(?:[/.\-]\s*(?:0?[1-9]|1[0-2])(?![0-9])|de\s+[a-zç]{3})", re.IGNORECASE)
+# "01/04 a" 30/04/2026, "01 a" 30/04/2026: a data lida ja' e' o fim
+_COMECO_SEM_ANO = re.compile(r"[0-9]{1,2}(?:/[0-9]{1,2}[\s/]*(?:a|à|ao|ate|até|e|-|–|—)|[º°]?\s*(?:a|à|ao|ate|até))\s*$", re.IGNORECASE)
+# o que liga o comeco ao fim
+_ENTRE_DATAS = re.compile(r"[\s/]*(?:a|à|ao|ate|até|e|-|–|—)?\s*(?:o\s+)?(?:dia\s+)?", re.IGNORECASE)
+_SO_COMECO = re.compile(r"\b(?:partir|desde|in[ií]cio)\b", re.IGNORECASE)
 
 
 class PlanilhaNaoReconhecida(ValueError):
@@ -61,19 +72,37 @@ def _texto(v) -> str:
     return " ".join(s.upper().split())
 
 
+def _fim_do_periodo(texto: str) -> re.Match | None:
+    """A ultima data lida, se ela e' o fim do periodo. Com o comeco e o fim lidos, o resto e' observacao ("- 30 dias"),
+    salvo se traz outra data ("e 25/09", "(rev. 10/05/26)"): a leitura nao sabe qual e' o fim. Por isso o periodo tem no
+    maximo duas datas, uma logo depois da outra. Com uma data so', qualquer coisa depois dela pode ser o fim escrito de
+    outro jeito ("a 25/09", "a setembro/2026", "a"), e numero antes dela e' o periodo que nao se leu ("abril/2026 (rev.
+    10/05/26)"). O mes sairia errado, calado; assim a pessoa digita."""
+    texto = " ".join(texto.split())      # quebra de linha e tab valem espaco, e a celula cheia de espacos nao custa CPU
+    datas = list(_DATA.finditer(texto))
+    if not datas or len(datas) > 2:
+        return None
+    antes, depois = texto[:datas[0].start()], texto[datas[-1].end():]
+    if len(datas) == 2 and (_COMECO_SEM_ANO.search(antes)       # "01/04 a 30/04/2026 - 10/05/26": a primeira ja' e' o fim
+                            or not _ENTRE_DATAS.fullmatch(texto[datas[0].end():datas[1].start()])):
+        return None
+    if len(datas) == 2 or _COMECO_SEM_ANO.search(antes):
+        return None if _OUTRA_DATA.search(depois) else datas[-1]
+    return None if depois.strip(" .,;)") or _SO_COMECO.search(antes) or re.search("[0-9]", antes) else datas[-1]
+
+
 def _competencia(periodo) -> str | None:
     """Mes do fim do periodo: "01/04/2026 a 30/04/2026" -> "2026-04". Data do Excel tambem vale."""
     if isinstance(periodo, datetime.datetime | datetime.date):
         return f"{periodo.year:04d}-{periodo.month:02d}"
-    datas = _DATA.findall(periodo) if isinstance(periodo, str) else []
-    if not datas:
+    fim = _fim_do_periodo(periodo) if isinstance(periodo, str) else None
+    if fim is None:
         return None
-    dia, mes, ano = datas[-1]
+    dia, mes, ano = (int(x) for x in fim.groups())
     try:
-        datetime.date(int(ano), int(mes), int(dia))
+        return datetime.date(ano + 2000 if ano < 100 else ano, mes, dia).strftime("%Y-%m")
     except ValueError:
         return None
-    return f"{ano}-{mes}"
 
 
 def _centavos(v) -> int:
@@ -96,6 +125,8 @@ def _colunas(ws) -> tuple[int, int, int, int]:
         # REAJUSTE na mesma linha ou na de baixo (o modelo agrupa os valores sob "VALORES")
         for j in (i, i + 1):
             sub = [_texto(v) for v in linhas[j]] if j < len(linhas) else []
+            if sub.count("REAJUSTE") > 1:
+                raise PlanilhaNaoReconhecida(DUAS_TABELAS)
             if "REAJUSTE" in sub:
                 return j + 2, col_med, col_per, sub.index("REAJUSTE")
         raise PlanilhaNaoReconhecida("a aba Resumo não tem a coluna REAJUSTE")
@@ -212,6 +243,11 @@ class _Leitor(ExcelReader):
             self.archive.estourou = True    # o openpyxl embrulha o erro num ValueError: `ler` olha a marca
             raise PlanilhaNaoReconhecida(GRANDE_DEMAIS)
         super().read_worksheets()
+
+    def read_chartsheet(self, sheet, rel):
+        """Aba de grafico: so' guarda o lugar dela (os nomes definidos apontam para a aba pela posicao). O openpyxl abriria,
+        mesmo no modo read_only, as figuras coladas nela com a Pillow, dentro do servidor e sem prazo; nada dali e' lido."""
+        self.wb._add_sheet(Chartsheet(parent=self.wb, title=sheet.name))
 
 
 class _LeituraContada:
@@ -348,12 +384,15 @@ def _ler_resumo(wb) -> list[dict]:
     # dado recusa (leitura parcial nao serve), conferido direto no XML, sem montar linha nenhuma
     ultima = inicio + MAX_VARRIDAS - 1
     lidas = 0
-    for n, linha in enumerate(ws.iter_rows(min_row=inicio, max_row=ultima, max_col=MAX_COLUNAS, values_only=True)):
+    linhas = enumerate(ws.iter_rows(min_row=inicio, max_row=ultima, max_col=MAX_COLUNAS, values_only=True))
+    for n, linha in linhas:
         lidas = n + 1
         celula = lambda c: linha[c] if c < len(linha) else None   # noqa: E731
         medicao, periodo, valor = celula(col_med), celula(col_per), celula(col_reaj)
         rotulo = _texto(medicao)
-        if rotulo.startswith("TOTA"):        # "TOTAIS": acabou a tabela
+        if rotulo.startswith("TOTA"):        # "TOTAIS": acabou a tabela, e nao pode haver outra embaixo
+            if any({"MEDICAO", "PERIODO"} <= {_texto(v) for v in resto} for _, resto in linhas):
+                raise PlanilhaNaoReconhecida(DUAS_TABELAS)
             break
         if not rotulo and periodo is None:   # linha em branco no meio ou no fim (ou formula sem valor: abaixo)
             if medicao is None:
@@ -370,7 +409,7 @@ def _ler_resumo(wb) -> list[dict]:
         comp = _competencia(periodo)
         if comp is None:
             _recusar_formula_sem_valor(arquivo, caminho, sem_valor, col_med, col_per, col_reaj)
-            raise PlanilhaNaoReconhecida(f"o período de {nome} não tem data legível")
+            raise PlanilhaNaoReconhecida(f"não deu para ler a data do fim do período de {nome}")
         if comp in vistas:
             raise PlanilhaNaoReconhecida(f"a competência {comp[5:]}/{comp[:4]} aparece em {vistas[comp]} e em {nome}")
         vistas[comp] = nome

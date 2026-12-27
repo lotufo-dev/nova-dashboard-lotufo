@@ -1,16 +1,17 @@
 """Envio dos documentos assinados ao orgao (issue #627; SINFRA): previa, envio unico e registrado, reenvio com motivo,
 envio por fora e o evento de assinatura com o PDF."""
 import json
+import re
 import threading
 import unicodedata
 
 import pytest
 
-from app import auth, cadastro_aplicar, correio, db, tempo
+from app import auth, cadastro_aplicar, correio, db, graph, sino, tempo
 from tests.conftest import _pdf_com_texto
 from tests.test_api_medicoes import _entrar, _registrar_boletim
 from tests.test_api_planilha_envio import _cadastro, _corpo, _linha, _por_fora, _pronta
-from tests.test_envio_reserva import CorreioFalso
+from tests.test_envio_reserva import CEDO_PARA_REGISTRAR, CorreioFalso, concluir_o_registro, marca_final_falha
 
 ENVELOPE = "1A2B3C4D-1111-2222-3333-444455556666"
 MB = 1024 * 1024
@@ -267,6 +268,22 @@ def test_reenvio_exige_motivo_e_os_dois_ficam_na_linha_do_tempo(api, monkeypatch
     assert textos[1].startswith("Documentos assinados reenviados em ") and "faltou a justificativa" in textos[1]
 
 
+def test_assinados_recusados_pela_conta_microsoft_ficam_no_sino_ate_sair(api, monkeypatch, tmp_path):
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path / "tokens"))
+    cl, cid, _ = api
+    mid, _, _ = _com_boletim(cl, cid)
+    pv = _previa(cl, mid).json()
+    monkeypatch.setattr(correio, "cliente", CorreioFalso(falha=graph.TokenRecusado("a Microsoft recusou")))
+    assert _enviar(cl, mid, pv).status_code != 200
+    c = db.get_conn()
+    item, = sino._nao_enviados(c)
+    assert (item["titulo"], item["destino"]["passo"]) == ("Documentos assinados não enviados: recusados pela conta Microsoft", "analise")
+    monkeypatch.setattr(correio, "cliente", CorreioFalso())
+    assert _enviar(cl, mid, pv).status_code == 200
+    assert sino._nao_enviados(c) == []
+    c.close()
+
+
 def test_envio_sem_a_conferencia_da_previa_e_recusado(api, monkeypatch):
     cl, cid, _ = api
     mid, _, _ = _com_boletim(cl, cid)
@@ -444,7 +461,7 @@ def test_reajuste_saindo_sozinho_segura_a_execucao_que_leva_o_pdf_dele(api, monk
     assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO"
     r = cl.post(f"/api/medicoes/{mid}/assinados/envio-externo", data={"enviado_em": tempo.hoje_local().isoformat()},
                 files=_arquivos(reajuste=True))
-    assert r.status_code == 422 and "sendo enviados pelo sistema" in r.json()["detail"]
+    assert r.status_code == 422 and re.match(CEDO_PARA_REGISTRAR, r.json()["detail"])
     assert falso.enviados == [] and _assinaturas(mid) == []
 
 
@@ -577,19 +594,21 @@ FALTA_CRONOGRAMA = f"Falta no PDF assinado: {CRONOGRAMA}"
 SEM_TEXTO = "PDF sem texto: não foi possível conferir o conteúdo"
 
 
-def _capa(numero=1, situacao="APROVADA") -> str:
+def _capa(numero=1, situacao="APROVADA", contrato=None) -> str:
     """As tres marcas da capa do SMO (texto sintetico, no leiaute de tests/fixtures/smo)."""
-    return (f"Capa da Medicao Provisoria : {numero} - {numero}a Medicao Provisoria - {situacao} Tipo : Parcial "
+    campo = f"Contrato : {contrato} - Obra " if contrato else ""
+    return (f"Capa da Medicao {campo}Provisoria : {numero} - {numero}a Medicao Provisoria - {situacao} Tipo : Parcial "
             "RESUMO FINANCEIRO")
 
 
-def _pacote(titulos=TITULOS, sem=(), numero=1, situacao="APROVADA", nome="Medicao assinada.pdf"):
+def _pacote(titulos=TITULOS, sem=(), numero=1, situacao="APROVADA", nome="Medicao assinada.pdf",
+            contrato=None):
     """PDF sintetico com o cabecalho de cada relatorio como o SMO imprime (o boletim em maiusculas) e a capa. Sem
     acento: a fonte padrao do PDF de teste (conftest._pdf_com_texto) nao os devolve, e a procura os ignora."""
     cab = ["BOLETIM  DE DESEMPENHO PARCIAL" if t == "Boletim de Desempenho" else t for t in titulos if t not in sem]
     texto = " ".join(f"SMO - Sistema de Gestão de Contratos e Medições {t} Página: 1 de 3" for t in cab)
     sem_acento = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
-    return _pdf(f"Docusign Envelope ID: {ENVELOPE} {sem_acento} {_capa(numero, situacao)}", nome)
+    return _pdf(f"Docusign Envelope ID: {ENVELOPE} {sem_acento} {_capa(numero, situacao, contrato)}", nome)
 
 
 @pytest.fixture
@@ -639,6 +658,32 @@ def test_capa_de_outra_medicao_dentro_do_pdf_vira_aviso(conferida):
     assert _mensagens(_previa(cl, mid, medicao=_pacote(numero=15))) == []
     assert _mensagens(_previa(cl, mid, medicao=_pacote(numero=15, situacao="EM ANALISE"))) == [
         "A capa dentro do PDF não está aprovada (situação: EM ANALISE)"]
+
+
+def test_capa_de_outra_obra_dentro_do_pdf_vira_aviso_e_so_sai_confirmada(conferida, monkeypatch):
+    """O PDF assinado da mesma medicao de outro contrato: a previa e o envio dizem os dois numeros; quem envia confirma
+    (avisa, nao trava: docs/adr/0002). O do contrato certo nao avisa. Vale tambem para o PDF do reajuste do par."""
+    cl, cid = conferida
+    c = db.get_conn()
+    c.execute("UPDATE contratos SET numero_instrumento='082/2025/00/00-SINFRA' WHERE id=?", (cid,))
+    c.commit(); c.close()
+    mid, _, _ = _com_boletim(cl, cid, reajuste=True)
+    aviso = "A capa dentro do PDF{} é do contrato 19/2024, e o desta obra é o 82/2025"
+    assert _mensagens(_previa(cl, mid, medicao=_pacote(contrato="082/2025"))) == []
+    outra = _pacote(contrato="019/2024", numero=3)          # o nº e' o da outra obra: basta dizer de quem e'
+    r = _previa(cl, mid, medicao=outra)
+    assert _mensagens(r) == [aviso.format("")]
+    files = {"arquivo": _pacote(contrato="082/2025"),
+             "arquivo_reajuste": _pacote(titulos=TITULOS_REAJUSTE, contrato="019/2024", nome="Reajuste assinado.pdf")}
+    assert _mensagens(cl.post(f"/api/medicoes/{mid}/assinados/previa", files=files)) == [aviso.format(" do reajuste")]
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    e = _enviar(cl, mid, r.json(), files={"arquivo": outra})
+    assert e.status_code == 422 and aviso.format("") in e.text, e.text
+    assert _assinaturas(mid) == []
+    e = _enviar(cl, mid, r.json(), files={"arquivo": outra}, confirmadas=_mensagens(r))
+    assert e.status_code == 200, e.text
+    assert _auditoria_do_envio(mid)["faltas_confirmadas"] == [aviso.format("")]
 
 
 def test_sem_numero_do_orgao_a_capa_e_conferida_pelo_numero_da_lotufo(conferida):
@@ -741,3 +786,37 @@ def test_registro_por_fora_com_falta_exige_a_confirmacao_e_audita(conferida):
                 files={"arquivo": _pacote(sem=[CRONOGRAMA])})
     assert r.status_code == 201, r.text
     assert _auditoria_do_envio(mid)["faltas_confirmadas"] == [FALTA_CRONOGRAMA]
+
+
+# --- o e-mail que saiu com a marca final por gravar, e o que ficou sem confirmacao --------------------------------
+
+def test_assinados_que_sairam_sem_a_marca_final_concluem_o_registro(api, monkeypatch):
+    cl, cid, _ = api
+    mid, rid, _ = _com_boletim(cl, cid, reajuste=True)
+    pv = _previa(cl, mid, reajuste=True).json()
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    marca_final_falha(monkeypatch)
+    assert _enviar(cl, mid, pv, files=_arquivos(reajuste=True)).status_code == 500
+    s = cl.get(f"/api/medicoes/{mid}").json()["envio_assinados"]["reserva"]
+    assert "Este e-mail já saiu" in s["ja_saiu"] and _assinaturas(mid) == []
+    concluir_o_registro(cl, s["tabela"], s["id"])
+    (a,), (b,) = _assinaturas(mid), _assinaturas(rid)
+    assert (a["sha256"], b["sha256"]) == tuple(x["sha256"] for x in pv["anexos"])
+    eid = _linha("SELECT id FROM envios WHERE tipo='assinados'")["id"]
+    assert (a["envelope"], a["envio_id"], b["envio_id"], a["envio_origem"]) == (ENVELOPE, eid, eid, "sistema")
+    assert falso.enviados == [pv["assunto"]]
+
+
+def test_registro_por_fora_encerra_os_assinados_sem_confirmacao(api):
+    cl, cid, _ = api
+    mid, _, _ = _com_boletim(cl, cid)
+    _reservar(mid)
+    r = cl.post(f"/api/medicoes/{mid}/assinados/envio-externo", data={"enviado_em": tempo.hoje_local().isoformat()},
+                files=_arquivos())
+    assert r.status_code == 422 and re.match(CEDO_PARA_REGISTRAR, r.json()["detail"]), r.text
+    c = db.get_conn()
+    c.execute("UPDATE medicao_assinados_envios SET envio_reservado_em=datetime('now','-20 minutes')"); c.commit(); c.close()
+    r = cl.post(f"/api/medicoes/{mid}/assinados/envio-externo", data={"enviado_em": tempo.hoje_local().isoformat()},
+                files=_arquivos())
+    assert r.status_code == 201 and r.json()["reserva"] is None, r.text

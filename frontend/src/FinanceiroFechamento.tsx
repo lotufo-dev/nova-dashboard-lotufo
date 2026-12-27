@@ -24,12 +24,13 @@ const SITUACAO: Record<Situacao, [string, TomSelo]> = {
   sem_valor: ["Encerrada sem valor", "neutro"],
   recebida: ["Recebida", "bom"], paga_em_parte: ["Paga em parte", "info"], aguarda_repasse: ["Aguardando repasse", "info"],
   em_aberto: ["Em aberto", "alerta"], sem_nota: ["Sem nota vinculada", "neutro"],
-  aprovada_sem_protocolo: ["Aprovada, sem protocolo", "alerta"], em_analise: ["Em análise no órgão", "neutro"],
+  aprovada_sem_protocolo: ["Aprovada, sem protocolo", "alerta"], em_analise: ["Em análise no órgão", "neutro"], no_passo: ["No passo", "neutro"],
   sem_atualizacao: ["Sem atualização do RM", "neutro"],
 };
 
-/** O texto do selo da medicao; o "Sem atualização do RM" diz desde quando (a nota aberta mais antiga nessa). */
+/** O texto do selo da medicao; o "No passo" diz qual ("No passo Espelhos"), e o "Sem atualização do RM" diz desde quando (a nota aberta mais antiga nessa). */
 function textoDaSituacao(x: MedicaoDoMes, s: Situacao): string {
+  if (s === "no_passo") return `${SITUACAO[s][0]} ${x.passo ?? ""}`.trim();
   if (s !== "sem_atualizacao") return SITUACAO[s][0];
   const desde = x.notas.map(n => n.sem_atualizacao_desde).filter((d): d is string => !!d).sort()[0];
   return desde ? `${SITUACAO[s][0]} desde ${desde.slice(8, 10)}/${desde.slice(5, 7)}` : SITUACAO[s][0];
@@ -374,6 +375,21 @@ function Aprovado({ x, limite }: { x: Numeros & { acima_do_pedido_centavos?: num
   );
 }
 
+/** A linha do mes que veio no endereco e ainda nao tem lancamento. */
+function MesSemLancamento({ comp, atual }: { comp: string; atual: boolean }) {
+  return (
+    <tbody id={`fin-mes-${comp}`} className="fin-mes-corpo">
+      <tr className="k-tabela__linha">
+        <th scope="row" className="k-tabela__principal">
+          <span className="k-tabela__titulo">{nomeDoMesGrande(comp)}{atual && <> <span className="k-texto-fraco">(competência atual)</span></>}</span>
+          <span className="k-tabela__sub">Nenhum lançamento</span>
+        </th>
+        <Num c={null} /><Num c={null} /><Num c={null} /><Num c={null} /><Num c={null} />
+      </tr>
+    </tbody>
+  );
+}
+
 function TabelaMeses({ f, ano, meses, trava, mes, ir, aoFecharMes }: {
   f: RespostaFechamento; ano: string; meses: MesDoAno[]; trava: boolean; mes: string | null; ir: Ir; aoFecharMes: () => void;
 }) {
@@ -390,6 +406,11 @@ function TabelaMeses({ f, ano, meses, trava, mes, ir, aoFecharMes }: {
   const obraAberta = (k: string, contrato: number) => obras[`${k}:${contrato}`] ?? mes === k;
   const rec = (c: number | null) => (trava ? null : c);
   const total = f.por_ano[ano];
+  // o mes do endereco sem lancamento (o comeco da competencia atual) aparece com tracos, para quem veio da Inicio pelo
+  // numero dele nao cair no total do ano; o mes que ainda nao chegou fica fora
+  const semLancamento = mes && mes <= f.competencia_atual && !meses.some(m => m.competencia === mes) ? mes : null;
+  const linhas: (MesDoAno | string)[] = semLancamento
+    ? [...meses.filter(m => m.competencia < semLancamento), semLancamento, ...meses.filter(m => m.competencia > semLancamento)] : meses;
   return (
     <div className="k-cartao__rolagem">
       <table className="k-tabela k-tabela--coluna-presa fin-tabela-ano">
@@ -403,7 +424,8 @@ function TabelaMeses({ f, ano, meses, trava, mes, ir, aoFecharMes }: {
             <th scope="col" className="k-tabela__num">Em aberto</th>
           </tr>
         </thead>
-        {meses.map(m => {
+        {linhas.map(m => {
+          if (typeof m === "string") return <MesSemLancamento key={m} comp={m} atual={m === f.competencia_atual} />;
           const k = m.competencia;
           const ab = !!abertos[k];
           const nome = nomeDoMes(k);
@@ -421,7 +443,7 @@ function TabelaMeses({ f, ano, meses, trava, mes, ir, aoFecharMes }: {
             }, 0);
           };
           return (
-            <tbody key={k} id={`fin-mes-${k}`} className="fin-mes-corpo">
+            <tbody key={k} id={`fin-mes-${k}`}>
               <tr className="k-tabela__linha">
                 <th scope="row" className="k-tabela__principal">
                   <span className="k-tabela__com-seta">

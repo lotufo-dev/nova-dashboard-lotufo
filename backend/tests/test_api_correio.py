@@ -1,7 +1,8 @@
+import json
 import threading
 
 import pytest
-from app import api_correio, graph
+from app import api_correio, auth, correio, db, graph
 
 _THREAD = threading.Thread          # a fixture troca threading.Thread pela parada; o teste do clique duplo usa a real
 
@@ -105,7 +106,6 @@ def test_tirar_assinatura_ocupada_pelo_backup_da_422_em_portugues(client_admin, 
     """#479: o backup lendo a assinatura no Windows (PermissionError no unlink) nao vira 500 em ingles."""
     from pathlib import Path
 
-    from app import correio
     from tests.conftest import _png
     assert client_admin.post("/api/correio/assinatura",
                              files={"arquivo": ("a.png", _png(), "image/png")}).status_code == 200
@@ -207,7 +207,6 @@ def test_falha_inesperada_no_acompanhamento_vira_erro_em_portugues(monkeypatch):
 # --- leitura das respostas do orgao (issue #644) -------------------------------------------------------------
 
 def test_leitura_sem_conta_conectada_responde_vazio_sem_erro(client_admin, monkeypatch):
-    from app import correio
     monkeypatch.setattr(correio, "_http", lambda *a, **k: pytest.fail("sem conta conectada nada vai ao Graph"))
     r = client_admin.post("/api/correio/respostas/ler")
     assert r.status_code == 200 and r.json() == {"novas": []}
@@ -232,3 +231,87 @@ def test_nao_vistas_sem_envio_e_lista_vazia_e_marcar_exige_o_teto(client_admin):
     assert client_admin.post("/api/correio/respostas/vistas/1", json={}).status_code == 422
     assert client_admin.post("/api/correio/respostas/vistas/1", json={"ate": 2 ** 63}).status_code == 422
     assert client_admin.post("/api/correio/respostas/vistas/1", json={"ate": 1}).json() == {"marcadas": 0}
+
+
+def _concluir_conexao(monkeypatch, usuario_id, conta):
+    """A pessoa conecta e o codigo dela e' digitado com a conta `conta` (None: a Microsoft nao respondeu quem e')."""
+    monkeypatch.setattr(graph, "concluir_device_code", lambda tenant, cid, codigo, arquivo:
+                        graph.gravar_token(arquivo, "refresh-secreto") or "ok")
+    monkeypatch.setattr(graph.Token, "acesso", lambda self: "acesso-secreto")
+
+    def eu(self):
+        if conta is None:
+            raise graph.ErroGraph("sem resposta")
+        return conta
+    monkeypatch.setattr(correio.ClienteCorreio, "remetente", eu)
+    monkeypatch.setitem(api_correio._CODIGO, usuario_id, "codigo-secreto")
+    api_correio._acompanhar(usuario_id, {"tenant": "t", "client_id": "c"}, "codigo-secreto", 0, api_correio.time.time() + 60)
+    assert api_correio._LOGINS[usuario_id]["estado"] == "ok"
+
+
+def _da_engenharia(client):
+    (e,) = client.get("/api/admin/auditoria", params={"acao": "correio.conta_conectada", "limite": 1}).json()["eventos"]
+    (c,) = [c for c in client.get("/api/admin/contas-microsoft").json() if c["email"] == "maria@lotufo.com"]
+    return e, c
+
+
+def test_ligar_a_conta_fica_na_auditoria_com_quem_ligou_e_de_quem_e_a_conta(client_admin, monkeypatch):
+    """Aceitar conta diferente do login e' decisao do dono (docs/adr/0029); o que faltava era ficar escrito, e a
+    Administracao dizer qual e' a conta."""
+    conn = db.get_conn()
+    maria = auth.criar_usuario(conn, "Maria", "maria@lotufo.com", "senha-forte-123", "engenharia")
+    auth.criar_usuario(conn, "Jose", "Jose@lotufo.com", "senha-forte-123", "engenharia")
+    conn.close()
+    _concluir_conexao(monkeypatch, maria, "jose@lotufo.com")
+    e, c = _da_engenharia(client_admin)
+    assert (e["usuario_id"], e["objeto"]) == (maria, "Maria")
+    assert json.loads(e["depois"]) == {"conta": "jose@lotufo.com", "login_de": "Jose"}
+    assert "secreto" not in json.dumps(e)
+    assert (c["conectada"], c["conta"], c["conta_de"]) == (True, "jose@lotufo.com", "Jose")
+    # reconectou com a dela
+    _concluir_conexao(monkeypatch, maria, "maria@lotufo.com")
+    e, c = _da_engenharia(client_admin)
+    assert json.loads(e["depois"]) == {"conta": "maria@lotufo.com"}
+    assert (c["conta"], c["conta_de"]) == ("maria@lotufo.com", None)
+    # sem resposta de quem e', a ligacao fica registrada e a conexao vale; a Administracao nao repete a conta de antes
+    _concluir_conexao(monkeypatch, maria, None)
+    e, c = _da_engenharia(client_admin)
+    assert json.loads(e["depois"]) == {"conta": None} and (c["conectada"], c["conta"]) == (True, None)
+
+
+def test_a_conta_ligada_antes_aparece_pelo_ultimo_envio(client_admin, monkeypatch):
+    conn = db.get_conn()
+    maria = auth.criar_usuario(conn, "Maria", "maria@lotufo.com", "senha-forte-123", "engenharia")
+    graph.gravar_token(correio.arquivo_token(maria), "refresh")
+    correio.registrar_envio(conn, maria, "teste", "maria.outra@lotufo.com", ["x@exemplo.com.br"], [], "A", "<m@x>", [])
+    conn.close()
+    (c,) = [c for c in client_admin.get("/api/admin/contas-microsoft").json() if c["email"] == "maria@lotufo.com"]
+    assert (c["conta"], c["conta_de"]) == ("maria.outra@lotufo.com", None)
+
+
+def test_a_tela_sabe_da_conexao_antes_de_o_servidor_perguntar_de_quem_e_a_conta(client_admin, monkeypatch):
+    # a Microsoft pode demorar a dizer de quem e' a conta: quem ligou nao espera por isso em "Aguardando a Microsoft"
+    conn = db.get_conn()
+    maria = auth.criar_usuario(conn, "Maria", "maria@lotufo.com", "senha-forte-123", "engenharia")
+    conn.close()
+    na_pergunta = []
+
+    def demora(*a, **k):
+        na_pergunta.append(api_correio._LOGINS[maria]["estado"])
+        return {"resultado": "ok", "conta": "maria@lotufo.com"}
+    monkeypatch.setattr(correio, "conferir_conta", demora)
+    monkeypatch.setitem(api_correio._LOGINS, maria, {"estado": "aguardando", "user_code": "ABC", "verification_uri": "x"})
+    _concluir_conexao(monkeypatch, maria, "maria@lotufo.com")
+    assert na_pergunta == ["ok"]
+
+
+def test_auditoria_fora_do_ar_nao_derruba_a_conexao(client_admin, monkeypatch):
+    from app import auditoria
+    conn = db.get_conn()
+    maria = auth.criar_usuario(conn, "Maria", "maria@lotufo.com", "senha-forte-123", "engenharia")
+    conn.close()
+
+    def quebra(*a, **k):
+        raise RuntimeError("banco ocupado")
+    monkeypatch.setattr(auditoria, "registrar", quebra)
+    _concluir_conexao(monkeypatch, maria, "maria@lotufo.com")

@@ -88,8 +88,17 @@ describe("ProcessoPagina: cabeçalho e faixa", () => {
     await mostrar(detalhe(processo()));
     const h1 = screen.getByRole("heading", { level: 1 });
     expect(h1.textContent).toBe("Obra Beta · 2ª Medição · nº SINFRA-PRO-2026/00002");
-    fireEvent.click(within(h1).getByRole("button", { name: "Copiar o nº SINFRA-PRO-2026/00002" }));
-    expect(within(h1).getByRole("status").textContent).toBe("Copiado");
+    // sem `navigator.clipboard` (o sistema aberto por http), a copia vai pelo caminho antigo; o jsdom nao tem nenhum dos dois
+    const copiar = () => fireEvent.click(within(h1).getByRole("button", { name: "Copiar o nº SINFRA-PRO-2026/00002" }));
+    copiar();
+    expect((await within(h1).findByRole("status")).textContent).toBe("Não foi possível copiar: selecione o número");
+    let copiado = "";
+    document.execCommand = () => { copiado = document.querySelector("textarea")!.value; return true; };
+    try {
+      copiar();
+      await waitFor(() => expect(within(h1).getByRole("status").textContent).toBe("Copiado"));
+      expect(copiado).toBe("SINFRA-PRO-2026/00002");
+    } finally { delete (document as { execCommand?: unknown }).execCommand; }
     const caminho = screen.getByRole("navigation", { name: "Caminho" });
     expect(within(caminho).getByRole("link", { name: "SIGA" }).getAttribute("href")).toBe("/siga?categoria=medicoes");
     expect(within(caminho).getByRole("tooltip").textContent).toBe("Volta à lista com Medições · todos os contratantes · todas as obras");
@@ -128,6 +137,16 @@ describe("ProcessoPagina: cabeçalho e faixa", () => {
       .toContain("A 2ª Medição está em Análise do órgão, aguardando o boletim. Abre a medição nesse passo, onde o boletim é registrado.");
     expect(faixa().textContent).not.toContain("formulário pronto");
     expect(within(faixa()).getByRole("link", { name: "Abrir no SIGA" }).classList.contains("k-botao--cheio")).toBe(false);
+  });
+
+  it("a revisão por enviar: a página pede o envio, sem dizer que aguarda o boletim nem oferecer o registro dele", async () => {
+    await mostrar(detalhe(processo({ medicoes: [medicao({ estado: "planilha_enviada", passo: 1, passo_nome: "Planilha e carta", acao: "enviar_revisao" })] })));
+    const med = valorDoPar("Medição")!;
+    expect(within(med).getByRole("link", { name: "2ª Medição" }).getAttribute("href")).toBe("/obras/8/medicoes/32#passo-1");
+    expect(within(med).getByText("Planilha e carta")).toBeTruthy();
+    expect(within(med).getByText("Ação pendente: Enviar revisão")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/aguardando o boletim|Registrar boletim/);
+    expect(within(faixa()).getByRole("link", { name: "Abrir no SIGA" }).classList.contains("k-botao--cheio")).toBe(true);
   });
 
   it("movimentado hoje: o selo verde e o que aconteceu hoje", async () => {
@@ -273,6 +292,20 @@ describe("ProcessoPagina: encerrar, desfazer e reabrir", () => {
     expect(await screen.findByText("Processo encerrado.")).toBeTruthy();
   });
 
+  it("enquanto grava, a janela fica presa: sem o X, e o Esc não pergunta por uma perda que não existe", async () => {
+    await mostrar(detalhe(processo()), { mais: { "/api/siga/processos/2/encerrar": () => new Promise(() => {}) } });
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Mais ações" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Encerrar processo…/ }));
+    const j = screen.getByRole("dialog", { name: "Encerrar processo" });
+    fireEvent.change(within(j).getByRole("textbox", { name: /Motivo/ }), { target: { value: "aditivo publicado" } });
+    fireEvent.click(within(j).getByRole("button", { name: "Encerrar processo" }));
+    await waitFor(() => expect(within(j).queryByRole("button", { name: "Fechar" })).toBeNull());
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect([confirmar.mock.calls.length, screen.queryByRole("dialog", { name: "Encerrar processo" }) !== null]).toEqual([0, true]);
+    confirmar.mockRestore();
+  });
+
   it("Desfazer vínculo pergunta e grava", async () => {
     await mostrar(detalhe(processo()), { mais: { "/api/siga/processos/2/vinculo/desfazer": { ok: true } } });
     fireEvent.click(screen.getByRole("button", { name: "Mais ações" }));
@@ -383,6 +416,31 @@ describe("ProcessoPagina: leitura", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(screen.getByText("Lido às 11:31: 2 movimentações novas.")).toBeTruthy();
     expect(screen.getByText("A movimentação está destacada na linha do tempo.")).toBeTruthy();
+  });
+
+  it.each([
+    ["o robô não abriu o processo", { ultima: { id: 7, iniciada_em: "2026-12-03T15:30:10Z", falha: null, nao_lidos: [{ processo_id: 2, motivo: "a página do SIGA não abriu" }] } }, "a página do SIGA não abriu"],
+    ["o robô caiu", { ultima: { id: 7, iniciada_em: "2026-12-03T15:30:10Z", falha: "o navegador do robô fechou", nao_lidos: [] } }, "o navegador do robô fechou"],
+    ["o robô nem começou", { pedidos: [{ id: 1, processo_id: 2, usuario: "x", pedido_em: "2026-12-03T15:30:00Z", travado: true }],
+      avisos: [{ tipo: "sem_inicio", processo_id: null, texto: "O robô não começou." }] }, "a leitura automática não foi iniciada"],
+    ["sem motivo do servidor", {}, null],
+  ])("leitura pedida que não chega (%s): a página não diz que leu", async (_caso, robo, motivo) => {
+    vi.useRealTimers();
+    vi.useFakeTimers();
+    vi.setSystemTime(AGORA);
+    const lido = "2026-12-02T20:40:00Z";
+    const naFila: Robo = { ...PARADO, estado: "na_fila", pedidos: [{ id: 1, processo_id: 2, usuario: "x", pedido_em: "2026-12-03T15:30:00Z", travado: false }] };
+    servir(detalhe(processo({ lido_em: lido, novas: 2 }), { pode_atualizar: true }), { "/api/siga/atualizar": () => {
+      atual = detalhe(processo({ lido_em: lido, novas: 2 }), { pode_atualizar: true, robo: naFila }); return { ok: true }; } });
+    render(<ProvedorMensagens><ProcessoPagina id={2} ir={ir} podeEditar perfil="engenharia" /></ProvedorMensagens>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fireEvent.click(within(movimentacoes()).getByRole("button", { name: "Solicitar leitura" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    atual = detalhe(processo({ lido_em: lido, novas: 2 }), { pode_atualizar: true, robo: { ...PARADO, ...robo } as Robo });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.queryByText(/^Lido às/)).toBeNull();
+    const falha = screen.getByText(/^A leitura solicitada não foi concluída/);
+    expect(falha.textContent).toBe(`A leitura solicitada não foi concluída${motivo ? `: ${motivo}` : ""}. Os dados são de 02/12 às 16:40.`);
   });
 
   it("não lido na última leitura: o aviso com o motivo e Solicitar leitura nele (só nele)", async () => {

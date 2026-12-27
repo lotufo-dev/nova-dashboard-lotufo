@@ -9,7 +9,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app import avisos, fila_medicoes, inicio as pagina_inicio, medicoes, medicoes_mes, tempo
+from app import avisos, db, fila_medicoes, inicio as pagina_inicio, medicoes, medicoes_mes, tempo
 from app.api_auth import conexao
 from app.api_medicoes import MAX_INT64
 from app.api_paineis import _csv, _texto_seguro
@@ -20,13 +20,17 @@ router = APIRouter()
 
 
 @router.get("/api/inicio")
-def inicio(vencimentos: bool = Query(False), usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
+def inicio(vencimentos: bool = Query(False), contrato_id: int | None = Query(None, ge=1, le=MAX_INT64),
+           usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
     """A fila de avisos do perfil, a mesma em toda tela que a le. `vencimentos=1` (a pagina Inicio, #947): junto, os
-    proximos vencimentos, tirados da mesma leitura da fila (`inicio.avisos_e_vencimentos`); os avisos vem iguais."""
+    proximos vencimentos, tirados da mesma leitura da fila (`inicio.avisos_e_vencimentos`); os avisos vem iguais.
+    `contrato_id` (a pagina da obra): so' os avisos dela, com os que contam no farol da lista de Obras (`avisos.da_obra`)."""
     publico = "diretoria" if usuario.get("perfil") == "diretoria" else "operacao"
     # #881: os avisos do SIGA (o processo parado, o protocolo novo, o monitor sem leitura) so' para quem tem `ver_siga`
     com_siga = tem(usuario["perfil"], VER_SIGA)
+    if contrato_id is not None:
+        return {"avisos": avisos.da_obra(conn, contrato_id, publico, com_siga)}
     if vencimentos:
         return {**pagina_inicio.avisos_e_vencimentos(conn, publico, com_siga), "resumo": avisos.resumo_mes(conn)}
     return {"avisos": avisos.listar(conn, publico=publico, com_siga=com_siga), "resumo": avisos.resumo_mes(conn)}
@@ -55,14 +59,14 @@ def andamento(contrato_id: int | None = Query(None, ge=1, le=MAX_INT64), estado:
     if contrato_id is not None:
         # #925: a faixa do alto da pagina da medicao diz com quem esta' e ha' quantos dias uteis, pela leitura unica do
         # tempo parado (`fila_medicoes.paradas`, a mesma da lista de Medicoes)
-        paradas = fila_medicoes.paradas(conn, tempo.hoje_local())
+        paradas = fila_medicoes.paradas(conn, tempo.hoje_local(), andamento=linhas if estado is None else None)
         com_pedido = fila_medicoes.pedidos(conn)
         for x in linhas:
             pedido = x["id"] in com_pedido      # #957: pedido do orgao em aberto, com a Lotufo
-            x["com_quem"] = fila_medicoes.com_quem(x["passo"]["numero"], x["estado"], pedido)
+            x["com_quem"] = fila_medicoes.com_quem(x["passo"]["numero"], x["estado"], pedido, x["nota_a_validar"])
             x["parada"] = paradas.get(x["id"])
             # pagina da obra (04/12/2026): o ato da vez de quem opera ("Gerar espelho"), o mesmo da fila de Medicoes
-            x["acao"] = fila_medicoes.acao(x["passo"]["numero"], x["estado"], pedido)
+            x["acao"] = fila_medicoes.acao(x["passo"]["numero"], x["estado"], pedido, x["nota_a_validar"])
     return linhas
 
 
@@ -94,7 +98,8 @@ def lista(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)), conn: 
     age, e as concluidas no mes (`fila_medicoes.lista`, que guarda o contrato da resposta). So' leitura, igual para todo
     perfil que ve os paineis, menos o SIGA da linha do orgao, so' para quem tem `ver_siga` (#829). A rota
     `/api/medicoes/fila` continua para o quadro do mes e para a aba Medicoes da pagina do contratante."""
-    return fila_medicoes.lista(conn, com_siga=tem(usuario["perfil"], VER_SIGA))
+    with db.memo_de_leitura(conn):      # um retrato so'; a conta de com quem esta' cada medicao, uma vez
+        return fila_medicoes.lista(conn, com_siga=tem(usuario["perfil"], VER_SIGA))
 
 
 COMPETENCIA = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
@@ -102,7 +107,8 @@ COMPETENCIA = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
 
 def _mes(conn, competencia: str | None, com_siga: bool = False) -> dict:
     try:
-        return medicoes_mes.mes(conn, competencia=competencia, com_siga=com_siga)
+        with db.memo_de_leitura(conn):
+            return medicoes_mes.mes(conn, competencia=competencia, com_siga=com_siga)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 
@@ -136,4 +142,5 @@ def mes_csv(competencia: str | None = Query(None, pattern=COMPETENCIA),
 def doze_meses(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
     """A vista 12 meses da lista de Medicoes (issue #925): a situacao da medicao de cada obra ativa nas 12 ultimas
     competencias, sem atraso e com o inicio do contrato (`medicoes_mes.doze_meses`)."""
-    return medicoes_mes.doze_meses(conn)
+    with db.memo_de_leitura(conn):
+        return medicoes_mes.doze_meses(conn)

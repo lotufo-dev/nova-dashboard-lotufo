@@ -160,8 +160,9 @@ export function numerosDe(obras: ObraLista[]): NumerosCarteira {
     const ea = emAbertoDe(o);
     if (ea !== null) n.emAberto = (n.emAberto ?? 0) + ea;
     const ativa = naSituacao(o, "andamento");
+    // a obra encerrada que mediu na competencia tambem conta, como na Início e no Fechamento
     const mm = o.medido_mes;
-    if (mm && ativa) {
+    if (mm) {
       n.mes ??= { competencia: mm.competencia, valor: 0, referencia: mm.referencia_competencia, valorReferencia: mm.referencia_competencia ? 0 : null, medidas: 0, esperadas: 0 };
       n.mes.valor += mm.valor_centavos;
       if (n.mes.valorReferencia !== null) n.mes.valorReferencia += mm.referencia_centavos ?? 0;
@@ -196,17 +197,19 @@ const celula = (v: string | number) => {
   return /[";\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 };
 
-/** O CSV da tabela como ela esta' (decisao 13), na cota, em reais com virgula e separado por ponto e virgula. */
-export function csvDasObras(obras: ObraLista[], farois: ReadonlyMap<number, FarolDaObra>): string {
+/** O CSV da tabela como ela esta' (decisao 13), na cota, em reais com virgula e separado por ponto e virgula. Sem os
+ *  `farois` (a leitura falhou), as duas colunas dizem isso: em branco e' a obra sem aviso. */
+export function csvDasObras(obras: ObraLista[], farois: ReadonlyMap<number, FarolDaObra> | null): string {
   const cab = ["Contratante", "Nº", "Obra", "Situação", "Fim da execução", "Valor vigente (R$)", "Medido (R$)", "Executado (%)",
     "Saldo a executar (R$)", "Andamento", "Em aberto (R$)", "Farol", "Aviso"];
   const linhas = obras.map(o => {
-    const p = posicaoDe(o), a = andamento(o.andamento?.leitura), f = farois.get(o.id), ea = emAbertoDe(o);
+    const p = posicaoDe(o), a = andamento(o.andamento?.leitura), f = farois?.get(o.id), ea = emAbertoDe(o);
     const pct = p.vigente_centavos > 0 ? Math.floor((p.medido_centavos * 100) / p.vigente_centavos) : "";
     return [contratanteDaObra(o), o.obra_numero ?? "", nomeDaObra(o), NOME_DO_ESTADO[estadoDe(o)], o.execucao_fim_vigente ?? "",
       p.vigente_centavos / 100, p.medido_centavos / 100, pct === "" ? "" : String(pct), p.saldo_centavos / 100,
       a ? `${PALAVRA_ANDAMENTO[a.leitura]} · ${a.pct}%` : "", ea === null ? "" : ea / 100,
-      f && f.farol !== "verde" ? NOMES_FAROL[NIVEL_DO_FAROL[f.farol]] : "", f?.motivos[0]?.texto ?? ""].map(celula).join(";");
+      ...(farois ? [f && f.farol !== "verde" ? NOMES_FAROL[NIVEL_DO_FAROL[f.farol]] : "", f?.motivos[0]?.texto ?? ""]
+        : ["não carregado", "não carregado"])].map(celula).join(";");
   });
   return `﻿${[cab.join(";"), ...linhas].join("\r\n")}\r\n`;
 }

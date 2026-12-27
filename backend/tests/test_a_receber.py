@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from app import a_receber, fechamento, feriados, fila_medicoes, financeiro_csv
+from app import a_receber, api_medicoes, fechamento, feriados, fila_medicoes, financeiro_csv, sincronizacao_rm
 from tests.test_fechamento import (CONSORCIO, EMPRESA, PAGO, SEM_ENVIO_DA_NOTA, _confere_soma, _emitir, _lancar_dois_anos,  # noqa: F401
                                    _propria, cenario, contratantes, exemplo, medir, nota)
 
@@ -154,6 +154,62 @@ def test_repasse_sem_baixa_fica_no_contratante_com_a_data_em_que_o_orgao_pagou(e
     _confere_com_o_fechamento(r, fechamento.fechamento(c, HOJE))
     assert [(e["numero"], e["tipo_aberto"], e["valor_centavos"], e["parada"], e["orgao_pagou_em"]) for e in _linhas(r)] == [
         (n1, "repasse", 600_002, None, "2026-11-04"), (n2, "repasse", 200_001, None, None)]
+
+
+def _da_pagina(c):
+    """O Em aberto que a pagina de cada medicao recebe (a rota da lista da obra), por medicao."""
+    return {m["id"]: m["em_aberto"] for (cid,) in c.execute("SELECT id FROM contratos").fetchall()
+            for m in api_medicoes.listar(cid, usuario={"id": 1, "perfil": "diretoria"}, conn=c)}
+
+
+def _confere_com_a_pagina(c, r):
+    """As duas rotas para as mesmas medicoes: na pagina, a soma das linhas do Financeiro da medicao e da metade do par."""
+    por_medicao = {}
+    for e in _linhas(r) + r["a_parte"]["anteriores"]:
+        por_medicao[e["medicao_id"]] = por_medicao.get(e["medicao_id"], 0) + e["valor_centavos"]
+    pagina = _da_pagina(c)
+    for mid, d in pagina.items():
+        par = [i for i in (mid, sincronizacao_rm._irma_valida(c, mid)) if i is not None]
+        assert ((d or {}).get("valor_centavos") or 0) == sum(por_medicao.get(i, 0) for i in par), mid
+    assert por_medicao.keys() <= {mid for mid, d in pagina.items() if d}
+    return pagina
+
+
+def test_pagina_da_medicao_mostra_o_mesmo_em_aberto_do_financeiro(contratantes):
+    c, ids = contratantes
+    _lancar_dois_anos(c, ids)
+    pagina = _confere_com_a_pagina(c, _ler(c))
+    assert [d["sem_nota_centavos"] for d in pagina.values() if d and d["sem_nota_centavos"]] == [70_001]
+
+
+def test_pagina_da_medicao_recebida_mostra_o_repasse_que_falta(exemplo):
+    """O orgao pagou o consorcio, e a nota da empresa segue sem baixa: falta o repasse, e a pagina dizia zero. A recebida a'
+    mao em obra propria, com o titulo ainda aberto no RM, continua sem nada em aberto, como no Financeiro."""
+    c, k = exemplo
+    paga = medir(c, k, 2, "2026-09", "recebida", 1_200_003, aprovado=1_200_003, protocolo="2026-10-03")
+    nota(c, 600_002, [paga], coligada=EMPRESA, centro="5.001.001", titulos=[(558_001, 0, 0)])
+    a_mao = medir(c, _propria(c), 1, "2026-03", "recebida", 700_001, aprovado=700_001, protocolo="2026-04-12")
+    nota(c, 700_001, [a_mao], titulos=[(650_001, 0, 0)])
+    pagina = _confere_com_a_pagina(c, _ler(c))
+    assert (pagina[paga]["valor_centavos"], pagina[paga]["repasse_centavos"]) == (600_002, 600_002)
+    assert pagina[a_mao]["valor_centavos"] == 0
+
+
+def test_abrir_a_medicao_nao_le_os_titulos_das_notas_das_outras_obras(contratantes, monkeypatch):
+    """A lista de medicoes da obra leva o Em aberto de cada uma, e lia para isso os titulos do RM de todas as notas do sistema,
+    com a base do Fechamento montada duas vezes: abrir uma medicao ficava mais lento a cada nota de outra obra."""
+    c, ids = contratantes
+    _lancar_dois_anos(c, ids)
+    cid = ids["Escola"]
+    da_obra = {r[0] for r in c.execute("SELECT a.nota_id FROM nf_alocacoes a JOIN medicoes m ON m.id=a.medicao_id "
+                                       "WHERE m.contrato_id=? AND a.desfeita_em IS NULL", (cid,))}
+    todas = {r[0] for r in c.execute("SELECT nota_id FROM nf_alocacoes WHERE desfeita_em IS NULL")}
+    lidas, bases, no_rm, ler = [], [], fechamento._no_rm, fechamento._ler_medicoes
+    monkeypatch.setattr(fechamento, "_no_rm", lambda conn, n: lidas.append(n) or no_rm(conn, n))
+    monkeypatch.setattr(fechamento, "_ler_medicoes", lambda conn: bases.append(1) or ler(conn))
+    api_medicoes.listar(cid, None, c)
+    assert da_obra < todas and set(lidas) <= da_obra
+    assert len(bases) == 1
 
 
 def _recebidas(c, cid, numero, dias):
@@ -369,6 +425,10 @@ def test_nota_que_o_rm_deixou_de_informar_sai_do_total_e_do_mes_do_fechamento(ce
     assert sum(e["valor_centavos"] for e in partes["total"]) == 90_001
     assert sorted(e["valor_centavos"] for e in partes["sem_atualizacao"]) == [10_001, 80_003]
     assert fechamento.em_aberto_por_obra(c) == {ids["propria"]: 90_001}
+    # a pagina da medicao separa do mesmo jeito
+    pagina = _confere_com_a_pagina(c, r)
+    assert (pagina[presa]["valor_centavos"], pagina[presa]["sem_atualizacao_centavos"], pagina[presa]["sem_atualizacao_desde"]) == (
+        0, 80_003, "2026-09-03")
 
 
 def test_competencia_de_2027_entra_no_total_com_o_relogio_em_2027(cenario):

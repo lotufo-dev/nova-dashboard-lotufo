@@ -2,11 +2,15 @@
 com o fato que o sistema sabe dela; a planilha .xlsx anexada a' resposta do orgao vira a proxima versao sozinha quando
 o leitor acha o total, ou fica na resposta com "Usar como versão"; e a comparacao entre duas versoes quaisquer traz os
 totais do leitor sempre."""
+import datetime
 import json
 import threading
 
+import pytest
+
 from app import db, medicao_planilhas, planilha_envio
-from tests.test_api_planilha_envio import _enviada, _linha, _medicao, _resposta_simulada, _revisar, api  # noqa: F401
+from tests.test_api_planilha_envio import (  # noqa: F401
+    _corpo, _enviada, _linha, _medicao, _peca, _planilha, _resposta_simulada, _revisar, api)
 from tests.test_leitor_planilha import c, controle, reajuste, resumo, xlsx
 
 V, RJ = 12_345.67, 617.29          # o total da medicao 1 e o do reajuste na planilha devolvida (centavo impar)
@@ -248,6 +252,76 @@ def test_planilha_que_nao_se_baixa_fica_com_o_motivo_e_a_resposta_entra(api, tmp
     assert len(_medicao(cl, mid)["planilhas"]) == 1
 
 
+def _enviada_ao_orgao(cl, cid, numero, numero_orgao, **dados):
+    """A medicao com outro numero no orgao, enviada: (medicao, conversa, o nome que a planilha levou)."""
+    mid = _planilha(cl, cid, numero=numero, numero_orgao=numero_orgao, valor="10.000,00", **dados)
+    assert _peca(cl, mid).status_code == 200
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": str(330 + numero)}).json()
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio=str(330 + numero)))
+    assert r.status_code == 200, r.text
+    nome = next(a["nome"] for a in pv["anexos"] if a["origem"] == "planilha").replace(".zip", ".xlsx")
+    assert f"{numero_orgao:02d}ª Medição" in nome
+    return mid, _linha("SELECT conversa_id FROM envios WHERE id=?", r.json()["envio_id"])["conversa_id"], nome
+
+
+def _na_nona_do_orgao(cl, cid):
+    return _enviada_ao_orgao(cl, cid, 1, 9)
+
+
+@pytest.mark.parametrize("por_dentro", [1, 9])
+@pytest.mark.parametrize("nome", ["o que mandamos", "1ª Medição Rev.xlsx", "Planilha revisada.xlsx"])
+def test_planilha_devolvida_vale_com_o_nosso_numero_ou_com_o_do_orgao(api, tmp_path, nome, por_dentro):
+    """O orgao devolve o arquivo com o nome que o sistema deu (o nº dele), e por dentro ela diz o nosso ou o dele."""
+    cl, cid, _ = api
+    mid, conversa, enviado = _na_nona_do_orgao(cl, cid)
+    dados = xlsx([resumo(N=por_dentro, v=V), controle(N=por_dentro, v=V, rj=RJ), reajuste(N=por_dentro, base=V, rj=RJ)])
+    _resposta_com_planilha(tmp_path, conversa, dados, nome=enviado if nome == "o que mandamos" else nome,
+                           recebida_em="2026-11-10T02:30:00Z")
+    [nova] = _ler(cl)
+    [p] = nova["planilhas"]
+    assert (p["versao"], p["valor_lido_centavos"], p["motivo"]) == (2, c(V), None)
+    lado = cl.get(f"/api/medicoes/{mid}/planilhas/comparacao").json()["para"]
+    assert lado["medicao"] == {"valor_centavos": c(V), "motivo": None}
+
+
+def test_planilha_de_outra_medicao_continua_fora_com_os_dois_numeros(api, tmp_path):
+    cl, cid, _ = api
+    _, conversa, enviado = _na_nona_do_orgao(cl, cid)
+    _resposta_com_planilha(tmp_path, conversa, _planilha_lida(), nome=enviado.replace("09ª", "10ª"), recebida_em="2026-11-10T02:30:00Z")
+    [p] = _ler(cl)[0]["planilhas"]
+    assert (p["versao"], p["motivo"]) == (None, "o nome do arquivo diz 10ª medição, e a medição lançada é a 1ª (9ª no órgão)")
+
+
+A_OUTRA = "a planilha diz 12ª medição, e no órgão esse número é o da nossa 11ª medição (06/2026): confira de qual das duas ela é"
+
+
+@pytest.mark.parametrize("nome, por_dentro, motivo", [
+    ("a da anterior, como a mandamos", 12, "o nome do arquivo diz 06/2026, e a medição lançada é a de 07/2026"),
+    ("12ª Medição Rev.xlsx", 12, A_OUTRA), ("Planilha revisada.xlsx", 12, A_OUTRA),
+    ("a desta, como a mandamos", 12, None), ("a desta, como a mandamos", 13, None), ("12ª Medição (07_2026).xlsx", 12, None),
+    ("12ª Medição (07_2026).xlsx", 13, None), ("Planilha revisada.xlsx", 13, None)])
+def test_planilha_da_medicao_anterior_devolvida_na_conversa_da_seguinte_espera_a_pessoa(api, tmp_path, nome, por_dentro, motivo):
+    """A nossa 11ª e a 12ª sao a 12ª e a 13ª do orgao. Corrigida e devolvida na conversa errada, a planilha da 11ª diz 12ª, o
+    nosso numero da seguinte: com o nome que o sistema deu, o mes separa as duas; sem ele, a pessoa confere."""
+    cl, cid, _ = api
+    _, _, anterior = _enviada_ao_orgao(cl, cid, 11, 12, competencia="2026-06", periodo_inicio="2026-06-01", periodo_fim="2026-06-30")
+    mid, conversa, desta = _enviada_ao_orgao(cl, cid, 12, 13)
+    assert "12ª Medição (06.2026)" in anterior and "13ª Medição (07.2026)" in desta
+    nome = {"a da anterior, como a mandamos": anterior, "a desta, como a mandamos": desta}.get(nome, nome)
+    dados = xlsx([resumo(N=por_dentro, v=V), controle(N=por_dentro, v=V, rj=RJ), reajuste(N=por_dentro, base=V, rj=RJ)])
+    _resposta_com_planilha(tmp_path, conversa, dados, nome=nome, recebida_em="2026-11-10T02:30:00Z")
+    [p] = _ler(cl)[0]["planilhas"]
+    assert p["motivo"] == motivo
+    if motivo is None:
+        assert (p["versao"], p["valor_lido_centavos"]) == (2, c(V))
+        return
+    assert (p["versao"], p["valor_lido_centavos"], p["recusa"]) == (None, None, None)        # fica com "Usar como versão"
+    m = _medicao(cl, mid)
+    assert (len(m["planilhas"]), m["valor_protocolado_centavos"]) == (1, 1_000_000)
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/planilhas/{p['id']}/usar", json={"valor": "12.345,67"})
+    assert (r.status_code, r.json()["versao"]) == (201, 2)
+
+
 def test_planilha_mandada_por_colega_da_empresa_nao_vira_versao_sozinha(api, tmp_path):
     """Quem responde do mesmo dominio de quem enviou nao e' o orgao: a planilha fica com o botao."""
     cl, cid, _ = api
@@ -281,6 +355,116 @@ def test_comparacao_sobrevive_ao_leitor_que_falha(api, monkeypatch):
     r = cl.get(f"/api/medicoes/{mid}/planilhas/comparacao", params={"de": 1, "para": 2})
     assert r.status_code == 200, r.text
     assert r.json()["de"]["medicao"] == {"valor_centavos": None, "motivo": comparacao_planilhas.FALHOU_LEITOR}
+
+
+# --- a resposta entra na ordem em que foi escrita ----------------------------------------------------------------
+
+def _anexar_resposta(tmp_path, conversa, arquivo, dados, nome, **campos):
+    _resposta_simulada(tmp_path, conversa, nome=arquivo, anexos=[nome], **campos)
+    (tmp_path / "sim" / "respostas" / conversa / nome).write_bytes(dados)
+
+
+def _enviar_revisao(cl, mid, valor, enviada_em, oficio="340"):
+    """A revisao registrada e enviada pelo sistema, com a hora do envio escolhida."""
+    _revisar(cl, mid, valor)
+    url = f"/api/medicoes/{mid}/envio-planilha"
+    pv = cl.post(f"{url}/previa", json={"numero_oficio": oficio}).json()
+    r = cl.post(url, json=_corpo(pv, numero_oficio=oficio))
+    assert r.status_code == 200, r.text
+    conn = db.get_conn()
+    try:
+        with db.mutacao(conn):
+            conn.execute("UPDATE envios SET enviado_em=? WHERE id=?", (enviada_em, r.json()["envio_id"]))
+    finally:
+        conn.close()
+
+
+def _versoes_da(cl, mid):
+    return [(v["versao"], v["fato"], v["valor_pedido_centavos"]) for v in _medicao(cl, mid)["planilhas"]]
+
+
+def test_duas_respostas_lidas_juntas_valem_na_ordem_em_que_foram_escritas(api, tmp_path):
+    """A caixa devolve a mais nova primeiro: a correcao do orgao continua sendo a vigente."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _anexar_resposta(tmp_path, conversa, "001", _planilha_lida(v=11_000.00, rj=550.0), "Correta.xlsx",
+                     recebida_em="2026-11-10T14:05:00Z", texto="Desconsiderar a anterior, segue a correta.")
+    _anexar_resposta(tmp_path, conversa, "002", _planilha_lida(v=99_000.00, rj=4950.0), "Errada.xlsx",
+                     recebida_em="2026-11-10T14:00:00Z")
+    assert [n["planilhas"][0]["nome"] for n in _ler(cl)] == ["Errada.xlsx", "Correta.xlsx"]
+    assert _versoes_da(cl, mid)[1:] == [(2, "recebida", 99_000_00), (3, "recebida", 11_000_00)]
+
+
+def test_resposta_mais_antiga_lida_depois_nao_passa_por_cima_da_mais_nova(api, tmp_path):
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _anexar_resposta(tmp_path, conversa, "001", _planilha_lida(v=11_000.00, rj=550.0), "Correta.xlsx",
+                     recebida_em="2026-11-10T14:05:00Z")
+    _ler(cl)
+    _anexar_resposta(tmp_path, conversa, "002", _planilha_lida(v=99_000.00, rj=4950.0), "Errada.xlsx",
+                     recebida_em="2026-11-10T14:00:00Z")
+    [nova] = _ler(cl)
+    assert _versoes_da(cl, mid)[1:] == [(2, "recebida", 11_000_00)]
+    assert (nova["planilhas"][0]["versao"], nova["planilhas"][0]["chegou_antes_da"]) == (None, 2)
+
+
+def test_resposta_anterior_ao_envio_da_revisao_fica_guardada_com_o_botao(api, tmp_path):
+    """A resposta escrita antes de a revisao sair e lida so' depois (conta desconectada, intervalo da leitura) nao passa
+    por cima da revisao enviada; a que o orgao escreve depois da revisao vira versao como sempre."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _enviar_revisao(cl, mid, "11.500,00", "2026-11-10 15:00:00")
+    _anexar_resposta(tmp_path, conversa, "001", _planilha_lida(v=11_000.00, rj=550.0), "Antiga.xlsx",
+                     recebida_em="2026-11-10T14:00:00Z")
+    [nova] = _ler(cl)
+    [p] = nova["planilhas"]
+    assert [v[0] for v in _versoes_da(cl, mid)] == [1, 2]
+    assert (p["versao"], p["recusa"], p["chegou_antes_da"]) == (None, None, 2)
+    _anexar_resposta(tmp_path, conversa, "002", _planilha_lida(v=11_400.00, rj=570.0), "Nova.xlsx",
+                     recebida_em="2026-11-10T16:00:00Z")
+    _ler(cl)
+    assert _versoes_da(cl, mid)[-1] == (3, "recebida", 11_400_00)
+    # quem opera ainda pode escolher a antiga
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/planilhas/{p['id']}/usar", json={"valor": "11.000,00"})
+    assert r.status_code == 201, r.text
+
+
+def test_resposta_anterior_a_revisao_registrada_por_fora_nao_passa_por_cima(api, tmp_path):
+    """O envio por fora so' tem o dia: a resposta do mesmo dia, de antes do registro, espera a escolha de quem opera."""
+    from app import tempo
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _revisar(cl, mid, "11.500,00")
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo",
+                data={"enviado_em": tempo.hoje_local().isoformat(), "meio": "Balcão"})
+    assert r.status_code == 201, r.text
+    registro = tempo.agora_utc()
+    _anexar_resposta(tmp_path, conversa, "001", _planilha_lida(v=11_000.00, rj=550.0), "Antiga.xlsx",
+                     recebida_em=(registro - datetime.timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    [nova] = _ler(cl)
+    assert [v[0] for v in _versoes_da(cl, mid)] == [1, 2]
+    # o orgao pode ter respondido ja' com a revisao em maos: a tela nao diz que a resposta chegou antes dela
+    p = nova["planilhas"][0]
+    assert (p["versao"], p["chegou_antes_da"], p["mesmo_dia_da"]) == (None, None, 2)
+    _anexar_resposta(tmp_path, conversa, "002", _planilha_lida(v=11_400.00, rj=570.0), "Nova.xlsx",
+                     recebida_em=(registro + datetime.timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    _ler(cl)
+    assert _versoes_da(cl, mid)[-1] == (3, "recebida", 11_400_00)
+
+
+def test_resposta_de_dia_anterior_ao_envio_por_fora_chegou_antes(api, tmp_path):
+    from app import tempo
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _revisar(cl, mid, "11.500,00")
+    hoje = tempo.hoje_local()
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": hoje.isoformat(), "meio": "Balcão"})
+    assert r.status_code == 201, r.text
+    _anexar_resposta(tmp_path, conversa, "001", _planilha_lida(v=11_000.00, rj=550.0), "Antiga.xlsx",
+                     recebida_em=f"{(hoje - datetime.timedelta(days=1)).isoformat()}T15:00:00Z")
+    [nova] = _ler(cl)
+    p = nova["planilhas"][0]
+    assert (p["versao"], p["chegou_antes_da"], p["mesmo_dia_da"]) == (None, 2, None)
 
 
 # --- comparacao entre duas versoes quaisquer (P35) ----------------------------------------------------------------
@@ -322,3 +506,44 @@ def test_comparacao_traz_os_totais_lidos_e_o_nao_lido(api):
     assert "falta outra aba para conferir" in corpo["para"]["medicao"]["motivo"]
     # a versao recebida compara como qualquer outra (a 3 com a 1, fora de ordem)
     assert cl.get(f"/api/medicoes/{mid}/planilhas/comparacao", params={"de": 3, "para": 1}).status_code == 200
+
+
+def test_resposta_antiga_nao_vira_versao_depois_de_descartar_a_revisao(api, tmp_path):
+    """A versao que repete a enviada, no lugar da revisao descartada, vale pelo envio da que ela repete: a planilha escrita
+    antes dele continua esperando a pessoa."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _enviar_revisao(cl, mid, "11.500,00", "2026-11-10 15:00:00")
+    _revisar(cl, mid, "99.000,00")
+    assert cl.post(f"/api/medicoes/{mid}/planilhas/voltar", json={"versao": 3, "motivo": "a planilha era de outra obra"}).status_code == 201
+    _anexar_resposta(tmp_path, conversa, "001", _planilha_lida(v=11_000.00, rj=550.0), "Antiga.xlsx", recebida_em="2026-11-10T14:00:00Z")
+    [nova] = _ler(cl)
+    assert (nova["planilhas"][0]["versao"], nova["planilhas"][0]["chegou_antes_da"]) == (None, 2)
+
+
+def test_descartar_volta_a_ultima_que_foi_ao_orgao_mesmo_registrada_depois(client_admin):
+    """A versao 2 se descartou, a 4 se registrou, e quem tinha mandado a 2 por fora registra o envio dela. Descartada a 4, a que o
+    orgao tem e' a 2, e nao a 1 que a copia do primeiro descarte repetia."""
+    from tests.test_api_medicoes import _arquivos_planilha, _contrato, _enviar_por_fora, _nova_planilha
+    cl = client_admin
+    mid = _nova_planilha(cl, _contrato(cl)).json()["medicao_id"]
+    assert _enviar_por_fora(cl, mid).status_code == 201
+
+    def revisar(n, valor):
+        r = cl.post(f"/api/medicoes/{mid}/planilhas", files=_arquivos_planilha(n), data={
+            "motivo": "fiscal pediu", "periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": valor})
+        assert r.status_code == 201, r.text
+
+    def voltar(versao):
+        r = cl.post(f"/api/medicoes/{mid}/planilhas/voltar", json={"versao": versao, "motivo": "achei que era engano"})
+        assert r.status_code == 201, r.text
+        return r.json()["enviada"]
+
+    revisar("uma", "20.000,01")
+    assert voltar(2) == 1
+    revisar("outra", "30.000,01")
+    r = _enviar_por_fora(cl, mid, enviado_em="2026-08-06", versao=2, descartada_vista="true")
+    assert r.status_code == 201, r.text
+    assert voltar(4) == 2
+    versoes = {p["versao"]: (p["valor_pedido_centavos"], p["volta_a"]) for p in cl.get(f"/api/medicoes/{mid}").json()["planilhas"]}
+    assert versoes[5] == (2_000_001, 2)

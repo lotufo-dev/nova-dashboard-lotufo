@@ -1038,10 +1038,12 @@ def test_pagina_do_processo_traz_a_medicao_com_passo_acao_e_competencia(api, com
         mid, cid, "23ª Medição", "nota_emitida", "2026-09")
     assert (m["passo"], m["passo_nome"], m["com_quem"], m["acao"], m["outros_processos"]) == (
         5, "Envio da nota", "lotufo", "enviar_nota", [])
-    # a linha da pagina e' a mesma da lista
+    # a linha da pagina e' a mesma da lista, que leva so' a movimentacao mais recente; a pagina tem o historico inteiro
     na_lista = next(x for x in cl.get("/api/siga").json()["processos"] if x["id"] == p["id"])
     pagina = cl.get(f"/api/siga/processos/{p['id']}").json()["processo"]
-    assert {k: v for k, v in pagina.items() if k in na_lista} == na_lista
+    historico = pagina["movimentacoes"]
+    assert len(historico) == 2 and na_lista["movimentacoes"] == historico[:1]
+    assert {k: v for k, v in pagina.items() if k in na_lista} == {**na_lista, "movimentacoes": historico}
 
 
 def test_pagina_do_processo_que_nao_existe_e_404_com_quantos_a_lista_acompanha(api, com_token):
@@ -1076,7 +1078,8 @@ def test_movimentacao_nova_da_ultima_leitura_marca_o_processo_e_o_resumo(api, co
     p = _processo_da_23(cl)
     antes = cl.get("/api/siga").json()
     # a primeira leitura traz tudo e nada e' "nova"
-    assert not any(m["nova"] for x in antes["processos"] for m in x["movimentacoes"])
+    assert not any(m["nova"] for x in antes["processos"]
+                   for m in cl.get(f"/api/siga/processos/{x['id']}").json()["processo"]["movimentacoes"])
     assert antes["resumo_leitura"]["andaram"] == 0
     nova = {"data": "28/10/2026 09:00:00", "evento": "Transferência", "cad_lotacao": "COFIN/ORGAO",
             "cad_pessoa": "Fulano", "at_lotacao": "GABIN/ORGAO", "at_pessoa": ""}
@@ -1084,10 +1087,30 @@ def test_movimentacao_nova_da_ultima_leitura_marca_o_processo_e_o_resumo(api, co
     d = cl.get("/api/siga").json()
     da_23 = next(x for x in d["processos"] if x["id"] == p["id"])
     assert da_23["andou_na_ultima_leitura"] is True and da_23["lido_em"] == "2026-10-28T15:30:00+00:00"
-    assert [m["nova"] for m in da_23["movimentacoes"]] == [True, False, False]
+    assert [m["nova"] for m in da_23["movimentacoes"]] == [True] and da_23["ultima"]["nova"] is True
     assert not any(x["andou_na_ultima_leitura"] for x in d["processos"] if x["id"] != p["id"])
     assert d["resumo_leitura"] == {"lido_em": "2026-10-28T15:30:00+00:00", "andaram": 1}
-    assert cl.get(f"/api/siga/processos/{p['id']}").json()["processo"]["novas"] == 1
+    pagina = cl.get(f"/api/siga/processos/{p['id']}").json()["processo"]
+    assert pagina["novas"] == 1 and [m["nova"] for m in pagina["movimentacoes"]] == [True, False, False]
+
+
+def test_siga_por_obra_so_com_a_hora_da_leitura_e_os_processos(api, com_token, monkeypatch):
+    """`?obra=`, das paginas da obra e da medicao: a linha e' a da lista. O atraso, o robo, os numeros e o "Pedir
+    leitura" ficam so' na tela SIGA, que os conta sobre todos os processos."""
+    monkeypatch.setenv("DASH_SIGA_TAREFA", "Monitor SIGA")
+    cl, cid, mid = api
+    cl.post("/api/siga/leituras", json=CORPO, headers=_robo())          # o Alfa e o Beta, sem medicao
+    p = _processo_da_23(cl)
+    assert cl.post(f"/api/siga/processos/{p['id']}/vinculo", json={"medicao_id": mid}).status_code == 200
+    inteiro, da_obra = cl.get("/api/siga").json(), cl.get("/api/siga", params={"obra": cid}).json()
+    assert da_obra == {"lido_em": inteiro["lido_em"], "processos": inteiro["processos"]}
+    assert len(da_obra["processos"]) == 3
+    assert inteiro["pode_atualizar"] is True and all(len(x["movimentacoes"]) == 1 for x in inteiro["processos"])
+    # outra obra: so' os sem medicao, que a pagina de uma medicao dela pode reconhecer pelo numero
+    assert p["id"] not in [x["id"] for x in cl.get("/api/siga", params={"obra": cid + 1}).json()["processos"]]
+    assert cl.get("/api/siga", params={"obra": 0}).status_code == 422
+    monkeypatch.setitem(permissoes.PERFIS, "admin", permissoes.PERFIS["admin"] - {permissoes.VER_SIGA})
+    assert cl.get("/api/siga", params={"obra": cid}).status_code == 403
 
 
 def test_so_marcacao_nova_nao_conta_como_movimentado(api, com_token):
@@ -1155,3 +1178,64 @@ def test_pagina_do_processo_arquivado_diz_que_a_medicao_pede_o_protocolo_novo(ap
     d = cl.get(f"/api/siga/processos/{p['id']}").json()["processo"]
     assert d["encerrado"] == "arquivado" and d["protocolo_novo_pendente"] is True
     assert d["andou_na_ultima_leitura"] is False
+
+
+# --- data impossivel: a mesma trava do radar (test_api_radar.test_data_fora_da_faixa...) --------------------------------
+
+def _ler(cl, *movimentacoes, lido_em="2026-10-28T11:00:00-04:00", codigo="XYZ789"):
+    """Uma leitura de um processo parado no setor desde 01/10/2026, com as movimentacoes dadas alem do Recebimento."""
+    base = {"evento": "Despacho", "cad_lotacao": "COFIN/ORGAO", "cad_pessoa": "Fulano", "at_lotacao": "COFIN/ORGAO", "at_pessoa": "Fulano"}
+    return cl.post("/api/siga/leituras", headers=_robo(), json={"lido_em": lido_em, "processos": [
+        {"codigo": codigo, "situacao": "1º Volume - Aguardando Andamento [COFIN, [X]]", "movimentacoes": [
+            {**base, "data": "01/10/2026 09:00:00", "evento": "Recebimento"}, *({**base, "data": d} for d in movimentacoes)]}]})
+
+
+def _processo(cl, codigo="XYZ789"):
+    return next(p for p in cl.get("/api/siga").json()["processos"] if p["codigo"] == codigo)
+
+
+@pytest.mark.parametrize("data", ["01/01/0001 00:00:00", "31/12/1999 23:59:59", "30/10/2026 09:00:00", "20/12/2027 08:15:00",
+                                  "31/12/9999 23:59:59"])
+def test_movimentacao_de_data_impossivel_fica_de_fora_e_o_resto_entra(client_admin, com_token, data):
+    assert _ler(client_admin).status_code == 200
+    antes = _processo(client_admin)
+    r = _ler(client_admin, data, "28/10/2026 08:00:00", codigo="OUTRO1")
+    assert r.status_code == 200 and r.json() == {"gravados": 1, "novas_movimentacoes": 2, "movimentacoes_recusadas": [
+        {"codigo": "OUTRO1", "numero": None, "data": data}]}
+    assert _processo(client_admin, "OUTRO1")["hoje"] == 1
+    # no processo parado, a data impossivel nao faz parecer em dia
+    assert _ler(client_admin, data, lido_em="2026-10-28T11:30:00-04:00").status_code == 200
+    depois = _processo(client_admin)
+    assert len(depois["movimentacoes"]) == 1 and antes["dias_sem_movimentacao"] > 10
+    assert {k: depois[k] for k in ("dias_sem_movimentacao", "desde")} == {k: antes[k] for k in ("dias_sem_movimentacao", "desde")}
+
+
+def test_movimentacao_de_data_impossivel_gravada_antes_sai_da_conta_na_leitura_seguinte(client_admin, com_token):
+    """Entrou quando a data no futuro ainda era aceita, e o processo parado parecia em dia ate' ela. O robo a manda de novo,
+    a leitura a deixa de fora, e o que a leitura nao traz sai da conta (a linha fica no banco)."""
+    assert _ler(client_admin).status_code == 200
+    antes = _processo(client_admin)
+    conn = db.get_conn()
+    conn.execute("INSERT INTO siga_movimentacoes (processo_id, data, evento, cad_lotacao, cad_pessoa, at_lotacao, at_pessoa) "
+                 "VALUES (?, '2027-12-20 08:15:00', 'Despacho', '', '', '', '')", (antes["id"],))
+    conn.commit()
+    assert _processo(client_admin)["dias_sem_movimentacao"] == 0
+    assert _ler(client_admin, "20/12/2027 08:15:00", lido_em="2026-10-28T11:30:00-04:00").status_code == 200
+    depois = _processo(client_admin)
+    assert depois["dias_sem_movimentacao"] == antes["dias_sem_movimentacao"] > 10 and len(depois["movimentacoes"]) == 1
+    assert conn.execute("SELECT COUNT(*) FROM siga_movimentacoes WHERE retirada_em IS NOT NULL").fetchone()[0] == 1
+    conn.close()
+
+
+def test_encerrar_encerra_mesmo_quando_o_siga_mandou_data_no_futuro(client_admin, com_token):
+    _ler(client_admin, "20/12/2027 08:15:00")
+    pid = _processo(client_admin)["id"]
+    assert client_admin.post(f"/api/siga/processos/{pid}/encerrar", json={"motivo": "pedido respondido"}).status_code == 200
+    assert _processo(client_admin)["encerrado"] == "manual"
+
+
+def test_folga_do_relogio_do_orgao_e_hora_da_leitura_impossivel(client_admin, com_token):
+    assert "movimentacoes_recusadas" not in _ler(client_admin, "29/10/2026 10:00:00").json()       # ate' um dia depois
+    for lido in ("0001-01-01T00:00:00+00:00", "2019-12-31T12:00:00-04:00"):
+        r = _ler(client_admin, lido_em=lido)
+        assert r.status_code == 422 and "fora da faixa" in r.json()["detail"], r.text

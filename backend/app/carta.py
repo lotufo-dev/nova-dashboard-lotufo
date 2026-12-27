@@ -12,15 +12,19 @@ paragrafos; linha comecando por "# " e' titulo de secao (negrito); linha comecan
 A curva S que vai com a carta de prazo (issue #293) e' uma planilha (openpyxl), desenhada aqui tambem.
 """
 import datetime
+import functools
+import hashlib
 import io
 import json
 import os
 import re
-from dataclasses import dataclass, field
+import unicodedata
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from decimal import Decimal
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from fontTools.ttLib import TTFont
 from fpdf import FPDF
 from PIL import Image
 from openpyxl import Workbook
@@ -44,6 +48,38 @@ _FONTES = (
 _ITEM = re.compile(r"^((?:[ivxlc]+|\d{1,2}))\.\s+(.*)$", re.IGNORECASE)
 _TROCAS_LATIN1 = {"–": "-", "—": "-", "“": '"', "”": '"', "‘": "'", "’": "'", "…": "..."}
 ALTURA = 5.5
+# O que vem colado do Excel e do Word e a letra da carta nao tem (o fpdf2 o tira sem avisar): a tabulacao que separa as
+# colunas, os hifens especiais (o que nao quebra linha, o sinal de menos), a bolinha das listas e o que nao se ve
+_COLADO = str.maketrans({"\t": "    ", **dict.fromkeys("\u2010\u2011\u2012\u2212", "-"), **dict.fromkeys("\uf0b7\uf0a7\u25cf\u25aa", "•"),
+                         **dict.fromkeys("\u00ad\u200b\u200c\u200d\u2060\ufeff", "")})
+_ESPACOS = re.compile("[\u2000-\u200a\u202f\u205f\u3000]")
+
+
+def como_se_ve(s: str) -> str:
+    """O texto colado como a pessoa o ve na caixa, com os caracteres que a letra da carta desenha; o acento que veio
+    separado se junta a' letra."""
+    return _ESPACOS.sub(" ", unicodedata.normalize("NFC", s).translate(_COLADO))
+
+
+@functools.lru_cache(maxsize=4)
+def _desenhos(fonte: Path) -> frozenset[int]:
+    with TTFont(str(fonte), lazy=True) as f:
+        return frozenset(f.getBestCmap())
+
+
+def sem_desenho(textos: list[str | None]) -> list[str]:
+    """Os simbolos do texto que nao saem no PDF, uma vez cada, na ordem em que aparecem."""
+    fonte = fonte_carta()
+    vistos = dict.fromkeys(ch for s in textos for ch in como_se_ve(s or "") if not ch.isspace())
+    if fonte is None:       # o plano B so' tem o latin-1, com as trocas de `_Doc.t`
+        return [ch for ch in vistos if ch not in _TROCAS_LATIN1 and ord(ch) > 255]
+    return [ch for ch in vistos if ord(ch) not in _desenhos(fonte[0])]
+
+
+def aviso_sem_desenho(textos: list[str | None]) -> str | None:
+    simbolos = sem_desenho(textos)
+    return (f"O PDF da carta sai sem estes símbolos, que a letra dela não tem: {' '.join(simbolos)}. Troque-os no texto e "
+            "monte a carta de novo") if simbolos else None
 
 
 def fonte_carta() -> tuple[Path, Path] | None:
@@ -114,6 +150,7 @@ class Carta:
                                                    # logo_largura_mm
     ancora: str | None = None      # issue #953: texto invisivel do DocuSign sobre a linha da assinatura ("#ass-diretoria#")
     entrelinha: float = 1.0        # issue #1090: o corpo da carta da MT-PAR sai em 1,5 linha, como a do Word da equipe
+    marca: str | None = None       # o codigo invisivel da montagem (`marca_da_montagem`)
 
 
 CINZA = (204, 204, 204)
@@ -189,6 +226,7 @@ class _Doc(FPDF):
         return largura
 
     def t(self, s: str) -> str:
+        s = como_se_ve(s)
         if self.unicode:
             return s
         for de, para in _TROCAS_LATIN1.items():
@@ -316,7 +354,17 @@ def _corpo(pdf: _Doc, corpo: str, entrelinha: float = 1.0, recuo: bool = True) -
 _PT = 25.4 / 72
 
 
-def _ancora(pdf: "_Doc", texto: str) -> None:
+def marca_da_montagem(partes: list) -> str:
+    """O codigo que a carta montada leva, invisivel, ao lado da ancora: a impressao de tudo o que entrou no PDF. Cada
+    parte e' uma `Carta`, os bytes de um PDF ou as linhas de uma divisoria. A conferencia (`assinatura.conferir`) exige no
+    assinado o codigo do montado de agora: ele acusa o assinado de outra montagem mesmo quando a diferenca nao deixa
+    texto para comparar (pagina digitalizada). Montar de novo sem mudar nada da' o mesmo codigo."""
+    impressao = [hashlib.sha256(p).hexdigest() if isinstance(p, bytes) else
+                 {**asdict(p), "marca": None} if isinstance(p, Carta) else p for p in partes]
+    return f"#mont-{hashlib.sha256(json.dumps(impressao, sort_keys=True, default=str).encode()).hexdigest()[:32]}#"
+
+
+def _ancora(pdf: "_Doc", texto: str, direita_mm: float = 0) -> None:
     from fpdf.enums import TextMode
     topo = pdf.get_y() + 1.0 - 11 * _PT                 # o traco da linha comeca ~1 mm abaixo do topo da celula
     # #1088: o modo de texto vive no estado grafico do PDF e passa de um BT para o outro; o fpdf2 grava o `3 Tr` da
@@ -324,7 +372,7 @@ def _ancora(pdf: "_Doc", texto: str) -> None:
     # `Q` e devolve o modo e a fonte de antes.
     with pdf.local_context(text_mode=TextMode.INVISIBLE):
         pdf.set_font("Helvetica", "", 5)
-        pdf.text(max(pdf.l_margin - 4 * _PT, 0), topo + 5 * 0.718 * _PT, texto)
+        pdf.text(max(pdf.l_margin - 4 * _PT, 0) + direita_mm, topo + 5 * 0.718 * _PT, texto)
 
 
 def gerar(c: Carta) -> bytes:
@@ -364,6 +412,8 @@ def gerar(c: Carta) -> bytes:
     pdf.ln(12)
     if c.ancora:
         _ancora(pdf, c.ancora)
+    if c.marca:
+        _ancora(pdf, c.marca, direita_mm=40)
     pdf.set_font(pdf.fonte, "", 11)
     pdf.cell(0, ALTURA, "_" * 38, new_x="LMARGIN", new_y="NEXT")     # linha para a assinatura do DocuSign
     for l in c.assinatura:
@@ -399,7 +449,8 @@ def emitente(conn, entidade_id: int) -> dict:
 
 
 def fiscal_vigente(conn, contrato_id: int, na_data: str) -> dict | None:
-    r = conn.execute("SELECT * FROM contrato_fiscais WHERE contrato_id=? AND desde<=? "
+    """O de `desde` mais recente entre os que estao no cadastro (o tirado do arquivo do contrato nao vale)."""
+    r = conn.execute("SELECT * FROM contrato_fiscais WHERE contrato_id=? AND desde<=? AND fora_do_cadastro_em IS NULL "
                      "ORDER BY desde DESC, id DESC LIMIT 1", (contrato_id, na_data)).fetchone()
     return dict(r) if r else None
 

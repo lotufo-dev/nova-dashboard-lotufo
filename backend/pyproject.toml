@@ -44,6 +44,12 @@ dependencies = [
     # de carta nem conversao Word->PDF no servidor. PINADO EXATO: o desenho do PDF e' conferido por
     # texto na assinatura (app/assinatura.py).
     "fpdf2==2.8.8",
+    # Figuras do papel timbrado e da FRC (app/carta.py, app/frc.py importam direto). Ela ja' vinha com o fpdf2; esta'
+    # declarada porque o GitHub so' le este arquivo, e nao o requirements.lock: sem a linha, aviso de seguranca da
+    # Pillow nao aparece no repositorio.
+    "pillow>=13.0,<14.0",
+    # O fpdf2 ja' a traz: `carta.sem_desenho` le nela quais caracteres a letra da carta tem.
+    "fonttools==4.66.0",
     # Leitura do cadastro versionado (cadastro/*.yaml, spec 2026-09-21 §8). So' safe_load:
     # o cadastro e' dado, nunca objeto Python serializado.
     "PyYAML>=6.0,<7.0",
@@ -66,6 +72,8 @@ testpaths = ["tests"]
 # medir com o plugin tests/contar_pdfs.py; nao separa job.
 markers = [
     "pdf: gera PDF com a fonte da carta (Arial no Windows e no Mac, Liberation Sans no Linux da CI)",
+    "planilha_a_parte: a planilha e' lida no subprocesso de verdade (sem a marca, dentro do teste, que e' mais rapido)",
+    "abertura_real: o anexo que vai ao orgao e' aberto de verdade (sem a marca, o arquivo de mentira do teste passa)",
 ]
 
 # ruff (hook PostToolUse do Claude, .claude/hooks/formatar.ps1). 120 = estilo que o codigo ja tem

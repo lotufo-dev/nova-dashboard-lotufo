@@ -31,6 +31,7 @@ _MOEDA = re.compile(r"R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2})")
 _DATA = re.compile(r"(\d{2})/(\d{2})/(\d{4})")
 _CNPJ = re.compile(r"(\d{2})\.?(\d{3})\.?(\d{3})/?(\d{4})-?(\d{2})")
 
+MAIS_DE_UMA = re.compile(r"^campos-ausentes:.*\b(?:numero|chave_de_acesso)\b")      # o motivo do PDF com duas notas
 CAMPOS_OBRIGATORIOS = ("numero", "emissao", "prestador_cnpj", "valor_centavos")
 
 
@@ -62,17 +63,20 @@ def _moeda_apos(rotulo: str, texto: str) -> int | None:
     return centavos(m.group(1)) if m else None
 
 
-def _leiaute(texto: str) -> str | None:
-    if "Número da Nota Fiscal" in texto and ("Vl. do Serviço" in texto or "ISSQN" in texto):
-        return "cuiaba"
+def _leiautes(texto: str) -> list[str]:
+    """Os modelos de nota cujas marcas estao no texto. Mais de um: o PDF junta notas de modelos diferentes (a da empresa e
+    a da consorciada)."""
     plano = re.sub(r"\s+", " ", texto)
+    achados = []
+    if "Número da Nota Fiscal" in texto and ("Vl. do Serviço" in texto or "ISSQN" in texto):
+        achados.append("cuiaba")
     if "Documento Auxiliar da NFS-e" in plano and re.search(r"CHAVE DE ACESSO DA NFS-[Ee]", plano):
-        return "danfse"
+        achados.append("danfse")
     # A Guaxe trocou o quadro "RETENÇÕES FEDERAIS" por "TRIBUTAÇÃO FEDERAL" a partir da 15ª do Integra (09/10/2026)
     if "Centi Soluções" in plano and ("RETENÇÕES FEDERAIS" in plano or "TRIBUTAÇÃO FEDERAL" in plano) \
             and "Número da Nota" in plano:
-        return "centi"
-    return None
+        achados.append("centi")
+    return achados
 
 
 def _descricao(n: dict, desc: str) -> None:
@@ -107,10 +111,18 @@ def _autoconferir(n: dict) -> None:
         n["avisos"].append("bruto menos retenção não fecha com o líquido impresso na nota")
 
 
+def _numero_unico(n: dict, padrao: str, texto: str) -> None:
+    """Duas notas no mesmo PDF: nenhuma e' proposta (como no DANFSe), para a segunda nao seguir calada com a primeira. A
+    segunda via repete o mesmo numero e continua valendo."""
+    if len({int(x) for x in re.findall(padrao, texto)}) > 1:
+        n["numero"], n["ambiguos"] = None, ["numero"]
+
+
 def _cuiaba(texto: str) -> dict:
     n: dict = {"leiaute": "cuiaba", "avisos": []}
     m = _apos("Número da Nota Fiscal", texto, r"(\d+)")
     n["numero"] = int(m.group(1)) if m and int(m.group(1)) > 0 else None
+    _numero_unico(n, r"Número da Nota Fiscal\s*\n\s*(\d+)", texto)
     m = _apos("Data de Geração da NFS-e", texto, r"\d{2}/\d{2}/\d{4}")
     n["emissao"] = _iso(_DATA.search(m.group(0))) if m else None
 
@@ -130,9 +142,9 @@ def _cuiaba(texto: str) -> dict:
     n["irrf_centavos"] = _moeda_apos("Vl. IRRF:", texto)
     n["inss_centavos"] = _moeda_apos("Vl. CP Retido:", texto)
 
-    # Totais impressos: a linha depois de "Total de Retenção ... IBS/CBS" traz 5 valores
-    # (retencao, CBS, IBS, liquido, total da nota).
-    m = _apos("Total de Retenção", texto, r"IBS/CBS\s*\n([^\n]+)")
+    # Totais impressos: depois de "Total de Retenção ... IBS/CBS" vem 5 valores (retencao, CBS, IBS, liquido, total da
+    # nota), na linha de baixo ou na mesma: onde a linha quebra depende da versao do extrator e do desalinho das celulas.
+    m = _apos("Total de Retenção", texto, r"IBS/CBS\s*([^\n]+)")
     tot = [centavos(x) for x in _MOEDA.findall(m.group(1))] if m else []
     n["retencao_total_centavos"], n["cbs_centavos"], n["ibs_centavos"], n["liquido_centavos"] = (
         (tot + [None] * 4)[:4])
@@ -210,6 +222,9 @@ def _danfse(texto: str) -> dict:
         n["avisos"].append("número da nota não confere com a chave de acesso")
     v = unico(r"DATA E HORA DA EMISSÃO DA " + _NFSE + r"\s*(\d{2}/\d{2}/\d{4})", "emissao")
     n["emissao"] = _iso(_DATA.search(v)) if v else None
+    # "NFS-e Cancelada por Substituição"; a nota nova diz "NFS-e de Substituição Gerada"
+    n["cancelada"] = re.search(r"SITUAÇÃO DA " + _NFSE + r"\s*(?:" + _NFSE + r"\s*)?(?:cancelada|substitu[ií]da)\b", campos,
+                               re.IGNORECASE) is not None
     n["serie_dps"] = unico(r"SÉRIE DA DPS\s*(\d+)\b", "serie_dps")
 
     for parte, titulo in (("prestador", "PRESTADOR / FORNECEDOR"), ("tomador", "TOMADOR / ADQUIRENTE")):
@@ -268,6 +283,8 @@ def _centi(texto: str) -> dict:
 
     m = re.search(r"Número da Nota\s*\n\s*(\d+)", texto)
     n["numero"] = int(m.group(1)) if m and int(m.group(1)) > 0 else None
+    # o numero sozinho na linha e' o do cabecalho; o do comprovante de retencao, na segunda via, vem colado ao texto
+    _numero_unico(n, r"Número da Nota\s*\n\s*(\d+)\s*\n", texto)
     if numero_chave and n["numero"] and numero_chave != n["numero"]:
         n["avisos"].append("número da nota não confere com a chave de acesso")
     m = re.search(r"(\d{2}/\d{2}/\d{4}) \d{2}:\d{2}:\d{2}", texto)      # "Data e Hora de Emissão"
@@ -322,13 +339,18 @@ def _centi(texto: str) -> dict:
 
 def ler(texto: str) -> dict:
     """{ok, motivo, leiaute, ...campos}. `ok=False` com motivo `sem-texto`, `leiaute-desconhecido`,
-    `sem-numero` (rascunho) ou `campos-ausentes:<lista>` (campo obrigatorio que nao foi achado e, no DANFSe,
-    qualquer campo lido com dois valores diferentes: leitura ambigua nao vira nota)."""
+    `sem-numero` (rascunho) ou `campos-ausentes:<lista>` (campo obrigatorio que nao foi achado e
+    qualquer campo lido com dois valores diferentes, no DANFSe, ou dois numeros de nota nos outros, ou notas de
+    modelos diferentes no mesmo PDF: leitura ambigua nao vira nota). O `numero` nessa lista e' sempre o do PDF com mais
+    de uma nota (`MAIS_DE_UMA`)."""
     if not (texto or "").strip():
         return {"ok": False, "motivo": "sem-texto", "leiaute": None}
-    leiaute = _leiaute(texto)
-    if leiaute is None:
+    leiautes = _leiautes(texto)
+    if not leiautes:
         return {"ok": False, "motivo": "leiaute-desconhecido", "leiaute": None}
+    leiaute = leiautes[0]
+    if len(leiautes) > 1:
+        return {"ok": False, "motivo": "campos-ausentes:numero", "leiaute": leiaute}
     n = {"cuiaba": _cuiaba, "danfse": _danfse, "centi": _centi}[leiaute](texto)
     ambiguos = n.pop("ambiguos", [])
     if n["numero"] is None and "numero" not in ambiguos:

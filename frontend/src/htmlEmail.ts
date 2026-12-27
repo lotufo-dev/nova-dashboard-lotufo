@@ -31,6 +31,28 @@ function estilo(el: HTMLElement): string {
   return partes.join("; ");
 }
 
+const enxuto = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
+
+/** A linha da tabela numa linha so', com as celulas separadas: tabela nao vai no e-mail, e uma celula por linha virava uma pilha de
+ *  numeros. Nulo na linha de uma celula so' e na tabela que so' arruma o texto (outra tabela, lista ou varios paragrafos dentro). */
+function linhaDaTabela(tr: Element, doc: Document): string | null {
+  const celulas = [...tr.children].filter(c => /^t[dh]$/i.test(c.localName));
+  if (celulas.length < 2 || celulas.some(c => c.querySelector("table, ul, ol, br") || c.querySelectorAll("p, div").length > 1)) return null;
+  return celulas.map(c => {
+    const limpa = doc.createElement("div");
+    copiar(c, limpa, doc);                                  // o endereco do link vai escrito, como fora da tabela
+    return enxuto(limpa);
+  }).join(" | ");
+}
+
+/** O endereco do link com nome ("diário de obra"), que sairia sem ele; nulo quando o texto ja' o mostra. */
+function enderecoEscondido(a: Element): string | null {
+  const href = a.getAttribute("href")?.trim() ?? "", texto = enxuto(a);
+  const mostra = /^https?:\/\//i.test(href) ? href : /^mailto:/i.test(href) ? href.slice(7).split("?")[0] : "";
+  const curto = (x: string) => x.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "").toLowerCase();
+  return mostra && texto && !curto(texto).includes(curto(mostra)) ? mostra : null;
+}
+
 function copiar(de: Node, para: Node, doc: Document) {
   de.childNodes.forEach(no => {
     if (no.nodeType === Node.TEXT_NODE) { para.appendChild(doc.createTextNode(no.textContent ?? "")); return; }
@@ -38,10 +60,17 @@ function copiar(de: Node, para: Node, doc: Document) {
     const el = no as HTMLElement;
     const tag = el.localName.toLowerCase();
     if (SEM_CONTEUDO.has(tag)) return;
+    const linha = tag === "tr" ? linhaDaTabela(el, doc) : null;
+    if (linha !== null) { para.appendChild(doc.createElement("div")).textContent = linha; return; }
     let destino = TAGS[tag];
     let st = "";
     if (destino === "span") { st = estilo(el); if (!st) destino = ""; }
-    if (!destino) { copiar(el, para, doc); return; }        // fora da lista: some a tag, fica o texto
+    if (!destino) {                                         // fora da lista: some a tag, fica o texto
+      copiar(el, para, doc);
+      const fora = tag === "a" ? enderecoEscondido(el) : null;
+      if (fora) para.appendChild(doc.createTextNode(`: ${fora} `));
+      return;
+    }
     const novo = doc.createElement(destino);
     if (st) novo.setAttribute("style", st);
     para.appendChild(novo);

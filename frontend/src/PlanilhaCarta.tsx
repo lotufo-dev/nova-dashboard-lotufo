@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, apiForm, mensagemDeErro } from "./api";
+import { api, ApiErro, apiForm, mensagemDeErro } from "./api";
+import type { EnvioDeArquivo, FimDoEnvio } from "./arquivosKit";
 import CaixaAviso from "./CaixaAviso";
 import CampoCompetencia from "./CampoCompetencia";
 import CampoReajuste, { type ValorReajuste } from "./CampoReajuste";
@@ -9,7 +10,9 @@ import { brl, fmtTamanho } from "./formato";
 import { fmtData, fmtDataPura } from "./tempo";
 import "./planilhaCarta.css";
 import Falha from "./Falha";
+import type { Saida } from "./LiberarEnvio";
 import { Carregando } from "./pecasKit";
+import { mesmoArquivo, mesmoTexto } from "./pedidoConferido";
 
 // Planilha/carta da medicao (issue #289; spec 2026-10-20 §2.1, "Quem clica", passos 1 e 2). O cartao "Nova
 // planilha/carta" e' o primeiro passo da medicao: nº e periodo sugeridos, valor pedido, oficio e planilha arrastados,
@@ -32,6 +35,11 @@ export function centavosDoTexto(valor: string): number | null {
   const d = valor.replace(/\D/g, "");
   return d ? Number(d) : null;
 }
+
+export const SAIDA_DO_EMAIL = "Anexe uma versão mais leve da planilha, sem as abas de memória, ou envie por fora e registre o envio externo.";
+/** O aviso dos anexos que o e-mail ao órgão não leva, ou null. `limite` nulo: a obra não envia por e-mail. */
+export const avisoDoEmail = (soma: number, limite: number | null | undefined) => (limite && soma > limite
+  ? `Os arquivos somam ${fmtTamanho(soma)}, e o e-mail ao órgão leva até ${fmtTamanho(limite)}: com eles, o envio pelo sistema não sai. ${SAIDA_DO_EMAIL}` : null);
 
 /** O mes civil da competencia "AAAA-MM": ["AAAA-MM-01", "AAAA-MM-<ultimo dia>"]. */
 export function mesCivil(comp: string): [string, string] {
@@ -311,8 +319,40 @@ export type Versao = { id: number; versao: number; periodo_inicio: string; perio
   /** o conteudo da carta assinada da versao; null na obra sem o passo da planilha, onde a carta vai com a nota (#953);
    *  null tambem na versao recebida na resposta do orgao, que veio so' com a planilha (#954) */
   sha256?: string | null;
+  /** o conteudo da planilha da versao */
+  sha256_planilha?: string | null;
   /** #954: o que o sistema sabe da versao e quando (instante ISO) */
-  fato?: "enviada" | "recebida" | "anexada"; fato_em?: string };
+  fato?: "enviada" | "recebida" | "anexada"; fato_em?: string;
+  /** a versao enviada que esta repete, no lugar de uma revisao registrada por engano: o orgao ja' a tem */
+  volta_a?: number | null };
+
+/** A versao que entrou depois da que a pessoa via, na recusa do servidor; null em outra recusa. */
+export const versaoMaisNova = (e: unknown): number | null =>
+  (e instanceof ApiErro && e.corpo?.codigo === "REVISAO_MAIS_NOVA" ? e.corpo.versao : null);
+
+/** Registra a revisao, da Planilha e carta ou da Analise, e devolve a versao em que ela ficou. `vista`: a mais nova que a
+ *  pessoa sabe que existe; com outra depois dela, o servidor recusa e diz de quem e' (`versaoMaisNova`).
+ *  `oficio` nulo: a carta dela e' montada no sistema. */
+export function registrarRevisao(envio: EnvioDeArquivo, medicaoId: number, vista: number, r: {
+  motivo: string; inicio: string; fim: string; valor: string; oficio: File | null; planilha: File;
+}, fim?: FimDoEnvio<{ versao: number }>): Promise<{ versao: number }> {
+  const fd = new FormData();
+  fd.append("motivo", r.motivo.trim());
+  fd.append("periodo_inicio", r.inicio);
+  fd.append("periodo_fim", r.fim);
+  fd.append("valor", r.valor);
+  if (r.oficio) fd.append("oficio", r.oficio);
+  fd.append("planilha", r.planilha);
+  fd.append("versao_vista", String(vista));
+  return envio.enviar<{ versao: number }>(`/api/medicoes/${medicaoId}/planilhas`, fd, async () => {
+    for (const v of (await api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`)).planilhas) {
+      if (v.versao > vista && mesmoTexto(r.motivo, v.motivo) && v.periodo_inicio === r.inicio && v.periodo_fim === r.fim
+        && v.valor_pedido_centavos === centavosDoTexto(r.valor) && await mesmoArquivo(r.planilha, { sha256: v.sha256_planilha ?? null })
+        && await mesmoArquivo(r.oficio, { sha256: v.sha256 ?? null })) return v;
+    }
+    return null;
+  }, { formulario: true, ...fim });
+}
 
 const FATO: Record<NonNullable<Versao["fato"]>, string> = {
   enviada: "Enviada pelo sistema", recebida: "Recebida na resposta do e-mail", anexada: "Anexada à mão",
@@ -320,6 +360,7 @@ const FATO: Record<NonNullable<Versao["fato"]>, string> = {
 
 /** "Enviada pelo sistema em 03/12/2026" (o dia em Cuiaba); sem o fato (servidor antigo), nada. */
 export function fatoDaVersao(v: Versao): string | null {
+  if (v.volta_a) return `Volta à versão ${v.volta_a}${v.fato_em ? ` em ${fmtData(v.fato_em)}` : ""}`;
   if (!v.fato) return null;
   return v.fato_em ? `${FATO[v.fato]} em ${fmtData(v.fato_em)}` : FATO[v.fato];
 }
@@ -335,9 +376,13 @@ export function dataDoEnvio(e: EnvioPlanilha): string {
 
 type SituacaoEnvio = {
   falha_entrega?: string | null;
+  /** a devolucao diz que o endereco esta' errado; `false`: caixa cheia ou recusa que nao diz isso */
+  falha_endereco?: boolean;
+  /** a devolucao prova que o endereco existe (caixa cheia, mensagem grande para ela); fora dela e do errado, nao se sabe */
+  endereco_existe?: boolean;
   disponivel: boolean; motivo: string | null;
   envios: EnvioPlanilha[];
-  reserva: { id: number; tabela?: "medicao_planilha_envios" | "medicao_complemento_envios"; envio_reservado_em: string | null; reservado_por: string | null } | null;
+  reserva: { id: number; tabela?: "medicao_planilha_envios" | "medicao_complemento_envios"; envio_reservado_em: string | null; reservado_por: string | null; ja_saiu?: string | null; saida?: Saida } | null;
   pecas: Peca[]; pecas_do_orgao: { tipo: string; rotulo: string; exigida: boolean; no_oficio: boolean; na_planilha?: boolean }[];
   /** #953: o sistema monta a carta; o que vai no oficio (fora o que e' a propria planilha impressa) se anexa em PDF */
   carta_montada?: boolean;
@@ -360,6 +405,8 @@ export type DetalhePlanilha = {
   carta_reajuste?: { id: number; nome: string; tamanho: number } | null;
   pacote_planilha?: { carta: number | null; planilha: number | null; pecas: number; total: number; limite: number } | null;
   dias_uteis_no_orgao?: number | null;
+  /** so' no reajuste: o pedido da medicao dele, com que se confere a planilha de reajuste da revisao */
+  pedido_da_principal_centavos?: number | null; tipo_da_principal?: string | null;
   /** #955 (P32): a carta e a planilha anexadas depois, no passo nao feito pelo sistema (so' documento) */
   anexos_fora?: AnexoFora[]; pode_anexar_fora?: boolean;
   /** #955 (P32): os passos (1, 2) que a medicao do espelho direto passou sem eles; a aba e o corpo leem daqui */
@@ -369,12 +416,12 @@ export type AnexoFora = { id: number; tipo: "carta" | "planilha"; nome: string; 
 
 /** Revisao registrada e ainda nao enviada: em `planilha_enviada`, a vigente acima da ultima enviada (pelo sistema ou
  *  por fora; sem envio listado, a 1a conta como enviada, como em planilha_envio._ultima_enviada). A versao recebida na
- *  resposta do orgao (#954) ja' esta' com ele: conta como enviada. */
+ *  resposta do orgao (#954) ja' esta' com ele, e a que repete a enviada (`volta_a`) tambem: contam como enviadas. */
 export function revisaoPendente(d: DetalhePlanilha): boolean {
   if (d.estado !== "planilha_enviada" || d.planilhas.length === 0) return false;
   const vigente = Math.max(...d.planilhas.map(v => v.versao));
   const enviada = Math.max(1, ...d.envio_planilha.envios.map(e => e.versao),
-    ...d.planilhas.filter(v => v.fato === "recebida").map(v => v.versao));
+    ...d.planilhas.filter(v => v.fato === "recebida" || v.volta_a).map(v => v.versao));
   return vigente > enviada;
 }
 

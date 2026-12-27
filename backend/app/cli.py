@@ -28,6 +28,7 @@ CONSULTA_NF_ANTIGA, CONSULTA_BAIXA_ANTIGA = "DASH12", "DASH13"
 def _legado(args) -> int:
     """`legado remapear [--ensaio]`: estados do legado para a maquina do espelho (bloco 3). Roda `db.migrate`
     ANTES, para o remapeamento valer com o banco ja' na migracao 021 e com o servico ainda parado."""
+    from app import tempo
     conn = db.get_conn()
     try:
         db.migrate(conn)
@@ -38,9 +39,14 @@ def _legado(args) -> int:
         rel = legado.remapear(conn, u["id"], ensaio=args.ensaio)
     finally:
         conn.close()
+    if rel.get("ja_feito_em"):
+        print(f"JÁ FEITO em {tempo.iso_utc(rel['ja_feito_em'])}: o remapeamento é um ato só e nada foi gravado")
+        return 0
     print("ENSAIO (nada foi gravado)" if rel["ensaio"] else "APLICADO")
     for chave in ("nf_emitida_para_protocolada", "prevista_sem_valor_cancelada", "recebida_mantida"):
         print(f"  {chave}: {rel[chave]}")
+    for linha in rel["medicoes"]:
+        print(f"    {linha}")
     return 0
 
 
@@ -250,14 +256,19 @@ def _relatorio_carga(rel: dict) -> None:
             rotulo += f" {li['competencia']}"
         print(f"  {rotulo}: {li['categoria']}" + (f" ({li['detalhe']})" if li["detalhe"] else "")
               + (f" -> {li['acao']}" if li.get("acao") else ""))
+        if li.get("lido"):
+            print(f"    lido: {li['lido']}")
+        if li.get("liga"):
+            print(f"    {li['liga']}")
         if li.get("entra_como"):
             print(f"    entra como: {li['entra_como']}")
         for aviso in li.get("avisos", []):
             print(f"    AVISO: {aviso}")
     print("Total: " + ", ".join(f"{c} {n}" for c, n in rel["totais"].items()))
     a = rel["avisos_nf"]
-    if a["janela"] or a["nao_encontrada"]:
-        print(f"Avisos de NF: {a['janela']} linhas sem NF por janela, {a['nao_encontrada']} com NF não encontrada")
+    if any(a.values()):
+        print(f"Avisos de NF: {a['janela']} linhas sem NF por janela, {a['nao_encontrada']} com NF não encontrada, "
+              f"{a['nao_liga']} com NF que não liga")
 
 
 def _gravar_medicoes(args, caminho: Path) -> int:
@@ -435,8 +446,14 @@ def _conciliacao(args) -> int:
         print("ENSAIO (nada foi gravado)" if rel["ensaio"] else "APLICADO")
         print(f"  corte em {rel['data']}: {rel['fechadas']} medições fechadas como recebidas "
               f"({rel['com_nota']} com nota ligada), R$ {rel['valor_centavos'] / 100:,.2f} cheio")
+        if rel["recebimento_desfeito"]:
+            print(f"  {rel['recebimento_desfeito']} ficam fora: o recebimento delas foi desfeito pela correção de cadastro")
         for obra, n in rel["por_obra"].items():
             print(f"    {obra}: {n}")
+        for linha in rel["medicoes"]:
+            print(f"    fecha {linha}")
+        for linha in rel["fora"]:
+            print(f"    fica fora {linha}")
         return 0
     antigas = None
     if args.acao == "antiga":
@@ -466,6 +483,8 @@ def _conciliacao(args) -> int:
         print(f"  {chave}: {rel[chave]}")
     for obra, cont in rel["por_obra"].items():
         print(f"    {obra}: " + ", ".join(f"{k} {v}" for k, v in sorted(cont.items())))
+    for linha in rel["medicoes"]:
+        print(f"    liga {linha}")
     return 0
 
 
@@ -873,11 +892,20 @@ def main(argv: list[str] | None = None) -> int:
         return _rm(args)
     if args.cmd == "notas":
         return _notas(args)
+    from app import auditoria
     senha = getpass.getpass("Senha do administrador: ")
     conn = db.get_conn()
     try:
         db.migrate(conn)
-        uid = auth.criar_usuario(conn, args.nome, args.email, senha, "admin")
+        # conta e registro no mesmo commit, como na tela; auditoria sem autor (usuario_id nulo) e sem a senha
+        try:
+            with db.mutacao(conn):
+                uid = auth.criar_usuario(conn, args.nome, args.email, senha, "admin")
+                auditoria.registrar(conn, None, "usuario.criar", "usuario", str(uid),
+                                    depois={"nome": args.nome, "email": args.email.lower(), "perfil": "admin"})
+        except ValueError as e:
+            print(f"Nada foi gravado: {e}")
+            return 1
     finally:
         conn.close()
     print(f"Administrador criado (id={uid}).")

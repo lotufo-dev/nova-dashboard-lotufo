@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { desfazerRegistro } from "./desfazerRegistro";
 import type { ComQuem } from "./filaMedicoes";
 import type { AtoDaLista, LinhaDaLista, LinhaDoMes, ListaMedicoes, Mes, SigaDaLinha, TomDaParada } from "./listaMedicoes";
 import type { Usuario } from "./Login";
@@ -27,7 +28,7 @@ function linha(id: number, obra: string, passo: number, dias: number | null, ped
     medicao: passo === 0 ? null : `${id}ª medição`, competencia: "2026-10", com_quem: QUEM[passo],
     passo: { numero: passo, nome: passo >= 1 && passo <= 5 ? NOMES[passo - 1] : null, posicao: passo >= 1 && passo <= 5 ? passo : null, total: 5 },
     passos: NOMES.map((nome, i) => ({ numero: i + 1, nome, situacao: i + 1 < passo ? "feito" : i + 1 === passo ? "atual" : "futuro" })),
-    parada: passo === 0 || passo === 6 ? null : { dias_uteis: dias, desde: dias === null ? null : "2026-11-20", tom: tom(dias) },
+    parada: passo === 0 || passo === 6 ? null : { dias_uteis: dias, desde: dias === null ? null : "2026-11-20", hoje: false, tom: tom(dias) },
     acao: ATO[passo], nota_enviada_em: null, siga: null,
     pedido_centavos: pedido, aprovado_centavos: aprovado, aprovado_com_pedido_centavos: ha ? aprovado : null, pedido_do_aprovado_centavos: ha ? pedido : null,
     abaixo_do_pedido_centavos: ha ? Math.max(0, pedido - aprovado) : null, acima_do_pedido_centavos: ha ? Math.max(0, aprovado - pedido) : null,
@@ -114,7 +115,53 @@ const celulas = (tabela: HTMLElement, nome: string) => within(linhaDa(tabela, no
 
 describe("Medições: a Fila no kit, por responsável (#925)", () => {
   beforeEach(() => { responder(); });
-  afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+  afterEach(() => { vi.useRealTimers(); cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+
+  it("o registro do envio desfeito pela mensagem do canto volta a medição ao passo dela, sem recarregar a página", async () => {
+    const tabela = await abrir();
+    expect(texto(celulas(tabela, "Ponte Mu")[0])).toContain("Notas");
+    const [lotufo, faturamento, orgao] = LISTA.grupos;
+    responder({ grupos: [{ ...lotufo, linhas: [...lotufo.linhas, linha(7, "Ponte Mu", 3, 0, 10000000, 10000000)] },
+      { ...faturamento, linhas: faturamento.linhas.filter(l => l.contrato_id !== 7) }, orgao] });
+    await act(() => desfazerRegistro({ medicaoId: 70, oQue: "o registro do envio", onde: "Ponte Mu, 7ª medição", ate: Date.now() + 55_000,
+      pedir: async () => ({}), jaDesfeito: async () => true, feito: { titulo: "Registro do envio desfeito." }, mostrar: () => {}, retirar: () => {},
+      aoDesfazer: () => false, aoFalhar: () => false }));
+    await waitFor(() => expect(texto(celulas(tabela, "Ponte Mu")[0])).toContain("Espelhos"));
+  });
+
+  it("depois do Desfazer, a lista na tela é a de antes até o servidor responder: ele demora, e ela diz; ele falha, e ela sai", async () => {
+    const desfazer = () => act(() => desfazerRegistro({ medicaoId: 70, oQue: "o registro do envio", onde: "Ponte Mu, 7ª medição", ate: Date.now() + 55_000,
+      pedir: async () => ({}), jaDesfeito: async () => true, feito: { titulo: "Registro do envio desfeito." }, mostrar: () => {}, retirar: () => {},
+      aoDesfazer: () => false, aoFalhar: () => false }));
+    await abrir();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let cair!: (e: Error) => void;
+    api.mockImplementation(() => new Promise((_, falha) => { cair = falha; }));
+    await desfazer();
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.getByRole("region", { name: "Fila de medições" }).getAttribute("data-estado")).toBe("relendo");
+    await act(async () => { cair(new Error("caiu")); });
+    vi.useRealTimers();
+    expect(screen.queryByRole("table", { name: "Medições em aberto" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível ler as medições.");
+    responder();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByRole("table", { name: "Medições em aberto" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Fila de medições" }).hasAttribute("data-estado")).toBe(false);
+  });
+
+  it("a obra não iniciada que já lançou a medição à mão abre a página dela; a prevista que a Nova medição continua segue para lá", async () => {
+    const [lotufo, ...resto] = LISTA.grupos;
+    responder({ grupos: [{ ...lotufo, linhas: [
+      linha(8, "Obra Lançada", 0, null, null, null, { competencia: "2026-11", prevista: { id: 81, medicao: "1ª medição", a_mao: true } }),
+      linha(9, "Obra Prevista", 0, null, null, null, { competencia: "2026-11", prevista: { id: 91, medicao: "2ª medição", a_mao: false } })] }, ...resto] });
+    const tabela = await abrir();
+    const lancada = linhaDa(tabela, "Obra Lançada"), prevista = linhaDa(tabela, "Obra Prevista");
+    expect(within(lancada).getByRole("link", { name: "Abrir a medição: Obra Lançada" }).getAttribute("href")).toBe("/obras/8/medicoes/81");
+    expect(texto(lancada)).toContain("1ª medição prevista");
+    expect(within(prevista).getByRole("link", { name: "Iniciar medição: Obra Prevista" }).getAttribute("href")).toBe("/obras/9/medicoes/nova?competencia=2026-11");
+    expect(texto(prevista)).toContain("sem medições");         // o nº que a Nova medicao vai usar pode ser outro
+  });
 
   it("abre com o título, as três vistas com a contagem na Fila, as colunas e os grupos por responsável", async () => {
     const tabela = await abrir();
@@ -136,6 +183,21 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     expect(tabela.textContent).not.toMatch(/atraso|régua|Registrar cobrança/i);
   });
 
+  it("a revisão registrada e não enviada mostra o passo Planilha e carta e o botão que abre esse passo", async () => {
+    responder({ grupos: [{ com_quem: "lotufo", linhas: [linha(12, "Rodovia Gama", 1, 3, 128465040, null, { acao: "enviar_revisao" })] }] });
+    const c = celulas(await abrir(), "Rodovia Gama");
+    expect(texto(c[0])).toContain("Planilha e carta");
+    const ato = within(c[4]).getByRole("link", { name: "Enviar revisão: 12ª medição de Rodovia Gama" });
+    expect(ato.getAttribute("href")).toMatch(/#passo-1$/);
+  });
+
+  it("a dica do Passo diz a etapa de cada passo, com a revisão por enviar e a nota por validar", async () => {
+    render(<Tela />);
+    const dica = (await screen.findAllByRole("columnheader", { name: /^Passo/ }))[0].textContent;
+    expect(dica).toContain("Planilha e carta = A enviar ou, com revisão por enviar, Em análise;");
+    expect(dica).toContain("Espelhos e Notas = Boletim ou, com a nota emitida por validar, Nota;");
+  });
+
   it("a linha: o nome com o nº em cinza, a medição, a competência e o contratante, o passo com o trilho, os dias e os valores", async () => {
     const tabela = await abrir();
     const cab = within(linhaDa(tabela, "041/2025 · Corredor Iota")).getByRole("rowheader");
@@ -151,6 +213,16 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     expect(texto(c[3])).toMatch(/^R\$ 868\.004,10↓ 0,4%R\$ 3\.386,15 abaixo do solicitado$/);
   });
 
+  it("a linha da medição em que o órgão respondeu e ninguém classificou diz o dia e leva à resposta", async () => {
+    LISTA.grupos[0].linhas.find(l => l.contrato_id === 41)!.orgao_respondeu_em = "2026-12-01T14:00:00Z";
+    try {
+      const tabela = await abrir();
+      const link = within(tabela).getByRole("link", { name: /^Ver a resposta do órgão: 41ª medição/ });
+      expect([link.textContent, link.getAttribute("href")]).toEqual(["Órgão respondeu em 01/12", "/obras/41/medicoes/410#respostas"]);
+      expect(within(tabela).getAllByRole("link", { name: /^Ver a resposta do órgão/ })).toHaveLength(1);
+    } finally { delete LISTA.grupos[0].linhas.find(l => l.contrato_id === 41)!.orgao_respondeu_em; }
+  });
+
   it("o critério 10/20 pinta os dias pelo tom do servidor; o passo sem data diz \"sem data\"", async () => {
     const tabela = await abrir();
     const parada = (nome: string) => celulas(tabela, nome)[1].querySelector(".k-parada")?.className;
@@ -159,6 +231,17 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     expect(parada("Maternidade Beta")).toBe("k-parada");
     expect(texto(celulas(tabela, "Terminais Kapa")[1].querySelector(".k-parada__dias"))).toBe("sem data");
     expect(texto(celulas(tabela, "Sede Alfa")[1])).toBe("—");
+  });
+
+  it("“hoje” só no dia do evento: o do sábado, lido na segunda, diz “menos de 1 dia útil”, no passo e no SIGA", async () => {
+    const parada = { dias_uteis: 0, desde: "2026-11-28", hoje: false, tom: "neutro" as const };
+    const lista = { ...LISTA, grupos: [{ com_quem: "orgao" as const, linhas: [
+      linha(1, "Sede Alfa", 2, 0, null, null, { parada, siga: { ...SIGA, dias_sem_movimentacao: 0, situacao_tempo: "andamento" } }),
+      linha(2, "Sede Beta", 2, 0, null, null, { parada: { ...parada, desde: LISTA.hoje, hoje: true }, siga: { ...SIGA, dias_sem_movimentacao: 0, situacao_tempo: "feito" } })] }] };
+    api.mockImplementation(async () => lista);
+    await abrir();
+    const paradas = [...document.querySelectorAll("tbody .k-parada__dias")].map(e => texto(e));
+    expect(paradas).toEqual(["menos de 1 dia útil", "sem movimentação há menos de 1 dia útil", "hoje", "movimentado hoje"]);
   });
 
   it("a não iniciada diz a última medição da obra, ou \"sem medições\"", async () => {
@@ -316,7 +399,31 @@ describe("Medições: a janela Nova medição (#925)", () => {
     fireEvent.click(within(lista).getByRole("option", { name: /Sede Alfa/ }));
     expect(within(janela).queryByRole("status")).toBeNull();
     fireEvent.click(continuar);
-    expect(window.location.pathname).toBe("/obras/1/medicoes/nova");
+    // a competencia que a lista mostra ("nov/26 não iniciada"), a mesma do "Iniciar medição" da Fila
+    expect(window.location.pathname + window.location.search).toBe("/obras/1/medicoes/nova?competencia=2026-11");
+  });
+
+  it("a obra que já lançou à mão a medição do mês diz qual é, e Continuar abre a página dela", async () => {
+    const lancada = linhaMes(8, "Obra Lançada", { prevista: { id: 81, medicao: "1ª medição", a_mao: true } });
+    api.mockImplementation(async (url: string) => url === "/api/medicoes/lista" ? LISTA
+      : { ...MES, grupos: [{ ...MES.grupos[0], linhas: [lancada] }] });
+    await abrir();
+    fireEvent.click(screen.getByRole("button", { name: "Nova medição" }));
+    const janela = await screen.findByRole("dialog", { name: "Nova medição" });
+    const obra = await within(janela).findByRole("option", { name: /Obra Lançada/ });
+    expect(texto(obra)).toContain("nov/26: 1ª medição prevista");
+    fireEvent.click(obra);
+    fireEvent.click(within(janela).getByRole("button", { name: "Continuar" }));
+    expect(window.location.pathname + window.location.search).toBe("/obras/8/medicoes/81");
+  });
+
+  it("a obra que já mediu a competência da lista abre sem ela: a página sugere a seguinte", async () => {
+    await abrir();
+    fireEvent.click(screen.getByRole("button", { name: "Nova medição" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Nova medição" }));
+    fireEvent.click(await janela.findByRole("option", { name: /Rodovia Gama/ }));
+    fireEvent.click(janela.getByRole("button", { name: "Continuar" }));
+    expect(window.location.pathname + window.location.search).toBe("/obras/12/medicoes/nova");
   });
 
   it("só continua com uma obra visível e não recupera uma escolha que saiu da busca", async () => {

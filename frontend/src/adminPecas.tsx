@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, mensagemDeErro } from "./api";
 import { textoDaObra } from "./administracao";
-import { IconeKit } from "./iconesKit";
+import { Girador, IconeKit } from "./iconesKit";
 import { Link } from "./Link";
+import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Esqueleto, Falha, Pares as ParesKit, Selo, type TomSelo } from "./pecasKit";
 import type { Ir } from "./rota";
 
@@ -62,12 +63,16 @@ export function PeCartao({ esquerda, direita }: { esquerda?: ReactNode; direita?
   );
 }
 
-/** O rodape do cartao da tabela: a frase da contagem e, com `botoes`, o "Carregar mais" (k-paginacao--mais). */
-export function RodapeTabela({ esquerda, botoes, direita }: { esquerda: ReactNode; botoes?: ReactNode; direita?: ReactNode }) {
+/** O rodape do cartao da tabela: a frase da contagem e, com `botoes`, o "Carregar mais" (k-paginacao--mais). `falha`: por
+ *  que o "Carregar mais" nao trouxe nada, logo abaixo dele, e nao no alto da lista comprida. */
+export function RodapeTabela({ esquerda, botoes, direita, falha }: { esquerda: ReactNode; botoes?: ReactNode; direita?: ReactNode; falha?: string }) {
+  const pe = useRef<HTMLDivElement>(null);
+  useNaVista(falha, () => recusaEm(pe.current));
   if (botoes) {
     return (
-      <div className="k-cartao__pe">
+      <div className="k-cartao__pe" ref={pe}>
         <div className="k-paginacao k-paginacao--mais"><p className="k-paginacao__resumo">{esquerda}</p><div className="k-botao-lista">{botoes}</div></div>
+        {falha && <div className="ad-pe-falha"><Aviso tom="ruim" linha papel="alert">{falha}</Aviso></div>}
       </div>
     );
   }
@@ -76,6 +81,14 @@ export function RodapeTabela({ esquerda, botoes, direita }: { esquerda: ReactNod
       <p className="k-texto k-texto-fraco">{esquerda}</p>
       {direita && <p className="k-texto k-texto-fraco">{direita}</p>}
     </div>
+  );
+}
+
+/** O "Carregar mais" do rodape: enquanto carrega, gira e nao aceita outro clique. */
+export function CarregarMais({ carregando, aoCarregar }: { carregando: boolean; aoCarregar: () => void }) {
+  return (
+    <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-busy={carregando || undefined}
+      onClick={() => { if (!carregando) aoCarregar(); }}>{carregando ? <><Girador />Carregando…</> : "Carregar mais"}</button>
   );
 }
 

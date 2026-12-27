@@ -11,7 +11,8 @@ import json
 import re
 
 from app import nome_obra
-from app import arquivos, auditoria, contratos, correio, db, envio_reserva, espelho, espelho_docx, medicoes, tempo
+from app import arquivos, auditoria, contratos, correio, db, dinheiro, envio_reserva, espelho, espelho_docx, medicao_planilhas
+from app import medicoes, tempo
 from app import html_email
 
 
@@ -99,14 +100,45 @@ def _existentes(conn, contrato_id, numero, competencia, principal: str | None = 
     principal gerada (`_principal`), para o espelho da execucao nº 4 nao pegar o reajuste do projeto nº 4."""
     out = {m["tipo"]: dict(m) for m in conn.execute(
         "SELECT id, tipo, estado, competencia, valor_protocolado_centavos, valor_protocolado_origem, "
-        "valor_atestado_centavos, planilha_enviada_em FROM medicoes WHERE contrato_id=? AND numero=? "
+        "valor_atestado_centavos, planilha_enviada_em, numero_orgao FROM medicoes WHERE contrato_id=? AND numero=? "
         "AND tipo<>'reajuste'", (contrato_id, numero))}
     r = medicoes.reajuste_da_chave(conn, contrato_id, numero, competencia, principal)
     if r is not None:
         out["reajuste"] = {k: r[k] for k in ("id", "tipo", "estado", "competencia", "valor_protocolado_centavos",
                                              "valor_protocolado_origem", "valor_atestado_centavos",
-                                             "planilha_enviada_em")}
+                                             "planilha_enviada_em", "numero_orgao")}
     return out
+
+
+def _numero_no_orgao(existentes: dict[str, dict], tipos, numero: int) -> int:
+    """O nº que vai na nota, no e-mail ao faturamento e no nome dos arquivos: o do orgao, quando a medicao tem outro la'
+    (`medicoes.no_orgao`). `tipos`: as medicoes deste espelho; a de execucao ou projeto manda, e o reajuste segue a dela."""
+    ordem = [t for t in ("execucao", "projeto") if t in tipos] or ["reajuste", "execucao", "projeto"]
+    return next((n for t in ordem if (n := existentes.get(t, {}).get("numero_orgao"))), numero)
+
+
+def _reajuste_e_da_execucao(conn, contrato_id: int, numero: int, competencia: str, tipos) -> bool:
+    """O projeto sai neste espelho sem a execucao de mesmo nº e competencia, que existe: o reajuste desse nº e mes e'
+    o par da execucao (#951, a regra da planilha/carta em `medicao_planilhas.reajuste_do_numero`). O que ja' esta' com o
+    projeto, sem a execucao, no espelho vigente e' do projeto: gerar de novo e' a versao nova do mesmo par. O mesmo vale no
+    espelho que levou os tres, depois que a execucao ja' passou dele (nota emitida em diante): os dois que ficaram se
+    geram juntos. A execucao prevista com baixa nao mediu e nao tem par."""
+    if _principal(tipos) != "projeto":
+        return False
+    exe = medicao_planilhas.execucao_do_mesmo_numero(conn, contrato_id, numero, competencia)
+    if exe is None or exe["id"] in medicoes.ids_com_baixa(conn):
+        return False
+    r = medicoes.reajuste_da_chave(conn, contrato_id, numero, competencia, "projeto")
+    juntos = [ms for ms in _medicoes_por_espelho(conn, contrato_id, numero).values() if r and r["id"] in {m["id"] for m in ms}]
+    return not any(_principal({m["tipo"] for m in ms if m["tipo"] != "execucao" or m["estado"] in medicoes.ESTADOS_ESPELHO})
+                   == "projeto" for ms in juntos)
+
+
+def _recusar_reajuste_da_execucao(conn, contrato_id: int, numero: int, competencia: str, por_tipo: dict[str, int]) -> None:
+    if por_tipo.get("reajuste") and _reajuste_e_da_execucao(conn, contrato_id, numero, competencia, por_tipo):
+        nome = medicoes.nome_medicao(numero, "reajuste")
+        raise ValueError(f"A {nome[0].lower()}{nome[1:]} acompanha a medição {numero} de execução: deixe o reajuste em "
+                         "branco")
 
 
 def _travados(conn, existentes: dict[str, dict]) -> dict[str, tuple[int, str]]:
@@ -117,6 +149,8 @@ def _travados(conn, existentes: dict[str, dict]) -> dict[str, tuple[int, str]]:
     for tipo, m in existentes.items():
         if m["estado"] in (*medicoes.ESTADOS_ANTES_DO_ESPELHO, *medicoes.ESTADOS_ESPELHO):
             v = medicoes.valor_travado(m)
+            if v is not None and medicoes.desconta_na_nota(m):
+                v = m["valor_protocolado_centavos"], "pedido"      # o aprovado gravado antes da recusa nao tem o sinal
             if v is not None:
                 # a fonte diz de onde veio o aprovado: do boletim (com o PDF) ou do atestado digitado, que tambem
                 # vale (decisao do dono de 03/11/2026)
@@ -127,9 +161,11 @@ def _travados(conn, existentes: dict[str, dict]) -> dict[str, tuple[int, str]]:
 
 def _sem_boletim(conn, existentes: dict[str, dict], tipos) -> list[dict]:
     """Medicoes geradas agora que ja' existiam antes do espelho e nao tem o boletim do orgao (decisao do dono de
-    03/11/2026): so' seguem com justificativa. Gerar de novo um espelho ja' gerado nao pede nada."""
+    03/11/2026): so' seguem com justificativa. Gerar de novo um espelho ja' gerado nao pede nada. O reajuste negativo
+    nao conta: ele nunca recebe boletim, e fora daqui o desconto entra sozinho na nota da medicao."""
     return [m for t, m in sorted(existentes.items())
-            if t in tipos and m["estado"] in medicoes.ESTADOS_SEM_BOLETIM and not medicoes.tem_boletim(conn, m["id"])]
+            if t in tipos and m["estado"] in medicoes.ESTADOS_SEM_BOLETIM and not medicoes.desconta_na_nota(m)
+            and not medicoes.tem_boletim(conn, m["id"])]
 
 
 def _vigentes(conn, contrato_id, numero) -> list[tuple]:
@@ -149,6 +185,69 @@ def _retrato(existentes: dict[str, dict], vigentes: list[tuple], tipos, travados
     return ([tuple(sorted(existentes[t].items())) if t in existentes else None for t in tipos],
             [travados.get(t) for t in tipos],
             sorted({(i, v, envio) for i, v, envio, t in vigentes if t in tipos}))
+
+
+class ConferenciaMudou(ValueError):
+    """A conferencia que a pessoa tinha na tela ja' nao e' a de agora: outra pessoa gerou ou enviou o espelho, ou o
+    aprovado mudou. A rota responde 409; `medicao_id` e' a medicao para onde a tela aponta."""
+    codigo = "CONFERENCIA_MUDOU"
+
+    def __init__(self, mensagem: str, medicao_id: int | None):
+        super().__init__(mensagem)
+        self.medicao_id = medicao_id
+
+    def detalhe(self) -> dict:
+        return {"mensagem": str(self), "codigo": self.codigo, "medicao_id": self.medicao_id}
+
+
+def _conferido(conn, contrato_id: int, numero: int, competencia: str, principal: str | None, tipos) -> dict:
+    """O que a pessoa ve na conferencia e a geracao tem de encontrar igual, por tipo gerado: a medicao, o valor dela
+    (aprovado, senao pedido) e os espelhos vigentes dela, enviados ou nao. Vai na previa e volta em `gerar`."""
+    existentes = _existentes(conn, contrato_id, numero, competencia, principal)
+    travados = _travados(conn, existentes)
+    vigentes = {r["id"]: {"id": r["id"], "versao": r["versao"], "enviado": bool(r["enviado"])} for r in conn.execute(
+        "SELECT e.id, e.versao, m.tipo, e.envio_id IS NOT NULL OR e.envio_externo_em IS NOT NULL AS enviado FROM espelhos e "
+        "JOIN espelho_medicoes em ON em.espelho_id=e.id JOIN medicoes m ON m.id=em.medicao_id "
+        "WHERE e.contrato_id=? AND e.numero=? AND e.situacao='vigente' ORDER BY e.versao", (contrato_id, numero))
+        if r["tipo"] in tipos}
+    return {"medicoes": {t: existentes[t]["id"] if t in existentes else None for t in sorted(tipos)},
+            "valores": {t: travados[t][0] if t in travados else None for t in sorted(tipos)},
+            "espelhos": list(vigentes.values())}
+
+
+def _quando(texto_utc: str) -> str:
+    em = tempo.para_local(datetime.datetime.fromisoformat(texto_utc))
+    return f"às {em:%H:%M}" if em.date() == tempo.hoje_local() else f"em {em:%d/%m/%Y}, às {em:%H:%M}"
+
+
+def _exigir_conferencia_atual(conn, contrato_id: int, numero: int, competencia: str, principal: str | None,
+                              visto: dict | None) -> None:
+    """Sem `visto` (quem chama nao mostrou conferencia) nada se compara."""
+    if visto is None:
+        return
+    agora = _conferido(conn, contrato_id, numero, competencia, principal, set(visto["valores"]))
+    if agora == visto:
+        return
+    mudou, antes = [], {e["id"]: e for e in visto["espelhos"]}
+    for e in agora["espelhos"]:
+        r = conn.execute("SELECT e.criado_em, u.nome AS gerou, v.enviado_em, ue.nome AS enviou, e.envio_externo_registrado_em, "
+                         "ux.nome AS registrou FROM espelhos e LEFT JOIN usuarios u ON u.id=e.criado_por "
+                         "LEFT JOIN envios v ON v.id=e.envio_id LEFT JOIN usuarios ue ON ue.id=v.usuario_id "
+                         "LEFT JOIN usuarios ux ON ux.id=e.envio_externo_por WHERE e.id=?", (e["id"],)).fetchone()
+        if e["id"] not in antes:
+            mudou.append(f"{r['gerou'] or 'outro usuário'} gerou a versão {e['versao']} deste espelho {_quando(r['criado_em'])}")
+        if e["enviado"] and not antes.get(e["id"], {}).get("enviado"):
+            quem, em = (r["enviou"], r["enviado_em"]) if r["enviado_em"] else (r["registrou"], r["envio_externo_registrado_em"])
+            mudou.append(f"{quem or 'outro usuário'} enviou a versão {e['versao']} deste espelho ao faturamento {_quando(em)}")
+    for tipo, valor in agora["valores"].items():
+        nome = medicoes.nome_medicao(numero, tipo)
+        if valor is not None and valor != visto["valores"][tipo]:
+            mudou.append(f"o valor da {nome} agora é {dinheiro.format_brl(valor)}")
+        elif not mudou and agora["medicoes"][tipo] != visto["medicoes"].get(tipo):
+            mudou.append(f"a {nome} já foi registrada nesta obra")
+    texto = "; ".join(mudou) or "a medição mudou depois da conferência"
+    medicao = agora["medicoes"].get(_principal(agora["medicoes"]) or "reajuste")
+    raise ConferenciaMudou(f"O espelho não foi gerado: {texto}. Confira de novo antes de gerar.", medicao)
 
 
 def _regra_crua(conn, contrato_id) -> tuple | None:
@@ -171,11 +270,13 @@ def _recusar_planilha_sendo_enviada(conn, numero: int, existentes: dict[str, dic
         m = existentes.get(t)
         if m is None or m["estado"] not in ("planilha_gerada", "planilha_enviada"):
             continue
-        r = conn.execute("SELECT envio_reservado_em, envio_reservado_por FROM medicao_planilha_envios "
+        r = conn.execute("SELECT id FROM medicao_planilha_envios "
                          "WHERE medicao_id=? AND envio_id IS NULL AND envio_reservado_em IS NOT NULL LIMIT 1",
                          (m["id"],)).fetchone()
         if r is not None:
-            em = envio_reserva.reservado(conn, r["envio_reservado_em"], r["envio_reservado_por"])
+            em = envio_reserva.reservado(conn, "medicao_planilha_envios", r["id"])
+            if em.ja_saiu:
+                raise ValueError(f"Envio da planilha/carta da {medicoes.nome_medicao(numero, t)}: {em}")
             raise ValueError(f"A planilha/carta da {medicoes.nome_medicao(numero, t)} "
                              f"está sendo enviada ao órgão (iniciado às {em.reservado_em[11:16]} por "
                              f"{em.reservado_por_nome}): aguarde o envio terminar para gerar o espelho")
@@ -215,15 +316,24 @@ def _calcular(conn, contrato_id, numero, competencia, entradas, regra_crua: tupl
     # sozinha a que espera o espelho (boletim recebido); a ainda sem boletim e a que ja' tem espelho (revisor: o
     # espelho so' de reajuste nao pode puxar a execucao ja' enviada) entram se a pessoa as puser (nada digitado = fora)
     opcionais = _opcionais(conn, existentes)
+    if "reajuste" in travados:
+        # o reajuste que espera o espelho da execucao nao entra sozinho no do projeto, nem pede a divisao entre os campos
+        sem_ele = {t: v for t, v in travados.items() if t != "reajuste"}
+        principais = espelho.valor_por_natureza(regra, espelho.entradas_pela_medicao(regra, entradas, sem_ele, opcionais))
+        if _reajuste_e_da_execucao(conn, contrato_id, numero, competencia, principais):
+            travados = sem_ele
+            existentes.pop("reajuste")
     entradas = espelho.entradas_pela_medicao(regra, entradas, travados, opcionais)
+    _recusar_reajuste_da_execucao(conn, contrato_id, numero, competencia, espelho.valor_por_natureza(regra, entradas))
     saidas = espelho.calcular(regra, entradas, competencia)
     if not saidas:
         raise ValueError("nenhuma nota a emitir: todos os valores estão zerados")
     c = contratos.vigente(conn, contrato_id)
     _conferir_inicio(c, competencia)
     por_chave = {s["chave"]: s for s in regra["saidas"]}
+    no_orgao = _numero_no_orgao(existentes, espelho.valor_por_natureza(regra, entradas), numero)
     for s in saidas:
-        s["nome_arquivo"] = espelho.nome_arquivo(regra, por_chave[s["chave"]], _obra(c), numero, competencia,
+        s["nome_arquivo"] = espelho.nome_arquivo(regra, por_chave[s["chave"]], _obra(c), no_orgao, competencia,
                                                  nome_emissor(s["emissor"]))
     return r, c, saidas, espelho.valor_por_natureza(regra, entradas), entradas, existentes, (travados, opcionais)
 
@@ -275,22 +385,36 @@ def _recusar_envio_reservado(conn, contrato_id, numero, tipos, para: str = "gera
     `para` (issue #798): o ato recusado, no texto; o registro do envio por fora usa a mesma recusa."""
     marcas = ",".join("?" * len(tipos))
     r = conn.execute(
-        "SELECT e.versao, e.envio_reservado_em, e.envio_reservado_por FROM espelhos e "
+        "SELECT e.id, e.versao FROM espelhos e "
         "JOIN espelho_medicoes em ON em.espelho_id=e.id JOIN medicoes m ON m.id=em.medicao_id "
         "WHERE e.contrato_id=? AND e.numero=? AND e.situacao='vigente' AND e.envio_reservado_em IS NOT NULL "
         f"AND m.tipo IN ({marcas}) ORDER BY e.versao LIMIT 1", (contrato_id, numero, *tipos)).fetchone()
     if r is None:
         return
-    em = envio_reserva.reservado(conn, r["envio_reservado_em"], r["envio_reservado_por"])
+    em = envio_reserva.reservado(conn, "espelhos", r["id"])
+    if em.ja_saiu:
+        raise ValueError(f"Envio da versão {r['versao']} deste espelho: {em}")
     raise ValueError(f"A versão {r['versao']} deste espelho está sendo enviada ao faturamento (iniciado às "
                      f"{em.reservado_em[11:16]} por {em.reservado_por_nome}): aguarde o envio terminar para {para}. "
                      "Se o envio foi interrompido, confira a caixa de Enviados do Outlook e libere o envio.")
+
+
+def _aviso_do_periodo(conn, competencia: str, periodo: tuple[str, str] | None, medicao_ids: list[int]) -> str | None:
+    """O periodo do espelho vai na nota: diferente do da medicao (a que cobre dois meses, no espelho so' do ultimo), avisa
+    e segue. A medicao sem periodo gravado nao tem com que comparar."""
+    do_espelho = periodo or espelho.periodo_do_mes(competencia)
+    outro = next((p for p in medicao_planilhas.periodos(conn, medicao_ids).values() if p != do_espelho), None)
+    if outro is None:
+        return None
+    dizer = [f"{_data_br(ini)} a {_data_br(fim)}" for ini, fim in (do_espelho, outro)]
+    return f"O período do espelho ({dizer[0]}) é diferente do período da medição ({dizer[1]}): confira"
 
 
 def previa(conn, contrato_id: int, numero: int, competencia: str, entradas: dict[str, int],
            periodo: tuple[str, str] | None = None) -> dict:
     """A previa nao recusa a falta do boletim: mostra (`sem_boletim` em cada medicao) para a tela pedir a
     justificativa; quem recusa e' `gerar`. `travados` e `entradas` dizem o valor que veio da medicao (#284)."""
+    digitadas = dict(entradas)
     r, _, saidas, por_tipo, entradas, existentes, (travados, opcionais) = _calcular(conn, contrato_id, numero,
                                                                                    competencia, entradas)
     _espelhos_anteriores(conn, contrato_id, numero, list(por_tipo), (existentes.get("reajuste") or {}).get("id"))
@@ -299,6 +423,8 @@ def previa(conn, contrato_id: int, numero: int, competencia: str, entradas: dict
     # #955 (P16): o digitado diferente do aprovado (senao do pedido) nao recusa; a diferenca aparece
     difere = espelho.diferencas(r["regra"], entradas, travados)
     avisos, meds = [], []
+    if aviso := _aviso_do_periodo(conn, competencia, periodo, [existentes[t]["id"] for t in por_tipo if t in existentes]):
+        avisos.append(aviso)
     for tipo, valor in por_tipo.items():
         ex = existentes.get(tipo)
         if ex and ex["estado"] not in (*medicoes.ESTADOS_ANTES_DO_ESPELHO, *medicoes.ESTADOS_ESPELHO):
@@ -310,9 +436,10 @@ def previa(conn, contrato_id: int, numero: int, competencia: str, entradas: dict
             medicoes.conferir_espelho_da_planilha(conn, ex, numero, tipo, competencia)
         if ex and ex["estado"] in medicoes.ESTADOS_ESPELHO:
             avisos.append(f"{medicoes.nome_medicao(numero, tipo)} já tem espelho: será gerada uma versão nova")
-        # A-20: so' aviso -- pode ser medicao atrasada de verdade. A propria medicao (gerar de novo) nao conta.
+        # A-20: so' aviso -- pode ser medicao atrasada de verdade. Conta so' a de numero menor: a seguinte, ja' no orgao,
+        # tem mesmo a competencia maior.
         ultima = conn.execute(
-            "SELECT numero, competencia FROM medicoes WHERE contrato_id=? AND tipo=? AND numero<>? "
+            "SELECT numero, competencia FROM medicoes WHERE contrato_id=? AND tipo=? AND numero<? "
             "AND estado NOT IN ('cancelada','desistida') ORDER BY competencia DESC, numero DESC LIMIT 1",
             (contrato_id, tipo, numero)).fetchone()
         if ultima and competencia < ultima["competencia"]:
@@ -322,6 +449,8 @@ def previa(conn, contrato_id: int, numero: int, competencia: str, entradas: dict
                      "sem_boletim": tipo in sem})
     return {"saidas": saidas, "medicoes": meds, "avisos": avisos, "periodo": espelho.periodo(competencia, periodo),
             "entradas": entradas,
+            "conferido": _conferido(conn, contrato_id, numero, competencia, _principal_das_entradas(r["regra"], digitadas),
+                                    set(por_tipo)),
             # todos os valores que vem das medicoes deste numero, tambem os da medicao que ficou fora (`opcional`:
             # so' entra digitada; `sem_boletim`: entra com a justificativa)
             "travados": [{"tipo": t, "valor_centavos": v, "fonte": f, "opcional": t in opcionais,
@@ -346,11 +475,15 @@ def _conferir_boletim(conn, numero: int, existentes: dict[str, dict], tipos, jus
 
 def gerar(conn, usuario: dict, contrato_id: int, numero: int, competencia: str,
           entradas: dict[str, int], motivo: str | None = None, periodo: tuple[str, str] | None = None,
-          justificativa_sem_boletim: str | None = None) -> int:
+          justificativa_sem_boletim: str | None = None, conferido: dict | None = None) -> int:
+    """`conferido`: o que a previa devolveu a quem clicou (`_conferido`); diferente do de agora, `ConferenciaMudou`."""
     # #284 (gate Sol): a regra e os espelhos vigentes capturados ANTES da conta; sob o lock, o retrato dos tipos
     # gerados e a regra sao conferidos de novo, e o sha gravado e' o desta captura (nao o relido depois do .docx)
     regra0, vigentes0 = _regra_crua(conn, contrato_id), _vigentes(conn, contrato_id, numero)
     digitadas = dict(entradas)
+    if conferido is not None:      # antes da conta: a recusa dela falaria do valor que falta, e nao do que mudou
+        _exigir_conferencia_atual(conn, contrato_id, numero, competencia,
+                                  _principal_das_entradas(_regra_capturada(regra0)["regra"], digitadas), conferido)
     r, c, saidas, por_tipo, entradas, existentes, (travados, _) = _calcular(conn, contrato_id, numero, competencia,
                                                                            entradas, regra0)
     principal = _principal_das_entradas(r["regra"], digitadas)      # #959: a mesma da conta, sob o lock
@@ -362,7 +495,7 @@ def gerar(conn, usuario: dict, contrato_id: int, numero: int, competencia: str,
     modelos = {k: arquivos.caminho_seguro(m["arquivo"]).read_bytes() for k, m in r["modelos"].items()}
     # so' calculo antes da transacao: preencher os modelos nao toca banco nem disco
     gerados = [(s, espelho_docx.preencher(modelos[s["chave"]], espelho.formatar_controles(
-                   s, numero, competencia, r["regra"].get("texto"), periodo)))
+                   s, _numero_no_orgao(existentes, por_tipo, numero), competencia, r["regra"].get("texto"), periodo)))
                for s in saidas]
     regra_sha = regra0[3] if regra0 else None       # regra que surgiu no meio: a conferencia abaixo recusa
     with db.mutacao(conn):
@@ -370,6 +503,7 @@ def gerar(conn, usuario: dict, contrato_id: int, numero: int, competencia: str,
         # contrato+numero+tipo): trocar a competencia e' correcao, nao espelho novo -- substitui, nao duplica.
         anteriores = _espelhos_anteriores(conn, contrato_id, numero, list(por_tipo), (_existentes(
             conn, contrato_id, numero, competencia, principal).get("reajuste") or {}).get("id"))
+        _exigir_conferencia_atual(conn, contrato_id, numero, competencia, principal, conferido)
         _recusar_envio_reservado(conn, contrato_id, numero, list(por_tipo))   # sob o mesmo lock da reserva (#210)
         if _regra_crua(conn, contrato_id) != regra0:
             raise ValueError("A regra do espelho desta obra mudou enquanto o espelho era gerado: gere de novo")
@@ -378,6 +512,7 @@ def gerar(conn, usuario: dict, contrato_id: int, numero: int, competencia: str,
         agora = _existentes(conn, contrato_id, numero, competencia, principal)
         if _retrato(agora, _vigentes(conn, contrato_id, numero), por_tipo, _travados(conn, agora)) != retrato:
             raise ValueError("A medição mudou enquanto o espelho era gerado: confira os valores e gere de novo")
+        _recusar_reajuste_da_execucao(conn, contrato_id, numero, competencia, por_tipo)
         _recusar_planilha_sendo_enviada(conn, numero, agora, por_tipo)
         _conferir_planilhas(conn, numero, agora, por_tipo, competencia)
         sem_boletim = _conferir_boletim(conn, numero, agora, por_tipo, justificativa_sem_boletim)
@@ -469,6 +604,7 @@ def detalhe(conn, espelho_id: int) -> dict | None:
             "registrado_em": d["envio_externo_registrado_em"],
             "registrado_por_nome": (conn.execute("SELECT nome FROM usuarios WHERE id=?",
                                                  (d["envio_externo_por"],)).fetchone() or [None])[0]}
+    d["reserva"] = envio_reserva.leitura(conn, "espelhos", espelho_id)      # o envio retido: o passo avisa e o resolve
     return d
 
 
@@ -555,9 +691,28 @@ def _diferencas_do_aprovado(conn, espelho_ids: set[int]) -> dict[tuple[int, str]
     return out
 
 
+def _aprovado_da_escolha(conn, medicao_id: int, espelho_id: int, valor: int, escolhidos: dict[tuple[int, str], int],
+                         tipo: str) -> int:
+    """O aprovado que valia quando `valor` entrou no espelho desta medicao. Versao nova com o mesmo valor da anterior nao
+    e' escolha nova (o formulario partia dele): vale o de quando ele entrou, e o aviso fica ate' o valor mudar."""
+    anteriores = conn.execute(
+        f"SELECT e.id, {_VALOR_NO_ESPELHO} AS valor FROM espelho_medicoes em JOIN espelhos e ON e.id=em.espelho_id "
+        "WHERE em.medicao_id=? AND e.versao < (SELECT versao FROM espelhos WHERE id=?) ORDER BY e.versao DESC",
+        (medicao_id, espelho_id)).fetchall()
+    for a in anteriores:
+        if a["valor"] != valor:
+            break
+        espelho_id = a["id"]
+    escolhido = escolhidos.get((espelho_id, tipo))
+    if escolhido is None:
+        escolhido = _diferencas_do_aprovado(conn, {espelho_id}).get((espelho_id, tipo), 0)
+    return valor - escolhido
+
+
 def desatualizadas(conn, medicao_id: int | None = None) -> list[dict]:
     """Medicoes com espelho gerado, enviado ou nota emitida cujo aprovado vigente difere do valor delas no espelho
-    vigente mais novo, menos a diferenca escolhida contra o aprovado ao gerar (#955; `situacao` APROVADO_MUDOU, ou NOTA_EMITIDA na nota emitida, onde o espelho nao se gera mais).
+    vigente mais novo (fora o reajuste de pedido negativo: o aprovado gravado nele perdeu o sinal, e o espelho usa o
+    pedido, `_travados`), menos a diferenca escolhida contra o aprovado ao gerar (#955, `_aprovado_da_escolha`; `situacao` APROVADO_MUDOU, ou NOTA_EMITIDA na nota emitida, onde o espelho nao se gera mais).
 
     O valor do espelho vem de `espelho_medicoes.valor_centavos` (065); o negativo do reajuste, de
     `valor_com_sinal_centavos` (078, issue #589). No espelho de antes da coluna: das entradas
@@ -571,7 +726,8 @@ def desatualizadas(conn, medicao_id: int | None = None) -> list[dict]:
     marcas = ",".join("?" * len(ESTADOS_DO_AVISO))
     linhas = conn.execute(
         "WITH alvo AS (SELECT id FROM medicoes "
-        f"  WHERE estado IN ({marcas}) AND valor_atestado_centavos IS NOT NULL AND (? IS NULL OR id=?)), "
+        f"  WHERE estado IN ({marcas}) AND valor_atestado_centavos IS NOT NULL "
+        "  AND NOT (tipo='reajuste' AND COALESCE(valor_protocolado_centavos, 0) < 0) AND (? IS NULL OR id=?)), "
         "vig AS (SELECT em.medicao_id, MAX(e.versao) AS versao FROM alvo JOIN espelho_medicoes em ON em.medicao_id=alvo.id "
         "  JOIN espelhos e ON e.id=em.espelho_id WHERE e.situacao='vigente' GROUP BY em.medicao_id) "
         f"SELECT m.id, m.contrato_id, {nome_obra.SQL}, m.numero, m.tipo, m.estado, "
@@ -603,7 +759,7 @@ def desatualizadas(conn, medicao_id: int | None = None) -> list[dict]:
         # de hoje com o aprovado de quando foi gerado: o aviso e' do aprovado que MUDOU depois do espelho
         referencia = valor
         if valor is not None and (r["espelho_id"], r["tipo"]) in escolhidos:
-            referencia = valor - escolhidos[(r["espelho_id"], r["tipo"])]
+            referencia = _aprovado_da_escolha(conn, r["id"], r["espelho_id"], valor, escolhidos, r["tipo"])
         if valor is None:
             situacao = NOTA_EMITIDA if r["estado"] == "nota_emitida" else NAO_CONFERIDO
         elif r["aprovado"] != referencia:
@@ -650,6 +806,31 @@ def _recusar_superado(conn, d: dict, faca: str = "envie aquela versão") -> None
                              f"(versão {v}): {faca}")
 
 
+class AprovadoMudou(envio_reserva.EnvioEmAndamento):
+    """409 `APROVADO_MUDOU` do envio do espelho com o valor de antes: avisa e so' segue confirmado (docs/adr/0002)."""
+
+    def __init__(self, itens: list[dict]):
+        partes = [f"{x['medicao']}: o espelho leva {dinheiro.format_brl(x['espelho_centavos'])}, e o aprovado agora é "
+                  f"{dinheiro.format_brl(x['aprovado_centavos'])}" for x in itens]
+        super().__init__(f"O e-mail não foi enviado: o aprovado mudou depois do espelho. {'; '.join(partes)}. Gere o espelho "
+                         "de novo ou confirme o envio com o valor do espelho.", "APROVADO_MUDOU")
+        self.itens = itens
+
+    def detalhe(self) -> dict:
+        return {**super().detalhe(), "aprovado_mudou": self.itens}
+
+
+def aprovado_mudou(conn, d: dict) -> list[dict]:
+    """As medicoes do espelho `d` (`detalhe`) cujo aprovado de agora nao e' o de quando ele foi gerado (`desatualizadas`)."""
+    out = []
+    for m in d["medicoes"]:
+        for x in desatualizadas(conn, medicao_id=m["id"]):
+            if x["espelho_id"] == d["id"] and x["situacao"] != NAO_CONFERIDO:
+                out.append({"medicao_id": x["id"], "medicao": medicoes.nome_medicao(x["numero"], x["tipo"]),
+                            "aprovado_centavos": x["aprovado_centavos"], "espelho_centavos": x["espelho_centavos"]})
+    return out
+
+
 def previa_envio(conn, espelho_id: int, remetente: str | None = None) -> dict:
     d = detalhe(conn, espelho_id)
     if d is None:
@@ -669,7 +850,9 @@ def previa_envio(conn, espelho_id: int, remetente: str | None = None) -> dict:
     # o e-mail de login e a conta do Outlook podem ser diferentes; nenhum dos dois vai em copia de si mesmo
     fora = {(remetente or "").lower()} | correio.contas_do_usuario(conn, remetente or "")
     copia = [e for e in g["copia"] if e not in para and e.lower() not in fora]
-    assunto = g["assunto"].format(medicao=rotulo_medicao(d["numero"], d["saidas"]),
+    existentes = _existentes(conn, d["contrato_id"], d["numero"], d["competencia"], _principal({m["tipo"] for m in d["medicoes"]}))
+    no_orgao = _numero_no_orgao(existentes, {m["tipo"] for m in d["medicoes"]}, d["numero"])
+    assunto = g["assunto"].format(medicao=rotulo_medicao(no_orgao, d["saidas"]),
                                   competencia=f"{d['competencia'][5:7]}/{d['competencia'][:4]}",
                                   obra=_obra(c), instrumento=c["numero_instrumento"])
     corpo = g["corpo"].replace("{saudacao}", saudacao())
@@ -690,7 +873,8 @@ def previa_envio(conn, espelho_id: int, remetente: str | None = None) -> dict:
     if ja is not None:
         avisos.append(f"a versão {ja} deste espelho já foi enviada ao faturamento; este envio substitui")
     return {"para": para, "copia": copia, "assunto": assunto, "corpo": corpo,
-            "anexos": anexos, "total": total, "limite": correio.MAX_TOTAL, "avisos": avisos}
+            "anexos": anexos, "total": total, "limite": correio.MAX_TOTAL, "avisos": avisos,
+            "aprovado_mudou": aprovado_mudou(conn, d)}
 
 
 def _html(texto: str) -> str:
@@ -700,7 +884,9 @@ def _html(texto: str) -> str:
 
 
 def enviar(conn, usuario: dict, espelho_id: int, para: list[str], copia: list[str], assunto: str,
-           corpo: str, cco: list[str] | None = None, reenviar: bool = False) -> int:
+           corpo: str, cco: list[str] | None = None, reenviar: bool = False,
+           aprovado_visto: dict[int, int] | None = None) -> int:
+    """`aprovado_visto`: {medicao: aprovado} que a pessoa confirmou ao mandar o espelho com o valor de antes."""
     d = detalhe(conn, espelho_id)
     if d is None or d["situacao"] != "vigente":
         raise ValueError("esta versão do espelho foi substituída; envie a versão vigente")
@@ -735,6 +921,13 @@ def enviar(conn, usuario: dict, espelho_id: int, para: list[str], copia: list[st
         agora = detalhe(conn, espelho_id)
         if agora["envio_externo_em"] != d["envio_externo_em"]:
             raise _ja_enviado_por_fora(agora["envio_externo"])
+        _recusar_medicao_fechada(agora, "o espelho não pode ser enviado")      # cancelada entre a leitura e a reserva
+        # o boletim novo que chegou com a janela aberta: a confirmacao vale so' para o aprovado que a pessoa viu
+        mudou = aprovado_mudou(conn, agora)
+        if any((aprovado_visto or {}).get(x["medicao_id"]) != x["aprovado_centavos"] for x in mudou):
+            raise AprovadoMudou(mudou)
+        # com que valor o espelho saiu, e qual aprovado a pessoa viu ao confirmar: fica na auditoria do envio
+        marca = {"aprovado_mudou": [{k: x[k] for k in ("medicao_id", "espelho_centavos", "aprovado_centavos")} for x in mudou]}
         anexos = []
         for a in d["arquivos"]:
             rel = conn.execute("SELECT arquivo FROM medicao_documentos WHERE id=?",
@@ -744,27 +937,37 @@ def enviar(conn, usuario: dict, espelho_id: int, para: list[str], copia: list[st
             raise ValueError("anexos acima do limite do e-mail; divida o envio")
         # Envia e SO' ENTAO registra (correio.enviar_e_registrar): falha de envio nao muda nada.
         envio_id = correio.enviar_e_registrar(conn, usuario, "espelho", para, copia, assunto, _html(corpo), anexos,
-                                              cco=cco)
+                                              cco=cco, reserva=("espelhos", [espelho_id]), marca=marca,
+                                              falha={"chave": f"espelho:{espelho_id}", "objeto_id": espelho_id,
+                                                     "contrato_id": d["contrato_id"], "medicao_id": d["medicoes"][0]["id"]})
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:
         envio_reserva.liberar_com_retentativa(conn, "espelhos", espelho_id)    # nada saiu: destrava e sobe o erro
         raise
-    from app import notas   # import local: notas importa este modulo pela cadeia frc/medicoes
     with correio.depois_do_envio(assunto, para, envio_id), db.mutacao(conn):
+        marcar_enviado(conn, usuario["id"], envio_id, [espelho_id], marca)
+    return envio_id
+
+
+def marcar_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: dict) -> None:
+    """A marca final do envio do espelho, dentro da mutacao de quem chama (como `protocolo.marcar_enviado`)."""
+    from app import notas   # import local: notas importa este modulo pela cadeia frc/medicoes
+    for espelho_id in ids:
+        d = detalhe(conn, espelho_id)
         envio_reserva.liberar(conn, "espelhos", espelho_id)
         for m in d["medicoes"]:
             conn.execute("INSERT OR IGNORE INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)",
                          (envio_id, m["id"]))
-            medicoes.marcar_espelho_enviado(conn, usuario["id"], m["id"])
+            medicoes.marcar_espelho_enviado(conn, usuario_id, m["id"])
             # gate Sol, rodada 5 da PR #555: a versao nova do espelho pode ja' estar atendida pelas notas alocadas
             # (valor corrigido para o da nota, ou natureza sem saida da Lotufo com a fatura ja' casada); como o
             # fechamento so' rodava ao alocar, a medicao ficava em `espelho_enviado` sem nada a esperar
-            notas.fechar_se_completa(conn, usuario["id"], m["id"])
+            notas.fechar_se_completa(conn, usuario_id, m["id"])
         conn.execute("UPDATE espelhos SET envio_id=? WHERE id=?", (envio_id, espelho_id))
-        auditoria.registrar(conn, usuario["id"], "espelho.enviar", "espelho", espelho_id, None,
-                            {"envio_id": envio_id, "medicoes": [m["id"] for m in d["medicoes"]]})
-    return envio_id
+        auditoria.registrar(conn, usuario_id, "espelho.enviar", "espelho", espelho_id, None,
+                            {"envio_id": envio_id, "medicoes": [m["id"] for m in d["medicoes"]],
+                             **({"aprovado_mudou": marca["aprovado_mudou"]} if marca.get("aprovado_mudou") else {})})
 
 
 # --- envio ao faturamento feito por fora (issue #798) ----------------------------------------------------------
@@ -855,7 +1058,14 @@ def registrar_envio_externo(conn, usuario_id: int, espelho_id: int, enviado_em: 
             raise envio_reserva.EnvioEmAndamento(
                 f"O envio por fora desta versão do espelho já está registrado (em {_data_br(ja['enviado_em'])}, por "
                 f"{nome}).", "ESPELHO_ENVIO_EXTERNO_JA_REGISTRADO", _registrado_em_local(ja), nome)
-        # o e-mail que esta' saindo (ou ficou preso) pelo sistema nao se registra por fora: seriam dois envios
+        # o e-mail que esta' saindo pelo sistema nao se registra por fora: seriam dois envios. O preso, que o sistema nao
+        # sabe se saiu, este registro encerra
+        try:
+            encerrada = envio_reserva.encerrar_por_fora(conn, "espelhos", espelho_id)
+        except envio_reserva.EnvioEmAndamento as e:
+            if not e.ja_saiu:
+                raise ValueError(str(e)) from None
+            encerrada = None        # a recusa vem logo abaixo, com a versao do espelho
         _recusar_envio_reservado(conn, d["contrato_id"], d["numero"], [m["tipo"] for m in d["medicoes"]],
                                  "registrar o envio por fora")
         # as mesmas condicoes no UPDATE: quem barra o perdedor de uma corrida e' ele, nao a leitura acima
@@ -875,23 +1085,29 @@ def registrar_envio_externo(conn, usuario_id: int, espelho_id: int, enviado_em: 
         auditoria.registrar(conn, usuario_id, ENVIO_EXTERNO, "espelho", espelho_id, {"envio_externo_em": None},
                             {"envio_externo_em": data, "observacao": obs, "versao": d["versao"],
                              "medicoes": [m["id"] for m in d["medicoes"]],
+                             **({"reserva_encerrada": encerrada} if encerrada else {}),
                              # pagina da medicao (04/12/2026): o que o desfazer volta
                              "estados_antes": {str(k): v for k, v in estados.items()},
                              "estados_depois": {str(k): v for k, v in depois_de.items()}})
-    return {"espelho_id": espelho_id, "enviado_em": data}
+        evento = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    # `envio_auditoria_id`: o evento deste registro, que o Desfazer da tela manda de volta (desfaz este, e nao outro);
+    # `desfaz`: a tela so' oferece o Desfazer quando `desfazer_envio_externo` o aceitaria
+    return {"espelho_id": espelho_id, "enviado_em": data, "envio_auditoria_id": evento,
+            "desfaz": encerrada is None and all(depois_de[k] in (v, "espelho_enviado") for k, v in estados.items())}
 
 
 ENVIO_EXTERNO_DESFEITO = "espelho.envio_externo_desfeito"
 
 
-def desfazer_envio_externo(conn, usuario: dict, espelho_id: int) -> None:
+def desfazer_envio_externo(conn, usuario: dict, espelho_id: int, envio_id: int | None = None) -> None:
     """O "Desfazer" (15 s na tela) do "Já enviei por fora" do espelho (pagina da medicao, 04/12/2026; regras comuns em
     `desfazer`): ate' `desfazer.JANELA` depois do registro, de quem registrou ou do administrador, e so' se nada
     aconteceu depois (envio pelo sistema, versao nova do espelho, nota anexada, outro evento das medicoes). Limpa o
     registro por fora da versao (`envio_externo_*`, migracao 095) e as medicoes que ele levou de `espelho_gerado` a
     `espelho_enviado` voltam. Se o registro ja' fechou a medicao em `nota_emitida` (notas alocadas antes), nao se
-    desfaz. O evento do registro fica; um evento novo leva o antes completo. Recusas: `desfazer.NaoDesfaz` (409),
-    `desfazer.SemPermissao` (403), ValueError (422)."""
+    desfaz. O evento do registro fica; um evento novo leva o antes completo. `envio_id` (o `envio_auditoria_id` do
+    registro, que a tela devolve): desfaz esse registro e recusa se outro entrou no lugar dele, como na planilha/carta.
+    Recusas: `desfazer.NaoDesfaz` (409), `desfazer.SemPermissao` (403), ValueError (422)."""
     from app import desfazer
     with db.mutacao(conn):
         e = conn.execute("SELECT * FROM espelhos WHERE id=?", (espelho_id,)).fetchone()
@@ -904,8 +1120,12 @@ def desfazer_envio_externo(conn, usuario: dict, espelho_id: int) -> None:
             raise desfazer.NaoDesfaz("O envio por fora deste espelho já foi desfeito")
         if not e["envio_externo_em"] or ev is None:
             raise ValueError("Esta versão do espelho não tem envio por fora a desfazer")
+        if envio_id is not None and ev["id"] != envio_id:
+            raise desfazer.NaoDesfaz("Outro envio por fora deste espelho foi registrado depois deste: ele fica como está")
         desfazer.conferir(usuario, e["envio_externo_por"], e["envio_externo_registrado_em"])
         depois_ev = medicoes._json_dict(ev["depois"]) or {}
+        if depois_ev.get("reserva_encerrada"):
+            raise desfazer.NaoDesfaz(desfazer.ENCERROU_O_ENVIO)
         ids = [int(x) for x in depois_ev.get("medicoes") or []]
         antes_est, depois_est = depois_ev.get("estados_antes") or {}, depois_ev.get("estados_depois") or {}
         algo_depois = desfazer.NaoDesfaz("Algo aconteceu depois do registro (envio pelo sistema, versão nova, nota "

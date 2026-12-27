@@ -4,14 +4,14 @@ nao vale) -> 409; a certidao vencida nao bloqueia desde a issue #956."""
 import sqlite3
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from app import andamento_envio, envio_reserva, graph, notas_envio, protocolo
+from app import andamento_envio, db, envio_reserva, graph, notas_envio, protocolo
 from app.api_auth import conexao
 from app.api_espelhos import _emails
 from app.api_medicoes import ID, MAX_INT64, _contrato_existe
-from app.api_protocolos import AnexoVistoIn, Confirmadas, _existe
+from app.api_protocolos import AnexoVistoIn, Confirmadas, Sugeridos, _existe
 from app.permissoes import exigir
 
 router = APIRouter()
@@ -19,9 +19,10 @@ router = APIRouter()
 
 class IniciarIn(BaseModel):
     contrato_id: int = Field(ge=1, le=MAX_INT64)
-    medicao_ids: list[int] = Field(min_length=1, max_length=10)
+    medicao_ids: list[Annotated[int, Field(ge=1, le=MAX_INT64)]] = Field(min_length=1, max_length=10)
     numero_oficio: str | None = Field(default=None, max_length=40)     # MTPAR/SES/prefeitura: ofício da carta
     manter: bool = False        # issue #925: a abertura automatica do passo nao recompoe o envio de outra aba
+    descartar_carta: bool = False      # a pessoa leu que a carta ja' montada ou assinada se perde
 
 
 class EnviarIn(BaseModel):
@@ -38,6 +39,10 @@ class EnviarIn(BaseModel):
     confirmadas: Confirmadas = None
     # issue #956: as certidoes escolhidas que a previa mostrou ("<entidade_id>:<tipo>"); outra escolha agora recusa
     certidoes: list[Annotated[str, Field(max_length=40)]] | None = Field(default=None, max_length=200)
+    # os links do OneDrive (ids) que a previa mostrou; a lista de agora diferente recusa, como os anexos
+    links: list[int] | None = Field(default=None, max_length=200)
+    # o Para e o Cc que a previa sugeriu, antes de a pessoa editar: outra sugestao agora recusa
+    sugeridos: Sugeridos | None = None
 
 
 class CertidoesIn(BaseModel):
@@ -56,7 +61,8 @@ def _medicao_existe(conn, mid: int) -> None:
 
 @router.get("/api/notas/a-enviar")
 def a_enviar(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
-    return notas_envio.a_enviar(conn)
+    with db.memo_de_leitura(conn):      # um retrato so'; a mesma procura de cada medicao, uma vez
+        return notas_envio.a_enviar(conn)
 
 
 @router.post("/api/notas/envio/iniciar")
@@ -65,10 +71,24 @@ def iniciar(dados: IniciarIn, usuario: dict = Depends(exigir("editar_cadastros")
     _contrato_existe(conn, dados.contrato_id)
     try:
         pid = notas_envio.iniciar(conn, usuario["id"], dados.contrato_id, dados.medicao_ids, dados.numero_oficio,
-                                  manter=dados.manter)
+                                  manter=dados.manter, descartar_carta=dados.descartar_carta)
+    except protocolo.CartaPronta as e:
+        raise HTTPException(409, e.detalhe()) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return {"protocolo_id": pid}
+
+
+@router.get("/api/notas/envio/numero")
+def numero(contrato_id: Annotated[int, Query(ge=1, le=MAX_INT64)], numero: Annotated[str, Query(max_length=40)],
+           protocolo_id: Annotated[int | None, Query(ge=1, le=MAX_INT64)] = None,
+           _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+    """O numero do oficio como sai na carta e onde ja' foi usado, enquanto a pessoa digita."""
+    _contrato_existe(conn, contrato_id)
+    try:
+        return protocolo.conferir_numero(conn, contrato_id, numero, protocolo_id)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
 
 
 @router.get("/api/notas/envio/{pid}")
@@ -103,7 +123,8 @@ def enviar(pid: ID, dados: EnviarIn, usuario: dict = Depends(exigir("editar_cada
                                  _emails(dados.copia), dados.assunto.strip(), dados.corpo, dados.justificativa,
                                  cco=_emails(dados.cco),
                                  anexos_previa=[a.model_dump() for a in dados.anexos], confirmadas=dados.confirmadas,
-                                 certidoes_previa=dados.certidoes)
+                                 certidoes_previa=dados.certidoes, links_previa=dados.links,
+                                 sugeridos=dados.sugeridos and dados.sugeridos.model_dump())
     except envio_reserva.EnvioEmAndamento as e:
         conn.rollback()
         raise HTTPException(409, detail=e.detalhe()) from None

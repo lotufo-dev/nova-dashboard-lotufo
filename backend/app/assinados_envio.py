@@ -13,8 +13,8 @@ sha256 de cada anexo, e o envio recusa se o que chegou nao for o que a pessoa co
 import datetime
 import hashlib
 
-from app import (arquivos, auditoria, carta, correio, db, envio_reserva, leitura_pdf, leitura_smo, medicoes, pleitos,
-                 tempo)
+from app import (arquivos, auditoria, capa_smo, carta, correio, db, destinatarios, envio_reserva, leitura_pdf, leitura_smo, medicoes,
+                 pleitos, tempo)
 from app.planilha_envio import AnexosMudaram, _conferir_anexos, _contexto, _medicao
 
 TABELA = "medicao_assinados_envios"
@@ -120,7 +120,8 @@ def envios(conn, medicao_id: int) -> list[dict]:
 def _reserva(conn, medicao_id: int) -> dict | None:
     r = _reservada(conn, medicao_id)
     return ({"tabela": TABELA, "id": r["id"], "envio_reservado_em": r["envio_reservado_em"],
-             "reservado_por": r["reservado_por_nome"]} if r else None)
+             "reservado_por": r["reservado_por_nome"], "ja_saiu": envio_reserva.ja_saiu(conn, TABELA, r["id"])}
+            if r else None)
 
 
 def situacao(conn, medicao_id: int) -> dict:
@@ -195,10 +196,11 @@ def titulos_que_faltam(texto: str, titulos: list[str]) -> list[str]:
     return [t for t in titulos if _chave_de_busca(t) not in plano]
 
 
-def conferir_pacote(pdf: bytes, titulos: list[str], m: dict, do_reajuste: bool = False) -> list[dict]:
-    """O que o PDF assinado de `m` deixa de trazer: um item por relatorio que falta e a capa de outra medicao (ou nao
-    aprovada). PDF sem texto, ou que nao se deixa ler, da' um aviso so'. `do_reajuste`: o PDF do reajuste que vai
-    junto com o da execucao, para as mensagens dizerem de qual dos dois falam."""
+def conferir_pacote(conn, pdf: bytes, titulos: list[str], m: dict, do_reajuste: bool = False) -> list[dict]:
+    """O que o PDF assinado de `m` deixa de trazer: um item por relatorio que falta e a capa de outra obra, de outra
+    medicao ou nao aprovada (so' a primeira: na de outra obra, o nº e a situacao sao dela). PDF sem texto, ou que nao se
+    deixa ler, da' um aviso so'. `do_reajuste`: o PDF do reajuste que vai junto com o da execucao, para as mensagens
+    dizerem de qual dos dois falam."""
     de = " do reajuste" if do_reajuste else ""
     try:
         paginas = leitura_pdf.textos_por_pagina_com_limite(pdf, TETO_PAGINAS_PACOTE)
@@ -210,7 +212,9 @@ def conferir_pacote(pdf: bytes, titulos: list[str], m: dict, do_reajuste: bool =
            for t in titulos_que_faltam("\n".join(paginas), titulos)]
     capa = leitura_smo._ler_paginas(paginas, ocr=False)["campos"]
     esperado = m.get("numero_orgao") or m["numero"]
-    if capa.get("numero") and capa["numero"] != esperado:
+    if outra := capa_smo.outra_obra(conn, m["contrato_id"], capa.get("contrato"), f"A capa dentro do PDF{de}"):
+        out.append({"codigo": "pacote_capa", "mensagem": outra})
+    elif capa.get("numero") and capa["numero"] != esperado:
         out.append({"codigo": "pacote_capa", "mensagem": f"A capa dentro do PDF{de} é da {capa['numero']}ª medição"})
     elif capa.get("situacao") and capa["situacao"] != "APROVADA":
         out.append({"codigo": "pacote_capa", "mensagem": f"A capa dentro do PDF{de} não está aprovada (situação: "
@@ -218,7 +222,7 @@ def conferir_pacote(pdf: bytes, titulos: list[str], m: dict, do_reajuste: bool =
     return out
 
 
-def pendencias_do_pacote(regras: dict, m: dict, p: dict | None, docs: dict) -> list[dict]:
+def pendencias_do_pacote(conn, regras: dict, m: dict, p: dict | None, docs: dict) -> list[dict]:
     """A conferencia de cada PDF contra a lista da natureza dele: no envio pela execucao, o da medicao contra
     `medicao` e o do reajuste (quando vai junto) contra `reajuste`; no envio pelo reajuste (#637), o PDF dele contra
     `reajuste`. Orgao sem `pacote_assinado` (ou sem a lista da natureza): nada."""
@@ -226,9 +230,9 @@ def pendencias_do_pacote(regras: dict, m: dict, p: dict | None, docs: dict) -> l
     out = []
     titulos = listas.get("reajuste" if m["tipo"] == "reajuste" else "medicao")
     if titulos and docs.get("medicao"):
-        out += conferir_pacote(docs["medicao"][1], titulos, m)
+        out += conferir_pacote(conn, docs["medicao"][1], titulos, m)
     if p and docs.get("reajuste") and listas.get("reajuste"):
-        out += conferir_pacote(docs["reajuste"][1], listas["reajuste"], p, do_reajuste=True)
+        out += conferir_pacote(conn, docs["reajuste"][1], listas["reajuste"], p, do_reajuste=True)
     return out
 
 
@@ -273,7 +277,7 @@ def _assunto(conn, c: dict, m: dict) -> str:
 
 def _assunto_do_modelo(conn, c: dict, m: dict) -> str:
     from app import planilha_envio
-    obra = pleitos._obra(c)
+    obra, m = pleitos._obra(c), medicoes.no_orgao(conn, m)
     reserva = f"{medicoes.titulo(m)} - {c.get('numero_instrumento') or ''} - {obra}".replace(" -  - ", " - ")
     try:
         modelo = planilha_envio._textos(conn, FAMILIA)["email_assunto"]
@@ -302,6 +306,7 @@ def previa(conn, medicao_id: int, docs: dict, remetente: str | None = None,
     m, c, regras, p = conferir(conn, medicao_id, docs)
     anexos = _anexos(docs)
     para, copia = pleitos._destinatarios(conn, regras, c, hoje)     # os mesmos do envio da planilha/carta
+    para, copia = destinatarios.sem_os_devolvidos(conn, c["id"], para, copia)
     if remetente:
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
@@ -310,7 +315,7 @@ def previa(conn, medicao_id: int, docs: dict, remetente: str | None = None,
     if total > correio.MAX_TOTAL:
         pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // MB} MB, acima do limite do e-mail "
                                                       f"({correio.MAX_TOTAL // MB} MB)"})
-    pend += pendencias_do_pacote(regras, m, p, docs)
+    pend += pendencias_do_pacote(conn, regras, m, p, docs)
     anteriores = _concluidos(conn, _ids(m, p, docs))
     return {"medicao_id": medicao_id, "para": para, "copia": copia, "assunto": _assunto(conn, c, m),
             "corpo": CORPO_COM_JUSTIFICATIVA if docs.get("justificativa") else CORPO,
@@ -385,7 +390,7 @@ def _conferir_anteriores(conn, ids: list[int], vistos: int | None) -> None:
 def _sem_reserva_ativa(conn, ids: list[int]) -> None:
     r = _reservada(conn, ids)
     if r is not None:
-        raise envio_reserva.reservado(conn, r["envio_reservado_em"], r["envio_reservado_por"])
+        raise envio_reserva.reservado(conn, TABELA, r["id"])
 
 
 def enviar(conn, usuario: dict, medicao_id: int, docs: dict, para: list[str], copia: list[str], assunto: str,
@@ -426,27 +431,39 @@ def enviar(conn, usuario: dict, medicao_id: int, docs: dict, para: list[str], co
         anteriores = _conferir_motivo(conn, ids, motivo)
         rid = _inserir(conn, usuario["id"], m, p, gravados, "sistema", data, motivo, anteriores)
         envio_reserva.reservar(conn, TABELA, rid, usuario["id"], None)
+    marca = {"gravados": gravados, "anexos": [a["nome"] for a in pv["anexos"]], "faltas": faltas}
     try:
         envio_id = correio.enviar_e_registrar(conn, usuario, TIPO_ENVIO, para, [x.strip() for x in copia if x.strip()],
-                                              assunto, pleitos._html(corpo), anexos, cco=cco)
+                                              assunto, pleitos._html(corpo), anexos, cco=cco, reserva=(TABELA, [rid]),
+                                              falha={"chave": f"assinados:{medicao_id}", "medicao_id": medicao_id},
+                                              marca=marca)
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:
         envio_reserva.liberar_com_retentativa(conn, TABELA, rid)    # nada saiu: destrava e sobe o erro
         raise
-    # O e-mail ja' saiu: daqui para baixo nada recusa.
     with correio.depois_do_envio(assunto, para, envio_id), db.mutacao(conn):
+        marcar_enviado(conn, usuario["id"], envio_id, [rid], marca)
+    return envio_id
+
+
+def marcar_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: dict) -> None:
+    """A marca final do envio dos assinados, dentro da mutacao de quem chama (como `protocolo.marcar_enviado`). O e-mail
+    ja' saiu: nada aqui recusa."""
+    for rid in ids:
+        r = conn.execute(f"SELECT medicao_id, reajuste_id, assinado_em, motivo, anteriores FROM {TABELA} WHERE id=?",
+                         (rid,)).fetchone()
+        m, p = {"id": r["medicao_id"]}, {"id": r["reajuste_id"]} if r["reajuste_id"] else None
         envio_reserva.liberar(conn, TABELA, rid)
         conn.execute(f"UPDATE {TABELA} SET envio_id=? WHERE id=?", (envio_id, rid))
-        for mid in (m["id"], *((p["id"],) if p and gravados.get("reajuste") else ())):
+        for mid in (m["id"], *((p["id"],) if p else ())):
             conn.execute("INSERT OR IGNORE INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (envio_id, mid))
-        _assinaturas(conn, usuario["id"], m, p, gravados, data, "sistema", rid, envio_id)
-        auditoria.registrar(conn, usuario["id"], "medicao.assinados_envio", "medicao", medicao_id, None,
-                            {"envio_id": envio_id, "assinados_envio_id": rid, "origem": "sistema", "assinado_em": data,
-                             "motivo": motivo, "anteriores": anteriores,
-                             "anexos": [a["nome"] for a in pv["anexos"]],
-                             **({"faltas_confirmadas": faltas} if faltas else {})})
-    return envio_id
+        _assinaturas(conn, usuario_id, m, p, marca["gravados"], r["assinado_em"], "sistema", rid, envio_id)
+        auditoria.registrar(conn, usuario_id, "medicao.assinados_envio", "medicao", m["id"], None,
+                            {"envio_id": envio_id, "assinados_envio_id": rid, "origem": "sistema",
+                             "assinado_em": r["assinado_em"], "motivo": r["motivo"], "anteriores": r["anteriores"],
+                             "anexos": marca["anexos"],
+                             **({"faltas_confirmadas": marca["faltas"]} if marca["faltas"] else {})})
 
 
 def _data_do_envio(conn, ids: list[int], enviado_em: str) -> str:
@@ -473,17 +490,21 @@ def registrar_por_fora(conn, usuario_id: int, medicao_id: int, docs: dict, envia
         if not notas_envio._e_email(eml[1]):
             raise ValueError(notas_envio.NAO_E_EML)
     motivo = (motivo or "").strip() or None
-    faltas = _conferir_confirmacao(pendencias_do_pacote(regras, m, p, docs), confirmadas, "o registro do envio")
+    faltas = _conferir_confirmacao(pendencias_do_pacote(conn, regras, m, p, docs), confirmadas, "o registro do envio")
     gravados = _gravar_pdfs(docs)
     rel_eml = arquivos.gravar_bytes("evidencias", eml[1], "eml")[0] if eml else None
     with db.mutacao(conn):
         m, _, _, p = conferir(conn, medicao_id, docs)
         ids = _ids(m, p, docs)
         _data_do_envio(conn, ids, data)
-        # o que esta' saindo pelo sistema (reserva ativa) nao se registra por fora: seriam dois envios
-        if _reservada(conn, ids) is not None:
-            raise ValueError("Os documentos assinados estão sendo enviados pelo sistema: aguarde o envio terminar (ou "
-                             "libere o envio preso) antes de registrar o envio por fora")
+        # o que esta' saindo pelo sistema (reserva ativa) nao se registra por fora: seriam dois envios. A reserva presa,
+        # que o sistema nao sabe se saiu, este registro encerra
+        encerrada = None
+        if (presa := _reservada(conn, ids)) is not None:
+            try:
+                encerrada = envio_reserva.encerrar_por_fora(conn, TABELA, presa["id"])
+            except envio_reserva.EnvioEmAndamento as e:
+                raise ValueError(str(e)) from None
         # clique duplo, ou a repeticao depois de uma resposta que se perdeu: o registro nao se apaga depois
         if conn.execute(f"SELECT 1 FROM {TABELA} WHERE medicao_id=? AND origem='externo' AND sha256=? "
                         "AND assinado_em=?", (medicao_id, gravados["medicao"]["sha256"], data)).fetchone():
@@ -495,5 +516,6 @@ def registrar_por_fora(conn, usuario_id: int, medicao_id: int, docs: dict, envia
                             {"assinados_envio_id": rid, "origem": "externo", "enviado_em": data, "eml": rel_eml,
                              "motivo": motivo, "anteriores": anteriores,
                              "anexos": [g["nome"] for g in gravados.values()],
+                             **({"reserva_encerrada": encerrada} if encerrada else {}),
                              **({"faltas_confirmadas": faltas} if faltas else {})})
     return rid

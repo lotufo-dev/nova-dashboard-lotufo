@@ -1,9 +1,12 @@
 import hashlib
+import json
+import re
 import threading
 
 import pytest
-from app import auth, cadastro_aplicar, correio, db, espelhos, graph, medicoes
-from tests.test_envio_reserva import CorreioFalso, sempre_travado
+from app import auth, cadastro_aplicar, correio, db, dinheiro, espelhos, graph, medicoes
+from tests.test_envio_reserva import (CEDO_PARA_REGISTRAR, CorreioFalso, concluir_o_registro, encerrar_o_envio,
+                                      marca_final_falha, sempre_travado)
 from tests.test_cadastro_aplicar import _cad_com_espelho
 from tests.test_cadastro_arquivos import _modelo_completo
 from tests.conftest import _pdf_com_texto
@@ -54,6 +57,144 @@ def test_fluxo_previa_gerar_baixar_enviar(client_admin, ambiente_api):
     assert e.json()["envio_id"] == 1
     assert client_admin.get(f"/api/espelhos/{eid}").json()["medicoes"][0]["estado"] == "espelho_enviado"
     assert client_admin.get(f"/api/contratos/{cid}/espelho").json()["espelhos"][0]["envio"]["para"] == pe["para"]
+
+
+def test_a_leitura_do_espelho_traz_o_periodo_de_cada_medicao(client_admin, ambiente_api):
+    """O formulario abre com o periodo da medicao: o da planilha vigente, senao o gravado nela; sem ele, nada."""
+    cid = ambiente_api
+    conn = db.get_conn()
+    ids = [conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, periodo_inicio, periodo_fim) "
+                        "VALUES (?,?,'execucao',?,'prevista',?,?)", (cid, n, comp, ini, fim)).lastrowid
+           for n, comp, ini, fim in ((1, "2026-08", None, None), (2, "2026-10", "2026-09-01", "2026-10-31"),
+                                     (3, "2026-12", "2026-12-01", "2026-12-31"))]
+    conn.execute("INSERT INTO medicao_planilhas (medicao_id, versao, periodo_inicio, periodo_fim, valor_pedido_centavos, "
+                 "acumulado_anterior_centavos, origem, motivo) VALUES (?,1,'2026-12-01','2026-12-31',100,0,'manual','revisado'), "
+                 "(?,2,'2026-11-01','2026-12-31',100,0,'manual','revisado')", (ids[2], ids[2]))
+    conn.commit(); conn.close()
+    assert client_admin.get(f"/api/contratos/{cid}/espelho").json()["periodos"] == {
+        str(ids[1]): ["2026-09-01", "2026-10-31"], str(ids[2]): ["2026-11-01", "2026-12-31"]}
+
+
+def test_a_leitura_do_espelho_diz_o_aprovado_de_agora_das_medicoes_desatualizadas(client_admin, ambiente_api):
+    cid = ambiente_api
+    g = client_admin.post(f"/api/contratos/{cid}/espelho", json={"numero": 23, "competencia": "2026-01", "entradas": {"medicao": "6.000,01"}})
+    mid = client_admin.get(f"/api/espelhos/{g.json()['espelho_id']}").json()["medicoes"][0]["id"]
+    ler = lambda: client_admin.get(f"/api/contratos/{cid}/espelho").json()["aprovado_mudou"]
+    assert ler() == {}
+    r = client_admin.put(f"/api/medicoes/{mid}/valor", json={"campo": "atestado", "valor": "5.500,03"})
+    assert r.status_code == 200, r.text
+    assert ler() == {str(mid): {"aprovado_centavos": 550003, "espelho_centavos": 600001}}
+
+
+def _aprovar(client, medicao_id, valor):
+    r = client.put(f"/api/medicoes/{medicao_id}/valor", json={"campo": "atestado", "valor": valor})
+    assert r.status_code == 200, r.text
+
+
+def _so_o_email(previa):
+    return {k: previa[k] for k in ("para", "copia", "assunto", "corpo")}
+
+
+def test_aprovado_que_mudou_segura_o_envio_ate_a_confirmacao(client_admin, ambiente_api, monkeypatch):
+    """O boletim novo chegou com a janela aberta (ou antes de ela abrir): o e-mail nao sai com o valor de antes sem a
+    pessoa dizer que e' isso; e a confirmacao vale para o aprovado que ela viu."""
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    d = client_admin.get(f"/api/espelhos/{eid}").json()
+    mid, valor = d["medicoes"][0]["id"], d["entradas"]["medicao"]
+    assert client_admin.get(f"/api/espelhos/{eid}/envio").json()["aprovado_mudou"] == []
+    _aprovar(client_admin, mid, "1.900,01")
+    mudou = [{"medicao_id": mid, "medicao": "Medição 40 de execução", "aprovado_centavos": 190001, "espelho_centavos": valor}]
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["codigo"] == "APROVADO_MUDOU" and r.json()["detail"]["aprovado_mudou"] == mudou
+    assert "o aprovado agora é R$ 1.900,01" in r.json()["detail"]["mensagem"]
+    assert falso.enviados == [] and _estado(eid) == ({"envio_id": None, "envio_reservado_em": None}, 0)
+    assert client_admin.get(f"/api/espelhos/{eid}/envio").json()["aprovado_mudou"] == mudou
+    _aprovar(client_admin, mid, "1.800,03")                        # mudou de novo depois de confirmar
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "aprovado_visto": {str(mid): 190001}})
+    assert r.status_code == 409 and falso.enviados == []
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "aprovado_visto": {str(mid): 180003}})
+    assert r.status_code == 200, r.text
+    assert len(falso.enviados) == 1
+
+
+@pytest.mark.parametrize("sem_a_marca_final", [False, True])
+def test_o_envio_confirmado_com_o_valor_de_antes_fica_na_auditoria(client_admin, ambiente_api, monkeypatch, sem_a_marca_final):
+    """Com que valor o espelho saiu e qual aprovado a pessoa viu ao confirmar; tambem no envio cujo registro se conclui
+    depois. O envio sem diferenca nao diz nada disso."""
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    d = client_admin.get(f"/api/espelhos/{eid}").json()
+    mid, valor = d["medicoes"][0]["id"], d["entradas"]["medicao"]
+    _aprovar(client_admin, mid, "1.900,01")
+    monkeypatch.setattr(correio, "cliente", CorreioFalso())
+    if sem_a_marca_final:
+        marca_final_falha(monkeypatch)
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "aprovado_visto": {str(mid): 190001}})
+    assert r.status_code == (500 if sem_a_marca_final else 200), r.text
+    if sem_a_marca_final:
+        concluir_o_registro(client_admin, "espelhos", eid)
+    else:
+        _aprovar(client_admin, mid, dinheiro.format_brl(valor).removeprefix("R$ "))      # o aprovado volta ao do espelho
+        c = db.get_conn()
+        c.execute("UPDATE envios SET enviado_em=datetime(enviado_em,'-1 day')"); c.commit(); c.close()
+        assert client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "reenviar": True}).status_code == 200
+    c = db.get_conn()
+    primeiro, *resto = [json.loads(r[0]) for r in c.execute("SELECT depois FROM audit_log WHERE acao='espelho.enviar' ORDER BY id")]
+    c.close()
+    assert primeiro["aprovado_mudou"] == [{"medicao_id": mid, "espelho_centavos": valor, "aprovado_centavos": 190001}]
+    assert ["aprovado_mudou" in x for x in resto] == ([] if sem_a_marca_final else [False])
+
+
+def test_dois_envios_com_o_aprovado_mudado_confirmado_so_um_sai(client_admin, ambiente_api, monkeypatch):
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    mid = client_admin.get(f"/api/espelhos/{eid}").json()["medicoes"][0]["id"]
+    _aprovar(client_admin, mid, "1.900,01")
+    falso = CorreioFalso(espera=0.3)
+    monkeypatch.setattr(correio, "cliente", falso)
+    largada, respostas = threading.Barrier(2), []
+
+    def dispara():
+        largada.wait()
+        respostas.append(client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "aprovado_visto": {str(mid): 190001}}))
+
+    ts = [threading.Thread(target=dispara) for _ in range(2)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
+    assert len(falso.enviados) == 1
+
+
+def test_gerar_com_a_conferencia_de_antes_e_recusado_com_quem_e_o_que_mudou(client_admin, ambiente_api, monkeypatch):
+    """A conferencia aberta desde antes: o colega gerou e enviou o espelho, ou o orgao mandou outro aprovado."""
+    cid = ambiente_api
+    monkeypatch.setattr(correio, "cliente", CorreioFalso())
+    url = f"/api/contratos/{cid}/espelho"
+    corpo = {"numero": 23, "competencia": "2026-01", "entradas": {"medicao": "12.000,01"}}
+    visto = client_admin.post(f"{url}/previa", json=corpo).json()["conferido"]
+    colega = client_admin.post(url, json={**corpo, "entradas": {"medicao": "10.000,01"}, "conferido": visto})
+    assert colega.status_code == 201, colega.text
+    eid = colega.json()["espelho_id"]
+    mid = client_admin.get(f"/api/espelhos/{eid}").json()["medicoes"][0]["id"]
+    r = client_admin.post(url, json={**corpo, "conferido": visto})
+    assert r.status_code == 409, r.text
+    d = r.json()["detail"]
+    assert (d["codigo"], d["medicao_id"]) == ("CONFERENCIA_MUDOU", mid)
+    assert "Admin gerou a versão 1 deste espelho às " in d["mensagem"] and "enviou" not in d["mensagem"]
+
+    visto = client_admin.post(f"{url}/previa", json=corpo).json()["conferido"]
+    p = client_admin.get(f"/api/espelhos/{eid}/envio").json()
+    assert client_admin.post(f"/api/espelhos/{eid}/enviar", json=_so_o_email(p)).status_code == 200
+    d = client_admin.post(url, json={**corpo, "conferido": visto}).json()["detail"]
+    assert "Admin enviou a versão 1 deste espelho ao faturamento às " in d["mensagem"]
+
+    visto = client_admin.post(f"{url}/previa", json=corpo).json()["conferido"]
+    _aprovar(client_admin, mid, "11.000,03")
+    d = client_admin.post(url, json={**corpo, "conferido": visto}).json()["detail"]
+    assert "o valor da Medição 23 de execução agora é R$ 11.000,03" in d["mensagem"]
+    assert len(client_admin.get(url).json()["espelhos"]) == 1                    # nada foi gerado por cima
+    visto = client_admin.post(f"{url}/previa", json=corpo).json()["conferido"]
+    assert client_admin.post(url, json={**corpo, "conferido": visto}).status_code == 201
 
 
 def test_valor_invalido_e_obra_inexistente(client_admin, ambiente_api):
@@ -262,6 +403,9 @@ def test_competencia_anterior_a_da_ultima_medicao_so_avisa(client_admin, ambient
     assert r.json()["avisos"] == ["Competência 07/2026 é anterior à da última medição (nº 5, 08/2026): confira"]
     r = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json={**corpo, "numero": 6, "competencia": "2026-09"})
     assert r.status_code == 200 and r.json()["avisos"] == []
+    # a medicao de numero menor, com a seguinte ja' registrada, esta' em ordem
+    r = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json={**corpo, "numero": 4, "competencia": "2026-07"})
+    assert r.status_code == 200 and r.json()["avisos"] == []
     # gerar de novo a propria medicao com outra competencia nao se compara consigo mesma
     r = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json={**corpo, "competencia": "2026-07"})
     assert r.status_code == 200 and r.json()["avisos"] == ["Medição 5 de execução já tem espelho: será gerada uma versão nova"]
@@ -424,7 +568,8 @@ def test_api_registro_por_fora_abre_as_notas_sem_mandar_email(client_admin, ambi
     r = client_admin.post(f"/api/espelhos/{eid}/envio-externo",
                           json={"enviado_em": "2026-10-20", "observacao": "pelo Outlook"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"espelho_id": eid, "enviado_em": "2026-10-20"}
+    assert r.json() == {"espelho_id": eid, "enviado_em": "2026-10-20", "envio_auditoria_id": r.json()["envio_auditoria_id"],
+                        "desfaz": True}
     assert falso.enviados == [] and _estado(eid) == ({"envio_id": None, "envio_reservado_em": None}, 0)
     d = client_admin.get(f"/api/espelhos/{eid}").json()
     assert d["envio"] is None and d["medicoes"][0]["estado"] == "espelho_enviado"
@@ -490,6 +635,42 @@ def test_dois_registros_por_fora_simultaneos_dao_um_200_e_um_409(client_admin, a
         c.close()
 
 
+def test_medicao_com_o_espelho_saindo_nao_se_cancela(client_admin, ambiente_api, monkeypatch):
+    """O cancelamento pedido com o e-mail ao faturamento saindo e' recusado; so' o envio vale."""
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    c = db.get_conn()
+    mid = c.execute("SELECT medicao_id FROM espelho_medicoes WHERE espelho_id=?", (eid,)).fetchone()[0]
+    c.close()
+    respostas = []
+
+    def outra_pessoa():
+        t = threading.Thread(target=lambda: respostas.append(
+            client_admin.post(f"/api/medicoes/{mid}/estado", json={"estado": "cancelada"})))
+        t.start(); t.join()
+    falso = CorreioFalso(no_meio=outra_pessoa)
+    monkeypatch.setattr(correio, "cliente", falso)
+    assert client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo).status_code == 200
+    assert respostas[0].status_code == 422 and "O e-mail com o espelho desta medição está saindo" in respostas[0].json()["detail"]
+    assert client_admin.get(f"/api/medicoes/{mid}").json()["estado"] == "espelho_enviado"
+
+
+def test_medicao_cancelada_entre_a_leitura_e_a_reserva_nao_leva_o_espelho(client_admin, ambiente_api, monkeypatch):
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    reservar = espelhos.envio_reserva.reservar
+
+    def cancela_antes(conn, *a):
+        conn.execute("UPDATE medicoes SET estado='cancelada' WHERE id IN "
+                     "(SELECT medicao_id FROM espelho_medicoes WHERE espelho_id=?)", (eid,))
+        conn.commit()
+        return reservar(conn, *a)
+    monkeypatch.setattr(espelhos.envio_reserva, "reservar", cancela_antes)
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo)
+    assert r.status_code == 422 and "está cancelada" in r.json()["detail"], r.text
+    assert falso.enviados == [] and _estado(eid) == ({"envio_id": None, "envio_reservado_em": None}, 0)
+
+
 @pytest.mark.parametrize("espera", [0.3, 0.0], ids=["graph-lento", "instantaneo"])
 def test_registro_por_fora_e_envio_pelo_sistema_simultaneos_so_um_vence(client_admin, ambiente_api, monkeypatch, espera):
     """Os dois atos na mesma largada: ou o e-mail sai e o registro por fora e' recusado, ou o registro entra e o
@@ -539,8 +720,8 @@ def test_api_envio_pelo_sistema_depois_do_registro_por_fora_pede_a_confirmacao_d
 
 def _fora_e_medicao(cl, cid, numero=40):
     eid, corpo = _pronto(cl, cid, numero)
-    assert cl.post(f"/api/espelhos/{eid}/envio-externo",
-                   json={"enviado_em": "2026-10-20", "observacao": "pelo Outlook"}).status_code == 200
+    r = cl.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-20", "observacao": "pelo Outlook"})
+    assert r.status_code == 200 and r.json()["desfaz"] is True, r.text
     return eid, cl.get(f"/api/espelhos/{eid}").json()["medicoes"][0]["id"], corpo
 
 
@@ -565,6 +746,23 @@ def test_desfazer_o_envio_por_fora_do_espelho_volta_ao_espelho_gerado(client_adm
     assert json.loads(depois)["medicoes_voltaram"] == [mid]
     # o envio volta a poder ser registrado (ou mandado pelo sistema)
     assert client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-21"}).status_code == 200
+
+
+def test_desfazer_do_espelho_recebe_o_id_do_registro_e_nao_desfaz_o_que_outra_pessoa_fez_no_meio(client_admin, ambiente_api):
+    # o Desfazer chegou ao servidor e a resposta se perdeu; outra pessoa registra o envio certo; a tela tenta de novo
+    eid, _ = _pronto(client_admin, ambiente_api)
+    registrar = lambda dia: client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": dia}).json()["envio_auditoria_id"]
+    desfazer = lambda ev: client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer", json={"envio_auditoria_id": ev})
+    errado = registrar("2026-10-20")
+    assert desfazer(errado).status_code == 200
+    r = desfazer(errado)
+    assert r.status_code == 409 and "já foi desfeito" in r.json()["detail"]
+    certo = registrar("2026-10-21")
+    assert certo > errado
+    r = desfazer(errado)
+    assert r.status_code == 409 and "Outro envio por fora deste espelho" in r.json()["detail"]
+    assert _externo(eid)[0][0] == "2026-10-21"
+    assert desfazer(certo).status_code == 200 and _externo(eid)[0][0] is None
 
 
 def test_dois_desfazer_do_envio_do_espelho_simultaneos_dao_um_200_e_um_409(client_admin, ambiente_api):
@@ -650,3 +848,85 @@ def test_api_anexo_fora_na_medicao_do_escape(client_admin, ambiente_api):
     r = client_admin.post(f"/api/medicoes/{mid}/anexos-fora", data={"tipo": "oficio"},
                           files={"arquivo": ("x.pdf", pdf, "application/pdf")})
     assert r.status_code == 422 and "carta ou a planilha" in r.json()["detail"]
+
+
+# --- o e-mail que saiu com a marca final por gravar, e o que ficou sem confirmacao --------------------------------
+
+@pytest.mark.parametrize("reenvio", [False, True])
+def test_espelho_que_saiu_sem_a_marca_final_conclui_o_registro(client_admin, ambiente_api, monkeypatch, reenvio):
+    """Tambem no reenvio confirmado, em que o registro por fora nao cabe (a versao ja' tem um envio)."""
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    if reenvio:
+        assert client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo).status_code == 200
+        c = db.get_conn()
+        c.execute("UPDATE envios SET enviado_em=datetime(enviado_em,'-1 day')"); c.commit(); c.close()
+        corpo = {**corpo, "reenviar": True}
+    marca_final_falha(monkeypatch)
+    assert client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo).status_code == 500
+    reserva = client_admin.get(f"/api/espelhos/{eid}").json()["reserva"]      # o que o aviso do passo mostra
+    assert (reserva["tabela"], reserva["id"]) == ("espelhos", eid) and reserva["ja_saiu"].startswith("Este e-mail já saiu")
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "reenviar": True})
+    assert r.status_code == 409 and r.json()["detail"]["ja_saiu"] is True
+    if not reenvio:
+        r = client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-20"})
+        assert r.status_code == 422 and "conclua o registro do envio" in r.json()["detail"]
+    concluir_o_registro(client_admin, "espelhos", eid)
+    assert client_admin.get(f"/api/espelhos/{eid}").json()["reserva"] is None
+    assert client_admin.get(f"/api/espelhos/{eid}").json()["medicoes"][0]["estado"] == "espelho_enviado"
+    assert len(falso.enviados) == (2 if reenvio else 1)
+
+
+def test_cancelar_com_o_envio_do_espelho_retido_diz_a_saida_certa(client_admin, ambiente_api, monkeypatch):
+    """O e-mail que o sistema sabe que saiu se conclui: liberado, sairia de novo. O que ele nao sabe se saiu, a pessoa
+    confere nos Enviados de quem o iniciou."""
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    mid = client_admin.get(f"/api/espelhos/{eid}").json()["medicoes"][0]["id"]
+    c = db.get_conn()
+    c.execute("UPDATE espelhos SET envio_reservado_em=datetime('now','-20 minutes'), envio_reservado_por=1 WHERE id=?", (eid,)); c.commit()
+    r = client_admin.post(f"/api/medicoes/{mid}/estado", json={"estado": "cancelada"})
+    assert r.status_code == 422 and r.json()["detail"].endswith(
+        "confira a caixa de Enviados de Admin no Outlook: se o e-mail NÃO saiu, libere o envio; se saiu, registre o envio externo."), r.text
+    c.execute("UPDATE espelhos SET envio_reservado_em=NULL WHERE id=?", (eid,)); c.commit(); c.close()
+    monkeypatch.setattr(correio, "cliente", CorreioFalso())
+    marca_final_falha(monkeypatch)
+    assert client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo).status_code == 500
+    r = client_admin.post(f"/api/medicoes/{mid}/estado", json={"estado": "cancelada"})
+    assert r.status_code == 422 and "o espelho desta medição não foi concluído. Este e-mail já saiu em" in r.json()["detail"], r.text
+    assert r.json()["detail"].endswith("conclua o registro do envio.") and "libere" not in r.json()["detail"]
+
+
+def test_registro_por_fora_encerra_o_espelho_sem_confirmacao_e_nao_se_desfaz(client_admin, ambiente_api):
+    eid, _ = _pronto(client_admin, ambiente_api)
+    c = db.get_conn()
+    c.execute("UPDATE espelhos SET envio_reservado_em=datetime('now','-20 minutes'), envio_reservado_por=1 WHERE id=?", (eid,))
+    c.commit(); c.close()
+    r = client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-20"})
+    assert r.status_code == 200 and r.json()["desfaz"] is False         # a tela nao oferece o Desfazer
+    assert _estado(eid) == ({"envio_id": None, "envio_reservado_em": None}, 0)
+    r = client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer")
+    assert r.status_code == 409 and "encerrou o envio retido" in r.json()["detail"]
+
+
+def test_reenvio_sem_confirmacao_se_encerra_e_o_primeiro_envio_pede_o_registro_externo(client_admin, ambiente_api, monkeypatch):
+    """A versao que ja' tem um envio nao aceita o registro por fora: a mensagem manda encerrar."""
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    falso = CorreioFalso(falha=correio.EnvioIncerto(None, "x", []))
+    monkeypatch.setattr(correio, "cliente", falso)
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo)
+    assert r.status_code == 500 and "se saiu, registre o envio externo" in r.json()["detail"]
+    assert client_admin.get(f"/api/espelhos/{eid}").json()["reserva"]["saida"] == "por_fora"
+    r = client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-20"})
+    assert r.status_code == 422 and re.match(CEDO_PARA_REGISTRAR, r.json()["detail"]), r.text
+    c = db.get_conn()
+    c.execute("UPDATE espelhos SET envio_reservado_em=NULL, envio_reservado_por=NULL"); c.commit(); c.close()
+    falso.falha = None
+    assert client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo).status_code == 200
+    falso.falha = correio.EnvioIncerto(None, "x", [])
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "reenviar": True})
+    assert r.status_code == 500 and "se saiu, encerre o envio" in r.json()["detail"]
+    assert client_admin.get(f"/api/espelhos/{eid}").json()["reserva"]["saida"] == "encerrar"
+    encerrar_o_envio(client_admin, "espelhos", eid)
+    d = client_admin.get(f"/api/espelhos/{eid}").json()
+    assert d["reserva"] is None and d["envio"] is not None and d["medicoes"][0]["estado"] == "espelho_enviado"

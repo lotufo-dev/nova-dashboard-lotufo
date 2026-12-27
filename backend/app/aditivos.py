@@ -17,7 +17,7 @@ Regras:
 import datetime
 import sqlite3
 
-from app import auditoria, contratos, db
+from app import auditoria, contratos, correcao_aditivo, db
 from app.dinheiro import format_brl
 
 TIPOS = ("prazo", "valor", "escopo", "misto")
@@ -39,8 +39,20 @@ def _validar(dados: dict) -> None:
         raise ValueError("Aditivo de valor não altera datas (use 'misto')")
 
 
+def _o_que_foi_corrigido(a: dict) -> str | None:
+    """O que outro aditivo corrigiu neste: "inteiro", "valor", "prazo" ou "valor_e_prazo"; None quando nada."""
+    if not a["corrigido"]:
+        return None
+    if a["corrigido"] == a["trazia"]:
+        return "inteiro"
+    partes = ["valor"] * (correcao_aditivo.VALOR in a["corrigido"])
+    return "_e_".join(partes + ["prazo"] * (len(a["corrigido"]) > len(partes)))
+
+
 def listar(conn: sqlite3.Connection, contrato_id: int) -> list[dict]:
-    return [dict(r) for r in conn.execute(
+    """Os aditivos como foram gravados. `corrigido` diz o que ja' nao conta, pela mesma conta do valor vigente."""
+    corrigido = {a["id"]: _o_que_foi_corrigido(a) for a in contratos.aditivos_que_valem(conn, contrato_id)}
+    return [{**dict(r), "corrigido": corrigido.get(r["id"])} for r in conn.execute(
         "SELECT * FROM aditivos WHERE contrato_id=? ORDER BY status DESC, COALESCE(data_assinatura, '9999'), id",
         (contrato_id,))]
 
