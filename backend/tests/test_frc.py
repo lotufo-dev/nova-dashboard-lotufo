@@ -17,7 +17,8 @@ import pytest
 from app import arquivos, cadastro_aplicar, cadastro_arquivos, espelho, espelhos, frc, leitura_pdf, medicoes, notas, notas_envio, protocolo
 from tests import ficticios
 from tests.conftest import CADASTRO_EXEMPLO, _pdf_com_texto
-from tests.test_notas import CNPJ_BETA, CNPJ_PROPRIA, _fixture, _texto, conn, usuario  # noqa: F401  (fixtures)
+from tests.test_notas import (CNPJ_BETA, CNPJ_PROPRIA, _fixture, _texto, conn, integra, par_integra,  # noqa: F401  (fixtures)
+                              usuario)
 
 # Gera PDF com a fonte da lista de candidatas de app/carta.py (Liberation Sans no Linux da CI).
 pytestmark = pytest.mark.pdf
@@ -1308,6 +1309,29 @@ def test_impressao_da_nota_cancelada_tira_todas_as_vias_e_trava_a_assinada(conn,
     with pytest.raises(ValueError, match="está cancelada"):         # outra via da cancelada nao a traz de volta
         _texto(_texto_da(beta))
         notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outra via"), "outra via.pdf")
+
+
+def test_cancelada_solta_na_area_do_par_tira_a_nota_da_metade_em_que_ela_esta(conn, usuario, par_integra, _texto):  # noqa: F811
+    """O espelho do reajuste mudou de valor depois da nota da consorciada: a impressao cancelada, solta na area unica da
+    medicao e do reajuste, cai na execucao, e a nota sai do envio do reajuste do mesmo jeito."""
+    exe, reaj = par_integra[:2]
+
+    def saida_do_reajuste(valor):
+        esp = notas._espelho_vigente(conn, exe)
+        beta = next(s for s in esp["saidas"] if s["emissor"] == "beta")
+        outras = [s for s in esp["saidas"] if s["chave"] != "reajuste-beta"]
+        conn.execute("UPDATE espelhos SET saidas=? WHERE id=?", (json.dumps([
+            *outras, {**beta, "chave": "reajuste-beta", "natureza": "reajuste", "municipio": "Várzea Grande", "valor": valor}]), esp["id"]))
+        conn.commit()
+    saida_do_reajuste(777_777)
+    nota = ("beta", 20260000300, "Várzea Grande", 777_777, 1_000, 1_000, 1_000)
+    _texto(_danfse(nota))
+    assert notas.anexar_no_par(conn, usuario, exe, _pdf_com_texto("boa"), "300.pdf")["medicao_id"] == reaj
+    assert [d["nome"] for d in protocolo._docs_nota(conn, [reaj])] == ["300.pdf"]
+    saida_do_reajuste(888_888)
+    _texto(_cancelada(nota))
+    assert notas.anexar_no_par(conn, usuario, exe, _pdf_com_texto("cancelada"), "300 cancelada.pdf")["medicao_id"] == exe
+    assert protocolo._docs_nota(conn, [reaj]) == []
 
 
 def test_impressao_da_nota_propria_cancelada_nao_vira_nota(conn, usuario, consorcio14, _texto):  # noqa: F811

@@ -278,10 +278,12 @@ def vias_da_nota(conn, medicao_id: int, cnpj: str | None, numero) -> set[int]:
 
 
 def _canceladas_no_pdf(conn, medicao_id: int) -> set[int]:
-    """Todas as vias das notas que alguma impressao da medicao mostra cancelada. E' como se sabe do cancelamento da nota
-    da consorciada, que nao esta' no RM."""
+    """As vias, nesta medicao, das notas que alguma impressao mostra cancelada, em qualquer medicao em que ela tenha caido
+    (a solta na errada, ou na outra metade do par, tambem vale). E' como se sabe do cancelamento da nota da consorciada,
+    que nao esta' no RM."""
     out: set[int] = set()
-    for r in conn.execute("SELECT leitura FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs' "
+    for r in conn.execute("SELECT leitura FROM medicao_documentos WHERE tipo_doc='nfs' AND LTRIM(TRIM(numero_nf),'0') IN "
+                          "(SELECT LTRIM(TRIM(numero_nf),'0') FROM medicao_documentos WHERE medicao_id=? AND tipo_doc IN ('nf','nfs')) "
                           "AND json_extract(leitura,'$.cancelada')=1", (medicao_id,)).fetchall():
         lida = json.loads(r["leitura"])
         out |= vias_da_nota(conn, medicao_id, lida["prestador_cnpj"], lida["numero"])

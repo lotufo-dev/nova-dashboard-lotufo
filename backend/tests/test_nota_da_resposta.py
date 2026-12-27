@@ -924,6 +924,43 @@ def test_obra_propria_nota_arrastada_pela_pessoa_continua_no_envio(conn, propria
     assert sorted(_anexos_da_propria(conn, cid, mid)) == ["NF 3106.pdf", "NF 555.pdf"]
 
 
+def _cancelada_no_portal(texto: str) -> str:
+    assert texto.count("NFS-e gerada") == 1
+    return texto.replace("NFS-e gerada", "NFS-e Cancelada por Substituição")
+
+
+@pytest.mark.parametrize("como", ["solta", "pela-resposta"])
+def test_impressao_cancelada_que_chega_noutra_medicao_tira_a_nota_do_envio_de_onde_ela_esta(  # noqa: F811
+        conn, propria, usuario, sim, _texto, como):  # noqa: F811
+    """A tela diz que a nota cancelada nao vai ao orgao: vale tambem quando a impressao cai na medicao seguinte, que ainda
+    espera nota. Nada muda na que a recebeu, que continua esperando a dela."""
+    cid, mid = propria
+    boa = _fixture("3106-mt402-danfse.txt").replace("Cuiabá", "Rondonópolis")
+    _texto(boa)
+    nota_id = notas.anexar_pdf(conn, U, mid, PDF + b"%boa", "NF 3106.pdf")["nota_id"]
+    assert _anexos_da_propria(conn, cid, mid) == ["NF 3106.pdf"]
+    eid = espelhos.gerar(conn, usuario, cid, 28, "2026-09", {"medicao": 50000003})
+    seguinte = conn.execute("SELECT medicao_id FROM espelho_medicoes WHERE espelho_id=?", (eid,)).fetchone()[0]
+    medicoes.marcar_espelho_enviado(conn, 1, seguinte)
+    _texto(_cancelada_no_portal(boa))
+    if como == "solta":
+        r = notas.anexar_no_par(conn, U, seguinte, PDF + b"%resposta", "NF 3106 cancelada.pdf")
+        assert (r["medicao_id"], r["leitura"]["cancelada"], r["nota_id"]) == (seguinte, True, None)
+    else:
+        _envio_do_espelho(conn, seguinte)
+        _resposta(sim, anexos=("NF 3106 cancelada.pdf",))
+        respostas_orgao.ler(conn, U)
+        assert [n["motivo"] for n in respostas_orgao.da_medicao(conn, seguinte)[0]["notas"]] == [respostas_orgao.CANCELADA]
+    assert _anexos_da_propria(conn, cid, mid) == []
+    assert (notas.faltam(conn, seguinte), _estado(conn, seguinte)) == (1, "espelho_enviado")
+    # a nota continua ligada ate' o RM registrar o cancelamento, e a mesma nota de outra empresa nao e' esta
+    assert [n["id"] for n in notas._alocadas(conn, mid)] == [nota_id]
+    conn.execute("UPDATE medicao_documentos SET leitura=json_set(leitura, '$.prestador_cnpj', ?) WHERE medicao_id=? "
+                 "AND nome='NF 3106 cancelada.pdf'", (ficticios.ORGAO_C, seguinte))
+    conn.commit()
+    assert _anexos_da_propria(conn, cid, mid) == ["NF 3106.pdf"]
+
+
 def test_consorcio_nota_de_emissor_fora_do_cadastro_continua_anexada(conn, integra, _texto, sim):
     """Obra de consorcio (docs/adr/0017): enquanto falta nota esperada, a de CNPJ que o cadastro nao liga a' empresa pode
     ser a que falta, e continua na medicao."""
