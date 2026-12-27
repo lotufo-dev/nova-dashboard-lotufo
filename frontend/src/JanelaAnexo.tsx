@@ -185,7 +185,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
 
   const porSalvar = fila.filter(x => x.estado === "confira" || x.estado === "digite" || (!aberta && naoVista(x))).length;
   useEffect(() => { aoMudarPendentes?.(porSalvar); }, [porSalvar, aoMudarPendentes]);
-  useRascunho(porSalvar > 0);
+  useRascunho(porSalvar > 0, "pagina");
   const naFila = aberta ? 0 : fila.filter(volta).length;
   useEffect(() => { aoFicarNaFila?.(naFila); }, [naFila, aoFicarNaFila]);
 

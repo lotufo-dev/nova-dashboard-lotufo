@@ -151,6 +151,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [alvoReenvio, setAlvoReenvio] = useState<Medicao[]>([]);
   // o passo aberto no lugar do da vez (clique na aba ou ancora); null = o da vez
   const [vendo, setVendo] = useState<number | null>(null);
+  const passoNaTela = useRef<number | null>(null);       // o passo aberto, seja o da vez ou o escolhido
   const [focarBoletim, setFocarBoletim] = useState(false);
   const [avisosAbertos, setAvisosAbertos] = useState(false);
   const [tempoAberto, setTempoAberto] = useState(false);
@@ -256,7 +257,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   useEffect(() => {
     const n = /^passo-([1-6])$/.exec(secao);
     const alvo = n ? Number(n[1]) : SECAO_PASSO[secao];
-    if (alvo && confirmarSaida()) setVendo(alvo);
+    if (alvo && (alvo === passoNaTela.current || confirmarSaida())) setVendo(alvo);
     setFocarBoletim(secao === "boletim");
   }, [secao, medicaoId, abertura]);
 
@@ -523,6 +524,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const abrivel = (n: number) => sit(n) !== "futuro" || (n === 5 && !!pronta)
     || (n === 3 && atual === 2 && podeEditar && !espelhoEspera);
   const aberta = vendo !== null && passos.includes(vendo) && abrivel(vendo) ? vendo : passoInicial(atual, !!m.nota_emitida_em, passos);
+  passoNaTela.current = aberta;
   const metades = par?.metades.length === 2 ? par.metades : [];
   const medicaoDa = (id: number) => medicoes.find(x => x.id === id);
   // #208: o misto que ficou vigente para outra medicao (superado para esta) nao e' o espelho desta

@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ApiErro, apiForm } from "./api";
 import JanelaAnexo, { type AnexarRef, type Salvo } from "./JanelaAnexo";
 import { haRascunho } from "./rascunho";
+import { ir, useRota } from "./rota";
 import type { EmpresaDoc } from "./documentosTela";
 
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), apiForm: vi.fn() }));
@@ -98,6 +99,33 @@ it("a fila por salvar: fechar a janela não pergunta, porque ela reabre com tudo
   expect(document.querySelector("dialog")).toBeNull();
   expect(haRascunho()).toBe(true);
   confirmar.mockRestore();
+});
+
+it("a fila por salvar segue nas outras abas da mesma página: trocar de aba não pergunta; outra página ou outra obra, sim", async () => {
+  vi.mocked(apiForm).mockResolvedValueOnce({ ok: true, leitura: LIDA });
+  const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+  function Tela() { useRota(); return <Teste />; }
+  const voltarPara = (caminho: string) => { window.history.pushState(null, "", caminho); window.dispatchEvent(new PopStateEvent("popstate")); };
+  window.history.replaceState(null, "", "/documentos");
+  render(<Tela />);
+  anexar(pdf("cndt.pdf"));
+  await within(await within(janela()).findByRole("article", { name: "cndt.pdf" })).findByText("Confira");
+  fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
+  act(() => { ir({ tela: "documentos", pagina: "regularidade" }); });
+  act(() => voltarPara("/documentos"));
+  expect([confirmar.mock.calls.length, window.location.pathname]).toEqual([0, "/documentos"]);
+  act(() => { ir({ tela: "obras" }); });
+  act(() => voltarPara("/obras"));
+  expect([confirmar.mock.calls.length, window.location.pathname]).toEqual([2, "/documentos"]);
+  confirmar.mockReturnValue(true);
+  act(() => { ir({ tela: "obra", id: 5, aba: "medicoes" }); });
+  confirmar.mockClear().mockReturnValue(false);
+  act(() => { ir({ tela: "obra", id: 5, aba: "contrato" }); });
+  expect([confirmar.mock.calls.length, window.location.pathname]).toEqual([0, "/obras/5/contrato"]);
+  act(() => { ir({ tela: "obra", id: 6, aba: "contrato" }); });
+  expect([confirmar.mock.calls.length, window.location.pathname]).toEqual([1, "/obras/5/contrato"]);
+  confirmar.mockRestore();
+  window.history.replaceState(null, "", "/");
 });
 
 it("Corrigir: o lido vira campos, selo Correção manual; Salvar manda corrigido=1 e marca informada manualmente", async () => {

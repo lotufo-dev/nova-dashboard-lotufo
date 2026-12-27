@@ -6,8 +6,9 @@ import { useEffect, useRef, useState } from "react";
 // escolhido, ela so' sabe pelo `useRascunho`. O e-mail (`guardarRascunho`) fica na memoria da pagina e volta como estava: por ele so'
 // se pergunta antes de recarregar.
 
-/** `janela`: digitado na janela aberta. `recarga`: o arquivo que sobe segue no servidor para quem sai da tela, e so' o recarregar o corta. */
-type Marca = "tela" | "janela" | "recarga";
+/** `janela`: digitado na janela aberta. `pagina`: segue na tela entre as abas da mesma pagina (a fila de certidoes). `recarga`: o arquivo
+ *  que sobe segue no servidor para quem sai da tela, e so' o recarregar o corta. */
+type Marca = "tela" | "janela" | "pagina" | "recarga";
 const sujos = new Map<symbol, Marca>();
 const guardados = new Map<string, unknown>();
 
@@ -16,14 +17,16 @@ export const AVISO_JANELA = "Fechar esta janela e perder o que foi preenchido?";
 
 const marcado = (...de: Marca[]) => [...sujos.values()].some(m => de.includes(m));
 
-/** `comJanela`: tambem o digitado na janela aberta. O `ir` nao o conta: com ela por cima, quem navega e' o ato dela, ja' feito. */
-export function haRascunho(comJanela = false): boolean {
-  return comJanela ? marcado("tela", "janela") : marcado("tela");
+/** `janela`: tambem o digitado na janela aberta. O `ir` nao o conta: com ela por cima, quem navega e' o ato dela, ja' feito.
+ *  `mesmaPagina`: so' a aba muda, e o que e' da pagina inteira fica. */
+type Saida = { janela?: boolean; mesmaPagina?: boolean };
+export function haRascunho({ janela, mesmaPagina }: Saida = {}): boolean {
+  return marcado("tela", ...(janela ? ["janela" as const] : []), ...(mesmaPagina ? [] : ["pagina" as const]));
 }
 
 /** Pergunta antes de sair da tela (ou do passo da medicao); sem rascunho, deixa passar sem perguntar. */
-export function confirmarSaida(comJanela = false): boolean {
-  return !haRascunho(comJanela) || window.confirm(AVISO_RASCUNHO);
+export function confirmarSaida(saida: Saida = {}): boolean {
+  return !haRascunho(saida) || window.confirm(AVISO_RASCUNHO);
 }
 
 /** O mesmo para o que termina recarregando a pagina (Sair, entrar com outra conta): os guardados tambem se perdem. */

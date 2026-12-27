@@ -595,9 +595,9 @@ describe("enviar arquivo", () => {
     expect(recarregarPergunta()).toBe(false);
     escolher("Planilha 13.xlsx");
     fireEvent.click(botao());
-    expect([recarregarPergunta(), haRascunho(true)]).toEqual([true, false]);
+    expect([recarregarPergunta(), haRascunho({ janela: true })]).toEqual([true, false]);
     rerender(<Tela><p>Outra página</p></Tela>);
-    expect([recarregarPergunta(), haRascunho(true)]).toEqual([true, false]);
+    expect([recarregarPergunta(), haRascunho({ janela: true })]).toEqual([true, false]);
     await Subida.todas[0].responde(200, { versao: 2 });
     expect(recarregarPergunta()).toBe(false);
   });
