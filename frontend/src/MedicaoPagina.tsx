@@ -22,7 +22,7 @@ import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDes
          JanelaLiberarEnvio, JanelaReajusteAtrasado, JanelaRecebimento, JanelaSemAOutra } from "./MedicaoJanelas";
 import { itensMaisAcoes } from "./medicaoMaisAcoes";
 import type { Usuario } from "./Login";
-import { descontaNaNota, DA_PLANILHA, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
+import { aprovadoDe, descontaNaNota, DA_PLANILHA, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
          type EspelhoResumo, type Evento, type MedicaoBase, type ParDaMedicao } from "./medicao";
 import type { Agir } from "./MedicaoAtos";
 import { recusaNaTela } from "./naVista";
@@ -326,30 +326,38 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // Toda acao recarrega a pagina inteira (a medicao, a fila, os protocolos e os envios): o estado de um passo muda o
   // que falta nos outros. Devolve se a GRAVACAO foi aceita. A confirmacao vai na mensagem flutuante; a recusa, perto de
   // onde se agiu (na janela aberta, ou no alto).
+  const lerTudo = () => { setAtos(n => n + 1); return [carregar(), protocolos.carregar(), envios.carregar()] as const; };
+  const tirarRecusa = () => mostrar({ titulo: "", chave: "recusa", sai: true });       // um ato deu certo: a de antes ja' nao vale
   const recarregar = () => {
+    tirarRecusa();
     // o ato ja' entrou: se a releitura cai, o aviso do alto diz que o passo na tela e' o de antes
     const g = geracao.current;
     const releu = (falhou: boolean) => { if (g === geracao.current) setNaoRecarregou(falhou); };
-    void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
-    return carregar().then(() => releu(false), () => releu(true));       // quem chama pode esperar a medicao relida (a recusa do Espelho)
+    void lerTudo()[0].then(() => releu(false), () => releu(true));
   };
   /** A recusa do servidor, que quem agiu ja' mostra perto do botao. Pode ser porque outra pessoa agiu antes: a pagina passa a
    *  mostrar a medicao de agora. Se a releitura tira da tela o lugar da frase (o passo andou, a janela ou a caixa deixou de
-   *  existir), ela vai para a mensagem flutuante, que fica ate' a pessoa fechar. */
-  const aoRecusar = (e: unknown) => {
+   *  existir), ela vai para a mensagem flutuante, que fica ate' a pessoa fechar. Quem clica de novo depois dela (repete o ato,
+   *  fecha a janela, vai a outro passo) ja' a leu, e a frase nao volta por cima do que deu certo em seguida. `titulo`: o
+   *  comeco da frase que vira o titulo da mensagem ("O espelho não foi gerado"). */
+  const aoRecusar = (e: unknown, titulo?: string) => {
     if (!(e instanceof ApiErro && [404, 409, 422].includes(e.status))) return;
     const frase = mensagemDeErro(e), g = geracao.current;
-    let levada = false;
-    const conferir = () => {
-      if (levada || g !== geracao.current || recusaNaTela(frase)) return;
-      levada = true;
-      mostrar({ titulo: comPontoFinal(frase), tom: "alerta", permanente: true, chave: "recusa" });
+    let encerrada = false;
+    const agiu = (ev: Event) => {
+      if (ev instanceof KeyboardEvent ? ev.key === "Escape" : (ev.target as Element | null)?.closest?.("button, a")) encerrar();
     };
-    setAtos(n => n + 1);
-    // de novo 1 s depois: a planilha/carta e as notas, lidas depois da medicao, tambem mudam o passo da vez. Dai' em diante,
-    // quem tira a frase da tela e' a pessoa
-    void Promise.allSettled([carregar(), protocolos.carregar(), envios.carregar()])
-      .then(() => { setTimeout(conferir); setTimeout(conferir, 1000); });
+    const encerrar = () => { encerrada = true; for (const ev of ["click", "keydown"]) document.removeEventListener(ev, agiu, true); };
+    for (const ev of ["click", "keydown"]) document.addEventListener(ev, agiu, true);
+    const conferir = () => {
+      if (encerrada || g !== geracao.current || recusaNaTela(frase)) return;
+      encerrar();
+      mostrar({ titulo: titulo ? `${titulo}.` : comPontoFinal(frase), texto: titulo && maiuscula(frase.replace(`${titulo}: `, "")),
+        tom: "alerta", permanente: true, chave: "recusa" });
+    };
+    // de novo 1 s depois: a planilha/carta e as notas, lidas depois da medicao, tambem mudam o passo da vez
+    void Promise.allSettled(lerTudo())
+      .then(() => { setTimeout(conferir); setTimeout(() => { conferir(); encerrar(); }, 1000); });
   };
   // o registro desta medicao desfeito pela mensagem do canto; o de outra nao mexe no que se preenche aqui
   useAoDesfazerDeFora(id => { if (id !== null && idsDaPagina.includes(id)) { setDesfeitos(n => n + 1); recarregar(); } });
@@ -359,6 +367,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     try {
       const resposta = await fn();
       gravou = true;
+      tirarRecusa();
       setAtos(n => n + 1);
       if (mensagemFeito) mostrar({ titulo: typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito, comemorar: opcoes?.comemorar });
       await carregar();
@@ -545,10 +554,13 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   });
 
   // ---------------------------------------------------------------- passos
-  // #514: o total do espelho se confere com o aprovado (o boletim) de cada medicao dele; sem aprovado, com o pedido
-  const referencias: Record<number, Referencia | null> = Object.fromEntries(medicoes.map(x => [x.id,
-    x.valor_atestado_centavos !== null ? { valor: x.valor_atestado_centavos, fonte: "aprovado" as const }
-      : x.valor_protocolado_centavos !== null ? { valor: x.valor_protocolado_centavos, fonte: "pedido" as const } : null]));
+  // #514: o total do espelho se confere com o aprovado (o boletim) de cada medicao dele; sem aprovado, com o pedido. O
+  // reajuste de pedido negativo nao tem boletim: confere sempre com o pedido
+  const referencias: Record<number, Referencia | null> = Object.fromEntries(medicoes.map(x => {
+    const doBoletim = descontaNaNota(x) ? null : aprovadoDe(x);
+    return [x.id, doBoletim !== null ? { valor: doBoletim, fonte: "aprovado" as const }
+      : x.valor_protocolado_centavos !== null ? { valor: x.valor_protocolado_centavos, fonte: "pedido" as const } : null];
+  }));
   const nomeAtual = atual >= 1 && atual <= 6 ? PASSOS[atual - 1] : null;
   const irAtual = () => setVendo(null);
   const feitoDe = (n: number) => sit(n) === "feito" && atual !== 0;
@@ -573,7 +585,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const passoEspelhos = <>
     {/* sem isto, nada dizia por que o reajuste nao tem "Registrar boletim" na obra sem o passo da Analise */}
     {podeEditar && !espVigente && grupo.some(descontaNaNota) && <SemBoletimPorDesconto />}
-    <PassoEspelhos contratoId={contratoId} podeEditar={podeEditar} aoMudar={recarregar}
+    <PassoEspelhos contratoId={contratoId} podeEditar={podeEditar} aoMudar={recarregar} aoRecusar={aoRecusar} aoReler={() => { lerTudo()[0].catch(() => {}); }}
       medicao={{ id: m.id, tipo: m.tipo, estado: m.estado, espelhoFora: m.espelho_fora ?? null }}
       alcanceFora={grupo.filter(x => x.estado === "boletim_recebido").map(x => tituloMedicao(x))}
       referencias={referencias} inicial={{ numero: m.numero, competencia: m.competencia }}
@@ -697,16 +709,20 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     );
   }
   // Solicitado e Aprovado da pagina (somados no par; a dica diz quanto e' de cada metade) e a diferenca entre eles
-  const aprovados = grupo.map(x => x.valor_atestado_centavos).filter((v): v is number => v !== null);
+  const aprovados = grupo.map(aprovadoDe).filter((v): v is number => v !== null);
   const aprovado = aprovados.length === grupo.length && aprovados.length > 0 ? aprovados.reduce((x, y) => x + y, 0) : null;
   const notaEnviada = grupo.some(x => x.protocolos.length > 0);
   const aceita = grupo.find(x => x.diferenca_aceita)?.diferenca_aceita ?? null;
   const diferenca = valor !== null && aprovado !== null && aprovado !== valor ? aprovado - valor : null;
-  const difRuim = diferenca !== null && valor !== null && valor !== 0 && Math.abs(diferenca / valor) > 0.005 && !notaEnviada;
+  // o que o reajuste desconta nao tem boletim nem aceite: a diferenca que pede acao e' a do aprovado gravado
+  const pedeAceite = grupo.some(x => x.valor_atestado_centavos !== null && x.valor_atestado_centavos !== x.valor_protocolado_centavos && !descontaNaNota(x));
+  const difRuim = pedeAceite && diferenca !== null && valor !== null && valor !== 0 && Math.abs(diferenca / valor) > 0.005 && !notaEnviada;
   const seloDif = diferenca === null ? null : aceita ? <Selo pequeno>aceita</Selo>
-    : comBoletim && diferenca < 0 ? <Selo tom={difRuim ? "ruim" : "neutro"} pequeno>não aceita</Selo> : null;
-  const dicaPar = (campo: "valor_protocolado_centavos" | "valor_atestado_centavos") => doPar && principal && reajuste
-    && principal[campo] !== null && reajuste[campo] !== null ? `${deProjeto ? "projeto" : "medição"} ${brl(principal[campo]!)} · reajuste ${brl(reajuste[campo]!)}` : null;
+    : comBoletim && pedeAceite && diferenca < 0 ? <Selo tom={difRuim ? "ruim" : "neutro"} pequeno>não aceita</Selo> : null;
+  const dicaPar = (valorDe: (x: Medicao) => number | null) => {
+    const [a, b] = doPar && principal && reajuste ? [valorDe(principal), valorDe(reajuste)] : [null, null];
+    return a !== null && b !== null ? `${deProjeto ? "projeto" : "medição"} ${brl(a)} · reajuste ${brl(b)}` : null;
+  };
   const moeda = (v: number | null, dica: string | null) => v === null ? <span className="k-vazio-valor">—</span>
     : dica ? <Dica texto={dica} posicao="baixo"><span className="k-moeda" tabIndex={0}>{brl(v)}</span></Dica> : <span className="k-moeda">{brl(v)}</span>;
   const setaFila = (v: Vizinha | null, lado: "esquerda" | "direita", rot: string) => (
@@ -731,11 +747,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         </div>
         <dl className="k-total">
           <div className="k-total__linha">
-            <dt className="k-total__rotulo">Solicitado</dt><dd className="k-total__valor">{moeda(valor, dicaPar("valor_protocolado_centavos"))}</dd>
+            <dt className="k-total__rotulo">Solicitado</dt><dd className="k-total__valor">{moeda(valor, dicaPar(x => x.valor_protocolado_centavos))}</dd>
             {doPar && <dd className="k-total__nota">{deProjeto ? "projeto" : "medição"} + reajuste</dd>}
           </div>
           <div className="k-total__linha">
-            <dt className="k-total__rotulo">Aprovado</dt><dd className="k-total__valor">{moeda(aprovado, dicaPar("valor_atestado_centavos"))}</dd>
+            <dt className="k-total__rotulo">Aprovado</dt><dd className="k-total__valor">{moeda(aprovado, dicaPar(aprovadoDe))}</dd>
             {diferenca !== null && valor !== null && (
               <dd className={`k-total__diferenca${difRuim ? " k-total__diferenca--ruim" : ""}`}>
                 ({brl(diferenca)} · {percentual(diferenca, valor)}){seloDif && <> {seloDif}</>}

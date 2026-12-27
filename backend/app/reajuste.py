@@ -588,7 +588,7 @@ def cobertura_das_competencias(conn, contrato_id: int, grupos: list[dict]):
 
 def _medido_da_medicao(m, faturado: int | None) -> int | None:
     """O ja' medido de uma medicao de reajuste: o faturado (NF alocada); sem ele, o aprovado; sem ele, o pedido."""
-    for v in (faturado, m["valor_atestado_centavos"], m["valor_protocolado_centavos"]):
+    for v in (faturado, m["aprovado"], m["valor_protocolado_centavos"]):
         if v is not None:
             return v
     return None
@@ -713,8 +713,10 @@ def _competencias_por_ciclo(conn, contrato_id: int) -> list[dict]:
     com_atesto = {r[0] for r in conn.execute("SELECT DISTINCT e.medicao_id FROM medicao_atestos e "
                                              "JOIN medicoes m ON m.id = e.medicao_id WHERE m.contrato_id=?",
                                              (contrato_id,))}
-    for m in conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND tipo='reajuste' "
-                          "AND estado NOT IN ('cancelada','desistida') ORDER BY numero, id", (contrato_id,)):
+    from app import medicoes        # import local: medicoes importa este modulo
+    # o valor e' o aprovado com o sinal (`SQL_APROVADO`); o passo e a origem da celula seguem o boletim gravado
+    for m in conn.execute(f"SELECT m.*, {medicoes.SQL_APROVADO} AS aprovado FROM medicoes m WHERE m.contrato_id=? AND m.tipo='reajuste' "
+                          "AND m.estado NOT IN ('cancelada','desistida') ORDER BY m.numero, m.id", (contrato_id,)):
         comp = m["competencia"]
         if m["data_base_mes"] or unica:
             candidatas = [m["data_base_mes"] or unica]
@@ -757,12 +759,12 @@ def _competencias_por_ciclo(conn, contrato_id: int) -> list[dict]:
                                        if v[2]["recebida_em"]), key=lambda r: r["numero"]),
                      medicoes=sorted(v[1] for v in ms),
                      pedido_centavos=_soma(v[2]["valor_protocolado_centavos"] for v in ms),
-                     aprovado_centavos=_soma(v[2]["valor_atestado_centavos"] for v in ms),
+                     aprovado_centavos=_soma(v[2]["aprovado"] for v in ms),
                      faturado_centavos=_soma(faturado.get(v[2]["id"]) for v in ms),
                      # issue #279: o ja' medido e ainda nao recebido, medicao a medicao (o aprovado quando houver,
                      # senao o pedido): pedida, aprovada ou faturada
                      medido_nao_recebido_centavos=_soma(
-                         v[2]["valor_atestado_centavos"] if v[2]["valor_atestado_centavos"] is not None
+                         v[2]["aprovado"] if v[2]["aprovado"] is not None
                          else v[2]["valor_protocolado_centavos"] for v in ms if _PEDIDA <= v[0] < _RECEBIDA),
                      # issue #275: as medicoes que entraram em cada soma, para a origem de cada celula da aba
                      medicoes_pedido=sorted(v[1] for v in ms if v[2]["valor_protocolado_centavos"] is not None),

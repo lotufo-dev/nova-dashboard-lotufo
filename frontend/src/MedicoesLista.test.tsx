@@ -129,6 +129,19 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     await waitFor(() => expect(texto(celulas(tabela, "Ponte Mu")[0])).toContain("Espelhos"));
   });
 
+  it("a obra não iniciada que já lançou a medição à mão abre a página dela; a prevista que a Nova medição continua segue para lá", async () => {
+    const [lotufo, ...resto] = LISTA.grupos;
+    responder({ grupos: [{ ...lotufo, linhas: [
+      linha(8, "Obra Lançada", 0, null, null, null, { competencia: "2026-11", prevista: { id: 81, medicao: "1ª medição", a_mao: true } }),
+      linha(9, "Obra Prevista", 0, null, null, null, { competencia: "2026-11", prevista: { id: 91, medicao: "2ª medição", a_mao: false } })] }, ...resto] });
+    const tabela = await abrir();
+    const lancada = linhaDa(tabela, "Obra Lançada"), prevista = linhaDa(tabela, "Obra Prevista");
+    expect(within(lancada).getByRole("link", { name: "Abrir a medição: Obra Lançada" }).getAttribute("href")).toBe("/obras/8/medicoes/81");
+    expect(texto(lancada)).toContain("1ª medição prevista");
+    expect(within(prevista).getByRole("link", { name: "Iniciar medição: Obra Prevista" }).getAttribute("href")).toBe("/obras/9/medicoes/nova?competencia=2026-11");
+    expect(texto(prevista)).toContain("sem medições");         // o nº que a Nova medicao vai usar pode ser outro
+  });
+
   it("abre com o título, as três vistas com a contagem na Fila, as colunas e os grupos por responsável", async () => {
     const tabela = await abrir();
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/lista");
@@ -346,6 +359,20 @@ describe("Medições: a janela Nova medição (#925)", () => {
     fireEvent.click(continuar);
     // a competencia que a lista mostra ("nov/26 não iniciada"), a mesma do "Iniciar medição" da Fila
     expect(window.location.pathname + window.location.search).toBe("/obras/1/medicoes/nova?competencia=2026-11");
+  });
+
+  it("a obra que já lançou à mão a medição do mês diz qual é, e Continuar abre a página dela", async () => {
+    const lancada = linhaMes(8, "Obra Lançada", { prevista: { id: 81, medicao: "1ª medição", a_mao: true } });
+    api.mockImplementation(async (url: string) => url === "/api/medicoes/lista" ? LISTA
+      : { ...MES, grupos: [{ ...MES.grupos[0], linhas: [lancada] }] });
+    await abrir();
+    fireEvent.click(screen.getByRole("button", { name: "Nova medição" }));
+    const janela = await screen.findByRole("dialog", { name: "Nova medição" });
+    const obra = await within(janela).findByRole("option", { name: /Obra Lançada/ });
+    expect(texto(obra)).toContain("nov/26: 1ª medição prevista");
+    fireEvent.click(obra);
+    fireEvent.click(within(janela).getByRole("button", { name: "Continuar" }));
+    expect(window.location.pathname + window.location.search).toBe("/obras/8/medicoes/81");
   });
 
   it("a obra que já mediu a competência da lista abre sem ela: a página sugere a seguinte", async () => {

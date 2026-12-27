@@ -229,6 +229,23 @@ describe("JanelaCorrigirValor", () => {
     await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
   });
 
+  it("o aprovado negativo digitado na metade que não está à vista segura tudo e aparece, com o que fazer", async () => {
+    const par = [medicao, { ...reajuste, valor_atestado_centavos: 50000 }];
+    const agir = agirQueGrava(), aoFechar = vi.fn();
+    render(<JanelaCorrigirValor {...props(agir, { m: medicao, aoFechar })} campo="atestado" metades={par} />);
+    fireEvent.click(screen.getByRole("button", { name: "Reajuste" }));
+    fireEvent.paste(doCampo(), { clipboardData: { getData: () => "-490,01" } });
+    fireEvent.click(screen.getByRole("button", { name: "7ª medição" }));
+    fireEvent.change(doCampo(), { target: { value: "8.000,01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir" }));
+    expect(await screen.findByText(/Reajuste aprovado com valor negativo não vira boletim/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reajuste" }).getAttribute("aria-pressed")).toBe("true");
+    expect(doCampo().value).toBe("-490,01");
+    // nem a medicao, que estava certa, entra pela metade
+    expect(api).not.toHaveBeenCalled();
+    expect(aoFechar).not.toHaveBeenCalled();
+  });
+
   it("com o valor colado recusado, nem troca de metade nem grava", () => {
     const par = [medicao, { ...reajuste, valor_atestado_centavos: 50000 }];
     render(<JanelaCorrigirValor {...props(agirQueGrava(), { m: medicao })} campo="atestado" metades={par} />);

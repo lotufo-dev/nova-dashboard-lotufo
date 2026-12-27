@@ -15,9 +15,11 @@ desenhado sobre a FRC 21 real (14/09/2026); outro consorcio mostra INDISPONIVEL.
 """
 import collections
 import datetime
+import hashlib
 import io
 import json
 import re
+import zipfile
 from pathlib import Path
 
 from fpdf import FPDF
@@ -647,18 +649,21 @@ def _mesmas_notas(a: list[dict], b: list[dict]) -> bool:
 
 
 def _impresso(rel_xlsx: str) -> dict | None:
-    """O que a planilha da FRC diz, celula a celula, menos a data em que foi gerada; None sem o arquivo no disco."""
+    """O que a planilha da FRC diz, celula a celula, menos a data em que foi gerada, e as imagens dela (o logo e o QR do
+    consorcio), pelo conteudo; None sem o arquivo no disco."""
     p = arquivos.caminho_seguro(rel_xlsx)
     if not p.is_file():
         return None
     with p.open("rb") as f:
         ws = load_workbook(f, rich_text=True).active
-        return {c.coordinate: str(c.value) for linha in ws.iter_rows() for c in linha
-                if c.value is not None and c.coordinate != CELULA_DA_DATA}
+        celulas = {c.coordinate: str(c.value) for linha in ws.iter_rows() for c in linha
+                   if c.value is not None and c.coordinate != CELULA_DA_DATA}
+        with zipfile.ZipFile(f) as z:
+            return {**celulas, **{n: hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if n.startswith("xl/media/")}}
 
 
 def _assinada_segue(conn, medicao_id: int, anterior: dict | None, prep: dict) -> bool:
-    """A FRC gerada de novo diz o mesmo que a vigente (numero, notas, valores, periodo e cadastro), e a assinada dela esta'
+    """A FRC gerada de novo diz o mesmo que a vigente (numero, notas, valores, periodo, cadastro e imagens), e a assinada dela esta'
     valendo: troca-la faria a diretoria assinar outra vez um documento igual."""
     if anterior is None or anterior["numero"] != prep["numero"] or not _mesmas_notas(json.loads(anterior["notas"]), prep["linhas"]):
         return False

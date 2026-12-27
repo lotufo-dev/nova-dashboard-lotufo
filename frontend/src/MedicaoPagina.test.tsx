@@ -204,6 +204,33 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     expect(screen.getByRole("region", { name: "Linha do tempo" })).toBeTruthy();
   });
 
+  // o reajuste que desconta nao tem boletim: o servidor diz o que o espelho descontou, com o sinal
+  it.each([["pedido negativo", -1001, null, "pedido"], ["o órgão aprovou negativo um pedido positivo", 1001, null, "aprovado"],
+    ["aprovado gravado antes, sem o sinal", -1001, 1001, "pedido"]] as const)(
+    "o Aprovado da página e a conferência do espelho usam o que o reajuste descontou: %s", async (_, pedido, gravado, fonte) => {
+      const boletins = [{ id: 9, valor_centavos: 100001, atestado_em: "2026-10-01", tem_arquivo: true }];
+      const reajuste = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "espelho_gerado", valor_protocolado_centavos: pedido,
+        valor_atestado_centavos: gravado, aprovado_com_sinal_centavos: -1001 };
+      const com = (pedidoDaMedicao: number) => responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_gerado",
+        valor_protocolado_centavos: pedidoDaMedicao, valor_atestado_centavos: 100001, aprovado_com_sinal_centavos: 100001, boletins }, reajuste] });
+      const aprovado = async () => {
+        pagina();
+        await painel("Espelhos");
+        return within(faixa()).getByText("Aprovado").closest<HTMLElement>(".k-total__linha")!;
+      };
+      com(100001);
+      const linha = await aprovado();
+      expect(linha.querySelector(".k-moeda")!.textContent).toMatch(/^R\$\s990,00$/);
+      expect(linha.querySelector(".k-dica")!.textContent).toMatch(/medição R\$\s1\.000,01 · reajuste [-−]R\$\s10,01/);
+      // o desconto nao espera o "Aceitar a diferença": nao ha' boletim dele a aceitar
+      expect(within(linha).queryByText("não aceita")).toBeNull();
+      expect(linha.querySelector(".k-total__diferenca--ruim")).toBeNull();
+      expect(JSON.parse(document.querySelector<HTMLElement>("[data-espelho]")!.dataset.referencias!)[6]).toEqual({ valor: -1001, fonte });
+      cleanup();
+      com(120001);        // a medicao aprovada abaixo do pedido continua esperando o aceite
+      expect(within(await aprovado()).getByText("não aceita")).toBeTruthy();
+    });
+
   it("09/12/2026: sem execução de mesmo nº e competência, o projeto forma o par com o reajuste, aberto por qualquer dos dois", async () => {
     const PROJ = { ...MEDICAO, tipo: "projeto", estado: "nota_emitida" };
     const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "nota_emitida", valor_protocolado_centavos: 32147 };
@@ -1745,6 +1772,58 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
     fireEvent.click(within(janela).getByRole("button", { name: "Cancelar a medição" }));
     expect(await within(janela).findByText(JA)).toBeTruthy();
     await waitFor(() => expect(selo()?.textContent).toBe("Cancelada"));
+  });
+
+  it("recusado o aceite, o segundo clique que dá certo logo em seguida não deixa a recusa no canto", async () => {
+    const MUDOU = "O boletim desta medição mudou enquanto esta página estava aberta. Confira a diferença e aceite de novo";
+    const com = (id: number, aprovado: number, aceita: object | null = null) => [{ ...MEDICAO, estado: "boletim_recebido", boletim_modelo: "mtpar",
+      passos: [2, 3, 4, 5, 6], com_envio_planilha: false, valor_protocolado_centavos: 30000001, valor_atestado_centavos: aprovado, diferenca_aceita: aceita,
+      boletins: [{ id, tem_arquivo: true, valor_centavos: aprovado, atestado_em: "2026-08-01" }] }];
+    responder({ "/api/contratos/1/medicoes": com(9, 29000001), "/api/medicoes/5": detalhePlanilha("boletim_recebido") });
+    paginaComMensagens();
+    fireEvent.click(await screen.findByRole("tab", { name: /^Análise do órgão/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Aceitar a diferença" }));
+    const janela = screen.getByRole("dialog", { name: "Aceitar a diferença" });
+    fireEvent.change(within(janela).getByLabelText(/^Motivo/), { target: { value: "glosa conferida com a obra" } });
+    let vezes = 0;
+    trocar("/api/contratos/1/medicoes", () => com(10, 28000001, vezes > 1 ? { justificativa: "glosa conferida com a obra", pedido_centavos: 30000001 } : null));
+    trocar("/api/medicoes/5/diferenca-aceita", () => { vezes += 1; if (vezes === 1) throw new ApiErro(409, MUDOU); return { id: 1 }; });
+    const aceitar = () => fireEvent.click(within(janela).getByRole("button", { name: "Aceitar a diferença" }));
+    aceitar();
+    expect(await within(janela).findByText(new RegExp(MUDOU))).toBeTruthy();
+    await waitFor(() => expect(janela.textContent).toMatch(/280\.000,01/));
+    aceitar();                                 // antes de 1 s da releitura
+    await waitFor(() => expect(flutuante()).toContain("Diferença aceita."));
+    await act(() => new Promise(ok => setTimeout(ok, 1300)));
+    expect(screen.queryByText(new RegExp(MUDOU))).toBeNull();
+    expect(vezes).toBe(2);
+  });
+
+  it("a janela recusada que a própria pessoa fecha não repete a frase no canto", async () => {
+    const JA = "Esta medição já está cancelada, por Outra Pessoa, em 26/12/2026 às 13:29";
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada") });
+    paginaComMensagens();
+    await abrirMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Cancelar a medição" }));
+    const janela = await screen.findByRole("dialog");
+    trocar("/api/medicoes/5/estado", () => { throw new ApiErro(422, JA); });
+    fireEvent.click(within(janela).getByRole("button", { name: "Cancelar a medição" }));
+    expect(await within(janela).findByText(JA)).toBeTruthy();
+    fireEvent.click(within(janela).getByRole("button", { name: "Fechar" }));
+    await act(() => new Promise(ok => setTimeout(ok, 1300)));
+    expect(screen.queryByText(new RegExp(JA))).toBeNull();
+  });
+
+  it("o ato que dá certo tira do canto a recusa de antes", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida", notas_a_validar: 1 }] });
+    paginaComMensagens();
+    const validar = await screen.findByRole("button", { name: "Validar (teste)" });
+    trocar("/api/contratos/1/medicoes", () => [{ ...MEDICAO, estado: "nota_emitida", notas_a_validar: 0 }]);
+    fireEvent.click(validar);
+    await waitFor(() => expect(flutuante()).toContain(JA_VALIDADA));
+    fireEvent.click(aba(/^Notas/));
+    fireEvent.click(await screen.findByRole("button", { name: "Anexar nota (teste)" }));
+    await waitFor(() => expect(flutuante()).not.toContain(JA_VALIDADA));
   });
 
   it("#boletim abre a Análise do órgão com o foco no formulário do boletim", async () => {

@@ -269,6 +269,7 @@ def detalhe(medicao_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_cs
         # a revisao da planilha do reajuste se confere contra o pedido da medicao dele (`leitor_planilha.ler_reajuste`)
         principal = medicoes.outra_metade(conn, d) if d["tipo"] == "reajuste" else None
         d["pedido_da_principal_centavos"] = principal["valor_protocolado_centavos"] if principal else None
+        d["tipo_da_principal"] = principal["tipo"] if principal else None       # a serie dos avisos de periodo da revisao
         d["leitura_planilha"] = medicao_grupos.situacao(conn, medicao_id)   # issue #490: "planilha não lida"
         d.update(_envio_ao_orgao(conn, d))                         # issue #508: passo 2 da pagina da obra
         d["pacote_planilha"] = _pacote_planilha(conn, d)          # issue #508: medidor do pacote no passo 1
@@ -512,13 +513,13 @@ def _centavos(valor: str, com_sinal: bool = False) -> int:
 
 @router.get("/api/contratos/{contrato_id}/planilhas/sugestao")
 def sugestao_planilha(contrato_id: ID, tipo: Literal["execucao", "projeto"] | None = Query(None),
-                      competencia: str | None = Query(None, pattern=COMPETENCIA),
+                      competencia: str | None = Query(None, pattern=COMPETENCIA), nova: bool = Query(False),
                       usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
                       conn: sqlite3.Connection = Depends(conexao)):
     """`competencia` (#925, "Iniciar medição" da fila): a competencia escolhida no lugar da sugerida; o periodo
-    sugerido segue ela."""
+    sugerido segue ela. `nova`: o lancamento a' mao, que nao continua a prevista."""
     _contrato_existe(conn, contrato_id)
-    return medicao_planilhas.sugestao(conn, contrato_id, tipo, competencia)
+    return medicao_planilhas.sugestao(conn, contrato_id, tipo, competencia, nova)
 
 
 @router.get("/api/contratos/{contrato_id}/reajuste/sugestao")

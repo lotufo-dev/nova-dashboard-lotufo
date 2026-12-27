@@ -50,9 +50,9 @@ def _medido(conn, contrato_id: int) -> dict[str, dict]:
     (as series sao independentes, §6).
     """
     out: dict[str, dict] = {}
-    for m in conn.execute(
-            f"SELECT * FROM medicoes WHERE contrato_id=? AND estado IN ({_QS})",
-            (contrato_id, *ESTADOS_VALIDOS)):
+    for m in map(medicoes.com_o_sinal, conn.execute(
+            f"SELECT m.*, {medicoes.SQL_APROVADO} AS aprovado_com_sinal FROM medicoes m WHERE m.contrato_id=? AND m.estado IN ({_QS})",
+            (contrato_id, *ESTADOS_VALIDOS))):
         comp = m["competencia"]
         p = out.setdefault(comp, {**{t: 0 for t in TIPOS},
                                   "pendente": {t: False for t in TIPOS},

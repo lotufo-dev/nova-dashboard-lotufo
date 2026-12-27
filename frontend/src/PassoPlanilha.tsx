@@ -569,18 +569,20 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
 function useAvisosDoPeriodo(d: DetalhePlanilha, inicio: string): string[] {
   // a leitura guarda de qual inicio ela e': trocado o periodo, o aviso antigo sai antes da leitura nova chegar
   const [lido, setLido] = useState<{ inicio: string; avisos: string[] }>({ inicio: "", avisos: [] });
-  const valido = /^\d{4}-\d{2}-\d{2}$/.test(inicio) && /^\d{4}-\d{2}$/.test(d.competencia);
+  // o reajuste com planilha propria cobre o periodo da medicao que ele acompanha: os avisos sao os da serie dela
+  const tipo = d.tipo === "reajuste" ? d.tipo_da_principal : d.tipo;
+  const valido = !!tipo && /^\d{4}-\d{2}-\d{2}$/.test(inicio) && /^\d{4}-\d{2}$/.test(d.competencia);
   useEffect(() => {
     if (!valido) return;
     let vivo = true;
     const t = setTimeout(() => {
-      const q = new URLSearchParams({ tipo: d.tipo, numero: String(d.numero), competencia: d.competencia, periodo_inicio: inicio });
+      const q = new URLSearchParams({ tipo, numero: String(d.numero), competencia: d.competencia, periodo_inicio: inicio });
       api<{ avisos?: string[] }>(`/api/contratos/${d.contrato_id}/planilhas/avisos?${q}`)
         .then(r => { if (vivo) setLido({ inicio, avisos: r?.avisos ?? [] }); })
         .catch(() => { if (vivo) setLido({ inicio, avisos: [] }); });
     }, 300);
     return () => { vivo = false; clearTimeout(t); };
-  }, [d.contrato_id, d.tipo, d.numero, d.competencia, inicio, valido]);
+  }, [d.contrato_id, tipo, d.numero, d.competencia, inicio, valido]);
   return valido && lido.inicio === inicio ? lido.avisos : [];
 }
 

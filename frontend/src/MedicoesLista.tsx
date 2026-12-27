@@ -6,7 +6,7 @@ import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import {
   casaBusca, compAbrev, compCurta, competenciasDe, compSoma, contagemPorContratante, contratantesDe, filtrar,
-  ETAPAS_MES, filtrosDaBusca, GRUPO_DE_QUEM, paraBusca, ROTULO_DA_ETAPA, ROTULO_DO_ATO, ultimaMedicao, type LinhaDaLista, type LinhaDoMes,
+  ETAPAS_MES, filtrosDaBusca, GRUPO_DE_QUEM, ondeIniciar, paraBusca, ROTULO_DA_ETAPA, ROTULO_DO_ATO, ultimaMedicao, type LinhaDaLista, type LinhaDoMes,
   type ListaMedicoes, type Mes,
 } from "./listaMedicoes";
 import type { Usuario } from "./Login";
@@ -82,7 +82,8 @@ function AtoDaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; ho
     return <Espera relogio>Responsável: faturamento</Espera>;
   }
   if (l.acao === null) return <Espera relogio>Responsável: Lotufo</Espera>;
-  const rotulo = ROTULO_DO_ATO[l.acao];
+  const inicio = l.medicao_id === null ? ondeIniciar(l.contrato_id, l.competencia, l.prevista) : null;
+  const rotulo = inicio?.ato ?? ROTULO_DO_ATO[l.acao];
   if (!opera) return <Espera>Próximo: {rotulo}</Espera>;
   const nome = `${rotulo}: ${l.medicao ? `${l.medicao} de ` : ""}${l.obra}`;
   // #1029: o espelho ja' feito por fora destrava a medicao no mesmo passo (a outra saida do "Gerar espelho")
@@ -96,16 +97,16 @@ function AtoDaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; ho
       </span>
     );
   }
-  return l.medicao_id !== null
-    ? <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao={secaoDoAto(l.acao, l.passo.numero)} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>
-    : <BotaoAto para={{ tela: "nova-medicao", obra: l.contrato_id }} busca={{ competencia: l.competencia }} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>;
+  return inicio
+    ? <BotaoAto para={inicio.para} busca={inicio.busca} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>
+    : <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id! }} secao={secaoDoAto(l.acao, l.passo.numero)} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>;
 }
 
 function LinhaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; hoje: string; ir: Ir }) {
   const naoIniciada = l.medicao_id === null;
   const destino: Rota = naoIniciada ? { tela: "obra", id: l.contrato_id, aba: "medicoes" } : { tela: "medicao", obra: l.contrato_id, id: l.medicao_id! };
   // na nao iniciada, "sem medições" ou "última em" no lugar do nome da medicao, como no prototipo
-  const apoio = [naoIniciada ? ultimaMedicao(l.ultima_competencia) : l.medicao, `competência ${compCurta(l.competencia)}`,
+  const apoio = [naoIniciada ? ultimaMedicao(l.ultima_competencia, l.prevista) : l.medicao, `competência ${compCurta(l.competencia)}`,
     l.contratante].filter(Boolean).join(" · ");
   const dias = l.parada?.dias_uteis;
   const passo = l.passo.posicao !== null ? l.passo.posicao - 1 : -1;
@@ -300,7 +301,7 @@ function JanelaNovaMedicao({ aoFechar, ir }: { aoFechar: () => void; ir: Ir }) {
   const comp = dados?.competencia ?? "";
   const texto = (l: LinhaDoMes | null) => {
     if (!l) return "";
-    if (l.nao_iniciada) return `${compAbrev(comp)} não iniciada`;
+    if (l.nao_iniciada) return l.prevista?.a_mao ? `${compAbrev(comp)}: ${l.prevista.medicao} prevista` : `${compAbrev(comp)} não iniciada`;
     return `${compAbrev(comp)}: ${l.medicao} · ${ROTULO_DA_ETAPA[l.etapa]}${l.passo ? ` (${l.passo.nome})` : ""}`;
   };
   const sit = escolhida !== null ? situacaoDa(porObra.get(escolhida) ?? []) : null;
@@ -309,7 +310,9 @@ function JanelaNovaMedicao({ aoFechar, ir }: { aoFechar: () => void; ir: Ir }) {
   const continuar = () => {
     if (escolhida === null) return;
     aoFechar();
-    ir({ tela: "nova-medicao", obra: escolhida }, sit?.nao_iniciada && comp ? { busca: { competencia: comp } } : undefined);
+    if (!sit?.nao_iniciada || !comp) { ir({ tela: "nova-medicao", obra: escolhida }); return; }
+    const { para, busca } = ondeIniciar(escolhida, comp, sit.prevista);
+    ir(para, busca && { busca });
   };
   return (
     <Janela titulo="Nova medição" texto="Escolha a obra. Na página seguinte, o nº e o período vêm da medição anterior."

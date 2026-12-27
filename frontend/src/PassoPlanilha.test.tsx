@@ -549,6 +549,22 @@ describe("Passo Planilha e carta: a vez", () => {
     expect((apiForm.mock.calls[0][1] as FormData).get("medicao_valor")).toBe("888.888,87");
   });
 
+  it("na revisão do reajuste, os avisos de período são os da medição que ele acompanha; sem ela, nada se pergunta", async () => {
+    const avisos = () => api.mock.calls.map(([u]) => String(u)).filter(u => u.includes("/planilhas/avisos"));
+    const daMedicao = "/api/contratos/9/planilhas/avisos?tipo=projeto&numero=4&competencia=2026-08&periodo_inicio=2026-08-01";
+    servidor(() => ({ ...detalhe(), tipo: "reajuste", tipo_da_principal: "projeto" }), { [daMedicao]: { avisos: ["O período pula dias: a 3ª medição terminou em 25/07/2026"] } });
+    passo({ m: { ...M, tipo: "reajuste" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
+    expect(await screen.findByText("O período pula dias: a 3ª medição terminou em 25/07/2026")).toBeTruthy();
+    expect(avisos()).toEqual([daMedicao]);
+    cleanup(); api.mockClear();
+    servidor(() => ({ ...detalhe(), tipo: "reajuste", tipo_da_principal: null }));
+    passo({ m: { ...M, tipo: "reajuste" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
+    await new Promise(ok => setTimeout(ok, 400));
+    expect(avisos()).toEqual([]);
+  });
+
   it("a versão que o colega já enviou: a recusa fica no alto do passo relido, e não some com o formulário", async () => {
     const JA = "A versão 1 da planilha/carta já foi enviada: para enviar de novo, registre uma revisão";
     let atual = detalhe();

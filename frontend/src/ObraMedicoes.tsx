@@ -4,7 +4,7 @@ import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { useBloco } from "./leituraDaObra";
 import { Link } from "./Link";
-import { notasDivergentes, resumoNotas, separarMedicoes, tituloMedicao } from "./medicao";
+import { aprovadoDe, notasDivergentes, resumoNotas, separarMedicoes, tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { PassosBarra, Traco } from "./MedicoesPecas";
 import { competenciaEmTrabalho, escala, PASSOS_MEDICAO, type Cabecalho, type LinhaAndamentoObra, type TentarBloco } from "./obraDados";
@@ -19,7 +19,8 @@ import { fmtDataPura, fmtMesAno, hojeLocal } from "./tempo";
 type Props = {
   c: Cabecalho; contratoId: number; podeEditar: boolean; medicoes: Medicao[] | null | undefined; tentarMedicoes: TentarBloco;
   andamento: LinhaAndamentoObra[] | null | undefined; busca: Busca; versao: number; ir: Ir;
-  /** a competencia em que a obra esta' "não iniciada" (`Ficha.a_iniciar`): "Nova medição" abre nela, como o cartao ao lado */
+  /** a competencia em que a obra esta' "não iniciada" (`Ficha.a_iniciar`): "Nova medição" abre nela, como o cartao ao lado. A
+   *  que ja' se lancou a' mao tem a pagina dela, e a nova e' a seguinte */
   aIniciar?: string | null;
 };
 
@@ -129,7 +130,7 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, tentarMedicoes, a
           ) : <div>{passo}</div>}
         </td>
         <td className="k-tabela__num" data-rotulo="Solicitado (R$)">{numero(m.valor_protocolado_centavos)}</td>
-        <td className="k-tabela__num" data-rotulo="Aprovado (R$)">{numero(m.valor_atestado_centavos)}</td>
+        <td className="k-tabela__num" data-rotulo="Aprovado (R$)">{numero(aprovadoDe(m))}</td>
         {custo && <td className="k-tabela__num k-texto-fraco" data-rotulo="Custo lançado no RM (R$)">{numero(custos.get(m.id))}</td>}
         <td className="ob-c-largo" data-rotulo="Nota e recebimento">
           {notas === "—" && !m.recebida_em ? <Traco /> : <>{notas === "—" ? "" : notas}

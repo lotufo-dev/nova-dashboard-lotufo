@@ -1,5 +1,6 @@
 import { porAtraso, type Aviso, type Nivel } from "./Alertas";
 import type { ComQuem, Acao } from "./filaMedicoes";
+import type { PrevistaDoMes } from "./listaMedicoes";
 import type { Parada } from "./parada";
 import type { TomSelo } from "./pecasKit";
 import type { AndamentoDoServidor } from "./valores";
@@ -34,7 +35,7 @@ export type Ficha = {
   ultima_medicao: { id: number; titulo: string; rotulo: string; competencia: string; valor_centavos: number | null;
     recebida_em: string | null; dias_apos_nota: number | null } | null;
   /** a competencia em trabalho, quando a obra esta' "não iniciada" nela (`fila_medicoes.a_iniciar`, a conta da Fila) */
-  a_iniciar?: string | null;
+  a_iniciar?: string | null; a_iniciar_prevista?: PrevistaDoMes | null;
 };
 
 /** Uma linha de GET /api/medicoes/andamento?contrato_id= (com quem, ha' quantos dias e o ato da vez). */

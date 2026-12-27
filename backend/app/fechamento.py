@@ -382,7 +382,7 @@ def _ler_medicoes(conn) -> list[dict]:
              "sem_protocolo": medicoes.recebe_sem_protocolo(r["estado"], passos_de(r))} for r in conn.execute(
         f"""SELECT m.id, m.contrato_id, m.numero, m.tipo, m.competencia, m.estado, m.planilha_enviada_em,
                    m.nota_emitida_em, m.nf_emitida_em, m.congelada, m.valor_atestado_centavos,
-                   m.valor_protocolado_centavos AS pedido, m.valor_atestado_centavos AS aprovado,
+                   m.valor_protocolado_centavos AS pedido, {medicoes.SQL_APROVADO} AS aprovado,
                    c.percentual_direito_bp AS pct, {nome_obra.SQL},
                    e.coligada_rm AS coligada, e.papel='consorcio' AS consorcio,
                    {medicoes.SQL_PRIMEIRO_PROTOCOLO} AS protocolo_em

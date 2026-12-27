@@ -142,7 +142,7 @@ _Avoid_: valor protocolado (fora da coluna da lista de Medições)
 O valor que o órgão fixa no boletim. Na MT-PAR, o "Valor Total da Nª Medição" da página do "Visto" do boletim
 assinado e, no reajuste, o "TOTAL REAJUSTE" do boletim dele. Sem o valor do boletim gravado, a medição só conta como
 aprovada depois da nota emitida (a nota prova que o órgão aprovou), pelo valor do pedido; antes disso fica só no
-medido.
+medido. O reajuste que desconta não tem boletim: o aprovado dele é o que o espelho da execução descontou, com o sinal.
 _Avoid_: valor atestado
 
 **Faturado**:

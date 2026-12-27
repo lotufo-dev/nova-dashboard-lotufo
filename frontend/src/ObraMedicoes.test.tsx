@@ -26,6 +26,15 @@ const abrir = (medicoes: Medicao[] = [MEDICAO]) => render(
 beforeEach(() => { api.mockRejectedValue(new ApiErro(404, "sem dado neste teste")); });
 afterEach(() => { cleanup(); api.mockReset(); baixarArquivo.mockReset(); });
 
+describe("Medições da obra", () => {
+  it("o Aprovado do reajuste que o espelho descontou sai com o sinal", () => {
+    abrir([{ ...MEDICAO, estado: "espelho_gerado", valor_protocolado_centavos: 100001, valor_atestado_centavos: 100001, aprovado_com_sinal_centavos: 100001 },
+      { ...MEDICAO, id: 4, tipo: "reajuste", estado: "espelho_gerado", valor_protocolado_centavos: 1001, aprovado_com_sinal_centavos: -1001 }]);
+    const aprovado = (nome: string) => screen.getByRole("link", { name: nome }).closest("tr")!.querySelector("[data-rotulo='Aprovado (R$)']")!.textContent;
+    expect([aprovado("3ª Medição"), aprovado("Reajuste da 3ª Medição")]).toEqual(["1.000,01", "−10,01"]);
+  });
+});
+
 describe("Exportar CSV das medições da obra", () => {
   it("em repouso é o mesmo botão de antes: um link para o arquivo; sem medição, não há o que exportar", () => {
     abrir();

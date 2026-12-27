@@ -204,8 +204,8 @@ def _obra(c: dict) -> str:
 
 
 def _medicoes(conn, protocolo_id: int) -> list[dict]:
-    return [dict(r) for r in conn.execute(
-        "SELECT m.* FROM protocolo_medicoes pm JOIN medicoes m ON m.id=pm.medicao_id "
+    return [medicoes.com_o_sinal(r) for r in conn.execute(
+        f"SELECT m.*, {medicoes.SQL_APROVADO} AS aprovado_com_sinal FROM protocolo_medicoes pm JOIN medicoes m ON m.id=pm.medicao_id "
         "WHERE pm.protocolo_id=? ORDER BY m.tipo='reajuste', m.id", (protocolo_id,))]
 
 
@@ -473,8 +473,8 @@ def tipos_no_oficio(familia: str, regras: dict, c: dict) -> set[str]:
 
 
 def _brl(centavos: int) -> str:
-    inteiro, cent = divmod(int(centavos), 100)
-    return f"{inteiro:,}".replace(",", ".") + f",{cent:02d}"
+    inteiro, cent = divmod(abs(int(centavos)), 100)
+    return ("-" if centavos < 0 else "") + f"{inteiro:,}".replace(",", ".") + f",{cent:02d}"
 
 
 def _numeros_nf(docs: list[dict]) -> str:
@@ -499,7 +499,9 @@ def _lista(conn, p: dict, familia: str, regras: dict, ms: list[dict], docs: list
     itens = []
     docs = _docs_nota(conn, [m["id"] for m in ms]) if docs is None else docs
     if familia == "ses":
-        total = sum(_valor_da_nota(m) for m in ms)
+        # issue #589: o reajuste negativo saiu na nota da execucao, que ja' vem com o desconto
+        total = sum(medicoes.valor_do_par(conn, m["id"], _valor_da_nota(m)) for m in ms
+                    if not medicoes.absorvida(conn, m["id"]))
         itens.append(f"Nota Fiscal – R$ {_brl(total)}")
     elif "notas" in e.partes:
         itens.append(f"Nota fiscal de prestação de serviços – {_numeros_nf(docs)}")

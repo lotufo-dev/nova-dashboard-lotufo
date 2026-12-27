@@ -59,10 +59,11 @@ def _medicoes(conn) -> list[dict]:
     da obra cujo cadastro nao tem o passo "Envio da nota" (`medicoes.recebe_sem_protocolo`). La' a nota emitida ja'
     e' a cobranca: a medicao espera o pagamento como a protocolada (`espera_pagamento`).
     `recebida_pelo_repasse` (issue #842): a data do recebimento veio da baixa da nota da empresa em consorcio
-    (`sincronizacao_rm.datar_recebidas`), o dia em que a cota entrou; nao e' caso do prazo do orgao (docs/adr/0007)."""
+    (`sincronizacao_rm.datar_recebidas`), o dia em que a cota entrou; nao e' caso do prazo do orgao (docs/adr/0007).
+    O aprovado do reajuste que desconta vem com o sinal (`medicoes.SQL_APROVADO`)."""
     passos_de = medicoes.passos_das_medicoes(conn)
-    return [{**dict(r), "sem_protocolo": medicoes.recebe_sem_protocolo(r["estado"], passos_de(r))} for r in conn.execute(
-        "SELECT m.*, c.percentual_direito_bp AS pct, c.orgao_id, c.estado AS contrato_estado, "
+    return [{**medicoes.com_o_sinal(r), "sem_protocolo": medicoes.recebe_sem_protocolo(r["estado"], passos_de(r))} for r in conn.execute(
+        f"SELECT m.*, {medicoes.SQL_APROVADO} AS aprovado_com_sinal, c.percentual_direito_bp AS pct, c.orgao_id, c.estado AS contrato_estado, "
         f"{nome_obra.SQL}, o.nome AS orgao_nome, o.familia AS orgao_familia, "
         f"o.chave AS orgao_chave, {sincronizacao_rm.SQL_DATADA_PELO_REPASSE} AS recebida_pelo_repasse, "
         "(SELECT MIN(mp.data) FROM medicao_protocolos mp WHERE mp.medicao_id=m.id AND mp.etapa='nota' AND mp.desfeita_em IS NULL) AS protocolo_em "
@@ -442,8 +443,8 @@ def complemento_rm(conn) -> dict[int, dict[str, int]]:
     if not soltas:
         return {}
     lancado: dict[tuple, int] = {}
-    for m in conn.execute("SELECT contrato_id, competencia, estado, COALESCE(valor_atestado_centavos, valor_protocolado_centavos, 0) v "
-                          "FROM medicoes WHERE competencia>=?", (COMPETENCIA_NOTA_VALE,)):
+    for m in conn.execute(f"SELECT m.contrato_id, m.competencia, m.estado, COALESCE({medicoes.SQL_VALOR}, 0) v "
+                          "FROM medicoes m WHERE m.competencia>=?", (COMPETENCIA_NOTA_VALE,)):
         if m["estado"] in medicoes.ESTADOS_NO_MEDIDO:     # #561: o lancado e' o que mede, como o medido da Carteira
             lancado[(m["contrato_id"], m["competencia"])] = lancado.get((m["contrato_id"], m["competencia"]), 0) + m["v"]
     out: dict[int, dict[str, int]] = {}
@@ -684,8 +685,8 @@ def da_obra(conn, contrato_id: int) -> dict:
     com nota emitida), mais as cobrancas do RM em aberto da obra (`_notas_em_aberto`): `_a_receber_cheio`. O a
     receber so' tem valor com o total liberado, como o protocolado desta tela."""
     faturado = conn.execute(
-        "SELECT COALESCE(SUM(COALESCE(valor_atestado_centavos, valor_protocolado_centavos)), 0) FROM medicoes "
-        "WHERE contrato_id=? AND estado IN ('nota_emitida','protocolada','nf_emitida','recebida')", (contrato_id,)).fetchone()[0]
+        f"SELECT COALESCE(SUM({medicoes.SQL_VALOR}), 0) FROM medicoes m "
+        "WHERE m.contrato_id=? AND m.estado IN ('nota_emitida','protocolada','nf_emitida','recebida')", (contrato_id,)).fetchone()[0]
     a_receber = None
     if _liberado(conn):
         a_receber = sum(_cheio(x) for x in _a_receber_cheio(conn) if x["contrato_id"] == contrato_id)

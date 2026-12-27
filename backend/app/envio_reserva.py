@@ -224,13 +224,17 @@ def recusar_medicao_em_envio(conn, medicao_id: int, para: str) -> None:
     medicao ficaria cancelada. `para`: o ato recusado, no texto. Dentro da transacao de quem encerra: a reserva vem
     antes do e-mail, entao dos dois atos ao mesmo tempo so' um vence."""
     for tabela, o_que, ids in _DA_MEDICAO:
-        r = conn.execute(f"SELECT envio_reservado_em, envio_reservado_por FROM {tabela} "
-                         f"WHERE envio_reservado_em IS NOT NULL AND id IN ({ids}) LIMIT 1", {"id": medicao_id}).fetchone()
-        if r is not None:
-            raise ValueError(f"O e-mail com {o_que} desta medição está saindo (iniciado às "
-                             f"{_hora(r['envio_reservado_em'])} por {_nome(conn, r['envio_reservado_por'])}): aguarde o "
-                             f"envio terminar para {para}. Se o envio foi interrompido, confira a caixa de Enviados do "
-                             "Outlook e libere o envio.")
+        r = conn.execute(f"SELECT id FROM {tabela} WHERE envio_reservado_em IS NOT NULL AND id IN ({ids}) LIMIT 1",
+                         {"id": medicao_id}).fetchone()
+        if r is None:
+            continue
+        em = reservado(conn, tabela, r["id"])
+        if em.ja_saiu:
+            raise ValueError(f"O envio com {o_que} desta medição não foi concluído. {em}")
+        raise ValueError(f"O e-mail com {o_que} desta medição está saindo (iniciado às {em.reservado_em[11:16]} por "
+                         f"{em.reservado_por_nome}): aguarde o envio terminar para {para}. Se o envio foi interrompido, "
+                         f"confira a caixa de Enviados de {em.reservado_por_nome} no Outlook: se o e-mail NÃO saiu, libere "
+                         f"o envio; se saiu, {se_saiu(em.saida)}.")
 
 
 def reservar(conn, tabela: str, id_: int, usuario_id: int, envio_id_visto: int | None = None) -> None:

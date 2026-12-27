@@ -186,9 +186,10 @@ def _somas_ate(conn, contrato_id: int, numero: int) -> tuple[int, int]:
     """(precos iniciais, reajustamento) das medicoes do contrato ate' o numero (o do orgao, senao o da Lotufo):
     o aprovado, senao o pedido; fora as canceladas e desistidas. O reajuste sem nº do orgao conta pelo da execucao de
     mesmo numero (o par): a planilha/carta grava o nº do orgao so' na execucao (revisor, rodada 1 da PR #606)."""
+    from app import medicoes        # import local: medicoes importa este modulo
     linhas = conn.execute(
-        "SELECT tipo, numero, numero_orgao, COALESCE(valor_atestado_centavos, valor_protocolado_centavos, 0) AS v "
-        f"FROM medicoes WHERE contrato_id=? AND estado NOT IN ({','.join('?' * len(_FORA))})",
+        f"SELECT m.tipo, m.numero, m.numero_orgao, COALESCE({medicoes.SQL_VALOR}, 0) AS v "
+        f"FROM medicoes m WHERE m.contrato_id=? AND m.estado NOT IN ({','.join('?' * len(_FORA))})",
         (contrato_id, *_FORA)).fetchall()
     do_orgao = {r["numero"]: r["numero_orgao"] for r in linhas if r["tipo"] == "execucao" and r["numero_orgao"]}
     pi = reaj = 0

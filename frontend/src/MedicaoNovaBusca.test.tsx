@@ -113,6 +113,15 @@ describe("Nova medição: número, competência e série vindos da busca (#151)"
     expect(valor("Nº")).toBe("9");
   });
 
+  it("lançamento manual: pede a seguinte à que já existe; no reajuste, a que já existe, que ele acompanha", async () => {
+    montar({}, null);
+    await waitFor(() => expect(valor("Nº")).toBe("13"));
+    fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "reajuste" } });
+    await waitFor(() => expect(sugestoes()).toHaveLength(2));
+    expect(sugestoes()).toEqual(["/api/contratos/4/planilhas/sugestao?nova=true", "/api/contratos/4/planilhas/sugestao?tipo=execucao"]);
+    await waitFor(() => expect(valor("Nº")).toBe("13"));
+  });
+
   it("lançamento manual com o nº no endereço: ele vale na série dele, e a outra série traz o seu", async () => {
     montar({ numero: "25", competencia: "2026-10" }, null);
     await waitFor(() => expect(sugestoes()).toHaveLength(1));

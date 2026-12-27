@@ -16,7 +16,7 @@ import json
 
 import openpyxl
 
-from app import arquivos, contratos, db, prazos, tempo
+from app import arquivos, contratos, db, medicoes, prazos, tempo
 
 COLUNAS = ("seq", "contratante", "tipo", "inicio", "termino", "vigencia", "empreita", "direito", "pi", "va",
            "pi_va", "reajuste_recebido", "faturados", "saldo", "pct_recebido", "pct_a_receber", "status",
@@ -36,8 +36,8 @@ def _faturado(conn, contrato_id: int, pct, reajuste: bool, mes: str | None = Non
     if mes:
         cond += " AND substr(nota_emitida_em,1,7)=?"
         args += (mes,)
-    total = conn.execute(f"SELECT COALESCE(SUM(COALESCE(valor_atestado_centavos, valor_protocolado_centavos)), 0) "
-                         f"FROM medicoes WHERE contrato_id=? AND estado IN ('nota_emitida','protocolada','nf_emitida','recebida') "
+    total = conn.execute(f"SELECT COALESCE(SUM({medicoes.SQL_VALOR}), 0) "
+                         f"FROM medicoes m WHERE contrato_id=? AND estado IN ('nota_emitida','protocolada','nf_emitida','recebida') "
                          f"AND {cond}", args).fetchone()[0]
     return contratos.cota(total, pct) or 0
 

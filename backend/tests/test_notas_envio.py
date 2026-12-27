@@ -3642,6 +3642,18 @@ def test_registro_por_fora_com_o_reajuste_absorvido_antes_da_execucao_protocola_
                          (mid,)).fetchone()[0] == 1
 
 
+@pytest.mark.parametrize("orgao", ["sinfra", "mtpar"])
+def test_o_envio_da_execucao_que_absorveu_o_reajuste_vale_o_liquido(api, orgao):
+    """A nota saiu com o desconto (R$ 990,00). Onde o orgao recebe cada nota num e-mail (MT-PAR), o envio da execucao dizia o
+    valor dela sem ele."""
+    _, c, ids = api
+    ex, _ = _par_absorvido(c, ids[orgao])
+    do_par, = [x for x in _por_contrato(notas_envio.a_enviar(c, HOJE), ids[orgao]) if ex in x["medicao_ids"]]
+    outras = sum(r[0] for r in c.execute("SELECT valor_protocolado_centavos FROM medicoes WHERE id IN "
+                                         f"({','.join('?' * len(do_par['medicao_ids']))}) AND numero<>24", do_par["medicao_ids"]))
+    assert do_par["valor_centavos"] == outras + 990_00
+
+
 def test_reajuste_absorvido_nao_e_oferecido_como_irma(api):
     """Revisor da PR #608 (aviso 3): na SINFRA, o reajuste negativo absorvido nao aparece como irma da execucao."""
     from app import protocolo

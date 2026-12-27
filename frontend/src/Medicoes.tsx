@@ -56,6 +56,7 @@ export type Medicao = {
   id: number; numero: number; tipo: string; competencia: string; estado: string;
   valor_protocolado_centavos: number | null; valor_protocolado_origem: string | null;
   valor_atestado_centavos: number | null; valor_atestado_origem: string | null;
+  aprovado_com_sinal_centavos?: number | null;       // o que vale como aprovado em toda tela (`aprovadoDe`, medicao.ts)
   atestado_em: string | null; nf_emitida_em: string | null; recebida_em: string | null;
   nota_emitida_em?: string | null;
   data_base_mes?: string | null;      // a da medicao de reajuste (#276)

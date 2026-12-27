@@ -421,6 +421,8 @@ def _envio(conn, c: dict, familia: str, o: dict, ms: list[dict], protocolo_id: i
         situacao = "bloqueado"
         curtos.append("Pacote com as certidões de antes: monte de novo")
     ids = sorted(m["id"] for m in ms)
+    # issue #589: o reajuste que o espelho descontou saiu na nota da execucao: o envio dela vale o liquido do par
+    cobradas = [m for m in ms if not medicoes.absorvida(conn, m["id"])] or ms
     emitida = max((m["desde"] for m in ms if m.get("desde")), default=None)
     return {"chave": f"c{c['id']}:" + "-".join(f"m{i}" for i in ids), "contrato_id": c["id"],
             # `nome_curto`: a busca da tela acha a obra tambem pelo nome de antes
@@ -428,7 +430,8 @@ def _envio(conn, c: dict, familia: str, o: dict, ms: list[dict], protocolo_id: i
             "orgao_sub": SUB_SINFRA.get(o["chave"]) if familia == "sinfra" else None, "familia": familia,
             "grupo": _grupo(familia, o), "a_pedido": o["chave"] == "pref-cuiaba", "medicao_ids": ids,
             "descricao": _descricao(ms), "notas": nfs, "espera": esperas[0] if esperas else None,
-            "valor_centavos": sum(m.get("valor_centavos") or 0 for m in ms), "emitida_em": emitida,
+            "valor_centavos": sum(medicoes.valor_do_par(conn, m["id"], m.get("valor_centavos")) or 0 for m in cobradas),
+            "emitida_em": emitida,
             "dias": (hoje - datetime.date.fromisoformat(emitida)).days if emitida else None,
             "situacao": situacao, "aviso": " · ".join(dict.fromkeys(curtos)) or None, "itens": itens,
             "protocolo_id": protocolo_id, "irmas": _irmas(conn, c, familia, o, ms, hoje),
@@ -967,7 +970,7 @@ def _ultimo_protocolo(conn, medicao_id: int):
 def aguardando_pagamento(conn) -> list[dict]:
     out = []
     for r in conn.execute(
-            f"SELECT m.*, {nome_obra.COLUNAS}, o.familia, o.chave AS orgao_chave, o.nome AS orgao_nome "
+            f"SELECT m.*, {nome_obra.COLUNAS}, o.familia, o.chave AS orgao_chave, o.nome AS orgao_nome, {medicoes.SQL_VALOR} AS valor "
             "FROM medicoes m JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id "
             "WHERE m.estado='protocolada'"):
         p = _protocolo_enviado(conn, r["id"])
@@ -985,7 +988,7 @@ def aguardando_pagamento(conn) -> list[dict]:
                     if r["familia"] else None,
                     "descricao": medicoes.titulo(r).replace("Medição", "medição"),
                     # issue #360: o mesmo valor da linha das Medicoes (aprovado, senao pedido), nao o pedido
-                    "valor_centavos": (medicoes.valor_travado(r) or (r["valor_protocolado_centavos"],))[0],
+                    "valor_centavos": r["valor"],
                     "enviada_em": enviada, "numero_orgao": numero,
                     "familia": r["familia"], "origem": r["envio_origem"] or ("sistema" if p else None),
                     "protocolo_id": p["id"] if p else None,
