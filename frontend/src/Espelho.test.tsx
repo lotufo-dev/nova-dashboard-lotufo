@@ -663,7 +663,7 @@ describe("Espelho: o envio externo", () => {
     fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
     expect(await within(screen.getByRole("dialog")).findByText(MSG_JA)).toBeTruthy();
     expect(await screen.findByText("Entregue ao faturamento fora do sistema em 20/10/2026")).toBeTruthy();    // o que ja' vale, atras da janela
-    expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(aoMudar.mock.calls).toEqual([[{ gravou: false }]]);      // a pagina rele, e sabe que nada foi salvo aqui
   });
 
   it("depois do registro externo, enviar pelo sistema pede a confirmação do reenvio", async () => {

@@ -23,7 +23,7 @@ import { itensMaisAcoes } from "./medicaoMaisAcoes";
 import type { Usuario } from "./Login";
 import { DA_PLANILHA, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
          type EspelhoResumo, type Evento, type MedicaoBase, type ParDaMedicao } from "./medicao";
-import type { Agir } from "./MedicaoAtos";
+import type { Agir, AoMudar } from "./MedicaoAtos";
 import { ROTULO_ESTADO, type Medicao } from "./Medicoes";
 import { useProtocolos } from "./Protocolo";
 import type { ComQuem } from "./filaMedicoes";
@@ -97,7 +97,11 @@ function desdeDoSelo(quem: ComQuem, passo: number, estado?: string): string {
 const minuscula = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 const maiuscula = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const dia = (iso: string | null | undefined) => (!iso ? null : /^\d{4}-\d{2}-\d{2}$/.test(iso) ? fmtDataPura(iso) : fmtData(iso));
-const NAO_RECARREGOU = "Salvo, mas a página não foi recarregada.";
+// a releitura que falhou: depois de um ato gravado, ou sem que a pessoa tenha gravado nada
+const NAO_RECARREGOU = {
+  gravado: { titulo: "Salvo, mas a página não foi recarregada.", texto: "Recarregue para ver o resultado." },
+  semGravar: { titulo: "A página não foi recarregada.", texto: "Recarregue para ver a situação atual." },
+};
 const competenciaPorExtenso = (c: string) => `${fmtMesExtenso(c)} de ${c.slice(0, 4)}`;
 
 // o icone de cada evento da Linha do tempo, pelo que o evento diz
@@ -130,8 +134,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // issue #188: a execucao e o reajuste da mesma competencia (as notas dos dois, a espera e a liberacao)
   const [par, setPar] = useState<ParDaMedicao | null>(null);
   const [erro, setErro] = useState("");
-  // gravado, mas a pagina nao releu: o aviso no alto pede para recarregar
-  const [naoRecarregou, setNaoRecarregou] = useState(false);
+  // a pagina nao releu: o aviso no alto pede para recarregar, e so' diz "Salvo" se algo foi gravado
+  const [naoRecarregou, setNaoRecarregou] = useState<keyof typeof NAO_RECARREGOU | null>(null);
   // `gravando`: o ato esta' indo ao servidor; `relendo`: foi aceito, e a pagina ainda mostra o de antes. Ate' a releitura
   // acabar, os botoes que gravam ficam desligados (`salvando`)
   const [gravando, setGravando] = useState(false);
@@ -252,7 +256,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   useEffect(() => {
     geracao.current += 1;
     const g = geracao.current;
-    setCab(null); setMedicoes(null); setPar(null); setPendencias([]); setErro(""); setNaoRecarregou(false); setPainel(null); setVendo(null);
+    setCab(null); setMedicoes(null); setPar(null); setPendencias([]); setErro(""); setNaoRecarregou(null); setPainel(null); setVendo(null);
     setCabFalhou(false);
     // o navegador abre seis conexoes por vez: a do cabecalho, que so' da' o nome da obra ao caminho, fica por ultimo
     carregar().catch(e => { if (g === geracao.current) setErro(mensagemDeErro(e)); });
@@ -350,22 +354,25 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   };
   // Dois atos seguidos releem juntos: so' a releitura mais nova diz se a pagina ficou em dia. Se ela falha, a tela segue com o
   // de antes, e o alto avisa.
-  const recarregar = () => {
+  const recarregar: AoMudar = x => {
+    const gravou = x?.gravou ?? true;
+    const falha = gravou ? "gravado" : "semGravar";
     const minha = ++releituraDoAto.current;
     const vale = () => minha === releituraDoAto.current;
-    setNaoRecarregou(false);
+    setNaoRecarregou(null);
     void reler(vale).catch(() => {
       if (!vale()) return;
-      setNaoRecarregou(true);
+      setNaoRecarregou(falha);
       // quem agiu no meio do passo nao ve o alto da pagina
-      mostrar({ titulo: NAO_RECARREGOU, tom: "alerta", chave: "nao-recarregou", acao: { rotulo: "Recarregar a página", aoClicar: recarregar } });
+      mostrar({ titulo: NAO_RECARREGOU[falha].titulo, tom: "alerta", chave: "nao-recarregou",
+        acao: { rotulo: "Recarregar a página", aoClicar: () => recarregar({ gravou }) } });
     }).finally(() => { if (vale()) setRelendo(false); });
   };
   // Devolve se a GRAVACAO foi aceita, assim que o servidor confirma: a janela fecha ja', e a pagina se rele por tras, com os
   // botoes que gravam desligados ate' acabar. A confirmacao vai na mensagem flutuante; a recusa, perto de onde se agiu (na
   // janela aberta, ou no alto).
   const agir: Agir = async (fn, mensagemFeito, opcoes) => {
-    setErro(""); setNaoRecarregou(false); setGravando(true);
+    setErro(""); setNaoRecarregou(null); setGravando(true);
     let gravou = false;
     try {
       const resposta = await fn();
@@ -375,7 +382,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       recarregar();
       if (mensagemFeito) mostrar({ titulo: typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito, comemorar: opcoes?.comemorar });
     } catch (e) {
-      if (gravou) setNaoRecarregou(true); else setErro(mensagemDeErro(e));
+      if (gravou) setNaoRecarregou("gravado"); else setErro(mensagemDeErro(e));
     } finally { setGravando(false); }
     return gravou;
   };
@@ -635,8 +642,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
             medicao: mx, rotulo: metades.length ? rotuloDoBloco(mx) : undefined,
             podeEditar: podeEditar && notasAbertas(mx), podeDesfazer: admin && notasAbertas(mx),
             podeEditarFrc: podeEditar && !FINAIS.includes(mx.estado) }))}
-          aoMudarNotas={() => { recarregar(); setVersaoFrc(v => v + 1); }}
-          aoMudarFrc={() => { recarregar(); setVersaoNotas(v => v + 1); }}
+          aoMudarNotas={x => { recarregar(x); setVersaoFrc(v => v + 1); }}
+          aoMudarFrc={x => { recarregar(x); setVersaoNotas(v => v + 1); }}
           feito={feitoDe(4)} feitoEm={dia(m.nota_emitida_em)} atual={nomeAtual} aoIrAtual={irAtual}
           diasParado={atual === 4 ? linha?.parada?.dias_uteis : null} />
       );
@@ -645,7 +652,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       // so' leitura ate' os envios da obra chegarem (ou falharem): o campo do processo nasce com o nº que eles trazem, e
       // nascido antes ficava vazio
       return <EnvioFeito m={m} grupo={grupo} junta={!!par?.junta} contratoId={contratoId} protocolos={protocolos.dados?.protocolos ?? null}
-        podeEditar={podeEditar && (protocolos.dados !== null || !!protocolos.erro)} comSiga={comSiga} atual={atual !== 0 ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar} />;
+        podeEditar={podeEditar && (protocolos.dados !== null || !!protocolos.erro)} comSiga={comSiga} atual={atual !== 0 ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={() => recarregar()} />;
     }
     if (n === 6) {
       // #1090 (item 5): enquanto uma metade ainda espera o envio da nota, o Pagamento e' so' o da que ja' saiu
@@ -938,8 +945,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   );
   const linhaDoTempo = <LinhaDoTempo eventos={eventos} aberto={tempoAberto} aoAbrir={() => setTempoAberto(true)} />;
   const topo = naoRecarregou ? (
-    <Aviso tom="alerta" titulo={NAO_RECARREGOU} acoes={<Botao tom="contorno" pequeno onClick={recarregar}>Recarregar a página</Botao>}>
-      Recarregue para ver o resultado.
+    <Aviso tom="alerta" titulo={NAO_RECARREGOU[naoRecarregou].titulo}
+      acoes={<Botao tom="contorno" pequeno onClick={() => recarregar({ gravou: naoRecarregou === "gravado" })}>Recarregar a página</Botao>}>
+      {NAO_RECARREGOU[naoRecarregou].texto}
     </Aviso>
   ) : erro && painel === null ? <Recusa>{erro}</Recusa> : null;
   const grade = (corpoDoPasso: ReactNode, lado: ReactNode) => (

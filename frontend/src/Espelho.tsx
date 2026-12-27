@@ -6,6 +6,7 @@ import { api, apiForm, ApiErro, mensagemDeErro } from "./api";
 import { larDoEspelho, tituloMedicao } from "./medicao";
 import { brl, fmtTamanho } from "./formato";
 import { Link } from "./Link";
+import type { AoMudar } from "./MedicaoAtos";
 import type { EspelhoFora } from "./Medicoes";
 // data-hora no fuso de Cuiaba (tempo.ts), e nao no do navegador; competencia em MM/AAAA
 import { fmtCompetencia as competenciaBR, fmtData, fmtDataHora as dataHoraBR, fmtDataPura as dataBR, hojeLocal } from "./tempo";
@@ -82,7 +83,7 @@ const temIbsCbs = (s: Saida[]) => s.some(x => x.ibs !== null || x.cbs !== null);
 export type Referencia = { valor: number; fonte: "aprovado" | "pedido" };
 
 export type PropsEspelho = {
-  contratoId: number; podeEditar: boolean; aoMudar: () => void;
+  contratoId: number; podeEditar: boolean; aoMudar: AoMudar;
   /** `estado` e `espelhoFora` (#1029): a medicao com o boletim recebido, ainda sem espelho, pode registrar o espelho
    *  feito fora do sistema; o registro feito aparece no passo. */
   medicao: { id: number; tipo: string; estado?: string; espelhoFora?: EspelhoFora | null };
@@ -326,7 +327,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
       await api(`/api/espelhos/${esp.id}/envio-externo`, { method: "POST",
         body: JSON.stringify({ enviado_em: enviadoEm, ...(observacao ? { observacao } : {}) }) });
     } catch (e) {
-      if (e instanceof ApiErro && e.status === 409) { void carregar().catch(() => {}); aoMudar(); }
+      if (e instanceof ApiErro && e.status === 409) { void carregar().catch(() => {}); aoMudar({ gravou: false }); }
       return mensagemDeErro(e);
     }
     setJanela(null);

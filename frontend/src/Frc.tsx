@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiErro, apiForm, baixarArquivo, mensagemDeErro } from "./api";
 import { brl } from "./formato";
+import type { AoMudar } from "./MedicaoAtos";
 import { fmtDataPura } from "./tempo";
 import { useMensagem } from "./mensagemFlutuante";
 import { Aviso, Falha, Selo } from "./pecasKit";
@@ -32,7 +33,7 @@ const MOTIVO: Record<string, string> = {
 };
 
 export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, semSoltar = false }: {
-  medicaoId: number; podeEditar: boolean; versao: number; aoMudar: () => void;
+  medicaoId: number; podeEditar: boolean; versao: number; aoMudar: AoMudar;
   aoLer?: (s: SituacaoFrc) => void;
   /** o passo Notas ja' tem a area de soltar das notas (a mesma rota): a da FRC nao se repete */
   semSoltar?: boolean;
@@ -98,7 +99,7 @@ export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, se
       // so' a recusa que diz que a FRC mudou (409: desatualizada; 404: nao existe mais) pede releitura
       if (!(e instanceof ApiErro && (e.status === 409 || e.status === 404))) return;
       await carregar().catch(() => undefined);
-      aoMudar();
+      aoMudar({ gravou: false });
     }
   }
 

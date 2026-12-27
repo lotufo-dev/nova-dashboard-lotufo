@@ -3,6 +3,7 @@ import { api } from "./api";
 import { brl } from "./formato";
 import { FrcConsorcio, type SituacaoFrc } from "./Frc";
 import { useApareceJunto } from "./leituraJunta";
+import type { AoMudar } from "./MedicaoAtos";
 import type { Medicao } from "./Medicoes";
 import { Notas, type ContagemNotas } from "./Notas";
 import { Carregando, Selo } from "./pecasKit";
@@ -37,8 +38,8 @@ export type PropsPassoNotas = {
   versaoNotas: number;
   /** muda quando as notas mudam: a FRC rele */
   versaoFrc: number;
-  aoMudarNotas: () => void;
-  aoMudarFrc: () => void;
+  aoMudarNotas: AoMudar;
+  aoMudarFrc: AoMudar;
   /** passo feito: o "Feito em …" no alto e a area de soltar so' quando ainda falta nota */
   feito?: boolean;
   feitoEm?: string | null;
@@ -157,7 +158,7 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
     <div className="k-pilha k-pilha--6" hidden={!junto}>
       {feito && feitoEm && <FeitoEm data={feitoEm} atual={atual} aoIrAtual={aoIrAtual} />}
       {!feito && leitura && <EsperaLeitura texto="Responsável: faturamento" />}
-      {metades[0] && <RespostasDoFaturamento medicaoId={metades[0].medicao.id} aoChegar={aoMudarNotas} aoLer={() => setRespostasLidas(true)} />}
+      {metades[0] && <RespostasDoFaturamento medicaoId={metades[0].medicao.id} aoChegar={() => aoMudarNotas({ gravou: false })} aoLer={() => setRespostasLidas(true)} />}
       <CabecaBloco h="h3" titulo="Notas fiscais" sub={consorcio ? "Valores integrais do consórcio" : undefined}
         lado={total > 0 ? <Selo pequeno tom={feitas === total ? "bom" : "alerta"}>{`${feitas} de ${total}`}</Selo> : undefined} />
       {metades.map(x => (

@@ -3,8 +3,10 @@ import { useEffect, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
+import type { AoMudar } from "./MedicaoAtos";
 import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
 import { ProvedorMensagens } from "./mensagemFlutuante";
+import { EVENTO_RESPOSTAS_LIDAS } from "./respostasOrgao";
 import { pedidoAcabou, pedidoComecou, zerarPedidos } from "./velocidade";
 
 // A pagina da medicao no kit (prototipo final-kit, 03/12/2026): a faixa da situacao, os avisos, as abas dos passos com o
@@ -16,8 +18,10 @@ const { api, apiForm, baixarArquivo, frc } = vi.hoisted(() => ({ api: vi.fn(), a
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
 // Cada cartao tem fluxo proprio; aqui so' importa onde ele aparece, o que recebe e que, ao avisar a pagina, ela releia.
 vi.mock("./Espelho", () => ({
-  default: ({ abrirForm, referencias }: { abrirForm?: boolean; referencias?: Record<number, unknown> }) =>
-    <div data-espelho="" data-abre-form={String(!!abrirForm)} data-referencias={referencias ? JSON.stringify(referencias) : undefined} />,
+  default: ({ abrirForm, referencias, aoMudar }: { abrirForm?: boolean; referencias?: Record<number, unknown>; aoMudar: AoMudar }) =>
+    <div data-espelho="" data-abre-form={String(!!abrirForm)} data-referencias={referencias ? JSON.stringify(referencias) : undefined}>
+      <button type="button" onClick={() => aoMudar({ gravou: false })}>Registro recusado (teste)</button>
+    </div>,
 }));
 // o passo Planilha e carta (PassoPlanilha.test.tsx); aqui, os avisos que ele manda a' pagina
 vi.mock("./PassoPlanilha", () => ({
@@ -657,6 +661,43 @@ describe("Página da medição: depois de gravar", () => {
     await new Promise(r => setTimeout(r, 20));
     expect(screen.queryByText(/Salvo/)).toBeNull();
     expect(screen.queryByText(/não foi recarregada/)).toBeNull();
+  });
+
+  const NAO_RELEU = "A página não foi recarregada.";
+  const flutuante = () => document.querySelector<HTMLElement>(".k-toast--alerta");
+  it("a recusa que relê a página não gravou nada: se a releitura falha, o aviso não diz “Salvo”, nem depois de tentar de novo", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_gerado" }] });
+    const presas = segurar("/api/contratos/1/medicoes");
+    render(<ProvedorMensagens><MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={null} /></ProvedorMensagens>);
+    await painel("Espelhos");
+    fireEvent.click(await screen.findByRole("button", { name: "Registro recusado (teste)" }));
+    await waitFor(() => expect(presas).toHaveLength(1));
+    presas[0].nao(new Error("caiu"));
+    await waitFor(() => expect(flutuante()?.textContent).toContain(NAO_RELEU));
+    expect(screen.getAllByText(NAO_RELEU)).toHaveLength(2);                          // no alto e na mensagem flutuante
+    fireEvent.click(within(flutuante()!).getByRole("button", { name: "Recarregar a página" }));
+    await waitFor(() => expect(presas).toHaveLength(2));
+    presas[1].nao(new Error("caiu"));
+    await waitFor(() => expect(screen.getAllByText(NAO_RELEU)).toHaveLength(2));
+    fireEvent.click(within(document.querySelector<HTMLElement>(".k-aviso--alerta")!).getByRole("button", { name: "Recarregar a página" }));
+    await waitFor(() => expect(presas).toHaveLength(3));
+    presas[2].nao(new Error("caiu"));
+    await waitFor(() => expect(screen.getAllByText(NAO_RELEU)).toHaveLength(2));
+    expect(screen.queryByText(/Salvo/)).toBeNull();
+  });
+
+  it("a resposta do faturamento que chega relê a página: se a releitura falha, o aviso não diz “Salvo”", async () => {
+    irPara("passo-4");
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    await screen.findByRole("button", { name: "Anexar nota (teste)" });
+    await waitFor(() => expect(leituras("/api/medicoes/5/respostas-orgao")).toHaveLength(1));
+    window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS));
+    await waitFor(() => expect(presas).toHaveLength(1));
+    presas[0].nao(new Error("caiu"));
+    expect(await screen.findByText(NAO_RELEU)).toBeTruthy();
+    expect(screen.queryByText(/Salvo/)).toBeNull();
   });
 
   it("a releitura velha que chega depois da nova não desfaz a nova", async () => {

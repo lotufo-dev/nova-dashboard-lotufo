@@ -102,7 +102,7 @@ describe("FRC do consórcio (passo Notas)", () => {
     expect((await screen.findByRole("alert")).textContent).toContain(DESATUALIZADA);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Baixar PDF" })).toBeNull());
     expect(api).toHaveBeenCalledTimes(2);
-    expect(aoMudar).toHaveBeenCalled();
+    expect(aoMudar.mock.calls).toEqual([[{ gravou: false }]]);      // a pagina rele, e sabe que nada foi salvo aqui
   });
 
   // sem rede ou sem sessao nada mudou no servidor: a pagina relida falharia tambem, e diria que algo foi salvo

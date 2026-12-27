@@ -20,6 +20,10 @@ import Falha from "./Falha";
 export type Agir = (fn: () => Promise<unknown>, feito?: string | ((resposta: unknown) => string),
   opcoes?: { comemorar?: boolean }) => Promise<boolean>;
 
+/** O passo pede que a pagina se releia. `gravou: false`: nada foi salvo por quem esta' na tela (o servidor recusou porque
+ *  outra pessoa ja' mudou, ou chegou uma resposta), e o aviso da releitura que falha nao diz "Salvo". */
+export type AoMudar = (x?: { gravou: boolean }) => void;
+
 // Valor para o campo de texto: "50.000,00" (sem "R$"), no formato que o parse_brl do servidor aceita.
 export function brlCampo(centavos: number | null): string {
   if (centavos === null) return "";
