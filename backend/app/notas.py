@@ -783,9 +783,13 @@ def _diferencas(conn, m, nota_id: int, lida: dict, esp: list[dict] | None = None
         if livres:
             return conferir(livres[0], lida, _cnpj_do_orgao(conn, m["contrato_id"]), ("valor",))
         return [_sem_saida(conn, esp, lida)]
-    v = valor_da_medicao(m)
-    return ([] if v is None or v == lida["valor_centavos"]
-            else [{"campo": "valor", "espelho": v, "nota": lida["valor_centavos"], "grau": "divergente"}])
+    v, valor = valor_da_medicao(m), lida["valor_centavos"]
+    parte = conn.execute("SELECT a.valor_alocado_centavos, n.valor_centavos FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id "
+                         "WHERE a.nota_id=? AND a.medicao_id=? AND a.partilhada=1 AND a.desfeita_em IS NULL", (nota_id, m["id"])).fetchone()
+    if parte is not None:
+        # a nota de mais de uma medicao (docs/adr/0005): o PDF inteiro se confere com o RM, e com a medicao, so' a parte dela
+        v, valor = (v, parte[0]) if valor == parte[1] else (parte[1], valor)
+    return [] if v is None or v == valor else [{"campo": "valor", "espelho": v, "nota": valor, "grau": "divergente"}]
 
 
 def _sem_saida(conn, esp: list[dict], lida: dict) -> dict:
