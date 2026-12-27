@@ -48,6 +48,7 @@ type Dados = { esperadas: Esperada[]; notas: NotaVinculada[]; faltam: number;
 type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; numero?: number; avisos?: string[]; cancelada?: boolean };
 type Anexado = { documento_id: number; repetido: boolean;
   digitar_de_novo?: boolean;     // arquivo repetido e sem leitura, cujos dados a pessoa informa outra vez (o aviso o pediu de novo)
+  pode_corrigir?: boolean;       // arquivo repetido cuja nota foi digitada e o RM ainda nao confirmou: o formulario se abre pelo botao
   leitura: Leitura; nota_id: number | null;
   conferencia: Diferenca[]; faltam: number; estado: string;
   // issue #1027: a FRC assinada por fora com outro numero gerou de novo a FRC com o numero dela
@@ -202,7 +203,10 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     ({ documento_id: r.documento_id, medicao_id: r.medicao_id ?? medicao.id, nome, numero: "", emissao: "", valor: "" });
   const descrever = (nome: string, r: Anexado): Linha => {
     if (r.leitura.cancelada) return { icone: "erro", titulo: `Nota ${r.leitura.numero} está cancelada: não conta e não vai ao órgão`, apoio: nome };
-    if (r.repetido && !r.digitar_de_novo) return { icone: "info", titulo: "Arquivo já anexado a esta medição", apoio: nome };
+    if (r.repetido && !r.digitar_de_novo) {
+      return { icone: "info", titulo: "Arquivo já anexado a esta medição", apoio: nome,
+        ...(r.pode_corrigir ? { deNovo: emBranco(nome, r), manual: r.documento_id } : {}) };
+    }
     if (!r.leitura.ok) {
       return r.nota_id === null && r.leitura.motivo !== "fatura"
         ? { icone: "erro", titulo: `${nome}: ${motivoLeitura(r.leitura.motivo)}: informe número, data e valor`,

@@ -1134,6 +1134,10 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
     return {"documento_id": documento_id, "repetido": repetido, "leitura": lida, "nota_id": nota_id,
             "digitar_de_novo": repetido and tipo_doc == "nfs" and not lida["ok"]
             and _digitar_de_novo(conn, medicao_id, documento_id),
+            # digitada, e o RM nao a confirmou: a tela oferece o formulario sem abri-lo (o arquivo pode so' ter sido solto de novo)
+            "pode_corrigir": repetido and conn.execute(
+                "SELECT 1 FROM notas_fiscais WHERE documento_id=? AND leitura='manual' AND situacao='ativa' AND confirmacao<>'confirmada'",
+                (documento_id,)).fetchone() is not None,
             "conferencia": difs, "faltam": faltam(conn, medicao_id), "estado": estado,
             "frc_gerada": gerada["numero"] if gerada else None,
             "frc_renumerada": renumerada["numero"] if renumerada is not None else None}

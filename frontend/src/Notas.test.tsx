@@ -581,6 +581,24 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
       ["/api/medicoes/4/notas/manual", 9], ["/api/medicoes/4/notas/manual", 10]]);
   });
 
+  it("o arquivo já anexado cuja nota foi digitada oferece o formulário, sem abri-lo", async () => {
+    api.mockImplementation((_url: string, opts?: { method?: string }) => Promise.resolve(opts?.method === "POST"
+      ? { nota_id: 5, conferencia: [], faltam: 0, estado: "nota_emitida" } : comNota({ leitura: "manual" })));
+    apiForm.mockResolvedValue({ ...SEM_LEITURA, repetido: true, digitar_de_novo: false, pode_corrigir: true });
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("scan.pdf")]);
+    const item = within((await screen.findByText("Arquivo já anexado a esta medição")).closest("li")!);
+    expect(screen.queryByRole("button", { name: "Registrar nota" })).toBeNull();
+    fireEvent.click(await item.findByRole("button", { name: "Informar número, data e valor" }));
+    fireEvent.change(item.getByLabelText(/Número da nota/), { target: { value: "2290" } });
+    fireEvent.change(item.getByLabelText(/Emissão/), { target: { value: "2026-09-14" } });
+    fireEvent.input(item.getByLabelText(/Valor bruto/), { target: { value: "1" }, inputType: "insertText", data: "1" });
+    fireEvent.click(item.getByRole("button", { name: "Registrar nota" }));
+    expect(await screen.findByText(/^Nota 2290 registrada manualmente e vinculada/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Informar número, data e valor" })).toBeNull();
+  });
+
   it("o mesmo PDF sem leitura solto outra vez não abre um segundo formulário, e o digitado fica", async () => {
     api.mockResolvedValue(DADOS);
     apiForm.mockResolvedValueOnce(SEM_LEITURA).mockResolvedValueOnce({ ...SEM_LEITURA, repetido: true, digitar_de_novo: true })

@@ -835,6 +835,26 @@ def test_valor_digitado_errado_trava_e_se_acerta_soltando_o_pdf_de_novo(conn, tm
     assert not _soltar_escaneada(conn, mid, _texto, 3106)["digitar_de_novo"]
 
 
+@pytest.mark.parametrize("no_rm", [False, True], ids=["fora-do-rm", "no-rm"])
+def test_numero_digitado_que_nao_e_de_nota_nenhuma_se_acerta_soltando_o_pdf_de_novo(conn, tmp_path, espelho_consorcio, _texto, no_rm):  # noqa: F811
+    """3160 no lugar de 3106, com o valor certo. Sem o RM nada denuncia, e soltar o PDF de novo nao abre o formulario sozinho (pode
+    ser so' um arquivo repetido), mas o oferece. Com a 3106 ja' no RM, a digitada sobra no espelho, e ele abre."""
+    mid = espelho_consorcio
+    s = _saidas_da_empresa(conn, mid)[0]
+    if no_rm:
+        _rodada(conn, tmp_path, _duas(conn, mid, 3106), [])
+    _digitar(conn, _soltar_escaneada(conn, mid, _texto, 3106), 3160, s["valor"])
+    r = _soltar_escaneada(conn, mid, _texto, 3106)
+    assert (r["digitar_de_novo"], r["pode_corrigir"]) == (no_rm, True)
+    notas.registrar_manual(conn, USUARIO, mid, r["documento_id"], 3106, "2026-07-15", s["valor"])
+    assert _ativas(conn, 3160) == [] and len(_ativas(conn, 3106)) == 1
+    assert [(int(n["numero"]), n["valor_centavos"]) for n in sincronizacao_rm.notas_da_medicao(conn, mid)] == [(3106, s["valor"])]
+    assert notas.a_validar(conn, mid) == [] and [d["numero_nf"] for d in protocolo._docs_nota(conn, [mid])] == ["3106"]
+    _rodada(conn, tmp_path, _duas(conn, mid, 3106), [])
+    r = _soltar_escaneada(conn, mid, _texto, 3106)
+    assert not r["digitar_de_novo"] and not r["pode_corrigir"]                  # confirmada no RM: nada a corrigir
+
+
 def test_numeros_trocados_entre_os_dois_pdfs_digitados_se_acertam_quando_o_rm_chega(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
     """Cada PDF levou o numero do outro, com os valores certos: nada denuncia ate' o RM trazer as duas, e a tabela dizer "divergente
     do RM". Dai' em diante, soltar cada um de novo pede os dados dele."""
