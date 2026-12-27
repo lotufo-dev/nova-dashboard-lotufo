@@ -418,6 +418,20 @@ it("PDF que já guarda outra certidão: Corrigir diz qual sai ao salvar, e Salva
   expect([ultimoEnvio()[1].get("corrigido"), ultimoEnvio()[1].get("nas_duas"), ultimoEnvio()[1].get("tipo")]).toEqual(["1", "1", "federal"]);
 });
 
+it("a sessão que vence no meio: depois de entrar, a leitura se tenta de novo e a já lida continua em Confira", async () => {
+  const vencida = new ApiErro(401, "Sessão expirada: nada foi salvo. Entre novamente e repita a ação.");
+  vi.mocked(apiForm).mockRejectedValueOnce(vencida).mockResolvedValueOnce({ ok: true, leitura: LIDA }).mockRejectedValueOnce(vencida);
+  render(<Teste />);
+  anexar(pdf("cndt.pdf"));
+  const c = await within(janela()).findByRole("article", { name: "cndt.pdf" });
+  fireEvent.click(await within(c).findByRole("button", { name: "Tentar novamente" }));
+  await within(c).findByText("Confira");
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  expect((await within(c).findByRole("alert")).textContent).toContain("Sessão expirada");
+  expect(within(c).getByText("Confira")).toBeTruthy();
+  expect(within(c).getByRole("button", { name: "Salvar" })).toBeTruthy();
+});
+
 it("recusa do servidor (positiva) não tem Tentar novamente", async () => {
   vi.mocked(apiForm).mockResolvedValueOnce({ ok: false, motivo: "positiva", digitavel: false, mensagem: "Certidão positiva não serve para protocolo." });
   render(<Teste />);

@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { ApiErro, apiForm, mensagemDeErro } from "./api";
+import { ApiErro, apiForm, mensagemDeErro, SESSAO_RENOVADA } from "./api";
 import {
   cnpjBR, NATUREZA, ROTULO_TIPO, TIPOS, type Lida, type LidaRegularidade, type LidosCertidao, type LidosRegularidade, type RespostaLer, type SalvoComo,
 } from "./documentosDados";
@@ -108,7 +108,8 @@ const ehPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name
 const tamanho = (b: number) => (b > 1048576 ? `${(b / 1048576).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const urlDe = (f: File) => (typeof URL.createObjectURL === "function" ? URL.createObjectURL(f) : null);
 const soltarUrl = (u: string | null) => { if (u && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(u); };
-const rede = (e: unknown) => !(e instanceof ApiErro) || e.status === 0 || e.status >= 500;
+/** A falha passageira, que se tenta de novo com o mesmo arquivo: a rede, o servidor e a sessao que venceu ou se renovou em outra aba. */
+const rede = (e: unknown) => !(e instanceof ApiErro) || e.status === 0 || e.status === 401 || e.status >= 500 || e.message === SESSAO_RENOVADA;
 const nomeDocumento = (chave: string) => (chave === "regularidade" ? "Regularidade mensal" : ROTULO_TIPO[chave] ?? chave);
 /** O teto da competencia (aaaa-mm), como no servidor: a folha do DP de um mes que ainda nao acabou nao existe. O mes
  *  corrente so' quando a leitura o achou no cabecalho da folha. */
