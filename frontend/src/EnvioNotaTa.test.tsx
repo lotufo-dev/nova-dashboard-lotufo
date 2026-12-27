@@ -1100,6 +1100,8 @@ describe("Envio da nota no kit", () => {
         motivo: /se o anexo foi removido/, feito: "Link removido." }],
       ["Montar a carta", { rota: "/api/protocolos/7/montar", props: { envios: [MTPAR] }, clicar: () => clicar("Montar a carta"), antes: daCarta("rascunho"), depois: daCarta("montado"),
         motivo: /se a carta foi montada/, feito: "Carta montada." }],
+      ["Montar a carta na virada do ano", { rota: "/api/protocolos/7/montar", props: { envios: [MTPAR] }, clicar: () => clicar("Montar a carta"), antes: daCarta("rascunho"), depois: daCarta("montado", { oficio: "CT/362/EX/2027" }),
+        motivo: /se a carta foi montada/, feito: "Nº CT/362/EX/2027, com o ano da data da carta." }],
       ["Tentar novamente a conferência", { rota: "/api/protocolos/7/conferir", props: { envios: [MTPAR] }, clicar: () => clicar("Tentar novamente a conferência da carta assinada"),
         antes: daCarta("assinado", { conferencia: { situacao: "nao_terminou", motivo: "O servidor reiniciou" } }), depois: daCarta("assinado", { conferencia: { situacao: "terminou", ok: true, avisos: [] } }),
         motivo: /se a conferência da carta recomeçou/ }],
