@@ -325,7 +325,7 @@ class CartaPronta(ValueError):
         r = conn.execute("SELECT a.criado_em, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
                          "WHERE a.entidade='protocolo' AND a.entidade_id=? AND a.acao=? ORDER BY a.id DESC LIMIT 1",
                          (str(p["id"]), "protocolo.assinado" if assinada else "protocolo.montar")).fetchone()
-        por = f", {'anexada' if assinada else 'montada'} por {r['nome']} em {tempo.para_local(datetime.datetime.fromisoformat(r['criado_em'])):%d/%m/%Y}" \
+        por = f"{', anexada' if assinada else ''} por {r['nome']} em {tempo.para_local(datetime.datetime.fromisoformat(r['criado_em'])):%d/%m/%Y}" \
             if r and r["nome"] else ""
         super().__init__(f"O ofício {p['numero_oficio']} já tem a carta {'assinada' if assinada else 'montada'}{por}. "
                          "Continuar descarta essa carta")
