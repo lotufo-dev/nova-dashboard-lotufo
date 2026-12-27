@@ -302,7 +302,7 @@ function CartaoEmails({ s, ir, eu }: { s: Servico; ir: Ir; eu?: number }) {
   const minha = linhas.find(l => (l.situacao === "nao_conectada" || l.situacao === "recusada") && eu !== undefined && l.remetente?.usuario_id === eu);
   return <Cartao s={s} corpo={<>
     {s.redirecionamento && <Aviso tom="ruim" linha>Redirecionamento de teste ativo: todo e-mail do sistema é enviado apenas para o endereço de teste.</Aviso>}
-    {falha && ha("nao_conectada") && <Aviso tom="ruim" linha>Há e-mail automático sem conta conectada: ele fica apenas registrado no log até a conta ser conectada em Minha conta.</Aviso>}
+    {falha && ha("nao_conectada") && <Aviso tom="ruim" linha>{`Há e-mail automático sem conta conectada: ele não sai até a conta ser conectada em Minha conta.${linhas.some(l => l.situacao === "nao_conectada" && l.nao_enviados) ? " O que não saiu está em Envios." : ""}`}</Aviso>}
     {falha && ha("recusada") && <Aviso tom="ruim" linha>A Microsoft não aceita mais a conta que envia: os e-mails automáticos dela não saem até a pessoa reconectar em Minha conta.</Aviso>}
     {falha && ha("nao_enviada") && <Aviso tom="ruim" linha>A cobrança de certidões não foi enviada: o motivo está em cada e-mail não enviado.</Aviso>}
     {falha && ha("sem_remetente", "sem_usuario") && <Aviso tom="ruim" linha>Há e-mail automático sem remetente que envie: confira o cadastro geral.</Aviso>}

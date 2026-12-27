@@ -298,7 +298,8 @@ describe("Administração > Monitoramento", () => {
                                        contas_conectadas: 0, usuarios_ativos: 2, redirecionamento: false });
     servir({ "/api/admin/monitoramento": monitoramento({ emails: emails(2) }) });
     abrir("monitoramento");
-    expect(await screen.findByText(/Há e-mail automático sem conta conectada/)).toBeTruthy();
+    expect((await screen.findByText(/Há e-mail automático sem conta conectada/)).textContent).toBe(
+      "Há e-mail automático sem conta conectada: ele não sai até a conta ser conectada em Minha conta.");
     expect(screen.queryByRole("link", { name: "Conectar minha conta" })).toBeNull();
     cleanup();
     servir({ "/api/admin/monitoramento": monitoramento({ emails: emails(1) }) });
