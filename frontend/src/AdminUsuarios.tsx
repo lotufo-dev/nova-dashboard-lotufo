@@ -277,7 +277,8 @@ export default function AdminUsuarios({ eu, busca }: { eu: number; busca: Record
                   ) : "Ativo"}</td>
                   <td data-rotulo="Conta Microsoft">{!u.ativo || contas.erro || !contas.dados ? <Traco />
                     : c?.recusada_em ? <><SeloP tom="ruim">Precisa reconectar</SeloP><Sub>{`desde ${diaHora(c.recusada_em).replace(/ às .*/, "")}`}</Sub></>
-                    : c?.conectada ? <><SeloP tom="bom">Conectada</SeloP>{c.token_em && <Sub>{`desde ${diaHora(c.token_em).replace(/ às .*/, "")}`}</Sub>}</>
+                    : c?.conectada ? <><SeloP tom="bom">Conectada</SeloP>{c.conta_de && <Sub><SeloP tom="alerta">Conta de outra pessoa</SeloP></Sub>}
+                      {c.conta && c.conta !== u.email.toLowerCase() && <Sub>{[c.conta, c.conta_de].filter(Boolean).join(" · ")}</Sub>}{c.token_em && <Sub>{`desde ${diaHora(c.token_em).replace(/ às .*/, "")}`}</Sub>}</>
                       : <SeloP tom="neutro">Não conectada</SeloP>}</td>
                   <td data-rotulo="Último acesso">{u.ultimo_acesso ? (
                     <span className="k-pilha k-pilha--1"><button type="button" className="k-link ad-link-botao" onClick={() => setJanela({ tipo: "acessos", u })}>

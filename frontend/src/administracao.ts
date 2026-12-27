@@ -201,7 +201,9 @@ export function textoDaObra(o: { obra: string | null; obra_numero: string | null
 
 export type Usuario = { id: number; nome: string; email: string; perfil: string; ativo: number; bloqueado_ate?: string | null;
                         ultimo_acesso?: { data: string; origem: string | null } | null };
-export type ContaMicrosoft = { usuario_id: number; conectada: boolean; token_em: string | null; recusada_em?: string | null };
+export type ContaMicrosoft = { usuario_id: number; conectada: boolean; token_em: string | null; recusada_em?: string | null;
+                               /** o endereco que envia por ela (nulo enquanto nao se sabe) e, se ele e' o login de outra pessoa, de quem */
+                               conta?: string | null; conta_de?: string | null };
 export const SENHA_MINIMA = 10;
 /** Os perfis na janela de Novo usuario e Alterar perfil, com a frase de cada um. */
 export const PERFIS: { id: "engenharia" | "admin" | "diretoria"; rotulo: string; ajuda: string }[] = [
@@ -324,7 +326,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "certidao.correcao_manual": "Certidão corrigida à mão",
   "regularidade.registrar": "Regularidade registrada", "regularidade.competencia_corrigida": "Competência da regularidade corrigida",
   "entidade.criar": "Entidade criada", "entidade.coligada_rm": "Coligada do RM da entidade", "entidade.desativar": "Entidade desativada",
-  "correio.envio": "E-mail enviado", "correio.assinatura": "Assinatura de e-mail gravada",
+  "correio.envio": "E-mail enviado", "correio.assinatura": "Assinatura de e-mail gravada", "correio.conta_conectada": "Conta Microsoft conectada",
   "copia_dono.reenviar": "Cópia de segurança por e-mail reenviada",
   "cadastro.aplicar": "Cadastro aplicado", "cadastro.orgao": "Cadastro: órgão", "cadastro.entidade": "Cadastro: entidade",
   "cadastro.consorciadas": "Cadastro: consorciadas", "cadastro.contrato": "Cadastro: obra", "cadastro.datas_base": "Cadastro: datas-base",
@@ -380,12 +382,17 @@ function registro(texto: string | null | undefined): Record<string, unknown> {
   }
 }
 
-/** O que mudou na conta de uma pessoa, em palavras: criada, com outro perfil, desativada ou reativada. O codigo gravado e' um
- *  so' (`usuario.atualizar`), e dar acesso total saia igual a desativar. Null nos outros eventos e quando nada mudou. */
+/** O que mudou na conta de uma pessoa, em palavras: criada, com outro perfil, desativada, reativada (o codigo gravado e' um
+ *  so', `usuario.atualizar`, e dar acesso total saia igual a desativar) ou com a conta Microsoft que passou a enviar por ela.
+ *  Null nos outros eventos e quando nada mudou. */
 export function mudancaDoUsuario(ev: Pick<Evento, "acao" | "antes" | "depois">): { acao: string; detalhe: string | null } | null {
   const antes = registro(ev.antes), depois = registro(ev.depois);
   const perfil = (v: unknown) => PERFIS.find(p => p.id === v)?.rotulo ?? String(v);
   if (ev.acao === "usuario.criar" && depois.perfil) return { acao: rotuloAcao(ev.acao), detalhe: `como ${perfil(depois.perfil)}` };
+  if (ev.acao === "correio.conta_conectada") {
+    return { acao: rotuloAcao(ev.acao), detalhe: depois.conta ? `com ${String(depois.conta)}${depois.login_de ? `, o login de ${String(depois.login_de)}` : ""}`
+      : "sem resposta da Microsoft sobre qual é a conta" };
+  }
   if (ev.acao !== "usuario.atualizar") return null;
   const detalhe = depois.perfil && depois.perfil !== antes.perfil ? `de ${perfil(antes.perfil)} para ${perfil(depois.perfil)}` : null;
   if (typeof depois.ativo === "boolean" && depois.ativo !== Boolean(antes.ativo)) return { acao: depois.ativo ? "Usuário reativado" : "Usuário desativado", detalhe };

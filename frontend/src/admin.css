@@ -114,3 +114,6 @@
 
 /* a falha do "Carregar mais", na largura do rodape, embaixo do botao */
 .ad-pe-falha { flex: 1 1 100%; min-width: 0; }
+
+/* o Objeto da Auditoria leva e-mail e navegador, sem espaco para quebrar: no celular eles passavam da borda */
+.ad-objeto { overflow-wrap: break-word; }

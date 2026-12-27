@@ -492,6 +492,20 @@ describe("Administração > Usuários", () => {
     { id: 2, nome: "Engenharia", email: "e@exemplo.com.br", perfil: "engenharia", ativo: 1, ultimo_acesso: null },
   ];
 
+  it("a conta conectada diz o endereço que envia e, se é o login de outra pessoa, de quem é", async () => {
+    servir({ "/api/admin/usuarios": USUARIOS, "/api/admin/contas-microsoft": [
+      { usuario_id: 1, conectada: true, token_em: AGORA, recusada_em: null, conta: "a@exemplo.com.br", conta_de: null },
+      { usuario_id: 2, conectada: true, token_em: AGORA, recusada_em: null, conta: "a@exemplo.com.br", conta_de: "Administração" }] });
+    abrir("usuarios");
+    const linha = await screen.findByRole("row", { name: /Engenharia/ });
+    expect(await within(linha).findByText("Conta de outra pessoa")).toBeTruthy();
+    expect(within(linha).getByText("a@exemplo.com.br · Administração")).toBeTruthy();
+    // a conta da propria pessoa ja' esta' escrita embaixo do nome dela
+    const propria = screen.getByRole("row", { name: /^Administração/ });
+    expect(within(propria).getAllByText("a@exemplo.com.br")).toHaveLength(1);
+    expect(within(propria).queryByText("Conta de outra pessoa")).toBeNull();
+  });
+
   it("a conta que a Microsoft recusou não aparece como conectada", async () => {
     servir({ "/api/admin/usuarios": USUARIOS, "/api/admin/contas-microsoft": [
       { usuario_id: 1, conectada: true, token_em: AGORA, recusada_em: null },

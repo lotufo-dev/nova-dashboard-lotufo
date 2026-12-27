@@ -100,7 +100,7 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
                   <td className="k-tabela__curta" data-rotulo="Data e hora">{diaHora(ev.criado_em)}</td>
                   <td data-rotulo="Quem">{quem(ev)}</td>
                   <td data-rotulo="Ação">{rotuloDoEvento(ev)}</td>
-                  <td data-rotulo="Objeto"><Objeto ev={ev} ir={ir} /></td>
+                  <td className="ad-objeto" data-rotulo="Objeto"><Objeto ev={ev} ir={ir} /></td>
                 </tr>
               );
             }
@@ -120,7 +120,7 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
                     <td className="k-tabela__curta" data-rotulo="Data e hora">{diaHora(ev.criado_em)}</td>
                     <td data-rotulo="Quem">{quem(ev)}</td>
                     <td data-rotulo="Ação">{rotuloDoEvento(ev)}</td>
-                    <td data-rotulo="Objeto"><Objeto ev={ev} ir={ir} /></td>
+                    <td className="ad-objeto" data-rotulo="Objeto"><Objeto ev={ev} ir={ir} /></td>
                   </tr>
                 ))}
               </Fragment>

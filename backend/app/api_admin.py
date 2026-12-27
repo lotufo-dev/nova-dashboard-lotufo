@@ -1,4 +1,5 @@
 import datetime
+import json
 import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query
 from app import (alertas_seguranca, auditoria, auditoria_objeto, avisos, backup, conferencia_rm, copia_dono, copia_dono_envio, correio,
@@ -183,19 +184,34 @@ def _ultima_aplicacao(conn) -> dict | None:
     return {"aplicado_em": tempo.iso_utc(r["aplicado_em"]), "usuario_id": r["usuario_id"], "usuario": r["nome"]}
 
 
+def _conta_que_envia(conn, usuario_id: int) -> str | None:
+    """O endereco da conta Microsoft ligada, pelo que a auditoria guardou por ultimo: a ligacao ou, na conta ligada antes
+    de ela ficar registrada, o envio."""
+    r = conn.execute("SELECT depois FROM audit_log WHERE usuario_id=? AND acao IN ('correio.conta_conectada', 'correio.envio') "
+                     "ORDER BY id DESC LIMIT 1", (usuario_id,)).fetchone()
+    d = json.loads(r["depois"]) if r else {}
+    return (d.get("conta") or d.get("remetente") or "").lower() or None
+
+
 @router.get("/contas-microsoft")
 def contas_microsoft(usuario: dict = Depends(exigir("administrar", com_csrf=False)),
                      conn: sqlite3.Connection = Depends(conexao)):
     """Quem tem a conta Microsoft conectada (bloco 9). Cada pessoa conecta a propria em Minha conta;
     aqui so' se ve. `token_em` = quando o arquivo do token foi gravado pela ultima vez; `recusada_em` = desde quando a
-    Microsoft nao aceita mais a conta (`falhas_envio`, a mesma leitura do avatar e do sino)."""
+    Microsoft nao aceita mais a conta (`falhas_envio`, a mesma leitura do avatar e do sino); `conta` = o endereco que
+    envia por ela, da ultima ligacao ou do ultimo envio (nulo enquanto nao se sabe), e `conta_de` = de quem e', quando
+    ele e' o login de outra pessoa."""
+    logins = {u["email"].lower(): u for u in conn.execute("SELECT id, nome, email FROM usuarios")}
     contas = []
     for u in conn.execute("SELECT id, nome, email, perfil FROM usuarios WHERE ativo=1 ORDER BY nome"):
         token_em = None
         if correio.conectado(u["id"]):
             mtime = correio.arquivo_token(u["id"]).stat().st_mtime
             token_em = datetime.datetime.fromtimestamp(mtime, datetime.timezone.utc).isoformat(timespec="seconds")
+        conta = _conta_que_envia(conn, u["id"]) if token_em else None
+        dona = logins.get(conta)
         contas.append({"usuario_id": u["id"], "nome": u["nome"], "email": u["email"], "perfil": u["perfil"],
-                       "conectada": token_em is not None, "token_em": token_em,
+                       "conectada": token_em is not None, "token_em": token_em, "conta": conta,
+                       "conta_de": dona["nome"] if dona and dona["id"] != u["id"] else None,
                        "recusada_em": falhas_envio.situacao_da_conta(conn, u["id"])["recusada_em"]})
     return contas

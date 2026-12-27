@@ -210,6 +210,12 @@ describe("administração", () => {
       .toEqual({ acao: "Usuário reativado", detalhe: "de Diretoria para Engenharia" });
     expect(mudou(null, { nome: "Maria Exemplo", email: "maria@exemplo.com.br", perfil: "admin" }, "usuario.criar"))
       .toEqual({ acao: "Usuário criado", detalhe: "como Administrador" });
+    // a conta Microsoft que passou a enviar pela pessoa, e de quem ela e' quando e' de outra
+    const ligou = (depois: object) => mudou(null, depois, "correio.conta_conectada");
+    expect(ligou({ conta: "maria@exemplo.com.br" })).toEqual({ acao: "Conta Microsoft conectada", detalhe: "com maria@exemplo.com.br" });
+    expect(ligou({ conta: "jose@exemplo.com.br", login_de: "José Exemplo" }))
+      .toEqual({ acao: "Conta Microsoft conectada", detalhe: "com jose@exemplo.com.br, o login de José Exemplo" });
+    expect(ligou({ conta: null })).toEqual({ acao: "Conta Microsoft conectada", detalhe: "sem resposta da Microsoft sobre qual é a conta" });
     // gravado igual, registro ilegivel, outra acao: o nome comum da acao
     expect(mudou({ perfil: "admin", ativo: 1 }, { perfil: "admin" })).toBeNull();
     expect(mudancaDoUsuario({ acao: "usuario.atualizar", antes: "{", depois: null })).toBeNull();
