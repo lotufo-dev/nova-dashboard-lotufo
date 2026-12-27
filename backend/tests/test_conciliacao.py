@@ -270,8 +270,10 @@ def test_ensaio_da_conciliacao_diz_qual_medicao_vira_recebida(conn, cid, tmp_pat
               [_baixa(9, 502, 640.0, 640.0, 1, PAGO)])
     rel = conciliacao.conciliar(conn, 1, ensaio=True)
     assert (rel["ligadas"], rel["recebidas"]) == (2, 1)
-    assert [x.partition(" ← ")[2] for x in rel["medicoes"]] == [
+    assert [x.partition(" (2025-03): ")[2] for x in rel["medicoes"]] == [
         "NF 0000000501 (R$ 500,01)", f"NF 0000000502 (R$ 700,03); recebida em {PAGO[8:10]}/{PAGO[5:7]}/{PAGO[:4]}"]
+    for linha in rel["medicoes"]:
+        linha.encode("cp1252")          # o console do servidor Windows: o que ele nao tem sai "?", que se le como duvida
 
 
 def test_corte_de_novo_nao_fecha_a_medicao_com_recebimento_desfeito(conn, cid, tmp_path, capsys):

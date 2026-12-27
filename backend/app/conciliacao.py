@@ -201,7 +201,7 @@ def conciliar(conn, usuario_id: int, ensaio: bool, antigas: tuple[list, list] | 
                     sincronizacao_rm.alocar(conn, usuario_id, nid, m["id"], "detectado", CONFIANCA, REGRA)
                     n = conn.execute("SELECT numero, valor_centavos FROM notas_fiscais WHERE id=?", (nid,)).fetchone()
                     notas_ligadas.append(f"NF {n['numero']} ({dinheiro.format_brl(n['valor_centavos'])})")
-                ligadas.append((m, f"{_nome(m)} ← {' + '.join(notas_ligadas)}"))
+                ligadas.append((m, f"{_nome(m)}: {' + '.join(notas_ligadas)}"))
                 rel["ligadas"] += 1
                 por_obra[obra]["ligadas"] += 1
             sincronizacao_rm._recebimentos(conn)
