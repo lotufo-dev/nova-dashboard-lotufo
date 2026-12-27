@@ -4,12 +4,15 @@ import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Janela } from "./pecasKit";
 import { cliqueSimples, hrefDe, type Ir, type Rota } from "./rota";
 import { quandoFoi } from "./Sino";
-import { depoisDaTela, semContar } from "./velocidade";
+import { esquecerUso, telaEmUso } from "./usoDaTela";
+import { semContar } from "./velocidade";
 
 // A JANELA DO PRIMEIRO ACESSO DO DIA (issue #957, P18, decisao do dono de 05/12/2026): no primeiro acesso de cada dia,
 // o que entrou em "Acoes pendentes" desde o acesso anterior (orgao respondeu, nota emitida, protocolo recebido, medicao
 // aprovada), cada item com o link para a medicao. Quem decide se mostra e' o servidor (POST /api/inicio/janela-do-dia,
 // `janela_do_dia.py`), que tambem conta o acesso: a tela pede uma vez ao montar a moldura e so' abre se ele mandar.
+// O pedido sai com a moldura, sem esperar os dados da tela como o sino: o que chega depois entraria por cima de quem ja' le. Se a pessoa ja'
+// mexeu na tela quando a resposta chega (rede lenta), a janela espera a proxima tela que ela abrir.
 // A diretoria nao tem a janela (a moldura nao a desenha, e o servidor recusa).
 
 export type TipoNovidade = "resposta" | "nota_emitida" | "protocolo" | "aprovada";
@@ -37,42 +40,44 @@ function chave(usuarioId: number, agora = new Date()): string {
   return `${usuarioId}:${agora.getFullYear()}-${dois(agora.getMonth() + 1)}-${dois(agora.getDate())}`;
 }
 
-export default function JanelaDoDia({ ir, usuarioId }: { ir: Ir; usuarioId: number }) {
+export default function JanelaDoDia({ rota, ir, usuarioId }: { rota: Rota; ir: Ir; usuarioId: number }) {
   const [dados, setDados] = useState<Resposta | null>(null);
-  const [aberta, setAberta] = useState(false);
+  const [guardada, setGuardada] = useState(false);
 
   useEffect(() => {
     let vivo = true;
+    const receber = (r: Resposta) => { if (vivo && r.mostrar && r.itens.length) { setDados(r); setGuardada(telaEmUso()); } };
     const pedir = () => {
       const k = chave(usuarioId);
       if (pedidos.has(k)) return;
+      esquecerUso();      // o que a pessoa fez ate' aqui foi para chegar (a senha, o link) ou e' de ontem, na aba que ficou aberta
       // sem leitura, nada se mostra: a janela e' um resumo, o sino e as filas continuam com tudo
       const p = semContar(() => api<Resposta>("/api/inicio/janela-do-dia", { method: "POST" }));
       pedidos.set(k, p);
-      p.then(r => { if (vivo && r.mostrar && r.itens.length) { setDados(r); setAberta(true); } })
+      p.then(receber)
         .catch(() => { pedidos.delete(k); });     // sem resposta (sessao expirada, rede): a proxima volta pede de novo
     };
     const aoVoltar = () => { if (document.visibilityState !== "hidden") pedir(); };
     // a primeira montagem desta pessoa hoje, ou o pedido que ja' saiu (montagem dupla): o resultado e' o mesmo
-    const k = chave(usuarioId);
-    const ja = pedidos.get(k);
-    let desistir = () => {};
-    if (ja) ja.then(r => { if (vivo && r.mostrar && r.itens.length) { setDados(r); setAberta(true); } }).catch(() => {});
-    else desistir = depoisDaTela(pedir);
+    const ja = pedidos.get(chave(usuarioId));
+    if (ja) ja.then(receber).catch(() => {});
+    else pedir();
     document.addEventListener("visibilitychange", aoVoltar);
     window.addEventListener("focus", aoVoltar);
     window.addEventListener(EVENTO_SESSAO_VOLTOU, aoVoltar);
     return () => {
       vivo = false;
-      desistir();
       document.removeEventListener("visibilitychange", aoVoltar);
       window.removeEventListener("focus", aoVoltar);
       window.removeEventListener(EVENTO_SESSAO_VOLTOU, aoVoltar);
     };
   }, [usuarioId]);
 
-  if (!dados || !aberta) return null;
-  const fechar = () => setAberta(false);
+  // a tela mudou: a janela guardada abre com a nova
+  useEffect(() => setGuardada(false), [rota]);
+
+  if (!dados || guardada) return null;
+  const fechar = () => setDados(null);
   return (
     <Janela titulo="Desde o seu último acesso" aoFechar={fechar} largura="media" focoInicial="janela"
       focoAoFechar={() => document.getElementById("conteudo")}

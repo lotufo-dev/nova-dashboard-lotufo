@@ -208,9 +208,9 @@ describe("cada resposta serve uma vez, por pouco tempo e só se veio boa", () =>
 });
 
 describe("a moldura espera a tela", () => {
-  const DA_MOLDURA = ["/api/health", "/api/sino", "/api/inicio/janela-do-dia", "/api/correio/status", "/api/correio/respostas/ler"];
+  const DA_MOLDURA = ["/api/health", "/api/sino", "/api/correio/status", "/api/correio/respostas/ler"];
 
-  it("sino, conta, janela do dia, respostas e a faixa da instalação saem juntos, depois dos dados da obra", async () => {
+  it("sino, conta, respostas e a faixa da instalação saem juntos, depois dos dados da obra; a janela do dia, que abre por cima da tela, não espera", async () => {
     let chegar = () => {};
     const dados = new Promise<void>(ok => { chegar = ok; });
     servidor({ "/api/auth/eu": () => json(EU) }, () => dados.then(() => json({}, 500)));
@@ -219,6 +219,7 @@ describe("a moldura espera a tela", () => {
     await screen.findByRole("navigation", { name: "Páginas" });
     await new Promise(ok => setTimeout(ok, 300));
     expect(pedidos.filter(p => DA_MOLDURA.includes(p))).toEqual([]);
+    expect(vezes("/api/inicio/janela-do-dia")).toBe(1);
     chegar();
     await waitFor(() => expect(pedidos.filter(p => DA_MOLDURA.includes(p)).sort()).toEqual([...DA_MOLDURA].sort()));
   });

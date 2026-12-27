@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import JanelaDoDia, { esquecerPedidoDoDia, type Novidade } from "./JanelaDoDia";
+import Janela, { esquecerPedidoDoDia, type Novidade } from "./JanelaDoDia";
+import { type Ir, ir as irPara, useRota } from "./rota";
 
 // A janela do primeiro acesso do dia (#957, P18): o servidor decide se mostra e conta o acesso; a tela pede uma vez por
 // carga da pagina e lista cada novidade com o link para a medicao. Obras ficticias.
@@ -13,6 +14,8 @@ const ITENS: Novidade[] = [
   { tipo: "nota_emitida", titulo: "Nota emitida", medicao_id: 70, contrato_id: 7, medicao: "15ª Medição", obra: "Obra Exemplo", quando: ONTEM },
 ];
 
+const JanelaDoDia = (p: { ir: Ir; usuarioId: number }) => <Janela rota={useRota().rota} {...p} />;
+
 function montar(resposta: unknown) {
   api.mockResolvedValue(resposta);
   const ir = vi.fn();
@@ -21,7 +24,7 @@ function montar(resposta: unknown) {
 }
 
 describe("JanelaDoDia", () => {
-  afterEach(() => { cleanup(); api.mockReset(); esquecerPedidoDoDia(); });
+  afterEach(() => { cleanup(); api.mockReset(); esquecerPedidoDoDia(); window.history.replaceState(null, "", "/"); });
 
   it("no primeiro acesso do dia lista o que entrou, cada item leva a' medicao", async () => {
     const ir = montar({ mostrar: true, desde: ONTEM, itens: ITENS });
@@ -79,6 +82,38 @@ describe("JanelaDoDia", () => {
     window.dispatchEvent(new Event("focus"));
     await screen.findByRole("dialog");
     expect(api).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([["clicou", () => fireEvent.pointerDown(document.body)], ["digitou", () => fireEvent.keyDown(document.body, { key: "a" })],
+    ["rolou", () => fireEvent.wheel(document.body)]])("a pessoa já %s na tela: a janela espera a próxima tela, e abre uma vez", async (_, mexer) => {
+    window.history.replaceState(null, "", "/obras");
+    let chegar = (_r: unknown) => {};
+    api.mockReturnValue(new Promise(ok => { chegar = ok; }));
+    render(<JanelaDoDia ir={vi.fn()} usuarioId={1} />);
+    mexer();
+    await act(async () => { chegar({ mostrar: true, desde: ONTEM, itens: ITENS }); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => irPara({ tela: "obras" }, { busca: { q: "exemplo" } }));      // o filtro e' a mesma tela
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => irPara({ tela: "financeiro" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Entendi" }));
+    act(() => irPara({ tela: "obras" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
+  it("o que a pessoa fez para chegar (a senha, o link) não conta como uso da tela, nem o de ontem na aba que ficou aberta", async () => {
+    window.history.replaceState(null, "", "/obras");
+    fireEvent.keyDown(document.body, { key: "Enter" });      // na tela Entrar, no mesmo endereco
+    montar({ mostrar: true, desde: ONTEM, itens: ITENS });
+    await screen.findByRole("dialog");
+    cleanup(); esquecerPedidoDoDia();                    // no dia seguinte, o pedido e' outro
+    api.mockRejectedValueOnce(new Error("rede"));
+    render(<JanelaDoDia ir={vi.fn()} usuarioId={1} />);
+    await act(async () => {});
+    fireEvent.pointerDown(document.body);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await screen.findByRole("dialog");
   });
 
   it("'Entendi' fecha", async () => {
