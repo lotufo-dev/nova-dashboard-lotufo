@@ -1029,3 +1029,68 @@ def test_montar_com_a_data_da_carta_pela_api(api):
     r = cl.post(f"/api/protocolos/{pid}/montar", json={"data": "2026-08-31"})
     assert r.status_code == 422 and "antes de 01/09/2026" in r.json()["detail"]
     assert cl.post(f"/api/protocolos/{pid}/montar", json={"data": "2026-09-05"}).status_code == 200
+
+
+# --- a lista dos envios da obra (velocidade, 26/12/2026) --------------------------------------------------------------
+
+def _medicao_da_obra(cid, numero, tipo, competencia="2026-09", estado="nota_emitida"):
+    c = db.get_conn()
+    mid = c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                    "VALUES (?,?,?,?,?,100001)", (cid, numero, tipo, competencia, estado)).lastrowid
+    c.commit(); c.close()
+    return mid
+
+
+def _envio_da(cl, cid, mid, oficio):
+    r = cl.post(f"/api/contratos/{cid}/protocolos",
+                json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": oficio})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_lista_dos_envios_confere_cada_um_uma_vez_so_e_igual_ao_detalhe(api, monkeypatch):
+    """`protocolo.listar` ja' traz cada envio conferido, e a rota conferia todos de novo: metade do pedido."""
+    cl, cid, mid = api
+    montado = _envio_da(cl, cid, mid, "301")
+    assert cl.post(f"/api/protocolos/{montado}/montar", json={"corpo": "Segue a nota."}).status_code == 200
+    rascunho = _envio_da(cl, cid, _medicao_da_obra(cid, 24, "execucao", "2026-10"), "302")
+    conferidos, detalhe = [], protocolo.detalhe
+    monkeypatch.setattr(protocolo, "detalhe", lambda conn, pid, *a: conferidos.append(pid) or detalhe(conn, pid, *a))
+    lista = cl.get(f"/api/contratos/{cid}/protocolos").json()["protocolos"]
+    assert conferidos == [rascunho, montado]                       # uma vez cada um, do mais novo ao mais antigo
+    assert lista == [cl.get(f"/api/protocolos/{pid}").json() for pid in (rascunho, montado)]
+    assert lista[0]["corpo_padrao"] and lista[0]["corpo_carta"] is None             # sem texto gravado, o padrao
+    assert lista[1]["corpo_carta"] == "Segue a nota." and "corpo_padrao" not in lista[1]
+
+
+def test_envios_de_uma_medicao_sao_os_dela_e_os_da_outra_metade(api, monkeypatch):
+    cl, cid, mid = api
+    reajuste = _medicao_da_obra(cid, 23, "reajuste")
+    # mesmo numero em outra competencia nao e' metade desta (`medicoes.outra_metade`)
+    outro_mes = _medicao_da_obra(cid, 23, "reajuste", "2026-08")
+    seguinte = _medicao_da_obra(cid, 24, "execucao", "2026-10")
+    sem_envio = _medicao_da_obra(cid, 25, "execucao", "2026-11")
+    da_execucao, do_reajuste, do_outro_mes, da_seguinte = (
+        _envio_da(cl, cid, m, str(n)) for n, m in enumerate((mid, reajuste, outro_mes, seguinte), start=301))
+    descartado = _envio_da(cl, cid, mid, "305")
+    assert cl.post(f"/api/protocolos/{descartado}/descartar", json={"motivo": "errado"}).status_code == 200
+    base = f"/api/contratos/{cid}/protocolos"
+    todos = cl.get(base).json()
+    assert [p["id"] for p in todos["protocolos"]] == [da_seguinte, do_outro_mes, do_reajuste, da_execucao]
+
+    def da(medicao):
+        r = cl.get(base, params={"medicao": medicao})
+        assert r.status_code == 200, r.text
+        # o recorte so' tira envios: o que fica e o resto da resposta sao os mesmos da lista inteira
+        assert {**r.json(), "protocolos": None} == {**todos, "protocolos": None}
+        assert [p for p in todos["protocolos"] if p in r.json()["protocolos"]] == r.json()["protocolos"]
+        return [p["id"] for p in r.json()["protocolos"]]
+    assert da(mid) == da(reajuste) == [do_reajuste, da_execucao]
+    assert da(outro_mes) == [do_outro_mes] and da(seguinte) == [da_seguinte]
+    assert da(sem_envio) == da(999_999) == []
+    assert cl.get(base, params={"medicao": 0}).status_code == 422
+    # so' os da medicao sao conferidos: e' o que a pagina dela deixa de esperar
+    conferidos, detalhe = [], protocolo.detalhe
+    monkeypatch.setattr(protocolo, "detalhe", lambda conn, pid, *a: conferidos.append(pid) or detalhe(conn, pid, *a))
+    da(seguinte)
+    assert conferidos == [da_seguinte]

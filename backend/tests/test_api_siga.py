@@ -1038,10 +1038,12 @@ def test_pagina_do_processo_traz_a_medicao_com_passo_acao_e_competencia(api, com
         mid, cid, "23ª Medição", "nota_emitida", "2026-09")
     assert (m["passo"], m["passo_nome"], m["com_quem"], m["acao"], m["outros_processos"]) == (
         5, "Envio da nota", "lotufo", "enviar_nota", [])
-    # a linha da pagina e' a mesma da lista
+    # a linha da pagina e' a mesma da lista, que leva so' a movimentacao mais recente; a pagina tem o historico inteiro
     na_lista = next(x for x in cl.get("/api/siga").json()["processos"] if x["id"] == p["id"])
     pagina = cl.get(f"/api/siga/processos/{p['id']}").json()["processo"]
-    assert {k: v for k, v in pagina.items() if k in na_lista} == na_lista
+    historico = pagina["movimentacoes"]
+    assert len(historico) == 2 and na_lista["movimentacoes"] == historico[:1]
+    assert {k: v for k, v in pagina.items() if k in na_lista} == {**na_lista, "movimentacoes": historico}
 
 
 def test_pagina_do_processo_que_nao_existe_e_404_com_quantos_a_lista_acompanha(api, com_token):
@@ -1076,7 +1078,8 @@ def test_movimentacao_nova_da_ultima_leitura_marca_o_processo_e_o_resumo(api, co
     p = _processo_da_23(cl)
     antes = cl.get("/api/siga").json()
     # a primeira leitura traz tudo e nada e' "nova"
-    assert not any(m["nova"] for x in antes["processos"] for m in x["movimentacoes"])
+    assert not any(m["nova"] for x in antes["processos"]
+                   for m in cl.get(f"/api/siga/processos/{x['id']}").json()["processo"]["movimentacoes"])
     assert antes["resumo_leitura"]["andaram"] == 0
     nova = {"data": "28/10/2026 09:00:00", "evento": "Transferência", "cad_lotacao": "COFIN/ORGAO",
             "cad_pessoa": "Fulano", "at_lotacao": "GABIN/ORGAO", "at_pessoa": ""}
@@ -1084,10 +1087,30 @@ def test_movimentacao_nova_da_ultima_leitura_marca_o_processo_e_o_resumo(api, co
     d = cl.get("/api/siga").json()
     da_23 = next(x for x in d["processos"] if x["id"] == p["id"])
     assert da_23["andou_na_ultima_leitura"] is True and da_23["lido_em"] == "2026-10-28T15:30:00+00:00"
-    assert [m["nova"] for m in da_23["movimentacoes"]] == [True, False, False]
+    assert [m["nova"] for m in da_23["movimentacoes"]] == [True] and da_23["ultima"]["nova"] is True
     assert not any(x["andou_na_ultima_leitura"] for x in d["processos"] if x["id"] != p["id"])
     assert d["resumo_leitura"] == {"lido_em": "2026-10-28T15:30:00+00:00", "andaram": 1}
-    assert cl.get(f"/api/siga/processos/{p['id']}").json()["processo"]["novas"] == 1
+    pagina = cl.get(f"/api/siga/processos/{p['id']}").json()["processo"]
+    assert pagina["novas"] == 1 and [m["nova"] for m in pagina["movimentacoes"]] == [True, False, False]
+
+
+def test_siga_por_obra_so_com_a_hora_da_leitura_e_os_processos(api, com_token, monkeypatch):
+    """`?obra=`, das paginas da obra e da medicao: a linha e' a da lista. O atraso, o robo, os numeros e o "Pedir
+    leitura" ficam so' na tela SIGA, que os conta sobre todos os processos."""
+    monkeypatch.setenv("DASH_SIGA_TAREFA", "Monitor SIGA")
+    cl, cid, mid = api
+    cl.post("/api/siga/leituras", json=CORPO, headers=_robo())          # o Alfa e o Beta, sem medicao
+    p = _processo_da_23(cl)
+    assert cl.post(f"/api/siga/processos/{p['id']}/vinculo", json={"medicao_id": mid}).status_code == 200
+    inteiro, da_obra = cl.get("/api/siga").json(), cl.get("/api/siga", params={"obra": cid}).json()
+    assert da_obra == {"lido_em": inteiro["lido_em"], "processos": inteiro["processos"]}
+    assert len(da_obra["processos"]) == 3
+    assert inteiro["pode_atualizar"] is True and all(len(x["movimentacoes"]) == 1 for x in inteiro["processos"])
+    # outra obra: so' os sem medicao, que a pagina de uma medicao dela pode reconhecer pelo numero
+    assert p["id"] not in [x["id"] for x in cl.get("/api/siga", params={"obra": cid + 1}).json()["processos"]]
+    assert cl.get("/api/siga", params={"obra": 0}).status_code == 422
+    monkeypatch.setitem(permissoes.PERFIS, "admin", permissoes.PERFIS["admin"] - {permissoes.VER_SIGA})
+    assert cl.get("/api/siga", params={"obra": cid}).status_code == 403
 
 
 def test_so_marcacao_nova_nao_conta_como_movimentado(api, com_token):
