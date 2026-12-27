@@ -103,4 +103,25 @@ describe("EmailEnvio", () => {
     expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Notas 2318 e 2319");
     expect(screen.getByRole("status").textContent).toBe("O e-mail sugerido mudou. Confira o que ficou como você escreveu: texto.");
   });
+
+  // o servidor tira do corpo a tabela, a imagem e o endereco do link: o editor mostra o que sai
+  it("colar tabela, link e imagem: entra só o que o órgão recebe, e a tela diz que a imagem não vai", () => {
+    abrir();
+    const exec = vi.fn(() => true);
+    document.execCommand = exec as never;
+    const colar = (tipos: Record<string, string>, files: File[] = []) => fireEvent.paste(editor(), { clipboardData: { getData: (t: string) => tipos[t] ?? "", files } });
+    const foto = new File(["x"], "image.png", { type: "image/png" });
+    colar({ "text/html": '<table><tr><td>Serviço</td><td>Nota</td></tr><tr><td>Terraplenagem</td><td>153</td></tr></table><a href="https://x.exemplo.com.br/d">diário</a>' }, [foto]);
+    expect(exec.mock.calls.at(-1)).toEqual(["insertHTML", false, "<div><div>Serviço | Nota</div><div>Terraplenagem | 153</div></div>diário: https://x.exemplo.com.br/d "]);
+    expect(screen.queryByText(/Imagem não vai/)).toBeNull();          // a foto da tabela, que o Excel manda junto
+    colar({}, [foto]);
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Imagem não vai no corpo do e-mail. Para mandar, anexe o arquivo.")).toBeTruthy();
+    fireEvent.input(editor());
+    expect(screen.queryByText(/Imagem não vai/)).toBeNull();
+    fireEvent.drop(editor(), { dataTransfer: { getData: (t: string) => (t === "text/html" ? '<b>Prazo</b><img src="https://x.exemplo.com.br/a.png">' : "") } });
+    expect(exec.mock.calls.at(-1)).toEqual(["insertHTML", false, "<b>Prazo</b>"]);
+    expect(screen.getByText(/Imagem não vai/)).toBeTruthy();
+    Reflect.deleteProperty(document, "execCommand");
+  });
 });

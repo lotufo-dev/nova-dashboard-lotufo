@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { limparHtml, textoParaHtml } from "./htmlEmail";
+import CaixaAviso from "./CaixaAviso";
+import { SEM_IMAGEM, useCorpoColado } from "./corpoColado";
+import { textoParaHtml } from "./htmlEmail";
 
 // Corpo do e-mail com formatacao como no Outlook (issue #191): ao selecionar um trecho aparece a barra perto da
 // selecao, e a mesma barra fica fixa acima do corpo. So' o que o servidor deixa passar (backend/app/html_email.py):
@@ -153,42 +155,7 @@ export default function EditorCorpo({ inicial, aoMudar }: { inicial: string; aoM
     comando(cmd);
   }
 
-  // colar e soltar o que veio de fora passam pela mesma limpeza: o editor mostra o que vai sair
-  function inserir(dados: Pick<DataTransfer, "getData">) {
-    const h = dados.getData("text/html");
-    if (h) document.execCommand("insertHTML", false, limparHtml(h));
-    else document.execCommand("insertText", false, dados.getData("text/plain"));
-    avisar();
-  }
-
-  function colar(e: React.ClipboardEvent<HTMLDivElement>) {
-    if (!e.clipboardData || typeof document.execCommand !== "function") return;
-    e.preventDefault();
-    inserir(e.clipboardData);
-  }
-
-  // revisor na PR #195: arrastar de outra janela e soltar no corpo nao pode trazer link, imagem ou fonte que o
-  // servidor tira depois. Arrastar um trecho de dentro do proprio corpo (mover) fica com o navegador.
-  const deDentro = useRef(false);
-  function soltar(e: React.DragEvent<HTMLDivElement>) {
-    // a marca se le' e se zera aqui (o drop vem antes do dragend): movendo uma linha inteira, o navegador apaga o
-    // no' de origem e o dragend nao chega, e a marca ligada deixaria todo soltar de fora entrar sem limpeza
-    const interno = deDentro.current;
-    deDentro.current = false;
-    if (interno || !e.dataTransfer || typeof document.execCommand !== "function") return;
-    e.preventDefault();
-    const d = document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null };
-    let ponto: Range | null = null;
-    if (typeof document.caretRangeFromPoint === "function") ponto = document.caretRangeFromPoint(e.clientX, e.clientY);
-    else if (typeof d.caretPositionFromPoint === "function") {
-      const p = d.caretPositionFromPoint(e.clientX, e.clientY);
-      if (p) { ponto = document.createRange(); ponto.setStart(p.offsetNode, p.offset); }
-    }
-    const s = document.getSelection();
-    if (ponto && s && dentro(ponto.startContainer)) { s.removeAllRanges(); s.addRange(ponto); }
-    else editor.current?.focus();
-    inserir(e.dataTransfer);
-  }
+  const colado = useCorpoColado(editor, avisar);
 
   return (
     <div className="ol-editor-caixa" ref={caixa}>
@@ -199,9 +166,9 @@ export default function EditorCorpo({ inicial, aoMudar }: { inicial: string; aoM
       )}
       <div ref={editor} className="ol-editor" contentEditable suppressContentEditableWarning role="textbox"
         aria-multiline="true" aria-label="Corpo da mensagem" dangerouslySetInnerHTML={html} spellCheck
-        onInput={avisar} onKeyDown={teclas} onPaste={colar} onDrop={soltar}
-        onDragStart={() => { deDentro.current = true; }} onDragEnd={() => { deDentro.current = false; }}
+        onInput={() => { colado.esquecerImagem(); avisar(); }} onKeyDown={teclas} {...colado.noEditor}
         onMouseUp={atualizar} onKeyUp={atualizar} />
+      {colado.imagemFora && <CaixaAviso nivel="atencao" role="status">{SEM_IMAGEM}</CaixaAviso>}
     </div>
   );
 }

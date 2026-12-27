@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Reac
 import { flushSync } from "react-dom";
 import { api } from "./api";
 import { campoComSolto, NADA_SOLTO, recolherSoltos, useDestinatarios, type Campo, type Contato, type Solto, type Soltos } from "./destinatarios";
+import { SEM_IMAGEM, useCorpoColado } from "./corpoColado";
 import { comSugestao, igual, trocarLinhas } from "./emailSugerido";
 import { limparHtml, textoParaHtml } from "./htmlEmail";
 import { IconeKit } from "./iconesKit";
@@ -241,6 +242,7 @@ export default function EmailEnvio({ chave, inicial, aoEnviar, aoMexer, depois, 
     const corpo = corpoDo(editor.current);
     setM(x => ({ ...x, corpo }));
   };
+  const colado = useCorpoColado(editor, avisar);
   const comando = (cmd: string) => {
     if (typeof document.execCommand !== "function") return;
     const s = document.getSelection();
@@ -311,7 +313,9 @@ export default function EmailEnvio({ chave, inicial, aoEnviar, aoMexer, depois, 
         ))}
       </div>
       <div key={versaoCorpo} ref={editor} className="k-mensagem__corpo medicao-email__corpo" contentEditable suppressContentEditableWarning
-        role="textbox" aria-multiline="true" aria-label="Corpo do e-mail" dangerouslySetInnerHTML={html} onInput={avisar} />
+        role="textbox" aria-multiline="true" aria-label="Corpo do e-mail" dangerouslySetInnerHTML={html}
+        onInput={() => { colado.esquecerImagem(); avisar(); }} {...colado.noEditor} />
+      {colado.imagemFora && <div role="status"><MensagemCampo>{SEM_IMAGEM}</MensagemCampo></div>}
       <div className="medicao-envio__assinatura">
         {assinatura !== "nao" && (
           <img src={`/api/correio/assinatura?v=${versao}`} loading="lazy" decoding="async" alt="Sua assinatura" onLoad={() => setAssinatura("sim")} onError={() => setAssinatura("nao")} />
