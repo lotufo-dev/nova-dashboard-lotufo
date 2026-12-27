@@ -264,6 +264,42 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
     if (fireEvent.paste(cc(), { clipboardData: { getData: () => colado } })) escrever(cc().value.slice(0, inicio) + colado + cc().value.slice(fim));
   };
 
+  const INTEIRO = "ana@orgao-b.exemplo.com.br", SEGUINTE = "bia@orgao-b.exemplo.com.br";
+  it.each([["digita", () => digitar(SEGUINTE)], ["cola", () => colar(SEGUINTE)], ["cola com o nome", () => colar(`Bia Exemplo <${SEGUINTE}>`)]])(
+    "terminou um endereço, foi a outra janela e na volta %s o seguinte: entram os dois", (_como, por) => {
+      act(() => cc().focus());
+      digitar(INTEIRO);
+      trocarDeJanela();
+      por(); tecla("Enter");
+      expect(enviado()?.copia).toEqual([INTEIRO, SEGUINTE]);
+    });
+
+  it("terminou um endereço, foi a outra janela e na volta começa um nome: a lista é a do nome, e nada se junta ao endereço", async () => {
+    act(() => cc().focus());
+    digitar(INTEIRO);
+    trocarDeJanela();
+    digitar("mar");
+    expect(cc().value).toBe("mar");
+    await esperarLista();
+    fireEvent.mouseDown(screen.getByRole("option"));
+    expect(enviado()?.copia).toEqual([INTEIRO, "mariana@orgao-a.exemplo.com.br"]);
+  });
+
+  it("na volta, apagar uma letra do endereço inteiro o corrige, sem o confirmar", () => {
+    act(() => cc().focus());
+    digitar(`${INTEIRO}r`);
+    trocarDeJanela();
+    escrever(INTEIRO);
+    expect(cc().value).toBe(INTEIRO);
+    tecla("Enter");
+    expect(enviado()?.copia).toEqual([INTEIRO]);
+  });
+
+  it("o endereço com o nome, colado atrás de um endereço inteiro, não prende os dois", () => {
+    digitar(INTEIRO); colar(`Bia Exemplo <${SEGUINTE}>`); tecla("Enter");
+    expect(enviado()?.copia).toEqual([INTEIRO, SEGUINTE]);
+  });
+
   it.each(["mar", "joao."])("o endereço inteiro colado atrás de um pedaço escrito não se junta a ele nem entra sozinho: %s", (pedaco) => {
     digitar(pedaco);
     colar("silva@orgao-b.exemplo.com.br"); tecla("Enter");

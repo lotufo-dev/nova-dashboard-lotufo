@@ -77,6 +77,7 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
   const [busca, setBusca] = useState(0);                // procurar de novo o mesmo texto: a lista fechada volta a abrir
   const saiu = useRef(false);                           // fora do campo a lista nao abre
   const mouse = useRef({ apertado: false, aoSoltar: false });
+  const jaInteiro = useRef("");                         // o texto, ja' inteiro, que ficou escrito na troca de janela
 
   useEffect(() => {
     if (procura.length < 2) { setLista(SEM_LISTA); return; }
@@ -93,7 +94,18 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
   }, [procura, valor, busca]);
 
   const fechar = () => { setLista(SEM_LISTA); setAtiva(NENHUMA); };
-  const escrever = (t: string) => { saiu.current = false; aoDigitar({ texto: t, recusados }); setAtiva(NENHUMA); };
+  const escrever = (t: string) => {
+    const antes = jaInteiro.current, resto = antes && t.startsWith(antes) ? t.slice(antes.length) : "";
+    jaInteiro.current = "";
+    saiu.current = false;
+    setAtiva(NENHUMA);
+    // voltou de outra janela e comecou outra palavra atras do endereco inteiro: e' o proximo destinatario. O ponto, o
+    // hifen e a arroba continuam o mesmo endereco
+    if (!/^[^\s.,;@-]/.test(resto)) { aoDigitar({ texto: t, recusados }); return; }
+    const r = confirmar(valor, { texto: antes, recusados });
+    if (r.valor !== valor) aoMudar(r.valor);
+    aoDigitar({ texto: resto, recusados: r.solto.recusados });
+  };
   const escolher = (c: Contato) => {
     const e = c.email.toLowerCase();
     if (!valor.includes(e)) aoMudar([...valor, e]);
@@ -134,15 +146,16 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
     else if (ev.key === "Escape" && sugestoes.length) { ev.preventDefault(); ev.stopPropagation(); fechar(); }
   };
   // O endereco inteiro colado junto do que ja' estava escrito fica separado por um espaco, como se a pessoa o digitasse:
-  // "mar" e "silva@orgao" nao viram "marsilva@orgao", e a palavra solta segura os dois para ela conferir. O resto de um
-  // endereco ("@orgao") cola normalmente.
+  // "mar" e "silva@orgao" nao viram "marsilva@orgao", e a palavra solta segura os dois para ela conferir. Atras de outro
+  // endereco inteiro, o ponto e virgula: sao dois destinatarios. O resto de um endereco ("@orgao") cola normalmente.
   const colar = (ev: ClipboardEvent<HTMLInputElement>) => {
     const colado = ev.clipboardData.getData("text").replace(/[\r\n]+/g, " ");      // como o navegador faz ao colar num campo de uma linha
     if (!lerEnderecos(colado).inteiros.length) return;
     const antes = texto.slice(0, ev.currentTarget.selectionStart ?? undefined), depois = texto.slice(ev.currentTarget.selectionEnd ?? texto.length);
     if (!antes.trim() && !depois.trim()) return;
     ev.preventDefault();
-    escrever(antes.replace(/[^\s,;]$/, "$& ") + colado + depois.replace(/^[^\s,;]/, " $&"));
+    const separa = lerEnderecos(antes).sobras.length ? " " : "; ";
+    escrever(antes.replace(/[^\s,;]$/, `$&${separa}`) + colado + depois.replace(/^[^\s,;]/, " $&"));
   };
   // quem volta ao campo com texto que nao entrou encontra a lista dele aberta
   const entrar = () => { if (saiu.current) { saiu.current = false; setBusca(b => b + 1); } };
@@ -150,8 +163,11 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
   // lugar, eles esperam o mouse soltar e o clique chegar: antes disso o botao sairia de baixo do ponteiro.
   const sair = () => {
     // foi a janela que perdeu o foco, e o cursor continua no campo: a pessoa foi conferir o endereco em outro programa e
-    // volta para terminar de escrever
-    if (document.activeElement === entrada.current) return;
+    // volta para terminar de escrever, ou, com ele inteiro, para o proximo (`escrever`)
+    if (document.activeElement === entrada.current) {
+      jaInteiro.current = texto.trim() && !lerEnderecos(texto).sobras.length ? texto : "";
+      return;
+    }
     saiu.current = true;
     setTimeout(() => { if (saiu.current) fechar(); }, 150);
     if (mouse.current.apertado) mouse.current.aoSoltar = true;
