@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { api, comPontoFinal, mensagemDeErro } from "./api";
+import { api, ApiErro, comPontoFinal, mensagemDeErro } from "./api";
 import { brl } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
 import {
@@ -367,7 +367,7 @@ export function Faixa({ retorno }: { retorno: Retorno | null }) {
 }
 
 /** O Desfazer de uma decisao: POST no caminho e, aceito, a leitura de novo e a faixa "Desfeito: …"; recusado, a faixa
- *  vermelha com a recusa do servidor. */
+ *  vermelha com a recusa do servidor. A recusa 409 ou 404 quer dizer que a pagina esta' atrasada: ela tambem le de novo. */
 export function desfazerPor(caminho: string, corpo: object, recarregar: () => Promise<void>, avisar: (r: Retorno | null) => void,
   texto: ReactNode): () => Promise<void> {
   return async () => {
@@ -377,6 +377,7 @@ export function desfazerPor(caminho: string, corpo: object, recarregar: () => Pr
       avisar({ texto });
     } catch (e) {
       avisar({ tom: "ruim", texto: <><b className="k-texto k-texto--forte">Não foi possível desfazer:</b> {comPontoFinal(mensagemDeErro(e))}</> });
+      if (e instanceof ApiErro && (e.status === 409 || e.status === 404)) await recarregar();
     }
   };
 }

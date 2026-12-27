@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import Licitacoes, { type AbaLicitacoes } from "./Licitacoes";
 import type { RespostaFavoritas, RespostaFontes, RespostaResultados, RespostaTodas, RespostaTriagem } from "./licitacoesDados";
 import { ETAPAS, favorita, HOJE_DO_TESTE, leitura, linha, MOTIVOS, recomendada } from "./licitacoesTeste";
@@ -55,7 +56,7 @@ describe("Licitações no kit (ADR 0030)", () => {
     expect(posts()).toEqual([["/api/licitacoes/1/favorita", "{}"]]);
     await waitFor(() => expect(within(faixa()).getByText(/agora é favorita\./)).toBeTruthy());
     await act(async () => { fireEvent.click(within(faixa()).getByRole("button", { name: "Desfazer" })); });
-    await waitFor(() => expect(posts()).toContainEqual(["/api/licitacoes/1/favorita/remover", "{}"]));
+    await waitFor(() => expect(posts()).toContainEqual(["/api/licitacoes/1/favorita/remover", JSON.stringify({ desfazer: true })]));
     expect(await within(faixa()).findByText(/voltou a ficar sem decisão\./)).toBeTruthy();
   });
 
@@ -159,7 +160,25 @@ describe("Licitações no kit (ADR 0030)", () => {
     expect(posts()).toEqual([["/api/licitacoes/2/etapa", JSON.stringify({ etapa: "proposta_enviada" })]]);
     const desfazer = await within(faixa()).findByRole("button", { name: "Desfazer" });
     await act(async () => { fireEvent.click(desfazer); });
-    await waitFor(() => expect(posts()).toContainEqual(["/api/licitacoes/2/etapa", JSON.stringify({ etapa: "acompanhando" })]));
+    await waitFor(() => expect(posts()).toContainEqual(["/api/licitacoes/2/etapa", JSON.stringify({ etapa: "acompanhando", atual: "proposta_enviada" })]));
+  });
+
+  it("as Favoritas: o Desfazer recusado porque a etapa mudou depois diz isso, e a página lê de novo", async () => {
+    servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [FAV] }) });
+    mostrar("favoritas");
+    fireEvent.click(await screen.findByRole("button", { name: "Etapa: Acompanhando. Mudar a etapa de PME · CE 002/2026" }));
+    await act(async () => { fireEvent.click(screen.getByRole("menuitemradio", { name: "Em análise" })); });
+    const desfazer = await within(faixa()).findByRole("button", { name: "Desfazer" });
+    const NOVA = linha(2, { favorita: favorita({ etapa: "proposta_enviada", etapa_rotulo: "Proposta enviada" }) });
+    servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [NOVA] }) });
+    const servidor = api.getMockImplementation()!;
+    api.mockImplementation(async (caminho: string, init?: RequestInit) => {
+      if (init?.method === "POST") throw new ApiErro(409, "A etapa mudou depois disso: agora é Proposta enviada, e ficou como está");
+      return servidor(caminho, init);
+    });
+    await act(async () => { fireEvent.click(desfazer); });
+    expect(within(faixa()).getByText(/A etapa mudou depois disso: agora é Proposta enviada/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Etapa: Proposta enviada. Mudar a etapa de PME · CE 002/2026" })).toBeTruthy();
   });
 
   it("Todas: os filtros com vários valores vão juntos no pedido, e cada valor vira uma ficha", async () => {

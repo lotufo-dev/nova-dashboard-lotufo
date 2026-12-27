@@ -96,7 +96,7 @@ export default function LicitacoesTriagem({ pagina }: { pagina: DaPagina }) {
     const sobe = l.favorita === null && (l.dias_uteis ?? 99) <= 15 && !l.encerrada;
     avisar({
       texto: <><Forte l={l} /> agora é favorita.{sobe && " Como o prazo está perto, ela foi para Favoritas que requerem atenção."}</>,
-      desfazer: desfazerPor(`/api/licitacoes/${l.id}/favorita/remover`, {}, recarregar, avisar, <>Desfeito: <Forte l={l} /> voltou a ficar sem decisão.</>),
+      desfazer: desfazerPor(`/api/licitacoes/${l.id}/favorita/remover`, { desfazer: true }, recarregar, avisar, <>Desfeito: <Forte l={l} /> voltou a ficar sem decisão.</>),
     });
   });
   const descartar = async (l: LinhaLicitacao, motivo: string, texto?: string): Promise<boolean> => {

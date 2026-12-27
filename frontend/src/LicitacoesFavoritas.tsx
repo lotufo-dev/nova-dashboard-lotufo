@@ -118,7 +118,7 @@ function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lis
       avisar({
         texto: etapa === "encerrada" ? <><Forte l={l} /> foi encerrada e passou para a lista de encerradas.</>
           : <><Forte l={l} /> passou para {rotulo}{final ? " e foi para a lista de encerradas" : ""}.</>,
-        desfazer: desfazerPor(`/api/licitacoes/${l.id}/etapa`, { etapa: antes.etapa }, tentar, avisar, <>Desfeito: <Forte l={l} /> voltou para {antes.etapa_rotulo}.</>),
+        desfazer: desfazerPor(`/api/licitacoes/${l.id}/etapa`, { etapa: antes.etapa, atual: etapa }, tentar, avisar, <>Desfeito: <Forte l={l} /> voltou para {antes.etapa_rotulo}.</>),
       });
     });
   };

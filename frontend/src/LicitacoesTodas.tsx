@@ -99,7 +99,7 @@ export default function LicitacoesTodas({ pagina, vista, busca }: { pagina: DaPa
   const favoritar = (l: LinhaDeTodas) => void decisoes.decidir(l, "favorita").then(r => {
     if (r === null) return;
     avisar({ texto: <><Forte l={l} /> agora é favorita.</>,
-      desfazer: desfazerPor(`/api/licitacoes/${l.id}/favorita/remover`, {}, tentar, avisar, <>Desfeito: <Forte l={l} /> voltou a ficar sem decisão.</>) });
+      desfazer: desfazerPor(`/api/licitacoes/${l.id}/favorita/remover`, { desfazer: true }, tentar, avisar, <>Desfeito: <Forte l={l} /> voltou a ficar sem decisão.</>) });
   });
   const desfazerDescarte = (l: LinhaDeTodas) => void decisoes.decidir(l, "descarte/desfazer").then(r => {
     if (r !== null) avisar({ texto: <>Descarte de <Forte l={l} /> desfeito.{l.recomendada && !l.encerrada ? " Ela voltou para a Triagem." : ""}</> });
