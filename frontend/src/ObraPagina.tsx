@@ -292,7 +292,7 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
             { chave: "prazos", rotulo: "Prazos e reajuste", para: { tela: "obra", id: contratoId, aba: "prazos" } },
             { chave: "contrato", rotulo: "Contrato", para: { tela: "obra", id: contratoId, aba: "contrato" } },
           ]} />
-          {atual === "medicoes" && <ObraMedicoes c={c} contratoId={contratoId} podeEditar={podeEditar} medicoes={medicoes} andamento={andamento} busca={busca} versao={versao} aoMudar={mudou} ir={ir} />}
+          {atual === "medicoes" && <ObraMedicoes c={c} contratoId={contratoId} podeEditar={podeEditar} medicoes={medicoes} andamento={andamento} busca={busca} versao={versao} aoMudar={mudou} ir={ir} aIniciar={ficha?.a_iniciar} />}
           {atual === "prazos" && <ObraPrazos c={c} ficha={ficha} contratoId={contratoId} podeEditar={podeEditar} versao={versao} aoMudar={mudou} secao={secao} hoje={hoje} ir={ir} />}
           {atual === "contrato" && <ObraContrato contratoId={contratoId} secao={secao} ir={ir} />}
         </div>

@@ -11,13 +11,13 @@ import { tituloMedicao, type MedicaoBase } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { PassosBarra } from "./MedicoesPecas";
 import {
-  aguardaPagamento, avisosDaLateral, competenciaEmTrabalho, documentosQueFaltam, idadeDoAviso, PASSOS_MEDICAO, RESPONSAVEL, SELO_DO_NIVEL,
+  aguardaPagamento, avisosDaLateral, documentosQueFaltam, idadeDoAviso, PASSOS_MEDICAO, RESPONSAVEL, SELO_DO_NIVEL,
   tomDaParada, vereditoDaNatureza, type AvisoDaObra, type Cabecalho, type Checklist, type Ficha, type LinhaAndamentoObra,
 } from "./obraDados";
 import { CabecaCartao, Carregando, Contador, Falha, Parada, Prazo, Selo, Vazio } from "./pecasKit";
 import type { Ir } from "./rota";
 import { seloDoProcesso, type PainelSiga, type ProcessoSiga } from "./siga";
-import { fmtDataPura, fmtMesAno, hojeLocal } from "./tempo";
+import { fmtDataPura, fmtMesAno } from "./tempo";
 
 // A lateral da pagina da obra (prototipo final-kit, 03/12/2026): o que a obra pede agora. Medicoes em andamento (com
 // quem esta', ha' quantos dias e o ato da vez), os Avisos que nao tem outro lugar na pagina (Acoes pendentes e
@@ -59,31 +59,29 @@ function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andam
     .sort((a, b) => (ORDEM_QUEM[a.com_quem ?? ""] ?? 9) - (ORDEM_QUEM[b.com_quem ?? ""] ?? 9)
       || (b.parada?.dias_uteis ?? 0) - (a.parada?.dias_uteis ?? 0));
   const ativa = c.status === "ativo" && !c.sem_fluxo_medicao;
-  const comp = competenciaEmTrabalho(hojeLocal());
-  const semNaCompetencia = ativa && medicoes != null
-    && !medicoes.some(m => m.competencia === comp && m.tipo === "execucao" && m.estado !== "cancelada" && m.estado !== "desistida");
+  const aIniciar = (ativa && ficha?.a_iniciar) || null;
   const azul = linhas.findIndex(l => l.com_quem === "lotufo" && l.acao);
   const visiveis = linhas.slice(0, 4);
   const u = ficha?.ultima_medicao;
   let corpo;
-  if (dados === undefined) corpo = <Carregando rotulo="Carregando as medições em andamento…" />;
+  if (dados === undefined || (dados && ficha === undefined)) corpo = <Carregando rotulo="Carregando as medições em andamento…" />;
   else if (dados === null) corpo = <Falha variante="compacta" aoTentar={recarregar}>Não foi possível ler as medições em andamento.</Falha>;
   else if (c.sem_fluxo_medicao) corpo = <Vazio>Esta obra não tem fluxo de medição no cadastro.</Vazio>;
-  else if (!linhas.length && !semNaCompetencia) corpo = <Vazio>{pagamento ? "Nenhuma medição antes do pagamento." : "Nenhuma medição em andamento."}</Vazio>;
+  else if (!linhas.length && !aIniciar) corpo = <Vazio>{pagamento ? "Nenhuma medição antes do pagamento." : "Nenhuma medição em andamento."}</Vazio>;
   else {
     corpo = (
       <>
         <ul className="k-lista">
-          {semNaCompetencia && (
+          {aIniciar && (
             <li className="k-lista__item">
               <span className="k-lista__textos">
-                <span className="k-lista__titulo">{fmtMesAno(comp)} · não iniciada</span>
+                <span className="k-lista__titulo">{fmtMesAno(aIniciar)} · não iniciada</span>
                 <span className="k-lista__apoio">competência em trabalho, ainda sem medição</span>
               </span>
               {podeEditar && (
                 <span className="k-lista__acao">
                   <Link className={`k-botao ${azul < 0 ? "k-botao--cheio" : "k-botao--contorno"} k-botao--pequeno`}
-                    para={{ tela: "nova-medicao", obra: contratoId }} busca={{ competencia: comp }} ir={ir}>
+                    para={{ tela: "nova-medicao", obra: contratoId }} busca={{ competencia: aIniciar }} ir={ir}>
                     <IconeKit nome="somar" className="k-icone--16" />Iniciar medição
                   </Link>
                 </span>

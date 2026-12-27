@@ -19,6 +19,8 @@ import { fmtDataPura, fmtMesAno, hojeLocal } from "./tempo";
 type Props = {
   c: Cabecalho; contratoId: number; podeEditar: boolean; medicoes: Medicao[] | null | undefined;
   andamento: LinhaAndamentoObra[] | null | undefined; busca: Busca; versao: number; aoMudar: () => void; ir: Ir;
+  /** a competencia em que a obra esta' "não iniciada" (`Ficha.a_iniciar`): "Nova medição" abre nela, como o cartao ao lado */
+  aIniciar?: string | null;
 };
 
 const RECENTES = 6;
@@ -70,7 +72,7 @@ function useLer<T>(url: string | null, versao: number): { dados: T | null | unde
   return { dados, recarregar: () => { setDados(undefined); setVez(v => v + 1); } };
 }
 
-function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca, versao, aoMudar, ir }: Props) {
+function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca, versao, aoMudar, ir, aIniciar }: Props) {
   const frescor = useLer<Frescor>("/api/rm/status", versao).dados;
   const custoLido = useLer<CustoObra>(`/api/contratos/${contratoId}/custo`, versao).dados;
   const csv = useBaixar();
@@ -87,7 +89,8 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
   const acoes = (
     <>
       {podeEditar && !encerrada && !c.sem_fluxo_medicao && (
-        <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "nova-medicao", obra: contratoId }} ir={ir}>
+        <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "nova-medicao", obra: contratoId }}
+          busca={aIniciar ? { competencia: aIniciar } : undefined} ir={ir}>
           <IconeKit nome="somar" className="k-icone--16" />Nova medição
         </Link>
       )}

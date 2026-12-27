@@ -2097,6 +2097,21 @@ def _datas_dos_passos(conn, m: dict) -> dict[int, datetime.date | None]:
 PASSOS_COM_SIGA = (2, 6)    # #664: o processo do orgao corre na Analise do orgao e no Pagamento
 
 
+def obras_a_iniciar(conn, competencia: str, obras: dict[int, dict] | None = None,
+                    sem_fluxo_medicao: set[int] | None = None) -> set[int]:
+    """As obras "não iniciadas" na competencia: ativas (fora a em encerramento, A-21), com fluxo de medicao e sem nenhuma
+    medicao que conte nela, de qualquer tipo (a prevista, a cancelada e a desistida nao contam; a prevista com baixa,
+    migracao 105, conta: a obra nao mediu naquele mes). A Fila e a pagina da obra leem por `fila_medicoes.a_iniciar`."""
+    obras = _obras_com_contratante(conn) if obras is None else obras
+    com_medicao = {r[0] for r in conn.execute(
+        "SELECT DISTINCT contrato_id FROM medicoes WHERE competencia=? "
+        "AND estado NOT IN ('prevista','cancelada','desistida')", (competencia,))}
+    fora = com_medicao | set(baixadas_na_competencia(conn, competencia)) | set(
+        sem_fluxo(conn) if sem_fluxo_medicao is None else sem_fluxo_medicao)
+    return {o["id"] for o in obras.values()
+            if o["estado"] == "ativo" and not o["encerramento_iniciado_em"] and o["id"] not in fora}
+
+
 def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: set[int],
                    hoje: datetime.date, com_siga: bool = True) -> list[dict]:
     """Uma linha por obra ativa (e por obra, ativa ou nao, com medicao na competencia): cada passo com a situacao
@@ -2110,7 +2125,7 @@ def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: se
     from app import siga                # import local: siga importa este modulo
     passos_de = passos_das_medicoes(conn)
     do_mes: dict[int, list[dict]] = {}
-    baixadas = baixadas_na_competencia(conn, mes)
+    a_iniciar = obras_a_iniciar(conn, mes, obras, sem_fluxo_medicao)
     for r in conn.execute(
             f"SELECT m.*, {SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em FROM medicoes m WHERE m.competencia=? "
             "AND m.estado NOT IN ('prevista','cancelada','desistida')", (mes,)):
@@ -2125,11 +2140,8 @@ def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: se
     quadro = []
     for o in sorted(obras.values(), key=lambda o: (_chave_nome(o["obra"]), o["id"])):
         ms = sorted(do_mes.get(o["id"], []), key=lambda m: (_ORDEM_TIPO.index(m["tipo"]), m["numero"], m["id"]))
-        # A-21: a obra em encerramento nao e' ativa; sem medicao na competencia ela nao tem o que mostrar nem iniciar
-        if o["id"] in sem_fluxo_medicao or (not ms and (o["estado"] != "ativo" or o["encerramento_iniciado_em"])):
-            continue
-        # a prevista do mes com baixa (migracao 105): a obra nao mediu nele, nada a mostrar nem a iniciar
-        if not ms and o["id"] in baixadas:
+        # sem medicao na competencia, so' a obra que tem o que iniciar
+        if o["id"] in sem_fluxo_medicao or (not ms and o["id"] not in a_iniciar):
             continue
         # por medicao: (medicao, passos que ela tem, passo da vez, dia de cada passo)
         partes = [(m, *passo_de[m["id"]], _datas_dos_passos(conn, m)) for m in ms]
