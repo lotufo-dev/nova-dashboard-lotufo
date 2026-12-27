@@ -130,6 +130,18 @@ describe("Sino", () => {
     expect(screen.getByRole("button", { name: "Notificações, 1 item", hidden: true })).toBeTruthy();
   });
 
+  it("dois cliques no X dispensam só o aviso clicado, e não o que subiu para o lugar dele", async () => {
+    const outra = { ...RESPOSTA, id: "resposta:72:50", medicao_id: 72, objeto: "Obra Gama · 2ª Medição", ate: 50 };
+    servidor([RESPOSTA, outra]);
+    montar();
+    fireEvent.click(await screen.findByRole("button", { name: "Notificações, 2 itens" }));
+    const x = () => within(painel()).getAllByRole("button", { name: /^Dispensar/ })[0];
+    fireEvent.click(x());
+    fireEvent.click(x());
+    expect(within(painel()).getAllByRole("link").map(l => l.textContent)).toEqual([expect.stringContaining("Obra Gama")]);
+    expect(api.mock.calls.map(c => c[0]).filter(u => String(u).includes("/vistas/"))).toEqual(["/api/correio/respostas/vistas/71"]);
+  });
+
   it("e-mail devolvido e resposta da mesma medicao: dispensar um deixa o outro", async () => {
     const devolvido = { ...RESPOSTA, id: "devolucao:71:41", titulo: "E-mail não entregue: confira o endereço", ate: 41, grupo: "devolucao" as const };
     servidor([devolvido, { ...RESPOSTA, grupo: "resposta" }]);

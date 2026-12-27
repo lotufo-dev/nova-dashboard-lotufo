@@ -5,6 +5,7 @@ import { IconeKit } from "./iconesKit";
 import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
 import { cliqueSimples, hrefDe, type AbaAdmin, type Ir, type Rota } from "./rota";
 import { diaHora, diaLocal } from "./tempo";
+import { useUmaPorVez } from "./umaPorVez";
 
 // O SINO do topo (moldura do kit, decisoes do dono de 03/12/2026, docs/identidade-ta.md, secao "Moldura"): o que falhou
 // ou chegou e pede olhar, cada item com o link para onde se resolve. O servidor junta os itens com o recorte do perfil e
@@ -83,6 +84,7 @@ export default function Sino({ ir }: { ir: Ir }) {
   const fechar = useRef<HTMLButtonElement>(null);
   // as respostas dispensadas nesta sessao (linha -> ultima resposta vista): a leitura que chega depois nao as traz de volta
   const vistas = useRef(new Map<string, number>());
+  const umaPorVez = useUmaPorVez();
 
   // Duas leituras podem estar no ar (a do intervalo e a do fim da leitura das respostas): so' a ultima pedida vale, e
   // nenhuma grava depois de a peca sair da tela.
@@ -235,7 +237,7 @@ export default function Sino({ ir }: { ir: Ir }) {
                 </a>
                 {resposta && (
                   <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-sino__dispensar"
-                    aria-label={`Dispensar: ${i.titulo}, ${i.objeto}`} onClick={() => dispensar(i, pos)}>
+                    aria-label={`Dispensar: ${i.titulo}, ${i.objeto}`} onClick={() => umaPorVez(() => dispensar(i, pos))}>
                     <IconeKit nome="x" />
                   </button>
                 )}
