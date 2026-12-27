@@ -313,7 +313,13 @@ def _canceladas_no_pdf(conn, medicao_id: int) -> set[int]:
     """As vias, nesta medicao, das notas que alguma impressao mostra cancelada, em qualquer medicao em que ela tenha caido
     (a solta na errada, ou na outra metade do par, tambem vale). E' como se sabe do cancelamento da nota da consorciada,
     que nao esta' no RM. A de outra medicao tem de ter o mesmo valor: a prefeitura e o portal nacional numeram cada um as
-    suas, e o numero da cancelada volta noutra nota da mesma empresa."""
+    suas, e o numero da cancelada volta noutra nota da mesma empresa.
+    A procura le os PDFs de todas as medicoes: dentro de `db.memo_de_leitura`, uma vez por medicao."""
+    return db.lembrado(conn, ("notas._canceladas_no_pdf", medicao_id),
+                       lambda: _procurar_canceladas_no_pdf(conn, medicao_id), copiar=set)
+
+
+def _procurar_canceladas_no_pdf(conn, medicao_id: int) -> set[int]:
     out: set[int] = set()
     for r in conn.execute("SELECT medicao_id, leitura FROM medicao_documentos WHERE tipo_doc='nfs' AND LTRIM(TRIM(numero_nf),'0') IN "
                           "(SELECT LTRIM(TRIM(numero_nf),'0') FROM medicao_documentos WHERE medicao_id=? AND tipo_doc IN ('nf','nfs')) "
