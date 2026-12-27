@@ -70,6 +70,8 @@
 .avs-linha__assunto { color: var(--cor-texto-secundario); text-align: right; white-space: nowrap; }
 /* o selo de dias e' uma frase de tempo ("há 64 dias"), nao um rotulo de estado: fica como esta' escrita */
 .avs-dias .selo__texto::first-letter { text-transform: none; }
+/* "há 28 dias úteis" nao cabe na coluna: a unidade desce, em vez de virar reticencias */
+.avs-linha .avs-dias, .avs-linha .avs-dias .selo__texto { white-space: normal; }
 
 /* Vencidos por obra: o nome abre os avisos da obra (teclado e leitor de tela), com a seta que gira, como no
    Fechamento; a linha inteira tambem abre */

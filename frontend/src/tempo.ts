@@ -105,6 +105,21 @@ export function anoImpossivel(iso: string): string | undefined {
   return iso && (iso < DATA_MINIMA || iso > "2100-12-31") ? "Confira o ano: digite os quatro números." : undefined;
 }
 
+/** Instante -> "hoje às 10:40", "ontem às 16:05", "28/11 às 09:10" (outro ano: "28/11/2025 às 09:10"), em Cuiaba.
+ *  `hoje` ("AAAA-MM-DD") e' para o teste. Ilegivel: o texto cru. */
+export function diaHora(iso: string | null | undefined, hoje: string = hojeLocal()): string {
+  if (!iso) return "—";
+  const dia = diaLocal(iso);
+  if (dia === null) return iso;
+  const hora = fmtHora(iso);
+  if (dia === hoje) return `hoje às ${hora}`;
+  const ontem = new Date(`${hoje}T12:00:00Z`);
+  ontem.setUTCDate(ontem.getUTCDate() - 1);
+  if (dia === ontem.toISOString().slice(0, 10)) return `ontem às ${hora}`;
+  const [a, m, d] = dia.split("-");
+  return a === hoje.slice(0, 4) ? `${d}/${m} às ${hora}` : `${d}/${m}/${a} às ${hora}`;
+}
+
 /** Data PURA do cadastro ("AAAA-MM-DD") -> "DD/MM/AAAA". Sem fuso, sem `Date`.
  *
  * Emissao e validade de certidao nao sao instantes: sao dias escritos no papel que o

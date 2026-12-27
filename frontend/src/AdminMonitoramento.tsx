@@ -147,10 +147,15 @@ function CartaoRm({ s, ir, aoSincronizar, sincronizando, aoVerRodadas }: {
         + `${ultima?.erro ? `: ${ultima.erro}` : ""}. Última rodada bem-sucedida: ${hoje(s.ultima_boa_em)}.`}</Aviso></>;
   } else if (s.estado === "atrasado") {
     const h = s.atraso_horas ?? horasDesde(s.ultima_boa_em);
+    // a rodada que falhou ha' pouco traz o motivo; sem tentativa ha' mais de duas horas, quem parou foi a tarefa
+    const falhou = ultima?.estado === "failed" ? ultima : null;
+    const parada = (horasDesde(ultima?.iniciado_em) ?? Infinity) >= 2;
+    const porque = (falhou ? ` A última rodada, de ${hoje(falhou.iniciado_em)}, falhou${falhou.erro ? `: ${falhou.erro}` : ""}.` : "")
+      + (parada ? " Ela roda de hora em hora: confira a tarefa no servidor." : "");
     corpo = <><Pares itens={[["Última rodada bem-sucedida", `${hoje(s.ultima_boa_em)}${h !== null ? ` (há ${h} h)` : ""}`, "ruim"]]} />
       <Aviso tom="ruim" linha>{s.ultima_boa_em
-        ? `Sem rodada bem-sucedida desde ${hoje(s.ultima_boa_em)}${h !== null ? ` (há ${h} h)` : ""}. Ela roda de hora em hora: confira a tarefa no servidor.`
-        : "Nenhuma rodada bem-sucedida ainda. Ela roda de hora em hora: confira a tarefa no servidor."}</Aviso></>;
+        ? `Sem rodada bem-sucedida desde ${hoje(s.ultima_boa_em)}${h !== null ? ` (há ${h} h)` : ""}.${porque}`
+        : `Nenhuma rodada bem-sucedida ainda.${porque}`}</Aviso></>;
   } else if (s.estado === "exclusao") {
     corpo = <><Pares itens={[["Última rodada", hoje(ultima?.iniciado_em)]]} />{numeros}
       <Aviso tom="alerta" linha>{s.exclusao_aviso ?? "Exclusão em massa recusada. Nada foi marcado como excluído."}</Aviso></>;
@@ -232,7 +237,7 @@ function CartaoRadar({ s, ir, aoVerFontes }: { s: Servico; ir: Ir; aoVerFontes: 
 const contatoTecnico = (m: Monitoramento) => contato(m.responsavel_tecnico);
 
 function CartaoBackup({ s, m }: { s: Servico; m: Monitoramento }) {
-  const guardadas = `${(s.guardadas ?? 0).toLocaleString("pt-BR")} cópias${s.tamanho_bytes ? ` · ${fmtTamanho(s.tamanho_bytes)}` : ""}`;
+  const guardadas = s.pasta_sem_acesso ? "—" : `${(s.guardadas ?? 0).toLocaleString("pt-BR")} cópias${s.tamanho_bytes ? ` · ${fmtTamanho(s.tamanho_bytes)}` : ""}`;
   const falha = s.nivel === "falha";
   const nota = falha ? `Sem botão aqui. Avise ${contatoTecnico(m)}: ele confere o disco e executa a tarefa novamente.`
     : "Tarefa do servidor, de hora em hora. Sem ação aqui.";
@@ -241,7 +246,7 @@ function CartaoBackup({ s, m }: { s: Servico; m: Monitoramento }) {
                    ["Arquivos", hoje(s.arquivos), falha && s.erro_arquivos ? "ruim" : undefined], ["Guardadas", guardadas]]} />
     {falha && <Aviso tom="ruim" linha>{s.erro
       ? `Falha ${s.erro_em ? `em ${hoje(s.erro_em)} ` : ""}(${s.erro}). ${s.banco ? `Último snapshot válido: ${hoje(s.banco)}. ` : ""}Confira a tarefa do servidor e a pasta de backups.`
-      : `${s.banco ? `Sem snapshot desde ${hoje(s.banco)}.` : "Nenhum snapshot feito neste servidor."} Confira a tarefa do servidor e a pasta de backups.`}</Aviso>}</>}
+      : `${s.banco ? `Sem snapshot desde ${hoje(s.banco)}.` : s.pasta_sem_acesso ? "A pasta de backups está sem acesso." : "Nenhum snapshot guardado neste servidor."} Confira a tarefa do servidor e a pasta de backups.`}</Aviso>}</>}
     pe={<PeCartao esquerda={<Nota>{nota}</Nota>} />} />;
 }
 
@@ -305,10 +310,11 @@ function CartaoEmails({ s, ir, eu }: { s: Servico; ir: Ir; eu?: number }) {
   const minha = linhas.find(l => (l.situacao === "nao_conectada" || l.situacao === "recusada") && eu !== undefined && l.remetente?.usuario_id === eu);
   return <Cartao s={s} corpo={<>
     {s.redirecionamento && <Aviso tom="ruim" linha>Redirecionamento de teste ativo: todo e-mail do sistema é enviado apenas para o endereço de teste.</Aviso>}
-    {falha && ha("nao_conectada") && <Aviso tom="ruim" linha>Há e-mail automático sem conta conectada: ele fica apenas registrado no log até a conta ser conectada em Minha conta.</Aviso>}
+    {falha && ha("nao_conectada") && <Aviso tom="ruim" linha>{`Há e-mail automático sem conta conectada: ele não sai até a conta ser conectada em Minha conta.${linhas.some(l => l.situacao === "nao_conectada" && l.nao_enviados) ? " O que não saiu está em Envios." : ""}`}</Aviso>}
     {falha && ha("recusada") && <Aviso tom="ruim" linha>A Microsoft não aceita mais a conta que envia: os e-mails automáticos dela não saem até a pessoa reconectar em Minha conta.</Aviso>}
     {falha && ha("nao_enviada") && <Aviso tom="ruim" linha>A cobrança de certidões não foi enviada: o motivo está em cada e-mail não enviado.</Aviso>}
     {falha && ha("sem_remetente", "sem_usuario") && <Aviso tom="ruim" linha>Há e-mail automático sem remetente que envie: confira o cadastro geral.</Aviso>}
+    {ha("nao_confirmada") && <Aviso tom="alerta" linha>A cobrança de certidões pode não ter saído: confira os Enviados de quem envia. A lista sai de novo no próximo dia útil.</Aviso>}
     {s.alertas_erro && <Aviso tom="alerta" linha>{`Alertas de segurança: ${s.alertas_erro}.`}</Aviso>}
     <ul className="k-lista">
       {linhas.map(l => (

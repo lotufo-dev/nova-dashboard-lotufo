@@ -93,6 +93,15 @@ describe("a lista de Obras no kit", () => {
     expect(faixa.queryByRole("button", { name: /em encerradas/ })).toBeNull();
   });
 
+  it("pelo teclado, mostrar as encerradas tira o botão da tela: o foco fica na faixa dos números", async () => {
+    const aberto = (n: number) => ({ vigente_centavos: 0, medido_centavos: 0, saldo_centavos: 0, em_aberto_centavos: n });
+    abrir("/obras", { contratos: [obra(1, "SINFRA", { posicao: aberto(100_000_00) }), obra(2, "SINFRA", { estado: "encerrado", posicao: aberto(40_000_00) })] });
+    const resto = await screen.findByRole("button", { name: "+ R$ 40 mil em encerradas" });
+    resto.focus();
+    fireEvent.click(resto);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("region", { name: "Números da carteira, na participação da Lotufo" })));
+  });
+
   it("em outra situação, o resto do Em aberto não se chama de encerradas; sem nada fora, não há frase", async () => {
     const aberto = (n: number) => ({ vigente_centavos: 0, medido_centavos: 0, saldo_centavos: 0, em_aberto_centavos: n });
     abrir("/obras?situacao=paralisadas", { contratos: [obra(1, "SINFRA", { posicao: aberto(100_000_00) }),

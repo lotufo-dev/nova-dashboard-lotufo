@@ -65,6 +65,9 @@ export type Robo = {
   // travado: o Windows recusou o disparo dele ou o robo nao comecou; o clique de novo dispara outra vez
   pedidos: { id: number; processo_id: number | null; usuario: string; pedido_em: string; travado: boolean }[];
   avisos: AvisoRobo[];
+  // a ultima rodada terminada: a falha dela, quantos processos chegaram e os que ela nao leu (tambem os lidos ha' pouco,
+  // que nao avisam)
+  ultima?: { id: number; iniciada_em: string; falha: string | null; lidos?: number; nao_lidos: { processo_id: number | null; motivo: string }[] } | null;
 };
 
 // #805: a faixa de numeros (so' os vivos; parados = os criticos) e os limites do tempo parado, do servidor
@@ -166,7 +169,7 @@ export function sigla(lotacao: string | null): string {
   return (lotacao ?? "").split("/")[0].trim();
 }
 
-const ehTransferencia = (m: Movimentacao) => /transfer/i.test(m.evento ?? "");
+const ehTransferencia = (m: Movimentacao) => /transfer/i.test(tituloDoEvento(m.evento));
 
 /** Quem fez / quem tem: na transferencia, quem passou (cadastro); nas demais, a pessoa e o setor atribuidos. */
 export function quemDaMovimentacao(m: Movimentacao): string {
@@ -346,6 +349,14 @@ export function textoDoAviso(a: AvisoRobo): string {
   if (a.tipo === "nao_terminou") return t.replace(/^A rodada das/, "A leitura das");
   if (a.tipo === "nao_lido") return t.charAt(0).toUpperCase() + t.slice(1);
   return t;
+}
+
+/** Por que a leitura pedida para o processo nao chegou, para depois de ":", ou "" quando o servidor nao sabe. */
+export function motivoDaLeituraPerdida(robo: Robo, processoId: number): string {
+  const deste = robo.ultima?.nao_lidos.find(n => n.processo_id === processoId)?.motivo;
+  const aviso = robo.avisos.find(a => a.tipo === "sem_inicio" || a.tipo === "disparo" || a.tipo === "nao_terminou");
+  const texto = (aviso ? textoDoAviso(aviso).split(". ")[0] : robo.ultima?.falha ?? deste ?? "").trim().replace(/\.$/, "");
+  return texto.replace(/^[A-ZÀ-Ú](?=[a-zà-ú ])/, c => c.toLowerCase());
 }
 
 /** O "nao lido" do processo por extenso ("Não lido às 11:00: a página não abriu"), ou null. */

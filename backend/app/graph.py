@@ -24,6 +24,9 @@ LOGIN = "https://login.microsoftonline.com"
 TIMEOUT = 60
 # Codigos com que o login da Microsoft diz que ELE esta' fora do ar: nada sobre a conta da pessoa
 LOGIN_FORA = ("temporarily_unavailable", "server_error")
+# Codigos com que ele pede a pessoa de novo: o acesso revogado ou vencido, a verificacao em duas etapas que a TI ligou, a
+# autorizacao que falta. So' uma conexao nova resolve
+PEDE_A_PESSOA = ("invalid_grant", "interaction_required", "login_required", "consent_required")
 
 
 class ErroGraph(Exception):
@@ -39,13 +42,18 @@ class ErroGraph(Exception):
 
 
 class TokenRecusado(ErroGraph):
-    """A Microsoft recusou o refresh token salvo (`invalid_grant`: revogado, expirado por 90 dias sem uso, senha trocada
-    com revogacao). So' a conexao nova resolve: a tela diz "Precisa reconectar" (Minha conta, decisao 1 do dono em
+    """A Microsoft recusou o refresh token salvo (`PEDE_A_PESSOA`: revogado, expirado por 90 dias sem uso, senha trocada
+    com revogacao, nova confirmacao de acesso). So' a conexao nova resolve: a tela diz "Precisa reconectar" (Minha conta, decisao 1 do dono em
     03/12/2026). As outras falhas do token (rede, servidor) continuam `ErroGraph`: nada se afirma sobre a conta."""
 
 
 class RespostaIlegivel(ErroGraph):
     """Chegou resposta, e nao se le (uma pagina no lugar dela): diz so' daquele pedido, nao que o servico caiu."""
+
+
+class ConexaoCaiu(ErroGraph):
+    """O pedido ao Graph ficou sem resposta (conexao caida, cortada ou sem resposta no tempo): pode ser so' daquele pedido, e
+    dois seguidos assim ja' dizem que o servico caiu. A falha do login nao e' esta: sem ele nenhum pedido anda."""
 
 
 class _SemRedirect(urllib.request.HTTPRedirectHandler):
@@ -134,12 +142,16 @@ def _trava_do_token(arquivo: Path) -> threading.Lock:
         return _TRAVAS_TOKEN.setdefault(str(arquivo.resolve()), threading.Lock())
 
 
-def gravar_token(arquivo: Path, refresh_token: str) -> None:
+def gravar_token(arquivo: Path, refresh_token: str, no_lugar_de: str | None = None) -> None:
     """Grava o refresh token por troca atomica. Desde a #957 o servidor le as respostas a cada 10 minutos, junto com a
     tela e os envios: duas renovacoes ao mesmo tempo nao podem misturar o arquivo. Por isso a trava por arquivo e o
-    temporario de nome unico (o de nome fixo era sobrescrito ou sumia no meio da troca da outra)."""
+    temporario de nome unico (o de nome fixo era sobrescrito ou sumia no meio da troca da outra).
+    `no_lugar_de`: a renovacao so' troca o token que ela mesma usou; se a pessoa conectou outra conta (ou desconectou)
+    no meio, fica o que ela fez."""
     arquivo.parent.mkdir(parents=True, exist_ok=True)
     with _trava_do_token(arquivo):
+        if no_lugar_de is not None and (not arquivo.exists() or arquivo.read_text(encoding="utf-8").strip() != no_lugar_de):
+            return
         tmp = arquivo.with_name(f"{arquivo.name}.{uuid.uuid4().hex}.tmp")
         try:
             tmp.write_text(refresh_token.strip() + "\n", encoding="utf-8")
@@ -173,8 +185,8 @@ class Token:
         if "access_token" not in r:
             # invalid_grant = refresh token revogado/expirado (90 dias sem uso, troca de
             # senha com revogacao...). A saida e' refazer o login; nada aqui e' segredo.
-            if r.get("error") == "invalid_grant":
-                raise TokenRecusado("Token Microsoft recusado (invalid_grant): conecte de novo em Minha conta")
+            if r.get("error") in PEDE_A_PESSOA:
+                raise TokenRecusado(f"Token Microsoft recusado ({r['error']}): conecte de novo em Minha conta")
             if r.get("error") in LOGIN_FORA:
                 raise ErroGraph(f"Login Microsoft inacessível ({r['error']})")
             raise ErroGraph(f"Token Microsoft recusado ({r.get('error', 'sem access_token')}): "
@@ -183,7 +195,7 @@ class Token:
         self._vence_em = time.time() + int(r.get("expires_in", 3600))
         if r.get("refresh_token"):
             try:
-                gravar_token(self.arquivo, r["refresh_token"])
+                gravar_token(self.arquivo, r["refresh_token"], no_lugar_de=refresh)
             except OSError as e:
                 # o acesso de agora ja' vale e o refresh antigo continua valido: a gravacao fica para a proxima
                 # renovacao (no Windows, o arquivo aberto por outra leitura ou pelo antivirus recusa a troca)

@@ -114,9 +114,93 @@ def _setor(situacao: str | None) -> str:
     return achado.group(1).strip() if achado else ""
 
 
+def _titulo_do_evento(evento: str | None) -> str:
+    """O nome do evento, sem acento e em minusculas, sem o texto que o orgao escreve depois de "|" (`tituloDoEvento` em
+    siga.ts): "Despacho | a nota foi cancelada" e' um Despacho, e nao uma movimentacao cancelada."""
+    return _sem_acento((evento or "").split("|")[0]).strip()
+
+
+def _cancela(nome: str) -> str | None:
+    """O que a linha que nasce para cancelar cancela: "cancelamento de transferencia" -> "transferencia"."""
+    achado = re.match(r"cancelamento d[aeo]s? (\w+)", nome)
+    return achado[1] if achado else None
+
+
+def _ultima_cancelada_por(cancela: str, linhas: list[tuple[dict, str]]) -> int | None:
+    return next((i for i in range(len(linhas) - 1, -1, -1)
+                 if cancela.startswith("movimenta") or linhas[i][1].startswith(cancela)), None)
+
+
+def _renomeadas(linhas: list[tuple[dict, str]]) -> set[tuple[str, str]]:
+    """(data, nome de antes) das linhas que o SIGA passou a chamar de canceladas."""
+    return {(m["data"], re.sub(r"\s*cancelad\w*", "", nome)) for m, nome in linhas if "cancelad" in nome}
+
+
+def _que_valem(movimentacoes: list[dict]) -> list[dict]:
+    """As movimentacoes que contam, na ordem da data: sem a cancelada e sem a original dela. A linha que muda de nome
+    ("Transferência Cancelada") tira a de mesma data e mesmo nome lida antes; a que nasce para cancelar ("Cancelamento de
+    Movimentação", "Cancelamento de Transferência") tira a ultima antes dela. Cada cancelamento e' um ato so': se ja' ha'
+    antes dele uma linha que diz cancelada, ou se a original sumiu da lista (`_movimentacoes`), ele nao tira outra."""
+    linhas = sorted(((m, _titulo_do_evento(m["evento"])) for m in movimentacoes),
+                    key=lambda x: (x[0]["data"], x[1].startswith("cancelamento")))
+    renomeadas = _renomeadas(linhas)
+    vivas: list[tuple[dict, str]] = []
+    canceladas: list[tuple[dict, str]] = []             # as que dizem cancelada e nenhum cancelamento explicou ainda
+    for m, nome in linhas:
+        cancela = _cancela(nome)
+        if m.get("cancelamento_ja_contado") or (m["data"], nome) in renomeadas:
+            continue
+        if "cancelad" in nome:
+            canceladas.append((m, nome))
+            continue
+        for lista in (canceladas, vivas) if cancela else ():
+            alvo = _ultima_cancelada_por(cancela, lista)
+            if alvo is not None:
+                del lista[alvo]
+                break
+        else:
+            if not (cancela and cancela.startswith("movimenta")):
+                vivas.append((m, nome))
+    return [m for m, _ in vivas]
+
+
+def _movimentacoes(conn, processos) -> dict[int, list[dict]]:
+    """{processo: as movimentacoes que o SIGA ainda mostra}, da mais nova para a mais antiga; a que sumiu da lista
+    (`retirada_em`) fica de fora. O cancelamento cuja original sumiu na leitura que o trouxe vem com
+    `cancelamento_ja_contado`: a original ja' esta' fora da conta (`_que_valem`)."""
+    movs: dict[int, list[dict]] = {pid: [] for pid in processos}
+    sumiram: dict[int, list[tuple[dict, str]]] = {}
+    for lote in _em_lotes(movs):
+        for r in conn.execute("SELECT processo_id, data, evento, cad_lotacao, cad_pessoa, at_lotacao, at_pessoa, criado_em, "
+                              f"retirada_em FROM siga_movimentacoes WHERE processo_id IN ({','.join('?' * len(lote))}) "
+                              "ORDER BY data DESC, id DESC", lote):
+            m = dict(r)
+            pid, retirada_em = m.pop("processo_id"), m.pop("retirada_em")
+            if retirada_em is None:
+                movs[pid].append(m)
+            else:
+                sumiram.setdefault(pid, []).append(({**m, "retirada_em": retirada_em}, _titulo_do_evento(m["evento"])))
+    for pid, delas in sumiram.items():
+        linhas = [(m, _titulo_do_evento(m["evento"])) for m in reversed(movs[pid])]
+        renomeadas = _renomeadas(linhas)
+        delas = [(m, nome) for m, nome in reversed(delas)
+                 if "cancela" not in nome and (m["data"], nome) not in renomeadas]
+        for c, nome in linhas:
+            if (cancela := _cancela(nome)) is None:
+                continue
+            # a mesma leitura: a hora dela (`retirada_em`) e a da gravacao do cancelamento distam menos que uma rodada
+            na_leitura = [x for x in delas if x[0]["data"] <= c["data"] and
+                          abs(_instante(c["criado_em"]) - _instante(x[0]["retirada_em"])) <= EM_ANDAMENTO]
+            alvo = _ultima_cancelada_por(cancela, na_leitura)
+            if alvo is not None:
+                delas.remove(na_leitura[alvo])
+                c["cancelamento_ja_contado"] = True
+    return movs
+
+
 def tipo_da_movimentacao(evento: str | None) -> str:
     """Tipo para os filtros do historico (#512): transferencia, recebimento, juntada, marcacao ou outras."""
-    texto = unicodedata.normalize("NFD", evento or "").encode("ascii", "ignore").decode().lower()
+    texto = _titulo_do_evento(evento)
     for tipo, raiz in (("transferencia", "transfer"), ("recebimento", "recebimento"), ("juntada", "juntada"),
                        ("marcacao", "marcacao")):
         if raiz in texto:
@@ -145,7 +229,7 @@ def _entrada_no_setor(validas: list[dict], setor: str) -> dict | None:
 
 
 def _marcacao_ou_anotacao(evento: str | None) -> bool:
-    texto = unicodedata.normalize("NFD", evento or "").encode("ascii", "ignore").decode().lower()
+    texto = _titulo_do_evento(evento)
     return "marcacao" in texto or "anotacao" in texto
 
 
@@ -178,17 +262,16 @@ def derivar(situacao: str | None, movimentacoes: list[dict], hoje: datetime.date
     O tempo parado (#840) conta da `ultima`, a mesma movimentacao que a coluna "Ultima movimentacao" mostra:
     `dias_sem_movimentacao` sao os dias uteis desde ela e `hoje` quantas dessas movimentacoes (fora Marcacao e
     Anotacao) sao de hoje. `dias_uteis` (desde a entrada no setor) continua so' como informacao."""
-    validas = sorted((m for m in movimentacoes if "cancelad" not in (m["evento"] or "").lower()),
-                     key=lambda m: m["data"])
+    validas = _que_valem(movimentacoes)
     setor = _setor(situacao)
     caixa_entrada = "caixa de entrada" in (situacao or "").lower()
     recebimento = None
     entrada = _entrada_no_setor(validas, setor) if setor else None
     if caixa_entrada:
-        transferencias = [m for m in validas if "transfer" in (m["evento"] or "").lower()]
+        transferencias = [m for m in validas if tipo_da_movimentacao(m["evento"]) == "transferencia"]
         desde = entrada["data"] if entrada else (transferencias or validas or [{"data": None}])[-1]["data"]
     else:
-        recebimentos = [m for m in validas if "recebimento" in (m["evento"] or "").lower()
+        recebimentos = [m for m in validas if tipo_da_movimentacao(m["evento"]) == "recebimento"
                         and setor and _sigla(m["at_lotacao"]) == _sigla(setor)]
         recebimento = recebimentos[-1] if recebimentos else None
         desde = entrada["data"] if entrada else (validas[0]["data"] if validas else None)
@@ -223,11 +306,15 @@ def arquivado(situacao: str | None, movimentacoes: list[dict]) -> bool:
     estado = _sem_acento(ultimo_volume.split("[")[0]).split(" - ", 1)[-1].strip()
     if "arquivo" in _sem_acento(_setor(situacao)) or estado.startswith("arquiv"):
         return True
-    andamentos = [m for m in movimentacoes if not _marcacao_ou_anotacao(m["evento"])]
+    andamentos = [m for m in _que_valem(movimentacoes) if not _marcacao_ou_anotacao(m["evento"])]
     if not andamentos:
         return False
-    evento = _sem_acento(max(andamentos, key=lambda m: m["data"])["evento"]).strip()
-    return evento.startswith("arquiv") and "cancelad" not in evento
+    # todos os do ultimo segundo: a resposta nao depende da ordem da consulta, que muda da tela para a lista do robo
+    ultimo = max(m["data"] for m in andamentos)
+    nomes = [_titulo_do_evento(m["evento"]) for m in andamentos if m["data"] == ultimo]
+    # o "Arquivamento Cancelado" com data propria tambem desfaz o arquivamento de antes dele
+    return any(n.startswith("arquiv") for n in nomes) and not any(n.startswith("desarquiv") for n in nomes) and not any(
+        m["data"] >= ultimo and re.match("arquiv.*cancelad", _titulo_do_evento(m["evento"])) for m in movimentacoes)
 
 
 def _local(carimbo_utc: str) -> str:
@@ -239,9 +326,7 @@ def movimentacao_depois(movimentacoes: list[dict], encerrado_em: str) -> dict | 
     """A primeira movimentacao posterior ao encerramento a' mao (`encerrado_em`, UTC do banco), fora Marcacao,
     Anotacao e cancelada (a regua da #840). E' ela que devolve o processo ao quadro (#841)."""
     desde = _local(encerrado_em)
-    depois = sorted((m for m in movimentacoes if m["data"] > desde and not _marcacao_ou_anotacao(m["evento"])
-                     and "cancelad" not in (m["evento"] or "").lower()), key=lambda m: m["data"])
-    return depois[0] if depois else None
+    return next((m for m in _que_valem(movimentacoes) if m["data"] > desde and not _marcacao_ou_anotacao(m["evento"])), None)
 
 
 # Por que o processo esta' encerrado (#657, #841): os automaticos e o encerrado a' mao
@@ -346,12 +431,11 @@ def encerrados(conn) -> dict[int, str]:
     """{id do processo: motivo} dos processos encerrados (`_encerramento`)."""
     out = {}
     situacoes, manuais = _situacoes(conn), _manuais(conn)
-    for pid, estados in _medicoes_ligadas(conn).items():
-        estado = _recebimento(estados)
-        movs = [] if estado else conn.execute(
-            "SELECT data, evento FROM siga_movimentacoes WHERE processo_id=?", (pid,)).fetchall()
+    recebidos = {pid: _recebimento(estados) for pid, estados in _medicoes_ligadas(conn).items()}
+    movs_de = _movimentacoes(conn, [pid for pid, estado in recebidos.items() if not estado])
+    for pid, estado in recebidos.items():
         manual = manuais.get(pid)
-        motivo = _encerramento(estado, situacoes.get(pid), movs, manual["encerrado_em"] if manual else None)
+        motivo = _encerramento(estado, situacoes.get(pid), movs_de.get(pid, []), manual["encerrado_em"] if manual else None)
         if motivo:
             out[pid] = motivo
     return out
@@ -390,6 +474,15 @@ def atrasado(lido_em: str | None, agora: datetime.datetime) -> bool:
     ultima = datetime.datetime.fromisoformat(lido_em).replace(tzinfo=datetime.timezone.utc)
     inicio_do_dia = datetime.datetime.combine(local.date(), ROBO_INICIO, tzinfo=local.tzinfo)
     return agora - max(ultima, inicio_do_dia) > ATRASO
+
+
+def _fim_do_ultimo_horario(agora: datetime.datetime) -> datetime.datetime:
+    """As 17h30 de Cuiaba do ultimo dia util em que o horario do robo ja' terminou."""
+    local = tempo.para_local(agora)
+    dia = local.date() - datetime.timedelta(days=local.time() <= ROBO_FIM)
+    while not dia_util(dia):
+        dia -= datetime.timedelta(days=1)
+    return datetime.datetime.combine(dia, ROBO_FIM, tzinfo=local.tzinfo)
 
 
 # --- gravacao ----------------------------------------------------------------------------------------------
@@ -471,18 +564,36 @@ def _so_da_planilha(conn, medicao_id: int, numero: str, ocupantes: list) -> bool
                                    and (not o["codigo"] or o["codigo"] not in colados) for o in ocupantes)
 
 
+def _soltar(conn, usuario_id: int | None, processo_id: int, medicoes_dele, trocado_por: str) -> None:
+    """O processo que outro substituiu perde o vinculo e continua gravado, com as leituras. Cada medicao que ele tinha
+    fica no registro de `desfazer_vinculo`, com o processo que entrou no lugar (`trocado_por`): ela nao volta como
+    proposta dele (`propostas_de_medicao`)."""
+    conn.execute("UPDATE siga_processos SET contrato_id=NULL, protocolo_id=NULL, medicao_id=NULL, categoria='outros' "
+                 "WHERE id=?", (processo_id,))
+    for medicao_id in sorted(medicoes_dele):
+        auditoria.registrar(conn, usuario_id, "siga.vinculo_desfeito", "siga_processo", processo_id,
+                            {"medicao_id": medicao_id}, {"medicao_id": None, "trocado_por": trocado_por})
+
+
 def _vincular(conn, processo_id: int) -> None:
     p = conn.execute("SELECT numero, contrato_id, protocolo_id, medicao_id FROM siga_processos WHERE id=?",
                      (processo_id,)).fetchone()
     if not p["numero"] or p["protocolo_id"] is not None or p["medicao_id"] is not None:
         return
     # #841: o vinculo que alguem desfez pela tela nao volta sozinho pelo numero igual
-    if conn.execute("SELECT 1 FROM audit_log WHERE acao='siga.vinculo_desfeito' AND entidade='siga_processo' "
-                    "AND entidade_id=? LIMIT 1", (str(processo_id),)).fetchone():
+    desfeitos = conn.execute(
+        "SELECT usuario_id, json_extract(antes, '$.medicao_id') medicao_id, json_extract(depois, '$.trocado_por') trocado_por "
+        "FROM audit_log WHERE acao='siga.vinculo_desfeito' AND entidade='siga_processo' AND entidade_id=?",
+        (str(processo_id),)).fetchall()
+    if any(d["trocado_por"] is None for d in desfeitos):
         return
     achado = _vinculo(conn, p["numero"])
     if achado:
         contrato_id, protocolo_id, medicao_id = achado
+        # trocado pelo link que alguem colou: so' nao volta a' medicao de que saiu; o de outra medicao ainda se liga
+        if any(d["usuario_id"] is not None and d["medicao_id"] == medicao_id for d in desfeitos) \
+                or (processo_id, medicao_id) in _trocados(conn):
+            return
         # issue #328: o processo que um link novo substituiu nao volta ao protocolo (ou a' medicao) pelo numero igual
         ocupantes = conn.execute("SELECT id, codigo, numero FROM siga_processos WHERE id<>? AND (protocolo_id=? OR "
                                  "(? IS NULL AND medicao_id=? AND protocolo_id IS NULL))",
@@ -495,8 +606,7 @@ def _vincular(conn, processo_id: int) -> None:
                     not _so_da_planilha(conn, medicao_id, p["numero"], ocupantes):
                 return
             for o in ocupantes:
-                conn.execute("UPDATE siga_processos SET contrato_id=NULL, protocolo_id=NULL, medicao_id=NULL, categoria='outros' "
-                             "WHERE id=?", (o["id"],))
+                _soltar(conn, None, o["id"], [medicao_id], p["numero"])
             antes = {"processos_siga_da_planilha": [o["numero"] for o in ocupantes], "medicao_id": medicao_id}
         conn.execute("UPDATE siga_processos SET contrato_id=?, protocolo_id=?, medicao_id=?, categoria='medicoes' "
                      "WHERE id=? AND protocolo_id IS NULL AND medicao_id IS NULL", (*achado, processo_id))
@@ -537,12 +647,13 @@ def gravar_leitura(conn, lido_em: datetime.datetime, processos: list[dict]) -> d
             # (o robo leu), marcada, e nao vale como situacao: nao apaga nada, nao muda os dias, nao encerra nem reabre
             vazia = not movs and conn.execute("SELECT 1 FROM siga_movimentacoes WHERE processo_id=? LIMIT 1",
                                               (pid,)).fetchone() is not None
-            conn.execute("INSERT OR IGNORE INTO siga_leituras (processo_id, lido_em, situacao, sem_movimentacoes) "
-                         "VALUES (?,?,?,?)", (pid, lido, situacao, int(vazia)))
+            inteira = conn.execute("INSERT OR IGNORE INTO siga_leituras (processo_id, lido_em, situacao, sem_movimentacoes) "
+                                   "VALUES (?,?,?,?)", (pid, lido, situacao, int(vazia))).rowcount == 1
             for mov in movs:
                 novas += conn.execute(
                     "INSERT OR IGNORE INTO siga_movimentacoes (processo_id, data, evento, cad_lotacao, cad_pessoa, "
                     "at_lotacao, at_pessoa) VALUES (?,?,?,?,?,?,?)", (pid, *mov)).rowcount
+            _marcar_retiradas(conn, pid, movs, lido, inteira)
             _vincular(conn, pid)
             _reabrir_com_movimentacao(conn, pid)
     resposta = {"gravados": len(conferidos), "novas_movimentacoes": novas}
@@ -552,6 +663,23 @@ def gravar_leitura(conn, lido_em: datetime.datetime, processos: list[dict]) -> d
     return resposta
 
 
+def _marcar_retiradas(conn, processo_id: int, movs: list[tuple], lido: str, inteira: bool) -> None:
+    """A movimentacao gravada antes que a leitura nao traz mais (o orgao cancelou, ou a linha mudou de nome) deixa de
+    contar e continua gravada, com a hora da leitura em `retirada_em`; a que volta a vir conta de novo. So' a leitura
+    mais nova do processo decide, e so' do comeco da lista dela em diante. A segunda parte de uma rodada mandada em dois
+    pedidos (`inteira` falso) nao tira nada."""
+    if not movs or conn.execute("SELECT 1 FROM siga_leituras WHERE processo_id=? AND lido_em>? LIMIT 1",
+                                (processo_id, lido)).fetchone():
+        return
+    vieram = set(movs)
+    for r in conn.execute("SELECT id, retirada_em, data, evento, cad_lotacao, cad_pessoa, at_lotacao, at_pessoa "
+                          "FROM siga_movimentacoes WHERE processo_id=? AND data>=?",
+                          (processo_id, min(m[0] for m in movs))).fetchall():
+        veio = tuple(r)[2:] in vieram
+        if veio and r["retirada_em"] or not veio and r["retirada_em"] is None and inteira:
+            conn.execute("UPDATE siga_movimentacoes SET retirada_em=? WHERE id=?", (None if veio else lido, r["id"]))
+
+
 def _reabrir_com_movimentacao(conn, processo_id: int) -> None:
     """O encerrado a' mao volta sozinho com movimentacao posterior ao encerramento (#841), e isso fica registrado: a
     linha do encerramento ganha a data da reabertura e a movimentacao que a causou, e a auditoria, o ato sem usuario."""
@@ -559,9 +687,7 @@ def _reabrir_com_movimentacao(conn, processo_id: int) -> None:
                      (processo_id,)).fetchone()
     if e is None:
         return
-    movs = [dict(r) for r in conn.execute("SELECT data, evento FROM siga_movimentacoes WHERE processo_id=?",
-                                          (processo_id,))]
-    mov = movimentacao_depois(movs, e["encerrado_em"])
+    mov = movimentacao_depois(_movimentacoes(conn, [processo_id])[processo_id], e["encerrado_em"])
     if mov is None:
         return
     conn.execute("UPDATE siga_encerramentos SET reaberto_em=?, reaberto_pela_movimentacao=? WHERE id=?",
@@ -620,9 +746,16 @@ def link_no_texto(texto: str | None) -> str | None:
 
 
 def link_livre(conn, medicao_id: int, link: str) -> bool:
-    """O codigo do link nao esta' ligado a outra medicao nem a um protocolo (a recusa de `_ligar`)."""
-    r = conn.execute("SELECT protocolo_id, medicao_id FROM siga_processos WHERE codigo=?", (extrair_codigo(link),)).fetchone()
-    return r is None or (r["protocolo_id"] is None and r["medicao_id"] in (None, medicao_id))
+    """O codigo do link nao esta' ligado a outra medicao nem a um protocolo (a recusa de `_ligar`), e ninguem corrigiu
+    esse processo: o que a pessoa tirou desta medicao, ou classificou como aditivo ou indenizatorio, nao volta pelo
+    link que o orgao repete ou cita. Colar o link na tela continua valendo."""
+    r = conn.execute("SELECT id, protocolo_id, medicao_id, categoria FROM siga_processos WHERE codigo=?",
+                     (extrair_codigo(link),)).fetchone()
+    if r is None or r["protocolo_id"] is not None or r["medicao_id"] is not None:
+        return r is None or (r["protocolo_id"] is None and r["medicao_id"] == medicao_id)
+    if r["categoria"] in ("aditivos", "indenizatorios") and r["id"] in _classificados_por_pessoa(conn):
+        return False
+    return (r["id"], medicao_id) not in _vinculos_desfeitos(conn)
 
 
 def _ligar(conn, usuario_id, codigo: str, numero: str | None, nome: str, contrato_id: int,
@@ -671,8 +804,8 @@ def _ligar(conn, usuario_id, codigo: str, numero: str | None, nome: str, contrat
             raise ValueError(ligado_a_outro)
         if proprio is not None:
             antes = {"codigo": proprio["codigo"]}
-            conn.execute("UPDATE siga_processos SET contrato_id=NULL, protocolo_id=NULL, medicao_id=NULL, categoria='outros' "
-                         "WHERE id=?", (proprio["id"],))
+            _soltar(conn, usuario_id, proprio["id"],
+                    medicoes_alvo if proprio["medicao_id"] is None else [proprio["medicao_id"]], codigo)
         alvo = _gravar_processo(conn, codigo, numero, nome)
         conn.execute("UPDATE siga_processos SET contrato_id=?, protocolo_id=?, medicao_id=?, categoria='medicoes' WHERE id=?",
                      (contrato_id, protocolo_id, medicao_id, alvo))
@@ -926,6 +1059,11 @@ def classificar(conn, usuario_id, processo_id: int, categoria: str | None, contr
             por, em = (usuario_id, _carimbo(tempo.agora_utc())) if medicao_id is not None else (None, None)
             conn.execute("UPDATE siga_processos SET medicao_vinculada_por=?, medicao_vinculada_em=? WHERE id=?",
                          (por, em, processo_id))
+            # a medicao que a correcao tirou nao volta sozinha pelo numero igual, como em `desfazer_vinculo`
+            if p["medicao_id"] is not None:
+                auditoria.registrar(conn, usuario_id, "siga.vinculo_desfeito", "siga_processo", processo_id,
+                                    {"medicao_id": p["medicao_id"], "medicao_vinculada_por": p["medicao_vinculada_por"],
+                                     "medicao_vinculada_em": p["medicao_vinculada_em"]}, {"medicao_id": None})
         auditoria.registrar(conn, usuario_id, "siga.classificacao", "siga_processo", processo_id, antes, depois)
 
 
@@ -1035,8 +1173,7 @@ def desfazer_vinculo(conn, usuario_id: int, processo_id: int) -> None:
 
 def _motivo_do_processo(conn, processo_id: int) -> str | None:
     estado = _recebimento(_medicoes_ligadas(conn)[processo_id])
-    movs = [dict(r) for r in conn.execute("SELECT data, evento FROM siga_movimentacoes WHERE processo_id=?",
-                                          (processo_id,))]
+    movs = _movimentacoes(conn, [processo_id])[processo_id]
     manual = _manuais(conn).get(processo_id)
     return _encerramento(estado, _situacoes(conn, [processo_id]).get(processo_id), movs,
                          manual["encerrado_em"] if manual else None)
@@ -1126,12 +1263,24 @@ def _medicao_do_nome(nome: str | None) -> tuple[int, str] | None:
 
 
 def _vinculos_desfeitos(conn) -> set[tuple[int, int]]:
-    """Os pares (processo, medicao) cujo vinculo alguem desfez pela tela (#881), pelo registro que `desfazer_vinculo`
-    deixa na auditoria. Ligar de novo a' mao e desfazer outra vez deixa o mesmo par: continua de fora."""
-    return {(int(r[0]), int(r[1])) for r in conn.execute(
-        "SELECT entidade_id, json_extract(antes, '$.medicao_id') FROM audit_log "
-        "WHERE acao='siga.vinculo_desfeito' AND entidade='siga_processo'")
-        if str(r[0]).isdigit() and r[1] is not None}
+    """Os pares (processo, medicao) cujo vinculo alguem desfez ou trocou pela tela (#881) ou que outro processo
+    substituiu (`_soltar`, `_trocados`), pelo registro que fica na auditoria. Ligar de novo a' mao e desfazer outra vez
+    deixa o mesmo par: continua de fora."""
+    return _trocados(conn) | {(int(r[0]), int(r[1])) for r in conn.execute(
+        "SELECT entidade_id, json_extract(antes, '$.medicao_id') m FROM audit_log WHERE entidade='siga_processo' "
+        "AND acao IN ('siga.vinculo_desfeito', 'siga.classificacao', 'siga.vinculo_medicao') "
+        "AND m IS NOT NULL AND m IS NOT json_extract(depois, '$.medicao_id')") if str(r[0]).isdigit()}
+
+
+def _trocados(conn) -> set[tuple[int, int]]:
+    """Os pares (processo, medicao) em que alguem colou outro link no lugar, pelo registro da propria troca
+    (`protocolo.siga`, com o codigo de antes): vale tambem para a troca feita antes de `_soltar` deixar o dela."""
+    return {(r[0], r[1]) for r in conn.execute(
+        "SELECT sp.id, COALESCE(pm.medicao_id, CAST(a.entidade_id AS INTEGER)) FROM audit_log a "
+        "JOIN siga_processos sp ON sp.codigo=json_extract(a.antes, '$.codigo') "
+        "LEFT JOIN protocolo_medicoes pm ON a.entidade='protocolo' AND pm.protocolo_id=CAST(a.entidade_id AS INTEGER) "
+        "WHERE a.acao='protocolo.siga' AND a.antes IS NOT NULL "
+        "AND (a.entidade='medicao' OR a.entidade='protocolo' AND pm.medicao_id IS NOT NULL)")}
 
 
 def _titulo_do_nome(nome: str | None) -> str | None:
@@ -1180,8 +1329,7 @@ def protocolo_novo_pendente(conn, medicao_ids) -> set[int]:
 
 def _ultimo_andamento(movimentacoes: list[dict]) -> str | None:
     """A data da movimentacao mais recente, fora Marcacao, Anotacao e cancelada (a regua da #840)."""
-    datas = [m["data"] for m in movimentacoes
-             if not _marcacao_ou_anotacao(m["evento"]) and "cancelad" not in (m["evento"] or "").lower()]
+    datas = [m["data"] for m in _que_valem(movimentacoes) if not _marcacao_ou_anotacao(m["evento"])]
     return max(datas) if datas else None
 
 
@@ -1197,11 +1345,7 @@ def _pendencias_do_protocolo_novo(conn, medicao_ids, ligadas=None) -> dict[int, 
     if not medicoes_de:
         return {}
     situacoes, manuais = _situacoes(conn, medicoes_de), _manuais(conn)
-    movs_de: dict[int, list] = {}
-    for lote in _em_lotes(sorted(medicoes_de)):
-        for r in conn.execute(f"SELECT processo_id, data, evento FROM siga_movimentacoes "
-                              f"WHERE processo_id IN ({','.join('?' * len(lote))})", lote):
-            movs_de.setdefault(r["processo_id"], []).append(dict(r))
+    movs_de = _movimentacoes(conn, sorted(medicoes_de))
     motivos_da: dict[int, list[str | None]] = {}
     datas_da: dict[int, list[str]] = {}
     for pid, mids in medicoes_de.items():
@@ -1244,8 +1388,7 @@ def do_protocolo(conn, protocolo_id: int, hoje: datetime.date | None = None) -> 
     leitura = conn.execute("SELECT situacao, lido_em FROM siga_leituras WHERE processo_id=? "
                            "ORDER BY lido_em DESC, id DESC LIMIT 1", (p["id"],)).fetchone()
     if leitura is not None:
-        movs = [dict(r) for r in conn.execute("SELECT data, evento, at_lotacao, at_pessoa FROM siga_movimentacoes "
-                                              "WHERE processo_id=?", (p["id"],))]
+        movs = _movimentacoes(conn, [p["id"]])[p["id"]]
         # a situacao e' a da ultima leitura que vale (#841: a leitura vazia nao conta); `lido_em`, a da ultima leitura
         d = derivar(_situacoes(conn, [p["id"]]).get(p["id"]), movs, hoje or tempo.hoje_local())
         saida.update(setor=d["setor"] or None, com_quem=d["com_quem"] or None, dias_uteis=d["dias_uteis"],
@@ -1288,7 +1431,7 @@ def posicao_das_medicoes(conn, medicao_ids, hoje: datetime.date) -> dict[int, di
     alvo = set(medicao_ids)
     ligadas = _medicoes_ligadas(conn)
     medicoes_de = {pid: alvo.intersection(ms) for pid, ms in ligadas.items() if not alvo.isdisjoint(ms)}
-    lidos, movs_de = {}, {}
+    lidos = {}
     manuais = _manuais(conn)
     for lote in _em_lotes(sorted(medicoes_de)):
         marcas = ",".join("?" * len(lote))
@@ -1299,10 +1442,7 @@ def posicao_das_medicoes(conn, medicao_ids, hoje: datetime.date) -> dict[int, di
                 "AND u.sem_movimentacoes=0 ORDER BY u.lido_em DESC, u.id DESC LIMIT 1) "
                 f"WHERE sp.id IN ({marcas})", lote):
             lidos[r["id"]] = (_recebimento(ligadas[r["id"]]), r["situacao"], r["lido_em"], r["codigo"])
-    for lote in _em_lotes(sorted(lidos)):
-        for r in conn.execute("SELECT processo_id, data, evento, at_lotacao, at_pessoa FROM siga_movimentacoes "
-                              f"WHERE processo_id IN ({','.join('?' * len(lote))})", lote):
-            movs_de.setdefault(r["processo_id"], []).append(dict(r))
+    movs_de = _movimentacoes(conn, sorted(lidos))
     candidatas: dict[int, list[dict]] = {}
     for pid, (estado, situacao, lido_em, codigo) in lidos.items():
         movs = movs_de.get(pid, [])
@@ -1398,7 +1538,7 @@ def _andou(movs: list[dict], leitura: dict | None, corte: str | None, segunda: s
     """O processo andou na ultima leitura: movimentacao que conta nos dias (fora Marcacao e Anotacao) chegou desde o
     inicio da ultima rodada completa terminada (`corte`), fora a 1a leitura do processo. Sem rodada completa no
     registro, cada processo pela sua ultima leitura (a movimentacao `nova`). `movs` ainda com o `criado_em`."""
-    conta = [m for m in movs if not _marcacao_ou_anotacao(m["evento"])]
+    conta = [m for m in _que_valem(movs) if not _marcacao_ou_anotacao(m["evento"])]
     if corte is None:
         return any(_nova(m["criado_em"], leitura) for m in conta)
     return segunda is not None and any(m["criado_em"] >= max(corte, segunda) for m in conta)
@@ -1418,9 +1558,7 @@ def _processos(conn, hoje: datetime.date, processo_id: int | None = None) -> lis
     ligadas = _medicoes_ligadas(conn)
     for p in linhas:
         situacao = situacoes.get(p["id"])
-        movs = [dict(r) for r in conn.execute(
-            "SELECT data, evento, cad_lotacao, cad_pessoa, at_lotacao, at_pessoa, criado_em FROM siga_movimentacoes "
-            "WHERE processo_id=? ORDER BY data DESC, id DESC", (p["id"],))]
+        movs = _movimentacoes(conn, [p["id"]])[p["id"]]
         leitura = leituras.get(p["id"])
         andou = _andou(movs, leitura, corte, segundas.get(p["id"]))
         for m in movs:
@@ -1429,6 +1567,8 @@ def _processos(conn, hoje: datetime.date, processo_id: int | None = None) -> lis
         manual = manuais.get(p["id"])
         ms = ligadas[p["id"]]
         encerrado = _encerramento(_recebimento(ms), situacao, movs, manual["encerrado_em"] if manual else None)
+        for m in movs:
+            m.pop("cancelamento_ja_contado", None)
         # Na resposta, todo instante com o fuso explicito: as datas do SIGA sao de Cuiaba, o lido_em e' UTC
         movs = [{**m, "data": tempo.iso_local(m["data"]), "tipo": tipo_da_movimentacao(m["evento"])} for m in movs]
         for campo in ("desde", "protocolado_em"):
@@ -1805,6 +1945,22 @@ def _aviso_robo(tipo: str, texto: str, processo_id: int | None = None) -> dict:
     return {"tipo": tipo, "processo_id": processo_id, "texto": texto}
 
 
+def _entrega(conn, rodada) -> tuple[int, list[dict]]:
+    """(quantos processos da rodada tiveram leitura gravada depois de ela comecar, os que o robo nao apontou e que nao
+    tiveram). O robo termina a rodada mesmo quando a dashboard recusou a leitura ou ela se perdeu na rede. O processo so'
+    com numero fica fora dos perdidos: o robo nao abre pelo numero (docs/runbook.md)."""
+    if rodada is None:
+        return 0, []
+    chegaram = {r[0] for r in conn.execute("SELECT DISTINCT processo_id FROM siga_leituras WHERE criado_em>=?",
+                                           (rodada["iniciada_em"],))}
+    apontados = {n["processo_id"] for n in json.loads(rodada["nao_lidos"] or "[]")}
+    com_codigo = {r[0] for r in conn.execute("SELECT id FROM siga_processos WHERE codigo IS NOT NULL")}
+    da_rodada = json.loads(rodada["processos"])
+    return len(chegaram.intersection(da_rodada)), [
+        {"processo_id": pid, "motivo": "a leitura não chegou ao sistema"} for pid in da_rodada
+        if pid in com_codigo and pid not in chegaram and pid not in apontados]
+
+
 def situacao_robo(conn, agora: datetime.datetime | None = None, fora: dict[int, str] | None = None) -> dict:
     """Bloco `robo` da tela SIGA. `estado`: `lendo` (rodada em andamento), `na_fila` (pedido em aberto sem rodada) ou
     `parado`. Os avisos de rodada valem ate' a proxima rodada terminar sem aquele problema (a falha e os nao lidos
@@ -1862,6 +2018,7 @@ def situacao_robo(conn, agora: datetime.datetime | None = None, fora: dict[int, 
         if faltaram:
             avisos.append(_aviso_robo("nao_lidos", f"{faltaram} de {texto.contar(len(da_rodada), 'processo', 'processos')} "
                                       + ("não foi lido" if faltaram == 1 else "não foram lidos")))
+    lidos, perdidos = _entrega(conn, ultima)
     # so' a mais recente: rodadas mortas seguidas (todas passando dos 10 minutos) nao viram uma linha cada
     morta = conn.execute("SELECT iniciada_em FROM siga_rodadas WHERE terminada_em IS NULL AND iniciada_em < ? "
                          "AND id > ? ORDER BY id DESC LIMIT 1",
@@ -1876,14 +2033,23 @@ def situacao_robo(conn, agora: datetime.datetime | None = None, fora: dict[int, 
         "pedidos": [{"id": p["id"], "processo_id": p["processo_id"], "usuario": p["nome"],
                      "pedido_em": tempo.iso_utc(p["pedido_em"]), "travado": p["id"] in travados} for p in abertos],
         "avisos": avisos,
+        # a ultima rodada terminada, para quem acompanhou a leitura na tela: quantos processos dela chegaram e os que
+        # ela nao leu, inclusive o lido ha' pouco, que ainda nao vira aviso, e o que o robo leu e nao chegou (`_entrega`)
+        "ultima": None if ultima is None else {
+            "id": ultima["id"], "iniciada_em": tempo.iso_utc(ultima["iniciada_em"]), "falha": ultima["falha"], "lidos": lidos,
+            "nao_lidos": [{"processo_id": n["processo_id"], "motivo": n["motivo"]}
+                          for n in json.loads(ultima["nao_lidos"] or "[]")] + perdidos},
     }
 
 
 def saude(conn) -> dict:
-    """Administracao > Saude (issue #330): a ultima leitura do monitor e quantos processos ele acompanha."""
+    """Administracao > Saude (issue #330): a ultima leitura do monitor e quantos processos ele acompanha. Aqui o atraso
+    fica ate' a leitura chegar (decisao do dono de 03/12/2026): fora do horario do robo, e de manha antes de as 2 h
+    vencerem, vale tambem o fim do ultimo horario dele. Uma noite normal nao acusa."""
     lido_em = conn.execute("SELECT MAX(lido_em) FROM siga_leituras").fetchone()[0]
+    agora, vivos = tempo.agora_utc(), _leitura_dos_vivos(conn, encerrados(conn))
     return {"ultima_leitura": tempo.iso_utc(lido_em) if lido_em else None,
-            "atrasado": atrasado(_leitura_dos_vivos(conn, encerrados(conn)), tempo.agora_utc()),
+            "atrasado": atrasado(vivos, agora) or atrasado(vivos, _fim_do_ultimo_horario(agora)),
             "processos": conn.execute("SELECT COUNT(*) FROM siga_processos").fetchone()[0]}
 
 
@@ -1934,8 +2100,7 @@ def avisos(conn, hoje: datetime.date, agora: datetime.datetime | None = None) ->
                 recentes[mid] = p
     for mid, p in sorted(recentes.items(), key=lambda item: item[1]["id"]):
         situacao = situacoes.get(p["id"])
-        movs = [dict(r) for r in conn.execute(
-            "SELECT data, evento, at_lotacao, at_pessoa FROM siga_movimentacoes WHERE processo_id=?", (p["id"],))]
+        movs = _movimentacoes(conn, [p["id"]])[p["id"]]
         d = derivar(situacao, movs, hoje)
         # #841: o encerrado (arquivado, juntado ou a' mao) nao avisa; o sobrestado sai pela leitura de `parado`
         manual = manuais.get(p["id"])

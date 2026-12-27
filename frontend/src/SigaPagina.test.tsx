@@ -444,7 +444,8 @@ describe("SigaPagina: Solicitar leitura", () => {
     expect(screen.getByText(/Lendo o SIGA · início às 11:25 · leitura automática/)).toBeTruthy();
     const chamadas = () => api.mock.calls.filter(c => c[0] === "/api/siga").length;
     const antes = chamadas();
-    atual = painel(TODOS, { lido_em: "2026-12-03T15:30:00Z", resumo_leitura: { lido_em: "2026-12-03T15:30:00Z", andaram: 1 } });
+    const ultima = { id: 3, iniciada_em: "2026-12-03T15:25:00Z", falha: null, nao_lidos: [] };
+    atual = painel(TODOS, { lido_em: "2026-12-03T15:30:00Z", resumo_leitura: { lido_em: "2026-12-03T15:30:00Z", andaram: 1 }, robo: { ...PARADO, ultima } });
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(chamadas()).toBe(antes + 1);
     expect(screen.getByText(/Leitura das 11:30 concluída/)).toBeTruthy();
@@ -452,6 +453,32 @@ describe("SigaPagina: Solicitar leitura", () => {
     // parado, volta a reler de hora em hora
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(chamadas()).toBe(antes + 1);
+  });
+
+  it.each([
+    ["um processo ficou sem ler", { id: 3, iniciada_em: "2026-12-03T15:25:00Z", falha: null, nao_lidos: [{ processo_id: 2, motivo: "a página não abriu" }] }, "Leitura das 11:25: 1 processo não lido"],
+    ["a leitura não chegou ao sistema", { id: 3, iniciada_em: "2026-12-03T15:25:00Z", falha: null, lidos: 0, nao_lidos: [{ processo_id: 1, motivo: "a leitura não chegou ao sistema" }] }, "A leitura das 11:25 não foi concluída"],
+    ["o robô caiu", { id: 3, iniciada_em: "2026-12-03T15:25:00Z", falha: "o navegador fechou", nao_lidos: [] }, "A leitura das 11:25 não foi concluída"],
+    ["a rodada sumiu: a última terminada é outra", { id: 2, iniciada_em: "2026-12-03T14:25:00Z", falha: null, nao_lidos: [] }, "A leitura das 11:25 não foi concluída"],
+  ])("a leitura acompanhada que falhou não vira 'concluída' (%s)", async (_caso, ultima, texto) => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    vi.setSystemTime(AGORA);
+    const lendo: Robo = { ...PARADO, estado: "lendo", rodada: { id: 3, tipo: "automatica", iniciada_em: "2026-12-03T15:25:00Z", processos: [] } };
+    let atual = painel(TODOS, { robo: lendo });
+    window.history.replaceState(null, "", "/siga");
+    servir(() => atual);
+    render(<ComRota />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    atual = painel(TODOS, { robo: { ...PARADO, ultima } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.queryByText(/concluída, /)).toBeNull();
+    expect(screen.queryByText(/Leitura das .* concluída/)).toBeNull();
+    expect(screen.getByText(texto)).toBeTruthy();
+    // depois volta a hora da ultima leitura boa
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(screen.queryByText(texto)).toBeNull();
+    expect(screen.getByText(/Última leitura/)).toBeTruthy();
   });
 });
 
@@ -552,6 +579,32 @@ describe("SigaPagina: Acompanhar processo", () => {
     expect(await within(janela()).findByText("Este processo já é acompanhado.")).toBeTruthy();
     fireEvent.click(within(janela()).getByRole("button", { name: "Abrir o processo" }));
     expect(ir).toHaveBeenCalledWith({ tela: "siga-processo", id: 4 });
+  });
+
+  it("a medição que já tem outro processo vem marcada, no fim, e pede a confirmação antes de acompanhar", async () => {
+    const m = (id: number, titulo: string, processos: { id: number; numero: string | null }[] = []) => ({ id, titulo, competencia: "2026-11", estado: "planilha_enviada", processos });
+    await abrir({ "/api/siga/obras/8/medicoes": [m(9, "9ª Medição", [{ id: 4, numero: "SEC-PRO-2026/00109" }]), m(10, "10ª Medição")], "/api/siga/processos-avulsos": { id: 60 } });
+    fireEvent.change(link(), { target: { value: "NOVO77777" } });
+    fireEvent.click(within(janela()).getByRole("radio", { name: "Medições" }));
+    fireEvent.click(within(janela()).getByRole("button", { name: /Escolha a obra/ }));
+    fireEvent.click(within(janela()).getByRole("option", { name: /Obra Beta/ }));
+    const lista = await within(janela()).findByRole("combobox", { name: /Medição/ }) as HTMLSelectElement;
+    expect([...lista.options].map(o => o.textContent)).toEqual(["Escolha a medição em aberto", "10ª Medição · nov/2026",
+      "9ª Medição · nov/2026 · já vinculada ao SEC-PRO-2026/00109"]);
+    fireEvent.change(lista, { target: { value: "9" } });
+    expect(within(janela()).getByText(/já está vinculada ao processo/).textContent)
+      .toBe("A 9ª Medição já está vinculada ao processo SEC-PRO-2026/00109. Ao acompanhar, ela fica vinculada aos dois processos.");
+    expect(acompanhar().disabled).toBe(true);
+    const caixa = () => within(janela()).getByRole("checkbox", { name: /Conferido/ }) as HTMLInputElement;
+    fireEvent.click(caixa());
+    expect(acompanhar().disabled).toBe(false);
+    // trocar de medicao desfaz a confirmacao
+    fireEvent.change(lista, { target: { value: "10" } });
+    expect(within(janela()).queryByRole("checkbox", { name: /Conferido/ })).toBeNull();
+    expect(acompanhar().disabled).toBe(false);
+    fireEvent.change(lista, { target: { value: "9" } });
+    expect(caixa().checked).toBe(false);
+    expect(acompanhar().disabled).toBe(true);
   });
 
   it("obra sem medição em aberto: a janela diz e não deixa acompanhar", async () => {

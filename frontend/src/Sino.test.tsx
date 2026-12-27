@@ -130,6 +130,18 @@ describe("Sino", () => {
     expect(screen.getByRole("button", { name: "Notificações, 1 item", hidden: true })).toBeTruthy();
   });
 
+  it("dois cliques no X dispensam só o aviso clicado, e não o que subiu para o lugar dele", async () => {
+    const outra = { ...RESPOSTA, id: "resposta:72:50", medicao_id: 72, objeto: "Obra Gama · 2ª Medição", ate: 50 };
+    servidor([RESPOSTA, outra]);
+    montar();
+    fireEvent.click(await screen.findByRole("button", { name: "Notificações, 2 itens" }));
+    const x = () => within(painel()).getAllByRole("button", { name: /^Dispensar/ })[0];
+    fireEvent.click(x());
+    fireEvent.click(x());
+    expect(within(painel()).getAllByRole("link").map(l => l.textContent)).toEqual([expect.stringContaining("Obra Gama")]);
+    expect(api.mock.calls.map(c => c[0]).filter(u => String(u).includes("/vistas/"))).toEqual(["/api/correio/respostas/vistas/71"]);
+  });
+
   it("e-mail devolvido e resposta da mesma medicao: dispensar um deixa o outro", async () => {
     const devolvido = { ...RESPOSTA, id: "devolucao:71:41", titulo: "E-mail não entregue: confira o endereço", ate: 41, grupo: "devolucao" as const };
     servidor([devolvido, { ...RESPOSTA, grupo: "resposta" }]);
@@ -174,13 +186,24 @@ describe("Sino", () => {
 });
 
 describe("quando e destino do sino", () => {
-  const agora = new Date(2026, 11, 3, 10, 0);
+  const agora = new Date("2026-12-03T10:00:00-04:00");
   it("escreve o tempo do jeito do prototipo", () => {
-    expect(quandoFoi(new Date(2026, 11, 3, 9, 20).toISOString(), agora)).toBe("há 40 min");
-    expect(quandoFoi(new Date(2026, 11, 3, 7, 0).toISOString(), agora)).toBe("hoje às 07:00");
-    expect(quandoFoi(new Date(2026, 11, 2, 16, 40).toISOString(), agora)).toBe("ontem às 16:40");
-    expect(quandoFoi(new Date(2026, 10, 28, 9, 10).toISOString(), agora)).toBe("28/11 às 09:10");
+    expect(quandoFoi("2026-12-03T09:20:00-04:00", agora)).toBe("há 40 min");
+    expect(quandoFoi("2026-12-03T07:00:00-04:00", agora)).toBe("hoje às 07:00");
+    expect(quandoFoi("2026-12-02T16:40:00-04:00", agora)).toBe("ontem às 16:40");
+    expect(quandoFoi("2026-11-28T09:10:00-04:00", agora)).toBe("28/11 às 09:10");
     expect(quandoFoi("lixo", agora)).toBe("");
+  });
+
+  it("a hora do sino é a de Cuiabá, com o computador em outro fuso", () => {
+    const tz = process.env.TZ;
+    try {
+      process.env.TZ = "America/Sao_Paulo";
+      // 31/12 as 23:29 em Cuiaba, lido 00:55 de 01/01
+      const agora = new Date("2027-01-01T04:55:00Z");
+      expect(quandoFoi("2027-01-01T03:29:00+00:00", agora)).toBe("ontem às 23:29");
+      expect(quandoFoi("2026-12-15T14:10:00+00:00", agora)).toBe("15/12/2026 às 10:10");
+    } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
   });
 
   it("leva cada destino a' rota da tela", () => {

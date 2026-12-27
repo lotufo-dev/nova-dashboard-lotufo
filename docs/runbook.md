@@ -1113,6 +1113,14 @@ lista. O processo arquivado deixa de ser lido, então um desarquivamento só che
 dele (o pedido feito para o processo é atendido mesmo com ele encerrado). Na tela, os encerrados ficam na seção
 "Encerrados", recolhida, no fim da página, sem cor de atraso.
 
+**Movimentação cancelada pelo órgão.** A transferência feita por engano e cancelada deixa de contar nos dias parado, no
+arquivamento e nas novidades, nos três jeitos em que o SIGA pode mostrá-la: a linha muda de nome ("Transferência
+Cancelada"), nasce outra ("Cancelamento de Movimentação") ou some do histórico. Se dois deles vêm juntos, é um
+cancelamento só: a linha "Cancelamento de Movimentação" não tira outro andamento quando já há uma linha que diz
+"Cancelada", ou quando a original sumiu na mesma leitura. A linha que a leitura mais nova não traz mais
+continua gravada, com a hora em `siga_movimentacoes.retirada_em` (migração 129), e volta a contar se voltar a vir. O robô
+manda o histórico inteiro ou o fim dele; o que é mais antigo que o começo da lista não muda.
+
 1. **Token em arquivo**: `C:\DashboardLotufo\segredos\siga-token.txt` (uma linha, UTF-8, ao menos 32 caracteres
    aleatórios). Gerar e gravar sem BOM (o `>` do PowerShell 5.1 grava UTF-16 e o arquivo é recusado):
    `$b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [IO.File]::WriteAllText('C:\DashboardLotufo\segredos\siga-token.txt', [Convert]::ToBase64String($b), (New-Object Text.UTF8Encoding $false))`.
@@ -1199,7 +1207,9 @@ ainda em aberto não cria outro pedido, mas dispara de novo.
    só para o processo vivo há mais de 2 horas úteis sem leitura que deu certo, pela mesma regra de horário do "O
    monitor do SIGA não lê desde …", ou que nunca foi lido), e
    rodada iniciada há mais de 12 minutos sem fim (só a mais recente; o Windows encerra o robô aos 10). Cada aviso de rodada vale até
-   a próxima rodada terminar sem aquele problema; o do disparo, até o próximo disparo aceito.
+   a próxima rodada terminar sem aquele problema; o do disparo, até o próximo disparo aceito. A lista só diz "concluída"
+   quando a leitura foi gravada: o "terminei" sem a leitura (recusada com 422, por uma data inválida, ou perdida na
+   rede) aparece como "não foi concluída". O robô manda a leitura antes do "terminei".
 
 ## Radar de licitações (issue #908)
 

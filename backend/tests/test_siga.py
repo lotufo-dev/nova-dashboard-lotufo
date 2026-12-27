@@ -90,6 +90,19 @@ def test_dias_uteis_descontam_o_feriado_nacional():
     assert d["dias_uteis"] == 6
 
 
+@pytest.mark.parametrize("evento", [
+    "Despacho | devolver à empresa: a nota foi cancelada, apresentar outra", "Juntada | Anotação de Responsabilidade Técnica",
+    "Despacho | marcação da vistoria", "Despacho | recebimento da nota"])
+def test_o_texto_do_andamento_nao_muda_o_tipo_dele(evento):
+    """O que o orgao escreve depois da barra e' texto: cancelada, Marcacao e Anotacao sao o nome do evento."""
+    movs = [_mov("2026-10-05 10:00:00", "Recebimento", at_lotacao="COFIN/ORGAO", at_pessoa="Fulano"),
+            _mov("2026-10-28 08:00:00", evento, at_lotacao="COFIN/ORGAO", at_pessoa="Sicrana")]
+    d = siga.derivar(SITUACAO_COFIN, movs, datetime.date(2026, 10, 28))
+    assert (d["hoje"], d["dias_sem_movimentacao"], d["com_quem"]) == (1, 0, "Fulano")
+    assert siga.movimentacao_depois(movs, "2026-10-20 12:00:00")["evento"] == evento
+    assert siga.tipo_da_movimentacao(evento) in ("outras", "juntada")
+
+
 def test_caixa_de_entrada_conta_desde_a_ultima_transferencia():
     situacao = "1º Volume - Caixa de Entrada [COFIN, [X]]"
     movs = [_mov("2026-10-01 08:00:00", "Cadastro", at_lotacao="PROTOC/ORGAO"),
@@ -323,6 +336,109 @@ def test_leitura_com_data_no_futuro_e_recusada(conn):
         siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, 16, 11), _leitura())
     siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, 16, 9), _leitura())        # folga de 10 minutos no relogio
     assert _conta(conn, "siga_processos") == 2
+
+
+_PARADO = [_mov("2026-10-01 09:00:00", "Cadastro", at_lotacao="PROTOC/ORGAO"),
+           _mov("2026-10-02 10:00:00", "Transferência", at_lotacao="COFIN/ORGAO"),
+           _mov("2026-10-05 14:00:00", "Recebimento", at_lotacao="COFIN/ORGAO", at_pessoa="Fulano")]
+_ENGANO = _mov("2026-10-28 09:40:00", "Transferência", at_lotacao="GABIN/ORGAO", cad_lotacao="COFIN/ORGAO")
+
+
+def _rodada_do(conn, hora, movs, situacao=SITUACAO_COFIN, minuto=0):
+    siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, hora, minuto), [
+        {"codigo": "ABC123", "numero": None, "nome": "Processo Alfa", "situacao": situacao,
+         "movimentacoes": [{**m, "data": _br(m["data"])} for m in movs]}])
+    p = next(p for p in siga.painel(conn, _cuiaba(2026, 10, 28, 12))["processos"] if p["codigo"] == "ABC123")
+    return p["hoje"], p["dias_sem_movimentacao"], p["com_quem"], p["encerrado"]
+
+
+@pytest.mark.parametrize("depois", [
+    [*_PARADO, {**_ENGANO, "evento": "Transferência Cancelada"}],                       # a linha muda de nome
+    [*_PARADO, _ENGANO, _mov("2026-10-28 10:25:00", "Cancelamento de Movimentação", at_lotacao="COFIN/ORGAO")],
+    [*_PARADO, _ENGANO, _mov("2026-10-28 09:40:00", "Cancelamento de Transferência", at_lotacao="COFIN/ORGAO")],
+    _PARADO], ids=["muda de nome", "nasce outra", "nasce outra no mesmo segundo", "some da lista"])
+def test_movimentacao_cancelada_depois_de_lida_deixa_de_contar(conn, depois):
+    """O orgao transferiu por engano, o robo leu e o orgao cancelou: o processo volta a mostrar os dias parado, seja qual
+    for o jeito de o SIGA mostrar o cancelamento. Nada se apaga do banco."""
+    parado = _rodada_do(conn, 9, _PARADO)
+    assert parado == (0, 16, "Fulano", None)
+    assert _rodada_do(conn, 10, [*_PARADO, _ENGANO], "1º Volume - Caixa de Entrada [GABIN, [X]]")[:2] == (1, 0)
+    assert _rodada_do(conn, 11, depois) == parado
+    assert _conta(conn, "siga_movimentacoes") == len({tuple(m.values()) for m in [*_PARADO, _ENGANO, *depois]})
+    assert _rodada_do(conn, 11, [*_PARADO, _ENGANO], minuto=30)[:2] == (1, 0)           # a que volta a' lista volta a contar
+
+
+_JUNTADA = _mov("2026-10-20 09:00:00", "Juntada", at_lotacao="COFIN/ORGAO", at_pessoa="Fulano")
+_DESPACHO = _mov("2026-10-26 10:00:00", "Despacho", at_lotacao="COFIN/ORGAO", at_pessoa="Fulano")
+_CANCELAMENTO = _mov("2026-10-28 10:25:00", "Cancelamento de Movimentação", at_lotacao="COFIN/ORGAO")
+
+
+def _rodada_carimbada(conn, hora, movs):
+    """`_rodada_do` com o que ela gravou carimbado com a hora dela no servidor, como no dia a dia."""
+    ultimo = conn.execute("SELECT COALESCE(MAX(id), 0) FROM siga_movimentacoes").fetchone()[0]
+    _rodada_do(conn, hora, movs)
+    conn.execute("UPDATE siga_movimentacoes SET criado_em=? WHERE id>?", (_banco(_cuiaba(2026, 10, 28, hora, 3)), ultimo))
+    conn.commit()
+    return next(p for p in siga.painel(conn, _cuiaba(2026, 10, 28, 12))["processos"] if p["codigo"] == "ABC123")
+
+
+@pytest.mark.parametrize("antes,depois", [
+    ([_JUNTADA, _DESPACHO], [{**_JUNTADA, "evento": "Juntada Cancelada"}, _DESPACHO, _CANCELAMENTO]),
+    ([_JUNTADA, _DESPACHO], [_DESPACHO, _CANCELAMENTO]),
+    ([_DESPACHO, _ENGANO], [_DESPACHO, {**_ENGANO, "evento": "Transferência Cancelada"}, _CANCELAMENTO]),
+    ([_DESPACHO, _ENGANO], [_DESPACHO, _CANCELAMENTO]),
+    ([_JUNTADA, _DESPACHO, _ENGANO],       # dois cancelamentos: um da que ja' diz cancelada, outro da que ficou na lista
+     [{**_JUNTADA, "evento": "Juntada Cancelada"}, _DESPACHO, _ENGANO, _CANCELAMENTO,
+      {**_CANCELAMENTO, "data": "2026-10-28 10:26:00"}]),
+], ids=["muda de nome e nasce outra", "some e nasce outra", "a ultima muda de nome e nasce outra", "a ultima some e nasce outra",
+        "dois cancelamentos"])
+def test_cancelamento_mostrado_de_dois_jeitos_tira_uma_movimentacao_so(conn, antes, depois):
+    """A linha "Cancelamento de Movimentação" que vem junto com a cancelada (de nome trocado, ou que sumiu da lista) e' o
+    mesmo ato: nao tira tambem o ultimo andamento bom, que faria o processo parecer parado ha' semanas."""
+    _rodada_carimbada(conn, 9, _PARADO)
+    _rodada_carimbada(conn, 10, [*_PARADO, *antes])
+    p = _rodada_carimbada(conn, 11, [*_PARADO, *depois])
+    assert (p["ultima"]["evento"], p["dias_sem_movimentacao"], p["hoje"]) == ("Despacho", 2, 0)
+    assert "cancelamento_ja_contado" not in str(p)
+
+
+def test_linha_que_some_muito_depois_nao_gasta_o_cancelamento_de_antes(conn):
+    """O cancelamento tirou a transferencia que continua na lista; horas depois outra linha some: a tirada nao volta."""
+    _rodada_carimbada(conn, 10, [*_PARADO, _JUNTADA, _DESPACHO, _ENGANO])
+    cancelada = [_DESPACHO, _ENGANO, _CANCELAMENTO]
+    assert _rodada_carimbada(conn, 11, [*_PARADO, _JUNTADA, *cancelada])["ultima"]["evento"] == "Despacho"
+    p = _rodada_carimbada(conn, 12, [*_PARADO, *cancelada])
+    assert (p["ultima"]["evento"], p["hoje"]) == ("Despacho", 0)
+
+
+def test_arquivamento_cancelado_devolve_o_processo_ao_robo(conn):
+    arquivo = _mov("2026-10-28 10:50:00", "Arquivamento", at_lotacao="COFIN/ORGAO")
+    assert _rodada_do(conn, 11, [*_PARADO, arquivo])[3] == "arquivado"
+    assert _rodada_do(conn, 11, [*_PARADO, {**arquivo, "evento": "Arquivamento Cancelado"}], minuto=5) == (0, 16, "Fulano", None)
+    assert [p["codigo"] for p in siga.processos_para_o_robo(conn)] == ["ABC123"]
+    # cancelada a transferencia que veio depois dele, vale de novo o arquivamento
+    velho, vai = _mov("2026-10-06 10:00:00", "Arquivamento"), _mov("2026-10-07 10:00:00", "Transferência Cancelada")
+    assert siga.arquivado(SITUACAO_COFIN, [velho, {**vai, "evento": "Transferência"}, vai]) is True
+
+
+def test_so_a_leitura_mais_nova_e_inteira_tira_movimentacao_da_conta(conn):
+    """A lista que comeca depois nao diz nada das mais antigas; a rodada em dois pedidos (mesmo horario) e a leitura
+    atrasada que chega depois tambem nao tiram nada."""
+    andou = _rodada_do(conn, 10, [*_PARADO, _ENGANO])
+    assert _rodada_do(conn, 10, _PARADO) == andou                                       # o mesmo horario
+    assert _rodada_do(conn, 9, _PARADO) == andou                                        # uma leitura mais velha
+    assert _rodada_do(conn, 11, [_ENGANO]) == andou                                     # so' o fim da lista
+    assert conn.execute("SELECT COUNT(*) FROM siga_movimentacoes WHERE retirada_em IS NOT NULL").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("no_mesmo_segundo,esperado", [
+    (["Arquivamento", "Assinatura"], True), (["Arquivamento", "Desarquivamento"], False),
+    (["Arquivamento", "Arquivamento Cancelado"], False), (["Assinatura", "Transferência"], False)])
+def test_arquivamento_no_mesmo_segundo_de_outro_andamento_nao_depende_da_ordem(no_mesmo_segundo, esperado):
+    """A tela e a lista do robo leem as movimentacoes em ordens diferentes: a resposta tem de ser a mesma."""
+    movs = [_mov("2026-10-20 08:15:00", e) for e in no_mesmo_segundo]
+    for ordem in (movs, movs[::-1]):
+        assert siga.arquivado(SITUACAO_COFIN, [*_PARADO, *ordem]) is esperado
 
 
 def test_data_de_movimentacao_invalida_e_recusada(conn):
@@ -568,7 +684,7 @@ def test_painel_traz_situacao_da_ultima_leitura_e_as_movimentacoes_mais_recentes
     proc = _leitura()
     proc[0]["situacao"] = "2º Volume - Caixa de Entrada [GABIN, [X]]"
     proc[0]["movimentacoes"] = [{**_mov("", "Transferência", at_lotacao="GABIN/ORGAO"),
-                                 "data": f"{d:02d}/09/2026 08:00:00"} for d in range(1, 31)]
+                                 "data": f"{d:02d}/09/2026 08:00:00"} for d in range(1, 31)] + proc[0]["movimentacoes"]
     siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, 9), proc)
     painel = siga.painel(conn, _cuiaba(2026, 10, 28, 11))
     assert painel["lido_em"] == "2026-10-28T13:00:00+00:00" and painel["atrasado"] is False
@@ -1086,7 +1202,7 @@ def test_com_rodada_em_andamento_o_pedido_e_gravado_sem_disparar(conn, robo):
 
 def test_estado_parado_na_fila_e_lendo(conn, robo):
     s = siga.situacao_robo(conn, AGORA)
-    assert s == {"estado": "parado", "rodada": None, "pedidos": [], "avisos": []}
+    assert s == {"estado": "parado", "rodada": None, "pedidos": [], "avisos": [], "ultima": None}
     p = _pedir(conn, robo, robo.ids[0], AGORA)
     s = siga.situacao_robo(conn, AGORA + _min(1))
     assert s["estado"] == "na_fila" and s["rodada"] is None
@@ -1188,8 +1304,33 @@ def test_falha_avisa_ate_a_proxima_rodada_terminar_sem_falha(conn, robo):
     assert _textos(conn, AGORA + _min(6)) == []
 
 
+def test_rodada_que_termina_sem_a_leitura_chegar_diz_quem_ficou_de_fora(conn, robo):
+    """O robo termina sem apontar ninguem, mas a entrega foi recusada (uma data invalida recusa a rodada inteira) ou se
+    perdeu: a tela que acompanhou nao pode dizer que a leitura foi concluida. O processo so' com numero o robo nao le."""
+    alfa, beta, _so_com_numero = robo.ids
+    r = siga.iniciar_rodada(conn, AGORA)
+    with pytest.raises(ValueError, match="Data de movimentação inválida"):
+        siga.gravar_leitura(conn, AGORA, [{"codigo": "ABC123", "numero": None, "nome": None, "situacao": None,
+                                           "movimentacoes": [{"data": "31/02/2026 08:00:00", "evento": "Despacho"}]}])
+    siga.terminar_rodada(conn, r["rodada_id"], [], AGORA + _min(2))
+    ultima = siga.situacao_robo(conn, AGORA + _min(2))["ultima"]
+    assert (ultima["lidos"], [n["processo_id"] for n in ultima["nao_lidos"]]) == (0, [alfa, beta])
+    assert {n["motivo"] for n in ultima["nao_lidos"]} == {"a leitura não chegou ao sistema"}
+    # o que o robo apontou fica com o motivo dele; o que chegou conta como lido
+    _pedir(conn, robo, None, AGORA + _min(5))
+    r = siga.iniciar_rodada(conn, AGORA + _min(5))
+    _ler(conn, alfa, AGORA + _min(6))
+    siga.terminar_rodada(conn, r["rodada_id"], [{"codigo": "DEF456", "motivo": "Não abriu"}], AGORA + _min(7))
+    ultima = siga.situacao_robo(conn, AGORA + _min(7))["ultima"]
+    assert (ultima["lidos"], ultima["nao_lidos"]) == (1, [{"processo_id": beta, "motivo": "Não abriu"}])
+    # a leitura de antes de a rodada comecar nao e' dela
+    conn.execute("UPDATE siga_leituras SET criado_em=?", (_banco(AGORA),)); conn.commit()
+    assert siga.situacao_robo(conn, AGORA + _min(7))["ultima"]["lidos"] == 0
+
+
 def test_nao_lidos_avisam_por_processo_com_o_resumo_ate_a_proxima_rodada_sem_eles(conn, robo):
     r = siga.iniciar_rodada(conn, AGORA)
+    _ler(conn, robo.ids[0], AGORA)
     siga.terminar_rodada(conn, r["rodada_id"], [
         {"codigo": "DEF456", "numero": None, "motivo": "A página do processo não abriu"},
         {"codigo": None, "numero": "ORGAO-PRO-2026/ 00012", "motivo": "Processo sem código"}], AGORA + _min(3))
@@ -1197,6 +1338,11 @@ def test_nao_lidos_avisam_por_processo_com_o_resumo_ate_a_proxima_rodada_sem_ele
         {"tipo": "nao_lido", "processo_id": robo.ids[1], "texto": "não lido às 10:00: A página do processo não abriu"},
         {"tipo": "nao_lido", "processo_id": robo.ids[2], "texto": "não lido às 10:00: Processo sem código"},
         {"tipo": "nao_lidos", "processo_id": None, "texto": "2 de 3 processos não foram lidos"}]
+    # a tela que acompanhou a leitura precisa saber quem ficou de fora, mesmo o lido ha' pouco, que nao vira aviso
+    assert siga.situacao_robo(conn, AGORA + _min(3))["ultima"] == {
+        "id": r["rodada_id"], "iniciada_em": tempo.iso_utc(_banco(AGORA)), "falha": None, "lidos": 1, "nao_lidos": [
+            {"processo_id": robo.ids[1], "motivo": "A página do processo não abriu"},
+            {"processo_id": robo.ids[2], "motivo": "Processo sem código"}]}
     _pedir(conn, robo, robo.ids[1], AGORA + _min(5))
     r2 = siga.iniciar_rodada(conn, AGORA + _min(5))
     siga.terminar_rodada(conn, r2["rodada_id"], [], AGORA + _min(6))
@@ -1292,6 +1438,7 @@ def test_processo_de_medicao_recebida_e_encerrado_e_volta_se_a_medicao_deixar_de
     ("1º Volume - Aguardando Andamento [COFIN, [X]]", ["Arquivamento", "Arquivamento Cancelado"], None),
     # o volume anterior arquivado nao encerra o processo: vale o ultimo volume
     (SITUACAO_COFIN, ["Transferência", "Juntada | Termo de arquivamento"], None),
+    (SITUACAO_COFIN, ["Transferência", "Arquivamento | pedido cancelado pela empresa"], "arquivado"),
 ])
 def test_processo_arquivado_pelo_setor_ou_pela_ultima_movimentacao(conn, situacao, eventos, esperado):
     proc = [{"codigo": "ABC123", "numero": None, "nome": "Processo Alfa", "situacao": situacao,

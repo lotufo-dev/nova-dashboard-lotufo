@@ -17,7 +17,7 @@ const POR_VEZ = 14;
 const PERIODOS: { id: "30" | "7" | "todo"; rotulo: string }[] = [
   { id: "30", rotulo: "Últimos 30 dias" }, { id: "7", rotulo: "Últimos 7 dias" }, { id: "todo", rotulo: "Todo o período" },
 ];
-const PASSO: Record<string, string> = { nota: "passo-5", espelho: "passo-3", planilha: "passo-1", assinados: "passo-2" };
+const PASSO: Record<string, string> = { nota: "passo-5", espelho: "passo-3", planilha: "passo-1", assinados: "passo-2", resposta: "passo-2" };
 
 const quando = (e: Envio) => (e.so_dia ? diaCurto(e.quando) : diaHora(e.quando));
 function DataDupla({ e }: { e: Envio }) {
@@ -45,8 +45,11 @@ function ObraEMedicao({ e, ir }: { e: Envio; ir: Ir }) {
   );
 }
 
+// a que o servico de e-mail nao confirmou pode ter saido: o selo nao diz que nao saiu
+const seloDaFalha = (e: Envio) => (e.falha?.incerta ? <SeloP tom="alerta">Não confirmado</SeloP> : <SeloP tom="ruim">Não enviado</SeloP>);
+
 function Para({ e }: { e: Envio }) {
-  if (e.meio === "externo") return <span className="k-tabela__curta">{[e.meio_externo, e.numero_protocolo].filter(Boolean).join(" · ") || "registrado"}</span>;
+  if (e.meio === "externo") return <span className="k-tabela__curta">{[e.meio_externo, e.numero_protocolo].filter(Boolean).join(" · ") || (e.numero_oficio ? `ofício ${e.numero_oficio}` : "registrado")}</span>;
   if (e.tipo === "certidao" && e.rodada) return <>{`${e.certidoes ?? 0} certidões`}</>;
   if (!e.para.length) return <Traco />;
   return <><span className="ad-corta" title={e.para.join(", ")}>{e.para[0]}</span>{e.para.length > 1 && <Sub>{`e mais ${e.para.length - 1}`}</Sub>}
@@ -64,15 +67,15 @@ function JanelaEnvio({ e, nomeTipo, ir, aoFechar }: { e: Envio; nomeTipo: string
   const lista = (l: string[]) => (l.length ? l.join(", ") : "—");
   let itens: [string, ReactNode][];
   if (e.falha) {
-    itens = [["Tipo", <>{nomeTipo} <SeloP tom="ruim">Não enviado</SeloP></>],
+    itens = [["Tipo", <>{nomeTipo} {seloDaFalha(e)}</>],
              ["Motivo", e.falha.texto],
              ["Última tentativa", quando(e)], ["Tentativas", String(e.falha.tentativas)], ["Conta", e.conta ?? "—"],
              ["Assunto", e.assunto ?? "—"], ["Obra e medição", obraMed]];
   } else if (e.meio === "externo") {
     itens = [["Tipo", <>{nomeTipo} <SeloP tom="neutro">Externo</SeloP></>], ["Meio", e.meio_externo ?? "Externo"], ["Data informada", quando(e)],
-             ["Nº do protocolo", e.numero_protocolo ?? "—"], ["Obra e medição", obraMed], ["Observação", e.observacao ?? "—"],
+             ["Nº do protocolo", e.numero_protocolo ?? "—"], ["Nº do ofício", e.numero_oficio ?? "—"], ...(e.assunto ? [["Assunto", e.assunto] as [string, ReactNode]] : []), ["Obra e medição", obraMed], ["Observação", e.observacao ?? "—"],
              ["Registrado por", `${e.conta ?? "—"}${e.registrado_em ? `, ${diaHora(e.registrado_em)}` : ""}`],
-             ["E-mail anexado", e.arquivo ? "sim" : "não"], ...(e.versao ? [["Versão", String(e.versao)] as [string, ReactNode]] : [])];
+             [e.tipo === "carta" ? "Carta anexada" : "E-mail anexado", e.arquivo ? "sim" : "não"], ...(e.versao ? [["Versão", String(e.versao)] as [string, ReactNode]] : [])];
   } else if (e.tipo === "certidao" && e.rodada) {
     itens = [["Tipo", nomeTipo], ["Meio", "Pelo sistema"], ["Data e hora", quando(e)], ["Conta", e.conta ?? "—"],
              ["Certidões cobradas", String(e.certidoes ?? 0)],
@@ -124,7 +127,8 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
 
   const rodadas = l.filter(e => e.rodada);
   const sis = l.filter(e => e.meio === "sistema" && !e.rodada && !e.falha).length;
-  const naoEnviados = l.filter(e => e.falha).length;
+  const naoConfirmados = l.filter(e => e.falha?.incerta).length;
+  const naoEnviados = l.filter(e => e.falha).length - naoConfirmados;
   const fora = l.filter(e => e.meio === "externo").length;
   const cob = rodadas.reduce((s, e) => s + (e.certidoes ?? 0), 0);
   const intervalo = dados ? (dados.desde ? `${diaCurto(dados.desde)} a ${diaCurto(dados.ate)}` : `até ${diaCurto(dados.ate)}`) : "";
@@ -208,7 +212,7 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
               <tr key={e.id} className="k-tabela__linha k-tabela__linha--clicavel" tabIndex={0} aria-label={`${nomeTipo(e.tipo)}, ${quando(e)}: ver os detalhes`}
                 onClick={() => setAberto(e.id)} onKeyDown={ev => { if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); setAberto(e.id); } }}>
                 <td className="k-tabela__curta" data-rotulo="Data e hora"><DataDupla e={e} /></td>
-                <td data-rotulo="Tipo">{nomeTipo(e.tipo)}{e.meio === "externo" && <Sub><SeloP tom="neutro">Externo</SeloP></Sub>}{e.falha && <Sub><SeloP tom="ruim">Não enviado</SeloP></Sub>}</td>
+                <td data-rotulo="Tipo">{nomeTipo(e.tipo)}{e.meio === "externo" && <Sub><SeloP tom="neutro">Externo</SeloP></Sub>}{e.falha && <Sub>{seloDaFalha(e)}</Sub>}</td>
                 <td data-rotulo="Obra e medição" onClick={soOLink}><ObraEMedicao e={e} ir={ir} /></td>
                 <td data-rotulo="Para"><Para e={e} /></td>
                 <td data-rotulo="Conta">{e.meio === "externo" ? <><Fraco>registrado por</Fraco> {e.conta ?? "—"}</> : e.conta ?? <Traco />}</td>
@@ -264,7 +268,8 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
             {dados ? <><span className="k-filtros__contagem"><strong>{sis + rodadas.length}</strong> pelo sistema
               {rodadas.length > 0 && ` (${sis} ${sis === 1 ? "e-mail" : "e-mails"} e ${rodadas.length} ${rodadas.length === 1 ? "rodada" : "rodadas"} de cobrança, com ${cob} ${cob === 1 ? "cobrança" : "cobranças"})`}
               {" · "}<strong>{fora}</strong> {fora === 1 ? "envio externo registrado" : "envios externos registrados"}
-              {naoEnviados > 0 && <>{" · "}<strong>{naoEnviados}</strong> {naoEnviados === 1 ? "não enviado" : "não enviados"}</>}</span><span>{intervalo}</span></>
+              {naoEnviados > 0 && <>{" · "}<strong>{naoEnviados}</strong> {naoEnviados === 1 ? "não enviado" : "não enviados"}</>}
+              {naoConfirmados > 0 && <>{" · "}<strong>{naoConfirmados}</strong> não confirmado</>}</span><span>{intervalo}</span></>
               : <span className="k-esqueleto k-esqueleto--medio" aria-hidden="true" />}
           </div>
           {erro && dados && <div className="k-cartao__linha"><FalhaDaReleitura erro={erro} aoTentar={() => void recarregar()} tentando={lendo} /></div>}
