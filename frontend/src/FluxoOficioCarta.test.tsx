@@ -194,3 +194,62 @@ describe("Texto padrão de agora", () => {
     expect(screen.queryByRole("button", { name: "Trazer o texto padrão de agora" })).toBeNull();
   });
 });
+
+describe("Duas pessoas no mesmo ofício", () => {
+  const LIDO: Pleito = { ...PLEITO, situacao: "montado", assinado_arquivo: null, conferencia: null, montado_sha256: "1".repeat(64) };
+  const DA_COLEGA: Pleito = { ...LIDO, corpo_carta: "Pedimos 90 dias a mais. Parágrafo da colega.", montado_sha256: "2".repeat(64) };
+  const MOTIVO = "Esta carta foi montada por Engenharia em 27/12 às 10:05, depois que esta página foi aberta: confira o texto de agora";
+  const mudou = () => new ApiErro(409, MOTIVO, { codigo: "CARTA_MUDOU", mensagem: MOTIVO });
+  const cartao = (p: Pleito, aoMudar: () => void) => <ProvedorMensagens><CartaoPleito p={p} podeEditar aoMudar={aoMudar} /></ProvedorMensagens>;
+
+  it("montar diz qual carta a tela mostrava; recusado, o texto digitado fica e o da colega aparece ao lado", async () => {
+    api.mockRejectedValueOnce(mudou()).mockResolvedValue({});
+    const aoMudar = vi.fn();
+    const { rerender } = render(cartao(LIDO, aoMudar));
+    escrever("Pedimos 90 dias a mais. Meu parágrafo.");
+    fireEvent.click(botao("Montar carta"));
+    expect((await screen.findByRole("alert")).textContent).toBe(MOTIVO);
+    expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ corpo: "Pedimos 90 dias a mais. Meu parágrafo.", carta_vista: LIDO.montado_sha256 });
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    rerender(cartao(DA_COLEGA, aoMudar));
+    expect(texto().value).toBe("Pedimos 90 dias a mais. Meu parágrafo.");
+    expect(screen.getByText("Pedimos 90 dias a mais. Parágrafo da colega.")).toBeTruthy();
+    fireEvent.click(botao("Montar carta"));                              // a pessoa viu e decidiu: vale o dela
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(api.mock.calls[1][1].body).carta_vista).toBe(DA_COLEGA.montado_sha256);
+  });
+
+  it("“Usar o texto montado” troca a caixa pelo da colega; sem nada digitado, a releitura já o traz", () => {
+    const { rerender } = render(cartao(LIDO, () => {}));
+    escrever("Pedimos 90 dias a mais. Meu parágrafo.");
+    rerender(cartao(DA_COLEGA, () => {}));
+    fireEvent.click(botao("Usar o texto montado"));
+    expect(texto().value).toBe(DA_COLEGA.corpo_carta);
+    expect(screen.queryByRole("button", { name: "Usar o texto montado" })).toBeNull();
+    cleanup();
+    const outra = render(cartao(LIDO, () => {}));
+    outra.rerender(cartao(DA_COLEGA, () => {}));
+    expect(texto().value).toBe(DA_COLEGA.corpo_carta);
+    expect(screen.queryByRole("button", { name: "Usar o texto montado" })).toBeNull();
+  });
+
+  it("baixar para assinar recusa a carta que a tela não mostra, diz por quê e lê o ofício de novo", async () => {
+    baixarArquivo.mockRejectedValue(mudou());
+    const aoMudar = vi.fn();
+    render(cartao(LIDO, aoMudar));
+    fireEvent.click(pdf()!);
+    expect((await screen.findByRole("alert")).textContent).toBe(MOTIVO);
+    expect(baixarArquivo.mock.calls[0][0]).toBe(`/api/pleitos/4/documento?qual=montada&vista=${LIDO.montado_sha256}`);
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it("a prévia de uma carta que a tela não mostra não abre", async () => {
+    api.mockResolvedValue({ ...PREVIA, carta: DA_COLEGA.montado_sha256 });
+    const aoMudar = vi.fn();
+    render(cartao(LIDO, aoMudar));
+    fireEvent.click(botao("Prévia do e-mail"));
+    expect((await screen.findByRole("alert")).textContent).toContain("A carta foi montada de novo em outra tela");
+    expect(screen.queryByLabelText("Prévia do e-mail")).toBeNull();
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+});

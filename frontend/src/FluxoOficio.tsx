@@ -72,7 +72,7 @@ export function BaixarCartaEnviada({ p }: { p: Pleito }) {
   return <Baixar cara="botao" pequeno href={`/api/pleitos/${p.id}/documento`} nome={p.nome_documento ?? `${oficio}.pdf`} aria-label={`Baixar a carta ${oficio}`}>Baixar a carta</Baixar>;
 }
 
-type Previa = { para: string[]; copia: string[]; assunto: string; corpo: string;
+type Previa = { carta?: string | null; para: string[]; copia: string[]; assunto: string; corpo: string;
   anexos: { nome: string; tamanho: number; sha256: string }[]; total: number; limite: number; pendencias: Pendencia[] };
 
 const MIN_JUSTIFICATIVA = 10;        // o servidor recusa menos que isso (pleitos.MIN_JUSTIFICATIVA)
@@ -84,6 +84,9 @@ const ENVIO_SEM_RESPOSTA = "A conexão com o servidor caiu durante o envio, e o 
 const ATOS = { anexos: "mudar os anexos do", montar: "montar a carta do", curva: "atualizar a curva S do", previa: "", enviar: "enviar o",
   descartar: "descartar o" };
 type Ato = keyof typeof ATOS;
+
+/** Outra pessoa (ou outra aba) montou a carta depois que esta tela a leu (`pleitos.CartaMudou`). */
+const cartaMudou = (e: unknown): e is ApiErro => e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "CARTA_MUDOU";
 
 function mensagem(e: unknown): string {
   return mensagemDeErro(e);
@@ -201,6 +204,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
 }) {
   const textoLido = p.corpo_carta || p.corpo_padrao || "";
   const [corpo, setCorpo] = useState(textoLido);
+  const corpoDeAgora = useRef(corpo);
+  corpoDeAgora.current = corpo;
   const [ato, setAto] = useState<Ato | null>(null);               // em curso: so' o botao dele gira; os outros esperam
   // `reserva`: o envio do oficio que ficou retido (409): a recusa vem com o aviso que o resolve
   const [recusada, setRecusada] = useState<{ ato: Ato | "assinado"; motivo: string; reserva: Reserva | null } | null>(null);
@@ -216,7 +221,16 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   // a previa e' o retrato do oficio de quando abriu: o que vai no e-mail mudou, fecha, e a pessoa confere a nova
   const noEmail = [p.montado_sha256, p.assinado_sha256, p.numero_oficio, ...p.anexos.map(a => a.id)].join();
   useEffect(() => { setPrevia(null); }, [noEmail]);
-  useEffect(() => { setCorpo(textoLido); }, [p.id, textoLido]);
+  // a releitura traz o texto de agora, menos por cima do que se escreveu e nao se montou: ai' o de la' aparece ao lado
+  const lido = useRef({ id: p.id, texto: textoLido });
+  const [outroTexto, setOutroTexto] = useState(false);
+  useEffect(() => {
+    const antes = lido.current;
+    lido.current = { id: p.id, texto: textoLido };
+    if (antes.id === p.id && antes.texto === textoLido) return;
+    if (antes.id === p.id && ![antes.texto.trim(), textoLido.trim()].includes(corpoDeAgora.current.trim())) { setOutroTexto(true); return; }
+    setCorpo(textoLido); setOutroTexto(false);
+  }, [p.id, textoLido]);
   const editavel = podeEditar && p.origem === "sistema" && !["enviado", "descartado"].includes(p.situacao);
   const mudou = editavel && corpo.trim() !== textoLido.trim();   // carta editada e ainda nao montada
   useRascunho(mudou);
@@ -293,7 +307,11 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const anexarPeca = (tipo: string, f: File) => { setTipoDaPeca(tipo); void anexar("anexos", peca, f, "Documento anexado.", { tipo }); };
   const anexarAssinado = (f: File) => void anexar("assinado", assinado, f, "PDF assinado anexado.");
   const montar = () => agir("montar", async () => {
-    await api(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo }) });
+    try { await api(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo, carta_vista: p.montado_sha256 ?? null }) }); } catch (e) {
+      if (cartaMudou(e)) aoMudar();        // outra pessoa montou: o cartao traz a carta dela
+      throw e;
+    }
+    setOutroTexto(false);
     avisar({ titulo: "Carta montada.", texto: p.numero_oficio ?? undefined });
     aoMudar();
   });
@@ -304,7 +322,12 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     aoMudar();
   });
   const abrirPrevia = () => agir("previa", async () => {
-    setPrevia(await api<Previa>(`/api/pleitos/${p.id}/previa`, { method: "POST" }));
+    const aberta = await api<Previa>(`/api/pleitos/${p.id}/previa`, { method: "POST" });
+    if (aberta.carta && p.montado_sha256 && aberta.carta !== p.montado_sha256) {
+      aoMudar();
+      throw new RecusaDaTela("A carta foi montada de novo em outra tela. Confira o texto de agora e abra a prévia de novo.");
+    }
+    setPrevia(aberta);
     setJustificativa("");
     setTentou(false);
   });
@@ -406,13 +429,22 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                 {/* primario so' enquanto a carta nao foi montada: depois dela o passo e' assinar e enviar */}
                 <Botao tom={p.nome_documento ? "contorno" : "cheio"} {...botaoDe("montar")} gerundio="Montando…" onClick={() => { if (p.assinado_arquivo && !naoMontada) setTrocarAssinada(true); else void montar(); }}>Montar carta</Botao>
                 {naoMontada ? <Botao disabled>{rotuloDoPdf}</Botao> : p.nome_documento && (
-                  <Baixar cara="botao" controle={carta} href={`/api/pleitos/${p.id}/documento?qual=montada`} nome={p.nome_documento}>{rotuloDoPdf}</Baixar>
+                  <Baixar cara="botao" controle={carta} nome={p.nome_documento}
+                    href={`/api/pleitos/${p.id}/documento?qual=montada${p.montado_sha256 ? `&vista=${p.montado_sha256}` : ""}`}
+                    aoFalhar={e => { if (cartaMudou(e)) { setRecusada({ ato: "montar", motivo: mensagem(e), reserva: null }); aoMudar(); return true; } }}>{rotuloDoPdf}</Baixar>
                 )}
                 {p.corpo_padrao && p.corpo_padrao.trim() !== corpo.trim() && (
                   <Botao tom="texto" disabled={ocupado} onClick={() => trazerPadrao(p.corpo_padrao!)}>Trazer o texto padrão de agora</Botao>
                 )}
               </div>
             )}
+            {outroTexto && mudou && (<>
+              <Aviso tom="alerta" titulo="A carta foi montada em outra tela com outro texto"
+                acoes={<Botao pequeno onClick={() => { setCorpo(textoLido); setOutroTexto(false); }}>Usar o texto montado</Botao>}>
+                O seu continua na caixa. Montar agora troca o de lá pelo seu.
+              </Aviso>
+              <details className="ob-recolhe"><summary>Ver o texto montado</summary><p className="k-texto" style={{ whiteSpace: "pre-wrap" }}>{textoLido}</p></details>
+            </>)}
             <FalhaAoBaixar controle={carta} />
             {recusa("montar")}
           </div>

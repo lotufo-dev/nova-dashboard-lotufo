@@ -779,7 +779,26 @@ def nome_documento(conn, p: dict) -> str:
     return f"{p['numero_oficio']} - {_obra(c)} - {_rotulo(p)}.pdf"
 
 
-def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje: datetime.date | None = None) -> dict:
+class CartaMudou(ValueError):
+    """A carta montada de agora nao e' a que a tela mostrava (duas pessoas, ou duas abas, no mesmo oficio): 409."""
+    codigo = "CARTA_MUDOU"
+
+
+NAO_DISSE = object()        # a chamada que nao diz qual carta via (a interna; a tela sem carta montada diz None)
+
+
+def conferir_carta_vista(conn, p: dict, vista: str | None) -> None:
+    """`vista`: o sha256 da carta montada que a tela mostrava. Com outra no lugar, diz quem a montou e quando."""
+    if p["montado_sha256"] == vista:
+        return
+    r = conn.execute("SELECT usuario_id, criado_em FROM audit_log WHERE entidade='pleito' AND entidade_id=? AND "
+                     "acao='pleito.montar' ORDER BY id DESC LIMIT 1", (str(p["id"]),)).fetchone()
+    quem = f" por {envio_reserva._nome(conn, r['usuario_id'])} em {envio_reserva._local(r['criado_em']):%d/%m às %H:%M}" if r else ""
+    raise CartaMudou(f"Esta carta foi montada{quem}, depois que esta página foi aberta: confira o texto de agora")
+
+
+def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje: datetime.date | None = None,
+           vista=NAO_DISSE) -> dict:
     hoje = hoje or tempo.hoje_local()
     p = _linha(conn, pleito_id)
     _editavel(p)
@@ -791,7 +810,9 @@ def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje
     n = pdfs.paginas(pdf)
     rel, sha = arquivos.gravar_bytes("pleitos", pdf, "pdf")
     with db.mutacao(conn):
-        _anexos_mudaveis(conn, pleito_id)
+        agora = _anexos_mudaveis(conn, pleito_id)
+        if vista is not NAO_DISSE:          # sob o lock: quem monta por ultimo apagaria o texto e a assinada do outro
+            conferir_carta_vista(conn, agora, vista)
         conn.execute("UPDATE pleitos SET corpo_carta=?, montado_arquivo=?, montado_sha256=?, montado_paginas=?, "
                      "assinado_arquivo=NULL, assinado_sha256=NULL, conferencia=NULL, situacao='montado' WHERE id=?",
                      (corpo, rel, sha, n, pleito_id))
@@ -978,7 +999,7 @@ def previa_envio(conn, pleito_id: int, remetente: str | None = None, hoje: datet
                                                       f"do e-mail ({correio.MAX_TOTAL // (1024 * 1024)} MB)"})
     return {"para": para, "copia": copia, "assunto": carta.preencher(textos.get("email_assunto", ""), campos),
             "corpo": carta.preencher(textos.get("email_corpo", ""), campos).strip(),
-            "anexos": anexos, "total": total,
+            "carta": p["montado_sha256"], "anexos": anexos, "total": total,
             "limite": correio.MAX_TOTAL, "pendencias": pend}
 
 

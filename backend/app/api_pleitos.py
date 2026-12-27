@@ -3,7 +3,7 @@ vem do servico (`pleitos`); aqui so' validacao de entrada e HTTP, no molde de `a
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StrictInt
 
@@ -31,8 +31,12 @@ class ReemitirIn(BaseModel):
     numero_oficio: str = Field(min_length=1, max_length=40)
 
 
+Sha = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
 class MontarIn(BaseModel):
     corpo: str | None = Field(default=None, max_length=20000)
+    carta_vista: str | None = Sha       # o `montado_sha256` que a tela mostrava; nulo, nenhuma carta montada
 
 
 class EnvioIn(BaseModel):
@@ -388,7 +392,10 @@ def montar(pid: ID, dados: MontarIn, usuario: dict = Depends(exigir("editar_cada
            conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
     try:
-        pleitos.montar(conn, usuario["id"], pid, dados.corpo)
+        pleitos.montar(conn, usuario["id"], pid, dados.corpo,
+                       vista=dados.carta_vista if "carta_vista" in dados.model_fields_set else pleitos.NAO_DISSE)
+    except pleitos.CartaMudou as e:
+        raise HTTPException(409, detail={"codigo": e.codigo, "mensagem": str(e)}) from None
     except envio_reserva.EnvioEmAndamento as e:         # e-mail saindo: a carta e' a que vai nele
         raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:
@@ -411,10 +418,18 @@ def atualizar_curva_s(pid: ID, usuario: dict = Depends(exigir("editar_cadastros"
 
 
 @router.get("/api/pleitos/{pid}/documento")
-def documento(pid: ID, qual: Literal["montada", "assinada"] | None = None, _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+def documento(pid: ID, qual: Literal["montada", "assinada"] | None = None,
+              vista: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
+              _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
-    """A carta `montada` (a que se baixa para assinar) ou a `assinada`; sem `qual`, a que vai (ou foi) ao orgao."""
+    """A carta `montada` (a que se baixa para assinar) ou a `assinada`; sem `qual`, a que vai (ou foi) ao orgao. `vista`: a
+    montada que a tela mostrava; montada outra depois, recusa, para ninguem assinar um texto que nao viu."""
     d = pleitos.detalhe(conn, pid)
+    if vista:
+        try:
+            pleitos.conferir_carta_vista(conn, d, vista)
+        except pleitos.CartaMudou as e:
+            raise HTTPException(409, detail={"codigo": e.codigo, "mensagem": str(e)}) from None
     nome = d["nome_documento"] or f"{d['numero_oficio'] or 'carta'}.pdf"
     if qual:        # a assinada leva o nome dela: as duas iguais na pasta de downloads se trocavam
         return _arquivo(d[f"{qual[:-1]}o_arquivo"], nome if qual == "montada" else f"{nome.removesuffix('.pdf')} - assinada.pdf")

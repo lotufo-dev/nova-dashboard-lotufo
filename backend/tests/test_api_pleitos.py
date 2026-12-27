@@ -2,6 +2,7 @@
 import functools
 import hashlib
 import json
+import re
 import sqlite3
 import threading
 
@@ -526,6 +527,46 @@ def test_simbolo_que_o_pdf_nao_desenha_aparece_no_que_falta_e_na_previa(api):
     assert aviso in cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": f"Itens: ✓ um, ☑ dois.\n\n{corpo}"}).json()["pendencias"]
     assert aviso in cl.post(f"/api/pleitos/{pid}/previa").json()["pendencias"]
     assert "letra" not in [x["codigo"] for x in cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": corpo}).json()["pendencias"]]
+
+
+def test_montar_de_uma_tela_antiga_nao_apaga_a_carta_que_outra_pessoa_montou(api):
+    """A tela diz qual carta montada mostrava. Com outra no servidor, montar e baixar recusam e dizem quem montou e quando;
+    o texto e a assinada da outra pessoa ficam."""
+    cl, cid, _ = api
+    pid, _ = _pronto(cl, cid)
+    antes = cl.get(f"/api/pleitos/{pid}").json()
+    texto = antes["corpo_carta"]
+    r = cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": f"{texto}\n\nParágrafo da colega.", "carta_vista": antes["montado_sha256"]})
+    assert r.status_code == 200
+    da_colega = r.json()
+    for r in (cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": f"{texto}\n\nMeu parágrafo.", "carta_vista": antes["montado_sha256"]}),
+              cl.get(f"/api/pleitos/{pid}/documento?qual=montada&vista={antes['montado_sha256']}")):
+        assert r.status_code == 409 and r.json()["detail"]["codigo"] == "CARTA_MUDOU", r.text
+        assert re.fullmatch(r"Esta carta foi montada por .+ em \d\d/\d\d às \d\d:\d\d, depois que esta página foi aberta: confira o "
+                            r"texto de agora", r.json()["detail"]["mensagem"])
+    agora = cl.get(f"/api/pleitos/{pid}").json()
+    assert "Parágrafo da colega." in agora["corpo_carta"] and agora["montado_sha256"] == da_colega["montado_sha256"]
+    assert cl.get(f"/api/pleitos/{pid}/documento?qual=montada&vista={agora['montado_sha256']}").status_code == 200
+    assert cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": texto, "carta_vista": agora["montado_sha256"]}).status_code == 200
+
+
+def test_duas_montagens_da_mesma_tela_ao_mesmo_tempo_so_uma_vale(api):
+    cl, cid, _ = api
+    pid = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "reajuste", "numero_oficio": "122"}).json()["id"]
+    largada, respostas = threading.Barrier(2, timeout=10), []
+
+    def montar(texto):
+        largada.wait()
+        respostas.append(cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": texto, "carta_vista": None}))
+
+    ts = [threading.Thread(target=montar, args=(f"Texto {n}.",)) for n in (1, 2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
+    valeu = next(r.json() for r in respostas if r.status_code == 200)
+    assert cl.get(f"/api/pleitos/{pid}").json()["corpo_carta"] == valeu["corpo_carta"]
 
 
 def test_corpo_formatado_do_pleito_sai_sanitizado(api, tmp_path):
