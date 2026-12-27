@@ -1124,7 +1124,7 @@ function JanelaFaturamento({ contratoId, espelho, previa, duvida, aoFechar, aoGe
             {erro && !reservado?.ja_saiu && <Recusa>{erro}</Recusa>}
             {/* a liberacao do envio preso continua a peca da identidade antiga (usada por outras telas), na ilha dela */}
             {reservado && <div className="ta-legado"><LiberarEnvio tabela="espelhos" id={espelho.id} reserva={reservado}
-              aoLiberar={concluido => { duvida.resolvida(); setErro(""); if (concluido) aoConcluir(concluido); else aoReler(); }} /></div>}
+              aoLiberar={concluido => { setErro(""); if (concluido) aoConcluir(concluido); else aoReler(); }} /></div>}
           </div>
         )}
       </div>

@@ -725,6 +725,58 @@ describe("Envio da nota no kit", () => {
       } finally { vi.useRealTimers(); }
     });
 
+    // o aviso do envio retido e' o da pagina, fora deste passo: a pergunta daqui seguia, e repetia o fim por cima do dela
+    it.each<[string, Envio[], unknown]>([
+      ["liberado", [PRONTO], PARADO], ["concluído, com a nota já fora da lista", [], SAIU],
+    ])("o envio retido %s pelo aviso da página: o passo não diz mais nada dele", async (_caso, depois, andamento) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const RETIDO = { andamento: null, enviado: false, envio_reservado_em: "2026-12-16 10:00:00" };
+        let agora: unknown = RETIDO;
+        responder(det({ pendencias: [], envio: PRONTO }), c => (c === "/api/notas/envio/7/enviar" ? QUEDA : c === "/api/notas/envio/7/andamento" ? agora : undefined));
+        const aoMudar = vi.fn();
+        const passo = (envios: Envio[]) => (
+          <EnvioNotaTa envios={envios} medicaoId={10} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={() => Promise.resolve()} aoAnexarItem={() => {}}
+            aoMudar={aoMudar} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{email => <>{email}</>}</EnvioNotaTa>);
+        const { rerender } = render(passo([PRONTO]), { wrapper: ProvedorMensagens });
+        fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+        await act(async () => { fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" })); });
+        await act(() => vi.advanceTimersByTimeAsync(3000));
+        expect(within(confirmacao()).getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+        rerender(passo([{ ...PRONTO, envio_reservado_em: "2026-12-16 10:00:00" }]));      // a página mostra o aviso do envio retido
+        await act(() => vi.advanceTimersByTimeAsync(2000));
+        agora = andamento;
+        aoMudar.mockClear();
+        rerender(passo(depois));
+        await act(() => vi.advanceTimersByTimeAsync(60_000));
+        expect(aoMudar.mock.calls.filter(c => c.length > 0)).toEqual([]);                 // nem "Nota enviada" de novo
+        expect(screen.queryByText(/nada foi feito/)).toBeNull();
+        expect(screen.queryByText(/o e-mail pode ter saído/)).toBeNull();                 // resolvido: a frase de antes também sai
+      } finally { vi.useRealTimers(); }
+    });
+
+    it("registrado por fora o envio que ficou sem resposta, ninguém manda enviar de novo", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { enviar, servidor, rerender } = await enviarSemResposta(PARADO);
+        servidor.fora = true;
+        await enviar();
+        await act(() => vi.advanceTimersByTimeAsync(6000));
+        fireEvent.click(within(confirmacao()).getByRole("button", { name: "Voltar para o e-mail" }));
+        servidor.fora = false;
+        apiForm.mockResolvedValue({});
+        fireEvent.click(screen.getByRole("button", { name: "Registrar envio externo" }));
+        const janela = within(screen.getByRole("dialog", { name: "Registrar envio externo" }));
+        fireEvent.change(janela.getByLabelText(/^Como e para quem/), { target: { value: "Pelo Outlook, ao protocolo do órgão" } });
+        await act(async () => { fireEvent.click(janela.getByRole("button", { name: "Registrar" })); });
+        expect(screen.getByText("Envio registrado.")).toBeTruthy();
+        rerender(<p>A medição, já protocolada</p>);
+        await act(() => vi.advanceTimersByTimeAsync(60_000));
+        expect(screen.queryByText("Não foi possível enviar a nota")).toBeNull();
+        expect(screen.queryByRole("alert")).toBeNull();
+      } finally { vi.useRealTimers(); }
+    });
+
     it("nem o andamento responde: um aviso só, na janela, sem outra falha atrás dela", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {

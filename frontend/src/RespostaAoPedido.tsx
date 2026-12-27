@@ -64,7 +64,7 @@ export function PedidoDaResposta({ r, medicaoId, aoMudar }: { r: RespostaOrgao; 
       )}
       {erro && <Recusa>{erro}</Recusa>}
       {janela === "fora" && aoMudar && <JanelaRespondiFora url={url} resposta={r} aoFechar={() => setJanela(null)}
-        aoSalvo={aberta => { if (aberta) setJanela(null); aoMudar(); }} />}
+        aoSalvo={aberta => { duvida.resolvida(); if (aberta) setJanela(null); aoMudar(); }} />}
       {janela === "documento" && aoMudar && <JanelaResponderComDocumento url={url} resposta={r} duvida={duvida}
         aoFechar={reler => { setJanela(null); if (reler) aoMudar(); }} aoReler={() => { aoMudar(); }}
         aoEnviado={aberta => { if (aberta) setJanela(null); aoMudar(); }} />}

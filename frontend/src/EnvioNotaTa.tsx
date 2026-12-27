@@ -515,6 +515,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     else void reler();
   });
   const preso = !!envio.envio_reservado_em && !andando && !reserva;
+  // o envio retido se resolve no aviso da pagina, fora deste passo: quem conferiu os Enviados ja' sabe se o e-mail saiu. A pergunta
+  // daqui para, e a frase que mandava conferir sai
+  const retido = !!envio.envio_reservado_em && !envio.envio_andamento;
+  useEffect(() => (retido ? () => { duvida.resolvida(); setErroJanela(""); setRecusa(r => (r?.de === "enviar" ? null : r)); } : undefined), [retido, duvida]);
   const comCarta = !!det?.carta;
   const assinado = det?.situacao_protocolo === "assinado";
   const montado = det?.situacao_protocolo === "montado" || assinado;
@@ -1218,7 +1222,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
           oficioInicial={oficio.trim() || det?.carta?.oficio || ""}
           pendencias={det ? { [envio.chave]: pendencias } : undefined}
           aoRecarregar={() => void aoMudar()} aoFechar={() => setFora(false)}
-          aoFeito={a => { setFora(false); void aoMudar(a); }} />
+          aoFeito={a => { duvida.resolvida(); setFora(false); void aoMudar(a); }} />
       )}
       {podeEditar && empresas && (
         <JanelaAnexo ref={anexar} empresas={empresas} empresaPadrao={alvoCert ? empresaDe(alvoCert.entidadeId) : undefined}

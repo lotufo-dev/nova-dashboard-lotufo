@@ -45,6 +45,8 @@ export type Pleito = {
   exigidos: { tipo: string; rotulo: string }[];
   /** carimbo UTC do banco: a data do envio externo antes dele (no dia local) pede a justificativa (issue #1082) */
   criado_em?: string | null;
+  /** como saiu, quando o envio foi registrado por fora do sistema */
+  envio_externo_meio?: string | null;
   /** o envio ao orgao reservado e nao concluido (preso, ou que saiu sem o registro final) */
   reserva?: EnvioReservadoLido | null;
   /** Reajuste: a chave do apostilamento que atendeu o pleito (o cadastro preenche, issue #271). */
@@ -241,6 +243,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const nome = `ofício${p.numero_oficio ? ` ${p.numero_oficio}` : ""}`;
   const naPagina = useRef(false);
   useEffect(() => { naPagina.current = true; return () => { naPagina.current = false; }; }, []);
+  // o cartao ja' diz que o oficio foi enviado (pelo sistema, ou registrado por fora ao lado dele): nao ha' mais o que perguntar
+  useEffect(() => { if (p.situacao === "enviado") duvida.resolvida(); }, [p.situacao, duvida]);
 
   /** A recusa, junto do ato. O erro que pode ter deixado o envio retido le o oficio de novo, e o aviso dele aparece no cartao. */
   const recusar = (qual: Ato | "assinado", e: unknown, motivo = mensagem(e)) => {
@@ -353,7 +357,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     const leva = JSON.stringify({ ...m, justificativa: justificativa || null });
     const ler = async (): Promise<SituacaoDoEmail> => {
       const x = await doServidor();
-      return x.situacao === "enviado" ? "saiu" : x.reserva?.ja_saiu ? "retido" : x.envio_reservado_em ? "saindo" : "nao";
+      if (x.situacao === "enviado") return x.envio_externo_meio ? "retido" : "saiu";       // registrado por fora: nao saiu agora
+      return x.reserva?.ja_saiu ? "retido" : x.envio_reservado_em ? "saindo" : "nao";
     };
     return agir<object>("enviar", "enviar", () => emailSaiu(ler), {
       leva, desistiu: duvida.sinal(), feito: () => { setPrevia(null); setAcabou(true); avisar(emailEnviado("Ofício enviado ao órgão.", m.para)); return aoMudar(); },

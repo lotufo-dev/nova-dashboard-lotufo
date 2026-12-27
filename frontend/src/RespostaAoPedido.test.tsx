@@ -358,6 +358,43 @@ describe("Responder com documento: o arquivo subindo e o e-mail saindo", () => {
   });
 });
 
+describe("Respondi por fora, depois do envio sem resposta", () => {
+  beforeEach(() => { api.mockReset(); });
+  afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+  // a pessoa respondeu pelo Outlook e registrou; segundos depois a tela dizia que o e-mail não saiu e mandava tentar de novo
+  it("o pedido já registrado como respondido por fora não volta a pedir o envio", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fora = true, atendido = false;
+    api.mockImplementation(async (...a: unknown[]) => {
+      const url = a[0] as string, post = (a[1] as { method?: string } | undefined)?.method === "POST";
+      if (url.endsWith("/resposta/previa")) return { para: ["protocolo@orgao-a.exemplo.com.br"], copia: [], assunto: "RE: Nota fiscal", corpo: "Encaminho.", total: 1, limite: 10,
+        pendencias: [], resposta: null, anexos: [{ nome: "cno.pdf", tamanho: 1, sha256: "a".repeat(64), origem: "anexo" }] };
+      if (url.endsWith("/resposta") && post) throw new ApiErro(0, "Sem conexão com o servidor.");
+      if (url.endsWith("/resposta") && fora && api.mock.calls.some(c => (c[0] as string).endsWith("/previa"))) throw new ApiErro(0, "Sem conexão com o servidor.");
+      if (url.endsWith("/resposta")) return { recusa: null, arquivos: [{ id: 1, nome: "cno.pdf", tamanho: 1 }], reserva: null, documentos_da_obra: [] };
+      if (url.endsWith("/respondi-por-fora")) { atendido = true; return {}; }
+      if (fora) throw new ApiErro(0, "Sem conexão com o servidor.");
+      return [{ ...base, atendimento: atendido ? { como: "fora", em: "2026-11-11T12:00:00Z", por: null } : null }];
+    });
+    render(<ProvedorMensagens><PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} /></ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+    const janela = within(screen.getByRole("dialog", { name: "Responder com documento" }));
+    fireEvent.click(await janela.findByRole("button", { name: "Montar o e-mail" }));
+    fireEvent.click(await janela.findByRole("button", { name: "Enviar resposta" }));
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(janela.getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+    fireEvent.click(janela.getByRole("button", { name: "Fechar" }));
+    fora = false;
+    fireEvent.click(screen.getByRole("button", { name: "Respondi por fora" }));
+    await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Registrar" })); });
+    expect(screen.getByText("Pedido registrado como respondido por fora.")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.queryByText("Não foi possível enviar a resposta ao pedido")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("O envio retido da resposta ao pedido", () => {
   beforeEach(() => { api.mockReset(); });
   afterEach(cleanup);

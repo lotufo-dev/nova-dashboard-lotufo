@@ -1388,6 +1388,32 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  // a pessoa achou o e-mail nos Enviados e o registrou por fora; dez segundos depois a tela dizia que nada tinha sido feito
+  it("registrado por fora o envio que ficou sem resposta, ninguém manda enviar de novo", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const det = { atual: detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia" } }) }, retido = det.atual;
+      det.atual = detalhe();
+      const { janela, envio } = await enviando(det);
+      det.atual = retido;
+      await act(async () => { envio.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
+      await act(() => vi.advanceTimersByTimeAsync(121_000));
+      expect(within(janela).getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+      fireEvent.click(within(janela).getByRole("button", { name: "Fechar" }));
+      const form = within(await screen.findByRole("region", { name: "Registrar envio externo" }));
+      apiForm.mockImplementation(async () => {
+        det.atual = detalhe({ ...ENVIADA, planilha_envio_origem: "externo" }, { disponivel: false, envios: [
+          { planilha_id: 31, versao: 1, numero_oficio: null, enviado_em: "2026-09-02", usuario: "Engenharia", origem: "externo" }] });
+        return { envio_auditoria_id: 9, desfaz: false };
+      });
+      fireEvent.click(form.getByRole("button", { name: "Registrar envio externo" }));
+      expect(await screen.findByText("Envio registrado.")).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.queryByText("Não foi possível enviar a planilha")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("o envio incerto do servidor relê o passo, que mostra o envio retido", async () => {
     const det = { atual: detalhe() };
     const { envio } = await enviando(det);
