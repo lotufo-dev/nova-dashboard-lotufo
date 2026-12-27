@@ -47,6 +47,8 @@ paths:
   (`envio_reserva.leitura`), com "Concluir
   registro" ou "Liberar o envio"; depois do erro que pode tê-lo deixado (`podeTerFicadoRetido`), a tela se lê de novo.
   O que a pessoa escreveu fica: a releitura que falha avisa em cima do que já está na tela, sem trocá-lo pela falha.
+  A mensagem que manda não repetir nasce na parte visível, perto do Enviar (`useNaVista`), e na janela da planilha, da
+  revisão e do complemento o envio retido se resolve dali, sem fechar o e-mail.
   Falha depois do envio diz que o e-mail saiu; falha no envio fica como "envio incerto" e não se repete sozinha.
   Reenviar exige intenção explícita.
 - **A última versão enviada é a vigente**: destinatários, cópias, assunto e texto seguem o último envio
