@@ -765,6 +765,22 @@ def test_dias_da_folga_da_vigencia_nao_se_confundem_com_os_pedidos(api, vigencia
     assert len(avisos(agora.replace("Pedimos 120 dias", "Pedimos 90 dias"))) == 1
 
 
+def test_justificativa_reescrita_na_carta_nao_parece_outro_pedido(api):
+    """A justificativa tambem dizia 90 dias, e a pessoa a reescreve dentro da carta com outro numero: a carta segue pedindo
+    90. Com a frase do pedido mudada, o aviso continua, reescrita a justificativa ou nao."""
+    cl, cid, _ = api
+    p = _prazo(cl, cid, justificativa="Foram 90 dias de interferência na via.")
+
+    def avisos(corpo):
+        r = cl.post(f"/api/pleitos/{p['id']}/montar", json={"corpo": corpo})
+        return [x["mensagem"] for x in r.json()["pendencias"] if x["codigo"] == "dias_do_texto"]
+    reescrita = p["corpo_padrao"].replace(p["justificativa"], "A concessionária levou três meses e pede mais 30 dias.")
+    assert "Pedimos 90 dias" in reescrita and avisos(reescrita) == []
+    assert avisos(p["corpo_padrao"].replace("Pedimos 90 dias", "Pedimos 120 dias")) == [
+        "A carta fala em 120 dias, e o pedido está com 90 dias: corrija o pedido ou o texto"]
+    assert len(avisos(reescrita.replace("Pedimos 90 dias", "Pedimos 120 dias"))) == 1
+
+
 def test_numero_do_oficio_se_confere_enquanto_se_digita(api):
     cl, cid, _ = api
     pid = _prazo_montado(cl, cid)

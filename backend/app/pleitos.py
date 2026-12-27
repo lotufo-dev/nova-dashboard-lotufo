@@ -802,14 +802,19 @@ def _dado_velho(conn, p: dict, hoje: datetime.date) -> str | None:
 def _dias_do_texto(conn, p: dict, hoje: datetime.date) -> str | None:
     """A carta que pede outros dias que nao os do pedido: a pessoa trocou o numero so' no texto, e a lista da obra seguiria
     com o antigo. Conta as vezes, porque o mesmo numero pode estar noutra frase (a folga de 90 dias da vigencia, a justificativa):
-    acusa quando os do pedido aparecem menos que no texto padrao e outro numero aparece mais."""
+    acusa quando os do pedido aparecem menos que no texto padrao e outro numero aparece mais. Com as frases do pedido
+    inteiras na carta, a justificativa que a pessoa reescreveu dentro dela nao conta."""
     if p["tipo"] != "prazo" or not p["corpo_carta"]:
         return None
     try:
-        padrao = Counter(_DIAS.findall(corpo_padrao(conn, p["id"], hoje)))
+        modelo = corpo_padrao(conn, p["id"], hoje)
     except ValueError:
         return None
-    na_carta, pedidos = Counter(_DIAS.findall(p["corpo_carta"])), str(p["dias"])
+    pedidos = str(p["dias"])
+    do_pedido = [f for f in re.split(r"(?<=[.;:])\s+|\n", modelo.replace(p["justificativa"] or "\0", "\n")) if pedidos in _DIAS.findall(f)]
+    if do_pedido and all(f in p["corpo_carta"] for f in do_pedido):
+        return None
+    padrao, na_carta = Counter(_DIAS.findall(modelo)), Counter(_DIAS.findall(p["corpo_carta"]))
     outros = list(na_carta - padrao)
     if na_carta[pedidos] >= padrao[pedidos] or not outros:
         return None
