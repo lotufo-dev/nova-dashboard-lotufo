@@ -18,7 +18,7 @@ resposta e' o contrato entre o servidor e a tela:
              "medicao_id", "medicao_ids", "numero", "medicao": "12ª medição" | None, "nao_iniciada": bool,
              "ultima_competencia": "AAAA-MM" | None,          # so' na nao iniciada: a da ultima medicao da obra
              "etapa": uma de ETAPAS, "etapas": {coluna: {"situacao", "data"}},   # so' as colunas que a obra tem
-             "passo": {"numero", "nome"} | None, "com_quem", "acao", "parada": {"dias_uteis", "desde", "tom"} | None,
+             "passo": {"numero", "nome"} | None, "com_quem", "acao", "parada": {"dias_uteis", "desde", "hoje", "tom"} | None,
              "boletim_em", "protocolo": {"desde", "em_aberto_dias", "revisao": n | None} | None,   # revisao: o N do "Rev. N"
              "siga",                                          # nulo sem `ver_siga`
              "valor_centavos", "pedido_centavos", "aprovado_centavos", <comparaveis de fila_medicoes._comparar>}
@@ -32,6 +32,7 @@ resposta e' o contrato entre o servidor e a tela:
   revisao por enviar de so' uma delas, separadas como na Fila (`medicoes.revisao_de_uma_metade`).
 - QUEM AGE, O ATO E O TEMPO PARADO sao os da Fila (`fila_medicoes.com_quem`, `acao_na_lista`, `paradas`, com o
   criterio 10/20 de `tom_na_lista`), pela medicao menos adiantada da linha. A linha do orgao leva o SIGA como na Fila.
+  A obra sem o passo "Envio da nota" espera o pagamento na etapa Nota: a vez e' do orgao, sem ato e sem cor.
   No PROTOCOLADO nao ha' prazo do orgao: "em aberto ha' N dias" sao dias CORRIDOS desde o primeiro protocolo
   (`protocolo`), com a revisao da medicao reapresentada.
 - VALOR: o da faixa e' o aprovado e, sem boletim, o solicitado, da medicao enviada ao orgao
@@ -50,9 +51,9 @@ resposta e' o contrato entre o servidor e a tela:
 uma celula por competencia, as 12 ultimas terminando na competencia em trabalho. A celula e' nula antes do inicio do
 contrato, `{"sem_medicao": True}` na competencia sem medicao, `{"baixada": True}` na que so' tem medicao com baixa
 (ela nao aparece, mas existe: `fila_medicoes.com_baixa`), ou a etapa da linha menos adiantada daquela
-competencia com a SITUACAO: recebida; em andamento (protocolada, ou parada ha' menos de 10 dias uteis); vence em
-breve (10 a 19); critica (20 ou mais) — o criterio da Fila, sem atraso. Na competencia em trabalho, a obra que entraria
-como nao iniciada no Mes tem a celula A enviar, em andamento.
+competencia com a SITUACAO: recebida; em andamento (protocolada, a' espera do pagamento, ou parada ha' menos de 10
+dias uteis); vence em breve (10 a 19); critica (20 ou mais) — o criterio da Fila, sem atraso. Na competencia em
+trabalho, a obra que entraria como nao iniciada no Mes tem a celula A enviar, em andamento.
 """
 import collections
 import datetime
@@ -135,8 +136,7 @@ class _Contexto:
             return "recebida"
         if linha["etapa"] == "protocolado":
             return "andamento"
-        dias = (linha["parada"] or {}).get("dias_uteis")
-        tom = fila_medicoes.tom_na_lista(dias)
+        tom = (linha["parada"] or {}).get("tom")
         return "critico" if tom == "ruim" else "breve" if tom == "alerta" else "andamento"
 
 
@@ -193,7 +193,9 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
     # com pedido aberto, o tempo parado conta do dia do pedido (a mesma leitura da Fila)
     parada = fila_medicoes.parada_do_pedido([x["id"] for x in ms], ctx.pedidos, ctx.hoje) or parada
     dias = parada["dias_uteis"] if parada else None
-    com_quem = fila_medicoes.com_quem(n, m["estado"], pedido, nota) if aberta else None
+    # a obra sem o passo "Envio da nota" espera o pagamento ja' na etapa Nota (docs/adr/0006): a vez e' do orgao, sem ato
+    espera_pagamento = etapa == "nota" and n == fila_medicoes.PASSO_PAGAMENTO
+    com_quem = fila_medicoes.com_quem(n, m["estado"], pedido, nota) if aberta or espera_pagamento else None
     protocolo = None
     if etapa == "protocolado":
         desde = etapas.get("protocolado", {}).get("data") or (parada or {}).get("desde")
@@ -209,14 +211,14 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
             "medicao_id": ms[0]["id"], "medicao_ids": [x["id"] for x in ms], "numero": ms[0]["numero"],
             "medicao": _nome_da_linha(ms), "nao_iniciada": False, "ultima_competencia": None,
             "etapa": etapa, "etapas": etapas,
-            "passo": {"numero": n, "nome": medicoes.PASSOS[n - 1]} if aberta else None,
+            "passo": {"numero": n, "nome": medicoes.PASSOS[n - 1]} if aberta or espera_pagamento else None,
             "com_quem": com_quem, "acao": ("corrigir_reenviar" if m["id"] in ctx.reenvios else
                                            fila_medicoes.acao_na_lista(n, m["estado"], dias, pedido, nota) if aberta else None),
-            "parada": {"dias_uteis": dias, "desde": parada["desde"], "tom": fila_medicoes.tom_na_lista(dias)}
+            "parada": fila_medicoes.parada_na_lista(parada)
             if parada and (pedido and aberta or etapa not in ("protocolado", "recebido")) else None,
             "boletim_em": etapas.get("boletim", {}).get("data"), "protocolo": protocolo,
             "siga": fila_medicoes.siga_da_linha(posicoes, [x["id"] for x in ms])
-            if com_quem == "orgao" and posicoes is not None else None,
+            if com_quem == "orgao" and aberta and posicoes is not None else None,
             "valor_centavos": sum(valores) if valores else None, "_ms": ms, **fila_medicoes._comparar(ms)}
 
 

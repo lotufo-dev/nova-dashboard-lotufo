@@ -43,6 +43,15 @@ export function inicioDoPeriodo(m: { competencia: string; periodo_inicio?: strin
 // Encerramentos por excecao: nem o atestado muda mais neles (espelha a guarda de medicoes.definir_valor).
 export const EXCECOES = ["cancelada", "desistida"];
 export const FINAIS = ["recebida", "cancelada", "desistida"];
+// Ate' cinco centavos por medicao, no valor cheio, e' arredondamento do orgao e conta como igual (GLOSSARY, "Diferença";
+// espelha fechamento.TOLERANCIA_DO_PEDIDO_CENTAVOS).
+export const TOLERANCIA_DO_PEDIDO_CENTAVOS = 5;
+/** O aprovado menos o solicitado de UMA medicao, zero no arredondamento do orgao; sem um dos dois, nao ha' diferenca. */
+export function diferencaDoAprovado(m: Pick<MedicaoBase, "valor_protocolado_centavos" | "valor_atestado_centavos">): number | null {
+  if (m.valor_protocolado_centavos === null || m.valor_atestado_centavos === null) return null;
+  const d = m.valor_atestado_centavos - m.valor_protocolado_centavos;
+  return Math.abs(d) <= TOLERANCIA_DO_PEDIDO_CENTAVOS ? 0 : d;
+}
 // Estados em que a medicao nasceu no espelho (bloco 2): o valor vem da regra da obra, nao se edita a mao.
 export const DO_ESPELHO = ["espelho_gerado", "espelho_enviado"];
 // Issue #281: da planilha/carta ao boletim o pedido so' muda por revisao da planilha (espelha

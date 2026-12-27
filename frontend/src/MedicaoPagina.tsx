@@ -22,7 +22,7 @@ import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDes
          JanelaLiberarEnvio, JanelaReajusteAtrasado, JanelaRecebimento, JanelaSemAOutra } from "./MedicaoJanelas";
 import { itensMaisAcoes } from "./medicaoMaisAcoes";
 import type { Usuario } from "./Login";
-import { aprovadoDe, descontaNaNota, DA_PLANILHA, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
+import { aprovadoDe, descontaNaNota, DA_PLANILHA, diferencaDoAprovado, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
          type EspelhoResumo, type Evento, type MedicaoBase, type ParDaMedicao } from "./medicao";
 import type { Agir } from "./MedicaoAtos";
 import { recusaNaTela } from "./naVista";
@@ -30,6 +30,7 @@ import { ROTULO_ESTADO, type Medicao } from "./Medicoes";
 import { useProtocolos } from "./Protocolo";
 import type { ComQuem } from "./filaMedicoes";
 import { diasUteis, type ListaMedicoes } from "./listaMedicoes";
+import { fraseDoTempo } from "./parada";
 import type { PainelSiga, ProcessoSiga } from "./siga";
 import { type Origem, type Rota, useRota } from "./rota";
 import { Link } from "./Link";
@@ -54,7 +55,7 @@ type Cabecalho = { obra: string; obra_numero?: string | null; orgao: string; ins
   contratante?: string | null; contratante_chave?: string | null };
 // #925: com quem esta' e o tempo parado, da mesma leitura da lista de Medicoes (so' na leitura de uma obra)
 type LinhaAndamento = { id: number; proximo_passo: string; desde: string; com_quem?: ComQuem; nota_a_validar?: boolean; passo?: { numero: number };
-  parada?: { dias_uteis: number | null; desde?: string | null } | null };
+  parada?: { dias_uteis: number | null; desde?: string | null; hoje: boolean } | null };
 type Painel = "protocolado" | "atestado" | "recebimento" | "cancelada" | "desistida" | "final" | "desfinal" | "boletim"
   | "diferenca" | "sozinha" | "liberar" | "ancoras" | "reajuste" | "reenvio" | null;
 // a posicao da medicao na fila de Medicoes (a mesma ordem da lista: grupos por quem age, linhas na ordem do servidor)
@@ -86,16 +87,18 @@ const LIMITES_PADRAO = { dias_alerta: 10, dias_ruim: 20 };
 const ESPERA_NOTA = ["espelho_gerado", "espelho_enviado"];
 
 function desdeDoSelo(quem: ComQuem, passo: number, estado: string, notaAValidar = false): string {
-  if (quem === "orgao") return passo === 6 ? "o envio da nota ao órgão" : "o envio da planilha ao órgão";
+  if (quem === "orgao" && passo === 6) return estado === "nota_emitida" ? "a emissão da nota" : "o envio da nota ao órgão";
+  if (quem === "orgao" || estado === "planilha_enviada" && passo === 2) return "o envio da planilha ao órgão";
   if (quem === "faturamento") return "o envio do espelho ao faturamento";
   // a vez que voltou a' Lotufo (`medicoes.voltas_de_passo`): a revisao por enviar e a nota que espera o "Validar"
   if (passo === 1 && estado === "planilha_enviada") return "o registro da revisão";
   if (notaAValidar) return "a chegada da nota";
+  if (estado === "planilha_gerada") return "o registro da planilha";
   // #1079: no passo Espelhos, o marco e' o do estado: com o espelho ja' feito (pelo sistema, "sem boletim" ou por fora),
   // ele, e nao o boletim que pode nem existir
   if (estado === "espelho_gerado") return "o espelho gerado";
   if (estado === "espelho_enviado") return "o espelho enviado ao faturamento";
-  return ({ 1: "o fim da competência", 2: "a solicitação do boletim à fiscalização", 3: "o registro do boletim", 5: "a última nota" } as Record<number, string>)[passo]
+  return ({ 3: "o registro do boletim", 5: "a última nota" } as Record<number, string>)[passo]
     ?? "o último passo feito";
 }
 const minuscula = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
@@ -671,7 +674,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // a encerrada (cancelada, desistida) parou no primeiro passo sem data (prototipo: "Cancelada no passo Análise do órgão")
   const passoParado = passosDaConta.find(n => !datas[n]) ?? 6;
   const nomeFaixa = semValor ? "Encerrada sem valor" : encerrada ? PASSOS[passoParado - 1] : atual > 6 ? "Recebida" : atual === 0 ? (ROTULO_ESTADO[m.estado] ?? m.estado) : PASSOS[atual - 1];
-  const desdeTxt = quem && diasParada !== null && diasParada > 0 && linha?.parada?.desde && !m.baixa_em
+  const desdeTxt = quem && linha?.parada?.desde && !linha.parada.hoje && !m.baixa_em
     ? `Desde ${fmtDataPura(linha.parada.desde.slice(0, 10))} (${desdeDoSelo(quem, atual, m.estado, linha.nota_a_validar)})` : null;
   let fimFaixa: string | null;
   if (m.baixa_em) fimFaixa = `Baixa registrada em ${dia(m.baixa_em)}${m.baixa_por_nome ? ` por ${m.baixa_por_nome}` : ""} · fora da Fila de Medições e da Início`;
@@ -696,7 +699,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   } else if (quem && atual >= 1 && atual <= 6) {
     const tom = atual === 6 || diasParada === null ? "neutro" : diasParada >= limites.dias_ruim ? "ruim" : diasParada >= limites.dias_alerta ? "alerta" : "neutro";
     const texto = `Aguardando ${AGUARDANDO[quem]}`
-      + (diasParada === null ? "" : diasParada === 0 ? " desde hoje" : ` há ${diasUteis(diasParada)}`);
+      + (linha?.parada && diasParada !== null ? ` ${fraseDoTempo(linha.parada)}` : "");
     const leitor = tom === "ruim" ? `, atrasada: ${limites.dias_ruim} dias úteis ou mais` : tom === "alerta" ? `, atenção: de ${limites.dias_alerta} a ${limites.dias_ruim - 1} dias úteis` : "";
     const criterio = atual === 6 ? "No Pagamento, o selo fica sem cor."
       : `Mesmo critério da lista de Medições: até ${limites.dias_alerta - 1} dias úteis sem cor, de ${limites.dias_alerta} a ${limites.dias_ruim - 1} âmbar (atenção), ${limites.dias_ruim} ou mais vermelho (atrasada).`;
@@ -713,9 +716,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const aprovado = aprovados.length === grupo.length && aprovados.length > 0 ? aprovados.reduce((x, y) => x + y, 0) : null;
   const notaEnviada = grupo.some(x => x.protocolos.length > 0);
   const aceita = grupo.find(x => x.diferenca_aceita)?.diferenca_aceita ?? null;
-  const diferenca = valor !== null && aprovado !== null && aprovado !== valor ? aprovado - valor : null;
+  // a de cada medicao, pelo aprovado que a tela mostra e sem o arredondamento do orgao, e so' depois somada
+  const diferencaDe = (x: Medicao) => diferencaDoAprovado({ ...x, valor_atestado_centavos: aprovadoDe(x) });
+  const diferenca = valor !== null && aprovado !== null ? grupo.reduce((s, x) => s + (diferencaDe(x) ?? 0), 0) || null : null;
   // o que o reajuste desconta nao tem boletim nem aceite: a diferenca que pede acao e' a do aprovado gravado
-  const pedeAceite = grupo.some(x => x.valor_atestado_centavos !== null && x.valor_atestado_centavos !== x.valor_protocolado_centavos && !descontaNaNota(x));
+  const pedeAceite = grupo.some(x => !!diferencaDoAprovado(x) && !descontaNaNota(x));
   const difRuim = pedeAceite && diferenca !== null && valor !== null && valor !== 0 && Math.abs(diferenca / valor) > 0.005 && !notaEnviada;
   const seloDif = diferenca === null ? null : aceita ? <Selo pequeno>aceita</Selo>
     : comBoletim && pedeAceite && diferenca < 0 ? <Selo tom={difRuim ? "ruim" : "neutro"} pequeno>não aceita</Selo> : null;

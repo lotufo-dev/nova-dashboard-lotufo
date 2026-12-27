@@ -30,7 +30,7 @@ function Legenda() {
   return (
     <ul className="k-legenda" aria-label="Legenda">
       {item(<span className="k-selo k-selo--bom k-selo--pequeno">✓</span>, "Recebida", "Baixa lida do RM.")}
-      {item(<span className="k-selo k-selo--info k-selo--pequeno">◐</span>, "Em andamento", "Sem movimentação há menos de 10 dias úteis na etapa, ou protocolada e ainda não recebida.")}
+      {item(<span className="k-selo k-selo--info k-selo--pequeno">◐</span>, "Em andamento", "Sem movimentação há menos de 10 dias úteis na etapa, ou à espera do pagamento.")}
       {item(<span className="k-selo k-selo--alerta k-selo--pequeno">▲</span>, "Vence em breve", "Sem movimentação há 10 a 19 dias úteis na mesma etapa (o critério da Fila).")}
       {item(<span className="k-selo k-selo--ruim k-selo--pequeno">!</span>, "Crítico", "Sem movimentação há 20 ou mais dias úteis na etapa.")}
       {item(<span className="k-vazio-valor">—</span>, "Sem medição", "Competência dentro do contrato que ficou sem medição. Antes do início do contrato, a célula fica vazia.")}

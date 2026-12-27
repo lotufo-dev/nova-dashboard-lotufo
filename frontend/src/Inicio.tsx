@@ -8,6 +8,7 @@ import { ROTULO_DO_ATO, compCurta, ondeIniciar, ultimaMedicao, type LinhaDaLista
 import type { Usuario } from "./Login";
 import { useLeitura } from "./MedicoesLista";
 import { BotaoAto, desde, Espera, NomeDaObra, PassosBarra, SemData, SigaBloco, Parada as ParadaMed } from "./MedicoesPecas";
+import { textoDoTempo } from "./parada";
 import { AnuncioCarga, CabecaCartao, CartaoNumero, Carregando, Dica, EsqueletoLinhas, Falha, NumeroQueConta, Numeros, Segmentos, Selo, Seletor, Vazio } from "./pecasKit";
 import { pode } from "./permissoes";
 import { trocarBusca, useRota, type Ir, type Rota } from "./rota";
@@ -32,6 +33,8 @@ export type VencimentoDoPainel = {
   tipo: string; grupo: GrupoVencimento; providencia: string; detalhe: string | null; contrato_id: number | null;
   obra: string | null; contratante: string | null; entidade_id: number | null; empresa: string | null;
   data: string; dias: number; situacao: Tom; destino: Aviso["destino"]; data_base_mes: string | null;
+  /** a prorrogacao ja' foi pedida: a providencia diz em que pe' esta', e nao ha' outra a solicitar. */
+  pedido_em_curso?: boolean;
 };
 export type PainelInicio = {
   hoje: string;
@@ -111,8 +114,6 @@ function useAberto() {
   return { aberto: (k: string) => !!abertos[k], alternar: (k: string) => setAbertos(a => ({ ...a, [k]: !a[k] })) };
 }
 
-const diasUteis = (n: number) => `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia útil" : "dias úteis"}`;
-
 function faltaPlanilha(l: LinhaDaLista): boolean {
   return l.medicao_id === null || l.acao === "enviar_planilha" || l.acao === "corrigir_reenviar";
 }
@@ -140,10 +141,9 @@ function Ato({ l, opera, ir }: { l: LinhaDaLista; opera: boolean; ir: Ir }) {
 }
 
 function SemMovimentacao({ l, hoje }: { l: LinhaDaLista; hoje: string }) {
-  const dias = l.parada?.dias_uteis;
   if (l.medicao_id === null) return <span className="k-vazio-valor" aria-label="sem valor">—</span>;
-  if (dias === null || dias === undefined) return <SemData />;
-  return <ParadaMed dias={dias} tom={l.parada?.tom} apoio={desde(l.parada?.desde, hoje)} />;
+  if (!l.parada || l.parada.dias_uteis === null) return <SemData />;
+  return <ParadaMed parada={l.parada} apoio={desde(l.parada.desde, hoje)} />;
 }
 
 /** O cartao de uma tabela da Inicio, com o "Ver todas" no pe'. */
@@ -370,7 +370,9 @@ function Vencimentos({ v, opera, ir }: { v: VencimentosDaInicio; opera: boolean;
   const conta = (f: Fatia) => v.itens.filter(i => naFatia(i, f) && passa(i)).length;
   const linhas = v.itens.filter(i => naFatia(i, fatia) && passa(i))
     .sort((a, b) => (fatia === "vencidos" ? a.dias - b.dias : a.dias - b.dias));
-  const vis = todos ? linhas : linhas.slice(0, v.na_tela * 2);
+  // o corte so' esconde certidao, garantia e reajuste: o prazo da obra fica a' vista (decisao 09 do dono)
+  const aVista = linhas.filter((i, n) => n < v.na_tela * 2 || i.grupo === "prazo");
+  const vis = todos ? linhas : aVista;
   const filtros = (
     <div className="k-pilha k-pilha--linha k-pilha--2 in-filtros">
       <Seletor rotulo="Assunto" prefixo="Assunto:" valor={assunto} espera="Todos" aoMudar={x => trocarBusca({ assunto: String(x) || null })}
@@ -417,7 +419,7 @@ function Vencimentos({ v, opera, ir }: { v: VencimentosDaInicio; opera: boolean;
                       <td data-rotulo="Data" className="k-num">{fmtDataPura(i.data)}</td>
                       <td data-rotulo="Prazo"><Selo pequeno tom={prazo.tom}>{prazo.texto}</Selo></td>
                       <td className="k-tabela__acao">
-                        {d && (opera
+                        {d && (opera && !i.pedido_em_curso
                           ? <BotaoAto para={d.para} secao={d.secao} busca={d.busca} ir={ir} cheio={false} rotulo={`${ATO_DO_VENCIMENTO[i.grupo]}: ${titulo}, ${i.obra ?? i.empresa ?? ""}`}>{ATO_DO_VENCIMENTO[i.grupo]}</BotaoAto>
                           : <Link className="k-link" para={d.para} secao={d.secao} busca={d.busca} ir={ir}>Abrir</Link>)}
                       </td>
@@ -427,8 +429,8 @@ function Vencimentos({ v, opera, ir }: { v: VencimentosDaInicio; opera: boolean;
               </tbody>
             </table>
           </div>
-          {linhas.length > v.na_tela * 2 && (
-            <div className="k-cartao__pe"><VerTodas total={linhas.length} na={v.na_tela * 2} aberto={todos} aoAlternar={() => setTodos(!todos)} /></div>
+          {linhas.length > aVista.length && (
+            <div className="k-cartao__pe"><VerTodas total={linhas.length} na={aVista.length} aberto={todos} aoAlternar={() => setTodos(!todos)} /></div>
           )}
         </>
       )}
@@ -519,7 +521,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
     .map(x => ({
       chave: `med-${x.contrato_id}-${x.medicao_id}`,
       titulo: <Link className="k-link" para={destinoDaLinha(x)} ir={ir}>{[x.medicao, x.obra].filter(Boolean).join(" · ")}</Link>,
-      apoio: <>competência {compCurta(x.competencia)}{x.parada?.dias_uteis !== null && x.parada?.dias_uteis !== undefined && <> · enviada há {diasUteis(x.parada.dias_uteis)}</>}</>,
+      apoio: <>competência {compCurta(x.competencia)}{x.parada && x.parada.dias_uteis !== null && <> · enviada {x.parada.hoje ? "hoje" : `há ${textoDoTempo(x.parada)}`}</>}</>,
       extra: verSiga && x.siga && !x.siga.sem_processo ? <SigaBloco siga={x.siga} hoje={l?.hoje ?? ""} ir={ir} /> : undefined,
       ato: x.acao === "registrar_boletim" && x.medicao_id !== null
         ? (opera ? <BotaoAto para={{ tela: "medicao", obra: x.contrato_id, id: x.medicao_id }} secao="passo-2" ir={ir} cheio={false}>Registrar boletim</BotaoAto>
@@ -545,7 +547,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
   const fat: ItemEspera[] = comFaturamento.map(x => ({
     chave: `fat-${x.contrato_id}-${x.medicao_id}`,
     titulo: <Link className="k-link" para={destinoDaLinha(x)} ir={ir}>{[x.medicao, x.obra].filter(Boolean).join(" · ")}</Link>,
-    apoio: <>competência {compCurta(x.competencia)}{x.parada?.dias_uteis != null && <> · espelho enviado há {diasUteis(x.parada.dias_uteis)}</>}</>,
+    apoio: <>competência {compCurta(x.competencia)}{x.parada && x.parada.dias_uteis !== null && <> · espelho enviado há {textoDoTempo(x.parada)}</>}</>,
     ato: x.medicao_id !== null
       ? (opera ? <BotaoAto para={{ tela: "medicao", obra: x.contrato_id, id: x.medicao_id }} secao="passo-4" ir={ir} cheio={false}>Anexar PDF da nota</BotaoAto>
         : <Espera>Próximo: Anexar PDF da nota</Espera>)
@@ -575,6 +577,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
                 <Planilhas lista={l} opera={opera} ir={ir} abertos={abertos} />
               </>}
           {avisos.erro && <Falha titulo="Não foi possível ler os avisos." aoTentar={avisos.tentar}>{avisos.erro}</Falha>}
+          {processos.erro && !processos.dados && <Falha titulo="Não foi possível ler os processos do SIGA." aoTentar={processos.tentar}>{processos.erro}</Falha>}
           <AConferir itens={conferir} abertos={abertos} />
         </section>
         <section className="k-grade__lado k-pilha k-pilha--6" aria-labelledby="in-esperando">

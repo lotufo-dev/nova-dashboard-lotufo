@@ -430,12 +430,12 @@ def test_linha_da_fila_traz_a_competencia_o_passo_os_dias_e_o_ato(conn, cenario)
         "5ª medição e reajuste", [ids["a5"], ids["a5r"]], MES, "lotufo", "enviar_espelho")
     assert a["passo"] == {"numero": 3, "nome": "Espelhos", "posicao": 3, "total": 5}
     assert [(p["numero"], p["situacao"]) for p in a["passos"]] == [(1, "feito"), (2, "feito"), (3, "atual"), (4, "futuro"), (5, "futuro")]
-    assert a["parada"] == {"dias_uteis": 10, "desde": "2026-11-04", "tom": "alerta"}
+    assert a["parada"] == {"dias_uteis": 10, "desde": "2026-11-04", "hoje": False, "tom": "alerta"}
     assert (a["obra"], a["contratante"]) == ("Obra A", "SINFRA")
     assert linhas[ids["a4"]]["competencia"] == "2026-09"
     # a MT-PAR no passo do boletim antes de enviar: com a Lotufo, registrar o boletim, sem dias
     m = linhas[ids["m8"]]
-    assert (m["com_quem"], m["acao"], m["parada"]) == ("lotufo", "registrar_boletim", {"dias_uteis": None, "desde": None, "tom": None})
+    assert (m["com_quem"], m["acao"], m["parada"]) == ("lotufo", "registrar_boletim", {"dias_uteis": None, "desde": None, "hoje": False, "tom": None})
     assert (linhas[ids["c3"]]["acao"], linhas[ids["f2"]]["acao"], linhas[ids["b12"]]["acao"]) == (None, None, "enviar_nota")
     # a obra sem medicao na competencia em trabalho: nao iniciada, com a Lotufo, para iniciar
     x = linhas[f"obra:{ids['x']}"]

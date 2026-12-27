@@ -536,8 +536,8 @@ describe("Página da medição: a faixa da situação", () => {
   beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
   afterEach(() => { cleanup(); api.mockReset(); });
 
-  const andamento = (dias: number | null, com_quem = "orgao") =>
-    ({ "/api/medicoes/andamento?contrato_id=1": [{ id: 5, proximo_passo: "x", desde: "2026-11-05", com_quem, parada: { dias_uteis: dias, desde: "2026-11-05" } }] });
+  const andamento = (dias: number | null, com_quem = "orgao", hoje = false) =>
+    ({ "/api/medicoes/andamento?contrato_id=1": [{ id: 5, proximo_passo: "x", desde: "2026-11-05", com_quem, parada: { dias_uteis: dias, desde: "2026-11-05", hoje } }] });
   const ENVIADA = { "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"),
     "/api/medicoes/5": detalhePlanilha("planilha_enviada") };
 
@@ -552,19 +552,53 @@ describe("Página da medição: a faixa da situação", () => {
     expect(within(faixa()).queryByRole("button", { name: /boletim/ })).toBeNull();
   });
 
-  it("o selo segue a lista de Medições: sem cor até 9 dias úteis, âmbar de 10 a 19, vermelho de 20 em diante; “desde hoje” no 0", async () => {
-    const casos: [number, string, string][] = [[9, "neutro", "Aguardando o órgão há 9 dias úteis"],
+  it("o selo segue a lista de Medições: sem cor até 9 dias úteis, âmbar de 10 a 19, vermelho de 20 em diante; “desde hoje” só no dia do evento", async () => {
+    const casos: [number, string, string, boolean?][] = [[9, "neutro", "Aguardando o órgão há 9 dias úteis"],
       [10, "alerta", "Aguardando o órgão há 10 dias úteis, atenção: de 10 a 19 dias úteis"],
       [20, "ruim", "Aguardando o órgão há 20 dias úteis, atrasada: 20 dias úteis ou mais"],
-      [0, "neutro", "Aguardando o órgão desde hoje"]];
-    for (const [dias, tom, texto] of casos) {
-      responder({ ...ENVIADA, ...andamento(dias) });
+      [0, "neutro", "Aguardando o órgão desde hoje", true],
+      [0, "neutro", "Aguardando o órgão há menos de 1 dia útil"]];       // o evento do sabado, lido na segunda
+    for (const [dias, tom, texto, hoje] of casos) {
+      responder({ ...ENVIADA, ...andamento(dias, "orgao", hoje) });
       pagina();
       await waitFor(() => expect(selo()?.textContent).toBe(texto));
       expect(selo()!.className).toContain(`k-selo--${tom}`);
+      expect(faixa().textContent!.includes("Desde 05/11/2026")).toBe(!hoje);
       cleanup();
     }
   });
+
+  it.each([
+    ["na medição", [[1000000, 999998]], null],
+    ["em cada metade da medição + reajuste", [[1000000, 999995], [200000, 200004]], null],
+    ["com seis centavos já é diferença", [[1000000, 999994]], "−R$ 0,06"],
+    ["com uma metade cortada, só o corte dela", [[1000000, 999998], [200000, 190000]], "−R$ 100,00"],
+  ])("até 5 centavos por medição é arredondamento do órgão e não vira diferença: %s", async (_, valores, diferenca) => {
+    const medicoes = (valores as number[][]).map(([pedido, aprovado], i) => ({ ...MEDICAO, id: i ? 555 : 5, tipo: i ? "reajuste" : "execucao",
+      estado: "boletim_recebido", valor_protocolado_centavos: pedido, valor_atestado_centavos: aprovado,
+      boletins: [{ id: 90 + i, tem_arquivo: true, valor_centavos: aprovado, atestado_em: "2026-11-05" }] }));
+    responder({ ...andamento(3, "lotufo"), "/api/contratos/1/medicoes": medicoes });
+    pagina();
+    await waitFor(() => expect(faixa().querySelector(".k-total")!.textContent).toContain("Aprovado"));
+    const linha = faixa().querySelector(".k-total__diferenca")?.textContent?.replace(/\s/g, " ") ?? null;
+    if (diferenca === null) expect(linha).toBeNull();
+    else expect(linha).toContain(diferenca);
+    expect(document.body.textContent!.includes("não aceita")).toBe(diferenca !== null);
+  });
+
+  it.each([["até 5 centavos", -1003, null], ["com 6 centavos", -1007, "−R$ 0,06"]] as const)(
+    "o arredondamento vale para o desconto do reajuste, lido com o sinal, e não pelo aprovado gravado sem ele: %s", async (_, descontado, diferenca) => {
+      const dela = { ...MEDICAO, estado: "espelho_gerado", valor_protocolado_centavos: 100001, valor_atestado_centavos: 100003, aprovado_com_sinal_centavos: 100003,
+        boletins: [{ id: 9, valor_centavos: 100003, atestado_em: "2026-10-01", tem_arquivo: true }] };
+      responder({ ...andamento(3, "lotufo"), "/api/contratos/1/medicoes": [dela, { ...MEDICAO, id: 6, tipo: "reajuste", estado: "espelho_gerado",
+        valor_protocolado_centavos: -1001, valor_atestado_centavos: 1001, aprovado_com_sinal_centavos: descontado }] });
+      pagina();
+      await waitFor(() => expect(faixa().querySelector(".k-total")!.textContent).toContain("Aprovado"));
+      const linha = faixa().querySelector(".k-total__diferenca")?.textContent?.replace(/\s/g, " ") ?? null;
+      if (diferenca === null) expect(linha).toBeNull();
+      else expect(linha).toContain(diferenca);
+      expect(within(faixa()).queryByText("não aceita")).toBeNull();      // o desconto nao tem boletim a aceitar
+    });
 
   it("os limites do selo vêm do servidor, com a lista de Medições", async () => {
     responder({ ...ENVIADA, ...andamento(6), "/api/medicoes/lista": { limites: { dias_alerta: 5, dias_ruim: 8 }, grupos: [] } });
@@ -602,6 +636,18 @@ describe("Página da medição: a faixa da situação", () => {
     await waitFor(() => expect(selo()?.textContent).toBe("Aguardando a Lotufo há 3 dias úteis"));
     expect(faixa().querySelector(".k-apoio")!.textContent).toContain("Desde 05/11/2026 (o espelho gerado)");
     expect(faixa().querySelector(".k-apoio")!.textContent).not.toContain("boletim");
+  });
+
+  it.each([
+    ["na planilha por enviar, o registro dela", "planilha_gerada", [1, 2, 3, 4, 5, 6], "lotufo", "o registro da planilha"],
+    ["no boletim da obra sem planilha a enviar, o registro da planilha", "planilha_gerada", [2, 3, 4, 5, 6], "lotufo", "o registro da planilha"],
+    ["com o pedido do órgão aberto na análise, o envio ao órgão", "planilha_enviada", [1, 2, 3, 4, 5, 6], "lotufo", "o envio da planilha ao órgão"],
+    ["na obra que não envia a nota, a emissão dela", "nota_emitida", [3, 4, 6], "orgao", "a emissão da nota"],
+  ])("o “desde” diz o evento de onde os dias contam: %s", async (_, estado, passos, quem, evento) => {
+    responder({ ...andamento(3, quem as string), "/api/contratos/1/espelho": ATIVA, "/api/medicoes/5": detalhePlanilha(estado as string),
+      "/api/contratos/1/medicoes": [{ ...MEDICAO, estado, passos }] });
+    pagina();
+    await waitFor(() => expect(selo()?.closest(".k-dica")?.textContent).toContain(`Conta em dias úteis desde ${evento}.`));
   });
 
   it("a revisão registrada e não enviada: o “desde” é o registro da revisão, na faixa e na dica do selo", async () => {

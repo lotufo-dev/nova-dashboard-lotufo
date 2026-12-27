@@ -24,10 +24,13 @@ mesma competencia, com as mesmas medicoes, e fecham entre si:
 - medido e protocolado em 12 meses: as 12 ultimas competencias fechadas, cada uma com as duas contas acima. O
   protocolado e' o da competencia (o medido das medicoes dela ja' protocoladas), nunca maior que o medido dela.
 
-Proximos vencimentos: a fila de avisos (`avisos.listar`, de todo publico), so' os tipos de `PROVIDENCIA`
-com prazo e data, cada um na janela da propria fonte (nenhuma janela nova). A mesma lista para todo perfil (decisao de
-30/11/2026). O tom de cada linha sai daqui (`VENCIMENTO_CRITICO_DIAS`, `VENCIMENTO_BREVE_DIAS`); a tela nao refaz o
-limite e filtra pelo `grupo` sem contar (`grupos`).
+Proximos vencimentos: tudo o que tem data, do vencido ate' `VENCIMENTOS_ATE_DIAS` a' frente (docs/adr/0008). O fim da
+execucao e o da vigencia, cada certidao e a garantia saem da propria data (`prazos.vencimentos`, `documentos.vencimentos`,
+`garantias.vencimentos`), e nao do aviso, que so' nasce perto do fim e some da lista quando o prazo vence ou a prorrogacao
+e' pedida. A data-base, o endosso e a cobertura da garantia saem da fila de avisos (`avisos.listar`, de todo publico), so'
+os tipos de `PROVIDENCIA` com prazo e data. A mesma lista para todo perfil (decisao de 30/11/2026). O tom de cada linha
+sai daqui (`VENCIMENTO_CRITICO_DIAS`, `VENCIMENTO_BREVE_DIAS`); a tela nao refaz o limite e filtra pelo `grupo` sem contar
+(`grupos`).
 
 Os vencimentos e os avisos do perfil saem da MESMA leitura da fila (`avisos_e_vencimentos`, issue #947): a fila e' a
 parte cara da pagina, e a Inicio a lia duas vezes por abertura, uma em cada rota. O painel (`painel`) ficou so' com os
@@ -38,7 +41,7 @@ do Resumo das medicoes); a Inicio nao os mostra mais.
 """
 import datetime
 
-from app import avisos, db, dinheiro, diretoria, fechamento, medicoes, tempo
+from app import avisos, db, dinheiro, diretoria, documentos, fechamento, garantias, medicoes, prazos, tempo
 
 MAIS_DE_DIAS = 60       # a faixa "ha' mais de 60 dias" do a receber (as outras faixas sairam com a tela A receber, #748)
 
@@ -46,9 +49,10 @@ BARRAS_NA_TELA = 6                  # o medido por contratante: com mais, os cin
 OUTROS = "Outros"
 VENCIMENTO_CRITICO_DIAS = 15        # o prazo vencido ou ate' 15 dias e' critico (decisao do dono, prototipo de 30/11/2026)
 VENCIMENTO_BREVE_DIAS = 45          # ate' 45 dias vence em breve; acima, neutro
+VENCIMENTOS_ATE_DIAS = 90           # docs/adr/0008: do vencido ate' noventa dias a' frente, o fim da ultima aba da tela
 VENCIMENTOS_NA_TELA = 6             # as linhas que a tela mostra antes de "Ver todos"
 
-# os tipos de aviso que entram nos proximos vencimentos: o grupo do filtro, a providencia e o detalhe
+# os tipos que entram nos proximos vencimentos: o grupo do filtro, a providencia e o detalhe
 PROVIDENCIA = {
     "reajuste_pleito": ("reajuste", "Pedir reajuste", None),                # o detalhe e' a data-base (`vencimentos`)
     "execucao_vencendo": ("prazo", "Pedir prorrogação", "Fim da execução"),
@@ -58,6 +62,7 @@ PROVIDENCIA = {
     "garantia_aquem_execucao": ("garantia", "Endossar garantia", "Cobertura até o fim da execução"),
     "documentos_empresa": ("certidao", "Renovar certidão", None),           # uma linha por certidao, com o nome dela
 }
+PELA_DATA = {"execucao_vencendo", "vigencia_vencendo", "garantia_vencendo", "documentos_empresa"}   # nao vem da fila de avisos
 GRUPOS = (("reajuste", "Reajuste"), ("prazo", "Prazo"), ("certidao", "Certidão"), ("garantia", "Garantia"))
 
 
@@ -173,36 +178,64 @@ def _situacao_do_prazo(dias: int) -> str:
     return "critico" if dias <= VENCIMENTO_CRITICO_DIAS else "breve" if dias <= VENCIMENTO_BREVE_DIAS else "neutro"
 
 
+def _providencia_do_prazo(pedido: dict | None) -> str:
+    """O que falta no prazo da obra: a prorrogacao pedida continua com a data a' vista, e a linha diz em que pe' esta'
+    (decisao 09 do dono, de 18/12/2026)."""
+    if pedido is None:
+        return PROVIDENCIA["execucao_vencendo"][1]
+    br = lambda d: datetime.date.fromisoformat(d[:10]).strftime("%d/%m/%Y")
+    if pedido["resposta"] and pedido["resposta"]["resultado"] == "deferido":
+        return f"Prorrogação deferida em {br(pedido['resposta']['data'])}, falta o termo aditivo"
+    return f"Prorrogação pedida em {br(pedido['enviado_em'])}, sem resposta"
+
+
+def _pelas_datas(conn, hoje: datetime.date) -> list[dict]:
+    """O prazo da obra, a certidao e a garantia que vencem, na forma das linhas de `vencimentos`."""
+    itens = [{"tipo": p["tipo"], "contrato_id": p["contrato_id"], "obra": p["obra"], "data": p["data"],
+              "destino": p["destino"], "providencia": _providencia_do_prazo(p["pedido"]),
+              "pedido_em_curso": p["pedido"] is not None} for p in prazos.vencimentos(conn, hoje, VENCIMENTOS_ATE_DIAS)]
+    itens += [{"tipo": "garantia_vencendo", "contrato_id": g["contrato_id"], "obra": avisos.obra(conn, g["contrato_id"]),
+               "data": g["data"], "destino": {"tela": "documentos"}, "entidade_id": g["entidade_id"]}
+              for g in garantias.vencimentos(conn, hoje, VENCIMENTOS_ATE_DIAS)]
+    # a certidao e' da empresa, nao da obra: a linha leva a empresa e fica sem obra e sem contratante
+    return itens + [{"tipo": "documentos_empresa", "contrato_id": c["contrato_id"], "empresa": c["entidade"],
+                     "entidade_id": c["entidade_id"], "detalhe": c["rotulo"], "data": c["data"],
+                     "destino": {"tela": "documentos"}} for c in documentos.vencimentos(conn, hoje, VENCIMENTOS_ATE_DIAS)]
+
+
+def _da_fila(fila: list[dict]) -> list[dict]:
+    """Os avisos com prazo e data dos tipos de `PROVIDENCIA` que nao tem data propria aqui (`PELA_DATA`)."""
+    itens = []
+    for a in fila:
+        if a["tipo"] not in PROVIDENCIA or a["tipo"] in PELA_DATA or a["sentido"] != "prazo" or not a["data"]:
+            continue
+        mes = a.get("data_base_mes")
+        itens.append({"tipo": a["tipo"], "contrato_id": a["contrato_id"], "obra": a["obra"], "data": a["data"][:10],
+                      "destino": a["destino"], "entidade_id": a.get("entidade_id"), "data_base_mes": mes,
+                      **({"detalhe": f"Data-base {mes[5:7]}/{mes[:4]}"} if a["tipo"] == "reajuste_pleito" and mes else {})})
+    return itens
+
+
 def vencimentos(conn, hoje: datetime.date, fila: list[dict] | None = None) -> dict:
-    """Proximos vencimentos: os avisos de fato (`avisos.listar`, de todo publico) dos tipos de `PROVIDENCIA`, com
-    prazo (`sentido` "prazo") e data, cada um na janela da propria fonte. O aviso das certidoes de
-    uma empresa abre uma linha por certidao que venceu ou vence, pela validade dela (a que falta nao tem data). O
-    vencido entra, com os dias negativos. Da data mais proxima (ou mais vencida) para a mais longe; empate pela obra.
-    Vao todas, sem teto: a tela as separa em abas (Proximos 30 dias, Vencidos, 31 a 90 dias) e conta as linhas de cada
-    uma; com um teto, os vencidos acumulados tiravam da resposta o que ainda vai vencer.
+    """Proximos vencimentos, do vencido (dias negativos) ate' `VENCIMENTOS_ATE_DIAS`: as datas do prazo, da certidao e da
+    garantia (`_pelas_datas`) e os avisos com data dos outros tipos (`_da_fila`). Da data mais proxima (ou mais vencida)
+    para a mais longe; empate pela obra. Vao todas, sem teto: a tela as separa em abas (Proximos 30 dias, Vencidos, 31 a
+    90 dias) e conta as linhas de cada uma; com um teto, os vencidos acumulados tiravam da resposta o que ainda vai
+    vencer. Toda linha cabe numa aba: a contagem do assunto e' a soma delas.
     `fila`: a fila de todo publico ja' lida (`avisos_e_vencimentos`); sem ela, le a sua, sem o SIGA. Com ou sem o
     SIGA na fila o resultado e' o mesmo: nenhum tipo de `PROVIDENCIA` nasce do SIGA."""
     obras = medicoes._obras_com_contratante(conn)
+    fila = avisos.listar(conn, hoje, publico="todos", com_siga=False) if fila is None else fila
     linhas = []
-    for a in (avisos.listar(conn, hoje, publico="todos", com_siga=False) if fila is None else fila):
-        if a["tipo"] not in PROVIDENCIA or a["sentido"] != "prazo" or not a["data"]:
+    for x in _pelas_datas(conn, hoje) + _da_fila(fila):
+        dias = (datetime.date.fromisoformat(x["data"]) - hoje).days
+        if dias > VENCIMENTOS_ATE_DIAS:
             continue
-        grupo, providencia, detalhe = PROVIDENCIA[a["tipo"]]
-        obra = obras.get(a["contrato_id"]) if a["contrato_id"] else None
-        base = {"tipo": a["tipo"], "grupo": grupo, "providencia": providencia, "detalhe": detalhe,
-                "contrato_id": a["contrato_id"], "obra": a["obra"], "contratante": obra["contratante"] if obra else None,
-                "entidade_id": a.get("entidade_id"), "empresa": None, "destino": a["destino"],
-                "data_base_mes": a.get("data_base_mes")}
-        if a["tipo"] == "documentos_empresa":
-            # a certidao e' da empresa, nao da obra: a linha leva a empresa e fica sem obra e sem contratante
-            datas = [(c["validade"], c["rotulo"]) for c in a.get("certidoes") or []]
-            base.update(obra=None, contratante=None, empresa=a.get("entidade"))
-        else:
-            mes = base["data_base_mes"]
-            datas = [(a["data"][:10], f"Data-base {mes[5:7]}/{mes[:4]}" if a["tipo"] == "reajuste_pleito" and mes else detalhe)]
-        for data, texto in datas:
-            dias = (datetime.date.fromisoformat(data) - hoje).days
-            linhas.append({**base, "detalhe": texto, "data": data, "dias": dias, "situacao": _situacao_do_prazo(dias)})
+        grupo, providencia, detalhe = PROVIDENCIA[x["tipo"]]
+        obra = obras.get(x["contrato_id"]) if x.get("obra") else None
+        linhas.append({"grupo": grupo, "providencia": providencia, "detalhe": detalhe, "obra": None,
+                       "contratante": obra["contratante"] if obra else None, "entidade_id": None, "empresa": None,
+                       "data_base_mes": None, "pedido_em_curso": False, **x, "dias": dias, "situacao": _situacao_do_prazo(dias)})
     linhas.sort(key=lambda x: (x["data"], x["obra"] or x["empresa"] or "", x["tipo"]))
     return {"itens": linhas, "total": len(linhas), "na_tela": VENCIMENTOS_NA_TELA,
             "grupos": [{"id": g, "rotulo": rotulo, "quantidade": sum(1 for x in linhas if x["grupo"] == g)}

@@ -49,7 +49,7 @@ function linha(id: number, obra: string, passo: number, dias: number | null, ext
     medicao: passo === 0 ? null : `${id}ª medição`, competencia: "2026-11", com_quem: QUEM[passo],
     passo: { numero: passo, nome: passo >= 1 ? NOMES[passo - 1] : null, posicao: passo >= 1 ? passo : null, total: 5 },
     passos: NOMES.map((nome, i) => ({ numero: i + 1, nome, situacao: i + 1 < passo ? "feito" : i + 1 === passo ? "atual" : "futuro" })),
-    parada: passo === 0 ? null : { dias_uteis: dias, desde: dias === null ? null : "2026-11-20", tom: dias !== null && dias >= 20 ? "ruim" : "neutro" },
+    parada: passo === 0 ? null : { dias_uteis: dias, desde: dias === null ? null : "2026-11-20", hoje: false, tom: dias !== null && dias >= 20 ? "ruim" : "neutro" },
     acao: ATO[passo], nota_enviada_em: null, siga: null,
     pedido_centavos: null, aprovado_centavos: null, aprovado_com_pedido_centavos: null, pedido_do_aprovado_centavos: null,
     abaixo_do_pedido_centavos: null, acima_do_pedido_centavos: null,
@@ -81,14 +81,14 @@ const AVISOS = [aviso({}), aviso({ tipo: "planilha_nao_enviada", quem_age: "lotu
 const PROCESSOS = [{ id: 77, numero: "SIGA-2026/0123", nome: null, contrato_id: 12, obra: "Rodovia Gama", o_que_e: null,
   medicao_proposta: { id: 120, titulo: "12ª medição" }, dias_sem_movimentacao: 3 }];
 
-async function abrir(usuario: Usuario = OPERA, falha: Record<string, Error> = {}, lista = LISTA, avisos = AVISOS, numeros = painel()) {
+async function abrir(usuario: Usuario = OPERA, falha: Record<string, Error> = {}, lista = LISTA, avisos = AVISOS, numeros = painel(), vencimentos = VENCIMENTOS) {
   const pedidos: string[] = [];
   api.mockImplementation(async (caminho: string) => {
     pedidos.push(caminho);
     if (falha[caminho]) throw falha[caminho];
     if (caminho === "/api/inicio/painel") return numeros;
     if (caminho === "/api/medicoes/lista") return lista;
-    if (caminho === AVISOS_DA_INICIO) return { avisos, vencimentos: VENCIMENTOS };
+    if (caminho === AVISOS_DA_INICIO) return { avisos, vencimentos };
     if (caminho === "/api/siga/a-conferir") return PROCESSOS;
     throw new Error(`rota inesperada: ${caminho}`);
   });
@@ -334,6 +334,18 @@ describe("Início no kit", () => {
     expect(limpo(screen.getByRole("heading", { level: 2, name: /^Ações pendentes/ }))).toBe("Ações pendentes 6");
   });
 
+  it("a leitura do SIGA que falha diz que falhou, e Tentar novamente traz os processos de volta a A conferir", async () => {
+    const falha: Record<string, Error> = { "/api/siga/a-conferir": new Error("Falha de conexão.") };
+    const { pedidos } = await abrir(OPERA, falha);
+    const aviso = (await screen.findByText("Não foi possível ler os processos do SIGA.")).closest<HTMLElement>(".k-falha")!;
+    expect(screen.queryByText(/SIGA-2026\/0123/)).toBeNull();
+    delete falha["/api/siga/a-conferir"];
+    await act(async () => { fireEvent.click(within(aviso).getByRole("button", { name: "Tentar novamente" })); });
+    expect(await screen.findByText(/SIGA-2026\/0123/)).toBeTruthy();
+    expect(screen.queryByText("Não foi possível ler os processos do SIGA.")).toBeNull();
+    expect(pedidos.filter(p => p === "/api/siga/a-conferir")).toHaveLength(2);
+  });
+
   it("a diretoria lê o próximo ato em vez do botão e não pede os processos do SIGA", async () => {
     const { pedidos } = await abrir(DIRETORIA);
     expect(within(regiao(/^Medições/)).queryByRole("link", { name: /Gerar espelho/ })).toBeNull();
@@ -354,6 +366,42 @@ describe("Início no kit", () => {
     const vencidos = within(regiao(/^Vencimentos/));
     expect(limpo(vencidos.getAllByRole("row")[1])).toContain("Construtora Alfa Ltda");
     expect(limpo(vencidos.getAllByRole("row")[1])).toContain("há 2 dias");
+  });
+
+  it("Vencimentos: o prazo com a prorrogação pedida diz em que pé está e não oferece solicitar outra", async () => {
+    const pedido = venc({ data: "2026-12-04", dias: 4, situacao: "critico", providencia: "Prorrogação pedida em 19/10/2026, sem resposta", pedido_em_curso: true });
+    await abrir(OPERA, {}, LISTA, AVISOS, painel(), { ...VENCIMENTOS, itens: [pedido, ...ITENS] });
+    const [, com, sem] = within(regiao(/^Vencimentos/)).getAllByRole("row");
+    expect(limpo(com)).toContain("Prorrogação pedida em 19/10/2026, sem resposta");
+    expect(within(com).getAllByRole("link").map(l => [limpo(l), l.getAttribute("href")])).toEqual([["Abrir", "/obras/5/prazos"]]);
+    expect(within(com).queryByText("Solicitar prorrogação")).toBeNull();
+    expect(limpo(sem)).toContain("Data-base 12/2025");
+  });
+
+  it("Vencimentos: o corte das linhas nunca esconde o prazo da obra, e Ver todas só aparece se sobra linha escondida", async () => {
+    const certidoes = (quantas: number, dias: number) => Array.from({ length: quantas }, (_, n) => venc({ tipo: "documentos_empresa", grupo: "certidao",
+      providencia: "Renovar certidão", detalhe: `Certidão ${n + 1}`, contrato_id: null, obra: null, contratante: null, entidade_id: 1,
+      empresa: "Construtora Alfa Ltda", dias, destino: { tela: "documentos" } }));
+    const com = (itens: VencimentoDoPainel[]) => abrir(DIRETORIA, {}, LISTA, AVISOS, painel(), { ...VENCIMENTOS, itens });
+    const titulos = () => within(regiao(/^Vencimentos/)).getAllByRole("rowheader").map(limpo);
+    // quatorze linhas para doze lugares: a obra e' a ultima pela data
+    await com([...certidoes(13, 10), venc({ dias: 30 })]);
+    expect(titulos()).toHaveLength(13);
+    expect(titulos().at(-1)).toContain("Fim da execução");
+    await act(async () => { fireEvent.click(within(regiao(/^Vencimentos/)).getByRole("button", { name: "Ver todas (14)" })); });
+    expect(titulos()).toHaveLength(14);
+    expect(within(regiao(/^Vencimentos/)).getByRole("button", { name: "Ver menos" })).toBeTruthy();
+    cleanup();
+    // o que passa do corte e' so' prazo de obra: ja' esta' tudo a' vista, e nao ha' o que abrir
+    await com([...certidoes(12, 10), venc({ dias: 29 }), venc({ dias: 30, detalhe: "Fim da vigência" })]);
+    expect(titulos()).toHaveLength(14);
+    expect(within(regiao(/^Vencimentos/)).queryByRole("button", { name: /^Ver/ })).toBeNull();
+    cleanup();
+    // a mesma regra na aba Vencidos
+    window.history.replaceState(null, "", "/inicio?aba=vencidos");
+    await com([...certidoes(13, -10), venc({ dias: -3 })]);
+    expect(titulos()).toHaveLength(13);
+    expect(titulos().at(-1)).toContain("Fim da execução");
   });
 
   it("Vencimentos: o assunto vindo no endereço filtra as linhas e as contagens das abas", async () => {

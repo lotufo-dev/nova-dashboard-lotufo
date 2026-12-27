@@ -8,13 +8,14 @@ import { useBloco } from "./leituraDaObra";
 import { Link } from "./Link";
 import { ondeIniciar } from "./listaMedicoes";
 import type { EmpresaDoc } from "./matriz";
-import { tituloMedicao, type MedicaoBase } from "./medicao";
+import { diferencaDoAprovado, tituloMedicao, type MedicaoBase } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { PassosBarra } from "./MedicoesPecas";
 import {
   aguardaPagamento, avisosDaLateral, documentosQueFaltam, idadeDoAviso, PASSOS_MEDICAO, RESPONSAVEL, SELO_DO_NIVEL,
   tomDaParada, vereditoDaNatureza, type AvisoDaObra, type Cabecalho, type Checklist, type Ficha, type LinhaAndamentoObra, type TentarBloco,
 } from "./obraDados";
+import { textoDoTempo } from "./parada";
 import { CabecaCartao, Carregando, Contador, Falha, Parada, Prazo, Selo, Vazio } from "./pecasKit";
 import type { Ir } from "./rota";
 import { seloDoProcesso, type PainelSiga, type ProcessoSiga } from "./siga";
@@ -33,12 +34,10 @@ type Props = {
 // a medicao que so' espera o pagamento sai do cartao (`aguardaPagamento`): ela esta' na aba Medicoes ("Aguardando
 // pagamento") e no Financeiro; o cartao diz quantas sao e leva a' aba (#1081).
 const ORDEM_QUEM: Record<string, number> = { lotufo: 0, faturamento: 2, orgao: 3 };
-const dias = (n: number) => `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia útil" : "dias úteis"}`;
 
 /** "aprovado abaixo do solicitado": o boletim veio menor que o pedido e ninguem aceitou a diferenca. */
 function abaixoDoPedido(m: Medicao | undefined): boolean {
-  return !!m && m.valor_atestado_centavos !== null && m.valor_protocolado_centavos !== null
-    && m.valor_atestado_centavos < m.valor_protocolado_centavos && !m.diferenca_aceita;
+  return !!m && (diferencaDoAprovado(m) ?? 0) < 0 && !m.diferenca_aceita;
 }
 
 function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andamento: dados, tentarAndamento, processos, ir }: Props & { processos: ProcessoSiga[] }) {
@@ -92,7 +91,7 @@ function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andam
                   <span className="k-texto k-num">{brl(l.valor_centavos)}</span>
                   <PassosBarra nome={PASSOS_MEDICAO[n - 1] ?? l.passo.nome} passo={n - 1} total={5} />
                   <Parada tom={tom}
-                    dias={l.parada?.dias_uteis == null ? "Sem data da última movimentação" : l.parada.hoje ? "Movimentada hoje" : `Sem movimentação há ${dias(l.parada.dias_uteis)}`}
+                    dias={l.parada?.dias_uteis == null ? "Sem data da última movimentação" : l.parada.hoje ? "Movimentada hoje" : `Sem movimentação há ${textoDoTempo(l.parada)}`}
                     apoio={l.com_quem ? `Responsável: ${RESPONSAVEL[l.com_quem]}` : undefined} />
                   {abaixoDoPedido(m) && (
                     <span className="k-pilha k-pilha--linha k-pilha--1"><Selo tom="alerta" pequeno className="ob-selo--quebra">aprovado abaixo do solicitado</Selo></span>
