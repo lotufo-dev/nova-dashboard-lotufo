@@ -383,6 +383,25 @@ describe("Nova medição no kit (#925)", () => {
       await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes/99"));
     });
 
+    // colar no campo de valor troca o que está nele sem o navegador dizer "input"
+    it("quem colou outro valor antes de o servidor voltar não perde a correção", async () => {
+      const s = servidor();
+      apiForm.mockReset().mockImplementation(async () => { s.registradas = [{ id: 99, valor: 130000000 }]; s.fora = true; throw QUEDA; });
+      window.history.replaceState(null, "", "/obras/7/medicoes/nova");
+      render(pagina());
+      await formularioPronto();
+      preencher();
+      await registrar();
+      const campo = screen.getByLabelText("Valor solicitado") as HTMLInputElement;
+      fireEvent.click(campo);
+      fireEvent.paste(campo, { clipboardData: { getData: () => "1.200.000,00" } });
+      s.fora = false;
+      await segundo();
+      await waitFor(() => expect(alerta()).toContain(JA_ENTROU));
+      expect(window.location.pathname).toBe("/obras/7/medicoes/nova");
+      expect(campo.value).toBe("1.200.000,00");
+    });
+
     it("quem já saiu da página não é levado dela: lê que ficou registrada", async () => {
       const s = servidor();
       let cair!: () => void;

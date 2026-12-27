@@ -48,8 +48,8 @@ export const NEGATIVAS = 10;
 /** Quando se para de perguntar: por uns dois minutos ele disse que nao, ou por umas duas horas nao respondeu. */
 const NEGATIVAS_NO_FIM = 50, PERGUNTAS = 400;
 /** Onde mora o que se preenche, e como se sabe que a pessoa voltou a ele. O clique so' num botao (o X do arquivo, a opcao da lista): num
- *  texto ou num campo, nada mudou ainda. */
-const FORMULARIO = "dialog, form, .k-cartao", MEXER = ["input", "change", "click", "drop"], BOTAO = "button, [role=button], [role=option]";
+ *  texto ou num campo, nada mudou ainda. O colar entra porque o `CampoValor` o trata, e o navegador nao manda o "input" dele. */
+const FORMULARIO = "dialog, form, .k-cartao", MEXER = ["input", "change", "click", "drop", "paste"], BOTAO = "button, [role=button], [role=option]";
 
 type Duvida = { ato: string; leva: string; entrou: Entrou<unknown>; fim: FimDoPedido<unknown>; lugar: Node; recusa: unknown; achado?: unknown;
   /** a tentativa anterior, com outro conteudo e tambem sem resposta */
