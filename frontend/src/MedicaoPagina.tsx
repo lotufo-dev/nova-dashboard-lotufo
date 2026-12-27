@@ -389,7 +389,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     const vale = () => minha === releituraDoAto.current;
     if (gravou) retirar("recusa");        // um ato deu certo: a de antes ja' nao vale
     setNaoRecarregou(null);
-    return reler(vale).catch(() => {
+    return reler(vale).then(() => { if (vale()) retirar("nao-recarregou"); }, () => {
       if (!vale()) return;
       setNaoRecarregou(falha);
       // quem agiu no meio do passo nao ve o alto da pagina

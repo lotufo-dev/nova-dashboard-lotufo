@@ -795,6 +795,20 @@ describe("Página da medição: depois de gravar", () => {
     expect(screen.queryByText(/Salvo/)).toBeNull();
   });
 
+  it("recarregada pelo aviso do alto, a mensagem do canto também sai: nenhum lugar diz que a página não foi recarregada", async () => {
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    paginaComMensagens();
+    await marcarFinal();
+    await waitFor(() => expect(presas).toHaveLength(1));
+    presas[0].nao(new Error("caiu"));
+    await waitFor(() => expect(screen.getAllByText(/não foi recarregada/)).toHaveLength(2));
+    fireEvent.click(within(document.querySelector<HTMLElement>(".k-aviso--alerta")!).getByRole("button", { name: "Recarregar a página" }));
+    await waitFor(() => expect(presas).toHaveLength(2));
+    presas[1].ok([MEDICAO]);
+    await waitFor(() => expect(screen.queryByText(/não foi recarregada/)).toBeNull());
+  });
+
   it("o aviso de página não recarregada fica quando o ato seguinte cai com a rede, ao lado do motivo dele", async () => {
     irPara("passo-4");
     responder();
