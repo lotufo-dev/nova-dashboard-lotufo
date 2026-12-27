@@ -17,15 +17,19 @@ const cx = (...partes: (string | false | null | undefined)[]) => partes.filter(B
  *  se desliga; ao destravar com o formulario ainda na tela (a recusa), ele volta a quem o tinha, para a pessoa corrigir de onde
  *  apertou Enter, a nao ser que ja' esteja em outro lugar. */
 export function Trava({ fechada, children }: { fechada: boolean; children: ReactNode }) {
-  const ref = useRef<HTMLFieldSetElement>(null);
-  const tinhaFoco = useRef<Element | null>(null);
-  // antes da pintura: e' nela que o navegador tira o foco do campo desligado
+  // quem tem o foco aqui dentro. O Chrome o tira do campo no instante em que o React o desliga, e o React nao ouve o que acontece
+  // enquanto ele mesmo mexe na pagina: este `blur` nao chega, e o do teclado e do mouse chega
+  const comFoco = useRef<HTMLElement | null>(null), devolver = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    const agora = document.activeElement;
-    if (fechada) tinhaFoco.current = ref.current?.contains(agora) ? agora : null;
-    else if (tinhaFoco.current instanceof HTMLElement && (!agora || agora === document.body)) tinhaFoco.current.focus();
+    if (fechada) { devolver.current = comFoco.current; comFoco.current = null; return; }
+    if (!document.activeElement || document.activeElement === document.body) devolver.current?.focus();
+    devolver.current = null;
   }, [fechada]);
-  return <fieldset ref={ref} className="k-form__trava" disabled={fechada}>{children}</fieldset>;
+  return (
+    <fieldset className="k-form__trava" disabled={fechada} onFocus={ev => { comFoco.current = ev.target; }} onBlur={() => { comFoco.current = null; }}>
+      {children}
+    </fieldset>
+  );
 }
 
 // --------------------------------------------------------------------------------------------------------------- campo
