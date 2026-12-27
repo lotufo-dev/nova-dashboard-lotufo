@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { api, ApiErro, semResposta } from "./api";
 import { AnexarNaHora, Baixar, FalhaAoBaixar, FichaDoEnvio, FilaDoEnvio, podeTerEntrado, useBaixar, useEnvioDeArquivo, useFilaDeEnvio,
-         type EnvioDeArquivo } from "./arquivosKit";
+         useSemPiscar, type EnvioDeArquivo } from "./arquivosKit";
 import { PODE_SAIR, ProgressoEnvio, saiuDepoisDaQueda, useAndamento } from "./AndamentoEnvio";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
 import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
@@ -21,6 +21,7 @@ import type { EmpresaDoc } from "./matriz";
 import type { Metade } from "./medicao";
 import { Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, MensagemCampo, Nota, Pares, Recusa, Rodape,
          Soltar, Tirar, type Par } from "./medicaoKit";
+import { useNaVista } from "./naVista";
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
 import RegistrarFora from "./RegistrarFora";
@@ -87,6 +88,10 @@ function assinaturaAnexos(anexos: { nome: string; tamanho: number }[]): string {
 }
 
 const ESPERE_A_CARTA = "Espere a carta que está subindo.";
+/** O e-mail sendo atualizado por outra acao, para o `useSemPiscar`. */
+const ATUALIZANDO = {};
+/** Depois de um anexo sair, o X do seguinte sobe para o lugar dele: ate' passar isto, o clique e' o que sobrou do primeiro. */
+const MS_SEM_TIRAR = 500;
 
 /** O e-mail aberto no editor: `inicial` e' o texto do servidor com que ele se montou (a `vez`), e `texto` e `anexos` dizem se o que
  *  o servidor manda agora e' outro. */
@@ -362,6 +367,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // a janela de confirmacao: o e-mail que ela mostra e a montagem de que ele veio
   const [confirmar, setConfirmar] = useState<(Mensagem & { vez?: number }) | null>(null);
   const [erroJanela, setErroJanela] = useState("");
+  // a janela se fecha com o e-mail saindo ("Pode sair desta página"): o andamento e a recusa seguem no passo
+  const janelaAberta = useRef(false), noCorpoDaJanela = useRef<HTMLDivElement>(null);
+  useEffect(() => { janelaAberta.current = confirmar !== null; });
   const [fora, setFora] = useState(false);
   const [oficio, setOficio] = useState("");
   const [tentouOficio, setTentouOficio] = useState(false);
@@ -482,6 +490,11 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // o fim vale para a reserva em que foi visto: outro envio (outra reserva) volta a mostrar o andamento
   const [acabouNa, setAcabouNa] = useState<string | null>(null);
   const enviando = fazendo === "enviar";
+  useNaVista(enviando || erroJanela, () => noCorpoDaJanela.current?.parentElement?.lastElementChild);
+  const saindo = enviando && !confirmar;
+  // o botao clicado ja' responde: o Enviar so' muda de cara no que demora
+  const atualizando = (ocupado || mudando) && !enviando;
+  const atualizandoAVista = useSemPiscar(atualizando ? ATUALIZANDO : null) !== null;
   // o e-mail se montou de novo com a confirmacao aberta (o Desfazer trouxe o anexo que o texto cita): ela mostra o de antes
   if (confirmar && noEditor && confirmar.vez !== noEditor.vez && !enviando) {
     setConfirmar(null);
@@ -551,7 +564,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       setConfirmar(null); recusar("enviar", x); await carregar(); return;
     }
     if (envioReservado(x)) { setConfirmar(null); recusar("enviar", x); return; }
-    setErroJanela(motivoDoEnvio(x));
+    if (janelaAberta.current) setErroJanela(motivoDoEnvio(x)); else setRecusa({ de: "enviar", motivo: motivoDoEnvio(x) });
     // a pagina le tudo de novo, para mostrar o que o servidor tem; ainda sem ele, fica como esta'
     if (semResposta(x)) void api(`/api/notas/envio/${protocolo}`).then(() => aoMudar(), () => {});
   }
@@ -636,7 +649,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
 
   // #1046: remover age no primeiro clique. O documento tem o Desfazer de 15 s, que o servidor honra; a resposta dele vem no
   // mesmo canto da mensagem, tambem para quem ja' foi a outra pagina. Para o link do OneDrive o servidor ainda nao desfaz
-  const tirar = (chave: string, nome: string, acao: Extract<AcaoAnexo, { id: number }>) => agir(`remover:${chave}`, async () => {
+  const semTirarAte = useRef(0);
+  const tirar = (chave: string, nome: string, acao: Extract<AcaoAnexo, { id: number }>) => Date.now() < semTirarAte.current ? undefined : agir(`remover:${chave}`, async () => {
     if (pid === null) return;
     const documento = acao.tipo === "extra";
     await api(`/api/protocolos/${pid}/${documento ? "pecas" : "links"}/${acao.id}/remover`, { method: "POST", body: "{}" });
@@ -644,6 +658,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     mostrar(documento ? { titulo: "Anexo removido.", texto: nome, prazoAbsoluto: prazoDoDesfazer(), desfazer: () => void trazerDeVolta(acao.id, nome) }
       : { titulo: "Link removido.", texto: nome });
     await carregar();
+    semTirarAte.current = Date.now() + MS_SEM_TIRAR;
   });
   const desfazer = useDesfazer();
   const trazerDeVolta = (id: number, nome: string) => mudar(async () => {
@@ -821,25 +836,25 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const cab = <CabecaBloco titulo="E-mail ao órgão" h="h3" sub={resumoDoEnvio(envio)} />;
 
   const btFora = podeRegistrar && (
-    <Botao tom="contorno" igual icone="lapis" disabled={ocupado || mudando} onClick={() => setFora(true)}>Registrar envio externo</Botao>
+    <Botao tom="contorno" igual icone="lapis" disabled={enviando || atualizandoAVista} onClick={() => { if (!atualizando) setFora(true); }}>Registrar envio externo</Botao>
   );
-  const btEnviar = (texto: string, enviar?: () => void, dica?: string) => {
-    if (dica) {
-      return <Dica texto={dica} alinhar="fim"><Botao tom="cheio" igual icone="correio" aria-disabled>{texto}</Botao></Dica>;
-    }
-    return <Botao tom="cheio" igual icone="correio" disabled={!enviar} ocupado={!!enviar && enviando} onClick={enviar}
-      aria-describedby={!enviar && pendencias.length > 0 ? `${base}-falta` : undefined}>{texto}</Botao>;
-  };
+  // sempre na Dica, com ou sem texto: parado ou nao, e' o mesmo botao, do mesmo tamanho
+  const btEnviar = (texto: string, enviar?: () => void, dica?: string) => (
+    <Dica texto={dica} alinhar="fim">
+      <Botao tom="cheio" igual icone="correio" aria-disabled={!!dica} disabled={!enviar && !dica} ocupado={!!enviar && enviando} onClick={enviar}
+        aria-describedby={!enviar && !dica && pendencias.length > 0 ? `${base}-falta` : undefined}>{texto}</Botao>
+    </Dica>
+  );
   const saiPara = <p className="k-form__nota">Confira a prévia acima. O envio é feito pela sua conta, depois da confirmação.</p>;
   const rodapeDoEmail = (enviar: () => void, descartar: ReactNode) => {
     if (bloqueado) return <Rodape lado={descartar}>{btFora}{btEnviar("Envio bloqueado")}</Rodape>;
     if (comCarta && !assinado) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Libera depois de anexar o assinado.")}</Rodape>;
-    if (andando) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviando…", undefined, "O e-mail está saindo")}</Rodape>;
+    if (andando || saindo) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviando…", undefined, "O e-mail está saindo")}</Rodape>;
     if (preso) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Há um envio retido")}</Rodape>;
     // a escolha das certidoes por confirmar: o e-mail ainda e' o da escolha gravada
     if (escolhaPendente) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Confirme ou desfaça a mudança das certidões")}</Rodape>;
     // enquanto outra acao muda o que o e-mail leva, ele nao sai; quem gira e' o botao dela
-    if ((ocupado || mudando) && !enviando) return <>{saiPara}<Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "O e-mail está sendo atualizado")}</Rodape></>;
+    if (atualizandoAVista) return <>{saiPara}<Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "O e-mail está sendo atualizado")}</Rodape></>;
     // issue #956: com o que falta ou a certidao vencida, o botao segue; a janela de confirmacao lista os dois
     return <>{saiPara}<Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", enviar)}</Rodape></>;
   };
@@ -1083,7 +1098,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       )}
       {/* o envio retido que a leitura ja' traz (envio_reservado_em) tem o aviso e o "Liberar" da pagina; aqui, so' a
           recusa por reserva (409), junto da acao que a levou (`recusaDe`) */}
-      {andando && (
+      {(andando || saindo) && (
         <Aviso tom="info" papel="status" titulo="E-mail ao órgão saindo">
           <ProgressoEnvio andamento={andamento ?? envio.envio_andamento ?? null} />
         </Aviso>
@@ -1152,12 +1167,12 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       {corpo}
       {confirmar && (
         <Janela titulo="Enviar a nota ao órgão?" simbolo="enviar" texto={`${envio.descricao} · pela sua conta (${remetente ?? "conta Microsoft"})`}
-          aoFechar={() => { if (!enviando) setConfirmar(null); }}
+          aoFechar={() => setConfirmar(null)}
           pe={<>
             {!enviando && <Botao tom="contorno" onClick={() => setConfirmar(null)}>Voltar para o e-mail</Botao>}
-            <Botao tom="cheio" icone="correio" ocupado={enviando} disabled={mudando} gerundio="Enviando…" onClick={() => void enviarConfirmado()}>Enviar a nota</Botao>
+            <Botao tom="cheio" icone="correio" ocupado={enviando} disabled={atualizando} gerundio="Enviando…" onClick={() => void enviarConfirmado()}>Enviar a nota</Botao>
           </>}>
-          <div className="medicao-quebra">
+          <div className="medicao-quebra" ref={noCorpoDaJanela}>
             <Pares dois={false} itens={[
               ["Para", confirmar.para.join(", ")],
               ...(confirmar.copia.length > 0 ? [["Com cópia para", confirmar.copia.join(", ")] as [string, string]] : []),

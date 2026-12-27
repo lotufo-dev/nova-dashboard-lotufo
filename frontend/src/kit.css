@@ -623,13 +623,14 @@
    --rodape: A FILEIRA DE BOTÕES DO FIM, a única do kit: rodapé de formulário (.k-form__acoes), de janela (.k-janela__pe), de
    gaveta (.k-gaveta__pe) e de cartão de seção. À direita; abaixo de 640 px em coluna, na largura toda, com o principal (o
    último no código) em cima. .k-botao-lista__lado: o que fica à esquerda (um link, "Excluir rascunho", a nota); vem primeiro no
-   código e no celular desce para o fim. A zona do rodapé (recuo, fio) é da peça; a fileira é esta. */
+   código e no celular desce para o fim. A zona do rodapé (recuo, fio) é da peça; a fileira é esta. O botão dentro de uma .k-dica
+   (parado, com o porquê) ocupa a mesma largura dos outros. */
 .k-botao-lista { display: flex; flex-wrap: wrap; align-items: center; gap: var(--k-espaco-3); min-width: 0; }
 .k-botao-lista--fim, .k-botao-lista--rodape { justify-content: flex-end; }
 .k-botao-lista__lado { margin-right: auto; min-width: 0; }
 @media (max-width: 639px) {
   .k-botao-lista--rodape { flex-direction: column-reverse; align-items: stretch; }
-  .k-botao-lista--rodape > .k-botao { display: flex; width: 100%; }
+  .k-botao-lista--rodape > .k-botao, .k-botao-lista--rodape > .k-dica, .k-botao-lista--rodape > .k-dica > .k-botao { display: flex; width: 100%; }
   .k-botao-lista--rodape > .k-botao-lista__lado { margin-right: 0; text-align: center; }
 }
 

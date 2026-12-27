@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
+import { PODE_SAIR } from "./AndamentoEnvio";
 import { demorar, sairDaVista } from "./arquivosTeste";
 import { motivoDoEnvio } from "./emailAoOrgao";
 import EnvioNotaTa from "./EnvioNotaTa";
@@ -213,6 +214,7 @@ describe("Envio da nota no kit", () => {
     expect(lidos()).toBe(antes + 1);
     expect([caixa(/CND Federal/).checked, caixa(/CND Estadual/).checked]).toEqual([true, true]);
     expect(screen.queryByText(/Salvando…/)).toBeNull();
+    await sairDaVista();
     expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-disabled")).toBeNull();
   });
 
@@ -531,6 +533,44 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
     expect(await within(confirmacao()).findByText(/O Outlook não respondeu/)).toBeTruthy();
     expect(aoMudar).not.toHaveBeenCalled();
+  });
+
+  // o corpo da janela rola: com muitos anexos, o andamento e o motivo nasciam abaixo do que se ve, e parecia que nada acontecia
+  it("a janela traz à vista o andamento e, na recusa, o motivo", async () => {
+    const aVista = vi.fn();
+    Element.prototype.scrollIntoView = aVista;
+    let recusar!: (e: unknown) => void;
+    responder(det({ pendencias: [], envio: PRONTO }), c => (c === "/api/notas/envio/7/enviar" ? new Promise((_ok, erro) => { recusar = erro; }) : undefined));
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+    aVista.mockClear();
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    const trazidos = () => aVista.mock.instances.map(el => (el as unknown as Element).textContent);
+    expect(trazidos()).toEqual([PODE_SAIR]);
+    await act(async () => recusar(new ApiErro(502, "O Outlook não respondeu")));
+    expect(trazidos()).toEqual([PODE_SAIR, "O Outlook não respondeu"]);
+  });
+
+  // ela diz "Pode sair desta página", e o X e o Esc nao faziam nada; insistindo no Esc, sumia com o motivo da recusa
+  it("a janela se fecha no meio do envio: o andamento fica no passo, sem oferecer outro envio, e a recusa aparece junto do botão", async () => {
+    let recusar!: (e: unknown) => void;
+    responder(det({ pendencias: [], envio: PRONTO }), c => (c === "/api/notas/envio/7/enviar" ? new Promise((_ok, erro) => { recusar = erro; }) : undefined));
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Fechar" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("E-mail ao órgão saindo")).toBeTruthy();
+    expect(screen.getByRole("progressbar", { name: "Andamento do envio" })).toBeTruthy();
+    const enviando = screen.getByRole("button", { name: "Enviando…" });
+    expect(enviando.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(enviando);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => recusar(new ApiErro(502, "O Outlook não respondeu")));
+    expect(screen.getByRole("alert").textContent).toBe("O Outlook não respondeu");
+    expect(screen.getByRole("alert").parentElement!.contains(screen.getByRole("button", { name: "Enviar a nota" }))).toBe(true);
+    expect(screen.queryByText("E-mail ao órgão saindo")).toBeNull();
+    expect(enviados()).toHaveLength(1);
   });
 
   // o servidor nao para o envio porque a conexao caiu: a nota saia, a janela mandava conferir os Enviados e o passo sumia
@@ -1638,6 +1678,65 @@ describe("Envio da nota no kit", () => {
     expect(pedidos).toHaveLength(1);
   });
 
+  it("a ação rápida não pisca o Enviar a nota nem muda a largura dele; a que demora o deixa parado, com o porquê", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const respostas: (() => void)[] = [];
+      responder(null, caminho => (caminho === "/api/notas/envio/7" ? COM_DOCUMENTO(true)
+        : caminho.endsWith("/links") ? new Promise(ok => { respostas.push(() => ok({})); }) : undefined));
+      montar({ envios: [PRONTO] });
+      const enviar = await screen.findByRole("button", { name: "Enviar a nota" }), fora = screen.getByRole("button", { name: "Registrar envio externo" }) as HTMLButtonElement;
+      fireEvent.click(screen.getByText("Anexar documento ou link do OneDrive"));
+      const adicionar = () => {
+        fireEvent.change(screen.getByLabelText("Nome do arquivo"), { target: { value: "Diário" } });
+        fireEvent.change(screen.getByLabelText("Link do OneDrive"), { target: { value: "https://exemplo.com.br/f" } });
+        fireEvent.click(screen.getByRole("button", { name: "Adicionar link" }));
+      };
+      const parado = () => [enviar.isConnected, enviar.getAttribute("aria-disabled"), fora.disabled];
+      adicionar();
+      await act(() => vi.advanceTimersByTimeAsync(250));
+      expect(parado()).toEqual([true, null, false]);
+      // clicado nesse meio tempo, a janela abre e espera o e-mail ficar pronto
+      fireEvent.click(enviar);
+      expect((within(confirmacao()).getByRole("button", { name: "Enviar a nota" }) as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => respostas[0]());
+      await waitFor(() => expect((within(confirmacao()).getByRole("button", { name: "Enviar a nota" }) as HTMLButtonElement).disabled).toBe(false));
+      expect(parado()).toEqual([true, null, false]);
+      fireEvent.click(within(confirmacao()).getByRole("button", { name: "Voltar para o e-mail" }));
+      adicionar();
+      await act(() => vi.advanceTimersByTimeAsync(350));
+      expect(parado()).toEqual([true, "true", true]);          // o mesmo botao, no mesmo lugar
+      expect(screen.getByText("O e-mail está sendo atualizado")).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
+  // o segundo clique caia no X do anexo que subiu para o lugar do removido
+  it("logo depois de remover um anexo, o X do seguinte ainda não age", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const nomes = new Map([[3, "fotos.pdf"], [4, "ART.pdf"]]);
+      responder(null, caminho => {
+        if (caminho === "/api/notas/envio/7") {
+          const extras = [...nomes].map(([id, nome]) => ({ id, nome, tamanho: 9 }));
+          return det({ pendencias: [], envio: PRONTO, extras, previa: { ...det().previa, anexos: [...det().previa.anexos, ...extras.map(x => ({ ...x, origem: "anexo" }))] } });
+        }
+        const id = /pecas\/(\d+)\/remover$/.exec(caminho);
+        if (id) nomes.delete(Number(id[1]));
+        return id ? {} : undefined;
+      });
+      montar({ envios: [PRONTO] });
+      const removidos = () => api.mock.calls.filter(c => String(c[0]).endsWith("/remover")).map(c => c[0]);
+      const primeiro = await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" });
+      await act(async () => { fireEvent.click(primeiro); });
+      const seguinte = screen.getByRole("button", { name: "Remover ART.pdf do e-mail" });
+      fireEvent.click(seguinte);
+      expect(removidos()).toEqual(["/api/protocolos/7/pecas/3/remover"]);
+      await act(() => vi.advanceTimersByTimeAsync(600));
+      await act(async () => { fireEvent.click(seguinte); });
+      expect(removidos()).toEqual(["/api/protocolos/7/pecas/3/remover", "/api/protocolos/7/pecas/4/remover"]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("enquanto outra ação muda o e-mail, Enviar a nota fica parado e diz por quê, sem girar", async () => {
     let responde: (v: unknown) => void = () => {};
     const outra = { ...ENVIO, chave: "c1:m12", medicao_ids: [12], descricao: "11ª medição", notas: [{ numero: "2302", natureza: "execucao", valor_centavos: 51230000 }] };
@@ -1646,6 +1745,7 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Juntar 11ª medição neste e-mail" }));
     expect(screen.getByRole("button", { name: "Juntando 11ª medição neste e-mail" }).getAttribute("aria-busy")).toBe("true");
     const enviar = screen.getByRole("button", { name: "Enviar a nota" });
+    await demorar();
     expect([enviar.getAttribute("aria-busy"), enviar.getAttribute("aria-disabled")]).toEqual([null, "true"]);
     expect(screen.getByText("O e-mail está sendo atualizado")).toBeTruthy();
     fireEvent.click(enviar);

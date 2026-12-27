@@ -301,16 +301,17 @@ export type PosicaoDica = "baixo" | "direita" | "esquerda";
 
 /** A dica do kit (.k-dica): o texto curto que completa o gatilho, com o mouse ou o foco; Esc esconde ate' o mouse sair
  *  ou o foco ir embora. O gatilho (o filho) ganha .k-dica__gatilho e aria-describedby; o texto e' role="tooltip". Sem
- *  botao nem link dentro do texto (isso e' balao). */
+ *  botao nem link dentro do texto (isso e' balao). Sem `texto`, so' o gatilho, no mesmo lugar: a dica que vai e vem nao monta de
+ *  novo o botao. */
 export function Dica({ texto, posicao, alinhar, className, children }: {
-  texto: ReactNode; posicao?: PosicaoDica; alinhar?: "inicio" | "fim"; className?: string;
+  texto?: ReactNode; posicao?: PosicaoDica; alinhar?: "inicio" | "fim"; className?: string;
   children: ReactElement<{ className?: string; "aria-describedby"?: string }>;
 }) {
   const id = useId();
   const [escondida, setEscondida] = useState(false);
   const gatilho = cloneElement(children, {
     className: cx(children.props.className, "k-dica__gatilho"),
-    "aria-describedby": cx(children.props["aria-describedby"], `${id}-dica`),
+    "aria-describedby": cx(children.props["aria-describedby"], !!texto && `${id}-dica`) || undefined,
   });
   return (
     <span className={cx("k-dica", posicao && `k-dica--${posicao}`, alinhar && `k-dica--${alinhar}`, className)}
@@ -320,7 +321,7 @@ export function Dica({ texto, posicao, alinhar, className, children }: {
       onMouseLeave={() => setEscondida(false)}
       onBlur={ev => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setEscondida(false); }}>
       {gatilho}
-      <span className="k-dica__texto" role="tooltip" id={`${id}-dica`}>{texto}</span>
+      {texto && <span className="k-dica__texto" role="tooltip" id={`${id}-dica`}>{texto}</span>}
     </span>
   );
 }
