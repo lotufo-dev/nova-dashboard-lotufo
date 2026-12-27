@@ -171,6 +171,17 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     expect(texto(within(reajuste).getAllByRole("cell")[7])).toBe("");
   });
 
+  it("a obra que não envia a nota ao órgão aguarda o pagamento na etapa Nota, sem cor nos dias", async () => {
+    const dados = mes("2026-10");
+    dados.grupos[0].linhas.push(linha(33, "Escola Beta", "SES-MT", "nota", { passo: { numero: 6, nome: "Pagamento" }, com_quem: "orgao",
+      parada: { dias_uteis: 27, desde: "2026-10-22", tom: "neutro" }, etapas: { nota: { situacao: "atual", data: "2026-10-22" } } }));
+    api.mockResolvedValueOnce(dados);
+    const tr = linhaDa(await abrir(), "33ª medição");
+    expect(texto(tr.querySelector("td.k-tabela__acao"))).toBe("Aguardando pagamento");
+    expect(texto(tr.querySelector("td.med-vez"))).toBe("27 dias úteisPagamento · desde 22/10");
+    expect(tr.querySelector("td.med-vez .k-parada")!.className.trim()).toBe("k-parada");
+  });
+
   it("o ato da vez: a não iniciada leva à Nova medição na competência; o órgão mostra o SIGA; quem consulta lê \"Próximo:\"", async () => {
     const tabela = await abrir();
     const alfa = linhasDa(tabela).find(tr => tr.querySelector(".k-tabela__titulo")?.textContent === "Sede Alfa")!;

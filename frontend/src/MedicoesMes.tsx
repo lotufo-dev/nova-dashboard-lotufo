@@ -93,6 +93,8 @@ function AtoDoMes({ l, opera, competencia, hoje, ir, trocando }: { l: LinhaDoMes
     const texto = n === null || n === undefined ? "" : n <= 0 ? "em aberto desde hoje" : `em aberto há ${n} ${n === 1 ? "dia" : "dias"}`;
     return <div className="med-siga"><Espera>Aguardando pagamento</Espera>{texto && <span className="k-parada__apoio">{texto}</span>}</div>;
   }
+  // a obra sem o passo "Envio da nota" espera o pagamento na etapa Nota; os dias uteis ja' estao na celula da vez
+  if (l.com_quem === "orgao" && l.passo?.numero === 6) return <Espera>Aguardando pagamento</Espera>;
   if (l.com_quem === "orgao") return <SigaBloco siga={l.siga} hoje={hoje} ir={ir} quebra />;
   if (l.com_quem === "faturamento") {
     if (l.acao === "anexar_nota" && opera && l.medicao_id !== null) {

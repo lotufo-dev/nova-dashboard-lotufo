@@ -50,6 +50,24 @@ def test_protocolado_conta_dias_corridos_do_primeiro_protocolo_sem_prazo_do_orga
     assert "atrasado" not in str(g) and "alem_do_prazo" not in str(g)
 
 
+def test_obra_que_nao_envia_a_nota_espera_o_pagamento_sem_tom_de_critico(conn, cenario):
+    """docs/adr/0023: no Pagamento, nunca critico. A obra sem o passo "Envio da nota" continua na etapa Nota, mas a vez e' do
+    orgao, como na pagina da medicao. Onde a nota ainda depende do nosso envio, o vermelho continua."""
+    ids = cenario
+    conn.execute("UPDATE medicoes SET nota_emitida_em='2026-10-13' WHERE id IN (?, ?)", (ids["p1"], ids["b12"]))
+    conn.commit()
+    linhas = _linhas(medicoes_mes.mes(conn, HOJE))
+    p, b = linhas[ids["p1"]], linhas[ids["b12"]]
+    unica = fila_medicoes.paradas(conn, HOJE)[ids["p1"]]
+    assert (unica["situacao"], unica["dias_uteis"] >= fila_medicoes.DIAS_RUIM_NA_LISTA) == ("andamento", True)
+    assert (p["etapa"], p["passo"], p["com_quem"], p["acao"]) == ("nota", {"numero": 6, "nome": "Pagamento"}, "orgao", None)
+    assert (p["parada"]["dias_uteis"], p["parada"]["desde"], p["parada"]["tom"]) == (unica["dias_uteis"], "2026-10-13", "neutro")
+    assert (b["etapa"], b["com_quem"], b["parada"]["tom"]) == ("nota", "lotufo", "ruim")
+    celula = {o["contrato_id"]: o["celulas"][-1] for g in medicoes_mes.doze_meses(conn, HOJE)["grupos"] for o in g["obras"]}
+    assert (celula[ids["p"]]["etapa"], celula[ids["p"]]["passo"], celula[ids["p"]]["situacao"]) == ("nota", "Pagamento", "andamento")
+    assert celula[ids["b"]]["situacao"] == "critico"
+
+
 def test_protocolado_de_novo_em_outro_dia_leva_so_o_numero_da_revisao(conn, cenario):
     """A tela escreve "Rev. N": o Mes manda o numero das reapresentacoes, e nao o conjunto com as datas (que a tela
     nao desenha e derrubava a pagina inteira). O "desde" segue o do primeiro protocolo (#914)."""
@@ -302,7 +320,7 @@ def test_doze_meses_sem_atraso_com_o_inicio_do_contrato(conn, cenario):
 def test_situacao_da_celula_segue_o_criterio_10_20():
     ctx = object.__new__(medicoes_mes._Contexto)
     def celula(etapa, dias):
-        return ctx.situacao({"etapa": etapa, "parada": {"dias_uteis": dias}})
+        return ctx.situacao({"etapa": etapa, "parada": {"dias_uteis": dias, "tom": fila_medicoes.tom_na_lista(dias)}})
     assert [celula("boletim", d) for d in (None, 0, 9, 10, 19, 20)] == [
         "andamento", "andamento", "andamento", "breve", "breve", "critico"]
     assert celula("protocolado", 80) == "andamento" and celula("recebido", 80) == "recebida"
