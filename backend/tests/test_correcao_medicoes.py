@@ -321,6 +321,22 @@ def test_o_pdf_ja_digitado_nao_volta_a_pedir_numero_data_e_valor(cenario, _texto
     assert _vao(c, m5) == [] and _pedem_os_dados(c, m5) == ([], [])
 
 
+def test_o_pagamento_da_nota_movida_nao_usa_a_conferencia_da_medicao_de_onde_ela_saiu(cenario, _texto):  # noqa: F811
+    """A nota da 6a foi solta na 5a, onde divergia do espelho, e a correcao a moveu. O passo Pagamento da 6a dizia que o a receber
+    vinha de nota divergente: a conferencia gravada e' a da medicao em que o PDF esta'."""
+    c, _, uid = cenario
+    usuario, [(m5, s5), (m6, s6)] = _duas_medicoes_com_espelho(c, uid, "Obra Própria")
+    _digitar(c, usuario, m5, _texto, 3106, s5["valor"], "NFS 3106.pdf")
+    nid = _digitar(c, usuario, m5, _texto, 3200, s6["valor"], "NFS 3200.pdf")["nota_id"]
+    assert notas.divergente(json.loads(c.execute("SELECT conferencia FROM notas_fiscais WHERE id=?", (nid,)).fetchone()[0]))
+    _rodar(c, uid, [{"operacao": "desligar_nf", "medicao_id": m5, "nf": 3200, "fonte": "NF da 6ª medição"},
+                    {"operacao": "ligar_nf", "medicao_id": m6, "nfs": [3200], "parcial": True, "forcar_centro": True, "fonte": "NF da 6ª medição"}])
+    c.execute("INSERT INTO baixas (coligada, idlan, nota_id, valor_original_centavos, valor_baixado_centavos, status_lan) "
+              "VALUES (1, 900, ?, 100003, 0, 0)", (nid,)); c.commit()
+    p = sincronizacao_rm.pagamento_cota(c, m6)
+    assert (p["falta_centavos"], p["falta_divergente_centavos"]) == (100_003, 0)
+
+
 def test_ligar_nf_confere_centro_cobertura_e_fecha_pelo_rm(cenario):
     c, cid, uid = cenario
     mid = _medicao(c, cid, 1, valor=200_001)

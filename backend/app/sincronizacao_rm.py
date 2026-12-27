@@ -671,7 +671,9 @@ def pagamento_cota(conn, medicao_id: int) -> dict | None:
             if e["nota_id"] is None:
                 faltam += 1
                 continue
-            conf = conn.execute("SELECT conferencia FROM notas_fiscais WHERE id=?", (e["nota_id"],)).fetchone()
+            # a conferencia gravada e' a da medicao em que o PDF esta' (`notas._alocadas`)
+            conf = conn.execute("SELECT n.conferencia FROM notas_fiscais n LEFT JOIN medicao_documentos d ON d.id=n.documento_id "
+                                "WHERE n.id=? AND (d.id IS NULL OR d.medicao_id=?)", (e["nota_id"], mid)).fetchone()
             diverge = _notas.divergente(json.loads((conf["conferencia"] if conf else None) or "[]"))
             rec, devido, _ = _recebido_da_nota(conn, e["nota_id"])
             alguma_baixa = alguma_baixa or rec > 0
