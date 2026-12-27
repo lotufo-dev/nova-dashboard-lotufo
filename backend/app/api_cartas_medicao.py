@@ -24,7 +24,7 @@ class CartaIn(BaseModel):
     destinatario: list[str] = Field(min_length=1, max_length=cartas_medicao.TETO_LINHAS)
     ac: list[str] = Field(default_factory=list, max_length=cartas_medicao.TETO_LINHAS)
     ac_sugerido: list[str] | None = Field(default=None, max_length=cartas_medicao.TETO_LINHAS)   # o de quando a janela abriu
-    referencia: str = Linha
+    referencia: str = Field(min_length=1, max_length=cartas_medicao.TETO_REFERENCIA)
     assunto: str = Linha
     vocativo: str = Linha
     corpo: str = Field(min_length=1, max_length=cartas_medicao.TETO_CORPO)

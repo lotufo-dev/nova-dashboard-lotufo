@@ -220,6 +220,52 @@ describe("Cartas da medição (#953)", () => {
     expect(baixarArquivoJson.mock.calls.map(c => JSON.parse(c[1]).corpo)).toEqual(["Encaminhamos a 13ª medição.", "Texto curto."]);
   });
 
+  it("Montar PDF: o texto colado não se corta; o campo diz quantas letras tem e quantas cabem, e segura a montagem e a prévia", async () => {
+    api.mockResolvedValue({ numero_oficio: "CT-404-LT-2026", na_carta: "CT/404/LT/2026", usos: [] });
+    montar();
+    fireEvent.click(screen.getByRole("button", { name: "Montar de novo" }));
+    const janela = within(screen.getByRole("dialog"));
+    for (const [nome, cabem, colado] of [[/Referência/, "1.000", 1200], [/Assunto/, "300", 460], [/Vocativo/, "300", 301]] as const) {
+      const campo = janela.getByLabelText(nome) as HTMLInputElement;
+      const antes = campo.value;
+      expect(campo.maxLength).toBe(-1);                       // com teto, o navegador cortaria calado o que se cola
+      fireEvent.change(campo, { target: { value: "x".repeat(colado) } });
+      const frase = `${colado.toLocaleString("pt-BR")} letras; cabem ${cabem}.`;
+      expect(janela.getByText(frase)).toBeTruthy();
+      expect(campo.getAttribute("aria-invalid")).toBe("true");
+      fireEvent.click(janela.getByRole("button", { name: "Montar PDF" }));
+      expect(document.activeElement).toBe(campo);
+      fireEvent.click(janela.getByRole("button", { name: "Baixar prévia" }));
+      fireEvent.change(campo, { target: { value: antes } });
+      expect(janela.queryByText(frase)).toBeNull();
+    }
+    expect(api.mock.calls.some(([u]) => String(u).endsWith("/montar"))).toBe(false);
+    expect(baixarArquivoJson).not.toHaveBeenCalled();
+  });
+
+  it("Montar PDF: o que falta aparece no próprio campo, com o cursor nele", async () => {
+    api.mockResolvedValue({ numero_oficio: "CT-404-LT-2026", na_carta: "CT/404/LT/2026", usos: [] });
+    montar();
+    fireEvent.click(screen.getByRole("button", { name: "Montar de novo" }));
+    const janela = within(screen.getByRole("dialog"));
+    for (const [nome, frase] of [[/Destinatário/, "Informe o destinatário."], [/Referência/, "Informe a referência."], [/Assunto/, "Informe o assunto."],
+      [/Vocativo/, "Informe o vocativo."], [/Texto/, "Escreva o texto da carta."]] as const) {
+      const campo = janela.getByLabelText(nome) as HTMLInputElement;
+      const antes = campo.value;
+      fireEvent.change(campo, { target: { value: "  " } });
+      fireEvent.click(janela.getByRole("button", { name: "Montar PDF" }));
+      expect(janela.getByText(frase)).toBeTruthy();
+      expect(document.activeElement).toBe(campo);
+      fireEvent.change(campo, { target: { value: antes } });
+      expect(janela.queryByText(frase)).toBeNull();
+    }
+    fireEvent.change(janela.getByLabelText(/Destinatário/), { target: { value: `À Secretaria\n${"x".repeat(301)}` } });
+    expect(janela.getByText("Linha com 301 letras; cabem 300.")).toBeTruthy();
+    fireEvent.change(janela.getByLabelText(/Destinatário/), { target: { value: Array.from({ length: 13 }, (_, i) => `linha ${i}`).join("\n") } });
+    expect(janela.getByText("13 linhas; cabem 12.")).toBeTruthy();
+    expect(api.mock.calls.some(([u]) => String(u).endsWith("/montar"))).toBe(false);
+  });
+
   it("Montar PDF: “Montando…” enquanto grava, sem fechar a janela no meio; a recusa a solta", async () => {
     let recusar!: (e: Error) => void;
     api.mockImplementation(async (url: string) => url.endsWith("/montar") ? new Promise((_, erro) => { recusar = erro; })

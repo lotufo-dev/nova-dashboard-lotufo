@@ -54,6 +54,7 @@ COM_CARTA = ("execucao", "projeto")      # as medicoes que tem planilha/carta pr
 SEM_TEXTO = "Texto da carta não cadastrado para esta obra"
 TETO_LINHAS = 12            # destinatario e "A/C": blocos curtos no alto da carta
 TETO_LINHA = 300
+TETO_REFERENCIA = 1000      # a referencia sugerida traz o objeto do contrato por extenso, que o cadastro nao limita
 TETO_CORPO = 20000
 
 
@@ -749,7 +750,7 @@ def _desatualizada(conn, m: dict, c: dict, v: dict, a: dict) -> bool:
     return a["planilha_id"] != v["id"] or a["base_sha256"] != _base(v["id"], _partes_da_carta(conn, m, c, a["papel"], v, a)[0])
 
 
-TETO_TEXTO = {"referencia": TETO_LINHA, "assunto": TETO_LINHA, "vocativo": TETO_LINHA, "corpo": TETO_CORPO}
+TETO_TEXTO = {"referencia": TETO_REFERENCIA, "assunto": TETO_LINHA, "vocativo": TETO_LINHA, "corpo": TETO_CORPO}
 
 
 def _texto_conferido(dados: dict) -> dict:

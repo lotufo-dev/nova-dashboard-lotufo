@@ -277,3 +277,18 @@ def test_projeto_com_execucao_de_mesmo_numero_nao_leva_o_reajuste(api):
     assert [c["papel"] for c in cl.get(f"/api/medicoes/{execucao}/cartas").json()["cartas"]] == ["medicao", "reajuste"]
     r = cl.get(f"/api/medicoes/{projeto}/cartas").json()
     assert not r["com_reajuste"] and [c["papel"] for c in r["cartas"]] == ["medicao"]
+
+
+def test_objeto_longo_no_contrato_nao_recusa_a_referencia_que_o_sistema_sugere(api):
+    """A Referencia vem pronta com o objeto do contrato inteiro: acima de 300 letras, a carta recusava o proprio texto."""
+    cl, aplicar = api
+    objeto = " ".join(["Execução das obras de exemplo do trecho"] * 15)            # perto de 600 letras
+    mid = _medicao(cl, aplicar(carta_medicao=_carta(), objeto_carta=objeto))
+    (carta,) = cl.get(f"/api/medicoes/{mid}/cartas").json()["cartas"]
+    assert len(carta["referencia"]) > 600 and objeto in carta["referencia"]
+    r = cl.post(f"/api/medicoes/{mid}/cartas/medicao/previa", json=_corpo_da_previa(carta))
+    assert r.status_code == 200, r.text
+    texto = " ".join(" ".join(assinatura.textos(r.content)).split())
+    assert objeto in texto
+    r = cl.post(f"/api/medicoes/{mid}/cartas/medicao/previa", json=_corpo_da_previa(carta, referencia="x" * 1001))
+    assert r.status_code == 422
