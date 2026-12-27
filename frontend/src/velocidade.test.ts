@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ir, substituir } from "./rota";
-import { conferir, contarPedido, depoisDaTela, FOLGA_MS, LIMITE_MS, medirAbertura, type Medida, nomeDaTela, pedidoAcabou, pedidoComecou, semContar, SILENCIO_MS,
-  TETO_DA_MOLDURA_MS, zerarPedidos } from "./velocidade";
+import { conferir, contarPedido, depoisDaTela, FOLGA_MS, LIMITE_MS, medirAbertura, type Medida, nomeDaTela, pedidoAcabou, pedidoComecou, quandoSossegar, semContar,
+  SILENCIO_MS, TETO_DA_MOLDURA_MS, zerarPedidos } from "./velocidade";
 
 describe("tempo de abertura da tela medido no navegador (#1044)", () => {
   beforeEach(() => {
@@ -186,5 +186,45 @@ describe("a moldura por último: sino, conta de e-mail, janela do dia e resposta
     depoisDaTela(depois);
     vi.advanceTimersByTime(FOLGA_MS * 2);
     expect(depois).not.toHaveBeenCalled();
+  });
+});
+
+describe("quandoSossegar: a vez do que só completa a tela", () => {
+  beforeEach(() => { zerarPedidos(); vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+  afterEach(() => vi.useRealTimers());
+
+  it("espera os pedidos no ar, inclusive o que os efeitos do desenho ainda vão fazer, e chama uma vez só", () => {
+    const fn = vi.fn();
+    quandoSossegar(fn, 500);
+    expect(fn).not.toHaveBeenCalled();                  // nada no ar ainda, mas o desenho nem acabou de pedir
+    pedidoComecou(); pedidoComecou();
+    vi.advanceTimersByTime(200);
+    pedidoAcabou();
+    expect(fn).not.toHaveBeenCalled();
+    pedidoAcabou(); pedidoComecou();                    // a leitura que vem logo depois da outra
+    vi.advanceTimersByTime(100);
+    expect(fn).not.toHaveBeenCalled();
+    pedidoAcabou();
+    vi.advanceTimersByTime(0);
+    expect(fn).toHaveBeenCalledTimes(1);
+    pedidoComecou(); pedidoAcabou();
+    vi.advanceTimersByTime(1000);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("sem pedido nenhum, a vez vem em seguida; com pedido que não volta, no teto; cancelada, nunca", () => {
+    const seguida = vi.fn(), teto = vi.fn(), cancelada = vi.fn();
+    quandoSossegar(seguida, 500);
+    vi.advanceTimersByTime(0);
+    expect(seguida).toHaveBeenCalledTimes(1);
+    pedidoComecou();
+    quandoSossegar(teto, 500);
+    quandoSossegar(cancelada, 500)();
+    vi.advanceTimersByTime(499);
+    expect(teto).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(teto).toHaveBeenCalledTimes(1);
+    pedidoAcabou();
+    expect(cancelada).not.toHaveBeenCalled();
   });
 });

@@ -313,25 +313,27 @@ function NumeroOrgao({ p, podeEditar, aoMudar }: { p: ProtocoloDet; podeEditar: 
 }
 
 /** Leitura dos protocolos da obra (etapas da familia, pecas do orgao, medicoes elegiveis e protocolos), a
- *  mesma para a obra e para a pagina de uma medicao, com guarda de geracao: resposta de outra obra nao
- *  escreve no estado. */
-export function useProtocolos(contratoId: number, versao = 0) {
+ *  mesma para a obra e para a pagina de uma medicao. So' a leitura mais nova vale: a resposta de outra obra, ou a
+ *  de antes de um ato, nao escreve no estado. `da`: a pagina de uma medicao pede so' os dela, e so' depois de se
+ *  desenhar (`pronta`), para nao disputar o servidor com o que o desenho espera. */
+export function useProtocolos(contratoId: number, versao = 0, da?: { medicaoId: number; pronta: boolean }) {
   const [dados, setDados] = useState<Lista | null>(null);
   const [erro, setErro] = useState("");
-  const geracao = useRef(0);
+  const leitura = useRef(0);
+  const caminho = `/api/contratos/${contratoId}/protocolos${da ? `?medicao=${da.medicaoId}` : ""}`;
+  const pronta = da?.pronta ?? true;
   const carregar = useCallback(async () => {
-    const g = geracao.current;
+    const minha = ++leitura.current;
     try {
-      const d = await api<Lista>(`/api/contratos/${contratoId}/protocolos`);
-      if (g === geracao.current) { setDados(d); setErro(""); }
-    } catch (e) { if (g === geracao.current) setErro(mensagem(e)); }
-  }, [contratoId]);
+      const d = await api<Lista>(caminho);
+      if (minha === leitura.current) { setDados(d); setErro(""); }
+    } catch (e) { if (minha === leitura.current) setErro(mensagem(e)); }
+  }, [caminho]);
   useEffect(() => {
-    geracao.current += 1;
     setDados(null); setErro("");
-    void carregar();
-    return () => { geracao.current += 1; };
-  }, [carregar]);
+    if (pronta) void carregar();
+    return () => { leitura.current += 1; };
+  }, [carregar, pronta]);
   // `versao` subiu: outro cartao da pagina mudou o que esta leitura mostra. Le de novo sem zerar `dados`
   // (zerar fecharia o formulario aberto); trocar de obra ja' le pelo efeito acima.
   const versaoLida = useRef(versao);

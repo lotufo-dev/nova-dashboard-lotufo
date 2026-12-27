@@ -37,7 +37,7 @@ function responder(travarReleitura = false) {
       if (travarReleitura && estado === "planilha_enviada" && ++leituras > 1) return new Promise(() => {});
       return det();
     }
-    if (url === "/api/contratos/1/protocolos") return { familia: "ses", etapas: [], pecas: [], medicoes: [], protocolos: [] };
+    if (url === "/api/contratos/1/protocolos?medicao=5") return { familia: "ses", etapas: [], pecas: [], medicoes: [], protocolos: [] };
     if (url === "/api/notas/a-enviar") return { envios: [], contadores: {} };
     return {};
   });
@@ -67,6 +67,15 @@ describe("Página da medição: conferência da revisão pendente (passo real)",
     await waitFor(() => expect(abaEspelhos().getAttribute("aria-disabled")).toBeNull());
     fireEvent.click(abaEspelhos());
     expect(container.querySelector("[data-espelho]")).not.toBeNull();
+  });
+
+  it("o passo Planilha e carta usa o detalhe que a página já pediu: uma leitura só na abertura", async () => {
+    window.history.replaceState(null, "", "/obras/1/medicoes/5");
+    responder();
+    render(<MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={null} />);
+    await screen.findByRole("region", { name: "Registrar envio externo" });
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/siga?obra=1")).toBe(true));
+    expect(api.mock.calls.filter(c => c[0] === "/api/medicoes/5")).toHaveLength(1);
   });
 
   it("gerada -> enviada: enquanto a planilha/carta é relida, a aba Espelhos fica fechada", async () => {

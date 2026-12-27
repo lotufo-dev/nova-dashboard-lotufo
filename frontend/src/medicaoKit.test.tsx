@@ -148,6 +148,18 @@ describe("Soltar", () => {
     fireEvent.click(caixa);
     expect(clique).not.toHaveBeenCalled();
   });
+
+  it("dentro da trava desligada, o arquivo solto na caixa não entra; religada, entra", () => {
+    const aoEscolher = vi.fn();
+    const caixa = (desligada: boolean) => <fieldset disabled={desligada}><Soltar texto="Arraste os PDFs" aoEscolher={aoEscolher} /></fieldset>;
+    const { rerender } = render(caixa(true));
+    const soltar = () => fireEvent.drop(document.querySelector(".k-soltar")!, { dataTransfer: { files: [new File(["%PDF"], "a.pdf", { type: "application/pdf" })] } });
+    soltar();
+    expect(aoEscolher).not.toHaveBeenCalled();
+    rerender(caixa(false));
+    soltar();
+    expect(aoEscolher).toHaveBeenCalledTimes(1);
+  });
 });
 
 // o X do arquivo seguinte sobe para o lugar do que saiu

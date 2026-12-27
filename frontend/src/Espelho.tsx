@@ -9,6 +9,7 @@ import { envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type 
 import { larDoEspelho, tituloMedicao } from "./medicao";
 import { brl, fmtTamanho } from "./formato";
 import { Link } from "./Link";
+import type { AoMudar } from "./MedicaoAtos";
 import type { EspelhoFora, Medicao } from "./Medicoes";
 // data-hora no fuso de Cuiaba (tempo.ts), e nao no do navegador; competencia em MM/AAAA
 import { fmtCompetencia as competenciaBR, fmtData, fmtDataHora as dataHoraBR, fmtDataPura as dataBR, hojeLocal } from "./tempo";
@@ -107,13 +108,11 @@ export type Referencia = { valor: number; fonte: "aprovado" | "pedido" };
 
 export type PropsEspelho = {
   contratoId: number; podeEditar: boolean;
-  /** gravado: a pagina se le de novo */
-  aoMudar: () => void;
+  /** a pagina se le de novo: gravado, ou, com `{ gravou: false }`, sem nada gravado aqui (o aprovado que mudou por fora) */
+  aoMudar: AoMudar;
   /** a recusa que o passo ja' mostra, porque a medicao mudou (o colega gerou ou enviou antes): a pagina se le de novo e, se
    *  isso tira o passo da tela, a frase vai para a mensagem flutuante, com este titulo */
   aoRecusar?: (e: unknown, titulo: string) => void;
-  /** a pagina se le de novo sem que nada tenha sido gravado aqui (o aprovado que mudou por fora) */
-  aoReler?: () => void;
   /** `estado` e `espelhoFora` (#1029): a medicao com o boletim recebido, ainda sem espelho, pode registrar o espelho
    *  feito fora do sistema; o registro feito aparece no passo. */
   medicao: { id: number; tipo: string; estado?: string; espelhoFora?: EspelhoFora | null };
@@ -143,7 +142,7 @@ type Passo = { tipo: "lista" } | { tipo: "form" } | { tipo: "previa"; previa: Pr
 type JanelaAberta = { tipo: "faturamento"; espelho: EspelhoDetalhe; previa: PreviaEnvio } | { tipo: "fora"; espelho: EspelhoDetalhe }
   | { tipo: "espelho-fora" } | null;
 
-export default function Espelho({ contratoId, podeEditar, aoMudar, aoRecusar, aoReler, medicao, abrirForm: abrirLogo, inicial, referencias,
+export default function Espelho({ contratoId, podeEditar, aoMudar, aoRecusar, medicao, abrirForm: abrirLogo, inicial, referencias,
   feito, atual, aoIrAtual, tomador, obra, aoFalharDesfazer, alcanceFora, desfeitos = 0 }: PropsEspelho) {
   const mensagem = useMensagem(), retirar = useRetirarMensagem(), duvida = useDuvidaDoEmail(), conferirPedido = usePedidoConferido();
   const [regra, setRegra] = useState<Regra | null | undefined>(undefined);
@@ -379,7 +378,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, aoRecusar, ao
       const r = await carregar();
       if (r) abrirForm(r.espelhos.find(e => e.id === esp.id) ?? esp, r.aprovado_mudou ?? {});
     } catch (e) { setRecusa(mensagemDeErro(e), esp.id); }
-    aoReler?.();
+    aoMudar({ gravou: false });
   };
 
   // #1006: o fim da tarefa e' um marco (o visto com o anel) e diz o que saiu e para quem

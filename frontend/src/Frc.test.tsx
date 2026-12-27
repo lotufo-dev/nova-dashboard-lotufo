@@ -136,17 +136,19 @@ describe("FRC do consórcio (passo Notas)", () => {
     expect(falha.textContent).toContain(DESATUALIZADA);
     await waitFor(() => expect(screen.queryByRole("link", { name: "Baixar PDF" })).toBeNull());
     expect(api).toHaveBeenCalledTimes(2);
-    expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(aoMudar.mock.calls).toEqual([[{ gravou: false }]]);      // a pagina rele, e sabe que nada foi salvo aqui
   });
 
-  it("a rede que cai ao baixar não mexe no resto da tela: o motivo e “Tentar novamente”, sem reler nada", async () => {
+  // sem rede ou sem sessao nada mudou no servidor: a pagina relida falharia tambem
+  it.each([["sem rede", 0, "Sem conexão com o servidor."], ["sessão vencida", 401, "Sessão expirada: entre novamente para continuar."]])(
+    "download que não chega ao fim (%s) não mexe no resto da tela: o motivo e “Tentar novamente”, sem reler nada", async (_, status, motivo) => {
     api.mockResolvedValue(gerada(false));
-    baixarArquivo.mockRejectedValueOnce(new ApiErro(0, "Sem conexão com o servidor.")).mockResolvedValueOnce("FRC 22.xlsx");
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(status, motivo)).mockResolvedValueOnce("FRC 22.xlsx");
     const aoMudar = vi.fn();
     montar(<FrcConsorcio medicaoId={7} podeEditar versao={0} aoMudar={aoMudar} />);
     fireEvent.click(await screen.findByRole("link", { name: "Baixar planilha" }));
     const falha = await screen.findByRole("alert");
-    expect(falha.textContent).toContain("Não foi possível baixar FRC 22.xlsxSem conexão com o servidor.");
+    expect(falha.textContent).toContain(`Não foi possível baixar FRC 22.xlsx${motivo}`);
     expect(api).toHaveBeenCalledTimes(1);
     expect(aoMudar).not.toHaveBeenCalled();
     fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));

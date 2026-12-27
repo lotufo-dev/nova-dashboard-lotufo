@@ -21,6 +21,10 @@
 /* o Motivo da diferença aceita fica recuado sob a opção "Sim, aceitar" */
 .medicao-recuo { padding-left: 28px; }
 
+/* o passo que espera para aparecer inteiro (Analise do orgao, Notas) ja' ocupa a altura dele: com a pagina numa coluna so',
+   o Resumo subia para a vista e descia de novo quando o formulario chegava */
+.medicao-espera { min-height: 60vh; }
+
 /* o editor do e-mail (Para, Cc, Cco, Assunto, barra de formatação, corpo editável e remetente) dentro da .k-mensagem */
 .medicao-email__campos { display: grid; min-width: 0; }
 .medicao-email__linha { display: flex; align-items: flex-start; gap: var(--k-espaco-3); min-width: 0; padding: var(--k-espaco-2) 0; border-bottom: 1px solid var(--ta-cinza-100); }

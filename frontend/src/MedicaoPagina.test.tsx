@@ -1,22 +1,28 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useEffect, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
+import type { AoMudar } from "./MedicaoAtos";
 import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { MS_PERGUNTA } from "./pedidoConferido";
+import { EVENTO_RESPOSTAS_LIDAS } from "./respostasOrgao";
+import { pedidoAcabou, pedidoComecou, zerarPedidos } from "./velocidade";
 
 // A pagina da medicao no kit (prototipo final-kit, 03/12/2026): a faixa da situacao, os avisos, as abas dos passos com o
 // painel aberto e a coluna com o Resumo e a Linha do tempo. Os passos tem teste proprio (PassoAnalise, PassoNotas,
 // PassoEnvio, PassoPagamento, PassoPlanilha, Boletim, EnvioNotaTa, MedicaoJanelas); aqui importa o que a PAGINA decide:
 // o passo da vez, o passo que abre, as ancoras, a fila, o selo, os avisos e o Mais acoes.
 
-const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+const { api, apiForm, baixarArquivo, frc } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn(), frc: { deVerdade: false } }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
 // Cada cartao tem fluxo proprio; aqui so' importa onde ele aparece, o que recebe e que, ao avisar a pagina, ela releia.
 vi.mock("./Espelho", () => ({
-  default: ({ abrirForm, referencias }: { abrirForm?: boolean; referencias?: Record<number, unknown> }) =>
-    <div data-espelho="" data-abre-form={String(!!abrirForm)} data-referencias={referencias ? JSON.stringify(referencias) : undefined} />,
+  default: ({ abrirForm, referencias, aoMudar }: { abrirForm?: boolean; referencias?: Record<number, unknown>; aoMudar: AoMudar }) =>
+    <div data-espelho="" data-abre-form={String(!!abrirForm)} data-referencias={referencias ? JSON.stringify(referencias) : undefined}>
+      <button type="button" onClick={() => aoMudar({ gravou: false })}>Registro recusado (teste)</button>
+    </div>,
 }));
 // o passo Planilha e carta (PassoPlanilha.test.tsx); aqui, os avisos que ele manda a' pagina
 vi.mock("./PassoPlanilha", () => ({
@@ -31,15 +37,24 @@ vi.mock("./PassoPlanilha", () => ({
       <button type="button" onClick={() => aoRevisaoPendente?.(true)}>Revisão pendente (teste)</button>
     </div>,
 }));
-vi.mock("./Frc", () => ({
-  FrcConsorcio: ({ medicaoId }: { medicaoId: number }) => <div data-frc={medicaoId} />,
-}));
+// as notas e a FRC dizem ao passo que leram: ele se mostra inteiro de uma vez (PassoNotas.test.tsx)
+vi.mock("./Frc", async (original) => {
+  const { FrcConsorcio: DeVerdade } = await original<typeof import("./Frc")>();
+  const DeMentira = ({ medicaoId, aoLer }: ComponentProps<typeof DeVerdade>) => {
+    useEffect(() => { aoLer?.({ disponivel: false, consorcio: null, motivo: null }); }, []);
+    return <div data-frc={medicaoId} />;
+  };
+  return { FrcConsorcio: (p: ComponentProps<typeof DeVerdade>) => (frc.deVerdade ? <DeVerdade {...p} /> : <DeMentira {...p} />) };
+});
 const JA_VALIDADA = "A nota 170 já foi validada, por Outra Pessoa";
 vi.mock("./Notas", async () => {
   const { useState } = await import("react");
   return {
-    Notas: ({ aoMudar, aoRecusar, rotulo, medicao, podeDesfazer, podeEditar }: { aoMudar: () => void; aoRecusar?: (e: unknown) => void; rotulo?: string; medicao: { id: number }; podeDesfazer?: boolean; podeEditar?: boolean }) => {
+    motivoLeitura: (m: string) => m,
+    Notas: ({ aoMudar, aoContar, aoRecusar, rotulo, medicao, podeDesfazer, podeEditar }: { aoMudar: () => void; aoContar?: (c: { feitas: number; total: number }) => void;
+      aoRecusar?: (e: unknown) => void; rotulo?: string; medicao: { id: number }; podeDesfazer?: boolean; podeEditar?: boolean }) => {
       const [recusa, setRecusa] = useState("");
+      useEffect(() => { aoContar?.({ feitas: 0, total: 0 }); }, []);
       return (
         <div data-medicao={medicao.id} data-desfazer={String(!!podeDesfazer)} data-editar={String(!!podeEditar)}>{rotulo}
           <button type="button" onClick={aoMudar}>Anexar nota (teste)</button>
@@ -100,7 +115,7 @@ function responder(extra: Record<string, unknown> = {}) {
     if (url in extra) return extra[url];
     if (url.endsWith("/cabecalho")) return { obra: "Hospital", orgao: "SES", instrumento: "CT 1/2026", percentual_lotufo_bp: 10000 };
     if (url === "/api/contratos/1/medicoes") return [MEDICAO];
-    if (url === "/api/contratos/1/protocolos") return LISTA;
+    if (url.startsWith("/api/contratos/1/protocolos?medicao=")) return LISTA;
     if (url.startsWith("/api/medicoes/andamento")) return [];
     if (url === "/api/contratos/1/espelho") return { espelhos: [] };
     if (url === "/api/notas/a-enviar") return { envios: [], contadores: {} };
@@ -446,6 +461,387 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
   });
 });
 
+// O servidor e' um processo so': o que o desenho nao usa espera o primeiro desenho, e nada se pede em dobro.
+describe("Página da medição: a ordem das leituras na abertura", () => {
+  beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
+  afterEach(() => { cleanup(); api.mockReset(); zerarPedidos(); });
+  const pedidas = () => api.mock.calls.map(c => c[0] as string).sort();
+  const DO_DESENHO = ["/api/contratos/1/cabecalho", "/api/contratos/1/espelho", "/api/contratos/1/medicoes", "/api/medicoes/5",
+    "/api/medicoes/5/par", "/api/medicoes/andamento?contrato_id=1", "/api/notas/a-enviar"];
+  const DEPOIS = ["/api/contratos/1/protocolos?medicao=5", "/api/inicio", "/api/medicoes/lista", "/api/siga?obra=1"];
+  /** chegam a sair exatamente estes, e nenhum em dobro logo depois */
+  async function saemSo(urls: string[]) {
+    await waitFor(() => expect(pedidas()).toEqual([...urls].sort()));
+    await new Promise(r => setTimeout(r, 30));
+    expect(pedidas()).toEqual([...urls].sort());
+  }
+
+  it("no primeiro instante, antes de qualquer resposta, sai exatamente o que o desenho usa", async () => {
+    api.mockImplementation(() => new Promise(() => {}));
+    pagina();
+    expect(pedidas()).toEqual(DO_DESENHO);
+    // o navegador abre seis conexoes por vez: o setimo espera, e tem de ser o que o desenho dispensa
+    expect(api.mock.lastCall![0]).toBe("/api/contratos/1/cabecalho");
+  });
+
+  it("enquanto a lista da obra não chega, nada mais sai, mesmo com o resto respondido", async () => {
+    responder();
+    trocar("/api/contratos/1/medicoes", () => new Promise(() => {}));
+    pagina();
+    await new Promise(r => setTimeout(r, 30));
+    expect(pedidas()).toEqual(DO_DESENHO);
+  });
+
+  it("depois do primeiro desenho saem os envios da obra, a Fila, os avisos e o SIGA, uma vez cada", async () => {
+    responder();
+    pagina();
+    await painel("Pagamento");
+    await saemSo([...DO_DESENHO, ...DEPOIS]);
+  });
+
+  it("o que só completa a página espera o passo aberto acabar de ler o dele, e no máximo meio segundo", async () => {
+    responder();
+    pedidoComecou();                                                   // a leitura do passo, no ar
+    const { unmount } = pagina();
+    await painel("Pagamento");
+    await new Promise(r => setTimeout(r, 60));
+    expect(pedidas()).toEqual(DO_DESENHO);
+    pedidoAcabou();
+    await saemSo([...DO_DESENHO, ...DEPOIS]);
+    unmount();
+    api.mockClear();
+    pedidoComecou();                                                   // e a que nao volta nao segura a pagina
+    const antes = performance.now();
+    pagina();
+    await waitFor(() => expect(leituras("/api/medicoes/lista")).toHaveLength(1), { timeout: 2000 });
+    expect(performance.now() - antes).toBeGreaterThan(400);
+  });
+
+  it("na Análise, a página e o passo dividem a leitura do SIGA e a do detalhe, já no desenho", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    pagina();
+    pedidoComecou();
+    await painel("Análise do órgão");
+    await saemSo([...DO_DESENHO, "/api/medicoes/5/respostas-orgao", "/api/siga?obra=1"]);
+    pedidoAcabou();
+    await saemSo([...DO_DESENHO, ...DEPOIS, "/api/medicoes/5/respostas-orgao"]);
+  });
+
+  it("o SIGA que não responde aparece como falha na Análise; a quem não vê o SIGA, nada aparece", async () => {
+    const naAnalise = { "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/medicoes/5": detalhePlanilha("planilha_enviada") };
+    responder(naAnalise);
+    trocar("/api/siga?obra=1", () => { throw new ApiErro(500, "Servidor indisponível"); });
+    pagina();
+    expect(await within(await painel("Análise do órgão")).findByText("Não foi possível ler o SIGA agora.")).toBeTruthy();
+    cleanup();
+    responder(naAnalise);
+    trocar("/api/siga?obra=1", () => { throw new ApiErro(403, "Permissão necessária: ver_siga"); });
+    pagina();
+    const corpo = await painel("Análise do órgão");
+    await within(corpo).findByRole("button", { name: "Registrar boletim" });
+    expect(within(corpo).queryByText("Localização do processo")).toBeNull();
+  });
+
+  it("o Envio da nota já feito, aberto pelo endereço, lê os envios da obra com o desenho; o nº gravado aparece ao chegar", async () => {
+    irPara("passo-5");
+    const registro = { id: 9, data: "2026-10-19", numero_oficio: "CT-301", numero_processo: null, origem: "sistema", protocolo_id: 9 };
+    const enviado = { id: 9, etapa: "unico", etapa_rotulo: "Protocolo", situacao: "enviado", criado_em: "2026-10-18 10:00:00",
+      enviado_em: "2026-10-19 10:00:00", enviado_por: "Engenharia", medicoes: [{ id: 5, titulo: "23ª Medição" }], pendencias: [],
+      numero_orgao: "2026.10.004512", siga: null };
+    let chegar = (_: unknown) => {};
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, protocolos: [registro] }] });
+    trocar("/api/contratos/1/protocolos?medicao=5", () => new Promise(r => { chegar = r; }));
+    pedidoComecou();                                                   // sem esperar a vez do que so' completa a pagina
+    pagina();
+    const corpo = await painel("Envio da nota");
+    await saemSo([...DO_DESENHO, "/api/contratos/1/protocolos?medicao=5", "/api/siga?obra=1"]);
+    expect(within(corpo).getByPlaceholderText("Lendo…")).toBeTruthy();
+    chegar({ ...LISTA, protocolos: [enviado] });
+    await waitFor(() => expect(within(corpo).queryByDisplayValue("2026.10.004512") ?? within(corpo).queryByText("2026.10.004512")).not.toBeNull());
+  });
+
+  it("se a leitura dos envios da obra falha, o passo diz, e o campo do processo não se abre por cima do que ninguém viu", async () => {
+    irPara("passo-5");
+    const registro = { id: 9, data: "2026-10-19", numero_oficio: "CT-301", numero_processo: null, origem: "sistema", protocolo_id: 9 };
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, protocolos: [registro] }] });
+    trocar("/api/contratos/1/protocolos?medicao=5", () => Promise.reject(new ApiErro(500, "Falha simulada")));
+    pagina();
+    const corpo = await painel("Envio da nota");
+    expect(await within(corpo).findByText("Não foi possível ler o envio e o processo no órgão.")).toBeTruthy();
+    expect(within(corpo).queryByLabelText("Nº do processo no órgão")).toBeNull();
+  });
+
+  it("se a abertura falha, “Tentar novamente” relê também o envio da nota, e o passo dele abre", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida", nota_emitida_em: "2026-10-02" }] });
+    const servidor = api.getMockImplementation()!;
+    api.mockImplementation(async () => { throw new ApiErro(401, "Sessão expirada: entre novamente para continuar."); });
+    pagina();
+    const tentar = await screen.findByRole("button", { name: "Tentar novamente" });
+    api.mockImplementation(servidor);
+    fireEvent.click(tentar);
+    const corpo = await painel("Envio da nota");
+    await new Promise(r => setTimeout(r, 30));
+    expect(within(corpo).queryByText("Não foi possível ler o envio da nota.")).toBeNull();
+    expect(within(corpo).queryByText(/Sessão expirada/)).toBeNull();
+  });
+
+  it("depois de um ato, o detalhe e o SIGA são lidos de novo, e não os da abertura", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    pagina();
+    await painel("Análise do órgão");
+    await waitFor(() => expect(leituras("/api/siga?obra=1")).toHaveLength(1));
+    await abrirMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Marcar como medição final" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Marcar como medição final" }));
+    await waitFor(() => expect(leituras("/api/medicoes/5")).toHaveLength(2));
+    await waitFor(() => expect(leituras("/api/siga?obra=1")).toHaveLength(2));
+  });
+});
+
+// Gravou, a pessoa segue: a janela fecha na confirmacao do servidor, e a pagina se rele por tras
+describe("Página da medição: depois de gravar", () => {
+  beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); frc.deVerdade = false; });
+  const maisAcoes = () => screen.getByRole("button", { name: "Mais ações" });
+  /** as leituras de `url` depois da primeira ficam presas; devolve quem as solta, na ordem em que sairam */
+  function segurar(url: string) {
+    const presas: { ok: (v: unknown) => void; nao: (e: Error) => void }[] = [];
+    let n = 0;
+    const base = api.getMockImplementation()!;
+    api.mockImplementation(async (u: string, o?: RequestInit) => (u === url && !o && ++n > 1
+      ? new Promise((ok, nao) => { presas.push({ ok, nao }); }) : base(u, o)));
+    return presas;
+  }
+  async function marcarFinal() {
+    await abrirMenu();
+    await waitFor(() => expect(document.activeElement?.getAttribute("role")).toBe("menuitem"));      // o menu ja' com o foco
+    fireEvent.click(screen.getByRole("menuitem", { name: "Marcar como medição final" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Marcar como medição final" }));
+  }
+
+  it("a janela fecha com a releitura ainda no ar, e os botões que gravam só voltam quando ela acaba", async () => {
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    await marcarFinal();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(presas).toHaveLength(1);
+    // no lugar, com o foco de volta, sem abrir
+    expect(maisAcoes().getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(maisAcoes());
+    fireEvent.click(maisAcoes());
+    expect(screen.queryByRole("menu")).toBeNull();
+    presas[0].ok([{ ...MEDICAO, final: 1 }]);
+    expect(await screen.findByText("Medição final", { selector: "dt" })).toBeTruthy();
+    await waitFor(() => expect(maisAcoes().getAttribute("aria-disabled")).toBeNull());
+  });
+
+  // o passo aberto seguia agindo sobre o valor de antes, que a janela, na frente, cobria ate' a releitura
+  it("até o estado novo chegar, o passo aberto fica desligado e o valor de antes, marcado; o que completa a página não segura o passo", async () => {
+    irPara("passo-4");
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes"), inicio = segurar("/api/inicio");
+    pagina();
+    const anexar = await screen.findByRole("button", { name: "Anexar nota (teste)" });
+    const desligado = () => anexar.closest("fieldset[disabled]") !== null;
+    const valores = () => faixa().querySelector(".k-total")!;
+    await waitFor(() => expect(leituras("/api/inicio")).toHaveLength(1));
+    expect(desligado()).toBe(false);
+    await marcarFinal();
+    await waitFor(() => expect(presas).toHaveLength(1));
+    expect(desligado()).toBe(true);
+    expect(valores().getAttribute("data-estado")).toBe("relendo");
+    expect(valores().getAttribute("aria-busy")).toBe("true");
+    expect(aba("Pagamento").closest("fieldset")).toBeNull();              // trocar de passo continua livre
+    presas[0].ok([{ ...MEDICAO, valor_protocolado_centavos: 2000000 }]);
+    await waitFor(() => expect(faixa().textContent).toMatch(/20\.000,00/));
+    await waitFor(() => expect(desligado()).toBe(false));
+    expect(valores().getAttribute("data-estado")).toBeNull();
+    expect(inicio).toHaveLength(1);                                       // os avisos ainda no ar
+  });
+
+  it("o ato do próprio passo marca o valor de antes sem desligar o passo: dá para anexar a nota seguinte", async () => {
+    irPara("passo-4");
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    const anexar = await screen.findByRole("button", { name: "Anexar nota (teste)" });
+    fireEvent.click(anexar);
+    await waitFor(() => expect(presas).toHaveLength(1));
+    expect(faixa().querySelector(".k-total")!.getAttribute("data-estado")).toBe("relendo");
+    expect(anexar.closest("fieldset[disabled]")).toBeNull();
+    presas[0].ok([MEDICAO]);
+    await waitFor(() => expect(faixa().querySelector(".k-total")!.getAttribute("data-estado")).toBeNull());
+  });
+
+  it("a releitura que falha religa o passo, com o aviso no alto", async () => {
+    irPara("passo-4");
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    const anexar = await screen.findByRole("button", { name: "Anexar nota (teste)" });
+    await marcarFinal();
+    await waitFor(() => expect(anexar.closest("fieldset[disabled]")).not.toBeNull());
+    presas[0].nao(new Error("caiu"));
+    expect(await screen.findByText("Salvo, mas a página não foi recarregada.")).toBeTruthy();
+    expect(anexar.closest("fieldset[disabled]")).toBeNull();
+  });
+
+  it("relê primeiro a medição, que diz o estado novo, e em seguida o que completa a página", async () => {
+    const COMPLETA = ["/api/contratos/1/protocolos?medicao=5", "/api/inicio", "/api/medicoes/lista", "/api/siga?obra=1"];
+    const vezes = (urls: string[]) => urls.map(u => leituras(u).length);
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    await waitFor(() => expect(vezes(COMPLETA)).toEqual([1, 1, 1, 1]));
+    await marcarFinal();
+    await waitFor(() => expect(presas).toHaveLength(1));
+    await new Promise(r => setTimeout(r, 20));
+    expect(vezes(["/api/medicoes/andamento?contrato_id=1", "/api/contratos/1/espelho", "/api/medicoes/5/par", "/api/notas/a-enviar"])).toEqual([2, 2, 2, 2]);
+    expect(vezes(COMPLETA)).toEqual([1, 1, 1, 1]);
+    presas[0].ok([MEDICAO]);
+    await waitFor(() => expect(vezes(COMPLETA)).toEqual([2, 2, 2, 2]));
+  });
+
+  it("gravação recusada: a janela continua aberta, com o motivo, e a página passa a mostrar a medição de agora", async () => {
+    responder();
+    trocar("/api/medicoes/5/final", () => { throw new ApiErro(409, "A medição já é a final."); });
+    pagina();
+    await marcarFinal();
+    const janela = await screen.findByRole("dialog");
+    expect(await within(janela).findByText("A medição já é a final.")).toBeTruthy();
+    await waitFor(() => expect(within(janela).getByRole("button", { name: "Marcar como medição final" }).getAttribute("aria-disabled")).toBeNull());
+    await waitFor(() => expect(leituras("/api/contratos/1/medicoes")).toHaveLength(2));      // outra pessoa pode ter agido antes
+    expect(within(janela).getByText("A medição já é a final.")).toBeTruthy();
+  });
+
+  it("a releitura que falha não reabre a janela: o alto avisa que a página não foi recarregada, e os botões voltam", async () => {
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    await marcarFinal();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("Salvo, mas a página não foi recarregada.")).toBeNull();
+    presas[0].nao(new Error("caiu"));
+    expect(await screen.findByText("Salvo, mas a página não foi recarregada.")).toBeTruthy();
+    await waitFor(() => expect(maisAcoes().getAttribute("aria-disabled")).toBeNull());
+  });
+
+  it("baixar a fatura do consórcio sem rede diz só que não há conexão: nada foi salvo", async () => {
+    irPara("passo-4");
+    frc.deVerdade = true;
+    responder({ "/api/medicoes/5/frc": { disponivel: true, consorcio: "Consórcio Alfa-Beta", motivo: null, itens: [], sugerido: 3,
+      frc: { numero: 3, data_geracao: "2026-10-09", gerada_em: "", gerada_por: null, bruto_centavos: 100, liquido_centavos: 90, desatualizada: false } } });
+    render(<ProvedorMensagens><MedicaoPagina contratoId={1} medicaoId={5} usuario={{ ...usuario, perfil: "diretoria" }} origem={null} /></ProvedorMensagens>);
+    const baixar = await screen.findByRole("link", { name: "Baixar PDF" });
+    const semRede = () => { throw new ApiErro(0, "Sem conexão com o servidor."); };
+    api.mockImplementation(async () => semRede());
+    baixarArquivo.mockImplementation(async () => semRede());
+    fireEvent.click(baixar);
+    expect((await screen.findByRole("alert")).textContent).toContain("Sem conexão com o servidor.");
+    await new Promise(r => setTimeout(r, 20));
+    expect(screen.queryByText(/Salvo/)).toBeNull();
+    expect(screen.queryByText(/não foi recarregada/)).toBeNull();
+  });
+
+  const NAO_RELEU = "A página não foi recarregada.";
+  const flutuante = () => document.querySelector<HTMLElement>(".k-toast--alerta");
+  it("a recusa que relê a página não gravou nada: se a releitura falha, o aviso não diz “Salvo”, nem depois de tentar de novo", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_gerado" }] });
+    const presas = segurar("/api/contratos/1/medicoes");
+    render(<ProvedorMensagens><MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={null} /></ProvedorMensagens>);
+    await painel("Espelhos");
+    fireEvent.click(await screen.findByRole("button", { name: "Registro recusado (teste)" }));
+    await waitFor(() => expect(presas).toHaveLength(1));
+    presas[0].nao(new Error("caiu"));
+    await waitFor(() => expect(flutuante()?.textContent).toContain(NAO_RELEU));
+    expect(screen.getAllByText(NAO_RELEU)).toHaveLength(2);                          // no alto e na mensagem flutuante
+    fireEvent.click(within(flutuante()!).getByRole("button", { name: "Recarregar a página" }));
+    await waitFor(() => expect(presas).toHaveLength(2));
+    presas[1].nao(new Error("caiu"));
+    await waitFor(() => expect(screen.getAllByText(NAO_RELEU)).toHaveLength(2));
+    fireEvent.click(within(document.querySelector<HTMLElement>(".k-aviso--alerta")!).getByRole("button", { name: "Recarregar a página" }));
+    await waitFor(() => expect(presas).toHaveLength(3));
+    presas[2].nao(new Error("caiu"));
+    await waitFor(() => expect(screen.getAllByText(NAO_RELEU)).toHaveLength(2));
+    expect(screen.queryByText(/Salvo/)).toBeNull();
+  });
+
+  it("o ato que o servidor recusa numa janela também relê a página pelo mesmo caminho: se a releitura falha, o aviso não diz “Salvo”", async () => {
+    responder();
+    trocar("/api/medicoes/5/final", () => { throw new ApiErro(409, "A medição já é a final."); });
+    const presas = segurar("/api/contratos/1/medicoes");
+    paginaComMensagens();
+    await marcarFinal();
+    const janela = await screen.findByRole("dialog");
+    await waitFor(() => expect(presas).toHaveLength(1));
+    presas[0].nao(new Error("caiu"));
+    await waitFor(() => expect(document.querySelector(".k-toast--alerta")?.textContent).toContain(NAO_RELEU));
+    expect(within(janela).getByText("A medição já é a final.")).toBeTruthy();
+    expect(screen.queryByText(/Salvo/)).toBeNull();
+  });
+
+  it("a resposta do faturamento que chega relê a página: se a releitura falha, o aviso não diz “Salvo”", async () => {
+    irPara("passo-4");
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    await screen.findByRole("button", { name: "Anexar nota (teste)" });
+    await waitFor(() => expect(leituras("/api/medicoes/5/respostas-orgao")).toHaveLength(1));
+    window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS));
+    await waitFor(() => expect(presas).toHaveLength(1));
+    presas[0].nao(new Error("caiu"));
+    expect(await screen.findByText(NAO_RELEU)).toBeTruthy();
+    expect(screen.queryByText(/Salvo/)).toBeNull();
+  });
+
+  it("a releitura velha que chega depois da nova não desfaz a nova", async () => {
+    irPara("passo-4");
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    fireEvent.click(await screen.findByRole("button", { name: "Anexar nota (teste)" }));
+    await waitFor(() => expect(presas).toHaveLength(1));
+    await marcarFinal();                                                                      // outro ato, com a primeira no ar
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(presas).toHaveLength(2));
+    presas[1].ok([{ ...MEDICAO, valor_protocolado_centavos: 2000000 }]);
+    await waitFor(() => expect(faixa().textContent).toMatch(/20\.000,00/));
+    presas[0].ok([{ ...MEDICAO, valor_protocolado_centavos: 1000000 }]);
+    await new Promise(r => setTimeout(r, 20));
+    expect(faixa().textContent).toMatch(/20\.000,00/);
+  });
+
+  // Boletim.tsx: registrar com "Sim, aceitar" grava o boletim e, em seguida, o aceite da diferenca
+  it("o boletim com a diferença aceita grava duas vezes seguidas: vale a releitura da segunda, e só ela solta os botões", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "prevista", valor_protocolado_centavos: 1234567 }] });
+    const presas = segurar("/api/contratos/1/medicoes");
+    apiForm.mockImplementation(async (url: string) => url.endsWith("/boletim/leitura")
+      ? { lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1200001 } } : { id: 9 });
+    pagina();
+    await abrirMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Registrar boletim" }));
+    const janela = screen.getByRole("dialog", { name: "Registrar boletim" });
+    fireEvent.change(janela.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF-1.4"], "b.pdf", { type: "application/pdf" })] } });
+    fireEvent.click(await within(janela).findByLabelText("Sim, aceitar"));
+    fireEvent.change(within(janela).getByLabelText(/Motivo/), { target: { value: "Glosa do item 3.2 aceita" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Registrar boletim" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api).toHaveBeenCalledWith("/api/medicoes/5/diferenca-aceita", expect.objectContaining({ method: "POST" }));
+    await waitFor(() => expect(presas).toHaveLength(2));
+    const lida = (aceita: boolean) => [{ ...MEDICAO, estado: "boletim_recebido", valor_protocolado_centavos: 1234567, valor_atestado_centavos: 1200001,
+      boletins: [{ id: 9, tem_arquivo: true, valor_centavos: 1200001, atestado_em: "2026-08-10" }],
+      diferenca_aceita: aceita ? { justificativa: "Glosa do item 3.2 aceita", em: "2026-08-10", por: "Admin" } : null }];
+    presas[0].ok(lida(false));                       // a do boletim, de antes do aceite: nao vale, e nao solta os botoes
+    await new Promise(r => setTimeout(r, 20));
+    expect(maisAcoes().getAttribute("aria-disabled")).toBe("true");
+    expect(faixa().textContent).not.toContain("não aceita");
+    presas[1].ok(lida(true));
+    await waitFor(() => expect(within(faixa()).getByText("aceita")).toBeTruthy());
+    await waitFor(() => expect(maisAcoes().getAttribute("aria-disabled")).toBeNull());
+  });
+});
+
 describe("Página da medição: a fila de origem", () => {
   beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
   afterEach(() => { cleanup(); api.mockReset(); });
@@ -538,6 +934,71 @@ describe("Página da medição: a fila de origem", () => {
     pagina();
     await screen.findByRole("heading", { level: 1 });
     expect(screen.queryByRole("group", { name: /Fila de origem/ })).toBeNull();
+  });
+
+  // as setas chegam depois do desenho e, ate' 1366 px, abriam mais uma linha e empurravam a pagina 68 px
+  const lugar = () => document.querySelector<HTMLElement>(".k-anterior-proxima[aria-hidden='true']");
+  const aberta = (proximo_passo: string, com_quem = "orgao", id = 5) =>
+    ({ "/api/medicoes/andamento?contrato_id=1": [{ id, proximo_passo, desde: "2026-11-05", com_quem, parada: null }] });
+
+  it("o lugar das setas nasce guardado com a página, invisível, e elas entram nele quando a Fila chega", async () => {
+    let chegar = (_: unknown) => {};
+    responder(aberta("Espelhos", "lotufo"));
+    trocar("/api/medicoes/lista", () => new Promise(r => { chegar = r; }));
+    pagina();
+    await screen.findByRole("region", { name: "Situação da medição" });
+    expect(lugar()!.style.visibility).toBe("hidden");
+    expect(lugar()!.querySelectorAll("a, button")).toHaveLength(0);
+    await waitFor(() => expect(leituras("/api/medicoes/lista")).toHaveLength(1));
+    chegar(LISTA_MEDICOES);
+    expect(await screen.findByRole("group", { name: "Fila de origem: Medições › Fila, 2 de 3" })).toBeTruthy();
+    expect(lugar()).toBeNull();
+  });
+
+  // o nome comprido, chegando com o cabecalho depois do desenho, abria outra linha no caminho e empurrava a pagina 26 px
+  it("o nome da obra já está no caminho no primeiro desenho, sem esperar o cabeçalho", async () => {
+    responder({ "/api/medicoes/andamento?contrato_id=1": [{ id: 5, obra: "082/2025 · Hospital", proximo_passo: "Notas", desde: "2026-11-05" }] });
+    trocar("/api/contratos/1/cabecalho", () => new Promise(() => {}));
+    pagina();
+    await screen.findByRole("region", { name: "Situação da medição" });
+    const caminho = screen.getByRole("navigation", { name: "Caminho" });
+    expect(within(caminho).getByRole("link", { name: "082/2025 · Hospital" }).getAttribute("href")).toBe("/obras/1/medicoes");
+  });
+
+  it("se a leitura da Fila falha, ou a medição não está nela, o lugar some", async () => {
+    for (const falha of [true, false]) {
+      let acabar = () => {};
+      responder(aberta("Espelhos", "lotufo"));
+      trocar("/api/medicoes/lista", () => new Promise((ok, nao) => {
+        acabar = () => (falha ? nao(new Error("caiu")) : ok({ ...LISTA_MEDICOES, grupos: [LISTA_MEDICOES.grupos[0]] }));
+      }));
+      pagina();
+      await waitFor(() => expect(leituras("/api/medicoes/lista")).toHaveLength(1));
+      expect(lugar()).not.toBeNull();
+      acabar();
+      await waitFor(() => expect(lugar()).toBeNull());
+      expect(screen.queryByRole("group", { name: /Fila de origem/ })).toBeNull();
+      cleanup();
+      api.mockReset();
+    }
+  });
+
+  it("só guarda o lugar de quem está na Fila: a que espera o pagamento não, salvo com pedido do órgão; a outra metade do par conta", async () => {
+    const guarda = async (extra: Record<string, unknown>) => {
+      responder(extra);
+      trocar("/api/medicoes/lista", () => new Promise(() => {}));
+      pagina();
+      await screen.findByRole("region", { name: "Situação da medição" });
+      const sim = lugar() !== null;
+      cleanup();
+      return sim;
+    };
+    expect(await guarda({})).toBe(false);                                 // recebida, cancelada ou prevista: fora do andamento
+    expect(await guarda(aberta("Pagamento"))).toBe(false);
+    expect(await guarda(aberta("Pagamento", "lotufo"))).toBe(true);
+    expect(await guarda(aberta("Notas", "faturamento", 6))).toBe(false);  // outra medicao da obra
+    expect(await guarda({ ...aberta("Notas", "faturamento", 6),
+      "/api/contratos/1/medicoes": [MEDICAO, { ...MEDICAO, id: 6, tipo: "reajuste" }] })).toBe(true);
   });
 });
 
@@ -1102,7 +1563,7 @@ describe("Página da medição: os passos se atualizam entre si", () => {
     responder();
     pagina();
     fireEvent.click(await screen.findByRole("button", { name: "Anexar nota (teste)" }));
-    await waitFor(() => expect(leituras("/api/contratos/1/protocolos")).toHaveLength(2));
+    await waitFor(() => expect(leituras("/api/contratos/1/protocolos?medicao=5")).toHaveLength(2));
     await waitFor(() => expect(leituras("/api/contratos/1/medicoes")).toHaveLength(2));
     await waitFor(() => expect(leituras("/api/notas/a-enviar")).toHaveLength(2));
   });
@@ -1167,7 +1628,7 @@ describe("Página da medição: os passos se atualizam entre si", () => {
       criado_em: "2026-10-18 10:00:00", enviado_em: "2026-10-19 10:00:00", enviado_por: "Engenharia",
       medicoes: [{ id: 5, titulo: "23ª Medição" }], pendencias: [], numero_orgao: null,
       siga: { codigo: "AbCdEf1234", link: null, setor: null, com_quem: null, dias_uteis: null, lido_em: null, registrado_em: "2026-10-20 12:00:00" } };
-    responder({ "/api/contratos/1/protocolos": { ...LISTA, protocolos: [ENVIADO] } });
+    responder({ "/api/contratos/1/protocolos?medicao=5": { ...LISTA, protocolos: [ENVIADO] } });
     pagina();
     const lateral = await screen.findByRole("region", { name: "Linha do tempo" });
     await waitFor(() => expect(within(lateral).getByText("Processo no SIGA registrado")).toBeTruthy());
@@ -1653,7 +2114,7 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
       ? { lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1234567 } }
       : { id: 9 });
     pagina();
-    const caixa = within(await painel("Análise do órgão")).getByRole("region", { name: "Boletim" });
+    const caixa = await within(await painel("Análise do órgão")).findByRole("region", { name: "Boletim" });
     fireEvent.change(caixa.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF-1.4"], "boletim.pdf", { type: "application/pdf" })] } });
     await waitFor(() => expect((within(caixa).getByLabelText(/Nº no órgão/) as HTMLInputElement).value).toBe("7"));
     expect((within(caixa).getByLabelText(/Data do boletim/) as HTMLInputElement).value).toBe("2026-08-10");
@@ -1677,12 +2138,11 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
       expect(await screen.findByText("Não foi possível abrir a medição")).toBeTruthy();
       await vi.advanceTimersByTimeAsync(2000);        // a segunda tentativa do cabecalho tambem caiu
       api.mockImplementation(inteira);
-      const protocolos = leituras("/api/contratos/1/protocolos").length;
       fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
       expect(await screen.findByRole("link", { name: "Hospital" })).toBeTruthy();
       expect(await screen.findByText("Valores integrais do consórcio")).toBeTruthy();
       expect(document.title).toContain("Hospital · 23ª Medição");
-      expect(leituras("/api/contratos/1/protocolos").length).toBe(protocolos + 1);
+      await waitFor(() => expect(leituras("/api/contratos/1/protocolos?medicao=5")).toHaveLength(1));
       expect(aba(/^Notas/).getAttribute("aria-selected")).toBe("true");
     } finally { vi.useRealTimers(); }
   });
@@ -2138,7 +2598,7 @@ describe("Página da medição: Análise do órgão, Espelhos e Notas", () => {
     movimentacoes: [{ data: "2026-11-05T19:53:00Z", evento: "Protocolo recebido", cad_lotacao: "PROT/ORGAO", cad_pessoa: "", at_lotacao: "PROT/ORGAO", at_pessoa: "" }] };
   const SIGA = { lido_em: "2026-11-07T18:17:00Z", atrasado: false, processos: [{ ...PROC, id: 3, medicao_id: 99, numero: "OUTRO" }, PROC],
     pode_atualizar: true, robo: { estado: "parado", rodada: null, pedidos: [], avisos: [] } };
-  const BASE = { "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": [ENVIADA], "/api/siga": SIGA };
+  const BASE = { "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": [ENVIADA], "/api/siga?obra=1": SIGA };
 
   it("#925: a Análise mostra onde está o processo, e o Resumo leva ao histórico dele na tela SIGA", async () => {
     responder({ ...BASE, "/api/medicoes/5": detalhePlanilha("planilha_enviada", { planilha_siga: { data: "2026-11-05", numero: "PRO-2026/0001" } }) });
@@ -2196,6 +2656,36 @@ describe("Página da medição: Análise do órgão, Espelhos e Notas", () => {
     expect(aba("Espelhos").getAttribute("aria-disabled")).toBe("true");
   });
 
+  it("a revisão relê a página duas vezes seguidas: se só a segunda falha, o alto avisa, e recarregar tira o aviso", async () => {
+    let lidas = 0;
+    responder({ ...BASE, "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    trocar("/api/contratos/1/medicoes", () => { if (++lidas === 3) throw new ApiErro(503, "Servidor indisponível"); return [ENVIADA]; });
+    apiForm.mockResolvedValue({ ok: true });
+    pagina();
+    await registrarRevisao(await painel("Análise do órgão"));
+    await waitFor(() => expect(lidas).toBe(3));
+    expect(await screen.findByText("Salvo, mas a página não foi recarregada.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Recarregar a página" }));
+    await waitFor(() => expect(lidas).toBe(4));
+    await new Promise(r => setTimeout(r, 20));
+    expect(screen.queryByText("Salvo, mas a página não foi recarregada.")).toBeNull();
+  });
+
+  // quem age no meio ou no pe' do passo nao ve o alto da pagina: so' lia "Versão 2 registrada", com o formulario de antes
+  it("a releitura que falha avisa também na mensagem flutuante, com o botão que relê", async () => {
+    let lidas = 0;
+    responder({ ...BASE, "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    trocar("/api/contratos/1/medicoes", () => { if (++lidas === 3) throw new ApiErro(503, "Servidor indisponível"); return [ENVIADA]; });
+    apiForm.mockResolvedValue({ ok: true });
+    render(<ProvedorMensagens><MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={null} /></ProvedorMensagens>);
+    await registrarRevisao(await painel("Análise do órgão"));
+    const flutuante = await waitFor(() => { const x = document.querySelector<HTMLElement>(".k-toast--alerta"); expect(x).not.toBeNull(); return x!; });
+    expect(flutuante.textContent).toContain("Salvo, mas a página não foi recarregada.");
+    fireEvent.click(within(flutuante).getByRole("button", { name: "Recarregar a página" }));
+    await waitFor(() => expect(lidas).toBe(4));
+    await waitFor(() => expect(screen.queryByText("Salvo, mas a página não foi recarregada.")).toBeNull());
+  });
+
   it("Espelhos: o total se confere com o aprovado de cada medição (senão o pedido)", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_gerado", valor_atestado_centavos: 999999 },
       { ...MEDICAO, id: 6, tipo: "reajuste", estado: "espelho_gerado", valor_protocolado_centavos: 50001 }] });
@@ -2209,7 +2699,7 @@ describe("Página da medição: Análise do órgão, Espelhos e Notas", () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_enviado" }] });
     pagina();
     const corpo = await painel("Notas");
-    expect(within(corpo).getByRole("heading", { name: "Notas fiscais" })).toBeTruthy();
+    expect(await within(corpo).findByRole("heading", { name: "Notas fiscais" })).toBeTruthy();
     expect(corpo.querySelector("[data-medicao='5']")).not.toBeNull();
     expect(corpo.querySelector("[data-frc='5']")).not.toBeNull();
   });

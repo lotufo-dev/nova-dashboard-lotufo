@@ -38,7 +38,7 @@ describe("PassoNotas", () => {
   it("no par: “Notas fiscais” com o selo somado nas metades e uma tabela por metade, com o título dela", async () => {
     servidor();
     passo();
-    expect(screen.getByRole("heading", { level: 3, name: "Notas fiscais" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 3, name: "Notas fiscais" })).toBeTruthy();
     const selo = await screen.findByText("1 de 3");
     expect(selo.className).toContain("k-selo--alerta");
     for (const rotulo of ["Execução · 27ª Medição", "Reajuste da 27ª Medição"]) {
@@ -264,6 +264,49 @@ describe("PassoNotas", () => {
     expect(await screen.findByText("Baixado: NFS 2285.pdf")).toBeTruthy();
   });
 
+  // a resposta do faturamento fica acima das notas: chegando depois, empurrava a tabela e a area de envio (ate' 358 px)
+  it("as notas e a área de envio aparecem junto com a resposta do faturamento, com as três leituras pedidas de uma vez", async () => {
+    let chegar = (_: unknown) => {};
+    api.mockImplementation(async (url: string) => url.endsWith("/respostas-orgao") ? new Promise(r => { chegar = r; })
+      : url.endsWith("/frc") ? SEM_CONSORCIO : NOTAS[url]);
+    passo({ metades: [metade(execucao, "Execução · 27ª Medição")] });
+    expect(api.mock.calls.map(c => c[0]).sort()).toEqual(["/api/medicoes/1/frc", "/api/medicoes/1/notas", "/api/medicoes/1/respostas-orgao"]);
+    await new Promise(r => setTimeout(r, 30));
+    expect(screen.queryByRole("heading", { name: "Notas fiscais" })).toBeNull();
+    chegar([]);
+    expect(await screen.findByRole("heading", { name: "Notas fiscais" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Notas esperadas: Execução · 27ª Medição" })).toBeTruthy();
+    expect(document.querySelectorAll(".k-soltar")).toHaveLength(1);
+  });
+
+  // o foco vai a' secao uma vez, assim que ela existe (useRolarAteSecao): dentro do bloco escondido, o navegador nao o aceitava
+  it("a seção #notas está à vista desde o primeiro desenho, para o link direto pôr o foco nela", async () => {
+    servidor();
+    passo();
+    const secao = document.getElementById("notas")!;
+    expect(secao.closest("[hidden]")).toBeNull();
+    expect(secao.textContent).toContain("Carregando as notas…");
+    await screen.findByText("1 de 3");
+    expect(document.getElementById("notas")).toBe(secao);
+    expect(secao.contains(screen.getByRole("heading", { name: "Notas fiscais" }))).toBe(true);
+  });
+
+  it("a resposta que demora segura as notas no máximo meio segundo; a que falha, nem isso", async () => {
+    api.mockImplementation(async (url: string) => url.endsWith("/respostas-orgao") ? new Promise(() => {})
+      : url.endsWith("/frc") ? SEM_CONSORCIO : NOTAS[url]);
+    const { unmount } = passo();
+    const antes = performance.now();
+    expect(await screen.findByRole("heading", { name: "Notas fiscais" }, { timeout: 2000 })).toBeTruthy();
+    expect(performance.now() - antes).toBeGreaterThan(400);
+    unmount();
+    api.mockImplementation(async (url: string) => {
+      if (url.endsWith("/respostas-orgao")) throw new Error("fora do ar");
+      return url.endsWith("/frc") ? SEM_CONSORCIO : NOTAS[url];
+    });
+    passo();
+    expect(await screen.findByRole("heading", { name: "Notas fiscais" }, { timeout: 400 })).toBeTruthy();
+  });
+
   it("sem resposta do faturamento, o bloco não aparece", async () => {
     api.mockImplementation(async (url: string) => url.endsWith("/frc") ? SEM_CONSORCIO
       : url.endsWith("/respostas-orgao") ? [] : NOTAS[url]);
@@ -286,7 +329,7 @@ describe("PassoNotas: o Validar no par", () => {
     passo({ metades });
   }
   const validarNoBloco = async (rotulo: string) =>
-    fireEvent.click(await within(screen.getByRole("region", { name: rotulo })).findByRole("button", { name: "Validar" }));
+    fireEvent.click(await within(await screen.findByRole("region", { name: rotulo })).findByRole("button", { name: "Validar" }));
 
   it("a nota do reajuste ainda espera: a mensagem diz o que falta, no lugar do Envio da nota", async () => {
     validarExecucao([metade({ ...execucao, estado: "nota_emitida", notas_a_validar: 1 }, "Execução · 27ª Medição"),

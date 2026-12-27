@@ -72,6 +72,8 @@ const invalido = (erro: string | undefined, id: string) => (erro ? { "aria-inval
 export type PropsPassoPlanilha = {
   /** a medicao da pagina */
   m: Medicao;
+  /** le o detalhe dela: na abertura, a mesma leitura da pagina (leituraJunta.ts) */
+  lerDetalhe?: (medicaoId: number) => Promise<DetalhePlanilha>;
   contratoId: number;
   /** o titulo da pagina ("7ª medição e reajuste") e a obra ("034/2025 · Restauração da MT-246"), no texto das janelas */
   titulo: string; obra: string;
@@ -94,6 +96,7 @@ export type PropsPassoPlanilha = {
   /** quantos registros desta medicao foram desfeitos de fora do passo: ele le de novo, sem perder o que se digita */
   desfeitos?: number;
 };
+const detalheDaMedicao = (id: number) => api<DetalhePlanilha>(`/api/medicoes/${id}`);
 
 export function PassoPlanilha(props: PropsPassoPlanilha) {
   const { m } = props;
@@ -156,7 +159,8 @@ function Prevista({ m, contratoId, titulo, obra, podeEditar, admin, aoMudar }: P
 
 type Painel = null | "revisao" | "sistema" | "liberar" | "complemento" | "reajuste";
 
-function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer, aoRecusar, desfeitos = 0 }: PropsPassoPlanilha) {
+function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer, aoRecusar, desfeitos = 0,
+  lerDetalhe = detalheDaMedicao }: PropsPassoPlanilha) {
   const mostrar = useMensagem(), retirar = useRetirarMensagem();
   const [d, setD] = useState<DetalhePlanilha | null>(null);
   const [erroLeitura, setErroLeitura] = useState("");
@@ -183,7 +187,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
    *  trocaria o passo, com o que a pessoa escreveu, pela falha. */
   async function carregar(comJanela = false) {
     try {
-      const x = await api<DetalhePlanilha>(`/api/medicoes/${m.id}`);
+      const x = await lerDetalhe(m.id);
       if (!montado.current) return;
       setD(x); setErroLeitura("");
       avisar(x);       // toda releitura certa avisa a pagina, para ela sair de uma falha anterior
@@ -193,12 +197,12 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   }
   useEffect(() => {
     let vivo = true;
-    api<DetalhePlanilha>(`/api/medicoes/${m.id}`)
+    lerDetalhe(m.id)
       .then(x => { if (vivo) { setD(x); setErroLeitura(""); avisar(x); } })
       .catch(e => { if (vivo) { setErroLeitura(mensagemDeErro(e)); avisos.current.aoRevisaoPendente?.(null); } })
       .finally(() => { if (vivo) setTentando(false); });
     return () => { vivo = false; };
-  }, [m.id, m.estado, tentativa, desfeitos]);
+  }, [lerDetalhe, m.id, m.estado, tentativa, desfeitos]);
 
   /** A recusa do registro do envio ou da revisao, que o formulario ja' mostra: le o passo de novo. Se a releitura tira o
    *  formulario da tela (o colega ja' enviou esta versao), a frase fica no alto do passo. Sem resposta, quem descobre se o registro

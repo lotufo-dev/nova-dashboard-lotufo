@@ -3,6 +3,7 @@ import { PODE_SAIR } from "./AndamentoEnvio";
 import { api, ApiErro, mensagemDeErro } from "./api";
 import { FilaDoEnvio, useFilaDeEnvio } from "./arquivosKit";
 import { useAgirLocal } from "./Boletim";
+import type { AoMudar } from "./MedicaoAtos";
 import { emailEnviado, envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type DuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { fmtTamanho } from "./formato";
@@ -34,7 +35,7 @@ const seJa = (url: string, feito: (x: RespostaOrgao) => boolean): Entrou<unknown
   (await api<RespostaOrgao[]>(url.replace(/\/\d+$/, ""))).find(x => url.endsWith(`/${x.id}`) && feito(x));
 
 /** A linha do pedido no cartao da resposta: os atos (quem edita) ou como ele foi atendido. */
-export function PedidoDaResposta({ r, medicaoId, aoMudar }: { r: RespostaOrgao; medicaoId: number; aoMudar?: () => unknown }) {
+export function PedidoDaResposta({ r, medicaoId, aoMudar }: { r: RespostaOrgao; medicaoId: number; aoMudar?: AoMudar }) {
   const [janela, setJanela] = useState<null | "fora" | "documento">(null);
   const conferir = usePedidoConferido(), duvida = useDuvidaDoEmail(), { agir, erro, ocupado } = useAgirLocal();
   const url = `/api/medicoes/${medicaoId}/respostas-orgao/${r.id}`;
@@ -59,14 +60,14 @@ export function PedidoDaResposta({ r, medicaoId, aoMudar }: { r: RespostaOrgao; 
           {aoMudar && <BotaoLink aria-disabled={ocupado || undefined}
             onClick={() => void agir(fim => conferir<unknown>(() => api(`${url}/reabrir`, { method: "POST" }), seJa(url, x => !!x.pedido_aberto),
               { recado: () => ({ naoDeu: "Não foi possível reabrir o pedido", se: "se o pedido foi reaberto", onde: r.assunto || r.remetente }), ...fim }),
-            "Pedido reaberto.", { depois: aoMudar })}>Reabrir</BotaoLink>}
+            "Pedido reaberto.", { depois: () => aoMudar() })}>Reabrir</BotaoLink>}
         </div>
       )}
       {erro && <Recusa>{erro}</Recusa>}
       {janela === "fora" && aoMudar && <JanelaRespondiFora url={url} resposta={r} aoFechar={() => setJanela(null)}
         aoSalvo={aberta => { duvida.resolvida(); if (aberta) setJanela(null); aoMudar(); }} />}
       {janela === "documento" && aoMudar && <JanelaResponderComDocumento url={url} resposta={r} duvida={duvida}
-        aoFechar={reler => { setJanela(null); if (reler) aoMudar(); }} aoReler={() => { aoMudar(); }}
+        aoFechar={reler => { setJanela(null); if (reler) aoMudar({ gravou: false }); }} aoReler={() => { aoMudar({ gravou: false }); }}
         aoEnviado={aberta => { if (aberta) setJanela(null); aoMudar(); }} />}
     </div>
   );

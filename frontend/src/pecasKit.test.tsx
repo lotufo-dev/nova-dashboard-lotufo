@@ -452,6 +452,18 @@ describe("MaisAcoes", () => {
     expect(screen.getByRole("menu", { hidden: true }).hidden).toBe(true);
   });
 
+  it("desligado: fica no lugar e recebe o foco, mas não abre nem no clique nem no teclado", () => {
+    render(<MaisAcoes desligado itens={[{ rotulo: "Editar", aoEscolher: () => {} }]} />);
+    const gatilho = screen.getByRole("button", { name: "Mais ações" });
+    expect(gatilho.getAttribute("aria-disabled")).toBe("true");
+    gatilho.focus();
+    expect(document.activeElement).toBe(gatilho);
+    fireEvent.click(gatilho);
+    fireEvent.keyDown(gatilho, { key: "Enter" });
+    expect(gatilho.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("todos desligados: abre com o foco no primeiro e o Esc fecha", async () => {
     render(<MaisAcoes itens={[
       { rotulo: "Editar", aoEscolher: () => {}, desligado: true, motivo: "Medição fechada" },

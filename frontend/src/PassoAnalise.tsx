@@ -5,6 +5,7 @@ import { boletimVigente, CaixaBoletim, JanelaAceiteDiferenca, LinhaBoletim, Linh
 import CampoValor from "./CampoValor";
 import { fmtTamanho } from "./formato";
 import { IconeKit } from "./iconesKit";
+import { useApareceJunto } from "./leituraJunta";
 import { Link } from "./Link";
 import { diasUteis } from "./listaMedicoes";
 import { descontaNaNota, EXCECOES } from "./medicao";
@@ -13,8 +14,9 @@ import {
   Arquivo, Bloco, Botao, BotaoLink, CaixaForm, Campo, CampoRotulo, EsperaLeitura, FeitoEm, Grade, NaoFeito, Nota, Pares, Recusa, Rodape,
   Soltar, Tirar, Traco, type Par,
 } from "./medicaoKit";
+import type { AoMudar } from "./MedicaoAtos";
 import type { Medicao } from "./Medicoes";
-import { Aviso, Contador, Falha, Janela, Selo, Trava } from "./pecasKit";
+import { Aviso, Carregando, Contador, Falha, Janela, Selo, Trava } from "./pecasKit";
 import { mesmoArquivo, mesmoTexto, usePedidoConferido } from "./pedidoConferido";
 import { diaMes } from "./Passos";
 import { LENDO_AINDA, useValorDaRevisao } from "./leituraPlanilha";
@@ -309,7 +311,7 @@ function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
   /** quem edita: "Usar como versão" na planilha que o leitor nao leu */
   aoUsar?: (p: PlanilhaDaResposta) => void;
   /** quem edita: a classificacao gravada (a lista e' relida, e a promessa e' a dessa leitura) */
-  aoClassificada?: () => unknown;
+  aoClassificada?: AoMudar;
 }) {
   const [outros, setOutros] = useState<RespostaOrgao | null>(null);
   if (respostas.length === 0) return null;
@@ -461,21 +463,25 @@ function CaixaRevisao({ medicaoId, contratoId, numero, tipo, principal, vigente,
   );
 }
 
+const sigaInteiro = () => api<PainelSiga>("/api/siga");
+
 /** Passo 2 nas obras com planilha/carta (a MT-PAR usa `PassoBoletim`, Boletim.tsx).
  *  - `feito`: o passo ja' foi feito e esta' aberto depois ("Feito em", o boletim em leitura); sem a prop, vale o estado
  *    da medicao (depois de `planilha_enviada`).
  *  - `atual`/`aoIrAtual`: "Ir ao passo atual (…)" no Feito em.
  *  - `focarBoletim`: o endereco veio com #boletim (a frente do SIGA): rola ate' a caixa e foca o primeiro campo;
  *    `aoFocar` consome a ancora (uma vez: voltar a' aba nao reabre nem rouba o foco).
- *  - `comSiga` (padrao true): a obra acompanha o processo pelo SIGA (o bloco "Localização do processo").
+ *  - `comSiga` (padrao true): quem abre ve o SIGA (o bloco "Localização do processo"). `lerSiga` o le: na abertura, a mesma
+ *    leitura da pagina (leituraJunta.ts).
  *  - `aoMudar`: depois de gravar (boletim, aceite, processo): a pagina le de novo; a confirmacao ja' saiu na mensagem
  *    flutuante. `aoRevisar`: a revisao foi gravada; a pagina descarta a conferencia antiga (gate Sol, PR #553). */
-export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito = false, atual, aoIrAtual, focarBoletim, aoFocar, comSiga = true, aoMudar, aoRevisar, aoRecusar }: {
+export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito = false, atual, aoIrAtual, focarBoletim, aoFocar, comSiga = true,
+  lerSiga = sigaInteiro, aoMudar, aoRevisar, aoRecusar }: {
   m: Medicao; planilha: DetalhePlanilha | null; podeEditar: boolean;
   feito?: boolean;
   /** #955 (P32): a medicao do espelho direto passou da Analise sem boletim (`passos_nao_feitos` do servidor) */
   naoFeito?: boolean; atual?: string | null; aoIrAtual?: () => void; focarBoletim?: boolean; aoFocar?: () => void; comSiga?: boolean;
-  aoMudar: () => unknown; aoRevisar?: () => void;
+  lerSiga?: () => Promise<PainelSiga>; aoMudar: AoMudar; aoRevisar?: () => void;
   /** a recusa do servidor (ja' mostrada perto do botao): a pagina se rele, porque outra pessoa pode ter agido antes */
   aoRecusar?: (e: unknown) => void;
 }) {
@@ -487,12 +493,12 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
   useEffect(() => {
     if (!comSiga) return;
     let vivo = true;
-    api<PainelSiga>("/api/siga")
+    lerSiga()
       .then(p => { if (vivo) { setSiga(p); setSigaFalhou(false); } })
       .catch(() => { if (vivo) setSigaFalhou(true); })
       .finally(() => { if (vivo) setLendoSiga(false); });
     return () => { vivo = false; };
-  }, [m.id, numero, relido, comSiga]);
+  }, [m.id, numero, relido, comSiga, lerSiga]);
   // #644: as respostas do orgao lidas da conversa do e-mail enviado; relidas quando uma leitura registra resposta nova
   const [respostas, setRespostas] = useState<RespostaOrgao[]>([]);
   const [usando, setUsando] = useState<PlanilhaDaResposta | null>(null);       // #954: "Usar como versão"
@@ -514,7 +520,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
   }, [lerRespostas]);
 
   // #957: classificada a resposta, a lista e a pagina (com quem esta') sao relidas
-  const classificada = () => { aoMudar(); return lerRespostas(); };
+  const classificada: AoMudar = x => { aoMudar(x); return lerRespostas(); };
   const [caixa, setCaixa] = useState<"boletim" | "revisao">("boletim");
   // "Registrar boletim novo" no passo feito. #boletim com o boletim ja' recebido abre ja' com ele (o foco vai junto)
   const [novo, setNovo] = useState(() => !!focarBoletim && (feito ?? !["prevista", "planilha_gerada", "planilha_enviada"].includes(m.estado))
@@ -544,8 +550,11 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
   const janelaAceite = aceitando && (
     <JanelaAceiteDiferenca m={m} salvando={aceite.ocupado} agir={aceite.agir} erro={aceite.erro} aoFechar={() => setAceitando(false)} />
   );
+  // o bloco do processo fica acima do formulario do boletim: os dois aparecem juntos
+  const comFormulario = podeEditar && !ehFeito;
+  const junto = useApareceJunto(!comFormulario || !comSiga || !!siga || sigaFalhou);
   // #boletim: a caixa (filha) ja' focou no efeito dela, que roda antes deste; a ancora e' consumida (uma vez)
-  useEffect(() => { if (focarBoletim) aoFocar?.(); }, [focarBoletim, aoFocar]);
+  useEffect(() => { if (focarBoletim && junto) aoFocar?.(); }, [focarBoletim, junto, aoFocar]);
 
   if (ehFeito) {
     const b = boletimVigente(m);
@@ -582,6 +591,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
     );
   }
 
+  if (!junto) return <><Pares itens={fatos} /><div className="medicao-espera"><Carregando rotulo="Carregando a análise do órgão…" /></div></>;
   return (
     <>
       <Pares itens={fatos} />
@@ -595,7 +605,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
           sub="Registre assim que o órgão aprovar; a medição passa a Espelhos (responsável: Lotufo)"
           // a revisao parte da versao vigente: so' se oferece depois de a planilha/carta ser lida
           aoRevisao={esperando && planilha && vigente ? () => setCaixa("revisao") : undefined}
-          aoConcluir={aoMudar} />
+          aoConcluir={() => aoMudar()} />
       ) : null}
       <Respostas respostas={respostas} siga={siga} medicaoId={m.id} aoUsar={setUsando} aoClassificada={classificada} />
       {usando && <JanelaUsarVersao medicaoId={m.id} planilha={usando} aoFechar={() => setUsando(null)}

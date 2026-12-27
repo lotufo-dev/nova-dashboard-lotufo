@@ -3,6 +3,7 @@ import { api, ApiErro, apiForm, mensagemDeErro } from "./api";
 import { Baixar } from "./arquivosKit";
 import { brl } from "./formato";
 import { motivoLeitura } from "./Notas";
+import type { AoMudar } from "./MedicaoAtos";
 import { fmtDataPura } from "./tempo";
 import { useMensagem } from "./mensagemFlutuante";
 import { Aviso, Falha, Selo } from "./pecasKit";
@@ -36,7 +37,7 @@ const MOTIVO: Record<string, string> = {
 };
 
 export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, semSoltar = false }: {
-  medicaoId: number; podeEditar: boolean; versao: number; aoMudar: () => void;
+  medicaoId: number; podeEditar: boolean; versao: number; aoMudar: AoMudar;
   aoLer?: (s: SituacaoFrc) => void;
   /** o passo Notas ja' tem a area de soltar das notas (a mesma rota): a da FRC nao se repete */
   semSoltar?: boolean;
@@ -98,7 +99,7 @@ export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, se
   const aoFalharBaixar = (e: unknown) => {
     if (!(e instanceof ApiErro) || (e.status !== 409 && e.status !== 404)) return;
     void carregar().catch(() => undefined);
-    aoMudar();
+    aoMudar({ gravou: false });
   };
 
   const numeroOk = /^\d{1,5}$/.test(numero) && Number(numero) > 0;

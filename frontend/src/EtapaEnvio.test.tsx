@@ -28,6 +28,19 @@ describe("useEnvios", () => {
     expect(api).toHaveBeenCalledWith("/api/notas/a-enviar");
   });
 
+  it("a lista sai antes de se saber quais são as medições, e não se pede de novo quando o par aparece", async () => {
+    api.mockResolvedValue({ envios: [envio(), envio({ chave: "c20:m632", medicao_ids: [632] })] });
+    const { result, rerender } = renderHook(({ ids }: { ids: number[] }) => useEnvios(ids), { initialProps: { ids: [] as number[] } });
+    expect(api).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(result.current.erro).toBe(""));
+    expect(result.current.envios).toBeNull();      // ainda sem as medicoes: o passo mostra que esta' lendo
+    rerender({ ids: [631] });
+    await waitFor(() => expect(result.current.envios?.map(e => e.chave)).toEqual(["c20:m631"]));
+    rerender({ ids: [631, 632] });
+    await waitFor(() => expect(result.current.envios?.map(e => e.chave)).toEqual(["c20:m631", "c20:m632"]));
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
   it("erro ao ler a lista vira a mensagem e a lista vazia", async () => {
     api.mockRejectedValue(new Error("fora do ar"));
     const { result } = renderHook(() => useEnvios([631]));
