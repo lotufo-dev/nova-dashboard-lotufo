@@ -270,6 +270,27 @@ describe("Medições: o Mês com a resposta de antes (memoria.ts)", () => {
     expect(screen.getByRole("table", { name: "Obras da competência" }).getAttribute("data-estado")).toBe("relendo");
   });
 
+  it("Exportar CSV espera a conferência: o arquivo e a tela nunca dizem valores diferentes", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10"), [url("2026-09")]: mes("2026-09") });
+    let responder: (d: unknown) => void = () => {};
+    api.mockImplementation(() => new Promise(ok => { responder = ok; }));
+    const desligado = () => {
+      expect(screen.queryByRole("link", { name: "Exportar CSV" })).toBeNull();
+      expect((screen.getByRole("button", { name: "Exportar CSV" }) as HTMLButtonElement).disabled).toBe(true);
+    };
+    const destino = () => screen.getByRole("link", { name: "Exportar CSV" }).getAttribute("href");
+    window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+    render(<Tela />);
+    desligado();
+    await act(async () => { responder(mes("2026-10")); });
+    expect(destino()).toBe("/api/medicoes/mes.csv?competencia=2026-10");
+    // ir a outra competencia ja' vista tambem abre com a resposta de antes
+    act(() => trocarBusca({ competencia: "2026-09" }));
+    desligado();
+    await act(async () => { responder(mes("2026-09")); });
+    expect(destino()).toBe("/api/medicoes/mes.csv?competencia=2026-09");
+  });
+
   it("a conferência que falha tira o número de antes e diz qual competência não foi lida", async () => {
     await jaLidas({ [url("2026-10")]: mes("2026-10") });
     api.mockRejectedValue(new Error("falhou"));

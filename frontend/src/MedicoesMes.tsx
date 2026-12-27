@@ -13,7 +13,7 @@ import {
   Aprovado, BotaoAto, ChipsContratante, desde, Espera, Parada, Procura, SemData, SigaBloco, TextoComDica, TextoDaObra, Valor,
 } from "./MedicoesPecas";
 import { AnuncioCarga, Dica, Esqueleto, Falha, Vazio } from "./pecasKit";
-import { useRelendo } from "./memoria";
+import { useConferindo, useRelendo } from "./memoria";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import { fmtDataHora, fmtDiaNoAno, mesAtualLocal } from "./tempo";
 
@@ -272,9 +272,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
       <div className="k-cartao__titulos"><div className="k-cartao__titulo-linha">{titulo}</div></div>
       <div className="k-cartao__acoes k-cartao__acoes--esticar med-controles">
         <Procura valor={texto} aoMudar={v => trocarBusca({ busca: v })} />
-        {dados && !trocando
-          ? <a className="k-botao k-botao--contorno" href={`/api/medicoes/mes.csv?${csv.toString()}`} download><IconeKit nome="baixar" />Exportar CSV</a>
-          : <button type="button" className="k-botao k-botao--contorno" disabled><IconeKit nome="baixar" />Exportar CSV</button>}
+        <ExportarCsv href={dados && !trocando ? `/api/medicoes/mes.csv?${csv.toString()}` : null} />
       </div>
     </header>
   );
@@ -428,6 +426,15 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
       </section>
     </>
   );
+}
+
+/** Exportar CSV: desligado sem a competencia na tela (`href` nulo) e enquanto a resposta de antes e' conferida (memoria.ts): o
+ *  arquivo sai do servidor, e a tela ainda mostraria outro valor. */
+function ExportarCsv({ href }: { href: string | null }) {
+  const conferindo = useConferindo();
+  return href && !conferindo
+    ? <a className="k-botao k-botao--contorno" href={href} download><IconeKit nome="baixar" />Exportar CSV</a>
+    : <button type="button" className="k-botao k-botao--contorno" disabled><IconeKit nome="baixar" />Exportar CSV</button>;
 }
 
 /** Uma etapa da faixa, o botao que liga o filtro ?etapa= (desligado quando nao ha' linha), com a dica do que ela junta. */
