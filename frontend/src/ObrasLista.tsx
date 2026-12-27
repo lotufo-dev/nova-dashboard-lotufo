@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { type Aviso } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
-import { IconeKit } from "./iconesKit";
+import { Girador, IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { contratanteDaObra, ehDoContratante, mesesDoMedido, nomeDaObra, posicaoDe, type ObraLista } from "./listaObras";
 import { brl } from "./Medicoes";
@@ -291,10 +291,14 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
   const nomeCt = contratanteValido ? chaves.get(contratanteValido) ?? contratanteValido : null;
   const hoje = hojeLocal();
 
+  // o farol le a parte: antes dele, a planilha sairia com a obra critica em branco, como a que esta' em dia
+  const esperaFarol = painel === undefined;
   const exportarCsv = () => {
+    if (esperaFarol) return;
     const nome = nomeDoCsv({ ...r, contratante: contratanteValido }, hoje);
-    baixarTexto(csvDasObras(ordenar(visiveis, r.ordem === "contratante" ? "contratante" : r.ordem), farois), nome);
-    mensagem({ titulo: `Baixado: ${nome}` });
+    baixarTexto(csvDasObras(ordenar(visiveis, r.ordem === "contratante" ? "contratante" : r.ordem), semFarol ? null : farois), nome);
+    mensagem(semFarol ? { titulo: `Baixado: ${nome}`, tom: "alerta", texto: "O farol não foi carregado: as colunas Farol e Aviso saíram como “não carregado”." }
+      : { titulo: `Baixado: ${nome}` });
   };
 
   const caminho = nomeCt ? [{ rotulo: "Obras", para: { tela: "obras" as const } }, { rotulo: nomeCt }] : [{ rotulo: "Obras" }];
@@ -304,11 +308,13 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
       acoes={lista ? (
         <>
           <div className="k-botao-lista ob-acoes-largas">
-            <button type="button" className="k-botao k-botao--contorno" onClick={exportarCsv}><IconeKit nome="baixar" />Exportar CSV</button>
+            <button type="button" className="k-botao k-botao--contorno" aria-busy={esperaFarol || undefined} aria-disabled={esperaFarol || undefined} onClick={exportarCsv}>
+              {esperaFarol ? <><Girador />Lendo o farol…</> : <><IconeKit nome="baixar" />Exportar CSV</>}
+            </button>
             <button type="button" className="k-botao k-botao--contorno" onClick={() => setQdop(true)}><IconeKit nome="planilha" />Exportar QDOP</button>
           </div>
           <span className="ob-acoes-estreitas">
-            <MaisAcoes rotulo="Exportar" soIcone itens={[{ rotulo: "Exportar CSV", aoEscolher: exportarCsv }, { rotulo: "Exportar QDOP", aoEscolher: () => setQdop(true) }]} />
+            <MaisAcoes rotulo="Exportar" soIcone itens={[{ rotulo: "Exportar CSV", aoEscolher: exportarCsv, desligado: esperaFarol, motivo: esperaFarol ? "Lendo o farol…" : undefined }, { rotulo: "Exportar QDOP", aoEscolher: () => setQdop(true) }]} />
           </span>
         </>
       ) : undefined} />

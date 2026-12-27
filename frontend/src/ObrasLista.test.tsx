@@ -147,6 +147,30 @@ describe("a lista de Obras no kit", () => {
     await waitFor(() => expect((screen.getByRole("button", { name: /^Farol:/ }) as HTMLButtonElement).disabled).toBe(true));
   });
 
+  it("o Exportar CSV espera o farol; se ele falhou, o arquivo e a mensagem dizem que não foi carregado", async () => {
+    const arquivos: Blob[] = [];
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (b: Blob) => { arquivos.push(b); return "blob:x"; }, revokeObjectURL: () => {} }));
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    let falhar: (e: unknown) => void = () => {};
+    api.mockImplementation((c: string) => (c === "/api/contratos" ? Promise.resolve(OBRAS) : new Promise((_, r) => { falhar = r; })));
+    window.history.replaceState(null, "", "/obras");
+    render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    const esperando = screen.getByRole("button", { name: "Lendo o farol…" });
+    expect(esperando.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(esperando);
+    expect(arquivos).toHaveLength(0);
+    await act(async () => { falhar(new Error("fora")); });
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    expect(screen.getByText(/^Baixado: obras-/)).toBeTruthy();
+    expect(screen.getByText("O farol não foi carregado: as colunas Farol e Aviso saíram como “não carregado”.")).toBeTruthy();
+    const linhas = (await arquivos[0].text()).trim().split("\r\n").slice(1);
+    expect(linhas).toHaveLength(3);
+    for (const l of linhas) expect(l.endsWith(";não carregado;não carregado")).toBe(true);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   it("#1010: o cabeçalho ordena pela coluna (a ordem do Ordenar), e de novo volta à ordem por contratante", async () => {
     abrir("/obras");
     await screen.findByRole("region", { name: "Tabela de obras" });
