@@ -180,7 +180,7 @@ function LinhaAviso({ a, hoje, ir }: { a: AvisoDaObra; hoje: string; ir: Ir }) {
 }
 
 function Avisos({ contratoId, versao, hoje, ir }: Pick<Props, "contratoId" | "versao" | "hoje" | "ir">) {
-  const { dados, recarregar } = useLer<{ avisos: AvisoDaObra[] }>("/api/inicio", versao);
+  const { dados, recarregar } = useLer<{ avisos: AvisoDaObra[] }>(`/api/inicio?contrato_id=${contratoId}`, versao);
   const [todos, setTodos] = useState(false);
   const { nossos, doOrgao } = avisosDaLateral(dados?.avisos ?? [], contratoId);
   const n = nossos.length + doOrgao.length;
