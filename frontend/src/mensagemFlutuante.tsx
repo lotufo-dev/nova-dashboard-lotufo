@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { comPontoFinal, mensagemDeErro, semResposta } from "./api";
+import { comPontoFinal, mensagemDeErro, RecusaDaTela, semResposta } from "./api";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { EVENTO_JANELA } from "./pecasKit";
 
@@ -91,8 +91,10 @@ export function useAvisarQuemSaiu(): (erro: unknown, recado: Recado) => boolean 
 }
 
 /** O que se desfaz: `nome` e' o que volta ("fotos.pdf"), `feito` o titulo do fim ("Anexo de volta."), `trazer` o pedido e `voltou`
- *  a pergunta ao servidor se ja' esta' de volta. `texto`: a segunda linha, quando nao e' o nome. */
-export type Desfeito = { chave: string; nome: string; feito: string; texto?: string; trazer: () => Promise<unknown>; voltou: () => Promise<boolean> };
+ *  a pergunta ao servidor se ja' esta' de volta. `texto`: a segunda linha, quando nao e' o nome. `soAqui`: so' a mensagem ainda tem o
+ *  que volta (a imagem que o servidor nao guarda), e a recusa dele tambem oferece tentar de novo. */
+export type Desfeito = { chave: string; nome: string; feito: string; texto?: string; soAqui?: boolean;
+  trazer: () => Promise<unknown>; voltou: () => Promise<boolean> };
 
 /** O Desfazer de uma remocao (#1004, #1046), do clique ao fim numa mensagem so': "Trazendo de volta…" na hora, o fim, ou por que nao
  *  deu. A resposta que se perde nao diz que nao voltou: o servidor e' perguntado, e a tentativa que ele recusa por ja' ter
@@ -107,7 +109,7 @@ export function useDesfazer(): (d: Desfeito) => Promise<void> {
         const perdida = semResposta(e);
         mostrar({ titulo: perdida ? `Confira se ${nome} voltou` : `Não foi possível trazer ${nome} de volta`,
           texto: perdida ? NAO_CHEGOU : comPontoFinal(mensagemDeErro(e)), tom: "alerta", permanente: true, chave,
-          acao: perdida ? { rotulo: "Tentar novamente", aoClicar: () => void desfazer(d) } : undefined });
+          acao: perdida || (d.soAqui && !(e instanceof RecusaDaTela)) ? { rotulo: "Tentar novamente", aoClicar: () => void desfazer(d) } : undefined });
         return;
       }
     }

@@ -337,10 +337,10 @@ describe("a recusa de quem já saiu da tela", () => {
 
 describe("o Desfazer de uma remoção", () => {
   /** O servidor que devolve o anexo, ou nao, conforme o teste. */
-  function comServidor({ trazer, voltou = async () => false }: { trazer: () => Promise<unknown>; voltou?: () => Promise<boolean> }) {
+  function comServidor({ trazer, voltou = async () => false, soAqui }: { trazer: () => Promise<unknown>; voltou?: () => Promise<boolean>; soAqui?: boolean }) {
     function Tela() {
       const desfazer = useDesfazer();
-      return <button type="button" onClick={() => void desfazer({ chave: "anexo-3", nome: "fotos.pdf", feito: "Anexo de volta.", trazer, voltou })}>Desfazer</button>;
+      return <button type="button" onClick={() => void desfazer({ chave: "anexo-3", nome: "fotos.pdf", feito: "Anexo de volta.", trazer, voltou, soAqui })}>Desfazer</button>;
     }
     render(<ProvedorMensagens><Tela /></ProvedorMensagens>);
     fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
@@ -363,6 +363,16 @@ describe("o Desfazer de uma remoção", () => {
     await responder();
     expect(textoDe("alert")).toEqual(["Não foi possível trazer fotos.pdf de volta", "O prazo para desfazer passou."]);
     expect(screen.queryByRole("button", { name: "Tentar novamente" })).toBeNull();
+  });
+
+  it("quando só a mensagem ainda tem o que volta, a recusa do servidor também oferece tentar de novo", async () => {
+    const trazer = vi.fn(async () => { throw new ApiErro(500, "Falha ao gravar"); });
+    comServidor({ trazer, soAqui: true });
+    await responder();
+    expect(textoDe("alert")).toEqual(["Não foi possível trazer fotos.pdf de volta", "Falha ao gravar."]);
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    await responder();
+    expect(trazer).toHaveBeenCalledTimes(2);
   });
 
   it("a resposta que se perdeu depois de o servidor desfazer: pergunta a ele, e diz que voltou", async () => {
