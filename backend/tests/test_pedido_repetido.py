@@ -7,6 +7,9 @@ import pytest
 from app import auth, db, pedido_repetido
 from app.pedido_repetido import PedidoRepetido
 from tests.conftest import _png
+from tests.test_api_pleitos import api as api_pleitos  # noqa: F401 (fixture)
+from tests.test_cartas_medicao import _carta
+from tests.test_cartas_montadas import api as api_cartas  # noqa: F401 (fixture)
 
 NUMERO = "0123456789abcdef0123456789abcdef"
 
@@ -162,3 +165,51 @@ def test_a_resposta_vale_por_pouco_tempo_e_a_grande_nao_se_guarda(monkeypatch):
     for _ in range(2):
         _pedir(meio, ("/api/gravar", "s1", "c" * 32))
     assert app.feitos == 5
+
+
+# as rotas que gravam uma linha nova a cada pedido: o clique repetido pelo navegador deixava duas
+def test_carta_registrada_por_fora_repetida_pelo_navegador_fica_uma_vez(api_pleitos):
+    cl, cid, _ = api_pleitos
+    dados = {"tipo": "reequilibrio", "data": "2026-07-01", "meio": "email", "numero_oficio": "438"}
+    r = [cl.post(f"/api/contratos/{cid}/cartas-externas", data=dados, headers={"X-Pedido": NUMERO}) for _ in range(2)]
+    assert [x.status_code for x in r] == [201, 201] and r[0].json() == r[1].json()
+    assert _quantas("cartas_externas") == 1
+
+
+def test_oficio_montado_corrigido_e_enviado_com_cada_pedido_repetido(api_pleitos):
+    """O segundo pedido leva a resposta do primeiro, e nao a recusa de quem ja' montou, corrigiu ou enviou."""
+    from tests.test_api_pleitos import _corpo
+    cl, cid, _ = api_pleitos
+
+    def duas(numero, rota, corpo):
+        r = [cl.post(rota, json=corpo, headers={"X-Pedido": numero * 32}) for _ in range(2)]
+        assert r[0].status_code in (200, 201) and r[0].content == r[1].content, [x.text[:200] for x in r]
+        return r[0].json()
+    pid = duas("a", f"/api/contratos/{cid}/pleitos", {"tipo": "prazo", "numero_oficio": "122", "dias": 60, "justificativa": "Chuvas acima da média"})["id"]
+    duas("b", f"/api/pleitos/{pid}/montar", {})
+    visto = cl.get(f"/api/pleitos/{pid}").json()
+    duas("c", f"/api/pleitos/{pid}/corrigir", {"numero_oficio": "123", "dias": 60, "justificativa": "Chuvas acima da média",
+                                               "visto": {k: visto.get(k) for k in ("numero_oficio", "dias", "justificativa", "montado_sha256", "assinado_sha256")}})
+    duas("d", f"/api/pleitos/{pid}/montar", {})
+    pv = cl.post(f"/api/pleitos/{pid}/previa").json()
+    duas("e", f"/api/pleitos/{pid}/enviar", {**_corpo(pv), "justificativa": "o memorial segue depois"})
+    assert (_quantas("pleitos"), _quantas("envios")) == (1, 1)
+
+
+def test_carta_da_medicao_montada_duas_vezes_no_mesmo_clique_fica_uma(api_cartas):
+    from tests.test_cartas_montadas import _estado, _medicao, _pdf, _texto
+    cl, aplicar = api_cartas
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    cl.post(f"/api/medicoes/{mid}/planilha-arquivos", data={"tipo": "planilha_pdf"}, files={"arquivo": _pdf("planilha", "planilha.pdf")})
+    corpo = _texto(_estado(cl, mid)["cartas"][0], "404")
+    r = [cl.post(f"/api/medicoes/{mid}/cartas/medicao/montar", json=corpo, headers={"X-Pedido": NUMERO}) for _ in range(2)]
+    assert r[0].status_code == 200 and r[0].content == r[1].content, r[0].text
+    assert _quantas("medicao_cartas") == 1
+
+
+def _quantas(tabela: str) -> int:
+    c = db.get_conn()
+    try:
+        return c.execute(f"SELECT COUNT(*) FROM {tabela}").fetchone()[0]
+    finally:
+        c.close()
