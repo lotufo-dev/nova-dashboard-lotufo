@@ -86,7 +86,7 @@ const ATOS = { anexos: "mudar os anexos do", montar: "montar a carta do", curva:
   descartar: "descartar o" };
 type Ato = keyof typeof ATOS;
 
-/** Outra pessoa (ou outra aba) montou a carta depois que esta tela a leu (`pleitos.CartaMudou`). */
+/** Outra pessoa (ou outra aba) montou a carta ou anexou a assinada depois que esta tela a leu (`pleitos.CartaMudou`). */
 const cartaMudou = (e: unknown): e is ApiErro => e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "CARTA_MUDOU";
 
 function mensagem(e: unknown): string {
@@ -312,8 +312,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const anexarPeca = (tipo: string, f: File) => { setTipoDaPeca(tipo); void anexar("anexos", peca, f, "Documento anexado.", { tipo }); };
   const anexarAssinado = (f: File) => void anexar("assinado", assinado, f, "PDF assinado anexado.");
   const montar = () => agir("montar", async () => {
-    try { await api(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo, carta_vista: p.montado_sha256 ?? null }) }); } catch (e) {
-      if (cartaMudou(e)) aoMudar();        // outra pessoa montou: o cartao traz a carta dela
+    try { await api(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo, carta_vista: p.montado_sha256 ?? null, assinada_vista: p.assinado_sha256 ?? null }) }); } catch (e) {
+      if (cartaMudou(e)) aoMudar();        // outra pessoa montou ou anexou a assinada: o cartao traz a carta dela
       throw e;
     }
     setOutroTexto(false);

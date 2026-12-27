@@ -536,7 +536,8 @@ def test_montar_de_uma_tela_antiga_nao_apaga_a_carta_que_outra_pessoa_montou(api
     pid, _ = _pronto(cl, cid)
     antes = cl.get(f"/api/pleitos/{pid}").json()
     texto = antes["corpo_carta"]
-    r = cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": f"{texto}\n\nParágrafo da colega.", "carta_vista": antes["montado_sha256"]})
+    r = cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": f"{texto}\n\nParágrafo da colega.", "carta_vista": antes["montado_sha256"],
+                                                     "assinada_vista": antes["assinado_sha256"]})
     assert r.status_code == 200
     da_colega = r.json()
     for r in (cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": f"{texto}\n\nMeu parágrafo.", "carta_vista": antes["montado_sha256"]}),
@@ -548,6 +549,26 @@ def test_montar_de_uma_tela_antiga_nao_apaga_a_carta_que_outra_pessoa_montou(api
     assert "Parágrafo da colega." in agora["corpo_carta"] and agora["montado_sha256"] == da_colega["montado_sha256"]
     assert cl.get(f"/api/pleitos/{pid}/documento?qual=montada&vista={agora['montado_sha256']}").status_code == 200
     assert cl.post(f"/api/pleitos/{pid}/montar", json={"corpo": texto, "carta_vista": agora["montado_sha256"]}).status_code == 200
+
+
+def test_montar_de_uma_tela_de_antes_da_assinada_nao_a_joga_fora(api):
+    """A carta montada segue a mesma quando a colega anexa a assinada: a tela diz tambem qual assinada mostrava. Recusa ate' a
+    pessoa ver que ela existe; ai' montar por cima e' escolha dela."""
+    cl, cid, _ = api
+    pid = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "reajuste", "numero_oficio": "122"}).json()["id"]
+    antes = cl.post(f"/api/pleitos/{pid}/montar", json={"carta_vista": None}).json()
+    doc = cl.get(f"/api/pleitos/{pid}/documento?qual=montada")
+    assinada = cl.post(f"/api/pleitos/{pid}/assinado", files=_arquivo("a.pdf", _assinar(doc.content), "application/pdf")).json()
+    assert assinada["montado_sha256"] == antes["montado_sha256"]
+    pedido = {"corpo": antes["corpo_carta"], "carta_vista": antes["montado_sha256"]}
+    for visto in ({}, {"assinada_vista": None}, {"assinada_vista": "a" * 64}):
+        r = cl.post(f"/api/pleitos/{pid}/montar", json={**pedido, **visto})
+        assert r.status_code == 409 and r.json()["detail"]["codigo"] == "CARTA_MUDOU", r.text
+        assert re.fullmatch(r"A carta assinada foi anexada por .+ em \d\d/\d\d às \d\d:\d\d, depois que esta página foi aberta: com "
+                            r"a mudança, ela deixaria de valer", r.json()["detail"]["mensagem"])
+    assert cl.get(f"/api/pleitos/{pid}").json()["assinado_sha256"] == assinada["assinado_sha256"]
+    r = cl.post(f"/api/pleitos/{pid}/montar", json={**pedido, "assinada_vista": assinada["assinado_sha256"]})
+    assert r.status_code == 200 and r.json()["assinado_sha256"] is None, r.text
 
 
 def test_duas_montagens_da_mesma_tela_ao_mesmo_tempo_so_uma_vale(api):

@@ -43,6 +43,7 @@ Sha = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 class MontarIn(BaseModel):
     corpo: str | None = Field(default=None, max_length=20000)
     carta_vista: str | None = Sha       # o `montado_sha256` que a tela mostrava; nulo, nenhuma carta montada
+    assinada_vista: str | None = Sha    # o `assinado_sha256`, conferido junto dela
 
 
 class EnvioIn(BaseModel):
@@ -424,7 +425,8 @@ def montar(pid: ID, dados: MontarIn, usuario: dict = Depends(exigir("editar_cada
     _existe(conn, pid)
     try:
         pleitos.montar(conn, usuario["id"], pid, dados.corpo,
-                       vista=dados.carta_vista if "carta_vista" in dados.model_fields_set else pleitos.NAO_DISSE)
+                       vista=dados.carta_vista if "carta_vista" in dados.model_fields_set else pleitos.NAO_DISSE,
+                       assinada_vista=dados.assinada_vista)
     except pleitos.CartaMudou as e:
         raise HTTPException(409, detail={"codigo": e.codigo, "mensagem": str(e)}) from None
     except envio_reserva.EnvioEmAndamento as e:         # e-mail saindo: a carta e' a que vai nele

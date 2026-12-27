@@ -868,17 +868,31 @@ NAO_DISSE = object()        # a chamada que nao diz qual carta via (a interna; a
 
 def conferir_carta_vista(conn, p: dict, vista: str | None) -> None:
     """`vista`: o sha256 da carta montada que a tela mostrava. Com outra no lugar, diz quem a montou e quando."""
-    if p["montado_sha256"] == vista:
-        return
-    r = conn.execute("SELECT usuario_id, criado_em, acao FROM audit_log WHERE entidade='pleito' AND entidade_id=? AND "
-                     "acao IN ('pleito.montar','pleito.corrigir') ORDER BY id DESC LIMIT 1", (str(p["id"]),)).fetchone()
-    o_que = "Este pedido foi corrigido" if r and r["acao"] == "pleito.corrigir" else "Esta carta foi montada"
+    if p["montado_sha256"] != vista:
+        raise _mudou_depois(conn, p["id"], ("pleito.montar", "pleito.corrigir"), "confira o texto de agora")
+
+
+def conferir_assinada_vista(conn, p: dict, vista: str | None) -> None:
+    """`vista`: o sha256 da carta assinada que a tela mostrava. Quem monta ou corrige joga a assinada fora: com uma que a tela
+    nao mostrava (a carta montada segue a mesma), recusa e diz quem a anexou e quando."""
+    if p["assinado_sha256"] and p["assinado_sha256"] != vista:
+        raise _mudou_depois(conn, p["id"], ("pleito.assinado",), "com a mudança, ela deixaria de valer")
+
+
+_O_QUE_MUDOU = {"pleito.montar": "Esta carta foi montada", "pleito.corrigir": "Este pedido foi corrigido",
+                "pleito.assinado": "A carta assinada foi anexada"}
+
+
+def _mudou_depois(conn, pleito_id: int, acoes: tuple[str, ...], e_agora: str) -> CartaMudou:
+    r = conn.execute(f"SELECT usuario_id, criado_em, acao FROM audit_log WHERE entidade='pleito' AND entidade_id=? AND acao IN "
+                     f"({','.join('?' * len(acoes))}) ORDER BY id DESC LIMIT 1", (str(pleito_id), *acoes)).fetchone()
     quem = f" por {envio_reserva._nome(conn, r['usuario_id'])} em {envio_reserva._local(r['criado_em']):%d/%m às %H:%M}" if r else ""
-    raise CartaMudou(f"{o_que}{quem}, depois que esta página foi aberta: confira o texto de agora")
+    return CartaMudou(f"{_O_QUE_MUDOU[r['acao'] if r else acoes[0]]}{quem}, depois que esta página foi aberta: {e_agora}")
 
 
 def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje: datetime.date | None = None,
-           vista=NAO_DISSE) -> dict:
+           vista=NAO_DISSE, assinada_vista: str | None = None) -> dict:
+    """`vista` e `assinada_vista`: a carta montada e a assinada que a tela mostrava."""
     hoje = hoje or tempo.hoje_local()
     p = _linha(conn, pleito_id)
     _editavel(p)
@@ -893,6 +907,7 @@ def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje
         agora = _anexos_mudaveis(conn, pleito_id)
         if vista is not NAO_DISSE:          # sob o lock: quem monta por ultimo apagaria o texto e a assinada do outro
             conferir_carta_vista(conn, agora, vista)
+            conferir_assinada_vista(conn, agora, assinada_vista)
         conn.execute("UPDATE pleitos SET corpo_carta=?, montado_arquivo=?, montado_sha256=?, montado_paginas=?, "
                      "assinado_arquivo=NULL, assinado_sha256=NULL, conferencia=NULL, situacao='montado' WHERE id=?",
                      (corpo, rel, sha, n, pleito_id))
