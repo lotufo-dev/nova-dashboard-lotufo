@@ -561,6 +561,24 @@ describe("Nova medição no kit (#925)", () => {
     }
   });
 
+  it("a leitura que falha ao trocar o Tipo diz o que houve e tenta de novo, com o preenchido no lugar", async () => {
+    responder();
+    await abrir();
+    await formularioPronto();
+    preencher("1.300.000,01");
+    const ok = api.getMockImplementation()!;
+    api.mockImplementation(async (url: string) => { if (url.includes("/planilhas/sugestao")) throw new ApiErro(500, "fora do ar"); return ok(url); });
+    fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "projeto" } });
+    const falha = (await screen.findByText("Não foi possível ler o nº e a competência da série de Projeto")).closest("[role=alert]")! as HTMLElement;
+    expect(screen.queryByText("Lendo a sugestão…")).toBeNull();
+    api.mockImplementation(async (url: string) => (url.includes("/planilhas/sugestao") ? { ...SUG, tipo: "projeto", numero: 2, numero_orgao: null, anterior: null } : ok(url)));
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect((screen.getByLabelText("Nº da medição") as HTMLInputElement).value).toBe("2"));
+    expect(screen.queryByText(/Não foi possível ler o nº/)).toBeNull();
+    expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("1.300.000,01");
+    expect(screen.getByText("planilha.pdf")).toBeTruthy();
+  });
+
   it("diretoria: acesso restrito, sem formulário", async () => {
     responder();
     const { container } = await abrir({ perfil: "diretoria" });
