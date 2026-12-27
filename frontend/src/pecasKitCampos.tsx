@@ -450,7 +450,7 @@ export function Soltar({
 }
 
 /** O veu da pagina inteira (.k-soltar--pagina): aparece quando arquivos sao arrastados sobre a pagina e entrega o que foi
- *  solto em qualquer lugar dela. Decorativo para o leitor de tela (o caminho de teclado e' o botao Anexar da pagina).
+ *  solto em qualquer lugar dela, menos o que outra area de soltar ja' recebeu. Decorativo para o leitor de tela (o caminho de teclado e' o botao Anexar da pagina).
  *  `ativo={false}` desliga (outra janela aberta, sem permissao). */
 export function VeuSoltar({ aoSoltar, titulo = "Solte os PDFs para anexar", texto, ativo = true }: {
   aoSoltar: (arquivos: File[]) => void; titulo?: ReactNode; texto?: ReactNode; ativo?: boolean;
@@ -466,9 +466,11 @@ export function VeuSoltar({ aoSoltar, titulo = "Solte os PDFs para anexar", text
     const sai = () => { dentro = Math.max(0, dentro - 1); if (!dentro) setArrastando(false); };
     const solta = (ev: globalThis.DragEvent) => {
       if (!temArquivo(ev)) return;
+      const recebido = ev.defaultPrevented;      // uma area de soltar da pagina ou da janela aberta ja' ficou com ele
       ev.preventDefault();
       dentro = 0;
       setArrastando(false);
+      if (recebido) return;
       const a = Array.from(ev.dataTransfer?.files ?? []);
       if (a.length) aoSoltarRef.current(a);
     };
