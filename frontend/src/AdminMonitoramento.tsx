@@ -146,10 +146,15 @@ function CartaoRm({ s, ir, aoSincronizar, sincronizando, aoVerRodadas }: {
         + `${ultima?.erro ? `: ${ultima.erro}` : ""}. Última rodada bem-sucedida: ${hoje(s.ultima_boa_em)}.`}</Aviso></>;
   } else if (s.estado === "atrasado") {
     const h = s.atraso_horas ?? horasDesde(s.ultima_boa_em);
+    // a rodada que falhou ha' pouco traz o motivo; sem tentativa ha' mais de duas horas, quem parou foi a tarefa
+    const falhou = ultima?.estado === "failed" ? ultima : null;
+    const parada = (horasDesde(ultima?.iniciado_em) ?? Infinity) >= 2;
+    const porque = (falhou ? ` A última rodada, de ${hoje(falhou.iniciado_em)}, falhou${falhou.erro ? `: ${falhou.erro}` : ""}.` : "")
+      + (parada ? " Ela roda de hora em hora: confira a tarefa no servidor." : "");
     corpo = <><Pares itens={[["Última rodada bem-sucedida", `${hoje(s.ultima_boa_em)}${h !== null ? ` (há ${h} h)` : ""}`, "ruim"]]} />
       <Aviso tom="ruim" linha>{s.ultima_boa_em
-        ? `Sem rodada bem-sucedida desde ${hoje(s.ultima_boa_em)}${h !== null ? ` (há ${h} h)` : ""}. Ela roda de hora em hora: confira a tarefa no servidor.`
-        : "Nenhuma rodada bem-sucedida ainda. Ela roda de hora em hora: confira a tarefa no servidor."}</Aviso></>;
+        ? `Sem rodada bem-sucedida desde ${hoje(s.ultima_boa_em)}${h !== null ? ` (há ${h} h)` : ""}.${porque}`
+        : `Nenhuma rodada bem-sucedida ainda.${porque}`}</Aviso></>;
   } else if (s.estado === "exclusao") {
     corpo = <><Pares itens={[["Última rodada", hoje(ultima?.iniciado_em)]]} />{numeros}
       <Aviso tom="alerta" linha>{s.exclusao_aviso ?? "Exclusão em massa recusada. Nada foi marcado como excluído."}</Aviso></>;

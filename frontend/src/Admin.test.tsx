@@ -167,6 +167,24 @@ describe("Administração > Monitoramento", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("o RM não respondeu em 30 segundos");
   });
 
+  it("RM atrasado com as rodadas falhando: o cartão diz o motivo, e só manda conferir a tarefa quando ela não roda", async () => {
+    const ha = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    const rm = (rodada: object) => ({ rm: { nivel: "falha" as const, estado: "atrasado", selo: "Atrasado", tom: "ruim" as const, atraso_horas: 4, ultima_boa_em: ha(4),
+      ultima_rodada: { id: 9, disparo: "agendado", estado: "failed", iniciado_em: ha(1), terminado_em: ha(1), erro: "a senha do RM venceu", ...rodada } } });
+    servir({ "/api/admin/monitoramento": monitoramento(rm({})) });
+    abrir("monitoramento");
+    const aviso = (await screen.findByText(/^Sem rodada bem-sucedida desde/)).textContent!;
+    expect(aviso).toMatch(/\(há 4 h\)\. A última rodada, de .+, falhou: a senha do RM venceu\.$/);
+    cleanup();
+    // a ultima tentativa tambem e' antiga (ou foi a que deu certo): a tarefa parou
+    for (const rodada of [{ iniciado_em: ha(4), estado: "success", erro: null }, { iniciado_em: ha(3.5) }]) {
+      servir({ "/api/admin/monitoramento": monitoramento(rm(rodada)) });
+      abrir("monitoramento");
+      expect((await screen.findByText(/^Sem rodada bem-sucedida desde/)).textContent).toMatch(/Ela roda de hora em hora: confira a tarefa no servidor\.$/);
+      cleanup();
+    }
+  });
+
   it("a cópia de segurança por e-mail tem esse nome no cartão e no botão", async () => {
     servir({ "/api/admin/copia-dono": { emails: 1, partes: 1, completo: true } });
     abrir("monitoramento");
