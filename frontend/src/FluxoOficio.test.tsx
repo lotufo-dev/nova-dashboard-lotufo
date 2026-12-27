@@ -324,7 +324,7 @@ describe("Um aviso por ato no cartão do ofício", () => {
     let vez = 0;
     api.mockImplementation((caminho: string) => (!caminho.endsWith(rota) ? Promise.resolve({})
       : (vez += 1) === 1 ? Promise.reject(new ApiErro(500, "Servidor indisponível")) : segunda.pedido));
-    naTela({ ...PLEITO, pendencias: [{ codigo: "curva_s", mensagem: "Curva S não anexada: atualize a curva S" }] });
+    naTela({ ...PLEITO, assinado_arquivo: null, pendencias: [{ codigo: "curva_s", mensagem: "Curva S não anexada: atualize a curva S" }] });
     const clicado = botao(nome);
     fireEvent.click(clicado);
     const recusa = await screen.findByRole("alert");
@@ -457,7 +457,7 @@ describe("Enviar o ofício ao órgão", () => {
     const montar = espera();
     api.mockImplementation((caminho: string) => (caminho.endsWith("/montar") ? montar.pedido
       : Promise.resolve(caminho === "/api/pleitos/4/previa" ? { ...PREVIA, pendencias: [] } : {})));
-    naTela(PLEITO);
+    naTela({ ...PLEITO, assinado_arquivo: null });
     fireEvent.click(botao("Prévia do e-mail"));
     await screen.findByLabelText("Prévia do e-mail");
     fireEvent.click(botao("Montar carta"));

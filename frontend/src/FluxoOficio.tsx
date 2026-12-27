@@ -42,6 +42,8 @@ export type Pleito = {
   criado_em?: string | null;
   /** o e-mail do sistema que levou a carta; o PDF anexado no registro do envio feito por fora */
   envio_id?: number | null; envio_externo_arquivo?: string | null;
+  /** o conteudo da carta montada e o da assinada: mudaram, a previa aberta nao vale mais */
+  montado_sha256?: string | null; assinado_sha256?: string | null;
   /** o envio ao orgao reservado e nao concluido (preso, ou que saiu sem o registro final) */
   reserva?: EnvioReservadoLido | null;
   /** Reajuste: a chave do apostilamento que atendeu o pleito (o cadastro preenche, issue #271). */
@@ -71,7 +73,7 @@ export function BaixarCartaEnviada({ p }: { p: Pleito }) {
 }
 
 type Previa = { para: string[]; copia: string[]; assunto: string; corpo: string;
-  anexos: { nome: string; tamanho: number }[]; total: number; limite: number; pendencias: Pendencia[] };
+  anexos: { nome: string; tamanho: number; sha256: string }[]; total: number; limite: number; pendencias: Pendencia[] };
 
 const MIN_JUSTIFICATIVA = 10;        // o servidor recusa menos que isso (pleitos.MIN_JUSTIFICATIVA)
 /** A conexao caiu durante o envio e o servidor nao confirmou que o oficio saiu: ele pode estar enviando ainda. */
@@ -208,7 +210,11 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const [tentou, setTentou] = useState(false);   // clicou em Enviar: so' ai' o campo mostra o que falta
   const [descartando, setDescartando] = useState(false);
   const [motivo, setMotivo] = useState("");
+  const [trocarAssinada, setTrocarAssinada] = useState(false);     // a pergunta antes de montar por cima da carta assinada
   const avisar = useMensagem();
+  // a previa e' o retrato do oficio de quando abriu: o que vai no e-mail mudou, fecha, e a pessoa confere a nova
+  const noEmail = [p.montado_sha256, p.assinado_sha256, p.numero_oficio, ...p.anexos.map(a => a.id)].join();
+  useEffect(() => { setPrevia(null); }, [noEmail]);
   useEffect(() => { setCorpo(p.corpo_carta || p.corpo_padrao || ""); }, [p.id, p.corpo_carta, p.corpo_padrao]);
   const editavel = podeEditar && p.origem === "sistema" && !["enviado", "descartado"].includes(p.situacao);
   const mudou = editavel && corpo.trim() !== (p.corpo_carta || p.corpo_padrao || "").trim();   // carta editada e ainda nao montada
@@ -304,8 +310,9 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const enviar = (m: Mensagem) => agir("enviar", async () => {
     try {
       await api(`/api/pleitos/${p.id}/enviar`, { method: "POST", body: JSON.stringify({
-        ...m, justificativa: justificativa || null }) });
+        ...m, justificativa: justificativa || null, anexos_previa: previa?.anexos ?? [], pendencias_previa: previa?.pendencias.map(x => x.mensagem) ?? [] }) });
     } catch (e) {
+      if (e instanceof ApiErro && e.corpo?.codigo === "ANEXOS_MUDARAM") { setPrevia(null); aoMudar(); }     // mudou em outra tela
       if (!(e instanceof ApiErro && e.status === 0)) throw e;
       // a resposta se perdeu no caminho, e o e-mail nao se desfaz: quem diz se ele saiu e' o servidor
       const saiu = await api<Pleito>(`/api/pleitos/${p.id}`).then(x => x.situacao === "enviado", () => false);
@@ -390,7 +397,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
             {editavel && (
               <div className="k-botao-lista">
                 {/* primario so' enquanto a carta nao foi montada: depois dela o passo e' assinar e enviar */}
-                <Botao tom={p.nome_documento ? "contorno" : "cheio"} {...botaoDe("montar")} gerundio="Montando…" onClick={() => void montar()}>Montar carta</Botao>
+                <Botao tom={p.nome_documento ? "contorno" : "cheio"} {...botaoDe("montar")} gerundio="Montando…" onClick={() => { if (p.assinado_arquivo && !naoMontada) setTrocarAssinada(true); else void montar(); }}>Montar carta</Botao>
                 {naoMontada ? <Botao disabled>{rotuloDoPdf}</Botao> : p.nome_documento && (
                   <Baixar cara="botao" controle={carta} href={`/api/pleitos/${p.id}/documento`} nome={p.nome_documento}>{rotuloDoPdf}</Baixar>
                 )}
@@ -444,6 +451,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
             </div>
           )}
           {recusa("previa")}
+          {!previa && recusa("enviar")}
 
           {previa && (
             <div aria-label="Prévia do e-mail" className="ta-legado">
@@ -482,6 +490,14 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           <Aviso tom="alerta" linha>Enviado com ressalva: {p.envio_justificativa}</Aviso>
         )}
       </div>
+      {trocarAssinada && (
+        <Janela titulo="Montar a carta de novo?" largura="media" aoFechar={() => setTrocarAssinada(false)}
+          texto="O PDF assinado deixa de valer: a carta nova precisa ser assinada no DocuSign."
+          pe={<>
+            <Botao onClick={() => setTrocarAssinada(false)}>Manter a assinada</Botao>
+            <Botao tom="cheio" onClick={() => { setTrocarAssinada(false); void montar(); }}>Montar de novo</Botao>
+          </>} />
+      )}
       {descartando && (
         <Janela titulo="Descartar este ofício" largura="media" formulario perigo aoFechar={() => { if (!ocupado) fecharDescarte(); }}
           texto={`${p.rotulo}${p.numero_oficio ? ` · ${p.numero_oficio}` : ""}: o ofício sai da lista de trabalho e o motivo fica no histórico.`}

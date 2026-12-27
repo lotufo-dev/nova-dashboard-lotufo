@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import { BaixarCartaEnviada, CartaoPleito, type Pleito } from "./FluxoOficio";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
@@ -16,7 +17,7 @@ const PLEITO: Pleito = {
   enviado_em: null, envio_justificativa: null, anexos: [], exigidos: [],
 };
 const PREVIA = { para: ["orgao@exemplo.com"], copia: [], assunto: "Ofício 301/2026", corpo: "Bom dia.",
-  anexos: [{ nome: "Oficio 301.pdf", tamanho: 2048 }], total: 2048, limite: 26214400, pendencias: [] };
+  anexos: [{ nome: "Oficio 301.pdf", tamanho: 2048, sha256: "a".repeat(64) }], total: 2048, limite: 26214400, pendencias: [] };
 
 const naTela = (p: Pleito, aoMudar: () => void = () => {}) =>
   render(<ProvedorMensagens><CartaoPleito p={p} podeEditar aoMudar={aoMudar} /></ProvedorMensagens>);
@@ -85,5 +86,68 @@ describe("A carta que foi ao órgão", () => {
     expect(pdf()).toBeNull();
     rerender(<BaixarCartaEnviada p={{ ...PLEITO, envio_id: null }} />);
     expect(pdf()).toBeNull();
+  });
+});
+
+describe("A prévia aberta e o ofício que mudou depois dela", () => {
+  const falta = [{ codigo: "anexo", mensagem: "Cronograma físico-financeiro: não anexado" }];
+  const cartao = (p: Pleito, aoMudar: () => void = () => {}) => <ProvedorMensagens><CartaoPleito p={p} podeEditar aoMudar={aoMudar} /></ProvedorMensagens>;
+  const previaNaTela = () => screen.queryByLabelText("Prévia do e-mail");
+  /** Abre a previa; o envio responde com `envio`. */
+  async function abrir(p: Pleito, envio: () => Promise<unknown>, aoMudar: () => void = () => {}) {
+    api.mockImplementation((caminho: string) => (caminho === "/api/pleitos/4/enviar" ? envio()
+      : Promise.resolve(caminho === "/api/pleitos/4/previa" ? { ...PREVIA, pendencias: falta } : {})));
+    const tela = render(cartao(p, aoMudar));
+    fireEvent.click(botao("Prévia do e-mail"));
+    fireEvent.change(await screen.findByLabelText(/Justificativa/), { target: { value: "o cronograma segue amanhã" } });
+    return tela;
+  }
+
+  it("o envio leva os anexos e as pendências que a pessoa viu", async () => {
+    await abrir(PLEITO, () => Promise.resolve({ envio_id: 9 }));
+    fireEvent.click(botao("Enviar"));
+    await waitFor(() => expect(chamou("/api/pleitos/4/enviar")).toBe(true));
+    expect(JSON.parse(api.mock.calls.find(c => c[0] === "/api/pleitos/4/enviar")![1].body)).toMatchObject({
+      anexos_previa: PREVIA.anexos, pendencias_previa: [falta[0].mensagem] });
+  });
+
+  it.each<[string, Partial<Pleito>]>([
+    ["a carta montada de novo", { situacao: "montado", assinado_arquivo: null, assinado_sha256: null, conferencia: null, montado_sha256: "m2" }],
+    ["o assinado trocado", { assinado_sha256: "a2" }],
+    ["um anexo que entrou", { anexos: [{ id: 8, tipo: "outro", nome: "fotos.pdf", tamanho: 900 }] }],
+  ])("%s fecha a prévia: o e-mail se confere de novo", async (_caso, mais) => {
+    const lido: Pleito = { ...PLEITO, montado_sha256: "m1", assinado_sha256: "a1" };
+    const tela = await abrir(lido, () => Promise.resolve({}));
+    tela.rerender(cartao({ ...lido }));
+    expect(previaNaTela()).not.toBeNull();                       // a releitura que nao muda nada a deixa aberta
+    tela.rerender(cartao({ ...lido, ...mais }));
+    expect(previaNaTela()).toBeNull();
+    expect(botao("Prévia do e-mail").disabled).toBe(false);
+  });
+
+  it("mudou em outra tela: o servidor recusa, a prévia fecha, o motivo fica ao lado do botão e o ofício se lê de novo", async () => {
+    const aoMudar = vi.fn(), motivo = "O que falta neste ofício mudou depois da prévia (Carta ainda não assinada): abra a prévia de novo";
+    await abrir(PLEITO, () => Promise.reject(new ApiErro(422, motivo, { codigo: "ANEXOS_MUDARAM", mensagem: motivo })), aoMudar);
+    fireEvent.click(botao("Enviar"));
+    expect((await screen.findByRole("alert")).textContent).toBe(motivo);
+    expect(previaNaTela()).toBeNull();
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    fireEvent.click(botao("Prévia do e-mail"));                 // a previa nova pede a justificativa outra vez
+    expect((await screen.findByLabelText(/Justificativa/) as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("Montar carta com o PDF assinado anexado pergunta antes de jogar o assinado fora", async () => {
+    api.mockResolvedValue({});
+    naTela(PLEITO);
+    fireEvent.click(botao("Montar carta"));
+    const janela = () => within(screen.getByRole("dialog"));
+    expect(screen.getByRole("dialog").textContent).toContain("O PDF assinado deixa de valer");
+    fireEvent.click(janela().getByRole("button", { name: "Manter a assinada" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(chamou("/api/pleitos/4/montar")).toBe(false);
+    fireEvent.click(botao("Montar carta"));
+    fireEvent.click(janela().getByRole("button", { name: "Montar de novo" }));
+    expect(await screen.findByText("Carta montada.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

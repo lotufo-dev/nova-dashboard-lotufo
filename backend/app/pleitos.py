@@ -905,15 +905,17 @@ def previa_envio(conn, pleito_id: int, remetente: str | None = None, hoje: datet
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
     lidos = _ler_anexos(conn, p) if lidos is None else lidos
-    anexos = [(n, len(b) if b is not None else a["tamanho"]) for n, b, a in lidos]
-    total = sum(t for _, t in anexos)
+    # o sha256: o envio confere que os anexos sao os que a pessoa viu aqui, e nao outros de mesmo nome e tamanho
+    anexos = [{"nome": n, "tamanho": len(b) if b is not None else a["tamanho"],
+               "sha256": arquivos.sha_de(b) if b is not None else a["sha256"]} for n, b, a in lidos]
+    total = sum(x["tamanho"] for x in anexos)
     pend = pendencias(conn, p, hoje, _curvas_lidas(lidos))
     if total > correio.MAX_TOTAL:
         pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // (1024 * 1024)} MB, acima do limite "
                                                       f"do e-mail ({correio.MAX_TOTAL // (1024 * 1024)} MB)"})
     return {"para": para, "copia": copia, "assunto": carta.preencher(textos.get("email_assunto", ""), campos),
             "corpo": carta.preencher(textos.get("email_corpo", ""), campos).strip(),
-            "anexos": [{"nome": n, "tamanho": t} for n, t in anexos], "total": total,
+            "anexos": anexos, "total": total,
             "limite": correio.MAX_TOTAL, "pendencias": pend}
 
 
@@ -923,8 +925,23 @@ def _html(corpo: str) -> str:
     return "".join(f"<p>{escape(par).replace(chr(10), '<br>')}</p>" for par in corpo.strip().split("\n\n"))
 
 
+def _conferir_pendencias(vistas: list[str], atuais: list[dict]) -> None:
+    """A lista de agora tem de ser a que a pessoa viu na previa e, se for o caso, justificou."""
+    from app.protocolo import AnexosMudaram
+    agora = [x["mensagem"] for x in atuais]
+    if sorted(vistas) == sorted(agora):
+        return
+    novas = [m for m in agora if m not in vistas]
+    raise AnexosMudaram(f"O que falta neste ofício mudou depois da prévia{f' ({novas[0]})' if novas else ''}: abra a prévia "
+                        "de novo para conferir antes de enviar")
+
+
 def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str], assunto: str, corpo: str,
-           justificativa: str | None = None, hoje: datetime.date | None = None, cco: list[str] | None = None) -> int:
+           justificativa: str | None = None, hoje: datetime.date | None = None, cco: list[str] | None = None,
+           anexos_previa: list[dict] | None = None, pendencias_previa: list[str] | None = None) -> int:
+    """`anexos_previa` (nome, tamanho e sha256) e `pendencias_previa` (as mensagens): o que a pessoa conferiu na previa,
+    como no envio da planilha/carta. A rota os exige; None nao confere (chamada interna)."""
+    from app import planilha_envio
     hoje = hoje or tempo.hoje_local()
     p = _linha(conn, pleito_id)
     # Tudo o que recusa vem ANTES do e-mail (que nao se desfaz).
@@ -942,6 +959,11 @@ def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str
         raise ValueError("Anexos acima do limite do e-mail")
     if _memoria_divergente(conn, p):            # a justificativa nao libera: o orgao receberia outra planilha
         raise ValueError(MEMORIA_DIVERGENTE)
+    # antes da justificativa: a que a pessoa escreveu e' a da lista que ela viu (a carta remontada perdeu a assinatura)
+    if pendencias_previa is not None:
+        _conferir_pendencias(pendencias_previa, pv["pendencias"])
+    if anexos_previa is not None:
+        planilha_envio._conferir_anexos(anexos_previa, pv["anexos"])
     justificativa = (justificativa or "").strip() or None
     if pv["pendencias"] and len(justificativa or "") < MIN_JUSTIFICATIVA:
         raise ValueError(f"{texto.contar(len(pv['pendencias']), 'pendência', 'pendências')} na prévia: informe a justificativa "
@@ -979,6 +1001,7 @@ def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str
         if novas:
             raise ValueError(f"{novas[0]}: a prévia mudou enquanto se preparava o envio e nada foi enviado; "
                              "confira de novo")
+        planilha_envio._conferir_anexos(pv["anexos"], pv_reservado["anexos"])      # trocado antes da reserva, na outra aba
         pv = pv_reservado                       # a auditoria registra as pendencias do que de fato saiu
         marca = {"hoje": hoje.isoformat(), "pendencias": pv["pendencias"], "justificativa": justificativa}
         envio_id = correio.enviar_e_registrar(conn, usuario, _tipo_envio(atual), para,

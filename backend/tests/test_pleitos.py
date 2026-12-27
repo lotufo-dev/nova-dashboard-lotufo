@@ -756,4 +756,4 @@ def test_previa_com_a_curva_sumida_lista_a_pendencia_sem_quebrar(cenario):
     arquivos.caminho_seguro(curva["arquivo"]).unlink()
     pv = pleitos.previa_envio(c, pid)
     assert pleitos.CURVA_S_ILEGIVEL in [x["mensagem"] for x in pv["pendencias"]]
-    assert {"nome": "Curva S.xlsx", "tamanho": curva["tamanho"]} in pv["anexos"]
+    assert {"nome": "Curva S.xlsx", "tamanho": curva["tamanho"], "sha256": curva["sha256"]} in pv["anexos"]

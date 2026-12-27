@@ -7,10 +7,11 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StrictInt
 
-from app import arquivos, cartas_externas, envio_reserva, graph, leitura_planilha_reajuste, pdfs, pleitos, prazos, reajuste, siga
+from app import arquivos, cartas_externas, envio_reserva, graph, leitura_planilha_reajuste, pdfs, pleitos, prazos, protocolo, reajuste, siga
 from app.api_auth import conexao
 from app.api_espelhos import _emails
 from app.api_medicoes import ID, MAX_INT64, _contrato_existe
+from app.api_planilha_envio import AnexoConferido
 from app.permissoes import exigir
 
 router = APIRouter()
@@ -41,6 +42,9 @@ class EnvioIn(BaseModel):
     assunto: str = Field(min_length=1, max_length=300)
     corpo: str = Field(max_length=20000)
     justificativa: str | None = Field(default=None, max_length=2000)
+    # o que a pessoa conferiu na previa: obrigatorio, como no envio da planilha/carta; mudou depois dela, o envio recusa
+    anexos_previa: list[AnexoConferido] = Field(max_length=60)
+    pendencias_previa: list[str] = Field(max_length=60)
 
 
 class DescartarIn(BaseModel):
@@ -443,10 +447,14 @@ def enviar(pid: ID, dados: EnvioIn, usuario: dict = Depends(exigir("editar_cadas
     try:
         eid = pleitos.enviar(conn, {"id": usuario["id"], "email": usuario["email"]}, pid, _emails(dados.para),
                              _emails(dados.copia), dados.assunto.strip(), dados.corpo, dados.justificativa,
-                             cco=_emails(dados.cco))
+                             cco=_emails(dados.cco), anexos_previa=[x.model_dump() for x in dados.anexos_previa],
+                             pendencias_previa=dados.pendencias_previa)
     except envio_reserva.EnvioEmAndamento as e:
         conn.rollback()
         raise HTTPException(409, detail=e.detalhe()) from None
+    except protocolo.AnexosMudaram as e:      # a tela fecha a previa pelo `codigo`, como nos outros envios
+        conn.rollback()
+        raise HTTPException(422, detail={"codigo": e.codigo, "mensagem": str(e)}) from None
     except (ValueError, graph.ErroGraph) as e:
         conn.rollback()
         raise HTTPException(422, str(e)) from None
