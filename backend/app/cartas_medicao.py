@@ -663,8 +663,8 @@ def _de_outra_planilha(conn, v: dict, arq: dict) -> bool:
 
 def _partes(conn, m: dict, c: dict, papel: str, v: dict | None, outra_planilha: bool = False) -> tuple[list[dict], list[dict]]:
     """(partes, faltam) do PDF montado depois da carta: o PDF da planilha, o da planilha de reajuste (na carta que
-    leva o reajuste) e os documentos "vai no oficio" (#462), na ordem do cadastro do orgao. A carta so' do reajuste
-    leva so' a planilha de reajuste (Q10). O PDF impresso de outra versao da planilha fica de fora, como a planilha de
+    leva o reajuste) e os documentos "vai no oficio" (#462), na ordem do cadastro do orgao. A carta do reajuste que
+    sai com a da medicao leva so' a planilha de reajuste (Q10). O PDF impresso de outra versao da planilha fica de fora, como a planilha de
     reajuste em .xlsx (`planilha_envio._reajuste_da_versao`), salvo com `outra_planilha`. `faltam`: {rotulo, exigido} do
     que ficou de fora."""
     from app import pleitos, planilha_envio
@@ -684,7 +684,8 @@ def _partes(conn, m: dict, c: dict, papel: str, v: dict | None, outra_planilha: 
         parte("planilha_pdf", True)
     if leva_reajuste:
         parte("reajuste_pdf", papel == "reajuste")     # na carta junta, o reajuste pode estar na planilha da medicao
-    if leva_medicao and c.get("orgao_id"):
+    # os documentos da medicao vao na carta dela; o reajuste atrasado (#966) so' tem a do reajuste, e leva os dele
+    if (leva_medicao or m["tipo"] == "reajuste") and c.get("orgao_id"):
         familia, regras, _ = pleitos._orgao(conn, c)
         no_oficio = tipos_no_oficio(familia, regras, c)
         pecas = [dict(r) for r in conn.execute(
