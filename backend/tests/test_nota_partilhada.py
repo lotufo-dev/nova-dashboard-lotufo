@@ -111,10 +111,32 @@ def test_a_conferencia_da_nota_partilhada_compara_a_parte_da_medicao(cenario, _t
         assert (notas.conferencias_atuais(c, mid), notas.a_validar(c, mid)) == ({nid: []}, [])
     # a medicao que passou a valer outra coisa: a parte diverge
     c.execute("UPDATE medicoes SET valor_protocolado_centavos=? WHERE id=?", (B + 1, b)); c.commit()
-    assert notas.conferencias_atuais(c, b)[nid] == [{"campo": "valor", "espelho": B + 1, "nota": B, "grau": "divergente"}]
+    assert notas.conferencias_atuais(c, b)[nid] == [{"campo": "valor", "espelho": B + 1, "nota": B, "grau": "divergente", "sem_espelho": True}]
     # o PDF de outro valor nao passa por ser partilhada
     anexar(a, NOTA + 100)
     assert notas.conferencias_atuais(c, a)[nid] == [{"campo": "valor", "espelho": NOTA, "nota": NOTA + 100, "grau": "divergente"}]
+
+
+def test_outra_nota_numa_medicao_nao_mexe_na_que_divide_a_nota_com_ela(cenario, _texto):  # noqa: F811
+    """A B vale mais que a parte dela na nota partilhada, e a diferenca vem noutra nota: as duas somam a medicao ao centavo,
+    e a A, em que ninguem mexeu, continua sem diferenca, sem aviso e sem pendencia."""
+    c, cid, uid = cenario
+    a, b, nid = _duas(c, cid, uid, "nota_emitida", "nota_emitida")
+    usuario = {"id": uid, "email": "leo@l.com"}
+    emissao = c.execute("SELECT emissao FROM notas_fiscais WHERE id=?", (nid,)).fetchone()[0]
+
+    def anexar(mid, numero, valor):
+        _texto("leiaute desconhecido")
+        r = notas.anexar_pdf(c, usuario, mid, _pdf_com_texto(f"nota {numero} {mid}"), f"NFS {numero}.pdf")
+        return notas.registrar_manual(c, usuario, mid, r["documento_id"], numero, emissao, valor)
+    anexar(a, 856, NOTA)
+    c.execute("UPDATE medicoes SET valor_protocolado_centavos=? WHERE id=?", (B + 50_001, b)); c.commit()
+    assert [notas.motivo_da_trava(x, "nota_emitida") for x in notas.a_validar(c, b)] == [
+        "As notas somam R$ 2.000,02, e a medição, R$ 2.500,03: anexe a nota que falta ou reemita a NF 856"]
+    anexar(b, 900, 50_001)
+    gravada = c.execute("SELECT conferencia FROM notas_fiscais WHERE id=?", (nid,)).fetchone()[0]
+    assert json.loads(gravada) == [] and notas.divergencias_da_medicao(c, a) == [] and notas.avisos(c) == []
+    assert notas.a_validar(c, b) == [] and notas.a_validar(c, a) == []
 
 
 @pytest.mark.parametrize("como", ["situacao='cancelada', status_rm='C'", "situacao='cancelada', excluida_rm_em=datetime('now')"],

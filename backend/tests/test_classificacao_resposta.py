@@ -188,3 +188,72 @@ def test_voltar_a_outros_nao_traz_os_documentos_da_classificacao_anterior(api, t
     assert _classificar(cl, mid, rid, "aprovou").json()["arquivos"] == []
     assert _classificar(cl, mid, rid, "outros", texto="Reunião marcada.").json()["arquivos"] == []
     assert _linha("SELECT COUNT(*) AS n FROM medicao_resposta_arquivos")["n"] == 1     # gravado, so' nao se mostra
+
+
+def test_corrigir_outros_mantem_o_documento_ate_a_pessoa_tirar(api, tmp_path):
+    cl, cid, _ = api
+    mid, rid = _respondida(cl, cid, tmp_path)
+    _classificar(cl, mid, rid, "outros", texto="Pediu reunao.", arquivo=("ata.pdf", PDF, "application/pdf"))
+    r = _classificar(cl, mid, rid, "outros", texto="Pediu reunião.").json()
+    assert (r["classificacao_texto"], [a["nome"] for a in r["arquivos"]]) == ("Pediu reunião.", ["ata.pdf"])
+    assert [a["nome"] for a in _classificar(cl, mid, rid, "outros").json()["arquivos"]] == ["ata.pdf"]     # so' o documento
+    # outro documento entra no lugar; o X tira o que ha'
+    r = _classificar(cl, mid, rid, "outros", texto="Pediu reunião.", arquivo=("ata 2.pdf", PDF, "application/pdf")).json()
+    assert [a["nome"] for a in r["arquivos"]] == ["ata 2.pdf"]
+    url = f"/api/medicoes/{mid}/respostas-orgao/{rid}/classificacao"
+    assert cl.post(url, data={"classificacao": "outros", "sem_arquivo": "true"}).status_code == 422       # ficaria vazia
+    assert cl.post(url, data={"classificacao": "outros", "texto": "Só o texto.", "sem_arquivo": "true"}).json()["arquivos"] == []
+
+
+def test_orgao_que_respondeu_fica_dito_na_medicao_e_na_fila_ate_alguem_classificar(api, tmp_path):
+    """Com o aviso do sino dispensado, a pagina, a linha do tempo e a fila seguem dizendo que o orgao respondeu; a
+    classificacao, ou a resposta da empresa, tira o aviso. O colega e a ausencia automatica nao contam."""
+    cl, cid, _ = api
+    mid, eid, conversa = _enviada(cl, cid)
+    c = db.get_conn()       # o envio veio antes da resposta
+    c.execute("UPDATE envios SET enviado_em='2026-11-09 10:00:00' WHERE id=?", (eid,)); c.commit(); c.close()
+    na_pagina = lambda: next(m for m in cl.get(f"/api/contratos/{cid}/medicoes").json() if m["id"] == mid)
+    na_fila = lambda: next(x for g in cl.get("/api/medicoes/lista").json()["grupos"] for x in g["linhas"] if x["medicao_id"] == mid)
+    _resposta_simulada(tmp_path, conversa, nome="001", assunto="Resposta automática: medição", recebida_em="2026-11-09T14:00:00Z")
+    _resposta_simulada(tmp_path, conversa, nome="002", de="colega@lotufo.com", recebida_em="2026-11-09T15:00:00Z")
+    cl.post("/api/correio/respostas/ler")
+    assert na_pagina()["orgao_respondeu_em"] is None and na_fila()["orgao_respondeu_em"] is None
+    _resposta_simulada(tmp_path, conversa, nome="003", recebida_em="2026-11-10T14:00:00Z")
+    (nova,) = cl.post("/api/correio/respostas/ler").json()["novas"]
+    cl.post(f"/api/correio/respostas/vistas/{mid}", json={"ate": nova["id"]})
+    m = na_pagina()
+    assert m["orgao_respondeu_em"] == na_fila()["orgao_respondeu_em"] == "2026-11-10T14:00:00Z"
+    respondeu = "Órgão respondeu por e-mail em 10/11/2026 (Fiscal do contrato)"
+    assert [e["texto"] for e in m["edicoes_valor"] if "respondeu por e-mail" in e["texto"]] == [respondeu]
+    assert _classificar(cl, mid, nova["id"], "nada_a_fazer").status_code == 200
+    m = na_pagina()
+    assert m["orgao_respondeu_em"] is None and na_fila()["orgao_respondeu_em"] is None
+    assert respondeu in [e["texto"] for e in m["edicoes_valor"]]          # o fato fica na linha do tempo
+
+
+def test_mensagem_da_consorciada_em_copia_nao_e_o_orgao_respondendo(api, tmp_path):
+    """Quem nao e' do dominio do Para nem de orgao publico escreve em nome proprio: o sino, o alto da medicao e a linha do
+    tempo dizem o nome, e nenhum diz que o orgao respondeu. O colega do fiscal e outro orgao publico contam como o orgao."""
+    cl, cid, _ = api
+    mid, eid, conversa = _enviada(cl, cid)
+    c = db.get_conn()       # o envio veio antes da resposta
+    c.execute("UPDATE envios SET enviado_em='2026-11-09 10:00:00' WHERE id=?", (eid,)); c.commit(); c.close()
+    na_pagina = lambda: next(m for m in cl.get(f"/api/contratos/{cid}/medicoes").json() if m["id"] == mid)
+    na_fila = lambda: next(x for g in cl.get("/api/medicoes/lista").json()["grupos"] for x in g["linhas"] if x["medicao_id"] == mid)
+    _resposta_simulada(tmp_path, conversa, de="financeiro@beta.exemplo.com.br", texto="Segue a nossa parte.")
+    (dela,) = cl.post("/api/correio/respostas/ler").json()["novas"]
+    (i,) = [x for x in cl.get("/api/sino").json()["itens"] if x["tipo"] == "resposta"]
+    assert (i["titulo"], i["grupo"]) == ("Fiscal do contrato escreveu na conversa com o órgão", "terceiro")
+    assert cl.post(f"/api/correio/respostas/vistas/{mid}", json={"ate": i["ate"], "grupo": "terceiro"}).json() == {"marcadas": 1}
+    m = na_pagina()
+    assert (m["orgao_respondeu_em"], na_fila()["orgao_respondeu_em"]) == (None, None)
+    assert m["terceiro_escreveu"] == {"quem": "Fiscal do contrato", "em": "2026-11-10T14:00:00Z"}
+    textos = [e["texto"] for e in m["edicoes_valor"]]
+    assert "Fiscal do contrato escreveu na conversa com o órgão em 10/11/2026" in textos and not any("Órgão respondeu" in t for t in textos)
+    for n, de in enumerate(("outra.pessoa@orgao-a.exemplo.com.br", "protocolo@exemplo.gov.br"), start=2):
+        em = f"2026-11-1{n}T14:00:00Z"
+        _resposta_simulada(tmp_path, conversa, f"00{n}", de=de, recebida_em=em)
+        cl.post("/api/correio/respostas/ler")
+        assert na_pagina()["orgao_respondeu_em"] == em
+    assert _classificar(cl, mid, dela["id"], "nada_a_fazer").status_code == 200
+    assert na_pagina()["terceiro_escreveu"] is None

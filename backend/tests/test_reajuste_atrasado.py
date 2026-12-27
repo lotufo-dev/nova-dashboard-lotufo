@@ -380,6 +380,23 @@ def test_recusa_o_reajuste_que_ja_foi_com_a_planilha_da_principal(api):
     assert r.status_code == 422 and "já foi ao órgão com a planilha/carta dela" in r.json()["detail"]
 
 
+def test_o_reajuste_so_na_revisao_descartada_ainda_e_atrasado(api):
+    """A planilha de reajuste foi anexada a uma revisao que se descartou: ela nao foi ao orgao, e o registro continua aberto."""
+    from tests.test_cartas_montadas import _revisar, _xlsx
+    cl, aplicar = api
+    _, mid = _principal(cl, aplicar, carta_medicao=_carta())
+    c = db.get_conn()
+    cid = c.execute("SELECT contrato_id FROM medicoes WHERE id=?", (mid,)).fetchone()[0]
+    medicoes.criar(c, 1, {"contrato_id": cid, "numero": 4, "tipo": "reajuste", "competencia": "2026-07"})
+    c.commit(); c.close()
+    assert _revisar(cl, mid).status_code == 201
+    r = cl.post(f"/api/medicoes/{mid}/planilha-arquivos", data={"tipo": "reajuste_xlsx"}, files={"arquivo": _xlsx()})
+    assert r.status_code == 200, r.text
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/voltar", json={"versao": 2, "motivo": "o reajuste vai em carta propria"})
+    assert r.status_code == 201, r.text
+    assert _atrasado(cl, mid).status_code == 201
+
+
 def test_o_reajuste_atrasado_nao_avisa_periodo_fora_de_ordem(api):
     from app import avisos_medicao
     cl, aplicar = api

@@ -146,6 +146,30 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     apiForm.mockClear();
   });
 
+  it("a revisão com outra versão no meio: diz de quem é, sem levar a página embora, e o segundo clique registra no lugar dela", async () => {
+    const AVISO = "A versão 2 chegou na resposta do órgão em 05/11/2026, às 10:12, com R$ 30.000,01, depois de esta página abrir. Confira antes: a sua entra no lugar dela";
+    apiForm.mockImplementation(async (_url: string, fd: FormData) => {
+      if (!fd.has("versao_vista")) return {};
+      if (fd.get("versao_vista") === "1") throw new ApiErro(409, AVISO, { codigo: "REVISAO_MAIS_NOVA", mensagem: AVISO, versao: 2 });
+      return { versao: 3 };
+    });
+    const montada = { ...PLANILHA, envio_planilha: { ...PLANILHA.envio_planilha, carta_montada: true } } as DetalhePlanilha, aoRecusar = vi.fn(), aoRevisar = vi.fn();
+    render(<ProvedorMensagens><PassoAnalise m={ENVIADA} planilha={montada} podeEditar aoMudar={vi.fn()} aoRecusar={aoRecusar} aoRevisar={aoRevisar} /></ProvedorMensagens>);
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar solicitação de revisão" }));
+    const revisao = screen.getByRole("region", { name: "Solicitação de revisão" });
+    fireEvent.change(within(revisao).getByLabelText(/^Motivo/), { target: { value: "O fiscal pediu" } });
+    fireEvent.change(revisao.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF"], "v2.pdf")] } });
+    fireEvent.change(within(revisao).getByLabelText(/Valor solicitado/), { target: { value: "50.000,01" } });
+    fireEvent.click(within(revisao).getByRole("button", { name: "Registrar revisão" }));
+    expect(await within(revisao).findByText(AVISO)).toBeTruthy();
+    expect(aoRecusar).not.toHaveBeenCalled();
+    fireEvent.click(within(revisao).getByRole("button", { name: "Registrar como Versão 3" }));
+    expect(await screen.findByText("Versão 3 registrada.")).toBeTruthy();
+    expect(aoRevisar).toHaveBeenCalledTimes(1);
+    apiForm.mockReset();
+    apiForm.mockResolvedValue({ versao: 2 });
+  });
+
   it("a planilha da revisão é lida na hora: o valor antigo sai enquanto lê, o lido entra e o registro diz para esperar", async () => {
     let chegar!: (r: unknown) => void;
     apiForm.mockImplementationOnce(() => new Promise(ok => { chegar = ok; }));
@@ -364,6 +388,21 @@ describe("Respostas do órgão por e-mail (issue #644)", () => {
   const R = (id: number, recebida_em: string, trecho: string) => ({ id, medicao_id: 5, remetente: "fiscal@orgao-a.exemplo.com.br",
     remetente_nome: id === 1 ? "Fiscal do contrato" : null, recebida_em, assunto: "RES: medição", trecho, anexos: [] as string[] });
 
+  it("a leitura que falha diz a falha (não some com o bloco), e Tentar novamente traz as respostas", async () => {
+    let caido = true;
+    api.mockImplementation(async (caminho: string) => {
+      if (caminho !== "/api/medicoes/5/respostas-orgao") return { processos: [] };
+      if (caido) throw new Error("fora do ar");
+      return [R(1, "2026-11-10T14:00:00Z", "Favor corrigir.")];
+    });
+    ver(ENVIADA);
+    expect(await screen.findByText("Não foi possível ler as respostas por e-mail.")).toBeTruthy();
+    caido = false;
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Favor corrigir.")).toBeTruthy();
+    expect(screen.queryByText("Não foi possível ler as respostas por e-mail.")).toBeNull();
+  });
+
   it("lista remetente, data, trecho e anexos, na ordem que o servidor mandou", async () => {
     api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao"
       ? [{ ...R(2, "2026-11-11T13:00:00Z", "Segue o parecer."), anexos: ["BM-123-2026.pdf"] }, R(1, "2026-11-10T14:00:00Z", "Recebido.")]
@@ -400,6 +439,15 @@ describe("Respostas do órgão por e-mail (issue #644)", () => {
     const lista = await screen.findByRole("list", { name: "Respostas por e-mail" });
     expect(lista.textContent).toContain("Recebido.");
     expect(lista.textContent).not.toContain("Segue a nota.");
+  });
+
+  it("a mensagem de um colega e a resposta automática dizem o que são, e não passam por resposta do órgão", async () => {
+    api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao"
+      ? [{ ...R(2, "2026-11-11T13:00:00Z", "Vou conferir."), da_empresa: true }, { ...R(1, "2026-11-10T14:00:00Z", "Estou fora."), ausencia: true }] : { processos: [] });
+    ver(ENVIADA);
+    const [colega, fora] = within(await screen.findByRole("list", { name: "Respostas por e-mail" })).getAllByRole("listitem");
+    expect(within(colega).getByText("Da empresa")).toBeTruthy();
+    expect(within(fora).getByText("Resposta automática")).toBeTruthy();
   });
 
   it("sem resposta registrada a lista não aparece; chega uma leitura nova e a lista é relida", async () => {
@@ -702,6 +750,29 @@ describe("Classificar a resposta com um clique (issue #957, P13)", () => {
     expect(screen.getByRole("link", { name: "Baixar" }).getAttribute("href")).toBe("/api/medicoes/5/respostas-orgao/arquivos/8");
     expect(screen.queryByRole("button", { name: "Trocar" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Classificar a resposta" })).toBeNull();
+  });
+
+  it("corrigir o texto de Outros mantém o documento, que a janela mostra; o X o tira", async () => {
+    responde({ ...R, classificacao: "outros", classificacao_texto: "Pediu reunao.", arquivos: [{ id: 8, nome: "ata.pdf", tamanho: 2048 }] });
+    apiForm.mockImplementation(async () => ({}));
+    ver(ENVIADA);
+    const abrir = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Trocar" }));
+      fireEvent.click(screen.getByRole("button", { name: "Outros" }));
+      return within(screen.getByRole("dialog", { name: "Outros" }));
+    };
+    let janela = await abrir();
+    expect(janela.getByText("ata.pdf")).toBeTruthy();
+    fireEvent.change(janela.getByRole("textbox"), { target: { value: "Pediu reunião." } });
+    fireEvent.click(janela.getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(["texto", "arquivo", "sem_arquivo"].map(k => apiForm.mock.calls[0][1].get(k))).toEqual(["Pediu reunião.", null, null]);
+    janela = await abrir();
+    fireEvent.click(janela.getByRole("button", { name: "Tirar ata.pdf" }));
+    expect(janela.queryByText("ata.pdf")).toBeNull();
+    fireEvent.click(janela.getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(2));
+    expect(apiForm.mock.calls[1][1].get("sem_arquivo")).toBe("true");
   });
 
   it("no passo feito as respostas continuam, com a classificação para quem opera", async () => {

@@ -1,5 +1,4 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
 import { Baixar } from "./arquivosKit";
 import { brl } from "./formato";
 import { FrcConsorcio, type SituacaoFrc } from "./Frc";
@@ -7,11 +6,12 @@ import { useApareceJunto } from "./leituraJunta";
 import type { AoMudar } from "./MedicaoAtos";
 import type { Medicao } from "./Medicoes";
 import { Notas, type ContagemNotas } from "./Notas";
-import { Carregando, Selo } from "./pecasKit";
+import { Carregando, Falha, Selo } from "./pecasKit";
 import { diaMes } from "./Passos";
 import { Arquivo, Bloco, CabecaBloco, EsperaLeitura, FeitoEm } from "./medicaoKit";
-import { doFaturamento, EVENTO_RESPOSTAS_LIDAS, type NotaDaResposta, type RespostaOrgao } from "./respostasOrgao";
+import { doFaturamento, type NotaDaResposta } from "./respostasOrgao";
 import { fmtDataPura, fmtHora } from "./tempo";
+import { useMostradas, useRespostas } from "./useRespostas";
 import { AvisoDoServidorDeEmail, CorpoResposta } from "./CorpoResposta";
 
 // O passo 4 da pagina da medicao (Notas), no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js pNotas e
@@ -67,37 +67,30 @@ function detalheDaNota(n: NotaDaResposta): string {
 /** #996: a resposta do faturamento ao e-mail do espelho, com a nota que ela trouxe; a conferencia com o espelho fica na
  *  tabela das notas, logo abaixo. Relida quando a leitura das respostas registra resposta nova. `aoLer`: a primeira leitura
  *  voltou (ou falhou), e ja' se sabe se o bloco existe. */
-export function RespostasDoFaturamento({ medicaoId, aoChegar, aoLer }: { medicaoId: number; aoChegar?: () => void; aoLer?: () => void }) {
-  const [respostas, setRespostas] = useState<RespostaOrgao[]>([]);
-  const chegou = useRef(aoChegar), leu = useRef(aoLer);
-  useEffect(() => { chegou.current = aoChegar; leu.current = aoLer; }, [aoChegar, aoLer]);
-  useEffect(() => {
-    let vivo = true;
-    let primeira = true;
-    const ler = () => api<RespostaOrgao[]>(`/api/medicoes/${medicaoId}/respostas-orgao`)
-      .then(r => {
-        if (!vivo) return;
-        setRespostas(Array.isArray(r) ? r.filter(doFaturamento) : []);
-        if (!primeira) chegou.current?.();
-        primeira = false;
-      }).catch(() => {}).finally(() => { if (vivo) leu.current?.(); });
-    ler();
-    window.addEventListener(EVENTO_RESPOSTAS_LIDAS, ler);
-    return () => { vivo = false; window.removeEventListener(EVENTO_RESPOSTAS_LIDAS, ler); };
-  }, [medicaoId]);
-  if (respostas.length === 0) return null;
+export function RespostasDoFaturamento({ medicaoIds, aoChegar, aoLer }: {
+  /** as duas metades do par: o espelho so' do reajuste tem a resposta dele */
+  medicaoIds: number[]; aoChegar?: () => void; aoLer?: () => void;
+}) {
+  const { respostas, leu, falhou, tentando, tentar } = useRespostas(medicaoIds, doFaturamento, aoChegar);
+  const avisar = useRef(aoLer);
+  useEffect(() => { avisar.current = aoLer; }, [aoLer]);
+  useEffect(() => { if (leu) avisar.current?.(); }, [leu]);
+  const caixa = useRef<HTMLDivElement>(null);
+  useMostradas(caixa, respostas);
+  if (respostas.length === 0 && !falhou) return null;
   return (
-    <Bloco titulo="Resposta do faturamento">
-      <ol className="k-pilha k-pilha--3" aria-label="Resposta do faturamento">
+    <div ref={caixa}><Bloco titulo="Resposta do faturamento">
+      {falhou && <Falha aoTentar={tentar} tentando={tentando}>Não foi possível ler a resposta do faturamento.</Falha>}
+      {respostas.length > 0 && <ol className="k-pilha k-pilha--3" aria-label="Resposta do faturamento">
         {respostas.map(r => (
           <li key={r.id}>
             <article className="k-cartao k-mensagem">
-              <div className="k-mensagem__cabeca">
+              <div className="k-mensagem__cabeca" data-resposta={r.trecho ? undefined : r.id}>
                 <span className="k-mensagem__remetente">{r.remetente_nome || r.remetente}
                   <span className="k-mensagem__endereco">{r.aviso_automatico ? "E-mail do espelho" : "resposta ao espelho"}</span></span>
                 <time className="k-mensagem__data" dateTime={r.recebida_em}>{diaMes(r.recebida_em)} {fmtHora(r.recebida_em)}</time>
               </div>
-              {r.trecho && <CorpoResposta texto={r.trecho} />}
+              {r.trecho && <div data-resposta={r.id}><CorpoResposta texto={r.trecho} /></div>}
               {r.aviso_automatico && <AvisoDoServidorDeEmail aviso={r.aviso_automatico} />}
               {r.anexos.length > 0 && (
                 <ul className="k-mensagem__anexos">
@@ -115,8 +108,8 @@ export function RespostasDoFaturamento({ medicaoId, aoChegar, aoLer }: { medicao
             </article>
           </li>
         ))}
-      </ol>
-    </Bloco>
+      </ol>}
+    </Bloco></div>
   );
 }
 
@@ -165,7 +158,7 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
     <div className="k-pilha k-pilha--6" hidden={!junto}>
       {feito && feitoEm && <FeitoEm data={feitoEm} atual={atual} aoIrAtual={aoIrAtual} />}
       {!feito && leitura && <EsperaLeitura texto={comALotufo ? "Responsável: Lotufo" : "Responsável: faturamento"} />}
-      {metades[0] && <RespostasDoFaturamento medicaoId={metades[0].medicao.id} aoChegar={() => aoMudarNotas({ gravou: false })} aoLer={() => setRespostasLidas(true)} />}
+      {metades.length > 0 && <RespostasDoFaturamento medicaoIds={ids} aoChegar={() => aoMudarNotas({ gravou: false })} aoLer={() => setRespostasLidas(true)} />}
       <CabecaBloco h="h3" titulo="Notas fiscais" sub={consorcio ? "Valores integrais do consórcio" : undefined}
         lado={total > 0 ? <Selo pequeno tom={feitas === total ? "bom" : "alerta"}>{`${feitas} de ${total}`}</Selo> : undefined} />
       {metades.map(x => (

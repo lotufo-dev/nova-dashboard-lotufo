@@ -12,7 +12,7 @@ import { podeTerFicadoRetido } from "./LiberarEnvio";
 import { Arquivo, Botao, BotaoLink, Campo, LadoRodape, Recusa, Soltar, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
-import { Aviso, Carregando, Janela } from "./pecasKit";
+import { Aviso, Carregando, Falha, Janela } from "./pecasKit";
 import { usePedidoConferido, type Entrou } from "./pedidoConferido";
 import { diaMes } from "./Passos";
 import { esquecerRascunho } from "./rascunho";
@@ -135,6 +135,9 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
   const remetente = useRemetente();
   const rascunho = `resposta:${url}`;     // trocar os documentos ou fechar a janela guarda o e-mail
   const [s, setS] = useState<Situacao | null>(null);
+  // a leitura que abre a janela falhou: sem ela nao ha' o que montar
+  const [naoAbriu, setNaoAbriu] = useState("");
+  const [lendo, setLendo] = useState(false);
   const [escolhidos, setEscolhidos] = useState<string[]>([]);
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [fazendo, setFazendo] = useState<"" | "tirar" | "montar" | "enviar">("");
@@ -149,7 +152,11 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
 
   const situacaoAgora = () => api<Situacao>(`${url}/resposta`), reler = () => situacaoAgora().then(setS);
   const ler = () => reler().catch(e => setRecusa(mensagemDeErro(e)));
-  useEffect(() => { void ler(); }, [url]);      // eslint-disable-line react-hooks/exhaustive-deps
+  async function abrir() {
+    setLendo(true);
+    try { await reler(); setNaoAbriu(""); } catch (e) { setNaoAbriu(mensagemDeErro(e)); } finally { setLendo(false); }
+  }
+  useEffect(() => { void abrir(); }, [url]);      // eslint-disable-line react-hooks/exhaustive-deps
 
   const fila = useFilaDeEnvio({
     enviar: async (envio, arquivo) => {
@@ -236,7 +243,8 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
       </>}>
       <div className="k-grade k-grade--principal">
         <div className="k-grade__principal k-pilha" ref={miolo}>
-          {!s && !recusa && <Carregando rotulo="Carregando…" linhas={3} />}
+          {!s && (naoAbriu ? <Falha titulo="Não foi possível abrir a resposta ao pedido." aoTentar={() => void abrir()} tentando={lendo}>{naoAbriu}</Falha>
+            : <Carregando rotulo="Carregando…" linhas={3} />)}
           {s?.recusa && <Aviso tom="alerta">{s.recusa}</Aviso>}
           {reserva && (
             // concluido ou encerrado, a janela nao tem mais o que enviar; so' liberado, ela fica com o e-mail escrito

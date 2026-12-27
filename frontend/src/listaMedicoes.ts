@@ -38,6 +38,8 @@ export type LinhaDaLista = ComparadosDaLinha & {
   passos: PassoDaLista[];
   parada: ParadaDaLista | null;
   acao: AtoDaLista | null; nota_enviada_em: string | null; siga?: SigaDaLinha | null;
+  /** o orgao respondeu por e-mail e ninguem classificou: o instante da resposta mais nova */
+  orgao_respondeu_em?: string | null;
   /** So' na nao iniciada: a competencia da ultima medicao da obra (nula: "sem medições"). */
   ultima_competencia?: string | null; prevista?: PrevistaDoMes | null;
 };

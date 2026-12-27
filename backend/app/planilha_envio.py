@@ -109,6 +109,8 @@ def _ultima_enviada(conn, m: dict) -> int:
     r = max(r, medicao_planilhas._versao_enviada(conn, m["id"]))
     # #954: a versao recebida na resposta do orgao ja' esta' com ele: nao se envia de volta
     r = max(r, medicao_planilhas.versao_recebida(conn, m["id"]))
+    # a que repete a enviada, no lugar da revisao registrada por engano: nao ha' o que mandar
+    r = max(r, *medicao_planilhas.versoes_de_volta(conn, m["id"]), 0)
     return max(r, 1) if m["estado"] == "planilha_enviada" else r
 
 
@@ -979,6 +981,45 @@ def eventos_complemento(conn, medicao_ids: list[int], out: dict) -> None:
                                                "texto": f"{texto} por {r['nome']}" if r["nome"] else texto})
 
 
+_IMPRESSOS: dict[str, str] = {}        # o nº lido de cada carta, pelo conteudo: a previa e o envio a leem de novo
+
+
+def _numero_impresso(conn, c: dict, cartas: list[dict]) -> str | None:
+    """O nº escrito na carta que vem pronta e assinada (a montada aqui ja' tem o dela); None quando nao se le."""
+    from app import medicao_planilhas
+    a = next((k for k in cartas if not k["numero_oficio"]), None)
+    if a is None:
+        return None
+    if a["sha256"] not in _IMPRESSOS:
+        try:
+            lido = medicao_planilhas.oficio_da_carta(arquivos.caminho_seguro(a["arquivo"]).read_bytes())
+        except (OSError, ValueError):
+            lido = None
+        if lido is None:
+            return None
+        _IMPRESSOS[a["sha256"]] = lido
+    return _oficio(conn, c, _IMPRESSOS[a["sha256"]], tempo.hoje_local())
+
+
+def numero_da_carta(conn, medicao_id: int) -> str | None:
+    """O nº da carta pronta da versao vigente, como sai nela: o que a janela de envio sugere."""
+    m, v = _medicao(conn, medicao_id), _vigente(conn, medicao_id)
+    c = conn.execute("SELECT * FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone()
+    canon = _numero_impresso(conn, dict(c), cartas_medicao.do_envio(conn, m, v)["cartas"]) if v else None
+    return oficios.na_carta(canon) if canon else None
+
+
+def _pendencias_do_numero(conn, c: dict, medicao_id: int, oficio: str, cartas: list[dict]) -> list[dict]:
+    """O nº digitado no envio da carta pronta: diferente do que a carta traz, ou ja' usado em outro documento."""
+    out, impresso = [], _numero_impresso(conn, c, cartas)
+    if impresso and impresso != oficio:
+        out.append({"codigo": "oficio_diferente", "mensagem": f"A carta assinada traz o nº {oficios.na_carta(impresso)}, e o "
+                                                              f"envio está com o nº {oficios.na_carta(oficio)}"})
+    if usos := cartas_medicao._usos(conn, oficio, medicao_id):
+        out.append({"codigo": "oficio_repetido", "mensagem": f"Nº {oficios.na_carta(oficio)} já usado: {'; '.join(usos)}"})
+    return out
+
+
 def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = None,
            hoje: datetime.date | None = None) -> dict:
     """Destinatarios, assunto, corpo e anexos sugeridos (a pessoa confere e pode editar o texto antes de enviar)."""
@@ -1009,6 +1050,8 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
         copia = [x for x in copia if x.lower() not in fora]
     total = sum(len(b) for _, b, _ in anexos)
     pend = _pendencias(conn, m, (c, familia, regras), v, cartas)["lista"] + destinatarios.fiscal_sem_email(conn, *do_cadastro)
+    if da_carta is None:
+        pend += _pendencias_do_numero(conn, c, medicao_id, oficio, cartas["cartas"])
     if total > correio.MAX_TOTAL:
         pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // (1024 * 1024)} MB, acima do limite "
                                                       f"do e-mail ({correio.MAX_TOTAL // (1024 * 1024)} MB)"})
@@ -1049,7 +1092,7 @@ def pacote(conn, medicao_id: int, numero_oficio: str = "", hoje: datetime.date |
     if motivo:
         raise ValueError(motivo)
     c, familia, regras = _contexto(conn, m)
-    v = _vigente(conn, medicao_id)
+    v = cartas_medicao._como_saiu(conn, _vigente(conn, medicao_id))
     cartas = cartas_medicao.do_envio(conn, m, v)
     da_carta = next((k["numero_oficio"] for k in cartas["cartas"] if k["numero_oficio"]), None)
     oficio = da_carta or (_oficio(conn, c, numero_oficio, hoje) if (numero_oficio or "").strip() else "Carta")

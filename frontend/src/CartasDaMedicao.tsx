@@ -6,6 +6,7 @@ import { fmtTamanho } from "./formato";
 import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar } from "./medicaoKit";
 import { useMensagem, type AtoRecusado } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
+import { AvisoNumeroUsado, useNumeroDaCarta } from "./numeroDaCarta";
 import { Aviso, Janela, Selo, Trava } from "./pecasKit";
 import { mesmoArquivo, mesmoOficio, mesmoTexto, usePedidoConferido, type Entrou } from "./pedidoConferido";
 import { anoImpossivel, DATA_MINIMA, fmtData, fmtDataPura, hojeLocal } from "./tempo";
@@ -31,7 +32,6 @@ type ArquivoDaPlanilha = { tipo: string; rotulo: string; ext: string;
   atual: { id: number; nome: string; tamanho: number; usuario: string | null; criado_em: string; desatualizado: boolean } | null };
 export type EstadoCartas = { medicao_id: number; cadastrado: boolean; aviso: string | null; com_reajuste: boolean;
   cartas: CartaDoPasso[]; arquivos: ArquivoDaPlanilha[]; pronta: CartaMontada | null; carta_da_versao: boolean; com_envio: boolean };
-type Numero = { numero_oficio: string; na_carta: string; usos: string[] };
 
 /** A medicao segue o caminho das cartas deste bloco (sem a carta assinada na versao). */
 export const usaCartas = (e: EstadoCartas | null): e is EstadoCartas =>
@@ -46,12 +46,14 @@ const conferindo = (e: EstadoCartas | null) =>
   !!e && [e.pronta, ...e.cartas.map(c => c.montada)].some(c => c?.conferencia?.situacao === "conferindo");
 
 /** O estado das cartas, lido de novo a cada `versao` (a pagina sobe o numero depois de cada gravacao) e, enquanto uma
- * conferencia roda, a cada `RELER_MS`. */
-export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | null, (e: EstadoCartas) => void, () => void] {
+ * conferencia roda, a cada `RELER_MS`. No fim, a leitura que falhou (e a nova tentativa em curso): sem ela a tela nao sabe se
+ * ha' cartas, nem o numero e a assinatura delas. */
+export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | null, (e: EstadoCartas) => void, () => void, { falhou: boolean; tentando: boolean }] {
   const [e, setE] = useState<EstadoCartas | null>(null);
   const [n, setN] = useState(0);
   const atual = useRef<EstadoCartas | null>(null);
   const falhas = useRef(0);
+  const [leitura, setLeitura] = useState({ falhou: false, tentando: false });
   useEffect(() => { atual.current = e; }, [e]);
   useEffect(() => {
     let vivo = true;
@@ -62,6 +64,7 @@ export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | n
       .then(x => {
         if (!vivo) return;
         falhas.current = 0;
+        setLeitura({ falhou: false, tentando: false });
         const novo = x && Array.isArray(x.cartas) ? x : null;
         setE(novo); seguir(novo);
       })
@@ -72,12 +75,13 @@ export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | n
         const antes = atual.current?.medicao_id === medicaoId ? atual.current : null;
         setE(antes);
         falhas.current += 1;
+        setLeitura({ falhou: true, tentando: false });
         const negado = erro instanceof ApiErro && (erro.status === 401 || erro.status === 403);
         if (!negado && falhas.current < FALHAS_MAX) seguir(antes);
       });
     return () => { vivo = false; if (espera) clearTimeout(espera); };
   }, [medicaoId, versao, n]);
-  return [e, setE, () => setN(x => x + 1)];
+  return [e, setE, () => { setLeitura(x => ({ ...x, tentando: true })); setN(x => x + 1); }, leitura];
 }
 
 function situacao(c: CartaMontada | null) {
@@ -250,10 +254,21 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
       {editavel && <FichaDoEnvio envio={envio} aoTentar={f => anexar(f, alvoDaFicha.current)} />}
       {recusa && <Recusa>{recusa}</Recusa>}
       {aberta && <JanelaCarta mid={mid} carta={aberta} aoFechar={() => setAberta(null)}
-        aoMontar={(r, numero, naTela) => { if (naTela) setAberta(null); mostrar({ titulo: "PDF montado.", texto: `Carta ${numero}.` }); return aoMudar(r); }} />}
+        // o numero da mensagem e' o que o servidor gravou: o da consulta pode ser o de antes de a pessoa mudar o campo
+        aoMontar={(r, naTela) => {
+          if (naTela) setAberta(null);
+          const montada = r.cartas.find(c => c.papel === aberta.papel)?.montada, usos = r.usos ?? [];
+          const nome = `Carta ${montada?.na_carta ?? r.numero_oficio}`;
+          mostrar(usos.length > 0 ? { titulo: "PDF montado.", texto: `${nome}, com o nº já usado: ${usos.join("; ")}.`, tom: "alerta", permanente: true }
+            : { titulo: "PDF montado.", texto: `${nome}.` });
+          return aoMudar(r);
+        }} />}
     </Bloco>
   );
 }
+
+/** O que a montagem devolve: o estado das cartas, o nº que ficou gravado e onde ele ja' foi usado. */
+type CartaGravada = EstadoCartas & { numero_oficio: string; usos?: string[] };
 
 /** O rotulo no meio da frase: "memória de cálculo", mas "PDF da planilha". */
 const noMeio = (t: string) => (/^\p{Lu}{2}/u.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1));
@@ -271,7 +286,7 @@ function linhasDemais(t: string): string | undefined {
 /** "Montar PDF": o texto da carta para conferir e editar, o numero (com o aviso do numero ja' usado, que nao trava) e a
  *  data (a de hoje; a pessoa troca). "Baixar prévia" baixa o PDF so' da carta; "Montar PDF" grava a montagem. */
 function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
-  mid: number; carta: CartaDoPasso; aoFechar: () => void; aoMontar: (r: EstadoCartas, numero: string, naTela: boolean) => unknown;
+  mid: number; carta: CartaDoPasso; aoFechar: () => void; aoMontar: (r: CartaGravada, naTela: boolean) => unknown;
 }) {
   const id = useId();
   const conferir = usePedidoConferido();
@@ -283,7 +298,6 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
   const [assunto, setAssunto] = useState(carta.assunto);
   const [vocativo, setVocativo] = useState(carta.vocativo);
   const [corpo, setCorpo] = useState(carta.corpo);
-  const [conferido, setConferido] = useState<Numero | null>(null);
   const [tentou, setTentou] = useState(false);
   const [montando, setMontando] = useState(false);
   const [recusa, setRecusa] = useState("");
@@ -310,17 +324,7 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
     return !!k;
   }
 
-  useEffect(() => {
-    const n = numero.trim();
-    if (!n) { setConferido(null); return; }
-    let vivo = true;
-    const t = setTimeout(() => {
-      api<Numero>(`/api/medicoes/${mid}/cartas/numero?papel=${carta.papel}&numero=${encodeURIComponent(n)}${data ? `&data=${data}` : ""}`)
-        .then(x => { if (vivo) setConferido(x && typeof x.na_carta === "string" ? x : null); })
-        .catch(() => { if (vivo) setConferido(null); });
-    }, 300);
-    return () => { vivo = false; clearTimeout(t); };
-  }, [mid, carta.papel, numero, data]);
+  const conferido = useNumeroDaCarta(numero.trim() ? `/api/medicoes/${mid}/cartas/numero?papel=${carta.papel}&numero=${encodeURIComponent(numero.trim())}${data ? `&data=${data}` : ""}` : null);
 
   const corpoDoPedido = () => JSON.stringify({ numero_oficio: numero.trim(), data: data || null, destinatario: linhas(destinatario),
     ac: linhas(ac), ac_sugerido: carta.ac_sugerido, referencia, assunto, vocativo, corpo });     // o do cadastro ao abrir a janela
@@ -348,11 +352,11 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
         && mesmoTexto(linhas(destinatario).join("\n"), c.destinatario.join("\n"))
         && (!!nova.ac_mudou || (mesmoTexto(linhas(ac).join("\n"), c.ac.join("\n")) && mesmoTexto(vocativo, c.vocativo)))
         && mesmoTexto(referencia, c.referencia) && mesmoTexto(assunto, c.assunto) && mesmoTexto(corpo, c.corpo);
-      return igual ? { ...x, numero_oficio: nova.na_carta ?? nova.numero_oficio ?? numero } : null;
+      return igual ? { ...x, numero_oficio: nova.numero_oficio ?? numero } : null;
     };
     try {
-      await conferir<EstadoCartas & { numero_oficio: string }>(() => api(`/api/medicoes/${mid}/cartas/${carta.papel}/montar`, { method: "POST", body: leva }), entrou, {
-        leva, formulario: true, dizer: setRecusa, feito: (r, naTela) => aoMontar(r, conferido?.na_carta ?? r.numero_oficio, naTela),
+      await conferir<CartaGravada>(() => api(`/api/medicoes/${mid}/cartas/${carta.papel}/montar`, { method: "POST", body: leva }), entrou, {
+        leva, formulario: true, dizer: setRecusa, feito: (r, naTela) => aoMontar(r, naTela),
         recado: () => ({ naoDeu: "Não foi possível montar a carta", se: "se a carta foi montada", onde: carta.rotulo }),
       });
     } catch (x) { setRecusa(mensagemDeErro(x)); } finally { setMontando(false); }
@@ -378,9 +382,7 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
               aria-invalid={erroData ? true : undefined} aria-describedby={erroData ? `${id}-data-erro` : undefined} onChange={ev => setData(ev.target.value)} />
           </Campo>
         </Grade>
-        {conferido && conferido.usos.length > 0 && (
-          <Aviso tom="alerta" titulo={`Nº ${conferido.na_carta} já usado`}>{conferido.usos.join("; ")}</Aviso>
-        )}
+        <AvisoNumeroUsado numero={conferido} />
         <Grade n={2}>
           <Campo rotulo="Destinatário" id={`${id}-dest`} tipo="area" obrigatorio erro={erroDe("dest")}>
             <textarea id={`${id}-dest`} {...invalido("dest")} className="k-campo__entrada" rows={3} value={destinatario} onChange={ev => setDestinatario(ev.target.value)} />

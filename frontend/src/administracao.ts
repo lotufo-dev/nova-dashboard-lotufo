@@ -251,6 +251,8 @@ const ROTULO_ACAO: Record<string, string> = {
   "medicao.protocolo": "Protocolo da medição", "medicao.protocolo_desfeito": "Protocolo da medição desfeito",
   "medicao.final": "Medição final marcada", "medicao.valor_protocolado": "Valor protocolado alterado",
   "medicao.valor_atestado": "Atestado alterado", "medicao.boletim_contrato_por_ocr": "Boletim com contrato de outra obra lido por OCR", "medicao.numero_orgao": "Número do órgão registrado na medição",
+  "medicao.siga_outro_link": "Outro link do SIGA recebido do órgão", "medicao.siga_link_mantido": "Link do SIGA mantido",
+  "protocolo.corrigir": "Nº do ofício trocado",
   "medicao.numero_siga": "Número do SIGA registrado na medição", "medicao.remover_teste": "Medição de teste removida",
   "medicao.documento": "Documento da medição", "medicao.faturada_legado": "Faturamento carregado do legado",
   "medicao.recebida_com_diferenca": "Recebida com diferença dentro da tolerância",

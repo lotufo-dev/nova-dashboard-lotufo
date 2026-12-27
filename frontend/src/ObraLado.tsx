@@ -217,7 +217,7 @@ function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick
   const conhecidas = useRef<EmpresaDoc[]>([]);
   if (painel.dados && ids.size) conhecidas.current = painel.dados.empresas.filter(e => ids.has(e.entidade_id));
   const empresas = conhecidas.current;
-  const naturezas: [string, Checklist | null | undefined][] = [["Medição", med.dados], ["Reajuste", rea.dados]];
+  const naturezas = [["Medição", med], ["Reajuste", rea]] as const;
   let corpo;
   if (med.dados === undefined || rea.dados === undefined) corpo = <Carregando rotulo="Verificando os documentos…" />;
   else if (med.dados === null && rea.dados === null) {
@@ -229,13 +229,14 @@ function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick
           <Falha variante="compacta" aoTentar={painel.tentar.agora} tentando={painel.tentar.emCurso}>Não foi possível preparar o Anexar.</Falha>
         )}
         <dl className="k-pares k-pares--linha">
-          {naturezas.map(([nome, ch]) => {
-            const v = vereditoDaNatureza(ch ?? null);
+          {naturezas.map(([nome, bloco]) => {
+            const v = vereditoDaNatureza(bloco.dados ?? null);
             return (
               <div className="k-pares__par" key={nome}>
                 <dt className="k-pares__rotulo k-texto--forte">{nome}</dt>
                 <dd className="k-pares__valor">
-                  {!v ? <span className="k-vazio-valor">—</span>
+                  {/* sem a leitura, um traco pareceria "nada falta" */}
+                  {!v ? <Falha variante="compacta" aoTentar={bloco.tentar.agora} tentando={bloco.tentar.emCurso}>Não foi possível ler.</Falha>
                     : v.tom === "neutro" ? <span className="k-texto k-texto--pequeno k-texto-fraco">Sem exigência cadastrada</span>
                       : <Selo tom={v.tom} pequeno>{v.texto}</Selo>}
                 </dd>
@@ -329,7 +330,12 @@ export default function ObraLado(props: Props) {
       <MedicoesEmAndamento {...props} processos={processos} />
       <Avisos contratoId={contratoId} versao={versao} hoje={props.hoje} ir={props.ir} />
       <Documentos {...props} />
-      <ProcessosNoSiga contratoId={contratoId} processos={processos} ir={props.ir} />
+      {verSiga && siga.dados === null ? (
+        <section className="k-cartao" aria-labelledby="ob-t-siga">
+          <CabecaCartao id="ob-t-siga" titulo="Processos no SIGA" />
+          <Falha variante="compacta" aoTentar={siga.tentar.agora} tentando={siga.tentar.emCurso}>Não foi possível ler os processos do SIGA.</Falha>
+        </section>
+      ) : <ProcessosNoSiga contratoId={contratoId} processos={processos} ir={props.ir} />}
     </aside>
   );
 }

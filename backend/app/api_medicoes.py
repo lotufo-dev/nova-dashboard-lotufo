@@ -111,6 +111,8 @@ def _erro_do_cliente(conn: sqlite3.Connection, e: ValueError) -> HTTPException:
     requisicao. Mesmo padrao de api_usuarios.py.
     """
     conn.rollback()
+    if isinstance(e, medicao_planilhas.RevisaoMaisNova | medicao_planilhas.VersaoDescartada):
+        return HTTPException(409, detail=e.detalhe())
     return HTTPException(409 if isinstance(e, medicoes.Mudou) else 422, str(e))
 
 
@@ -201,6 +203,9 @@ def listar(contrato_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_cs
         protocolo_novo = siga.protocolo_novo_pendente(conn, [m["id"] for m in lista])
         paradas = respostas_orgao.sem_leitura(conn)     # quem enviou nao le mais a conversa: a resposta nao entra
         devolvidas = respostas_orgao.notas_devolvidas(conn, contrato_id)
+        planilhas_devolvidas = respostas_orgao.planilhas_devolvidas(conn, contrato_id)
+        respondidas, terceiros = respostas_orgao.por_classificar(conn), respostas_orgao.terceiros_por_classificar(conn)
+        outros_links = respostas_orgao.outros_links(conn, contrato_id)
         # issue #290: os boletins do orgao, que a pagina da medicao le daqui (achado do gate Sol na PR #358)
         # issue #753: o modelo do boletim da obra (o da MT-PAR tem leitor e passo proprios) e a pendencia "boletim
         # não anexado" da medicao que seguiu sem ele
@@ -210,7 +215,9 @@ def listar(contrato_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_cs
         return [{**m, "em_aberto": abertos.get(m["id"]), "edicoes_valor": edicoes[m["id"]], "siga_registrado_em": sigas.get(m["id"]),
                  "siga_protocolo_novo": m["id"] in protocolo_novo,
                  "respostas_sem_leitura": respostas_orgao.aviso_sem_leitura(paradas.get(m["id"])),
-                 "nota_devolvida": devolvidas.get(m["id"]),
+                 "nota_devolvida": devolvidas.get(m["id"]), "planilha_devolvida": planilhas_devolvidas.get(m["id"]), "orgao_respondeu_em": respondidas.get(m["id"]),
+                 "terceiro_escreveu": terceiros.get(m["id"]),
+                 "siga_outro_link": outros_links.get(m["id"]),
                  "boletins": medicoes.boletins(conn, m["id"]), **_envio_ao_orgao(conn, m),
                  "com_envio_planilha": com_envio, "passos": list(passos_de(m)),
                  "boletim_modelo": modelo, "boletim_pendente": medicoes.boletim_pendente(conn, m, passos_de(m)),
@@ -760,6 +767,7 @@ def revisar_planilha(medicao_id: ID,
                      periodo_fim: datetime.date = Form(...),
                      valor: str = Form(..., max_length=40),
                      oficio: UploadFile | None = File(None), planilha: UploadFile = File(...),
+                     versao_vista: int | None = Form(None, ge=1),
                      usuario: dict = Depends(exigir("editar_cadastros")),
                      conn: sqlite3.Connection = Depends(conexao)):
     """Revisao da planilha/carta (Rev01, Rev02...): versao nova, com motivo obrigatorio.
@@ -771,7 +779,7 @@ def revisar_planilha(medicao_id: ID,
         oficio = None
     try:
         dados = {"motivo": motivo, "periodo_inicio": periodo_inicio.isoformat(),
-                 "periodo_fim": periodo_fim.isoformat(), "valor_centavos": _centavos(valor)}
+                 "periodo_fim": periodo_fim.isoformat(), "valor_centavos": _centavos(valor), "versao_vista": versao_vista}
         m = medicao_planilhas.conferir_revisao(conn, medicao_id, dados)   # recusa antes de gravar os anexos
         montada = planilha_envio._tem_carta_montada(conn, dict(m))
         if montada and oficio is not None:
@@ -787,6 +795,24 @@ def revisar_planilha(medicao_id: ID,
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     return _ler_grupos(conn, usuario["id"], r, validados)
+
+
+class VoltarIn(BaseModel):
+    versao: int = Field(ge=1)
+    motivo: str = Field(max_length=900)
+
+
+@router.post("/api/medicoes/{medicao_id}/planilhas/voltar", status_code=201)
+def voltar_a_versao_enviada(medicao_id: ID, dados: VoltarIn, usuario: dict = Depends(exigir("editar_cadastros")),
+                            conn: sqlite3.Connection = Depends(conexao)):
+    """A revisao registrada por engano, ainda nao enviada, sai da vez; a medicao volta a' versao que o orgao tem."""
+    _medicao_existe(conn, medicao_id)
+    try:
+        r = medicao_planilhas.voltar_a_enviada(conn, usuario["id"], medicao_id, dados.versao, dados.motivo)
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    medicao_planilhas.ler_grupos_da_recebida(conn, usuario["id"], r)     # depois do registro, como a revisao
+    return r
 
 
 @router.post("/api/medicoes/{medicao_id}/reajuste-atrasado", status_code=201)
@@ -1159,6 +1185,8 @@ def envio_externo_planilha(medicao_id: ID,
                            numero_oficio: str | None = Form(None, max_length=40),
                            # a versao que a tela mostrava: e' dela o envio, mesmo com revisao registrada no meio
                            versao: int | None = Form(None, ge=1),
+                           # a pessoa leu que a versao foi descartada e confirma que ela foi ao orgao
+                           descartada_vista: bool = Form(False),
                            eml: UploadFile | None = File(None),
                            usuario: dict = Depends(exigir("editar_cadastros")),
                            conn: sqlite3.Connection = Depends(conexao)):
@@ -1167,7 +1195,7 @@ def envio_externo_planilha(medicao_id: ID,
     from app import notas_envio
     _medicao_existe(conn, medicao_id)
     dados = {"enviado_em": enviado_em, "meio": meio, "numero_protocolo": numero_protocolo,
-             "numero_oficio": numero_oficio, "versao": versao}
+             "numero_oficio": numero_oficio, "versao": versao, "descartada_vista": descartada_vista}
     try:
         medicao_planilhas.conferir_envio_externo(conn, medicao_id, dados)   # recusa antes de ler o .eml
     except ValueError as e:
@@ -1178,9 +1206,11 @@ def envio_externo_planilha(medicao_id: ID,
         dados["numero_oficio"] = medicao_planilhas.oficio_da_carta_vigente(conn, medicao_id, versao)
     try:
         r = medicao_planilhas.registrar_envio_externo(conn, usuario["id"], medicao_id, dados, arquivo)
-        return {k: v for k, v in r.items() if k != "eml"}      # o caminho do .eml gravado fica no servidor
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
+    if r["repetida"]:
+        medicao_planilhas.ler_grupos_da_recebida(conn, usuario["id"], r["repetida"])     # depois do registro, como a revisao
+    return {k: v for k, v in r.items() if k != "eml"}      # o caminho do .eml gravado fica no servidor
 
 
 def desfazer_http(conn: sqlite3.Connection, acao) -> dict:

@@ -4,7 +4,7 @@ nao vale) -> 409; a certidao vencida nao bloqueia desde a issue #956."""
 import sqlite3
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from app import andamento_envio, db, envio_reserva, graph, notas_envio, protocolo
@@ -77,6 +77,18 @@ def iniciar(dados: IniciarIn, usuario: dict = Depends(exigir("editar_cadastros")
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return {"protocolo_id": pid}
+
+
+@router.get("/api/notas/envio/numero")
+def numero(contrato_id: Annotated[int, Query(ge=1, le=MAX_INT64)], numero: Annotated[str, Query(max_length=40)],
+           protocolo_id: Annotated[int | None, Query(ge=1, le=MAX_INT64)] = None,
+           _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+    """O numero do oficio como sai na carta e onde ja' foi usado, enquanto a pessoa digita."""
+    _contrato_existe(conn, contrato_id)
+    try:
+        return protocolo.conferir_numero(conn, contrato_id, numero, protocolo_id)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
 
 
 @router.get("/api/notas/envio/{pid}")

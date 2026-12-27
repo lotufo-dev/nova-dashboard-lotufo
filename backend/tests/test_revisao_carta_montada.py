@@ -207,6 +207,65 @@ def test_pacote_do_portal_da_versao_enviada_com_a_carta_da_anterior(client_admin
     assert r.status_code == 200, r.text
 
 
+def _descartar(cl, mid, versao) -> None:
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/voltar", json={"versao": versao, "motivo": "a planilha era de outra obra"})
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize("por_fora", [False, True])
+def test_carta_da_revisao_descartada_nao_conta_como_enviada(api, por_fora):
+    """Descartada a revisao, a tela volta a mostrar a carta que o orgao tem; o numero da descartada fica livre, aqui e nas
+    outras obras, e o da que saiu continua avisando."""
+    from app import oficios
+    cl, aplicar = api
+    if por_fora:
+        mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+        assert _montar(cl, mid, numero="404").status_code == 200
+        assert cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": "2026-07-05", "meio": "Outlook"}).status_code == 201
+    else:
+        mid, _ = _enviada_pelo_sistema(cl, aplicar)
+    assert _revisar(cl, mid).status_code == 201
+    assert _montar(cl, mid, numero="405").status_code == 200
+    _descartar(cl, mid, 2)
+    (carta,) = _estado(cl, mid)["cartas"]
+    assert (carta["numero_oficio"], carta["montada"]["desatualizada"]) == ("CT-404-LT-2026", False)
+    assert _revisar(cl, mid, valor="13.000,00", texto="a certa").status_code == 201
+    usos = [cl.get(f"/api/medicoes/{mid}/cartas/numero", params={"numero": n}).json()["usos"] for n in ("404", "405")]
+    assert usos == [["carta desta medição já enviada"], []]
+    c = db.get_conn()
+    try:
+        assert oficios.usos(c, "CT-405-LT-2026") == []
+    finally:
+        c.close()
+
+
+def test_pacote_do_portal_depois_de_descartar_a_revisao_e_o_que_foi_ao_orgao(client_admin, tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    from app import cadastro_aplicar
+    from tests import test_cartas_montadas as T
+    monkeypatch.setenv("DASH_GRAPH_SIMULADOR", str(tmp_path / "sim"))
+    cad = T._cadastro(T.PECAS)          # sem o texto da carta: vai a carta pronta, anexada no passo
+    cad["orgaos"][0]["regras"]["canal"] = "portal"
+    c = db.get_conn()
+    cadastro_aplicar.aplicar(c, 1, cad)
+    cid = c.execute("SELECT id FROM contratos WHERE nome_curto='Obra SINFRA'").fetchone()["id"]
+    c.commit(); c.close()
+    cl = client_admin
+    mid = _medicao(cl, cid, arquivos={})
+    pacote = lambda: {n: z.read(n) for z in [zipfile.ZipFile(io.BytesIO(cl.get(f"/api/medicoes/{mid}/envio-planilha/pacote").content))]
+                      for n in z.namelist()}
+    r = cl.post(f"/api/medicoes/{mid}/cartas/pronta", files={"arquivo": _pdf("a que foi")})
+    assert r.status_code == 200, r.text
+    assert cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": "2026-07-05", "meio": "Portal"}).status_code == 201
+    foi = pacote()
+    assert _revisar(cl, mid, oficio=_pdf("a do engano")).status_code == 201
+    _descartar(cl, mid, 2)
+    assert pacote() == foi
+    assert not _estado(cl, mid)["pronta"]["desatualizada"]
+
+
 def test_assinada_da_carta_ja_enviada_nao_entra_na_revisao(api):
     cl, aplicar = api
     mid, _ = _enviada_pelo_sistema(cl, aplicar)

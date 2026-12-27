@@ -25,7 +25,9 @@ type Esperada = {
 };
 // `ocupada_por` (#996, segunda revisao): na nota sem saida no espelho (`sem_saida`), a nota que esta' na saida
 type Diferenca = { campo: string; espelho: number | string | null; nota: number | string | null; grau: string;
-  ocupada_por?: number | string | null };
+  ocupada_por?: number | string | null;
+  /** sem espelho no sistema: `espelho` e' o valor da medicao (com `da_empresa`, a parte dela no consorcio) e `nota`, a soma das notas da empresa */
+  sem_espelho?: boolean; da_empresa?: boolean };
 type NotaVinculada = {
   alocacao_id: number; nota_id: number; coligada: number; numero: string; serie: string | null; emissao: string | null;
   valor_centavos: number; valor_pdf_centavos: number | null; origem_nota: string; confirmacao: string;
@@ -96,6 +98,13 @@ const comoEntrou = (n: NotaVinculada) => n.pela_resposta ? "resposta do faturame
  *  mais, e o texto diz so' o que e' possivel ali (segunda revisao). */
 const NAO_SEGUE = "Reemita a nota com o valor, o tomador e o município do espelho, ou gere o espelho de novo, se é ele que está desatualizado.";
 const NAO_SEGUE_NOTA_EMITIDA = "Reemita a nota com o valor, o tomador e o município do espelho.";
+/** Sem espelho no sistema (feito por fora), o valor se confere com a soma das notas (`notas._diferencas`). */
+const semEspelho = (difs: Diferenca[]) => difs.some(d => d.sem_espelho);
+/** O valor com que as notas se comparam: o da medicao ou, no consorcio, so' a parte da empresa nela. */
+const daMedicao = (difs: Diferenca[]) => (difs.some(d => d.da_empresa) ? "parte da empresa na medição" : "medição");
+/** Quanto a soma das notas passa da medicao; 0 quando falta nota. */
+const passaEm = (difs: Diferenca[]) => { const d = difs.find(x => x.sem_espelho); return d ? Math.max(0, Number(d.nota) - Number(d.espelho)) : 0; };
+const maiuscula = (t: string) => t[0].toUpperCase() + t.slice(1);
 const QUE_TRAVAM = ["valor", "tomador", "municipio", "sem_saida"];
 /** #996 (segunda revisao): a nota a mais, sem saida no espelho (o texto de `notas.motivo_da_trava`). */
 const semSaida = (difs: Diferenca[]) => difs.find(d => d.campo === "sem_saida");
@@ -225,7 +234,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoRe
     const arred = r.conferencia.filter(d => d.grau === "arredondamento").map(d => CAMPO[d.campo] ?? d.campo);
     const outra = r.medicao_id !== undefined && r.medicao_id !== medicao.id ? nomes?.[r.medicao_id] || "à outra medição do par" : null;
     const titulo = `Nota ${r.leitura.numero} lida e vinculada${outra ? ` (${outra})` : ""}; `
-      + (divergentes.length ? `diverge do espelho em ${divergentes.join(", ")}`
+      + (divergentes.length ? `diverge ${semEspelho(r.conferencia) ? "da medição" : "do espelho"} em ${divergentes.join(", ")}`
         : arred.length ? `confere com o espelho (arredondamento de 1 centavo em ${arred.join(", ")})` : "confere com o espelho");
     const resto = r.estado === "nota_emitida" ? "notas completas: medição em Nota emitida"
       : r.faltam > 0 ? `falta${r.faltam === 1 ? "" : "m"} ${r.faltam} nota${r.faltam === 1 ? "" : "s"}` : "";
@@ -408,6 +417,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoRe
         <div className="k-pilha k-pilha--2">
           {div.map(d => d.campo === "sem_saida"
             ? <p key={d.campo} className="k-texto">{textoSemSaida(numeroNota(n), d)}</p>
+            : d.sem_espelho ? <p key={d.campo} className="k-texto"><strong>As notas somam</strong> {valorDe(d.nota)} · {daMedicao([d])} {valorDe(d.espelho)}</p>
             : <p key={d.campo} className="k-texto"><strong>{CAMPO[d.campo] ?? d.campo}:</strong> espelho {valorDe(d.espelho)} · nota {valorDe(d.nota)}</p>
           )}
           {n.justificativa && <p className="k-texto"><Selo pequeno tom="neutro">justificada</Selo> “{n.justificativa}”</p>}
@@ -418,9 +428,9 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoRe
 
   // #996: espelho x nota, campo a campo, na janela do "Validar"
   const tabelaValidar = (x: NotaAValidar) => (
-    <table className="k-tabela k-tabela--compacta" aria-label={`Nota ${x.numero}: espelho e nota`}>
+    <table className="k-tabela k-tabela--compacta" aria-label={`Nota ${x.numero}: ${semEspelho(x.diferencas) ? "medição e soma das notas" : "espelho e nota"}`}>
       <thead className="k-tabela__cabeca">
-        <tr><th scope="col">Campo</th><th scope="col" className="k-tabela__num">Espelho</th><th scope="col" className="k-tabela__num">Nota</th></tr>
+        <tr><th scope="col">Campo</th>{(semEspelho(x.diferencas) ? [maiuscula(daMedicao(x.diferencas)), "Soma das notas"] : ["Espelho", "Nota"]).map(t => <th key={t} scope="col" className="k-tabela__num">{t}</th>)}</tr>
       </thead>
       <tbody>
         {x.diferencas.map(d => (
@@ -753,7 +763,11 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoRe
         <Janela titulo="A nota não segue" texto={rotuloBloco} largura="media" aoFechar={() => setValidando(null)}
           pe={<Botao onClick={() => setValidando(null)}>Fechar</Botao>}>
           <div className="k-pilha k-pilha--4">
-            {aValidar.some(x => x.grupo === 3 && !semSaida(x.diferencas)) && (
+            {aValidar.filter(x => x.grupo === 3 && semEspelho(x.diferencas)).slice(0, 1).map(({ diferencas: difs }) => (passaEm(difs) > 0
+              ? <Aviso key="soma" tom="ruim" titulo={`As notas passam da ${daMedicao(difs)} em ${brl(passaEm(difs))}`}>
+                  Reemita a que está errada. Se uma delas é de outra medição, a correção de cadastro do dono a desliga desta.</Aviso>
+              : <Aviso key="soma" tom="ruim" titulo={`As notas não somam ${difs.some(d => d.da_empresa) ? "a" : "o valor da"} ${daMedicao(difs)}`}>Anexe a nota que falta ou reemita a que está errada.</Aviso>))}
+            {aValidar.some(x => x.grupo === 3 && !semSaida(x.diferencas) && !semEspelho(x.diferencas)) && (
               <Aviso tom="ruim" titulo="Valor, tomador ou município diferente do espelho">
                 {medicao.estado === "nota_emitida" ? NAO_SEGUE_NOTA_EMITIDA : NAO_SEGUE}
                 {aValidar.some(x => x.grupo === 3 && x.digitada) && " Se o valor foi digitado errado, solte o PDF de novo e informe os dados."}

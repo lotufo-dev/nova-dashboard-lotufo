@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, apiForm, mensagemDeErro } from "./api";
+import { api, ApiErro, apiForm, mensagemDeErro } from "./api";
 import type { EnvioDeArquivo, FimDoEnvio } from "./arquivosKit";
 import CaixaAviso from "./CaixaAviso";
 import CampoCompetencia from "./CampoCompetencia";
@@ -322,11 +322,18 @@ export type Versao = { id: number; versao: number; periodo_inicio: string; perio
   /** o conteudo da planilha da versao */
   sha256_planilha?: string | null;
   /** #954: o que o sistema sabe da versao e quando (instante ISO) */
-  fato?: "enviada" | "recebida" | "anexada"; fato_em?: string };
+  fato?: "enviada" | "recebida" | "anexada"; fato_em?: string;
+  /** a versao enviada que esta repete, no lugar de uma revisao registrada por engano: o orgao ja' a tem */
+  volta_a?: number | null };
 
-/** Registra a revisao, da Planilha e carta ou da Analise, e devolve a versao em que ela ficou: nem sempre a seguinte da que se via.
+/** A versao que entrou depois da que a pessoa via, na recusa do servidor; null em outra recusa. */
+export const versaoMaisNova = (e: unknown): number | null =>
+  (e instanceof ApiErro && e.corpo?.codigo === "REVISAO_MAIS_NOVA" ? e.corpo.versao : null);
+
+/** Registra a revisao, da Planilha e carta ou da Analise, e devolve a versao em que ela ficou. `vista`: a mais nova que a
+ *  pessoa sabe que existe; com outra depois dela, o servidor recusa e diz de quem e' (`versaoMaisNova`).
  *  `oficio` nulo: a carta dela e' montada no sistema. */
-export function registrarRevisao(envio: EnvioDeArquivo, medicaoId: number, vigente: Versao, r: {
+export function registrarRevisao(envio: EnvioDeArquivo, medicaoId: number, vista: number, r: {
   motivo: string; inicio: string; fim: string; valor: string; oficio: File | null; planilha: File;
 }, fim?: FimDoEnvio<{ versao: number }>): Promise<{ versao: number }> {
   const fd = new FormData();
@@ -336,9 +343,10 @@ export function registrarRevisao(envio: EnvioDeArquivo, medicaoId: number, vigen
   fd.append("valor", r.valor);
   if (r.oficio) fd.append("oficio", r.oficio);
   fd.append("planilha", r.planilha);
+  fd.append("versao_vista", String(vista));
   return envio.enviar<{ versao: number }>(`/api/medicoes/${medicaoId}/planilhas`, fd, async () => {
     for (const v of (await api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`)).planilhas) {
-      if (v.versao > vigente.versao && mesmoTexto(r.motivo, v.motivo) && v.periodo_inicio === r.inicio && v.periodo_fim === r.fim
+      if (v.versao > vista && mesmoTexto(r.motivo, v.motivo) && v.periodo_inicio === r.inicio && v.periodo_fim === r.fim
         && v.valor_pedido_centavos === centavosDoTexto(r.valor) && await mesmoArquivo(r.planilha, { sha256: v.sha256_planilha ?? null })
         && await mesmoArquivo(r.oficio, { sha256: v.sha256 ?? null })) return v;
     }
@@ -352,6 +360,7 @@ const FATO: Record<NonNullable<Versao["fato"]>, string> = {
 
 /** "Enviada pelo sistema em 03/12/2026" (o dia em Cuiaba); sem o fato (servidor antigo), nada. */
 export function fatoDaVersao(v: Versao): string | null {
+  if (v.volta_a) return `Volta à versão ${v.volta_a}${v.fato_em ? ` em ${fmtData(v.fato_em)}` : ""}`;
   if (!v.fato) return null;
   return v.fato_em ? `${FATO[v.fato]} em ${fmtData(v.fato_em)}` : FATO[v.fato];
 }
@@ -407,12 +416,12 @@ export type AnexoFora = { id: number; tipo: "carta" | "planilha"; nome: string; 
 
 /** Revisao registrada e ainda nao enviada: em `planilha_enviada`, a vigente acima da ultima enviada (pelo sistema ou
  *  por fora; sem envio listado, a 1a conta como enviada, como em planilha_envio._ultima_enviada). A versao recebida na
- *  resposta do orgao (#954) ja' esta' com ele: conta como enviada. */
+ *  resposta do orgao (#954) ja' esta' com ele, e a que repete a enviada (`volta_a`) tambem: contam como enviadas. */
 export function revisaoPendente(d: DetalhePlanilha): boolean {
   if (d.estado !== "planilha_enviada" || d.planilhas.length === 0) return false;
   const vigente = Math.max(...d.planilhas.map(v => v.versao));
   const enviada = Math.max(1, ...d.envio_planilha.envios.map(e => e.versao),
-    ...d.planilhas.filter(v => v.fato === "recebida").map(v => v.versao));
+    ...d.planilhas.filter(v => v.fato === "recebida" || v.volta_a).map(v => v.versao));
   return vigente > enviada;
 }
 

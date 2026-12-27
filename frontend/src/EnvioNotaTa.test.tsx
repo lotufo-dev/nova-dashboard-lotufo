@@ -2074,6 +2074,62 @@ describe("Envio da nota no kit", () => {
     expect(screen.getByText(/Arraste a carta assinada/)).toBeTruthy();
   });
 
+  it("o nº do ofício digitado errado se troca com o e-mail já montado; o nº já usado avisa enquanto se digita", async () => {
+    const MTPAR = { ...PRONTO, familia: "mtpar" };
+    responder(det({ situacao_protocolo: "assinado", pendencias: ["Ofício CT-060-EX-2026 já usado em protocolo 15"],
+      pendencias_itens: [{ codigo: "oficio_repetido", mensagem: "Ofício CT-060-EX-2026 já usado em protocolo 15" }],
+      carta: { oficio: "CT/060/EX/2026", paginas: ["Carta"], conferencia: { situacao: "terminou", ok: true, avisos: [] } } }),
+    c => (c.startsWith("/api/notas/envio/numero?") ? { numero_oficio: "CT-080-EX-2026", na_carta: "CT/080/EX/2026", usos: ["protocolo 9 (Obra Beta)"] }
+      : c === "/api/protocolos/7/numero-oficio" ? { numero_oficio: "CT-080-EX-2026" } : undefined));
+    montar({ envios: [MTPAR] });
+    // o repetido fica à vista no passo, e não só na janela de confirmação
+    expect((await screen.findByText("Ofício CT-060-EX-2026 já usado em protocolo 15")).closest(".k-aviso")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Trocar o nº" }));
+    const campo = screen.getByRole("textbox", { name: /^Nº do ofício/ }) as HTMLInputElement;
+    expect(campo.value).toBe("CT/060/EX/2026");
+    expect(haRascunho()).toBe(false);
+    expect(screen.getByText("A carta assinada deixa de valer: ela leva o nº de antes.")).toBeTruthy();
+    fireEvent.change(campo, { target: { value: "080" } });
+    expect(await screen.findByText("Nº CT/080/EX/2026 já usado")).toBeTruthy();
+    expect(screen.getByText("protocolo 9 (Obra Beta)")).toBeTruthy();
+    expect(haRascunho()).toBe(true);           // trocar de passo pergunta
+    fireEvent.click(screen.getByRole("button", { name: "Salvar o nº" }));
+    expect(await screen.findByText("Nº do ofício trocado.")).toBeTruthy();
+    expect(JSON.parse(api.mock.calls.find(c => c[0] === "/api/protocolos/7/numero-oficio")![1].body)).toEqual({ numero_oficio: "080" });
+    expect(screen.queryByRole("textbox", { name: /^Nº do ofício/ })).toBeNull();
+  });
+
+  it("a carta assinada do nº de antes é recusada, e a página passa a mostrar o nº de agora", async () => {
+    const MUDOU = "A carta mudou depois de baixada: monte de novo e assine a de agora";
+    let trocado = false;
+    apiForm.mockImplementation(async () => { trocado = true; throw new ApiErro(422, MUDOU); });
+    responder(null, c => (c === "/api/notas/envio/7" ? det({ situacao_protocolo: trocado ? "rascunho" : "montado",
+      carta: { oficio: trocado ? "CT/096/EX/2026" : "CT/095/EX/2026", paginas: ["Carta"] } }) : undefined));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    expect(await screen.findByText(/CT\/095\/EX\/2026/)).toBeTruthy();
+    fireEvent.drop(document.querySelector(".k-soltar")!, { dataTransfer: { files: [new File(["%PDF"], "assinada.pdf", { type: "application/pdf" })] } });
+    expect(await screen.findByText(MUDOU)).toBeTruthy();
+    expect(await screen.findByText(/CT\/096\/EX\/2026/)).toBeTruthy();
+    expect(screen.getByText(MUDOU)).toBeTruthy();
+    // montada a de agora, a assinada da de antes sai da ficha: "Tentar novamente" a poria nela
+    trocado = false;
+    fireEvent.click(screen.getByRole("button", { name: "Montar a carta" }));
+    expect(await screen.findByText("Carta montada.")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText(MUDOU)).toBeNull());
+    expect(screen.queryByText("assinada.pdf")).toBeNull();
+  });
+
+  it("antes de montar o e-mail, o nº do ofício já usado avisa junto do campo", async () => {
+    responder(det(), c => (c.startsWith("/api/notas/envio/numero?")
+      ? { numero_oficio: "CT-070-EX-2026", na_carta: "CT/070/EX/2026", usos: ["carta da 3ª Medição (Obra Beta)"] } : undefined));
+    montar({ envios: [{ ...ENVIO, familia: "mtpar", orgao: "MT-PAR", protocolo_id: null }] });
+    const campo = await screen.findByRole("textbox", { name: /^Nº do ofício/ });
+    fireEvent.change(campo, { target: { value: "070" } });
+    expect(await screen.findByText("Nº CT/070/EX/2026 já usado")).toBeTruthy();
+    fireEvent.change(campo, { target: { value: "071" } });
+    expect(screen.queryByText("Nº CT/070/EX/2026 já usado")).toBeNull();       // o aviso é do nº de antes
+  });
+
   const MONTADA = () => det({ pendencias: [], situacao_protocolo: "montado", carta: { oficio: "CT/080/EX/2026", paginas: ["Carta"] } });
 
   it("Baixar para assinar: “Baixando…” no clique, um pedido só, e no fim o nome que o servidor deu", async () => {

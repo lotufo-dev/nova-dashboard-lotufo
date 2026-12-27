@@ -100,6 +100,12 @@ paths:
   mais de uma NF, uma carta por nota (não por PDF), em ordem de número, números em sequência, no mesmo e-mail:
   carta 1 + NF 1, carta 2 + NF 2, certidões no fim. `email_separado` só vale onde a carta é a da nota e o órgão não
   junta medição e reajuste.
+  O nº do ofício se troca até o envio, e a carta montada com o nº de antes sai do protocolo na hora: não se baixa, não vai
+  no e-mail, e a assinada dela é recusada, mesmo com a troca no meio da montagem (`protocolo.trocar_numero`).
+- **Revisão descartada.** A revisão da planilha/carta registrada por engano e não enviada se descarta com motivo: entra uma
+  versão igual à que o órgão tem, e nada se apaga. A descartada não conta como enviada em lugar nenhum (nº da carta, pacote do
+  portal, reajuste atrasado, resposta antiga: `medicao_planilhas.descartadas`). Quem a mandou por fora ainda registra o envio,
+  depois de ler quem descartou, e ela volta a ser a da medição.
 - **Leitura: só a conversa que o sistema enviou** (`docs/adr/0003`), com a conta de quem enviou: a planilha/carta,
   o complemento, a nota e o espelho. O servidor lê a cada 10 minutos sem a pessoa logada (#957) e, no dia em que um espelho é enviado, a conversa dele de minuto em minuto (decisão do dono de 09/12/2026); a conta recusada
   pela Microsoft grava a recusa e sai da leitura até reconectar. A conta de quem foi desativado não é usada. A medição
@@ -116,6 +122,10 @@ paths:
   o enviou devolve ao faturamento a nota que não se pode validar. A cópia em Enviados do
   e-mail do próprio sistema não conta, nem o aviso automático do servidor de e-mail (`correio.aviso_automatico`), nem a
   resposta automática de ausência de um colega.
+  O sistema só diz que o órgão respondeu (no sino, no alto da medição, na aba, na Fila, na linha do tempo e na janela do
+  primeiro acesso) quando foi ele: alguém do domínio de um endereço do Para, ou de outro órgão público. A mensagem de um
+  colega, do domínio de quem enviou, e a de outra pessoa de fora (a consorciada em cópia) avisam com o nome de quem
+  escreveu, e a resposta automática de quem está fora não avisa ninguém (`respostas_orgao._GRUPO`).
   Esse aviso (não entregue, atraso) fica na medição com selo próprio e não é resposta: não se classifica, os anexos
   dele não viram versão nem nota, e o sino diz "E-mail não entregue" numa linha própria, com o
   próprio visto, sem dizer que alguém respondeu. O e-mail da nota que voltou também fica no alto da página da medição
@@ -136,7 +146,8 @@ paths:
   cima de revisão ainda não enviada nem de envio em andamento, e não vira sozinha quando o remetente é do domínio
   de quem enviou nem quando a resposta foi escrita antes da versão vigente, ou no dia em que
   ela saiu por fora e antes do registro (as respostas entram na ordem em que foram escritas, não na da leitura). O link do SIGA que o órgão corrige na mesma leitura vale o da mensagem mais nova que traz
-  um link novo na conversa inteira, com a parte já gravada; o processo já ligado não é trocado por e-mail, e o que alguém tirou da medição
+  um link novo na conversa inteira, com a parte já gravada; o processo já ligado não é trocado por e-mail (o alto da página diz que o órgão mandou outro link, e a pessoa troca ou
+  mantém: `respostas_orgao.outros_links`; o que um colega ou a consorciada cita não se oferece), e o que alguém tirou da medição
   (ou classificou como aditivo ou indenizatório) não volta a ela pelo link repetido ou citado. A medição que
   continua sem processo (o link estava em outra) fica com o link que o órgão mandar de novo. A planilha que não se baixa fica com o nome e o motivo, e a resposta entra de qualquer jeito.
   Na conversa do espelho, o PDF da resposta do faturamento também é baixado (#996), pela mesma consulta e com o teto

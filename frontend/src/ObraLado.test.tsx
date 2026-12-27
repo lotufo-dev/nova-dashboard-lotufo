@@ -18,9 +18,9 @@ const LIDA = { tipo: "fgts", tipo_nome: "FGTS", natureza: "negativa", entidade_i
   emissao: "2026-12-01", validade: "2026-12-30", numero: "1", validade_calculada: false };
 const pdf = (nome: string) => new File(["%PDF-1.4"], nome, { type: "application/pdf" });
 
-function Lado() {
+function Lado({ verSiga = false }: { verSiga?: boolean }) {
   const [versao, setVersao] = useState(0);
-  return <ObraLado c={{ status: "encerrado" } as Cabecalho} contratoId={7} podeEditar verSiga={false} ficha={null} medicoes={[]} andamento={[]} versao={versao}
+  return <ObraLado c={{ status: "encerrado" } as Cabecalho} contratoId={7} podeEditar verSiga={verSiga} ficha={null} medicoes={[]} andamento={[]} versao={versao}
     tentarAndamento={{ emCurso: false, agora: () => {} }} aoMudar={() => setVersao(v => v + 1)} hoje="2026-12-26" ir={() => {}} />;
 }
 let empresas: () => Promise<unknown>;
@@ -122,4 +122,25 @@ it("a lista de empresas que não carregou diz isso, e o Tentar novamente devolve
   fireEvent.click(within(cartao()).getByRole("button", { name: "Tentar novamente" }));
   await waitFor(() => expect((within(cartao()).getByRole("button", { name: /^Anexar FGTS/ }) as HTMLButtonElement).disabled).toBe(false));
   expect(within(cartao()).queryByText(/Não foi possível preparar o Anexar/)).toBeNull();
+});
+
+it("uma leitura só que falha se diz: a dos documentos da medição e a dos processos do SIGA, cada uma com Tentar novamente", async () => {
+  let caido = true;
+  api.mockImplementation(async (c: string) => {
+    if (caido && (c === "/api/contratos/7/checklist-protocolo" || c === "/api/siga?obra=7")) throw new ApiErro(500, "erro");
+    if (c.startsWith("/api/contratos/7/checklist-protocolo")) return { itens: ITENS, pronto: false };
+    if (c === "/api/siga?obra=7") return { processos: [{ id: 3, contrato_id: 7, encerrado: false, o_que_e: "10ª medição", setor: "COFIN", movimentacoes: [] }] };
+    return c === "/api/documentos" ? empresas() : { avisos: [] };
+  });
+  render(<Lado verSiga />);
+  const medicao = async () => within((await within(cartao()).findByText("Medição")).closest("div")!);
+  expect((await medicao()).getByText("Não foi possível ler.")).toBeTruthy();
+  expect((await medicao()).queryByText("—")).toBeNull();
+  const siga = within(screen.getByRole("region", { name: "Processos no SIGA" }));
+  expect(siga.getByText("Não foi possível ler os processos do SIGA.")).toBeTruthy();
+  caido = false;
+  fireEvent.click(siga.getByRole("button", { name: "Tentar novamente" }));
+  expect(await screen.findByText("10ª medição")).toBeTruthy();
+  fireEvent.click((await medicao()).getByRole("button", { name: "Tentar novamente" }));
+  await waitFor(async () => expect((await medicao()).getByText(/falta documento/)).toBeTruthy());
 });

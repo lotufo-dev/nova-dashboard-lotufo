@@ -52,6 +52,8 @@ da empresa naquele centro aponta aquela obra, e as regras de valor valem dentro 
 - Sem espelho, o valor comparado é a cota da medição (um arredondamento, o de `contratos.cota`), porque a nota da
   empresa já é a cota: valem o valor exato da cota e o par do dia que soma a cota. A nota um centavo ao lado da cota
   não liga. A fatura do próprio consórcio continua casando pelo valor cheio, na coligada dele.
+  A conferência do PDF no passo Notas segue a mesma conta (27/12/2026): com o espelho feito fora do sistema, a soma das
+  notas da empresa tem de dar a cota (na obra própria, o valor da medição), e não cada nota sozinha.
 - Sem a declaração, a nota da empresa não liga sozinha.
 - Cada centro aponta uma obra só: o `cadastro validar` recusa o mesmo centro em dois contratos, o centro que já é o
   centro de custo de uma obra própria e a chave em contrato que não é de consórcio. Se a repetição chegar ao banco por

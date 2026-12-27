@@ -113,7 +113,7 @@ def test_glosa_no_boletim_ja_recebido_nao_e_medicao_aprovada(api):
 
 def test_fatos_do_mesmo_segundo_saem_sempre_na_mesma_ordem(api):
     """A rodada do robo e a da caixa gravam varios fatos no mesmo segundo. A ordem entre eles nao depende do caminho que o
-    banco escolhe para ler (com e sem os indices): a medicao, e nela o tipo. De duas respostas, vale a ultima gravada."""
+    banco escolhe para ler (com e sem os indices): a medicao, e nela o tipo e o titulo. O orgao e o faturamento tem cada um a sua linha."""
     cl, cid, _ = api
     m1, m2, m3 = (_planilha(cl, cid, numero=n) for n in (1, 2, 3))
     do_faturamento = _envio_da_medicao("espelho", "conversa-espelho", m1)
@@ -132,7 +132,7 @@ def test_fatos_do_mesmo_segundo_saem_sempre_na_mesma_ordem(api):
 
     def janela():
         return [(x["medicao_id"], x["titulo"]) for x in janela_do_dia.novidades(c, desde)]
-    certa = [(m1, "Medição aprovada"), (m1, "Faturamento respondeu"), (m2, "Nota emitida"), (m3, "Medição aprovada")]
+    certa = [(m1, "Medição aprovada"), (m1, "Faturamento respondeu"), (m1, "Órgão respondeu"), (m2, "Nota emitida"), (m3, "Medição aprovada")]
     com_indices = janela()
     for indice in ("ix_audit_log_acao", "ix_medicao_respostas_orgao_envio"):
         c.execute(f"DROP INDEX {indice}")
@@ -141,3 +141,21 @@ def test_fatos_do_mesmo_segundo_saem_sempre_na_mesma_ordem(api):
     ao_contrario = janela()
     c.close()
     assert (com_indices, sem_indices, ao_contrario) == (certa, certa, certa)
+
+
+def test_colega_consorciada_e_ausencia_nao_sao_o_orgao_respondendo(api, tmp_path):
+    """Como no sino: quem escreveu aparece pelo nome, a resposta automatica de quem esta' fora nao entra, e a mensagem do colega
+    nao esconde a do orgao na mesma medicao."""
+    cl, cid, _ = api
+    _acesso_anterior(2)
+    medicao = {}
+    for numero, de in enumerate(("colega@lotufo.com", "financeiro@beta.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"), start=1):
+        mid, _, conversa = _enviada(cl, cid, numero=numero)
+        medicao[mid] = numero
+        _resposta_simulada(tmp_path, conversa, de=de, **({"assunto": "Resposta automática: medição"} if numero == 3 else {}))
+        if numero == 1:
+            _resposta_simulada(tmp_path, conversa, nome="002", recebida_em="2026-11-09T14:00:00Z")
+    _rodada()
+    itens = cl.post("/api/inicio/janela-do-dia").json()["itens"]
+    escreveu = "Fiscal do contrato escreveu na conversa com o órgão"
+    assert sorted((medicao[x["medicao_id"]], x["titulo"]) for x in itens) == [(1, escreveu), (1, "Órgão respondeu"), (2, escreveu)]

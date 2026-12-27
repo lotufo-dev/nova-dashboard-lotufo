@@ -653,7 +653,8 @@ def conferir_boletim(conn: sqlite3.Connection, medicao_id: int, dados: dict):
                                (medicao_id,)).fetchone()[0] or 0
         if vigente > planilha_envio._ultima_enviada(conn, dict(m)):
             raise ValueError("A planilha/carta tem revisão registrada e não enviada: envie ao protocolo (ou registre o "
-                             "envio por fora) antes do boletim do órgão")
+                             "envio por fora) antes do boletim do órgão. Se ela foi registrada por engano, volte à versão "
+                             "enviada no passo Planilha e carta")
     return m, dia
 
 

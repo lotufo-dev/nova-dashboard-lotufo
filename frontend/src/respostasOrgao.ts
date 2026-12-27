@@ -34,6 +34,10 @@ export type RespostaOrgao = {
   notas?: NotaDaResposta[];
   /** quem escreveu foi o servidor de e-mail: "nao_entregue" (voltou) ou "aviso" (atraso, retransmissao) */
   aviso_automatico?: "nao_entregue" | "aviso" | null;
+  /** quem escreveu e' do dominio de quem enviou (um colega): nao e' o orgao */
+  da_empresa?: boolean;
+  /** a resposta automatica de quem esta' fora */
+  ausencia?: boolean;
 };
 
 export type AtendimentoDoPedido = {
@@ -74,12 +78,22 @@ export type PlanilhaDaResposta = {
   mesmo_dia_da?: number | null;
 };
 
-/** Disparado na janela quando uma leitura registrou resposta nova: a tela aberta rele a lista dela. */
+/** Disparado na janela quando ha' resposta nova: a que a leitura desta aba registrou, e a que o servidor ou outra pessoa leu e
+ *  o sino soube primeiro. A tela aberta rele a lista dela. */
 export const EVENTO_RESPOSTAS_LIDAS = "respostas-orgao-lidas";
 /** Issue #654: disparado depois de TODA leitura que o servidor respondeu, com ou sem resposta nova: o aviso flutuante
  *  rele as respostas nao vistas (a que outra sessao da mesma pessoa registrou tambem aparece). */
 export const EVENTO_LEITURA_FEITA = "respostas-orgao-leitura-feita";
 const INTERVALO_MS = 5 * 60_000;
+
+/** As respostas que a pessoa ja' teve na tela nesta sessao. O sino so' da' por visto o aviso cuja resposta esta' aqui. */
+const NA_TELA = new Set<number>();
+export const EVENTO_RESPOSTAS_NA_TELA = "respostas-orgao-na-tela";
+export function mostradaNaTela(ids: number[]) {
+  for (const id of ids) NA_TELA.add(id);
+  window.dispatchEvent(new Event(EVENTO_RESPOSTAS_NA_TELA));
+}
+export const apareceuNaTela = (id: number | undefined) => id !== undefined && NA_TELA.has(id);
 
 /** `ativo`: so' para quem envia e-mail (quem so' consulta nao dispara leitura). Falha nao aparece na tela. */
 export function useLeituraDasRespostas(ativo: boolean) {

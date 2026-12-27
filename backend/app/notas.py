@@ -34,7 +34,7 @@ def _alocadas(conn, medicao_id) -> list[dict]:
     muda-lo depois. A conferencia gravada e' a do espelho da medicao em que o PDF esta': na nota cujo PDF ficou em outra
     (movida pela correcao de cadastro, ou repartida entre medicoes) ela nao vale aqui e vem vazia."""
     return [{**dict(r), "conferencia": r["conferencia"] if r["pdf_em"] in (None, medicao_id) else None} for r in conn.execute("""
-        SELECT n.*, a.id AS alocacao_id, a.valor_alocado_centavos,
+        SELECT n.*, a.id AS alocacao_id, a.partilhada, a.valor_alocado_centavos,
                CASE WHEN a.partilhada=1 THEN a.valor_alocado_centavos ELSE n.valor_centavos END AS valor_vinculo_centavos,
                d.medicao_id AS pdf_em
         FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id LEFT JOIN medicao_documentos d ON d.id=n.documento_id
@@ -812,7 +812,8 @@ def _upsert_nota_pdf(conn, usuario: dict, coligada: int, lida: dict, documento_i
 
 def _diferencas(conn, m, nota_id: int, lida: dict, esp: list[dict] | None = None) -> list[dict]:
     """A conferencia da nota ja' alocada a' medicao `m`: contra a saida que ela ATENDE (a mesma que `esperadas` lhe
-    atribui: valor exato, senao municipio + natureza) ou contra o valor da medicao, sem espelho."""
+    atribui: valor exato, senao municipio + natureza) ou contra o valor da medicao, sem espelho: ela sozinha, ou somada
+    as outras da mesma empresa (a medicao pode ter mais de uma nota)."""
     esp = esperadas(conn, m["id"]) if esp is None else esp
     saida = next((e for e in esp if e["nota_id"] == nota_id), None)
     if saida is not None:
@@ -830,9 +831,21 @@ def _diferencas(conn, m, nota_id: int, lida: dict, esp: list[dict] | None = None
     parte = conn.execute("SELECT a.valor_alocado_centavos, n.valor_centavos FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id "
                          "WHERE a.nota_id=? AND a.medicao_id=? AND a.partilhada=1 AND a.desfeita_em IS NULL", (nota_id, m["id"])).fetchone()
     if parte is not None:
-        # a nota de mais de uma medicao (docs/adr/0005): o PDF inteiro se confere com o RM, e com a medicao, so' a parte dela
-        v, valor = (v, parte[0]) if valor == parte[1] else (parte[1], valor)
-    return [] if v is None or v == valor else [{"campo": "valor", "espelho": v, "nota": valor, "grau": "divergente"}]
+        # a nota de mais de uma medicao (docs/adr/0005): o PDF inteiro se confere com o RM, e com a medicao, a parte dela, so' ou com as outras
+        if valor != parte[1]:
+            return [{"campo": "valor", "espelho": parte[1], "nota": valor, "grau": "divergente"}]
+        valor = parte[0]
+    alocadas = [n for n in _alocadas(conn, m["id"]) if (n["situacao"] or "ativa") == "ativa"]
+    coligada = next((n["coligada"] for n in alocadas if n["id"] == nota_id), None)
+    cheio = v
+    if coligada is not None and coligada == _coligada_lotufo(conn):      # no consorcio, a nota da empresa e' a cota (docs/adr/0005); a fatura dele, o cheio
+        v = contratos.cota(v, conn.execute("SELECT percentual_direito_bp FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone()[0])
+    soma = valor + sum(n["valor_vinculo_centavos"] if n["partilhada"] else _lida_da_nota(n)["valor_centavos"] or 0
+                       for n in alocadas if n["id"] != nota_id and n["coligada"] == coligada)
+    if v is None or v in (valor, soma):
+        return []
+    return [{"campo": "valor", "espelho": v, "nota": soma, "grau": "divergente", "sem_espelho": True,
+             **({"da_empresa": True} if v != cheio else {})}]
 
 
 def _sem_saida(conn, esp: list[dict], lida: dict) -> dict:
@@ -1099,6 +1112,13 @@ def motivo_da_trava(nota: dict, estado: str) -> str:
     if sem is not None:
         com = f" (a nota esperada já está com a NF {sem['ocupada_por']})" if sem.get("ocupada_por") else ""
         return f"A NF {nota['numero']} não corresponde a nenhuma nota esperada pelo espelho{com}. {SEM_SAIDA}"
+    if sem_espelho := next((d for d in travam if d.get("sem_espelho")), None):
+        soma, valor, cota = sem_espelho["nota"], sem_espelho["espelho"], sem_espelho.get("da_empresa")
+        if soma > valor:
+            return (f"As notas {'da empresa passam da parte dela na medição' if cota else 'passam da medição'} em {dinheiro.format_brl(soma - valor)}: "
+                    "reemita a que está errada ou, se uma delas é de outra medição, a correção de cadastro do dono a desliga desta")
+        return (f"As notas {'da empresa ' if cota else ''}somam {dinheiro.format_brl(soma)}, e a {'parte dela na ' if cota else ''}medição, "
+                f"{dinheiro.format_brl(valor)}: anexe a nota que falta ou reemita a NF {nota['numero']}")
     campos = ", ".join(NOME_CAMPO.get(d["campo"], d["campo"]) for d in travam)
     # so' o valor se digita (`_diferencas`): o erro pode ser da digitacao, e nao da nota
     return (f"A NF {nota['numero']} diverge do espelho em {campos}: {nao_segue(estado)}"
@@ -1785,7 +1805,7 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
             continue
         out.append({"tipo": "nota_divergente", "nota_id": r["nota_id"], "numero": r["numero"], "medicao_id": r["medicao_id"],
                     "contrato_id": r["contrato_id"], "dias": None,
-                    "mensagem": f"nota {r['numero']} diverge do espelho: "
+                    "mensagem": f"nota {r['numero']} diverge {'da medição' if any(d.get('sem_espelho') for d in difs) else 'do espelho'}: "
                                 + ", ".join(NOME_CAMPO.get(d["campo"], d["campo"]) for d in difs
                                             if d.get("grau") == "divergente")})
     # issue #562: nota alocada com valor maior que a medicao (nota de outra medicao?), na medicao ainda aberta

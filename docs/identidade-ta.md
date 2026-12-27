@@ -137,7 +137,8 @@ A moldura aprovada em 03/12/2026 (`Moldura.tsx`, `menuMoldura.ts`, `Sino.tsx`, `
   app manda para o log (`semContar`). A janela do dia pede antes deles, com a moldura, porque abre por cima da página; se a
   pessoa já clicou, digitou ou rolou nela, a janela espera a próxima tela (`usoDaTela.ts`).
 - **Sino**: lê `GET /api/sino` ao abrir e a cada 5 minutos. A falha leva ao passo onde se resolve; só a resposta do
-  órgão tem o X, que a marca como vista.
+  órgão tem o X, que a marca como vista. O clique nela só leva à página: ela conta como vista quando a primeira linha
+  do texto dela aparece na tela (`useMostradas`, `useRespostas.ts`), e o aviso com mais de uma mensagem, quando todas apareceram.
 - **Aviso da página**: endereço fora do perfil leva à Início com o aviso azul no alto do `main` ("Acesso restrito à
   Administração." ou "Essa página não está liberada para o seu perfil."), que fecha no X e sai ao ir para outra tela.
 - **Instalação não autorizada**: a faixa vermelha do kit (`.k-faixa-instalacao`) no pé da moldura.

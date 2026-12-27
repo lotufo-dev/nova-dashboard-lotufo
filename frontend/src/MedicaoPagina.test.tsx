@@ -8,7 +8,7 @@ import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { MS_PERGUNTA } from "./pedidoConferido";
 import { esquecerRascunho, guardarRascunho, rascunhoGuardado } from "./rascunho";
-import { ir } from "./rota";
+import { ir, irHref } from "./rota";
 import { EVENTO_RESPOSTAS_LIDAS } from "./respostasOrgao";
 import { pedidoAcabou, pedidoComecou, zerarPedidos } from "./velocidade";
 
@@ -129,6 +129,170 @@ function trocar(url: string, fn: () => unknown) {
   const base = api.getMockImplementation()!;
   api.mockImplementation(async (u: string, o?: RequestInit) => (u === url ? fn() : base(u, o)));
 }
+
+describe("Página da medição: as respostas por e-mail do órgão", () => {
+  beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
+  afterEach(() => { cleanup(); api.mockReset(); });
+  const resposta = (id: number, trecho: string, extra: object = {}) => ({ id, medicao_id: 5, remetente: "fiscal@orgao-a.exemplo.com.br", remetente_nome: "Fiscal",
+    recebida_em: `2026-12-${10 + id}T14:00:00Z`, assunto: "RES: Nota", trecho, anexos: [], envio_tipo: "protocolo", ...extra });
+  const FALTA = "A nota veio sem a certidão municipal.";
+  const PEDIDO = resposta(1, FALTA, { classificacao: "pediu_documento", pedido_aberto: true, responde_pelo_sistema: true });
+  const recados = async (nome: string) => within(within(await painel(nome)).getByRole("list", { name: "Respostas por e-mail" })).getAllByRole("listitem").map(x => x.textContent ?? "");
+
+  it.each([
+    ["obra sem o passo da Análise (SES, prefeitura): no Pagamento", { passos: [3, 4, 5, 6] }, "Pagamento"],
+    ["MT-PAR: no passo do boletim", { passos: [2, 3, 4, 5, 6], boletim_modelo: "mtpar" }, "Análise do órgão"],
+  ])("%s, com os atos do pedido; quem só consulta lê", async (_caso, extra, passo) => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, ...extra }], "/api/medicoes/5/respostas-orgao": [PEDIDO] });
+    irPara("respostas");
+    const { unmount } = pagina();
+    const corpo = await painel(passo);
+    expect(await within(corpo).findByText(FALTA)).toBeTruthy();
+    expect(within(corpo).getByRole("button", { name: "Responder com documento" })).toBeTruthy();
+    unmount();
+    pagina("diretoria");
+    expect(await within(await painel(passo)).findByText(FALTA)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Responder com documento" })).toBeNull();
+  });
+
+  it("sem o passo da Análise, também no Envio da nota da vez e no já feito", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida", nota_emitida_em: "2026-10-02", passos: [3, 4, 5, 6] }], "/api/medicoes/5/respostas-orgao": [PEDIDO] });
+    const { unmount } = pagina();
+    expect(await within(await painel("Envio da nota")).findByText(FALTA)).toBeTruthy();
+    fireEvent.click(aba(/^Notas/));
+    await painel("Notas");
+    expect(screen.queryByText(FALTA)).toBeNull();
+    unmount();
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, passos: [3, 4, 5, 6] }], "/api/medicoes/5/respostas-orgao": [PEDIDO] });
+    pagina();
+    await painel("Pagamento");
+    fireEvent.click(aba(/^Envio da nota/));
+    expect(await within(await painel("Envio da nota")).findByText(FALTA)).toBeTruthy();
+  });
+
+  it("com a revisão por enviar, que fecha a Análise, o pedido que a motivou fica na Planilha e carta", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/contratos/1/espelho": ATIVA, "/api/medicoes/5/respostas-orgao": [resposta(1, "Inclua a ART.", { envio_tipo: "planilha" })],
+      "/api/medicoes/5": detalhePlanilha("planilha_enviada", { planilhas: [V1, { ...V1, id: 32, versao: 2 }],
+        envio_planilha: { disponivel: true, motivo: null, reserva: null, pecas: [], pecas_do_orgao: [], envios: [{ planilha_id: 31, versao: 1, enviado_em: "2026-11-05", origem: "externo", numero_oficio: null, usuario: null }] } }) });
+    irPara("respostas");
+    pagina();
+    expect(await within(await painel("Planilha e carta")).findByText("Inclua a ART.")).toBeTruthy();
+    expect(aba("Análise do órgão").getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("resposta que ninguém classificou: o alto da página diz o dia e leva a ela, e a aba onde ela está fica marcada", async () => {
+    const passos = [1, 2, 3, 4, 5, 6];
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, passos, orgao_respondeu_em: "2026-12-26T14:00:00Z" }], "/api/medicoes/5/respostas-orgao": [resposta(1, "Falta a certidão.")] });
+    pagina();
+    await painel("Pagamento");
+    expect(textosDosAvisos()).toEqual(["O órgão respondeu em 26/12/2026."]);
+    const marcadas = within(abas()).getAllByRole("tab").filter(a => a.getAttribute("aria-description") === "Resposta do órgão por classificar");
+    expect(marcadas.map(a => a.textContent)).toEqual(["Análise do órgão"]);
+    fireEvent.click(screen.getByRole("link", { name: "Ver a resposta" }));
+    expect(await within(await painel("Análise do órgão")).findByText("Falta a certidão.")).toBeTruthy();
+  });
+
+  it("a resposta que chega com a página aberta aparece nela e no alto, sem fechar o passo nem o formulário aberto", async () => {
+    const passos = [1, 2, 3, 4, 5, 6], antes = resposta(1, "Recebido.", { envio_tipo: "planilha" });
+    let chegou = false;
+    responder({ "/api/contratos/1/espelho": ATIVA, "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    api.mockImplementation(((base) => async (u: string, o?: RequestInit) => (
+      u === "/api/contratos/1/medicoes" ? [{ ...enviadaEm("planilha_enviada")[0], passos, orgao_respondeu_em: chegou ? "2026-12-12T14:00:00Z" : "2026-12-11T14:00:00Z" }]
+        : u === "/api/medicoes/5/respostas-orgao" ? (chegou ? [resposta(2, "Falta a ART.", { envio_tipo: "planilha" }), antes] : [antes])
+          : base(u, o)))(api.getMockImplementation()!));
+    pagina();
+    const corpo = await painel("Análise do órgão");
+    expect(await within(corpo).findByText("Recebido.")).toBeTruthy();
+    expect(textosDosAvisos()).toEqual(["O órgão respondeu em 11/12/2026."]);
+    const campo = within(corpo).getByLabelText("Processo ou link do SIGA") as HTMLInputElement;
+    fireEvent.change(campo, { target: { value: "2026/123" } });
+    chegou = true;
+    act(() => { window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS)); });
+    expect(await within(corpo).findByText("Falta a ART.")).toBeTruthy();
+    await waitFor(() => expect(textosDosAvisos()).toEqual(["O órgão respondeu em 12/12/2026."]));
+    expect((within(corpo).getByLabelText("Processo ou link do SIGA") as HTMLInputElement).value).toBe("2026/123");
+  });
+
+  it("a mensagem da consorciada em cópia: o alto diz o nome de quem escreveu, e a aba não fala em resposta do órgão", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, passos: [1, 2, 3, 4, 5, 6], terceiro_escreveu: { quem: "Beta Engenharia", em: "2026-12-26T14:00:00Z" } }],
+      "/api/medicoes/5/respostas-orgao": [resposta(1, "Segue a nossa parte.")] });
+    pagina();
+    await painel("Pagamento");
+    expect(textosDosAvisos()).toEqual(["Beta Engenharia escreveu na conversa com o órgão em 26/12/2026."]);
+    expect(within(abas()).getAllByRole("tab").some(a => a.hasAttribute("aria-description"))).toBe(false);
+    fireEvent.click(screen.getByRole("link", { name: "Ver a mensagem" }));
+    expect(await within(await painel("Análise do órgão")).findByText("Segue a nossa parte.")).toBeTruthy();
+  });
+
+  it("Registrar boletim com a revisão por enviar diz logo o que impede e leva à Planilha e carta, sem abrir o formulário", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/contratos/1/espelho": ATIVA,
+      "/api/medicoes/5": detalhePlanilha("planilha_enviada", { planilhas: [V1, { ...V1, id: 32, versao: 2 }],
+        envio_planilha: { disponivel: true, motivo: null, reserva: null, pecas: [], pecas_do_orgao: [], envios: [{ planilha_id: 31, versao: 1, enviado_em: "2026-11-05", origem: "externo", numero_oficio: null, usuario: null }] } }) });
+    pagina();
+    await painel("Planilha e carta");
+    await waitFor(() => expect(aba("Análise do órgão").getAttribute("aria-disabled")).toBe("true"));
+    await abrirMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Registrar boletim/ }));
+    const janela = within(await screen.findByRole("dialog", { name: "Registrar boletim" }));
+    expect(janela.getByText("A versão 2 da planilha foi registrada e não foi ao órgão. Envie-a ou, se foi engano, volte à versão enviada.")).toBeTruthy();
+    expect(janela.queryByLabelText(/PDF do boletim/)).toBeNull();
+    fireEvent.click(janela.getByRole("button", { name: "Ir à Planilha e carta" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await painel("Planilha e carta")).toBeTruthy();
+  });
+
+  it("outro link do SIGA que o órgão mandou depois: a página diz e a pessoa troca ou mantém", async () => {
+    const link = "https://siga.exemplo.com.br/acompanhar?n=ZzYy";
+    let lista = [{ ...MEDICAO, passos: [1, 2, 3, 4, 5, 6], siga_outro_link: { link, em: "2026-11-11T09:00:00Z", resposta_id: 2 } as object | null }];
+    const posts: unknown[] = [];
+    responder();
+    api.mockImplementation(((base) => async (u: string, o?: RequestInit) => {
+      if (o?.method === "POST") { posts.push([u, JSON.parse(o.body as string)]); lista = [{ ...lista[0], siga_outro_link: null }]; return {}; }
+      return u === "/api/contratos/1/medicoes" ? lista : base(u, o);
+    })(api.getMockImplementation()!));
+    pagina("diretoria");
+    await screen.findByText("O órgão mandou outro link do SIGA em 11/11/2026. Continua valendo o processo de antes.");
+    expect(screen.queryByRole("button", { name: "Trocar pelo novo" })).toBeNull();
+    cleanup();
+    pagina();
+    expect((await screen.findByRole("link", { name: "Abrir o novo" })).getAttribute("href")).toBe(link);
+    expect(screen.getByRole("button", { name: "Manter o de antes" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Trocar pelo novo" }));
+    await waitFor(() => expect(screen.queryByText(/outro link do SIGA/)).toBeNull());
+    expect(posts).toEqual([["/api/siga/medicoes/5/link", { link }]]);
+  });
+
+  it("no par, mostra a resposta das duas metades, e o pedido no reajuste deixa a página com a Lotufo", async () => {
+    const passos = [1, 2, 3, 4, 5, 6], doReajuste = resposta(2, "Falta a memória do índice.", { medicao_id: 6, classificacao: "pediu_documento", pedido_aberto: true });
+    const dosDois = resposta(1, "Recebido.");
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, passos }, { ...MEDICAO, id: 6, tipo: "reajuste", passos }],
+      "/api/medicoes/5/respostas-orgao": [dosDois], "/api/medicoes/6/respostas-orgao": [doReajuste, dosDois],
+      "/api/medicoes/andamento?contrato_id=1": [{ id: 5, com_quem: "orgao", parada: { dias_uteis: 12, desde: "2026-12-01" } },
+        { id: 6, com_quem: "lotufo", acao: "atender_pedido", parada: { dias_uteis: 2, desde: "2026-12-12" } }] });
+    irPara("respostas");
+    pagina();
+    await within(await painel("Análise do órgão")).findByText("Falta a memória do índice.");
+    const vistos = await recados("Análise do órgão");
+    expect(vistos.map(t => [t.includes("Falta a memória do índice."), t.includes("reajuste")])).toEqual([[true, true], [false, false]]);
+    expect(selo()!.textContent).toContain("Aguardando a Lotufo há 2 dias úteis");
+    fireEvent.click(screen.getByRole("button", { name: "Respondi por fora" }));
+    fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/medicoes/6/respostas-orgao/2/respondi-por-fora")).toBe(true));
+  });
+
+  it("trocar de passo na página tira a âncora: o link do sino para o mesmo lugar volta a abrir as respostas", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/contratos/1/espelho": ATIVA, "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    irPara("respostas");
+    pagina();
+    await painel("Análise do órgão");
+    const antes = window.history.length;
+    fireEvent.click(aba(/^Planilha e carta/));
+    await painel("Planilha e carta");
+    expect([window.location.hash, window.location.href.includes("#"), window.history.length]).toEqual(["", false, antes]);
+    act(() => irHref("/obras/1/medicoes/5#respostas"));       // o clique no sino
+    expect(await painel("Análise do órgão")).toBeTruthy();
+  });
+});
 
 describe("Página da medição: as abas, o painel aberto e o Mais ações", () => {
   beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
@@ -519,6 +683,7 @@ describe("Página da medição: a ordem das leituras na abertura", () => {
   const pedidas = () => api.mock.calls.map(c => c[0] as string).sort();
   const DO_DESENHO = ["/api/contratos/1/cabecalho", "/api/contratos/1/espelho", "/api/contratos/1/medicoes", "/api/medicoes/5",
     "/api/medicoes/5/par", "/api/medicoes/andamento?contrato_id=1", "/api/notas/a-enviar"];
+  const RESPOSTAS = "/api/medicoes/5/respostas-orgao";                 // na obra sem a Analise, elas ficam no passo aberto
   const DEPOIS = ["/api/contratos/1/protocolos?medicao=5", "/api/inicio", "/api/medicoes/lista", "/api/siga?obra=1"];
   /** chegam a sair exatamente estes, e nenhum em dobro logo depois */
   async function saemSo(urls: string[]) {
@@ -547,7 +712,7 @@ describe("Página da medição: a ordem das leituras na abertura", () => {
     responder();
     pagina();
     await painel("Pagamento");
-    await saemSo([...DO_DESENHO, ...DEPOIS]);
+    await saemSo([...DO_DESENHO, ...DEPOIS, RESPOSTAS]);
   });
 
   it("o que só completa a página espera o passo aberto acabar de ler o dele, e no máximo meio segundo", async () => {
@@ -556,9 +721,9 @@ describe("Página da medição: a ordem das leituras na abertura", () => {
     const { unmount } = pagina();
     await painel("Pagamento");
     await new Promise(r => setTimeout(r, 60));
-    expect(pedidas()).toEqual(DO_DESENHO);
+    expect(pedidas()).toEqual([...DO_DESENHO, RESPOSTAS].sort());
     pedidoAcabou();
-    await saemSo([...DO_DESENHO, ...DEPOIS]);
+    await saemSo([...DO_DESENHO, ...DEPOIS, RESPOSTAS]);
     unmount();
     api.mockClear();
     pedidoComecou();                                                   // e a que nao volta nao segura a pagina
@@ -605,7 +770,7 @@ describe("Página da medição: a ordem das leituras na abertura", () => {
     pedidoComecou();                                                   // sem esperar a vez do que so' completa a pagina
     pagina();
     const corpo = await painel("Envio da nota");
-    await saemSo([...DO_DESENHO, "/api/contratos/1/protocolos?medicao=5", "/api/siga?obra=1"]);
+    await saemSo([...DO_DESENHO, "/api/contratos/1/protocolos?medicao=5", RESPOSTAS, "/api/siga?obra=1"]);
     expect(within(corpo).getByPlaceholderText("Lendo…")).toBeTruthy();
     chegar({ ...LISTA, protocolos: [enviado] });
     await waitFor(() => expect(within(corpo).queryByDisplayValue("2026.10.004512") ?? within(corpo).queryByText("2026.10.004512")).not.toBeNull());
@@ -840,8 +1005,8 @@ describe("Página da medição: depois de gravar", () => {
     await screen.findByRole("button", { name: "Anexar nota (teste)" });
     await waitFor(() => expect(leituras("/api/medicoes/5/respostas-orgao")).toHaveLength(1));
     window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS));
-    await waitFor(() => expect(presas).toHaveLength(1));
-    presas[0].nao(new Error("caiu"));
+    await waitFor(() => expect(presas).toHaveLength(2));       // a dos avisos do alto, que falha calada, e a da pagina
+    for (const x of presas) x.nao(new Error("caiu"));
     expect(await screen.findByText(NAO_RELEU)).toBeTruthy();
     expect(screen.queryByText(/Salvo/)).toBeNull();
   });
@@ -1538,15 +1703,27 @@ describe("Página da medição: os avisos", () => {
     const nota_devolvida = { envio_id: 9, para: "antigo@exemplo.com.br", parcial: false };
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", passos: [1, 2, 3, 4, 5, 6], nota_devolvida }] });
     const { unmount } = pagina();
-    expect((await screen.findByRole("link", { name: "Ver a mensagem" })).getAttribute("href")).toBe("/obras/1/medicoes/5#passo-2");
+    expect((await screen.findByRole("link", { name: "Ver a mensagem" })).getAttribute("href")).toBe("/obras/1/medicoes/5#respostas");
     expect(screen.getByRole("button", { name: "Registrar novo envio" })).toBeTruthy();
     expect(textosDosAvisos()).toEqual(["O e-mail da nota para antigo@exemplo.com.br voltou sem entrega."]);
     unmount();
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", passos: [3, 4, 5, 6], nota_devolvida: { envio_id: 9, para: null, parcial: true } }] });
     pagina("diretoria");
     await screen.findByText("O e-mail da nota voltou sem entrega para ao menos um destinatário.");
-    expect(screen.queryByRole("link", { name: "Ver a mensagem" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Ver a mensagem" })).toBeTruthy();       // sem o passo 2, as mensagens ficam no passo da vez
     expect(screen.queryByRole("button", { name: "Registrar novo envio" })).toBeNull();
+  });
+
+  it("a planilha devolvida por um dos endereços fica no alto da página, com a mensagem e o que fazer", async () => {
+    const com = (planilha_devolvida: object) => responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "planilha_enviada", passos: [1, 2, 3, 4, 5, 6], planilha_devolvida }] });
+    com({ envio_id: 9, para: "antigo@exemplo.com.br", parcial: true });
+    const { unmount } = pagina();
+    expect((await screen.findByRole("link", { name: "Ver a mensagem" })).getAttribute("href")).toBe("/obras/1/medicoes/5#respostas");
+    expect(textosDosAvisos()).toEqual(["O e-mail da planilha para antigo@exemplo.com.br voltou sem entrega. Encaminhe-o pelo Outlook ao endereço certo."]);
+    unmount();
+    com({ envio_id: 9, para: null, parcial: true });
+    pagina("diretoria");
+    expect(await screen.findByText("O e-mail da planilha voltou sem entrega para ao menos um destinatário.")).toBeTruthy();
   });
 
   // onde a medicao e o reajuste vao em dois e-mails (MT-PAR)
@@ -1568,13 +1745,13 @@ describe("Página da medição: os avisos", () => {
     expect(api.mock.calls.filter(c => c[1]?.method === "POST").map(c => c[0])).toEqual(["/api/medicoes/5/protocolo"]);
   });
 
-  it("o par em dois e-mails diz qual nota voltou, e o passo sem as mensagens não ganha o Ver a mensagem", async () => {
+  it("o par em dois e-mails diz qual nota voltou, cada um com o Ver a mensagem", async () => {
     responder({ "/api/contratos/1/medicoes": parEmDois(voltou(9), voltou(10)) });
     const { unmount } = pagina();
     await screen.findAllByRole("button", { name: "Registrar novo envio" });
     expect(textosDosAvisos()).toEqual(["da 23ª Medição", "do reajuste da 23ª Medição"].map(de =>
       `O e-mail da nota ${de} para antigo@exemplo.com.br voltou sem entrega.`));
-    expect(screen.queryByRole("link", { name: "Ver a mensagem" })).toBeNull();
+    expect(screen.getAllByRole("link", { name: "Ver a mensagem" })).toHaveLength(2);
     unmount();
     responder({ "/api/contratos/1/medicoes": parEmDois(voltou(9), voltou(9)) });       // o mesmo e-mail: um aviso so'
     pagina();
@@ -1727,6 +1904,21 @@ describe("Página da medição: os passos se atualizam entre si", () => {
     const lateral = await screen.findByRole("region", { name: "Linha do tempo" });
     const evento = await within(lateral).findByText("Espelho enviado ao faturamento por fora em 14/12/2026, registrado por Admin");
     expect(evento.closest(".k-linha-tempo__texto")!.querySelector(".k-linha-tempo__detalhe")!.textContent).toBe("“Lançamento retroativo”");
+  });
+
+  it("com quem está e há quantos dias: a leitura que falhou é tentada de novo, sem segurar a página", async () => {
+    let tentativas = 0;
+    responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("planilha_enviada") });
+    trocar("/api/medicoes/andamento?contrato_id=1", () => {
+      tentativas += 1;
+      if (tentativas === 1) throw new Error("falhou");
+      return [{ id: 5, proximo_passo: "x", desde: "2026-11-05", com_quem: "orgao", parada: { dias_uteis: 12, desde: "2026-11-05" } }];
+    });
+    pagina();
+    await screen.findByRole("region", { name: "Situação da medição" });
+    expect(selo()?.textContent ?? "").not.toContain("12 dias");
+    await waitFor(() => expect(selo()!.textContent).toContain("12 dias úteis"), { timeout: 4000 });
+    expect(tentativas).toBe(2);
   });
 
   // #1079 (A-8): sem o cabecalho da obra, o caminho nao diz "Obra"; a leitura que falha e' tentada de novo
@@ -2689,6 +2881,17 @@ describe("Página da medição: Análise do órgão, Espelhos e Notas", () => {
     const resumo = screen.getByRole("region", { name: "Resumo" });
     await waitFor(() => expect(within(resumo).getByRole("link", { name: PROC.numero }).getAttribute("href")).toBe(`/siga?processo=${PROC.id}`));
     expect(within(resumo).getByText("Processo no SIGA")).toBeTruthy();
+  });
+
+  it("o SIGA que não respondeu diz a falha na Análise (antes o bloco sumia), e Tentar novamente traz o processo", async () => {
+    responder({ ...BASE, "/api/medicoes/5": detalhePlanilha("planilha_enviada", { planilha_siga: { data: "2026-11-05", numero: "PRO-2026/0001" } }) });
+    trocar("/api/siga?obra=1", () => { throw new Error("fora do ar"); });
+    pagina();
+    const corpo = await painel("Análise do órgão");
+    expect(await within(corpo).findByText("Não foi possível ler o SIGA agora.")).toBeTruthy();
+    trocar("/api/siga?obra=1", () => SIGA);
+    fireEvent.click(within(corpo).getByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect(within(corpo).getByRole("link", { name: /Abrir no SIGA/ }).getAttribute("href")).toBe(PROC.link));
   });
 
   it("revisão enviada: “Enviada em” e a data da Planilha e carta são as do envio mais recente (gate Sol, PR #553)", async () => {

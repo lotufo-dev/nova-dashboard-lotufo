@@ -170,6 +170,26 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.getByText("A Versão 2 entrou enquanto esta página estava aberta e ainda precisa ser enviada.")).toBeTruthy();
   });
 
+  it("a versão que um colega descartou: o formulário diz quem e por quê, o digitado fica, e só o segundo clique registra o envio dela", async () => {
+    servidor(() => detalhe());
+    const AVISO = "A versão 1 foi descartada por Engenharia em 05/11/2026, às 10:12 (achei que era engano). Se ela foi ao órgão, registre assim mesmo: ela volta a ser a versão da medição";
+    apiForm.mockRejectedValueOnce(new ApiErro(409, AVISO, { codigo: "VERSAO_DESCARTADA", mensagem: AVISO }))
+      .mockResolvedValue({ versao: 1, envio_auditoria_id: 77, desfaz: false, versao_por_enviar: null, repetida: { versao: 3 } });
+    const aoRecusar = vi.fn();
+    passo({ aoRecusar });
+    const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+    fireEvent.change(within(form).getByLabelText(/Nº do ofício/), { target: { value: "301/2026" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
+    expect(await within(form).findByText(AVISO)).toBeTruthy();
+    expect((within(form).getByLabelText(/Nº do ofício/) as HTMLInputElement).value).toBe("301/2026");
+    expect(aoRecusar).not.toHaveBeenCalled();
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar assim mesmo" }));
+    const toast = (await screen.findByText("Envio da Versão 1 registrado.")).closest(".k-toast") as HTMLElement;
+    expect(toast.textContent).toContain("Ela volta a ser a versão da medição.");
+    expect(within(toast).queryByRole("button", { name: "Desfazer" })).toBeNull();
+    expect(apiForm.mock.calls.map(c => (c[1] as FormData).get("descartada_vista"))).toEqual([null, "true"]);
+  });
+
   it("data futura não sai; a recusa do servidor aparece no formulário, sem a mensagem flutuante", async () => {
     servidor(() => detalhe());
     apiForm.mockRejectedValue(new ApiErro(422, "Processo ou link do SIGA longo demais (até 300 caracteres)"));
@@ -642,6 +662,76 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(within(linha).getByText("Pelo sistema")).toBeTruthy();
   });
 
+  it("a revisão com a carta pronta: o conteúdo não leva o nº da carta antiga, e a janela sugere o lido da nova e avisa o já usado", async () => {
+    servidor(() => detalhe({ ...ENVIADA, planilhas: [{ ...V1, sha256: "a" } as typeof V1, { ...V2, sha256: "b" } as typeof V2] }, { envios: [externo(1, { numero_oficio: "CT-071-EX-2026" })] }), {
+      "/api/medicoes/5/envio-planilha/numero": { na_carta: "CT/090/EX/2026" },
+      "/api/medicoes/5/cartas/numero?numero=CT%2F090%2FEX%2F2026": { numero_oficio: "CT-090-EX-2026", na_carta: "CT/090/EX/2026", usos: [] },
+      "/api/medicoes/5/cartas/numero?numero=071": { numero_oficio: "CT-071-EX-2026", na_carta: "CT/071/EX/2026", usos: ["carta desta medição já enviada"] } });
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    expect(await screen.findByText("Carta assinada")).toBeTruthy();
+    expect(screen.queryByText(/Carta CT-071/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Enviar ao órgão" }));
+    const janela = within(screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" }));
+    const campo = janela.getByLabelText(/Nº do ofício/) as HTMLInputElement;
+    await waitFor(() => expect(campo.value).toBe("CT/090/EX/2026"));
+    expect(janela.getByText("Lido da carta assinada.")).toBeTruthy();
+    expect(janela.queryByText("A carta é emitida com este número.")).toBeNull();
+    fireEvent.change(campo, { target: { value: "071" } });
+    expect(await janela.findByText("A carta assinada traz o nº CT/090/EX/2026.")).toBeTruthy();
+    expect(janela.getByText("carta desta medição já enviada")).toBeTruthy();
+  });
+
+  it("a leitura das cartas que falha diz a falha no lugar do bloco; a janela de envio lê de novo e não pede nº nem diz que há carta assinada", async () => {
+    const cartas = { medicao_id: 5, cadastrado: true, aviso: null, com_reajuste: false, carta_da_versao: false, com_envio: true, pronta: null, arquivos: [],
+      cartas: [{ papel: "medicao", rotulo: "Carta da medição", data: "2026-12-06", destinatario: [], ac: [], referencia: "",
+        assunto: "", vocativo: "", corpo: "", numero_oficio: "CT-072-EX-2026", na_carta: null, montada: null, faltam: [] }] };
+    let caido = true;
+    api.mockImplementation(async (url: string) => {
+      if (url === "/api/medicoes/5") return detalhe({ planilhas: [{ ...V1, sha256: null } as unknown as typeof V1] });
+      if (url === "/api/medicoes/5/cartas") { if (caido) throw new ApiErro(500, "erro"); return cartas; }
+      return url === "/api/medicoes/5/envio-planilha/previa" ? PREVIA : [];
+    });
+    passo();
+    const bloco = (await screen.findByText("Não foi possível ler as cartas da medição.")).closest("section, div.k-pilha")!;
+    expect(within(bloco as HTMLElement).getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Enviar ao órgão" }));
+    const janela = within(screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" }));
+    await waitFor(() => expect(api.mock.calls.filter(c => c[0] === "/api/medicoes/5/cartas")).toHaveLength(2));       // abrir a janela lê de novo
+    expect(janela.queryByLabelText(/Nº do ofício/)).toBeNull();
+    expect(janela.queryByText("Carta assinada")).toBeNull();
+    expect(janela.getByText("Carta da medição")).toBeTruthy();
+    caido = false;
+    fireEvent.click(await janela.findByRole("button", { name: "Tentar novamente" }));
+    expect(((await janela.findByLabelText("Assunto")) as HTMLTextAreaElement).value).toBe(PREVIA.assunto);
+  });
+
+  it("o e-mail que não se monta diz o motivo, que fica, e Tentar novamente monta; até lá o Enviar fica desligado", async () => {
+    const cartas = { medicao_id: 5, cadastrado: true, aviso: null, com_reajuste: false, carta_da_versao: false, com_envio: true, pronta: null, arquivos: [],
+      cartas: [{ papel: "medicao", rotulo: "Carta da medição", data: "2026-12-06", destinatario: [], ac: [], referencia: "",
+        assunto: "", vocativo: "", corpo: "", numero_oficio: "CT-301-LT-2026", na_carta: null, montada: null, faltam: [] }] };
+    const MOTIVO = "O valor solicitado é diferente do total da planilha";
+    let recusa = true;
+    api.mockImplementation(async (url: string) => {
+      if (url === "/api/medicoes/5") return detalhe({ planilhas: [{ ...V1, sha256: null } as unknown as typeof V1] });
+      if (url === "/api/medicoes/5/cartas") return cartas;
+      if (url === "/api/medicoes/5/envio-planilha/previa") { if (recusa) throw new ApiErro(422, MOTIVO); return PREVIA; }
+      return [];
+    });
+    passo();
+    await screen.findByRole("table", { name: "Cartas da medição" });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar ao órgão" }));
+    const janela = within(screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" }));
+    expect(await janela.findByText(MOTIVO)).toBeTruthy();
+    const enviar = janela.getByRole("button", { name: "Enviar a 4ª medição ao órgão" }) as HTMLButtonElement;
+    expect([enviar.disabled, janela.queryByText("Falta montar o e-mail.") !== null]).toEqual([true, true]);
+    fireEvent.click(enviar);
+    expect(janela.getByText(MOTIVO)).toBeTruthy();
+    recusa = false;
+    fireEvent.click(janela.getByRole("button", { name: "Tentar novamente" }));
+    expect(((await janela.findByLabelText("Assunto")) as HTMLTextAreaElement).value).toBe(PREVIA.assunto);
+    expect([janela.queryByText(MOTIVO), enviar.disabled]).toEqual([null, false]);
+  });
+
   it("envio pelo sistema com pendência abre a confirmação da lista e sai sem justificativa (#993)", async () => {
     servidor(() => detalhe(), { "/api/medicoes/5/envio-planilha/previa": { ...PREVIA, pendencias: [{ codigo: "peca", mensagem: "Falta a peça que o órgão exige: Memória de cálculo" }] } });
     passo();
@@ -780,6 +870,25 @@ describe("Passo Planilha e carta: a vez", () => {
     janela = await abrir();
     expect((janela.getByLabelText(/Nº do ofício/) as HTMLInputElement).value).toBe("");
     confirmar.mockRestore();
+  });
+
+  it("o e-mail escrito volta também quando o nº veio da carta e a pessoa não o digitou", async () => {
+    api.mockImplementation(async (url: string) => (url === "/api/medicoes/5" ? detalhe()
+      : url === "/api/medicoes/5/envio-planilha/numero" ? { na_carta: "CT/301/EX/2026" }
+      : url === "/api/medicoes/5/envio-planilha/previa" ? { ...PREVIA, pendencias: [] } : []));
+    passo();
+    const abrir = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+      return within(screen.getByRole("dialog"));
+    };
+    let janela = await abrir();
+    await waitFor(() => expect((janela.getByLabelText(/Nº do ofício/) as HTMLInputElement).value).toBe("CT/301/EX/2026"));
+    expect(janela.queryByLabelText("Assunto")).toBeNull();          // sem nada escrito, quem monta e' a pessoa
+    fireEvent.click(janela.getByRole("button", { name: "Montar o e-mail" }));
+    fireEvent.change(await janela.findByLabelText("Assunto"), { target: { value: "Planilha com o item 4 revisto" } });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    janela = await abrir();
+    expect((await janela.findByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Planilha com o item 4 revisto");
   });
 
   describe("o e-mail escrito e fechado, quando ele sai por outro caminho", () => {
@@ -965,10 +1074,12 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(aoRecusar).toHaveBeenCalledTimes(1);
   });
 
-  it("a revisão que entrou no meio: a confirmação diz o nº que o servidor deu e a que perdeu a vez", async () => {
+  it("a revisão que entrou no meio: o servidor diz de quem é, o digitado fica, e só o segundo clique registra no lugar dela", async () => {
     servidor(() => detalhe());
-    apiForm.mockResolvedValue({ versao: 3 });
-    passo();
+    const AVISO = "A versão 2 foi registrada por Administração em 05/11/2026, às 10:12, com R$ 30.000,01, depois de esta página abrir. Confira antes: a sua entra no lugar dela";
+    apiForm.mockRejectedValueOnce(new ApiErro(409, AVISO, { codigo: "REVISAO_MAIS_NOVA", mensagem: AVISO, versao: 2 })).mockResolvedValue({ versao: 3 });
+    const aoRecusar = vi.fn();
+    passo({ aoRecusar });
     fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
     const form = screen.getByRole("region", { name: "Registrar revisão Versão 2" });
     fireEvent.change(within(form).getByLabelText(/^Motivo/), { target: { value: "ajuste pedido pelo órgão" } });
@@ -977,8 +1088,12 @@ describe("Passo Planilha e carta: a vez", () => {
         { target: { files: [new File(["x"], nome)] } });
     }
     fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
-    const aviso = (await screen.findByText("Revisão registrada: Versão 3 da 4ª medição.")).closest(".k-toast")!;
-    expect(aviso.textContent).toContain("Ela ficou no lugar da Versão 2, que entrou enquanto esta página estava aberta.");
+    expect(await screen.findByText(AVISO)).toBeTruthy();
+    expect((screen.getByLabelText(/^Motivo/) as HTMLTextAreaElement).value).toBe("ajuste pedido pelo órgão");
+    expect(aoRecusar).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Registrar como Versão 3" }));
+    expect(await screen.findByText("Revisão registrada: Versão 3 da 4ª medição.")).toBeTruthy();
+    expect(apiForm.mock.calls.map(c => (c[1] as FormData).get("versao_vista"))).toEqual(["1", "2"]);
   });
 
   it("Registrar revisão diz quanto dos arquivos já subiu e que o servidor confere; a recusa deixa tudo preenchido", async () => {
@@ -1054,6 +1169,35 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(totais[2].textContent).toBe("ReajusteNão lidoR$ 617,29—");
     expect(within(totais[2]).getByText("Não lido").getAttribute("title")).toBe("sem a aba de reajuste");
     await waitFor(() => expect(aoRevisaoPendente).toHaveBeenCalledWith(true));
+  });
+
+  it("revisão por enviar: corrige-se (outra versão no lugar) ou, registrada por engano, volta-se à versão enviada, com motivo", async () => {
+    const V3 = { ...V1, id: 33, versao: 3, motivo: "Volta à versão 1", volta_a: 1, fato: "anexada" as const, fato_em: "2026-09-05T12:00:00Z" };
+    let atual = detalhe({ ...ENVIADA, planilhas: [V1, V2] }, { envios: [externo(1)] });
+    api.mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (opts?.method === "POST") { atual = detalhe({ ...ENVIADA, planilhas: [V1, V2, V3] }, { disponivel: false, envios: [externo(1)] }); return { versao: 3 }; }
+      return url === "/api/medicoes/5" ? atual : [];
+    });
+    const aoRevisaoPendente = vi.fn();
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao, aoRevisaoPendente });
+    fireEvent.click(await screen.findByRole("button", { name: "Corrigir a revisão" }));
+    const form = screen.getByRole("region", { name: "Registrar revisão Versão 3" });
+    expect((within(form).getByLabelText(/Valor solicitado/) as HTMLInputElement).value).toBe("12.000,00");
+    fireEvent.click(within(form).getByRole("button", { name: "Cancelar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Voltar à versão enviada" }));
+    const janela = within(screen.getByRole("dialog", { name: "Voltar à versão enviada" }));
+    fireEvent.click(janela.getByRole("button", { name: "Descartar a revisão" }));
+    expect(janela.getByText("Escreva o motivo, com 10 caracteres ou mais.")).toBeTruthy();
+    fireEvent.change(janela.getByLabelText(/Motivo/), { target: { value: "a planilha era de outra obra" } });
+    fireEvent.click(janela.getByRole("button", { name: "Descartar a revisão" }));
+    expect(await screen.findByText("Revisão descartada: a versão 2 não vai ao órgão.")).toBeTruthy();
+    const post = api.mock.calls.find(c => c[1]?.method === "POST")!;
+    expect([post[0], JSON.parse(post[1].body)]).toEqual(["/api/medicoes/5/planilhas/voltar", { versao: 2, motivo: "a planilha era de outra obra" }]);
+    // a vez passou: o envio não se oferece de novo, e a tabela diz o que houve
+    expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
+    expect(screen.getByText("Volta à versão 1 em 05/09/2026")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Voltar à versão enviada" })).toBeNull();
+    expect(aoRevisaoPendente).toHaveBeenLastCalledWith(false);
   });
 
   it("documentos que o órgão exige: “N de M”, o que vai no ofício, o anexado com o X e o que falta com Anexar", async () => {

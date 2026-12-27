@@ -1565,6 +1565,21 @@ describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
   const escolher = (nome: string) => fireEvent.change(screen.getByLabelText("Arquivo do espelho feito fora do sistema"),
     { target: { files: [new File(["%PDF"], nome, { type: "application/pdf" })] } });
 
+  it("com o espelho feito fora, ainda se gera o do sistema enquanto a nota não saiu, já com o nº e a competência", async () => {
+    registrado({}, { inicial: { numero: 10, competencia: "2026-08" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar espelho pelo sistema" }));
+    expect((screen.getByLabelText(/Nº da medição/) as HTMLInputElement).value).toBe("10");
+    expect(screen.getByRole("button", { name: "Conferir antes de gerar" })).toBeTruthy();
+    cleanup();
+    registrado({}, { podeEditar: false });
+    await screen.findByRole("link", { name: "Baixar espelho.pdf" });
+    expect(screen.queryByRole("button", { name: "Gerar espelho pelo sistema" })).toBeNull();
+    cleanup();
+    registrado({}, { medicao: { id: 1, tipo: "execucao", estado: "nota_emitida", espelhoFora: FEITO } });
+    await screen.findByRole("link", { name: "Baixar espelho.pdf" });
+    expect(screen.queryByRole("button", { name: "Gerar espelho pelo sistema" })).toBeNull();
+  });
+
   it("o PDF errado se troca no passo; a recusa fica na ficha do arquivo, com o motivo", async () => {
     const aoMudar = registrado({});
     expect(await screen.findByRole("button", { name: "Trocar o arquivo" })).toBeTruthy();

@@ -16,7 +16,7 @@ import EnvioNotaTa from "./EnvioNotaTa";
 import { EnvioFeito } from "./PassoEnvio";
 import RegistrarFora from "./RegistrarFora";
 import { PASSOS, passoDe as passoDoEstado, passoInicial, passosDa, situacaoDoPasso } from "./Passos";
-import PassoAnalise, { processoDa } from "./PassoAnalise";
+import PassoAnalise, { processoDa, RespostasPorEmail } from "./PassoAnalise";
 import PassoPagamento from "./PassoPagamento";
 import { JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, precisaAceite, SemBoletimPorDesconto } from "./Boletim";
 import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDesmarcarFinal, JanelaFinal,
@@ -34,14 +34,15 @@ import { diasUteis, type ListaMedicoes } from "./listaMedicoes";
 import { fraseDoTempo } from "./parada";
 import type { PainelSiga, ProcessoSiga } from "./siga";
 import { confirmarSaida, esquecerRascunho, rascunhoDaNota } from "./rascunho";
-import { type Origem, type Rota, useRota } from "./rota";
+import { EVENTO_RESPOSTAS_LIDAS } from "./respostasOrgao";
+import { type Origem, type Rota, substituir, useRota } from "./rota";
 import { Link } from "./Link";
 import { fmtCompetencia, fmtData, fmtDataPura, fmtHora, fmtMesExtenso } from "./tempo";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { useMensagem, useRetirarMensagem } from "./mensagemFlutuante";
 import { quandoSossegar } from "./velocidade";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
-import { Aviso, Dica, Esqueleto, Falha, MaisAcoes, Selo } from "./pecasKit";
+import { Aviso, Dica, Esqueleto, Falha, Janela, MaisAcoes, Selo } from "./pecasKit";
 import { Bloco, Botao, Nota, Pares } from "./medicaoKit";
 
 // Pagina da medicao (issue #508; refeita no kit pelo prototipo aprovado pelo dono em 03/12/2026,
@@ -57,7 +58,7 @@ type Cabecalho = { obra: string; obra_numero?: string | null; orgao: string; ins
   // #805: a sigla do contratante e a chave da pagina dele, para o caminho do topo
   contratante?: string | null; contratante_chave?: string | null };
 // #925: com quem esta' e o tempo parado, da mesma leitura da lista de Medicoes (so' na leitura de uma obra)
-type LinhaAndamento = { id: number; obra?: string; proximo_passo: string; desde: string; com_quem?: ComQuem; nota_a_validar?: boolean; passo?: { numero: number };
+type LinhaAndamento = { id: number; obra?: string; proximo_passo: string; desde: string; com_quem?: ComQuem; acao?: string | null; nota_a_validar?: boolean; passo?: { numero: number };
   parada?: { dias_uteis: number | null; desde?: string | null; hoje: boolean } | null };
 type Painel = "protocolado" | "atestado" | "recebimento" | "cancelada" | "desistida" | "final" | "desfinal" | "boletim"
   | "diferenca" | "sozinha" | "liberar" | "ancoras" | "reajuste" | "reenvio" | null;
@@ -68,9 +69,13 @@ type LinhaFila = ListaMedicoes["grupos"][number]["linhas"][number];
 
 // Ancoras antigas (#notas, #espelho, #protocolo e as #etapa-N do trilho de cinco setas, que ficaram em endereco
 // guardado; desde a #653 nenhum link da dashboard usa as #etapa-N) abrem o passo onde a coisa mora hoje.
-// "respostas" (#957): as respostas do orgao por e-mail, com o pedido a atender, ficam na Analise
+// "respostas" (#957): as respostas do orgao por e-mail, com o pedido a atender, ficam no passo 2; sem ele (SES, prefeituras) ou
+// com ele fechado (a revisao por enviar), o alvo nao abre e a pagina fica no passo da vez, que as mostra (`passoDasRespostas`)
 const SECAO_PASSO: Record<string, number> = { espelho: 3, notas: 4, protocolo: 5, "planilha-carta": 1, boletim: 2, respostas: 2,
   "etapa-1": 3, "etapa-2": 3, "etapa-3": 4, "etapa-4": 5, "etapa-5": 6 };
+
+/** O que a chegada de uma resposta por e-mail muda na medicao, nos avisos do alto. */
+const DAS_RESPOSTAS = ["orgao_respondeu_em", "terceiro_escreveu", "siga_outro_link", "nota_devolvida", "planilha_devolvida"] as const;
 
 // #712 (docs/adr/0008): a pendencia sem data da medicao que nenhum passo desta pagina mostra sozinho. Vem da fila de
 // avisos do servidor (a mesma da lateral da obra), que a agenda nao mostra por nao ter data. A nota maior que a
@@ -266,9 +271,14 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const carregar = useCallback(async () => {
     const g = geracao.current, minha = ++leituraPagina.current;
     const velha = () => g !== geracao.current || minha !== leituraPagina.current;
+    const lerAndamento = () => api<LinhaAndamento[]>(`/api/medicoes/andamento?contrato_id=${contratoId}`);
     const lidas = await Promise.all([
       api<Medicao[]>(`/api/contratos/${contratoId}/medicoes`),
-      api<LinhaAndamento[]>(`/api/medicoes/andamento?contrato_id=${contratoId}`).catch(() => []),
+      lerAndamento().catch(() => {
+        // com quem esta' e ha' quantos dias: uma segunda tentativa, como a do cabecalho (#1079), sem segurar a pagina
+        setTimeout(() => { if (!velha()) lerAndamento().then(l => { if (!velha()) setAndamento(l); }).catch(() => {}); }, 1500);
+        return null;
+      }),
       api<{ espelhos: EspelhoResumo[]; regra?: { situacao: string } | null }>(`/api/contratos/${contratoId}/espelho`)
         .catch(() => ({ espelhos: [], regra: null })),
       // sem o par a pagina fica como antes (um bloco so'): a falha aqui nao derruba a medicao
@@ -278,7 +288,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     const [lista, abertas, esp, duas] = lidas;
     // a nota que ja' foi (concluido o envio retido, enviada por um colega) nao tem mais e-mail por mandar
     esquecerRascunho(rascunhoDaNota(lista.filter(x => x.estado === "protocolada" || x.estado === "recebida").map(x => x.id)));
-    setMedicoes(lista); setLeituraLista(n => n + 1); setAndamento(abertas); setEspelhos(esp.espelhos ?? []); setRegraAtiva(esp.regra?.situacao === "ativa");
+    setMedicoes(lista); setLeituraLista(n => n + 1); if (abertas) setAndamento(abertas);
+    setEspelhos(esp.espelhos ?? []); setRegraAtiva(esp.regra?.situacao === "ativa");
     setPar(duas && Array.isArray(duas.metades) ? duas : null);
   }, [contratoId, medicaoId]);
 
@@ -306,6 +317,23 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     if (d && minha === leituraAvisos.current) setPendencias((d.avisos ?? []).filter(a => !a.data && SEM_DATA_DA_MEDICAO.includes(a.tipo)));
   }, []);
   useEffect(() => { if (passoLido) void lerAvisos(); }, [passoLido, lerAvisos]);
+
+  // Chegou resposta com a pagina aberta: a lista das respostas se rele sozinha, e os avisos do alto tambem. So' eles mudam: o
+  // passo aberto e o que se digita nele ficam como estao
+  useEffect(() => {
+    const reler = () => {
+      const g = geracao.current;
+      void api<Medicao[]>(`/api/contratos/${contratoId}/medicoes`).then(novas => {
+        if (g !== geracao.current || !Array.isArray(novas)) return;
+        setMedicoes(atuais => atuais && atuais.map(x => {
+          const nova = novas.find(n => n.id === x.id);
+          return nova ? { ...x, ...Object.fromEntries(DAS_RESPOSTAS.map(k => [k, nova[k]])) } : x;
+        }));
+      }).catch(() => {});       // a lista das respostas diz a falha dela
+    };
+    window.addEventListener(EVENTO_RESPOSTAS_LIDAS, reler);
+    return () => window.removeEventListener(EVENTO_RESPOSTAS_LIDAS, reler);
+  }, [contratoId]);
 
   // A ancora (#passo-5, #boletim, ou as antigas #etapa-4, #notas...) abre o passo na pagina; de novo a cada abertura, que
   // acima esquece o passo escolhido.
@@ -457,7 +485,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const obra = nomeDaObra ?? "Obra";
   // o nome inteiro da obra ("082/2025 · Rodovia MT-388", app/nome_obra.py): o numero ja' vem nele
   const obraTexto = obra;
-  const linha = andamento.find(x => x.id === medicaoId);
+  // no par, o pedido do orgao numa das metades (o reajuste que saiu num e-mail so' dele) deixa a pagina com a Lotufo
+  const comPedido = (x: LinhaAndamento | undefined) => x?.acao === "atender_pedido";
+  const desta = andamento.find(x => x.id === medicaoId);
+  const linha = comPedido(desta) ? desta : andamento.find(x => comPedido(x) && grupo.some(g => g.id === x.id)) ?? desta;
   // issue #188: a metade pronta que espera a outra (orgao que junta); o passo da vez e' a espera
   const pronta = metadeQueEspera(par);
   const esperaAqui = pronta?.medicao_id === medicaoId ? pronta.espera : null;
@@ -613,8 +644,16 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // boletim (o espelho sem o boletim, a excecao com justificativa; na MT-PAR tambem: o passo do boletim nao trava, #753)
   const abrivel = (n: number) => sit(n) !== "futuro" || (n === 5 && !!pronta)
     || (n === 3 && atual === 2 && podeEditar && !espelhoEspera);
-  const aberta = vendo !== null && passos.includes(vendo) && abrivel(vendo) ? vendo : passoInicial(atual, !!m.nota_emitida_em, passos);
+  const daVez = passoInicial(atual, !!m.nota_emitida_em, passos);
+  const aberta = vendo !== null && passos.includes(vendo) && abrivel(vendo) ? vendo : daVez;
   passoNaTela.current = aberta;
+  // as respostas por e-mail do orgao: no passo 2 (a Analise e, na MT-PAR, o do boletim); sem ele, ou com ele fechado, no passo da
+  // vez. Na obra sem o passo 2, tambem no Envio e no Pagamento, que sao os da conversa da nota
+  const passoDasRespostas = passos.includes(2) && abrivel(2) ? 2 : daVez;
+  const naAnalise = passoDasRespostas === 2 && !passoBoletim;       // a Analise as traz no proprio corpo
+  const respostas = !naAnalise && (aberta === passoDasRespostas || (!passos.includes(2) && aberta >= 5)) && (
+    <RespostasPorEmail medicoes={grupo} siga={processosSiga && { processos: processosSiga }} podeEditar={podeEditar} aoMudar={recarregar} />
+  );
   const metades = par?.metades.length === 2 ? par.metades : [];
   const medicaoDa = (id: number) => medicoes.find(x => x.id === id);
   // #208: o misto que ficou vigente para outra medicao (superado para esta) nao e' o espelho desta
@@ -655,9 +694,13 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       : x.valor_protocolado_centavos !== null ? { valor: x.valor_protocolado_centavos, fonte: "pedido" as const } : null];
   }));
   const nomeAtual = atual >= 1 && atual <= 6 ? PASSOS[atual - 1] : null;
-  // o passo aberto sai da tela, com o que se preencheu nele: pergunta antes (o e-mail nao, que fica guardado)
+  // o passo aberto sai da tela, com o que se preencheu nele: pergunta antes (o e-mail nao, que fica guardado). O escolhido na pagina
+  // tira a ancora do endereco, sem criar historico: com ela, o link do sino (ou o "Atender pedido") para o mesmo passo seria o
+  // endereco em que ja' se esta' e nao faria nada
   const trocarPasso = (n: number | null) => {
-    if ((n ?? passoInicial(atual, !!m.nota_emitida_em, passos)) === aberta || confirmarSaida()) setVendo(n);
+    if ((n ?? daVez) !== aberta && !confirmarSaida()) return;
+    setVendo(n);
+    if (window.location.hash) substituir(aqui, { secao: "" });
   };
   const irAtual = () => trocarPasso(null);
   const feitoDe = (n: number) => sit(n) === "feito" && atual !== 0;
@@ -707,7 +750,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         return <>{planilhaMtpar}<PassoBoletim ms={grupo} podeEditar={podeEditar}
           feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarBoletim} aoFocar={consumirAncora} aoMudar={recarregar} aoRecusar={aoRecusar} /></>;
       }
-      return <>{falhaConferencia}<PassoAnalise m={m} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} naoFeito={passosNaoFeitos.includes(2)} atual={nomeAtual}
+      return <>{falhaConferencia}<PassoAnalise m={m} par={grupo} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} naoFeito={passosNaoFeitos.includes(2)} atual={nomeAtual}
         aoIrAtual={irAtual} focarBoletim={focarBoletim} aoFocar={consumirAncora} comSiga={!semSiga} lerSiga={lerSiga} aoMudar={recarregar} aoRecusar={aoRecusar}
         aoRevisar={() => { setRevisaoDe(null); setPlanilhaDe(null); recarregar(); }} /></>;
     }
@@ -875,11 +918,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   );
 
   // ---------------------------------------------------------------- avisos (os criticos primeiro; tres a' vista)
-  type AvisoPagina = { chave: string; tom: "ruim" | "alerta"; nome: string; texto: ReactNode; acoes?: ReactNode };
+  type AvisoPagina = { chave: string; tom: "ruim" | "alerta" | "info"; nome: string; texto: ReactNode; acoes?: ReactNode };
   const avisos: AvisoPagina[] = [];
-  const botaoPasso = (n: number, texto: string, cheio = false) => (
-    <Link className={`k-botao k-botao--pequeno ${cheio ? "k-botao--cheio" : "k-botao--contorno"}`} para={aqui} secao={`passo-${n}`}
-      ir={(p, o) => { trocarPasso(n); void p; void o; }}>{texto}</Link>
+  const botaoPasso = (n: number, texto: string, cheio = false, secao = `passo-${n}`) => (
+    <Link className={`k-botao k-botao--pequeno ${cheio ? "k-botao--cheio" : "k-botao--contorno"}`} para={aqui} secao={secao}
+      ir={secao === "respostas" ? undefined : () => trocarPasso(n)}>{texto}</Link>
   );
   if (preso.length > 0 && podeEditar) {
     const hora = fmtHora(preso[0].envio_reservado_em!);     // o carimbo do banco, em UTC (tempo.ts)
@@ -945,13 +988,42 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     const { envio_id, para, parcial } = x.nota_devolvida!;
     const deste = grupo.filter(o => o.nota_devolvida?.envio_id === envio_id);
     const daNota = deste.length < grupo.length ? `da nota ${x.tipo === "reajuste" ? "do" : "da"} ${minuscula(tituloMedicao(x))}` : "da nota";
-    // o passo 2 da MT-PAR e' o do boletim, que nao lista as mensagens (#1112)
-    const comMensagens = passos.includes(2) && !passoBoletim;
     avisos.push({ chave: `nota-devolvida-${envio_id}`, tom: parcial ? "alerta" : "ruim", nome: "e-mail da nota não entregue",
       texto: `O e-mail ${daNota} ${para ? `para ${para} ` : ""}voltou sem entrega${parcial && !para ? " para ao menos um destinatário" : ""}.`,
-      acoes: (comMensagens || podeEditar) && <>{comMensagens && botaoPasso(2, "Ver a mensagem")}
+      acoes: <>{botaoPasso(passoDasRespostas, "Ver a mensagem", false, "respostas")}
         {podeEditar && <Botao tom="contorno" pequeno onClick={() => { setAlvoReenvio(deste); abrir("reenvio"); }}>Registrar novo envio</Botao>}</> });
   });
+  // a planilha/carta mandada a mais de um endereco: algum pode ter recebido, e a medicao nao volta sozinha
+  grupo.filter(x => x.planilha_devolvida).forEach(x => {
+    const { envio_id, para, parcial } = x.planilha_devolvida!;
+    avisos.push({ chave: `planilha-devolvida-${envio_id}`, tom: parcial ? "alerta" : "ruim", nome: "e-mail da planilha não entregue",
+      texto: `O e-mail da planilha ${para ? `para ${para} ` : ""}voltou sem entrega${parcial && !para ? " para ao menos um destinatário" : ""}.${podeEditar ? " Encaminhe-o pelo Outlook ao endereço certo." : ""}`,
+      acoes: botaoPasso(passoDasRespostas, "Ver a mensagem", false, "respostas") });
+  });
+  // o orgao mandou outro link do SIGA depois do que ja' estava ligado: o sistema nao troca sozinho (o e-mail pode citar um antigo)
+  grupo.filter(x => x.siga_outro_link).forEach(x => {
+    const { link, em } = x.siga_outro_link!;
+    avisos.push({ chave: `siga-outro-${x.id}`, tom: "alerta", nome: "outro link do SIGA",
+      texto: `${grupo.length > 1 ? `${tituloMedicao(x)}: o` : "O"} órgão mandou outro link do SIGA em ${dia(em)}. Continua valendo o processo de antes.`,
+      acoes: <>
+        <a className="k-botao k-botao--contorno k-botao--pequeno" href={link} target="_blank" rel="noreferrer"><IconeKit nome="externo" />Abrir o novo</a>
+        {podeEditar && <Botao tom="contorno" pequeno disabled={salvando} onClick={() => void agir(() => api(`/api/siga/medicoes/${x.id}/link`,
+          { method: "POST", body: JSON.stringify({ link }) }), "Processo do SIGA trocado pelo que o órgão mandou.")}>Trocar pelo novo</Botao>}
+        {podeEditar && <Botao tom="contorno" pequeno disabled={salvando} onClick={() => void agir(() => api(`/api/medicoes/${x.id}/siga-link-mantido`,
+          { method: "POST", body: JSON.stringify({ link }) }), "Processo do SIGA mantido.")}>Manter o de antes</Botao>}
+      </> });
+  });
+  // o orgao respondeu e ninguem classificou: o alto da pagina diz, mesmo com o sino dispensado
+  const respondeu = grupo.map(x => x.orgao_respondeu_em).filter((x): x is string => !!x).sort().at(-1) ?? null;
+  if (respondeu) {
+    avisos.push({ chave: "orgao-respondeu", tom: "alerta", nome: "resposta do órgão por classificar", texto: `O órgão respondeu em ${dia(respondeu)}.`,
+      acoes: botaoPasso(passoDasRespostas, "Ver a resposta", false, "respostas") });
+  }
+  const terceiro = grupo.map(x => x.terceiro_escreveu).filter(x => !!x).sort((a, b) => a.em.localeCompare(b.em)).at(-1);
+  if (terceiro) {
+    avisos.push({ chave: "terceiro-escreveu", tom: "info", nome: `mensagem de ${terceiro.quem}`, texto: `${terceiro.quem} escreveu na conversa com o órgão em ${dia(terceiro.em)}.`,
+      acoes: botaoPasso(passoDasRespostas, "Ver a mensagem", false, "respostas") });
+  }
   // a resposta por e-mail so' entra pela conta de quem enviou: com ela parada, quem opera precisa olhar por outro caminho.
   // No par, a mesma conta vira um aviso so'
   if (podeEditar) {
@@ -997,9 +1069,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           const feito = s === "feito" && (atual !== 0 || !!datas[n]) && !naoFeito && !dispensado;
           const espera = !!esperaAqui && s === "atual";
           const nome = PASSOS[n - 1];
+          const comResposta = !!respondeu && n === passoDasRespostas;
           const aba = (
             <button type="button" role="tab" className="k-passos__aba" aria-selected={n === aberta} aria-controls="corpo-passo"
               aria-disabled={fechado || undefined} aria-current={s === "atual" && !espera ? "step" : undefined}
+              aria-description={comResposta ? "Resposta do órgão por classificar" : undefined}
               aria-label={dispensado ? `${nome}, não se aplica` : feito ? `${nome}, feito${datas[n] ? ` em ${datas[n]}` : ""}` : naoFeito ? `${nome}, não feito pelo sistema`
                 : espera ? `${nome}: aguardando a outra metade` : undefined}
               onClick={() => { if (!fechado) trocarPasso(n === atual && atual !== 0 ? null : n); }}>
@@ -1007,6 +1081,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
                 : espera ? <IconeKit nome="alerta" className="k-passos__espera" />
                 : s === "atual" ? <span className="k-passos__marca" aria-hidden="true" /> : null}
               <span>{nome}</span>
+              {comResposta && <IconeKit nome="balao" className="k-icone--16" />}
             </button>
           );
           const anterior = PASSOS[(passos[i - 1] ?? n) - 1];
@@ -1093,9 +1168,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
             versaoDocs={versaoNotas + versaoFrc} recarregarEnvios={envios.carregar} aoAnexarItem={() => setVersaoFrc(v => v + 1)}
             aoMudar={aviso => { setErro(""); if (aviso) mostrar(typeof aviso === "string" ? { titulo: aviso } : aviso); return recarregar(); }}
             pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => trocarPasso(4)} comSiga={comSiga}>
-            {(email, anexos) => grade(email, anexos ? <fieldset className="k-form__trava" disabled={passoDesligado}>{anexos}</fieldset> : resumo)}
+            {(email, anexos) => grade(<>{email}{respostas}</>, anexos ? <fieldset className="k-form__trava" disabled={passoDesligado}>{anexos}</fieldset> : resumo)}
           </EnvioNotaTa>
-        ) : grade(corpo(aberta), resumo)}
+        ) : grade(<>{corpo(aberta)}{respostas}</>, resumo)}
       </div>
 
       {/* as janelas dos atos (Mais acoes): a Janela do kit vai por portal para a casca */}
@@ -1108,7 +1183,14 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       )}
       {painel === "final" && <JanelaFinal m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
       {painel === "desfinal" && <JanelaDesmarcarFinal m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
-      {painel === "boletim" && <JanelaBoletim m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
+      {/* a revisao por enviar impede o boletim: diz antes de a pessoa preencher, com o caminho */}
+      {painel === "boletim" && revisao === "pendente" && (
+        <Janela titulo="Registrar boletim" largura="media" aoFechar={fechar} texto={`${obraTexto} · ${titulo}`}
+          pe={<><Botao onClick={fechar}>Fechar</Botao><Botao tom="cheio" onClick={() => { fechar(); trocarPasso(1); }}>Ir à Planilha e carta</Botao></>}>
+          <Aviso tom="alerta">{`A ${vigentePlanilha ? rotuloVersao(vigentePlanilha.versao).toLowerCase() : "revisão"} da planilha foi registrada e não foi ao órgão. Envie-a ou, se foi engano, volte à versão enviada.`}</Aviso>
+        </Janela>
+      )}
+      {painel === "boletim" && revisao !== "pendente" && <JanelaBoletim m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
       {painel === "diferenca" && <JanelaAceiteDiferenca m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
       {painel === "recebimento" && alvoRecebimento && (
         <JanelaRecebimento m={alvoRecebimento} doPar={doPar} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />

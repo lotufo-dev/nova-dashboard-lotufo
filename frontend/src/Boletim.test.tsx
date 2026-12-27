@@ -411,6 +411,25 @@ describe("Boletim no passo (issue #290, no kit)", () => {
     expect(container.querySelector("input[type=file]")).not.toBeNull();
   });
 
+  it.each([[415, "com-senha.pdf: PDF inválido ou corrompido"], [413, "Arquivo acima de 25 MB"]])(
+    "o PDF que o servidor não aceita (%s) sai na hora, sem mandar digitar; o digitado fica, e outro PDF entra", async (status, motivo) => {
+    apiForm.mockImplementation(async () => { throw new ApiErro(status, motivo); });
+    const { container } = montar();
+    fireEvent.change(campo(/Nº no órgão/), { target: { value: "SMO 7/2026" } });
+    soltarPdf(container);
+    expect(await screen.findByText(`${motivo}. Escolha outro PDF.`, { exact: false })).toBeTruthy();
+    expect(screen.queryByText(/fica anexado/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remover o PDF" })).toBeNull();
+    expect([campo(/Nº no órgão/).value, container.querySelector("input[type=file]") !== null]).toEqual(["SMO 7/2026", true]);
+  });
+
+  it("o arquivo que não é PDF é recusado sem ir ao servidor", async () => {
+    const { container } = montar();
+    fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [new File(["PK"], "relatorio.docx")] } });
+    expect(await screen.findByText("Somente PDF: relatorio.docx. Escolha outro PDF.", { exact: false })).toBeTruthy();
+    expect(apiForm).not.toHaveBeenCalled();
+  });
+
   it("a leitura que falha deixa o PDF anexado e os campos para digitar", async () => {
     apiForm.mockImplementation(async () => { throw new ApiErro(422, "O arquivo não tem texto"); });
     const { container } = montar();

@@ -77,7 +77,7 @@ def baixar_planilha_da_resposta(mid: ID, anexo_id: ID, usuario: dict = Depends(e
 @router.post("/api/medicoes/{mid}/respostas-orgao/{rid}/classificacao")
 def classificar_resposta(mid: ID, rid: ID, classificacao: str = Form(..., max_length=40),
                          texto: str | None = Form(None, max_length=respostas_orgao.TEXTO_MAX + 100),
-                         arquivo: UploadFile | None = File(None),
+                         arquivo: UploadFile | None = File(None), sem_arquivo: bool = Form(False),
                          usuario: dict = Depends(exigir("editar_cadastros")),
                          conn: sqlite3.Connection = Depends(conexao)):
     """#957 (P13): a classificacao da resposta, com um clique. "Outros" leva texto e/ou um documento (PDF ou .xlsx);
@@ -85,11 +85,27 @@ def classificar_resposta(mid: ID, rid: ID, classificacao: str = Form(..., max_le
     _medicao_existe(conn, mid)
     anexo = peca_validada(arquivo) if arquivo is not None and arquivo.filename else None
     try:
-        return respostas_orgao.classificar(conn, usuario["id"], mid, rid, classificacao, texto, anexo)
+        return respostas_orgao.classificar(conn, usuario["id"], mid, rid, classificacao, texto, anexo, sem_arquivo)
     except LookupError as e:
         raise HTTPException(404, str(e)) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
+
+
+class LinkMantidoIn(BaseModel):
+    link: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/api/medicoes/{mid}/siga-link-mantido")
+def manter_o_link_do_siga(mid: ID, dados: LinkMantidoIn, usuario: dict = Depends(exigir("editar_cadastros")),
+                          conn: sqlite3.Connection = Depends(conexao)):
+    """O orgao mandou outro link do SIGA e a pessoa conferiu: o processo da medicao continua o de agora."""
+    _medicao_existe(conn, mid)
+    try:
+        respostas_orgao.manter_o_link(conn, usuario["id"], mid, dados.link)
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    return {"ok": True}
 
 
 class RespondiForaIn(BaseModel):
@@ -245,6 +261,14 @@ def usar_planilha_da_resposta(mid: ID, anexo_id: ID, dados: UsarComoVersaoIn,
         raise _erro_do_cliente(conn, e)
     medicao_planilhas.ler_grupos_da_recebida(conn, usuario["id"], r)     # depois do registro, como a revisao
     return r
+
+
+@router.get("/api/medicoes/{mid}/envio-planilha/numero")
+def numero_da_carta(mid: ID, usuario: dict = Depends(exigir("editar_cadastros", com_csrf=False)),
+                    conn: sqlite3.Connection = Depends(conexao)):
+    """O nº escrito na carta pronta e assinada, para a janela de envio nao pedir o que a carta ja' diz."""
+    _medicao_existe(conn, mid)
+    return {"na_carta": planilha_envio.numero_da_carta(conn, mid)}
 
 
 @router.post("/api/medicoes/{mid}/envio-planilha/previa")

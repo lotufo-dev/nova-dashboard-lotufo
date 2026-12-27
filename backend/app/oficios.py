@@ -124,18 +124,22 @@ def usos(conn, canon: str, ignorar: tuple[str, int] | None = None) -> list[str]:
         from app import medicoes
         principal = next((m for m in juntas if m["tipo"] != "reajuste"), juntas[0])
         out.append(f"nota da {medicoes.titulo(principal)}, enviada por fora ({nome_obra.exibicao(principal)})")
-    vistas = set()
+    vistas, descartadas = set(), {}
     for r in conn.execute(          # issue #953 (parte B): a carta montada e ainda nao enviada tambem reserva o numero, e a
             # que foi ao orgao (a do reajuste, que nao da' o numero do envio) segue com o dela depois da revisao
-            f"SELECT m.id, m.numero, m.tipo, {nome_obra.COLUNAS}, mc.id AS carta_id, mc.id = (SELECT MAX(x.id) "
+            f"SELECT m.id, m.numero, m.tipo, v.versao, {nome_obra.COLUNAS}, mc.id AS carta_id, mc.id = (SELECT MAX(x.id) "
             "FROM medicao_cartas x WHERE x.medicao_id=mc.medicao_id AND x.papel=mc.papel) AS atual FROM medicao_cartas mc "
-            "JOIN medicoes m ON m.id=mc.medicao_id JOIN contratos c ON c.id=m.contrato_id "
+            "JOIN medicoes m ON m.id=mc.medicao_id JOIN contratos c ON c.id=m.contrato_id LEFT JOIN medicao_planilhas v ON v.id=mc.planilha_id "
             "WHERE mc.numero_oficio=? AND mc.origem='montada' "
             "AND NOT EXISTS (SELECT 1 FROM medicao_planilha_envios e WHERE e.medicao_id=m.id AND e.numero_oficio=?) "
             "ORDER BY m.id, atual DESC", (canon, canon)):
         if ignorar == ("medicao", r["id"]) or r["id"] in vistas:
             continue
-        from app import cartas_medicao, medicoes
+        from app import cartas_medicao, medicao_planilhas, medicoes
+        if r["id"] not in descartadas:
+            descartadas[r["id"]] = medicao_planilhas.descartadas(conn, r["id"])
+        if r["versao"] in descartadas[r["id"]]:       # a revisao descartada soltou o numero
+            continue
         if not r["atual"] and r["carta_id"] not in cartas_medicao.que_sairam(conn, r["id"]):
             continue
         vistas.add(r["id"])

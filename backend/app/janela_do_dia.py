@@ -4,8 +4,9 @@ No primeiro acesso de cada dia (fuso de Cuiaba), quem opera medicoes ve, numa ja
 pendentes" desde o acesso anterior, sem lista nova: os mesmos fatos que levam a medicao para a vez da Lotufo.
 
 - ORGAO RESPONDEU: a resposta por e-mail registrada (`medicao_respostas_orgao`) desde o acesso anterior, de medicao
-  ainda aberta; na conversa do espelho, quem respondeu foi o faturamento. O aviso automatico do servidor de e-mail
-  (nao entregue) nao entra: ninguem respondeu, e o sino o mostra;
+  ainda aberta; na conversa do espelho, quem respondeu foi o faturamento. A mensagem de um colega ou da consorciada na
+  conversa nao e' do orgao: a linha diz quem escreveu, como o sino (`respostas_orgao._GRUPO`). O aviso automatico do
+  servidor de e-mail (nao entregue) e a resposta automatica de ausencia nao entram: ninguem respondeu;
 - NOTA EMITIDA: a medicao que passou a `nota_emitida` (a vez de enviar a nota);
 - PROTOCOLO RECEBIDO: o processo do SIGA ligado a' medicao desde entao, criado ja' ligado ou ligado depois (o
   numero que o orgao deu);
@@ -19,7 +20,7 @@ O acesso e' contado em `janela_do_dia` (migracao 119): a primeira vez da pessoa 
 import datetime
 import json
 
-from app import correio, db, medicoes, nome_obra, tempo
+from app import db, medicoes, nome_obra, respostas_orgao, tempo
 
 ESTADOS_FECHADOS = ("recebida", "cancelada", "desistida")
 TIPOS = {"resposta": "Órgão respondeu", "nota_emitida": "Nota emitida", "protocolo": "Protocolo recebido",
@@ -53,13 +54,16 @@ def _medicao(conn, medicao_id: int) -> dict | None:
 
 
 def novidades(conn, desde: datetime.datetime) -> list[dict]:
-    """O que entrou desde `desde`, do mais novo ao mais antigo; uma linha por medicao e tipo (o fato mais recente)."""
+    """O que entrou desde `desde`, do mais novo ao mais antigo; uma linha por medicao e titulo (o fato mais recente)."""
     d = _sql(desde)
-    fatos: list[tuple[str, int, str, str | None]] = []       # (tipo, medicao_id, quando, quem respondeu)
-    for r in conn.execute("SELECT r.medicao_id, r.criado_em, e.tipo AS envio_tipo FROM medicao_respostas_orgao r "
-                          "JOIN envios e ON e.id=r.envio_id WHERE r.criado_em > ? "
-                          f"AND NOT {correio.sql_aviso_automatico('r.remetente')} ORDER BY r.id", (d,)):
-        fatos.append(("resposta", r["medicao_id"], r["criado_em"], "Faturamento" if r["envio_tipo"] == "espelho" else None))
+    fatos: list[tuple[str, int, str, str | None]] = []       # (tipo, medicao_id, quando, titulo; sem ele, o do tipo)
+    for r in respostas_orgao.com_grupo(conn).execute(
+            f"SELECT r.medicao_id, r.criado_em, {respostas_orgao._GRUPO} AS grupo, "
+            "COALESCE(NULLIF(r.remetente_nome, ''), r.remetente) AS quem FROM medicao_respostas_orgao r "
+            "JOIN envios e ON e.id=r.envio_id WHERE r.criado_em > ? ORDER BY r.id", (d,)):
+        if r["grupo"] in ("resposta", "faturamento", "empresa", "terceiro"):
+            fatos.append(("resposta", r["medicao_id"], r["criado_em"], "Faturamento respondeu" if r["grupo"] == "faturamento"
+                          else None if r["grupo"] == "resposta" else f"{r['quem']} escreveu na conversa com o órgão"))
     # a passagem de estado: a troca direta (`medicao.estado`) e o boletim registrado (`medicao.valor_atestado`, que leva
     # a boletim_recebido); so' conta quando o estado mudou (a glosa num estado posterior nao e' "aprovada")
     for r in conn.execute("SELECT entidade_id, antes, depois, criado_em FROM audit_log WHERE acao IN "
@@ -78,22 +82,21 @@ def novidades(conn, desde: datetime.datetime) -> list[dict]:
                           (*_ACOES_DO_SIGA, d)):
         fatos.append(("protocolo", int(r["medicao_id"]), r["criado_em"], None))
 
-    ultimo: dict[tuple[str, int], tuple[str, str | None]] = {}
-    for tipo, mid, quando, quem in fatos:
-        if (tipo, mid) not in ultimo or quando >= ultimo[(tipo, mid)][0]:
-            ultimo[(tipo, mid)] = (quando, quem)
+    ultimo: dict[tuple[str, int, str], str] = {}
+    for tipo, mid, quando, titulo in fatos:
+        chave = (tipo, mid, titulo or TIPOS[tipo])
+        ultimo[chave] = max(quando, ultimo.get(chave, quando))
     out = []
-    for (tipo, mid), (quando, quem) in ultimo.items():
+    for (tipo, mid, titulo), quando in ultimo.items():
         m = _medicao(conn, mid)
         if m is None or m["estado"] in ESTADOS_FECHADOS:
             continue
-        titulo = TIPOS[tipo] if not (tipo == "resposta" and quem) else f"{quem} respondeu"
         out.append({"tipo": tipo, "titulo": titulo, "medicao_id": mid, "contrato_id": m["contrato_id"],
                     "medicao": medicoes.titulo(m), **nome_obra.campos(m),
                     "quando": _de_sql(quando).isoformat()})
-    # os do mesmo segundo (uma rodada do robo, uma leva de respostas) saem pela medicao e pelo tipo, e nao na ordem em que
+    # os do mesmo segundo (uma rodada do robo, uma leva de respostas) saem pela medicao, pelo tipo e pelo titulo, e nao na ordem em que
     # o banco os leu, que muda com os indices
-    out.sort(key=lambda x: (x["medicao_id"], x["tipo"]))
+    out.sort(key=lambda x: (x["medicao_id"], x["tipo"], x["titulo"]))
     out.sort(key=lambda x: x["quando"], reverse=True)
     return out[:MAX_ITENS]
 

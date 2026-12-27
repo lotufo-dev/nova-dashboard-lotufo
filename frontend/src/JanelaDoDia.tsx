@@ -88,7 +88,7 @@ export default function JanelaDoDia({ rota, ir, usuarioId }: { rota: Rota; ir: I
           const para: Rota = { tela: "medicao", obra: n.contrato_id, id: n.medicao_id };
           const secao = SECAO[n.tipo];
           return (
-            <li key={`${n.tipo}-${n.medicao_id}`} className="k-lista__item">
+            <li key={`${n.titulo}-${n.medicao_id}`} className="k-lista__item">
               <span className="k-lista__icone"><IconeKit nome={ICONE[n.tipo]} /></span>
               <span className="k-lista__textos">
                 <a className="k-lista__titulo" href={hrefDe(para, undefined, secao)}

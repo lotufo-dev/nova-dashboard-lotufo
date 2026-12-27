@@ -562,6 +562,27 @@ def test_nota_devolvida_por_um_de_varios_destinatarios_e_parcial(api, tmp_path):
     assert {m: x["parcial"] for m, x in _devolvidas(cl, cid).items()} == {m1: True, m2: False}
 
 
+def test_planilha_devolvida_por_um_de_varios_enderecos_fica_na_pagina_ate_sair_de_novo(api, tmp_path):
+    """Com mais de um endereco a medicao nao volta sozinha a' planilha gerada: o alto da pagina diz quem nao recebeu."""
+    cl, cid, _ = api
+    mid, eid, conversa = _enviada(cl, cid)
+    da_medicao = lambda: next(m for m in cl.get(f"/api/contratos/{cid}/medicoes").json() if m["id"] == mid)
+    c = db.get_conn()
+    c.execute("UPDATE envios SET para=?, copia='[]', enviado_em='2026-11-10 13:00:00' WHERE id=?",
+              ('["antigo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"]', eid)); c.commit(); c.close()
+    _resposta_simulada(tmp_path, conversa, de="postmaster@orgao-a.exemplo.com.br", assunto="Não entregue: planilha",
+                       recebida_em="2026-11-10T14:00:00Z", texto="550 5.1.1 antigo@orgao-a.exemplo.com.br")
+    _rodada()
+    m = da_medicao()
+    assert (m["estado"], m["planilha_devolvida"]) == (
+        "planilha_enviada", {"envio_id": eid, "para": "antigo@orgao-a.exemplo.com.br", "parcial": True})
+    assert m["nota_devolvida"] is None
+    # encaminhada pelo Outlook, na mesma conversa
+    _resposta_simulada(tmp_path, conversa, nome="002", de="admin@lotufo.com", recebida_em="2026-11-10T15:00:00Z")
+    _rodada()
+    assert da_medicao()["planilha_devolvida"] is None
+
+
 def test_copia_da_empresa_devolvida_nao_diz_que_a_nota_voltou(api, tmp_path):
     """Quem voltou foi o endereco de um colega em copia: o orgao recebeu."""
     cl, cid, _ = api
@@ -1005,3 +1026,22 @@ def test_link_do_orgao_nao_refaz_a_ligacao_que_a_pessoa_corrigiu(api, tmp_path, 
                        texto=f"O processo da medição é {certo}\n> {LINK_SIGA}")
     assert _rodada() == 1
     assert _linha("SELECT codigo FROM siga_processos WHERE medicao_id=?", mid)["codigo"] == "ZyXw987654"
+
+
+def test_aviso_do_sino_diz_quais_mensagens_faltam_ver_e_separa_o_faturamento(api, tmp_path):
+    """A do faturamento ao espelho aparece no passo Notas, e as do orgao, noutro: cada passo tem a linha dele, com as
+    mensagens que a pessoa ainda nao viu."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _envio_da_medicao("espelho", "conversa-espelho-9", mid)
+    _resposta_simulada(tmp_path, conversa)
+    _resposta_simulada(tmp_path, conversa, nome="002", recebida_em="2026-11-11T14:00:00Z")
+    _resposta_simulada(tmp_path, "conversa-espelho-9", nome="003", de="faturamento@lotufo.com", assunto="RES: espelho")
+    assert _rodada() == 3
+    ids = {r["assunto"]: r["id"] for r in cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()}
+    itens = {i["grupo"]: i for i in cl.get("/api/sino").json()["itens"] if i["tipo"] == "resposta"}
+    assert {g: (i["destino"]["passo"], len(i["ids"]), max(i["ids"]) == i["ate"]) for g, i in itens.items()} == {
+        "resposta": ("analise", 2, True), "faturamento": ("notas", 1, True)}
+    assert itens["faturamento"]["ids"] == [ids["RES: espelho"]] and itens["faturamento"]["titulo"] == "Faturamento respondeu"
+    assert cl.post(f"/api/correio/respostas/vistas/{mid}", json={"ate": 10**6, "grupo": "resposta"}).json() == {"marcadas": 2}
+    assert [i["grupo"] for i in cl.get("/api/sino").json()["itens"] if i["tipo"] == "resposta"] == ["faturamento"]

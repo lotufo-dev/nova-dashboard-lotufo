@@ -1031,19 +1031,27 @@ Deciolândia) → `/api/health`. A carga das certidões vem depois, com a pasta 
 
 ## Protocolo de medição (bloco 5)
 
-**Operação (aba Protocolo do contrato).** "Pronto para protocolar" mostra o checklist de documentos. Abaixo,
-"Novo protocolo": escolher a etapa, as medições e digitar o número do ofício (CT). O sistema grava o número no
-padrão do órgão (`CT-301-LT-2026`) e acusa ofício repetido. No cartão do protocolo:
+**Operação (página da medição).** Abra a medição pela Fila de Medições ou pela obra (Obras › a obra › Medições). Os
+passos ficam no alto da página; o que falta em cada um aparece nele.
 
-1. anexar as peças técnicas que o órgão pede (PDF; a planilha editável é `.xlsx` e vai solta no e-mail);
-2. conferir ou editar o texto da carta (vazio volta ao padrão) e **Montar**: carta com o papel timbrado,
-   notas, certidões e peças na ordem do órgão, num PDF só (`CT-301-LT-2026 - Obra - 23ª Medição (09.2026).pdf`);
-3. baixar, assinar no DocuSign e arrastar o assinado de volta;
-4. marcar os protocolos do mesmo e-mail e abrir a **Prévia**: destinatários, cópias, assunto, corpo, anexos
-   com tamanho e pendências. Com pendência, o envio exige justificativa (fica gravada);
-5. **Enviar**: o e-mail sai pela conta de quem envia. Só depois de aceito a medição vira `protocolada`,
-   ligada ao envio;
-6. quando o órgão responder, registrar o número de protocolo do órgão e o comprovante.
+1. **Espelhos**: "Gerar espelho", "Conferir antes de gerar" e "Enviar ao faturamento". O espelho já feito fora se
+   registra em "Espelho feito fora do sistema".
+2. **Notas**: arraste os PDFs das notas (os que o faturamento manda em resposta ao espelho entram sozinhos). A que
+   espera conferência tem o "Validar".
+3. **Envio da nota**, onde o órgão pede carta (MT-PAR, SES e prefeituras): digite o nº do ofício e clique em "Montar o
+   e-mail". O sistema grava o número no padrão do órgão (`CT-301-LT-2026`) e avisa, junto do campo, quando ele já foi
+   usado; "Trocar o nº" corrige até o envio. Depois, "Montar a carta" (carta com o papel timbrado, notas e certidões num
+   PDF só), "Baixar para assinar", assine no DocuSign e arraste a carta assinada de volta. Nos outros órgãos, o e-mail já
+   abre montado.
+4. No mesmo passo, confira destinatários, texto e anexos; o que falta fica ao lado ("Falta no e-mail"), com o Anexar.
+   **Enviar a nota** abre a confirmação com o que vai, o que falta e o que vai vencido. O e-mail sai pela conta de quem
+   envia, e só depois de aceito a medição vira `protocolada`. O envio feito fora se registra em "Registrar envio externo".
+5. **Pagamento**: a espera do órgão. O que ele responde por e-mail aparece em "Respostas por e-mail", na Análise do órgão
+   ou, na obra sem esse passo, no Envio da nota e no Pagamento.
+6. Quando o órgão der o número do processo, registre-o no passo Envio da nota. O comprovante em papel ainda não tem lugar
+   na tela.
+
+A planilha e a carta da medição saem antes, nos passos "Planilha e carta" e "Análise do órgão", nas obras que os têm.
 
 A **conferência do assinado é aviso**, não trava: páginas iguais às do montado (semelhança ≥ 0,90), o mesmo
 `Docusign Envelope ID` em todas e, no fim, só o "Certificado de Conclusão" (pode ter várias páginas). Página

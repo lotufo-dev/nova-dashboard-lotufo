@@ -225,6 +225,25 @@ describe("Pedido do órgão no cartão da resposta (#1017)", () => {
     });
   });
 
+  it("Responder com documento: a janela que não abre diz o motivo, e Tentar novamente a abre", async () => {
+    let caido = true;
+    api.mockImplementation(async (...a: unknown[]) => {
+      if (a[0] !== "/api/medicoes/3/respostas-orgao/7/resposta") return {};
+      if (caido) throw new ApiErro(500, "O servidor não respondeu.");
+      return { recusa: null, arquivos: [], documentos_da_obra: [], reserva: null };
+    });
+    render(<PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+    const janela = within(screen.getByRole("dialog", { name: "Responder com documento" }));
+    expect(await janela.findByText("O servidor não respondeu.")).toBeTruthy();
+    const montar = janela.getByRole("button", { name: "Montar o e-mail" }) as HTMLButtonElement;
+    expect(montar.disabled).toBe(true);
+    caido = false;
+    fireEvent.click(janela.getByRole("button", { name: "Tentar novamente" }));
+    expect(await janela.findByText("Documento pedido")).toBeTruthy();
+    expect([janela.queryByText("O servidor não respondeu."), montar.disabled]).toEqual([null, false]);
+  });
+
   it("Responder com documento: escolhe da obra, monta e envia na conversa", async () => {
     const aoMudar = vi.fn();
     api.mockImplementation(async (...a: unknown[]) => {

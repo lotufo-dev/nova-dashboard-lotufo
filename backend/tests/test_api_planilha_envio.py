@@ -989,8 +989,8 @@ def test_resposta_fica_nao_vista_para_quem_enviou_ate_ela_marcar(api, tmp_path):
     ids = [r["id"] for r in db.get_conn().execute("SELECT id FROM medicao_respostas_orgao ORDER BY id")]
     # uma linha por medicao (duas respostas da mesma conversa nao viram dois avisos), com o que o aviso escreve
     esperado = [{"medicao_id": mid, "contrato_id": cid, "orgao": "SINFRA", "obra": "Obra SINFRA", "obra_numero": None, "numero": 1,
-                 "tipo": "execucao", "respostas": 2, "ate": ids[1], "recebida_em": "2026-11-11T09:00:00Z",
-                 "grupo": "resposta", "nao_entregue": False,
+                 "tipo": "execucao", "respostas": 2, "ate": ids[1], "ids": ids, "recebida_em": "2026-11-11T09:00:00Z",
+                 "grupo": "resposta", "nao_entregue": False, "quem": "Fiscal do contrato",
                  "faturamento": False}]                    # #996: a resposta ao espelho leva ao passo Notas
     assert cl.get("/api/correio/respostas/nao-vistas").json() == esperado
     # a leitura seguinte nao traz nada novo, e a resposta continua nao vista (o aviso nao depende de `novas`)
@@ -1137,6 +1137,54 @@ def test_link_repetido_em_outra_resposta_nao_marca_de_novo_nem_troca_o_processo_
 
 def _codigos_da_medicao(cl, mid):
     return [p["codigo"] for p in _processos(cl) if p["medicao_id"] == mid]
+
+
+def test_link_corrigido_noutra_leitura_nao_troca_sozinho_e_a_medicao_diz_ate_alguem_decidir(api, tmp_path, com_siga):
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    da_medicao = lambda: next(m for m in cl.get(f"/api/contratos/{cid}/medicoes").json() if m["id"] == mid)["siga_outro_link"]
+    codigo = lambda: [p["codigo"] for p in _processos(cl) if p["medicao_id"] == mid]
+    ler = lambda: cl.post("/api/correio/respostas/ler").json()["novas"]
+    _resposta_simulada(tmp_path, conversa, texto=f"Acompanhe em {LINK_SIGA}")
+    ler()
+    assert codigo() == ["AbCdEf1234"] and da_medicao() is None
+    certo = LINK_SIGA.replace("AbCdEf1234", "ZzYyXx9876")
+    _resposta_simulada(tmp_path, conversa, nome="002", recebida_em="2026-11-11T09:00:00Z", texto=f"Desconsiderar, o certo é {certo}")
+    (nova,) = ler()
+    assert codigo() == ["AbCdEf1234"]                                       # o e-mail nao troca o processo
+    assert da_medicao() == {"link": certo, "em": "2026-11-11T09:00:00Z", "resposta_id": nova["id"]}
+    # a pessoa fica com o de agora: o aviso sai; outro link do orgao volta a avisar, e trocar por ele tambem o tira
+    url = f"/api/medicoes/{mid}/siga-link-mantido"
+    assert cl.post(url, json={"link": LINK_SIGA}).status_code == 422
+    assert cl.post(url, json={"link": certo}).status_code == 200 and da_medicao() is None
+    outro = LINK_SIGA.replace("AbCdEf1234", "QqWwEe5555")
+    _resposta_simulada(tmp_path, conversa, nome="003", recebida_em="2026-11-12T09:00:00Z", texto=f"Agora sim: {outro}")
+    ler()
+    assert da_medicao()["link"] == outro
+    assert cl.post(f"/api/siga/medicoes/{mid}/link", json={"link": outro}).status_code == 200
+    assert codigo() == ["QqWwEe5555"] and da_medicao() is None
+
+
+@pytest.mark.parametrize("juntas", [False, True])
+@pytest.mark.parametrize("de", ["colega@lotufo.com", "financeiro@beta.exemplo.com.br"])
+def test_link_citado_por_quem_nao_e_do_orgao_nao_se_oferece_no_lugar(api, tmp_path, com_siga, de, juntas):
+    """O colega, ou a consorciada, cita o processo de outra obra: a medicao nao diz que o orgao mandou outro link, nem o liga
+    no lugar do que o orgao mandou, lidas as duas mensagens juntas ou separadas. O que o orgao corrigir na mesma leitura avisa."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    outro = lambda: next(m for m in cl.get(f"/api/contratos/{cid}/medicoes").json() if m["id"] == mid)["siga_outro_link"]
+    ler = lambda: cl.post("/api/correio/respostas/ler")
+    de_outra, certo = LINK_SIGA.replace("AbCdEf1234", "ZzYyXx9876"), LINK_SIGA.replace("AbCdEf1234", "QqWwEe5555")
+    _resposta_simulada(tmp_path, conversa, texto=f"Acompanhe em {LINK_SIGA}")
+    if not juntas:
+        ler()
+    _resposta_simulada(tmp_path, conversa, nome="002", de=de, recebida_em="2026-11-11T09:00:00Z", texto=f"O da outra obra é {de_outra}")
+    ler()
+    assert _codigos_da_medicao(cl, mid) == ["AbCdEf1234"] and outro() is None
+    _resposta_simulada(tmp_path, conversa, nome="003", recebida_em="2026-11-12T09:00:00Z", texto=f"Desconsiderar, o certo é {certo}")
+    _resposta_simulada(tmp_path, conversa, nome="004", de=de, recebida_em="2026-11-12T10:00:00Z", texto=f"E o de outra: {de_outra.replace('Zz', 'Tt')}")
+    ler()
+    assert _codigos_da_medicao(cl, mid) == ["AbCdEf1234"] and outro()["link"] == certo
 
 
 def test_link_do_siga_corrigido_pelo_orgao_na_mesma_leitura_vale_o_corrigido(api, tmp_path, com_siga):
@@ -2004,3 +2052,57 @@ def test_cobranca_que_volta_nao_desfaz_o_envio_que_chegou(api, tmp_path, assunto
     cl.post("/api/correio/respostas/ler")
     d = _medicao(cl, mid)
     assert (d["estado"], bool(d["envio_planilha"]["falha_entrega"])) == (("planilha_gerada", True) if volta else ("planilha_enviada", False))
+
+
+def test_numero_da_carta_pronta_se_sugere_e_o_digitado_diferente_ou_ja_usado_avisa(api):
+    """A obra em que a carta vem pronta: o nº escrito nela e' o sugerido, e o envio com outro nº, ou com o da carta que ja'
+    foi, entra nas pendencias da confirmacao (avisa, nao trava)."""
+    from tests.conftest import _pdf_com_texto
+    cl, cid, _ = api
+
+    def com_carta(n, **campos):
+        return {"files": {**_arquivos_planilha(f"versao {n}"), "oficio": ("carta.pdf", _pdf_com_texto(f"CT/{n}/LT/2026"), "application/pdf")},
+                "data": {"periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": "12.345,67", **campos}}
+
+    mid = cl.post(f"/api/contratos/{cid}/planilhas", **com_carta("071", numero=1, competencia="2026-07")).json()["medicao_id"]
+    _peca(cl, mid)
+    numero, previa = (f"/api/medicoes/{mid}/envio-planilha/{x}" for x in ("numero", "previa"))
+    assert cl.get(numero).json() == {"na_carta": "CT/071/LT/2026"}
+    pv = cl.post(previa, json={"numero_oficio": "071"}).json()
+    assert pv["pendencias"] == []
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="071")).status_code == 200
+    # a revisao traz outra carta: quem digita o nº da antiga fica sabendo antes de sair
+    assert cl.post(f"/api/medicoes/{mid}/planilhas", **com_carta("090", motivo="supervisora devolveu")).status_code == 201
+    assert cl.get(numero).json() == {"na_carta": "CT/090/LT/2026"}
+    pv = cl.post(previa, json={"numero_oficio": "071"}).json()
+    assert [p["mensagem"] for p in pv["pendencias"]] == [
+        "A carta assinada traz o nº CT/090/LT/2026, e o envio está com o nº CT/071/LT/2026",
+        "Nº CT/071/LT/2026 já usado: carta desta medição já enviada"]
+    assert cl.post(previa, json={"numero_oficio": "CT/090/LT/2026"}).json()["pendencias"] == []
+    # sem a lista confirmada, o e-mail com o nº trocado nao sai
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="071", pendencias_previa=[]))
+    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM"
+
+
+def test_mensagem_do_colega_e_ausencia_automatica_nao_viram_resposta_do_orgao(api, tmp_path):
+    """Na conversa da planilha, o colega do mesmo dominio e a resposta automatica de quem esta' fora nao sao o orgao: o sino
+    diz quem escreveu, e a ausencia nao avisa ninguem."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _resposta_simulada(tmp_path, conversa, assunto="Resposta automática: medição", texto="Estou fora até segunda.")
+    cl.post("/api/correio/respostas/ler")
+    itens = lambda: [i for i in cl.get("/api/sino").json()["itens"] if i["tipo"] == "resposta"]
+    assert itens() == []
+    _resposta_simulada(tmp_path, conversa, nome="002", de="colega@lotufo.com", recebida_em="2026-11-11T09:00:00Z")
+    cl.post("/api/correio/respostas/ler")
+    (i,) = itens()
+    assert (i["titulo"], i["grupo"]) == ("Fiscal do contrato escreveu na conversa com o órgão", "empresa")
+    _resposta_simulada(tmp_path, conversa, nome="003", recebida_em="2026-11-11T10:00:00Z")
+    cl.post("/api/correio/respostas/ler")
+    do_orgao = next(i for i in itens() if i["grupo"] == "resposta")
+    assert do_orgao["titulo"].endswith("respondeu") and len(itens()) == 2
+    assert [(r["da_empresa"], r["ausencia"]) for r in cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()] == [
+        (False, False), (True, False), (False, True)]
+    # o visto de um aviso nao apaga o outro
+    assert cl.post(f"/api/correio/respostas/vistas/{mid}", json={"ate": do_orgao["ate"], "grupo": "resposta"}).status_code == 200
+    assert [x["grupo"] for x in itens()] == ["empresa"]

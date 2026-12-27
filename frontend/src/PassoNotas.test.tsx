@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
-import { PassoNotas, type MetadeNotas } from "./PassoNotas";
+import { PassoNotas, RespostasDoFaturamento, type MetadeNotas } from "./PassoNotas";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
@@ -344,5 +344,29 @@ describe("PassoNotas: o Validar no par", () => {
       metade({ ...reajuste, estado: "nota_emitida", notas_a_validar: 0 }, "Reajuste da 27ª Medição")]);
     await validarNoBloco("Execução · 27ª Medição");
     expect(await screen.findByText("A medição segue para o Envio da nota.")).toBeTruthy();
+  });
+});
+
+describe("Resposta do faturamento no par", () => {
+  afterEach(() => { cleanup(); api.mockReset(); });
+
+  it("a resposta ao espelho só do reajuste aparece; a do e-mail que levou os dois, uma vez", async () => {
+    const r = (id: number, trecho: string) => ({ id, medicao_id: 1, remetente: "faturamento@exemplo.com.br", remetente_nome: "Faturamento",
+      recebida_em: `2026-09-1${id}T13:00:00Z`, assunto: "RES: espelho", trecho, envio_tipo: "espelho", anexos: [], notas: [] });
+    api.mockImplementation(async (url: string) => url.endsWith("/frc") ? SEM_CONSORCIO : NOTAS[url]
+      ?? (url === "/api/medicoes/1/respostas-orgao" ? [r(1, "Nota da medição.")] : url === "/api/medicoes/2/respostas-orgao" ? [r(2, "Nota do reajuste."), r(1, "Nota da medição.")] : []));
+    passo();        // o passo do par, e não o bloco com a lista já pronta
+    const lista = await screen.findByRole("list", { name: "Resposta do faturamento" });
+    expect(within(lista).getAllByRole("listitem").map(x => /Nota d[ao] [^.]+\./.exec(x.textContent!)![0])).toEqual(["Nota do reajuste.", "Nota da medição."]);
+  });
+
+  it("a leitura que falha diz a falha, em vez de sumir com o bloco; Tentar novamente a traz", async () => {
+    let caido = true;
+    api.mockImplementation(async () => { if (caido) throw new Error("fora do ar"); return []; });
+    render(<RespostasDoFaturamento medicaoIds={[1]} />);
+    expect(await screen.findByText("Não foi possível ler a resposta do faturamento.")).toBeTruthy();
+    caido = false;
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect(screen.queryByText("Não foi possível ler a resposta do faturamento.")).toBeNull());
   });
 });
