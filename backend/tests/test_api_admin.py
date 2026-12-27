@@ -167,11 +167,11 @@ def test_auditoria_sabe_nomear_cada_objeto_no_banco_de_verdade(client_admin):
     from app import auditoria, auditoria_objeto
     conn = db.get_conn()
     with db.mutacao(conn):
-        for entidade in (*auditoria_objeto._NOMES, "medicao", "boletim", "protocolo", "licitacao"):
+        for entidade in (*auditoria_objeto._NOMES, "medicao", "boletim", "espelho", "protocolo", "licitacao"):
             auditoria.registrar(conn, None, "teste.objeto", entidade, 1)
     conn.close()
     r = client_admin.get("/api/admin/auditoria", params={"acao": "teste.objeto"})
-    assert r.status_code == 200 and len(r.json()["eventos"]) == len(auditoria_objeto._NOMES) + 4
+    assert r.status_code == 200 and len(r.json()["eventos"]) == len(auditoria_objeto._NOMES) + 5
 
 
 def test_auditoria_so_diz_a_licitacao_a_quem_ve_licitacoes(client_admin, monkeypatch):
