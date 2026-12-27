@@ -7,6 +7,7 @@ import { demorar, sairDaVista } from "./arquivosTeste";
 import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { JA_ENTROU, MS_PERGUNTA } from "./pedidoConferido";
+import { guardarRascunho, rascunhoGuardado } from "./rascunho";
 import type { RespostaOrgao } from "./respostasOrgao";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({})), apiForm: vi.fn() }));
@@ -50,6 +51,17 @@ describe("Pedido do órgão no cartão da resposta (#1017)", () => {
     await waitFor(() => expect(aoMudar).toHaveBeenCalled());
     expect(api).toHaveBeenCalledWith("/api/medicoes/3/respostas-orgao/7/respondi-por-fora",
       { method: "POST", body: JSON.stringify({ dia: "2026-11-11" }) });
+  });
+
+  it("Respondi por fora esquece o e-mail que se escreveu para este pedido, e só o dele", async () => {
+    guardarRascunho("resposta:/api/medicoes/3/respostas-orgao/7", { m: {} });
+    guardarRascunho("resposta:/api/medicoes/3/respostas-orgao/8", { m: {} });
+    const aoMudar = vi.fn();
+    render(<PedidoDaResposta r={base} medicaoId={3} aoMudar={aoMudar} />);
+    fireEvent.click(screen.getByRole("button", { name: "Respondi por fora" }));
+    fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(aoMudar).toHaveBeenCalled());
+    expect([7, 8].map(n => rascunhoGuardado(`resposta:/api/medicoes/3/respostas-orgao/${n}`) !== undefined)).toEqual([false, true]);
   });
 
   it("Respondi por fora: enquanto grava, não dá para cancelar", async () => {

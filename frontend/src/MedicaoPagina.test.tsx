@@ -5,6 +5,7 @@ import type { Usuario } from "./Login";
 import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { MS_PERGUNTA } from "./pedidoConferido";
+import { esquecerRascunho, guardarRascunho, rascunhoGuardado } from "./rascunho";
 import { ir } from "./rota";
 
 // A pagina da medicao no kit (prototipo final-kit, 03/12/2026): a faixa da situacao, os avisos, as abas dos passos com o
@@ -174,6 +175,19 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     act(() => ir({ tela: "medicao", obra: 1, id: 5 }, { secao: "passo-1" }));
     expect([confirmar.mock.calls.length, numero().value]).toEqual([1, "12/2026"]);
     confirmar.mockRestore();
+  });
+
+  it("a medição que já foi ao órgão não guarda mais o e-mail da nota (concluído o envio retido, enviado por um colega)", async () => {
+    for (const estado of ["nota_emitida", "protocolada"]) {
+      guardarRascunho("nota:5", { m: {} });
+      responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado }] });
+      irPara("");
+      pagina();
+      await waitFor(() => abas());
+      expect(rascunhoGuardado("nota:5") !== undefined, estado).toBe(estado === "nota_emitida");
+      esquecerRascunho("nota:5");
+      cleanup();
+    }
   });
 
   it("#passo-N abre o passo; as âncoras antigas (#etapa-N, #notas) abrem onde a coisa mora hoje", async () => {

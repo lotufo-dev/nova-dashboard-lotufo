@@ -31,7 +31,7 @@ import { useProtocolos } from "./Protocolo";
 import type { ComQuem } from "./filaMedicoes";
 import { diasUteis, type ListaMedicoes } from "./listaMedicoes";
 import type { PainelSiga, ProcessoSiga } from "./siga";
-import { confirmarSaida } from "./rascunho";
+import { confirmarSaida, esquecerRascunho, rascunhoDaNota } from "./rascunho";
 import { type Origem, type Rota, useRota } from "./rota";
 import { Link } from "./Link";
 import { fmtCompetencia, fmtData, fmtDataPura, fmtHora, fmtMesExtenso } from "./tempo";
@@ -234,6 +234,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     void api<{ avisos?: AvisoDoServidor[] }>("/api/inicio").then(d => {
       if (minha === leituraAvisos.current) setPendencias((d?.avisos ?? []).filter(a => !a.data && SEM_DATA_DA_MEDICAO.includes(a.tipo)));
     }).catch(() => {});
+    // a nota que ja' foi (concluido o envio retido, enviada por um colega) nao tem mais e-mail por mandar
+    esquecerRascunho(rascunhoDaNota(lista.filter(x => x.estado === "protocolada" || x.estado === "recebida").map(x => x.id)));
     setMedicoes(lista); setLeituraLista(n => n + 1); setAndamento(abertas); setEspelhos(esp.espelhos ?? []); setRegraAtiva(esp.regra?.situacao === "ativa");
     setPar(duas && Array.isArray(duas.metades) ? duas : null);
     return lista;

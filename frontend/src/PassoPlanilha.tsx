@@ -11,9 +11,10 @@ import EmailEnvio, { descartarEmail, useRemetente, type Mensagem } from "./Email
 import { brl, fmtQuantidade, fmtTamanho } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { encerraORetido } from "./AvisoEnvioRetido";
-import { envioReservado, podeTerFicadoRetido, type Reserva } from "./LiberarEnvio";
+import { envioReservado, podeTerFicadoRetido, type Liberacao, type Reserva } from "./LiberarEnvio";
+import type { Agir } from "./MedicaoAtos";
 import { Link } from "./Link";
-import { esquecerRascunho, useGuardado, useRascunho } from "./rascunho";
+import { esquecerRascunho, parteDoRascunho, useGuardado, useRascunho } from "./rascunho";
 import { ir } from "./rota";
 import { JanelaDarBaixa, JanelaLiberarEnvio } from "./MedicaoJanelas";
 import {
@@ -155,6 +156,9 @@ function Prevista({ m, contratoId, titulo, obra, podeEditar, admin, aoMudar }: P
 
 // ------------------------------------------------------------------------------------------------------- registrada
 
+/** Onde se guarda o e-mail escrito na janela que se fecha: um por medicao, tambem quando uma revisao entra antes do envio. */
+const chaveDoEmail = (medicaoId: number, complemento = false) => `planilha:${medicaoId}${complemento ? ":complemento" : ""}`;
+
 type Painel = null | "revisao" | "sistema" | "liberar" | "complemento" | "reajuste";
 
 function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer, aoRecusar, desfeitos = 0 }: PropsPassoPlanilha) {
@@ -179,6 +183,8 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   function avisar(x: DetalhePlanilha) {
     avisos.current.aoRevisaoPendente?.(revisaoPendente(x));
     avisos.current.aoEnvioReservado?.(!!x.envio_planilha?.reserva);
+    // saiu, daqui ou por um colega: o e-mail escrito nao tem mais para onde ir
+    if (x.estado !== "planilha_gerada" && !revisaoPendente(x)) esquecerRascunho(chaveDoEmail(x.id));
   }
   /** `comJanela`: a releitura com a janela de envio (ou o formulario recusado) aberta. A falha dela nao avisa a pagina, que
    *  trocaria o passo, com o que a pessoa escreveu, pela falha. */
@@ -223,9 +229,16 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   // a janela de liberar o envio preso
   const duvida = useDuvidaDoEmail();
   const liberacao = useAgirLocal(() => { duvida.resolvida(); setReserva(null); return depois(); });
+  /** So' liberado, o e-mail pode sair de novo, com o que se escreveu; concluido, ja' foi. */
+  const agirLiberar: Agir = (fn, ...resto) => liberacao.agir(async fim => {
+    const r = await fn(fim);
+    if ((r as Liberacao | null)?.concluido) esquecerRascunho(chaveDoEmail(m.id, d?.envio_planilha.reserva?.tabela === "medicao_complemento_envios"));
+    return r;
+  }, ...resto);
 
-  // `envioId`: o evento do envio que o registro devolveu; o servidor desfaz esse, e nao um que outra pessoa registrou
-  const desfazer = (versao: number, ate: number, envioId?: number) => desfazerRegistro({
+  // `envioId`: o evento do envio que o registro devolveu; o servidor desfaz esse, e nao um que outra pessoa registrou. `devolver`: traz
+  // de volta o e-mail escrito que o registro esqueceu
+  const desfazer = (versao: number, ate: number, envioId: number | undefined, devolver: () => void) => desfazerRegistro({
     oQue: "o registro do envio", ate, onde: `${obra}, ${titulo}`, medicaoId: m.id, mostrar, retirar, feito: { titulo: "Registro do envio desfeito." },
     pedir: () => api(`/api/medicoes/${m.id}/planilhas/envio-externo/desfazer`, { method: "POST",
       ...(envioId ? { body: JSON.stringify({ envio_auditoria_id: envioId }) } : {}) }),
@@ -236,6 +249,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       return true;
     },
     aoDesfazer: () => {
+      devolver();
       if (montado.current) setRecusa("");
       const naTela = montado.current || (avisos.current.aoFalharDesfazer?.("") ?? false);
       void depois();
@@ -331,7 +345,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
             }} />
         )}
         {s.reserva && painel === "liberar" && (
-          <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={liberacao.ocupado} agir={liberacao.agir} erro={liberacao.erro} aoFechar={() => setPainel(null)}
+          <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={liberacao.ocupado} agir={agirLiberar} erro={liberacao.erro} aoFechar={() => setPainel(null)}
             envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por, jaSaiu: s.reserva.ja_saiu, saida: s.reserva.saida }]} />
         )}
       </>
@@ -396,9 +410,10 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
               aoReserva={r => setReserva(r)} aoRecusar={recusado}
               aoRegistrar={(prazo, { envio_auditoria_id: envioId, desfaz, versao_por_enviar: porEnviar }) => {
                 setRecusa(""); duvida.resolvida();
+                const devolver = esquecerRascunho(chaveDoEmail(d.id));
                 mostrar({ titulo: porEnviar ? `Envio da ${rotuloVersao(vigente.versao)} registrado.` : "Envio registrado.",
                   texto: porEnviar ? `A ${rotuloVersao(porEnviar)} entrou enquanto esta página estava aberta e ainda precisa ser enviada.` : undefined,
-                  ...(desfaz === false ? {} : desfazerAte(prazo, () => void desfazer(vigente.versao, prazo, envioId))) });
+                  ...(desfaz === false ? {} : desfazerAte(prazo, () => void desfazer(vigente.versao, prazo, envioId, devolver))) });
                 return depois();
               }} />
           )}
@@ -421,7 +436,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
           }} />
       )}
       {painel === "liberar" && s.reserva && (
-        <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={liberacao.ocupado} agir={liberacao.agir} erro={liberacao.erro} aoFechar={() => setPainel(null)}
+        <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={liberacao.ocupado} agir={agirLiberar} erro={liberacao.erro} aoFechar={() => setPainel(null)}
           envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por, jaSaiu: s.reserva.ja_saiu, saida: s.reserva.saida }]} />
       )}
     </>
@@ -1079,8 +1094,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
   const conferir = usePedidoConferido();
   const remetente = useRemetente();
   // fechar a janela guarda o e-mail: aberta de novo, o nº do oficio e o que se escreveu estao la'
-  const rascunho = `planilha:${d.id}:${complemento ? "complemento" : vigente.versao}`;
-  const [oficio, setOficio] = useGuardado(`${rascunho}/oficio`);
+  const rascunho = chaveDoEmail(d.id, complemento);
+  const [oficio, setOficio] = useGuardado(parteDoRascunho(rascunho, "oficio"));
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [oficioDaPrevia, setOficioDaPrevia] = useState("");
   const [montando, setMontando] = useState(false);

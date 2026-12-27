@@ -62,6 +62,13 @@ function envioNaMao() {
 const passo = (props: Partial<PropsPassoPlanilha> = {}) => montar(
   <PassoPlanilha m={M} contratoId={9} titulo="4ª medição" obra="034/2025 · Obra Exemplo" podeEditar admin={false} aoMudar={() => {}} {...props} />);
 
+/** Recarregar a pagina agora faz o navegador perguntar? */
+function recarregarPergunta() {
+  const ev = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(ev);
+  return ev.defaultPrevented;
+}
+
 describe("Passo Planilha e carta: a vez", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
 
@@ -716,6 +723,63 @@ describe("Passo Planilha e carta: a vez", () => {
     janela = await abrir();
     expect((janela.getByLabelText(/Nº do ofício/) as HTMLInputElement).value).toBe("");
     confirmar.mockRestore();
+  });
+
+  describe("o e-mail escrito e fechado, quando ele sai por outro caminho", () => {
+    let atual: DetalhePlanilha;
+    beforeEach(() => {
+      atual = detalhe();
+      api.mockImplementation(async (url: string, op?: RequestInit) => {
+        if (url === "/api/medicoes/5") return atual;
+        if (url.endsWith("/previa")) return { ...PREVIA, pendencias: [] };
+        if (url === "/api/envios/liberar") { atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }); return { ok: true, concluido: "Registro do envio concluído." }; }
+        if (op?.method === "POST") atual = detalhe();         // o Desfazer
+        return url.endsWith("/desfazer") ? { ok: true } : [];
+      });
+    });
+    const abrir = async () => { fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" })); return within(screen.getByRole("dialog")); };
+    async function escreverEFechar() {
+      const janela = await abrir();
+      fireEvent.change(janela.getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+      fireEvent.click(janela.getByRole("button", { name: "Montar o e-mail" }));
+      fireEvent.change(await janela.findByLabelText("Assunto"), { target: { value: "Planilha com o item 4 revisto" } });
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(recarregarPergunta()).toBe(true);
+    }
+
+    it("registrado por fora, não sobra nada guardado; o Desfazer traz o texto de volta", async () => {
+      apiForm.mockImplementation(async () => { atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }); return { versao: 1, envio_auditoria_id: 77 }; });
+      passo();
+      await escreverEFechar();
+      const form = within(screen.getByRole("region", { name: "Registrar envio externo" }));
+      fireEvent.click(form.getByRole("button", { name: "Registrar envio externo" }));
+      const aviso = (await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement;
+      await waitFor(() => expect(recarregarPergunta()).toBe(false));
+      fireEvent.click(within(aviso).getByRole("button", { name: "Desfazer" }));
+      expect(await screen.findByText("Registro do envio desfeito.")).toBeTruthy();
+      expect((await (await abrir()).findByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Planilha com o item 4 revisto");
+    });
+
+    it("concluído o registro do envio retido, também não", async () => {
+      passo();
+      await escreverEFechar();
+      cleanup();
+      atual = detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", ja_saiu: "Este e-mail já saiu em 02/09 às 10:00." } });
+      passo();
+      fireEvent.click(await screen.findByRole("button", { name: "Concluir registro" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Concluir registro" }));
+      expect(await screen.findByText("Registro do envio concluído.")).toBeTruthy();
+      await waitFor(() => expect(recarregarPergunta()).toBe(false));
+    });
+
+    it("a revisão registrada antes do envio não o perde: ele abre na versão nova, com o que se escreveu", async () => {
+      passo();
+      await escreverEFechar();
+      cleanup();
+      atual = detalhe({ planilhas: [V1, V2] });
+      passo();
+      expect((await (await abrir()).findByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Planilha com o item 4 revisto");
+    });
   });
 
   it("onde o sistema não envia (MT-PAR, SES), o motivo aparece e fica só o registro externo", async () => {
