@@ -300,7 +300,7 @@ function JanelaNovaMedicao({ aoFechar, ir }: { aoFechar: () => void; ir: Ir }) {
   const comp = dados?.competencia ?? "";
   const texto = (l: LinhaDoMes | null) => {
     if (!l) return "";
-    if (l.nao_iniciada) return `${compAbrev(comp)} não iniciada`;
+    if (l.nao_iniciada) return l.prevista ? `${compAbrev(comp)}: ${l.prevista.medicao} prevista` : `${compAbrev(comp)} não iniciada`;
     return `${compAbrev(comp)}: ${l.medicao} · ${ROTULO_DA_ETAPA[l.etapa]}${l.passo ? ` (${l.passo.nome})` : ""}`;
   };
   const sit = escolhida !== null ? situacaoDa(porObra.get(escolhida) ?? []) : null;

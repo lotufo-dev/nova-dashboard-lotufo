@@ -345,6 +345,20 @@ describe("Medições: a janela Nova medição (#925)", () => {
     expect(window.location.pathname + window.location.search).toBe("/obras/1/medicoes/nova?competencia=2026-11");
   });
 
+  it("a obra que já lançou à mão a medição do mês diz qual é, e Continuar abre a página dela", async () => {
+    const lancada = linhaMes(8, "Obra Lançada", { prevista: { id: 81, medicao: "1ª medição", a_mao: true } });
+    api.mockImplementation(async (url: string) => url === "/api/medicoes/lista" ? LISTA
+      : { ...MES, grupos: [{ ...MES.grupos[0], linhas: [lancada] }] });
+    await abrir();
+    fireEvent.click(screen.getByRole("button", { name: "Nova medição" }));
+    const janela = await screen.findByRole("dialog", { name: "Nova medição" });
+    const obra = await within(janela).findByRole("option", { name: /Obra Lançada/ });
+    expect(texto(obra)).toContain("nov/26: 1ª medição prevista");
+    fireEvent.click(obra);
+    fireEvent.click(within(janela).getByRole("button", { name: "Continuar" }));
+    expect(window.location.pathname + window.location.search).toBe("/obras/8/medicoes/81");
+  });
+
   it("a obra que já mediu a competência da lista abre sem ela: a página sugere a seguinte", async () => {
     await abrir();
     fireEvent.click(screen.getByRole("button", { name: "Nova medição" }));
