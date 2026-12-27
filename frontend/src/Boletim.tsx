@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { api, apiForm, comPontoFinal, mensagemDeErro } from "./api";
+import { api, ApiErro, apiForm, comPontoFinal, mensagemDeErro } from "./api";
 import { BarraDoEnvio, SEM_RESPOSTA_DO_ENVIO, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { useFocoNaCaixa } from "./foco";
@@ -169,6 +169,8 @@ type Opcoes = {
   aoConcluir: (aberto: boolean) => unknown;
 };
 
+const OUTRO_PDF = "Escolha outro PDF.";
+
 /** O estado e as regras do formulario do boletim (a caixa no passo, a janela e o cartao da MT-PAR usam o mesmo). */
 function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
   const p = useId();
@@ -215,6 +217,7 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
     if (lidos.has("numero")) setNumero("");
     if (lidos.has("data")) setData("");
     if (lidos.has("valor") || (usado !== null && aprovado === usado)) setValor("");
+    if (f.type !== "application/pdf" && !/\.pdf$/i.test(f.name)) { tirar(); setRecusaLeitura(`Somente PDF: ${f.name}. ${OUTRO_PDF}`); return; }
     setArquivo(f); setErroLeitura(""); setRecusaLeitura(""); setAvisos([]); setLeituras([]); setLido({}); setUsado(null);
     setLendo(true);
     const fd = new FormData();
@@ -238,7 +241,10 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
       // as duas leituras ficam guardadas para o aviso do valor diferente; so' aparecem quando o valor nao veio proposto
       setLeituras(r.leituras ?? []);
     } catch (e) {
-      if (n === leitura.current) setErroLeitura(mensagemDeErro(e));
+      if (n !== leitura.current) return;
+      // o arquivo que o servidor nao aceita (tipo, tamanho, PDF que nao abre) seria recusado de novo no registro: sai do
+      // formulario agora, e o digitado fica. "Digite os campos" e' so' para o que abre e nao foi lido
+      if (e instanceof ApiErro && [413, 415].includes(e.status)) { setArquivo(null); setRecusaLeitura(`${comPontoFinal(mensagemDeErro(e))} ${OUTRO_PDF}`); } else setErroLeitura(mensagemDeErro(e));
     } finally {
       if (n === leitura.current) setLendo(false);
     }
