@@ -124,4 +124,12 @@ describe("EmailEnvio", () => {
     expect(screen.getByText(/Imagem não vai/)).toBeTruthy();
     Reflect.deleteProperty(document, "execCommand");
   });
+
+  it("dois cliques no X de um destinatário tiram só ele, e não o que veio para o lugar", () => {
+    const { aoEnviar } = abrir({ ...SUGERIDO, para: ["a@orgao-a.exemplo.com.br", "b@orgao-a.exemplo.com.br", "c@orgao-a.exemplo.com.br"] });
+    fireEvent.click(screen.getByRole("button", { name: "Remover a@orgao-a.exemplo.com.br" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remover b@orgao-a.exemplo.com.br" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    expect(aoEnviar.mock.calls[0][0].para).toEqual(["b@orgao-a.exemplo.com.br", "c@orgao-a.exemplo.com.br"]);
+  });
 });

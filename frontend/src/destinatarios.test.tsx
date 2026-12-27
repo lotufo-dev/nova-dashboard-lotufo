@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ESPERA_ENTRE_REMOCOES } from "./umaPorVez";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
@@ -385,7 +386,10 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
     expect(document.activeElement).toBe(cc());
     tirarVermelha("fiscal@orgao-b");
     expect(enviado()).toBeUndefined();
+    // o clique seguinte so' vale depois da espera: antes, e' o segundo de um clique duplo
+    const agora = vi.spyOn(performance, "now").mockReturnValue(performance.now() + ESPERA_ENTRE_REMOCOES * 2);
     tirarVermelha("Setor de Obras");
+    agora.mockRestore();
     expect(enviado()?.copia).toEqual(["gestora@orgao-b.exemplo.com.br"]);
   });
 

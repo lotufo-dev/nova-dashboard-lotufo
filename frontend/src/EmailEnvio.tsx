@@ -70,14 +70,14 @@ function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, id, err
   solto: Solto; aoDigitar: (s: Solto) => void;
   erro?: string; lado?: ReactNode;
 }) {
-  const { entrada, escrever, sugestoes, ativa, escolher, teclas, colar, entrar, sair, corrigir, tirarRecusado, erro: erroTexto } =
+  const { entrada, escrever, sugestoes, ativa, escolher, teclas, colar, entrar, sair, corrigir, tirar, tirarRecusado, erro: erroTexto } =
     useDestinatarios({ valor, aoMudar, solto, aoDigitar });
   const lista = useId();
   const erroCampo = erroTexto ?? erro;
 
   return (
     <Linha rotulo={ROTULO[campo]} id={id}>
-      {valor.map(e => <Ficha key={e} texto={nomes.get(e.toLowerCase()) || e} titulo={e} aoTirar={() => aoMudar(valor.filter(x => x !== e))} />)}
+      {valor.map(e => <Ficha key={e} texto={nomes.get(e.toLowerCase()) || e} titulo={e} aoTirar={() => tirar(e)} />)}
       {solto.recusados.map(r => <FichaRecusada key={r} texto={r} aoCorrigir={() => corrigir(r)} aoTirar={() => tirarRecusado(r)} />)}
       <span className="medicao-envio__digitar">
         <input ref={entrada} id={id} className="medicao-envio__entrada" value={solto.texto} autoComplete="off" spellCheck={false}

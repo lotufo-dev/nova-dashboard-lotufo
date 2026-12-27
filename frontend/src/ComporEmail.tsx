@@ -54,7 +54,7 @@ function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, aoAbrir
   ta?: boolean;
 }) {
   const k = (nome: string) => `${ta ? "ta-env-" : "ol-"}${nome}`;
-  const { entrada, escrever, sugestoes, ativa, escolher, teclas, colar, entrar, sair, corrigir, tirarRecusado, erro: erroTexto } =
+  const { entrada, escrever, sugestoes, ativa, escolher, teclas, colar, entrar, sair, corrigir, tirar, tirarRecusado, erro: erroTexto } =
     useDestinatarios({ valor, aoMudar, solto, aoDigitar });
   const erroCampo = erroTexto ?? erro;
   const lista = useId();          // liga o campo (combobox) a' lista de sugestoes para o leitor de tela
@@ -70,7 +70,7 @@ function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, aoAbrir
             {!ta && <IconePessoa />}
             <span className={k("chip__nome")}>{nomes.get(e) || e}</span>
             <button type="button" aria-label={`Remover ${nomes.get(e) || e}`}
-              onClick={ev => { ev.stopPropagation(); aoMudar(valor.filter(x => x !== e)); }}><IconeFechar /></button>
+              onClick={ev => { ev.stopPropagation(); tirar(e); }}><IconeFechar /></button>
           </span>
         ))}
         {/* o texto que nao entrou: o clique nele o devolve ao campo para corrigir */}
