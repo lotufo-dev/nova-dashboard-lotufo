@@ -185,6 +185,18 @@ describe("Notas: a tabela das notas esperadas", () => {
     expect(posts()).toEqual([]);
   });
 
+  it("sem espelho no sistema, a janela compara a soma das notas com a medição e não manda reemitir pelo espelho", async () => {
+    const FALTA_NOTA = [{ campo: "valor", espelho: 40_000_001, nota: 30_000_000, grau: "divergente", sem_espelho: true }];
+    responderValidar(comNota({ conferencia: FALTA_NOTA }, { a_validar: [aValidar(3, FALTA_NOTA)] }));
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Validar" }));
+    const janela = await screen.findByRole("dialog");
+    expect(texto(janela)).toContain("As notas não somam o valor da medição");
+    expect(texto(janela)).toContain("Anexe a nota que falta ou reemita a que está errada.");
+    expect(texto(janela)).not.toContain("espelho");
+    expect(texto(within(janela).getByRole("table", { name: "Nota 2288: medição e soma das notas" }))).toMatch(/MediçãoSoma das notas.*400\.000,01.*300\.000,00/);
+  });
+
   it("grupo 3 com o valor digitado: a janela diz também como acertar a digitação", async () => {
     for (const digitada of [true, false]) {
       responderValidar(comNota({ conferencia: VALOR_DIFERENTE }, { a_validar: [{ ...aValidar(3, VALOR_DIFERENTE), digitada }] }));

@@ -591,6 +591,10 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, aoRecusar, ao
       })}
 
       {passo.tipo === "lista" && vigentes.length === 0 && deOutra.length === 0 && registroFora}
+      {/* o feito por fora nao fecha a porta do espelho do sistema, enquanto a nota nao saiu */}
+      {passo.tipo === "lista" && vigentes.length === 0 && deOutra.length === 0 && medicao.espelhoFora && podeEditar && regra?.situacao === "ativa" && medicao.estado === "espelho_enviado" && (
+        <div><Botao pequeno onClick={() => abrirForm()}>Gerar espelho pelo sistema</Botao></div>
+      )}
       {passo.tipo === "lista" && vigentes.length === 0 && deOutra.length === 0 && !medicao.espelhoFora && (podeEditar
         ? <Vazio acoes={<>{botaoFora}<Botao tom="cheio" pequeno onClick={() => abrirForm()}>Gerar espelho</Botao></>}>Nenhum espelho.</Vazio>
         : <><EsperaLeitura texto="Aguardando o espelho da engenharia" /><Traco /></>)}
