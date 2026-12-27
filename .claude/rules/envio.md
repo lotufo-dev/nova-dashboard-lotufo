@@ -69,6 +69,9 @@ paths:
   (`certidoes_selecao`). A certidão vencida vai com alerta, sem exigir motivo por esse vencimento. A janela de confirmação
   lista o que vai, o que falta e o que vai vencido, e a auditoria grava a lista (`docs/adr/0002`, emenda de
   07/12/2026). Link de arquivo grande só dos hosts de `DASH_SHAREPOINT_HOSTS`.
+- **Refazer o envio soma** (`notas_envio.iniciar`): juntar outra nota ou trocar o nº do ofício leva ao envio novo os
+  documentos, os links e a escolha das certidões dos que ele substitui (`protocolo.herdar`). A carta já montada ou assinada
+  só se descarta depois de a pessoa ler de quem ela é (409 `CARTA_PRONTA`), e fica na linha do tempo, com o PDF.
 - **Carta da nota** (MT-PAR, SES, prefeituras; `docs/adr/0033`): sai com a âncora da diretoria e o assinado é
   conferido em segundo plano (`conferencia_cartas`, alvo `PROTOCOLO`); o envio não espera, e a janela lista a
   conferência em "Carta assinada". Só recusa na hora o que depende do arquivo (FRC, notas, termo). Na MT-PAR com

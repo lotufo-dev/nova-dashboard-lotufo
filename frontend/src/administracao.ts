@@ -279,7 +279,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "medicao.resposta_pedido_envio": "Resposta ao pedido do órgão enviada",
   "espelho.gerar": "Espelho gerado", "espelho.enviar": "Espelho enviado ao faturamento",
   "espelho.envio_externo": "Envio externo do espelho registrado",
-  "protocolo.criar": "Protocolo criado", "protocolo.peca": "Peça do protocolo anexada",
+  "protocolo.criar": "Protocolo criado", "protocolo.herdar": "Documentos, links e certidões levados ao envio refeito", "protocolo.peca": "Peça do protocolo anexada",
   "protocolo.peca_removida": "Peça do protocolo removida", "protocolo.peca_restaurada": "Remoção da peça do protocolo desfeita", "protocolo.montar": "Protocolo montado",
   "protocolo.assinado": "Protocolo assinado", "protocolo.enviar": "Nota enviada ao órgão",
   "protocolo.carta_conferida": "Carta assinada do protocolo conferida",

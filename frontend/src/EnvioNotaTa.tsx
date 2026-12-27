@@ -331,7 +331,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const ocupado = fazendo !== null;
   const botaoDe = (acao: string, travado = false) => ({ ocupado: fazendo === acao, disabled: fazendo !== acao && (ocupado || travado) });
   // a recusa aparece junto de onde a pessoa agiu, e nao no alto do passo, que pode estar fora da vista
-  const [recusa, setRecusa] = useState<{ de: string; motivo: string } | null>(null);
+  const [recusa, setRecusa] = useState<{ de: string; motivo: string; descartar?: () => void } | null>(null);
   // o que muda o e-mail com andamento proprio (o arquivo que sobe, a escolha das certidoes, o Desfazer): nao trava as
   // outras acoes; so' o que sairia sem ele (Enviar, Registrar envio externo, Montar a carta e Juntar) espera
   const [mudancas, setMudancas] = useState(0);
@@ -443,8 +443,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // o que se clicou segue no servidor para quem sai do passo: a recusa vai para a mensagem flutuante, com a obra e a medicao
   const conferir = usePedidoConferido(), duvida = useDuvidaDoEmail();
   const onde = `${envio.obra}, ${envio.descricao}`;
-  function recusar(de: string, x: unknown, frase = "") {
-    setRecusa({ de, motivo: `${frase} ${mensagem(x)}`.trim() });
+  function recusar(de: string, x: unknown, frase = "", descartar?: () => void) {
+    // refazer o envio jogaria fora a carta que alguem ja' montou ou assinou: a pessoa le' de quem e' e escolhe
+    const carta = x instanceof ApiErro && x.corpo?.codigo === "CARTA_PRONTA";
+    setRecusa({ de, motivo: `${frase} ${mensagem(x)}`.trim(), ...(carta && { descartar }) });
     setReserva(envioReservado(x) ? x.corpo : null);
   }
   /** O que toda acao diz da resposta que se perde: a quem ja' saiu e no lugar da recusa dela. */
@@ -455,9 +457,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const seJa = (feito: (x: Det) => boolean): Entrou<Det> => () => api<Det>(`/api/notas/envio/${pid}`).then(x => (feito(x) ? x : null));
   // o bloqueio e o resumo vem da lista de envios e do envio aberto: o ato que muda um dos dois rele' os dois
   const reler = async (calada = false) => { await recarregarEnvios(); return carregar(calada); };
-  async function agir<T>(acao: string, pedir: () => Promise<T>, entrou: Entrou<T>, fim: Pick<FimDoPedido<T>, "leva" | "feito" | "formulario">) {
+  async function agir<T>(acao: string, pedir: () => Promise<T>, entrou: Entrou<T>, fim: Pick<FimDoPedido<T>, "leva" | "feito" | "formulario">, descartar?: () => void) {
     setFazendo(acao); setRecusa(null); setReserva(null);
-    try { await conferir(pedir, entrou, { ...fim, ...semSaber(acao) }); } catch (x) { recusar(acao, x); } finally { setFazendo(null); }
+    try { await conferir(pedir, entrou, { ...fim, ...semSaber(acao) }); } catch (x) { recusar(acao, x, "", descartar); } finally { setFazendo(null); }
   }
   // so' le: a recusa de uma acao fica ate' ela ser repetida
   async function lerDeNovo() {
@@ -623,18 +625,18 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     if (!id || numero === undefined) return id;
     return mesmoOficio(numero, (await api<{ numero_oficio: string | null }>(`/api/protocolos/${id}`)).numero_oficio) ? id : null;
   };
-  function juntar(o: Envio) {
+  function juntar(o: Envio, descartarCarta = false): Promise<void> {
     const ids = [...new Set([...envio.medicao_ids, ...o.medicao_ids])].sort((a, b) => a - b);
-    return agir(`juntar:${o.chave}`, () => iniciarEnvio(envio.contrato_id, ids), comecou(ids), {
+    return agir(`juntar:${o.chave}`, () => iniciarEnvio(envio.contrato_id, ids, undefined, false, descartarCarta), comecou(ids), {
       feito: () => { mostrar({ titulo: "Nota juntada ao e-mail.", texto: resumoDoEnvio(o) }); return recarregarEnvios(); },
-    });
+    }, () => void juntar(o, true));
   }
 
-  function comecarComOficio() {
+  function comecarComOficio(descartarCarta = false) {
     setTentouOficio(true);
     if (!oficio.trim()) { document.getElementById(`${base}-oficio`)?.focus(); return; }
-    void agir("oficio", () => iniciarEnvio(envio.contrato_id, envio.medicao_ids, oficio), comecou(envio.medicao_ids, oficio),
-      { leva: oficio, formulario: true, feito: recarregarEnvios });
+    void agir("oficio", () => iniciarEnvio(envio.contrato_id, envio.medicao_ids, oficio, false, descartarCarta), comecou(envio.medicao_ids, oficio),
+      { leva: oficio, formulario: true, feito: recarregarEnvios }, () => comecarComOficio(true));
   }
 
   // a FRC assinada e a regularidade do mes, anexadas na propria linha do que falta. `aoEntrar`: com o envio ja' lido de novo, ou
@@ -740,6 +742,13 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // confirma ali mesmo
   const recusaDe = (...acoes: string[]): ReactNode => {
     if (!recusa || !acoes.includes(recusa.de.split(":")[0])) return null;
+    if (recusa.descartar) {
+      return (
+        <Aviso tom="ruim" papel="alert" acoes={<>
+          <Botao pequeno onClick={() => { setRecusa(null); void reler(); }}>{pid === null ? "Abrir esse envio" : "Manter a carta"}</Botao>
+          <Botao tom="perigo" pequeno disabled={ocupado} onClick={recusa.descartar}>Descartar a carta</Botao></>}>{recusa.motivo}</Aviso>
+      );
+    }
     if (!reserva || pid === null) return <Recusa>{recusa.motivo}</Recusa>;
     return (
       <div className="ta-legado">
@@ -1111,7 +1120,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     corpo = (
       <>
         {cab}{topo}
-        <CaixaForm titulo="Nº do ofício" aoEnviar={comecarComOficio}>
+        <CaixaForm titulo="Nº do ofício" aoEnviar={() => comecarComOficio()}>
           <p className="k-texto">{`${envio.orgao ? `${envio.orgao} exige` : "O órgão exige"} o nº do ofício antes do e-mail: a carta é emitida com ele.`}</p>
           <div className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao">
             <Campo rotulo="Nº do ofício" id={`${base}-oficio`} obrigatorio erro={erroOficio}>

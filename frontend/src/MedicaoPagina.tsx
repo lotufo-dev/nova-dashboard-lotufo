@@ -1057,7 +1057,7 @@ function LinhaDoTempo({ eventos, aberto, aoAbrir }: { eventos: Evento[]; aberto:
                       <time className="k-linha-tempo__quando" dateTime={e.data}>{dia(e.data)?.slice(0, 10)}</time>
                     </div>
                     {e.detalhe && <p className="k-linha-tempo__detalhe">{`“${e.detalhe}”`}</p>}
-                    {e.href && <p className="k-linha-tempo__detalhe"><a className="k-link" href={e.href} target="_blank" rel="noopener noreferrer">Ver o boletim</a></p>}
+                    {e.href && <p className="k-linha-tempo__detalhe"><a className="k-link" href={e.href} target="_blank" rel="noopener noreferrer">{e.rotulo ?? "Ver o boletim"}</a></p>}
                   </div>
                 </li>
               );

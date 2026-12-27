@@ -161,6 +161,56 @@ def test_juntar_e_separar_descarta_o_rascunho_anterior(svc):
         notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_exec"], ids["mtpar_reaj"]], "361")
 
 
+def test_juntar_leva_os_documentos_os_links_e_a_escolha_das_certidoes_dos_dois_envios(svc, monkeypatch):
+    """Juntar soma: o que a pessoa preparou nos dois envios vai no envio junto, sem o documento repetido; a certidao que ela
+    tirou continua fora."""
+    monkeypatch.setenv("DASH_SHAREPOINT_HOSTS", "exemplo.sharepoint.com")
+    c, ids = svc
+    p1 = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [ids["sinfra_exec"]])
+    p2 = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [ids["sinfra_reaj"]])
+    for pid, nomes in ((p1, ("Justificativa.pdf", "Fotos.pdf")), (p2, ("Fotos.pdf", "Diario.pdf"))):
+        for nome in nomes:
+            protocolo.adicionar_peca(c, ids["uid"], pid, protocolo.ANEXO, nome, _pdf(nome), "pdf")
+    fora = protocolo.adicionar_peca(c, ids["uid"], p1, protocolo.ANEXO, "Tirado.pdf", _pdf("tirado"), "pdf")
+    protocolo.remover_peca(c, ids["uid"], p1, fora)
+    protocolo.adicionar_link(c, ids["uid"], p1, "Diário", "https://exemplo.sharepoint.com/diario-de-obra")
+    marcadas = [x["chave"] for x in protocolo.certidoes_oferecidas(c, protocolo._linha(c, p1), HOJE) if x["marcada"]]
+    protocolo.escolher_certidoes(c, ids["uid"], p1, marcadas[1:], HOJE)
+    junto = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [ids["sinfra_exec"], ids["sinfra_reaj"]])
+    assert [protocolo.detalhe(c, p)["situacao"] for p in (p1, p2)] == ["descartado"] * 2
+    d = notas_envio.detalhe_envio(c, junto, hoje=HOJE)
+    assert sorted(x["nome"] for x in d["extras"]) == ["Diario.pdf", "Fotos.pdf", "Justificativa.pdf"]
+    assert [x["nome"] for x in d["previa"]["links"]] == ["Diário"]
+    assert marcadas[0] not in d["certidoes"] and set(marcadas[1:]) <= set(d["certidoes"])
+    # os de antes guardam o que tinham
+    assert len(protocolo._pecas(c, p1)) == 2
+
+
+def test_outro_numero_nao_joga_fora_a_carta_que_o_colega_assinou(api):
+    """A pagina aberta de antes pede o no do oficio de novo: com a carta ja' assinada, o servidor recusa e diz de quem e';
+    descartar e' escolha da pessoa, e a linha do tempo guarda o PDF."""
+    cl, c, ids = api
+    corpo = {"contrato_id": ids["vg"], "medicao_ids": [ids["vg_exec"], ids["vg_reaj"]]}
+    pid = cl.post("/api/notas/envio/iniciar", json={**corpo, "numero_oficio": "254"}).json()["protocolo_id"]
+    rel, sha = arquivos.gravar_bytes("protocolos", _pdf("ASSINADA"), "pdf")
+    uid = c.execute("SELECT usuario_id FROM protocolos WHERE id=?", (pid,)).fetchone()[0]
+    with db.mutacao(c):
+        c.execute("UPDATE protocolos SET situacao='assinado', montado_arquivo=?, montado_sha256=?, assinado_arquivo=?, "
+                  "assinado_sha256=? WHERE id=?", (rel, sha, rel, sha, pid))
+        auditoria.registrar(c, uid, "protocolo.assinado", "protocolo", pid, None, {"sha256": sha})
+    nome = c.execute("SELECT nome FROM usuarios WHERE id=?", (uid,)).fetchone()[0]
+    r = cl.post("/api/notas/envio/iniciar", json={**corpo, "numero_oficio": "255"})
+    assert r.status_code == 409, r.text
+    d = r.json()["detail"]
+    assert d["codigo"] == "CARTA_PRONTA" and f"já tem a carta assinada, anexada por {nome} em " in d["mensagem"]
+    assert protocolo.detalhe(c, pid)["situacao"] == "assinado"
+    novo = cl.post("/api/notas/envio/iniciar", json={**corpo, "numero_oficio": "255", "descartar_carta": True})
+    assert novo.status_code == 200 and novo.json()["protocolo_id"] != pid
+    evento, = [e for e in medicoes.edicoes_valor(c, [ids["vg_exec"]])[ids["vg_exec"]] if "descartada" in e["texto"]]
+    assert evento["carta_descartada_id"] == pid and evento["texto"].endswith(f"descartada por {nome}")
+    assert cl.get(f"/api/protocolos/{pid}/assinado").status_code == 200
+
+
 def test_reajuste_sem_apostilamento_avisa_e_pede_justificativa_na_mtpar_e_na_prefeitura(svc):
     """Issue #278: o envio com nota de reajuste sem apostilamento que cubra a competencia mostra o aviso no ofício e
     pede justificativa (MT-PAR e Prefeitura, onde o ofício de reajuste é da Lotufo); a execução e a SINFRA, não."""

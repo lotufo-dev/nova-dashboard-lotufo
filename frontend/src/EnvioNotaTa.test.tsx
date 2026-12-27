@@ -1747,6 +1747,29 @@ describe("Envio da nota no kit", () => {
     expect(api.mock.calls.filter(c => c[0] === "/api/notas/envio/iniciar")).toHaveLength(0);
   });
 
+  it("outro nº de ofício com a carta do colega já assinada: a recusa diz de quem é, e descartar é um segundo clique", async () => {
+    const semEnvio: Envio = { ...PRONTO, familia: "mtpar", orgao: "MTPAR", protocolo_id: null };
+    const motivo = "O ofício CT-073/2026 já tem a carta assinada, anexada por engenharia em 20/12/2026. Continuar descarta essa carta";
+    const corpos: Record<string, unknown>[] = [];
+    responder(null, (caminho, opts) => {
+      if (caminho !== "/api/notas/envio/iniciar") return undefined;
+      const corpo = JSON.parse(String(opts!.body));
+      corpos.push(corpo);
+      return corpo.descartar_carta ? { protocolo_id: 8 } : new ApiErro(409, motivo, { codigo: "CARTA_PRONTA", mensagem: motivo });
+    });
+    const { recarregarEnvios } = montar({ envios: [semEnvio] });
+    fireEvent.change(await screen.findByRole("textbox", { name: /Nº do ofício/ }), { target: { value: "074" } });
+    fireEvent.click(screen.getByRole("button", { name: "Montar o e-mail" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(motivo);
+    expect(corpos).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Abrir esse envio" }));
+    await waitFor(() => expect(recarregarEnvios).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Montar o e-mail" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Descartar a carta" }));
+    await waitFor(() => expect(corpos.at(-1)).toMatchObject({ numero_oficio: "074", descartar_carta: true }));
+  });
+
   it("órgão que pede ofício: o nº do ofício antes do e-mail, sem começar sozinho", async () => {
     responder(det());
     const mtpar = { ...ENVIO, familia: "mtpar", orgao: "MT-PAR", protocolo_id: null };
