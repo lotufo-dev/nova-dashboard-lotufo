@@ -1,6 +1,7 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EVENTO_LEITURA_FEITA, EVENTO_RESPOSTAS_LIDAS, paragrafos, useLeituraDasRespostas } from "./respostasOrgao";
+import { FOLGA_MS } from "./velocidade";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn(async (): Promise<unknown> => ({ novas: [] })) }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
@@ -14,8 +15,10 @@ describe("Disparo da leitura das respostas do órgão (issue #644)", () => {
   beforeEach(() => { vi.useFakeTimers(); api.mockClear(); });
   afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-  it("quem envia: lê ao entrar e de novo a cada 5 minutos", async () => {
+  it("quem envia: lê ao entrar, depois da tela, e de novo a cada 5 minutos", async () => {
     render(<Tela ativo />);
+    expect(api).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(FOLGA_MS);
     expect(api.mock.calls).toEqual([["/api/correio/respostas/ler", { method: "POST" }]]);
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(api).toHaveBeenCalledTimes(2);
@@ -34,7 +37,7 @@ describe("Disparo da leitura das respostas do órgão (issue #644)", () => {
     window.addEventListener(EVENTO_RESPOSTAS_LIDAS, ouvir);
     api.mockResolvedValueOnce({ novas: [{ id: 1 }] }).mockRejectedValueOnce(new Error("fora do ar"));
     render(<Tela ativo />);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(FOLGA_MS);
     expect(ouvir).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(api).toHaveBeenCalledTimes(3);
@@ -47,7 +50,7 @@ describe("Disparo da leitura das respostas do órgão (issue #644)", () => {
     window.addEventListener(EVENTO_LEITURA_FEITA, ouvir);
     api.mockResolvedValueOnce({ novas: [] }).mockRejectedValueOnce(new Error("fora do ar")).mockResolvedValueOnce({ novas: [{ id: 1 }] });
     render(<Tela ativo />);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(FOLGA_MS);
     expect(ouvir).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(ouvir).toHaveBeenCalledTimes(1);

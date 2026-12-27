@@ -703,8 +703,9 @@
 /* ------------------------------------------------------------------ só para quem ouve a tela
    .k-so-leitor: o nome que não aparece mas é lido (cabeçalho "Ação" da coluna do ato). Ponha num elemento comum (span, div);
    posto direto numa <table>, a largura de 1 px não vale e a página ganha rolagem lateral a 390 px.
+   A letra é a da tela: o aviso do fim da carga mora no <body>, fora da .ta, e herdava a Archivo (90 KB baixados por um texto que ninguém vê).
    .k-so-leitor-estreito: visível a partir de 640 px, só para o leitor abaixo disso (o rótulo "Ordenar" no celular). */
-.k-so-leitor { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+.k-so-leitor { font-family: var(--ta-fonte); position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 @media (max-width: 639px) {
   .k-so-leitor-estreito { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 }
@@ -2208,7 +2209,7 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 .k-faixa-etapas[data-estado~="carregando"] .k-faixa-etapas__valor, .k-faixa-etapas[data-estado~="carregando"] .k-faixa-etapas__quantidade,
 .k-total[data-estado~="carregando"] .k-total__valor {
   width: fit-content; min-width: min(7em, 100%); color: transparent; background: var(--ta-cinza-100); border-radius: var(--ta-raio-pilula);
-  user-select: none; animation: k-pulsar var(--k-duracao-pulso) var(--k-curva-pulso) infinite; }
+  user-select: none; animation: k-pulsar var(--k-duracao-pulso) var(--k-curva-pulso) infinite, k-esqueleto-espera 0s linear var(--k-espera-esqueleto) both; }
 .k-numero[data-estado~="carregando"] .k-numero__valor *, .k-numeros[data-estado~="carregando"] .k-numero__valor *,
 .k-numero[data-estado~="carregando"] .k-numero__apoio *, .k-numeros[data-estado~="carregando"] .k-numero__apoio *,
 .k-total[data-estado~="carregando"] .k-total__valor * { visibility: hidden; }
@@ -3025,10 +3026,11 @@ dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(-
    --rotulo: linha de 12 px (barra de 10 em 16). --titulo: título de cartão ou de página (barra de 20). --numero: número grande
    solto (barra de 20). --selo: 24 px, canto 8. --botao: 44 px, canto 10. --icone: quadrado de 48, canto 12. --redondo: 40.
    data-estado~="parado": sem pulso (vitrine e fotos).
-   .k-esqueleto-espera: envolve o bloco em esqueleto para ele só aparecer se a leitura passar de 300 ms (regra da casca); antes
-     disso o espaço fica reservado e vazio. */
+   A espera: a barra só aparece se a leitura passar de 300 ms (regra da casca, --k-espera-esqueleto); antes disso o espaço fica
+     reservado e vazio, e a resposta rápida não pisca. A regra mora na própria barra, no gráfico e no número carregando.
+   .k-esqueleto-espera: a mesma espera no bloco inteiro, quando ele traz mais que barras (a caixa do cartão, o cabeçalho). */
 .k-esqueleto { display: block; width: 100%; height: 12px; margin: var(--k-espaco-1) 0; border-radius: var(--ta-raio-pilula); background: var(--ta-cinza-100);
-  animation: k-pulsar var(--k-duracao-pulso) var(--k-curva-pulso) infinite; }
+  animation: k-pulsar var(--k-duracao-pulso) var(--k-curva-pulso) infinite, k-esqueleto-espera 0s linear var(--k-espera-esqueleto) both; }
 .k-esqueleto--curto { width: 33%; }
 .k-esqueleto--medio { width: 60%; }
 .k-esqueleto--longo { width: 85%; }
@@ -3041,7 +3043,7 @@ dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(-
 .k-esqueleto--redondo { width: 40px; height: 40px; margin: 0; border-radius: var(--ta-raio-redondo); }
 .k-esqueleto[data-estado~="parado"] { animation: none; }
 .k-esqueleto-espera { animation: k-esqueleto-espera 0s linear var(--k-espera-esqueleto) both; }
-@keyframes k-esqueleto-espera { from { visibility: hidden; } to { visibility: visible; } }
+@keyframes k-esqueleto-espera { from { visibility: hidden; } }   /* sem o "to": a barra dentro do que está escondido continua escondida */
 
 /* .k-esqueleto-lista: itens de lista carregando (Esperando outros, linha do tempo, cartões da Saúde): o ícone redondo de 40 e
      duas barras por item (__item, __textos), com o fio entre os itens.
@@ -3053,7 +3055,7 @@ dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(-
 .k-esqueleto-lista__item:last-child { padding-bottom: 0; border-bottom: 0; }
 .k-esqueleto-lista__textos { flex: 1; min-width: 0; }
 .k-esqueleto-grafico { display: block; width: 100%; height: var(--k-grafico-altura); border-radius: var(--ta-raio-8); background: var(--ta-cinza-100);
-  animation: k-pulsar var(--k-duracao-pulso) var(--k-curva-pulso) infinite; }
+  animation: k-pulsar var(--k-duracao-pulso) var(--k-curva-pulso) infinite, k-esqueleto-espera 0s linear var(--k-espera-esqueleto) both; }
 .k-esqueleto-grafico--baixo { height: var(--k-grafico-altura-baixa); }
 .k-esqueleto-grafico[data-estado~="parado"] { animation: none; }
 

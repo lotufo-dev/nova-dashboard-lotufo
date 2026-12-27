@@ -7,6 +7,9 @@
    fundo branco na janela inteira; o girador do kit (.k-girador.k-girador--marca) aparece no centro depois de 1 s */
 .entrar-abrindo { position: fixed; inset: 0; z-index: var(--k-camada-aviso); display: grid; place-items: center; background: var(--ta-branco); }
 
+/* a abertura sem resposta do servidor (AbrirSemServidor): a falha do kit no centro da janela */
+.entrar-sem-servidor { min-height: 100vh; box-sizing: border-box; display: grid; place-items: center; padding: var(--k-espaco-4); }
+
 /* ------------------------------------------------------------ Caps Lock dentro da Senha, a' esquerda do olho
    o selo e' o do kit (.k-selo.k-selo--alerta.k-selo--pequeno); aqui so' o lugar dele dentro do .k-campo__controle, e a
    folga do texto para ele (vence o padding do campo com botao do kit) */

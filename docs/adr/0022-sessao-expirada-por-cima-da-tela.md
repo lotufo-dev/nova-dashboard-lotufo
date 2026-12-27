@@ -56,3 +56,6 @@ aos 5 s e a desistência aos 15 s.
   de `api.ts`.
 - Depois que a sessão volta, só o sino lê de novo na hora (`EVENTO_SESSAO_VOLTOU`); a leitura que falhou na página fica
   com a falha até a pessoa pedir de novo (`docs/backlog.md`).
+- Na abertura, só o 401 de `/api/auth/eu` leva à tela Entrar. Sem resposta, com erro do servidor ou passados 15 s, a tela
+  diz o motivo e tenta de novo sozinha a cada 5 s (`SemServidor.tsx`): pedir a senha a quem já está logado troca a sessão, e
+  a outra aba recusa o que ele estava salvando.

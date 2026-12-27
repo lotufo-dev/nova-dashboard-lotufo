@@ -4,7 +4,9 @@
 // A tela "abriu" quando os pedidos dela acabaram: a medida comeca na navegacao (na entrada pelo endereco, no inicio da
 // pagina, `performance.now() = 0`), conta os pedidos da API e o pedaco de JS da tela sob demanda (`pedidoComecou` /
 // `pedidoAcabou`, chamados por api.ts e sobDemanda.ts) e termina no primeiro quadro pintado depois do ultimo pedido,
-// quando nada novo comecou por SILENCIO_MS. Na entrada vai junto o maior conteudo pintado (LCP) do navegador.
+// quando nada novo comecou por SILENCIO_MS. Na entrada vai junto o maior conteudo pintado (LCP) do navegador. Os pedidos da
+// moldura nao sao da tela e ficam fora da conta (`semContar`): eles saem depois dela (`depoisDaTela`), e a leitura da caixa de
+// e-mail, que pode levar segundos, fazia uma tela pronta em 0,1 s constar como lenta.
 //
 // A lista que abre com a resposta de antes (memoria.ts) ja' serve enquanto o servidor confere: a conferencia (`conferir`) nao
 // segura o `abrir_ms`, so' o `dados_ms`, que continua indo ate' a ultima resposta. Uma linha do log com `dados` maior que o
@@ -42,11 +44,39 @@ export function conferir<T>(ler: () => T): T {
   try { return ler(); } finally { conferindo = false; }
 }
 
+let deFundo = false;
+
 /** Conta a promessa como um pedido da tela enquanto ela nao termina. */
 export function contarPedido<T>(p: Promise<T>): Promise<T> {
+  if (deFundo) return p;
   const confere = conferindo;
   pedidoComecou(confere);
   return p.finally(() => pedidoAcabou(confere));
+}
+
+/** O pedido que `pedir` faz e' da moldura (sino, conta de e-mail, janela do dia, respostas), nao da tela: fica fora da conta. */
+export function semContar<T>(pedir: () => T): T {
+  deFundo = true;
+  try { return pedir(); } finally { deFundo = false; }
+}
+
+export const FOLGA_MS = 100;
+export const TETO_DA_MOLDURA_MS = 6_000;
+
+/** Roda `f` quando os dados da tela chegaram (FOLGA_MS sem pedido dela no ar) ou, se ela demorar, passado o `teto` (null: espera quanto
+ *  for). O navegador abre seis ligacoes por vez, e a moldura disputava com o que a pessoa esta' esperando. Devolve o cancelamento. */
+export function depoisDaTela(f: () => void, teto: number | null = TETO_DA_MOLDURA_MS): () => void {
+  let folga: ReturnType<typeof setTimeout> | undefined;
+  const desistir = () => { clearTimeout(folga); clearTimeout(limite); ouvintes.delete(olhar); };
+  const sair = () => { desistir(); f(); };
+  function olhar() {
+    clearTimeout(folga);
+    if (pendentes === 0) folga = setTimeout(sair, FOLGA_MS);
+  }
+  const limite = teto === null ? undefined : setTimeout(sair, teto);
+  ouvintes.add(olhar);
+  olhar();
+  return desistir;
 }
 
 /** O nome da tela no log: a tela e a aba, pagina ou vista; nunca o id da obra nem a chave do contratante. */

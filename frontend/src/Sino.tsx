@@ -7,6 +7,7 @@ import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
 import { cliqueSimples, hrefDe, type AbaAdmin, type Ir, type Rota } from "./rota";
 import { diaHora, diaLocal } from "./tempo";
 import { useUmaPorVez } from "./umaPorVez";
+import { depoisDaTela, semContar } from "./velocidade";
 
 // O SINO do topo (moldura do kit, decisoes do dono de 03/12/2026, docs/identidade-ta.md, secao "Moldura"): o que falhou
 // ou chegou e pede olhar, cada item com o link para onde se resolve. O servidor junta os itens com o recorte do perfil e
@@ -98,7 +99,7 @@ export default function Sino({ ir }: { ir: Ir }) {
     const meu = ++pedido.current;
     const vale = () => vivo.current && meu === pedido.current;
     setLendo(true);
-    api<{ itens: ItemSino[] }>("/api/sino")
+    semContar(() => api<{ itens: ItemSino[] }>("/api/sino"))
       .then(r => {
         if (!vale()) return;
         setFalhou(false);
@@ -110,7 +111,7 @@ export default function Sino({ ir }: { ir: Ir }) {
   }, []);
 
   useEffect(() => {
-    ler();
+    const desistir = depoisDaTela(ler);
     const id = window.setInterval(ler, INTERVALO_MS);
     window.addEventListener(EVENTO_LEITURA_FEITA, ler);
     // o 401 da leitura abre a janela "Sessao expirada" (api.ts); quando a sessao volta, o sino le de novo na hora
@@ -120,6 +121,7 @@ export default function Sino({ ir }: { ir: Ir }) {
     const abrir = () => { ler(); setAberto(true); };
     window.addEventListener(EVENTO_ABRIR_SINO, abrir);
     return () => {
+      desistir();
       window.clearInterval(id);
       window.removeEventListener(EVENTO_LEITURA_FEITA, ler);
       window.removeEventListener(EVENTO_SESSAO_VOLTOU, ler);
@@ -189,12 +191,16 @@ export default function Sino({ ir }: { ir: Ir }) {
     setVistos(new Set(ids));
   }, [aberto, itens, falhou, vistos]);
   const temFalha = lista_.some(i => i.tipo === "falha");
-  const rotulo = falhou ? "Notificações, não foi possível ler" : n ? `Notificações, ${n} ${n === 1 ? "item" : "itens"}` : "Sem notificações";
+  // antes da primeira leitura, so' o nome: "Sem notificações" afirmaria o que ainda nao se sabe
+  const rotulo = falhou ? "Notificações, não foi possível ler" : itens === null ? "Notificações"
+    : n ? `Notificações, ${n} ${n === 1 ? "item" : "itens"}` : "Sem notificações";
 
   return (
     <div className="k-sino" ref={caixa}>
       <button ref={botao} type="button" className="k-botao k-botao--contorno k-botao--icone k-topo__botao k-topo__botao--sino"
-        aria-haspopup="dialog" aria-expanded={aberto} aria-controls="painel-sino" aria-label={rotulo} onClick={() => setAberto(a => !a)}>
+        aria-haspopup="dialog" aria-expanded={aberto} aria-controls="painel-sino" aria-label={rotulo}
+        // quem abre antes da primeira leitura nao espera a tela terminar
+        onClick={() => { if (!aberto && itens === null && !falhou) ler(); setAberto(a => !a); }}>
         <IconeKit nome="sino" />
         {pulsa && <span className="k-sino__pulso" aria-hidden="true" data-testid="sino-pulso" />}
         <span className={`k-sino__numero ${temFalha ? "k-sino__numero--ruim" : "k-sino__numero--info"}`} aria-hidden="true" hidden={n === 0}>
