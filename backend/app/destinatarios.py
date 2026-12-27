@@ -65,6 +65,34 @@ def sem_quem_saiu(conn, contrato_id: int, *listas: list[str], menos=()) -> list[
     return [[x for x in lista if x.strip().lower() not in fora] for lista in listas]
 
 
+def sem_os_devolvidos(conn, contrato_id: int, *listas: list[str]) -> list[list[str]]:
+    """As listas de e-mail sem o endereco que ja' devolveu a planilha/carta nesta obra, que o cadastro pode continuar
+    sugerindo. No lugar dele entra o que a pessoa pos no reenvio, menos o fiscal, que cada etapa sugere por si."""
+    no_lugar = {}
+    for r in conn.execute("SELECT d.destinatario, d.envio_id, p.medicao_id FROM medicao_planilha_devolucoes d "
+                          "JOIN medicao_planilhas p ON p.id=d.planilha_id JOIN medicoes m ON m.id=p.medicao_id "
+                          "WHERE m.contrato_id=? ORDER BY d.envio_id", (contrato_id,)).fetchall():
+        reenvio = conn.execute("SELECT v.para FROM medicao_planilha_envios e JOIN envios v ON v.id=e.envio_id "
+                               "WHERE e.medicao_id=? AND v.id>? ORDER BY v.id LIMIT 1", (r["medicao_id"], r["envio_id"])).fetchone()
+        no_lugar[r["destinatario"]] = _lista(reenvio["para"]) if reenvio else []
+    if not no_lugar:
+        return list(listas)
+    fora, ja, saida = set(no_lugar) | _fiscais(conn, contrato_id), {x.strip().lower() for lista in listas for x in lista}, []
+    for lista in listas:
+        nova = []
+        for x in lista:
+            chave = x.strip().lower()
+            if chave not in no_lugar:
+                nova.append(x)
+                continue
+            for y in no_lugar[chave]:
+                if y.strip().lower() not in fora | ja:
+                    nova.append(y)
+                    ja.add(y.strip().lower())
+        saida.append(nova)
+    return saida
+
+
 def sem_ser_fiscal(conn, c: dict) -> list[str]:
     """Os enderecos que o cadastro sugere por outro motivo que nao o fiscal: os do orgao (protocolo e copias) e os extras
     da obra."""

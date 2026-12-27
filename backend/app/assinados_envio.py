@@ -13,7 +13,7 @@ sha256 de cada anexo, e o envio recusa se o que chegou nao for o que a pessoa co
 import datetime
 import hashlib
 
-from app import (arquivos, auditoria, capa_smo, carta, correio, db, envio_reserva, leitura_pdf, leitura_smo, medicoes,
+from app import (arquivos, auditoria, capa_smo, carta, correio, db, destinatarios, envio_reserva, leitura_pdf, leitura_smo, medicoes,
                  pleitos, tempo)
 from app.planilha_envio import AnexosMudaram, _conferir_anexos, _contexto, _medicao
 
@@ -306,6 +306,7 @@ def previa(conn, medicao_id: int, docs: dict, remetente: str | None = None,
     m, c, regras, p = conferir(conn, medicao_id, docs)
     anexos = _anexos(docs)
     para, copia = pleitos._destinatarios(conn, regras, c, hoje)     # os mesmos do envio da planilha/carta
+    para, copia = destinatarios.sem_os_devolvidos(conn, c["id"], para, copia)
     if remetente:
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]

@@ -8,8 +8,9 @@ import zipfile
 
 import pytest
 
-from app import (cadastro_aplicar, contratos, correio, db, envio_reserva, graph, medicao_planilhas, planilha_envio,
+from app import (arquivos, cadastro_aplicar, contratos, correio, db, envio_reserva, graph, medicao_planilhas, planilha_envio,
                  protocolo, tempo)
+from tests.conftest import _pdf_com_texto
 from tests.test_api_medicoes import XLSX, _arquivos_planilha
 from tests.test_envio_reserva import (CEDO_PARA_REGISTRAR, CorreioFalso, concluir_o_registro, encerrar_o_envio,
                                       marca_final_falha, passar_minutos)
@@ -1504,6 +1505,45 @@ def test_entrega_recusada_reabre_para_corrigir_e_reenviar_uma_unica_vez(api, tmp
     assert anterior["envio_id"] == eid and anterior["nao_entregue"] and atual["envio_id"] != eid
     assert "corrigir_reenviar" not in cl.get("/api/medicoes/lista").text
     assert _linha("SELECT COUNT(*) AS n FROM envios")["n"] == 2
+
+
+def test_endereco_que_devolveu_nao_volta_nos_outros_emails_da_obra(api, tmp_path):
+    """O cadastro segue com o endereco que nao existe: o complemento, os documentos assinados e a nota sugerem o que a
+    pessoa pos no reenvio, no lugar dele."""
+    from tests.test_api_assinados_envio import _previa as _previa_assinados
+    from tests.test_api_medicoes import _registrar_boletim
+    velho, novo = "protocolo@orgao-a.exemplo.com.br", "protocolo.novo@orgao-a.exemplo.com.br"
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    fiscal = [x for x in pv["para"] if x != velho]
+    assert velho in pv["para"] and fiscal
+    url = f"/api/medicoes/{mid}/envio-planilha"
+    eid = cl.post(url, json=_corpo(pv, para=[velho], copia=[])).json()["envio_id"]
+    conv = _linha("SELECT conversa_id, enviado_em FROM envios WHERE id=?", eid)
+    _resposta_simulada(tmp_path, conv["conversa_id"], de="postmaster@orgao-a.exemplo.com.br", assunto="Não entregue",
+                       recebida_em=conv["enviado_em"] + "Z", texto=f"550 5.1.1 {velho}")
+    assert cl.post("/api/correio/respostas/ler").status_code == 200
+    pv = cl.post(url + "/previa", json={"numero_oficio": "337"}).json()
+    assert velho not in pv["para"]                  # ainda sem o endereco certo, so' sai o errado
+    assert cl.post(url, json=_corpo(pv, para=[novo, *fiscal])).status_code == 200
+
+    assert _peca(cl, mid, tipo="fotos").status_code == 200
+    complemento = cl.post(url + "/complemento/previa").json()
+    assert novo in complemento["para"] and velho not in complemento["para"] + complemento["copia"]
+    assert _registrar_boletim(cl, mid, data=tempo.hoje_local().isoformat()).status_code == 201
+    assinados = _previa_assinados(cl, mid).json()
+    assert novo in assinados["para"] and velho not in assinados["para"] + assinados["copia"]
+
+    c = db.get_conn()                               # a medicao anda ate' a nota emitida, sem nota enviada antes na obra
+    rel, sha = arquivos.gravar_bytes("notas", _pdf_com_texto("NFS-e 77"), "pdf")
+    c.execute("UPDATE orgaos SET regras=json_set(regras, '$.protocolo_assinados_para', json(?)) WHERE chave='sinfra'",
+              (json.dumps([velho]),))               # a nota vai so' ao protocolo: o fiscal do reenvio nao entra com o novo
+    c.execute("UPDATE medicoes SET estado='nota_emitida', nota_emitida_em='2026-08-20' WHERE id=?", (mid,))
+    c.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, item_id, arquivo, sha256, tamanho) "
+              "VALUES (?,'operacao','nfs','NFS 77.pdf','77',?,?,?,9)", (mid, sha, rel, sha))
+    c.commit(); c.close()
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": cid, "medicao_ids": [mid]}).json()["protocolo_id"]
+    assert cl.get(f"/api/notas/envio/{pid}").json()["previa"]["para"] == [novo]
 
 
 @pytest.mark.parametrize("caso", [

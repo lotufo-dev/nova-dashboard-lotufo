@@ -772,6 +772,7 @@ def previa_complemento(conn, medicao_id: int, remetente: str | None = None, hoje
               for k, padrao in (("assunto", ASSUNTO_COMPLEMENTO), ("corpo", CORPO_COMPLEMENTO))}
     para, copia = destinatarios.com_o_ultimo(conn, pleitos._destinatarios(conn, regras, c, hoje),
                                              destinatarios.da_planilha(conn, c["id"]), c["id"], hoje)
+    para, copia = destinatarios.sem_os_devolvidos(conn, c["id"], para, copia)
     if remetente:
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
@@ -920,11 +921,7 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
     para, copia = destinatarios.com_o_ultimo(conn, pleitos._destinatarios(conn, regras, c, hoje),
                                              destinatarios.da_planilha(conn, c["id"]), c["id"], hoje)
     # O cadastro pode continuar sugerindo o endereco recusado na proxima medicao.
-    recusados = {r[0] for r in conn.execute(
-        "SELECT d.destinatario FROM medicao_planilha_devolucoes d JOIN medicao_planilhas p ON p.id=d.planilha_id "
-        "JOIN medicoes m ON m.id=p.medicao_id WHERE m.contrato_id=?", (c["id"],))}
-    para = [x for x in para if x.strip().lower() not in recusados]
-    copia = [x for x in copia if x.strip().lower() not in recusados]
+    para, copia = destinatarios.sem_os_devolvidos(conn, c["id"], para, copia)
     if remetente:       # o e-mail de login e a conta do Outlook (podem ser diferentes), como no protocolo
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]

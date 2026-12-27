@@ -2063,6 +2063,7 @@ def previa_envio(conn, protocolo_ids: list[int], remetente: str | None = None,
     para, copia = destinatarios.com_o_ultimo(conn, _destinatarios(conn, regras, e, c, hoje),
                                              destinatarios.do_protocolo(conn, ps[0]["contrato_id"], ps[0]["etapa"]),
                                              ps[0]["contrato_id"], hoje)
+    para, copia = destinatarios.sem_os_devolvidos(conn, ps[0]["contrato_id"], para, copia)
     if remetente:       # o e-mail de login e a conta do Outlook (podem ser diferentes: o dono)
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
