@@ -3421,7 +3421,7 @@ def test_termo_acertado_em_partes_a_recusa_ensina_uma_correcao_para_cada_parte(c
     feito = [termo, *(partes[k] for k in separados)]
     cadastro_aplicar.aplicar(conn, 1, _inst(feito))
     no_valor = "ta-1-valor" if "valor" in separados else "ta-1"
-    ensina = (rf"uma correção para cada parte, .*data certa: o valor \(corrige: {no_valor}\); o fim da execução e o fim da "
+    ensina = (rf"uma correção para cada parte, .*deste termo: o valor \(corrige: {no_valor}\); o fim da execução e o fim da "
               r"vigência \(corrige: ta-1-prazo\)")
     with pytest.raises(ValueError, match=ensina):                   # a data trocada no proprio termo
         cadastro_aplicar.aplicar(conn, 1, _inst([{**termo, "data": "2026-07-08"}, *feito[1:]]))
@@ -3446,3 +3446,17 @@ def test_termo_com_um_acerto_so_a_recusa_aponta_a_correcao_que_alcanca_tudo(conn
         cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, prazo, {**inteiro, "corrige": "ta-1"}]))
     cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, prazo, {**inteiro, "corrige": "ta-1-prazo"}]))
     assert "assinado em 08/07/2026" in _carta(conn)[0]
+
+
+def test_termo_que_retifica_outro_acertado_em_separado_nao_e_mandado_lancar_em_partes(conn):
+    """Lancado em partes, o termo novo sairia duas vezes na carta: so' o mesmo termo, de novo, vai em partes."""
+    valor = {**VALOR_1, "data": MISTO_1["data"]}
+    ap = {**AP_PRAZO, "chave": "ap-1", "corrige": "ta-1", "numero": "019/2024/02/01", "data": "2026-08-10",
+          "nova_execucao_fim": "2027-05-30", "nova_vigencia_fim": None}
+    cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, valor, ap]))
+    ta2 = {**MISTO_1, "chave": "ta-2", "numero": "019/2024/01/02", "data": "2026-09-10", "nova_execucao_fim": "2027-08-30",
+           "nova_vigencia_fim": "2027-11-28"}
+    for alvo in ("ta-1", "ta-1-valor", "ap-1"):
+        with pytest.raises(ValueError) as recusa:
+            cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, valor, ap, {**ta2, "corrige": alvo}]))
+        assert "cada parte" not in str(recusa.value) and "(corrige: " in str(recusa.value)

@@ -288,36 +288,50 @@ def _valor_de_outro_termo(linhas: list[dict], outro: int, relancado: int, campo:
 
 
 def correcoes_por_parte(linhas: list[dict], x: dict) -> str | None:
-    """O que registrar no lugar da correcao `x`, ainda nao gravada, quando ela traz campos que hoje valem em lancamentos
-    diferentes do mesmo termo e nenhum `corrige` so' os alcanca: uma correcao para cada parte. None quando uma so'
-    resolve. `linhas`: as outras."""
-    alvo = next((i for i, a in enumerate(linhas) if a["chave_cadastro"] and a["chave_cadastro"] == x["corrige_chave"]), None)
-    if alvo is None:
+    """O que registrar no lugar da correcao `x`, ainda nao gravada, que lanca de novo um termo ja' acertado em separado (o
+    valor num lancamento, o prazo em outro): nenhum `corrige` so' alcanca os dois, e cada parte aponta o lancamento que
+    hoje a diz. None quando uma correcao so' resolve, quando nem em partes ela entraria, e no termo que retifica outro (em
+    partes ele sairia duas vezes na carta). `linhas`: as outras."""
+    n, x = len(linhas), {**x, "chave_cadastro": None}
+    acima = _acima([*linhas, x])
+    juntos = [k for k in _relancados([*linhas, x], acima)[n] if k != n]         # do lancamento mais novo ao mais antigo
+    if not juntos:
         return None
     sai, _ = resolver(linhas)
-    juntos = _relancados(linhas, _acima(linhas))[alvo]
-    onde: dict[str, list[str]] = {}         # quem vale hoje -> o que ele diz e a correcao repete
-    for campo in CAMPOS:
-        vale = next((linhas[k]["chave_cadastro"] for k in juntos
-                     if traz(linhas[k], campo) and campo not in sai[k] and not linhas[k]["cancelado_em"]), None)
-        if vale and traz(x, campo):
-            onde.setdefault(vale, []).append(CAMPOS[campo])
+    onde: dict[str, list[str]] = {}
+    for campo in (c for c in CAMPOS if traz(x, c)):
+        trazem = [k for k in juntos if traz(linhas[k], campo) and not linhas[k]["cancelado_em"]]
+        valem = [k for k in trazem if campo not in sai[k]]
+        if campo == VALOR and trazem and not valem:         # outro termo ja' o mudou: `recusa` manda tirar o valor
+            return None
+        k = next(iter(valem or trazem), acima[n][0])        # a data que outro termo mudou e' a dele: repeti-la nao a troca
+        onde.setdefault(linhas[k]["chave_cadastro"], []).append(campo)
 
-    def alcanca(chave: str) -> bool:
-        _, conflitos = resolver([*linhas, {**x, "corrige_chave": chave}])
-        return not any(len(linhas) in (c["novo"], c["outro"]) for c in conflitos)
-    if len(onde) < 2 or any(alcanca(chave) for chave in onde):
+    def entram(novas: list[dict]) -> bool:
+        _, conflitos = resolver([*linhas, *novas])
+        return all(max(c["novo"], c["outro"]) < n for c in conflitos)
+
+    def parte(chave: str, campos: list[str]) -> dict:
+        return {**x, "corrige_chave": chave, "tipo": "prazo" if VALOR not in campos else "valor" if campos == [VALOR] else "misto",
+                **{c: 0 if c == VALOR else None for c in CAMPOS if c not in campos}}
+    if (len(onde) < 2 or any(entram([{**x, "corrige_chave": chave}]) for chave in onde)
+            or not entram([parte(chave, campos) for chave, campos in onde.items()])):
         return None
-    return ("uma correção para cada parte, todas com o mesmo número e a data certa: "
-            + "; ".join(f"{' e '.join(campos)} (corrige: {chave})" for chave, campos in onde.items()))
+    return ("uma correção para cada parte, todas com o número e a data certa deste termo: "
+            + "; ".join(f"{' e '.join(CAMPOS[c] for c in campos)} (corrige: {chave})" for chave, campos in onde.items()))
 
 
 def data_por_parte(linhas: list[dict], chave: str) -> str | None:
     """`correcoes_por_parte` para quem quer mudar a data de assinatura do termo `chave`, o que pede repetir tudo o que ele
-    traz."""
-    termo = next(a for a in linhas if a["chave_cadastro"] == chave)
-    return correcoes_por_parte(linhas, {**termo, "chave_cadastro": None, "corrige_chave": chave, "tipo": "misto",
-                                        VALOR: 1, "nova_execucao_fim": "repetida", "nova_vigencia_fim": "repetida"})
+    traz (menos o valor anulado)."""
+    i = next((k for k, a in enumerate(linhas) if a["chave_cadastro"] == chave), None)
+    if i is None:
+        return None
+    sai, _ = resolver(linhas)
+    juntos = _relancados(linhas, _acima(linhas))[i]
+    tudo = {c: ("repetida" if any(linhas[k][c] for k in juntos) else None) for c in CAMPOS if c != VALOR}
+    tudo[VALOR] = int(any(linhas[k][VALOR] and VALOR not in sai[k] for k in juntos))
+    return correcoes_por_parte(linhas, {**linhas[i], "corrige_chave": chave, "tipo": "misto", **tudo})
 
 
 def _sem(linhas: list[dict], i: int) -> list[dict]:
