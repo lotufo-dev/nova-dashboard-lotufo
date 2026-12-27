@@ -375,20 +375,29 @@ def test_o_valor_exato_ocupa_a_vaga_antes_de_a_cidade_decidir_por_outra():
     assert [e["nota_id"] for e in notas._casar_saidas(saidas, [{**nota, "valor_centavos": 1, "valor_pdf_centavos": 1}])] == [5, None]
 
 
-def test_numeros_trocados_entre_as_duas_notas_da_medicao_se_acertam_anexando_de_novo(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
+@pytest.mark.parametrize("digitadas", [False, True], ids=["lidas", "digitadas"])
+def test_numeros_trocados_entre_as_duas_notas_da_medicao_se_acertam_anexando_de_novo(conn, tmp_path, espelho_consorcio, _texto, digitadas):  # noqa: F811
+    """Anexado o PDF de cada uma, nada sobra: nem o aviso, nem a conferencia que a vizinha tinha quando so' um deles havia
+    entrado (a vaga do espelho e' da nota cujo PDF diz aquele valor)."""
     mid = espelho_consorcio
     saidas = _saidas_da_empresa(conn, mid)
-    for s, n in zip(saidas, (3106, 3107)):
-        _anexar_da_saida(conn, mid, _texto, s, n)
+
+    def anexar_as_duas():
+        for s, n in zip(saidas, (3106, 3107)):
+            if digitadas:
+                _digitar(conn, _soltar_escaneada(conn, mid, _texto, n), n, s["valor"])
+            else:
+                _anexar_da_saida(conn, mid, _texto, s, n)
+    anexar_as_duas()
     _rodada(conn, tmp_path, _duas(conn, mid, 3107, 3106), [])
     _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
     fim = ": anexe de novo o PDF de cada uma na medição dela"
     assert sorted(_avisos(conn, mid)) == [f"nota 3106 do RM está com o PDF da nota 3107{fim}", f"nota 3107 do RM está com o PDF da nota 3106{fim}"]
     assert notas.pede_o_pdf_de_novo(conn, mid)
-    for s, n in zip(saidas, (3106, 3107)):
-        _anexar_da_saida(conn, mid, _texto, s, n)
+    anexar_as_duas()
     assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
     assert _avisos(conn, mid) == [] and notas.a_validar(conn, mid) == []
+    assert _avisos(conn, mid, "nota_divergente") == [] and notas.divergencias_da_medicao(conn, mid) == []
 
 
 def _anexar_e_protocolar_as_duas(conn, tmp_path, mid, _texto, valor_da_outra):

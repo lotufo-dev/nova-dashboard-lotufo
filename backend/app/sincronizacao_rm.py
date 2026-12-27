@@ -497,12 +497,15 @@ def desalocar(conn, usuario_id, medicao_id: int, alocacao_id: int, motivo: str) 
         _reler_notas(conn, usuario_id, medicao_id)
 
 
-def _reler_notas(conn, usuario_id, medicao_id: int) -> None:
+def _reler_notas(conn, usuario_id, medicao_id: int, menos: int | None = None) -> None:
     """Uma nota entrou ou saiu da medicao, e a vaga do espelho que cada uma das outras ocupa pode ter mudado: grava a
     conferencia de agora das que ficaram (e' dela que sai o aviso `nota_divergente`) e fecha o passo Notas, se nada falta.
-    A da nota cujo PDF esta' noutra medicao (partilhada) e' a de la' (`notas._alocadas`) e nao se toca."""
+    A da nota cujo PDF esta' noutra medicao (partilhada) e' a de la' (`notas._alocadas`) e nao se toca, nem a de `menos`, a
+    nota do PDF que acabou de entrar, ja' conferida pela leitura dele."""
     from app import notas    # import local: notas importa este modulo
     for nota_id, difs in notas.conferencias_atuais(conn, medicao_id).items():
+        if nota_id == menos:
+            continue
         conn.execute("UPDATE notas_fiscais SET conferencia=? WHERE id=? AND documento_id IN "
                      "(SELECT id FROM medicao_documentos WHERE medicao_id=?)", (json.dumps(difs), nota_id, medicao_id))
     notas.fechar_se_completa(conn, usuario_id, medicao_id)

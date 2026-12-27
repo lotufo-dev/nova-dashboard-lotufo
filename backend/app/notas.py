@@ -960,6 +960,8 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
             # o PDF anexado de novo entrou no lancamento do RM: a linha dele que esperava o RM sai agora, e nao na rodada
             if sincronizacao_rm.juntar_pdf_ao_lancamento(conn, usuario["id"], medicao_id):
                 difs = conferencias_atuais(conn, medicao_id).get(nota_id, difs)
+            else:       # o PDF que entrou pode ter mudado a vaga das outras notas da medicao
+                sincronizacao_rm._reler_notas(conn, usuario["id"], medicao_id, menos=nota_id)
         estado = medicoes.detalhe(conn, medicao_id)["estado"]
     # Obra de consorcio com FRC pela dashboard: a ultima nota esperada que chega gera a FRC sozinha; com nota esperando o
     # "Validar" (#996), quem gera e' o `validar`
@@ -1198,6 +1200,8 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
         difs = _vincular(conn, usuario, m, nota_id, lida)
         if sincronizacao_rm.juntar_pdf_ao_lancamento(conn, usuario["id"], medicao_id):      # como em `anexar_pdf`
             difs = conferencias_atuais(conn, medicao_id).get(nota_id, difs)
+        else:
+            sincronizacao_rm._reler_notas(conn, usuario["id"], medicao_id, menos=nota_id)
     return {"nota_id": nota_id, "conferencia": difs, "faltam": faltam(conn, medicao_id),
             "estado": medicoes.detalhe(conn, medicao_id)["estado"], "medicao_id": medicao_id}
 
