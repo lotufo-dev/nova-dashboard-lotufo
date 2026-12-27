@@ -53,7 +53,7 @@ describe("tela sob demanda com o servidor fora", () => {
 
 describe("a aba aberta durante uma atualização, com a tela antiga guardada pelo navegador", () => {
   beforeEach(() => { sessionStorage.clear(); esquecerUso(); });
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.head.innerHTML = ""; esquecerUso(); });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.head.innerHTML = ""; esquecerUso(); });
   const abrir = async (versao: "mesma" | "outra" | null, antes = () => {}) => {
     const recarregar = vi.fn();
     let responder = (_v: typeof versao) => {};
@@ -75,6 +75,20 @@ describe("a aba aberta durante uma atualização, com a tela antiga guardada pel
     esquecerUso();
     const Sujo = () => { useRascunho(true); return null; };
     expect(await abrir("outra", () => { render(createElement(Sujo)); })).not.toHaveBeenCalled();
+  });
+
+  it("só confere quando algum arquivo da tela saiu do que o navegador guardou: a conferência tira a vez de uma leitura da tela", async () => {
+    const conferiu = async (...arquivos: [nome: string, transferSize: number, startTime?: number][]) => {
+      vi.spyOn(performance, "getEntriesByType").mockReturnValue(arquivos.map(([nome, transferSize, startTime = performance.now() + 1_000]) =>
+        ({ name: `http://localhost${nome}`, transferSize, startTime }) as unknown as PerformanceEntry));
+      const versao = vi.fn(async () => "mesma" as const);
+      await carregarComRecarga(() => Promise.resolve("a tela"), vi.fn(), versao);
+      return versao.mock.calls.length === 1;
+    };
+    expect(await conferiu(["/assets/MedicaoPagina-Um.js", 9_000], ["/assets/comum-Um.js", 300])).toBe(false);      // o de antes daria 404
+    expect(await conferiu(["/assets/MedicaoPagina-Um.js", 9_000], ["/assets/comum-Um.js", 0])).toBe(true);
+    expect(await conferiu()).toBe(true);                                                          // sem saber de onde veio, confere
+    expect(await conferiu(["/assets/index-Um.js", 9_000, 0], ["/api/avisos", 500])).toBe(true);   // nem o de antes do clique nem a leitura contam
   });
 
   it("a versão no ar sai da página inicial: o arquivo da entrada leva o hash da versão no nome", async () => {

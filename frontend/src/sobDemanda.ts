@@ -3,7 +3,7 @@
 // existe mais (404), e a tela quebraria. Nesse caso a pagina recarrega uma vez, e o index novo aponta para os arquivos da
 // versao no ar. A marca na sessao impede o laco: se o pedaco falhar de novo depois do recarregamento, o erro segue para o
 // ErrorBoundary. Com o servidor fora ou a rede caida nao se recarrega: a falha fica no lugar da pagina (LimiteDaTela.tsx). A tela antiga que o navegador ja' tinha guardado (`guardarNaFolga`) nao da' 404: por
-// isso a primeira abertura de cada tela tambem confere a versao no ar.
+// isso a primeira abertura da tela que saiu do que ele guardou tambem confere a versao no ar.
 
 import { lazy, type ComponentType } from "react";
 import { pode } from "./permissoes";
@@ -74,11 +74,20 @@ export class TelaSemConexao extends Error {
   constructor() { super("Sem conexão com o servidor."); }
 }
 
+/** Os arquivos da tela pedidos desde `t` vieram todos do servidor? Entao a versao e' a do ar: o arquivo de antes daria 404. O que saiu do
+ *  que o navegador guardou tem `transferSize` 0; sem nenhum arquivo na lista nao da' para saber, e a resposta e' nao. */
+function vieramDoServidor(t: number): boolean {
+  const arquivos = (performance.getEntriesByType("resource") as PerformanceResourceTiming[]).filter(e => e.startTime >= t && e.name.includes("/assets/"));
+  return arquivos.length > 0 && arquivos.every(e => e.transferSize > 0);
+}
+
 export function carregarComRecarga<T>(carregar: Pedaco<T>, recarregar: () => void = () => window.location.reload(), versao = versaoNoAr): Promise<T> {
   // #1044: o pedaco da tela conta para o tempo de abertura dela (velocidade.ts)
+  const inicio = performance.now();
   return contarPedido(baixarPedaco(carregar)).then(modulo => {
-    // a tela nao espera a conferencia; se a pessoa ja' comecou a usa-la, a proxima tela confere de novo
-    void versao().then(v => { if (v === "outra" && !telaEmUso() && !haRascunho()) recarregar(); });
+    // so' o arquivo que saiu do que o navegador guardou pode ser de antes; a conferencia ocupa uma das seis ligacoes, bem quando a tela
+    // le. Se a pessoa ja' comecou a usar a tela, a recarga fica para uma proxima
+    if (!vieramDoServidor(inicio)) void versao().then(v => { if (v === "outra" && !telaEmUso() && !haRascunho()) recarregar(); });
     return modulo;
   }, async erro => {
     // recarregar sem servidor trocaria a dashboard inteira pela pagina de erro do navegador
