@@ -981,18 +981,20 @@ def a_validar(conn, medicao_id: int) -> list[dict]:
     return out
 
 
-def a_validar_desde(conn) -> dict[int, str]:
+def a_validar_desde(conn, contrato_id: int | None = None) -> dict[int, str]:
     """As medicoes com o espelho enviado ou a nota emitida em que alguma nota espera o "Validar" (`a_validar`), cada uma
     com o carimbo do PDF que chegou primeiro entre as que esperam: desde quando a vez e' da Lotufo. Com o espelho so'
     gerado, a vez ja' e' dela, no passo Espelhos. O "Validar" e' de todas as que esperam: se uma difere do espelho
     e outra foi pedida ao faturamento, a vez e' de quem emite a nota, e so' a que chegar depois disso conta. O pedido e' o
     espelho mandado de novo (grupos 2 e 3) ou, no grupo 3, que nao se valida, tambem a resposta pelo Outlook na conversa
-    dele: a de imposto diferente se valida com a confirmacao, e a mensagem pode ser so' um agradecimento."""
+    dele: a de imposto diferente se valida com a confirmacao, e a mensagem pode ser so' um agradecimento.
+    Com `contrato_id`, so' as da obra."""
     out = {}
     for mid, estado in conn.execute(
             "SELECT DISTINCT a.medicao_id, m.estado FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id "
             "JOIN medicoes m ON m.id=a.medicao_id WHERE m.estado IN ('espelho_enviado','nota_emitida') "
-            "AND a.desfeita_em IS NULL AND n.documento_id IS NOT NULL").fetchall():
+            "AND a.desfeita_em IS NULL AND n.documento_id IS NOT NULL AND (? IS NULL OR m.contrato_id=?)",
+            (contrato_id, contrato_id)).fetchall():
         esperam = a_validar(conn, mid)
         if esperam:     # a cancelada pela impressao, com a nova ja' aqui, so' trava ate' o RM: quem traz a vez de volta e' a nova
             canceladas = {n["id"] for n in canceladas_ligadas(conn, mid)}

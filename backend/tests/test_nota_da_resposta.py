@@ -1236,6 +1236,9 @@ def _da_vez(conn, mid, hoje=HOJE):
              for x in linhas}
     assert len(lidas) == 1, lidas       # as quatro telas dizem o mesmo
     lida = lidas.pop()
+    obra = {r[0] for r in conn.execute("SELECT id FROM medicoes WHERE contrato_id=?", (linhas[0]["contrato_id"],))}
+    todas = medicoes.voltas_de_passo(conn)
+    assert medicoes.voltas_de_passo(conn, linhas[0]["contrato_id"]) == {i: v for i, v in todas.items() if i in obra}
     pid = conn.execute("INSERT INTO siga_processos (codigo, numero, medicao_id) SELECT 'P' || COUNT(*), 'PRO-' || COUNT(*), ? "
                        "FROM siga_processos", (mid,)).lastrowid
     conn.commit()

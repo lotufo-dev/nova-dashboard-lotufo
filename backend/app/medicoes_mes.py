@@ -94,12 +94,12 @@ def _sem_acento(texto: str | None) -> str:
 class _Contexto:
     """O que as duas vistas leem uma vez: as obras, os passos, o tempo parado, a baixa e o inicio dos contratos."""
 
-    def __init__(self, conn, hoje: datetime.date):
+    def __init__(self, conn, hoje: datetime.date, paradas: dict[int, dict] | None = None):
         self.conn, self.hoje = conn, hoje
         self.em_trabalho = diretoria._mes(hoje, -1)
         self.obras = medicoes._obras_com_contratante(conn)
         self.passos_de = medicoes.passos_das_medicoes(conn)
-        self.paradas = fila_medicoes.paradas(conn, hoje, self.obras)
+        self.paradas = fila_medicoes.paradas(conn, hoje, self.obras) if paradas is None else paradas
         self.baixadas = fila_medicoes.com_baixa(conn)
         self.baixas_na = fila_medicoes.baixas_na(conn)
         self.inicio = _inicio_dos_contratos(conn)
@@ -285,14 +285,15 @@ def _faixa(linhas: list[dict]) -> dict:
             "obras_enviaram": len({x["contrato_id"] for x in linhas if x["etapa"] != "a_enviar"})}
 
 
-def obras_que_enviaram(conn, hoje: datetime.date) -> dict:
+def obras_que_enviaram(conn, hoje: datetime.date, paradas: dict[int, dict] | None = None) -> dict:
     """O "X de Y obras ja' enviaram" da competencia em trabalho, pelas mesmas linhas e pela mesma conta da faixa do Mes:
     vai na resposta da Fila (`fila_medicoes.lista`), de onde a Inicio o le. `esperam`: as obras com a medicao registrada
     que nao enviaram e nao tem planilha a enviar, contadas pelo passo da vez, o mesmo que a Fila mostra: o boletim na
     MT-PAR (#753), o espelho na SES e na prefeitura, e o que o `passos_medicao` do cadastro deixar. Sem elas, a conta e a
     lista das planilhas a enviar da Inicio nao fecham com o total. A obra com mais de uma linha conta uma vez, no passo
-    menos adiantado; sem passo da vez (`passo` nulo), so' falta o Pagamento."""
-    ctx = _Contexto(conn, hoje)
+    menos adiantado; sem passo da vez (`passo` nulo), so' falta o Pagamento. `paradas` e' o de `fila_medicoes.paradas`,
+    para quem ja' o leu."""
+    ctx = _Contexto(conn, hoje, paradas)
     linhas, _, _ = _linhas_da_competencia(ctx, ctx.em_trabalho, com_datas=False)
     faixa = _faixa(linhas)
     passo = lambda x: x["passo"]["numero"] if x["passo"] else fila_medicoes.PASSO_PAGAMENTO
