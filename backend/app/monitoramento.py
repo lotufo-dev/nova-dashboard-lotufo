@@ -12,7 +12,7 @@ entram); Backup, Copia externa, Copia de seguranca por e-mail (copias); E-mails 
 Os tempos que valem (decididos pelo dono):
 - RM: atrasado depois de `RM_ATRASO` (3 h corridas, noite e fim de semana contam) sem rodada bem-sucedida, no cartao,
   na faixa e no sino (decisao 1);
-- SIGA: atrasado pela conta do proprio monitor (`siga.atrasado`); pedir a leitura nao tira o atraso: a falha fica ate'
+- SIGA: atrasado pela conta do proprio monitor (`siga.saude`), tambem fora do horario do robo; pedir a leitura nao tira o atraso: a falha fica ate'
   chegar uma leitura nova;
 - Backup: o `atrasado` do backup (2 h sem snapshot) entra no sino; a falha do snapshot ou da copia dos arquivos marca
   o cartao na hora;

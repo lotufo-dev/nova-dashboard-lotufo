@@ -423,6 +423,15 @@ def atrasado(lido_em: str | None, agora: datetime.datetime) -> bool:
     return agora - max(ultima, inicio_do_dia) > ATRASO
 
 
+def _fim_do_ultimo_horario(agora: datetime.datetime) -> datetime.datetime:
+    """As 17h30 de Cuiaba do ultimo dia util em que o horario do robo ja' terminou."""
+    local = tempo.para_local(agora)
+    dia = local.date() - datetime.timedelta(days=local.time() <= ROBO_FIM)
+    while not dia_util(dia):
+        dia -= datetime.timedelta(days=1)
+    return datetime.datetime.combine(dia, ROBO_FIM, tzinfo=local.tzinfo)
+
+
 # --- gravacao ----------------------------------------------------------------------------------------------
 
 def _achar_processo(conn, codigo: str | None, numero: str | None):
@@ -1932,10 +1941,13 @@ def situacao_robo(conn, agora: datetime.datetime | None = None, fora: dict[int, 
 
 
 def saude(conn) -> dict:
-    """Administracao > Saude (issue #330): a ultima leitura do monitor e quantos processos ele acompanha."""
+    """Administracao > Saude (issue #330): a ultima leitura do monitor e quantos processos ele acompanha. Aqui o atraso
+    fica ate' a leitura chegar (decisao do dono de 03/12/2026): fora do horario do robo, e de manha antes de as 2 h
+    vencerem, vale tambem o fim do ultimo horario dele. Uma noite normal nao acusa."""
     lido_em = conn.execute("SELECT MAX(lido_em) FROM siga_leituras").fetchone()[0]
+    agora, vivos = tempo.agora_utc(), _leitura_dos_vivos(conn, encerrados(conn))
     return {"ultima_leitura": tempo.iso_utc(lido_em) if lido_em else None,
-            "atrasado": atrasado(_leitura_dos_vivos(conn, encerrados(conn)), tempo.agora_utc()),
+            "atrasado": atrasado(vivos, agora) or atrasado(vivos, _fim_do_ultimo_horario(agora)),
             "processos": conn.execute("SELECT COUNT(*) FROM siga_processos").fetchone()[0]}
 
 

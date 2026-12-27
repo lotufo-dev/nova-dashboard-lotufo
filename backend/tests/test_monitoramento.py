@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from app import auth, backup, db, licitacoes, monitoramento, seguranca, sentinela, siga, sino
+from app import auth, backup, db, licitacoes, monitoramento, seguranca, sentinela, siga, sino, tempo
 
 UTC = datetime.timezone.utc
 AGORA = datetime.datetime(2026, 12, 2, 14, 0, tzinfo=UTC)          # quarta, 10:00 em Cuiaba
@@ -146,6 +146,34 @@ def test_siga_pedido_nao_tira_o_atraso(client, monkeypatch):
                                                      "processos": 28})
     s = _situacao()["siga"]
     assert (s["nivel"], s["estado"], s["selo"], s["tom"]) == ("ok", "pedida", "Em andamento", "info")
+
+
+def _leitura_do_siga(lido):
+    conn = db.get_conn()
+    siga.gravar_leitura(conn, lido, [{"codigo": "ABC123", "nome": "Processo Alfa", "situacao": "1º Volume", "movimentacoes": []}])
+    conn.close()
+
+
+def test_siga_parado_continua_atrasado_fora_do_horario_ate_chegar_leitura(client, monkeypatch):
+    """O robo parou na terca as 15h. O horario dele acaba as 17h30, e o cartao segue Atrasado de noite, de manha antes
+    das 10h, no feriado e no sabado; a leitura que chega o devolve. A noite de um dia normal nao e' atraso."""
+    def cuiaba(dia, hora, minuto=0, mes=12, ano=2026):
+        return datetime.datetime(ano, mes, dia, hora, minuto, tzinfo=tempo._TZ).astimezone(UTC)
+
+    def selo(agora):
+        monkeypatch.setattr(tempo, "agora_utc", lambda: agora)
+        s = _situacao(agora)["siga"]
+        assert bool(s["sino"]) is (s["selo"] == "Atrasado")
+        return s["selo"]
+    monkeypatch.setattr(tempo, "agora_utc", lambda: cuiaba(29, 15))
+    _leitura_do_siga(cuiaba(29, 15))
+    assert selo(cuiaba(29, 16, 59)) == "Em dia"
+    for agora in (cuiaba(29, 17, 20), cuiaba(29, 17, 31), cuiaba(30, 7), cuiaba(30, 8, 30), cuiaba(1, 11, mes=1, ano=2027),
+                  cuiaba(2, 11, mes=1, ano=2027), cuiaba(4, 9, 30, mes=1, ano=2027)):
+        assert selo(agora) == "Atrasado", agora
+    monkeypatch.setattr(tempo, "agora_utc", lambda: cuiaba(4, 16, 10, mes=1, ano=2027))
+    _leitura_do_siga(cuiaba(4, 16, 10, mes=1, ano=2027))
+    assert [selo(cuiaba(d, h, mes=1, ano=2027)) for d, h in ((4, 17), (4, 23), (5, 9))] == ["Em dia"] * 3
 
 
 def test_siga_nao_acionado_e_falha(client, monkeypatch):
