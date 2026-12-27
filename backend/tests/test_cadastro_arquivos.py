@@ -1745,6 +1745,22 @@ def test_dois_lancamentos_do_mesmo_termo_sem_corrige_avisam_que_os_valores_somam
     assert avisos(ta, {**certo, "corrige": "ta-03"}) == avisos(ta, certo, zero) == []
 
 
+def test_dois_lancamentos_do_mesmo_termo_com_naturezas_diferentes_e_prazo_avisam_para_usar_corrige(tmp_path):
+    ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",
+          "natureza": "reajuste", "nova_execucao_fim": "2027-06-30"}
+    certo = {**ta, "chave": "ta-03-ret", "natureza": "execucao"}
+    zero = {**ta, "chave": "ta-03-zero", "tipo": "aditivo_valor", "corrige": "ta-03", "delta_valor": "0,00"}
+    del zero["nova_execucao_fim"]
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "ta-03" in a]
+    assert ["ta-03 e ta-03-ret" in a and "saem duas vezes na carta" in a and "`corrige`" in a for a in avisos(ta, certo)] == [True]
+    # com `corrige`, com o valor do errado anulado, ou com o prazo num so', nao ha' o que avisar
+    assert avisos(ta, {**certo, "corrige": "ta-03"}) == avisos(ta, certo, zero) == []
+    so_valor = {**{k: v for k, v in certo.items() if k != "nova_execucao_fim"}, "tipo": "aditivo_valor"}
+    assert avisos(ta, so_valor) == []
+
+
 @pytest.mark.parametrize("inteira", [True, False])
 def test_correcao_sem_a_data_de_assinatura_e_recusada_com_os_outros_erros_do_arquivo(tmp_path, inteira):
     ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",

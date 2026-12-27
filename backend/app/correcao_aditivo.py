@@ -164,19 +164,30 @@ def sem_o_corrigido(linhas: list[dict], sai: list[set]) -> list[dict]:
 
 def _repete(x: dict, y: dict) -> bool:
     """O mesmo termo lancado duas vezes sem `corrige`: numero, data de assinatura e forma iguais, e os dois trazem prazo.
-    O acrescimo e o reajuste do mesmo termo sao gravados em dois lancamentos e continuam dois."""
+    A natureza quem confere e' `agrupar`."""
     return (mesmo_numero(x, y) and bool(x["data_assinatura"]) and x["data_assinatura"] == y["data_assinatura"]
-            and mesma_forma(x, y) and (x["natureza"] == "reajuste") == (y["natureza"] == "reajuste")
-            and bool((set(x["trazia"]) & set(y["trazia"])) - {VALOR}))
+            and mesma_forma(x, y) and bool((set(x["trazia"]) & set(y["trazia"])) - {VALOR}))
+
+
+def _mesma_natureza(x: dict, y: dict) -> bool:
+    return (x["natureza"] == "reajuste") == (y["natureza"] == "reajuste")
+
+
+def _valor_anulado(juntos: list[dict]) -> bool:
+    """O termo cujo valor foi anulado (`anula_valor`) e que nao traz outro."""
+    return not any(x[VALOR] for x in juntos) and any(anula_valor(x) and not x["corrigido"] for x in juntos)
 
 
 def agrupar(linhas: list[dict]) -> list[list[dict]]:
     """Os lancamentos (`sem_o_corrigido`, na ordem em que foram gravados) juntos por termo assinado, do mais novo ao mais
-    antigo: a correcao com o termo que corrige (`mesmo_termo`) e o repetido sem `corrige` (`_repete`)."""
+    antigo: a correcao com o termo que corrige (`_relancados`) e o repetido sem `corrige` (`_repete`). O acrescimo e o
+    reajuste do mesmo termo sao gravados em dois lancamentos e continuam dois, a nao ser que o valor de um deles tenha
+    sido anulado: entao era o mesmo termo, digitado com a natureza trocada."""
     grupo = _relancados(linhas, _acima(linhas))
+    anulado = [_valor_anulado([linhas[k] for k in g]) for g in grupo]
     for i, x in enumerate(linhas):
         for k in range(i):
-            if _repete(x, linhas[k]):
+            if _repete(x, linhas[k]) and (_mesma_natureza(x, linhas[k]) or anulado[i] or anulado[k]):
                 _junta(grupo, i, k)
     return [[linhas[k] for k in g] for i, g in enumerate(grupo) if g[0] == i]
 
@@ -186,7 +197,7 @@ def que_descreve(juntos: list[dict]) -> dict:
     mais novo que, com os da mesma data, repete tudo o que os termos que ele corrige traziam. A correcao de uma parte so' nao muda a
     data: em geral ela leva a do dia do lancamento, e um pedido ainda sem resposta passaria por atendido. O que so'
     anula o valor nao descreve o termo, e o valor anulado nao precisa ser repetido."""
-    anulado = not any(x[VALOR] for x in juntos) and any(anula_valor(x) and not x["corrigido"] for x in juntos)
+    anulado = _valor_anulado(juntos)
     for x in juntos:
         if anula_valor(x):
             continue
@@ -253,6 +264,14 @@ def repetidos_que_somam(linhas: list[dict], sai: list[set]) -> list[list[str]]:
         if len({(x["acima"] or [x["chave_cadastro"]])[-1] for x in contam}) > 1:        # o termo de origem de cada um
             out.append([x["chave_cadastro"] for x in contam])
     return out
+
+
+def repetidos_com_outra_natureza(linhas: list[dict], sai: list[set]) -> list[list[str]]:
+    """As chaves dos lancamentos com o mesmo numero, a mesma data e prazo, um de reajuste e outro nao, que contam como dois
+    termos (`agrupar`): o acrescimo e o reajuste do mesmo termo, ou a natureza digitada errado e lancada de novo."""
+    termos = agrupar(sem_o_corrigido(linhas, sai))
+    return [[x["chave_cadastro"], y["chave_cadastro"]] for i, um in enumerate(termos) for outro in termos[i + 1:]
+            for x, y in [next(((x, y) for x in um for y in outro if _repete(x, y)), (None, None))] if x is not None]
 
 
 def valores_que_somam(linhas: list[dict], sai: list[set]) -> list[tuple[int, int]]:

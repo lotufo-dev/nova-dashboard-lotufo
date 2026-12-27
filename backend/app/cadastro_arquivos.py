@@ -922,6 +922,11 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
             "(aditivo_valor com `corrige` e delta_valor: 0,00)" if correcoes & set(chaves) else
             "têm o mesmo número, a mesma data e prazo: são um termo só, e os valores somam. Se um corrige o outro, diga em "
             "`corrige` antes de aplicar"))
+    for chaves in correcao_aditivo.repetidos_com_outra_natureza(aditivos, sai):
+        avisos.append(f"{c['nome_curto']}: {' e '.join(chaves)} têm o mesmo número, a mesma data e prazo, com naturezas "
+                      "diferentes: saem duas vezes na carta e os dois valores contam. Se um corrige o outro, diga em `corrige` "
+                      "antes de aplicar; se já foram aplicados, anule o valor do errado (aditivo_valor com `corrige` e "
+                      "delta_valor: 0,00)")
     for conflito in conflitos:
         x, y = aditivos[conflito["novo"]], aditivos[conflito["outro"]]
         recusado = (conflito["campo"] == correcao_aditivo.VALOR and x["natureza"] == y["natureza"] == "reajuste"

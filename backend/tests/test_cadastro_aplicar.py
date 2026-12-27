@@ -3262,6 +3262,25 @@ def test_termo_misto_certo_lancado_sem_corrige_sai_uma_vez_na_carta(conn):
     assert "'tas': 1," in repr(ficha_obra.da_obra(conn, 1))
 
 
+@pytest.mark.parametrize("errada", ["reajuste", "execucao"])
+def test_termo_misto_lancado_de_novo_com_a_natureza_certa_sai_uma_vez_quando_o_valor_do_errado_e_anulado(conn, errada):
+    """Sem `corrige`, o acrescimo e o reajuste do mesmo termo sao dois lancamentos. O que teve o valor anulado nao e'
+    nenhum dos dois: era o mesmo termo, digitado com a natureza trocada."""
+    from app import cronograma
+    certa = {"reajuste": "execucao", "execucao": "reajuste"}[errada]
+    errado = {**MISTO_1, "natureza": errada, "nova_execucao_fim": "2028-03-30"}
+    certo = {**MISTO_1, "chave": "ta-1-ret", "natureza": certa, "delta_valor_centavos": 5_01}
+    zero = {**VALOR_1, "chave": "ta-1-zero", "natureza": errada, "data": "2026-11-20", "delta_valor_centavos": 0}
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo]))
+    assert len(_carta(conn)) == 2                                     # os dois valores contam: nao se sabe
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo, zero]))
+    assert _carta(conn) == ["O 1º termo aditivo n.º 019/2024/01/01 foi assinado em 10/07/2026, com término da execução em "
+                            "30/03/2027 e da vigência em 28/06/2027."]
+    assert len(cronograma.curva_comparativa(conn, 1)["aditivos"]) == 1
+    termo, = contratos_mod.termos_que_valem(conn, 1)
+    assert (termo["natureza"], termo["delta_valor_centavos"], termo["nova_execucao_fim"]) == (certa, 5_01, "2027-03-30")
+
+
 def test_termo_misto_lancado_sem_corrige_com_a_data_errada_tem_saida(conn):
     errado = {**MISTO_1, "data": "2026-09-10", "nova_execucao_fim": "2028-03-30", "nova_vigencia_fim": "2028-06-28"}
     certo = {**MISTO_1, "chave": "ta-1-ret", "delta_valor_centavos": 5_01}
