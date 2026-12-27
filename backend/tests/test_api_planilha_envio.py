@@ -1914,7 +1914,7 @@ def _voltou(cl, cid, tmp_path, codigo, numero=1, assunto="Não entregue: CT-337"
     return mid, url, corpo, destino
 
 
-@pytest.mark.parametrize("codigo, errado", [("5.2.2", False), ("5.3.4", False), ("5.7.1", False),
+@pytest.mark.parametrize("codigo, errado", [("5.2.2", False), ("5.3.4", False), ("5.7.1", False), ("5.1.8", False), ("5.1.7", False),
                                             ("5.1.1", True), ("5.2.1", True), ("5.4.1", True), ("5.4.310", True)])
 def test_caixa_cheia_nao_tira_o_endereco_certo_da_obra(api, tmp_path, codigo, errado):
     """So' o codigo de endereco diz que ele esta' errado. Nos outros a medicao volta para reenviar, e o mesmo endereco vale e
@@ -1937,6 +1937,10 @@ def test_caixa_cheia_nao_tira_o_endereco_certo_da_obra(api, tmp_path, codigo, er
     ("Remote server returned an error: 550 5.0.350 -> 550 5.1.1 {d}", True, False),
     ("Final-Recipient: rfc822; {d}\nAction: failed\nStatus: 5.0.0\nDiagnostic-Code: smtp; 550-5.1.1.", True, False),
     ("550 5.7.1 {d}: a conta de e-mail não existe", True, False),
+    # o que o servidor recusou foi quem enviou: o endereço do órgão continua valendo
+    ("550 5.7.1 sua conta foi bloqueada por spam; registro SPF não encontrado. {d}", False, False),
+    ("550 5.7.1 {d} recusado. A caixa do remetente não foi encontrada", False, False),
+    ("550 5.7.1 {d}: sender address not found in the allowed list", False, False),
     ("550 5.0.0 recipient <{d}> unknown", True, False),
     ("Remote server returned an error: 550 5.0.350 -> 552 5.2.2 mailbox full. {d}", False, True),
     ("552 5.2.3 mensagem grande demais para a caixa {d}", False, True),

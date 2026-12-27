@@ -71,14 +71,16 @@ def sem_quem_saiu(conn, contrato_id: int, *listas: list[str], menos=()) -> list[
 # Os codigos (RFC 3463) que dizem que o endereco nao existe ou foi desativado; o 5.4.1, o 5.4.4 e o 5.4.310 sao os da Microsoft
 # para a caixa e o dominio que nao existem. O 5.2.2 e o 5.2.3 (caixa cheia, mensagem grande para ela) sao a resposta da
 # propria caixa: ela existe. Os outros (recusa do servidor, prazo vencido) nao dizem.
-_ENDERECO_ERRADO = re.compile(r"5\.(?:1\.\d+|2\.1|4\.(?:1|4|310))")
+_ENDERECO_ERRADO = re.compile(r"5\.(?:1\.(?![78]$)\d+|2\.1|4\.(?:1|4|310))")       # o 5.1.7 e o 5.1.8 recusam quem enviou
 _ENDERECO_EXISTE = re.compile(r"5\.2\.[23]")
 _CODIGO = re.compile(r"(?<![\d.])5\.\d{1,3}\.\d{1,3}(?!\.?\d)")
-# o que o servidor escreve ao lado de um codigo generico quando o endereco nao existe
+# o que o servidor escreve ao lado de um codigo generico quando o endereco nao existe. A recusa de quem enviou ("a caixa do
+# remetente nao foi encontrada", "sua conta foi bloqueada; registro nao encontrado") nao diz nada do endereco do orgao
+_NO_MEIO = r"(?:(?!remetente|sender|bloquead|blocked)(?:[^.\n]|\.(?=\S))){0,60}?"
 _NAO_EXISTE = re.compile(
-    r"(?i)\b(?:(?:unknown|no such) (?:user|recipient|mailbox)|(?:user|recipient|mailbox|address|account)\b"
-    r"(?:[^.\n]|\.(?=\S)){0,60}?(?:\bunknown|(?:not|n['’]t)(?: be)? found|does(?: not|n['’]t) exist)"
-    r"|(?:usu[áa]rio|destinat[áa]rio|caixa|conta|endere[çc]o)\b(?:[^.\n]|\.(?=\S)){0,60}?"
+    r"(?i)\b(?:(?:unknown|no such) (?:user|recipient|mailbox)|(?<!sender )(?:user|recipient|mailbox|address|account)\b"
+    rf"{_NO_MEIO}(?:\bunknown|(?:not|n['’]t)(?: be)? found|does(?: not|n['’]t) exist)"
+    rf"|(?:usu[áa]rio|destinat[áa]rio|caixa|conta|endere[çc]o)\b{_NO_MEIO}"
     r"(?:desconhecid|inexistente|n[ãa]o existe|n[ãa]o (?:foi )?encontrad))")
 
 
