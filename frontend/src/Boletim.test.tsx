@@ -193,6 +193,13 @@ describe("Boletim no passo (issue #290, no kit)", () => {
     expect(screen.getAllByText("Lido da capa")).toHaveLength(2);
   });
 
+  it("reajuste negativo: em vez do formulário, que perderia o sinal, diz que ele é descontado na nota", () => {
+    montar({ ...M, tipo: "reajuste", valor_protocolado_centavos: -100001 });
+    expect(screen.getByText(/Reajuste negativo não recebe boletim, porque é descontado na nota da medição/)).toBeTruthy();
+    expect(screen.queryByLabelText(/Valor aprovado/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Registrar boletim" })).toBeNull();
+  });
+
   it("tirar o PDF tira o que veio da leitura e mantém o que a pessoa digitou", async () => {
     const { container } = abrir(LIDA);
     await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
@@ -432,6 +439,16 @@ describe("boletim da MT-PAR (issue #753)", () => {
     expect(screen.queryByText(/Feito em/)).toBeNull();
     expect(screen.getByRole("button", { name: "Anexar o boletim assinado" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Preparar PDF para assinatura" })).toBeTruthy();
+  });
+
+  it("o reajuste negativo do par não pede boletim: o passo fica feito com o da medição", () => {
+    const boletim = { id: 9, valor_centavos: 1234567, atestado_em: "2026-08-10", meio: null, numero_orgao: "7", tem_arquivo: true };
+    render(<ProvedorMensagens><PassoBoletim ms={[{ ...M, estado: "nota_emitida", boletim_modelo: "mtpar", boletins: [boletim] } as unknown as Medicao,
+      { ...M, id: 6, tipo: "reajuste", estado: "nota_emitida", boletim_modelo: "mtpar", valor_protocolado_centavos: -100001 } as Medicao]}
+      podeEditar feito aoMudar={() => {}} /></ProvedorMensagens>);
+    expect(screen.getByText(/descontado na nota da medição/)).toBeTruthy();
+    expect(screen.queryByText("Não anexado")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Anexar o boletim assinado" })).toBeNull();
   });
 
   it("diferença não aceita no cartão anexado: o selo e o \"Aceitar a diferença\"", () => {

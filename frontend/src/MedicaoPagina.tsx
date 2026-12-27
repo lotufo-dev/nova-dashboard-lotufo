@@ -16,7 +16,7 @@ import RegistrarFora from "./RegistrarFora";
 import { PASSOS, passoDe as passoDoEstado, passoInicial, passosDa, situacaoDoPasso } from "./Passos";
 import PassoAnalise, { processoDa } from "./PassoAnalise";
 import PassoPagamento from "./PassoPagamento";
-import { JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, precisaAceite } from "./Boletim";
+import { descontaNaNota, JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, precisaAceite } from "./Boletim";
 import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDesmarcarFinal, JanelaFinal,
          JanelaLiberarEnvio, JanelaReajusteAtrasado, JanelaRecebimento, JanelaSemAOutra } from "./MedicaoJanelas";
 import { itensMaisAcoes } from "./medicaoMaisAcoes";
@@ -369,7 +369,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // acha no Mais acoes, com o aceite da diferenca.
   const boletimNaEtapa = passoBoletim || (podeEditar && m?.estado === "planilha_enviada" && temPassosPlanilha && atual === 2);
   // a prevista da obra com o passo 1 comeca pela Nova medicao ("Iniciar esta medicao"): o boletim nao se oferece antes dela
-  const podeBoletim = !!m && podeEditar && !EXCECOES.includes(m.estado) && m.estado !== "planilha_gerada"
+  const podeBoletim = !!m && podeEditar && !descontaNaNota(m) && !EXCECOES.includes(m.estado) && m.estado !== "planilha_gerada"
     && !(temPassosPlanilha && m.estado === "prevista");
   const semPasso2 = !passos.includes(2) || situacaoDoPasso(2, atual) === "futuro";
   const boletimNoMenu = podeBoletim && !boletimNaEtapa && semPasso2;

@@ -62,6 +62,13 @@ export function percentual(diferenca: number, pedido: number): string {
 /** O boletim vigente com o PDF (o ultimo registrado). */
 export const boletimVigente = (m: Medicao) => (m.boletins ?? []).filter(b => b.tem_arquivo).at(-1) ?? null;
 
+/** O reajuste de pedido negativo desconta na nota da medicao (#589): nao recebe boletim (o servidor tambem recusa), porque o
+ *  aprovado nao tem sinal e o desconto viraria cobranca. */
+export const descontaNaNota = (m: Medicao) => m.tipo === "reajuste" && (m.valor_protocolado_centavos ?? 0) < 0;
+const SemBoletimPorDesconto = () => (
+  <Aviso tom="info" linha>Reajuste negativo não recebe boletim, porque é descontado na nota da medição. Gere o espelho com a medição e o reajuste juntos.</Aviso>
+);
+
 /** Issue #288/#286: o boletim vigente traz o aprovado abaixo do pedido (ou a capa do SMO diverge do cadastro) e a
  *  diferenca ainda nao foi aceita. Cancelada e desistida nao aceitam nada. */
 export function precisaAceite(m: Medicao): boolean {
@@ -442,6 +449,17 @@ export function CaixaBoletim({ m, agir, salvando, erro, aoConcluir, titulo = "Bo
   const f = useFormBoletim({ m, agir, salvando, erro, aoConcluir });
   const idCaixa = id ?? `${f.p}-caixa`;
   useFocar(idCaixa, focar);
+  if (descontaNaNota(m)) {
+    return (
+      <CaixaForm titulo={titulo} h={h} id={idCaixa}
+        pe={aoRevisao || aoCancelar ? <>
+          {aoCancelar && <Botao onClick={aoCancelar}>Cancelar</Botao>}
+          {aoRevisao && <Botao onClick={aoRevisao}>Registrar solicitação de revisão</Botao>}
+        </> : undefined}>
+        <SemBoletimPorDesconto />
+      </CaixaForm>
+    );
+  }
   return (
     <CaixaForm titulo={titulo} h={h} lado={lado} sub={sub} id={idCaixa} aoEnviar={() => void f.registrar()}
       pe={<>
@@ -584,7 +602,7 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
   const pode = (x: Medicao) => podeEditar && !EXCECOES.includes(x.estado);
   // o formulario ja' abre na primeira metade sem boletim; um de cada vez
   const [aberta, setAberta] = useState<number | null>(() => {
-    const semBoletim = ms.find(x => pode(x) && !boletimVigente(x))?.id ?? null;
+    const semBoletim = ms.find(x => pode(x) && !boletimVigente(x) && !descontaNaNota(x))?.id ?? null;
     if (focar) return semBoletim ?? ms.find(pode)?.id ?? null;
     return feito ? null : semBoletim;
   });
@@ -593,7 +611,7 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
   const local = useAgirLocal();
   const aceite = useAgirLocal(() => { setAceitando(null); aoMudar(); });
   const datas = ms.map(x => boletimVigente(x)?.atestado_em).filter((d): d is string => !!d).sort();
-  const faltaAlgum = ms.some(x => !boletimVigente(x));
+  const faltaAlgum = ms.some(x => !boletimVigente(x) && !descontaNaNota(x));
   // a caixa aberta (filha) ja' focou no efeito dela, que roda antes deste
   useEffect(() => { if (focar) aoFocar?.(); }, [focar, aoFocar]);
 
@@ -605,6 +623,7 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
       {ms.map(x => {
         const b = boletimVigente(x);
         const nome = ms.length > 1 ? `Boletim · ${nomeMetade(x)}` : "Boletim";
+        if (!b && descontaNaNota(x)) return <CaixaForm key={x.id} titulo={nome} h="h4"><SemBoletimPorDesconto /></CaixaForm>;
         const selo = b ? <Selo tom="bom">Anexado</Selo> : <Selo tom="alerta">Não anexado</Selo>;
         if (aberta === x.id && pode(x)) {
           return (
@@ -621,7 +640,7 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
                   <a className="k-link" href={`/api/medicoes/${x.id}/boletins/${b.id}`} target="_blank" rel="noreferrer">Abrir o PDF</a>
                 </p>
                 <LinhaDiferenca m={x} aoAceitar={pode(x) ? () => setAceitando(x) : undefined} />
-                {pode(x) && <div><BotaoLink onClick={() => setAberta(x.id)}>Registrar boletim novo</BotaoLink></div>}
+                {pode(x) && !descontaNaNota(x) && <div><BotaoLink onClick={() => setAberta(x.id)}>Registrar boletim novo</BotaoLink></div>}
               </>
             ) : pode(x) ? (
               <div className="k-botao-lista">

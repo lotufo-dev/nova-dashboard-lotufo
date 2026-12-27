@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { api, apiForm, mensagemDeErro } from "./api";
 import { Baixar, BarraDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
-import { boletimVigente, CaixaBoletim, JanelaAceiteDiferenca, LinhaBoletim, LinhaDiferenca, precisaAceite, useAgirLocal } from "./Boletim";
+import { boletimVigente, CaixaBoletim, descontaNaNota, JanelaAceiteDiferenca, LinhaBoletim, LinhaDiferenca, precisaAceite, useAgirLocal } from "./Boletim";
 import CampoValor from "./CampoValor";
 import { digitosParaBrl, fmtTamanho } from "./formato";
 import { IconeKit } from "./iconesKit";
@@ -529,7 +529,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
         <Bloco titulo="Boletim">
           <LinhaBoletim m={m} />
           <LinhaDiferenca m={m} aoAceitar={edita && precisaAceite(m) ? () => setAceitando(true) : undefined} />
-          {edita && !novo && <div><BotaoLink onClick={() => setNovo(true)}>{naoFeito ? "Registrar boletim" : "Registrar boletim novo"}</BotaoLink></div>}
+          {edita && !novo && !descontaNaNota(m) && <div><BotaoLink onClick={() => setNovo(true)}>{naoFeito ? "Registrar boletim" : "Registrar boletim novo"}</BotaoLink></div>}
         </Bloco>
         {edita && novo && (
           <CaixaBoletim m={m} agir={boletim.agir} salvando={boletim.ocupado} erro={boletim.erro} titulo="Boletim novo" id="form-boletim"

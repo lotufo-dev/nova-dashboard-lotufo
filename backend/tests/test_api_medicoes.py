@@ -1447,7 +1447,8 @@ def test_capa_com_valor_negativo_nao_propoe_nada(client_admin, monkeypatch):
                             json={"numero": 7, "tipo": "reajuste", "competencia": "2026-07"}).json()["id"]
     corpo = _ler_capa(client_admin, mid).json()
     assert (corpo["lido"], corpo["campos"]) == (False, {})
-    assert corpo["avisos"] == ["A capa traz valor negativo; confira o boletim e digite os valores"]
+    [aviso] = corpo["avisos"]
+    assert "descontado na nota da medição" in aviso and "digite" not in aviso
 
 
 # --- issue #625: o boletim do SMO registra tambem o par (execucao <-> reajuste de mesmo nº e competencia) ----------
@@ -1599,6 +1600,21 @@ def test_valor_negativo_do_par_fica_sem_boletim_com_o_motivo(client_admin, monke
     assert r.status_code == 201, r.text
     assert r.json()["par"] == {"motivo": "Reajuste nº 7 sem boletim: a capa traz valor negativo"}
     assert _atestos(rea) == []
+
+
+def test_reajuste_negativo_recusa_o_boletim_e_diz_que_desconta_na_nota(client_admin):
+    """O valor do boletim nao tem sinal: registrado, o desconto de R$ 1.000,01 viraria cobranca de R$ 1.000,01."""
+    cid = _contrato(client_admin)
+    _inserir_medicao(cid, 7, "execucao", "boletim_recebido", 300_000_00)
+    for numero, estado in ((7, "planilha_enviada"), (8, "prevista"), (9, "espelho_gerado")):
+        rea = _inserir_medicao(cid, numero, "reajuste", estado, -1_000_01)
+        for r in (_registrar_boletim(client_admin, rea, valor="1.000,01"), _ler_capa(client_admin, rea)):
+            assert r.status_code == 422, r.text
+            assert "descontado na nota da medição" in r.json()["detail"] and "sem o boletim" in r.json()["detail"]
+        d = client_admin.get(f"/api/medicoes/{rea}").json()
+        assert (d["estado"], d["valor_atestado_centavos"], _atestos(rea)) == (estado, None, [])
+    positivo = _inserir_medicao(cid, 10, "reajuste", "planilha_enviada", 1_000_01)
+    assert _registrar_boletim(client_admin, positivo, valor="1.000,01").status_code == 201
 
 
 def test_capa_de_outro_numero_nao_vai_ao_par(client_admin, monkeypatch):
@@ -3530,6 +3546,13 @@ def test_medicao_da_mtpar_segue_sem_boletim_com_a_pendencia(client_admin):
     for estado in ("recebida", "cancelada", "desistida"):
         _no_estado(outra, estado)
         assert client_admin.get(f"/api/medicoes/{outra}").json()["boletim_pendente"] is False, estado
+
+
+def test_reajuste_negativo_da_mtpar_nao_fica_com_a_pendencia_do_boletim(client_admin):
+    cid, _ = _prevista_mtpar(client_admin)
+    for pedido, pendente in ((-1_000_01, False), (1_000_01, True)):
+        rea = _inserir_medicao(cid, 7 if pendente else 8, "reajuste", "nota_emitida", pedido)
+        assert client_admin.get(f"/api/medicoes/{rea}").json()["boletim_pendente"] is pendente
 
 
 def test_mtpar_sem_boletim_nao_gera_aviso_de_prazo_do_boletim(client_admin):

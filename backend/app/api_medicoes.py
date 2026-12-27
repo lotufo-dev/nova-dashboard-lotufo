@@ -1002,8 +1002,8 @@ def ler_capa_do_boletim(medicao_id: ID, arquivo: UploadFile = File(...),
     que foi lido de qual PDF, para o registro saber se os campos sao os lidos (origem `aceito`, gate Sol rodada 1).
     Na execucao o valor e' o dos precos iniciais (o da NF da medicao); no reajuste, o do reajustamento."""
     from app import capa_smo, leitura_smo
-    m = conn.execute("SELECT numero, numero_orgao, tipo, estado, contrato_id FROM medicoes WHERE id=?",
-                     (medicao_id,)).fetchone()
+    m = conn.execute("SELECT numero, numero_orgao, tipo, estado, contrato_id, valor_protocolado_centavos FROM medicoes "
+                     "WHERE id=?", (medicao_id,)).fetchone()
     if m is None:
         raise HTTPException(404, "Medição não encontrada")
     # code-review: a medicao que nao recebe boletim nao gasta leitura (nem OCR) no servidor; as mesmas recusas do
@@ -1011,6 +1011,8 @@ def ler_capa_do_boletim(medicao_id: ID, arquivo: UploadFile = File(...),
     if m["estado"] in ("cancelada", "desistida"):
         raise HTTPException(422, f"{medicoes.nome_medicao(m['numero'], m['tipo'])} está "
                                  f"{medicoes.rotulo_estado(m['estado'])}: não recebe boletim")
+    if medicoes.desconta_na_nota(m):
+        raise HTTPException(422, medicoes.REAJUSTE_NEGATIVO_SEM_BOLETIM)
     mtpar = medicoes.modelo_do_boletim(conn, m["contrato_id"]) == "mtpar"
     if m["estado"] == "planilha_gerada" and not mtpar:
         raise HTTPException(422, "Registre o envio da planilha/carta antes do boletim do órgão")
@@ -1051,7 +1053,8 @@ def ler_capa_do_boletim(medicao_id: ID, arquivo: UploadFile = File(...),
     if valor is not None and valor < 0:
         # gate Sol, rodada 1: aprovado negativo nao e' boletim neste produto (o registro recusa): nada e' proposto
         return {"lido": False, "fonte": None, "campos": {},
-                "avisos": ["A capa traz valor negativo; confira o boletim e digite os valores"]}
+                "avisos": ["A capa traz valor negativo, que não se registra como boletim: o reajuste negativo é "
+                           "descontado na nota da medição. Confira se o PDF é o certo"]}
     if valor is not None:
         campos["valor_centavos"] = valor
     if not campos and not avisos:

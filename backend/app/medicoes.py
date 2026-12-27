@@ -542,11 +542,21 @@ def modelo_do_boletim(conn, contrato_id: int) -> str | None:
     return "mtpar" if familia_do_contrato(conn, contrato_id) in FAMILIAS_PASSO_BOLETIM else None
 
 
+def desconta_na_nota(m) -> bool:
+    """O reajuste de pedido negativo nao tem nota nem boletim proprios: o espelho o abate na nota da medicao (#589)."""
+    return m["tipo"] == "reajuste" and (m["valor_protocolado_centavos"] or 0) < 0
+
+
+REAJUSTE_NEGATIVO_SEM_BOLETIM = ("Reajuste negativo não recebe boletim, porque é descontado na nota da medição. Gere o "
+                                 "espelho com a medição e o reajuste juntos, sem o boletim dele")
+
+
 def boletim_pendente(conn, m, passos) -> bool:
     """Issue #753: a medicao que tem o passo do boletim sem a planilha/carta enviada (MT-PAR), seguiu sem o boletim e
-    ainda espera a nota, o envio ou o pagamento. O passo nao trava; a pagina da medicao diz a pendencia."""
+    ainda espera a nota, o envio ou o pagamento. O passo nao trava; a pagina da medicao diz a pendencia. O reajuste
+    negativo nao recebe boletim, e por isso nao tem pendencia dele."""
     return (PASSO_BOLETIM in passos and 1 not in passos and m["estado"] in ESTADOS_DEPOIS_DO_BOLETIM
-            and modelo_do_boletim(conn, m["contrato_id"]) is not None and not tem_boletim(conn, m["id"]))
+            and not desconta_na_nota(m) and modelo_do_boletim(conn, m["contrato_id"]) is not None and not tem_boletim(conn, m["id"]))
 
 
 def diferenca(m) -> int | None:
@@ -581,6 +591,9 @@ def conferir_boletim(conn: sqlite3.Connection, medicao_id: int, dados: dict):
     if m["estado"] in ("cancelada", "desistida"):
         raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} está {rotulo_estado(m['estado'])}: "
                          "não recebe boletim")
+    if desconta_na_nota(m):
+        # o aprovado do boletim nao tem sinal: registrado, o desconto viraria cobranca
+        raise ValueError(REAJUSTE_NEGATIVO_SEM_BOLETIM)
     if m["estado"] == "planilha_gerada" and modelo_do_boletim(conn, m["contrato_id"]) is None:
         # spec §2.1: o boletim vem depois do envio da planilha/carta (pelo sistema ou registrado por fora). Na MT-PAR
         # nao ha' esse envio (#753): o boletim entra na planilha/carta so' gerada
