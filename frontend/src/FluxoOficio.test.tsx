@@ -639,6 +639,22 @@ describe("Enviar o ofício ao órgão", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  // a tela dizia para conferir os Enviados e nunca mostrava o aviso que resolve o envio: só recarregando a página
+  it("o servidor volta e o envio ficou retido: o ofício se lê de novo sozinho, uma vez", async () => {
+    let fora = true;
+    const RETIDO: Pleito = { ...PLEITO, envio_reservado_em: "2026-11-12 14:05:00", reserva: { tabela: "pleitos", id: 4, envio_reservado_em: "2026-11-12 14:05:00", reservado_por: "Engenharia" } };
+    const aoMudar = await enviarCom(() => Promise.reject(QUEDA), { "/api/pleitos/4": () => (fora ? Promise.reject(QUEDA) : Promise.resolve(RETIDO)) }, () => vi.useFakeTimers());
+    try {
+      await passar(5 * LER_SITUACAO_MS);
+      expect(screen.getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+      expect(aoMudar).not.toHaveBeenCalled();
+      fora = false;
+      await passar(20_000);
+      expect(aoMudar).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("concluído no aviso o envio que ficou retido, a pergunta que seguia atrás dele não repete o fim", async () => {
     const reserva = { tabela: "pleitos" as const, id: 4, envio_reservado_em: "2026-11-12 14:05:00", reservado_por: "Engenharia", ja_saiu: "Este e-mail já saiu em 12/11 às 10:05." };
     let agora: Pleito = { ...PLEITO, envio_reservado_em: reserva.envio_reservado_em, reserva };

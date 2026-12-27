@@ -1429,6 +1429,22 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  // a tela dizia para conferir os Enviados e nunca mostrava o aviso que resolve o envio: só recarregando a página
+  it("o servidor volta e o envio ficou retido: o aviso dele aparece no passo sozinho", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { janela, envio } = await enviando(), servidor = api.getMockImplementation()!;
+      api.mockImplementation(async () => { throw new ApiErro(0, "Sem conexão com o servidor."); });
+      await act(async () => { envio.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      expect(within(janela).getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+      api.mockImplementation((url: string, op?: RequestInit) => (url === "/api/medicoes/5"
+        ? Promise.resolve(detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia" } })) : servidor(url, op)));
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(await screen.findByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("concluído no aviso o envio que ficou retido, a pergunta que seguia atrás dele não repete o fim", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

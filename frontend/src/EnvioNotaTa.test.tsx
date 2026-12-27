@@ -755,6 +755,22 @@ describe("Envio da nota no kit", () => {
       } finally { vi.useRealTimers(); }
     });
 
+    // a tela dizia para conferir os Enviados e nunca mostrava o aviso que resolve o envio: só recarregando a página
+    it("o servidor só volta depois, e o envio ficou retido: a lista se lê de novo sozinha", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { enviar, recarregarEnvios, servidor } = await enviarSemResposta({ andamento: null, enviado: false, envio_reservado_em: "2026-12-16 10:00:00" });
+        servidor.fora = true;
+        await enviar();
+        await act(() => vi.advanceTimersByTimeAsync(6000));
+        expect(within(confirmacao()).getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+        expect(recarregarEnvios).not.toHaveBeenCalled();
+        servidor.fora = false;
+        await act(() => vi.advanceTimersByTimeAsync(20_000));
+        expect(recarregarEnvios).toHaveBeenCalledTimes(1);
+      } finally { vi.useRealTimers(); }
+    });
+
     it("sem resposta, e com o servidor de volta: a lista se lê de novo, e o aviso do envio retido aparece na página", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {

@@ -498,6 +498,35 @@ describe("O envio retido da resposta ao pedido", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  // a tela dizia para conferir os Enviados e nunca mostrava o aviso que resolve o envio: só recarregando a página
+  it("o servidor volta e o envio ficou retido: o aviso dele aparece sozinho, na janela ou no cartão", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      for (const fechada of [false, true]) {
+        const e = servidor(null, new ApiErro(0, "Sem conexão com o servidor.")), daqui = api.getMockImplementation()!;
+        let fora = false;
+        api.mockImplementation(async (...a: unknown[]) => {
+          const url = a[0] as string, envio = url.endsWith("/resposta") && (a[1] as { method?: string } | undefined)?.method === "POST";
+          if (envio) fora = true;
+          else if (fora) throw new ApiErro(0, "Sem conexão com o servidor.");
+          return url.endsWith("/respostas-orgao") ? [{ ...base, atendimento: null }] : daqui(...a);
+        });
+        render(<Pagina e={e} />);
+        fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Montar o e-mail" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Enviar resposta" }));
+        await act(() => vi.advanceTimersByTimeAsync(6000));
+        expect(within(janela()).getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+        if (fechada) { fora = false; const lida = e.reserva; e.reserva = null; fireEvent.click(within(janela()).getByRole("button", { name: "Descartar" })); e.reserva = lida; }
+        expect(screen.queryByText("Envio iniciado e não concluído por Engenharia.")).toBeNull();
+        fora = false;
+        await act(() => vi.advanceTimersByTimeAsync(3000));
+        expect(await screen.findByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
+        cleanup();
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
   it("a janela fechada com o e-mail saindo, e o envio falha no meio: o aviso do envio retido aparece no cartão", async () => {
     let falhar!: () => void;
     const e = servidor(null, new ApiErro(500, "Não deu para confirmar se o e-mail saiu.")), daqui = api.getMockImplementation()!;

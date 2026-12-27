@@ -5,7 +5,7 @@ import EspelhoEntradas from "./EspelhoEntradas";
 import { api, ApiErro, mensagemDeErro } from "./api";
 import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
 import { Baixar, BarraDoEnvio, FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
-import { emailSaiu, envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
+import { envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type DuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
 import { larDoEspelho, tituloMedicao } from "./medicao";
 import { brl, fmtTamanho } from "./formato";
 import { Link } from "./Link";
@@ -1013,7 +1013,7 @@ const enderecos = (t: string) => t.split(/[\s,;]+/).map(x => x.trim().toLowerCas
  *  Depois de qualquer recusa ou erro o passo se le de novo, atras da janela: o e-mail que saiu sem o registro final, ou que
  *  nao se sabe se saiu, aparece nele com o aviso do envio retido. */
 function JanelaFaturamento({ contratoId, espelho, previa, duvida, aoFechar, aoGerar, aoEnviar, aoReler, aoConcluir }: {
-  contratoId: number; espelho: EspelhoDetalhe; previa: PreviaEnvio; duvida: ReturnType<typeof useDuvidaDoEmail>; aoFechar: () => void; aoGerar?: () => void;
+  contratoId: number; espelho: EspelhoDetalhe; previa: PreviaEnvio; duvida: DuvidaDoEmail; aoFechar: () => void; aoGerar?: () => void;
   /** saiu (quem chama fecha a janela, se `naTela`) */
   aoEnviar: (para: string[], naTela: boolean) => void; aoReler: () => void;
   /** o e-mail ja' tinha saido e o registro foi concluido daqui: a janela nao tem mais o que enviar */
@@ -1062,7 +1062,7 @@ function JanelaFaturamento({ contratoId, espelho, previa, duvida, aoFechar, aoGe
       return x?.envio && x.envio.id !== espelho.envio?.id ? "saiu" : x?.reserva?.ja_saiu ? "retido" : x?.reserva ? "saindo" : "nao";
     };
     try {
-      await conferir<object>(() => mandarEmail(() => api<object>(`/api/espelhos/${espelho.id}/enviar`, { method: "POST", body: leva }), ler), () => emailSaiu(ler), {
+      await conferir<object>(() => mandarEmail(() => api<object>(`/api/espelhos/${espelho.id}/enviar`, { method: "POST", body: leva }), ler), duvida.saiu(ler, aoReler), {
         leva, desistiu: duvida.sinal(), dizer: setErro, recado: () => e => envioNaoConfirmado(e, `o espelho nº ${espelho.numero}`),
         feito: (_r, naTela) => {
           setM(inicial);          // enviado: o e-mail deixa de ser rascunho antes de a janela sair

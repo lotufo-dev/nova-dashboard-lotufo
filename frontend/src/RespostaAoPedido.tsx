@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { PODE_SAIR } from "./AndamentoEnvio";
-import { api, ApiErro, mensagemDeErro, semResposta } from "./api";
+import { api, ApiErro, mensagemDeErro } from "./api";
 import { FilaDoEnvio, useFilaDeEnvio } from "./arquivosKit";
 import { useAgirLocal } from "./Boletim";
-import { emailEnviado, emailSaiu, envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
+import { emailEnviado, envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type DuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { fmtTamanho } from "./formato";
 import AvisoEnvioRetido, { type EnvioReservadoLido } from "./AvisoEnvioRetido";
@@ -125,7 +125,7 @@ type Previa = {
  *  novo quando a janela fecha depois de um envio que falhou, ou quando ele falha com ela ja' fechada. Fechada com o e-mail
  *  saindo, o fim vai na mensagem; a conexao que cai no meio nao diz que ele nao saiu: quem diz e' o servidor (`situacao`). */
 export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, aoReler, aoEnviado }: {
-  url: string; resposta: RespostaOrgao; duvida: ReturnType<typeof useDuvidaDoEmail>; aoFechar: (reler: boolean) => void; aoReler: () => void;
+  url: string; resposta: RespostaOrgao; duvida: DuvidaDoEmail; aoFechar: (reler: boolean) => void; aoReler: () => void;
   /** a resposta saiu (agora, ou o envio retido foi concluido ou encerrado): o pedido esta' atendido */
   aoEnviado: (aberta: boolean) => void;
 }) {
@@ -187,13 +187,15 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
     return r?.ja_saiu ? "retido" : r ? "saindo" : "nao";
   };
 
+  /** O envio retido (o outro clique, ou o incerto): a situacao relida traz a reserva, que se resolve daqui ou, fechada a janela, do cartao. */
+  const mostrarRetido = () => { if (naTela.current) void reler().catch(() => {}); else aoReler(); };
   async function enviar(msg: Mensagem) {
     if (!previa) return;
     setFazendo("enviar"); setRecusa("");
     const leva = JSON.stringify({ documentos: escolhidos, para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo,
       anexos_previa: previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 })) });
     try {
-      await conferir<{ na_conversa?: boolean }>(() => mandarEmail(() => api(`${url}/resposta`, { method: "POST", body: leva }), situacao), () => emailSaiu(situacao), {
+      await conferir<{ na_conversa?: boolean }>(() => mandarEmail(() => api(`${url}/resposta`, { method: "POST", body: leva }), situacao), duvida.saiu(situacao, mostrarRetido), {
         ato: "enviar", leva, desistiu: duvida.sinal(), dizer: setRecusa,
         feito: (r, aberta) => {
           mostrar(emailEnviado("Resposta enviada ao órgão.", msg.para, r.na_conversa === undefined ? ""
@@ -205,8 +207,7 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
     } catch (e) {
       tentou.current = true;
       setRecusa(motivoDoEnvio(e));
-      // o envio retido (o outro clique, ou o incerto): a situacao relida traz a reserva, que se resolve daqui
-      if (podeTerFicadoRetido(e) || semResposta(e)) { if (naTela.current) void reler().catch(() => {}); else aoReler(); }
+      if (podeTerFicadoRetido(e)) mostrarRetido();
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "ANEXOS_MUDARAM") {
         try { setPrevia(await api<Previa>(`${url}/resposta/previa`, { method: "POST", body: JSON.stringify({ documentos: escolhidos }) })); }
         catch { setPrevia(null); }

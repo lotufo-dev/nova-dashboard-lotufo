@@ -1222,6 +1222,21 @@ describe("Espelho: o envio externo", () => {
       expect([servidor.pedidos, aoMudar.mock.calls.length]).toEqual([1, 1]);
     });
 
+    // a tela dizia para conferir os Enviados e nunca mostrava o aviso que resolve o envio: só recarregando a página
+    it("o servidor volta e o envio ao faturamento ficou retido: o aviso dele aparece no passo sozinho", async () => {
+      const reserva = { tabela: "espelhos", id: 7, envio_reservado_em: "2026-10-20 14:05:00", reservado_por: "Engenharia", ja_saiu: null };
+      const servidor = comQueda(() => (servidor.pedidos ? { reserva } : {}), () => {});
+      passo();
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar ao faturamento" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar" }));
+      await segundo(6);
+      expect(screen.getByRole("alert").textContent).toMatch(/o e-mail pode ter saído/);
+      expect(screen.queryByText("Envio iniciado e não concluído por Engenharia.")).toBeNull();
+      servidor.volta();
+      await segundo(2);
+      expect(await screen.findByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
+    });
+
     it("o registro que encerra o envio retido não se desfaz, também quando a resposta que o diria se perdeu", async () => {
       const reserva = { tabela: "espelhos", id: 7, envio_reservado_em: "2026-10-20 14:05:00", reservado_por: "Engenharia", ja_saiu: null };
       let gravado: Record<string, string> | null = null;

@@ -4,9 +4,9 @@ import { CaixaJustificativa } from "./CaixaAviso";
 import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
 import ErroCampo from "./ErroCampo";
-import { api, mensagemDeErro, semResposta } from "./api";
+import { api, mensagemDeErro } from "./api";
 import { AnexarNaHora, Baixar, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
-import { emailEnviado, emailSaiu, envioNaoConfirmado, mandarEmail, useDuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
+import { emailEnviado, envioNaoConfirmado, mandarEmail, useDuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
 import { brl, contar, fmtTamanho as mb } from "./formato";
 import { fmtCompetencia, fmtDataPura } from "./tempo";
 import Pendencias from "./Pendencias";
@@ -250,8 +250,6 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const recusar = (qual: Ato | "assinado", e: unknown, motivo = mensagem(e)) => {
     setRecusada({ ato: qual, motivo, reserva: envioReservado(e) ? e.corpo : null });
     if (podeTerFicadoRetido(e)) void aoMudar();
-    // o e-mail sem resposta tambem pode ter ficado retido; ainda sem servidor, a pagina fica como esta'
-    else if (qual === "enviar" && semResposta(e)) void doServidor().then(aoMudar, () => {});
   };
   /** Um ato do cartao, na `rota` dele. `leva`: o corpo do pedido, em JSON. */
   async function agir<T>(qual: Ato, rota: string, entrou: Entrou<T>, fim: Pick<FimDoPedido<T>, "leva" | "feito" | "formulario" | "desistiu">,
@@ -360,7 +358,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
       if (x.situacao === "enviado") return x.envio_externo_meio ? "retido" : "saiu";       // registrado por fora: nao saiu agora
       return x.reserva?.ja_saiu ? "retido" : x.envio_reservado_em ? "saindo" : "nao";
     };
-    return agir<object>("enviar", "enviar", () => emailSaiu(ler), {
+    return agir<object>("enviar", "enviar", duvida.saiu(ler, aoMudar), {
       leva, desistiu: duvida.sinal(), feito: () => { setPrevia(null); setAcabou(true); avisar(emailEnviado("Ofício enviado ao órgão.", m.para)); return aoMudar(); },
     }, () => mandarEmail(() => api<object>(`/api/pleitos/${p.id}/enviar`, { method: "POST", body: leva }), ler));
   };
