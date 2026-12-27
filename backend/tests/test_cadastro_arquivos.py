@@ -338,6 +338,32 @@ def test_numero_de_documento_sem_aspas_e_guardado_como_texto_com_aviso(tmp_path)
                                                  ("instrumentos[par-1].numero", "10"))]
 
 
+def test_campo_que_o_sistema_nao_conhece_avisa_e_diz_qual_parece(tmp_path):
+    """Uma letra errada no nome do campo apagava o fim da execucao, e o aviso de prazo sumia junto. So' avisa: recusar
+    pararia o cadastro que ja' tem um campo sem uso."""
+    obra = {**{k: v for k, v in CONTRATO.items() if k != "execucao_fim"}, "execucao_fin": "2026-08-28", "observacao": "x",
+            "instrumentos": [
+                {"chave": "ap-1", "tipo": "apostilamento_prazo", "data": "2026-05-04", "nova_execucao": "2027-03-29",
+                 "nova_vigencia_fim": "2027-06-27"},
+                {"chave": "end-1", "tipo": "endosso_garantia", "data": "2026-05-10", "referente": "ap-1", "marco": "provisorio"}]}
+    orgao = {**{k: v for k, v in ORGAO.items() if k != "protocolo_para"}, "protocolo_pra": ["a@orgao-a.exemplo.com.br"],
+             "separa_reajuste": True, "junta_naturezas": False}
+    avisos = ca.preparar(_escrever(tmp_path, orgaos=[orgao], contratos=[obra]))["avisos"]
+    nao_usa = "o sistema não conhece este campo e não usa o que está nele"
+    assert avisos == [
+        f"orgaos.yaml[sinfra-suef1]: protocolo_pra: {nao_usa}; confira se é protocolo_para",
+        f"orgaos.yaml[sinfra-suef1]: separa_reajuste: {nao_usa}; quem junta ou separa o reajuste é junta_naturezas (true ou false)",
+        f"MT-402: execucao_fin: {nao_usa}; confira se é execucao_fim",
+        f"MT-402: observacao: {nao_usa}; confira o nome ou tire do arquivo",
+        f"MT-402: instrumentos[ap-1]: nova_execucao: {nao_usa}; confira se é nova_execucao_fim",
+        f"MT-402: instrumentos[end-1]: marco: {nao_usa}; confira o nome ou tire do arquivo"]
+
+
+def test_cadastro_de_exemplo_so_tem_campo_que_o_sistema_usa():
+    from tests.conftest import CADASTRO_EXEMPLO
+    assert [a for a in ca.preparar(CADASTRO_EXEMPLO)["avisos"] if "não conhece" in a] == []
+
+
 def test_copia_extras_do_contrato_normalizada_e_validada(tmp_path):
     cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "copia_extras": [" Eng.Obra@Lotufo.com ", "eng.obra@lotufo.com"]}]))
     assert cad["contratos"][0]["copia_extras"] == ["eng.obra@lotufo.com"]

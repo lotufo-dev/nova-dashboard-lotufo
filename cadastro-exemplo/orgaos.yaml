@@ -8,9 +8,7 @@
   protocolo_para: [protocolo@exemplo.gov.br]
   canal: email                # email: o sistema envia a planilha/carta; portal: monta o pacote para baixar (#954)
   protocolo_copia: [engenharia@exemplo.com.br, faturamento@exemplo.com.br]
-  pede_devolutiva: false
-  separa_reajuste: false
-  exige_planilha: true
+  # junta_naturezas: true     # a medição e o reajuste vão no mesmo e-mail e ofício; sem a chave, vale a regra da família
   limite_mb_por_documento: 25
   folga_vigencia_dias: 90
   vigencia_automatica: true

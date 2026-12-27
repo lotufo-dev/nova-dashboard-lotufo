@@ -5,6 +5,7 @@ NAO toca o banco: devolve a estrutura que `cadastro_aplicar` grava. Todos os err
 acumulados (um cadastro com tres problemas mostra os tres) e levantados de uma vez.
 """
 import datetime
+import difflib
 import hashlib
 import ipaddress
 import json
@@ -75,6 +76,37 @@ _CAMPOS_INSTRUMENTO = {"chave", "tipo", "data", "numero", "objeto", "corrige", "
 # #262 (spec 2026-10-20 §3.2): o aditivo de valor e' de execucao ou de reajuste (SES: reajuste por termo aditivo)
 NATUREZAS = ("execucao", "reajuste")
 TIPOS_COM_NATUREZA = ("aditivo_valor", "aditivo_misto")
+
+
+# O que cada tipo de termo diz a mais (vai em `dados`). Fora daqui, o campo nao vale nada: ver `_fora_do_modelo`
+_SO_DO_REAJUSTE = {"data_base", "ciclo"}
+_CAMPOS_DO_TIPO = {
+    "aditivo_valor": _SO_DO_REAJUSTE, "aditivo_misto": _SO_DO_REAJUSTE,
+    "apostilamento_reajuste": _SO_DO_REAJUSTE | {"eficacia", "periodo", "competencias", "percentual", "valor"},
+    "endosso_garantia": {"apolice", "vigencia_fim", "referente"}, "marco_encerramento": {"marco"}}
+_CAMPOS_CONTRATO = {
+    "nome_curto", "numero_instrumento", "numero_curto", "nome_exibicao", "orgao", "entidade", "objeto", "objeto_completo",
+    "objeto_carta", "municipio", "lei", "cno", "cno_pdf", "garantia", "art", "numero_processo", "centro_custo_rm",
+    "centros_custo_anteriores_rm", "centro_custo_empresa_rm", "tipos_cobranca_extras_rm", "valor_original", "percentual_lotufo",
+    "execucao_inicio", "execucao_fim", "vigencia_inicio", "vigencia_fim", "folga_vigencia_dias", "status", "status_desde",
+    "sem_reajuste", "datas_base", "fiscais", "destinatarios_extras", "copia_extras", "passos_medicao", "pecas_no_oficio",
+    "documentos_medicao", "documentos_reajuste", "carta_medicao", "custo", "instrumentos", "pleitos_anteriores", "cronograma",
+    "cronograma_superadas"}
+_CAMPOS_ORGAO = {
+    "chave", "nome", "cnpj", "familia", "nome_qdop", "tipo_contratante", "protocolo_para", "protocolo_assinados_para",
+    "protocolo_copia", "canal", "junta_naturezas", "limite_mb_por_documento", "folga_vigencia_dias", "vigencia_automatica",
+    "prazo_boletim_dias", "pacote_assinado", "documentos_medicao", "documentos_reajuste", "ordem_certidoes",
+    "pecas_pleito_reajuste", "carta_destinatario", "pecas"}
+_CAMPO_TROCADO = {"separa_reajuste": "quem junta ou separa o reajuste é junta_naturezas (true ou false)"}
+
+
+def _fora_do_modelo(bruto: dict, conhecidos: set[str], onde: str, avisos: list[str]) -> None:
+    """O campo com o nome errado nao vale nada, e o certo fica vazio sem ninguem saber. Avisa em vez de recusar: o cadastro
+    que ja' existe pode ter um campo sem uso, e recusar pararia o aplicar de todas as obras."""
+    for k in [str(k) for k in bruto if k not in conhecidos]:
+        parecido = difflib.get_close_matches(k, conhecidos - set(bruto), 1)
+        dica = _CAMPO_TROCADO.get(k) or (f"confira se é {parecido[0]}" if parecido else "confira o nome ou tire do arquivo")
+        avisos.append(f"{onde}: {k}: o sistema não conhece este campo e não usa o que está nele; {dica}")
 
 
 def _reajuste_com_valor(inst: dict) -> bool:
@@ -752,6 +784,7 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
         falha("lei", f"use uma de {LEIS}")
     if bruto.get("status") not in STATUS:
         falha("status", f"use um de {STATUS}")
+    _fora_do_modelo(bruto, _CAMPOS_CONTRATO, nome or onde, avisos)
     copia_extras = _emails(bruto.get("copia_extras"), "copia_extras", falha)
     destinatarios_extras = _emails(bruto.get("destinatarios_extras"), "destinatarios_extras", falha)
 
@@ -877,6 +910,8 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
         inst = _instrumento(bruto_i or {}, f"{onde}: instrumentos[{i}]", erros)
         if inst is None:
             continue
+        _fora_do_modelo(bruto_i, _CAMPOS_INSTRUMENTO | _CAMPOS_DO_TIPO.get(inst["tipo"], set()),
+                        f"{nome or onde}: instrumentos[{inst['chave']}]", avisos)
         texto(bruto_i.get("numero"), f"instrumentos[{inst['chave']}].numero")
         if inst["chave"] in vistos:
             falha("instrumentos", f"chave repetida: {inst['chave']}")
@@ -1250,6 +1285,7 @@ def preparar(raiz: Path) -> dict:
         if not isinstance(o, dict) or not _CHAVE.match(str(o.get("chave") or "")):
             erros.append(f"{onde}: chave: inválida ou ausente")
             continue
+        _fora_do_modelo(o, _CAMPOS_ORGAO, f"orgaos.yaml[{o['chave']}]", avisos)
         if o.get("familia") not in FAMILIAS:
             erros.append(f"{onde}: familia: use uma de {FAMILIAS}")
         if not o.get("nome"):
