@@ -66,6 +66,7 @@ testpaths = ["tests"]
 # medir com o plugin tests/contar_pdfs.py; nao separa job.
 markers = [
     "pdf: gera PDF com a fonte da carta (Arial no Windows e no Mac, Liberation Sans no Linux da CI)",
+    "planilha_a_parte: a planilha e' lida no subprocesso de verdade (sem a marca, dentro do teste, que e' mais rapido)",
     "abertura_real: o anexo que vai ao orgao e' aberto de verdade (sem a marca, o arquivo de mentira do teste passa)",
 ]
 

@@ -646,6 +646,31 @@ describe("Leitura da planilha na Nova medição (#952)", () => {
   });
 });
 
+describe("Leitura da planilha: uma por vez", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+
+  it("trocar o nº durante a leitura espera a que está em curso e lê uma vez só, com o último nº", async () => {
+    const soltar: (() => void)[] = [];
+    const VAZIO = { valor_centavos: null, arquivo: null, origem: null, confirmou: null, motivo: "sem aba de resumo", avisos: [] };
+    responder();
+    apiForm.mockImplementation((url: string) => (url.endsWith("/planilhas/leitura")
+      ? new Promise(ok => { soltar.push(() => ok({ medicao: VAZIO, reajuste: VAZIO })); }) : Promise.resolve({})));
+    await abrir();
+    await formularioPronto();
+    const leituras = () => apiForm.mock.calls.filter(([u]) => String(u).endsWith("/planilhas/leitura"));
+    fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [new File(["PK"], "p.xlsx")] } });
+    await waitFor(() => expect(leituras().length).toBe(1));
+    for (const n of ["14", "15", "16"]) {
+      fireEvent.change(screen.getByLabelText("Nº da medição"), { target: { value: n } });
+      await new Promise(ok => setTimeout(ok, 400));               // a pausa depois de digitar
+    }
+    expect(leituras().length).toBe(1);
+    soltar[0]();
+    await waitFor(() => expect(leituras().length).toBe(2));
+    expect((leituras()[1][1] as FormData).get("numero")).toBe("16");
+  });
+});
+
 describe("Leitura da planilha: trocar ou tirar o arquivo (#952, segunda revisão)", () => {
   const xlsx = (nome: string) => new File(["PK"], nome, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   const lido = (v: number | null) => ({ valor_centavos: v, arquivo: v === null ? null : "a.xlsx", origem: v === null ? null : "Resumo!E10",

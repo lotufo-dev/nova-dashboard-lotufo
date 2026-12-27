@@ -66,6 +66,7 @@ def _linha(r) -> dict:
 
 
 TETO_PLANILHA = correio.MAX_TOTAL      # o mesmo da planilha anexada a' mao (api_medicoes.TETO_PLANILHA)
+PRAZO_DA_PLANILHA_S = 120.0        # ninguem espera na tela: a fila cabe no prazo, para o motivo nao ser o servidor ocupado
 TETO_PDF = arquivos.TETO_BYTES          # #996: o mesmo do PDF de nota arrastado (api_notas._bytes_validados)
 ENVIO_DO_FATURAMENTO = "espelho"        # #996: a conversa do e-mail do espelho, respondida pelo faturamento
 # o "quem fez" da nota que chegou pela resposta: ninguem clicou; a auditoria grava "pelo sistema"
@@ -206,7 +207,7 @@ def _ler_planilhas(c, msg: dict, numero: int, tipo: str = "execucao") -> list[di
             continue
         vistos.add(sha)
         try:
-            lido = leitor_planilha.ler_arquivos([(nome, dados)], numero)[chave]
+            lido = leitor_planilha.ler_com_limite([(nome, dados)], numero, prazo=PRAZO_DA_PLANILHA_S)[chave]
             valor, motivo = lido["valor_centavos"], lido["motivo"]
         except Exception as e:      # o leitor nunca derruba a leitura das respostas: fica sem valor, com o motivo
             log.exception("leitor da planilha %s da resposta", nome)

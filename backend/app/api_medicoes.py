@@ -602,7 +602,7 @@ def ler_planilha(contrato_id: ID, numero: int = Form(..., ge=1, le=999),
             grandes.append(nome)
         else:
             lidos.append((nome, dados))
-    r = leitor_planilha.ler_arquivos(lidos, numero, medicao_centavos)
+    r = leitor_planilha.ler_com_limite(lidos, numero, medicao_centavos)
     for k in ("medicao", "reajuste"):
         for nome in grandes:
             aviso = (f"{nome} tem mais de {TETO_PLANILHA_XLSX // (1024 * 1024)} MB e não foi lido; digite o valor "

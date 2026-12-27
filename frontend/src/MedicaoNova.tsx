@@ -124,17 +124,21 @@ function useLeitura(contratoId: number, arquivos: File[], numero: string, medica
     ? `${lidas.map(f => `${f.name}|${f.size}|${f.lastModified}`).join("/")}|${numero}` : "";
   const valor = useRef(medicaoValor);
   useEffect(() => { valor.current = medicaoValor; });
+  // uma leitura por vez: a de antes nao para no servidor, e corrigir o nº cinco vezes deixava a certa atras de cinco
+  const emCurso = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => {
     setLeitura(null);
     if (!chave) { setLendo(false); return; }
     let vivo = true;
     setLendo(true);
-    const t = setTimeout(() => {
+    const t = setTimeout(async () => {
+      await emCurso.current;
+      if (!vivo) return;
       const fd = new FormData();
       fd.append("numero", numero);
       if (valor.current) fd.append("medicao_valor", valor.current);
       for (const f of lidas) fd.append("planilha", f);
-      apiForm<Omit<Leitura, "chave">>(`/api/contratos/${contratoId}/planilhas/leitura`, fd)
+      emCurso.current = apiForm<Omit<Leitura, "chave">>(`/api/contratos/${contratoId}/planilhas/leitura`, fd)
         .then(r => { if (vivo) setLeitura({ ...r, chave }); })
         .catch(() => {                                         // sem a leitura, a pessoa digita
           if (!vivo) return;

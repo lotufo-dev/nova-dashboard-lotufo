@@ -97,7 +97,8 @@ paths:
   colega apaga o aviso, mas não é reenvio. A devolução que só cita alguém que não estava no e-mail (uma pessoa da lista do órgão) avisa em amarelo, "para
   ao menos um destinatário": os outros podem ter recebido.
   Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da
-  planilha anexada à mão: o leitor acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
+  planilha anexada à mão: o leitor (num processo à parte, uma por vez e com prazo: `leitor_planilha.ler_com_limite`) acha
+  o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
   com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão), por isso não vira versão por
   cima de revisão ainda não enviada nem de envio em andamento, e não vira sozinha quando o remetente é do domínio
   de quem enviou nem quando a resposta foi escrita antes da versão vigente, ou no dia em que

@@ -617,6 +617,9 @@ def _trabalho(pdf: bytes, modo: str, envia, opcoes=None) -> None:
         elif modo == "conferir_carta":   # issue #953, parte C: o assinado da carta da medicao; `opcoes` = o pedido
             from app import assinatura
             valor = assinatura.conferir_carta(opcoes)
+        elif modo == "planilha":         # a planilha da medicao; `opcoes` = os argumentos de `ler_arquivos`
+            from app import leitor_planilha
+            valor = leitor_planilha.ler_arquivos(*opcoes)
         elif modo == "dormir":
             time.sleep(60)
             valor = None

@@ -19,13 +19,15 @@ import io
 import math
 import posixpath
 import re
+import threading
+import time
 import unicodedata
 import zipfile
 from dataclasses import dataclass, field
 
 from defusedxml import ElementTree       # XML de fora: sem entidade expandida
 
-from app import dinheiro
+from app import dinheiro, leitura_pdf
 from app.leitura_planilha_medicao import (COMPRESSOES, GRANDE_DEMAIS, MAX_BYTES_ARQUIVO, MAX_BYTES_RELS,
                                           MAX_BYTES_TEXTOS, MAX_ENTRADAS, MAX_TEXTOS, PlanilhaRecusada,
                                           _recusar_indice_grande)
@@ -39,7 +41,15 @@ MAX_LINHAS = 20_000
 MAX_CELULAS = 1_500_000                 # somadas as abas visiveis; a maior real tem ~510 mil (~215 bytes cada)
 MAX_MESCLADAS = 50_000
 MAX_ROTULOS = 500                       # celulas que casam um mesmo grupo de rotulo numa aba (os lacos cruzam pares)
+MAX_ACHADOS = 5_000                     # totais achados numa aba: os rotulos abaixo do teto ainda se cruzam aos milhares
 ROTULOS_DEMAIS = "a planilha repete rótulos de total demais para ler"
+# a leitura `ler_com_limite`: uma por vez, e o prazo conta desde a espera pela vaga. A maior de verdade (510 mil celulas) leva
+# poucos segundos; a do teto de celulas, 25 s (#1019)
+PRAZO_S = 60.0
+_VAGA = threading.BoundedSemaphore(1)
+DEMOROU = "a leitura da planilha demorou demais e foi interrompida; digite o valor"
+OCUPADO = "o servidor estava lendo outra planilha; digite o valor ou anexe de novo em alguns minutos"
+NAO_LEU = "a planilha não pôde ser lida; digite o valor"
 MAX_BYTES_WORKBOOK = 30_000_000         # inteiro: o calcPr (calculo manual) vem depois dos nomes definidos
 MAX_BYTES_ESTILOS = 30_000_000          # a real chega a 11 MB
 MAX_BYTES_ABA = 150_000_000             # cada aba lida; a maior aba visivel real tem ~56 MB descompactada
@@ -442,6 +452,7 @@ class _Ix:
         self.alt = {(r1, c1): r2 - r1 + 1 for (r1, c1, r2, c2) in aba.mescladas}
         self._rot: dict[str, list] = {}
         self._linhas: dict[int, list[int]] | None = None
+        self.achados = 0
 
     def casa(self, grupo_ou_id: str, texto: str) -> str | None:
         for i in GRUPOS.get(grupo_ou_id, [grupo_ou_id]):
@@ -487,6 +498,9 @@ class _Ix:
 
 def _achado(tipo, ix: _Ix, r, c, n, vocab, por_n=False) -> Achado:
     v, cel = n
+    ix.achados += 1
+    if ix.achados > MAX_ACHADOS:
+        raise PlanilhaRecusada(ROTULOS_DEMAIS)
     return Achado(tipo, ix.aba.nome, r, c, v, frozenset(vocab), cel.f if cel.tem_f else None, por_n=por_n,
                   erro=cel.erro)
 
@@ -612,12 +626,18 @@ def _quadro(ix: _Ix, id_grupo: str, tipo: str) -> list[Achado]:
 def _razao(ix: _Ix, id_coluna: str, tipo: str) -> list[Achado]:
     """Razao por medicao: coluna "Medição" com "8ª" e a coluna pedida na mesma linha."""
     out = []
+    cabs: dict[int, list] = {}          # por linha e por coluna: os tres rotulos cruzados um a um davam 125 milhoes de voltas
+    for (mr, mc), idm in ix.rotulos("lg_cab_medicao"):
+        cabs.setdefault(mr, []).append((mc, idm))
+    linhas: dict[int, list] = {}
+    for (r, c), idl in ix.rotulos("lg_linha_n"):
+        linhas.setdefault(c, []).append((r, idl))
     for (hr, hc), idc in ix.rotulos(id_coluna):
-        for (mr, mc), idm in ix.rotulos("lg_cab_medicao"):
-            if mr != hr or mc >= hc:
+        for mc, idm in cabs.get(hr, []):
+            if mc >= hc:
                 continue
-            for (r, c), idl in ix.rotulos("lg_linha_n"):
-                if c == mc and r > hr:
+            for r, idl in linhas.get(mc, []):
+                if r > hr:
                     n = ix.num(r, hc)
                     if n is not None:
                         out.append(_achado(tipo, ix, r, hc, n, {idc, idm, idl}, por_n=True))
@@ -908,6 +928,28 @@ def _json(L: Leitura) -> dict:
             "motivo": L.motivo or None, "avisos": list(L.avisos)}
 
 
+def _vazia(motivo: str) -> dict:
+    vazio = {"valor_centavos": None, "arquivo": None, "origem": None, "confirmou": None, "motivo": motivo}
+    return {"medicao": {**vazio, "avisos": []}, "reajuste": {**vazio, "avisos": []}}
+
+
+def ler_com_limite(arquivos: list[tuple[str, bytes]], N: int, medicao_centavos: int | None = None,
+                   prazo: float | None = None) -> dict:
+    """`ler_arquivos` num subprocesso, como a leitura de PDF (`leitura_pdf.com_limite`): a planilha pesada, que pode vir
+    de fora, nao segura as telas dos outros, e a que passa do prazo volta sem valor, com o motivo. Nunca levanta."""
+    if not any((nome or "").lower().endswith(EXTENSOES) for nome, _dados in arquivos):
+        return ler_arquivos(arquivos, N, medicao_centavos)      # nada a abrir: sem o custo do processo
+    ate = time.monotonic() + (PRAZO_S if prazo is None else prazo)
+    try:
+        return leitura_pdf.com_limite(b"", "planilha", None, (arquivos, N, medicao_centavos), ate=ate, vagas=_VAGA)
+    except leitura_pdf.LeituraOcupada:
+        return _vazia(OCUPADO)
+    except leitura_pdf.LeituraDemorou:
+        return _vazia(DEMOROU)
+    except ValueError:                  # o processo morreu (memoria) ou o leitor quebrou: o motivo tecnico fica no log
+        return _vazia(NAO_LEU)
+
+
 def ler_arquivos(arquivos: list[tuple[str, bytes]], N: int, medicao_centavos: int | None = None) -> dict:
     """A leitura dos arquivos anexados a abertura da medicao N: {"medicao": {...}, "reajuste": {...}}, cada um com
     `valor_centavos` (ou None), `arquivo` (o nome do lido), `origem` e `confirmou` ("Aba!Célula"), `motivo` (por que
@@ -923,10 +965,7 @@ def ler_arquivos(arquivos: list[tuple[str, bytes]], N: int, medicao_centavos: in
         except PlanilhaRecusada as e:
             recusas.append(f"{nome}: {e}")
     if not pastas:
-        motivo = "; ".join(recusas) or "nenhuma planilha .xlsx anexada"
-        vazio = {"valor_centavos": None, "arquivo": None, "origem": None, "confirmou": None, "motivo": motivo,
-                 "avisos": []}
-        return {"medicao": dict(vazio), "reajuste": dict(vazio)}
+        return _vazia("; ".join(recusas) or "nenhuma planilha .xlsx anexada")
     try:
         med, rj = ler_conjunto(pastas, N, medicao_centavos, nomes)
     except PlanilhaRecusada as e:
