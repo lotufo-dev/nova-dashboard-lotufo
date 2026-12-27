@@ -518,6 +518,9 @@ def a_validar_desde(conn) -> dict[int, str]:
             ate = None if errada else max(c["no_correio"] for c in chegadas)
             chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["criado_em"])
                         and not (pior == 3 and _respondido_pelo_outlook_depois(conn, mid, c["no_correio"], ate))]
+        elif estado == "espelho_enviado":
+            # so' notas certas: se outra foi pedida no meio (e a errada o RM ja' cancelou), conta a primeira que chegou depois do pedido
+            chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["criado_em"])] or chegadas
         if chegadas:
             out[mid] = min(c["criado_em"] for c in chegadas)
     return out

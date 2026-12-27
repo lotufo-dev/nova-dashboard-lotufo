@@ -1004,3 +1004,37 @@ def test_nota_de_imposto_diferente_volta_ao_faturamento_so_quando_o_espelho_sai_
     conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-09 14:00:00' WHERE nome='NFS 3102.pdf'")
     conn.commit()
     assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-09")
+
+
+def test_nota_errada_cancelada_no_rm_nao_leva_a_contagem_para_antes_do_pedido_de_outra(conn, integra, _texto, sim):
+    """Chegaram uma nota certa e uma errada, outra foi pedida com o espelho e chegou: a vez conta dela. Quando o RM cancela
+    a errada, a contagem continua dali, e nao volta para o dia da primeira."""
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid)
+    conn.execute("UPDATE envios SET enviado_em='2026-07-01 14:00:00'")
+    conn.execute("UPDATE espelhos SET criado_em='2026-07-01 13:00:00'")
+    conn.commit()
+
+    def chega(texto, numero, nome, dia):
+        _texto(texto)
+        _resposta(sim, anexos=(f"NFS {numero}.pdf",), conteudo=PDF + nome.encode(), nome=nome)
+        arq = sim / "conversa-espelho-1" / f"{nome}.json"
+        arq.write_text(arq.read_text(encoding="utf-8").replace("2026-07-02T14:00", f"{dia}T14:00"), encoding="utf-8")
+        respostas_orgao.ler(conn, U)
+        conn.execute("UPDATE medicao_documentos SET criado_em=? WHERE nome=?", (f"{dia} 14:10:00", f"NFS {numero}.pdf"))
+        conn.commit()
+
+    chega(_nota_como(saidas[0], 2224), 2224, "001", "2026-07-06")
+    chega(_nota_como(_vg(saidas, valor=saidas[1]["valor"] + 900), 3102), 3102, "002", "2026-07-06")
+    assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-06")
+    eid = _envio_do_espelho(conn, mid)
+    conn.execute("UPDATE envios SET enviado_em='2026-07-08 14:00:00' WHERE id=?", (eid,))
+    conn.commit()
+    assert _da_vez(conn, mid) == ("Notas", "faturamento", None, "2026-07-08")
+    chega(_nota_como(saidas[1], 3103), 3103, "003", "2026-07-15")
+    assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-15")
+    conn.execute("UPDATE notas_fiscais SET situacao='cancelada' WHERE documento_id=(SELECT id FROM medicao_documentos "
+                 "WHERE nome='NFS 3102.pdf')")
+    conn.commit()
+    assert [x["grupo"] for x in notas.a_validar(conn, mid)] == [1, 1]
+    assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-15")
