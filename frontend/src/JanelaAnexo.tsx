@@ -6,7 +6,7 @@ import {
 import { Girador, IconeKit } from "./iconesKit";
 import { type EmpresaDoc } from "./documentosTela";
 import { fraseSaiuDe, type SaiuDe } from "./matriz";
-import { Campo, Janela, Selo, type TomSelo } from "./pecasKit";
+import { Aviso, Campo, Janela, Selo, type TomSelo } from "./pecasKit";
 // emissao/validade sao DATAS PURAS do papel que o orgao emitiu: fmtDataPura nao passa por fuso.
 import { fmtCompetencia, fmtDataPura } from "./tempo";
 import "./janelaAnexo.css";
@@ -20,7 +20,8 @@ import "./janelaAnexo.css";
  * entre as que o cabecalho cita). Na certidao lida do texto do PDF o tipo fica travado (o servidor confere tipo e datas
  * com o texto); "Regularidade mensal" so' aparece quando a leitura disse folha ou o PDF nao tem texto.
  * `empresaPadrao` e `tipoPedido` (Obra, Inicio, Envio da nota, pagina da empresa) abrem a janela ja' com a empresa e o
- * documento; a leitura de outra empresa vem com aviso. Fechar guarda o que falta salvar: o botao Anexar PDF reabre a fila.
+ * documento; a leitura de outra empresa vem com aviso. Fechar guarda o que falta salvar: em Documentos o botao Anexar PDF
+ * reabre a fila; na Obra e no Envio da nota, que nao o tem, o aviso FilaPorSalvar.
  * Apolice e endosso nao entram aqui: sao do cadastro (Administracao). */
 
 type EstadoFicha = "fila" | "lendo" | "confira" | "digite" | "recusado" | "jacad" | "gravando" | "gravada";
@@ -114,14 +115,27 @@ const competenciaDoNome = (nome: string) => {
 /** "válida até dd/mm/aaaa" da recusa de repetida, para o selo "Já cadastrada · válida até …" (como no prototipo). */
 const validadeDaRepetida = (mensagem?: string) => /válida até (\d{2}\/\d{2}\/\d{4})/.exec(mensagem ?? "")?.[1];
 
+/** O aviso da pagina que abre a janela pela linha do documento e nao tem o botao Anexar PDF: o que ficou por salvar e a volta
+ *  a' fila. `n`: o de `aoFicarNaFila`. */
+export function FilaPorSalvar({ n, aoReabrir }: { n: number; aoReabrir: () => void }) {
+  if (!n) return null;
+  return (
+    <Aviso tom="alerta" papel="status" acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={aoReabrir}>Reabrir a fila</button>}>
+      {n === 1 ? "Ficou 1 arquivo não salvo." : `Ficaram ${n} arquivos não salvos.`}
+    </Aviso>
+  );
+}
+
 const JanelaAnexo = forwardRef<AnexarRef, {
   empresas: EmpresaDoc[]; empresaPadrao?: EmpresaDoc; tipoPedido?: string;
   aoGravar: (salvo: Salvo) => Promise<string | void> | string | void;
   /** O anuncio da pagina (fora da janela): o que ficou na fila quando a janela fecha. */
   anunciar?: (t: string) => void;
+  /** Quantos arquivos ficaram por salvar com a janela fechada (zero com ela aberta): o `FilaPorSalvar` da pagina. */
+  aoFicarNaFila?: (n: number) => void;
   /** Quantos arquivos lidos esperam a pessoa salvar (Confira, Digite): o contador "N não salvas" do botao da pagina. */
   aoMudarPendentes?: (n: number) => void;
-}>(function JanelaAnexo({ empresas, empresaPadrao, tipoPedido, aoGravar, anunciar, aoMudarPendentes }, ref) {
+}>(function JanelaAnexo({ empresas, empresaPadrao, tipoPedido, aoGravar, anunciar, aoFicarNaFila, aoMudarPendentes }, ref) {
   const id = useId();
   const [fila, setFila] = useState<Ficha[]>([]);
   const [aberta, setAberta] = useState(false);
@@ -160,6 +174,8 @@ const JanelaAnexo = forwardRef<AnexarRef, {
 
   const porSalvar = fila.filter(x => x.estado === "confira" || x.estado === "digite").length;
   useEffect(() => { aoMudarPendentes?.(porSalvar); }, [porSalvar, aoMudarPendentes]);
+  const naFila = aberta ? 0 : fila.filter(x => PENDENTES.includes(x.estado)).length;
+  useEffect(() => { aoFicarNaFila?.(naFila); }, [naFila, aoFicarNaFila]);
 
   // as URLs do "Ver PDF" saem com a janela (a pagina que a usa pode sair com fila pendente)
   useEffect(() => () => { filaRef.current.forEach(x => soltarUrl(x.url)); }, []);
