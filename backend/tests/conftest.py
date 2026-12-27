@@ -132,8 +132,8 @@ def planilha_no_proprio_teste(request, monkeypatch):
     marca `planilha_a_parte`."""
     if not request.node.get_closest_marker("planilha_a_parte"):
         from app import leitor_planilha
-        monkeypatch.setattr(leitor_planilha, "ler_com_limite", lambda arqs, n, medicao=None, prazo=None:
-                            leitor_planilha.ler_arquivos(arqs, n, medicao))
+        monkeypatch.setattr(leitor_planilha, "ler_com_limite", lambda arqs, n, medicao=None, prazo=None, no_orgao=None:
+                            leitor_planilha.ler_arquivos(arqs, n, medicao, no_orgao))
 
 
 @pytest.fixture(autouse=True)
