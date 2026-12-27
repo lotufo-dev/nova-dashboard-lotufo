@@ -3392,3 +3392,20 @@ def test_correcao_do_prazo_vale_em_qualquer_um_dos_lancamentos_repetidos(conn, c
     assert (v["execucao_fim_vigente"], v["vigencia_fim_vigente"]) == (PRAZO_1["nova_execucao_fim"], PRAZO_1["nova_vigencia_fim"])
     assert v["valor_vigente_centavos"] == _contrato()["valor_original_centavos"] + MISTO_1["delta_valor_centavos"]
     assert len(_carta(conn)) == 1 and "30/04/2027" in _carta(conn)[0]
+
+
+def test_aplicar_nao_repete_o_aviso_de_data_que_o_validar_ja_deu(conn, tmp_path):
+    """O relatorio do aplicar comeca com os avisos do validar: a correcao nova com outra data de assinatura sai uma vez so'."""
+    from app import cadastro_arquivos
+    from tests.test_cadastro_arquivos import CONTRATO, _escrever
+    ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-07-10", "numero": "TA 3", "delta_valor": "5.000,01",
+          "natureza": "execucao", "nova_execucao_fim": "2027-03-30"}
+    outro = {**ta, "chave": "ta-04", "data": "2026-09-15", "numero": "TA 4", "tipo": "aditivo_prazo", "corrige": "ta-03",
+             "nova_execucao_fim": "2027-05-30"}
+    del outro["delta_valor"], outro["natureza"]
+    # outra data de assinatura e, no prazo, outra data que nao vale (a do 4º termo vale): os dois avisos da correcao nova
+    ret = {**ta, "chave": "ta-03-ret", "corrige": "ta-03", "data": "2026-07-20", "nova_execucao_fim": "2027-04-15"}
+    cad = cadastro_arquivos.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": [ta, outro, ret]}]))
+    do_validar = [a for a in cad["avisos"] if "ta-03" in a]
+    assert len(do_validar) == 2
+    assert [a for a in cadastro_aplicar.aplicar(conn, 1, cad)["avisos"] if "ta-03" in a] == do_validar

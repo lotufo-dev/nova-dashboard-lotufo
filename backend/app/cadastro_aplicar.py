@@ -1282,10 +1282,10 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel, avisos) -> None:
                              f"valor de {alvo}; para anular o valor, use aditivo_valor com corrige: {alvo} e "
                              "delta_valor: 0,00; para trocar só a data, use aditivo_prazo")
     chaves_novas = {linhas[i]["chave_cadastro"] for i in novas}
-    avisos += [f"{nome}: {texto}" for chaves, texto in correcao_aditivo.datas_diferentes(linhas, sai)
-               if chaves_novas & set(chaves)]
-    avisos += [f"{nome}: {texto}" for chave, texto in correcao_aditivo.datas_de_outro_termo(linhas, sai)
-               if chave in chaves_novas]
+    das_datas = [texto for chaves, texto in correcao_aditivo.datas_diferentes(linhas, sai) if chaves_novas & set(chaves)]
+    das_datas += [texto for chave, texto in correcao_aditivo.datas_de_outro_termo(linhas, sai) if chave in chaves_novas]
+    # o que o `validar` ja' disse esta' em `avisos`: aqui, so' o que ele nao sabe (o que foi assinado na tela)
+    avisos += [aviso for texto in das_datas if (aviso := f"{nome}: {texto}") not in avisos]
     for inst in fila:
         rotulo = f"{nome}/{inst['chave']}"
         if inst["tipo"] in TIPOS_ADITIVO:
