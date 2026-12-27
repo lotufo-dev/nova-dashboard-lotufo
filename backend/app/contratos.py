@@ -90,7 +90,8 @@ def mudar_estado(conn, usuario_id: int, contrato_id: int, novo: str, data: str, 
 def aditivos_que_valem(conn: sqlite3.Connection, contrato_id: int, corretor: dict | None = None) -> list[dict]:
     """Os aditivos assinados do contrato, em ordem de assinatura, sem o que outro aditivo corrigiu (`corrige_chave`,
     migracao 059). Instrumento aplicado nao se altera: a correcao e' um instrumento novo, que substitui no corrigido so'
-    o que ela traz -- o valor, o fim da execucao, o fim da vigencia. O de prazo que corrige um misto troca a data e o
+    o que ela traz -- o valor, o fim da execucao, o fim da vigencia. O valor de sinal contrario ao corrigido e' a
+    diferenca, e os dois somam (`correcao_aditivo.diferencas`). O de prazo que corrige um misto troca a data e o
     valor do misto fica. Numa cadeia (TA3 corrige TA2, que corrige TA1) vale o ultimo que diz cada coisa. A conta e' a de
     `correcao_aditivo.resolver`; a do valor de reajuste e' a mesma do motor (`reajuste.aditivo_de_reajuste`).
 
@@ -120,7 +121,8 @@ def _termos(linhas: list[dict]) -> list[dict]:
     termos = []
     for juntos in correcao_aditivo.agrupar(sorted(linhas, key=lambda a: a["id"])):
         a = correcao_aditivo.que_descreve(juntos)
-        com_valor = next((x for x in juntos if x[correcao_aditivo.VALOR]), None)
+        com_valor = next((x for x in sorted(juntos, key=lambda x: x["diferenca"]) if x[correcao_aditivo.VALOR]), None)
+        sem_valor = correcao_aditivo.valor_anulado(juntos)
         t = {**a, "ids": [x["id"] for x in juntos], "chaves": [x["chave_cadastro"] for x in juntos],
              "de_prazo": any({"nova_execucao_fim", "nova_vigencia_fim"} & set(x["trazia"]) for x in juntos),
              "numero": next((x["numero"] for x in [a, *juntos] if x["numero"]), None),
@@ -136,8 +138,8 @@ def _termos(linhas: list[dict]) -> list[dict]:
             t["natureza"] = next((x["natureza"] for x in juntos if x["natureza"]), None)
         t["corrigido_por_outro"] = any(x["corrige_chave"] and x["corrige_chave"] in t["chaves"] and x["id"] not in t["ids"]
                                        and not x["cancelado_em"] for x in linhas)
-        sobrou = com_valor is not None or t["nova_execucao_fim"] or t["nova_vigencia_fim"]
-        t["anulado"] = not sobrou and any(correcao_aditivo.anula_valor(x) and not x["corrigido"] for x in juntos)
+        sobrou = (com_valor is not None and not sem_valor) or t["nova_execucao_fim"] or t["nova_vigencia_fim"]
+        t["anulado"] = not sobrou and sem_valor
         t["substituido"] = not sobrou and not t["anulado"] and any(x["trazia"] for x in juntos)
         termos.append(t)
     # no mesmo dia, a ordem e' a do primeiro lancamento de cada termo: corrigir o 1º depois do 2º nao o passa na frente

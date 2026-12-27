@@ -3000,12 +3000,12 @@ def _ja_corrigia(conn, chave, alvo):
 def test_duas_correcoes_ja_aplicadas_nao_travam_o_cadastro_e_tem_saida(conn):
     original = 1_000_000_01
     contrato = {"valor_original_centavos": original, "percentual_direito_bp": 3333}
-    acerto = {**EX_CERTO, "chave": "ex-1-ret2", "delta_valor_centavos": -50_00}
+    acerto = {**EX_CERTO, "chave": "ex-1-ret2", "delta_valor_centavos": 50_03}
     cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, EX_CERTO, {**acerto, "corrige": None}], **contrato))
     _ja_corrigia(conn, "ex-1-ret2", "ex-1")
     r = cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, EX_CERTO, acerto], **contrato))
     assert r["instrumentos"]["criados"] == [] and r["instrumentos"]["iguais"] == 3
-    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original - 50_00      # vale a ultima
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 50_03      # vale a ultima
     # a saida: um termo novo corrige a ultima com o valor inteiro
     certo = {**EX_CERTO, "chave": "ex-1-ret3", "corrige": "ex-1-ret2"}
     cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, EX_CERTO, acerto, certo], **contrato))
@@ -3016,6 +3016,67 @@ def test_duas_correcoes_ja_aplicadas_nao_travam_o_cadastro_e_tem_saida(conn):
     with pytest.raises(ValueError, match="ex-1-ret3 já corrige o valor de ex-1"):
         cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, EX_CERTO, acerto, certo, {
             **EX_CERTO, "chave": "ex-1-ret4", "corrige": "ex-1-ret"}], **contrato))
+
+
+CARGA = {**EX_1, "chave": "carga", "numero": None, "natureza": "execucao", "delta_valor_centavos": 3_000_01}
+TA_CERTO = {**EX_1, "chave": "ta-certo", "numero": "019/2024/01/09", "delta_valor_centavos": 3_000_01}
+
+
+def _estorno(chave, valor, **campos):
+    return {**CARGA, "chave": chave, "corrige": "carga", "delta_valor_centavos": valor, **campos}
+
+
+@pytest.mark.parametrize("estornos", [(-3_000_01,), (-21_01, -2_979_00)])
+def test_estorno_soma_com_o_termo_que_acerta_e_o_termo_zerado_nao_aparece(conn, estornos):
+    """O cadastro anula o termo lancado por fora com o valor negativo dele, de uma vez ou em partes: trocar um pelo outro
+    descontaria do contrato o que o termo anulado nunca chegou a somar."""
+    from app import cronograma
+    linhas = [CARGA, TA_CERTO, *(_estorno(f"anula-{i}", v) for i, v in enumerate(estornos))]
+    r = cadastro_aplicar.aplicar(conn, 1, _inst(linhas))
+    assert len(r["instrumentos"]["criados"]) == len(linhas)
+    conn.execute("UPDATE aditivos SET natureza=NULL WHERE chave_cadastro='carga'")      # o termo anterior a' classificacao
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == _contrato()["valor_original_centavos"] + 3_000_01
+    termos = {t["chaves"][-1]: t["anulado"] for t in contratos_mod.termos_que_valem(conn, 1)}
+    assert termos == {"carga": True, "ta-certo": False}
+    assert len(cronograma.curva_comparativa(conn, 1)["aditivos"]) == 1
+
+
+def test_diferenca_deixa_a_data_e_a_natureza_do_termo(conn):
+    termo = {**TA_CERTO, "tipo": "aditivo_misto", "nova_execucao_fim": "2027-06-30"}
+    acerto = {**TA_CERTO, "chave": "acerto", "corrige": "ta-certo", "numero": None, "data": "2026-12-01",
+              "delta_valor_centavos": -100_02}
+    cadastro_aplicar.aplicar(conn, 1, _inst([termo, acerto]))
+    t, = contratos_mod.termos_que_valem(conn, 1)
+    assert (t["data_assinatura"], t["delta_valor_centavos"], t["tipo"], t["nova_execucao_fim"]) == (
+        termo["data"], 2_899_99, "misto", "2027-06-30")
+
+
+def test_supressao_de_outro_termo_conta_com_o_termo_relancado(conn):
+    """O termo com numero proprio que reduz outro e' um termo assinado: acertar o valor do reduzido nao o tira da conta."""
+    reduz = {**TA_CERTO, "chave": "ta-reduz", "numero": "019/2024/01/10", "corrige": "ta-certo", "delta_valor_centavos": -180_03}
+    relancado = {**TA_CERTO, "chave": "ta-certo-2", "corrige": "ta-certo", "delta_valor_centavos": 2_000_05}
+    original = _contrato()["valor_original_centavos"]
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_CERTO, reduz]))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 2_819_98
+    assert [t["chaves"] for t in contratos_mod.termos_que_valem(conn, 1)] == [["ta-certo"], ["ta-reduz"]]
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_CERTO, reduz, relancado]))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 1_820_02
+
+
+def test_valor_inteiro_e_diferenca_no_mesmo_termo_so_entram_um_sabendo_do_outro(conn):
+    original, parte = _contrato()["valor_original_centavos"], _estorno("parte", -100_02)
+    inteiro = _estorno("inteiro", 2_500_03)
+    cadastro_aplicar.aplicar(conn, 1, _inst([CARGA, parte]))
+    with pytest.raises(ValueError, match=r"parte já acerta o valor de carga pela diferença; .*corrige: parte e delta_valor: 0,00"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([CARGA, parte, inteiro]))
+    zero = _estorno("parte-zero", 0, corrige="parte")
+    cadastro_aplicar.aplicar(conn, 1, _inst([CARGA, parte, zero, inteiro]))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 2_500_03
+    # a diferenca do termo que ja' ganhou outro valor aponta o valor que vale
+    with pytest.raises(ValueError, match="inteiro já corrige o valor de carga"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([CARGA, parte, zero, inteiro, _estorno("tarde", -1_00)]))
+    cadastro_aplicar.aplicar(conn, 1, _inst([CARGA, parte, zero, inteiro, _estorno("tarde", -1_00, corrige="inteiro")]))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 2_499_03
 
 
 def test_segunda_correcao_de_valor_por_caminho_indireto_e_recusada(conn):

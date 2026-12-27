@@ -1771,8 +1771,10 @@ def test_valor_da_correcao_zero_anula_e_a_diferenca_avisa(tmp_path):
     assert any("valor zero não anula nada em ta-03" in e for e in _erros(ler(ta, outro)))
     prazo = {"chave": "ta-03", "tipo": "aditivo_prazo", "data": "2026-10-05", "numero": "TA 3", "nova_execucao_fim": "2027-06-30"}
     assert any("valor zero não anula nada em ta-03" in e for e in _erros(ler(prazo, {**corr, "delta_valor": "0,00"})))
-    # a diferenca no lugar do valor inteiro, o misto que nao diz o valor e o apostilamento que nao tira o valor avisam
-    assert ["não a diferença" in a for a in avisos(ta, {**corr, "delta_valor": "-450,01"})] == [True]
+    # a diferenca (sinal contrario) soma e nao avisa, a nao ser que passe do valor do termo
+    assert avisos(ta, {**corr, "delta_valor": "-450,01"}) == avisos(ta, {**corr, "delta_valor": "-500,01"}) == []
+    assert ["desconta mais do que o termo soma" in a for a in avisos(ta, {**corr, "delta_valor": "-500,03"})] == [True]
+    # o misto que nao diz o valor e o apostilamento que nao tira o valor avisam
     misto = {**corr, "tipo": "aditivo_misto", "nova_execucao_fim": "2027-06-30"}
     assert ["sem dizer o valor" in a for a in avisos(ta, {**misto, "delta_valor": "0,00"})] == [True]
     ap = {**_apostilamento(), "corrige": "ta-03"}
