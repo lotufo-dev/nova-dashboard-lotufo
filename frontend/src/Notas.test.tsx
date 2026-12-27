@@ -720,6 +720,36 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
+  it("o Desfazer da mensagem devolve o PDF às notas; a recusa do servidor aparece na mensagem", async () => {
+    const FORA = { documento_id: 13, nome: "NFS 7788.pdf" };
+    let fora = [FORA], recusar = true;
+    api.mockImplementation((url: string, opts?: { method?: string }) => {
+      if (opts?.method !== "POST") return Promise.resolve({ ...DADOS, documentos_de_fora: fora });
+      if (url.endsWith("/desfazer-remocao") && recusar) return Promise.reject(new ApiErro(409, "O prazo para desfazer passou"));
+      fora = url.endsWith("/tirar") ? [] : [FORA];
+      return Promise.resolve({ ok: true });
+    });
+    const aoMudar = vi.fn();
+    montar(<Notas medicao={medicao} podeEditar feito aoMudar={aoMudar} />);
+    const tirar = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Tirar NFS 7788.pdf das notas" }));
+      expect(await screen.findByText("PDF tirado das notas.")).toBeTruthy();
+      await waitFor(() => expect(screen.queryByRole("list", { name: "Notas de empresa fora do contrato" })).toBeNull());
+      fireEvent.click(screen.getByRole("button", { name: /^Desfazer/ }));
+    };
+    await tirar();
+    expect(await screen.findByText("Não foi possível devolver NFS 7788.pdf às notas")).toBeTruthy();
+    expect(screen.getByText("O prazo para desfazer passou")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Notas de empresa fora do contrato" })).toBeNull();
+    cleanup(); aoMudar.mockClear(); fora = [FORA]; recusar = false;
+    montar(<Notas medicao={medicao} podeEditar feito aoMudar={aoMudar} />);
+    await tirar();
+    expect(await screen.findByText("PDF de volta às notas.")).toBeTruthy();
+    expect(await screen.findByRole("list", { name: "Notas de empresa fora do contrato" })).toBeTruthy();
+    expect(aoMudar).toHaveBeenCalledTimes(2);                // tirou e devolveu
+    expect(api.mock.calls.filter(c => c[1]?.method === "POST").at(-1)![0]).toBe("/api/medicoes/1/notas/documentos/13/desfazer-remocao");
+  });
+
   it("quem só lê vê o PDF de empresa fora do contrato, sem o botão", async () => {
     api.mockResolvedValue({ ...DADOS, documentos_de_fora: [{ documento_id: 13, nome: "NFS 7788.pdf" }] });
     montar(<Notas medicao={medicao} podeEditar={false} aoMudar={() => {}} />);

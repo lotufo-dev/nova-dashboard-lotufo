@@ -6,7 +6,7 @@ import CampoValor from "./CampoValor";
 import { notaAindaVai, tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
-import { useMensagem } from "./mensagemFlutuante";
+import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Aviso, Carregando, Falha, Janela, MaisAcoes, Selo, Vazio } from "./pecasKit";
 import { Arquivo, Botao, BotaoLink, Bloco, CabecaBloco, Campo, Grade, MensagemCampo, Nota, Recusa, Rodape, Soltar,
@@ -336,8 +336,21 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
 
   const tirar = (d: { documento_id: number; nome: string }) => agir("tirar", async () => {
     await api(`/api/medicoes/${medicao.id}/notas/documentos/${d.documento_id}/tirar`, { method: "POST", body: "{}" });
-    mensagem({ titulo: "PDF tirado das notas.", texto: `${d.nome} não vai no envio ao órgão.` });
+    mensagem({ titulo: "PDF tirado das notas.", texto: `${d.nome} não vai no envio ao órgão.`, prazoAbsoluto: prazoDoDesfazer(),
+      desfazer: () => void devolver(d) });
   });
+  // a recusa sai na mensagem: ao desfazer, a pessoa pode ja' estar em outro passo da pagina
+  const devolver = async (d: { documento_id: number; nome: string }) => {
+    try {
+      await api(`/api/medicoes/${medicao.id}/notas/documentos/${d.documento_id}/desfazer-remocao`, { method: "POST", body: "{}" });
+    } catch (e) {
+      mensagem({ titulo: `Não foi possível devolver ${d.nome} às notas`, texto: mensagemDeErro(e), tom: "alerta", permanente: true });
+      return;
+    }
+    mensagem({ titulo: "PDF de volta às notas.", texto: d.nome });
+    await carregar().catch(() => {});
+    aoMudar();
+  };
 
   const enviarDesfazer = async () => {
     if (!desfazer) return;

@@ -8,8 +8,8 @@ Nada aqui muda estado para tras.
 import datetime
 import json
 
-from app import (arquivos, assinatura, auditoria, contratos, db, dinheiro, espelho, frc, leitura_nfse, leitura_pdf, medicoes,
-                 permissoes, tempo, texto)
+from app import (arquivos, assinatura, auditoria, contratos, db, desfazer, dinheiro, espelho, frc, leitura_nfse, leitura_pdf,
+                 medicoes, permissoes, tempo, texto)
 
 EMISSOR_LOTUFO = "lotufo"
 EMISSOR_OUTRA = "outra"          # a pessoa disse que o PDF sem leitura e' de outra empresa do consorcio
@@ -459,7 +459,7 @@ def documentos_de_fora(conn, medicao_id: int) -> list[dict]:
 
 
 def passar_a_documento_do_orgao(conn, usuario: dict, medicao_id: int, documento_id: int, nome: str | None = None,
-                                arquivo: str | None = None) -> None:
+                                arquivo: str | None = None, motivo: str | None = None) -> None:
     """O PDF que entrou em Notas por engano deixa de ser nota (o contrario de `_gravar_documento`): sai do envio e da FRC, e
     continua na medicao. Solto de novo em Notas, volta a ser nota."""
     d = conn.execute("SELECT tipo_doc, nome, arquivo FROM medicao_documentos WHERE id=?", (documento_id,)).fetchone()
@@ -467,14 +467,40 @@ def passar_a_documento_do_orgao(conn, usuario: dict, medicao_id: int, documento_
                  (nome or d["nome"], arquivo or d["arquivo"], documento_id))
     auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", medicao_id,
                         {"documento_id": documento_id, "tipo_doc": d["tipo_doc"], "nome": d["nome"]},
-                        {"documento_id": documento_id, "tipo_doc": "evidencia_orgao", "nome": nome or d["nome"]})
+                        {"documento_id": documento_id, "tipo_doc": "evidencia_orgao", "nome": nome or d["nome"],
+                         **({"motivo": motivo} if motivo else {})})
+
+
+MOTIVO_TIRADO = "tirado das notas"
 
 
 def tirar_documento_de_fora(conn, usuario: dict, medicao_id: int, documento_id: int) -> None:
     with db.mutacao(conn):
         if documento_id not in {d["documento_id"] for d in documentos_de_fora(conn, medicao_id)}:
             raise ValueError("Daqui sai só o PDF de empresa fora do contrato, antes de a medição ir ao órgão")
-        passar_a_documento_do_orgao(conn, usuario, medicao_id, documento_id)
+        passar_a_documento_do_orgao(conn, usuario, medicao_id, documento_id, motivo=MOTIVO_TIRADO)
+
+
+def desfazer_tirar_documento_de_fora(conn, usuario: dict, medicao_id: int, documento_id: int) -> None:
+    """O Desfazer da mensagem "PDF tirado das notas", nas regras de toda remocao (`desfazer`): o PDF volta a ser nota da
+    medicao, se ela ainda nao foi ao orgao. Recusas: `desfazer.NaoDesfaz` (409), `desfazer.SemPermissao` (403), ValueError (422)."""
+    with db.mutacao(conn):
+        d = conn.execute("SELECT d.tipo_doc, d.nome, m.estado FROM medicao_documentos d JOIN medicoes m ON m.id=d.medicao_id "
+                         "WHERE d.id=? AND d.medicao_id=?", (documento_id, medicao_id)).fetchone()
+        if d is None:
+            raise ValueError("Documento não encontrado nesta medição")
+        ev = conn.execute("SELECT id, usuario_id, criado_em, json_extract(depois,'$.motivo') AS motivo FROM audit_log "
+                          "WHERE acao='medicao.documento' AND entidade='medicao' AND entidade_id=? AND json_extract(depois,'$.documento_id')=? "
+                          "ORDER BY id DESC LIMIT 1", (str(medicao_id), documento_id)).fetchone()
+        if d["tipo_doc"] != "evidencia_orgao" or ev is None or ev["motivo"] != MOTIVO_TIRADO:
+            raise desfazer.NaoDesfaz(desfazer.JA_DESFEITA)
+        desfazer.conferir(usuario, ev["usuario_id"], ev["criado_em"], desfazer.SO_QUEM_REMOVEU)
+        if d["estado"] not in ESTADOS_DA_NOTA:
+            raise desfazer.NaoDesfaz("A medição já foi ao órgão: o PDF fica como documento dela")
+        conn.execute("UPDATE medicao_documentos SET tipo_doc='nfs' WHERE id=?", (documento_id,))
+        auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", medicao_id,
+                            {"documento_id": documento_id, "tipo_doc": "evidencia_orgao", "nome": d["nome"]},
+                            {"documento_id": documento_id, "tipo_doc": "nfs", "nome": d["nome"], "desfaz": ev["id"]})
 
 
 def documentos_desligados(conn, medicao_id: int) -> set[int]:

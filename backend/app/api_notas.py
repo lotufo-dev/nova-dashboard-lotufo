@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import arquivos, dinheiro, frc, leitura_pdf, medicoes, notas, notas_envio, sincronizacao_rm
+from app import arquivos, desfazer, dinheiro, frc, leitura_pdf, medicoes, notas, notas_envio, sincronizacao_rm
 from app.api_auth import conexao
 from app.api_medicoes import ID, MAX_INT64, _erro_do_cliente, _medicao_existe
 from app.permissoes import exigir
@@ -98,6 +98,25 @@ def tirar_documento(medicao_id: ID, documento_id: ID, usuario: dict = Depends(ex
     _medicao_existe(conn, medicao_id)
     try:
         notas.tirar_documento_de_fora(conn, usuario, medicao_id, documento_id)
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    return {"ok": True}
+
+
+@router.post("/api/medicoes/{medicao_id}/notas/documentos/{documento_id}/desfazer-remocao")
+def desfazer_remocao_documento(medicao_id: ID, documento_id: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+                               conn: sqlite3.Connection = Depends(conexao)):
+    """O Desfazer do "Tirar das notas": 403 de outro usuario, 409 do prazo passado, do ja' desfeito e da medicao que ja' foi ao
+    orgao, 422 do resto."""
+    _medicao_existe(conn, medicao_id)
+    try:
+        notas.desfazer_tirar_documento_de_fora(conn, usuario, medicao_id, documento_id)
+    except desfazer.SemPermissao as e:
+        conn.rollback()
+        raise HTTPException(403, str(e)) from None
+    except desfazer.NaoDesfaz as e:
+        conn.rollback()
+        raise HTTPException(409, str(e)) from None
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     return {"ok": True}

@@ -9,7 +9,7 @@ import zipfile
 import pytest
 
 from app import (andamento_envio, arquivos, auditoria, auth, cadastro_aplicar, certidoes, cobranca_certidoes, correio, db,
-                 documentos, frc,
+                 desfazer, documentos, frc,
                  medicoes, notas, notas_envio, protocolo, tempo)
 from tests import ficticios, test_frc
 from tests.test_frc import _texto, consorcio14, conn, usuario  # noqa: F401  (fixtures do consorcio com FRC)
@@ -3875,3 +3875,47 @@ def test_so_o_pdf_de_empresa_fora_do_contrato_se_tira(conn, usuario, consorcio14
     assert [d["documento_id"] for d in notas.documentos_de_fora(conn, mid)] == [doc]
     conn.execute("UPDATE medicoes SET estado='protocolada' WHERE id=?", (mid,)); conn.commit()
     assert notas.documentos_de_fora(conn, mid) == []
+
+
+def test_tirar_o_pdf_de_fora_tem_desfazer(api, monkeypatch):
+    """Tirar age no primeiro clique, e a mensagem traz o Desfazer: o PDF volta as notas, com a volta na auditoria. Vale para quem
+    tirou (ou o administrador), no prazo, uma vez, e enquanto a medicao nao foi ao orgao."""
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    monkeypatch.setattr(notas.leitura_pdf, "texto_de_pdf_com_limite", lambda pdf: _nota_de_fora(7788))
+    base = f"/api/medicoes/{mid}/notas"
+    arquivo = {"arquivo": ("NFS 7788.pdf", _pdf("NFS-e 7788 DO FORNECEDOR"), "application/pdf")}
+    doc = cl.post(base, files=arquivo).json()["documento_id"]
+    volta = f"{base}/documentos/{doc}/desfazer-remocao"
+
+    def de_fora():
+        return [x["documento_id"] for x in cl.get(base).json()["documentos_de_fora"]]
+    assert cl.post(volta).status_code == 409 and de_fora() == [doc]                      # nada a desfazer
+    assert cl.post(f"{base}/documentos/{doc}/tirar").status_code == 200 and de_fora() == []
+    r = cl.post(volta)
+    assert r.status_code == 200, r.text
+    assert de_fora() == [doc] and [d["nome"] for d in protocolo._docs_nota(c, [mid])][-1] == "NFS 7788.pdf"
+    tirou, voltou = [json.loads(x[0]) for x in c.execute("SELECT depois FROM audit_log WHERE acao='medicao.documento' ORDER BY id DESC LIMIT 2")][::-1]
+    assert (tirou["tipo_doc"], voltou["tipo_doc"], voltou["desfaz"]) == ("evidencia_orgao", "nfs", c.execute(
+        "SELECT MAX(id) FROM audit_log WHERE json_extract(depois,'$.tipo_doc')='evidencia_orgao'").fetchone()[0])
+    r = cl.post(volta)
+    assert r.status_code == 409 and r.json()["detail"] == desfazer.JA_DESFEITA
+
+    assert cl.post(f"{base}/documentos/{doc}/tirar").status_code == 200
+    auth.criar_usuario(c, "Outra", "outra@l.com", "senha-forte-123", "engenharia")
+    outra = dict(c.execute("SELECT * FROM usuarios WHERE email='outra@l.com'").fetchone())
+    with pytest.raises(desfazer.SemPermissao, match="Só quem removeu"):
+        notas.desfazer_tirar_documento_de_fora(c, outra, mid, doc)
+    c.rollback()
+    with monkeypatch.context() as tarde:
+        agora = desfazer.tempo.agora_utc()
+        tarde.setattr(desfazer.tempo, "agora_utc", lambda: agora + datetime.timedelta(seconds=61))
+        assert cl.post(volta).json()["detail"] == desfazer.PRAZO_PASSOU
+    c.execute("UPDATE medicoes SET estado='protocolada' WHERE id=?", (mid,)); c.commit()
+    assert "já foi ao órgão" in cl.post(volta).json()["detail"]
+    c.execute("UPDATE medicoes SET estado='nota_emitida' WHERE id=?", (mid,)); c.commit()
+    assert cl.post(volta).status_code == 200 and de_fora() == [doc] and auditoria.verificar_cadeia(c)
+
+    # solto em "Anexar o que o órgão mandou" nao foi tirado por este botao: nao ha' Desfazer dele
+    assert cl.post(f"/api/medicoes/{mid}/documentos", files=arquivo).status_code == 201
+    assert cl.post(volta).status_code == 409 and de_fora() == []
