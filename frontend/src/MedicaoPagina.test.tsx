@@ -534,6 +534,18 @@ describe("Página da medição: a faixa da situação", () => {
     expect(faixa().querySelector(".k-apoio")!.textContent).not.toContain("boletim");
   });
 
+  it.each([
+    ["na planilha por enviar, o registro dela", "planilha_gerada", [1, 2, 3, 4, 5, 6], "lotufo", "o registro da planilha"],
+    ["no boletim da obra sem planilha a enviar, o registro da planilha", "planilha_gerada", [2, 3, 4, 5, 6], "lotufo", "o registro da planilha"],
+    ["com o pedido do órgão aberto na análise, o envio ao órgão", "planilha_enviada", [1, 2, 3, 4, 5, 6], "lotufo", "o envio da planilha ao órgão"],
+    ["na obra que não envia a nota, a emissão dela", "nota_emitida", [3, 4, 6], "orgao", "a emissão da nota"],
+  ])("o “desde” diz o evento de onde os dias contam: %s", async (_, estado, passos, quem, evento) => {
+    responder({ ...andamento(3, quem as string), "/api/contratos/1/espelho": ATIVA, "/api/medicoes/5": detalhePlanilha(estado as string),
+      "/api/contratos/1/medicoes": [{ ...MEDICAO, estado, passos }] });
+    pagina();
+    await waitFor(() => expect(selo()?.closest(".k-dica")?.textContent).toContain(`Conta em dias úteis desde ${evento}.`));
+  });
+
   it("a revisão registrada e não enviada: o “desde” é o registro da revisão, na faixa e na dica do selo", async () => {
     const d = detalhePlanilha("planilha_enviada");
     responder({ ...ENVIADA, ...andamento(4, "lotufo"), "/api/medicoes/5": { ...d, planilhas: [...d.planilhas, { ...d.planilhas[0], versao: 2 }] } });

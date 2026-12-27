@@ -84,16 +84,18 @@ const LIMITES_PADRAO = { dias_alerta: 10, dias_ruim: 20 };
 const ESPERA_NOTA = ["espelho_gerado", "espelho_enviado"];
 
 function desdeDoSelo(quem: ComQuem, passo: number, estado: string, notaAValidar = false): string {
-  if (quem === "orgao") return passo === 6 ? "o envio da nota ao órgão" : "o envio da planilha ao órgão";
+  if (quem === "orgao" && passo === 6) return estado === "nota_emitida" ? "a emissão da nota" : "o envio da nota ao órgão";
+  if (quem === "orgao" || estado === "planilha_enviada" && passo === 2) return "o envio da planilha ao órgão";
   if (quem === "faturamento") return "o envio do espelho ao faturamento";
   // a vez que voltou a' Lotufo (`medicoes.voltas_de_passo`): a revisao por enviar e a nota que espera o "Validar"
   if (passo === 1 && estado === "planilha_enviada") return "o registro da revisão";
   if (notaAValidar) return "a chegada da nota";
+  if (estado === "planilha_gerada") return "o registro da planilha";
   // #1079: no passo Espelhos, o marco e' o do estado: com o espelho ja' feito (pelo sistema, "sem boletim" ou por fora),
   // ele, e nao o boletim que pode nem existir
   if (estado === "espelho_gerado") return "o espelho gerado";
   if (estado === "espelho_enviado") return "o espelho enviado ao faturamento";
-  return ({ 1: "o fim da competência", 2: "a solicitação do boletim à fiscalização", 3: "o registro do boletim", 5: "a última nota" } as Record<number, string>)[passo]
+  return ({ 3: "o registro do boletim", 5: "a última nota" } as Record<number, string>)[passo]
     ?? "o último passo feito";
 }
 const minuscula = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
