@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { api, ApiErro, baixarArquivoJson, mensagemDeErro, semResposta } from "./api";
+import { api, ApiErro, baixarArquivoJson, mensagemDeErro } from "./api";
 import { Baixar, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
+import { useAgirLocal } from "./Boletim";
 import { fmtTamanho } from "./formato";
 import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar } from "./medicaoKit";
-import { useMensagem } from "./mensagemFlutuante";
+import { useMensagem, type AtoRecusado } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Janela, Selo } from "./pecasKit";
+import { mesmoArquivo, mesmoOficio, mesmoTexto, usePedidoConferido, type Entrou } from "./pedidoConferido";
 import { fmtData, fmtDataPura } from "./tempo";
 
 // Issue #953, parte B: o bloco "Cartas" do passo "Planilha e carta". O sistema escreve a carta com o texto do contrato
@@ -105,56 +107,56 @@ const baixar = (href: string, nome: string, rotulo: string) => <Baixar href={hre
 /** O estado novo que a gravacao devolve; sem ele, a pagina rele. */
 const estadoNovo = (r: unknown) => (r && typeof r === "object" && Array.isArray((r as EstadoCartas).cartas) ? r as EstadoCartas : undefined);
 
-/** Para onde vai o arquivo escolhido, e o que se diz quando ele entra. */
-type Alvo = { url: string; campos: Record<string, string>; feito: string };
+/** Para onde vai o arquivo escolhido, o que se diz quando ele entra, e como se sabe que entrou nas cartas de agora. */
+type Alvo = { url: string; campos: Record<string, string>; feito: string; esta: (x: EstadoCartas, arquivo: File) => boolean | Promise<boolean> };
+/** A carta do papel (ou a pronta, sem papel) que o estado traz. */
+const cartaDe = (x: EstadoCartas, papel?: string) => (papel ? x.cartas.find(c => c.papel === papel)?.montada : x.pronta) ?? null;
+/** A carta tem uma assinatura que `antes` nao tinha. */
+const assinouDepois = (agora: CartaMontada | null, antes: CartaMontada | null) =>
+  !!agora?.assinada && (agora.id !== antes?.id || agora.assinada_em !== antes.assinada_em);
 
-export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; editavel: boolean; aoMudar: (x?: EstadoCartas) => void }) {
+export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; editavel: boolean; aoMudar: (x?: EstadoCartas) => unknown }) {
   const mostrar = useMensagem();
   const entrada = useRef<HTMLInputElement>(null);
   const alvo = useRef<Alvo | null>(null);
   const alvoDaFicha = useRef<Alvo | null>(null);       // o do arquivo da ficha: "Tentar novamente" o manda para a mesma carta
   const envio = useEnvioDeArquivo();
   const [aceita, setAceita] = useState("application/pdf,.pdf");
-  const [ocupado, setOcupado] = useState(false);
-  const [recusa, setRecusa] = useState("");
+  const conferir = usePedidoConferido(), { agir, erro: recusa, ocupado, limpar } = useAgirLocal();
   const [aberta, setAberta] = useState<CartaDoPasso | null>(null);
   const mid = e.medicao_id;
+  /** Para `entrou`: as cartas de agora, se nelas o ato ja' esta' feito. */
+  const seJa = (esta: (x: EstadoCartas) => boolean | Promise<boolean>): Entrou<unknown> => async () => {
+    const x = await api<EstadoCartas>(`/api/medicoes/${mid}/cartas`);
+    return await esta(x) ? x : null;
+  };
 
-  async function agir(fn: () => Promise<unknown>, feito: string) {
-    setOcupado(true); setRecusa("");
-    try {
-      const r = await fn();
-      mostrar({ titulo: feito });
-      aoMudar(estadoNovo(r));
-    } catch (x) { setRecusa(mensagemDeErro(x)); } finally { setOcupado(false); }
-  }
-  function escolher(url: string, feito: string, campos: Record<string, string> = {}, ext = "pdf") {
-    alvo.current = { url, campos, feito };
+  /** Um ato sem corpo: `rota` depois da medicao; `se` e `onde` para a resposta que se perde. */
+  const pedir = (rota: string, feito: string, esta: (x: EstadoCartas) => boolean, recado: AtoRecusado) => agir(
+    fim => conferir<unknown>(() => api(`/api/medicoes/${mid}/${rota}`, { method: "POST", body: "{}" }), seJa(esta), { ato: rota, recado: () => recado, ...fim }),
+    feito, { depois: (_aberto, r) => aoMudar(estadoNovo(r)) });
+  function escolher(novo: Omit<Alvo, "campos"> & { campos?: Record<string, string> }, ext = "pdf") {
+    alvo.current = { campos: {}, ...novo };
     setAceita(ext === "xlsx" ? ".xlsx" : "application/pdf,.pdf");
     setTimeout(() => entrada.current?.click());
   }
-  async function anexar(arquivo: File | undefined, a: Alvo | null) {
+  function anexar(arquivo: File | undefined, a: Alvo | null) {
     if (!arquivo || !a) return;
     alvoDaFicha.current = a;
     const fd = new FormData();
     for (const [k, v] of Object.entries(a.campos)) fd.append(k, v);
     fd.append("arquivo", arquivo);
-    setRecusa("");
-    let r: unknown;
-    try { r = await envio.enviar(a.url, fd); } catch (x) {       // o motivo esta' na ficha
-      if (semResposta(x)) aoMudar();       // as cartas relidas dizem se ele entrou
-      return;
-    }
-    mostrar({ titulo: a.feito });
-    aoMudar(estadoNovo(r));
+    limpar();
+    void envio.enviar<unknown>(a.url, fd, seJa(x => a.esta(x, arquivo)),
+      { feito: r => { mostrar({ titulo: a.feito }); return aoMudar(estadoNovo(r)); } });       // o motivo da recusa esta' na ficha
   }
   const parado = ocupado || envio.enviando;
   useNaVista(!!envio.aVista || envio.erro, () => entrada.current?.nextElementSibling);       // a ficha, logo depois do campo de arquivo
 
-  const tentar = (c: CartaMontada, rotulo: string) => (
+  const tentar = (c: CartaMontada, rotulo: string, papel?: string) => (
     <Botao pequeno disabled={parado} aria-label={`Conferir de novo ${rotulo.toLowerCase()}`}
-      onClick={() => void agir(() => api(`/api/medicoes/${mid}/cartas/${c.id}/conferir`, { method: "POST", body: "{}" }),
-        "Conferência iniciada.")}>Tentar novamente</Botao>
+      onClick={() => void pedir(`cartas/${c.id}/conferir`, "Conferência iniciada.", x => cartaDe(x, papel)?.id === c.id && !naoTerminou(cartaDe(x, papel)),
+        { naoDeu: "Não foi possível conferir a carta assinada", se: "se a conferência da carta recomeçou", onde: rotulo })}>Tentar novamente</Botao>
   );
 
   const semTexto = !e.cadastrado;
@@ -170,7 +172,8 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
             acao={<span className="k-botao-lista">
               {e.pronta && baixar(`/api/medicoes/${mid}/cartas/${e.pronta.id}/assinado`, "Carta assinada", "Baixar a carta assinada")}
               {editavel && e.pronta && !e.pronta.desatualizada && naoTerminou(e.pronta) && tentar(e.pronta, "Carta assinada")}
-              {editavel && <Botao pequeno aria-disabled={parado || undefined} onClick={() => escolher(`/api/medicoes/${mid}/cartas/pronta`, "Carta anexada.")}>
+              {editavel && <Botao pequeno aria-disabled={parado || undefined} onClick={() => escolher({ url: `/api/medicoes/${mid}/cartas/pronta`, feito: "Carta anexada.",
+                esta: x => assinouDepois(x.pronta, e.pronta) })}>
                 {e.pronta ? "Trocar" : "Anexar"}</Botao>}
             </span>} />
         </Lista>
@@ -194,12 +197,13 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
                       <td><span className="k-botao-lista">
                         {m && baixar(`/api/medicoes/${mid}/cartas/${m.id}/${m.assinada ? "assinado" : "montado"}`, c.rotulo,
                           `Baixar ${c.rotulo.toLowerCase()}${m.assinada ? " assinada" : ""}`)}
-                        {editavel && <Botao pequeno disabled={parado} onClick={() => { setRecusa(""); setAberta(c); }}>
+                        {editavel && <Botao pequeno disabled={parado} onClick={() => { limpar(); setAberta(c); }}>
                           {m ? "Montar de novo" : "Montar PDF"}</Botao>}
-                        {editavel && m && !m.desatualizada && naoTerminou(m) && tentar(m, c.rotulo)}
+                        {editavel && m && !m.desatualizada && naoTerminou(m) && tentar(m, c.rotulo, c.papel)}
                         {editavel && m && (
                           <Botao pequeno aria-disabled={parado || undefined} aria-label={`Anexar ${c.rotulo.toLowerCase()} assinada`}
-                            onClick={() => escolher(`/api/medicoes/${mid}/cartas/${c.papel}/assinada`, "Carta assinada anexada.")}>
+                            onClick={() => escolher({ url: `/api/medicoes/${mid}/cartas/${c.papel}/assinada`, feito: "Carta assinada anexada.",
+                              esta: x => assinouDepois(cartaDe(x, c.papel), m) })}>
                             Anexar assinada</Botao>
                         )}
                       </span></td>
@@ -216,17 +220,19 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
           {e.arquivos.length > 0 && (
             <Lista>
               {e.arquivos.map(a => {
-                const x = a.atual;
+                const x = a.atual, deAgora = (y: EstadoCartas) => y.arquivos.find(z => z.tipo === a.tipo)?.atual ?? null;
                 return (
                   <LinhaLista key={a.tipo} icone={x ? "feito" : "arquivo"} titulo={a.rotulo}
                     apoio={x ? <>{`${x.nome} · ${fmtTamanho(x.tamanho)}`}{x.desatualizado && <> <Selo tom="alerta" pequeno>versão anterior</Selo></>}</> : "—"}
                     acao={<span className="k-botao-lista">
                       {x && baixar(`/api/medicoes/${mid}/planilha-arquivos/${x.id}`, x.nome, `Baixar ${a.rotulo}`)}
                       {editavel && <Botao pequeno aria-disabled={parado || undefined} aria-label={`${x ? "Trocar" : "Anexar"} ${a.rotulo}`}
-                        onClick={() => escolher(`/api/medicoes/${mid}/planilha-arquivos`, "Arquivo anexado.", { tipo: a.tipo }, a.ext)}>
+                        onClick={() => escolher({ url: `/api/medicoes/${mid}/planilha-arquivos`, campos: { tipo: a.tipo }, feito: "Arquivo anexado.",
+                          esta: async (y, f) => { const z = deAgora(y); return !!z && z.id !== x?.id && await mesmoArquivo(f, z); } }, a.ext)}>
                         {x ? "Trocar" : "Anexar"}</Botao>}
                       {editavel && x && <Tirar rotulo={`Remover ${a.rotulo}`} desligado={parado}
-                        aoTirar={() => void agir(() => api(`/api/medicoes/${mid}/planilha-arquivos/${x.id}/remover`, { method: "POST", body: "{}" }), "Arquivo removido.")} />}
+                        aoTirar={() => void pedir(`planilha-arquivos/${x.id}/remover`, "Arquivo removido.", y => deAgora(y)?.id !== x.id,
+                          { naoDeu: "Não foi possível remover o arquivo", se: "se o arquivo foi removido", onde: x.nome })} />}
                     </span>} />
                 );
               })}
@@ -234,11 +240,11 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
           )}
         </>
       )}
-      {editavel && <input ref={entrada} type="file" hidden accept={aceita} onChange={ev => { void anexar(ev.target.files?.[0], alvo.current); ev.target.value = ""; }} />}
-      {editavel && <FichaDoEnvio envio={envio} aoTentar={f => void anexar(f, alvoDaFicha.current)} />}
+      {editavel && <input ref={entrada} type="file" hidden accept={aceita} onChange={ev => { anexar(ev.target.files?.[0], alvo.current); ev.target.value = ""; }} />}
+      {editavel && <FichaDoEnvio envio={envio} aoTentar={f => anexar(f, alvoDaFicha.current)} />}
       {recusa && <Recusa>{recusa}</Recusa>}
       {aberta && <JanelaCarta mid={mid} carta={aberta} aoFechar={() => setAberta(null)}
-        aoMontar={(r, numero) => { setAberta(null); mostrar({ titulo: "PDF montado.", texto: `Carta ${numero}.` }); aoMudar(r); }} />}
+        aoMontar={(r, numero, naTela) => { if (naTela) setAberta(null); mostrar({ titulo: "PDF montado.", texto: `Carta ${numero}.` }); return aoMudar(r); }} />}
     </Bloco>
   );
 }
@@ -248,9 +254,10 @@ const linhas = (t: string) => t.split("\n").map(x => x.trim()).filter(Boolean);
 /** "Montar PDF": o texto da carta para conferir e editar, o numero (com o aviso do numero ja' usado, que nao trava) e a
  *  data (a de hoje; a pessoa troca). "Baixar prévia" baixa o PDF so' da carta; "Montar PDF" grava a montagem. */
 function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
-  mid: number; carta: CartaDoPasso; aoFechar: () => void; aoMontar: (r: EstadoCartas, numero: string) => void;
+  mid: number; carta: CartaDoPasso; aoFechar: () => void; aoMontar: (r: EstadoCartas, numero: string, naTela: boolean) => unknown;
 }) {
   const id = useId();
+  const conferir = usePedidoConferido();
   const [numero, setNumero] = useState(carta.numero_oficio ?? "");
   const [data, setData] = useState(carta.data);       // Q13: a data da carta e' o dia da montagem, tambem ao montar de novo
   const [destinatario, setDestinatario] = useState(carta.destinatario.join("\n"));
@@ -299,10 +306,20 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
     setTentou(true);
     if (faltaNumero) { document.getElementById(`${id}-numero`)?.focus(); return; }
     setMontando(true); setRecusa("");
+    const leva = corpoDoPedido();
+    // cada montagem e' uma carta nova, com o texto dela
+    const entrou = async () => {
+      const x = await api<EstadoCartas>(`/api/medicoes/${mid}/cartas`), c = x.cartas.find(y => y.papel === carta.papel), nova = c?.montada;
+      const igual = !!c && !!nova && nova.id !== carta.montada?.id && mesmoOficio(numero, nova.numero_oficio) && (!data || nova.data === data)
+        && mesmoTexto(linhas(destinatario).join("\n"), c.destinatario.join("\n")) && mesmoTexto(linhas(ac).join("\n"), c.ac.join("\n"))
+        && mesmoTexto(referencia, c.referencia) && mesmoTexto(assunto, c.assunto) && mesmoTexto(vocativo, c.vocativo) && mesmoTexto(corpo, c.corpo);
+      return igual ? { ...x, numero_oficio: nova.na_carta ?? nova.numero_oficio ?? numero } : null;
+    };
     try {
-      const r = await api<EstadoCartas & { numero_oficio: string }>(`/api/medicoes/${mid}/cartas/${carta.papel}/montar`,
-        { method: "POST", body: corpoDoPedido() });
-      aoMontar(r, conferido?.na_carta ?? r.numero_oficio);
+      await conferir<EstadoCartas & { numero_oficio: string }>(() => api(`/api/medicoes/${mid}/cartas/${carta.papel}/montar`, { method: "POST", body: leva }), entrou, {
+        leva, formulario: true, dizer: setRecusa, feito: (r, naTela) => aoMontar(r, conferido?.na_carta ?? r.numero_oficio, naTela),
+        recado: () => ({ naoDeu: "Não foi possível montar a carta", se: "se a carta foi montada", onde: carta.rotulo }),
+      });
     } catch (x) { setRecusa(mensagemDeErro(x)); } finally { setMontando(false); }
   }
 

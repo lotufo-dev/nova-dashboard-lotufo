@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
 import { demorar } from "./arquivosTeste";
 import { CartasDaMedicao, useCartas, usaCartas, type CartaDoPasso, type CartaMontada, type EstadoCartas } from "./CartasDaMedicao";
 import { ProvedorMensagens } from "./mensagemFlutuante";
+import { MS_PERGUNTA } from "./pedidoConferido";
 
 const { api, apiForm, baixarArquivo, baixarArquivoJson } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn(), baixarArquivoJson: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo, baixarArquivoJson }));
@@ -116,21 +118,49 @@ describe("Cartas da medição (#953)", () => {
     expect(await screen.findByText("Carta assinada anexada.")).toBeTruthy();
   });
 
-  it("a resposta se perde com a carta já entregue: a ficha pede para conferir e as cartas são relidas", async () => {
-    let andar!: (p: ProgressoDoEnvio) => void, cair!: () => void;
-    apiForm.mockImplementation((_url: string, _fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => new Promise((_, erro) => {
-      andar = aoProgresso; cair = () => erro(new ApiErro(0, "Sem conexão com o servidor.")); }));
-    const aoMudar = montar();
-    fireEvent.click(screen.getByRole("button", { name: "Anexar carta da medição assinada" }));
-    fireEvent.change(arquivo(), { target: { files: [pdf("assinada.pdf")] } });
-    act(() => andar({ enviados: 8, total: 10 }));
-    await act(async () => { cair(); });
-    expect(aoMudar).not.toHaveBeenCalled();       // caiu no meio: não entrou
-    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
-    act(() => andar({ enviados: 10, total: 10 }));
-    await act(async () => { cair(); });
-    expect(screen.getByRole("alert").textContent).toContain("Confira se ele entrou antes de enviar novamente.");
-    expect(aoMudar.mock.calls).toEqual([[]]);
+  // o servidor fazia, a resposta se perdia, e o bloco dizia "Sem conexão com o servidor" ou mandava conferir nas cartas de antes
+  describe("a resposta que se perde", () => {
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+    afterEach(() => { vi.useRealTimers(); });
+    const comCarta = (montada: CartaMontada | null, extra: Partial<CartaDoPasso> = {}): EstadoCartas => ({ ...ESTADO, cartas: [{ ...ESTADO.cartas[0], ...extra, montada }, ESTADO.cartas[1]] });
+    const comPlanilha = (atual: { id: number; nome: string } | null): EstadoCartas => ({ ...ESTADO, arquivos: [{ ...ESTADO.arquivos[0],
+      atual: atual && { ...ESTADO.arquivos[0].atual!, tamanho: 8, ...atual } }, ESTADO.arquivos[1]] });
+    const semTexto = (pronta: CartaMontada | null): EstadoCartas => ({ ...ESTADO, cadastrado: false, cartas: [], arquivos: [], pronta });
+    const NAO_TERMINOU: CartaMontada = { ...ASSINADA, conferencia: { situacao: "nao_terminou", motivo: "O servidor reiniciou" } };
+    const clicar = (nome: string) => act(async () => { fireEvent.click(screen.getAllByRole("button", { name: nome }).at(-1)!); });
+    const anexar = (botao: string) => async () => { await clicar(botao); await act(async () => { fireEvent.change(arquivo(), { target: { files: [pdf("nova.pdf")] } }); }); };
+
+    type Caso = [string, { antes: EstadoCartas; depois: EstadoCartas; agir: () => Promise<unknown>; naoSabe: string; feito: string }];
+    it.each<Caso>([
+      ["Montar PDF", { antes: ESTADO, depois: comCarta({ ...MONTADA, id: 45 }, { corpo: "Texto corrigido." }), naoSabe: "Não foi possível confirmar se a carta foi montada. Sem conexão com o servidor.", feito: "PDF montado.",
+        agir: async () => { await clicar("Montar de novo"); fireEvent.change(screen.getByLabelText(/Texto/), { target: { value: "Texto corrigido." } }); await clicar("Montar PDF"); } }],
+      ["anexar a carta assinada", { antes: ESTADO, depois: comCarta(ASSINADA), agir: anexar("Anexar carta da medição assinada"), naoSabe: SEM_RESPOSTA_DO_ENVIO, feito: "Carta assinada anexada." }],
+      ["trocar a carta assinada", { antes: comCarta(ASSINADA), depois: comCarta({ ...ASSINADA, assinada_em: "2026-12-07T09:00:00Z" }), agir: anexar("Anexar carta da medição assinada"), naoSabe: SEM_RESPOSTA_DO_ENVIO, feito: "Carta assinada anexada." }],
+      ["anexar a carta pronta", { antes: semTexto(null), depois: semTexto({ ...ASSINADA, id: 50, origem: "pronta" }), agir: anexar("Anexar"), naoSabe: SEM_RESPOSTA_DO_ENVIO, feito: "Carta anexada." }],
+      ["trocar o PDF da planilha", { antes: ESTADO, depois: comPlanilha({ id: 9, nome: "nova.pdf" }), agir: anexar("Trocar PDF da planilha"), naoSabe: SEM_RESPOSTA_DO_ENVIO, feito: "Arquivo anexado." }],
+      ["remover o PDF da planilha", { antes: ESTADO, depois: comPlanilha(null), agir: () => clicar("Remover PDF da planilha"), naoSabe: "Não foi possível confirmar se o arquivo foi removido. Sem conexão com o servidor.", feito: "Arquivo removido." }],
+      ["conferir de novo", { antes: comCarta(NAO_TERMINOU), depois: comCarta({ ...ASSINADA, conferencia: { situacao: "conferindo" } }), agir: () => clicar("Conferir de novo carta da medição"),
+        naoSabe: "Não foi possível confirmar se a conferência da carta recomeçou. Sem conexão com o servidor.", feito: "Conferência iniciada." }],
+    ])("%s: sem servidor, diz que não sabe; com ele de volta, termina como sempre, com as cartas de agora", async (_nome, { antes, depois, agir, naoSabe, feito }) => {
+      const s = { fora: false, agora: antes, pedidos: 0 };
+      const gravar = (): never => { s.pedidos += 1; s.agora = depois; s.fora = true; throw QUEDA; };
+      api.mockImplementation(async (url: string, op?: RequestInit) => {
+        if (s.fora) throw QUEDA;
+        if (url.includes("/cartas/numero")) return { numero_oficio: "CT-404-LT-2026", na_carta: "CT/404/LT/2026", usos: [] };
+        return op ? gravar() : s.agora;
+      });
+      apiForm.mockImplementation(async (_url: string, _fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => { aoProgresso({ enviados: 8, total: 8 }); return gravar(); });
+      const aoMudar = montar(antes);
+      await agir();
+      const alerta = () => { const x = screen.queryByRole("alert"); return x?.querySelector(".k-anexo-arquivo__detalhe")?.textContent ?? x?.textContent; };
+      expect([alerta(), aoMudar.mock.calls.length]).toEqual([naoSabe, 0]);
+      s.fora = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+      expect(screen.getByText(feito)).toBeTruthy();
+      expect(aoMudar.mock.calls.map(c => (c[0] as EstadoCartas).cartas)).toEqual([depois.cartas]);
+      expect([alerta(), screen.queryByRole("dialog"), s.pedidos]).toEqual([undefined, null, 1]);
+    });
   });
 
   it("anexar a planilha de reajuste manda o tipo e aceita só .xlsx; a recusa do servidor aparece no bloco", async () => {
