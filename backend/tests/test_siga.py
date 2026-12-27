@@ -338,6 +338,56 @@ def test_leitura_com_data_no_futuro_e_recusada(conn):
     assert _conta(conn, "siga_processos") == 2
 
 
+_PARADO = [_mov("2026-10-01 09:00:00", "Cadastro", at_lotacao="PROTOC/ORGAO"),
+           _mov("2026-10-02 10:00:00", "Transferência", at_lotacao="COFIN/ORGAO"),
+           _mov("2026-10-05 14:00:00", "Recebimento", at_lotacao="COFIN/ORGAO", at_pessoa="Fulano")]
+_ENGANO = _mov("2026-10-28 09:40:00", "Transferência", at_lotacao="GABIN/ORGAO", cad_lotacao="COFIN/ORGAO")
+
+
+def _rodada_do(conn, hora, movs, situacao=SITUACAO_COFIN, minuto=0):
+    siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, hora, minuto), [
+        {"codigo": "ABC123", "numero": None, "nome": "Processo Alfa", "situacao": situacao,
+         "movimentacoes": [{**m, "data": _br(m["data"])} for m in movs]}])
+    p = next(p for p in siga.painel(conn, _cuiaba(2026, 10, 28, 12))["processos"] if p["codigo"] == "ABC123")
+    return p["hoje"], p["dias_sem_movimentacao"], p["com_quem"], p["encerrado"]
+
+
+@pytest.mark.parametrize("depois", [
+    [*_PARADO, {**_ENGANO, "evento": "Transferência Cancelada"}],                       # a linha muda de nome
+    [*_PARADO, _ENGANO, _mov("2026-10-28 10:25:00", "Cancelamento de Movimentação", at_lotacao="COFIN/ORGAO")],
+    [*_PARADO, _ENGANO, _mov("2026-10-28 09:40:00", "Cancelamento de Transferência", at_lotacao="COFIN/ORGAO")],
+    _PARADO], ids=["muda de nome", "nasce outra", "nasce outra no mesmo segundo", "some da lista"])
+def test_movimentacao_cancelada_depois_de_lida_deixa_de_contar(conn, depois):
+    """O orgao transferiu por engano, o robo leu e o orgao cancelou: o processo volta a mostrar os dias parado, seja qual
+    for o jeito de o SIGA mostrar o cancelamento. Nada se apaga do banco."""
+    parado = _rodada_do(conn, 9, _PARADO)
+    assert parado == (0, 16, "Fulano", None)
+    assert _rodada_do(conn, 10, [*_PARADO, _ENGANO], "1º Volume - Caixa de Entrada [GABIN, [X]]")[:2] == (1, 0)
+    assert _rodada_do(conn, 11, depois) == parado
+    assert _conta(conn, "siga_movimentacoes") == len({tuple(m.values()) for m in [*_PARADO, _ENGANO, *depois]})
+    assert _rodada_do(conn, 11, [*_PARADO, _ENGANO], minuto=30)[:2] == (1, 0)           # a que volta a' lista volta a contar
+
+
+def test_arquivamento_cancelado_devolve_o_processo_ao_robo(conn):
+    arquivo = _mov("2026-10-28 10:50:00", "Arquivamento", at_lotacao="COFIN/ORGAO")
+    assert _rodada_do(conn, 11, [*_PARADO, arquivo])[3] == "arquivado"
+    assert _rodada_do(conn, 11, [*_PARADO, {**arquivo, "evento": "Arquivamento Cancelado"}], minuto=5) == (0, 16, "Fulano", None)
+    assert [p["codigo"] for p in siga.processos_para_o_robo(conn)] == ["ABC123"]
+    # cancelada a transferencia que veio depois dele, vale de novo o arquivamento
+    velho, vai = _mov("2026-10-06 10:00:00", "Arquivamento"), _mov("2026-10-07 10:00:00", "Transferência Cancelada")
+    assert siga.arquivado(SITUACAO_COFIN, [velho, {**vai, "evento": "Transferência"}, vai]) is True
+
+
+def test_so_a_leitura_mais_nova_e_inteira_tira_movimentacao_da_conta(conn):
+    """A lista que comeca depois nao diz nada das mais antigas; a rodada em dois pedidos (mesmo horario) e a leitura
+    atrasada que chega depois tambem nao tiram nada."""
+    andou = _rodada_do(conn, 10, [*_PARADO, _ENGANO])
+    assert _rodada_do(conn, 10, _PARADO) == andou                                       # o mesmo horario
+    assert _rodada_do(conn, 9, _PARADO) == andou                                        # uma leitura mais velha
+    assert _rodada_do(conn, 11, [_ENGANO]) == andou                                     # so' o fim da lista
+    assert conn.execute("SELECT COUNT(*) FROM siga_movimentacoes WHERE retirada_em IS NOT NULL").fetchone()[0] == 0
+
+
 def test_data_de_movimentacao_invalida_e_recusada(conn):
     proc = _leitura()
     proc[0]["movimentacoes"][0]["data"] = "31/02/2026 08:00:00"
@@ -581,7 +631,7 @@ def test_painel_traz_situacao_da_ultima_leitura_e_as_movimentacoes_mais_recentes
     proc = _leitura()
     proc[0]["situacao"] = "2º Volume - Caixa de Entrada [GABIN, [X]]"
     proc[0]["movimentacoes"] = [{**_mov("", "Transferência", at_lotacao="GABIN/ORGAO"),
-                                 "data": f"{d:02d}/09/2026 08:00:00"} for d in range(1, 31)]
+                                 "data": f"{d:02d}/09/2026 08:00:00"} for d in range(1, 31)] + proc[0]["movimentacoes"]
     siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, 9), proc)
     painel = siga.painel(conn, _cuiaba(2026, 10, 28, 11))
     assert painel["lido_em"] == "2026-10-28T13:00:00+00:00" and painel["atrasado"] is False
