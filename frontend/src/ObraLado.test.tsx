@@ -77,10 +77,10 @@ it("fechar com arquivo por salvar mostra Reabrir a fila, que volta com ela; tudo
 it("a lista de empresas que não carregou diz isso, e o Tentar novamente devolve os botões Anexar", async () => {
   empresas = async () => { throw new Error("fora"); };
   render(<Lado />);
-  await within(cartao()).findByText("Não foi possível ler as empresas, e sem elas não dá para anexar aqui.");
+  await within(cartao()).findByText("Não foi possível preparar o Anexar.");
   expect((within(cartao()).getByRole("button", { name: /^Anexar FGTS/ }) as HTMLButtonElement).disabled).toBe(true);
   empresas = async () => ({ empresas: EMPRESAS });
   fireEvent.click(within(cartao()).getByRole("button", { name: "Tentar novamente" }));
   await waitFor(() => expect((within(cartao()).getByRole("button", { name: /^Anexar FGTS/ }) as HTMLButtonElement).disabled).toBe(false));
-  expect(within(cartao()).queryByText(/Não foi possível ler as empresas/)).toBeNull();
+  expect(within(cartao()).queryByText(/Não foi possível preparar o Anexar/)).toBeNull();
 });

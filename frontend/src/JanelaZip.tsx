@@ -91,7 +91,7 @@ export default function JanelaZip({ empresas, hoje, filtro, grava, aoFechar, aoA
   </>;
   return (
     <Janela titulo="ZIP das certidões vigentes" aoFechar={() => { if (!baixando) aoFechar(); }} largura="media" formulario pe={pe}>
-      <div className="k-campo k-campo--data">
+      <div className="k-campo k-campo--data" data-estado={erro && !dataInteira ? "erro" : undefined}>
         <label className="k-campo__rotulo" htmlFor="doc-zip-data">Vigentes em</label>
         <input className="k-campo__entrada" type="date" id="doc-zip-data" ref={campoData} value={data} disabled={baixando}
           onChange={ev => { setData(ev.target.value); mudou(); }} />

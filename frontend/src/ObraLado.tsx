@@ -238,7 +238,7 @@ function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick
     corpo = (
       <div className="k-pilha k-pilha--4">
         {podeEditar && painel.dados === null && faltam.length > 0 && (
-          <Falha variante="compacta" aoTentar={painel.recarregar}>Não foi possível ler as empresas, e sem elas não dá para anexar aqui.</Falha>
+          <Falha variante="compacta" aoTentar={painel.recarregar}>Não foi possível preparar o Anexar.</Falha>
         )}
         <dl className="k-pares k-pares--linha">
           {naturezas.map(([nome, ch]) => {
@@ -284,8 +284,10 @@ function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick
   return (
     <section className={`k-cartao ob-ancora${secao === "documentos" ? " ob-realce" : ""}`} id="documentos" aria-labelledby="ob-t-doc">
       <CabecaCartao id="ob-t-doc" titulo="Documentos para protocolar" />
-      <FilaPorSalvar n={naFila} aoReabrir={() => anexar.current?.escolher()} />
-      {corpo}
+      <div className="k-pilha k-pilha--4">
+        <FilaPorSalvar n={naFila} aoReabrir={() => anexar.current?.escolher()} />
+        {corpo}
+      </div>
       <div className="k-cartao__pe"><Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "contrato" }} secao="exigencias" ir={ir}>Ver exigências do órgão ›</Link></div>
       {podeEditar && empresas.length > 0 && (
         <JanelaAnexo ref={anexar} empresas={empresas}
