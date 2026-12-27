@@ -1,0 +1,12 @@
+# O que a conferencia semanal das pecas do servidor (workflows/avisos-das-pecas.yml) deixa passar, com o motivo e o prazo.
+#
+# pypdf: os avisos desta versao ja' chegam pelo GitHub (ele esta' no pyproject.toml), e a troca espera a conferencia da
+# leitura com documentos reais. Sem a excecao, toda rodada sairia vermelha e a peca nova com falha se perderia no meio. Vale so'
+# para esta versao e ate' esta data.
+[[PackageOverrides]]
+name = "pypdf"
+version = "6.16.2"
+ecosystem = "PyPI"
+ignore = true
+effectiveUntil = 2027-03-31
+reason = "avisos ja' acompanhados pelo GitHub; a troca espera a conferencia com documentos reais"

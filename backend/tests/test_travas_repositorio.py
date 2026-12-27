@@ -383,3 +383,14 @@ def test_robos_do_github_so_leem_o_repositorio():
         assert robo.get("permissions") == {"contents": "read"}, arq.name
         for nome, job in robo["jobs"].items():
             assert set(job.get("permissions", {}).values()) <= {"read"}, f"{arq.name}: {nome}"
+
+
+def test_lista_que_a_producao_instala_e_conferida_toda_semana():
+    robo = yaml.safe_load((RAIZ / ".github" / "workflows" / "avisos-das-pecas.yml").read_text(encoding="utf-8"))
+    gatilhos = robo[True]                   # `on:` vira True no YAML 1.1
+    assert gatilhos["schedule"] and "pull_request" not in gatilhos       # aviso de peca antiga nao trava PR
+    assert any("requirements.txt:backend/requirements.lock" in p.get("run", "") for p in robo["jobs"]["servidor"]["steps"])
+    # a excecao tem versao, motivo e prazo, e some sozinha quando a peca muda
+    lock = (RAIZ / "backend" / "requirements.lock").read_text(encoding="utf-8").splitlines()
+    for e in tomllib.loads((RAIZ / ".github" / "osv-scanner.toml").read_text(encoding="utf-8"))["PackageOverrides"]:
+        assert e["reason"] and e["effectiveUntil"] and f"{e['name']}=={e['version']}" in lock, e["name"]
