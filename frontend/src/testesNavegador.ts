@@ -5,9 +5,13 @@
 // (teste que depende disso troca o close, como o de reabrir a Janela do kit).
 import { afterEach } from "vitest";
 import { esquecerTudo } from "./rascunho";
+import { TEMPO_DE_VER } from "./tempoDeVer";
+
+// o clique que manda e-mail espera a pessoa ver o e-mail; quem prova essa espera a liga (tempoDeVer.test.tsx)
+TEMPO_DE_VER.ms = 0;
 
 // cada teste abre uma pagina nova: o e-mail escrito num nao volta no seguinte
-if (typeof window !== "undefined") afterEach(esquecerTudo);
+if (typeof window !== "undefined") afterEach(() => { esquecerTudo(); TEMPO_DE_VER.ms = 0; });
 
 if (typeof HTMLDialogElement !== "undefined" && typeof HTMLDialogElement.prototype.showModal !== "function") {
   const modais: HTMLDialogElement[] = [];

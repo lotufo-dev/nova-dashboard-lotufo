@@ -9,6 +9,7 @@ import { CartaoPleito, NovoPleito, type Pleito } from "./FluxoOficio";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { JA_ENTROU, MS_PERGUNTA } from "./pedidoConferido";
 import { ir } from "./rota";
+import { TEMPO_DE_VER } from "./tempoDeVer";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
@@ -50,6 +51,21 @@ describe("Ofício", () => {
     await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/pleitos/4/enviar")).toBe(true));
     const [, opcoes] = api.mock.calls.find(c => c[0] === "/api/pleitos/4/enviar")!;
     expect(JSON.parse(opcoes.body).justificativa).toBe("memorial segue amanhã");
+  });
+
+  it("aberta a prévia, o clique impaciente não manda o ofício: o Enviar nasce onde estava o “Prévia do e-mail”", async () => {
+    TEMPO_DE_VER.ms = 1000;
+    api.mockImplementation((caminho: string) => Promise.resolve(caminho === "/api/pleitos/4/previa" ? { ...PREVIA, pendencias: [] } : {}));
+    const saidas = () => api.mock.calls.filter(c => c[0] === "/api/pleitos/4/enviar").length;
+    render(<CartaoPleito p={PLEITO} podeEditar aoMudar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Prévia do e-mail" }));
+    const enviar = await screen.findByRole("button", { name: "Enviar" });
+    fireEvent.click(enviar);
+    await act(async () => {});
+    expect(saidas()).toBe(0);
+    TEMPO_DE_VER.ms = 0;
+    fireEvent.click(enviar);
+    await waitFor(() => expect(saidas()).toBe(1));
   });
 
   it("o envio retido aparece no cartão a partir da leitura: concluir quando o e-mail saiu, senão liberar", async () => {

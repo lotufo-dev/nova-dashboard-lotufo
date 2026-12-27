@@ -9,6 +9,7 @@ import { PassoEspelhos } from "./PassoEspelhos";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { JA_ENTROU, MS_PERGUNTA } from "./pedidoConferido";
 import { ir } from "./rota";
+import { TEMPO_DE_VER } from "./tempoDeVer";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
@@ -550,6 +551,20 @@ describe("Espelho", () => {
     fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
     expect(await screen.findByText("E-mail enviado ao faturamento.")).toBeTruthy();
     expect(posts[1].aprovado_visto).toEqual({ 1: 55000003 });
+  });
+
+  it("aberta a janela do e-mail, o clique impaciente não o manda sem a pessoa ver", async () => {
+    TEMPO_DE_VER.ms = 1000;
+    const posts = envioComAprovado([], 55000003);
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao faturamento" }));
+    const enviar = within(await screen.findByRole("dialog", { name: "Enviar ao faturamento" })).getByRole("button", { name: "Enviar" });
+    fireEvent.click(enviar);
+    await act(async () => {});
+    expect(posts).toHaveLength(0);
+    TEMPO_DE_VER.ms = 0;
+    fireEvent.click(enviar);
+    await waitFor(() => expect(posts).toHaveLength(1));
   });
 
   it("o aprovado mudou antes de abrir a janela: ela já avisa, e Gerar novamente abre o formulário com o de agora", async () => {

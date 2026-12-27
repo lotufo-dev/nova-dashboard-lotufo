@@ -11,6 +11,7 @@ import { MS_PERGUNTA } from "./pedidoConferido";
 import { haRascunho } from "./rascunho";
 import { hojeLocal } from "./tempo";
 import type { Envio } from "./NotasAEnviar";
+import { TEMPO_DE_VER } from "./tempoDeVer";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
@@ -1359,6 +1360,20 @@ describe("Envio da nota no kit", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
       expect(mensagens()).toEqual(["Documento anexado.fotos.pdf"]);
     } finally { vi.useRealTimers(); }
+  });
+
+  it("aberta a confirmação, o clique impaciente não manda a nota sem a pessoa ler a lista", async () => {
+    TEMPO_DE_VER.ms = 1000;
+    responder(det({ pendencias: [], envio: PRONTO }), c => (c.endsWith("/enviar") ? { envio_id: 1 } : undefined));
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+    const enviar = within(confirmacao()).getByRole("button", { name: "Enviar a nota" });
+    fireEvent.click(enviar);
+    await act(async () => {});
+    expect(enviados()).toHaveLength(0);
+    TEMPO_DE_VER.ms = 0;
+    fireEvent.click(enviar);
+    await waitFor(() => expect(enviados()).toHaveLength(1));
   });
 
   it("a janela do envio aberta enquanto a carta se confere e um colega troca o anexo: ela fecha e diz, em vez de trocar a lista calada", async () => {

@@ -1097,7 +1097,7 @@ function JanelaFaturamento({ contratoId, espelho, previa, duvida, aoFechar, aoGe
       texto={`Espelho nº ${espelho.numero} · versão ${espelho.versao} · ${previa.anexos.length === 1 ? "1 arquivo" : `${previa.anexos.length} arquivos`} .docx`}
       pe={<>
         <Botao onClick={aoFechar}>Descartar</Botao>
-        <Botao tom="cheio" icone="correio" ocupado={ocupado} gerundio="Enviando…" onClick={() => void enviar()}>Enviar</Botao>
+        <Botao tom="cheio" icone="correio" manda={previa} ocupado={ocupado} gerundio="Enviando…" onClick={() => void enviar()}>Enviar</Botao>
       </>}>
       <div className="k-form k-pilha k-pilha--4">
         <Aviso tom="info">O e-mail é enviado pela sua conta.</Aviso>

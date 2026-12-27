@@ -9,6 +9,7 @@ import { ProvedorMensagens } from "./mensagemFlutuante";
 import { JA_ENTROU, MS_PERGUNTA } from "./pedidoConferido";
 import { guardarRascunho, rascunhoGuardado } from "./rascunho";
 import type { RespostaOrgao } from "./respostasOrgao";
+import { TEMPO_DE_VER } from "./tempoDeVer";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({})), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
@@ -277,6 +278,28 @@ describe("Pedido do órgão no cartão da resposta (#1017)", () => {
 });
 
 describe("Responder com documento: o arquivo subindo e o e-mail saindo", () => {
+  it("montado o e-mail, o segundo Enter e o clique impaciente não o mandam: o foco vai para ele, e o Enviar espera a pessoa ver", async () => {
+    TEMPO_DE_VER.ms = 1000;
+    api.mockImplementation(async (...a: unknown[]) => (String(a[0]).endsWith("/resposta/previa") ? PREVIA
+      : (a[1] as { method?: string } | undefined)?.method === "POST" ? { envio_id: 1 } : String(a[0]).endsWith("/resposta") ? SITUACAO : []));
+    const saidas = () => api.mock.calls.filter(c => String(c[0]).endsWith("/resposta") && (c[1] as { method?: string } | undefined)?.method === "POST").length;
+    render(<PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+    const montar = await screen.findByRole("button", { name: "Montar o e-mail" });
+    await waitFor(() => expect((montar as HTMLButtonElement).disabled).toBe(false));
+    montar.focus();
+    fireEvent.click(montar);
+    const enviar = await screen.findByRole("button", { name: "Enviar resposta" });
+    expect(enviar).not.toBe(montar);                                  // outro botao: nao herda o foco nem o Enter apertado
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("article", { name: "E-mail ao órgão" })));
+    fireEvent.click(enviar);
+    await act(async () => {});
+    expect(saidas()).toBe(0);
+    TEMPO_DE_VER.ms = 0;                                              // passado o tempo
+    fireEvent.click(enviar);
+    await waitFor(() => expect(saidas()).toBe(1));
+  });
+
   beforeEach(() => { api.mockReset(); apiForm.mockReset(); });
   afterEach(() => { cleanup(); Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
   const SITUACAO = { recusa: null, arquivos: [{ id: 1, nome: "cno.pdf", tamanho: 2048 }], reserva: null, documentos_da_obra: [] };

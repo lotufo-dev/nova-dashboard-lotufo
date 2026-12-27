@@ -12,6 +12,7 @@ import type { DetalhePlanilha } from "./PlanilhaCarta";
 import { haRascunho } from "./rascunho";
 import * as rota from "./rota";
 import { hojeLocal, mesAtualLocal } from "./tempo";
+import { TEMPO_DE_VER } from "./tempoDeVer";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
@@ -730,6 +731,32 @@ describe("Passo Planilha e carta: a vez", () => {
     fireEvent.click(janela.getByRole("button", { name: "Tentar novamente" }));
     expect(((await janela.findByLabelText("Assunto")) as HTMLTextAreaElement).value).toBe(PREVIA.assunto);
     expect([janela.queryByText(MOTIVO), enviar.disabled]).toEqual([null, false]);
+  });
+
+  it.each([["sem pendência, o e-mail que acaba de se montar", []], ["com pendência, a lista que acaba de abrir", PREVIA.pendencias]])("%s: o clique impaciente não manda", async (_caso, pendencias) => {
+    TEMPO_DE_VER.ms = 1000;
+    api.mockImplementation(async (url: string) => (url === "/api/medicoes/5" ? detalhe()
+      : url === "/api/medicoes/5/envio-planilha/previa" ? { ...PREVIA, pendencias } : url === "/api/medicoes/5/envio-planilha" ? { envio_id: 1 } : []));
+    const saidas = () => api.mock.calls.filter(c => c[0] === "/api/medicoes/5/envio-planilha").length;
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = within(screen.getByRole("dialog"));
+    fireEvent.change(janela.getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(janela.getByRole("button", { name: "Montar o e-mail" }));
+    await janela.findByLabelText("Assunto");
+    let enviar = janela.getByRole("button", { name: "Enviar a 4ª medição ao órgão" });
+    if (pendencias.length > 0) {
+      TEMPO_DE_VER.ms = 0;
+      fireEvent.click(enviar);
+      enviar = await screen.findByRole("button", { name: "Confirmar e enviar" });
+      TEMPO_DE_VER.ms = 1000;
+    }
+    fireEvent.click(enviar);
+    await act(async () => {});
+    expect(saidas()).toBe(0);
+    TEMPO_DE_VER.ms = 0;
+    fireEvent.click(enviar);
+    await waitFor(() => expect(saidas()).toBe(1));
   });
 
   it("envio pelo sistema com pendência abre a confirmação da lista e sai sem justificativa (#993)", async () => {

@@ -1,4 +1,5 @@
 import { useRascunho } from "./rascunho";
+import { useCedoParaMandar } from "./tempoDeVer";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { api } from "./api";
@@ -259,7 +260,9 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
     setM(r.m); setSoltos(r.soltos);
     return r;
   };
+  const cedo = useCedoParaMandar(JSON.stringify([inicial, anexos]));       // a caixa abre no lugar do botao que a pediu
   function enviar() {
+    if (cedo()) return;
     setTentou(true);
     const { m: lido, soltos: sobrou } = recolher();
     const falta = campoComSolto(sobrou);

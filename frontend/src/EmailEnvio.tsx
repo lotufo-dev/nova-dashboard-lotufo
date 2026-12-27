@@ -300,7 +300,7 @@ export default function EmailEnvio({ chave, inicial, aoEnviar, aoMexer, depois, 
   );
 
   return (
-    <article className="k-cartao k-mensagem medicao-email" aria-label="E-mail ao órgão" data-guardado={chave ? "" : undefined}>
+    <article className="k-cartao k-mensagem medicao-email" aria-label="E-mail ao órgão" tabIndex={-1} data-email="" data-guardado={chave ? "" : undefined}>
       <div className="medicao-email__campos">
         {campo("para", !comCco && <button type="button" className="k-link" onClick={() => setComCco(true)}>Cco</button>)}
         {campo("copia")}

@@ -149,6 +149,13 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
   useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
   const enviarDoEmail = useRef<(() => void) | null>(null);
   const conferir = usePedidoConferido();
+  // montado o e-mail, o foco vai para ele, que e' o que se le agora, e nao para o Enviar, que nasce no lugar do botao clicado
+  const acabouDeMontar = useRef(false);
+  useEffect(() => {
+    if (!previa || fazendo || !acabouDeMontar.current) return;
+    acabouDeMontar.current = false;
+    miolo.current?.querySelector<HTMLElement>("[data-email]")?.focus();
+  }, [previa, fazendo]);
 
   const situacaoAgora = () => api<Situacao>(`${url}/resposta`), reler = () => situacaoAgora().then(setS);
   const ler = () => reler().catch(e => setRecusa(mensagemDeErro(e)));
@@ -187,6 +194,7 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
     setFazendo("montar"); setRecusa("");
     try {
       setPrevia(await api<Previa>(`${url}/resposta/previa`, { method: "POST", body: JSON.stringify({ documentos: escolhidos }) }));
+      acabouDeMontar.current = true;
     } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setFazendo(""); }
   }
 
@@ -237,7 +245,7 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
         {enviando && <LadoRodape><p className="k-texto k-texto--pequeno">{PODE_SAIR}</p></LadoRodape>}
         <Botao disabled={ocupado} onClick={() => { if (descartarEmail(rascunho)) fechar(); }}>Descartar</Botao>
         {previa
-          ? <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={() => enviarDoEmail.current?.()}>{enviando ? "Enviando…" : "Enviar resposta"}</Botao>
+          ? <Botao key="enviar" tom="cheio" icone="correio" manda={previa} ocupado={enviando} onClick={() => enviarDoEmail.current?.()}>{enviando ? "Enviando…" : "Enviar resposta"}</Botao>
           : <Botao tom="cheio" ocupado={fazendo === "montar"} gerundio="Montando…" disabled={!s || !!s.recusa || (ocupado && fazendo !== "montar")}
               onClick={() => void montar()}>Montar o e-mail</Botao>}
       </>}>

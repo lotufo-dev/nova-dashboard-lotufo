@@ -1241,7 +1241,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
           aoFechar={() => setConfirmar(null)}
           pe={<>
             {!enviando && <Botao tom="contorno" onClick={() => setConfirmar(null)}>Voltar para o e-mail</Botao>}
-            <Botao tom="cheio" icone="correio" ocupado={enviando} disabled={atualizando} gerundio="Enviando…" onClick={() => void enviarConfirmado()}>Enviar a nota</Botao>
+            <Botao tom="cheio" icone="correio" manda={confirmar} ocupado={enviando} disabled={atualizando} gerundio="Enviando…" onClick={() => void enviarConfirmado()}>Enviar a nota</Botao>
           </>}>
           <div className="medicao-quebra" ref={noCorpoDaJanela}>
             <Pares dois={false} itens={[

@@ -3,6 +3,7 @@ import { useFocoNaCaixa } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Selo } from "./pecasKit";
 import { tomDaRecusa } from "./pedidoConferido";
+import { useCedoParaMandar } from "./tempoDeVer";
 import "./medicao.css";
 
 // As pecas pequenas da pagina da medicao refeita no kit (prototipo aprovado em 03/12/2026, prototipos/medicao/final-kit,
@@ -18,19 +19,21 @@ export type TomBotao = "cheio" | "contorno" | "perigo" | "texto";
  *  `igual` (a mesma largura do irmao: o por fora e o pelo sistema lado a lado), `icone` antes do texto, `ocupado`
  *  (girador, aria-busy e o clique preso enquanto grava; com `gerundio`, o texto vira ele: "Enviando…"; guarda a largura do
  *  clique, para o vizinho nao andar). O segundo clique de um clique duplo nao age: o primeiro ja' agiu, e ele cairia de novo no mesmo
- *  ato ou no botao que tomou o lugar. */
-export function Botao({ tom = "contorno", pequeno, igual, icone, ocupado, gerundio, className, children, onClick, ...resto }: {
-  tom?: TomBotao; pequeno?: boolean; igual?: boolean; icone?: NomeIconeKit; ocupado?: boolean; gerundio?: string;
+ *  ato ou no botao que tomou o lugar. O Enter que continua apertado tambem nao clica de novo. `manda`: o e-mail que este clique manda
+ *  (nada, se ele ainda nao manda): no primeiro segundo dele na tela, o clique nao vale (tempoDeVer.ts). */
+export function Botao({ tom = "contorno", pequeno, igual, icone, ocupado, gerundio, manda, className, children, onClick, onKeyDown, ...resto }: {
+  tom?: TomBotao; pequeno?: boolean; igual?: boolean; icone?: NomeIconeKit; ocupado?: boolean; gerundio?: string; manda?: unknown;
   children: ReactNode;
 } & ButtonHTMLAttributes<HTMLButtonElement>) {
   const [largura, setLargura] = useState<string>();
+  const cedo = useCedoParaMandar(manda);
   return (
-    <button type="button" {...resto}
+    <button type="button" {...resto} onKeyDown={ev => { if (ev.repeat && ev.key === "Enter") ev.preventDefault(); onKeyDown?.(ev); }}
       className={cx("k-botao", `k-botao--${tom}`, pequeno && "k-botao--pequeno", igual && "medicao-botao--igual", className)}
       style={ocupado ? { ...resto.style, minWidth: largura } : resto.style}
       aria-busy={ocupado || undefined} aria-disabled={ocupado || resto["aria-disabled"] || undefined}
       onClick={ev => {
-        if (ocupado || ev.detail > 1 || resto["aria-disabled"] === true || resto["aria-disabled"] === "true") { ev.preventDefault(); return; }
+        if (ocupado || ev.detail > 1 || cedo() || resto["aria-disabled"] === true || resto["aria-disabled"] === "true") { ev.preventDefault(); return; }
         setLargura(getComputedStyle(ev.currentTarget).width);
         onClick?.(ev);
       }}>

@@ -1332,7 +1332,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, semCartas, as
           {enviando && !confirmar && <LadoRodape><p className="k-texto k-texto--pequeno">{PODE_SAIR}</p></LadoRodape>}
           <Botao disabled={enviando} onClick={() => { if (descartarEmail(rascunho)) aoFechar(); }}>Descartar</Botao>
           {acima && <LadoRodape><p className="k-texto k-texto--pequeno">Os anexos passam do limite do e-mail.</p></LadoRodape>}
-          <Botao tom="cheio" icone="correio" ocupado={enviando} disabled={acima || semEmail} onClick={clicarEnviar}>{enviando ? "Enviando…" : complemento ? "Enviar complemento" : `Enviar ${artigo(m)} ${nome(m)} ao órgão`}</Botao>
+          <Botao tom="cheio" icone="correio" manda={previa} ocupado={enviando} disabled={acima || semEmail} onClick={clicarEnviar}>{enviando ? "Enviando…" : complemento ? "Enviar complemento" : `Enviar ${artigo(m)} ${nome(m)} ao órgão`}</Botao>
         </>
       )}>
       <div className="k-grade k-grade--principal">
@@ -1411,7 +1411,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, semCartas, as
           aoFechar={() => setConfirmar(null)}
           pe={<>
             {!enviando && <Botao tom="contorno" onClick={() => setConfirmar(null)}>Voltar para o e-mail</Botao>}
-            <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={() => void enviarJa(confirmar)}>{enviando ? "Enviando…" : "Confirmar e enviar"}</Botao>
+            <Botao tom="cheio" icone="correio" manda={confirmar} ocupado={enviando} onClick={() => void enviarJa(confirmar)}>{enviando ? "Enviando…" : "Confirmar e enviar"}</Botao>
           </>}>
           <div className="medicao-quebra">
             <Pares dois={false} itens={[
