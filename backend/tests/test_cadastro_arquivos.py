@@ -292,6 +292,15 @@ def test_emails_faturamento_da_entidade_normalizados(tmp_path):
     assert cad["geral"] is None and cad["espelho"] == []
 
 
+@pytest.mark.parametrize("valor", ["90", "90 dias", True, -5])
+@pytest.mark.parametrize("campo", ["folga_vigencia_dias", "limite_mb_por_documento"])
+def test_numero_do_orgao_que_nao_e_numero_e_recusado(tmp_path, campo, valor):
+    """O texto "90" passava, e a lista de obras, os avisos e o envio da nota davam erro para todos."""
+    assert any(e.startswith(f"orgaos.yaml[0]: {campo}: use um número") for e in _erros(_escrever(tmp_path, orgaos=[{**ORGAO, campo: valor}])))
+    for certo in (90, None):
+        assert ca.preparar(_escrever(tmp_path, orgaos=[{**ORGAO, campo: certo}]))["orgaos"][0]["regras"][campo] == certo
+
+
 def test_copia_extras_do_contrato_normalizada_e_validada(tmp_path):
     cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "copia_extras": [" Eng.Obra@Lotufo.com ", "eng.obra@lotufo.com"]}]))
     assert cad["contratos"][0]["copia_extras"] == ["eng.obra@lotufo.com"]

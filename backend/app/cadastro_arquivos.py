@@ -1255,6 +1255,13 @@ def preparar(raiz: Path) -> dict:
         # orgao nao tem o aviso (MT-PAR, sem o passo do pedido)
         if "prazo_boletim_dias" in o and _inteiro(o["prazo_boletim_dias"], 1) is None:
             erros.append(f"{onde}: prazo_boletim_dias: use um inteiro maior que zero")
+        # o prazo da obra e o tamanho do PDF fazem conta com estes dois: texto ("90") derrubava as telas
+        if o.get("folga_vigencia_dias") is not None and _inteiro(o["folga_vigencia_dias"], 0) is None:
+            erros.append(f"{onde}: folga_vigencia_dias: use um número inteiro de dias, sem aspas (ex.: 90): "
+                         f"{o['folga_vigencia_dias']!r}")
+        mb = o.get("limite_mb_por_documento")
+        if mb is not None and (isinstance(mb, bool) or not isinstance(mb, (int, float)) or not 0 <= mb < math.inf):
+            erros.append(f"{onde}: limite_mb_por_documento: use um número de megabytes, sem aspas (ex.: 25): {mb!r}")
         # Issue #628: os relatorios que o pacote assinado tem de trazer, pelo titulo impresso, por natureza; sem a
         # chave, o orgao nao tem a conferencia
         if "pacote_assinado" in o:
