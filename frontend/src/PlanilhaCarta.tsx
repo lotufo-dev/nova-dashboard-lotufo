@@ -362,7 +362,7 @@ export type DetalhePlanilha = {
   pacote_planilha?: { carta: number | null; planilha: number | null; pecas: number; total: number; limite: number } | null;
   dias_uteis_no_orgao?: number | null;
   /** so' no reajuste: o pedido da medicao dele, com que se confere a planilha de reajuste da revisao */
-  pedido_da_principal_centavos?: number | null;
+  pedido_da_principal_centavos?: number | null; tipo_da_principal?: string | null;
   /** #955 (P32): a carta e a planilha anexadas depois, no passo nao feito pelo sistema (so' documento) */
   anexos_fora?: AnexoFora[]; pode_anexar_fora?: boolean;
   /** #955 (P32): os passos (1, 2) que a medicao do espelho direto passou sem eles; a aba e o corpo leem daqui */
