@@ -64,6 +64,13 @@ function montar(props: Props = {}) {
   return { aoMudar, recarregarEnvios, aoIrNotas, ...r };
 }
 
+/** Recarregar a pagina agora faz o navegador perguntar? */
+function recarregarPergunta() {
+  const ev = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(ev);
+  return ev.defaultPrevented;
+}
+
 describe("Envio da nota no kit", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); vi.restoreAllMocks(); });
 
@@ -1307,6 +1314,83 @@ describe("Envio da nota no kit", () => {
     montar({ envios: [PRONTO] });
     expect(((await screen.findByLabelText("Assunto")) as HTMLTextAreaElement).value).toBe("Nota fiscal 2318");
     expect(confirmar).not.toHaveBeenCalled();
+  });
+
+  describe("o texto guardado é do e-mail, e não da página em que se escreveu", () => {
+    const CORPO = "Prezados,\n\nSegue a nota.\n\nAtenciosamente,";
+    const comTexto = (assunto = "Nota fiscal 2318", corpo = CORPO, extra = {}) => det({ pendencias: [], envio: PRONTO, ...extra, previa: { ...det().previa, assunto, corpo } });
+    const JUNTO: Envio = { ...PRONTO, chave: "c1:m10-m11", medicao_ids: [10, 11] };
+    const assunto = async () => ((await screen.findByLabelText("Assunto")) as HTMLTextAreaElement).value;
+    const linhas = () => [...screen.getByLabelText("Corpo do e-mail").children].map(x => x.textContent);
+    const copias = () => [...document.querySelectorAll(".k-chip--ficha")].map(x => x.getAttribute("title"));
+    async function escrever({ titulo, recado, copia }: { titulo?: string; recado: string; copia: string }) {
+      const corpo = await screen.findByLabelText("Corpo do e-mail");
+      corpo.children[2].insertAdjacentHTML("afterend", `<div>${recado}</div>`);
+      fireEvent.input(corpo);
+      if (titulo) fireEvent.change(screen.getByLabelText("Assunto"), { target: { value: titulo } });
+      const cc = screen.getByRole("combobox", { name: "Cc" });
+      fireEvent.change(cc, { target: { value: copia } });
+      fireEvent.blur(cc);
+    }
+
+    it("o e-mail de duas medições, escrito na página de uma, abre igual na da outra; enviado por ela, não sobra nada guardado", async () => {
+      responder(null, caminho => (caminho === "/api/notas/envio/7" ? comTexto() : caminho.endsWith("/enviar") ? { envio_id: 1 } : undefined));
+      montar({ envios: [JUNTO], medicaoId: 10 });
+      await escrever({ titulo: "URGENTE", recado: "Favor juntar ao processo.", copia: "diretor@exemplo.gov.br" });
+      cleanup();
+      montar({ envios: [JUNTO], medicaoId: 11 });
+      expect(await assunto()).toBe("URGENTE");
+      expect(linhas()).toContain("Favor juntar ao processo.");
+      expect(copias()).toContain("diretor@exemplo.gov.br");
+      fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+      await act(async () => { fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" })); });
+      expect(JSON.parse(enviados()[0][1].body)).toMatchObject({ assunto: "URGENTE", copia: ["fiscal@exemplo.com.br", "diretor@exemplo.gov.br"] });
+      cleanup();
+      expect(recarregarPergunta()).toBe(false);
+    });
+
+    it("juntar leva o que se escreveu nos dois e-mails", async () => {
+      const OUTRO: Envio = { ...PRONTO, chave: "c1:m11", medicao_ids: [11], protocolo_id: 9 };
+      responder(null, caminho => {
+        if (caminho === "/api/notas/envio/7") return comTexto();
+        if (caminho === "/api/notas/envio/9") return comTexto("Nota fiscal 2319", CORPO.replace("a nota", "a nota do reajuste"));
+        return caminho === "/api/notas/envio/8" ? comTexto("Notas fiscais 2318 e 2319", CORPO.replace("Segue a nota", "Seguem as notas")) : undefined;
+      });
+      montar({ envios: [PRONTO], medicaoId: 10 });
+      await escrever({ recado: "O empenho vence dia 30.", copia: "gestora@exemplo.gov.br" });
+      cleanup();
+      montar({ envios: [OUTRO], medicaoId: 11 });
+      await escrever({ titulo: "URGENTE", recado: "Favor juntar ao processo.", copia: "diretor@exemplo.gov.br" });
+      cleanup();
+      montar({ envios: [{ ...JUNTO, protocolo_id: 8 }], medicaoId: 10 });
+      expect(await assunto()).toBe("URGENTE");
+      await waitFor(() => expect(linhas()).toEqual(["Prezados,", "", "Seguem as notas.", "O empenho vence dia 30.", "Favor juntar ao processo.", "", "Atenciosamente,"]));
+      expect(copias()).toEqual(expect.arrayContaining(["gestora@exemplo.gov.br", "diretor@exemplo.gov.br"]));
+    });
+
+    it("registrar por fora só o outro e-mail do par não esquece o que se escreveu neste", async () => {
+      const REAJUSTE: Envio = { ...PRONTO, chave: "c1:m11", medicao_ids: [11], descricao: "Reajuste da 12ª medição", protocolo_id: 9 };
+      responder(null, caminho => (/envio\/[79]$/.test(caminho) ? comTexto() : undefined));
+      apiForm.mockResolvedValue({});
+      montar({ envios: [PRONTO, REAJUSTE], medicaoId: 10 });
+      await escrever({ recado: "O empenho vence dia 30.", copia: "diretor@exemplo.gov.br" });
+      const registrar = async (nome: RegExp) => {
+        fireEvent.click(screen.getByRole("button", { name: "Registrar envio externo" }));
+        const janela = within(screen.getByRole("dialog", { name: "Registrar envio externo" }));
+        for (const x of janela.getAllByRole("checkbox") as HTMLInputElement[]) if (x.checked !== nome.test(x.closest("label")!.textContent!)) fireEvent.click(x);
+        fireEvent.change(janela.getByLabelText(/^Como e para quem/), { target: { value: "Entregue no balcão do órgão" } });
+        await act(async () => { fireEvent.click(janela.getByRole("button", { name: "Registrar" })); });
+      };
+      await registrar(/^Reajuste/);
+      expect(apiForm.mock.calls.map(c => (c[1] as FormData).getAll("medicao_ids"))).toEqual([["11"]]);
+      expect(recarregarPergunta()).toBe(true);
+      cleanup();
+      montar({ envios: [PRONTO], medicaoId: 10 });
+      await screen.findByLabelText("Corpo do e-mail");
+      expect(linhas()).toContain("O empenho vence dia 30.");
+      await registrar(/^12ª/);
+      expect(recarregarPergunta()).toBe(false);
+    });
   });
 
   // o texto cita os anexos ("Seguem, em anexo, …"): ia o de antes, com o anexo que voltou sem ser citado

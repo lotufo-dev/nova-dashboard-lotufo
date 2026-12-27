@@ -3,12 +3,12 @@ import { flushSync } from "react-dom";
 import { api } from "./api";
 import { campoComSolto, NADA_SOLTO, recolherSoltos, useDestinatarios, type Campo, type Contato, type Solto, type Soltos } from "./destinatarios";
 import { SEM_IMAGEM, useCorpoColado } from "./corpoColado";
-import { comSugestao, igual, linksQueFicaram, linksTirados, trocarLinhas } from "./emailSugerido";
+import { comSugestao, igual, linksQueFicaram, linksTirados, somarEscritos, trocarLinhas } from "./emailSugerido";
 import { limparHtml, textoParaHtml } from "./htmlEmail";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { Botao, MensagemCampo } from "./medicaoKit";
-import { esquecerRascunho, guardarRascunho, rascunhoGuardado, useRascunho } from "./rascunho";
+import { esquecerRascunho, guardarRascunho, rascunhoGuardado, rascunhosGuardados, useRascunho } from "./rascunho";
 
 // O e-mail montado do passo Envio da nota, no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js, emailMontado):
 // o cartao de mensagem com as linhas Para, Cc, Cco e Assunto, a barra de formatacao, o corpo editavel, a assinatura de
@@ -150,7 +150,7 @@ function Anexos({ children }: { children?: ReactNode }) {
 
 /** `mantido`: o que ficou como a pessoa escreveu quando a sugestao mudou, e o aviso pede para conferir ate' ela mexer nele.
  *  `tirados`: os links que sairam do e-mail; o que continuar escrito no texto se avisa. */
-type EmailGuardado = { m: Mensagem; soltos: Soltos; comCco: boolean; sugerido: Mensagem; mantido: Partial<Mensagem>; tirados: string[] };
+export type EmailGuardado = { m: Mensagem; soltos: Soltos; comCco: boolean; sugerido: Mensagem; mantido: Partial<Mensagem>; tirados: string[] };
 
 /** O "Descartar" da janela do e-mail: com algo escrito, pergunta, porque ali o texto nao volta. */
 export function descartarEmail(chave: string): boolean {
@@ -170,7 +170,10 @@ export default function EmailEnvio({ chave, inicial, aoEnviar, aoMexer, depois, 
   pe: (enviar: () => void, descartar: ReactNode) => ReactNode; ocupado?: boolean;
 }) {
   const base = useId();
-  const [deAntes] = useState(() => rascunhoGuardado<EmailGuardado>(chave));
+  const [deAntes] = useState(() => {
+    const escritos = chave ? rascunhosGuardados<EmailGuardado>(chave) : [];
+    return escritos.length ? escritos.reduce(somarEscritos) : undefined;
+  });
   const [m, setM] = useState<Mensagem>(deAntes?.m ?? inicial);
   const [soltos, setSoltos] = useState(deAntes?.soltos ?? NADA_SOLTO);      // o que esta' escrito e ainda nao virou destinatario
   const [comCco, setComCco] = useState(deAntes?.comCco ?? inicial.cco.length > 0);

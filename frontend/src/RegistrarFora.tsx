@@ -11,7 +11,7 @@ import { mensagem, type Envio } from "./NotasAEnviar";
 import { brl } from "./formato";
 import { Janela, Trava } from "./pecasKit";
 import { usePedidoConferido } from "./pedidoConferido";
-import { useRascunho } from "./rascunho";
+import { esquecerRascunho, rascunhoDaNota, useRascunho } from "./rascunho";
 import { hojeLocal } from "./tempo";
 
 // "Registrar envio externo" da nota (prototipo aprovado em 03/12/2026, final-kit/janelas.js, nota-fora): a janela unica
@@ -184,15 +184,16 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
   // a resposta que se perde nao diz que o servidor recusou: quem diz se o envio entrou e' a medicao dele. Sabendo so' depois, o
   // ultimo que faltava termina o ato; faltando outro (`resto`), ele fica dito, como na recusa
   const conferir = usePedidoConferido();
-  function registrarUm(chave: string, mid: number, onde: string, leva: string | FormData, pedido: () => Promise<unknown>, nome: string, resto: string[]) {
+  function registrarUm(chave: string, medicoes: number[], onde: string, leva: string | FormData, pedido: () => Promise<unknown>, nome: string, resto: string[]) {
     let naHora = true;
     const entrou = async () => {
-      const x = await api<Medicao>(`/api/medicoes/${mid}`), antes = medicoesRepro.find(m => m.id === mid)?.protocolos ?? [];
+      const x = await api<Medicao>(`/api/medicoes/${medicoes[0]}`), antes = medicoesRepro.find(m => m.id === medicoes[0])?.protocolos ?? [];
       return x.estado === "protocolada" && x.protocolos.some(p => !antes.some(y => y.id === p.id) && p.data.slice(0, 10) === data);
     };
     return conferir<unknown>(pedido, entrou, { ato: chave, leva, formulario: true, dizer: setErro,
       recado: () => ({ naoDeu: "O envio externo não foi registrado", se: "se o envio externo foi registrado", onde }),
       feito: () => {
+        esquecerRascunho(rascunhoDaNota(medicoes));           // o e-mail destas ja' foi; o das outras continua guardado
         if (naHora) return;
         if (resto.length === 0) { registrado(); return; }
         setMarcados(resto); setParcial(true); setErro(`Já registrados: ${nome}.`);
@@ -226,7 +227,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
         // so' a lista que o servidor devolveu se confirma; sem ela, o servidor responde com a dele
         if (comPendencia && apesar) for (const p of lista ?? []) fd.append("confirmadas", p);
         try {
-          await registrarUm(e.chave, e.medicao_ids[0], `${e.obra}, ${e.descricao}`, fd, async () => { try {
+          await registrarUm(e.chave, [...e.medicao_ids, ...juntas.map(i => i.medicao_id)], `${e.obra}, ${e.descricao}`, fd, async () => { try {
             await apiForm("/api/notas/envio-externo", fd);
           } catch (x) {
             // #1080 e #1090 (item 6): a pessoa ja' marcou "apesar" sobre uma lista que cobre a do servidor (a mesma, so'
@@ -285,7 +286,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
           // so' quando a pessoa assumiu a pendencia: sem isso o servidor trava com certidao pendente (422)
           ...(comPendencia && apesar ? { apesar_das_pendencias: true, justificativa: justificativa.trim() } : {}),
         });
-        await registrarUm(String(m.id), m.id, tituloMedicao(m), leva, () => api(`/api/medicoes/${m.id}/protocolo`, { method: "POST", body: leva }), tituloMedicao(m),
+        await registrarUm(String(m.id), [m.id], tituloMedicao(m), leva, () => api(`/api/medicoes/${m.id}/protocolo`, { method: "POST", body: leva }), tituloMedicao(m),
           medicoesEscolhidas.slice(i + 1).map(x => String(x.id)));
         feitos.push(String(m.id));
       }

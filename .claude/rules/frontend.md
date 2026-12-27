@@ -97,8 +97,9 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
 - **O que se escreveu ou anexou não some sem a pessoa querer** (`rascunho.ts`). O formulário com coisa digitada declara
   `useRascunho(sujo)`, e trocar de tela ou de passo, o Voltar e o recarregar perguntam antes. A `Janela` vê sozinha o que se
   digita nela e pergunta no Esc e no X (o arquivo escolhido, só pelo `useRascunho`); no botão Cancelar, não. O e-mail ao órgão
-  se guarda (`chave` do `EmailEnvio`): fecha e volta como estava, sem pergunta; só o Descartar pergunta. Janela que grava fica
-  `presa`.
+  se guarda (`chave` do `EmailEnvio`), o da nota por todas as medições que ele leva (`rascunhoDaNota`): fecha e volta como estava,
+  sem pergunta; só o Descartar pergunta. O ato que tira o e-mail de cena (enviado, registrado por fora) o esquece, senão recarregar
+  pergunta à toa. O que segue na página entre as abas dela marca `"pagina"`. Janela que grava fica `presa`.
 - **Quem só consulta** (diretoria) não vê botão de escrita; o 403 vira "Seu perfil só consulta esta tela…".
 - **Filtro de uma mesma lista vai na busca do endereço** (`?categoria=aditivos`, `?familia=nota`), com `.escolha` e a
   quantidade em `.escolha__n`; vista diferente da tela vai no caminho (`/medicoes/quadro`), com `.aba`. A opção sem

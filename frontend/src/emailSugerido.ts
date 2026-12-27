@@ -1,5 +1,5 @@
-import type { Mensagem } from "./EmailEnvio";
-import { textoParaHtml } from "./htmlEmail";
+import type { EmailGuardado, Mensagem } from "./EmailEnvio";
+import { limparHtml, textoParaHtml } from "./htmlEmail";
 
 // O e-mail aberto quando o servidor sugere outro (entrou um anexo, um link, a outra nota). O que a pessoa escreveu fica; o
 // resto acompanha: a frase "Seguem, em anexo…" passa a citar os anexos de agora, e o link do OneDrive entra no texto.
@@ -57,7 +57,7 @@ function porNoLugar(editor: HTMLElement, { entram, antes: acima, depois, colada 
   if (abaixo && !(colada && logoAcima)) {
     // a pessoa escreveu na linha em branco que as separaria
     if (!colada && entram[0].trim() && abaixo.previousSibling && !emBranco(abaixo.previousSibling)) novas.insertAdjacentHTML("afterbegin", textoParaHtml(""));
-    abaixo.before(...novas.childNodes);
+    (colada && emBranco(abaixo.previousSibling) ? abaixo.previousSibling! as ChildNode : abaixo).before(...novas.childNodes);
   } else if (logoAcima) logoAcima.after(...novas.childNodes);
   else editor.append(...novas.childNodes);
 }
@@ -99,3 +99,32 @@ export function linksTirados(ja: string[], antes: string, agora: string): string
 }
 /** Dos tirados, os que continuam no corpo: a pessoa mexeu na linha deles, e o orgao os receberia. */
 export const linksQueFicaram = (tirados: string[], corpo: string): string[] => { const nele = linksDe(corpo); return tirados.filter(u => nele.includes(u)); };
+
+/** O corpo do editor em texto, uma linha por bloco. */
+function emTexto(corpo: string): string {
+  const div = document.createElement("div");
+  div.innerHTML = limparHtml(corpo);
+  div.querySelectorAll("br").forEach(x => x.replaceWith("\n"));
+  div.querySelectorAll("li").forEach(x => x.prepend("• "));
+  div.querySelectorAll("div, p, li").forEach(x => x.append("\n"));
+  return (div.textContent ?? "").split("\n").map(l => linhaDe(l)).join("\n");
+}
+
+/** Dois e-mails viraram um (juntar outra nota), cada um com o que se escreveu: ficam os dois. O assunto e' o de quem o mudou (os dois, o
+ *  do primeiro); os enderecos se somam; as linhas do segundo entram no texto do primeiro, no lugar em que estavam. */
+export function somarEscritos(um: EmailGuardado, outro: EmailGuardado): EmailGuardado {
+  const m = comSugestao(outro.sugerido, um.m, outro.m);
+  m.assunto = um.m.assunto === um.sugerido.assunto && outro.m.assunto !== outro.sugerido.assunto ? outro.m.assunto : um.m.assunto;
+  if (outro.m.corpo !== outro.sugerido.corpo) {
+    const editor = document.createElement("div");
+    editor.innerHTML = um.m.corpo === um.sugerido.corpo ? textoParaHtml(um.m.corpo) : limparHtml(um.m.corpo);
+    const ja = [...editor.childNodes].map(linhaDe);
+    for (const troca of trocas(outro.sugerido.corpo, emTexto(outro.m.corpo))) {
+      porNoLugar(editor, { ...troca, entram: troca.entram.filter(l => l.trim() && !ja.includes(l)), colada: true });
+    }
+    m.corpo = editor.innerHTML;
+  }
+  const soltos = { ...um.soltos };
+  for (const c of ["para", "copia", "cco"] as const) if (!soltos[c].texto && !soltos[c].recusados.length) soltos[c] = outro.soltos[c];
+  return { ...um, m, soltos, comCco: um.comCco || outro.comCco };
+}

@@ -77,20 +77,33 @@ export function segurarRecarga(): () => void {
 export const marcasDeRascunho = (): Set<symbol> => new Set(sujos.keys());
 export const sujouDepois = (antes: Set<symbol>): boolean => [...sujos].some(([m, de]) => de !== "recarga" && !antes.has(m));
 
+// A chave do que se guarda pode ser mais de uma, separadas por espaco: o e-mail da nota e' de todas as medicoes que ele leva, e se
+// guarda, se acha e se esquece por qualquer uma delas.
+const chavesDe = (chave: string) => chave.split(" ");
+/** O e-mail da nota destas medicoes; a primeira e' a da pagina. */
+export const rascunhoDaNota = (medicoes: number[]): string => [...new Set(medicoes)].map(id => `nota:${id}`).join(" ");
+/** Um campo que acompanha o guardado (o no do oficio, a justificativa) e se esquece com ele. */
+export const parteDoRascunho = (chave: string, parte: string): string => chavesDe(chave).map(k => `${k}/${parte}`).join(" ");
+
 /** O que a pessoa escreveu sai da tela (outro passo, a janela que fecha) e volta como estava. `undefined`: nao ha' o que guardar. */
 export function guardarRascunho(chave: string, valor: unknown): void {
-  if (valor === undefined) guardados.delete(chave); else guardados.set(chave, valor);
+  for (const k of chavesDe(chave)) if (valor === undefined) guardados.delete(k); else guardados.set(k, valor);
   ouvirONavegador();
 }
-/** Enviado ou descartado: esquece a chave e as que nascem dela ("nota:12" leva "nota:12/justificativa"). */
-export function esquecerRascunho(chave: string): void {
-  for (const k of guardados.keys()) if (k === chave || k.startsWith(`${chave}/`)) guardados.delete(k);
+/** Enviado ou descartado: esquece a chave e as partes dela ("nota:12" leva "nota:12/justificativa"). Devolve quem o traz de volta, para
+ *  o ato que se desfaz. */
+export function esquecerRascunho(chave: string): () => void {
+  const foram = [...guardados].filter(([k]) => chavesDe(chave).some(c => k === c || k.startsWith(`${c}/`)));
+  for (const [k] of foram) guardados.delete(k);
   ouvirONavegador();
+  return () => { for (const [k, v] of foram) if (!guardados.has(k)) guardados.set(k, v); ouvirONavegador(); };
 }
 /** A pagina que recarrega comeca sem nada guardado (os testes, entre um e outro). */
 export function esquecerTudo(): void { guardados.clear(); sujos.clear(); ouvirONavegador(); }
+/** Tudo o que se guardou por estas chaves, sem repetir: dois e-mails que se juntaram podem ter, cada um, o seu. */
+export const rascunhosGuardados = <T>(chave: string): T[] => [...new Set(chavesDe(chave).filter(k => guardados.has(k)).map(k => guardados.get(k) as T))];
 export function rascunhoGuardado<T>(chave: string | undefined): T | undefined {
-  return chave === undefined ? undefined : guardados.get(chave) as T | undefined;
+  return chave === undefined ? undefined : rascunhosGuardados<T>(chave)[0];
 }
 /** Um campo de texto que fica guardado com o e-mail que ele acompanha (a justificativa, o no do oficio). */
 export function useGuardado(chave: string, inicial = ""): [string, (texto: string) => void] {

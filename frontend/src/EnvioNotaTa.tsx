@@ -25,7 +25,7 @@ import { useNaVista } from "./naVista";
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao, type ListaEnvios } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
 import { mesmoArquivo, mesmoOficio, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
-import { esquecerRascunho, useGuardado } from "./rascunho";
+import { esquecerRascunho, parteDoRascunho, rascunhoDaNota, useGuardado } from "./rascunho";
 import RegistrarFora from "./RegistrarFora";
 import { fmtDataPura, hojeLocal } from "./tempo";
 
@@ -320,8 +320,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   envio: Envio; todos: Envio[]; medicaoId: number; seletor: ReactNode; erroDaLista: string;
 }) {
   const pid = envio.protocolo_id;
-  // o que se escreveu e' da medicao, e nao do protocolo: juntar outra nota troca o protocolo, e o texto continua
-  const rascunho = `nota:${envio.medicao_ids.includes(medicaoId) ? medicaoId : envio.medicao_ids[0]}`;
+  // o que se escreveu e' das medicoes que o e-mail leva, e nao do protocolo nem da pagina: juntar outra nota troca o protocolo, e o
+  // mesmo e-mail se abre na pagina de cada uma delas
+  const rascunho = rascunhoDaNota(envio.medicao_ids.includes(medicaoId) ? [medicaoId, ...envio.medicao_ids] : envio.medicao_ids);
   const base = useId();
   const [det, setDet] = useState<Det | null>(null);
   const [erroDet, setErroDet] = useState("");
@@ -348,7 +349,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const [dataEscolhida, setDataCarta] = useState<string | null>(null);
   const dataCarta = dataEscolhida ?? det?.carta?.data ?? hojeLocal();
   const [reserva, setReserva] = useState<Reserva | null>(null);
-  const [justificativa, setJustificativa] = useGuardado(`${rascunho}/justificativa`);
+  const [justificativa, setJustificativa] = useGuardado(parteDoRascunho(rascunho, "justificativa"));
   // a escolha que a pessoa ja' marcou e o servidor ainda nao confirmou, e a proxima a gravar
   const [escolhaNaTela, setEscolhaNaTela] = useState<string[] | null>(null);
   const porGravar = useRef<string[] | null>(null);
@@ -373,7 +374,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const janelaAberta = useRef(false), noCorpoDaJanela = useRef<HTMLDivElement>(null);
   useEffect(() => { janelaAberta.current = confirmar !== null; });
   const [fora, setFora] = useState(false);
-  const [oficio, setOficio] = useGuardado(`${rascunho}/oficio`);
+  const [oficio, setOficio] = useGuardado(parteDoRascunho(rascunho, "oficio"));
   const [tentouOficio, setTentouOficio] = useState(false);
   const [versaoCert, setVersaoCert] = useState(0);
   const [naFila, setNaFila] = useState(0);
@@ -1198,7 +1199,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
           oficioInicial={oficio.trim() || det?.carta?.oficio || ""}
           pendencias={det ? { [envio.chave]: pendencias } : undefined}
           aoRecarregar={() => void aoMudar()} aoFechar={() => setFora(false)}
-          aoFeito={a => { esquecerRascunho(rascunho); duvida.resolvida(); setFora(false); void aoMudar(a); }} />
+          aoFeito={a => { duvida.resolvida(); setFora(false); void aoMudar(a); }} />
       )}
       {podeEditar && empresas && (
         <JanelaAnexo ref={anexar} empresas={empresas} empresaPadrao={alvoCert ? empresaDe(alvoCert.entidadeId) : undefined}
