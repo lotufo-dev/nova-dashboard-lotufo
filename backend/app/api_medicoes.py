@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Query, 
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import (arquivos, assinados_envio, cartas_medicao, comparacao_planilhas, correio, db, espelhos, feriados, leitor_planilha, leitura_pdf, medicao_grupos, medicao_planilhas,
+from app import (arquivos, assinados_envio, cartas_medicao, comparacao_planilhas, correio, db, espelhos, fechamento, feriados, leitor_planilha, leitura_pdf, medicao_grupos, medicao_planilhas,
                  medicoes, pdfs, permissoes,
                  planilha_envio, reajuste, respostas_orgao, siga, tempo)
 from app.api_auth import conexao
@@ -83,6 +83,8 @@ class EstadoIn(BaseModel):
     # Data do marco (a baixa), spec §6. No recebimento a' mao e' obrigatoria (a rota recusa sem ela, decisao de
     # 17/11/2026, docs/adr/0006); cancelada e desistida nao tem data de marco.
     data: datetime.date | None = None
+    # o estado que a tela mostrava a quem cancela: a janela avisa pelo que a pagina sabia
+    estado_visto: str | None = Field(default=None, max_length=40)
 
 
 def _medicao_existe(conn: sqlite3.Connection, medicao_id: int) -> None:
@@ -109,7 +111,7 @@ def _erro_do_cliente(conn: sqlite3.Connection, e: ValueError) -> HTTPException:
     requisicao. Mesmo padrao de api_usuarios.py.
     """
     conn.rollback()
-    return HTTPException(422, str(e))
+    return HTTPException(409 if isinstance(e, medicoes.Mudou) else 422, str(e))
 
 
 def _dia_do_envio(enviado_em: str | None) -> str | None:
@@ -202,7 +204,9 @@ def listar(contrato_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_cs
         # issue #753: o modelo do boletim da obra (o da MT-PAR tem leitor e passo proprios) e a pendencia "boletim
         # não anexado" da medicao que seguiu sem ele
         modelo = medicoes.modelo_do_boletim(conn, contrato_id)
-        return [{**m, "edicoes_valor": edicoes[m["id"]], "siga_registrado_em": sigas.get(m["id"]),
+        # o Em aberto do passo Pagamento e' o do Financeiro (docs/adr/0023), das mesmas linhas
+        abertos = fechamento.em_aberto_por_medicao(conn, contrato_id)
+        return [{**m, "em_aberto": abertos.get(m["id"]), "edicoes_valor": edicoes[m["id"]], "siga_registrado_em": sigas.get(m["id"]),
                  "siga_protocolo_novo": m["id"] in protocolo_novo,
                  "respostas_sem_leitura": respostas_orgao.aviso_sem_leitura(paradas.get(m["id"])),
                  "nota_devolvida": devolvidas.get(m["id"]),
@@ -345,7 +349,7 @@ def estado(medicao_id: ID, dados: EstadoIn,
     try:
         medicoes.mudar_estado(conn, usuario["id"], medicao_id, dados.estado, motivo,
                               dados.data.isoformat() if dados.data else None,
-                              origem="manual" if dados.estado == "recebida" else None)
+                              origem="manual" if dados.estado == "recebida" else None, estado_visto=dados.estado_visto)
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     return {"ok": True}
@@ -860,7 +864,10 @@ def registrar_boletim(medicao_id: ID,
     diferenca. A origem (`aceito` ou `manual`) o servidor decide contra as leituras da capa que ele fez (#290)."""
     _medicao_existe(conn, medicao_id)
     try:
-        dados = {"valor_centavos": _centavos(valor), "data": data.isoformat(), "numero_orgao": numero_orgao,
+        tipo = conn.execute("SELECT tipo FROM medicoes WHERE id=?", (medicao_id,)).fetchone()[0]
+        centavos = _centavos(valor, com_sinal=True)
+        medicoes.conferir_sinal_do_aprovado(tipo, centavos)
+        dados = {"valor_centavos": centavos, "data": data.isoformat(), "numero_orgao": numero_orgao,
                  "meio": meio, "observacao": observacao}
         medicoes.conferir_boletim(conn, medicao_id, dados)      # recusa antes de gravar o PDF
     except ValueError as e:
@@ -1009,8 +1016,8 @@ def ler_capa_do_boletim(medicao_id: ID, arquivo: UploadFile = File(...),
     que foi lido de qual PDF, para o registro saber se os campos sao os lidos (origem `aceito`, gate Sol rodada 1).
     Na execucao o valor e' o dos precos iniciais (o da NF da medicao); no reajuste, o do reajustamento."""
     from app import capa_smo, leitura_smo
-    m = conn.execute("SELECT numero, numero_orgao, tipo, estado, contrato_id FROM medicoes WHERE id=?",
-                     (medicao_id,)).fetchone()
+    m = conn.execute("SELECT numero, numero_orgao, tipo, estado, contrato_id, valor_protocolado_centavos FROM medicoes "
+                     "WHERE id=?", (medicao_id,)).fetchone()
     if m is None:
         raise HTTPException(404, "Medição não encontrada")
     # code-review: a medicao que nao recebe boletim nao gasta leitura (nem OCR) no servidor; as mesmas recusas do
@@ -1018,6 +1025,8 @@ def ler_capa_do_boletim(medicao_id: ID, arquivo: UploadFile = File(...),
     if m["estado"] in ("cancelada", "desistida"):
         raise HTTPException(422, f"{medicoes.nome_medicao(m['numero'], m['tipo'])} está "
                                  f"{medicoes.rotulo_estado(m['estado'])}: não recebe boletim")
+    if medicoes.desconta_na_nota(m):
+        raise HTTPException(422, medicoes.REAJUSTE_NEGATIVO_SEM_BOLETIM)
     mtpar = medicoes.modelo_do_boletim(conn, m["contrato_id"]) == "mtpar"
     if m["estado"] == "planilha_gerada" and not mtpar:
         raise HTTPException(422, "Registre o envio da planilha/carta antes do boletim do órgão")
@@ -1058,7 +1067,8 @@ def ler_capa_do_boletim(medicao_id: ID, arquivo: UploadFile = File(...),
     if valor is not None and valor < 0:
         # gate Sol, rodada 1: aprovado negativo nao e' boletim neste produto (o registro recusa): nada e' proposto
         return {"lido": False, "fonte": None, "campos": {},
-                "avisos": ["A capa traz valor negativo; confira o boletim e digite os valores"]}
+                "avisos": ["A capa traz valor negativo, que não se registra como boletim: o reajuste negativo é "
+                           "descontado na nota da medição. Confira se o PDF é o certo"]}
     if valor is not None:
         campos["valor_centavos"] = valor
     if not campos and not avisos:
@@ -1085,8 +1095,15 @@ def baixar_boletim(medicao_id: ID, atesto_id: ID,
                         headers={"X-Content-Type-Options": "nosniff"})
 
 
+class DiferencaVista(BaseModel):
+    boletim_id: int
+    aprovado_centavos: int
+    pedido_centavos: int
+
+
 class AceiteDiferencaIn(BaseModel):
     justificativa: str = Field(..., max_length=1000)
+    visto: DiferencaVista | None = None     # o que a janela mostrava
 
 
 @router.post("/api/medicoes/{medicao_id}/diferenca-aceita", status_code=201)
@@ -1096,7 +1113,8 @@ def aceitar_diferenca(medicao_id: ID, dados: AceiteDiferencaIn, usuario: dict = 
     engenharia; a diretoria so' le). Tira o aviso "aprovado abaixo do pedido" ate' o proximo boletim abaixo."""
     _medicao_existe(conn, medicao_id)
     try:
-        return {"id": medicoes.aceitar_diferenca(conn, usuario["id"], medicao_id, dados.justificativa)}
+        return {"id": medicoes.aceitar_diferenca(conn, usuario["id"], medicao_id, dados.justificativa,
+                                                 dados.visto.model_dump() if dados.visto else None)}
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
 
@@ -1124,6 +1142,8 @@ def envio_externo_planilha(medicao_id: ID,
                            # 300; o nº do processo continua ate' 100, conferido em `medicao_planilhas`) e o oficio
                            numero_protocolo: str | None = Form(None, max_length=medicao_planilhas.TETO_PROCESSO_OU_LINK),
                            numero_oficio: str | None = Form(None, max_length=40),
+                           # a versao que a tela mostrava: e' dela o envio, mesmo com revisao registrada no meio
+                           versao: int | None = Form(None, ge=1),
                            eml: UploadFile | None = File(None),
                            usuario: dict = Depends(exigir("editar_cadastros")),
                            conn: sqlite3.Connection = Depends(conexao)):
@@ -1132,7 +1152,7 @@ def envio_externo_planilha(medicao_id: ID,
     from app import notas_envio
     _medicao_existe(conn, medicao_id)
     dados = {"enviado_em": enviado_em, "meio": meio, "numero_protocolo": numero_protocolo,
-             "numero_oficio": numero_oficio}
+             "numero_oficio": numero_oficio, "versao": versao}
     try:
         medicao_planilhas.conferir_envio_externo(conn, medicao_id, dados)   # recusa antes de ler o .eml
     except ValueError as e:
@@ -1140,7 +1160,7 @@ def envio_externo_planilha(medicao_id: ID,
     arquivo = (eml.filename, eml.file.read(notas_envio.TETO_EML + 1)) if eml is not None and eml.filename else None
     if not (numero_oficio or "").strip():
         # #1079: sem o nº digitado, o da carta assinada da versao (lido fora da transacao: a leitura roda em subprocesso)
-        dados["numero_oficio"] = medicao_planilhas.oficio_da_carta_vigente(conn, medicao_id)
+        dados["numero_oficio"] = medicao_planilhas.oficio_da_carta_vigente(conn, medicao_id, versao)
     try:
         r = medicao_planilhas.registrar_envio_externo(conn, usuario["id"], medicao_id, dados, arquivo)
         return {k: v for k, v in r.items() if k != "eml"}      # o caminho do .eml gravado fica no servidor

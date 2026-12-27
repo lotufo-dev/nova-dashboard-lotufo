@@ -208,6 +208,30 @@ def test_dois_envios_simultaneos_mandam_um_email_so(api, monkeypatch):
     assert _linha("SELECT COUNT(*) AS n FROM envios")["n"] == 1
 
 
+@pytest.mark.parametrize("metade, estado", [("execucao", "cancelada"), ("execucao", "desistida"), ("reajuste", "cancelada")])
+def test_medicao_com_a_planilha_saindo_nao_se_encerra(api, monkeypatch, metade, estado):
+    """Vale para a medicao e para o reajuste que vai na mesma planilha/carta."""
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    c = db.get_conn()
+    rea = c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, valor_protocolado_centavos, "
+                    "valor_protocolado_origem) SELECT contrato_id, numero, 'reajuste', competencia, 10001, 'manual' "
+                    "FROM medicoes WHERE id=?", (mid,)).lastrowid
+    c.commit(); c.close()
+    alvo, respostas = {"execucao": mid, "reajuste": rea}[metade], []
+
+    def outra_pessoa():
+        t = threading.Thread(target=lambda: respostas.append(
+            cl.post(f"/api/medicoes/{alvo}/estado", json={"estado": estado})))
+        t.start(); t.join()
+    monkeypatch.setattr(correio, "cliente", CorreioFalso(no_meio=outra_pessoa))
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
+    assert r.status_code == 200, r.text
+    assert respostas[0].status_code == 422 and "a planilha/carta desta medição está saindo" in respostas[0].json()["detail"]
+    assert _linha("SELECT estado FROM medicoes WHERE id=?", mid) == {"estado": "planilha_enviada"}
+    assert _linha("SELECT estado FROM medicoes WHERE id=?", rea)["estado"] not in ("cancelada", "desistida")
+
+
 def test_pedido_congela_no_envio_e_so_muda_por_revisao(api):
     cl, cid, _ = api
     mid, pv = _pronta(cl, cid, valor="1.000,01")

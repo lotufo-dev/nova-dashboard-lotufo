@@ -7,7 +7,7 @@ import { fmtTamanho } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { diasUteis } from "./listaMedicoes";
-import { EXCECOES } from "./medicao";
+import { descontaNaNota, EXCECOES } from "./medicao";
 import { JanelaAncoras } from "./MedicaoJanelas";
 import {
   Arquivo, Bloco, Botao, BotaoLink, CaixaForm, Campo, CampoRotulo, EsperaLeitura, FeitoEm, Grade, NaoFeito, Nota, Pares, Recusa, Rodape,
@@ -366,11 +366,12 @@ function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
  *  Planilha e carta para o envio da revisao (a pagina rele). A recusa fica dentro da caixa, sem perder o digitado.
  *  `cartaMontada` (#954, parte D): a obra tem o texto da carta cadastrado; a carta da revisao e' montada na Planilha e
  *  carta, e a caixa nao pede a assinada. */
-function CaixaRevisao({ medicaoId, contratoId, numero, tipo, principal, vigente, cartaMontada, aoVoltar, aoRegistrada }: {
+function CaixaRevisao({ medicaoId, contratoId, numero, tipo, principal, vigente, cartaMontada, aoVoltar, aoRegistrada, aoRecusar }: {
   medicaoId: number; contratoId: number; numero: number; tipo: string; principal?: number | null; vigente: Versao; cartaMontada: boolean; aoVoltar: () => void; aoRegistrada: () => void;
+  aoRecusar?: (e: unknown) => void;
 }) {
   const p = useId();
-  const { agir, erro, ocupado } = useAgirLocal();
+  const { agir, erro, ocupado } = useAgirLocal(undefined, aoRecusar);
   const envio = useEnvioDeArquivo({ antes: "Registrando…" });
   const [motivo, setMotivo] = useState("");
   const [inicio, setInicio] = useState(vigente.periodo_inicio);
@@ -398,7 +399,11 @@ function CaixaRevisao({ medicaoId, contratoId, numero, tipo, principal, vigente,
     fd.append("valor", valor);
     if (oficio && !cartaMontada) fd.append("oficio", oficio);
     fd.append("planilha", planilha);
-    const ok = await agir(() => envio.enviar(`/api/medicoes/${medicaoId}/planilhas`, fd), `${rotuloVersao(vigente.versao + 1)} registrada.`);
+    const ok = await agir(() => envio.enviar(`/api/medicoes/${medicaoId}/planilhas`, fd), r => {
+      // o nº e' o que o servidor deu: outra pessoa pode ter registrado uma revisao com esta pagina aberta
+      const nova = (r as { versao?: number } | null)?.versao ?? vigente.versao + 1;
+      return `${rotuloVersao(nova)} registrada${nova > vigente.versao + 1 ? `, no lugar da ${rotuloVersao(nova - 1)}, que entrou enquanto esta página estava aberta` : ""}.`;
+    });
     if (ok) aoRegistrada();
   }
   const anexo = (rotulo: string, k: "oficio" | "planilha", arquivo: File | null, set: (f: File | null) => void, texto: string, aceitar: string) => (
@@ -454,12 +459,14 @@ function CaixaRevisao({ medicaoId, contratoId, numero, tipo, principal, vigente,
  *  - `comSiga` (padrao true): a obra acompanha o processo pelo SIGA (o bloco "Localização do processo").
  *  - `aoMudar`: depois de gravar (boletim, aceite, processo): a pagina le de novo; a confirmacao ja' saiu na mensagem
  *    flutuante. `aoRevisar`: a revisao foi gravada; a pagina descarta a conferencia antiga (gate Sol, PR #553). */
-export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito = false, atual, aoIrAtual, focarBoletim, aoFocar, comSiga = true, aoMudar, aoRevisar }: {
+export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito = false, atual, aoIrAtual, focarBoletim, aoFocar, comSiga = true, aoMudar, aoRevisar, aoRecusar }: {
   m: Medicao; planilha: DetalhePlanilha | null; podeEditar: boolean;
   feito?: boolean;
   /** #955 (P32): a medicao do espelho direto passou da Analise sem boletim (`passos_nao_feitos` do servidor) */
   naoFeito?: boolean; atual?: string | null; aoIrAtual?: () => void; focarBoletim?: boolean; aoFocar?: () => void; comSiga?: boolean;
   aoMudar: () => void; aoRevisar?: () => void;
+  /** a recusa do servidor (ja' mostrada perto do botao): a pagina se rele, porque outra pessoa pode ter agido antes */
+  aoRecusar?: (e: unknown) => void;
 }) {
   const [siga, setSiga] = useState<PainelSiga | null>(null);
   const [sigaFalhou, setSigaFalhou] = useState(false);
@@ -499,8 +506,8 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
     && podeEditar && !EXCECOES.includes(m.estado));
   const [ancoras, setAncoras] = useState(false);
   const [aceitando, setAceitando] = useState(false);
-  const boletim = useAgirLocal();
-  const aceite = useAgirLocal(() => { setAceitando(false); aoMudar(); });
+  const boletim = useAgirLocal(undefined, aoRecusar);
+  const aceite = useAgirLocal(() => { setAceitando(false); aoMudar(); }, aoRecusar);
 
   const esperando = m.estado === "planilha_enviada";
   const ehFeito = feito ?? !["prevista", "planilha_gerada", "planilha_enviada"].includes(m.estado);
@@ -535,7 +542,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
         <Bloco titulo="Boletim">
           <LinhaBoletim m={m} />
           <LinhaDiferenca m={m} aoAceitar={edita && precisaAceite(m) ? () => setAceitando(true) : undefined} />
-          {edita && !novo && <div><BotaoLink onClick={() => setNovo(true)}>{naoFeito ? "Registrar boletim" : "Registrar boletim novo"}</BotaoLink></div>}
+          {edita && !novo && !descontaNaNota(m) && <div><BotaoLink onClick={() => setNovo(true)}>{naoFeito ? "Registrar boletim" : "Registrar boletim novo"}</BotaoLink></div>}
         </Bloco>
         {edita && novo && (
           <CaixaBoletim m={m} agir={boletim.agir} salvando={boletim.ocupado} erro={boletim.erro} titulo="Boletim novo" id="form-boletim"
@@ -566,7 +573,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
       {processo}
       {caixa === "revisao" && vigente ? (
         <CaixaRevisao medicaoId={m.id} contratoId={planilha!.contrato_id} numero={m.numero} tipo={m.tipo} principal={planilha!.pedido_da_principal_centavos} vigente={vigente} cartaMontada={!!planilha?.envio_planilha.carta_montada}
-          aoVoltar={() => setCaixa("boletim")}
+          aoVoltar={() => setCaixa("boletim")} aoRecusar={aoRecusar}
           aoRegistrada={() => { setCaixa("boletim"); aoRevisar?.(); aoMudar(); }} />
       ) : edita ? (
         <CaixaBoletim m={m} agir={boletim.agir} salvando={boletim.ocupado} erro={boletim.erro} id="form-boletim" focar={focarBoletim}

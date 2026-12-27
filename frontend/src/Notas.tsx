@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { brl } from "./formato";
-import { api, mensagemDeErro } from "./api";
+import { api, ApiErro, mensagemDeErro } from "./api";
 import { Baixar, FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { guardandoOFoco } from "./foco";
@@ -72,10 +72,13 @@ const CAMPO: Record<string, string> = {
 
 const numeroNota = (n: { numero: string }) => String(Number(n.numero) || n.numero);
 const dataBR = (iso: string | null) => (iso ? fmtDataPura(iso) : "sem data");
-function motivoLeitura(motivo: string | null): string {
+/** o motivo do PDF com duas notas (`leitura_nfse.MAIS_DE_UMA`): nenhuma e' lida, para a segunda nao seguir calada */
+const MAIS_DE_UMA_NOTA = /^campos-ausentes:.*\b(?:numero|chave_de_acesso)\b/;
+export function motivoLeitura(motivo: string | null): string {
   if (motivo === "sem-texto") return "o PDF não tem texto";
   if (motivo === "leiaute-desconhecido") return "o leiaute da nota ainda não é reconhecido";
   if (motivo === "sem-numero") return "a nota está sem número (rascunho?)";
+  if (motivo && MAIS_DE_UMA_NOTA.test(motivo)) return "o PDF traz mais de uma nota";
   if (motivo?.startsWith("campos-ausentes")) return "faltaram campos na leitura";
   return motivo ?? "não foi possível ler";
 }
@@ -111,9 +114,10 @@ type Acao = "manual" | "validar" | "declarar" | "desfazer" | "tirar";
 /** Um PDF da fila de anexos, com a marca "é a fatura do consórcio" de quando foi solto. */
 type PdfNaFila = { arquivo: File; fatura: boolean };
 
-export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFechar, rotulo, comFrc = false, forte = false,
+export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoRecusar, aoFechar, rotulo, comFrc = false, forte = false,
   feito = false, faltaNaFrc = false, aoContar, faltaValidar, soltar, comBalao, recarga = 0, nomes, textoSoltar }: {
   medicao: Medicao; podeEditar: boolean; aoMudar: () => void; aoFechar?: () => void;
+  aoRecusar?: (e: unknown) => void;     // a recusa do servidor: a pagina se rele
   podeDesfazer?: boolean;   // issue #71: so' o admin desfaz o vinculo de uma nota com a medicao
   rotulo?: string;          // issue #188: o bloco da execucao ou do reajuste na pagina da medicao
   comFrc?: boolean;         // obra de consorcio: a marca "é a fatura do consórcio (FRC)" ao lado da area de soltar
@@ -197,7 +201,11 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
       await fn();
       await carregar();
       aoMudar();
-    } catch (e) { setRecusa({ onde: qual, texto: mensagemDeErro(e) }); } finally { setAcao(null); }
+    } catch (e) {
+      setRecusa({ onde: qual, texto: mensagemDeErro(e) });
+      // o servidor recusou porque a medicao ja' e' outra: a lista (e a janela aberta) passa a mostrar a de agora
+      if (e instanceof ApiErro && e.status === 409) { carregar().catch(() => {}); aoRecusar?.(e); }
+    } finally { setAcao(null); }
   };
 
   const emBranco = (nome: string, r: Anexado): Manual =>
@@ -210,7 +218,8 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     }
     if (!r.leitura.ok) {
       return r.nota_id === null && r.leitura.motivo !== "fatura"
-        ? { icone: "erro", titulo: `${nome}: ${motivoLeitura(r.leitura.motivo)}: informe número, data e valor`,
+        ? { icone: "erro", titulo: `${nome}: ${motivoLeitura(r.leitura.motivo)}: ${
+            MAIS_DE_UMA_NOTA.test(r.leitura.motivo ?? "") ? "anexe um PDF para cada uma" : "informe número, data e valor"}`,
             ...(r.digitar_de_novo ? { deNovo: emBranco(nome, r) } : { apoio: "Informar número, data e valor" }), manual: r.documento_id }
         : r.frc_renumerada
           ? { icone: "feito", titulo: `FRC assinada nº ${r.frc_renumerada} anexada; FRC gerada de novo com o nº ${r.frc_renumerada}`, apoio: nome }
@@ -328,10 +337,12 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   // abre a janela que nao deixa seguir. O servidor confere o mesmo (409 no grupo 3 e no 2 sem a confirmacao).
   const aValidar = dados?.a_validar ?? [];
   const grupoValidar = aValidar.reduce<number>((g, x) => Math.max(g, x.grupo), 0);
+  // a nota que chegou com a janela aberta pode ser das que nao seguem: a janela acompanha a lista
+  const janelaValidar = validando !== null && grupoValidar === 3 ? 3 : validando;
   const enviarValidar = async (confirmar: boolean) => {
     await agir("validar", async () => {
       const r = await api<{ estado: string }>(`/api/medicoes/${medicao.id}/notas/validar`,
-        { method: "POST", body: JSON.stringify({ confirmar }) });
+        { method: "POST", body: JSON.stringify({ confirmar, vistas: aValidar.map(x => ({ nota_id: x.nota_id, diferencas: x.diferencas })) }) });
       setValidando(null);
       mensagem({ titulo: "Notas validadas.", texto: r.estado !== "nota_emitida" ? rotuloBloco
         : faltaValidar ?? "A medição segue para o Envio da nota." });
@@ -739,7 +750,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
         </Janela>
       )}
 
-      {validando === 2 && (
+      {janelaValidar === 2 && (
         <Janela titulo="Validar as notas" texto={rotuloBloco} largura="media" aoFechar={() => setValidando(null)}
           pe={<>
             <Botao onClick={() => setValidando(null)}>Cancelar</Botao>
@@ -758,7 +769,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
         </Janela>
       )}
 
-      {validando === 3 && (
+      {janelaValidar === 3 && (
         <Janela titulo="A nota não segue" texto={rotuloBloco} largura="media" aoFechar={() => setValidando(null)}
           pe={<Botao onClick={() => setValidando(null)}>Fechar</Botao>}>
           <div className="k-pilha k-pilha--4">

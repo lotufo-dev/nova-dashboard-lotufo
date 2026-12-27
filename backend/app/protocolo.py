@@ -2194,6 +2194,9 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
             # issue #448 (gate Sol, rodada 2): descartado (ou enviado) por outra aba antes do lock nao sai
             if (sit := _linha(conn, x["id"])["situacao"]) in ("enviado", "descartado"):
                 raise ValueError(f"Protocolo {x['id']} já {sit}")
+            for m in _medicoes(conn, x["id"]):      # cancelada por outra pessoa entre a leitura e a reserva
+                if m["estado"] in ENCERRADAS:
+                    raise ValueError(f"{titulo(m)} está {m['estado']}")
             envio_reserva.reservar(conn, "protocolos", x["id"], usuario["id"], x["envio_id"])
             if faltam:      # quem confirmou e quando: o usuario e o carimbo da propria linha da auditoria
                 # issue #562: o motivo escrito (nota divergente, reajuste sem termo) entra junto, antes do e-mail;

@@ -628,7 +628,7 @@ MOTIVO_OUTRA_METADE = "A outra metade do par espera o valor desta nota"
 def _recusa_do_numero(conn, medicao_id: int, nota_id: int) -> str:
     """O numero ja' e' de uma nota ligada: onde ela esta', com que PDF e de que valor. Se o de la' tambem foi digitado e o RM ainda
     nao trouxe a nota, nao ha' como saber qual dos dois numeros e' o errado, e a frase diz a saida: solto de novo, aquele PDF
-    pede os dados (`_digitar_de_novo`). Fora da medicao e da outra metade do par, so' diz que ela e' de outra medicao."""
+    pede os dados (`_digitar_de_novo`). Fora da medicao e da outra metade do par, diz so' em que medicao (e obra) ela esta'."""
     n = conn.execute("""SELECT n.numero_int, n.idmov, n.leitura, COALESCE(n.valor_pdf_centavos, n.valor_centavos) AS valor, d.nome,
                                a.medicao_id FROM notas_fiscais n LEFT JOIN medicao_documentos d ON d.id=n.documento_id
                         LEFT JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL
@@ -638,9 +638,14 @@ def _recusa_do_numero(conn, medicao_id: int, nota_id: int) -> str:
         frase = f"A nota {n['numero_int']} já está {'nesta medição' if n['medicao_id'] else 'registrada'} {com}".rstrip()
     else:
         frase = f"A nota {n['numero_int']} já está vinculada a outra medição"
-        par = medicoes.outra_metade(conn, conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone())
+        aqui = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+        par = medicoes.outra_metade(conn, aqui)
         if par is None or par["id"] != n["medicao_id"]:
-            return frase
+            la = conn.execute("SELECT m.*, COALESCE(c.nome_curto, c.numero_instrumento) AS obra FROM medicoes m "
+                              "JOIN contratos c ON c.id=m.contrato_id WHERE m.id=?",
+                              (n["medicao_id"],)).fetchone()
+            obra = f" de {la['obra']}" if la["contrato_id"] != aqui["contrato_id"] else ""
+            return f"{frase} ({medicoes.titulo(la)}{obra}): confira o número"
         frase += f" ({', '.join(x for x in (medicoes.titulo(par), com) if x)})"
     sem_o_rm = n["leitura"] == "manual" and n["idmov"] is None
     if n["medicao_id"] not in (None, medicao_id) and par["estado"] not in ESTADOS_DA_NOTA:
@@ -734,6 +739,7 @@ def _upsert_nota_pdf(conn, usuario: dict, coligada: int, lida: dict, documento_i
     """Linha da nota vinda do PDF. Se o RM ja' a trouxe (mesma coligada e numero; emissao ou valor iguais),
     preenche a linha do RM e confirma; senao cria com idmov NULL, aguardando o RM. A emissao lida do PDF
     e' a data do portal e nao e' sobrescrita pelo RM."""
+    from app import sincronizacao_rm   # import local: sincronizacao_rm importa notas
     campos = {"documento_id": documento_id, "prestador_cnpj": lida.get("prestador_cnpj"),
               "tomador_cnpj": lida.get("tomador_cnpj"), "competencia": lida.get("competencia"),
               "municipio": lida.get("municipio"), "natureza_lida": lida.get("natureza"),
@@ -760,6 +766,10 @@ def _upsert_nota_pdf(conn, usuario: dict, coligada: int, lida: dict, documento_i
                 ORDER BY COALESCE(v.medicao_id=(SELECT medicao_id FROM medicao_documentos WHERE id=?), 0) DESC,
                          v.id IS NOT NULL, n.id LIMIT 1""",
             (*(x["id"] for x in rm_rows), lida["valor_centavos"], documento_id)).fetchall()
+    contrato_id = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (medicao_id,)).fetchone()[0]
+    # o numero digitado que cai na nota de outra obra nao a pega: a nota espera o RM, e o aviso pede para conferir o numero
+    rm_rows = [r for r in rm_rows if not sincronizacao_rm.digitada_de_outra_obra(
+        conn, {**lida, "leitura": leitura}, r, contrato_id)]
     if len(rm_rows) == 1:
         r = rm_rows[0]
         conf = "confirmada" if r["valor_centavos"] == lida["valor_centavos"] else "divergente"
@@ -810,9 +820,13 @@ def _diferencas(conn, m, nota_id: int, lida: dict, esp: list[dict] | None = None
         if livres:
             return conferir(livres[0], lida, _cnpj_do_orgao(conn, m["contrato_id"]), ("valor",))
         return [_sem_saida(conn, esp, lida)]
-    v = valor_da_medicao(m)
-    return ([] if v is None or v == lida["valor_centavos"]
-            else [{"campo": "valor", "espelho": v, "nota": lida["valor_centavos"], "grau": "divergente"}])
+    v, valor = valor_da_medicao(m), lida["valor_centavos"]
+    parte = conn.execute("SELECT a.valor_alocado_centavos, n.valor_centavos FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id "
+                         "WHERE a.nota_id=? AND a.medicao_id=? AND a.partilhada=1 AND a.desfeita_em IS NULL", (nota_id, m["id"])).fetchone()
+    if parte is not None:
+        # a nota de mais de uma medicao (docs/adr/0005): o PDF inteiro se confere com o RM, e com a medicao, so' a parte dela
+        v, valor = (v, parte[0]) if valor == parte[1] else (parte[1], valor)
+    return [] if v is None or v == valor else [{"campo": "valor", "espelho": v, "nota": valor, "grau": "divergente"}]
 
 
 def _sem_saida(conn, esp: list[dict], lida: dict) -> dict:
@@ -980,7 +994,20 @@ def motivo_da_trava(nota: dict, estado: str) -> str:
             + (". Se o valor foi digitado errado, solte o PDF de novo no passo Notas e informe os dados" if nota.get("digitada") else ""))
 
 
-def validar(conn, usuario: dict, medicao_id: int, confirmar: bool = False) -> dict:
+def _conferir_vistas(pend: list[dict], vistas: list[dict]) -> None:
+    """`vistas`: as notas e as diferencas que a tela mostrava a quem valida. A nota que chegou, ou que passou a divergir de
+    outro jeito, desde entao nao se valida sem ser lida (`medicoes.Mudou`)."""
+    lidas = {v["nota_id"]: v["diferencas"] for v in vistas}
+    novas = [str(x["numero"]) for x in pend if x["nota_id"] not in lidas]
+    mudaram = [str(x["numero"]) for x in pend if x["nota_id"] in lidas and lidas[x["nota_id"]] != json.loads(json.dumps(x["diferencas"]))]
+    partes = [f"{'chegou a NF' if len(novas) == 1 else 'chegaram as NFs'} {', '.join(novas)}"] if novas else []
+    partes += [f"mudou a conferência {'da NF' if len(mudaram) == 1 else 'das NFs'} {', '.join(mudaram)}"] if mudaram else []
+    if partes:
+        raise medicoes.Mudou(f"As notas a validar mudaram enquanto esta página estava aberta: {' e '.join(partes)}. "
+                             "Confira e valide de novo")
+
+
+def validar(conn, usuario: dict, medicao_id: int, confirmar: bool = False, vistas: list[dict] | None = None) -> dict:
     """O "Validar" do passo Notas: as notas que esperam (`a_validar`) seguem para o Envio da nota. Grupo 3 recusa
     (NaoSegue); grupo 2 so' com `confirmar` (ConfirmarDiferencas), e a auditoria grava quem confirmou e as diferencas.
     Grava a conferencia de agora na nota e fecha `nota_emitida` quando nao falta nota."""
@@ -993,6 +1020,8 @@ def validar(conn, usuario: dict, medicao_id: int, confirmar: bool = False) -> di
         pend = a_validar(conn, medicao_id)
         if not pend:
             raise ValueError(NADA_A_VALIDAR)
+        if vistas is not None:
+            _conferir_vistas(pend, vistas)
         travadas = [x for x in pend if x["grupo"] == 3]
         if travadas:
             raise NaoSegue(" ".join(motivo_da_trava(x, m["estado"]) for x in travadas))
@@ -1554,8 +1583,8 @@ def _fora_da_medicao(conn) -> list[dict]:
         WHERE n.confirmacao='aguardando_rm' AND n.idmov IS NULL AND n.numero_int IS NOT NULL AND n.situacao='ativa'
           AND m.estado NOT IN ('cancelada','desistida') ORDER BY n.id""").fetchall():
         no_rm = conn.execute("""
-            SELECT n.id, n.valor_centavos, n.documento_id, d.numero_nf, d.medicao_id AS medicao_do_pdf,
-                   m.id AS medicao_id, m.numero, m.tipo, m.estado, m.contrato_id, c.nome_curto
+            SELECT n.id, n.valor_centavos, n.documento_id, n.coligada, n.emissao, n.centro_custo, d.numero_nf,
+                   d.medicao_id AS medicao_do_pdf, m.id AS medicao_id, m.numero, m.tipo, m.estado, m.contrato_id, c.nome_curto
             FROM notas_fiscais n LEFT JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL
             LEFT JOIN medicoes m ON m.id=a.medicao_id LEFT JOIN contratos c ON c.id=m.contrato_id
             LEFT JOIN medicao_documentos d ON d.id=n.documento_id
@@ -1568,7 +1597,11 @@ def _fora_da_medicao(conn) -> list[dict]:
         x = next((x for x in no_rm if x["medicao_id"] not in (None, r["medicao_id"])), no_rm[0])
         do_pdf = sincronizacao_rm._numero_int(x["numero_nf"])
         de_outra = do_pdf is not None and do_pdf != r["numero_int"]          # o lancamento esta' com o PDF de outra nota
-        if x["medicao_id"] not in (None, r["medicao_id"]):
+        outra_obra = sincronizacao_rm.digitada_de_outra_obra(conn, r, x, r["contrato_id"])
+        if outra_obra:
+            dizer(r, f"digitada aqui é, no RM, de {outra_obra}, por {dinheiro.format_brl(x['valor_centavos'])}: confira o número "
+                  f"e o valor no PDF; se um deles está errado, {anexe(r)} de novo o PDF aqui, digitando o certo", de_novo=True)
+        elif x["medicao_id"] not in (None, r["medicao_id"]):
             onde = medicoes.titulo(x) + (f" de {x['nome_curto']}" if x["contrato_id"] != r["contrato_id"] else "")
             encerrada = x["estado"] in sincronizacao_rm.ESTADOS_ENCERRADOS
             dizer(r, f"já está no RM, ligada {'ao' if x['tipo'] == 'reajuste' else 'à'} {onde}"

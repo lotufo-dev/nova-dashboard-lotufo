@@ -119,8 +119,8 @@ describe("Passo Planilha e carta: a vez", () => {
     await waitFor(() => expect(apiForm).toHaveBeenCalled());
     const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
     expect(url).toBe("/api/medicoes/5/planilhas/envio-externo");
-    expect([fd.get("enviado_em"), fd.get("meio"), fd.get("numero_oficio"), fd.get("numero_protocolo"), fd.get("eml")])
-      .toEqual(["2026-09-02", "Balcão do órgão", "301/2026", "https://siga.exemplo.gov.br/processo/123", null]);
+    expect([fd.get("versao"), fd.get("enviado_em"), fd.get("meio"), fd.get("numero_oficio"), fd.get("numero_protocolo"), fd.get("eml")])
+      .toEqual(["1", "2026-09-02", "Balcão do órgão", "301/2026", "https://siga.exemplo.gov.br/processo/123", null]);
     const toast = (await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement;
     expect(aoMudar).toHaveBeenCalledTimes(1);
     // relido, o passo ja' e' o feito: a tabela dos envios
@@ -131,6 +131,16 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(await screen.findByText("Registro do envio desfeito.")).toBeTruthy();
     expect(await screen.findByRole("region", { name: "Registrar envio externo" })).toBeTruthy();
     expect(aoMudar).toHaveBeenCalledTimes(2);
+  });
+
+  it("a revisão que entrou com a página aberta: a mensagem diz de que versão é o envio e qual falta enviar", async () => {
+    servidor(() => detalhe());
+    apiForm.mockResolvedValue({ versao: 1, envio_auditoria_id: 77, versao_por_enviar: 2 });
+    passo();
+    const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
+    expect(await screen.findByText("Envio da Versão 1 registrado.")).toBeTruthy();
+    expect(screen.getByText("A Versão 2 entrou enquanto esta página estava aberta e ainda precisa ser enviada.")).toBeTruthy();
   });
 
   it("data futura não sai; a recusa do servidor aparece no formulário, sem a mensagem flutuante", async () => {
@@ -519,6 +529,35 @@ describe("Passo Planilha e carta: a vez", () => {
     expect((within(form).getByLabelText(/Valor solicitado/) as HTMLInputElement).value).toBe("41.000,03");
     // o arquivo so' de reajuste se confere contra o pedido da medicao
     expect((apiForm.mock.calls[0][1] as FormData).get("medicao_valor")).toBe("888.888,87");
+  });
+
+  it("a versão que o colega já enviou: a recusa fica no alto do passo relido, e não some com o formulário", async () => {
+    const JA = "A versão 1 da planilha/carta já foi enviada: para enviar de novo, registre uma revisão";
+    let atual = detalhe();
+    servidor(() => atual);
+    const aoRecusar = vi.fn();
+    apiForm.mockImplementation(async () => { atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }); throw new ApiErro(422, JA); });
+    passo({ aoRecusar });
+    const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
+    expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
+    expect(screen.getByText(JA)).toBeTruthy();
+    expect(aoRecusar).toHaveBeenCalledTimes(1);
+  });
+
+  it("a revisão que entrou no meio: a confirmação diz o nº que o servidor deu e a que perdeu a vez", async () => {
+    servidor(() => detalhe());
+    apiForm.mockResolvedValue({ versao: 3 });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
+    const form = screen.getByRole("region", { name: "Registrar revisão Versão 2" });
+    fireEvent.change(within(form).getByLabelText(/^Motivo/), { target: { value: "ajuste pedido pelo órgão" } });
+    for (const [i, nome] of ["oficio.pdf", "planilha.pdf"].entries()) {
+      fireEvent.change(form.querySelectorAll("input[type=file]")[i === 0 ? 0 : form.querySelectorAll("input[type=file]").length - 1],
+        { target: { files: [new File(["x"], nome)] } });
+    }
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
+    expect(await screen.findByText(/Revisão registrada: Versão 3 .*Ela ficou no lugar da Versão 2, que entrou enquanto esta página estava aberta\./)).toBeTruthy();
   });
 
   it("Registrar revisão diz quanto dos arquivos já subiu e que o servidor confere; a recusa deixa tudo preenchido", async () => {

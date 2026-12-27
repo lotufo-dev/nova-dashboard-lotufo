@@ -275,6 +275,30 @@ def test_danfse_leitura_ambigua_nao_e_proposta(a_mais, campo):
     assert leitura_nfse.ler(t + "VALOR DA OPERAÇÃO / SERVIÇO\nR$987.654,33\n") == leitura_nfse.ler(t)
 
 
+@pytest.mark.parametrize("a, b, ambos", [
+    ("3101-regiao-oeste.txt", "3102-integra-vg.txt", True), ("3101-regiao-oeste.txt", "3101-regiao-oeste.txt", False),
+    ("2026812-integra-beta-vg.txt", "2026913-integra-beta-cba-tributacao-federal.txt", True),
+    ("2026812-integra-beta-vg.txt", "2026812-integra-beta-vg.txt", False)])
+def test_pdf_com_duas_notas_nao_propoe_a_primeira(a, b, ambos):
+    """A segunda nota do PDF seguiria calada com a primeira; a segunda via, com o mesmo numero, continua lida."""
+    n = leitura_nfse.ler(_txt(a) + "\n" + _txt(b))
+    if ambos:
+        assert n == {"ok": False, "motivo": "campos-ausentes:numero", "leiaute": n["leiaute"]}
+        assert leitura_nfse.MAIS_DE_UMA.search(n["motivo"])
+    else:
+        assert n["ok"] and n["numero"] == leitura_nfse.ler(_txt(a))["numero"]
+
+
+@pytest.mark.parametrize("a, b", [("3102-integra-vg.txt", "2026812-integra-beta-vg.txt"), (NACIONAL, "2026812-integra-beta-vg.txt"),
+                                  (NACIONAL, "3101-regiao-oeste.txt")], ids=["empresa e consorciada", "nacional e consorciada", "nacional e Cuiabá"])
+def test_pdf_com_notas_de_modelos_diferentes_nao_propoe_nenhuma(a, b):
+    """A da consorciada seguiria calada dentro do PDF da empresa, e a medicao continuaria a cobra-la."""
+    for x, y in ((a, b), (b, a)):
+        n = leitura_nfse.ler(_txt(x) + "\n" + _txt(y))
+        assert (n["ok"], n["motivo"]) == (False, "campos-ausentes:numero")
+        assert leitura_nfse.MAIS_DE_UMA.search(n["motivo"])
+
+
 def test_danfse_com_duas_chaves_de_acesso_nao_e_proposto():
     t = _txt(NACIONAL)
     outra_chave = re.search(r"\d{50}", _txt("3106-mt402-danfse.txt")).group()

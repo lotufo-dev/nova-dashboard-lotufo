@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiErro, apiForm, mensagemDeErro } from "./api";
 import { Baixar } from "./arquivosKit";
 import { brl } from "./formato";
+import { motivoLeitura } from "./Notas";
 import { fmtDataPura } from "./tempo";
 import { useMensagem } from "./mensagemFlutuante";
 import { Aviso, Falha, Selo } from "./pecasKit";
@@ -25,6 +26,8 @@ export type SituacaoFrc = {
   completa?: boolean; bloqueio?: string | null; ultima?: number; sugerido?: number; assinada?: boolean;
   frc?: { numero: number; data_geracao: string; gerada_em: string; gerada_por: string | null; bruto_centavos: number;
           liquido_centavos: number; desatualizada: boolean } | null;
+  /** na resposta do Gerar: nada mudou desde a FRC assinada, que continua valendo */
+  mantida?: boolean;
 };
 
 const MOTIVO: Record<string, string> = {
@@ -84,7 +87,8 @@ export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, se
     try {
       const r = await api<SituacaoFrc>(`/api/medicoes/${medicaoId}/frc`, { method: "POST", body: JSON.stringify({ numero: Number(numero) }) });
       setS(r); setNumero(String(r.sugerido ?? numero)); aoLer?.(r);
-      mensagem({ titulo: `FRC nº ${r.frc?.numero} gerada.` });
+      mensagem(r.mantida ? { titulo: `Nada mudou na FRC nº ${r.frc?.numero}.`, texto: "A assinada continua valendo." }
+        : { titulo: `FRC nº ${r.frc?.numero} gerada.` });
       aoMudar();
     } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); }
   }
@@ -159,7 +163,7 @@ export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, se
                       <th scope="row"><span className="k-tabela__titulo">{d.nome}</span></th>
                       <td data-rotulo="Nota"><Traco /></td>
                       <td className="k-tabela__num" data-rotulo="Valor"><Traco /></td>
-                      <td data-rotulo="Situação"><Selo pequeno tom="neutro">{`não conta: ${MOTIVO[d.motivo ?? ""] ?? "não foi possível ler"}`}</Selo></td>
+                      <td data-rotulo="Situação"><Selo pequeno tom="neutro">{`não conta: ${MOTIVO[d.motivo ?? ""] ?? (d.motivo ? motivoLeitura(d.motivo) : "não foi possível ler")}`}</Selo></td>
                     </tr>
                   ))}
                 </tbody>

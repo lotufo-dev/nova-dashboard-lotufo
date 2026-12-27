@@ -377,7 +377,7 @@ def _ler_medicoes(conn) -> list[dict]:
     estados = medicoes.ESTADOS_NO_MEDIDO
     empresa = notas_fiscais._coligada_lotufo(conn)           # a coligada da propria empresa no RM
     passos_de = medicoes.passos_das_medicoes(conn)
-    return [{**dict(r), "coligada_empresa": empresa,
+    return [{**dict(r), "coligada_empresa": empresa, "passo": medicoes.passo_do_estado(r["estado"], passos_de(r)),
              # #743: na obra sem o passo "Envio da nota", a nota emitida ja' e' a cobranca (espera o pagamento)
              "sem_protocolo": medicoes.recebe_sem_protocolo(r["estado"], passos_de(r))} for r in conn.execute(
         f"""SELECT m.id, m.contrato_id, m.numero, m.tipo, m.competencia, m.estado, m.planilha_enviada_em,
@@ -475,6 +475,12 @@ def _difere_da_cota(conn, m: dict, ligadas: list[dict]) -> dict | None:
     if abs(soma - cota) <= diretoria.TOLERANCIA_CENTAVOS:
         return None
     return {"notas_centavos": soma, "cota_centavos": cota, "diferenca_centavos": soma - cota}
+
+
+def difere_da_cota(conn, medicao_id: int, contam: list[dict]) -> dict | None:
+    """`_difere_da_cota` para quem ja' tem a escolha de `notas_da_cota_em_consorcio` (a Conferencia com o RM)."""
+    m = _medicoes_por_id(conn).get(medicao_id)
+    return _difere_da_cota(conn, m, contam) if m is not None else None
 
 
 def _conta_por(m: dict, ligadas: list[dict]) -> str | None:
@@ -642,7 +648,7 @@ def _linha_medicao(conn, m: dict, notas: list[dict], sem: dict[int, str] | None 
             # so' para a linha do em aberto (`_fechamento`): de onde a espera conta na medicao sem protocolo
             "_emitida_em": ((m["nota_emitida_em"] or "")[:10] or None) if m["sem_protocolo"] else None,
             # so' para a situacao da linha (`_situacao_da_medicao`): o estado da medicao nao sai na resposta
-            "_cobrada": _cobrada(m), "_sem_valor": medicoes.encerrada_por_zero(conn, m),
+            "_estado": m["estado"], "_passo": m["passo"], "_cobrada": _cobrada(m), "_sem_valor": medicoes.encerrada_por_zero(conn, m),
             "notas_fora_da_conta": saida_fora, "sem_nota": sem_nota,
             # cobertura do vinculo: o aprovado das medicoes que ja' deveriam ter nota, e se alguma que conta esta' ligada
             "_base_cobertura": (cota(medicoes.valor_do_par(conn, m["id"], aprovado))
@@ -746,14 +752,15 @@ def _medido_do_ano_anterior(lista: list[dict], hoje: datetime.date) -> None:
                                              if encerrada and anterior and anterior["medido_centavos"] > 0 else None)
 
 
-def _linhas_das_medicoes(conn, sem: dict[int, str] | None = None) -> list[dict]:
+def _linhas_das_medicoes(conn, sem: dict[int, str] | None = None, contrato_id: int | None = None) -> list[dict]:
     """A linha (`_linha_medicao`) de cada medicao que mede, com as notas dela: a base de toda soma desta pagina e do Em
     aberto (`em_aberto`, docs/adr/0023), que le daqui sem refazer a conta. As chaves que comecam com `_` sao internas e
-    saem antes da resposta (`_fechamento`). `sem`: o de `diretoria.sem_atualizacao_do_rm`, lido uma vez por quem chama."""
+    saem antes da resposta (`_fechamento`). `sem`: o de `diretoria.sem_atualizacao_do_rm`, lido uma vez por quem chama.
+    `contrato_id` recorta as linhas para uma obra (as notas sao lidas de todas: o valor da nota repartida depende)."""
     ms = _medicoes(conn)
     notas = _notas_por_medicao(conn, {m["id"] for m in ms})
     sem = diretoria.sem_atualizacao_do_rm(conn) if sem is None else sem
-    return [_linha_medicao(conn, m, notas.get(m["id"], []), sem) for m in ms]
+    return [_linha_medicao(conn, m, notas.get(m["id"], []), sem) for m in ms if contrato_id in (None, m["contrato_id"])]
 
 
 def _em_aberto_da_medicao(x: dict, emitida_em: str | None) -> list[dict]:
@@ -840,6 +847,29 @@ def em_aberto_por_obra(conn) -> dict[int, int]:
     return out
 
 
+def em_aberto_por_medicao(conn, contrato_id: int) -> dict[int, dict]:
+    """Medicao cobrada da obra -> o Em aberto que a pagina dela mostra, com a metade valida do par (o alcance de
+    `sincronizacao_rm.pagamento_cota`), somado das mesmas linhas do Financeiro (docs/adr/0023): `valor_centavos` (a de
+    competencia anterior a 2025 tambem; aqui nao ha' total de ano), quanto dele e' `repasse_centavos` (o orgao pagou, o
+    consorcio nao repassou) e `sem_nota_centavos` (sem nota ligada), e a' parte `sem_atualizacao_centavos`, o que o RM
+    deixou de informar, com o dia mais antigo em `sem_atualizacao_desde`."""
+    out: dict[int, dict] = {}
+    with db.leitura(conn):
+        linhas = {x["medicao_id"]: x for x in _linhas_das_medicoes(conn, contrato_id=contrato_id) if x["_cobrada"]}
+        for mid, x in linhas.items():
+            irma = linhas.get(sincronizacao_rm._irma_valida(conn, mid))
+            abertas = [e for y in (x, irma) if y for e in _em_aberto_da_medicao(y, y["_emitida_em"])]
+            vivas = [e for e in abertas if not e["sem_atualizacao_desde"]]
+            paradas = [e for e in abertas if e["sem_atualizacao_desde"]]
+
+            def soma(es, tipo=None):
+                return sum(e["valor_centavos"] for e in es if tipo in (None, e["tipo_aberto"]))
+            out[mid] = {"valor_centavos": soma(vivas), "repasse_centavos": soma(vivas, "repasse"),
+                        "sem_nota_centavos": soma(vivas, "sem_nota"), SEM_ATUALIZACAO: soma(paradas),
+                        "sem_atualizacao_desde": min((e["sem_atualizacao_desde"] for e in paradas), default=None)}
+    return out
+
+
 def protocolado_das_competencias(conn, competencias, contratos_ids=None) -> dict[str, int]:
     """O PROTOCOLADO de cada competencia pedida, na cota, numa conta so' para todas as telas (decisao do dono de
     03/12/2026, docs/adr/0023): o valor bruto das notas das medicoes cobradas, no mes de competencia da medicao. E' o
@@ -853,18 +883,21 @@ def protocolado_das_competencias(conn, competencias, contratos_ids=None) -> dict
     return soma
 
 
-# A situacao de uma medicao na linha do Fechamento (selo): antes do protocolo, "Aprovada, sem protocolo" ou "Em analise
-# no orgao" (nao dizem nada do recebido: saem tambem com a trava); depois, a do dinheiro, so' com o total liberado
-SITUACOES_ANTES_DO_PROTOCOLO = ("aprovada_sem_protocolo", "em_analise")
+# A situacao de uma medicao na linha do Fechamento (selo): antes do protocolo, "Aprovada, sem protocolo", "Em analise
+# no orgao" (a planilha/carta esta' la') ou o passo da vez, o nome que a Fila e o Mes dizem (nao dizem nada do recebido:
+# saem tambem com a trava); depois, a do dinheiro, so' com o total liberado
+SITUACOES_ANTES_DO_PROTOCOLO = ("aprovada_sem_protocolo", "em_analise", "no_passo")
 
 
 def _situacao_da_medicao(x: dict) -> str:
     """A situacao de UMA linha de medicao (`_linha_medicao`) para o selo da tela: ainda nao cobrada, "aprovada_sem_protocolo"
-    (tem aprovado) ou "em_analise"; cobrada, "sem_nota" (protocolada sem nota ligada), "aguarda_repasse", "paga_em_parte",
+    (tem aprovado), "em_analise" (a planilha/carta esta' com o orgao: `GLOSSARY.md`, Em analise) ou "no_passo", com o nome do
+    passo da vez em `passo` (a obra que comeca no espelho e a que seguiu sem o boletim); cobrada, "sem_nota" (protocolada sem nota ligada), "aguarda_repasse", "paga_em_parte",
     "em_aberto" (alguma nota sem baixa), "sem_atualizacao" (as unicas notas abertas sao as que o RM deixou de informar:
     o que falta nelas nao e' em aberto; `sem_atualizacao_desde` na nota diz desde quando) ou "recebida"."""
     if not x["_cobrada"]:
-        return "aprovada_sem_protocolo" if x["aprovado_centavos"] else "em_analise"
+        return ("aprovada_sem_protocolo" if x["aprovado_centavos"]
+                else "em_analise" if x["_estado"] == "planilha_enviada" else "no_passo")
     if x["sem_nota"]:
         return "sem_nota"
     abertas = [nt for nt in x["notas"] if not nt["recebida"]]
@@ -896,6 +929,8 @@ def _fechamento(conn, hoje: datetime.date) -> dict:
     do_contratante: dict[str, dict[tuple[str, str | None], dict]] = {a: {} for a in anos_da_pagina}
     diferem = []
     situacao = {x["medicao_id"]: "sem_valor" if x["_sem_valor"] else _situacao_da_medicao(x) for x in linhas}
+    passo = {x["medicao_id"]: medicoes.PASSOS[x["_passo"] - 1] if situacao[x["medicao_id"]] == "no_passo" else None
+             for x in linhas}
     for x in linhas:
         acompanha = x.pop("_acompanha")
         x.pop("_base_cobertura"); x.pop("_coberta"); x.pop("_conta_por"); x.pop("_emitida_em")
@@ -903,9 +938,10 @@ def _fechamento(conn, hoje: datetime.date) -> dict:
         ano = x["competencia"][:4]
         if ano not in anos_da_pagina:
             continue
-        x.pop("_sem_valor"); x.pop("_cobrada")
+        x.pop("_sem_valor"); x.pop("_cobrada"); x.pop("_estado"); x.pop("_passo")
         # o reajuste absorvido acompanha a execucao, tambem na situacao
         x["situacao"] = situacao.get(acompanha, situacao[x["medicao_id"]])
+        x["passo"] = passo.get(acompanha, passo[x["medicao_id"]])
         mes = meses.setdefault(x["competencia"], {"competencia": x["competencia"], **_zero(), "obras": {},
                                                   "sem_protocolo": 0, "aprovadas_sem_protocolo": 0})
         obra = mes["obras"].setdefault(x["contrato_id"], {"contrato_id": x["contrato_id"], **nome_obra.repassar(x),

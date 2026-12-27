@@ -39,6 +39,8 @@ export type PropsPassoNotas = {
   versaoFrc: number;
   aoMudarNotas: () => void;
   aoMudarFrc: () => void;
+  /** a recusa do servidor: a pagina se rele, porque outra pessoa pode ter agido antes */
+  aoRecusar?: (e: unknown) => void;
   /** passo feito: o "Feito em …" no alto e a area de soltar so' quando ainda falta nota */
   feito?: boolean;
   feitoEm?: string | null;
@@ -112,7 +114,7 @@ export function RespostasDoFaturamento({ medicaoId, aoChegar }: { medicaoId: num
   );
 }
 
-export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMudarFrc, feito = false, feitoEm, atual, aoIrAtual,
+export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMudarFrc, aoRecusar, feito = false, feitoEm, atual, aoIrAtual,
   diasParado }: PropsPassoNotas) {
   const [contagens, setContagens] = useState<Record<number, ContagemNotas>>({});
   const [consorcios, setConsorcios] = useState<Record<number, string>>({});
@@ -161,7 +163,7 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
           {/* uma FRC mudou: a tabela das notas nasce de novo, e as faturas do par releem (o numero sugerido anda). Remontada, a
               fatura perderia o que mostra */}
           <Notas key={versaoNotas} medicao={x.medicao} rotulo={x.rotulo} podeEditar={x.podeEditar} podeDesfazer={x.podeDesfazer}
-            aoMudar={aoMudarMetade} comFrc={par ? consorcio : !!consorcios[x.medicao.id]} forte={forte} feito={feito}
+            aoMudar={aoMudarMetade} aoRecusar={aoRecusar} comFrc={par ? consorcio : !!consorcios[x.medicao.id]} forte={forte} feito={feito}
             faltaNaFrc={!!faltaNaFrc[x.medicao.id]} aoContar={c => contar(x.medicao.id, c)}
             faltaValidar={faltaValidarAlem(x.medicao.id)}
             {...(par ? { soltar: comBalao && x.medicao.id === dona, comBalao, recarga, nomes,
