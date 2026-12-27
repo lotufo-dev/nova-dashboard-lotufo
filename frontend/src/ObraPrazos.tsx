@@ -583,7 +583,7 @@ export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, a
   }, [contratoId, versao, vez]);
   const reajuste = useReajuste(contratoId);      // pedido ja' aqui, com os prazos, embora so' apareca depois deles
   if (dados === undefined) return <section className="k-cartao"><Carregando rotulo="Carregando os prazos…" linhas={4} /></section>;
-  if (dados === null) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler os prazos" aoTentar={() => setVez(v => v + 1)}>Tente de novo em instantes.</Falha></section>;
+  if (dados === null) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler os prazos" aoTentar={() => { setVez(v => v + 1); reajuste.tentar(); }}>Tente de novo em instantes.</Falha></section>;
   const s = dados.situacao;
   const indice: [string, ReactNode][] = [["prazo", "Prazo"], ["pedidos", "Pedidos e cartas"], ...(s.encerramento ? [["fim", "Encerramento"] as [string, ReactNode]] : []),
     ["garantia", "Garantia"], ["reajuste", "Reajuste"]];

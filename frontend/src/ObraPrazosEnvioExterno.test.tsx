@@ -96,6 +96,20 @@ describe("as leituras da aba Prazos e reajuste", () => {
     expect(screen.queryByText("Não foi possível ler o reajuste")).toBeNull();
   });
 
+  it("com a falha das três, um clique em Tentar novamente refaz as três e a aba volta inteira", async () => {
+    let falha = true;
+    api.mockImplementation(async (url: string) => { if (falha) throw new ApiErro(401, "Sessão expirada: entre novamente para continuar."); return LIDO[url]; });
+    abrirAba();
+    const tentar = await screen.findByRole("button", { name: "Tentar novamente" });
+    falha = false;
+    api.mockClear();
+    fireEvent.click(tentar);
+    expect(await screen.findByRole("heading", { name: "Prazo" })).toBeTruthy();
+    expect(await screen.findByText("Nenhuma data-base.")).toBeTruthy();
+    expect(screen.queryByText(/Sessão expirada/)).toBeNull();
+    expect(api.mock.calls.map(c => c[0]).sort()).toEqual(Object.keys(LIDO).sort());
+  });
+
   it("com a falha dos prazos, a aba diz que não leu os prazos", async () => {
     api.mockImplementation(async (url: string) => { if (url.endsWith("/prazos")) throw new ApiErro(500, "Servidor indisponível"); return LIDO[url]; });
     abrirAba();
