@@ -534,4 +534,12 @@ describe("Financeiro com a resposta de antes (memoria.ts)", () => {
     await act(async () => { responder(dados()); });
     expect(exportar().disabled).toBe(false);
   });
+
+  it("a conferência do Fechamento que falha aparece, no lugar dos valores de antes", async () => {
+    await jaLidas({ "/api/fechamento": fechamento() });
+    api.mockRejectedValue(new Error("caiu"));
+    reabrir("/financeiro/fechamento");
+    expect(await screen.findByText("Não foi possível carregar o Fechamento.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Números de 2026" })).toBeNull();
+  });
 });

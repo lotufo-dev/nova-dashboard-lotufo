@@ -146,4 +146,13 @@ describe("Medições: os 12 meses com a resposta de antes (memoria.ts)", () => {
     expect(screen.getByRole("table", { name: "Situação por obra e competência" })).toBeTruthy();
     expect(api.mock.calls.map(c => c[0])).toEqual(["/api/medicoes/12-meses"]);
   });
+
+  it("a conferência que falha aparece, no lugar da matriz de antes", async () => {
+    await jaLidas({ "/api/medicoes/12-meses": DOZE });
+    api.mockRejectedValue(new Error("falhou"));
+    window.history.replaceState(null, "", "/medicoes/12-meses");
+    render(<Tela />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Situação por obra e competência" })).toBeNull();
+  });
 });

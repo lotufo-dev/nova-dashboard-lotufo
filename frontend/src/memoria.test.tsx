@@ -59,6 +59,17 @@ describe("a memória das listas: o que entra e quanto dura", () => {
     expect(lembra()).toBeUndefined();
   });
 
+  it("morre com a aba: nada vai para o armazenamento do navegador, e a página recarregada começa sem memória", async () => {
+    const guardar = vi.spyOn(Storage.prototype, "setItem");
+    servidor({ [FILA]: { v: "valor-de-antes" } });
+    await api(FILA);
+    expect(lembra()).toEqual({ v: "valor-de-antes" });
+    expect(guardar).not.toHaveBeenCalled();
+    guardar.mockRestore();
+    vi.resetModules();
+    expect((await import("./memoria")).lembrar(FILA)).toBeUndefined();
+  });
+
   it("a resposta igual devolve o mesmo objeto; a diferente, o novo", async () => {
     const rotas: Record<string, unknown> = { [FILA]: { v: 1 } };
     servidor(rotas);
@@ -130,6 +141,18 @@ describe("a memória das listas: o que apaga", () => {
     await api("/api/medicoes/7/cancelar", { method: "POST" });
     lenta.soltar(responde({ v: 1 }));
     expect(await leitura).toEqual({ v: 1 });
+    expect(lembra()).toBeUndefined();
+  });
+
+  it("a resposta que a pessoa anterior pediu não entra na memória da seguinte", async () => {
+    const lenta = segurar();
+    servidor({ [FILA]: lenta.rota });
+    definirPessoaDaSessao(3);
+    const leitura = api(FILA);
+    definirPessoaDaSessao(null);
+    definirPessoaDaSessao(4);
+    lenta.soltar(responde({ v: 1 }));
+    await leitura;
     expect(lembra()).toBeUndefined();
   });
 

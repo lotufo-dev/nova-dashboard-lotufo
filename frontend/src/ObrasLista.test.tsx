@@ -226,4 +226,12 @@ describe("a lista de Obras com a resposta de antes (memoria.ts)", () => {
     expect(await screen.findByText(/O farol não foi carregado/)).toBeTruthy();
     expect((screen.getByRole("button", { name: "Exportar CSV" }) as HTMLButtonElement).disabled).toBe(false);
   });
+
+  it("a conferência do farol que falha avisa, e o farol de antes sai das linhas", async () => {
+    await deAntes();
+    abrir("/obras", { painel: new Error("falhou") });
+    expect(tabela().getAllByText("Execução vence em 5 dias").length).toBeGreaterThan(0);
+    expect(await screen.findByText(/O farol não foi carregado/)).toBeTruthy();
+    expect(tabela().queryByText("Execução vence em 5 dias")).toBeNull();
+  });
 });
