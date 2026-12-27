@@ -28,6 +28,8 @@ export type Desfazer = {
   medicaoId: number | null;
   feito: Mensagem;
   mostrar: (m: Mensagem) => void;
+  /** Tira do canto a mensagem da `chave` (useRetirarMensagem). */
+  retirar: (chave: string) => void;
   /** Os dois agem no passo (ou na pagina dele) e devolvem `false` se nenhum dos dois esta' mais na tela. */
   aoDesfazer: () => boolean;
   aoFalhar: (frase: string, tentar?: TentarDesfazer) => boolean;
@@ -83,7 +85,7 @@ async function tentar(o: Desfazer, semResposta: boolean): Promise<void> {
     const outra = outraChance ? { frase: dita, ate: frase === null ? Infinity : o.ate, agora: () => tentar(o, true) } : undefined;
     // com uma janela aberta o passo esta' atras do veu dela, e fecha-la apaga a recusa da pagina: a falha fica no canto
     const coberto = !!document.querySelector("dialog[open]");
-    if (!coberto && (outra ? o.aoFalhar(dita, outra) : o.aoFalhar(dita))) { o.mostrar({ titulo: "", chave, sai: true }); return; }
+    if (!coberto && (outra ? o.aoFalhar(dita, outra) : o.aoFalhar(dita))) { o.retirar(chave); return; }
     o.mostrar({ titulo: frase === null ? naoSei : `Não foi possível desfazer ${o.oQue}`,
       texto: `${o.onde}. ${frase === null ? "O servidor não respondeu." : motivo}`, tom: "alerta", permanente: true, chave,
       acao: outra && { rotulo: "Tentar novamente", aoClicar: () => {

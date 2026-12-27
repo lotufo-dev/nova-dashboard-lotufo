@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, apiForm, mensagemDeErro, type ProgressoDoEnvio } from "./api";
-import { BarraDoEnvio, textoDoProgresso } from "./arquivosKit";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { api, apiForm, mensagemDeErro, SEM_CONEXAO, semResposta, type ProgressoDoEnvio } from "./api";
+import { BarraDoEnvio, textoDoProgresso, useSemPiscar } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { conferenciaMudou, Extrato, MIN_JUSTIFICATIVA_SEM_BOLETIM, type Entrada, type Previa } from "./Espelho";
 import { competenciaDaTela, competenciaParaTela, mascaraCompetencia } from "./CampoCompetencia";
@@ -12,9 +12,11 @@ import { compLonga } from "./listaMedicoes";
 import { acompanhaOArquivo, EXT_LIDA, LENDO_AINDA, notaDoLido, TETO_PLANILHA_XLSX, useLeitura, type Lido } from "./leituraPlanilha";
 import type { Usuario } from "./Login";
 import { useMensagem } from "./mensagemFlutuante";
+import { useNaVista } from "./naVista";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { DocumentosDaAbertura, type GrupoDocumentos } from "./documentosAbertura";
-import { AnuncioCarga, Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Vazio, type TrechoCaminho } from "./pecasKit";
+import { AnuncioCarga, Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Trava, Vazio, type TrechoCaminho } from "./pecasKit";
+import { JA_ENTROU, mesmoArquivo, usePedidoConferido, type Entrou } from "./pedidoConferido";
 import { centavosDoTexto, mesCivil, type Registrada, type TipoPlanilha } from "./PlanilhaCarta";
 import { ir, medicaoDaBusca, parseRota, trocarBusca, type Busca, type Origem, type Rota } from "./rota";
 import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
@@ -266,6 +268,54 @@ function valorComSinal(t: string): number | null {
   return c === null ? null : t.trim().startsWith("-") ? -c : c;
 }
 
+// ------------------------------------------------------------------------------------------------- o registro
+
+/** As frases do registro; `nome`: a medicao, na hora do clique ("13ª medição de Projeto"). */
+const falasDaMedicao = (nome: string) => ({ recusou: "O servidor recusou o registro", naoDeu: `A ${nome} não foi registrada`,
+  se: `se a ${nome} foi registrada`, feito: `${nome} registrada` });
+const falasDoEspelho = (numero: string) => ({ recusou: "O servidor recusou o espelho", naoDeu: `O espelho da ${ord(numero)} medição não foi gerado`,
+  se: `se o espelho da ${ord(numero)} medição foi gerado`, feito: `Espelho da ${ord(numero)} medição gerado` });
+
+/** O registro que abre a pagina da medicao, e a recusa dele no alto do formulario (`lugar`). A resposta que se perde nao diz que o
+ *  servidor recusou. Quem saiu enquanto gravava fica onde esta', com o que digita la': o fim, ou a recusa, vai na mensagem
+ *  flutuante, com a obra, e espera ser lido. */
+function useRegistro(falas: ReturnType<typeof falasDaMedicao>, obra: string) {
+  const conferir = usePedidoConferido(), mostrar = useMensagem();
+  const [recusa, setRecusa] = useState<{ titulo: string; motivo: string } | null>(null);
+  const lugar = useRef<HTMLFormElement>(null);
+  function recusar(e: unknown) {
+    const motivo = mensagemDeErro(e);
+    if (!semResposta(e)) setRecusa({ titulo: falas.recusou, motivo });
+    else setRecusa(motivo === SEM_CONEXAO ? { titulo: falas.naoDeu, motivo } : { titulo: `Não foi possível confirmar ${falas.se}`, motivo: SEM_CONEXAO });
+  }
+  /** Devolve a recusa, ou `null` se gravou. `destino`: a pagina que se abre para quem ainda esta' nesta. */
+  async function gravar<T>(pedido: () => Promise<T>, entrou: Entrou<T>, leva: string | FormData, destino: (r: T) => Rota | Promise<Rota>): Promise<unknown> {
+    setRecusa(null);
+    try {
+      await conferir(pedido, entrou, { leva, formulario: true, lugar: lugar.current, recado: () => ({ naoDeu: falas.naoDeu, se: falas.se, onde: obra }),
+        feito: async r => {
+          const para = await destino(r);
+          if (lugar.current) ir(para, { forcar: true });
+          else mostrar({ titulo: `${falas.feito}.`, texto: `${obra}.`, permanente: true,
+            acao: { rotulo: para.tela === "medicao" ? "Abrir a medição" : "Abrir a obra", aoClicar: () => ir(para) } });
+        },
+        dizer: motivo => setRecusa(motivo ? { titulo: motivo === JA_ENTROU ? falas.feito : falas.naoDeu, motivo } : null) });
+      return null;
+    } catch (e) { recusar(e); return e; }
+  }
+  return { recusa, lugar, gravar, recusar, limpar: () => setRecusa(null) };
+}
+
+function RecusaNoAlto({ recusa, mantidos }: { recusa: { titulo: string; motivo: string } | null; mantidos: string }) {
+  const alerta = useRef<HTMLDivElement>(null);
+  useNaVista(recusa, () => alerta.current);
+  return recusa && (
+    <div className="nm-o-alerta" ref={alerta}>
+      <Aviso tom="ruim" papel="alert" titulo={recusa.titulo}>{recusa.motivo.replace(/\.?$/, ".")} {mantidos}</Aviso>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------------------------------------- cartoes ao lado
 
 function CartaoSaldo({ tipo, numero, acumulado, saldo, pedido, reajuste, carregando }: {
@@ -377,28 +427,6 @@ function AvisoDaObra({ obra }: { obra: Conferencia["obra"] | undefined }) {
   return <Aviso tom="alerta" titulo={titulo} papel="status">{texto}</Aviso>;
 }
 
-// ------------------------------------------------------------------------------------------- o fim do registro
-
-/** O servidor respondeu ao registro. Com a pessoa ainda na Nova medicao, a pagina segue para a medicao (ou mostra a
- *  recusa). Quem saiu enquanto gravava fica onde esta', com o que digita la': o fim, ou a recusa, vai na mensagem flutuante,
- *  que espera ser lida. As duas devolvem se a pessoa ainda estava aqui. */
-function useFimDoRegistro(obra: string): { seguir: (destino: Rota, feito: string) => boolean; recusado: (erro: unknown, naoFeito: string) => boolean } {
-  const mostrar = useMensagem();
-  const naTela = useRef(false);
-  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
-  return {
-    seguir(destino, feito) {
-      if (naTela.current) ir(destino, { forcar: true });
-      else mostrar({ titulo: feito, texto: `${obra}.`, permanente: true, acao: { rotulo: destino.tela === "medicao" ? "Abrir a medição" : "Abrir a obra", aoClicar: () => ir(destino) } });
-      return naTela.current;
-    },
-    recusado(erro, naoFeito) {
-      if (!naTela.current) mostrar({ titulo: naoFeito, texto: `${obra}. ${mensagemDeErro(erro)}`, tom: "alerta", permanente: true });
-      return naTela.current;
-    },
-  };
-}
-
 // ------------------------------------------------------------------------------------------------ formulario
 
 type Erros = Partial<Record<"numero" | "competencia" | "periodo" | "valor" | "reajusteValor" | "reajusteDataBase" | "reajusteJust" | "oficio" | "planilha"
@@ -443,6 +471,9 @@ async function dataDoEml(f: File): Promise<string | null> {
   } catch { return null; }
 }
 
+/** A versao 1 da medicao, como o servidor a guarda (`sha256`: a carta de oficio). */
+type PrimeiraVersao = { versao: number; periodo_inicio: string; periodo_fim: string; valor_pedido_centavos: number; sha256?: string | null; sha256_planilha?: string | null };
+
 type Estado = {
   tipo: TipoPlanilha; numero: string; numeroOrgao: string; comNumeroOrgao: boolean; competencia: string; inicio: string; fim: string;
   valor: string; reajuste: Reajuste; oficio: File | null; planilha: File | null;
@@ -475,13 +506,12 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const [registrando, setRegistrando] = useState(false);
   // #1078: o quanto ja' subiu dos arquivos, enquanto registra
   const [progresso, setProgresso] = useState<ProgressoDoEnvio | null>(null);
-  const [recusa, setRecusa] = useState<string | null>(null);
+  const { lugar, ...registro } = useRegistro(falasDaMedicao(nomeDaNova(s.numero, s.tipo)), cab.obra);
   const [conferido, setConferido] = useState<number | null>(null);
   const [confirmando, setConfirmando] = useState(false);
   // a outra porta comeca sem os erros e a recusa desta (o preenchido fica)
   const [portaDosErros, setPortaDosErros] = useState(porta);
-  if (portaDosErros !== porta) { setPortaDosErros(porta); setTentou(false); setRecusa(null); }
-  const topo = useRef<HTMLDivElement>(null);
+  if (portaDosErros !== porta) { setPortaDosErros(porta); setTentou(false); registro.limpar(); }
   const muda = (p: Partial<Estado>) => setS(x => ({ ...x, ...p }));
   const envioNaObra = (cab.passos_medicao ?? [1]).includes(1);
   // o nº do endereco e' de uma serie: trocado o Tipo, ele sai, com o mes que veio junto (a prevista dessa serie). O mes que
@@ -723,10 +753,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     setConfirmando(true);
   }
 
-  const fim = useFimDoRegistro(cab.obra);
   async function gravar() {
-    setRegistrando(true); setRecusa(null);
-    const nome = nomeDaNova(s.numero, s.tipo);
+    setRegistrando(true);
     const fd = new FormData();
     fd.append("numero", s.numero);
     fd.append("tipo", s.tipo);
@@ -754,19 +782,24 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
         if (s.eMeio === "E-mail" && s.eEml) fd.append("eml", s.eEml);
       }
     }
-    try {
-      setProgresso(null);
-      const r = await apiForm<Registrada>(`/api/contratos/${contratoId}/planilhas`, fd, setProgresso);
+    // o nº so' existe uma vez na obra, e a versao 1 traz a planilha e a carta deste registro
+    const entrou = async () => {
+      const lista = await api<{ id: number; numero: number; tipo: string; competencia: string }[]>(`/api/contratos/${contratoId}/medicoes`);
+      const id = lista.find(m => m.numero === Number(s.numero) && m.tipo === s.tipo && m.competencia === s.competencia)?.id;
+      if (id === undefined) return null;
+      const v = (await api<{ planilhas?: PrimeiraVersao[] }>(`/api/medicoes/${id}`)).planilhas?.find(x => x.versao === 1);
+      return v && v.periodo_inicio === s.inicio && v.periodo_fim === s.fim && v.valor_pedido_centavos === pedido
+        && await mesmoArquivo(s.planilha, { sha256: v.sha256_planilha ?? null }) && await mesmoArquivo(oficio, { sha256: v.sha256 ?? null }) ? { medicao_id: id } : null;
+    };
+    setProgresso(null);
+    const erro = await registro.gravar(() => apiForm<Pick<Registrada, "medicao_id">>(`/api/contratos/${contratoId}/planilhas`, fd, setProgresso), entrou, fd, r => {
       aoSujar(null);
-      fim.seguir({ tela: "medicao", obra: contratoId, id: r.medicao_id }, `${nome} registrada.`);
-    } catch (err) {
-      if (!fim.recusado(err, `A ${nome} não foi registrada.`)) return;
-      setRecusa(mensagemDeErro(err));
-      setRegistrando(false);
-      setProgresso(null);
-      setConfirmando(false);
-      requestAnimationFrame(() => topo.current?.scrollIntoView?.({ block: "start" }));
-    }
+      return { tela: "medicao", obra: contratoId, id: r.medicao_id };
+    });
+    if (erro === null) return;
+    setRegistrando(false);
+    setProgresso(null);
+    setConfirmando(false);
   }
 
   if (erroSug && !sug) {
@@ -957,7 +990,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   );
 
   return (
-    <div className="k-pilha k-pilha--6" ref={topo}>
+    <div className="k-pilha k-pilha--6">
       <AvisoDaObra obra={confDoNumero?.obra} />
       {prevista && COMP.test(s.competencia) && (
         <Aviso tom="alerta" papel="status" titulo={`A ${ord(prevista.numero)} medição, prevista no cronograma para ${compLonga(prevista.competencia)}, ainda não foi registrada.`}>
@@ -965,15 +998,11 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
         </Aviso>
       )}
       <div className="k-grade k-grade--principal nm-grade">
-        <form className="k-grade__principal k-pilha k-pilha--6 nm-col" noValidate aria-label="Nova medição" onSubmit={ev => { ev.preventDefault(); registrar(); }}>
-          {recusa && (
-            <div className="nm-o-alerta">
-              <Aviso tom="ruim" papel="alert" titulo="O servidor recusou o registro">{recusa.replace(/\.?$/, ".")} Os dados preenchidos e os arquivos foram mantidos.</Aviso>
-            </div>
-          )}
-          <fieldset className="k-form__trava" disabled={registrando}>
+        <form ref={lugar} className="k-grade__principal k-pilha k-pilha--6 nm-col" noValidate aria-label="Nova medição" onSubmit={ev => { ev.preventDefault(); registrar(); }}>
+          <RecusaNoAlto recusa={registro.recusa} mantidos="Os dados preenchidos e os arquivos foram mantidos." />
+          <Trava fechada={registrando}>
             {planilha}
-          </fieldset>
+          </Trava>
           {efeito && <p className="k-texto nm-o-rodape nm-efeito"><IconeKit nome="info" className="k-icone--16 nm-efeito__icone" /> {efeito}</p>}
           <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
             <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoCancelar}>Cancelar</button>
@@ -1012,6 +1041,8 @@ function JanelaConfirmar({ numero, tipo, competencia, pedido, reajuste, dataBase
   aoVoltar: () => void; aoConfirmar: () => void;
 }) {
   const nome = nomeDaNova(numero, tipo);
+  const andamento = useMemo(() => ({ arquivos: vai, progresso: progresso ?? null }), [vai, progresso]);
+  const aVista = useSemPiscar(registrando ? andamento : null);
   return (
     <Janela titulo={envio ? `Registrar a ${nome} e o envio externo?` : `Registrar a ${nome}?`} largura="media" aoFechar={() => { if (!registrando) aoVoltar(); }}
       pe={<>
@@ -1021,7 +1052,7 @@ function JanelaConfirmar({ numero, tipo, competencia, pedido, reajuste, dataBase
       </>}>
       <div className="k-pilha k-pilha--4">
         {envio && <p className="k-texto">{envio}</p>}
-        {registrando && <BarraDoEnvio progresso={progresso ?? null} arquivos={vai.length} depois="Arquivos enviados. Gravando a medição…" />}
+        <BarraDoEnvio envio={{ aVista }} depois="Arquivos enviados. Gravando a medição…" />
         <dl className="k-total k-total--lista">
           <div className="k-total__linha"><dt className="k-total__rotulo">Competência</dt><dd className="k-total__valor">{compLonga(competencia)}</dd></div>
           <div className="k-total__linha"><dt className="k-total__rotulo">Valor solicitado</dt><dd className="k-total__valor">{pedido ? brl(pedido) : "—"}</dd></div>
@@ -1093,6 +1124,8 @@ function EscolhaDaPorta({ portas, aoEscolher }: { portas: Porta[]; aoEscolher: (
 
 const TIPO_MEDICAO: Record<string, string> = { execucao: "execução", reajuste: "reajuste", projeto: "projeto" };
 
+type EspelhoGerado = { id: number; situacao: string; numero: number; competencia: string; periodo_inicio: string | null; periodo_fim: string | null; entradas: Record<string, number> };
+
 /** O escape (#952, decisao 7): a medicao nova pelo espelho, sem planilha nem carta. "Conferir espelho" mostra a previa
  *  do servidor (`/espelho/previa`); "Gerar espelho e abrir a medicao" grava (`/espelho`), que cria a medicao do nº
  *  novo em Espelho gerado. O motivo, opcional, vai para o historico. A medicao que ja' existe (fora a prevista do
@@ -1107,7 +1140,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
   const [lendo, setLendo] = useState(true);
   const [tentou, setTentou] = useState(false);
   const [ocupado, setOcupado] = useState<null | "conferir" | "gerar">(null);
-  const [recusa, setRecusa] = useState<string | null>(null);
+  const { lugar, ...registro } = useRegistro(falasDoEspelho(f.numero), cab.obra);
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [justificativa, setJustificativa] = useState("");
   const [erroJustificativa, setErroJustificativa] = useState<string | undefined>(undefined);
@@ -1175,38 +1208,39 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
       : !DATA.test(f.inicio) || !DATA.test(f.fim) || f.inicio > f.fim ? "nm-e-inicio"
       : entradas.map(en => `nm-e-${en.chave}`).find(id => (document.getElementById(id) as HTMLInputElement | null)?.checkValidity() === false);
     if (invalido) { document.getElementById(invalido)?.focus(); return; }
-    setRecusa(null); setJustificativa(""); setErroJustificativa(undefined); setOcupado("conferir");
+    registro.limpar(); setJustificativa(""); setErroJustificativa(undefined); setOcupado("conferir");
     try {
       setPrevia(await api<Previa>(`/api/contratos/${contratoId}/espelho/previa`, { method: "POST", body: JSON.stringify(corpo()) }));
-    } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); }
+    } catch (e) { registro.recusar(e); } finally { setOcupado(null); }
   }
 
   const semBoletim = previa?.medicoes.some(m => m.sem_boletim) ?? false;
-  const fim = useFimDoRegistro(cab.obra);
   async function gerar() {
     if (semBoletim && justificativa.trim().length < MIN_JUSTIFICATIVA_SEM_BOLETIM) {
       setErroJustificativa(`Informe a justificativa (ao menos ${MIN_JUSTIFICATIVA_SEM_BOLETIM} caracteres).`);
       document.getElementById("nm-e-sem-boletim")?.focus();
       return;
     }
-    setOcupado("gerar"); setRecusa(null);
-    let r: { espelho_id: number };
-    try {
-      r = await api<{ espelho_id: number }>(`/api/contratos/${contratoId}/espelho`, { method: "POST",
-        body: JSON.stringify({ ...corpo(), ...(previa?.conferido ? { conferido: previa.conferido } : {}), ...(semBoletim ? { justificativa_sem_boletim: justificativa.trim() } : {}) }) });
-    } catch (e) {
-      if (!fim.recusado(e, `O espelho da ${ord(f.numero)} medição não foi gerado.`)) return;
-      setRecusa(mensagemDeErro(e)); setPrevia(null); setOcupado(null);
-      // outra pessoa registrou esta medicao com a conferencia aberta: o nº aponta para ela
-      if (conferenciaMudou(e) && e.corpo.medicao_id) setExistente({ numero: f.numero, medicao_id: e.corpo.medicao_id });
-      return;
-    }
-    // gravado: daqui em diante nada se repete (gerar de novo faria a versao 2); sem ler qual medicao, abre a obra
-    aoSujar(null);
-    const esp = await api<{ medicoes: { id: number; tipo: string }[] }>(`/api/espelhos/${r.espelho_id}`).catch(() => null);
-    const destino = esp?.medicoes.find(m => m.tipo !== "reajuste") ?? esp?.medicoes[0];
-    fim.seguir(destino ? { tela: "medicao", obra: contratoId, id: destino.id } : { tela: "obra", id: contratoId, aba: "medicoes" },
-      `Espelho da ${ord(f.numero)} medição gerado.`);
+    setOcupado("gerar");
+    const leva = JSON.stringify({ ...corpo(), ...(previa?.conferido ? { conferido: previa.conferido } : {}), ...(semBoletim ? { justificativa_sem_boletim: justificativa.trim() } : {}) });
+    const entrou = async () => {
+      const { espelhos } = await api<{ espelhos: EspelhoGerado[] }>(`/api/contratos/${contratoId}/espelho`);
+      const id = espelhos.find(x => x.situacao === "vigente" && x.numero === Number(f.numero) && x.competencia === f.competencia
+        && (x.periodo_inicio ?? f.inicio) === f.inicio && (x.periodo_fim ?? f.fim) === f.fim
+        && entradas.every(en => (x.entradas[en.chave] ?? 0) === (valorComSinal(f.valores[en.chave] ?? "") ?? 0)))?.id;
+      return id === undefined ? null : { espelho_id: id };
+    };
+    const erro = await registro.gravar(() => api<{ espelho_id: number }>(`/api/contratos/${contratoId}/espelho`, { method: "POST", body: leva }), entrou, leva, async r => {
+      // gravado: daqui em diante nada se repete (gerar de novo faria a versao 2); sem ler qual medicao, abre a obra
+      aoSujar(null);
+      const esp = await api<{ medicoes: { id: number; tipo: string }[] }>(`/api/espelhos/${r.espelho_id}`).catch(() => null);
+      const destino = esp?.medicoes.find(m => m.tipo !== "reajuste") ?? esp?.medicoes[0];
+      return destino ? { tela: "medicao", obra: contratoId, id: destino.id } : { tela: "obra", id: contratoId, aba: "medicoes" };
+    });
+    if (erro === null) return;
+    setPrevia(null); setOcupado(null);
+    // outra pessoa registrou esta medicao com a conferencia aberta: o nº aponta para ela
+    if (conferenciaMudou(erro) && erro.corpo.medicao_id) setExistente({ numero: f.numero, medicao_id: erro.corpo.medicao_id });
   }
 
   const total = previa ? previa.medicoes.reduce((t, m) => t + m.valor_centavos, 0) : 0;
@@ -1214,9 +1248,9 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
   const jaExiste = previa?.medicoes.filter(m => m.existente && m.existente !== "prevista") ?? [];
   return (
     <div className="k-grade k-grade--principal nm-grade">
-      <form className="k-grade__principal k-pilha k-pilha--6 nm-col" noValidate aria-label="Emitir espelho direto" onSubmit={ev => { ev.preventDefault(); void conferir(); }}>
-        {recusa && <div className="nm-o-alerta"><Aviso tom="ruim" papel="alert" titulo="O servidor recusou o espelho">{recusa.replace(/\.?$/, ".")} Os dados preenchidos foram mantidos.</Aviso></div>}
-        <fieldset className="k-form__trava" disabled={!!ocupado}>
+      <form ref={lugar} className="k-grade__principal k-pilha k-pilha--6 nm-col" noValidate aria-label="Emitir espelho direto" onSubmit={ev => { ev.preventDefault(); void conferir(); }}>
+        <RecusaNoAlto recusa={registro.recusa} mantidos="Os dados preenchidos foram mantidos." />
+        <Trava fechada={!!ocupado}>
           <div className="k-form nm-o-planilha">
             <section className="k-cartao k-cartao--dividido" aria-labelledby="nm-t-espelho">
               <div className="k-cartao__cabeca">
@@ -1271,7 +1305,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
               </div>
             </section>
           </div>
-        </fieldset>
+        </Trava>
         <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
           <button type="button" className="k-botao k-botao--contorno" disabled={!!ocupado} onClick={aoCancelar}>Cancelar</button>
           <button type="submit" className="k-botao k-botao--cheio" disabled={lendo} aria-busy={ocupado === "conferir" || undefined}>
@@ -1331,6 +1365,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
 // ------------------------------------------------------------------------------------------- lancamento manual
 
 type TipoManual = "execucao" | "projeto" | "reajuste";
+type MedicaoLancada = { id: number; numero: number; tipo: string; competencia: string; valor_protocolado_centavos: number | null; data_base_mes: string | null };
 function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTitulo }: {
   contratoId: number; cab: Cabecalho; inicial: { numero?: string; competencia?: string; tipo?: TipoManual };
   aoSujar: (texto: string | null) => void; aoCancelar: () => void; aoTitulo: (t: { titulo: string; complemento: string | null }) => void;
@@ -1344,7 +1379,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
   const [reaj, setReaj] = useState<Reajuste>({ valor: "", dataBase: "" });
   const [erros, setErros] = useState<{ numero?: string; competencia?: string; valor?: string; dataBase?: string }>({});
   const [registrando, setRegistrando] = useState(false);
-  const [recusa, setRecusa] = useState<string | null>(null);
+  const { lugar, ...registro } = useRegistro(falasDaMedicao(nomeDaNova(numero, tipo)), cab.obra);
   const [anterior, setAnterior] = useState<Anterior | null>();
   const [lendo, setLendo] = useState(true);
   // o nº e a competencia sugeridos (a mesma conta da planilha e carta) acompanham a serie ate' a pessoa digitar por cima; o
@@ -1386,7 +1421,6 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
   }, [nOk, numero, tp, competencia, aoTitulo]);
   useEffect(() => { aoSujar(reaj.valor && tipo === "reajuste" ? "O valor digitado não será guardado." : null); }, [reaj.valor, tipo, aoSujar]);
 
-  const fim = useFimDoRegistro(cab.obra);
   async function registrar() {
     const e: typeof erros = {};
     if (!nOk) e.numero = "Informe o nº da medição (de 1 a 999).";
@@ -1399,24 +1433,24 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
     if (e.valor) { document.getElementById("nm-reajuste")?.focus(); return; }
     if (coladoRecusado("nm-reajuste")) return;
     if (e.dataBase) { document.getElementById("nm-data-base")?.focus(); return; }
-    setRegistrando(true); setRecusa(null);
+    setRegistrando(true);
     const corpo: Record<string, unknown> = { numero: Number(numero), tipo, competencia };
     if (tipo === "reajuste") { corpo.valor = reaj.valor; if (reaj.dataBase) corpo.data_base_mes = reaj.dataBase; }
-    try {
-      const r = await api<{ id: number }>(`/api/contratos/${contratoId}/medicoes`, { method: "POST", body: JSON.stringify(corpo) });
+    const rota = `/api/contratos/${contratoId}/medicoes`, leva = JSON.stringify(corpo);
+    const entrou = async () => (await api<MedicaoLancada[]>(rota)).find(m => m.numero === Number(numero) && m.tipo === tipo && m.competencia === competencia
+      && (tipo !== "reajuste" || (m.valor_protocolado_centavos === valorComSinal(reaj.valor) && (!reaj.dataBase || m.data_base_mes === reaj.dataBase))));
+    const erro = await registro.gravar(() => api<{ id: number }>(rota, { method: "POST", body: leva }), entrou, leva, r => {
       aoSujar(null);
-      fim.seguir({ tela: "medicao", obra: contratoId, id: r.id }, `${nomeDaNova(numero, tipo)} registrada.`);
-    } catch (err) {
-      if (!fim.recusado(err, `A ${nomeDaNova(numero, tipo)} não foi registrada.`)) return;
-      setRecusa(mensagemDeErro(err)); setRegistrando(false);
-    }
+      return { tela: "medicao", obra: contratoId, id: r.id };
+    });
+    if (erro !== null) setRegistrando(false);
   }
 
   return (
     <div className="k-grade k-grade--principal nm-grade">
-      <form className="k-grade__principal k-pilha k-pilha--6 nm-col" noValidate aria-label="Lançamento manual" onSubmit={ev => { ev.preventDefault(); registrar(); }}>
-        {recusa && <div className="nm-o-alerta"><Aviso tom="ruim" papel="alert" titulo="O servidor recusou o registro">{recusa.replace(/\.?$/, ".")} Os dados preenchidos foram mantidos.</Aviso></div>}
-        <fieldset className="k-form__trava" disabled={registrando}>
+      <form ref={lugar} className="k-grade__principal k-pilha k-pilha--6 nm-col" noValidate aria-label="Lançamento manual" onSubmit={ev => { ev.preventDefault(); void registrar(); }}>
+        <RecusaNoAlto recusa={registro.recusa} mantidos="Os dados preenchidos foram mantidos." />
+        <Trava fechada={registrando}>
           <div className="k-form nm-o-planilha">
             <section className="k-cartao k-cartao--dividido" aria-labelledby="nm-t-manual">
               <div className="k-cartao__cabeca"><div className="k-cartao__titulos">
@@ -1455,7 +1489,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
               </div>
             </section>
           </div>
-        </fieldset>
+        </Trava>
         {nOk && <p className="k-texto nm-o-rodape nm-efeito"><IconeKit nome="info" className="k-icone--16 nm-efeito__icone" /> Cria a <b>{ord(numero)} medição{tp}</b> como prevista; as notas e o protocolo entram na página dela.</p>}
         <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
           <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoCancelar}>Cancelar</button>

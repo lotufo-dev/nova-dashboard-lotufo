@@ -626,13 +626,14 @@
    --rodape: A FILEIRA DE BOTÕES DO FIM, a única do kit: rodapé de formulário (.k-form__acoes), de janela (.k-janela__pe), de
    gaveta (.k-gaveta__pe) e de cartão de seção. À direita; abaixo de 640 px em coluna, na largura toda, com o principal (o
    último no código) em cima. .k-botao-lista__lado: o que fica à esquerda (um link, "Excluir rascunho", a nota); vem primeiro no
-   código e no celular desce para o fim. A zona do rodapé (recuo, fio) é da peça; a fileira é esta. */
+   código e no celular desce para o fim. A zona do rodapé (recuo, fio) é da peça; a fileira é esta. O botão dentro de uma .k-dica
+   (parado, com o porquê) ocupa a mesma largura dos outros. */
 .k-botao-lista { display: flex; flex-wrap: wrap; align-items: center; gap: var(--k-espaco-3); min-width: 0; }
 .k-botao-lista--fim, .k-botao-lista--rodape { justify-content: flex-end; }
 .k-botao-lista__lado { margin-right: auto; min-width: 0; }
 @media (max-width: 639px) {
   .k-botao-lista--rodape { flex-direction: column-reverse; align-items: stretch; }
-  .k-botao-lista--rodape > .k-botao { display: flex; width: 100%; }
+  .k-botao-lista--rodape > .k-botao, .k-botao-lista--rodape > .k-dica, .k-botao-lista--rodape > .k-dica > .k-botao { display: flex; width: 100%; }
   .k-botao-lista--rodape > .k-botao-lista__lado { margin-right: 0; text-align: center; }
 }
 
@@ -756,9 +757,10 @@
   .k-menu__fechar { display: inline-flex; position: absolute; top: var(--k-espaco-5); right: var(--k-espaco-3); }
 }
 
-/* a coluna da direita e o topo preso ao alto */
+/* a coluna da direita e o topo preso ao alto; o que a página traz para a vista (a âncora, o foco, a recusa) para abaixo dele */
 .k-casca__principal { min-width: 0; }
 .k-casca__topo { position: sticky; top: 0; z-index: var(--k-camada-topo); }
+html:has(.k-casca__topo) { scroll-padding-top: 96px; }
 .k-casca--com-faixa > .k-casca__principal { padding-bottom: var(--k-espaco-12); }
 
 /* ------------------------------------------------------------------ menu lateral
@@ -2571,7 +2573,9 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
    .k-anexo: o campo de arquivo do TailAdmin (File Input): "Escolher arquivo" à esquerda e o nome à direita, 44 px, canto 10.
      Use para um arquivo opcional e discreto (o .eml do envio). Recebe k-janela__anexo e k-janela__anexo-nome.
    Partes: __botao ("Escolher arquivo" / "Trocar arquivo"), __nome (o nome ou "Nenhum arquivo escolhido").
-   Variação: --botao: só o .k-botao da base por cima do input escondido ("Anexar", "Anexar PDF", "Escolher a imagem").
+   Variação: --botao: só o .k-botao da base por cima do input escondido ("Anexar", "Anexar PDF", "Escolher a imagem"), do
+     tamanho dele; o estado é o do .k-botao (aria-busy, aria-disabled), e o input leva aria-disabled, não disabled, para não
+     perder o foco.
    Estados: passar, foco (:focus-within), preenchido (arquivo escolhido: o nome escurece), erro (data-estado~="erro" nele ou
      no .k-campo), disabled no input. */
 .k-anexo { display: flex; align-items: center; width: 100%; min-width: 0; height: var(--k-controle-altura); border: 1px solid var(--ta-cinza-300); border-radius: var(--ta-raio-10);
@@ -2579,13 +2583,13 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 .k-anexo__botao { align-self: stretch; display: flex; align-items: center; gap: var(--k-espaco-2); flex: none; padding: 0 var(--k-espaco-4); border-right: 1px solid var(--ta-cinza-200);
   background: var(--ta-cinza-50); color: var(--ta-cinza-700); font-weight: 500; white-space: nowrap; transition: background-color var(--k-duracao-curta) var(--curva-mover); }
 .k-anexo__nome { flex: 1; min-width: 0; padding: 0 var(--k-espaco-4); color: var(--ta-cinza-500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k-anexo--botao { display: inline-flex; width: auto; height: auto; border: 0; border-radius: var(--ta-raio-10); background: transparent; box-shadow: none; overflow: visible; }
+.k-anexo--botao { display: inline-flex; justify-self: start; width: auto; height: auto; border: 0; border-radius: var(--ta-raio-10); background: transparent; box-shadow: none; overflow: visible; }
 .k-anexo:hover .k-anexo__botao, .k-anexo[data-estado~="passar"] .k-anexo__botao { background: var(--ta-cinza-100); color: var(--ta-cinza-800); }
 .k-anexo:focus-within, .k-anexo[data-estado~="foco"] { outline: none; border-color: var(--ta-marca-claro); box-shadow: var(--k-anel-foco); }
 .k-anexo[data-estado~="preenchido"] .k-anexo__nome { color: var(--ta-cinza-800); }
 .k-anexo[data-estado~="erro"], .k-campo[data-estado~="erro"] .k-anexo { border-color: var(--ta-vermelho-600); box-shadow: var(--k-anel-erro); }
 .k-anexo[data-estado~="erro"]:has(:focus-visible), .k-campo[data-estado~="erro"] .k-anexo:has(:focus-visible) { outline: 2px solid var(--ta-vermelho-600); outline-offset: 2px; }
-.k-anexo:has(:disabled) { background: var(--ta-cinza-50); border-color: var(--ta-cinza-200); box-shadow: none; cursor: not-allowed; }
+.k-anexo:not(.k-anexo--botao):has(:disabled) { background: var(--ta-cinza-50); border-color: var(--ta-cinza-200); box-shadow: none; cursor: not-allowed; }
 .k-anexo:has(:disabled) :is(.k-anexo__botao, .k-anexo__nome) { color: var(--ta-cinza-400); }
 .k-anexo--botao:focus-within, .k-anexo--botao[data-estado~="foco"] { border-color: transparent; box-shadow: none; outline: 2px solid var(--ta-marca); outline-offset: 2px; }
 
@@ -3146,7 +3150,8 @@ dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(-
    data-estado~="entrou": a entrada já animou (a pilha movida para uma janela não repete a animação).
    data-estado~="saindo": a saída (para quem anima e para a vitrine).
    .k-toast-pilha[popover]: com uma janela (<dialog>) aberta, a pilha vai para dentro dela e sobe para a camada de cima do
-     navegador (popover="manual"); aqui sai o que o navegador põe no popover (moldura, fundo, centro) e fica o canto. */
+     navegador (popover="manual"); aqui sai o que o navegador põe no popover (moldura, fundo, centro) e fica o canto. Onde
+     cobriria os botões da janela, a pilha sobe para cima deles (medido em mensagemFlutuante.tsx). */
 .k-toast-pilha { position: fixed; right: var(--k-espaco-6); bottom: var(--k-espaco-6); z-index: var(--k-camada-aviso); display: grid; gap: var(--k-espaco-3);
   width: min(var(--k-toast-largura), calc(100% - 32px)); }
 .k-toast-pilha[popover] { top: auto; left: auto; height: auto; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; overflow: visible; }

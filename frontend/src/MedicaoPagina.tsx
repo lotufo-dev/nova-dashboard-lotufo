@@ -35,7 +35,7 @@ import { type Origem, type Rota, useRota } from "./rota";
 import { Link } from "./Link";
 import { fmtCompetencia, fmtData, fmtDataPura, fmtHora, fmtMesExtenso } from "./tempo";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
-import { useMensagem } from "./mensagemFlutuante";
+import { useMensagem, useRetirarMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Aviso, Dica, Esqueleto, Falha, MaisAcoes, Selo } from "./pecasKit";
 import { Bloco, Botao, Nota, Pares } from "./medicaoKit";
@@ -111,7 +111,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     { contratoId: number; medicaoId: number; usuario: Usuario; origem: Origem | null }) {
   const podeEditar = usuario.perfil === "engenharia" || usuario.perfil === "admin";
   const admin = usuario.perfil === "admin";
-  const mostrar = useMensagem();
+  const mostrar = useMensagem(), retirar = useRetirarMensagem();
   const { secao } = useRota();
   const [cab, setCab] = useState<Cabecalho | null>(null);
   // #1079: a leitura do cabecalho que falhou (duas vezes): o caminho diz "a obra", sem o esqueleto eterno
@@ -324,13 +324,14 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // que falta nos outros. Devolve se a GRAVACAO foi aceita. A confirmacao vai na mensagem flutuante; a recusa, perto de
   // onde se agiu (na janela aberta, ou no alto).
   const lerTudo = () => { setAtos(n => n + 1); return [carregar(), protocolos.carregar(), envios.carregar()] as const; };
-  const tirarRecusa = () => mostrar({ titulo: "", chave: "recusa", sai: true });       // um ato deu certo: a de antes ja' nao vale
+  const tirarRecusa = () => retirar("recusa");       // um ato deu certo: a de antes ja' nao vale
   const recarregar = () => {
     tirarRecusa();
     // o ato ja' entrou: se a releitura cai, o aviso do alto diz que o passo na tela e' o de antes
     const g = geracao.current;
     const releu = (falhou: boolean) => { if (g === geracao.current) setNaoRecarregou(falhou); };
-    void lerTudo()[0].then(() => releu(false), () => releu(true));
+    const [pagina, ...resto] = lerTudo();
+    return Promise.all([pagina.then(() => releu(false), () => releu(true)), ...resto]);
   };
   /** A recusa do servidor, que quem agiu ja' mostra perto do botao. Pode ser porque outra pessoa agiu antes: a pagina passa a
    *  mostrar a medicao de agora. Se a releitura tira da tela o lugar da frase (o passo andou, a janela ou a caixa deixou de
@@ -357,21 +358,28 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       .then(() => { setTimeout(conferir); setTimeout(() => { conferir(); encerrar(); }, 1000); });
   };
   // o registro desta medicao desfeito pela mensagem do canto; o de outra nao mexe no que se preenche aqui
-  useAoDesfazerDeFora(id => { if (id !== null && idsDaPagina.includes(id)) { setDesfeitos(n => n + 1); recarregar(); } });
-  const agir: Agir = async (fn, mensagemFeito, opcoes) => {
+  useAoDesfazerDeFora(id => { if (id !== null && idsDaPagina.includes(id)) { setDesfeitos(n => n + 1); void recarregar(); } });
+  const agir: Agir = async (fn, mensagemFeito, { comemorar, depois } = {}) => {
     setErro(""); setNaoRecarregou(false); setSalvando(true);
     let gravou = false;
-    try {
-      const resposta = await fn();
+    const terminar = async (resposta: unknown, aberto = true) => {
       gravou = true;
       tirarRecusa();
-      setAtos(n => n + 1);
-      if (mensagemFeito) mostrar({ titulo: typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito, comemorar: opcoes?.comemorar });
-      await carregar();
-      await protocolos.carregar();
-      await envios.carregar();
+      setErro(""); setAtos(n => n + 1);
+      if (mensagemFeito) mostrar({ titulo: typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito, comemorar });
+      try {
+        await carregar();
+        await protocolos.carregar();
+        await envios.carregar();
+      } catch { setNaoRecarregou(true); }
+      await depois?.(aberto, resposta);
+    };
+    try {
+      const resposta = await fn({ feito: terminar, dizer: setErro });
+      if (!gravou) await terminar(resposta);
     } catch (e) {
-      if (gravou) setNaoRecarregou(true); else { setErro(mensagemDeErro(e)); aoRecusar(e); }
+      setErro(mensagemDeErro(e));
+      if (!gravou) aoRecusar(e);
     } finally { setSalvando(false); }
     return gravou;
   };
@@ -630,7 +638,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     }
     if (n === 5 && sit(5) === "feito") {
       return <EnvioFeito m={m} grupo={grupo} junta={!!par?.junta} contratoId={contratoId} protocolos={protocolos.dados?.protocolos ?? null}
-        podeEditar={podeEditar} comSiga={comSiga} atual={atual !== 0 ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar} />;
+        erroProtocolos={protocolos.erro} aoLerProtocolos={protocolos.carregar} podeEditar={podeEditar} comSiga={comSiga} atual={atual !== 0 ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar} />;
     }
     if (n === 6) {
       // #1090 (item 5): enquanto uma metade ainda espera o envio da nota, o Pagamento e' so' o da que ja' saiu
@@ -978,7 +986,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         {envioAberto ? (
           <EnvioNotaTa envios={envios.envios} erro={envios.erro} medicaoId={m.id} outras={envios.outros} podeEditar={podeEditar}
             versaoDocs={versaoNotas + versaoFrc} recarregarEnvios={envios.carregar} aoAnexarItem={() => setVersaoFrc(v => v + 1)}
-            aoMudar={aviso => { setErro(""); if (aviso) mostrar(typeof aviso === "string" ? { titulo: aviso } : aviso); recarregar(); }}
+            aoMudar={aviso => { setErro(""); if (aviso) mostrar(typeof aviso === "string" ? { titulo: aviso } : aviso); return recarregar(); }}
             pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => setVendo(4)} comSiga={comSiga}>
             {(email, anexos) => grade(email, anexos ?? resumo)}
           </EnvioNotaTa>

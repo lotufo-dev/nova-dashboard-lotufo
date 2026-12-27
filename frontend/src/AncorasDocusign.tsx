@@ -156,7 +156,7 @@ export default function AncorasDocusign() {
               <Botao id="anc-baixar" tom={lidas ? "cheio" : "contorno"} icone="baixar" ocupado={pdf.baixando} gerundio={chegando ? pdf.texto : "Montando o PDF…"}
                 disabled={semPacote || leitura.enviando} onClick={baixar}>Baixar PDF com âncoras</Botao>
             </div>
-            {leitura.enviando && <BarraDoEnvio progresso={leitura.progresso} arquivos={leitura.arquivos.length} depois="Lendo o pacote…" />}
+            <BarraDoEnvio envio={leitura} depois="Lendo o pacote…" />
             <Marcar texto="Mostrar âncoras" ajuda="Versão de conferência: o texto das âncoras sai em vermelho." marcado={mostrar} aoMudar={setMostrar} />
           </div>
           {lidas && (atuais.length === 0 ? <p className="k-texto-fraco anc-vazio">Nenhuma página.</p> : (

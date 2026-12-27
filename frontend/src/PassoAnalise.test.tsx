@@ -1,9 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Medicao } from "./Medicoes";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
+import { demorar } from "./arquivosTeste";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import PassoAnalise from "./PassoAnalise";
+import { JA_ENTROU, MS_PERGUNTA } from "./pedidoConferido";
 import type { DetalhePlanilha } from "./PlanilhaCarta";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(async (_caminho: string, _opts?: RequestInit): Promise<unknown> => ({ processos: [] })),
@@ -193,6 +196,7 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     expect(registrar.textContent).toBe("Registrando…");
     act(() => andar({ enviados: 6 * 1024, total: 10 * 1024 }));
     expect(registrar.textContent).toBe("Enviando… 60%");
+    await demorar();
     expect(within(revisao).getByRole("progressbar", { name: "Envio dos arquivos" }).textContent).toMatch(/^Enviando 2 arquivos, 10\sKB: 60%$/);
     act(() => andar({ enviados: 10 * 1024, total: 10 * 1024 }));
     expect(registrar.textContent).toBe("Conferindo…");
@@ -441,6 +445,18 @@ describe("Planilha na resposta do órgão (issue #954)", () => {
     expect(screen.queryByRole("dialog", { name: "Usar como versão" })).toBeNull();
   });
 
+  it("Usar como versão: enquanto grava, não dá para cancelar", async () => {
+    api.mockImplementation((caminho: string) => (caminho.endsWith("/usar") ? new Promise(() => {})
+      : Promise.resolve(caminho === "/api/medicoes/5/respostas-orgao" ? resposta([{ ...PL, id: 8, nome: "Outra.xlsx", versao: null }]) : { processos: [] })));
+    ver(ENVIADA);
+    fireEvent.click(await screen.findByRole("button", { name: "Usar como versão" }));
+    const janela = screen.getByRole("dialog", { name: "Usar como versão" });
+    fireEvent.change(within(janela).getByLabelText(/Total da medição nesta planilha/), { target: { value: "12.000,01" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Usar como versão" }));
+    expect((within(janela).getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
+  });
+
   it("a recusa do servidor (igual a uma versão) aparece no lugar do botão; quem só consulta não vê o botão", async () => {
     api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao" ? resposta([
       { ...PL, id: 7, nome: "Planilha revisada.xlsx", versao: null, recusa: "É a mesma planilha da versão 1" },
@@ -533,6 +549,7 @@ describe("Classificar a resposta com um clique (issue #957, P13)", () => {
     expect(await screen.findByText("Pediu documento")).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Classificar a resposta" })).toBeNull();
     expect(aoMudar).toHaveBeenCalled();
+    await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Trocar" }));
     expect(screen.getByRole("group", { name: "Classificar a resposta" })).toBeTruthy();
   });
@@ -551,6 +568,59 @@ describe("Classificar a resposta com um clique (issue #957, P13)", () => {
     await act(async () => { recusar(new ApiErro(0, "Sem conexão com o servidor.")); });
     expect(screen.getByRole("alert").textContent).toBe("Sem conexão com o servidor.");
     expect(within(grupo).getAllByRole("button").some(b => b.getAttribute("aria-busy") ?? b.getAttribute("aria-disabled"))).toBe(false);
+  });
+
+  const LISTA = "/api/medicoes/5/respostas-orgao";
+  const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+
+  // a lista de antes ainda na tela, com os botoes soltos: o segundo clique gravava outra escolha por cima
+  it("gravada a escolha, os botões só destravam com a lista relida", async () => {
+    let reler!: () => void;
+    responde(R);
+    apiForm.mockImplementation(async () => ({}));
+    ver(ENVIADA);
+    const grupo = await screen.findByRole("group", { name: "Classificar a resposta" });
+    api.mockImplementation((caminho: string) => (caminho === LISTA ? new Promise(ok => { reler = () => ok([{ ...R, classificacao: "aprovou" }]); }) : Promise.resolve({ processos: [] })));
+    await act(async () => { fireEvent.click(within(grupo).getByRole("button", { name: "Aprovou" })); });
+    fireEvent.click(within(grupo).getByRole("button", { name: "Pediu revisão" }));
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    expect(within(grupo).getByRole("button", { name: "Aprovou" }).getAttribute("aria-busy")).toBe("true");
+    await act(async () => reler());
+    expect(screen.queryByRole("group", { name: "Classificar a resposta" })).toBeNull();
+    expect(screen.getByText("Aprovou")).toBeTruthy();
+  });
+
+  it.each([
+    ["recusou", new ApiErro(409, "A medição foi cancelada"), "Não foi possível classificar a resposta do órgão", "RES: medição. A medição foi cancelada."],
+    ["não respondeu", QUEDA, "Confira se a classificação da resposta do órgão foi salva", "RES: medição. A resposta do servidor não chegou."],
+  ])("quem saiu da página enquanto a escolha se gravava lê na mensagem quando o servidor %s", async (_caso, erro, titulo, texto) => {
+    responde(R);
+    let recusar!: (e: Error) => void;
+    apiForm.mockImplementation(() => new Promise((_ok, r) => { recusar = r; }));
+    const { rerender } = render(<ProvedorMensagens><PassoAnalise m={ENVIADA} planilha={PLANILHA} podeEditar aoMudar={() => {}} /></ProvedorMensagens>);
+    fireEvent.click(await screen.findByRole("button", { name: "Aprovou" }));
+    rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+    await act(async () => recusar(erro));
+    const alerta = await screen.findByRole("alert");
+    expect([".k-toast__titulo", ".k-toast__texto"].map(c => alerta.querySelector(c)!.textContent)).toEqual([titulo, texto]);
+  });
+
+  // cancelar fechava a janela, e a resposta era classificada assim mesmo
+  it("Outros: enquanto grava, não dá para cancelar nem mudar o que foi; quem sai da página lê a recusa", async () => {
+    responde(R);
+    let recusar!: (e: Error) => void;
+    apiForm.mockImplementation(() => new Promise((_ok, erro) => { recusar = erro; }));
+    const { rerender } = render(<ProvedorMensagens><PassoAnalise m={ENVIADA} planilha={PLANILHA} podeEditar aoMudar={() => {}} /></ProvedorMensagens>);
+    fireEvent.click(await screen.findByRole("button", { name: "Outros" }));
+    const janela = within(screen.getByRole("dialog", { name: "Outros" }));
+    fireEvent.change(janela.getByRole("textbox", { name: "O que o órgão disse" }), { target: { value: "Pediu reunião na obra." } });
+    fireEvent.click(janela.getByRole("button", { name: "Salvar" }));
+    expect((janela.getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(janela.queryByRole("button", { name: "Fechar" })).toBeNull();
+    expect(janela.getByRole("textbox").matches(":disabled")).toBe(true);
+    rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+    await act(async () => recusar(new ApiErro(409, "A medição foi cancelada")));
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível registrar a classificação da respostaA medição foi cancelada.");
   });
 
   it("Outros abre a janela; sem texto nem arquivo não grava; com texto grava", async () => {
@@ -582,6 +652,7 @@ describe("Classificar a resposta com um clique (issue #957, P13)", () => {
     expect(salvar.textContent).toBe("Salvando…");
     act(() => andar({ enviados: 5 * 1024, total: 10 * 1024 }));
     expect(salvar.textContent).toBe("Enviando… 50%");
+    await demorar();
     expect(within(janela).getByRole("progressbar", { name: "Envio dos arquivos" })).toBeTruthy();
     await act(async () => { recusar(new ApiErro(422, "O PDF não abre")); });
     expect(within(janela).getByRole("alert").textContent).toBe("O PDF não abre");
@@ -603,6 +674,122 @@ describe("Classificar a resposta com um clique (issue #957, P13)", () => {
     responde(R);
     ver(M, PLANILHA, { atual: "Espelhos", aoIrAtual: vi.fn() });
     expect(await screen.findByRole("group", { name: "Classificar a resposta" })).toBeTruthy();
+  });
+});
+
+// o servidor gravava, a resposta se perdia, e o passo dizia "Sem conexão com o servidor" ou mandava conferir na lista de antes
+describe("a resposta que se perde", () => {
+  const QUEDA = new ApiErro(0, "Sem conexão com o servidor."), LISTA = "/api/medicoes/5/respostas-orgao";
+  const PDF = "315d429b7714cedb6ad04ac31240145257692630457f3c88253c5beceac76027", XLSX = "fcab7fcc2b4cffd9bb45003bfc2e468a04ef6f77ca8200a7341f027631584d25";
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+  afterEach(() => { vi.useRealTimers(); cleanup(); api.mockReset(); api.mockImplementation(async () => ({ processos: [] })); apiForm.mockReset(); });
+
+  /** Grava o que recebe; so' a primeira resposta se perde, e o servidor fica `fora` depois dela. */
+  function servidor() {
+    const s = { fora: false, pedidos: 0, numero: null as string | null, planilhas: [...PLANILHA.planilhas] as object[],
+      resposta: { id: 4, medicao_id: 5, remetente: "fiscal@orgao-a.exemplo.com.br", remetente_nome: null, recebida_em: "2026-11-10T14:00:00Z", assunto: "RES: medição",
+        trecho: "Segue.", anexos: ["Outra.xlsx"], envio_tipo: "planilha", classificacao: null, arquivos: [] as object[],
+        planilhas: [{ id: 8, nome: "Outra.xlsx", tamanho: 2, versao: null as number | null, valor_lido_centavos: null, motivo: null, recusa: null, baixada: true }] } as Record<string, unknown> };
+    const responder = (r: unknown) => { s.pedidos += 1; if (s.pedidos === 1) { s.fora = true; throw QUEDA; } return r; };
+    const nova = (fd: { motivo: string | null; inicio: string; fim: string; valor: string; sha256: string | null }) => {
+      const versao = s.planilhas.length + 1;
+      s.planilhas.push({ id: versao, versao, periodo_inicio: fd.inicio, periodo_fim: fd.fim, motivo: fd.motivo, valor_pedido_centavos: Number(fd.valor.replace(/\D/g, "")),
+        sha256: fd.sha256, sha256_planilha: XLSX });
+      return versao;
+    };
+    api.mockImplementation(async (url: string, op?: RequestInit) => {
+      if (s.fora) throw QUEDA;
+      const corpo = op?.body ? JSON.parse(String(op.body)) : null;
+      if (url.endsWith("/usar")) {
+        const versao = nova({ motivo: null, inicio: "2026-07-01", fim: "2026-07-31", valor: corpo.valor, sha256: null });
+        s.resposta = { ...s.resposta, planilhas: [{ ...(s.resposta.planilhas as object[])[0], versao }] };
+        return responder({ versao });
+      }
+      if (url.endsWith("/numero-siga")) { s.numero = corpo.numero; return responder({}); }
+      if (url === LISTA) return [s.resposta];
+      return url === "/api/medicoes/5" ? { ...PLANILHA, planilhas: s.planilhas, planilha_siga: { data: null, numero: s.numero } } : { processos: [] };
+    });
+    apiForm.mockImplementation(async (url, fd, aoProgresso) => {
+      aoProgresso?.({ enviados: 9, total: 9 });
+      const texto = (k: string) => String(fd.get(k) ?? "");
+      if (url.endsWith("/planilhas")) return responder({ versao: nova({ motivo: texto("motivo"), inicio: texto("periodo_inicio"), fim: texto("periodo_fim"), valor: texto("valor"), sha256: PDF }) });
+      const f = fd.get("arquivo") as File | null;
+      s.resposta = { ...s.resposta, classificacao: texto("classificacao"), classificacao_texto: texto("texto") || null,
+        arquivos: [...s.resposta.arquivos as object[], ...(f ? [{ id: 30 + s.pedidos, nome: f.name, tamanho: f.size }] : [])] };
+      return responder({});
+    });
+    return s;
+  }
+  const naJanela = (nome: string) => within(screen.getByRole("dialog", { name: nome }));
+  const escolher = (dentro: HTMLElement, i: number, f: File) => fireEvent.change(dentro.querySelectorAll<HTMLInputElement>("input[type=file]")[i], { target: { files: [f] } });
+  async function preencherRevisao() {
+    fireEvent.click(screen.getByRole("button", { name: "Registrar solicitação de revisão" }));
+    const caixa = screen.getByRole("region", { name: "Solicitação de revisão" });
+    fireEvent.change(within(caixa).getByLabelText(/Motivo/), { target: { value: "Fiscal pediu a retirada do item 3.2" } });
+    escolher(caixa, 0, new File(["%PDF"], "oficio.pdf", { type: "application/pdf" }));
+    escolher(caixa, 0, new File(["PK"], "planilha-rev01.pdf"));       // a .xlsx e' lida na hora, e a leitura e' de outro teste
+  }
+  async function preencherOutros() {
+    fireEvent.click(await screen.findByRole("button", { name: "Outros" }));
+    fireEvent.change(naJanela("Outros").getByRole("textbox", { name: "O que o órgão disse" }), { target: { value: "Pediu reunião na obra." } });
+    escolher(screen.getByRole("dialog", { name: "Outros" }), 0, new File(["%PDF"], "ata.pdf", { type: "application/pdf" }));
+  }
+  const clicar = (nome: string) => act(async () => { fireEvent.click(screen.getAllByRole("button", { name: nome }).at(-1)!); });
+  const segundo = () => act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+  const alerta = () => screen.queryByRole("alert")?.textContent ?? "";
+  const passo = (planilha: DetalhePlanilha, aoRevisar?: () => void) =>
+    <ProvedorMensagens><PassoAnalise m={ENVIADA} planilha={planilha} podeEditar aoMudar={() => {}} aoRevisar={aoRevisar} /></ProvedorMensagens>;
+
+  type Caso = [string, { preencher: () => Promise<void>; botao: string; naoSabe: string; feito: string; planilha?: DetalhePlanilha }];
+  it.each<Caso>([
+    ["a revisão", { preencher: preencherRevisao, botao: "Registrar revisão", naoSabe: SEM_RESPOSTA_DO_ENVIO, feito: "Versão 2 registrada." }],
+    ["a classificação", { preencher: async () => { await screen.findByRole("button", { name: "Aprovou" }); }, botao: "Aprovou",
+      naoSabe: "Não foi possível confirmar se a classificação da resposta do órgão foi salva. Sem conexão com o servidor.", feito: "Resposta classificada: Aprovou." }],
+    ["Outros, com documento", { preencher: preencherOutros, botao: "Salvar", naoSabe: SEM_RESPOSTA_DO_ENVIO, feito: "Resposta classificada: Outros." }],
+    ["Usar como versão", { botao: "Usar como versão", naoSabe: "Não foi possível confirmar se a planilha foi registrada como versão. Sem conexão com o servidor.", feito: "Versão 2 registrada.",
+      preencher: async () => {
+        fireEvent.click(await screen.findByRole("button", { name: "Usar como versão" }));
+        fireEvent.change(naJanela("Usar como versão").getByLabelText(/Total da medição nesta planilha/), { target: { value: "12.000,01" } });
+      } }],
+    ["o processo do SIGA", { botao: "Salvar", planilha: SEM_NUMERO, naoSabe: "Não foi possível confirmar se o processo foi salvo. Sem conexão com o servidor.", feito: "Processo salvo.",
+      preencher: async () => { fireEvent.change(await screen.findByLabelText("Processo ou link do SIGA"), { target: { value: "ORGAO-PRO-2026/00077" } }); } }],
+  ])("%s: sem servidor, diz que não sabe; com ele de volta, termina como sempre, sem gravar de novo", async (_nome, { preencher, botao, naoSabe, feito, planilha = PLANILHA }) => {
+    const s = servidor();
+    render(passo(planilha));
+    await preencher();
+    await clicar(botao);
+    expect([alerta() || document.querySelector(".k-campo__mensagem")?.textContent, s.pedidos]).toEqual([naoSabe, 1]);
+    s.fora = false;
+    await segundo();
+    expect(await screen.findByText(feito)).toBeTruthy();
+    expect([alerta(), screen.queryByRole("dialog"), screen.queryByRole("region", { name: "Solicitação de revisão" }), s.pedidos]).toEqual(["", null, null, 1]);
+  });
+
+  it("corrigir o valor da revisão e registrar de novo leva o valor corrigido", async () => {
+    const s = servidor(), aoRevisar = vi.fn();
+    render(passo(PLANILHA, aoRevisar));
+    await preencherRevisao();
+    await clicar("Registrar revisão");
+    s.fora = false;
+    fireEvent.change(screen.getByLabelText(/Valor solicitado/), { target: { value: "13.000,00" } });
+    await clicar("Registrar revisão");
+    await waitFor(() => expect(aoRevisar).toHaveBeenCalled());
+    expect(s.planilhas.slice(1).map(v => (v as { valor_pedido_centavos: number }).valor_pedido_centavos)).toEqual([1234567, 1300000]);
+  });
+
+  it("“Outros” com o texto corrigido, sem resposta outra vez: só o texto que entrou vale como salvo", async () => {
+    const s = servidor();
+    render(passo(PLANILHA));
+    await preencherOutros();
+    await clicar("Salvar");
+    s.fora = false;
+    fireEvent.change(naJanela("Outros").getByRole("textbox"), { target: { value: "Pediu reunião no escritório." } });
+    apiForm.mockImplementation(async () => { throw QUEDA; });
+    await clicar("Salvar");
+    expect(alerta()).toBe("Sem conexão com o servidor.");
+    expect(screen.queryByText("Resposta classificada: Outros.")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10 * MS_PERGUNTA); });
+    expect(alerta()).toBe(JA_ENTROU);
   });
 });
 

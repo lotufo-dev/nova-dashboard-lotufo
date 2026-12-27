@@ -33,6 +33,12 @@ describe("acabamento por tela (#1012)", () => {
     expect(ler("ta-casca.css")).toMatch(/\.ta :where\(h1[^{]*\{[^}]*text-wrap:\s*balance/);
   });
 
+  it("o que a página traz para a vista para abaixo da barra presa no alto", () => {
+    // com 16 px, a recusa trazida para a vista parava atrás dela (77 px no computador)
+    const folga = kit.match(/html:has\(\.k-casca__topo\) \{ scroll-padding-top: (\d+)px; \}/)?.[1];
+    expect(Number(folga)).toBeGreaterThan(77);
+  });
+
   it("a letra de apoio não fica abaixo de 4,5:1 no fundo da linha vermelha", () => {
     // o cinza-500 do apoio passa no branco e não passa no vermelho-50 da linha --ruim; lá ele sobe a cinza-700
     expect(contraste(cor("--ta-cinza-500"), "#ffffff")).toBeGreaterThanOrEqual(4.5);

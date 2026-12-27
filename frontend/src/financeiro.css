@@ -24,7 +24,6 @@
   .k-tabela > tbody > .fin-obra > :first-child { padding-left: var(--k-espaco-5); }
   .k-tabela > tbody > .fin-med > :first-child { padding-left: var(--k-espaco-8); }
 }
-.fin-mes-corpo { scroll-margin-top: 96px; }
 
 /* Lista de links dentro do aviso (as medicoes citadas nos avisos de divergencia) */
 .fin-aviso__lista { display: flex; flex-wrap: wrap; gap: 2px var(--k-espaco-5); margin: var(--k-espaco-1) 0 0; padding: 0; list-style: none; }

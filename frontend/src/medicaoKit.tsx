@@ -35,19 +35,27 @@ export function useConfirmacao(texto: string, anuncio = texto, ms = MS_CONFIRMAC
 
 /** O botao do kit: `tom` (cheio no ato principal do passo; contorno no par dele), `pequeno` (36 px, dentro de peca),
  *  `igual` (a mesma largura do irmao: o por fora e o pelo sistema lado a lado), `icone` antes do texto, `ocupado`
- *  (girador, aria-busy e o clique preso enquanto grava; com `gerundio`, o texto vira ele: "Enviando…") e `confirmacao`
- *  (#1006, de useConfirmacao: o texto vira o feito com o visto e a regiao viva ao lado o anuncia). */
+ *  (girador, aria-busy e o clique preso enquanto grava; com `gerundio`, o texto vira ele: "Enviando…"; guarda a largura do
+ *  clique, para o vizinho nao andar) e `confirmacao` (#1006, de useConfirmacao: o texto vira o feito com o visto e a regiao
+ *  viva ao lado o anuncia). O segundo clique de um clique duplo nao age: o primeiro ja' agiu, e ele cairia de novo no mesmo
+ *  ato ou no botao que tomou o lugar. */
 export function Botao({ tom = "contorno", pequeno, igual, icone, ocupado, gerundio, confirmacao, className, children, onClick, ...resto }: {
   tom?: TomBotao; pequeno?: boolean; igual?: boolean; icone?: NomeIconeKit; ocupado?: boolean; gerundio?: string;
   confirmacao?: Confirmacao; children: ReactNode;
 } & ButtonHTMLAttributes<HTMLButtonElement>) {
   const confirmado = !ocupado && !!confirmacao?.ativa;
+  const [largura, setLargura] = useState<string>();
   const botao = (
     <button type="button" {...resto}
       className={cx("k-botao", `k-botao--${tom}`, pequeno && "k-botao--pequeno", igual && "medicao-botao--igual", className)}
+      style={ocupado ? { ...resto.style, minWidth: largura } : resto.style}
       data-estado={confirmado ? "confirmado" : undefined}
       aria-busy={ocupado || undefined} aria-disabled={ocupado || resto["aria-disabled"] || undefined}
-      onClick={ev => { if (ocupado || resto["aria-disabled"] === true || resto["aria-disabled"] === "true") { ev.preventDefault(); return; } onClick?.(ev); }}>
+      onClick={ev => {
+        if (ocupado || ev.detail > 1 || resto["aria-disabled"] === true || resto["aria-disabled"] === "true") { ev.preventDefault(); return; }
+        setLargura(getComputedStyle(ev.currentTarget).width);
+        onClick?.(ev);
+      }}>
       {ocupado ? <><Girador />{gerundio ?? children}</>
         : confirmado ? <><IconeKit nome="visto" className="k-botao__visto" /><span className="k-botao__feito">{confirmacao!.texto}</span></>
         : <>{icone && <IconeKit nome={icone} />}{children}</>}
@@ -161,11 +169,11 @@ export function Arquivo({ tipo = "pdf", nome, detalhe, acoes, estado }: {
   );
 }
 
-/** O X que tira um arquivo anexado. */
+/** O X que tira um arquivo anexado. O segundo clique de um clique duplo nao age: o X do arquivo seguinte ja' subiu para o lugar. */
 export function Tirar({ rotulo, aoTirar, desligado }: { rotulo: string; aoTirar: () => void; desligado?: boolean }) {
   return (
     <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={rotulo}
-      aria-disabled={desligado || undefined} onClick={() => { if (!desligado) aoTirar(); }}>
+      aria-disabled={desligado || undefined} onClick={ev => { if (!desligado && ev.detail <= 1) aoTirar(); }}>
       <IconeKit nome="x" />
     </button>
   );
@@ -322,16 +330,6 @@ export function TotalVivo({ pedido, aprovado, diferenca, negativa, rotuloPedido 
 
 /** O traco do valor que falta. */
 export const Traco = () => <span className="k-vazio-valor">—</span>;
-
-/** A confirmacao no alto do passo depois de um ato (o Success Alert do kit, numa linha). */
-export function Confirmacao({ children }: { children: ReactNode }) {
-  return (
-    <div className="k-aviso k-aviso--bom k-aviso--linha" role="status">
-      <IconeKit nome="feito" className="k-aviso__icone" />
-      <p className="k-aviso__texto">{children}</p>
-    </div>
-  );
-}
 
 /** A recusa do servidor dentro do formulario, perto do botao, sem perder o digitado. */
 export function Recusa({ children }: { children: ReactNode }) {

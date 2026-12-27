@@ -1,46 +1,41 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiErro } from "./api";
-import { BarraDoEnvio, SEM_RESPOSTA_DO_ENVIO, useEnvioDeArquivo } from "./arquivosKit";
+import { useEffect, useRef, useState } from "react";
+import { api } from "./api";
+import { BarraDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import type { Pleito } from "./FluxoOficio";
 import { IconeKit } from "./iconesKit";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { Botao } from "./medicaoKit";
 import type { Mensagem } from "./mensagemFlutuante";
-import { Aviso, Campo, Escolha, Janela, Soltar } from "./pecasKit";
+import type { PleitoObra } from "./ObraPrazos";
+import { Aviso, Campo, Escolha, Janela, Soltar, Trava } from "./pecasKit";
+import { mesmoArquivo, mesmoTexto } from "./pedidoConferido";
 import { diaLocal, fmtDataPura } from "./tempo";
 
 export const ROTULO_MEIO: Record<string, string> = { email: "e-mail", protocolo: "protocolo no órgão", siga_sei: "SIGA/SEI" };
 
+/** O fim de cada janela: a mensagem do que ficou registrado. `naTela`: a janela ainda esta' aberta. */
+export type AoGravar = (feito: Mensagem, naTela: boolean) => void;
 /** As frases do botao: "Enviando…" sem arquivo nenhum faria pensar em e-mail, e das janelas de registro nenhum sai. */
 export const REGISTRANDO = { antes: "Registrando…", depois: "Registrando…" };
-/** A conexao que cai com tudo entregue: o registro pode ter entrado, e repetir o faria duas vezes. A frase do kit fala do
- *  arquivo; sem arquivo, fala do registro. `onde`: a lista que diz se ele entrou. */
-export const semResposta = (e: unknown) => e instanceof ApiErro && e.message === SEM_RESPOSTA_DO_ENVIO;
-export const motivoDaRecusa = (erro: string, arquivo: File | null, onde = "Pedidos e cartas") => (erro === SEM_RESPOSTA_DO_ENVIO && !arquivo
-  ? `A resposta do servidor não chegou. Confira em ${onde} se o registro entrou antes de repetir.` : erro);
 
-/** O fim do corpo da janela, junto dos botoes: a barra do arquivo que sobe (`children`) e a recusa. O corpo rola e quem
- *  clicou pode estar no alto dele: o que aparece aqui vem a' vista. */
-export function FimDaJanela({ motivo, children }: { motivo: string; children?: ReactNode }) {
+/** A recusa no fim do corpo da janela, junto dos botoes. O corpo rola e quem clicou pode estar no alto dele: ela vem a' vista. */
+export function FimDaJanela({ motivo }: { motivo: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  const comBarra = !!children;
-  useEffect(() => { if (comBarra || motivo) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [comBarra, motivo]);
-  if (!comBarra && !motivo) return null;
-  return <div ref={ref}>{children}{motivo && <Aviso tom="ruim" linha papel="alert">{motivo}</Aviso>}</div>;
+  useEffect(() => { if (motivo) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [motivo]);
+  return motivo ? <div ref={ref}><Aviso tom="ruim" linha papel="alert">{motivo}</Aviso></div> : null;
 }
 
 /** Registrar envio externo do oficio (decisao 7, docs/adr/0027), nos Pedidos e cartas e no Reajuste: a carta que saiu por
- *  fora do sistema. Nenhum e-mail sai. `aoReler`: a resposta se perdeu no caminho, e so' a lista de tras diz se o registro
- *  entrou. */
-export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
-  p: Pleito; hoje: string; aoFechar: () => void; aoGravar: (feito: Mensagem) => void; aoReler?: () => void;
+ *  fora do sistema. Nenhum e-mail sai. */
+export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar }: {
+  p: Pleito; hoje: string; aoFechar: () => void; aoGravar: AoGravar;
 }) {
   const [dia, setDia] = useState(hoje);
   const [meio, setMeio] = useState<string | null>(null);
   const [protocolo, setProtocolo] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [justificativa, setJustificativa] = useState("");
-  const envio = useEnvioDeArquivo(REGISTRANDO);
+  const envio = useEnvioDeArquivo({ ...REGISTRANDO, oQue: `o envio externo do ofício${p.numero_oficio ? ` ${p.numero_oficio}` : ""}` });
   // a carta protocolada antes de existir na dashboard (issue #1082): a data real entra, com a justificativa
   const criado = p.criado_em ? diaLocal(p.criado_em) : null;
   const antes = !!dia && !!criado && dia < criado;
@@ -53,19 +48,26 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
     if (protocolo.trim()) f.append("protocolo", protocolo.trim());
     if (antes) f.append("justificativa", justificativa.trim());
     if (arquivo) f.append("arquivo", arquivo);
-    try { await envio.enviar(`/api/pleitos/${p.id}/envio-externo`, f); } catch (e) { if (semResposta(e)) aoReler?.(); return; }
-    aoGravar({ titulo: "Envio externo registrado.",
-      texto: `${p.numero_oficio ?? "Ofício sem número"}, em ${fmtDataPura(dia)} (${ROTULO_MEIO[meio as string]}). Nenhum e-mail saiu do sistema.` });
+    const entrou = async () => {
+      const x = await api<PleitoObra>(`/api/pleitos/${p.id}`);
+      return x.situacao === "enviado" && x.enviado_em?.slice(0, 10) === dia && x.envio_externo_meio === meio
+        && mesmoTexto(protocolo, x.envio_externo_protocolo) && mesmoTexto(antes ? justificativa : "", x.envio_justificativa)
+        && await mesmoArquivo(arquivo, { sha256: x.envio_externo_sha256 ?? null }) ? x : null;
+    };
+    await envio.enviar(`/api/pleitos/${p.id}/envio-externo`, f, entrou, { formulario: true, feito: (_x, naTela) => aoGravar({
+      titulo: "Envio externo registrado.",
+      texto: `${p.numero_oficio ?? "Ofício sem número"}, em ${fmtDataPura(dia)} (${ROTULO_MEIO[meio as string]}). Nenhum e-mail saiu do sistema.` }, naTela),
+    }).catch(() => {});       // o motivo esta' em envio.erro
   }
   return (
-    <Janela titulo="Registrar envio externo" largura="media" formulario aoFechar={() => { if (!envio.enviando) aoFechar(); }}
+    <Janela titulo="Registrar envio externo" largura="media" formulario presa={envio.enviando} aoFechar={aoFechar}
       texto={`${p.rotulo}${p.numero_oficio ? ` · ${p.numero_oficio}` : ""}: a carta já foi enviada por fora do sistema. O pedido passa a enviado e nenhum e-mail sai.`}
       pe={<>
         <Botao onClick={aoFechar} disabled={envio.enviando}>Cancelar</Botao>
         <Botao tom="cheio" ocupado={envio.enviando} gerundio={envio.texto} disabled={!pronto} onClick={() => void gravar()}>Registrar envio</Botao>
       </>}>
       <div className="k-pilha k-pilha--4">
-        <fieldset className="k-form__trava" disabled={envio.enviando}>
+        <Trava fechada={envio.enviando}>
           <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : undefined}>
             <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
           </Campo>
@@ -88,10 +90,9 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar, aoReler }: {
               <span className="k-anexo-arquivo__acoes"><button type="button" className="k-link" onClick={() => setArquivo(null)}>Remover</button></span>
             </div>
           ) : <Soltar rotulo="PDF da carta enviada (opcional)" variante="linha" texto="Solte aqui o PDF enviado ou clique para escolher (opcional)" aoEscolher={l => setArquivo(l[0] ?? null)} />}
-        </fieldset>
-        <FimDaJanela motivo={motivoDaRecusa(envio.erro, arquivo, p.tipo === "reajuste" ? "Reajuste" : undefined)}>
-          {envio.enviando && arquivo && <BarraDoEnvio progresso={envio.progresso} arquivos={1} depois="Arquivo enviado. Registrando…" />}
-        </FimDaJanela>
+        </Trava>
+        <BarraDoEnvio envio={envio} depois="Arquivo enviado. Registrando…" />
+        <FimDaJanela motivo={envio.erro} />
       </div>
     </Janela>
   );

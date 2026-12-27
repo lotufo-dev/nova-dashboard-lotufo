@@ -84,7 +84,7 @@ describe("Página da medição: conferência da revisão pendente (passo real)",
   // o Desfazer clicado na mensagem do canto, com o passo que o ofereceu ja' fora da tela
   const desfazerDeFora = (medicaoId: number | null) => act(() => desfazerRegistro({ medicaoId, oQue: "o registro do envio",
     onde: "Obra de Exemplo, 3ª medição", ate: Date.now() + 55_000, pedir: async () => ({}), jaDesfeito: async () => true,
-    feito: { titulo: "Registro do envio desfeito." }, mostrar: () => {}, aoDesfazer: () => false, aoFalhar: () => false }));
+    feito: { titulo: "Registro do envio desfeito." }, mostrar: () => {}, retirar: () => {}, aoDesfazer: () => false, aoFalhar: () => false }));
   const oficioDigitado = async () => {
     const campo = within(await screen.findByRole("region", { name: "Registrar envio externo" })).getByLabelText(/Nº do ofício/);
     fireEvent.change(campo, { target: { value: "CT-088-EX-2026" } });

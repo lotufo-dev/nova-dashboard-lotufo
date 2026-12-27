@@ -271,7 +271,7 @@ function Documentos({ contratoId, podeEditar, versao, aoMudar, secao, ir }: Pick
     );
   }
   return (
-    <section className={`k-cartao ob-ancora${secao === "documentos" ? " ob-realce" : ""}`} id="documentos" aria-labelledby="ob-t-doc">
+    <section className={`k-cartao${secao === "documentos" ? " ob-realce" : ""}`} id="documentos" aria-labelledby="ob-t-doc">
       <CabecaCartao id="ob-t-doc" titulo="Documentos para protocolar" />
       <div className="k-pilha k-pilha--4">
         <FilaPorSalvar n={naFila} aoReabrir={() => anexar.current?.escolher()} />

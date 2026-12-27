@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
+import { demorar } from "./arquivosTeste";
 import type { Usuario } from "./Login";
 import MedicaoNova from "./MedicaoNova";
 import { ProvedorMensagens } from "./mensagemFlutuante";
+import { JA_ENTROU, MS_PERGUNTA } from "./pedidoConferido";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
@@ -284,6 +286,87 @@ describe("Nova medição no kit (#925)", () => {
     expect(screen.getByText("planilha.pdf")).toBeTruthy();
     expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("1.300.000,00");
     expect(screen.getByRole("button", { name: "Registrar e abrir a medição" })).toBeTruthy();
+  });
+
+  // o servidor registrava, a resposta se perdia, e a página dizia "O servidor recusou o registro"
+  describe("a resposta que se perde", () => {
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+    const SHA_PLANILHA = "4b6de8dd89ed4e0c0f4cc4d1cb3cd7c5f6ffd1a1b61fd6b1f0f2fe57ca1ecd06";
+    const V1 = { versao: 1, periodo_inicio: "2026-11-01", periodo_fim: "2026-11-30", valor_pedido_centavos: 130000000, sha256: null, sha256_planilha: SHA_PLANILHA };
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); vi.spyOn(crypto.subtle, "digest").mockImplementation(async () => Uint8Array.from(SHA_PLANILHA.match(/../g)!, x => parseInt(x, 16)).buffer); });
+    afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+    /** `registradas`: as medicoes da obra; `fora`: nem a leitura responde. */
+    function servidor() {
+      const s = { fora: false, registradas: [] as { id: number; valor: number }[] };
+      responder();
+      const normal = api.getMockImplementation()!;
+      api.mockImplementation(async (url: string, op?: RequestInit) => {
+        if (s.fora) throw QUEDA;
+        if (url === "/api/contratos/7/medicoes") return s.registradas.map(m => ({ id: m.id, numero: 13, tipo: "execucao", competencia: "2026-11" }));
+        const id = /^\/api\/medicoes\/(\d+)$/.exec(url);
+        return id ? { planilhas: [{ ...V1, valor_pedido_centavos: s.registradas.find(m => m.id === Number(id[1]))!.valor }] } : normal(url, op);
+      });
+      return s;
+    }
+    const pagina = () => <ProvedorMensagens><MedicaoNova contratoId={7} usuario={usuario} origem={null} busca={{ porta: "protocolar" }} /></ProvedorMensagens>;
+    const alerta = () => texto(screen.queryByRole("alert"));
+    const segundo = () => act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+
+    it("com a medição registrada, a página dela abre; sem servidor, a tela diz que não sabe, e a abre quando ele volta", async () => {
+      for (const fora of [false, true]) {
+        const s = servidor();
+        apiForm.mockReset().mockImplementation(async () => { s.registradas = [{ id: 99, valor: 130000000 }]; s.fora = fora; throw QUEDA; });
+        window.history.replaceState(null, "", "/obras/7/medicoes/nova");
+        render(pagina());
+        await formularioPronto();
+        preencher();
+        await registrar();
+        if (fora) {
+          expect(alerta()).toBe("Não foi possível confirmar se a 13ª medição foi registradaSem conexão com o servidor. Os dados preenchidos e os arquivos foram mantidos.");
+          s.fora = false;
+          await segundo();
+        }
+        await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes/99"));
+        expect(apiForm).toHaveBeenCalledTimes(1);
+        cleanup();
+      }
+    });
+
+    it("a que existe com outro valor não é esta; corrigir e registrar de novo diz o que ficou no servidor", async () => {
+      const s = servidor();
+      apiForm.mockReset().mockImplementation(async () => {
+        if (s.registradas.length) throw new ApiErro(422, "13ª Medição já existe neste contrato");
+        s.registradas = [{ id: 99, valor: 130000000 }]; s.fora = true; throw QUEDA;
+      });
+      render(pagina());
+      await formularioPronto();
+      preencher();
+      await registrar();
+      s.fora = false;
+      fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: "1.200.000,00" } });
+      await registrar();
+      await waitFor(() => expect(alerta()).toBe(`O servidor recusou o registro13ª Medição já existe neste contrato. ${JA_ENTROU} Os dados preenchidos e os arquivos foram mantidos.`));
+      expect(window.location.pathname).toBe("/obras/7/medicoes/nova");
+    });
+
+    it("quem já saiu da página não é levado dela: lê que ficou registrada", async () => {
+      const s = servidor();
+      let cair!: () => void;
+      apiForm.mockReset().mockImplementation(() => new Promise((_ok, erro) => { cair = () => { s.registradas = [{ id: 99, valor: 130000000 }]; s.fora = true; erro(QUEDA); }; }));
+      const { rerender } = render(pagina());
+      await formularioPronto();
+      preencher();
+      await registrar();
+      rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+      await act(async () => cair());
+      const mensagem = () => [".k-toast__titulo", ".k-toast__texto"].map(c => document.querySelector(c)?.textContent);
+      expect(mensagem()).toEqual(["Confira se a 13ª medição foi registrada", "045/2025 · Escola Alfa. A resposta do servidor não chegou."]);
+      s.fora = false;
+      await segundo();
+      expect(mensagem()).toEqual(["13ª medição registrada.", "045/2025 · Escola Alfa."]);
+      expect(window.location.pathname).toBe("/obras/7/medicoes/nova");
+    });
   });
 
   it("reajuste da mesma competência: o calculado ao lado, o título “e reajuste”, a nota do saldo e a linha do efeito", async () => {
@@ -663,7 +746,7 @@ describe("Quem sai enquanto a Nova medição grava", () => {
     const r = await sair();
     await act(async () => { r.nao(new ApiErro(422, "A medição 13 já existe")); });
     expect(window.location.pathname).toBe("/obras/7/medicoes/55");
-    expect(texto(screen.getByText("A 13ª medição não foi registrada.").closest(".k-toast"))).toContain("045/2025 · Escola Alfa. A medição 13 já existe");
+    expect(texto(screen.getByText("A 13ª medição não foi registrada").closest(".k-toast"))).toContain("045/2025 · Escola Alfa. A medição 13 já existe");
   });
 });
 
@@ -752,6 +835,25 @@ describe("Nova medição: lançamento manual, na obra sem a planilha e carta", (
     await waitFor(() => expect(valor.value).toBe("23.456,78"));
     fireEvent.change(screen.getByLabelText("Nº"), { target: { value: "15" } });      // o previsto da outra sai na hora
     expect(valor.value).toBe("");
+  });
+
+  it("a resposta que se perde: a medição que entrou abre; a que não entrou fica por registrar, sem dizer que o servidor recusou", async () => {
+    for (const entrou of [true, false]) {
+      window.history.replaceState(null, "", "/obras/7/medicoes/nova");
+      responder({ regra: null });
+      const normal = api.getMockImplementation()!;
+      api.mockImplementation(async (url: string, op?: RequestInit) => {
+        if (!url.endsWith("/contratos/7/medicoes")) return normal(url, op);
+        if (op?.method === "POST") throw new ApiErro(0, "Sem conexão com o servidor.");
+        return entrou ? [{ id: 78, numero: 13, tipo: "execucao", competencia: "2026-11" }] : [{ id: 60, numero: 12, tipo: "execucao", competencia: "2026-10" }];
+      });
+      await abrir();
+      await waitFor(() => expect((screen.getByLabelText("Nº") as HTMLInputElement).value).toBe("13"));
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+      if (entrou) await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes/78"));
+      else expect(texto(await screen.findByRole("alert"))).toBe("A 13ª medição não foi registradaSem conexão com o servidor. Os dados preenchidos foram mantidos.");
+      cleanup();
+    }
   });
 
   it("reajuste: data-base e valor, que aceita negativo", async () => {
@@ -1193,6 +1295,28 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes/88"));
   });
 
+  it("espelho direto: a resposta que se perde não gera a versão 2; o espelho que entrou abre a página da medição", async () => {
+    const ENTRADAS = [{ chave: "exec", rotulo: "Execução", natureza: "execucao" }];
+    const GERADO = { id: 5, situacao: "vigente", numero: 13, competencia: "2026-11", periodo_inicio: null, periodo_fim: null, entradas: { exec: 130000000 } };
+    responder();
+    const normal = api.getMockImplementation()!;
+    let gravou = false;
+    api.mockImplementation(async (url: string, op?: RequestInit) => {
+      if (url.endsWith("/contratos/7/espelho") && op?.method === "POST") { gravou = true; throw new ApiErro(0, "Sem conexão com o servidor."); }
+      if (url.endsWith("/contratos/7/espelho")) return { regra: { situacao: "ativa", entradas: ENTRADAS }, espelhos: gravou ? [{ ...GERADO, id: 4, entradas: { exec: 1 } }, GERADO] : [] };
+      if (url.endsWith("/espelho/previa")) return { saidas: [], medicoes: [{ tipo: "execucao", valor_centavos: 130000000, existente: null }], avisos: [], periodo: "11/2026" };
+      if (url.endsWith("/api/espelhos/5")) return { medicoes: [{ id: 88, tipo: "execucao" }] };
+      return normal(url, op);
+    });
+    await abrir({ busca: { porta: "espelho" } });
+    await waitFor(() => expect((screen.getByLabelText("Nº da medição") as HTMLInputElement).value).toBe("13"));
+    fireEvent.change(screen.getByLabelText("Execução"), { target: { value: "1.300.000,00" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Conferir espelho" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Gerar espelho e abrir a medição" })); });
+    await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes/88"));
+    expect(api.mock.calls.filter(([u, o]) => String(u).endsWith("/contratos/7/espelho") && o?.method === "POST")).toHaveLength(1);
+  });
+
   it("espelho direto: a medição que já existe não se gera daqui; gravado o espelho, a falha da leitura seguinte abre a obra", async () => {
     const ENTRADAS = [{ chave: "exec", rotulo: "Execução", natureza: "execucao" }];
     const previa = (existente: string | null) => ({ saidas: [], medicoes: [{ tipo: "execucao", valor_centavos: 100, existente }], avisos: [], periodo: "11/2026" });
@@ -1521,6 +1645,7 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     preencher();
     await registrar();
     const janela = screen.getByRole("dialog");
+    await demorar();
     expect(texto(within(janela).getByRole("progressbar"))).toBe("Enviando 1 arquivo…");
     await act(async () => { progresso!({ enviados: 9 * 1024 * 1024, total: 18 * 1024 * 1024 }); });
     expect(texto(within(janela).getByRole("progressbar"))).toBe("Enviando 1 arquivo, 18,0 MB: 50%");

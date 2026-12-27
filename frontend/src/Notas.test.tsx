@@ -1,10 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
+import { demorar, sairDaVista } from "./arquivosTeste";
 import { Notas } from "./Notas";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { hojeLocal } from "./tempo";
+import { MS_PERGUNTA } from "./pedidoConferido";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
@@ -348,6 +351,7 @@ describe("Notas: soltar os PDFs", () => {
     montar(<Notas medicao={medicao} podeEditar aoMudar={aoMudar} />);
     await screen.findByRole("table");
     soltarEm(document, [pdf("a.pdf"), pdf("b.pdf")]);
+    await demorar();
     expect(texto(ficha())).toBe("a.pdfEnviando…");
     expect(document.querySelector(".k-soltar")).toBeNull();
     expect(screen.getByText("Na fila").closest(".k-anexo-arquivo")!.textContent).toBe("b.pdfNa fila");
@@ -362,11 +366,13 @@ describe("Notas: soltar os PDFs", () => {
     await envios[1].responde({ ...LIDA, leitura: { ...LIDA.leitura, numero: 2302 } });
     expect(await screen.findByText("Nota 2302 lida e vinculada; confere com o espelho")).toBeTruthy();
     await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
+    await sairDaVista();
     expect(document.querySelector(".k-anexo-arquivo")).toBeNull();
     expect(document.querySelector(".k-soltar")).not.toBeNull();
   });
 
-  it("o recusado para na ficha dele com o motivo, e os outros esperam; “Tentar novamente” manda o mesmo e a fila segue", async () => {
+  // o recusado parava a fila: os outros ficavam "Na fila" para sempre, e ninguém descobria que era preciso tentar ou desistir
+  it("o recusado fica na ficha dele com o motivo e não segura os outros; “Tentar novamente” manda o mesmo, com a marca de quando foi solto", async () => {
     api.mockResolvedValue(DADOS);
     const envios = servidor();
     const aoMudar = vi.fn();
@@ -375,39 +381,93 @@ describe("Notas: soltar os PDFs", () => {
     fireEvent.click(screen.getByLabelText("É a fatura do consórcio (FRC)"));
     soltarEm(document, [pdf("a.pdf"), pdf("b.pdf"), pdf("c.pdf")]);
     await envios[0].responde(LIDA);
-    const antes = leituras();
-    await envios[1].recusa(new ApiErro(0, "Sem conexão com o servidor."));
+    await envios[1].recusa(new ApiErro(415, "O PDF está protegido por senha"));
     const recusado = screen.getByRole("alert");
-    expect(recusado).toBe(ficha());
-    expect(recusado.textContent).toContain("b.pdfSem conexão com o servidor.");
-    expect(screen.getByText("Na fila").closest(".k-anexo-arquivo")!.textContent).toBe("c.pdfNa fila");
-    expect(leituras()).toBe(antes + 1);                   // o que ja' entrou aparece na tabela
-    expect(aoMudar).not.toHaveBeenCalled();               // a pagina que fosse ao proximo passo levaria a recusa embora
+    expect(recusado.textContent).toContain("b.pdfO PDF está protegido por senha");
+    expect(envios.map(e => e.arquivo)).toEqual(["a.pdf", "b.pdf", "c.pdf"]);
+    await envios[2].responde(LIDA);
+    expect(document.querySelector(".k-soltar")).not.toBeNull();
     fireEvent.click(screen.getByLabelText("É a fatura do consórcio (FRC)"));     // a marca vale para o que se soltar agora
     fireEvent.click(within(recusado).getByRole("button", { name: "Tentar novamente" }));
-    await envios[2].responde(LIDA);
     await envios[3].responde(LIDA);
-    expect(envios.map(e => `${e.arquivo} ${e.tipo}`)).toEqual(["a.pdf fatura", "b.pdf fatura", "b.pdf fatura", "c.pdf fatura"]);
-    await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
+    expect(envios.map(e => `${e.arquivo} ${e.tipo}`)).toEqual(["a.pdf fatura", "b.pdf fatura", "c.pdf fatura", "b.pdf fatura"]);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("desistir do recusado faz a fila andar; sem mais nenhum, a página fica sabendo do que entrou", async () => {
+  // a nota certa entrava, e a pagina so' ficava sabendo quando alguem tirasse da tela a ficha da errada
+  it("a página fica sabendo assim que uma nota entra, mesmo com outro PDF recusado à vista; sem nenhuma, não", async () => {
     api.mockResolvedValue(DADOS);
     const envios = servidor();
     const aoMudar = vi.fn();
     montar(<Notas medicao={medicao} podeEditar aoMudar={aoMudar} />);
     await screen.findByRole("table");
-    soltarEm(document, [pdf("a.pdf"), pdf("b.pdf"), pdf("c.pdf")]);
+    soltarEm(document, [pdf("nota 171.pdf")]);
     await envios[0].recusa(new ApiErro(415, "O PDF está protegido por senha"));
-    fireEvent.click(screen.getByRole("button", { name: "Desistir de a.pdf" }));
-    expect(texto(ficha())).toBe("b.pdfEnviando…");
+    expect(aoMudar).not.toHaveBeenCalled();               // nada mudou no servidor
+    const antes = leituras();
+    soltarEm(document, [pdf("nota 171 (certa).pdf"), pdf("outra.pdf")]);
     await envios[1].responde(LIDA);
     await envios[2].recusa(new ApiErro(415, "Arquivo corrompido"));
-    fireEvent.click(screen.getByRole("button", { name: "Desistir de c.pdf" }));
-    await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
-    expect(envios.map(e => e.arquivo)).toEqual(["a.pdf", "b.pdf", "c.pdf"]);
-    expect(document.querySelector(".k-anexo-arquivo")).toBeNull();
+    expect(screen.getAllByRole("alert").map(texto).map(t => t.split(".pdf")[0])).toEqual(["nota 171", "outra"]);
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(leituras()).toBe(antes + 1);                   // o que entrou aparece na tabela
+    for (const nome of ["nota 171.pdf", "outra.pdf"]) fireEvent.click(screen.getByRole("button", { name: `Desistir de ${nome}` }));
+    await act(async () => {});
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it("completas as notas, a página troca de passo, e a recusa que veio junto vai com a pessoa", async () => {
+    api.mockResolvedValue(DADOS);
+    const envios = servidor();
+    function Pagina() {
+      const [passo, setPasso] = useState("Notas");
+      return passo === "Notas" ? <Notas medicao={medicao} podeEditar aoMudar={() => setPasso("Envio da nota")} /> : <p>{passo}</p>;
+    }
+    montar(<Pagina />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("a.pdf"), pdf("b.pdf")]);
+    await envios[0].responde(LIDA);
+    await envios[1].recusa(new ApiErro(415, "O PDF está protegido por senha"));
+    expect(await screen.findByText("Envio da nota")).toBeTruthy();
+    const mensagem = document.querySelector<HTMLElement>(".k-toast")!;
+    expect([".k-toast__titulo", ".k-toast__texto"].map(c => mensagem.querySelector(c)!.textContent)).toEqual(["Não foi possível enviar b.pdf", "O PDF está protegido por senha."]);
+  });
+
+  // uma queda so' acendia dois avisos vermelhos, e a tabela ficava velha ate' alguem recarregar a pagina
+  it("a resposta que se perde: um aviso só; com o servidor de volta, a nota aparece lida e a página fica sabendo", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.mockResolvedValue(DADOS);
+      const envios = servidor();
+      const aoMudar = vi.fn();
+      montar(<Notas medicao={medicao} podeEditar aoMudar={aoMudar} />);
+      await screen.findByRole("table");
+      soltarEm(document, [pdf("d.pdf")]);
+      const queda = new ApiErro(0, "Sem conexão com o servidor.");
+      envios[0].anda({ enviados: 10, total: 10 });
+      await envios[0].recusa(queda);
+      await envios[1].recusa(queda);                       // a pergunta, na hora
+      expect(screen.getAllByRole("alert").map(texto)).toEqual([expect.stringContaining(SEM_RESPOSTA_DO_ENVIO)]);
+      expect(aoMudar).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+      await envios[2].responde({ ...LIDA, repetido: true });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByText("Nota 2301 lida e vinculada; confere com o espelho")).toBeTruthy();
+      expect(aoMudar).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("os PDFs soltos no meio da fila entram nela, em vez de sumir calados", async () => {
+    api.mockResolvedValue(DADOS);
+    const envios = servidor();
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("a.pdf")]);
+    soltarEm(document, [pdf("b.pdf"), new File(["x"], "foto.jpg", { type: "image/jpeg" })]);
+    expect(screen.getByText("foto.jpg: não é PDF, não foi anexado.")).toBeTruthy();
+    await envios[0].responde(LIDA);
+    await envios[1].responde(LIDA);
+    expect(envios.map(e => e.arquivo)).toEqual(["a.pdf", "b.pdf"]);
   });
 
   it("no passo feito, sem a área de soltar, o Anexar da linha também mostra o envio e a recusa", async () => {
@@ -416,6 +476,7 @@ describe("Notas: soltar os PDFs", () => {
     montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar feito aoMudar={() => {}} />);
     const anexar = await screen.findByRole("button", { name: "Anexar o PDF da Nota 2288" });
     fireEvent.change(screen.getByLabelText("Anexar a nota: 27ª Medição"), { target: { files: [pdf("NF 2288.pdf")] } });
+    await demorar();
     expect(texto(ficha())).toBe("NF 2288.pdfEnviando…");
     expect(anexar.getAttribute("aria-disabled")).toBe("true");
     await envios[0].recusa(new ApiErro(409, "A nota já foi enviada ao órgão"));
@@ -841,8 +902,8 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
       fireEvent.click(screen.getByRole("button", { name: /^Desfazer/ }));
     };
     await tirar();
-    expect(await screen.findByText("Não foi possível devolver NFS 7788.pdf às notas")).toBeTruthy();
-    expect(screen.getByText("O prazo para desfazer passou")).toBeTruthy();
+    expect(await screen.findByText("Não foi possível trazer NFS 7788.pdf de volta")).toBeTruthy();
+    expect(screen.getByText("O prazo para desfazer passou.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Notas de empresa fora do contrato" })).toBeNull();
     cleanup(); aoMudar.mockClear(); fora = [FORA]; recusar = false;
     montar(<Notas medicao={medicao} podeEditar feito aoMudar={aoMudar} />);
@@ -851,6 +912,22 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     expect(await screen.findByRole("list", { name: "Notas de empresa fora do contrato" })).toBeTruthy();
     expect(aoMudar).toHaveBeenCalledTimes(2);                // tirou e devolveu
     expect(api.mock.calls.filter(c => c[1]?.method === "POST").at(-1)![0]).toBe("/api/medicoes/1/notas/documentos/13/desfazer-remocao");
+  });
+
+  it("devolver o PDF com a resposta perdida: a tela pergunta ao servidor e diz que ele voltou, e não que não deu", async () => {
+    const FORA = { documento_id: 13, nome: "NFS 7788.pdf" };
+    let fora = [FORA];
+    api.mockImplementation((url: string, opts?: { method?: string }) => {
+      if (opts?.method !== "POST") return Promise.resolve({ ...DADOS, documentos_de_fora: fora });
+      fora = url.endsWith("/tirar") ? [] : [FORA];
+      return url.endsWith("/tirar") ? Promise.resolve({ ok: true }) : Promise.reject(new ApiErro(0, "Sem conexão com o servidor."));
+    });
+    montar(<Notas medicao={medicao} podeEditar feito aoMudar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Tirar NFS 7788.pdf das notas" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Desfazer/ }));
+    expect(await screen.findByText("PDF de volta às notas.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(await screen.findByRole("list", { name: "Notas de empresa fora do contrato" })).toBeTruthy();
   });
 
   it("quem só lê vê o PDF de empresa fora do contrato, sem o botão", async () => {

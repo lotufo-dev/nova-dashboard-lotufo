@@ -4,6 +4,7 @@ import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
 import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
 import { ProvedorMensagens } from "./mensagemFlutuante";
+import { MS_PERGUNTA } from "./pedidoConferido";
 
 // A pagina da medicao no kit (prototipo final-kit, 03/12/2026): a faixa da situacao, os avisos, as abas dos passos com o
 // painel aberto e a coluna com o Resumo e a Linha do tempo. Os passos tem teste proprio (PassoAnalise, PassoNotas,
@@ -1878,6 +1879,38 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
     expect(itensDoMenu()).not.toContain("Aceitar a diferença");
     // a diferença aceita leva o selo na faixa
     expect(within(faixa()).getByText("aceita")).toBeTruthy();
+  });
+
+  // dizia "Sem conexão com o servidor", com a diferença aceita
+  it("“Aceitar a diferença” com a resposta perdida: com o servidor de volta, a janela fecha e a página relê", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+      let fora = false;
+      const extra: Record<string, unknown> = { "/api/contratos/1/medicoes": [{ ...COM_BOLETIM, com_envio_planilha: false }], "/api/medicoes/5": { diferenca_aceita: null } };
+      responder(extra);
+      const base = api.getMockImplementation()!;
+      api.mockImplementation(async (url: string, op?: RequestInit) => {
+        if (fora) throw QUEDA;
+        if (!url.endsWith("/diferenca-aceita")) return base(url, op);
+        extra["/api/medicoes/5"] = { diferenca_aceita: { atesto_id: 9, ...JSON.parse(op!.body as string) } };
+        fora = true;
+        throw QUEDA;
+      });
+      render(<ProvedorMensagens><MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={null} /></ProvedorMensagens>);
+      await abrirMenu();
+      fireEvent.click(screen.getByRole("menuitem", { name: "Aceitar a diferença" }));
+      const janela = within(screen.getByRole("dialog", { name: "Aceitar a diferença" }));
+      fireEvent.change(janela.getByLabelText(/^Motivo/), { target: { value: "glosa de itens não executados" } });
+      await act(async () => { fireEvent.click(janela.getByRole("button", { name: "Aceitar a diferença" })); });
+      expect(janela.getByRole("alert").textContent).toBe("Não foi possível confirmar se a diferença foi aceita. Sem conexão com o servidor.");
+      const antes = leituras("/api/contratos/1/medicoes").length;
+      fora = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+      expect(await screen.findByText("Diferença aceita.")).toBeTruthy();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(leituras("/api/contratos/1/medicoes").length).toBeGreaterThan(antes);
+    } finally { vi.useRealTimers(); }
   });
 
   it("a capa do SMO divergente do cadastro avisa no alto e se aceita em Mais ações (issue #286)", async () => {

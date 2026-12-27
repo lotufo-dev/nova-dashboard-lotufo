@@ -41,9 +41,8 @@
 .ta .ob-recolhe[open] > summary { margin-bottom: var(--k-espaco-2); }
 .ta .ob-recolhe ol { margin: 0; padding-left: var(--k-espaco-5); }
 
-/* 9. Cartão que o endereço pediu (#documentos, #instrumentos, #exigencias) e a folga das âncoras sob o topo preso. */
+/* 9. Cartão que o endereço pediu (#documentos, #instrumentos, #exigencias). */
 .ta .ob-realce { border-color: var(--ta-marca-claro); box-shadow: var(--k-anel-foco); }
-.ta .ob-ancora { scroll-margin-top: 96px; }
 
 /* 10. Tabela de Medições nas 8 colunas: a coluna do nome guarda 112 px (o k-tabela__principal pede 220 e faria a tabela rolar
        a 1440 px). */

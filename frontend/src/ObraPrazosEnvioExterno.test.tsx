@@ -73,7 +73,7 @@ describe("Pedidos e cartas com processo só no SIGA", () => {
 // Issue #1082, item 7: a carta que nao e' pedido de prazo nem conclusao entra so' registrada.
 describe("Registrar carta enviada", () => {
   it("pede o tipo e o meio; Outra carta pede o assunto; envia o que foi preenchido", async () => {
-    apiForm.mockResolvedValue({ id: 1, rotulo: "Outra carta", numero_oficio: "CT-438-LT-2026", oficio_repetido: ["pleito de prazo 3 (Obra)"] });
+    apiForm.mockResolvedValue({ id: 1, rotulo: "Outra carta", numero_oficio: "CT-438-LT-2026", enviado_em: "2026-11-24", oficio_repetido: ["pleito de prazo 3 (Obra)"] });
     const aoGravar = vi.fn();
     render(<JanelaCartaExterna contratoId={7} hoje="2026-12-16" aoFechar={() => {}} aoGravar={aoGravar} />);
     const registrar = () => screen.getByRole("button", { name: "Registrar carta" });

@@ -124,7 +124,7 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     responder({ grupos: [{ ...lotufo, linhas: [...lotufo.linhas, linha(7, "Ponte Mu", 3, 0, 10000000, 10000000)] },
       { ...faturamento, linhas: faturamento.linhas.filter(l => l.contrato_id !== 7) }, orgao] });
     await act(() => desfazerRegistro({ medicaoId: 70, oQue: "o registro do envio", onde: "Ponte Mu, 7ª medição", ate: Date.now() + 55_000,
-      pedir: async () => ({}), jaDesfeito: async () => true, feito: { titulo: "Registro do envio desfeito." }, mostrar: () => {},
+      pedir: async () => ({}), jaDesfeito: async () => true, feito: { titulo: "Registro do envio desfeito." }, mostrar: () => {}, retirar: () => {},
       aoDesfazer: () => false, aoFalhar: () => false }));
     await waitFor(() => expect(texto(celulas(tabela, "Ponte Mu")[0])).toContain("Espelhos"));
   });

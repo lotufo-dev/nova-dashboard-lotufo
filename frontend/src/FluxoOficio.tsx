@@ -4,19 +4,21 @@ import { CaixaJustificativa } from "./CaixaAviso";
 import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
 import ErroCampo from "./ErroCampo";
-import { api, ApiErro, comPontoFinal, mensagemDeErro, RecusaDaTela } from "./api";
-import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
+import { api, mensagemDeErro, semResposta } from "./api";
+import { AnexarNaHora, Baixar, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
+import { emailEnviado, emailSaiu, envioNaoConfirmado, mandarEmail, useDuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
 import { brl, contar, fmtTamanho as mb } from "./formato";
-import { fmtCompetencia, fmtDataPura, fmtHora } from "./tempo";
+import { fmtCompetencia, fmtDataPura } from "./tempo";
 import Pendencias from "./Pendencias";
 import PleitoPrevisao from "./PleitoPrevisao";
 import AvisoEnvioRetido, { retidoDaRecusa, type EnvioReservadoLido } from "./AvisoEnvioRetido";
 import { envioReservado, podeTerFicadoRetido, type Reserva } from "./LiberarEnvio";
 import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
 import { Botao } from "./medicaoKit";
-import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
+import { desfazerAte, prazoDoDesfazer, useMensagem, useRetirarMensagem, type Recado } from "./mensagemFlutuante";
 import { useNaVista } from "./naVista";
-import { Aviso, CabecaCartao, Campo, Janela, Selo } from "./pecasKit";
+import { Aviso, CabecaCartao, Campo, Janela, Selo, Trava } from "./pecasKit";
+import { mesmoArquivo, mesmoOficio, mesmoTexto, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
 
 // Fluxo do oficio (bloco 7): pleito de reajuste, pedido de prorrogacao e comunicacao de conclusao. Mesmo caminho
 // do protocolo (bloco 5), com um documento so': numero do oficio -> anexos -> carta -> assinado -> previa -> envio.
@@ -35,9 +37,11 @@ export type Pleito = {
   data_base_mes: string | null; ciclo: number | null; dias: number | null; justificativa: string | null;
   situacao: string; corpo_carta: string | null; corpo_padrao?: string | null; erro_carta?: string;
   montado_paginas: number | null; assinado_arquivo: string | null; nome_documento: string | null;
+  /** o conteudo da carta montada e da assinada: dizem se a de agora e' a que se acabou de mandar */
+  montado_sha256?: string | null; assinado_sha256?: string | null; envio_reservado_em?: string | null;
   conferencia: Conferencia | null; pendencias: Pendencia[]; enviado_em: string | null; envio_justificativa: string | null;
   /** `gerado`: a curva S que o servidor gera no pedido de prazo (issue #293); vai sempre e nao se remove. */
-  anexos: { id: number; tipo: string; nome: string; tamanho: number; gerado?: boolean }[];
+  anexos: { id: number; tipo: string; nome: string; tamanho: number; sha256?: string; gerado?: boolean }[];
   exigidos: { tipo: string; rotulo: string }[];
   /** carimbo UTC do banco: a data do envio externo antes dele (no dia local) pede a justificativa (issue #1082) */
   criado_em?: string | null;
@@ -66,14 +70,18 @@ type Previa = { para: string[]; copia: string[]; assunto: string; corpo: string;
   anexos: { nome: string; tamanho: number }[]; total: number; limite: number; pendencias: Pendencia[] };
 
 const MIN_JUSTIFICATIVA = 10;        // o servidor recusa menos que isso (pleitos.MIN_JUSTIFICATIVA)
-/** A conexao caiu durante o envio e o servidor nao confirmou que o oficio saiu: ele pode estar enviando ainda. */
-const ENVIO_SEM_RESPOSTA = "A conexão com o servidor caiu durante o envio, e o e-mail pode ter saído. Confira a caixa de Enviados do Outlook antes de enviar de novo.";
 
 /** O que o cartao faz, um ato por vez. Cada um tem o proprio lugar na tela: e' nele que o botao gira e que a recusa
- *  aparece. O texto diz, a quem ja' saiu da pagina, o que nao foi feito (a previa que nao abriu nao interessa mais). */
-const ATOS = { anexos: "mudar os anexos do", montar: "montar a carta do", curva: "atualizar a curva S do", previa: "", enviar: "enviar o",
-  descartar: "descartar o" };
-type Ato = keyof typeof ATOS;
+ *  aparece. */
+type Ato = "anexos" | "montar" | "curva" | "previa" | "enviar" | "descartar";
+/** A recusa de cada ato, e o que nao se sabe quando a resposta se perde (a previa que nao abriu nao interessa a quem ja' saiu). */
+const RECADO: Partial<Record<Ato, (oficio: string) => Recado>> = {
+  anexos: o => ({ naoDeu: `Não foi possível remover o anexo do ${o}`, se: `se o anexo do ${o} foi removido` }),
+  montar: o => ({ naoDeu: `Não foi possível montar a carta do ${o}`, se: `se a carta do ${o} foi montada` }),
+  curva: o => ({ naoDeu: `Não foi possível atualizar a curva S do ${o}`, se: `se a curva S do ${o} foi atualizada` }),
+  enviar: o => e => envioNaoConfirmado(e, `o ${o}`),
+  descartar: o => ({ naoDeu: `Não foi possível descartar o ${o}`, se: `se o ${o} foi descartado` }),
+};
 
 function mensagem(e: unknown): string {
   return mensagemDeErro(e);
@@ -117,7 +125,8 @@ export type SugestaoDias = {
 
 /** Passo 1: numero do oficio e os campos do tipo. */
 export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCriar, aoCancelar }: {
-  contratoId: number; tipo: TipoPleito; dataBase?: string; aoCriar: (p: Pleito) => void; aoCancelar: () => void;
+  // `naTela`: o formulario ainda esta' aberto quando se sabe que o oficio entrou
+  contratoId: number; tipo: TipoPleito; dataBase?: string; aoCriar: (p: Pleito, naTela: boolean) => void; aoCancelar: () => void;
   // reiteracao ou reemissao do cronograma: o oficio novo nasce ligado ao pleito `id` (issue #277)
   reemite?: { id: number; reemissao: Reemissao };
   // pedido de prazo: a sugestao preenche o campo de dias, e a pessoa confirma ou muda (issue #292)
@@ -129,27 +138,38 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const avisar = useMensagem();
+  const conferir = usePedidoConferido();
+
+  /** O oficio que este formulario pediu, na lista da obra: o servidor completa o numero digitado. */
+  const entrou = async () => {
+    const { pleitos } = await api<{ pleitos: Pleito[] }>(`/api/contratos/${contratoId}/${tipo === "reajuste" ? "reajuste" : "prazos"}`);
+    return pleitos.find(p => p.tipo === tipo && p.origem === "sistema" && !["enviado", "descartado"].includes(p.situacao)
+      && mesmoOficio(oficio, p.numero_oficio) && (p.data_base_mes ?? null) === (dataBase ?? null)
+      && (p.reemite_pleito_id ?? null) === (reemite?.id ?? null) && (!reemite || p.reemissao === reemite.reemissao)
+      && (tipo !== "prazo" || (p.dias === Number(dias) && p.justificativa === justificativa.trim())));
+  };
 
   async function criar(ev: React.FormEvent) {
     ev.preventDefault();
     if (ocupado) return;
+    const prazo = tipo === "prazo", nome = `o ofício ${oficio.trim()}`;
+    const rota = reemite ? `/api/pleitos/${reemite.id}/reemitir` : `/api/contratos/${contratoId}/pleitos`;
+    const corpo = JSON.stringify(reemite ? { reemissao: reemite.reemissao, numero_oficio: oficio } : { tipo, numero_oficio: oficio,
+      data_base_mes: dataBase ?? null, dias: prazo ? Number(dias) || null : null, justificativa: prazo ? justificativa : null });
     setOcupado(true); setErro("");
     try {
-      const novo = reemite
-        ? await api<Pleito>(`/api/pleitos/${reemite.id}/reemitir`, { method: "POST",
-          body: JSON.stringify({ reemissao: reemite.reemissao, numero_oficio: oficio }) })
-        : await api<Pleito>(`/api/contratos/${contratoId}/pleitos`, { method: "POST", body: JSON.stringify({
-          tipo, numero_oficio: oficio, data_base_mes: dataBase ?? null,
-          dias: tipo === "prazo" ? Number(dias) || null : null, justificativa: tipo === "prazo" ? justificativa : null }) });
-      avisar({ titulo: "Ofício criado.", texto: novo.numero_oficio ?? undefined });
-      aoCriar(novo);
+      await conferir(() => api<Pleito>(rota, { method: "POST", body: corpo }), entrou, {
+        leva: corpo, formulario: true, dizer: setErro,
+        feito: (novo, naTela) => { avisar({ titulo: "Ofício criado.", texto: novo.numero_oficio ?? undefined }); aoCriar(novo, naTela); },
+        recado: () => ({ naoDeu: `Não foi possível criar ${nome}`, se: `se ${nome} foi criado` }),
+      });
     } catch (e) { setErro(mensagem(e)); } finally { setOcupado(false); }
   }
 
   return (
     <form className="k-pilha k-pilha--4" onSubmit={criar} aria-label="Novo ofício">
       {dataBase && <p className="k-texto">Data-base <span className="k-num">{fmtCompetencia(dataBase)}</span></p>}
-      <fieldset className="k-form__trava" disabled={ocupado}>
+      <Trava fechada={ocupado}>
         {/* o formulario so' aparece depois do clique que o pediu: o foco vem para o primeiro campo */}
         <Campo rotulo="Nº do ofício (CT)" id={`oficio-${tipo}`} ajuda="Ex.: 301. O sistema completa a sigla e o ano.">
           {/* eslint-disable-next-line jsx-a11y/no-autofocus */}
@@ -173,7 +193,7 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
             </Campo>
           </>
         )}
-      </fieldset>
+      </Trava>
       {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
       <div className="k-botao-lista">
         <Botao type="submit" tom="cheio" ocupado={ocupado} gerundio="Criando…">Criar ofício</Botao>
@@ -186,8 +206,9 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
 /** Passos 2 a 6: anexos, carta, assinado, previa e envio. Pleito do cadastro (enviado antes do sistema) so' aparece. */
 export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   // `desfecho`: o que aconteceu depois do envio (na aba Prazos, o instrumento que atendeu o pedido);
-  // `contexto`: o que o rotulo do servidor nao diz e a tela precisa (no Reajuste, o ciclo do pleito)
-  p: Pleito; podeEditar: boolean; aoMudar: () => void; desfecho?: string; contexto?: string;
+  // `contexto`: o que o rotulo do servidor nao diz e a tela precisa (no Reajuste, o ciclo do pleito);
+  // `aoMudar`: le a lista de novo; quando devolve a promessa da leitura, o cartao so' destrava com ela
+  p: Pleito; podeEditar: boolean; aoMudar: () => unknown; desfecho?: string; contexto?: string;
 }) {
   const [corpo, setCorpo] = useState(p.corpo_carta || p.corpo_padrao || "");
   const [ato, setAto] = useState<Ato | null>(null);               // em curso: so' o botao dele gira; os outros esperam
@@ -210,46 +231,46 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const [tipoDaPeca, setTipoDaPeca] = useState("");               // de que peca e' o arquivo da ficha, para tentar de novo
   const assinado = useEnvioDeArquivo();
   const carta = useBaixar();
-  const ocupado = ato !== null || acabou || peca.enviando || assinado.enviando;
+  const conferir = usePedidoConferido(), duvida = useDuvidaDoEmail(), retirar = useRetirarMensagem();
+  const [semVolta, setSemVolta] = useState<{ frase: string; tentar: TentarDesfazer | null } | null>(null);
+  const [voltando, setVoltando] = useState(false);                // o anexo removido que volta pelo Desfazer da mensagem
+  const ocupado = ato !== null || voltando || acabou || peca.enviando || assinado.enviando;
   /** O estado do botao de um ato: gira se e' ele que age, espera desligado se e' outro. */
   const botaoDe = (qual: Ato) => ({ ocupado: ato === qual, disabled: ocupado && ato !== qual });
-
-  const oficio = `ofício${p.numero_oficio ? ` ${p.numero_oficio}` : ""}`;
+  const doServidor = () => api<Pleito>(`/api/pleitos/${p.id}`);
+  const nome = `ofício${p.numero_oficio ? ` ${p.numero_oficio}` : ""}`;
   const naPagina = useRef(false);
   useEffect(() => { naPagina.current = true; return () => { naPagina.current = false; }; }, []);
 
-  async function agir(qual: Ato, f: () => Promise<unknown>) {
+  /** A recusa, junto do ato. O erro que pode ter deixado o envio retido le o oficio de novo, e o aviso dele aparece no cartao. */
+  const recusar = (qual: Ato | "assinado", e: unknown, motivo = mensagem(e)) => {
+    setRecusada({ ato: qual, motivo, reserva: envioReservado(e) ? e.corpo : null });
+    if (podeTerFicadoRetido(e)) void aoMudar();
+    // o e-mail sem resposta tambem pode ter ficado retido; ainda sem servidor, a pagina fica como esta'
+    else if (qual === "enviar" && semResposta(e)) void doServidor().then(aoMudar, () => {});
+  };
+  /** Um ato do cartao, na `rota` dele. `leva`: o corpo do pedido, em JSON. */
+  async function agir<T>(qual: Ato, rota: string, entrou: Entrou<T>, fim: Pick<FimDoPedido<T>, "leva" | "feito" | "formulario" | "desistiu">,
+    pedir = () => api<T>(`/api/pleitos/${p.id}/${rota}`, { method: "POST", body: fim.leva })) {
+    const recado = RECADO[qual];
     setAto(qual); setRecusada(null); setSemVolta(null);
-    try { await f(); } catch (e) {
-      const motivo = mensagem(e);
-      setRecusada({ ato: qual, motivo, reserva: envioReservado(e) ? e.corpo : null });
-      // quem ja' saiu da pagina le na mensagem: o silencio seria entendido como feito
-      if (!naPagina.current && ATOS[qual]) {
-        avisar({ titulo: motivo === ENVIO_SEM_RESPOSTA ? `Envio do ${oficio} sem confirmação` : `Não foi possível ${ATOS[qual]} ${oficio}`,
-          texto: comPontoFinal(motivo), tom: "alerta", permanente: true });
-      }
-      // o erro que pode ter deixado o envio retido: o oficio se le de novo, e o aviso dele aparece no cartao
-      if (naPagina.current && podeTerFicadoRetido(e)) aoMudar();
+    try {
+      await conferir(pedir, entrou, { ...fim, ato: rota, recado: recado && (() => recado(nome)),
+        dizer: motivo => setRecusada(r => (r?.ato !== qual ? r : motivo ? { ...r, motivo } : null)) });
+    } catch (e) {
+      recusar(qual, e);
     } finally { setAto(null); }
   }
-  const [semVolta, setSemVolta] = useState<{ frase: string; tentar: TentarDesfazer | null } | null>(null);
-  const devolverAnexo = (id: number, nome: string, ate: number) => {
-    setRecusada(null); setSemVolta(null);
-    return desfazerRegistro({
-      oQue: "a remoção do anexo", ate, onde: `${nome}, no ${oficio}`, medicaoId: null, mostrar: avisar, feito: { titulo: "Anexo de volta.", texto: nome },
-      pedir: () => api(`/api/pleitos/${p.id}/anexos/${id}/desfazer-remocao`, { method: "POST" }).catch(e => {
-        if (envioReservado(e) && naPagina.current) aoMudar();       // o aviso do envio retido aparece no cartao
-        throw e;
-      }),
-      jaDesfeito: async () => (await api<Pleito>(`/api/pleitos/${p.id}`)).anexos.some(a => a.id === id),
-      aoFalhar: (frase, tentar) => { setSemVolta({ frase, tentar: tentar ?? null }); return naPagina.current; },
-      aoDesfazer: () => { setSemVolta(null); aoMudar(); return naPagina.current; },
-    });
-  };
+  /** Para `entrou`: o oficio que o servidor tem agora, se nele o ato ja' esta' feito. */
+  const seJa = (feito: (x: Pleito) => boolean): Entrou<Pleito> => () => doServidor().then(x => (feito(x) ? x : null));
   // resolvido o envio retido: concluido o registro, a previa nao tem mais o que mandar; so' liberado, ela fica com o e-mail escrito
+  const envioResolvido = (concluido?: string) => {
+    duvida.resolvida(); setRecusada(null);
+    if (concluido) { setPrevia(null); setDescartando(false); }
+    void aoMudar();
+  };
   const avisoRetido = (envio: EnvioReservadoLido, recusa409?: Reserva) => podeEditar && (
-    <AvisoEnvioRetido envio={envio} recusa={recusa409} obra={p.rotulo} titulo={p.numero_oficio ?? "ofício sem número"}
-      aoResolver={concluido => { setRecusada(null); if (concluido) { setPrevia(null); setDescartando(false); } aoMudar(); }} />
+    <AvisoEnvioRetido envio={envio} recusa={recusa409} obra={p.rotulo} titulo={p.numero_oficio ?? "ofício sem número"} aoResolver={envioResolvido} />
   );
   // o envio retido aparece junto da recusa que o trouxe: a do 409 e, no envio que falhou no meio, a que a releitura achou.
   // Sem ela, no alto do cartao
@@ -258,7 +279,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   // saiu e' a frase do proprio aviso, com o botao de concluir
   const recusa = (qual: Ato | "assinado") => recusada?.ato === qual && (
     <>
-      {recusada.motivo && !recusada.reserva?.ja_saiu && <Aviso tom="ruim" linha papel="alert">{recusada.motivo}</Aviso>}
+      {recusada.motivo && !(recusada.reserva ?? (qual === "enviar" ? p.reserva : null))?.ja_saiu && <Aviso tom="ruim" linha papel="alert">{recusada.motivo}</Aviso>}
       {recusada.reserva ? avisoRetido(retidoDaRecusa("pleitos", p.id, recusada.reserva), recusada.reserva)
         : qual === "enviar" && p.reserva && avisoRetido(p.reserva)}
     </>
@@ -268,59 +289,79 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   // a recusa sai com o lugar dela: o aviso do envio retido volta ao alto do cartao
   const fecharDescarte = () => { setDescartando(false); setRecusada(null); };
   /** O arquivo sobe assim que se escolhe: o nome, a porcentagem e o motivo da recusa ficam na ficha de `envio`. */
-  async function anexar(qual: "anexos" | "assinado", envio: EnvioDeArquivo, f: File, feito: string, extras: Record<string, string> = {}) {
+  async function anexar(qual: "anexos" | "assinado", envio: EnvioDeArquivo, f: File, titulo: string, entrou: Entrou<Pleito>, extras: Record<string, string> = {}) {
     if (ocupado) return;
     const fd = new FormData();
     fd.append("arquivo", f);
     for (const [k, v] of Object.entries(extras)) fd.append(k, v);
     setRecusada(null);
-    try { await envio.enviar(`/api/pleitos/${p.id}/${qual}`, fd); } catch (e) {
-      // o motivo ja' esta' na ficha
-      if (envioReservado(e)) { setRecusada({ ato: qual, motivo: "", reserva: e.corpo }); aoMudar(); }
-      // a ficha pede para conferir se entrou, e quem diz e' a lista; ainda sem servidor, a pagina fica como esta'
-      if (e instanceof ApiErro && e.message === SEM_RESPOSTA_DO_ENVIO) void api(`/api/pleitos/${p.id}`).then(aoMudar, () => {});
-      return;
-    }
-    avisar({ titulo: feito, texto: f.name });
-    aoMudar();
-  }
-  const anexarPeca = (tipo: string, f: File) => { setTipoDaPeca(tipo); void anexar("anexos", peca, f, "Documento anexado.", { tipo }); };
-  const anexarAssinado = (f: File) => void anexar("assinado", assinado, f, "PDF assinado anexado.");
-  const montar = () => agir("montar", async () => {
-    await api(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo }) });
-    avisar({ titulo: "Carta montada.", texto: p.numero_oficio ?? undefined });
-    aoMudar();
-  });
-  const atualizarCurva = () => agir("curva", async () => {
-    await api(`/api/pleitos/${p.id}/curva-s`, { method: "POST" });
-    setPrevia(null);
-    avisar({ titulo: "Curva S atualizada.", texto: p.numero_oficio ?? undefined });
-    aoMudar();
-  });
-  const abrirPrevia = () => agir("previa", async () => {
-    setPrevia(await api<Previa>(`/api/pleitos/${p.id}/previa`, { method: "POST" }));
-    setJustificativa("");
-    setTentou(false);
-  });
-  const enviar = (m: Mensagem) => agir("enviar", async () => {
     try {
-      await api(`/api/pleitos/${p.id}/enviar`, { method: "POST", body: JSON.stringify({
-        ...m, justificativa: justificativa || null }) });
-    } catch (e) {
-      if (!(e instanceof ApiErro && e.status === 0)) throw e;
-      // a resposta se perdeu no caminho, e o e-mail nao se desfaz: quem diz se ele saiu e' o servidor
-      const saiu = await api<Pleito>(`/api/pleitos/${p.id}`).then(x => x.situacao === "enviado", () => false);
-      if (!saiu) throw new RecusaDaTela(ENVIO_SEM_RESPOSTA);
-    }
-    setPrevia(null); setAcabou(true);
-    avisar({ titulo: "Ofício enviado ao órgão.", texto: `Para ${m.para.join(", ")}, às ${fmtHora(new Date().toISOString())}.`, marco: true });
-    aoMudar();
+      await envio.enviar<Pleito>(`/api/pleitos/${p.id}/${qual}`, fd, entrou, { feito: () => { avisar({ titulo, texto: f.name }); void aoMudar(); } });
+    } catch (e) { if (envioReservado(e)) recusar(qual, e, ""); }       // o motivo ja' esta' na ficha
+  }
+  const anexarPeca = (tipo: string, f: File) => {
+    setTipoDaPeca(tipo);
+    void anexar("anexos", peca, f, "Documento anexado.", async () => {
+      const x = await doServidor();
+      for (const a of x.anexos) if (a.tipo === tipo && !p.anexos.some(y => y.id === a.id) && await mesmoArquivo(f, a)) return x;
+      return null;
+    }, { tipo });
+  };
+  const anexarAssinado = (f: File) => void anexar("assinado", assinado, f, "PDF assinado anexado.", async () => {
+    const x = await doServidor();
+    return await mesmoArquivo(f, { sha256: x.assinado_sha256 ?? null }) ? x : null;
   });
-  const descartar = () => agir("descartar", async () => {
-    await api(`/api/pleitos/${p.id}/descartar`, { method: "POST", body: JSON.stringify({ motivo: motivo.trim() }) });
-    setDescartando(false); setAcabou(true);
-    avisar({ titulo: "Ofício descartado.", texto: p.numero_oficio ?? undefined });
-    aoMudar();
+  const montar = () => agir<Pleito>("montar", "montar", seJa(x => x.situacao === "montado" && x.montado_sha256 !== p.montado_sha256 && mesmoTexto(corpo, x.corpo_carta)), {
+    leva: JSON.stringify({ corpo }), formulario: true,
+    feito: () => { avisar({ titulo: "Carta montada.", texto: p.numero_oficio ?? undefined }); return aoMudar(); },
+  });
+  const atualizarCurva = () => agir<Pleito>("curva", "curva-s", seJa(x => !x.pendencias.some(q => q.codigo === "curva_s")), {
+    feito: () => { setPrevia(null); avisar({ titulo: "Curva S atualizada.", texto: p.numero_oficio ?? undefined }); return aoMudar(); },
+  });
+  // #1046: remove no primeiro clique; o Desfazer (15 s) devolve o anexo, e a recusa aparece no cartao
+  const removerAnexo = (id: number, arquivo: string) => {
+    const rota = `anexos/${id}`, prazo = prazoDoDesfazer();
+    return agir<Pleito>("anexos", `${rota}/remover`, seJa(x => !x.anexos.some(a => a.id === id)), {
+      feito: () => { avisar({ titulo: "Anexo removido.", texto: arquivo, ...desfazerAte(prazo, () => void devolverAnexo(id, arquivo, prazo)) }); return aoMudar(); },
+    });
+  };
+  const devolverAnexo = async (id: number, arquivo: string, ate: number) => {
+    let relido: unknown;
+    setRecusada(null); setSemVolta(null); setVoltando(true);
+    await desfazerRegistro({
+      oQue: "a remoção do anexo", ate, onde: `${arquivo}, no ${nome}`, medicaoId: null, mostrar: avisar, retirar, feito: { titulo: "Anexo de volta.", texto: arquivo },
+      pedir: () => api(`/api/pleitos/${p.id}/anexos/${id}/desfazer-remocao`, { method: "POST" }).catch(e => {
+        if (envioReservado(e) && naPagina.current) void aoMudar();       // o aviso do envio retido aparece no cartao
+        throw e;
+      }),
+      jaDesfeito: async () => (await doServidor()).anexos.some(a => a.id === id),
+      aoFalhar: (frase, tentar) => { setSemVolta({ frase, tentar: tentar ?? null }); return naPagina.current; },
+      aoDesfazer: () => { setSemVolta(null); relido = aoMudar(); return naPagina.current; },
+    });
+    await relido;                                                 // o cartao so' destrava com a lista ja' relida
+    setVoltando(false);
+  };
+  async function abrirPrevia() {
+    setAto("previa"); setRecusada(null); setSemVolta(null);
+    try {
+      setPrevia(await api<Previa>(`/api/pleitos/${p.id}/previa`, { method: "POST" }));
+      setJustificativa(""); setTentou(false);
+    } catch (e) { recusar("previa", e); } finally { setAto(null); }
+  }
+  // o e-mail nao se desfaz: a resposta que se perde espera o servidor dizer se ele saiu
+  const enviar = (m: Mensagem) => {
+    const leva = JSON.stringify({ ...m, justificativa: justificativa || null });
+    const ler = async (): Promise<SituacaoDoEmail> => {
+      const x = await doServidor();
+      return x.situacao === "enviado" ? "saiu" : x.reserva?.ja_saiu ? "retido" : x.envio_reservado_em ? "saindo" : "nao";
+    };
+    return agir<object>("enviar", "enviar", () => emailSaiu(ler), {
+      leva, desistiu: duvida.sinal(), feito: () => { setPrevia(null); setAcabou(true); avisar(emailEnviado("Ofício enviado ao órgão.", m.para)); return aoMudar(); },
+    }, () => mandarEmail(() => api<object>(`/api/pleitos/${p.id}/enviar`, { method: "POST", body: leva }), ler));
+  };
+  const descartar = () => agir<Pleito>("descartar", "descartar", seJa(x => x.situacao === "descartado"), {
+    leva: JSON.stringify({ motivo: motivo.trim() }), formulario: true,
+    feito: () => { setDescartando(false); setAcabou(true); avisar({ titulo: "Ofício descartado.", texto: p.numero_oficio ?? undefined }); return aoMudar(); },
   });
   // issue #447: a curva S fora dos dados de agora trava o envio e a justificativa nao a libera (so' "Atualizar curva S")
   const curvaBloqueia = previa?.pendencias.find(x => x.codigo === "curva_s");
@@ -359,13 +400,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
               <div className="ta-legado">
                 <Checklist itens={itens} legenda={`Anexos de ${p.rotulo}`} editavel={editavel} ocupado={ocupado}
                   aoAnexar={(tipo, input) => { const f = escolhido(input); if (f) anexarPeca(tipo, f); }}
-                  aoRemover={(id, nome) => void agir("anexos", async () => {
-                    // #1046: remove no primeiro clique; o Desfazer (15 s) devolve o anexo, e a recusa aparece no cartao
-                    await api(`/api/pleitos/${p.id}/anexos/${id}/remover`, { method: "POST" });
-                    const ate = prazoDoDesfazer();
-                    avisar({ titulo: "Anexo removido.", texto: nome, prazoAbsoluto: ate, desfazer: () => void devolverAnexo(id, nome, ate) });
-                    aoMudar();
-                  })} />
+                  aoRemover={(id, nome) => void removerAnexo(id, nome)} />
               </div>
               <FichaDoEnvio envio={peca} aoTentar={f => anexarPeca(tipoDaPeca, f)} />
               {recusa("anexos")}
@@ -400,16 +435,10 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           {p.nome_documento && editavel && (
             <div className="k-campo">
               <span className="k-campo__rotulo">PDF assinado no DocuSign</span>
-              {/* .k-anexo--botao: o k-botao por cima do input escondido, com o foco visivel (:focus-within). Do tamanho do botao e
-                  sem o fundo de campo desligado do .k-anexo, que cobriria a linha inteira enquanto o arquivo sobe */}
-              <label className="k-anexo k-anexo--botao" style={{ justifySelf: "start", background: "none" }} aria-busy={assinado.enviando || undefined}>
-                <span className="k-botao k-botao--contorno k-botao--pequeno" aria-disabled={(ocupado && !assinado.enviando) || undefined}>
-                  {assinado.enviando ? assinado.texto : p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}
-                </span>
-                <input type="file" accept="application/pdf" className="k-so-leitor" aria-label="Anexar o PDF assinado" disabled={ocupado}
-                  onChange={ev => { const f = escolhido(ev.currentTarget); if (f) anexarAssinado(f); }} />
-              </label>
-              <FichaDoEnvio envio={assinado} aoTentar={anexarAssinado} />
+              <AnexarNaHora envio={assinado} rotulo="Anexar o PDF assinado" desligado={ocupado} aoEscolher={anexarAssinado}>
+                {p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}
+              </AnexarNaHora>
+              <FichaDoEnvio calada envio={assinado} aoTentar={anexarAssinado} />
               {recusa("assinado")}
             </div>
           )}
@@ -465,8 +494,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                     </CaixaJustificativa>}
                   </>
                 )}{recusada?.ato === "enviar" && (
-                  // a margem de rolagem: abaixo da barra do alto e com o Enviar, que vem logo depois
-                  <div ref={respostaDoEnvio} className="k-pilha k-pilha--3" style={{ padding: "var(--k-espaco-3) var(--k-espaco-3) 0", scrollMarginBlock: 96 }}>{recusa("enviar")}</div>
+                  // a margem de rolagem: vem para a vista com o Enviar, que esta' logo depois
+                  <div ref={respostaDoEnvio} className="k-pilha k-pilha--3" style={{ padding: "var(--k-espaco-3) var(--k-espaco-3) 0", scrollMarginBottom: 96 }}>{recusa("enviar")}</div>
                 )}</>}
                 aoEnviar={m => void enviar(m)} aoDescartar={() => { setPrevia(null); setRecusada(null); }} />
               {previa.total > previa.limite && (
@@ -480,7 +509,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
         )}
       </div>
       {descartando && (
-        <Janela titulo="Descartar este ofício" largura="media" formulario perigo aoFechar={() => { if (!ocupado) fecharDescarte(); }}
+        <Janela titulo="Descartar este ofício" largura="media" formulario perigo presa={ocupado} aoFechar={fecharDescarte}
           texto={`${p.rotulo}${p.numero_oficio ? ` · ${p.numero_oficio}` : ""}: o ofício sai da lista de trabalho e o motivo fica no histórico.`}
           pe={<>
             <Botao onClick={fecharDescarte} disabled={ocupado}>Cancelar</Botao>

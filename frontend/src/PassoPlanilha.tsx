@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { PODE_SAIR } from "./AndamentoEnvio";
-import { api, ApiErro, baixarArquivo, mensagemDeErro } from "./api";
-import { Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
+import { api, ApiErro, baixarArquivo, mensagemDeErro, SEM_CONEXAO, semResposta } from "./api";
+import { Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
+import { useAgirLocal } from "./Boletim";
 import CampoValor from "./CampoValor";
 import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
-import { emailEnviado, envioNaoConfirmado, motivoDoEnvio, semResposta } from "./emailAoOrgao";
+import { emailEnviado, emailSaiu, envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
 import { LENDO_AINDA, useValorDaRevisao } from "./leituraPlanilha";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { brl, fmtQuantidade, fmtTamanho } from "./formato";
@@ -13,18 +14,21 @@ import { encerraORetido } from "./AvisoEnvioRetido";
 import { envioReservado, podeTerFicadoRetido, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import { ir } from "./rota";
-import type { Agir } from "./MedicaoAtos";
 import { JanelaDarBaixa, JanelaLiberarEnvio } from "./MedicaoJanelas";
 import {
-  Arquivo, Bloco, Botao, BotaoLink, CaixaForm, Campo, CampoRotulo, Confirmacao, EsperaLeitura, FeitoEm, Grade, LadoRodape,
+  Arquivo, Bloco, Botao, BotaoLink, CaixaForm, Campo, CampoRotulo, EsperaLeitura, FeitoEm, Grade, LadoRodape,
   LinhaLista, Lista, NaoFeito, Nota, Pares, Recolhe, Recusa, Rodape, Soltar, Tirar, Traco, type Par,
 } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
-import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
+import { desfazerAte, prazoDoDesfazer, useMensagem, useRetirarMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
 import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
-import { dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
+import { mesmoArquivo, mesmoOficio, usePedidoConferido } from "./pedidoConferido";
+import {
+  centavosDoTexto, dataDoEnvio, fatoDaVersao, registrarRevisao, revisaoPendente, rotuloVersao, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha,
+  type Versao,
+} from "./PlanilhaCarta";
 import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
 import { coladoRecusado } from "./valorColado";
 
@@ -44,7 +48,7 @@ const MEIOS = ["SIGA", "E-mail", "Portal", "Balcão do órgão", "Outro"];
 
 /** O envio com o que o servidor manda a mais no externo (planilha_envio.envios). */
 type EnvioDet = EnvioPlanilha & { meio?: string | null; numero_protocolo?: string | null; link_siga?: string | null };
-type PecaDet = { id: number; tipo: string; nome: string; tamanho: number; criado_em?: string | null };
+type PecaDet = { id: number; tipo: string; nome: string; tamanho: number; sha256?: string; criado_em?: string | null };
 type Previa = { numero_oficio: string; oficio_da_carta?: boolean; versao: number; para: string[]; copia: string[]; assunto: string; corpo: string;
   anexos: { nome: string; tamanho: number; sha256: string }[]; total: number; limite: number;
   pendencias: { codigo: string; mensagem: string }[];
@@ -102,10 +106,8 @@ export function PassoPlanilha(props: PropsPassoPlanilha) {
 /** A medicao prevista no cronograma: so' "Iniciar esta medição" (a Nova medicao abre com o nº, a competencia e o
  *  periodo dela). Na antiga (competencia anterior ao mes corrente), a administracao da' baixa. Com baixa, so' os pares. */
 function Prevista({ m, contratoId, titulo, obra, podeEditar, admin, aoMudar }: PropsPassoPlanilha) {
-  const mostrar = useMensagem();
+  const { agir, erro, ocupado, limpar } = useAgirLocal(aoMudar);
   const [baixa, setBaixa] = useState(false);
-  const [salvando, setSalvando] = useState(false);
-  const [erro, setErro] = useState("");
   const comp = competenciaExtenso(m.competencia);
   const pares: Par[] = [["Nº da medição", `${m.numero}ª`], ["Competência", comp]];
   if (m.periodo_inicio && m.periodo_fim) pares.push(["Período", periodo({ periodo_inicio: m.periodo_inicio, periodo_fim: m.periodo_fim })]);
@@ -120,21 +122,11 @@ function Prevista({ m, contratoId, titulo, obra, podeEditar, admin, aoMudar }: P
   }
   const antiga = /^\d{4}-\d{2}/.test(m.competencia) && m.competencia.slice(0, 7) < mesAtualLocal();
   const quem = `${maiuscula(artigo(m))} ${nome(m)}`;
-  const agir: Agir = async (fn, feito) => {
-    setSalvando(true); setErro("");
-    try {
-      const r = await fn();
-      const t = typeof feito === "function" ? feito(r) : feito;
-      if (t) mostrar({ titulo: t });
-      aoMudar();
-      return true;
-    } catch (e) { setErro(mensagemDeErro(e)); return false; } finally { setSalvando(false); }
-  };
   const busca: Record<string, string> = { numero: String(m.numero), competencia: m.competencia.slice(0, 7) };
   if (m.tipo === "projeto") busca.tipo = "projeto";
   const pe = podeEditar ? (
     <>
-      {antiga && admin && <Botao onClick={() => { setErro(""); setBaixa(true); }}>Dar baixa</Botao>}
+      {antiga && admin && <Botao onClick={() => { limpar(); setBaixa(true); }}>Dar baixa</Botao>}
       <Link className="k-botao k-botao--cheio" para={{ tela: "nova-medicao", obra: contratoId }} busca={busca}>Iniciar esta medição</Link>
     </>
   ) : undefined;
@@ -155,7 +147,7 @@ function Prevista({ m, contratoId, titulo, obra, podeEditar, admin, aoMudar }: P
           </>
         )}
       </CaixaForm>
-      {baixa && <JanelaDarBaixa m={m} titulo={titulo} obra={obra} salvando={salvando} agir={agir} erro={erro} aoFechar={() => setBaixa(false)} />}
+      {baixa && <JanelaDarBaixa m={m} titulo={titulo} obra={obra} salvando={ocupado} agir={agir} erro={erro} aoFechar={() => setBaixa(false)} />}
     </>
   );
 }
@@ -165,18 +157,15 @@ function Prevista({ m, contratoId, titulo, obra, podeEditar, admin, aoMudar }: P
 type Painel = null | "revisao" | "sistema" | "liberar" | "complemento" | "reajuste";
 
 function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer, aoRecusar, desfeitos = 0 }: PropsPassoPlanilha) {
-  const mostrar = useMensagem();
+  const mostrar = useMensagem(), retirar = useRetirarMensagem();
   const [d, setD] = useState<DetalhePlanilha | null>(null);
   const [erroLeitura, setErroLeitura] = useState("");
   const [tentativa, setTentativa] = useState(0);
   const [tentando, setTentando] = useState(false);
   const [painel, setPainel] = useState<Painel>(null);
-  const [confirmacao, setConfirmacao] = useState("");
   const [recusa, setRecusa] = useState("");                 // a recusa do Desfazer (no alto do passo)
   const [tentar, setTentar] = useState<TentarDesfazer | null>(null);       // sem resposta do servidor: tentar de novo
   const [reserva, setReserva] = useState<Reserva | null>(null);
-  const [salvando, setSalvando] = useState(false);
-  const [erroJanela, setErroJanela] = useState("");
   // #953 (parte B): as cartas que o sistema escreve; lidas de novo com a medicao
   const [cartas, setCartas, relerCartas] = useCartas(m.id, `${m.estado}-${tentativa}-${desfeitos}`);
 
@@ -212,38 +201,31 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   }, [m.id, m.estado, tentativa, desfeitos]);
 
   /** A recusa do registro do envio ou da revisao, que o formulario ja' mostra: le o passo de novo. Se a releitura tira o
-   *  formulario da tela (o colega ja' enviou esta versao), a frase fica no alto do passo. */
+   *  formulario da tela (o colega ja' enviou esta versao), a frase fica no alto do passo. Sem resposta, quem descobre se o registro
+   *  entrou e' o formulario, que pergunta ate' o servidor voltar. */
   const [recusaDoForm, setRecusaDoForm] = useState("");
   function recusado(e: unknown) {
+    if (semResposta(e)) return;
     setRecusaDoForm(mensagemDeErro(e));
     void carregar(true);            // a releitura que falha nao leva o que se digitou no formulario
     aoRecusar?.(e);
   }
 
-  /** Depois de um ato aceito: le o passo de novo e avisa a pagina. */
-  function depois() {
+  /** Depois de um ato aceito: le o passo de novo e avisa a pagina. A promessa e' a da leitura do passo. */
+  function depois(): Promise<void> {
     setRecusaDoForm("");
-    void carregar();
     relerCartas();
     avisos.current.aoMudar();
+    return carregar();
   }
 
-  // a janela de liberar o envio preso usa o Agir das janelas do kit
-  const agir: Agir = async (fn, feito) => {
-    setSalvando(true); setErroJanela("");
-    try {
-      const r = await fn();
-      const t = typeof feito === "function" ? feito(r) : feito;
-      if (t) mostrar({ titulo: t });
-      setReserva(null);
-      depois();
-      return true;
-    } catch (e) { setErroJanela(mensagemDeErro(e)); return false; } finally { setSalvando(false); }
-  };
+  // a janela de liberar o envio preso
+  const duvida = useDuvidaDoEmail();
+  const liberacao = useAgirLocal(() => { duvida.resolvida(); setReserva(null); return depois(); });
 
   // `envioId`: o evento do envio que o registro devolveu; o servidor desfaz esse, e nao um que outra pessoa registrou
   const desfazer = (versao: number, ate: number, envioId?: number) => desfazerRegistro({
-    oQue: "o registro do envio", ate, onde: `${obra}, ${titulo}`, medicaoId: m.id, mostrar, feito: { titulo: "Registro do envio desfeito." },
+    oQue: "o registro do envio", ate, onde: `${obra}, ${titulo}`, medicaoId: m.id, mostrar, retirar, feito: { titulo: "Registro do envio desfeito." },
     pedir: () => api(`/api/medicoes/${m.id}/planilhas/envio-externo/desfazer`, { method: "POST",
       ...(envioId ? { body: JSON.stringify({ envio_auditoria_id: envioId }) } : {}) }),
     jaDesfeito: async () => !(await api<DetalhePlanilha>(`/api/medicoes/${m.id}`)).envio_planilha.envios.some(e => e.versao === versao),
@@ -255,7 +237,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
     aoDesfazer: () => {
       if (montado.current) setRecusa("");
       const naTela = montado.current || (avisos.current.aoFalharDesfazer?.("") ?? false);
-      depois();
+      void depois();
       return naTela;
     },
   });
@@ -296,7 +278,6 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   const tabelaVersoes = versoes.length > 1 && <Versoes d={d} versoes={versoes} />;
   const topo = (
     <>
-      {confirmacao && <Confirmacao>{confirmacao}</Confirmacao>}
       {recusa && <RecusaDoDesfazer frase={recusa} tentar={tentar} />}
       {!recusa && recusaDoForm && !formAberto && <Recusa>{recusaDoForm}</Recusa>}
     </>
@@ -312,7 +293,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         <FeitoEm data={data} atual={atual} aoIrAtual={aoIrAtual} />
         {/* tambem depois do boletim: a versao que ficou retida segura o espelho ate' alguem a resolver */}
         {s.reserva && podeEditar && (
-          <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>{s.reserva.ja_saiu ? "Concluir registro" : "Liberar o envio"}</Botao>}>
+          <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { liberacao.limpar(); setPainel("liberar"); }}>{s.reserva.ja_saiu ? "Concluir registro" : "Liberar o envio"}</Botao>}>
             {s.reserva.ja_saiu ?? `Envio iniciado e não concluído${s.reserva.reservado_por ? ` por ${s.reserva.reservado_por}` : ""}.`}
           </Aviso>
         )}
@@ -327,25 +308,29 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
           )}
         </Bloco>
         {painel === "reajuste" && (
-          <FormReajusteAtrasado m={m} aoFechar={() => setPainel(null)}
-            aoRegistrar={id => { mostrar({ titulo: `Reajuste da ${m.numero}ª medição registrado.` }); ir({ tela: "medicao", obra: contratoId, id }); }} />
+          <FormReajusteAtrasado m={m} contratoId={contratoId} aoFechar={() => setPainel(null)}
+            aoRegistrar={(id, aberto) => {
+              mostrar({ titulo: `Reajuste da ${m.numero}ª medição registrado.` });
+              if (aberto) ir({ tela: "medicao", obra: contratoId, id }); else void depois();
+            }} />
         )}
         {tabelaVersoes}
         {conteudo}
         {/* #954: o documento anexado depois do envio sai como complemento, em resposta na mesma conversa */}
         <DocumentosDoOrgao d={d} editavel={editavel && d.estado === "planilha_enviada" && !s.pacote} aoMudar={depois}
-          aoComplemento={editavel && s.complemento?.disponivel ? () => { setConfirmacao(""); setPainel("complemento"); } : undefined} />
+          aoComplemento={editavel && s.complemento?.disponivel ? () => setPainel("complemento") : undefined} />
         {painel === "complemento" && (
           <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} complemento aoFechar={() => setPainel(null)}
-            aoReserva={setReserva} aoReler={() => void carregar(true)}
-            aoEnviado={(_, para, naConversa) => {
-              setPainel(null); setRecusa("");
+            aoReserva={setReserva} aoReler={() => void carregar(true)} sinal={duvida.sinal}
+            aoEnviado={(_, para, naConversa, aberta) => {
+              if (aberta) setPainel(null);
+              setRecusa("");
               mostrar(emailEnviado("Complemento enviado ao órgão.", para, ondeSaiu(naConversa)));
               depois();
             }} />
         )}
         {s.reserva && painel === "liberar" && (
-          <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={salvando} agir={agir} erro={erroJanela} aoFechar={() => setPainel(null)}
+          <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={liberacao.ocupado} agir={liberacao.agir} erro={liberacao.erro} aoFechar={() => setPainel(null)}
             envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por, jaSaiu: s.reserva.ja_saiu, saida: s.reserva.saida }]} />
         )}
       </>
@@ -379,7 +364,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       {devolucao}
       {d.leitura_planilha?.aviso && <Aviso tom="alerta">{d.leitura_planilha.aviso}</Aviso>}
       {s.reserva && (
-        <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>{s.reserva.ja_saiu ? "Concluir registro" : "Liberar o envio"}</Botao>}>
+        <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { liberacao.limpar(); setPainel("liberar"); }}>{s.reserva.ja_saiu ? "Concluir registro" : "Liberar o envio"}</Botao>}>
           {s.reserva.ja_saiu ?? `Envio iniciado e não concluído${s.reserva.reservado_por ? ` por ${s.reserva.reservado_por}` : ""}.`}
         </Aviso>
       )}
@@ -387,11 +372,14 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         <>
           <Pares itens={[["Versão vigente", rotuloVersao(vigente.versao)], ["Período", periodo(vigente)], ["Solicitado", brl(vigente.valor_pedido_centavos)]]} />
           <FormRevisao d={d} vigente={vigente} aoFechar={() => setPainel(null)} aoRecusar={recusado}
-            aoRegistrar={(proxima, noLugarDe) => {
-              setPainel(null); setRecusa("");
-              setConfirmacao(`Revisão registrada: ${proxima} da ${d.numero}ª medição. Falta ${s.carta_montada ? "montar a carta e " : ""}registrar o envio da ${proxima} ao órgão.`
-                + (noLugarDe ? ` Ela ficou no lugar da ${noLugarDe}, que entrou enquanto esta página estava aberta.` : ""));
-              depois();
+            aoRegistrar={(versao, aberto, noLugarDe) => {
+              if (aberto) setPainel(null);
+              setRecusa("");
+              mostrar({ titulo: `Revisão registrada: ${versao} da ${d.numero}ª medição.`,
+                texto: `Falta ${s.carta_montada ? "montar a carta e " : ""}registrar o envio da ${versao} ao órgão.`
+                  + (noLugarDe ? ` Ela ficou no lugar da ${noLugarDe}, que entrou enquanto esta página estava aberta.` : ""),
+                ...(noLugarDe ? { tom: "info", permanente: true } : {}) });
+              void depois();
             }} />
         </>
       ) : (
@@ -402,16 +390,15 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
             <FormEnvioExterno d={d} vigente={vigente} podeEnviar={podeEnviar} pacote={!!s.pacote} pendencias={s.pendencias_pacote ?? []}
               podeRevisar={!pendente && !s.reserva} motivo={!s.disponivel ? s.motivo : null}
               // com o envio retido, a revisao espera: primeiro se sabe se a versao de agora saiu
-              aoRevisar={() => { setConfirmacao(""); setPainel("revisao"); }}
-              aoSistema={() => { setConfirmacao(""); setPainel("sistema"); }}
+              aoRevisar={() => setPainel("revisao")}
+              aoSistema={() => setPainel("sistema")}
               aoReserva={r => setReserva(r)} aoRecusar={recusado}
-              aoRegistrar={(envioId, desfaz, porEnviar) => {
-                setConfirmacao(""); setRecusa("");
-                const ate = prazoDoDesfazer();
+              aoRegistrar={(prazo, { envio_auditoria_id: envioId, desfaz, versao_por_enviar: porEnviar }) => {
+                setRecusa("");
                 mostrar({ titulo: porEnviar ? `Envio da ${rotuloVersao(vigente.versao)} registrado.` : "Envio registrado.",
                   texto: porEnviar ? `A ${rotuloVersao(porEnviar)} entrou enquanto esta página estava aberta e ainda precisa ser enviada.` : undefined,
-                  ...(desfaz ? { desfazer: () => { void desfazer(vigente.versao, ate, envioId); }, prazoAbsoluto: ate } : {}) });
-                depois();
+                  ...(desfaz === false ? {} : desfazerAte(prazo, () => void desfazer(vigente.versao, prazo, envioId))) });
+                return depois();
               }} />
           )}
         </>
@@ -424,15 +411,16 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       {painel === "sistema" && (
         <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} aoFechar={() => setPainel(null)}
           cartas={usaCartas(cartas) && cartas.cadastrado ? cartas : null}
-          aoReserva={setReserva} aoReler={() => void carregar(true)}
-          aoEnviado={(oficio, para, naConversa) => {
-            setPainel(null); setConfirmacao(""); setRecusa("");
+          aoReserva={setReserva} aoReler={() => void carregar(true)} sinal={duvida.sinal}
+          aoEnviado={(oficio, para, naConversa, aberta) => {
+            if (aberta) setPainel(null);
+            setRecusa("");
             mostrar(emailEnviado("Planilha enviada ao órgão.", para, `Ofício ${oficio}. ${ondeSaiu(naConversa)}`.trim()));
             depois();
           }} />
       )}
       {painel === "liberar" && s.reserva && (
-        <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={salvando} agir={agir} erro={erroJanela} aoFechar={() => setPainel(null)}
+        <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={liberacao.ocupado} agir={liberacao.agir} erro={liberacao.erro} aoFechar={() => setPainel(null)}
           envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por, jaSaiu: s.reserva.ja_saiu, saida: s.reserva.saida }]} />
       )}
     </>
@@ -441,6 +429,10 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
 
 // -------------------------------------------------------------------------------------------- registrar envio externo
 
+/** O registro do envio externo, como o servidor o devolve. `desfaz`: falso no que encerrou o envio retido, que nao tem o Desfazer;
+ *  `versao_por_enviar`: a revisao que entrou enquanto a pessoa registrava o envio da versao que via. */
+type RegistroDeFora = { envio_auditoria_id?: number; desfaz?: boolean; versao_por_enviar?: number | null };
+
 /** "Registrar envio externo": data (hoje; sem data futura), meio, oficio, processo ou link do SIGA e o .eml. No pe',
  *  "Registrar revisão" (link, sem revisao pendente), o registro (cheio) e "Enviar ao órgão" (contorno, a janela). */
 function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevisar, motivo, aoRevisar, aoSistema, aoReserva, aoRegistrar, aoRecusar }: {
@@ -448,9 +440,8 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
   /** #954: o orgao recebe pelo portal: "Baixar pacote" no lugar de "Enviar ao órgão", e o meio comeca em "Portal" */
   pacote: boolean; pendencias: { mensagem: string }[];
   aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void;
-  /** `desfaz`: falso no registro que encerrou o envio retido, que nao tem o Desfazer; `porEnviar`: a revisao que entrou
-   *  enquanto a pessoa registrava o envio da versao que via */
-  aoRegistrar: (envioId: number | undefined, desfaz: boolean, porEnviar?: number | null) => void;
+  /** ate' quando se desfaz e o que o servidor devolveu (`RegistroDeFora`); a promessa e' a da leitura que tira o formulario da tela */
+  aoRegistrar: (prazo: number, r: RegistroDeFora) => Promise<unknown>;
   /** recusado, o passo se le de novo: a revisao que outra pessoa registrou no meio muda a versao e a saida do envio retido */
   aoRecusar: (e: unknown) => void;
 }) {
@@ -462,8 +453,10 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
   const [eml, setEml] = useState<File | null>(null);
   const [tentou, setTentou] = useState(false);
   // sem o .eml nao ha' arquivo: o botao so' diz "Registrando…"
-  const envio = useEnvioDeArquivo({ antes: "Registrando…", depois: eml ? undefined : "Registrando…" });
-  const ocupado = envio.enviando;
+  const envio = useEnvioDeArquivo({ antes: "Registrando…", depois: eml ? undefined : "Registrando…", oQue: "o envio externo da planilha" });
+  // registrado: ate' o passo se ler de novo e tirar o formulario da tela, o segundo clique registraria outra vez
+  const [registrado, setRegistrado] = useState(false);
+  const ocupado = envio.enviando || registrado;
   const rev = vigente.versao > 1 ? ` · ${rotuloVersao(vigente.versao)}` : "";
   const faltaData = !data ? "Informe a data do envio." : data > hojeLocal() ? "Não aceita data futura." : undefined;
   const erroData = tentou ? faltaData : undefined;
@@ -483,30 +476,38 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
     }, { nome: "pacote.zip" });
   }
 
-  async function registrar() {
+  function registrar() {
+    if (registrado) return;
     setTentou(true);
     if (faltaData) { document.getElementById(`${id}-data`)?.focus(); return; }
-    const fd = new FormData();
+    const fd = new FormData(), prazo = prazoDoDesfazer();
     fd.append("enviado_em", data);
     fd.append("meio", meio);
     fd.append("versao", String(vigente.versao));        // o envio e' da versao que esta' na tela
     if (oficio.trim()) fd.append("numero_oficio", oficio.trim());
     if (processo.trim()) fd.append("numero_protocolo", processo.trim());
     if (eml) fd.append("eml", eml);
-    let r: { envio_auditoria_id?: number; desfaz?: boolean; versao_por_enviar?: number | null };
-    try {
-      r = await envio.enviar<typeof r>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
-    } catch (e) {                                       // o motivo esta' em envio.erro
+    // a resposta que se perdeu, refeita pela leitura: o evento do envio nao vem nela, e o registro que encerrou o envio retido nao se desfaz
+    const entrou = async () => {
+      const x = await api<DetalhePlanilha>(`/api/medicoes/${d.id}`), ultima = Math.max(...x.planilhas.map(v => v.versao));
+      const e = (x.envio_planilha.envios as EnvioDet[]).find(y => y.origem === "externo"
+        && y.versao === vigente.versao && y.enviado_em === data && y.meio === meio && (y.link_siga ?? y.numero_protocolo ?? "") === processo.trim()
+        && (!oficio.trim() || mesmoOficio(oficio, y.numero_oficio)));          // sem o nº digitado, o servidor poe o da carta assinada
+      return e && { desfaz: !retido, versao_por_enviar: ultima > vigente.versao && revisaoPendente(x) ? ultima : null };
+    };
+    envio.enviar<RegistroDeFora>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd, entrou, { formulario: true, feito: async r => {
+      setRegistrado(true);
+      await aoRegistrar(r.envio_auditoria_id ? prazoDoDesfazer() : prazo, r);
+      setRegistrado(false);
+    } }).catch((e: unknown) => {                                       // o motivo esta' em envio.erro
       if (envioReservado(e)) aoReserva(e.corpo);
       aoRecusar(e);
-      return;
-    }
-    aoRegistrar(r?.envio_auditoria_id, r?.desfaz !== false, r?.versao_por_enviar);
+    });
   }
 
   return (
     <CaixaForm titulo={`Registrar envio externo${rev}`} sub="Envio feito pelo SIGA, por e-mail ou no balcão: registre aqui"
-      aoEnviar={() => void registrar()}
+      aoEnviar={registrar}
       pe={(
         <>
           <LadoRodape>{podeRevisar && <BotaoLink onClick={aoRevisar}>Registrar revisão</BotaoLink>}</LadoRodape>
@@ -545,7 +546,7 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
       )}
       {motivo && <Nota>{motivo}</Nota>}
       <FalhaAoBaixar controle={zip} />
-      {ocupado && eml && <BarraDoEnvio progresso={envio.progresso} arquivos={1} />}
+      <BarraDoEnvio envio={envio} />
       {envio.erro && <Recusa>{envio.erro}</Recusa>}
     </CaixaForm>
   );
@@ -582,7 +583,7 @@ function useAvisosDoPeriodo(d: DetalhePlanilha, inicio: string): string[] {
 function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
   d: DetalhePlanilha; vigente: Versao; aoFechar: () => void; aoRecusar: (e: unknown) => void;
   /** `noLugarDe`: a revisao de outra pessoa que entrou com esta pagina aberta e perdeu a vez para esta */
-  aoRegistrar: (versao: string, noLugarDe?: string) => void;
+  aoRegistrar: (versao: string, aberto: boolean, noLugarDe?: string) => void;
 }) {
   const id = useId();
   const [motivo, setMotivo] = useState("");
@@ -607,26 +608,17 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
   };
   const erro = (k: keyof typeof falta) => (tentou ? falta[k] : undefined);
 
-  async function registrar() {
+  function registrar() {
     setTentou(true);
     const primeiro = (Object.keys(falta) as (keyof typeof falta)[]).find(k => falta[k]);
-    if (primeiro) {
+    if (primeiro || !planilha) {
       if (primeiro !== "oficio" && primeiro !== "planilha") document.getElementById(`${id}-${primeiro}`)?.focus();
       return;
     }
     if (coladoRecusado(`${id}-valor`)) return;
-    const fd = new FormData();
-    fd.append("motivo", motivo.trim());
-    fd.append("periodo_inicio", inicio);
-    fd.append("periodo_fim", fim);
-    fd.append("valor", valor);
-    if (oficio && !montada) fd.append("oficio", oficio);
-    fd.append("planilha", planilha!);
-    let r: { versao?: number } | null;
-    try { r = await envio.enviar<{ versao?: number } | null>(`/api/medicoes/${d.id}/planilhas`, fd); }
-    catch (e) { aoRecusar(e); return; }       // o motivo esta' em envio.erro
-    const nova = r?.versao ?? vigente.versao + 1;
-    aoRegistrar(rotuloVersao(nova), nova > vigente.versao + 1 ? rotuloVersao(nova - 1) : undefined);
+    registrarRevisao(envio, d.id, vigente, { motivo, inicio, fim, valor, oficio: montada ? null : oficio, planilha }, {
+      feito: ({ versao: nova }, aberto) => aoRegistrar(rotuloVersao(nova), aberto, nova > vigente.versao + 1 ? rotuloVersao(nova - 1) : undefined),
+    }).catch(aoRecusar);       // o motivo esta' em envio.erro
   }
 
   const arquivo = (f: File | null, tirar: () => void, soltar: ReactNode) => f
@@ -637,7 +629,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
   return (
     <CaixaForm titulo="Registrar revisão" id="form-revisao" rotulo={`Registrar revisão ${proxima}`}
       sub={`A nova versão passa a ser a ${proxima}, e o envio dela é registrado em seguida, neste mesmo passo`}
-      aoEnviar={() => void registrar()}
+      aoEnviar={registrar}
       pe={(
         <>
           <Botao disabled={envio.enviando} onClick={aoFechar}>Cancelar</Botao>
@@ -673,7 +665,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
       </Grade>
       {nota?.tipo === "aviso" && <div role="status"><Aviso tom="alerta" linha>{nota.texto}</Aviso></div>}
       {avisos.length > 0 && <div className="k-pilha k-pilha--2" role="status">{avisos.map(a => <Aviso key={a} tom="alerta" linha>{a}</Aviso>)}</div>}
-      {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
+      <BarraDoEnvio envio={envio} />
       {envio.erro && <Recusa>{envio.erro}</Recusa>}
     </CaixaForm>
   );
@@ -683,8 +675,8 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
  *  saiu sem ele. Valor (com sinal), data-base (so' quando a obra tem duas) e a planilha de reajuste (.xlsx). O servidor
  *  cria (ou usa a prevista de) a medicao de reajuste com a versao 1 da planilha/carta; a carta do reajuste e o envio
  *  ficam no passo "Planilha e carta" da pagina dela, para onde a tela segue. */
-function FormReajusteAtrasado({ m, aoFechar, aoRegistrar }: {
-  m: Medicao; aoFechar: () => void; aoRegistrar: (medicaoId: number) => void;
+function FormReajusteAtrasado({ m, contratoId, aoFechar, aoRegistrar }: {
+  m: Medicao; contratoId: number; aoFechar: () => void; aoRegistrar: (medicaoId: number, aberto: boolean) => void;
 }) {
   const id = useId();
   const [valor, setValor] = useState("");
@@ -698,23 +690,29 @@ function FormReajusteAtrasado({ m, aoFechar, aoRegistrar }: {
   };
   const erro = (k: keyof typeof falta) => (tentou ? falta[k] : undefined);
 
-  async function registrar() {
+  function registrar() {
     setTentou(true);
     if (falta.valor) { document.getElementById(`${id}-valor`)?.focus(); return; }
-    if (coladoRecusado(`${id}-valor`) || falta.planilha) return;
+    if (coladoRecusado(`${id}-valor`) || !planilha) return;
     const fd = new FormData();
     fd.append("valor", valor);
     if (base) fd.append("data_base_mes", base);
-    fd.append("planilha", planilha!);
-    let r: { medicao_id: number };
-    try { r = await envio.enviar<{ medicao_id: number }>(`/api/medicoes/${m.id}/reajuste-atrasado`, fd); } catch { return; }       // o motivo esta' em envio.erro
-    aoRegistrar(r.medicao_id);
+    fd.append("planilha", planilha);
+    // a medicao de reajuste pode ser a de outro registro: a versao 1 dela diz de quem e'
+    const entrou = async () => {
+      const x = (await api<Medicao[]>(`/api/contratos/${contratoId}/medicoes`)).find(y => y.tipo === "reajuste" && y.numero === m.numero
+        && y.competencia === m.competencia && (!base || y.data_base_mes === base));
+      const v = x && (await api<DetalhePlanilha>(`/api/medicoes/${x.id}`)).planilhas.find(y => y.versao === 1);
+      return v && v.valor_pedido_centavos === centavosDoTexto(valor) && await mesmoArquivo(planilha, { sha256: v.sha256_planilha ?? null }) ? { medicao_id: x.id } : null;
+    };
+    void envio.enviar<{ medicao_id: number }>(`/api/medicoes/${m.id}/reajuste-atrasado`, fd, entrou,
+      { formulario: true, feito: (r, aberto) => aoRegistrar(r.medicao_id, aberto) });       // o motivo da recusa esta' em envio.erro
   }
 
   return (
     <CaixaForm titulo="Registrar reajuste atrasado" id="form-reajuste-atrasado" rotulo="Registrar reajuste atrasado"
       sub={`O reajuste da ${m.numero}ª medição sai com planilha, carta e e-mail próprios, na página dele`}
-      aoEnviar={() => void registrar()}
+      aoEnviar={registrar}
       pe={(
         <>
           <Botao disabled={envio.enviando} onClick={aoFechar}>Cancelar</Botao>
@@ -737,7 +735,7 @@ function FormReajusteAtrasado({ m, aoFechar, aoRegistrar }: {
                 aoEscolher={a => setPlanilha(a[0] ?? null)} />}
         </CampoRotulo>
       </Grade>
-      {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
+      <BarraDoEnvio envio={envio} />
       {envio.erro && <Recusa>{envio.erro}</Recusa>}
     </CaixaForm>
   );
@@ -773,7 +771,7 @@ function ConteudoDoEnvio({ d, vigente, oficio }: { d: DetalhePlanilha; vigente: 
 /** "Documentos que o órgão exige": o selo "N de M" (as exigidas prontas; a opcional nao conta), os anexados (com o X
  *  enquanto se edita), o que vai no oficio assinado e os que faltam, com Anexar. Mesmas chamadas do Checklist antigo. */
 function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
-  d: DetalhePlanilha; editavel: boolean; aoMudar: () => void;
+  d: DetalhePlanilha; editavel: boolean; aoMudar: () => unknown;
   /** #954: ha' documento novo depois do envio: "Enviar complemento" abre a janela */
   aoComplemento?: () => void;
 }) {
@@ -782,11 +780,11 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
   const tipoAlvo = useRef("");
   const tipoDaFicha = useRef("");            // o documento do arquivo da ficha: "Tentar novamente" o manda para o mesmo
   const envio = useEnvioDeArquivo();
-  useNaVista(envio.enviando || envio.erro, () => entrada.current?.nextElementSibling);       // a ficha, logo depois do campo de arquivo
-  const [ocupado, setOcupado] = useState(false);
-  const [recusa, setRecusa] = useState("");
+  useNaVista(!!envio.aVista || envio.erro, () => entrada.current?.nextElementSibling);       // a ficha, logo depois do campo de arquivo
+  const conferir = usePedidoConferido(), { agir, erro: recusa, ocupado, limpar } = useAgirLocal();
   const s = d.envio_planilha;
   const pecas = s.pecas as PecaDet[];
+  const lerPecas = async () => (await api<DetalhePlanilha>(`/api/medicoes/${d.id}`)).envio_planilha.pecas as PecaDet[];
   const itens = s.pecas_do_orgao.map(p => {
     const arquivos = pecas.filter(x => x.tipo === p.tipo);
     // a peca que vai no oficio assinado nao se anexa (o servidor recusa); a anexada antes da marca nao vai no e-mail,
@@ -800,24 +798,22 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
   const pedidas = itens.filter(i => i.exigida);
   const prontas = pedidas.filter(i => i.situacao === "anexada" || i.situacao === "no_oficio");
 
-  async function agir(fn: () => Promise<unknown>, feito: string) {
-    setOcupado(true); setRecusa("");
-    try { await fn(); mostrar({ titulo: feito }); aoMudar(); } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(false); }
-  }
-  async function anexar(arquivo: File | undefined, tipo: string) {
+  function anexar(arquivo: File | undefined, tipo: string) {
     if (!arquivo || !tipo) return;
     tipoDaFicha.current = tipo;
     const fd = new FormData();
     fd.append("tipo", tipo);
     fd.append("arquivo", arquivo);
-    setRecusa("");
-    try { await envio.enviar(`/api/medicoes/${d.id}/envio-planilha/pecas`, fd); } catch (e) {       // o motivo esta' na ficha
-      if (mensagemDeErro(e) === SEM_RESPOSTA_DO_ENVIO) aoMudar();       // a lista relida diz se ele entrou
-      return;
-    }
-    mostrar({ titulo: "Documento anexado." });
-    aoMudar();
+    limpar();
+    void envio.enviar<unknown>(`/api/medicoes/${d.id}/envio-planilha/pecas`, fd, async () => {
+      for (const x of await lerPecas()) if (x.tipo === tipo && !pecas.some(y => y.id === x.id) && await mesmoArquivo(arquivo, x)) return x;
+      return null;
+    }, { feito: () => { mostrar({ titulo: "Documento anexado." }); return aoMudar(); } });       // o motivo da recusa esta' na ficha
   }
+  const remover = (a: PecaDet) => agir(fim => conferir<unknown>(() => api(`/api/medicoes/${d.id}/envio-planilha/pecas/${a.id}/remover`, { method: "POST", body: "{}" }),
+    async () => !(await lerPecas()).some(x => x.id === a.id),
+    { ato: String(a.id), recado: () => ({ naoDeu: "Não foi possível remover o documento", se: "se o documento foi removido", onde: a.nome }), ...fim }),
+  "Documento removido.", { depois: aoMudar });
   const parado = ocupado || envio.enviando;
   const botaoAnexar = (tipo: string, rotulo: string) => editavel && (
     <Botao pequeno aria-disabled={parado} aria-label={`Anexar ${rotulo}`} onClick={() => { tipoAlvo.current = tipo; entrada.current?.click(); }}>Anexar</Botao>
@@ -835,15 +831,14 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
           } else if (i.situacao === "falta") { icone = "erro"; apoio = <Selo tom="alerta" pequeno>faltando</Selo>; acao = botaoAnexar(i.tipo, i.rotulo); }
           else { icone = "arquivo"; apoio = "opcional"; acao = botaoAnexar(i.tipo, i.rotulo); }
           // o anexado antes da marca "no ofício" ainda se remove
-          const remover = editavel && i.arquivos.length > 0 && i.arquivos.map(a => (
-            <Tirar key={a.id} rotulo={`Remover ${a.nome}`} desligado={parado}
-              aoTirar={() => void agir(() => api(`/api/medicoes/${d.id}/envio-planilha/pecas/${a.id}/remover`, { method: "POST", body: "{}" }), "Documento removido.")} />
+          const tirar = editavel && i.arquivos.length > 0 && i.arquivos.map(a => (
+            <Tirar key={a.id} rotulo={`Remover ${a.nome}`} desligado={parado} aoTirar={() => void remover(a)} />
           ));
-          return <LinhaLista key={i.tipo} icone={icone} titulo={i.rotulo} apoio={apoio} acao={acao || remover || undefined} />;
+          return <LinhaLista key={i.tipo} icone={icone} titulo={i.rotulo} apoio={apoio} acao={acao || tirar || undefined} />;
         })}
       </Lista>
-      {editavel && <input ref={entrada} type="file" hidden accept=".xlsx,application/pdf" onChange={ev => { void anexar(ev.target.files?.[0], tipoAlvo.current); ev.target.value = ""; }} />}
-      {editavel && <FichaDoEnvio envio={envio} aoTentar={f => void anexar(f, tipoDaFicha.current)} />}
+      {editavel && <input ref={entrada} type="file" hidden accept=".xlsx,application/pdf" onChange={ev => { anexar(ev.target.files?.[0], tipoAlvo.current); ev.target.value = ""; }} />}
+      {editavel && <FichaDoEnvio envio={envio} aoTentar={f => anexar(f, tipoDaFicha.current)} />}
       {aoComplemento && (
         <div className="k-botao-lista">
           <Botao icone="correio" aria-disabled={parado} onClick={aoComplemento}>Enviar complemento</Botao>
@@ -1063,22 +1058,21 @@ const iconeDoAnexo = (n: string): NomeIconeKit => (/\.(zip|xlsx?)$/i.test(n) ? "
  *  servidor: POST /api/medicoes/{id}/envio-planilha/previa), o e-mail editavel, os anexos com o medidor e as pendencias.
  *  Com pendencia, o envio abre a janela de confirmacao com a lista, sem motivo escrito (#993, P28; docs/adr/0002): o
  *  "Confirmar e enviar" manda a lista confirmada junto. O envio (POST /api/medicoes/{id}/envio-planilha) confere os anexos da previa; se mudaram, a
- *  previa abre de novo. O envio retido (409) volta ao passo, onde ele se libera. Enquanto o e-mail sai, a janela nao fecha;
- *  a conexao que cai no meio nao diz que ele nao saiu: a medicao e' relida (`saiu`). */
-function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, aoFechar, aoEnviado, aoReserva, aoReler }: {
+ *  previa abre de novo. O envio retido (409) volta ao passo, onde ele se libera. Fechada com o e-mail saindo, o fim vai na
+ *  mensagem; a conexao que cai no meio nao diz que ele nao saiu: quem diz e' o servidor (`situacao`). */
+function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, aoFechar, aoEnviado, aoReserva, aoReler, sinal }: {
   m: Medicao; d: DetalhePlanilha; vigente: Versao; titulo: string; obra: string; aoFechar: () => void;
   /** #953: com as cartas montadas no passo, o nº e' o da carta: a janela nao o pede e monta o e-mail ao abrir */
   cartas?: EstadoCartas | null;
   /** #954: o complemento (os documentos novos, em resposta na conversa): sem nº do oficio nem justificativa */
   complemento?: boolean;
   /** `aoReler`: depois do erro que pode ter deixado o envio retido, o passo se le de novo: o e-mail que saiu sem o registro
-   *  final, ou que nao se sabe se saiu, aparece com o aviso do envio retido. */
-  aoEnviado: (oficio: string, para: string[], naConversa?: boolean | null) => void; aoReserva: (r: Reserva) => void; aoReler: () => void;
+   *  final, ou que nao se sabe se saiu, aparece com o aviso do envio retido. `sinal`: o de quem o resolve ali (`useDuvidaDoEmail`). */
+  aoEnviado: (oficio: string, para: string[], naConversa: boolean | null | undefined, aberta: boolean) => void; aoReserva: (r: Reserva) => void; aoReler: () => void;
+  sinal: () => AbortSignal;
 }) {
   const id = useId();
-  const mostrar = useMensagem();
-  const naTela = useRef(true);
-  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
+  const conferir = usePedidoConferido();
   const remetente = useRemetente();
   const [oficio, setOficio] = useState("");
   const [previa, setPrevia] = useState<Previa | null>(null);
@@ -1126,31 +1120,34 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
     void enviarJa(msg);
   }
 
-  /** A medicao relida depois de a conexao cair: o e-mail desta versao saiu? No complemento, os documentos dele seguem
-   *  anexados e nao faltam mais (o que outra pessoa removeu no meio nao conta como enviado). */
-  const saiu = () => api<DetalhePlanilha>(`/api/medicoes/${d.id}`).then(({ envio_planilha: s }) => {
-    if (!complemento) return s.envios.some(e => e.origem === "sistema" && e.versao === vigente.versao && !e.nao_entregue);
-    const faltam = s.complemento?.documentos;
-    return !!faltam && !!previa && previa.anexos.every(a => s.pecas.some(p => p.nome === a.nome) && !faltam.includes(a.nome));
-  }, () => false);
+  /** O e-mail desta versao, no servidor. O do complemento saiu quando os documentos dele, ainda anexados, nao faltam mais; o que outra
+   *  pessoa removeu no meio nao diz se tinha ido. */
+  async function situacao(): Promise<SituacaoDoEmail> {
+    const { envio_planilha: s } = await api<DetalhePlanilha>(`/api/medicoes/${d.id}`), faltam = s.complemento?.documentos ?? [];
+    const docs = complemento ? previa?.anexos ?? [] : [];
+    if (docs.some(a => !s.pecas.some(p => p.nome === a.nome))) throw new ApiErro(0, SEM_CONEXAO);
+    const saiu = complemento ? !docs.some(a => faltam.includes(a.nome)) : s.envios.some(e => e.origem === "sistema" && e.versao === vigente.versao && !e.nao_entregue);
+    return saiu ? "saiu" : s.reserva?.ja_saiu ? "retido" : s.reserva ? "saindo" : "nao";
+  }
 
   async function enviarJa(msg: Mensagem) {
     if (!previa) return;
     setEnviando(true); setRecusa("");
-    const terminar = (naConversa?: boolean | null) => { setEnviando(false); setConfirmar(null); aoEnviado(previa.numero_oficio, msg.para, naConversa); };
-    let naConversa: boolean | null | undefined;
+    const anexos_previa = previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 }));
+    const comum = { para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo, anexos_previa };
+    const leva = JSON.stringify(complemento ? comum : {
+      ...comum, numero_oficio: previa.numero_oficio,
+      // #953 (parte C) e #993: as pendencias confirmadas; a conferencia da carta que terminou depois muda a lista e o
+      // envio recusa
+      pendencias_previa: previa.pendencias.map(p => p.mensagem) });
     try {
-      const anexos_previa = previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 }));
-      const comum = { para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo, anexos_previa };
-      const r = await api<{ na_conversa?: boolean | null }>(base, { method: "POST", body: JSON.stringify(complemento ? comum : {
-        ...comum, numero_oficio: previa.numero_oficio,
-        // #953 (parte C) e #993: as pendencias confirmadas; a conferencia da carta que terminou depois muda a lista e o
-        // envio recusa
-        pendencias_previa: previa.pendencias.map(p => p.mensagem) }) });
-      naConversa = r?.na_conversa;
+      await conferir<{ na_conversa?: boolean | null }>(() => mandarEmail(() => api(base, { method: "POST", body: leva }), situacao), () => emailSaiu(situacao), {
+        leva, lugar: miolo.current, desistiu: sinal(), dizer: setRecusa,
+        feito: (r, aberta) => { setEnviando(false); setConfirmar(null); aoEnviado(previa.numero_oficio, msg.para, r.na_conversa, aberta); },
+        recado: () => e => envioNaoConfirmado(e, complemento ? "o complemento" : "a planilha", `${obra}, ${titulo}`),
+      });
     } catch (e) {
-      if (semResposta(e) && await saiu()) { terminar(); return; }
-      if (naTela.current) setRecusa(motivoDoEnvio(e)); else mostrar(envioNaoConfirmado(e));
+      setRecusa(motivoDoEnvio(e));
       setEnviando(false);
       setConfirmar(null);
       if (envioReservado(e)) aoReserva(e.corpo);
@@ -1163,9 +1160,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
           setPrevia(await pedirPrevia(previa.numero_oficio));
         } catch { setPrevia(null); }
       }
-      return;
     }
-    terminar(naConversa);
   }
 
   function clicarEnviar() {
@@ -1191,7 +1186,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
           <Botao disabled={enviando} onClick={aoFechar}>Descartar</Botao>
           <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={clicarEnviar}>{enviando ? "Enviando…" : complemento ? "Enviar complemento" : `Enviar ${artigo(m)} ${nome(m)} ao órgão`}</Botao>
         </>
-      )} presa={enviando}>
+      )}>
       <div className="k-grade k-grade--principal">
         <div className="k-grade__principal k-pilha" ref={miolo}>
           {!daCarta && <form className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao" noValidate aria-label="Montar o e-mail"
@@ -1251,7 +1246,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
       </div>
       {confirmar && previa && (
         <Janela titulo={complemento ? "Enviar o complemento com pendências?" : `Enviar ${artigo(m)} ${nome(m)} com pendências?`} simbolo="enviar" texto={`${obra} · ${titulo}${ver} · pela sua conta${remetente ? ` (${remetente})` : ""}`}
-          presa={enviando} aoFechar={() => setConfirmar(null)}
+          aoFechar={() => setConfirmar(null)}
           pe={<>
             {!enviando && <Botao tom="contorno" onClick={() => setConfirmar(null)}>Voltar para o e-mail</Botao>}
             <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={() => void enviarJa(confirmar)}>{enviando ? "Enviando…" : "Confirmar e enviar"}</Botao>
@@ -1294,7 +1289,7 @@ const ROTULO_ANEXO_FORA: Record<AnexoFora["tipo"], string> = { carta: "Carta", p
 /** #955 (P32): o passo "Planilha e carta" que a medicao passou sem ele ser feito pelo sistema. Quem quiser anexa a
  *  carta ou a planilha depois, sem obrigacao: o anexo e' so' documento (nao vira versao, nao mexe no valor). */
 function PlanilhaNaoFeita({ d, podeEditar, atual, aoIrAtual, aoMudar }: {
-  d: DetalhePlanilha; podeEditar: boolean; atual?: string | null; aoIrAtual?: () => void; aoMudar: () => void;
+  d: DetalhePlanilha; podeEditar: boolean; atual?: string | null; aoIrAtual?: () => void; aoMudar: () => unknown;
 }) {
   const mostrar = useMensagem();
   const entrada = useRef<HTMLInputElement>(null);
@@ -1302,20 +1297,19 @@ function PlanilhaNaoFeita({ d, podeEditar, atual, aoIrAtual, aoMudar }: {
   const tipoDaFicha = useRef<AnexoFora["tipo"]>("carta");       // "Tentar novamente" manda o arquivo como o mesmo tipo
   const envio = useEnvioDeArquivo();
   const anexos = d.anexos_fora ?? [];
-  async function anexar(arquivo: File | undefined, tipo: AnexoFora["tipo"]) {
+  function anexar(arquivo: File | undefined, tipo: AnexoFora["tipo"]) {
     if (!arquivo) return;
     tipoDaFicha.current = tipo;
     const fd = new FormData();
     fd.append("tipo", tipo); fd.append("arquivo", arquivo);
-    try { await envio.enviar(`/api/medicoes/${d.id}/anexos-fora`, fd); } catch (e) {       // o motivo esta' na ficha
-      if (mensagemDeErro(e) === SEM_RESPOSTA_DO_ENVIO) aoMudar();       // a lista relida diz se ele entrou
-      return;
-    }
-    mostrar({ titulo: `${ROTULO_ANEXO_FORA[tipo]} anexada.` });
-    aoMudar();
+    // o servidor reconhece o arquivo que ja' tem
+    void envio.enviar<unknown>(`/api/medicoes/${d.id}/anexos-fora`, fd, undefined, { reenvia: r => r, feito: () => {
+      mostrar({ titulo: `${ROTULO_ANEXO_FORA[tipo]} anexada.` });
+      return aoMudar();
+    } });       // o motivo da recusa esta' na ficha
   }
   const botao = (tipo: AnexoFora["tipo"]) => (
-    <Botao pequeno disabled={envio.enviando} onClick={() => { tipoAlvo.current = tipo; entrada.current?.click(); }}>Anexar {ROTULO_ANEXO_FORA[tipo].toLowerCase()}</Botao>
+    <Botao pequeno aria-disabled={envio.enviando || undefined} onClick={() => { tipoAlvo.current = tipo; entrada.current?.click(); }}>Anexar {ROTULO_ANEXO_FORA[tipo].toLowerCase()}</Botao>
   );
   return (
     <>
@@ -1331,10 +1325,10 @@ function PlanilhaNaoFeita({ d, podeEditar, atual, aoIrAtual, aoMudar }: {
           </Lista>
         ) : <Traco />}
         {podeEditar && <Rodape>{botao("carta")}{botao("planilha")}</Rodape>}
-        {podeEditar && <FichaDoEnvio envio={envio} aoTentar={f => void anexar(f, tipoDaFicha.current)} />}
+        {podeEditar && <FichaDoEnvio envio={envio} aoTentar={f => anexar(f, tipoDaFicha.current)} />}
       </Bloco>
       {podeEditar && <input ref={entrada} type="file" hidden name="anexo_fora" accept="application/pdf,.pdf,.xlsx"
-        aria-label="Escolher o arquivo do anexo" onChange={ev => { void anexar(ev.currentTarget.files?.[0], tipoAlvo.current); ev.currentTarget.value = ""; }} />}
+        aria-label="Escolher o arquivo do anexo" onChange={ev => { anexar(ev.currentTarget.files?.[0], tipoAlvo.current); ev.currentTarget.value = ""; }} />}
     </>
   );
 }

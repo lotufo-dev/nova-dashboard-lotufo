@@ -729,12 +729,13 @@ describe("Reajuste", () => {
 
   // 25/12/2026: o botao so' ficava cinza, e o formulario sumia sem dizer que a resposta entrou
   describe("o retorno de registrar a resposta do órgão", () => {
-    async function preencher(gravar: () => Promise<unknown>, resultado = "indeferido", extra: Record<string, unknown> = {}) {
+    let tela!: ReturnType<typeof render>;
+    async function preencher(gravar: () => Promise<unknown>, resultado = "indeferido", extra: Record<string, unknown> = {}, lido: () => object = () => ({})) {
       Element.prototype.scrollIntoView = vi.fn();
       api.mockImplementation(async (caminho: string) => caminho.endsWith("/reajuste")
-        ? { ciclos: [{ ...cicloPendente(10), ...extra }], pleitos: [enviado({ id: 10, numero_oficio: "CT-122-LT-2026", enviado_em: "2026-06-15" })] }
+        ? { ciclos: [{ ...cicloPendente(10), ...extra }], pleitos: [enviado({ id: 10, numero_oficio: "CT-122-LT-2026", enviado_em: "2026-06-15" })], ...lido() }
         : caminho.endsWith("/respostas") ? gravar() : { instrumentos: [] });
-      render(<ProvedorMensagens><Reajuste contratoId={7} podeEditar /></ProvedorMensagens>);
+      tela = render(<ProvedorMensagens><Reajuste contratoId={7} podeEditar /></ProvedorMensagens>);
       fireEvent.click(await screen.findByRole("button", { name: "Registrar resposta do órgão" }));
       const form = screen.getByRole("form", { name: "Resposta do órgão ao pleito CT-122-LT-2026" });
       for (const [campo, value] of [["Resposta", resultado], ["Data", "2026-10-20"], ["Documento", "Ofício 77/2026"], ["Texto", "Índice não previsto"]]) {
@@ -758,6 +759,54 @@ describe("Reajuste", () => {
       await act(async () => { responder({ id: 3 }); });
       const aviso = (await screen.findByText("Resposta do órgão registrada.")).closest<HTMLElement>(".k-toast")!;
       expect(aviso.querySelector(".k-toast__texto")!.textContent).toBe("CT-122-LT-2026: indeferido em 20/10/2026.");
+    });
+
+    const SEM_RESPOSTA = () => Promise.reject(new ApiErro(0, "Sem conexão com o servidor."));
+    const linhaDoTempo = (...ids: number[]) => ({ linhas_do_tempo: [{ data_base_mes: "2024-06", ciclo: 2026, termo: null, aditivos: [],
+      respostas: ids.map(id => ({ ...indeferimento, id, pleito_id: 10, ...(id === 3 && { data: "2026-10-20", documento: "Ofício 77/2026", texto: "Índice não previsto" }) })) }] });
+
+    it("a resposta do servidor que se perde, com o registro lá: confirma e fecha o formulário", async () => {
+      let gravou = false;
+      const form = await preencher(() => { gravou = true; return SEM_RESPOSTA(); }, "indeferido", {}, () => linhaDoTempo(...(gravou ? [2, 3] : [2])));
+      expect(await screen.findByText("Resposta do órgão registrada.")).toBeTruthy();
+      expect(form.isConnected).toBe(false);
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    // a data nova aparecia confirmada, e a obra ficava com a de antes
+    it("a data corrigida depois da resposta que se perdeu é a que vai, e a que se confirma", async () => {
+      let fora = false;
+      const datas: string[] = [];
+      const form = await preencher(async () => {
+        datas.push(JSON.parse(gravacoes().at(-1)![1].body).data);
+        if (datas.length > 1) return { id: 4 };
+        fora = true;
+        return SEM_RESPOSTA();
+      }, "indeferido", {}, () => { if (fora) throw new ApiErro(0, "Sem conexão com o servidor."); return linhaDoTempo(...(datas.length ? [2, 3] : [2])); });
+      expect((await within(form).findByRole("alert")).textContent).toBe("Não foi possível confirmar se a resposta do órgão foi registrada. Sem conexão com o servidor.");
+      fora = false;
+      fireEvent.change(within(form).getByLabelText("Data"), { target: { value: "2026-10-22" } });
+      fireEvent.click(within(form).getByRole("button", { name: "Registrar resposta" }));
+      const aviso = (await screen.findByText("Resposta do órgão registrada.")).closest<HTMLElement>(".k-toast")!;
+      expect(aviso.querySelector(".k-toast__texto")!.textContent).toBe("CT-122-LT-2026: indeferido em 22/10/2026.");
+      expect(datas).toEqual(["2026-10-20", "2026-10-22"]);
+    });
+
+    it("a resposta que se perde, sem o registro lá: o motivo fica no formulário", async () => {
+      const form = await preencher(SEM_RESPOSTA, "indeferido", {}, () => linhaDoTempo(2));
+      expect((await within(form).findByRole("alert")).textContent).toBe("Sem conexão com o servidor.");
+    });
+
+    it.each([
+      ["recusou", new ApiErro(422, "Data da resposta futura"), "Não foi possível registrar a resposta do órgão", "Pleito CT-122-LT-2026. Data da resposta futura."],
+      ["não respondeu", new ApiErro(0, "Sem conexão com o servidor."), "Confira se a resposta do órgão foi registrada", "Pleito CT-122-LT-2026. A resposta do servidor não chegou."],
+    ])("quem saiu da página no meio lê na mensagem quando o servidor %s", async (_caso, erro, titulo, texto) => {
+      let recusar!: (e: unknown) => void;
+      await preencher(() => new Promise((_ok, erro_) => { recusar = erro_; }));
+      tela.rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+      await act(async () => { recusar(erro); });
+      const alerta = await screen.findByRole("alert");
+      expect([".k-toast__titulo", ".k-toast__texto"].map(c => alerta.querySelector(c)!.textContent)).toEqual([titulo, texto]);
     });
 
     it("sem efeito: diz que a resposta de antes foi anulada", async () => {
