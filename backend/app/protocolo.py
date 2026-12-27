@@ -14,7 +14,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, replace
-from html import escape
+from html import escape, unescape
 
 from app import nome_obra
 from app import (ac_da_carta, arquivos, assinatura, auditoria, carta, cadastro_arquivos, checklist, correio, db,
@@ -60,6 +60,7 @@ CERTIDOES_MUDARAM = ("As certidões escolhidas mudaram depois que o pacote foi m
 CERTIDAO_FORA_DO_PACOTE = ("Há certidão marcada que não está no pacote montado: monte o pacote de novo para levá-la "
                            "(e assine de novo, se já tinha assinado) ou desmarque-a")
 SELECAO_MUDOU = "As certidões escolhidas mudaram depois da prévia: confira o e-mail de novo antes de enviar"
+LINKS_MUDARAM = "Os links do OneDrive mudaram depois da prévia: confira o e-mail de novo antes de enviar"
 APOSTILAMENTO_MUDOU = ("O apostilamento do reajuste mudou depois da montagem: monte o pacote de novo (e assine de novo, "
                        "se já tinha assinado)")
 # Rodada 2 da PR #435: a frase do termo nunca fica no texto editavel. O texto da carta (o padrao, o gravado e o editado)
@@ -2068,7 +2069,7 @@ def previa_envio(conn, protocolo_ids: list[int], remetente: str | None = None,
     corpo = carta.preencher(textos.get(k_corpo, ""), campos).strip()
     por_link = [x for p in ps for x in links(conn, p["id"])]
     if por_link:        # antes da assinatura ("Atenciosamente,"), como o Outlook poe o link do OneDrive
-        bloco = "Arquivos por link (OneDrive):\n" + "\n".join(f"{x['nome']}: {x['url']}" for x in por_link)
+        bloco = _bloco_dos_links(por_link)
         partes = corpo.rsplit("\n\n", 1)
         corpo = f"{partes[0]}\n\n{bloco}\n\n{partes[1]}" if len(partes) == 2 else f"{corpo}\n\n{bloco}"
     return {"para": para, "copia": copia, "assunto": carta.preencher(textos.get(k_assunto, ""), campos),
@@ -2092,6 +2093,27 @@ def _html(corpo: str) -> str:
         t = escape(texto)
         return _URL.sub(lambda m: f'<a href="{m.group(0)}">{m.group(0)}</a>', t).replace(chr(10), "<br>")
     return "".join(f"<p>{par(p)}</p>" for p in corpo.strip().split("\n\n"))
+
+
+def _bloco_dos_links(por_link: list[dict]) -> str:
+    return "Arquivos por link (OneDrive):\n" + "\n".join(f"{x['nome']}: {x['url']}" for x in por_link)
+
+
+def _html_com_links(corpo: str, por_link: list[dict]) -> str:
+    """O corpo que sai, com todos os links do envio: o que a pessoa apagou do texto volta no bloco, antes da despedida
+    (ou no fim). O link so' chega ao orgao pelo texto, e a janela de confirmacao diz que ele vai."""
+    pronto = _html(corpo)
+    presentes = {unescape(x) for x in re.findall(r'<a href="([^"]*)"', pronto)}
+    faltam = [x for x in por_link if x["url"] not in presentes]
+    if not faltam:
+        return pronto
+    bloco, fim = _html(_bloco_dos_links(faltam)), pronto.rfind("Atenciosamente")
+    inicio = pronto.rfind("<p>", 0, fim) if fim >= 0 else -1
+    if inicio >= 0 and inicio + len("<p>") == fim:                  # o texto que ninguem formatou: um <p> por paragrafo
+        return pronto[:inicio] + bloco + pronto[inicio:]
+    if fim >= 0 and pronto[:fim].endswith("<br>"):                  # o do editor: uma linha por <br>
+        return pronto[:fim] + bloco.removeprefix("<p>").removesuffix("</p>") + "<br><br>" + pronto[fim:]
+    return pronto + bloco
 
 
 def _oficio_da_medicao(conn, medicao_id: int) -> str | None:
@@ -2118,13 +2140,16 @@ def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:
 def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia: list[str], assunto: str,
            corpo: str, justificativa: str | None = None, hoje: datetime.date | None = None,
            cco: list[str] | None = None, anexos_previa: list[dict] | None = None,
-           confirmadas: list[str] | None = None, certidoes_previa: list[str] | None = None) -> int:
+           confirmadas: list[str] | None = None, certidoes_previa: list[str] | None = None,
+           links_previa: list[int] | None = None) -> int:
     """`confirmadas` (issue #213): as pendencias que a pessoa viu e confirmou. Com pendencia na previa, o envio so' sai
     com elas iguais as de agora, conferidas de novo sob o lock da reserva; a confirmacao (quem, quando, a lista) entra
     na auditoria na mesma transacao da reserva, antes do e-mail. A justificativa escrita so' e' exigida no reajuste sem
     apostilamento (a nota divergente espera o "Validar" do passo Notas, issue #996); o que falta e a certidao vencida passam com a confirmacao (issue #956).
     `certidoes_previa` (issue #956): as certidoes escolhidas que a previa mostrou; outra escolha agora recusa
-    (AnexosMudaram), antes da reserva e de novo depois dela. None nao confere (a rota antiga de protocolos)."""
+    (AnexosMudaram), antes da reserva e de novo depois dela. None nao confere (a rota antiga de protocolos).
+    `links_previa`: os links do OneDrive (ids) que a previa mostrou, conferidos do mesmo jeito: o que um colega tirou
+    continuaria no texto escrito, e o novo ficaria de fora."""
     hoje = hoje or tempo.hoje_local()
     ps = [_linha(conn, i) for i in protocolo_ids]
     pv = previa_envio(conn, protocolo_ids, hoje=hoje)
@@ -2156,6 +2181,8 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
         _conferir_anexos(anexos_previa, pv["anexos"])
     if certidoes_previa is not None and sorted(certidoes_previa) != pv["certidoes"]:
         raise AnexosMudaram(SELECAO_MUDOU)
+    if links_previa is not None and sorted(links_previa) != sorted(x["id"] for x in pv["links"]):
+        raise AnexosMudaram(LINKS_MUDARAM)
     justificativa = (justificativa or "").strip() or None
     _conferir_confirmacao(pv["pendencias"], confirmadas)
     _conferir_justificativa(pv["pendencias"], justificativa)      # issue #278
@@ -2215,6 +2242,10 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
             raise Bloqueio(" · ".join(dict.fromkeys(agora)))
         if certidoes_previa is not None and sorted(k for x in agora_ps for k in marcadas(conn, x, hoje)) != pv["certidoes"]:
             raise AnexosMudaram(SELECAO_MUDOU)
+        por_link = [k for x in agora_ps for k in links(conn, x["id"])]
+        if [x["id"] for x in por_link] != [x["id"] for x in pv["links"]]:
+            raise AnexosMudaram(LINKS_MUDARAM)
+        corpo_html = _html_com_links(corpo, por_link)
         # issue #956: as certidoes que vao (a escolha, com o id e a validade), para a auditoria do envio
         vao = {x["id"]: certidoes_que_vao(conn, x, hoje) for x in agora_ps}
         _conferir_anexos(pv["anexos"], [{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest()}
@@ -2233,11 +2264,13 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
                  "justificativa": justificativa, "pendencias": pv["pendencias"], "confirmadas": faltam,
                  "textos": {str(k): v for k, v in texto_enviado.items()},
                  "certidoes": {str(k): [{c: x[c] for c in ("chave", "certidao_id", "validade", "vencida")} for x in v]
-                               for k, v in vao.items()}}
+                               for k, v in vao.items()},
+                 # o texto que saiu (na auditoria do envio): por ele se sabe depois qual link o orgao recebeu
+                 "corpo": corpo_html}
         falha = {"chave": "protocolo:" + ",".join(str(x["id"]) for x in ps), "objeto_id": ps[0]["id"],
                  "contrato_id": ps[0]["contrato_id"], "medicao_id": m0["id"] if m0 else None}
         envio_id = correio.enviar_e_registrar(conn, usuario, "protocolo", para,
-                                              [x.strip() for x in copia if x.strip()], assunto, _html(corpo),
+                                              [x.strip() for x in copia if x.strip()], assunto, corpo_html,
                                               anexos, cco=cco, falha=falha,
                                               reserva=("protocolos", [x["id"] for x in ps]), marca=marca)
     except correio.EnvioNaoRegistrado:

@@ -632,7 +632,8 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
 
 def enviar(conn, usuario: dict, protocolo_id: int, para: list[str], copia: list[str], assunto: str, corpo: str,
            justificativa: str | None, cco: list[str] | None = None, *, anexos_previa: list[dict],
-           confirmadas: list[str] | None = None, certidoes_previa: list[str] | None = None) -> int:
+           confirmadas: list[str] | None = None, certidoes_previa: list[str] | None = None,
+           links_previa: list[int] | None = None) -> int:
     """Envia pelo Outlook de quem esta' logado e marca `protocolada` (protocolo.enviar). Bloqueio -> protocolo.Bloqueio.
     `anexos_previa` (issue #100): os anexos que a tela mostrou; se o servidor montar outros, recusa antes de reservar
     (protocolo.AnexosMudaram). Obrigatorio (gate Sol S1, PR #141): None nao vira envio sem conferencia.
@@ -649,7 +650,7 @@ def enviar(conn, usuario: dict, protocolo_id: int, para: list[str], copia: list[
     with andamento_envio.acompanhar("protocolos", protocolo_id):
         return protocolo.enviar(conn, usuario, [protocolo_id], para, copia, assunto, corpo, justificativa, cco=cco,
                                 anexos_previa=anexos_previa, confirmadas=confirmadas,
-                                certidoes_previa=certidoes_previa)
+                                certidoes_previa=certidoes_previa, links_previa=links_previa)
 
 
 # --- envio feito por fora --------------------------------------------------------------------------

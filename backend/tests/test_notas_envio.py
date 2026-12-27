@@ -1539,7 +1539,7 @@ def _corpo(d, **extra):
     # issue #100: o envio da nota leva sempre os anexos que a previa mostrou; issue #956: e a escolha das certidoes
     vistos = [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in d["previa"]["anexos"]]
     return {**{k: d["previa"][k] for k in ("para", "copia", "assunto", "corpo")}, "anexos": vistos,
-            "certidoes": d["certidoes"], **extra}
+            "certidoes": d["certidoes"], "links": [x["id"] for x in d["previa"]["links"]], **extra}
 
 
 def test_cco_do_envio_da_nota_chega_ao_email_e_ao_registro(api, tmp_path):
@@ -1834,6 +1834,76 @@ def test_dois_envios_simultaneos_com_o_que_falta_e_a_vencida_um_sai(api, monkeyp
         f.join(timeout=60)
     assert sorted(respostas) == [200, 409]
     assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 1 and len(_confirmacoes(c)) == 1
+
+
+def _links(cl, monkeypatch, pid, *nomes):
+    monkeypatch.setenv("DASH_SHAREPOINT_HOSTS", "exemplo.sharepoint.com")
+    for nome in nomes:
+        r = cl.post(f"/api/protocolos/{pid}/links", json={"nome": nome, "url": _url(nome)})
+        assert r.status_code == 200, r.text
+
+
+def _url(nome):
+    return f"https://exemplo.sharepoint.com/f/{nome.lower()}?e=1&x=2"
+
+
+def _enviado(tmp_path):
+    arquivo, = (tmp_path / "sim" / "enviados").glob("*.json")
+    return json.loads(arquivo.read_text(encoding="utf-8"))["corpo"]
+
+
+@pytest.mark.parametrize("corpo,antes", [
+    ("Prezados,\n\nSegue a nota.\n\nAtenciosamente,", "<p>Atenciosamente"),
+    ("<div>Prezados,</div><div><br></div><div>Segue a <b>nota</b>.</div><div><br></div><div>Atenciosamente,</div>", "<br>Atenciosamente"),
+    ("Segue a nota.", None)])
+def test_o_link_apagado_do_texto_vai_no_email_mesmo_assim(api, tmp_path, monkeypatch, corpo, antes):
+    """O link so' chega ao orgao pelo texto: quem escreve por cima do texto montado o apagava, e a tela dizia que ia."""
+    cl, c, ids = api
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"],
+                                                    "medicao_ids": [ids["sinfra_exec"]]}).json()["protocolo_id"]
+    _links(cl, monkeypatch, pid, "Diario", "Fotos")
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    fica = corpo.replace("Segue a", f"Fotos: {_url('Fotos').replace('&', '&amp;') if '<' in corpo else _url('Fotos')} e a")
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d, corpo=fica, confirmadas=d["pendencias"],
+                                                              links=[x["id"] for x in d["previa"]["links"]]))
+    assert r.status_code == 200, r.text
+    saiu = _enviado(tmp_path)
+    for nome in ("Diario", "Fotos"):                # o que ficou no texto nao se repete
+        assert saiu.count(f'<a href="{_url(nome).replace("&", "&amp;")}">') == 1
+    assert saiu.count("Arquivos por link (OneDrive):") == 1
+    if antes:
+        assert saiu.index("Arquivos por link") < saiu.index(antes)
+    # o texto que saiu fica guardado com o registro do envio
+    guardado = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='correio.envio'").fetchone()[0])
+    assert guardado["reserva"]["marca"]["corpo"] in saiu
+
+
+def test_o_link_trocado_por_um_colega_recusa_o_email_aberto_antes(api, tmp_path, monkeypatch):
+    cl, c, ids = api
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"],
+                                                    "medicao_ids": [ids["sinfra_exec"]]}).json()["protocolo_id"]
+    _links(cl, monkeypatch, pid, "Errado")
+    aberto = cl.get(f"/api/notas/envio/{pid}").json()
+    velho = [x["id"] for x in aberto["previa"]["links"]]
+    assert cl.post(f"/api/protocolos/{pid}/links/{velho[0]}/remover").status_code == 200
+    _links(cl, monkeypatch, pid, "Certo")
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(aberto, confirmadas=aberto["pendencias"], links=velho))
+    assert r.status_code == 422 and r.json()["detail"] == {"codigo": "ANEXOS_MUDARAM", "mensagem": protocolo.LINKS_MUDARAM}
+    assert not (tmp_path / "sim" / "enviados").exists()
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+
+    # trocado de novo entre a conferencia e a reserva: tambem nao sai, e a reserva se solta
+    original = protocolo.envio_reserva.reservar
+
+    def troca(conn, *a, **k):
+        original(conn, *a, **k)
+        conn.execute("UPDATE protocolo_links SET removido_em=datetime('now') WHERE protocolo_id=?", (pid,))
+    monkeypatch.setattr(protocolo.envio_reserva, "reservar", troca)
+    corpo = _corpo(d, confirmadas=d["pendencias"], links=[x["id"] for x in d["previa"]["links"]])
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo)
+    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM", r.text
+    assert not (tmp_path / "sim" / "enviados").exists()
+    assert c.execute("SELECT envio_reservado_em FROM protocolos WHERE id=?", (pid,)).fetchone()[0] is None
 
 
 def test_duas_aberturas_simultaneas_do_envio_criam_um_protocolo(api, monkeypatch):

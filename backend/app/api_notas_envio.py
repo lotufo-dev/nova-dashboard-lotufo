@@ -38,6 +38,8 @@ class EnviarIn(BaseModel):
     confirmadas: Confirmadas = None
     # issue #956: as certidoes escolhidas que a previa mostrou ("<entidade_id>:<tipo>"); outra escolha agora recusa
     certidoes: list[Annotated[str, Field(max_length=40)]] | None = Field(default=None, max_length=200)
+    # os links do OneDrive (ids) que a previa mostrou; a lista de agora diferente recusa, como os anexos
+    links: list[int] | None = Field(default=None, max_length=200)
 
 
 class CertidoesIn(BaseModel):
@@ -103,7 +105,7 @@ def enviar(pid: ID, dados: EnviarIn, usuario: dict = Depends(exigir("editar_cada
                                  _emails(dados.copia), dados.assunto.strip(), dados.corpo, dados.justificativa,
                                  cco=_emails(dados.cco),
                                  anexos_previa=[a.model_dump() for a in dados.anexos], confirmadas=dados.confirmadas,
-                                 certidoes_previa=dados.certidoes)
+                                 certidoes_previa=dados.certidoes, links_previa=dados.links)
     except envio_reserva.EnvioEmAndamento as e:
         conn.rollback()
         raise HTTPException(409, detail=e.detalhe()) from None

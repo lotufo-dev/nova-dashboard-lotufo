@@ -695,6 +695,24 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByRole("button", { name: "Desfazer" })).toBeNull();
   });
 
+  it("o link apagado do texto: a janela diz que ele ainda vai, e o envio leva os links que a tela mostrou", async () => {
+    const links = [{ id: 4, nome: "Fotos da obra", url: "https://exemplo.sharepoint.com/f?a=1&b=2" }, { id: 5, nome: "Diário", url: "https://exemplo.sharepoint.com/d" }];
+    responder(det({ pendencias: [], envio: PRONTO, previa: { ...det().previa, corpo: `Fotos: ${links[0].url}\nDiário: ${links[1].url}`, links } }));
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+    expect(within(confirmacao()).queryByText(/apagado do texto/)).toBeNull();
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Voltar para o e-mail" }));
+    const corpo = screen.getByRole("textbox", { name: "Corpo do e-mail" });
+    corpo.innerHTML = "<div>Fotos: https://exemplo.sharepoint.com/f?a=1&amp;b=2</div>";
+    fireEvent.input(corpo);
+    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+    expect(within(confirmacao()).getByText("Link apagado do texto, mas vai no e-mail").closest(".k-aviso")!.textContent)
+      .toContain("Diário. Para não mandar, volte e remova dos anexos.");
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    await waitFor(() => expect(enviados()).toHaveLength(1));
+    expect(JSON.parse(enviados()[0][1].body).links).toEqual([4, 5]);
+  });
+
   // #1046: remover age no clique e tem o Desfazer de 15 s, que o servidor ja' aceita para o documento
   const COM_DOCUMENTO = (dentro: boolean) => det({ pendencias: [], envio: PRONTO, extras: dentro ? [{ id: 3, nome: "fotos.pdf", tamanho: 3000 }] : [],
     previa: { ...det().previa, anexos: [...det().previa.anexos, ...(dentro ? [{ nome: "fotos.pdf", tamanho: 3000, origem: "anexo" }] : [])] } });

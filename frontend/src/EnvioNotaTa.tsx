@@ -484,7 +484,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       await api(`/api/notas/envio/${pid}/enviar`, { method: "POST", body: JSON.stringify({
         para: m.para, copia: m.copia, cco: m.cco, assunto: m.assunto, corpo: m.corpo,
         ...(exige ? { justificativa: justificativa.trim() } : {}),
-        confirmadas: pendencias.length > 0 ? pendencias : null, certidoes: det?.certidoes ?? null, anexos: anexosVistos }) });
+        confirmadas: pendencias.length > 0 ? pendencias : null, certidoes: det?.certidoes ?? null, anexos: anexosVistos,
+        links: (det?.previa.links ?? []).map(l => l.id) }) });
     } catch (x) {
       setFazendo(null);
       if (!noPasso.current) { avisarQuemSaiu(semResposta(x) ? "Confira o envio da nota" : NAO_DEU.enviar, semResposta(x) ? SEM_RESPOSTA_DO_EMAIL : mensagem(x)); return; }
@@ -1118,6 +1119,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
 
   const n = det?.previa.anexos.length ?? 0;
   const k = det?.previa.links?.length ?? 0;
+  // o servidor poe de volta o link que a pessoa apagou do texto: a janela diz qual (no corpo do editor, o "&" vem escapado)
+  const linksForaDoTexto = (det?.previa.links ?? []).filter(l => !confirmar?.corpo.replaceAll("&amp;", "&").includes(l.url));
   const email = (
     <>
       {!podeEditar && <EsperaLeitura texto="Aguardando o registro do envio pela engenharia" />}
@@ -1138,6 +1141,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
                 <ListaCurta itens={(det?.previa.anexos ?? []).map(a => a.nome)} /></>],
             ]} />
           </div>
+          {linksForaDoTexto.length > 0 && <Aviso tom="alerta" titulo="Link apagado do texto, mas vai no e-mail">
+            {linksForaDoTexto.map(l => l.nome).join(", ")}. Para não mandar, volte e remova dos anexos.</Aviso>}
           {/* issue #956: o que falta e o que vai vencido, sem motivo; o servidor grava a lista com o envio */}
           {gruposDaConfirmacao(itensPendencia).map(g => <AvisoLista key={g.titulo} tom={g.tom} titulo={g.titulo} itens={g.itens} />)}
           {enviando
