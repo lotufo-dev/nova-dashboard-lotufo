@@ -1008,8 +1008,9 @@ def a_validar_desde(conn) -> dict[int, str]:
         if estado == "espelho_enviado" and pior > 1:
             # chegada a nota que atende o espelho, a mensagem depois dela nao pede mais nada (pode ser o agradecimento): a errada
             # fica na medicao, a' espera do cancelamento no RM. So' a diferenca de valor, tomador ou municipio pede outra
+            no_correio = {x["nota_id"]: c["no_correio"] for x, c in zip(esperam, chegadas, strict=True)}
             errada = any(any(d["campo"] in CAMPOS_QUE_TRAVAM and d["campo"] != "sem_saida" and d.get("grau") == "divergente"
-                             for d in x["diferencas"]) and not _ja_veio_a_certa(conn, mid, x["nota_id"], esperam)
+                             for d in x["diferencas"]) and not _ja_veio_a_certa(conn, mid, x["nota_id"], esperam, no_correio)
                          for x in esperam)
             ate = None if errada else max(c["no_correio"] for c in chegadas)
             chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["no_correio"])
@@ -1022,11 +1023,13 @@ def a_validar_desde(conn) -> dict[int, str]:
     return out
 
 
-def _ja_veio_a_certa(conn, medicao_id: int, errada_id: int, esperam: list[dict]) -> bool:
+def _ja_veio_a_certa(conn, medicao_id: int, errada_id: int, esperam: list[dict], no_correio: dict[int, str]) -> bool:
     """Alguma das notas que esperam atende, em valor, tomador e municipio, a saida do espelho para a qual a nota `errada_id`
     veio? Quem ocupa a saida nao responde: a de tomador ou municipio errado tem o valor dela e continua ali, com a certa
     de sobra, ate' o RM cancelar a errada. A saida e' a do valor da nota (entre duas de mesmo valor, a que ela ocupa); no
-    valor errado, a que ela ocupa ou, se a certa ja' a tomou, a do mesmo municipio."""
+    valor errado, a que ela ocupa ou, se a certa ja' a tomou, a do mesmo municipio. A certa que ja' estava ali antes da
+    errada nao responde por ela; e se o municipio da errada aponta outra saida, ainda sem nota certa (a nota saiu com o
+    valor da outra), so' responde a que chegou depois de outra ser pedida."""
     lidas = {n["id"]: _lida_da_nota(n) for n in _alocadas(conn, medicao_id)}
     errada = lidas[errada_id]
     municipio = (errada["municipio"] or "").lower()
@@ -1034,12 +1037,20 @@ def _ja_veio_a_certa(conn, medicao_id: int, errada_id: int, esperam: list[dict])
     def sinais(e: dict) -> tuple:
         return (e["valor"] == errada["valor_centavos"], e["nota_id"] == errada_id,
                 bool(municipio) and (e["municipio"] or "").lower() == municipio)
-    saida = max(esperadas(conn, medicao_id), key=sinais, default=None)
+    esp = esperadas(conn, medicao_id)
+    saida = max(esp, key=sinais, default=None)
     if saida is None or not any(sinais(saida)):
         return False
     contrato = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (medicao_id,)).fetchone()[0]
     cnpj = _cnpj_do_orgao(conn, contrato)
-    return any(grupo(conferir(saida, lidas[x["nota_id"]], cnpj, ("valor",))) < 3 for x in esperam)
+
+    def certas(e: dict) -> list[int]:
+        return [x["nota_id"] for x in esperam if grupo(conferir(e, lidas[x["nota_id"]], cnpj, ("valor",))) < 3]
+    vieram = [n for n in certas(saida) if no_correio[n] >= no_correio[errada_id]]
+    if any(e is not saida and sinais(e)[2] and not certas(e) for e in esp):
+        vieram = [n for n in vieram if _espelho_saiu_depois(conn, medicao_id, no_correio[errada_id])
+                  or _respondido_pelo_outlook_depois(conn, medicao_id, no_correio[errada_id], no_correio[n])]
+    return bool(vieram)
 
 
 def _espelho_saiu_depois(conn, medicao_id: int, chegou_em: str) -> bool:
