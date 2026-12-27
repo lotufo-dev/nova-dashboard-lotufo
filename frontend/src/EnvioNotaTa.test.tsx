@@ -1252,6 +1252,51 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  /** O passo do envio, que se fecha e se abre de novo dentro da mesma pagina. */
+  function comOutroPasso() {
+    const passo = (aberto: boolean) => aberto
+      ? <EnvioNotaTa envios={[PRONTO]} medicaoId={10} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={() => Promise.resolve()} aoAnexarItem={() => {}}
+          aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{(email, anexos) => <>{email}{anexos}</>}</EnvioNotaTa>
+      : <p>Notas</p>;
+    const { rerender } = render(passo(true), { wrapper: ProvedorMensagens });
+    return async () => { rerender(passo(false)); rerender(passo(true)); await screen.findByText("NFS 2318.pdf"); };
+  }
+
+  it("o Desfazer clicado depois de ir a outro passo e voltar, ou na segunda tentativa: o anexo aparece na lista que está aberta", async () => {
+    let dentro = true, cai = true;
+    responder(null, caminho => {
+      if (caminho === "/api/notas/envio/7") return COM_DOCUMENTO(dentro);
+      if (caminho.endsWith("/remover")) { dentro = false; return {}; }
+      if (!caminho.endsWith("/desfazer-remocao")) return undefined;
+      if (cai) return new ApiErro(0, "Sem conexão com o servidor.");
+      dentro = true;
+      return {};
+    });
+    const irEVoltar = comOutroPasso();
+    fireEvent.click(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" }));
+    await screen.findByText("Anexo removido.");
+    await irEVoltar();
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    await screen.findByText("Confira se fotos.pdf voltou").catch(() => screen.findByText(/Não foi possível trazer fotos.pdf/));
+    cai = false;
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    await screen.findByText("Anexo de volta.");
+    expect(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })).toBeTruthy();
+  });
+
+  it("o documento que termina de subir depois de ir a outro passo e voltar aparece na lista que está aberta", async () => {
+    let dentro = false, responde: (v: unknown) => void = () => {};
+    responder(null, caminho => (caminho === "/api/notas/envio/7" ? COM_DOCUMENTO(dentro) : undefined));
+    apiForm.mockImplementation(() => new Promise(r => { responde = r; }));
+    const irEVoltar = comOutroPasso();
+    fireEvent.click(await screen.findByText("Anexar documento ou link do OneDrive"));
+    fireEvent.change(document.querySelector(".medicao-recolhe input[type=file]")!, { target: { files: [pdf("fotos.pdf")] } });
+    await irEVoltar();
+    dentro = true;
+    await act(async () => responde({}));
+    expect(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })).toBeTruthy();
+  });
+
   // o texto cita os anexos ("Seguem, em anexo, …"): ia o de antes, com o anexo que voltou sem ser citado
   it("o Desfazer muda o texto do e-mail com a janela do envio aberta: ela fecha e pede para conferir, e o que sai é o texto novo", async () => {
     let dentro = true;

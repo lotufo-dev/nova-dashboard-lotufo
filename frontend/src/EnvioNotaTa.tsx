@@ -14,7 +14,7 @@ import { brl } from "./formato";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import JanelaAnexo, { FilaPorSalvar, type AnexarRef } from "./JanelaAnexo";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
-import { desfazerAte, prazoDoDesfazer, useDesfazer, useMensagem, type AtoRecusado, type Mensagem as Flutuante } from "./mensagemFlutuante";
+import { desfazerAte, prazoDoDesfazer, useDesfazer, useMensagem, useRelerAberta, type AtoRecusado, type Mensagem as Flutuante } from "./mensagemFlutuante";
 import LiberarEnvio, { envioReservado, podeTerFicadoRetido, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import { fraseSaiuDe, type EmpresaDoc, type SaiuDe } from "./matriz";
@@ -427,6 +427,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     } catch (x) { if (minha === leitura.current && !calada) setErroDet(mensagem(x)); return null; }
   }, [pid]);
   useEffect(() => { void carregar(); }, [carregar, versaoDocs]);
+  const relerAberto = useRelerAberta(`envio-da-nota-${pid}`, carregar);
   // issue #956 (parte B): a conferencia do assinado roda no servidor; enquanto roda, a tela le de novo a cada RELER_MS.
   // A leitura que falha (servidor reiniciando) mostra a falha e segue tentando, ate' FALHAS_MAX seguidas
   const conferindo = det?.carta?.conferencia?.situacao === "conferindo";
@@ -458,7 +459,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   /** Para `entrou`: o envio que o servidor tem agora, se nele a acao ja' esta' feita. */
   const seJa = (feito: (x: Det) => boolean): Entrou<Det> => () => api<Det>(`/api/notas/envio/${pid}`).then(x => (feito(x) ? x : null));
   // o bloqueio e o resumo vem da lista de envios e do envio aberto: o ato que muda um dos dois rele' os dois
-  const reler = async (calada = false) => { await recarregarEnvios(); return carregar(calada); };
+  const reler = async (calada = false) => { await recarregarEnvios(); return relerAberto(calada); };
   async function agir<T>(acao: string, pedir: () => Promise<T>, entrou: Entrou<T>, fim: Pick<FimDoPedido<T>, "leva" | "feito" | "formulario">) {
     setFazendo(acao); setRecusa(null); setReserva(null);
     try { await conferir(pedir, entrou, { ...fim, ...semSaber(acao) }); } catch (x) { recusar(acao, x); } finally { setFazendo(null); }
@@ -474,7 +475,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   }
   const depoisDeAnexar = async () => { await reler(); aoAnexarItem(); };
   const limparRecusa = () => { setRecusa(null); setReserva(null); };
-  const documentos = useDocumentos(pid, { aoComecar: limparRecusa, reler: carregar, extras: det?.extras ?? [],
+  const documentos = useDocumentos(pid, { aoComecar: limparRecusa, reler: relerAberto, extras: det?.extras ?? [],
     // o servidor troca o envio ao juntar: o documento solto agora ficaria no de antes
     espera: fazendo?.startsWith("juntar") ? "Espere a outra nota entrar neste e-mail e solte de novo" : "",
     aoRecusar: x => { if (envioReservado(x)) recusar("documento", x); } });
@@ -675,16 +676,15 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
           setRemover(null);
           mostrar(documento ? { titulo: "Anexo removido.", texto: nome, ...desfazerAte(prazo, () => void trazerDeVolta(acao.id, nome)) }
             : { titulo: "Link removido.", texto: nome });
-          return carregar();
+          return relerAberto();
         },
       });
   }
   const desfazer = useDesfazer();
   const trazerDeVolta = (id: number, nome: string) => mudar(async () => {
-    await desfazer({ chave: `anexo-${id}`, nome, feito: "Anexo de volta.",
+    await desfazer({ chave: `anexo-${id}`, nome, feito: "Anexo de volta.", reler: () => relerAberto(true),
       trazer: () => api(`/api/protocolos/${pid}/pecas/${id}/desfazer-remocao`, { method: "POST", body: "{}" }),
       voltou: async () => (await api<Det>(`/api/notas/envio/${pid}`)).extras.some(x => x.id === id) });
-    await carregar(true);
   });
 
   // #1090: a carta assinada, uma por vez (duas soltas juntas nao viram uma so', com a outra sumindo sem aviso), com o
@@ -706,13 +706,13 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     };
     await mudar(() => cartaAssinada.enviar(`/api/protocolos/${pid}/assinado`, fd, entrou, { feito: () => {
       mostrar({ titulo: "Carta assinada anexada.", texto: f.name });
-      return carregar();
+      return relerAberto();
     } }).catch(x => { if (envioReservado(x)) recusar("assinada", x); }).finally(() => setRecusa(r => (r?.motivo === ESPERE_A_CARTA ? null : r))));
   }
 
   // a conferencia que nao terminou (o servidor reiniciou, o PDF demorou): "Tentar novamente" roda outra
   const conferirDeNovo = () => agir("conferir", () => api<unknown>(`/api/protocolos/${pid}/conferir`, { method: "POST", body: "{}" }),
-    seJa(x => !!x.carta?.conferencia && x.carta.conferencia.situacao !== "nao_terminou"), { feito: () => carregar() });
+    seJa(x => !!x.carta?.conferencia && x.carta.conferencia.situacao !== "nao_terminou"), { feito: () => relerAberto() });
 
   // esta tela nao mostra o texto da carta: o gravado sem o campo do termo da' lugar ao padrao
   const montar = () => {
@@ -797,7 +797,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     return agir("link", () => api<unknown>(`/api/protocolos/${pid}/links`, { method: "POST", body: leva }),
       seJa(x => !!x.previa.links?.some(l => l.nome === nome && l.url === url && !antes.includes(l.id))), {
         leva, formulario: true,
-        feito: async (_r, aberto) => { mostrar({ titulo: "Link adicionado.", texto: nome }); await carregar(); documentos.linkEntrou(nome, url, aberto); },
+        feito: async (_r, aberto) => { mostrar({ titulo: "Link adicionado.", texto: nome }); await relerAberto(); documentos.linkEntrou(nome, url, aberto); },
       });
   };
   const anexarDocumento = podeEditar && pid !== null && (

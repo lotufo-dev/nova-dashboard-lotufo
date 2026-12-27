@@ -123,8 +123,9 @@ export function useReleitura(titulo: string): { falhou: (erro: unknown, deNovo: 
 
 /** O que se desfaz: `nome` e' o que volta ("fotos.pdf"), `feito` o titulo do fim ("Anexo de volta."), `trazer` o pedido e `voltou`
  *  a pergunta ao servidor se ja' esta' de volta. `texto`: a segunda linha, quando nao e' o nome. `soAqui`: so' a mensagem ainda tem o
- *  que volta (a imagem que o servidor nao guarda), e a recusa dele tambem oferece tentar de novo. */
-export type Desfeito = { chave: string; nome: string; feito: string; texto?: string; soAqui?: boolean;
+ *  que volta (a imagem que o servidor nao guarda), e a recusa dele tambem oferece tentar de novo. `reler`: a releitura da tela, depois de
+ *  cada tentativa, tambem a do "Tentar novamente" (`useRelerAberta`). */
+export type Desfeito = { chave: string; nome: string; feito: string; texto?: string; soAqui?: boolean; reler?: () => unknown;
   trazer: () => Promise<unknown>; voltou: () => Promise<boolean> };
 
 /** O Desfazer de uma remocao (#1004, #1046), do clique ao fim numa mensagem so': "Trazendo de volta…" na hora, o fim, ou por que nao
@@ -141,11 +142,28 @@ export function useDesfazer(): (d: Desfeito) => Promise<void> {
         mostrar({ titulo: perdida ? `Confira se ${nome} voltou` : `Não foi possível trazer ${nome} de volta`,
           texto: perdida ? NAO_CHEGOU : comPontoFinal(mensagemDeErro(e)), tom: "alerta", permanente: true, chave,
           acao: perdida || (d.soAqui && !(e instanceof RecusaDaTela)) ? { rotulo: "Tentar novamente", aoClicar: () => void desfazer(d) } : undefined });
+        await d.reler?.();
         return;
       }
     }
     mostrar({ titulo: feito, texto, chave });
+    await d.reler?.();
   }, [mostrar]);
+}
+
+type Reler = (calada?: boolean) => Promise<unknown>;
+const abertas = new Map<string, Reler>();
+/** A releitura do que esta' aberto agora com esta `chave`. O ato que acaba depois de a pessoa ir a outro passo e voltar (o Desfazer, o
+ *  arquivo que subia) rele' a tela que ela ve, e nao a que ja' saiu; sem nenhuma aberta, nada se le. */
+export function useRelerAberta(chave: string, reler: Reler): Reler {
+  const atual = useRef(reler);
+  useEffect(() => { atual.current = reler; });
+  useEffect(() => {
+    const ler: Reler = calada => atual.current(calada);
+    abertas.set(chave, ler);
+    return () => { if (abertas.get(chave) === ler) abertas.delete(chave); };
+  }, [chave]);
+  return useCallback(async calada => abertas.get(chave)?.(calada), [chave]);
 }
 
 type NaPilha = Mensagem & { id: number; em: number };       // `em`: quando nasceu (ms)

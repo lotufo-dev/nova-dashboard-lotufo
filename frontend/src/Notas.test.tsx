@@ -930,6 +930,27 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     expect(await screen.findByRole("list", { name: "Notas de empresa fora do contrato" })).toBeTruthy();
   });
 
+  it("o Desfazer clicado depois de ir a outro passo e voltar: o PDF aparece no bloco que está aberto", async () => {
+    const FORA = { documento_id: 13, nome: "NFS 7788.pdf" };
+    let fora = [FORA];
+    api.mockImplementation((url: string, opts?: { method?: string }) => {
+      if (opts?.method !== "POST") return Promise.resolve({ ...DADOS, documentos_de_fora: fora });
+      fora = url.endsWith("/tirar") ? [] : [FORA];
+      return Promise.resolve({ ok: true });
+    });
+    const passo = (aberto: boolean) => <ProvedorMensagens>{aberto ? <Notas medicao={medicao} podeEditar feito aoMudar={() => {}} /> : <p>Espelhos</p>}</ProvedorMensagens>;
+    const { rerender } = render(passo(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Tirar NFS 7788.pdf das notas" }));
+    await screen.findByText("PDF tirado das notas.");
+    rerender(passo(false));
+    rerender(passo(true));
+    await waitFor(() => expect(api.mock.calls.filter(c => !c[1]).length).toBeGreaterThan(2));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: /^Desfazer/ }));
+    expect(await screen.findByText("PDF de volta às notas.")).toBeTruthy();
+    expect(await screen.findByRole("list", { name: "Notas de empresa fora do contrato" })).toBeTruthy();
+  });
+
   it("quem só lê vê o PDF de empresa fora do contrato, sem o botão", async () => {
     api.mockResolvedValue({ ...DADOS, documentos_de_fora: [{ documento_id: 13, nome: "NFS 7788.pdf" }] });
     montar(<Notas medicao={medicao} podeEditar={false} aoMudar={() => {}} />);
