@@ -98,6 +98,8 @@ export type Medicao = {
   siga_outro_link?: { link: string; em: string; resposta_id: number } | null;
   /** o orgao respondeu por e-mail e ninguem classificou: o instante da resposta mais nova */
   orgao_respondeu_em?: string | null;
+  /** outra pessoa de fora, que nao e' do orgao (a consorciada em copia), escreveu na conversa e ninguem classificou */
+  terceiro_escreveu?: { quem: string; em: string } | null;
   /** o mesmo para a planilha/carta mandada a mais de um endereço, que não volta sozinha a "planilha gerada" */
   planilha_devolvida?: { envio_id: number; para: string | null; parcial: boolean } | null;
   nota_devolvida?: { envio_id: number; para: string | null; parcial: boolean } | null;

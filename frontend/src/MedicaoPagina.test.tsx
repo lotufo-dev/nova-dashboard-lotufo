@@ -176,6 +176,17 @@ describe("Página da medição: as respostas por e-mail do órgão", () => {
     expect(await within(await painel("Análise do órgão")).findByText("Falta a certidão.")).toBeTruthy();
   });
 
+  it("a mensagem da consorciada em cópia: o alto diz o nome de quem escreveu, e a aba não fala em resposta do órgão", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, passos: [1, 2, 3, 4, 5, 6], terceiro_escreveu: { quem: "Beta Engenharia", em: "2026-12-26T14:00:00Z" } }],
+      "/api/medicoes/5/respostas-orgao": [resposta(1, "Segue a nossa parte.")] });
+    pagina();
+    await painel("Pagamento");
+    expect(textosDosAvisos()).toEqual(["Beta Engenharia escreveu na conversa com o órgão em 26/12/2026."]);
+    expect(within(abas()).getAllByRole("tab").some(a => a.hasAttribute("aria-description"))).toBe(false);
+    fireEvent.click(screen.getByRole("link", { name: "Ver a mensagem" }));
+    expect(await within(await painel("Análise do órgão")).findByText("Segue a nossa parte.")).toBeTruthy();
+  });
+
   it("Registrar boletim com a revisão por enviar diz logo o que impede e leva à Planilha e carta, sem abrir o formulário", async () => {
     responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/contratos/1/espelho": ATIVA,
       "/api/medicoes/5": detalhePlanilha("planilha_enviada", { planilhas: [V1, { ...V1, id: 32, versao: 2 }],

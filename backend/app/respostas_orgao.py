@@ -268,18 +268,35 @@ def _dominio(email: str) -> str:
 
 # As linhas do sino de uma medicao: o que pessoas escreveram e o que o servidor de e-mail avisou (nao entregue, atraso)
 # do e-mail ao orgao e do espelho. Cada uma tem o seu passo e o seu visto. A de um colega, do dominio de quem enviou, nao e'
-# do orgao ('empresa'), e a resposta automatica de quem esta' fora nao e' de ninguem ('ausencia')
+# do orgao ('empresa'), nem a de outra pessoa de fora (a consorciada em copia: 'terceiro'), e a resposta automatica de quem
+# esta' fora nao e' de ninguem ('ausencia')
 _DOMINIO = "lower(substr({0}, instr({0}, '@')+1))"
 _DA_EMPRESA = f"{_DOMINIO.format('r.remetente')}={_DOMINIO.format('e.remetente')}"
 _GRUPO = (f"CASE WHEN {correio.sql_aviso_automatico('r.remetente')} THEN "
           f"CASE WHEN e.tipo='{ENVIO_DO_FATURAMENTO}' THEN 'devolucao_espelho' ELSE 'devolucao' END "
           "WHEN ausencia(r.assunto) THEN 'ausencia' "
-          f"WHEN e.tipo<>'{ENVIO_DO_FATURAMENTO}' AND {_DA_EMPRESA} THEN 'empresa' ELSE 'resposta' END")
+          f"WHEN e.tipo<>'{ENVIO_DO_FATURAMENTO}' AND {_DA_EMPRESA} THEN 'empresa' "
+          f"WHEN e.tipo<>'{ENVIO_DO_FATURAMENTO}' AND NOT do_orgao(r.remetente, e.remetente, e.para, e.copia, e.cco) THEN 'terceiro' "
+          "ELSE 'resposta' END")
 
 
-def _com_ausencia(conn):
-    """A funcao `ausencia` de `_GRUPO`: o assunto e' o da resposta automatica de quem esta' fora."""
+def _dominios_do_orgao(remetente: str, para: str | None, *copias: str | None) -> set[str]:
+    """Os dominios do orgao no e-mail: os de fora da empresa que estao no Para (a consorciada vai em copia); sem nenhum
+    ali, os das copias."""
+    empresa = _dominio(remetente)
+    return ({_dominio(x) for x in _destinos(para)} - {empresa}) or ({_dominio(x) for x in _destinos(*copias)} - {empresa})
+
+
+def _do_orgao(de: str, remetente: str, para: str | None, *copias: str | None) -> bool:
+    """Quem escreveu na conversa, `de`, e' do orgao: do dominio de um dos enderecos do Para, ou de outro orgao publico."""
+    dominio, orgao = _dominio(de), _dominios_do_orgao(remetente, para, *copias)
+    return dominio != _dominio(remetente) and (not orgao or dominio in orgao or dominio.endswith(".gov.br"))
+
+
+def com_grupo(conn):
+    """As funcoes de `_GRUPO`: `ausencia`, o assunto da resposta automatica de quem esta' fora, e `do_orgao`."""
     conn.create_function("ausencia", 1, lambda assunto: bool(_AUSENCIA.match(assunto or "")), deterministic=True)
+    conn.create_function("do_orgao", 5, _do_orgao, deterministic=True)
     return conn
 
 
@@ -290,7 +307,7 @@ def nao_vistas(conn, usuario_id: int) -> list[dict]:
     depois continua avisando. Resposta registrada antes do cadastro da pessoa nao avisa (migracao 117)."""
     from app import medicoes
     saida = []
-    for r in _com_ausencia(conn).execute(
+    for r in com_grupo(conn).execute(
             f"SELECT r.medicao_id, m.contrato_id, m.numero, m.tipo, {nome_obra.COLUNAS}, c.orgao AS orgao_texto, "
             "o.familia, o.chave, o.nome, COUNT(*) AS respostas, MAX(r.id) AS ate, MAX(r.recebida_em) AS recebida_em, "
             f"MIN(e.tipo='espelho') AS so_faturamento, {_GRUPO} AS grupo, "
@@ -324,7 +341,7 @@ def marcar_vistas(conn, usuario_id: int, medicao_id: int, ate: int, grupo: str |
     dela no sino junta (`nao_vistas` agrupa por `r.medicao_id` e `grupo`; sem grupo, todas); devolve quantas marcou. A resposta do e-mail que levou
     esta medicao junto com outra, gravada na outra, segue com o aviso da outra. A resposta continua na pagina da medicao e continua
     avisando as outras pessoas que ainda nao a viram."""
-    _com_ausencia(conn)
+    com_grupo(conn)
     with db.mutacao(conn):
         return conn.execute(
             "INSERT OR IGNORE INTO medicao_respostas_vistas (resposta_id, usuario_id) "
@@ -954,8 +971,8 @@ def _devolvida(conn, e, por_fora: list[float]) -> dict | None:
     empresa = _dominio(e["remetente"])
     destinos = _destinos(e["para"], e["copia"], e["cco"])
     externos = [x for x in destinos if _dominio(x) != empresa]
-    # o orgao e' quem esta' no Para: a consorciada vai em copia, e ela receber nao entrega a nota ao orgao
-    orgao = {_dominio(x) for x in _destinos(e["para"]) if x in externos} or {_dominio(x) for x in externos}
+    # a consorciada vai em copia, e ela receber nao entrega a nota ao orgao
+    orgao = _dominios_do_orgao(e["remetente"], e["para"], e["copia"], e["cco"])
     respostas = conn.execute(
         "SELECT r.remetente, r.assunto, r.trecho, julianday(datetime(r.recebida_em)) AS em, "
         "julianday(r.criado_em) AS lida FROM medicao_respostas_orgao r "
@@ -1163,16 +1180,26 @@ def por_classificar(conn) -> dict[int, str]:
     """As medicoes em que o orgao respondeu e ninguem classificou, com o instante da resposta mais nova: {medicao_id:
     recebida_em}. Vale mesmo com o aviso do sino dispensado, ate' alguem classificar ou a empresa responder (os mesmos sinais
     que fecham o pedido, `pedidos_abertos`). O colega na conversa, a ausencia automatica, o aviso do servidor de e-mail e o
-    faturamento nao sao o orgao (`_GRUPO`)."""
+    faturamento nao sao o orgao (`_GRUPO`), nem a consorciada (`terceiros_por_classificar`)."""
+    return {r["medicao_id"]: r["recebida_em"] for r in _sem_classificacao(conn, "resposta")}
+
+
+def terceiros_por_classificar(conn) -> dict[int, dict]:
+    """As de `por_classificar` escritas por outra pessoa de fora, que nao e' do orgao (a consorciada em copia, ou alguem dele
+    por um endereco que nao se reconhece): {medicao_id: {quem, em}}. A pagina diz o nome de quem escreveu."""
+    return {r["medicao_id"]: {"quem": r["quem"], "em": r["recebida_em"]} for r in _sem_classificacao(conn, "terceiro")}
+
+
+def _sem_classificacao(conn, grupo: str) -> list:
     marcas = ",".join("?" * len(ESTADOS_FECHADOS))
-    return {r["medicao_id"]: r["recebida_em"] for r in _com_ausencia(conn).execute(
-        "SELECT x.medicao_id, r.recebida_em FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id "
+    return com_grupo(conn).execute(
+        "SELECT x.medicao_id, r.recebida_em, COALESCE(NULLIF(r.remetente_nome, ''), r.remetente) AS quem FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id "
         "JOIN (SELECT id AS resposta_id, medicao_id FROM medicao_respostas_orgao UNION "
         "SELECT r2.id, em.medicao_id FROM medicao_respostas_orgao r2 JOIN envio_medicoes em "
         "ON em.envio_id=r2.envio_id) x ON x.resposta_id=r.id JOIN medicoes m ON m.id=x.medicao_id "
-        f"WHERE r.classificacao IS NULL AND e.tipo<>'{ENVIO_DO_FATURAMENTO}' AND {_GRUPO}='resposta' "
+        f"WHERE r.classificacao IS NULL AND e.tipo<>'{ENVIO_DO_FATURAMENTO}' AND {_GRUPO}=? "
         f"AND m.estado NOT IN ({marcas}) AND NOT EXISTS ({_POR_ENVIO}) AND NOT EXISTS ({_POR_OUTLOOK}) "
-        "ORDER BY r.recebida_em, r.id", ESTADOS_FECHADOS)}
+        "ORDER BY r.recebida_em, r.id", (grupo, *ESTADOS_FECHADOS)).fetchall()
 
 
 def _pedidos_em_aberto(conn) -> list:
@@ -1299,14 +1326,15 @@ _ROTULO_PEDIDO = {"pediu_documento": "pediu documento", "pediu_revisao": "pediu 
 def eventos(conn, medicao_ids: list[int], out: dict) -> None:
     """Linha do tempo (#1017): a resposta do orgao e o pedido dele (na data da resposta), o atendimento (pelo sistema, pelo
     Outlook ou por fora) e cada "Reabrir"."""
-    _com_ausencia(conn)
+    com_grupo(conn)
     for mid in medicao_ids:
-        for r in conn.execute("SELECT r.recebida_em, r.remetente_nome, r.remetente FROM medicao_respostas_orgao r "
+        for r in conn.execute(f"SELECT r.recebida_em, r.remetente_nome, r.remetente, {_GRUPO} AS grupo FROM medicao_respostas_orgao r "
                               f"JOIN envios e ON e.id=r.envio_id WHERE {_DA_MEDICAO} AND e.tipo<>'{ENVIO_DO_FATURAMENTO}' "
-                              f"AND {_GRUPO}='resposta' AND COALESCE(r.classificacao, '') NOT IN (?,?)", (mid, mid, *PEDIDOS)):
-            dia = tempo.para_local(_instante(r["recebida_em"]))
+                              f"AND {_GRUPO} IN ('resposta','terceiro') AND COALESCE(r.classificacao, '') NOT IN (?,?)", (mid, mid, *PEDIDOS)):
+            dia, quem = tempo.para_local(_instante(r["recebida_em"])), r["remetente_nome"] or r["remetente"]
             out[mid].append({"data": _instante(r["recebida_em"]).isoformat(),
-                             "texto": f"Órgão respondeu por e-mail em {dia:%d/%m/%Y} ({r['remetente_nome'] or r['remetente']})"})
+                             "texto": f"Órgão respondeu por e-mail em {dia:%d/%m/%Y} ({quem})" if r["grupo"] == "resposta"
+                             else f"{quem} escreveu na conversa com o órgão em {dia:%d/%m/%Y}"})
         for r in conn.execute(f"SELECT r.id, r.classificacao, r.recebida_em, r.remetente_nome, r.remetente "
                               f"FROM medicao_respostas_orgao r WHERE {_DA_MEDICAO} AND r.classificacao IN (?,?) "
                               "ORDER BY r.recebida_em", (mid, mid, *PEDIDOS)):

@@ -228,3 +228,30 @@ def test_orgao_que_respondeu_fica_dito_na_medicao_e_na_fila_ate_alguem_classific
     m = na_pagina()
     assert m["orgao_respondeu_em"] is None and na_fila()["orgao_respondeu_em"] is None
     assert respondeu in [e["texto"] for e in m["edicoes_valor"]]          # o fato fica na linha do tempo
+
+
+def test_mensagem_da_consorciada_em_copia_nao_e_o_orgao_respondendo(api, tmp_path):
+    """Quem nao e' do dominio do Para nem de orgao publico escreve em nome proprio: o sino, o alto da medicao e a linha do
+    tempo dizem o nome, e nenhum diz que o orgao respondeu. O colega do fiscal e outro orgao publico contam como o orgao."""
+    cl, cid, _ = api
+    mid, eid, conversa = _enviada(cl, cid)
+    c = db.get_conn()       # o envio veio antes da resposta
+    c.execute("UPDATE envios SET enviado_em='2026-11-09 10:00:00' WHERE id=?", (eid,)); c.commit(); c.close()
+    na_pagina = lambda: next(m for m in cl.get(f"/api/contratos/{cid}/medicoes").json() if m["id"] == mid)
+    na_fila = lambda: next(x for g in cl.get("/api/medicoes/lista").json()["grupos"] for x in g["linhas"] if x["medicao_id"] == mid)
+    _resposta_simulada(tmp_path, conversa, de="financeiro@beta.exemplo.com.br", texto="Segue a nossa parte.")
+    (dela,) = cl.post("/api/correio/respostas/ler").json()["novas"]
+    (i,) = [x for x in cl.get("/api/sino").json()["itens"] if x["tipo"] == "resposta"]
+    assert (i["titulo"], i["grupo"]) == ("Fiscal do contrato escreveu na conversa com o órgão", "terceiro")
+    m = na_pagina()
+    assert (m["orgao_respondeu_em"], na_fila()["orgao_respondeu_em"]) == (None, None)
+    assert m["terceiro_escreveu"] == {"quem": "Fiscal do contrato", "em": "2026-11-10T14:00:00Z"}
+    textos = [e["texto"] for e in m["edicoes_valor"]]
+    assert "Fiscal do contrato escreveu na conversa com o órgão em 10/11/2026" in textos and not any("Órgão respondeu" in t for t in textos)
+    for n, de in enumerate(("outra.pessoa@orgao-a.exemplo.com.br", "protocolo@exemplo.gov.br"), start=2):
+        em = f"2026-11-1{n}T14:00:00Z"
+        _resposta_simulada(tmp_path, conversa, f"00{n}", de=de, recebida_em=em)
+        cl.post("/api/correio/respostas/ler")
+        assert na_pagina()["orgao_respondeu_em"] == em
+    assert _classificar(cl, mid, dela["id"], "nada_a_fazer").status_code == 200
+    assert na_pagina()["terceiro_escreveu"] is None

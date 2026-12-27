@@ -802,7 +802,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   );
 
   // ---------------------------------------------------------------- avisos (os criticos primeiro; tres a' vista)
-  type AvisoPagina = { chave: string; tom: "ruim" | "alerta"; nome: string; texto: ReactNode; acoes?: ReactNode };
+  type AvisoPagina = { chave: string; tom: "ruim" | "alerta" | "info"; nome: string; texto: ReactNode; acoes?: ReactNode };
   const avisos: AvisoPagina[] = [];
   const botaoPasso = (n: number, texto: string, cheio = false, secao = `passo-${n}`) => (
     <Link className={`k-botao k-botao--pequeno ${cheio ? "k-botao--cheio" : "k-botao--contorno"}`} para={aqui} secao={secao}
@@ -902,6 +902,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   if (respondeu) {
     avisos.push({ chave: "orgao-respondeu", tom: "alerta", nome: "resposta do órgão por classificar", texto: `O órgão respondeu em ${dia(respondeu)}.`,
       acoes: botaoPasso(passoDasRespostas, "Ver a resposta", false, "respostas") });
+  }
+  const terceiro = grupo.map(x => x.terceiro_escreveu).filter(x => !!x).sort((a, b) => a.em.localeCompare(b.em)).at(-1);
+  if (terceiro) {
+    avisos.push({ chave: "terceiro-escreveu", tom: "info", nome: `mensagem de ${terceiro.quem}`, texto: `${terceiro.quem} escreveu na conversa com o órgão em ${dia(terceiro.em)}.`,
+      acoes: botaoPasso(passoDasRespostas, "Ver a mensagem", false, "respostas") });
   }
   // a resposta por e-mail so' entra pela conta de quem enviou: com ela parada, quem opera precisa olhar por outro caminho.
   // No par, a mesma conta vira um aviso so'
