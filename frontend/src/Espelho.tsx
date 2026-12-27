@@ -4,6 +4,7 @@ import CampoCompetencia from "./CampoCompetencia";
 import EspelhoEntradas from "./EspelhoEntradas";
 import { api, ApiErro, mensagemDeErro } from "./api";
 import { Baixar, BarraDoEnvio, FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
+import { emailSaiu, envioNaoConfirmado, mandarEmail, motivoDoEnvio, type SituacaoDoEmail } from "./emailAoOrgao";
 import { larDoEspelho, tituloMedicao } from "./medicao";
 import { brl, fmtTamanho } from "./formato";
 import { Link } from "./Link";
@@ -13,8 +14,9 @@ import { fmtCompetencia as competenciaBR, fmtData, fmtDataHora as dataHoraBR, fm
 import { Girador } from "./iconesKit";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Aviso, Carregando, Falha, Janela, Selo, Trava, Vazio } from "./pecasKit";
-import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
+import { desfazerAte, prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { useNaVista } from "./naVista";
+import { mesmoArquivo, mesmoTexto, usePedidoConferido } from "./pedidoConferido";
 import { Arquivo, Botao, BotaoLink, CaixaForm, Campo, EsperaLeitura, FeitoEm, Grade, LinhaLista, Lista, Nota,
          Recolhe, Recusa, Rodape, Traco } from "./medicaoKit";
 
@@ -55,7 +57,7 @@ type EspelhoDetalhe = {
   entradas: Record<string, number>; periodo_inicio: string | null; periodo_fim: string | null;
   criado_em: string; criado_por_nome: string | null; motivo: string | null; saidas: Saida[];
   medicoes: { id: number; tipo: string; estado: string; superado?: boolean }[]; arquivos: ArquivoEspelho[]; envio: Envio | null;
-  envio_externo?: EnvioExterno | null;
+  envio_externo?: EnvioExterno | null; envio_reservado_em?: string | null;
 };
 type PreviaEnvio = { para: string[]; copia: string[]; assunto: string; corpo: string;
   anexos: { nome: string; tamanho: number }[]; total: number; limite: number; avisos: string[] };
@@ -124,8 +126,9 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     { numero: "", competencia: "", entradas: {}, motivo: "", periodoInicio: "", periodoFim: "" });
   const [erroCarga, setErroCarga] = useState("");
   const [tentando, setTentando] = useState(false);
-  // a recusa do servidor perto de onde se agiu: no formulario, na conferencia ou no passo (abrir o envio, anexar)
-  const [recusa, setRecusa] = useState("");
+  // a recusa do servidor perto de onde se agiu: no formulario, na conferencia, no `espelho` do botao ou no alto do passo
+  const [{ texto: recusa, espelho: recusado }, guardarRecusa] = useState<{ texto: string; espelho?: number }>({ texto: "" });
+  const setRecusa = (texto: string, espelho?: number) => guardarRecusa({ texto, espelho });
   // #284: "seguir sem boletim" da medicao que ja' existia antes do espelho
   const [justificativa, setJustificativa] = useState("");
   const [erroJustificativa, setErroJustificativa] = useState<string | undefined>(undefined);
@@ -136,7 +139,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   const geracao = useRef(0);
   const montado = useRef(true);
   const evidencia = useRef<HTMLInputElement>(null);
-  const alvoEvidencia = useRef<EspelhoDetalhe | null>(null);
+  const [alvoEvidencia, setAlvoEvidencia] = useState<EspelhoDetalhe | null>(null);
   const baseForm = useRef(JSON.stringify(form));   // o formulario como abriu: so' conta como rascunho o que mudou
   useRascunho(passo.tipo !== "lista" && JSON.stringify(form) !== baseForm.current);
   useEffect(() => { montado.current = true; return () => { montado.current = false; }; }, []);
@@ -171,9 +174,10 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contratoId]);
 
-  // a recusa da lista fica no alto do passo, e o Reenviar no pe' do espelho
-  const recusaNoAlto = useRef<HTMLDivElement>(null);
-  useNaVista(passo.tipo === "lista" && recusa, () => recusaNoAlto.current);
+  // a recusa e o arquivo que sobe nascem embaixo do espelho, que e' comprido: vem para a vista de quem clicou
+  const naLista = useRef<HTMLDivElement>(null), daEvidencia = useRef<HTMLDivElement>(null);
+  useNaVista(passo.tipo === "lista" && recusa, () => naLista.current);
+  useNaVista(!!anexo.aVista || anexo.erro, () => daEvidencia.current);
 
   if (regra === undefined && !erroCarga) return <Carregando rotulo="Carregando o espelho…" />;
   if (regra === undefined) {
@@ -188,8 +192,8 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   // #1029: o espelho feito fora do sistema (a medicao com o boletim recebido, sem espelho do sistema)
   const podeFora = podeEditar && medicao.estado === "boletim_recebido" && !medicao.espelhoFora;
   const abrirFora = () => { setRecusa(""); setJanela({ tipo: "espelho-fora" }); };
-  const espelhoForaRegistrado = (seguiram: Seguiu[]) => {
-    setJanela(null);
+  const espelhoForaRegistrado = (seguiram: Seguiu[], naTela: boolean) => {
+    if (naTela) setJanela(null);
     baseForm.current = JSON.stringify(form);    // o formulario do espelho deixa de ser rascunho: o passo esta' feito
     setPasso({ tipo: "lista" });
     mensagem({ titulo: "Espelho feito fora do sistema registrado.",
@@ -290,12 +294,12 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     try {
       const p = await api<PreviaEnvio>(`/api/espelhos/${esp.id}/envio`);
       setJanela({ tipo: "faturamento", espelho: esp, previa: p });
-    } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); }
+    } catch (e) { setRecusa(mensagemDeErro(e), esp.id); } finally { setOcupado(null); }
   };
 
   // #1006: o fim da tarefa e' um marco (o visto com o anel) e diz o que saiu e para quem
-  const enviado = (anexos: number, para: string[]) => {
-    setJanela(null);
+  const enviado = (anexos: number, para: string[], naTela: boolean) => {
+    if (naTela) setJanela(null);
     void carregar().catch(() => {});
     const arquivos = anexos > 0 ? `, com ${anexos === 1 ? "1 arquivo" : `${anexos} arquivos`} .docx` : "";
     mensagem({ titulo: "E-mail enviado ao faturamento.", texto: `Para ${para.join(", ")}${arquivos}.`, marco: true });
@@ -317,42 +321,33 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     aoMudar();
   };
 
-  // #798: registra o envio feito por fora (nenhum e-mail sai). A recusa aparece na janela; no 409 (outra pessoa
-  // acabou de registrar ou de enviar) a lista e' lida de novo, para o passo atras da janela mostrar o que ja' vale.
-  const registrarFora = async (esp: EspelhoDetalhe, enviadoEm: string, observacao: string): Promise<string | null> => {
+  // #798: o envio feito por fora ficou registrado (nenhum e-mail sai)
+  const foraRegistrado = (esp: EspelhoDetalhe, prazo: number, naTela: boolean) => {
+    if (naTela) setJanela(null);
     setRecusa("");
-    try {
-      await api(`/api/espelhos/${esp.id}/envio-externo`, { method: "POST",
-        body: JSON.stringify({ enviado_em: enviadoEm, ...(observacao ? { observacao } : {}) }) });
-    } catch (e) {
-      if (e instanceof ApiErro && e.status === 409) { void carregar().catch(() => {}); aoMudar(); }
-      return mensagemDeErro(e);
-    }
-    setJanela(null);
     void carregar().catch(() => {});
-    mensagem({ titulo: "Envio registrado.", desfazer: () => { void desfazerFora(esp); }, prazoAbsoluto: prazoDoDesfazer() });
+    mensagem({ titulo: "Envio registrado.", ...desfazerAte(prazo, () => void desfazerFora(esp)) });
     aoMudar();
-    return null;
   };
 
   // Evidencia do orgao (spec §3 passo 1, opcional): o PDF que o orgao mandou vai para a medicao
   // da pagina; fora dela, para a casa do espelho (execucao viva). Nunca para uma medicao superada (#212).
   const anexarEvidencia = async (arquivo: File) => {
-    const esp = alvoEvidencia.current;
+    const esp = alvoEvidencia;
     if (!esp) return;
     const alvo = esp.medicoes.some(m => m.id === medicao.id && !m.superado) ? medicao.id : larDoEspelho(esp);
     const med = esp.medicoes.find(m => m.id === alvo);
-    if (!med) { setRecusa("Este espelho não tem medição em vigor para receber o anexo."); return; }
+    if (!med) { setRecusa("Este espelho não tem medição em vigor para receber o anexo.", esp.id); return; }
     setRecusa("");
     const fd = new FormData();
     fd.append("arquivo", arquivo);
-    let r: { documento_id: number; repetido: boolean };
-    try { r = await anexo.enviar(`/api/medicoes/${med.id}/documentos`, fd); } catch { return; }      // o motivo fica na ficha do arquivo
-    mensagem(r.repetido ? { titulo: "Arquivo já anexado.", texto: `${arquivo.name} já estava anexado a esta medição.` }
-      : { titulo: "Evidência do órgão anexada.", texto: `${arquivo.name} em: ${tituloMedicao({ numero: esp.numero, tipo: med.tipo })}.` });
-    aoMudar();
+    await anexo.enviar<{ repetido: boolean }>(`/api/medicoes/${med.id}/documentos`, fd, undefined, { reenvia: r => ({ ...r, repetido: false }), feito: r => {
+      mensagem(r.repetido ? { titulo: "Arquivo já anexado.", texto: `${arquivo.name} já estava anexado a esta medição.` }
+        : { titulo: "Evidência do órgão anexada.", texto: `${arquivo.name} em: ${tituloMedicao({ numero: esp.numero, tipo: med.tipo })}.` });
+      aoMudar();
+    } }).catch(() => {});      // o motivo fica na ficha do arquivo
   };
-  const escolherEvidencia = (esp: EspelhoDetalhe) => { alvoEvidencia.current = esp; evidencia.current?.click(); };
+  const escolherEvidencia = (esp: EspelhoDetalhe) => { setAlvoEvidencia(esp); evidencia.current?.click(); };
 
   // #208: espelho com versao mais nova para esta medicao (superado) nao aparece nela
   const daMedicao = espelhos.filter(e => e.medicoes.some(x => x.id === medicao.id && !x.superado));
@@ -367,7 +362,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   return (
     <>
       {feito && dataEnvio && <FeitoEm data={dataEnvio} atual={atual} aoIrAtual={aoIrAtual} />}
-      {passo.tipo === "lista" && recusa && <div ref={recusaNoAlto}><Recusa>{recusa}</Recusa></div>}
+      {passo.tipo === "lista" && recusa && recusado === undefined && <div ref={naLista}><Recusa>{recusa}</Recusa></div>}
 
       {passo.tipo === "form" && (
         <CaixaForm titulo="Gerar espelho" aoEnviar={() => void conferir()}
@@ -499,9 +494,10 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
         const estado = (esp.medicoes.find(x => x.id === medicao.id) ?? esp.medicoes.find(x => x.id === larDoEspelho(esp)))?.estado;
         const regeravel = podeEditar && !soLeitura && (!estado || ANTES_DA_NOTA.includes(estado));
         const gerarNovamente = regeravel && <BotaoLink onClick={() => abrirForm(esp)}>Gerar novamente</BotaoLink>;
+        const subindo = anexo.enviando && alvoEvidencia?.id === esp.id;
         const anexar = podeEditar && (
-          <BotaoLink icone="clipe" aria-disabled={anexo.enviando || undefined}
-            onClick={() => { if (!anexo.enviando) escolherEvidencia(esp); }}>Anexar o que o órgão mandou (PDF)</BotaoLink>
+          <BotaoLink icone={subindo ? undefined : "clipe"} aria-busy={subindo || undefined} aria-disabled={anexo.enviando || undefined}
+            onClick={() => { if (!anexo.enviando) escolherEvidencia(esp); }}>{subindo ? <><Girador className="k-icone--16" />{anexo.texto}</> : "Anexar o que o órgão mandou (PDF)"}</BotaoLink>
         );
         const soltos = esp.arquivos.filter(a => !esp.saidas.some(x => x.chave === a.saida));
         return (
@@ -546,12 +542,13 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
                 {anexar}
               </div>
             )}
+            {recusa && recusado === esp.id && <div ref={naLista}><Recusa>{recusa}</Recusa></div>}
           </article>
         );
       })}
 
       {/* tambem com o formulario do espelho aberto: o PDF continua subindo, e a recusa dele so' tem este lugar */}
-      {podeEditar && <FichaDoEnvio envio={anexo} aoTentar={f => void anexarEvidencia(f)} />}
+      {podeEditar && <div ref={daEvidencia}><FichaDoEnvio envio={anexo} aoTentar={f => void anexarEvidencia(f)} /></div>}
 
       {passo.tipo === "lista" && substituidos.length > 0 && (
         <Recolhe titulo={`Versões anteriores (${substituidos.length})`}>
@@ -576,12 +573,12 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
 
       {janelaFora}
       {janela?.tipo === "fora" && (
-        <JanelaEnvioExterno key={janela.espelho.id} espelho={janela.espelho} aoFechar={() => setJanela(null)}
-          aoRegistrar={(data, obs) => registrarFora(janela.espelho, data, obs)} />
+        <JanelaEnvioExterno key={janela.espelho.id} contratoId={contratoId} espelho={janela.espelho} aoFechar={() => setJanela(null)}
+          aoRegistrar={(prazo, naTela) => foraRegistrado(janela.espelho, prazo, naTela)} aoMudou={() => { void carregar().catch(() => {}); aoMudar(); }} />
       )}
       {janela?.tipo === "faturamento" && (
-        <JanelaFaturamento key={janela.espelho.id} espelho={janela.espelho} previa={janela.previa} aoFechar={() => setJanela(null)}
-          aoEnviar={para => enviado(janela.previa.anexos.length, para)} aoLiberar={() => void carregar().catch(() => {})} />
+        <JanelaFaturamento key={janela.espelho.id} contratoId={contratoId} espelho={janela.espelho} previa={janela.previa} aoFechar={() => setJanela(null)}
+          aoEnviar={(para, naTela) => enviado(janela.previa.anexos.length, para, naTela)} aoLiberar={() => void carregar().catch(() => {})} />
       )}
     </>
   );
@@ -714,11 +711,17 @@ export function Extrato({ saidas }: { saidas: Saida[] }) {
   );
 }
 
+/** O espelho da obra como o servidor o tem agora: diz se o que se mandou entrou. */
+const espelhoAgora = async (contratoId: number, id: number) =>
+  (await api<{ espelhos: EspelhoDetalhe[] }>(`/api/contratos/${contratoId}/espelho`)).espelhos.find(x => x.id === id);
+
 /** "Registrar envio externo do espelho" (#798): a data do envio ao faturamento e, se quiser, uma observacao. Nenhum e-mail sai. */
-function JanelaEnvioExterno({ espelho, aoFechar, aoRegistrar }: {
-  espelho: EspelhoDetalhe; aoFechar: () => void;
-  /** devolve a recusa do servidor, ou null quando gravou (quem chama fecha a janela) */
-  aoRegistrar: (enviadoEm: string, observacao: string) => Promise<string | null>;
+function JanelaEnvioExterno({ contratoId, espelho, aoFechar, aoRegistrar, aoMudou }: {
+  contratoId: number; espelho: EspelhoDetalhe; aoFechar: () => void;
+  /** gravado (quem chama fecha a janela, se `naTela`); `prazo`: ate' quando da' para desfazer */
+  aoRegistrar: (prazo: number, naTela: boolean) => void;
+  /** outra pessoa acabou de registrar ou de enviar: o passo atras da janela mostra o que ja' vale */
+  aoMudou: () => void;
 }) {
   const hoje = hojeLocal();
   const [data, setData] = useState(hoje);
@@ -726,13 +729,26 @@ function JanelaEnvioExterno({ espelho, aoFechar, aoRegistrar }: {
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState("");
   const [tentou, setTentou] = useState(false);
+  const conferir = usePedidoConferido();
   const erroData = tentou && !data ? "Informe a data do envio." : tentou && data > hoje ? "Não aceita data futura." : undefined;
   async function registrar() {
     setTentou(true);
     if (!data || data > hoje) { document.getElementById("esp-fora-data")?.focus(); return; }
+    const observacao = obs.trim(), leva = JSON.stringify({ enviado_em: data, ...(observacao ? { observacao } : {}) }), prazo = prazoDoDesfazer();
     setOcupado(true); setErro("");
-    const recusa = await aoRegistrar(data, obs.trim());
-    if (recusa !== null) { setErro(recusa); setOcupado(false); }
+    try {
+      await conferir<unknown>(() => api(`/api/espelhos/${espelho.id}/envio-externo`, { method: "POST", body: leva }), async () => {
+        const x = (await espelhoAgora(contratoId, espelho.id))?.envio_externo;
+        return x?.enviado_em.slice(0, 10) === data && mesmoTexto(observacao, x.observacao) ? x : null;
+      }, {
+        leva, formulario: true, dizer: setErro, feito: (_x, naTela) => aoRegistrar(prazo, naTela),
+        recado: () => ({ naoDeu: "Não foi possível registrar o envio externo do espelho", se: "se o envio externo do espelho foi registrado",
+          onde: `Espelho nº ${espelho.numero}` }),
+      });
+    } catch (e) {
+      if (e instanceof ApiErro && e.status === 409) aoMudou();
+      setErro(mensagemDeErro(e));
+    } finally { setOcupado(false); }
   }
   return (
     <Janela titulo="Registrar envio externo do espelho" texto={`Espelho nº ${espelho.numero} · versão ${espelho.versao}`} largura="media" formulario
@@ -764,8 +780,8 @@ function JanelaEnvioExterno({ espelho, aoFechar, aoRegistrar }: {
  *  nada e' enviado; a medicao (e o par com o boletim recebido) passa a Notas. */
 function JanelaEspelhoFora({ medicaoId, alcance, aoFechar, aoRegistrar }: {
   medicaoId: number; alcance: string[]; aoFechar: () => void;
-  /** gravado: as medicoes que passaram a Notas (quem chama fecha a janela) */
-  aoRegistrar: (seguiram: Seguiu[]) => void;
+  /** gravado: as medicoes que passaram a Notas (quem chama fecha a janela, se `naTela`) */
+  aoRegistrar: (seguiram: Seguiu[], naTela: boolean) => void;
 }) {
   const hoje = hojeLocal();
   const [data, setData] = useState("");
@@ -784,11 +800,13 @@ function JanelaEspelhoFora({ medicaoId, alcance, aoFechar, aoRegistrar }: {
     fd.append("feito_em", data);
     fd.append("justificativa", texto.trim());
     if (arquivo) fd.append("arquivo", arquivo);
-    // a resposta se perdeu: o registro que a medicao ja' tem, com o dia deste, e' ele
-    const entrou = async () => ((await api<Medicao>(`/api/medicoes/${medicaoId}`)).espelho_fora?.feito_em.slice(0, 10) === data ? {} : null);
-    let r: { medicoes?: Seguiu[] };
-    try { r = await envio.enviar(`/api/medicoes/${medicaoId}/espelho-fora`, fd, entrou); } catch { return; }
-    aoRegistrar(r.medicoes ?? []);
+    const entrou = async () => {
+      const x = (await api<Medicao>(`/api/medicoes/${medicaoId}`)).espelho_fora;
+      return x?.feito_em.slice(0, 10) === data && mesmoTexto(texto, x.justificativa) && await mesmoArquivo(arquivo, { nome: x.nome, tamanho: x.tamanho }) ? {} : null;
+    };
+    await envio.enviar<{ medicoes?: Seguiu[] }>(`/api/medicoes/${medicaoId}/espelho-fora`, fd, entrou, {
+      formulario: true, feito: (r, naTela) => aoRegistrar(r.medicoes ?? [], naTela),
+    }).catch(() => {});       // o motivo esta' em envio.erro
   }
   return (
     <Janela titulo="Espelho feito fora do sistema" largura="media" formulario presa={envio.enviando} aoFechar={aoFechar}
@@ -830,10 +848,13 @@ const enderecos = (t: string) => t.split(/[\s,;]+/).map(x => x.trim().toLowerCas
  *  enviada (pelo sistema ou por fora) so' vai de novo com a confirmacao marcada (S8, 10/10/2026); o 409 ESPELHO_JA_ENVIADO
  *  de quem tinha a tela aberta quando outro acabou de enviar tambem mostra a confirmacao. O envio preso (409
  *  ENVIO_RESERVADO) mostra a liberacao. */
-function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoLiberar }: {
-  espelho: EspelhoDetalhe; previa: PreviaEnvio; aoFechar: () => void; aoEnviar: (para: string[]) => void; aoLiberar: () => void;
+function JanelaFaturamento({ contratoId, espelho, previa, aoFechar, aoEnviar, aoLiberar }: {
+  contratoId: number; espelho: EspelhoDetalhe; previa: PreviaEnvio; aoFechar: () => void;
+  /** saiu (quem chama fecha a janela, se `naTela`) */
+  aoEnviar: (para: string[], naTela: boolean) => void; aoLiberar: () => void;
 }) {
   const base = useId();
+  const conferir = usePedidoConferido();
   const inicial = { para: previa.para.join(", "), copia: previa.copia.join(", "), cco: "", assunto: previa.assunto, corpo: previa.corpo };
   const [m, setM] = useState(inicial);
   const [remetente, setRemetente] = useState<string | null>(null);
@@ -864,17 +885,24 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoLiberar }: {
     if (primeiro) { document.getElementById(`${base}-${primeiro}`)?.focus(); return; }
     setErro(""); setReservado(null); setOcupado(true);
     const msg: Mensagem = { para, copia, cco, assunto: m.assunto.trim(), corpo: m.corpo };
+    const leva = JSON.stringify(reenviar ? { ...msg, reenviar: true } : msg);
+    const ler = async (): Promise<SituacaoDoEmail> => {
+      const x = await espelhoAgora(contratoId, espelho.id);
+      return x?.envio && x.envio.id !== espelho.envio?.id ? "saiu" : x?.envio_reservado_em ? "saindo" : "nao";
+    };
     try {
-      await api(`/api/espelhos/${espelho.id}/enviar`, { method: "POST", body: JSON.stringify(reenviar ? { ...msg, reenviar: true } : msg) });
+      await conferir<object>(() => mandarEmail(() => api<object>(`/api/espelhos/${espelho.id}/enviar`, { method: "POST", body: leva }), ler), () => emailSaiu(ler), {
+        leva, dizer: setErro, recado: () => e => envioNaoConfirmado(e, `o espelho nº ${espelho.numero}`),
+        feito: (_r, naTela) => {
+          setM(inicial);          // enviado: o e-mail deixa de ser rascunho antes de a janela sair
+          aoEnviar(para, naTela);
+        },
+      });
     } catch (e) {
-      setErro(mensagemDeErro(e));
+      setErro(motivoDoEnvio(e));
       if (envioReservado(e)) setReservado(e.corpo);
       if (e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "ESPELHO_JA_ENVIADO") setJaEnviado(true);
-      setOcupado(false);
-      return;
-    }
-    setM(inicial);          // enviado: o e-mail deixa de ser rascunho antes de a janela sair
-    aoEnviar(para);
+    } finally { setOcupado(false); }
   }
   const campo = (c: "para" | "copia" | "cco", rotulo: string, erroCampo?: string) => (
     <Campo rotulo={rotulo} id={`${base}-${c}`} obrigatorio={c === "para"} erro={erroCampo}>
