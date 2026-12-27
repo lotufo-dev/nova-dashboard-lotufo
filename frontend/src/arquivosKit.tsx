@@ -137,11 +137,21 @@ export function Baixar({
   const { baixando, texto, baixar } = daTela ?? proprio;
   // a largura do clique ("auto" no link em texto corrido): "Baixando…" e' mais curto que "Exportar CSV", e os vizinhos andariam
   const [largura, setLargura] = useState<string>();
+  // onde ele nao cabe ("Baixar", no celular), empurraria o "Trocar" e o X do lado e, no arquivo rapido, os traria de volta em
+  // 0,3 s: enquanto nao demora, so' o girador, no lugar do que estava ali
+  const ancora = useRef<HTMLAnchorElement>(null);
+  const [soGira, setSoGira] = useState(false);
+  useLayoutEffect(() => {
+    if (!baixando || !largura || !(ancora.current!.offsetWidth > Math.ceil(parseFloat(largura)))) return;
+    setSoGira(true);
+    const espera = setTimeout(() => setSoGira(false), MS_MINIMO_BAIXANDO);
+    return () => { clearTimeout(espera); setSoGira(false); };
+  }, [baixando, largura]);
   const classes = cara === "link" ? cx("k-link", icone && "k-link--icone")
     : cx("k-botao", `k-botao--${tom}`, pequeno && "k-botao--pequeno", cara === "icone" && "k-botao--icone");
   return (
     <>
-      <a {...resto} href={href} className={cx(classes, className)} style={baixando ? { ...style, minWidth: largura } : style}
+      <a {...resto} ref={ancora} href={href} className={cx(classes, className)} style={baixando ? { ...style, minWidth: largura } : style}
         aria-busy={baixando || undefined} aria-disabled={baixando || undefined}
         // o nome acompanha o que se ve ("Baixando… 40%") e continua dizendo qual arquivo
         aria-label={baixando && rotulo ? `${texto}: ${rotulo}` : rotulo}
@@ -152,7 +162,7 @@ export function Baixar({
           if (!baixando) setLargura(getComputedStyle(ev.currentTarget).width);
           void baixar(p => baixarArquivo(href, nome, p), { nome, detalhe, aoFalhar, origem: ev.currentTarget });
         }}>
-        {baixando ? <><Girador className={icone ? undefined : "k-icone--16"} />{cara !== "icone" && texto}</>
+        {baixando ? <><Girador className={icone ? undefined : "k-icone--16"} />{cara !== "icone" && (soGira ? <span className="k-so-leitor">{texto}</span> : texto)}</>
           : <>{icone && <IconeKit nome="baixar" />}{children}</>}
       </a>
       {/* a regiao viva existe antes do clique (o leitor de tela so' anuncia a mudanca do que ja' estava la'); o fim e a

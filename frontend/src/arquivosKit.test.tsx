@@ -65,6 +65,25 @@ describe("Baixar", () => {
     expect(regiaoDe(link).textContent).toBe("");
   });
 
+  // no celular, "Baixar" crescia 53 px e empurrava o "Trocar" e o X do lado, e 0,3 s depois eles voltavam
+  it("onde “Baixando…” não cabe, o arquivo rápido só gira, na largura do clique, com o texto para o leitor de tela; o que demora diz", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return [...this.childNodes].some(n => n.nodeType === Node.TEXT_NODE && /Baixando/.test(n.textContent ?? "")) ? 97 : 44;
+    });
+    const s = servidor();
+    render(<Tela><Baixar href={CSV} nome="medicoes.csv" style={{ width: "44px" }}>Baixar</Baixar></Tela>);
+    const link = screen.getByRole("link", { name: "Baixar" });
+    fireEvent.click(link);
+    expect(link.querySelector(".k-girador")).not.toBeNull();
+    expect(link.querySelector(".k-so-leitor")!.textContent).toBe("Baixando…");
+    expect([link.offsetWidth, link.style.minWidth]).toEqual([44, "44px"]);
+    await passar(MS_MINIMO_BAIXANDO);                             // o servidor ainda nao respondeu
+    expect(link.querySelector(".k-so-leitor")).toBeNull();
+    expect(link.textContent).toBe("Baixando…");
+    await s.responde(arquivo("medicoes.csv"));
+    expect(link.textContent).toBe("Baixar");
+  });
+
   it("na recusa, o motivo do servidor e “Tentar novamente”, sem sair da página; tentar de novo baixa, e o foco volta ao link", async () => {
     const s = servidor();
     const endereco = window.location.href;
