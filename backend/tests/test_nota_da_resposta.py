@@ -964,3 +964,38 @@ def test_nota_que_nao_se_valida_volta_ao_faturamento_quando_quem_enviou_o_espelh
     conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-03 14:10:00' WHERE nome='NFS 3103.pdf'")
     conn.commit()
     assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-03")
+
+
+def test_nota_de_imposto_diferente_volta_ao_faturamento_so_quando_o_espelho_sai_de_novo(conn, integra, _texto, sim):
+    """Uma das notas chegou com o ISS a mais (grupo 2): ela se valida com a confirmacao, e a vez e' da Lotufo. A mensagem
+    pelo Outlook pode ser um "obrigada" e nao muda nada; o espelho mandado de novo pede outra, e a vez e' do faturamento,
+    desde o novo envio, ate' chegar outra nota. A nota certa que chegou junto nao segura: o "Validar" e' das duas."""
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid)
+    conn.execute("UPDATE envios SET enviado_em='2026-07-01 14:00:00'")
+    conn.execute("UPDATE espelhos SET criado_em='2026-07-01 13:00:00'")
+    conn.commit()
+    _texto(_nota_como(saidas[0], 2224))
+    _resposta(sim, anexos=("NFS 2224.pdf",), nome="001")
+    respostas_orgao.ler(conn, U)
+    vg = saidas[1]
+    _texto(_nota_como(vg, 3102).replace("Vl. ISSQN: R$" + espelho._fmt(vg["iss"]),
+                                        "Vl. ISSQN: R$" + espelho._fmt(vg["iss"] + 201)))
+    _resposta(sim, conteudo=PDF + b"%outra", nome="002")
+    respostas_orgao.ler(conn, U)
+    conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-06 14:00:00' WHERE nome LIKE 'NFS%'")
+    conn.commit()
+    assert sorted(x["grupo"] for x in notas.a_validar(conn, mid)) == [1, 2]
+    (sim / "conversa-espelho-1" / "003.json").write_text(json.dumps({
+        "de": "u@l.com", "nome": "Engenharia", "recebida_em": "2026-07-07T14:00:00Z", "assunto": "RES: espelho",
+        "texto": "Mensagem.", "anexos": []}), encoding="utf-8")
+    respostas_orgao.ler(conn, U)
+    assert conn.execute("SELECT COUNT(*) FROM medicao_mensagens_proprias").fetchone()[0] == 1
+    assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-06")
+    eid = _envio_do_espelho(conn, mid)
+    conn.execute("UPDATE envios SET enviado_em='2026-07-08 14:00:00' WHERE id=?", (eid,))
+    conn.commit()
+    assert _da_vez(conn, mid) == ("Notas", "faturamento", None, "2026-07-08")
+    conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-09 14:00:00' WHERE nome='NFS 3102.pdf'")
+    conn.commit()
+    assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-09")

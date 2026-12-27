@@ -493,9 +493,10 @@ def a_validar(conn, medicao_id: int) -> list[dict]:
 def a_validar_desde(conn) -> dict[int, str]:
     """As medicoes com o espelho enviado ou a nota emitida em que alguma nota espera o "Validar" (`a_validar`), cada uma
     com o carimbo do PDF que chegou primeiro entre as que esperam: desde quando a vez e' da Lotufo. Com o espelho so'
-    gerado, a vez ja' e' dela, no passo Espelhos. Com nota do grupo 3 o "Validar" recusa todas: se outra foi
-    pedida ao faturamento (o espelho mandado de novo ou a resposta pelo Outlook na conversa dele), a vez e' de quem emite a
-    nota, e so' a que chegar depois disso conta."""
+    gerado, a vez ja' e' dela, no passo Espelhos. O "Validar" e' de todas as que esperam: se uma difere do espelho
+    e outra foi pedida ao faturamento, a vez e' de quem emite a nota, e so' a que chegar depois disso conta. O pedido e' o
+    espelho mandado de novo (grupos 2 e 3) ou, no grupo 3, que nao se valida, tambem a resposta pelo Outlook na conversa
+    dele: a de imposto diferente se valida com a confirmacao, e a mensagem pode ser so' um agradecimento."""
     out = {}
     for mid, estado in conn.execute(
             "SELECT DISTINCT a.medicao_id, m.estado FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id "
@@ -508,9 +509,10 @@ def a_validar_desde(conn) -> dict[int, str]:
             "JOIN medicao_respostas_orgao r ON r.id=rn.resposta_id WHERE rn.documento_id=d.id), d.criado_em) AS no_correio "
             "FROM notas_fiscais n JOIN medicao_documentos d ON d.id=n.documento_id WHERE n.id=?",
             (x["nota_id"],)).fetchone() for x in esperam]
-        if estado == "espelho_enviado" and any(x["grupo"] == 3 for x in esperam):
+        pior = max((x["grupo"] for x in esperam), default=1)
+        if estado == "espelho_enviado" and pior > 1:
             chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["criado_em"])
-                        and not _respondido_pelo_outlook_depois(conn, mid, c["no_correio"])]
+                        and not (pior == 3 and _respondido_pelo_outlook_depois(conn, mid, c["no_correio"]))]
         if chegadas:
             out[mid] = min(c["criado_em"] for c in chegadas)
     return out
