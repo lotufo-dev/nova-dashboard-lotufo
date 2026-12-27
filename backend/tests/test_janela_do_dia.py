@@ -109,3 +109,21 @@ def test_glosa_no_boletim_ja_recebido_nao_e_medicao_aprovada(api):
                             {"estado": "boletim_recebido", "valor_atestado_centavos": 100})
     c.close()
     assert cl.post("/api/inicio/janela-do-dia").json()["itens"] == []
+
+
+def test_colega_consorciada_e_ausencia_nao_sao_o_orgao_respondendo(api, tmp_path):
+    """Como no sino: quem escreveu aparece pelo nome, a resposta automatica de quem esta' fora nao entra, e a mensagem do colega
+    nao esconde a do orgao na mesma medicao."""
+    cl, cid, _ = api
+    _acesso_anterior(2)
+    medicao = {}
+    for numero, de in enumerate(("colega@lotufo.com", "financeiro@beta.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"), start=1):
+        mid, _, conversa = _enviada(cl, cid, numero=numero)
+        medicao[mid] = numero
+        _resposta_simulada(tmp_path, conversa, de=de, **({"assunto": "Resposta automática: medição"} if numero == 3 else {}))
+        if numero == 1:
+            _resposta_simulada(tmp_path, conversa, nome="002", recebida_em="2026-11-09T14:00:00Z")
+    _rodada()
+    itens = cl.post("/api/inicio/janela-do-dia").json()["itens"]
+    escreveu = "Fiscal do contrato escreveu na conversa com o órgão"
+    assert sorted((medicao[x["medicao_id"]], x["titulo"]) for x in itens) == [(1, escreveu), (1, "Órgão respondeu"), (2, escreveu)]
