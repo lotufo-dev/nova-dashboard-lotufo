@@ -202,6 +202,18 @@ describe("PassoNotas", () => {
     expect(document.querySelectorAll(".k-soltar")).toHaveLength(1);
   });
 
+  // o foco vai a' secao uma vez, assim que ela existe (useRolarAteSecao): dentro do bloco escondido, o navegador nao o aceitava
+  it("a seção #notas está à vista desde o primeiro desenho, para o link direto pôr o foco nela", async () => {
+    servidor();
+    passo();
+    const secao = document.getElementById("notas")!;
+    expect(secao.closest("[hidden]")).toBeNull();
+    expect(secao.textContent).toContain("Carregando as notas…");
+    await screen.findByText("1 de 3");
+    expect(document.getElementById("notas")).toBe(secao);
+    expect(secao.contains(screen.getByRole("heading", { name: "Notas fiscais" }))).toBe(true);
+  });
+
   it("a resposta que demora segura as notas no máximo meio segundo; a que falha, nem isso", async () => {
     api.mockImplementation(async (url: string) => url.endsWith("/respostas-orgao") ? new Promise(() => {})
       : url.endsWith("/frc") ? SEM_CONSORCIO : NOTAS[url]);

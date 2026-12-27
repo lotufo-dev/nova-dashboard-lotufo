@@ -154,7 +154,7 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
 
   // montado desde ja', escondido: as tres leituras do passo saem juntas, e nao uma depois da outra
   const corpo = (
-    <div className="k-pilha k-pilha--6" id="notas" hidden={!junto}>
+    <div className="k-pilha k-pilha--6" hidden={!junto}>
       {feito && feitoEm && <FeitoEm data={feitoEm} atual={atual} aoIrAtual={aoIrAtual} />}
       {!feito && leitura && <EsperaLeitura texto="Responsável: faturamento" />}
       {metades[0] && <RespostasDoFaturamento medicaoId={metades[0].medicao.id} aoChegar={aoMudarNotas} aoLer={() => setRespostasLidas(true)} />}
@@ -174,7 +174,8 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
       ))}
     </div>
   );
-  return <>{!junto && <div className="medicao-espera"><Carregando rotulo="Carregando as notas…" /></div>}{corpo}</>;
+  // a ancora (#notas) fica fora do bloco escondido: nele, o link direto rolava ate' aqui sem levar o foco do teclado
+  return <div id="notas">{!junto && <div className="medicao-espera"><Carregando rotulo="Carregando as notas…" /></div>}{corpo}</div>;
 }
 
 export default PassoNotas;
