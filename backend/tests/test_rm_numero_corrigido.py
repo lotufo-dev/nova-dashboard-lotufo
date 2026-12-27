@@ -598,6 +598,29 @@ def test_nota_digitada_com_o_numero_da_vizinha_se_acerta_digitando_de_novo(conn,
     assert auditoria.verificar_cadeia(conn)
 
 
+@pytest.mark.parametrize("lida", [3106, 3107])
+def test_com_uma_nota_lida_e_a_outra_digitada_o_numero_que_o_aviso_pede_nao_e_recusado(conn, tmp_path, espelho_consorcio, _texto, lida):  # noqa: F811
+    """O lancamento da 3106 ficou com o PDF da 3107. Digitar de novo a 3106, como o aviso manda, nao e' digitar o numero de
+    outra nota da medicao (`_conferir_numero_de_outra`)."""
+    mid, numeros = espelho_consorcio, (3106, 3107)
+    saidas = _saidas_da_empresa(conn, mid)
+
+    def por(s, n):
+        if n == lida:
+            _anexar_da_saida(conn, mid, _texto, s, n)
+        else:
+            _digitar(conn, _soltar_escaneada(conn, mid, _texto, n), n, s["valor"])
+    for s, n in zip(saidas, numeros):
+        por(s, n)
+    _rodada(conn, tmp_path, _duas(conn, mid, 3107)[:1], [])
+    _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
+    assert notas.pede_o_pdf_de_novo(conn, mid)
+    for s, n in zip(saidas, numeros):
+        por(s, n)
+    assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
+    assert _avisos(conn, mid) == [] and notas.a_validar(conn, mid) == [] and notas.documentos_sem_nota(conn, mid) == []
+
+
 def test_valor_digitado_errado_o_aviso_diz_quem_o_disse_e_digitar_de_novo_acerta(conn, tmp_path, obra_propria, _texto):  # noqa: F811
     mid, _ = obra_propria
     _digitar(conn, _soltar_escaneada(conn, mid, _texto, 3106), 3106, 7191907)

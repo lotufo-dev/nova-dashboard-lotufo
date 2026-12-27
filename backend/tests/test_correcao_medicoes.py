@@ -301,8 +301,9 @@ def _pedem_os_dados(c, mid):
 
 
 def test_o_pdf_ja_digitado_nao_volta_a_pedir_numero_data_e_valor(cenario, _texto):  # noqa: F811
-    """O PDF digitado que ficou fora por outro motivo (nota desligada daqui e solta na medicao certa, ou segunda via de nota
-    cancelada) nao e' "sem leitura": nem o envio nem o passo Notas pedem de novo os dados dele."""
+    """O PDF digitado que ficou fora por outro motivo (nota desligada daqui e solta na medicao certa, ou nota cancelada) nao e'
+    "sem leitura": nem o envio nem o passo Notas pedem de novo os dados dele. A segunda via digitada fica na lista do
+    passo Notas (o numero dela pode ser o errado), e o envio nao a cobra."""
     c, _, uid = cenario
     usuario, [(m5, s5), (m6, s6)] = _duas_medicoes_com_espelho(c, uid, "Obra Própria")
     certa = _digitar(c, usuario, m5, _texto, 3106, s5["valor"], "via 1.pdf")
@@ -311,7 +312,7 @@ def test_o_pdf_ja_digitado_nao_volta_a_pedir_numero_data_e_valor(cenario, _texto
     c.execute("UPDATE notas_fiscais SET idmov=77 WHERE id=?", (errada["nota_id"],)); c.commit()
     _rodar(c, uid, [{"operacao": "desligar_nf", "medicao_id": m5, "nf": 3200, "fonte": "NF da 6ª medição"}])
     _digitar(c, usuario, m6, _texto, 3200, s6["valor"], "NFS 3200.pdf")
-    assert _vao(c, m5) == ["via 1.pdf", "via 2.pdf"] and _pedem_os_dados(c, m5) == ([], [])
+    assert _vao(c, m5) == ["via 1.pdf", "via 2.pdf"] and _pedem_os_dados(c, m5) == ([], ["via 2.pdf"])
     with db.mutacao(c):
         c.execute("UPDATE notas_fiscais SET situacao='cancelada', status_rm='C', idmov=9 WHERE id=?", (certa["nota_id"],))
         sincronizacao_rm._desfazer_alocacoes_de_nf_cancelada(c, certa["nota_id"], "3106")

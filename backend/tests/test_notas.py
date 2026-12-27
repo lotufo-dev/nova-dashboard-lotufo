@@ -1015,3 +1015,116 @@ def test_no_par_o_numero_da_nota_da_outra_metade_com_outro_valor_e_recusado(conn
     assert retrato() == antes
     assert notas.registrar_manual(conn, usuario, onde, doc, 4102, "2026-07-10", rea)["medicao_id"] == reaj
     assert [(d["medicao_id"], d["numero_nf"]) for d in protocolo._docs_nota(conn, [exe, reaj])] == [(exe, "4101"), (reaj, "4102")]
+
+
+def _lancada_no_rm(conn, mid, numero, idmov, valor):
+    """A nota da empresa que o RM ja' lancou e ligou a' medicao, sem PDF."""
+    nid = conn.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, situacao, codtmv) "
+                       "VALUES (1, ?, ?, ?, '2026-07-15', ?, 'ativa', '2.2.01')", (idmov, f"{numero:09d}", numero, valor)).lastrowid
+    conn.commit()
+    sincronizacao_rm.alocar(conn, 1, nid, mid, "detectado", 1.0, "saida_espelho")
+    return nid
+
+
+def _solta(conn, usuario, mid, numero):
+    return notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto(f"nota {numero}"), f"NFS {numero}.pdf")["documento_id"]
+
+
+def _digita(conn, usuario, mid, doc, numero, valor):
+    return notas.registrar_manual(conn, usuario, mid, doc, numero, "2026-07-15", valor)
+
+
+def _retrato(conn):
+    return [[dict(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY id")] for t in ("notas_fiscais", "nf_alocacoes", "medicao_documentos")]
+
+
+def _pedem_dados(conn, mid):
+    return [d["nome"] for d in notas.documentos_sem_nota(conn, mid)]
+
+
+def _com_o_pdf_certo(conn, mid):
+    """{numero: PDF} das notas da medicao que conferem com o espelho."""
+    nome = {r["id"]: r["nome"] for r in conn.execute("SELECT id, nome FROM medicao_documentos")}
+    return {int(n["numero"]): nome.get(n["documento_id"]) for n in sincronizacao_rm.notas_da_medicao(conn, mid)
+            if not notas.divergente(notas.conferencias_atuais(conn, mid).get(n["nota_id"], []))}
+
+
+@pytest.mark.parametrize("no_rm", [False, True], ids=["fora-do-rm", "no-rm"])
+@pytest.mark.parametrize("como", ["digitada", "lida"])
+def test_numero_de_outra_nota_da_medicao_com_outro_valor_e_recusado_e_nada_muda(conn, usuario, integra, _texto, como, no_rm):
+    """A medicao espera duas notas, e no PDF da segunda a pessoa digita o numero da primeira, que esta' certa. Aceito, o
+    numero trocava os dados da primeira, a segunda ficava sem PDF, e a tela nao dava onde acertar."""
+    _, mid, (a, b) = integra
+    if no_rm:
+        _lancada_no_rm(conn, mid, 4101, 71, a["valor"]); _lancada_no_rm(conn, mid, 4102, 72, b["valor"])
+    _texto(_nota_como(a, 4101) if como == "lida" else "leiaute novo")
+    primeira = _solta(conn, usuario, mid, 4101)
+    if como == "digitada":
+        _digita(conn, usuario, mid, primeira, 4101, a["valor"])
+    _texto("leiaute novo")
+    segunda = _solta(conn, usuario, mid, 4102)
+    antes = _retrato(conn)
+    with pytest.raises(ValueError, match=r"A nota 4101 já está nesta medição com o PDF NFS 4101\.pdf, de R\$ 3\.000\.000,02: confira o número"):
+        _digita(conn, usuario, mid, segunda, 4101, b["valor"])
+    assert _retrato(conn) == antes and _pedem_dados(conn, mid) == ["NFS 4102.pdf"]
+    assert _digita(conn, usuario, mid, segunda, 4102, b["valor"])["conferencia"] == []
+    assert _com_o_pdf_certo(conn, mid) == {4101: "NFS 4101.pdf", 4102: "NFS 4102.pdf"} and _pedem_dados(conn, mid) == []
+
+
+@pytest.mark.parametrize("no_rm", [False, True], ids=["fora-do-rm", "no-rm"])
+def test_pdf_digitado_com_o_numero_de_outra_nota_de_mesmo_valor_volta_a_pedir_os_dados(conn, usuario, integra, _texto, no_rm):
+    """Com o valor igual, o numero errado passa por segunda via: o PDF que ficou sem nota volta a' lista do passo Notas, e a
+    pessoa acerta tudo pela propria lista."""
+    _, mid, (a, b) = integra
+    esp = notas._espelho_vigente(conn, mid)
+    conn.execute("UPDATE espelhos SET saidas=? WHERE id=?", (json.dumps(
+        [{**s, "valor": a["valor"]} if s["chave"] == b["chave"] else s for s in esp["saidas"]]), esp["id"]))
+    conn.commit()
+    if no_rm:
+        _lancada_no_rm(conn, mid, 4101, 71, a["valor"]); _lancada_no_rm(conn, mid, 4102, 72, a["valor"])
+    _texto("leiaute novo")
+    docs = {f"NFS {n}.pdf": (_solta(conn, usuario, mid, n), n) for n in (4101, 4102)}
+    for doc, _ in docs.values():
+        _digita(conn, usuario, mid, doc, 4101, a["valor"])                       # no segundo, o engano
+    assert len(_pedem_dados(conn, mid)) == 1
+    for _ in range(2):
+        for nome in _pedem_dados(conn, mid):
+            _digita(conn, usuario, mid, *docs[nome], a["valor"])
+    assert _com_o_pdf_certo(conn, mid) == {4101: "NFS 4101.pdf", 4102: "NFS 4102.pdf"} and _pedem_dados(conn, mid) == []
+
+
+def test_numero_errado_digitado_antes_do_pdf_certo_nao_segura_a_nota(conn, usuario, integra, _texto):
+    """As duas notas ja' estao no RM, e o primeiro PDF que a pessoa digita e' o da segunda, com o numero da primeira. O PDF
+    certo da primeira, com o valor do RM, toma o lugar, e o outro volta a pedir os dados e sai do envio ate' te-los."""
+    _, mid, (a, b) = integra
+    _lancada_no_rm(conn, mid, 4101, 71, a["valor"]); _lancada_no_rm(conn, mid, 4102, 72, b["valor"])
+    _texto("leiaute novo")
+    segunda = _solta(conn, usuario, mid, 4102)
+    _digita(conn, usuario, mid, segunda, 4101, b["valor"])
+    primeira = _solta(conn, usuario, mid, 4101)
+    assert _digita(conn, usuario, mid, primeira, 4101, a["valor"])["conferencia"] == []
+    assert _pedem_dados(conn, mid) == ["NFS 4102.pdf"]
+    assert [d["nome"] for d in protocolo._docs_nota(conn, [mid])] == ["NFS 4101.pdf"]
+    _digita(conn, usuario, mid, segunda, 4102, b["valor"])
+    assert _com_o_pdf_certo(conn, mid) == {4101: "NFS 4101.pdf", 4102: "NFS 4102.pdf"} and _pedem_dados(conn, mid) == []
+
+
+def test_no_par_o_numero_da_nota_do_reajuste_no_pdf_da_medicao_e_recusado(conn, usuario, par_integra, _texto):
+    """A area unica do par grava no reajuste, e as notas ja' estao no RM: o PDF da medicao, com o numero da nota do reajuste, e'
+    recusado como o contrario, e a nota do reajuste continua certa."""
+    exe, reaj, s_exe, (s_reaj,) = par_integra
+    for mid, numero, idmov, s in ((exe, 4101, 71, s_exe[0]), (exe, 4102, 72, s_exe[1]), (reaj, 4103, 73, s_reaj)):
+        _lancada_no_rm(conn, mid, numero, idmov, s["valor"])
+    _texto("leiaute novo")
+
+    def soltar(numero):
+        r = notas.anexar_no_par(conn, usuario, reaj, _pdf_com_texto(f"nota {numero}"), f"NFS {numero}.pdf")
+        return r["medicao_id"], r["documento_id"]
+    assert _digita(conn, usuario, *soltar(4103), 4103, s_reaj["valor"])["conferencia"] == []
+    onde, doc = soltar(4101)
+    antes = _retrato(conn)
+    with pytest.raises(ValueError, match="A nota 4103 já está nesta medição com o PDF NFS 4103"):
+        _digita(conn, usuario, onde, doc, 4103, s_exe[0]["valor"])
+    assert _retrato(conn) == antes
+    assert _digita(conn, usuario, onde, doc, 4101, s_exe[0]["valor"])["medicao_id"] == exe
+    assert (_com_o_pdf_certo(conn, exe)[4101], _com_o_pdf_certo(conn, reaj)) == ("NFS 4101.pdf", {4103: "NFS 4103.pdf"})
