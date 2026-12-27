@@ -34,7 +34,7 @@ from app import dinheiro, rm
 
 ABAS = ("RESUMO", "RESUMO MEDICAO")     # na ordem de preferencia, comparadas sem acento e em maiusculas
 OUTROS = "outros"
-TOLERANCIA_CENTAVOS = 100               # um real entre a soma dos grupos e o valor pedido
+TOLERANCIA_CENTAVOS = 100               # um real entre a soma dos itens e o total escrito, ou o valor pedido
 LINHAS_CABECALHO = 40
 MAX_LINHAS = 5000                       # a aba real tem ~1.500 linhas
 MAX_COLUNAS = 60
@@ -336,16 +336,23 @@ def _eventos(z: zipfile.ZipFile, nome: str, teto: int):
 
 
 def _caminho_da_aba(z: zipfile.ZipFile) -> str:
-    """O caminho no zip da aba do resumo ("Resumo", senao "Resumo Medição"), pelo workbook e pelos rels."""
+    """O caminho no zip da aba do resumo ("Resumo", senao "Resumo Medição"), pelo workbook e pelos rels. A aba escondida
+    nao conta, como na leitura da abertura (`leitor_planilha`): e' sobra de outra medicao, que ninguem ve ao conferir."""
     abas: dict[str, str] = {}
+    escondida = False
     for evento, el in _eventos(z, "xl/workbook.xml", MAX_BYTES_WORKBOOK):
         if evento == "end" and el.tag == f"{_NS}sheet":
-            abas.setdefault(_texto(el.get("name")), el.get(f"{_NS_REL}id") or "")
+            nome = _texto(el.get("name"))
+            if (el.get("state") or "visible") == "visible":
+                abas.setdefault(nome, el.get(f"{_NS_REL}id") or "")
+            else:
+                escondida = escondida or nome in ABAS
         elif evento == "end" and el.tag == f"{_NS}sheets":
             break
     rid = next((abas[a] for a in ABAS if a in abas), None)
     if rid is None:
-        raise PlanilhaRecusada("falta a aba Resumo (ou Resumo Medição)")
+        raise PlanilhaRecusada("a aba Resumo está escondida na planilha" if escondida
+                               else "falta a aba Resumo (ou Resumo Medição)")
     for evento, el in _eventos(z, "xl/_rels/workbook.xml.rels", MAX_BYTES_RELS):
         if evento == "end" and el.tag == f"{_NS_PKG}Relationship" and el.get("Id") == rid:
             alvo = (el.get("Target") or "").replace("\\", "/")
@@ -633,11 +640,16 @@ def ler(dados: bytes, cadastro: list[dict] | None = None) -> dict:
     except Exception as e:      # arquivo de fora: zip ou XML quebrado vira recusa, nao erro 500
         raise PlanilhaRecusada("o arquivo não abre como planilha .xlsx") from e
 
+
 def conferir_soma(lido: dict) -> None:
-    """A soma dos itens fecha com o total escrito na planilha (quando ela escreve um)."""
-    escrito = lido.get("total_planilha_centavos")
-    if escrito is not None and escrito != lido["total_centavos"]:
-        raise PlanilhaRecusada("a soma dos itens não fecha com o total da planilha")
+    """A soma dos itens fecha com o total escrito na planilha (quando ela escreve um), com a tolerancia de
+    `conferir_total`: o item com mais de duas casas (quantidade x preco, sem arredondar na celula) e' lido arredondado,
+    um a um, e o =SOMA() da planilha arredonda so' no fim, entao a planilha certa fica a alguns centavos daqui."""
+    escrito, soma = lido.get("total_planilha_centavos"), lido["total_centavos"]
+    if escrito is not None and abs(escrito - soma) > TOLERANCIA_CENTAVOS:
+        raise PlanilhaRecusada(
+            f"a soma dos itens não fecha com o total da planilha: os itens somam {dinheiro.format_brl(soma)} e o total "
+            f"escrito é {dinheiro.format_brl(escrito)}, diferença de {dinheiro.format_brl(abs(escrito - soma))}")
 
 
 def conferir_total(total_centavos: int, pedido_centavos: int) -> None:

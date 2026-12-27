@@ -2923,7 +2923,7 @@ def test_comparacao_nao_reconhecida_devolve_comparavel_falso(client_admin):
     import tests.test_comparacao_planilhas as tc
     boa = xlsx(BASE)
     msg = "Não reconheci a planilha desta versão para comparar; abra os dois arquivos"
-    ruins = [xlsx(BASE, total=TOTAL_BASE / 100 + 0.01)]                   # soma que nao fecha
+    ruins = [xlsx(BASE, total=TOTAL_BASE / 100 + 1.01)]                   # soma que nao fecha
     tc.CAB_ITEM = [c if c != "UNID." else "OUTRA" for c in CAB_ITEM]     # cabecalho diferente
     try:
         ruins.append(xlsx(BASE))

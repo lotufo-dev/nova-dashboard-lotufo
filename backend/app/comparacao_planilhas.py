@@ -8,8 +8,9 @@ So' leitura: os dois xlsx ja' guardados com as versoes de `medicao_planilhas` pa
   ocorrencia (o "s/c" se repete). Nº repetido tambem conta a ocorrencia.
 - Mudou: valor desta medicao (centavos) ou quantidade desta medicao (3 casas) diferente; o item que so' existe numa
   versao e' "incluido" ou "retirado". Item igual nao entra.
-- A soma dos itens de cada versao tem de fechar, no centavo, com o TOTAL DESTA MEDIÇÃO (ou TOTAL GERAL) escrito na
-  propria planilha, quando ela o escreve: diferenca que nao fecha nao se mostra.
+- A soma dos itens de cada versao tem de fechar com o TOTAL DESTA MEDIÇÃO (ou TOTAL GERAL) escrito na propria
+  planilha, quando ela o escreve, a menos do arredondamento (`leitura.conferir_soma`): diferenca que nao fecha nao se
+  mostra. A conta entre as duas versoes e' sempre a soma exata das diferencas dos itens.
 - Versao que o leitor recusa, planilha em PDF, sem planilha ou acima do teto do leitor: "nao comparavel".
 
 Issue #954 (P35), entre duas versoes quaisquer: os totais da medicao e do reajuste vem sempre, pelo leitor da
