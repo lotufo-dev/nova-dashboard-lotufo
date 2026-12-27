@@ -38,6 +38,9 @@ const RESPOSTAS: { campo: Resposta; rotulo: string }[] = [
 
 type Ficha = {
   id: number; arquivo: File; url: string | null; estado: EstadoFicha;
+  /** A empresa e o documento da linha em que ESTE arquivo foi anexado. A janela pode ja' estar aberta para outra linha
+   *  quando a leitura termina. */
+  pedido: { tipo?: string; empresa?: EmpresaDoc };
   leitura?: Lida; regularidade?: LidaRegularidade;
   campos?: Campos;
   /** Corrigir: o que a leitura propos, para o "Desfazer correção". */
@@ -136,9 +139,8 @@ const JanelaAnexo = forwardRef<AnexarRef, {
   filaRef.current = fila;
 
   const tipoAtual = origem.tipo ?? tipoPedido;
-  const empresaAtual = (origem.entidade_id !== undefined ? empresas.find(e => e.entidade_id === origem.entidade_id) : undefined) ?? empresaPadrao;
-  const contexto = useRef({ tipo: tipoAtual, empresa: empresaAtual });
-  contexto.current = { tipo: tipoAtual, empresa: empresaAtual };
+  const empresaDe = (o: OrigemAnexo) => (o.entidade_id !== undefined ? empresas.find(e => e.entidade_id === o.entidade_id) : undefined) ?? empresaPadrao;
+  const empresaAtual = empresaDe(origem);
 
   const atualizar = (fid: number, mudanca: Partial<Ficha>) => setFila(f => f.map(x => (x.id === fid ? { ...x, ...mudanca } : x)));
   const falar = (t: string) => setFalado(t);
@@ -158,14 +160,16 @@ const JanelaAnexo = forwardRef<AnexarRef, {
 
   const receber = (arquivos: File[], nova?: OrigemAnexo) => {
     if (!arquivos.length) return;
+    let desta = origem;
     if (nova) {
       const { voltar: alvo, ...pedido } = nova;
       if (alvo !== undefined) voltar.current = alvo;
       // so' o `voltar` (arrasto na pagina) nao troca o pedido; a escolha pelo botao sempre traz tipo e empresa
-      if ("tipo" in pedido || "entidade_id" in pedido) setOrigem(pedido);
+      if ("tipo" in pedido || "entidade_id" in pedido) { desta = pedido; setOrigem(pedido); }
     }
+    const pedidoDaFicha = { tipo: desta.tipo ?? tipoPedido, empresa: empresaDe(desta) };
     const fichas: Ficha[] = arquivos.map(arquivo => ({
-      id: ++seq.current, arquivo, url: ehPdf(arquivo) ? urlDe(arquivo) : null, estado: ehPdf(arquivo) ? "fila" : "recusado",
+      id: ++seq.current, arquivo, url: ehPdf(arquivo) ? urlDe(arquivo) : null, estado: ehPdf(arquivo) ? "fila" : "recusado", pedido: pedidoDaFicha,
       ...(ehPdf(arquivo) ? {} : { motivo: "Somente PDF." }),
     }));
     setFila(f => {
@@ -193,12 +197,11 @@ const JanelaAnexo = forwardRef<AnexarRef, {
     lendo.current = true;
     atualizar(prox.id, { estado: "lendo" });
     void ler(prox).finally(() => { lendo.current = false; setVoltaLeitura(n => n + 1); });
-  }, [fila, aberta, voltaLeitura]);   // ler usa o contexto do momento pelo ref
+  }, [fila, aberta, voltaLeitura]);
 
   // So' a outra empresa e' engano provavel. Outro documento da mesma empresa (o CRF e a municipal escolhidos juntos) e'
   // o uso normal da janela: a ficha ja' diz qual documento foi lido, sem aviso (#1103).
-  const avisoDaLeitura = (entidadeId: number, entidade: string): string | undefined => {
-    const { empresa } = contexto.current;
+  const avisoDaLeitura = ({ pedido: { empresa } }: Ficha, entidadeId: number, entidade: string): string | undefined => {
     return empresa && entidadeId !== empresa.entidade_id ? `Este PDF é de ${entidade}, não de ${empresa.entidade}.` : undefined;
   };
 
@@ -209,14 +212,14 @@ const JanelaAnexo = forwardRef<AnexarRef, {
       const r = await apiForm<RespostaLer>("/api/documentos/anexar/ler", fd);
       if (r.ok && "documento" in r.leitura && r.leitura.documento === "regularidade") {
         const l = r.leitura;
-        atualizar(f.id, { estado: "confira", regularidade: l, candidatas: l.candidatas, aviso: avisoDaLeitura(l.entidade_id, l.entidade) });
+        atualizar(f.id, { estado: "confira", regularidade: l, candidatas: l.candidatas, aviso: avisoDaLeitura(f, l.entidade_id, l.entidade) });
         falar(`${f.arquivo.name}: Confira.`);
       } else if (r.ok) {
         const l = r.leitura as Lida;
-        atualizar(f.id, { estado: "confira", leitura: l, aviso: avisoDaLeitura(l.entidade_id, l.entidade) });
+        atualizar(f.id, { estado: "confira", leitura: l, aviso: avisoDaLeitura(f, l.entidade_id, l.entidade) });
         falar(`${f.arquivo.name}: Confira.`);
       } else if (r.digitavel) {
-        const { tipo, empresa } = contexto.current;
+        const { tipo, empresa } = f.pedido;
         const base: Campos = {
           entidade_id: empresa ? String(empresa.entidade_id) : "", documento: tipo ?? "", emissao: "", validade: "",
           natureza: "negativa", competencia: competenciaDoNome(f.arquivo.name), numero: "",

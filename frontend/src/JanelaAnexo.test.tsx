@@ -537,6 +537,44 @@ it("Fechar esquece o pedido da abertura: o PDF que chega depois não herda empre
   clique.mockRestore();
 });
 
+it("fechada com um PDF ainda em leitura e aberta para outra linha: cada ficha fica com a empresa e o documento do pedido dela", async () => {
+  const respostas: ((v: unknown) => void)[] = [];
+  vi.mocked(apiForm).mockImplementation(() => new Promise(r => { respostas.push(r); }));
+  function DuasLinhas() {
+    const ref = useRef<AnexarRef>(null);
+    return (
+      <>
+        <button type="button" onClick={() => ref.current?.escolher("fgts", 2)}>Anexar FGTS da Beta</button>
+        <button type="button" onClick={() => ref.current?.escolher("estadual", 1)}>Anexar estadual da Alfa</button>
+        <JanelaAnexo ref={ref} empresas={EMPRESAS} aoGravar={vi.fn()} />
+      </>
+    );
+  }
+  const clique = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+  render(<DuasLinhas />);
+  fireEvent.click(screen.getByRole("button", { name: "Anexar FGTS da Beta" }));
+  anexar(pdf("foto-ruim.pdf"), pdf("crf.pdf"));
+  await within(ficha("foto-ruim.pdf")).findAllByText("Lendo…");
+  fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Anexar estadual da Alfa" }));
+  anexar(pdf("estadual.pdf"));
+  const semTexto = { ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." };
+  const valores = (nome: string) => ["Empresa", "Documento"].map(r => (within(ficha(nome)).getByLabelText(r) as HTMLSelectElement).value);
+  respostas[0](semTexto);
+  await within(ficha("foto-ruim.pdf")).findByText("Digite os dados");
+  expect(valores("foto-ruim.pdf")).toEqual(["2", "fgts"]);
+  // a lida da mesma empresa do pedido dela: sem o aviso de empresa trocada
+  await waitFor(() => expect(respostas.length).toBe(2));
+  respostas[1]({ ok: true, leitura: { ...LIDA, tipo: "fgts", tipo_nome: "FGTS", entidade_id: 2, entidade: "Construtora Beta Ltda" } });
+  await within(ficha("crf.pdf")).findByText("Confira");
+  expect(within(ficha("crf.pdf")).queryByText(/Este PDF é de/)).toBeNull();
+  await waitFor(() => expect(respostas.length).toBe(3));
+  respostas[2](semTexto);
+  await within(ficha("estadual.pdf")).findByText("Digite os dados");
+  expect(valores("estadual.pdf")).toEqual(["1", "estadual"]);
+  clique.mockRestore();
+});
+
 it("aberta por PDFs arrastados para a página (sem foco), ao fechar o foco vai para o `voltar` e não para o body", async () => {
   vi.mocked(apiForm).mockResolvedValue({ ok: true, leitura: LIDA });
   function Pagina() {
