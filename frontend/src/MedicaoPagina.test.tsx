@@ -484,6 +484,20 @@ describe("Página da medição: a ordem das leituras na abertura", () => {
     expect((await within(corpo).findByLabelText("Nº do processo no órgão") as HTMLInputElement).value).toBe("");
   });
 
+  it("se a abertura falha, “Tentar novamente” relê também o envio da nota, e o passo dele abre", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida", nota_emitida_em: "2026-10-02" }] });
+    const servidor = api.getMockImplementation()!;
+    api.mockImplementation(async () => { throw new ApiErro(401, "Sessão expirada: entre novamente para continuar."); });
+    pagina();
+    const tentar = await screen.findByRole("button", { name: "Tentar novamente" });
+    api.mockImplementation(servidor);
+    fireEvent.click(tentar);
+    const corpo = await painel("Envio da nota");
+    await new Promise(r => setTimeout(r, 30));
+    expect(within(corpo).queryByText("Não foi possível ler o envio da nota.")).toBeNull();
+    expect(within(corpo).queryByText(/Sessão expirada/)).toBeNull();
+  });
+
   it("depois de um ato, o detalhe e o SIGA são lidos de novo, e não os da abertura", async () => {
     responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
     pagina();

@@ -476,7 +476,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
             <h2 className="k-falha__titulo">Não foi possível abrir a medição</h2>
             <p className="k-falha__texto">{erro} Os dados não foram alterados.</p>
             <div className="k-falha__acao">
-              <Botao tom="contorno" pequeno onClick={() => { setErro(""); fecharAbertura(); void carregar().catch(e => setErro(mensagemDeErro(e))); }}>Tentar novamente</Botao>
+              <Botao tom="contorno" pequeno onClick={() => { setErro(""); fecharAbertura(); void envios.carregar(); void carregar().catch(e => setErro(mensagemDeErro(e))); }}>Tentar novamente</Botao>
               <Link className="k-link" para={{ tela: "medicoes" }}>Voltar para Medições</Link>
             </div>
           </div>
