@@ -1,8 +1,9 @@
 """Leitura de contratos. Bloco 9: a escrita saiu; contrato entra pelo cadastro versionado."""
 import json
 import sqlite3
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 
 from app import (contratos, custo_obra, db, diretoria, fechamento, ficha_obra, medicoes, nome_obra, notas, paineis, prazos,
                  tempo)
@@ -117,13 +118,15 @@ def custo(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
 
 @router.get("/{contrato_id}/cabecalho")
 def cabecalho(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
-              conn: sqlite3.Connection = Depends(conexao)):
+              conn: sqlite3.Connection = Depends(conexao), x_dash_tela: Annotated[str | None, Header()] = None):
     """O nome, o contratante, os prazos e a situacao da obra: o que a pagina da obra, a da medicao e a Nova medicao
     escrevem primeiro. So' leitura barata, a mesma seja qual for o numero de medicoes (`test_velocidade_leitura`): a conta
-    que percorre todas elas sai em rota propria, como o Em aberto, abaixo, para o nome nao esperar por ela."""
+    que percorre todas elas sai em rota propria, como o Em aberto, abaixo, para o nome nao esperar por ela.
+    A aba aberta antes dessa mudanca nao manda `X-Dash-Tela` (api.ts) e ainda procura o Em aberto aqui: para ela, ele vai."""
     _existe(conn, contrato_id)
     # #805: o contratante e a chave da pagina dele, para o caminho "Obras > contratante > obra".
-    return {**contratos.cabecalho(conn, contrato_id), **diretoria.contratante_da_obra(conn, contrato_id)}
+    c = {**contratos.cabecalho(conn, contrato_id), **diretoria.contratante_da_obra(conn, contrato_id)}
+    return c if x_dash_tela else {**c, "em_aberto": em_aberto_da_obra(conn, contrato_id)}
 
 
 @router.get("/{contrato_id}/em-aberto")

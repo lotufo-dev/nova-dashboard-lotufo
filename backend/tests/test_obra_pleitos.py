@@ -329,6 +329,18 @@ def test_em_aberto_da_obra_e_o_do_financeiro_da_obra(obra, monkeypatch):
     assert r.status_code == 200 and r.json() is None
 
 
+def test_cabecalho_da_obra_ainda_traz_o_em_aberto_para_a_tela_de_antes(obra, monkeypatch):
+    """A aba aberta antes da troca de versao procura o Em aberto no cabecalho, e nao se anuncia; a de hoje o le a' parte."""
+    from app import diretoria
+    cl, cid = obra
+    monkeypatch.setattr(diretoria, "_liberado", lambda conn: True)
+    de_antes = cl.get(f"/api/contratos/{cid}/cabecalho").json()
+    de_hoje = cl.get(f"/api/contratos/{cid}/cabecalho", headers={"X-Dash-Tela": "2"}).json()
+    assert de_antes["em_aberto"] == cl.get(f"/api/contratos/{cid}/em-aberto").json() is not None
+    assert "em_aberto" not in de_hoje
+    assert {k: v for k, v in de_antes.items() if k != "em_aberto"} == de_hoje
+
+
 def test_em_aberto_da_obra_poe_a_parte_o_mesmo_que_o_financeiro(obra, monkeypatch):
     """O "à parte" do alto da obra soma as três listas que o Financeiro mostra fora do total."""
     from app import diretoria, fechamento

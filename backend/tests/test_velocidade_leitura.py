@@ -47,20 +47,20 @@ def test_cabecalho_da_obra_nao_percorre_as_medicoes(conn, contrato_id):
     conn.execute("INSERT OR REPLACE INTO cadastro_geral (chave, valor) VALUES ('diretoria', ?)",
                  (json.dumps({"total_a_receber_liberado": True}),))
 
-    def consultas(rota):
+    def consultas(rota, **tela):
         vistas = []
         conn.set_trace_callback(vistas.append)
-        resposta = rota(contrato_id, None, conn)
+        resposta = rota(contrato_id, None, conn, **tela)
         conn.set_trace_callback(None)
         return len(vistas), resposta
 
-    antes, _ = consultas(api_contratos.cabecalho)
+    antes, _ = consultas(api_contratos.cabecalho, x_dash_tela="2")
     for n in range(1, 31):
         conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
                      "valor_atestado_centavos) VALUES (?,?,'execucao',?,'protocolada',1001,1001)",
                      (contrato_id, n, f"{2025 + (n - 1) // 12}-{(n - 1) % 12 + 1:02d}"))
     conn.commit()
-    depois, cabecalho = consultas(api_contratos.cabecalho)
+    depois, cabecalho = consultas(api_contratos.cabecalho, x_dash_tela="2")
     assert depois == antes <= 20
     assert not {"em_aberto", "faturado_centavos", "a_receber_centavos"} & set(cabecalho)      # nenhuma tela os le' daqui
     # a conta continua existindo, na rota dela, e e' ela que cresce

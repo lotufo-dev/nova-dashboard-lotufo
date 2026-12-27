@@ -7,6 +7,7 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
+- 2026-12-27 Em aberto no `GET /api/contratos/{id}/cabecalho` (`api_contratos.cabecalho`): só vai para a aba aberta antes da troca de versão, a que não manda `X-Dash-Tela` (`api.ts`). Um mês depois do deploy, apagar o parâmetro, o cabeçalho em `api.ts` e o teste `test_cabecalho_da_obra_ainda_traz_o_em_aberto_para_a_tela_de_antes`.
 - 2026-12-16 Processo de aditivo "só no SIGA" em Pedidos e cartas (#1082, `siga.aditivos_sem_carta`): sai da lista só quando uma carta registrada cita o código no nº do protocolo. O pedido de prazo enviado pelo sistema por e-mail, o do cadastro e o aditivo aberto pelo próprio órgão ficam na lista; falta ligar o processo ao pleito (ou dispensar com motivo). O encerrado no SIGA também continua.
 - 2026-12-16 Registrar reajuste na obra sem o passo da planilha (#1073): o item do Mais ações some quando já existe a prevista do reajuste (sobra "Corrigir o valor solicitado", sem data-base); a janela não deixa digitar a data-base no contrato sem ela no cadastro (`data_base_digitavel`); na prefeitura que junta medição e reajuste, registrar com a principal em `nota_emitida` retém o envio dela até a liberação, sem aviso na janela.
 - 2026-12-16 Reajuste atrasado (#966): o reajuste negativo não ganha planilha/carta própria, porque a versão da planilha (`medicao_planilhas.valor_pedido_centavos`) só aceita valor >= 0 (CHECK). Se aparecer um, a tabela precisa de migração para aceitar o sinal no reajuste.

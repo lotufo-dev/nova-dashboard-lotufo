@@ -35,6 +35,17 @@ describe("api: detail do servidor", () => {
   });
 });
 
+describe("api: a marca da tela", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("toda leitura diz que a tela já lê o Em aberto da obra à parte; sem isso o servidor a toma pela aba de antes", async () => {
+    responde(200, {});
+    await api("/api/contratos/7/cabecalho");
+    const [, opcoes] = vi.mocked(fetch).mock.calls[0];
+    expect((opcoes!.headers as Record<string, string>)["X-Dash-Tela"]).toBe("2");
+  });
+});
+
 describe("api: falha de rede", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
