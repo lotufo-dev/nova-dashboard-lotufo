@@ -628,6 +628,41 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.queryByRole("dialog", { name: /com pendências/ })).toBeNull();
   });
 
+  it("um colega anexa um documento enquanto se escreve: a recusa traz os anexos de agora, e o segundo clique manda o que a pessoa escreveu", async () => {
+    const corpoDe = (oQue: string) => `Prezados,\n\nSeguem ${oQue}.\n\nAtenciosamente,`;
+    const antes = { ...PREVIA, pendencias: [], corpo: corpoDe("a carta e a planilha") };
+    const fotos = { nome: "Fotos.pdf", tamanho: 9, sha256: "f".repeat(64) };
+    const depois = { ...antes, corpo: corpoDe("a carta, a planilha e o registro fotográfico"), anexos: [...PREVIA.anexos, fotos] };
+    let previas = 0;
+    api.mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === "/api/medicoes/5") return detalhe();
+      if (url === "/api/medicoes/5/envio-planilha/previa") return previas++ === 0 ? antes : depois;
+      if (url !== "/api/medicoes/5/envio-planilha") return [];
+      if (JSON.parse(String(opts!.body)).anexos_previa.length === depois.anexos.length) return { envio_id: 1 };
+      throw new ApiErro(422, "Os anexos mudaram depois da prévia: confira o que vai no e-mail e envie novamente", { codigo: "ANEXOS_MUDARAM" });
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = within(screen.getByRole("dialog"));
+    fireEvent.change(janela.getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(janela.getByRole("button", { name: "Montar o e-mail" }));
+    const texto = await janela.findByLabelText("Corpo do e-mail");
+    texto.lastElementChild!.insertAdjacentHTML("beforebegin", "<div>Considerem o item 3.1 pela quantidade de outubro.</div>");
+    fireEvent.input(texto);
+    fireEvent.change(janela.getByRole("combobox", { name: "Cc" }), { target: { value: "supervisora@orgao-a.exemplo.com.br;" } });
+    fireEvent.blur(janela.getByRole("combobox", { name: "Cc" }));
+    const enviar = () => fireEvent.click(janela.getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    enviar();
+    expect(await janela.findByText("Fotos.pdf")).toBeTruthy();
+    expect(janela.getByText(/Os anexos mudaram/)).toBeTruthy();
+    enviar();
+    const idas = () => api.mock.calls.filter(c => c[0] === "/api/medicoes/5/envio-planilha").map(c => JSON.parse(c[1].body));
+    await waitFor(() => expect(idas()).toHaveLength(2));
+    expect(idas()[1].corpo).toContain("Considerem o item 3.1 pela quantidade de outubro.");
+    expect(idas()[1].corpo).toContain("o registro fotográfico");
+    expect(idas()[1].copia).toContain("supervisora@orgao-a.exemplo.com.br");
+  });
+
   it("onde o sistema não envia (MT-PAR, SES), o motivo aparece e fica só o registro externo", async () => {
     const motivo = "Na SES-MT não há envio da planilha/carta: a medição vai com a nota";
     servidor(() => detalhe({}, { disponivel: false, motivo }));

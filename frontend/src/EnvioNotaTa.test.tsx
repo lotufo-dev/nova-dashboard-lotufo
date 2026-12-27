@@ -161,25 +161,6 @@ describe("Envio da nota no kit", () => {
       certidao_id: 12, emissao: "2026-10-02", validade: "2027-01-30", marcada: false },
   ];
 
-  it("com o e-mail editado, a mudança das certidões por confirmar desliga o Enviar e diz por quê; Manter volta ao gravado", async () => {
-    responder(det({ pendencias: [], envio: PRONTO, certidoes: ["1:federal"], certidoes_oferecidas: OFERECIDAS_2 }));
-    montar({ envios: [PRONTO] });
-    fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "Nota fiscal 2318 (editado)" } });
-    fireEvent.click(screen.getByRole("button", { name: "Escolher as certidões" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: /CND Federal/ }));
-    expect(screen.getByRole("button", { name: "Mudar as certidões" })).toBeTruthy();
-    expect(api.mock.calls.some(c => c[0] === "/api/notas/envio/7/certidoes")).toBe(false);
-    const enviar = screen.getByRole("button", { name: "Enviar a nota" });
-    expect(enviar.getAttribute("aria-disabled")).toBe("true");
-    expect(screen.getByText("Confirme ou desfaça a mudança das certidões")).toBeTruthy();
-    fireEvent.click(enviar);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Manter" }));
-    expect((screen.getByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
-    expect(confirmacao()).toBeTruthy();
-  });
-
   // cada gravacao da escolha fica na mao do teste; o servidor de mentira so' muda quando ela e' aceita
   function escolhaNoServidor(inicio: string[], extra: Record<string, unknown> = {}) {
     const servidor = { escolha: inicio, tamanhoDoZip: 1024, leitura: null as Promise<unknown> | null, posts: [] as { certidoes: string[]; aceitar: () => void; recusar: (e: unknown) => void }[] };
@@ -244,20 +225,17 @@ describe("Envio da nota no kit", () => {
     expect(document.activeElement).toBe(federal);
   });
 
-  it("com o e-mail editado, a mudança confirmada monta o texto do servidor de novo, como avisa", async () => {
+  it("com o e-mail editado, a escolha das certidões grava no clique e o que a pessoa escreveu fica", async () => {
     const servidor = escolhaNoServidor(["1:federal"]);
     montar({ envios: [PRONTO] });
     fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "Nota fiscal 2318 (editado)" } });
     fireEvent.click(screen.getByRole("button", { name: "Escolher as certidões" }));
     fireEvent.click(caixa(/CND Federal/));
-    fireEvent.click(screen.getByRole("button", { name: "Mudar as certidões" }));
     expect(servidor.posts.map(p => p.certidoes)).toEqual([[]]);
-    // a caixa fica como a pessoa deixou enquanto grava, e o pedido de confirmacao sai
-    expect(caixa(/CND Federal/).checked).toBe(false);
-    expect(screen.queryByRole("button", { name: "Mudar as certidões" })).toBeNull();
     servidor.tamanhoDoZip = 2048;
     await act(async () => servidor.posts[0].aceitar());
-    expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Nota fiscal 2318");
+    expect(screen.getByText(/^ZIP · 2.KB/)).toBeTruthy();
+    expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Nota fiscal 2318 (editado)");
   });
 
   it("a escolha que não gravou: as caixas voltam ao que está salvo, com o motivo junto delas", async () => {
@@ -969,7 +947,7 @@ describe("Envio da nota no kit", () => {
     expect(anexos.getByText("Anexar documento ou link do OneDrive")).toBeTruthy();
   });
 
-  it("issue #997: uma ficha por arquivo da prévia, o .zip com a contagem e a escolha; o link é link; o remover com o texto editado pede confirmação", async () => {
+  it("issue #997: uma ficha por arquivo da prévia, o .zip com a contagem e a escolha; o link é link; o remover age no clique, com o texto editado ou não", async () => {
     const NOME_LONGO = "Relatório fotográfico da execução dos serviços de terraplenagem e pavimentação do trecho norte.pdf";
     const OFERECIDAS = [
       { chave: "1:federal", entidade_id: 1, entidade: "Alfa", tipo: "federal", rotulo: "CND Federal", exigida: true, situacao: "ok",
@@ -995,13 +973,12 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(anexos.getByRole("button", { name: "Escolher as certidões" }));
     expect(within(screen.getByRole("group", { name: "Certidões do envio" })).getAllByRole("checkbox")).toHaveLength(2);
     expect(screen.getAllByText("CND Federal")).toHaveLength(1);
-    // só o complementar e o link se tiram; com o texto editado, pede a confirmação
+    // só o complementar e o link se tiram, e o que se escreveu fica
     expect(anexos.queryByRole("button", { name: "Remover NFS 2318.pdf do e-mail" })).toBeNull();
     fireEvent.change(screen.getByLabelText("Assunto"), { target: { value: "Nota fiscal 2318 (editado)" } });
     fireEvent.click(anexos.getByRole("button", { name: `Remover ${NOME_LONGO} do e-mail` }));
-    expect(api.mock.calls.some(c => String(c[0]).includes("/remover"))).toBe(false);
-    fireEvent.click(within(screen.getByRole("group", { name: `Remover ${NOME_LONGO} do e-mail` })).getByRole("button", { name: "Remover do e-mail" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/protocolos/7/pecas/3/remover", expect.objectContaining({ method: "POST" })));
+    expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Nota fiscal 2318 (editado)");
   });
 
   it("issue #997: sem o texto editado, o X do link tira do e-mail na hora", async () => {
@@ -1212,7 +1189,7 @@ describe("Envio da nota no kit", () => {
     expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("o de agora");
   });
 
-  it("o Desfazer clicado com a janela do envio aberta segura o Enviar até o anexo voltar", async () => {
+  it("o Desfazer clicado com a janela do envio aberta segura o Enviar até o anexo voltar, e aí pede nova conferência", async () => {
     let dentro = true, responde: (v: unknown) => void = () => {};
     responder(null, caminho => {
       if (caminho === "/api/notas/envio/7") return COM_DOCUMENTO(dentro);
@@ -1230,8 +1207,8 @@ describe("Envio da nota no kit", () => {
     expect(enviar().disabled).toBe(true);
     dentro = true;
     await act(async () => responde({}));
-    await waitFor(() => expect(enviar().disabled).toBe(false));
-    expect(within(confirmacao()).getByText("2 arquivos")).toBeTruthy();
+    expect(await screen.findByText("O e-mail mudou: confira o texto e os anexos e envie novamente.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(enviados()).toHaveLength(0);
   });
 
@@ -1252,6 +1229,58 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("a janela do envio aberta enquanto a carta se confere e um colega troca o anexo: ela fecha e diz, em vez de trocar a lista calada", async () => {
+    const carta = { oficio: "CT-090/2026", paginas: [], conferencia: { situacao: "conferindo", ok: false, avisos: [] } };
+    let nome = "Relatorio de ensaios.pdf";
+    responder(null, caminho => (caminho === "/api/notas/envio/7" ? det({ pendencias: [], envio: PRONTO, carta, situacao_protocolo: "assinado",
+      previa: { ...det().previa, anexos: [{ nome, tamanho: 3000, sha256: nome, origem: "anexo" }] } }) : undefined));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      montar({ envios: [PRONTO] });
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+      expect(within(confirmacao()).getByText("Relatorio de ensaios.pdf")).toBeTruthy();
+      nome = "Planta da obra vizinha.pdf";
+      await act(() => vi.advanceTimersByTimeAsync(3500));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByText("O e-mail mudou: confira o texto e os anexos e envie novamente.")).toBeTruthy();
+      expect(enviados()).toHaveLength(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("anexar um documento ou um link depois de escrever: o recado, o assunto e a cópia ficam, e vão no e-mail", async () => {
+    const corpo = (fim: string) => `Prezados,\n\nSeguem, em anexo, nota fiscal${fim}\n\nAtenciosamente,`;
+    const LINK = "Arquivos por link (OneDrive):\nDiário: https://exemplo.sharepoint.com/d";
+    let agora = det({ pendencias: [], envio: PRONTO, previa: { ...det().previa, corpo: corpo(".") } });
+    responder(null, caminho => {
+      if (caminho === "/api/notas/envio/7") return agora;
+      if (caminho === "/api/protocolos/7/links") {
+        agora = det({ pendencias: [], envio: PRONTO, previa: { ...det().previa, corpo: corpo(`.\n\n${LINK}`), links: [{ id: 4, nome: "Diário", url: "https://exemplo.sharepoint.com/d" }] } });
+        return {};
+      }
+      return caminho.endsWith("/enviar") ? { envio_id: 1 } : undefined;
+    });
+    montar({ envios: [PRONTO] });
+    const texto = await screen.findByLabelText("Corpo do e-mail");
+    texto.children[2].insertAdjacentHTML("afterend", "<div>Favor juntar ao processo 123/2026.</div>");
+    fireEvent.input(texto);
+    fireEvent.change(screen.getByLabelText("Assunto"), { target: { value: "URGENTE" } });
+    const copia = screen.getByRole("combobox", { name: "Cc" });
+    fireEvent.change(copia, { target: { value: "diretor@exemplo.gov.br" } });
+    fireEvent.blur(copia);
+    fireEvent.change(screen.getByLabelText("Nome do arquivo"), { target: { value: "Diário" } });
+    fireEvent.change(screen.getByLabelText("Link do OneDrive"), { target: { value: "https://exemplo.sharepoint.com/d" } });
+    fireEvent.click(screen.getByRole("button", { name: "Adicionar link" }));
+    expect(await screen.findByRole("link", { name: "Diário" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-disabled")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    await waitFor(() => expect(enviados()).toHaveLength(1));
+    const saiu = JSON.parse(enviados()[0][1].body);
+    expect([saiu.assunto, saiu.copia]).toEqual(["URGENTE", ["fiscal@exemplo.com.br", "diretor@exemplo.gov.br"]]);
+    expect(saiu.corpo).toContain("Favor juntar ao processo 123/2026.");
+    expect(saiu.corpo).toContain("Diário: https://exemplo.sharepoint.com/d");
+  });
+
   // o texto cita os anexos ("Seguem, em anexo, …"): ia o de antes, com o anexo que voltou sem ser citado
   it("o Desfazer muda o texto do e-mail com a janela do envio aberta: ela fecha e pede para conferir, e o que sai é o texto novo", async () => {
     let dentro = true;
@@ -1270,11 +1299,11 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
     expect(within(confirmacao()).getByText("1 arquivo")).toBeTruthy();
     fireEvent.click(desfazer);
-    expect(await screen.findByText("O e-mail mudou: confira o texto e envie novamente.")).toBeTruthy();
+    expect(await screen.findByText("O e-mail mudou: confira o texto e os anexos e envie novamente.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     await pronto();
     fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
-    expect(screen.queryByText("O e-mail mudou: confira o texto e envie novamente.")).toBeNull();
+    expect(screen.queryByText("O e-mail mudou: confira o texto e os anexos e envie novamente.")).toBeNull();
     fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
     await waitFor(() => expect(enviados()).toHaveLength(1));
     const saiu = JSON.parse(enviados()[0][1].body);

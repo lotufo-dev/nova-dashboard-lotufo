@@ -1,7 +1,8 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { api } from "./api";
 import { campoComSolto, NADA_SOLTO, recolherSoltos, useDestinatarios, type Campo, type Contato, type Solto } from "./destinatarios";
+import { comSugestao, igual, trocarLinhas } from "./emailSugerido";
 import { limparHtml, textoParaHtml } from "./htmlEmail";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
@@ -19,6 +20,9 @@ export type Mensagem = { para: string[]; copia: string[]; cco: string[]; assunto
 const ROTULO: Record<Campo, string> = { para: "Para", copia: "Cc", cco: "Cco" };
 // as tags que o servidor reconhece como corpo vindo do editor (backend/app/html_email.py, `_TAG`)
 const TAG_DO_EDITOR = /<\/?(div|p|br|b|strong|i|em|u|s|strike|span|font|ul|ol|li)(\s[^<>]*)?\/?>/i;
+
+/** O corpo como esta' no editor. O servidor so' trata como HTML o que tem alguma tag dele; texto sem tag vai embrulhado num <div>. */
+const corpoDo = (editor: HTMLElement) => (TAG_DO_EDITOR.test(editor.innerHTML) ? editor.innerHTML : `<div>${editor.innerHTML}</div>`);
 
 // busca que nunca derruba a tela: sem resposta (servidor antigo, teste), o e-mail abre do mesmo jeito
 function buscar<T>(caminho: string): Promise<T> {
@@ -145,7 +149,8 @@ function Anexos({ children }: { children?: ReactNode }) {
 
 /** O e-mail editavel. `pe` recebe o `enviar` (que confere Para e Assunto antes) e desenha o rodape do cartao; `depois`
  *  entra entre o corpo e o rodape (a justificativa). `aoMexer` avisa se o e-mail difere do que abriu. `anexos` (issue
- *  #997): as fichas dos arquivos que o e-mail leva, depois do corpo e da assinatura (#1094). */
+ *  #997): as fichas dos arquivos que o e-mail leva, depois do corpo e da assinatura (#1094). O `inicial` que muda com o e-mail
+ *  aberto (outro anexo, outra nota) nao apaga nada: o que a pessoa nao tocou acompanha, o que ela escreveu fica (`emailSugerido`). */
 export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocupado, anexos }: {
   inicial: Mensagem; aoEnviar: (m: Mensagem) => void; aoMexer?: (mexido: boolean) => void; depois?: ReactNode; anexos?: ReactNode;
   pe: (enviar: () => void, descartar: ReactNode) => ReactNode; ocupado?: boolean;
@@ -163,10 +168,30 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
   const [versao] = useState(() => Date.now());
   const editor = useRef<HTMLDivElement>(null);
   const salva = useRef<Range | null>(null);
-  const html = useMemo(() => ({ __html: textoParaHtml(inicial.corpo) }), [inicial.corpo]);
+  // o texto com que o editor abriu: ele nao e' controlado, e troca'-lo aqui apagaria o que se escreveu
+  const [corpoAberto, setCorpoAberto] = useState(inicial.corpo);
+  const html = useMemo(() => ({ __html: textoParaHtml(corpoAberto) }), [corpoAberto]);
   const solto = campoComSolto(soltos);
-  const mexido = !!solto || JSON.stringify(m) !== JSON.stringify(inicial);
+  const [sugerido, setSugerido] = useState(inicial);
+  const [mantido, setMantido] = useState<Partial<Mensagem>>({});
+  const mexido = !!solto || !igual(m, sugerido);
   useRascunho(mexido);
+  useLayoutEffect(() => {
+    if (igual(inicial, sugerido)) return;
+    const vai = comSugestao(sugerido, m, inicial), fica: Partial<Mensagem> = {};
+    if (inicial.assunto !== sugerido.assunto && vai.assunto !== inicial.assunto) fica.assunto = vai.assunto;
+    if (inicial.corpo !== sugerido.corpo && editor.current) {
+      if (m.corpo === sugerido.corpo) { editor.current.innerHTML = textoParaHtml(inicial.corpo); vai.corpo = inicial.corpo; }
+      else {
+        const coube = trocarLinhas(editor.current, sugerido.corpo, inicial.corpo);
+        vai.corpo = corpoDo(editor.current);
+        if (!coube) fica.corpo = vai.corpo;
+      }
+    }
+    setM(vai); setSugerido(inicial); setMantido(fica);
+  }, [inicial, sugerido, m]);
+  const aConferir = [mantido.assunto !== undefined && mantido.assunto === m.assunto && "assunto",
+    mantido.corpo !== undefined && mantido.corpo === m.corpo && "texto"].filter(Boolean);
 
   // #1090: logo depois de "Montar o e-mail" os destinatarios saiam como endereco cru e, recarregada a pagina, pelo nome.
   // O nome vale sem olhar caixa (o endereco do cadastro do orgao pode vir com maiusculas) e a leitura dos contatos que
@@ -195,11 +220,10 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
     document.addEventListener("selectionchange", guardar);
     return () => document.removeEventListener("selectionchange", guardar);
   }, []);
-  // o servidor so' trata como HTML o corpo com alguma tag do editor; texto sem tag vai embrulhado num <div>
   const avisar = () => {
     if (!editor.current) return;
-    const h = editor.current.innerHTML;
-    setM(x => ({ ...x, corpo: TAG_DO_EDITOR.test(h) ? h : `<div>${h}</div>` }));
+    const corpo = corpoDo(editor.current);
+    setM(x => ({ ...x, corpo }));
   };
   const comando = (cmd: string) => {
     if (typeof document.execCommand !== "function") return;
@@ -234,6 +258,7 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
     flushSync(() => {
       setConfirmarDescarte(false);
       setM(inicial); setSoltos(NADA_SOLTO); setComCco(inicial.cco.length > 0); setTentou(false);
+      setMantido({}); setCorpoAberto(inicial.corpo);
       setVersaoCorpo(v => v + 1);        // o corpo nao e' controlado: remonta com o texto do inicio
     });
   }
@@ -287,6 +312,12 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
             <Botao tom="perigo" pequeno onClick={confirmarDescartar}>Descartar o e-mail</Botao>
             <Botao tom="texto" pequeno autoFocus onClick={() => setConfirmarDescarte(false)}>Continuar escrevendo</Botao>
           </div>
+        </div>
+      )}
+      {aConferir.length > 0 && (
+        <div className="k-aviso k-aviso--alerta" role="status">
+          <IconeKit nome="alerta" className="k-aviso__icone" />
+          <p className="k-aviso__texto">O e-mail sugerido mudou. Confira o que ficou como você escreveu: {aConferir.join(" e ")}.</p>
         </div>
       )}
       {depois}

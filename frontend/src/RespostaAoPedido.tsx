@@ -242,7 +242,7 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
           {previa ? (
             <>
               {previa.resposta && <p className="k-texto k-texto--apoio">Em resposta a {previa.resposta.assunto}</p>}
-              <EmailEnvio key={previa.anexos.map(a => a.sha256).join(".")} ocupado={ocupado}
+              <EmailEnvio ocupado={ocupado}
                 inicial={{ para: previa.para, copia: previa.copia, cco: [], assunto: previa.assunto, corpo: previa.corpo }}
                 aoEnviar={msg => void enviar(msg)}
                 pe={(enviarJa, descartar) => { enviarDoEmail.current = enviarJa; return <div className="k-botao-lista">{descartar}<BotaoLink onClick={() => setPrevia(null)}>Trocar os documentos</BotaoLink></div>; }} />

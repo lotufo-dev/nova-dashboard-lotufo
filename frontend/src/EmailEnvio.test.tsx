@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
@@ -57,5 +57,50 @@ describe("EmailEnvio", () => {
       expect(await screen.findByText("Fiscal A")).toBeTruthy();
       expect(vez).toBe(2);
     } finally { vi.useRealTimers(); api.mockReset(); }
+  });
+
+  const CORPO = "Prezados,\n\nSeguem, em anexo, a nota fiscal e certidões.\n\nAtenciosamente,";
+  const SUGERIDO = { para: ["protocolo@orgao-a.exemplo.com.br"], copia: ["gestor@orgao-a.exemplo.com.br"], cco: [], assunto: "Nota 2318", corpo: CORPO };
+  const editor = () => screen.getByRole("textbox", { name: "Corpo do e-mail" });
+  const linhas = () => [...editor().children].map(x => x.textContent);
+  function abrir(inicial = SUGERIDO) {
+    api.mockResolvedValue([]);
+    const aoEnviar = vi.fn(), props = { aoEnviar, pe: (enviar: () => void) => <button onClick={enviar}>Enviar</button> };
+    const tela = render(<EmailEnvio inicial={inicial} {...props} />);
+    return { aoEnviar, sugerir: (agora: Partial<typeof SUGERIDO>) => tela.rerender(<EmailEnvio inicial={{ ...inicial, ...agora }} {...props} />) };
+  }
+
+  it("a sugestão muda com o e-mail escrito: o recado, o assunto e a cópia da pessoa ficam, e a frase dos anexos e o link acompanham", () => {
+    const { aoEnviar, sugerir } = abrir();
+    editor().children[2].insertAdjacentHTML("afterend", "<div>O empenho vence dia 30.</div>");
+    fireEvent.input(editor());
+    fireEvent.change(screen.getByLabelText("Assunto"), { target: { value: "URGENTE: Nota 2318" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Cc" }), { target: { value: "diretor@orgao-a.exemplo.com.br;" } });
+    fireEvent.blur(screen.getByRole("combobox", { name: "Cc" }));
+    const corpo = editor();
+    sugerir({ copia: ["gestora@orgao-a.exemplo.com.br"], corpo: CORPO.replace("e certidões", ", certidões e documento complementar")
+      .replace("\n\nAtenc", "\n\nArquivos por link (OneDrive):\nDiário: https://exemplo.sharepoint.com/d\n\nAtenc") });
+    expect(editor()).toBe(corpo);
+    expect(linhas()).toEqual(["Prezados,", "", "Seguem, em anexo, a nota fiscal , certidões e documento complementar.", "O empenho vence dia 30.", "",
+      "Arquivos por link (OneDrive):", "Diário: https://exemplo.sharepoint.com/d", "", "Atenciosamente,"]);
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    const vai = aoEnviar.mock.calls[0][0];
+    expect([vai.assunto, vai.copia]).toEqual(["URGENTE: Nota 2318", ["gestora@orgao-a.exemplo.com.br", "diretor@orgao-a.exemplo.com.br"]]);
+    expect(vai.corpo).toBe(editor().innerHTML);
+    expect(screen.queryByText(/O e-mail sugerido mudou/)).toBeNull();
+  });
+
+  it("a frase que a pessoa reescreveu fica, com o pedido para conferir; sem nada escrito, o e-mail é o sugerido de agora", () => {
+    const { aoEnviar, sugerir } = abrir();
+    sugerir({ corpo: CORPO.replace("Prezados", "Boa tarde") });
+    expect(linhas()[0]).toBe("Boa tarde,");
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    expect(aoEnviar.mock.calls[0][0].corpo).toBe(CORPO.replace("Prezados", "Boa tarde"));
+    editor().children[2].textContent = "Vai só a nota.";
+    fireEvent.input(editor());
+    sugerir({ assunto: "Notas 2318 e 2319", corpo: CORPO.replace("a nota fiscal", "notas fiscais") });
+    expect(linhas()[2]).toBe("Vai só a nota.");
+    expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Notas 2318 e 2319");
+    expect(screen.getByRole("status").textContent).toBe("O e-mail sugerido mudou. Confira o que ficou como você escreveu: texto.");
   });
 });

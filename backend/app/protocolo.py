@@ -2118,8 +2118,8 @@ def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:
     mudou = {a[0] for a in {*antes} ^ {*agora}} & nomes_antes & nomes_agora
     quais = "; ".join(f"{rotulo}: {', '.join(sorted(nomes))}" for rotulo, nomes in (
         ("mudou", mudou), ("entrou", nomes_agora - nomes_antes), ("saiu", nomes_antes - nomes_agora)) if nomes)
-    raise AnexosMudaram(f"Os anexos mudaram depois da prévia{f' ({quais})' if quais else ''}: descarte esta prévia e abra "
-                        "outra para conferir o que vai no e-mail")
+    raise AnexosMudaram(f"Os anexos mudaram depois da prévia{f' ({quais})' if quais else ''}: confira de novo o "
+                        "que vai no e-mail antes de enviar")
 
 
 def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia: list[str], assunto: str,

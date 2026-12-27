@@ -17,6 +17,7 @@ paths:
   - "frontend/src/destinatarios.ts"
   - "frontend/src/emailAoOrgao.ts"
   - "frontend/src/EmailEnvio.tsx"
+  - "frontend/src/emailSugerido.ts"
   - "frontend/src/ComporEmail.tsx"
   - "frontend/src/EnviarNota.tsx"
   - "frontend/src/EnvioNotaTa.tsx"
@@ -63,7 +64,8 @@ paths:
   mesma etapa (`destinatarios.py`, #993): o fiscal vigente que nunca foi num envio da etapa, ou que não era o vigente no
   último, toma o lugar do antigo, e o endereço do cadastro que nunca foi num envio da etapa se junta (`docs/adr/0002`,
   emenda de 16/12/2026).
-- **O que vai ao órgão.** O corpo é montado pela lista real de anexos. As certidões são as escolhidas no envio
+- **O que vai ao órgão.** O corpo é montado pela lista real de anexos. O e-mail aberto que ganha ou perde um anexo não se
+  refaz: o que a pessoa escreveu fica, e só acompanha o que ela não tocou (`emailSugerido.ts`). As certidões são as escolhidas no envio
   (`certidoes_selecao`). A certidão vencida vai com alerta, sem exigir motivo por esse vencimento. A janela de confirmação
   lista o que vai, o que falta e o que vai vencido, e a auditoria grava a lista (`docs/adr/0002`, emenda de
   07/12/2026). Link de arquivo grande só dos hosts de `DASH_SHAREPOINT_HOSTS`.

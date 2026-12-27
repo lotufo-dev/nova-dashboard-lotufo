@@ -2677,8 +2677,7 @@ def test_nf_anexada_depois_da_previa_recusa_o_envio_da_nota_sem_reservar(api, tm
     assert r.status_code == 422, r.text
     # gate Sol S2 (PR #141): a recusa traz `codigo`, para a tela recarregar so' nela e nao em qualquer erro
     assert r.json()["detail"] == {"codigo": "ANEXOS_MUDARAM", "mensagem": (
-        "Os anexos mudaram depois da prévia (entrou: FRC 77.pdf): descarte esta prévia e abra outra para conferir o que vai "
-        "no e-mail")}
+        "Os anexos mudaram depois da prévia (entrou: FRC 77.pdf): confira de novo o que vai no e-mail antes de enviar")}
     p = c.execute("SELECT situacao, envio_id, envio_reservado_em FROM protocolos WHERE id=?", (pid,)).fetchone()
     assert tuple(p) == ("rascunho", None, None)
     assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
@@ -2714,7 +2713,7 @@ def test_anexo_trocado_por_outro_de_mesmo_nome_e_tamanho_recusa_e_pede_nova_prev
     r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))
     assert r.status_code == 422, r.text
     assert r.json()["detail"] == {"codigo": "ANEXOS_MUDARAM", "mensagem": (
-        f"Os anexos mudaram depois da prévia (mudou: {nome}): descarte esta prévia e abra outra para conferir o que vai no e-mail")}
+        f"Os anexos mudaram depois da prévia (mudou: {nome}): confira de novo o que vai no e-mail antes de enviar")}
     p = c.execute("SELECT situacao, envio_id, envio_reservado_em FROM protocolos WHERE id=?", (pid,)).fetchone()
     assert tuple(p) == ("rascunho", None, None)
     assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
