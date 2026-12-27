@@ -54,6 +54,14 @@ describe("celular", () => {
     expect(css).toMatch(/@media \(max-width: 639px\)\s*\{\s*\.medicao-pagina \.k-passos__lista\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
   });
 
+  it("a mensagem flutuante fica acima do rodapé da janela de tela cheia: em cima dele, cobria o Enviar que ela manda clicar", () => {
+    const kit = ler("kit.css");
+    expect(kit).toMatch(/\.k-janela--tela-cheia > \.k-toast-pilha\[popover\]\s*\{ bottom:\s*calc\(76px \+ /);
+    // no celular toda janela de formulário é de tela cheia, com os dois botões do rodapé empilhados
+    const celular = kit.slice(kit.indexOf("  .k-toast-pilha, .k-toast-pilha[popover] { left:"));
+    expect(celular.slice(0, celular.indexOf("\n}"))).toMatch(/:is\(\.k-janela--formulario, \.k-janela--tela-cheia\) > \.k-toast-pilha\[popover\]\s*\{ bottom:\s*calc\(132px \+ /);
+  });
+
   it("Topo (issue #13, #814): o caminho das páginas antigas corre como texto e o topo não alarga a página em 375 px", () => {
     // a barra do topo leva o caminho da página (#814): ele corre como texto, o que não cabe desce para a linha de
     // baixo e a barra cresce em vez de alargar a página; o nome mais largo que a barra quebra por dentro

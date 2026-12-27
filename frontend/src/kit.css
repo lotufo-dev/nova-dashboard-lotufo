@@ -3133,15 +3133,18 @@ dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(-
    data-estado~="entrou": a entrada já animou (a pilha movida para uma janela não repete a animação).
    data-estado~="saindo": a saída (para quem anima e para a vitrine).
    .k-toast-pilha[popover]: com uma janela (<dialog>) aberta, a pilha vai para dentro dela e sobe para a camada de cima do
-     navegador (popover="manual"); aqui sai o que o navegador põe no popover (moldura, fundo, centro) e fica o canto. */
+     navegador (popover="manual"); aqui sai o que o navegador põe no popover (moldura, fundo, centro) e fica o canto. Na de
+     tela cheia, acima do rodapé (a fileira de 44 com 16 em volta; no celular, duas empilhadas): em cima dele, cobriria os botões. */
 .k-toast-pilha { position: fixed; right: var(--k-espaco-6); bottom: var(--k-espaco-6); z-index: var(--k-camada-aviso); display: grid; gap: var(--k-espaco-3);
   width: min(var(--k-toast-largura), calc(100% - 32px)); }
 .k-toast-pilha[popover] { top: auto; left: auto; height: auto; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; overflow: visible; }
 .k-toast-pilha[popover]:not(:popover-open) { display: none; }
 .k-toast-pilha--acima-do-rodape { bottom: calc(var(--k-faixa-altura) + var(--k-espaco-6)); }
+.k-janela--tela-cheia > .k-toast-pilha[popover] { bottom: calc(76px + var(--k-espaco-4)); }
 @media (max-width: 639px) {
   .k-toast-pilha, .k-toast-pilha[popover] { left: var(--k-espaco-4); right: var(--k-espaco-4); bottom: var(--k-espaco-4); width: auto; }
   .k-toast-pilha--acima-do-rodape { bottom: calc(var(--k-faixa-altura) + var(--k-espaco-4)); }
+  :is(.k-janela--formulario, .k-janela--tela-cheia) > .k-toast-pilha[popover] { bottom: calc(132px + var(--k-espaco-4)); }
 }
 .k-toast { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 2px var(--k-espaco-3); width: 100%; max-width: var(--k-toast-largura);
   padding: var(--k-espaco-4) 56px var(--k-espaco-4) var(--k-espaco-4); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12); background: var(--ta-branco);
