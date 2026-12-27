@@ -703,7 +703,8 @@ def _aprovado_da_escolha(conn, medicao_id: int, espelho_id: int, valor: int, esc
 
 def desatualizadas(conn, medicao_id: int | None = None) -> list[dict]:
     """Medicoes com espelho gerado, enviado ou nota emitida cujo aprovado vigente difere do valor delas no espelho
-    vigente mais novo, menos a diferenca escolhida contra o aprovado ao gerar (#955, `_aprovado_da_escolha`; `situacao` APROVADO_MUDOU, ou NOTA_EMITIDA na nota emitida, onde o espelho nao se gera mais).
+    vigente mais novo (fora o reajuste de pedido negativo: o aprovado gravado nele perdeu o sinal, e o espelho usa o
+    pedido, `_travados`), menos a diferenca escolhida contra o aprovado ao gerar (#955, `_aprovado_da_escolha`; `situacao` APROVADO_MUDOU, ou NOTA_EMITIDA na nota emitida, onde o espelho nao se gera mais).
 
     O valor do espelho vem de `espelho_medicoes.valor_centavos` (065); o negativo do reajuste, de
     `valor_com_sinal_centavos` (078, issue #589). No espelho de antes da coluna: das entradas
@@ -717,7 +718,8 @@ def desatualizadas(conn, medicao_id: int | None = None) -> list[dict]:
     marcas = ",".join("?" * len(ESTADOS_DO_AVISO))
     linhas = conn.execute(
         "WITH alvo AS (SELECT id FROM medicoes "
-        f"  WHERE estado IN ({marcas}) AND valor_atestado_centavos IS NOT NULL AND (? IS NULL OR id=?)), "
+        f"  WHERE estado IN ({marcas}) AND valor_atestado_centavos IS NOT NULL "
+        "  AND NOT (tipo='reajuste' AND COALESCE(valor_protocolado_centavos, 0) < 0) AND (? IS NULL OR id=?)), "
         "vig AS (SELECT em.medicao_id, MAX(e.versao) AS versao FROM alvo JOIN espelho_medicoes em ON em.medicao_id=alvo.id "
         "  JOIN espelhos e ON e.id=em.espelho_id WHERE e.situacao='vigente' GROUP BY em.medicao_id) "
         f"SELECT m.id, m.contrato_id, {nome_obra.SQL}, m.numero, m.tipo, m.estado, "

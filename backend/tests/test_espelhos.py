@@ -1194,6 +1194,22 @@ def test_aprovado_positivo_gravado_antes_num_reajuste_negativo_nao_vira_cobranca
     assert [s["valor"] for s in espelhos.previa(conn, cid, 3, "2026-01", {})["saidas"]] == [990_00]
 
 
+def test_aprovado_gravado_sem_o_sinal_nao_segura_o_envio_do_espelho(ambiente_projeto, tmp_path, monkeypatch):
+    """O espelho sai com o pedido, que tem o sinal. Comparado com o aprovado sem ele, o "aprovado mudou" nunca saia, e o envio
+    ao faturamento pedia a confirmacao de um valor que nao mudou."""
+    monkeypatch.setenv("DASH_GRAPH_SIMULADOR", str(tmp_path / "sim"))
+    conn, u, cid = ambiente_projeto
+    xid = _antes_do_espelho(conn, cid, 3, "planilha_enviada", pedido=1_000_01)
+    _boletim(conn, u, xid, 1_000_01)
+    rid = _reajuste_negativo(conn, cid)
+    conn.execute("UPDATE medicoes SET valor_atestado_centavos=?, estado='boletim_recebido' WHERE id=?", (10_01, rid)); conn.commit()
+    eid = espelhos.gerar(conn, u, cid, 3, "2026-01", {})
+    pv = espelhos.previa_envio(conn, eid)
+    assert (espelhos.desatualizadas(conn), pv["aprovado_mudou"]) == ([], [])
+    espelhos.enviar(conn, u, eid, pv["para"], pv["copia"], pv["assunto"], pv["corpo"])
+    assert {medicoes.detalhe(conn, x)["estado"] for x in (xid, rid)} == {"espelho_enviado"}
+
+
 def test_reajuste_positivo_aprovado_negativo_desconta_pelo_espelho_e_nao_cobra_boletim(ambiente_projeto):
     conn, u, cid = ambiente_projeto
     conn.execute("UPDATE orgaos SET familia='mtpar' WHERE id=(SELECT orgao_id FROM contratos WHERE id=?)", (cid,)); conn.commit()
