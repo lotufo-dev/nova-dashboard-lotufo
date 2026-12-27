@@ -488,7 +488,7 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
             <CartaoPleito p={p} podeEditar={podeEditar} aoMudar={recarregar} />
             {podeEditar && p.situacao !== "descartado" && (
               <div className="k-botao-lista">
-                <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setJanela({ tipo: "fora", p })}>Registrar envio externo</button>
+                <Botao pequeno onClick={() => setJanela({ tipo: "fora", p })}>Registrar envio externo</Botao>
               </div>
             )}
           </div>

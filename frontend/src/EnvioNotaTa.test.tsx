@@ -1104,6 +1104,31 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByText("Escreva o nome do arquivo.")).toBeNull();
   });
 
+  // cada clique a mais poria o mesmo link outra vez no texto que vai ao orgao
+  it("o link que entrou e ficou sem resposta vale como adicionado, também quando a rede só volta depois", async () => {
+    const caiu = new ApiErro(0, "Sem conexão com o servidor."), FOTOS = { nome: "Fotos", url: "https://exemplo.sharepoint.com/f" };
+    for (const voltaDepois of [false, true]) {
+      let links = [{ id: 30, ...FOTOS }], foraDoAr = false;          // ja' havia um igual: nao e' ele
+      responder(null, caminho => {
+        if (caminho === "/api/protocolos/7/links") { links = [...links, { id: 31, ...FOTOS }]; foraDoAr = voltaDepois; return Promise.reject(caiu); }
+        if (caminho !== "/api/notas/envio/7") return undefined;
+        const d = det();
+        return foraDoAr ? Promise.reject(caiu) : { ...d, previa: { ...d.previa, links } };
+      });
+      montar();
+      fireEvent.click(await screen.findByText("Anexar documento ou link do OneDrive"));
+      fireEvent.change(screen.getByLabelText("Nome do arquivo"), { target: { value: FOTOS.nome } });
+      fireEvent.change(screen.getByLabelText("Link do OneDrive"), { target: { value: FOTOS.url } });
+      const adicionar = () => fireEvent.click(screen.getByRole("button", { name: "Adicionar link" }));
+      adicionar();
+      if (voltaDepois) { await screen.findByText("Sem conexão com o servidor."); foraDoAr = false; adicionar(); }
+      expect(await screen.findByText("Link adicionado.")).toBeTruthy();
+      expect(api.mock.calls.filter(c => c[0] === "/api/protocolos/7/links")).toHaveLength(1);
+      expect(screen.queryByText("Sem conexão com o servidor.")).toBeNull();
+      cleanup(); api.mockClear();
+    }
+  });
+
   it("o link recusado: “Adicionando…” no botão, e o motivo junto do campo, com o que foi escrito", async () => {
     let recusar: (e: unknown) => void = () => {};
     responder(det(), caminho => (caminho === "/api/protocolos/7/links" ? new Promise((_, r) => { recusar = r; }) : undefined));

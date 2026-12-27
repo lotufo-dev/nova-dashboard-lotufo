@@ -24,6 +24,7 @@ import { Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLi
 import { useNaVista } from "./naVista";
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
+import { usePedidoConferido } from "./pedidoConferido";
 import RegistrarFora from "./RegistrarFora";
 import { fmtDataPura, hojeLocal } from "./tempo";
 
@@ -442,6 +443,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
 
   // o que se clicou segue no servidor para quem sai do passo: a recusa vai para a mensagem flutuante, com a obra e a medicao
   const avisarQuemSaiu = useAvisarQuemSaiu();
+  const conferir = usePedidoConferido();
   const onde = `${envio.obra}, ${envio.descricao}`;
   function recusar(de: string, x: unknown, frase = "") {
     const ato = ATOS[de.split(":")[0]];
@@ -775,7 +777,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   };
 
   const adicionarLink = (nome: string, url: string) => agir("link", async () => {
-    await api(`/api/protocolos/${pid}/links`, { method: "POST", body: JSON.stringify({ nome, url }) });
+    // a resposta se perdeu: um link a mais, com este nome e este endereco, e' ele. O servidor aceita repetido, e ele iria duas vezes
+    const antes = (det?.previa.links ?? []).map(l => l.id);
+    await conferir<unknown>(() => api(`/api/protocolos/${pid}/links`, { method: "POST", body: JSON.stringify({ nome, url }) }),
+      async () => (await api<Det>(`/api/notas/envio/${pid}`)).previa.links?.find(l => l.nome === nome && l.url === url && !antes.includes(l.id)));
     mostrar({ titulo: "Link adicionado.", texto: nome });
     await carregar();
     documentos.fechar();

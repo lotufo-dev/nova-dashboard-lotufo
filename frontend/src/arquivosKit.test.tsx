@@ -500,13 +500,26 @@ describe("enviar arquivo", () => {
       expect(botao().getAttribute("aria-busy")).toBeNull();
     });
 
-    it("ainda não entrou: pede para conferir; na tentativa seguinte, que o servidor recusa por já ter, vale o que ele tem", async () => {
+    it("ainda não entrou: pede para conferir; a tentativa seguinte pergunta antes, e não grava outra vez", async () => {
       render(<Tela><Registro /></Tela>);
       fireEvent.click(botao());
       await cai(0);
       expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO);
       noServidor.gravou = { versao: 2 };                            // o primeiro pedido terminou depois
       fireEvent.click(botao());
+      await passar(0);
+      expect(Subida.todas).toHaveLength(1);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(feito()).toBe("Versão 2 registrada");
+    });
+
+    it("o primeiro pedido termina no meio da segunda tentativa, que o servidor recusa por já ter: vale o que ele tem", async () => {
+      render(<Tela><Registro /></Tela>);
+      fireEvent.click(botao());
+      await cai(0);
+      fireEvent.click(botao());
+      await passar(0);
+      noServidor.gravou = { versao: 2 };
       await Subida.todas[1].responde(422, { detail: "Esta planilha já é a Versão 2" });
       await passar(0);
       expect(screen.queryByRole("alert")).toBeNull();

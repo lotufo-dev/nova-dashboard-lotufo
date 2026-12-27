@@ -174,6 +174,20 @@ describe("Janela com o PDF da carta", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO));
     expect(aoGravar).not.toHaveBeenCalled();
   });
+
+  // a rede ainda fora na conferencia: a segunda tentativa registrava outra carta igual
+  it.each(COM_ARQUIVO)("$titulo: a rede volta, e tentar de novo confirma o que já entrou, sem registrar outra vez", async caso => {
+    semResposta();
+    api.mockRejectedValue(new ApiErro(0, "Sem conexão com o servidor."));
+    const { aoGravar } = abrir(caso);
+    fireEvent.click(botao(caso.botao));
+    await screen.findByRole("alert");
+    lido(true);
+    apiForm.mockResolvedValue(RESPOSTA);
+    fireEvent.click(botao(caso.botao));
+    await waitFor(() => expect(aoGravar.mock.calls).toEqual([[caso.feito]]));
+    expect(apiForm).toHaveBeenCalledTimes(1);
+  });
 });
 
 // Quem sai da pagina com a janela gravando (o voltar do navegador) nao via mais a recusa em lugar nenhum
@@ -322,6 +336,17 @@ describe("A aba Prazos depois de um ato", () => {
     await act(async () => { chegar(); });
     expect(botao("Montar carta").getAttribute("aria-busy")).toBeNull();
     expect(lidas).toBe(2);
+  });
+
+  // a carta montada aumenta o cartao, e o terceiro clique seguido em "Montar carta" caia no botao de baixo
+  it("o clique que sobrou de outro botão não abre a janela do envio externo", async () => {
+    comLeituras(dados(RASCUNHO));
+    render(aba());
+    const abre = await screen.findByRole("button", { name: "Registrar envio externo" });
+    fireEvent.click(abre, { detail: 3 });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(abre, { detail: 1 });
+    expect(screen.getByRole("dialog", { name: "Registrar envio externo" })).toBeTruthy();
   });
 
   it("o registro fecha a janela e confirma na mensagem flutuante, à vista também para quem está no fim da lista", async () => {

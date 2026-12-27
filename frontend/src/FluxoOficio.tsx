@@ -225,7 +225,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const [tipoDaPeca, setTipoDaPeca] = useState("");               // de que peca e' o arquivo da ficha, para tentar de novo
   const assinado = useEnvioDeArquivo();
   const carta = useBaixar();
-  const avisarQuemSaiu = useAvisarQuemSaiu(), desfazer = useDesfazer();
+  const avisarQuemSaiu = useAvisarQuemSaiu(), desfazer = useDesfazer(), conferir = usePedidoConferido();
   const [voltando, setVoltando] = useState(false);                // o anexo removido que volta pelo Desfazer da mensagem
   const ocupado = ato !== null || voltando || acabou || peca.enviando || assinado.enviando;
   /** O estado do botao de um ato: gira se e' ele que age, espera desligado se e' outro. */
@@ -310,7 +310,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     await aoMudar();
   });
   const descartar = () => agir("descartar", async () => {
-    await api(`/api/pleitos/${p.id}/descartar`, { method: "POST", body: JSON.stringify({ motivo: motivo.trim() }) });
+    await conferir<unknown>(() => api(`/api/pleitos/${p.id}/descartar`, { method: "POST", body: JSON.stringify({ motivo: motivo.trim() }) }),
+      async () => { const agora = await doServidor(); return agora.situacao === "descartado" ? agora : null; });
     setDescartando(false); setAcabou(true);
     avisar({ titulo: "Ofício descartado.", texto: p.numero_oficio ?? undefined });
     await aoMudar();
