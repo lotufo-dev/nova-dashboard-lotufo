@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { api } from "./api";
 import type { EnvioReservadoLido } from "./AvisoEnvioRetido";
+import { esquecer } from "./memoria";
 
 // Issue #644: a resposta do orgao chega pela conversa do e-mail que a dashboard enviou. Desde a #957 o servidor le
 // sozinho, a cada 10 minutos, as conversas de todos (cada uma com a conta de quem enviou); a tela ainda dispara a
@@ -85,7 +86,7 @@ export function useLeituraDasRespostas(ativo: boolean) {
     if (!ativo) return;
     const ler = () => api<{ novas?: RespostaOrgao[] }>("/api/correio/respostas/ler", { method: "POST" })
       .then(r => {
-        if (r?.novas?.length) window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS));
+        if (r?.novas?.length) { esquecer(); window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS)); }
         window.dispatchEvent(new Event(EVENTO_LEITURA_FEITA));
       })
       .catch(() => {});

@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { leituraDeTeste } from "./andamentoTeste";
 import type { ObraLista } from "./listaObras";
+import { esquecer } from "./memoria";
+import { calado, jaLidas, piscouEsqueleto } from "./memoriaTeste";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import ObrasLista from "./ObrasLista";
 import { caminhoDe, useRota } from "./rota";
@@ -224,5 +226,82 @@ describe("a lista de Obras no kit", () => {
     abrir("/obras", { contratos: new Error("falhou") });
     expect(await screen.findByText("Não foi possível carregar as obras.")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Tabela de obras" })).toBeNull();
+  });
+});
+
+describe("a lista de Obras com a resposta de antes (memoria.ts)", () => {
+  afterEach(() => esquecer());
+  const deAntes = () => jaLidas({ "/api/contratos": OBRAS, "/api/diretoria": PAINEL });
+
+  it("volta com as obras e o farol na tela antes de o servidor responder, e faz as mesmas perguntas", async () => {
+    abrir("/obras");
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    const pedidos = api.mock.calls.map(c => c[0]);
+    cleanup();
+    await deAntes();
+    api.mockReset();
+    api.mockImplementation(calado);
+    expect(piscouEsqueleto(() => render(<ProvedorMensagens><Pagina /></ProvedorMensagens>))).toBe(false);
+    expect(tabela().getAllByText("Execução vence em 5 dias").length).toBeGreaterThan(0);
+    expect(api.mock.calls.map(c => c[0])).toEqual(pedidos);
+  });
+
+  it("a conferência que falha aparece, no lugar das obras de antes", async () => {
+    await deAntes();
+    abrir("/obras", { contratos: new Error("falhou") });
+    expect(screen.getByRole("region", { name: "Tabela de obras" })).toBeTruthy();
+    expect(await screen.findByText("Não foi possível carregar as obras.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Tabela de obras" })).toBeNull();
+  });
+
+  it("Exportar CSV espera a conferência: o arquivo nunca sai com o valor de antes", async () => {
+    await deAntes();
+    const nova = OBRAS.map(o => (o.id === 1 ? { ...o, posicao: { ...o.posicao!, medido_centavos: 777_000_00 } } : o));
+    let responder: (o: unknown) => void = () => {};
+    api.mockImplementation((c: string) => (c === "/api/contratos" ? new Promise(ok => { responder = ok; }) : Promise.resolve(PAINEL)));
+    window.history.replaceState(null, "", "/obras");
+    render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+    await act(async () => {});                          // o farol ja' respondeu; as obras, nao
+    const arquivos: Blob[] = [];
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (b: Blob) => { arquivos.push(b); return "blob:x"; }, revokeObjectURL: () => {} }));
+    const exportar = () => screen.getByRole("button", { name: "Exportar CSV" }) as HTMLButtonElement;
+    expect(exportar().disabled).toBe(true);
+    fireEvent.click(exportar());
+    expect(arquivos).toHaveLength(0);
+    expect((screen.getByRole("button", { name: "Exportar QDOP" }) as HTMLButtonElement).disabled).toBe(false);   // ele le o servidor
+    // no celular, o mesmo ato no menu
+    fireEvent.click(screen.getByRole("button", { name: "Exportar" }));
+    expect(screen.getByRole("menuitem", { name: /Exportar CSV/ }).getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { responder(nova); });
+    expect(exportar().disabled).toBe(false);
+    fireEvent.click(exportar());
+    expect(arquivos).toHaveLength(1);
+    expect(await arquivos[0].text()).toContain("777000,00");
+    vi.unstubAllGlobals();
+  });
+
+  it("na primeira visita, Exportar CSV espera o farol: o arquivo não sai com as colunas Farol e Aviso vazias", async () => {
+    let responder: (p: unknown) => void = () => {};
+    api.mockImplementation((c: string) => (c === "/api/diretoria" ? new Promise(ok => { responder = ok; }) : Promise.resolve(OBRAS)));
+    window.history.replaceState(null, "", "/obras");
+    render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    expect(screen.getByRole("button", { name: "Lendo o farol…" }).getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { responder(PAINEL); });
+    expect((screen.getByRole("button", { name: "Exportar CSV" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("sem o farol, que falhou e já avisa na tela, o CSV sai", async () => {
+    abrir("/obras", { painel: new Error("falhou") });
+    expect(await screen.findByText(/O farol não foi carregado/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Exportar CSV" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("a conferência do farol que falha avisa, e o farol de antes sai das linhas", async () => {
+    await deAntes();
+    abrir("/obras", { painel: new Error("falhou") });
+    expect(tabela().getAllByText("Execução vence em 5 dias").length).toBeGreaterThan(0);
+    expect(await screen.findByText(/O farol não foi carregado/)).toBeTruthy();
+    expect(tabela().queryByText("Execução vence em 5 dias")).toBeNull();
   });
 });

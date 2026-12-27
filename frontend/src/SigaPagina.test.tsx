@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, LIMITE_SIGA } from "./api";
+import { esquecer } from "./memoria";
+import { calado, jaLidas, piscouEsqueleto } from "./memoriaTeste";
 import { useRota } from "./rota";
 import { buscaDaListaSiga, type Movimentacao, type PainelSiga, type ProcessoSiga, type Robo, type TipoMovimentacao } from "./siga";
 import SigaPagina from "./SigaPagina";
@@ -615,5 +617,67 @@ describe("SigaPagina: Acompanhar processo", () => {
     fireEvent.click(within(janela()).getByRole("option", { name: /Obra Beta/ }));
     expect(await within(janela()).findByText("Nenhuma medição em aberto nesta obra.")).toBeTruthy();
     expect(acompanhar().disabled).toBe(true);
+  });
+});
+
+describe("SigaPagina: com a resposta de antes (memoria.ts)", () => {
+  afterEach(() => esquecer());
+  const LENDO: Robo = { ...PARADO, estado: "lendo", rodada: { id: 3, tipo: "automatica", iniciada_em: "2026-12-03T15:25:00Z", processos: [] } };
+  const abrirCom = async (deAntes: PainelSiga, agora: () => Promise<unknown>) => {
+    await jaLidas({ "/api/siga": deAntes });
+    api.mockImplementation(agora);
+    window.history.replaceState(null, "", "/siga");
+    render(<ComRota />);
+  };
+
+  it("volta com os processos na tela antes de o servidor responder, e pergunta de novo", async () => {
+    await jaLidas({ "/api/siga": painel(TODOS) });
+    api.mockImplementation(calado);
+    window.history.replaceState(null, "", "/siga");
+    expect(piscouEsqueleto(() => render(<ComRota />))).toBe(false);
+    expect(linhas()).toHaveLength(5);
+    expect(api.mock.calls.map(c => c[0])).toEqual(["/api/siga"]);
+  });
+
+  it("o que o robô fazia antes não volta: nem 'Lendo o SIGA', nem uma leitura concluída que ninguém acompanhou", async () => {
+    let responder: (p: PainelSiga) => void = () => {};
+    await abrirCom(painel(TODOS, { robo: LENDO }), () => new Promise(ok => { responder = ok; }));
+    expect(linhas()).toHaveLength(5);
+    expect(screen.queryByText(/Lendo o SIGA/)).toBeNull();
+    await act(async () => { responder(painel(TODOS, { robo: PARADO })); });
+    expect(screen.queryByText(/concluída/)).toBeNull();
+    expect(screen.getByText("Última leitura às 11:00")).toBeTruthy();
+  });
+
+  it("se o robô ainda está lendo, quem diz é o servidor, e o fim dessa leitura é anunciado", async () => {
+    const ultima = { id: 3, iniciada_em: "2026-12-03T15:25:00Z", falha: null, lidos: 5, nao_lidos: [] };
+    const respostas = [painel(TODOS, { robo: LENDO }), painel(TODOS, { robo: { ...PARADO, ultima } })];
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(AGORA);
+    await abrirCom(painel(TODOS, { robo: LENDO }), async () => respostas.shift());
+    await act(async () => {});
+    expect(screen.getByText(/Lendo o SIGA/)).toBeTruthy();
+    await act(async () => { vi.advanceTimersByTime(5_000); });
+    expect(screen.getByText(/Leitura das 11:00 concluída/)).toBeTruthy();
+  });
+
+  it("a conferência que falha aparece no lugar da lista de antes, e o que já foi digitado em Acompanhar processo fica", async () => {
+    let cair: (e: Error) => void = () => {};
+    await jaLidas({ "/api/siga": painel(TODOS) });
+    servir(painel(TODOS), { "/api/contratos": OBRAS });
+    api.mockImplementationOnce(() => new Promise((_ok, falha) => { cair = falha; }));
+    window.history.replaceState(null, "", "/siga");
+    render(<ComRota />);
+    fireEvent.click(screen.getByRole("button", { name: "Acompanhar processo" }));
+    const link = () => within(janela()).getByLabelText(/Link/) as HTMLInputElement;
+    fireEvent.change(link(), { target: { value: "NOVO77777" } });
+    await act(async () => { cair(new ApiErro(0, "Sem conexão com o servidor.")); });
+    expect(screen.getByText("Não foi possível ler os processos do SIGA: Sem conexão com o servidor.")).toBeTruthy();
+    expect(linhas()).toHaveLength(0);
+    expect(link().value).toBe("NOVO77777");
+    // o servidor voltou: a lista chega, e a janela continua
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" })); });
+    expect(linhas()).toHaveLength(5);
+    expect(link().value).toBe("NOVO77777");
   });
 });

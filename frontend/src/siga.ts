@@ -88,6 +88,13 @@ export function roboAtivo(robo: Robo): boolean {
   return robo.rodada !== null || robo.pedidos.some(p => !p.travado);
 }
 
+/** A resposta de antes (memoria.ts) sem o que o robo fazia naquela hora: rodada e pedidos so' valem ditos agora pelo
+ *  servidor, senao a volta a' tela anunciaria uma leitura concluida que nao houve. */
+export function semRodada(p: PainelSiga): PainelSiga {
+  if (p.robo.estado === "parado" && !p.robo.rodada && p.robo.pedidos.length === 0) return p;
+  return { ...p, robo: { ...p.robo, estado: "parado", rodada: null, pedidos: [] } };
+}
+
 /** O botao de atualizar um processo (`processoId`) ou todos (null) enquanto o pedido nao foi atendido: "lendo" com a
  *  rodada em andamento que o inclui (no "todos", qualquer rodada), "na_fila" com pedido em aberto que o cobre. Pedido
  *  travado nao segura o botao: o clique de novo dispara outra vez (o servidor reaproveita o pedido). */

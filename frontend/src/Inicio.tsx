@@ -10,6 +10,7 @@ import { useLeitura } from "./MedicoesLista";
 import { BotaoAto, desde, Espera, NomeDaObra, PassosBarra, SemData, SigaBloco, Parada as ParadaMed } from "./MedicoesPecas";
 import { textoDoTempo } from "./parada";
 import { AnuncioCarga, CabecaCartao, CartaoNumero, Carregando, Dica, EsqueletoLinhas, Falha, NumeroQueConta, Numeros, Segmentos, Selo, Seletor, Vazio } from "./pecasKit";
+import { useRelendo } from "./memoria";
 import { pode } from "./permissoes";
 import { trocarBusca, useRota, type Ir, type Rota } from "./rota";
 import { fmtDataPura, fmtMesExtenso } from "./tempo";
@@ -480,10 +481,11 @@ function juntarProtocoloNovo(avisos: AvisoDaInicio[]): AvisoDaInicio[] {
 export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
   const opera = usuario.perfil !== "diretoria";
   const verSiga = pode(usuario, "ver_siga");
-  const painel = useLeitura<PainelInicio>("/api/inicio/painel");
-  const lista = useLeitura<ListaMedicoes>("/api/medicoes/lista");
-  const avisos = useLeitura<AvisosDaInicio>("/api/inicio?vencimentos=1");
-  const processos = useLeitura<ProcessoAConferir[]>(verSiga && opera ? "/api/siga/a-conferir" : null);
+  const [bloco, vigiar] = useRelendo();
+  const painel = useLeitura<PainelInicio>("/api/inicio/painel", vigiar);
+  const lista = useLeitura<ListaMedicoes>("/api/medicoes/lista", vigiar);
+  const avisos = useLeitura<AvisosDaInicio>("/api/inicio?vencimentos=1", vigiar);
+  const processos = useLeitura<ProcessoAConferir[]>(verSiga && opera ? "/api/siga/a-conferir" : null, vigiar);
   const abertos = useAberto();
 
   const titulo = <h1 className="k-so-leitor">Início</h1>;
@@ -557,7 +559,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
   const nAcoes = comLotufo.length + conferir.length + (l ? l.grupos.flatMap(g => g.linhas).filter(x => x.competencia === l.em_trabalho && faltaPlanilha(x)).length : 0);
 
   return (
-    <div className="ta-inicio in-pagina k-pilha k-pilha--6">
+    <div className="ta-inicio in-pagina k-pilha k-pilha--6" ref={bloco}>
       {titulo}
       {!p && !painel.erro && <AnuncioCarga rotulo="Carregando o início…" />}
       {painel.erro && !p

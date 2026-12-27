@@ -6,6 +6,7 @@ import { Girador, IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { contratanteDaObra, ehDoContratante, mesesDoMedido, nomeDaObra, posicaoDe, type ObraLista } from "./listaObras";
 import { brl } from "./Medicoes";
+import { lembrar, useConferindo, useRelendo } from "./memoria";
 import { useMensagem } from "./mensagemFlutuante";
 import {
   buscaDoRecorte, casaBusca, casaFarol, casaTermina, csvDasObras, curto, emAbertoDe, estadoDe, faixaDoRanking, naSituacao,
@@ -234,33 +235,59 @@ function baixarTexto(texto: string, nome: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Exportar, em botoes ou, na tela estreita, num menu. O CSV e' montado com o que esta' na tela: fica desligado enquanto a
+ *  lista de antes e' conferida (memoria.ts), para nao sair com o valor velho, e enquanto o farol nao chega (`esperaFarol`),
+ *  para nao sair com as colunas dele vazias. O QDOP le o servidor. */
+function Exportar({ esperaFarol, aoCsv, aoQdop }: { esperaFarol: boolean; aoCsv: () => void; aoQdop: () => void }) {
+  const conferindo = useConferindo();
+  return (
+    <>
+      <div className="k-botao-lista ob-acoes-largas">
+        <button type="button" className="k-botao k-botao--contorno" disabled={conferindo && !esperaFarol} aria-busy={esperaFarol || undefined} aria-disabled={esperaFarol || undefined} onClick={aoCsv}>
+          {esperaFarol ? <><Girador />Lendo o farol…</> : <><IconeKit nome="baixar" />Exportar CSV</>}
+        </button>
+        <button type="button" className="k-botao k-botao--contorno" onClick={aoQdop}><IconeKit nome="planilha" />Exportar QDOP</button>
+      </div>
+      <span className="ob-acoes-estreitas">
+        <MaisAcoes rotulo="Exportar" soIcone itens={[
+          { rotulo: "Exportar CSV", aoEscolher: aoCsv, desligado: esperaFarol || conferindo, motivo: esperaFarol ? "Lendo o farol…" : conferindo ? "Conferindo…" : undefined },
+          { rotulo: "Exportar QDOP", aoEscolher: aoQdop },
+        ]} />
+      </span>
+    </>
+  );
+}
+
 /** `siga`: o perfil abre a tela SIGA (`ver_siga`, #829); sem ela, o grupo nao leva o link dos processos. */
 export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; siga?: boolean; ir: Ir }) {
-  const [lista, setLista] = useState<ObraLista[] | null | undefined>(undefined);
+  const [lista, setLista] = useState<ObraLista[] | null | undefined>(() => lembrar<ObraLista[]>("/api/contratos"));
   const [erro, setErro] = useState("");
-  const [painel, setPainel] = useState<Painel | null | undefined>(undefined);
+  const [painel, setPainel] = useState<Painel | null | undefined>(() => lembrar<Painel>("/api/diretoria"));
   const [tentativa, setTentativa] = useState(0);
   const [tentando, setTentando] = useState(false);
   const [reajAberto, setReajAberto] = useState(false);
   const [qdop, setQdop] = useState(false);
+  const [bloco, vigiar] = useRelendo();
   const mensagem = useMensagem();
 
   useEffect(() => {
     let vivo = true;
-    api<ObraLista[]>("/api/contratos").then(l => { if (vivo) setLista(l); })
+    const obras = () => api<ObraLista[]>("/api/contratos").then(l => { if (vivo) setLista(l); })
       .catch(e => { if (vivo) { setLista(null); setErro(mensagemDeErro(e)); } })
       .finally(() => { if (vivo) setTentando(false); });
+    if (lembrar("/api/contratos")) vigiar(obras); else void obras();
     return () => { vivo = false; };
-  }, [tentativa]);
+  }, [tentativa, vigiar]);
   // o farol le a parte: o "Tentar novamente" dele nao rele a lista, que ja' esta' na tela
   const [tentandoFarol, setTentandoFarol] = useState(false);
   const [tentativaFarol, setTentativaFarol] = useState(0);
   useEffect(() => {
     let vivo = true;
-    api<Painel>("/api/diretoria").then(p => { if (vivo) setPainel(p); }).catch(() => { if (vivo) setPainel(null); })
+    const farol = () => api<Painel>("/api/diretoria").then(p => { if (vivo) setPainel(p); }).catch(() => { if (vivo) setPainel(null); })
       .finally(() => { if (vivo) setTentandoFarol(false); });
+    if (lembrar("/api/diretoria")) vigiar(farol); else void farol();
     return () => { vivo = false; };
-  }, [tentativa, tentativaFarol]);
+  }, [tentativa, tentativaFarol, vigiar]);
   useEffect(() => { document.title = "Obras · grupolotufo"; }, []);
 
   const r = recorteDaBusca(busca);
@@ -316,19 +343,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
   const cabeca = (
     <CabecaPagina titulo="Obras" caminho={caminho} ir={ir}
       apoio="Valores na participação da Lotufo. Medições e boletins ficam no valor integral."
-      acoes={lista ? (
-        <>
-          <div className="k-botao-lista ob-acoes-largas">
-            <button type="button" className="k-botao k-botao--contorno" aria-busy={esperaFarol || undefined} aria-disabled={esperaFarol || undefined} onClick={exportarCsv}>
-              {esperaFarol ? <><Girador />Lendo o farol…</> : <><IconeKit nome="baixar" />Exportar CSV</>}
-            </button>
-            <button type="button" className="k-botao k-botao--contorno" onClick={() => setQdop(true)}><IconeKit nome="planilha" />Exportar QDOP</button>
-          </div>
-          <span className="ob-acoes-estreitas">
-            <MaisAcoes rotulo="Exportar" soIcone itens={[{ rotulo: "Exportar CSV", aoEscolher: exportarCsv, desligado: esperaFarol, motivo: esperaFarol ? "Lendo o farol…" : undefined }, { rotulo: "Exportar QDOP", aoEscolher: () => setQdop(true) }]} />
-          </span>
-        </>
-      ) : undefined} />
+      acoes={lista ? <Exportar esperaFarol={esperaFarol} aoCsv={exportarCsv} aoQdop={() => setQdop(true)} /> : undefined} />
   );
 
   if (lista === null) {
@@ -585,7 +600,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
   );
 
   return (
-    <div className="k-pilha k-pilha--6">
+    <div className="k-pilha k-pilha--6" ref={bloco}>
       {cabeca}
       {r.contratante && !contratanteValido && <div className="k-aviso k-aviso--info" role="status"><IconeKit nome="info" className="k-aviso__icone" /><p className="k-aviso__titulo">Contratante não encontrado; a lista mostra todos.</p></div>}
       {semFarol && <div className="k-aviso k-aviso--alerta" role="alert"><IconeKit nome="alerta" className="k-aviso__icone" /><p className="k-aviso__titulo">O farol não foi carregado; Farol e Situação ficam sem os avisos.</p><div className="k-aviso__acoes"><TentarNovamente tentando={tentandoFarol} aoTentar={() => { setTentandoFarol(true); setTentativaFarol(n => n + 1); }} /></div></div>}

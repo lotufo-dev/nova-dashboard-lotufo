@@ -5,6 +5,8 @@ import type { EtapaMes, LinhaDoMes, Mes, SigaDaLinha } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import MedicoesMes from "./MedicoesMes";
 import { ProvedorMensagens } from "./mensagemFlutuante";
+import { esquecer } from "./memoria";
+import { calado, jaLidas, piscouEsqueleto } from "./memoriaTeste";
 import { ir, trocarBusca, useRota } from "./rota";
 
 const { api, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), baixarArquivo: vi.fn() }));
@@ -368,5 +370,64 @@ describe("Exportar CSV da competência", () => {
     await act(async () => { recusar(new ApiErro(500, "Falhou")); });
     expect(await screen.findByText("Não foi possível baixar medicoes-2026-09.csv")).toBeTruthy();
     expect(falha()).toBeNull();
+  });
+});
+
+describe("Medições: o Mês com a resposta de antes (memoria.ts)", () => {
+  afterEach(() => { cleanup(); esquecer(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+  const url = (c: string) => `/api/medicoes/mes?competencia=${c}`;
+
+  it("volta com a competência na tela antes de o servidor responder, e pergunta de novo", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10") });
+    api.mockImplementation(calado);
+    window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+    expect(piscouEsqueleto(() => render(<Tela />))).toBe(false);
+    expect(linhasDa(screen.getByRole("table", { name: "Obras da competência" })).length).toBeGreaterThan(0);
+    expect(api.mock.calls.map(c => c[0])).toEqual([url("2026-10")]);
+  });
+
+  it("ir a uma competência já vista mostra a dela na hora, sem o cinza da troca nem o número da outra", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10"), [url("2026-09")]: mes("2026-09") });
+    api.mockImplementation(calado);
+    window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+    render(<Tela />);
+    act(() => trocarBusca({ competencia: "2026-09" }));
+    const tabela = screen.getByRole("table", { name: "Obras da competência" });
+    expect(tabela.hasAttribute("data-estado")).toBe(false);
+    expect(screen.getByRole("heading", { level: 2, name: "Setembro de 2026" })).toBeTruthy();
+    expect(screen.queryByRole("status", { name: /^Carregando/ })).toBeNull();
+    // a que nao foi vista continua como sempre: a anterior no cinza ate' chegar
+    act(() => trocarBusca({ competencia: "2026-08" }));
+    expect(screen.getByRole("table", { name: "Obras da competência" }).getAttribute("data-estado")).toBe("relendo");
+  });
+
+  it("Exportar CSV espera a conferência: o arquivo e a tela nunca dizem valores diferentes", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10"), [url("2026-09")]: mes("2026-09") });
+    let responder: (d: unknown) => void = () => {};
+    api.mockImplementation(() => new Promise(ok => { responder = ok; }));
+    const desligado = () => {
+      expect(screen.queryByRole("link", { name: "Exportar CSV" })).toBeNull();
+      expect((screen.getByRole("button", { name: "Exportar CSV" }) as HTMLButtonElement).disabled).toBe(true);
+    };
+    const destino = () => screen.getByRole("link", { name: "Exportar CSV" }).getAttribute("href");
+    window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+    render(<Tela />);
+    desligado();
+    await act(async () => { responder(mes("2026-10")); });
+    expect(destino()).toBe("/api/medicoes/mes.csv?competencia=2026-10");
+    // ir a outra competencia ja' vista tambem abre com a resposta de antes
+    act(() => trocarBusca({ competencia: "2026-09" }));
+    desligado();
+    await act(async () => { responder(mes("2026-09")); });
+    expect(destino()).toBe("/api/medicoes/mes.csv?competencia=2026-09");
+  });
+
+  it("a conferência que falha tira o número de antes e diz qual competência não foi lida", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10") });
+    api.mockRejectedValue(new Error("falhou"));
+    window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+    render(<Tela />);
+    expect(await screen.findByText("Não foi possível ler outubro de 2026.")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Obras da competência" })).toBeNull();
   });
 });

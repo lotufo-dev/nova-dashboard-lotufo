@@ -5,6 +5,8 @@ import Documentos from "./Documentos";
 import { lembrarEnderecoAntigo, type ConteudoZip, type Painel } from "./documentosTela";
 import { PAINEL } from "./documentosTeste";
 import type { Usuario } from "./Login";
+import { esquecer } from "./memoria";
+import { calado, jaLidas, piscouEsqueleto } from "./memoriaTeste";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { caminhoDe, useRota } from "./rota";
 
@@ -356,5 +358,37 @@ describe("Documentos: carga", () => {
     api.mockImplementation(async () => PAINEL);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" })); });
     expect(await screen.findByRole("region", { name: /^Números das certidões/ })).toBeTruthy();
+  });
+});
+
+describe("Documentos com a resposta de antes (memoria.ts)", () => {
+  afterEach(() => esquecer());
+  const reabrir = (url = "/documentos") => {
+    window.history.replaceState(null, "", url);
+    render(<ProvedorMensagens><Pagina perfil="engenharia" /></ProvedorMensagens>);
+  };
+
+  it("volta com as certidões na tela antes de o servidor responder, e pergunta de novo", async () => {
+    await jaLidas({ "/api/documentos": PAINEL });
+    api.mockImplementation(calado);
+    expect(piscouEsqueleto(reabrir)).toBe(false);
+    expect(titulos()).toHaveLength(4);
+    expect(api.mock.calls.map(c => c[0])).toEqual(["/api/documentos"]);
+  });
+
+  it("a conferência que falha aparece no lugar da lista, e os PDFs já escolhidos para anexar continuam na janela", async () => {
+    await jaLidas({ "/api/documentos": PAINEL });
+    let cair: (e: Error) => void = () => {};
+    api.mockImplementation(() => new Promise((_ok, falha) => { cair = falha; }));
+    vi.stubGlobal("fetch", vi.fn(calado));          // a leitura do PDF escolhido, no ar
+    reabrir();
+    fireEvent.change(screen.getByLabelText("Escolher PDFs para anexar"), { target: { files: [new File(["%PDF-1.4"], "cndt.pdf", { type: "application/pdf" })] } });
+    const janela = screen.getByRole("dialog", { name: "Anexar PDF" });
+    await act(async () => { cair(new Error("fora do ar")); });
+    expect(screen.getByText("Não foi possível carregar os documentos: o servidor não respondeu a tempo.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /^Números das certidões/ })).toBeNull();
+    expect(within(janela).getByRole("article", { name: "cndt.pdf" })).toBeTruthy();
+    expect(janela.isConnected).toBe(true);
+    vi.unstubAllGlobals();
   });
 });

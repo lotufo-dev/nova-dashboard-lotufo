@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { guardandoOFoco } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
+import { useConferindo } from "./memoria";
 import { useMarcaDeslizante, useNumeroQueConta } from "./movimentoQueOrienta";
 import { dentroDosLimites, Dica, limitesDaLista, type PosicaoDica } from "./pecasKitCampos";
 import type { Busca, Ir, Rota } from "./rota";
@@ -667,6 +668,12 @@ function regiaoDoAnuncio(): HTMLElement {
  *  quando a ultima carga da tela sai, "Carregamento concluído." numa regiao viva unica do documento (a peca que
  *  anunciaria o fim ja' saiu da tela). Toda tela em esqueleto usa esta peca no lugar do proprio <p role="status">. */
 export function AnuncioCarga({ rotulo }: { rotulo: string }) {
+  useFimDaCarga();
+  return <span className="k-so-leitor" role="status">{rotulo}</span>;
+}
+
+/** So' o fim: "Carregamento concluído." quando sair da tela a ultima carga de quem usa. */
+function useFimDaCarga() {
   useEffect(() => {
     cargasNaTela += 1;
     window.clearTimeout(relogioDoAnuncio);
@@ -681,7 +688,18 @@ export function AnuncioCarga({ rotulo }: { rotulo: string }) {
       }, 100);
     };
   }, []);
-  return <span className="k-so-leitor" role="status">{rotulo}</span>;
+}
+
+/** "Conferindo…": a lista que abriu com a resposta de antes (memoria.ts) ainda espera o servidor depois de 1 s. Uma so', da
+ *  moldura, presa embaixo da barra do topo: quem voltou para o meio da lista tambem a ve. A regiao viva fica sempre na
+ *  pagina, para o leitor de tela ler o texto que entra nela. */
+export function Conferindo() {
+  const ha = useConferindo(true);
+  return <div className="k-conferindo" aria-live="polite">{ha && <EmConferencia />}</div>;
+}
+function EmConferencia() {
+  useFimDaCarga();
+  return <span className="k-conferindo__texto"><Girador className="k-icone--16 k-girador--marca" />Conferindo…</span>;
 }
 
 /** O bloco em esqueleto enquanto a leitura nao chega: aria-busy, o aviso para o leitor de tela (AnuncioCarga) e a espera

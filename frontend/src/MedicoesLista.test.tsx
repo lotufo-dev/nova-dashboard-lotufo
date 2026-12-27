@@ -115,7 +115,7 @@ const celulas = (tabela: HTMLElement, nome: string) => within(linhaDa(tabela, no
 
 describe("Medições: a Fila no kit, por responsável (#925)", () => {
   beforeEach(() => { responder(); });
-  afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+  afterEach(() => { vi.useRealTimers(); cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
   it("o registro do envio desfeito pela mensagem do canto volta a medição ao passo dela, sem recarregar a página", async () => {
     const tabela = await abrir();
@@ -127,6 +127,27 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
       pedir: async () => ({}), jaDesfeito: async () => true, feito: { titulo: "Registro do envio desfeito." }, mostrar: () => {},
       aoDesfazer: () => false, aoFalhar: () => false }));
     await waitFor(() => expect(texto(celulas(tabela, "Ponte Mu")[0])).toContain("Espelhos"));
+  });
+
+  it("depois do Desfazer, a lista na tela é a de antes até o servidor responder: ele demora, e ela diz; ele falha, e ela sai", async () => {
+    const desfazer = () => act(() => desfazerRegistro({ medicaoId: 70, oQue: "o registro do envio", onde: "Ponte Mu, 7ª medição", ate: Date.now() + 55_000,
+      pedir: async () => ({}), jaDesfeito: async () => true, feito: { titulo: "Registro do envio desfeito." }, mostrar: () => {},
+      aoDesfazer: () => false, aoFalhar: () => false }));
+    await abrir();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let cair!: (e: Error) => void;
+    api.mockImplementation(() => new Promise((_, falha) => { cair = falha; }));
+    await desfazer();
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.getByRole("region", { name: "Fila de medições" }).getAttribute("data-estado")).toBe("relendo");
+    await act(async () => { cair(new Error("caiu")); });
+    vi.useRealTimers();
+    expect(screen.queryByRole("table", { name: "Medições em aberto" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível ler as medições.");
+    responder();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByRole("table", { name: "Medições em aberto" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Fila de medições" }).hasAttribute("data-estado")).toBe(false);
   });
 
   it("a obra não iniciada que já lançou a medição à mão abre a página dela; a prevista que a Nova medição continua segue para lá", async () => {

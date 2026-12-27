@@ -96,7 +96,7 @@ export type Busca = Record<string, string>;
 /** De onde se chegou a um detalhe (obra): o "← Medicoes" do topo volta para la', com os filtros. */
 /** De onde se veio. `rotulo`: o titulo da pagina de origem, para o "Voltar para…" de Minha conta. */
 export type Origem = { tela: Rota["tela"]; href: string; rotulo?: string };
-type EstadoHistorico = { origem?: Origem };
+type EstadoHistorico = { origem?: Origem; entrada?: string };
 
 const ABAS: readonly AbaObra[] = ["medicoes", "prazos", "reajuste", "documentos", "contrato"];
 const ABAS_DOCUMENTOS: readonly AbaDocumentos[] = ["certidoes", "regularidade", "garantia"];
@@ -364,7 +364,8 @@ export function temOrigem(origem: Origem | null, alemDe: Rota["tela"][]): origem
 type Local = { caminho: string; busca: string; secao: string; origem: Origem | null; chave: string };
 
 function chaveAtual(): string {
-  return `${window.location.pathname}${window.location.search}${window.location.hash}|${JSON.stringify(window.history.state ?? null)}`;
+  const origem = (window.history.state as EstadoHistorico | null)?.origem;   // a marca da entrada nao muda a tela
+  return `${window.location.pathname}${window.location.search}${window.location.hash}|${JSON.stringify(origem ?? null)}`;
 }
 
 function ler(): Local {
@@ -375,6 +376,80 @@ function ler(): Local {
 
 let local: Local | null = null;
 const ouvintes = new Set<() => void>();
+
+// O LUGAR de cada pagina do historico. O navegador tenta devolver a rolagem no instante do Voltar, com a lista ainda em
+// esqueleto (mais baixa que o lugar), e nao tenta de novo: a pessoa caia no alto. Aqui o lugar de cada entrada fica
+// guardado ao sair dela e volta, no Voltar, no Avancar e no F5, quando a pagina tem altura para ele. Se a pessoa rolar,
+// tocar ou teclar antes, ou passarem 10 s, a pagina fica onde esta'. O endereco com ancora (#passo-5) nao entra: a regra
+// dele e' `useRolarAteSecao`.
+const LIMITE_DO_LUGAR_MS = 10_000;
+const ASSENTAR_MS = 2_000;                 // depois de caber: os blocos que ainda chegam em cima nao tiram a linha do lugar
+const CHAVE_LUGARES = "dashboard:lugares";
+const LUGARES_NO_F5 = 50;                  // as ultimas entradas que passam pelo F5
+const lugares = new Map<string, number>();
+let entrada = "";
+let vez = 0;
+/** Desiste de devolver o lugar; nulo quando nao ha' lugar sendo devolvido. */
+let desistir: (() => void) | null = null;
+let esperando = false;                     // o lugar ainda nao coube na pagina
+
+const novaEntrada = () => `${Date.now().toString(36)}-${++vez}`;
+
+/** A marca da entrada atual do historico; a que chegou sem ela (a primeira da aba) ganha uma. */
+function entradaAtual(): string {
+  const estado = window.history.state as EstadoHistorico | null;
+  if (estado?.entrada) return estado.entrada;
+  const nova = novaEntrada();
+  window.history.replaceState({ ...estado, entrada: nova }, "");
+  return nova;
+}
+
+/** Com o lugar ainda esperando a pagina (Voltar duas vezes seguidas), vale o que ja' estava guardado. */
+function guardarLugar() { if (!esperando) lugares.set(entrada, window.scrollY); }
+
+function devolverLugar(y: number) {
+  desistir?.();
+  if (y <= 0) { window.scrollTo({ top: 0, behavior: "instant" }); return; }
+  const gestos = ["wheel", "touchstart", "keydown", "mousedown"];
+  const raiz = document.documentElement;
+  const tentar = () => {
+    if (desistir !== parar) return;
+    const cabe = raiz.scrollHeight - window.innerHeight;
+    // enquanto nao cabe, o mais perto: a lista que voltou menor (a linha saiu dela) fica no fim, nao no alto
+    window.scrollTo({ top: Math.min(y, cabe), behavior: "instant" });
+    if (cabe < y - 1 || !esperando) return;
+    esperando = false;
+    window.clearTimeout(limite);
+    limite = window.setTimeout(parar, ASSENTAR_MS);
+  };
+  const observador = new MutationObserver(tentar);
+  let limite = window.setTimeout(parar, LIMITE_DO_LUGAR_MS);
+  function parar() {
+    desistir = null;
+    esperando = false;
+    observador.disconnect();
+    window.clearTimeout(limite);
+    raiz.style.removeProperty("overflow-anchor");
+    for (const g of gestos) window.removeEventListener(g, parar);
+  }
+  desistir = parar;
+  esperando = true;
+  // a ancora do navegador seguraria a linha que estava a' vista na pagina pela metade, e nao o lugar guardado
+  raiz.style.setProperty("overflow-anchor", "none");
+  for (const g of gestos) window.addEventListener(g, parar, { passive: true });
+  observador.observe(document.body, { childList: true, subtree: true });
+  queueMicrotask(tentar);                  // depois de o React desenhar a pagina, antes de o navegador pinta-la
+}
+
+function gravarLugares() {
+  guardarLugar();
+  try { sessionStorage.setItem(CHAVE_LUGARES, JSON.stringify([...lugares].slice(-LUGARES_NO_F5))); } catch { /* sem armazenamento: o F5 comeca do alto */ }
+}
+function lerLugares() {
+  try {
+    for (const [k, y] of JSON.parse(sessionStorage.getItem(CHAVE_LUGARES) ?? "[]") as [string, number][]) lugares.set(k, y);
+  } catch { /* idem */ }
+}
 
 // Onde se estava antes do ultimo movimento: o Voltar do navegador ja' trocou a URL quando o popstate chega, entao
 // recusar a saida (rascunho) e' repor este endereco.
@@ -391,20 +466,35 @@ function avisar() {
 }
 
 function aoVoltar() {
+  guardarLugar();
   const anterior = ultimo;
   if (anterior && haRascunho() && window.location.pathname !== anterior.href.split(/[?#]/)[0] && !confirmarSaida()) {
     window.history.pushState(anterior.estado, "", anterior.href);
     return;
   }
+  entrada = entradaAtual();
   avisar();
+  if (window.location.hash) desistir?.(); else devolverLugar(lugares.get(entrada) ?? 0);
 }
 
 function assinar(f: () => void) {
-  if (ouvintes.size === 0) { marcarUltimo(); window.addEventListener("popstate", aoVoltar); }
+  if (ouvintes.size === 0) {
+    window.history.scrollRestoration = "manual";
+    lerLugares();
+    entrada = entradaAtual();
+    marcarUltimo();
+    window.addEventListener("popstate", aoVoltar);
+    window.addEventListener("pagehide", gravarLugares);
+    const y = lugares.get(entrada);        // o F5: a mesma entrada, com o lugar gravado na saida
+    if (y !== undefined && !window.location.hash) devolverLugar(y);
+  }
   ouvintes.add(f);
   return () => {
     ouvintes.delete(f);
-    if (ouvintes.size === 0) window.removeEventListener("popstate", aoVoltar);
+    if (ouvintes.size > 0) return;
+    desistir?.();
+    window.removeEventListener("popstate", aoVoltar);
+    window.removeEventListener("pagehide", gravarLugares);
   };
 }
 
@@ -437,7 +527,10 @@ export function ir(destino: Rota, opcoes: OpcoesIr = {}) {
   const origem = opcoes.menu ? undefined
     : origemPara(de, `${window.location.pathname}${window.location.search}${paraConta ? window.location.hash : ""}`, destino, anterior,
       paraConta ? document.title.replace(/ · grupolotufo$/, "") : undefined);
-  window.history.pushState(origem ? { origem } : null, "", href);
+  guardarLugar();
+  desistir?.();
+  entrada = novaEntrada();
+  window.history.pushState({ ...(origem ? { origem } : {}), entrada }, "", href);
   // Tela (ou aba) nova comeca do topo; com secao, quem rola e' o App (a secao so' existe depois dos dados).
   if (!opcoes.secao && outroCaminho) window.scrollTo({ top: 0, behavior: "instant" });
   avisar();
