@@ -124,24 +124,82 @@ def _titulo_do_evento(evento: str | None) -> str:
     return _sem_acento((evento or "").split("|")[0]).strip()
 
 
+def _cancela(nome: str) -> str | None:
+    """O que a linha que nasce para cancelar cancela: "cancelamento de transferencia" -> "transferencia"."""
+    achado = re.match(r"cancelamento d[aeo]s? (\w+)", nome)
+    return achado[1] if achado else None
+
+
+def _ultima_cancelada_por(cancela: str, linhas: list[tuple[dict, str]]) -> int | None:
+    return next((i for i in range(len(linhas) - 1, -1, -1)
+                 if cancela.startswith("movimenta") or linhas[i][1].startswith(cancela)), None)
+
+
+def _renomeadas(linhas: list[tuple[dict, str]]) -> set[tuple[str, str]]:
+    """(data, nome de antes) das linhas que o SIGA passou a chamar de canceladas."""
+    return {(m["data"], re.sub(r"\s*cancelad\w*", "", nome)) for m, nome in linhas if "cancelad" in nome}
+
+
 def _que_valem(movimentacoes: list[dict]) -> list[dict]:
     """As movimentacoes que contam, na ordem da data: sem a cancelada e sem a original dela. A linha que muda de nome
     ("Transferência Cancelada") tira a de mesma data e mesmo nome lida antes; a que nasce para cancelar ("Cancelamento de
-    Movimentação", "Cancelamento de Transferência") tira a ultima antes dela. A que some da lista do SIGA nem chega aqui
-    (`retirada_em`)."""
+    Movimentação", "Cancelamento de Transferência") tira a ultima antes dela. Cada cancelamento e' um ato so': se ja' ha'
+    antes dele uma linha que diz cancelada, ou se a original sumiu da lista (`_movimentacoes`), ele nao tira outra."""
     linhas = sorted(((m, _titulo_do_evento(m["evento"])) for m in movimentacoes),
                     key=lambda x: (x[0]["data"], x[1].startswith("cancelamento")))
-    renomeadas = {(m["data"], re.sub(r"\s*cancelad\w*", "", nome)) for m, nome in linhas if "cancelad" in nome}
+    renomeadas = _renomeadas(linhas)
     vivas: list[tuple[dict, str]] = []
+    canceladas: list[tuple[dict, str]] = []             # as que dizem cancelada e nenhum cancelamento explicou ainda
     for m, nome in linhas:
-        cancela = re.match(r"cancelamento d[aeo]s? (\w+)", nome)
-        alvo = next((i for i in range(len(vivas) - 1, -1, -1) if vivas[i][1].startswith(cancela[1])
-                     or cancela[1].startswith("movimenta")), None) if cancela else None
-        if alvo is not None:
-            del vivas[alvo]
-        elif (m["data"], nome) not in renomeadas and not (cancela and cancela[1].startswith("movimenta")):
-            vivas.append((m, nome))
-    return [m for m, nome in vivas if "cancelad" not in nome]
+        cancela = _cancela(nome)
+        if m.get("cancelamento_ja_contado") or (m["data"], nome) in renomeadas:
+            continue
+        if "cancelad" in nome:
+            canceladas.append((m, nome))
+            continue
+        for lista in (canceladas, vivas) if cancela else ():
+            alvo = _ultima_cancelada_por(cancela, lista)
+            if alvo is not None:
+                del lista[alvo]
+                break
+        else:
+            if not (cancela and cancela.startswith("movimenta")):
+                vivas.append((m, nome))
+    return [m for m, _ in vivas]
+
+
+def _movimentacoes(conn, processos) -> dict[int, list[dict]]:
+    """{processo: as movimentacoes que o SIGA ainda mostra}, da mais nova para a mais antiga; a que sumiu da lista
+    (`retirada_em`) fica de fora. O cancelamento cuja original sumiu na leitura que o trouxe vem com
+    `cancelamento_ja_contado`: a original ja' esta' fora da conta (`_que_valem`)."""
+    movs: dict[int, list[dict]] = {pid: [] for pid in processos}
+    sumiram: dict[int, list[tuple[dict, str]]] = {}
+    for lote in _em_lotes(movs):
+        for r in conn.execute("SELECT processo_id, data, evento, cad_lotacao, cad_pessoa, at_lotacao, at_pessoa, criado_em, "
+                              f"retirada_em FROM siga_movimentacoes WHERE processo_id IN ({','.join('?' * len(lote))}) "
+                              "ORDER BY data DESC, id DESC", lote):
+            m = dict(r)
+            pid, retirada_em = m.pop("processo_id"), m.pop("retirada_em")
+            if retirada_em is None:
+                movs[pid].append(m)
+            else:
+                sumiram.setdefault(pid, []).append(({**m, "retirada_em": retirada_em}, _titulo_do_evento(m["evento"])))
+    for pid, delas in sumiram.items():
+        linhas = [(m, _titulo_do_evento(m["evento"])) for m in reversed(movs[pid])]
+        renomeadas = _renomeadas(linhas)
+        delas = [(m, nome) for m, nome in reversed(delas)
+                 if "cancela" not in nome and (m["data"], nome) not in renomeadas]
+        for c, nome in linhas:
+            if (cancela := _cancela(nome)) is None:
+                continue
+            # a mesma leitura: a hora dela (`retirada_em`) e a da gravacao do cancelamento distam menos que uma rodada
+            na_leitura = [x for x in delas if x[0]["data"] <= c["data"] and
+                          abs(_instante(c["criado_em"]) - _instante(x[0]["retirada_em"])) <= EM_ANDAMENTO]
+            alvo = _ultima_cancelada_por(cancela, na_leitura)
+            if alvo is not None:
+                delas.remove(na_leitura[alvo])
+                c["cancelamento_ja_contado"] = True
+    return movs
 
 
 def tipo_da_movimentacao(evento: str | None) -> str:
@@ -377,12 +435,11 @@ def encerrados(conn) -> dict[int, str]:
     """{id do processo: motivo} dos processos encerrados (`_encerramento`)."""
     out = {}
     situacoes, manuais = _situacoes(conn), _manuais(conn)
-    for pid, estados in _medicoes_ligadas(conn).items():
-        estado = _recebimento(estados)
-        movs = [] if estado else conn.execute(
-            "SELECT data, evento FROM siga_movimentacoes WHERE processo_id=? AND retirada_em IS NULL", (pid,)).fetchall()
+    recebidos = {pid: _recebimento(estados) for pid, estados in _medicoes_ligadas(conn).items()}
+    movs_de = _movimentacoes(conn, [pid for pid, estado in recebidos.items() if not estado])
+    for pid, estado in recebidos.items():
         manual = manuais.get(pid)
-        motivo = _encerramento(estado, situacoes.get(pid), movs, manual["encerrado_em"] if manual else None)
+        motivo = _encerramento(estado, situacoes.get(pid), movs_de.get(pid, []), manual["encerrado_em"] if manual else None)
         if motivo:
             out[pid] = motivo
     return out
@@ -620,9 +677,7 @@ def _reabrir_com_movimentacao(conn, processo_id: int) -> None:
                      (processo_id,)).fetchone()
     if e is None:
         return
-    movs = [dict(r) for r in conn.execute("SELECT data, evento FROM siga_movimentacoes WHERE processo_id=? AND retirada_em IS NULL",
-                                          (processo_id,))]
-    mov = movimentacao_depois(movs, e["encerrado_em"])
+    mov = movimentacao_depois(_movimentacoes(conn, [processo_id])[processo_id], e["encerrado_em"])
     if mov is None:
         return
     conn.execute("UPDATE siga_encerramentos SET reaberto_em=?, reaberto_pela_movimentacao=? WHERE id=?",
@@ -1108,8 +1163,7 @@ def desfazer_vinculo(conn, usuario_id: int, processo_id: int) -> None:
 
 def _motivo_do_processo(conn, processo_id: int) -> str | None:
     estado = _recebimento(_medicoes_ligadas(conn)[processo_id])
-    movs = [dict(r) for r in conn.execute("SELECT data, evento FROM siga_movimentacoes WHERE processo_id=? AND retirada_em IS NULL",
-                                          (processo_id,))]
+    movs = _movimentacoes(conn, [processo_id])[processo_id]
     manual = _manuais(conn).get(processo_id)
     return _encerramento(estado, _situacoes(conn, [processo_id]).get(processo_id), movs,
                          manual["encerrado_em"] if manual else None)
@@ -1281,11 +1335,7 @@ def _pendencias_do_protocolo_novo(conn, medicao_ids, ligadas=None) -> dict[int, 
     if not medicoes_de:
         return {}
     situacoes, manuais = _situacoes(conn, medicoes_de), _manuais(conn)
-    movs_de: dict[int, list] = {}
-    for lote in _em_lotes(sorted(medicoes_de)):
-        for r in conn.execute(f"SELECT processo_id, data, evento FROM siga_movimentacoes "
-                              f"WHERE retirada_em IS NULL AND processo_id IN ({','.join('?' * len(lote))})", lote):
-            movs_de.setdefault(r["processo_id"], []).append(dict(r))
+    movs_de = _movimentacoes(conn, sorted(medicoes_de))
     motivos_da: dict[int, list[str | None]] = {}
     datas_da: dict[int, list[str]] = {}
     for pid, mids in medicoes_de.items():
@@ -1327,8 +1377,7 @@ def do_protocolo(conn, protocolo_id: int, hoje: datetime.date | None = None) -> 
     leitura = conn.execute("SELECT situacao, lido_em FROM siga_leituras WHERE processo_id=? "
                            "ORDER BY lido_em DESC, id DESC LIMIT 1", (p["id"],)).fetchone()
     if leitura is not None:
-        movs = [dict(r) for r in conn.execute("SELECT data, evento, at_lotacao, at_pessoa FROM siga_movimentacoes "
-                                              "WHERE processo_id=? AND retirada_em IS NULL", (p["id"],))]
+        movs = _movimentacoes(conn, [p["id"]])[p["id"]]
         # a situacao e' a da ultima leitura que vale (#841: a leitura vazia nao conta); `lido_em`, a da ultima leitura
         d = derivar(_situacoes(conn, [p["id"]]).get(p["id"]), movs, hoje or tempo.hoje_local())
         saida.update(setor=d["setor"] or None, com_quem=d["com_quem"] or None, dias_uteis=d["dias_uteis"],
@@ -1371,7 +1420,7 @@ def posicao_das_medicoes(conn, medicao_ids, hoje: datetime.date) -> dict[int, di
     alvo = set(medicao_ids)
     ligadas = _medicoes_ligadas(conn)
     medicoes_de = {pid: alvo.intersection(ms) for pid, ms in ligadas.items() if not alvo.isdisjoint(ms)}
-    lidos, movs_de = {}, {}
+    lidos = {}
     manuais = _manuais(conn)
     for lote in _em_lotes(sorted(medicoes_de)):
         marcas = ",".join("?" * len(lote))
@@ -1382,10 +1431,7 @@ def posicao_das_medicoes(conn, medicao_ids, hoje: datetime.date) -> dict[int, di
                 "AND u.sem_movimentacoes=0 ORDER BY u.lido_em DESC, u.id DESC LIMIT 1) "
                 f"WHERE sp.id IN ({marcas})", lote):
             lidos[r["id"]] = (_recebimento(ligadas[r["id"]]), r["situacao"], r["lido_em"], r["codigo"])
-    for lote in _em_lotes(sorted(lidos)):
-        for r in conn.execute("SELECT processo_id, data, evento, at_lotacao, at_pessoa FROM siga_movimentacoes "
-                              f"WHERE retirada_em IS NULL AND processo_id IN ({','.join('?' * len(lote))})", lote):
-            movs_de.setdefault(r["processo_id"], []).append(dict(r))
+    movs_de = _movimentacoes(conn, sorted(lidos))
     candidatas: dict[int, list[dict]] = {}
     for pid, (estado, situacao, lido_em, codigo) in lidos.items():
         movs = movs_de.get(pid, [])
@@ -1501,9 +1547,7 @@ def _processos(conn, hoje: datetime.date, processo_id: int | None = None) -> lis
     ligadas = _medicoes_ligadas(conn)
     for p in linhas:
         situacao = situacoes.get(p["id"])
-        movs = [dict(r) for r in conn.execute(
-            "SELECT data, evento, cad_lotacao, cad_pessoa, at_lotacao, at_pessoa, criado_em FROM siga_movimentacoes "
-            "WHERE processo_id=? AND retirada_em IS NULL ORDER BY data DESC, id DESC", (p["id"],))]
+        movs = _movimentacoes(conn, [p["id"]])[p["id"]]
         leitura = leituras.get(p["id"])
         andou = _andou(movs, leitura, corte, segundas.get(p["id"]))
         for m in movs:
@@ -1512,6 +1556,8 @@ def _processos(conn, hoje: datetime.date, processo_id: int | None = None) -> lis
         manual = manuais.get(p["id"])
         ms = ligadas[p["id"]]
         encerrado = _encerramento(_recebimento(ms), situacao, movs, manual["encerrado_em"] if manual else None)
+        for m in movs:
+            m.pop("cancelamento_ja_contado", None)
         # Na resposta, todo instante com o fuso explicito: as datas do SIGA sao de Cuiaba, o lido_em e' UTC
         movs = [{**m, "data": tempo.iso_local(m["data"]), "tipo": tipo_da_movimentacao(m["evento"])} for m in movs]
         for campo in ("desde", "protocolado_em"):
@@ -2021,9 +2067,7 @@ def avisos(conn, hoje: datetime.date, agora: datetime.datetime | None = None) ->
                 recentes[mid] = p
     for mid, p in sorted(recentes.items(), key=lambda item: item[1]["id"]):
         situacao = situacoes.get(p["id"])
-        movs = [dict(r) for r in conn.execute(
-            "SELECT data, evento, at_lotacao, at_pessoa FROM siga_movimentacoes WHERE processo_id=? AND retirada_em IS NULL",
-            (p["id"],))]
+        movs = _movimentacoes(conn, [p["id"]])[p["id"]]
         d = derivar(situacao, movs, hoje)
         # #841: o encerrado (arquivado, juntado ou a' mao) nao avisa; o sobrestado sai pela leitura de `parado`
         manual = manuais.get(p["id"])

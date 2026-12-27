@@ -368,6 +368,49 @@ def test_movimentacao_cancelada_depois_de_lida_deixa_de_contar(conn, depois):
     assert _rodada_do(conn, 11, [*_PARADO, _ENGANO], minuto=30)[:2] == (1, 0)           # a que volta a' lista volta a contar
 
 
+_JUNTADA = _mov("2026-10-20 09:00:00", "Juntada", at_lotacao="COFIN/ORGAO", at_pessoa="Fulano")
+_DESPACHO = _mov("2026-10-26 10:00:00", "Despacho", at_lotacao="COFIN/ORGAO", at_pessoa="Fulano")
+_CANCELAMENTO = _mov("2026-10-28 10:25:00", "Cancelamento de Movimentação", at_lotacao="COFIN/ORGAO")
+
+
+def _rodada_carimbada(conn, hora, movs):
+    """`_rodada_do` com o que ela gravou carimbado com a hora dela no servidor, como no dia a dia."""
+    ultimo = conn.execute("SELECT COALESCE(MAX(id), 0) FROM siga_movimentacoes").fetchone()[0]
+    _rodada_do(conn, hora, movs)
+    conn.execute("UPDATE siga_movimentacoes SET criado_em=? WHERE id>?", (_banco(_cuiaba(2026, 10, 28, hora, 3)), ultimo))
+    conn.commit()
+    return next(p for p in siga.painel(conn, _cuiaba(2026, 10, 28, 12))["processos"] if p["codigo"] == "ABC123")
+
+
+@pytest.mark.parametrize("antes,depois", [
+    ([_JUNTADA, _DESPACHO], [{**_JUNTADA, "evento": "Juntada Cancelada"}, _DESPACHO, _CANCELAMENTO]),
+    ([_JUNTADA, _DESPACHO], [_DESPACHO, _CANCELAMENTO]),
+    ([_DESPACHO, _ENGANO], [_DESPACHO, {**_ENGANO, "evento": "Transferência Cancelada"}, _CANCELAMENTO]),
+    ([_DESPACHO, _ENGANO], [_DESPACHO, _CANCELAMENTO]),
+    ([_JUNTADA, _DESPACHO, _ENGANO],       # dois cancelamentos: um da que ja' diz cancelada, outro da que ficou na lista
+     [{**_JUNTADA, "evento": "Juntada Cancelada"}, _DESPACHO, _ENGANO, _CANCELAMENTO,
+      {**_CANCELAMENTO, "data": "2026-10-28 10:26:00"}]),
+], ids=["muda de nome e nasce outra", "some e nasce outra", "a ultima muda de nome e nasce outra", "a ultima some e nasce outra",
+        "dois cancelamentos"])
+def test_cancelamento_mostrado_de_dois_jeitos_tira_uma_movimentacao_so(conn, antes, depois):
+    """A linha "Cancelamento de Movimentação" que vem junto com a cancelada (de nome trocado, ou que sumiu da lista) e' o
+    mesmo ato: nao tira tambem o ultimo andamento bom, que faria o processo parecer parado ha' semanas."""
+    _rodada_carimbada(conn, 9, _PARADO)
+    _rodada_carimbada(conn, 10, [*_PARADO, *antes])
+    p = _rodada_carimbada(conn, 11, [*_PARADO, *depois])
+    assert (p["ultima"]["evento"], p["dias_sem_movimentacao"], p["hoje"]) == ("Despacho", 2, 0)
+    assert "cancelamento_ja_contado" not in str(p)
+
+
+def test_linha_que_some_muito_depois_nao_gasta_o_cancelamento_de_antes(conn):
+    """O cancelamento tirou a transferencia que continua na lista; horas depois outra linha some: a tirada nao volta."""
+    _rodada_carimbada(conn, 10, [*_PARADO, _JUNTADA, _DESPACHO, _ENGANO])
+    cancelada = [_DESPACHO, _ENGANO, _CANCELAMENTO]
+    assert _rodada_carimbada(conn, 11, [*_PARADO, _JUNTADA, *cancelada])["ultima"]["evento"] == "Despacho"
+    p = _rodada_carimbada(conn, 12, [*_PARADO, *cancelada])
+    assert (p["ultima"]["evento"], p["hoje"]) == ("Despacho", 0)
+
+
 def test_arquivamento_cancelado_devolve_o_processo_ao_robo(conn):
     arquivo = _mov("2026-10-28 10:50:00", "Arquivamento", at_lotacao="COFIN/ORGAO")
     assert _rodada_do(conn, 11, [*_PARADO, arquivo])[3] == "arquivado"

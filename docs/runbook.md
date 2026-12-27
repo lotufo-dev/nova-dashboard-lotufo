@@ -1113,7 +1113,9 @@ dele (o pedido feito para o processo é atendido mesmo com ele encerrado). Na te
 
 **Movimentação cancelada pelo órgão.** A transferência feita por engano e cancelada deixa de contar nos dias parado, no
 arquivamento e nas novidades, nos três jeitos em que o SIGA pode mostrá-la: a linha muda de nome ("Transferência
-Cancelada"), nasce outra ("Cancelamento de Movimentação") ou some do histórico. A linha que a leitura mais nova não traz mais
+Cancelada"), nasce outra ("Cancelamento de Movimentação") ou some do histórico. Se dois deles vêm juntos, é um
+cancelamento só: a linha "Cancelamento de Movimentação" não tira outro andamento quando já há uma linha que diz
+"Cancelada", ou quando a original sumiu na mesma leitura. A linha que a leitura mais nova não traz mais
 continua gravada, com a hora em `siga_movimentacoes.retirada_em` (migração 129), e volta a contar se voltar a vir. O robô
 manda o histórico inteiro ou o fim dele; o que é mais antigo que o começo da lista não muda.
 
