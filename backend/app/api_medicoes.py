@@ -511,13 +511,13 @@ def _centavos(valor: str, com_sinal: bool = False) -> int:
 
 @router.get("/api/contratos/{contrato_id}/planilhas/sugestao")
 def sugestao_planilha(contrato_id: ID, tipo: Literal["execucao", "projeto"] | None = Query(None),
-                      competencia: str | None = Query(None, pattern=COMPETENCIA),
+                      competencia: str | None = Query(None, pattern=COMPETENCIA), nova: bool = Query(False),
                       usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
                       conn: sqlite3.Connection = Depends(conexao)):
     """`competencia` (#925, "Iniciar medição" da fila): a competencia escolhida no lugar da sugerida; o periodo
-    sugerido segue ela."""
+    sugerido segue ela. `nova`: o lancamento a' mao, que nao continua a prevista."""
     _contrato_existe(conn, contrato_id)
-    return medicao_planilhas.sugestao(conn, contrato_id, tipo, competencia)
+    return medicao_planilhas.sugestao(conn, contrato_id, tipo, competencia, nova)
 
 
 @router.get("/api/contratos/{contrato_id}/reajuste/sugestao")

@@ -7,7 +7,7 @@ import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import {
   casaBusca, COLUNAS_MES, compCurta, compLonga, COMPETENCIA, compSoma, compTitulo, contagemPorContratante, ETAPA_NA_BUSCA,
-  etapaDaBusca, ETAPAS_MES, ROTULO_DA_ETAPA, ROTULO_DO_ATO, ultimaMedicao, type ColunaMes, type EtapaMes, type LinhaDoMes, type Mes,
+  etapaDaBusca, ETAPAS_MES, ondeIniciar, ROTULO_DA_ETAPA, ROTULO_DO_ATO, ultimaMedicao, type ColunaMes, type EtapaMes, type LinhaDoMes, type Mes,
 } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import { useLeitura } from "./MedicoesLista";
@@ -106,12 +106,13 @@ function AtoDoMes({ l, opera, competencia, hoje, ir, trocando }: { l: LinhaDoMes
   }
   if (l.com_quem !== "lotufo") return null;
   if (!l.acao) return <Espera>Responsável: Lotufo</Espera>;
-  const rotulo = ROTULO_DO_ATO[l.acao];
+  const inicio = l.medicao_id === null ? ondeIniciar(l.contrato_id, competencia, l.prevista) : null;
+  const rotulo = inicio?.ato ?? ROTULO_DO_ATO[l.acao];
   if (!opera) return <Espera>Próximo: {rotulo}</Espera>;
   const nome = `${rotulo}: ${l.medicao ? `${l.medicao} de ` : ""}${l.obra}`;
-  return l.medicao_id === null
-    ? <BotaoAto para={{ tela: "nova-medicao", obra: l.contrato_id }} busca={{ competencia }} ir={ir} rotulo={nome} desligado={trocando}>{rotulo}</BotaoAto>
-    : <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao={l.passo ? secaoDoAto(l.acao, l.passo.numero) : undefined} ir={ir} rotulo={nome} desligado={trocando}>{rotulo}</BotaoAto>;
+  return inicio
+    ? <BotaoAto para={inicio.para} busca={inicio.busca} ir={ir} rotulo={nome} desligado={trocando}>{rotulo}</BotaoAto>
+    : <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id! }} secao={l.passo ? secaoDoAto(l.acao, l.passo.numero) : undefined} ir={ir} rotulo={nome} desligado={trocando}>{rotulo}</BotaoAto>;
 }
 
 function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
@@ -126,7 +127,7 @@ function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
         <span className="k-tabela__sub">
           {l.medicao && l.medicao_id !== null
             ? <Link className="k-link k-link--fraco" para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} ir={ir}>{l.medicao}</Link>
-            : l.nao_iniciada ? ultimaMedicao(l.ultima_competencia) : ""}
+            : l.nao_iniciada ? ultimaMedicao(l.ultima_competencia, l.prevista) : ""}
         </span>
         {l.etapa === "sem_valor" && <span className="k-tabela__sub">{ROTULO_DA_ETAPA.sem_valor}</span>}
       </th>

@@ -69,6 +69,7 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
                                                                             # e so' para quem tem `ver_siga`
              "nota_enviada_em": "AAAA-MM-DD" | None,
              "ultima_competencia": "AAAA-MM" | None,   # so' na nao iniciada: a da ultima medicao da obra
+             "prevista": None | {"id", "medicao", "a_mao"},   # so' na nao iniciada: a prevista que ja' existe nela
              "pedido_centavos", "aprovado_centavos", "aprovado_com_pedido_centavos", "pedido_do_aprovado_centavos",
              "abaixo_do_pedido_centavos", "acima_do_pedido_centavos"}
 
@@ -349,6 +350,20 @@ def a_iniciar(conn, competencia: str) -> set[int]:
     return medicoes.obras_a_iniciar(conn, competencia) - {cid for cid, comp in baixas_na(conn) if comp == competencia}
 
 
+def previstas_na(conn, competencia: str) -> dict[int, dict]:
+    """{obra: a medicao prevista que ela ja' tem na competencia}, a de execucao antes da de projeto: {"id", "medicao": "1ª
+    medição", "a_mao"}. A obra so' com prevista segue "não iniciada", e a Fila, o Mes e a pagina da obra dizem qual e'.
+    `a_mao`: a obra sem regra de espelho ativa lanca a medicao a' mao, e a Nova medicao recusa a que ja' existe: ela segue
+    pela pagina dela. Nas outras, a Nova medicao continua a prevista."""
+    ativas = {r[0] for r in conn.execute("SELECT contrato_id FROM espelho_regras WHERE situacao='ativa'")}
+    out: dict[int, dict] = {}
+    for r in conn.execute("SELECT id, contrato_id, numero, tipo FROM medicoes WHERE competencia=? AND estado='prevista' "
+                          f"AND NOT ({medicoes.SQL_COM_BAIXA}) AND tipo IN ('execucao','projeto') "
+                          "ORDER BY tipo='projeto', numero", (competencia,)):
+        out.setdefault(r["contrato_id"], {"id": r["id"], "medicao": _nome_na_lista([r]), "a_mao": r["contrato_id"] not in ativas})
+    return out
+
+
 def ultimas_competencias(conn, antes: str) -> dict[int, str]:
     """{obra: a competencia da ultima medicao (execucao ou projeto, enviada) antes de `antes`}: o "última em" da obra
     nao iniciada na Fila e no Mes. A obra sem nenhuma fica de fora ("sem medições")."""
@@ -474,7 +489,7 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
         x["siga"] = siga_da_linha(posicoes, x["medicao_ids"]) if x["com_quem"] == "orgao" and com_siga else None
     # a obra ativa sem medicao na competencia em trabalho: com a Lotufo, para iniciar
     ultimas = ultimas_competencias(conn, em_trabalho)
-    sem_medicao = a_iniciar(conn, em_trabalho)
+    sem_medicao, previstas = a_iniciar(conn, em_trabalho), previstas_na(conn, em_trabalho)
     for x in base["quadro"]:
         if x["contrato_id"] not in sem_medicao:
             continue
@@ -484,7 +499,8 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
                         "medicao_id": None, "medicao_ids": [], "medicao": None, "competencia": em_trabalho,
                         "com_quem": "lotufo", "passo": do_passo, "passos": barra, "parada": None,
                         "acao": "iniciar_medicao", "nota_enviada_em": None, "siga": None,
-                        "ultima_competencia": ultimas.get(x["contrato_id"]), **_comparar([])})
+                        "ultima_competencia": ultimas.get(x["contrato_id"]), "prevista": previstas.get(x["contrato_id"]),
+                        **_comparar([])})
     grupos = [{"com_quem": quem, "linhas": sorted((x for x in abertas if x["com_quem"] == quem), key=_na_fila)}
               for quem in COM_QUEM]
 

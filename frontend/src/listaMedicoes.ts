@@ -1,6 +1,6 @@
 import type { Acao, ComQuem, Comparados, ComparadosDaLinha } from "./filaMedicoes";
 import type { ObraResumo } from "./resumoMedicoes";
-import type { Busca } from "./rota";
+import type { Busca, Rota } from "./rota";
 import { fmtMesAno, fmtMesCurto, fmtMesExtenso } from "./tempo";
 
 // Medicoes, tres vistas no kit (issue #925, docs/adr/0024): a Fila (GET /api/medicoes/lista, `fila_medicoes.lista`),
@@ -21,6 +21,10 @@ export type SigaDaLinha =
   | { sem_processo: false; processo_id: number; setor: string | null; link: string | null;
       dias_sem_movimentacao: number | null; sobrestado: boolean; lido_em: string | null; situacao_tempo: string | null };
 
+/** A prevista que a obra "não iniciada" ja' tem na competencia (`fila_medicoes.previstas_na`). `a_mao`: a obra lanca a
+ *  medicao a' mao, e a Nova medicao recusaria a que ja' existe; nas outras, a Nova medicao a continua. */
+export type PrevistaDoMes = { id: number; medicao: string; a_mao: boolean };
+
 /** Uma linha da Fila: a medicao aberta (ou com o reajuste dela), a obra sem medicao na competencia em trabalho (sem
  *  `medicao_id`, passo 0) ou a concluida no mes (passo 6, com a nota enviada, sem `com_quem` nem `parada`). */
 export type LinhaDaLista = ComparadosDaLinha & {
@@ -32,7 +36,7 @@ export type LinhaDaLista = ComparadosDaLinha & {
   parada: { dias_uteis: number | null; desde: string | null; tom: TomDaParada | null } | null;
   acao: AtoDaLista | null; nota_enviada_em: string | null; siga?: SigaDaLinha | null;
   /** So' na nao iniciada: a competencia da ultima medicao da obra (nula: "sem medições"). */
-  ultima_competencia?: string | null;
+  ultima_competencia?: string | null; prevista?: PrevistaDoMes | null;
 };
 export type GrupoDaLista = { com_quem: ComQuem; linhas: LinhaDaLista[] };
 export type ListaMedicoes = {
@@ -54,7 +58,7 @@ export type LinhaDoMes = ComparadosDaLinha & {
   contrato_id: number; obra: string; obra_numero?: string | null; contratante: string | null; encerrando: boolean;
   /** O contrato ativo (a obra encerrada com medicao na competencia aparece no Mes, mas nao na janela "Nova medição"). */
   ativa: boolean; inicio: string | null; medicao_id: number | null; medicao_ids: number[]; numero: number | null; medicao: string | null;
-  nao_iniciada: boolean; ultima_competencia: string | null; etapa: EtapaMes;
+  nao_iniciada: boolean; ultima_competencia: string | null; prevista?: PrevistaDoMes | null; etapa: EtapaMes;
   etapas: Partial<Record<ColunaMes, { situacao: SituacaoDaEtapa; data: string | null }>>;
   passo: { numero: number; nome: string } | null; com_quem: ComQuem | null; acao: AtoDaLista | null;
   parada: { dias_uteis: number | null; desde: string | null; tom: TomDaParada | null } | null;
@@ -127,8 +131,15 @@ export const ROTULO_DO_ATO: Record<AtoDaLista, string> = {
 
 /** "nov/2026". */
 export const compCurta = fmtMesAno;
-/** O apoio da obra nao iniciada na Fila e no Mes: "última em set/2026" ou, sem medicao nenhuma, "sem medições". */
-export const ultimaMedicao = (comp: string | null | undefined) => comp ? `última em ${fmtMesAno(comp)}` : "sem medições";
+/** O apoio da obra nao iniciada na Fila e no Mes: a prevista que ela ja' tem ali, "última em set/2026" ou, sem medicao
+ *  nenhuma, "sem medições". */
+export const ultimaMedicao = (comp: string | null | undefined, prevista?: PrevistaDoMes | null) =>
+  prevista ? `${prevista.medicao} prevista` : comp ? `última em ${fmtMesAno(comp)}` : "sem medições";
+/** Onde se inicia a medicao da obra "não iniciada": a Nova medicao, na competencia da linha; a que ja' se lancou a' mao, na
+ *  pagina dela. */
+export const ondeIniciar = (obra: number, competencia: string, prevista?: PrevistaDoMes | null): { para: Rota; busca?: Busca; ato: string } =>
+  prevista?.a_mao ? { para: { tela: "medicao", obra, id: prevista.id }, ato: "Abrir a medição" }
+    : { para: { tela: "nova-medicao", obra }, busca: { competencia }, ato: ROTULO_DO_ATO.iniciar_medicao };
 /** "nov/26". */
 export const compAbrev = fmtMesCurto;
 /** "novembro de 2026". */

@@ -6,6 +6,7 @@ import { IconeKit } from "./iconesKit";
 import JanelaAnexo, { FilaPorSalvar, type AnexarRef } from "./JanelaAnexo";
 import { useBloco } from "./leituraDaObra";
 import { Link } from "./Link";
+import { ondeIniciar } from "./listaMedicoes";
 import type { EmpresaDoc } from "./matriz";
 import { tituloMedicao, type MedicaoBase } from "./medicao";
 import type { Medicao } from "./Medicoes";
@@ -48,6 +49,8 @@ function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andam
       || (b.parada?.dias_uteis ?? 0) - (a.parada?.dias_uteis ?? 0));
   const ativa = c.status === "ativo" && !c.sem_fluxo_medicao;
   const aIniciar = (ativa && ficha?.a_iniciar) || null;
+  const prevista = ficha?.a_iniciar_prevista;
+  const inicio = aIniciar ? ondeIniciar(contratoId, aIniciar, prevista) : null;
   const azul = linhas.findIndex(l => l.com_quem === "lotufo" && l.acao);
   const visiveis = linhas.slice(0, 4);
   const u = ficha?.ultima_medicao;
@@ -60,17 +63,17 @@ function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andam
     corpo = (
       <>
         <ul className="k-lista">
-          {aIniciar && (
+          {inicio && aIniciar && (
             <li className="k-lista__item">
               <span className="k-lista__textos">
-                <span className="k-lista__titulo">{fmtMesAno(aIniciar)} · não iniciada</span>
-                <span className="k-lista__apoio">competência em trabalho, ainda sem medição</span>
+                <span className="k-lista__titulo">{prevista ? `${prevista.medicao} · ${fmtMesAno(aIniciar)}` : `${fmtMesAno(aIniciar)} · não iniciada`}</span>
+                <span className="k-lista__apoio">{prevista ? "competência em trabalho, medição prevista" : "competência em trabalho, ainda sem medição"}</span>
               </span>
               {podeEditar && (
                 <span className="k-lista__acao">
                   <Link className={`k-botao ${azul < 0 ? "k-botao--cheio" : "k-botao--contorno"} k-botao--pequeno`}
-                    para={{ tela: "nova-medicao", obra: contratoId }} busca={{ competencia: aIniciar }} ir={ir}>
-                    <IconeKit nome="somar" className="k-icone--16" />Iniciar medição
+                    para={inicio.para} busca={inicio.busca} ir={ir}>
+                    {!prevista?.a_mao && <IconeKit nome="somar" className="k-icone--16" />}{inicio.ato}
                   </Link>
                 </span>
               )}

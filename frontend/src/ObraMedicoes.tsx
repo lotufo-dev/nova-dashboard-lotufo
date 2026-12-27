@@ -19,7 +19,8 @@ import { fmtDataPura, fmtMesAno, hojeLocal } from "./tempo";
 type Props = {
   c: Cabecalho; contratoId: number; podeEditar: boolean; medicoes: Medicao[] | null | undefined; tentarMedicoes: TentarBloco;
   andamento: LinhaAndamentoObra[] | null | undefined; busca: Busca; versao: number; ir: Ir;
-  /** a competencia em que a obra esta' "não iniciada" (`Ficha.a_iniciar`): "Nova medição" abre nela, como o cartao ao lado */
+  /** a competencia em que a obra esta' "não iniciada" (`Ficha.a_iniciar`): "Nova medição" abre nela, como o cartao ao lado. A
+   *  que ja' se lancou a' mao tem a pagina dela, e a nova e' a seguinte */
   aIniciar?: string | null;
 };
 

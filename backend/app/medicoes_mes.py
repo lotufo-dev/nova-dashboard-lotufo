@@ -207,12 +207,12 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
             "valor_centavos": sum(valores) if valores else None, "_ms": ms, **fila_medicoes._comparar(ms)}
 
 
-def _nao_iniciada(ctx: _Contexto, o: dict, competencia: str, ultima: str | None) -> dict:
+def _nao_iniciada(ctx: _Contexto, o: dict, competencia: str, ultima: str | None, prevista: dict | None) -> dict:
     tem = ctx.passos_de({"contrato_id": o["id"], "tipo": "execucao", "estado": "prevista", "planilha_enviada_em": None})
     etapas = {e: {"situacao": "futuro", "data": None} for e in resumo_medicoes.etapas_do_fluxo(tem)}
     return {"contrato_id": o["id"], **nome_obra.repassar(o), "contratante": o["contratante"], "encerrando": False,
             "inicio": ctx.inicio.get(o["id"]), "ativa": True, "medicao_id": None, "medicao_ids": [], "numero": None, "medicao": None,
-            "nao_iniciada": True, "ultima_competencia": ultima, "etapa": "a_enviar", "etapas": etapas,
+            "nao_iniciada": True, "ultima_competencia": ultima, "prevista": prevista, "etapa": "a_enviar", "etapas": etapas,
             "passo": None, "com_quem": "lotufo", "acao": "iniciar_medicao", "parada": None, "boletim_em": None,
             "protocolo": None, "siga": None, "valor_centavos": None, "_ms": [], **fila_medicoes._comparar([])}
 
@@ -240,12 +240,13 @@ def _linhas_da_competencia(ctx: _Contexto, competencia: str, com_datas: bool = T
     linhas = [_linha(ctx, juntas, partes, posicoes if com_siga else None)
               for cid in por_obra for juntas in _juntar(por_obra[cid], partes, ctx.paradas)]
     ultima = fila_medicoes.ultimas_competencias(ctx.conn, competencia)
+    previstas = fila_medicoes.previstas_na(ctx.conn, competencia)
     encerramento = []
     for o in sorted(ctx.obras.values(), key=lambda o: (medicoes._chave_nome(o["obra"]), o["id"])):
         if o["id"] in por_obra or o["id"] in com_baixa:
             continue
         if ctx.entra_como_nao_iniciada(o, competencia):
-            linhas.append(_nao_iniciada(ctx, o, competencia, ultima.get(o["id"])))
+            linhas.append(_nao_iniciada(ctx, o, competencia, ultima.get(o["id"]), previstas.get(o["id"])))
         elif (o["estado"] == "ativo" and o["encerramento_iniciado_em"] and o["id"] not in ctx.sem_fluxo
               and (ctx.inicio.get(o["id"]) or "") <= competencia):
             encerramento.append({"contrato_id": o["id"], **nome_obra.repassar(o), "contratante": o["contratante"]})

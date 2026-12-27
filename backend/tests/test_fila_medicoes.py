@@ -570,6 +570,35 @@ def test_pagina_da_obra_diz_nao_iniciada_pela_mesma_conta_da_fila(conn, cenario)
     assert (na_obra[so_projeto], na_obra[so_prevista]) == (None, MES)
 
 
+def test_prevista_que_ja_existe_no_mes_aparece_na_obra_nao_iniciada(conn, cenario):
+    """Na obra sem regra de espelho ativa a medicao se lanca a' mao, nasce prevista e segue pela pagina dela: a Nova medicao
+    recusa a que ja' existe. A Fila, o Mes e o cartao da pagina da obra dizem qual e', em vez de que nao ha' medicao. Com a
+    regra ativa, a Nova medicao continua a prevista."""
+    from app import ficha_obra, medicoes_mes
+    c = conn
+    sinfra = c.execute("SELECT orgao_id FROM contratos WHERE id=?", (cenario["a"],)).fetchone()[0]
+    a_mao, com_regra = _obra(c, "Obra Lancada", sinfra), _obra(c, "Obra Com Regra", sinfra)
+    c.execute("INSERT INTO espelho_regras (contrato_id, situacao, regra, modelos, sha256) VALUES (?,'ativa','{}','{}','x')", (com_regra,))
+    baixada = _obra(c, "Obra Baixa", sinfra)
+    do_projeto = _medicao(c, a_mao, 3, "prevista", tipo="projeto")
+    lancada, prevista = _medicao(c, a_mao, 1, "prevista"), _medicao(c, com_regra, 2, "prevista")
+    _medicao(c, a_mao, 2, "prevista", "2026-11")                                                # de outro mes
+    c.execute("UPDATE medicoes SET baixa_em='2026-11-16' WHERE id=?", (_medicao(c, baixada, 1, "prevista", tipo="reajuste"),))
+    c.commit()
+    esperado = {a_mao: {"id": lancada, "medicao": "1ª medição", "a_mao": True},
+                com_regra: {"id": prevista, "medicao": "2ª medição", "a_mao": False}, cenario["d"]: None}
+    fila = {x["contrato_id"]: x for g in fila_medicoes.lista(c, HOJE)["grupos"] for x in g["linhas"] if x["medicao_id"] is None}
+    mes = {x["contrato_id"]: x for g in medicoes_mes.mes(c, HOJE)["grupos"] for x in g["linhas"] if x["nao_iniciada"]}
+    for cid, p in esperado.items():
+        assert (fila[cid]["prevista"], mes[cid]["prevista"], ficha_obra.da_obra(c, cid, HOJE)["a_iniciar_prevista"]) == (p, p, p)
+    assert baixada not in fila and ficha_obra.da_obra(c, baixada, HOJE)["a_iniciar_prevista"] is None
+    # sem a de execucao, a de projeto; a obra que ja' mediu no mes nao tem o que iniciar
+    c.execute("UPDATE medicoes SET estado='cancelada' WHERE id=?", (lancada,)); c.commit()
+    assert ficha_obra.da_obra(c, a_mao, HOJE)["a_iniciar_prevista"] == {"id": do_projeto, "medicao": "3ª medição de projeto", "a_mao": True}
+    _medicao(c, a_mao, 4, "planilha_enviada", pedido=5001, planilha_enviada_em="2026-11-16"); c.commit()
+    assert ficha_obra.da_obra(c, a_mao, HOJE)["a_iniciar_prevista"] is None
+
+
 def test_rota_da_lista(client_admin):
     r = client_admin.get("/api/medicoes/lista")
     assert r.status_code == 200, r.text

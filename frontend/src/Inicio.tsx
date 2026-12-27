@@ -4,7 +4,7 @@ import { destinoDoAviso, type Aviso } from "./Alertas";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
-import { ROTULO_DO_ATO, compCurta, type LinhaDaLista, type ListaMedicoes } from "./listaMedicoes";
+import { ROTULO_DO_ATO, compCurta, ondeIniciar, ultimaMedicao, type LinhaDaLista, type ListaMedicoes } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import { useLeitura } from "./MedicoesLista";
 import { BotaoAto, desde, Espera, NomeDaObra, PassosBarra, SemData, SigaBloco, Parada as ParadaMed } from "./MedicoesPecas";
@@ -120,12 +120,13 @@ function destinoDaLinha(l: LinhaDaLista): Rota {
 /** O ato da linha da Lotufo: o botao para a pagina onde ele se faz (a diretoria le "Próximo: <ato>"). */
 function Ato({ l, opera, ir }: { l: LinhaDaLista; opera: boolean; ir: Ir }) {
   if (l.acao === null) return <Espera relogio>Responsável: Lotufo</Espera>;
-  const rotulo = ROTULO_DO_ATO[l.acao];
+  const inicio = l.medicao_id === null ? ondeIniciar(l.contrato_id, l.competencia, l.prevista) : null;
+  const rotulo = inicio?.ato ?? ROTULO_DO_ATO[l.acao];
   if (!opera) return <Espera>Próximo: {rotulo}</Espera>;
   const nome = `${rotulo}: ${l.medicao ? `${l.medicao} de ` : ""}${l.obra}`;
-  return l.medicao_id !== null
-    ? <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao={secaoDoAto(l.acao, l.passo.numero)} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>
-    : <BotaoAto para={{ tela: "nova-medicao", obra: l.contrato_id }} busca={{ competencia: l.competencia }} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>;
+  return inicio
+    ? <BotaoAto para={inicio.para} busca={inicio.busca} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>
+    : <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id! }} secao={secaoDoAto(l.acao, l.passo.numero)} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>;
 }
 
 function SemMovimentacao({ l, hoje }: { l: LinhaDaLista; hoje: string }) {
@@ -266,7 +267,7 @@ function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera:
           <tr key={`${l.contrato_id}-${l.medicao_id}`} className="k-tabela__linha">
             <th scope="row" className="k-tabela__principal">
               <NomeDaObra l={l} para={destinoDaLinha(l)} ir={ir} />
-              <span className="k-tabela__sub">{[l.contratante, l.medicao].filter(Boolean).join(" · ")}</span>
+              <span className="k-tabela__sub">{[l.contratante, l.medicao ?? (l.prevista && ultimaMedicao(null, l.prevista))].filter(Boolean).join(" · ")}</span>
             </th>
             <td data-rotulo="Situação"><Selo pequeno tom={nao ? "neutro" : "alerta"}>{nao ? "Não iniciada" : l.acao === "corrigir_reenviar" ? "Não entregue" : "Registrada, não enviada"}</Selo></td>
             <td data-rotulo="Sem movimentação"><SemMovimentacao l={l} hoje={lista.hoje} /></td>

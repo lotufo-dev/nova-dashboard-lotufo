@@ -102,6 +102,14 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     expect(linhas[0].querySelectorAll(".med-feito")).toHaveLength(1);
   });
 
+  it("a obra não iniciada que já lançou a medição à mão abre a página dela", async () => {
+    const dados = mes("2026-10");
+    dados.grupos[0].linhas = [{ ...ALFA, prevista: { id: 15, medicao: "1ª medição", a_mao: true } }];
+    api.mockResolvedValueOnce(dados);
+    const alfa = linhaDa(await abrir(), "1ª medição prevista");
+    expect(within(alfa).getByRole("link", { name: "Abrir a medição: Sede Alfa" }).getAttribute("href")).toBe("/obras/1/medicoes/15");
+  });
+
   it("mostra R$ 0,00 no total quando só há encerramento sem valor", async () => {
     const dados = mes("2026-10");
     dados.faixas.todos = { etapas: [{ etapa: "sem_valor", linhas: 1, obras: 1, valor_centavos: 0 }],

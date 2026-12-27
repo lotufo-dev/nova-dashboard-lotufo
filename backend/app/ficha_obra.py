@@ -44,6 +44,7 @@ def _em_andamento(conn, contrato_id: int) -> dict | None:
 def da_obra(conn: sqlite3.Connection, contrato_id: int, hoje: datetime.date | None = None) -> dict:
     hoje = hoje or tempo.hoje_local()
     em_trabalho = diretoria._mes(hoje, -1)
+    a_iniciar = contrato_id in fila_medicoes.a_iniciar(conn, em_trabalho)
     v = contratos.vigente(conn, contrato_id)
     # TAs: assinados e nao cancelados, sem o de reajuste (valor corrigido por indice, nao termo do contrato) e sem o
     # que outro termo corrige; o termo lancado de novo com o mesmo numero conta uma vez (`contratos.termos_que_valem`).
@@ -73,6 +74,8 @@ def da_obra(conn: sqlite3.Connection, contrato_id: int, hoje: datetime.date | No
                          "original_igual": v["valor_original_centavos"] == v["valor_vigente_execucao_centavos"],
                          "tas": tas, "data_base": base or None},
             "ultima_medicao": _ultima(conn, contrato_id), "em_andamento": _em_andamento(conn, contrato_id),
-            # a competencia em trabalho, quando a obra esta' "não iniciada" nela: a mesma conta da Fila
-            "a_iniciar": em_trabalho if contrato_id in fila_medicoes.a_iniciar(conn, em_trabalho) else None,
+            # a competencia em trabalho, quando a obra esta' "não iniciada" nela, e a prevista que ela ja' tem ali: a mesma
+            # conta da Fila
+            "a_iniciar": em_trabalho if a_iniciar else None,
+            "a_iniciar_prevista": fila_medicoes.previstas_na(conn, em_trabalho).get(contrato_id) if a_iniciar else None,
             "vencimentos": venc}

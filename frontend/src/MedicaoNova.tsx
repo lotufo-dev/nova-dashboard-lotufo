@@ -1351,6 +1351,8 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
   // nº do endereco vale na serie dele
   const serie = escolhido === null ? null : escolhido === "projeto" ? "projeto" : "execucao";
   const doEndereco = serie === (inicial.tipo === "projeto" ? "projeto" : "execucao") ? inicial.numero : undefined;
+  // a medicao lancada a' mao que ja' existe nao se cria de novo: a sugerida e' a seguinte. O reajuste vai com a que existe
+  const leitura = new URLSearchParams({ ...(serie ? { tipo: serie } : {}), ...(escolhido === "reajuste" ? {} : { nova: "true" }) }).toString();
   const posto = useRef({ numero, competencia });
   useEffect(() => {
     let vivo = true;
@@ -1363,7 +1365,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
     setLendo(true);
     setAnterior(undefined);
     por({ numero: doEndereco ?? "", competencia: posto.current.competencia });      // o nº da outra serie sai na hora
-    api<Sugestao>(`/api/contratos/${contratoId}/planilhas/sugestao${serie ? `?tipo=${serie}` : ""}`)
+    api<Sugestao>(`/api/contratos/${contratoId}/planilhas/sugestao${leitura && `?${leitura}`}`)
       .then(r => {
         if (!vivo) return;
         setAnterior(r.anterior);
@@ -1373,7 +1375,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
       .catch(() => { /* sem sugestao, a pessoa digita */ })
       .finally(() => { if (vivo) setLendo(false); });
     return () => { vivo = false; };
-  }, [contratoId, serie, doEndereco, inicial.competencia]);
+  }, [contratoId, serie, leitura, doEndereco, inicial.competencia]);
   const sug = useReajuste(contratoId, competencia, numero, tipo === "reajuste", reaj, setReaj, { chegando: lendo });
   const calculado = calculadoDe(sug, reaj);
   const nOk = /^\d{1,3}$/.test(numero) && Number(numero) >= 1;

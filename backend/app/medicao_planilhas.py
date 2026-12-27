@@ -186,26 +186,28 @@ def tipo_da_ultima(conn, contrato_id: int) -> str:
     return r["tipo"] if r is not None else "execucao"
 
 
-def sugestao(conn, contrato_id: int, tipo: str | None = None, competencia: str | None = None) -> dict:
+def sugestao(conn, contrato_id: int, tipo: str | None = None, competencia: str | None = None, nova: bool = False) -> dict:
     """Nº (ultimo + 1; o do orgao tambem, onde ja' difere, D6), competencia (a da 1a prevista, senao o mes
     seguinte ao da ultima, senao o mes corrente), periodo (`periodo_sugerido`: do dia seguinte ao fim da anterior),
     a medicao anterior (`anterior_da_tela`), acumulado, saldo e os documentos complementares da abertura (#952).
     Sem tipo, o da ultima medicao da obra (issue #567: a obra so' de projeto sugere a proxima de projeto). Tudo de
     um retrato so' (db.leitura): uma medicao gravada no meio nao mistura o nº de depois com a competencia de antes.
-    `competencia` (#925): a escolhida pela pessoa no lugar da sugerida (o nº continua o sugerido)."""
+    `competencia` (#925): a escolhida pela pessoa no lugar da sugerida (o nº continua o sugerido). `nova`: o lancamento a'
+    mao cria a medicao, e a prevista que ja' existe seria recusada: a sugestao e' a seguinte a ela."""
     from app import cartas_medicao, planilha_envio      # import local: os dois importam este modulo
     with db.leitura(conn):
-        s = _sugestao(conn, contrato_id, tipo_da_ultima(conn, contrato_id) if tipo is None else tipo, competencia)
+        s = _sugestao(conn, contrato_id, tipo_da_ultima(conn, contrato_id) if tipo is None else tipo, competencia, nova)
         # #952: os documentos complementares que a abertura oferece para este tipo
         return {**s, "documentos": planilha_envio.documentos_da_abertura(conn, contrato_id, s["tipo"]),
                 **cartas_medicao.na_abertura(conn, contrato_id)}
 
 
-def _sugestao(conn, contrato_id: int, tipo: str, escolhida: str | None = None) -> dict:
+def _sugestao(conn, contrato_id: int, tipo: str, escolhida: str | None = None, nova: bool = False) -> dict:
     # a prevista com baixa nao e' a proxima: a obra nao mediu naquela competencia (medicoes.SQL_COM_BAIXA)
-    prevista = conn.execute(
+    previstas = conn.execute(
         "SELECT numero, competencia FROM medicoes WHERE contrato_id=? AND tipo=? AND estado='prevista' "
-        f"AND NOT ({medicoes.SQL_COM_BAIXA}) ORDER BY competencia, numero LIMIT 1", (contrato_id, tipo)).fetchone()
+        f"AND NOT ({medicoes.SQL_COM_BAIXA}) ORDER BY competencia, numero", (contrato_id, tipo)).fetchall()
+    prevista = previstas[0] if previstas and not nova else None
     ultima = conn.execute(
         "SELECT numero, competencia, numero_orgao FROM medicoes WHERE contrato_id=? AND tipo=? "
         f"AND estado NOT IN ({','.join('?' * len(FORA_DO_ACUMULADO))}) ORDER BY numero DESC LIMIT 1",
@@ -216,8 +218,8 @@ def _sugestao(conn, contrato_id: int, tipo: str, escolhida: str | None = None) -
                          (contrato_id, tipo)).fetchone()[0] or 0
     if prevista is not None:
         numero, competencia = prevista["numero"], prevista["competencia"]
-    elif ultima is not None:
-        numero, competencia = maior + 1, _mes_seguinte(ultima["competencia"])
+    elif ultima is not None or previstas:
+        numero, competencia = maior + 1, _mes_seguinte(max(r["competencia"] for r in (ultima, *previstas) if r is not None))
     else:
         numero, competencia = maior + 1, tempo.hoje_local().isoformat()[:7]
     competencia = escolhida or competencia

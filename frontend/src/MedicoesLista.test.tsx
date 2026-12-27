@@ -129,6 +129,18 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     await waitFor(() => expect(texto(celulas(tabela, "Ponte Mu")[0])).toContain("Espelhos"));
   });
 
+  it("a obra não iniciada que já lançou a medição à mão abre a página dela; a prevista que a Nova medição continua segue para lá", async () => {
+    const [lotufo, ...resto] = LISTA.grupos;
+    responder({ grupos: [{ ...lotufo, linhas: [
+      linha(8, "Obra Lançada", 0, null, null, null, { competencia: "2026-11", prevista: { id: 81, medicao: "1ª medição", a_mao: true } }),
+      linha(9, "Obra Prevista", 0, null, null, null, { competencia: "2026-11", prevista: { id: 91, medicao: "2ª medição", a_mao: false } })] }, ...resto] });
+    const tabela = await abrir();
+    const lancada = linhaDa(tabela, "Obra Lançada"), prevista = linhaDa(tabela, "Obra Prevista");
+    expect(within(lancada).getByRole("link", { name: "Abrir a medição: Obra Lançada" }).getAttribute("href")).toBe("/obras/8/medicoes/81");
+    expect(texto(lancada)).toContain("1ª medição prevista");
+    expect(within(prevista).getByRole("link", { name: "Iniciar medição: Obra Prevista" }).getAttribute("href")).toBe("/obras/9/medicoes/nova?competencia=2026-11");
+  });
+
   it("abre com o título, as três vistas com a contagem na Fila, as colunas e os grupos por responsável", async () => {
     const tabela = await abrir();
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/lista");
