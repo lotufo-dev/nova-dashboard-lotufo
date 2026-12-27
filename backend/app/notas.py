@@ -282,11 +282,16 @@ def _gravar_documento(conn, usuario, medicao_id, caminho: str, sha: str, tamanho
 
 
 # Cancelar (ou apagar) o lancamento no RM nao e' cancelar a nota: o faturamento refaz o lancamento errado com outro
-# movimento, e a nota fiscal e' a mesma (docs/adr/0015). `nova` e' um lancamento ativo da nota `n`: mesma coligada e numero,
-# com o valor exato do lancamento antigo ou do PDF (`{valor_pdf}`); a data e a serie podem ter sido o erro corrigido.
-_NOVA = """nova.idmov IS NOT NULL AND nova.id<>n.id AND nova.coligada=n.coligada AND nova.numero_int=n.numero_int
+# movimento, e a nota fiscal e' a mesma (docs/adr/0015). `nova` e' um lancamento ativo da nota `n`: mesma coligada e numero
+# (`{numero}`), com o valor exato do lancamento antigo ou do PDF (`{valor_pdf}`); a data e a serie podem ter sido o erro
+# corrigido.
+_NOVA = """nova.idmov IS NOT NULL AND nova.id<>n.id AND nova.coligada=n.coligada AND nova.numero_int={numero}
     AND nova.valor_centavos IN (n.valor_centavos, {valor_pdf})
     AND nova.situacao='ativa' AND nova.desconsiderada_em IS NULL AND nova.excluida_rm_em IS NULL"""
+# O numero da nota do PDF (`{doc}`, linha de medicao_documentos) preso ao lancamento `n`: o que o PDF mostra. O do lancamento
+# pode ter sido corrigido no RM depois de ele pegar o PDF da vizinha (docs/adr/0005)
+_NUMERO_DO_PDF = ("COALESCE(CASE WHEN {doc}.numero_nf NOT GLOB '*[^0-9]*' THEN CAST(NULLIF({doc}.numero_nf,'') AS INTEGER) END, "
+                  "n.numero_int)")
 # O lancamento que nao conta mais
 _FORA = """(n.situacao<>'ativa' OR n.desconsiderada_em IS NOT NULL OR n.excluida_rm_em IS NOT NULL
      OR UPPER(COALESCE(n.status_rm,''))='C')"""
@@ -363,7 +368,8 @@ def documentos_inativos(conn, medicao_id: int) -> set[int]:
         "WHERE original.medicao_id=? AND d.tipo_doc IN ('nf','nfs') "
         f"AND {_FORA} AND (n.situacao='substituida' OR NOT EXISTS ("
         "SELECT 1 FROM notas_fiscais nova JOIN nf_alocacoes v ON v.nota_id=nova.id AND v.desfeita_em IS NULL "
-        f"AND v.medicao_id=original.medicao_id WHERE {_NOVA.format(valor_pdf='n.valor_pdf_centavos')})) "
+        "AND v.medicao_id=original.medicao_id WHERE "
+        f"{_NOVA.format(valor_pdf='n.valor_pdf_centavos', numero=_NUMERO_DO_PDF.format(doc='original'))})) "
         "AND (d.id=original.id OR (NULLIF(TRIM(d.numero_nf),'') IS NOT NULL "
         "AND LTRIM(TRIM(d.numero_nf),'0')=LTRIM(TRIM(COALESCE(original.numero_nf,n.numero)),'0') "
         "AND d.consorciada IS original.consorciada "
@@ -487,7 +493,8 @@ def passar_pdf_ao_lancamento_novo(conn) -> int:
         novas = conn.execute(
             f"""SELECT nova.id, nova.documento_id, nova.valor_centavos, COUNT(v.id) AS teve,
                        COALESCE(SUM(v.desfeita_em IS NULL AND v.medicao_id=?), 0) AS aqui
-                FROM notas_fiscais n JOIN notas_fiscais nova ON {_NOVA.format(valor_pdf="n.valor_pdf_centavos")}
+                FROM notas_fiscais n JOIN medicao_documentos d ON d.id=n.documento_id
+                JOIN notas_fiscais nova ON {_NOVA.format(valor_pdf="n.valor_pdf_centavos", numero=_NUMERO_DO_PDF.format(doc="d"))}
                 LEFT JOIN nf_alocacoes v ON v.nota_id=nova.id WHERE n.id=? GROUP BY nova.id ORDER BY nova.id""",
             (n["medicao_id"], n["id"])).fetchall()
         # lancada em dobro, a nota segue por um lancamento so': o que ja' esta' ligado aqui, senao o primeiro
@@ -556,7 +563,7 @@ def _upsert_nota_pdf(conn, coligada: int, lida: dict, documento_id: int, leitura
     # Outra impressao nao pode recriar como ativa uma NF cancelada, desconsiderada ou excluida no RM.
     if conn.execute(f"SELECT 1 FROM notas_fiscais n WHERE coligada=? AND numero_int=? AND {_FORA} "
                     "AND (emissao=? OR valor_centavos=?) AND (n.situacao='substituida' OR "
-                    f"NOT EXISTS (SELECT 1 FROM notas_fiscais nova WHERE {_NOVA.format(valor_pdf='?')}))",
+                    f"NOT EXISTS (SELECT 1 FROM notas_fiscais nova WHERE {_NOVA.format(valor_pdf='?', numero='n.numero_int')}))",
                     (coligada, lida["numero"], lida["emissao"], lida["valor_centavos"], lida["valor_centavos"])).fetchone():
         raise ValueError(f"Nota fiscal {lida['numero']} está cancelada e não pode ser ligada a esta medição")
     rm_rows = conn.execute("""SELECT * FROM notas_fiscais WHERE coligada=? AND numero_int=? AND idmov IS NOT NULL

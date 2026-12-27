@@ -87,7 +87,8 @@ nela não há como tirar um anexado por engano e que só a obra de consórcio bl
 - **O PDF de nota cancelada, desconsiderada ou excluída no RM não vai ao órgão, salvo se o lançamento foi refeito.**
   Cancelar o lançamento não é cancelar a nota (`docs/adr/0015`): com lançamento ativo da mesma empresa, número e
   valor (o do lançamento antigo ou o lido do PDF; a data e a série podem ter sido o erro corrigido), a nota é a mesma.
-  Lançada em dobro, ela segue por um dos lançamentos. O vínculo pelo documento (`docs/adr/0005`) segue com o PDF: na
+  Lançada em dobro, ela segue por um dos lançamentos. O número é o que o PDF mostra: o do lançamento pode ter sido
+  corrigido depois de ele pegar o PDF da nota vizinha. O vínculo pelo documento (`docs/adr/0005`) segue com o PDF: na
   mesma sincronização, os dois passam ao lançamento novo, com a conferência e o "Validar"
   (`notas.passar_pdf_ao_lancamento_novo`). Por isso a nota de outra medição, solta por engano, continua travando o
   envio, e só a correção de cadastro a desliga. O PDF só vale com o lançamento novo ligado à mesma medição. Não passam o

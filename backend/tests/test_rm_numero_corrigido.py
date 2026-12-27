@@ -455,6 +455,44 @@ def test_lancamento_com_a_data_e_o_valor_de_um_pdf_da_obra_nao_vai_sozinho_para_
     assert (sorted(_de(conn, mid)), _de(conn, seguinte), _avisos(conn, mid)) == ([(7, "pdf"), (8, "pdf")], [], [])
 
 
+def _vao(conn, mid):
+    return [d["nome"] for d in protocolo._docs_nota(conn, [mid])]
+
+
+@pytest.mark.parametrize("como", ["cancelado", "apagado"])
+def test_corrigido_o_numero_e_depois_refeito_o_lancamento_cada_pdf_fica_com_a_nota_dele(conn, tmp_path, espelho_consorcio, _texto, como):  # noqa: F811
+    """O lancamento da 3106 teve o numero da 3107 e ficou com o PDF dela. Refeitas as duas no RM, o PDF da 3107 passa ao
+    lancamento da 3107, e nao ao que tem o numero que o antigo tinha por ultimo."""
+    mid = espelho_consorcio
+    for s, n in zip(_saidas_da_empresa(conn, mid), (3106, 3107)):
+        _anexar_da_saida(conn, mid, _texto, s, n)
+    _rodada(conn, tmp_path, _duas(conn, mid, 3107)[:1], [])
+    _rodada(conn, tmp_path, _duas(conn, mid, 3106)[:1], [])
+    antigo = [{**_duas(conn, mid, 3106)[0], "STATUS": "C"}] if como == "cancelado" else []
+    refeitas = [{**nf, "IDMOV": nf["IDMOV"] + 10} for nf in _duas(conn, mid, 3106, 3107)]
+    for _ in range(4):
+        _rodada(conn, tmp_path, [*antigo, *refeitas], [])
+    assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(17, "confirmada", True)], [(18, "confirmada", True)])
+    assert _vao(conn, mid) == ["NFS 3106.pdf", "NFS 3107.pdf"] and _avisos(conn, mid) == [] and notas.a_validar(conn, mid) == []
+
+
+@pytest.mark.parametrize("como", ["cancelado", "apagado"])
+def test_o_pdf_certo_nao_sai_do_envio_com_o_lancamento_que_teve_o_numero_dele(conn, tmp_path, obra_propria, _texto, como):  # noqa: F811
+    """A 3106 e' da 27a e entrou no RM com o numero da 3107, da 28a, onde pegou o PDF dela. Corrigido o numero, o faturamento
+    cancela (ou apaga) e refaz as duas. O PDF da 3107 e' da nota que vale na 28a, e segue no envio dela."""
+    mid, _ = obra_propria
+    v2 = 43210987
+    outra = _refeita(conn, valor=v2)
+    _anexar(conn, mid, _texto, 3106); _anexar(conn, outra, _texto, 3107)
+    _rodada(conn, tmp_path, [_lancar(7, 3107, VALOR)], [])
+    _rodada(conn, tmp_path, [_lancar(7, 3106, VALOR)], [])
+    antigo = [{**_lancar(7, 3106, VALOR), "STATUS": "C"}] if como == "cancelado" else []
+    for _ in range(4):
+        _rodada(conn, tmp_path, [*antigo, _lancar(8, 3106, VALOR), _lancar(9, 3107, v2)], [])
+    assert (_vao(conn, mid), _vao(conn, outra)) == (["NFS 3106.pdf"], ["NFS 3107.pdf"])
+    assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(8, "confirmada", True)], [(9, "confirmada", True)])
+
+
 def _anexar_e_protocolar_as_duas(conn, tmp_path, mid, _texto, valor_da_outra):
     """A 27a com o PDF da 3106 e a 28a com o da 3107, as duas ja' enviadas ao orgao."""
     outra = _refeita(conn, valor=valor_da_outra)
