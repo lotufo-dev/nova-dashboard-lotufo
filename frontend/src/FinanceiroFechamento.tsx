@@ -24,12 +24,13 @@ const SITUACAO: Record<Situacao, [string, TomSelo]> = {
   sem_valor: ["Encerrada sem valor", "neutro"],
   recebida: ["Recebida", "bom"], paga_em_parte: ["Paga em parte", "info"], aguarda_repasse: ["Aguardando repasse", "info"],
   em_aberto: ["Em aberto", "alerta"], sem_nota: ["Sem nota vinculada", "neutro"],
-  aprovada_sem_protocolo: ["Aprovada, sem protocolo", "alerta"], em_analise: ["Em análise no órgão", "neutro"],
+  aprovada_sem_protocolo: ["Aprovada, sem protocolo", "alerta"], em_analise: ["Em análise no órgão", "neutro"], no_passo: ["No passo", "neutro"],
   sem_atualizacao: ["Sem atualização do RM", "neutro"],
 };
 
-/** O texto do selo da medicao; o "Sem atualização do RM" diz desde quando (a nota aberta mais antiga nessa). */
+/** O texto do selo da medicao; o "No passo" diz qual ("No passo Espelhos"), e o "Sem atualização do RM" diz desde quando (a nota aberta mais antiga nessa). */
 function textoDaSituacao(x: MedicaoDoMes, s: Situacao): string {
+  if (s === "no_passo") return `${SITUACAO[s][0]} ${x.passo ?? ""}`.trim();
   if (s !== "sem_atualizacao") return SITUACAO[s][0];
   const desde = x.notas.map(n => n.sem_atualizacao_desde).filter((d): d is string => !!d).sort()[0];
   return desde ? `${SITUACAO[s][0]} desde ${desde.slice(8, 10)}/${desde.slice(5, 7)}` : SITUACAO[s][0];

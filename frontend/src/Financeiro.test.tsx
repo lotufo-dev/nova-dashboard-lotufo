@@ -379,6 +379,18 @@ describe("Financeiro: Fechamento", () => {
     expect(screen.getByText("Em análise no órgão")).toBeTruthy();
   });
 
+  it("a medição que ainda está com a Lotufo ou com o faturamento diz o passo, e não que está no órgão", async () => {
+    const f = fechamento();
+    const md = f.meses.at(-1)!.obras[0].medicoes[0];
+    md.situacao = "no_passo"; md.passo = "Espelhos";
+    abrir("/financeiro/fechamento", "engenharia", { fech: f });
+    await screen.findByRole("region", { name: "Números de 2026" });
+    fireEvent.click(screen.getByRole("button", { name: "Abrir dezembro" }));
+    fireEvent.click(screen.getByRole("button", { name: "Abrir as medições de Ponte do Rio Exemplo" }));
+    expect(screen.getByText("No passo Espelhos")).toBeTruthy();
+    expect(screen.queryByText("Em análise no órgão")).toBeNull();
+  });
+
   it("o mês do endereço (?mes=, o atalho do Início) abre o ano dele, com o mês e as obras abertos", async () => {
     abrir("/financeiro/fechamento?mes=2025-11");
     await screen.findByRole("region", { name: "Números de 2025" });
