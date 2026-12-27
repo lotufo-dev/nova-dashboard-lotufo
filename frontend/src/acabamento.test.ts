@@ -78,3 +78,10 @@ describe("o esqueleto não pisca", () => {
   });
 });
 
+describe("o texto só para o leitor de tela", () => {
+  // o "Carregamento concluído." mora no <body>, fora da raiz .ta: sem letra propria ele herda a Archivo, e o navegador baixa 90 KB dela na
+  // primeira visita por um texto que ninguem ve'
+  it("usa a letra que a tela já baixou", () => {
+    expect(kit).toMatch(/\n\.k-so-leitor \{[^}]*font-family: var\(--ta-fonte\);/);
+  });
+});
