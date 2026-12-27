@@ -312,7 +312,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
           <FormReajusteAtrasado m={m} contratoId={contratoId} aoFechar={() => setPainel(null)}
             aoRegistrar={(id, aberto) => {
               mostrar({ titulo: `Reajuste da ${m.numero}ª medição registrado.` });
-              if (aberto) ir({ tela: "medicao", obra: contratoId, id }); else void depois();
+              if (aberto) ir({ tela: "medicao", obra: contratoId, id }, { forcar: true }); else void depois();
             }} />
         )}
         {tabelaVersoes}

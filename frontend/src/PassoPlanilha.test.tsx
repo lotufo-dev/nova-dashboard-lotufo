@@ -9,6 +9,7 @@ import { ProvedorMensagens } from "./mensagemFlutuante";
 import { PassoPlanilha, type PropsPassoPlanilha } from "./PassoPlanilha";
 import { JA_ENTROU, MS_PERGUNTA } from "./pedidoConferido";
 import type { DetalhePlanilha } from "./PlanilhaCarta";
+import { haRascunho } from "./rascunho";
 import * as rota from "./rota";
 import { hojeLocal, mesAtualLocal } from "./tempo";
 
@@ -272,7 +273,7 @@ describe("Passo Planilha e carta: a vez", () => {
     const SHA: Record<string, string> = { "%PDF": "315d429b7714cedb6ad04ac31240145257692630457f3c88253c5beceac76027", PK: "fcab7fcc2b4cffd9bb45003bfc2e468a04ef6f77ca8200a7341f027631584d25" };
     // a revisao vai em PDF: a .xlsx e' lida na hora, e a leitura e' de outro teste
     const XLSX = new File(["PK"], "planilha.xlsx"), REVISTA = new File(["PK"], "planilha.pdf"), PDF = new File(["%PDF"], "laudo.pdf", { type: "application/pdf" });
-    const ir = vi.spyOn(rota, "ir").mockImplementation(() => {});
+    const irDeVerdade = rota.ir, ir = vi.spyOn(rota, "ir").mockImplementation(() => {});
     beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); ir.mockClear(); });
     afterEach(() => { vi.useRealTimers(); });
 
@@ -397,9 +398,23 @@ describe("Passo Planilha e carta: a vez", () => {
         s.fora = false;
         await segundo();
         expect(await screen.findByText("Reajuste da 4ª medição registrado.")).toBeTruthy();
-        expect(ir.mock.calls).toEqual(fechou ? [] : [[{ tela: "medicao", obra: 9, id: 77 }]]);
+        expect(ir.mock.calls).toEqual(fechou ? [] : [[{ tela: "medicao", obra: 9, id: 77 }, { forcar: true }]]);
         cleanup();
       }
+    });
+
+    it("o reajuste atrasado registrado segue para a página dele sem perguntar pelo formulário que acabou de ir", async () => {
+      ir.mockImplementationOnce(irDeVerdade);
+      window.history.replaceState(null, "", "/obras/9/medicoes/5");
+      const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+      servidor(() => detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }));
+      apiForm.mockResolvedValue({ medicao_id: 77 });
+      passo({ m: enviada });
+      await preencherReajuste();
+      expect(haRascunho()).toBe(true);
+      await clicar("Registrar reajuste");
+      expect([confirmar.mock.calls.length, window.location.pathname]).toEqual([0, "/obras/9/medicoes/77"]);
+      confirmar.mockRestore();
     });
 
     it("o pedido que não chegou, com o reajuste de outra pessoa já registrado: não é o que se mandou", async () => {
@@ -1207,7 +1222,7 @@ describe("Passo Planilha e carta: feito", () => {
     fireEvent.change(within(form).getByLabelText(/Valor do reajuste/), { target: { value: "1.234,56" } });
     fireEvent.change(form.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [new File(["PK"], "reajuste.xlsx")] } });
     fireEvent.click(within(form).getByRole("button", { name: "Registrar reajuste" }));
-    await waitFor(() => expect(ir).toHaveBeenCalledWith({ tela: "medicao", obra: 9, id: 77 }));
+    await waitFor(() => expect(ir).toHaveBeenCalledWith({ tela: "medicao", obra: 9, id: 77 }, { forcar: true }));
     const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
     expect(url).toBe("/api/medicoes/5/reajuste-atrasado");
     expect([fd.get("valor"), fd.get("data_base_mes"), (fd.get("planilha") as File).name]).toEqual(["1.234,56", null, "reajuste.xlsx"]);
