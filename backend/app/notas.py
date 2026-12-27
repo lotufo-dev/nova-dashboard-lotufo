@@ -906,7 +906,7 @@ def a_validar(conn, medicao_id: int) -> list[dict]:
         out.append({"nota_id": n["id"], "numero": n["numero_int"] or n["numero"], "emissao": n["emissao"],
                     "valor_centavos": n["valor_pdf_centavos"] if n["valor_pdf_centavos"] is not None
                     else n["valor_centavos"], "grupo": g, "pela_resposta": n["id"] in da_resposta,
-                    "diferencas": difs})
+                    "digitada": n["leitura"] == "manual", "diferencas": difs})
     return out
 
 
@@ -922,7 +922,9 @@ def motivo_da_trava(nota: dict, estado: str) -> str:
         com = f" (a nota esperada já está com a NF {sem['ocupada_por']})" if sem.get("ocupada_por") else ""
         return f"A NF {nota['numero']} não corresponde a nenhuma nota esperada pelo espelho{com}. {SEM_SAIDA}"
     campos = ", ".join(NOME_CAMPO.get(d["campo"], d["campo"]) for d in travam)
-    return f"A NF {nota['numero']} diverge do espelho em {campos}: {nao_segue(estado)}"
+    # so' o valor se digita (`_diferencas`): o erro pode ser da digitacao, e nao da nota
+    return (f"A NF {nota['numero']} diverge do espelho em {campos}: {nao_segue(estado)}"
+            + (". Se o valor foi digitado errado, solte o PDF de novo no passo Notas e informe os dados" if nota.get("digitada") else ""))
 
 
 def validar(conn, usuario: dict, medicao_id: int, confirmar: bool = False) -> dict:
@@ -1139,14 +1141,18 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
 
 def _digitar_de_novo(conn, medicao_id: int, documento_id: int) -> bool:
     """O PDF sem leitura foi solto outra vez na medicao: a tela pede de novo numero, data e valor quando o aviso pede o PDF
-    de novo, quando ele nao esta' na nota do numero que a pessoa digitou (o RM trocou o numero dela), ou quando outro PDF da
-    medicao (ou da outra metade do par) espera os dados e o RM ainda nao trouxe a nota deste: o numero errado pode ser o dele
-    (`_conferir_numero_de_outra`). O que a pessoa disse ser de outra empresa do consorcio fica so' como arquivo."""
+    de novo, quando ele nao esta' na nota do numero que a pessoa digitou (o RM trocou o numero dela), quando o valor digitado
+    diverge do espelho ou do RM, ou quando outro PDF da medicao (ou da outra metade do par) espera os dados e o RM ainda nao
+    trouxe a nota deste: o numero errado pode ser o dele (`_recusa_do_numero`). O que a pessoa disse ser de outra empresa do
+    consorcio fica so' como arquivo."""
     if documento_id in documentos_de_outra_empresa(conn, medicao_id):
         return False
-    r = conn.execute("SELECT n.numero_int, n.idmov, d.numero_nf FROM medicao_documentos d JOIN notas_fiscais n ON n.documento_id=d.id "
-                     "AND n.situacao='ativa' WHERE d.id=?", (documento_id,)).fetchall()
+    r = conn.execute("SELECT n.id, n.numero_int, n.idmov, n.leitura, n.confirmacao, d.numero_nf FROM medicao_documentos d "
+                     "JOIN notas_fiscais n ON n.documento_id=d.id AND n.situacao='ativa' WHERE d.id=?", (documento_id,)).fetchall()
     if not any(x["numero_nf"] == str(x["numero_int"]) for x in r) or pede_o_pdf_de_novo(conn, medicao_id):
+        return True
+    atuais = conferencias_atuais(conn, medicao_id)
+    if any(x["leitura"] == "manual" and (x["confirmacao"] == "divergente" or divergente(atuais.get(x["id"], []))) for x in r):
         return True
     par = medicoes.outra_metade(conn, conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone())
     return all(x["idmov"] is None for x in r) and any(

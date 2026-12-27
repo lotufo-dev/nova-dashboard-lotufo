@@ -166,6 +166,16 @@ describe("Notas: a tabela das notas esperadas", () => {
     expect(posts()).toEqual([]);
   });
 
+  it("grupo 3 com o valor digitado: a janela diz também como acertar a digitação", async () => {
+    for (const digitada of [true, false]) {
+      responderValidar(comNota({ conferencia: VALOR_DIFERENTE }, { a_validar: [{ ...aValidar(3, VALOR_DIFERENTE), digitada }] }));
+      montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Validar" }));
+      expect(texto(await screen.findByRole("dialog")).includes("Se o valor foi digitado errado, solte o PDF de novo e informe os dados.")).toBe(digitada);
+      cleanup(); api.mockReset();
+    }
+  });
+
   it("grupo 3 na nota emitida: o texto não manda gerar o espelho de novo (o espelho não se gera mais)", async () => {
     responderValidar(comNota({ conferencia: VALOR_DIFERENTE }, { a_validar: [aValidar(3, VALOR_DIFERENTE)] }));
     montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar aoMudar={() => {}} />);

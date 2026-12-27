@@ -37,7 +37,7 @@ type NotaVinculada = {
 };
 /** #996: a nota que espera o "Validar", com o grupo da regra (1 confere, 2 confirma, 3 nao segue) e a conferencia. */
 export type NotaAValidar = { nota_id: number; numero: number | string; emissao: string | null; valor_centavos: number;
-  grupo: 1 | 2 | 3; pela_resposta: boolean; diferencas: Diferenca[] };
+  grupo: 1 | 2 | 3; pela_resposta: boolean; digitada?: boolean; diferencas: Diferenca[] };
 type Dados = { esperadas: Esperada[]; notas: NotaVinculada[]; faltam: number;
   /** `numero`: o que a pessoa digitou, quando a nota com ele esta' com outro PDF (um dos dois numeros esta' errado) */
   documentos_sem_nota?: { documento_id: number; nome: string; numero?: string | null; outra_empresa?: boolean }[];
@@ -755,6 +755,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
             {aValidar.some(x => x.grupo === 3 && !semSaida(x.diferencas)) && (
               <Aviso tom="ruim" titulo="Valor, tomador ou município diferente do espelho">
                 {medicao.estado === "nota_emitida" ? NAO_SEGUE_NOTA_EMITIDA : NAO_SEGUE}
+                {aValidar.some(x => x.grupo === 3 && x.digitada) && " Se o valor foi digitado errado, solte o PDF de novo e informe os dados."}
               </Aviso>
             )}
             {aValidar.filter(x => x.grupo === 3).map(x => {

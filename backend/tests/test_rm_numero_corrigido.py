@@ -814,6 +814,43 @@ def test_valor_digitado_errado_o_aviso_diz_quem_o_disse_e_digitar_de_novo_acerta
     assert medicoes.detalhe(conn, mid)["estado"] == "recebida" and _dinheiro(conn, mid) == (VALOR, VALOR, 0)
 
 
+@pytest.mark.parametrize("no_rm", [False, True], ids=["fora-do-rm", "no-rm"])
+def test_valor_digitado_errado_trava_e_se_acerta_soltando_o_pdf_de_novo(conn, tmp_path, espelho_consorcio, _texto, no_rm):  # noqa: F811
+    """A nota esta' certa, e o valor foi digitado com um zero a mais: a tela mandava reemitir a nota, e soltar o PDF de novo so'
+    dizia que ele ja' estava anexado. A nota que o sistema leu continua sem essa saida: o que ela diz nao foi digitado."""
+    mid = espelho_consorcio
+    s = _saidas_da_empresa(conn, mid)[0]
+    _digitar(conn, _soltar_escaneada(conn, mid, _texto, 3106), 3106, s["valor"] * 10)
+    if no_rm:
+        _rodada(conn, tmp_path, _duas(conn, mid, 3106), [])
+    (x,) = notas.a_validar(conn, mid)
+    assert x["grupo"] == 3 and x["digitada"]
+    fim = "se é ele que está desatualizado. Se o valor foi digitado errado, solte o PDF de novo no passo Notas e informe os dados"
+    assert notas.motivo_da_trava(x, "espelho_enviado").endswith(fim)
+    assert "digitado errado" not in notas.motivo_da_trava({**x, "digitada": False}, "espelho_enviado")
+    r = _soltar_escaneada(conn, mid, _texto, 3106)
+    assert r["digitar_de_novo"]
+    _digitar(conn, r, 3106, s["valor"])
+    assert notas.a_validar(conn, mid) == [] and [n["valor_centavos"] for n in sincronizacao_rm.notas_da_medicao(conn, mid)] == [s["valor"]]
+    assert not _soltar_escaneada(conn, mid, _texto, 3106)["digitar_de_novo"]
+
+
+def test_numeros_trocados_entre_os_dois_pdfs_digitados_se_acertam_quando_o_rm_chega(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
+    """Cada PDF levou o numero do outro, com os valores certos: nada denuncia ate' o RM trazer as duas, e a tabela dizer "divergente
+    do RM". Dai' em diante, soltar cada um de novo pede os dados dele."""
+    mid = espelho_consorcio
+    s = dict(zip((3106, 3107), _saidas_da_empresa(conn, mid)))
+    for pdf, numero in ((3106, 3107), (3107, 3106)):
+        _digitar(conn, _soltar_escaneada(conn, mid, _texto, pdf), numero, s[pdf]["valor"])
+    _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
+    assert {n["confirmacao"] for n in sincronizacao_rm.notas_da_medicao(conn, mid)} == {"divergente"}
+    for pdf in (3106, 3107):
+        _digitar(conn, _soltar_escaneada(conn, mid, _texto, pdf), pdf, s[pdf]["valor"])
+    assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
+    assert {d["nome"]: d["numero_nf"] for d in protocolo._docs_nota(conn, [mid])} == {"imagem 3106.pdf": "3106", "imagem 3107.pdf": "3107"}
+    assert notas.a_validar(conn, mid) == [] and notas.documentos_sem_nota(conn, mid) == [] and _avisos(conn, mid) == []
+
+
 def test_no_par_o_arquivo_solto_de_novo_volta_para_a_metade_que_o_tem(conn, tmp_path, par_integra, _texto):  # noqa: F811
     """A area de envio do par fica no reajuste. A nota da medicao entrou no RM com o numero da do reajuste; desligada de la'
     pelo dono, o PDF dela, solto na area do par e digitado, entra na medicao, e nao no reajuste."""

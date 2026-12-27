@@ -96,8 +96,10 @@ mesmo valor e um lançamento ativo só, que não está em outra medição nem co
 - O PDF que a pessoa anexa de novo na medição entra no lançamento de hoje, e as duas linhas se juntam na hora, mesmo
   com o valor diferente do RM ou com a nota lançada em dobro (o outro lançamento fica em "NFs sem medição"): foi a
   pessoa que o pôs ali.
-- O PDF que o sistema não lê, solto de novo, abre outra vez o formulário de número, data e valor, e a nota digitada se
-  junta na hora como a lida. No par medição e reajuste, o arquivo volta para a metade que já o tem.
+- O PDF que o sistema não lê, solto de novo quando há o que acertar, abre outra vez o formulário de número, data e valor,
+  e a nota digitada se junta na hora como a lida. Há o que acertar quando o aviso pede o PDF, quando o que se digitou
+  diverge do espelho ou do RM e quando outro PDF da medição espera os dados. No par medição e reajuste, o arquivo volta
+  para a metade que já o tem.
 - O número digitado pode ser o de outra nota da medição. Com outro valor, a tela recusa e diz qual PDF tem aquele número.
   Se o valor digitado é o do RM, o errado é o outro: ele perde o número, sai do envio e volta a pedir os dados. Sem o RM
   não há como saber, e a pessoa solta de novo o que está errado. Com o mesmo valor é segunda via, e o PDF que ficou sem
