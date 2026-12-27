@@ -340,6 +340,26 @@ def test_carta_da_revisao_traz_o_periodo_da_versao_nova(api, enviada):
     assert "carta_periodo" not in [p["codigo"] for p in pv["pendencias"]]
 
 
+@pytest.mark.parametrize("entre", [" até ", " à ", "  a  ", " a\n", " – ", " até o dia "])
+def test_periodo_da_versao_anterior_escrito_de_outro_jeito_tambem_se_troca_e_avisa(api, entre):
+    """So' o periodo escrito como o sistema escreve era trocado e apontado; com "ate'" no meio, a carta da revisao saia com as
+    datas de antes, calada."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    corpo = _estado(cl, mid)["cartas"][0]["corpo"].replace("01/07/2026 a 31/07/2026", f"01/07/2026{entre}31/07/2026")
+    assert _montar(cl, mid, corpo=corpo).status_code == 200
+    _revisar_periodo(cl, mid)
+    assert _estado(cl, mid)["cartas"][0]["corpo"] == corpo.replace(f"01/07/2026{entre}31/07/2026", f"16/06/2026{entre}15/07/2026") != corpo
+    # em todo lugar do texto, cada um com a sua ligacao
+    dobro = f"{corpo}\n\nMedido de 01/07/2026 a 31/07/2026."
+    assert _montar(cl, mid, corpo=dobro).status_code == 200
+    novo = _estado(cl, mid)["cartas"][0]["corpo"]
+    assert "31/07/2026" not in novo and novo.endswith("Medido de 16/06/2026 a 15/07/2026.")
+    assert _montar(cl, mid, corpo=corpo).status_code == 200         # a pessoa pos o velho de volta: ao menos avisa
+    (aviso,) = [p["mensagem"] for p in _previa(cl, mid).json()["pendencias"] if p["codigo"] == "carta_periodo"]
+    assert aviso.startswith(f"Carta da medição diz {' '.join(f'01/07/2026{entre}31/07/2026'.split())}, e a planilha é de 16/06/2026 a 15/07/2026")
+
+
 def test_carta_sugerida_depois_do_envio_por_fora_traz_o_periodo_da_revisao(api):
     """Sem carta montada antes: a que o sistema escreve segue a versao vigente, nao a medicao, que congelou no envio."""
     cl, aplicar = api

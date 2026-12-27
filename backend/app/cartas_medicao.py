@@ -27,6 +27,7 @@ o assinado, a carta pronta do contrato sem texto e as cartas que vao no e-mail (
 """
 import datetime
 import json
+import re
 import string
 
 from app import ac_da_carta, arquivos, assinatura, auditoria, carta, conferencia_cartas, db, medicao_planilhas, medicoes, oficios, tempo
@@ -222,19 +223,28 @@ def _periodos(conn, m: dict) -> list[str]:
                               if x.get("periodo_inicio") and x.get("periodo_fim") else "" for x in linhas))
 
 
-def _periodo_de_antes(texto: str, periodos: list[str]) -> str | None:
+_PERIODO = "{}([^0-9]{{1,20}}){}"
+
+
+def _cita_periodo(texto: str, periodo: str) -> re.Match | None:
+    """As duas datas do periodo no texto, com qualquer ligacao entre elas ("a", "até", "à", outro espaco): o grupo 1."""
+    return re.search(_PERIODO.format(*periodo.split(" a ")), texto)
+
+
+def _periodo_de_antes(texto: str, periodos: list[str]) -> re.Match | None:
     """O periodo de uma versao anterior que o texto cita sem citar o da vigente; None se nao ha'."""
-    if not periodos[0] or periodos[0] in texto:
+    if not periodos[0] or _cita_periodo(texto, periodos[0]):
         return None
-    return next((x for x in periodos[1:] if x and x in texto), None)
+    return next((m for x in periodos[1:] if x and (m := _cita_periodo(texto, x))), None)
 
 
 def _com_o_periodo_da_versao(texto: dict, periodos: list[str]) -> dict:
     """O texto conferido da carta anterior, com o periodo da versao vigente no lugar do de antes."""
     out = dict(texto)
     for k in TETO_TEXTO:
-        while (velho := _periodo_de_antes(out[k], periodos)):
-            out[k] = out[k].replace(velho, periodos[0])
+        if velho := _periodo_de_antes(out[k], periodos):        # em todo lugar do texto, com a ligacao de cada um
+            out[k] = re.sub(_PERIODO.format(velho[0][:10], velho[0][-10:]),
+                            lambda m: m[1].join(periodos[0].split(" a ")), out[k])
     return out
 
 
@@ -950,8 +960,8 @@ def do_envio(conn, m: dict, v: dict) -> dict:
         if desat:
             pend.append({"codigo": "carta_desatualizada", "mensagem": DESATUALIZADA.format(rotulo=rotulo)})
         elif velho := next((x for k in TETO_TEXTO if (x := _periodo_de_antes(texto[k], periodos))), None):
-            pend.append({"codigo": "carta_periodo", "mensagem": OUTRO_PERIODO.format(rotulo=rotulo, velho=velho,
-                                                                                      agora=periodos[0])})
+            pend.append({"codigo": "carta_periodo", "mensagem": OUTRO_PERIODO.format(
+                rotulo=rotulo, velho=" ".join(velho[0].split()), agora=periodos[0])})
         hoje = tempo.hoje_local()
         if ac_mudou := (_ac_mudou(conn, m, c, v, a, _ac_do_cadastro(conn, c, cadastro, hoje))
                         or _ac_de_antes(conn, m, c, v, cadastro, papel, texto["ac"], hoje)):
