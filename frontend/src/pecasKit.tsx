@@ -31,7 +31,8 @@ export type LarguraJanela = "estreita" | "media" | "larga" | "tela-cheia";
 export const EVENTO_JANELA = "k-janela-mudou";
 
 /** A janela do kit (.k-janela) numa <dialog> aberta com showModal(): o navegador prende o foco e o Esc pede para fechar
- *  (o `aoFechar` decide). `presa` (.k-janela--presa): sem X e sem Esc, so' o botao do pe' tira. O foco vai para o
+ *  (o `aoFechar` decide). `presa` (.k-janela--presa): sem X e sem Esc, so' o botao do pe' tira; e' como fica a janela que
+ *  esta' gravando, para o X nao parecer que fecha. O foco vai para o
  *  `focoInicial` (ou a propria janela, com "janela": a lista longa que a pessoa le antes de agir), para o elemento com
  *  `data-foco-inicial` ou para o primeiro controle, e volta para quem abriu ao fechar.
  *  Nao fecha no clique fora (isso e' da gaveta). Vai por portal para a casca (.k-casca), fora da ilha .ta-legado, cujas
@@ -94,9 +95,12 @@ export function Janela({
       aria-describedby={texto ? `${id}-d` : undefined} tabIndex={-1}
       onCancel={ev => { ev.preventDefault(); if (!presa) aoFechar(); }}
       onClose={() => {
-        // fechada por fora (o segundo Esc do Chrome passa por cima do cancel): presa reabre; a outra avisa quem manda
         if (fechandoPorNos.current) { fechandoPorNos.current = false; return; }
-        if (presa && ref.current) { ref.current.showModal(); document.dispatchEvent(new Event(EVENTO_JANELA)); } else aoFechar();
+        // fechada por fora (insistir no Esc do Chrome passa por cima do cancel): a presa volta, e a outra avisa quem manda. Se
+        // a tela nao aceitou fechar (esta' gravando), volta tambem: sumiria com o estado ainda aberto, levando a recusa que
+        // ia chegar, e o botao que a abre nao faria mais nada
+        const voltar = () => { if (ref.current && !ref.current.open) { ref.current.showModal(); document.dispatchEvent(new Event(EVENTO_JANELA)); } };
+        if (presa) voltar(); else { aoFechar(); setTimeout(voltar); }
       }}>
       <div className="k-janela__cabeca">
         {simbolo && <span className="k-janela__simbolo"><IconeKit nome={simbolo} /></span>}
@@ -780,7 +784,7 @@ export function Parada({ dias, apoio, tom, apoioRuim, semData, nada }: {
 
 // as pecas de formulario e de filtro moram em pecasKitCampos.tsx; a tela importa tudo daqui
 export {
-  Campo, Dica, Escolha, Filtros, Marcar, Procura, Segmentos, Seletor, Soltar, VeuSoltar,
+  Campo, Dica, Escolha, Filtros, Marcar, Procura, Segmentos, Seletor, Soltar, Trava, VeuSoltar,
   type GrupoFiltro, type OpcaoEscolha, type OpcaoSeletor, type PosicaoDica, type Segmento,
 } from "./pecasKitCampos";
 

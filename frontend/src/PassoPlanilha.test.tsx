@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { demorar, sairDaVista } from "./arquivosTeste";
 import type { Medicao } from "./Medicoes";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { PassoPlanilha, type PropsPassoPlanilha } from "./PassoPlanilha";
@@ -166,6 +167,7 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(within(form).queryByRole("alert")).toBeNull();
     envio.andar(40);
     expect(registrar.textContent).toBe("Enviando… 40%");
+    await demorar();
     expect(within(form).getByRole("progressbar", { name: "Envio dos arquivos" }).textContent).toMatch(/^Enviando 1 arquivo, 100\sKB: 40%$/);
   });
 
@@ -388,6 +390,7 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(registrar.textContent).toBe("Registrando…");
     envio.andar(40);
     expect(registrar.textContent).toBe("Enviando… 40%");
+    await demorar();
     expect(within(form).getByRole("progressbar", { name: "Envio dos arquivos" }).textContent).toMatch(/^Enviando 2 arquivos, 100\sKB: 40%$/);
     fireEvent.click(registrar);
     expect(apiForm).toHaveBeenCalledTimes(1);
@@ -482,6 +485,7 @@ describe("Passo Planilha e carta: a vez", () => {
     fireEvent.click(within(bloco).getByRole("button", { name: "Anexar Laudo dos ensaios" }));
     fireEvent.change(bloco.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF"], "laudo.pdf", { type: "application/pdf" })] } });
     const ficha = () => bloco.querySelector<HTMLElement>(".k-anexo-arquivo")!;
+    await demorar();
     expect(ficha().textContent).toBe("laudo.pdfEnviando…");
     expect(trazidos).toEqual([ficha()]);       // nasce no fim da lista, que pode ser comprida
     envio.andar(40);
@@ -495,6 +499,7 @@ describe("Passo Planilha e carta: a vez", () => {
     await envio.fim({ id: 9 });
     expect(apiForm.mock.calls.map(c => [(c[1] as FormData).get("tipo"), ((c[1] as FormData).get("arquivo") as File).name])).toEqual([["laudo", "laudo.pdf"], ["laudo", "laudo.pdf"]]);
     expect(await screen.findByText("Documento anexado.")).toBeTruthy();
+    await sairDaVista();
     expect(ficha()).toBeNull();
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
@@ -690,6 +695,7 @@ describe("Passo Planilha e carta: feito", () => {
     fireEvent.click(registrar);
     envio.andar(70);
     expect(registrar.textContent).toBe("Enviando… 70%");
+    await demorar();
     expect(within(form).getByRole("progressbar", { name: "Envio dos arquivos" })).toBeTruthy();
     await envio.fim(new ApiErro(422, "A planilha não abre"));
     expect(within(form).getByRole("alert").textContent).toBe("A planilha não abre");
@@ -1039,6 +1045,7 @@ describe("Passo Planilha e carta: não feito pelo sistema", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Anexar planilha" }));
     fireEvent.change(screen.getByLabelText("Escolher o arquivo do anexo"), { target: { files: [new File(["PK"], "planilha.xlsx")] } });
     envio.andar(30);
+    await demorar();
     expect(screen.getByRole("progressbar", { name: "Envio de planilha.xlsx" })).toBeTruthy();
     expect(screen.getByText(/^Enviando… 30% de 100\sKB$/)).toBeTruthy();
     await envio.fim(new ApiErro(0, "Sem conexão com o servidor."));

@@ -11,6 +11,23 @@ import { useMarcaDeslizante } from "./movimentoQueOrienta";
 
 const cx = (...partes: (string | false | null | undefined)[]) => partes.filter(Boolean).join(" ");
 
+// --------------------------------------------------------------------------------------------------------------- trava
+
+/** Os campos do formulario enquanto ele grava (.k-form__trava): todos desligados de uma vez. O navegador tira o foco do campo que
+ *  se desliga; ao destravar com o formulario ainda na tela (a recusa), ele volta a quem o tinha, para a pessoa corrigir de onde
+ *  apertou Enter, a nao ser que ja' esteja em outro lugar. */
+export function Trava({ fechada, children }: { fechada: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLFieldSetElement>(null);
+  const tinhaFoco = useRef<Element | null>(null);
+  // antes da pintura: e' nela que o navegador tira o foco do campo desligado
+  useLayoutEffect(() => {
+    const agora = document.activeElement;
+    if (fechada) tinhaFoco.current = ref.current?.contains(agora) ? agora : null;
+    else if (tinhaFoco.current instanceof HTMLElement && (!agora || agora === document.body)) tinhaFoco.current.focus();
+  }, [fechada]);
+  return <fieldset ref={ref} className="k-form__trava" disabled={fechada}>{children}</fieldset>;
+}
+
 // --------------------------------------------------------------------------------------------------------------- campo
 
 type PropsDoControle = {
@@ -284,16 +301,17 @@ export type PosicaoDica = "baixo" | "direita" | "esquerda";
 
 /** A dica do kit (.k-dica): o texto curto que completa o gatilho, com o mouse ou o foco; Esc esconde ate' o mouse sair
  *  ou o foco ir embora. O gatilho (o filho) ganha .k-dica__gatilho e aria-describedby; o texto e' role="tooltip". Sem
- *  botao nem link dentro do texto (isso e' balao). */
+ *  botao nem link dentro do texto (isso e' balao). Sem `texto`, so' o gatilho, no mesmo lugar: a dica que vai e vem nao monta de
+ *  novo o botao. */
 export function Dica({ texto, posicao, alinhar, className, children }: {
-  texto: ReactNode; posicao?: PosicaoDica; alinhar?: "inicio" | "fim"; className?: string;
+  texto?: ReactNode; posicao?: PosicaoDica; alinhar?: "inicio" | "fim"; className?: string;
   children: ReactElement<{ className?: string; "aria-describedby"?: string }>;
 }) {
   const id = useId();
   const [escondida, setEscondida] = useState(false);
   const gatilho = cloneElement(children, {
     className: cx(children.props.className, "k-dica__gatilho"),
-    "aria-describedby": cx(children.props["aria-describedby"], `${id}-dica`),
+    "aria-describedby": cx(children.props["aria-describedby"], !!texto && `${id}-dica`) || undefined,
   });
   return (
     <span className={cx("k-dica", posicao && `k-dica--${posicao}`, alinhar && `k-dica--${alinhar}`, className)}
@@ -303,7 +321,7 @@ export function Dica({ texto, posicao, alinhar, className, children }: {
       onMouseLeave={() => setEscondida(false)}
       onBlur={ev => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setEscondida(false); }}>
       {gatilho}
-      <span className="k-dica__texto" role="tooltip" id={`${id}-dica`}>{texto}</span>
+      {texto && <span className="k-dica__texto" role="tooltip" id={`${id}-dica`}>{texto}</span>}
     </span>
   );
 }

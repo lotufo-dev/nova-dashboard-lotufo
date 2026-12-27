@@ -304,7 +304,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // que falta nos outros. Devolve se a GRAVACAO foi aceita. A confirmacao vai na mensagem flutuante; a recusa, perto de
   // onde se agiu (na janela aberta, ou no alto).
   const recarregar = () => {
-    void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
+    setAtos(n => n + 1);
+    return Promise.all([carregar().catch(() => {}), protocolos.carregar(), envios.carregar()]);
   };
   const agir: Agir = async (fn, mensagemFeito, opcoes) => {
     setErro(""); setNaoRecarregou(false); setSalvando(true);
@@ -569,7 +570,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     }
     if (n === 5 && sit(5) === "feito") {
       return <EnvioFeito m={m} grupo={grupo} junta={!!par?.junta} contratoId={contratoId} protocolos={protocolos.dados?.protocolos ?? null}
-        podeEditar={podeEditar} comSiga={comSiga} atual={atual !== 0 ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar} />;
+        erroProtocolos={protocolos.erro} aoLerProtocolos={protocolos.carregar} podeEditar={podeEditar} comSiga={comSiga} atual={atual !== 0 ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar} />;
     }
     if (n === 6) {
       // #1090 (item 5): enquanto uma metade ainda espera o envio da nota, o Pagamento e' so' o da que ja' saiu
@@ -885,7 +886,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         {envioAberto ? (
           <EnvioNotaTa envios={envios.envios} erro={envios.erro} medicaoId={m.id} outras={envios.outros} podeEditar={podeEditar}
             versaoDocs={versaoNotas + versaoFrc} recarregarEnvios={envios.carregar} aoAnexarItem={() => setVersaoFrc(v => v + 1)}
-            aoMudar={aviso => { setErro(""); if (aviso) mostrar(typeof aviso === "string" ? { titulo: aviso } : aviso); recarregar(); }}
+            aoMudar={aviso => { setErro(""); if (aviso) mostrar(typeof aviso === "string" ? { titulo: aviso } : aviso); return recarregar(); }}
             pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => setVendo(4)} comSiga={comSiga}>
             {(email, anexos) => grade(email, anexos ?? resumo)}
           </EnvioNotaTa>

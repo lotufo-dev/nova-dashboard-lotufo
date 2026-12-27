@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import MinhaConta from "./MinhaConta";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { demorar } from "./arquivosTeste";
 import { situacaoDoAvatar } from "./contaMicrosoft";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
@@ -232,6 +233,7 @@ describe("Minha conta: assinatura e e-mail de teste", () => {
     await screen.findByText("Conectada");
     fireEvent.change(container.querySelector<HTMLInputElement>("#assinatura input[type=file]")!, { target: { files: [new File(["png"], "nova.png", { type: "image/png" })] } });
     act(() => { andar({ enviados: 1, total: 4 }); });
+    await demorar();
     expect(texto(container.querySelector(".k-anexo-arquivo")!)).toMatch(/^nova\.pngEnviando… 25%/);
     expect(screen.getByRole("img", { name: /Prévia da assinatura/ })).toBeTruthy();
     expect((screen.getByRole("button", { name: "Alterar a imagem" }) as HTMLButtonElement).disabled).toBe(true);
@@ -252,12 +254,13 @@ describe("Minha conta: remover a assinatura com Desfazer", () => {
   const BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
   const DESFEITA = "/api/correio/assinatura";
   /** O servidor da assinatura: guarda se ela existe; a leitura da imagem é a que o teste der. */
-  function servidor(imagem: () => Response | Promise<Response> = () => new Response(BYTES, { headers: { "Content-Type": "image/png" } })) {
-    const s = { existe: true, enviadas: [] as File[] };
+  function servidor(imagem?: () => Response | Promise<Response>) {
+    const s = { existe: true, bytes: BYTES, enviadas: [] as File[] };
     responder({ "/api/correio/status": () => conectada({ assinatura: s.existe }), "/api/correio/conferir": () => conferida("ok", "maria@exemplo.com.br", { assinatura: s.existe }),
       [DESFEITA]: () => { s.existe = false; return conectada({ assinatura: false }); } });
     apiForm.mockImplementation(async (_c: string, fd: FormData) => { s.enviadas.push(fd.get("arquivo") as File); s.existe = true; return conectada(); });
-    vi.stubGlobal("fetch", vi.fn(async () => imagem()));
+    vi.stubGlobal("fetch", vi.fn(async () => (imagem ? imagem() : !s.existe ? new Response("", { status: 404 })
+      : new Response(s.bytes, { headers: { "Content-Type": "image/png" } }))));
     return s;
   }
   const removidas = () => api.mock.calls.filter(c => c[0] === DESFEITA && c[1]?.method === "DELETE").length;
@@ -295,15 +298,15 @@ describe("Minha conta: remover a assinatura com Desfazer", () => {
       expect(screen.getByRole("button", { name: "Remover" })).toBeTruthy();
     });
 
-  it("com outra imagem já salva (noutra aba, ou por um Desfazer cuja resposta se perdeu), nada se troca, e a página a mostra", async () => {
+  it("com outra imagem já salva, noutra aba, nada se troca, e a página a mostra", async () => {
     const s = servidor();
     await abrir();
     remover();
     await screen.findByText("Assinatura removida.");
-    s.existe = true;                                            // salva noutra aba
+    Object.assign(s, { existe: true, bytes: new Uint8Array([137, 80, 78, 71, 9]) });      // salva noutra aba
     desfazer();
     const recusa = await screen.findByRole("alert");
-    expect(texto(recusa)).toContain("Não foi possível desfazerJá há uma assinatura salva.");
+    expect(texto(recusa)).toContain("Não foi possível trazer a assinatura de voltaJá há uma assinatura salva.");
     expect(within(recusa).queryByRole("button", { name: "Tentar novamente" })).toBeNull();
     expect(s.enviadas).toEqual([]);
     expect(within(linha("Assinatura")).getByText("Cadastrada")).toBeTruthy();
@@ -314,13 +317,90 @@ describe("Minha conta: remover a assinatura com Desfazer", () => {
     await abrir();
     remover();
     await screen.findByText("Assinatura removida.");
-    apiForm.mockRejectedValueOnce(new ApiErro(0, "Sem conexão com o servidor."));
+    apiForm.mockRejectedValueOnce(new ApiErro(500, "Não foi possível gravar a assinatura agora"));
     desfazer();
     const recusa = await screen.findByRole("alert");
-    expect(texto(recusa)).toContain("Não foi possível desfazerSem conexão com o servidor.");
+    expect(texto(recusa)).toContain("Não foi possível trazer a assinatura de voltaNão foi possível gravar a assinatura agora.");
     fireEvent.click(within(recusa).getByRole("button", { name: "Tentar novamente" }));
+    expect(screen.getByText("Trazendo de volta…")).toBeTruthy();
     expect(await screen.findByText("Assinatura de volta.")).toBeTruthy();
     expect(s.enviadas.map(f => f.size)).toEqual([BYTES.length]);
+  });
+
+  // o servidor devolvia a imagem, a resposta se perdia, e a mensagem dizia que nao deu; tentar de novo era recusado
+  it("o Desfazer cuja resposta se perdeu, com a imagem já de volta: diz que voltou, e a página mostra", async () => {
+    const s = servidor();
+    await abrir();
+    remover();
+    await screen.findByText("Assinatura removida.");
+    apiForm.mockImplementationOnce(async () => { s.existe = true; throw new ApiErro(0, "Sem conexão com o servidor."); });
+    desfazer();
+    expect(await screen.findByText("Assinatura de volta.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(within(linha("Assinatura")).getByText("Cadastrada")).toBeTruthy());
+  });
+
+  describe("a remoção cuja resposta se perde", () => {
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+    /** O DELETE cai; `saiu`: o servidor chegou a remover; `fora`: nem a releitura responde. */
+    async function removerSemResposta({ saiu = false, fora = false }) {
+      const s = servidor();
+      let caiu = false;
+      responder({ "/api/correio/conferir": () => conferida("ok", "maria@exemplo.com.br"),
+        "/api/correio/status": () => { if (caiu && fora) throw QUEDA; return conectada({ assinatura: s.existe }); },
+        [DESFEITA]: () => { caiu = true; if (saiu) s.existe = false; throw QUEDA; } });
+      await abrir();
+      remover();
+      return s;
+    }
+
+    it("a imagem saiu: a página diz isso, com o Desfazer, em vez de dizer que ela ficou", async () => {
+      await removerSemResposta({ saiu: true });
+      expect(await screen.findByText("Assinatura removida.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Desfazer" })).toBeTruthy();
+      expect(within(linha("Assinatura")).getByText("Sem assinatura")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("a imagem ficou: a página confere e diz que ela foi mantida", async () => {
+      await removerSemResposta({});
+      expect(texto(await screen.findByRole("alert"))).toBe("Sem conexão com o servidor. A imagem anterior foi mantida.");
+    });
+
+    it("nem a conta se lê: a página não diz que a imagem ficou", async () => {
+      await removerSemResposta({ saiu: true, fora: true });
+      expect(texto(await screen.findByRole("alert"))).toBe("Sem conexão com o servidor. Não foi possível confirmar se a assinatura saiu.");
+    });
+
+    it.each([["recusou", new ApiErro(503, "Não foi possível tirar a assinatura agora"), "Não foi possível remover a assinatura", "Não foi possível tirar a assinatura agora."],
+      ["não respondeu", QUEDA, "Confira se a assinatura saiu", "A resposta do servidor não chegou."]])("quem saiu da página lê na mensagem quando o servidor %s", async (_caso, erro, titulo, motivo) => {
+      servidor();
+      let recusar!: (e: unknown) => void, fora = false;
+      responder({ "/api/correio/conferir": () => conferida("ok", "maria@exemplo.com.br"),
+        "/api/correio/status": () => { if (fora) throw QUEDA; return conectada(); }, [DESFEITA]: () => new Promise((_ok, r) => { recusar = r; }) });
+      const { rerender } = await abrir();
+      remover();
+      await waitFor(() => expect(removidas()).toBe(1));
+      rerender(pagina(false));
+      fora = true;
+      await act(async () => recusar(erro));
+      const alerta = await screen.findByRole("alert");
+      expect([".k-toast__titulo", ".k-toast__texto"].map(c => alerta.querySelector(c)!.textContent)).toEqual([titulo, motivo]);
+    });
+  });
+
+  it("a imagem nova que entrou e ficou sem resposta vale como salva", async () => {
+    const s = servidor();
+    s.existe = false;
+    const { container } = await abrir();
+    apiForm.mockImplementation(async (_c: string, _fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => {
+      aoProgresso({ enviados: 9, total: 9 });
+      s.existe = true;
+      throw new ApiErro(0, "Sem conexão com o servidor.");
+    });
+    fireEvent.change(container.querySelector<HTMLInputElement>("#assinatura input[type=file]")!, { target: { files: [new File([BYTES], "a.png", { type: "image/png" })] } });
+    expect(await screen.findByText("Assinatura salva.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("quem saiu da página e voltou vê a assinatura de volta", async () => {

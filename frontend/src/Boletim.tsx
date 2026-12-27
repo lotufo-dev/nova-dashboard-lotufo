@@ -356,7 +356,7 @@ function CamposBoletim({ f }: { f: FormBoletim }) {
           : `${brl(f.aprovado - f.pedido)}${f.menos !== null && f.pedido ? ` (−${percentual(f.menos, f.pedido)})` : ""}`}
         negativa={f.menos !== null} />
       {f.menos !== null && f.pedido !== null && <PerguntaDiferenca f={f} menos={f.menos} pedido={f.pedido} />}
-      {f.envio.enviando && <BarraDoEnvio progresso={f.envio.progresso} arquivos={f.envio.arquivos.length} />}
+      <BarraDoEnvio envio={f.envio} />
       {f.erro && (
         <Recusa>{f.gravado ? <><strong>O boletim foi registrado, mas a diferença não foi aceita.</strong> {comPontoFinal(f.erro)} Tente aceitar de novo.</>
           : f.erro === SEM_RESPOSTA_DO_ENVIO ? f.erro      // o boletim pode ter entrado: nao se diz que nao registrou

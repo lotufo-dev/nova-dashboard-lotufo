@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { PODE_SAIR } from "./AndamentoEnvio";
-import { api, ApiErro, baixarArquivo, mensagemDeErro } from "./api";
-import { Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
+import { api, ApiErro, baixarArquivo, mensagemDeErro, semResposta } from "./api";
+import { Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, podeTerEntrado, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
-import { emailEnviado, envioNaoConfirmado, motivoDoEnvio, semResposta } from "./emailAoOrgao";
+import { emailEnviado, envioNaoConfirmado, motivoDoEnvio } from "./emailAoOrgao";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { brl, digitosParaBrl, fmtQuantidade, fmtTamanho } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
@@ -506,7 +506,7 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
       )}
       {motivo && <Nota>{motivo}</Nota>}
       <FalhaAoBaixar controle={zip} />
-      {ocupado && eml && <BarraDoEnvio progresso={envio.progresso} arquivos={1} />}
+      <BarraDoEnvio envio={envio} />
       {envio.erro && <Recusa>{envio.erro}</Recusa>}
     </CaixaForm>
   );
@@ -624,7 +624,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
         </CampoRotulo>
       </Grade>
       {avisos.length > 0 && <div className="k-pilha k-pilha--2" role="status">{avisos.map(a => <Aviso key={a} tom="alerta" linha>{a}</Aviso>)}</div>}
-      {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
+      <BarraDoEnvio envio={envio} />
       {envio.erro && <Recusa>{envio.erro}</Recusa>}
     </CaixaForm>
   );
@@ -688,7 +688,7 @@ function FormReajusteAtrasado({ m, aoFechar, aoRegistrar }: {
                 aoEscolher={a => setPlanilha(a[0] ?? null)} />}
         </CampoRotulo>
       </Grade>
-      {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
+      <BarraDoEnvio envio={envio} />
       {envio.erro && <Recusa>{envio.erro}</Recusa>}
     </CaixaForm>
   );
@@ -733,7 +733,7 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
   const tipoAlvo = useRef("");
   const tipoDaFicha = useRef("");            // o documento do arquivo da ficha: "Tentar novamente" o manda para o mesmo
   const envio = useEnvioDeArquivo();
-  useNaVista(envio.enviando || envio.erro, () => entrada.current?.nextElementSibling);       // a ficha, logo depois do campo de arquivo
+  useNaVista(!!envio.aVista || envio.erro, () => entrada.current?.nextElementSibling);       // a ficha, logo depois do campo de arquivo
   const [ocupado, setOcupado] = useState(false);
   const [recusa, setRecusa] = useState("");
   const s = d.envio_planilha;
@@ -763,7 +763,7 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
     fd.append("arquivo", arquivo);
     setRecusa("");
     try { await envio.enviar(`/api/medicoes/${d.id}/envio-planilha/pecas`, fd); } catch (e) {       // o motivo esta' na ficha
-      if (mensagemDeErro(e) === SEM_RESPOSTA_DO_ENVIO) aoMudar();       // a lista relida diz se ele entrou
+      if (podeTerEntrado(e)) aoMudar();       // a lista relida diz se ele entrou
       return;
     }
     mostrar({ titulo: "Documento anexado." });
@@ -1257,7 +1257,7 @@ function PlanilhaNaoFeita({ d, podeEditar, atual, aoIrAtual, aoMudar }: {
     const fd = new FormData();
     fd.append("tipo", tipo); fd.append("arquivo", arquivo);
     try { await envio.enviar(`/api/medicoes/${d.id}/anexos-fora`, fd); } catch (e) {       // o motivo esta' na ficha
-      if (mensagemDeErro(e) === SEM_RESPOSTA_DO_ENVIO) aoMudar();       // a lista relida diz se ele entrou
+      if (podeTerEntrado(e)) aoMudar();       // a lista relida diz se ele entrou
       return;
     }
     mostrar({ titulo: `${ROTULO_ANEXO_FORA[tipo]} anexada.` });

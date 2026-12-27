@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { PODE_SAIR } from "./AndamentoEnvio";
-import { api, ApiErro, mensagemDeErro } from "./api";
+import { api, ApiErro, mensagemDeErro, semResposta } from "./api";
 import { FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import { useAgirLocal } from "./Boletim";
-import { emailEnviado, envioNaoConfirmado, motivoDoEnvio, semResposta } from "./emailAoOrgao";
+import { emailEnviado, envioNaoConfirmado, motivoDoEnvio } from "./emailAoOrgao";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { fmtTamanho } from "./formato";
 import { envioReservado } from "./LiberarEnvio";

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Medicao } from "./Medicoes";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { demorar } from "./arquivosTeste";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import PassoAnalise from "./PassoAnalise";
 import type { DetalhePlanilha } from "./PlanilhaCarta";
@@ -150,6 +151,7 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     expect(registrar.textContent).toBe("Registrando…");
     act(() => andar({ enviados: 6 * 1024, total: 10 * 1024 }));
     expect(registrar.textContent).toBe("Enviando… 60%");
+    await demorar();
     expect(within(revisao).getByRole("progressbar", { name: "Envio dos arquivos" }).textContent).toMatch(/^Enviando 2 arquivos, 10\sKB: 60%$/);
     act(() => andar({ enviados: 10 * 1024, total: 10 * 1024 }));
     expect(registrar.textContent).toBe("Conferindo…");
@@ -510,6 +512,7 @@ describe("Classificar a resposta com um clique (issue #957, P13)", () => {
     expect(salvar.textContent).toBe("Salvando…");
     act(() => andar({ enviados: 5 * 1024, total: 10 * 1024 }));
     expect(salvar.textContent).toBe("Enviando… 50%");
+    await demorar();
     expect(within(janela).getByRole("progressbar", { name: "Envio dos arquivos" })).toBeTruthy();
     await act(async () => { recusar(new ApiErro(422, "O PDF não abre")); });
     expect(within(janela).getByRole("alert").textContent).toBe("O PDF não abre");

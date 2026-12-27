@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { api, ApiErro, baixarArquivoJson, mensagemDeErro } from "./api";
-import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
+import { Baixar, FalhaAoBaixar, FichaDoEnvio, podeTerEntrado, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
 import { fmtTamanho } from "./formato";
 import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
@@ -142,14 +142,14 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
     setRecusa("");
     let r: unknown;
     try { r = await envio.enviar(a.url, fd); } catch (x) {       // o motivo esta' na ficha
-      if (mensagemDeErro(x) === SEM_RESPOSTA_DO_ENVIO) aoMudar();       // as cartas relidas dizem se ele entrou
+      if (podeTerEntrado(x)) aoMudar();       // as cartas relidas dizem se ele entrou
       return;
     }
     mostrar({ titulo: a.feito });
     aoMudar(estadoNovo(r));
   }
   const parado = ocupado || envio.enviando;
-  useNaVista(envio.enviando || envio.erro, () => entrada.current?.nextElementSibling);       // a ficha, logo depois do campo de arquivo
+  useNaVista(!!envio.aVista || envio.erro, () => entrada.current?.nextElementSibling);       // a ficha, logo depois do campo de arquivo
 
   const tentar = (c: CartaMontada, rotulo: string) => (
     <Botao pequeno disabled={parado} aria-label={`Conferir de novo ${rotulo.toLowerCase()}`}

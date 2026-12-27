@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { api, ApiErro, comPontoFinal } from "./api";
-import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo, type EnvioDeArquivo } from "./arquivosKit";
-import { PODE_SAIR, ProgressoEnvio, useAndamento } from "./AndamentoEnvio";
+import { api, ApiErro, semResposta } from "./api";
+import { AnexarNaHora, Baixar, FalhaAoBaixar, FichaDoEnvio, FilaDoEnvio, podeTerEntrado, useBaixar, useEnvioDeArquivo, useFilaDeEnvio,
+         useSemPiscar, type EnvioDeArquivo } from "./arquivosKit";
+import { PODE_SAIR, ProgressoEnvio, saiuDepoisDaQueda, useAndamento } from "./AndamentoEnvio";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
 import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
+import { emailEnviado, envioNaoConfirmado, motivoDoEnvio } from "./emailAoOrgao";
 import { BotaoEmitir } from "./emitirCertidao";
 import { contagem, faltasDoEnvio, fichasDoEmail, gruposDeAnexos, naEscolhaDoEnvio, nomeDaNota, type AcaoAnexo, type AnexoPrevia,
          type CertidaoOferecida, type Extra, type FichaAnexo, type GrupoAnexos, type LinhaAnexo, type LinkPrevia,
@@ -12,17 +14,18 @@ import { brl } from "./formato";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
-import { prazoDoDesfazer, useMensagem, type Mensagem as Flutuante } from "./mensagemFlutuante";
+import { prazoDoDesfazer, useAvisarQuemSaiu, useDesfazer, useMensagem, type AtoRecusado, type Mensagem as Flutuante } from "./mensagemFlutuante";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import type { EmpresaDoc } from "./matriz";
 import type { Metade } from "./medicao";
-import { Arquivo, Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, MensagemCampo, Nota, Pares, Recusa, Rodape,
+import { Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, MensagemCampo, Nota, Pares, Recusa, Rodape,
          Soltar, Tirar, type Par } from "./medicaoKit";
+import { useNaVista } from "./naVista";
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
 import RegistrarFora from "./RegistrarFora";
-import { fmtDataPura, fmtHora, hojeLocal } from "./tempo";
+import { fmtDataPura, hojeLocal } from "./tempo";
 
 // Envio da nota, o passo 5 da pagina da medicao no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js: pEnvio,
 // emailMontado e anexosEmail; janelas.js: confirmar-envio). O passo abre o e-mail ao orgao ja' montado: o envio comeca
@@ -84,17 +87,36 @@ function assinaturaAnexos(anexos: { nome: string; tamanho: number }[]): string {
   return JSON.stringify(anexos.map(a => [a.nome, a.tamanho] as const).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1])));
 }
 
-/** O pedido saiu e a resposta nao chegou (a rede caiu, o servidor reiniciou): nao se sabe se o servidor fez. */
-const semResposta = (x: unknown) => x instanceof ApiErro && x.status === 0;
 const ESPERE_A_CARTA = "Espere a carta que está subindo.";
-/** O titulo da recusa para quem ja' saiu do passo, por acao. As outras ou nao foram um clique (a abertura do envio), ou
- *  sao de arquivo, e o `useEnvioDeArquivo` ja' avisa. */
-const NAO_DEU: Record<string, string> = {
-  certidoes: "As certidões não foram salvas", remover: "Não foi possível remover o anexo", link: "Não foi possível adicionar o link",
-  juntar: "Não foi possível juntar a nota", oficio: "Não foi possível montar o e-mail", montar: "Não foi possível montar a carta",
-  conferir: "Não foi possível conferir a carta assinada", enviar: "Não foi possível enviar a nota",
+/** O e-mail sendo atualizado por outra acao, para o `useSemPiscar`. */
+const ATUALIZANDO = {};
+/** Depois de um anexo sair, o X do seguinte sobe para o lugar dele: ate' passar isto, o clique e' o que sobrou do primeiro. */
+const MS_SEM_TIRAR = 500;
+
+/** O e-mail aberto no editor: `inicial` e' o texto do servidor com que ele se montou (a `vez`), e `texto` e `anexos` dizem se o que
+ *  o servidor manda agora e' outro. */
+type EmailNaTela = { vez: number; texto: string; anexos: string; inicial: Mensagem };
+/** Sem edicao, o texto novo do servidor toma o lugar. Editado, so' com outros anexos, porque o que se escreveu valia para os de
+ *  antes: a saudacao que muda ao meio-dia nao joga fora o que a pessoa escreveu. Com o mesmo texto fica como esta': montar de novo
+ *  tirava o foco de quem clicou, e a tela pulava. */
+function emailNaTela(det: Det, antes: EmailNaTela | null, mexido: boolean): EmailNaTela {
+  const { para, copia, assunto, corpo, links } = det.previa;
+  const texto = JSON.stringify([para, copia, assunto, corpo]);
+  const anexos = JSON.stringify([det.situacao_protocolo, (det.extras ?? []).map(x => x.id), (links ?? []).map(x => x.id), assinaturaAnexos(det.previa.anexos)]);
+  if (antes && (mexido ? antes.anexos === anexos : antes.texto === texto)) return antes.anexos === anexos ? antes : { ...antes, anexos };
+  return { vez: (antes?.vez ?? 0) + 1, texto, anexos, inicial: { para, copia, cco: [], assunto, corpo } };
+}
+/** O que ler na mensagem quem ja' saiu do passo, por acao: a recusa e, na resposta que se perdeu, o que conferir. As outras ou nao
+ *  foram um clique (a abertura do envio), ou sao de arquivo, e o `useEnvioDeArquivo` ja' avisa; o e-mail tem a frase dele. */
+const ATOS: Record<string, AtoRecusado> = {
+  certidoes: { naoDeu: "As certidões não foram salvas", confira: "Confira as certidões do envio" },
+  remover: { naoDeu: "Não foi possível remover o anexo", confira: "Confira os anexos do e-mail" },
+  link: { naoDeu: "Não foi possível adicionar o link", confira: "Confira se o link entrou no e-mail" },
+  juntar: { naoDeu: "Não foi possível juntar a nota", confira: "Confira se a nota entrou no e-mail" },
+  oficio: { naoDeu: "Não foi possível montar o e-mail", confira: "Confira se o e-mail foi montado" },
+  montar: { naoDeu: "Não foi possível montar a carta", confira: "Confira se a carta foi montada" },
+  conferir: { naoDeu: "Não foi possível conferir a carta assinada", confira: "Confira a carta assinada" },
 };
-const SEM_RESPOSTA_DO_EMAIL = "A resposta do servidor não chegou, e o e-mail pode ter saído. Confira a caixa de Enviados antes de enviar novamente.";
 
 const JUSTIFICATIVA_CURTA = `Escreva a justificativa, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`;
 const AJUDA_JUSTIFICATIVA = `${MIN_JUSTIFICATIVA} caracteres ou mais`;
@@ -226,8 +248,8 @@ type Props = {
   outras: Envio[];
   podeEditar: boolean; versaoDocs: number; recarregarEnvios: () => Promise<void>;
   aoAnexarItem: () => void;
-  /** depois de enviar ou registrar: a pagina le tudo de novo e mostra o aviso */
-  aoMudar: (aviso?: string | Flutuante) => void;
+  /** depois de enviar ou registrar: a pagina le tudo de novo e mostra o aviso; a promessa, quando ha', e' a da leitura */
+  aoMudar: (aviso?: string | Flutuante) => unknown;
   pronta: Metade | null; aoSemAOutra: () => void; aoIrNotas: () => void;
   /** a obra acompanha o processo no SIGA: o registro externo pede "Processo ou link do SIGA" */
   comSiga?: boolean;
@@ -239,17 +261,35 @@ export default function EnvioNotaTa({ envios: lista, envio, erro = "", medicaoId
   const lidos = useMemo(() => (lista !== undefined ? lista : envio ? [envio] : null), [lista, envio]);
   // a releitura que falha traz a lista vazia (`useEnvios`): o passo segue com a ultima que se leu desta medicao e a falha
   // fica no alto. Desmonta-lo levaria o e-mail que a pessoa escrevia e o motivo do arquivo que ela acabou de mandar
-  const [ultima, setUltima] = useState<{ medicaoId?: number; envios: Envio[] } | null>(null);
-  if (!erro && lidos && ultima?.envios !== lidos) setUltima({ medicaoId, envios: lidos });
+  const [ultima, setUltima] = useState<{ medicaoId?: number; envios: Envio[]; sumiu: boolean } | null>(null);
+  if (!erro && lidos && ultima?.envios !== lidos) {
+    setUltima({ medicaoId, envios: lidos, sumiu: lidos.length === 0 && ultima?.medicaoId === medicaoId && !!ultima?.envios.length });
+  }
   const envios = !erro ? lidos : ultima?.medicaoId === medicaoId ? ultima?.envios ?? null : null;
   const [escolhido, setEscolhido] = useState<string | null>(null);
   const [lendo, setLendo] = useState(false);
   const reler = () => { setLendo(true); void resto.recarregarEnvios().finally(() => setLendo(false)); };
+  // a nota que saiu (por aqui, por outra aba, com a conexao caida) some da lista antes de a pagina saber: ela se le de novo, e so' se
+  // a medicao seguir aqui sem envio nenhum e' que falta algo no cadastro
+  const [relendo, setRelendo] = useState(false);
+  const pagina = useRef(resto.aoMudar);
+  useEffect(() => { pagina.current = resto.aoMudar; });
+  const aoMudar = useCallback(async (aviso?: string | Flutuante) => {
+    setRelendo(true);
+    try { await (aviso === undefined ? pagina.current() : pagina.current(aviso)); } finally { setRelendo(false); }
+  }, []);
+  const [pedida, setPedida] = useState<object | null>(null);        // o sumico cuja releitura ja' se pediu, ou veio dela
+  const porReler = !!ultima?.sumiu && pedida !== ultima;
+  useEffect(() => {
+    if (!porReler) return;
+    setPedida(ultima);
+    if (!relendo) void aoMudar();
+  }, [porReler, relendo, ultima, aoMudar]);
 
   if (erro && !envios?.length) {
     return <>{children(<Falha titulo="Não foi possível ler o envio da nota." aoTentar={reler} tentando={lendo}>{erro}</Falha>, null)}</>;
   }
-  if (envios === null) return <>{children(<Carregando rotulo="Lendo o envio da nota…" />, null)}</>;
+  if (envios === null || (envios.length === 0 && (relendo || porReler))) return <>{children(<Carregando rotulo="Lendo o envio da nota…" />, null)}</>;
   if (envios.length === 0) {
     return <>{children(<Nota>Esta medição não aparece em Notas a enviar: confira se a obra tem o órgão no cadastro.</Nota>, null)}</>;
   }
@@ -269,7 +309,7 @@ export default function EnvioNotaTa({ envios: lista, envio, erro = "", medicaoId
     </div>
   );
   return (
-    <UmEnvio key={atual.chave} envio={atual} todos={envios} medicaoId={medicaoId ?? atual.medicao_ids[0]} seletor={seletor} erroDaLista={erro} {...resto}>
+    <UmEnvio key={atual.chave} envio={atual} todos={envios} medicaoId={medicaoId ?? atual.medicao_ids[0]} seletor={seletor} erroDaLista={erro} {...resto} aoMudar={aoMudar}>
       {children}
     </UmEnvio>
   );
@@ -293,11 +333,11 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const [recusa, setRecusa] = useState<{ de: string; motivo: string } | null>(null);
   // o que muda o e-mail com andamento proprio (o arquivo que sobe, a escolha das certidoes, o Desfazer): nao trava as
   // outras acoes; so' o que sairia sem ele (Enviar, Registrar envio externo, Montar a carta e Juntar) espera
-  const [mudando, setMudando] = useState(0);
+  const [mudancas, setMudancas] = useState(0);
   async function mudar(f: () => Promise<unknown>) {
     setRecusa(null); setReserva(null);
-    setMudando(n => n + 1);
-    try { await f(); } finally { setMudando(n => n - 1); }
+    setMudancas(n => n + 1);
+    try { await f(); } finally { setMudancas(n => n - 1); }
   }
   // #1090: a data impressa na carta (envio que ja' aconteceu). Sem escolha, a da ultima montagem: montar de novo
   // (certidao renovada) nao a perde; sem montagem, hoje
@@ -320,13 +360,16 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   }, [salvandoEscolha]);
   const [tentou, setTentou] = useState(false);
   const [emailMexido, setEmailMexido] = useState(false);
-  // o e-mail na tela: monta-se de novo com o texto novo do servidor ou, ja' editado, com outros anexos (o que se escreveu
-  // valia para os de antes). Com o mesmo texto fica como esta': montar de novo tirava o foco de quem clicou e a tela pulava
-  const [montagem, setMontagem] = useState(0);
-  const naTela = useRef({ texto: "", anexos: "", mexido: false });
+  const [noEditor, setNoEditor] = useState<EmailNaTela | null>(null);
+  const deAgora = det ? emailNaTela(det, noEditor, emailMexido) : null;
+  if (deAgora !== noEditor) setNoEditor(deAgora);
   const [remover, setRemover] = useState<string | null>(null);
-  const [confirmar, setConfirmar] = useState<Mensagem | null>(null);
+  // a janela de confirmacao: o e-mail que ela mostra e a montagem de que ele veio
+  const [confirmar, setConfirmar] = useState<(Mensagem & { vez?: number }) | null>(null);
   const [erroJanela, setErroJanela] = useState("");
+  // a janela se fecha com o e-mail saindo ("Pode sair desta página"): o andamento e a recusa seguem no passo
+  const janelaAberta = useRef(false), noCorpoDaJanela = useRef<HTMLDivElement>(null);
+  useEffect(() => { janelaAberta.current = confirmar !== null; });
   const [fora, setFora] = useState(false);
   const [oficio, setOficio] = useState("");
   const [tentouOficio, setTentouOficio] = useState(false);
@@ -335,8 +378,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // issue #997: a escolha das certidoes, aberta pela ficha do .zip (null: o padrao, aberta quando pede atencao)
   const [verCert, setVerCert] = useState<boolean | null>(null);
   const paraAssinar = useBaixar();
-  // o endereco da carta muda a cada leitura do envio: o navegador guarda o PDF pelo endereco (a rota nao diz que ele muda)
-  // e, montada de novo, entregava a velha para assinar
+  // o endereco da carta muda a cada leitura do envio: quem abre o link em outra aba recebia, montada de novo, a velha que o
+  // navegador guarda pelo endereco (a rota nao diz que ele muda); o clique ja' pergunta ao servidor (`baixarArquivo`)
   const [lidoEm, setLidoEm] = useState(0);
   const pacote = `/api/protocolos/${pid}/pacote?v=${lidoEm}`;
   const cartaAssinada = useEnvioDeArquivo();
@@ -365,7 +408,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // devolve o que leu, ou null na falha (a releitura da conferencia segue tentando). So' a leitura mais nova vale: a
   // atrasada nao desfaz o que a acao acabou de mudar
   const leitura = useRef(0);
-  const carregar = useCallback(async (): Promise<Det | null> => {
+  // `calada`: depois da acao que ja' disse a queda, a falha da releitura nao abre um segundo aviso no alto do passo
+  const carregar = useCallback(async (calada = false): Promise<Det | null> => {
     const minha = ++leitura.current;
     if (pid === null) { setDet(null); return null; }
     try {
@@ -374,14 +418,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       const assinatura = assinaturaAnexos(novo.previa.anexos);
       if (anexosLidos.current !== null && anexosLidos.current !== assinatura) setAviso("Os anexos foram alterados e o e-mail foi montado novamente: confira antes de enviar.");
       anexosLidos.current = assinatura;
-      const { para, copia, assunto, corpo, links } = novo.previa, antes = naTela.current;
-      const texto = JSON.stringify([para, copia, assunto, corpo]);
-      const anexos = JSON.stringify([novo.situacao_protocolo, (novo.extras ?? []).map(x => x.id), (links ?? []).map(x => x.id), assinatura]);
-      if (texto !== antes.texto || (antes.mexido && anexos !== antes.anexos)) setMontagem(n => n + 1);
-      Object.assign(antes, { texto, anexos });
       setDet(novo); setErroDet(""); setLidoEm(v => Math.max(v + 1, Date.now()));
       return novo;
-    } catch (x) { if (minha === leitura.current) setErroDet(mensagem(x)); return null; }
+    } catch (x) { if (minha === leitura.current && !calada) setErroDet(mensagem(x)); return null; }
   }, [pid]);
   useEffect(() => { void carregar(); }, [carregar, versaoDocs]);
   // issue #956 (parte B): a conferencia do assinado roda no servidor; enquanto roda, a tela le de novo a cada RELER_MS.
@@ -401,28 +440,38 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     return () => { vivo = false; clearTimeout(espera); };
   }, [conferindo, det, releitura, carregar]);
 
-  // o que se clicou segue no servidor para quem sai do passo: a recusa, que nao tem mais o lugar dela, vai para a mensagem
-  // flutuante, com a obra e a medicao, e fica ate' ser fechada
-  const noPasso = useRef(false);
-  useEffect(() => { noPasso.current = true; return () => { noPasso.current = false; }; }, []);
-  function avisarQuemSaiu(titulo: string | undefined, motivo: string) {
-    if (noPasso.current || !titulo) return;
-    mostrar({ titulo, texto: `${envio.obra}, ${envio.descricao}. ${comPontoFinal(motivo)}`, tom: "alerta", permanente: true });
-  }
+  // o que se clicou segue no servidor para quem sai do passo: a recusa vai para a mensagem flutuante, com a obra e a medicao
+  const avisarQuemSaiu = useAvisarQuemSaiu();
+  const onde = `${envio.obra}, ${envio.descricao}`;
   function recusar(de: string, x: unknown, frase = "") {
-    avisarQuemSaiu(NAO_DEU[de.split(":")[0]], mensagem(x));
+    const ato = ATOS[de.split(":")[0]];
+    if (ato) avisarQuemSaiu(x, { ...ato, onde });
     setRecusa({ de, motivo: `${frase} ${mensagem(x)}`.trim() });
     setReserva(envioReservado(x) ? x.corpo : null);
   }
+  /** Depois da resposta que se perdeu, a tela mostra o que o servidor tem. So' se ele voltou: ainda fora, a recusa da acao ja' disse a
+   *  queda, e a leitura traria a segunda. */
+  const relerSeVoltou = (ler: () => unknown = () => recarregarEnvios().then(() => carregar())) =>
+    api(pid === null ? "/api/notas/a-enviar" : `/api/notas/envio/${pid}`).then(ler, () => {});
   async function agir(acao: string, f: () => Promise<void>) {
     setFazendo(acao); setRecusa(null); setReserva(null);
     try { await f(); } catch (x) {
       recusar(acao, x);
-      if (semResposta(x)) void carregar();       // o servidor pode ter feito: a tela mostra o que ele tem
+      if (semResposta(x)) void relerSeVoltou();
     } finally { setFazendo(null); }
   }
+  // so' le: a recusa de uma acao fica ate' ela ser repetida
+  async function lerDeNovo() {
+    setFazendo("ler");
+    try { if (erroDaLista) await recarregarEnvios(); await carregar(); } finally { setFazendo(null); }
+  }
   const depoisDeAnexar = async () => { await recarregarEnvios(); await carregar(); aoAnexarItem(); };
-  const documentos = useDocumentos(pid, { mudar, reler: carregar, aoRecusar: x => { if (envioReservado(x)) recusar("documento", x); } });
+  const limparRecusa = () => { setRecusa(null); setReserva(null); };
+  const documentos = useDocumentos(pid, { aoComecar: limparRecusa, reler: carregar,
+    // o servidor troca o envio ao juntar: o documento solto agora ficaria no de antes
+    espera: fazendo?.startsWith("juntar") ? "Espere a outra nota entrar neste e-mail e solte de novo" : "",
+    aoRecusar: x => { if (envioReservado(x)) recusar("documento", x); } });
+  const mudando = mudancas > 0 || documentos.fila.andando;
 
   const grupos: GrupoAnexos[] = gruposDeAnexos(envio, certidoes, det?.previa ?? null, det?.extras ?? [], det?.certidoes_oferecidas ?? null);
   const linhas = grupos.flatMap(g => g.linhas);
@@ -441,11 +490,22 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // o fim vale para a reserva em que foi visto: outro envio (outra reserva) volta a mostrar o andamento
   const [acabouNa, setAcabouNa] = useState<string | null>(null);
   const enviando = fazendo === "enviar";
+  useNaVista(enviando || erroJanela, () => noCorpoDaJanela.current?.parentElement?.lastElementChild);
+  const saindo = enviando && !confirmar;
+  // o botao clicado ja' responde: o Enviar so' muda de cara no que demora
+  const atualizando = (ocupado || mudando) && !enviando;
+  const atualizandoAVista = useSemPiscar(atualizando ? ATUALIZANDO : null) !== null;
+  // o e-mail se montou de novo com a confirmacao aberta (o Desfazer trouxe o anexo que o texto cita): ela mostra o de antes
+  if (confirmar && noEditor && confirmar.vez !== noEditor.vez && !enviando) {
+    setConfirmar(null);
+    setRecusa({ de: "enviar", motivo: "O e-mail mudou: confira o texto e envie novamente." });
+  }
   const andando = !!envio.envio_reservado_em && !!envio.envio_andamento && !enviando && acabouNa !== envio.envio_reservado_em;
-  const andamento = useAndamento(pid, andando || enviando, () => {
+  const andamento = useAndamento(pid, andando || enviando, l => {
     if (!andando) return;
     setAcabouNa(envio.envio_reservado_em ?? null);
-    void recarregarEnvios().then(carregar);
+    if (l.enviado) void aoMudar({ titulo: "Nota enviada ao órgão.", texto: resumoDoEnvio(envio), marco: true });
+    else void recarregarEnvios().then(() => carregar());
   });
   const preso = !!envio.envio_reservado_em && !andando && !reserva;
   const comCarta = !!det?.carta;
@@ -465,8 +525,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       setTentou(true);
       if (justificativa.trim().length < MIN_JUSTIFICATIVA) { document.getElementById(idJust)?.focus(); return; }
     }
-    setErroJanela("");
-    setConfirmar(m);
+    setErroJanela(""); setRecusa(null);
+    setConfirmar({ ...m, vez: noEditor?.vez });
   }
 
   async function enviarConfirmado() {
@@ -479,31 +539,34 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         ...(exige ? { justificativa: justificativa.trim() } : {}),
         confirmadas: pendencias.length > 0 ? pendencias : null, certidoes: det?.certidoes ?? null, anexos: anexosVistos }) });
     } catch (x) {
-      setFazendo(null);
-      if (!noPasso.current) { avisarQuemSaiu(semResposta(x) ? "Confira o envio da nota" : NAO_DEU.enviar, semResposta(x) ? SEM_RESPOSTA_DO_EMAIL : mensagem(x)); return; }
-      // o que falta mudou desde a leitura: a lista de agora toma o lugar e o envio espera o novo clique, com o texto
-      // escrito e o e-mail como estao (a vencida da lista de agora, pela leitura de novo)
-      if (x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "CONFIRMAR_PENDENCIAS") {
-        const agora: string[] = x.corpo.pendencias ?? [];
-        setConfirmar(null);
-        setDet(d => d && { ...d, pendencias: agora, vencidas: (d.vencidas ?? []).filter(v => agora.includes(v)),
-          pendencias_itens: x.corpo.itens ?? undefined });
-        void recarregarEnvios().then(carregar);
-        if (agora.length > 0) setRecusa({ de: "enviar", motivo: "O que falta mudou: confira a lista e envie novamente." });
-        return;
-      }
-      if (x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "ANEXOS_MUDARAM") {
-        setConfirmar(null); recusar("enviar", x); await carregar(); return;
-      }
-      if (envioReservado(x)) { setConfirmar(null); recusar("enviar", x); return; }
-      setErroJanela(semResposta(x) ? SEM_RESPOSTA_DO_EMAIL : mensagem(x));
-      if (semResposta(x)) aoMudar();            // a pagina le tudo de novo: se a nota saiu, o passo vira "feito"
-      return;
+      // a conexao que cai nao para o envio no servidor: quem diz se o e-mail saiu e' ele
+      if (!semResposta(x) || !await saiuDepoisDaQueda(pid)) { setFazendo(null); await naoSaiu(pid, x); return; }
     }
     setFazendo(null);
     setConfirmar(null);
     // #1006: o fim do envio e' um marco (o visto com o anel): o que saiu, para quem e quando
-    aoMudar({ titulo: "Nota enviada ao órgão.", texto: `Para ${m.para.join(", ")}, às ${fmtHora(new Date().toISOString())}.`, marco: true });
+    void aoMudar(emailEnviado("Nota enviada ao órgão.", m.para));
+  }
+  async function naoSaiu(protocolo: number, x: unknown) {
+    if (avisarQuemSaiu(x, e => envioNaoConfirmado(e, "a nota", onde))) return;
+    // o que falta mudou desde a leitura: a lista de agora toma o lugar e o envio espera o novo clique, com o texto
+    // escrito e o e-mail como estao (a vencida da lista de agora, pela leitura de novo)
+    if (x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "CONFIRMAR_PENDENCIAS") {
+      const agora: string[] = x.corpo.pendencias ?? [];
+      setConfirmar(null);
+      setDet(d => d && { ...d, pendencias: agora, vencidas: (d.vencidas ?? []).filter(v => agora.includes(v)),
+        pendencias_itens: x.corpo.itens ?? undefined });
+      void recarregarEnvios().then(() => carregar());
+      if (agora.length > 0) setRecusa({ de: "enviar", motivo: "O que falta mudou: confira a lista e envie novamente." });
+      return;
+    }
+    if (x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "ANEXOS_MUDARAM") {
+      setConfirmar(null); recusar("enviar", x); await carregar(); return;
+    }
+    if (envioReservado(x)) { setConfirmar(null); recusar("enviar", x); return; }
+    if (janelaAberta.current) setErroJanela(motivoDoEnvio(x)); else setRecusa({ de: "enviar", motivo: motivoDoEnvio(x) });
+    // a pagina le tudo de novo, para mostrar o que o servidor tem; ainda sem ele, fica como esta'
+    if (semResposta(x)) void api(`/api/notas/envio/${protocolo}`).then(() => aoMudar(), () => {});
   }
 
   // issue #956: a escolha das certidoes. A caixa muda no clique e a gravacao vai atras: uma de cada vez e sempre a escolha
@@ -530,11 +593,11 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
           porGravar.current = null;
           // sem a resposta, o servidor pode ter gravado: quem diz e' a releitura
           anexosLidos.current = semResposta(x) ? null : anexosLidos.current;
-          const lido = semResposta(x) ? await carregar() : null;
+          const lido = semResposta(x) ? await carregar(true) : null;
           if (lido && JSON.stringify(lido.certidoes) === JSON.stringify(vez)) continue;
           if (porGravar.current) continue;                     // outro clique no meio: a proxima gravacao leva as duas
           setEscolhaNaTela(null);
-          recusar("certidoes", x, "As certidões não foram salvas.");
+          recusar("certidoes", x, semResposta(x) && !lido ? "Não foi possível confirmar se as certidões foram salvas." : "As certidões não foram salvas.");
         }
         if (gravou && !porGravar.current) { gravou = false; anexosLidos.current = null; await carregar(); }
       }
@@ -576,7 +639,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         mostrar({ titulo: frc ? "FRC assinada anexada." : "Regularidade anexada.", texto: f.name });
       } catch (x) {
         if (envioReservado(x)) recusar("falta", x);
-        if (mensagem(x) !== SEM_RESPOSTA_DO_ENVIO) return;      // sem a resposta, pode ter entrado: a releitura diz
+        if (podeTerEntrado(x)) await relerSeVoltou(depoisDeAnexar);
+        return;
       }
       await depoisDeAnexar();
     });
@@ -585,7 +649,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
 
   // #1046: remover age no primeiro clique. O documento tem o Desfazer de 15 s, que o servidor honra; a resposta dele vem no
   // mesmo canto da mensagem, tambem para quem ja' foi a outra pagina. Para o link do OneDrive o servidor ainda nao desfaz
-  const tirar = (chave: string, nome: string, acao: Extract<AcaoAnexo, { id: number }>) => agir(`remover:${chave}`, async () => {
+  const semTirarAte = useRef(0);
+  const tirar = (chave: string, nome: string, acao: Extract<AcaoAnexo, { id: number }>) => Date.now() < semTirarAte.current ? undefined : agir(`remover:${chave}`, async () => {
     if (pid === null) return;
     const documento = acao.tipo === "extra";
     await api(`/api/protocolos/${pid}/${documento ? "pecas" : "links"}/${acao.id}/remover`, { method: "POST", body: "{}" });
@@ -593,19 +658,14 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     mostrar(documento ? { titulo: "Anexo removido.", texto: nome, prazoAbsoluto: prazoDoDesfazer(), desfazer: () => void trazerDeVolta(acao.id, nome) }
       : { titulo: "Link removido.", texto: nome });
     await carregar();
+    semTirarAte.current = Date.now() + MS_SEM_TIRAR;
   });
-  const trazerDeVolta = (id: number, nome: string): Promise<void> => mudar(async () => {
-    const chave = `anexo-${id}`;
-    mostrar({ titulo: "Trazendo de volta…", texto: nome, tom: "info", permanente: true, chave });
-    try {
-      await api(`/api/protocolos/${pid}/pecas/${id}/desfazer-remocao`, { method: "POST", body: "{}" });
-      mostrar({ titulo: "Anexo de volta.", texto: nome, chave });
-    } catch (x) {
-      mostrar({ titulo: `Não foi possível trazer ${nome} de volta`, texto: comPontoFinal(mensagem(x)), tom: "alerta", permanente: true, chave,
-        acao: semResposta(x) ? { rotulo: "Tentar novamente", aoClicar: () => void trazerDeVolta(id, nome) } : undefined });
-      if (!semResposta(x)) return;
-    }
-    await carregar();
+  const desfazer = useDesfazer();
+  const trazerDeVolta = (id: number, nome: string) => mudar(async () => {
+    await desfazer({ chave: `anexo-${id}`, nome, feito: "Anexo de volta.",
+      trazer: () => api(`/api/protocolos/${pid}/pecas/${id}/desfazer-remocao`, { method: "POST", body: "{}" }),
+      voltou: async () => (await api<Det>(`/api/notas/envio/${pid}`)).extras.some(x => x.id === id) });
+    await carregar(true);
   });
 
   // #1090: a carta assinada, uma por vez (duas soltas juntas nao viram uma so', com a outra sumindo sem aviso), com o
@@ -627,7 +687,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         mostrar({ titulo: "Carta assinada anexada.", texto: f.name });
       } catch (x) {
         if (envioReservado(x)) recusar("assinada", x);
-        if (mensagem(x) !== SEM_RESPOSTA_DO_ENVIO) return;      // sem a resposta, pode ter entrado: a releitura diz
+        if (podeTerEntrado(x)) await carregar(true);
+        return;
       } finally { setRecusa(r => (r?.motivo === ESPERE_A_CARTA ? null : r)); }
       await carregar();
     });
@@ -672,7 +733,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     if (!reserva || pid === null) return <Recusa>{recusa.motivo}</Recusa>;
     return (
       <div className="ta-legado">
-        <LiberarEnvio tabela="protocolos" id={pid} reserva={reserva} aoLiberar={() => void recarregarEnvios().then(carregar)} />
+        <LiberarEnvio tabela="protocolos" id={pid} reserva={reserva} aoLiberar={() => void recarregarEnvios().then(() => carregar())} />
       </div>
     );
   };
@@ -775,25 +836,25 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const cab = <CabecaBloco titulo="E-mail ao órgão" h="h3" sub={resumoDoEnvio(envio)} />;
 
   const btFora = podeRegistrar && (
-    <Botao tom="contorno" igual icone="lapis" disabled={ocupado || mudando > 0} onClick={() => setFora(true)}>Registrar envio externo</Botao>
+    <Botao tom="contorno" igual icone="lapis" disabled={enviando || atualizandoAVista} onClick={() => { if (!atualizando) setFora(true); }}>Registrar envio externo</Botao>
   );
-  const btEnviar = (texto: string, enviar?: () => void, dica?: string) => {
-    if (dica) {
-      return <Dica texto={dica} alinhar="fim"><Botao tom="cheio" igual icone="correio" aria-disabled>{texto}</Botao></Dica>;
-    }
-    return <Botao tom="cheio" igual icone="correio" disabled={!enviar} ocupado={!!enviar && enviando} onClick={enviar}
-      aria-describedby={!enviar && pendencias.length > 0 ? `${base}-falta` : undefined}>{texto}</Botao>;
-  };
+  // sempre na Dica, com ou sem texto: parado ou nao, e' o mesmo botao, do mesmo tamanho
+  const btEnviar = (texto: string, enviar?: () => void, dica?: string) => (
+    <Dica texto={dica} alinhar="fim">
+      <Botao tom="cheio" igual icone="correio" aria-disabled={!!dica} disabled={!enviar && !dica} ocupado={!!enviar && enviando} onClick={enviar}
+        aria-describedby={!enviar && !dica && pendencias.length > 0 ? `${base}-falta` : undefined}>{texto}</Botao>
+    </Dica>
+  );
   const saiPara = <p className="k-form__nota">Confira a prévia acima. O envio é feito pela sua conta, depois da confirmação.</p>;
   const rodapeDoEmail = (enviar: () => void, descartar: ReactNode) => {
     if (bloqueado) return <Rodape lado={descartar}>{btFora}{btEnviar("Envio bloqueado")}</Rodape>;
     if (comCarta && !assinado) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Libera depois de anexar o assinado.")}</Rodape>;
-    if (andando) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviando…", undefined, "O e-mail está saindo")}</Rodape>;
+    if (andando || saindo) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviando…", undefined, "O e-mail está saindo")}</Rodape>;
     if (preso) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Há um envio retido")}</Rodape>;
     // a escolha das certidoes por confirmar: o e-mail ainda e' o da escolha gravada
     if (escolhaPendente) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Confirme ou desfaça a mudança das certidões")}</Rodape>;
     // enquanto outra acao muda o que o e-mail leva, ele nao sai; quem gira e' o botao dela
-    if ((ocupado || mudando > 0) && !enviando) return <>{saiPara}<Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "O e-mail está sendo atualizado")}</Rodape></>;
+    if (atualizandoAVista) return <>{saiPara}<Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "O e-mail está sendo atualizado")}</Rodape></>;
     // issue #956: com o que falta ou a certidao vencida, o botao segue; a janela de confirmacao lista os dois
     return <>{saiPara}<Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", enviar)}</Rodape></>;
   };
@@ -978,7 +1039,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         <div className="k-botao-lista">
           {(det.situacao_protocolo === "rascunho" || det.remontar) && (
             <Botao tom={montado && !det.remontar ? "contorno" : "cheio"} pequeno gerundio="Montando…"
-              {...botaoDe("montar", mudando > 0 || (!!det.bloqueio && !det.remontar_liberado))}
+              {...botaoDe("montar", mudando || (!!det.bloqueio && !det.remontar_liberado))}
               onClick={() => void montar()}>{det.remontar ? "Montar novamente" : "Montar a carta"}</Botao>
           )}
           {montado && <Baixar cara="botao" pequeno controle={paraAssinar} href={pacote} nome={arquivoCarta}>Baixar para assinar</Baixar>}
@@ -1003,7 +1064,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       {seletor}
       {outrasAqui.map(o => (
         <Aviso key={o.chave} tom="info" linha papel="status"
-          acoes={<Botao pequeno {...botaoDe(`juntar:${o.chave}`, mudando > 0)} gerundio="Juntando…" onClick={() => void juntar(o)}
+          acoes={<Botao pequeno {...botaoDe(`juntar:${o.chave}`, mudando)} gerundio="Juntando…" onClick={() => void juntar(o)}
             aria-label={`${fazendo === `juntar:${o.chave}` ? "Juntando" : "Juntar"} ${o.descricao} neste e-mail`}>Juntar neste e-mail</Botao>}>
           Há 1 nota desta obra ainda não enviada: <strong>{resumoDoEnvio(o)}</strong>
         </Aviso>
@@ -1037,13 +1098,13 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       )}
       {/* o envio retido que a leitura ja' traz (envio_reservado_em) tem o aviso e o "Liberar" da pagina; aqui, so' a
           recusa por reserva (409), junto da acao que a levou (`recusaDe`) */}
-      {andando && (
+      {(andando || saindo) && (
         <Aviso tom="info" papel="status" titulo="E-mail ao órgão saindo">
           <ProgressoEnvio andamento={andamento ?? envio.envio_andamento ?? null} />
         </Aviso>
       )}
       {(erroDaLista || erroDet) && <Falha titulo={`Não foi possível ${det ? "atualizar" : "abrir"} o envio.`} tentando={fazendo === "ler"}
-        aoTentar={() => void agir("ler", async () => { if (erroDaLista) await recarregarEnvios(); await carregar(); })}>{erroDaLista || erroDet}</Falha>}
+        aoTentar={() => void lerDeNovo()}>{erroDaLista || erroDet}</Falha>}
       {recusaDe("abrir")}
       {aviso && <Aviso tom="info" linha papel="status">{aviso}</Aviso>}
       {pendencias.length > 0 && <span className="k-so-leitor" id={`${base}-falta`}>Falta: {pendencias.join("; ")}</span>}
@@ -1075,13 +1136,12 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         {podeRegistrar && <Rodape>{btFora}</Rodape>}
       </>
     );
-  } else if (det && !esperando) {
+  } else if (noEditor && !esperando) {
     corpo = (
       <>
         {cab}{topo}{carta}
-        <EmailEnvio key={`${pid}-${montagem}`}
-          ocupado={ocupado} inicial={{ para: det.previa.para, copia: det.previa.copia, cco: [], assunto: det.previa.assunto, corpo: det.previa.corpo }}
-          aoMexer={v => { naTela.current.mexido = v; setEmailMexido(v); }} aoEnviar={pedirEnvio} depois={depois} pe={pe} anexos={anexosDoEmail} />
+        <EmailEnvio key={`${pid}-${noEditor.vez}`} ocupado={ocupado} inicial={noEditor.inicial}
+          aoMexer={setEmailMexido} aoEnviar={pedirEnvio} depois={depois} pe={pe} anexos={anexosDoEmail} />
       </>
     );
   } else if (falhouAbrir && abre && pid === null) {
@@ -1107,12 +1167,12 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       {corpo}
       {confirmar && (
         <Janela titulo="Enviar a nota ao órgão?" simbolo="enviar" texto={`${envio.descricao} · pela sua conta (${remetente ?? "conta Microsoft"})`}
-          aoFechar={() => { if (!enviando) setConfirmar(null); }}
+          aoFechar={() => setConfirmar(null)}
           pe={<>
             {!enviando && <Botao tom="contorno" onClick={() => setConfirmar(null)}>Voltar para o e-mail</Botao>}
-            <Botao tom="cheio" icone="correio" ocupado={enviando} disabled={mudando > 0} gerundio="Enviando…" onClick={() => void enviarConfirmado()}>Enviar a nota</Botao>
+            <Botao tom="cheio" icone="correio" ocupado={enviando} disabled={atualizando} gerundio="Enviando…" onClick={() => void enviarConfirmado()}>Enviar a nota</Botao>
           </>}>
-          <div className="medicao-quebra">
+          <div className="medicao-quebra" ref={noCorpoDaJanela}>
             <Pares dois={false} itens={[
               ["Para", confirmar.para.join(", ")],
               ...(confirmar.copia.length > 0 ? [["Com cópia para", confirmar.copia.join(", ")] as [string, string]] : []),
@@ -1133,8 +1193,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         <RegistrarFora envios={registraveis} medicaoId={medicaoId} comSiga={comSiga}
           oficioInicial={oficio.trim() || det?.carta?.oficio || ""}
           pendencias={det ? { [envio.chave]: pendencias } : undefined}
-          aoRecarregar={() => aoMudar()} aoFechar={() => setFora(false)}
-          aoFeito={a => { setFora(false); aoMudar(a); }} />
+          aoRecarregar={() => void aoMudar()} aoFechar={() => setFora(false)}
+          aoFeito={a => { setFora(false); void aoMudar(a); }} />
       )}
       {podeEditar && empresas && (
         <JanelaAnexo ref={anexar} empresas={empresas} empresaPadrao={alvoCert ? empresaDe(alvoCert.entidadeId) : undefined}
@@ -1158,8 +1218,7 @@ function LinhaDeAnexar({ rotulo, aoAnexar, seContinuaFaltando, ...linha }: {
 } & Omit<ComponentProps<typeof LinhaLista>, "acao">) {
   const subida = useEnvioDeArquivo();
   const [aviso, setAviso] = useState("");
-  async function anexar(f: File | undefined) {
-    if (!f || subida.enviando) return;
+  async function anexar(f: File) {
     subida.esquecer();
     if (!ehPdf(f)) { setAviso(`Somente PDF: ${f.name}`); return; }
     setAviso("");
@@ -1168,18 +1227,12 @@ function LinhaDeAnexar({ rotulo, aoAnexar, seContinuaFaltando, ...linha }: {
   }
   return (
     <>
-      <LinhaLista {...linha} acao={
-        <label className="k-anexo k-anexo--botao">
-          <span className="k-botao k-botao--contorno k-botao--pequeno" aria-busy={subida.enviando || undefined}>
-            {subida.enviando ? <><Girador />Enviando…</> : "Anexar"}</span>
-          <input type="file" accept="application/pdf" className="k-so-leitor" disabled={subida.enviando} aria-label={`Anexar ${rotulo}`}
-            onChange={ev => { void anexar(ev.currentTarget.files?.[0]); ev.currentTarget.value = ""; }} />
-        </label>} />
-      {(subida.enviando || subida.erro || aviso) && (
+      <LinhaLista {...linha} acao={<AnexarNaHora envio={subida} rotulo={`Anexar ${rotulo}`} aoEscolher={f => void anexar(f)}>Anexar</AnexarNaHora>} />
+      {(subida.aVista || subida.erro || aviso) && (
         <li className="k-lista__item">
           <div className="k-lista__textos">
             {aviso && <div className="k-campo" data-estado="erro" role="alert"><MensagemCampo>{aviso}</MensagemCampo></div>}
-            <FichaDoEnvio envio={subida} aoTentar={f => void anexar(f)} />
+            <FichaDoEnvio calada envio={subida} aoTentar={f => void anexar(f)} />
           </div>
         </li>
       )}
@@ -1258,57 +1311,42 @@ function AvisoLista({ tom, titulo, itens }: { tom: "alerta" | "ruim"; titulo: st
 }
 
 /** Os documentos a mais do e-mail, que sobem um atras do outro, e o formulario do link. Mora aqui, e nao no bloco que se ve,
- *  porque o e-mail se monta de novo a cada anexo e levaria junto o motivo da recusa e o que se escreveu. Quem sai da pagina
- *  nao cancela a fila. */
-function useDocumentos(pid: number | null, { mudar, reler, aoRecusar }: {
-  mudar: (f: () => Promise<unknown>) => Promise<void>; reler: () => Promise<unknown>; aoRecusar: (x: unknown) => void;
+ *  porque o e-mail se monta de novo a cada anexo e levaria junto o motivo da recusa e o que se escreveu. `espera`: por que nao da'
+ *  para mandar agora. */
+function useDocumentos(pid: number | null, { espera, aoComecar, reler, aoRecusar }: {
+  espera: string; aoComecar: () => void; reler: (calada: boolean) => Promise<unknown>; aoRecusar: (x: unknown) => void;
 }) {
   const mostrar = useMensagem();
-  const envio = useEnvioDeArquivo();
   const [aberto, setAberto] = useState(false);
-  const [fila, setFila] = useState<{ arquivo: File; motivo?: string }[]>([]);
-  const [tipoErrado, setTipoErrado] = useState("");
+  const [naoFoi, setNaoFoi] = useState("");
   const [link, setLink] = useState({ nome: "", url: "" });
-  const porSubir = useRef<File[]>([]);
-  const subindo = useRef(false);
-
-  async function subir(arquivos: File[]) {
-    porSubir.current.push(...arquivos);
-    setFila(l => [...l.filter(x => !arquivos.includes(x.arquivo)), ...arquivos.map(arquivo => ({ arquivo }))]);
-    if (subindo.current) return;                 // a volta que ja' corre leva os novos
-    subindo.current = true;
-    await mudar(async () => {
-      const entraram: string[] = [];
-      let recusou = false, conferir = false;
-      for (let f = porSubir.current.shift(); f; f = porSubir.current.shift()) {
-        const arquivo = f, fd = new FormData();
-        fd.append("tipo", "anexo");
-        fd.append("arquivo", arquivo);
-        try {
-          await envio.enviar(`/api/protocolos/${pid}/pecas`, fd);
-          entraram.push(arquivo.name);
-          setFila(l => l.filter(x => x.arquivo !== arquivo));
-        } catch (x) {
-          recusou = true;
-          conferir ||= mensagem(x) === SEM_RESPOSTA_DO_ENVIO;      // pode ter entrado: a lista de anexos responde
-          aoRecusar(x);
-          setFila(l => l.map(y => (y.arquivo === arquivo ? { arquivo, motivo: mensagem(x) } : y)));
-        }
-      }
-      subindo.current = false;
-      if (entraram.length > 0) mostrar(entraram.length === 1 ? { titulo: "Documento anexado.", texto: entraram[0] } : { titulo: `${entraram.length} documentos anexados.` });
-      if (entraram.length > 0 || conferir) await reler();
-      if (!recusou) setAberto(false);
-    });
-  }
-  return {
-    aberto, setAberto, envio, fila, tipoErrado, link, setLink, subir,
-    escolher(arquivos: File[]) {
-      const recusados = arquivos.filter(f => !/\.(pdf|zip)$/i.test(f.name));
-      setTipoErrado(recusados.length > 0 ? `Somente PDF ou .zip: ${recusados.map(f => f.name).join(", ")}` : "");
-      if (recusados.length === 0 && arquivos.length > 0) void subir(arquivos);
+  const fila = useFilaDeEnvio({
+    enviar: (envio, arquivo) => {
+      const fd = new FormData();
+      fd.append("tipo", "anexo");
+      fd.append("arquivo", arquivo);
+      return envio.enviar(`/api/protocolos/${pid}/pecas`, fd);
     },
-    desistir: (arquivo: File) => setFila(l => l.filter(x => x.arquivo !== arquivo)),
+    // o motivo do recusado so' existe no painel: ele se abre para a recusa, e so' se fecha sozinho sem nenhuma
+    aoRecusar: x => { setAberto(true); aoRecusar(x); },
+    aoAcabar: async ({ entraram, conferir, restam }) => {
+      if (entraram.length > 0) mostrar(entraram.length === 1 ? { titulo: "Documento anexado.", texto: entraram[0].name } : { titulo: `${entraram.length} documentos anexados.` });
+      // sem a resposta, quem diz se entrou e' a lista de anexos; a ficha dele ja' diz a queda
+      if (entraram.length > 0 || conferir) await reler(entraram.length === 0);
+      if (entraram.length > 0 && restam === 0 && !naoFoi) setAberto(false);
+    },
+  });
+  return {
+    aberto, setAberto, fila, naoFoi, link, setLink,
+    escolher(arquivos: File[]) {
+      const nomes = (l: File[]) => l.map(f => f.name).join(", ");
+      if (espera) { setNaoFoi(`${espera}: ${nomes(arquivos)}`); return; }
+      const fora = arquivos.filter(f => !/\.(pdf|zip)$/i.test(f.name)), vao = arquivos.filter(f => !fora.includes(f));
+      setNaoFoi(fora.length > 0 ? `Somente PDF ou .zip: ${nomes(fora)}` : "");
+      if (vao.length === 0) return;
+      aoComecar();
+      fila.juntar(vao, undefined);
+    },
     fechar() { setLink({ nome: "", url: "" }); setAberto(false); },
   };
 }
@@ -1321,13 +1359,12 @@ function AnexarDocumento({ documentos, botaoDoLink, aoAdicionarLink, recusa }: {
   aoAdicionarLink: (nome: string, url: string) => Promise<void>; recusa: ReactNode;
 }) {
   const id = useId();
-  const { aberto, setAberto, envio, fila, tipoErrado, link, setLink, subir, escolher, desistir } = documentos;
+  const { aberto, setAberto, fila, naoFoi, link, setLink, escolher } = documentos;
   const [tentou, setTentou] = useState(false);
   const { nome, url } = link;
   const erroNome = tentou && !nome.trim() ? "Escreva o nome do arquivo." : undefined;
   const erroUrl = tentou && !url.trim() ? "Cole o link do OneDrive." : undefined;
-  const daVez = envio.enviando ? envio.arquivos[0] : undefined;
-  const travado = envio.enviando || botaoDoLink.ocupado || botaoDoLink.disabled;
+  const travado = fila.envio.enviando || botaoDoLink.ocupado || botaoDoLink.disabled;
 
   function adicionarLink() {
     setTentou(true);
@@ -1341,12 +1378,8 @@ function AnexarDocumento({ documentos, botaoDoLink, aoAdicionarLink, recusa }: {
       <summary className="k-botao k-botao--contorno k-botao--pequeno"><IconeKit nome="clipe" className="k-icone--16" />Anexar documento ou link do OneDrive</summary>
       <div className="k-pilha k-pilha--3">
         <Soltar texto="Arraste o PDF ou .zip" linha varios aceitar=".pdf,.zip,application/pdf,application/zip" aoEscolher={escolher} />
-        {tipoErrado && <Recusa>{tipoErrado}</Recusa>}
-        <FichaDoEnvio envio={{ ...envio, erro: "" }} aoTentar={() => {}} />
-        {fila.filter(x => x.arquivo !== daVez).map((x, i) => x.motivo
-          ? <FichaDoEnvio key={i} envio={{ ...envio, enviando: false, erro: x.motivo, arquivos: [x.arquivo], esquecer: () => desistir(x.arquivo) }}
-              aoTentar={f => void subir([f])} />
-          : <Arquivo key={i} nome={x.arquivo.name} detalhe="Na fila" />)}
+        {naoFoi && <Recusa>{naoFoi}</Recusa>}
+        <FilaDoEnvio fila={fila} />
         <p className="k-texto k-texto--pequeno k-texto-fraco medicao-centro">ou</p>
         <Campo rotulo="Nome do arquivo" id={`${id}-nome`} erro={erroNome}>
           <input id={`${id}-nome`} className="k-campo__entrada" type="text" value={nome} maxLength={200} disabled={travado}

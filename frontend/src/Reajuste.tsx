@@ -9,9 +9,10 @@ import { fmtCompetencia as mesAno, fmtDataPura } from "./tempo";
 import { brl, fmtPercentualDoCadastro } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Botao } from "./medicaoKit";
-import { useMensagem } from "./mensagemFlutuante";
+import { useAvisarQuemSaiu, useMensagem } from "./mensagemFlutuante";
+import { usePedidoConferido } from "./pedidoConferido";
 import { partesDoEnvio, pleitoEmLinha } from "./Prazos";
-import { Aviso, CabecaCartao, Campo, Carregando, Falha, Selo, Vazio, type TomSelo } from "./pecasKit";
+import { Aviso, CabecaCartao, Campo, Carregando, Falha, Selo, Trava, Vazio, type TomSelo } from "./pecasKit";
 
 // O Reajuste da aba Prazos e reajuste da obra (bloco 7; spec §7.2), no kit (prototipo final-kit da Obra, 03/12/2026):
 // um cartao por data-base, com ancora (`#db-2023-01`): o ciclo corrente (situacao, apostilamento, resposta do orgao), os
@@ -114,9 +115,10 @@ function SituacaoDaCompetencia({ x }: { x: Competencia }) {
   );
 }
 
-/** Issue #586: o formulario da resposta do orgao ao pleito vigente do ciclo. */
-function FormResposta({ pleito, anulavel, aoGravar, aoCancelar }: { pleito: Pleito; anulavel: boolean;
-    aoGravar: () => void; aoCancelar: () => void }) {
+/** Issue #586: o formulario da resposta do orgao ao pleito vigente do ciclo. `registradas`: as que o ciclo ja' tem, para
+ *  reconhecer a que acabou de entrar. */
+function FormResposta({ contratoId, pleito, registradas, anulavel, aoGravar, aoCancelar }: { contratoId: number; pleito: Pleito;
+    registradas: RespostaOrgao[]; anulavel: boolean; aoGravar: () => void; aoCancelar: () => void }) {
   // sem escolha previa: o indeferimento fecha o ciclo e tem de ser escolhido
   const [resultado, setResultado] = useState<RespostaOrgao["resultado"] | "">("");
   const [data, setData] = useState("");
@@ -125,23 +127,32 @@ function FormResposta({ pleito, anulavel, aoGravar, aoCancelar }: { pleito: Plei
   const [erro, setErro] = useState("");
   const [gravando, setGravando] = useState(false);
   const avisar = useMensagem();
+  const conferir = usePedidoConferido(), avisarQuemSaiu = useAvisarQuemSaiu();
   const id = `resposta-${pleito.id}`;
   async function gravar(e: React.FormEvent) {
     e.preventDefault();
     if (gravando || !resultado) return;
     setGravando(true); setErro("");
     try {
-      await api(`/api/pleitos/${pleito.id}/respostas`, { method: "POST",
-        body: JSON.stringify({ resultado, data, documento, texto }) });
+      await conferir<unknown>(() => api(`/api/pleitos/${pleito.id}/respostas`, { method: "POST",
+        body: JSON.stringify({ resultado, data, documento, texto }) }), async () => {
+        const { linhas_do_tempo } = await api<{ linhas_do_tempo?: LinhaDoTempoApi[] }>(`/api/contratos/${contratoId}/reajuste`);
+        return linhas_do_tempo?.flatMap(t => t.respostas ?? []).find(r => r.pleito_id === pleito.id && r.resultado === resultado
+          && !registradas.some(x => x.id === r.id));
+      });
       const oficio = pleito.numero_oficio ?? undefined;
       avisar(resultado === "sem_efeito" ? { titulo: "Resposta do órgão anulada.", texto: oficio }
         : { titulo: "Resposta do órgão registrada.", texto: `${oficio ? `${oficio}: ` : ""}${RESULTADO_RESPOSTA[resultado].toLowerCase()} em ${fmtDataPura(data)}.` });
       aoGravar();
-    } catch (er) { setErro(mensagemDeErro(er)); } finally { setGravando(false); }
+    } catch (er) {
+      avisarQuemSaiu(er, { naoDeu: "Não foi possível registrar a resposta do órgão", confira: "Confira se a resposta do órgão foi registrada",
+        onde: `Pleito ${pleito.numero_oficio ?? "sem número"}` });
+      setErro(mensagemDeErro(er));
+    } finally { setGravando(false); }
   }
   return (
     <form className="k-form" onSubmit={gravar} aria-label={`Resposta do órgão ao pleito ${pleito.numero_oficio ?? "sem número"}`}>
-      <fieldset className="k-form__trava" disabled={gravando}>
+      <Trava fechada={gravando}>
         <div className="k-form__grade k-form__grade--2">
           <Campo rotulo="Resposta" variante="lista">
             <select id={`${id}-resultado`} value={resultado} required
@@ -163,7 +174,7 @@ function FormResposta({ pleito, anulavel, aoGravar, aoCancelar }: { pleito: Plei
             <textarea id={`${id}-texto`} rows={2} maxLength={2000} value={texto} onChange={e => setTexto(e.target.value)} required />
           </Campo>
         </div>
-      </fieldset>
+      </Trava>
       {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
       <div className="k-botao-lista">
         <Botao pequeno onClick={aoCancelar} disabled={gravando}>Cancelar</Botao>
@@ -502,7 +513,7 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
     <LinhaPleito key={p.id} p={p} desfecho={desfechoDoPleito(p, termos, ciclo)} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
   ));
   const emTrabalho = (ps: Pleito[]) => ps.filter(p => !pleitoEmLinha(p)).map(p => (
-    <CartaoPleito key={p.id} p={p} podeEditar={podeEditar} aoMudar={() => void carregar()} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
+    <CartaoPleito key={p.id} p={p} podeEditar={podeEditar} aoMudar={carregar} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
   ));
   const listaDePleitos = (ps: Pleito[], ciclo?: Ciclo) => {
     const linhas = linhasDe(ps, ciclo);
@@ -668,7 +679,7 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
               </div>
               {respondendo === db.data_base_mes && vigente && secaoForm(`titulo-resposta-${db.data_base_mes}`,
                 `Resposta do órgão ao pleito ${vigente.numero_oficio ?? "sem número"}`,
-                <FormResposta pleito={vigente} anulavel={!!c.resposta}
+                <FormResposta contratoId={contratoId} pleito={vigente} registradas={respostasDoCiclo} anulavel={!!c.resposta}
                   aoGravar={() => { setRespondendo(null); setFoco(`db-${db.data_base_mes}`); void carregar(); }}
                   aoCancelar={() => { setRespondendo(null); setFoco(`responder-${db.data_base_mes}`); }} />)}
               {reemitindo && (

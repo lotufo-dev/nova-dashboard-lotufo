@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { demorar } from "./arquivosTeste";
 import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
 import { CaixaBoletim, JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, useAgirLocal } from "./Boletim";
 import type { Medicao } from "./Medicoes";
@@ -176,6 +177,7 @@ describe("Boletim no passo (issue #290, no kit)", () => {
     expect(botao.textContent).toBe("Registrando…");
     act(() => andar({ enviados: 3 * 1024, total: 4 * 1024 }));
     expect(botao.textContent).toBe("Enviando… 75%");
+    await demorar();
     expect(screen.getByRole("progressbar", { name: "Envio dos arquivos" }).textContent).toMatch(/^Enviando 1 arquivo, 4\sKB: 75%$/);
     act(() => andar({ enviados: 4 * 1024, total: 4 * 1024 }));
     expect(botao.textContent).toBe("Conferindo…");

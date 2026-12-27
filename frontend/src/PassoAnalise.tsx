@@ -268,7 +268,7 @@ function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
           ? <Arquivo tipo={arquivo.name.toLowerCase().endsWith(".xlsx") ? "xls" : "pdf"} nome={arquivo.name} detalhe={fmtTamanho(arquivo.size)}
               acoes={<Tirar rotulo={`Tirar ${arquivo.name}`} desligado={ocupado} aoTirar={() => setArquivo(null)} />} />
           : <Soltar texto="Arraste o documento" sub="PDF ou .xlsx" aceitar=".pdf,.xlsx" desligado={ocupado} aoEscolher={a => setArquivo(a[0] ?? null)} />}
-        {ocupado && arquivo && <BarraDoEnvio progresso={envio.progresso} arquivos={1} />}
+        <BarraDoEnvio envio={envio} />
         {erro && <Recusa>{erro}</Recusa>}
       </form>
     </Janela>
@@ -428,7 +428,7 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
           {anexo("Planilha (xlsx)", "planilha", planilha, setPlanilha, "Arraste a planilha", ".xlsx,.pdf,application/pdf")}
         </Grade>
       </fieldset>
-      {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
+      <BarraDoEnvio envio={envio} />
       {erro && <Recusa>{erro}</Recusa>}
     </CaixaForm>
   );

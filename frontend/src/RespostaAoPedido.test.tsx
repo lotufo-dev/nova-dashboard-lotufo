@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PedidoDaResposta } from "./RespostaAoPedido";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { demorar, sairDaVista } from "./arquivosTeste";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import type { RespostaOrgao } from "./respostasOrgao";
 
@@ -188,10 +189,12 @@ describe("Responder com documento: o arquivo subindo e o e-mail saindo", () => {
     const { janela } = await abrir();
     fireEvent.change(janela.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF"], "memoria.pdf", { type: "application/pdf" })] } });
     act(() => andar({ enviados: 4 * 1024, total: 10 * 1024 }));
+    await demorar();
     expect(janela.querySelector('.k-anexo-arquivo[data-estado="enviando"]')!.textContent).toMatch(/^memoria\.pdfEnviando… 40% de 10\sKB$/);
     const montar = within(janela).getByRole("button", { name: "Montar o e-mail" }) as HTMLButtonElement;
     expect([montar.getAttribute("aria-busy"), montar.disabled]).toEqual([null, true]);
     await act(async () => { entregar({ ...SITUACAO, arquivos: [...SITUACAO.arquivos, { id: 2, nome: "memoria.pdf", tamanho: 4096 }] }); });
+    await sairDaVista();
     expect(within(janela).getByText("memoria.pdf")).toBeTruthy();
     expect(janela.querySelector("[data-estado]")).toBeNull();
     expect(montar.disabled).toBe(false);

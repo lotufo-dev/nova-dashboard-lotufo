@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { brl } from "./formato";
 import { api, mensagemDeErro } from "./api";
-import { Baixar, FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
+import { Baixar, FilaDoEnvio, useFilaDeEnvio } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
@@ -9,8 +9,7 @@ import { fmtDataPura } from "./tempo";
 import { useMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Aviso, Carregando, Falha, Janela, MaisAcoes, Selo, Vazio } from "./pecasKit";
-import { Arquivo, Botao, BotaoLink, Bloco, CabecaBloco, Campo, Grade, Nota, Recusa, Rodape, Soltar,
-         Traco } from "./medicaoKit";
+import { Botao, BotaoLink, Bloco, CabecaBloco, Campo, Grade, Nota, Recusa, Rodape, Soltar, Traco } from "./medicaoKit";
 
 // Notas da medicao (spec §3 passo 3 e §7.1), no passo Notas da pagina da medicao, no kit (prototipo aprovado em
 // 03/12/2026, final-kit/passos.js pNotas e janelas.js 'desfazer'): a tabela das notas esperadas (uma por saida do
@@ -97,8 +96,6 @@ const pdf = (f: File) => f.type === "application/pdf" || f.name.toLowerCase().en
 type Linha = { icone: NomeIconeKit; titulo: string; apoio?: string; manual?: number };
 type Manual = { documento_id: number; nome: string; numero: string; emissao: string; valor: string };
 type Acao = "manual" | "validar" | "declarar" | "desfazer";
-/** Um PDF da fila de anexos, com a marca "é a fatura do consórcio" de quando foi solto. */
-type PdfNaFila = { arquivo: File; fatura: boolean };
 
 export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFechar, rotulo, comFrc = false, forte = false,
   feito = false, faltaNaFrc = false, aoContar, faltaValidar, soltar, comBalao, recarga = 0, nomes, textoSoltar }: {
@@ -124,9 +121,6 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   const [dados, setDados] = useState<Dados | null>(null);
   const [erroCarga, setErroCarga] = useState("");
   const [tentando, setTentando] = useState(false);
-  // os PDFs que se anexam, um por vez: o primeiro sobe, ou foi recusado e espera a pessoa; os outros esperam a vez
-  const [fila, setFila] = useState<PdfNaFila[]>([]);
-  const envio = useEnvioDeArquivo({ depois: "Lendo…" });
   const [acao, setAcao] = useState<Acao | null>(null);
   const [recusa, setRecusa] = useState<{ onde: Acao | "anexo"; texto: string } | null>(null);
   const [linhas, setLinhas] = useState<Linha[]>([]);
@@ -139,10 +133,10 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   const [desfazer, setDesfazer] = useState<{ nota: NotaVinculada; motivo: string } | null>(null);
   const [tentouJanela, setTentouJanela] = useState(false);
   const geracao = useRef(0);
+  const naTela = useRef(false);
+  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
   const anexarLinha = useRef<HTMLInputElement>(null);
-  const mudou = useRef(false);                               // um PDF ja' entrou e a pagina ainda nao sabe
-  const anexando = fila.length > 0 && !envio.erro;
-  const ocupado = anexando || acao !== null;
+  const mudou = useRef(false);                               // um PDF ja' entrou, ou pode ter entrado, e a pagina ainda nao sabe
   const rotuloBloco = rotulo ?? tituloMedicao(medicao);
 
   const carregar = async () => {
@@ -215,48 +209,42 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   const anexarArquivos = (arquivos: File[], comoFrc: boolean) => {
     const recusados: Linha[] = arquivos.filter(f => !pdf(f)).map(f => ({ icone: "erro", titulo: `${f.name}: não é PDF, não foi anexado.` }));
     if (recusados.length > 0) setLinhas(l => [...l, ...recusados]);
-    const pdfs = arquivos.filter(pdf).map(arquivo => ({ arquivo, fatura: comoFrc }));
-    if (pdfs.length > 0 && !ocupado) void enviarFila([...pdfs, ...fila.slice(1)]);
+    const pdfs = arquivos.filter(pdf);
+    if (pdfs.length === 0 || acao !== null) return;
+    setRecusa(null);
+    fila.juntar(pdfs, comoFrc);
   };
 
   // Um por vez, na ordem: cada resposta vira uma linha do resultado, e o primeiro que nao le abre o formulario de digitacao.
-  // O recusado para a fila na ficha dele, com o motivo: tentar de novo ou desistir dele a faz andar. A pagina so' sabe no
-  // fim: ela pode ir ao proximo passo, e levaria a recusa embora.
-  const enviarFila = async (pdfs: PdfNaFila[]) => {
-    const g = geracao.current;
-    let abriu = manual !== null;
-    setRecusa(null);
-    for (const [i, { arquivo, fatura }] of pdfs.entries()) {
-      setFila(pdfs.slice(i));
+  // `fatura`: a marca "é a fatura do consórcio" de quando o PDF foi solto
+  const fila = useFilaDeEnvio<boolean>({
+    frases: { depois: "Lendo…" },
+    enviar: async (envio, arquivo, fatura) => {
       const fd = new FormData();
       fd.append("arquivo", arquivo);
       fd.append("tipo_doc", fatura ? "fatura" : "nfs");
-      let r: Anexado;
-      try { r = await envio.enviar<Anexado>(`/api/medicoes/${medicao.id}/notas`, fd); } catch {
-        if (g !== geracao.current) continue;                  // a pagina saiu: a mensagem disse a recusa, e os outros seguem
-        carregar().catch(() => {});                           // o que ja' entrou (ou este, se so' a resposta se perdeu)
-        return;
-      }
+      const r = await envio.enviar<Anexado>(`/api/medicoes/${medicao.id}/notas`, fd);
       mudou.current = true;
       setLinhas(l => [...l, descrever(arquivo.name, r)]);
-      if (!r.repetido && !r.leitura.ok && r.nota_id === null && !fatura && !abriu) {
-        abriu = true; setTentouManual(false);
-        setManual({ documento_id: r.documento_id, nome: arquivo.name, numero: "", emissao: "", valor: "" });
+      if (!r.repetido && !r.leitura.ok && r.nota_id === null && !fatura && manual === null) {
+        setTentouManual(false);
+        setManual(m => m ?? { documento_id: r.documento_id, nome: arquivo.name, numero: "", emissao: "", valor: "" });
       }
-    }
-    setFila([]);
-    if (!mudou.current) return;
-    mudou.current = false;
-    try { await carregar(); aoMudar(); } catch (e) { setRecusa({ onde: "anexo", texto: mensagemDeErro(e) }); }
-  };
-  const subindo = (
-    <>
-      <FichaDoEnvio aoTentar={() => void enviarFila(fila)}
-        envio={{ ...envio, esquecer: () => { envio.esquecer(); void enviarFila(fila.slice(1)); } }} />
-      {fila.slice(1).map(({ arquivo }, i) => <Arquivo key={`${arquivo.name}-${i}`} nome={arquivo.name} detalhe="Na fila" estado="enviando" />)}
-      {recusa?.onde === "anexo" && <Recusa>{recusa.texto}</Recusa>}
-    </>
-  );
+    },
+    // a pagina so' sabe sem recusado nenhum a' espera na tela: ela pode ir ao proximo passo, e levaria a recusa embora
+    aoAcabar: async ({ conferir, restam }) => {
+      mudou.current ||= conferir;
+      if (!mudou.current) return;
+      try {
+        await carregar();
+        if (restam > 0 && naTela.current) return;
+        mudou.current = false;
+        aoMudar();
+      } catch (e) { setRecusa({ onde: "anexo", texto: mensagemDeErro(e) }); }
+    },
+  });
+  const ocupado = fila.andando || acao !== null;
+  const subindo = <><FilaDoEnvio fila={fila} />{recusa?.onde === "anexo" && <Recusa>{recusa.texto}</Recusa>}</>;
 
   const erroManual = (m: Manual) => ({
     numero: !/^\d{1,9}$/.test(m.numero) ? "Informe o número da nota, só com algarismos." : undefined,
@@ -562,7 +550,8 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
       {mostraSoltar && (
         <Bloco>
           {/* pedido do dono (16/12/2026, #1072): sem a frase "O RM importa a nota automaticamente…" */}
-          {!anexando && (
+          {/* o andamento toma o lugar dela, quando aparece */}
+          {!fila.envio.aVista && (
             <Soltar texto={textoSoltar ?? "Arraste os PDFs das notas"} forte={forte} varios aceitar=".pdf,application/pdf"
               sub="Vários PDFs de uma vez; o sistema lê o número, vincula e confere com o espelho e o RM"
               aoEscolher={a => anexarArquivos(a, frc)} />

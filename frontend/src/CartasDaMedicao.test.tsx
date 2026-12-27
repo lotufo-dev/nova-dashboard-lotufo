@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { demorar } from "./arquivosTeste";
 import { CartasDaMedicao, useCartas, usaCartas, type CartaDoPasso, type CartaMontada, type EstadoCartas } from "./CartasDaMedicao";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
@@ -98,6 +99,7 @@ describe("Cartas da medição (#953)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Anexar carta da medição assinada" }));
     fireEvent.change(arquivo(), { target: { files: [pdf("assinada.pdf")] } });
     act(() => andar({ enviados: 8 * 1024, total: 10 * 1024 }));
+    await demorar();
     expect(document.querySelector(".k-anexo-arquivo")!.textContent).toMatch(/^assinada\.pdfEnviando… 80% de 10\sKB$/);
     expect(trazidos).toEqual([document.querySelector(".k-anexo-arquivo")]);       // a ficha nasce embaixo do bloco
     act(() => andar({ enviados: 10 * 1024, total: 10 * 1024 }));
