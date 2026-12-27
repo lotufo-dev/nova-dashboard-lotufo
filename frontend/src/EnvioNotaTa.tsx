@@ -353,14 +353,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const [escolhaNaTela, setEscolhaNaTela] = useState<string[] | null>(null);
   const porGravar = useRef<string[] | null>(null);
   const gravandoEscolha = useRef(false);
-  // a gravacao que passa de 300 ms se anuncia (a mesma espera da casca); a rapida nao pisca
-  const [escolhaDemora, setEscolhaDemora] = useState(false);
-  const salvandoEscolha = escolhaNaTela !== null;
-  useEffect(() => {
-    if (!salvandoEscolha) return;
-    const espera = setTimeout(() => setEscolhaDemora(true), 300);
-    return () => { clearTimeout(espera); setEscolhaDemora(false); };
-  }, [salvandoEscolha]);
+  // so' a gravacao que demora se anuncia
+  const escolhaDemora = useSemPiscar(escolhaNaTela) !== null;
   const [tentou, setTentou] = useState(false);
   const [emailMexido, setEmailMexido] = useState(false);
   const [noEditor, setNoEditor] = useState<EmailNaTela | null>(null);

@@ -225,9 +225,25 @@ describe("Envio da nota no kit", () => {
     // o e-mail se monta de novo uma vez so', no fim
     expect(lidos()).toBe(antes + 1);
     expect([caixa(/CND Federal/).checked, caixa(/CND Estadual/).checked]).toEqual([true, true]);
-    expect(screen.queryByText(/Salvando…/)).toBeNull();
     await sairDaVista();
+    expect(screen.queryByText(/Salvando…/)).toBeNull();
     expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("a gravação que passa pouco da espera não faz “Salvando…” piscar: uma vez na tela, dá para ler", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const servidor = escolhaNoServidor(["1:federal"]);
+      montar({ envios: [PRONTO] });
+      fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+      fireEvent.click(caixa(/CND Federal/));
+      await act(() => vi.advanceTimersByTimeAsync(320));
+      expect(screen.getByText("0 de 2 no envio · Salvando…")).toBeTruthy();
+      await act(async () => servidor.posts[0].aceitar());
+      expect(screen.getByText("0 de 2 no envio · Salvando…")).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      expect(screen.getByText("0 de 2 no envio")).toBeTruthy();
+    } finally { vi.useRealTimers(); }
   });
 
   it("com o mesmo texto do servidor, o e-mail não se monta de novo: a caixa clicada continua com o foco e a tela não pula", async () => {
