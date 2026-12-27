@@ -18,7 +18,7 @@ import { Botao } from "./medicaoKit";
 import { desfazerAte, prazoDoDesfazer, useMensagem, useRetirarMensagem, type Recado } from "./mensagemFlutuante";
 import { useNaVista } from "./naVista";
 import { Aviso, CabecaCartao, Campo, Janela, Selo, Trava } from "./pecasKit";
-import { mesmoArquivo, mesmoOficio, mesmoTexto, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
+import { mesmoArquivo, mesmoOficio, mesmoTexto, tomDaRecusa, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
 
 // Fluxo do oficio (bloco 7): pleito de reajuste, pedido de prorrogacao e comunicacao de conclusao. Mesmo caminho
 // do protocolo (bloco 5), com um documento so': numero do oficio -> anexos -> carta -> assinado -> previa -> envio.
@@ -196,7 +196,7 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
           </>
         )}
       </Trava>
-      {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
+      {erro && <Aviso tom={tomDaRecusa(erro)} linha papel="alert">{erro}</Aviso>}
       <div className="k-botao-lista">
         <Botao type="submit" tom="cheio" ocupado={ocupado} gerundio="Criando…">Criar ofício</Botao>
         <Botao onClick={aoCancelar} disabled={ocupado}>Cancelar</Botao>
@@ -281,7 +281,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   // saiu e' a frase do proprio aviso, com o botao de concluir
   const recusa = (qual: Ato | "assinado") => recusada?.ato === qual && (
     <>
-      {recusada.motivo && !(recusada.reserva ?? (qual === "enviar" ? p.reserva : null))?.ja_saiu && <Aviso tom="ruim" linha papel="alert">{recusada.motivo}</Aviso>}
+      {recusada.motivo && !(recusada.reserva ?? (qual === "enviar" ? p.reserva : null))?.ja_saiu && <Aviso tom={tomDaRecusa(recusada.motivo)} linha papel="alert">{recusada.motivo}</Aviso>}
       {recusada.reserva ? avisoRetido(retidoDaRecusa("pleitos", p.id, recusada.reserva), recusada.reserva)
         : qual === "enviar" && p.reserva && avisoRetido(p.reserva)}
     </>

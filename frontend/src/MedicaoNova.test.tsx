@@ -361,8 +361,26 @@ describe("Nova medição no kit (#925)", () => {
       s.fora = false;
       fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: "1.200.000,00" } });
       await registrar();
-      await waitFor(() => expect(alerta()).toBe(`O servidor recusou o registro13ª Medição já existe neste contrato. ${JA_ENTROU} Os dados preenchidos e os arquivos foram mantidos.`));
+      await waitFor(() => expect(alerta()).toBe(`O servidor recusou o registro13ª Medição já existe neste contrato. ${JA_ENTROU} Os dados preenchidos e os arquivos foram mantidos.Abrir a medição`));
       expect(window.location.pathname).toBe("/obras/7/medicoes/nova");
+      fireEvent.click(screen.getByRole("button", { name: "Abrir a medição" }));
+      await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes/99"));
+    });
+
+    it("quem corrigia quando o servidor voltou lê que a medição entrou, em alerta e não em falha, com o botão que a abre", async () => {
+      const s = servidor();
+      apiForm.mockReset().mockImplementation(async () => { s.registradas = [{ id: 99, valor: 130000000 }]; s.fora = true; throw QUEDA; });
+      render(pagina());
+      await formularioPronto();
+      preencher();
+      await registrar();
+      fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: "1.200.000,00" } });
+      s.fora = false;
+      await segundo();
+      await waitFor(() => expect(alerta()).toBe(`13ª medição registrada${JA_ENTROU} Os dados preenchidos e os arquivos foram mantidos.Abrir a medição`));
+      expect(screen.getByRole("alert").className).toContain("k-aviso--alerta");
+      fireEvent.click(screen.getByRole("button", { name: "Abrir a medição" }));
+      await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes/99"));
     });
 
     it("quem já saiu da página não é levado dela: lê que ficou registrada", async () => {

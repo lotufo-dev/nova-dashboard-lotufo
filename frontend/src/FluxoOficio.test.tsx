@@ -428,6 +428,7 @@ describe("Um aviso por ato no cartão do ofício", () => {
       fora = false;
       await passar(MS_PERGUNTA);
       expect(screen.getByRole("alert").textContent).toBe(JA_ENTROU);
+      expect(screen.getByRole("alert").className).toContain("k-aviso--alerta");      // a carta foi montada: nada falhou
       expect(texto.value).toBe("Texto corrigido");
       expect(screen.queryByText("Carta montada.")).toBeNull();
       fireEvent.click(botao("Montar carta"));

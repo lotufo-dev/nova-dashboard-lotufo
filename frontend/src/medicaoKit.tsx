@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { useFocoNaCaixa } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Selo } from "./pecasKit";
+import { tomDaRecusa } from "./pedidoConferido";
 import "./medicao.css";
 
 // As pecas pequenas da pagina da medicao refeita no kit (prototipo aprovado em 03/12/2026, prototipos/medicao/final-kit,
@@ -350,11 +351,11 @@ export function TotalVivo({ pedido, aprovado, diferenca, negativa, rotuloPedido 
 /** O traco do valor que falta. */
 export const Traco = () => <span className="k-vazio-valor">—</span>;
 
-/** A recusa do servidor dentro do formulario, perto do botao, sem perder o digitado. */
-export function Recusa({ children }: { children: ReactNode }) {
+/** A recusa do servidor dentro do formulario, perto do botao, sem perder o digitado. O que ja' tinha entrado vai em alerta. */
+export function Recusa({ children, tom = tomDaRecusa(children) }: { tom?: "ruim" | "alerta"; children: ReactNode }) {
   return (
-    <div className="k-aviso k-aviso--ruim" role="alert">
-      <IconeKit nome="octo" className="k-aviso__icone" />
+    <div className={`k-aviso k-aviso--${tom}`} role="alert">
+      <IconeKit nome={tom === "ruim" ? "octo" : "alerta"} className="k-aviso__icone" />
       <p className="k-aviso__texto">{children}</p>
     </div>
   );

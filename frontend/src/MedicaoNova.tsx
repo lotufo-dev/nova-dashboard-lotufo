@@ -17,7 +17,7 @@ import { useNaVista } from "./naVista";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { DocumentosDaAbertura, type GrupoDocumentos } from "./documentosAbertura";
 import { AnuncioCarga, Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Trava, Vazio, type TrechoCaminho } from "./pecasKit";
-import { JA_ENTROU, mesmoArquivo, usePedidoConferido, type Entrou } from "./pedidoConferido";
+import { JA_ENTROU, mesmoArquivo, tomDaRecusa, usePedidoConferido, type Entrou } from "./pedidoConferido";
 import { centavosDoTexto, mesCivil, type Registrada, type TipoPlanilha } from "./PlanilhaCarta";
 import { ir, medicaoDaBusca, parseRota, trocarBusca, type Busca, type Origem, type Rota } from "./rota";
 import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
@@ -277,21 +277,26 @@ const falasDaMedicao = (nome: string) => ({ recusou: "O servidor recusou o regis
 const falasDoEspelho = (numero: string) => ({ recusou: "O servidor recusou o espelho", naoDeu: `O espelho da ${ord(numero)} medição não foi gerado`,
   se: `se o espelho da ${ord(numero)} medição foi gerado`, feito: `Espelho da ${ord(numero)} medição gerado` });
 
+/** `abrir`: o que a tentativa de antes gravou tem pagina. */
+type RecusaDoRegistro = { titulo: string; motivo: string; abrir?: () => void };
+
 /** O registro que abre a pagina da medicao, e a recusa dele no alto do formulario (`lugar`). A resposta que se perde nao diz que o
  *  servidor recusou. Quem saiu enquanto gravava fica onde esta', com o que digita la': o fim, ou a recusa, vai na mensagem
  *  flutuante, com a obra, e espera ser lido. */
 function useRegistro(falas: ReturnType<typeof falasDaMedicao>, obra: string) {
   const conferir = usePedidoConferido(), mostrar = useMensagem();
-  const [recusa, setRecusa] = useState<{ titulo: string; motivo: string } | null>(null);
+  const [recusa, setRecusa] = useState<RecusaDoRegistro | null>(null);
   const lugar = useRef<HTMLFormElement>(null);
+  const abrir = useRef<(() => void) | undefined>(undefined);       // a pagina do que a tentativa de antes gravou
   function recusar(e: unknown) {
     const motivo = mensagemDeErro(e);
-    if (!semResposta(e)) setRecusa({ titulo: falas.recusou, motivo });
+    if (!semResposta(e)) setRecusa({ titulo: falas.recusou, motivo, abrir: abrir.current });
     else setRecusa(motivo === SEM_CONEXAO ? { titulo: falas.naoDeu, motivo } : { titulo: `Não foi possível confirmar ${falas.se}`, motivo: SEM_CONEXAO });
   }
   /** Devolve a recusa, ou `null` se gravou. `destino`: a pagina que se abre para quem ainda esta' nesta. */
   async function gravar<T>(pedido: () => Promise<T>, entrou: Entrou<T>, leva: string | FormData, destino: (r: T) => Rota | Promise<Rota>): Promise<unknown> {
     setRecusa(null);
+    abrir.current = undefined;
     try {
       await conferir(pedido, entrou, { leva, formulario: true, lugar: lugar.current, recado: () => ({ naoDeu: falas.naoDeu, se: falas.se, onde: obra }),
         feito: async r => {
@@ -300,19 +305,21 @@ function useRegistro(falas: ReturnType<typeof falasDaMedicao>, obra: string) {
           else mostrar({ titulo: `${falas.feito}.`, texto: `${obra}.`, permanente: true,
             acao: { rotulo: para.tela === "medicao" ? "Abrir a medição" : "Abrir a obra", aoClicar: () => ir(para) } });
         },
-        dizer: motivo => setRecusa(motivo ? { titulo: motivo === JA_ENTROU ? falas.feito : falas.naoDeu, motivo } : null) });
+        jaEntrou: r => { abrir.current = () => void Promise.resolve(destino(r)).then(para => ir(para, { forcar: true })); },
+        dizer: motivo => setRecusa(motivo ? { titulo: motivo === JA_ENTROU ? falas.feito : falas.naoDeu, motivo, abrir: abrir.current } : null) });
       return null;
     } catch (e) { recusar(e); return e; }
   }
   return { recusa, lugar, gravar, recusar, limpar: () => setRecusa(null) };
 }
 
-function RecusaNoAlto({ recusa, mantidos }: { recusa: { titulo: string; motivo: string } | null; mantidos: string }) {
+function RecusaNoAlto({ recusa, mantidos }: { recusa: RecusaDoRegistro | null; mantidos: string }) {
   const alerta = useRef<HTMLDivElement>(null);
   useNaVista(recusa, () => alerta.current);
   return recusa && (
     <div className="nm-o-alerta" ref={alerta}>
-      <Aviso tom="ruim" papel="alert" titulo={recusa.titulo}>{recusa.motivo.replace(/\.?$/, ".")} {mantidos}</Aviso>
+      <Aviso tom={tomDaRecusa(recusa.motivo)} papel="alert" titulo={recusa.titulo}
+        acoes={recusa.abrir && <Botao pequeno onClick={recusa.abrir}>Abrir a medição</Botao>}>{recusa.motivo.replace(/\.?$/, ".")} {mantidos}</Aviso>
     </div>
   );
 }
