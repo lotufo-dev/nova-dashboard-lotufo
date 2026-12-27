@@ -981,6 +981,40 @@ describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
     expect(screen.queryByRole("button", { name: "Espelho feito fora do sistema" })).toBeNull();
   });
 
+  const registrado = (espelhoFora: object, props: object = {}) => {
+    api.mockResolvedValue({ regra: REGRA, espelhos: [] });
+    const aoMudar = vi.fn();
+    montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={aoMudar} feito
+      medicao={{ id: 1, tipo: "execucao", estado: "espelho_enviado", espelhoFora: { ...FEITO, ...espelhoFora } }} {...props} />);
+    return aoMudar;
+  };
+  const escolher = (nome: string) => fireEvent.change(screen.getByLabelText("Arquivo do espelho feito fora do sistema"),
+    { target: { files: [new File(["%PDF"], nome, { type: "application/pdf" })] } });
+
+  it("o PDF errado se troca no passo; a recusa fica na ficha do arquivo, com o motivo", async () => {
+    const aoMudar = registrado({});
+    expect(await screen.findByRole("button", { name: "Trocar o arquivo" })).toBeTruthy();
+    apiForm.mockRejectedValueOnce(new ApiErro(415, "senha.pdf: O PDF está protegido por senha"));
+    escolher("senha.pdf");
+    expect(await screen.findByText(/protegido por senha/)).toBeTruthy();
+    expect(aoMudar).not.toHaveBeenCalled();
+    apiForm.mockResolvedValueOnce({ repetido: false });
+    escolher("certo.pdf");
+    expect((await screen.findByText("Arquivo do espelho trocado.")).closest(".k-toast")!.textContent).toContain("certo.pdf no lugar de espelho.pdf.");
+    expect(apiForm.mock.lastCall![0]).toBe("/api/medicoes/1/espelho-fora/arquivo");
+    expect((apiForm.mock.lastCall![1].get("arquivo") as File).name).toBe("certo.pdf");
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it("o registro sem arquivo oferece anexar; quem só consulta não troca nem anexa", async () => {
+    registrado({ nome: null, tamanho: null });
+    expect(await screen.findByRole("button", { name: "Anexar o arquivo do espelho (PDF)" })).toBeTruthy();
+    cleanup();
+    registrado({}, { podeEditar: false });
+    await screen.findByRole("link", { name: "Baixar espelho.pdf" });
+    expect(screen.queryByRole("button", { name: "Trocar o arquivo" })).toBeNull();
+  });
+
   it("registrado, o passo mostra o feito em, a justificativa e o PDF para baixar", async () => {
     api.mockResolvedValue({ regra: REGRA, espelhos: [] });
     montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} feito

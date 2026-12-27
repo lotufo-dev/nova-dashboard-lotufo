@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from app import anexos_fora, arquivos, espelho_fora, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph, medicao_planilhas
 from app.api_auth import conexao
-from app.api_medicoes import COMPETENCIA, ID, MAX_INT64, _contrato_existe, _medicao_existe, peca_validada
+from app.api_medicoes import COMPETENCIA, ID, MAX_INT64, _contrato_existe, _medicao_existe, _pdf_validado, peca_validada
 from app.permissoes import exigir
 
 router = APIRouter()
@@ -286,12 +286,28 @@ def registrar_espelho_fora(medicao_id: ID, feito_em: str = Form(..., max_length=
     anexo = None
     if arquivo is not None and arquivo.filename:
         nome = arquivo.filename[-200:]
-        anexo = (nome, b"".join(arquivos.blocos_validados(arquivo)))
+        anexo = (nome, _pdf_validado(arquivo))            # abre num leitor de verdade: o que nao abre nao entra
     try:
         seguiram = espelho_fora.registrar(conn, usuario["id"], medicao_id, feito_em, justificativa, anexo)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return {"medicoes": seguiram, "espelho_fora": espelho_fora.da_medicao(conn, medicao_id)}
+
+
+@router.post("/api/medicoes/{medicao_id}/espelho-fora/arquivo")
+def trocar_arquivo_do_espelho_fora(medicao_id: ID, arquivo: UploadFile = File(...),
+                                   usuario: dict = Depends(exigir("editar_cadastros")),
+                                   conn: sqlite3.Connection = Depends(conexao)):
+    """O PDF errado (ou o que faltou) no registro do espelho feito fora: o de antes fica guardado, na historia."""
+    _medicao_existe(conn, medicao_id)
+    if espelho_fora.da_medicao(conn, medicao_id) is None:               # recusa antes de ler o arquivo
+        raise HTTPException(422, "Esta medição não tem o espelho feito fora do sistema registrado")
+    dados = _pdf_validado(arquivo)
+    try:
+        trocou = espelho_fora.trocar_arquivo(conn, usuario["id"], medicao_id, ((arquivo.filename or "espelho.pdf")[-200:], dados))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return {"repetido": not trocou, "espelho_fora": espelho_fora.da_medicao(conn, medicao_id)}
 
 
 @router.get("/api/medicoes/{medicao_id}/espelho-fora/arquivo")

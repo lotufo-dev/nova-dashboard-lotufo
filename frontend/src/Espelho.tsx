@@ -214,11 +214,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
       {feito && <FeitoEm data={dataBR(medicao.espelhoFora.feito_em)} extra=" · espelho feito fora do sistema" atual={atual} aoIrAtual={aoIrAtual} />}
       <Nota>Espelho feito fora do sistema em {dataBR(medicao.espelhoFora.feito_em)}
         {medicao.espelhoFora.usuario ? `, registrado por ${medicao.espelhoFora.usuario}` : ""}: “{medicao.espelhoFora.justificativa}”.</Nota>
-      {medicao.espelhoFora.nome && (
-        <Arquivo nome={medicao.espelhoFora.nome} detalhe={medicao.espelhoFora.tamanho != null ? fmtTamanho(medicao.espelhoFora.tamanho) : undefined}
-          acoes={<Baixar icone href={`/api/medicoes/${medicao.id}/espelho-fora/arquivo`} nome={medicao.espelhoFora.nome}
-            aria-label={`Baixar ${medicao.espelhoFora.nome}`}>Baixar</Baixar>} />
-      )}
+      <ArquivoDoEspelhoFora medicaoId={medicao.id} registro={medicao.espelhoFora} podeEditar={podeEditar} aoMudar={aoMudar} />
     </>
   );
   const janelaFora = janela?.tipo === "espelho-fora" && (
@@ -800,6 +796,46 @@ function JanelaEnvioExterno({ espelho, aoFechar, aoRegistrar }: {
         {erro && <Recusa>{erro}</Recusa>}
       </div>
     </Janela>
+  );
+}
+
+/** O PDF do espelho feito fora: baixar e, para quem edita, trocar o errado (ou anexar o que faltou). O registro em si nao
+ *  se desfaz; o arquivo de antes fica guardado, com a troca na linha do tempo. */
+function ArquivoDoEspelhoFora({ medicaoId, registro, podeEditar, aoMudar }: {
+  medicaoId: number; registro: EspelhoFora; podeEditar: boolean; aoMudar: () => void;
+}) {
+  const mensagem = useMensagem();
+  const envio = useEnvioDeArquivo();
+  const entrada = useRef<HTMLInputElement>(null);
+  const url = `/api/medicoes/${medicaoId}/espelho-fora/arquivo`;
+  async function trocar(arquivo: File) {
+    const fd = new FormData();
+    fd.append("arquivo", arquivo);
+    let r: { repetido: boolean };
+    try { r = await envio.enviar(url, fd); } catch { return; }      // o motivo fica na ficha do arquivo
+    mensagem(r.repetido ? { titulo: "Este já é o arquivo do espelho.", texto: arquivo.name }
+      : registro.nome ? { titulo: "Arquivo do espelho trocado.", texto: `${arquivo.name} no lugar de ${registro.nome}.` }
+      : { titulo: "Arquivo do espelho anexado.", texto: arquivo.name });
+    aoMudar();
+  }
+  const botao = podeEditar && (
+    <BotaoLink icone={registro.nome ? undefined : "clipe"} aria-disabled={envio.enviando || undefined}
+      onClick={() => { if (!envio.enviando) entrada.current?.click(); }}>{registro.nome ? "Trocar o arquivo" : "Anexar o arquivo do espelho (PDF)"}</BotaoLink>
+  );
+  return (
+    <>
+      {registro.nome ? (
+        <Arquivo nome={registro.nome} detalhe={registro.tamanho != null ? fmtTamanho(registro.tamanho) : undefined}
+          acoes={<><Baixar icone href={url} nome={registro.nome} aria-label={`Baixar ${registro.nome}`}>Baixar</Baixar>{botao}</>} />
+      ) : botao && <div>{botao}</div>}
+      {podeEditar && (
+        <>
+          <input ref={entrada} type="file" name="arquivo" accept="application/pdf,.pdf" hidden aria-label="Arquivo do espelho feito fora do sistema"
+            onChange={ev => { const f = ev.currentTarget.files?.[0]; ev.currentTarget.value = ""; if (f) void trocar(f); }} />
+          <FichaDoEnvio envio={envio} aoTentar={f => void trocar(f)} />
+        </>
+      )}
+    </>
   );
 }
 
