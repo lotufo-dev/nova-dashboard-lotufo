@@ -15,7 +15,7 @@ import { useMensagem } from "./mensagemFlutuante";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { DocumentosDaAbertura, type GrupoDocumentos } from "./documentosAbertura";
 import { AnuncioCarga, Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Vazio, type TrechoCaminho } from "./pecasKit";
-import { centavosDoTexto, mesCivil, type Registrada, type TipoPlanilha } from "./PlanilhaCarta";
+import { avisoDoEmail, centavosDoTexto, mesCivil, type Registrada, type TipoPlanilha } from "./PlanilhaCarta";
 import { ir, medicaoDaBusca, parseRota, trocarBusca, type Busca, type Origem, type Rota } from "./rota";
 import { anoImpossivel, DATA_MINIMA, fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
 import { coladoRecusado } from "./valorColado";
@@ -49,6 +49,8 @@ type Sugestao = {
   carta_montada?: boolean; reajuste_na_carta?: boolean;
   /** #1078 (`cartas_medicao.carta_propria_do_reajuste`): o reajuste enviado por fora tem carta propria, pedida no registro */
   carta_do_reajuste?: boolean;
+  /** quantos bytes o e-mail da planilha/carta leva; null onde ela nao sai por e-mail (`planilha_envio.limite_do_email`) */
+  limite_do_email?: number | null;
 };
 /** Por onde a medicao comeca (#952). */
 export type Porta = "protocolar" | "externo" | "registrar" | "espelho";
@@ -415,7 +417,7 @@ const PLANILHA = { chave: "planilha", id: "nm-planilha", rotulo: "Planilha (.xls
 const EXTS_COMPLEMENTAR = ["pdf", "xlsx"];   // `api_medicoes.peca_validada`
 // #1020: os tetos do servidor, conferidos ao anexar: a recusa vem com o arquivo e o tamanho, nao so' no fim do registro
 const MB = 1024 * 1024;
-const TETO_OFICIO = 10 * MB;       // `arquivos.TETO_BYTES`
+const TETO_OFICIO = 40 * MB;       // `pdfs.TETO_BYTES_PACOTE`: o mesmo do "Anexar assinada" do passo
 const TETO_PLANILHA = 25 * MB;     // `api_medicoes.TETO_PLANILHA`: a planilha em PDF
 const TETO_REGISTRO = 44 * MB;
 const TETO_COMPLEMENTARES = 40 * MB;   // `api_medicoes.TETO_DOCUMENTOS_NA_ABERTURA`, somados     // `limites.TETO_MULTIPART` menos a folga do multipart (`assinados_envio.TETO_REGISTRO`)
@@ -675,6 +677,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     return r;
   }
   const grandes = outrosGrandes();
+  // o que passa do e-mail se diz ja' ao anexar, e nao depois de a carta voltar assinada
+  const noEmail = comEnvio ? 0 : [oficio, s.planilha, ...daPlanilha.map(d => d.arquivo), ...anexados.map(d => s.docs[d.tipo])]
+    .reduce((t, f) => t + (f?.size ?? 0), 0);
+  const avisoEmail = avisoDoEmail(noEmail, sug?.limite_do_email);
 
   function validar(): Erros {
     const e: Erros = tamanhos();
@@ -954,6 +960,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
           )}
           <DocumentosDaAbertura grupos={grupos} anexos={anexos} erros={{ ...grandes, oficio: erros.oficio, planilha: erros.planilha, reajuste_carta: erros.reajusteCarta }} desligado={desl} ativo={visivel && !confirmando}
             aoAnexar={(chave, f) => (ehArquivo(chave) ? muda({ [CAMPO_DO_ARQUIVO[chave]]: f }) : setS(x => ({ ...x, docs: { ...x.docs, [chave]: f } })))} />
+          {avisoEmail && <Aviso tom="alerta" papel="status">{avisoEmail} {NAO_IMPEDE}</Aviso>}
           {comEnvio && envio}
         </div>
       </section>

@@ -359,15 +359,16 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const anexarAssinado = (f: File) => void anexar("assinado", assinado, f, "PDF assinado anexado.");
   const montar = () => agir("montar", async () => {
     montadoAqui.current = corpo.trim();
+    let r: (Partial<Pleito> & { numero_mudou?: boolean }) | undefined;
     try {
-      const r = await api<Partial<Pleito>>(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo, carta_vista: p.montado_sha256 ?? null, assinada_vista: p.assinado_sha256 ?? null }) });
+      r = await api<Partial<Pleito> & { numero_mudou?: boolean }>(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo, carta_vista: p.montado_sha256 ?? null, assinada_vista: p.assinado_sha256 ?? null }) });
       if (r?.corpo_carta) montadoAqui.current = r.corpo_carta.trim();       // a caixa vazia sai com o texto padrao
     } catch (e) {
       if (cartaMudou(e)) aoMudar();        // outra pessoa montou ou anexou a assinada: o cartao traz a carta dela
       throw e;
     }
     setOutroTexto(false);
-    avisar({ titulo: "Carta montada.", texto: p.numero_oficio ?? undefined });
+    avisar({ titulo: "Carta montada.", texto: r?.numero_mudou ? `Nº ${r.numero_oficio}, com o ano da data da carta.` : p.numero_oficio ?? undefined });
     aoMudar();
   });
   const atualizarCurva = () => agir("curva", async () => {

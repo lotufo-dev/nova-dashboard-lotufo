@@ -171,6 +171,8 @@ describe("Cartas da medição (#953)", () => {
     fireEvent.change(within(janela).getByLabelText(/Nº da carta/), { target: { value: "405" } });
     await waitFor(() => expect(within(janela).getByText("Nº CT/405/LT/2026 já usado")).toBeTruthy());
     expect(within(janela).getByText("carta da 12ª medição (045/2025)")).toBeTruthy();
+    // o servidor precisa saber qual das duas cartas se numera, para avisar do numero igual ao da outra
+    expect(api.mock.calls.some(([u]) => String(u).includes("/cartas/numero?papel=reajuste&numero=405"))).toBe(true);
     // o ano com dois numeros e a data futura param aqui, na previa e na montagem
     for (const [dia, frase] of [["0026-12-06", "Confira o ano: digite os quatro números."], ["2999-01-01", "A data da carta não pode ser futura."]]) {
       fireEvent.change(within(janela).getByLabelText(/Data/), { target: { value: dia } });

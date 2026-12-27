@@ -4,6 +4,7 @@ Digitado a mao, porque o contador e' da empresa inteira e vive fora do sistema. 
 ("301" -> "CT-301-LT-2026") e AVISA quando o numero ja' foi usado, sem travar. Entidade sem sigla de
 oficio (consorcio com carta propria, como o Integra BRT) numera "CARTA-048-2026".
 """
+import datetime
 import re
 
 from app import nome_obra
@@ -20,6 +21,32 @@ def canonico(digitado: str, sigla: str | None, ano: int) -> str:
         raise ValueError("Informe o número do ofício (ex.: 301)")
     n, a = int(m.group(1)), int(anos[-1]) if anos else ano
     return f"CT-{n:03d}-{sigla}-{a}" if sigla else f"CARTA-{n:03d}-{a}"
+
+
+def digitou_o_ano(digitado: str | None) -> bool:
+    return bool(_ANO.search(str(digitado or "")))
+
+
+def na_data(conn, entidade: str, doc_id: int, canon: str | None, data: datetime.date) -> str | None:
+    """O numero do protocolo ou do pleito com o ano da data da carta, como na carta da medicao. So' troca o ano que a
+    criacao pos sozinha, o do dia dela (`ano_digitado` na auditoria); o que a pessoa digitou, ao criar ou ao corrigir o
+    numero, fica."""
+    return re.sub(r"\d{4}$", str(data.year), canon) if canon and ano_digitado(conn, entidade, doc_id) is False else canon
+
+
+def ano_digitado(conn, entidade: str, doc_id: int) -> bool | None:
+    """Se a pessoa digitou o ano do numero deste protocolo ou pleito; None no de antes de a auditoria guardar isso."""
+    r = conn.execute("SELECT json_extract(depois, '$.ano_digitado') FROM audit_log WHERE entidade=? AND entidade_id=? "
+                     "AND acao IN (?,?) ORDER BY id DESC LIMIT 1",
+                     (entidade, str(doc_id), f"{entidade}.criar", f"{entidade}.corrigir")).fetchone()
+    return None if r is None or r[0] is None else bool(r[0])
+
+
+def renumerar(texto: str | None, velho: str | None, novo: str | None) -> str | None:
+    """O texto da carta com o numero novo no lugar do velho, escrito de um jeito ou do outro (CT-404-LT-2026, CT/404/LT/2026)."""
+    if not texto or not velho or not novo or velho == novo:
+        return texto
+    return texto.replace(na_carta(velho), na_carta(novo)).replace(velho, novo)
 
 
 def na_carta(canon: str) -> str:
@@ -81,15 +108,36 @@ def usos(conn, canon: str, ignorar: tuple[str, int] | None = None) -> list[str]:
             continue
         from app import medicoes     # import local: medicoes e' pesado e este modulo e' lido cedo
         out.append(f"carta da {medicoes.titulo(dict(r))} ({nome_obra.exibicao(r)})")
-    for r in conn.execute(          # issue #953 (parte B): a carta montada e ainda nao enviada tambem reserva o numero
-            f"SELECT DISTINCT m.id, m.numero, m.tipo, {nome_obra.COLUNAS} FROM medicao_cartas mc "
-            "JOIN medicoes m ON m.id=mc.medicao_id JOIN contratos c ON c.id=m.contrato_id "
-            "WHERE mc.numero_oficio=? AND mc.origem='montada' AND mc.id = (SELECT MAX(x.id) FROM medicao_cartas x "
-            "WHERE x.medicao_id=mc.medicao_id AND x.papel=mc.papel) "
-            "AND NOT EXISTS (SELECT 1 FROM medicao_planilha_envios e WHERE e.medicao_id=m.id AND e.numero_oficio=?) "
-            "ORDER BY m.id", (canon, canon)):
-        if ignorar == ("medicao", r["id"]):
+    por_fora = {}
+    for r in conn.execute(          # a carta da nota enviada por fora: a que saiu pelo sistema ja' entrou pelo protocolo dela, e
+            # a mesma medicao no protocolo que pergunta, ou na carta da planilha dela, nao acusa a si mesma
+            f"SELECT m.id, m.numero, m.tipo, m.contrato_id, mp.data, {nome_obra.COLUNAS} FROM medicao_protocolos mp "
+            "JOIN medicoes m ON m.id=mp.medicao_id JOIN contratos c ON c.id=m.contrato_id "
+            "WHERE mp.numero_oficio=? AND mp.etapa='nota' AND mp.protocolo_id IS NULL AND mp.desfeita_em IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM protocolo_medicoes pm JOIN protocolos p ON p.id=pm.protocolo_id "
+            "WHERE pm.medicao_id=m.id AND p.situacao<>'descartado' AND (p.numero_oficio=mp.numero_oficio OR p.id=?)) "
+            "ORDER BY m.id, mp.id", (canon, ignorar[1] if ignorar and ignorar[0] == "protocolo" else None)):
+        por_fora.setdefault((r["contrato_id"], r["data"]), []).append(dict(r))
+    for juntas in por_fora.values():          # um registro por fora leva a medicao e o reajuste: uma linha so'
+        if ignorar and ignorar[0] == "medicao" and any(m["id"] == ignorar[1] for m in juntas):
             continue
         from app import medicoes
-        out.append(f"carta montada da {medicoes.titulo(dict(r))} ({nome_obra.exibicao(r)})")
+        principal = next((m for m in juntas if m["tipo"] != "reajuste"), juntas[0])
+        out.append(f"nota da {medicoes.titulo(principal)}, enviada por fora ({nome_obra.exibicao(principal)})")
+    vistas = set()
+    for r in conn.execute(          # issue #953 (parte B): a carta montada e ainda nao enviada tambem reserva o numero, e a
+            # que foi ao orgao (a do reajuste, que nao da' o numero do envio) segue com o dela depois da revisao
+            f"SELECT m.id, m.numero, m.tipo, {nome_obra.COLUNAS}, mc.id AS carta_id, mc.id = (SELECT MAX(x.id) "
+            "FROM medicao_cartas x WHERE x.medicao_id=mc.medicao_id AND x.papel=mc.papel) AS atual FROM medicao_cartas mc "
+            "JOIN medicoes m ON m.id=mc.medicao_id JOIN contratos c ON c.id=m.contrato_id "
+            "WHERE mc.numero_oficio=? AND mc.origem='montada' "
+            "AND NOT EXISTS (SELECT 1 FROM medicao_planilha_envios e WHERE e.medicao_id=m.id AND e.numero_oficio=?) "
+            "ORDER BY m.id, atual DESC", (canon, canon)):
+        if ignorar == ("medicao", r["id"]) or r["id"] in vistas:
+            continue
+        from app import cartas_medicao, medicoes
+        if not r["atual"] and r["carta_id"] not in cartas_medicao.que_sairam(conn, r["id"]):
+            continue
+        vistas.add(r["id"])
+        out.append(f"carta {'montada ' if r['atual'] else ''}da {medicoes.titulo(dict(r))} ({nome_obra.exibicao(r)})")
     return out

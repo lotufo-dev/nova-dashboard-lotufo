@@ -8,7 +8,7 @@ import yaml
 
 from app import (arquivos, auth, cadastro_aplicar, correio, cronograma, db, graph, leitura_pdf, medicoes, paineis,
                  pleitos, reajuste, tempo)
-from tests.test_protocolo import _assinar, _contrato
+from tests.test_protocolo import _assinar, _contrato, _textos
 
 # Gera PDF com a fonte da producao (Arial no Windows): a CI roda este modulo nos dois jobs (marcador pdf).
 pytestmark = pytest.mark.pdf
@@ -49,6 +49,26 @@ def test_reajuste_so_para_data_base_do_contrato_e_ciclo_corrente(cenario):
     pid = pleitos.criar(c, ids["uid"], ids["contrato"], "reajuste", "122", data_base_mes="2024-06")
     p = pleitos.detalhe(c, pid)
     assert (p["ciclo"], p["numero_oficio"]) == (2026, "CT-122-LT-2026")
+
+
+@pytest.mark.parametrize("digitado,numero", [("310", "CT-310-LT-2027"), ("310/2026", "CT-310-LT-2026")])
+def test_oficio_criado_em_dezembro_e_montado_em_janeiro_leva_o_ano_da_carta(cenario, monkeypatch, digitado, numero):
+    c, ids = cenario
+    monkeypatch.setattr(tempo, "hoje_local", lambda: D(2026, 12, 30))
+    pid = pleitos.criar(c, ids["uid"], ids["contrato"], "prazo", digitado, dias=120, justificativa="Chuvas acima da média")
+    assert pleitos.detalhe(c, pid)["numero_oficio"] == "CT-310-LT-2026"
+    c.execute("INSERT INTO pleitos (contrato_id, tipo, dias, justificativa, numero_oficio, usuario_id, situacao) "
+              "VALUES (?, 'conclusao', NULL, NULL, 'CT-310-LT-2027', ?, 'enviado')", (ids["contrato"], ids["uid"]))
+    c.commit()
+    monkeypatch.setattr(tempo, "hoje_local", lambda: D(2027, 1, 4))
+    r = pleitos.montar(c, ids["uid"], pid, "Segue o ofício CT/310/LT/2026.")
+    texto = " ".join(_textos(r["arquivo"])[0].split())
+    d = pleitos.detalhe(c, pid)
+    assert d["numero_oficio"] == numero
+    assert r["numero_mudou"] == (digitado == "310")
+    assert texto.count(numero.replace("-", "/")) == 2 and "4 de janeiro de 2027" in texto       # no alto e no texto
+    # o numero novo ja' foi usado: a lista do que conferir diz, antes de assinar
+    assert ("oficio_repetido" in [x["codigo"] for x in d["pendencias"]]) == (digitado == "310")
 
 
 def test_prazo_exige_dias_e_justificativa_e_chuva_vira_pendencia(cenario):

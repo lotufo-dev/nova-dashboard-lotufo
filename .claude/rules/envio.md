@@ -63,15 +63,27 @@ paths:
   registrado; o histórico fica. A prévia ao órgão parte do Para e do Cc do último envio do mesmo contrato e da
   mesma etapa (`destinatarios.py`, #993): o fiscal vigente que nunca foi num envio da etapa, ou que não era o vigente no
   último, toma o lugar do antigo, e o endereço do cadastro que nunca foi num envio da etapa se junta (`docs/adr/0002`,
-  emenda de 16/12/2026).
+  emenda de 16/12/2026). Com o fiscal novo ainda sem e-mail no cadastro, o antigo sai do mesmo jeito, e a prévia diz quem
+  saiu (`destinatarios.fiscal_sem_email`). O endereço que devolveu a planilha/carta por estar errado (`endereco_errado`,
+  pelo código que diz mais no aviso inteiro, `codigo_da_devolucao`) não volta em nenhum e-mail da obra: no lugar dele
+  entra o do reenvio (`destinatarios.sem_os_devolvidos`). A caixa
+  cheia ou a mensagem recusada só devolve a medição para reenviar, ao mesmo endereço ou a outro, e a tela só afirma que o
+  endereço existe quando a caixa respondeu (`endereco_existe`).
 - **O que vai ao órgão.** O corpo é montado pela lista real de anexos. As certidões são as escolhidas no envio
   (`certidoes_selecao`). A certidão vencida vai com alerta, sem exigir motivo por esse vencimento. A janela de confirmação
   lista o que vai, o que falta e o que vai vencido, e a auditoria grava a lista (`docs/adr/0002`, emenda de
-  07/12/2026). Link de arquivo grande só dos hosts de `DASH_SHAREPOINT_HOSTS`.
+  07/12/2026). A folha do DP de mês anterior, que vai no lugar da pedida, entra no mesmo alerta. Link de arquivo grande só dos
+  hosts de `DASH_SHAREPOINT_HOSTS`; ele só chega ao órgão pelo texto, então o que a pessoa apagou do corpo o servidor põe de
+  volta, e o texto que saiu fica na auditoria do envio. O nº da medição no que sai (nota, FRC, carta, assunto e nome dos
+  arquivos) é o do órgão (`medicoes.no_orgao`), e o "Rev" conta só as versões que ele já recebeu.
 - **Ofício** (`pleitos.py`, `FluxoOficio.tsx`): sai igual à prévia. O envio leva os anexos (nome, tamanho e conteúdo) e as
   pendências que a pessoa viu, e o servidor recusa se algum mudou, antes e depois da reserva; a prévia aberta se atualiza
   no lugar, com o e-mail escrito, e pede a justificativa outra vez. Montar e corrigir dizem a carta montada e a assinada que
   a página mostrava: com outra no servidor, 409 com quem mudou e quando.
+- **O anexo se abre antes de entrar** (`arquivos.anexo_que_abre`): o PDF, a planilha ou o zip que não abre é recusado com o
+  nome do arquivo. O PDF que só passa dos tetos da leitura abriu, e segue.
+- **O envio confere o que a tela mostrou**: anexos, certidões, links, pendências e quem a prévia sugeriu no Para e no Cc
+  (`destinatarios.mudou_desde_a_previa`). Mudou, recusa com `ANEXOS_MUDARAM` e a prévia se lê de novo.
 - **Carta da nota** (MT-PAR, SES, prefeituras; `docs/adr/0033`): sai com a âncora da diretoria e o assinado é
   conferido em segundo plano (`conferencia_cartas`, alvo `PROTOCOLO`); o envio não espera, e a janela lista a
   conferência em "Carta assinada". Só recusa na hora o que depende do arquivo (FRC, notas, termo). Na MT-PAR com
@@ -106,7 +118,8 @@ paths:
   colega apaga o aviso, mas não é reenvio. A devolução que só cita alguém que não estava no e-mail (uma pessoa da lista do órgão) avisa em amarelo, "para
   ao menos um destinatário": os outros podem ter recebido.
   Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da
-  planilha anexada à mão: o leitor acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
+  planilha anexada à mão: o leitor (num processo à parte, uma por vez e com prazo: `leitor_planilha.ler_com_limite`), com o nosso nº
+  da medição ou com o do órgão no nome e nas abas, acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
   com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão), por isso não vira versão por
   cima de revisão ainda não enviada nem de envio em andamento, e não vira sozinha quando o remetente é do domínio
   de quem enviou nem quando a resposta foi escrita antes da versão vigente, ou no dia em que
@@ -126,7 +139,9 @@ paths:
   que já estava na medição, o que não se baixa (a recusa do Graph tenta de novo nas leituras seguintes, até 3 vezes),
   o anexo que não é arquivo e o que não se reconhece ficam na resposta com o nome e o motivo, uma linha por nome, e a
   resposta entra de qualquer jeito. Na obra própria, a nota de outra empresa fica só na resposta, com o motivo, e a que
-  já estava guardada por ela não vai no envio. A impressão que diz que a nota está cancelada tira do envio todas as vias
+  já estava guardada por ela não vai no envio; a que a pessoa soltou em Notas avisa no passo Envio e na confirmação
+  (`protocolo.notas_de_fora`). De dois PDFs da mesma nota (número, emissor e valor iguais) vai o último
+  anexado (`protocolo._vias_de_antes`). A impressão que diz que a nota está cancelada tira do envio todas as vias
   dela, em qualquer medição em que estejam, e o passo Envio e a confirmação dizem que falta a nova
   (`docs/adr/0017`, emendas de 26/12/2026). A resposta já gravada dessas medições tem o PDF que falta buscado na leitura
   seguinte. Essa resposta não se classifica na Análise do órgão.

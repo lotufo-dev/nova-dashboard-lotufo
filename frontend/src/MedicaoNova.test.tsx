@@ -900,6 +900,31 @@ describe("Leitura da planilha na Nova medição (#952)", () => {
   });
 });
 
+describe("Leitura da planilha: uma por vez", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+
+  it("trocar o nº durante a leitura espera a que está em curso e lê uma vez só, com o último nº", async () => {
+    const soltar: (() => void)[] = [];
+    const VAZIO = { valor_centavos: null, arquivo: null, origem: null, confirmou: null, motivo: "sem aba de resumo", avisos: [] };
+    responder();
+    apiForm.mockImplementation((url: string) => (url.endsWith("/planilhas/leitura")
+      ? new Promise(ok => { soltar.push(() => ok({ medicao: VAZIO, reajuste: VAZIO })); }) : Promise.resolve({})));
+    await abrir();
+    await formularioPronto();
+    const leituras = () => apiForm.mock.calls.filter(([u]) => String(u).endsWith("/planilhas/leitura"));
+    fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [new File(["PK"], "p.xlsx")] } });
+    await waitFor(() => expect(leituras().length).toBe(1));
+    for (const n of ["14", "15", "16"]) {
+      fireEvent.change(screen.getByLabelText("Nº da medição"), { target: { value: n } });
+      await new Promise(ok => setTimeout(ok, 400));               // a pausa depois de digitar
+    }
+    expect(leituras().length).toBe(1);
+    soltar[0]();
+    await waitFor(() => expect(leituras().length).toBe(2));
+    expect((leituras()[1][1] as FormData).get("numero")).toBe("16");
+  });
+});
+
 describe("Leitura da planilha: trocar ou tirar o arquivo (#952, segunda revisão)", () => {
   const xlsx = (nome: string) => new File(["PK"], nome, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   const lido = (v: number | null) => ({ valor_centavos: v, arquivo: v === null ? null : "a.xlsx", origem: v === null ? null : "Resumo!E10",
@@ -1353,6 +1378,33 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     expect((fd.get("planilha_pdf") as File).name).toBe("planilha exportada.pdf");
     expect(fd.has("reajuste_xlsx")).toBe(false);
     expect(fd.getAll("documentos_tipos")).toEqual(["memoria"]);
+  });
+
+  it("o que passa dos 25 MB do e-mail avisa ao anexar, com a saída, e não impede; no portal e no envio externo, não avisa", async () => {
+    const MB = 1024 * 1024;
+    const com = (f: File, mb: number) => { Object.defineProperty(f, "size", { value: mb * MB }); return f; };
+    const aviso = () => screen.queryByText(/o e-mail ao órgão leva até 25,0\sMB: com eles, o envio pelo sistema não sai\. Anexe uma versão mais leve/);
+    responder({ sug: { ...SUG, documentos: DOCS, limite_do_email: 25 * MB } });
+    await abrir();
+    await formularioPronto();
+    anexar("nm-planilha", com(xlsx("obra.xlsx"), 24));
+    expect(aviso()).toBeNull();
+    anexar("nm-doc-fotos", com(pdf("fotos.pdf"), 2));
+    expect(texto(aviso())).toContain("Não impede o registro.");
+    cleanup();
+    responder({ sug: { ...SUG, documentos: DOCS, limite_do_email: null } });
+    await abrir();
+    await formularioPronto();
+    anexar("nm-planilha", com(xlsx("obra.xlsx"), 26));
+    expect(aviso()).toBeNull();
+    cleanup();
+    responder({ sug: { ...SUG, documentos: DOCS, limite_do_email: 25 * MB } });
+    await abrir({ busca: { porta: "externo" } });
+    await formularioPronto();
+    anexar("nm-oficio", com(pdf("carta assinada.pdf"), 11));                     // o mesmo teto do "Anexar assinada" do passo
+    expect(document.getElementById("nm-oficio-erro")).toBeNull();
+    anexar("nm-planilha", com(xlsx("obra.xlsx"), 26));
+    expect(aviso()).toBeNull();
   });
 
   it("planilha .xlsx acima de 40 MB, em PDF acima de 25 MB e arquivos que somam mais de 44 MB são recusados ao anexar, com o nome e o tamanho (#1020, #1019)", async () => {

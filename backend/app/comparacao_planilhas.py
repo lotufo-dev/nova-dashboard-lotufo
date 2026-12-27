@@ -8,8 +8,9 @@ So' leitura: os dois xlsx ja' guardados com as versoes de `medicao_planilhas` pa
   ocorrencia (o "s/c" se repete). Nº repetido tambem conta a ocorrencia.
 - Mudou: valor desta medicao (centavos) ou quantidade desta medicao (3 casas) diferente; o item que so' existe numa
   versao e' "incluido" ou "retirado". Item igual nao entra.
-- A soma dos itens de cada versao tem de fechar, no centavo, com o TOTAL DESTA MEDIÇÃO (ou TOTAL GERAL) escrito na
-  propria planilha, quando ela o escreve: diferenca que nao fecha nao se mostra.
+- A soma dos itens de cada versao tem de fechar com o TOTAL DESTA MEDIÇÃO (ou TOTAL GERAL) escrito na propria
+  planilha, quando ela o escreve, a menos do arredondamento (`leitura.conferir_soma`): diferenca que nao fecha nao se
+  mostra. A conta entre as duas versoes e' sempre a soma exata das diferencas dos itens.
 - Versao que o leitor recusa, planilha em PDF, sem planilha ou acima do teto do leitor: "nao comparavel".
 
 Issue #954 (P35), entre duas versoes quaisquer: os totais da medicao e do reajuste vem sempre, pelo leitor da
@@ -20,7 +21,7 @@ dele, quando o tamanho das abas visiveis muda entre as versoes, a mensagem e' ES
 import logging
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from app import arquivos, leitor_planilha
+from app import arquivos, leitor_planilha, medicoes
 from app import leitura_planilha_medicao as leitura
 
 log = logging.getLogger("app.comparacao_planilhas")
@@ -126,7 +127,8 @@ def _nao_lido(motivo: str) -> dict:
     return {"valor_centavos": None, "motivo": motivo}
 
 
-def totais(dados: bytes | None, recusa: str | None, numero: int) -> tuple[dict, dict, tuple | None]:
+def totais(dados: bytes | None, recusa: str | None, numero: int,
+           no_orgao: int | None = None) -> tuple[dict, dict, tuple | None]:
     """(medicao, reajuste, tamanho das abas) de uma versao. Cada total e' {"valor_centavos", "motivo"}, lido pelo
     leitor da abertura; o tamanho e' a tupla (nome, ultima linha, ultima coluna) das abas visiveis, ou None quando o
     arquivo nao abre."""
@@ -142,7 +144,7 @@ def totais(dados: bytes | None, recusa: str | None, numero: int) -> tuple[dict, 
     tamanho = tuple((a.nome, max((r for r, _ in a.cel), default=0), max((c for _, c in a.cel), default=0))
                     for a in pasta.abas if a.visivel)
     try:
-        med, rj = leitor_planilha.ler_conjunto([pasta], numero)
+        med, rj = leitor_planilha.ler_conjunto([pasta], numero, no_orgao=no_orgao)
     except leitura.PlanilhaRecusada as e:
         return _nao_lido(str(e)), _nao_lido(str(e)), tamanho
     except Exception:
@@ -180,7 +182,7 @@ def _escolher(versoes: list, de: int | None, para: int | None):
     return v_de, v_para
 
 
-def _lado(v, numero: int) -> tuple[dict, bytes | None, tuple | None]:
+def _lado(v, numero: int, no_orgao: int) -> tuple[dict, bytes | None, tuple | None]:
     """O lado de uma versao na resposta, com os totais do leitor; devolve tambem os bytes (para o item a item) e o
     tamanho das abas."""
     dados, recusa = None, None
@@ -188,19 +190,20 @@ def _lado(v, numero: int) -> tuple[dict, bytes | None, tuple | None]:
         dados = _bytes_da_versao(v["arquivo_planilha"])
     except leitura.PlanilhaRecusada as e:
         recusa = str(e)
-    med, rj, tamanho = totais(dados, recusa, numero)
+    med, rj, tamanho = totais(dados, recusa, numero, no_orgao)
     return {"versao": v["versao"], "planilha_id": v["id"], "medicao": med, "reajuste": rj}, dados, tamanho
 
 
 def comparar(conn, medicao_id: int, de: int | None = None, para: int | None = None) -> dict:
     """A resposta da rota (contrato com a tela das issues #611 e #954). So' le: nada se grava. `comparavel` diz se
     houve o item a item; os totais (`de.medicao`, `de.reajuste`...) vem sempre."""
-    numero = conn.execute("SELECT numero FROM medicoes WHERE id=?", (medicao_id,)).fetchone()["numero"]
+    m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    numeros = m["numero"], medicoes.no_orgao(conn, m)["numero"]
     versoes = conn.execute("SELECT id, versao, arquivo_planilha FROM medicao_planilhas WHERE medicao_id=? "
                            "ORDER BY versao", (medicao_id,)).fetchall()
     v_de, v_para = _escolher(versoes, de, para)
-    lado_de, dados_de, tam_de = _lado(v_de, numero)
-    lado_para, dados_para, tam_para = _lado(v_para, numero)
+    lado_de, dados_de, tam_de = _lado(v_de, *numeros)
+    lado_para, dados_para, tam_para = _lado(v_para, *numeros)
     try:
         if dados_de is None or dados_para is None:
             raise leitura.PlanilhaRecusada(NAO_XLSX)

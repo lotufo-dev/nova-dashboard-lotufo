@@ -5,7 +5,7 @@ import json
 
 import pypdf
 import pytest
-from app import arquivos, db, espelho_fora, espelhos, fila_medicoes, medicoes, notas, tempo
+from app import arquivos, db, espelho_fora, espelhos, fila_medicoes, leitura_pdf, medicoes, notas, tempo
 from tests.conftest import _pdf_com_texto
 from tests.test_api_espelhos import ambiente_api  # noqa: F401 (fixture)
 from tests.test_espelhos import _antes_do_espelho, _boletim, ambiente  # noqa: F401 (fixture)
@@ -188,11 +188,12 @@ def test_api_recusa_o_pdf_que_nao_abre(client_admin, ambiente_api):  # noqa: F81
     u = {"id": conn.execute("SELECT id FROM usuarios").fetchone()[0]}
     mid = _com_boletim(conn, u, cid)
     conn.close()
-    for nome, dados in (("com-senha.pdf", _pdf_com_senha()), ("cortado.pdf", _pdf_com_texto("Espelho")[:60])):
+    for nome, dados, motivo in (("com-senha.pdf", _pdf_com_senha(), leitura_pdf.PDF_COM_SENHA),
+                                ("cortado.pdf", _pdf_com_texto("Espelho")[:60], leitura_pdf.PDF_CORROMPIDO)):
         r = client_admin.post(f"/api/medicoes/{mid}/espelho-fora", data={"feito_em": "2026-02-12", "justificativa": JUST},
                               files=_arquivo(nome, dados))
         assert r.status_code == 415, r.text
-        assert r.json()["detail"] == f"{nome} não abre: está corrompido ou protegido por senha. Envie outra cópia"
+        assert r.json()["detail"] == f"{nome}: {motivo}"
     assert client_admin.get(f"/api/medicoes/{mid}").json()["estado"] == "boletim_recebido"
 
 

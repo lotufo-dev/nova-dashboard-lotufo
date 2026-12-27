@@ -88,6 +88,7 @@ def _linha(r) -> dict:
 _SEM_RESPOSTA: set[str] = set()
 
 TETO_PLANILHA = correio.MAX_TOTAL      # o mesmo da planilha anexada a' mao (api_medicoes.TETO_PLANILHA)
+PRAZO_DA_PLANILHA_S = 120.0        # ninguem espera na tela: a fila cabe no prazo, para o motivo nao ser o servidor ocupado
 TETO_PDF = arquivos.TETO_BYTES          # #996: o mesmo do PDF de nota arrastado (api_notas._bytes_validados)
 ENVIO_DO_FATURAMENTO = "espelho"        # #996: a conversa do e-mail do espelho, respondida pelo faturamento
 # o "quem fez" da nota que chegou pela resposta: ninguem clicou; a auditoria grava "pelo sistema"
@@ -212,11 +213,18 @@ def planilha(conn, medicao_id: int, anexo_id: int) -> dict | None:
     return dict(r) if r else None
 
 
-def _ler_planilhas(c, msg: dict, numero: int, tipo: str = "execucao") -> list[dict]:
+def _numero_no_orgao(conn, medicao_id: int) -> int:
+    """O nº que o e-mail ao orgao leva, tambem no nome da planilha."""
+    from app import medicoes
+    return medicoes.no_orgao(conn, conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone())["numero"]
+
+
+def _ler_planilhas(c, msg: dict, numero: int, tipo: str = "execucao", no_orgao: int | None = None) -> list[dict]:
     """Baixa as .xlsx da mensagem (fora da transacao) e le o total da medicao `numero` em cada uma. Grava o arquivo
     pelo hash; a linha so' entra junto com a resposta. A que nao se baixa (grande demais, anexo recusado) ou nao se
     grava fica so' com o nome e o motivo: a resposta entra de qualquer jeito (segunda revisao da #954). Na conversa do
-    reajuste atrasado (#966), a planilha e' a de reajuste: le-se o total do reajuste, nao o da medicao."""
+    reajuste atrasado (#966), a planilha e' a de reajuste: le-se o total do reajuste, nao o da medicao. `no_orgao`: o nº dela no orgao, que o
+    nome do arquivo que mandamos leva."""
     chave = "reajuste" if tipo == "reajuste" else "medicao"
     saida, vistos = [], set()
     for nome, dados, falha in c.planilhas_da_mensagem(msg, TETO_PLANILHA):
@@ -234,7 +242,7 @@ def _ler_planilhas(c, msg: dict, numero: int, tipo: str = "execucao") -> list[di
             continue
         vistos.add(sha)
         try:
-            lido = leitor_planilha.ler_arquivos([(nome, dados)], numero)[chave]
+            lido = leitor_planilha.ler_com_limite([(nome, dados)], numero, prazo=PRAZO_DA_PLANILHA_S, no_orgao=no_orgao)[chave]
             valor, motivo = lido["valor_centavos"], lido["motivo"]
         except Exception as e:      # o leitor nunca derruba a leitura das respostas: fica sem valor, com o motivo
             log.exception("leitor da planilha %s da resposta", nome)
@@ -499,7 +507,7 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                 continue
             # a planilha que vira versao so' vem da conversa da analise: na da nota e do espelho fica so' o nome do
             # anexo (a planilha ja' foi aprovada, e a resposta de um e-mail com varias medicoes nao e' de uma so')
-            planilhas = (_ler_planilhas(c, msg, envio["numero"], envio["tipo"])
+            planilhas = (_ler_planilhas(c, msg, envio["numero"], envio["tipo"], _numero_no_orgao(conn, envio["medicao_id"]))
                          if envio["da_analise"] and not automatico else [])
             # #996: na conversa do espelho, o PDF da nota (baixado fora da transacao, como a planilha)
             pdfs = c.pdfs_da_mensagem(msg, TETO_PDF) if faturamento else []

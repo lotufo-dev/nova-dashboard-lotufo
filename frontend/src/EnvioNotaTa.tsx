@@ -20,7 +20,7 @@ import type { Metade } from "./medicao";
 import { Arquivo, Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, MensagemCampo, Nota, Pares, Recusa, Rodape,
          Soltar, Tirar, type Par } from "./medicaoKit";
 import { useNaVista } from "./naVista";
-import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
+import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, rotuloDaNota, type Envio, type ItemCertidao } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
 import RegistrarFora from "./RegistrarFora";
 import { fmtDataPura, fmtHora, hojeLocal } from "./tempo";
@@ -64,7 +64,7 @@ type Pendencia = { codigo: string; mensagem: string };
 // A janela de confirmacao separa as pendencias pelo codigo do servidor (protocolo.pendencias): a vencida em alerta, os
 // avisos da carta assinada (o que a conferencia apontou, a que ainda roda e a que nao terminou: nada disso trava), o que
 // so' pede atencao e, no resto, o que falta.
-const ATENCAO = ["carta_ac", "oficio_repetido", "limite", "tamanho", "ja_protocolada", "frc_sem_carimbo", "nota_reimpressa"];
+const ATENCAO = ["carta_ac", "oficio_repetido", "limite", "tamanho", "ja_protocolada", "frc_sem_carimbo", "nota_reimpressa", "fiscal_sem_email", "nota_de_fora"];
 const DA_CARTA = ["conferencia", "carta_conferindo", "carta_sem_conferencia"];
 const RELER_MS = 3000;
 // releituras seguidas que falham antes de parar (~6 min, o prazo da conferencia no servidor)
@@ -485,7 +485,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       await api(`/api/notas/envio/${pid}/enviar`, { method: "POST", body: JSON.stringify({
         para: m.para, copia: m.copia, cco: m.cco, assunto: m.assunto, corpo: m.corpo,
         ...(exige ? { justificativa: justificativa.trim() } : {}),
-        confirmadas: pendencias.length > 0 ? pendencias : null, certidoes: det?.certidoes ?? null, anexos: anexosVistos }) });
+        confirmadas: pendencias.length > 0 ? pendencias : null, certidoes: det?.certidoes ?? null, anexos: anexosVistos,
+        links: (det?.previa.links ?? []).map(l => l.id),
+        sugeridos: det ? { para: det.previa.para, copia: det.previa.copia } : null }) });
     } catch (x) {
       setFazendo(null);
       if (!noPasso.current) { avisarQuemSaiu(semResposta(x) ? "Confira o envio da nota" : NAO_DEU.enviar, semResposta(x) ? SEM_RESPOSTA_DO_EMAIL : mensagem(x)); return; }
@@ -655,10 +657,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const montar = () => agir("montar", async () => {
     if (pid === null) return;
     // esta tela nao mostra o texto da carta: o gravado sem o campo do termo da' lugar ao padrao
-    await api(`/api/protocolos/${pid}/montar`, { method: "POST",
+    const r = await api<{ numero_oficio: string; numero_mudou?: boolean }>(`/api/protocolos/${pid}/montar`, { method: "POST",
       body: JSON.stringify({ refazer_texto: true, ...(dataCarta && dataCarta !== hojeLocal() ? { data: dataCarta } : {}) }) });
     setRecusa(null);                             // "Espere a carta nova" nao vale mais
-    mostrar({ titulo: "Carta montada." });
+    mostrar({ titulo: "Carta montada.", texto: r?.numero_mudou ? `Nº ${r.numero_oficio}, com o ano da data da carta.` : undefined });
     await reler();
   });
 
@@ -1049,6 +1051,12 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       {(det?.anexadas ?? []).length > 0 && (
         <Aviso tom="alerta" linha papel="status"><strong>Certidão anexada depois da montagem:</strong> {det!.anexadas!.join("; ")}. Monte a carta de novo para levá-la.</Aviso>
       )}
+      {/* a nota do fornecedor solta em Notas: antes de montar a carta, que a leva dentro, e nao so' na janela */}
+      {envio.notas.some(n => n.de_fora) && (
+        <Aviso tom="alerta" linha papel="status" acoes={podeEditar ? <Botao pequeno onClick={aoIrNotas}>Ver em Notas</Botao> : undefined}>
+          <strong>Nota de empresa fora do contrato:</strong> {envio.notas.filter(n => n.de_fora).map(n => n.arquivo ?? rotuloDaNota(n)).join(", ")} vai ao órgão. Se foi anexada por engano, use Tirar das notas.
+        </Aviso>
+      )}
       {/* o fiscal trocado no cadastro depois da montagem: o aviso fica ao lado do "Montar novamente", nao so' na janela */}
       {itensPendencia.filter(x => x.codigo === "carta_ac").map(x => (
         <Aviso key={x.mensagem} tom="alerta" linha papel="status">{x.mensagem}</Aviso>
@@ -1121,6 +1129,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
 
   const n = det?.previa.anexos.length ?? 0;
   const k = det?.previa.links?.length ?? 0;
+  // o servidor poe de volta o link que a pessoa apagou do texto: a janela diz qual (no corpo do editor, o "&" vem escapado)
+  const linksForaDoTexto = (det?.previa.links ?? []).filter(l => !confirmar?.corpo.replaceAll("&amp;", "&").includes(l.url));
   const email = (
     <>
       {!podeEditar && <EsperaLeitura texto="Aguardando o registro do envio pela engenharia" />}
@@ -1141,6 +1151,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
                 <ListaCurta itens={(det?.previa.anexos ?? []).map(a => a.nome)} /></>],
             ]} />
           </div>
+          {linksForaDoTexto.length > 0 && <Aviso tom="alerta" titulo="Link apagado do texto, mas vai no e-mail">
+            {linksForaDoTexto.map(l => l.nome).join(", ")}. Para não mandar, volte e remova dos anexos.</Aviso>}
           {/* issue #956: o que falta e o que vai vencido, sem motivo; o servidor grava a lista com o envio */}
           {gruposDaConfirmacao(itensPendencia).map(g => <AvisoLista key={g.titulo} tom={g.tom} titulo={g.titulo} itens={g.itens} />)}
           {enviando

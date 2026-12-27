@@ -37,6 +37,8 @@
 .nm-porta__titulo { color: var(--ta-cinza-800); font-size: var(--ta-texto-16); line-height: 24px; font-weight: 600; }
 
 /* Os documentos (#952, components.md): linha de 60 px com ou sem arquivo; o nome, "Remover" e "Trocar" na mesma linha. */
+/* o aviso do que passa do e-mail, embaixo dos documentos */
+.nm-docs + .k-aviso { margin-top: var(--k-espaco-4); }
 .nm-docs__tabela { width: 100%; border-collapse: collapse; table-layout: auto; }
 .nm-doc > th, .nm-doc > td { height: 60px; padding: 0 var(--k-espaco-3); border-bottom: 1px solid var(--ta-cinza-100); vertical-align: middle; }
 .nm-doc:last-child > th, .nm-doc:last-child > td { border-bottom: 0; }

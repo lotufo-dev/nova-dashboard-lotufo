@@ -6,9 +6,11 @@ import datetime
 import json
 import threading
 
+import pytest
+
 from app import db, medicao_planilhas, planilha_envio
 from tests.test_api_planilha_envio import (  # noqa: F401
-    _corpo, _enviada, _linha, _medicao, _resposta_simulada, _revisar, api)
+    _corpo, _enviada, _linha, _medicao, _peca, _planilha, _resposta_simulada, _revisar, api)
 from tests.test_leitor_planilha import c, controle, reajuste, resumo, xlsx
 
 V, RJ = 12_345.67, 617.29          # o total da medicao 1 e o do reajuste na planilha devolvida (centavo impar)
@@ -248,6 +250,42 @@ def test_planilha_que_nao_se_baixa_fica_com_o_motivo_e_a_resposta_entra(api, tmp
     r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/planilhas/{p['id']}/usar", json={"valor": "1,00"})
     assert r.status_code == 422
     assert len(_medicao(cl, mid)["planilhas"]) == 1
+
+
+def _na_nona_do_orgao(cl, cid):
+    """A nossa 1a medicao, que e' a 9a do orgao, enviada: (medicao, conversa, o nome que a planilha levou)."""
+    mid = _planilha(cl, cid, numero=1, valor="10.000,00", numero_orgao=9)
+    assert _peca(cl, mid).status_code == 200
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "337"}).json()
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
+    assert r.status_code == 200, r.text
+    nome = next(a["nome"] for a in pv["anexos"] if a["origem"] == "planilha").replace(".zip", ".xlsx")
+    assert "09ª Medição" in nome
+    return mid, _linha("SELECT conversa_id FROM envios WHERE id=?", r.json()["envio_id"])["conversa_id"], nome
+
+
+@pytest.mark.parametrize("por_dentro", [1, 9])
+@pytest.mark.parametrize("nome", ["o que mandamos", "1ª Medição Rev.xlsx", "Planilha revisada.xlsx"])
+def test_planilha_devolvida_vale_com_o_nosso_numero_ou_com_o_do_orgao(api, tmp_path, nome, por_dentro):
+    """O orgao devolve o arquivo com o nome que o sistema deu (o nº dele), e por dentro ela diz o nosso ou o dele."""
+    cl, cid, _ = api
+    mid, conversa, enviado = _na_nona_do_orgao(cl, cid)
+    dados = xlsx([resumo(N=por_dentro, v=V), controle(N=por_dentro, v=V, rj=RJ), reajuste(N=por_dentro, base=V, rj=RJ)])
+    _resposta_com_planilha(tmp_path, conversa, dados, nome=enviado if nome == "o que mandamos" else nome,
+                           recebida_em="2026-11-10T02:30:00Z")
+    [nova] = _ler(cl)
+    [p] = nova["planilhas"]
+    assert (p["versao"], p["valor_lido_centavos"], p["motivo"]) == (2, c(V), None)
+    lado = cl.get(f"/api/medicoes/{mid}/planilhas/comparacao").json()["para"]
+    assert lado["medicao"] == {"valor_centavos": c(V), "motivo": None}
+
+
+def test_planilha_de_outra_medicao_continua_fora_com_os_dois_numeros(api, tmp_path):
+    cl, cid, _ = api
+    _, conversa, enviado = _na_nona_do_orgao(cl, cid)
+    _resposta_com_planilha(tmp_path, conversa, _planilha_lida(), nome=enviado.replace("09ª", "10ª"), recebida_em="2026-11-10T02:30:00Z")
+    [p] = _ler(cl)[0]["planilhas"]
+    assert (p["versao"], p["motivo"]) == (None, "o nome do arquivo diz 10ª medição, e a medição lançada é a 1ª (9ª no órgão)")
 
 
 def test_planilha_mandada_por_colega_da_empresa_nao_vira_versao_sozinha(api, tmp_path):

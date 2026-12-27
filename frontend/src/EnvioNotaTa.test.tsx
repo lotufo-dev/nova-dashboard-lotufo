@@ -85,6 +85,20 @@ describe("Envio da nota no kit", () => {
     expect(corpo).not.toHaveProperty("justificativa");
   });
 
+  it("a nota de empresa fora do contrato aparece em alerta antes de montar a carta, com o caminho para Notas, e na confirmação", async () => {
+    const LINHA = "23ª Medição: a nota NFS 7788.pdf é de uma empresa que não é deste contrato e vai ao órgão.";
+    const envio = { ...PRONTO, itens: [{ chave: "notas", rotulo: "Notas fiscais (2)", estado: "aviso", sem_pdf: [], sem_leitura: [] }],
+      notas: [...PRONTO.notas, { numero: "7788", natureza: "execucao", arquivo: "NFS 7788.pdf", valor_centavos: null, de_fora: true }] } as typeof PRONTO;
+    responder(det({ envio, pendencias: [LINHA], pendencias_itens: [{ codigo: "nota_de_fora", mensagem: LINHA }] }));
+    const { aoIrNotas } = montar({ envios: [envio] });
+    const aviso = (await screen.findByText("Nota de empresa fora do contrato:")).closest<HTMLElement>("[role=status]")!;
+    expect(aviso.textContent).toContain("NFS 7788.pdf vai ao órgão. Se foi anexada por engano, use Tirar das notas.");
+    fireEvent.click(within(aviso).getByRole("button", { name: "Ver em Notas" }));
+    expect(aoIrNotas).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+    expect(within(within(confirmacao()).getByRole("group", { name: "Atenção" })).getByText(LINHA)).toBeTruthy();
+  });
+
   it("o PDF de nota sem leitura leva ao passo Notas por Informar dados, não por Anexar", async () => {
     const envio = { ...ENVIO, itens: [{ chave: "notas", rotulo: "Nota fiscal (1)", estado: "falta", sem_pdf: [],
       sem_leitura: [{ arquivo: "NFS nova.pdf", natureza: "execucao", medicao_id: 10 }] }] } as typeof ENVIO;
@@ -716,6 +730,24 @@ describe("Envio da nota no kit", () => {
     // o servidor ainda nao desfaz a remocao do link: a mensagem confirma, sem prometer
     expect((await screen.findByText("Link removido.")).closest("[role=status]")!.textContent).toContain("Fotos da obra");
     expect(screen.queryByRole("button", { name: "Desfazer" })).toBeNull();
+  });
+
+  it("o link apagado do texto: a janela diz que ele ainda vai, e o envio leva os links que a tela mostrou", async () => {
+    const links = [{ id: 4, nome: "Fotos da obra", url: "https://exemplo.sharepoint.com/f?a=1&b=2" }, { id: 5, nome: "Diário", url: "https://exemplo.sharepoint.com/d" }];
+    responder(det({ pendencias: [], envio: PRONTO, previa: { ...det().previa, corpo: `Fotos: ${links[0].url}\nDiário: ${links[1].url}`, links } }));
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+    expect(within(confirmacao()).queryByText(/apagado do texto/)).toBeNull();
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Voltar para o e-mail" }));
+    const corpo = screen.getByRole("textbox", { name: "Corpo do e-mail" });
+    corpo.innerHTML = "<div>Fotos: https://exemplo.sharepoint.com/f?a=1&amp;b=2</div>";
+    fireEvent.input(corpo);
+    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+    expect(within(confirmacao()).getByText("Link apagado do texto, mas vai no e-mail").closest(".k-aviso")!.textContent)
+      .toContain("Diário. Para não mandar, volte e remova dos anexos.");
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    await waitFor(() => expect(enviados()).toHaveLength(1));
+    expect(JSON.parse(enviados()[0][1].body).links).toEqual([4, 5]);
   });
 
   // #1046: remover age no clique e tem o Desfazer de 15 s, que o servidor ja' aceita para o documento
@@ -1465,6 +1497,14 @@ describe("Envio da nota no kit", () => {
     expect(await screen.findByText("Carta montada.")).toBeTruthy();
   });
 
+  it("a carta montada com a data de outro ano diz o nº que passou a ter", async () => {
+    responder(det({ pendencias: [], carta: { oficio: "CT/480/EX/2027", paginas: ["Carta"] } }), caminho =>
+      (caminho === "/api/protocolos/7/montar" ? { numero_oficio: "CT-480-EX-2026", numero_mudou: true } : undefined));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    fireEvent.click(await screen.findByRole("button", { name: "Montar a carta" }));
+    expect(await screen.findByText("Nº CT-480-EX-2026, com o ano da data da carta.")).toBeTruthy();
+  });
+
   it("a carta não se monta no meio da gravação das certidões: sairia com a escolha de antes", async () => {
     const servidor = escolhaNoServidor(["1:federal"], { carta: { oficio: "362/2026", paginas: ["Carta"] } });
     montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
@@ -1518,6 +1558,24 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(recusa.closest(".medicao-email__pe")!.contains(screen.getByRole("button", { name: "Enviar a nota" }))).toBe(true);
     expect(aoMudar).not.toHaveBeenCalled();
+  });
+
+  it("o fiscal trocado com o e-mail aberto: o envio leva quem a prévia sugeriu, e a recusa traz a fiscal nova no Para", async () => {
+    const motivo = "Quem recebe este e-mail mudou depois que ele foi aberto (entrou: nova@exemplo.gov.br; saiu: antigo@exemplo.gov.br): confira o Para e o Cc e envie novamente";
+    let para = ["antigo@exemplo.gov.br"];
+    responder(null, caminho => {
+      if (caminho === "/api/notas/envio/7") return det({ pendencias: [], envio: PRONTO, previa: { ...det().previa, para } });
+      if (caminho !== "/api/notas/envio/7/enviar") return undefined;
+      para = ["nova@exemplo.gov.br"];
+      return new ApiErro(422, motivo, { codigo: "ANEXOS_MUDARAM" });
+    });
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    expect(await screen.findByText("nova@exemplo.gov.br")).toBeTruthy();
+    expect(screen.queryByText("antigo@exemplo.gov.br")).toBeNull();
+    expect(screen.getByText(motivo)).toBeTruthy();
+    expect(JSON.parse(enviados()[0][1].body).sugeridos).toEqual({ para: ["antigo@exemplo.gov.br"], copia: ["fiscal@exemplo.com.br"] });
   });
 
   const RESERVA = { mensagem: "Este envio foi iniciado às 10:05", codigo: "ENVIO_RESERVADO", reservado_em: "2026-12-16T10:05:00-04:00",

@@ -878,10 +878,8 @@ O Microsoft Graph serve ao envio e à leitura da conversa que o próprio sistema
 6. Administração → "Contas Microsoft conectadas" mostra quem conectou e quando o token foi gravado.
 7. **Janela de envio como no Outlook** (2026-09-25): destinatários em etiquetas com sugestão enquanto digita, botão
    "Para" que abre "Adicionar Destinatários", Cc e Cco, anexos em cartões e a assinatura de quem envia. As
-   sugestões vêm do cadastro (usuários, fiscais, faturamento, órgãos, obras e quem já recebeu e-mail) e, com as
-   permissões delegadas `People.Read` e `User.ReadBasic.All` no aplicativo (nenhuma exige administrador), também do
-   diretório da empresa. Quem conectou a conta antes precisa clicar em "Conectar de novo" em Minha conta para
-   liberar o diretório; sem isso, o envio funciona igual e só as sugestões do cadastro aparecem.
+   sugestões vêm só do que o sistema conhece (usuários, fiscais, faturamento, órgãos, obras e quem já recebeu e-mail):
+   o diretório da Microsoft não é consultado, e o Conectar não pede permissão para ele (decisão de 17/11/2026).
 8. **Assinatura**: o Graph não lê a assinatura do Outlook. Cada pessoa sobe a imagem da sua (PNG ou JPG, até 1 MB)
    em Minha conta; ela vai no fim de todo e-mail como imagem embutida. Arquivo em `dados/assinaturas/usuario-<id>`.
 9. **Links de arquivo grande** (issue #118): o protocolo só aceita link cujo host seja exatamente um dos de

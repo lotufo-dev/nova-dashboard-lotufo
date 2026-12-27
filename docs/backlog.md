@@ -7,6 +7,8 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
+- 2026-12-27 Proposta de medição para o processo do SIGA (`siga.propostas_de_medicao`): casa o nº do nome do processo com o nosso, e não com o do órgão (`medicoes.numero_orgao`). Onde os dois diferem, propõe a medição errada ou nenhuma.
+- 2026-12-27 "Registrar envio externo" da nota aberto depois de "Montar o e-mail" em janeiro: o campo já vem com o nº do rascunho no ano novo, e a data do envio, de dezembro, não o muda. A pessoa pode corrigir no campo.
 - 2026-12-26 Código invisível da montagem (`carta.marca_da_montagem`, `assinatura._MARCA`): ainda não foi visto num PDF devolvido pelo DocuSign de verdade. Conferir no primeiro assinado depois do deploy; se o DocuSign não o guardar, toda carta certa aparece como divergente (aviso, não trava), e a âncora `#ass-diretoria#` serve de testemunha para só acusar quando ela veio e o código não.
 - 2026-12-16 Processo de aditivo "só no SIGA" em Pedidos e cartas (#1082, `siga.aditivos_sem_carta`): sai da lista só quando uma carta registrada cita o código no nº do protocolo. O pedido de prazo enviado pelo sistema por e-mail, o do cadastro e o aditivo aberto pelo próprio órgão ficam na lista; falta ligar o processo ao pleito (ou dispensar com motivo). O encerrado no SIGA também continua.
 - 2026-12-16 Registrar reajuste na obra sem o passo da planilha (#1073): o item do Mais ações some quando já existe a prevista do reajuste (sobra "Corrigir o valor solicitado", sem data-base); a janela não deixa digitar a data-base no contrato sem ela no cadastro (`data_base_digitavel`); na prefeitura que junta medição e reajuste, registrar com a principal em `nota_emitida` retém o envio dela até a liberação, sem aviso na janela.

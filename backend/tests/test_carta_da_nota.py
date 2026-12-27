@@ -279,6 +279,22 @@ def test_o_numero_do_oficio_no_texto_e_o_de_cada_carta(cenario, monkeypatch):
     assert "Pela carta CT/302/LT/2026 (CT-302-LT-2026)" in t[2] and "CT/301/LT/2026" not in t[2]
 
 
+def test_duas_cartas_montadas_em_janeiro_com_a_data_de_dezembro_levam_o_ano_da_data(cenario, monkeypatch):
+    import datetime
+
+    from app import tempo
+    c, ids = cenario
+    _segunda_nf(c, ids["mtpar_exec"])
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2027, 1, 5))
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    for _ in range(2):              # montar de novo parte do mesmo primeiro numero
+        t = _textos(protocolo.montar(c, ids["uid"], pid, data_carta=datetime.date(2026, 12, 30))["arquivo"])
+        assert "CT/301/LT/2026" in t[0] and "CT/302/LT/2026" in t[2] and "LT/2027" not in t[0] + t[2]
+        p = protocolo._linha(c, pid)
+        assert p["numero_oficio"] == "CT-301-LT-2026"
+        assert [x["numero_oficio"] for x in protocolo.oficios_previstos(c, p)] == ["CT-301-LT-2026", "CT-302-LT-2026"]
+
+
 def test_numero_da_carta_de_pacote_que_voltou_a_rascunho_nao_conta_como_usado(cenario):
     from app import oficios
     c, ids = cenario

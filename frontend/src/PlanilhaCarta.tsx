@@ -34,6 +34,11 @@ export function centavosDoTexto(valor: string): number | null {
   return d ? Number(d) : null;
 }
 
+export const SAIDA_DO_EMAIL = "Anexe uma versão mais leve da planilha, sem as abas de memória, ou envie por fora e registre o envio externo.";
+/** O aviso dos anexos que o e-mail ao órgão não leva, ou null. `limite` nulo: a obra não envia por e-mail. */
+export const avisoDoEmail = (soma: number, limite: number | null | undefined) => (limite && soma > limite
+  ? `Os arquivos somam ${fmtTamanho(soma)}, e o e-mail ao órgão leva até ${fmtTamanho(limite)}: com eles, o envio pelo sistema não sai. ${SAIDA_DO_EMAIL}` : null);
+
 /** O mes civil da competencia "AAAA-MM": ["AAAA-MM-01", "AAAA-MM-<ultimo dia>"]. */
 export function mesCivil(comp: string): [string, string] {
   const m = /^(\d{4})-(\d{2})$/.exec(comp);
@@ -336,6 +341,10 @@ export function dataDoEnvio(e: EnvioPlanilha): string {
 
 type SituacaoEnvio = {
   falha_entrega?: string | null;
+  /** a devolucao diz que o endereco esta' errado; `false`: caixa cheia ou recusa que nao diz isso */
+  falha_endereco?: boolean;
+  /** a devolucao prova que o endereco existe (caixa cheia, mensagem grande para ela); fora dela e do errado, nao se sabe */
+  endereco_existe?: boolean;
   disponivel: boolean; motivo: string | null;
   envios: EnvioPlanilha[];
   reserva: { id: number; tabela?: "medicao_planilha_envios" | "medicao_complemento_envios"; envio_reservado_em: string | null; reservado_por: string | null; ja_saiu?: string | null; saida?: Saida } | null;

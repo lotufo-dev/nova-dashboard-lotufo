@@ -24,7 +24,7 @@ import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
 import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
-import { dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
+import { avisoDoEmail, dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, SAIDA_DO_EMAIL, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
 import { anoImpossivel, DATA_MINIMA, fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
 import { coladoRecusado } from "./valorColado";
 
@@ -363,7 +363,10 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   // ------------------------------------------------------------------ a vez, so' leitura (diretoria)
   const devolucao = s.falha_entrega && (
     <>
-      <Aviso tom="alerta">A protocolar. O e-mail para {s.falha_entrega} voltou sem entrega.{podeEditar && " Corrija o destinatário."}</Aviso>
+      <Aviso tom="alerta">A protocolar. O e-mail para {s.falha_entrega} voltou sem entrega.{podeEditar && (s.falha_endereco !== false
+        ? " Corrija o destinatário." : s.endereco_existe
+          ? " O endereço existe: a caixa pode estar cheia ou ter recusado a mensagem. Reenvie ou confira com o órgão."
+          : " O aviso não diz se o endereço está certo: confira com o órgão antes de reenviar.")}</Aviso>
       <TabelaEnvios envios={envios} />
     </>
   );
@@ -522,7 +525,7 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
         <>
           <LadoRodape>{podeRevisar && <BotaoLink onClick={aoRevisar}>Registrar revisão</BotaoLink>}</LadoRodape>
           <Botao tom="cheio" igual icone="lapis" type="submit" ocupado={ocupado} gerundio={envio.texto}>{`Registrar envio externo${rev}`}</Botao>
-          {podeEnviar && <Botao igual icone="correio" disabled={ocupado} onClick={aoSistema}>{d.envio_planilha.falha_entrega ? "Corrigir e reenviar" : "Enviar ao órgão"}</Botao>}
+          {podeEnviar && <Botao igual icone="correio" disabled={ocupado} onClick={aoSistema}>{!d.envio_planilha.falha_entrega ? "Enviar ao órgão" : d.envio_planilha.falha_endereco === false ? "Reenviar" : "Corrigir e reenviar"}</Botao>}
           {pacote && <Botao igual icone="baixar" disabled={ocupado} ocupado={zip.baixando} gerundio={zip.texto} onClick={baixarPacote}>Baixar pacote</Botao>}
         </>
       )}>
@@ -617,6 +620,9 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
     planilha: !planilha ? "Anexe a planilha." : undefined,
   };
   const erro = (k: keyof typeof falta) => (tentou ? falta[k] : undefined);
+  // a revisao vai com os documentos que ja' estao no pacote; no orgao pelo portal nao ha' e-mail
+  const avisoEmail = avisoDoEmail((oficio?.size ?? 0) + (planilha?.size ?? 0) + (planilha ? d.pacote_planilha?.pecas ?? 0 : 0),
+    d.envio_planilha.pacote ? null : d.pacote_planilha?.limite);
 
   async function registrar() {
     setTentou(true);
@@ -684,6 +690,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
       </Grade>
       {nota?.tipo === "aviso" && <div role="status"><Aviso tom="alerta" linha>{nota.texto}</Aviso></div>}
       {avisos.length > 0 && <div className="k-pilha k-pilha--2" role="status">{avisos.map(a => <Aviso key={a} tom="alerta" linha>{a}</Aviso>)}</div>}
+      {avisoEmail && <Aviso tom="alerta" papel="status">{avisoEmail} Não impede o registro.</Aviso>}
       {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
       {envio.erro && <Recusa>{envio.erro}</Recusa>}
     </CaixaForm>
@@ -1139,7 +1146,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
 
   // com pendencia, o e-mail espera a confirmacao da lista; sem ela, sai direto
   function enviar(msg: Mensagem) {
-    if (!previa) return;
+    if (!previa || acima) return;
     setRecusa("");
     if (comPendencia) { setConfirmar(msg); return; }
     void enviarJa(msg);
@@ -1160,7 +1167,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
     let naConversa: boolean | null | undefined;
     try {
       const anexos_previa = previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 }));
-      const comum = { para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo, anexos_previa };
+      const comum = { para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo, anexos_previa,
+        sugeridos: { para: previa.para, copia: previa.copia } };
       const r = await api<{ na_conversa?: boolean | null }>(base, { method: "POST", body: JSON.stringify(complemento ? comum : {
         ...comum, numero_oficio: previa.numero_oficio,
         // #953 (parte C) e #993: as pendencias confirmadas; a conferencia da carta que terminou depois muda a lista e o
@@ -1208,7 +1216,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
         <>
           {enviando && !confirmar && <LadoRodape><p className="k-texto k-texto--pequeno">{PODE_SAIR}</p></LadoRodape>}
           <Botao disabled={enviando} onClick={aoFechar}>Descartar</Botao>
-          <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={clicarEnviar}>{enviando ? "Enviando…" : complemento ? "Enviar complemento" : `Enviar ${artigo(m)} ${nome(m)} ao órgão`}</Botao>
+          {acima && <LadoRodape><p className="k-texto k-texto--pequeno">Os anexos passam do limite do e-mail.</p></LadoRodape>}
+          <Botao tom="cheio" icone="correio" ocupado={enviando} disabled={acima} onClick={clicarEnviar}>{enviando ? "Enviando…" : complemento ? "Enviar complemento" : `Enviar ${artigo(m)} ${nome(m)} ao órgão`}</Botao>
         </>
       )} presa={enviando}>
       <div className="k-grade k-grade--principal">
@@ -1231,7 +1240,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
           {!daCarta && previa?.resposta && <Pares itens={[["Em resposta a", `${previa.resposta.assunto} · ${fmtData(previa.resposta.enviado_em)}`]]} />}
           {montando && !previa && <Carregando rotulo="Montando o e-mail…" linhas={4} />}
           {previa && (
-            <EmailEnvio key={`${previa.versao}-${previa.numero_oficio}-${previa.anexos.map(a => a.sha256).join(".")}`} ocupado={enviando}
+            <EmailEnvio key={`${previa.versao}-${previa.numero_oficio}-${[...previa.anexos.map(a => a.sha256), ...previa.para, ...previa.copia].join(".")}`} ocupado={enviando}
               inicial={{ para: previa.para, copia: previa.copia, cco: [], assunto: previa.assunto, corpo: previa.corpo }}
               aoEnviar={msg => void enviar(msg)}
               pe={(enviar, descartar) => { enviarDoEmail.current = enviar; return <div className="k-botao-lista">{descartar}</div>; }} />
@@ -1258,7 +1267,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
                 <span className="k-progresso__cabeca"><span>Tamanho dos anexos</span><span>{fmtTamanho(previa.total)} de {fmtTamanho(previa.limite)}</span></span>
                 <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ "--k-progresso": `${pct}%` } as React.CSSProperties} /></span>
               </div>
-              {acima && <Aviso tom="ruim">{`Anexos passam do limite: ${fmtTamanho(previa.total)} de ${fmtTamanho(previa.limite)} permitidos.`}</Aviso>}
+              {acima && <Aviso tom="ruim" titulo={`Anexos passam do limite: ${fmtTamanho(previa.total)} de ${fmtTamanho(previa.limite)} permitidos.`}>
+                {complemento ? "Tire um documento no passo Planilha e carta, ou troque por uma versão mais leve." : SAIDA_DO_EMAIL}</Aviso>}
               {comPendencia && <ListaPendencias pendencias={previa.pendencias} />}
             </>
           ) : (

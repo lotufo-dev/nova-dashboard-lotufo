@@ -308,12 +308,12 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
     if (!n) { setConferido(null); return; }
     let vivo = true;
     const t = setTimeout(() => {
-      api<Numero>(`/api/medicoes/${mid}/cartas/numero?numero=${encodeURIComponent(n)}${data ? `&data=${data}` : ""}`)
+      api<Numero>(`/api/medicoes/${mid}/cartas/numero?papel=${carta.papel}&numero=${encodeURIComponent(n)}${data ? `&data=${data}` : ""}`)
         .then(x => { if (vivo) setConferido(x && typeof x.na_carta === "string" ? x : null); })
         .catch(() => { if (vivo) setConferido(null); });
     }, 300);
     return () => { vivo = false; clearTimeout(t); };
-  }, [mid, numero, data]);
+  }, [mid, carta.papel, numero, data]);
 
   const corpoDoPedido = () => JSON.stringify({ numero_oficio: numero.trim(), data: data || null, destinatario: linhas(destinatario),
     ac: linhas(ac), ac_sugerido: carta.ac_sugerido, referencia, assunto, vocativo, corpo });     // o do cadastro ao abrir a janela

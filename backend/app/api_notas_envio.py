@@ -11,7 +11,7 @@ from app import andamento_envio, envio_reserva, graph, notas_envio, protocolo
 from app.api_auth import conexao
 from app.api_espelhos import _emails
 from app.api_medicoes import ID, MAX_INT64, _contrato_existe
-from app.api_protocolos import AnexoVistoIn, Confirmadas, _existe
+from app.api_protocolos import AnexoVistoIn, Confirmadas, Sugeridos, _existe
 from app.permissoes import exigir
 
 router = APIRouter()
@@ -38,6 +38,10 @@ class EnviarIn(BaseModel):
     confirmadas: Confirmadas = None
     # issue #956: as certidoes escolhidas que a previa mostrou ("<entidade_id>:<tipo>"); outra escolha agora recusa
     certidoes: list[Annotated[str, Field(max_length=40)]] | None = Field(default=None, max_length=200)
+    # os links do OneDrive (ids) que a previa mostrou; a lista de agora diferente recusa, como os anexos
+    links: list[int] | None = Field(default=None, max_length=200)
+    # o Para e o Cc que a previa sugeriu, antes de a pessoa editar: outra sugestao agora recusa
+    sugeridos: Sugeridos | None = None
 
 
 class CertidoesIn(BaseModel):
@@ -103,7 +107,8 @@ def enviar(pid: ID, dados: EnviarIn, usuario: dict = Depends(exigir("editar_cada
                                  _emails(dados.copia), dados.assunto.strip(), dados.corpo, dados.justificativa,
                                  cco=_emails(dados.cco),
                                  anexos_previa=[a.model_dump() for a in dados.anexos], confirmadas=dados.confirmadas,
-                                 certidoes_previa=dados.certidoes)
+                                 certidoes_previa=dados.certidoes, links_previa=dados.links,
+                                 sugeridos=dados.sugeridos and dados.sugeridos.model_dump())
     except envio_reserva.EnvioEmAndamento as e:
         conn.rollback()
         raise HTTPException(409, detail=e.detalhe()) from None

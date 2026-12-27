@@ -54,6 +54,7 @@ type Documento = {
 
 export type Medicao = {
   id: number; numero: number; tipo: string; competencia: string; estado: string;
+  numero_orgao?: number | null;       // o nº da medicao no orgao, quando e' outro
   valor_protocolado_centavos: number | null; valor_protocolado_origem: string | null;
   valor_atestado_centavos: number | null; valor_atestado_origem: string | null;
   aprovado_com_sinal_centavos?: number | null;       // o que vale como aprovado em toda tela (`aprovadoDe`, medicao.ts)

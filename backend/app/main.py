@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
 from app import backup as backup_mod
-from app import correio, db, envio_reserva, instalacao, integridade, logs
+from app import correio, db, envio_reserva, instalacao, integridade, leitura_pdf, logs
 
 # Issue #947: o servidor mandava tudo cru (o JS da tela com 1,3 MB, o CSS com 316 KB, o JSON do Fechamento com 657 KB).
 # Texto sai em gzip para o navegador que o aceita; o nivel 4 custa 43 ms no JS inteiro, medido na producao, e ele so'
@@ -238,6 +238,11 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=422, content={"detail": (
             "Um dos valores está fora do limite aceito: confira as datas e os números" if isinstance(exc, OverflowError)
             else "Um dos textos tem um caractere que o sistema não aceita: apague-o e digite de novo")})
+
+    @app.exception_handler(leitura_pdf.LeituraOcupada)
+    def leitura_ocupada(request: Request, exc: leitura_pdf.LeituraOcupada):
+        """As vagas de leitura de PDF ocupadas: a frase ja' manda tentar de novo. Nada foi gravado."""
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
 
     @app.exception_handler(RequestValidationError)
     def validacao(request: Request, exc: RequestValidationError):

@@ -334,11 +334,8 @@ def anexo(pid: ID, tipo: Literal[pleitos.TIPOS_ANEXO] = Form(...),
           arquivo: UploadFile = File(...), usuario: dict = Depends(exigir("editar_cadastros")),
           conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
-    nome = (arquivo.filename or "anexo")[-200:]
-    if nome.lower().endswith(".xlsx"):
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=TETO_PLANILHA, tipo="xlsx")), "xlsx"
-    else:
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE)), "pdf"
+    ext = "xlsx" if (arquivo.filename or "").lower().endswith(".xlsx") else "pdf"
+    nome, dados = arquivos.anexo_que_abre(arquivo, TETO_PLANILHA if ext == "xlsx" else pdfs.TETO_BYTES_PACOTE, ext)
     try:
         pleitos.adicionar_anexo(conn, usuario["id"], pid, tipo, nome, dados, ext)
     except envio_reserva.EnvioEmAndamento as e:         # e-mail saindo: os anexos sao os que vao nele
@@ -437,16 +434,16 @@ def montar(pid: ID, dados: MontarIn, usuario: dict = Depends(exigir("editar_cada
            conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
     try:
-        pleitos.montar(conn, usuario["id"], pid, dados.corpo,
-                       vista=dados.carta_vista if "carta_vista" in dados.model_fields_set else pleitos.NAO_DISSE,
-                       assinada_vista=dados.assinada_vista)
+        r = pleitos.montar(conn, usuario["id"], pid, dados.corpo,
+                           vista=dados.carta_vista if "carta_vista" in dados.model_fields_set else pleitos.NAO_DISSE,
+                           assinada_vista=dados.assinada_vista)
     except pleitos.CartaMudou as e:
         raise HTTPException(409, detail={"codigo": e.codigo, "mensagem": str(e)}) from None
     except envio_reserva.EnvioEmAndamento as e:         # e-mail saindo: a carta e' a que vai nele
         raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
-    return _detalhe(conn, pid)
+    return {**_detalhe(conn, pid), "numero_mudou": r["numero_mudou"]}
 
 
 @router.post("/api/pleitos/{pid}/curva-s")

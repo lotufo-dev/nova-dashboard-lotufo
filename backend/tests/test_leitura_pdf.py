@@ -149,7 +149,7 @@ def test_bomba_de_descompressao_cai_antes_do_pypdf():
     with pytest.raises(leitura_pdf.TextoInadequado) as e:
         leitura_pdf.texto_de_pdf(pdf)
     assert time.perf_counter() - inicio < 5.0     # "rapido", nao "instantaneo" (M7)
-    assert "comprimido" in str(e.value)
+    assert "ocupa memória demais ao abrir" in str(e.value)
 
 
 def test_paginas_com_tetos_do_pacote_aceita_trecho_acima_do_teto_da_certidao():
@@ -373,7 +373,7 @@ def test_spawn_que_falha_fecha_as_duas_pontas_do_cano_e_devolve_a_vaga(monkeypat
 def test_erro_do_pypdf_no_filho_vira_valueerror_no_pai():
     with pytest.raises(ValueError) as e:
         leitura_pdf.com_limite(b"%PDF-1.4 lixo", "texto")
-    assert type(e.value) is ValueError and "PDF inválido" in str(e.value)
+    assert type(e.value) is ValueError and str(e.value) == leitura_pdf.PDF_CORROMPIDO      # sem o nome do erro
 
 
 def test_stream_grande_e_honesto_passa_e_imagem_sem_flate_nao_e_tocada():

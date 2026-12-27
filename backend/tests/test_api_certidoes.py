@@ -295,7 +295,7 @@ def test_pdf_com_assinatura_mas_ilegivel_da_415(client_admin, tmp_path):
     r = _upload(client_admin, conteudo=b"%PDF-1.4 lixo")
     assert r.status_code == 415, r.text
     # B-08 (10/10/2026): sem o nome da excecao ("(ValueError)") na frase ao usuario
-    assert r.json()["detail"] == "PDF inválido ou corrompido — envie o arquivo original emitido pelo órgão"
+    assert r.json()["detail"] == leitura_pdf.PDF_CORROMPIDO
     assert _arquivos(tmp_path) == []       # nem o temporario sobrou
 
 
@@ -379,7 +379,7 @@ def test_upload_recusa_bomba_de_descompressao_com_415(client_admin, tmp_path):
     bomba = _pdf_com_texto("0" * (leitura_pdf.TETO_STREAM_BYTES + 1_000_000), comprimir=True)
     r = _upload(client_admin, conteudo=bomba)
     assert r.status_code == 415, r.text
-    assert "comprimido" in r.json()["detail"]
+    assert "ocupa memória demais ao abrir" in r.json()["detail"]
     assert _arquivos(tmp_path) == []       # nem o temporario sobrou
 
 

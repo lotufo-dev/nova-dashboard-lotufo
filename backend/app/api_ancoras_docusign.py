@@ -60,8 +60,8 @@ def _processar(pedido: dict, mostrar: bool, gerar: bool) -> dict:
                                            mostrar, gerar)
     except leitura_pdf.TextoInadequado as e:
         raise HTTPException(422, str(e)) from None
-    except ValueError:
-        raise HTTPException(422, leitura_pdf.PDF_CORROMPIDO) from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
 
 
 @router.post("/api/ancoras-docusign/paginas")

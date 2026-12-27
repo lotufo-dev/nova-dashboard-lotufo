@@ -367,7 +367,7 @@ def test_pdf_corrompido_recusa_sem_o_nome_da_excecao(client_admin):
     r = client_admin.post("/api/documentos/certidoes/ler",
                           files={"arquivo": ("c.pdf", b"%PDF-1.4\n" + b"x" * 4096, "application/pdf")})
     assert r.status_code == 415
-    assert r.json()["detail"] == "PDF inválido ou corrompido — envie o arquivo original emitido pelo órgão"
+    assert r.json()["detail"] == leitura_pdf.PDF_CORROMPIDO
 
 
 # --- "Anexar PDF" unico (issue #513) ----------------------------------------------------------------------
@@ -1285,3 +1285,60 @@ def test_pdf_longo_sem_folha_vira_regularidade_digitada(client_admin, monkeypatc
     assert g.status_code == 201, g.text
     # a rota so' da certidao continua recusando (nao ha regularidade ali)
     assert client_admin.post("/api/documentos/certidoes/ler", files=arq).status_code == 422
+
+
+# --- servidor ocupado lendo outros PDFs ---------------------------------------------------------------------------
+
+class _Ocupadas:
+    """As vagas de leitura ocupadas nas `vezes` primeiras tentativas; depois, livres."""
+    def __init__(self, vezes):
+        self.faltam = vezes
+
+    def acquire(self, timeout):
+        self.faltam -= 1
+        return self.faltam < 0
+
+    def release(self):
+        pass
+
+
+TENTE = "Há leituras de PDF demais em andamento — tente de novo em alguns segundos."
+
+
+@pytest.mark.parametrize("vezes", [1, 2])
+def test_servidor_ocupado_nao_deixa_entrar_a_folha_de_outra_empresa(client_admin, monkeypatch, vezes):
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 12, 16))
+    _beta()
+    arq = {"arquivo": ("folha.pdf", _pdf_de_paginas(_PACOTE_DP), "application/pdf")}
+    monkeypatch.setattr(leitura_pdf, "_VAGAS", _Ocupadas(vezes))
+    r = client_admin.post("/api/documentos/regularidades", files=arq, data={"entidade_id": "2"})
+    assert (r.status_code, r.json()["detail"]) == (422, TENTE), r.text
+    c = db.get_conn()
+    assert c.execute("SELECT COUNT(*) FROM regularidades").fetchone()[0] == 0
+    c.close()
+    monkeypatch.setattr(leitura_pdf, "_VAGAS", _Ocupadas(0))
+    r = client_admin.post("/api/documentos/regularidades", files=arq, data={"entidade_id": "2"})
+    assert r.status_code == 422 and r.json()["detail"].startswith("A folha é de ")
+
+
+@pytest.mark.parametrize("rota", ["/api/documentos/anexar/ler", "/api/documentos/anexar"])
+def test_servidor_ocupado_nao_recusa_a_folha_certa_como_outra_coisa(client_admin, monkeypatch, rota):
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 12, 16))
+    arq = {"arquivo": ("folha.pdf", _pdf_de_paginas(_PACOTE_DP), "application/pdf")}
+    monkeypatch.setattr(leitura_pdf, "_VAGAS", _Ocupadas(1))
+    r = client_admin.post(rota, files=arq)
+    assert (r.status_code, r.json()["detail"]) == (422, TENTE), r.text
+    assert client_admin.post(rota, files=arq).json()["documento"] == "regularidade"
+
+
+@pytest.mark.parametrize("ocupada", ["_VAGA_OCR", "_VAGAS"])
+def test_servidor_ocupado_no_ocr_pede_para_tentar_de_novo(client_admin, monkeypatch, ocupada):
+    monkeypatch.setattr(leitura_pdf, "texto_de_pdf_com_limite", lambda pdf: "")
+    monkeypatch.setattr(leitura_pdf, "paginas_iniciais_com_limite", lambda pdf, quantas: [""])
+    monkeypatch.setattr(leitura_pdf, "configuracao_ocr", lambda: ("tesseract", "tessdata"))
+    monkeypatch.setattr(leitura_pdf, ocupada, _Ocupadas(1))
+    r = client_admin.post("/api/documentos/certidoes/ler", files=_arq())
+    assert (r.status_code, r.json().get("detail")) == (422, TENTE), r.text
+    # a capa do SMO, que e' uma conferencia a mais, segue sem o OCR
+    monkeypatch.setattr(leitura_pdf, ocupada, _Ocupadas(1))
+    assert leitura_pdf.paginas_por_ocr_com_limite(b"%PDF-") is None

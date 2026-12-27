@@ -2043,3 +2043,18 @@ def test_projeto_no_mesmo_mes_nao_pede_para_dividir_o_reajuste_que_e_da_execucao
     # com a execucao no espelho a divisao continua sendo da pessoa
     with pytest.raises(ValueError, match="Divida o valor de reajuste entre os campos"):
         espelhos.previa(conn, cid, 4, "2026-10", {"medicao": 900_000_03})
+
+
+def test_espelho_diz_o_numero_que_a_medicao_tem_no_orgao(ambiente):
+    """O nº do orgao e' o que vai na nota, no empenho e no pagamento: a nossa 23a e' a 50a dele."""
+    conn, u, cid = ambiente
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, numero_orgao) "
+                 "VALUES (?, 23, 'execucao', '2026-01', 'prevista', 27850992, 50)", (cid,))
+    conn.commit()
+    eid = espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 27850992}, justificativa_sem_boletim="pedido da diretoria")
+    d = espelhos.detalhe(conn, eid)
+    assert d["numero"] == 23 and medicoes.detalhe(conn, d["medicoes"][0]["id"])["numero"] == 23      # dentro, o nosso
+    assert "50ª" in _texto_docx(conn, eid) and "23ª" not in _texto_docx(conn, eid)
+    p = espelhos.previa_envio(conn, eid)
+    assert p["assunto"] == "Emissão NF - 50ª Medição - MT-402"
+    assert [a["nome"] for a in p["anexos"]] == ["ESPELHO - MT-402 - 50ª Medição (01.2026).docx"]

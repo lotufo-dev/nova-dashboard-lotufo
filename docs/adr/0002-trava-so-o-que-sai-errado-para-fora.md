@@ -104,12 +104,14 @@ confirmada não tivesse. O erro que sai para fora e não se desfaz continua send
 Sobras da #950 (P28 e P37), issue #993.
 
 - **Planilha e carta ao órgão sem motivo** (P28). O envio da planilha e carta pelo sistema com pendência (peça que o
-  órgão exige faltando, carta sem assinatura detectada, anexos acima do limite) deixa de pedir a justificativa de 10
+  órgão exige faltando, carta sem assinatura detectada) deixa de pedir a justificativa de 10
   caracteres. Ao clicar em enviar com pendência, a janela de confirmação lista o que vai e o que falta; "Confirmar e
   enviar" manda o e-mail. O servidor confere que a lista confirmada (`pendencias_previa`) é a de agora, e a lista
   diferente recusa como os anexos mudados (a tela abre a prévia de novo). A auditoria (`medicao.planilha_envio`) grava
   a lista; a coluna `justificativa` fica, sem ser exigida. Os quatro envios ficam iguais: medição ao órgão,
-  complemento, espelho ao faturamento e nota ao órgão.
+  complemento, espelho ao faturamento e nota ao órgão. Anexos que somam mais de 25 MB não saem: o e-mail não os leva.
+  A Nova medição e a revisão avisam ao anexar, sem impedir o registro, e no envio o botão fica desligado, com a saída
+  (a planilha mais leve, ou o envio por fora registrado).
 - **Para e Cc do último envio** (P37). A prévia do envio parte do Para e do Cc do último e-mail que o sistema mandou
   do mesmo contrato e da mesma etapa: a planilha e carta (a primeira versão, a revisão ou o complemento, de qualquer
   medição do contrato) e cada etapa do protocolo (`protocolos.etapa`: a nota, o protocolo único, a medição assinada

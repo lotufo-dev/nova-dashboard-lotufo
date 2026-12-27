@@ -441,6 +441,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const consumirAncora = () => setFocarBoletim(false);
 
   const titulo = m ? (doPar ? `${m.numero}ª medição${deProjeto ? " de projeto" : ""} e reajuste` : tituloMedicao(m).replace(/Medição/g, "medição")) : "Medição";
+  // o nº que o órgão usa, quando é outro: é o que vai na nota, na carta e nos e-mails; o do reajuste é o da medição dele
+  const noOrgao = m?.numero_orgao ?? (m?.tipo === "reajuste" ? principal?.numero_orgao : null);
   useNomesDoCaminho({ obra: cab?.obra, medicao: m ? titulo : null,
     contratante: cab ? { nome: cab.contratante ?? cab.orgao, chave: cab.contratante_chave } : null });
 
@@ -978,7 +980,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
 
   return (
     <div className="medicao-pagina">
-      {cabecalho(titulo, m.competencia ? `competência ${competenciaPorExtenso(m.competencia)}` : null)}
+      {cabecalho(titulo, [noOrgao && noOrgao !== m.numero ? `${noOrgao}ª no órgão` : null,
+        m.competencia ? `competência ${competenciaPorExtenso(m.competencia)}` : null].filter(Boolean).join(" · ") || null)}
       <div className="k-pilha k-pilha--6">
         {faixa}
         {topo}

@@ -118,6 +118,25 @@ def conferencia_do_assinado_na_hora(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def anexos_de_mentira(request, monkeypatch):
+    """O PDF e a planilha de quase todo teste sao alguns bytes com a assinatura certa, que nenhum leitor abre: o que se
+    testa ali e' o que o sistema faz com o arquivo. Quem testa a recusa do que nao abre marca `abertura_real`."""
+    if not request.node.get_closest_marker("abertura_real"):
+        from app import arquivos
+        monkeypatch.setattr(arquivos, "_abre", lambda dados, tipo: True)
+
+
+@pytest.fixture(autouse=True)
+def planilha_no_proprio_teste(request, monkeypatch):
+    """A leitura do valor da planilha roda dentro do teste, sem abrir um processo por leitura. Quem testa o prazo e a vaga
+    marca `planilha_a_parte`."""
+    if not request.node.get_closest_marker("planilha_a_parte"):
+        from app import leitor_planilha
+        monkeypatch.setattr(leitor_planilha, "ler_com_limite", lambda arqs, n, medicao=None, prazo=None, no_orgao=None:
+                            leitor_planilha.ler_arquivos(arqs, n, medicao, no_orgao))
+
+
+@pytest.fixture(autouse=True)
 def sem_ocr(monkeypatch):
     """OCR desligado por padrao: o resultado de um teste nao pode depender do Tesseract instalado na
     maquina. Quem testa o OCR religa (`leitura_pdf.configuracao_ocr` real ou texto simulado)."""

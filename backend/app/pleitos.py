@@ -13,8 +13,8 @@ from collections import Counter
 from html import escape
 
 from app import nome_obra
-from app import (ac_da_carta, arquivos, assinatura, auditoria, carta, correio, db, dinheiro, envio_reserva, espelhos,
-                 leitura_planilha_reajuste, medicoes, oficios, paineis, pdfs, prazos, reajuste, tempo, texto)
+from app import (ac_da_carta, arquivos, assinatura, auditoria, carta, correio, db, destinatarios, dinheiro, envio_reserva,
+                 espelhos, leitura_planilha_reajuste, medicoes, oficios, paineis, pdfs, prazos, reajuste, tempo, texto)
 from app import html_email
 
 TIPOS = ("reajuste", "prazo", "conclusao")
@@ -282,8 +282,9 @@ def criar(conn, usuario_id: int, contrato_id: int, tipo: str, numero_oficio: str
                            (contrato_id, tipo, data_base_mes, ciclo, dias, justificativa, canon, usuario_id,
                             reemite_pleito_id if anterior else None, reemissao if anterior else None)).lastrowid
         auditoria.registrar(conn, usuario_id, "pleito.criar", "pleito", pid, None,
-                            {"tipo": tipo, "numero_oficio": canon, "data_base_mes": data_base_mes, "ciclo": ciclo,
-                             "dias": dias, "fatos": _fatos(conn, _linha(conn, pid), hoje), **({"reemite_pleito_id": anterior["id"], "reemissao": reemissao}
+                            {"tipo": tipo, "numero_oficio": canon, "ano_digitado": oficios.digitou_o_ano(numero_oficio),
+                             "data_base_mes": data_base_mes, "ciclo": ciclo, "dias": dias,
+                             "fatos": _fatos(conn, _linha(conn, pid), hoje), **({"reemite_pleito_id": anterior["id"], "reemissao": reemissao}
                                               if anterior else {})})
         _trocar_curva_s(conn, usuario_id, tipo, contrato_id, pid)
     return pid
@@ -330,13 +331,9 @@ def corrigir(conn, usuario_id: int, pleito_id: int, numero_oficio: str, dias: in
 def _ano_digitado(conn, p: dict, digitado: str, canon: str) -> bool | None:
     """Se o ano do numero corrigido foi escolha da pessoa, como a criacao guarda. A janela traz o numero inteiro: o ano que
     ela nao mudou continua valendo como antes."""
-    if not re.search(r"(?<![0-9])20[0-9]{2}(?![0-9])", digitado):
+    if not oficios.digitou_o_ano(digitado):
         return False
-    if canon[-4:] != (p["numero_oficio"] or "")[-4:]:
-        return True
-    r = conn.execute("SELECT json_extract(depois, '$.ano_digitado') FROM audit_log WHERE entidade='pleito' AND entidade_id=? "
-                     "AND acao IN ('pleito.criar','pleito.corrigir') ORDER BY id DESC LIMIT 1", (str(p["id"]),)).fetchone()
-    return None if r is None or r[0] is None else bool(r[0])
+    return canon[-4:] != (p["numero_oficio"] or "")[-4:] or oficios.ano_digitado(conn, "pleito", p["id"])
 
 
 # A curva S gerada mora numa pasta so' dela: o `arquivo` "curvas/<sha>.xlsx" e' o que a distingue de um anexo
@@ -717,7 +714,7 @@ def _campos(conn, p: dict, c: dict, hoje: datetime.date) -> dict:
                    "pedido_vigencia": pedido_de_vigencia(novo, s["vigencia_fim"], s["folga"]["real"])}
     elif p["tipo"] == "conclusao":
         m = _medicao_final(conn, c["id"])
-        campos |= {"medicao_final": medicoes.titulo(m) if m else "medição final",
+        campos |= {"medicao_final": medicoes.titulo(medicoes.no_orgao(conn, m)) if m else "medição final",
                    "data_final": _br(m["final_em"]) if m and m.get("final_em") else ""}
     return campos
 
@@ -917,6 +914,10 @@ def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje
     _editavel(p)
     # sem texto no pedido, o da ultima montagem; a caixa vazia pede o texto padrao, com os dados de agora
     corpo = (p["corpo_carta"] or "" if corpo is None else corpo).strip() or corpo_padrao(conn, pleito_id, hoje)
+    # o ano do numero e' o da data da carta, que e' a da montagem: o oficio criado em dezembro e montado em janeiro
+    antigo, numero = p["numero_oficio"], oficios.na_data(conn, "pleito", pleito_id, p["numero_oficio"], hoje)
+    corpo = oficios.renumerar(corpo, antigo, numero)
+    lido, p = p, {**p, "numero_oficio": numero}
     ct = _carta(conn, p, corpo, hoje)
     ct.marca = carta.marca_da_montagem([ct])
     pdf = carta.gerar(ct)           # PDF gerado pelo sistema: um documento so'
@@ -924,18 +925,20 @@ def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje
     rel, sha = arquivos.gravar_bytes("pleitos", pdf, "pdf")
     with db.mutacao(conn):
         agora = _anexos_mudaveis(conn, pleito_id)
-        if any(agora[k] != p[k] for k in _CORRIGIVEIS):         # corrigido enquanto o PDF se gerava: ele traz os de antes
+        if any(agora[k] != lido[k] for k in _CORRIGIVEIS):      # corrigido enquanto o PDF se gerava: ele traz os de antes
             raise _mudou_depois(conn, pleito_id, ("pleito.corrigir",), "confira o texto de agora")
         if vista is not NAO_DISSE:          # sob o lock: quem monta por ultimo apagaria o texto e a assinada do outro
             conferir_carta_vista(conn, agora, vista)
             conferir_assinada_vista(conn, agora, assinada_vista)
         conn.execute("UPDATE pleitos SET corpo_carta=?, montado_arquivo=?, montado_sha256=?, montado_paginas=?, "
-                     "assinado_arquivo=NULL, assinado_sha256=NULL, conferencia=NULL, situacao='montado' WHERE id=?",
-                     (corpo, rel, sha, n, pleito_id))
+                     "assinado_arquivo=NULL, assinado_sha256=NULL, conferencia=NULL, situacao='montado', numero_oficio=? WHERE id=?",
+                     (corpo, rel, sha, n, numero, pleito_id))
         auditoria.registrar(conn, usuario_id, "pleito.montar", "pleito", pleito_id, None,
-                            {"sha256": sha, "paginas": n, "tamanho": len(pdf), "fatos": _fatos(conn, p, hoje)})
+                            {"sha256": sha, "paginas": n, "tamanho": len(pdf), "fatos": _fatos(conn, p, hoje),
+                             **({"numero_oficio": numero, "numero_antes": antigo} if antigo != numero else {})})
         _trocar_curva_s(conn, usuario_id, p["tipo"], p["contrato_id"], pleito_id)
-    return {"arquivo": rel, "sha256": sha, "paginas": n, "tamanho": len(pdf), "nome": nome_documento(conn, p)}
+    return {"arquivo": rel, "sha256": sha, "paginas": n, "tamanho": len(pdf), "nome": nome_documento(conn, p),
+            "numero_mudou": antigo != numero}
 
 
 def receber_assinado(conn, usuario_id: int, pleito_id: int, pdf: bytes) -> dict:
@@ -1103,7 +1106,7 @@ def previa_envio(conn, pleito_id: int, remetente: str | None = None, hoje: datet
     c = _contrato(conn, p["contrato_id"])
     _, regras, _ = _orgao(conn, c)
     textos, campos = _textos(conn, p), _campos(conn, p, c, hoje)
-    para, copia = _destinatarios(conn, regras, c, hoje)
+    para, copia = destinatarios.sem_os_devolvidos(conn, c["id"], *_destinatarios(conn, regras, c, hoje))
     if remetente:       # o e-mail de login e a conta do Outlook (podem ser diferentes), como no protocolo
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]

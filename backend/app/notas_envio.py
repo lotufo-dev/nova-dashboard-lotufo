@@ -209,10 +209,11 @@ def _esperam_a_nova(conn, m: dict) -> list[dict]:
 
 
 def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
-           oferecidas: list[dict] | None = None) -> tuple[list[dict], list[dict], list[str]]:
+           oferecidas: list[dict] | None = None, por_fora: bool = False) -> tuple[list[dict], list[dict], list[str]]:
     """(itens, notas, avisos curtos). Estados: ok | aviso (<15 dias) | falta | vencida (vai com alerta, issue #956).
     `oferecidas` (segunda revisao da PR #984, achado 12): a escolha das certidoes do envio aberto; com ela, a certidao
-    segue o que vai (a vencida desmarcada vira "fora do envio", nao "vencida")."""
+    segue o que vai (a vencida desmarcada vira "fora do envio", nao "vencida"). `por_fora`: o sistema nao viu esse e-mail e
+    nao diz qual folha do DP foi nele."""
     e = protocolo._etapa(familia, _etapa(familia))
     # issue #873: a mesma lista do envio (protocolo._docs_nota), para o passo contar so' a nota que vai ao orgao
     docs = protocolo._docs_nota(conn, [m["id"] for m in ms])
@@ -225,13 +226,22 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
     for d in nfs:
         r = conn.execute("SELECT numero, COALESCE(valor_pdf_centavos, valor_centavos) AS valor_centavos FROM notas_fiscais "
                          "WHERE documento_id=? ORDER BY id DESC LIMIT 1", (d["id"],)).fetchone()
+        if r is None and d["numero_nf"] and not d["consorciada"]:       # a segunda via: a nota esta' com o PDF de antes
+            r = conn.execute(
+                "SELECT n.numero, COALESCE(n.valor_pdf_centavos, n.valor_centavos) AS valor_centavos FROM notas_fiscais n "
+                "JOIN medicao_documentos x ON x.id=n.documento_id WHERE x.medicao_id=? AND n.situacao='ativa' "
+                "AND LTRIM(TRIM(x.numero_nf),'0')=LTRIM(TRIM(?),'0') AND x.consorciada IS NULL ORDER BY n.id DESC LIMIT 1",
+                (d["medicao_id"], str(d["numero_nf"]))).fetchone()
         if not d["numero_nf"]:
             d["numero_nf"] = _sem_zeros(r["numero"]) if r else None
         d["valor_nota"] = r["valor_centavos"] if r else None
+    de_fora = {x["documento_id"] for x in protocolo.notas_de_fora(conn, ms)}
     notas = [{"numero": d["numero_nf"], "natureza": tipo_de[d["medicao_id"]], "municipio": d["municipio"],
               "arquivo": d["nome"], "consorciada": d["consorciada"], "medicao_id": d["medicao_id"],
-              "valor_centavos": d["valor_nota"]} for d in nfs]
+              "valor_centavos": d["valor_nota"], "de_fora": d["id"] in de_fora} for d in nfs]
     itens, curtos = [], []
+    if de_fora:                 # vai no e-mail: avisa, e a pessoa confirma vendo
+        curtos.append("Nota de empresa fora do contrato")
     sem_nota = [m for m in ms if not any(d["medicao_id"] == m["id"] for d in nfs)]
     por_natureza = {}
     for d in nfs:
@@ -252,7 +262,8 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
         detalhe = "; ".join(x for x in (detalhe, "PDF sem leitura: " + ", ".join(x["nome"] for x in sem_leitura)) if x)
         curtos.append("PDF de nota sem leitura")
     itens.append({"chave": "notas", "rotulo": f"Notas fiscais ({len(nfs)})" if len(nfs) != 1 else "Nota fiscal (1)",
-                  "detalhe": detalhe, "estado": "falta" if sem_nota or esperam or sem_o_pdf or sem_leitura else "ok",
+                  "detalhe": detalhe, "estado": "falta" if sem_nota or esperam or sem_o_pdf or sem_leitura
+                  else "aviso" if de_fora else "ok",
                   "sem_leitura": [{"arquivo": x["nome"], "natureza": tipo_de[x["medicao_id"]], "medicao_id": x["medicao_id"],
                                    "outra_empresa": x["outra_empresa"]} for x in sem_leitura],
                   "sem_pdf": [*(x for m in sem_nota for x in _notas_sem_pdf(conn, m)), *esperam,
@@ -331,15 +342,16 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
         eid = ex["regularidade"]
         ent = dict(conn.execute("SELECT * FROM entidades WHERE id=?", (eid,)).fetchone())
         s = documentos.situacao_regularidade(conn, eid, hoje)
-        mes = f"{s['esperada'][5:7]}/{s['esperada'][:4]}"
+        mes = documentos._mes_br(s["esperada"])
         item = {"chave": f"regularidade:{ent['chave'] or eid}", "rotulo": "Regularidade mensal",
                 "entidade_id": eid, "competencia": s["esperada"]}
         if s["situacao"] == "ok":
             item.update(detalhe=f"{s['competencia'][5:7]}/{s['competencia'][:4]}", estado="ok")
         else:
-            item.update(detalhe=f"O DP ainda não enviou o arquivo de {mes}", estado="falta",
-                        acao="anexar_regularidade")
-            curtos.append("Falta a regularidade")
+            vai = None if por_fora else s["competencia"]       # a ultima anexada, de um mes anterior: e' ela que vai no e-mail
+            item.update(detalhe=f"O DP ainda não enviou o arquivo de {mes}" + (f": vai o de {documentos._mes_br(vai)}" if vai else ""),
+                        estado="falta", acao="anexar_regularidade", vai=vai)
+            curtos.append(f"Regularidade de {documentos._mes_br(vai)} no lugar da de {mes}" if vai else "Falta a regularidade")
         itens.append(item)
     return itens, notas, curtos
 
@@ -527,10 +539,11 @@ def iniciar(conn, usuario_id: int, contrato_id: int, medicao_ids: list[int], num
                 return p["id"]
         if manter and ativos:
             return min(ativos)
-        anterior = next((p["numero_oficio"] for p in ativos.values() if p["numero_oficio"]), None)
+        anterior = None if numero_oficio else next((p for p in ativos.values() if p["numero_oficio"]), None)
         for p in ativos.values():
             protocolo.descartar(conn, usuario_id, p["id"], "Envio recomposto na página Notas")
-        return protocolo.criar(conn, usuario_id, contrato_id, etapa, ids, numero_oficio or anterior)
+        return protocolo.criar(conn, usuario_id, contrato_id, etapa, ids, anterior["numero_oficio"] if anterior else numero_oficio,
+                               herdado_de=anterior["id"] if anterior else None)
 
 
 def _paginas(conn, p: dict, familia: str, regras: dict, hoje: datetime.date) -> list[str]:
@@ -635,7 +648,8 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
 
 def enviar(conn, usuario: dict, protocolo_id: int, para: list[str], copia: list[str], assunto: str, corpo: str,
            justificativa: str | None, cco: list[str] | None = None, *, anexos_previa: list[dict],
-           confirmadas: list[str] | None = None, certidoes_previa: list[str] | None = None) -> int:
+           confirmadas: list[str] | None = None, certidoes_previa: list[str] | None = None,
+           links_previa: list[int] | None = None, sugeridos: dict | None = None) -> int:
     """Envia pelo Outlook de quem esta' logado e marca `protocolada` (protocolo.enviar). Bloqueio -> protocolo.Bloqueio.
     `anexos_previa` (issue #100): os anexos que a tela mostrou; se o servidor montar outros, recusa antes de reservar
     (protocolo.AnexosMudaram). Obrigatorio (gate Sol S1, PR #141): None nao vira envio sem conferencia.
@@ -652,7 +666,7 @@ def enviar(conn, usuario: dict, protocolo_id: int, para: list[str], copia: list[
     with andamento_envio.acompanhar("protocolos", protocolo_id):
         return protocolo.enviar(conn, usuario, [protocolo_id], para, copia, assunto, corpo, justificativa, cco=cco,
                                 anexos_previa=anexos_previa, confirmadas=confirmadas,
-                                certidoes_previa=certidoes_previa)
+                                certidoes_previa=certidoes_previa, links_previa=links_previa, sugeridos=sugeridos)
 
 
 # --- envio feito por fora --------------------------------------------------------------------------
@@ -731,7 +745,7 @@ def faltas_externo(conn, ms: list[dict], hoje: datetime.date | None = None) -> l
         # nota que espera o "Validar" (issue #996) continua pedindo a confirmacao
         return protocolo.notas_a_validar(conn, ms)
     familia, _, _ = protocolo._orgao(conn, c)
-    itens = _itens(conn, c, familia, ms, hoje or tempo.hoje_local())[0]
+    itens = _itens(conn, c, familia, ms, hoje or tempo.hoje_local(), por_fora=True)[0]
     # issue #278 (revisor, rodada 1 da PR #435): o reajuste sem termo que cubra a competencia, como no envio pelo
     # sistema (MT-PAR e Prefeitura); com ele, a observacao faz as vezes da justificativa (`_conferir_observacao`)
     # issue #996: a nota que espera o "Validar" do passo Notas entra na lista do que falta (sem motivo escrito)

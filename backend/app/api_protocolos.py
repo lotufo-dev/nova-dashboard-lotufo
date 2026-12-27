@@ -43,6 +43,12 @@ class AnexoVistoIn(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")      # o conteudo conferido, como a previa devolve
 
 
+class Sugeridos(BaseModel):
+    """O Para e o Cc que a previa sugeriu, antes de a pessoa editar (`destinatarios.mudou_desde_a_previa`)."""
+    para: list[Annotated[str, Field(max_length=320)]] = Field(max_length=60)
+    copia: list[Annotated[str, Field(max_length=320)]] = Field(max_length=60)
+
+
 # issue #213: a lista do aviso "ATENÇÃO" confirmada pela pessoa (cada item e' uma linha do que falta)
 Confirmadas = Annotated[list[Annotated[str, Field(max_length=2000)]] | None, Field(default=None, max_length=200)]
 
@@ -129,13 +135,9 @@ def detalhe(pid: ID, _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sql
 def peca(pid: ID, tipo: TipoPeca = Form(...), arquivo: UploadFile = File(...),
          usuario: dict = Depends(exigir("editar_cadastros")), conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
-    nome = (arquivo.filename or "peca")[-200:]
-    if nome.lower().endswith(".xlsx"):
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=TETO_PLANILHA, tipo="xlsx")), "xlsx"
-    elif nome.lower().endswith(".zip"):     # so' documento complementar (protocolo.adicionar_peca confere)
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE, tipo="zip")), "zip"
-    else:
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE)), "pdf"
+    # o .zip e' so' documento complementar (protocolo.adicionar_peca confere)
+    ext = next((x for x in ("xlsx", "zip") if (arquivo.filename or "").lower().endswith(f".{x}")), "pdf")
+    nome, dados = arquivos.anexo_que_abre(arquivo, TETO_PLANILHA if ext == "xlsx" else pdfs.TETO_BYTES_PACOTE, ext)
     try:
         protocolo.adicionar_peca(conn, usuario["id"], pid, tipo, nome, dados, ext)
     except envio_reserva.EnvioEmAndamento as e:     # issue #536: a tela oferece "Liberar envio" pelo `codigo`
@@ -220,13 +222,13 @@ def montar(pid: ID, dados: MontarIn, usuario: dict = Depends(exigir("editar_cada
            conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
     try:
-        protocolo.montar(conn, usuario["id"], pid, protocolo.da_tela(dados.corpo), refazer_texto=dados.refazer_texto,
-                         data_carta=dados.data)
+        r = protocolo.montar(conn, usuario["id"], pid, protocolo.da_tela(dados.corpo), refazer_texto=dados.refazer_texto,
+                             data_carta=dados.data)
     except envio_reserva.EnvioEmAndamento as e:     # issue #536
         raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
-    return _detalhe(conn, pid)
+    return {**_detalhe(conn, pid), "numero_mudou": r["numero_mudou"]}
 
 
 @router.get("/api/protocolos/{pid}/pacote")

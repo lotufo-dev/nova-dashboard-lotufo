@@ -70,8 +70,8 @@ function notasFiscais(e: Envio): LinhaAnexo[] {
   const mistura = new Set([...e.notas, ...semPdf, ...semLeitura].map(n => n.natureza === "reajuste")).size > 1;
   const sufixo = (n: { natureza: string }) => (mistura ? ` · ${natureza(n)}` : "");
   const linhas: LinhaAnexo[] = e.notas.map((n, k) => ({
-    chave: `nf-${n.numero ?? n.arquivo ?? k}-${n.natureza}`, texto: `${nomeDaNota(n)}${sufixo(n)}`, apoio: n.municipio ?? null,
-    valor: n.valor_centavos, estado: "ok" }));
+    chave: `nf-${n.numero ?? n.arquivo ?? k}-${n.natureza}`, texto: `${nomeDaNota(n)}${sufixo(n)}`, apoio: n.de_fora ? "de empresa fora do contrato" : n.municipio ?? null,
+    valor: n.valor_centavos, estado: n.de_fora ? "aviso" : "ok" }));
   semPdf.forEach((n, k) => linhas.push({
     chave: `sem-pdf-${n.medicao_id}-${n.numero ?? k}`, texto: `${n.numero ? `Nota ${n.numero}` : "Nota fiscal"}${sufixo(n)}`,
     apoio: n.cancelada ? "cancelada: falta a nova" : n.numero ? "falta o PDF" : "falta a nota", valor: n.valor_centavos, estado: "falta",
@@ -82,7 +82,7 @@ function notasFiscais(e: Envio): LinhaAnexo[] {
     chave: `sem-leitura-${n.medicao_id}-${k}`, texto: `${n.arquivo}${sufixo(n)}`,
     apoio: n.outra_empresa ? "de outra empresa, sem leitura: falta o PDF original" : "sem leitura, fora do e-mail", estado: "falta",
     acao: n.outra_empresa ? { tipo: "notas" } : { tipo: "notas", rotulo: "Informar dados" } }));
-  if (itemNotas && itemNotas.estado !== "ok" && semPdf.length + semLeitura.length === 0) {
+  if (itemNotas?.estado === "falta" && semPdf.length + semLeitura.length === 0) {
     linhas.push({ chave: "notas", texto: "Nota fiscal", estado: "falta", acao: { tipo: "notas" } });
   }
   for (const i of e.itens) {
@@ -161,7 +161,7 @@ function documentosDe(e: Envio, anexos: AnexoPrevia[], links: LinkPrevia[], extr
     if (t === "regularidade") {
       const mes = i.estado === "ok" ? mesDe(i.detalhe) : mesDe(i.competencia);
       linhas.push({ chave: i.chave, texto: mes ? `${i.rotulo} de ${mes}` : i.rotulo,
-        apoio: i.estado === "ok" && regularidade ? tamanhoDoArquivo(regularidade) : null, estado: i.estado === "ok" ? "ok" : "falta",
+        apoio: i.estado === "ok" && regularidade ? tamanhoDoArquivo(regularidade) : i.vai ? `vai a de ${mesDe(i.vai)}` : null, estado: i.estado === "ok" ? "ok" : "falta",
         acao: i.estado !== "ok" && i.entidade_id ? { tipo: "regularidade", entidadeId: i.entidade_id } : undefined });
     } else if (!["notas", "consorcio", "frc", "certidoes"].includes(t)) {
       linhas.push(linhaGenerica(i));

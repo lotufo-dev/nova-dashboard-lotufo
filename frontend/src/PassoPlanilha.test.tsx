@@ -61,6 +61,22 @@ const passo = (props: Partial<PropsPassoPlanilha> = {}) => montar(
 describe("Passo Planilha e carta: a vez", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
 
+  it("devolução por caixa cheia não manda corrigir o endereço certo", async () => {
+    servidor(() => detalhe({}, { falha_entrega: "destino@exemplo.com.br", falha_endereco: false, endereco_existe: true }));
+    passo({ podeEditar: true });
+    expect(await screen.findByText(/voltou sem entrega\. O endereço existe: a caixa pode estar cheia/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reenviar" })).toBeTruthy();
+    expect(screen.queryByText(/Corrija o destinatário/)).toBeNull();
+  });
+
+  it("devolução que não diz o motivo pede para conferir o endereço, sem afirmar que ele existe", async () => {
+    servidor(() => detalhe({}, { falha_entrega: "destino@exemplo.com.br", falha_endereco: false, endereco_existe: false }));
+    passo({ podeEditar: true });
+    expect(await screen.findByText(/voltou sem entrega\. O aviso não diz se o endereço está certo: confira com o órgão antes de reenviar\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reenviar" })).toBeTruthy();
+    expect(screen.queryByText(/O endereço existe/)).toBeNull();
+  });
+
   it.each([true, false])("devolução mostra o histórico e respeita a permissão para editar (%s)", async (podeEditar) => {
     servidor(() => detalhe({}, { falha_entrega: "destino@exemplo.com.br", envios: [
       { planilha_id: 31, versao: 1, numero_oficio: "CT-337", enviado_em: "2026-09-01 13:00:00",
@@ -453,6 +469,29 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(await within(janela).findByText(/Nenhuma página tem o carimbo/)).toBeTruthy();
     expect(within(janela).getByText(/As pendências mudaram depois da prévia/)).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: /com pendências/ })).toBeNull();
+  });
+
+  it("o fiscal trocado com o e-mail aberto: o envio leva quem a prévia sugeriu, e a recusa traz a fiscal nova no Para", async () => {
+    const motivo = "Quem recebe este e-mail mudou depois que ele foi aberto (entrou: nova@exemplo.gov.br; saiu: antigo@exemplo.gov.br): confira o Para e o Cc e envie novamente";
+    let previas = 0;
+    api.mockImplementation(async (url: string) => {
+      if (url === "/api/medicoes/5") return detalhe();
+      if (url === "/api/medicoes/5/envio-planilha/previa") return { ...PREVIA, para: [previas++ === 0 ? "antigo@exemplo.gov.br" : "nova@exemplo.gov.br"] };
+      if (url === "/api/medicoes/5/envio-planilha") throw new ApiErro(422, motivo, { codigo: "ANEXOS_MUDARAM", mensagem: motivo });
+      return [];
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = screen.getByRole("dialog");
+    fireEvent.change(within(janela).getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Montar o e-mail" }));
+    expect(await within(janela).findByText("antigo@exemplo.gov.br")).toBeTruthy();
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    expect(await within(janela).findByText("nova@exemplo.gov.br")).toBeTruthy();
+    expect(within(janela).queryByText("antigo@exemplo.gov.br")).toBeNull();
+    expect(within(janela).getByText(motivo)).toBeTruthy();
+    const corpo = JSON.parse(api.mock.calls.find(c => c[0] === "/api/medicoes/5/envio-planilha")![1].body);
+    expect(corpo.sugeridos).toEqual({ para: ["antigo@exemplo.gov.br"], copia: PREVIA.copia });
   });
 
   it("onde o sistema não envia (MT-PAR, SES), o motivo aparece e fica só o registro externo", async () => {
@@ -1185,6 +1224,38 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
     fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
     return { ...tela, janela, envio };
   }
+
+  it("anexos acima do que o e-mail leva: o Enviar fica desligado, com o motivo ao lado e a saída", async () => {
+    const MB = 1024 * 1024;
+    api.mockImplementation(async (url: string) => (url === "/api/medicoes/5" ? detalhe()
+      : url === "/api/medicoes/5/envio-planilha/previa" ? { ...PREVIA, total: 26 * MB, limite: 25 * MB } : []));
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" });
+    fireEvent.change(within(janela).getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Montar o e-mail" }));
+    await within(janela).findByLabelText("Assunto");
+    const enviar = within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }) as HTMLButtonElement;
+    expect(enviar.disabled).toBe(true);
+    expect(within(janela).getByText("Os anexos passam do limite do e-mail.")).toBeTruthy();
+    expect(within(janela).getByText("Anexe uma versão mais leve da planilha, sem as abas de memória, ou envie por fora e registre o envio externo.")).toBeTruthy();
+  });
+
+  it("a revisão com planilha acima do que o e-mail leva avisa ao anexar; no órgão pelo portal, não", async () => {
+    const MB = 1024 * 1024;
+    const pacote_planilha = { carta: 0, planilha: 0, pecas: 2 * MB, total: 0, limite: 25 * MB };
+    for (const [pacote, avisa] of [[false, true], [true, false]] as const) {
+      api.mockImplementation(async (url: string) => (url === "/api/medicoes/5" ? detalhe({ pacote_planilha }, { pacote }) : []));
+      passo();
+      fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
+      const form = screen.getByRole("region", { name: "Registrar revisão Versão 2" });
+      const grande = new File(["PK"], "rev.xlsx");
+      Object.defineProperty(grande, "size", { value: 24 * MB });
+      fireEvent.change(form.querySelectorAll<HTMLInputElement>("input[type=file]")[1], { target: { files: [grande] } });
+      expect(!!within(form).queryByText(/^Os arquivos somam 26,0\sMB, e o e-mail ao órgão leva até 25,0\sMB/)).toBe(avisa);
+      cleanup();
+    }
+  });
 
   it("a janela não fecha no meio e diz que pode sair da página; a recusa solta a janela", async () => {
     const { janela, envio } = await enviando();

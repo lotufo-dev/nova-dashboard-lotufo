@@ -334,6 +334,13 @@ describe("Um aviso por ato no cartão do ofício", () => {
     expect(botao("Montar carta")).toBeTruthy();
   });
 
+  it("Montar carta em outro ano diz o nº que o ofício passou a ter", async () => {
+    api.mockResolvedValue({ numero_oficio: "CT-301-EX-2027", numero_mudou: true });
+    naTela(RASCUNHO, vi.fn());
+    fireEvent.click(botao("Montar carta"));
+    expect(await screen.findByText("Nº CT-301-EX-2027, com o ano da data da carta.")).toBeTruthy();
+  });
+
   it("Prévia do e-mail: o botão da carta continua “Montar carta”, desligado; quem gira é o da prévia", async () => {
     const previa = espera<typeof PREVIA>();
     api.mockImplementation((caminho: string) => (caminho.endsWith("/previa") ? previa.pedido : Promise.resolve({})));

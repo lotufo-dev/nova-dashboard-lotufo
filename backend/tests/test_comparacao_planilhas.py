@@ -145,9 +145,18 @@ def test_com_coluna_item_a_chave_e_o_numero():
 
 def test_soma_que_nao_fecha_com_o_total_da_planilha_recusa():
     de = leitura.ler(xlsx(BASE))
-    para = leitura.ler(xlsx(BASE, total=TOTAL_BASE / 100 + 0.01))
+    para = leitura.ler(xlsx(BASE, total=TOTAL_BASE / 100 + 1.01))
     with pytest.raises(leitura.PlanilhaRecusada, match="não fecha"):
         comp.comparar_leituras(de, para)
+
+
+def test_total_a_centavos_da_soma_compara_e_a_conta_dos_itens_segue_exata():
+    """O item com mais de duas casas arredonda um a um, e o =SOMA() so' no fim: a planilha certa fica a centavos."""
+    de = leitura.ler(xlsx(BASE, total=TOTAL_BASE / 100 + 0.02))
+    para = leitura.ler(xlsx(_trocar(BASE, 2, vm=1500.54), total=TOTAL_BASE / 100))
+    r = comp.comparar_leituras(de, para)
+    assert r["diferenca_centavos"] == -1 == sum(i["diferenca_centavos"] for i in r["itens"])
+    assert (r["total_de"], r["total_para"]) == (TOTAL_BASE, TOTAL_BASE - 1)
 
 
 def test_planilha_sem_total_escrito_compara_pela_soma():

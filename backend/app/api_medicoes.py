@@ -465,18 +465,17 @@ def _anexos_validados(oficio: UploadFile | None, planilha: UploadFile) -> list[t
     if (planilha.filename or "").lower().endswith(".pdf"):
         da_planilha = (_pdf_validado(planilha, TETO_PLANILHA), "pdf")   # gate Sol S5: o teto da planilha, nao 10 MB
     else:
-        da_planilha = (b"".join(arquivos.blocos_validados(planilha, teto_bytes=TETO_PLANILHA_XLSX, tipo="xlsx")),
-                       "xlsx")
-    return [(_pdf_validado(oficio), "pdf") if oficio is not None else None, da_planilha]
+        da_planilha = (arquivos.anexo_que_abre(planilha, TETO_PLANILHA_XLSX, "xlsx")[1], "xlsx")
+    # a carta assinada tem o teto do "Anexar assinada" do passo: o pacote do DocuSign real passa de 10 MB
+    return [(_pdf_validado(oficio, pdfs.TETO_BYTES_PACOTE), "pdf") if oficio is not None else None, da_planilha]
 
 
 def peca_validada(arquivo: UploadFile) -> tuple[str, bytes, str]:
     """Um documento complementar (peca do orgao): (nome, bytes, ext). A planilha .xlsx vai ao teto da planilha; o
     resto e' PDF, ao teto do pacote. A mesma guarda no anexo da pagina da medicao e no da Nova medicao (#952)."""
-    nome = (arquivo.filename or "peca")[-200:]
-    if nome.lower().endswith(".xlsx"):
-        return nome, b"".join(arquivos.blocos_validados(arquivo, teto_bytes=TETO_PLANILHA, tipo="xlsx")), "xlsx"
-    return nome, b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE)), "pdf"
+    if (arquivo.filename or "").lower().endswith(".xlsx"):
+        return *arquivos.anexo_que_abre(arquivo, TETO_PLANILHA, "xlsx"), "xlsx"
+    return *arquivos.anexo_que_abre(arquivo, pdfs.TETO_BYTES_PACOTE), "pdf"
 
 
 def _gravar_e_registrar(conn: sqlite3.Connection, validados: list[tuple[bytes, str]], registrar):
@@ -613,7 +612,7 @@ def ler_planilha(contrato_id: ID, numero: int = Form(..., ge=1, le=999),
             grandes.append(nome)
         else:
             lidos.append((nome, dados))
-    r = leitor_planilha.ler_arquivos(lidos, numero, medicao_centavos)
+    r = leitor_planilha.ler_com_limite(lidos, numero, medicao_centavos)
     for k in ("medicao", "reajuste"):
         for nome in grandes:
             aviso = (f"{nome} tem mais de {TETO_PLANILHA_XLSX // (1024 * 1024)} MB e não foi lido; digite o valor "
@@ -805,7 +804,7 @@ def registrar_reajuste_atrasado(medicao_id: ID,
             return medicao_planilhas.registrar_reajuste_atrasado(conn, usuario["id"], medicao_id, dados, None)
         except ValueError as e:
             raise _erro_do_cliente(conn, e)
-    validados = [None, (b"".join(arquivos.blocos_validados(planilha, teto_bytes=TETO_PLANILHA_XLSX, tipo="xlsx")),
+    validados = [None, (arquivos.anexo_que_abre(planilha, TETO_PLANILHA_XLSX, "xlsx")[1],
                         "xlsx")]
     try:
         return _gravar_e_registrar(conn, validados, lambda anexos: medicao_planilhas.registrar_reajuste_atrasado(

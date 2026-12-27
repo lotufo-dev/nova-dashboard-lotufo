@@ -36,11 +36,6 @@ from app import andamento_envio, arquivos, auditoria, db, envio_reserva, falhas_
 log = logging.getLogger("app.correio")
 
 ESCOPOS = "offline_access User.Read Mail.Send Mail.ReadWrite"
-# Sugestao de destinatarios como no Outlook (2026-09-25): pessoas com quem a conta fala e o diretorio da
-# empresa. Nenhuma das duas exige consentimento de administrador. O ENVIO continua pedindo so' ESCOPOS: quem
-# conectou antes delas envia normalmente e fica com as sugestoes do cadastro ate conectar de novo.
-ESCOPOS_DIRETORIO = "People.Read User.ReadBasic.All"
-ESCOPOS_LOGIN = f"{ESCOPOS} {ESCOPOS_DIRETORIO}"
 # Assinatura de quem envia: imagem que a pessoa sobe em Minha conta (o Graph nao le a assinatura do Outlook).
 ASSINATURA_MAX = 1024 * 1024
 ASSINATURA_CID = "assinatura-remetente"
@@ -986,41 +981,13 @@ def _contatos_locais(conn, usuario_id: int) -> dict[str, str | None]:
     return out
 
 
-def _diretorio(usuario_id: int, q: str, todos: bool) -> list[dict]:
-    """Pessoas (/me/people) e usuarios da empresa (/users) pelo Graph. Sem a permissao (conta conectada antes
-    de 2026-09-25) ou fora do ar: lista vazia, e ficam as sugestoes do cadastro."""
-    cfg = configuracao()
-    if cfg["simulador"] or not cfg["client_id"] or not conectado(usuario_id):
-        return []
-    c = ClienteCorreio(graph.Token(cfg["tenant"], cfg["client_id"], arquivo_token(usuario_id), ESCOPOS_DIRETORIO))
-    out = []
-    try:
-        if q:
-            r = c._json("GET", "/me/people?" + urllib.parse.urlencode({"$search": f'"{q}"', "$top": "10"}))
-            for p in r.get("value", []):
-                for e in p.get("scoredEmailAddresses") or []:
-                    out.append({"nome": p.get("displayName"), "email": (e.get("address") or "").lower()})
-        filtro = {"$select": "displayName,mail", "$top": "200" if todos else "10", "$orderby": "displayName"}
-        if q:
-            filtro["$search"] = f'"displayName:{q}" OR "mail:{q}"'
-        r = c._json("GET", "/users?" + urllib.parse.urlencode(filtro), headers={"ConsistencyLevel": "eventual"})
-        out += [{"nome": u.get("displayName"), "email": (u.get("mail") or "").lower()} for u in r.get("value", [])]
-    except graph.ErroGraph as e:
-        log.info("diretorio Microsoft indisponivel para o usuario %s: %s", usuario_id, e)
-    return [x for x in out if _EMAIL.fullmatch(x["email"] or "")]
-
-
 def contatos(conn, usuario_id: int, q: str = "", todos: bool = False) -> list[dict]:
-    """Sugestoes de destinatario: cadastro da dashboard e diretorio Microsoft, sem repetir e-mail."""
+    """Sugestoes de destinatario: so' o que a dashboard conhece. O diretorio da Microsoft fica fora (decisao de 17/11/2026,
+    docs/backlog.md): a consulta a cada pausa da digitacao, presa, segurava ate' o Enviar."""
     q = (q or "").strip().lower()
-    vistos: dict[str, dict] = {}
-    for e, nome in _contatos_locais(conn, usuario_id).items():
-        if not q or q in e or q in (nome or "").lower():
-            vistos[e] = {"nome": nome, "email": e}
-    for x in _diretorio(usuario_id, q, todos):
-        if x["email"] not in vistos or not vistos[x["email"]]["nome"]:
-            vistos[x["email"]] = x
-    lista = sorted(vistos.values(), key=lambda x: ((x["nome"] or x["email"]).lower()))
+    achados = [{"nome": nome, "email": e} for e, nome in _contatos_locais(conn, usuario_id).items()
+               if not q or q in e or q in (nome or "").lower()]
+    lista = sorted(achados, key=lambda x: ((x["nome"] or x["email"]).lower()))
     if q:   # quem comeca com o texto vem primeiro, como no Outlook
         lista.sort(key=lambda x: not ((x["nome"] or "").lower().startswith(q) or x["email"].startswith(q)))
     return lista[:200 if todos else 10]

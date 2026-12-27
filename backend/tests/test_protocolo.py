@@ -12,7 +12,7 @@ import pytest
 import yaml
 from fpdf import FPDF
 
-from app import (arquivos, auth, cadastro_aplicar, carta, certidoes, correio, db, destinatarios, documentos, envio_reserva, graph,
+from app import (arquivos, auditoria, auth, cadastro_aplicar, carta, certidoes, correio, db, destinatarios, documentos, envio_reserva, graph,
                  leitura_pdf, protocolo, tempo)
 from app import assinatura as assinatura_pdf
 
@@ -448,6 +448,46 @@ def test_carta_da_nota_com_o_fiscal_que_o_cadastro_trocou_e_apontada(cenario):
     assert avisos(pid) == []
 
 
+@pytest.mark.parametrize("tipo", ["exec", "reaj"])
+def test_carta_e_email_da_nota_dizem_o_numero_da_medicao_no_orgao(cenario, tipo):
+    """O nº do orgao fica na medicao de execucao; o reajuste dela usa o mesmo."""
+    c, ids = cenario
+    c.execute("UPDATE medicoes SET numero_orgao=50 WHERE id=?", (ids["mtpar_exec"],))
+    c.commit()
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids[f"mtpar_{tipo}"]], "301")
+    r = protocolo.montar(c, ids["uid"], pid)
+    carta, pv = " ".join(_textos(r["arquivo"])[0].split()), protocolo.previa_envio(c, [pid])
+    assert "50ª" in carta and "23ª" not in carta
+    assert "50ª Medição" in pv["assunto"] and "23ª" not in pv["assunto"] + pv["corpo"]
+    assert "50ª" in pv["anexos"][0]["nome"] and "23ª" not in pv["anexos"][0]["nome"]
+    assert "23ª" in protocolo.detalhe(c, pid)["medicoes"][0]["titulo"]            # dentro do sistema segue o nosso
+
+
+def test_numero_da_carta_da_nota_segue_o_ano_da_data_dela(cenario, monkeypatch):
+    """Em janeiro, a carta do envio de dezembro: o numero digitado sem o ano levava o do ano novo."""
+    c, ids = cenario
+    monkeypatch.setattr(tempo, "hoje_local", lambda: D(2027, 1, 5))
+    outra = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"]], "480/2026")
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "480")
+    assert protocolo.detalhe(c, pid)["numero_oficio"] == "CT-480-LT-2027"
+    corpo = protocolo.corpo_padrao(c, pid) + "\n\nEste ofício é o CT/480/LT/2027."
+    r = protocolo.montar(c, ids["uid"], pid, corpo, data_carta=D(2026, 12, 30))
+    texto = " ".join(_textos(r["arquivo"])[0].split())
+    assert "CT/480/LT/2026" in texto and "30 de dezembro de 2026" in texto and "LT/2027" not in texto
+    assert r["numero_mudou"] and r["nome"].startswith("CT-480-LT-2026")
+    d = protocolo.detalhe(c, pid)
+    assert d["numero_oficio"] == "CT-480-LT-2026"
+    # o numero do ano da carta ja' e' de outro oficio: avisa, antes de assinar
+    (repetido,) = [x["mensagem"] for x in d["pendencias"] if x["codigo"] == "oficio_repetido"]
+    assert repetido.startswith(f"Ofício CT-480-LT-2026 já usado em protocolo {outra} ")
+    # montada de novo com a data de janeiro, volta ao ano dela
+    assert protocolo.montar(c, ids["uid"], pid)["numero_mudou"]
+    assert protocolo.detalhe(c, pid)["numero_oficio"] == "CT-480-LT-2027"
+    # o ano que a pessoa digitou fica
+    assert not protocolo.montar(c, ids["uid"], outra)["numero_mudou"]
+    assert protocolo.detalhe(c, outra)["numero_oficio"] == "CT-480-LT-2026"
+
+
 def test_troca_de_fiscal_depois_do_envio_nao_pede_a_carta_da_nota_de_novo(cenario):
     c, ids = cenario
     pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
@@ -663,7 +703,8 @@ def test_oficio_com_um_reajuste_sem_termo_cita_so_a_competencia_coberta(cenario)
     m24 = _reajuste(c, ids["mtpar"], 24, "2027-09")
     pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"], m24], "303")
     texto = _carta_montada(c, ids, pid)
-    assert FRASE in texto and "09/2027" not in texto and "{" not in texto
+    # a frase do termo so' cita a coberta; o periodo da carta diz os dois meses
+    assert FRASE in texto and "competência 09/2027" not in texto and "01/09/2027 a 30/09/2027" in texto and "{" not in texto
     assert [x["mensagem"] for x in protocolo.detalhe(c, pid)["pendencias"] if x["codigo"] == "sem_apostilamento"] == [
         "Nenhum apostilamento cobre 09/2027; a nota de reajuste não pode sair antes dele."]
 
@@ -1293,9 +1334,10 @@ def test_carta_da_ses_le_o_aprovado_senao_o_pedido(tmp_path, monkeypatch):
     monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "t.db"))
     c = db.get_conn()
     db.migrate(c)
-    ms = [{"id": 999_001, "numero": 41, "tipo": "execucao", "valor_protocolado_centavos": 12_345_67,
+    da_medicao = {"contrato_id": 1, "competencia": "2026-05", "numero_orgao": None}
+    ms = [{**da_medicao, "id": 999_001, "numero": 41, "tipo": "execucao", "valor_protocolado_centavos": 12_345_67,
            "valor_atestado_centavos": 12_000_01},
-          {"id": 999_002, "numero": 41, "tipo": "reajuste", "valor_protocolado_centavos": 1_000_00,
+          {**da_medicao, "id": 999_002, "numero": 41, "tipo": "reajuste", "valor_protocolado_centavos": 1_000_00,
            "valor_atestado_centavos": None}]
     texto = protocolo._lista(c, {"id": 999_999, "etapa": "unico", "natureza": "execucao"}, "ses", {}, ms)
     c.close()
@@ -1827,3 +1869,41 @@ def test_trava_da_citacao_recusa_o_mesmo_de_antes():
     textos = ["".join(sorteio.choices(pecas, k=sorteio.randint(1, 14))) for _ in range(40_000)]
     assert [t for t in textos if bool(antes.search(t)) != protocolo.marcador_torto(t)] == []
     assert 1000 < sum(protocolo.marcador_torto(t) for t in textos) < 39_000
+
+
+def test_fiscal_novo_sem_email_tira_o_de_antes_do_email_da_nota(cenario):
+    """A carta vai aos cuidados do fiscal novo, e o e-mail nao vai ao de antes sem a pessoa ver (ADR 0002, 16/12/2026)."""
+    c, ids = cenario
+    p1 = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    _enviar_editado(c, ids, p1, ["protocolo@orgao-b.exemplo.com.br"], ["fiscal@exemplo.gov.br", "leo@l.com"])
+    with db.mutacao(c):
+        c.execute("INSERT INTO contrato_fiscais (contrato_id, nome, desde) VALUES (?, 'Carlos Exemplo', '2026-09-01')", (ids["mtpar"],))
+        auditoria.registrar(c, None, "cadastro.fiscal", "contrato", ids["mtpar"], None,
+                            {"nome": "Carlos Exemplo", "email": None, "desde": "2026-09-01"})
+    p2 = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"]], "302")
+    pv = protocolo.previa_envio(c, [p2], remetente="maria@l.com", hoje=D(2026, 9, 21))
+    assert (pv["para"], pv["copia"]) == (["protocolo@orgao-b.exemplo.com.br"], ["leo@l.com"])
+    assert [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == "fiscal_sem_email"] == [
+        "Carlos Exemplo, fiscal da obra agora, está sem e-mail no cadastro, e fiscal@exemplo.gov.br, do fiscal de antes, saiu do "
+        "Para e do Cc: confira quem recebe"]
+
+
+def test_notas_de_dois_meses_no_mesmo_envio_dizem_os_dois(cenario):
+    """O botao "Juntar" serve para a nota de outro mes: a carta, o assunto e o nome do PDF dizem o de cada medicao, e nao so' o
+    da primeira. A medicao e o reajuste do mesmo mes seguem com um periodo so'."""
+    c, ids = cenario
+    c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado) VALUES (?, 24, 'execucao', '2026-10', "
+              "'nota_emitida')", (ids["mtpar"],))
+    outra = c.execute("SELECT MAX(id) FROM medicoes").fetchone()[0]
+    c.commit()
+    k = dict(c.execute("SELECT * FROM contratos WHERE id=?", (ids["mtpar"],)).fetchone())
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"], outra], "301")
+    p = protocolo._linha(c, pid)
+
+    def campos(quais):
+        ms = [dict(c.execute("SELECT * FROM medicoes WHERE id=?", (m,)).fetchone()) for m in quais]
+        r = protocolo._campos(c, p, k, "mtpar", {}, ms, "")
+        return r["competencia"], r["periodo"]
+    assert campos([ids["mtpar_exec"], outra]) == ("09/2026 e 10/2026", "01/09/2026 a 30/09/2026 e 01/10/2026 a 31/10/2026")
+    assert campos([ids["mtpar_exec"], ids["mtpar_reaj"]]) == ("09/2026", "01/09/2026 a 30/09/2026")
+    assert protocolo.nome_arquivo(c, p) == "CT-301-LT-2026 - Obra MTPAR - 23ª e 24ª Medição (09.2026 e 10.2026).pdf"

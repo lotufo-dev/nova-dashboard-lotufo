@@ -846,6 +846,21 @@ def test_numero_de_carta_montada_avisa_na_outra_medicao(api):
         "numero_oficio"] == "CT-404-LT-2027"
 
 
+def test_carta_email_e_arquivos_dizem_o_numero_da_medicao_no_orgao(api):
+    """O orgao conhece a nossa 4a como 9a: a carta (a do reajuste tambem), o assunto e os nomes levam o 9."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta("carta_separada")), numero_orgao="9", reajuste_valor="1.000,01",
+                   arquivos={"planilha_pdf": _pdf("planilha", "planilha.pdf"), "reajuste_pdf": _pdf("reajuste", "reajuste.pdf")})
+    for papel, numero in (("medicao", "404"), ("reajuste", "405")):
+        carta_id = _montar(cl, mid, papel, numero).json()["carta_id"]
+        carta = _paginas(cl.get(f"/api/medicoes/{mid}/cartas/{carta_id}/montado").content)[0]
+        assert "9ª" in carta and "4ª" not in carta, papel
+    pv = _previa(cl, mid).json()
+    assert "9ª Medição" in pv["assunto"] and "4ª" not in pv["assunto"] + pv["corpo"]
+    assert len(pv["anexos"]) == 3 and all("09ª Medição" in a["nome"] for a in pv["anexos"])
+    assert cl.get(f"/api/medicoes/{mid}").json()["numero"] == 4          # dentro do sistema segue o nosso
+
+
 # --- vai no oficio ------------------------------------------------------------------------------------------
 
 def test_documento_vai_no_oficio_entra_no_pdf_montado(api):

@@ -8,8 +8,9 @@ import zipfile
 
 import pytest
 
-from app import (cadastro_aplicar, contratos, correio, db, envio_reserva, graph, medicao_planilhas, planilha_envio,
+from app import (arquivos, cadastro_aplicar, contratos, correio, db, envio_reserva, graph, medicao_planilhas, planilha_envio,
                  protocolo, tempo)
+from tests.conftest import _pdf_com_texto
 from tests.test_api_medicoes import XLSX, _arquivos_planilha
 from tests.test_envio_reserva import (CEDO_PARA_REGISTRAR, CorreioFalso, concluir_o_registro, encerrar_o_envio,
                                       marca_final_falha, passar_minutos)
@@ -69,6 +70,7 @@ def _peca(cl, mid, tipo="boletim"):
 def _corpo(pv: dict, **extra) -> dict:
     return {"numero_oficio": "337", **{k: pv[k] for k in ("para", "copia", "assunto", "corpo")},
             "anexos_previa": [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in pv["anexos"]],
+            "sugeridos": {k: pv[k] for k in ("para", "copia")},
             "pendencias_previa": [p["mensagem"] for p in pv["pendencias"]], **extra}
 
 
@@ -258,6 +260,37 @@ def test_pedido_congela_no_envio_e_so_muda_por_revisao(api):
     d = cl.get(f"/api/medicoes/{mid}").json()
     assert d["valor_protocolado_centavos"] == 1_000_01 and d["estado"] == "planilha_enviada"
     assert [e["versao"] for e in d["envio_planilha"]["envios"]] == [1, 2]
+
+
+def _nomes_e_assunto(cl, mid) -> str:
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "337"}).json()
+    return " | ".join([pv["assunto"], *(a["nome"] for a in pv["anexos"] if a["origem"] != "pecas")])
+
+
+def test_planilha_corrigida_antes_de_sair_vai_ao_orgao_sem_rev(api):
+    """O Rev conta o que o orgao ja' recebeu: a 3a versao que sai primeiro e' a primeira dele."""
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _peca(cl, mid).status_code == 200
+    _revisar(cl, mid, "1.000,02"); _revisar(cl, mid, "1.000,03")
+    assert "Rev" not in _nomes_e_assunto(cl, mid)
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "337"}).json()
+    assert pv["versao"] == 3
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv)).status_code == 200
+    _revisar(cl, mid, "1.000,04"); _revisar(cl, mid, "1.000,05")            # a 4a nao saiu: a 5a e' a Rev01 dele
+    assert _nomes_e_assunto(cl, mid).count(" - Rev01") == 2
+
+
+def test_rev_conta_a_versao_enviada_por_fora_e_nao_a_desfeita(api):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _peca(cl, mid).status_code == 200 and _fora(cl, mid).status_code == 201
+    assert _desfazer(cl, mid).status_code == 200                             # nao tinha saido
+    _revisar(cl, mid, "1.000,02")
+    assert "Rev" not in _nomes_e_assunto(cl, mid)
+    assert _fora(cl, mid).status_code == 201
+    _revisar(cl, mid, "1.000,03")
+    assert " - Rev01" in _nomes_e_assunto(cl, mid)
 
 
 def test_revisao_registrada_durante_o_envio_nao_troca_o_pedido_enviado(api, monkeypatch):
@@ -1530,6 +1563,49 @@ def test_entrega_recusada_reabre_para_corrigir_e_reenviar_uma_unica_vez(api, tmp
     assert _linha("SELECT COUNT(*) AS n FROM envios")["n"] == 2
 
 
+def test_endereco_que_devolveu_nao_volta_nos_outros_emails_da_obra(api, tmp_path):
+    """O cadastro segue com o endereco que nao existe: o complemento, os documentos assinados, o oficio da obra e a
+    nota sugerem o que a pessoa pos no reenvio, no lugar dele."""
+    from tests.test_api_assinados_envio import _previa as _previa_assinados
+    from tests.test_api_medicoes import _registrar_boletim
+    velho, novo = "protocolo@orgao-a.exemplo.com.br", "protocolo.novo@orgao-a.exemplo.com.br"
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    fiscal = [x for x in pv["para"] if x != velho]
+    assert velho in pv["para"] and fiscal
+    url = f"/api/medicoes/{mid}/envio-planilha"
+    eid = cl.post(url, json=_corpo(pv, para=[velho], copia=[])).json()["envio_id"]
+    conv = _linha("SELECT conversa_id, enviado_em FROM envios WHERE id=?", eid)
+    _resposta_simulada(tmp_path, conv["conversa_id"], de="postmaster@orgao-a.exemplo.com.br", assunto="Não entregue",
+                       recebida_em=conv["enviado_em"] + "Z", texto=f"550 5.1.1 {velho}")
+    assert cl.post("/api/correio/respostas/ler").status_code == 200
+    pv = cl.post(url + "/previa", json={"numero_oficio": "337"}).json()
+    assert velho not in pv["para"]                  # ainda sem o endereco certo, so' sai o errado
+    assert cl.post(url, json=_corpo(pv, para=[novo, *fiscal])).status_code == 200
+
+    assert _peca(cl, mid, tipo="fotos").status_code == 200
+    complemento = cl.post(url + "/complemento/previa").json()
+    assert novo in complemento["para"] and velho not in complemento["para"] + complemento["copia"]
+    assert _registrar_boletim(cl, mid, data=tempo.hoje_local().isoformat()).status_code == 201
+    assinados = _previa_assinados(cl, mid).json()
+    assert novo in assinados["para"] and velho not in assinados["para"] + assinados["copia"]
+    oficio = cl.post(f"/api/contratos/{cid}/pleitos", json={
+        "tipo": "prazo", "numero_oficio": "500", "dias": 90, "justificativa": "Chuvas acima da média no trecho da obra."}).json()
+    oficio = cl.post(f"/api/pleitos/{oficio['id']}/previa").json()
+    assert novo in oficio["para"] and velho not in oficio["para"] + oficio["copia"]
+
+    c = db.get_conn()                               # a medicao anda ate' a nota emitida, sem nota enviada antes na obra
+    rel, sha = arquivos.gravar_bytes("notas", _pdf_com_texto("NFS-e 77"), "pdf")
+    c.execute("UPDATE orgaos SET regras=json_set(regras, '$.protocolo_assinados_para', json(?)) WHERE chave='sinfra'",
+              (json.dumps([velho]),))               # a nota vai so' ao protocolo: o fiscal do reenvio nao entra com o novo
+    c.execute("UPDATE medicoes SET estado='nota_emitida', nota_emitida_em='2026-08-20' WHERE id=?", (mid,))
+    c.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, item_id, arquivo, sha256, tamanho) "
+              "VALUES (?,'operacao','nfs','NFS 77.pdf','77',?,?,?,9)", (mid, sha, rel, sha))
+    c.commit(); c.close()
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": cid, "medicao_ids": [mid]}).json()["protocolo_id"]
+    assert cl.get(f"/api/notas/envio/{pid}").json()["previa"]["para"] == [novo]
+
+
 @pytest.mark.parametrize("caso", [
     {"de": "fiscal@exemplo.com.br"}, {"texto": "Aviso 450 4.2.0 destino@exemplo.com.br"},
     {"texto": "Erro 550 5.1.1 outro@exemplo.com.br"}, {"copia": ["fiscal@exemplo.com.br"]},
@@ -1812,3 +1888,100 @@ def test_registro_externo_encerra_a_versao_vigente_retida_mesmo_com_a_anterior_t
     assert r.status_code == 201 and (r.json()["versao"], r.json()["desfaz"]) == (2, False), r.text
     s = _medicao(cl, mid)["envio_planilha"]
     assert [(e["versao"], e["origem"]) for e in s["envios"]] == [(2, "externo")] and s["reserva"]["saida"] == "encerrar"
+
+
+def test_anexos_acima_do_email_recusam_com_o_tamanho_e_a_saida(api, monkeypatch):
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    monkeypatch.setattr(correio, "MAX_TOTAL", 10)
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
+    assert r.status_code == 422 and r.json()["detail"].startswith("Os anexos somam 0,0 MB, e o e-mail leva até 0 MB: "), r.text
+    assert r.json()["detail"].endswith("sem as abas de memória, ou envie por fora e registre o envio externo")
+    assert _linha("SELECT count(*) AS n FROM envios")["n"] == 0
+
+
+def _voltou(cl, cid, tmp_path, codigo, numero=1, assunto="Não entregue: CT-337", texto="A mensagem não foi entregue. 552 {codigo} {d}"):
+    """A planilha foi so' ao protocolo do orgao, sem copia, e voltou com este codigo (ou este `texto`)."""
+    mid, pv = _pronta(cl, cid, numero=numero)
+    destino = pv["para"][0]
+    url = f"/api/medicoes/{mid}/envio-planilha"
+    corpo = _corpo(pv, para=[destino], copia=[])
+    eid = cl.post(url, json=corpo).json()["envio_id"]
+    conv = _linha("SELECT conversa_id, enviado_em FROM envios WHERE id=?", eid)
+    _resposta_simulada(tmp_path, conv["conversa_id"], de="postmaster@" + destino.partition("@")[2],
+                       recebida_em=conv["enviado_em"] + "Z", assunto=assunto, texto=texto.format(codigo=codigo, d=destino))
+    assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 1
+    return mid, url, corpo, destino
+
+
+@pytest.mark.parametrize("codigo, errado", [("5.2.2", False), ("5.3.4", False), ("5.7.1", False),
+                                            ("5.1.1", True), ("5.2.1", True), ("5.4.1", True), ("5.4.310", True)])
+def test_caixa_cheia_nao_tira_o_endereco_certo_da_obra(api, tmp_path, codigo, errado):
+    """So' o codigo de endereco diz que ele esta' errado. Nos outros a medicao volta para reenviar, e o mesmo endereco vale e
+    continua sugerido, nesta e nas proximas."""
+    cl, cid, _ = api
+    mid, url, corpo, destino = _voltou(cl, cid, tmp_path, codigo)
+    s = _medicao(cl, mid)["envio_planilha"]
+    assert (_medicao(cl, mid)["estado"], s["falha_entrega"], s["falha_endereco"]) == ("planilha_gerada", destino, errado)
+    pv = cl.post(url + "/previa", json={"numero_oficio": "337"}).json()
+    assert (destino in pv["para"]) is not errado
+    r = cl.post(url, json=_corpo(pv, para=[destino], copia=[]))
+    assert r.status_code == (422 if errado else 200), r.text
+    _, proxima = _pronta(cl, cid, numero=2)
+    assert (destino in proxima["para"]) is not errado
+
+
+@pytest.mark.parametrize("texto, errado, existe", [
+    ("Remote server returned an error: 550 5.0.350 -> 550 No such user here. {d}", True, False),
+    ("Final-Recipient: rfc822; {d}\nAction: failed\nStatus: 5.0.0\nDiagnostic-Code: smtp; 550 User unknown", True, False),
+    ("Remote server returned an error: 550 5.0.350 -> 550 5.1.1 {d}", True, False),
+    ("Final-Recipient: rfc822; {d}\nAction: failed\nStatus: 5.0.0\nDiagnostic-Code: smtp; 550-5.1.1.", True, False),
+    ("550 5.7.1 {d}: a conta de e-mail não existe", True, False),
+    ("550 5.0.0 recipient <{d}> unknown", True, False),
+    ("Remote server returned an error: 550 5.0.350 -> 552 5.2.2 mailbox full. {d}", False, True),
+    ("552 5.2.3 mensagem grande demais para a caixa {d}", False, True),
+    ("Remote server returned an error: 550 5.4.300 Message expired. {d}", False, False),
+    ("552 5.3.4 mensagem grande demais {d}", False, False),
+    ("550 5.7.1 {d}: recipient recusado. Sender unknown", False, False),               # quem nao se conhece e' o remetente
+    ("550 5.7.1 {d}: recusada por 5.1.1.20, versão 15.20.5.1.1", False, False),      # endereco de rede e versao nao sao codigo
+])
+def test_devolucao_com_codigo_generico_le_o_aviso_inteiro(api, tmp_path, texto, errado, existe):
+    """O servidor do meio poe um codigo generico na frente do que o do orgao disse. Vale o que o aviso diz do endereco, e o
+    sistema so' afirma que ele existe quando a caixa respondeu."""
+    cl, cid, _ = api
+    mid, url, _, destino = _voltou(cl, cid, tmp_path, None, texto=texto)
+    s = _medicao(cl, mid)["envio_planilha"]
+    assert (s["falha_entrega"], s["falha_endereco"], s.get("endereco_existe")) == (destino, errado, existe)
+    pv = cl.post(url + "/previa", json={"numero_oficio": "337"}).json()
+    assert (destino in pv["para"]) is not errado
+
+
+def test_endereco_posto_de_volta_num_envio_seguinte_volta_a_sugestao(api, tmp_path):
+    cl, cid, _ = api
+    _, url, _, destino = _voltou(cl, cid, tmp_path, "5.1.1")
+    pv = cl.post(url + "/previa", json={"numero_oficio": "337"}).json()
+    assert cl.post(url, json=_corpo(pv, para=["novo@exemplo.com.br"], copia=[])).status_code == 200
+    mid2, pv2 = _pronta(cl, cid, numero=2)
+    assert destino not in pv2["para"]
+    assert cl.post(f"/api/medicoes/{mid2}/envio-planilha", json=_corpo(pv2, para=[destino], copia=[])).status_code == 200
+    _, pv3 = _pronta(cl, cid, numero=3)
+    assert destino in pv3["para"]
+
+
+@pytest.mark.parametrize("assunto, volta", [("Não entregue: RES: CT-337", False), ("Undeliverable: RE: CT-337", False),
+                                            ("Delivery Status Notification (Failure)", False), ("Não entregue: CT-337", True)])
+def test_cobranca_que_volta_nao_desfaz_o_envio_que_chegou(api, tmp_path, assunto, volta):
+    """A planilha chegou. No dia seguinte alguem cobra na mesma conversa, pelo Outlook, e a cobranca volta por caixa cheia."""
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    destino = "destino@exemplo.com.br"
+    eid = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, para=[destino], copia=[])).json()["envio_id"]
+    conv = _linha("SELECT conversa_id, remetente, strftime('%Y-%m-%dT%H:%M:%SZ', enviado_em, '+1 day') AS cobrou, "
+                  "strftime('%Y-%m-%dT%H:%M:%SZ', enviado_em, '+1 day', '+1 minute') AS voltou FROM envios WHERE id=?", eid)
+    _resposta_simulada(tmp_path, conv["conversa_id"], nome="001", de=conv["remetente"], recebida_em=conv["cobrou"],
+                       assunto="RES: CT-337", texto="Prezados, alguma posição sobre a medição?")
+    _resposta_simulada(tmp_path, conv["conversa_id"], nome="002", de="postmaster@exemplo.com.br", recebida_em=conv["voltou"],
+                       assunto=assunto, texto=f"A mensagem para {destino} não foi entregue: caixa cheia. 552 5.2.2")
+    cl.post("/api/correio/respostas/ler")
+    d = _medicao(cl, mid)
+    assert (d["estado"], bool(d["envio_planilha"]["falha_entrega"])) == (("planilha_gerada", True) if volta else ("planilha_enviada", False))

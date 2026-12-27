@@ -126,6 +126,16 @@ def revisoes_a_enviar(conn) -> dict[int, str]:
     return out
 
 
+def versoes_enviadas(conn, m: dict) -> set[int]:
+    """As versoes que ja' foram ao orgao, pelo sistema ou por fora. A `planilha_enviada` do historico, sem envio
+    registrado, teve ao menos a 1a. A que so' foi registrada aqui, corrigida antes de sair, nao conta."""
+    from app import medicao_planilhas
+    enviadas = medicao_planilhas.versoes_enviadas(conn, m["id"]) | {r[0] for r in conn.execute(
+        f"SELECT p.versao FROM {TABELA} e JOIN medicao_planilhas p ON p.id=e.planilha_id "
+        "WHERE e.medicao_id=? AND e.envio_id IS NOT NULL", (m["id"],))}
+    return enviadas or ({1} if m["estado"] == "planilha_enviada" else set())
+
+
 def canal(regras: dict) -> str:
     return "portal" if regras.get("canal") == "portal" else "email"
 
@@ -157,6 +167,21 @@ def _recusa(conn, m: dict, pacote: bool = False) -> str | None:
     return cartas_medicao.do_envio(conn, m, v)["recusa"]
 
 
+def limite_do_email(conn, contrato_id: int) -> int | None:
+    """Quantos bytes de anexo o e-mail da planilha/carta leva nesta obra; None onde ela nao sai por e-mail (o orgao pelo
+    portal, a obra sem este passo). A Nova medicao avisa ao anexar, antes de a carta ser assinada."""
+    c = conn.execute("SELECT * FROM contratos WHERE id=?", (contrato_id,)).fetchone()
+    if c is None or not c["orgao_id"] or carta_opcional(conn, contrato_id):
+        return None
+    return None if canal(pleitos._orgao(conn, dict(c))[1]) == "portal" else correio.MAX_TOTAL
+
+
+def _passou_do_email(total: int, saida: str) -> str:
+    mb = 1024 * 1024
+    return (f"Os anexos somam {total / mb:.1f}".replace(".", ",") + f" MB, e o e-mail leva até {correio.MAX_TOTAL // mb} MB: "
+            f"{saida}")
+
+
 def carta_opcional(conn, contrato_id: int) -> bool:
     """Issue #953 (Q8, decisao do dono de 06/12/2026): na obra cuja medicao nao tem o passo "Planilha e carta" (MT-PAR,
     SES, prefeituras, ou o passo tirado em `passos_medicao`) a carta e' a da nota e so' existe depois dela: o registro
@@ -171,19 +196,35 @@ def carta_opcional(conn, contrato_id: int) -> bool:
     return bool(lista) and 1 not in lista
 
 
-def _falha_entrega(conn, mid: int) -> str | None:
-    """O endereco devolvido, apenas enquanto faltar reenviar a medicao."""
+def _falha_entrega(conn, mid: int) -> dict:
+    """O endereco devolvido (`falha_entrega`), se o motivo foi ele estar errado (`falha_endereco`) e se o aviso prova que ele
+    existe (`endereco_existe`), apenas enquanto faltar reenviar a medicao."""
     r = conn.execute(
-        "SELECT d.destinatario FROM medicao_planilha_devolucoes d "
+        "SELECT d.destinatario, d.codigo FROM medicao_planilha_devolucoes d "
         "JOIN medicao_planilhas p ON p.id=d.planilha_id JOIN medicoes m ON m.id=p.medicao_id "
         "WHERE m.id=? AND m.estado='planilha_gerada' ORDER BY d.envio_id DESC LIMIT 1", (mid,)).fetchone()
-    return r[0] if r else None
+    return {"falha_entrega": r["destinatario"] if r else None,
+            "falha_endereco": bool(r and destinatarios.endereco_errado(r["codigo"])),
+            "endereco_existe": bool(r and destinatarios.endereco_existe(r["codigo"]))}
 
 
 def a_reenviar(conn) -> set[int]:
     return {r[0] for r in conn.execute(
         "SELECT DISTINCT m.id FROM medicao_planilha_devolucoes d JOIN medicao_planilhas p ON p.id=d.planilha_id "
         "JOIN medicoes m ON m.id=p.medicao_id WHERE m.estado='planilha_gerada'")}
+
+
+def _voltou_o_envio(conn, conversa_id: str, envio, assunto: str | None) -> bool:
+    """A devolucao e' do proprio envio, e nao de uma cobranca ou de um encaminhamento posterior na mesma conversa (a
+    distincao de `respostas_orgao._devolucoes_da_nota`). O aviso que nao repete o assunto nao diz qual voltou: com mensagem de
+    quem enviou, pelo Outlook, no meio, fica como aviso e o envio nao se desfaz."""
+    from app import respostas_orgao
+    if not respostas_orgao._devolucoes_da_nota([(envio["voltou_em"], assunto, None)], [], envio, json.loads(envio["para"])):
+        return False
+    return bool(respostas_orgao._ASSUNTO_DEVOLVIDO.match(assunto or "")) or conn.execute(
+        f"SELECT 1 FROM medicao_mensagens_proprias p WHERE p.conversa_id=? AND p.remetente=? AND {respostas_orgao._DE_FORA_DO_SISTEMA} "
+        "AND julianday(p.enviada_em) BETWEEN ? AND ?",
+        (conversa_id, envio["remetente"].lower(), envio["enviado"], envio["voltou_em"])).fetchone() is None
 
 
 def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) -> bool:
@@ -203,6 +244,7 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) ->
     texto = re.split(r"(?im)^[ \t]*(?:>|\-+\s*(?:original message|mensagem original)|"
                      r"(?:from|de|original message headers|cabeçalhos de mensagem originais):)",
                      msg["texto"] or "", maxsplit=1)[0]
+    codigo = None
     acoes = re.findall(r"(?im)^[ \t]*action:[ \t]*(\S+)", texto)
     status = re.findall(r"(?im)^[ \t]*status:[ \t]*(\S+)", texto)
     if acoes and [a.lower() for a in acoes] != ["failed"]:
@@ -210,12 +252,16 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) ->
     if status:
         if len(status) != 1 or not re.fullmatch(r"5\.\d{1,3}\.\d{1,3}", status[0]):
             return False
-    elif not re.search(r"\b5\d\d[ -]+5\.\d{1,3}\.\d{1,3}\b", texto):
+        codigo = status[0]
+    elif smtp := re.search(r"\b5\d\d[ -]+(5\.\d{1,3}\.\d{1,3})\b", texto):
+        codigo = smtp[1]
+    else:
         return False
+    codigo = destinatarios.codigo_da_devolucao(texto, codigo)
     mid = envio["medicao_id"]
     r = conn.execute(
-        "SELECT e.id, e.planilha_id, e.numero_oficio, e.justificativa, v.para, v.copia, v.cco, v.remetente, "
-        "m.planilha_enviada_em FROM medicao_planilha_envios e JOIN envios v ON v.id=e.envio_id "
+        "SELECT e.id, e.planilha_id, e.numero_oficio, e.justificativa, v.para, v.copia, v.cco, v.remetente, v.assunto, "
+        "julianday(v.enviado_em) AS enviado, julianday(?) AS voltou_em, m.planilha_enviada_em FROM medicao_planilha_envios e JOIN envios v ON v.id=e.envio_id "
         "JOIN medicoes m ON m.id=e.medicao_id WHERE e.medicao_id=? AND v.id=? AND v.conversa_id=? "
         "AND m.estado='planilha_enviada' AND m.planilha_envio_origem='sistema' AND e.envio_reservado_em IS NULL "
         "AND julianday(?)>=julianday(v.enviado_em) "
@@ -228,8 +274,11 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) ->
         "                AND (envio_id IS NOT NULL OR envio_reservado_em IS NOT NULL)) "
         f"AND NOT EXISTS (SELECT 1 FROM audit_log WHERE acao='{envio_reserva.ACAO_ENCERRAR}' AND entidade='medicao' "
         "                AND entidade_id=CAST(m.id AS TEXT)) "
-        f"AND {_NAO_REDIRECIONADO}", (mid, envio["envio_id"], envio["conversa_id"], msg["recebida_em"])).fetchone()
+        f"AND {_NAO_REDIRECIONADO}", (msg["recebida_em"], mid, envio["envio_id"], envio["conversa_id"],
+                                      msg["recebida_em"])).fetchone()
     if not r or json.loads(r["copia"]) or json.loads(r["cco"] or "[]"):
+        return False
+    if not _voltou_o_envio(conn, envio["conversa_id"], r, msg["assunto"]):
         return False
     para = json.loads(r["para"])
     if len(para) != 1:
@@ -270,8 +319,8 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) ->
     # A tentativa fica no historico com o envio original e o aviso. A linha da versao volta
     # a aceitar uma unica reserva, sob o mesmo lock. O proximo clique precisa corrigir o destino.
     conn.execute("INSERT INTO medicao_planilha_devolucoes "
-                 "(envio_id, planilha_id, resposta_id, numero_oficio, justificativa, destinatario) VALUES (?,?,?,?,?,?)",
-                 (envio["envio_id"], r["planilha_id"], resposta_id, r["numero_oficio"], r["justificativa"], endereco))
+                 "(envio_id, planilha_id, resposta_id, numero_oficio, justificativa, destinatario, codigo) VALUES (?,?,?,?,?,?,?)",
+                 (envio["envio_id"], r["planilha_id"], resposta_id, r["numero_oficio"], r["justificativa"], endereco, codigo))
     conn.execute("UPDATE medicao_planilha_envios SET envio_id=NULL, numero_oficio=NULL, justificativa=NULL WHERE id=?",
                  (r["id"],))
     conn.execute("UPDATE medicoes SET estado='planilha_gerada', planilha_enviada_em=NULL, planilha_envio_origem=NULL "
@@ -342,7 +391,7 @@ def situacao(conn, medicao_id: int) -> dict:
     return {"disponivel": motivo is None, "motivo": sem_pacote if no_portal else motivo,
             "pacote": sem_pacote is None,
             "pendencias_pacote": _pendencias(conn, m)["lista"] if no_portal and sem_pacote is None else [],
-            "envios": envios(conn, medicao_id), "falha_entrega": _falha_entrega(conn, medicao_id),
+            "envios": envios(conn, medicao_id), **_falha_entrega(conn, medicao_id),
             "reserva": _reserva(conn, medicao_id), "pecas": pecas(conn, medicao_id),
             "pecas_do_orgao": [{k: x[k] for k in CAMPOS_DA_PECA} for x in _ordem(pedidas)],
             # #953: onde o sistema monta a carta, o que vai no oficio se anexa em PDF e entra no PDF montado
@@ -550,18 +599,24 @@ def _oficio(conn, c: dict, numero_oficio: str, hoje: datetime.date) -> str:
     return oficios.canonico(numero_oficio or "", sigla, hoje.year)
 
 
-def _revisao(versao: int) -> str:
-    return f" - Rev{versao - 1:02d}" if versao > 1 else ""
+def _revisao(conn, m: dict, versao: int) -> str:
+    """O " - Rev01" do assunto e dos nomes conta o que o orgao ja' tem: as versoes anteriores que foram a ele e a que
+    ele mesmo devolveu (`medicao_resposta_planilhas`). Corrigida duas vezes antes de sair, a planilha sai sem Rev."""
+    com_ele = versoes_enviadas(conn, m) | {r[0] for r in conn.execute(
+        "SELECT p.versao FROM medicao_resposta_planilhas rp JOIN medicao_planilhas p ON p.id=rp.planilha_id "
+        "WHERE rp.medicao_id=?", (m["id"],))}
+    n = sum(v < versao for v in com_ele)
+    return f" - Rev{n:02d}" if n else ""
 
 
-def _base(c: dict, m: dict, versao: int) -> str:
+def _base(c: dict, m: dict, revisao: str) -> str:
     """`{obra} - {nº}ª Medição ({MM.AAAA})`, o mesmo miolo do nome do pacote do protocolo (spec 2026-09-21 §4.4)."""
     comp = f"{m['competencia'][5:7]}.{m['competencia'][:4]}"
     # obra sem nome curto cai no nº do instrumento ("045/2025"): a barra viraria pasta dentro do zip
     obra = pleitos._obra(c).replace("/", "-").replace("\\", "-")
     if m["tipo"] == "reajuste":       # #966: o reajuste atrasado, no seu proprio e-mail
-        return f"{obra} - Reajuste da {m['numero']:02d}ª Medição ({comp}){_revisao(versao)}"
-    return f"{obra} - {m['numero']:02d}ª {ROTULO_NATUREZA[m['tipo']]} ({comp}){_revisao(versao)}"
+        return f"{obra} - Reajuste da {m['numero']:02d}ª Medição ({comp}){revisao}"
+    return f"{obra} - {m['numero']:02d}ª {ROTULO_NATUREZA[m['tipo']]} ({comp}){revisao}"
 
 
 def _zip(nome: str, dados: bytes) -> bytes:
@@ -594,7 +649,7 @@ def _anexos(conn, c: dict, m: dict, v: dict, oficio: str, no_oficio: set[str],
     numero), a planilha zipada, a planilha de reajuste zipada (#953, Q9) e as pecas anexadas, nessa ordem (sem as que
     vao dentro do PDF da carta, `no_oficio`). `cartas` e' `cartas_medicao.do_envio`. Sem `zipar` (o pacote do portal,
     #954, que ja' e' um zip), as planilhas vao como estao."""
-    base = _base(c, m, v["versao"])
+    base = _base(c, medicoes.no_orgao(conn, m), _revisao(conn, m, v["versao"]))
     ext = v["arquivo_planilha"].rsplit(".", 1)[-1]
 
     def planilha(rotulo: str, extensao: str, rel: str) -> tuple[str, bytes, str]:
@@ -646,13 +701,13 @@ def _textos(conn, familia: str) -> dict:
     return {k: t.get(f"{k}_{familia}") or t.get(k) or "" for k in ("email_assunto", "email_corpo")}
 
 
-def _campos(c: dict, m: dict, v: dict, oficio: str, lista_anexos: str) -> dict:
+def _campos(c: dict, m: dict, v: dict, oficio: str, lista_anexos: str, revisao: str) -> dict:
     ini, fim = (datetime.date.fromisoformat(x) for x in (v["periodo_inicio"], v["periodo_fim"]))
     mes, ano = m["competencia"][5:7], m["competencia"][:4]
     return {"oficio": oficio, "medicao": medicoes.titulo(m), "numero": f"{m['numero']}ª",
             "competencia": f"{mes}/{ano}", "competencia_sublinhada": f"{mes}_{ano}",
             "periodo": f"{ini:%d/%m/%Y} a {fim:%d/%m/%Y}", "instrumento": c.get("numero_instrumento") or "",
-            "obra": pleitos._obra(c), "saudacao": espelhos.saudacao(), "revisao": _revisao(v["versao"]),
+            "obra": pleitos._obra(c), "saudacao": espelhos.saudacao(), "revisao": revisao,
             "lista_anexos": lista_anexos}
 
 
@@ -785,19 +840,21 @@ def previa_complemento(conn, medicao_id: int, remetente: str | None = None, hoje
     anexos = [(p["nome"], arquivos.caminho_seguro(p["arquivo"]).read_bytes(), "pecas") for p in novas]
     r = conn.execute(f"SELECT numero_oficio FROM {TABELA} WHERE medicao_id=? AND envio_id IS NOT NULL "
                      "ORDER BY id DESC LIMIT 1", (medicao_id,)).fetchone()
-    campos = {**_campos(c, m, v, (r and r["numero_oficio"]) or "", _lista_anexos(regras, m, anexos,
-                                                                              {p["tipo"] for p in novas})),
+    campos = {**_campos(c, medicoes.no_orgao(conn, m), v, (r and r["numero_oficio"]) or "", _lista_anexos(regras, m, anexos,
+                                                                              {p["tipo"] for p in novas}),
+                         _revisao(conn, m, v["versao"])),
               "assunto_anterior": sem_prefixo_de_resposta(conversa["assunto"])}
     t = carta.config(conn).get("planilha") or {}
     textos = {k: t.get(f"complemento_{k}_{familia}") or t.get(f"complemento_{k}") or padrao
               for k, padrao in (("assunto", ASSUNTO_COMPLEMENTO), ("corpo", CORPO_COMPLEMENTO))}
-    para, copia = destinatarios.com_o_ultimo(conn, pleitos._destinatarios(conn, regras, c, hoje),
-                                             destinatarios.da_planilha(conn, c["id"]), c["id"], hoje)
+    do_cadastro = pleitos._destinatarios(conn, regras, c, hoje), destinatarios.da_planilha(conn, c["id"]), c["id"], hoje
+    para, copia = destinatarios.com_o_ultimo(conn, *do_cadastro)
+    para, copia = destinatarios.sem_os_devolvidos(conn, c["id"], para, copia)
     if remetente:
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
     total = sum(len(b) for _, b, _ in anexos)
-    pend = []
+    pend = destinatarios.fiscal_sem_email(conn, *do_cadastro)
     if total > correio.MAX_TOTAL:
         pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // (1024 * 1024)} MB, acima do limite "
                                                       f"do e-mail ({correio.MAX_TOTAL // (1024 * 1024)} MB)"})
@@ -811,18 +868,20 @@ def previa_complemento(conn, medicao_id: int, remetente: str | None = None, hoje
 
 def enviar_complemento(conn, usuario: dict, medicao_id: int, para: list[str], copia: list[str], assunto: str,
                        corpo: str, anexos_previa: list[dict], cco: list[str] | None = None,
-                       hoje: datetime.date | None = None) -> dict:
+                       hoje: datetime.date | None = None, sugeridos: dict | None = None) -> dict:
     """Envia o complemento em resposta na conversa da medicao. Reserva antes do e-mail (uma linha em aberto por
     medicao: dois cliques disputam a mesma); o que vai e' relido sob a reserva e conferido com a previa.
     -> {envio_id, na_conversa}."""
     hoje = hoje or tempo.hoje_local()
-    pv = previa_complemento(conn, medicao_id, hoje=hoje)
+    pv = previa_complemento(conn, medicao_id, remetente=usuario.get("email"), hoje=hoje)
     para = [x.strip() for x in para if x.strip()]
     if not para:
         raise ValueError("Informe ao menos um destinatário")
     if pv["total"] > correio.MAX_TOTAL:
-        raise ValueError("Anexos acima do limite do e-mail")
+        raise ValueError(_passou_do_email(pv["total"], "tire um documento ou anexe uma versão mais leve dele"))
     _conferir_anexos(anexos_previa, pv["anexos"])
+    if mudou := destinatarios.mudou_desde_a_previa(sugeridos, pv, para, copia):
+        raise AnexosMudaram(mudou)
     with db.mutacao(conn):
         conn.execute(f"INSERT OR IGNORE INTO {TABELA_COMPLEMENTO} (medicao_id) VALUES (?)", (medicao_id,))
         linha = conn.execute(f"SELECT id FROM {TABELA_COMPLEMENTO} WHERE medicao_id=? AND envio_id IS NULL",
@@ -936,21 +995,18 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
     no_oficio = tipos_no_oficio(familia, regras, c)
     anexos = _anexos(conn, c, m, v, oficio, no_oficio, cartas)
     presentes = {p["tipo"] for p in pecas(conn, medicao_id)} - no_oficio     # so' o que vai (lista do corpo)
-    campos = _campos(c, m, v, oficio, _lista_anexos(regras, m, anexos, presentes))
+    campos = _campos(c, medicoes.no_orgao(conn, m), v, oficio, _lista_anexos(regras, m, anexos, presentes),
+                     _revisao(conn, m, v["versao"]))
     # protocolo do orgao, fiscal e as copias; #993 (P37): com envio anterior do contrato, o Para e o Cc dele
-    para, copia = destinatarios.com_o_ultimo(conn, pleitos._destinatarios(conn, regras, c, hoje),
-                                             destinatarios.da_planilha(conn, c["id"]), c["id"], hoje)
+    do_cadastro = pleitos._destinatarios(conn, regras, c, hoje), destinatarios.da_planilha(conn, c["id"]), c["id"], hoje
+    para, copia = destinatarios.com_o_ultimo(conn, *do_cadastro)
     # O cadastro pode continuar sugerindo o endereco recusado na proxima medicao.
-    recusados = {r[0] for r in conn.execute(
-        "SELECT d.destinatario FROM medicao_planilha_devolucoes d JOIN medicao_planilhas p ON p.id=d.planilha_id "
-        "JOIN medicoes m ON m.id=p.medicao_id WHERE m.contrato_id=?", (c["id"],))}
-    para = [x for x in para if x.strip().lower() not in recusados]
-    copia = [x for x in copia if x.strip().lower() not in recusados]
+    para, copia = destinatarios.sem_os_devolvidos(conn, c["id"], para, copia)
     if remetente:       # o e-mail de login e a conta do Outlook (podem ser diferentes), como no protocolo
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
     total = sum(len(b) for _, b, _ in anexos)
-    pend = _pendencias(conn, m, (c, familia, regras), v, cartas)["lista"]
+    pend = _pendencias(conn, m, (c, familia, regras), v, cartas)["lista"] + destinatarios.fiscal_sem_email(conn, *do_cadastro)
     if total > correio.MAX_TOTAL:
         pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // (1024 * 1024)} MB, acima do limite "
                                                       f"do e-mail ({correio.MAX_TOTAL // (1024 * 1024)} MB)"})
@@ -1009,7 +1065,7 @@ def pacote(conn, medicao_id: int, numero_oficio: str = "", hoje: datetime.date |
             info = zipfile.ZipInfo(final, date_time=_DATA_ZIP)
             info.compress_type = zipfile.ZIP_DEFLATED
             z.writestr(info, dados)
-    return f"Pacote - {_base(c, m, v['versao'])}.zip", buf.getvalue()
+    return f"Pacote - {_base(c, medicoes.no_orgao(conn, m), _revisao(conn, m, v['versao']))}.zip", buf.getvalue()
 
 
 def _conferir_anexos(conferidos: list[dict], atuais: list[dict],
@@ -1025,18 +1081,23 @@ def _conferir_anexos(conferidos: list[dict], atuais: list[dict],
 
 def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[str], copia: list[str], assunto: str,
            corpo: str, anexos_previa: list[dict], justificativa: str | None = None, cco: list[str] | None = None,
-           hoje: datetime.date | None = None, pendencias_previa: list[str] | None = None) -> int:
+           hoje: datetime.date | None = None, pendencias_previa: list[str] | None = None,
+           sugeridos: dict | None = None) -> int:
     """`anexos_previa` (nome, tamanho e sha256) e' obrigatorio, como no envio da nota (gate Sol S1, PR #141): o e-mail leva
-    o que a pessoa conferiu na previa, e nada sai sem essa conferencia."""
+    o que a pessoa conferiu na previa, e nada sai sem essa conferencia. `sugeridos`: o Para e o Cc que ela mostrou
+    (`destinatarios.mudou_desde_a_previa`)."""
     hoje = hoje or tempo.hoje_local()
     # Tudo o que recusa vem ANTES do e-mail (que nao se desfaz).
-    pv = previa(conn, medicao_id, numero_oficio, hoje=hoje)
+    pv = previa(conn, medicao_id, numero_oficio, remetente=usuario.get("email"), hoje=hoje)
     para = [x.strip() for x in para if x.strip()]
     if not para:
         raise ValueError("Informe ao menos um destinatário")
     if pv["total"] > correio.MAX_TOTAL:
-        raise ValueError("Anexos acima do limite do e-mail")
+        raise ValueError(_passou_do_email(pv["total"], "registre uma revisão com a planilha mais leve, sem as abas de "
+                                                       "memória, ou envie por fora e registre o envio externo"))
     _conferir_anexos(anexos_previa, pv["anexos"])
+    if mudou := destinatarios.mudou_desde_a_previa(sugeridos, pv, para, copia):
+        raise AnexosMudaram(mudou)
     if pv["pendencias"] and pendencias_previa is None:
         # #993: sem a lista confirmada na janela, o envio com pendencia nao sai (como protocolo._conferir_confirmacao)
         raise AnexosMudaram("Confirme a lista das pendências antes de enviar")
@@ -1054,10 +1115,11 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
         motivo = _recusa(conn, _medicao(conn, medicao_id))
         if motivo:
             raise ValueError(motivo)
-        if _falha_entrega(conn, medicao_id):
+        if _falha_entrega(conn, medicao_id)["falha_entrega"]:
             recusados = {r[0] for r in conn.execute(
-                "SELECT d.destinatario FROM medicao_planilha_devolucoes d "
-                "JOIN medicao_planilhas p ON p.id=d.planilha_id WHERE p.medicao_id=?", (medicao_id,))}
+                "SELECT d.destinatario, d.codigo FROM medicao_planilha_devolucoes d "
+                "JOIN medicao_planilhas p ON p.id=d.planilha_id WHERE p.medicao_id=?", (medicao_id,))
+                if destinatarios.endereco_errado(r["codigo"])}
             if recusados.intersection(x.strip().lower() for x in [*para, *copia, *(cco or [])]):
                 raise ValueError("A entrega falhou nesse endereço. Corrija o destinatário antes de reenviar.")
         conn.execute(f"INSERT OR IGNORE INTO {TABELA} (medicao_id, planilha_id) VALUES (?,?)",

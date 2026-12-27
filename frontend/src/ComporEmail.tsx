@@ -17,7 +17,7 @@ function buscar<T>(caminho: string): Promise<T> {
 // Envio de e-mail como no Outlook (pedido do dono em 2026-09-25): "De:" com a conta Microsoft,
 // destinatarios em etiquetas com sugestao enquanto digita, botao "Para" que abre "Adicionar Destinatarios",
 // Cc e Cco, "Adicionar um assunto", anexos em cartoes e a assinatura de quem envia no fim do corpo.
-// Sugestoes: GET /api/correio/contatos (cadastro da dashboard + diretorio Microsoft quando a conta permite).
+// Sugestoes: GET /api/correio/contatos (so' o que a dashboard conhece).
 
 export type Mensagem = { para: string[]; copia: string[]; cco: string[]; assunto: string; corpo: string };
 const ROTULO: Record<Campo, string> = { para: "Para", copia: "Cc", cco: "Cco" };
