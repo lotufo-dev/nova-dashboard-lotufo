@@ -246,16 +246,16 @@ describe("Boletim no passo (issue #290, no kit)", () => {
       expect([s.pedidos, recusa(), (s.aceita as { justificativa: string }).justificativa]).toEqual([["boletim", "diferença"], "", MOTIVO]);
     });
 
-    it("corrigir o valor e registrar de novo leva o valor corrigido", async () => {
+    it("corrigir a data e registrar de novo leva a data corrigida", async () => {
       const s = servidor(() => s.boletins.length < 2);
       s.fora_ao_cair = true;
       const { aoConcluir } = await responderA(/Não aceitar agora/);
       await act(async () => registrar());
       s.fora = false;
-      fireEvent.change(campo(/Valor aprovado/), { target: { value: "11.000,01" } });
+      fireEvent.change(campo(/Data do boletim/), { target: { value: "2026-08-11" } });
       await act(async () => registrar());
       await waitFor(() => expect(aoConcluir).toHaveBeenCalled());
-      expect(s.boletins.map(b => (b as { valor_centavos: number }).valor_centavos)).toEqual([1200001, 1100001]);
+      expect(s.boletins.map(b => (b as { atestado_em: string }).atestado_em)).toEqual(["2026-08-10", "2026-08-11"]);
       expect(recusa()).toBe("");
     });
 

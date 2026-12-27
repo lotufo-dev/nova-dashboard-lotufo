@@ -304,13 +304,14 @@ describe("Passo Planilha e carta: a vez", () => {
       }
     });
 
-    it("o reajuste que já existia, com outro valor, não é o que se mandou", async () => {
+    it("o pedido que não chegou, com o reajuste de outra pessoa já registrado: não é o que se mandou", async () => {
       const s = guarda(detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }));
+      s.reajuste = { valor: 999 };
+      apiForm.mockImplementation(async (_url: string, _fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => { aoProgresso({ enviados: 9, total: 9 }); throw QUEDA; });
       passo({ m: enviada });
       await preencherReajuste();
       await clicar("Registrar reajuste");
-      s.reajuste = { valor: 999 };
-      s.fora = false;
+      await waitFor(() => expect(alerta()).toBe(SEM_RESPOSTA_DO_ENVIO));
       await segundo();
       expect([ir.mock.calls, alerta()]).toEqual([[], SEM_RESPOSTA_DO_ENVIO]);
     });
