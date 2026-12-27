@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
 import Espelho from "./Espelho";
@@ -516,6 +516,35 @@ describe("Espelho", () => {
     expect(JSON.parse(api.mock.calls[2][1].body).conferido).toEqual(conferido);
     expect((screen.getByLabelText("Valor da medição") as HTMLInputElement).value).toBe("600.000,01");
     expect(aoMudar).toHaveBeenCalled();
+  });
+
+  it.each([["tira o passo da tela", true], ["deixa o passo na tela", false]])("a recusa da conferência de antes, quando a releitura da página %s", async (_, sai) => {
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [] })
+      .mockResolvedValueOnce({ ...PREVIA, conferido: { medicoes: { execucao: 1 }, valores: { execucao: null }, espelhos: [] } })
+      .mockRejectedValueOnce(new ApiErro(409, "O espelho não foi gerado: a versão 1 já foi enviada ao faturamento às 13:27. Confira de novo antes de gerar.",
+        { codigo: "CONFERENCIA_MUDOU", medicao_id: 1 })).mockResolvedValue({ regra: REGRA, espelhos: [ESPELHO] });
+    // a medicao que o colega ja' mandou ao faturamento foi para Notas: relida a pagina, o passo Espelhos sai da tela
+    function Pagina() {
+      const [notas, setNotas] = useState(false);
+      return notas ? <p>Notas</p> : <><Espelho contratoId={1} podeEditar aoMudar={async () => { await Promise.resolve(); if (sai) setNotas(true); }} medicao={MEDICAO} />
+        <button type="button" onClick={() => setNotas(true)}>Ir a Notas</button></>;
+    }
+    montar(<Pagina />);
+    await abrirFormulario();
+    preencher("10", "2026-05");
+    fireEvent.change(screen.getByLabelText("Valor da medição"), { target: { value: "600.000,01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Conferir antes de gerar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar espelho" }));
+    if (sai) {
+      expect(await screen.findByText("Notas")).toBeTruthy();
+      const aviso = screen.getByText("O espelho não foi gerado.").closest(".k-toast") as HTMLElement;
+      expect(within(aviso).getByText("A versão 1 já foi enviada ao faturamento às 13:27. Confira de novo antes de gerar.")).toBeTruthy();
+      return;
+    }
+    expect(await screen.findByText(/^O espelho não foi gerado: a versão 1/)).toBeTruthy();
+    await new Promise(ok => setTimeout(ok, 1100));
+    fireEvent.click(screen.getByRole("button", { name: "Ir a Notas" }));      // a pessoa sai depois de ler: nada se repete
+    expect(screen.queryByText(/O espelho não foi gerado/)).toBeNull();
   });
 
   it("versão já enviada: reenvio só com a confirmação marcada (S8)", async () => {

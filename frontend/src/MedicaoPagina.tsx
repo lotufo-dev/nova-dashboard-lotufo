@@ -307,7 +307,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // que falta nos outros. Devolve se a GRAVACAO foi aceita. A confirmacao vai na mensagem flutuante; a recusa, perto de
   // onde se agiu (na janela aberta, ou no alto).
   const recarregar = () => {
-    void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
+    void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
+    return carregar().catch(() => {});       // quem chama pode esperar a medicao relida (a recusa do Espelho)
   };
   const agir: Agir = async (fn, mensagemFeito, opcoes) => {
     setErro(""); setNaoRecarregou(false); setSalvando(true);

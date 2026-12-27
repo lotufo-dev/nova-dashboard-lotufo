@@ -96,7 +96,9 @@ const temIbsCbs = (s: Saida[]) => s.some(x => x.ibs !== null || x.cbs !== null);
 export type Referencia = { valor: number; fonte: "aprovado" | "pedido" };
 
 export type PropsEspelho = {
-  contratoId: number; podeEditar: boolean; aoMudar: () => void;
+  contratoId: number; podeEditar: boolean;
+  /** a pagina se le de novo; a promessa, quando vem, termina com a medicao relida */
+  aoMudar: () => void | Promise<unknown>;
   /** `estado` e `espelhoFora` (#1029): a medicao com o boletim recebido, ainda sem espelho, pode registrar o espelho
    *  feito fora do sistema; o registro feito aparece no passo. */
   medicao: { id: number; tipo: string; estado?: string; espelhoFora?: EspelhoFora | null };
@@ -153,7 +155,25 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   const alvoEvidencia = useRef<EspelhoDetalhe | null>(null);
   const baseForm = useRef(JSON.stringify(form));   // o formulario como abriu: so' conta como rascunho o que mudou
   useRascunho(passo.tipo !== "lista" && JSON.stringify(form) !== baseForm.current);
-  useEffect(() => { montado.current = true; return () => { montado.current = false; }; }, []);
+  // a recusa que manda reler a pagina: se a releitura tira o passo da tela (o colega ja' enviou, e a medicao foi para
+  // Notas), a frase sairia junto sem ninguem ler; ai' ela vai para a mensagem flutuante, que espera a pessoa fechar
+  const porLer = useRef<{ titulo: string; texto: string } | null>(null);
+  const avisar = useRef(mensagem);
+  useEffect(() => { avisar.current = mensagem; });
+  useEffect(() => {
+    montado.current = true;
+    return () => {
+      montado.current = false;
+      if (porLer.current) avisar.current({ ...porLer.current, tom: "alerta", permanente: true });
+    };
+  }, []);
+  const relerComRecusa = (titulo: string, frase: string) => {
+    const texto = frase.replace(`${titulo}: `, "");
+    porLer.current = { titulo: `${titulo}.`, texto: `${texto.charAt(0).toUpperCase()}${texto.slice(1)}` };
+    void carregar().catch(() => {});
+    // passada a releitura (e o desenho dela), quem sai do passo e' a pessoa, com a frase lida
+    void Promise.resolve(aoMudar()).finally(() => { setTimeout(() => { porLer.current = null; }, 1000); });
+  };
 
   const carregar = async () => {
     const g = geracao.current;
@@ -309,7 +329,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     } catch (e) {
       setRecusa(mensagemDeErro(e));
       // a conferencia desta tela nao vale mais: volta ao formulario, com o digitado, e a pagina se le de novo
-      if (conferenciaMudou(e)) { setPasso({ tipo: "form" }); void carregar().catch(() => {}); aoMudar(); }
+      if (conferenciaMudou(e)) { setPasso({ tipo: "form" }); relerComRecusa("O espelho não foi gerado", mensagemDeErro(e)); }
     } finally { setOcupado(null); }
   };
 
@@ -363,7 +383,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
       await api(`/api/espelhos/${esp.id}/envio-externo`, { method: "POST",
         body: JSON.stringify({ enviado_em: enviadoEm, ...(observacao ? { observacao } : {}) }) });
     } catch (e) {
-      if (e instanceof ApiErro && e.status === 409) { void carregar().catch(() => {}); aoMudar(); }
+      if (e instanceof ApiErro && e.status === 409) relerComRecusa("O envio não foi registrado", mensagemDeErro(e));
       return mensagemDeErro(e);
     }
     setJanela(null);
