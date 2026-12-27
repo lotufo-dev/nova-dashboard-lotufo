@@ -167,3 +167,6 @@ export function competenciaEmTrabalho(hoje: string): string {
   const a = Number(hoje.slice(0, 4)), m = Number(hoje.slice(5, 7));
   return m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, "0")}`;
 }
+
+/** O "Tentar novamente" de um bloco da pagina: `agora` le de novo so' aquele bloco; `emCurso`, a leitura dele andando. */
+export type TentarBloco = { emCurso: boolean; agora: () => void };

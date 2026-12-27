@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiErro, LIMITE_SIGA, mensagemDeErro } from "./api";
 import { ROTULO_DA_ACAO, type Acao } from "./filaMedicoes";
+import { guardandoOFoco } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { nomeDaObra, type ObraLista } from "./listaObras";
@@ -168,7 +169,7 @@ function Movimentacoes({ p, dados, podeLer, aoPedir, pedindo, naoLido }: {
         <p className="k-vazio__texto"><strong className="k-texto--forte">Nenhuma movimentação encontrada.</strong></p>
         <p className="k-vazio__texto">Sem {rotulo}{texto.trim() ? ` com “${texto.trim()}”` : ""}.</p>
         {texto.trim() && <p className="k-vazio__texto">A busca considera o evento, o setor, a pessoa e o nº do documento. O SIGA não informa se o documento é planilha, boletim ou ofício.</p>}
-        <div className="k-vazio__acoes"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={limpar}>Limpar filtros</button></div>
+        <div className="k-vazio__acoes"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={guardandoOFoco(limpar)}>Limpar filtros</button></div>
       </div>
     );
   } else {

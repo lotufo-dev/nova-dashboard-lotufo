@@ -1,4 +1,5 @@
 """Conta Microsoft de cada usuario: conectar, ver o estado e mandar um e-mail de teste."""
+import logging
 import sqlite3
 import threading
 import time
@@ -8,12 +9,13 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from app import cobranca_certidoes, correio, db, falhas_envio, graph, instalacao, respostas_orgao
+from app import auditoria, cobranca_certidoes, correio, db, falhas_envio, graph, instalacao, respostas_orgao
 from app.api_auth import conexao
 from app.api_medicoes import ID, MAX_INT64
 from app.permissoes import exigir
 
 router = APIRouter(prefix="/api/correio")
+log = logging.getLogger("app.api_correio")
 
 # Estado do login por codigo de dispositivo, POR USUARIO, em memoria do processo (reiniciar o
 # servidor no meio cancela o login; a pessoa pede outro codigo).
@@ -77,6 +79,25 @@ def _gravar(usuario_id: int, device_code: str, estado: dict) -> None:
             _LOGINS[usuario_id] = estado
 
 
+def _auditar_conexao(usuario_id: int) -> None:
+    """A ligacao da conta Microsoft fica na auditoria: quem ligou, o endereco que passa a enviar por ela e, se ele e' o
+    login de outra pessoa, o nome dela (o codigo da tela vale para qualquer conta que o digite; aceitar e' decisao do
+    dono, docs/adr/0029). Nenhum token nem codigo entra. Falha aqui nao derruba a conexao, que ja' esta' feita."""
+    try:
+        conn = db.get_conn()
+        try:
+            u = conn.execute("SELECT id, email FROM usuarios WHERE id=?", (usuario_id,)).fetchone()
+            conta = (correio.conferir_conta(conn, dict(u))["conta"] or "").lower() or None      # None: sem resposta de quem e'
+            dona = conn.execute("SELECT nome FROM usuarios WHERE lower(email)=? AND id<>?", (conta, usuario_id)).fetchone()
+            with db.mutacao(conn):
+                auditoria.registrar(conn, usuario_id, "correio.conta_conectada", "usuario", usuario_id, None,
+                                    {"conta": conta, **({"login_de": dona["nome"]} if dona else {})})
+        finally:
+            conn.close()
+    except Exception:
+        log.exception("a ligacao da conta Microsoft do usuario %s nao ficou na auditoria", usuario_id)
+
+
 def _acompanhar(usuario_id: int, cfg: dict, device_code: str, intervalo: int, expira: float) -> None:
     while time.time() < expira:
         time.sleep(intervalo)
@@ -91,6 +112,7 @@ def _acompanhar(usuario_id: int, cfg: dict, device_code: str, intervalo: int, ex
         if r != "pendente":
             if r == "ok":                # a conexao nova desfaz a recusa da antiga (docs/adr/0029)
                 falhas_envio.limpar_recusa_sem_conexao(usuario_id)
+                _auditar_conexao(usuario_id)
             _gravar(usuario_id, device_code, {"estado": r, "user_code": None, "verification_uri": None})
             return
     _gravar(usuario_id, device_code, {"estado": "expirado", "user_code": None, "verification_uri": None})

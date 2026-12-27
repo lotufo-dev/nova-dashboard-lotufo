@@ -79,6 +79,9 @@
   .medicao-pagina .k-passos__aba { width: 100%; min-width: 0; justify-content: flex-start; padding: 0 var(--k-espaco-1); }
   .medicao-pagina .k-passos__aba:not([aria-selected="true"]) { border-bottom-color: var(--ta-cinza-200); }
   .medicao-pagina .k-passos__aba > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  /* a marca que desliza (kit.css, #1009) só anda de lado, no pé da lista: em mais de uma fileira ela cairia sob outro passo */
+  .medicao-pagina .k-passos__lista[data-marca]::after { content: none; }
+  .medicao-pagina .k-passos__lista[data-marca] .k-passos__aba[aria-selected="true"] { border-bottom-color: var(--ta-marca); }
 }
 @media (max-width: 639px) { .medicao-pagina .k-passos__lista { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
@@ -147,3 +150,6 @@
 .espelho-entradas td { min-width: 9.5rem; }
 .espelho-entradas .k-campo__entrada { width: 100%; text-align: right; }
 .espelho-entradas__total th, .espelho-entradas__total td { font-weight: 600; }
+
+/* a falha que vem para a vista (a pagina rolada): abaixo da barra do topo, que fica presa */
+.medicao-recusa { scroll-margin: 96px 0; }

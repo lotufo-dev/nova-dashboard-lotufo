@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { api, comPontoFinal, mensagemDeErro } from "./api";
+import { api, ApiErro, comPontoFinal, mensagemDeErro } from "./api";
 import { brl } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
 import {
   copiarTexto, emDiasUteis, linkExterno, nomeDaLicitacao, orgaoDaLinha,
-  type AnaliseDoEdital, type ComandoDaAnalise, type LinhaLicitacao, type SituacaoDoPrazo,
+  type AnaliseDoEdital, type ComandoDaAnalise, type LinhaLicitacao, type MudancaDaFavorita, type SituacaoDoPrazo,
 } from "./licitacoesDados";
 import { curto } from "./obrasDados";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo } from "./pecasKit";
@@ -45,6 +45,9 @@ export function SeloDosDias({ dias, hoje, situacao, passado }: {
 
 type Linha = Pick<LinhaLicitacao, "orgao" | "sigla_orgao" | "edital" | "modalidade" | "link" | "objeto">;
 
+/** A licitacao que o radar diz suspensa: a sessao marcada pode nao acontecer. */
+export const SeloSuspensa = () => <Selo tom="alerta" pequeno glifo={false}>Suspensa</Selo>;
+
 /** O nome da licitacao: o orgao em cinza e o edital, com o link do edital (outra aba) quando ha'. `fora`: fora da tabela
  *  (o cartao do quadro, a janela), em texto forte. */
 export function NomeDaLicitacao({ l, fora }: { l: Linha; fora?: boolean }) {
@@ -67,10 +70,10 @@ export function NomeDaLicitacao({ l, fora }: { l: Linha; fora?: boolean }) {
     : <span className="k-tabela__titulo">{miolo}</span>;
 }
 
-/** A celula da licitacao: o nome, os selos (as regras do radar, a possivel duplicidade, Nova, a situacao), o objeto em
+/** A celula da licitacao: o nome, os selos (as regras do radar, a possivel duplicidade, Nova, Suspensa), o objeto em
  *  duas linhas e, na recomendada, o motivo em uma (inteiro na dica). */
-export function CelulaDaLicitacao({ l, selos, motivo }: { l: Linha; selos?: ReactNode[]; motivo?: string }) {
-  const visiveis = (selos ?? []).filter(Boolean);
+export function CelulaDaLicitacao({ l, selos, motivo }: { l: Linha & Pick<LinhaLicitacao, "suspensa">; selos?: ReactNode[]; motivo?: string }) {
+  const visiveis = [l.suspensa && <SeloSuspensa key="suspensa" />, ...(selos ?? [])].filter(Boolean);
   return (
     <>
       <NomeDaLicitacao l={l} />
@@ -141,8 +144,10 @@ export function Prazo({ p, link, corre = true }: { p: PrazoNaTela; link?: string
   );
 }
 
-/** A etapa em selo neutro e o que o dossie diz alem dela (Suspensa e o que esta' pendente em ambar). */
-export function SelosDoDossie({ selos }: { selos: string[] }) {
+/** A etapa em selo neutro e o que o dossie diz alem dela (Suspensa e o que esta' pendente em ambar). `suspensa`: a linha ja'
+ *  leva o selo pela situacao da licitacao, e o do dossie nao o repete. */
+export function SelosDoDossie({ selos: todos, suspensa }: { selos: string[]; suspensa: boolean }) {
+  const selos = suspensa ? todos.filter(s => !/^suspensa$/i.test(s)) : todos;
   if (selos.length === 0) return null;
   return (
     <Sub>
@@ -150,6 +155,30 @@ export function SelosDoDossie({ selos }: { selos: string[] }) {
         {selos.map((s, i) => <Selo key={`${i}-${s}`} pequeno tom={/suspensa|pendente/i.test(s) ? "alerta" : "neutro"} glifo={false}>{s}</Selo>)}
       </span>
     </Sub>
+  );
+}
+
+/** Ate' quantas letras o que mudou vai inteiro na linha. O objeto reescrito vem com o de antes e o de depois, ate' 600. */
+const MUDANCA_CURTA = 100;
+
+/** Uma mudanca da favorita: o rotulo com a data e, embaixo, o que mudou, como o radar escreveu; o texto comprido vai em
+ *  duas linhas, com o Ver tudo. A que ninguem viu, em negrito com o ponto azul; a ja' vista, em cinza. */
+export function MudancaDaLinha({ m, nova }: { m: MudancaDaFavorita; nova: boolean }) {
+  const [inteira, setInteira] = useState(false);
+  const comprida = (m.texto ?? "").length > MUDANCA_CURTA;
+  const ver = inteira ? "Ver menos" : "Ver tudo";
+  return (
+    <div>
+      <span className={`k-texto ${nova ? "k-texto--forte" : "k-texto-fraco"}`}>
+        {nova && <span className="lc-ponto" aria-hidden="true" />}{m.rotulo} <span className="k-texto-fraco k-num">{fmtDiaNoAno(m.data) ?? m.data}</span>
+        {nova && <span className="k-so-leitor"> (não vista)</span>}
+      </span>
+      {m.texto && <Sub>
+        <span className={`lc-mudou${comprida && !inteira ? " lc-mudou--cortado" : ""}`}>{m.texto}</span>
+        {comprida && <button type="button" className="k-link lc-link-botao" aria-expanded={inteira} aria-label={`${ver}: ${m.rotulo}`}
+          onClick={() => setInteira(!inteira)}>{ver}</button>}
+      </Sub>}
+    </div>
   );
 }
 
@@ -208,6 +237,14 @@ export function MenuSolto({ gatilho, titulo, itens, painel, aoFecharPainel, desl
     aoFecharPainel?.();
     if (devolver) botao.current?.focus();
   }, [aoFecharPainel]);
+
+  // a decisao saiu: a lista fecha (aberta, ela tapava a recusa e punha outro item embaixo do mouse), e o foco fica no
+  // botao. O `painel` continua como estava: se o servidor recusar, o gatilho o reabre
+  useEffect(() => {
+    if (!emCurso) return;
+    if (lista.current?.contains(document.activeElement)) botao.current?.focus();
+    setAberto(false);
+  }, [emCurso]);
 
   useEffect(() => {
     if (!aberto) return;
@@ -289,18 +326,23 @@ export function MenuSolto({ gatilho, titulo, itens, painel, aoFecharPainel, desl
 }
 
 /** O "Descartar ▾" da linha (decisao 2 do dono, 03/12/2026): o motivo grava na hora, com Desfazer na faixa. "Outro…"
- *  troca a lista por um campo curto e opcional ("Qual é o motivo?", ate' 120 caracteres). */
+ *  troca a lista por um campo curto e opcional ("Qual é o motivo?", ate' 120 caracteres). O texto so' se limpa quando o
+ *  servidor aceita: na recusa, Descartar abre de novo no campo, com o que a pessoa escreveu. */
 export function MenuDescartar({ l, motivos, ocupada, emCurso, aoDescartar }: {
   l: LinhaLicitacao; motivos: { motivo: string; rotulo: string }[]; ocupada: boolean; emCurso: boolean;
-  aoDescartar: (motivo: string, texto?: string) => void;
+  /** diz se o servidor aceitou */
+  aoDescartar: (motivo: string, texto?: string) => Promise<boolean>;
 }) {
   const [outro, setOutro] = useState(false);
   const [texto, setTexto] = useState("");
   const idCampo = useId();
+  const enviarOutro = async () => {
+    if (await aoDescartar("outro", texto.trim() || undefined)) { setOutro(false); setTexto(""); }
+  };
   const painel = outro ? (
     <>
       <p className="k-lista-solta__titulo" aria-hidden="true">Motivo do descarte: Outro</p>
-      <form className="lc-outro" onSubmit={ev => { ev.preventDefault(); setOutro(false); aoDescartar("outro", texto.trim() || undefined); setTexto(""); }}>
+      <form className="lc-outro" onSubmit={ev => { ev.preventDefault(); void enviarOutro(); }}>
         <div className="k-campo">
           <label className="k-campo__rotulo" htmlFor={idCampo}>Qual é o motivo? <span className="k-campo__opcional">(opcional)</span></label>
           <input id={idCampo} className="k-campo__entrada" type="text" maxLength={120} autoComplete="off" value={texto}
@@ -319,7 +361,7 @@ export function MenuDescartar({ l, motivos, ocupada, emCurso, aoDescartar }: {
       desligado={ocupada} emCurso={emCurso} gerundio="Descartando…" painel={painel} aoFecharPainel={() => setOutro(false)}
       itens={motivos.map(m => m.motivo === "outro"
         ? { rotulo: "Outro…", aoEscolher: () => setOutro(true) }
-        : { rotulo: m.rotulo, aoEscolher: () => aoDescartar(m.motivo) })} />
+        : { rotulo: m.rotulo, aoEscolher: () => void aoDescartar(m.motivo) })} />
   );
 }
 
@@ -354,7 +396,7 @@ export function Faixa({ retorno }: { retorno: Retorno | null }) {
 }
 
 /** O Desfazer de uma decisao: POST no caminho e, aceito, a leitura de novo e a faixa "Desfeito: …"; recusado, a faixa
- *  vermelha com a recusa do servidor. */
+ *  vermelha com a recusa do servidor. A recusa 409 ou 404 quer dizer que a pagina esta' atrasada: ela tambem le de novo. */
 export function desfazerPor(caminho: string, corpo: object, recarregar: () => Promise<void>, avisar: (r: Retorno | null) => void,
   texto: ReactNode): () => Promise<void> {
   return async () => {
@@ -364,6 +406,7 @@ export function desfazerPor(caminho: string, corpo: object, recarregar: () => Pr
       avisar({ texto });
     } catch (e) {
       avisar({ tom: "ruim", texto: <><b className="k-texto k-texto--forte">Não foi possível desfazer:</b> {comPontoFinal(mensagemDeErro(e))}</> });
+      if (e instanceof ApiErro && (e.status === 409 || e.status === 404)) await recarregar();
     }
   };
 }
@@ -387,7 +430,7 @@ type EstadoAnalise =
 /** Analisar o edital (decisao 1 do dono, 03/12/2026): a janela abre sem gravar nada, com o comando para a sessao de
  *  analise (GET .../analise/comando). "Copiar e pôr em análise" copia e grava (POST .../analise): favorita, na etapa Em
  *  análise. Depois, o aviso verde com o Desfazer (POST .../analise/desfazer) e "Copiar novamente". Fechar antes de gravar
- *  nao registra nada. `duplicidade`: a licitacao faz parte de um par para conferir. */
+ *  nao registra nada; durante a gravacao a janela nao fecha. `duplicidade`: a licitacao faz parte de um par para conferir. */
 export function JanelaDaAnalise({ l, duplicidade, aoGravar, aoDesfazer, aoFechar }: {
   l: LinhaLicitacao; duplicidade?: boolean; aoGravar: () => Promise<void>; aoDesfazer: () => Promise<void>; aoFechar: () => void;
 }) {
@@ -430,20 +473,23 @@ export function JanelaDaAnalise({ l, duplicidade, aoGravar, aoDesfazer, aoFechar
 
   const favorita = l.favorita !== null;
   const feita = estado.fase === "feita";
+  const gravando = estado.fase === "aberta" && !!estado.gravando;
+  // fechar no meio nao cancela o que ja' foi pedido, e a resposta chegaria sem ninguem para le-la: a janela fica presa
+  const presa = gravando || (estado.fase === "feita" && !!estado.desfazendo);
   const c = estado.fase === "aberta" || estado.fase === "feita" ? estado.c : null;
   const pe = (
     <>
-      <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Fechar</button>
+      <button type="button" className="k-botao k-botao--contorno" disabled={presa} onClick={aoFechar}>Fechar</button>
       {c && (feita
         ? <button type="button" className="k-botao k-botao--contorno" onClick={() => void copiar()}><IconeKit nome="copiar" />Copiar novamente</button>
-        : <button type="button" className="k-botao k-botao--cheio" data-foco-inicial aria-busy={(estado.fase === "aberta" && estado.gravando) || undefined}
-            aria-disabled={(estado.fase === "aberta" && estado.gravando) || undefined} onClick={() => void gravar()}>
-            {estado.fase === "aberta" && estado.gravando ? <><Girador />Salvando…</> : <><IconeKit nome="copiar" />Copiar e pôr em análise</>}
+        : <button type="button" className="k-botao k-botao--cheio" data-foco-inicial aria-busy={gravando || undefined}
+            aria-disabled={gravando || undefined} onClick={() => void gravar()}>
+            {gravando ? <><Girador />Salvando…</> : <><IconeKit nome="copiar" />Copiar e pôr em análise</>}
           </button>)}
     </>
   );
   return (
-    <Janela titulo="Analisar o edital" largura="media" aoFechar={aoFechar} pe={pe}>
+    <Janela titulo="Analisar o edital" largura="media" presa={presa} aoFechar={aoFechar} pe={pe}>
       <div className="k-pilha k-pilha--4">
         {estado.fase === "feita" && (
           <Aviso tom="bom" linha papel="status" acoes={
@@ -483,7 +529,7 @@ export function JanelaDaAnalise({ l, duplicidade, aoGravar, aoDesfazer, aoFechar
             </div>
             {!feita && (
               <p className="k-texto k-texto--pequeno k-texto-fraco">
-                {favorita ? "Copiar e pôr em análise também passa a licitação para a etapa Em análise." : "Copiar e pôr em análise também torna a licitação favorita, na etapa Em análise."} Fechar não registra nada.
+                {favorita ? "Copiar e pôr em análise também passa a licitação para a etapa Em análise." : "Copiar e pôr em análise também torna a licitação favorita, na etapa Em análise."}{!gravando && " Fechar não registra nada."}
               </p>
             )}
           </>

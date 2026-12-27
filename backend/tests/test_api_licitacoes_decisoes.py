@@ -366,6 +366,52 @@ def test_etapa_so_muda_na_favorita_sem_etapa_de_dossie(admin):
         {"antes": '{"etapa": null}', "depois": '{"etapa": "proposta_enviada"}'}]
 
 
+def test_o_desfazer_da_etapa_nao_passa_por_cima_de_uma_etapa_mais_nova(admin):
+    """O Desfazer manda a etapa que ele gravou (`atual`): se outra janela, ou a analise, ja' gravou outra, a etapa mais
+    nova fica e a recusa diz qual e' ela."""
+    _cortar()
+    cid = _ids()[CHAVE_A]
+    assert _decidir(admin, cid, "favorita").status_code == 200
+    assert _decidir(admin, cid, "etapa", {"etapa": "em_analise"}).status_code == 200
+    assert _decidir(admin, cid, "etapa", {"etapa": "proposta_enviada"}).status_code == 200
+    r = _decidir(admin, cid, "etapa", {"etapa": "acompanhando", "atual": "em_analise"})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "A etapa mudou depois disso: agora é Proposta enviada, e ficou como está"
+    assert _favoritas(admin)[0]["favorita"]["etapa"] == "proposta_enviada"
+    # o Desfazer da ultima troca continua valendo, e o segundo clique nele nao e' recusa
+    for _ in range(2):
+        assert _decidir(admin, cid, "etapa", {"etapa": "em_analise", "atual": "proposta_enviada"}).status_code == 200
+    assert _favoritas(admin)[0]["favorita"]["etapa"] == "em_analise"
+    assert _decidir(admin, cid, "etapa", {"etapa": "acompanhando", "atual": "ganhamos"}).status_code == 422
+
+
+def test_escolher_a_etapa_que_outra_janela_ja_gravou_diz_que_nada_mudou(admin):
+    """Sem isso a pagina atrasada ofereceria Desfazer de uma troca que nao foi dela, e ele apagaria a da outra janela."""
+    _cortar()
+    cid = _ids()[CHAVE_A]
+    assert _decidir(admin, cid, "favorita").status_code == 200
+    troca = {"etapa": "proposta_enviada", "atual": "acompanhando"}
+    assert _decidir(admin, cid, "etapa", troca).json() == {"id": cid, "mudou": True}
+    assert _decidir(admin, cid, "etapa", troca).json() == {"id": cid, "mudou": False}
+
+
+def test_o_desfazer_do_favoritar_nao_tira_a_favorita_que_ja_mudou_de_etapa(admin):
+    _cortar()
+    ids = _ids()
+    assert _decidir(admin, ids[CHAVE_A], "favorita").status_code == 200
+    assert _decidir(admin, ids[CHAVE_A], "etapa", {"etapa": "proposta_enviada"}).status_code == 200
+    r = _decidir(admin, ids[CHAVE_A], "favorita/remover", {"desfazer": True})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "A etapa mudou depois disso: agora é Proposta enviada, e ficou como está"
+    assert [l["chave"] for l in _favoritas(admin)] == [CHAVE_A]
+    # "Remover dos favoritos", com a confirmacao dele, continua tirando em qualquer etapa
+    assert _decidir(admin, ids[CHAVE_A], "favorita/remover").status_code == 200
+    # e a favorita sem troca de etapa sai pelo Desfazer
+    assert _decidir(admin, ids[CHAVE_B], "favorita").status_code == 200
+    assert _decidir(admin, ids[CHAVE_B], "favorita/remover", {"desfazer": True}).status_code == 200
+    assert _favoritas(admin) == []
+
+
 @pytest.mark.parametrize("motivo", licitacoes_decisoes.MOTIVOS_DESCARTE)
 def test_descartar_tira_da_triagem_e_desfazer_devolve(admin, motivo):
     ids = _ids()

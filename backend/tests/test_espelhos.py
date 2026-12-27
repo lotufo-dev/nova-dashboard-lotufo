@@ -287,6 +287,20 @@ def ambiente_projeto(tmp_path, monkeypatch):
     conn.close()
 
 
+def test_auditoria_nomeia_o_espelho_pelas_medicoes_dele(ambiente_projeto):
+    """A 23a de execucao e a 23a de Projeto tem cada uma o seu espelho: o numero sozinho daria o mesmo nome aos dois."""
+    from app import auditoria_objeto
+    conn, u, cid = ambiente_projeto
+    execucao = espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 100_00, "reajuste": 5_00})
+    projeto = espelhos.gerar(conn, u, cid, 23, "2026-01", {"projeto": 7_00})
+    eventos = [dict(r) for r in conn.execute("SELECT * FROM audit_log WHERE entidade='espelho' ORDER BY id")]
+    eventos.append({"entidade": "espelho", "entidade_id": "99999"})             # o que sumiu fica sem nome
+    nomes = {e["entidade_id"]: e["objeto"] for e in auditoria_objeto.nomear(conn, eventos, True)}
+    obra = nomes[str(projeto)].split(" · ", 1)[1]
+    assert nomes == {str(execucao): f"Espelho da 23ª Medição e do Reajuste da 23ª Medição · {obra}",
+                     str(projeto): f"Espelho da 23ª Medição de Projeto · {obra}", "99999": None}
+
+
 def _estado_espelho(conn, eid):
     return tuple(conn.execute("SELECT situacao, versao, substituido_em, motivo FROM espelhos WHERE id=?",
                               (eid,)).fetchone())

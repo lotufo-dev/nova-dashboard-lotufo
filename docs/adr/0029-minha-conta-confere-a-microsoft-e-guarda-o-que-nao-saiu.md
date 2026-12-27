@@ -35,3 +35,5 @@ Decidimos seis coisas.
 - A conferência ao abrir faz uma chamada à Microsoft por visita, só para quem envia. Ela não custa nada por uso
   (Microsoft 365 já pago).
 - Um envio que falhou por recusa não volta sozinho. Quem reconecta é levado ao sino para reenviar.
+- A ligação da conta fica na Auditoria, com quem ligou e o endereço, e Administração › Usuários mostra o endereço quando
+  ele não é o do login e avisa quando é o login de outra pessoa. Aceitar conta diferente do login continua valendo.

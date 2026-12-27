@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { useFocoNaCaixa } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Selo } from "./pecasKit";
 import "./medicao.css";
@@ -95,8 +96,9 @@ export function Campo({ rotulo, id, obrigatorio, ajuda, erro, aviso, lido, largo
 export function CampoRotulo({ rotulo, obrigatorio, largo, erro, children }: {
   rotulo: ReactNode; obrigatorio?: boolean; largo?: boolean; erro?: ReactNode; children: ReactNode;
 }) {
+  const campo = useFocoNaCaixa<HTMLDivElement>();       // a area de soltar que vira o arquivo escolhido (e a volta)
   return (
-    <div className={cx("k-campo", largo && "k-form__largo")} data-estado={erro ? "erro" : undefined}>
+    <div ref={campo} className={cx("k-campo", largo && "k-form__largo")} data-estado={erro ? "erro" : undefined}>
       <span className="k-campo__rotulo">{rotulo}{obrigatorio && <> <span className="k-campo__obrigatorio" aria-hidden="true">*</span></>}</span>
       {children}
       {erro && <MensagemCampo>{erro}</MensagemCampo>}
@@ -162,7 +164,8 @@ export function Arquivo({ tipo = "pdf", nome, detalhe, acoes, estado }: {
 /** O X que tira um arquivo anexado. */
 export function Tirar({ rotulo, aoTirar, desligado }: { rotulo: string; aoTirar: () => void; desligado?: boolean }) {
   return (
-    <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={rotulo} disabled={desligado} onClick={aoTirar}>
+    <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={rotulo}
+      aria-disabled={desligado || undefined} onClick={() => { if (!desligado) aoTirar(); }}>
       <IconeKit nome="x" />
     </button>
   );
@@ -288,8 +291,9 @@ export function EsperaLeitura({ texto, sub }: { texto: string; sub?: ReactNode }
 
 /** Uma linha da lista compacta (.k-lista__item): icone, titulo, apoio, valor e o ato. */
 export function LinhaLista({ icone, titulo, apoio, valor, acao }: { icone: NomeIconeKit; titulo: ReactNode; apoio?: ReactNode; valor?: ReactNode; acao?: ReactNode }) {
+  const linha = useFocoNaCaixa<HTMLLIElement>();       // o "Anexar" que vira "Remover": o foco fica na linha do arquivo
   return (
-    <li className="k-lista__item">
+    <li className="k-lista__item" ref={linha}>
       <span className="k-lista__icone"><IconeKit nome={icone} /></span>
       <span className="k-lista__textos"><span className="k-lista__titulo">{titulo}</span>{apoio && <span className="k-lista__apoio">{apoio}</span>}</span>
       {valor && <span className="k-num">{valor}</span>}

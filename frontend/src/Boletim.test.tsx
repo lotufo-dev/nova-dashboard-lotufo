@@ -67,6 +67,28 @@ describe("Boletim no passo (issue #290, no kit)", () => {
     expect(screen.getByText(/PDF · 1\sKB · capa lida/)).toBeTruthy();
   });
 
+  it("pelo teclado: escolhido o PDF, o Tab apertado enquanto a capa é lida não pula o formulário; lida, o foco vai ao primeiro campo", async () => {
+    let ler: (r: unknown) => void = () => {};
+    apiForm.mockImplementation(() => new Promise(ok => { ler = ok; }));
+    const { container } = montar();
+    const escolha = screen.getByRole("button", { name: /escolha/ });
+    escolha.focus();
+    fireEvent.keyDown(escolha, { key: "Enter" });
+    soltarPdf(container);
+    const caixa = document.activeElement as HTMLElement;
+    expect(caixa.textContent).toContain("Lendo a capa…");
+    fireEvent.keyDown(caixa, { key: "Tab" });
+    act(() => { screen.getByRole("button", { name: "Registrar boletim" }).focus(); });       // o formulário está desligado: o Tab caiu depois dele
+    await act(async () => { ler(LIDA); });
+    expect(document.activeElement).toBe(campo(/Nº no órgão/));
+  });
+
+  it("solto com o mouse, o foco não vai sozinho para o campo", async () => {
+    abrir(LIDA);
+    await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
+    expect(document.activeElement).not.toBe(campo(/Nº no órgão/));
+  });
+
   it("PDF sem leitura deixa os campos vazios; o clique diz o que falta em cada campo e nada é gravado", async () => {
     const { aoConcluir } = abrir({ lido: false, fonte: null, avisos: [], campos: {} });
     await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(1));

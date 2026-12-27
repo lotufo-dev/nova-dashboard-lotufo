@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { useDirecao, useMarcaDeslizante, useSaidaDoPasso } from "./movimentoQueOrienta";
 import type { Aviso as AvisoDoServidor } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
+import { RecusaDoDesfazer, useAoDesfazerDeFora, type TentarDesfazer } from "./desfazerRegistro";
 import { semRSOrfao } from "./avisos";
 import { baseDosValores, brl } from "./formato";
 import { type Referencia } from "./Espelho";
@@ -36,7 +37,7 @@ import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { useMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Aviso, Dica, Esqueleto, Falha, MaisAcoes, Selo } from "./pecasKit";
-import { Bloco, Botao, Nota, Pares, Recusa } from "./medicaoKit";
+import { Bloco, Botao, Nota, Pares } from "./medicaoKit";
 
 // Pagina da medicao (issue #508; refeita no kit pelo prototipo aprovado pelo dono em 03/12/2026,
 // prototipos/medicao/final-kit): "Nª medição e reajuste" numa pagina so', com o cabecalho (caminho e titulo), a faixa da
@@ -131,6 +132,14 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // issue #188: a execucao e o reajuste da mesma competencia (as notas dos dois, a espera e a liberacao)
   const [par, setPar] = useState<ParDaMedicao | null>(null);
   const [erro, setErro] = useState("");
+  const [tentarDesfazer, setTentarDesfazer] = useState<TentarDesfazer | null>(null);       // o Desfazer sem resposta do servidor
+  const naTela = useRef(false);
+  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
+  /** O recado do Desfazer com o passo ja' fechado; `false`: a pagina tambem saiu da tela. */
+  const recadoDoDesfazer = (frase: string, tentar?: TentarDesfazer) => {
+    if (naTela.current) { setErro(frase); setTentarDesfazer(tentar ?? null); }
+    return naTela.current;
+  };
   // gravado, mas a pagina nao releu: o aviso no alto pede para recarregar
   const [naoRecarregou, setNaoRecarregou] = useState(false);
   const [salvando, setSalvando] = useState(false);
@@ -312,6 +321,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const recarregar = () => {
     void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
   };
+  // o registro desta medicao desfeito pela mensagem do canto; o de outra nao mexe no que se preenche aqui
+  const [desfeitos, setDesfeitos] = useState(0);
+  useAoDesfazerDeFora(id => { if (id !== null && idsDaPagina.includes(id)) { setDesfeitos(n => n + 1); recarregar(); } });
   const agir: Agir = async (fn, mensagemFeito, opcoes) => {
     setErro(""); setNaoRecarregou(false); setSalvando(true);
     let gravou = false;
@@ -517,7 +529,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       atual={feitoDe(1) ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar}
       aoRevisaoPendente={p => setRevisaoDe({ chave: chaveRevisao, valor: p === null ? "falhou" : p ? "pendente" : "livre" })}
       aoEnvioReservado={r => setReservaDe({ chave: chaveRevisao, reservado: r })}
-      aoFalharDesfazer={frase => setErro(frase)} />
+      aoFalharDesfazer={recadoDoDesfazer} desfeitos={desfeitos} />
   );
   // na MT-PAR a planilha/carta registrada (que nao vai ao orgao) aparece so' para ler, no alto do passo do boletim
   const vigentePlanilha = planilha?.planilhas.at(-1) ?? null;
@@ -534,8 +546,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       referencias={referencias} inicial={{ numero: m.numero, competencia: m.competencia }}
       abrirForm={podeEditar && ["prevista", "planilha_gerada", "planilha_enviada", "boletim_recebido"].includes(m.estado) && !espVigente}
       feito={feitoDe(3)} atual={nomeAtual} aoIrAtual={irAtual}
-      tomador={cab ? { orgao: cab.orgao, instrumento: cab.instrumento, medicao: titulo } : null}
-      aoFalharDesfazer={frase => setErro(frase)} />
+      obra={obraTexto} tomador={cab ? { orgao: cab.orgao, instrumento: cab.instrumento, medicao: titulo } : null}
+      aoFalharDesfazer={recadoDoDesfazer} desfeitos={desfeitos} />
   );
   // docs/adr/0006: na medicao recebida, quem administra ainda anexa o PDF da nota e desfaz o vinculo
   const notasAbertas = (mx: Medicao) => !FINAIS.includes(mx.estado) || (mx.estado === "recebida" && admin);
@@ -903,7 +915,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     <Aviso tom="alerta" titulo="Salvo, mas a página não foi recarregada." acoes={<Botao tom="contorno" pequeno onClick={() => { setNaoRecarregou(false); recarregar(); }}>Recarregar a página</Botao>}>
       Recarregue para ver o resultado.
     </Aviso>
-  ) : erro && painel === null ? <Recusa>{erro}</Recusa> : null;
+  ) : erro && painel === null ? <RecusaDoDesfazer frase={erro} tentar={tentarDesfazer} /> : null;
   const grade = (corpoDoPasso: ReactNode, lado: ReactNode) => (
     <div className="k-grade k-grade--principal">
       <section className="k-cartao k-grade__principal" aria-label="Passos">

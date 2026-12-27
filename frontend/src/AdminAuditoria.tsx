@@ -1,10 +1,11 @@
-import { Fragment, useId, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, mensagemDeErro } from "./api";
 import {
-  acoesPorArea, agruparSequencias, diaHora, objetoDaCorrecaoDeNota, objetoDoAcesso, rotaDoObjeto, rotuloAcao, rotuloObjeto,
+  acoesPorArea, agruparSequencias, diaHora, mudancaDoUsuario, objetoDaCorrecaoDeNota, objetoDoAcesso, rotaDoObjeto, rotuloAcao, rotuloDoEvento, rotuloObjeto,
   type Evento, type PaginaAuditoria,
 } from "./administracao";
-import { FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, useLeitura } from "./adminPecas";
+import { CarregarMais, FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, useLeitura } from "./adminPecas";
+import { guardandoOFoco } from "./foco";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { Aviso, Falha, Selo } from "./pecasKit";
@@ -22,9 +23,10 @@ function Objeto({ ev, ir }: { ev: Evento; ir: Ir }) {
   if (nota) return <>{nota}</>;
   const acesso = objetoDoAcesso(ev);
   if (acesso) return <>{acesso}</>;
-  const texto = rotuloObjeto(ev.entidade, ev.entidade_id);
+  const texto = rotuloObjeto(ev);
   const para = rotaDoObjeto(ev);
-  return para ? <Link className="k-link" para={para} ir={ir}>{texto}</Link> : <>{texto}</>;
+  const mudou = mudancaDoUsuario(ev)?.detalhe;
+  return <>{para ? <Link className="k-link" para={para} ir={ir}>{texto}</Link> : texto}{mudou && ` ${mudou}`}</>;
 }
 
 export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: Busca; ir: Ir; contatoTecnico: string }) {
@@ -37,13 +39,16 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
   for (const [k, v] of Object.entries(filtros)) if (v) q.set(k, v);
   const url = `/api/admin/auditoria?${q.toString()}`;
   const { dados, erro, lendo, recarregar } = useLeitura<PaginaAuditoria>(url);
-  // as paginas carregadas a mais e as sequencias abertas valem para os filtros em que foram feitas (`url`): trocar um
-  // filtro volta a' primeira pagina, com tudo fechado
-  const [maisDe, setMais] = useState<{ url: string; eventos: Evento[]; haMais: boolean } | null>(null);
-  const [carregando, setCarregando] = useState(false);
-  const [erroMais, setErroMais] = useState("");
+  // as paginas carregadas a mais, o pedido delas e a falha dele continuam a primeira pagina de que sairam (`de`): lida de novo
+  // (outro filtro, ou a volta ao mesmo), ela pode terminar em outro evento, e o que era da anterior nao serve mais
+  const [maisDe, setMais] = useState<{ de: PaginaAuditoria; eventos: Evento[]; haMais: boolean } | null>(null);
+  const [carregandoDe, setCarregandoDe] = useState<PaginaAuditoria | null>(null);
+  const [falhaMais, setFalhaMais] = useState<{ de: PaginaAuditoria; texto: string } | null>(null);
+  const primeira = useRef(dados);
+  useEffect(() => { primeira.current = dados; });
+  // as sequencias abertas valem para os filtros em que foram abertas (`url`)
   const [abertasDe, setAbertas] = useState<{ url: string; chaves: Set<string> }>({ url, chaves: new Set() });
-  const mais = maisDe?.url === url ? maisDe : null;
+  const mais = maisDe?.de === dados ? maisDe : null;
   const abertas = abertasDe.url === url ? abertasDe.chaves : new Set<string>();
 
   const filtrou = Object.values(filtros).some(Boolean);
@@ -56,12 +61,15 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
 
   async function carregarMais() {
     const ultimo = eventos.at(-1);
-    if (!ultimo) return;
-    setCarregando(true); setErroMais("");
+    if (!dados || !ultimo) return;
+    const de = dados;
+    setCarregandoDe(de); setFalhaMais(null);
     try {
       const r = await api<PaginaAuditoria>(`${url}&antes_de=${ultimo.id}`);
-      setMais(m => ({ url, eventos: [...(m?.url === url ? m.eventos : []), ...r.eventos], haMais: r.ha_mais }));
-    } catch (e) { setErroMais(mensagemDeErro(e)); } finally { setCarregando(false); }
+      if (primeira.current === de) setMais({ de, eventos: [...(mais?.eventos ?? []), ...r.eventos], haMais: r.ha_mais });
+    } catch (e) {
+      if (primeira.current === de) setFalhaMais({ de, texto: mensagemDeErro(e) });
+    } finally { setCarregandoDe(c => c === de ? null : c); }
   }
   const mudar = (k: string, v: string) => trocarBusca({ [k]: v || null });
   const limpar = () => trocarBusca({ acao: null, pessoa: null, de: null, ate: null });
@@ -80,7 +88,7 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
   else if (!eventos.length) {
     corpo = filtrou
       ? <div className="k-vazio"><h3 className="k-titulo-bloco">Nenhum evento com esses filtros.</h3>
-          <div className="k-vazio__acoes"><button type="button" className="k-link ad-link-botao" onClick={limpar}>Limpar filtros</button></div></div>
+          <div className="k-vazio__acoes"><button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(limpar)}>Limpar filtros</button></div></div>
       : <div className="k-vazio"><h3 className="k-titulo-bloco">Nenhum evento registrado.</h3>
           <p className="k-vazio__texto">A cadeia da auditoria começa no primeiro evento registrado.</p></div>;
   } else {
@@ -97,8 +105,8 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
                 <tr key={ev.id} className="k-tabela__linha">
                   <td className="k-tabela__curta" data-rotulo="Data e hora">{diaHora(ev.criado_em)}</td>
                   <td data-rotulo="Quem">{quem(ev)}</td>
-                  <td data-rotulo="Ação">{rotuloAcao(ev.acao)}</td>
-                  <td data-rotulo="Objeto"><Objeto ev={ev} ir={ir} /></td>
+                  <td data-rotulo="Ação">{rotuloDoEvento(ev)}</td>
+                  <td className="ad-quebra" data-rotulo="Objeto"><Objeto ev={ev} ir={ir} /></td>
                 </tr>
               );
             }
@@ -117,8 +125,8 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
                   <tr key={ev.id} className="k-tabela__linha k-tabela__linha--sub">
                     <td className="k-tabela__curta" data-rotulo="Data e hora">{diaHora(ev.criado_em)}</td>
                     <td data-rotulo="Quem">{quem(ev)}</td>
-                    <td data-rotulo="Ação">{rotuloAcao(ev.acao)}</td>
-                    <td data-rotulo="Objeto"><Objeto ev={ev} ir={ir} /></td>
+                    <td data-rotulo="Ação">{rotuloDoEvento(ev)}</td>
+                    <td className="ad-quebra" data-rotulo="Objeto"><Objeto ev={ev} ir={ir} /></td>
                   </tr>
                 ))}
               </Fragment>
@@ -158,20 +166,18 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
               {(dados?.pessoas ?? []).map(p => <option key={p.id} value={String(p.id)}>{p.nome}</option>)}
               {dados?.tem_sistema && <option value="sistema">Sistema</option>}</>)}
             {campoData("de", "De")}{campoData("ate", "Até")}
-            {filtrou && <button type="button" className="k-link ad-link-botao" onClick={limpar}>Limpar filtros</button>}
+            {filtrou && <button type="button" className="k-link ad-link-botao" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>}
           </div>
           <div className="k-cartao__linha k-filtros__resumo">
             {dados ? <span className="k-filtros__contagem"><strong>{dados.total.toLocaleString("pt-BR")}</strong> {dados.total === 1 ? "evento" : "eventos"}{filtrou ? " com esses filtros" : ""}</span>
               : <span className="k-esqueleto k-esqueleto--curto" aria-hidden="true" />}
           </div>
           {erro && dados && <div className="k-cartao__linha"><FalhaDaReleitura erro={erro} aoTentar={() => void recarregar()} tentando={lendo} /></div>}
-          {erroMais && <div className="k-cartao__linha"><Aviso tom="ruim" linha papel="alert">{erroMais}</Aviso></div>}
         </div>
         {corpo}
         {dados && eventos.length > 0 && (
           <RodapeTabela esquerda={<>Mostrando <strong>{eventos.length.toLocaleString("pt-BR")}</strong> de <strong>{dados.total.toLocaleString("pt-BR")}</strong> · sequências da mesma pessoa no mesmo minuto ficam numa linha</>}
-            botoes={haMais ? <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-busy={carregando || undefined}
-              onClick={() => { if (!carregando) void carregarMais(); }}>Carregar mais</button> : undefined} />
+            botoes={haMais ? <CarregarMais carregando={carregandoDe === dados} aoCarregar={() => void carregarMais()} /> : undefined} falha={falhaMais?.de === dados ? falhaMais.texto : ""} />
         )}
       </section>
     </div>

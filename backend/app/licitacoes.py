@@ -352,6 +352,12 @@ def _favorita(fav, dados: dict, hoje: datetime.date, encerrada: bool) -> dict:
             "mudancas": lista, "mudancas_novas": sum(1 for m in lista if not m["vista"])}
 
 
+def _suspensa(dados: dict) -> bool:
+    """O radar diz que a licitacao esta' suspensa: na situacao dela ou no grupo, que tambem conta a suspensao publicada
+    por uma fonte antes de o PNCP mudar a situacao."""
+    return "suspens" in f"{dados.get('situacao') or ''} {dados.get('situacao_grupo') or ''}".lower()
+
+
 def _linha(row, hoje: datetime.date, fav=None) -> dict:
     """A licitacao como as telas a mostram: o que o radar mandou, o que depende do dia e, na favorita, a etapa, os
     prazos e as mudancas. Uma funcao so' para a Triagem e para as Favoritas."""
@@ -366,7 +372,7 @@ def _linha(row, hoje: datetime.date, fav=None) -> dict:
     corre = fav is not None and any(p["data"] >= hoje.isoformat() for p in dossie.get("prazos") or [])
     encerrada = bool(dados["encerrada"]) or (passou and not corre) or (fav is not None and _etapa(dossie, fav) in ETAPAS_FINAIS)
     linha = {"id": row["id"], "chave": row["chave"], **{k: dados.get(k) for k in _DA_LINHA}, "dias_uteis": du,
-             "sessao_hoje": sessao == hoje,
+             "sessao_hoje": sessao == hoje, "suspensa": _suspensa(dados),
              "prazo": None if encerrada else situacao_do_prazo(du, passou), "encerrada": encerrada, "favorita": None}
     if fav is not None:
         linha["favorita"] = _favorita(fav, dados, hoje, encerrada)
@@ -399,7 +405,7 @@ def favoritas(conn) -> dict:
                 "favoritas": _linhas_das_favoritas(conn, tempo.hoje_local())}
 
 
-_DO_PRAZO_NO_CALENDARIO = ("id", "chave", "orgao", "sigla_orgao", "edital", "modalidade", "objeto", "link", "encerrada")
+_DO_PRAZO_NO_CALENDARIO = ("id", "chave", "orgao", "sigla_orgao", "edital", "modalidade", "objeto", "link", "encerrada", "suspensa")
 
 
 def _mes(primeiro: datetime.date, meses: int) -> str:
@@ -736,7 +742,8 @@ def resultados(conn) -> dict:
             quadro = json.loads(r["resultados"])
             for grupo in ("por_tipo", "por_modalidade"):
                 quadro[grupo] = [{**g, "taxa": _taxa(g["vencidas"], g["participadas"])} for g in quadro[grupo]]
-        return {"leitura": leitura(conn), "lido_em": tempo.iso_utc(r["lido_em"]) if r else None, "resultados": quadro}
+        return {"leitura": leitura(conn), "decisoes": _lado_das_decisoes(conn),
+                "lido_em": tempo.iso_utc(r["lido_em"]) if r else None, "resultados": quadro}
 
 
 def saude(conn) -> dict:

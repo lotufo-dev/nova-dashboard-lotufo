@@ -390,6 +390,18 @@ def test_recomendada_com_dossie_e_sessao_passada_continua_fora_da_triagem(client
     assert client.get("/api/licitacoes/triagem").json()["recomendadas"] == []
 
 
+def test_a_suspensa_vem_marcada_nas_telas_pelo_que_o_radar_diz(client, com_token):
+    """A situacao do certame e, quando a fonte publicou a suspensao antes de o PNCP mudar, o grupo que o radar manda."""
+    mandar(client, certame(), certame(CHAVE_B, "b" * 16, situacao="Suspensa", situacao_grupo="Suspensa"),
+           certame(CHAVE_C, "c" * 16, situacao_grupo="Suspensa"))
+    fechar(client, [CHAVE_A, CHAVE_B, CHAVE_C], decisoes={"favoritas": [{"chave": CHAVE_C, "desde": "2026-11-12"}], "descartadas": []})
+    _entrar(client, "admin")
+    assert {l["chave"]: l["suspensa"] for l in _todas(client)} == {CHAVE_A: False, CHAVE_B: True, CHAVE_C: True}
+    assert [l["suspensa"] for l in client.get("/api/licitacoes/favoritas").json()["favoritas"]] == [True]
+    cal = client.get("/api/licitacoes/calendario?mes=2026-12").json()
+    assert [p["licitacao"]["suspensa"] for s in cal["semanas"] for d in s for p in d["prazos"]] == [True]
+
+
 # --- o calendario das favoritas (fatia 2 da #906) ------------------------------------------------------------------
 
 def test_calendario_poe_cada_prazo_no_dia_dele_e_os_prazos_sao_os_da_lista(client, com_token):
@@ -414,7 +426,7 @@ def test_calendario_poe_cada_prazo_no_dia_dele_e_os_prazos_sao_os_da_lista(clien
     assert {k: v for k, v in esclarecimento.items() if k != "licitacao"} == lista[CHAVE_A]["favorita"]["prazos"][0]
     assert (esclarecimento["codigo"], esclarecimento["dias_uteis"], esclarecimento["situacao"]) == ("esclarecimento", 3, "critico")
     assert esclarecimento["licitacao"] == {k: lista[CHAVE_A][k] for k in (
-        "id", "chave", "orgao", "sigla_orgao", "edital", "modalidade", "objeto", "link", "encerrada")}
+        "id", "chave", "orgao", "sigla_orgao", "edital", "modalidade", "objeto", "link", "encerrada", "suspensa")}
     assert sum(len(d["prazos"]) for d in dias.values()) == nov["prazos"]
 
     dez = client.get("/api/licitacoes/calendario?mes=2026-12").json()

@@ -111,3 +111,10 @@
   .k-cartao__linha.ad-fora-celular, .k-cartao__acoes.ad-fora-celular { display: none; }
   .ad-so-celular .k-filtros__painel .k-campo { width: 100%; }
 }
+
+/* a falha do "Carregar mais", na largura do rodape, embaixo do botao */
+.ad-pe-falha { flex: 1 1 100%; min-width: 0; }
+
+/* a celula com e-mail (o Objeto da Auditoria, a conta em Usuarios), sem espaco para quebrar: no celular ele passava da borda
+   e por cima da coluna ao lado */
+.ad-quebra { overflow-wrap: break-word; }

@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { Medicao } from "./Medicoes";
 import { ProvedorMensagens } from "./mensagemFlutuante";
@@ -35,7 +35,31 @@ const enviado = (i = 0) => apiForm.mock.calls[i][1] as FormData;
 
 afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
 
+/** O que foi trazido para a vista (o jsdom não tem scrollIntoView). */
+const trazidos: Element[] = [];
+beforeEach(() => { trazidos.length = 0; Element.prototype.scrollIntoView = function (this: Element) { trazidos.push(this); }; });
+afterEach(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
+
 describe("Registrar envio externo da nota", () => {
+  it("o motivo do clique parado vem para a vista: as pendências, a marca que falta (a cada clique) e a falha do servidor", async () => {
+    apiForm.mockRejectedValueOnce(new ApiErro(422, "Confirme", { codigo: "CONFIRMAR_PENDENCIAS", pendencias: FALTA, itens: [] }));
+    montar();
+    escrever(/^Nº do ofício/, "362/2026");
+    registrar();
+    await screen.findByText(/Confira as pendências deste envio/);
+    expect(trazidos.at(-1)?.textContent).toContain("Confira as pendências deste envio");
+    for (const _ of [1, 2]) {
+      trazidos.length = 0;
+      registrar();
+      expect(trazidos.map(t => t.textContent)).toEqual(["Marque para registrar o envio com as pendências."]);
+    }
+    fireEvent.click(screen.getByLabelText("Registrar apesar das pendências"));
+    apiForm.mockRejectedValue(new ApiErro(500, "O servidor não respondeu."));
+    registrar();
+    await screen.findByText(/O servidor recusou o registro/);
+    expect(trazidos.at(-1)?.textContent).toContain("O servidor recusou o registro");
+  });
+
   it("sem como, ofício, processo nem .eml, o clique diz o que falta e não grava", () => {
     montar();
     expect(screen.getByRole("dialog", { name: "Registrar envio externo" })).toBeTruthy();

@@ -374,6 +374,22 @@ describe("SigaPagina: estados", () => {
     await waitFor(() => expect(nomes()).toHaveLength(5));
   });
 
+  it("com a lista na tela, o Tentar novamente do aviso gira e ignora o segundo clique", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });      // a releitura de hora em hora
+    vi.setSystemTime(AGORA);
+    await mostrar(painel(TODOS));
+    api.mockRejectedValue(new ApiErro(500, "O servidor não respondeu."));
+    await act(async () => { await vi.advanceTimersByTimeAsync(61 * 60_000); });
+    const botao = () => within(screen.getByText(/Não foi possível atualizar às/).closest<HTMLElement>(".k-aviso")!).getByRole("button", { name: "Tentar novamente" });
+    api.mockClear();
+    api.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(botao());
+    expect(botao().getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(botao());
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
   it("falhas da leitura automática: aviso para quem edita, no vocabulário da tela; a diretoria não vê", async () => {
     const robo: Robo = { ...PARADO, avisos: [{ tipo: "falha", processo_id: null, texto: "A rodada das 10:00 falhou: o SIGA não respondeu" }] };
     await mostrar(painel(TODOS, { robo }));

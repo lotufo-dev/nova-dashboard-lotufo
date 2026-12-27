@@ -49,6 +49,15 @@ beforeEach(() => { api.mockReset(); });
 afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
 
 describe("a lista de Obras no kit", () => {
+  it.each([["no alto", "/obras?farol=critico", 0], ["no vazio", "/obras?q=zzzz", -1]])("Limpar filtros %s: o foco fica no cartão da lista", async (_onde, url, qual) => {
+    abrir(url);
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    const botao = screen.getAllByRole("button", { name: "Limpar filtros" }).at(qual)!;
+    botao.focus();
+    fireEvent.click(botao);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("region", { name: "Tabela de obras" })));
+  });
+
   it("agrupa por contratante, do maior vigente para o menor, com os links do grupo e o farol da obra", async () => {
     abrir("/obras");
     await screen.findByRole("region", { name: "Tabela de obras" });

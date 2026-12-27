@@ -113,6 +113,22 @@ describe("Financeiro: Em aberto", () => {
     expect(texto(numero)).toContain("2026: R$ 180.000,00 · 2025: R$ 50.000,00");
   });
 
+  it("o clique no valor, na data ou na seta abre a medição, como a tela promete; no subtotal, fecha o grupo", async () => {
+    abrir("/financeiro");
+    await screen.findByRole("region", { name: "Notas em aberto" });
+    const linha0 = () => tabela().querySelector<HTMLElement>("tr.fin-linha")!;
+    const grupo = within(tabela()).getByRole("button", { name: /SINFRA/ });
+    fireEvent.click(grupo.closest("tr")!.querySelector("td.k-tabela__num")!);
+    expect(grupo.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(grupo);
+    expect(grupo.getAttribute("aria-expanded")).toBe("true");
+    // Ctrl + clique e' outra aba: esta fica onde esta'
+    fireEvent.click(linha0().querySelector("td.k-tabela__num")!, { ctrlKey: true });
+    expect(endereco()).toBe("/financeiro");
+    fireEvent.click(linha0().querySelector("td.k-tabela__num")!);
+    expect(screen.getByTestId("fora").textContent).toBe("/obras/7/medicoes/11");
+  });
+
   it("a linha diz o processo, os dias úteis sem movimentação, o repasse do consórcio e abre a medição no passo Pagamento", async () => {
     abrir("/financeiro");
     await screen.findByRole("region", { name: "Notas em aberto" });

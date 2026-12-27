@@ -1,13 +1,13 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { api } from "./api";
+import { type CSSProperties, type ReactNode } from "react";
 import { Baixar, FalhaAoBaixar, useBaixar } from "./arquivosKit";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
+import { useBloco } from "./leituraDaObra";
 import { Link } from "./Link";
 import { notasDivergentes, resumoNotas, separarMedicoes, tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { PassosBarra, Traco } from "./MedicoesPecas";
-import { competenciaEmTrabalho, escala, PASSOS_MEDICAO, type Cabecalho, type LinhaAndamentoObra } from "./obraDados";
+import { competenciaEmTrabalho, escala, PASSOS_MEDICAO, type Cabecalho, type LinhaAndamentoObra, type TentarBloco } from "./obraDados";
 import { CabecaCartao, Carregando, Contador, Falha, LinhaVazia, Segmentos, Selo, Vazio } from "./pecasKit";
 import type { Busca, Ir } from "./rota";
 import { fmtDataPura, fmtMesAno, hojeLocal } from "./tempo";
@@ -17,8 +17,8 @@ import { fmtDataPura, fmtMesAno, hojeLocal } from "./tempo";
 // na pagina da medicao; aqui so' se le e se abre.
 
 type Props = {
-  c: Cabecalho; contratoId: number; podeEditar: boolean; medicoes: Medicao[] | null | undefined;
-  andamento: LinhaAndamentoObra[] | null | undefined; busca: Busca; versao: number; aoMudar: () => void; ir: Ir;
+  c: Cabecalho; contratoId: number; podeEditar: boolean; medicoes: Medicao[] | null | undefined; tentarMedicoes: TentarBloco;
+  andamento: LinhaAndamentoObra[] | null | undefined; busca: Busca; versao: number; ir: Ir;
 };
 
 const RECENTES = 6;
@@ -58,21 +58,9 @@ function selosDaLinha(m: Medicao): [tom: "ruim" | "alerta", texto: string][] {
   return s;
 }
 
-function useLer<T>(url: string | null, versao: number): { dados: T | null | undefined; recarregar: () => void } {
-  const [dados, setDados] = useState<T | null | undefined>(undefined);
-  const [vez, setVez] = useState(0);
-  useEffect(() => {
-    if (!url) { setDados(null); return; }
-    let vivo = true;
-    api<T>(url).then(d => { if (vivo) setDados(d); }).catch(() => { if (vivo) setDados(null); });
-    return () => { vivo = false; };
-  }, [url, versao, vez]);
-  return { dados, recarregar: () => { setDados(undefined); setVez(v => v + 1); } };
-}
-
-function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca, versao, aoMudar, ir }: Props) {
-  const frescor = useLer<Frescor>("/api/rm/status", versao).dados;
-  const custoLido = useLer<CustoObra>(`/api/contratos/${contratoId}/custo`, versao).dados;
+function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, tentarMedicoes, andamento, busca, versao, ir }: Props) {
+  const frescor = useBloco<Frescor>("/api/rm/status", versao).dados;
+  const custoLido = useBloco<CustoObra>(`/api/contratos/${contratoId}/custo`, versao).dados;
   const csv = useBaixar();
   const custo = custoLido && !custoLido.sem_cadastro && Array.isArray(custoLido.linhas) ? custoLido : null;
   const itens = medicoes ?? [];
@@ -152,7 +140,7 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
   );
   let corpo: ReactNode;
   if (medicoes === undefined) corpo = <div className="k-cartao__corpo"><Carregando rotulo="Carregando as medições…" /></div>;
-  else if (medicoes === null) corpo = <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={aoMudar}>Não foi possível ler as medições da obra.</Falha></div>;
+  else if (medicoes === null) corpo = <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={tentarMedicoes.agora} tentando={tentarMedicoes.emCurso}>Não foi possível ler as medições da obra.</Falha></div>;
   else if (!itens.length) {
     corpo = <div className="k-cartao__rolagem"><table className="k-tabela"><tbody><LinhaVazia colunas={cols.length}>Nenhuma medição.</LinhaVazia></tbody></table></div>;
   } else {
@@ -392,8 +380,8 @@ function TabelaCurva({ pontos, todos, contratoId, hoje, ir }: { pontos: PontoCur
 }
 
 function PrevistoMedido({ c, contratoId, busca, versao, ir }: Pick<Props, "c" | "contratoId" | "busca" | "versao" | "ir">) {
-  const curva = useLer<Curva>(`/api/contratos/${contratoId}/curva`, versao);
-  const versoes = useLer<VersaoCronograma[]>(`/api/contratos/${contratoId}/cronograma/versoes`, versao).dados;
+  const curva = useBloco<Curva>(`/api/contratos/${contratoId}/curva`, versao);
+  const versoes = useBloco<VersaoCronograma[]>(`/api/contratos/${contratoId}/cronograma/versoes`, versao).dados;
   const vigente = (versoes ?? []).find(v => v.vigente)?.numero ?? null;
   const tabela = busca.vista === "tabela";
   const hoje = hojeLocal();
@@ -401,7 +389,7 @@ function PrevistoMedido({ c, contratoId, busca, versao, ir }: Pick<Props, "c" | 
   const apoio = `${tabela ? "Valores de cada competência, em R$" : "Acumulado por competência, em milhões de R$"} e no valor integral${vigente ? `; o previsto vem da versão ${vigente} do cronograma` : ""}.`;
   let corpo: ReactNode;
   if (curva.dados === undefined) corpo = <div className="k-cartao__corpo"><Carregando rotulo="Carregando o previsto × medido…" /></div>;
-  else if (curva.dados === null) corpo = <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={curva.recarregar}>Não foi possível ler o previsto × medido.</Falha></div>;
+  else if (curva.dados === null) corpo = <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={curva.tentar.agora} tentando={curva.tentar.emCurso}>Não foi possível ler o previsto × medido.</Falha></div>;
   else if (!pontos.length) corpo = <div className="k-cartao__corpo"><Vazio>Sem cronograma e sem medição: nada a comparar.</Vazio></div>;
   else if (tabela) corpo = <TabelaCurva pontos={pontos} todos={busca.meses === "todos"} contratoId={contratoId} hoje={hoje} ir={ir} />;
   else corpo = <div className="k-cartao__corpo"><Grafico pontos={pontos} versao={vigente} hoje={hoje} /></div>;

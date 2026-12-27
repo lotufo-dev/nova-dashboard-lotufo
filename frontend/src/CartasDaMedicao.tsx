@@ -152,7 +152,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
   useNaVista(envio.enviando || envio.erro, () => entrada.current?.nextElementSibling);       // a ficha, logo depois do campo de arquivo
 
   const tentar = (c: CartaMontada, rotulo: string) => (
-    <Botao pequeno disabled={parado} aria-label={`Conferir de novo ${rotulo.toLowerCase()}`}
+    <Botao pequeno aria-disabled={parado} aria-label={`Conferir de novo ${rotulo.toLowerCase()}`}
       onClick={() => void agir(() => api(`/api/medicoes/${mid}/cartas/${c.id}/conferir`, { method: "POST", body: "{}" }),
         "Conferência iniciada.")}>Tentar novamente</Botao>
   );
@@ -170,7 +170,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
             acao={<span className="k-botao-lista">
               {e.pronta && baixar(`/api/medicoes/${mid}/cartas/${e.pronta.id}/assinado`, "Carta assinada", "Baixar a carta assinada")}
               {editavel && e.pronta && !e.pronta.desatualizada && naoTerminou(e.pronta) && tentar(e.pronta, "Carta assinada")}
-              {editavel && <Botao pequeno disabled={parado} onClick={() => escolher(`/api/medicoes/${mid}/cartas/pronta`, "Carta anexada.")}>
+              {editavel && <Botao pequeno aria-disabled={parado} onClick={() => escolher(`/api/medicoes/${mid}/cartas/pronta`, "Carta anexada.")}>
                 {e.pronta ? "Trocar" : "Anexar"}</Botao>}
             </span>} />
         </Lista>
@@ -194,11 +194,11 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
                       <td><span className="k-botao-lista">
                         {m && baixar(`/api/medicoes/${mid}/cartas/${m.id}/${m.assinada ? "assinado" : "montado"}`, c.rotulo,
                           `Baixar ${c.rotulo.toLowerCase()}${m.assinada ? " assinada" : ""}`)}
-                        {editavel && <Botao pequeno disabled={parado} onClick={() => { setRecusa(""); setAberta(c); }}>
+                        {editavel && <Botao pequeno aria-disabled={parado} onClick={() => { setRecusa(""); setAberta(c); }}>
                           {m ? "Montar de novo" : "Montar PDF"}</Botao>}
                         {editavel && m && !m.desatualizada && naoTerminou(m) && tentar(m, c.rotulo)}
                         {editavel && m && (
-                          <Botao pequeno disabled={parado} aria-label={`Anexar ${c.rotulo.toLowerCase()} assinada`}
+                          <Botao pequeno aria-disabled={parado} aria-label={`Anexar ${c.rotulo.toLowerCase()} assinada`}
                             onClick={() => escolher(`/api/medicoes/${mid}/cartas/${c.papel}/assinada`, "Carta assinada anexada.")}>
                             Anexar assinada</Botao>
                         )}
@@ -225,7 +225,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
                     apoio={x ? <>{`${x.nome} · ${fmtTamanho(x.tamanho)}`}{x.desatualizado && <> <Selo tom="alerta" pequeno>versão anterior</Selo></>}</> : "—"}
                     acao={<span className="k-botao-lista">
                       {x && baixar(`/api/medicoes/${mid}/planilha-arquivos/${x.id}`, x.nome, `Baixar ${a.rotulo}`)}
-                      {editavel && <Botao pequeno disabled={parado} aria-label={`${x ? "Trocar" : "Anexar"} ${a.rotulo}`}
+                      {editavel && <Botao pequeno aria-disabled={parado} aria-label={`${x ? "Trocar" : "Anexar"} ${a.rotulo}`}
                         onClick={() => escolher(`/api/medicoes/${mid}/planilha-arquivos`, "Arquivo anexado.", { tipo: a.tipo }, a.ext)}>
                         {x ? "Trocar" : "Anexar"}</Botao>}
                       {editavel && x && <Tirar rotulo={`Remover ${a.rotulo}`} desligado={parado}

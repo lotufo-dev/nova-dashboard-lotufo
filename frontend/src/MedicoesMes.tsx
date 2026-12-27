@@ -1,6 +1,7 @@
 import { secaoDoAto } from "./filaMedicoes";
 import { useEffect, useState, type ReactNode } from "react";
 import { Baixar, FalhaAoBaixar, useBaixar, type ControleDeBaixar } from "./arquivosKit";
+import { focarQuandoSair } from "./foco";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
@@ -231,7 +232,10 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
             {trocando && <span role="status" aria-label={`Carregando ${compLonga(comp)}`}><IconeKit nome="repetir" className="k-girador k-girador--marca" /></span>}
             {comp === emTrabalho
               ? <span className="k-selo k-selo--info k-selo--pequeno">Competência atual</span>
-              : <button type="button" className="k-link" onClick={() => ir_(emTrabalho)}>Voltar para a competência atual</button>}
+              : <button type="button" className="k-link" onClick={ev => {
+                focarQuandoSair(ev.currentTarget, ev.currentTarget.parentElement?.querySelector("h2"));       // fica no titulo da competencia
+                ir_(emTrabalho);
+              }}>Voltar para a competência atual</button>}
             <span className="k-apoio">valor integral, como no boletim</span>
           </div>
         </div>

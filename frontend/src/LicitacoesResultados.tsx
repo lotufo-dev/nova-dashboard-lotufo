@@ -127,12 +127,12 @@ function Quadro({ q }: { q: QuadroDeResultados }) {
 }
 
 export default function LicitacoesResultados({ pagina }: { pagina: DaPagina }) {
-  const { dados, erro, tentar } = useLicitacoes<RespostaResultados>("/api/licitacoes/resultados");
+  const { dados, erro, lendo, tentar } = useLicitacoes<RespostaResultados>("/api/licitacoes/resultados");
   const { aoLer } = pagina;
-  useEffect(() => { if (dados) aoLer(dados.leitura); }, [dados, aoLer]);
+  useEffect(() => { if (dados) aoLer(dados.leitura, dados.decisoes); }, [dados, aoLer]);
   if (!dados) {
     return erro
-      ? <Falha variante="corpo" titulo="Não foi possível ler os resultados." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>
+      ? <Falha variante="corpo" titulo="Não foi possível ler os resultados." aoTentar={() => void tentar()} tentando={lendo}>{comPontoFinal(erro)}</Falha>
       : <section className="k-cartao"><Carregando rotulo="Carregando os resultados…" /></section>;
   }
   if (!dados.resultados || !dados.lido_em) {

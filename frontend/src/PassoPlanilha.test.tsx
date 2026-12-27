@@ -270,6 +270,42 @@ describe("Passo Planilha e carta: a vez", () => {
     await waitFor(() => expect(aoFalharDesfazer).toHaveBeenCalledWith(MSG));
   });
 
+  it("o Desfazer sem resposta do servidor: a falha no passo oferece tentar novamente, que desfaz", async () => {
+    let vezes = 0, registrado = false;
+    const ENVIO = { planilha_id: 1, versao: 1, numero_oficio: null, enviado_em: "2026-12-04", usuario: "x", origem: "externo" as const };
+    api.mockImplementation(async (url: string) => {
+      if (url === "/api/medicoes/5") return registrado ? detalhe({}, { envios: [ENVIO] }) : detalhe();
+      if (!url.endsWith("/envio-externo/desfazer")) return [];
+      registrado = true;
+      vezes += 1;
+      if (vezes === 1) throw new ApiErro(0, "Sem conexão com o servidor.");
+      return {};
+    });
+    apiForm.mockResolvedValue({ versao: 1 });
+    passo();
+    fireEvent.click(within(await screen.findByRole("region", { name: "Registrar envio externo" })).getByRole("button", { name: "Registrar envio externo" }));
+    fireEvent.click(within((await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement).getByRole("button", { name: "Desfazer" }));
+    const falha = await screen.findByRole("alert");
+    expect(falha.textContent).toContain("Não foi possível desfazer o registro do envio. Sem conexão com o servidor.");
+    expect(document.querySelector(".k-toast")).toBeNull();
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Registro do envio desfeito.")).toBeTruthy();
+    expect(vezes).toBe(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("com a pessoa em outra página, a falha do Desfazer diz no canto de que obra e medição é", async () => {
+    servidor(() => detalhe(), { "/api/medicoes/5/planilhas/envio-externo/desfazer": new ApiErro(409, "O prazo para desfazer passou") });
+    apiForm.mockResolvedValue({ versao: 1 });
+    const { rerender } = passo({ aoFalharDesfazer: () => false });
+    fireEvent.click(within(await screen.findByRole("region", { name: "Registrar envio externo" })).getByRole("button", { name: "Registrar envio externo" }));
+    await screen.findByText("Envio registrado.");
+    rerender(<ProvedorMensagens><p>Medições</p></ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Não foi possível desfazer o registro do envio034/2025 · Obra Exemplo, 4ª medição. O prazo para desfazer passou.");
+  });
+
   it("órgão pelo portal: Baixar pacote no lugar de Enviar ao órgão, com o nº do ofício digitado, e o meio Portal", async () => {
     servidor(() => detalhe({}, { disponivel: false, motivo: null, pacote: true }));
     passo();
@@ -565,7 +601,7 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(trazidos).toEqual([ficha()]);       // nasce no fim da lista, que pode ser comprida
     envio.andar(40);
     expect(ficha().textContent).toMatch(/^laudo\.pdfEnviando… 40% de 100\sKB$/);
-    expect((within(bloco).getByRole("button", { name: "Anexar Relatório fotográfico" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(bloco).getByRole("button", { name: "Anexar Relatório fotográfico" }).getAttribute("aria-disabled")).toBe("true");
     await envio.fim(new ApiErro(422, "O PDF não abre"));
     expect(within(bloco).getByRole("alert").textContent).toContain("O PDF não abre");
     // a pessoa abre a escolha de outro documento e desiste: a ficha continua sendo do laudo
