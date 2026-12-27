@@ -53,3 +53,30 @@ def test_ano_do_numero_segue_a_data_so_quando_ninguem_o_digitou(tmp_path, monkey
     assert oficios.na_data(c, "pleito", 1, "CT-311-LT-2026", janeiro) == "CT-311-LT-2026"
     assert oficios.na_data(c, "pleito", 2, "CT-312-LT-2026", janeiro) == "CT-312-LT-2026"       # criado antes desta regra
     c.close()
+
+
+def test_nota_registrada_por_fora_usa_o_numero(tmp_path, monkeypatch):
+    """O numero do registro por fora conta para as outras cartas, e nao para a propria nota: nem no protocolo da mesma
+    medicao, nem na carta da planilha dela."""
+    monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "t.db"))
+    c = db.get_conn(); db.migrate(c)
+    uid = auth.criar_usuario(c, "U", "u@l.com", "senha-forte-123", "admin")
+    c.execute("INSERT INTO contratos (id, orgao, numero_instrumento, objeto, valor_original_centavos, nome_curto) "
+              "VALUES (1,'SINFRA','IC 1/2026','Obra',100,'Obra')")
+    c.executemany("INSERT INTO medicoes (id, contrato_id, numero, tipo, competencia, estado) VALUES (?,1,4,?,'2026-08','protocolada')",
+                  [(4, "execucao"), (5, "reajuste")])
+    c.executemany("INSERT INTO medicao_protocolos (medicao_id, data, numero_oficio, origem) VALUES (?, '2026-09-10', ?, 'manual')",
+                  [(4, "CT-083-LT-2026"), (5, "CT-083-LT-2026"), (4, "CT-084-LT-2026")])
+    c.executemany("INSERT INTO protocolos (id, contrato_id, etapa, natureza, numero_oficio, usuario_id, situacao) "
+                  "VALUES (?,1,'unico','execucao',?,?,?)",
+                  [(1, "CT-084-LT-2026", uid, "enviado"), (2, "CT-090-LT-2026", uid, "rascunho")])
+    c.execute("INSERT INTO protocolo_medicoes (protocolo_id, medicao_id) VALUES (1, 4)")
+    # uma linha por registro por fora: a medicao e o reajuste foram no mesmo
+    assert oficios.usos(c, "CT-083-LT-2026", ignorar=("protocolo", 2)) == ["nota da 4ª Medição, enviada por fora (Obra)"]
+    assert oficios.usos(c, "CT-083-LT-2026", ignorar=("medicao", 4)) == []
+    # o do protocolo do sistema da mesma medicao ja' aparece por ele, e ele nao acusa a si mesmo
+    assert oficios.usos(c, "CT-084-LT-2026") == ["protocolo 1 (Obra)"]
+    assert oficios.usos(c, "CT-084-LT-2026", ignorar=("protocolo", 1)) == []
+    c.execute("UPDATE medicao_protocolos SET desfeita_em='2026-09-11 10:00:00', motivo_desfazer='x' WHERE numero_oficio='CT-083-LT-2026'")
+    assert oficios.usos(c, "CT-083-LT-2026") == []
+    c.close()

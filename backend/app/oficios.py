@@ -103,6 +103,22 @@ def usos(conn, canon: str, ignorar: tuple[str, int] | None = None) -> list[str]:
             continue
         from app import medicoes     # import local: medicoes e' pesado e este modulo e' lido cedo
         out.append(f"carta da {medicoes.titulo(dict(r))} ({nome_obra.exibicao(r)})")
+    por_fora = {}
+    for r in conn.execute(          # a carta da nota enviada por fora: a que saiu pelo sistema ja' entrou pelo protocolo dela, e
+            # a mesma medicao no protocolo que pergunta, ou na carta da planilha dela, nao acusa a si mesma
+            f"SELECT m.id, m.numero, m.tipo, m.contrato_id, mp.data, {nome_obra.COLUNAS} FROM medicao_protocolos mp "
+            "JOIN medicoes m ON m.id=mp.medicao_id JOIN contratos c ON c.id=m.contrato_id "
+            "WHERE mp.numero_oficio=? AND mp.etapa='nota' AND mp.protocolo_id IS NULL AND mp.desfeita_em IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM protocolo_medicoes pm JOIN protocolos p ON p.id=pm.protocolo_id "
+            "WHERE pm.medicao_id=m.id AND p.situacao<>'descartado' AND (p.numero_oficio=mp.numero_oficio OR p.id=?)) "
+            "ORDER BY m.id, mp.id", (canon, ignorar[1] if ignorar and ignorar[0] == "protocolo" else None)):
+        por_fora.setdefault((r["contrato_id"], r["data"]), []).append(dict(r))
+    for juntas in por_fora.values():          # um registro por fora leva a medicao e o reajuste: uma linha so'
+        if ignorar and ignorar[0] == "medicao" and any(m["id"] == ignorar[1] for m in juntas):
+            continue
+        from app import medicoes
+        principal = next((m for m in juntas if m["tipo"] != "reajuste"), juntas[0])
+        out.append(f"nota da {medicoes.titulo(principal)}, enviada por fora ({nome_obra.exibicao(principal)})")
     vistas = set()
     for r in conn.execute(          # issue #953 (parte B): a carta montada e ainda nao enviada tambem reserva o numero, e a
             # que foi ao orgao (a do reajuste, que nao da' o numero do envio) segue com o dela depois da revisao
