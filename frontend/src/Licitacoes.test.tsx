@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import Licitacoes, { type AbaLicitacoes } from "./Licitacoes";
 import type { RespostaFavoritas, RespostaFontes, RespostaResultados, RespostaTodas, RespostaTriagem } from "./licitacoesDados";
-import { ETAPAS, favorita, HOJE_DO_TESTE, leitura, linha, MOTIVOS, recomendada } from "./licitacoesTeste";
+import { ETAPAS, favorita, HOJE_DO_TESTE, leitura, linha, MOTIVOS, mudanca, prazo, recomendada } from "./licitacoesTeste";
 import type { Usuario } from "./Login";
 import type { Busca } from "./rota";
 
@@ -179,6 +179,37 @@ describe("Licitações no kit (ADR 0030)", () => {
     await act(async () => { fireEvent.click(desfazer); });
     expect(within(faixa()).getByText(/A etapa mudou depois disso: agora é Proposta enviada/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Etapa: Proposta enviada. Mudar a etapa de PME · CE 002/2026" })).toBeTruthy();
+  });
+
+  it("a mudança diz o que mudou, e a suspensa leva o selo: na Triagem, nas Favoritas, no Quadro e no Calendário", async () => {
+    const TEXTO = "data da sessão mudou de 08/01/2027 para 14/01/2027";
+    const comMudanca = (vista: boolean) => linha(2, { suspensa: true, favorita: favorita({ mudancas: [
+      { ...mudanca("2026-11-23", "Sessão alterada", vista), texto: TEXTO }], prazos: [prazo("Sessão", "2027-01-14", 30, null)] }) });
+    servir({ "/api/licitacoes/triagem": triagem({ favoritas: [comMudanca(false)], recomendadas: [{ ...REC, suspensa: true }, linha(3, { recomendada: recomendada(8) })] }),
+      "/api/licitacoes/fontes": fontes(), "/api/licitacoes/favoritas": favoritas({ favoritas: [comMudanca(true)] }) });
+    mostrar("triagem");
+    const atencao = await screen.findByRole("region", { name: /Favoritas que requerem atenção/ });
+    expect(within(atencao).getByText(TEXTO)).toBeTruthy();
+    expect(within(atencao).getByText("Suspensa")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: /Recomendadas a decidir/ })).getAllByText("Suspensa")).toHaveLength(1);
+    cleanup();
+    mostrar("favoritas");
+    expect(await screen.findByText(TEXTO)).toBeTruthy();          // ja' vista: o que mudou continua escrito
+    expect(screen.getAllByText("Suspensa")).toHaveLength(1);
+    cleanup();
+    mostrar("favoritas", { vistaFavoritas: "quadro" });
+    expect(await screen.findByText("Suspensa")).toBeTruthy();
+    cleanup();
+    const dia = { data: "2027-01-14", do_mes: true, hoje: false, prazos: [{ ...prazo("Sessão", "2027-01-14", 30, null), licitacao: linha(2, { suspensa: true }) }] };
+    servir({ "/api/licitacoes/calendario": { ...PODER, leitura: leitura(), mes: "2027-01", anterior: "2026-12", proximo: "2027-02", mes_atual: false, prazos: 1, semanas: [[dia]] } });
+    mostrar("favoritas", { vistaFavoritas: "calendario" });
+    expect(await screen.findByText("Suspensa")).toBeTruthy();
+  });
+
+  it("a suspensa que o dossiê já diz não repete o selo", async () => {
+    servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [linha(2, { suspensa: true, favorita: favorita({ etapa_do_dossie: true, selos: ["Suspensa"] }) })] }) });
+    mostrar("favoritas");
+    expect(await screen.findAllByText("Suspensa")).toHaveLength(1);
   });
 
   it("Todas: os filtros com vários valores vão juntos no pedido, e cada valor vira uma ficha", async () => {

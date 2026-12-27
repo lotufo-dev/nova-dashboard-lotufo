@@ -7,8 +7,8 @@ import {
   type DiaDoCalendario, type LinhaLicitacao, type PrazoNoCalendario, type RespostaCalendario, type RespostaFavoritas,
 } from "./licitacoesDados";
 import {
-  desfazerPor, Forte, JanelaDaAnalise, JanelaDeRemover, MenuSolto, Moeda, NomeDaLicitacao, CelulaDaLicitacao, Prazo, Recado,
-  SeloDosDias, SelosDoDossie, Traco, Valor, dataHora,
+  desfazerPor, Forte, JanelaDaAnalise, JanelaDeRemover, MenuSolto, Moeda, MudancaDaLinha, NomeDaLicitacao, CelulaDaLicitacao, Prazo, Recado,
+  SeloDosDias, SelosDoDossie, SeloSuspensa, Traco, Valor, dataHora,
 } from "./LicitacoesPecas";
 import { Carregando, Falha, MaisAcoes, Segmentos, Selo, Vazio, type ItemMenu } from "./pecasKit";
 import { mesDaBusca, type Busca, type VistaFavoritas } from "./rota";
@@ -58,7 +58,7 @@ function Etapa({ l, dados, decisoes, aoMudar, encerrada }: {
       {decisoes && !f.etapa_do_dossie && !encerrada
         ? <MenuEtapa l={l} dados={dados} decisoes={decisoes} aoMudar={(e, r) => aoMudar(l, e, r)} />
         : <><Selo pequeno>{f.etapa_rotulo}</Selo>{f.etapa_do_dossie && <span className="k-tabela__sub">do dossiê</span>}</>}
-      <SelosDoDossie selos={f.selos} />
+      <SelosDoDossie selos={f.selos} suspensa={l.suspensa} />
     </div>
   );
 }
@@ -69,9 +69,7 @@ function Mudancas({ l, cortado }: { l: LinhaLicitacao; cortado: boolean }) {
   const resto = f.mudancas.length - MUDANCAS_A_VISTA;
   return (
     <div className="k-pilha k-pilha--1">
-      {f.mudancas.slice(0, MUDANCAS_A_VISTA).map(m => !m.vista && cortado
-        ? <span key={m.chave} className="k-texto k-texto--forte"><span className="lc-ponto" aria-hidden="true" />{m.rotulo} <span className="k-texto-fraco k-num">{fmtDiaNoAno(m.data) ?? m.data}</span><span className="k-so-leitor"> (não vista)</span></span>
-        : <span key={m.chave} className="k-texto k-texto-fraco">{m.rotulo} <span className="k-num">{fmtDiaNoAno(m.data) ?? m.data}</span></span>)}
+      {f.mudancas.slice(0, MUDANCAS_A_VISTA).map(m => <MudancaDaLinha key={m.chave} m={m} nova={!m.vista && cortado} />)}
       {resto > 0 && <span className="k-texto k-texto--pequeno k-texto-fraco">e mais {resto.toLocaleString("pt-BR")}</span>}
     </div>
   );
@@ -206,8 +204,8 @@ function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lis
                                 : <span><Selo pequeno>{f.etapa_rotulo}</Selo>{f.etapa_do_dossie && <span className="k-tabela__sub">do dossiê</span>}</span>}
                               {mais(l, false)}
                             </div>
-                            <div className="k-pilha k-pilha--1"><NomeDaLicitacao l={l} fora /><p className="k-texto k-texto--pequeno">{l.objeto}</p></div>
-                            <SelosDoDossie selos={f.selos} />
+                            <div className="k-pilha k-pilha--1"><NomeDaLicitacao l={l} fora />{l.suspensa && <span><SeloSuspensa /></span>}<p className="k-texto k-texto--pequeno">{l.objeto}</p></div>
+                            <SelosDoDossie selos={f.selos} suspensa={l.suspensa} />
                             {cortado && f.mudancas_novas > 0 && (
                               <p className="k-texto k-texto--pequeno k-texto--forte"><span className="lc-ponto" aria-hidden="true" />{f.mudancas_novas} {f.mudancas_novas > 1 ? "mudanças novas" : "mudança nova"}</p>
                             )}
@@ -275,6 +273,7 @@ function Evento({ p }: { p: PrazoNoCalendario }) {
     <li className="k-calendario__evento">
       <span className="k-calendario__hora">{p.rotulo}{p.hora ? ` ${p.hora}` : ""}</span>
       {!p.licitacao.encerrada && <SeloDosDias dias={p.dias_uteis} hoje={p.hoje} situacao={p.situacao} passado={p.passado} />}
+      {p.licitacao.suspensa && <SeloSuspensa />}
       <span className="k-texto k-texto--pequeno">
         {href ? <a className="k-link" href={href} target="_blank" rel="noopener noreferrer" title={p.licitacao.objeto}>{nome} ↗</a> : nome}
       </span>

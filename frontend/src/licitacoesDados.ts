@@ -52,6 +52,8 @@ export type LinhaLicitacao = {
   municipio: string; uf: string;
   cidade: string; km: number | null; edital: string; modalidade: string; objeto: string; tipo_obra: string;
   valor_centavos: number | null; valor_rotulo: string; situacao: string; data_publicacao: string | null;
+  /** o radar diz que ela esta' suspensa (pela situacao, ou pela suspensao que uma fonte publicou) */
+  suspensa: boolean;
   data_sessao: string | null; hora_sessao: string | null; primeira_vez: string | null; link: string; portal: string; fontes: string[];
   recomendada: Recomendada | null;
   /** dias uteis ate' a sessao; nulo e' sem data. Sessao passada e' `encerrada`, nunca o sinal dos dias */
@@ -84,7 +86,7 @@ export type RespostaFavoritas = Poder & { leitura: LeituraDoRadar; etapas: Etapa
 
 /** Um prazo no calendario: o da lista, com a licitacao a que pertence. */
 export type PrazoNoCalendario = PrazoDaFavorita & {
-  licitacao: Pick<LinhaLicitacao, "id" | "chave" | "orgao" | "sigla_orgao" | "edital" | "modalidade" | "objeto" | "link" | "encerrada">;
+  licitacao: Pick<LinhaLicitacao, "id" | "chave" | "orgao" | "sigla_orgao" | "edital" | "modalidade" | "objeto" | "link" | "encerrada" | "suspensa">;
 };
 export type DiaDoCalendario = { data: string; do_mes: boolean; hoje: boolean; prazos: PrazoNoCalendario[] };
 /** O mes das favoritas, em semanas de domingo a sabado. `prazos`: quantos ha' no mes. */

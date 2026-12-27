@@ -22,6 +22,9 @@
 /* o ponto azul da mudanca que ninguem viu */
 .lc-ponto { display: inline-block; width: 8px; height: 8px; margin-right: var(--k-espaco-1); border-radius: 50%; background: var(--ta-ceu-500); vertical-align: 1px; }
 
+/* o que mudou, embaixo do rotulo: o texto do radar inteiro, sem alargar a coluna */
+.lc-mudou { display: block; max-width: 260px; white-space: normal; overflow-wrap: anywhere; }
+
 /* o recado curto sob o ato da linha: a recusa do servidor */
 .lc-recado { display: block; max-width: 260px; white-space: normal; text-align: left; font-size: var(--ta-texto-12); line-height: 16px; font-weight: 500; }
 .lc-recado--ruim { color: var(--ta-vermelho-700); }

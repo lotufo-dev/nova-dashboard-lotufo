@@ -4,7 +4,7 @@ import { brl } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
 import {
   copiarTexto, emDiasUteis, linkExterno, nomeDaLicitacao, orgaoDaLinha,
-  type AnaliseDoEdital, type ComandoDaAnalise, type LinhaLicitacao, type SituacaoDoPrazo,
+  type AnaliseDoEdital, type ComandoDaAnalise, type LinhaLicitacao, type MudancaDaFavorita, type SituacaoDoPrazo,
 } from "./licitacoesDados";
 import { curto } from "./obrasDados";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo } from "./pecasKit";
@@ -45,6 +45,9 @@ export function SeloDosDias({ dias, hoje, situacao, passado }: {
 
 type Linha = Pick<LinhaLicitacao, "orgao" | "sigla_orgao" | "edital" | "modalidade" | "link" | "objeto">;
 
+/** A licitacao que o radar diz suspensa: a sessao marcada pode nao acontecer. */
+export const SeloSuspensa = () => <Selo tom="alerta" pequeno glifo={false}>Suspensa</Selo>;
+
 /** O nome da licitacao: o orgao em cinza e o edital, com o link do edital (outra aba) quando ha'. `fora`: fora da tabela
  *  (o cartao do quadro, a janela), em texto forte. */
 export function NomeDaLicitacao({ l, fora }: { l: Linha; fora?: boolean }) {
@@ -67,10 +70,10 @@ export function NomeDaLicitacao({ l, fora }: { l: Linha; fora?: boolean }) {
     : <span className="k-tabela__titulo">{miolo}</span>;
 }
 
-/** A celula da licitacao: o nome, os selos (as regras do radar, a possivel duplicidade, Nova, a situacao), o objeto em
+/** A celula da licitacao: o nome, os selos (as regras do radar, a possivel duplicidade, Nova, Suspensa), o objeto em
  *  duas linhas e, na recomendada, o motivo em uma (inteiro na dica). */
-export function CelulaDaLicitacao({ l, selos, motivo }: { l: Linha; selos?: ReactNode[]; motivo?: string }) {
-  const visiveis = (selos ?? []).filter(Boolean);
+export function CelulaDaLicitacao({ l, selos, motivo }: { l: Linha & Pick<LinhaLicitacao, "suspensa">; selos?: ReactNode[]; motivo?: string }) {
+  const visiveis = [l.suspensa && <SeloSuspensa key="suspensa" />, ...(selos ?? [])].filter(Boolean);
   return (
     <>
       <NomeDaLicitacao l={l} />
@@ -141,8 +144,10 @@ export function Prazo({ p, link, corre = true }: { p: PrazoNaTela; link?: string
   );
 }
 
-/** A etapa em selo neutro e o que o dossie diz alem dela (Suspensa e o que esta' pendente em ambar). */
-export function SelosDoDossie({ selos }: { selos: string[] }) {
+/** A etapa em selo neutro e o que o dossie diz alem dela (Suspensa e o que esta' pendente em ambar). `suspensa`: a linha ja'
+ *  leva o selo pela situacao da licitacao, e o do dossie nao o repete. */
+export function SelosDoDossie({ selos: todos, suspensa }: { selos: string[]; suspensa: boolean }) {
+  const selos = suspensa ? todos.filter(s => !/^suspensa$/i.test(s)) : todos;
   if (selos.length === 0) return null;
   return (
     <Sub>
@@ -150,6 +155,20 @@ export function SelosDoDossie({ selos }: { selos: string[] }) {
         {selos.map((s, i) => <Selo key={`${i}-${s}`} pequeno tom={/suspensa|pendente/i.test(s) ? "alerta" : "neutro"} glifo={false}>{s}</Selo>)}
       </span>
     </Sub>
+  );
+}
+
+/** Uma mudanca da favorita: o rotulo com a data e, embaixo, o que mudou, como o radar escreveu. A que ninguem viu, em
+ *  negrito com o ponto azul; a ja' vista, em cinza. */
+export function MudancaDaLinha({ m, nova }: { m: MudancaDaFavorita; nova: boolean }) {
+  return (
+    <div>
+      <span className={`k-texto ${nova ? "k-texto--forte" : "k-texto-fraco"}`}>
+        {nova && <span className="lc-ponto" aria-hidden="true" />}{m.rotulo} <span className="k-texto-fraco k-num">{fmtDiaNoAno(m.data) ?? m.data}</span>
+        {nova && <span className="k-so-leitor"> (não vista)</span>}
+      </span>
+      {m.texto && <Sub><span className="lc-mudou">{m.texto}</span></Sub>}
+    </div>
   );
 }
 

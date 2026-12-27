@@ -7,7 +7,7 @@ import {
   type LinhaLicitacao, type ParConferido, type ParParaConferir, type RespostaDeConferencia, type RespostaFontes, type RespostaTriagem,
 } from "./licitacoesDados";
 import {
-  BotaoDecisao, CelulaDaLicitacao, Estrela, desfazerPor, Forte, JanelaDaAnalise, Local, MenuDescartar, NomeDaLicitacao, Prazo, Recado, Sessao,
+  BotaoDecisao, CelulaDaLicitacao, Estrela, desfazerPor, Forte, JanelaDaAnalise, Local, MenuDescartar, MudancaDaLinha, NomeDaLicitacao, Prazo, Recado, Sessao,
   SelosDoDossie, Traco, Valor, dataHora,
 } from "./LicitacoesPecas";
 import { CabecaCartao, Carregando, Falha, Selo, Vazio } from "./pecasKit";
@@ -20,8 +20,6 @@ import { fmtDiaNoAno } from "./tempo";
 // /fontes: a ordem, os dias uteis, a situacao de cada prazo. Decidiu, a pagina le de novo e a linha sai pelo que o
 // servidor diz; a faixa do alto diz o que se fez, com o Desfazer.
 
-const pontoNovo = <span className="lc-ponto" aria-hidden="true" />;
-
 /** A mudanca da favorita: as que ninguem viu, em negrito com o ponto azul; sem nenhuma, a mais recente em cinza. */
 function Mudancas({ l, cortado }: { l: LinhaLicitacao; cortado: boolean }) {
   const f = l.favorita;
@@ -30,13 +28,12 @@ function Mudancas({ l, cortado }: { l: LinhaLicitacao; cortado: boolean }) {
   if (novas.length > 0) {
     return (
       <div className="k-pilha k-pilha--1">
-        {novas.map(m => <span key={m.chave} className="k-texto k-texto--forte">{pontoNovo}{m.rotulo} <span className="k-texto-fraco k-num">{fmtDiaNoAno(m.data) ?? m.data}</span>
-          <span className="k-so-leitor"> (não vista)</span></span>)}
+        {novas.map(m => <MudancaDaLinha key={m.chave} m={m} nova />)}
       </div>
     );
   }
   const m = f.mudancas[0];
-  return m ? <p className="k-texto k-texto-fraco">{m.rotulo} <span className="k-num">{fmtDiaNoAno(m.data) ?? m.data}</span></p> : <Traco />;
+  return m ? <MudancaDaLinha m={m} nova={false} /> : <Traco />;
 }
 
 /** Os selos da linha: as regras do radar que a pegaram (decisao 3 do dono) e a possivel duplicidade, que leva ao bloco. */
@@ -218,7 +215,7 @@ export default function LicitacoesTriagem({ pagina }: { pagina: DaPagina }) {
                       return (
                         <tr key={l.chave} className="k-tabela__linha" data-linha={`atencao-${l.chave}`}>
                           <th scope="row" className="k-tabela__principal"><CelulaDaLicitacao l={l} selos={selosDe(l, regras, emPar)} /></th>
-                          <td data-rotulo="Etapa"><div><Selo pequeno>{fav.etapa_rotulo}</Selo>{fav.etapa_do_dossie && <span className="k-tabela__sub">do dossiê</span>}<SelosDoDossie selos={fav.selos} /></div></td>
+                          <td data-rotulo="Etapa"><div><Selo pequeno>{fav.etapa_rotulo}</Selo>{fav.etapa_do_dossie && <span className="k-tabela__sub">do dossiê</span>}<SelosDoDossie selos={fav.selos} suspensa={l.suspensa} /></div></td>
                           <td data-rotulo="Próximo prazo">{p ? <Prazo p={p} link={l.link} /> : <Traco />}</td>
                           <td data-rotulo="Mudança"><Mudancas l={l} cortado={cortado} /></td>
                           {comDecisao && (
