@@ -85,9 +85,9 @@ export function carregarComRecarga<T>(carregar: Pedaco<T>, recarregar: () => voi
   // #1044: o pedaco da tela conta para o tempo de abertura dela (velocidade.ts)
   const inicio = performance.now();
   return contarPedido(baixarPedaco(carregar)).then(modulo => {
-    // so' o arquivo que saiu do que o navegador guardou pode ser de antes; a conferencia ocupa uma das seis ligacoes, bem quando a tela
-    // le. Se a pessoa ja' comecou a usar a tela, a recarga fica para uma proxima
-    if (!vieramDoServidor(inicio)) void versao().then(v => { if (v === "outra" && !telaEmUso() && !haRascunho()) recarregar(); });
+    // so' o arquivo que saiu do que o navegador guardou pode ser de antes; a conferencia ocupa uma das seis ligacoes, e por isso espera as
+    // leituras da tela. Se a pessoa ja' comecou a usar a tela, a recarga fica para uma proxima
+    if (!vieramDoServidor(inicio)) depoisDaTela(() => { void versao().then(v => { if (v === "outra" && !telaEmUso() && !haRascunho()) recarregar(); }); });
     return modulo;
   }, async erro => {
     // recarregar sem servidor trocaria a dashboard inteira pela pagina de erro do navegador
