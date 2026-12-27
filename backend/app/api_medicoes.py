@@ -111,6 +111,8 @@ def _erro_do_cliente(conn: sqlite3.Connection, e: ValueError) -> HTTPException:
     requisicao. Mesmo padrao de api_usuarios.py.
     """
     conn.rollback()
+    if isinstance(e, medicao_planilhas.RevisaoMaisNova):
+        return HTTPException(409, detail=e.detalhe())
     return HTTPException(409 if isinstance(e, medicoes.Mudou) else 422, str(e))
 
 
@@ -746,6 +748,7 @@ def revisar_planilha(medicao_id: ID,
                      periodo_fim: datetime.date = Form(...),
                      valor: str = Form(..., max_length=40),
                      oficio: UploadFile | None = File(None), planilha: UploadFile = File(...),
+                     versao_vista: int | None = Form(None, ge=1),
                      usuario: dict = Depends(exigir("editar_cadastros")),
                      conn: sqlite3.Connection = Depends(conexao)):
     """Revisao da planilha/carta (Rev01, Rev02...): versao nova, com motivo obrigatorio.
@@ -757,7 +760,7 @@ def revisar_planilha(medicao_id: ID,
         oficio = None
     try:
         dados = {"motivo": motivo, "periodo_inicio": periodo_inicio.isoformat(),
-                 "periodo_fim": periodo_fim.isoformat(), "valor_centavos": _centavos(valor)}
+                 "periodo_fim": periodo_fim.isoformat(), "valor_centavos": _centavos(valor), "versao_vista": versao_vista}
         m = medicao_planilhas.conferir_revisao(conn, medicao_id, dados)   # recusa antes de gravar os anexos
         montada = planilha_envio._tem_carta_montada(conn, dict(m))
         if montada and oficio is not None:

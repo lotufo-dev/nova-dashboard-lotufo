@@ -18,7 +18,7 @@ import { Aviso, Contador, Falha, Janela, Selo, Trava } from "./pecasKit";
 import { mesmoArquivo, mesmoTexto, usePedidoConferido } from "./pedidoConferido";
 import { diaMes } from "./Passos";
 import { LENDO_AINDA, useValorDaRevisao } from "./leituraPlanilha";
-import { centavosDoTexto, type DetalhePlanilha, registrarRevisao, rotuloVersao, type Versao } from "./PlanilhaCarta";
+import { centavosDoTexto, type DetalhePlanilha, registrarRevisao, versaoMaisNova, rotuloVersao, type Versao } from "./PlanilhaCarta";
 import {
   CLASSIFICACOES, doFaturamento, EVENTO_RESPOSTAS_LIDAS, ORIGEM_DA_RESPOSTA, ROTULO_CLASSIFICACAO, type Classificacao, type PlanilhaDaResposta,
   type RespostaOrgao,
@@ -390,7 +390,12 @@ function CaixaRevisao({ medicaoId, contratoId, numero, tipo, principal, vigente,
   aoRegistrada: (aberto: boolean) => void; aoRecusar?: (e: unknown) => void;
 }) {
   const p = useId();
-  const { agir, erro, ocupado } = useAgirLocal(undefined, aoRecusar);
+  // a mais nova que a pessoa sabe que existe: a que entrou com a caixa aberta so' conta depois de ela ler o aviso
+  const [vista, setVista] = useState(vigente.versao);
+  const { agir, erro, ocupado } = useAgirLocal(undefined, e => {
+    const nova = versaoMaisNova(e);
+    if (nova) setVista(nova); else aoRecusar?.(e);       // a pagina relida sairia da Analise, com o que se digitou
+  });
   const envio = useEnvioDeArquivo({ antes: "Registrando…" });
   const [motivo, setMotivo] = useState("");
   const [inicio, setInicio] = useState(vigente.periodo_inicio);
@@ -411,11 +416,8 @@ function CaixaRevisao({ medicaoId, contratoId, numero, tipo, principal, vigente,
     if (erros.motivo) { document.getElementById(`${p}-motivo`)?.focus(); return; }
     if (erros.valor) { document.getElementById(`${p}-valor`)?.focus(); return; }
     if (coladoRecusado(`${p}-valor`) || erros.oficio || !planilha) return;
-    await agir(fim => registrarRevisao(envio, medicaoId, vigente, { motivo, inicio, fim: fimDoPeriodo, valor, oficio: cartaMontada ? null : oficio, planilha }, fim), r => {
-      // o nº e' o que o servidor deu: outra pessoa pode ter registrado uma revisao com esta pagina aberta
-      const nova = (r as { versao: number }).versao;
-      return `${rotuloVersao(nova)} registrada${nova > vigente.versao + 1 ? `, no lugar da ${rotuloVersao(nova - 1)}, que entrou enquanto esta página estava aberta` : ""}.`;
-    }, { depois: aoRegistrada });
+    await agir(fim => registrarRevisao(envio, medicaoId, vista, { motivo, inicio, fim: fimDoPeriodo, valor, oficio: cartaMontada ? null : oficio, planilha }, fim),
+      r => `${rotuloVersao((r as { versao: number }).versao)} registrada.`, { depois: aoRegistrada });
   }
   const anexo = (rotulo: string, k: "oficio" | "planilha", arquivo: File | null, set: (f: File | null) => void, texto: string, aceitar: string) => (
     <CampoRotulo rotulo={rotulo} obrigatorio erro={mostra(k)}>
@@ -426,10 +428,10 @@ function CaixaRevisao({ medicaoId, contratoId, numero, tipo, principal, vigente,
   );
   return (
     <CaixaForm titulo="Solicitação de revisão" id="form-revisao" aoEnviar={() => void registrar()}
-      sub={`Salva a revisão, a medição volta à Planilha e carta para o registro do envio da ${rotuloVersao(vigente.versao + 1).toLowerCase()}`}
+      sub={`Salva a revisão, a medição volta à Planilha e carta para o registro do envio da ${rotuloVersao(vista + 1).toLowerCase()}`}
       pe={<>
         <Botao onClick={aoVoltar} disabled={ocupado}>Voltar ao boletim</Botao>
-        <Botao tom="cheio" type="submit" ocupado={ocupado} gerundio={envio.texto}>Registrar revisão</Botao>
+        <Botao tom="cheio" type="submit" ocupado={ocupado} gerundio={envio.texto}>{vista > vigente.versao ? `Registrar como ${rotuloVersao(vista + 1)}` : "Registrar revisão"}</Botao>
       </>}>
       <Trava fechada={ocupado}>
         <Grade n={2}>

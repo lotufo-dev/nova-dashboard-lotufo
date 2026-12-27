@@ -824,10 +824,12 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(aoRecusar).toHaveBeenCalledTimes(1);
   });
 
-  it("a revisão que entrou no meio: a confirmação diz o nº que o servidor deu e a que perdeu a vez", async () => {
+  it("a revisão que entrou no meio: o servidor diz de quem é, o digitado fica, e só o segundo clique registra no lugar dela", async () => {
     servidor(() => detalhe());
-    apiForm.mockResolvedValue({ versao: 3 });
-    passo();
+    const AVISO = "A versão 2 foi registrada por Administração em 05/11/2026, às 10:12, com R$ 30.000,01, depois de esta página abrir. Confira antes: a sua entra no lugar dela";
+    apiForm.mockRejectedValueOnce(new ApiErro(409, AVISO, { codigo: "REVISAO_MAIS_NOVA", mensagem: AVISO, versao: 2 })).mockResolvedValue({ versao: 3 });
+    const aoRecusar = vi.fn();
+    passo({ aoRecusar });
     fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
     const form = screen.getByRole("region", { name: "Registrar revisão Versão 2" });
     fireEvent.change(within(form).getByLabelText(/^Motivo/), { target: { value: "ajuste pedido pelo órgão" } });
@@ -836,8 +838,12 @@ describe("Passo Planilha e carta: a vez", () => {
         { target: { files: [new File(["x"], nome)] } });
     }
     fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
-    const aviso = (await screen.findByText("Revisão registrada: Versão 3 da 4ª medição.")).closest(".k-toast")!;
-    expect(aviso.textContent).toContain("Ela ficou no lugar da Versão 2, que entrou enquanto esta página estava aberta.");
+    expect(await screen.findByText(AVISO)).toBeTruthy();
+    expect((screen.getByLabelText(/^Motivo/) as HTMLTextAreaElement).value).toBe("ajuste pedido pelo órgão");
+    expect(aoRecusar).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Registrar como Versão 3" }));
+    expect(await screen.findByText("Revisão registrada: Versão 3 da 4ª medição.")).toBeTruthy();
+    expect(apiForm.mock.calls.map(c => (c[1] as FormData).get("versao_vista"))).toEqual(["1", "2"]);
   });
 
   it("Registrar revisão diz quanto dos arquivos já subiu e que o servidor confere; a recusa deixa tudo preenchido", async () => {

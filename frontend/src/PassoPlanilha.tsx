@@ -27,7 +27,7 @@ import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
 import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
 import { mesmoArquivo, mesmoOficio, usePedidoConferido } from "./pedidoConferido";
 import {
-  centavosDoTexto, dataDoEnvio, fatoDaVersao, registrarRevisao, revisaoPendente, rotuloVersao, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha,
+  centavosDoTexto, dataDoEnvio, fatoDaVersao, registrarRevisao, revisaoPendente, rotuloVersao, versaoMaisNova, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha,
   type Versao,
 } from "./PlanilhaCarta";
 import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
@@ -377,13 +377,11 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         <>
           <Pares itens={[["Versão vigente", rotuloVersao(vigente.versao)], ["Período", periodo(vigente)], ["Solicitado", brl(vigente.valor_pedido_centavos)]]} />
           <FormRevisao d={d} vigente={vigente} aoFechar={() => setPainel(null)} aoRecusar={recusado}
-            aoRegistrar={(versao, aberto, noLugarDe) => {
+            aoRegistrar={(versao, aberto) => {
               if (aberto) setPainel(null);
               setRecusa("");
               mostrar({ titulo: `Revisão registrada: ${versao} da ${d.numero}ª medição.`,
-                texto: `Falta ${s.carta_montada ? "montar a carta e " : ""}registrar o envio da ${versao} ao órgão.`
-                  + (noLugarDe ? ` Ela ficou no lugar da ${noLugarDe}, que entrou enquanto esta página estava aberta.` : ""),
-                ...(noLugarDe ? { tom: "info", permanente: true } : {}) });
+                texto: `Falta ${s.carta_montada ? "montar a carta e " : ""}registrar o envio da ${versao} ao órgão.` });
               void depois();
             }} />
         </>
@@ -588,8 +586,7 @@ function useAvisosDoPeriodo(d: DetalhePlanilha, inicio: string): string[] {
  *  e' montada no bloco "Cartas", como a da abertura. */
 function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
   d: DetalhePlanilha; vigente: Versao; aoFechar: () => void; aoRecusar: (e: unknown) => void;
-  /** `noLugarDe`: a revisao de outra pessoa que entrou com esta pagina aberta e perdeu a vez para esta */
-  aoRegistrar: (versao: string, aberto: boolean, noLugarDe?: string) => void;
+  aoRegistrar: (versao: string, aberto: boolean) => void;
 }) {
   const id = useId();
   const [motivo, setMotivo] = useState("");
@@ -602,7 +599,9 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
   const [tentou, setTentou] = useState(false);
   const envio = useEnvioDeArquivo({ antes: "Registrando…" });
   const avisos = useAvisosDoPeriodo(d, inicio);
-  const proxima = rotuloVersao(vigente.versao + 1);
+  // a mais nova que a pessoa sabe que existe: a que entrou com o formulario aberto so' conta depois de ela ler o aviso
+  const [vista, setVista] = useState(vigente.versao);
+  const proxima = rotuloVersao(vista + 1);
   const montada = !!d.envio_planilha.carta_montada;
   const falta = {
     motivo: tamanho(motivo) < MIN_MOTIVO ? `Escreva o motivo da revisão, com ${MIN_MOTIVO} caracteres ou mais.` : undefined,
@@ -622,9 +621,12 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
       return;
     }
     if (coladoRecusado(`${id}-valor`)) return;
-    registrarRevisao(envio, d.id, vigente, { motivo, inicio, fim, valor, oficio: montada ? null : oficio, planilha }, {
-      feito: ({ versao: nova }, aberto) => aoRegistrar(rotuloVersao(nova), aberto, nova > vigente.versao + 1 ? rotuloVersao(nova - 1) : undefined),
-    }).catch(aoRecusar);       // o motivo esta' em envio.erro
+    registrarRevisao(envio, d.id, vista, { motivo, inicio, fim, valor, oficio: montada ? null : oficio, planilha }, {
+      feito: ({ versao: nova }, aberto) => aoRegistrar(rotuloVersao(nova), aberto),
+    }).catch((e: unknown) => {       // o motivo esta' em envio.erro
+      const nova = versaoMaisNova(e);
+      if (nova) setVista(nova); else aoRecusar(e);
+    });
   }
 
   const arquivo = (f: File | null, tirar: () => void, soltar: ReactNode) => f
@@ -639,7 +641,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
       pe={(
         <>
           <Botao disabled={envio.enviando} onClick={aoFechar}>Cancelar</Botao>
-          <Botao tom="cheio" type="submit" ocupado={envio.enviando} gerundio={envio.texto}>Registrar revisão</Botao>
+          <Botao tom="cheio" type="submit" ocupado={envio.enviando} gerundio={envio.texto}>{vista > vigente.versao ? `Registrar como ${proxima}` : "Registrar revisão"}</Botao>
         </>
       )}>
       <Grade n={2}>

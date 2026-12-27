@@ -146,6 +146,28 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     apiForm.mockClear();
   });
 
+  it("a revisão com outra versão no meio: diz de quem é, sem levar a página embora, e o segundo clique registra no lugar dela", async () => {
+    const AVISO = "A versão 2 chegou na resposta do órgão em 05/11/2026, às 10:12, com R$ 30.000,01, depois de esta página abrir. Confira antes: a sua entra no lugar dela";
+    apiForm.mockImplementation(async (_url: string, fd: FormData) => {
+      if (!fd.has("versao_vista")) return {};
+      if (fd.get("versao_vista") === "1") throw new ApiErro(409, AVISO, { codigo: "REVISAO_MAIS_NOVA", mensagem: AVISO, versao: 2 });
+      return { versao: 3 };
+    });
+    const montada = { ...PLANILHA, envio_planilha: { ...PLANILHA.envio_planilha, carta_montada: true } } as DetalhePlanilha, aoRecusar = vi.fn(), aoRevisar = vi.fn();
+    render(<ProvedorMensagens><PassoAnalise m={ENVIADA} planilha={montada} podeEditar aoMudar={vi.fn()} aoRecusar={aoRecusar} aoRevisar={aoRevisar} /></ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Registrar solicitação de revisão" }));
+    const revisao = screen.getByRole("region", { name: "Solicitação de revisão" });
+    fireEvent.change(within(revisao).getByLabelText(/^Motivo/), { target: { value: "O fiscal pediu" } });
+    fireEvent.change(revisao.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF"], "v2.pdf")] } });
+    fireEvent.change(within(revisao).getByLabelText(/Valor solicitado/), { target: { value: "50.000,01" } });
+    fireEvent.click(within(revisao).getByRole("button", { name: "Registrar revisão" }));
+    expect(await within(revisao).findByText(AVISO)).toBeTruthy();
+    expect(aoRecusar).not.toHaveBeenCalled();
+    fireEvent.click(within(revisao).getByRole("button", { name: "Registrar como Versão 3" }));
+    expect(await screen.findByText("Versão 3 registrada.")).toBeTruthy();
+    expect(aoRevisar).toHaveBeenCalledTimes(1);
+  });
+
   it("a planilha da revisão é lida na hora: o valor antigo sai enquanto lê, o lido entra e o registro diz para esperar", async () => {
     let chegar!: (r: unknown) => void;
     apiForm.mockImplementationOnce(() => new Promise(ok => { chegar = ok; }));

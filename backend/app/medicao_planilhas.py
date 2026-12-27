@@ -384,6 +384,22 @@ def _justificativa_do_reajuste(conn, usuario_id: int, rid: int, dados: dict, cal
         "justificativa": (dados.get("reajuste_justificativa") or "").strip()})
 
 
+class RevisaoMaisNova(ValueError):
+    """Outra versao entrou depois da que a pessoa tinha na tela. Avisa e espera ela confirmar (`versao_vista` passa a ser a
+    nova): a versao dela tomaria o lugar da outra sem ninguem saber."""
+    def __init__(self, conn, r):
+        quem = "chegou na resposta do órgão" if r["id"] in {x[0] for x in conn.execute(
+            "SELECT planilha_id FROM medicao_resposta_planilhas WHERE medicao_id=?", (r["medicao_id"],))} else \
+            f"foi registrada{' por ' + r['usuario'] if r['usuario'] else ''}"
+        super().__init__(f"A versão {r['versao']} {quem} em {tempo.para_local(datetime.datetime.fromisoformat(r['criado_em'])):%d/%m/%Y, às %H:%M}, "
+                         f"com {dinheiro.format_brl(r['valor_pedido_centavos'])}, depois de esta página abrir. Confira antes: "
+                         "a sua entra no lugar dela")
+        self.versao = r["versao"]
+
+    def detalhe(self) -> dict:
+        return {"codigo": "REVISAO_MAIS_NOVA", "mensagem": str(self), "versao": self.versao}
+
+
 def conferir_revisao(conn, medicao_id: int, dados: dict):
     """Recusas da revisao (ValueError), sem gravar nada; mesmo uso de `conferir_registro`. Devolve a medicao."""
     if not (dados.get("motivo") or "").strip():
@@ -395,6 +411,10 @@ def conferir_revisao(conn, medicao_id: int, dados: dict):
                          "a planilha/carta só se revisa antes do boletim do órgão")
     if conn.execute("SELECT 1 FROM medicao_planilhas WHERE medicao_id=?", (medicao_id,)).fetchone() is None:
         raise ValueError("Esta medição não tem planilha/carta registrada para revisar")
+    if (vista := dados.get("versao_vista")) is not None and (nova := conn.execute(
+            "SELECT p.*, u.nome AS usuario FROM medicao_planilhas p LEFT JOIN usuarios u ON u.id=p.usuario_id "
+            "WHERE p.medicao_id=? AND p.versao>? ORDER BY p.versao DESC LIMIT 1", (medicao_id, vista)).fetchone()) is not None:
+        raise RevisaoMaisNova(conn, nova)
     return m
 
 

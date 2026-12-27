@@ -706,6 +706,37 @@ def test_revisao_sem_motivo_recusada_com_motivo_vira_versao_2(client_admin):
     assert d["valor_protocolado_centavos"] == 11_000_01
 
 
+def test_revisao_de_pagina_antiga_avisa_da_versao_mais_nova_e_so_grava_confirmada(client_admin):
+    """A pessoa revisa com a pagina aberta de antes: o servidor diz de quem e' a versao que entrou no meio e nao a cobre
+    calado; confirmada (a versao vista passa a ser a nova), entra no lugar dela."""
+    import threading
+    cid = _contrato(client_admin)
+    mid = _nova_planilha(client_admin, cid).json()["medicao_id"]
+
+    def revisar(texto, valor, vista):
+        return client_admin.post(f"/api/medicoes/{mid}/planilhas", files=_arquivos_planilha(texto), data={
+            "periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": valor, "motivo": f"revisao {texto}",
+            **({} if vista is None else {"versao_vista": vista})})
+    assert revisar("da administracao", "30.000,01", 1).json()["versao"] == 2
+    r = revisar("da engenharia", "50.000,01", 1)
+    assert r.status_code == 409, r.text
+    d = r.json()["detail"]
+    assert (d["codigo"], d["versao"]) == ("REVISAO_MAIS_NOVA", 2)
+    assert re.match(r"A versão 2 foi registrada por .+ em \d\d/\d\d/\d{4}, às \d\d:\d\d, com R\$ 30\.000,01, depois", d["mensagem"])
+    assert len(client_admin.get(f"/api/medicoes/{mid}").json()["planilhas"]) == 2
+    assert revisar("da engenharia", "50.000,01", 2).json()["versao"] == 3
+    # duas pessoas ao mesmo tempo, com a mesma versao na tela: uma grava, a outra fica sabendo
+    largada, respostas = threading.Barrier(2), []
+
+    def junto(texto, valor):
+        largada.wait(timeout=30)
+        respostas.append(revisar(texto, valor, 3).status_code)
+    ts = [threading.Thread(target=junto, args=a) for a in (("uma", "61.000,00"), ("outra", "62.000,00"))]
+    [t.start() for t in ts]
+    [t.join(timeout=60) for t in ts]
+    assert sorted(respostas) == [201, 409]
+
+
 def test_periodo_sobreposto_ou_pulando_devolve_aviso_e_grava(client_admin):
     cid = _contrato(client_admin)
     assert _nova_planilha(client_admin, cid, 1, "2026-07", "2026-06-26", "2026-07-25").json()["avisos"] == []
