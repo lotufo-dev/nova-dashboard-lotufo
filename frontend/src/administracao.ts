@@ -229,15 +229,18 @@ export function campoDoErroDeUsuario(msg: string): "nome" | "email" | "senha" | 
 
 export type Evento = { id: number; acao: string; entidade: string | null; entidade_id?: string | null; criado_em: string;
                        usuario_id: number | null; usuario_nome?: string | null;
-                       /** O registro do evento (JSON), como a auditoria o gravou. */
-                       depois?: string | null;
-                       /** A obra da medicao ou do protocolo (a API resolve); nulo quando o objeto sumiu. */
+                       /** O registro do evento (JSON), como a auditoria o gravou: o que valia e o que passou a valer. */
+                       antes?: string | null; depois?: string | null;
+                       /** O nome do objeto, como as outras telas o escrevem ("Nota 153 · 082/2025 · Rodovia"); nulo quando ele
+                        *  sumiu ou nao tem nome. O `entidade_id` e' o id do banco: nao se mostra. */
+                       objeto?: string | null;
+                       /** A obra do objeto (a API resolve); nulo quando ele sumiu. */
                        contrato_id?: number | null };
 export type PaginaAuditoria = { cadeia_integra: boolean | null; ha_mais: boolean; total: number; acoes: string[];
                                 pessoas: { id: number; nome: string }[]; tem_sistema: boolean; eventos: Evento[] };
 
-// A acao e o objeto do evento em portugues; o mapa cobre toda acao que backend/app grava (grep de
-// auditoria.registrar) e as que scripts gravaram no banco; a desconhecida cai no codigo legivel.
+// A acao e o objeto do evento em portugues; o mapa cobre toda acao que backend/app grava (quem confere e'
+// backend/tests/test_rotulos_da_auditoria.py) e as que scripts gravaram no banco; a desconhecida cai no codigo legivel.
 const ROTULO_ACAO: Record<string, string> = {
   "auth.login": "Entrada", "usuario.login": "Entrada",
   "auth.login_falha": "Entrada recusada", "auth.logout": "Saída",
@@ -266,6 +269,19 @@ const ROTULO_ACAO: Record<string, string> = {
   "medicao.diferenca_aceita": "Diferença aceita na medição", "medicao.correcao_cadastro": "Medição corrigida pelo cadastro",
   "medicao.carga_historico": "Histórico da medição carregado", "medicao.reajuste_da_planilha": "Reajuste da planilha",
   "medicao.reajuste_congelado": "Pedido do reajuste congelado no envio da planilha e carta",
+  "medicao.reajuste_descongelado": "Pedido do reajuste descongelado", "medicao.reajuste_justificado": "Reajuste diferente do calculado justificado",
+  "medicao.reajuste_atrasado": "Reajuste registrado depois da medição", "medicao.baixa": "Baixa da medição dada à mão",
+  "medicao.documentos_abertura": "Documentos da abertura da medição", "medicao.grupos": "Itens da planilha lidos",
+  "medicao.planilha_arquivo": "Arquivo da planilha alterado", "medicao.planilha_complemento": "Complemento da planilha enviado",
+  "medicao.planilha_envio_desfeito": "Envio da planilha e carta desfeito", "medicao.numero_siga_desfeito": "Número do SIGA da medição desfeito",
+  "medicao.anexo_fora": "Planilha ou carta anexada depois do passo",
+  "medicao.carta_montada": "Carta da medição montada", "medicao.carta_assinada": "Carta assinada da medição anexada",
+  "medicao.carta_pronta": "Carta pronta da medição anexada",
+  "medicao.espelho_fora": "Espelho feito por fora registrado", "medicao.espelho_fora_arquivo": "PDF do espelho feito por fora anexado",
+  "medicao.resposta_classificada": "Resposta do órgão classificada",
+  "medicao.pedido_respondido_fora": "Pedido do órgão respondido por fora", "medicao.pedido_reaberto": "Pedido do órgão reaberto",
+  "medicao.resposta_pedido_anexo": "Anexo da resposta ao pedido do órgão", "medicao.resposta_pedido_anexo_tirado": "Anexo da resposta ao pedido do órgão retirado",
+  "medicao.resposta_pedido_envio": "Resposta ao pedido do órgão enviada",
   "espelho.gerar": "Espelho gerado", "espelho.enviar": "Espelho enviado ao faturamento",
   "espelho.envio_externo": "Envio externo do espelho registrado",
   "protocolo.criar": "Protocolo criado", "protocolo.peca": "Peça do protocolo anexada",
@@ -321,13 +337,21 @@ const ROTULO_ACAO: Record<string, string> = {
   "licitacoes.descarte": "Licitação descartada", "licitacoes.descarte.desfazer": "Descarte de licitação desfeito",
   "licitacoes.etapa": "Etapa da licitação alterada", "licitacoes.conferencia": "Licitação conferida",
   "licitacoes.conferencia.desfazer": "Conferência de licitação desfeita", "licitacoes.corte": "Corte das licitações alterado",
-  "licitacoes.mudancas_vistas": "Mudanças da licitação vistas",
+  "licitacoes.mudancas_vistas": "Mudanças da licitação vistas", "licitacoes.analise.desfazer": "Análise da licitação desfeita",
+  "carta_externa.registro": "Carta enviada por fora registrada", "carta_externa.remocao": "Registro da carta enviada por fora removido",
+  "espelho.envio_externo_desfeito": "Registro do envio externo do espelho desfeito",
+  "notas.envio_sem_a_outra_metade": "Envio da nota sem a outra metade do par liberado",
+  "regularidade.correcao_manual": "Regularidade corrigida à mão",
+  "siga.vinculo_medicao_desfeito_com_envio": "Vínculo do SIGA com a medição desfeito com o envio",
 };
 const ROTULO_ENTIDADE: Record<string, string> = {
   medicao: "Medição", boletim: "Boletim da medição", contrato: "Obra", usuario: "Usuário", entidade: "Entidade", orgao: "Órgão", instrumento: "Instrumento",
   aditivo: "Aditivo", cadastro: "Cadastro", cadastro_geral: "Cadastro geral", certidao: "Certidão", certidao_tipo: "Tipo de certidão",
   regularidade: "Regularidade", protocolo: "Protocolo", pleito: "Pleito", envio: "E-mail", nota: "Nota", nf: "Nota",
   fila_antiga: "Fila antiga", copia_dono: "Cópia de segurança por e-mail",
+  nota_fiscal: "Nota fiscal", baixa: "Título", espelho: "Espelho", carta_externa: "Carta enviada por fora", frc_consorcio: "FRC do consórcio",
+  siga_processo: "Processo do SIGA", licitacao: "Licitação", licitacao_par: "Par de licitações", licitacoes: "Licitações",
+  rm_sincronizacao: "Sincronização com o RM", alerta_seguranca_envio: "E-mail de alerta de segurança", integridade: "Arquivos do sistema", sentinela: "Sentinela",
 };
 
 /** A acao de um evento em portugues; sem rotulo, o codigo legivel ("algo.novo_aqui" vira "Algo novo aqui"). */
@@ -337,24 +361,48 @@ export function rotuloAcao(acao: string): string {
   return texto.charAt(0).toUpperCase() + texto.slice(1);
 }
 
-/** O objeto de um evento em portugues ("medicao 700" vira "Medição 700"); sem entidade, "—". */
-export function rotuloObjeto(entidade: string | null, id?: string | null): string {
+/** O objeto de um evento: o nome que o servidor manda; sem ele, so' o tipo ("Nota fiscal"), sem o id do banco, que se le
+ *  como numero de nota ou de medicao. A chave escrita do cadastro ("sessao_analise") fica. Sem entidade, "—". */
+export function rotuloObjeto({ entidade, entidade_id: id, objeto }: Pick<Evento, "entidade" | "entidade_id" | "objeto">): string {
+  if (objeto) return objeto;
   if (!entidade) return "—";
   const nome = ROTULO_ENTIDADE[entidade] ?? entidade.charAt(0).toUpperCase() + entidade.slice(1).replace(/_/g, " ");
-  return id ? `${nome} ${id}` : nome;
+  return id && !/^\d+$/.test(id) ? `${nome}: ${id.replace(/_/g, " ")}` : nome;
+}
+
+/** O registro que a auditoria gravou (`antes` ou `depois`); vazio quando nao ha' ou nao se le. */
+function registro(texto: string | null | undefined): Record<string, unknown> {
+  try {
+    const d: unknown = JSON.parse(texto ?? "");
+    return d && typeof d === "object" ? d as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+/** O que mudou na conta de uma pessoa, em palavras: criada, com outro perfil, desativada ou reativada. O codigo gravado e' um
+ *  so' (`usuario.atualizar`), e dar acesso total saia igual a desativar. Null nos outros eventos e quando nada mudou. */
+export function mudancaDoUsuario(ev: Pick<Evento, "acao" | "antes" | "depois">): { acao: string; detalhe: string | null } | null {
+  const antes = registro(ev.antes), depois = registro(ev.depois);
+  const perfil = (v: unknown) => PERFIS.find(p => p.id === v)?.rotulo ?? String(v);
+  if (ev.acao === "usuario.criar" && depois.perfil) return { acao: rotuloAcao(ev.acao), detalhe: `como ${perfil(depois.perfil)}` };
+  if (ev.acao !== "usuario.atualizar") return null;
+  const detalhe = depois.perfil && depois.perfil !== antes.perfil ? `de ${perfil(antes.perfil)} para ${perfil(depois.perfil)}` : null;
+  if (typeof depois.ativo === "boolean" && depois.ativo !== Boolean(antes.ativo)) return { acao: depois.ativo ? "Usuário reativado" : "Usuário desativado", detalhe };
+  return detalhe ? { acao: "Perfil alterado", detalhe } : null;
+}
+
+/** A acao do evento na coluna Ação: a do codigo ou, na conta de uma pessoa, o que mudou nela. */
+export function rotuloDoEvento(ev: Pick<Evento, "acao" | "antes" | "depois">): string {
+  return mudancaDoUsuario(ev)?.acao ?? rotuloAcao(ev.acao);
 }
 
 /** A nota desconsiderada (ou reconsiderada) pela correcao de cadastro so' aparece aqui, entao o objeto do evento traz a
  *  nota, o motivo e a fonte que a auditoria gravou ("NF 501. Motivo: … Fonte: …"). Null nos outros eventos. */
 export function objetoDaCorrecaoDeNota(ev: Pick<Evento, "acao" | "depois">): string | null {
   if (ev.acao !== "nota.desconsiderar" && ev.acao !== "nota.reconsiderar") return null;
-  let d: Record<string, unknown>;
-  try {
-    d = JSON.parse(ev.depois ?? "") as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-  if (!d || typeof d !== "object" || d.numero == null) return null;
+  const d = registro(ev.depois);
+  if (d.numero == null) return null;
   const texto = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().replace(/\.+$/, "") : null);
   const partes = [`NF ${String(d.numero)}`, texto(d.motivo) && `Motivo: ${texto(d.motivo)}`,
                   texto(d.substituida_por) && `Substituída por: ${texto(d.substituida_por)}`,
@@ -368,13 +416,8 @@ export function objetoDaCorrecaoDeNota(ev: Pick<Evento, "acao" | "depois">): str
 export function objetoDoAcesso(ev: Pick<Evento, "acao" | "depois">): string | null {
   const troca = ev.acao === "usuario.senha_recusada";
   if (!troca && ev.acao !== "auth.login" && ev.acao !== "auth.login_falha") return null;
-  let d: Record<string, unknown>;
-  try {
-    d = JSON.parse(ev.depois ?? "") as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-  if (!d || typeof d !== "object" || typeof d.origem !== "string" || !d.origem) return null;
+  const d = registro(ev.depois);
+  if (typeof d.origem !== "string" || !d.origem) return null;
   return [troca && typeof d.motivo === "string" ? d.motivo : null, `Origem ${d.origem}`, typeof d.navegador === "string" && d.navegador ? d.navegador : null].filter(Boolean).join(" · ");
 }
 
@@ -397,8 +440,8 @@ const AREAS: { area: string; prefixos: string[] }[] = [
   { area: "Entrada e usuários", prefixos: ["auth.", "usuario."] },
   { area: "Medição", prefixos: ["medicao.", "espelho.", "protocolo.", "frc."] },
   { area: "Notas e RM", prefixos: ["nf.", "nota.", "rm.", "conferencia."] },
-  { area: "Envios", prefixos: ["envio.", "notas.envio_externo", "correio.", "copia_dono."] },
-  { area: "Pleitos e reajuste", prefixos: ["pleito.", "reajuste."] },
+  { area: "Envios", prefixos: ["envio.", "notas.", "correio.", "copia_dono."] },
+  { area: "Pleitos e reajuste", prefixos: ["pleito.", "reajuste.", "prorrogacao."] },
   { area: "Obras", prefixos: ["contrato.", "aditivo.", "cronograma."] },
   { area: "Documentos", prefixos: ["certidao", "regularidade.", "entidade."] },
   { area: "Cadastro", prefixos: ["cadastro."] },
@@ -410,6 +453,8 @@ const EXCECOES_DE_AREA: Record<string, string> = {
   "medicao.planilha_devolvida": "Envios",
   "protocolo.siga": "SIGA", "medicao.numero_siga": "SIGA", "medicao.planilha_envio": "Envios", "medicao.assinados_envio": "Envios",
   "espelho.enviar": "Envios", "espelho.envio_externo": "Envios", "protocolo.enviar": "Envios", "pleito.enviar": "Envios", "pleito.envio_externo": "Envios",
+  "medicao.planilha_complemento": "Envios", "medicao.planilha_envio_desfeito": "Envios", "medicao.resposta_pedido_envio": "Envios",
+  "medicao.numero_siga_desfeito": "SIGA", "espelho.envio_externo_desfeito": "Envios", "carta_externa.registro": "Envios", "carta_externa.remocao": "Envios",
 };
 export const OUTRA_AREA = "Outros";
 
@@ -448,9 +493,9 @@ export function agruparSequencias(eventos: Evento[]): LinhaAuditoria[] {
     while (j < eventos.length && chave(eventos[j]) === chave(a)) j++;
     const bloco = eventos.slice(i, j);
     if (bloco.length >= MINIMO_DA_SEQUENCIA) {
-      const rotulos = [...new Set(bloco.map(e => rotuloAcao(e.acao).replace(/^Cadastro: /, "")))];
+      const rotulos = [...new Set(bloco.map(e => rotuloDoEvento(e).replace(/^Cadastro: /, "")))];
       const area = areaDaAcao(a.acao);
-      const titulo = rotulos.length === 1 ? rotuloAcao(a.acao) : area === "Cadastro" ? "Carga de cadastro" : area;
+      const titulo = rotulos.length === 1 ? rotuloDoEvento(a) : area === "Cadastro" ? "Carga de cadastro" : area;
       const resumo = rotulos.length === 1 ? "" : rotulos.slice(0, 4).join(", ").toLowerCase() + (rotulos.length > 4 ? "…" : "");
       out.push({ tipo: "sequencia", chave: `${a.id}`, area, titulo, resumo, eventos: bloco });
     } else {

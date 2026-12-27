@@ -1,7 +1,7 @@
 import { Fragment, useId, useState, type ReactNode } from "react";
 import { api, mensagemDeErro } from "./api";
 import {
-  acoesPorArea, agruparSequencias, diaHora, objetoDaCorrecaoDeNota, objetoDoAcesso, rotaDoObjeto, rotuloAcao, rotuloObjeto,
+  acoesPorArea, agruparSequencias, diaHora, mudancaDoUsuario, objetoDaCorrecaoDeNota, objetoDoAcesso, rotaDoObjeto, rotuloAcao, rotuloDoEvento, rotuloObjeto,
   type Evento, type PaginaAuditoria,
 } from "./administracao";
 import { CarregarMais, FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, useLeitura } from "./adminPecas";
@@ -23,9 +23,10 @@ function Objeto({ ev, ir }: { ev: Evento; ir: Ir }) {
   if (nota) return <>{nota}</>;
   const acesso = objetoDoAcesso(ev);
   if (acesso) return <>{acesso}</>;
-  const texto = rotuloObjeto(ev.entidade, ev.entidade_id);
+  const texto = rotuloObjeto(ev);
   const para = rotaDoObjeto(ev);
-  return para ? <Link className="k-link" para={para} ir={ir}>{texto}</Link> : <>{texto}</>;
+  const mudou = mudancaDoUsuario(ev)?.detalhe;
+  return <>{para ? <Link className="k-link" para={para} ir={ir}>{texto}</Link> : texto}{mudou && ` ${mudou}`}</>;
 }
 
 export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: Busca; ir: Ir; contatoTecnico: string }) {
@@ -98,7 +99,7 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
                 <tr key={ev.id} className="k-tabela__linha">
                   <td className="k-tabela__curta" data-rotulo="Data e hora">{diaHora(ev.criado_em)}</td>
                   <td data-rotulo="Quem">{quem(ev)}</td>
-                  <td data-rotulo="Ação">{rotuloAcao(ev.acao)}</td>
+                  <td data-rotulo="Ação">{rotuloDoEvento(ev)}</td>
                   <td data-rotulo="Objeto"><Objeto ev={ev} ir={ir} /></td>
                 </tr>
               );
@@ -118,7 +119,7 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
                   <tr key={ev.id} className="k-tabela__linha k-tabela__linha--sub">
                     <td className="k-tabela__curta" data-rotulo="Data e hora">{diaHora(ev.criado_em)}</td>
                     <td data-rotulo="Quem">{quem(ev)}</td>
-                    <td data-rotulo="Ação">{rotuloAcao(ev.acao)}</td>
+                    <td data-rotulo="Ação">{rotuloDoEvento(ev)}</td>
                     <td data-rotulo="Objeto"><Objeto ev={ev} ir={ir} /></td>
                   </tr>
                 ))}

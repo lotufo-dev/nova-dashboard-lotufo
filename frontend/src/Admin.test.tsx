@@ -654,6 +654,20 @@ describe("Administração > Auditoria", () => {
     expect(screen.queryByText(/banco ocupado/)).toBeNull();
   });
 
+  it("dar acesso total e desativar dizem de quem e o que mudou; a nota sai pelo número dela", async () => {
+    const conta = (id: number, antes: object, depois: object) => ({ ...evento(id, "usuario.atualizar", `2026-12-02 14:0${id}:00`),
+      entidade: "usuario", entidade_id: "4", objeto: "Maria Exemplo", antes: JSON.stringify(antes), depois: JSON.stringify(depois) });
+    servir({ "/api/admin/auditoria": pagina({ eventos: [
+      conta(3, { perfil: "admin", ativo: 1 }, { ativo: false }), conta(2, { perfil: "diretoria", ativo: 1 }, { perfil: "admin" }),
+      { ...evento(1, "nota.confirmacao", "2026-12-02 14:01:00", null), entidade: "nota_fiscal", entidade_id: "41", objeto: "Nota 153 · Rodovia Exemplo" }] }) });
+    abrir("auditoria");
+    await screen.findByText("Cadeia íntegra");
+    const [, desativou, deu, nota] = screen.getAllByRole("row").map(r => r.textContent);
+    expect(desativou).toMatch(/Usuário desativadoMaria Exemplo$/);
+    expect(deu).toMatch(/Perfil alteradoMaria Exemplo de Diretoria para Administrador$/);
+    expect(nota).toMatch(/Nota confirmada pelo RMNota 153 · Rodovia Exemplo$/);
+  });
+
   it("a cadeia quebrada avisa no alto, com o responsável técnico", async () => {
     servir({ "/api/admin/auditoria": pagina({ cadeia_integra: false, eventos: [evento(1, "auth.login", "2026-12-02 14:07:00")] }) });
     abrir("auditoria");
