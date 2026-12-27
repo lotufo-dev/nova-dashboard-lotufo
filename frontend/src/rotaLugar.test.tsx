@@ -1,7 +1,7 @@
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useRascunho } from "./rascunho";
-import { ir, useRota } from "./rota";
+import { ir, quandoFoiPedida, useRota } from "./rota";
 
 // O lugar de cada pagina do historico: o Voltar e o Avancar devolvem a rolagem quando a pagina tem altura para ela. O
 // jsdom nao rola nem mede: `y` e `alto` fazem as vezes da janela (768 px de altura).
@@ -36,6 +36,21 @@ beforeEach(() => {
   vi.spyOn(window, "scrollTo").mockImplementation(((o: ScrollToOptions) => { y = o.top ?? 0; }) as typeof window.scrollTo);
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); });
+
+describe("o instante em que a pessoa pediu a tela", () => {
+  it("o do clique e o do Voltar, cada um uma vez; o Voltar entre filtros da mesma tela não conta", async () => {
+    render(<Pagina />);
+    act(() => ir({ tela: "medicoes" }, { busca: { competencia: "2026-10" } }));
+    await andar("back");
+    expect(quandoFoiPedida()).toBeNull();
+    const antes = performance.now();
+    act(() => ir(MEDICAO));
+    expect(quandoFoiPedida()).toBeGreaterThanOrEqual(antes);
+    expect(quandoFoiPedida()).toBeNull();
+    await andar("back");
+    expect(quandoFoiPedida()).toBeGreaterThanOrEqual(antes);
+  });
+});
 
 describe("o lugar na página ao Voltar e ao Avançar", () => {
   it("espera a lista chegar e devolve a linha em que a pessoa estava; o Avançar devolve o da outra página", async () => {

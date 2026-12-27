@@ -1,8 +1,8 @@
 // #1044 (dica 30 do video 6): o tempo de abertura de cada tela medido no navegador de quem usa, gravado no log do proprio
 // servidor ao lado do tempo das rotas (#1008, backend/app/tempo_rotas.py). Sem servico de fora e sem biblioteca nova.
 //
-// A tela "abriu" quando os pedidos dela acabaram: a medida comeca na navegacao (na entrada pelo endereco, no inicio da
-// pagina, `performance.now() = 0`), conta os pedidos da API e o pedaco de JS da tela sob demanda (`pedidoComecou` /
+// A tela "abriu" quando os pedidos dela acabaram: a medida comeca no clique que levou a ela (na entrada pelo endereco, no inicio
+// da pagina, `performance.now() = 0`), conta os pedidos da API e o pedaco de JS da tela sob demanda (`pedidoComecou` /
 // `pedidoAcabou`, chamados por api.ts e sobDemanda.ts) e termina no primeiro quadro pintado depois do ultimo pedido,
 // quando nada novo comecou por SILENCIO_MS. Na entrada vai junto o maior conteudo pintado (LCP) do navegador. Os pedidos da
 // moldura nao sao da tela e ficam fora da conta (`semContar`): eles saem depois dela (`depoisDaTela`), e a leitura da caixa de
@@ -15,7 +15,7 @@
 // A medida nunca atrasa nem quebra a tela: sai depois de a tela abrir, por um pedido que ninguem espera, e a falha e'
 // ignorada. Aba escondida no meio (o navegador freia os relogios dela), outra navegacao ou mais de LIMITE_MS: descartada.
 
-import type { Rota } from "./rota";
+import { quandoFoiPedida, type Rota } from "./rota";
 
 export const SILENCIO_MS = 500;
 export const LIMITE_MS = 60_000;
@@ -110,7 +110,8 @@ const proximoQuadro = (f: () => void) => {
 export function medirAbertura(tela: string, tipo: TipoAbertura, enviar: (m: Medida) => void,
                               aoDesistir: () => void = () => {}): () => void {
   if (tipo === "entrada") observarLcp();
-  const inicio = tipo === "entrada" ? 0 : performance.now();
+  const doClique = quandoFoiPedida();
+  const inicio = tipo === "entrada" ? 0 : doClique ?? performance.now();
   let ultimoFim = performance.now();
   let pintado = ultimoFim;
   let fim = false;

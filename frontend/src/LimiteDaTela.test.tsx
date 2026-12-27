@@ -41,6 +41,19 @@ describe("a tela sob demanda que não chegou por falta de conexão", () => {
     expect(recarregar).toHaveBeenCalledTimes(1);
   });
 
+  it("a tentativa que ainda esperava o servidor não recarrega a página depois de a pessoa ir para outra tela", async () => {
+    let responder = (_v: "mesma" | null) => {};
+    versao.mockReturnValue(new Promise(ok => { responder = ok; }));
+    const { rerender } = render(limite("/financeiro", <Quebra erro={new TelaSemConexao()} />));
+    await passar(TENTA_DE_NOVO_MS);
+    expect(versao).toHaveBeenCalledTimes(1);
+    rerender(limite("/inicio", <p>Início</p>));
+    expect(screen.getByText("Início")).toBeTruthy();
+    responder("mesma");
+    await passar();
+    expect(recarregar).not.toHaveBeenCalled();
+  });
+
   it("outro erro segue para o limite de fora (ErrorBoundary)", () => {
     expect(() => render(limite("/x", <Quebra erro={new Error("defeito")} />))).toThrow("defeito");
   });

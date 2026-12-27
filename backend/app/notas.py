@@ -313,7 +313,13 @@ def _canceladas_no_pdf(conn, medicao_id: int) -> set[int]:
     """As vias, nesta medicao, das notas que alguma impressao mostra cancelada, em qualquer medicao em que ela tenha caido
     (a solta na errada, ou na outra metade do par, tambem vale). E' como se sabe do cancelamento da nota da consorciada,
     que nao esta' no RM. A de outra medicao tem de ter o mesmo valor: a prefeitura e o portal nacional numeram cada um as
-    suas, e o numero da cancelada volta noutra nota da mesma empresa."""
+    suas, e o numero da cancelada volta noutra nota da mesma empresa.
+    A procura le os PDFs de todas as medicoes: dentro de `db.memo_de_leitura`, uma vez por medicao."""
+    return db.lembrado(conn, ("notas._canceladas_no_pdf", medicao_id),
+                       lambda: _procurar_canceladas_no_pdf(conn, medicao_id), copiar=set)
+
+
+def _procurar_canceladas_no_pdf(conn, medicao_id: int) -> set[int]:
     out: set[int] = set()
     for r in conn.execute("SELECT medicao_id, leitura FROM medicao_documentos WHERE tipo_doc='nfs' AND LTRIM(TRIM(numero_nf),'0') IN "
                           "(SELECT LTRIM(TRIM(numero_nf),'0') FROM medicao_documentos WHERE medicao_id=? AND tipo_doc IN ('nf','nfs')) "
@@ -981,18 +987,20 @@ def a_validar(conn, medicao_id: int) -> list[dict]:
     return out
 
 
-def a_validar_desde(conn) -> dict[int, str]:
+def a_validar_desde(conn, contrato_id: int | None = None) -> dict[int, str]:
     """As medicoes com o espelho enviado ou a nota emitida em que alguma nota espera o "Validar" (`a_validar`), cada uma
     com o carimbo do PDF que chegou primeiro entre as que esperam: desde quando a vez e' da Lotufo. Com o espelho so'
     gerado, a vez ja' e' dela, no passo Espelhos. O "Validar" e' de todas as que esperam: se uma difere do espelho
     e outra foi pedida ao faturamento, a vez e' de quem emite a nota, e so' a que chegar depois disso conta. O pedido e' o
     espelho mandado de novo (grupos 2 e 3) ou, no grupo 3, que nao se valida, tambem a resposta pelo Outlook na conversa
-    dele: a de imposto diferente se valida com a confirmacao, e a mensagem pode ser so' um agradecimento."""
+    dele: a de imposto diferente se valida com a confirmacao, e a mensagem pode ser so' um agradecimento.
+    Com `contrato_id`, so' as da obra."""
     out = {}
     for mid, estado in conn.execute(
             "SELECT DISTINCT a.medicao_id, m.estado FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id "
             "JOIN medicoes m ON m.id=a.medicao_id WHERE m.estado IN ('espelho_enviado','nota_emitida') "
-            "AND a.desfeita_em IS NULL AND n.documento_id IS NOT NULL").fetchall():
+            "AND a.desfeita_em IS NULL AND n.documento_id IS NOT NULL AND (? IS NULL OR m.contrato_id=?)",
+            (contrato_id, contrato_id)).fetchall():
         esperam = a_validar(conn, mid)
         if esperam:     # a cancelada pela impressao, com a nova ja' aqui, so' trava ate' o RM: quem traz a vez de volta e' a nova
             canceladas = {n["id"] for n in canceladas_ligadas(conn, mid)}
@@ -1008,25 +1016,33 @@ def a_validar_desde(conn) -> dict[int, str]:
         if estado == "espelho_enviado" and pior > 1:
             # chegada a nota que atende o espelho, a mensagem depois dela nao pede mais nada (pode ser o agradecimento): a errada
             # fica na medicao, a' espera do cancelamento no RM. So' a diferenca de valor, tomador ou municipio pede outra
+            no_correio = {x["nota_id"]: c["no_correio"] for x, c in zip(esperam, chegadas, strict=True)}
             errada = any(any(d["campo"] in CAMPOS_QUE_TRAVAM and d["campo"] != "sem_saida" and d.get("grau") == "divergente"
-                             for d in x["diferencas"]) and not _ja_veio_a_certa(conn, mid, x["nota_id"], esperam)
+                             for d in x["diferencas"]) and not _ja_veio_a_certa(conn, mid, x["nota_id"], esperam, no_correio)
                          for x in esperam)
             ate = None if errada else max(c["no_correio"] for c in chegadas)
             chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["no_correio"])
                         and not (pior == 3 and _respondido_pelo_outlook_depois(conn, mid, c["no_correio"], ate))]
-        elif estado == "espelho_enviado":
-            # so' notas certas: se outra foi pedida no meio (e a errada o RM ja' cancelou), conta a primeira que chegou depois do pedido
-            chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["no_correio"])] or chegadas
+        elif estado == "espelho_enviado" and len(chegadas) > 1 and conn.execute(
+                "SELECT 1 FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id WHERE a.medicao_id=? AND n.documento_id "
+                "IS NOT NULL AND (a.desfeita_em IS NOT NULL OR n.situacao<>'ativa')", (mid,)).fetchone():
+            # so' notas certas, e uma errada ja' saiu: conta a primeira que chegou depois de outra ser pedida, pelo espelho ou
+            # pelo Outlook. Sem nota errada, o espelho mandado de novo cobra a que falta, e a primeira segue contando
+            ate = max(c["no_correio"] for c in chegadas)
+            chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["no_correio"])
+                        and not _respondido_pelo_outlook_depois(conn, mid, c["no_correio"], ate)] or chegadas
         if chegadas:
             out[mid] = min(c["criado_em"] for c in chegadas)
     return out
 
 
-def _ja_veio_a_certa(conn, medicao_id: int, errada_id: int, esperam: list[dict]) -> bool:
+def _ja_veio_a_certa(conn, medicao_id: int, errada_id: int, esperam: list[dict], no_correio: dict[int, str]) -> bool:
     """Alguma das notas que esperam atende, em valor, tomador e municipio, a saida do espelho para a qual a nota `errada_id`
     veio? Quem ocupa a saida nao responde: a de tomador ou municipio errado tem o valor dela e continua ali, com a certa
     de sobra, ate' o RM cancelar a errada. A saida e' a do valor da nota (entre duas de mesmo valor, a que ela ocupa); no
-    valor errado, a que ela ocupa ou, se a certa ja' a tomou, a do mesmo municipio."""
+    valor errado, a que ela ocupa ou, se a certa ja' a tomou, a do mesmo municipio. A certa que ja' estava ali antes da
+    errada nao responde por ela; e se o municipio da errada aponta outra saida, ainda sem nota certa (a nota saiu com o
+    valor da outra), so' responde a que chegou depois de outra ser pedida."""
     lidas = {n["id"]: _lida_da_nota(n) for n in _alocadas(conn, medicao_id)}
     errada = lidas[errada_id]
     municipio = (errada["municipio"] or "").lower()
@@ -1034,12 +1050,20 @@ def _ja_veio_a_certa(conn, medicao_id: int, errada_id: int, esperam: list[dict])
     def sinais(e: dict) -> tuple:
         return (e["valor"] == errada["valor_centavos"], e["nota_id"] == errada_id,
                 bool(municipio) and (e["municipio"] or "").lower() == municipio)
-    saida = max(esperadas(conn, medicao_id), key=sinais, default=None)
+    esp = esperadas(conn, medicao_id)
+    saida = max(esp, key=sinais, default=None)
     if saida is None or not any(sinais(saida)):
         return False
     contrato = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (medicao_id,)).fetchone()[0]
     cnpj = _cnpj_do_orgao(conn, contrato)
-    return any(grupo(conferir(saida, lidas[x["nota_id"]], cnpj, ("valor",))) < 3 for x in esperam)
+
+    def certas(e: dict) -> list[int]:
+        return [x["nota_id"] for x in esperam if grupo(conferir(e, lidas[x["nota_id"]], cnpj, ("valor",))) < 3]
+    vieram = [n for n in certas(saida) if no_correio[n] >= no_correio[errada_id]]
+    if any(e is not saida and sinais(e)[2] and not certas(e) for e in esp):
+        vieram = [n for n in vieram if _espelho_saiu_depois(conn, medicao_id, no_correio[errada_id])
+                  or _respondido_pelo_outlook_depois(conn, medicao_id, no_correio[errada_id], no_correio[n])]
+    return bool(vieram)
 
 
 def _espelho_saiu_depois(conn, medicao_id: int, chegou_em: str) -> bool:

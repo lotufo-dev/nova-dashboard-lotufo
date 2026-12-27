@@ -123,6 +123,17 @@ def test_lista_junta_na_sinfra_e_vg_e_separa_na_mtpar(svc):
     assert lista["contadores"] == {"Todas": 4, "MTPAR": 2, "SINFRA": 1, "Pref. VG": 1}
 
 
+def test_lista_procura_a_impressao_cancelada_uma_vez_por_medicao(api, monkeypatch):
+    """Saber se alguma impressao mostra a nota cancelada le os PDFs de todas as medicoes. A lista, que toda pagina de medicao
+    pede, repetia a procura ate' seis vezes por medicao."""
+    cl, _, ids = api
+    procuradas, real = [], notas._procurar_canceladas_no_pdf
+    monkeypatch.setattr(notas, "_procurar_canceladas_no_pdf", lambda conn, mid: procuradas.append(mid) or real(conn, mid))
+    envios = cl.get("/api/notas/a-enviar").json()["envios"]
+    assert ids["sinfra_exec"] in procuradas and len(procuradas) == len(set(procuradas))
+    assert set(procuradas) <= {i for x in envios for i in x["medicao_ids"]}
+
+
 def test_obra_sem_o_passo_envio_da_nota_sai_da_lista_a_enviar(svc):
     """Issue #743: a obra cuja lista de passos nao tem "envio_nota" nao envia a nota ao orgao; a nota emitida dela
     espera o pagamento, nao o envio. As outras obras ficam como estao."""

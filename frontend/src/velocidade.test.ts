@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ir, substituir } from "./rota";
 import { conferir, contarPedido, depoisDaTela, FOLGA_MS, LIMITE_MS, medirAbertura, type Medida, nomeDaTela, pedidoAcabou, pedidoComecou, semContar, SILENCIO_MS,
   TETO_DA_MOLDURA_MS, zerarPedidos } from "./velocidade";
 
@@ -55,6 +56,27 @@ describe("tempo de abertura da tela medido no navegador (#1044)", () => {
     expect(m.dados_ms).toBe(900);
     expect(m.abrir_ms).toBeGreaterThanOrEqual(300);
     expect(m.abrir_ms).toBeLessThan(350);
+  });
+
+  it("na troca de tela conta desde o clique: a lista que abre com a resposta de antes se desenha antes de a medida comecar", () => {
+    const abriu = (pedir: () => void, desenho = 300) => {
+      const enviar = vi.fn<(m: Medida) => void>();
+      vi.advanceTimersByTime(5_000);
+      pedir();
+      vi.advanceTimersByTime(desenho);                  // a lista grande se desenha
+      medirAbertura("medicoes/fila", "navegacao", enviar);
+      vi.advanceTimersByTime(SILENCIO_MS + 50);
+      return enviar.mock.calls[0][0].abrir_ms;
+    };
+    window.history.replaceState(null, "", "/obras/7/medicoes/70");
+    const doClique = abriu(() => ir({ tela: "medicoes" }));
+    expect(doClique).toBeGreaterThanOrEqual(300);
+    expect(doClique).toBeLessThan(350);
+    // o filtro nao troca de tela, e a troca que ninguem clicou (o endereco antigo) conta de quando a tela muda
+    expect(abriu(() => ir({ tela: "medicoes" }, { busca: { competencia: "2026-10" } }))).toBeLessThan(50);
+    ir({ tela: "obras" });
+    expect(abriu(() => substituir({ tela: "medicoes" }))).toBeLessThan(50);
+    window.history.replaceState(null, "", "/");
   });
 
   it("na entrada conta desde o inicio da pagina", () => {

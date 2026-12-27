@@ -119,9 +119,10 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
   até a conferência terminar (`useConferindo`); a que falha aparece, nunca atrás de um número velho. A releitura da
   lista que já está na tela (o Desfazer feito de fora) segue o mesmo caminho, pelo `useLeitura`. A página da obra e a da
   medição, onde se age, esperam o servidor. Quem recebe a resposta não a altera: copia antes de ordenar.
-- **Página nova entra em quatro lugares, e só neles:** o tipo `Rota`, `parseRota` e `caminhoDe` (`rota.tsx`); a área
+- **Página nova entra em seis lugares, e só neles:** o tipo `Rota`, `parseRota` e `caminhoDe` (`rota.tsx`); a área
   dela em `AREAS` e o recorte em `RECORTE_DA_PAGINA` (`navegacao.ts`) e o item ou a aba em `menuMoldura.ts`, se for do
-  menu; a linha em `App.tsx`; e a
+  menu; o arquivo dela em `PEDACOS` e, para quem a abre, em `telasDe` (`sobDemanda.ts`); as leituras sem as quais ela não
+  se desenha, em `LEITURAS` (`adiantar.ts`), só o que ela pede ao abrir; a linha em `App.tsx`; e a
   tela em `scripts/prova/telas.mjs`. Página nova no menu herda o recorte de uma tela que o perfil já via, ou a issue
   diz que o perfil ganhou a tela. Motivo: o teste "nenhum perfil ganhou tela com as áreas" (`navegacao.test.ts`) só
   protege se o recorte de cada página nova for declarado.

@@ -1236,6 +1236,9 @@ def _da_vez(conn, mid, hoje=HOJE):
              for x in linhas}
     assert len(lidas) == 1, lidas       # as quatro telas dizem o mesmo
     lida = lidas.pop()
+    obra = {r[0] for r in conn.execute("SELECT id FROM medicoes WHERE contrato_id=?", (linhas[0]["contrato_id"],))}
+    todas = medicoes.voltas_de_passo(conn)
+    assert medicoes.voltas_de_passo(conn, linhas[0]["contrato_id"]) == {i: v for i, v in todas.items() if i in obra}
     pid = conn.execute("INSERT INTO siga_processos (codigo, numero, medicao_id) SELECT 'P' || COUNT(*), 'PRO-' || COUNT(*), ? "
                        "FROM siga_processos", (mid,)).lastrowid
     conn.commit()
@@ -1368,14 +1371,14 @@ def _nossa(conn, sim, nome, quando):
     respostas_orgao.ler(conn, U)
 
 
-def _chega(conn, sim, _texto, texto, numero, nome, dia):
-    """A nota chega pela resposta as 14:00 UTC do `dia`; o sistema a le dez minutos depois."""
+def _chega(conn, sim, _texto, texto, numero, nome, dia, hora="14"):
+    """A nota chega pela resposta na `hora` cheia (UTC) do `dia`; o sistema a le dez minutos depois."""
     _texto(texto)
     _resposta(sim, anexos=(f"NFS {numero}.pdf",), conteudo=PDF + nome.encode(), nome=nome)
     arq = sim / "conversa-espelho-1" / f"{nome}.json"
-    arq.write_text(arq.read_text(encoding="utf-8").replace("2026-07-02T14:00", f"{dia}T14:00"), encoding="utf-8")
+    arq.write_text(arq.read_text(encoding="utf-8").replace("2026-07-02T14:00", f"{dia}T{hora}:00"), encoding="utf-8")
     respostas_orgao.ler(conn, U)
-    conn.execute("UPDATE medicao_documentos SET criado_em=? WHERE nome=?", (f"{dia} 14:10:00", f"NFS {numero}.pdf"))
+    conn.execute("UPDATE medicao_documentos SET criado_em=? WHERE nome=?", (f"{dia} {hora}:10:00", f"NFS {numero}.pdf"))
     conn.commit()
 
 
@@ -1503,6 +1506,31 @@ def test_mensagem_depois_da_nota_certa_nao_pede_outra_qualquer_que_seja_o_erro_d
     assert _da_vez(conn, mid) == com_a_lotufo
     _nossa(conn, sim, "0035", "2026-07-15T15:00:00Z")
     assert _da_vez(conn, mid) == (com_a_lotufo if segunda == "certa" else ("Notas", "faturamento", None, "2026-07-01"))
+
+
+@pytest.mark.parametrize("ordem", ["a certa antes", "a certa depois, sem ninguem pedir", "as duas na mesma hora"])
+def test_nota_com_o_valor_da_outra_saida_pede_outra_pelo_outlook(conn, integra, _texto, sim, ordem):
+    """O espelho pede duas notas. A de um municipio chegou certa e a do outro veio com o valor dela: o municipio diz qual
+    das duas esta' errada. A mensagem de quem mandou o espelho pede outra, em qualquer ordem de chegada, e a certa que ja'
+    estava ali nao a dispensa. Chegada a que faltava, a mensagem seguinte nao pede mais."""
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid)
+    conn.execute("UPDATE envios SET enviado_em='2026-07-01 14:00:00'")
+    conn.execute("UPDATE espelhos SET criado_em='2026-07-01 13:00:00'")
+    conn.commit()
+    certa = (_nota_como(saidas[0], 2224), 2224)
+    errada = (_nota_como(_vg(saidas, valor=saidas[0]["valor"]), 3102), 3102)
+    primeira, segunda = (errada, certa) if ordem.startswith("a certa depois") else (certa, errada)
+    _chega(conn, sim, _texto, *primeira, "001", "2026-07-06", "14" if ordem == "as duas na mesma hora" else "13")
+    _chega(conn, sim, _texto, *segunda, "002", "2026-07-06")
+    com_a_lotufo = ("Notas", "lotufo", "validar_nota")
+    assert _da_vez(conn, mid) == (*com_a_lotufo, "2026-07-06")
+    _nossa(conn, sim, "0025", "2026-07-08T14:00:00Z")
+    assert _da_vez(conn, mid) == ("Notas", "faturamento", None, "2026-07-01")
+    _chega(conn, sim, _texto, _nota_como(saidas[1], 3103), 3103, "003", "2026-07-15")
+    assert _da_vez(conn, mid) == (*com_a_lotufo, "2026-07-15")
+    _nossa(conn, sim, "0035", "2026-07-15T15:00:00Z")
+    assert _da_vez(conn, mid) == (*com_a_lotufo, "2026-07-15")
 
 
 def test_saidas_de_mesmo_valor_a_nota_certa_de_uma_nao_responde_pelo_pedido_da_outra(conn, integra, _texto, sim):
@@ -1636,9 +1664,10 @@ def test_passo_notas_nao_fecha_com_uma_nota_cancelada_no_lugar_da_que_falta(conn
     assert _estado(conn, mid) == "nota_emitida"
 
 
-def test_nota_errada_cancelada_no_rm_nao_leva_a_contagem_para_antes_do_pedido_de_outra(conn, integra, _texto, sim):
-    """Chegaram uma nota certa e uma errada, outra foi pedida com o espelho e chegou: a vez conta dela. Quando o RM cancela
-    a errada, a contagem continua dali, e nao volta para o dia da primeira."""
+@pytest.mark.parametrize("pedido", ["espelho", "outlook"])
+def test_nota_errada_cancelada_no_rm_nao_leva_a_contagem_para_antes_do_pedido_de_outra(conn, integra, _texto, sim, pedido):
+    """Chegaram uma nota certa e uma errada, outra foi pedida (com o espelho mandado de novo ou pelo Outlook) e chegou: a vez
+    conta dela. Quando o RM cancela a errada, a contagem continua dali, e nao volta para o dia da primeira."""
     _, mid, saidas = integra
     _envio_do_espelho(conn, mid)
     conn.execute("UPDATE envios SET enviado_em='2026-07-01 14:00:00'")
@@ -1648,10 +1677,13 @@ def test_nota_errada_cancelada_no_rm_nao_leva_a_contagem_para_antes_do_pedido_de
     _chega(conn, sim, _texto, _nota_como(saidas[0], 2224), 2224, "001", "2026-07-06")
     _chega(conn, sim, _texto, _nota_como(_vg(saidas, valor=saidas[1]["valor"] + 900), 3102), 3102, "002", "2026-07-06")
     assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-06")
-    eid = _envio_do_espelho(conn, mid)
-    conn.execute("UPDATE envios SET enviado_em='2026-07-08 14:00:00' WHERE id=?", (eid,))
-    conn.commit()
-    assert _da_vez(conn, mid) == ("Notas", "faturamento", None, "2026-07-08")
+    if pedido == "espelho":
+        eid = _envio_do_espelho(conn, mid)
+        conn.execute("UPDATE envios SET enviado_em='2026-07-08 14:00:00' WHERE id=?", (eid,))
+        conn.commit()
+    else:
+        _nossa(conn, sim, "0025", "2026-07-08T14:00:00Z")
+    assert _da_vez(conn, mid) == ("Notas", "faturamento", None, "2026-07-08" if pedido == "espelho" else "2026-07-01")
     _chega(conn, sim, _texto, _nota_como(saidas[1], 3103), 3103, "003", "2026-07-15")
     assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-15")
     conn.execute("UPDATE notas_fiscais SET situacao='cancelada' WHERE documento_id=(SELECT id FROM medicao_documentos "
@@ -1659,6 +1691,25 @@ def test_nota_errada_cancelada_no_rm_nao_leva_a_contagem_para_antes_do_pedido_de
     conn.commit()
     assert [x["grupo"] for x in notas.a_validar(conn, mid)] == [1, 1]
     assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-15")
+
+
+def test_espelho_mandado_de_novo_para_cobrar_a_segunda_nota_nao_recomeca_a_contagem(conn, integra, _texto, sim):
+    """So' notas certas. A primeira espera o "Validar" desde que chegou; o espelho mandado de novo cobra a que falta, e a vez
+    nunca saiu da Lotufo: chegada a segunda, a contagem segue do dia da primeira."""
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid)
+    conn.execute("UPDATE envios SET enviado_em='2026-07-01 14:00:00'")
+    conn.execute("UPDATE espelhos SET criado_em='2026-07-01 13:00:00'")
+    conn.commit()
+    da_primeira = ("Notas", "lotufo", "validar_nota", "2026-07-06")
+    _chega(conn, sim, _texto, _nota_como(saidas[0], 2224), 2224, "001", "2026-07-06")
+    eid = _envio_do_espelho(conn, mid)
+    conn.execute("UPDATE envios SET enviado_em='2026-07-08 14:00:00' WHERE id=?", (eid,))
+    conn.commit()
+    assert _da_vez(conn, mid) == da_primeira
+    _chega(conn, sim, _texto, _nota_como(saidas[1], 3103), 3103, "002", "2026-07-15")
+    assert [x["grupo"] for x in notas.a_validar(conn, mid)] == [1, 1]
+    assert _da_vez(conn, mid) == da_primeira
 
 
 def test_espelho_mandado_de_novo_antes_de_o_sistema_ler_a_nota_errada_pede_outra(conn, integra, _texto, sim):

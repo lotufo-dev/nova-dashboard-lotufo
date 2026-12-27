@@ -17,7 +17,8 @@ export default class LimiteDaTela extends Component<Props, Estado> {
   /** O navegador guarda a falha do arquivo: so' a pagina recarregada o pede de novo, no endereco da tela que a pessoa abriu. */
   tentar = async () => {
     const { versao = versaoNoAr, recarregar = () => window.location.reload() } = this.props;
-    if (await versao() !== null) recarregar();
+    // `falhou`: enquanto o servidor nao respondia, a pessoa pode ter ido para outra tela
+    if (await versao() !== null && this.state.falhou) recarregar();
   };
   render() {
     if (!this.state.falhou) return this.props.children;

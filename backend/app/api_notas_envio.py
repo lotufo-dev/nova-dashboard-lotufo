@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from app import andamento_envio, envio_reserva, graph, notas_envio, protocolo
+from app import andamento_envio, db, envio_reserva, graph, notas_envio, protocolo
 from app.api_auth import conexao
 from app.api_espelhos import _emails
 from app.api_medicoes import ID, MAX_INT64, _contrato_existe
@@ -60,7 +60,8 @@ def _medicao_existe(conn, mid: int) -> None:
 
 @router.get("/api/notas/a-enviar")
 def a_enviar(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
-    return notas_envio.a_enviar(conn)
+    with db.memo_de_leitura(conn):      # um retrato so'; a mesma procura de cada medicao, uma vez
+        return notas_envio.a_enviar(conn)
 
 
 @router.post("/api/notas/envio/iniciar")

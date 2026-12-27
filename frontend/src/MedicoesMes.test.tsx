@@ -108,7 +108,7 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     const tabela = await abrir();
     const dica = (nome: string) => texto(within(tabela).getByRole("columnheader", { name: new RegExp(`^${nome}`) }));
     expect(dica("Em análise")).toContain("Na Fila: Análise do órgão ou, com revisão por enviar, Planilha e carta.");
-    expect(dica("Nota")).toContain("Na Fila: Envio da nota ou, com nota por validar, Notas.");
+    expect(dica("Nota")).toContain("Na Fila: Envio da nota ou, com nota por validar, Notas. Fora da Fila: aguardando pagamento, na obra sem o Envio da nota.");
   });
 
   it("a obra não iniciada que já lançou a medição à mão abre a página dela", async () => {
@@ -437,6 +437,23 @@ describe("Medições: o Mês com a resposta de antes (memoria.ts)", () => {
     desligado();
     await act(async () => { responder(mes("2026-09")); });
     expect(destino()).toBe("/api/medicoes/mes.csv?competencia=2026-09");
+  });
+
+  it("trocar de competência no meio da conferência: a nova não fica cinza nem segura o Exportar CSV pela resposta da anterior", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10") });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      api.mockImplementation((c: string) => (c === url("2026-10") ? calado() : Promise.resolve(mes("2026-08"))));
+      window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+      render(<Tela />);
+      act(() => { vi.advanceTimersByTime(300); });
+      const cartao = () => screen.getByRole("region", { name: "Tabela da competência" });
+      expect(cartao().getAttribute("data-estado")).toBe("relendo");
+      await act(async () => { trocarBusca({ competencia: "2026-08" }); });
+      expect(screen.getByRole("heading", { level: 2, name: "Agosto de 2026" })).toBeTruthy();
+      expect(cartao().hasAttribute("data-estado")).toBe(false);
+      expect(screen.getByRole("link", { name: "Exportar CSV" }).getAttribute("href")).toBe("/api/medicoes/mes.csv?competencia=2026-08");
+    } finally { vi.useRealTimers(); }
   });
 
   it("a conferência que falha tira o número de antes e diz qual competência não foi lida", async () => {

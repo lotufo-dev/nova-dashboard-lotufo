@@ -392,14 +392,15 @@ def _ler_medicoes(conn) -> list[dict]:
             ORDER BY m.competencia, obra, m.contrato_id, m.numero, m.tipo""", estados)]
 
 
-def _notas_por_medicao(conn, ids: set[int]) -> dict[int, list[dict]]:
+def _notas_por_medicao(conn, ids: set[int], so_de: set[int] | None = None) -> dict[int, list[dict]]:
     """As notas de cobranca ligadas a cada medicao (vinculo vigente; ativas, nao desconsideradas, de tipo de cobranca
     ou so' lidas do PDF), de qualquer coligada, com o valor de cada vinculo e a situacao nos titulos do RM. `valor` e
     `falta` estao na base da propria nota (valor cheio na fatura do consorcio; ja' a cota na nota da empresa ao
     consorcio). Quais delas contam em cada medicao, e com que percentual, e' de `_notas_da_conta`.
     "De tipo de cobranca" e' de `cobranca_orgao.e_cobranca` (docs/adr/0015), com o contrato da MEDICAO a que a nota
     esta' ligada: a lista geral vale em toda obra, e o tipo extra so' na obra cujo cadastro o declara. A mesma nota
-    ligada a medicoes de dois contratos e' julgada em cada um. A consulta so' estreita por `tipos_buscados`."""
+    ligada a medicoes de dois contratos e' julgada em cada um. A consulta so' estreita por `tipos_buscados`.
+    `so_de`: quem so' vai ler essas medicoes; a nota sem vinculo com nenhuma delas sai sem a situacao nos titulos."""
     extras = cobranca_orgao.extras_por_contrato(conn)
     tipos = cobranca_orgao.tipos_buscados(extras)
     linhas = [dict(r) for r in conn.execute(
@@ -423,6 +424,8 @@ def _notas_por_medicao(conn, ids: set[int]) -> dict[int, list[dict]]:
         out.setdefault(x["medicao_id"], []).append(y)
         por_nota.setdefault(x["nota_id"], []).append(y)
     for nota_id, xs in por_nota.items():
+        if so_de is not None and not any(x["medicao_id"] in so_de for x in xs):
+            continue
         no_rm, falta = _no_rm(conn, nota_id)
         if any(x["partilhada"] for x in xs):
             # nota partilhada: a falta dos titulos reparte-se entre as partes e o resto que nenhuma medicao levou
@@ -793,11 +796,12 @@ def _linhas_das_medicoes(conn, sem: dict[int, str] | None = None, contrato_id: i
     """A linha (`_linha_medicao`) de cada medicao que mede, com as notas dela: a base de toda soma desta pagina e do Em
     aberto (`em_aberto`, docs/adr/0023), que le daqui sem refazer a conta. As chaves que comecam com `_` sao internas e
     saem antes da resposta (`_fechamento`). `sem`: o de `diretoria.sem_atualizacao_do_rm`, lido uma vez por quem chama.
-    `contrato_id` recorta as linhas para uma obra (as notas sao lidas de todas: o valor da nota repartida depende)."""
+    `contrato_id` recorta as linhas para uma obra (os vinculos sao lidos de todas: o valor da nota repartida depende)."""
     ms = _medicoes(conn)
-    notas = _notas_por_medicao(conn, {m["id"] for m in ms})
+    da_obra = [m for m in ms if contrato_id in (None, m["contrato_id"])]
+    notas = _notas_por_medicao(conn, {m["id"] for m in ms}, None if contrato_id is None else {m["id"] for m in da_obra})
     sem = diretoria.sem_atualizacao_do_rm(conn) if sem is None else sem
-    return [_linha_medicao(conn, m, notas.get(m["id"], []), sem) for m in ms if contrato_id in (None, m["contrato_id"])]
+    return [_linha_medicao(conn, m, notas.get(m["id"], []), sem) for m in da_obra]
 
 
 def _em_aberto_da_medicao(x: dict, emitida_em: str | None) -> list[dict]:

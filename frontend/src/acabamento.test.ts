@@ -54,6 +54,12 @@ describe("acabamento por tela (#1012)", () => {
     expect(ler("documentos.css")).toMatch(/\.k-tabela__linha--ruim \.doc-emissor\s*\{\s*color:\s*var\(--ta-cinza-700\)/);
   });
 
+  it("a lista que ainda confere também não: na linha vermelha o cinza de relendo é o 700", () => {
+    const regra = kit.match(/([^{}]*\.k-tabela__linha--ruim[^{}]*)\{\s*color:\s*var\(--ta-cinza-700\);\s*\}/g)?.find(r => r.includes('[data-estado~="relendo"] .k-tabela'));
+    expect(regra).toContain(".k-tabela__linha--ruim > *");
+    expect(regra).toContain(":is(.k-tabela__titulo, .k-tabela__numero, .k-tabela__sub)");
+  });
+
   it("nenhuma folha de tela da TA usa itálico", () => {
     // itálico só com motivo: o editor do corpo do e-mail (comando do usuário) não está em folha
     for (const folha of ["kit.css", "ta-casca.css", "ta-obra.css", "ta-obras.css", "ta-processo.css", "ta-siga.css", "medicao.css",

@@ -58,6 +58,7 @@ describe("a aba aberta durante uma atualização, com a tela antiga guardada pel
     const recarregar = vi.fn();
     let responder = (_v: typeof versao) => {};
     await expect(carregarComRecarga(() => Promise.resolve("a tela"), recarregar, () => new Promise(ok => { responder = ok; }))).resolves.toBe("a tela");
+    await new Promise(ok => setTimeout(ok, FOLGA_MS * 2));      // a conferencia sai depois das leituras da tela
     antes();
     responder(versao);
     await new Promise(ok => setTimeout(ok));
@@ -83,12 +84,24 @@ describe("a aba aberta durante uma atualização, com a tela antiga guardada pel
         ({ name: `http://localhost${nome}`, transferSize, startTime }) as unknown as PerformanceEntry));
       const versao = vi.fn(async () => "mesma" as const);
       await carregarComRecarga(() => Promise.resolve("a tela"), vi.fn(), versao);
+      await new Promise(ok => setTimeout(ok, FOLGA_MS * 2));
       return versao.mock.calls.length === 1;
     };
     expect(await conferiu(["/assets/MedicaoPagina-Um.js", 9_000], ["/assets/comum-Um.js", 300])).toBe(false);      // o de antes daria 404
     expect(await conferiu(["/assets/MedicaoPagina-Um.js", 9_000], ["/assets/comum-Um.js", 0])).toBe(true);
     expect(await conferiu()).toBe(true);                                                          // sem saber de onde veio, confere
     expect(await conferiu(["/assets/index-Um.js", 9_000, 0], ["/api/avisos", 500])).toBe(true);   // nem o de antes do clique nem a leitura contam
+  });
+
+  it("a conferência espera as leituras da tela: junto delas, uma ficaria para a rodada seguinte na rede fraca", async () => {
+    zerarPedidos();
+    const versao = vi.fn(async () => "mesma" as const);
+    await carregarComRecarga(() => Promise.resolve("a tela"), vi.fn(), versao);
+    pedidoComecou();
+    await new Promise(ok => setTimeout(ok, FOLGA_MS * 3));
+    expect(versao).not.toHaveBeenCalled();
+    pedidoAcabou();
+    await vi.waitFor(() => expect(versao).toHaveBeenCalledTimes(1));
   });
 
   it("a versão no ar sai da página inicial: o arquivo da entrada leva o hash da versão no nome", async () => {
@@ -212,6 +225,27 @@ describe("os arquivos das outras telas vêm na folga", () => {
     guardarNaFolga(["MedicaoPagina"])();
     await passar(10_000);
     expect(pedidos()).toEqual(["/o.js"]);
+  });
+
+  it("o navegador que baixou de novo o arquivo que já tinha visto não guarda nada (o aparelho sem o certificado): as outras telas não vêm à toa", async () => {
+    const visita = async (transferSize: number) => {
+      vi.resetModules();                             // cada visita e' uma pagina nova
+      const { guardarNaFolga: guardar } = await import("./sobDemanda");
+      vi.spyOn(performance, "getEntriesByName").mockReturnValue([{ transferSize } as unknown as PerformanceEntry]);
+      baixando = [];
+      cancelar = guardar(["ObraPagina"]);
+      await passar(10_000);
+      cancelar();
+      return pedidos();
+    };
+    localStorage.clear();
+    document.head.innerHTML = '<script type="module" src="/assets/index-Um.js"></script>';
+    expect(await visita(9_000)).toEqual(["/o.js"]);              // a primeira visita: ainda nao se sabe
+    expect(await visita(0)).toEqual(["/o.js"]);                  // saiu do que ele guardou
+    expect(await visita(9_000)).toEqual([]);                     // o mesmo arquivo, baixado outra vez
+    document.head.innerHTML = '<script type="module" src="/assets/index-Dois.js"></script>';
+    expect(await visita(9_000)).toEqual(["/o.js"]);              // a versao nova baixa uma vez em qualquer navegador
+    document.head.innerHTML = ""; localStorage.clear(); vi.restoreAllMocks();
   });
 
   it("com a economia de dados ligada, ou sem a lista na página (no desenvolvimento), não baixa nada", async () => {

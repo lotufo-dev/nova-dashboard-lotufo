@@ -191,16 +191,20 @@ def _parada_da_linha(x: dict, hoje: datetime.date) -> dict:
     return _parada(marco, hoje, x["passo"]["numero"], x.get("revisao"))
 
 
-def paradas(conn, hoje: datetime.date, obras: dict[int, dict] | None = None) -> dict[int, dict]:
+def paradas(conn, hoje: datetime.date, obras: dict[int, dict] | None = None, andamento: list[dict] | None = None) -> dict[int, dict]:
     """Medicao aberta -> o `parada` da linha dela na fila de trabalho, de qualquer competencia. E' a UNICA leitura do
     tempo parado de uma medicao: a da tela Medicoes (`fila`) e a do cartao do Resumo das medicoes
     (`resumo_medicoes.py`), para a mesma medicao nao sair critica numa tela e em andamento na outra. A medicao e o
-    reajuste que a fila junta numa linha levam o mesmo `parada`. `obras` e' o de `medicoes._obras_com_contratante`,
-    para quem ja' o leu."""
+    reajuste que a fila junta numa linha levam o mesmo `parada`. `obras` e' o de `medicoes._obras_com_contratante`, e
+    `andamento`, as abertas de `medicoes.em_andamento` (todas, ou as de uma obra inteira), para quem ja' os leu."""
+    return _paradas_das_linhas(medicoes.linhas_em_andamento(conn, hoje, obras=obras, andamento=andamento), hoje)
+
+
+def _paradas_das_linhas(linhas: list[dict], hoje: datetime.date) -> dict[int, dict]:
+    """O `paradas` tirado das linhas de `medicoes.linhas_em_andamento`, para quem ja' as montou."""
     out: dict[int, dict] = {}
-    for x in medicoes.linhas_em_andamento(conn, hoje, obras=obras):
-        parada = _parada_da_linha(x, hoje)
-        out.update(dict.fromkeys(x["medicao_ids"], parada))
+    for x in linhas:
+        out.update(dict.fromkeys(x["medicao_ids"], _parada_da_linha(x, hoje)))
     return out
 
 
@@ -504,7 +508,8 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
                 "nota_enviada_em": max(dias).isoformat() if dias else None, "ultima_competencia": None, **_comparar(ms)}
 
     abertas = []
-    for x in medicoes.linhas_em_andamento(conn, hoje, obras):
+    em_andamento = medicoes.linhas_em_andamento(conn, hoje, obras)
+    for x in em_andamento:
         n = x["passo"]["numero"]
         if not x["competencia"] or x["competencia"][:4] < diretoria.ANO_INICIAL:
             continue
@@ -550,7 +555,7 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
                                    medicoes._chave_nome(x["obra"]), x["contrato_id"], x["medicao_id"]))
 
     return {"hoje": hoje.isoformat(), "em_trabalho": em_trabalho, "obras": base["obras"],
-            "planilhas": medicoes_mes.obras_que_enviaram(conn, hoje),
+            "planilhas": medicoes_mes.obras_que_enviaram(conn, hoje, _paradas_das_linhas(em_andamento, hoje)),
             "limites": {"dias_alerta": DIAS_ALERTA_NA_LISTA, "dias_ruim": DIAS_RUIM_NA_LISTA,
                         "dias_anexar_nota": DIAS_ANEXAR_NOTA},
             "numeros": {"abertas": len(abertas), "com": {g["com_quem"]: len(g["linhas"]) for g in grupos},

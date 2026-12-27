@@ -72,10 +72,12 @@ function esperarCarga(): Promise<void> | null {
 const levar = (caminho: string, init: RequestInit): Promise<Response> => esperarCarga()?.then(() => fetch(caminho, init)) ?? fetch(caminho, init);
 
 function pedirAntes(caminho: string): void {
-  aCaminho.set(caminho, levar(caminho, { credentials: "include", cache: "no-store", headers: { "Content-Type": "application/json" } }).then(r => {
+  aCaminho.set(caminho, levar(caminho, { credentials: "include", cache: "no-store", headers: { "Content-Type": "application/json" } }).then(async r => {
+    // o corpo ja' lido: na medicao cuja lista falhou, a tela nao chega a pedir o detalhe, e o navegador deixaria esse pedido aberto
+    const corpo = await r.arrayBuffer();
     setTimeout(() => aCaminho.delete(caminho), VALE_MS);
     // o 401 da pergunta "quem esta' logado?" e' a resposta dela (ninguem), e nao uma falha
-    return r.ok || (caminho === SESSAO && r.status === 401) ? r : null;
+    return r.ok || (caminho === SESSAO && r.status === 401) ? new Response(corpo.byteLength ? corpo : null, { status: r.status, headers: r.headers }) : null;
   }).catch(() => null));
 }
 

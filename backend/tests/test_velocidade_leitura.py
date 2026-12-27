@@ -1,7 +1,8 @@
 """Issue #1008, etapa 3: as consultas que a medida na producao apontou usam indice (migracao 123), e a leitura cara
 pedida duas vezes na mesma resposta e' calculada uma vez (`db.memo_de_leitura`), sem mudar o que cada chamada recebe."""
 import pytest
-from app import auth, contratos, db, medicoes, reajuste
+from app import auth, contratos, db, medicoes, notas, reajuste
+from tests.conftest import novo_contrato
 
 
 @pytest.fixture
@@ -102,3 +103,23 @@ def test_competencias_por_ciclo_igual_dentro_e_fora_do_memo(conn, contrato_id):
     with db.memo_de_leitura(conn):
         assert reajuste.competencias_por_ciclo(conn, contrato_id) == fora
         assert reajuste.competencias_por_ciclo(conn, contrato_id) == fora
+
+
+@pytest.mark.parametrize("rota", ["medicoes/lista", "medicoes/mes", "medicoes/12-meses", "medicoes/andamento?contrato_id={}", "contratos/{}/ficha"])
+def test_cada_tela_confere_uma_vez_as_notas_que_esperam_o_validar(client_admin, monkeypatch, rota):
+    """Saber com quem esta' a medicao pede a conferencia de cada nota que espera o "Validar". A Fila a pedia seis vezes na
+    mesma resposta; a pagina da obra e a da medicao, que mostram uma obra, conferiam as notas de todas."""
+    cid = novo_contrato({"orgao": "SINFRA", "numero_instrumento": "IC 1/2026", "objeto": "Obra X", "valor_original": "1.000,00"})
+    pedidas, real = [], notas.a_validar_desde
+    monkeypatch.setattr(notas, "a_validar_desde", lambda conn, *obra: pedidas.append(obra) or real(conn, *obra))
+    assert client_admin.get("/api/" + rota.format(cid)).status_code == 200
+    assert pedidas == [(cid,) if "{}" in rota else (None,)]
+
+
+def test_a_fila_nao_monta_de_novo_as_medicoes_em_andamento_para_contar_as_obras_que_enviaram(client_admin, monkeypatch):
+    """O "X de Y obras ja' enviaram" vai na resposta da Fila e usa o tempo parado das linhas que ela ja' montou."""
+    novo_contrato({"orgao": "SINFRA", "numero_instrumento": "IC 1/2026", "objeto": "Obra X", "valor_original": "1.000,00"})
+    vezes, real = [], medicoes.linhas_em_andamento
+    monkeypatch.setattr(medicoes, "linhas_em_andamento", lambda *a, **k: vezes.append(1) or real(*a, **k))
+    assert client_admin.get("/api/medicoes/lista").json()["planilhas"]
+    assert len(vezes) == 2          # a do resumo (as competencias anteriores) e a da Fila

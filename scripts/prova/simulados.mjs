@@ -1657,7 +1657,7 @@ const SIGA_DO_PROTOTIPO = {
   "014/2023|18ª medição": () => ({ setor: "UNJUR", dias_sem_movimentacao: 23, sobrestado: true, lido_em: null, processo_id: 8812 }),
   "082/2025|12ª medição": hoje => ({ setor: "SUPE", dias_sem_movimentacao: 11, sobrestado: false, processo_id: 9120,
     lido_em: `${dataEm(Date.parse(`${hoje}T00:00:00Z`), -6)}T09:00:00-04:00` }),
-  "176/2025|17ª medição e reajuste": () => ({ setor: "GCONT", dias_sem_movimentacao: 0, sobrestado: false, lido_em: null, processo_id: 12204 }),
+  "176/2025|17ª medição e reajuste": () => ({ setor: "GCONT", dias_sem_movimentacao: 0, situacao_tempo: "feito", sobrestado: false, lido_em: null, processo_id: 12204 }),
 };
 const sigaNaLista = (numero, medicao, hoje) => {
   const s = SIGA_DO_PROTOTIPO[`${numero}|${medicao}`];
