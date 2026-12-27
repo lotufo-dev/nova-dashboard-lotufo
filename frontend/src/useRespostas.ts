@@ -44,16 +44,25 @@ export function useRespostas(ids: number[], quais: (r: RespostaOrgao) => boolean
   return { respostas, falhou, tentando, ler, tentar: () => { setTentando(true); void ler().finally(() => setTentando(false)); } };
 }
 
-/** Quando a lista entra na vista, avisa quais respostas a pessoa tem na tela: é o que tira o aviso delas do sino. */
+/** Quanto do texto da mensagem tem de estar na janela para ele contar como visto: a primeira linha. */
+const UMA_LINHA = 24;
+
+/** Avisa cada resposta cujo texto (`data-resposta`) entrou na janela: é o que tira o aviso dela do sino. O bloco que só mostra
+ *  a borda no pé da tela não conta, nem a mensagem que ainda está abaixo. */
 export function useMostradas(onde: RefObject<HTMLElement | null>, respostas: RespostaOrgao[]) {
   const ids = respostas.map(r => r.id).join(",");
   useEffect(() => {
-    const el = onde.current;
-    if (!el || !ids) return;
-    const mostrar = () => mostradaNaTela(ids.split(",").map(Number));
-    if (typeof IntersectionObserver === "undefined") { mostrar(); return; }
-    const observador = new IntersectionObserver(vistas => { if (vistas.some(v => v.isIntersecting)) { mostrar(); observador.disconnect(); } });
-    observador.observe(el);
+    const textos = ids ? [...(onde.current?.querySelectorAll<HTMLElement>("[data-resposta]") ?? [])] : [];
+    if (textos.length === 0) return;
+    const mostrar = (quais: Element[]) => mostradaNaTela(quais.map(x => Number((x as HTMLElement).dataset.resposta)));
+    if (typeof IntersectionObserver === "undefined") { mostrar(textos); return; }
+    const observador = new IntersectionObserver(vistas => {
+      const agora = vistas.filter(v => v.isIntersecting).map(v => v.target);
+      if (agora.length === 0) return;
+      agora.forEach(x => observador.unobserve(x));
+      mostrar(agora);
+    }, { rootMargin: `0px 0px -${UMA_LINHA}px 0px` });
+    textos.forEach(x => observador.observe(x));
     return () => observador.disconnect();
   }, [onde, ids]);
 }

@@ -27,8 +27,10 @@ export type ItemSino = {
   id: string; tipo: "falha" | "resposta"; nivel: number; titulo: string; objeto: string; quando: string; destino: Destino;
   /** so' na resposta do orgao: a medicao e a ultima resposta mostrada, para marcar como vista */
   medicao_id?: number; ate?: number;
+  /** as que a pessoa ainda nao viu: o aviso sai sozinho quando todas passaram pela tela */
+  ids?: number[];
   /** a linha da medicao: o que alguem escreveu, ou o aviso de que o e-mail ao orgao ou o do espelho voltou */
-  grupo?: "resposta" | "devolucao" | "devolucao_espelho";
+  grupo?: "resposta" | "faturamento" | "empresa" | "terceiro" | "devolucao" | "devolucao_espelho";
 };
 /** Cada linha tem o seu visto: dispensar o e-mail devolvido nao da' a resposta da mesma medicao como vista. */
 const chaveDaLinha = (i: ItemSino) => `${i.grupo ?? "resposta"}:${i.medicao_id}`;
@@ -168,9 +170,9 @@ export default function Sino({ ir }: { ir: Ir }) {
     api(`/api/correio/respostas/vistas/${i.medicao_id}`, { method: "POST", body: JSON.stringify({ ate: i.ate, grupo: i.grupo }) }).catch(() => {});
   }
 
-  // o clique no aviso so' leva ate' ele: visto, so' quando a resposta aparece na pagina (ou no X)
+  // o clique no aviso so' leva ate' ele: visto, so' quando cada mensagem dele aparece na pagina (ou no X)
   useEffect(() => {
-    const ver = () => { for (const i of itens ?? []) if (i.tipo === "resposta" && apareceuNaTela(i.ate)) marcarVista(i); };
+    const ver = () => { for (const i of itens ?? []) if (i.tipo === "resposta" && (i.ids ?? [i.ate]).every(apareceuNaTela)) marcarVista(i); };
     ver();
     window.addEventListener(EVENTO_RESPOSTAS_NA_TELA, ver);
     return () => window.removeEventListener(EVENTO_RESPOSTAS_NA_TELA, ver);

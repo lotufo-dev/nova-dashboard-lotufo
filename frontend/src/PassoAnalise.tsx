@@ -350,7 +350,7 @@ export function RespostasPorEmail({ medicoes, siga, podeEditar, podeUsar = false
                       {(r.da_empresa || r.ausencia) && <Selo pequeno>{r.ausencia ? "Resposta automática" : "Da empresa"}</Selo>}</span>
                     <time className="k-mensagem__data" dateTime={r.recebida_em}>{diaMes(r.recebida_em)} {fmtHora(r.recebida_em)}</time>
                   </div>
-                  <CorpoResposta texto={r.trecho} />
+                  <div data-resposta={r.id}><CorpoResposta texto={r.trecho} /></div>
                   {r.anexos.length > 0 && (
                     <ul className="k-mensagem__anexos">
                       {r.anexos.filter(a => !(r.planilhas ?? []).some(p => p.nome === a)).map(a => <li key={a}><Arquivo tipo="pdf" nome={a} /></li>)}

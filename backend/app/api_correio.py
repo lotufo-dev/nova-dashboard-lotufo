@@ -202,7 +202,7 @@ def ler_respostas(usuario: dict = Depends(exigir("editar_cadastros")),
 
 class VistasIn(BaseModel):
     ate: int = Field(ge=1, le=MAX_INT64)       # a ultima resposta que o aviso mostrou (`ate` de `nao-vistas`)
-    grupo: Literal["resposta", "empresa", "terceiro", "devolucao", "devolucao_espelho"] | None = None      # o do aviso; sem ele, todos
+    grupo: Literal["resposta", "faturamento", "empresa", "terceiro", "devolucao", "devolucao_espelho"] | None = None      # o do aviso; sem ele, todos
 
 
 @router.get("/respostas/nao-vistas")

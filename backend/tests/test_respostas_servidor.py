@@ -1026,3 +1026,22 @@ def test_link_do_orgao_nao_refaz_a_ligacao_que_a_pessoa_corrigiu(api, tmp_path, 
                        texto=f"O processo da medição é {certo}\n> {LINK_SIGA}")
     assert _rodada() == 1
     assert _linha("SELECT codigo FROM siga_processos WHERE medicao_id=?", mid)["codigo"] == "ZyXw987654"
+
+
+def test_aviso_do_sino_diz_quais_mensagens_faltam_ver_e_separa_o_faturamento(api, tmp_path):
+    """A do faturamento ao espelho aparece no passo Notas, e as do orgao, noutro: cada passo tem a linha dele, com as
+    mensagens que a pessoa ainda nao viu."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _envio_da_medicao("espelho", "conversa-espelho-9", mid)
+    _resposta_simulada(tmp_path, conversa)
+    _resposta_simulada(tmp_path, conversa, nome="002", recebida_em="2026-11-11T14:00:00Z")
+    _resposta_simulada(tmp_path, "conversa-espelho-9", nome="003", de="faturamento@lotufo.com", assunto="RES: espelho")
+    assert _rodada() == 3
+    ids = {r["assunto"]: r["id"] for r in cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()}
+    itens = {i["grupo"]: i for i in cl.get("/api/sino").json()["itens"] if i["tipo"] == "resposta"}
+    assert {g: (i["destino"]["passo"], len(i["ids"]), max(i["ids"]) == i["ate"]) for g, i in itens.items()} == {
+        "resposta": ("analise", 2, True), "faturamento": ("notas", 1, True)}
+    assert itens["faturamento"]["ids"] == [ids["RES: espelho"]] and itens["faturamento"]["titulo"] == "Faturamento respondeu"
+    assert cl.post(f"/api/correio/respostas/vistas/{mid}", json={"ate": 10**6, "grupo": "resposta"}).json() == {"marcadas": 2}
+    assert [i["grupo"] for i in cl.get("/api/sino").json()["itens"] if i["tipo"] == "resposta"] == ["faturamento"]

@@ -213,7 +213,7 @@ def _respostas_sem_leitura(conn, usuario: dict, agora: datetime.datetime) -> lis
 def _titulo_da_resposta(r: dict) -> str:
     """O aviso automatico do servidor de e-mail nao e' resposta de ninguem: o titulo diz o que ele avisou. A mensagem de um
     colega ou da consorciada na conversa nao e' do orgao: o titulo diz quem escreveu."""
-    if r["grupo"] == "resposta":
+    if r["grupo"] in ("resposta", "faturamento"):
         return f"{r['orgao']} respondeu"
     if r["grupo"] in ("empresa", "terceiro"):
         return f"{r['quem']} escreveu na conversa com o órgão"
@@ -229,7 +229,7 @@ def _respostas(conn, usuario: dict, agora: datetime.datetime) -> list[dict]:
                          _medicao_e_obra(r, r["obra"]), em,
                          {"tipo": "medicao", "contrato_id": r["contrato_id"], "medicao_id": r["medicao_id"],
                           "passo": "notas" if r.get("faturamento") else "analise"},       # #996
-                         medicao_id=r["medicao_id"], ate=r["ate"], grupo=r["grupo"]))
+                         medicao_id=r["medicao_id"], ate=r["ate"], ids=r["ids"], grupo=r["grupo"]))
     return out
 
 

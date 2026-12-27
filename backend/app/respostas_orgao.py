@@ -269,14 +269,14 @@ def _dominio(email: str) -> str:
 # As linhas do sino de uma medicao: o que pessoas escreveram e o que o servidor de e-mail avisou (nao entregue, atraso)
 # do e-mail ao orgao e do espelho. Cada uma tem o seu passo e o seu visto. A de um colega, do dominio de quem enviou, nao e'
 # do orgao ('empresa'), nem a de outra pessoa de fora (a consorciada em copia: 'terceiro'), e a resposta automatica de quem
-# esta' fora nao e' de ninguem ('ausencia')
+# esta' fora nao e' de ninguem ('ausencia'). A do faturamento ao espelho aparece noutro passo, e tem a linha dela
 _DOMINIO = "lower(substr({0}, instr({0}, '@')+1))"
 _DA_EMPRESA = f"{_DOMINIO.format('r.remetente')}={_DOMINIO.format('e.remetente')}"
 _GRUPO = (f"CASE WHEN {correio.sql_aviso_automatico('r.remetente')} THEN "
           f"CASE WHEN e.tipo='{ENVIO_DO_FATURAMENTO}' THEN 'devolucao_espelho' ELSE 'devolucao' END "
           "WHEN ausencia(r.assunto) THEN 'ausencia' "
-          f"WHEN e.tipo<>'{ENVIO_DO_FATURAMENTO}' AND {_DA_EMPRESA} THEN 'empresa' "
-          f"WHEN e.tipo<>'{ENVIO_DO_FATURAMENTO}' AND NOT do_orgao(r.remetente, e.remetente, e.para, e.copia, e.cco) THEN 'terceiro' "
+          f"WHEN e.tipo='{ENVIO_DO_FATURAMENTO}' THEN 'faturamento' WHEN {_DA_EMPRESA} THEN 'empresa' "
+          f"WHEN NOT do_orgao(r.remetente, e.remetente, e.para, e.copia, e.cco) THEN 'terceiro' "
           "ELSE 'resposta' END")
 
 
@@ -311,7 +311,7 @@ def nao_vistas(conn, usuario_id: int) -> list[dict]:
             f"SELECT r.medicao_id, m.contrato_id, m.numero, m.tipo, {nome_obra.COLUNAS}, c.orgao AS orgao_texto, "
             "o.familia, o.chave, o.nome, COUNT(*) AS respostas, MAX(r.id) AS ate, MAX(r.recebida_em) AS recebida_em, "
             f"MIN(e.tipo='espelho') AS so_faturamento, {_GRUPO} AS grupo, "
-            "GROUP_CONCAT(r.assunto, char(10)) AS assuntos "
+            "GROUP_CONCAT(r.assunto, char(10)) AS assuntos, GROUP_CONCAT(r.id) AS ids "
             "FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id JOIN medicoes m ON m.id=r.medicao_id "
             "JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id "
             "JOIN usuarios u ON u.id=? "
@@ -325,7 +325,8 @@ def nao_vistas(conn, usuario_id: int) -> list[dict]:
                       "orgao": "Faturamento" if r["so_faturamento"] else orgao,
                       "faturamento": bool(r["so_faturamento"]),
                       **nome_obra.campos(r), "numero": r["numero"], "tipo": r["tipo"], "respostas": r["respostas"],
-                      "ate": r["ate"], "recebida_em": r["recebida_em"],
+                      # `ids`: as que a pessoa ainda nao viu; o aviso so' sai sozinho quando todas passaram pela tela dela
+                      "ate": r["ate"], "ids": sorted(int(x) for x in r["ids"].split(",")), "recebida_em": r["recebida_em"],
                       # `nao_entregue`: ao menos um endereco voltou (o aviso pode ser so' de atraso)
                       "grupo": r["grupo"],
                       # a mensagem do colega diz quem escreveu

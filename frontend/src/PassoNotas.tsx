@@ -76,12 +76,12 @@ export function RespostasDoFaturamento({ medicaoIds, aoChegar }: {
         {respostas.map(r => (
           <li key={r.id}>
             <article className="k-cartao k-mensagem">
-              <div className="k-mensagem__cabeca">
+              <div className="k-mensagem__cabeca" data-resposta={r.trecho ? undefined : r.id}>
                 <span className="k-mensagem__remetente">{r.remetente_nome || r.remetente}
                   <span className="k-mensagem__endereco">{r.aviso_automatico ? "E-mail do espelho" : "resposta ao espelho"}</span></span>
                 <time className="k-mensagem__data" dateTime={r.recebida_em}>{diaMes(r.recebida_em)} {fmtHora(r.recebida_em)}</time>
               </div>
-              {r.trecho && <CorpoResposta texto={r.trecho} />}
+              {r.trecho && <div data-resposta={r.id}><CorpoResposta texto={r.trecho} /></div>}
               {r.aviso_automatico && <AvisoDoServidorDeEmail aviso={r.aviso_automatico} />}
               {r.anexos.length > 0 && (
                 <ul className="k-mensagem__anexos">

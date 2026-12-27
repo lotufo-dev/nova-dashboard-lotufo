@@ -145,6 +145,16 @@ describe("Sino", () => {
     expect(api).toHaveBeenCalledWith("/api/correio/respostas/vistas/71", { method: "POST", body: JSON.stringify({ ate: 940 }) });
   });
 
+  it("o aviso com duas mensagens só sai quando as duas apareceram na página", async () => {
+    servidor([{ ...RESPOSTA, id: "resposta:73:952", medicao_id: 73, ate: 952, ids: [951, 952] }]);
+    montar();
+    await screen.findByRole("button", { name: "Notificações, 1 item" });
+    act(() => mostradaNaTela([952]));
+    expect(screen.getByRole("button", { name: "Notificações, 1 item" })).toBeTruthy();
+    act(() => mostradaNaTela([951]));
+    expect(await screen.findByRole("button", { name: "Sem notificações" })).toBeTruthy();
+  });
+
   it("dois cliques no X dispensam só o aviso clicado, e não o que subiu para o lugar dele", async () => {
     const outra = { ...RESPOSTA, id: "resposta:72:50", medicao_id: 72, objeto: "Obra Gama · 2ª Medição", ate: 50 };
     servidor([RESPOSTA, outra]);

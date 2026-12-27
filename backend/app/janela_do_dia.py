@@ -58,11 +58,11 @@ def novidades(conn, desde: datetime.datetime) -> list[dict]:
     d = _sql(desde)
     fatos: list[tuple[str, int, str, str | None]] = []       # (tipo, medicao_id, quando, titulo; sem ele, o do tipo)
     for r in respostas_orgao.com_grupo(conn).execute(
-            f"SELECT r.medicao_id, r.criado_em, e.tipo='espelho' AS do_faturamento, {respostas_orgao._GRUPO} AS grupo, "
+            f"SELECT r.medicao_id, r.criado_em, {respostas_orgao._GRUPO} AS grupo, "
             "COALESCE(NULLIF(r.remetente_nome, ''), r.remetente) AS quem FROM medicao_respostas_orgao r "
             "JOIN envios e ON e.id=r.envio_id WHERE r.criado_em > ? ORDER BY r.id", (d,)):
-        if r["grupo"] in ("resposta", "empresa", "terceiro"):
-            fatos.append(("resposta", r["medicao_id"], r["criado_em"], "Faturamento respondeu" if r["do_faturamento"]
+        if r["grupo"] in ("resposta", "faturamento", "empresa", "terceiro"):
+            fatos.append(("resposta", r["medicao_id"], r["criado_em"], "Faturamento respondeu" if r["grupo"] == "faturamento"
                           else None if r["grupo"] == "resposta" else f"{r['quem']} escreveu na conversa com o órgão"))
     # a passagem de estado: a troca direta (`medicao.estado`) e o boletim registrado (`medicao.valor_atestado`, que leva
     # a boletim_recebido); so' conta quando o estado mudou (a glosa num estado posterior nao e' "aprovada")
