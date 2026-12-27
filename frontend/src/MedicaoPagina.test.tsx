@@ -5,6 +5,7 @@ import type { Usuario } from "./Login";
 import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { MS_PERGUNTA } from "./pedidoConferido";
+import { irHref } from "./rota";
 
 // A pagina da medicao no kit (prototipo final-kit, 03/12/2026): a faixa da situacao, os avisos, as abas dos passos com o
 // painel aberto e a coluna com o Resumo e a Linha do tempo. Os passos tem teste proprio (PassoAnalise, PassoNotas,
@@ -179,6 +180,19 @@ describe("Página da medição: as respostas por e-mail do órgão", () => {
     fireEvent.click(screen.getByRole("button", { name: "Respondi por fora" }));
     fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
     await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/medicoes/6/respostas-orgao/2/respondi-por-fora")).toBe(true));
+  });
+
+  it("trocar de passo na página tira a âncora: o link do sino para o mesmo lugar volta a abrir as respostas", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/contratos/1/espelho": ATIVA, "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    irPara("respostas");
+    pagina();
+    await painel("Análise do órgão");
+    const antes = window.history.length;
+    fireEvent.click(aba(/^Planilha e carta/));
+    await painel("Planilha e carta");
+    expect([window.location.hash, window.location.href.includes("#"), window.history.length]).toEqual(["", false, antes]);
+    act(() => irHref("/obras/1/medicoes/5#respostas"));       // o clique no sino
+    expect(await painel("Análise do órgão")).toBeTruthy();
   });
 });
 

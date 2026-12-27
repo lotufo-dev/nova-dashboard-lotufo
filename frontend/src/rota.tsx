@@ -451,13 +451,13 @@ export function irHref(href: string) {
 
 /** Troca a tela no lugar, mantendo filtros, secao e origem (redirect de rota antiga, raiz -> entrada). Opcoes:
  *  `busca`: os filtros passam a ser esses (a rota antiga que muda de dono, como os Avisos que abriam dentro de Obras);
- *  `secao`: a ancora passa a ser essa (o endereco antigo que cai numa etapa da medicao);
+ *  `secao`: a ancora passa a ser essa (o endereco antigo que cai numa etapa da medicao); vazia, o endereco fica sem ancora;
  *  `semBusca`: o destino nao leva os filtros do endereco de antes. */
 export type OpcoesSubstituir = { busca?: Busca; secao?: string; semBusca?: boolean };
 export function substituir(destino: Rota, opcoes: OpcoesSubstituir = {}) {
   const q = opcoes.busca ? new URLSearchParams(opcoes.busca).toString()
     : opcoes.semBusca ? "" : window.location.search.replace(/^\?/, "");
-  const hash = opcoes.secao !== undefined ? `#${opcoes.secao}` : opcoes.semBusca ? "" : window.location.hash;
+  const hash = opcoes.secao !== undefined ? opcoes.secao && `#${opcoes.secao}` : opcoes.semBusca ? "" : window.location.hash;
   window.history.replaceState(window.history.state, "", `${caminhoDe(destino)}${q ? `?${q}` : ""}${hash}`);
   avisar();
 }

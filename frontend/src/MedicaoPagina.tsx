@@ -31,7 +31,7 @@ import { useProtocolos } from "./Protocolo";
 import type { ComQuem } from "./filaMedicoes";
 import { diasUteis, type ListaMedicoes } from "./listaMedicoes";
 import type { PainelSiga, ProcessoSiga } from "./siga";
-import { type Origem, type Rota, useRota } from "./rota";
+import { type Origem, type Rota, substituir, useRota } from "./rota";
 import { Link } from "./Link";
 import { fmtCompetencia, fmtData, fmtDataPura, fmtHora, fmtMesExtenso } from "./tempo";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
@@ -574,7 +574,13 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       : x.valor_protocolado_centavos !== null ? { valor: x.valor_protocolado_centavos, fonte: "pedido" as const } : null];
   }));
   const nomeAtual = atual >= 1 && atual <= 6 ? PASSOS[atual - 1] : null;
-  const irAtual = () => setVendo(null);
+  // o passo escolhido na pagina tira a ancora do endereco, sem criar historico: com ela, o link do sino (ou o "Atender pedido") para
+  // o mesmo passo seria o endereco em que ja' se esta' e nao faria nada
+  const verPasso = (n: number | null) => {
+    setVendo(n);
+    if (window.location.hash) substituir(aqui, { secao: "" });
+  };
+  const irAtual = () => verPasso(null);
   const feitoDe = (n: number) => sit(n) === "feito" && atual !== 0;
   const falhaConferencia = comPlanilha && (enviada || gerada) && revisao === "falhou" && (
     <Falha aoTentar={() => { setRevisaoDe(null); setTentativa(t => t + 1); }}>Não foi possível conferir a planilha/carta.</Falha>
@@ -791,7 +797,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const avisos: AvisoPagina[] = [];
   const botaoPasso = (n: number, texto: string, cheio = false, secao = `passo-${n}`) => (
     <Link className={`k-botao k-botao--pequeno ${cheio ? "k-botao--cheio" : "k-botao--contorno"}`} para={aqui} secao={secao}
-      ir={secao === "respostas" ? undefined : () => setVendo(n)}>{texto}</Link>
+      ir={secao === "respostas" ? undefined : () => verPasso(n)}>{texto}</Link>
   );
   if (preso.length > 0 && podeEditar) {
     const hora = fmtHora(preso[0].envio_reservado_em!);     // o carimbo do banco, em UTC (tempo.ts)
@@ -912,7 +918,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
               aria-disabled={fechado || undefined} aria-current={s === "atual" && !espera ? "step" : undefined}
               aria-label={dispensado ? `${nome}, não se aplica` : feito ? `${nome}, feito${datas[n] ? ` em ${datas[n]}` : ""}` : naoFeito ? `${nome}, não feito pelo sistema`
                 : espera ? `${nome}: aguardando a outra metade` : undefined}
-              onClick={() => { if (!fechado) setVendo(n === atual && atual !== 0 ? null : n); }}>
+              onClick={() => { if (!fechado) verPasso(n === atual && atual !== 0 ? null : n); }}>
               {feito ? <IconeKit nome="visto" className="k-passos__visto" />
                 : espera ? <IconeKit nome="alerta" className="k-passos__espera" />
                 : s === "atual" ? <span className="k-passos__marca" aria-hidden="true" /> : null}
@@ -997,7 +1003,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           <EnvioNotaTa envios={envios.envios} erro={envios.erro} medicaoId={m.id} outras={envios.outros} podeEditar={podeEditar}
             versaoDocs={versaoNotas + versaoFrc} recarregarEnvios={envios.carregar} aoAnexarItem={() => setVersaoFrc(v => v + 1)}
             aoMudar={aviso => { setErro(""); if (aviso) mostrar(typeof aviso === "string" ? { titulo: aviso } : aviso); return recarregar(); }}
-            pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => setVendo(4)} comSiga={comSiga}>
+            pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => verPasso(4)} comSiga={comSiga}>
             {(email, anexos) => grade(<>{email}{respostas}</>, anexos ?? resumo)}
           </EnvioNotaTa>
         ) : grade(<>{corpo(aberta)}{respostas}</>, resumo)}
