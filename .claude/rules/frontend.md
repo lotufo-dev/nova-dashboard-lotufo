@@ -115,7 +115,7 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
 - **Lista já vista abre com a resposta de antes** (`memoria.ts`): Fila, Mês, 12 meses, Obras, Início, SIGA, Financeiro e
   Documentos. A última resposta fica na aba por 5 minutos; a tela abre com ela, faz ao servidor a mesma pergunta de
   sempre e troca o que mudou. Toda gravação apaga tudo. Passou de 0,3 s conferindo, o bloco fica no cinza de relendo
-  (`useRelendo`); a conferência que falha aparece, nunca atrás de um número velho. A página da obra e a da medição, onde
+  (`useRelendo`); passou de 1 s, a moldura escreve "Conferindo…" (`Conferindo`); a conferência que falha aparece, nunca atrás de um número velho. A página da obra e a da medição, onde
   se age, esperam o servidor. Quem recebe a resposta não a altera: copia antes de ordenar.
 - **Página nova entra em quatro lugares, e só neles:** o tipo `Rota`, `parseRota` e `caminhoDe` (`rota.tsx`); a área
   dela em `AREAS` e o recorte em `RECORTE_DA_PAGINA` (`navegacao.ts`) e o item ou a aba em `menuMoldura.ts`, se for do

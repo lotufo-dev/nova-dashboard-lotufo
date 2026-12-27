@@ -808,6 +808,13 @@
 .k-topo__linha-busca { padding: var(--k-espaco-3); border-top: 1px solid var(--ta-cinza-200); }
 .k-topo__botao { color: var(--ta-cinza-500); }
 .k-topo__botao--busca, .k-topo__botao--sino { color: var(--ta-cinza-700); }
+/* .k-conferindo: "Conferindo…", com o .k-girador, enquanto a lista que abriu com a resposta de antes espera o servidor por mais
+     de 1 s (memoria.ts). Dentro do .k-casca__topo, pendurada embaixo da barra: não empurra a lista, acompanha a rolagem e
+     deixa o clique passar. */
+.k-conferindo { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); pointer-events: none; }
+.k-conferindo__texto { display: flex; align-items: center; gap: var(--k-espaco-2); margin-top: var(--k-espaco-2); padding: 3px var(--k-espaco-3);
+  border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-pilula); background: var(--ta-branco); box-shadow: var(--ta-sombra-sm);
+  color: var(--ta-cinza-700); font-size: var(--ta-texto-14); line-height: 20px; white-space: nowrap; }
 
 /* ------------------------------------------------------------------ busca única
    .k-busca: procurar obra, medição, processo, nota ou entidade no sistema todo (uma só, no topo). Texto de espera padrão

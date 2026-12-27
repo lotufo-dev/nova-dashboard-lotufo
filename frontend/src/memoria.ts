@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 // A MEMORIA DAS LISTAS: a ultima resposta de cada tela de lista fica nesta aba. A tela abre com ela, faz ao servidor a
 // mesma pergunta de sempre e troca o que mudou; voltar a' lista deixa de passar pelo esqueleto. So' as listas (LISTAS): a
@@ -58,14 +58,34 @@ export async function lerLista<T>(caminho: string, ler: () => Promise<Response>)
   }
 }
 
-/** O cinza de "relendo" do kit na lista que abriu com a resposta de antes: so' quando a conferencia passa da espera do
- *  esqueleto (--k-espera-esqueleto). Vai direto no atributo dos blocos, como a marca que desliza (movimentoQueOrienta.ts):
- *  a tabela grande nao se redesenha para mudar de cor. Com mais de uma conferencia no ar, sai com a ultima. */
+/** A lista que abriu com a resposta de antes, enquanto a conferencia nao chega. Passada a espera do esqueleto
+ *  (--k-espera-esqueleto), o cinza de "relendo" do kit; passado 1 s, a moldura escreve "Conferindo…" (Moldura.tsx). O cinza
+ *  vai direto no atributo dos blocos, como a marca que desliza (movimentoQueOrienta.ts): a tabela grande nao se redesenha
+ *  para mudar de cor. Com mais de uma conferencia no ar, sai com a ultima. */
 const ESPERA_MS = 300;
+const DEMORA_MS = 1_000;
+type Conferencia = { demorou: boolean };
+const noAr = new Set<Conferencia>();          // as da tela aberta: ao sair, ela leva as suas
+const ouvintes = new Set<() => void>();
+const avisar = () => { for (const f of [...ouvintes]) f(); };
+
+/** Ha' conferencia no ar que ja' passou de 1 s? */
+export function useConferindo(): boolean {
+  const [ha, setHa] = useState(false);
+  useEffect(() => {
+    const ver = () => setHa([...noAr].some(c => c.demorou));
+    ver();
+    ouvintes.add(ver);
+    return () => { ouvintes.delete(ver); };
+  }, []);
+  return ha;
+}
+
 export type Vigiar = (conferencia: Promise<unknown>) => void;
 export function useRelendo(): [bloco: (el: HTMLElement | null) => void, vigiar: Vigiar] {
   const blocos = useRef(new Set<HTMLElement>());
   const demoradas = useRef(0);
+  const encerrar = useRef(new Set<() => void>());
   const bloco = useCallback((el: HTMLElement | null) => { if (el) blocos.current.add(el); }, []);
   const vigiar = useCallback((conferencia: Promise<unknown>) => {
     const mudar = (n: 1 | -1) => {
@@ -75,10 +95,22 @@ export function useRelendo(): [bloco: (el: HTMLElement | null) => void, vigiar: 
         else { el.removeAttribute("data-estado"); el.removeAttribute("aria-busy"); }
       }
     };
-    let demorou = false;
-    const relogio = setTimeout(() => { demorou = true; mudar(1); }, ESPERA_MS);
-    const fim = () => { clearTimeout(relogio); if (demorou) mudar(-1); };
+    const esta: Conferencia = { demorou: false };
+    let cinza = false;
+    noAr.add(esta);
+    const espera = setTimeout(() => { cinza = true; mudar(1); }, ESPERA_MS);
+    const demora = setTimeout(() => { esta.demorou = true; avisar(); }, DEMORA_MS);
+    const fim = () => {
+      if (!encerrar.current.delete(fim)) return;
+      clearTimeout(espera);
+      clearTimeout(demora);
+      if (cinza) mudar(-1);
+      noAr.delete(esta);
+      avisar();
+    };
+    encerrar.current.add(fim);
     conferencia.then(fim, fim);
   }, []);
+  useEffect(() => { const minhas = encerrar.current; return () => { for (const fim of [...minhas]) fim(); }; }, []);
   return [bloco, vigiar];
 }
