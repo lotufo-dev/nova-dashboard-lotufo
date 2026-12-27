@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { useFocoNaCaixa } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Selo } from "./pecasKit";
@@ -66,11 +66,30 @@ export function Botao({ tom = "contorno", pequeno, igual, icone, ocupado, gerund
   return <>{botao}<span className="k-so-leitor" role="status">{confirmado ? confirmacao.anuncio : ""}</span></>;
 }
 
-/** O link do kit em forma de botao (ato que nao sai da pagina): "Registrar revisão", "Preparar PDF para assinatura". */
-export function BotaoLink({ icone, className, children, ...resto }: { icone?: NomeIconeKit; children: ReactNode } & ButtonHTMLAttributes<HTMLButtonElement>) {
+/** O link do kit em forma de botao (ato que nao sai da pagina): "Registrar revisão", "Preparar PDF para assinatura".
+ *  `ocupado` e `gerundio` como no `Botao`, com a largura do clique; o gerundio que nao cabe nela fica para o leitor de tela, e so' o
+ *  girador aparece. */
+export function BotaoLink({ icone, ocupado, gerundio, className, children, onClick, ...resto }: {
+  icone?: NomeIconeKit; ocupado?: boolean; gerundio?: string; children: ReactNode;
+} & ButtonHTMLAttributes<HTMLButtonElement>) {
+  const link = useRef<HTMLButtonElement>(null);
+  const [largura, setLargura] = useState<string>(), [soGira, setSoGira] = useState(false);
+  useLayoutEffect(() => {
+    if (!ocupado) setSoGira(false);
+    else if (largura && link.current!.offsetWidth > Math.ceil(parseFloat(largura))) setSoGira(true);
+  }, [ocupado, gerundio, largura]);
+  const parado = ocupado || resto["aria-disabled"] === true || resto["aria-disabled"] === "true";
   return (
-    <button type="button" {...resto} className={cx("k-link", icone && "k-link--icone", className)}>
-      {icone && <IconeKit nome={icone} />}{children}
+    <button type="button" {...resto} ref={link} className={cx("k-link", icone && "k-link--icone", className)}
+      style={ocupado ? { ...resto.style, minWidth: largura } : resto.style}
+      aria-busy={ocupado || undefined} aria-disabled={parado || undefined}
+      onClick={ev => {
+        if (parado) { ev.preventDefault(); return; }
+        setLargura(getComputedStyle(ev.currentTarget).width);
+        onClick?.(ev);
+      }}>
+      {ocupado ? <><Girador className="k-icone--16" />{soGira ? <span className="k-so-leitor">{gerundio ?? children}</span> : gerundio ?? children}</>
+        : <>{icone && <IconeKit nome={icone} />}{children}</>}
     </button>
   );
 }

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Botao, MS_CONFIRMACAO, Soltar, Tirar, useConfirmacao } from "./medicaoKit";
+import { Botao, BotaoLink, MS_CONFIRMACAO, Soltar, Tirar, useConfirmacao } from "./medicaoKit";
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -10,6 +10,46 @@ function Salvar({ ocupado }: { ocupado?: boolean }) {
   const [confirmacao, confirmar] = useConfirmacao("Salvo", "Processo salvo.");
   return <Botao ocupado={ocupado} gerundio="Salvando…" confirmacao={confirmacao} onClick={confirmar}>Salvar</Botao>;
 }
+
+describe("BotaoLink ocupado", () => {
+  const anexar = (extra: object = {}) => <BotaoLink icone="clipe" style={{ width: "240px" }} {...extra}>Anexar o que o órgão mandou (PDF)</BotaoLink>;
+
+  // no pe' do espelho, o link que encolhia trazia "Registrar envio externo" para o lugar de "Enviar ao faturamento"
+  it("o gerúndio com o girador, na largura do clique, sem segundo clique; no fim, como era", () => {
+    const clique = vi.fn();
+    const { rerender } = render(anexar({ onClick: clique }));
+    const link = screen.getByRole("button");
+    fireEvent.click(link);
+    rerender(anexar({ onClick: clique, ocupado: true, gerundio: "Enviando… 10%" }));
+    expect(link.textContent).toBe("Enviando… 10%");
+    expect(link.querySelectorAll("svg, .k-girador")).toHaveLength(1);
+    expect([link.style.minWidth, link.getAttribute("aria-busy"), link.getAttribute("aria-disabled")]).toEqual(["240px", "true", "true"]);
+    fireEvent.click(link);
+    expect(clique).toHaveBeenCalledTimes(1);
+    rerender(anexar({ onClick: clique }));
+    expect([link.textContent, link.style.minWidth, link.getAttribute("aria-busy")]).toEqual(["Anexar o que o órgão mandou (PDF)", "", null]);
+  });
+
+  it("onde o gerúndio não cabe, só gira: o vizinho não anda", () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return [...this.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent === "Abrindo…") ? 86 : 60;
+    });
+    const { rerender } = render(<BotaoLink style={{ width: "60px" }}>Reenviar</BotaoLink>);
+    const link = screen.getByRole("button");
+    fireEvent.click(link);
+    rerender(<BotaoLink style={{ width: "60px" }} ocupado gerundio="Abrindo…">Reenviar</BotaoLink>);
+    expect(link.querySelector(".k-so-leitor")!.textContent).toBe("Abrindo…");
+    expect(link.offsetWidth).toBe(60);
+    vi.restoreAllMocks();
+  });
+
+  it("desligado por outro ato, não age", () => {
+    const clique = vi.fn();
+    render(anexar({ onClick: clique, "aria-disabled": true }));
+    fireEvent.click(screen.getByRole("button"));
+    expect(clique).not.toHaveBeenCalled();
+  });
+});
 
 describe("Botao: resposta ao clique (#1006)", () => {
   it("confirma no próprio botão, anuncia na região viva e volta ao texto normal", () => {
