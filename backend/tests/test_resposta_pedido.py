@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from app import arquivos, correio, db, falhas_envio, graph, registro_envios, respostas_orgao
+from app import arquivos, correio, db, falhas_envio, graph, registro_envios, respostas_orgao, sino
 from tests.test_api_planilha_envio import _linha, _medicao, _planilha, _resposta_simulada, api  # noqa: F401 (fixture)
 from tests.test_classificacao_resposta import _classificar, _com_quem, _respondida
 from tests.test_correio import caixa_com_recado_interno, conferir_que_o_recado_nao_foi
@@ -306,6 +306,8 @@ def test_minha_conta_nao_conta_o_email_que_se_resolveu_por_fora(api, tmp_path, m
         m.setattr(correio, "cliente", CorreioFalso(falha=graph.TokenRecusado("a Microsoft recusou")))
         assert cl.post(f"{url}/resposta", json=corpo).status_code == 422
     c = db.get_conn()
+    item, = sino._nao_enviados(c)           # o aviso abre o passo em que esta' o "Responder com documento"
+    assert (item["titulo"], item["destino"]["passo"]) == ("Resposta não enviada: recusada pela conta Microsoft", "analise")
     uid = falhas_envio.abertas(c)[0]["usuario_id"]
     assert falhas_envio.situacao(c, uid)["nao_enviados"] == 1
     assert cl.post(f"{url}/respondi-por-fora", json={"dia": "2026-11-11"}).status_code == 200

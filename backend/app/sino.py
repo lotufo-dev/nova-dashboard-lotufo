@@ -142,7 +142,7 @@ def _conta(conn, usuario: dict, agora: datetime.datetime) -> list[dict]:
 _NAO_ENVIADO = {"protocolo": ("Protocolo não enviado: recusado", "envio"), "planilha": ("Planilha não enviada: recusada", "planilha"),
                 "planilha_complemento": ("Complemento não enviado: recusado", "planilha"),
                 "assinados": ("Documentos assinados não enviados: recusados", "analise"),
-                "espelho": ("Espelho não enviado: recusado", "espelhos"), "resposta_pedido": ("Resposta não enviada: recusada", "envio")}
+                "espelho": ("Espelho não enviado: recusado", "espelhos"), "resposta_pedido": ("Resposta não enviada: recusada", "analise")}
 
 
 def _nao_enviados(conn) -> list[dict]:
