@@ -83,6 +83,39 @@ Há nota que fatura duas ou mais medições. O vínculo era sempre da nota intei
   pela saída do espelho, inteira. A nota partilhada que o RM deixa de devolver e volta a devolver não tem o vínculo
   refeito sozinha (`docs/adr/0006`): religa-se pela correção de cadastro.
 
+## O PDF e o lançamento da mesma nota viram uma linha só (26/12/2026)
+
+O RM que chega com o número da nota confirma a linha do PDF. O par se desencontrava quando o número só ficava certo
+depois (digitado errado no RM e corrigido) ou quando o PDF entrava enquanto o lançamento era refeito: a mesma nota
+ficava em duas linhas, e a medição paga seguia em aberto ou contava em dobro. Decidimos que a sincronização junta as
+duas só com a prova inteira (`sincronizacao_rm.juntar_pdf_ao_lancamento`): medição viva, mesma coligada, mesmo número,
+mesmo valor e um lançamento ativo só, que não está em outra medição nem com o PDF de outra nota.
+
+- Fica a linha do RM, que tem os títulos; ela recebe o PDF, o "Validar" e a medição em que o PDF foi anexado. A linha
+  do PDF não se apaga: fica como substituída, fora de toda conta, com o que ela era na auditoria (`nota.juntada`).
+- O PDF que a pessoa anexa de novo na medição entra no lançamento de hoje, e as duas linhas se juntam na hora, mesmo
+  com o valor diferente do RM: foi a pessoa que o pôs ali.
+- O PDF que o sistema não lê, solto de novo, abre outra vez o formulário de número, data e valor, e a nota digitada se
+  junta na hora como a lida. No par medição e reajuste, o arquivo volta para a metade que já o tem.
+- No resto nada se mexe sozinho. A versão que tirava a nota da outra medição quando o vínculo era só pelo valor foi
+  descartada: ela trocava o PDF de lugar quando o número errado era o de outra nota nossa, e travava o envio de uma nota
+  certa. O aviso da medição (`nota_fora_da_medicao`) diz onde a nota está e o que a pessoa faz:
+  - ligada a outra medição pelo RM: o administrador desfaz o vínculo lá;
+  - ligada a uma medição cancelada ou desistida, ou com o PDF anexado na outra medição: o administrador não a desfaz; a
+    correção de cadastro do dono a desliga;
+  - com o PDF de outra nota (o número errado era o dela): anexa-se de novo o PDF de cada uma na medição dela;
+  - por outro valor no RM: confere-se o valor lá ou, se o do RM está certo, anexa-se o PDF de novo;
+  - em dois lançamentos ativos: o faturamento cancela o repetido.
+- O aviso vale também na medição recebida: em consórcio a fatura paga pelo órgão a recebe com a nota da empresa ainda em
+  dobro, e o em aberto ficaria errado sem ninguém saber. Nela quem anexa o PDF é o administrador (`docs/adr/0006`).
+- Enquanto a pessoa não age, a nota certa não trava o envio: na conferência com o espelho, a vaga é da nota cujo PDF diz
+  aquele valor, e só depois da que tem aquele valor no RM. O lançamento pode estar com o valor da nota vizinha.
+- Desfeito o vínculo, a sincronização seguinte junta a nota ao PDF dela, e a medição que a perdeu relê as notas que
+  ficaram: a certa ocupa a vaga, e o passo Notas fecha se nada falta.
+- Não junta quando o PDF está numa medição cancelada ou desistida, que não recebe nota: o lançamento fica em "NFs sem
+  medição", e o PDF anexado na medição refeita o liga a ela.
+- Vale também para os pares desencontrados antes desta regra, na primeira sincronização depois dela.
+
 ## Consequências
 
 - Duas notas ativas com o mesmo valor para a mesma saída, ou para a mesma medição sem espelho, ficam soltas e a

@@ -395,6 +395,25 @@ def test_pdf_sem_texto_pede_digitacao_e_manual_vincula(conn, usuario, integra, _
     assert conn.execute("SELECT numero_nf FROM medicao_documentos WHERE id=?", (r["documento_id"],)).fetchone()[0] == "3102"
 
 
+def test_nota_digitada_com_data_de_emissao_futura_ou_anterior_a_competencia_e_recusada(conn, usuario, integra, _texto, monkeypatch):
+    """O ano trocado na digitacao (2027 no lugar de 2026) nao entra: nota do dia vale, a de amanha nao."""
+    _, mid, saidas = integra
+    monkeypatch.setattr(notas.tempo, "hoje_local", lambda: datetime.date(2026, 7, 15))
+    _texto("")
+    doc = notas.anexar_pdf(conn, usuario, mid, PDF, "sem-texto.pdf")["documento_id"]
+    for emissao in ("2026-07-16", "2027-07-15"):
+        with pytest.raises(ValueError, match="A data de emissão não pode ser depois de hoje"):
+            notas.registrar_manual(conn, usuario, mid, doc, 3102, emissao, saidas[1]["valor"])
+    # nem a anterior ao mes medido: o ano passado, ou o ano com dois algarismos (o campo de data guarda 0026)
+    competencia = medicoes.detalhe(conn, mid)["competencia"]
+    vespera = (datetime.date.fromisoformat(f"{competencia}-01") - datetime.timedelta(days=1)).isoformat()
+    for emissao in (vespera, "2025-07-15", "0026-07-15"):
+        with pytest.raises(ValueError, match=f"anterior à competência da medição .{competencia[5:]}/{competencia[:4]}."):
+            notas.registrar_manual(conn, usuario, mid, doc, 3102, emissao, saidas[1]["valor"])
+    assert conn.execute("SELECT COUNT(*) FROM notas_fiscais").fetchone()[0] == 0
+    assert notas.registrar_manual(conn, usuario, mid, doc, 3102, "2026-07-15", saidas[1]["valor"])["conferencia"] == []
+
+
 def test_nota_de_consorciada_e_so_documento(conn, usuario, integra, _texto):
     _, mid, _ = integra
     _texto(_fixture("3102-integra-vg.txt").replace(CNPJ_PROPRIA, CNPJ_BETA))

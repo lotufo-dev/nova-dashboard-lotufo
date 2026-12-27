@@ -2,6 +2,7 @@
 vincular nota do RM e validar (issue #996)."""
 import datetime
 import sqlite3
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -20,6 +21,11 @@ class ManualIn(BaseModel):
     numero: int = Field(ge=1, le=999_999_999)
     emissao: datetime.date
     valor: str = Field(min_length=1, max_length=40)
+    emissor: Literal["lotufo", "outra"] | None = None       # obra de consorcio: quem emitiu a nota
+
+
+class DocumentoIn(BaseModel):
+    documento_id: int = Field(ge=1, le=MAX_INT64)
 
 
 class JustificativaIn(BaseModel):
@@ -43,11 +49,16 @@ def listar(medicao_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
         "SELECT nota_id FROM medicao_resposta_notas WHERE medicao_id=? AND nota_id IS NOT NULL", (medicao_id,))}
     lista = [{**n, "conferencia": atuais.get(n["nota_id"], n["conferencia"]), "pela_resposta": n["nota_id"] in da_resposta}
              for n in sincronizacao_rm.notas_da_medicao(conn, medicao_id)]
+    de_outra = notas.documentos_de_outra_empresa(conn, medicao_id)
     return {"esperadas": notas.esperadas(conn, medicao_id),
             "notas": lista,
             "faltam": notas.faltam(conn, medicao_id),
-            "documentos_sem_nota": notas.documentos_sem_nota(conn, medicao_id),
+            "anexar_de_novo": notas.pede_o_pdf_de_novo(conn, medicao_id),
+            # em consorcio, o dito de outra empresa fica na lista sem pedir os dados
+            "documentos_sem_nota": [{**d, "outra_empresa": d["documento_id"] in de_outra}
+                                    for d in notas.documentos_sem_nota(conn, medicao_id)],
             "documentos_de_fora": notas.documentos_de_fora(conn, medicao_id),
+            "consorcio": frc.de_consorcio(conn, medicao_id),        # a nota digitada precisa dizer quem a emitiu
             "pode_declarar": m["estado"] in medicoes.ESTADOS_ESPELHO,
             "a_validar": notas.a_validar(conn, medicao_id)}
 
@@ -72,6 +83,7 @@ def manual(medicao_id: ID, dados: ManualIn, usuario: dict = Depends(exigir("edit
            conn: sqlite3.Connection = Depends(conexao)):
     _medicao_existe(conn, medicao_id)
     try:
+        notas.conferir_emissor_da_digitada(conn, medicao_id, dados.emissor)
         valor = dinheiro.parse_brl(dados.valor)
         return notas.registrar_manual(conn, usuario, medicao_id, dados.documento_id, dados.numero,
                                       dados.emissao.isoformat(), valor)
@@ -86,6 +98,18 @@ def tirar_documento(medicao_id: ID, documento_id: ID, usuario: dict = Depends(ex
     _medicao_existe(conn, medicao_id)
     try:
         notas.tirar_documento_de_fora(conn, usuario, medicao_id, documento_id)
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    return {"ok": True}
+
+
+@router.post("/api/medicoes/{medicao_id}/notas/de-outra-empresa")
+def de_outra_empresa(medicao_id: ID, dados: DocumentoIn, usuario: dict = Depends(exigir("editar_cadastros")),
+                     conn: sqlite3.Connection = Depends(conexao)):
+    """Obra de consorcio: o PDF sem leitura e' de outra empresa e fica so' como arquivo."""
+    _medicao_existe(conn, medicao_id)
+    try:
+        notas.dizer_de_outra_empresa(conn, usuario, medicao_id, dados.documento_id)
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     return {"ok": True}

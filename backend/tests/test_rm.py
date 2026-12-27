@@ -187,6 +187,35 @@ def test_valor_exato_unico_aloca_e_proximo_fica_sem_alocacao(conn, cid, tmp_path
     assert sorted(n["idmov"] for n in rec["nfs_sem_medicao"]) == [2, 3]
 
 
+def test_valor_da_nota_trocado_no_rm_depois_do_vinculo_aparece_na_conferencia_e_no_aviso(conn, cid, tmp_path):
+    """docs/adr/0013: a nota de outro valor vira aviso de divergencia. A conferencia compara com o valor de HOJE da nota,
+    o que entra no Protocolado e no Em aberto: um zero a mais no RM aparece, e o RM corrigido tira a linha."""
+    from app import notas
+    mid = _medicao(conn, cid, 3, 500_01)
+
+    def acusa(valor):
+        sincronizacao_rm.sincronizar(conn, _simulador(tmp_path, [_nf(7, valor)], []))
+        return ([(x["medicao_id"], x["valor_centavos"], x["alocado_centavos"])
+                 for x in sincronizacao_rm.reconciliacao(conn)["divergencias"]],
+                [(a["medicao_id"], a["mensagem"]) for a in notas.avisos(conn) if a["tipo"] == "nota_acima_da_medicao"])
+    assert acusa(500.01) == ([], [])
+    assert acusa(5000.1) == ([(mid, 500_01, 5000_10)],
+                             [(mid, "nota 7 de R$ 5.000,10 é maior que a medição (R$ 500,01)")])
+    assert acusa(500.0) == ([(mid, 500_01, 500_00)], [])       # a menos: so' a divergencia
+    assert acusa(500.01) == ([], [])                           # o RM corrigido: nada sobra acusando
+
+
+def test_divergencia_do_dia_do_vinculo_sai_quando_o_rm_corrige_o_valor(conn, cid, tmp_path):
+    from app import notas
+    mid = _medicao(conn, cid, 4, 800_01)
+    sincronizacao_rm.sincronizar(conn, _simulador(tmp_path, [_nf(8, 800.1)], []))
+    _ligar(conn, mid, 8)
+    assert [x["medicao_id"] for x in sincronizacao_rm.reconciliacao(conn)["divergencias"]] == [mid]
+    sincronizacao_rm.sincronizar(conn, _simulador(tmp_path, [_nf(8, 800.01)], []))
+    assert sincronizacao_rm.reconciliacao(conn)["divergencias"] == []
+    assert not [a for a in notas.avisos(conn) if a["tipo"] == "nota_acima_da_medicao"]
+
+
 def test_reconciliacao_pagina_as_nfs_sem_medicao_com_total_exato(conn, cid, tmp_path):
     """#22: a lista vem em paginas de 200, com o total exato; a segunda pagina traz o resto, sem repetir."""
     cli = _simulador(tmp_path, [_nf(i, 999.0) for i in range(1, 251)], [])
@@ -2905,6 +2934,21 @@ def test_custo_sincronizado_duas_vezes_nao_duplica_e_substitui(conn, tmp_path):
     sincronizacao_rm.sincronizar(conn, cli)
     assert [tuple(x) for x in conn.execute("SELECT tarefa, valor_centavos FROM rm_custo_tarefas")] == [("1.02", 100)]
     assert conn.execute("SELECT COUNT(*) FROM rm_estoque_baixas").fetchone()[0] == 0
+
+
+def test_custo_vazio_mantem_o_retrato_anterior_avisa_e_a_rodada_seguinte_busca_de_novo(conn, tmp_path):
+    """A consulta de custo que responde vazia com custo ja' guardado (consulta editada ou permissao perdida no RM) e'
+    falha: o retrato fica, a rodada diz o que houve e a agendada seguinte tenta de novo. Sem retrato, vazia e' vazia."""
+    r = sincronizacao_rm.sincronizar(conn, _simulador_custo(tmp_path, [], []))
+    assert (r["custo_tarefas"], r["custo_erro"]) == (0, None)
+    sincronizacao_rm.sincronizar(conn, _simulador_custo(tmp_path, [_custo(), _custo(trf="1.03")], [_estoque()]))
+    conn.execute("UPDATE rm_sincronizacoes SET iniciado_em=datetime('now', '-2 days')"); conn.commit()
+    r = sincronizacao_rm.sincronizar(conn, _simulador_custo(tmp_path, [], []), "agendado")
+    assert r["estado"] == "success" and r["custo_erro"] == (
+        "A consulta de custo do RM (DASH25) veio vazia: o custo anterior foi mantido"), r
+    assert [conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("rm_custo_tarefas", "rm_estoque_baixas")] == [2, 1]
+    r = sincronizacao_rm.sincronizar(conn, _simulador_custo(tmp_path, [_custo(valor=1.0)], [_estoque()]), "agendado")
+    assert (r["custo_tarefas"], r["custo_erro"]) == (1, None)
 
 
 def test_sem_consulta_de_custo_as_notas_sincronizam_e_o_erro_fica_na_rodada(conn, cid, tmp_path):

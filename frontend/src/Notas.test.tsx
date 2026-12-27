@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
 import { Notas } from "./Notas";
 import { ProvedorMensagens } from "./mensagemFlutuante";
+import { hojeLocal } from "./tempo";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
@@ -459,6 +460,17 @@ describe("Notas: soltar os PDFs", () => {
     expect(document.querySelector(".k-soltar")).not.toBeNull();
   });
 
+  it("no passo feito, a área de soltar volta quando o aviso pede o PDF de novo; quem só consulta não a vê", async () => {
+    api.mockResolvedValue(comNota({}, { anexar_de_novo: true }));
+    const { unmount } = montar(<Notas medicao={medicao} podeEditar feito aoMudar={() => {}} />);
+    await screen.findByText("nº 2288");
+    expect(document.querySelector(".k-soltar")).not.toBeNull();
+    unmount();
+    montar(<Notas medicao={medicao} podeEditar={false} feito aoMudar={() => {}} />);
+    await screen.findByText("nº 2288");
+    expect(document.querySelector(".k-soltar")).toBeNull();
+  });
+
   // issue #188: a execucao e o reajuste em dois blocos; cada um anexa na sua medicao
   it("dois blocos: o título e o anexo de cada um vão para a medição do bloco", async () => {
     api.mockImplementation(async (url: string) => url === "/api/medicoes/1/notas" ? DADOS : { ...DADOS, faltam: 2,
@@ -511,6 +523,108 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     registrar({ nota_id: 5, conferencia: [], faltam: 0, estado: "nota_emitida" });
     expect(await screen.findByText("Nota 2290 registrada manualmente e vinculada; medição em Nota emitida")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Registrar nota" })).toBeNull();
+  });
+
+  it("o arquivo já anexado só pede os dados outra vez quando o servidor diz; no par, vão para a metade que o tem", async () => {
+    api.mockImplementation((_url: string, opts?: { method?: string }) => Promise.resolve(opts?.method === "POST"
+      ? { nota_id: 5, conferencia: [], faltam: 0, estado: "nota_emitida", medicao_id: 4 } : comNota({ leitura: null }, { anexar_de_novo: true })));
+    apiForm.mockResolvedValueOnce({ ...SEM_LEITURA, repetido: true, digitar_de_novo: false });
+    montar(<Notas medicao={medicao} podeEditar feito nomes={{ 4: "Execução" }} aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("scan.pdf")]);
+    expect(await screen.findByText("Arquivo já anexado a esta medição")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Registrar nota" })).toBeNull();
+    // o aviso pede os dois PDFs: um formulário por vez, e o segundo se abre pelo botão da linha dele
+    for (const id of [9, 10]) apiForm.mockResolvedValueOnce({ ...SEM_LEITURA, documento_id: id, repetido: true, digitar_de_novo: true, medicao_id: 4 });
+    soltarEm(document, [pdf("scan 1.pdf"), pdf("scan 2.pdf")]);
+    const digitar = async (nome: RegExp, numero: string) => {
+      const item = (await screen.findByText(nome)).closest("li")!;
+      fireEvent.change(within(item).getByLabelText(/Número da nota/), { target: { value: numero } });
+      fireEvent.change(within(item).getByLabelText(/Emissão/), { target: { value: "2026-09-14" } });
+      fireEvent.input(within(item).getByLabelText(/Valor bruto/), { target: { value: "1" }, inputType: "insertText", data: "1" });
+      fireEvent.click(within(item).getByRole("button", { name: "Registrar nota" }));
+      expect(await screen.findByText(`Nota ${numero} registrada manualmente e vinculada (Execução); medição em Nota emitida`)).toBeTruthy();
+    };
+    await digitar(/^scan 1\.pdf: o PDF não tem texto/, "155");
+    fireEvent.click(await screen.findByRole("button", { name: "Informar número, data e valor" }));
+    await digitar(/^scan 2\.pdf: o PDF não tem texto/, "154");
+    expect(screen.queryByRole("button", { name: "Informar número, data e valor" })).toBeNull();
+    const posts = api.mock.calls.filter(c => (c[1] as { method?: string } | undefined)?.method === "POST");
+    expect(posts.map(c => [c[0], JSON.parse((c[1] as { body: string }).body).documento_id])).toEqual([
+      ["/api/medicoes/4/notas/manual", 9], ["/api/medicoes/4/notas/manual", 10]]);
+  });
+
+  it("em consórcio a tela pergunta quem emitiu: a de outra empresa fica só como arquivo; a da Lotufo é registrada", async () => {
+    apiForm.mockResolvedValue(SEM_LEITURA);
+    api.mockImplementation((_url: string, opts?: { method?: string }) => Promise.resolve(opts?.method === "POST"
+      ? { nota_id: 5, conferencia: [], faltam: 0, estado: "espelho_enviado" } : { ...DADOS, consorcio: true }));
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("scan.pdf")]);
+    const item = (await screen.findByText(/scan\.pdf: o PDF não tem texto/)).closest("li")!;
+    fireEvent.change(within(item).getByLabelText(/Número da nota/), { target: { value: "555" } });
+    fireEvent.change(within(item).getByLabelText(/Emissão/), { target: { value: "2026-09-14" } });
+    fireEvent.input(within(item).getByLabelText(/Valor bruto/), { target: { value: "1" }, inputType: "insertText", data: "1" });
+    fireEvent.click(within(item).getByRole("button", { name: "Registrar nota" }));
+    expect(within(item).getByText("Diga quem emitiu a nota.")).toBeTruthy();
+    expect(api).toHaveBeenCalledTimes(2);                 // as duas leituras; nada gravado
+    fireEvent.click(within(item).getByRole("radio", { name: "Outra empresa do consórcio" }));
+    expect(within(item).queryByLabelText(/Número da nota/)).toBeNull();
+    expect(within(item).queryByRole("button", { name: "Registrar nota" })).toBeNull();
+    expect(within(item).getByText("A nota de outra empresa fica só como arquivo, sem entrar nas notas da Lotufo.")).toBeTruthy();
+    expect(within(item).getByRole("button", { name: "Manter somente o arquivo" })).toBeTruthy();
+    fireEvent.click(within(item).getByRole("radio", { name: "Lotufo" }));
+    fireEvent.click(within(item).getByRole("button", { name: "Registrar nota" }));
+    expect(api).toHaveBeenCalledWith("/api/medicoes/1/notas/manual", expect.objectContaining({
+      body: JSON.stringify({ documento_id: 9, numero: 555, emissao: "2026-09-14", valor: "0,01", emissor: "lotufo" }) }));
+    expect(await screen.findByText("Nota 555 registrada manualmente e vinculada")).toBeTruthy();
+  });
+
+  it("a resposta “outra empresa” fica guardada: o arquivo para de pedir os dados, e “É nota da Lotufo” volta atrás", async () => {
+    apiForm.mockResolvedValue(SEM_LEITURA);
+    let dita = false;
+    api.mockImplementation((url: string, opts?: { method?: string }) => {
+      if (opts?.method === "POST") { dita = url.endsWith("/notas/de-outra-empresa"); return Promise.resolve({ ok: true }); }
+      return Promise.resolve({ ...DADOS, consorcio: true, documentos_sem_nota: [{ documento_id: 9, nome: "scan.pdf", outra_empresa: dita }] });
+    });
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("scan.pdf")]);
+    const item = (await screen.findByText(/scan\.pdf: o PDF não tem texto/)).closest("li")!;
+    fireEvent.click(within(item).getByRole("radio", { name: "Outra empresa do consórcio" }));
+    fireEvent.click(within(item).getByRole("button", { name: "Manter somente o arquivo" }));
+    const lista = await screen.findByRole("list", { name: "PDFs sem leitura" });
+    expect(api).toHaveBeenCalledWith("/api/medicoes/1/notas/de-outra-empresa", { method: "POST", body: JSON.stringify({ documento_id: 9 }) });
+    expect(within(lista).getByText("Nota de outra empresa do consórcio")).toBeTruthy();
+    expect(screen.queryByText(/informe número, data e valor/i)).toBeNull();
+    expect(screen.queryByText("Informar número, data e valor")).toBeNull();
+    fireEvent.click(within(lista).getByRole("button", { name: "É nota da Lotufo" }));
+    expect((screen.getByRole("radio", { name: "Lotufo" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Registrar nota" })).toBeTruthy();
+  });
+
+  it("data de emissão depois de hoje ou antes do mês medido não vai ao servidor e a tela diz o que conferir", async () => {
+    apiForm.mockResolvedValue(SEM_LEITURA);
+    api.mockResolvedValue(DADOS);
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf("scan.pdf")]);
+    const item = (await screen.findByText(/scan\.pdf: o PDF não tem texto/)).closest("li")!;
+    const emissao = within(item).getByLabelText(/Emissão/) as HTMLInputElement;
+    expect(emissao.max).toBe(hojeLocal());
+    fireEvent.change(within(item).getByLabelText(/Número da nota/), { target: { value: "2290" } });
+    fireEvent.change(emissao, { target: { value: "2062-09-14" } });
+    fireEvent.input(within(item).getByLabelText(/Valor bruto/), { target: { value: "1" }, inputType: "insertText", data: "1" });
+    fireEvent.click(within(item).getByRole("button", { name: "Registrar nota" }));
+    expect(within(item).getByText("A data de emissão não pode ser depois de hoje: confira o dia e o ano na nota.")).toBeTruthy();
+    // nem antes do mês medido (08/2026): o ano passado, ou o ano com dois algarismos, que o campo guarda como 0026
+    expect(emissao.min).toBe("2026-08-01");
+    for (const antiga of ["2026-07-31", "2025-09-14", "0026-09-14"]) {
+      fireEvent.change(emissao, { target: { value: antiga } });
+      expect(within(item).getByText("A data de emissão é anterior à competência da medição (08/2026): confira o dia e o ano na nota.")).toBeTruthy();
+    }
+    fireEvent.click(within(item).getByRole("button", { name: "Registrar nota" }));
+    expect(api).toHaveBeenCalledTimes(2);                 // as duas leituras; nada gravado
   });
 
   it("a recusa do registro fica no formulário, sem perder o digitado; “Manter somente o arquivo” fecha", async () => {

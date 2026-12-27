@@ -70,10 +70,10 @@ const SECAO_PASSO: Record<string, number> = { espelho: 3, notas: 4, protocolo: 5
 // avisos do servidor (a mesma da lateral da obra), que a agenda nao mostra por nao ter data. A nota maior que a
 // medicao tambem aparece no passo Envio da nota (antes do protocolo): la' o aviso daqui nao se repete.
 const SEM_DATA_DA_MEDICAO = ["nota_cancelada_rm", "nota_acima_da_medicao", "notas_pagas_nao_cobrem",
-  "recebida_notas_nao_cobrem", "medicao_fora_de_ordem"];
+  "pagamento_antes_da_nota", "nota_fora_da_medicao", "recebida_notas_nao_cobrem", "medicao_fora_de_ordem"];
 const ROTULO_PENDENCIA: Record<string, string> = { nota_cancelada_rm: "nota excluída no RM", nota_acima_da_medicao: "nota acima da medição",
   notas_pagas_nao_cobrem: "notas pagas que não cobrem a medição", recebida_notas_nao_cobrem: "notas que não cobrem a medição recebida",
-  medicao_fora_de_ordem: "período fora de ordem" };
+  pagamento_antes_da_nota: "data de pagamento a conferir", nota_fora_da_medicao: "nota no RM fora desta medição", medicao_fora_de_ordem: "período fora de ordem" };
 
 // o selo da faixa: a mesma leitura da lista de Medicoes (sem cor ate' 9 dias uteis, ambar de 10 a 19, vermelho de 20 em
 // diante); os limites vem do servidor junto com a lista, e estes valem enquanto ela nao chega
@@ -733,7 +733,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       return;
     }
     avisos.push({ chave, tom: a.nivel === "critico" ? "ruim" : "alerta", nome: ROTULO_PENDENCIA[a.tipo] ?? "pendência", texto: frase,
-      acoes: botaoPasso(4, a.tipo === "nota_acima_da_medicao" || !podeEditar ? "Ver as notas"
+      acoes: botaoPasso(4, ["nota_acima_da_medicao", "pagamento_antes_da_nota", "nota_fora_da_medicao"].includes(a.tipo) || !podeEditar ? "Ver as notas"
         : a.tipo === "nota_cancelada_rm" ? "Anexar o PDF da nota nova" : "Anexar o PDF da nota que falta") });
   });
   // #359: o aprovado mudou depois do espelho (o servidor compara com o espelho vigente)

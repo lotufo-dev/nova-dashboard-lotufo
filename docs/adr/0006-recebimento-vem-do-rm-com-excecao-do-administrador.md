@@ -65,6 +65,18 @@ O que fica como está, por decisão de 17/11/2026:
   Fechamento. Na obra de consórcio com repasse pendente a lista mostra a receber e a página da obra, não: são duas
   perguntas, e somar cota com valor cheio no mesmo número não fecharia com nenhuma das duas.
 
+## A data que não fecha segura só a medição dela (26/12/2026)
+
+O pagamento não vem antes da nota que ele paga, e a rodada compara as duas datas antes de receber a medição. A
+comparação é com a emissão da nota que o órgão paga (a da coligada do contrato), não com a da nota da empresa: em
+consórcio o órgão pode pagar a fatura antes de a empresa emitir a nota da cota, e a medição é recebida no dia da baixa.
+Quando a baixa é mesmo anterior à nota paga, a medição continua esperando, com o aviso das duas datas, a rodada segue
+com as outras obras e o evento dela na auditoria lista a recusa (`recebimentos_recusados`). Quase sempre é data digitada
+errada no RM, e corrigi-la lá resolve; mas a nota pode mesmo ter saído dias depois do pagamento (2 pares em 624, na
+medida abaixo). Nesse caso o administrador registra o recebimento à mão, com data a partir da emissão da nota.
+O registro à mão, pela tela ou pela correção de cadastro, usa a mesma comparação e recusa na hora. Em consórcio sem a
+fatura ligada não há nota do órgão com que comparar, e a data que o administrador informa vale.
+
 ## O a receber do Início e o em aberto do Fechamento (conciliação de 17/11/2026)
 
 As duas telas respondem a perguntas diferentes e não mostram o mesmo total. A conta que as liga:

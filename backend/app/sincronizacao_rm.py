@@ -200,6 +200,74 @@ def _upsert_baixa(conn, linha: dict) -> None:
          int(linha.get("STATUSLAN") or 0), rm.data(bruta), str(bruta) if bruta is not None else None))
 
 
+MOTIVO_JUNTADA = "Mesma nota do lançamento no RM"
+
+
+def numero_do_pdf(conn, documento_id: int | None) -> int | None:
+    """O numero da nota que o PDF mostra. O do lancamento que o recebeu pode ter sido corrigido no RM depois."""
+    r = conn.execute("SELECT numero_nf FROM medicao_documentos WHERE id=?", (documento_id,)).fetchone()
+    return _numero_int(r["numero_nf"]) if r else None
+
+
+def juntar_pdf_ao_lancamento(conn, usuario_id=None, medicao_id: int | None = None) -> int:
+    """A nota do PDF que ainda espera o RM e o lancamento do RM com o numero dela, em duas linhas, sao a mesma nota
+    (docs/adr/0005). O RM que chega com o numero certo ja' confirma a linha do PDF (`_confirmar_nota_do_pdf`); sobram
+    duas quando o numero foi corrigido no RM depois, ou quando o PDF entrou enquanto o lancamento era refeito.
+
+    So' junta com a prova inteira: medicao viva, mesma coligada, mesmo numero, mesmo valor, um lancamento ativo so', e
+    ele sem outra medicao e sem o PDF de outra nota. O lancamento que ja' tem o PDF desta nota, nesta medicao (anexado de
+    novo), junta com qualquer valor: foi a pessoa que o pos ali. No resto nada muda sozinho: `notas._fora_da_medicao`
+    avisa onde a nota esta' e o que a pessoa faz.
+
+    Fica a linha do RM, que tem os titulos: ela recebe o PDF, o "Validar" e a medicao em que o PDF foi anexado. A do PDF
+    nao se apaga: vira 'substituida', sem numero de casamento nem documento, com o que ela era na auditoria. Roda na
+    rodada, antes do casador, e alcanca tambem os pares desencontrados antes; e no anexo do PDF (`notas.anexar_pdf`), so' na
+    medicao dele, para a nota nao ficar em dobro ate' a rodada seguinte. Devolve quantas juntou."""
+    from app import notas    # import local: notas importa este modulo
+    vinculos = "SELECT * FROM nf_alocacoes WHERE nota_id=? AND desfeita_em IS NULL ORDER BY id"
+    n = 0
+    for pdf in conn.execute("""SELECT * FROM notas_fiscais WHERE idmov IS NULL AND documento_id IS NOT NULL
+                               AND numero_int IS NOT NULL AND situacao='ativa' ORDER BY id""").fetchall():
+        do_rm = conn.execute("""SELECT * FROM notas_fiscais WHERE coligada=? AND numero_int=? AND idmov IS NOT NULL
+                                AND situacao='ativa' AND (emissao=? OR valor_centavos=?)""",
+                             (pdf["coligada"], pdf["numero_int"], pdf["emissao"], pdf["valor_centavos"])).fetchall()
+        a_pdf = conn.execute(vinculos, (pdf["id"],)).fetchall()
+        if len(do_rm) != 1 or len(a_pdf) != 1:
+            continue
+        rm_, a, a_rm = do_rm[0], a_pdf[0], conn.execute(vinculos, (do_rm[0]["id"],)).fetchall()
+        if medicao_id is not None and a["medicao_id"] != medicao_id:
+            continue
+        if conn.execute("SELECT estado FROM medicoes WHERE id=?", (a["medicao_id"],)).fetchone()[0] in ESTADOS_ENCERRADOS:
+            continue
+        if any(x["partilhada"] for x in (a, *a_rm)) or any(x["medicao_id"] != a["medicao_id"] for x in a_rm):
+            continue
+        if rm_["documento_id"] is not None and numero_do_pdf(conn, rm_["documento_id"]) != rm_["numero_int"]:
+            continue
+        if rm_["documento_id"] is None or not a_rm:
+            if rm_["valor_centavos"] != pdf["valor_centavos"]:
+                continue
+            conn.execute(f"UPDATE notas_fiscais SET {', '.join(f'{c}=?' for c in notas.DO_PDF)}, confirmacao=?, "
+                         "confirmada_em=datetime('now') WHERE id=?",
+                         (*(pdf[c] for c in notas.DO_PDF),
+                          "confirmada" if pdf["valor_pdf_centavos"] == rm_["valor_centavos"] else "divergente", rm_["id"]))
+        for x in (*a_pdf, *a_rm):
+            conn.execute("UPDATE nf_alocacoes SET desfeita_em=datetime('now'), motivo_desfazer=? WHERE id=?",
+                         (MOTIVO_JUNTADA, x["id"]))
+        conn.execute("UPDATE notas_fiscais SET situacao='substituida', numero_int=NULL, documento_id=NULL WHERE id=?", (pdf["id"],))
+        conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem, confianca, regra) "
+                     "VALUES (?,?,?,?,?,?)", (a["medicao_id"], rm_["id"], rm_["valor_centavos"], a["origem"], a["confianca"],
+                                              a["regra"]))
+        conn.execute("UPDATE medicao_resposta_notas SET nota_id=? WHERE nota_id=?", (rm_["id"], pdf["id"]))
+        auditoria.registrar(conn, usuario_id, "nota.juntada", "medicao", a["medicao_id"],
+                            {"nota_id": pdf["id"], "documento_id": pdf["documento_id"], "valor_centavos": pdf["valor_centavos"],
+                             "emissao": pdf["emissao"], "vinculos_desfeitos": [x["id"] for x in (*a_pdf, *a_rm)]},
+                            {"nota_id": rm_["id"], "numero": rm_["numero"], "coligada": rm_["coligada"], "idmov": rm_["idmov"],
+                             "valor_centavos": rm_["valor_centavos"], "motivo": MOTIVO_JUNTADA})
+        _reler_notas(conn, usuario_id, a["medicao_id"])
+        n += 1
+    return n
+
+
 # --------------------------------------------------------------- alocacoes
 
 def partes_da_nota(conn, nota_id: int, total: int) -> dict[int, int]:
@@ -426,6 +494,16 @@ def desalocar(conn, usuario_id, medicao_id: int, alocacao_id: int, motivo: str) 
                              "coligada": a["coligada"], "valor_centavos": a["valor_alocado_centavos"],
                              "origem": a["origem"], "regra": a["regra"], "estado_medicao": a["estado"]},
                             {"motivo": texto})
+        _reler_notas(conn, usuario_id, medicao_id)
+
+
+def _reler_notas(conn, usuario_id, medicao_id: int) -> None:
+    """Uma nota entrou ou saiu da medicao, e a vaga do espelho que cada uma das outras ocupa pode ter mudado: grava a
+    conferencia de agora das que ficaram (e' dela que sai o aviso `nota_divergente`) e fecha o passo Notas, se nada falta."""
+    from app import notas    # import local: notas importa este modulo
+    for nota_id, difs in notas.conferencias_atuais(conn, medicao_id).items():
+        conn.execute("UPDATE notas_fiscais SET conferencia=? WHERE id=?", (json.dumps(difs), nota_id))
+    notas.fechar_se_completa(conn, usuario_id, medicao_id)
 
 
 def notas_da_medicao(conn, medicao_id: int) -> list[dict]:
@@ -1128,6 +1206,7 @@ def diferenca_da_baixa_total(conn, nota_id: int) -> int:
 
 
 _SQL_ESPERAM_BAIXA = """SELECT m.id, m.contrato_id, m.tipo, m.estado, m.planilha_enviada_em, e.coligada_rm,
+                               m.nf_emitida_em, m.nota_emitida_em,
                                COALESCE(m.valor_atestado_centavos, m.valor_protocolado_centavos) AS valor
                         FROM medicoes m JOIN contratos c ON c.id=m.contrato_id
                         JOIN entidades e ON e.id=COALESCE(c.entidade_id, 1)
@@ -1227,6 +1306,28 @@ def pagas_sem_cobrir(conn) -> list[dict]:
         return out
 
 
+def pagas_antes_da_nota(conn) -> list[dict]:
+    """As medicoes que esperam a baixa, com as notas pagas no RM, que `_recebimentos` recusa porque o dia do pagamento e'
+    anterior a' emissao da nota paga (`medicoes.nota_depois_do_pagamento`): quase sempre, data digitada errada no RM. Elas
+    ficam como estao e as outras seguem; isto as lista, para o aviso (`notas.avisos`): [{medicao_id, contrato_id,
+    paga_em, emissao}]. O filtro do SQL so' evita ler as que nao tem baixa anterior ao marco."""
+    from app import diretoria   # import local: diretoria importa este modulo
+    extras = cobranca_orgao.extras_por_contrato(conn)
+    passos_de = medicoes.passos_das_medicoes(conn)
+    out = []
+    for m in conn.execute(_SQL_ESPERAM_BAIXA + """ AND EXISTS (SELECT 1 FROM nf_alocacoes a JOIN baixas b ON b.nota_id=a.nota_id
+            WHERE a.medicao_id=m.id AND a.desfeita_em IS NULL
+              AND b.data_baixa < COALESCE(m.nf_emitida_em, m.nota_emitida_em)) ORDER BY m.id""").fetchall():
+        r = _leitura_do_recebimento(conn, m, extras, passos_de, diretoria.TOLERANCIA_CENTAVOS)
+        if r is None or not r["cobre"] or not r["datas"]:
+            continue
+        barra = medicoes.nota_depois_do_pagamento(conn, m, max(r["datas"]))
+        if barra is not None:
+            out.append({"medicao_id": m["id"], "contrato_id": m["contrato_id"], "paga_em": max(r["datas"]),
+                        "emissao": barra[0]})
+    return out
+
+
 def recebidas_a_mao_sem_cobrir(conn) -> list[dict]:
     """Decisao de 17/11/2026 (docs/adr/0006): a medicao recebida a' mao que ja' tem nota ligada da coligada do contrato
     e cujas notas nao cobrem o valor dela (faturada em duas notas, com uma so' ligada). Ela deixou de ser candidata do
@@ -1250,8 +1351,10 @@ def recebidas_a_mao_sem_cobrir(conn) -> list[dict]:
     return out
 
 
-def _recebimentos(conn, medicao_ids: list[int] | None = None) -> int:
-    """`medicao_ids`: so' essas (a carga do historico, issue #259, fecha as que acabou de criar sem mexer nas outras)."""
+def _recebimentos(conn, medicao_ids: list[int] | None = None, recusados: list | None = None) -> int:
+    """`medicao_ids`: so' essas (a carga do historico, issue #259, fecha as que acabou de criar sem mexer nas outras).
+    `recusados` (a rodada): a medicao cujo recebimento e' recusado fica como esta' e entra na lista, {medicao_id, erro},
+    e as outras seguem: o dado estranho de uma obra nao para a leitura das demais. Sem a lista, o erro sobe."""
     from app import diretoria   # import local: diretoria importa este modulo
     tolerancia = diretoria.TOLERANCIA_CENTAVOS
     n = 0
@@ -1265,12 +1368,19 @@ def _recebimentos(conn, medicao_ids: list[int] | None = None) -> int:
         if leitura is None or not leitura["cobre"]:
             continue
         curtas, datas = leitura["curtas"], leitura["datas"]
-        with db.mutacao(conn):
-            medicoes.mudar_estado(conn, None, m["id"], "recebida", None, max(datas) if datas else None)
-            if curtas:
-                auditoria.registrar(conn, None, "medicao.recebida_com_diferenca", "medicao", m["id"], None,
-                                    {"diferenca_centavos": sum(c["diferenca_centavos"] for c in curtas),
-                                     "tolerancia_centavos": tolerancia, "notas": curtas})
+        try:
+            with db.mutacao(conn):
+                medicoes.mudar_estado(conn, None, m["id"], "recebida", None, max(datas) if datas else None)
+                if curtas:
+                    auditoria.registrar(conn, None, "medicao.recebida_com_diferenca", "medicao", m["id"], None,
+                                        {"diferenca_centavos": sum(c["diferenca_centavos"] for c in curtas),
+                                         "tolerancia_centavos": tolerancia, "notas": curtas})
+        except ValueError as e:
+            if recusados is None:
+                raise
+            log.warning("medicao %s paga no RM nao virou recebida: %s", m["id"], e)
+            recusados.append({"medicao_id": m["id"], "erro": str(e)[:200]})
+            continue
         n += 1
     return n
 
@@ -1561,6 +1671,9 @@ def _sincronizar_custo(conn, cliente, rodada_id: int) -> dict:
     """
     try:
         custo, puladas = _linhas_custo(cliente.consultar(rm.CONSULTA_CUSTO))
+        if not custo and conn.execute("SELECT 1 FROM rm_custo_tarefas LIMIT 1").fetchone():
+            # vazia nao prova que o custo sumiu (como na consulta de notas, docs/adr/0006); a baixa de estoque pode zerar
+            raise rm.ErroRM(f"A consulta de custo do RM ({rm.CONSULTA_CUSTO}) veio vazia: o custo anterior foi mantido")
         aviso = _aviso_linhas_puladas(puladas)
         if aviso:
             log.warning("custo do RM (rodada %s): %s", rodada_id, aviso)
@@ -1814,6 +1927,8 @@ def sincronizar(conn: sqlite3.Connection, cliente, disparo: str = "manual") -> d
             # Issue #755: o que o RM deixou de devolver sai da conta ANTES do casador e dos recebimentos desta rodada
             resumo["vinculos_refeitos"] = len(refeitos)
             resumo.update(_marcar_excluidos(conn, rodada_id, nfs, baixas))
+            # o PDF e o lancamento da mesma nota viram um so' antes do casador: o documento vale mais que o valor
+            resumo["notas_juntadas"] = juntar_pdf_ao_lancamento(conn)
             # a nota cancelada ou apagada no RM e lancada de novo e' a mesma: o vinculo pelo PDF passa ao lancamento novo
             from app import notas   # import local: notas importa este modulo
             notas.passar_pdf_ao_lancamento_novo(conn)
@@ -1832,7 +1947,10 @@ def sincronizar(conn: sqlite3.Connection, cliente, disparo: str = "manual") -> d
                 elif r == "ambigua":           # coluna `sugestoes` da rodada conta as NFs ambiguas
                     resumo["sugestoes"] += 1
             notas.passar_pdf_ao_lancamento_novo(conn)      # o PDF da refeita que o casador acabou de ligar
-            resumo["recebimentos"] = _recebimentos(conn)
+            recusados: list = []
+            resumo["recebimentos"] = _recebimentos(conn, recusados=recusados)
+            if recusados:
+                resumo["recebimentos_recusados"] = recusados       # o aviso de cada medicao: `pagas_antes_da_nota`
             # Issue #842: a recebida sem data cujas notas ligadas estao todas baixadas leva a data da ultima baixa.
             # Falha aqui nao derruba a rodada (notas, baixas e recebimentos ficam): o bloco se desfaz sozinho
             # (`db.mutacao` aninhada), o erro vai para o log e para a auditoria da rodada, e a rodada seguinte tenta de novo
@@ -2007,9 +2125,10 @@ def _reconciliacao(conn, nfs_apos: int | None, desfeitas_apos: int | None, desfe
     for r in conn.execute("""
             SELECT m.id AS medicao_id, m.contrato_id, c.numero_instrumento, m.numero, m.tipo, m.competencia,
                    COALESCE(m.valor_atestado_centavos, m.valor_protocolado_centavos) AS valor_centavos,
-                   SUM(a.valor_alocado_centavos) AS alocado_centavos
+                   -- o valor de hoje da nota, o que as contas usam (docs/adr/0005), nao o do dia do vinculo
+                   SUM(CASE WHEN a.partilhada=1 THEN a.valor_alocado_centavos ELSE n.valor_centavos END) AS alocado_centavos
             FROM medicoes m JOIN contratos c ON c.id=m.contrato_id
-            JOIN nf_alocacoes a ON a.medicao_id=m.id AND a.desfeita_em IS NULL
+            JOIN nf_alocacoes a ON a.medicao_id=m.id AND a.desfeita_em IS NULL JOIN notas_fiscais n ON n.id=a.nota_id
             GROUP BY m.id"""):
         valor = medicoes.valor_do_par(conn, r["medicao_id"], r["valor_centavos"])     # issue #589
         if valor is not None and r["alocado_centavos"] != valor:

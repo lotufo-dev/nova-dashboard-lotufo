@@ -255,7 +255,9 @@ def _coligada(conn, m, op: dict) -> int:
 
 def _notas(conn, coligada: int, nf: str, so_ativas: bool) -> list:
     numero = int(nf) if nf.isdigit() and len(nf) <= 18 else None
-    return conn.execute("SELECT * FROM notas_fiscais WHERE coligada=? AND (numero=? OR numero_int=?)"
+    # a 'substituida' e' a linha do PDF ja' juntada ao lancamento do RM (`sincronizacao_rm.juntar_pdf_ao_lancamento`)
+    return conn.execute("SELECT * FROM notas_fiscais WHERE coligada=? AND (numero=? OR numero_int=?) "
+                        "AND situacao<>'substituida'"
                         + (" AND situacao='ativa'" if so_ativas else ""), (coligada, nf, numero)).fetchall()
 
 
@@ -492,6 +494,7 @@ def _trocar_tipo(conn, uid, m, op, fonte):
 
 
 def _desligar_nf(conn, uid, m, op, fonte):
+    from app import sincronizacao_rm   # import local: sincronizacao_rm importa medicoes
     nf = _texto(op, "nf")
     if nf is None:
         raise ValueError("diga a nf")
@@ -516,6 +519,7 @@ def _desligar_nf(conn, uid, m, op, fonte):
         nome = conn.execute("SELECT nome FROM medicao_documentos WHERE id=?", (doc,)).fetchone()[0]
         detalhes.append(f"o PDF {nome} fica na medição e "
                         + ("não vai num próximo envio; o que já foi ao órgão não muda" if ja_foi else "sai do envio ao órgão"))
+    sincronizacao_rm._reler_notas(conn, uid, m["id"])       # as que ficaram podem ter outra vaga do espelho
     if m["estado"] == "recebida":
         detalhes.append("AVISO: a medição continua recebida")
     return detalhes
@@ -882,7 +886,11 @@ def _registrar_recebimento(conn, uid, m, op, fonte):
         raise ValueError("a medição já está recebida (pela baixa do RM, pelo corte ou em lote): o registro à mão é "
                          "de medição que espera o pagamento; a recebida sem prova volta pelo desfazer_recebimento")
     ativas = _nfs_ativas(conn, m["id"])
+    # em consorcio o orgao paga a fatura dele: a nota da empresa, que pode sair depois, nao entra na comparacao
+    consorcio, pagas = medicoes.notas_que_o_orgao_paga(conn, m)
     for a in ativas:
+        if consorcio and a["nota_id"] not in {n["id"] for n in pagas}:
+            continue
         if a["emissao"] and data < a["emissao"]:
             raise ValueError(f"a data do pagamento ({data}) é anterior à emissão da {_fmt_nf(a)} ({a['emissao']})")
     medicoes.mudar_estado(conn, uid, m["id"], "recebida", motivo, data, origem="manual")
@@ -1276,7 +1284,7 @@ def _nota_da_operacao(conn, op: dict):
     else:
         numero = int(nf) if nf.isdigit() and len(nf) <= 18 else None
         achadas = [n for n in conn.execute(f"SELECT * FROM notas_fiscais WHERE {onde}(numero=? OR numero_int=?) "
-                                           "ORDER BY id", (*args, nf, numero))
+                                           "AND situacao<>'substituida' ORDER BY id", (*args, nf, numero))
                    if serie is None or _mesma_serie(n["serie"], serie)]
         rotulo = f"NF {nf}" + (f" série {serie}" if serie is not None else "")
     if not achadas:

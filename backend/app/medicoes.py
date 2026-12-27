@@ -1252,6 +1252,36 @@ MOTIVO_RECEBIMENTO_MINIMO = 10
 COLUNA_DATA = {"nota_emitida": "nota_emitida_em", "nf_emitida": "nf_emitida_em", "recebida": "recebida_em"}
 
 
+def notas_que_o_orgao_paga(conn, m) -> tuple[bool, list]:
+    """(a obra e' de consorcio, as notas ativas ligadas a' medicao da coligada do contrato). O orgao paga a nota da entidade
+    do contrato: em consorcio, a fatura dele; a nota que a empresa emite pela cota e' contra o consorcio (docs/adr/0006)."""
+    e = conn.execute("""SELECT e.papel, e.coligada_rm FROM contratos c JOIN entidades e ON e.id=COALESCE(c.entidade_id, 1)
+                        WHERE c.id=?""", (m["contrato_id"],)).fetchone()
+    if e is None:
+        return False, []
+    return e["papel"] == "consorcio", conn.execute(
+        """SELECT n.* FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id WHERE a.medicao_id=?
+           AND a.desfeita_em IS NULL AND n.situacao='ativa' AND n.coligada=? ORDER BY n.id""",
+        (m["id"], e["coligada_rm"])).fetchall()
+
+
+def nota_depois_do_pagamento(conn, m, data: str) -> tuple[str, str] | None:
+    """A emissao que barra o recebimento em `data` (o pagamento nao vem antes da nota que ele paga): (emissao, "NF" ou
+    "nota"), ou None. A comparacao e' com o marco gravado na medicao; quando ele barraria, vale a emissao de hoje das
+    notas que o orgao paga: em consorcio o marco e' o da nota da empresa, que pode sair depois de o orgao pagar a fatura
+    (docs/adr/0006), e o RM pode ter corrigido a data da nota depois. Consorcio sem a fatura ligada nao tem com o que
+    comparar; obra propria sem nota ligada fica com o marco."""
+    marco, nome = (m["nf_emitida_em"], "NF") if m["nf_emitida_em"] else (m["nota_emitida_em"], "nota")
+    if not marco or data >= marco:
+        return None
+    consorcio, pagas = notas_que_o_orgao_paga(conn, m)
+    paga = max((n["emissao"] for n in pagas if n["emissao"]), default=None)
+    if paga is None and consorcio:
+        return None
+    marco = paga or marco
+    return (marco, nome) if data < marco else None
+
+
 def mudar_estado(conn, usuario_id: int, medicao_id: int, novo: str, motivo: str | None,
                  data: str | None = None, origem: str | None = None) -> None:
     """`origem` (issue #203): quem o servidor sabe que fez a transicao ("manual" pela rota de estado, "corte" pelo
@@ -1283,10 +1313,10 @@ def mudar_estado(conn, usuario_id: int, medicao_id: int, novo: str, motivo: str 
                 ultimo = max((p["data"] for p in m["protocolos"]), default=None)
                 if ultimo and data < ultimo:
                     raise ValueError(f"Data da NF ({data}) anterior ao último protocolo ({ultimo})")
-            elif novo == "recebida" and m["nf_emitida_em"] and data < m["nf_emitida_em"]:
-                raise ValueError(f"Data da baixa ({data}) anterior à emissão da NF ({m['nf_emitida_em']})")
-            elif novo == "recebida" and m["nota_emitida_em"] and data < m["nota_emitida_em"]:
-                raise ValueError(f"Data da baixa ({data}) anterior à emissão da nota ({m['nota_emitida_em']})")
+            elif novo == "recebida" and origem != ACOMPANHA_A_EXECUCAO:      # o absorvido leva a data ja' conferida
+                barra = nota_depois_do_pagamento(conn, m, data)
+                if barra is not None:
+                    raise ValueError(f"Data da baixa ({data}) anterior à emissão da {barra[1]} ({barra[0]})")
             # `nota_emitida` nao tem checagem de ordem: a nota vem ANTES do protocolo (spec §2).
         extra_sql = f", {col_data}=?" if col_data else ""
         extra_par = [data] if col_data else []

@@ -114,6 +114,20 @@ describe("PassoNotas", () => {
     expect(document.querySelector('.k-soltar[data-estado="passar"]')).toBeNull();
   });
 
+  it("no par, com o passo feito, a área de envio volta quando uma das metades pede o PDF de novo", async () => {
+    const completa = (id: number, extra = {}) => ({ esperadas: [esperada("a", id)], notas: [nota(id)], faltam: 0, pode_declarar: false, ...extra });
+    let pede = false;
+    api.mockImplementation(async (url: string) => (url.endsWith("/frc") ? SEM_CONSORCIO
+      : url === "/api/medicoes/1/notas" ? completa(5, { anexar_de_novo: pede }) : completa(6)));
+    const { unmount } = passo({ feito: true });
+    await screen.findByText("2 de 2");
+    expect(document.querySelector(".k-soltar")).toBeNull();
+    unmount();
+    pede = true;
+    passo({ feito: true });
+    await waitFor(() => expect(document.querySelectorAll(".k-soltar")).toHaveLength(1));
+  });
+
   it("em consórcio: “Valores integrais do consórcio”, a marca da FRC e a fatura da metade, sem segunda área de soltar", async () => {
     servidor({ disponivel: true, consorcio: "Consórcio Alfa-Beta", motivo: null, itens: [], nao_lidas: [], sobras: [],
       bloqueio: null, sugerido: 1, assinada: false, frc: null });

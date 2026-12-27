@@ -289,7 +289,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "nf.alocar": "Nota vinculada à medição", "nf.desalocar": "Vínculo de nota desfeito",
   "nota.confirmacao": "Nota confirmada pelo RM", "nota.conferencia": "Nota conferida", "nota.justificar": "Nota justificada", "nota.validacao": "Notas validadas",
   "nota.manual": "Nota lançada à mão", "nota.desconsiderar": "Nota desconsiderada", "nota.reconsiderar": "Nota reconsiderada",
-  "nota.releitura": "Nota relida", "nota.residuo_encerrado": "Resíduo da nota encerrado", "nota.residuo_reaberto": "Resíduo da nota reaberto",
+  "nota.juntada": "Nota do PDF juntada ao lançamento do RM", "nota.releitura": "Nota relida", "nota.residuo_encerrado": "Resíduo da nota encerrado", "nota.residuo_reaberto": "Resíduo da nota reaberto",
   "rm.sincronizacao": "Sincronização com o RM", "rm.exclusao_em_massa_recusada": "Exclusão em massa do RM recusada",
   "rm.exclusao_em_massa_liberada": "Exclusão em massa do RM liberada", "rm.nota_excluida": "Nota excluída no RM",
   "rm.nota_voltou": "Nota voltou do RM", "rm.titulo_excluido": "Título excluído no RM", "rm.titulo_voltou": "Título voltou do RM",

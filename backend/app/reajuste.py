@@ -702,7 +702,8 @@ def _competencias_por_ciclo(conn, contrato_id: int) -> list[dict]:
     for r in conn.execute(
             # so' NF elegivel (da coligada do contrato) cria o grupo: a NFS-e da Lotufo em obra de consorcio nem
             # fatura nem marca `faturada` (como `diretoria._notas_em_aberto`)
-            "SELECT a.medicao_id, SUM(a.valor_alocado_centavos) "
+            # o vinculo da nota inteira vale o valor atual dela, e o de parte, o da parte (docs/adr/0005)
+            "SELECT a.medicao_id, SUM(CASE WHEN a.partilhada=1 THEN a.valor_alocado_centavos ELSE n.valor_centavos END) "
             "FROM nf_alocacoes a JOIN notas_fiscais n ON n.id = a.nota_id JOIN medicoes m ON m.id = a.medicao_id "
             "WHERE m.contrato_id=? AND a.desfeita_em IS NULL AND n.situacao = 'ativa' "
             "AND (? IS NULL OR n.coligada = ?) GROUP BY a.medicao_id",

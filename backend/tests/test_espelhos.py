@@ -1164,6 +1164,16 @@ def test_reajuste_absorvido_recebe_com_a_execucao_na_obra_sem_envio_da_nota(ambi
     assert x["congelada"] == 1
 
 
+def test_reajuste_absorvido_recebe_com_a_execucao_quando_o_rm_corrige_a_data_da_nota(ambiente_projeto):
+    """A data da nota corrigida no RM depois de emitida vale na execucao; o absorvido, que nao tem nota, vai junto."""
+    conn, u, cid = ambiente_projeto
+    xid, rid = _absorvido_com_nota(conn, u, cid)
+    medicoes.registrar_protocolo(conn, u["id"], xid, "2026-02-01", "CT-9", None, "manual")
+    conn.execute("UPDATE notas_fiscais SET emissao='2026-02-01' WHERE idmov=902"); conn.commit()
+    medicoes.mudar_estado(conn, u["id"], xid, "recebida", "baixa conferida no extrato", "2026-02-02", "manual")
+    assert [medicoes.detalhe(conn, i)["recebida_em"] for i in (xid, rid)] == ["2026-02-02"] * 2
+
+
 def test_reajuste_absorvido_nao_tem_marco_proprio(ambiente_projeto):
     """Revisor da PR #608 (critico 1): cancelar, desistir, receber ou protocolar so' o reajuste absorvido e' recusado;
     a execucao segue contando com ele (faturado R$ 990,00 = a nota), e a acao feita na execucao o leva junto."""

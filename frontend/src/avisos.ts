@@ -63,7 +63,8 @@ export const ASSUNTO_DO_TIPO: Readonly<Record<string, Exclude<Assunto, "outros">
   capa_acumulado_divergente: "medicoes",
   espelho_desatualizado: "medicoes", espelho_nao_conferido: "medicoes",
   nota_divergente: "medicoes", nota_acima_da_medicao: "medicoes", notas_pagas_nao_cobrem: "medicoes",
-  recebida_notas_nao_cobrem: "medicoes", nota_ausente_rm: "medicoes", nota_cancelada_rm: "medicoes",
+  pagamento_antes_da_nota: "medicoes", recebida_notas_nao_cobrem: "medicoes", nota_fora_da_medicao: "medicoes",
+  nota_ausente_rm: "medicoes", nota_cancelada_rm: "medicoes",
   // o processo do SIGA: o parado, o monitor sem leitura e a medicao cujo processo foi arquivado ou juntado (#881)
   siga_parado: "siga", siga_sem_leitura: "siga", siga_protocolo_novo: "siga",
 };
@@ -86,7 +87,8 @@ export const ACAO_DO_TIPO: Readonly<Record<string, string>> = {
   capa_acumulado_divergente: "Conferir a capa",
   espelho_desatualizado: "Gerar o espelho de novo", espelho_nao_conferido: "Conferir o espelho",
   nota_divergente: "Conferir a nota", nota_acima_da_medicao: "Conferir a nota", notas_pagas_nao_cobrem: "Conferir as notas",
-  recebida_notas_nao_cobrem: "Conferir as notas", nota_ausente_rm: "Conferir no RM", nota_cancelada_rm: "Conferir no RM",
+  pagamento_antes_da_nota: "Conferir no RM", recebida_notas_nao_cobrem: "Conferir as notas", nota_fora_da_medicao: "Conferir a nota",
+  nota_ausente_rm: "Conferir no RM", nota_cancelada_rm: "Conferir no RM",
   siga_parado: "Cobrar o andamento", siga_sem_leitura: "Ver o monitor do SIGA", siga_protocolo_novo: "Vincular o protocolo",
 };
 
