@@ -319,6 +319,18 @@ def test_envio_por_fora_nao_diz_qual_folha_do_dp_foi(api, monkeypatch):
     assert gravado and any("08/2026" in g for g in gravado) and not any("07/2026" in g for g in gravado)
 
 
+def test_registro_por_fora_com_a_folha_anterior_grava_com_a_lista_da_tela(api, monkeypatch):
+    """A janela mostra as linhas de /api/notas/a-enviar: na frase do registro por fora, a mesma lista grava no primeiro clique."""
+    cl, c, ids = api
+    monkeypatch.setattr(tempo, "hoje_local", lambda: D(2026, 10, 12))
+    sinfra, = _por_contrato(cl.get("/api/notas/a-enviar").json(), ids["sinfra"])
+    assert next(i for i in sinfra["itens"] if i["chave"].startswith("regularidade"))["vai"] == "2026-07"
+    vista = [f"{i['rotulo']}: {i.get('detalhe_por_fora') or i['detalhe']}" for i in sinfra["itens"] if i["estado"] in ("falta", "vencida")]
+    r = cl.post("/api/notas/envio-externo", data={"medicao_ids": sinfra["medicao_ids"], "enviado_em": "2026-10-12",
+                                                  "observacao": "Enviei pelo meu Outlook ao protocolo.", "confirmadas": vista})
+    assert r.status_code < 300, r.text
+
+
 @pytest.mark.parametrize("digitado, numero", [("480", "CT-480-LT-2026"), ("480/2027", "CT-480-LT-2027")])
 def test_numero_da_carta_segue_a_data_tambem_depois_de_juntar_outra_nota(api, monkeypatch, digitado, numero):
     """Em janeiro, com a carta de dezembro: juntar outra nota refaz o envio com o numero ja' dado, e so' o ano que a pessoa

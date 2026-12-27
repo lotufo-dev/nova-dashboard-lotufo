@@ -349,7 +349,9 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
             item.update(detalhe=f"{s['competencia'][5:7]}/{s['competencia'][:4]}", estado="ok")
         else:
             vai = None if por_fora else s["competencia"]       # a ultima anexada, de um mes anterior: e' ela que vai no e-mail
-            item.update(detalhe=f"O DP ainda não enviou o arquivo de {mes}" + (f": vai o de {documentos._mes_br(vai)}" if vai else ""),
+            falta = f"O DP ainda não enviou o arquivo de {mes}"
+            item.update(detalhe=falta + (f": vai o de {documentos._mes_br(vai)}" if vai else ""),
+                        detalhe_por_fora=falta,         # a frase que o registro por fora confere (`faltas_externo`)
                         estado="falta", acao="anexar_regularidade", vai=vai)
             curtos.append(f"Regularidade de {documentos._mes_br(vai)} no lugar da de {mes}" if vai else "Falta a regularidade")
         itens.append(item)

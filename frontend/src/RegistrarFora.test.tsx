@@ -238,6 +238,23 @@ describe("Registrar envio externo da nota", () => {
     expect(enviado(1).getAll("confirmadas")).toEqual([FALTA[0]]);
   });
 
+  // a folha do DP do mes anterior: o envio pelo sistema diz qual vai; o registro por fora nao viu o e-mail e nao diz
+  it.each([["sem envio aberto", undefined], ["com o envio aberto", { "c20:m631": ["Alfa: Regularidade mensal de 10/2026 no lugar da de 11/2026"] }]])(
+    "a folha do DP que vai é a do mês anterior: a janela mostra a frase do registro e grava no primeiro Registrar (%s)", async (_, pendencias) => {
+      const LISTA = ["Regularidade mensal: O DP ainda não enviou o arquivo de 11/2026"];
+      apiForm.mockRejectedValueOnce(new ApiErro(422, "ATENÇÃO", { codigo: "CONFIRMAR_PENDENCIAS", mensagem: "ATENÇÃO", pendencias: LISTA }))
+        .mockResolvedValueOnce({ ok: true });
+      const { aoFeito } = montar({ pendencias, envios: [envio({ situacao: "pendente", itens: [{ chave: "regularidade:alfa", rotulo: "Regularidade mensal",
+        detalhe: "O DP ainda não enviou o arquivo de 11/2026: vai o de 10/2026", detalhe_por_fora: "O DP ainda não enviou o arquivo de 11/2026",
+        estado: "falta", acao: "anexar_regularidade", vai: "2026-10" }] })] });
+      expect(screen.getByText("Regularidade mensal · O DP ainda não enviou o arquivo de 11/2026")).toBeTruthy();
+      escrever(COMO, "Pelo Outlook, ao protocolo");
+      fireEvent.click(screen.getByLabelText("Registrar apesar das pendências"));
+      registrar();
+      await waitFor(() => expect(aoFeito).toHaveBeenCalled());
+      expect(enviado(1).getAll("confirmadas")).toEqual(LISTA);
+    });
+
   it("a lista do servidor diferente da que a pessoa viu ainda pede a conferência", async () => {
     apiForm.mockRejectedValueOnce(new ApiErro(422, "ATENÇÃO", { codigo: "CONFIRMAR_PENDENCIAS", mensagem: "ATENÇÃO", pendencias: FALTA }));
     const { aoFeito } = montar({ envios: [envio({ situacao: "pendente", itens: [{ chave: "certidoes:alfa", rotulo: "CND Federal", detalhe: "venceu em 20/11/2026", estado: "vencida" }] })] });

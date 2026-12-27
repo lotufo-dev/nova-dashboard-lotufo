@@ -40,7 +40,7 @@ const invalido = (erro: string | undefined, id: string) =>
 /** O que o envio diz que falta (os itens que faltam ou venceram), enquanto o servidor nao devolve a lista dele. */
 function faltasDoEnvio(e: Envio): { texto: string; vencida: boolean }[] {
   return e.itens.filter(i => i.estado === "falta" || i.estado === "vencida")
-    .map(i => ({ texto: [i.rotulo, i.detalhe].filter(Boolean).join(" · "), vencida: i.estado === "vencida" }));
+    .map(i => ({ texto: [i.rotulo, i.detalhe_por_fora ?? i.detalhe].filter(Boolean).join(" · "), vencida: i.estado === "vencida" }));
 }
 /** #1080: cada item da lista do servidor esta' na lista que a pessoa viu, sem olhar a pontuacao e a caixa ("FGTS ·
  *  vencida" e "FGTS: vencida") */
@@ -120,10 +120,10 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
 
   // as pendencias que a janela mostra: a lista do servidor quando ha', senao a que o envio diz
   type Pendencia = { texto: string; vencida: boolean };
-  // a lista do envio aberto (`pendencias`) diz a certidao vencida noutro texto que o registro por fora: com vencida, so'
-  // a lista que o registro devolve vale
+  // a lista do envio aberto (`pendencias`) diz a certidao vencida e a folha do DP noutro texto que o registro por fora:
+  // com uma delas, so' a lista que o registro devolve vale
   const doServidorDe = (e: Envio): string[] | undefined =>
-    doServidor[e.chave] ?? (faltasDoEnvio(e).some(f => f.vencida) ? undefined : pendencias?.[e.chave]);
+    doServidor[e.chave] ?? (e.itens.some(i => i.estado === "vencida" || i.detalhe_por_fora) ? undefined : pendencias?.[e.chave]);
   const pendenciasDe = (e: Envio): Pendencia[] => {
     const servidor = doServidorDe(e);
     return servidor ? servidor.map(t => ({ texto: t, vencida: false })) : faltasDoEnvio(e);
