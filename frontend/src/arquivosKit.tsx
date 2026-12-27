@@ -454,10 +454,11 @@ function recadoDosRecusados(recusados: NaFila<unknown>[], chave: string): Mensag
 /** Os arquivos soltos juntos sobem um atras do outro, e os que chegam no meio vao para o fim da fila. O recusado fica na ficha dele,
  *  com o motivo, e nao segura os outros. `enviar` manda um (e trata a resposta dele); `dados` e' o que a tela sabia dele ao ser solto.
  *  `aoAcabar` roda com a fila vazia, quando se desiste de um recusado com ela parada, e quando o servidor diz depois que um deles
- *  entrou: e' a hora de ler a tela de novo. Quem sai da pagina nao para a fila. */
+ *  entrou: e' a hora de ler a tela de novo. `dizOFim`: a mensagem do `aoAcabar` ja' conta o que entrou, tambem a quem saiu. Quem sai
+ *  da pagina nao para a fila. */
 export function useFilaDeEnvio<D = undefined>(o: {
   frases?: FrasesDoEnvio; enviar: (envio: EnvioDeArquivo, arquivo: File, dados: D) => Promise<unknown>;
-  aoRecusar?: (erro: unknown) => void; aoAcabar: (fim: FimDaFila) => Promise<unknown> | void;
+  aoRecusar?: (erro: unknown) => void; aoAcabar: (fim: FimDaFila) => Promise<unknown> | void; dizOFim?: boolean;
 }): FilaDeEnvio<D> {
   const envio = useEnvioDeArquivo(o.frases, false);
   const mostrar = useMensagem(), avisarQuemSaiu = useAvisarQuemSaiu(), retirar = useRetirarMensagem(), chave = useId();
@@ -484,7 +485,7 @@ export function useFilaDeEnvio<D = undefined>(o: {
   /** O servidor disse depois que este entrou: a tela trata a resposta dele como se tivesse chegado agora. */
   async function chegou({ arquivo, dados }: NaFila<D>, r: unknown) {
     guardar(sem(arquivo));
-    avisarQuemSaiu(null, () => ({ titulo: "Documento anexado.", texto: arquivo.name }));
+    if (!agora.current.dizOFim) avisarQuemSaiu(null, () => ({ titulo: "Documento anexado.", texto: arquivo.name }));
     await agora.current.enviar({ ...agora.current.envio, enviar: async <T,>() => r as T }, arquivo, dados);
     await agora.current.aoAcabar({ entraram: [arquivo], restam: lista.current.length });
   }

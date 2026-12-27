@@ -1353,6 +1353,7 @@ function useDocumentos(pid: number | null, { espera, extras, aoComecar, reler, a
     },
     // o motivo do recusado so' existe no painel: ele se abre para a recusa, e so' se fecha sozinho sem nenhuma
     aoRecusar: x => { setAberto(true); aoRecusar(x); },
+    dizOFim: true,
     aoAcabar: async ({ entraram, restam }) => {
       if (entraram.length === 0) return;
       mostrar(entraram.length === 1 ? { titulo: "Documento anexado.", texto: entraram[0].name } : { titulo: `${entraram.length} documentos anexados.` });
