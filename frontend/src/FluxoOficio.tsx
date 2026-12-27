@@ -40,6 +40,8 @@ export type Pleito = {
   exigidos: { tipo: string; rotulo: string }[];
   /** carimbo UTC do banco: a data do envio externo antes dele (no dia local) pede a justificativa (issue #1082) */
   criado_em?: string | null;
+  /** o e-mail do sistema que levou a carta; o PDF anexado no registro do envio feito por fora */
+  envio_id?: number | null; envio_externo_arquivo?: string | null;
   /** o envio ao orgao reservado e nao concluido (preso, ou que saiu sem o registro final) */
   reserva?: EnvioReservadoLido | null;
   /** Reajuste: a chave do apostilamento que atendeu o pleito (o cadastro preenche, issue #271). */
@@ -61,6 +63,13 @@ export function cadeiaDoPleito(p: Pleito): string[] {
   for (const r of p.reemissoes ?? []) out.push(`${r.reemissao === "reiteracao" ? "Reiterado" : "Reemitido"} pelo ${elo(r)}`);
   return out;
 }
+/** A carta que foi ao orgao (a do e-mail do sistema, ou o PDF do registro por fora), na linha do oficio enviado. */
+export function BaixarCartaEnviada({ p }: { p: Pleito }) {
+  if (p.situacao !== "enviado" || !(p.envio_id || p.envio_externo_arquivo)) return null;
+  const oficio = p.numero_oficio ?? "sem número";
+  return <Baixar cara="botao" pequeno href={`/api/pleitos/${p.id}/documento`} nome={p.nome_documento ?? `${oficio}.pdf`} aria-label={`Baixar a carta ${oficio}`}>Baixar a carta</Baixar>;
+}
+
 type Previa = { para: string[]; copia: string[]; assunto: string; corpo: string;
   anexos: { nome: string; tamanho: number }[]; total: number; limite: number; pendencias: Pendencia[] };
 

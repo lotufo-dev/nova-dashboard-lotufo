@@ -408,7 +408,9 @@ def atualizar_curva_s(pid: ID, usuario: dict = Depends(exigir("editar_cadastros"
 def documento(pid: ID, _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
     d = pleitos.detalhe(conn, pid)
-    return _arquivo(d["assinado_arquivo"] or d["montado_arquivo"], d["nome_documento"] or "pleito.pdf")
+    # a que saiu por fora e' o PDF que a pessoa anexou no registro: a montada aqui pode nao ser a que foi
+    rel = d["envio_externo_arquivo"] if d["envio_externo_meio"] else d["assinado_arquivo"] or d["montado_arquivo"]
+    return _arquivo(rel, d["nome_documento"] or f"{d['numero_oficio'] or 'carta'}.pdf")
 
 
 @router.post("/api/pleitos/{pid}/assinado")

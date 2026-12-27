@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, comPontoFinal, mensagemDeErro } from "./api";
-import { CartaoPleito, NovoPleito, cadeiaDoPleito, type Pleito, type Reemissao } from "./FluxoOficio";
+import { BaixarCartaEnviada, CartaoPleito, NovoPleito, cadeiaDoPleito, type Pleito, type Reemissao } from "./FluxoOficio";
 import { focarPorId } from "./foco";
 import { JanelaEnvioExterno } from "./JanelaEnvioExterno";
 import { cicloDoApostilamento, reajustePorDataBase, termosCorrigidos, type BaseDoTermo, type CicloApi,
@@ -374,7 +374,7 @@ function LinhaPleito({ p, desfecho, contexto }: { p: Pleito; desfecho: DesfechoP
           <span className="k-texto k-texto--pequeno">Enviado com ressalva: {p.envio_justificativa}</span>
         )}
       </span>
-      <span className="k-lista__acao"><Selo tom={desfecho.tom} pequeno className="ob-selo--quebra">{desfecho.texto}</Selo></span>
+      <span className="k-lista__acao"><Selo tom={desfecho.tom} pequeno className="ob-selo--quebra">{desfecho.texto}</Selo><BaixarCartaEnviada p={p} /></span>
     </li>
   );
 }

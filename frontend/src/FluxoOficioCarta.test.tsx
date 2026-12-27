@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CartaoPleito, type Pleito } from "./FluxoOficio";
+import { BaixarCartaEnviada, CartaoPleito, type Pleito } from "./FluxoOficio";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
@@ -70,5 +70,20 @@ describe("Texto da carta mudado e ainda não montado", () => {
     fireEvent.click(botao("Enviar"));
     expect((await screen.findByRole("alert")).textContent).toContain("O texto da carta mudou e ainda não está no PDF: monte a carta de novo");
     expect(chamou("/api/pleitos/4/enviar")).toBe(false);
+  });
+});
+
+describe("A carta que foi ao órgão", () => {
+  it("se baixa na linha do ofício enviado: a do sistema e o PDF do registro por fora; sem arquivo, não há botão", () => {
+    const enviado = (mais: Partial<Pleito>): Pleito => ({ ...PLEITO, situacao: "enviado", enviado_em: "2026-12-20", ...mais });
+    const { rerender } = render(<BaixarCartaEnviada p={enviado({ envio_id: 7 })} />);
+    const link = screen.getByRole("link", { name: "Baixar a carta CT-301-EX-2026" });
+    expect(link.getAttribute("href")).toBe("/api/pleitos/4/documento");
+    rerender(<BaixarCartaEnviada p={enviado({ envio_id: null, envio_externo_arquivo: "pleitos/y.pdf", nome_documento: null })} />);
+    expect(pdf()).not.toBeNull();
+    rerender(<BaixarCartaEnviada p={enviado({ envio_id: null })} />);
+    expect(pdf()).toBeNull();
+    rerender(<BaixarCartaEnviada p={{ ...PLEITO, envio_id: null }} />);
+    expect(pdf()).toBeNull();
   });
 });

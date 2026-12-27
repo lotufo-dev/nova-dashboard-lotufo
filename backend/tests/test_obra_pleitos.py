@@ -72,6 +72,17 @@ def test_envio_externo_poe_o_pleito_em_enviado_com_a_data_informada(obra):
         c.close()
 
 
+def test_carta_enviada_por_fora_se_baixa_e_e_o_pdf_que_a_pessoa_anexou(obra):
+    """A carta que foi e' o PDF anexado no registro, e nao a que o sistema tinha montado; sem PDF, nao ha' o que baixar."""
+    cl, cid = obra
+    com, sem = _pleito(cid), _pleito(cid, tipo="conclusao", numero="CT-002-EX-2026")
+    for pid, extra in ((com, {"files": {"arquivo": ("carta.pdf", PDF, "application/pdf")}}), (sem, {})):
+        assert cl.post(f"/api/pleitos/{pid}/envio-externo", data={"data": _dia(-1), "meio": "protocolo"}, **extra).status_code == 200
+    r = cl.get(f"/api/pleitos/{com}/documento")
+    assert r.status_code == 200 and r.content == PDF and "CT-001-EX-2026" in r.headers["content-disposition"]
+    assert cl.get(f"/api/pleitos/{sem}/documento").status_code == 404
+
+
 def test_envio_externo_compara_a_data_com_a_criacao_no_dia_local(obra):
     """O ofício criado às 21h locais (01h do dia seguinte em UTC, como `criado_em` grava) e enviado no mesmo dia
     local é aceito; o envio no dia anterior a ele, não."""

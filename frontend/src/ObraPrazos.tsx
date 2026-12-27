@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, ApiErro, comPontoFinal, mensagemDeErro } from "./api";
 import { BarraDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
-import { CartaoPleito, NovoPleito, type Pleito, type SugestaoDias, type TipoPleito } from "./FluxoOficio";
+import { BaixarCartaEnviada, CartaoPleito, NovoPleito, type Pleito, type SugestaoDias, type TipoPleito } from "./FluxoOficio";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { FimDaJanela, JanelaEnvioExterno, motivoDaRecusa, REGISTRANDO, ROTULO_MEIO, semResposta } from "./JanelaEnvioExterno";
@@ -417,6 +417,7 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
                   </span>
                   <span className="k-lista__acao">
                     {selos.map(([tom, t]) => <Selo key={t} tom={tom} pequeno className="ob-selo--quebra">{t}</Selo>)}
+                    <BaixarCartaEnviada p={p} />
                     {podeEditar && aceitaResposta(p, s.instrumentos, maisRecente) && (
                       <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setJanela({ tipo: "resposta", p })}>Registrar resposta</button>
                     )}
