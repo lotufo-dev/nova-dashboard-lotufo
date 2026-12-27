@@ -111,7 +111,9 @@ function Faixa({ c, ficha, contratoId, ir }: { c: Cabecalho; ficha: Ficha | null
 
 /** O cartao do alto: a identificacao, a fileira de numeros (na cota da Lotufo, em consorcio) e a faixa do prazo. So' aparece
  *  com a ficha lida (nula: a leitura falhou); o Em aberto chega depois (`undefined`: a caminho) e a celula guarda o lugar. */
-function Resumo({ c, ficha, emAberto: ea, contratoId, ir }: { c: Cabecalho; ficha: Ficha | null; emAberto: EmAbertoDaObra | null | undefined; contratoId: number; ir: Ir }) {
+function Resumo({ c, ficha, emAberto: ea, falhaEmAberto, aoLerEmAberto, contratoId, ir }: {
+  c: Cabecalho; ficha: Ficha | null; emAberto: EmAbertoDaObra | null | undefined; falhaEmAberto: string; aoLerEmAberto: () => void; contratoId: number; ir: Ir;
+}) {
   const t = ficha?.topo;
   const cota = baseDosValores(c.percentual_lotufo_bp);
   const ident = [c.contratante ?? c.orgao, c.orgao !== c.contratante ? c.orgao : null, `Contrato ${c.instrumento}`].filter(Boolean).join(" · ");
@@ -159,7 +161,9 @@ function Resumo({ c, ficha, emAberto: ea, contratoId, ir }: { c: Cabecalho; fich
       </Link>,
     );
   } else {
-    celulas.push(<div className="k-numero k-numero--sem-dado" key="aberto"><span className="k-numero__rotulo">Em aberto</span><span className="k-numero__valor"><span className="k-vazio-valor">—</span></span></div>);
+    celulas.push(<div className="k-numero k-numero--sem-dado" key="aberto"><span className="k-numero__rotulo">Em aberto</span>
+      {falhaEmAberto ? <Falha variante="compacta" aoTentar={aoLerEmAberto}>Não foi possível ler. {falhaEmAberto}</Falha>
+        : <span className="k-numero__valor"><span className="k-vazio-valor">—</span></span>}</div>);
   }
   return (
     <section className={`k-cartao k-cartao--sem-recuo k-numeros k-numeros--${celulas.length}`} aria-label="Resumo do contrato">
@@ -183,7 +187,6 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
   const [ficha, setFicha] = useState<Ficha | null | undefined>(undefined);
   // o que um ato na pagina muda (medicao nova, resposta do orgao, documento anexado) relê os cartoes que dependem dele
   const [versao, setVersao] = useState(0);
-  const [tentativa, setTentativa] = useState(0);
   const mudou = useCallback(() => setVersao(v => v + 1), []);
   const podeEditar = usuario.perfil === "engenharia" || usuario.perfil === "admin";
   const atual: AbaDaPagina = aba === "prazos" || aba === "reajuste" ? "prazos" : aba === "contrato" ? "contrato" : "medicoes";
@@ -195,7 +198,7 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
       .then(d => { if (vivo) setC(d); })
       .catch(e => { if (vivo) setErro({ status: e instanceof ApiErro ? e.status : 0, texto: mensagemDeErro(e) }); });
     return () => { vivo = false; };
-  }, [contratoId, versao, tentativa]);
+  }, [contratoId, versao]);
 
   useEffect(() => {
     let vivo = true;
@@ -206,14 +209,18 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
   }, [contratoId, versao]);
 
   // o Em aberto percorre as medicoes todas: em leitura propria, o nome da obra nao espera por ele
+  // (nulo: o total nao foi liberado, ou a leitura falhou, com o motivo em `falhaEmAberto`)
   const [emAberto, setEmAberto] = useState<EmAbertoDaObra | null | undefined>(undefined);
+  const [falhaEmAberto, setFalhaEmAberto] = useState("");
+  const [vezEmAberto, setVezEmAberto] = useState(0);
   useEffect(() => {
     let vivo = true;
     api<EmAbertoDaObra | null>(`/api/contratos/${contratoId}/em-aberto`)
-      .then(d => { if (vivo) setEmAberto(d); })
-      .catch(() => { if (vivo) setEmAberto(null); });
+      .then(d => { if (vivo) { setEmAberto(d); setFalhaEmAberto(""); } })
+      .catch(e => { if (vivo) { setEmAberto(null); setFalhaEmAberto(mensagemDeErro(e)); } });
     return () => { vivo = false; };
-  }, [contratoId, versao]);
+  }, [contratoId, versao, vezEmAberto]);
+  const lerEmAberto = () => { setEmAberto(undefined); setFalhaEmAberto(""); setVezEmAberto(n => n + 1); };
 
   // a lista de medicoes serve a aba Medicoes e a lateral (selo "aprovado abaixo do solicitado", competencia nao iniciada)
   const [medicoes, setMedicoes] = useState<Medicao[] | null | undefined>(undefined);
@@ -238,6 +245,9 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
   useEffect(() => {
     document.title = `${c ? c.obra : "Obra"} · ${NOME_DA_ABA[atual]} · grupolotufo`;
   }, [c, atual]);
+
+  // a abertura que falhou recomeca inteira: o que falhou junto com o nome volta a "a caminho", e nao a' falha de antes do clique
+  const abrirDeNovo = () => { setFicha(undefined); setEmAberto(undefined); setFalhaEmAberto(""); setMedicoes(undefined); setAndamento(undefined); mudou(); };
 
   const caminho: TrechoCaminho[] = [{ rotulo: "Obras", para: { tela: "obras" } }];
   if (c) {
@@ -268,7 +278,7 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
       <>
         <CabecaPagina caminho={caminho} ir={ir} titulo="Obra" />
         <div className="k-cartao">
-          <Falha variante="corpo" titulo="Não foi possível abrir a obra" aoTentar={() => setTentativa(n => n + 1)}>{erro.texto}</Falha>
+          <Falha variante="corpo" titulo="Não foi possível abrir a obra" aoTentar={abrirDeNovo}>{erro.texto}</Falha>
         </div>
       </>
     );
@@ -300,7 +310,7 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
   return (
     <div className="k-pilha k-pilha--6">
       {cabeca}
-      <Resumo c={c} ficha={ficha} emAberto={emAberto} contratoId={contratoId} ir={ir} />
+      <Resumo c={c} ficha={ficha} emAberto={emAberto} falhaEmAberto={falhaEmAberto} aoLerEmAberto={lerEmAberto} contratoId={contratoId} ir={ir} />
       {/* na aba Medicoes, a lateral e a tabela (e os nove pedidos delas) so' entram com a lista de medicoes lida: antes disso eles
           disputavam o servidor com ela, e a tabela aparecia mais tarde */}
       {atual === "medicoes" && medicoes === undefined ? espera : <div className="k-grade k-grade--principal ob-grade">
