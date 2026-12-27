@@ -5,7 +5,8 @@ import {
 } from "./ancoras";
 import { FalhaAoBaixar, useBaixar } from "./arquivosKit";
 import CampoValor from "./CampoValor";
-import { contar } from "./formato";
+import { brl, contar } from "./formato";
+import { acompanhaOArquivo } from "./leituraPlanilha";
 import type { Reserva } from "./LiberarEnvio";
 import { brlCampo, valorEditavel, type Agir } from "./MedicaoAtos";
 import type { Metade } from "./medicao";
@@ -666,6 +667,13 @@ export function JanelaReajusteAtrasado({ m, contratoId, obra, salvando, agir, ao
   const [base, setBase] = useState("");
   const [valor, setValor] = useState("");
   const [tentou, setTentou] = useState(false);
+  // o previsto da data-base so' ocupa o campo que a pessoa nao digitou: chegar depois, ou trocar a data-base, nao apaga o digitado
+  const posto = useRef("");
+  const sugerir = (centavos: number | null | undefined) => {
+    const antes = posto.current, novo = centavos == null ? "" : brlCampo(centavos);
+    posto.current = novo;
+    setValor(v => (acompanhaOArquivo(v, antes) ? novo : v));
+  };
   useEffect(() => {
     let vivo = true;
     const q = new URLSearchParams({ competencia: m.competencia, numero: String(m.numero), tipo: m.tipo });
@@ -675,21 +683,19 @@ export function JanelaReajusteAtrasado({ m, contratoId, obra, salvando, agir, ao
       const escolhida = s.bases.find(b => b.data_base_mes === s.data_base_mes) ?? (s.bases.length === 1 ? s.bases[0] : undefined);
       if (escolhida) {
         setBase(escolhida.data_base_mes);
-        if (escolhida.valor_centavos !== null) setValor(brlCampo(escolhida.valor_centavos));
+        sugerir(escolhida.valor_centavos);
       }
     }).catch(() => { if (vivo) setSug({ bases: [], data_base_mes: null }); });
     return () => { vivo = false; };
   }, [contratoId, m.competencia, m.numero, m.tipo]);
   const atual = sug?.bases.find(b => b.data_base_mes === base);
   const erroValor = tentou && !valor ? "Informe o valor do reajuste." : undefined;
+  const previsto = atual?.valor_centavos != null && valor !== brlCampo(atual.valor_centavos) ? `${brl(atual.valor_centavos)}, ` : "";
   const erroBase = tentou && (sug?.bases.length ?? 0) > 1 && !base ? "Escolha a data-base." : undefined;
 
   function escolher(mes: string) {
     setBase(mes);
-    const b = sug?.bases.find(x => x.data_base_mes === mes);
-    if (b?.valor_centavos != null) setValor(brlCampo(b.valor_centavos));
-    // sem valor previsto na nova, o da outra data-base nao fica no campo; o digitado fica
-    else if (atual && valor === brlCampo(atual.valor_centavos)) setValor("");
+    sugerir(sug?.bases.find(x => x.data_base_mes === mes)?.valor_centavos);
   }
   async function salvar() {
     setTentou(true);
@@ -719,7 +725,7 @@ export function JanelaReajusteAtrasado({ m, contratoId, obra, salvando, agir, ao
             </Campo>
           )}
           <Campo rotulo="Valor do reajuste" id={`${id}-valor`} obrigatorio erro={erroValor}
-            ajuda={atual?.origem_texto ? `Sugerido: ${atual.origem_texto}` : undefined}>
+            ajuda={atual?.origem_texto ? `Sugerido: ${previsto}${atual.origem_texto}` : undefined}>
             <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required autoFocus value={valor} onChange={setValor} />
           </Campo>
         </Grade>

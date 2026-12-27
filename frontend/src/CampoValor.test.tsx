@@ -246,6 +246,50 @@ describe("CampoValor: o valor que muda por fora do campo", () => {
   });
 });
 
+describe("CampoValor: o valor que não foi digitado aqui se troca inteiro", () => {
+  afterEach(cleanup);
+  function ComPrevisto({ comSinal = false }: { comSinal?: boolean }) {
+    const [v, setV] = useState("23.456,78");
+    return <><label htmlFor="v">Valor</label><CampoValor id="v" name="v" value={v} comSinal={comSinal} autoFocus onChange={setV} />
+      <button type="button" onClick={() => setV("999,99")}>ler</button></>;
+  }
+  // o que o navegador faz com a tecla: o selecionado sai e o texto entra no lugar dele
+  const teclar = (texto: string) => {
+    for (const c of texto) {
+      const el = campo();
+      editar(el.value.slice(0, el.selectionStart!) + c + el.value.slice(el.selectionEnd!), "insertText", c);
+    }
+  };
+
+  it("com o cursor já no campo, 10.000,00 digitado por cima do previsto dá 10.000,00", () => {
+    render(<ComPrevisto />);
+    expect([campo().selectionStart, campo().selectionEnd]).toEqual([0, 9]);
+    teclar("1000000");
+    expect(campo().value).toBe("10.000,00");
+  });
+
+  it("vale também ao clicar no campo, depois da letra que não entra e quando o valor chega com o cursor nele", () => {
+    render(<ComPrevisto />);
+    campo().setSelectionRange(3, 3);
+    fireEvent.click(campo());
+    teclar("x5");
+    expect(campo().value).toBe("0,05");
+    fireEvent.click(screen.getByRole("button", { name: "ler" }));
+    expect([campo().selectionStart, campo().selectionEnd]).toEqual([0, 6]);
+    teclar("12");
+    expect(campo().value).toBe("0,12");
+    fireEvent.click(campo());                 // o digitado aqui nao se seleciona: o numero seguinte entra no fim
+    teclar("3");
+    expect(campo().value).toBe("1,23");
+  });
+
+  it("o reajuste negativo: o sinal digitado por cima do previsto começa do zero", () => {
+    render(<ComPrevisto comSinal />);
+    teclar("-1000000");
+    expect(campo().value).toBe("-10.000,00");
+  });
+});
+
 describe("digitosParaBrl e coladoParaBrl", () => {
   it("convertem em texto, sem float", () => {
     expect(digitosParaBrl("")).toBe("");

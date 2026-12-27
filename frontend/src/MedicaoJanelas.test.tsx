@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDarBaixa, JanelaDesmarcarFinal, JanelaFinal, JanelaLiberarEnvio,
@@ -411,6 +411,32 @@ describe("JanelaAncoras", () => {
 });
 
 describe("JanelaReajusteAtrasado", () => {
+  const baseCom = (mes: string, valor: number | null) => ({ data_base_mes: mes, valor_centavos: valor, origem_texto: valor === null ? null : "previsto", aviso: null });
+  const janelaDoReajuste = () => render(<JanelaReajusteAtrasado {...props(agirQueGrava(), { m: { ...base, numero: 12, estado: "protocolada" } })} contratoId={4} />);
+  const doReajuste = () => screen.getByLabelText(/Valor do reajuste/) as HTMLInputElement;
+
+  it("o digitado antes de o previsto chegar fica, e o previsto aparece ao lado", async () => {
+    let responder: (v: unknown) => void = () => {};
+    api.mockReturnValue(new Promise(ok => { responder = ok; }));
+    janelaDoReajuste();
+    fireEvent.change(doReajuste(), { target: { value: "10,00" } });
+    await act(async () => { responder({ data_base_mes: "2025-03", bases: [baseCom("2025-03", 2345678)] }); });
+    expect(doReajuste().value).toBe("10,00");
+    expect(screen.getByText(/^Sugerido: R\$.23\.456,78, previsto$/)).toBeTruthy();
+  });
+
+  it("sem digitar, o previsto entra no campo e acompanha a data-base; digitado, a data-base não o troca", async () => {
+    api.mockResolvedValue({ data_base_mes: "2025-03", bases: [baseCom("2025-03", 2345678), baseCom("2026-03", 100000)] });
+    janelaDoReajuste();
+    await waitFor(() => expect(doReajuste().value).toBe("23.456,78"));
+    expect(screen.getByText("Sugerido: previsto")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Data-base/), { target: { value: "2026-03" } });
+    expect(doReajuste().value).toBe("1.000,00");
+    fireEvent.change(doReajuste(), { target: { value: "50,01" } });
+    fireEvent.change(screen.getByLabelText(/Data-base/), { target: { value: "2025-03" } });
+    expect(doReajuste().value).toBe("50,01");
+  });
+
   it("#1073: sugere o valor da data-base do cadastro, deixa escolher entre duas e grava sem planilha", async () => {
     api.mockResolvedValue({ data_base_mes: null, bases: [
       { data_base_mes: "2025-03", valor_centavos: 647244, origem_texto: "apostilado no termo 2", aviso: null },
@@ -435,6 +461,7 @@ describe("JanelaReajusteAtrasado", () => {
     fireEvent.change(within(janela).getByLabelText(/Data-base/), { target: { value: "" } });
     fireEvent.change(within(janela).getByLabelText(/Data-base/), { target: { value: "2026-03" } });
     expect(valor().value).toBe("50,00");
+    fireEvent.change(valor(), { target: { value: "" } });
     fireEvent.change(within(janela).getByLabelText(/Data-base/), { target: { value: "2025-03" } });
     fireEvent.click(within(janela).getByRole("button", { name: "Registrar reajuste" }));
     await waitFor(() => expect(aoFechar).toHaveBeenCalled());

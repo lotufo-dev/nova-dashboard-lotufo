@@ -638,6 +638,31 @@ describe("Nova medição: lançamento manual, na obra sem a planilha e carta", (
     expect(JSON.parse(api.mock.calls.find(([, o]) => o?.method === "POST")![1].body)).toMatchObject({ valor: "1.234,56", data_base_mes: "2025-01" });
   });
 
+  it("reajuste: o previsto só entra no campo que a pessoa não digitou, também ao escolher a data-base", async () => {
+    const base = (mes: string, valor: number) => ({ data_base_mes: mes, aplica_a: null, ciclo: 1, valor_centavos: valor, origem: null, origem_texto: "previsto", aviso: null });
+    const previsto = { competencia: "2026-11", data_base_mes: "2024-06", bases: [base("2024-06", 2345678), base("2025-01", 100000)] };
+    responder({ regra: null });
+    const ok = api.getMockImplementation()!;
+    let chegar: (v: unknown) => void = () => {};
+    api.mockImplementation((url: string, o?: unknown) => (url.includes("/reajuste/sugestao") ? new Promise(r => { chegar = r; }) : ok(url, o)));
+    await abrir();
+    await waitFor(() => expect((screen.getByLabelText("Nº") as HTMLInputElement).value).toBe("13"));
+    fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "reajuste" } });
+    await waitFor(() => expect(api.mock.calls.some(([u]) => String(u).includes("/reajuste/sugestao"))).toBe(true));
+    const valor = screen.getByLabelText("Valor") as HTMLInputElement;
+    fireEvent.change(valor, { target: { value: "10,00" } });
+    await act(async () => { chegar(previsto); });
+    expect(valor.value).toBe("10,00");
+    expect(texto(document.getElementById("nm-reajuste")!.closest(".k-campo"))).toContain("Calculado: R$ 23.456,78");
+    fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "2025-01" } });
+    expect(valor.value).toBe("10,00");
+    fireEvent.change(valor, { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "2024-06" } });
+    expect(valor.value).toBe("23.456,78");
+    fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "2025-01" } });
+    expect(valor.value).toBe("1.000,00");
+  });
+
   it("reajuste: data-base e valor, que aceita negativo", async () => {
     responder({ regra: null, reajuste: { competencia: "2026-11", data_base_mes: "2025-03",
       bases: [{ data_base_mes: "2025-03", aplica_a: null, ciclo: 1, valor_centavos: null, origem: null, origem_texto: null, aviso: null }] } });

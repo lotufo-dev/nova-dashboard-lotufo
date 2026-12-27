@@ -129,7 +129,7 @@ const rotuloBase = (b: BaseSugerida) => (b.aplica_a ? `${fmtCompetencia(b.data_b
 /** A sugestao de reajuste da competencia e do nº (`/reajuste/sugestao`): sem base, o reajuste nao aparece, fora o
  *  contrato com reajuste e sem data-base no cadastro (#951, `data_base_digitavel`: a data-base e' digitada). Trocar a
  *  chave volta o campo a' sugestao nova; o digitado para uma competencia nao vai para outra.
- *  `preencher` (#1078): o lancamento a' mao poe o sugerido no campo; o reajuste junto da planilha/carta nao (o campo
+ *  `preencher` (#1078): o lancamento a' mao poe o sugerido no campo que a pessoa nao digitou; o reajuste junto da planilha/carta nao (o campo
  *  vem vazio, com o calculado ao lado: o valor sem documento nao entra sem a pessoa digitar). */
 function useReajuste(contratoId: number, competencia: string, numero: string, ativo: boolean, valor: Reajuste, aoMudar: (r: Reajuste) => void,
   tipo = "", preencher = true) {
@@ -150,19 +150,20 @@ function useReajuste(contratoId: number, competencia: string, numero: string, at
           if (!vivo) return;
           const s = { ...r, bases: r.bases ?? [] };
           setSug(s);
+          // o campo foi esvaziado no comeco desta leitura: o que ha' nele agora a pessoa digitou, e fica
+          const digitado = atual.current.valor.valor;
           if (s.bases.length === 0) {
             // #951: sem data-base no cadastro, o pedido que a prevista desse nº ja' tem vem no campo (nada vai sem a
             // pessoa ver)
             const p = s.data_base_digitavel ? s.pedido_da_prevista : null;
-            if (p) atual.current.aoMudar({ valor: preencher ? centavosParaCampo(p.valor_centavos) : "", dataBase: p.data_base_mes ?? "" });
-            else zerar();
+            if (p) atual.current.aoMudar({ valor: digitado || (preencher ? centavosParaCampo(p.valor_centavos) : ""), dataBase: p.data_base_mes ?? "" });
             return;
           }
           // com duas datas-base e nenhuma (ou as duas) com previsao, o servidor nao escolhe, e a tela tambem nao
           const dataBase = s.data_base_mes ?? (s.bases.length === 1 ? s.bases[0].data_base_mes : "");
-          atual.current.aoMudar({ dataBase, valor: preencher ? sugeridoDaBase(s, dataBase) : "" });
+          atual.current.aoMudar({ dataBase, valor: digitado || (preencher ? sugeridoDaBase(s, dataBase) : "") });
         })
-        .catch(() => { if (vivo) { setSug(null); zerar(); } });
+        .catch(() => { if (vivo) setSug(null); });
     }, 250);
     return () => { vivo = false; clearTimeout(t); };
   }, [contratoId, competencia, numero, ativo, tipo, preencher]);
@@ -1332,6 +1333,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
     return () => { vivo = false; };
   }, [contratoId, tipo, inicial.numero, inicial.competencia]);
   const sug = useReajuste(contratoId, competencia, numero, tipo === "reajuste", reaj, setReaj);
+  const calculado = calculadoDe(sug, reaj);
   const nOk = /^\d{1,3}$/.test(numero) && Number(numero) >= 1;
   const tp = tipo === "projeto" ? " de Projeto" : tipo === "reajuste" ? " de reajuste" : "";
   useEffect(() => {
@@ -1395,13 +1397,13 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
                     {sug && sug.bases.length > 0 && (
                       <Campo rotulo="Data-base" variante="lista" erro={erros.dataBase}>
                         <select id="nm-data-base" value={reaj.dataBase}
-                          onChange={ev => { const d = ev.target.value; setReaj({ dataBase: d, valor: sugeridoDaBase(sug, d) || (reaj.dataBase ? "" : reaj.valor) }); }}>
+                          onChange={ev => { const d = ev.target.value; setReaj({ dataBase: d, valor: acompanhaOArquivo(reaj.valor, sugeridoDaBase(sug, reaj.dataBase)) ? sugeridoDaBase(sug, d) : reaj.valor }); }}>
                           {!reaj.dataBase && <option value="">Escolha…</option>}
                           {sug.bases.map(b => <option key={b.data_base_mes} value={b.data_base_mes}>{rotuloBase(b)}</option>)}
                         </select>
                       </Campo>
                     )}
-                    <Campo rotulo="Valor" variante="reais" prefixo="R$" erro={erros.valor} ajuda={erros.valor ? undefined : "Aceita valor negativo, quando o índice cai."}>
+                    <Campo rotulo="Valor" variante="reais" prefixo="R$" erro={erros.valor} ajuda={erros.valor ? undefined : calculado && calculado.centavos !== valorComSinal(reaj.valor) ? calculado.texto : "Aceita valor negativo, quando o índice cai."}>
                       <CampoValor id="nm-reajuste" name="reajuste" value={reaj.valor} comSinal onChange={v => setReaj({ ...reaj, valor: v })} />
                     </Campo>
                   </div>
