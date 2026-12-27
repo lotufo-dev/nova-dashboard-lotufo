@@ -359,6 +359,26 @@ describe("Um aviso por ato no cartão do ofício", () => {
     expect(document.querySelector("dialog")).toBeNull();
     expect(botao("Montar carta").disabled).toBe(true);
   });
+
+  // o cartao sumia da lista depois de um "Sem conexão com o servidor." que mal se lia
+  it.each([["descartou", "descartado"], ["não descartou", "rascunho"]])("Descartar com a resposta perdida: quem diz é o servidor, que %s", async (_caso, situacao) => {
+    api.mockImplementation(async (_rota: string, pedido?: RequestInit) => {
+      if (pedido?.method === "POST") throw new ApiErro(0, "Sem conexão com o servidor.");
+      return { ...RASCUNHO, situacao };
+    });
+    naTela(RASCUNHO);
+    fireEvent.click(botao("Descartar"));
+    fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: "Carta enviada por fora" } });
+    fireEvent.click(botao("Descartar o ofício"));
+    if (situacao === "descartado") {
+      expect(await screen.findByText("Ofício descartado.")).toBeTruthy();
+      expect(document.querySelector("dialog")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    } else {
+      expect((await screen.findByRole("alert")).textContent).toBe("Sem conexão com o servidor.");
+      expect(screen.queryByText("Ofício descartado.")).toBeNull();
+    }
+  });
 });
 
 // 25/12/2026: a previa fechava, o cartao sumia e nada dizia que o e-mail tinha saido (e ele nao se desfaz)
