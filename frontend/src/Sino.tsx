@@ -18,7 +18,8 @@ import { useUmaPorVez } from "./umaPorVez";
 // desenha). A resposta do orgao tem o X de dispensar, que a marca como vista, como abri-la.
 
 type Destino =
-  | { tipo: "medicao"; contrato_id: number; medicao_id: number; passo?: "envio" | "analise" | "notas" | "planilha" }
+  | { tipo: "medicao"; contrato_id: number; medicao_id: number; passo?: "envio" | "analise" | "notas" | "planilha" | "espelhos" }
+  | { tipo: "prazos"; contrato_id: number }
   | { tipo: "conta" }
   // a aba e o cartao da Administracao onde o item se resolve (`sino.py`: Monitoramento, ancora do cartao do servico)
   | { tipo: "admin"; aba?: string; secao?: string };
@@ -51,11 +52,12 @@ export const EVENTO_ABRIR_SINO = "sino-abrir";
 
 const ABAS: readonly AbaAdmin[] = ["conferencia", "usuarios", "auditoria", "cadastro", "envios"];
 
-const PASSO: Record<string, string> = { planilha: "passo-1", analise: "passo-2", notas: "passo-4", envio: "passo-5" };
+const PASSO: Record<string, string> = { planilha: "passo-1", analise: "passo-2", espelhos: "passo-3", notas: "passo-4", envio: "passo-5" };
 
 export function rotaDoDestino(d: Destino): { para: Rota; secao?: string } {
   switch (d.tipo) {
     case "medicao": return { para: { tela: "medicao", obra: d.contrato_id, id: d.medicao_id }, secao: d.passo ? PASSO[d.passo] : undefined };
+    case "prazos": return { para: { tela: "obra", id: d.contrato_id, aba: "prazos" } };
     case "conta": return { para: { tela: "conta" } };
     case "admin": {
       const aba = d.aba && d.aba !== "monitoramento" && (ABAS as readonly string[]).includes(d.aba) ? d.aba as AbaAdmin : undefined;

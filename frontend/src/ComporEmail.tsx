@@ -275,7 +275,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
       aoAbrirCatalogo={() => { recolher(); setCatalogo(c); }} direita={direita} idCampo={`${base}-${c}`} erro={c === "para" ? erroPara : undefined} />
   );
   const lixeira = (classe: string) => (
-    <button type="button" className={classe} onClick={descartar} title="Descartar" aria-label="Descartar">
+    <button type="button" className={classe} disabled={ocupado} onClick={descartar} title="Descartar" aria-label="Descartar">
       <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="currentColor"
         d="M8.5 4h3a1.5 1.5 0 0 0-3 0Zm-1 0a2.5 2.5 0 0 1 5 0h5a.5.5 0 0 1 0 1h-1.05l-1.2 10.34A3 3 0 0 1 12.27 18H7.73a3 3 0 0 1-2.98-2.66L3.55 5H2.5a.5.5 0 0 1 0-1h5ZM5.74 15.23A2 2 0 0 0 7.73 17h4.54a2 2 0 0 0 1.99-1.77L15.44 5H4.56l1.18 10.23Z" /></svg>
     </button>

@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from app import auditoria, cadastro_aplicar, correio, cronograma, db, envio_reserva, pleitos, tempo
+from app import auditoria, cadastro_aplicar, correio, cronograma, db, envio_reserva, graph, pleitos, sino, tempo
 from tests.test_envio_reserva import CEDO_PARA_REGISTRAR, CorreioFalso, concluir_o_registro, marca_final_falha
 from tests.test_protocolo import CARTAS, _assinar, _contrato
 
@@ -279,6 +279,25 @@ def test_segundo_envio_do_pleito_durante_o_primeiro_e_recusado(api, monkeypatch)
     assert [type(e).__name__ for e in erros] == ["EnvioEmAndamento"]
     assert len(falso.enviados) == 1
     assert _estado(pid) == ({"situacao": "enviado", "envio_id": eid, "envio_reservado_em": None}, 1)
+
+
+def test_oficio_recusado_pela_conta_microsoft_fica_no_sino_ate_sair_ou_ser_descartado(api, monkeypatch, tmp_path):
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path / "tokens"))
+    cl, cid, _ = api
+    pid, corpo = _pronto(cl, cid)
+    args = [corpo[k] for k in ("para", "copia", "assunto", "corpo", "justificativa")]
+    c = db.get_conn()
+    u = {"id": c.execute("SELECT id FROM usuarios WHERE email='admin@lotufo.com'").fetchone()[0], "email": "admin@lotufo.com"}
+    monkeypatch.setattr(correio, "cliente", CorreioFalso(falha=graph.TokenRecusado("a Microsoft recusou")))
+    with pytest.raises(graph.TokenRecusado):
+        pleitos.enviar(c, u, pid, *args)
+    item, = sino._nao_enviados(c)
+    assert item["titulo"] == "Ofício não enviado: recusado pela conta Microsoft" and "CT-122" in item["objeto"]
+    assert item["destino"] == {"tipo": "prazos", "contrato_id": cid}
+    monkeypatch.setattr(correio, "cliente", CorreioFalso())
+    pleitos.enviar(c, u, pid, *args)
+    assert sino._nao_enviados(c) == []
+    c.close()
 
 
 def test_pleito_registrado_pela_metade_diz_que_saiu_e_trava_a_repeticao(api, monkeypatch):

@@ -8,7 +8,7 @@ import zipfile
 
 import pytest
 
-from app import (cadastro_aplicar, contratos, correio, db, envio_reserva, graph, medicao_planilhas, planilha_envio,
+from app import (cadastro_aplicar, contratos, correio, db, envio_reserva, graph, medicao_planilhas, planilha_envio, sino,
                  protocolo, tempo)
 from tests.test_api_medicoes import XLSX, _arquivos_planilha
 from tests.test_envio_reserva import (CEDO_PARA_REGISTRAR, CorreioFalso, concluir_o_registro, encerrar_o_envio,
@@ -151,6 +151,21 @@ def test_envio_poe_em_planilha_enviada_com_data_e_origem_e_registra_o_email(api)
     assert nomes == [a["nome"] for a in pv["anexos"]]
     assert _linha("SELECT envio_reservado_em FROM medicao_planilha_envios WHERE envio_id=?", eid) == \
         {"envio_reservado_em": None}
+
+
+def test_planilha_recusada_pela_conta_microsoft_fica_no_sino_ate_ir_por_outro_caminho(api, monkeypatch, tmp_path):
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path / "tokens"))
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    monkeypatch.setattr(correio, "cliente", CorreioFalso(falha=graph.TokenRecusado("a Microsoft recusou")))
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv)).status_code in (409, 422, 502)
+    c = db.get_conn()
+    item, = sino._nao_enviados(c)
+    assert (item["titulo"], item["destino"]["passo"]) == ("Planilha não enviada: recusada pela conta Microsoft", "planilha")
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"versao": "1", "enviado_em": tempo.hoje_local().isoformat(), "meio": "Portal"})
+    assert r.status_code in (200, 201), r.text
+    assert sino._nao_enviados(c) == []
+    c.close()
 
 
 def test_linha_do_tempo_conta_a_geracao_e_o_envio_pelo_sistema(api):

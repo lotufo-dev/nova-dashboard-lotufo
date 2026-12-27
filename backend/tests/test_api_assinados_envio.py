@@ -7,7 +7,7 @@ import unicodedata
 
 import pytest
 
-from app import auth, cadastro_aplicar, correio, db, tempo
+from app import auth, cadastro_aplicar, correio, db, graph, sino, tempo
 from tests.conftest import _pdf_com_texto
 from tests.test_api_medicoes import _entrar, _registrar_boletim
 from tests.test_api_planilha_envio import _cadastro, _corpo, _linha, _por_fora, _pronta
@@ -266,6 +266,22 @@ def test_reenvio_exige_motivo_e_os_dois_ficam_na_linha_do_tempo(api, monkeypatch
     textos = [e["texto"] for e in _textos(cl, mid)]
     assert len(textos) == 2 and textos[0].startswith("Documentos assinados enviados em ")
     assert textos[1].startswith("Documentos assinados reenviados em ") and "faltou a justificativa" in textos[1]
+
+
+def test_assinados_recusados_pela_conta_microsoft_ficam_no_sino_ate_sair(api, monkeypatch, tmp_path):
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path / "tokens"))
+    cl, cid, _ = api
+    mid, _, _ = _com_boletim(cl, cid)
+    pv = _previa(cl, mid).json()
+    monkeypatch.setattr(correio, "cliente", CorreioFalso(falha=graph.TokenRecusado("a Microsoft recusou")))
+    assert _enviar(cl, mid, pv).status_code != 200
+    c = db.get_conn()
+    item, = sino._nao_enviados(c)
+    assert (item["titulo"], item["destino"]["passo"]) == ("Documentos assinados não enviados: recusados pela conta Microsoft", "analise")
+    monkeypatch.setattr(correio, "cliente", CorreioFalso())
+    assert _enviar(cl, mid, pv).status_code == 200
+    assert sino._nao_enviados(c) == []
+    c.close()
 
 
 def test_envio_sem_a_conferencia_da_previa_e_recusado(api, monkeypatch):

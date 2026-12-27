@@ -8,7 +8,7 @@ Quem ve o que (o recorte e' daqui, a rota so' exige `editar_cadastros`; a direto
 - nivel 0, falhas do servidor: so' quem tem `administrar`, com destino ao cartao do servico em Administracao >
   Monitoramento; o item, o texto e o tempo de cada um sao os de `monitoramento.situacao`;
 - nivel 1, envio da nota retido (reserva com mais de `envio_reserva.IDADE_MINIMA_LIBERACAO` minutos): quem envia;
-- nivel 2, o envio que nao saiu (`falhas_envio`, docs/adr/0029): o protocolo recusado pela conta Microsoft (quem
+- nivel 2, o envio que nao saiu (`falhas_envio`, docs/adr/0029): o e-mail recusado pela conta Microsoft (quem
   envia) e a cobranca de certidoes nao enviada (so' a administracao); e a conta Microsoft da propria pessoa,
   desconectada ou recusada pela Microsoft ("precisa reconectar"), so' para quem envia e-mail; e, para todos que operam
   medicoes, as que esperam resposta numa conversa que ninguem le mais, porque quem enviou foi desativado ou esta' sem a
@@ -138,22 +138,36 @@ def _conta(conn, usuario: dict, agora: datetime.datetime) -> list[dict]:
                   "A Microsoft não aceita mais a conexão salva.", em, {"tipo": "conta"})]
 
 
-def _protocolos_nao_enviados(conn) -> list[dict]:
-    """O protocolo que nao saiu porque a Microsoft recusou a conta de quem enviou (`falhas_envio`), enquanto ele nao
-    sai (o envio que sai fecha a falha) e nao e' enviado por fora nem descartado. Para quem envia, como o envio retido."""
+# o que nao saiu e o passo da medicao em que se manda de novo
+_NAO_ENVIADO = {"protocolo": ("Protocolo não enviado: recusado", "envio"), "planilha": ("Planilha não enviada: recusada", "planilha"),
+                "planilha_complemento": ("Complemento não enviado: recusado", "planilha"),
+                "assinados": ("Documentos assinados não enviados: recusados", "analise"),
+                "espelho": ("Espelho não enviado: recusado", "espelhos"), "resposta_pedido": ("Resposta não enviada: recusada", "envio")}
+
+
+def _nao_enviados(conn) -> list[dict]:
+    """O e-mail que nao saiu porque a Microsoft recusou a conta de quem enviou (`falhas_envio`), enquanto ele nao
+    sai (o envio que sai fecha a falha) nem segue por outro caminho. Para quem envia, como o envio retido."""
     out = []
-    for f in falhas_envio.abertas(conn, "protocolo"):
-        if f["motivo"] != "reconectar" or f["medicao_id"] is None:
+    for f in falhas_envio.abertas(conn):
+        if f["motivo"] != "reconectar" or falhas_envio.superada(conn, f):
             continue
-        if falhas_envio.superada(conn, f):
+        if f["tipo"] in falhas_envio.OFICIOS:
+            p = conn.execute("SELECT numero_oficio FROM pleitos WHERE id=?", (f["objeto_id"],)).fetchone()
+            out.append(_item(f"oficio-nao-enviado:{f['id']}", "falha", 2, "Ofício não enviado: recusado pela conta Microsoft",
+                             nome_obra.SEPARADOR.join(x for x in (p["numero_oficio"], nome_obra.do_contrato(conn, f["contrato_id"])) if x),
+                             _instante(f["ultima_em"]) or tempo.agora_utc(), {"tipo": "prazos", "contrato_id": f["contrato_id"]}))
             continue
+        if f["tipo"] not in _NAO_ENVIADO or f["medicao_id"] is None:
+            continue
+        titulo, passo = _NAO_ENVIADO[f["tipo"]]
         m = conn.execute("SELECT id, numero, tipo, contrato_id FROM medicoes WHERE id=?", (f["medicao_id"],)).fetchone()
         if m is None:
             continue
         em = _instante(f["ultima_em"]) or tempo.agora_utc()
-        out.append(_item(f"protocolo-nao-enviado:{f['id']}", "falha", 2, "Protocolo não enviado: recusado pela conta Microsoft",
+        out.append(_item(f"protocolo-nao-enviado:{f['id']}", "falha", 2, f"{titulo} pela conta Microsoft",
                          _medicao_e_obra(m, nome_obra.do_contrato(conn, m["contrato_id"])), em,
-                         {"tipo": "medicao", "contrato_id": m["contrato_id"], "medicao_id": m["id"], "passo": "envio"}))
+                         {"tipo": "medicao", "contrato_id": m["contrato_id"], "medicao_id": m["id"], "passo": passo}))
     return out
 
 
@@ -238,7 +252,7 @@ def itens(conn, usuario: dict, agora: datetime.datetime | None = None) -> list[d
     if tem(perfil, "administrar"):
         out += _servicos(conn, agora) + _cobrancas_nao_enviadas(conn, agora)
     if tem(perfil, "editar_cadastros"):
-        out += (_envios_retidos(conn, agora) + _protocolos_nao_enviados(conn) + _conta(conn, usuario, agora)
+        out += (_envios_retidos(conn, agora) + _nao_enviados(conn) + _conta(conn, usuario, agora)
                 + _respostas_sem_leitura(conn, usuario, agora)
                 + _respostas(conn, usuario, agora))
     out.sort(key=lambda i: i["_quando"], reverse=True)

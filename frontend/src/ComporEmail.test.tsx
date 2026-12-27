@@ -134,6 +134,11 @@ describe("ComporEmail", () => {
     render(<ComporEmail ocupado={false} anexos={[]} aoEnviar={() => {}} aoDescartar={aoDescartar2} inicial={inicial} />);
     fireEvent.click(screen.getByRole("button", { name: "Descartar" }));
     expect(aoDescartar2).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    // com o e-mail saindo, a lixeira parecia cancelar o envio
+    render(<ComporEmail ocupado anexos={[]} aoEnviar={() => {}} aoDescartar={aoDescartar2} inicial={inicial} />);
+    expect((screen.getByRole("button", { name: "Descartar" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("e-mail editado e não enviado pede confirmação ao trocar de tela (issue #27)", async () => {
