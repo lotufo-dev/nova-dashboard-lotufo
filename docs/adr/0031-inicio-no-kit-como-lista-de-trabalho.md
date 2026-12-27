@@ -55,7 +55,9 @@ Decidimos cinco coisas.
    aba "Próximos 30 dias" só mostrava a certidão a 7 ou 15 dias do fim, e a execução sumia da tabela ao vencer ou quando
    a prorrogação era pedida. Agora a data continua, a linha diz "Prorrogação pedida em …, sem resposta" (decisão 09 do
    dono, de 18/12/2026) e o botão vira "Abrir". A régua dos avisos não mudou, e a execução vencida sem pedido segue
-   também em "A conferir", à vista de quem age. A contagem do Assunto é a soma das três abas.
+   também em "A conferir", à vista de quem age. A contagem do Assunto é a soma das três abas. A aba mostra doze linhas
+   antes de "Ver todas"; o prazo da obra aparece sempre, mesmo além da décima segunda, para as certidões do mês não o
+   esconderem.
 
 ## Consequências
 

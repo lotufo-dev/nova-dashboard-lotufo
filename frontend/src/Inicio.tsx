@@ -369,7 +369,9 @@ function Vencimentos({ v, opera, ir }: { v: VencimentosDaInicio; opera: boolean;
   const conta = (f: Fatia) => v.itens.filter(i => naFatia(i, f) && passa(i)).length;
   const linhas = v.itens.filter(i => naFatia(i, fatia) && passa(i))
     .sort((a, b) => (fatia === "vencidos" ? a.dias - b.dias : a.dias - b.dias));
-  const vis = todos ? linhas : linhas.slice(0, v.na_tela * 2);
+  // o corte so' esconde certidao, garantia e reajuste: o prazo da obra fica a' vista (decisao 09 do dono)
+  const aVista = linhas.filter((i, n) => n < v.na_tela * 2 || i.grupo === "prazo");
+  const vis = todos ? linhas : aVista;
   const filtros = (
     <div className="k-pilha k-pilha--linha k-pilha--2 in-filtros">
       <Seletor rotulo="Assunto" prefixo="Assunto:" valor={assunto} espera="Todos" aoMudar={x => trocarBusca({ assunto: String(x) || null })}
@@ -426,8 +428,8 @@ function Vencimentos({ v, opera, ir }: { v: VencimentosDaInicio; opera: boolean;
               </tbody>
             </table>
           </div>
-          {linhas.length > v.na_tela * 2 && (
-            <div className="k-cartao__pe"><VerTodas total={linhas.length} na={v.na_tela * 2} aberto={todos} aoAlternar={() => setTodos(!todos)} /></div>
+          {linhas.length > aVista.length && (
+            <div className="k-cartao__pe"><VerTodas total={linhas.length} na={aVista.length} aberto={todos} aoAlternar={() => setTodos(!todos)} /></div>
           )}
         </>
       )}

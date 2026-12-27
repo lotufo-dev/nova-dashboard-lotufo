@@ -378,6 +378,32 @@ describe("Início no kit", () => {
     expect(limpo(sem)).toContain("Data-base 12/2025");
   });
 
+  it("Vencimentos: o corte das linhas nunca esconde o prazo da obra, e Ver todas só aparece se sobra linha escondida", async () => {
+    const certidoes = (quantas: number, dias: number) => Array.from({ length: quantas }, (_, n) => venc({ tipo: "documentos_empresa", grupo: "certidao",
+      providencia: "Renovar certidão", detalhe: `Certidão ${n + 1}`, contrato_id: null, obra: null, contratante: null, entidade_id: 1,
+      empresa: "Construtora Alfa Ltda", dias, destino: { tela: "documentos" } }));
+    const com = (itens: VencimentoDoPainel[]) => abrir(DIRETORIA, {}, LISTA, AVISOS, painel(), { ...VENCIMENTOS, itens });
+    const titulos = () => within(regiao(/^Vencimentos/)).getAllByRole("rowheader").map(limpo);
+    // quatorze linhas para doze lugares: a obra e' a ultima pela data
+    await com([...certidoes(13, 10), venc({ dias: 30 })]);
+    expect(titulos()).toHaveLength(13);
+    expect(titulos().at(-1)).toContain("Fim da execução");
+    await act(async () => { fireEvent.click(within(regiao(/^Vencimentos/)).getByRole("button", { name: "Ver todas (14)" })); });
+    expect(titulos()).toHaveLength(14);
+    expect(within(regiao(/^Vencimentos/)).getByRole("button", { name: "Ver menos" })).toBeTruthy();
+    cleanup();
+    // o que passa do corte e' so' prazo de obra: ja' esta' tudo a' vista, e nao ha' o que abrir
+    await com([...certidoes(12, 10), venc({ dias: 29 }), venc({ dias: 30, detalhe: "Fim da vigência" })]);
+    expect(titulos()).toHaveLength(14);
+    expect(within(regiao(/^Vencimentos/)).queryByRole("button", { name: /^Ver/ })).toBeNull();
+    cleanup();
+    // a mesma regra na aba Vencidos
+    window.history.replaceState(null, "", "/inicio?aba=vencidos");
+    await com([...certidoes(13, -10), venc({ dias: -3 })]);
+    expect(titulos()).toHaveLength(13);
+    expect(titulos().at(-1)).toContain("Fim da execução");
+  });
+
   it("Vencimentos: o assunto vindo no endereço filtra as linhas e as contagens das abas", async () => {
     window.history.replaceState(null, "", "/inicio?assunto=reajuste");
     await abrir();
