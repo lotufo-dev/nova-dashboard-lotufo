@@ -115,6 +115,50 @@ describe("EmailEnvio", () => {
     expect(screen.getByRole("status").textContent).toBe("O e-mail sugerido mudou. Confira o que ficou como você escreveu: texto.");
   });
 
+  const comLink = (nome: string, url: string) => CORPO.replace("\n\nAtenc", `\n\nArquivos por link (OneDrive):\n${nome}: ${url}\n\nAtenc`);
+  const VIZINHA = "https://exemplo.sharepoint.com/vizinha?a=1&b=2", PROPRIA = "https://exemplo.sharepoint.com/propria";
+  const avisos = () => screen.queryAllByRole("status").map(x => x.textContent);
+
+  it("o link tirado sai do texto também com o recado escrito na linha em branco logo abaixo dele", () => {
+    const { sugerir } = abrir({ ...SUGERIDO, corpo: comLink("Diário", VIZINHA) });
+    editor().children[6].textContent = "Favor juntar ao processo.";
+    fireEvent.input(editor());
+    sugerir({ corpo: CORPO });
+    expect(linhas()).toEqual(["Prezados,", "", "Seguem, em anexo, a nota fiscal e certidões.", "", "Favor juntar ao processo.", "Atenciosamente,"]);
+    sugerir({ corpo: comLink("Diário", PROPRIA) });
+    expect(editor().textContent).not.toContain(VIZINHA);
+    expect(editor().textContent).toContain(`Arquivos por link (OneDrive):Diário: ${PROPRIA}`);
+    expect(avisos()).toEqual([]);
+  });
+
+  it("o endereço tirado que continua no texto, porque a pessoa mexeu na linha dele, aparece no aviso até sair", () => {
+    const { sugerir } = abrir({ ...SUGERIDO, corpo: comLink("Diário", VIZINHA) });
+    editor().children[5].textContent = `Diário de obra: ${VIZINHA}, com as fotos`;
+    fireEvent.input(editor());
+    sugerir({ corpo: CORPO });
+    const aviso = `O link removido continua no texto: ${VIZINHA}`;
+    expect(avisos()).toEqual([aviso]);
+    sugerir({ corpo: comLink("Diário", PROPRIA) });
+    expect(avisos()).toEqual([aviso]);
+    [...editor().children].find(x => x.textContent!.includes(VIZINHA))!.remove();
+    fireEvent.input(editor());
+    expect(avisos()).toEqual([]);
+  });
+
+  it("o pedido para conferir o texto fica até a pessoa mexer nele, mesmo com outra mudança no meio", () => {
+    const { sugerir } = abrir();
+    editor().children[2].textContent = "Vai só a nota.";
+    fireEvent.input(editor());
+    sugerir({ corpo: CORPO.replace("a nota fiscal", "notas fiscais") });
+    const aviso = "O e-mail sugerido mudou. Confira o que ficou como você escreveu: texto.";
+    expect(avisos()).toEqual([aviso]);
+    sugerir({ corpo: comLink("Diário", PROPRIA).replace("a nota fiscal", "notas fiscais") });
+    expect(avisos()).toEqual([aviso]);
+    editor().children[2].textContent = "Vão as notas.";
+    fireEvent.input(editor());
+    expect(avisos()).toEqual([]);
+  });
+
   // o servidor tira do corpo a tabela, a imagem e o endereco do link: o editor mostra o que sai
   it("colar tabela, link e imagem: entra só o que o órgão recebe, e a tela diz que a imagem não vai", () => {
     abrir();

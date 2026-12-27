@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { api } from "./api";
 import { campoComSolto, NADA_SOLTO, recolherSoltos, useDestinatarios, type Campo, type Contato, type Solto, type Soltos } from "./destinatarios";
 import { SEM_IMAGEM, useCorpoColado } from "./corpoColado";
-import { comSugestao, igual, trocarLinhas } from "./emailSugerido";
+import { comSugestao, igual, linksQueFicaram, linksTirados, trocarLinhas } from "./emailSugerido";
 import { limparHtml, textoParaHtml } from "./htmlEmail";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
@@ -148,7 +148,9 @@ function Anexos({ children }: { children?: ReactNode }) {
   return <div className="medicao-email__anexos" role="group" aria-label="Anexos do e-mail">{children}</div>;
 }
 
-type EmailGuardado = { m: Mensagem; soltos: Soltos; comCco: boolean; sugerido: Mensagem };
+/** `mantido`: o que ficou como a pessoa escreveu quando a sugestao mudou, e o aviso pede para conferir ate' ela mexer nele.
+ *  `tirados`: os links que sairam do e-mail; o que continuar escrito no texto se avisa. */
+type EmailGuardado = { m: Mensagem; soltos: Soltos; comCco: boolean; sugerido: Mensagem; mantido: Partial<Mensagem>; tirados: string[] };
 
 /** O "Descartar" da janela do e-mail: com algo escrito, pergunta, porque ali o texto nao volta. */
 export function descartarEmail(chave: string): boolean {
@@ -187,26 +189,29 @@ export default function EmailEnvio({ chave, inicial, aoEnviar, aoMexer, depois, 
   const html = useMemo(() => ({ __html: corpoAberto }), [corpoAberto]);
   const solto = campoComSolto(soltos);
   const [sugerido, setSugerido] = useState(deAntes?.sugerido ?? inicial);
-  const [mantido, setMantido] = useState<Partial<Mensagem>>({});
+  const [mantido, setMantido] = useState<Partial<Mensagem>>(deAntes?.mantido ?? {});
+  const [tirados, setTirados] = useState<string[]>(deAntes?.tirados ?? []);
   const mexido = !!solto || !igual(m, sugerido);
   useRascunho(mexido && !chave);
   useEffect(() => {
-    if (chave) guardarRascunho(chave, mexido ? { m, soltos, comCco, sugerido } satisfies EmailGuardado : undefined);
-  }, [chave, mexido, m, soltos, comCco, sugerido]);
+    if (chave) guardarRascunho(chave, mexido ? { m, soltos, comCco, sugerido, mantido, tirados } satisfies EmailGuardado : undefined);
+  }, [chave, mexido, m, soltos, comCco, sugerido, mantido, tirados]);
   useLayoutEffect(() => {
     if (igual(inicial, sugerido)) return;
     const vai = comSugestao(sugerido, m, inicial), fica: Partial<Mensagem> = {};
     if (inicial.assunto !== sugerido.assunto && vai.assunto !== inicial.assunto) fica.assunto = vai.assunto;
+    if (mantido.assunto === m.assunto && vai.assunto === m.assunto) fica.assunto = m.assunto;
     if (inicial.corpo !== sugerido.corpo && editor.current) {
       if (m.corpo === sugerido.corpo) { editor.current.innerHTML = textoParaHtml(inicial.corpo); vai.corpo = inicial.corpo; }
       else {
         const coube = trocarLinhas(editor.current, sugerido.corpo, inicial.corpo);
         vai.corpo = corpoDo(editor.current);
-        if (!coube) fica.corpo = vai.corpo;
+        if (!coube || mantido.corpo === m.corpo) fica.corpo = vai.corpo;
       }
-    }
-    setM(vai); setSugerido(inicial); setMantido(fica);
-  }, [inicial, sugerido, m]);
+    } else if (mantido.corpo === m.corpo) fica.corpo = m.corpo;
+    setM(vai); setSugerido(inicial); setMantido(fica); setTirados(t => linksTirados(t, sugerido.corpo, inicial.corpo));
+  }, [inicial, sugerido, m, mantido]);
+  const linksNoTexto = linksQueFicaram(tirados, m.corpo);
   const aConferir = [mantido.assunto !== undefined && mantido.assunto === m.assunto && "assunto",
     mantido.corpo !== undefined && mantido.corpo === m.corpo && "texto"].filter(Boolean);
 
@@ -276,7 +281,7 @@ export default function EmailEnvio({ chave, inicial, aoEnviar, aoMexer, depois, 
     flushSync(() => {
       setConfirmarDescarte(false);
       setM(inicial); setSoltos(NADA_SOLTO); setComCco(inicial.cco.length > 0); setTentou(false);
-      setMantido({}); setCorpoAberto(textoParaHtml(inicial.corpo));
+      setMantido({}); setTirados([]); setCorpoAberto(textoParaHtml(inicial.corpo));
       setVersaoCorpo(v => v + 1);        // o corpo nao e' controlado: remonta com o texto do inicio
     });
   }
@@ -338,6 +343,12 @@ export default function EmailEnvio({ chave, inicial, aoEnviar, aoMexer, depois, 
         <div className="k-aviso k-aviso--alerta" role="status">
           <IconeKit nome="alerta" className="k-aviso__icone" />
           <p className="k-aviso__texto">O e-mail sugerido mudou. Confira o que ficou como você escreveu: {aConferir.join(" e ")}.</p>
+        </div>
+      )}
+      {linksNoTexto.length > 0 && (
+        <div className="k-aviso k-aviso--alerta" role="status">
+          <IconeKit nome="alerta" className="k-aviso__icone" />
+          <p className="k-aviso__texto medicao-quebra">{linksNoTexto.length === 1 ? "O link removido continua" : "Os links removidos continuam"} no texto: {linksNoTexto.join(" e ")}</p>
         </div>
       )}
       {depois}

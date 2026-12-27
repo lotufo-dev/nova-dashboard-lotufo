@@ -45,26 +45,57 @@ function trocas(antes: string, agora: string): Troca[] {
 
 const linhaDe = (no: Node | string) => (typeof no === "string" ? no : no.textContent ?? "").replace(/\u00a0/g, " ").trim();
 
-/** Leva ao texto que a pessoa mudou, no proprio editor (o cursor fica onde esta'), as linhas que mudaram na sugestao. Falso quando uma
- *  delas a pessoa reescreveu: fica a dela, e a tela pede para conferir. */
+const emBranco = (no: Node | null | undefined) => !!no && !linhaDe(no);
+
+/** As linhas novas entram perto das vizinhas delas na sugestao: antes da de baixo ou, coladas na de cima, logo depois dela. */
+function porNoLugar(editor: HTMLElement, { entram, antes: acima, depois, colada }: Troca): void {
+  if (!entram.length) return;
+  const nos = [...editor.childNodes], novas = document.createElement("div");
+  novas.innerHTML = textoParaHtml(entram.join("\n"));
+  const achar = (linha: string | undefined) => (linha === undefined ? undefined : nos.find(n => linhaDe(n) === linha.trim()));
+  const abaixo = achar(depois), logoAcima = achar(acima);
+  if (abaixo && !(colada && logoAcima)) {
+    // a pessoa escreveu na linha em branco que as separaria
+    if (!colada && entram[0].trim() && abaixo.previousSibling && !emBranco(abaixo.previousSibling)) novas.insertAdjacentHTML("afterbegin", textoParaHtml(""));
+    abaixo.before(...novas.childNodes);
+  } else if (logoAcima) logoAcima.after(...novas.childNodes);
+  else editor.append(...novas.childNodes);
+}
+
+/** Leva ao texto que a pessoa mudou, no proprio editor (o cursor fica onde esta'), as linhas que mudaram na sugestao. A que sai, sai
+ *  sozinha: o que se escreveu ao lado dela fica. Falso quando a pessoa reescreveu uma que mudou: fica a dela, e a tela pede para
+ *  conferir. */
 export function trocarLinhas(editor: HTMLElement, antes: string, agora: string): boolean {
   let coube = true;
-  for (const { saem, entram, antes: acima, depois, colada } of trocas(antes, agora)) {
-    const nos = [...editor.childNodes], escritas = saem.filter(x => x.trim());
-    const novas = document.createElement("div");
-    if (entram.length) novas.innerHTML = textoParaHtml(entram.join("\n"));
-    const achar = (linhas: string[]) => nos.findIndex((_n, k) => linhas.every((l, n) => nos[k + n] && linhaDe(nos[k + n]) === l.trim()));
-    if (escritas.length) {
-      const onde = achar(saem);
-      if (onde < 0) { coube &&= !entram.length && !nos.some(n => escritas.some(l => linhaDe(n) === l.trim())); continue; }
-      nos[onde].before(...novas.childNodes);
-      nos.slice(onde, onde + saem.length).forEach(n => n.remove());
-      continue;
+  for (const troca of trocas(antes, agora)) {
+    const { saem, entram } = troca, escritas = saem.filter(x => x.trim());
+    if (!escritas.length) { porNoLugar(editor, troca); continue; }
+    const nos = [...editor.childNodes];
+    const inteiro = nos.findIndex((_n, k) => saem.every((l, n) => nos[k + n] && linhaDe(nos[k + n]) === l.trim()));
+    const tirar = inteiro >= 0 ? nos.slice(inteiro, inteiro + saem.length)
+      : escritas.map(l => nos.find(n => linhaDe(n) === l.trim())).filter(n => n !== undefined);
+    const novidade = entram.some(x => x.trim());
+    if (novidade && (!tirar.length || (inteiro < 0 && tirar.length < escritas.length))) coube = false;
+    if (!tirar.length) continue;
+    if (novidade || inteiro >= 0) {
+      const novas = document.createElement("div");
+      if (entram.length) novas.innerHTML = textoParaHtml(entram.join("\n"));
+      tirar[0].before(...novas.childNodes);
     }
-    const abaixo = depois === undefined ? -1 : achar([depois]), logoAcima = acima === undefined ? -1 : achar([acima]);
-    if (abaixo >= 0 && !(colada && logoAcima >= 0)) nos[abaixo].before(...novas.childNodes);
-    else if (logoAcima >= 0) nos[logoAcima].after(...novas.childNodes);
-    else editor.append(...novas.childNodes);
+    for (const no of tirar) {
+      if (inteiro < 0 && emBranco(no.previousSibling) && emBranco(no.nextSibling)) no.nextSibling!.remove();
+      no.remove();
+    }
   }
   return coube;
 }
+
+/** Os enderecos (https) escritos no corpo, em texto ou em HTML. */
+const linksDe = (corpo: string) => (corpo.replace(/&amp;/g, "&").match(/https?:\/\/[^\s<>"]+/g) ?? []).map(u => u.replace(/[.,;:)]+$/, ""));
+/** Os links que sairam da sugestao: os de `antes` (e os ja' tirados) que a de `agora` nao tem. */
+export function linksTirados(ja: string[], antes: string, agora: string): string[] {
+  const valem = linksDe(agora);
+  return [...new Set([...ja, ...linksDe(antes)])].filter(u => !valem.includes(u));
+}
+/** Dos tirados, os que continuam no corpo: a pessoa mexeu na linha deles, e o orgao os receberia. */
+export const linksQueFicaram = (tirados: string[], corpo: string): string[] => { const nele = linksDe(corpo); return tirados.filter(u => nele.includes(u)); };
