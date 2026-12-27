@@ -22,7 +22,7 @@ import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDes
          JanelaLiberarEnvio, JanelaReajusteAtrasado, JanelaRecebimento, JanelaSemAOutra } from "./MedicaoJanelas";
 import { itensMaisAcoes } from "./medicaoMaisAcoes";
 import type { Usuario } from "./Login";
-import { descontaNaNota, DA_PLANILHA, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
+import { aprovadoDe, descontaNaNota, DA_PLANILHA, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
          type EspelhoResumo, type Evento, type MedicaoBase, type ParDaMedicao } from "./medicao";
 import type { Agir } from "./MedicaoAtos";
 import { recusaNaTela } from "./naVista";
@@ -546,10 +546,13 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   });
 
   // ---------------------------------------------------------------- passos
-  // #514: o total do espelho se confere com o aprovado (o boletim) de cada medicao dele; sem aprovado, com o pedido
-  const referencias: Record<number, Referencia | null> = Object.fromEntries(medicoes.map(x => [x.id,
-    x.valor_atestado_centavos !== null ? { valor: x.valor_atestado_centavos, fonte: "aprovado" as const }
-      : x.valor_protocolado_centavos !== null ? { valor: x.valor_protocolado_centavos, fonte: "pedido" as const } : null]));
+  // #514: o total do espelho se confere com o aprovado (o boletim) de cada medicao dele; sem aprovado, com o pedido. O
+  // reajuste de pedido negativo nao tem boletim: confere sempre com o pedido
+  const referencias: Record<number, Referencia | null> = Object.fromEntries(medicoes.map(x => {
+    const doBoletim = descontaNaNota(x) ? null : aprovadoDe(x);
+    return [x.id, doBoletim !== null ? { valor: doBoletim, fonte: "aprovado" as const }
+      : x.valor_protocolado_centavos !== null ? { valor: x.valor_protocolado_centavos, fonte: "pedido" as const } : null];
+  }));
   const nomeAtual = atual >= 1 && atual <= 6 ? PASSOS[atual - 1] : null;
   const irAtual = () => setVendo(null);
   const feitoDe = (n: number) => sit(n) === "feito" && atual !== 0;
@@ -698,16 +701,20 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     );
   }
   // Solicitado e Aprovado da pagina (somados no par; a dica diz quanto e' de cada metade) e a diferenca entre eles
-  const aprovados = grupo.map(x => x.valor_atestado_centavos).filter((v): v is number => v !== null);
+  const aprovados = grupo.map(aprovadoDe).filter((v): v is number => v !== null);
   const aprovado = aprovados.length === grupo.length && aprovados.length > 0 ? aprovados.reduce((x, y) => x + y, 0) : null;
   const notaEnviada = grupo.some(x => x.protocolos.length > 0);
   const aceita = grupo.find(x => x.diferenca_aceita)?.diferenca_aceita ?? null;
   const diferenca = valor !== null && aprovado !== null && aprovado !== valor ? aprovado - valor : null;
-  const difRuim = diferenca !== null && valor !== null && valor !== 0 && Math.abs(diferenca / valor) > 0.005 && !notaEnviada;
+  // o que o reajuste desconta nao tem boletim nem aceite: a diferenca que pede acao e' a do aprovado gravado
+  const pedeAceite = grupo.some(x => x.valor_atestado_centavos !== null && x.valor_atestado_centavos !== x.valor_protocolado_centavos && !descontaNaNota(x));
+  const difRuim = pedeAceite && diferenca !== null && valor !== null && valor !== 0 && Math.abs(diferenca / valor) > 0.005 && !notaEnviada;
   const seloDif = diferenca === null ? null : aceita ? <Selo pequeno>aceita</Selo>
-    : comBoletim && diferenca < 0 ? <Selo tom={difRuim ? "ruim" : "neutro"} pequeno>não aceita</Selo> : null;
-  const dicaPar = (campo: "valor_protocolado_centavos" | "valor_atestado_centavos") => doPar && principal && reajuste
-    && principal[campo] !== null && reajuste[campo] !== null ? `${deProjeto ? "projeto" : "medição"} ${brl(principal[campo]!)} · reajuste ${brl(reajuste[campo]!)}` : null;
+    : comBoletim && pedeAceite && diferenca < 0 ? <Selo tom={difRuim ? "ruim" : "neutro"} pequeno>não aceita</Selo> : null;
+  const dicaPar = (valorDe: (x: Medicao) => number | null) => {
+    const [a, b] = doPar && principal && reajuste ? [valorDe(principal), valorDe(reajuste)] : [null, null];
+    return a !== null && b !== null ? `${deProjeto ? "projeto" : "medição"} ${brl(a)} · reajuste ${brl(b)}` : null;
+  };
   const moeda = (v: number | null, dica: string | null) => v === null ? <span className="k-vazio-valor">—</span>
     : dica ? <Dica texto={dica} posicao="baixo"><span className="k-moeda" tabIndex={0}>{brl(v)}</span></Dica> : <span className="k-moeda">{brl(v)}</span>;
   const setaFila = (v: Vizinha | null, lado: "esquerda" | "direita", rot: string) => (
@@ -732,11 +739,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         </div>
         <dl className="k-total">
           <div className="k-total__linha">
-            <dt className="k-total__rotulo">Solicitado</dt><dd className="k-total__valor">{moeda(valor, dicaPar("valor_protocolado_centavos"))}</dd>
+            <dt className="k-total__rotulo">Solicitado</dt><dd className="k-total__valor">{moeda(valor, dicaPar(x => x.valor_protocolado_centavos))}</dd>
             {doPar && <dd className="k-total__nota">{deProjeto ? "projeto" : "medição"} + reajuste</dd>}
           </div>
           <div className="k-total__linha">
-            <dt className="k-total__rotulo">Aprovado</dt><dd className="k-total__valor">{moeda(aprovado, dicaPar("valor_atestado_centavos"))}</dd>
+            <dt className="k-total__rotulo">Aprovado</dt><dd className="k-total__valor">{moeda(aprovado, dicaPar(aprovadoDe))}</dd>
             {diferenca !== null && valor !== null && (
               <dd className={`k-total__diferenca${difRuim ? " k-total__diferenca--ruim" : ""}`}>
                 ({brl(diferenca)} · {percentual(diferenca, valor)}){seloDif && <> {seloDif}</>}

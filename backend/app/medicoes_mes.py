@@ -103,7 +103,7 @@ class _Contexto:
         aparece, mas conta como existente (a obra nao vira nao iniciada por causa dela; `fila_medicoes.com_baixa`)."""
         competencias = list(competencias)
         marcas = ",".join("?" * len(competencias))
-        todas = [m for m in (dict(r) for r in self.conn.execute(
+        todas = [m for m in (medicoes.com_o_sinal(r) for r in self.conn.execute(
             resumo_medicoes._sql_das_partes() + f"AND m.competencia IN ({marcas})", (*_FORA, *competencias)))
                  if _etapa(m["estado"]) is not None]
         # a baixada e' prevista (fora do SQL acima): conta pela obra e competencia dela

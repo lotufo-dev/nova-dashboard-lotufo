@@ -12,6 +12,8 @@ export type NotaDaMedicao = { nota_id: number; numero: string; serie: string | n
 export type MedicaoBase = {
   id: number; numero: number; tipo: string; competencia: string; estado: string;
   valor_protocolado_centavos: number | null; valor_atestado_centavos: number | null;
+  /** O aprovado que vale em toda tela e soma: no reajuste que o espelho descontou, o descontado, com o sinal (`medicoes.SQL_APROVADO`). */
+  aprovado_com_sinal_centavos?: number | null;
   atestado_em: string | null; recebida_em: string | null; nota_emitida_em?: string | null;
   encerrada_por_zero?: boolean;
   final?: number; final_em?: string | null; protocolos: MarcoProtocolo[]; notas?: NotaDaMedicao[];
@@ -240,6 +242,9 @@ function competencia(aaaamm: string): string {
   const m = aaaamm.match(/^(\d{4})-(\d{2})/);
   return m ? `${m[2]}/${m[1]}` : aaaamm;
 }
+
+/** O aprovado que a tela mostra e soma. O gravado (`valor_atestado_centavos`) fica para corrigi-lo e para aceitar a diferenca. */
+export const aprovadoDe = (m: Pick<MedicaoBase, "valor_atestado_centavos" | "aprovado_com_sinal_centavos">) => m.aprovado_com_sinal_centavos ?? m.valor_atestado_centavos;
 
 /** O reajuste de pedido negativo desconta na nota da medicao (#589): nao recebe boletim (o servidor tambem recusa), porque o
  *  aprovado nao tem sinal e o desconto viraria cobranca. */

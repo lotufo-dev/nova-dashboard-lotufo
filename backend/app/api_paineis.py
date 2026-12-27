@@ -97,7 +97,7 @@ def medicoes_csv(contrato_id: ID, usuario: dict = Depends(exigir("ver_paineis", 
 
     linhas = [[str(m["numero"]), frase(medicoes.ROTULO_TIPO[m["tipo"]]), f"{m['competencia'][5:7]}/{m['competencia'][:4]}",
                "Encerrada sem valor" if m["encerrada_por_zero"] else frase(medicoes.rotulo_estado(m["estado"])),
-               valor(m["valor_protocolado_centavos"]), valor(m["valor_atestado_centavos"]), base]
+               valor(m["valor_protocolado_centavos"]), valor(m["aprovado_com_sinal_centavos"]), base]
               for m in medicoes.listar(conn, contrato_id)]
     return _csv(f"medicoes-contrato-{contrato_id}.csv",
                 ["Nº", "Tipo", "Competência", "Situação", "Solicitado (R$)", "Aprovado (R$)", "Base do valor"], linhas)

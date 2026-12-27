@@ -203,7 +203,8 @@ def detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
 
 
 def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
-    r = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    r = conn.execute(f"SELECT m.*, {SQL_APROVADO} AS aprovado_com_sinal_centavos FROM medicoes m WHERE m.id=?",
+                     (medicao_id,)).fetchone()
     if r is None:
         return None
     d = dict(r)
@@ -1121,6 +1122,24 @@ _PAR_ABSORVIDO = ("FROM espelho_medicoes ex JOIN espelhos e ON e.id=ex.espelho_i
                   "JOIN medicoes r ON r.id=er.medicao_id WHERE e.situacao='vigente' AND x.tipo='execucao' "
                   "AND r.tipo='reajuste' AND er.valor_com_sinal_centavos < 0")
 _ABSORVIDAS = f"SELECT DISTINCT r.id, r.estado {_PAR_ABSORVIDO}"
+# O reajuste que desconta vale, em toda conta e tela, o que o espelho vigente da execucao descontou, com o sinal: o orgao pode
+# aprovar negativo um pedido positivo, e isso nao vira boletim (`APROVADO_NEGATIVO_SEM_BOLETIM`). Fora do espelho, o aprovado
+# positivo de um pedido negativo e' o gravado antes de o sinal ser recusado: vale o pedido, como na geracao do espelho
+# (`espelhos._travados`). Com o alias `m` da medicao. A coluna gravada so' serve para corrigi-la, para o aceite da
+# diferenca e para saber se o aprovado mudou depois do espelho (`espelhos.desatualizadas`).
+SQL_APROVADO = ("CASE WHEN m.tipo<>'reajuste' THEN m.valor_atestado_centavos ELSE COALESCE("
+                f"(SELECT er.valor_com_sinal_centavos {_PAR_ABSORVIDO} AND r.id=m.id ORDER BY e.id DESC LIMIT 1), "
+                "CASE WHEN m.valor_protocolado_centavos<0 AND m.valor_atestado_centavos>0 THEN m.valor_protocolado_centavos "
+                "ELSE m.valor_atestado_centavos END) END")
+SQL_VALOR = f"COALESCE({SQL_APROVADO}, m.valor_protocolado_centavos)"        # o aprovado e, sem ele, o pedido
+
+
+def com_o_sinal(r) -> dict:
+    """A linha lida com `{SQL_APROVADO} AS aprovado_com_sinal`, com ele no lugar do aprovado gravado: a leitura das telas
+    que so' mostram e somam."""
+    d = dict(r)
+    d["valor_atestado_centavos"] = d.pop("aprovado_com_sinal")
+    return d
 
 
 def absorvidas(conn, execucao_id: int) -> list[dict]:
@@ -1130,14 +1149,13 @@ def absorvidas(conn, execucao_id: int) -> list[dict]:
 
 def valor_do_par(conn, medicao_id: int, valor: int | None) -> int | None:
     """Issue #589 (revisor da PR #608): o valor que a nota, a fatura, o titulo e a alocacao da execucao cobrem: o
-    dela (`valor`, o aprovado senao o pedido) mais o dos reajustes negativos que o espelho dela absorveu. Fora da
-    execucao que absorveu, o proprio `valor`. Unico ponto da conta: todo lugar que compara a execucao com nota usa
-    este."""
+    dela (`valor`, o aprovado senao o pedido) mais o que o espelho dela descontou dos reajustes que absorveu
+    (`SQL_APROVADO`). Fora da execucao que absorveu, o proprio `valor`. Unico ponto da conta: todo lugar que compara a
+    execucao com nota usa este."""
     if valor is None:
         return None
-    return valor + sum(conn.execute(
-        "SELECT COALESCE(valor_atestado_centavos, valor_protocolado_centavos, 0) FROM medicoes WHERE id=?",
-        (a["id"],)).fetchone()[0] for a in absorvidas(conn, medicao_id))
+    return valor + sum(conn.execute(f"SELECT {SQL_APROVADO} FROM medicoes m WHERE m.id=?", (a["id"],)).fetchone()[0]
+                       for a in absorvidas(conn, medicao_id))
 
 
 def absorvida(conn, medicao_id: int) -> bool:
@@ -1762,7 +1780,7 @@ def revisoes_do_protocolo(conn, medicao_id: int | None = None) -> dict[int, dict
 def em_andamento(conn, contrato_id: int | None = None, estado: str | None = None) -> list[dict]:
     """Medicoes entre o espelho e o pagamento, com o proximo passo e a data do ultimo marco. O marco do protocolo e' o
     PRIMEIRO protocolo da nota (issue #914, `SQL_PRIMEIRO_PROTOCOLO`)."""
-    sql = (f"SELECT m.*, {nome_obra.COLUNAS}, o.familia, {SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em "
+    sql = (f"SELECT m.*, {nome_obra.COLUNAS}, o.familia, {SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em, {SQL_VALOR} AS valor "
            "FROM medicoes m JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id "
            f"WHERE m.estado IN ({','.join('?' * len(PROXIMO_PASSO))})")
     args: list = list(PROXIMO_PASSO)
@@ -1791,7 +1809,7 @@ def em_andamento(conn, contrato_id: int | None = None, estado: str | None = None
                     **nome_obra.campos(r), "numero": r["numero"], "tipo": r["tipo"],
                     "titulo": titulo(r), "competencia": r["competencia"], "estado": r["estado"],
                     # #284: o valor da linha e' o que vale para a nota (aprovado, senao pedido), em todo estado
-                    "valor_centavos": (valor_travado(r) or (r["valor_protocolado_centavos"],))[0],
+                    "valor_centavos": r["valor"],
                     # #653: o nome do passo da vez (os seis de `PASSOS`), e o passo com o numero para a ancora
                     "proximo_passo": PASSOS[passo - 1], "passo": {"numero": passo, "nome": PASSOS[passo - 1]},
                     "desde": max(marcos) if marcos else (criado.isoformat() if criado else ""),
@@ -2230,9 +2248,9 @@ def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: se
     do_mes: dict[int, list[dict]] = {}
     a_iniciar = obras_a_iniciar(conn, mes, obras, sem_fluxo_medicao)
     for r in conn.execute(
-            f"SELECT m.*, {SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em FROM medicoes m WHERE m.competencia=? "
-            "AND m.estado NOT IN ('prevista','cancelada','desistida')", (mes,)):
-        do_mes.setdefault(r["contrato_id"], []).append(dict(r))
+            f"SELECT m.*, {SQL_APROVADO} AS aprovado_com_sinal, {SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em FROM medicoes m "
+            "WHERE m.competencia=? AND m.estado NOT IN ('prevista','cancelada','desistida')", (mes,)):
+        do_mes.setdefault(r["contrato_id"], []).append(com_o_sinal(r))
     passo_de = {}       # medicao -> (passos que ela tem, passo da vez)
     for m in (m for ms in do_mes.values() for m in ms):
         tem = passos_de(m)

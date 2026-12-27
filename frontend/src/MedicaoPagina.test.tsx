@@ -204,6 +204,33 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     expect(screen.getByRole("region", { name: "Linha do tempo" })).toBeTruthy();
   });
 
+  // o reajuste que desconta nao tem boletim: o servidor diz o que o espelho descontou, com o sinal
+  it.each([["pedido negativo", -1001, null, "pedido"], ["o órgão aprovou negativo um pedido positivo", 1001, null, "aprovado"],
+    ["aprovado gravado antes, sem o sinal", -1001, 1001, "pedido"]] as const)(
+    "o Aprovado da página e a conferência do espelho usam o que o reajuste descontou: %s", async (_, pedido, gravado, fonte) => {
+      const boletins = [{ id: 9, valor_centavos: 100001, atestado_em: "2026-10-01", tem_arquivo: true }];
+      const reajuste = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "espelho_gerado", valor_protocolado_centavos: pedido,
+        valor_atestado_centavos: gravado, aprovado_com_sinal_centavos: -1001 };
+      const com = (pedidoDaMedicao: number) => responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_gerado",
+        valor_protocolado_centavos: pedidoDaMedicao, valor_atestado_centavos: 100001, aprovado_com_sinal_centavos: 100001, boletins }, reajuste] });
+      const aprovado = async () => {
+        pagina();
+        await painel("Espelhos");
+        return within(faixa()).getByText("Aprovado").closest<HTMLElement>(".k-total__linha")!;
+      };
+      com(100001);
+      const linha = await aprovado();
+      expect(linha.querySelector(".k-moeda")!.textContent).toMatch(/^R\$\s990,00$/);
+      expect(linha.querySelector(".k-dica")!.textContent).toMatch(/medição R\$\s1\.000,01 · reajuste [-−]R\$\s10,01/);
+      // o desconto nao espera o "Aceitar a diferença": nao ha' boletim dele a aceitar
+      expect(within(linha).queryByText("não aceita")).toBeNull();
+      expect(linha.querySelector(".k-total__diferenca--ruim")).toBeNull();
+      expect(JSON.parse(document.querySelector<HTMLElement>("[data-espelho]")!.dataset.referencias!)[6]).toEqual({ valor: -1001, fonte });
+      cleanup();
+      com(120001);        // a medicao aprovada abaixo do pedido continua esperando o aceite
+      expect(within(await aprovado()).getByText("não aceita")).toBeTruthy();
+    });
+
   it("09/12/2026: sem execução de mesmo nº e competência, o projeto forma o par com o reajuste, aberto por qualquer dos dois", async () => {
     const PROJ = { ...MEDICAO, tipo: "projeto", estado: "nota_emitida" };
     const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "nota_emitida", valor_protocolado_centavos: 32147 };

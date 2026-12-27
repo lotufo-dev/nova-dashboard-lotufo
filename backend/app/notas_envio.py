@@ -964,7 +964,7 @@ def _ultimo_protocolo(conn, medicao_id: int):
 def aguardando_pagamento(conn) -> list[dict]:
     out = []
     for r in conn.execute(
-            f"SELECT m.*, {nome_obra.COLUNAS}, o.familia, o.chave AS orgao_chave, o.nome AS orgao_nome "
+            f"SELECT m.*, {nome_obra.COLUNAS}, o.familia, o.chave AS orgao_chave, o.nome AS orgao_nome, {medicoes.SQL_VALOR} AS valor "
             "FROM medicoes m JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id "
             "WHERE m.estado='protocolada'"):
         p = _protocolo_enviado(conn, r["id"])
@@ -982,7 +982,7 @@ def aguardando_pagamento(conn) -> list[dict]:
                     if r["familia"] else None,
                     "descricao": medicoes.titulo(r).replace("Medição", "medição"),
                     # issue #360: o mesmo valor da linha das Medicoes (aprovado, senao pedido), nao o pedido
-                    "valor_centavos": (medicoes.valor_travado(r) or (r["valor_protocolado_centavos"],))[0],
+                    "valor_centavos": r["valor"],
                     "enviada_em": enviada, "numero_orgao": numero,
                     "familia": r["familia"], "origem": r["envio_origem"] or ("sistema" if p else None),
                     "protocolo_id": p["id"] if p else None,

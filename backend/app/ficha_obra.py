@@ -19,14 +19,14 @@ def _rotulo(m) -> str:
 
 
 def _ultima(conn, contrato_id: int) -> dict | None:
-    recebidas = conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND estado='recebida' "
-                             "ORDER BY competencia DESC, numero DESC, id DESC", (contrato_id,))
+    recebidas = conn.execute(f"SELECT m.*, {medicoes.SQL_VALOR} AS valor FROM medicoes m WHERE m.contrato_id=? AND m.estado='recebida' "
+                             "ORDER BY m.competencia DESC, m.numero DESC, m.id DESC", (contrato_id,))
     m = next((r for r in recebidas if not medicoes.encerrada_por_zero(conn, r)), None)
     if m is None:
         return None
     recebida, nota = _d(m["recebida_em"]), _d(m["nota_emitida_em"])
     return {"id": m["id"], "titulo": medicoes.titulo(m), "rotulo": _rotulo(m), "numero": m["numero"], "competencia": m["competencia"],
-            "valor_centavos": (medicoes.valor_travado(m) or (m["valor_protocolado_centavos"],))[0],
+            "valor_centavos": m["valor"],
             "recebida_em": recebida.isoformat() if recebida else None,
             "dias_apos_nota": (recebida - nota).days if recebida and nota and recebida >= nota else None}
 

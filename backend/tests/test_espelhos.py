@@ -1,3 +1,4 @@
+import datetime
 import hashlib
 import json
 import re
@@ -5,7 +6,7 @@ import sqlite3
 import zipfile
 
 import pytest
-from app import arquivos, auth, cadastro_aplicar, correio, db, espelhos, graph, medicoes, notas
+from app import arquivos, auth, cadastro_aplicar, correio, db, dinheiro, espelhos, graph, medicoes, notas
 from tests.test_cadastro_aplicar import _cad_com_espelho
 from tests.test_cadastro_arquivos import _modelo_completo
 from tests.test_envio_reserva import CEDO_PARA_REGISTRAR
@@ -1220,6 +1221,137 @@ def test_reajuste_positivo_aprovado_negativo_desconta_pelo_espelho_e_nao_cobra_b
     m = medicoes.detalhe(conn, rid)
     assert m["estado"] == "espelho_gerado" and medicoes.absorvida(conn, rid)
     assert not medicoes.boletim_pendente(conn, m, [2, 3, 4, 5, 6])
+
+
+# (pedido do reajuste, aprovado gravado nele): o orgao aprovou negativo um pedido positivo, sem boletim; e o aprovado
+# gravado antes de o sinal ser recusado, positivo num pedido negativo
+@pytest.mark.parametrize("pedido, aprovado", [(-10_01, None), (10_01, None), (-10_01, 10_01)],
+                         ids=["pedido negativo", "aprovado negativo", "aprovado sem o sinal"])
+def test_reajuste_que_desconta_vale_o_descontado_no_sistema_inteiro_ate_a_nota_paga(ambiente_projeto, pedido, aprovado):
+    """O espelho sai com R$ 990,00 (R$ 1.000,01 menos R$ 10,01), a nota tambem, e toda conta diz o mesmo: contado como
+    cobranca, o reajuste deixava a medicao paga sem virar Recebida e o faturado da obra maior que as notas."""
+    from app import (api_paineis, avisos_medicao, capa_smo, diretoria, fechamento, ficha_obra, fila_medicoes, medicoes_mes, notas,
+                     notas_envio, paineis, protocolo, qdop, reajuste, sincronizacao_rm)
+    conn, u, cid = ambiente_projeto
+    conn.execute("INSERT INTO cadastro_geral (chave, valor) VALUES ('diretoria', ?) "
+                 "ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor", (json.dumps({"total_a_receber_liberado": True}),))
+    hoje = datetime.date(2026, 2, 20)
+    xid = _antes_do_espelho(conn, cid, 3, "planilha_enviada", pedido=1_000_01)
+    _boletim(conn, u, xid, 1_000_01)
+    rid = _reajuste_negativo(conn, cid, valor=pedido)
+    if aprovado is not None:
+        conn.execute("UPDATE medicoes SET valor_atestado_centavos=?, estado='boletim_recebido' WHERE id=?", (aprovado, rid))
+    conn.commit()
+    # antes do espelho, o aprovado sem o sinal ja' vale o pedido, que o espelho usa; sem aprovado, nada se inventa
+    assert medicoes.detalhe(conn, rid)["aprovado_com_sinal_centavos"] == (None if aprovado is None else pedido)
+    eid = espelhos.gerar(conn, u, cid, 3, "2026-01", {"reajuste": -10_01}, justificativa_sem_boletim=JUSTIFICATIVA)
+    assert [s["valor"] for s in espelhos.detalhe(conn, eid)["saidas"]] == [990_00]
+    # o espelho acabou de sair: nada "mudou depois dele", e o envio ao faturamento nao pede confirmacao
+    assert espelhos.desatualizadas(conn) == [] and espelhos.previa_envio(conn, eid)["aprovado_mudou"] == []
+
+    def confere(faturado, a_receber):
+        de = {m["id"]: m for m in medicoes.listar(conn, cid)}
+        assert [de[x]["aprovado_com_sinal_centavos"] for x in (xid, rid)] == [1_000_01, -10_01]
+        assert de[rid]["valor_atestado_centavos"] == aprovado                     # o gravado nao muda
+        assert diretoria.da_obra(conn, cid) == {"faturado_centavos": faturado, "a_receber_centavos": a_receber}
+        assert sum(x["faturados"] + x["reajuste_recebido"] for x in qdop.linhas(conn, hoje) if x["contrato_id"] == cid) == faturado
+        f = fechamento.fechamento(conn, hoje=hoje)
+        mes, = [x for x in f["meses"] if x["competencia"] == "2026-01"]
+        assert (mes["medido_centavos"], mes["aprovado_centavos"], mes["em_aberto_centavos"]) == (990_00, 990_00, a_receber)
+        ponto, = [x for x in paineis.curva(conn, cid) if x["competencia"] == "2026-01"]
+        assert (ponto["medido_execucao_centavos"], ponto["medido_reajuste_centavos"]) == (1_000_01, -10_01)
+        do_mes, = [x for g in medicoes_mes.mes(conn, hoje, "2026-01")["grupos"] for x in g["linhas"] if x["contrato_id"] == cid]
+        assert (do_mes["valor_centavos"], do_mes["aprovado_centavos"], do_mes["pedido_centavos"]) == (990_00, 990_00, 1_000_01 + pedido)
+        comp, = [x for g in reajuste.competencias_por_ciclo(conn, cid) for x in g["competencias"] if x["competencia"] == "2026-01"]
+        assert (comp["aprovado_centavos"], comp["medido_centavos"], comp["pedido_centavos"]) == (-10_01, -10_01, pedido)
+        assert capa_smo._somas_ate(conn, cid, 3) == (1_000_01, -10_01)            # o acumulado que a capa do boletim traz
+        planilha = [x.split(";") for x in api_paineis.medicoes_csv(cid, usuario={}, conn=conn).body.decode("utf-8-sig").splitlines()]
+        coluna = planilha[0].index("Aprovado (R$)")
+        assert {x[1]: x[coluna] for x in planilha[1:]} == {"Execução": "R$ 1.000,01", "Reajuste": "-R$ 10,01"}
+        # Conferencia com o RM: a nota cobre a medicao, e nenhum aviso fala do par
+        assert sincronizacao_rm._divergencias_de_valor(conn) == [] and notas.acima_da_medicao(conn, xid) == []
+        assert sincronizacao_rm.recebidas_a_mao_sem_cobrir(conn) == [] and avisos_medicao._aprovados_abaixo(conn, hoje) == []
+
+    confere(0, 0)
+    linha, = [x for x in medicoes.linhas_em_andamento(conn, hoje) if x["contrato_id"] == cid]
+    assert (linha["medicao_ids"], linha["valor_centavos"]) == ([xid, rid], 990_00)
+    da_fila, = [x for g in fila_medicoes.lista(conn, hoje)["grupos"] for x in g["linhas"] if x["contrato_id"] == cid and x["medicao_id"]]
+    assert (da_fila["aprovado_centavos"], da_fila["pedido_centavos"]) == (990_00, 1_000_01 + pedido)
+
+    nid = conn.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, valor_centavos, emissao) "
+                       "VALUES (1, 901, '901', 99000, '2026-02-03')").lastrowid
+    conn.execute("UPDATE medicoes SET estado='espelho_enviado' WHERE id IN (?,?)", (xid, rid)); conn.commit()
+    sincronizacao_rm.alocar(conn, u["id"], nid, xid, "manual", None, "teste")
+    confere(990_00, 0)
+    # a carta da nota ao orgao diz o valor da nota, com ou sem o reajuste no envio
+    pid = conn.execute("INSERT INTO protocolos (contrato_id, etapa, natureza, usuario_id) VALUES (?, 'unico', 'execucao', ?)",
+                       (cid, u["id"])).lastrowid
+    for mid, linhas in ((xid, ["1. Nota Fiscal – R$ 990,00"]),
+                        (rid, ["1. Nota Fiscal – R$ 990,00", "   Sendo: 3ª Medição – R$ 1.000,01",
+                               "   Sendo: Reajuste da 3ª Medição – R$ -10,01"])):
+        conn.execute("INSERT INTO protocolo_medicoes (protocolo_id, medicao_id) VALUES (?,?)", (pid, mid))
+        texto = protocolo._lista(conn, protocolo._linha(conn, pid), "ses", {}, protocolo._medicoes(conn, pid))
+        assert texto.splitlines()[:len(linhas)] == linhas
+    conn.execute("DELETE FROM protocolo_medicoes WHERE protocolo_id=?", (pid,)); conn.commit()
+
+    medicoes.registrar_protocolo(conn, u["id"], xid, "2026-02-05", "CT-9", "P-1", "manual", apesar_das_pendencias=True,
+                                 justificativa=JUSTIFICATIVA)
+    confere(990_00, 990_00)
+    assert {x["medicao_id"]: x["valor_centavos"] for x in notas_envio.aguardando_pagamento(conn)} == {xid: 1_000_01, rid: -10_01}
+    conn.execute("INSERT INTO baixas (coligada, idlan, nota_id, idmov, valor_original_centavos, valor_baixado_centavos, status_lan, "
+                 "data_baixa) VALUES (1, 9011, ?, 901, 99000, 99000, 1, '2026-02-18')", (nid,)); conn.commit()
+    sincronizacao_rm._recebimentos(conn)
+    assert [(m["estado"], m["recebida_em"]) for m in (medicoes.detalhe(conn, x) for x in (xid, rid))] == [("recebida", "2026-02-18")] * 2
+    confere(990_00, 0)
+    ultima = ficha_obra.da_obra(conn, cid, hoje)["ultima_medicao"]
+    assert (ultima["id"], ultima["valor_centavos"]) == (rid, -10_01)
+
+
+def test_boletim_que_chega_depois_do_desconto_ainda_avisa_que_o_aprovado_mudou(ambiente_projeto):
+    """A conta segue o espelho vigente, mas o aviso compara com o aprovado gravado: o orgao mandou o boletim do reajuste,
+    positivo, com o espelho ja' descontando. Gerado de novo, ele volta a ser cobranca."""
+    conn, u, cid = ambiente_projeto
+    xid = _antes_do_espelho(conn, cid, 3, "planilha_enviada", pedido=1_000_01)
+    _boletim(conn, u, xid, 1_000_01)
+    rid = _reajuste_negativo(conn, cid, valor=10_01)
+    eid = espelhos.gerar(conn, u, cid, 3, "2026-01", {"reajuste": -10_01}, justificativa_sem_boletim=JUSTIFICATIVA)
+    _boletim(conn, u, rid, 5_01, sha="b")
+    assert [(x["id"], x["situacao"], x["aprovado_centavos"], x["espelho_centavos"]) for x in espelhos.desatualizadas(conn)] == [
+        (rid, espelhos.APROVADO_MUDOU, 5_01, -10_01)]
+    assert [x["medicao_id"] for x in espelhos.previa_envio(conn, eid)["aprovado_mudou"]] == [rid]
+    assert medicoes.valor_do_par(conn, xid, 1_000_01) == 990_00
+    espelhos.gerar(conn, u, cid, 3, "2026-01", {"medicao": 1_000_01, "reajuste": 5_01})
+    assert espelhos.desatualizadas(conn) == [] and medicoes.valor_do_par(conn, xid, 1_000_01) == 1_000_01
+    assert medicoes.detalhe(conn, rid)["aprovado_com_sinal_centavos"] == 5_01
+
+
+def test_reajuste_que_desconta_tres_notas_com_residuo_e_a_cota_do_consorcio(ambiente_projeto):
+    """Centavo impar e rateio com residuo: o liquido do par (R$ 1.000,00 menos R$ 0,01) dividido por tres notas, e a cota
+    de um terco arredondada uma vez so', sobre o liquido."""
+    from app import contratos, diretoria, fechamento, sincronizacao_rm
+    conn, u, cid = ambiente_projeto
+    xid = _antes_do_espelho(conn, cid, 3, "planilha_enviada", pedido=1_000_00)
+    _boletim(conn, u, xid, 1_000_00)
+    rid = _reajuste_negativo(conn, cid, valor=1)
+    espelhos.gerar(conn, u, cid, 3, "2026-01", {"reajuste": -1}, justificativa_sem_boletim=JUSTIFICATIVA)
+    conn.execute("UPDATE medicoes SET estado='nota_emitida', nota_emitida_em='2026-02-03' WHERE id IN (?,?)", (xid, rid))
+    for k, valor in enumerate(dinheiro.ratear_proporcional(999_99, [1, 1, 1])):
+        nid = conn.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, valor_centavos, emissao) VALUES (1, ?, ?, ?, '2026-02-03')",
+                           (950 + k, str(950 + k), valor)).lastrowid
+        conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem, regra) VALUES (?,?,?,'manual','teste')",
+                     (xid, nid, valor))
+        conn.execute("INSERT INTO baixas (coligada, idlan, nota_id, idmov, valor_original_centavos, valor_baixado_centavos, status_lan, "
+                     "data_baixa) VALUES (1, ?, ?, ?, ?, ?, 1, '2026-02-18')", (950 + k, nid, 950 + k, valor, valor))
+    conn.commit()
+    assert medicoes.valor_do_par(conn, xid, 1_000_00) == 999_99 == diretoria.da_obra(conn, cid)["faturado_centavos"]
+    assert sincronizacao_rm._divergencias_de_valor(conn) == []
+    medicoes.registrar_protocolo(conn, u["id"], xid, "2026-02-05", "CT-9", None, "manual", apesar_das_pendencias=True,
+                                 justificativa=JUSTIFICATIVA)
+    conn.execute("UPDATE contratos SET percentual_direito_bp=3333 WHERE id=?", (cid,)); conn.commit()
+    linhas = {x["medicao_id"]: x for x in fechamento._linhas_das_medicoes(conn, None, cid)}
+    assert linhas[xid]["protocolado_centavos"] == contratos.cota(999_99, 3333)
+    sincronizacao_rm._recebimentos(conn)
+    assert {medicoes.detalhe(conn, x)["estado"] for x in (xid, rid)} == {"recebida"}
 
 
 def test_execucao_negativa_no_espelho_e_recusada(ambiente_projeto):
