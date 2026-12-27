@@ -22,6 +22,7 @@ import type { Medicao } from "./Medicoes";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
+import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
 import { dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
 import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
 
@@ -81,7 +82,9 @@ export type PropsPassoPlanilha = {
   /** o envio da planilha/carta esta' saindo pelo sistema (ou preso) */
   aoEnvioReservado?: (reservado: boolean) => void;
   /** a recusa do Desfazer quando o passo ja' saiu da tela (a pagina foi para a Analise): a pagina mostra onde estiver */
-  aoFalharDesfazer?: (frase: string) => void;
+  aoFalharDesfazer?: (frase: string, tentar?: TentarDesfazer) => boolean;
+  /** quantos registros desta medicao foram desfeitos de fora do passo: ele le de novo, sem perder o que se digita */
+  desfeitos?: number;
 };
 
 export function PassoPlanilha(props: PropsPassoPlanilha) {
@@ -157,7 +160,7 @@ function Prevista({ m, contratoId, titulo, obra, podeEditar, admin, aoMudar }: P
 
 type Painel = null | "revisao" | "sistema" | "liberar" | "complemento" | "reajuste";
 
-function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer }: PropsPassoPlanilha) {
+function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer, desfeitos = 0 }: PropsPassoPlanilha) {
   const mostrar = useMensagem();
   const [d, setD] = useState<DetalhePlanilha | null>(null);
   const [erroLeitura, setErroLeitura] = useState("");
@@ -166,11 +169,12 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   const [painel, setPainel] = useState<Painel>(null);
   const [confirmacao, setConfirmacao] = useState("");
   const [recusa, setRecusa] = useState("");                 // a recusa do Desfazer (no alto do passo)
+  const [tentar, setTentar] = useState<TentarDesfazer | null>(null);       // sem resposta do servidor: tentar de novo
   const [reserva, setReserva] = useState<Reserva | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [erroJanela, setErroJanela] = useState("");
   // #953 (parte B): as cartas que o sistema escreve; lidas de novo com a medicao
-  const [cartas, setCartas, relerCartas] = useCartas(m.id, `${m.estado}-${tentativa}`);
+  const [cartas, setCartas, relerCartas] = useCartas(m.id, `${m.estado}-${tentativa}-${desfeitos}`);
 
   // o mais novo de cada aviso da pagina, sem refazer a leitura quando a pagina troca a funcao
   const avisos = useRef({ aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer });
@@ -201,7 +205,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       .catch(e => { if (vivo) { setErroLeitura(mensagemDeErro(e)); avisos.current.aoRevisaoPendente?.(null); } })
       .finally(() => { if (vivo) setTentando(false); });
     return () => { vivo = false; };
-  }, [m.id, m.estado, tentativa]);
+  }, [m.id, m.estado, tentativa, desfeitos]);
 
   /** Depois de um ato aceito: le o passo de novo e avisa a pagina. */
   function depois() {
@@ -224,19 +228,23 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   };
 
   // `envioId`: o evento do envio que o registro devolveu; o servidor desfaz esse, e nao um que outra pessoa registrou
-  async function desfazer(envioId?: number) {
-    try {
-      await api(`/api/medicoes/${m.id}/planilhas/envio-externo/desfazer`, { method: "POST",
-        ...(envioId ? { body: JSON.stringify({ envio_auditoria_id: envioId }) } : {}) });
-    } catch (e) {
-      const frase = mensagemDeErro(e);
-      if (montado.current) setRecusa(frase); else avisos.current.aoFalharDesfazer?.(frase);
-      return;
-    }
-    if (montado.current) setRecusa("");
-    mostrar({ titulo: "Registro do envio desfeito." });
-    depois();
-  }
+  const desfazer = (versao: number, ate: number, envioId?: number) => desfazerRegistro({
+    oQue: "o registro do envio", ate, onde: `${obra}, ${titulo}`, medicaoId: m.id, mostrar, feito: { titulo: "Registro do envio desfeito." },
+    pedir: () => api(`/api/medicoes/${m.id}/planilhas/envio-externo/desfazer`, { method: "POST",
+      ...(envioId ? { body: JSON.stringify({ envio_auditoria_id: envioId }) } : {}) }),
+    jaDesfeito: async () => !(await api<DetalhePlanilha>(`/api/medicoes/${m.id}`)).envio_planilha.envios.some(e => e.versao === versao),
+    aoFalhar: (...falha) => {
+      if (!montado.current) return avisos.current.aoFalharDesfazer?.(...falha) ?? false;
+      setRecusa(falha[0]); setTentar(falha[1] ?? null);
+      return true;
+    },
+    aoDesfazer: () => {
+      if (montado.current) setRecusa("");
+      const naTela = montado.current || (avisos.current.aoFalharDesfazer?.("") ?? false);
+      depois();
+      return naTela;
+    },
+  });
 
   if (!d && erroLeitura) {
     return <Falha aoTentar={() => { setTentando(true); setTentativa(t => t + 1); }} tentando={tentando}>Não foi possível abrir a planilha e carta: {erroLeitura}</Falha>;
@@ -274,7 +282,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   const topo = (
     <>
       {confirmacao && <Confirmacao>{confirmacao}</Confirmacao>}
-      {recusa && <Recusa>{recusa}</Recusa>}
+      {recusa && <RecusaDoDesfazer frase={recusa} tentar={tentar} />}
     </>
   );
 
@@ -383,7 +391,8 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
               aoReler={() => void carregar(true)}
               aoRegistrar={(envioId, desfaz) => {
                 setConfirmacao(""); setRecusa("");
-                mostrar({ titulo: "Envio registrado.", ...(desfaz ? { desfazer: () => { void desfazer(envioId); }, prazoAbsoluto: prazoDoDesfazer() } : {}) });
+                const ate = prazoDoDesfazer();
+                mostrar({ titulo: "Envio registrado.", ...(desfaz ? { desfazer: () => { void desfazer(vigente.versao, ate, envioId); }, prazoAbsoluto: ate } : {}) });
                 depois();
               }} />
           )}
@@ -781,7 +790,7 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
   }
   const parado = ocupado || envio.enviando;
   const botaoAnexar = (tipo: string, rotulo: string) => editavel && (
-    <Botao pequeno disabled={parado} aria-label={`Anexar ${rotulo}`} onClick={() => { tipoAlvo.current = tipo; entrada.current?.click(); }}>Anexar</Botao>
+    <Botao pequeno aria-disabled={parado} aria-label={`Anexar ${rotulo}`} onClick={() => { tipoAlvo.current = tipo; entrada.current?.click(); }}>Anexar</Botao>
   );
 
   return (
@@ -807,7 +816,7 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
       {editavel && <FichaDoEnvio envio={envio} aoTentar={f => void anexar(f, tipoDaFicha.current)} />}
       {aoComplemento && (
         <div className="k-botao-lista">
-          <Botao icone="correio" disabled={parado} onClick={aoComplemento}>Enviar complemento</Botao>
+          <Botao icone="correio" aria-disabled={parado} onClick={aoComplemento}>Enviar complemento</Botao>
           <span className="k-texto k-texto--apoio">{(s.complemento?.documentos ?? []).join(", ")}</span>
         </div>
       )}

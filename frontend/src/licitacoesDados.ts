@@ -52,6 +52,8 @@ export type LinhaLicitacao = {
   municipio: string; uf: string;
   cidade: string; km: number | null; edital: string; modalidade: string; objeto: string; tipo_obra: string;
   valor_centavos: number | null; valor_rotulo: string; situacao: string; data_publicacao: string | null;
+  /** o radar diz que ela esta' suspensa (pela situacao, ou pela suspensao que uma fonte publicou) */
+  suspensa: boolean;
   data_sessao: string | null; hora_sessao: string | null; primeira_vez: string | null; link: string; portal: string; fontes: string[];
   recomendada: Recomendada | null;
   /** dias uteis ate' a sessao; nulo e' sem data. Sessao passada e' `encerrada`, nunca o sinal dos dias */
@@ -84,7 +86,7 @@ export type RespostaFavoritas = Poder & { leitura: LeituraDoRadar; etapas: Etapa
 
 /** Um prazo no calendario: o da lista, com a licitacao a que pertence. */
 export type PrazoNoCalendario = PrazoDaFavorita & {
-  licitacao: Pick<LinhaLicitacao, "id" | "chave" | "orgao" | "sigla_orgao" | "edital" | "modalidade" | "objeto" | "link" | "encerrada">;
+  licitacao: Pick<LinhaLicitacao, "id" | "chave" | "orgao" | "sigla_orgao" | "edital" | "modalidade" | "objeto" | "link" | "encerrada" | "suspensa">;
 };
 export type DiaDoCalendario = { data: string; do_mes: boolean; hoje: boolean; prazos: PrazoNoCalendario[] };
 /** O mes das favoritas, em semanas de domingo a sabado. `prazos`: quantos ha' no mes. */
@@ -103,22 +105,26 @@ export type ComandoDaAnalise = { id: number; comando: string; aviso: string | nu
 export type AnaliseDoEdital = { id: number; favoritou: boolean; etapa_antes: string | null; favorita_id: number; comando: string; aviso: string | null };
 
 /** Le uma rota de Licitacoes ao abrir a pagina; `tentar` le de novo (depois da falha, ou depois de uma decisao) e
- *  termina quando a leitura chega. So' a resposta do ultimo pedido vale. */
+ *  termina quando a leitura chega. So' a resposta do ultimo pedido vale. `lendo`: ha' leitura em curso. `velhos`: os dados
+ *  na tela sao os do caminho anterior (o filtro mudou e a resposta dele ainda nao chegou, ou falhou). */
 export function useLicitacoes<T>(caminho: string) {
   const [dados, setDados] = useState<T | null>(null);
+  const [lido, setLido] = useState(caminho);           // o caminho dos dados na tela
   const [erro, setErro] = useState("");
+  const [lendo, setLendo] = useState(true);
   const pedido = useRef(0);
   const tentar = useCallback((): Promise<void> => {
     const n = ++pedido.current;
+    setLendo(true);
     return api<T>(caminho).then(
-      d => { if (n === pedido.current) { setDados(d); setErro(""); } },
-      e => { if (n === pedido.current) setErro(mensagemDeErro(e)); });
+      d => { if (n === pedido.current) { setDados(d); setLido(caminho); setErro(""); setLendo(false); } },
+      e => { if (n === pedido.current) { setErro(mensagemDeErro(e)); setLendo(false); } });
   }, [caminho]);
   useEffect(() => {
     void tentar();
     return () => { pedido.current += 1; };
   }, [tentar]);
-  return { dados, erro, tentar };
+  return { dados, erro, lendo, velhos: dados !== null && lido !== caminho, tentar };
 }
 
 /** A recusa de uma decisao, junto da licitacao a que se refere. `nome`: para dizer de qual e' quando a linha dela ja'
@@ -314,7 +320,7 @@ export type QuadroDeResultados = {
   perdas: { licitacao: string; motivo: string; data: string | null }[]; descontos: DescontoDeResultado[];
 };
 /** O que GET /api/licitacoes/resultados devolve: o ultimo quadro que o radar mandou e quando; sem quadro, nulo. */
-export type RespostaResultados = { leitura: LeituraDoRadar; lido_em: string | null; resultados: QuadroDeResultados | null };
+export type RespostaResultados = Pick<Poder, "decisoes"> & { leitura: LeituraDoRadar; lido_em: string | null; resultados: QuadroDeResultados | null };
 
 /** Milesimos em percentual com uma casa: 286 e' "28,6%". */
 export function fmtMilesimos(m: number): string {

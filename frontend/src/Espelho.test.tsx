@@ -763,6 +763,30 @@ describe("Espelho: o envio externo", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
+  it("com a página já em Notas, o Desfazer sem resposta vai para quem chama, com a segunda chance", async () => {
+    let vezes = 0, registrado = false;
+    api.mockImplementation((caminho: string, opts?: RequestInit) => {
+      if (caminho === "/api/contratos/1/espelho") {
+        return Promise.resolve({ regra: REGRA, espelhos: [{ ...ESPELHO, ...(registrado ? { envio_externo: { enviado_em: "2026-12-04" } } : {}) }] });
+      }
+      if (caminho.endsWith("/desfazer")) { vezes += 1; return vezes === 1 ? Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")) : Promise.resolve({}); }
+      if (opts?.method === "POST") { registrado = true; return Promise.resolve({ ok: true }); }
+      return Promise.resolve([]);
+    });
+    const aoFalharDesfazer = vi.fn();
+    const { rerender } = montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} aoFalharDesfazer={aoFalharDesfazer} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
+    await screen.findByText("Envio registrado.");
+    rerender(<ProvedorMensagens><p>Notas</p></ProvedorMensagens>);
+    fireEvent.click(within(screen.getByText("Envio registrado.").closest(".k-toast") as HTMLElement).getByRole("button", { name: "Desfazer" }));
+    await waitFor(() => expect(aoFalharDesfazer).toHaveBeenCalledWith(expect.stringContaining("Não foi possível desfazer o registro do envio"), expect.anything()));
+    await act(async () => { await aoFalharDesfazer.mock.calls[0][1].agora(); });
+    expect(vezes).toBe(2);
+    expect(aoFalharDesfazer).toHaveBeenLastCalledWith("");       // o recado da pagina sai
+    expect(screen.getByText("Registro do envio desfeito.")).toBeTruthy();
+  });
+
   it("com a página já em Notas (o passo saiu da tela), o Desfazer recusado vai para quem chama", async () => {
     const MSG = "Passou o prazo para desfazer o registro do envio.";
     api.mockImplementation((caminho: string, opts?: RequestInit) => {
@@ -782,6 +806,37 @@ describe("Espelho: o envio externo", () => {
     const toast = screen.getByText("Envio registrado.").closest(".k-toast") as HTMLElement;
     fireEvent.click(within(toast).getByRole("button", { name: "Desfazer" }));
     await waitFor(() => expect(aoFalharDesfazer).toHaveBeenCalledWith(MSG));
+  });
+
+  it("com a pessoa em outra página, o Desfazer sem resposta fica no canto, com a obra, e tenta de novo dali", async () => {
+    let vezes = 0;
+    api.mockImplementation((caminho: string, opts?: RequestInit) => {
+      if (caminho === "/api/contratos/1/espelho") return Promise.resolve({ regra: REGRA, espelhos: [{ ...ESPELHO, ...(vezes === 1 ? { envio_externo: { enviado_em: "2026-12-04" } } : {}) }] });
+      if (caminho.endsWith("/desfazer")) { vezes += 1; return vezes === 1 ? Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")) : Promise.resolve({}); }
+      return Promise.resolve(opts?.method === "POST" ? { ok: true } : []);
+    });
+    const { rerender } = montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} obra="Obra de Exemplo" aoFalharDesfazer={() => false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
+    await screen.findByText("Envio registrado.");
+    rerender(<ProvedorMensagens><p>Medições</p></ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    const alerta = await screen.findByRole("alert");
+    expect(alerta.textContent).toMatch(/Não foi possível desfazer o registro do envioObra de Exemplo, \d+ª Medição.*Sem conexão com o servidor\./);
+    fireEvent.click(within(alerta).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Registro do envio desfeito.")).toBeTruthy();
+    expect(vezes).toBe(2);
+  });
+
+  it("com o passo reaberto, o registro desfeito de fora sai da lista sem recarregar a página", async () => {
+    let externo: object = { envio_externo: { enviado_em: "2026-12-04" } };
+    api.mockImplementation((caminho: string) => Promise.resolve(caminho === "/api/contratos/1/espelho" ? { regra: REGRA, espelhos: [{ ...ESPELHO, ...externo }] } : []));
+    const com = (desfeitos: number) => <PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} desfeitos={desfeitos} />;
+    const { rerender } = montar(com(0));
+    await screen.findByText(/04\/12\/2026/);
+    externo = {};
+    rerender(<ProvedorMensagens>{com(1)}</ProvedorMensagens>);
+    await waitFor(() => expect(screen.queryByText(/04\/12\/2026/)).toBeNull());
   });
 
   it("sem observação, o registro manda só a data; data futura não sai", async () => {

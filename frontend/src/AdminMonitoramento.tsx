@@ -261,8 +261,8 @@ function CartaoExterna({ s, m }: { s: Servico; m: Monitoramento }) {
     pe={<PeCartao esquerda={<Nota>{nota}</Nota>} />} />;
 }
 
-function CartaoCopia({ s, gerando, reenviando, aoGerar, aoReenviar, aoLiberar }: {
-  s: Servico; gerando: boolean; reenviando: boolean; aoGerar: () => void; aoReenviar: () => void; aoLiberar: () => void;
+function CartaoCopia({ s, falha, gerando, reenviando, aoGerar, aoReenviar, aoLiberar }: {
+  s: Servico; falha?: string; gerando: boolean; reenviando: boolean; aoGerar: () => void; aoReenviar: () => void; aoLiberar: () => void;
 }) {
   if (s.estado === "nao") {
     return <Cartao s={s} corpo={<p className="k-texto">A cópia cifrada enviada por e-mail ainda não foi configurada neste servidor.</p>}
@@ -273,8 +273,10 @@ function CartaoCopia({ s, gerando, reenviando, aoGerar, aoReenviar, aoLiberar }:
     onClick={() => { if (!reenviando) aoReenviar(); }}>{reenviando ? "Reenviando…" : "Reenviar por e-mail"}<IconeKit nome="direita" className="k-icone--16" /></button> : undefined;
   const gerar = (azul: boolean) => <Botao azul={azul} agindo={gerando} textoAgindo="Gerando…" onClick={aoGerar}>Gerar cópia de segurança por e-mail agora</Botao>;
   const atrasada = s.estado === "atrasada";
-  const pares = <Pares itens={[["Última cópia", s.ultima_copia ? hoje(s.ultima_copia) : "nenhuma", atrasada ? "ruim" : undefined],
-                               ["Último envio por e-mail", s.ultimo_envio ? hoje(s.ultimo_envio) : "nenhum"]]} />;
+  // a falha do clique fica no cartao, junto dos botoes: no alto da pagina quem clicou nao a via, e o cartao seguia "Em dia"
+  const pares = <><Pares itens={[["Última cópia", s.ultima_copia ? hoje(s.ultima_copia) : "nenhuma", atrasada ? "ruim" : undefined],
+                                 ["Último envio por e-mail", s.ultimo_envio ? hoje(s.ultimo_envio) : "nenhum"]]} />
+    {falha && <Aviso tom="ruim" linha papel="alert">{falha}</Aviso>}</>;
   if (s.estado === "presa" && s.presa) {
     const p = s.presa;
     return <Cartao s={s} corpo={<>{pares}<Aviso tom="alerta" linha>{p.ja_saiu ? p.mensagem : `Envio retido: ${p.partes && p.partes > 1 ? `a parte ${p.parte} de ${p.partes}` : "o envio"} está reservado desde ${hoje(p.reservado_em)}, sem confirmação de que saiu.`}</Aviso></>}
@@ -383,13 +385,13 @@ function CartaoErro({ s, aoTentar }: { s: Servico; aoTentar: () => void }) {
 /* ------------------------------------------------------------------------------------------------ janelas */
 
 function JanelaRodadas({ aoFechar }: { aoFechar: () => void }) {
-  const { dados, erro, recarregar } = useLeitura<{ rodadas: Rodada[] }>("/api/rm/status");
+  const { dados, erro, lendo, recarregar } = useLeitura<{ rodadas: Rodada[] }>("/api/rm/status");
   const num = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString("pt-BR"));
   return (
     <Janela titulo="Rodadas de sincronização com o RM" largura="larga" className="ad-janela--tabela" aoFechar={aoFechar}
       texto="As 10 últimas rodadas, da mais nova para a mais antiga. A sincronização roda de hora em hora."
       pe={<button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Fechar</button>}>
-      {erro ? <Falha variante="compacta" aoTentar={() => void recarregar()}>{erro}</Falha>
+      {erro ? <Falha variante="compacta" aoTentar={() => void recarregar()} tentando={lendo}>{erro}</Falha>
         : !dados ? <Esqueleto forma="longo" />
           : dados.rodadas.length === 0 ? <p className="k-texto">Nenhuma rodada ainda.</p> : (
             <div className="k-cartao__rolagem">
@@ -510,12 +512,15 @@ function JanelaLiberar({ p, aoFechar, aoLiberar }: { p: ReservaPresa; aoFechar: 
 /** A falha que a propria tela descobre na resposta (a rodada do RM que voltou "failed"): a frase vai inteira ao aviso. */
 class FalhaDaAcao extends Error {}
 
+type Acao = "rm" | "siga" | "gerar" | "reenviar";
+
 export default function AdminMonitoramento({ m, erro, lendo, recarregar, ir, eu }: {
   m: Monitoramento | null; erro: string; lendo: boolean; recarregar: () => Promise<void>; ir: Ir; eu?: number;
 }) {
   const mostrar = useMensagem();
   const [janela, setJanela] = useState<JanelaAberta>(null);
-  const [agindo, setAgindo] = useState<"rm" | "siga" | "gerar" | "reenviar" | null>(null);
+  // as acoes em curso, e nao so' a ultima: pedir outra nao solta o botao de quem ainda nao terminou
+  const [agindo, setAgindo] = useState<ReadonlySet<Acao>>(new Set());
   const [falhaAcao, setFalhaAcao] = useState<{ chave: string; texto: string } | null>(null);
   // a reserva do 409 do Reenviar (#482): a liberacao abre com a linha que o servidor mandou, mesmo antes de o cartao
   // a mostrar na proxima leitura
@@ -541,11 +546,11 @@ export default function AdminMonitoramento({ m, erro, lendo, recarregar, ir, eu 
     );
   }
 
-  async function agir(qual: NonNullable<typeof agindo>, chave: string, fazer: () => Promise<void>) {
-    setAgindo(qual); setFalhaAcao(null);
+  async function agir(qual: Acao, chave: string, fazer: () => Promise<void>) {
+    setAgindo(a => new Set(a).add(qual)); setFalhaAcao(null);
     try { await fazer(); } catch (e) {
       setFalhaAcao({ chave, texto: e instanceof ApiErro || e instanceof FalhaDaAcao ? e.message : mensagemDeErro(e) });
-    } finally { setAgindo(null); void recarregar(); }
+    } finally { setAgindo(a => new Set([...a].filter(q => q !== qual))); void recarregar(); }
   }
   const sincronizar = () => agir("rm", "rm", async () => {
     const r = await api<{ estado: string; erro?: string | null; nfs?: number; baixas?: number; alocacoes?: number; sugestoes?: number; terminado_em?: string | null }>(
@@ -590,12 +595,12 @@ export default function AdminMonitoramento({ m, erro, lendo, recarregar, ir, eu 
   const cartao = (s: Servico) => {
     if (s.nivel === "erro") return <CartaoErro key={s.chave} s={s} aoTentar={() => void recarregar()} />;
     switch (s.chave) {
-      case "rm": return <CartaoRm key="rm" s={s} ir={ir} sincronizando={agindo === "rm"} aoSincronizar={() => void sincronizar()} aoVerRodadas={() => setJanela("rodadas")} />;
-      case "siga": return <CartaoSiga key="siga" s={s} ir={ir} pedindo={agindo === "siga"} aoPedir={() => void pedirSiga()} />;
+      case "rm": return <CartaoRm key="rm" s={s} ir={ir} sincronizando={agindo.has("rm")} aoSincronizar={() => void sincronizar()} aoVerRodadas={() => setJanela("rodadas")} />;
+      case "siga": return <CartaoSiga key="siga" s={s} ir={ir} pedindo={agindo.has("siga")} aoPedir={() => void pedirSiga()} />;
       case "radar": return <CartaoRadar key="radar" s={s} ir={ir} aoVerFontes={() => setJanela("fontes")} />;
       case "backup": return <CartaoBackup key="backup" s={s} m={m} />;
       case "externa": return <CartaoExterna key="externa" s={s} m={m} />;
-      case "copia_email": return <CartaoCopia key="copia" s={s} gerando={agindo === "gerar"} reenviando={agindo === "reenviar"}
+      case "copia_email": return <CartaoCopia key="copia" s={s} falha={falhaAcao?.chave === "copia_email" ? falhaAcao.texto : undefined} gerando={agindo.has("gerar")} reenviando={agindo.has("reenviar")}
         aoGerar={() => void gerar()} aoReenviar={() => void reenviar()} aoLiberar={() => setJanela("liberar")} />;
       case "emails": return <CartaoEmails key="emails" s={s} ir={ir} eu={eu} />;
       case "seguranca": return <CartaoSeguranca key="seguranca" s={s} ir={ir} m={m} />;
@@ -604,10 +609,9 @@ export default function AdminMonitoramento({ m, erro, lendo, recarregar, ir, eu 
   return (
     <div className="k-pilha k-pilha--8">
       <Faixa m={m} ir={ir} lendo={lendo} aoConferir={() => void recarregar()} />
-      {/* a falha de uma fonte externa (o RM, o SIGA) leva o "Tentar novamente" (#1007); a das outras acoes, so' o motivo */}
-      {falhaAcao && (falhaAcao.chave === "rm" || falhaAcao.chave === "siga"
-        ? <Falha variante="compacta" tentando={agindo !== null} aoTentar={() => void (falhaAcao.chave === "rm" ? sincronizar() : pedirSiga())}>{falhaAcao.texto}</Falha>
-        : <Aviso tom="ruim" linha papel="alert">{falhaAcao.texto}</Aviso>)}
+      {/* a falha de uma fonte externa (o RM, o SIGA) leva o "Tentar novamente" (#1007); a da copia fica no cartao dela */}
+      {falhaAcao && (falhaAcao.chave === "rm" || falhaAcao.chave === "siga")
+        && <Falha variante="compacta" tentando={agindo.has(falhaAcao.chave)} aoTentar={() => void (falhaAcao.chave === "rm" ? sincronizar() : pedirSiga())}>{falhaAcao.texto}</Falha>}
       {GRUPOS.map(g => (
         <section key={g.id} className="k-pilha k-pilha--3" aria-labelledby={g.id}>
           <h2 className="k-rotulo k-rotulo--versalete" id={g.id}>{g.rotulo}</h2>

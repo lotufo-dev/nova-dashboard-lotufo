@@ -53,7 +53,7 @@
 .avs-lista { list-style: none; margin: 0; padding: 0; }
 .avs-linha {
   position: relative; display: grid; align-items: start; gap: var(--espaco-mini) var(--espaco-p);
-  grid-template-columns: calc(var(--alvo-minimo) * 3) minmax(0, 1fr) calc(var(--alvo-minimo) * 2.5);
+  grid-template-columns: calc(var(--alvo-minimo) * 3) minmax(0, 1fr) minmax(calc(var(--alvo-minimo) * 2.5), max-content);
   padding: var(--espaco-p) var(--avs-margem); border-bottom: var(--borda-linha);
 }
 .avs-linha:last-child { border-bottom: 0; }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { type Aviso } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
+import { guardandoOFoco } from "./foco";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { contratanteDaObra, ehDoContratante, mesesDoMedido, nomeDaObra, posicaoDe, type ObraLista } from "./listaObras";
@@ -15,7 +16,8 @@ import {
 import ObrasQdop from "./ObrasQdop";
 import { CabecaOrdenavel, useDeslize, type OrdemColuna, type Sentido } from "./ordenacao";
 import {
-  AnuncioCarga, CabecaPagina, CartaoNumero, Chip, Chips, Contador, Dica, Esqueleto, EsqueletoLinhas, Falha, MaisAcoes, Procura, Seletor, Selo, type TomSelo,
+  AnuncioCarga, CabecaPagina, CartaoNumero, Chip, Chips, Contador, Dica, Esqueleto, EsqueletoLinhas, Falha, MaisAcoes, Procura, Seletor, Selo, TentarNovamente,
+  type TomSelo,
 } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import { fmtDataPura, hojeLocal } from "./tempo";
@@ -238,18 +240,27 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
   const [erro, setErro] = useState("");
   const [painel, setPainel] = useState<Painel | null | undefined>(undefined);
   const [tentativa, setTentativa] = useState(0);
+  const [tentando, setTentando] = useState(false);
   const [reajAberto, setReajAberto] = useState(false);
   const [qdop, setQdop] = useState(false);
   const mensagem = useMensagem();
 
   useEffect(() => {
     let vivo = true;
-    setErro("");
     api<ObraLista[]>("/api/contratos").then(l => { if (vivo) setLista(l); })
-      .catch(e => { if (vivo) { setLista(null); setErro(mensagemDeErro(e)); } });
-    api<Painel>("/api/diretoria").then(p => { if (vivo) setPainel(p); }).catch(() => { if (vivo) setPainel(null); });
+      .catch(e => { if (vivo) { setLista(null); setErro(mensagemDeErro(e)); } })
+      .finally(() => { if (vivo) setTentando(false); });
     return () => { vivo = false; };
   }, [tentativa]);
+  // o farol le a parte: o "Tentar novamente" dele nao rele a lista, que ja' esta' na tela
+  const [tentandoFarol, setTentandoFarol] = useState(false);
+  const [tentativaFarol, setTentativaFarol] = useState(0);
+  useEffect(() => {
+    let vivo = true;
+    api<Painel>("/api/diretoria").then(p => { if (vivo) setPainel(p); }).catch(() => { if (vivo) setPainel(null); })
+      .finally(() => { if (vivo) setTentandoFarol(false); });
+    return () => { vivo = false; };
+  }, [tentativa, tentativaFarol]);
   useEffect(() => { document.title = "Obras · grupolotufo"; }, []);
 
   const r = recorteDaBusca(busca);
@@ -314,7 +325,8 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
     return (
       <div className="k-pilha k-pilha--6">
         {cabeca}
-        <div className="k-cartao"><Falha variante="corpo" titulo="Não foi possível carregar as obras." aoTentar={() => setTentativa(n => n + 1)}>{erro}</Falha></div>
+        <div className="k-cartao"><Falha variante="corpo" titulo="Não foi possível carregar as obras." tentando={tentando}
+          aoTentar={() => { setTentando(true); setTentativa(n => n + 1); }}>{erro}</Falha></div>
       </div>
     );
   }
@@ -499,7 +511,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
         <tr className="k-tabela__vazia ob-linha-inteira"><td colSpan={7}>
           <div className="k-vazio k-vazio--tabela k-vazio--filtro ob-presa">
             <p className="k-vazio__texto">{filtrando ? "Nenhuma obra com esses filtros." : "Nenhuma obra nesta situação."}</p>
-            {filtrando && <div className="k-vazio__acoes"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={limpar}><IconeKit nome="x" />Limpar filtros</button></div>}
+            {filtrando && <div className="k-vazio__acoes"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={guardandoOFoco(limpar)}><IconeKit nome="x" />Limpar filtros</button></div>}
           </div>
         </td></tr>
       </tbody>
@@ -527,7 +539,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
         <div className="k-cartao__titulos">
           <div className="k-cartao__titulo-linha">
             <h2 className="k-titulo-cartao" aria-live="polite">{conta}</h2>
-            {filtrando && <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={limpar}>Limpar filtros</button>}
+            {filtrando && <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={guardandoOFoco(limpar)}>Limpar filtros</button>}
           </div>
           {r.situacao !== "andamento" && (
             <p className="k-apoio k-apoio--pequeno">Situação: {NOMES_SITUACAO[r.situacao]} · <button type="button" className="k-link" onClick={() => mudar({ situacao: "andamento" })}>voltar a Em andamento</button></p>
@@ -561,7 +573,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
     <div className="k-pilha k-pilha--6">
       {cabeca}
       {r.contratante && !contratanteValido && <div className="k-aviso k-aviso--info" role="status"><IconeKit nome="info" className="k-aviso__icone" /><p className="k-aviso__titulo">Contratante não encontrado; a lista mostra todos.</p></div>}
-      {semFarol && <div className="k-aviso k-aviso--alerta" role="alert"><IconeKit nome="alerta" className="k-aviso__icone" /><p className="k-aviso__titulo">O farol não foi carregado; Farol e Situação ficam sem os avisos.</p><div className="k-aviso__acoes"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setTentativa(n => n + 1)}>Tentar novamente</button></div></div>}
+      {semFarol && <div className="k-aviso k-aviso--alerta" role="alert"><IconeKit nome="alerta" className="k-aviso__icone" /><p className="k-aviso__titulo">O farol não foi carregado; Farol e Situação ficam sem os avisos.</p><div className="k-aviso__acoes"><TentarNovamente tentando={tentandoFarol} aoTentar={() => { setTentandoFarol(true); setTentativaFarol(n => n + 1); }} /></div></div>}
       <div className="k-pilha k-pilha--linha k-pilha--separada ob-escopo">
         <Chips rotulo="Contratante">
           <Chip rotulo="Todos" contagem={naSit.length} ligado={!contratanteValido} aoAlternar={() => mudar({ contratante: "" })} />

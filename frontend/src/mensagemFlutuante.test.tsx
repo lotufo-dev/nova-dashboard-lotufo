@@ -116,10 +116,10 @@ describe("mensagem flutuante", () => {
   });
 
   it(`passando de ${MAXIMO_NA_PILHA}, sai a mais antiga sem Desfazer`, () => {
-    expect(empilhar([{ id: 1, titulo: "a", desfazer: () => {} }, { id: 2, titulo: "b" }, { id: 3, titulo: "c" }], { id: 4, titulo: "d" })
+    expect(empilhar<Mensagem & { id: number }>([{ id: 1, titulo: "a", desfazer: () => {} }, { id: 2, titulo: "b" }, { id: 3, titulo: "c" }], { id: 4, titulo: "d" })
       .map(m => m.id)).toEqual([1, 3, 4]);
     const tres = [1, 2, 3].map(id => ({ id, titulo: String(id), desfazer: () => {} }));
-    expect(empilhar(tres, { id: 4, titulo: "d" }).map(m => m.id)).toEqual([1, 2, 3, 4]);   // Desfazer pendente nao sai
+    expect(empilhar<Mensagem & { id: number }>(tres, { id: 4, titulo: "d" }).map(m => m.id)).toEqual([1, 2, 3, 4]);   // Desfazer pendente nao sai
   });
 
   it("com um ato (“Tentar novamente”): o clique fecha a mensagem e o faz", () => {
@@ -270,6 +270,50 @@ describe("mensagem flutuante", () => {
     expect(document.querySelector(".k-toast-pilha")).toBe(regiao);   // a regiao viva que ja' existia anuncia o "Salva."
     expect(regiao.closest("dialog")).toBeNull();
     expect([...regiao.querySelectorAll(".k-toast__titulo")].map(t => t.textContent)).toEqual(["Arquivada.", "Salva."]);
+  });
+
+  it("abrir uma janela tira a confirmação do passo anterior; ficam a que tem Desfazer e a que acabou de nascer", () => {
+    function Tela() {
+      const [aberta, setAberta] = useState(false);
+      const mostrar = useMensagem();
+      return (
+        <>
+          <button type="button" onClick={() => {
+            mostrar({ titulo: "Arquivo anexado." });
+            mostrar({ titulo: "Envio registrado.", desfazer: () => {} });
+          }}>Atos</button>
+          <button type="button" onClick={() => { mostrar({ titulo: "Ofício salvo." }); setAberta(true); }}>Salvar e enviar</button>
+          <Janela titulo="Enviar" aberta={aberta} aoFechar={() => setAberta(false)}>x</Janela>
+        </>
+      );
+    }
+    render(<ProvedorMensagens><Tela /></ProvedorMensagens>);
+    const titulos = () => [...document.querySelectorAll(".k-toast__titulo")].map(t => t.textContent);
+    fireEvent.click(screen.getByRole("button", { name: "Atos" }));
+    passar(2);
+    fireEvent.click(screen.getByRole("button", { name: "Salvar e enviar" }));
+    expect(titulos()).toEqual(["Envio registrado.", "Ofício salvo."]);
+  });
+
+  it("com a mensagem por cima do rodapé da janela, a pilha sobe até acima dele; sem se tocarem, fica no canto", () => {
+    const caixa = (el: Element, r: Partial<DOMRect>) => vi.spyOn(el, "getBoundingClientRect").mockReturnValue(r as DOMRect);
+    function Tela() {
+      const [n, setN] = useState(0);
+      return <><button type="button" onClick={() => setN(1)}>Abrir</button>
+        <Janela titulo="Enviar" aberta={n > 0} aoFechar={() => setN(0)} pe={<button type="button">Enviar</button>}>x</Janela></>;
+    }
+    render(<ProvedorMensagens><Tela /></ProvedorMensagens>);
+    const pilha = document.querySelector<HTMLElement>(".k-toast-pilha")!;
+    fireEvent.click(screen.getByRole("button", { name: "Abrir" }));
+    const pe = document.querySelector(".k-janela__pe")!;
+    const h = window.innerHeight;
+    caixa(pilha, { left: 600, right: 1000, top: h - 100, bottom: h - 24, height: 76, width: 400 });
+    caixa(pe, { left: 0, right: 1024, top: h - 76, bottom: h, height: 76, width: 1024 });
+    act(() => { window.dispatchEvent(new Event("resize")); });
+    expect(pilha.style.bottom).toBe("88px");                // 76 do rodape + 12 de vao
+    caixa(pe, { left: 100, right: 500, top: h - 76, bottom: h, height: 76, width: 400 });
+    act(() => { window.dispatchEvent(new Event("resize")); });
+    expect(pilha.style.bottom).toBe("");
   });
 
   it("dentro da janela, a pilha sobe para a camada de cima (popover manual mostrado depois do showModal)", () => {

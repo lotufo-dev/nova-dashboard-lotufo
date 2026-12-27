@@ -47,6 +47,6 @@ export const linha = (n: number, extra: Partial<LinhaLicitacao> = {}): LinhaLici
   id: n, chave: `11444777000161-1-${String(n).padStart(6, "0")}/2026`, orgao: "Prefeitura Municipal de Exemplo", sigla_orgao: "PME",
   grupo_orgao: "Outros órgãos", orgao_de_interesse: false, esfera: "Municipal", municipio: "Exemplo", uf: "MT", cidade: "Exemplo", km: 120,
   edital: `CE ${String(n).padStart(3, "0")}/2026`, modalidade: "Concorrência", objeto: `Objeto inventado ${n}`, tipo_obra: "Urbanização",
-  valor_centavos: 123456789, valor_rotulo: "", situacao: "Divulgada no PNCP", data_publicacao: "2026-11-10", data_sessao: "2026-12-10",
+  valor_centavos: 123456789, valor_rotulo: "", situacao: "Divulgada no PNCP", suspensa: false, data_publicacao: "2026-11-10", data_sessao: "2026-12-10",
   hora_sessao: "09:00", primeira_vez: "2026-11-11", link: `https://exemplo.com.br/editais/${n}`, portal: "Site do órgão", fontes: ["PNCP"],
   recomendada: null, dias_uteis: 12, prazo: "breve", encerrada: false, favorita: null, ...extra });

@@ -20,7 +20,7 @@ const MEDICAO: Medicao = { id: 3, numero: 3, tipo: "execucao", competencia: "202
 
 const abrir = (medicoes: Medicao[] = [MEDICAO]) => render(
   <ProvedorMensagens>
-    <ObraMedicoes c={CAB} contratoId={7} podeEditar medicoes={medicoes} andamento={[]} busca={{}} versao={0} aoMudar={() => {}} ir={() => {}} />
+    <ObraMedicoes c={CAB} contratoId={7} podeEditar medicoes={medicoes} andamento={[]} busca={{}} versao={0} tentarMedicoes={{ emCurso: false, agora: () => {} }} ir={() => {}} />
   </ProvedorMensagens>);
 
 beforeEach(() => { api.mockRejectedValue(new ApiErro(404, "sem dado neste teste")); });

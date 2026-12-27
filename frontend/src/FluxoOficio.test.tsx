@@ -188,6 +188,35 @@ describe("Ofício", () => {
     expect(aoMudar).toHaveBeenCalledTimes(2);
   });
 
+  const COM_ANEXO: Pleito = { ...PLEITO, situacao: "rascunho", anexos: [{ id: 8, tipo: "outro", nome: "fotos.pdf", tamanho: 900, gerado: false }] };
+  /** Remove o anexo; o Desfazer responde como `desfazer` e a leitura do pleito, como `lido`. */
+  async function removido(desfazer: () => Promise<unknown>, lido: () => Promise<unknown>) {
+    api.mockImplementation((c: string) => c.endsWith("/desfazer-remocao") ? desfazer() : c === "/api/pleitos/4" ? lido() : Promise.resolve({}));
+    const aoMudar = vi.fn();
+    const r = render(<ProvedorMensagens><CartaoPleito p={COM_ANEXO} podeEditar aoMudar={aoMudar} /></ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Remover fotos.pdf" }));
+    await screen.findByText("Anexo removido.");
+    aoMudar.mockClear();
+    return { ...r, aoMudar };
+  }
+  it("a resposta do Desfazer se perdeu e o anexo já voltou: a tela lê o ofício e diz que voltou", async () => {
+    const { aoMudar } = await removido(() => Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")), async () => COM_ANEXO);
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    expect(await screen.findByText("Anexo de volta.")).toBeTruthy();
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([[0, "Sem conexão com o servidor.", 1], [409, "O prazo para desfazer passou", 0]])(
+    "com a pessoa em outra aba, o Desfazer que falha (%s) diz no canto de que anexo e ofício é", async (status, motivo, botoes) => {
+      const { rerender } = await removido(() => Promise.reject(new ApiErro(status, motivo)), async () => ({ ...COM_ANEXO, anexos: [] }));
+      rerender(<ProvedorMensagens><p>Medições</p></ProvedorMensagens>);
+      fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+      const alerta = await screen.findByRole("alert");
+      expect(alerta.textContent).toContain(`Não foi possível desfazer a remoção do anexofotos.pdf, no ofício 301/2026. ${motivo.replace(/\.$/, "")}.`);
+      expect(screen.queryAllByRole("button", { name: "Tentar novamente" })).toHaveLength(botoes);
+    });
+
   // issue #447: a pendencia da curva S aparece na previa antes da justificativa, e "Atualizar curva S" a troca
   it("a prévia lista as pendências antes de pedir a justificativa", async () => {
     const curva = { codigo: "curva_s", mensagem: "A curva S mudou desde a carta montada: atualize a curva S" };

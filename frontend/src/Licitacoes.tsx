@@ -26,7 +26,7 @@ const NOMES: Record<AbaLicitacoes, string> = { triagem: "Triagem", favoritas: "F
 /** O que cada aba precisa da pagina: navegar, dizer o que se fez e contar a leitura que veio. */
 export type DaPagina = {
   ir: Ir; avisar: (r: Retorno | null) => void;
-  aoLer: (leitura: LeituraDoRadar, decisoes?: "radar" | "dashboard") => void;
+  aoLer: (leitura: LeituraDoRadar, decisoes: "radar" | "dashboard") => void;
   admin: boolean;
 };
 
@@ -45,7 +45,7 @@ export default function Licitacoes({ aba, vistaFavoritas, vistaTodas, busca, ir,
   useEffect(() => { lerResumo(); }, [lerResumo, retorno]);
   useEffect(() => { setRetorno(null); }, [aba]);
 
-  const aoLer = useCallback((l: LeituraDoRadar, d?: "radar" | "dashboard") => { setLeitura(l); if (d) setLado(d); }, []);
+  const aoLer = useCallback((l: LeituraDoRadar, d: "radar" | "dashboard") => { setLeitura(l); setLado(d); }, []);
   const pagina: DaPagina = { ir, avisar: setRetorno, aoLer, admin };
   const monitoramento = (rotulo: string) => admin
     ? <Link className="k-link" para={{ tela: "admin", aba: "monitoramento" }} ir={ir}>{rotulo}</Link>

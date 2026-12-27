@@ -6,6 +6,7 @@ import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { FimDaJanela, JanelaEnvioExterno, motivoDaRecusa, REGISTRANDO, ROTULO_MEIO, semResposta } from "./JanelaEnvioExterno";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
+import { useTentativa } from "./leituraDaObra";
 import { Link } from "./Link";
 import { Botao } from "./medicaoKit";
 import { useMensagem, type Mensagem } from "./mensagemFlutuante";
@@ -523,22 +524,27 @@ export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, a
   const naTela = useRef<number | null>(null);           // a obra cujos prazos ja' estao na tela
   const avisar = useMensagem();
   const [vez, setVez] = useState(0);
+  const [tentando, setTentando] = useState(false);
+  const falhou = useRef(false);
+  const { vez: tentativa, tentar } = useTentativa();
+  useEffect(() => { if (falhou.current) { setTentando(true); setVez(v => v + 1); } }, [tentativa]);
   const recarregar = useCallback(() => { setVez(v => v + 1); aoMudar(); }, [aoMudar]);
   useEffect(() => {
     let vivo = true;
     api<DadosPrazos>(`/api/contratos/${contratoId}/prazos`)
-      .then(d => { if (vivo) { naTela.current = contratoId; setDados(d); } })
+      .then(d => { if (vivo) { naTela.current = contratoId; falhou.current = false; setDados(d); } })
       .catch(e => {
         if (!vivo) return;
-        if (naTela.current !== contratoId) { setDados(null); return; }
+        if (naTela.current !== contratoId) { falhou.current = true; setDados(null); return; }
         // a releitura depois de um ato: a aba fica como estava, com a carta que a pessoa escreve nela
         avisar({ titulo: "Não foi possível atualizar os prazos", texto: comPontoFinal(mensagemDeErro(e)), tom: "alerta", permanente: true,
           chave: "releitura-prazos", acao: { rotulo: "Tentar novamente", aoClicar: () => setVez(v => v + 1) } });
-      });
+      })
+      .finally(() => { if (vivo) setTentando(false); });
     return () => { vivo = false; };
   }, [contratoId, versao, vez, avisar]);
   if (dados === undefined) return <section className="k-cartao"><Carregando rotulo="Carregando os prazos…" linhas={4} /></section>;
-  if (dados === null) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler os prazos" aoTentar={() => setVez(v => v + 1)}>Tente de novo em instantes.</Falha></section>;
+  if (dados === null) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler os prazos" tentando={tentando} aoTentar={tentar}>Tente de novo em instantes.</Falha></section>;
   const s = dados.situacao;
   const indice: [string, ReactNode][] = [["prazo", "Prazo"], ["pedidos", "Pedidos e cartas"], ...(s.encerramento ? [["fim", "Encerramento"] as [string, ReactNode]] : []),
     ["garantia", "Garantia"], ["reajuste", "Reajuste"]];
