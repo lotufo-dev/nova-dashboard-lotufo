@@ -1096,6 +1096,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, semCartas, as
   /** #993 (P28): o e-mail com pendencia espera o "Confirmar e enviar" da janela com a lista */
   const [confirmar, setConfirmar] = useState<Mensagem | null>(null);
   const [recusa, setRecusa] = useState("");
+  // por que o e-mail nao se montou: fica a' vista, com o Tentar novamente, ate' ele se montar
+  const [naoMontou, setNaoMontou] = useState("");
   const miolo = useRef<HTMLDivElement>(null);
   useNaVista(recusa, () => recusaEm(miolo.current));
   const enviarDoEmail = useRef<(() => void) | null>(null);
@@ -1131,8 +1133,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, semCartas, as
     try {
       const numero = oficio.trim();
       const pv = await pedirPrevia(numero);
-      setPrevia(pv); setOficioDaPrevia(numero);
-    } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setMontando(false); }
+      setPrevia(pv); setOficioDaPrevia(numero); setNaoMontou("");
+    } catch (e) { setNaoMontou(mensagemDeErro(e)); } finally { setMontando(false); }
   }
 
   // com pendencia, o e-mail espera a confirmacao da lista; sem ela, sai direto
@@ -1181,14 +1183,15 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, semCartas, as
         try {
           // #953 (parte C): a lista de agora toma o lugar; o envio espera o novo clique (e a nova confirmacao)
           setPrevia(await pedirPrevia(previa.numero_oficio));
-        } catch { setPrevia(null); }
+        } catch (x) { setPrevia(null); setNaoMontou(mensagemDeErro(x)); }
       }
     }
   }
 
+  // sem o e-mail montado e sem nº a digitar, o Enviar fica desligado; com o nº por digitar, ele leva ao campo
+  const semEmail = !previa && (daCarta || !!semCartas || !!naoMontou);
   function clicarEnviar() {
     if (!previa) {
-      if (semCartas) return;
       setTentouOficio(true);
       setRecusa(faltaOficio ? "" : "Monte o e-mail com o nº do ofício antes de enviar.");
       if (faltaOficio) document.getElementById(`${id}-oficio`)?.focus();
@@ -1206,9 +1209,10 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, semCartas, as
     <Janela titulo={complemento ? "Enviar complemento ao órgão" : "Enviar a planilha ao órgão"} texto={texto} largura="tela-cheia" formulario aoFechar={aoFechar}
       pe={(
         <>
+          {semEmail && !montando && <LadoRodape><p className="k-texto k-texto--pequeno">Falta montar o e-mail.</p></LadoRodape>}
           {enviando && !confirmar && <LadoRodape><p className="k-texto k-texto--pequeno">{PODE_SAIR}</p></LadoRodape>}
           <Botao disabled={enviando} onClick={aoFechar}>Descartar</Botao>
-          <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={clicarEnviar}>{enviando ? "Enviando…" : complemento ? "Enviar complemento" : `Enviar ${artigo(m)} ${nome(m)} ao órgão`}</Botao>
+          <Botao tom="cheio" icone="correio" ocupado={enviando} disabled={semEmail} onClick={clicarEnviar}>{enviando ? "Enviando…" : complemento ? "Enviar complemento" : `Enviar ${artigo(m)} ${nome(m)} ao órgão`}</Botao>
         </>
       )}>
       <div className="k-grade k-grade--principal">
@@ -1235,7 +1239,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, semCartas, as
             ]} />
           )}
           {!daCarta && previa?.resposta && <Pares itens={[["Em resposta a", `${previa.resposta.assunto} · ${fmtData(previa.resposta.enviado_em)}`]]} />}
-          {montando && !previa && <Carregando rotulo="Montando o e-mail…" linhas={4} />}
+          {naoMontou && <Falha titulo="Não foi possível montar o e-mail." aoTentar={() => void montar()} tentando={montando}>{naoMontou}</Falha>}
+          {montando && !previa && !naoMontou && <Carregando rotulo="Montando o e-mail…" linhas={4} />}
           {previa && (
             <EmailEnvio key={`${previa.versao}-${previa.numero_oficio}-${previa.anexos.map(a => a.sha256).join(".")}`} ocupado={enviando}
               inicial={{ para: previa.para, copia: previa.copia, cco: [], assunto: previa.assunto, corpo: previa.corpo }}
