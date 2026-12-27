@@ -2,7 +2,9 @@
 // eles. A situacao de cada servico NAO se calcula aqui: vem pronta de `GET /api/admin/monitoramento`
 // (`monitoramento.situacao`, a regra unica do cartao, da faixa, da aba e do sino); a tela so' junta e desenha.
 import type { AbaAdmin, Rota } from "./rota";
-import { diaLocal, fmtHora, hojeLocal } from "./tempo";
+import { diaHora, hojeLocal } from "./tempo";
+
+export { diaHora };
 
 /** As abas, na ordem do prototipo (o Monitoramento e' a padrao). */
 export const ABAS_ADMIN: { chave: AbaAdmin; rotulo: string }[] = [
@@ -12,21 +14,6 @@ export const ABAS_ADMIN: { chave: AbaAdmin; rotulo: string }[] = [
 ];
 
 /* ------------------------------------------------------------------------------------------------- tempo */
-
-/** Instante -> "hoje às 10:40", "ontem às 16:05", "28/11 às 09:10" (outro ano: "28/11/2025 às 09:10"), em Cuiaba.
- *  `hoje` ("AAAA-MM-DD") e' para o teste. Ilegivel: o texto cru. */
-export function diaHora(iso: string | null | undefined, hoje: string = hojeLocal()): string {
-  if (!iso) return "—";
-  const dia = diaLocal(iso);
-  if (dia === null) return iso;
-  const hora = fmtHora(iso);
-  if (dia === hoje) return `hoje às ${hora}`;
-  const ontem = new Date(`${hoje}T12:00:00Z`);
-  ontem.setUTCDate(ontem.getUTCDate() - 1);
-  if (dia === ontem.toISOString().slice(0, 10)) return `ontem às ${hora}`;
-  const [a, m, d] = dia.split("-");
-  return a === hoje.slice(0, 4) ? `${d}/${m} às ${hora}` : `${d}/${m}/${a} às ${hora}`;
-}
 
 /** Data pura ("AAAA-MM-DD") -> "28/11" no ano de hoje, "28/11/2025" em outro. */
 export function diaCurto(dia: string | null | undefined, hoje: string = hojeLocal()): string {

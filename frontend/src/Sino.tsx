@@ -4,6 +4,7 @@ import { EVENTO_CONTA_MICROSOFT } from "./contaMicrosoft";
 import { IconeKit } from "./iconesKit";
 import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
 import { cliqueSimples, hrefDe, type AbaAdmin, type Ir, type Rota } from "./rota";
+import { diaHora, diaLocal } from "./tempo";
 
 // O SINO do topo (moldura do kit, decisoes do dono de 03/12/2026, docs/identidade-ta.md, secao "Moldura"): o que falhou
 // ou chegou e pede olhar, cada item com o link para onde se resolve. O servidor junta os itens com o recorte do perfil e
@@ -61,19 +62,13 @@ export function rotaDoDestino(d: Destino): { para: Rota; secao?: string } {
   }
 }
 
-const dois = (n: number) => String(n).padStart(2, "0");
-/** "há 40 min", "hoje às 07:00", "ontem às 16:40", "28/11 às 09:10" (o mesmo jeito do prototipo aprovado). */
+/** "há 40 min", "hoje às 07:00", "ontem às 16:40", "28/11 às 09:10" (o mesmo jeito do prototipo aprovado), em Cuiaba. */
 export function quandoFoi(iso: string, agora = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   const min = Math.floor((agora.getTime() - d.getTime()) / 60_000);
-  const hora = `${dois(d.getHours())}:${dois(d.getMinutes())}`;
   if (min >= 0 && min < 60) return min <= 1 ? "agora" : `há ${min} min`;
-  const dia = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const dias = Math.round((dia(agora) - dia(d)) / 86_400_000);
-  if (dias === 0) return `hoje às ${hora}`;
-  if (dias === 1) return `ontem às ${hora}`;
-  return `${dois(d.getDate())}/${dois(d.getMonth() + 1)} às ${hora}`;
+  return diaHora(iso, diaLocal(agora.toISOString()) ?? undefined);
 }
 
 export default function Sino({ ir }: { ir: Ir }) {

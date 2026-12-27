@@ -174,13 +174,24 @@ describe("Sino", () => {
 });
 
 describe("quando e destino do sino", () => {
-  const agora = new Date(2026, 11, 3, 10, 0);
+  const agora = new Date("2026-12-03T10:00:00-04:00");
   it("escreve o tempo do jeito do prototipo", () => {
-    expect(quandoFoi(new Date(2026, 11, 3, 9, 20).toISOString(), agora)).toBe("há 40 min");
-    expect(quandoFoi(new Date(2026, 11, 3, 7, 0).toISOString(), agora)).toBe("hoje às 07:00");
-    expect(quandoFoi(new Date(2026, 11, 2, 16, 40).toISOString(), agora)).toBe("ontem às 16:40");
-    expect(quandoFoi(new Date(2026, 10, 28, 9, 10).toISOString(), agora)).toBe("28/11 às 09:10");
+    expect(quandoFoi("2026-12-03T09:20:00-04:00", agora)).toBe("há 40 min");
+    expect(quandoFoi("2026-12-03T07:00:00-04:00", agora)).toBe("hoje às 07:00");
+    expect(quandoFoi("2026-12-02T16:40:00-04:00", agora)).toBe("ontem às 16:40");
+    expect(quandoFoi("2026-11-28T09:10:00-04:00", agora)).toBe("28/11 às 09:10");
     expect(quandoFoi("lixo", agora)).toBe("");
+  });
+
+  it("a hora do sino é a de Cuiabá, com o computador em outro fuso", () => {
+    const tz = process.env.TZ;
+    try {
+      process.env.TZ = "America/Sao_Paulo";
+      // 31/12 as 23:29 em Cuiaba, lido 00:55 de 01/01
+      const agora = new Date("2027-01-01T04:55:00Z");
+      expect(quandoFoi("2027-01-01T03:29:00+00:00", agora)).toBe("ontem às 23:29");
+      expect(quandoFoi("2026-12-15T14:10:00+00:00", agora)).toBe("15/12/2026 às 10:10");
+    } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
   });
 
   it("leva cada destino a' rota da tela", () => {
