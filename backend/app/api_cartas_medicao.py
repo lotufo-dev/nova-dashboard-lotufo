@@ -84,12 +84,13 @@ def cartas(mid: ID, numero: str | None = Query(None, max_length=40),
 
 @router.get("/api/medicoes/{mid}/cartas/numero")
 def numero(mid: ID, numero: str = Query(..., min_length=1, max_length=40), data: datetime.date | None = None,
-           usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
+           papel: Papel | None = None, usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
-    """Um numero de carta como sai nela e onde mais ja' foi usado (aviso, nao trava). O ano e' o da data da carta."""
+    """Um numero de carta como sai nela e onde mais ja' foi usado (aviso, nao trava). O ano e' o da data da carta.
+    `papel`: a carta que se numera, para avisar do numero igual ao da outra carta da medicao."""
     _medicao_existe(conn, mid)
     try:
-        return cartas_medicao.numero(conn, mid, numero, data)
+        return cartas_medicao.numero(conn, mid, numero, data, papel)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
 

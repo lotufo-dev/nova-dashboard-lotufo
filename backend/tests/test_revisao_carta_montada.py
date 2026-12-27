@@ -106,6 +106,57 @@ def test_numero_remontado_antes_do_envio_nao_avisa_como_enviado(api):
     assert numero("404") == [] and numero("410") == ["carta desta medição já enviada"]
 
 
+def _duas_cartas(cl, cid, numero=4) -> int:
+    return _medicao(cl, cid, numero=numero, reajuste_valor="1.000,01", arquivos={
+        "planilha_pdf": _pdf("planilha", "planilha.pdf"), "reajuste_pdf": _pdf("reajuste", "reajuste.pdf")})
+
+
+def _usos_de(cl, mid, numero, papel=None):
+    return cl.get(f"/api/medicoes/{mid}/cartas/numero", params={"numero": numero, **({"papel": papel} if papel else {})}).json()["usos"]
+
+
+def test_as_duas_cartas_da_medicao_com_o_mesmo_numero_avisam(api):
+    """O numero da carta da medicao passa ao que a do reajuste ja' tinha: avisa ao digitar, ao montar e antes do envio."""
+    cl, aplicar = api
+    mid = _duas_cartas(cl, aplicar(carta_medicao=_carta("carta_separada")))
+    assert _montar(cl, mid, numero="420").json()["usos"] == []
+    assert _montar(cl, mid, "reajuste", "421").json()["usos"] == []
+    mesmo = [p for p in _previa(cl, mid).json()["pendencias"] if p["codigo"] == "oficio_repetido"]
+    assert mesmo == []
+    assert _usos_de(cl, mid, "421", "medicao") == ["carta do reajuste desta medição"]
+    assert _usos_de(cl, mid, "420", "medicao") == [] and _usos_de(cl, mid, "421", "reajuste") == []     # o dela mesma
+    r = _montar(cl, mid, numero="421")
+    assert r.status_code == 200 and r.json()["usos"] == ["carta do reajuste desta medição"]              # avisa, nao trava
+    pv = _previa(cl, mid).json()
+    assert [p["mensagem"] for p in pv["pendencias"] if p["codigo"] == "oficio_repetido"] == [
+        "As duas cartas estão com o mesmo número, CT/421/LT/2026: monte uma delas com outro"]
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv)).status_code == 200
+
+
+def test_numero_da_carta_do_reajuste_enviada_segue_avisando_depois_das_revisoes(api):
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta("carta_separada"))
+    mid = _duas_cartas(cl, cid)
+    for k, (medicao, reajuste) in enumerate((("404", "405"), ("410", "411"), ("420", "421"))):
+        if k:
+            assert _revisar(cl, mid, texto=f"rev{k}").status_code == 201
+        assert _montar(cl, mid, numero=medicao).status_code == 200
+        if k == 1:
+            assert _montar(cl, mid, "reajuste", "499").status_code == 200       # remontada antes de sair: nao foi
+        assert _montar(cl, mid, "reajuste", reajuste).status_code == 200
+        if k < 2:
+            _enviar(cl, mid)
+    outra = _duas_cartas(cl, cid, numero=5)
+    for n in ("404", "405", "410", "411", "420", "421"):
+        (uso,) = _usos_de(cl, outra, n)
+        assert "4ª" in uso, (n, uso)
+    assert _usos_de(cl, outra, "499") == []
+    # na propria medicao, o numero que ja' foi ao orgao tambem nao se repete
+    for n in ("404", "405", "410", "411"):
+        assert _usos_de(cl, mid, n, "reajuste") == ["carta desta medição já enviada"], n
+    assert _usos_de(cl, mid, "499", "reajuste") == []
+
+
 def test_revisao_igual_a_versao_enviada_vale_para_trocar_a_carta(api):
     """Sem o oficio, a revisao com a mesma planilha, periodo e valor da versao enviada troca so' a carta; o clique
     duplo nela continua recusado."""

@@ -881,9 +881,13 @@ def liberar_reajuste_devolvido(conn, usuario_id: int, mid: int, evento_id: int) 
 
 
 def _versao_enviada(conn, medicao_id: int) -> int:
-    """A maior versao ja' enviada, pelos eventos de envio da auditoria (append-only, como `notas_envio.liberacao`);
-    0 sem evento. Quem chama trata `planilha_enviada` sem evento como a 1a enviada."""
-    maior = 0
+    """A maior versao ja' enviada; 0 sem evento. Quem chama trata `planilha_enviada` sem evento como a 1a enviada."""
+    return max(versoes_enviadas(conn, medicao_id), default=0)
+
+
+def versoes_enviadas(conn, medicao_id: int) -> set[int]:
+    """As versoes ja' enviadas, pelos eventos de envio da auditoria (append-only, como `notas_envio.liberacao`)."""
+    versoes = set()
     devolvidos = {r[0] for r in conn.execute(
         "SELECT d.envio_id FROM medicao_planilha_devolucoes d JOIN medicao_planilhas p ON p.id=d.planilha_id "
         "WHERE p.medicao_id=?", (medicao_id,))}
@@ -897,8 +901,8 @@ def _versao_enviada(conn, medicao_id: int) -> int:
             continue
         v = evento.get("versao")
         if isinstance(v, int):
-            maior = max(maior, v)
-    return maior
+            versoes.add(v)
+    return versoes
 
 
 RESERVA = "medicao_planilha_envios"

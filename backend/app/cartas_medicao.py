@@ -266,36 +266,52 @@ def _sigla(conn, c: dict) -> str | None:
 seguinte = oficios.seguinte       # a sugestao para a segunda carta do mesmo envio
 
 
-def numeros(conn, medicao_id: int, digitado: str, quantas: int, hoje: datetime.date | None = None) -> list[dict]:
+def numeros(conn, medicao_id: int, digitado: str, quantas: int, hoje: datetime.date | None = None,
+            papel: str | None = None) -> list[dict]:
     """O numero de cada carta a partir do que a pessoa digitou para a primeira: o canonico, como sai na carta e os
-    outros documentos que ja' o usam (aviso, nao trava)."""
+    outros documentos que ja' o usam (aviso, nao trava). `papel`: a carta que leva o numero, quando e' uma so'."""
     hoje = hoje or tempo.hoje_local()
     _, c = _contexto(conn, medicao_id)
     canon, out = oficios.canonico(digitado, _sigla(conn, c), hoje.year), []
     for _ in range(quantas):
-        out.append({"numero_oficio": canon, "na_carta": oficios.na_carta(canon), "usos": _usos(conn, canon, medicao_id)})
+        out.append({"numero_oficio": canon, "na_carta": oficios.na_carta(canon), "usos": _usos(conn, canon, medicao_id, papel)})
         canon = seguinte(canon)
     return out
 
 
 JA_ENVIADA = "carta desta medição já enviada"
+MESMO_NUMERO = "As duas cartas estão com o mesmo número, {numero}: monte uma delas com outro"
 
 
-def _usos(conn, canon: str, medicao_id: int) -> list[str]:
-    """Os outros documentos com o numero (aviso, nao trava): os de fora desta medicao e, na revisao (#954, parte D), a
-    carta desta mesma medicao que ja' foi ao orgao (o numero dela nao se repete na revisao): o do envio pelo sistema e,
-    de cada papel, a ultima montada ate' a ultima versao enviada (a remontada antes do envio nao saiu)."""
-    from app import planilha_envio
-    out = oficios.usos(conn, canon, ignorar=("medicao", medicao_id))
+def que_sairam(conn, medicao_id: int) -> set[int]:
+    """As cartas montadas da medicao que ja' foram ao orgao: de cada versao enviada (pelo sistema ou por fora) e de cada
+    papel, a ultima montada ate' ela. A remontada antes do envio nao saiu."""
     m, _ = _contexto(conn, medicao_id)
-    ultima = planilha_envio._ultima_enviada(conn, m)
-    if ultima and conn.execute(
-            "SELECT 1 FROM medicao_planilha_envios WHERE medicao_id=? AND numero_oficio=? AND envio_id IS NOT NULL "
-            "UNION SELECT 1 FROM medicao_cartas WHERE medicao_id=? AND numero_oficio=? AND id IN ("
-            "SELECT MAX(x.id) FROM medicao_cartas x JOIN medicao_planilhas p ON p.id=x.planilha_id "
-            "WHERE x.medicao_id=? AND x.origem='montada' AND p.versao<=? GROUP BY x.papel)",
-            (medicao_id, canon, medicao_id, canon, medicao_id, ultima)).fetchone():
+    enviadas = medicao_planilhas.versoes_enviadas(conn, medicao_id) | {r[0] for r in conn.execute(
+        "SELECT p.versao FROM medicao_planilha_envios e JOIN medicao_planilhas p ON p.id=e.planilha_id "
+        "WHERE e.medicao_id=? AND e.envio_id IS NOT NULL", (medicao_id,))}
+    if m["estado"] == "planilha_enviada" and not enviadas:       # o historico, sem evento: a 1a saiu
+        enviadas = {1}
+    return {r[0] for v in enviadas for r in conn.execute(
+        "SELECT MAX(x.id) FROM medicao_cartas x JOIN medicao_planilhas p ON p.id=x.planilha_id "
+        "WHERE x.medicao_id=? AND x.origem='montada' AND p.versao<=? GROUP BY x.papel", (medicao_id, v))}
+
+
+def _usos(conn, canon: str, medicao_id: int, papel: str | None = None) -> list[str]:
+    """Os outros documentos com o numero (aviso, nao trava): os de fora desta medicao, a carta desta mesma medicao que
+    ja' foi ao orgao (#954, parte D: o numero dela nao se repete na revisao) e, com o `papel` da carta numerada, a outra
+    carta montada da medicao."""
+    out = oficios.usos(conn, canon, ignorar=("medicao", medicao_id))
+    sairam = que_sairam(conn, medicao_id)
+    montadas = conn.execute("SELECT id, papel, id=(SELECT MAX(x.id) FROM medicao_cartas x WHERE x.medicao_id=mc.medicao_id "
+                            "AND x.papel=mc.papel) AS atual FROM medicao_cartas mc WHERE medicao_id=? AND numero_oficio=? "
+                            "AND origem='montada' ORDER BY id", (medicao_id, canon)).fetchall()
+    if any(r["id"] in sairam for r in montadas) or conn.execute(
+            "SELECT 1 FROM medicao_planilha_envios WHERE medicao_id=? AND numero_oficio=? AND envio_id IS NOT NULL",
+            (medicao_id, canon)).fetchone():
         out.append(JA_ENVIADA)
+    elif papel and (outra := next((r for r in montadas if r["atual"] and r["papel"] != papel), None)):
+        out.append(f"{_no_meio(ROTULO[outra['papel']])} desta medição")
     return out
 
 
@@ -794,7 +810,7 @@ def montar(conn, usuario_id: int, medicao_id: int, papel: str, dados: dict, hoje
             "paginas_sem_campo": sem_campo,
             "faltam": [x["rotulo"] for x in faltam]})
     return {"carta_id": cid, "numero_oficio": canon, "paginas": len(r["paginas"]), "faltam": faltam,
-            "usos": _usos(conn, canon, medicao_id)}
+            "usos": _usos(conn, canon, medicao_id, papel)}
 
 
 def _sem_campo(a: dict) -> str | None:
@@ -948,6 +964,9 @@ def do_envio(conn, m: dict, v: dict) -> dict:
         pend += [{"codigo": "carta_documento_antigo", "mensagem": DOCUMENTO_ANTIGO.format(rotulo=rotulo,
                                                                                          documento=x["rotulo"])}
                  for x in partes if x.get("criado_em") and x["criado_em"] < mudou]
+    if len(cartas) > 1 and len({x["numero_oficio"] for x in cartas}) == 1:
+        pend.append({"codigo": "oficio_repetido", "mensagem": MESMO_NUMERO.format(
+            numero=oficios.na_carta(cartas[0]["numero_oficio"]))})
     return {"cartas": cartas, "pendencias": pend, "recusa": None}
 
 
@@ -1021,7 +1040,7 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
             "com_envio": 1 in medicoes.passos_das_medicoes(conn)(m)}
 
 
-def numero(conn, medicao_id: int, digitado: str, data: datetime.date | None = None) -> dict:
+def numero(conn, medicao_id: int, digitado: str, data: datetime.date | None = None, papel: str | None = None) -> dict:
     """O numero digitado como sai na carta e onde mais ele ja' foi usado (aviso, nao trava). O ano e' o da data da
     carta."""
-    return numeros(conn, medicao_id, digitado, 1, data)[0]
+    return numeros(conn, medicao_id, digitado, 1, data, papel)[0]
