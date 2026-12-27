@@ -1932,6 +1932,22 @@ def _aviso_robo(tipo: str, texto: str, processo_id: int | None = None) -> dict:
     return {"tipo": tipo, "processo_id": processo_id, "texto": texto}
 
 
+def _entrega(conn, rodada) -> tuple[int, list[dict]]:
+    """(quantos processos da rodada tiveram leitura gravada depois de ela comecar, os que o robo nao apontou e que nao
+    tiveram). O robo termina a rodada mesmo quando a dashboard recusou a leitura ou ela se perdeu na rede. O processo so'
+    com numero fica fora dos perdidos: o robo nao abre pelo numero (docs/runbook.md)."""
+    if rodada is None:
+        return 0, []
+    chegaram = {r[0] for r in conn.execute("SELECT DISTINCT processo_id FROM siga_leituras WHERE criado_em>=?",
+                                           (rodada["iniciada_em"],))}
+    apontados = {n["processo_id"] for n in json.loads(rodada["nao_lidos"] or "[]")}
+    com_codigo = {r[0] for r in conn.execute("SELECT id FROM siga_processos WHERE codigo IS NOT NULL")}
+    da_rodada = json.loads(rodada["processos"])
+    return len(chegaram.intersection(da_rodada)), [
+        {"processo_id": pid, "motivo": "a leitura não chegou ao sistema"} for pid in da_rodada
+        if pid in com_codigo and pid not in chegaram and pid not in apontados]
+
+
 def situacao_robo(conn, agora: datetime.datetime | None = None, fora: dict[int, str] | None = None) -> dict:
     """Bloco `robo` da tela SIGA. `estado`: `lendo` (rodada em andamento), `na_fila` (pedido em aberto sem rodada) ou
     `parado`. Os avisos de rodada valem ate' a proxima rodada terminar sem aquele problema (a falha e os nao lidos
@@ -1989,6 +2005,7 @@ def situacao_robo(conn, agora: datetime.datetime | None = None, fora: dict[int, 
         if faltaram:
             avisos.append(_aviso_robo("nao_lidos", f"{faltaram} de {texto.contar(len(da_rodada), 'processo', 'processos')} "
                                       + ("não foi lido" if faltaram == 1 else "não foram lidos")))
+    lidos, perdidos = _entrega(conn, ultima)
     # so' a mais recente: rodadas mortas seguidas (todas passando dos 10 minutos) nao viram uma linha cada
     morta = conn.execute("SELECT iniciada_em FROM siga_rodadas WHERE terminada_em IS NULL AND iniciada_em < ? "
                          "AND id > ? ORDER BY id DESC LIMIT 1",
@@ -2003,12 +2020,12 @@ def situacao_robo(conn, agora: datetime.datetime | None = None, fora: dict[int, 
         "pedidos": [{"id": p["id"], "processo_id": p["processo_id"], "usuario": p["nome"],
                      "pedido_em": tempo.iso_utc(p["pedido_em"]), "travado": p["id"] in travados} for p in abertos],
         "avisos": avisos,
-        # a ultima rodada terminada, para quem acompanhou a leitura na tela: o que ela nao leu, inclusive o processo lido
-        # ha' pouco, que ainda nao vira aviso
+        # a ultima rodada terminada, para quem acompanhou a leitura na tela: quantos processos dela chegaram e os que
+        # ela nao leu, inclusive o lido ha' pouco, que ainda nao vira aviso, e o que o robo leu e nao chegou (`_entrega`)
         "ultima": None if ultima is None else {
-            "id": ultima["id"], "iniciada_em": tempo.iso_utc(ultima["iniciada_em"]), "falha": ultima["falha"],
+            "id": ultima["id"], "iniciada_em": tempo.iso_utc(ultima["iniciada_em"]), "falha": ultima["falha"], "lidos": lidos,
             "nao_lidos": [{"processo_id": n["processo_id"], "motivo": n["motivo"]}
-                          for n in json.loads(ultima["nao_lidos"] or "[]")]},
+                          for n in json.loads(ultima["nao_lidos"] or "[]")] + perdidos},
     }
 
 

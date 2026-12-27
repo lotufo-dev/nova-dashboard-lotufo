@@ -1304,8 +1304,33 @@ def test_falha_avisa_ate_a_proxima_rodada_terminar_sem_falha(conn, robo):
     assert _textos(conn, AGORA + _min(6)) == []
 
 
+def test_rodada_que_termina_sem_a_leitura_chegar_diz_quem_ficou_de_fora(conn, robo):
+    """O robo termina sem apontar ninguem, mas a entrega foi recusada (uma data invalida recusa a rodada inteira) ou se
+    perdeu: a tela que acompanhou nao pode dizer que a leitura foi concluida. O processo so' com numero o robo nao le."""
+    alfa, beta, _so_com_numero = robo.ids
+    r = siga.iniciar_rodada(conn, AGORA)
+    with pytest.raises(ValueError, match="Data de movimentação inválida"):
+        siga.gravar_leitura(conn, AGORA, [{"codigo": "ABC123", "numero": None, "nome": None, "situacao": None,
+                                           "movimentacoes": [{"data": "31/02/2026 08:00:00", "evento": "Despacho"}]}])
+    siga.terminar_rodada(conn, r["rodada_id"], [], AGORA + _min(2))
+    ultima = siga.situacao_robo(conn, AGORA + _min(2))["ultima"]
+    assert (ultima["lidos"], [n["processo_id"] for n in ultima["nao_lidos"]]) == (0, [alfa, beta])
+    assert {n["motivo"] for n in ultima["nao_lidos"]} == {"a leitura não chegou ao sistema"}
+    # o que o robo apontou fica com o motivo dele; o que chegou conta como lido
+    _pedir(conn, robo, None, AGORA + _min(5))
+    r = siga.iniciar_rodada(conn, AGORA + _min(5))
+    _ler(conn, alfa, AGORA + _min(6))
+    siga.terminar_rodada(conn, r["rodada_id"], [{"codigo": "DEF456", "motivo": "Não abriu"}], AGORA + _min(7))
+    ultima = siga.situacao_robo(conn, AGORA + _min(7))["ultima"]
+    assert (ultima["lidos"], ultima["nao_lidos"]) == (1, [{"processo_id": beta, "motivo": "Não abriu"}])
+    # a leitura de antes de a rodada comecar nao e' dela
+    conn.execute("UPDATE siga_leituras SET criado_em=?", (_banco(AGORA),)); conn.commit()
+    assert siga.situacao_robo(conn, AGORA + _min(7))["ultima"]["lidos"] == 0
+
+
 def test_nao_lidos_avisam_por_processo_com_o_resumo_ate_a_proxima_rodada_sem_eles(conn, robo):
     r = siga.iniciar_rodada(conn, AGORA)
+    _ler(conn, robo.ids[0], AGORA)
     siga.terminar_rodada(conn, r["rodada_id"], [
         {"codigo": "DEF456", "numero": None, "motivo": "A página do processo não abriu"},
         {"codigo": None, "numero": "ORGAO-PRO-2026/ 00012", "motivo": "Processo sem código"}], AGORA + _min(3))
@@ -1315,7 +1340,7 @@ def test_nao_lidos_avisam_por_processo_com_o_resumo_ate_a_proxima_rodada_sem_ele
         {"tipo": "nao_lidos", "processo_id": None, "texto": "2 de 3 processos não foram lidos"}]
     # a tela que acompanhou a leitura precisa saber quem ficou de fora, mesmo o lido ha' pouco, que nao vira aviso
     assert siga.situacao_robo(conn, AGORA + _min(3))["ultima"] == {
-        "id": r["rodada_id"], "iniciada_em": tempo.iso_utc(_banco(AGORA)), "falha": None, "nao_lidos": [
+        "id": r["rodada_id"], "iniciada_em": tempo.iso_utc(_banco(AGORA)), "falha": None, "lidos": 1, "nao_lidos": [
             {"processo_id": robo.ids[1], "motivo": "A página do processo não abriu"},
             {"processo_id": robo.ids[2], "motivo": "Processo sem código"}]}
     _pedir(conn, robo, robo.ids[1], AGORA + _min(5))

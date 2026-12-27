@@ -1205,7 +1205,9 @@ ainda em aberto não cria outro pedido, mas dispara de novo.
    só para o processo vivo há mais de 2 horas úteis sem leitura que deu certo, pela mesma regra de horário do "O
    monitor do SIGA não lê desde …", ou que nunca foi lido), e
    rodada iniciada há mais de 12 minutos sem fim (só a mais recente; o Windows encerra o robô aos 10). Cada aviso de rodada vale até
-   a próxima rodada terminar sem aquele problema; o do disparo, até o próximo disparo aceito.
+   a próxima rodada terminar sem aquele problema; o do disparo, até o próximo disparo aceito. A lista só diz "concluída"
+   quando a leitura foi gravada: o "terminei" sem a leitura (recusada com 422, por uma data inválida, ou perdida na
+   rede) aparece como "não foi concluída". O robô manda a leitura antes do "terminei".
 
 ## Radar de licitações (issue #908)
 

@@ -441,6 +441,7 @@ describe("SigaPagina: Solicitar leitura", () => {
 
   it.each([
     ["um processo ficou sem ler", { id: 3, iniciada_em: "2026-12-03T15:25:00Z", falha: null, nao_lidos: [{ processo_id: 2, motivo: "a página não abriu" }] }, "Leitura das 11:25: 1 processo não lido"],
+    ["a leitura não chegou ao sistema", { id: 3, iniciada_em: "2026-12-03T15:25:00Z", falha: null, lidos: 0, nao_lidos: [{ processo_id: 1, motivo: "a leitura não chegou ao sistema" }] }, "A leitura das 11:25 não foi concluída"],
     ["o robô caiu", { id: 3, iniciada_em: "2026-12-03T15:25:00Z", falha: "o navegador fechou", nao_lidos: [] }, "A leitura das 11:25 não foi concluída"],
     ["a rodada sumiu: a última terminada é outra", { id: 2, iniciada_em: "2026-12-03T14:25:00Z", falha: null, nao_lidos: [] }, "A leitura das 11:25 não foi concluída"],
   ])("a leitura acompanhada que falhou não vira 'concluída' (%s)", async (_caso, ultima, texto) => {

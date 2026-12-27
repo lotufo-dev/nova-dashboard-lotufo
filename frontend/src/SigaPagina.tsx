@@ -532,7 +532,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
     return () => window.clearInterval(relogio);
   }, [carregar, comRobo]);
   // fim da leitura acompanhada na tela: o resultado fica alguns segundos no lugar da hora. "Concluída" so' com a rodada
-  // acompanhada terminada, sem falha e sem processo de fora
+  // acompanhada terminada, sem falha, com leitura gravada e sem processo de fora
   useEffect(() => {
     if (!dados) return;
     const { rodada, ultima } = dados.robo;
@@ -544,7 +544,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
       acompanhada.current = null;
       const terminou = !!ultima && ultima.id > antes, inicio = hora ?? (terminou ? ultima.iniciada_em : null);
       const n = terminou ? ultima.nao_lidos.length : 0;
-      setFim(!terminou || ultima.falha !== null ? `A leitura ${inicio ? `das ${fmtHora(inicio)}` : "solicitada"} não foi concluída`
+      setFim(!terminou || ultima.falha !== null || ultima.lidos === 0 ? `A leitura ${inicio ? `das ${fmtHora(inicio)}` : "solicitada"} não foi concluída`
         : n ? `Leitura das ${fmtHora(ultima.iniciada_em)}: ${n === 1 ? "1 processo não lido" : `${n} processos não lidos`}` : "");
     }
   }, [dados]);

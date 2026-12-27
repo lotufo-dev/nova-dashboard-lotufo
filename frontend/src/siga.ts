@@ -65,8 +65,9 @@ export type Robo = {
   // travado: o Windows recusou o disparo dele ou o robo nao comecou; o clique de novo dispara outra vez
   pedidos: { id: number; processo_id: number | null; usuario: string; pedido_em: string; travado: boolean }[];
   avisos: AvisoRobo[];
-  // a ultima rodada terminada: a falha dela e os processos que ela nao leu (tambem os lidos ha' pouco, que nao avisam)
-  ultima?: { id: number; iniciada_em: string; falha: string | null; nao_lidos: { processo_id: number | null; motivo: string }[] } | null;
+  // a ultima rodada terminada: a falha dela, quantos processos chegaram e os que ela nao leu (tambem os lidos ha' pouco,
+  // que nao avisam)
+  ultima?: { id: number; iniciada_em: string; falha: string | null; lidos?: number; nao_lidos: { processo_id: number | null; motivo: string }[] } | null;
 };
 
 // #805: a faixa de numeros (so' os vivos; parados = os criticos) e os limites do tempo parado, do servidor
