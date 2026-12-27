@@ -285,11 +285,13 @@ def repetidos_que_somam(linhas: list[dict], sai: list[set]) -> list[list[str]]:
     return out
 
 
-def repetidos_com_outra_natureza(linhas: list[dict], sai: list[set]) -> list[list[str]]:
-    """As chaves dos lancamentos com o mesmo numero, a mesma data e prazo, um de reajuste e outro nao, que contam como dois
-    termos (`agrupar`): o acrescimo e o reajuste do mesmo termo, ou a natureza digitada errado e lancada de novo."""
+def repetidos_com_outra_natureza(linhas: list[dict], sai: list[set]) -> list[tuple[list[str], bool]]:
+    """(chaves, se os dois termos trazem valor) dos lancamentos com o mesmo numero, a mesma data e prazo, um de reajuste e
+    outro nao, que contam como dois termos (`agrupar`): o acrescimo e o reajuste do mesmo termo, ou a natureza digitada
+    errado e lancada de novo."""
     termos = agrupar(sem_o_corrigido(linhas, sai))
-    return [[x["chave_cadastro"], y["chave_cadastro"]] for i, um in enumerate(termos) for outro in termos[i + 1:]
+    return [([x["chave_cadastro"], y["chave_cadastro"]], any(a[VALOR] for a in um) and any(a[VALOR] for a in outro))
+            for i, um in enumerate(termos) for outro in termos[i + 1:]
             for x, y in [next(((x, y) for x in um for y in outro if _repete(x, y)), (None, None))] if x is not None]
 
 
