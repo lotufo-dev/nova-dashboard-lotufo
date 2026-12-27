@@ -64,7 +64,7 @@ type Pendencia = { codigo: string; mensagem: string };
 // A janela de confirmacao separa as pendencias pelo codigo do servidor (protocolo.pendencias): a vencida em alerta, os
 // avisos da carta assinada (o que a conferencia apontou, a que ainda roda e a que nao terminou: nada disso trava), o que
 // so' pede atencao e, no resto, o que falta.
-const ATENCAO = ["carta_ac", "oficio_repetido", "limite", "tamanho", "ja_protocolada", "frc_sem_carimbo", "nota_reimpressa"];
+const ATENCAO = ["carta_ac", "oficio_repetido", "limite", "tamanho", "ja_protocolada", "frc_sem_carimbo", "nota_reimpressa", "fiscal_sem_email"];
 const DA_CARTA = ["conferencia", "carta_conferindo", "carta_sem_conferencia"];
 const RELER_MS = 3000;
 // releituras seguidas que falham antes de parar (~6 min, o prazo da conferencia no servidor)

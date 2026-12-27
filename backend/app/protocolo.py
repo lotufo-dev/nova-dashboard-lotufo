@@ -2010,7 +2010,15 @@ def _pendencias_envio(conn, ps: list[dict], hoje: datetime.date) -> list[dict]:
     # S1: a irma que esta' noutro protocolo DESTE MESMO e-mail ja' vai junto -- nao e' pendencia.
     juntas = {m["id"] for x in ps for m in _medicoes(conn, x["id"])}
     return [{"protocolo_id": x["id"], **q} for x in ps for q in pendencias(conn, x, hoje)
-            if not (q["codigo"] == "irma_fora" and q["medicao_id"] in juntas)]
+            if not (q["codigo"] == "irma_fora" and q["medicao_id"] in juntas)] + [
+        {"protocolo_id": None, **q} for q in destinatarios.fiscal_sem_email(conn, *_do_cadastro(conn, ps[0], hoje))]
+
+
+def _do_cadastro(conn, p: dict, hoje: datetime.date) -> tuple:
+    """O que `destinatarios.com_o_ultimo` le para o e-mail deste protocolo: a sugestao do cadastro e os envios da etapa."""
+    _, regras, e, c = _contexto(conn, p)
+    return (_destinatarios(conn, regras, e, c, hoje), destinatarios.do_protocolo(conn, p["contrato_id"], p["etapa"]),
+            p["contrato_id"], hoje)
 
 
 def _conferir_confirmacao(pend: list[dict], confirmadas: list[str] | None, acao: str = "o envio") -> None:
@@ -2062,9 +2070,7 @@ def previa_envio(conn, protocolo_ids: list[int], remetente: str | None = None,
     k_assunto, k_corpo = ("nota_email_assunto", "nota_email_corpo") if e.chave == "nota" else \
         ("email_assunto", "email_corpo")
     # #993 (P37): com envio anterior do contrato nesta etapa, o Para e o Cc dele (mais o que o cadastro tem de novo)
-    para, copia = destinatarios.com_o_ultimo(conn, _destinatarios(conn, regras, e, c, hoje),
-                                             destinatarios.do_protocolo(conn, ps[0]["contrato_id"], ps[0]["etapa"]),
-                                             ps[0]["contrato_id"], hoje)
+    para, copia = destinatarios.com_o_ultimo(conn, *_do_cadastro(conn, ps[0], hoje))
     para, copia = destinatarios.sem_os_devolvidos(conn, ps[0]["contrato_id"], para, copia)
     if remetente:       # o e-mail de login e a conta do Outlook (podem ser diferentes: o dono)
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)

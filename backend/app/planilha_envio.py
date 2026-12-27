@@ -802,14 +802,14 @@ def previa_complemento(conn, medicao_id: int, remetente: str | None = None, hoje
     t = carta.config(conn).get("planilha") or {}
     textos = {k: t.get(f"complemento_{k}_{familia}") or t.get(f"complemento_{k}") or padrao
               for k, padrao in (("assunto", ASSUNTO_COMPLEMENTO), ("corpo", CORPO_COMPLEMENTO))}
-    para, copia = destinatarios.com_o_ultimo(conn, pleitos._destinatarios(conn, regras, c, hoje),
-                                             destinatarios.da_planilha(conn, c["id"]), c["id"], hoje)
+    do_cadastro = pleitos._destinatarios(conn, regras, c, hoje), destinatarios.da_planilha(conn, c["id"]), c["id"], hoje
+    para, copia = destinatarios.com_o_ultimo(conn, *do_cadastro)
     para, copia = destinatarios.sem_os_devolvidos(conn, c["id"], para, copia)
     if remetente:
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
     total = sum(len(b) for _, b, _ in anexos)
-    pend = []
+    pend = destinatarios.fiscal_sem_email(conn, *do_cadastro)
     if total > correio.MAX_TOTAL:
         pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // (1024 * 1024)} MB, acima do limite "
                                                       f"do e-mail ({correio.MAX_TOTAL // (1024 * 1024)} MB)"})
@@ -953,15 +953,15 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
     campos = _campos(c, medicoes.no_orgao(conn, m), v, oficio, _lista_anexos(regras, m, anexos, presentes),
                      _revisao(conn, m, v["versao"]))
     # protocolo do orgao, fiscal e as copias; #993 (P37): com envio anterior do contrato, o Para e o Cc dele
-    para, copia = destinatarios.com_o_ultimo(conn, pleitos._destinatarios(conn, regras, c, hoje),
-                                             destinatarios.da_planilha(conn, c["id"]), c["id"], hoje)
+    do_cadastro = pleitos._destinatarios(conn, regras, c, hoje), destinatarios.da_planilha(conn, c["id"]), c["id"], hoje
+    para, copia = destinatarios.com_o_ultimo(conn, *do_cadastro)
     # O cadastro pode continuar sugerindo o endereco recusado na proxima medicao.
     para, copia = destinatarios.sem_os_devolvidos(conn, c["id"], para, copia)
     if remetente:       # o e-mail de login e a conta do Outlook (podem ser diferentes), como no protocolo
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
     total = sum(len(b) for _, b, _ in anexos)
-    pend = _pendencias(conn, m, (c, familia, regras), v, cartas)["lista"]
+    pend = _pendencias(conn, m, (c, familia, regras), v, cartas)["lista"] + destinatarios.fiscal_sem_email(conn, *do_cadastro)
     if total > correio.MAX_TOTAL:
         pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // (1024 * 1024)} MB, acima do limite "
                                                       f"do e-mail ({correio.MAX_TOTAL // (1024 * 1024)} MB)"})

@@ -8,6 +8,8 @@ O cadastro que mudou depois do ultimo envio nao se perde (decisao registrada em 
   foi enviado, nao pela data `desde`, que costuma ser a da portaria, anterior ao cadastro. Tambem e' troca o vigente que
   ja' foi num envio, se no ultimo o cadastro dizia outro (o titular que volta, o erro corrigido). Fora disso, o fiscal que
   ja' foi num envio segue o ultimo envio (a pessoa que o tirou continua sem ele);
+- o fiscal que mudou desde o ultimo envio e ainda esta' sem e-mail no cadastro (`fiscal_sem_email`): os e-mails dos fiscais
+  de antes saem do mesmo jeito, e a previa diz quem saiu. Quem a pessoa puser de volta fica nos envios seguintes;
 - o fiscal que saiu do arquivo do contrato (posto na obra errada, e-mail trocado por engano) sai do Para e do Cc mesmo
   que o ultimo envio o tenha levado, e o vigente volta ao lugar, tambem o que ja' foi num envio;
 - o outro endereco do cadastro (protocolo do orgao, copias, extras do contrato) que nunca esteve num envio desta etapa
@@ -132,6 +134,31 @@ def _lista(texto: str | None) -> list[str]:
     return [str(x) for x in json.loads(texto or "[]")]
 
 
+def _dos_fiscais_de_antes(conn, sugestao: tuple[list[str], list[str]], envios: list[dict], contrato_id: int,
+                          hoje: datetime.date) -> tuple[str, list[str]] | None:
+    """(o fiscal de agora, os e-mails dos fiscais de antes que o ultimo envio levou), quando o fiscal mudou desde esse envio e
+    esta' sem e-mail no cadastro. O endereco que o cadastro sugere por outro motivo nao conta."""
+    f = carta.fiscal_vigente(conn, contrato_id, hoje.isoformat())
+    if not envios or not f or (f["email"] or "").strip() or not _trocou(conn, contrato_id, envios[0]["id"], None):
+        return None
+    antigos = _fiscais(conn, contrato_id) - {x.lower() for x in sugestao[0] + sugestao[1]}
+    levou = [x for x in _lista(envios[0]["para"]) + _lista(envios[0]["copia"]) if x.lower() in antigos]
+    return (f["nome"] or "O fiscal", levou) if levou else None
+
+
+def fiscal_sem_email(conn, sugestao: tuple[list[str], list[str]], envios: list[dict], contrato_id: int,
+                     hoje: datetime.date) -> list[dict]:
+    """A pendencia da previa quando `com_o_ultimo` tirou os fiscais de antes sem ter o e-mail do novo para por no lugar."""
+    r = _dos_fiscais_de_antes(conn, sugestao, envios, contrato_id, hoje)
+    if r is None:
+        return []
+    nome, levou = r
+    quem = (f"{levou[0]}, do fiscal de antes, saiu" if len(levou) == 1 else
+            f"{', '.join(levou)}, dos fiscais de antes, saíram")
+    return [{"codigo": "fiscal_sem_email", "mensagem": f"{nome}, fiscal da obra agora, está sem e-mail no cadastro, e {quem} do "
+                                                       "Para e do Cc: confira quem recebe"}]
+
+
 def com_o_ultimo(conn, sugestao: tuple[list[str], list[str]], envios: list[dict], contrato_id: int,
                  hoje: datetime.date) -> tuple[list[str], list[str]]:
     """O Para e o Cc do ultimo dos `envios` (do mais novo ao mais antigo), com o que o cadastro tem de novo (ver o
@@ -143,7 +170,9 @@ def com_o_ultimo(conn, sugestao: tuple[list[str], list[str]], envios: list[dict]
     agora = _email_do_fiscal(conn, contrato_id, hoje)
     levou = len(para) + len(copia)
     para, copia = sem_quem_saiu(conn, contrato_id, para, copia, menos=sugestao[0] + sugestao[1])
-    saiu = len(para) + len(copia) < levou       # o ultimo envio levou quem saiu do cadastro
+    if sem_email := _dos_fiscais_de_antes(conn, sugestao, envios, contrato_id, hoje):
+        para, copia = ([x for x in lista if x not in sem_email[1]] for lista in (para, copia))
+    saiu = len(para) + len(copia) < levou       # o ultimo envio levou quem saiu do cadastro, ou deu lugar a outro fiscal
     if saiu or _trocou(conn, contrato_id, envios[0]["id"], agora):       # o vigente volta, tambem o que ja' foi num envio
         vistos -= {agora}
     if saiu and not para:

@@ -10,7 +10,7 @@ import pytest
 import yaml
 from fpdf import FPDF
 
-from app import (arquivos, auth, cadastro_aplicar, carta, certidoes, correio, db, destinatarios, documentos, envio_reserva, graph,
+from app import (arquivos, auditoria, auth, cadastro_aplicar, carta, certidoes, correio, db, destinatarios, documentos, envio_reserva, graph,
                  leitura_pdf, protocolo, tempo)
 from app import assinatura as assinatura_pdf
 
@@ -1824,3 +1824,20 @@ def test_pacote_e_anexos_sem_a_nota_antiga_ou_pdf_nao_identificado(cenario, situ
         protocolo.receber_assinado(c, ids["uid"], pid, assinado_antigo)
     protocolo.receber_assinado(c, ids["uid"], pid, _assinar(protocolo._bytes(novo["montado_arquivo"])))
     assert c.execute("SELECT count(*) FROM medicao_documentos WHERE medicao_id=?", (mid,)).fetchone()[0] == 3
+
+
+def test_fiscal_novo_sem_email_tira_o_de_antes_do_email_da_nota(cenario):
+    """A carta vai aos cuidados do fiscal novo, e o e-mail nao vai ao de antes sem a pessoa ver (ADR 0002, 16/12/2026)."""
+    c, ids = cenario
+    p1 = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    _enviar_editado(c, ids, p1, ["protocolo@orgao-b.exemplo.com.br"], ["fiscal@exemplo.gov.br", "leo@l.com"])
+    c.execute("INSERT INTO contrato_fiscais (contrato_id, nome, desde) VALUES (?, 'Carlos Exemplo', '2026-09-01')", (ids["mtpar"],))
+    auditoria.registrar(c, None, "cadastro.fiscal", "contrato", ids["mtpar"], None,
+                        {"nome": "Carlos Exemplo", "email": None, "desde": "2026-09-01"})
+    c.commit()
+    p2 = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"]], "302")
+    pv = protocolo.previa_envio(c, [p2], remetente="maria@l.com", hoje=D(2026, 9, 21))
+    assert (pv["para"], pv["copia"]) == (["protocolo@orgao-b.exemplo.com.br"], ["leo@l.com"])
+    assert [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == "fiscal_sem_email"] == [
+        "Carlos Exemplo, fiscal da obra agora, está sem e-mail no cadastro, e fiscal@exemplo.gov.br, do fiscal de antes, saiu do "
+        "Para e do Cc: confira quem recebe"]

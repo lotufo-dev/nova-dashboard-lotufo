@@ -53,7 +53,8 @@ paths:
   registrado; o histórico fica. A prévia ao órgão parte do Para e do Cc do último envio do mesmo contrato e da
   mesma etapa (`destinatarios.py`, #993): o fiscal vigente que nunca foi num envio da etapa, ou que não era o vigente no
   último, toma o lugar do antigo, e o endereço do cadastro que nunca foi num envio da etapa se junta (`docs/adr/0002`,
-  emenda de 16/12/2026). O endereço que devolveu a planilha/carta não volta em nenhum e-mail da obra: no lugar dele entra o
+  emenda de 16/12/2026). Com o fiscal novo ainda sem e-mail no cadastro, o antigo sai do mesmo jeito, e a prévia diz quem
+  saiu (`destinatarios.fiscal_sem_email`). O endereço que devolveu a planilha/carta não volta em nenhum e-mail da obra: no lugar dele entra o
   do reenvio (`destinatarios.sem_os_devolvidos`).
 - **O que vai ao órgão.** O corpo é montado pela lista real de anexos. As certidões são as escolhidas no envio
   (`certidoes_selecao`). A certidão vencida vai com alerta, sem exigir motivo por esse vencimento. A janela de confirmação
