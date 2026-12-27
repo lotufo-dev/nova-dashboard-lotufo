@@ -74,7 +74,9 @@ def test_o_que_nao_abre_e_recusado_com_o_nome_e_nao_entra(api, nome):  # noqa: F
     ("fotos.pdf", BOM, PDF, "fotos.pdf"),
     ("so-leitura.pdf", _com_senha("", "do dono"), PDF, "so-leitura.pdf"),       # abre sem senha; so' nao se edita
     ("memoria.xlsx", _planilha_xlsx(), XLSX, "memoria.xlsx"),
-    ("C:\\Users\\alguem\\Registro fotográfico", BOM, PDF, "Registro fotográfico.pdf")])
+    ("C:\\Users\\alguem\\Registro fotográfico", BOM, PDF, "Registro fotográfico.pdf")],
+    # sem `ids`, o nome do teste levaria os bytes do arquivo, que mudam a cada processo (pytest-xdist recusa)
+    ids=["fotos", "so-leitura", "planilha", "caminho-do-windows"])
 def test_o_que_abre_entra_com_o_nome_certo(api, nome, dados, mime, gravado):  # noqa: F811
     cl, cid, _ = api
     mid = _medicao(cid)
