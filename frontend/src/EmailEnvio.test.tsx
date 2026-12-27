@@ -90,6 +90,17 @@ describe("EmailEnvio", () => {
     expect(screen.queryByText(/O e-mail sugerido mudou/)).toBeNull();
   });
 
+  it("o segundo link entra na lista dos links, logo abaixo do primeiro", () => {
+    const comLinks = (...nomes: string[]) => CORPO.replace("\n\nAtenc", `\n\nArquivos por link (OneDrive):\n${nomes.map(n => `${n}: https://exemplo.sharepoint.com/${n}`).join("\n")}\n\nAtenc`);
+    const { sugerir } = abrir({ ...SUGERIDO, corpo: comLinks("a") });
+    editor().children[2].insertAdjacentHTML("afterend", "<div>Recado.</div>");
+    fireEvent.input(editor());
+    sugerir({ corpo: comLinks("a", "b") });
+    expect(linhas().slice(3)).toEqual(["Recado.", "", "Arquivos por link (OneDrive):", "a: https://exemplo.sharepoint.com/a", "b: https://exemplo.sharepoint.com/b", "", "Atenciosamente,"]);
+    sugerir({ corpo: comLinks("b") });
+    expect(linhas().slice(3)).toEqual(["Recado.", "", "Arquivos por link (OneDrive):", "b: https://exemplo.sharepoint.com/b", "", "Atenciosamente,"]);
+  });
+
   it("a frase que a pessoa reescreveu fica, com o pedido para conferir; sem nada escrito, o e-mail é o sugerido de agora", () => {
     const { aoEnviar, sugerir } = abrir();
     sugerir({ corpo: CORPO.replace("Prezados", "Boa tarde") });

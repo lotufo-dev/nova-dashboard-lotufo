@@ -18,9 +18,10 @@ export function comSugestao(antes: Mensagem, dela: Mensagem, agora: Mensagem): M
     cco: enderecos(antes.cco, dela.cco, agora.cco), assunto: dela.assunto === antes.assunto ? agora.assunto : dela.assunto };
 }
 
-type Troca = { saem: string[]; entram: string[]; antes?: string; depois?: string };
+type Troca = { saem: string[]; entram: string[]; antes?: string; depois?: string; colada: boolean };
 
-/** As linhas que mudaram de um texto para o outro, cada grupo com a linha escrita que vem antes e a que vem depois dele. */
+/** As linhas que mudaram de um texto para o outro, cada grupo com a linha escrita que vem antes e a que vem depois dele. `colada`: a de
+ *  antes vem logo acima, sem linha em branco (o segundo link, na lista dos links). */
 function trocas(antes: string, agora: string): Troca[] {
   const a = antes.split("\n"), b = agora.split("\n");
   const comum = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
@@ -36,7 +37,8 @@ function trocas(antes: string, agora: string): Troca[] {
     while ((i < a.length || j < b.length) && !iguais()) {
       if (j >= b.length || (i < a.length && comum[i + 1][j] >= comum[i][j + 1])) i += 1; else j += 1;
     }
-    lista.push({ saem: a.slice(de, i), entram: b.slice(para, j), antes: a.slice(0, de).filter(x => x.trim()).at(-1), depois: a.slice(i).find(x => x.trim()) });
+    lista.push({ saem: a.slice(de, i), entram: b.slice(para, j), antes: a.slice(0, de).filter(x => x.trim()).at(-1), depois: a.slice(i).find(x => x.trim()),
+      colada: de > 0 && !!a[de - 1].trim() });
   }
   return lista;
 }
@@ -47,7 +49,7 @@ const linhaDe = (no: Node | string) => (typeof no === "string" ? no : no.textCon
  *  delas a pessoa reescreveu: fica a dela, e a tela pede para conferir. */
 export function trocarLinhas(editor: HTMLElement, antes: string, agora: string): boolean {
   let coube = true;
-  for (const { saem, entram, antes: acima, depois } of trocas(antes, agora)) {
+  for (const { saem, entram, antes: acima, depois, colada } of trocas(antes, agora)) {
     const nos = [...editor.childNodes], escritas = saem.filter(x => x.trim());
     const novas = document.createElement("div");
     if (entram.length) novas.innerHTML = textoParaHtml(entram.join("\n"));
@@ -60,7 +62,7 @@ export function trocarLinhas(editor: HTMLElement, antes: string, agora: string):
       continue;
     }
     const abaixo = depois === undefined ? -1 : achar([depois]), logoAcima = acima === undefined ? -1 : achar([acima]);
-    if (abaixo >= 0) nos[abaixo].before(...novas.childNodes);
+    if (abaixo >= 0 && !(colada && logoAcima >= 0)) nos[abaixo].before(...novas.childNodes);
     else if (logoAcima >= 0) nos[logoAcima].after(...novas.childNodes);
     else editor.append(...novas.childNodes);
   }
