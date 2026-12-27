@@ -475,18 +475,35 @@ def _so_da_planilha(conn, medicao_id: int, numero: str, ocupantes: list) -> bool
                                    and (not o["codigo"] or o["codigo"] not in colados) for o in ocupantes)
 
 
+def _soltar(conn, usuario_id: int | None, processo_id: int, medicoes_dele, trocado_por: str) -> None:
+    """O processo que outro substituiu perde o vinculo e continua gravado, com as leituras. Cada medicao que ele tinha
+    fica no registro de `desfazer_vinculo`, com o processo que entrou no lugar (`trocado_por`): ela nao volta como
+    proposta dele (`propostas_de_medicao`)."""
+    conn.execute("UPDATE siga_processos SET contrato_id=NULL, protocolo_id=NULL, medicao_id=NULL, categoria='outros' "
+                 "WHERE id=?", (processo_id,))
+    for medicao_id in sorted(medicoes_dele):
+        auditoria.registrar(conn, usuario_id, "siga.vinculo_desfeito", "siga_processo", processo_id,
+                            {"medicao_id": medicao_id}, {"medicao_id": None, "trocado_por": trocado_por})
+
+
 def _vincular(conn, processo_id: int) -> None:
     p = conn.execute("SELECT numero, contrato_id, protocolo_id, medicao_id FROM siga_processos WHERE id=?",
                      (processo_id,)).fetchone()
     if not p["numero"] or p["protocolo_id"] is not None or p["medicao_id"] is not None:
         return
     # #841: o vinculo que alguem desfez pela tela nao volta sozinho pelo numero igual
-    if conn.execute("SELECT 1 FROM audit_log WHERE acao='siga.vinculo_desfeito' AND entidade='siga_processo' "
-                    "AND entidade_id=? LIMIT 1", (str(processo_id),)).fetchone():
+    desfeitos = conn.execute(
+        "SELECT usuario_id, json_extract(antes, '$.medicao_id') medicao_id, json_extract(depois, '$.trocado_por') trocado_por "
+        "FROM audit_log WHERE acao='siga.vinculo_desfeito' AND entidade='siga_processo' AND entidade_id=?",
+        (str(processo_id),)).fetchall()
+    if any(d["trocado_por"] is None for d in desfeitos):
         return
     achado = _vinculo(conn, p["numero"])
     if achado:
         contrato_id, protocolo_id, medicao_id = achado
+        # trocado pelo link que alguem colou: so' nao volta a' medicao de que saiu; o de outra medicao ainda se liga
+        if any(d["usuario_id"] is not None and d["medicao_id"] == medicao_id for d in desfeitos):
+            return
         # issue #328: o processo que um link novo substituiu nao volta ao protocolo (ou a' medicao) pelo numero igual
         ocupantes = conn.execute("SELECT id, codigo, numero FROM siga_processos WHERE id<>? AND (protocolo_id=? OR "
                                  "(? IS NULL AND medicao_id=? AND protocolo_id IS NULL))",
@@ -499,8 +516,7 @@ def _vincular(conn, processo_id: int) -> None:
                     not _so_da_planilha(conn, medicao_id, p["numero"], ocupantes):
                 return
             for o in ocupantes:
-                conn.execute("UPDATE siga_processos SET contrato_id=NULL, protocolo_id=NULL, medicao_id=NULL, categoria='outros' "
-                             "WHERE id=?", (o["id"],))
+                _soltar(conn, None, o["id"], [medicao_id], p["numero"])
             antes = {"processos_siga_da_planilha": [o["numero"] for o in ocupantes], "medicao_id": medicao_id}
         conn.execute("UPDATE siga_processos SET contrato_id=?, protocolo_id=?, medicao_id=?, categoria='medicoes' "
                      "WHERE id=? AND protocolo_id IS NULL AND medicao_id IS NULL", (*achado, processo_id))
@@ -661,8 +677,8 @@ def _ligar(conn, usuario_id, codigo: str, numero: str | None, nome: str, contrat
             raise ValueError(ligado_a_outro)
         if proprio is not None:
             antes = {"codigo": proprio["codigo"]}
-            conn.execute("UPDATE siga_processos SET contrato_id=NULL, protocolo_id=NULL, medicao_id=NULL, categoria='outros' "
-                         "WHERE id=?", (proprio["id"],))
+            _soltar(conn, usuario_id, proprio["id"],
+                    medicoes_alvo if proprio["medicao_id"] is None else [proprio["medicao_id"]], codigo)
         alvo = _gravar_processo(conn, codigo, numero, nome)
         conn.execute("UPDATE siga_processos SET contrato_id=?, protocolo_id=?, medicao_id=?, categoria='medicoes' WHERE id=?",
                      (contrato_id, protocolo_id, medicao_id, alvo))
@@ -916,6 +932,11 @@ def classificar(conn, usuario_id, processo_id: int, categoria: str | None, contr
             por, em = (usuario_id, _carimbo(tempo.agora_utc())) if medicao_id is not None else (None, None)
             conn.execute("UPDATE siga_processos SET medicao_vinculada_por=?, medicao_vinculada_em=? WHERE id=?",
                          (por, em, processo_id))
+            # a medicao que a correcao tirou nao volta sozinha pelo numero igual, como em `desfazer_vinculo`
+            if p["medicao_id"] is not None:
+                auditoria.registrar(conn, usuario_id, "siga.vinculo_desfeito", "siga_processo", processo_id,
+                                    {"medicao_id": p["medicao_id"], "medicao_vinculada_por": p["medicao_vinculada_por"],
+                                     "medicao_vinculada_em": p["medicao_vinculada_em"]}, {"medicao_id": None})
         auditoria.registrar(conn, usuario_id, "siga.classificacao", "siga_processo", processo_id, antes, depois)
 
 
@@ -1116,8 +1137,8 @@ def _medicao_do_nome(nome: str | None) -> tuple[int, str] | None:
 
 
 def _vinculos_desfeitos(conn) -> set[tuple[int, int]]:
-    """Os pares (processo, medicao) cujo vinculo alguem desfez pela tela (#881), pelo registro que `desfazer_vinculo`
-    deixa na auditoria. Ligar de novo a' mao e desfazer outra vez deixa o mesmo par: continua de fora."""
+    """Os pares (processo, medicao) cujo vinculo alguem desfez pela tela (#881) ou que outro processo substituiu
+    (`_soltar`), pelo registro que fica na auditoria. Ligar de novo a' mao e desfazer outra vez deixa o mesmo par: continua de fora."""
     return {(int(r[0]), int(r[1])) for r in conn.execute(
         "SELECT entidade_id, json_extract(antes, '$.medicao_id') FROM audit_log "
         "WHERE acao='siga.vinculo_desfeito' AND entidade='siga_processo'")
