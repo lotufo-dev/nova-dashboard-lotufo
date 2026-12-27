@@ -68,6 +68,15 @@ describe("Botao: resposta ao clique (#1006)", () => {
     expect(botao.style.minWidth).toBe("");
   });
 
+  it("o clique que sobra do clique duplo também não age no link que subiu para o lugar do botão", () => {
+    const abrir = vi.fn();
+    render(<BotaoLink onClick={abrir}>Registrar envio externo</BotaoLink>);
+    fireEvent.click(screen.getByRole("button"), { detail: 2 });
+    expect(abrir).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button"), { detail: 1 });
+    expect(abrir).toHaveBeenCalledTimes(1);
+  });
+
   it("o clique que sobra do clique duplo não age, nem no botão que tomou o lugar do primeiro; no formulário, não envia", () => {
     const abrir = vi.fn(), descartar = vi.fn(), enviar = vi.fn((ev: { preventDefault: () => void }) => ev.preventDefault());
     const { rerender } = render(<Botao onClick={abrir}>Prévia do e-mail</Botao>);

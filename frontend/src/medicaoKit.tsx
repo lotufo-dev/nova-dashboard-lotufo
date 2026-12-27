@@ -44,6 +44,7 @@ export function Botao({ tom = "contorno", pequeno, igual, icone, ocupado, gerund
 }
 
 /** O link do kit em forma de botao (ato que nao sai da pagina): "Registrar revisão", "Preparar PDF para assinatura".
+ *  O segundo clique de um duplo nao age, como no `Botao`: cairia no link que subiu para o lugar do botao clicado.
  *  `ocupado` e `gerundio` como no `Botao`, com a largura do clique; o gerundio que nao cabe nela fica para o leitor de tela, e so' o
  *  girador aparece. */
 export function BotaoLink({ icone, ocupado, gerundio, className, children, onClick, ...resto }: {
@@ -61,7 +62,7 @@ export function BotaoLink({ icone, ocupado, gerundio, className, children, onCli
       style={ocupado ? { ...resto.style, minWidth: largura } : resto.style}
       aria-busy={ocupado || undefined} aria-disabled={parado || undefined}
       onClick={ev => {
-        if (parado) { ev.preventDefault(); return; }
+        if (parado || ev.detail > 1) { ev.preventDefault(); return; }
         setLargura(getComputedStyle(ev.currentTarget).width);
         onClick?.(ev);
       }}>
