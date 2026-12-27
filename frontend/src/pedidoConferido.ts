@@ -38,6 +38,9 @@ export const JA_ENTROU = "A primeira tentativa entrou, com os dados de antes. O 
 /** O tom do motivo na tela: o que entrou nao e' falha. */
 export const tomDaRecusa = (motivo: unknown) => (motivo === JA_ENTROU ? "alerta" as const : "ruim" as const);
 export const NAO_ENTROU = "A conexão caiu antes de o pedido chegar ao servidor: nada foi feito. Tente novamente.";
+/** O pedido chegou inteiro, e o servidor pode ainda estar lendo o arquivo: repetir gravaria duas vezes. */
+export const AINDA_NAO = "O arquivo foi enviado, e o servidor ainda não mostra este registro. Confira antes de repetir.";
+const chegou = (recusa: unknown) => semResposta(recusa) && !mensagemDeErro(recusa).includes(SEM_CONEXAO);
 
 /** De quanto em quanto tempo se pergunta: de segundo em segundo no comeco, cada vez mais espacado depois. */
 export const MS_PERGUNTA = 1000;
@@ -101,7 +104,7 @@ export function usePedidoConferido(): <T>(pedido: () => Promise<T>, entrou?: Ent
         const quem = await aQueEntrou(d);
         if (quem !== d) nao += 1;
         basta ||= nao === NEGATIVAS_NO_FIM;
-        if (nao === NEGATIVAS) { primeira = quem; motivo = quem ? JA_ENTROU : NAO_ENTROU; }
+        if (nao === NEGATIVAS) { primeira = quem; motivo = quem ? JA_ENTROU : chegou(d.recusa) ? AINDA_NAO : NAO_ENTROU; }
       } catch (e) {
         const recusa = e as ApiErro;
         if (!passageiro(recusa)) motivo = mensagemDeErro(e);
@@ -109,7 +112,7 @@ export function usePedidoConferido(): <T>(pedido: () => Promise<T>, entrou?: Ent
       }
       if (!viva) return;                          // o clique seguinte ja' cuida dela
       if (primeira) jaEntrou?.(primeira.achado);
-      if (motivo && !(recado && avisarQuemSaiu(new RecusaDaTela(motivo), comChave(recado(), id + ato)))) dizer?.(motivo);
+      if (motivo && !(recado && avisarQuemSaiu(motivo === AINDA_NAO ? new ApiErro(0, motivo) : new RecusaDaTela(motivo), comChave(recado(), id + ato)))) dizer?.(motivo);
       if (d.achado) break;
       if (primeira || basta) d.parar();
       if (primeira) return vigiar({ ...primeira, mexeu: true }, true);

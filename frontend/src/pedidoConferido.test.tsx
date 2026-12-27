@@ -2,8 +2,9 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
+import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
 import { ProvedorMensagens } from "./mensagemFlutuante";
-import { JA_ENTROU, mesmoArquivo, mesmoOficio, mesmoTexto, MS_PERGUNTA, NAO_ENTROU, NEGATIVAS, usePedidoConferido } from "./pedidoConferido";
+import { AINDA_NAO, JA_ENTROU, mesmoArquivo, mesmoOficio, mesmoTexto, MS_PERGUNTA, NAO_ENTROU, NEGATIVAS, usePedidoConferido } from "./pedidoConferido";
 
 // O pedido cuja resposta se perde, por um formulario de mentira: o servidor guarda o que recebeu, e o teste diz quando a rede cai.
 
@@ -88,6 +89,27 @@ describe("a resposta que se perde", () => {
     expect(erro()).toContain("Não foi possível confirmar");
     await passar(MS_PERGUNTA);
     expect(erro()).toBe(NAO_ENTROU);
+  });
+
+  it("o arquivo que chegou inteiro: a tela não diz que nada foi feito, porque o servidor pode ainda estar lendo", async () => {
+    pedido.mockImplementationOnce(async () => { throw new ApiErro(0, SEM_RESPOSTA_DO_ENVIO); });
+    abrir();
+    await registrar();
+    expect(erro()).toBe(SEM_RESPOSTA_DO_ENVIO);
+    await passar(NEGATIVAS * MS_PERGUNTA);
+    expect(erro()).toBe(AINDA_NAO);
+    servidor.gravados.push("16/12");
+    await passar(2 * MS_PERGUNTA);
+    expect(gravada()).toBe("16/12");
+  });
+
+  it("e quem já saiu da tela lê que é para conferir", async () => {
+    pedido.mockImplementationOnce(async () => { throw new ApiErro(0, SEM_RESPOSTA_DO_ENVIO); });
+    const { rerender } = abrir();
+    await registrar();
+    rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+    await passar(NEGATIVAS * MS_PERGUNTA);
+    expect(mensagem()).toEqual([["Confira se a carta foi registrada", expect.stringContaining("Obra Exemplo")]]);
   });
 
   it("o que o servidor ainda gravava quando a tela já tinha dito que não: ela se corrige", async () => {
