@@ -1507,6 +1507,35 @@ describe("Envio da nota no kit", () => {
       expect(copias()).toEqual(expect.arrayContaining(["gestora@exemplo.gov.br", "diretor@exemplo.gov.br"]));
     });
 
+    it("juntar leva também os avisos dos dois: o link removido que continua no texto e o que falta conferir", async () => {
+      const LINK = "https://exemplo.sharepoint.com/errado";
+      let comLink = true;
+      const OUTRO: Envio = { ...PRONTO, chave: "c1:m11", medicao_ids: [11], protocolo_id: 9 };
+      const doOutro = () => det({ pendencias: [], envio: OUTRO, previa: { ...det().previa, assunto: comLink ? "Nota fiscal 2319" : "Nota fiscal 2319 e fotos",
+        corpo: comLink ? CORPO.replace("\n\nAtenciosamente", `\n\nFotos: ${LINK}\n\nAtenciosamente`) : CORPO, links: comLink ? [{ id: 4, nome: "Fotos", url: LINK }] : [] } });
+      responder(null, caminho => {
+        if (caminho === "/api/protocolos/9/links/4/remover") { comLink = false; return {}; }
+        return caminho === "/api/notas/envio/9" ? doOutro() : /envio\/[78]$/.test(caminho) ? comTexto() : undefined;
+      });
+      montar({ envios: [PRONTO], medicaoId: 10 });
+      await escrever({ recado: "O empenho vence dia 30.", copia: "gestora@exemplo.gov.br" });
+      cleanup();
+      montar({ envios: [OUTRO], medicaoId: 11 });
+      const corpo = await screen.findByLabelText("Corpo do e-mail");
+      const linha = [...corpo.children].find(x => x.textContent!.includes(LINK))!;
+      linha.textContent += " (de outubro)";
+      fireEvent.input(corpo);
+      fireEvent.change(screen.getByLabelText("Assunto"), { target: { value: "URGENTE" } });
+      fireEvent.click(await screen.findByRole("button", { name: "Remover Fotos do e-mail" }));
+      expect((await screen.findByText(/O link removido continua no texto/)).textContent).toContain(LINK);
+      const avisoDoAssunto = () => screen.queryByText(/Confira.*assunto/);
+      expect(avisoDoAssunto()).toBeTruthy();
+      cleanup();
+      montar({ envios: [{ ...JUNTO, protocolo_id: 8 }], medicaoId: 10 });
+      expect((await screen.findByText(/O link removido continua no texto/)).textContent).toContain(LINK);
+      expect(avisoDoAssunto()).toBeTruthy();
+    });
+
     it("registrar por fora só o outro e-mail do par não esquece o que se escreveu neste", async () => {
       const REAJUSTE: Envio = { ...PRONTO, chave: "c1:m11", medicao_ids: [11], descricao: "Reajuste da 12ª medição", protocolo_id: 9 };
       responder(null, caminho => (/envio\/[79]$/.test(caminho) ? comTexto() : undefined));

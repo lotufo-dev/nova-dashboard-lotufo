@@ -124,7 +124,11 @@ export function somarEscritos(um: EmailGuardado, outro: EmailGuardado): EmailGua
     }
     m.corpo = editor.innerHTML;
   }
+  // o que se pediu para conferir num deles segue pedido no texto somado
+  const mantido: Partial<Mensagem> = {};
+  if (um.mantido.assunto === m.assunto || outro.mantido.assunto === m.assunto) mantido.assunto = m.assunto;
+  if ([um, outro].some(x => x.mantido.corpo !== undefined && x.mantido.corpo === x.m.corpo)) mantido.corpo = m.corpo;
   const soltos = { ...um.soltos };
   for (const c of ["para", "copia", "cco"] as const) if (!soltos[c].texto && !soltos[c].recusados.length) soltos[c] = outro.soltos[c];
-  return { ...um, m, soltos, comCco: um.comCco || outro.comCco };
+  return { ...um, m, soltos, comCco: um.comCco || outro.comCco, mantido, tirados: [...new Set([...um.tirados, ...outro.tirados])] };
 }
