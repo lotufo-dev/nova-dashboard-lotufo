@@ -1015,9 +1015,14 @@ def a_validar_desde(conn) -> dict[int, str]:
             ate = None if errada else max(c["no_correio"] for c in chegadas)
             chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["no_correio"])
                         and not (pior == 3 and _respondido_pelo_outlook_depois(conn, mid, c["no_correio"], ate))]
-        elif estado == "espelho_enviado":
-            # so' notas certas: se outra foi pedida no meio (e a errada o RM ja' cancelou), conta a primeira que chegou depois do pedido
-            chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["no_correio"])] or chegadas
+        elif estado == "espelho_enviado" and len(chegadas) > 1 and conn.execute(
+                "SELECT 1 FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id WHERE a.medicao_id=? AND n.documento_id "
+                "IS NOT NULL AND (a.desfeita_em IS NOT NULL OR n.situacao<>'ativa')", (mid,)).fetchone():
+            # so' notas certas, e uma errada ja' saiu: conta a primeira que chegou depois de outra ser pedida, pelo espelho ou
+            # pelo Outlook. Sem nota errada, o espelho mandado de novo cobra a que falta, e a primeira segue contando
+            ate = max(c["no_correio"] for c in chegadas)
+            chegadas = [c for c in chegadas if not _espelho_saiu_depois(conn, mid, c["no_correio"])
+                        and not _respondido_pelo_outlook_depois(conn, mid, c["no_correio"], ate)] or chegadas
         if chegadas:
             out[mid] = min(c["criado_em"] for c in chegadas)
     return out
