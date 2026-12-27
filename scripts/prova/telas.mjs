@@ -468,7 +468,7 @@ export const TELAS = [
   // o Em aberto do alto vem em leitura propria: com valor (a porta do Financeiro) e sem ele, o traco no lugar do numero
   { rota: "obra", id: "obra-em-aberto", caminho: "/obras/:obra", perfis: TODOS, espera: '[aria-label="Resumo do contrato"] a.k-numero--porta',
     simular: [{ caminho: /^\/api\/contratos\/\d+\/em-aberto$/, corpo: EM_ABERTO_DA_OBRA }] },
-  { rota: "obra", id: "obra-em-aberto-falha", caminho: "/obras/:obra", perfis: SO_ADMIN, espera: '[aria-label="Resumo do contrato"] .k-numero--sem-dado',
+  { rota: "obra", id: "obra-em-aberto-falha", caminho: "/obras/:obra", perfis: SO_ADMIN, espera: '[aria-label="Resumo do contrato"] .k-numero--sem-dado .k-falha', erro: true,
     simular: falha(/^\/api\/contratos\/\d+\/em-aberto$/) },
   // o que a obra de exemplo nao tem: o custo lancado no RM, a paralisacao e o encerramento
   { rota: "obra", id: "obra-medicoes-custo", caminho: "/obras/:obra/medicoes", perfis: TODOS, espera: OBRA_GRADE,
