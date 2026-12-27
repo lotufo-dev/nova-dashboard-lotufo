@@ -262,6 +262,7 @@ describe("Envio da nota feito", () => {
       fora = false;
       await act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
       expect(screen.getByText("Processo salvo.")).toBeTruthy();
+      expect(screen.getByText(/Salvo por você$/)).toBeTruthy();      // sem a hora: a daqui e' a da volta da internet
       expect(screen.queryByRole("textbox")).toBeNull();
       expect(aoMudar).toHaveBeenCalledTimes(1);
     } finally { vi.useRealTimers(); }

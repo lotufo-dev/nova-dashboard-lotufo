@@ -680,7 +680,8 @@ describe("Envio da nota no kit", () => {
       const { aoMudar, enviar } = await enviarSemResposta(SAIU);
       await enviar();
       await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
-      expect(aoMudar.mock.calls[0][0]).toMatchObject({ titulo: "Nota enviada ao órgão.", marco: true, texto: expect.stringMatching(/^Para protocolo@exemplo\.com\.br, às \d{2}:\d{2}\.$/) });
+      expect(aoMudar.mock.calls[0][0]).toMatchObject({ titulo: "Nota enviada ao órgão.", marco: true,
+        texto: "Para protocolo@exemplo.com.br." });                  // a hora daqui e' a de quem ficou sabendo, e nao a do e-mail
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(screen.queryByRole("alert")).toBeNull();
     });

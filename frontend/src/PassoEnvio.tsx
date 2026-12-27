@@ -140,12 +140,12 @@ export function EnvioFeito({ m, grupo, junta, contratoId, protocolos, erroProtoc
 
 /** O processo gravado, numa linha: o nº (com so' o link gravado, "Processo no SIGA" e o codigo dele, o mesmo que o Resumo
  *  mostra), quem salvou, o endereco no SIGA e o ato. `qual`: a medicao, quando cada uma tem o seu. */
-function LinhaDoProcesso({ gravado, qual, porVoceAs, acao }: {
-  gravado: Gravado; qual: string | null; porVoceAs?: string; acao?: ReactNode;
+function LinhaDoProcesso({ gravado, qual, salvo, acao }: {
+  gravado: Gravado; qual: string | null; salvo?: { as?: string } | null; acao?: ReactNode;
 }) {
   return (
     <LinhaLista icone="feito" titulo={gravado.numero ?? "Processo no SIGA"}
-      apoio={[qual, gravado.numero ? null : gravado.codigo, porVoceAs && `Salvo por você às ${porVoceAs}`].filter(Boolean).join(" · ") || undefined}
+      apoio={[qual, gravado.numero ? null : gravado.codigo, salvo && (salvo.as ? `Salvo por você às ${salvo.as}` : "Salvo por você")].filter(Boolean).join(" · ") || undefined}
       acao={(gravado.link || acao) && <>
         {gravado.link && <a className="k-botao k-botao--contorno k-botao--pequeno" href={gravado.link} target="_blank" rel="noreferrer"><IconeKit nome="externo" />Abrir no SIGA</a>}
         {acao}
@@ -173,7 +173,7 @@ function ProcessoNoOrgao({ contratoId, ms, rotulo, qual, gravado, lendo, semLer,
   const [tentou, setTentou] = useState(false);
   // o que esta pessoa acabou de salvar vale ate' a leitura nova do servidor chegar; dali em diante vale o servidor, e o
   // "por você" fica enquanto o que ele le for o que ela salvou
-  const [salvo, setSalvo] = useState<{ texto: string; as: string; antes: string } | null>(null);
+  const [salvo, setSalvo] = useState<{ texto: string; as?: string; antes: string } | null>(null);
   const leitura = JSON.stringify(gravado);
   const meu = salvo && (salvo.antes === leitura || (gravado && (ehLink(salvo.texto)
     ? !gravado.codigo || salvo.texto.includes(gravado.codigo) : gravado.numero === salvo.texto))) ? salvo : null;
@@ -221,8 +221,9 @@ function ProcessoNoOrgao({ contratoId, ms, rotulo, qual, gravado, lendo, semLer,
         return true;
       }, {
         leva: texto, formulario: true, dizer: setErro,
-        feito: (_r, aberto) => {
-          setSalvo({ texto, as: fmtHora(new Date().toISOString()), antes: leitura });
+        feito: (r, aberto) => {
+          // `true`: quem disse foi a pergunta, que pode vir bem depois de salvar
+          setSalvo({ texto, as: r === true ? undefined : fmtHora(new Date().toISOString()), antes: leitura });
           if (aberto) trocar(false);
           mostrar({ titulo: "Processo salvo." });
           aoMudar();
@@ -239,7 +240,7 @@ function ProcessoNoOrgao({ contratoId, ms, rotulo, qual, gravado, lendo, semLer,
   if (!aberto) {
     return (
       <Lista>
-        <LinhaDoProcesso gravado={vale} qual={qual} porVoceAs={meu?.as}
+        <LinhaDoProcesso gravado={vale} qual={qual} salvo={meu}
           acao={<Botao pequeno id={`${id}-trocar`} aria-label={`Trocar o processo${qual ? ` ${qual.startsWith("Reajuste") ? "do" : "da"} ${qual}` : ""}`}
             onClick={() => trocar(true)}>Trocar</Botao>} />
       </Lista>

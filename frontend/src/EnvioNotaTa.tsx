@@ -553,7 +553,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       await conferir<object>(() => mandarEmail(() => api<object>(`/api/notas/envio/${pid}/enviar`, { method: "POST", body: leva }), ler), duvida.saiu(ler, reler), {
         ...semSaber("enviar"), leva, desistiu: duvida.sinal(), recado: () => e => envioNaoConfirmado(e, "a nota", onde),
         // #1006: o fim do envio e' um marco (o visto com o anel): o que saiu, para quem e quando
-        feito: () => { setFazendo(null); setConfirmar(null); void aoMudar(emailEnviado("Nota enviada ao órgão.", m.para)); },
+        feito: r => { setFazendo(null); setConfirmar(null); void aoMudar(emailEnviado("Nota enviada ao órgão.", m.para, r)); },
         dizer: motivo => { setErroJanela(j => j && motivo); semSaber("enviar").dizer?.(motivo); },
       });
     } catch (x) { setFazendo(null); await naoSaiu(x); }

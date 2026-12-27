@@ -1249,7 +1249,7 @@ describe("Passo Planilha e carta: complemento na mesma conversa (#954)", () => {
   it("a conexão cai com o complemento já enviado: o documento segue anexado e não falta mais, e a mensagem diz que saiu", async () => {
     await conexaoCai(enviadaPeloSistema({ disponivel: false, documentos: [] }));
     const aviso = (await screen.findByText("Complemento enviado ao órgão.")).closest<HTMLElement>(".k-toast")!;
-    expect(aviso.textContent).toContain("Para protocolo@exemplo.com.br, às");
+    expect(aviso.textContent).toContain("Para protocolo@exemplo.com.br.");       // sem a hora: a daqui nao e' a do e-mail
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -1374,7 +1374,7 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
     det.atual = SAIU();
     await act(async () => { envio.erro(new ApiErro(0, "Sem conexão com o servidor.")); });
     const aviso = (await screen.findByText("Planilha enviada ao órgão.")).closest<HTMLElement>(".k-toast")!;
-    expect(aviso.textContent).toContain("Para protocolo@exemplo.com.br, às");
+    expect(aviso.textContent).toContain("Para protocolo@exemplo.com.br.");       // sem a hora: a daqui nao e' a do e-mail
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();

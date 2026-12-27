@@ -359,7 +359,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
       return x.reserva?.ja_saiu ? "retido" : x.envio_reservado_em ? "saindo" : "nao";
     };
     return agir<object>("enviar", "enviar", duvida.saiu(ler, aoMudar), {
-      leva, desistiu: duvida.sinal(), feito: () => { setPrevia(null); setAcabou(true); avisar(emailEnviado("Ofício enviado ao órgão.", m.para)); return aoMudar(); },
+      leva, desistiu: duvida.sinal(), feito: r => { setPrevia(null); setAcabou(true); avisar(emailEnviado("Ofício enviado ao órgão.", m.para, r)); return aoMudar(); },
     }, () => mandarEmail(() => api<object>(`/api/pleitos/${p.id}/enviar`, { method: "POST", body: leva }), ler));
   };
   const descartar = () => agir<Pleito>("descartar", "descartar", seJa(x => x.situacao === "descartado"), {

@@ -198,7 +198,7 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
       await conferir<{ na_conversa?: boolean }>(() => mandarEmail(() => api(`${url}/resposta`, { method: "POST", body: leva }), situacao), duvida.saiu(situacao, mostrarRetido), {
         ato: "enviar", leva, desistiu: duvida.sinal(), dizer: setRecusa,
         feito: (r, aberta) => {
-          mostrar(emailEnviado("Resposta enviada ao órgão.", msg.para, r.na_conversa === undefined ? ""
+          mostrar(emailEnviado("Resposta enviada ao órgão.", msg.para, r, r.na_conversa === undefined ? ""
             : r.na_conversa ? "Na mesma conversa da nota." : "Saiu como e-mail novo: a conversa da nota não estava na sua caixa."));
           aoEnviado(aberta);
         },
