@@ -1,4 +1,4 @@
-import { Fragment, useId, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, mensagemDeErro } from "./api";
 import {
   acoesPorArea, agruparSequencias, diaHora, mudancaDoUsuario, objetoDaCorrecaoDeNota, objetoDoAcesso, rotaDoObjeto, rotuloAcao, rotuloDoEvento, rotuloObjeto,
@@ -39,13 +39,16 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
   for (const [k, v] of Object.entries(filtros)) if (v) q.set(k, v);
   const url = `/api/admin/auditoria?${q.toString()}`;
   const { dados, erro, lendo, recarregar } = useLeitura<PaginaAuditoria>(url);
-  // as paginas carregadas a mais, a falha ao busca-las e as sequencias abertas valem para os filtros em que foram feitas (`url`): trocar um
-  // filtro volta a' primeira pagina, com tudo fechado
-  const [maisDe, setMais] = useState<{ url: string; eventos: Evento[]; haMais: boolean } | null>(null);
-  const [carregando, setCarregando] = useState(false);
-  const [falhaMais, setFalhaMais] = useState({ url, texto: "" });
+  // as paginas carregadas a mais, o pedido delas e a falha dele continuam a primeira pagina de que sairam (`de`): lida de novo
+  // (outro filtro, ou a volta ao mesmo), ela pode terminar em outro evento, e o que era da anterior nao serve mais
+  const [maisDe, setMais] = useState<{ de: PaginaAuditoria; eventos: Evento[]; haMais: boolean } | null>(null);
+  const [carregandoDe, setCarregandoDe] = useState<PaginaAuditoria | null>(null);
+  const [falhaMais, setFalhaMais] = useState<{ de: PaginaAuditoria; texto: string } | null>(null);
+  const primeira = useRef(dados);
+  useEffect(() => { primeira.current = dados; });
+  // as sequencias abertas valem para os filtros em que foram abertas (`url`)
   const [abertasDe, setAbertas] = useState<{ url: string; chaves: Set<string> }>({ url, chaves: new Set() });
-  const mais = maisDe?.url === url ? maisDe : null;
+  const mais = maisDe?.de === dados ? maisDe : null;
   const abertas = abertasDe.url === url ? abertasDe.chaves : new Set<string>();
 
   const filtrou = Object.values(filtros).some(Boolean);
@@ -58,12 +61,15 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
 
   async function carregarMais() {
     const ultimo = eventos.at(-1);
-    if (!ultimo) return;
-    setCarregando(true); setFalhaMais({ url, texto: "" });
+    if (!dados || !ultimo) return;
+    const de = dados;
+    setCarregandoDe(de); setFalhaMais(null);
     try {
       const r = await api<PaginaAuditoria>(`${url}&antes_de=${ultimo.id}`);
-      setMais(m => ({ url, eventos: [...(m?.url === url ? m.eventos : []), ...r.eventos], haMais: r.ha_mais }));
-    } catch (e) { setFalhaMais({ url, texto: mensagemDeErro(e) }); } finally { setCarregando(false); }
+      if (primeira.current === de) setMais({ de, eventos: [...(mais?.eventos ?? []), ...r.eventos], haMais: r.ha_mais });
+    } catch (e) {
+      if (primeira.current === de) setFalhaMais({ de, texto: mensagemDeErro(e) });
+    } finally { setCarregandoDe(c => c === de ? null : c); }
   }
   const mudar = (k: string, v: string) => trocarBusca({ [k]: v || null });
   const limpar = () => trocarBusca({ acao: null, pessoa: null, de: null, ate: null });
@@ -171,7 +177,7 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
         {corpo}
         {dados && eventos.length > 0 && (
           <RodapeTabela esquerda={<>Mostrando <strong>{eventos.length.toLocaleString("pt-BR")}</strong> de <strong>{dados.total.toLocaleString("pt-BR")}</strong> · sequências da mesma pessoa no mesmo minuto ficam numa linha</>}
-            botoes={haMais ? <CarregarMais carregando={carregando} aoCarregar={() => void carregarMais()} /> : undefined} falha={falhaMais.url === url ? falhaMais.texto : ""} />
+            botoes={haMais ? <CarregarMais carregando={carregandoDe === dados} aoCarregar={() => void carregarMais()} /> : undefined} falha={falhaMais?.de === dados ? falhaMais.texto : ""} />
         )}
       </section>
     </div>

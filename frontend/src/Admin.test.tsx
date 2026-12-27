@@ -666,6 +666,43 @@ describe("Administração > Auditoria", () => {
     rerender(<ProvedorMensagens><Admin aba="auditoria" busca={{ acao: "auth.login" }} ir={ir} eu={1} /></ProvedorMensagens>);
     await screen.findByText("Entrada", { selector: "td" });
     expect(screen.queryByText(/banco ocupado/)).toBeNull();
+    // e de volta ao filtro de origem: a lista e' lida de novo, e a falha antiga nao volta com ela
+    rerender(<ProvedorMensagens><Admin aba="auditoria" busca={{}} ir={ir} eu={1} /></ProvedorMensagens>);
+    await screen.findByText("Entrada", { selector: "td" });
+    expect(screen.queryByText(/banco ocupado/)).toBeNull();
+  });
+
+  it("voltar ao filtro de antes começa da primeira página: a página a mais de então pularia os eventos novos do meio", async () => {
+    let ids = [9, 8];
+    let responder: (r: unknown) => void = () => {};
+    servir({ "/api/admin/auditoria": (url: string) => url.includes("antes_de=")
+      ? new Promise(ok => { responder = ok; })
+      : pagina({ ha_mais: true, eventos: ids.map(i => evento(i, "auth.login", `2026-12-02 14:0${i % 10}:00`)) }) });
+    const tela = (acao?: string) => <ProvedorMensagens><Admin aba="auditoria" busca={acao ? { acao } : {}} ir={ir} eu={1} /></ProvedorMensagens>;
+    const { rerender } = abrir("auditoria");
+    const linhas = () => screen.getAllByRole("row").length - 1;
+    const velha = pagina({ ha_mais: false, eventos: [evento(7, "auth.login", "2026-12-01 14:07:00")] });
+    const pedirMais = async () => {
+      const botao = await screen.findByRole("button", { name: "Carregar mais" });
+      await act(async () => { fireEvent.click(botao); });
+    };
+    await pedirMais();
+    await act(async () => { responder(velha); });
+    expect(linhas()).toBe(3);
+    rerender(tela("auth.login"));
+    await screen.findAllByText("Entrada", { selector: "td" });
+    ids = [12, 11];
+    rerender(tela());
+    await screen.findAllByText("Entrada", { selector: "td" });
+    expect(linhas()).toBe(2);
+    // e a pagina pedida antes da troca, que chega depois dela, nao entra na lista nova nem segura o botao
+    await pedirMais();
+    rerender(tela("auth.login"));
+    rerender(tela());
+    await screen.findAllByText("Entrada", { selector: "td" });
+    expect(await screen.findByRole("button", { name: "Carregar mais" })).toBeTruthy();
+    await act(async () => { responder(velha); });
+    expect(linhas()).toBe(2);
   });
 
   it("dar acesso total e desativar dizem de quem e o que mudou; a nota sai pelo número dela", async () => {
