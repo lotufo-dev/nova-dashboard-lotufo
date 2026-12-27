@@ -302,6 +302,17 @@ def test_digitada_com_emissao_futura_e_recusada(client_admin, monkeypatch):
     assert r.status_code == 422 and "futura" in r.json()["detail"]
 
 
+@pytest.mark.parametrize("tipo, validade", [("municipal", "0026-12-10"), ("falencia", "")])
+def test_digitada_com_o_ano_curto_e_recusada(client_admin, monkeypatch, tipo, validade):
+    """O campo do navegador le "26" como o ano 26: com as duas datas assim, gravava uma certidao vencida naquele ano."""
+    _texto(monkeypatch, "")
+    r = _manual(client_admin, "0026-09-10", validade, tipo)
+    assert r.status_code == 422 and r.json()["detail"] == "A data de emissão está com o ano 26: confira o ano, com quatro números"
+    conn = db.get_conn()
+    assert conn.execute("SELECT COUNT(*) FROM certidoes WHERE emissao < '2000'").fetchone()[0] == 0
+    conn.close()
+
+
 def _cndt_com_validade(validade_br):
     return (FIX / "trabalhista-alfa.txt").read_text(encoding="utf-8").replace(
         "Validade: 21/12/2026", f"Validade: {validade_br}")
@@ -344,6 +355,11 @@ def test_regularidade_com_digito_arabe_indico_da_422(client_admin):
                           data={"entidade_id": "1", "competencia": "٢٠٢٦-08"})
     assert r.status_code == 422
     assert any(e["loc"][-1] == "competencia" for e in r.json()["detail"]), r.text
+
+
+def test_regularidade_com_o_ano_curto_e_recusada(client_admin):
+    r = client_admin.post("/api/documentos/regularidades", files=_arq("folha.pdf"), data={"entidade_id": "1", "competencia": "0026-08"})
+    assert r.status_code == 422 and r.json()["detail"] == "A competência 08/0026 está com o ano 26: confira o ano, com quatro números"
 
 
 def test_pdf_corrompido_recusa_sem_o_nome_da_excecao(client_admin):

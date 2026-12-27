@@ -355,6 +355,8 @@ def conferir_regularidade(conn, entidade_id: int, competencia: str, lida_no_pdf:
     quando e' o do cabecalho da folha (`lida_no_pdf`): digitado, e' engano, e iria ao orgao na frente dos certos."""
     if not _COMPETENCIA.match(competencia or ""):
         raise ValueError(f"Competência inválida: {competencia!r} (use AAAA-MM)")
+    if int(competencia[:4]) < tempo.ANO_MINIMO:
+        raise ValueError(f"A competência {_mes_br(competencia)} está com o ano {int(competencia[:4])}: confira o ano, com quatro números")
     corrente = tempo.hoje_local().isoformat()[:7]
     if competencia > corrente:
         raise ValueError(f"A competência {_mes_br(competencia)} ainda não aconteceu")
@@ -457,9 +459,13 @@ def ler(conn, texto: str) -> dict:
 
 
 def problema_nas_datas(tipo_chave: str, emissao: str, validade: str) -> str | None:
-    """Emissao futura ou validade acima do teto do tipo (A-19, S5): a frase para a pessoa, ou None."""
+    """Emissao futura ou de ano impossivel, ou validade acima do teto do tipo (A-19, S5): a frase para a pessoa, ou None."""
     if _d(emissao) > tempo.hoje_local():
         return "A data de emissão não pode ser futura: confira as datas no documento"
+    try:
+        tempo.conferir_data_digitada(_d(emissao), "A data de emissão")
+    except ValueError as e:
+        return str(e)
     dias, teto = (_d(validade) - _d(emissao)).days, VALIDADE_MAXIMA_DIAS[tipo_chave]
     if dias > teto:
         return (f"Validade de {dias} dias passa do máximo de {teto} para certidão {ROTULO[tipo_chave]}: "
