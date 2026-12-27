@@ -1563,7 +1563,7 @@ def _fora_da_medicao(conn) -> list[dict]:
         outra_obra = sincronizacao_rm.digitada_de_outra_obra(conn, r, x, r["contrato_id"])
         if outra_obra:
             dizer(r, f"digitada aqui é, no RM, de {outra_obra}, por {dinheiro.format_brl(x['valor_centavos'])}: confira o número "
-                  f"no PDF; se está errado, {anexe(r)} de novo o PDF aqui, digitando o certo", de_novo=True)
+                  f"e o valor no PDF; se um deles está errado, {anexe(r)} de novo o PDF aqui, digitando o certo", de_novo=True)
         elif x["medicao_id"] not in (None, r["medicao_id"]):
             onde = medicoes.titulo(x) + (f" de {x['nome_curto']}" if x["contrato_id"] != r["contrato_id"] else "")
             encerrada = x["estado"] in sincronizacao_rm.ESTADOS_ENCERRADOS

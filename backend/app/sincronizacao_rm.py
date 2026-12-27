@@ -97,32 +97,40 @@ def _numero_int(numero) -> int | None:
     return int(s) if s.isdigit() else None
 
 
-def _obras_do_centro(conn, coligada: int, centro: str | None) -> dict[int, str]:
-    """{contrato_id: nome} das obras que o cadastro declara no centro de custo: o atual e os anteriores do contrato, na
-    coligada dele, e o da empresa em obra de consorcio, na coligada da empresa. Vazio: o cadastro nao diz de quem e'."""
+def _obras_e_centros(conn, coligada: int) -> list[tuple[int, str, set[str]]]:
+    """(contrato_id, nome, centros de custo) de cada obra na coligada: o centro atual e os anteriores do contrato, na coligada
+    dele, e o da empresa em obra de consorcio, na coligada da empresa."""
     from app import notas    # import local: notas importa este modulo
-    centro = (centro or "").strip()
-    if not centro:
-        return {}
     empresa = notas._coligada_lotufo(conn)
-    return {c["id"]: c["nome"] for c in conn.execute(
-        "SELECT c.id, COALESCE(c.nome_curto, c.numero_instrumento) AS nome, c.centro_custo_rm, c.centros_custo_anteriores_rm, c.centro_custo_empresa_rm, e.coligada_rm "
-        "FROM contratos c JOIN entidades e ON e.id=COALESCE(c.entidade_id, 1)")
-        if (c["coligada_rm"] == coligada
-            and centro in [(x or "").strip() for x in (c["centro_custo_rm"], *json.loads(c["centros_custo_anteriores_rm"] or "[]"))])
-        or (coligada == empresa and centro == (c["centro_custo_empresa_rm"] or "").strip())}
+    out = []
+    for c in conn.execute(
+            "SELECT c.id, COALESCE(c.nome_curto, c.numero_instrumento) AS nome, c.centro_custo_rm, c.centros_custo_anteriores_rm, c.centro_custo_empresa_rm, e.coligada_rm "
+            "FROM contratos c JOIN entidades e ON e.id=COALESCE(c.entidade_id, 1)"):
+        centros = [c["centro_custo_rm"], *json.loads(c["centros_custo_anteriores_rm"] or "[]")] if c["coligada_rm"] == coligada else []
+        if coligada == empresa:
+            centros.append(c["centro_custo_empresa_rm"])
+        out.append((c["id"], c["nome"], {x.strip() for x in centros if (x or "").strip()}))
+    return out
 
 
 def digitada_de_outra_obra(conn, digitada, do_rm, contrato_id: int) -> str | None:
     """O nome da obra do lancamento `do_rm`, pelo centro de custo, quando ela nao e' a da nota `digitada` com o numero dele: um
     algarismo trocado cai na nota vizinha, de outra obra, emitida no mesmo dia. So' o numero lido do PDF, ou a data e o
     valor digitados iguais aos dois do RM, provam que e' a mesma nota; nos outros casos as duas ficam separadas, e
-    `notas._fora_da_medicao` pede para conferir o numero."""
+    `notas._fora_da_medicao` pede para conferir o numero. O centro que o cadastro nao conhece (o RM traz notas de obras que
+    nao estao aqui) tambem separa, se o cadastro diz os centros desta obra e o valor digitado nao e' o do RM; a nota sem centro liga."""
     if digitada["leitura"] != "manual" or (digitada["emissao"] == do_rm["emissao"]
                                            and digitada["valor_centavos"] == do_rm["valor_centavos"]):
         return None
-    obras = _obras_do_centro(conn, do_rm["coligada"], do_rm["centro_custo"])
-    return None if contrato_id in obras else " ou ".join(sorted(obras.values())) or None
+    centro = (do_rm["centro_custo"] or "").strip()
+    obras = _obras_e_centros(conn, do_rm["coligada"]) if centro else []
+    daqui = next((centros for cid, _, centros in obras if cid == contrato_id), set())
+    if centro in daqui:
+        return None
+    outras = sorted(nome for _, nome, centros in obras if centro in centros)
+    if not outras and daqui and digitada["valor_centavos"] != do_rm["valor_centavos"]:
+        return f"outra obra (centro de custo {centro})"
+    return " ou ".join(outras) or None
 
 
 def _confirmar_nota_do_pdf(conn, coligada: int, idmov: int, numero_int, emissao, valor: int, linha: dict,
