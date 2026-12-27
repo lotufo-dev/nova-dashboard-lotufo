@@ -1468,7 +1468,8 @@ def alcancaveis(conn, m) -> set[str]:
 # espelho (`espelhos._calcular` recusa "todos os valores estão zerados"), nota, protocolo nem pagamento: ela se
 # encerra como `recebida` no dia do boletim, com o motivo abaixo e a origem na auditoria. Antes ficava em Espelhos
 # para sempre. O par (execucao <-> reajuste de mesmo nº e competencia) sai no mesmo espelho: so' se encerram juntas,
-# quando a outra metade tambem nao tem valor (aprovado zero, ou sem boletim e sem pedido).
+# quando a outra metade tambem nao tem valor (aprovado zero, ou sem boletim e sem pedido). O reajuste negativo nao segura a
+# medicao zerada: ele desconta na nota dela, que nao vai existir, e continua previsto.
 MOTIVO_APROVADA_ZERO = "Aprovada com R$ 0,00 no boletim: sem espelho, nota nem pagamento"
 ORIGEM_APROVADA_ZERO = "aprovada com R$ 0,00"
 
@@ -1484,7 +1485,7 @@ def aprovada_zero(conn, m) -> bool:
     if m["estado"] != "boletim_recebido" or m["valor_atestado_centavos"] != 0 or not _sem_cobranca(conn, m):
         return False
     outra = outra_metade(conn, m)
-    return outra is None or (_sem_valor(outra) and _sem_cobranca(conn, outra))
+    return outra is None or ((_sem_valor(outra) or desconta_na_nota(outra)) and _sem_cobranca(conn, outra))
 
 
 def encerrada_por_zero(conn, m) -> bool:

@@ -3,7 +3,7 @@ import json
 
 import pytest
 from app import medicoes
-from tests.test_espelhos import ambiente  # noqa: F401 (fixture: obra com regra de espelho ativa)
+from tests.test_espelhos import ambiente, ambiente_projeto  # noqa: F401 (fixtures: obra com regra de espelho ativa)
 
 
 def _medicao(conn, cid, tipo, estado, pedido, numero=42):
@@ -73,6 +73,21 @@ def test_zero_com_o_par_sem_pedido_e_sem_boletim_se_encerra_sozinha(ambiente, pe
     assert _boletim(conn, u, ex, 0)["estado"] == "recebida"
     assert medicoes.detalhe(conn, ex)["encerrada_por_zero"] is True
     assert medicoes.detalhe(conn, rj)["estado"] == "prevista"
+
+
+def test_zero_com_o_reajuste_do_par_negativo_se_encerra_sozinha(ambiente_projeto):
+    """O reajuste negativo desconta na nota da medicao e nao recebe boletim: sem nota, nao ha' de onde descontar, e a medicao
+    aprovada com zero esperava para sempre um espelho que o sistema recusa. Aprovada com valor depois, volta com o desconto."""
+    from app import espelhos, fechamento
+    conn, u, cid = ambiente_projeto
+    ex = _medicao(conn, cid, "execucao", "planilha_enviada", 1_000_00)
+    rj = _medicao(conn, cid, "reajuste", "prevista", -50_01)
+    assert _boletim(conn, u, ex, 0)["estado"] == "recebida"
+    assert medicoes.detalhe(conn, ex)["encerrada_por_zero"] is True
+    assert medicoes.detalhe(conn, rj)["estado"] == "prevista"
+    assert fechamento.medido_das_competencias(conn, ["2026-01"]) == {"2026-01": 0}
+    assert _boletim(conn, u, ex, 700_01, data="2026-02-12", sha="c")["estado"] == "boletim_recebido"
+    assert [s["valor"] for s in espelhos.previa(conn, cid, 42, "2026-01", {})["saidas"]] == [650_00]
 
 
 def test_ultima_recebida_da_obra_nao_e_o_encerramento_sem_valor(ambiente):
