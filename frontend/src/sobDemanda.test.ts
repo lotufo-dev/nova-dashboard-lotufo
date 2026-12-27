@@ -227,21 +227,25 @@ describe("os arquivos das outras telas vêm na folga", () => {
     expect(pedidos()).toEqual(["/o.js"]);
   });
 
-  it("o navegador que não guarda o que baixa (o aparelho sem o certificado instalado) não baixa nada à toa; o que guarda, sim", async () => {
-    document.head.innerHTML = '<link rel="modulepreload" href="/assets/grande.js"><link rel="modulepreload" href="/assets/pequeno.js">';
-    const baixar = vi.mocked(fetch).getMockImplementation()!;
-    let guarda = false;
-    vi.mocked(fetch).mockImplementation((url, init) => (init?.cache === "only-if-cached"
-      ? guarda ? Promise.resolve(new Response("")) : Promise.reject(new TypeError("Failed to fetch")) : baixar(url, init)));
-    const perguntou = ["/assets/pequeno.js", { cache: "only-if-cached", mode: "same-origin" }];      // sem ir ao servidor
-    guardarNaFolga(["ObraPagina"]);
-    await passar(10_000);
-    expect(vi.mocked(fetch).mock.calls).toEqual([perguntou]);
-    guarda = true;
-    cancelar = guardarNaFolga(["ObraPagina"]);
-    await passar(2_000 + FOLGA_MS);
-    expect(vi.mocked(fetch).mock.calls).toEqual([perguntou, perguntou, ["/o.js", { priority: "low" }]]);
-    document.head.innerHTML = "";
+  it("o navegador que baixou de novo o arquivo que já tinha visto não guarda nada (o aparelho sem o certificado): as outras telas não vêm à toa", async () => {
+    const visita = async (transferSize: number) => {
+      vi.resetModules();                             // cada visita e' uma pagina nova
+      const { guardarNaFolga: guardar } = await import("./sobDemanda");
+      vi.spyOn(performance, "getEntriesByName").mockReturnValue([{ transferSize } as unknown as PerformanceEntry]);
+      baixando = [];
+      cancelar = guardar(["ObraPagina"]);
+      await passar(10_000);
+      cancelar();
+      return pedidos();
+    };
+    localStorage.clear();
+    document.head.innerHTML = '<script type="module" src="/assets/index-Um.js"></script>';
+    expect(await visita(9_000)).toEqual(["/o.js"]);              // a primeira visita: ainda nao se sabe
+    expect(await visita(0)).toEqual(["/o.js"]);                  // saiu do que ele guardou
+    expect(await visita(9_000)).toEqual([]);                     // o mesmo arquivo, baixado outra vez
+    document.head.innerHTML = '<script type="module" src="/assets/index-Dois.js"></script>';
+    expect(await visita(9_000)).toEqual(["/o.js"]);              // a versao nova baixa uma vez em qualquer navegador
+    document.head.innerHTML = ""; localStorage.clear(); vi.restoreAllMocks();
   });
 
   it("com a economia de dados ligada, ou sem a lista na página (no desenvolvimento), não baixa nada", async () => {

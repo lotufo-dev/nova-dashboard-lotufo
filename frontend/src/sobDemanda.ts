@@ -108,20 +108,28 @@ export function telasDe(pessoa: { perfil: string; permissoes?: readonly string[]
 
 const ESPERA_DA_FOLGA_MS = 2_000;
 
+const ENTRADA_VISTA = "dashboard:entrada-vista";
+let guarda: boolean | undefined;      // uma resposta por pagina
 /** O navegador guarda o que baixa? No aparelho sem o certificado da dashboard instalado, nao: o que viesse na folga seria baixado a' toa a
- *  cada abertura, disputando a rede com o clique. Pergunta, sem ir ao servidor, por um arquivo pequeno que a pagina acabou de baixar. */
-async function navegadorGuarda(): Promise<boolean> {
-  const pequeno = [...document.querySelectorAll('link[rel="modulepreload"]')].at(-1)?.getAttribute("href");
-  if (!pequeno) return true;
-  try { return (await fetch(pequeno, { cache: "only-if-cached", mode: "same-origin" })).ok; } catch { return false; }
+ *  cada abertura, disputando a rede com o clique. Sabe-se pelo arquivo da entrada, que leva o hash da versao no nome: o mesmo de uma visita
+ *  anterior, e baixado de novo. */
+function navegadorGuarda(): boolean {
+  const entrada = document.querySelector<HTMLScriptElement>('script[src^="/assets/"]')?.src;
+  if (!entrada) return true;
+  try {
+    const jaVista = localStorage.getItem(ENTRADA_VISTA) === entrada;
+    localStorage.setItem(ENTRADA_VISTA, entrada);
+    const baixada = performance.getEntriesByName(entrada)[0] as PerformanceResourceTiming | undefined;
+    return !(jaVista && baixada && baixada.transferSize > 0);
+  } catch { return true; }
 }
 
 /** Com a tela aberta pronta, guarda no navegador os arquivos das outras: o primeiro clique em cada uma nao espera o download. Comeca 2 s
  *  depois (a moldura e o clique de quem ja' sabe aonde vai passam na frente), um arquivo por vez e com pouca pressa: o clique feito no meio
- *  encontra a rede livre. Nao com a economia de dados ligada. Para no primeiro que falhar (rede caida, arquivos trocados por um deploy): os
- *  outros falhariam igual. Devolve o cancelamento. */
+ *  encontra a rede livre. Nao com a economia de dados ligada, nem no navegador que nao guarda nada (`navegadorGuarda`). Para no primeiro que
+ *  falhar (rede caida, arquivos trocados por um deploy): os outros falhariam igual. Devolve o cancelamento. */
 export function guardarNaFolga(telas: string[]): () => void {
-  if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return () => {};
+  if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData || !(guarda ??= navegadorGuarda())) return () => {};
   // a construcao escreve no index.html os arquivos de cada tela (`arquivosDasTelas`, vite.config.ts); no desenvolvimento nao ha' nenhum
   const arquivos = JSON.parse(document.getElementById("arquivos-das-telas")?.textContent ?? "{}") as Record<string, string[]>;
   const fila = [...new Set(telas.flatMap(t => arquivos[t] ?? []))];
@@ -133,6 +141,6 @@ export function guardarNaFolga(telas: string[]): () => void {
       fetch(arquivo, { priority: "low" }).then(async r => { if (r.ok) { await r.blob(); proximo(); } }).catch(() => {});
     }, null);
   };
-  const espera = setTimeout(() => { void navegadorGuarda().then(sim => { if (sim) proximo(); }); }, ESPERA_DA_FOLGA_MS);
+  const espera = setTimeout(proximo, ESPERA_DA_FOLGA_MS);
   return () => { clearTimeout(espera); fila.length = 0; desistir(); };
 }
