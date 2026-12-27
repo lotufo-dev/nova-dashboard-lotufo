@@ -111,7 +111,7 @@ def _erro_do_cliente(conn: sqlite3.Connection, e: ValueError) -> HTTPException:
     requisicao. Mesmo padrao de api_usuarios.py.
     """
     conn.rollback()
-    if isinstance(e, medicao_planilhas.RevisaoMaisNova):
+    if isinstance(e, medicao_planilhas.RevisaoMaisNova | medicao_planilhas.VersaoDescartada):
         return HTTPException(409, detail=e.detalhe())
     return HTTPException(409 if isinstance(e, medicoes.Mudou) else 422, str(e))
 
@@ -1170,6 +1170,8 @@ def envio_externo_planilha(medicao_id: ID,
                            numero_oficio: str | None = Form(None, max_length=40),
                            # a versao que a tela mostrava: e' dela o envio, mesmo com revisao registrada no meio
                            versao: int | None = Form(None, ge=1),
+                           # a pessoa leu que a versao foi descartada e confirma que ela foi ao orgao
+                           descartada_vista: bool = Form(False),
                            eml: UploadFile | None = File(None),
                            usuario: dict = Depends(exigir("editar_cadastros")),
                            conn: sqlite3.Connection = Depends(conexao)):
@@ -1178,7 +1180,7 @@ def envio_externo_planilha(medicao_id: ID,
     from app import notas_envio
     _medicao_existe(conn, medicao_id)
     dados = {"enviado_em": enviado_em, "meio": meio, "numero_protocolo": numero_protocolo,
-             "numero_oficio": numero_oficio, "versao": versao}
+             "numero_oficio": numero_oficio, "versao": versao, "descartada_vista": descartada_vista}
     try:
         medicao_planilhas.conferir_envio_externo(conn, medicao_id, dados)   # recusa antes de ler o .eml
     except ValueError as e:
@@ -1189,9 +1191,11 @@ def envio_externo_planilha(medicao_id: ID,
         dados["numero_oficio"] = medicao_planilhas.oficio_da_carta_vigente(conn, medicao_id, versao)
     try:
         r = medicao_planilhas.registrar_envio_externo(conn, usuario["id"], medicao_id, dados, arquivo)
-        return {k: v for k, v in r.items() if k != "eml"}      # o caminho do .eml gravado fica no servidor
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
+    if r["repetida"]:
+        medicao_planilhas.ler_grupos_da_recebida(conn, usuario["id"], r["repetida"])     # depois do registro, como a revisao
+    return {k: v for k, v in r.items() if k != "eml"}      # o caminho do .eml gravado fica no servidor
 
 
 def desfazer_http(conn: sqlite3.Connection, acao) -> dict:

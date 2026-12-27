@@ -751,6 +751,22 @@ def _repetir(conn, usuario_id: int, medicao_id: int, enviada: int, nova: int, te
     return pid
 
 
+class VersaoDescartada(ValueError):
+    """O registro do envio por fora de uma versao que outra pessoa descartou: avisa e espera a confirmacao (`descartada_vista`)."""
+    def __init__(self, conn, medicao_id: int, versao: int):
+        r = next(x for x in conn.execute(
+            "SELECT a.criado_em, a.depois, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id WHERE a.entidade='medicao' "
+            "AND a.entidade_id=? AND a.acao='medicao.planilha' AND json_extract(a.depois, '$.volta') IS NOT NULL "
+            "AND json_extract(a.depois, '$.versao')>? ORDER BY a.id", (str(medicao_id), versao)))
+        porque = _json_dict(r["depois"])["volta"].get("porque")
+        super().__init__(f"A versão {versao} foi descartada{' por ' + r['nome'] if r['nome'] else ''} em "
+                         f"{tempo.para_local(datetime.datetime.fromisoformat(r['criado_em'])):%d/%m/%Y, às %H:%M}"
+                         f"{f' ({porque})' if porque else ''}. Se ela foi ao órgão, registre assim mesmo: ela volta a ser a versão da medição")
+
+    def detalhe(self) -> dict:
+        return {"codigo": "VERSAO_DESCARTADA", "mensagem": str(self)}
+
+
 MIN_MOTIVO_DA_VOLTA = 10
 
 
@@ -1044,7 +1060,8 @@ def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, di
     """Recusas do "enviado por fora" (ValueError), sem gravar nada: a rota chama antes de ler o .eml e
     `registrar_envio_externo` de novo sob o lock. Devolve (medicao, versao vigente da planilha/carta).
     Na 1a vez a medicao esta' em `planilha_gerada`; depois, so' uma revisao ainda nao enviada vai (E3).
-    `dados["versao"]`: a que a pessoa tinha na tela, e e' dela o envio; a revisao que entrou no meio continua por enviar."""
+    `dados["versao"]`: a que a pessoa tinha na tela, e e' dela o envio; a revisao que entrou no meio continua por enviar.
+    A que outra pessoa descartou no meio so' se registra com `dados["descartada_vista"]` (`VersaoDescartada`)."""
     try:
         data = datetime.date.fromisoformat(dados.get("enviado_em") or "")
     except (TypeError, ValueError):
@@ -1070,6 +1087,8 @@ def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, di
     if m["estado"] == "planilha_enviada" and vigente["versao"] <= (enviada := max(_versao_enviada(conn, medicao_id), 1)):
         raise ValueError(f"A versão {enviada} da planilha/carta já foi enviada: para enviar de novo, "
                          "registre uma revisão")
+    if not dados.get("descartada_vista") and vigente["versao"] in descartadas(conn, medicao_id):
+        raise VersaoDescartada(conn, medicao_id, vigente["versao"])
     # o envio retido de uma versao anterior se resolve antes: quem o acha nos Enviados chega aqui pela mensagem dele, e o
     # registro gravaria como enviada a revisao, que nao saiu. Com a vigente tambem retida, o registro e' o dela. O retido de
     # uma revisao que entrou depois da versao da tela nao diz nada desta
@@ -1234,6 +1253,9 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                 encerrada = envio_reserva.encerrar_por_fora(conn, RESERVA, rid) if rid is not None else None
                 nova = conn.execute("SELECT MAX(versao) FROM medicao_planilhas WHERE medicao_id=? AND versao>?",
                                     (medicao_id, vigente["versao"])).fetchone()[0]      # a revisao que entrou no meio
+                # a que entrou por o colega ter descartado esta nao se envia: o descarte deixa de valer
+                depois_do_descarte = nova if nova in versoes_de_volta(conn, medicao_id) else None
+                nova = None if depois_do_descarte else nova
                 campos = oficio_e_processo(conn, m, dados, datetime.date.fromisoformat(data))
                 protocolo_ = campos["numero_protocolo"]
                 rel = None
@@ -1299,6 +1321,12 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                     _gravar_numero_siga(conn, usuario_id, m, protocolo_)
                 if campos["link_siga"]:
                     siga.acompanhar_link_da_medicao(conn, usuario_id, medicao_id, campos["link_siga"])
+                repetida = None
+                if depois_do_descarte:
+                    versao = depois_do_descarte + 1
+                    repetida = {"medicao_id": medicao_id, "versao": versao, "planilha_id": _repetir(
+                        conn, usuario_id, medicao_id, vigente["versao"], versao,
+                        f"Volta à versão {vigente['versao']}, registrada como enviada ao órgão depois de descartada", {})}
             except BaseException:
                 if gravado.get("novo"):         # ainda sob o lock: o arquivo que ESTE registro criou sai
                     try:
@@ -1312,11 +1340,12 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
             notas_envio._remover_eml_sem_registro(conn, gravado["rel"])
         raise
     # `envio_auditoria_id`: o evento deste envio, que o Desfazer da tela manda de volta (desfaz este, e nao outro);
-    # `desfaz`: falso no registro que encerrou o envio retido (a tela nao oferece o Desfazer);
+    # `desfaz`: falso no registro que encerrou o envio retido e no da versao descartada (a tela nao oferece o Desfazer);
+    # `repetida`: a versao que entrou, igual a' descartada que foi ao orgao;
     # `versao_por_enviar`: a revisao que entrou enquanto a pessoa registrava, e que ela ainda nao viu;
     # `eml`: o que a Nova medicao (`registrar_com_envio`) limpa se a transacao de fora voltar atras
     return {"medicao_id": medicao_id, "estado": "planilha_enviada", "versao": vigente["versao"],
-            "envio_auditoria_id": envio_id, "desfaz": encerrada is None, "versao_por_enviar": nova,
+            "envio_auditoria_id": envio_id, "desfaz": encerrada is None and repetida is None, "versao_por_enviar": nova, "repetida": repetida,
             "eml": {"rel": gravado["rel"], "novo": bool(gravado.get("novo"))} if gravado.get("rel") else None}
 
 
@@ -1595,9 +1624,12 @@ def eventos_geracao(conn, medicao_ids: list[int], out: dict[int, list[dict]]) ->
             if not isinstance(versao, int):
                 versao = 1
             if isinstance(d.get("volta"), dict):
-                out[int(r["entidade_id"])].append({"data": dia_local(r["criado_em"]), "texto": (
-                    f"Revisão {d['volta']['descartada']} da planilha/carta descartada, sem ter ido ao órgão ({d.get('motivo')})")
-                    + (f" por {r['nome']}" if r["nome"] else "")})
+                # a descartada que depois se registrou como enviada foi ao orgao; a volta a ela e' o proprio envio, ja' dito
+                if saiu := d["volta"].get("descartada"):
+                    foi = saiu not in descartadas(conn, int(r["entidade_id"]))
+                    out[int(r["entidade_id"])].append({"data": dia_local(r["criado_em"]), "texto": (
+                        f"Revisão {saiu} da planilha/carta descartada{'' if foi else ', sem ter ido ao órgão'} ({d.get('motivo')})")
+                        + (f" por {r['nome']}" if r["nome"] else "")})
                 continue
             texto = "Planilha/carta gerada" if versao == 1 else f"Versão {versao} da planilha/carta gerada"
             if isinstance(d.get("recebida"), dict):     # #954: a planilha da resposta do orgao, sem "pelo sistema"

@@ -146,6 +146,26 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.getByText("A Versão 2 entrou enquanto esta página estava aberta e ainda precisa ser enviada.")).toBeTruthy();
   });
 
+  it("a versão que um colega descartou: o formulário diz quem e por quê, o digitado fica, e só o segundo clique registra o envio dela", async () => {
+    servidor(() => detalhe());
+    const AVISO = "A versão 1 foi descartada por Engenharia em 05/11/2026, às 10:12 (achei que era engano). Se ela foi ao órgão, registre assim mesmo: ela volta a ser a versão da medição";
+    apiForm.mockRejectedValueOnce(new ApiErro(409, AVISO, { codigo: "VERSAO_DESCARTADA", mensagem: AVISO }))
+      .mockResolvedValue({ versao: 1, envio_auditoria_id: 77, desfaz: false, versao_por_enviar: null, repetida: { versao: 3 } });
+    const aoRecusar = vi.fn();
+    passo({ aoRecusar });
+    const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+    fireEvent.change(within(form).getByLabelText(/Nº do ofício/), { target: { value: "301/2026" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
+    expect(await within(form).findByText(AVISO)).toBeTruthy();
+    expect((within(form).getByLabelText(/Nº do ofício/) as HTMLInputElement).value).toBe("301/2026");
+    expect(aoRecusar).not.toHaveBeenCalled();
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar assim mesmo" }));
+    const toast = (await screen.findByText("Envio da Versão 1 registrado.")).closest(".k-toast") as HTMLElement;
+    expect(toast.textContent).toContain("Ela volta a ser a versão da medição.");
+    expect(within(toast).queryByRole("button", { name: "Desfazer" })).toBeNull();
+    expect(apiForm.mock.calls.map(c => (c[1] as FormData).get("descartada_vista"))).toEqual([null, "true"]);
+  });
+
   it("data futura não sai; a recusa do servidor aparece no formulário, sem a mensagem flutuante", async () => {
     servidor(() => detalhe());
     apiForm.mockRejectedValue(new ApiErro(422, "Processo ou link do SIGA longo demais (até 300 caracteres)"));

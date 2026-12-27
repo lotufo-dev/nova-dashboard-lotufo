@@ -396,10 +396,11 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
               aoRevisar={() => setPainel("revisao")}
               aoSistema={() => { if (semCartas) relerCartas(); setPainel("sistema"); }}
               aoReserva={r => setReserva(r)} aoRecusar={recusado}
-              aoRegistrar={(prazo, { envio_auditoria_id: envioId, desfaz, versao_por_enviar: porEnviar }) => {
+              aoRegistrar={(prazo, { envio_auditoria_id: envioId, desfaz, versao_por_enviar: porEnviar, repetida }) => {
                 setRecusa(""); duvida.resolvida();
-                mostrar({ titulo: porEnviar ? `Envio da ${rotuloVersao(vigente.versao)} registrado.` : "Envio registrado.",
-                  texto: porEnviar ? `A ${rotuloVersao(porEnviar)} entrou enquanto esta página estava aberta e ainda precisa ser enviada.` : undefined,
+                mostrar({ titulo: porEnviar || repetida ? `Envio da ${rotuloVersao(vigente.versao)} registrado.` : "Envio registrado.",
+                  texto: porEnviar ? `A ${rotuloVersao(porEnviar)} entrou enquanto esta página estava aberta e ainda precisa ser enviada.`
+                    : repetida ? "Ela volta a ser a versão da medição." : undefined,
                   ...(desfaz === false ? {} : desfazerAte(prazo, () => void desfazer(vigente.versao, prazo, envioId))) });
                 return depois();
               }} />
@@ -439,7 +440,9 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
 
 /** O registro do envio externo, como o servidor o devolve. `desfaz`: falso no que encerrou o envio retido, que nao tem o Desfazer;
  *  `versao_por_enviar`: a revisao que entrou enquanto a pessoa registrava o envio da versao que via. */
-type RegistroDeFora = { envio_auditoria_id?: number; desfaz?: boolean; versao_por_enviar?: number | null };
+type RegistroDeFora = { envio_auditoria_id?: number; desfaz?: boolean; versao_por_enviar?: number | null;
+  /** a versao que entrou, igual a' que se registrou, quando um colega a tinha descartado: a que foi ao orgao volta a valer */
+  repetida?: { versao: number } | null };
 
 /** "Registrar envio externo": data (hoje; sem data futura), meio, oficio, processo ou link do SIGA e o .eml. No pe',
  *  "Registrar revisão" (link, sem revisao pendente), o registro (cheio) e "Enviar ao órgão" (contorno, a janela). */
@@ -466,6 +469,8 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
   const envio = useEnvioDeArquivo({ antes: "Registrando…", depois: eml ? undefined : "Registrando…", oQue: "o envio externo da planilha" });
   // registrado: ate' o passo se ler de novo e tirar o formulario da tela, o segundo clique registraria outra vez
   const [registrado, setRegistrado] = useState(false);
+  // um colega descartou esta versao com a pagina aberta: so' se registra depois de a pessoa ler quem, quando e por que
+  const [descartada, setDescartada] = useState(false);
   const ocupado = envio.enviando || registrado;
   const rev = vigente.versao > 1 ? ` · ${rotuloVersao(vigente.versao)}` : "";
   const faltaData = !data ? "Informe a data do envio." : data > hojeLocal() ? "Não aceita data futura." : undefined;
@@ -497,19 +502,23 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
     if (oficio.trim()) fd.append("numero_oficio", oficio.trim());
     if (processo.trim()) fd.append("numero_protocolo", processo.trim());
     if (eml) fd.append("eml", eml);
+    if (descartada) fd.append("descartada_vista", "true");
     // a resposta que se perdeu, refeita pela leitura: o evento do envio nao vem nela, e o registro que encerrou o envio retido nao se desfaz
     const entrou = async () => {
       const x = await api<DetalhePlanilha>(`/api/medicoes/${d.id}`), ultima = Math.max(...x.planilhas.map(v => v.versao));
       const e = (x.envio_planilha.envios as EnvioDet[]).find(y => y.origem === "externo"
         && y.versao === vigente.versao && y.enviado_em === data && y.meio === meio && (y.link_siga ?? y.numero_protocolo ?? "") === processo.trim()
         && (!oficio.trim() || mesmoOficio(oficio, y.numero_oficio)));          // sem o nº digitado, o servidor poe o da carta assinada
-      return e && { desfaz: !retido, versao_por_enviar: ultima > vigente.versao && revisaoPendente(x) ? ultima : null };
+      return e && { desfaz: !retido && !descartada, versao_por_enviar: ultima > vigente.versao && revisaoPendente(x) ? ultima : null,
+        repetida: x.planilhas.find(v => v.versao === ultima && v.volta_a === vigente.versao) };
     };
     envio.enviar<RegistroDeFora>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd, entrou, { formulario: true, feito: async r => {
       setRegistrado(true);
       await aoRegistrar(r.envio_auditoria_id ? prazoDoDesfazer() : prazo, r);
       setRegistrado(false);
     } }).catch((e: unknown) => {                                       // o motivo esta' em envio.erro
+      // relido, o passo sairia da tela com o que se digitou: a versao ja' nao seria a da medicao
+      if (e instanceof ApiErro && e.corpo?.codigo === "VERSAO_DESCARTADA") { setDescartada(true); return; }
       if (envioReservado(e)) aoReserva(e.corpo);
       aoRecusar(e);
     });
@@ -524,7 +533,7 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
             <BotaoLink onClick={aoRevisar}>{pendente ? "Corrigir a revisão" : "Registrar revisão"}</BotaoLink>
             {pendente && <BotaoLink onClick={aoVoltar}>Voltar à versão enviada</BotaoLink>}
           </span>}</LadoRodape>
-          <Botao tom="cheio" igual icone="lapis" type="submit" ocupado={ocupado} gerundio={envio.texto}>{`Registrar envio externo${rev}`}</Botao>
+          <Botao tom="cheio" igual icone="lapis" type="submit" ocupado={ocupado} gerundio={envio.texto}>{descartada ? "Registrar assim mesmo" : `Registrar envio externo${rev}`}</Botao>
           {podeEnviar && <Botao igual icone="correio" disabled={ocupado} onClick={aoSistema}>{d.envio_planilha.falha_entrega ? "Corrigir e reenviar" : "Enviar ao órgão"}</Botao>}
           {pacote && <Botao igual icone="baixar" disabled={ocupado} ocupado={zip.baixando} gerundio={zip.texto} onClick={baixarPacote}>Baixar pacote</Botao>}
         </>

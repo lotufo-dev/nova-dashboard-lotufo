@@ -2268,6 +2268,59 @@ def test_revisao_registrada_por_engano_sai_da_vez_e_o_boletim_do_orgao_entra(cli
     assert _registrar_boletim(client_admin, mid).status_code == 201
 
 
+def test_registro_do_envio_da_revisao_que_um_colega_descartou(client_admin):
+    """Uma pessoa mandou a revisao por fora e, antes de registrar, outra a descartou. O registro diz quem descartou, quando e
+    por que; confirmado, a revisao que foi ao orgao volta a ser a da medicao. Dois cliques ao mesmo tempo registram um."""
+    import threading
+    cl = client_admin
+    cid = _contrato(cl)
+    mid = _nova_planilha(cl, cid).json()["medicao_id"]
+    assert _enviar_por_fora(cl, mid).status_code == 201
+    assert cl.post(f"/api/medicoes/{mid}/planilhas", files=_arquivos_planilha("revisao"), data={
+        "motivo": "fiscal pediu", "periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": "20.000,01"}).status_code == 201
+    assert cl.post(f"/api/medicoes/{mid}/planilhas/voltar", json={"versao": 2, "motivo": "achei que era engano"}).status_code == 201
+
+    r = _enviar_por_fora(cl, mid, enviado_em="2026-08-06", versao=2)
+    assert r.status_code == 409 and r.json()["detail"]["codigo"] == "VERSAO_DESCARTADA"
+    assert "A versão 2 foi descartada por Admin em " in r.json()["detail"]["mensagem"] and "(achei que era engano)" in r.json()["detail"]["mensagem"]
+    assert [e["versao"] for e in cl.get(f"/api/medicoes/{mid}").json()["envio_planilha"]["envios"]] == [1]
+
+    largada, respostas = threading.Barrier(2), []
+
+    def junto():
+        largada.wait(timeout=30)
+        respostas.append(_enviar_por_fora(cl, mid, enviado_em="2026-08-06", versao=2, descartada_vista="true"))
+    ts = [threading.Thread(target=junto) for _ in range(2)]
+    [t.start() for t in ts]
+    [t.join(timeout=60) for t in ts]
+    assert sorted(x.status_code for x in respostas) == [201, 422]
+    [r] = [x.json() for x in respostas if x.status_code == 201]
+    assert (r["versao"], r["versao_por_enviar"], r["desfaz"], r["repetida"]["versao"]) == (2, None, False, 4)
+    d = cl.get(f"/api/medicoes/{mid}").json()
+    assert [(p["versao"], p["valor_pedido_centavos"], p["volta_a"]) for p in d["planilhas"]] == [
+        (1, 12_345_67, None), (2, 20_000_01, None), (3, 12_345_67, 1), (4, 20_000_01, 2)]
+    assert [e["versao"] for e in d["envio_planilha"]["envios"]] == [1, 2]
+    textos = [e["texto"] for e in cl.get(f"/api/contratos/{cid}/medicoes").json()[0]["edicoes_valor"]]
+    assert any("enviada por fora em 06/08/2026" in t for t in textos)
+    assert any(t.startswith("Revisão 2 da planilha/carta descartada (") for t in textos) and not any("sem ter ido ao órgão" in t for t in textos)
+    assert cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo/desfazer", json={"envio_auditoria_id": r["envio_auditoria_id"]}).status_code == 409
+    assert _registrar_boletim(cl, mid).status_code == 201
+
+
+def test_registro_da_revisao_descartada_com_outra_ja_por_enviar(client_admin):
+    """Com uma revisao nova registrada depois do descarte, a que falta enviar continua sendo ela."""
+    cl = client_admin
+    mid = _nova_planilha(cl, _contrato(cl)).json()["medicao_id"]
+    assert _enviar_por_fora(cl, mid).status_code == 201
+    revisar = lambda nome, valor: cl.post(f"/api/medicoes/{mid}/planilhas", files=_arquivos_planilha(nome), data={
+        "motivo": "fiscal pediu", "periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": valor}).status_code
+    assert revisar("uma", "20.000,01") == 201
+    assert cl.post(f"/api/medicoes/{mid}/planilhas/voltar", json={"versao": 2, "motivo": "achei que era engano"}).status_code == 201
+    assert revisar("outra", "30.000,01") == 201
+    r = _enviar_por_fora(cl, mid, enviado_em="2026-08-06", versao=2, descartada_vista="true")
+    assert (r.status_code, r.json()["versao_por_enviar"], r.json()["repetida"], r.json()["desfaz"]) == (201, 4, None, True)
+
+
 def test_revisao_enviada_antes_do_primeiro_envio_e_recusada(client_admin):
     cid = _contrato(client_admin)
     mid = _nova_planilha(client_admin, cid).json()["medicao_id"]
