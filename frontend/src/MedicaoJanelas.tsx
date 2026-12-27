@@ -69,7 +69,8 @@ const invalido = (erro: string | undefined, id: string) =>
 
 /** Corrigir o valor aprovado (`campo="atestado"`) ou o solicitado (`"protocolado"`). `metades`: o grupo da pagina (no par,
  *  a medicao e o reajuste); so' entram as que aceitam a edicao, e com mais de uma a janela pergunta de qual metade
- *  (.k-segmentos), como no prototipo. Mesma chamada do FormValor: PUT /api/medicoes/{id}/valor. */
+ *  (.k-segmentos), como no prototipo. Na pagina do par o campo diz de qual metade e' o valor, tambem com uma so' editavel.
+ *  Corrigir grava cada metade que mudou. Mesma chamada do FormValor: PUT /api/medicoes/{id}/valor. */
 export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar, erro, campo, metades }: BaseJanela & {
   campo: "protocolado" | "atestado"; metades?: Medicao[];
 }) {
@@ -80,28 +81,45 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
   const alvo = lista.find(x => x.id === qual) ?? lista[0];
   const centavos = (x: Medicao) => (campo === "protocolado" ? x.valor_protocolado_centavos : x.valor_atestado_centavos);
   const [valores, setValores] = useState<Record<number, string>>(() => Object.fromEntries(lista.map(x => [x.id, brlCampo(centavos(x))])));
-  const [data, setData] = useState(alvo.atestado_em ?? "");
+  const [datas, setDatas] = useState<Record<number, string>>(() => Object.fromEntries(lista.map(x => [x.id, x.atestado_em ?? ""])));
   const [tentou, setTentou] = useState(false);
   const valor = valores[alvo.id] ?? "";
   const aprovado = campo === "atestado";
   const erroValor = tentou && !valor ? "Informe o valor." : undefined;
+  const rotulo = aprovado ? "Valor aprovado" : "Valor solicitado";
+  const rotuloDe = (x: Medicao) => (metades && metades.length > 1 ? `${rotulo} ${x.tipo === "reajuste" ? "do reajuste" : `da ${nomeDaMetade(x)}`}` : rotulo);
+
+  /** O valor colado em formato que o servidor recusa: o campo segura o erro (CampoValor, C3) e recebe o foco. */
+  function coladoRecusado(): boolean {
+    const entrada = document.getElementById(`${id}-valor`) as HTMLInputElement | null;
+    if (!entrada?.validity.customError) return false;
+    entrada.focus();
+    return true;
+  }
 
   async function salvar() {
     setTentou(true);
-    const entrada = document.getElementById(`${id}-valor`) as HTMLInputElement | null;
-    // valor colado em formato que o servidor recusa: o campo segura o erro e nada e' gravado (CampoValor, C3)
-    if (!valor || entrada?.validity.customError) { entrada?.focus(); return; }
-    const ok = await agir(() => api(`/api/medicoes/${alvo.id}/valor`, {
-      method: "PUT", body: JSON.stringify({
-        campo, valor,
-        // a data so' viaja com o aprovado (o servidor recusa com o solicitado) e so' preenchida: vazia, a anterior fica
-        ...(aprovado && data ? { data } : {}),
-      }),
-    }), aprovado ? "Valor aprovado corrigido." : "Valor solicitado corrigido.");
-    if (ok) aoFechar();
+    if (coladoRecusado()) return;
+    const mudou = (x: Medicao) => (valores[x.id] ?? "") !== brlCampo(centavos(x)) || (aprovado && (datas[x.id] ?? "") !== (x.atestado_em ?? ""));
+    const mudadas = lista.filter(mudou);
+    const gravar = mudadas.length ? mudadas : [alvo];
+    const vazia = gravar.find(x => !valores[x.id]);
+    if (vazia) { setQual(vazia.id); document.getElementById(`${id}-valor`)?.focus(); return; }
+    // uma de cada vez, com a pagina relida no meio: se a segunda for recusada, a primeira ja' aparece gravada
+    for (const x of gravar) {
+      const data = datas[x.id];
+      const ok = await agir(() => api(`/api/medicoes/${x.id}/valor`, {
+        method: "PUT", body: JSON.stringify({
+          campo, valor: valores[x.id],
+          // a data so' viaja com o aprovado (o servidor recusa com o solicitado) e so' preenchida: vazia, a anterior fica
+          ...(aprovado && data ? { data } : {}),
+        }),
+      }), `${rotuloDe(x)} corrigido.`);
+      if (!ok) { setQual(x.id); return; }
+    }
+    aoFechar();
   }
 
-  const rotuloValor = aprovado ? "Valor aprovado (R$)" : "Valor solicitado (R$)";
   return (
     <Janela titulo={aprovado ? "Corrigir o valor aprovado" : "Corrigir o valor solicitado"} largura="media" formulario aoFechar={aoFechar}
       texto={`${obra} · ${titulo}${aprovado ? " · aprovado registrado sem o PDF do boletim" : ""}`}
@@ -113,7 +131,7 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
             <div className="k-segmentos" role="group" aria-labelledby={`${id}-metade`}>
               {lista.map(x => (
                 <button key={x.id} type="button" className="k-segmentos__opcao" aria-pressed={x.id === alvo.id}
-                  onClick={() => { setQual(x.id); if (aprovado) setData(x.atestado_em ?? ""); }}>
+                  onClick={() => { if (!coladoRecusado()) setQual(x.id); }}>
                   {x.tipo === "reajuste" ? "Reajuste" : `${x.numero}ª medição`}
                 </button>
               ))}
@@ -121,15 +139,16 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
           </div>
         )}
         <Grade n={aprovado ? 2 : 1}>
-          <Campo rotulo={rotuloValor} id={`${id}-valor`} obrigatorio erro={erroValor}
+          <Campo rotulo={`${rotuloDe(alvo)} (R$)`} id={`${id}-valor`} obrigatorio erro={erroValor}
             ajuda={aprovado ? undefined : "Somente quando o valor não vier da planilha nem do espelho"}>
-            <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor}
+            {/* so' o solicitado do reajuste pode ser negativo (#589): o servidor recusa o sinal nos outros */}
+            <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} comSinal={!aprovado && alvo.tipo === "reajuste"}
               onChange={v => setValores(atual => ({ ...atual, [alvo.id]: v }))} />
           </Campo>
           {aprovado && (
             <Campo rotulo="Data da aprovação" id={`${id}-data`}>
               <input id={`${id}-data`} name="data_atesto" type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()}
-                value={data} onChange={ev => setData(ev.target.value)} />
+                value={datas[alvo.id] ?? ""} onChange={ev => { const d = ev.target.value; setDatas(atual => ({ ...atual, [alvo.id]: d })); }} />
             </Campo>
           )}
         </Grade>
