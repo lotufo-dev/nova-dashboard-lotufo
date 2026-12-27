@@ -130,6 +130,8 @@ def _protocolo_do_orgao(o: dict, onde: str, erros: list[str]) -> None:
     # issue #954: como o orgao recebe a planilha/carta (por e-mail, o sistema envia; pelo portal, monta o pacote)
     if "canal" in o and o["canal"] not in ("email", "portal"):
         erros.append(f"{onde}: canal: use email ou portal")
+    for campo in ("protocolo_para", "protocolo_assinados_para", "protocolo_copia"):
+        _emails(o.get(campo), campo, lambda c, msg: erros.append(f"{onde}: {c}: {msg}"))
     if o.get("carta_destinatario") is not None and not _textos(o["carta_destinatario"]):
         erros.append(f"{onde}: carta_destinatario: use uma lista de linhas de texto")
     for i, p in enumerate(o.get("pecas") or []):
@@ -678,6 +680,21 @@ def _arquivo_do_cadastro(raiz: Path, rel, campo: str, falha) -> str | None:
     return str(p)
 
 
+def _emails(valor, campo: str, falha) -> list[str]:
+    """Lista de e-mails do cadastro, em minusculas e sem repeticao. Um endereco solto, sem os colchetes, seria lido letra
+    por letra."""
+    if valor is None:
+        return []
+    if not isinstance(valor, list):
+        falha(campo, "use uma lista de e-mails (um por linha, com hífen)")
+        return []
+    emails = list(dict.fromkeys(str(e).strip().lower() for e in valor))
+    for em in emails:
+        if not _EMAIL.match(em):
+            falha(campo, f"e-mail inválido: {em!r}")
+    return emails
+
+
 def _garantia(bruto: dict, raiz: Path, c: dict, falha) -> None:
     """Issue #65: `garantia` e' `{apolice, vigencia_fim, arquivo}`; o endosso a substitui. A ART saiu do
     contrato (#239): `art: null` ainda passa, com valor e' recusada."""
@@ -735,16 +752,8 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
         falha("lei", f"use uma de {LEIS}")
     if bruto.get("status") not in STATUS:
         falha("status", f"use um de {STATUS}")
-    copia_extras = bruto.get("copia_extras")
-    if copia_extras is None:
-        copia_extras = []
-    if not isinstance(copia_extras, list):
-        falha("copia_extras", "use uma lista de e-mails (um por linha, com hífen)")
-        copia_extras = []
-    copia_extras = list(dict.fromkeys(str(e).strip().lower() for e in copia_extras))
-    for em in copia_extras:
-        if not _EMAIL.match(em):
-            falha("copia_extras", f"e-mail inválido: {em!r}")
+    copia_extras = _emails(bruto.get("copia_extras"), "copia_extras", falha)
+    destinatarios_extras = _emails(bruto.get("destinatarios_extras"), "destinatarios_extras", falha)
 
     c = {"nome_curto": nome, "numero_instrumento": str(bruto.get("numero_instrumento") or ""),
          "orgao": bruto.get("orgao"), "entidade": bruto.get("entidade"),
@@ -757,7 +766,7 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
          "centros_custo_anteriores_rm": [str(x).strip() for x in bruto.get("centros_custo_anteriores_rm") or []
                                          if str(x).strip()],
          "sem_reajuste": bool(bruto.get("sem_reajuste", False)),
-         "destinatarios_extras": [str(e).strip().lower() for e in bruto.get("destinatarios_extras") or []],
+         "destinatarios_extras": destinatarios_extras,
          # 2026-10-14: copia que muda por obra (engenheiro da obra); soma-se a protocolo_copia do orgao
          "copia_extras": copia_extras,
          "valor_original_centavos": 0, "percentual_direito_bp": 10000,

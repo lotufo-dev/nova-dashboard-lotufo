@@ -301,6 +301,19 @@ def test_numero_do_orgao_que_nao_e_numero_e_recusado(tmp_path, campo, valor):
         assert ca.preparar(_escrever(tmp_path, orgaos=[{**ORGAO, campo: certo}]))["orgaos"][0]["regras"][campo] == certo
 
 
+@pytest.mark.parametrize("campo", ["destinatarios_extras", "protocolo_para", "protocolo_assinados_para", "protocolo_copia"])
+def test_email_fora_de_lista_ou_invalido_e_recusado_na_obra_e_no_orgao(tmp_path, campo):
+    """Sem colchetes, o endereco virava uma letra por destinatario."""
+    def pasta(valor):
+        if campo == "destinatarios_extras":
+            return _escrever(tmp_path, contratos=[{**CONTRATO, campo: valor}])
+        return _escrever(tmp_path, orgaos=[{**ORGAO, campo: valor}])
+    assert any(f"{campo}: use uma lista de e-mails" in e for e in _erros(pasta("supervisora@exemplo.com.br")))
+    assert any(f"{campo}: e-mail inválido: 'supervisora'" in e for e in _erros(pasta(["supervisora"])))
+    for certo in (["Supervisora@exemplo.com.br"], [], None):
+        assert ca.preparar(pasta(certo))["avisos"] == []
+
+
 def test_copia_extras_do_contrato_normalizada_e_validada(tmp_path):
     cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "copia_extras": [" Eng.Obra@Lotufo.com ", "eng.obra@lotufo.com"]}]))
     assert cad["contratos"][0]["copia_extras"] == ["eng.obra@lotufo.com"]
