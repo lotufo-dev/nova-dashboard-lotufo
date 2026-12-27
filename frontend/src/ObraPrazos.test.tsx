@@ -125,10 +125,13 @@ describe.each(CASOS)("Janela $titulo", caso => {
     expect(aoGravar).not.toHaveBeenCalled();
     expect(botao(caso.botao).disabled).toBe(false);
     expect(trava().disabled).toBe(false);
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(true);       // o que se preencheu se perde ao fechar
     fireEvent.click(botao("Cancelar"));
+    expect(confirmar).not.toHaveBeenCalled();
     fireEvent.click(botao("Fechar"));
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(aoFechar).toHaveBeenCalledTimes(3);
+    confirmar.mockRestore();
   });
 });
 

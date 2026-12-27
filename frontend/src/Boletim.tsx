@@ -17,6 +17,7 @@ import { useMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Janela, Selo, Trava } from "./pecasKit";
 import { JA_ENTROU, mesmoArquivo, mesmoTexto, NAO_ENTROU, usePedidoConferido } from "./pedidoConferido";
+import { useRascunho } from "./rascunho";
 import { fmtDataPura, hojeLocal } from "./tempo";
 import { coladoRecusado } from "./valorColado";
 
@@ -196,6 +197,7 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
   const envio = useEnvioDeArquivo({ antes: "Registrando…" });
   const leitura = useRef(0);
   const hoje = hojeLocal();
+  useRascunho(!!(arquivo || numero.trim() || data || valor || motivo.trim()));
 
   const pedido = m.valor_protocolado_centavos;
   const aprovado = centavos(valor);

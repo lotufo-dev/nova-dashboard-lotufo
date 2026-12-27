@@ -8,6 +8,7 @@ import { motivoDoEnvio } from "./emailAoOrgao";
 import EnvioNotaTa from "./EnvioNotaTa";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { MS_PERGUNTA } from "./pedidoConferido";
+import { haRascunho } from "./rascunho";
 import { hojeLocal } from "./tempo";
 import type { Envio } from "./NotasAEnviar";
 
@@ -1279,6 +1280,33 @@ describe("Envio da nota no kit", () => {
     expect([saiu.assunto, saiu.copia]).toEqual(["URGENTE", ["fiscal@exemplo.com.br", "diretor@exemplo.gov.br"]]);
     expect(saiu.corpo).toContain("Favor juntar ao processo 123/2026.");
     expect(saiu.corpo).toContain("Diário: https://exemplo.sharepoint.com/d");
+  });
+
+  it("sair do passo e voltar, ou juntar outra nota, não perde o e-mail escrito nem a justificativa; enviado, ele se esquece", async () => {
+    const comMotivo = (extra = {}) => det({ pendencias: [], envio: PRONTO, exige_justificativa: true, ...extra });
+    responder(null, caminho => (/\/api\/notas\/envio\/[78]$/.test(caminho) ? comMotivo() : caminho.endsWith("/enviar") ? { envio_id: 1 } : undefined));
+    const confirmar = vi.spyOn(window, "confirm");
+    const { unmount } = montar({ envios: [PRONTO] });
+    fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "URGENTE" } });
+    const corpo = screen.getByLabelText("Corpo do e-mail");
+    corpo.innerHTML = "<div>Prezados,</div><div>O empenho vence dia 30.</div>";
+    fireEvent.input(corpo);
+    fireEvent.change(screen.getByLabelText(/^Justificativa/), { target: { value: "Apostilamento em trâmite no órgão" } });
+    expect(haRascunho()).toBe(false);           // trocar de passo nao pergunta: nada se perde
+    unmount();
+    // a outra nota entrou: outro protocolo e outra chave, da mesma medicao
+    montar({ envios: [{ ...PRONTO, chave: "c1:m10-m11", medicao_ids: [10, 11], protocolo_id: 8 }] });
+    expect(((await screen.findByLabelText("Assunto")) as HTMLTextAreaElement).value).toBe("URGENTE");
+    expect(screen.getByLabelText("Corpo do e-mail").textContent).toBe("Prezados,O empenho vence dia 30.");
+    expect((screen.getByLabelText(/^Justificativa/) as HTMLTextAreaElement).value).toBe("Apostilamento em trâmite no órgão");
+    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/notas/envio/8/enviar")).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    cleanup();
+    montar({ envios: [PRONTO] });
+    expect(((await screen.findByLabelText("Assunto")) as HTMLTextAreaElement).value).toBe("Nota fiscal 2318");
+    expect(confirmar).not.toHaveBeenCalled();
   });
 
   // o texto cita os anexos ("Seguem, em anexo, …"): ia o de antes, com o anexo que voltou sem ser citado

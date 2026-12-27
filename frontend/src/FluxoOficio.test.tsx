@@ -495,8 +495,11 @@ describe("Um aviso por ato no cartão do ofício", () => {
     await waitFor(() => expect(janela.hasAttribute("open")).toBe(true));
     await descarte.recusar(new ApiErro(422, "Pleito enviado não se descarta"));
     expect(screen.getByRole("alert").closest("dialog")).toBe(janela);
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(true);       // o motivo escrito se perde ao fechar
     fireEvent.click(botao("Fechar"));
     expect(document.querySelector("dialog")).toBeNull();
+    expect(confirmar).toHaveBeenCalledTimes(1);
+    confirmar.mockRestore();
   });
 
   it("Descartar: a janela fecha e “Ofício descartado.” diz qual; até a lista reler, nada mais se faz no cartão", async () => {

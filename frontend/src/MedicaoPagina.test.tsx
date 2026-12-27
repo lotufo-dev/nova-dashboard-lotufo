@@ -140,6 +140,26 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     expect(screen.getByRole("tabpanel", { name: "Envio da nota" })).toBeTruthy();
   });
 
+  it("trocar de passo com o boletim preenchido pergunta; recusar fica nele, com o que se digitou", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+    pagina();
+    const numero = () => screen.getByLabelText(/^Nº no órgão/) as HTMLInputElement;
+    await screen.findByLabelText(/^Nº no órgão/);
+    const planilha = within(abas()).getAllByRole("tab")[0];
+    fireEvent.click(planilha);
+    fireEvent.click(within(abas()).getAllByRole("tab")[1]);
+    expect(confirmar).not.toHaveBeenCalled();
+    fireEvent.change(numero(), { target: { value: "12/2026" } });
+    fireEvent.click(planilha);
+    expect(confirmar).toHaveBeenCalledTimes(1);
+    expect(numero().value).toBe("12/2026");
+    confirmar.mockReturnValue(true);
+    fireEvent.click(planilha);
+    expect(screen.queryByLabelText(/^Nº no órgão/)).toBeNull();
+    confirmar.mockRestore();
+  });
+
   it("#passo-N abre o passo; as âncoras antigas (#etapa-N, #notas) abrem onde a coisa mora hoje", async () => {
     responder();
     for (const [secao, passo] of [["passo-4", "Notas"], ["etapa-2", "Espelhos"], ["notas", "Notas"], ["etapa-4", "Envio da nota"]]) {

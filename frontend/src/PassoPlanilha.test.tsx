@@ -663,6 +663,35 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(idas()[1].copia).toContain("supervisora@orgao-a.exemplo.com.br");
   });
 
+  it("fechar a janela pelo Esc guarda o e-mail escrito; Descartar pergunta, e só aí ele se perde", async () => {
+    api.mockImplementation(async (url: string) => (url === "/api/medicoes/5" ? detalhe()
+      : url === "/api/medicoes/5/envio-planilha/previa" ? { ...PREVIA, pendencias: [] } : []));
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+    passo();
+    const abrir = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+      return within(screen.getByRole("dialog"));
+    };
+    let janela = await abrir();
+    fireEvent.change(janela.getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(janela.getByRole("button", { name: "Montar o e-mail" }));
+    fireEvent.change(await janela.findByLabelText("Assunto"), { target: { value: "Planilha com o item 4 revisto" } });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(confirmar).not.toHaveBeenCalled();
+    janela = await abrir();
+    expect((await janela.findByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Planilha com o item 4 revisto");
+    fireEvent.click(janela.getByRole("button", { name: "Descartar" }));
+    expect(confirmar).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    confirmar.mockReturnValue(true);
+    fireEvent.click(janela.getByRole("button", { name: "Descartar" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    janela = await abrir();
+    expect((janela.getByLabelText(/Nº do ofício/) as HTMLInputElement).value).toBe("");
+    confirmar.mockRestore();
+  });
+
   it("onde o sistema não envia (MT-PAR, SES), o motivo aparece e fica só o registro externo", async () => {
     const motivo = "Na SES-MT não há envio da planilha/carta: a medição vai com a nota";
     servidor(() => detalhe({}, { disponivel: false, motivo }));

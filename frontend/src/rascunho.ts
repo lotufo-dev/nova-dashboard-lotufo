@@ -1,46 +1,87 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
-// Guarda de rascunho (issue #27): formulario com coisa digitada que ainda nao foi salva nem enviada (espelho,
-// cronograma, e-mail, carta). Cada formulario declara `useRascunho(sujo)`; o roteador (`ir`, Voltar) e o
-// navegador (recarregar, fechar a aba) perguntam antes de jogar fora.
+// Guarda de rascunho (issue #27): o que se digitou ou anexou e ainda nao foi salvo nem enviado nao some sem a pessoa querer.
+// Cada formulario declara `useRascunho(sujo)`, e quem o tiraria da tela pergunta antes: o roteador (`ir`, Voltar), os passos da
+// medicao, o Esc e o X da `Janela` e o navegador (recarregar, fechar a aba). A `Janela` ve sozinha o que se digita nela; o arquivo
+// escolhido, ela so' sabe pelo `useRascunho`. O e-mail (`guardarRascunho`) fica na memoria da pagina e volta como estava: por ele so'
+// se pergunta antes de recarregar.
 
-const sujos = new Set<symbol>();
+/** `janela`: digitado na janela aberta. `recarga`: o arquivo que sobe segue no servidor para quem sai da tela, e so' o recarregar o corta. */
+type Marca = "tela" | "janela" | "recarga";
+const sujos = new Map<symbol, Marca>();
+const guardados = new Map<string, unknown>();
 
 export const AVISO_RASCUNHO = "Há alterações que ainda não foram salvas ou enviadas. Sair desta tela e perder o que foi digitado?";
+export const AVISO_JANELA = "Fechar esta janela e perder o que foi preenchido?";
 
-export function haRascunho(): boolean {
-  return sujos.size > 0;
+const marcado = (...de: Marca[]) => [...sujos.values()].some(m => de.includes(m));
+
+/** `comJanela`: tambem o digitado na janela aberta. O `ir` nao o conta: com ela por cima, quem navega e' o ato dela, ja' feito. */
+export function haRascunho(comJanela = false): boolean {
+  return comJanela ? marcado("tela", "janela") : marcado("tela");
 }
 
-/** Pergunta antes de sair da tela; sem rascunho, deixa passar sem perguntar. */
-export function confirmarSaida(): boolean {
-  return !haRascunho() || window.confirm(AVISO_RASCUNHO);
+/** Pergunta antes de sair da tela (ou do passo da medicao); sem rascunho, deixa passar sem perguntar. */
+export function confirmarSaida(comJanela = false): boolean {
+  return !haRascunho(comJanela) || window.confirm(AVISO_RASCUNHO);
 }
 
-// A saida ja' perguntada por `confirmarSaida` e que termina recarregando a pagina (Sair, na moldura): o recarregar nao
-// pergunta de novo pela caixa do navegador.
+/** O mesmo para o que termina recarregando a pagina (Sair, entrar com outra conta): os guardados tambem se perdem. */
+export function confirmarRecarga(): boolean {
+  return (sujos.size === 0 && guardados.size === 0) || window.confirm(AVISO_RASCUNHO);
+}
+
+// A saida ja' perguntada e que termina recarregando a pagina (Sair, na moldura): o recarregar nao pergunta de novo pela caixa do
+// navegador.
 let liberada = false;
 
 /** O recarregar que vem a seguir ja' foi confirmado: a caixa "sair do site?" do navegador nao aparece. */
 export function liberarSaida(): void { liberada = true; }
 
 function antesDeFechar(ev: BeforeUnloadEvent) {
-  if (liberada || !haRascunho()) return;
+  if (liberada) return;
   ev.preventDefault();
   ev.returnValue = "";
 }
 
+function ouvirONavegador() {
+  if (sujos.size + guardados.size > 0) window.addEventListener("beforeunload", antesDeFechar);
+  else window.removeEventListener("beforeunload", antesDeFechar);
+}
+
 /** Marca o formulario como sujo enquanto `sujo` for verdadeiro; ao desmontar, solta a marca. */
-export function useRascunho(sujo: boolean) {
+export function useRascunho(sujo: boolean, de: Marca = "tela") {
   const id = useRef(Symbol("rascunho"));
   useEffect(() => {
     if (!sujo) return;
     const marca = id.current;
-    if (sujos.size === 0) window.addEventListener("beforeunload", antesDeFechar);
-    sujos.add(marca);
-    return () => {
-      sujos.delete(marca);
-      if (sujos.size === 0) window.removeEventListener("beforeunload", antesDeFechar);
-    };
-  }, [sujo]);
+    sujos.set(marca, de);
+    ouvirONavegador();
+    return () => { sujos.delete(marca); ouvirONavegador(); };
+  }, [sujo, de]);
+}
+
+/** As marcas de agora: a `Janela` as guarda ao abrir, e o que se sujou depois e' dela. */
+export const marcasDeRascunho = (): Set<symbol> => new Set(sujos.keys());
+export const sujouDepois = (antes: Set<symbol>): boolean => [...sujos].some(([m, de]) => de !== "recarga" && !antes.has(m));
+
+/** O que a pessoa escreveu sai da tela (outro passo, a janela que fecha) e volta como estava. `undefined`: nao ha' o que guardar. */
+export function guardarRascunho(chave: string, valor: unknown): void {
+  if (valor === undefined) guardados.delete(chave); else guardados.set(chave, valor);
+  ouvirONavegador();
+}
+/** Enviado ou descartado: esquece a chave e as que nascem dela ("nota:12" leva "nota:12/justificativa"). */
+export function esquecerRascunho(chave: string): void {
+  for (const k of guardados.keys()) if (k === chave || k.startsWith(`${chave}/`)) guardados.delete(k);
+  ouvirONavegador();
+}
+/** A pagina que recarrega comeca sem nada guardado (os testes, entre um e outro). */
+export function esquecerTudo(): void { guardados.clear(); ouvirONavegador(); }
+export function rascunhoGuardado<T>(chave: string | undefined): T | undefined {
+  return chave === undefined ? undefined : guardados.get(chave) as T | undefined;
+}
+/** Um campo de texto que fica guardado com o e-mail que ele acompanha (a justificativa, o no do oficio). */
+export function useGuardado(chave: string, inicial = ""): [string, (texto: string) => void] {
+  const [texto, setTexto] = useState(() => rascunhoGuardado<string>(chave) ?? inicial);
+  return [texto, novo => { setTexto(novo); guardarRascunho(chave, novo === inicial ? undefined : novo); }];
 }

@@ -9,7 +9,7 @@ import type { Usuario } from "./Login";
 import { gruposDe, ITENS, itemAceso, paraDoItem } from "./menuMoldura";
 import { itemDe, temPagina } from "./navegacao";
 import { ProvedorMensagens } from "./mensagemFlutuante";
-import { confirmarSaida, liberarSaida } from "./rascunho";
+import { confirmarRecarga, liberarSaida } from "./rascunho";
 import JanelaDoDia from "./JanelaDoDia";
 import Sino from "./Sino";
 import type { Ir, Rota } from "./rota";
@@ -95,7 +95,7 @@ function Avatar({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
   // rascunho, mas ja' sem sessao.
   async function sair() {
     if (saindo) return;
-    if (!confirmarSaida()) return;
+    if (!confirmarRecarga()) return;
     setErro(false); setSaindo(true);
     try {
       await api("/api/auth/logout", { method: "POST" });

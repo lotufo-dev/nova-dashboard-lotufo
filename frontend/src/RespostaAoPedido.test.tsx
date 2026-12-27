@@ -252,6 +252,25 @@ describe("Responder com documento: o arquivo subindo e o e-mail saindo", () => {
   const PREVIA = { para: ["protocolo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"], copia: [], assunto: "RE: Nota fiscal", corpo: "Encaminho o documento.",
     total: 2048, limite: 25 * 1024 * 1024, pendencias: [], resposta: null, anexos: [{ nome: "cno.pdf", tamanho: 2048, sha256: "a".repeat(64), origem: "anexo" }] };
 
+  it("trocar os documentos ou fechar a janela não apaga o e-mail escrito", async () => {
+    servidor();
+    render(<PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} />);
+    const montarEmail = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Montar o e-mail" }));
+      return await screen.findByLabelText("Assunto") as HTMLTextAreaElement;
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+    await screen.findByText("cno.pdf");
+    fireEvent.change(await montarEmail(), { target: { value: "RE: Nota fiscal, com a CNO nova" } });
+    fireEvent.click(screen.getByRole("button", { name: "Trocar os documentos" }));
+    expect((await montarEmail()).value).toBe("RE: Nota fiscal, com a CNO nova");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+    await screen.findByText("cno.pdf");
+    expect((await montarEmail()).value).toBe("RE: Nota fiscal, com a CNO nova");
+  });
+
   /** O servidor que responde o envio quando o teste manda; `atendido`: a lista de respostas diz que o pedido fechou pelo sistema. */
   function servidor() {
     const s = { ok: (_r: unknown) => {}, erro: (_e: Error) => {}, atendido: false, situacao: { ...SITUACAO } as Record<string, unknown> };
@@ -442,7 +461,7 @@ describe("O envio retido da resposta ao pedido", () => {
     const e = servidor(SAIU, new ApiErro(500, "O e-mail SAIU, mas o registro no sistema falhou."));
     render(<Pagina e={e} />);
     await enviar("O e-mail SAIU, mas o registro no sistema falhou.");
-    fireEvent.click(within(janela()).getByRole("button", { name: "Descartar" }));
+    fireEvent.click(within(janela()).getByRole("button", { name: "Fechar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByText(SAIU)).toBeTruthy();
     // o que ja' saiu nao se responde de novo, nem por fora

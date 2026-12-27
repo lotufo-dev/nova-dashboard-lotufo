@@ -4,7 +4,7 @@ import { api, ApiErro, mensagemDeErro } from "./api";
 import { FilaDoEnvio, useFilaDeEnvio } from "./arquivosKit";
 import { useAgirLocal } from "./Boletim";
 import { emailEnviado, envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type DuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
-import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
+import EmailEnvio, { descartarEmail, useRemetente, type Mensagem } from "./EmailEnvio";
 import { fmtTamanho } from "./formato";
 import AvisoEnvioRetido, { type EnvioReservadoLido } from "./AvisoEnvioRetido";
 import { podeTerFicadoRetido } from "./LiberarEnvio";
@@ -14,6 +14,7 @@ import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Carregando, Janela } from "./pecasKit";
 import { usePedidoConferido, type Entrou } from "./pedidoConferido";
 import { diaMes } from "./Passos";
+import { esquecerRascunho } from "./rascunho";
 import type { AtendimentoDoPedido, RespostaOrgao } from "./respostasOrgao";
 import { fmtDataPura, hojeLocal } from "./tempo";
 
@@ -43,7 +44,7 @@ export function PedidoDaResposta({ r, medicaoId, aoMudar }: { r: RespostaOrgao; 
   if (!r.pedido_aberto && !a && !retido) return null;
   return (
     <div className="k-pilha k-pilha--2">
-      {retido && aoMudar && <AvisoEnvioRetido envio={retido} obra={r.assunto} titulo={TITULO_RETIDO} aoResolver={() => { duvida.resolvida(); aoMudar(); }} />}
+      {retido && aoMudar && <AvisoEnvioRetido envio={retido} obra={r.assunto} titulo={TITULO_RETIDO} aoResolver={concluido => { if (concluido) esquecerRascunho(`resposta:${url}`); duvida.resolvida(); aoMudar(); }} />}
       {r.pedido_aberto ? (
         aoMudar && !retido?.ja_saiu && (
           <div className="k-mensagem__pe" role="group" aria-label="Atender o pedido">
@@ -131,6 +132,7 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
 }) {
   const mostrar = useMensagem();
   const remetente = useRemetente();
+  const rascunho = `resposta:${url}`;     // trocar os documentos ou fechar a janela guarda o e-mail
   const [s, setS] = useState<Situacao | null>(null);
   const [escolhidos, setEscolhidos] = useState<string[]>([]);
   const [previa, setPrevia] = useState<Previa | null>(null);
@@ -198,6 +200,7 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
       await conferir<{ na_conversa?: boolean }>(() => mandarEmail(() => api(`${url}/resposta`, { method: "POST", body: leva }), situacao), duvida.saiu(situacao, mostrarRetido), {
         ato: "enviar", leva, desistiu: duvida.sinal(), dizer: setRecusa,
         feito: (r, aberta) => {
+          esquecerRascunho(rascunho);
           mostrar(emailEnviado("Resposta enviada ao órgão.", msg.para, r.na_conversa === undefined ? ""
             : r.na_conversa ? "Na mesma conversa da nota." : "Saiu como e-mail novo: a conversa da nota não estava na sua caixa."));
           aoEnviado(aberta);
@@ -224,7 +227,7 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
       texto={`Em resposta a ${resposta.remetente_nome || resposta.remetente} · ${diaMes(resposta.recebida_em)} · enviado pela sua conta${remetente ? ` (${remetente})` : ""}`}
       pe={<>
         {enviando && <LadoRodape><p className="k-texto k-texto--pequeno">{PODE_SAIR}</p></LadoRodape>}
-        <Botao disabled={ocupado} onClick={fechar}>Descartar</Botao>
+        <Botao disabled={ocupado} onClick={() => { if (descartarEmail(rascunho)) fechar(); }}>Descartar</Botao>
         {previa
           ? <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={() => enviarDoEmail.current?.()}>{enviando ? "Enviando…" : "Enviar resposta"}</Botao>
           : <Botao tom="cheio" ocupado={fazendo === "montar"} gerundio="Montando…" disabled={!s || !!s.recusa || (ocupado && fazendo !== "montar")}
@@ -237,12 +240,12 @@ export function JanelaResponderComDocumento({ url, resposta, duvida, aoFechar, a
           {reserva && (
             // concluido ou encerrado, a janela nao tem mais o que enviar; so' liberado, ela fica com o e-mail escrito
             <AvisoEnvioRetido envio={reserva} obra={resposta.assunto} titulo={TITULO_RETIDO}
-              aoResolver={concluido => { duvida.resolvida(); if (concluido) aoEnviado(true); else { setRecusa(""); void ler(); } }} />
+              aoResolver={concluido => { duvida.resolvida(); if (concluido) { esquecerRascunho(rascunho); aoEnviado(true); } else { setRecusa(""); void ler(); } }} />
           )}
           {previa ? (
             <>
               {previa.resposta && <p className="k-texto k-texto--apoio">Em resposta a {previa.resposta.assunto}</p>}
-              <EmailEnvio ocupado={ocupado}
+              <EmailEnvio chave={rascunho} ocupado={ocupado}
                 inicial={{ para: previa.para, copia: previa.copia, cco: [], assunto: previa.assunto, corpo: previa.corpo }}
                 aoEnviar={msg => void enviar(msg)}
                 pe={(enviarJa, descartar) => { enviarDoEmail.current = enviarJa; return <div className="k-botao-lista">{descartar}<BotaoLink onClick={() => setPrevia(null)}>Trocar os documentos</BotaoLink></div>; }} />

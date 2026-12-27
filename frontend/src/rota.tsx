@@ -392,7 +392,7 @@ function avisar() {
 
 function aoVoltar() {
   const anterior = ultimo;
-  if (anterior && haRascunho() && window.location.pathname !== anterior.href.split(/[?#]/)[0] && !confirmarSaida()) {
+  if (anterior && haRascunho(true) && window.location.pathname !== anterior.href.split(/[?#]/)[0] && !confirmarSaida(true)) {
     window.history.pushState(anterior.estado, "", anterior.href);
     return;
   }

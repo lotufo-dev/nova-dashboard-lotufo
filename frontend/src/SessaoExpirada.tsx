@@ -3,7 +3,7 @@ import { api, ApiErro, setCsrf } from "./api";
 import { FormularioEntrar } from "./entrarComum";
 import { NOME_DA_MARCA, type Usuario } from "./Login";
 import { EVENTO_JANELA } from "./pecasKit";
-import { confirmarSaida } from "./rascunho";
+import { confirmarRecarga } from "./rascunho";
 
 // A JANELA "SESSAO EXPIRADA" (tela Entrar aprovada em 03/12/2026; docs/adr/0022): quando um pedido volta 401 no meio do
 // trabalho, ela entra por cima da tela que esta' aberta, SEM desmonta-la: o que foi digitado continua la' quando a janela
@@ -108,7 +108,7 @@ export default function SessaoExpirada({ usuario, aoEntrar, aoEntrarComOutraCont
   }
 
   function outraConta() {
-    if (!confirmarSaida()) return;
+    if (!confirmarRecarga()) return;
     aoEntrarComOutraConta();
   }
 

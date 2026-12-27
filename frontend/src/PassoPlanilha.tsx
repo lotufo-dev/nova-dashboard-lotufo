@@ -7,12 +7,13 @@ import CampoValor from "./CampoValor";
 import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
 import { emailEnviado, envioNaoConfirmado, mandarEmail, motivoDoEnvio, useDuvidaDoEmail, type DuvidaDoEmail, type SituacaoDoEmail } from "./emailAoOrgao";
 import { LENDO_AINDA, useValorDaRevisao } from "./leituraPlanilha";
-import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
+import EmailEnvio, { descartarEmail, useRemetente, type Mensagem } from "./EmailEnvio";
 import { brl, fmtQuantidade, fmtTamanho } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { encerraORetido } from "./AvisoEnvioRetido";
 import { envioReservado, podeTerFicadoRetido, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
+import { esquecerRascunho, useGuardado, useRascunho } from "./rascunho";
 import { ir } from "./rota";
 import { JanelaDarBaixa, JanelaLiberarEnvio } from "./MedicaoJanelas";
 import {
@@ -457,6 +458,7 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
   // registrado: ate' o passo se ler de novo e tirar o formulario da tela, o segundo clique registraria outra vez
   const [registrado, setRegistrado] = useState(false);
   const ocupado = envio.enviando || registrado;
+  useRascunho(!registrado && !!(oficio.trim() || processo.trim() || eml));
   const rev = vigente.versao > 1 ? ` · ${rotuloVersao(vigente.versao)}` : "";
   const faltaData = !data ? "Informe a data do envio." : data > hojeLocal() ? "Não aceita data futura." : undefined;
   const erroData = tentou ? faltaData : undefined;
@@ -596,6 +598,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
   const [tentou, setTentou] = useState(false);
   const envio = useEnvioDeArquivo({ antes: "Registrando…" });
   const avisos = useAvisosDoPeriodo(d, inicio);
+  useRascunho(!!(motivo.trim() || oficio || planilha || inicio !== vigente.periodo_inicio || fim !== vigente.periodo_fim));
   const proxima = rotuloVersao(vigente.versao + 1);
   const montada = !!d.envio_planilha.carta_montada;
   const falta = {
@@ -684,6 +687,7 @@ function FormReajusteAtrasado({ m, contratoId, aoFechar, aoRegistrar }: {
   const [planilha, setPlanilha] = useState<File | null>(null);
   const [tentou, setTentou] = useState(false);
   const envio = useEnvioDeArquivo({ antes: "Registrando…" });
+  useRascunho(!!(valor || planilha));
   const falta = {
     valor: !valor ? "Informe o valor do reajuste." : undefined,
     planilha: !planilha ? "Anexe a planilha de reajuste." : undefined,
@@ -1074,7 +1078,9 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
   const id = useId();
   const conferir = usePedidoConferido();
   const remetente = useRemetente();
-  const [oficio, setOficio] = useState("");
+  // fechar a janela guarda o e-mail: aberta de novo, o nº do oficio e o que se escreveu estao la'
+  const rascunho = `planilha:${d.id}:${complemento ? "complemento" : vigente.versao}`;
+  const [oficio, setOficio] = useGuardado(`${rascunho}/oficio`);
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [oficioDaPrevia, setOficioDaPrevia] = useState("");
   const [montando, setMontando] = useState(false);
@@ -1098,8 +1104,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
   const oficioMudou = !daCarta && !!previa && oficio.trim() !== oficioDaPrevia;
 
   // com as cartas do passo, o e-mail se monta ao abrir (nao ha' numero a digitar); tambem se as cartas chegam depois
-  // de a janela abrir (rede lenta), quando o campo do numero some
-  useEffect(() => { if (daCarta) void montar(); }, [daCarta]);      // eslint-disable-line react-hooks/exhaustive-deps
+  // de a janela abrir (rede lenta), quando o campo do numero some, e com o numero guardado do e-mail que se fechou
+  useEffect(() => { if (daCarta || oficio) void montar(); }, [daCarta]);      // eslint-disable-line react-hooks/exhaustive-deps
 
   async function montar() {
     setTentouOficio(true);
@@ -1143,7 +1149,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
     try {
       await conferir<{ na_conversa?: boolean | null }>(() => mandarEmail(() => api(base, { method: "POST", body: leva }), situacao), duvida.saiu(situacao, aoReler), {
         leva, lugar: miolo.current, desistiu: duvida.sinal(), dizer: setRecusa,
-        feito: (r, aberta) => { setEnviando(false); setConfirmar(null); aoEnviado(previa.numero_oficio, msg.para, r.na_conversa, aberta); },
+        feito: (r, aberta) => { esquecerRascunho(rascunho); setEnviando(false); setConfirmar(null); aoEnviado(previa.numero_oficio, msg.para, r.na_conversa, aberta); },
         recado: () => e => envioNaoConfirmado(e, complemento ? "o complemento" : "a planilha", `${obra}, ${titulo}`),
       });
     } catch (e) {
@@ -1183,13 +1189,13 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
       pe={(
         <>
           {enviando && !confirmar && <LadoRodape><p className="k-texto k-texto--pequeno">{PODE_SAIR}</p></LadoRodape>}
-          <Botao disabled={enviando} onClick={aoFechar}>Descartar</Botao>
+          <Botao disabled={enviando} onClick={() => { if (descartarEmail(rascunho)) aoFechar(); }}>Descartar</Botao>
           <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={clicarEnviar}>{enviando ? "Enviando…" : complemento ? "Enviar complemento" : `Enviar ${artigo(m)} ${nome(m)} ao órgão`}</Botao>
         </>
       )}>
       <div className="k-grade k-grade--principal">
         <div className="k-grade__principal k-pilha" ref={miolo}>
-          {!daCarta && <form className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao" noValidate aria-label="Montar o e-mail"
+          {!daCarta && <form className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao" noValidate data-guardado aria-label="Montar o e-mail"
             onSubmit={ev => { ev.preventDefault(); void montar(); }}>
             <Campo rotulo="Nº do ofício" id={`${id}-oficio`} obrigatorio erro={erroOficio}
               ajuda={oficioMudou ? "Monte o e-mail de novo com este número." : "A carta é emitida com este número."}>
@@ -1207,7 +1213,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
           {!daCarta && previa?.resposta && <Pares itens={[["Em resposta a", `${previa.resposta.assunto} · ${fmtData(previa.resposta.enviado_em)}`]]} />}
           {montando && !previa && <Carregando rotulo="Montando o e-mail…" linhas={4} />}
           {previa && (
-            <EmailEnvio ocupado={enviando}
+            <EmailEnvio chave={rascunho} ocupado={enviando}
               inicial={{ para: previa.para, copia: previa.copia, cco: [], assunto: previa.assunto, corpo: previa.corpo }}
               aoEnviar={msg => void enviar(msg)}
               pe={(enviar, descartar) => { enviarDoEmail.current = enviar; return <div className="k-botao-lista">{descartar}</div>; }} />

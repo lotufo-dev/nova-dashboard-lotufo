@@ -1,13 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { api } from "./api";
-import { campoComSolto, NADA_SOLTO, recolherSoltos, useDestinatarios, type Campo, type Contato, type Solto } from "./destinatarios";
+import { campoComSolto, NADA_SOLTO, recolherSoltos, useDestinatarios, type Campo, type Contato, type Solto, type Soltos } from "./destinatarios";
 import { comSugestao, igual, trocarLinhas } from "./emailSugerido";
 import { limparHtml, textoParaHtml } from "./htmlEmail";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { Botao, MensagemCampo } from "./medicaoKit";
-import { useRascunho } from "./rascunho";
+import { esquecerRascunho, guardarRascunho, rascunhoGuardado, useRascunho } from "./rascunho";
 
 // O e-mail montado do passo Envio da nota, no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js, emailMontado):
 // o cartao de mensagem com as linhas Para, Cc, Cco e Assunto, a barra de formatacao, o corpo editavel, a assinatura de
@@ -147,18 +147,30 @@ function Anexos({ children }: { children?: ReactNode }) {
   return <div className="medicao-email__anexos" role="group" aria-label="Anexos do e-mail">{children}</div>;
 }
 
+type EmailGuardado = { m: Mensagem; soltos: Soltos; comCco: boolean; sugerido: Mensagem };
+
+/** O "Descartar" da janela do e-mail: com algo escrito, pergunta, porque ali o texto nao volta. */
+export function descartarEmail(chave: string): boolean {
+  if (rascunhoGuardado(chave) !== undefined && !window.confirm("Descartar o que foi escrito neste e-mail? O texto não fica guardado.")) return false;
+  esquecerRascunho(chave);
+  return true;
+}
+
 /** O e-mail editavel. `pe` recebe o `enviar` (que confere Para e Assunto antes) e desenha o rodape do cartao; `depois`
  *  entra entre o corpo e o rodape (a justificativa). `aoMexer` avisa se o e-mail difere do que abriu. `anexos` (issue
  *  #997): as fichas dos arquivos que o e-mail leva, depois do corpo e da assinatura (#1094). O `inicial` que muda com o e-mail
- *  aberto (outro anexo, outra nota) nao apaga nada: o que a pessoa nao tocou acompanha, o que ela escreveu fica (`emailSugerido`). */
-export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocupado, anexos }: {
-  inicial: Mensagem; aoEnviar: (m: Mensagem) => void; aoMexer?: (mexido: boolean) => void; depois?: ReactNode; anexos?: ReactNode;
+ *  aberto (outro anexo, outra nota) nao apaga nada: o que a pessoa nao tocou acompanha, o que ela escreveu fica (`emailSugerido`).
+ *  `chave`: o e-mail que sai da tela (outro passo, a janela fechada) volta como a pessoa deixou; quem o envia o esquece
+ *  (`esquecerRascunho`). */
+export default function EmailEnvio({ chave, inicial, aoEnviar, aoMexer, depois, pe, ocupado, anexos }: {
+  chave?: string; inicial: Mensagem; aoEnviar: (m: Mensagem) => void; aoMexer?: (mexido: boolean) => void; depois?: ReactNode; anexos?: ReactNode;
   pe: (enviar: () => void, descartar: ReactNode) => ReactNode; ocupado?: boolean;
 }) {
   const base = useId();
-  const [m, setM] = useState<Mensagem>(inicial);
-  const [soltos, setSoltos] = useState(NADA_SOLTO);      // o que esta' escrito e ainda nao virou destinatario
-  const [comCco, setComCco] = useState(inicial.cco.length > 0);
+  const [deAntes] = useState(() => rascunhoGuardado<EmailGuardado>(chave));
+  const [m, setM] = useState<Mensagem>(deAntes?.m ?? inicial);
+  const [soltos, setSoltos] = useState(deAntes?.soltos ?? NADA_SOLTO);      // o que esta' escrito e ainda nao virou destinatario
+  const [comCco, setComCco] = useState(deAntes?.comCco ?? inicial.cco.length > 0);
   const [tentou, setTentou] = useState(false);
   const [nomes, setNomes] = useState<Map<string, string | null>>(new Map());
   const [assinatura, setAssinatura] = useState<"carregando" | "sim" | "nao">("carregando");
@@ -169,13 +181,17 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
   const editor = useRef<HTMLDivElement>(null);
   const salva = useRef<Range | null>(null);
   // o texto com que o editor abriu: ele nao e' controlado, e troca'-lo aqui apagaria o que se escreveu
-  const [corpoAberto, setCorpoAberto] = useState(inicial.corpo);
-  const html = useMemo(() => ({ __html: textoParaHtml(corpoAberto) }), [corpoAberto]);
+  const [corpoAberto, setCorpoAberto] = useState(deAntes && deAntes.m.corpo !== deAntes.sugerido.corpo
+    ? limparHtml(deAntes.m.corpo) : textoParaHtml((deAntes?.sugerido ?? inicial).corpo));
+  const html = useMemo(() => ({ __html: corpoAberto }), [corpoAberto]);
   const solto = campoComSolto(soltos);
-  const [sugerido, setSugerido] = useState(inicial);
+  const [sugerido, setSugerido] = useState(deAntes?.sugerido ?? inicial);
   const [mantido, setMantido] = useState<Partial<Mensagem>>({});
   const mexido = !!solto || !igual(m, sugerido);
-  useRascunho(mexido);
+  useRascunho(mexido && !chave);
+  useEffect(() => {
+    if (chave) guardarRascunho(chave, mexido ? { m, soltos, comCco, sugerido } satisfies EmailGuardado : undefined);
+  }, [chave, mexido, m, soltos, comCco, sugerido]);
   useLayoutEffect(() => {
     if (igual(inicial, sugerido)) return;
     const vai = comSugestao(sugerido, m, inicial), fica: Partial<Mensagem> = {};
@@ -258,7 +274,7 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
     flushSync(() => {
       setConfirmarDescarte(false);
       setM(inicial); setSoltos(NADA_SOLTO); setComCco(inicial.cco.length > 0); setTentou(false);
-      setMantido({}); setCorpoAberto(inicial.corpo);
+      setMantido({}); setCorpoAberto(textoParaHtml(inicial.corpo));
       setVersaoCorpo(v => v + 1);        // o corpo nao e' controlado: remonta com o texto do inicio
     });
   }
@@ -274,7 +290,7 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
   );
 
   return (
-    <article className="k-cartao k-mensagem medicao-email" aria-label="E-mail ao órgão">
+    <article className="k-cartao k-mensagem medicao-email" aria-label="E-mail ao órgão" data-guardado={chave ? "" : undefined}>
       <div className="medicao-email__campos">
         {campo("para", !comCco && <button type="button" className="k-link" onClick={() => setComCco(true)}>Cco</button>)}
         {campo("copia")}

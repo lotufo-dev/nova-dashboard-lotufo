@@ -5,6 +5,7 @@ import { Girador, IconeKit } from "./iconesKit";
 import { useAvisarQuemSaiu, useMensagem, useRetirarMensagem, type Mensagem } from "./mensagemFlutuante";
 import { Falha } from "./pecasKit";
 import { conteudo, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
+import { useRascunho } from "./rascunho";
 import { cliqueSimples } from "./rota";
 
 // As pecas de arquivo do kit: baixar e enviar com retorno (pedido do dono, 25/12/2026: "quando eu clicar em baixar,
@@ -290,6 +291,7 @@ function useQuemEscolheu() {
  *  recusa pela mensagem flutuante (sem `avisa`, quem conta e' a fila). */
 export function useEnvioDeArquivo(frases?: FrasesDoEnvio, avisa = true): EnvioDeArquivo {
   const [estado, setEstado] = useState<EstadoDoEnvio>(SEM_ENVIO);
+  useRascunho(estado.enviando, "recarga");
   const emCurso = useRef(false), daTela = useRef<unknown>(null);          // o envio de quem e' o `estado`
   const reenvios = useRef(new Map<File, AbortController>());
   const conferir = usePedidoConferido();

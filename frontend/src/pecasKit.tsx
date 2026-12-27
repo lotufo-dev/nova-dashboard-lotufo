@@ -7,6 +7,7 @@ import { guardandoOFoco } from "./foco";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { useMarcaDeslizante, useNumeroQueConta } from "./movimentoQueOrienta";
+import { AVISO_JANELA, marcasDeRascunho, sujouDepois, useRascunho } from "./rascunho";
 import { dentroDosLimites, Dica, limitesDaLista, type PosicaoDica } from "./pecasKitCampos";
 import type { Busca, Ir, Rota } from "./rota";
 
@@ -31,6 +32,12 @@ export type LarguraJanela = "estreita" | "media" | "larga" | "tela-cheia";
 /** O aviso, no document, de que uma Janela abriu ou fechou (a pilha das mensagens flutuantes muda de lugar). */
 export const EVENTO_JANELA = "k-janela-mudou";
 
+type CampoDeTexto = HTMLInputElement | HTMLTextAreaElement;
+const SEM_TEXTO = ["checkbox", "radio", "file", "search", "button", "submit", "hidden"];
+/** O campo em que se escreve. O do e-mail fica de fora: ele se guarda sozinho (`data-guardado`). */
+const deTexto = (el: EventTarget): el is CampoDeTexto => (el instanceof HTMLTextAreaElement
+  || (el instanceof HTMLInputElement && !SEM_TEXTO.includes(el.type))) && !el.closest("[data-guardado]");
+
 /** A janela do kit (.k-janela) numa <dialog> aberta com showModal(): o navegador prende o foco e o Esc pede para fechar
  *  (o `aoFechar` decide). `presa` (.k-janela--presa): sem X e sem Esc, so' o botao do pe' tira; e' como fica a janela que
  *  esta' gravando, para o X nao parecer que fecha. O foco vai para o
@@ -39,12 +46,14 @@ export const EVENTO_JANELA = "k-janela-mudou";
  *  Nao fecha no clique fora (isso e' da gaveta). Vai por portal para a casca (.k-casca), fora da ilha .ta-legado, cujas
  *  regras de titulo e de botao vazariam para dentro dela. `focoAoFechar`: para onde o foco volta quando ninguem tinha
  *  o foco ao abrir (a janela aberta por arrasto). Ao abrir e ao fechar avisa a pilha das mensagens flutuantes
- *  (EVENTO_JANELA), que sobe para a janela de cima para nao ficar atras do veu. */
+ *  (EVENTO_JANELA), que sobe para a janela de cima para nao ficar atras do veu. O Esc e o X perguntam antes de perder o que
+ *  se digitou nela ou o que o `useRascunho` marcou com ela aberta; o botao do pe' (Cancelar) nao, porque ali a pessoa pediu.
+ *  `guarda`: a janela que ao reabrir mostra tudo como estava nao pergunta. */
 export function Janela({
   titulo, texto, aoFechar, aberta = true, presa, largura, formulario, perigo, simbolo, aoLadoDoTitulo, pe, focoInicial,
-  className, rotulo, focoAoFechar, children,
+  className, rotulo, focoAoFechar, guarda, children,
 }: {
-  titulo: ReactNode; texto?: ReactNode; aoFechar: () => void; aberta?: boolean; presa?: boolean; largura?: LarguraJanela;
+  titulo: ReactNode; texto?: ReactNode; aoFechar: () => void; aberta?: boolean; presa?: boolean; guarda?: boolean; largura?: LarguraJanela;
   formulario?: boolean; perigo?: boolean; simbolo?: NomeIconeKit; aoLadoDoTitulo?: ReactNode; pe?: ReactNode;
   focoInicial?: RefObject<HTMLElement | null> | "janela"; className?: string; rotulo?: string;
   focoAoFechar?: () => HTMLElement | null | undefined; children?: ReactNode;
@@ -55,6 +64,21 @@ export function Janela({
   const fechandoPorNos = useRef(false);
   const focoAoFecharRef = useRef(focoAoFechar);
   focoAoFecharRef.current = focoAoFechar;
+
+  const digitado = useRef(new Map<CampoDeTexto, string>());     // cada campo de texto da janela, com o valor de quando recebeu o foco
+  const marcasDeAntes = useRef(new Set<symbol>());
+  const [mexida, setMexida] = useState(false);
+  useRascunho(aberta && mexida && !guarda, "janela");
+  useLayoutEffect(() => {
+    if (!aberta) return;
+    marcasDeAntes.current = marcasDeRascunho();
+    digitado.current.clear();
+    setMexida(false);
+  }, [aberta]);
+  const verDigitado = () => setMexida([...digitado.current].some(([campo, antes]) => campo.isConnected && campo.value !== antes));
+  const pedirParaFechar = () => {
+    if (guarda || !(mexida || sujouDepois(marcasDeAntes.current)) || window.confirm(AVISO_JANELA)) aoFechar();
+  };
 
   // a casca e' procurada depois de montar: na primeira pintura da pagina ela nasce junto com a janela
   const [destino, setDestino] = useState<HTMLElement | null>(null);
@@ -95,7 +119,9 @@ export function Janela({
     <dialog ref={ref} className={classes} aria-modal="true" aria-labelledby={rotulo ? undefined : `${id}-t`} aria-label={rotulo}
       aria-describedby={texto ? `${id}-d` : undefined} tabIndex={-1}
       // o React entrega tambem o cancel e o close da janela aberta de dentro desta: fechar a confirmacao fecharia as duas
-      onCancel={ev => { if (ev.target !== ev.currentTarget) return; ev.preventDefault(); if (!presa) aoFechar(); }}
+      onCancel={ev => { if (ev.target !== ev.currentTarget) return; ev.preventDefault(); if (!presa) pedirParaFechar(); }}
+      onFocus={ev => { if (deTexto(ev.target) && !digitado.current.has(ev.target)) digitado.current.set(ev.target, ev.target.value); }}
+      onInput={verDigitado} onChange={verDigitado}
       onClose={ev => {
         if (ev.target !== ev.currentTarget) return;
         if (fechandoPorNos.current) { fechandoPorNos.current = false; return; }
@@ -103,7 +129,7 @@ export function Janela({
         // a tela nao aceitou fechar (esta' gravando), volta tambem: sumiria com o estado ainda aberto, levando a recusa que
         // ia chegar, e o botao que a abre nao faria mais nada
         const voltar = () => { if (ref.current && !ref.current.open) { ref.current.showModal(); document.dispatchEvent(new Event(EVENTO_JANELA)); } };
-        if (presa) voltar(); else { aoFechar(); setTimeout(voltar); }
+        if (presa) voltar(); else { pedirParaFechar(); setTimeout(voltar); }
       }}>
       <div className="k-janela__cabeca">
         {simbolo && <span className="k-janela__simbolo"><IconeKit nome={simbolo} /></span>}
@@ -117,7 +143,7 @@ export function Janela({
       {pe && <div className="k-janela__pe k-botao-lista k-botao-lista--rodape">{pe}</div>}
       {!presa && (
         <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-janela__fechar" aria-label="Fechar"
-          onClick={aoFechar}>
+          onClick={pedirParaFechar}>
           <IconeKit nome="x" />
         </button>
       )}
