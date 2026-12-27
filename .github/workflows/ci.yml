@@ -24,10 +24,6 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
-# A chave de cada job so' le o repositorio; quem precisa de outra leitura (vazamento) a declara no job.
-permissions:
-  contents: read
-
 jobs:
   # Dado real no repositorio publico (issue #106): CNPJ/CPF validos, e-mail de dominio real, chave de NFS-e/NF-e e o
   # nome da maquina (scripts/vazamento.py) e segredo tecnico (gitleaks). O log e' publico: o script so' mostra
