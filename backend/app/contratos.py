@@ -140,7 +140,8 @@ def _termos(linhas: list[dict]) -> list[dict]:
         t["anulado"] = not sobrou and any(correcao_aditivo.anula_valor(x) and not x["corrigido"] for x in juntos)
         t["substituido"] = not sobrou and not t["anulado"] and any(x["trazia"] for x in juntos)
         termos.append(t)
-    return sorted(termos, key=lambda t: (t["data_assinatura"] or "", t["id"]))
+    # no mesmo dia, a ordem e' a do primeiro lancamento de cada termo: corrigir o 1º depois do 2º nao o passa na frente
+    return sorted(termos, key=lambda t: (t["data_assinatura"] or "", min(t["ids"])))
 
 
 def vigente(conn: sqlite3.Connection, contrato_id: int, corretor: dict | None = None) -> dict:

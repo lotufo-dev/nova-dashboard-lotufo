@@ -795,6 +795,21 @@ def test_aditivo_de_prazo_corrigido_sai_do_prazo_e_da_carta(cenario):
     assert "O 2º termo aditivo n.º TA 2 foi assinado em 10/08/2026" in texto
 
 
+def test_corrigir_o_primeiro_de_dois_termos_do_mesmo_dia_nao_volta_o_prazo(cenario):
+    """O 1º e o 2º foram assinados no mesmo dia, e o 2º levou o prazo adiante. A correcao do 1º e' gravada depois do 2º,
+    mas o termo dela continua sendo o 1º."""
+    c, ids = cenario
+    ids["aditivo"]("2026-07-10", "2028-03-30", "2028-06-28", numero="TA 1", chave="ta-1")
+    ids["aditivo"]("2026-07-10", "2027-05-30", "2027-08-28", numero="TA 2", chave="ta-2")
+    ids["aditivo"]("2026-07-10", "2027-04-15", "2027-07-14", numero="TA 1", chave="ta-1-ret")
+    _corrige(c, "ta-1-ret", "ta-1")
+    s = prazos.situacao(c, ids["contrato"], D(2026, 9, 15))
+    assert (s["execucao_fim"], s["vigencia_fim"]) == ("2027-05-30", "2027-08-28")
+    paragrafos = prazos.historico_texto(c, ids["contrato"]).split("\n\n")[1:]
+    assert ["n.º TA 1 " in paragrafos[0] and "15/04/2027" in paragrafos[0], "2º termo aditivo n.º TA 2" in paragrafos[1]] == [
+        True, True]
+
+
 def test_termo_que_retifica_outro_com_numero_proprio_nao_muda_o_ordinal_dos_seguintes(cenario):
     """O 2º termo retifica o 1º: sao dois termos assinados. O 1º sai da carta, e o 2º continua sendo o 2º."""
     c, ids = cenario
