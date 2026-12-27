@@ -125,8 +125,10 @@ def _termos(linhas: list[dict]) -> list[dict]:
              "de_prazo": any({"nova_execucao_fim", "nova_vigencia_fim"} & set(x["trazia"]) for x in juntos),
              "numero": next((x["numero"] for x in [a, *juntos] if x["numero"]), None),
              "ordinal": next((x["ordinal"] for x in juntos if x["ordinal"]), None)}
+        # no termo repetido sem `corrige`, mais de um lancamento pode trazer a data: vale a do gravado por ultimo
+        do_ultimo = sorted(juntos, key=lambda x: x["id"], reverse=True)
         for k in ("nova_execucao_fim", "nova_vigencia_fim"):
-            t[k] = next((x[k] for x in juntos if x[k]), None)
+            t[k] = next((x[k] for x in do_ultimo if x[k]), None)
         t[correcao_aditivo.VALOR] = sum(x[correcao_aditivo.VALOR] for x in juntos)
         if com_valor is not None:
             t["natureza"], t["tipo"] = com_valor["natureza"], com_valor["tipo"]

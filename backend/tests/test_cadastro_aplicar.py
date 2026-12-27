@@ -3374,3 +3374,21 @@ def test_terceiro_termo_que_muda_a_mesma_data_continua_corrigindo_o_segundo(conn
     quinto = {**TA_4, "chave": "ta-5", "numero": "019/2024/01/05", "data": "2026-10-10"}
     with pytest.raises(ValueError, match=r"corrija a correção \(corrige: ta-4\)"):
         cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4, quinto]))
+
+
+@pytest.mark.parametrize("de_uma_vez", [False, True])
+@pytest.mark.parametrize("corrigido", ["ta-1", "ta-1-b"])
+def test_correcao_do_prazo_vale_em_qualquer_um_dos_lancamentos_repetidos(conn, corrigido, de_uma_vez):
+    """O termo entrou duas vezes sem `corrige`, o valor do repetido foi anulado e o prazo, corrigido num dos dois: vale o
+    prazo da correcao, na obra e na carta, e nao o que ficou no outro lancamento."""
+    repetido = {**MISTO_1, "chave": "ta-1-b"}
+    zero = {**VALOR_1, "chave": "ta-1-b-zero", "corrige": "ta-1-b", "delta_valor_centavos": 0}
+    certo = {**PRAZO_1, "corrige": corrigido}
+    if not de_uma_vez:
+        cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, repetido]))
+        cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, repetido, zero]))
+    cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, repetido, zero, certo]))
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["execucao_fim_vigente"], v["vigencia_fim_vigente"]) == (PRAZO_1["nova_execucao_fim"], PRAZO_1["nova_vigencia_fim"])
+    assert v["valor_vigente_centavos"] == _contrato()["valor_original_centavos"] + MISTO_1["delta_valor_centavos"]
+    assert len(_carta(conn)) == 1 and "30/04/2027" in _carta(conn)[0]
