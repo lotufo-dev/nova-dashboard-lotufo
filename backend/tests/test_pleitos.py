@@ -826,3 +826,22 @@ def test_conclusao_de_obra_que_voltou_e_reiteracao_do_que_ja_foi_apostilado_vira
               "(?, 'ap-1', 'apostilamento_reajuste', '001/2026', '2026-06-20', '{\"ciclo\": 2026}', '2024-06')", (ids["contrato"],))
     c.execute("UPDATE pleitos SET instrumento_chave='ap-1' WHERE id=?", (original,)); c.commit()
     assert _velho(c, pid) == ["O ciclo já está apostilado: não há o que reiterar nem reemitir"]
+
+
+@pytest.mark.parametrize("tipo", ["prazo", "reajuste", "conclusao"])
+def test_pedido_do_consorcio_sai_com_a_assinatura_dele(cenario, tipo):
+    """A assinatura do contrato (a do consorcio) vem antes da da familia do orgao, como na carta da medicao."""
+    c, ids = cenario
+    medicoes.marcar_final(c, ids["uid"], ids["medicao"], "2026-06-10")
+    pid = pleitos.criar(c, ids["uid"], ids["contrato"], tipo, "310", dias=90 if tipo == "prazo" else None,
+                        justificativa="Interferências na via" if tipo == "prazo" else None)
+
+    def fim_da_carta():
+        r = pleitos.montar(c, ids["uid"], pid)
+        return leitura_pdf.textos_por_pagina_com_limite(arquivos.caminho_seguro(r["arquivo"]).read_bytes())[-1].split("Cordialmente")[-1]
+    assert "Consórcio Exemplo" not in fim_da_carta()
+    c.execute("UPDATE contratos SET carta_medicao=?", (json.dumps(
+        {"reajuste": "sem_carta", "assinatura": ["Consórcio Exemplo", "Representante do Consórcio"], "textos": {}}),)); c.commit()
+    fim = fim_da_carta()
+    assert "Consórcio Exemplo" in fim and "Representante do Consórcio" in fim
+    assert not any(linha in fim for linha in CARTAS["familias"]["sinfra"].get("assinatura") or CARTAS["signatario"])

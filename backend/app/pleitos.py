@@ -757,8 +757,7 @@ def _ac_mudou(conn, p: dict, hoje: datetime.date) -> str | None:
 
 def _carta(conn, p: dict, corpo: str, hoje: datetime.date) -> carta.Carta:
     c = _contrato(conn, p["contrato_id"])
-    familia, regras, o = _orgao(conn, c)
-    cfg = carta.config(conn)
+    _, regras, o = _orgao(conn, c)
     campos = _campos(conn, p, c, hoje)
     f = carta.fiscal_vigente(conn, c["id"], hoje.isoformat())
     ac = _ac(f)
@@ -766,12 +765,12 @@ def _carta(conn, p: dict, corpo: str, hoje: datetime.date) -> carta.Carta:
                                                                               "Prezados Senhores,")
     objeto = carta.objeto_do_contrato(c)
     ref =f"Ref.: Contrato n.º {campos['instrumento']}" + (f" – {objeto}" if objeto else "")
-    fam = (cfg.get("familias") or {}).get(familia) or {}
-    local = carta.preencher(fam.get("local") or "Cuiabá/MT", campos)
+    from app import cartas_medicao      # import local: ela tambem importa este modulo
+    local, assinatura_ = cartas_medicao._local(conn, c, campos)     # a do contrato (o consorcio) antes da familia
     return carta.Carta(numero=oficios.na_carta(p["numero_oficio"]), local_data=f"{local}, {carta.data_extenso(hoje)}.",
                        destinatario=regras.get("carta_destinatario") or [o["nome"]], ac=ac, referencia=ref,
                        assunto=carta.preencher(_texto(conn, p, c, "carta_assunto"), campos), vocativo=vocativo,
-                       corpo=corpo, assinatura=fam.get("assinatura") or cfg.get("signatario") or [],
+                       corpo=corpo, assinatura=assinatura_,
                        emitente=carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {})
 
 
