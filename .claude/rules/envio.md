@@ -73,6 +73,12 @@ paths:
   mais de uma NF, uma carta por nota (não por PDF), em ordem de número, números em sequência, no mesmo e-mail:
   carta 1 + NF 1, carta 2 + NF 2, certidões no fim. `email_separado` só vale onde a carta é a da nota e o órgão não
   junta medição e reajuste.
+  O nº do ofício se troca até o envio, e a carta montada com o nº de antes sai do protocolo na hora: não se baixa, não vai
+  no e-mail, e a assinada dela é recusada, mesmo com a troca no meio da montagem (`protocolo.trocar_numero`).
+- **Revisão descartada.** A revisão da planilha/carta registrada por engano e não enviada se descarta com motivo: entra uma
+  versão igual à que o órgão tem, e nada se apaga. A descartada não conta como enviada em lugar nenhum (nº da carta, pacote do
+  portal, reajuste atrasado, resposta antiga: `medicao_planilhas.descartadas`). Quem a mandou por fora ainda registra o envio,
+  depois de ler quem descartou, e ela volta a ser a da medição.
 - **Leitura: só a conversa que o sistema enviou** (`docs/adr/0003`), com a conta de quem enviou: a planilha/carta,
   o complemento, a nota e o espelho. O servidor lê a cada 10 minutos sem a pessoa logada (#957) e, no dia em que um espelho é enviado, a conversa dele de minuto em minuto (decisão do dono de 09/12/2026); a conta recusada
   pela Microsoft grava a recusa e sai da leitura até reconectar. A conta de quem foi desativado não é usada. A medição
