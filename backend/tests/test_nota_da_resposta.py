@@ -821,6 +821,28 @@ def test_resposta_ao_espelho_nao_se_espera_depois_de_declarar_que_a_nota_nao_vem
     assert not _sem_leitura_do_espelho(conn, mid)
 
 
+def test_resposta_ao_espelho_se_espera_de_novo_quando_a_nota_da_consorciada_e_cancelada(conn, integra, _texto, sim):
+    """A FRC ja' estava gerada e nada mais se esperava. A impressao que chega diz que uma nota foi cancelada: a nova vem pela
+    mesma conversa, e se ninguem a le, a medicao avisa ate' ela chegar."""
+    from tests.test_frc import _cancelada, _danfse
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid)
+    _duas_notas_da_lotufo(conn, mid, saidas, _texto)
+    das_betas = [("beta", 812 + i, s["municipio"], s["valor"], s["inss"], s["iss"], s["irrf"])
+                 for i, s in enumerate(s for s in notas._espelho_vigente(conn, mid)["saidas"]
+                                       if s["natureza"] == "medicao" and s["emissor"] == "beta")]
+    for i, nota in enumerate(das_betas):
+        _texto(_danfse(nota))
+        notas.anexar_pdf(conn, U, mid, PDF + b"%beta" + str(i).encode(), f"NFS {nota[1]} BETA.pdf")
+    assert frc.situacao(conn, mid)["frc"] is not None and not _sem_leitura_do_espelho(conn, mid)
+    _texto(_cancelada(das_betas[0]))
+    notas.anexar_pdf(conn, U, mid, PDF + b"%cancelada", "NFS 812 cancelada.pdf")
+    assert _estado(conn, mid) == "nota_emitida" and _sem_leitura_do_espelho(conn, mid)
+    _texto(_danfse((das_betas[0][0], 900, *das_betas[0][2:])))
+    notas.anexar_pdf(conn, U, mid, PDF + b"%nova", "NFS 900 BETA.pdf")
+    assert not _sem_leitura_do_espelho(conn, mid)
+
+
 # --- a nota de outra empresa na resposta (obra propria) --------------------------------------------------------------
 
 @pytest.fixture
@@ -1026,6 +1048,18 @@ def test_nota_nova_com_o_valor_certo_no_lugar_da_cancelada_nao_falta(conn, propr
     notas.anexar_pdf(conn, U, mid, PDF + b"%nova", "NF 3110.pdf")
     assert notas.canceladas_sem_a_nova(conn, mid) == []
     assert notas.faltam(conn, mid) == int(falta_outra)
+
+
+def test_resposta_ao_espelho_se_espera_de_novo_quando_a_nota_da_empresa_e_cancelada(conn, propria, _texto):
+    _, mid = propria
+    _envio_do_espelho(conn, mid)
+    boa = _fixture("3106-mt402-danfse.txt").replace("Cuiabá", "Rondonópolis")
+    _texto(boa)
+    notas.anexar_pdf(conn, U, mid, PDF + b"%boa", "NF 3106.pdf")
+    assert _estado(conn, mid) == "nota_emitida" and not _sem_leitura_do_espelho(conn, mid)
+    _texto(_cancelada_no_portal(boa))
+    notas.anexar_pdf(conn, U, mid, PDF + b"%cancelada", "NF 3106 cancelada.pdf")
+    assert _estado(conn, mid) == "nota_emitida" and _sem_leitura_do_espelho(conn, mid)
 
 
 def test_nota_digitalizada_solta_de_novo_depois_de_cancelada_diz_que_ela_esta_cancelada(conn, propria, _texto):

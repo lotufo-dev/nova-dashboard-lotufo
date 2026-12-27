@@ -698,13 +698,14 @@ def _por_que_nao_le(conn, usuario_id: int) -> str | None:
 
 
 def _espera_o_faturamento(conn, medicao_id: int, estado: str) -> bool:
-    """Ainda se espera a resposta ao espelho: falta nota (a da Lotufo, ou a de consorciada para a FRC) ou a que chegou nao
-    segue e tem de ser reemitida. Na nota emitida, a que falta foi declarada (`notas.declarar_completa`) e nao vem. Depois
-    disso ninguem espera nada na conversa do espelho, e nao ha' o que avisar."""
+    """Ainda se espera a resposta ao espelho: falta nota (a da Lotufo, ou a de consorciada para a FRC), a que chegou nao
+    segue e tem de ser reemitida, ou uma delas foi cancelada e a nova nao chegou. Na nota emitida, a que falta foi declarada
+    (`notas.declarar_completa`) e nao vem. Depois disso ninguem espera nada na conversa do espelho, e nao ha' o que avisar."""
     if estado not in notas.ESTADOS_DA_NOTA:
         return False
     return ((estado != "nota_emitida" and notas.faltam(conn, medicao_id) > 0) or frc.falta_gerar(conn, medicao_id)
-            or any(n["grupo"] == 3 for n in notas.a_validar(conn, medicao_id)))
+            or any(n["grupo"] == 3 for n in notas.a_validar(conn, medicao_id))
+            or bool(notas.canceladas_sem_a_nova(conn, medicao_id)) or frc.falta_a_nova(conn, medicao_id))
 
 
 def sem_leitura(conn, desativando: int | None = None) -> dict[int, list[dict]]:

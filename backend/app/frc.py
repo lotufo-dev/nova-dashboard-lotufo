@@ -206,6 +206,15 @@ def falta_gerar(conn, medicao_id: int) -> bool:
     return _contexto(conn, medicao_id)[2] is not None and _vigente(conn, medicao_id) is None
 
 
+def falta_a_nova(conn, medicao_id: int) -> bool:
+    """Uma impressao mostrou cancelada uma nota desta medicao, e a FRC espera a que a substitui: a da consorciada nao e'
+    nota ligada (`notas.canceladas_sem_a_nova`)."""
+    from app import notas          # import local: notas importa este modulo
+    m, ent, _ = _contexto(conn, medicao_id)
+    return (ent is not None and bool(notas._canceladas_no_pdf(conn, medicao_id))
+            and any(i["situacao"] == "falta" for i in checklist(conn, m)["itens"]))
+
+
 def fora_do_envio(conn, medicao_id: int) -> set[int]:
     """Issue #873 (docs/adr/0017): os PDFs de nota da medicao (ids de `medicao_documentos`) que NAO vao ao orgao.
 
