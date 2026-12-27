@@ -2927,6 +2927,56 @@ def test_obra_com_numeros_sem_aspas_no_arquivo_se_aplica_de_novo_sem_travar_nem_
     assert [(k, r[k]["alterados"]) for k in ("contratos", "instrumentos")] == [("contratos", []), ("instrumentos", [])]
 
 
+@pytest.mark.parametrize("chave", ["par-01", "ap-reaj-01", "end-01", "ta-01"])
+def test_seguir_o_aviso_do_campo_sem_uso_num_termo_aplicado_nao_trava_o_cadastro(conn, tmp_path, chave):
+    """O validar manda tirar o campo que ninguem le: com o termo ja' aplicado, tirar (ou por) nao e' alterar o termo. O que
+    o sistema le continua travado."""
+    import shutil
+    import yaml
+    from app import cadastro_arquivos
+    from tests.conftest import CADASTRO_EXEMPLO
+    raiz = tmp_path / "cadastro"
+    shutil.copytree(CADASTRO_EXEMPLO, raiz)
+    arq = raiz / "contratos" / "obra-propria.yaml"
+    original = arq.read_text("utf-8")
+
+    def aplica(**mudanca):
+        obra = yaml.safe_load(original)
+        next(i for i in obra["instrumentos"] if i["chave"] == chave).update(mudanca)
+        arq.write_text(yaml.safe_dump(obra, allow_unicode=True), "utf-8")
+        cad = cadastro_arquivos.preparar(raiz)
+        return [a for a in cad["avisos"] if "não conhece" in a], cadastro_aplicar.aplicar(conn, 1, cad)["instrumentos"]["alterados"]
+    avisos, _ = aplica(anotacao="x")
+    assert len(avisos) == 1 and avisos[0].endswith("confira o nome ou tire do arquivo")
+    assert aplica() == ([], [])
+    assert aplica(anotacao="y")[1] == []
+    with pytest.raises(ValueError, match="já aplicado não pode ser alterado"):
+        aplica(data="2026-01-02")
+
+
+def test_numero_lido_errado_num_termo_aplicado_entre_aspas_como_foi_lido_nao_trava(conn, tmp_path):
+    """`012` sem aspas foi gravado como 10. O numero do reinicio aplicado nao muda: o aviso manda escrever \"10\"."""
+    import shutil
+    from app import cadastro_arquivos
+    from tests.conftest import CADASTRO_EXEMPLO
+    import yaml
+    raiz = tmp_path / "cadastro"
+    shutil.copytree(CADASTRO_EXEMPLO, raiz)
+    arq = raiz / "contratos" / "obra-propria.yaml"
+    obra = yaml.safe_load(arq.read_text("utf-8"))
+    termo = next(i for i in obra["instrumentos"] if i["chave"] == "rei-01")
+
+    def aplica(numero):
+        termo["numero"] = numero
+        arq.write_text(yaml.safe_dump(obra, allow_unicode=True), "utf-8")
+        cad = cadastro_arquivos.preparar(raiz)
+        return [a for a in cad["avisos"] if "sem aspas" in a], cadastro_aplicar.aplicar(conn, 1, cad)["instrumentos"]["alterados"]
+    (aviso,), _ = aplica(10)
+    assert aviso == ('Obra Própria: instrumentos[rei-01].numero: sem aspas no arquivo, foi lido como 10; confira e escreva entre '
+                     'aspas. Se o termo já foi aplicado, escreva "10", como foi lido: o número gravado não muda')
+    assert aplica("10") == ([], [])
+
+
 def test_correcao_com_numero_inteiro_e_gravada(conn):
     # `numero: 3`, sem aspas: a correcao compara o numero como texto com o que o banco guarda
     original = _contrato()["valor_original_centavos"]

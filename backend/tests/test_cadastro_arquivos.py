@@ -336,9 +336,10 @@ def test_numero_de_documento_sem_aspas_e_guardado_como_texto_com_aviso(tmp_path)
     cad = ca.preparar(raiz)
     c = cad["contratos"][0]
     assert (c["cno"], c["numero_processo"], c["centro_custo_rm"], c["instrumentos"][0]["numero"]) == ("123", "456", "9.001", "10")
-    assert cad["avisos"] == [f"MT-402: {campo}: sem aspas no arquivo, foi lido como {lido}; confira e escreva entre aspas"
-                             for campo, lido in (("cno", "123"), ("numero_processo", "456"), ("centro_custo_rm", "9.001"),
-                                                 ("instrumentos[par-1].numero", "10"))]
+    ja = '. Se o termo já foi aplicado, escreva "10", como foi lido: o número gravado não muda'
+    assert cad["avisos"] == [f"MT-402: {campo}: sem aspas no arquivo, foi lido como {lido}; confira e escreva entre aspas{mais}"
+                             for campo, lido, mais in (("cno", "123", ""), ("numero_processo", "456", ""),
+                                                       ("centro_custo_rm", "9.001", ""), ("instrumentos[par-1].numero", "10", ja))]
 
 
 def test_campo_que_o_sistema_nao_conhece_avisa_e_diz_qual_parece(tmp_path):
@@ -358,7 +359,8 @@ def test_campo_que_o_sistema_nao_conhece_avisa_e_diz_qual_parece(tmp_path):
         f"orgaos.yaml[sinfra-suef1]: separa_reajuste: {nao_usa}; quem junta ou separa o reajuste é junta_naturezas (true ou false)",
         f"MT-402: execucao_fin: {nao_usa}; confira se é execucao_fim",
         f"MT-402: observacao: {nao_usa}; confira o nome ou tire do arquivo",
-        f"MT-402: instrumentos[ap-1]: nova_execucao: {nao_usa}; confira se é nova_execucao_fim",
+        f"MT-402: instrumentos[ap-1]: nova_execucao: {nao_usa}; confira se é nova_execucao_fim. Se o aplicar recusar a "
+        "troca num termo já aplicado, tire o campo e registre o certo num instrumento novo com `corrige`",
         f"MT-402: instrumentos[end-1]: marco: {nao_usa}; confira o nome ou tire do arquivo"]
 
 

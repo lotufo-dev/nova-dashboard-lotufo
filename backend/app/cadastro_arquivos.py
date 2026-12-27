@@ -100,12 +100,22 @@ _CAMPOS_ORGAO = {
 _CAMPO_TROCADO = {"separa_reajuste": "quem junta ou separa o reajuste é junta_naturezas (true ou false)"}
 
 
-def _fora_do_modelo(bruto: dict, conhecidos: set[str], onde: str, avisos: list[str]) -> None:
+def que_o_sistema_le(tipo: str, dados: dict) -> dict:
+    """Os `dados` do termo sem o campo que ninguem le (o do aviso de `_fora_do_modelo`): por ou tirar um nao altera o termo."""
+    conhecidos = {"objeto", "corrige"} | _CAMPOS_DO_TIPO.get(tipo, set())
+    return {k: v for k, v in dados.items() if k in conhecidos}
+
+
+def _fora_do_modelo(bruto: dict, conhecidos: set[str], onde: str, avisos: list[str], termo: bool = False) -> None:
     """O campo com o nome errado nao vale nada, e o certo fica vazio sem ninguem saber. Avisa em vez de recusar: o cadastro
-    que ja' existe pode ter um campo sem uso, e recusar pararia o aplicar de todas as obras."""
+    que ja' existe pode ter um campo sem uso, e recusar pararia o aplicar de todas as obras. `termo`: o termo ja' aplicado
+    nao se altera, entao o campo certo pode ser recusado nele."""
     for k in [str(k) for k in bruto if k not in conhecidos]:
         parecido = difflib.get_close_matches(k, conhecidos - set(bruto), 1)
         dica = _CAMPO_TROCADO.get(k) or (f"confira se é {parecido[0]}" if parecido else "confira o nome ou tire do arquivo")
+        if termo and parecido:
+            dica += (". Se o aplicar recusar a troca num termo já aplicado, tire o campo e registre o certo num instrumento "
+                     "novo com `corrige`")
         avisos.append(f"{onde}: {k}: o sistema não conhece este campo e não usa o que está nele; {dica}")
 
 
@@ -788,12 +798,12 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
     copia_extras = _emails(bruto.get("copia_extras"), "copia_extras", falha)
     destinatarios_extras = _emails(bruto.get("destinatarios_extras"), "destinatarios_extras", falha)
 
-    def texto(v, campo):
+    def texto(v, campo, mais=""):
         """O numero de um documento, guardado como texto. Sem aspas ele ja' pode ter chegado diferente do escrito (o YAML le
         `012` como 10)."""
         if v is None or isinstance(v, str):
             return v
-        avisos.append(f"{nome or onde}: {campo}: sem aspas no arquivo, foi lido como {v}; confira e escreva entre aspas")
+        avisos.append(f"{nome or onde}: {campo}: sem aspas no arquivo, foi lido como {v}; confira e escreva entre aspas{mais}")
         return str(v)
 
     c = {"nome_curto": nome, "numero_instrumento": str(bruto.get("numero_instrumento") or ""),
@@ -911,8 +921,10 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
         if inst is None:
             continue
         _fora_do_modelo(bruto_i, _CAMPOS_INSTRUMENTO | _CAMPOS_DO_TIPO.get(inst["tipo"], set()),
-                        f"{nome or onde}: instrumentos[{inst['chave']}]", avisos)
-        texto(bruto_i.get("numero"), f"instrumentos[{inst['chave']}].numero")
+                        f"{nome or onde}: instrumentos[{inst['chave']}]", avisos, termo=True)
+        # o numero do aditivo aplicado se corrige no proprio arquivo; o dos outros termos nao (`cadastro_aplicar._outro`)
+        texto(bruto_i.get("numero"), f"instrumentos[{inst['chave']}].numero", "" if inst["tipo"] in TIPOS_ADITIVO else
+              f'. Se o termo já foi aplicado, escreva "{inst["numero"]}", como foi lido: o número gravado não muda')
         if inst["chave"] in vistos:
             falha("instrumentos", f"chave repetida: {inst['chave']}")
         vistos.add(inst["chave"])

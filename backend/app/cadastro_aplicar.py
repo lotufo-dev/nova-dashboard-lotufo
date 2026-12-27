@@ -11,7 +11,7 @@ from pathlib import Path
 from app import (ac_da_carta, arquivos, auditoria, carta, cobranca_orgao, contratos, correcao_aditivo, cronograma, db, dinheiro,
                  oficios, reajuste, tempo)
 from app.cadastro_arquivos import (NATUREZAS, STATUS_FINAIS, TIPOS_ADITIVO, TIPOS_COM_NATUREZA,
-                                   _corretor_de_reajuste, competencias_do_apostilamento)
+                                   _corretor_de_reajuste, competencias_do_apostilamento, que_o_sistema_le)
 
 
 class _Ensaio(Exception):
@@ -1505,8 +1505,12 @@ def _outro(conn, usuario_id, contrato_id, inst, rotulo, rel) -> None:
         auditoria.registrar(conn, usuario_id, "cadastro.instrumento", "instrumento", cur.lastrowid, None,
                             {"chave": inst["chave"], **novo})
         return
-    for campo in ("tipo", "numero", "data", "dados"):
-        if ja[campo] != novo[campo]:
+    def lido(termo) -> dict:
+        return {**{c: termo[c] for c in ("tipo", "numero", "data")},
+                "dados": _json(que_o_sistema_le(termo["tipo"], json.loads(termo["dados"] or "{}")))}
+    gravado, do_arquivo = lido(ja), lido(novo)
+    for campo in gravado:
+        if gravado[campo] != do_arquivo[campo]:
             raise ValueError(f"{rotulo}: instrumento já aplicado não pode ser alterado ({campo}); "
                              "registre um instrumento novo com `corrige`")
     if ja["pdf"] != inst["pdf"]:
