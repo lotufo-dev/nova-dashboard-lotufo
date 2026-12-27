@@ -391,7 +391,7 @@ POR_N = {"hp_medicao_n", "hp_valor_n_medicao"}          # cabecalhos que ja' diz
 
 
 def norm(s) -> str:
-    s = unicodedata.normalize("NFKD", str(s))
+    s = unicodedata.normalize("NFKD", str(s).replace("°", "º"))      # "12° MEDIÇÃO": o sinal de grau como ordinal
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
     s = s.replace("\xa0", " ").upper()
     s = re.sub(r"\.{2,}", " ", s)               # pontilhado "Total Nesta Medição ........"
@@ -624,8 +624,14 @@ def _razao(ix: _Ix, id_coluna: str, tipo: str) -> list[Achado]:
     return out
 
 
-_RX_N1 = re.compile(r"(?<![\d/.,-])0*(\d{1,3}) ?\.?[AO]?\.? ?(?:\([^)]{0,40}\) ?)?-? ?MEDICAO\b")
-_RX_N2 = re.compile(r"\bMEDICAO (?:N\.?O?\.? ?)?0*(\d{1,3})(?![\d/.,])")
+# o numero depois de "MEDICAO": o seguido de "/" e o mes seguido do ano ("09_2026", "09-2026", "09 2026") sao a competencia;
+# o ponto so' desfaz a leitura quando vem outro algarismo ("100.000,00"), porque o de "Medição 54.xlsx" e' o da extensao
+_DEPOIS = r"(?:N\.?O?\.? ?)?(?!(?:0?[1-9]|1[0-2])[-_ ]20\d{2}(?!\d))0*(\d{1,3})(?![\d/]|[.,]\d)"
+_RX_N2 = re.compile(rf"\bMEDICAO {_DEPOIS}")
+# "12ª MEDIÇÃO", "12ª - MEDIÇÃO", "12ª (DÉCIMA SEGUNDA) MEDIÇÃO"; sem o ordinal, so' o numero encostado e sem outro depois
+# da palavra: em "MT 388 - MEDIÇÃO 54" e em "LOTE 2 - MEDIÇÃO 1" o numero da medicao e' o de depois
+_RX_N1 = re.compile(r"(?<![\d/.,-])0*(\d{1,3})(?: ?\.?[AO]\.? ?(?:\([^)]{0,40}\) ?)?-? ?MEDICAO\b"
+                    rf"| ?MEDICAO\b(?! ?-? ?{_DEPOIS}))")
 
 
 def numeros_declarados(texto_norm: str) -> set[int]:
