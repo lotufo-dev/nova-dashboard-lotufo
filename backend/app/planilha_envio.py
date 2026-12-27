@@ -107,6 +107,20 @@ def _ultima_enviada(conn, m: dict) -> int:
     return max(r, 1) if m["estado"] == "planilha_enviada" else r
 
 
+def revisoes_a_enviar(conn) -> dict[int, str]:
+    """As medicoes com a planilha/carta ja' no orgao e uma versao mais nova registrada e ainda nao enviada (a
+    `revisaoPendente` da pagina da medicao), cada uma com o `criado_em` da primeira versao por enviar: o evento que
+    devolveu a vez ao passo "Planilha e carta"."""
+    out = {}
+    for m in conn.execute("SELECT id, estado FROM medicoes m WHERE estado='planilha_enviada' "
+                          "AND EXISTS (SELECT 1 FROM medicao_planilhas p WHERE p.medicao_id=m.id AND p.versao > 1)").fetchall():
+        desde = conn.execute("SELECT criado_em FROM medicao_planilhas WHERE medicao_id=? AND versao > ? "
+                             "ORDER BY versao LIMIT 1", (m["id"], _ultima_enviada(conn, dict(m)))).fetchone()
+        if desde is not None:
+            out[m["id"]] = desde[0]
+    return out
+
+
 def canal(regras: dict) -> str:
     return "portal" if regras.get("canal") == "portal" else "email"
 

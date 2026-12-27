@@ -851,6 +851,10 @@ describe("Espelho: o envio externo", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Reenviar" }));
     const caixa = await screen.findByLabelText("Confirmo o reenvio desta versão") as HTMLInputElement;
     expect(caixa.checked).toBe(false);
+    // quem age depois do envio depende das notas que já chegaram: a janela não promete, a página diz
+    const janela = screen.getByRole("dialog", { name: "Enviar ao faturamento" });
+    expect(janela.textContent).toContain("O e-mail é enviado pela sua conta.");
+    expect(janela.textContent).not.toMatch(/passa a Notas|responsável/i);
   });
 
   it("no passo feito, sem o aviso “Feito em” nem o atalho (pedido do dono, #1072)", async () => {

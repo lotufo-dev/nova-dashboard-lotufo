@@ -374,6 +374,21 @@ function Aprovado({ x, limite }: { x: Numeros & { acima_do_pedido_centavos?: num
   );
 }
 
+/** A linha do mes que veio no endereco e ainda nao tem lancamento. */
+function MesSemLancamento({ comp, atual }: { comp: string; atual: boolean }) {
+  return (
+    <tbody id={`fin-mes-${comp}`} className="fin-mes-corpo">
+      <tr className="k-tabela__linha">
+        <th scope="row" className="k-tabela__principal">
+          <span className="k-tabela__titulo">{nomeDoMesGrande(comp)}{atual && <> <span className="k-texto-fraco">(competência atual)</span></>}</span>
+          <span className="k-tabela__sub">Nenhum lançamento</span>
+        </th>
+        <Num c={null} /><Num c={null} /><Num c={null} /><Num c={null} /><Num c={null} />
+      </tr>
+    </tbody>
+  );
+}
+
 function TabelaMeses({ f, ano, meses, trava, mes, ir, aoFecharMes }: {
   f: RespostaFechamento; ano: string; meses: MesDoAno[]; trava: boolean; mes: string | null; ir: Ir; aoFecharMes: () => void;
 }) {
@@ -390,6 +405,11 @@ function TabelaMeses({ f, ano, meses, trava, mes, ir, aoFecharMes }: {
   const obraAberta = (k: string, contrato: number) => obras[`${k}:${contrato}`] ?? mes === k;
   const rec = (c: number | null) => (trava ? null : c);
   const total = f.por_ano[ano];
+  // o mes do endereco sem lancamento (o comeco da competencia atual) aparece com tracos, para quem veio da Inicio pelo
+  // numero dele nao cair no total do ano; o mes que ainda nao chegou fica fora
+  const semLancamento = mes && mes <= f.competencia_atual && !meses.some(m => m.competencia === mes) ? mes : null;
+  const linhas: (MesDoAno | string)[] = semLancamento
+    ? [...meses.filter(m => m.competencia < semLancamento), semLancamento, ...meses.filter(m => m.competencia > semLancamento)] : meses;
   return (
     <div className="k-cartao__rolagem">
       <table className="k-tabela k-tabela--coluna-presa fin-tabela-ano">
@@ -403,7 +423,8 @@ function TabelaMeses({ f, ano, meses, trava, mes, ir, aoFecharMes }: {
             <th scope="col" className="k-tabela__num">Em aberto</th>
           </tr>
         </thead>
-        {meses.map(m => {
+        {linhas.map(m => {
+          if (typeof m === "string") return <MesSemLancamento key={m} comp={m} atual={m === f.competencia_atual} />;
           const k = m.competencia;
           const ab = !!abertos[k];
           const nome = nomeDoMes(k);

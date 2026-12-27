@@ -28,7 +28,7 @@ import "./medicoesLista.css";
 // (`fila_medicoes.lista`, `medicoes_mes.mes`, `medicoes_mes.doze_meses`); a tela so' filtra e desenha. Os filtros
 // (?contratante=, ?busca=, ?competencia=, ?etapa=) ficam no endereco.
 
-export const DICA_PASSO = "Passo indica o que falta fazer. No Mês e nos 12 meses aparece a etapa, que indica o que já aconteceu: Planilha e carta = A enviar; Análise do órgão = Em análise; Espelhos e Notas = Boletim; Envio da nota = Nota.";
+export const DICA_PASSO = "Passo indica o que falta fazer. No Mês e nos 12 meses aparece a etapa, que indica o que já aconteceu: Planilha e carta = A enviar ou, com revisão por enviar, Em análise; Análise do órgão = Em análise; Espelhos e Notas = Boletim ou, com a nota emitida por validar, Nota; Envio da nota = Nota.";
 export const DICA_CRITERIO = "Sem movimentação: dias úteis desde o último evento da medição (quando o responsável é o órgão, desde o envio da planilha). Cinza abaixo de 10, âmbar de 10 a 19, vermelho a partir de 20. O \"sem movimentação há… no SIGA\" da coluna do órgão é outra contagem: dias úteis sem movimentação do processo no SIGA, com o critério do SIGA (vermelho a partir de 10).";
 
 const APOIO: Record<AbaMedicoes, string> = {
@@ -55,7 +55,8 @@ export function useLeitura<T>(url: string | null) {
       .finally(() => { if (vivo) setLendo(false); });
     return () => { vivo = false; };
   }, [url, vez]);
-  const tentar = useCallback(() => { setErro(""); setVez(v => v + 1); }, []);
+  // a leitura que falhou recomeca do zero: os dados de outra competencia nao voltam enquanto a nova nao chega
+  const tentar = useCallback(() => { setErro(""); setDados(null); setVez(v => v + 1); }, []);
   return { dados, erro, lendo, tentar };
 }
 

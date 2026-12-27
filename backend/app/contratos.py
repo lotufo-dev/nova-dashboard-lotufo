@@ -194,6 +194,13 @@ def entidade_de(contrato) -> int:
     return contrato["entidade_id"] or ENTIDADE_PADRAO
 
 
+def mes_do_inicio(c) -> str | None:
+    """O mes (AAAA-MM) em que o contrato comeca: o do inicio da execucao, senao o da vigencia (a regra de
+    `medicao_planilhas.conferir_registro`); nulo sem nenhum dos dois. Antes dele nao ha' o que medir: a regra unica do Mes,
+    da Fila, da Inicio e da lista de Obras. `c`: qualquer leitura do contrato com as duas datas."""
+    return (c["execucao_inicio"] or c["vigencia_inicio"] or "")[:7] or None
+
+
 def listar(conn: sqlite3.Connection) -> list[dict]:
     ids = [r["id"] for r in conn.execute("SELECT id FROM contratos ORDER BY numero_instrumento")]
     return [vigente(conn, i) for i in ids]

@@ -1176,8 +1176,8 @@ def _ultimo_andamento(movimentacoes: list[dict]) -> str | None:
 
 
 def _pendencias_do_protocolo_novo(conn, medicao_ids, ligadas=None) -> dict[int, dict]:
-    """{medicao: {motivos, data}} das medicoes de `protocolo_novo_pendente`. `motivos`: os de encerramento dos
-    processos dela (arquivado, juntado); `data`: o ultimo andamento entre eles ('AAAA-MM-DD ...', hora de Cuiaba) ou
+    """{medicao: {motivos, processos, data}} das medicoes de `protocolo_novo_pendente`. `motivos`: os de encerramento dos
+    processos dela (arquivado, juntado); `processos`: os ids deles, em ordem; `data`: o ultimo andamento entre eles ('AAAA-MM-DD ...', hora de Cuiaba) ou
     None, para o aviso da fila (#881) ter a data do fato."""
     alvo = set(medicao_ids)
     if ligadas is None:
@@ -1203,7 +1203,8 @@ def _pendencias_do_protocolo_novo(conn, medicao_ids, ligadas=None) -> dict[int, 
             motivos_da.setdefault(mid, []).append(motivo)
             if data:
                 datas_da.setdefault(mid, []).append(data)
-    return {mid: {"motivos": set(motivos), "data": max(datas_da[mid]) if mid in datas_da else None}
+    return {mid: {"motivos": set(motivos), "processos": sorted(pid for pid, mids in medicoes_de.items() if mid in mids),
+                  "data": max(datas_da[mid]) if mid in datas_da else None}
             for mid, motivos in motivos_da.items()
             if estados.get(mid) not in ("recebida", "cancelada", "desistida")
             and all(m in ("arquivado", "juntado") for m in motivos)}
@@ -1522,15 +1523,17 @@ def _medicoes_do_processo(conn, p: dict, outros_vivos: dict[int, list[dict]]) ->
     linhas = _linhas_ligadas(conn, _medicoes_ligadas(conn)[p["id"]])
     passos_de = medicoes.passos_das_medicoes(conn)
     com_pedido = fila_medicoes.pedidos(conn)        # #957: pedido do orgao em aberto, com a Lotufo
+    voltas = medicoes.voltas_de_passo(conn)
     out = []
     for m in map(dict, linhas):
-        passo = medicoes.passo_do_estado(m["estado"], passos_de(m))
+        passo = medicoes.passo_da_vez(m, passos_de(m), voltas)
+        nota = fila_medicoes.nota_a_validar([m], voltas)
         em_passo = 1 <= passo <= 6
         out.append({"id": m["id"], "contrato_id": m["contrato_id"], "titulo": medicoes.titulo(m), "estado": m["estado"],
                     "competencia": m["competencia"], "passo": passo,
                     "passo_nome": medicoes.PASSOS[passo - 1] if em_passo else None,
-                    "com_quem": fila_medicoes.com_quem(passo, m["estado"], m["id"] in com_pedido) if em_passo else None,
-                    "acao": fila_medicoes.acao(passo, m["estado"], m["id"] in com_pedido) if em_passo else None,
+                    "com_quem": fila_medicoes.com_quem(passo, m["estado"], m["id"] in com_pedido, nota) if em_passo else None,
+                    "acao": fila_medicoes.acao(passo, m["estado"], m["id"] in com_pedido, nota) if em_passo else None,
                     # outro processo vivo na mesma medicao: o arquivado ou juntado nao pede o protocolo novo
                     "outros_processos": [o for o in outros_vivos.get(m["id"], []) if o["id"] != p["id"]]})
     return out
@@ -1880,7 +1883,8 @@ _O_QUE_HOUVE = {frozenset({"arquivado"}): "arquivado", frozenset({"juntado"}): "
 def _avisos_do_protocolo_novo(conn, ids, ligadas) -> list[dict]:
     """`siga_protocolo_novo` (#881): a pendencia do protocolo novo (`protocolo_novo_pendente`) tambem na fila de
     avisos, alem da caixa na pagina da medicao. Um por medicao, com a data do ultimo andamento do processo (o
-    arquivamento ou a juntada); o clique leva a' pagina da medicao, onde a caixa diz em que passo colar o link. Some
+    arquivamento ou a juntada), a execucao ou o projeto antes do reajuste; `processos` e `medicao` (o nome dela) deixam
+    a Inicio juntar numa linha as medicoes do mesmo processo, que um protocolo novo so' resolve. O clique leva a' pagina da medicao, onde a caixa diz em que passo colar o link. Some
     com o processo novo vivo ligado a' medicao, ou com a medicao recebida, cancelada ou desistida."""
     out = []
     for mid, pendencia in sorted(_pendencias_do_protocolo_novo(conn, ids, ligadas).items()):
@@ -1892,7 +1896,9 @@ def _avisos_do_protocolo_novo(conn, ids, ligadas) -> list[dict]:
             f"{medicoes.titulo(dict(m))}: processo do SIGA {houve}, falta o protocolo novo", m["contrato_id"],
             registro_avisos.obra(conn, m["contrato_id"]),
             destino={"tela": "contrato", "id": m["contrato_id"], "aba": "medicao"},
-            data=data, sentido="desde" if data else None), "medicao_id": mid})
+            data=data, sentido="desde" if data else None), "medicao_id": mid, "medicao": medicoes.titulo(dict(m)),
+            "processos": pendencia["processos"], "_ordem": (m["tipo"] == "reajuste", mid)})
+    out.sort(key=lambda a: a.pop("_ordem"))
     return out
 
 

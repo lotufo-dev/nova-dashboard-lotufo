@@ -409,7 +409,7 @@ def _da_lista(r):
 def test_lista_e_uma_fila_sem_mes_agrupada_por_quem_age_da_mais_parada_para_a_menos(conn, cenario):
     ids = cenario
     r = fila_medicoes.lista(conn, HOJE)
-    assert set(r) == {"hoje", "em_trabalho", "obras", "limites", "numeros", "grupos", "concluidas"}
+    assert set(r) == {"hoje", "em_trabalho", "obras", "planilhas", "limites", "numeros", "grupos", "concluidas"}
     assert r["em_trabalho"] == "2026-10"
     por = {g["com_quem"]: [x["medicao_id"] or x["obra"] for x in g["linhas"]] for g in r["grupos"]}
     # de qualquer competencia (a4 e' de setembro, c2 de agosto); a de 2024 fica fora (antes de diretoria.ANO_INICIAL);
@@ -554,7 +554,7 @@ def test_lista_nao_iniciada_so_a_obra_ativa_com_fluxo_e_sem_medicao_que_conte(co
 def test_rota_da_lista(client_admin):
     r = client_admin.get("/api/medicoes/lista")
     assert r.status_code == 200, r.text
-    assert set(r.json()) == {"hoje", "em_trabalho", "obras", "limites", "numeros", "grupos", "concluidas"}
+    assert set(r.json()) == {"hoje", "em_trabalho", "obras", "planilhas", "limites", "numeros", "grupos", "concluidas"}
     assert r.json()["limites"] == {"dias_alerta": 10, "dias_ruim": 20, "dias_anexar_nota": 7}
     assert r.json()["concluidas"] == []
 
@@ -697,3 +697,116 @@ def test_baixa_so_vale_na_medicao_prevista(conn, cenario):
     r = fila_medicoes.lista(conn, HOJE)
     assert ids["c2"] in _da_lista(r) and ids["c3"] in _da_lista(r)
     assert ids["h4"] in [x["medicao_id"] for x in r["concluidas"]]
+
+
+# --- a revisao da planilha/carta registrada e ainda nao enviada -----------------------------------------------------
+
+def _versao(c, mid, versao, criado_em):
+    c.execute("INSERT INTO medicao_planilhas (medicao_id, versao, valor_pedido_centavos, acumulado_anterior_centavos, "
+              "origem, criado_em, motivo) VALUES (?,?,70001,0,'manual',?,?)",
+              (mid, versao, criado_em, "Ajuste do período" if versao > 1 else None))
+
+
+def test_revisao_nao_enviada_fica_com_a_lotufo_em_todas_as_vistas_ate_sair(conn, cenario):
+    """A planilha/carta foi ao orgao, mas ha' uma versao mais nova registrada e nao enviada: a vez volta ao passo 1,
+    como na pagina da medicao, com a Lotufo, contando do dia da revisao. O dinheiro segue em analise (a 1a versao esta'
+    com o orgao). Enviada a revisao, volta ao orgao."""
+    from app import auditoria, avisos_medicao, medicao_planilhas, medicoes_mes, siga
+    c, mid = conn, cenario["c3"]
+    c.execute("UPDATE orgaos SET regras='{\"prazo_boletim_dias\": 3}'")
+    _versao(c, mid, 1, "2026-11-09 15:00:00")
+    processo = c.execute("INSERT INTO siga_processos (codigo, numero, medicao_id) VALUES ('P1', 'PRO-1', ?)", (mid,)).lastrowid
+    c.commit()
+
+    def leituras():
+        fila = _linhas(fila_medicoes.fila(c, HOJE, MES))[mid]
+        mes = next(x for g in medicoes_mes.mes(c, HOJE)["grupos"] for x in g["linhas"] if x["medicao_id"] == mid)
+        lidas = [(x["passo"]["nome"], x["com_quem"], x["acao"], x["parada"]["desde"])
+                 for x in (fila, _da_lista(fila_medicoes.lista(c, HOJE))[mid], mes)]
+        (x,) = siga._medicoes_do_processo(c, {"id": processo}, {})      # a pagina do processo do SIGA
+        assert (x["passo_nome"], x["com_quem"], x["acao"]) == lidas[0][:3]
+        return lidas
+
+    def cobrancas():
+        return [a["medicao_id"] for a in avisos_medicao.avisos(c, HOJE) if a["tipo"] == "pedido_sem_boletim"]
+
+    com_o_orgao = [("Análise do órgão", "orgao", None, "2026-11-10")] * 3
+    assert leituras() == com_o_orgao and mid in cobrancas()
+
+    # duas revisoes por enviar: a vez e' da Lotufo desde a primeira. 01:00 UTC do dia 14 e' dia 13 em Cuiaba
+    _versao(c, mid, 2, "2026-11-14 01:00:00")
+    _versao(c, mid, 3, "2026-11-17 15:00:00")
+    c.commit()
+    assert leituras() == [("Planilha e carta", "lotufo", "enviar_revisao", "2026-11-13")] * 3
+    assert mid not in cobrancas()               # nao se cobra do orgao o que falta a Lotufo mandar
+    f = fila_medicoes.fila(c, HOJE, MES)
+    assert f["numeros"]["com"]["orgao"]["quantidade"] == 3 and f["numeros"]["com"]["lotufo"]["quantidade"] == 4
+    quadro = next(x for g in f["quadro"] for x in g["linhas"] if x["obra"] == "Obra C")
+    assert [(p["numero"], p["situacao"]) for p in quadro["passos"]][:3] == [(1, "atual"), (2, "futuro"), (3, "futuro")]
+    assert quadro["passos"][0]["parada"]["desde"] == "2026-11-13"
+    mes = medicoes_mes.mes(c, HOJE)
+    linha = next(x for g in mes["grupos"] for x in g["linhas"] if x["medicao_id"] == mid)
+    assert (linha["etapa"], linha["valor_centavos"], linha["siga"]) == ("em_analise", 70001, None)
+    assert next(e for e in mes["faixas"]["todos"]["etapas"] if e["etapa"] == "em_analise")["valor_centavos"] == 70001
+
+    with db.mutacao(c):
+        auditoria.registrar(c, None, medicao_planilhas.ENVIO, "medicao", mid, None, {"versao": 3})
+    assert leituras() == com_o_orgao and mid in cobrancas()
+
+
+def test_revisao_nao_enviada_com_pedido_do_orgao_segue_como_atender_pedido():
+    """O pedido do orgao em aberto continua mandando no ato, antes e depois de registrar a revisao (#957)."""
+    assert fila_medicoes.acao(1, "planilha_enviada") == "enviar_revisao"
+    assert fila_medicoes.acao(1, "planilha_enviada", pedido=True) == "atender_pedido"
+    assert fila_medicoes.acao(1, "planilha_gerada") == "enviar_planilha"
+
+
+def test_revisao_do_reajuste_com_planilha_propria_fica_na_linha_dele(conn, cenario):
+    """O reajuste que foi ao orgao com planilha/carta propria (#966) tem o envio so' dele. Com a revisao de uma das duas
+    por enviar, cada uma fica na propria linha: o "Enviar revisão" abre a medicao que tem a revisao, e a outra segue com o
+    orgao, com a data dela. Sem revisao por enviar, ou com a das duas, voltam a uma linha so'."""
+    from app import api_inicio, auditoria, medicao_planilhas, medicoes_mes
+    c, exe = conn, cenario["c3"]
+    reaj = _medicao(c, cenario["c"], 3, "planilha_enviada", tipo="reajuste", pedido=5000, planilha_enviada_em="2026-11-12")
+    _versao(c, exe, 1, "2026-11-09 15:00:00")
+    _versao(c, reaj, 1, "2026-11-11 15:00:00")
+    c.commit()
+
+    def linhas():
+        def ler(grupos):
+            return sorted((tuple(x["medicao_ids"]), x["medicao_id"], x["passo"]["nome"], x["com_quem"], x["acao"],
+                           x["parada"]["desde"]) for g in grupos for x in g["linhas"] if {exe, reaj} & set(x["medicao_ids"]))
+        fila, quadro, mes = (ler(r["grupos"]) for r in (fila_medicoes.lista(c, HOJE), fila_medicoes.fila(c, HOJE, MES),
+                                                       medicoes_mes.mes(c, HOJE)))
+        assert fila == quadro == mes
+        # cada metade, na pagina da obra e na da medicao, diz o mesmo que a linha dela
+        pagina = {x["id"]: (x["com_quem"], x["acao"], x["parada"]["desde"])
+                  for x in api_inicio.andamento(cenario["c"], None, None, c)}
+        assert all(pagina[i] == x[3:] for x in fila for i in x[0])
+        return fila
+
+    com_o_orgao = ("Análise do órgão", "orgao", None)
+    juntas = [((exe, reaj), exe, *com_o_orgao, "2026-11-10")]
+    assert linhas() == juntas
+    _versao(c, reaj, 2, "2026-11-16 15:00:00")
+    c.commit()
+    assert linhas() == [((exe,), exe, *com_o_orgao, "2026-11-10"),
+                        ((reaj,), reaj, "Planilha e carta", "lotufo", "enviar_revisao", "2026-11-16")]
+    _versao(c, exe, 2, "2026-11-17 15:00:00")
+    c.commit()
+    assert linhas() == [((exe, reaj), exe, "Planilha e carta", "lotufo", "enviar_revisao", "2026-11-16")]
+    with db.mutacao(c):
+        for i in (exe, reaj):
+            auditoria.registrar(c, None, medicao_planilhas.ENVIO, "medicao", i, None, {"versao": 2})
+    assert linhas() == juntas
+
+
+def test_revisao_da_medicao_leva_o_reajuste_que_foi_na_carta_dela(conn, cenario):
+    """O reajuste sem planilha/carta propria vai na da medicao: a revisao dela por enviar e' das duas, numa linha so'."""
+    c, exe = conn, cenario["c3"]
+    reaj = _medicao(c, cenario["c"], 3, "planilha_enviada", tipo="reajuste", pedido=5000, planilha_enviada_em="2026-11-10")
+    _versao(c, exe, 1, "2026-11-09 15:00:00")
+    _versao(c, exe, 2, "2026-11-16 15:00:00")
+    c.commit()
+    x = _da_lista(fila_medicoes.lista(c, HOJE))[exe]
+    assert (x["medicao_ids"], x["acao"]) == ([exe, reaj], "enviar_revisao")

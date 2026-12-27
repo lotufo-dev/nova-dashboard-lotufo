@@ -440,7 +440,15 @@ _Avoid_: pendente, enviada e aprovada como situações da lista (saíram com a #
 **Com quem está**:
 Quem tem de agir na medição, pelo passo da vez: a Lotufo (planilha e carta, espelhos, envio da nota), o faturamento
 (emissão da nota) ou o órgão (análise e pagamento). Na MT-PAR, o passo do boletim fica com a Lotufo enquanto nada foi
-ao órgão. Com pedido do órgão em aberto, a medição fica com a Lotufo em qualquer passo.
+ao órgão. Com pedido do órgão em aberto, a medição fica com a Lotufo em qualquer passo. A revisão da planilha e carta
+registrada e ainda não enviada devolve a medição ao passo Planilha e carta, com a Lotufo, contando do dia da revisão.
+A nota que já chegou e espera o "Validar" também: passo Notas, com a Lotufo, contando do dia em que ela chegou. Se
+ela difere do espelho além do arredondamento (valor, tomador, município, imposto ou líquido) e ele sai de novo ao
+faturamento, a medição volta ao faturamento, contando do novo envio, até chegar outra nota. Quando a diferença não deixa
+validar (valor, tomador ou município), a mensagem que quem enviou o espelho manda pelo Outlook, na conversa dele, depois
+de a nota chegar, também a devolve ao faturamento, contando do último espelho enviado. Na medição e reajuste, basta a nota de um
+dos dois. O reajuste que foi ao órgão com planilha e carta próprias se separa da medição enquanto só um dos dois tem
+revisão por enviar: cada um com o seu responsável.
 
 _Avoid_: responsável (é uma pessoa; aqui é a Lotufo, o faturamento ou o órgão)
 

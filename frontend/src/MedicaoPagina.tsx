@@ -51,7 +51,7 @@ type Cabecalho = { obra: string; obra_numero?: string | null; orgao: string; ins
   // #805: a sigla do contratante e a chave da pagina dele, para o caminho do topo
   contratante?: string | null; contratante_chave?: string | null };
 // #925: com quem esta' e o tempo parado, da mesma leitura da lista de Medicoes (so' na leitura de uma obra)
-type LinhaAndamento = { id: number; proximo_passo: string; desde: string; com_quem?: ComQuem;
+type LinhaAndamento = { id: number; proximo_passo: string; desde: string; com_quem?: ComQuem; nota_a_validar?: boolean; passo?: { numero: number };
   parada?: { dias_uteis: number | null; desde?: string | null } | null };
 type Painel = "protocolado" | "atestado" | "recebimento" | "cancelada" | "desistida" | "final" | "desfinal" | "boletim"
   | "diferenca" | "sozinha" | "liberar" | "ancoras" | "reajuste" | "reenvio" | null;
@@ -83,9 +83,12 @@ const LIMITES_PADRAO = { dias_alerta: 10, dias_ruim: 20 };
 // os estados da metade que ainda espera a nota (o espelho saiu e a nota nao chegou)
 const ESPERA_NOTA = ["espelho_gerado", "espelho_enviado"];
 
-function desdeDoSelo(quem: ComQuem, passo: number, estado?: string): string {
+function desdeDoSelo(quem: ComQuem, passo: number, estado: string, notaAValidar = false): string {
   if (quem === "orgao") return passo === 6 ? "o envio da nota ao órgão" : "o envio da planilha ao órgão";
   if (quem === "faturamento") return "o envio do espelho ao faturamento";
+  // a vez que voltou a' Lotufo (`medicoes.voltas_de_passo`): a revisao por enviar e a nota que espera o "Validar"
+  if (passo === 1 && estado === "planilha_enviada") return "o registro da revisão";
+  if (notaAValidar) return "a chegada da nota";
   // #1079: no passo Espelhos, o marco e' o do estado: com o espelho ja' feito (pelo sistema, "sem boletim" ou por fora),
   // ele, e nao o boletim que pode nem existir
   if (estado === "espelho_gerado") return "o espelho gerado";
@@ -333,6 +336,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // issue #188: a metade pronta que espera a outra (orgao que junta); o passo da vez e' a espera
   const pronta = metadeQueEspera(par);
   const esperaAqui = pronta?.medicao_id === medicaoId ? pronta.espera : null;
+  // no passo Notas, quem age e' o da metade que ainda nao tem as notas
+  const daVezEmNotas = esperaAqui ? andamento.find(x => x.id === esperaAqui.medicao_id) : linha;
   const aqui: Rota = { tela: "medicao", obra: contratoId, id: medicaoId };
 
   // #508/#660: os passos da medicao vem do servidor (`passos`); a conta daqui so' vale para a resposta sem o campo
@@ -342,7 +347,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // #753: na MT-PAR o passo 2 e' o do boletim assinado pelo fiscal, sem planilha/carta enviada antes dele
   const passoBoletim = m?.boletim_modelo === "mtpar" && passos.includes(2) && !passos.includes(1);
   // A revisao registrada e nao enviada devolve a vez ao passo 1 (e' la' que ela sai).
-  const atual = !m ? 0 : temPassosPlanilha && m.estado === "planilha_enviada" && revisao === "pendente" ? 1
+  // O reajuste com planilha propria (#966) nao le a planilha no alto (`comPlanilha`): enquanto o passo 1 nao abre, vale o
+  // passo que o servidor manda, o da linha da Fila.
+  const revisaoDoReajuste = m?.tipo === "reajuste" && revisao === "conferindo" && linha?.passo?.numero === 1;
+  const atual = !m ? 0 : temPassosPlanilha && m.estado === "planilha_enviada" && (revisao === "pendente" || revisaoDoReajuste) ? 1
     // #996: a nota que espera o "Validar" (o PDF chegou depois de o RM fechar a nota) segura a medicao no passo Notas
     // #1014: no par, a nota da outra metade que espera o "Validar" tambem segura a pagina no passo Notas
     : m.estado === "nota_emitida" && grupo.some(x => (x.notas_a_validar ?? 0) > 0) && passos.includes(4) ? 4
@@ -567,7 +575,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           aoMudarNotas={() => { recarregar(); setVersaoFrc(v => v + 1); }}
           aoMudarFrc={() => { recarregar(); setVersaoNotas(v => v + 1); }}
           feito={feitoDe(4)} feitoEm={dia(m.nota_emitida_em)} atual={nomeAtual} aoIrAtual={irAtual}
-          diasParado={atual === 4 ? linha?.parada?.dias_uteis : null} />
+          diasParado={atual === 4 ? linha?.parada?.dias_uteis : null} comALotufo={atual === 4 && daVezEmNotas?.com_quem === "lotufo"} />
       );
     }
     if (n === 5 && sit(5) === "feito") {
@@ -606,7 +614,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const passoParado = passosDaConta.find(n => !datas[n]) ?? 6;
   const nomeFaixa = semValor ? "Encerrada sem valor" : encerrada ? PASSOS[passoParado - 1] : atual > 6 ? "Recebida" : atual === 0 ? (ROTULO_ESTADO[m.estado] ?? m.estado) : PASSOS[atual - 1];
   const desdeTxt = quem && diasParada !== null && diasParada > 0 && linha?.parada?.desde && !m.baixa_em
-    ? `Desde ${fmtDataPura(linha.parada.desde.slice(0, 10))} (${desdeDoSelo(quem, atual, m.estado)})` : null;
+    ? `Desde ${fmtDataPura(linha.parada.desde.slice(0, 10))} (${desdeDoSelo(quem, atual, m.estado, linha.nota_a_validar)})` : null;
   let fimFaixa: string | null;
   if (m.baixa_em) fimFaixa = `Baixa registrada em ${dia(m.baixa_em)}${m.baixa_por_nome ? ` por ${m.baixa_por_nome}` : ""} · fora da Fila de Medições e da Início`;
   else if (encerrada) fimFaixa = `${ROTULO_ESTADO[m.estado] ?? m.estado} no passo ${PASSOS[passoParado - 1]}`;
@@ -635,7 +643,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     const criterio = atual === 6 ? "No Pagamento, o selo fica sem cor."
       : `Mesmo critério da lista de Medições: até ${limites.dias_alerta - 1} dias úteis sem cor, de ${limites.dias_alerta} a ${limites.dias_ruim - 1} âmbar (atenção), ${limites.dias_ruim} ou mais vermelho (atrasada).`;
     seloFaixa = (
-      <Dica texto={`Conta em dias úteis desde ${desdeDoSelo(quem, atual)}. ${criterio}`} posicao="baixo">
+      <Dica texto={`Conta em dias úteis desde ${desdeDoSelo(quem, atual, m.estado, linha?.nota_a_validar)}. ${criterio}`} posicao="baixo">
         <span className={`k-selo k-selo--${tom}${tom !== "neutro" ? " k-selo--glifo" : ""}`} tabIndex={0}>
           {tom !== "neutro" && <IconeKit nome={`selo-${tom}`} />}{texto}{leitor && <span className="k-so-leitor">{leitor}</span>}
         </span>

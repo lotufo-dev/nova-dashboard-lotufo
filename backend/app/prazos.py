@@ -112,6 +112,19 @@ def _paralisacao(conn, contrato_id: int) -> dict | None:
     return None
 
 
+def paradas_na_competencia(conn, competencia: str) -> set[int]:
+    """As obras paralisadas a competencia inteira (AAAA-MM): a ordem ja' valia no dia 1º e nenhum reinicio saiu ate' o fim do
+    mes. A paralisada no meio do mes, ou depois dele, trabalhou nele e ainda tem o que medir; a reiniciada nele, tambem."""
+    paradas: set[int] = set()
+    for r in conn.execute("SELECT contrato_id, tipo, data FROM instrumentos WHERE tipo IN ('paralisacao','reinicio') "
+                          "AND substr(data, 1, 7) <= ? ORDER BY data, id", (competencia,)):
+        if r["tipo"] == "reinicio":
+            paradas.discard(r["contrato_id"])
+        elif r["data"][:10] <= f"{competencia}-01":
+            paradas.add(r["contrato_id"])
+    return paradas
+
+
 def _regras(conn, c: dict) -> dict:
     if not c.get("orgao_id"):
         return {}

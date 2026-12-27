@@ -1702,14 +1702,18 @@ def em_andamento(conn, contrato_id: int | None = None, estado: str | None = None
     out = []
     linhas = conn.execute(sql + f" ORDER BY {nome_obra.SQL_OBRA}, c.id, m.numero DESC, m.tipo", args).fetchall()
     passos_de = passos_das_medicoes(conn)
+    voltas = voltas_de_passo(conn)
     for r in linhas:
         passos = passos_de(r)
-        passo = passo_do_estado(r["estado"], passos)
+        passo = passo_da_vez(r, passos, voltas)
+        volta = voltas.get(r["id"])
+        volta = volta if volta and volta["passo"] == passo else None
         # dia de Cuiaba (`_dia`) nos marcos e no criado_em: carimbo UTC das 20h as 24h cairia no dia seguinte
         brutos = [r["espelho_em"], r["nota_emitida_em"], r["protocolado_em"]]
         # marcos do motor so' no estado deles: atesto/glosa posterior numa medicao adiante nao rebaixa o "desde"
         if r["estado"] == "planilha_enviada":
             brutos.append(r["planilha_enviada_em"])
+            brutos.append(volta and volta["em"])
         if r["estado"] == "boletim_recebido":
             brutos.append(r["atestado_em"])
         marcos = [d.isoformat() for d in map(_dia, brutos) if d]
@@ -1726,6 +1730,8 @@ def em_andamento(conn, contrato_id: int | None = None, estado: str | None = None
                     "espelho_em": r["espelho_em"], "nota_emitida_em": r["nota_emitida_em"],
                     "protocolado_em": r["protocolado_em"], "planilha_enviada_em": r["planilha_enviada_em"],
                     "atestado_em": r["atestado_em"],
+                    # a vez que voltou a' Lotufo sem mudar o estado (`voltas_de_passo`): o passo e desde quando
+                    "volta": volta, "nota_a_validar": bool(volta) and passo == PASSO_NOTAS,
                     # #743: a nota emitida na obra sem o passo "Envio da nota" ja' espera o pagamento
                     "recebe_sem_protocolo": recebe_sem_protocolo(r["estado"], passos)})
     return out
@@ -1793,7 +1799,8 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
 
     "Parada ha'" conta do marco da SITUACAO ATUAL, nunca do criado_em (lancar a medicao nao e' marco de nada):
     enviar ao faturamento = o espelho vigente gerado; aguardando nota = o e-mail ao faturamento; enviar nota = a
-    emissao da nota; aguardando pagamento = o PRIMEIRO envio ao orgao (o primeiro protocolo da nota, issue #914) ou,
+    emissao da nota; a planilha/carta enviada com revisao por enviar = o registro da revisao; a nota que espera o
+    "Validar" = o dia em que o PDF dela chegou; aguardando pagamento = o PRIMEIRO envio ao orgao (o primeiro protocolo da nota, issue #914) ou,
     na obra sem o passo "Envio da nota" (#743), a emissao da nota. Sem marco, `dias` nulo ("—"). `revisao` e' a de
     `revisoes_do_protocolo` (nula na medicao que nao foi reapresentada).
 
@@ -1803,7 +1810,8 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
     fica em linha propria, com o titulo de sempre. Aguardando o pagamento, o par so' vira uma linha quando os dois
     tem o mesmo marco e a mesma revisao (issue #914): protocolados em dias diferentes, ou um reapresentado e o outro
     nao, cada um conta os proprios dias e tem a propria data esperada, e a linha unica mostraria de um o que e' do
-    outro (a pagina Em aberto, que lista nota a nota, os mostraria diferentes)."""
+    outro (a pagina Em aberto, que lista nota a nota, os mostraria diferentes). Pela mesma razao, a revisao por enviar
+    de so' uma das metades, com o reajuste de envio proprio, separa as duas (`revisao_de_uma_metade`)."""
     hoje = hoje or tempo.hoje_local()
     obras = _obras_com_contratante(conn) if obras is None else obras
     andamento = em_andamento(conn) if andamento is None else andamento
@@ -1823,6 +1831,7 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
 
     planilha_de = dict(conn.execute("SELECT medicao_id, MIN(criado_em) FROM medicao_planilhas GROUP BY medicao_id").fetchall())
     revisoes = revisoes_do_protocolo(conn)
+    passos_de = passos_das_medicoes(conn)
 
     def marco(m: dict) -> datetime.date | None:
         # os tres estados do motor (spec motores §2.1): o marco e' o do proprio estado
@@ -1866,10 +1875,16 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
         if par and situacao == "aguardando-pagamento" and (
                 marco(par[0]) != marco(par[1]) or revisoes.get(par[0]["id"]) != revisoes.get(par[1]["id"])):
             par = []
+        if par and revisao_de_uma_metade(par, passos_de, {m["id"]: m["volta"] for m in par}):
+            par = []
         partes = ([par] if par else []) + [[m] for m in ms if m not in par]
         for p in partes:
             principal = p[0]
-            datas = [d for d in (marco(m) for m in p) if d]
+            # a vez que voltou a' Lotufo conta do dia da volta: o da chegada da nota que espera o "Validar", mesmo com o
+            # espelho mandado de novo depois dela; o do registro da revisao, nunca antes do ultimo envio
+            voltas = [_dia(m["volta"]["em"]) if m["volta"]["passo"] == PASSO_NOTAS
+                      else max(filter(None, (marco(m), _dia(m["volta"]["em"])))) for m in p if m["volta"]]
+            datas = voltas or [d for d in (marco(m) for m in p) if d]
             valores = [m["valor_centavos"] for m in p if m["valor_centavos"] is not None]
             d = min(datas) if datas else None
             o = obras.get(cid, {})
@@ -1882,8 +1897,9 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
                 "proximo_passo": principal["proximo_passo"],
                 # medicao + reajuste na mesma linha: o passo da menos adiantada
                 "passo": min((m["passo"] for m in p), key=lambda x: x["numero"]),
-                "com_quem": "Órgão" if situacao in SITUACOES_COM_O_ORGAO else "Lotufo",
+                "com_quem": "Órgão" if situacao in SITUACOES_COM_O_ORGAO and not voltas else "Lotufo",
                 "valor_centavos": sum(valores) if valores else None,
+                "nota_a_validar": any(m["nota_a_validar"] for m in p),
                 "marco": d.isoformat() if d else None, "dias": (hoje - d).days if d else None,
                 # #914: a revisao so' acompanha a linha que espera o pagamento (o par, so' com a mesma, acima)
                 "revisao": revisoes.get(principal["id"]) if situacao == "aguardando-pagamento" else None})
@@ -2040,6 +2056,41 @@ def passo_do_estado(estado: str, passos) -> int:
     return next((p for p in passos if p >= n), passos[-1])
 
 
+PASSO_PLANILHA, PASSO_NOTAS = 1, 4
+
+
+def voltas_de_passo(conn) -> dict[int, dict]:
+    """As medicoes cuja vez esta' com a Lotufo num passo que o estado nao diz, como na pagina da medicao:
+    {medicao_id: {"passo", "em": o carimbo do que a trouxe}}. (1) A revisao da planilha/carta registrada e nao enviada:
+    passo 1; o estado continua `planilha_enviada`, porque a versao anterior segue em analise. (2) A nota que espera o
+    "Validar" (#996), com o espelho enviado ou com a nota emitida: passo Notas. A nota de uma metade vale para a outra
+    (`outra_metade`) no mesmo estado: a pagina das duas e' uma so', e o "Validar" tambem. Nasce aqui para a Fila, o Mes
+    e a pagina dizerem o mesmo, inclusive onde as metades ficam em linhas separadas."""
+    from app import notas, planilha_envio       # import local: os dois importam este modulo
+    das_notas = notas.a_validar_desde(conn)
+    for mid, em in list(das_notas.items()):
+        m = conn.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone()
+        outra = outra_metade(conn, m)
+        if outra is not None and outra["estado"] == m["estado"]:
+            das_notas.setdefault(outra["id"], em)
+    return {**{i: {"passo": PASSO_NOTAS, "em": em} for i, em in das_notas.items()},
+            **{i: {"passo": PASSO_PLANILHA, "em": em} for i, em in planilha_envio.revisoes_a_enviar(conn).items()}}
+
+
+def revisao_de_uma_metade(par, passos_de, voltas: dict[int, dict | None]) -> bool:
+    """O reajuste do `par` (principal, reajuste) tem planilha/carta e envio proprios (#966: so' ele, entre os reajustes,
+    tem o passo "Planilha e carta") e so' uma das duas medicoes tem revisao por enviar: a outra segue com o orgao, e cada
+    uma fica na propria linha. O reajuste que foi na carta da principal acompanha a revisao dela."""
+    com_revisao = [(voltas.get(m["id"]) or {}).get("passo") == PASSO_PLANILHA for m in par]
+    return any(com_revisao) and not all(com_revisao) and PASSO_PLANILHA in passos_de(par[1])
+
+
+def passo_da_vez(m, passos, voltas: dict[int, dict]) -> int:
+    """O `passo_do_estado`, com a volta que o estado nao guarda (`voltas_de_passo`)."""
+    volta = voltas.get(m["id"])
+    return volta["passo"] if volta and volta["passo"] in passos else passo_do_estado(m["estado"], passos)
+
+
 def passos_do_cadastro(conn) -> dict[int, tuple[int, ...]]:
     """Issue #660: contrato -> os passos (numeros) da chave `passos_medicao` do cadastro. O contrato sem a chave nao
     entra (vale a familia do orgao); a tupla vazia e' a obra cujo fluxo da medicao nao e' feito pela empresa."""
@@ -2139,6 +2190,7 @@ def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: se
     (#853: a posicao do processo e' leitura do SIGA, de quem tem `ver_siga`)."""
     from app import siga                # import local: siga importa este modulo
     passos_de = passos_das_medicoes(conn)
+    voltas = voltas_de_passo(conn)
     do_mes: dict[int, list[dict]] = {}
     baixadas = baixadas_na_competencia(conn, mes)
     for r in conn.execute(
@@ -2148,7 +2200,7 @@ def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: se
     passo_de = {}       # medicao -> (passos que ela tem, passo da vez)
     for m in (m for ms in do_mes.values() for m in ms):
         tem = passos_de(m)
-        passo_de[m["id"]] = (tem, passo_do_estado(m["estado"], tem))
+        passo_de[m["id"]] = (tem, passo_da_vez(m, tem, voltas))
     # #664: a posicao do processo vivo do SIGA, de uma vez, so' das medicoes que estao num passo em que o processo corre
     siga_de = siga.posicao_das_medicoes(
         conn, [i for i, (_, atual) in passo_de.items() if atual in PASSOS_COM_SIGA], hoje) if com_siga else {}

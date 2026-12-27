@@ -17,7 +17,8 @@ import { AvisoDoServidorDeEmail, CorpoResposta } from "./CorpoResposta";
 // "Notas fiscais" com o selo "n de N" somado nas metades; uma tabela por metade (a execucao e o reajuste da mesma
 // competencia, issue #188) e, abaixo das duas, UMA area de envio (issue #1072, pedido do dono de 16/12/2026): o
 // servidor le cada PDF e o vincula a' metade a que pertence (`notas.destino_no_par`); em consorcio, a "Fatura do
-// consórcio" da metade. A diretoria so' le: "Responsável: faturamento" e as tabelas.
+// consórcio" da metade. A diretoria so' le: "Responsável: faturamento" (ou Lotufo, quando a vez e' dela) e
+// as tabelas.
 
 /** Espelho sem nota ha' tantos dias uteis no passo: a area de soltar chama a atencao (pedidos comuns de 03/12/2026). */
 export const DIAS_PARA_CHAMAR_ATENCAO = 7;
@@ -46,6 +47,8 @@ export type PropsPassoNotas = {
   aoIrAtual?: () => void;
   /** dias uteis da medicao no passo (/api/medicoes/andamento, `parada.dias_uteis`) */
   diasParado?: number | null;
+  /** a vez e' da Lotufo (`com_quem` da mesma leitura): a nota chegou e espera o "Validar", ou o orgao fez um pedido */
+  comALotufo?: boolean;
 };
 
 /** #996: a nota que um PDF da resposta virou (numero, emissao, valor) ou o motivo de nao ter virado. */
@@ -113,7 +116,7 @@ export function RespostasDoFaturamento({ medicaoId, aoChegar }: { medicaoId: num
 }
 
 export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMudarFrc, feito = false, feitoEm, atual, aoIrAtual,
-  diasParado }: PropsPassoNotas) {
+  diasParado, comALotufo = false }: PropsPassoNotas) {
   const [contagens, setContagens] = useState<Record<number, ContagemNotas>>({});
   const [consorcios, setConsorcios] = useState<Record<number, string>>({});
   const contar = useCallback((id: number, c: ContagemNotas) => setContagens(atual => (
@@ -152,7 +155,7 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
   return (
     <div className="k-pilha k-pilha--6" id="notas">
       {feito && feitoEm && <FeitoEm data={feitoEm} atual={atual} aoIrAtual={aoIrAtual} />}
-      {!feito && leitura && <EsperaLeitura texto="Responsável: faturamento" />}
+      {!feito && leitura && <EsperaLeitura texto={comALotufo ? "Responsável: Lotufo" : "Responsável: faturamento"} />}
       {metades[0] && <RespostasDoFaturamento medicaoId={metades[0].medicao.id} aoChegar={aoMudarNotas} />}
       <CabecaBloco h="h3" titulo="Notas fiscais" sub={consorcio ? "Valores integrais do consórcio" : undefined}
         lado={total > 0 ? <Selo pequeno tom={feitas === total ? "bom" : "alerta"}>{`${feitas} de ${total}`}</Selo> : undefined} />

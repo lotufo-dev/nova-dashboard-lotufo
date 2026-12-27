@@ -76,7 +76,8 @@ paths:
   é de cada pessoa. Grava remetente, data, assunto, trecho e nomes dos anexos; o corpo inteiro fica fora.
   A mensagem da própria empresa na conversa (mandada pelo Outlook) não vira resposta: grava-se só quem e quando
   (`medicao_mensagens_proprias`), e ela fecha o pedido do órgão que chegou antes dela (decisão do dono de
-  16/12/2026, #1017: qualquer mensagem fecha; o "Reabrir" do cartão devolve o pedido). A cópia em Enviados do
+  16/12/2026, #1017: qualquer mensagem fecha; o "Reabrir" do cartão devolve o pedido). Na conversa do espelho, a de quem
+  o enviou devolve ao faturamento a nota que não se pode validar. A cópia em Enviados do
   e-mail do próprio sistema não conta, nem o aviso automático do servidor de e-mail (`correio.aviso_automatico`), nem a
   resposta automática de ausência de um colega.
   Esse aviso (não entregue, atraso) fica na medição com selo próprio e não é resposta: não se classifica, os anexos

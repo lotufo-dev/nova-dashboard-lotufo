@@ -79,7 +79,8 @@ def test_medido_da_competencia_em_trabalho(cenario):
     _medicao(c, cid, 6, "2026-10-09 12:00:00", 50_000, competencia="2026-08")  # lancada hoje, competencia passada
     _medicao(c, cid, 8, "2026-10-09 14:00:00", 9, competencia="2026-10")       # o mes corrente nao entra no numero
     p = inicio.painel(c, HOJE)
-    assert p["medido"] == {"valor_centavos": 1_000_005, "anterior": {"competencia": "2026-08", "valor_centavos": 450_999}}
+    assert p["medido"] == {"valor_centavos": 1_000_005, "anterior": {"competencia": "2026-08", "valor_centavos": 450_999},
+                           "parcial": False}
 
 
 def test_medido_do_alto_e_o_ultimo_mes_e_o_mes_do_fechamento(cenario):
@@ -111,7 +112,7 @@ def test_referencia_do_medido_so_com_lastro(cenario):
     c, cid = cenario
     _medicao(c, cid, 1, "2026-10-05 12:00:00", 300_001, competencia="2026-09")
     _medicao(c, cid, 2, "2026-09-05 12:00:00", 999, estado="cancelada", competencia="2026-08")
-    assert inicio.painel(c, HOJE)["medido"] == {"valor_centavos": 300_001, "anterior": None}
+    assert inicio.painel(c, HOJE)["medido"] == {"valor_centavos": 300_001, "anterior": None, "parcial": False}
 
 
 def test_referencia_do_medido_anterior_ao_ano_inicial_fica_nula(cenario):
@@ -123,8 +124,90 @@ def test_referencia_do_medido_anterior_ao_ano_inicial_fica_nula(cenario):
     _medicao(c, cid, 4, "2026-01-05 12:00:00", 90_001, competencia="2025-12")
     _medicao(c, cid, 5, "2026-02-05 12:00:00", 100_001, competencia="2026-01")
     p = inicio.painel(c, D(2025, 2, 10))
-    assert (p["competencia"], p["medido"]) == ("2025-01", {"valor_centavos": 80_001, "anterior": None})
+    assert (p["competencia"], p["medido"]) == ("2025-01", {"valor_centavos": 80_001, "anterior": None, "parcial": False})
     assert inicio.painel(c, D(2026, 2, 10))["medido"]["anterior"] == {"competencia": "2025-12", "valor_centavos": 90_001}
+
+
+def test_medido_do_mes_que_ainda_se_mede_e_parcial_e_nao_se_compara(cenario):
+    """Decisao 08 do dono: enquanto falta a medicao de uma obra que devia medir na competencia, o medido e' a soma
+    conhecida, "parcial", sem a variacao (que acusava queda de 100% todo comeco de mes). Quem devia medir e' a mesma
+    regra da lista de Obras (`fechamento.MedicaoDoMes`), com a obra sem fluxo de medicao e a que teve baixa no mes, que
+    nunca vao medir nele, de fora."""
+    from app import auth, medicoes
+    c, a = cenario
+    agosto = {"competencia": "2026-08", "valor_centavos": 700_001}
+
+    def medido():
+        return inicio.painel(c, HOJE)["medido"]
+    _medicao(c, a, 1, "2026-09-05 12:00:00", 700_001, competencia="2026-08")
+    assert medido() == {"valor_centavos": 0, "anterior": None, "parcial": True}
+    _medicao(c, a, 2, "2026-10-05 12:00:00", 500_001, competencia="2026-09")
+    assert medido() == {"valor_centavos": 500_001, "anterior": agosto, "parcial": False}
+    # mais uma obra que devia medir, e a planilha dela so' gerada: continua parcial ate' o envio
+    b = _obra_de(c, "orgao_b", "Órgão B", "prefeitura", "CT 11/2025")
+    m = _medicao(c, b, 1, "2026-10-06 12:00:00", 3, estado="planilha_gerada")
+    assert medido() == {"valor_centavos": 500_001, "anterior": None, "parcial": True}
+    c.execute("UPDATE medicoes SET estado='planilha_enviada' WHERE id=?", (m,)); c.commit()
+    assert medido() == {"valor_centavos": 500_004, "anterior": agosto, "parcial": False}
+    # quem nao vai medir em setembro nao segura a comparacao: sem fluxo de medicao, em encerramento, a comecar em
+    # outubro, encerrada, paralisada e com baixa na prevista do mes
+    fora = {nome: _obra_de(c, f"orgao_{n}", f"Órgão {n}", "prefeitura", f"CT {n}/2025")
+            for n, nome in enumerate(("sem fluxo", "encerramento", "depois", "encerrada", "paralisada", "baixa"), 20)}
+    assert medido()["parcial"] is True
+    c.execute("UPDATE contratos SET passos_medicao='[]' WHERE id=?", (fora["sem fluxo"],))
+    c.execute("UPDATE contratos SET encerramento_iniciado_em='2026-09-10' WHERE id=?", (fora["encerramento"],))
+    c.execute("UPDATE contratos SET execucao_inicio='2026-10-01' WHERE id=?", (fora["depois"],))
+    c.execute("UPDATE contratos SET estado='encerrado' WHERE id=?", (fora["encerrada"],))
+    c.execute("INSERT INTO instrumentos (contrato_id, chave, tipo, data, dados) VALUES (?, 'paralisacao-1', 'paralisacao', "
+              "'2026-08-20', '{}')", (fora["paralisada"],))
+    prevista = _medicao(c, fora["baixa"], 1, "2026-10-06 12:00:00", None, estado="prevista")
+    assert medido()["parcial"] is True
+    medicoes.dar_baixa(c, auth.criar_usuario(c, "Administração", "adm@exemplo.com.br", "senha-forte-123", "admin"), prevista,
+                       "Obra sem serviço no mês")
+    assert medido() == {"valor_centavos": 500_004, "anterior": agosto, "parcial": False}
+    # a paralisacao conta pelo mes que se mede, e nao pela situacao de hoje: so' a obra parada setembro inteiro fica de fora
+    for eventos, parcial in (
+            ([("paralisacao", "2026-09-10")], True), ([("paralisacao", "2026-10-05")], True), ([("paralisacao", "2026-09-01")], False),
+            ([("paralisacao", "2026-08-20"), ("reinicio", "2026-09-15")], True),
+            ([("paralisacao", "2026-08-20"), ("reinicio", "2026-09-15"), ("paralisacao", "2026-09-20")], True),
+            ([("paralisacao", "2026-08-20"), ("reinicio", "2026-10-02")], False)):
+        c.execute("DELETE FROM instrumentos WHERE contrato_id=?", (fora["paralisada"],))
+        c.executemany("INSERT INTO instrumentos (contrato_id, chave, tipo, data, dados) VALUES (?, ?, ?, ?, '{}')",
+                      [(fora["paralisada"], f"evento-{n}", tipo, data) for n, (tipo, data) in enumerate(eventos)])
+        c.commit()
+        assert medido()["parcial"] is parcial, eventos
+
+
+def test_medicao_registrada_e_por_enviar_deixa_o_medido_parcial_em_qualquer_situacao_da_obra(cenario):
+    """Decisao 08 do dono: enquanto falta o valor de alguma medicao prevista, sem variacao. A ultima medicao marcada como
+    final poe a obra em encerramento e continua por enviar; e o reajuste enviado nao mede a execucao que falta."""
+    from app import auth, medicoes
+    c, a = cenario
+    b = _obra_de(c, "orgao_b", "Órgão B", "prefeitura", "CT 11/2025")
+    agosto = {"competencia": "2026-08", "valor_centavos": 800_001}
+    _medicao(c, a, 1, "2026-09-05 12:00:00", 100_000, competencia="2026-08")
+    _medicao(c, b, 1, "2026-09-05 12:00:00", 700_001, competencia="2026-08")
+    _medicao(c, a, 2, "2026-10-05 12:00:00", 100_000)
+    m = _medicao(c, b, 2, "2026-10-06 12:00:00", 700_003, estado="planilha_gerada")
+
+    def medido():
+        return inicio.painel(c, HOJE)["medido"]
+    falta = {"valor_centavos": 100_000, "anterior": None, "parcial": True}
+    assert medido() == falta
+    uid = auth.criar_usuario(c, "Engenharia", "eng@exemplo.com.br", "senha-forte-123", "engenharia")
+    medicoes.marcar_final(c, uid, m, "2026-10-08")
+    assert c.execute("SELECT encerramento_iniciado_em FROM contratos WHERE id=?", (b,)).fetchone()[0]
+    assert medido() == falta
+    c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+              "VALUES (?, 2, 'reajuste', '2026-09', 'espelho_gerado', 1001)", (b,)); c.commit()
+    assert medido() == {**falta, "valor_centavos": 101_001}
+    # rescindido o contrato, a medicao registrada continua por enviar; a so' prevista ja' nao segura o mes
+    c.execute("UPDATE contratos SET estado='rescindido' WHERE id=?", (b,)); c.commit()
+    assert medido() == {**falta, "valor_centavos": 101_001}
+    c.execute("UPDATE medicoes SET estado='prevista' WHERE id=?", (m,)); c.commit()
+    assert medido() == {"valor_centavos": 101_001, "anterior": agosto, "parcial": False}
+    c.execute("UPDATE medicoes SET estado='planilha_enviada' WHERE id=?", (m,)); c.commit()
+    assert medido() == {"valor_centavos": 801_004, "anterior": agosto, "parcial": False}
 
 
 def test_nota_do_rm_sem_medicao_lancada_nao_entra_no_medido(cenario):
@@ -137,7 +220,7 @@ def test_nota_do_rm_sem_medicao_lancada_nao_entra_no_medido(cenario):
     c.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, emissao, valor_centavos, situacao, centro_custo, codtmv) "
               "VALUES (?, 501, '501', '2026-10-06', 700001, 'ativa', '9.001.002', '2.2.01')", (col,))
     c.commit()
-    assert inicio.painel(c, D(2026, 11, 18))["medido"] == {"valor_centavos": 500_001, "anterior": None}
+    assert inicio.painel(c, D(2026, 11, 18))["medido"] == {"valor_centavos": 500_001, "anterior": None, "parcial": False}
 
 
 def test_a_receber_so_com_total_liberado_e_na_cota(cenario):
@@ -185,7 +268,8 @@ def test_protocolado_e_o_acumulado_do_resumo_com_a_mesma_altura(cenario):
     _no_mes(c, alfa, 7, "protocolada", 10_000, "2026-08", protocolo="2026-09-15")          # depois da altura: fora
     p = inicio.painel(c, HOJE)
     assert p["protocolado"] == {"valor_centavos": 65_003,
-                                "anterior": {"competencia": "2026-08", "ate": "2026-09-09", "valor_centavos": 20_000}}
+                                "anterior": {"competencia": "2026-08", "ate": "2026-09-09", "valor_centavos": 20_000},
+                                "sem_envio_centavos": 0}
     assert p["etapas"] == {"em_analise_centavos": 3_500, "boletim_centavos": 4_501, "protocolado_centavos": 65_003}
     # a mesma conta da pagina Resumo das medicoes, na mesma competencia
     r = resumo_medicoes.resumo(c, HOJE)
@@ -196,6 +280,38 @@ def test_protocolado_e_o_acumulado_do_resumo_com_a_mesma_altura(cenario):
     assert r["medido"]["valor_centavos"] == p["medido"]["valor_centavos"] == 74_004
 
 
+def test_protocolado_diz_o_que_o_fechamento_soma_da_obra_sem_o_envio_da_nota(cenario):
+    """O cartao abre o Fechamento do mes: o numero da Inicio mais `sem_envio_centavos` e' o protocolado que ele mostra.
+    Na obra sem o passo "Envio da nota", a nota emitida conta la' (docs/adr/0006), recebida ou nao. Cota de 50% e centavo
+    impar; a nota emitida da obra COM o passo ainda nao conta em nenhum dos dois."""
+    from app import fechamento
+    c, a = cenario
+    sem_envio = _obra_de(c, "orgao_b", "Órgão B", "prefeitura", "CT 11/2025")
+    c.execute("UPDATE contratos SET passos_medicao=?, percentual_direito_bp=5000 WHERE id=?",
+              ('["planilha","analise","espelhos","notas","pagamento"]', sem_envio))
+
+    def com_nota(cid, numero, estado, valor, **extra):
+        mid = _no_mes(c, cid, numero, estado, valor, "2026-09", nota_emitida_em="2026-10-05", **extra)
+        nota = c.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, emissao, valor_centavos, situacao, codtmv) "
+                         "VALUES (1, ?, ?, '2026-10-05', ?, 'ativa', '2.2.01')", (mid, str(mid), valor)).lastrowid
+        c.execute("INSERT INTO nf_alocacoes (nota_id, medicao_id, valor_alocado_centavos, origem) VALUES (?, ?, ?, 'manual')",
+                  (nota, mid, valor))
+        c.commit()
+
+    def confere():
+        p = inicio.painel(c, HOJE)["protocolado"]
+        [mes] = [m for m in fechamento.fechamento(c, HOJE)["meses"] if m["competencia"] == "2026-09"]
+        assert p["valor_centavos"] + p["sem_envio_centavos"] == mes["protocolado_centavos"]
+        return p["valor_centavos"], p["sem_envio_centavos"]
+    com_nota(a, 1, "protocolada", 70_001, protocolo="2026-10-06")
+    com_nota(a, 2, "nota_emitida", 9_999)
+    assert confere() == (70_001, 0)
+    com_nota(sem_envio, 1, "nota_emitida", 100_001)
+    assert confere() == (70_001, 50_001)
+    com_nota(sem_envio, 2, "recebida", 30_003)
+    assert confere() == (70_001, 65_003)
+
+
 def test_protocolado_sem_lastro_na_referencia_fica_sem_variacao(cenario):
     # na referencia, a medicao protocolada sem a data do protocolo nao da' para situar no dia de corte: sem lastro, sem
     # variacao. Ate' hoje, o estado basta: a protocolada sem data conta no numero
@@ -203,7 +319,7 @@ def test_protocolado_sem_lastro_na_referencia_fica_sem_variacao(cenario):
     _no_mes(c, cid, 1, "protocolada", 8_000, "2026-08")
     _no_mes(c, cid, 2, "protocolada", 5_000, "2026-09")
     p = inicio.painel(c, HOJE)
-    assert p["protocolado"] == {"valor_centavos": 5_000, "anterior": None}
+    assert p["protocolado"] == {"valor_centavos": 5_000, "anterior": None, "sem_envio_centavos": 0}
     assert p["meses"][-2] == {"competencia": "2026-08", "medido_centavos": 8_000, "protocolado_centavos": 8_000}
 
 
@@ -447,15 +563,18 @@ def test_vencimentos_tipos_ordem_tom_e_grupos(cenario, monkeypatch):
     assert v["itens"][0]["providencia"] == "Renovar garantia" and v["itens"][0]["entidade_id"] == 1
 
 
-def test_vencimentos_trazem_todos_ate_o_teto(cenario, monkeypatch):
+def test_vencimentos_trazem_todos_com_qualquer_quantidade_de_vencidos(cenario, monkeypatch):
+    """As abas da tela (Proximos 30 dias, Vencidos, 31 a 90 dias) contam as linhas que chegam: 65 vencidos acumulados nao
+    tiram da resposta o que ainda vai vencer, e as linhas batem com o total e com a contagem do assunto."""
     from app import avisos
     c, cid = cenario
+    dias = [*range(-65, 0), 0, 5, 30, 31, 90]
     _fila_fixa(monkeypatch, [
         avisos.aviso("vigencia_vencendo", "atencao", "x", cid, "Obra A",
-                     data=(HOJE + datetime.timedelta(days=n)).isoformat(), sentido="prazo") for n in range(61)])
+                     data=(HOJE + datetime.timedelta(days=n)).isoformat(), sentido="prazo") for n in dias])
     v = inicio.vencimentos(c, HOJE)
-    assert (len(v["itens"]), v["total"], v["grupos"][1]["quantidade"]) == (60, 61, 61)
-    assert v["itens"][0]["dias"] == 0 and v["itens"][-1]["dias"] == 59
+    assert [x["dias"] for x in v["itens"]] == dias
+    assert len(v["itens"]) == v["total"] == v["grupos"][1]["quantidade"] == 70
 
 
 def test_vencimentos_a_certidao_do_aviso_da_empresa_chega_a_fila(cenario, monkeypatch):

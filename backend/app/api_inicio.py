@@ -59,10 +59,10 @@ def andamento(contrato_id: int | None = Query(None, ge=1, le=MAX_INT64), estado:
         com_pedido = fila_medicoes.pedidos(conn)
         for x in linhas:
             pedido = x["id"] in com_pedido      # #957: pedido do orgao em aberto, com a Lotufo
-            x["com_quem"] = fila_medicoes.com_quem(x["passo"]["numero"], x["estado"], pedido)
+            x["com_quem"] = fila_medicoes.com_quem(x["passo"]["numero"], x["estado"], pedido, x["nota_a_validar"])
             x["parada"] = paradas.get(x["id"])
             # pagina da obra (04/12/2026): o ato da vez de quem opera ("Gerar espelho"), o mesmo da fila de Medicoes
-            x["acao"] = fila_medicoes.acao(x["passo"]["numero"], x["estado"], pedido)
+            x["acao"] = fila_medicoes.acao(x["passo"]["numero"], x["estado"], pedido, x["nota_a_validar"])
     return linhas
 
 

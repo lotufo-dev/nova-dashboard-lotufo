@@ -7,7 +7,8 @@
   fluxo antigo tambem), ate' o mes anterior a hoje, a partir do dia 5 do mes seguinte. Obra sem medicao enviada conta
   do mes do inicio da execucao; obra reiniciada, do mes do reinicio. Lacunas anteriores nao avisam.
 - `pedido_sem_boletim` (operacao; diretoria em 2X): planilha/carta enviada ha' mais de X dias sem boletim, X =
-  `prazo_boletim_dias` do orgao. Orgao sem o prazo nao tem o aviso.
+  `prazo_boletim_dias` do orgao. Orgao sem o prazo nao tem o aviso, nem a medicao com revisao registrada e ainda nao
+  enviada ou com pedido do orgao em aberto (#957): falta a empresa mandar, e nao o orgao responder.
 - `aprovado_abaixo_do_pedido` (operacao; diretoria acima de 10%): o boletim vigente abaixo do pedido por mais de
   0,5% do pedido (#741; ate' 0,5% a diferenca so' aparece na pagina da medicao); some com a diferenca aceita
   (do boletim vigente) ou com boletim novo que nao fique abaixo.
@@ -104,6 +105,8 @@ def _ultimo_envio(conn, m: dict) -> datetime.date | None:
 
 
 def _pedidos_sem_boletim(conn, hoje: datetime.date) -> list[dict]:
+    from app import planilha_envio, respostas_orgao      # import tardio, como em `_ultimo_envio`
+    com_a_lotufo = planilha_envio.revisoes_a_enviar(conn).keys() | respostas_orgao.pedidos_abertos(conn).keys()
     out = []
     for m in conn.execute(
             f"SELECT m.*, {nome_obra.COLUNAS}, o.regras FROM medicoes m JOIN contratos c ON c.id=m.contrato_id "
@@ -113,7 +116,7 @@ def _pedidos_sem_boletim(conn, hoje: datetime.date) -> list[dict]:
             x = json.loads(m["regras"] or "{}").get("prazo_boletim_dias")
         except (ValueError, AttributeError):
             x = None
-        if not isinstance(x, int) or isinstance(x, bool) or x < 1 or tem_boletim(conn, m["id"]):
+        if not isinstance(x, int) or isinstance(x, bool) or x < 1 or m["id"] in com_a_lotufo or tem_boletim(conn, m["id"]):
             continue
         enviado = _ultimo_envio(conn, m)
         if enviado is None:

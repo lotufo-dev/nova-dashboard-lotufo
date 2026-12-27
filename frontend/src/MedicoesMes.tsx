@@ -33,9 +33,9 @@ const EVENTO: Record<ColunaMes, string> = {
 const JUNTA: Record<EtapaMes, string> = {
   sem_valor: "Aprovada com R$ 0,00 e encerrada sem cobrança.",
   a_enviar: "Obra ativa sem medição na competência, ou planilha registrada e ainda não enviada. Na Fila: Não iniciada ou Planilha e carta.",
-  em_analise: "Planilha enviada, sem boletim. Na Fila: Análise do órgão.",
+  em_analise: "Planilha enviada, sem boletim. Na Fila: Análise do órgão ou, com revisão por enviar, Planilha e carta.",
   boletim: "Boletim recebido, nota ainda não emitida. Na Fila: Espelhos ou Notas.",
-  nota: "Nota emitida e ainda não protocolada. Na Fila: Envio da nota.",
+  nota: "Nota emitida e ainda não protocolada. Na Fila: Envio da nota ou, com nota por validar, Notas.",
   protocolado: "Nota protocolada no órgão, sem baixa no RM. Não está mais na Fila (Concluídas no mês).",
   recebido: "Baixa lida do RM.",
 };
@@ -148,20 +148,23 @@ function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
 
 export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; busca: Busca; ir: Ir }) {
   const pedida = [busca.competencia, busca.mes].find(c => COMPETENCIA.test(c ?? "")) ?? "";
-  const { dados, erro, tentar, lendo } = useLeitura<Mes>(`/api/medicoes/mes${pedida ? `?competencia=${pedida}` : ""}`);
+  const { dados: lidos, erro, tentar, lendo } = useLeitura<Mes>(`/api/medicoes/mes${pedida ? `?competencia=${pedida}` : ""}`);
   const baixador = useBaixar();
   const [csvPedido, setCsvPedido] = useState("");
   const opera = usuario.perfil !== "diretoria";
   const contratante = busca.contratante || null;
   const etapa = etapaDaBusca(busca.etapa);
   const texto = busca.busca ?? "";
-  // a competencia do titulo: a pedida, ja' na troca; sem pedido, a do servidor (ou a de hoje menos um, enquanto le)
+  // a competencia do titulo: a pedida, ja' na troca; sem pedido no endereco, a em trabalho (nunca a da ultima leitura, que
+  // na volta para a atual ainda e' a de outro mes)
   const [atual, setAtual] = useState(pedida);
   useEffect(() => { setAtual(pedida); }, [pedida]);
-  const emTrabalho = dados?.em_trabalho ?? compSoma(mesAtualLocal(), -1);
-  const comp = atual || dados?.competencia || emTrabalho;
+  const emTrabalho = lidos?.em_trabalho ?? compSoma(mesAtualLocal(), -1);
+  const comp = atual || emTrabalho;
+  // a leitura do mes pedido falhou e a que ficou e' de outro: nada dela vai para a tela (faixa, contratantes, contagem)
+  const dados = erro && lidos?.competencia !== comp ? null : lidos;
   const trocando = !!dados && lendo && dados.competencia !== comp;
-  const primeira = dados?.primeira ?? "2025-01";
+  const primeira = lidos?.primeira ?? "2025-01";
   const ir_ = (c: string) => trocarBusca({ competencia: c === emTrabalho ? null : c, mes: null, etapa: null });
 
   const todas = dados ? dados.grupos.flatMap(g => g.linhas) : [];
@@ -327,14 +330,6 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
           </table>
         </div>
       </>
-    );
-  } else if (erro && !trocando && dados.competencia !== comp) {
-    corpo = (
-      <div className="k-cartao__corpo med-miolo">
-        <Falha titulo={`Não foi possível ler ${compLonga(comp)}.`} aoTentar={tentar} tentando={lendo}>
-          {erro} Nenhum número de outro mês é mostrado no lugar.
-        </Falha>
-      </div>
     );
   } else if (todas.length === 0) {
     corpo = (

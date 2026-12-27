@@ -19,7 +19,8 @@ resposta e' o contrato entre o servidor e a tela:
              "ultima_competencia": "AAAA-MM" | None,          # so' na nao iniciada: a da ultima medicao da obra
              "etapa": uma de ETAPAS, "etapas": {coluna: {"situacao", "data"}},   # so' as colunas que a obra tem
              "passo": {"numero", "nome"} | None, "com_quem", "acao", "parada": {"dias_uteis", "desde", "tom"} | None,
-             "boletim_em", "protocolo": {"desde", "em_aberto_dias", "revisao"} | None, "siga",   # nulo sem `ver_siga`
+             "boletim_em", "protocolo": {"desde", "em_aberto_dias", "revisao": n | None} | None,   # revisao: o N do "Rev. N"
+             "siga",                                          # nulo sem `ver_siga`
              "valor_centavos", "pedido_centavos", "aprovado_centavos", <comparaveis de fila_medicoes._comparar>}
 
 - AS ETAPAS sao as do glossario, com "A enviar" antes do ciclo: a obra ativa sem medicao na competencia (a nao
@@ -27,7 +28,8 @@ resposta e' o contrato entre o servidor e a tela:
   (`resumo_medicoes.etapa_da_vez`), e a situacao e a data de cada coluna sao as de `resumo_medicoes._medicao` (feito so'
   com o registro do evento; a data e' a do evento, nunca estimada).
 - UMA LINHA POR MEDICAO; a execucao e o reajuste de mesmo numero na mesma etapa, com as mesmas situacoes, viram uma
-  ("12ª medição e reajuste"), como no Resumo; esperando o pagamento, so' com o mesmo tempo parado (issue #914).
+  ("12ª medição e reajuste"), como no Resumo; esperando o pagamento, so' com o mesmo tempo parado (issue #914); com a
+  revisao por enviar de so' uma delas, separadas como na Fila (`medicoes.revisao_de_uma_metade`).
 - QUEM AGE, O ATO E O TEMPO PARADO sao os da Fila (`fila_medicoes.com_quem`, `acao_na_lista`, `paradas`, com o
   criterio 10/20 de `tom_na_lista`), pela medicao menos adiantada da linha. A linha do orgao leva o SIGA como na Fila.
   No PROTOCOLADO nao ha' prazo do orgao: "em aberto ha' N dias" sao dias CORRIDOS desde o primeiro protocolo
@@ -52,11 +54,12 @@ competencia com a SITUACAO: recebida; em andamento (protocolada, ou parada ha' m
 breve (10 a 19); critica (20 ou mais) — o criterio da Fila, sem atraso. Na competencia em trabalho, a obra que entraria
 como nao iniciada no Mes tem a celula A enviar, em andamento.
 """
+import collections
 import datetime
 import unicodedata
 
 from app import nome_obra
-from app import db, diretoria, fila_medicoes, medicoes, planilha_envio, resumo_medicoes, siga, tempo
+from app import contratos, db, diretoria, fila_medicoes, medicoes, planilha_envio, resumo_medicoes, siga, tempo
 
 COLUNAS = ("em_analise", "boletim", "nota", "protocolado", "recebido")
 ETAPAS = ("a_enviar", *COLUNAS, "sem_valor")
@@ -73,9 +76,14 @@ def _etapa(estado: str) -> str | None:
 
 
 def _inicio_dos_contratos(conn) -> dict[int, str | None]:
-    """O mes do inicio do contrato: o da execucao, senao o da vigencia (a regra de `medicao_planilhas.conferir_registro`)."""
-    return {r[0]: (r[1] or r[2] or "")[:7] or None
+    return {r["id"]: contratos.mes_do_inicio(r)
             for r in conn.execute("SELECT id, execucao_inicio, vigencia_inicio FROM contratos")}
+
+
+def por_comecar(conn, competencia: str) -> set[int]:
+    """As obras cujo contrato so' comeca depois da competencia: sem medicao nela, nao entram no Mes, nem como nao
+    iniciada na Fila (`fila_medicoes.lista`), nem no total de obras da Inicio (`inicio._obras`)."""
+    return {cid for cid, inicio in _inicio_dos_contratos(conn).items() if inicio and inicio > competencia}
 
 
 def _sem_acento(texto: str | None) -> str:
@@ -97,6 +105,7 @@ class _Contexto:
         self.sem_fluxo = medicoes.sem_fluxo(conn)
         self.pedidos = fila_medicoes.pedidos(conn)      # #957: pedido do orgao em aberto, com a Lotufo
         self.reenvios = planilha_envio.a_reenviar(conn)
+        self.voltas = medicoes.voltas_de_passo(conn)
 
     def medicoes_de(self, competencias) -> tuple[list[dict], set[int]]:
         """As medicoes das competencias, sem as com baixa, e as obras que tem medicao com baixa nelas: a baixada nao
@@ -111,7 +120,7 @@ class _Contexto:
                 {cid for cid, comp in self.baixas_na if comp in competencias})
 
     def passo(self, m: dict) -> int:
-        return medicoes.passo_do_estado(m["estado"], self.passos_de(m))
+        return medicoes.passo_da_vez(m, self.passos_de(m), self.voltas)
 
     def entra_como_nao_iniciada(self, o: dict, competencia: str) -> bool:
         inicio = self.inicio.get(o["id"])
@@ -136,7 +145,7 @@ def _nome_da_linha(ms: list[dict]) -> str:
     return fila_medicoes._nome_na_lista(ms)
 
 
-def _juntar(ms: list[dict], partes: dict[int, dict], paradas: dict[int, dict]) -> list[list[dict]]:
+def _juntar(ctx: _Contexto, ms: list[dict], partes: dict[int, dict]) -> list[list[dict]]:
     """As medicoes de uma obra na competencia em linhas (ver o cabecalho, "UMA LINHA POR MEDICAO")."""
     grupos: dict[tuple, list[dict]] = {}
     for m in sorted(ms, key=lambda m: (resumo_medicoes._ORDEM_TIPO.index(m["tipo"]), m["numero"], m["id"])):
@@ -147,7 +156,9 @@ def _juntar(ms: list[dict], partes: dict[int, dict], paradas: dict[int, dict]) -
         if len(par) == 2:
             a, b = ({x["etapa"]: x["situacao"] for x in partes[m["id"]]["etapas"]} for m in par)
             iguais = all(a[e] == b[e] for e in a.keys() & b.keys())
-            if partes[par[0]["id"]]["etapa"] in _PAGAMENTO and paradas.get(par[0]["id"]) != paradas.get(par[1]["id"]):
+            if partes[par[0]["id"]]["etapa"] in _PAGAMENTO and ctx.paradas.get(par[0]["id"]) != ctx.paradas.get(par[1]["id"]):
+                iguais = False
+            if medicoes.revisao_de_uma_metade(par, ctx.passos_de, ctx.voltas):
                 iguais = False
             if iguais:
                 linhas.append(par)
@@ -172,21 +183,23 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
     m = min(ms, key=ctx.passo)
     n = ctx.passo(m)
     pedido = any(x["id"] in ctx.pedidos for x in ms)
+    nota = fila_medicoes.nota_a_validar(ms, ctx.voltas)
     # #957: o pedido do orgao reabre a medicao ate' o Pagamento (a recebida nao tem passo da vez)
     aberta = (fila_medicoes.PASSO_PLANILHA <= n < fila_medicoes.PASSO_PAGAMENTO
               or (pedido and fila_medicoes.PASSO_PLANILHA <= n <= fila_medicoes.PASSO_PAGAMENTO))
     das_paradas = [ctx.paradas[x["id"]] for x in ms if x["id"] in ctx.paradas]
     parada = max(das_paradas, key=lambda p: p["dias_uteis"] if p["dias_uteis"] is not None else -1, default=None)
+    revisao = (parada or {}).get("revisao")        # lida antes da parada do pedido, que nao a leva
     # com pedido aberto, o tempo parado conta do dia do pedido (a mesma leitura da Fila)
     parada = fila_medicoes.parada_do_pedido([x["id"] for x in ms], ctx.pedidos, ctx.hoje) or parada
     dias = parada["dias_uteis"] if parada else None
-    com_quem = fila_medicoes.com_quem(n, m["estado"], pedido) if aberta else None
+    com_quem = fila_medicoes.com_quem(n, m["estado"], pedido, nota) if aberta else None
     protocolo = None
     if etapa == "protocolado":
         desde = etapas.get("protocolado", {}).get("data") or (parada or {}).get("desde")
         protocolo = {"desde": desde,
                      "em_aberto_dias": (ctx.hoje - datetime.date.fromisoformat(desde)).days if desde else None,
-                     "revisao": (parada or {}).get("revisao")}
+                     "revisao": (revisao or {}).get("reapresentacoes")}
     valores = [x["valor_atestado_centavos"] if x["valor_atestado_centavos"] is not None else x["valor_protocolado_centavos"]
                for x in ms if x["estado"] in medicoes.ESTADOS_NO_MEDIDO]
     valores = [v for v in valores if v is not None]
@@ -198,7 +211,7 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
             "etapa": etapa, "etapas": etapas,
             "passo": {"numero": n, "nome": medicoes.PASSOS[n - 1]} if aberta else None,
             "com_quem": com_quem, "acao": ("corrigir_reenviar" if m["id"] in ctx.reenvios else
-                                           fila_medicoes.acao_na_lista(n, m["estado"], dias, pedido) if aberta else None),
+                                           fila_medicoes.acao_na_lista(n, m["estado"], dias, pedido, nota) if aberta else None),
             "parada": {"dias_uteis": dias, "desde": parada["desde"], "tom": fila_medicoes.tom_na_lista(dias)}
             if parada and (pedido and aberta or etapa not in ("protocolado", "recebido")) else None,
             "boletim_em": etapas.get("boletim", {}).get("data"), "protocolo": protocolo,
@@ -238,7 +251,7 @@ def _linhas_da_competencia(ctx: _Contexto, competencia: str, com_datas: bool = T
                 and fila_medicoes.com_quem(ctx.passo(m), m["estado"], m["id"] in ctx.pedidos) == "orgao"]
     posicoes = siga.posicao_das_medicoes(ctx.conn, do_orgao, ctx.hoje) if do_orgao and com_datas and com_siga else {}
     linhas = [_linha(ctx, juntas, partes, posicoes if com_siga else None)
-              for cid in por_obra for juntas in _juntar(por_obra[cid], partes, ctx.paradas)]
+              for cid in por_obra for juntas in _juntar(ctx, por_obra[cid], partes)]
     ultima = fila_medicoes.ultimas_competencias(ctx.conn, competencia)
     encerramento = []
     for o in sorted(ctx.obras.values(), key=lambda o: (medicoes._chave_nome(o["obra"]), o["id"])):
@@ -267,6 +280,28 @@ def _faixa(linhas: list[dict]) -> dict:
             "total_centavos": sum(x["valor_centavos"] or 0 for x in linhas if x["etapa"] != "a_enviar"),
             "obras": len({x["contrato_id"] for x in linhas}),
             "obras_enviaram": len({x["contrato_id"] for x in linhas if x["etapa"] != "a_enviar"})}
+
+
+def obras_que_enviaram(conn, hoje: datetime.date) -> dict:
+    """O "X de Y obras ja' enviaram" da competencia em trabalho, pelas mesmas linhas e pela mesma conta da faixa do Mes:
+    vai na resposta da Fila (`fila_medicoes.lista`), de onde a Inicio o le. `esperam`: as obras com a medicao registrada
+    que nao enviaram e nao tem planilha a enviar, contadas pelo passo da vez, o mesmo que a Fila mostra: o boletim na
+    MT-PAR (#753), o espelho na SES e na prefeitura, e o que o `passos_medicao` do cadastro deixar. Sem elas, a conta e a
+    lista das planilhas a enviar da Inicio nao fecham com o total. A obra com mais de uma linha conta uma vez, no passo
+    menos adiantado; sem passo da vez (`passo` nulo), so' falta o Pagamento."""
+    ctx = _Contexto(conn, hoje)
+    linhas, _, _ = _linhas_da_competencia(ctx, ctx.em_trabalho, com_datas=False)
+    faixa = _faixa(linhas)
+    passo = lambda x: x["passo"]["numero"] if x["passo"] else fila_medicoes.PASSO_PAGAMENTO
+    enviaram_ou_a_enviar = {x["contrato_id"] for x in linhas if x["etapa"] != "a_enviar" or x["nao_iniciada"]
+                            or passo(x) == fila_medicoes.PASSO_PLANILHA}
+    da_obra: dict[int, int] = {}
+    for x in linhas:
+        if x["contrato_id"] not in enviaram_ou_a_enviar:
+            da_obra[x["contrato_id"]] = min(passo(x), da_obra.get(x["contrato_id"], passo(x)))
+    por_passo = collections.Counter(da_obra.values())
+    return {"obras": faixa["obras"], "obras_enviaram": faixa["obras_enviaram"],
+            "esperam": [{"passo": p, "obras": por_passo[p]} for p in sorted(por_passo)]}
 
 
 def _primeira(conn) -> str:

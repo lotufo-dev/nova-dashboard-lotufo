@@ -320,6 +320,8 @@ describe("a página do processo (04/12/2026)", () => {
   it("o passo da medição no cartão Processo", () => {
     const med = { id: 1, contrato_id: 7, titulo: "2ª Medição", competencia: null, passo: 2, passo_nome: "Análise do órgão", com_quem: null, acao: null, outros_processos: [] };
     expect(passoDaMedicao({ ...med, estado: "planilha_enviada" })).toBe("Análise do órgão · aguardando o boletim");
+    // a revisao por enviar devolve a medicao ao passo 1, no mesmo estado: o que falta e' a Lotufo enviar, e nao o boletim
+    expect(passoDaMedicao({ ...med, estado: "planilha_enviada", passo: 1, passo_nome: "Planilha e carta" })).toBe("Planilha e carta");
     expect(passoDaMedicao({ ...med, estado: "boletim_recebido" })).toBe("Análise do órgão · boletim registrado");
     expect(passoDaMedicao({ ...med, estado: "recebida" })).toBe("Recebida");
     expect(passoDaMedicao({ ...med, estado: "prevista", passo_nome: null })).toBe("—");

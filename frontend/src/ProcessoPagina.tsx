@@ -10,7 +10,7 @@ import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { AnuncioCarga, Aviso, CabecaCartao, Chip, Chips, Dica, Esqueleto, Janela, MaisAcoes, Pares, type ItemMenu, type Par } from "./pecasKit";
 import type { Busca, Ir } from "./rota";
 import {
-  buscaDaListaSiga, CATEGORIAS, contagemPorTipo, detalheDoEvento, diasUteis, ehEntradaNoSetorAtual, filtrarLinhaDoTempo, filtrosDaBusca, fimNoSiga, naoLidoDe,
+  aguardaBoletim, buscaDaListaSiga, CATEGORIAS, contagemPorTipo, detalheDoEvento, diasUteis, ehEntradaNoSetorAtual, filtrarLinhaDoTempo, filtrosDaBusca, fimNoSiga, naoLidoDe,
   passoDaMedicao, previaDoNome, rotaDaMovimentacao, rotuloDoDia, seloDoProcesso, situacaoDoBotao, textoDoAviso, tituloDoEvento,
   tituloDoProcesso, TIPOS, volumeDe, type Categoria, type DetalheProcesso, type MedicaoDaObraSiga, type MedicaoDoProcesso,
   type Movimentacao, type ProcessoDetalhe, type TipoMovimentacao,
@@ -609,7 +609,7 @@ export default function ProcessoPagina({ id, ir, podeEditar = true, perfil }: { 
     else if (p.categoria_sugerida && !proposta) decisao = "sugerida";
     else if (conferir) decisao = "conferir";
   }
-  const podeBoletim = podeEditar && vivo && medicao !== null && medicao.estado === "planilha_enviada";
+  const podeBoletim = podeEditar && vivo && medicao !== null && aguardaBoletim(medicao);
   const podeDesfazer = podeEditar && p.medicao_id !== null && p.protocolo_id === null && (vivo || p.encerrado === "recebida");
   const podeEncerrar = podeEditar && vivo;
   const azul = decisao === "proposta" ? "ligar-proposta" : decisao === "sugerida" ? "confirmar" : decisao === "sem-medicao" ? "ligar"

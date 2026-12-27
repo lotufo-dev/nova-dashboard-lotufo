@@ -37,6 +37,11 @@ export type LinhaDaLista = ComparadosDaLinha & {
 export type GrupoDaLista = { com_quem: ComQuem; linhas: LinhaDaLista[] };
 export type ListaMedicoes = {
   hoje: string; em_trabalho: string; obras: ObraResumo[];
+  /** "X de Y obras enviaram" da competencia em trabalho, a conta da faixa do Mes (ausente so' no servidor antigo). */
+  planilhas?: Pick<FaixaDoMes, "obras" | "obras_enviaram"> & {
+    /** As obras com a medicao registrada e sem planilha a enviar, pelo numero do passo da vez. */
+    esperam?: { passo: number; obras: number }[];
+  };
   limites: { dias_alerta: number; dias_ruim: number; dias_anexar_nota?: number };
   numeros: { abertas: number; com: Record<ComQuem, number>; concluidas: number };
   grupos: GrupoDaLista[]; concluidas: LinhaDaLista[];
@@ -118,8 +123,8 @@ export const GRUPO_DE_QUEM: Record<ComQuem, { rotulo: string; nota: string }> = 
 };
 /** O texto do botao da linha: o nome do ato. */
 export const ROTULO_DO_ATO: Record<AtoDaLista, string> = {
-  corrigir_reenviar: "Corrigir e reenviar", iniciar_medicao: "Iniciar medição", enviar_planilha: "Enviar ao órgão", registrar_boletim: "Registrar boletim",
-  gerar_espelho: "Gerar espelho", enviar_espelho: "Enviar ao faturamento", enviar_nota: "Enviar a nota",
+  corrigir_reenviar: "Corrigir e reenviar", iniciar_medicao: "Iniciar medição", enviar_planilha: "Enviar ao órgão", enviar_revisao: "Enviar revisão", registrar_boletim: "Registrar boletim",
+  gerar_espelho: "Gerar espelho", enviar_espelho: "Enviar ao faturamento", validar_nota: "Validar a nota", enviar_nota: "Enviar a nota",
   anexar_nota: "Anexar PDF da nota", atender_pedido: "Atender pedido",
 };
 

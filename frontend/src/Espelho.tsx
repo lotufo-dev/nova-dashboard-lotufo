@@ -903,7 +903,7 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoReler, aoCon
         <Botao tom="cheio" icone="correio" ocupado={ocupado} gerundio="Enviando…" onClick={() => void enviar()}>Enviar</Botao>
       </>}>
       <div className="k-form k-pilha k-pilha--4">
-        <Aviso tom="info">O e-mail é enviado pela sua conta. A medição passa a Notas (responsável: faturamento).</Aviso>
+        <Aviso tom="info">O e-mail é enviado pela sua conta.</Aviso>
         {previa.avisos.map(a => <Aviso tom="alerta" key={a}>{a}</Aviso>)}
         <Grade n={2}>
           <Campo rotulo="De" id={`${base}-de`}>

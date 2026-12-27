@@ -136,6 +136,21 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     expect(tabela.textContent).not.toMatch(/atraso|régua|Registrar cobrança/i);
   });
 
+  it("a revisão registrada e não enviada mostra o passo Planilha e carta e o botão que abre esse passo", async () => {
+    responder({ grupos: [{ com_quem: "lotufo", linhas: [linha(12, "Rodovia Gama", 1, 3, 128465040, null, { acao: "enviar_revisao" })] }] });
+    const c = celulas(await abrir(), "Rodovia Gama");
+    expect(texto(c[0])).toContain("Planilha e carta");
+    const ato = within(c[4]).getByRole("link", { name: "Enviar revisão: 12ª medição de Rodovia Gama" });
+    expect(ato.getAttribute("href")).toMatch(/#passo-1$/);
+  });
+
+  it("a dica do Passo diz a etapa de cada passo, com a revisão por enviar e a nota por validar", async () => {
+    render(<Tela />);
+    const dica = (await screen.findAllByRole("columnheader", { name: /^Passo/ }))[0].textContent;
+    expect(dica).toContain("Planilha e carta = A enviar ou, com revisão por enviar, Em análise;");
+    expect(dica).toContain("Espelhos e Notas = Boletim ou, com a nota emitida por validar, Nota;");
+  });
+
   it("a linha: o nome com o nº em cinza, a medição, a competência e o contratante, o passo com o trilho, os dias e os valores", async () => {
     const tabela = await abrir();
     const cab = within(linhaDa(tabela, "041/2025 · Corredor Iota")).getByRole("rowheader");
