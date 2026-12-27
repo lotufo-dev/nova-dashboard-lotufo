@@ -1831,10 +1831,10 @@ def test_fiscal_novo_sem_email_tira_o_de_antes_do_email_da_nota(cenario):
     c, ids = cenario
     p1 = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
     _enviar_editado(c, ids, p1, ["protocolo@orgao-b.exemplo.com.br"], ["fiscal@exemplo.gov.br", "leo@l.com"])
-    c.execute("INSERT INTO contrato_fiscais (contrato_id, nome, desde) VALUES (?, 'Carlos Exemplo', '2026-09-01')", (ids["mtpar"],))
-    auditoria.registrar(c, None, "cadastro.fiscal", "contrato", ids["mtpar"], None,
-                        {"nome": "Carlos Exemplo", "email": None, "desde": "2026-09-01"})
-    c.commit()
+    with db.mutacao(c):
+        c.execute("INSERT INTO contrato_fiscais (contrato_id, nome, desde) VALUES (?, 'Carlos Exemplo', '2026-09-01')", (ids["mtpar"],))
+        auditoria.registrar(c, None, "cadastro.fiscal", "contrato", ids["mtpar"], None,
+                            {"nome": "Carlos Exemplo", "email": None, "desde": "2026-09-01"})
     p2 = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"]], "302")
     pv = protocolo.previa_envio(c, [p2], remetente="maria@l.com", hoje=D(2026, 9, 21))
     assert (pv["para"], pv["copia"]) == (["protocolo@orgao-b.exemplo.com.br"], ["leo@l.com"])
