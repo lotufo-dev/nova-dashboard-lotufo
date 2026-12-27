@@ -158,16 +158,26 @@ export function SelosDoDossie({ selos: todos, suspensa }: { selos: string[]; sus
   );
 }
 
-/** Uma mudanca da favorita: o rotulo com a data e, embaixo, o que mudou, como o radar escreveu. A que ninguem viu, em
- *  negrito com o ponto azul; a ja' vista, em cinza. */
+/** Ate' quantas letras o que mudou vai inteiro na linha. O objeto reescrito vem com o de antes e o de depois, ate' 600. */
+const MUDANCA_CURTA = 100;
+
+/** Uma mudanca da favorita: o rotulo com a data e, embaixo, o que mudou, como o radar escreveu; o texto comprido vai em
+ *  duas linhas, com o Ver tudo. A que ninguem viu, em negrito com o ponto azul; a ja' vista, em cinza. */
 export function MudancaDaLinha({ m, nova }: { m: MudancaDaFavorita; nova: boolean }) {
+  const [inteira, setInteira] = useState(false);
+  const comprida = (m.texto ?? "").length > MUDANCA_CURTA;
+  const ver = inteira ? "Ver menos" : "Ver tudo";
   return (
     <div>
       <span className={`k-texto ${nova ? "k-texto--forte" : "k-texto-fraco"}`}>
         {nova && <span className="lc-ponto" aria-hidden="true" />}{m.rotulo} <span className="k-texto-fraco k-num">{fmtDiaNoAno(m.data) ?? m.data}</span>
         {nova && <span className="k-so-leitor"> (não vista)</span>}
       </span>
-      {m.texto && <Sub><span className="lc-mudou">{m.texto}</span></Sub>}
+      {m.texto && <Sub>
+        <span className={`lc-mudou${comprida && !inteira ? " lc-mudou--cortado" : ""}`}>{m.texto}</span>
+        {comprida && <button type="button" className="k-link lc-link-botao" aria-expanded={inteira} aria-label={`${ver}: ${m.rotulo}`}
+          onClick={() => setInteira(!inteira)}>{ver}</button>}
+      </Sub>}
     </div>
   );
 }

@@ -236,6 +236,25 @@ describe("Licitações no kit (ADR 0030)", () => {
     expect(await screen.findByText("Suspensa")).toBeTruthy();
   });
 
+  it("a mudança comprida (o objeto reescrito) aparece cortada, e Ver tudo abre o texto inteiro; a curta vai inteira", async () => {
+    const LONGO = `objeto mudou de ${"execução das obras de reforma e ampliação ".repeat(6)}para ${"execução das obras de recuperação ".repeat(6)}`.trim();
+    const CURTO = "data da sessão mudou de 08/01/2027 para 14/01/2027";
+    const l = linha(2, { favorita: favorita({ mudancas: [{ ...mudanca("2026-11-24", "Objeto alterado", false), texto: LONGO },
+      { ...mudanca("2026-11-23", "Sessão alterada", false), texto: CURTO }] }) });
+    servir({ "/api/licitacoes/triagem": triagem({ favoritas: [l] }), "/api/licitacoes/fontes": fontes(), "/api/licitacoes/favoritas": favoritas({ favoritas: [l] }) });
+    for (const aba of ["triagem", "favoritas"] as const) {
+      mostrar(aba);
+      const texto = await screen.findByText(LONGO);
+      expect(texto.className).toContain("lc-mudou--cortado");
+      expect(screen.getByText(CURTO).className).not.toContain("lc-mudou--cortado");
+      fireEvent.click(screen.getByRole("button", { name: "Ver tudo: Objeto alterado" }));
+      expect(texto.className).not.toContain("lc-mudou--cortado");
+      fireEvent.click(screen.getByRole("button", { name: "Ver menos: Objeto alterado" }));
+      expect(texto.className).toContain("lc-mudou--cortado");
+      cleanup();
+    }
+  });
+
   it("a suspensa que o dossiê já diz não repete o selo", async () => {
     servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [linha(2, { suspensa: true, favorita: favorita({ etapa_do_dossie: true, selos: ["Suspensa"] }) })] }) });
     mostrar("favoritas");
