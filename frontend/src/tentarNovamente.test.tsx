@@ -27,7 +27,7 @@ const FICHA = { topo: { vigente_centavos: 1_100_000_000, medido_centavos: 570_00
 const RESPONDE: Record<string, unknown> = { "/api/contratos/7/cabecalho": CAB, "/api/contratos": [], "/api/admin/usuarios": [],
   "/api/contratos/7/ficha": FICHA, "/api/contratos/7/medicoes": [], "/api/medicoes/andamento?contrato_id=7": [], "/api/inicio?contrato_id=7": { avisos: [] },
   "/api/contratos/7/checklist-protocolo": { itens: [], pronto: true }, "/api/contratos/7/checklist-protocolo?natureza=reajuste": { itens: [], pronto: true },
-  "/api/documentos": { empresas: [] }, "/api/siga": { processos: [{ id: 3, contrato_id: 7, o_que_e: "Processo de exemplo", encerrado: null, movimentacoes: [] }] },
+  "/api/documentos": { empresas: [] }, "/api/siga?obra=7": { processos: [{ id: 3, contrato_id: 7, o_que_e: "Processo de exemplo", encerrado: null, movimentacoes: [] }] },
   "/api/rm/status": {}, "/api/contratos/7/custo": { sem_cadastro: true }, "/api/contratos/7/curva": { curva: [] }, "/api/contratos/7/cronograma/versoes": [],
   "/api/contratos/7": { objeto: "Obra de exemplo", numero_instrumento: "IC 7/2026", orgao: "SINFRA" }, "/api/contratos/7/cadastro": { fiscais: [], instrumentos: [] },
   "/api/contratos/7/aditivos": [], "/api/contratos/7/prazos": { situacao: { instrumentos: [] } } };

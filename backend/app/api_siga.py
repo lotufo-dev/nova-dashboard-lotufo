@@ -103,7 +103,12 @@ def processos_do_robo(conn: sqlite3.Connection = Depends(conexao)):
 
 
 @router.get("/api/siga")
-def painel(conn: sqlite3.Connection = Depends(conexao), usuario: dict = Depends(exigir(VER_SIGA, com_csrf=False))):
+def painel(obra: int | None = Query(default=None, ge=1, le=MAX_INT64), conn: sqlite3.Connection = Depends(conexao),
+           usuario: dict = Depends(exigir(VER_SIGA, com_csrf=False))):
+    """A tela SIGA, com a movimentacao mais recente de cada processo (o historico inteiro e' o da pagina do processo).
+    `?obra=`: so' os processos que as paginas daquela obra mostram, sem o resto do painel (`siga.da_obra`)."""
+    if obra is not None:
+        return siga.da_obra(conn, obra)
     dados = siga.painel(conn)
     # `pode_atualizar` diz se a tela mostra "Pedir leitura": o robo configurado E quem pode pedir (a diretoria nao)
     return {**dados, "pode_atualizar": dados["pode_atualizar"] and tem(usuario["perfil"], ESCREVER_SIGA)}

@@ -109,3 +109,35 @@ def test_glosa_no_boletim_ja_recebido_nao_e_medicao_aprovada(api):
                             {"estado": "boletim_recebido", "valor_atestado_centavos": 100})
     c.close()
     assert cl.post("/api/inicio/janela-do-dia").json()["itens"] == []
+
+
+def test_fatos_do_mesmo_segundo_saem_sempre_na_mesma_ordem(api):
+    """A rodada do robo e a da caixa gravam varios fatos no mesmo segundo. A ordem entre eles nao depende do caminho que o
+    banco escolhe para ler (com e sem os indices): a medicao, e nela o tipo. De duas respostas, vale a ultima gravada."""
+    cl, cid, _ = api
+    m1, m2, m3 = (_planilha(cl, cid, numero=n) for n in (1, 2, 3))
+    do_faturamento = _envio_da_medicao("espelho", "conversa-espelho", m1)
+    do_orgao = _envio_da_medicao("planilha", "conversa-planilha", m1)
+    quando, desde = "2026-12-07 15:00:00", datetime.datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+    c = db.get_conn()
+    with db.mutacao(c):
+        for mensagem, envio in (("a", do_orgao), ("b", do_faturamento)):
+            c.execute("INSERT INTO medicao_respostas_orgao (medicao_id, envio_id, mensagem_id, remetente, recebida_em, criado_em) "
+                      "VALUES (?,?,?,'fiscal@exemplo.com.br',?,?)", (m1, envio, mensagem, quando, quando))
+        for n, (acao, mid, estado) in enumerate((("medicao.valor_atestado", m3, "boletim_recebido"),
+                                                 ("medicao.valor_atestado", m1, "boletim_recebido"),
+                                                 ("medicao.estado", m2, "nota_emitida"))):
+            c.execute("INSERT INTO audit_log (acao, entidade, entidade_id, antes, depois, criado_em, hash_prev, hash) "
+                      "VALUES (?,'medicao',?,NULL,?,?,?,?)", (acao, str(mid), f'{{"estado": "{estado}"}}', quando, f"p{n}", f"h{n}"))
+
+    def janela():
+        return [(x["medicao_id"], x["titulo"]) for x in janela_do_dia.novidades(c, desde)]
+    certa = [(m1, "Medição aprovada"), (m1, "Faturamento respondeu"), (m2, "Nota emitida"), (m3, "Medição aprovada")]
+    com_indices = janela()
+    for indice in ("ix_audit_log_acao", "ix_medicao_respostas_orgao_envio"):
+        c.execute(f"DROP INDEX {indice}")
+    sem_indices = janela()
+    c.execute("PRAGMA reverse_unordered_selects=ON")          # o banco devolve ao contrario o que nao pede ordem
+    ao_contrario = janela()
+    c.close()
+    assert (com_indices, sem_indices, ao_contrario) == (certa, certa, certa)

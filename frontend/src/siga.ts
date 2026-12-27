@@ -51,6 +51,8 @@ export type ProcessoSiga = {
   // desde/dias_uteis: a entrada no setor e o tempo nele (so' informacao). #840: dias_sem_movimentacao conta da `ultima`
   // (fora Marcacao e Anotacao), e `hoje` sao as movimentacoes de hoje fora Marcacao e Anotacao
   desde: string | null; dias_uteis: number | null; dias_sem_movimentacao: number | null; hoje: number; ultima: Movimentacao | null;
+  // `movimentacoes`: na lista (/api/siga, com e sem ?obra=) vem so' a mais recente, para saber se ha' alguma; o historico
+  // inteiro e' o da pagina do processo (/api/siga/processos/:id)
   protocolado_em: string | null; movimentacoes: Movimentacao[];
   // 04/12/2026: a ultima leitura do processo e se ele andou nela (movimentacao nova que nao e' marcacao)
   lido_em?: string | null; andou_na_ultima_leitura?: boolean;

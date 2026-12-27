@@ -24,6 +24,22 @@ def _plano(conn, sql: str) -> str:
     return " ".join(r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + sql))
 
 
+def passos_do_sqlite(conn, ler) -> int:
+    """Quantos passos o SQLite da' para responder: o mesmo numero em qualquer maquina, sem relogio. O plano nao basta:
+    ele chama de busca o MAX que percorre o indice inteiro."""
+    passos = 0
+
+    def passo():
+        nonlocal passos
+        passos += 1
+    conn.set_progress_handler(passo, 1)
+    try:
+        ler()
+    finally:
+        conn.set_progress_handler(None, 0)
+    return passos
+
+
 def test_primeiro_protocolo_da_nota_le_pelo_indice(conn):
     """A data do primeiro protocolo (subconsulta por medicao) varria `medicao_protocolos`: 65 a 150 ms por leitura das
     medicoes na producao."""

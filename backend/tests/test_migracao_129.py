@@ -30,7 +30,7 @@ def test_129_preserva_as_movimentacoes_e_todas_seguem_valendo(tmp_path, monkeypa
         db.migrate(conn)                                                     # roda de novo sem erro
         assert [tuple(r) for r in conn.execute("SELECT * FROM siga_movimentacoes ORDER BY id")] == [
             (*linha, None) for linha in antes] and len(antes) == 2
-        assert len(siga.painel(conn)["processos"][0]["movimentacoes"]) == 2
+        assert len(siga.detalhe(conn, 1)["processo"]["movimentacoes"]) == 2      # a lista leva so' a mais recente
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     finally:
         conn.close()

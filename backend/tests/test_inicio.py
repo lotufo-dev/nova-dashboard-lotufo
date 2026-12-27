@@ -683,6 +683,25 @@ def test_vencimentos_trazem_a_garantia_ate_noventa_dias_e_a_vencida_fica_no_cada
     assert da_garantia(D(2026, 12, 31)) == []
 
 
+def test_vencimentos_trazem_a_garantia_da_obra_suspensa_ate_a_baixa(cenario):
+    """A suspensao (obra paralisada) nao da' baixa na garantia: ela vence do mesmo jeito, e a data segue nos Vencimentos, como
+    nos avisos. O prazo da obra suspensa, que nao corre, continua fora."""
+    c, cid = cenario
+    c.execute("UPDATE contratos SET garantia_apolice='AP-1', garantia_vigencia_fim='2026-12-30'")
+    c.commit()
+    linhas = lambda: [(x["grupo"], x["obra"], x["contratante"], x["dias"]) for x in inicio.vencimentos(c, HOJE)["itens"]
+                      if x["grupo"] in ("garantia", "prazo")]
+    assert linhas() == [("prazo", "Obra A", "MTPAR", 11), ("garantia", "Obra A", "MTPAR", 82), ("prazo", "Obra A", "MTPAR", 82)]
+    c.execute("UPDATE contratos SET estado='suspenso'")
+    assert linhas() == [("garantia", "Obra A", "MTPAR", 82)]
+    c.execute("INSERT INTO instrumentos (contrato_id, chave, tipo, data, dados) VALUES (?, 'B1', 'marco_encerramento', "
+              "'2026-10-01', '{\"marco\": \"baixa_garantia\"}')", (cid,))
+    assert linhas() == []
+    c.execute("DELETE FROM instrumentos")
+    c.execute("UPDATE contratos SET estado='encerrado'")
+    assert linhas() == []
+
+
 def test_contagem_do_assunto_so_conta_o_que_cabe_nas_abas(cenario, monkeypatch):
     from app import avisos
     c, cid = cenario
