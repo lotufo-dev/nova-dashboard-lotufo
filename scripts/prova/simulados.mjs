@@ -1673,7 +1673,7 @@ function linhaDaLista([numero, nome, medicao, contratante, passo, dias, pedido, 
     medicao, competencia: mesAntes(resposta.em_trabalho, antes), com_quem: QUEM_DO_PASSO[passo] ?? null,
     passo: { numero: passo, nome: noPasso ? PASSOS_DA_LISTA[passo - 1] : null, posicao: noPasso ? passo : null, total: 5 },
     passos: PASSOS_DA_LISTA.map((n, p) => ({ numero: p + 1, nome: n, situacao: p + 1 < passo ? "feito" : p + 1 === passo ? "atual" : "futuro" })),
-    parada: noPasso ? { dias_uteis: dias, desde: dias === null ? null : diaUtilAntes(resposta.hoje, dias), tom: tomNaLista(dias) } : null,
+    parada: noPasso ? { dias_uteis: dias, desde: dias === null ? null : diaUtilAntes(resposta.hoje, dias), hoje: dias === 0, tom: tomNaLista(dias) } : null,
     // o faturamento parado ha' 7 dias uteis ou mais ganha o "Anexar PDF da nota" (`limites.dias_anexar_nota`)
     acao: passo === 4 ? (dias >= 7 ? "anexar_nota" : null) : ATO_DO_PASSO[passo] ?? null,
     siga: QUEM_DO_PASSO[passo] === "orgao" ? sigaNaLista(numero, medicao, resposta.hoje) : null,
