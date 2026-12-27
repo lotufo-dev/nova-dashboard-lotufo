@@ -142,6 +142,54 @@ def test_regularidade_e_zip(client_admin, monkeypatch):
     assert client_admin.get("/api/documentos/zip/conteudo", params={"entidades": "999"}).status_code == 422
 
 
+def test_folha_trocada_se_corrige_anexando_de_novo(client_admin, monkeypatch):
+    """Folha sem o cabecalho lido (a pessoa digita o mes): o mes corrente e' recusado, e o arquivo anexado de novo, no
+    mes certo ou depois de outro, e' o que vale."""
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 12, 25))
+
+    def anexa(texto, competencia):
+        return client_admin.post("/api/documentos/regularidades", data={"entidade_id": "1", "competencia": competencia},
+                                 files={"arquivo": ("folha.pdf", _pdf_com_texto(texto), "application/pdf")})
+
+    def anexadas():
+        e = next(x for x in client_admin.get("/api/documentos").json()["empresas"] if x["entidade_id"] == 1)
+        assert e["primeira_regularidade"] == e["regularidades_anexadas"][-1]["competencia"]
+        assert e["regularidade"]["regularidade"]["id"] == e["regularidades_anexadas"][0]["id"]      # a que vai ao orgao
+        return [(x["id"], x["competencia"]) for x in e["regularidades_anexadas"]]
+    r = anexa("outubro", "2026-12")
+    assert r.status_code == 422 and "12/2026 ainda não acabou" in r.json()["detail"]
+    errada = anexa("outubro", "2026-11").json()["id"]                    # digitou novembro na folha de outubro
+    assert anexadas() == [(errada, "2026-11")]
+    outubro = anexa("outubro", "2026-10").json()["id"]
+    assert anexadas() == [(outubro, "2026-10")]
+    final, previa = anexa("novembro", "2026-11").json()["id"], anexa("previa de novembro", "2026-11").json()["id"]
+    assert anexadas() == [(previa, "2026-11"), (final, "2026-11"), (outubro, "2026-10")]
+    de_novo = anexa("novembro", "2026-11")
+    assert de_novo.status_code == 201
+    assert anexadas()[0] == (de_novo.json()["id"], "2026-11")
+    repetida = anexa("novembro", "2026-11")
+    assert repetida.status_code == 422 and "já está anexado" in repetida.json()["detail"]
+
+
+def test_folha_que_sai_do_mes_certo_diz_de_onde_saiu(client_admin, monkeypatch):
+    """Outubro certo, o arquivo dele anexado como novembro por engano, e depois o de novembro: a resposta que tira a
+    folha de outubro diz isso, porque o mes volta a faltar."""
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 12, 25))
+
+    def anexa(texto, competencia):
+        r = client_admin.post("/api/documentos/regularidades", data={"entidade_id": "1", "competencia": competencia},
+                              files={"arquivo": ("folha.pdf", _pdf_com_texto(texto), "application/pdf")})
+        assert r.status_code == 201
+        return r.json()["saiu_de"]
+    assert anexa("outubro", "2026-10") is None
+    assert anexa("outubro", "2026-11") == {"competencia": "2026-10", "entidade": None}
+    assert anexa("novembro", "2026-11") is None
+    assert anexa("outubro", "2026-10") == {"competencia": "2026-11", "entidade": None}
+    assert anexa("novembro de novo", "2026-11") is None and anexa("novembro", "2026-11") is None    # o mesmo mes
+    e = next(x for x in client_admin.get("/api/documentos").json()["empresas"] if x["entidade_id"] == 1)
+    assert {x["competencia"] for x in e["regularidades_anexadas"]} == {"2026-10", "2026-11"}
+
+
 def _contrato_que_exige(tipos: list[str]) -> int:
     import json
     conn = db.get_conn()

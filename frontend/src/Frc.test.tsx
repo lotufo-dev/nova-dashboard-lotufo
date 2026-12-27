@@ -54,6 +54,15 @@ describe("FRC do consórcio (passo Notas)", () => {
     frc: { numero: 22, data_geracao: "2026-10-09", gerada_em: "", gerada_por: "Engenharia", bruto_centavos: 1200000000,
            liquido_centavos: 1100000000, desatualizada } });
 
+  it("a impressão que sobra diz se é outra via da nota que vale ou se nenhuma nota esperada corresponde", async () => {
+    const sobra = (documento_id: number, numero: string, mesma_nota: boolean) => ({ documento_id, nome: `${numero}.pdf`, numero, empresa: "Lotufo", mesma_nota });
+    api.mockResolvedValue({ ...gerada(false), sobras: [sobra(8, "2284", true), sobra(9, "2285", false)] });
+    montar(<FrcConsorcio medicaoId={7} podeEditar versao={0} aoMudar={() => {}} />);
+    const [via, outra] = within(await screen.findByRole("table", { name: "Notas das consorciadas" })).getAllByRole("row").slice(2);
+    expect(within(via).getByText("outra impressão da mesma nota")).toBeTruthy();
+    expect(within(outra).getByText("não corresponde a nenhuma nota esperada")).toBeTruthy();
+  });
+
   it("FRC assinada no envio ganha o selo e o marco", async () => {
     api.mockResolvedValue({ ...gerada(false), assinada: true });
     montar(<FrcConsorcio medicaoId={7} podeEditar versao={0} aoMudar={() => {}} />);

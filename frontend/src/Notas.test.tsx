@@ -267,6 +267,15 @@ describe("Notas: soltar os PDFs", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, true])("a impressão da nota cancelada é dita, também no arquivo já anexado (repetido: %s)", async (repetido) => {
+    api.mockResolvedValue(DADOS);
+    apiForm.mockResolvedValue({ ...LIDA, repetido, nota_id: null, conferencia: [], leitura: { ...LIDA.leitura, cancelada: true } });
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf()]);
+    expect(await screen.findByText("Nota 2301 está cancelada: não conta e não vai ao órgão")).toBeTruthy();
+  });
+
   /** O servidor que responde quando o teste manda: um envio pendente por vez, com o andamento. */
   function servidor() {
     const envios: { arquivo: string; tipo: string; anda: (p: ProgressoDoEnvio) => void; responde: (r: unknown) => Promise<void>; recusa: (e: unknown) => Promise<void> }[] = [];

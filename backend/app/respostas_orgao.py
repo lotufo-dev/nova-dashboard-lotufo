@@ -75,6 +75,8 @@ NAO_LIDA_VARIAS = "a nota não foi lida e o e-mail levou mais de uma medição: 
 JA_ANEXADA = "o PDF já estava anexado à medição"
 # a nota de consorciada nao vira linha de `notas_fiscais` (so' a Lotufo tem coligada no RM): fica o PDF, que a FRC soma
 DA_CONSORCIADA = "nota de consorciada: anexada para a FRC"
+DE_OUTRA_EMPRESA = "o emissor da nota não é a Lotufo"
+CANCELADA = "a nota está cancelada"
 TENTATIVAS_PDF = 3      # o download que o Graph recusa tenta de novo nas leituras seguintes, ate' este numero
 TENTATIVA = "medicao.resposta_nota_tentativa"
 _MOTIVO_DA_LEITURA = {"sem-texto": "o PDF não tem texto", "leiaute-desconhecido": "o leiaute da nota ainda não é reconhecido",
@@ -509,13 +511,39 @@ def _medicoes_da_nota(conn, envio: dict) -> list[int]:
     return ids
 
 
+def _de_outra_empresa(conn, medicao_id: int, lida: dict) -> bool:
+    """Obra propria: a nota lida e' de quem nao tem coligada no RM (fora do cadastro, ou consorciada de outra obra), a que
+    `anexar_pdf` guardaria sem ligar a' medicao e o envio levaria ao orgao. Na obra de consorcio quem decide o que vai e'
+    a FRC (docs/adr/0017): la' o CNPJ que o cadastro nao conhece pode ser o da nota que falta."""
+    if not lida.get("ok") or not lida.get("prestador_cnpj") or frc.de_consorcio(conn, medicao_id):
+        return False
+    ent = notas._entidade_por_cnpj(conn, lida["prestador_cnpj"])
+    return ent is None or (ent["coligada_rm"] is None and ent["papel"] != "lotufo")
+
+
+def guardadas_de_outra_empresa(conn, medicao_id: int) -> set[int]:
+    """Os PDFs (ids de `medicao_documentos`) que a resposta do faturamento deixou na medicao de obra propria e cuja
+    leitura guardada e' de outra empresa: a resposta lida antes de `_medicao_do_pdf` recusa-los, ou o leiaute que o
+    leitor aprendeu depois (`notas.reler_falhas`). O PDF que a pessoa ja' tinha anexado (`JA_ANEXADA`) nao entra."""
+    return {r["id"] for r in conn.execute(
+        "SELECT DISTINCT d.id, d.leitura FROM medicao_resposta_notas rn JOIN medicao_documentos d ON d.id=rn.documento_id "
+        "WHERE d.medicao_id=? AND d.tipo_doc='nfs' AND d.leitura IS NOT NULL AND rn.nota_id IS NULL "
+        "AND rn.motivo IS NOT ?", (medicao_id, JA_ANEXADA))
+        if _de_outra_empresa(conn, medicao_id, json.loads(r["leitura"]))}
+
+
 def _medicao_do_pdf(conn, ids: list[int], lida: dict, total: int) -> tuple[int | None, str | None]:
     """A medicao da nota no e-mail do espelho (decisao da segunda revisao da #996, ADR 0005), entre `ids` (as que ainda
     aceitam nota). Com uma medicao so' no e-mail (`total`, todas as que ele levou), ela. Com mais de uma (projeto e
     execucao), so' com prova, mesmo que so' uma ainda aceite nota: a que ja' tem a nota de mesmo numero e da coligada
     do emissor lido, ou a UNICA que espera uma nota desse valor exato. Fora disso, nenhuma: (None, motivo), e o PDF
     fica na resposta. A nota de consorciada (emissor do cadastro que nao e' a Lotufo) nao esta' em `notas.esperadas`:
-    a prova dela e' a FRC, a UNICA medicao em que ainda falta a nota dessa consorciada com esse valor exato."""
+    a prova dela e' a FRC, a UNICA medicao em que ainda falta a nota dessa consorciada com esse valor exato. Na obra
+    propria, a nota de outra empresa (a do subempreiteiro, mandada para controle) nao vai a medicao nenhuma."""
+    proprias = [mid for mid in ids if not _de_outra_empresa(conn, mid, lida)]
+    if ids and not proprias:
+        return None, DE_OUTRA_EMPRESA
+    ids = proprias
     if total <= 1 and len(ids) == 1:
         return ids[0], None
     if not lida.get("ok"):
@@ -528,6 +556,9 @@ def _medicao_do_pdf(conn, ids: list[int], lida: dict, total: int) -> tuple[int |
                         "AND a.desfeita_em IS NULL AND n.coligada=? AND n.numero_int=?",
                         (mid, coligada, lida["numero"])).fetchone():
             return mid, None
+    if lida.get("cancelada"):       # nao e' a nota que falta: vai 'a medicao que guarda outra via dela, para tira-la do envio
+        com_via = next((mid for mid in ids if notas.vias_da_nota(conn, mid, lida["prestador_cnpj"], lida["numero"])), None)
+        return com_via, None if com_via is not None else CANCELADA
     if ent and ent["chave"] and ent["chave"] != notas.EMISSOR_LOTUFO:
         candidatas = [mid for mid in ids if frc.falta_da_consorciada(conn, mid, ent["chave"], lida["valor_centavos"])]
     else:
@@ -600,9 +631,9 @@ def _ligar_notas(conn, envio: dict, resposta_id: int, pdfs: list[tuple[str, byte
                                              resposta_id=resposta_id)
                         documento_id, nota_id = r["documento_id"], r["nota_id"]
                         motivo = (None if nota_id else _MOTIVO_DA_LEITURA.get(lida.get("motivo") or "", "a nota não foi lida")
-                                  if not lida.get("ok") else DA_CONSORCIADA
+                                  if not lida.get("ok") else CANCELADA if lida.get("cancelada") else DA_CONSORCIADA
                                   if frc.atendida_por(conn, medicao_id, documento_id)
-                                  else "o emissor da nota não é a Lotufo")
+                                  else DE_OUTRA_EMPRESA)
                 except ValueError as e:
                     motivo = str(e)[:500]
                 except Exception as e:  # a leitura das respostas nunca cai por causa de um anexo

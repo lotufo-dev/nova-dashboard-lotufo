@@ -415,7 +415,7 @@ it("folha do DP sem empresa: digitação com a competência lida e a empresa da 
   expect((within(c).getByLabelText("Competência") as HTMLInputElement).value).toBe("2026-08");
   expect((within(c).getByLabelText("Empresa") as HTMLSelectElement).value).toBe("2");
   const competencia = within(c).getByLabelText("Competência") as HTMLInputElement;
-  expect(competencia.max).toMatch(/^\d{4}-\d{2}$/);       // o mes corrente: folha de mes que nao acabou nao existe
+  expect(competencia.max).toMatch(/^\d{4}-\d{2}$/);       // lida no cabecalho da folha: ate' o mes corrente
   const hoje = new Date();
   expect(competencia.max).toBe(`${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}`);
   fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
@@ -438,6 +438,9 @@ it("PDF longo sem a folha do DP (#1071): digitação da regularidade com a compe
   expect((within(c).getByLabelText("Documento") as HTMLSelectElement).value).toBe("regularidade");
   const competencia = within(c).getByLabelText("Competência") as HTMLInputElement;
   expect(competencia.value).toBe("");
+  const hoje = new Date();
+  const passado = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);      // digitada: so' mes que ja' acabou
+  expect(competencia.max).toBe(`${passado.getFullYear()}-${String(passado.getMonth() + 1).padStart(2, "0")}`);
   fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
   await within(c).findByText("Informe a competência (mm/aaaa).");
   fireEvent.change(competencia, { target: { value: "2026-10" } });
@@ -446,6 +449,32 @@ it("PDF longo sem a folha do DP (#1071): digitação da regularidade com a compe
   const [rota, fd] = ultimoEnvio();
   expect(rota).toBe("/api/documentos/regularidades");
   expect([fd.get("entidade_id"), fd.get("competencia"), fd.get("corrigido")]).toEqual(["2", "2026-10", null]);
+});
+
+it.each([
+  ["102026 - CONSTRUTORA.pdf", "2026-10"], ["132026 - CONSTRUTORA.pdf", ""], ["10202612 scan.pdf", ""], ["122099 - CONSTRUTORA.pdf", ""],
+])("folha sem o cabeçalho lido, %s: a competência vem do nome MMAAAA do arquivo", async (nome, esperada) => {
+  vi.mocked(apiForm).mockResolvedValueOnce({ ok: false, motivo: "pdf-longo", digitavel: true, mensagem: "Informe a empresa e a competência.",
+    lidos: { documento: "regularidade", competencia: null, candidatas: [] } });
+  render(<Teste empresaPadrao={EMPRESAS[1]} />);
+  anexar(pdf(nome));
+  const c = await waitFor(() => { const f = ficha(nome); within(f).getByText("Digite os dados"); return f; });
+  expect((within(c).getByLabelText("Competência") as HTMLInputElement).value).toBe(esperada);
+});
+
+it.each([
+  ["outro mês", null, "10/2026"], ["outra empresa", "Construtora Alfa Ltda", "Construtora Alfa Ltda, 10/2026"],
+])("folha que estava em %s: a resposta diz de onde o arquivo saiu", async (_, entidade, de) => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: false, motivo: "pdf-longo", digitavel: true, mensagem: "Informe a empresa e a competência.",
+      lidos: { documento: "regularidade", competencia: null, candidatas: [] } })
+    .mockResolvedValueOnce({ id: 6, saiu_de: { competencia: "2026-10", entidade } });
+  render(<Teste empresaPadrao={EMPRESAS[1]} />);
+  anexar(pdf("scan.pdf"));
+  const c = await waitFor(() => { const f = ficha("scan.pdf"); within(f).getByText("Digite os dados"); return f; });
+  fireEvent.change(within(c).getByLabelText("Competência"), { target: { value: "2026-11" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText(`Salva: Construtora Beta Ltda · regularidade mensal de 11/2026. Este arquivo saiu de ${de}`);
 });
 
 it("folha que cita duas empresas: a escolha fica entre elas (a da página, se não citada, não vem marcada)", async () => {

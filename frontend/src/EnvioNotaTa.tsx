@@ -15,7 +15,7 @@ import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { prazoDoDesfazer, useMensagem, type Mensagem as Flutuante } from "./mensagemFlutuante";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
-import type { EmpresaDoc } from "./matriz";
+import { fraseSaiuDe, type EmpresaDoc, type SaiuDe } from "./matriz";
 import type { Metade } from "./medicao";
 import { Arquivo, Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, MensagemCampo, Nota, Pares, Recusa, Rodape,
          Soltar, Tirar, type Par } from "./medicaoKit";
@@ -63,7 +63,7 @@ type Pendencia = { codigo: string; mensagem: string };
 // A janela de confirmacao separa as pendencias pelo codigo do servidor (protocolo.pendencias): a vencida em alerta, os
 // avisos da carta assinada (o que a conferencia apontou, a que ainda roda e a que nao terminou: nada disso trava), o que
 // so' pede atencao e, no resto, o que falta.
-const ATENCAO = ["carta_ac", "oficio_repetido", "limite", "tamanho", "ja_protocolada"];
+const ATENCAO = ["carta_ac", "oficio_repetido", "limite", "tamanho", "ja_protocolada", "frc_sem_carimbo", "nota_reimpressa"];
 const DA_CARTA = ["conferencia", "carta_conferindo", "carta_sem_conferencia"];
 const RELER_MS = 3000;
 // releituras seguidas que falham antes de parar (~6 min, o prazo da conferencia no servidor)
@@ -284,6 +284,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const [det, setDet] = useState<Det | null>(null);
   const [erroDet, setErroDet] = useState("");
   const [aviso, setAviso] = useState("");
+  // de onde saiu a folha do DP anexada na linha: la' ela volta a faltar. Fica ate' o proximo anexo
+  const [saiuDe, setSaiuDe] = useState<SaiuDe | null>(null);
   const mostrar = useMensagem();
   // uma acao por vez, cada uma com o andamento no proprio botao: "Enviar a nota" so' gira quando e' ela que esta' saindo
   const [fazendo, setFazendo] = useState<string | null>(null);
@@ -569,10 +571,12 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     if (frc) fd.append("tipo_doc", "fatura"); else fd.append("entidade_id", String(acao.entidadeId));
     let entrou = false;
     const antes = envio;
+    setSaiuDe(null);
     await mudar(async () => {
       try {
-        await subida.enviar(frc ? `/api/medicoes/${acao.medicaoId}/notas` : "/api/documentos/regularidades", fd);
+        const r = await subida.enviar<{ saiu_de?: SaiuDe | null } | undefined>(frc ? `/api/medicoes/${acao.medicaoId}/notas` : "/api/documentos/regularidades", fd);
         entrou = true;
+        setSaiuDe(r?.saiu_de ?? null);
         mostrar({ titulo: frc ? "FRC assinada anexada." : "Regularidade anexada.", texto: f.name });
       } catch (x) {
         if (envioReservado(x)) recusar("falta", x);
@@ -1050,6 +1054,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       {(erroDaLista || erroDet) && <Falha titulo={`Não foi possível ${det ? "atualizar" : "abrir"} o envio.`} tentando={fazendo === "ler"}
         aoTentar={() => void agir("ler", async () => { if (erroDaLista) await recarregarEnvios(); await carregar(); })}>{erroDaLista || erroDet}</Falha>}
       {recusaDe("abrir")}
+      {saiuDe && <Aviso tom="info" linha papel="status">{fraseSaiuDe(saiuDe)}.</Aviso>}
       {aviso && <Aviso tom="info" linha papel="status">{aviso}</Aviso>}
       {pendencias.length > 0 && <span className="k-so-leitor" id={`${base}-falta`}>Falta: {pendencias.join("; ")}</span>}
     </>

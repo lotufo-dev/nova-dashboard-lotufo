@@ -21,7 +21,7 @@ type Item = {
 export type SituacaoFrc = {
   disponivel: boolean; consorcio: string | null; motivo: string | null; itens?: Item[];
   nao_lidas?: { documento_id: number; nome: string; motivo: string | null }[];
-  sobras?: { documento_id: number; nome: string; numero: string; empresa: string }[];
+  sobras?: { documento_id: number; nome: string; numero: string; empresa: string; mesma_nota?: boolean }[];
   completa?: boolean; bloqueio?: string | null; ultima?: number; sugerido?: number; assinada?: boolean;
   frc?: { numero: number; data_geracao: string; gerada_em: string; gerada_por: string | null; bruto_centavos: number;
           liquido_centavos: number; desatualizada: boolean } | null;
@@ -151,7 +151,7 @@ export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, se
                       <th scope="row"><span className="k-tabela__titulo">{d.empresa}</span></th>
                       <td data-rotulo="Nota">Nota {d.numero}</td>
                       <td className="k-tabela__num" data-rotulo="Valor"><Traco /></td>
-                      <td data-rotulo="Situação"><Selo pequeno tom="neutro">não corresponde a nenhuma nota esperada</Selo></td>
+                      <td data-rotulo="Situação"><Selo pequeno tom="neutro">{d.mesma_nota ? "outra impressão da mesma nota" : "não corresponde a nenhuma nota esperada"}</Selo></td>
                     </tr>
                   ))}
                   {(s.nao_lidas ?? []).map(d => (

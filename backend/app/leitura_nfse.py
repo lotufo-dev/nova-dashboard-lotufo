@@ -210,6 +210,9 @@ def _danfse(texto: str) -> dict:
         n["avisos"].append("número da nota não confere com a chave de acesso")
     v = unico(r"DATA E HORA DA EMISSÃO DA " + _NFSE + r"\s*(\d{2}/\d{2}/\d{4})", "emissao")
     n["emissao"] = _iso(_DATA.search(v)) if v else None
+    # "NFS-e Cancelada por Substituição"; a nota nova diz "NFS-e de Substituição Gerada"
+    n["cancelada"] = re.search(r"SITUAÇÃO DA " + _NFSE + r"\s*(?:" + _NFSE + r"\s*)?(?:cancelada|substitu[ií]da)\b", campos,
+                               re.IGNORECASE) is not None
     n["serie_dps"] = unico(r"SÉRIE DA DPS\s*(\d+)\b", "serie_dps")
 
     for parte, titulo in (("prestador", "PRESTADOR / FORNECEDOR"), ("tomador", "TOMADOR / ADQUIRENTE")):

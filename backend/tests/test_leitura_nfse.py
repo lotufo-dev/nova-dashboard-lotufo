@@ -124,6 +124,18 @@ def test_le_danfse_3106_mt402():
     assert (n["natureza"], n["numero_medicao"], n["avisos"]) == ("medicao", 27, [])
 
 
+@pytest.mark.parametrize("arquivo, gerada", [("3106-mt402-danfse.txt", "SITUAÇÃO DA NFS-E  NFS-e gerada"),
+                                             ("3107-danfse-emissor-nacional.txt", "SITUAÇÃO DA NFS-e\nNFS-e Gerada")])
+@pytest.mark.parametrize("situacao, cancelada", [
+    ("NFS-e Gerada", False), ("NFS-e de Substituição Gerada", False), ("NFS-e Cancelada", True),
+    ("NFS-e Cancelada por Substituição", True), ("NFS-e Substituída", True)])
+def test_danfse_diz_se_a_nota_esta_cancelada(arquivo, gerada, situacao, cancelada):
+    t = _txt(arquivo)
+    assert t.count(gerada) == 1
+    n = leitura_nfse.ler(t.replace(gerada, gerada[:18] + "\n" + situacao))
+    assert (n["ok"], n["cancelada"]) == (True, cancelada)
+
+
 def test_danfse_independe_das_quebras_de_linha():
     t = _txt("3106-mt402-danfse.txt")
     assert leitura_nfse.ler(t.replace("  ", "\n")) == leitura_nfse.ler(t)

@@ -337,6 +337,8 @@ describe("Envio da nota no kit", () => {
       { codigo: "certidao_vencida", mensagem: "Alfa: CND Federal vencida em 20/11/2026" },
       { codigo: "conferencia", mensagem: "A carta assinada tem 2 páginas; a montada, 3" },
       { codigo: "oficio_repetido", mensagem: "Ofício 361/2026 já usado em outro envio" },
+      { codigo: "frc_sem_carimbo", mensagem: "14ª Medição: a FRC não tem o carimbo do DocuSign e parece não assinada" },
+      { codigo: "nota_reimpressa", mensagem: "14ª Medição: a NF 812 chegou mais de uma vez: confira se ela não foi cancelada" },
     ];
     responder(det({ pendencias: ITENS.map(x => x.mensagem), pendencias_itens: ITENS, vencidas: [] }));
     montar();
@@ -346,6 +348,8 @@ describe("Envio da nota no kit", () => {
     expect(within(janela.getByRole("group", { name: "Vai vencida" })).getByText(ITENS[1].mensagem)).toBeTruthy();
     expect(within(janela.getByRole("group", { name: "Carta assinada" })).getByText(ITENS[2].mensagem)).toBeTruthy();
     expect(within(janela.getByRole("group", { name: "Atenção" })).getByText(ITENS[3].mensagem)).toBeTruthy();
+    expect(within(janela.getByRole("group", { name: "Atenção" })).getByText(ITENS[4].mensagem)).toBeTruthy();
+    expect(within(janela.getByRole("group", { name: "Atenção" })).getByText(ITENS[5].mensagem)).toBeTruthy();
     for (const x of ITENS) expect(janela.getAllByText(x.mensagem)).toHaveLength(1);
   });
 
@@ -838,6 +842,22 @@ describe("Envio da nota no kit", () => {
     await waitFor(() => expect(apiForm).toHaveBeenCalledWith("/api/documentos/regularidades", expect.any(FormData), expect.any(Function)));
     expect((apiForm.mock.calls[0][1] as FormData).get("entidade_id")).toBe("1");
     await waitFor(() => expect(recarregarEnvios).toHaveBeenCalled());
+  });
+
+  it("a folha que estava em outra empresa ou outro mês: o passo diz de onde ela saiu, até o próximo anexo", async () => {
+    responder(det());
+    apiForm.mockResolvedValueOnce({ id: 2, saiu_de: { competencia: "2026-10", entidade: "Consórcio Exemplo" } })
+      .mockResolvedValueOnce({ id: 3, saiu_de: { competencia: "2026-10", entidade: null } }).mockResolvedValueOnce({ id: 4, saiu_de: null });
+    montar();
+    const anexar = async () => fireEvent.change(await screen.findByLabelText("Anexar Regularidade mensal de novembro de 2026"),
+      { target: { files: [new File(["%PDF"], "reg.pdf", { type: "application/pdf" })] } });
+    await anexar();
+    expect((await screen.findByText("Este arquivo saiu de Consórcio Exemplo, 10/2026.")).closest("[role=status]")).toBeTruthy();
+    await anexar();
+    expect(await screen.findByText("Este arquivo saiu de 10/2026.")).toBeTruthy();
+    await anexar();
+    await waitFor(() => expect(screen.queryByText(/Este arquivo saiu de/)).toBeNull());
+    expect(apiForm).toHaveBeenCalledTimes(3);
   });
 
   it("o link do OneDrive entra pelo Anexar documento ou link do OneDrive", async () => {

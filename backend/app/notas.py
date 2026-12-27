@@ -8,7 +8,8 @@ Nada aqui muda estado para tras.
 import datetime
 import json
 
-from app import arquivos, auditoria, db, dinheiro, espelho, frc, leitura_nfse, leitura_pdf, medicoes, permissoes, tempo, texto
+from app import (arquivos, assinatura, auditoria, db, dinheiro, espelho, frc, leitura_nfse, leitura_pdf, medicoes,
+                 permissoes, tempo, texto)
 
 EMISSOR_LOTUFO = "lotufo"
 CAMPOS_CONFERIDOS = ("valor", "iss", "inss", "irrf", "ibs", "cbs", "liquido")   # liquido por ultimo: tolera os tributos
@@ -207,13 +208,14 @@ def _entidade_por_cnpj(conn, cnpj) -> dict | None:
 # ------------------------------------------------------------------ gravacao
 
 def _gravar_documento(conn, usuario, medicao_id, caminho: str, sha: str, tamanho: int, nome: str, tipo_doc: str,
-                      lida: dict | None, frc_id: int | None = None) -> tuple[int, bool]:
+                      lida: dict | None, frc_id: int | None = None, docusign: bool | None = None) -> tuple[int, bool]:
     """Linha em medicao_documentos para um PDF JA' gravado em disco (o arquivo e' escrito ANTES do envelope,
     como api_espelhos.anexar_documento: falha de negocio desfaz o banco e deixa em disco so' um arquivo
     nomeado pelo hash, inofensivo)."""
     # A leitura inteira fica no documento (migracao 032): a FRC soma as notas das consorciadas, que nunca
-    # viram `notas_fiscais`.
-    leitura = json.dumps(lida, ensure_ascii=False) if tipo_doc == "nfs" and lida else None
+    # viram `notas_fiscais`. Na FRC assinada fica so' se o PDF tem o carimbo do DocuSign (`frc.sem_carimbo`).
+    leitura = (json.dumps(lida, ensure_ascii=False) if tipo_doc == "nfs" and lida
+               else json.dumps({"docusign": docusign}) if docusign is not None else None)
     ok = bool(lida and lida.get("ok"))
     consorciada = None
     if ok:
@@ -231,9 +233,11 @@ def _gravar_documento(conn, usuario, medicao_id, caminho: str, sha: str, tamanho
                                 {"documento_id": ja["id"], "frc_id": ja["frc_id"]},
                                 {"documento_id": ja["id"], "frc_id": frc_id})
         # Arrastar de novo o mesmo PDF rele a nota quando a leitura guardada falhou (leiaute que o leitor
-        # passou a reconhecer depois, como a nota nova da Guaxe em 09/10/2026); leitura boa nao e' trocada.
-        anterior_ok = bool(ja["leitura"] and json.loads(ja["leitura"]).get("ok"))
-        if leitura and (ja["leitura"] is None or (ok and not anterior_ok)):
+        # passou a reconhecer depois, como a nota nova da Guaxe em 09/10/2026); leitura boa nao e' trocada, a nao ser
+        # pela que diz que a nota esta' cancelada (a guardada antes de o leitor olhar isso).
+        anterior = json.loads(ja["leitura"]) if ja["leitura"] else {}
+        if leitura and (ja["leitura"] is None or (ok and not anterior.get("ok"))
+                        or (lida.get("cancelada") and not anterior.get("cancelada"))):
             conn.execute("UPDATE medicao_documentos SET leitura=?, numero_nf=COALESCE(?, numero_nf), "
                          "consorciada=COALESCE(?, consorciada), municipio=COALESCE(?, municipio) WHERE id=?",
                          (leitura, str(lida["numero"]) if ok else None, consorciada,
@@ -263,11 +267,33 @@ _INATIVA = """(n.desconsiderada_em IS NOT NULL OR n.situacao='substituida' OR UP
         AND nova.situacao='ativa' AND nova.desconsiderada_em IS NULL AND nova.excluida_rm_em IS NULL)))"""
 
 
+def vias_da_nota(conn, medicao_id: int, cnpj: str | None, numero) -> set[int]:
+    """As impressoes de uma nota (CNPJ do emissor e numero) guardadas na medicao: ids de `medicao_documentos`."""
+    return {r[0] for r in conn.execute(
+        "SELECT d.id FROM medicao_documentos d LEFT JOIN notas_fiscais n ON n.documento_id=d.id "
+        "LEFT JOIN entidades e ON e.coligada_rm=n.coligada "        # a digitada: o PDF nao traz CNPJ
+        "WHERE d.medicao_id=? AND d.tipo_doc IN ('nf','nfs') AND LTRIM(TRIM(d.numero_nf),'0')=? "
+        "AND COALESCE(json_extract(d.leitura,'$.prestador_cnpj'), n.prestador_cnpj, e.cnpj)=?",
+        (medicao_id, str(numero).lstrip("0"), cnpj))}
+
+
+def _canceladas_no_pdf(conn, medicao_id: int) -> set[int]:
+    """Todas as vias das notas que alguma impressao da medicao mostra cancelada. E' como se sabe do cancelamento da nota
+    da consorciada, que nao esta' no RM."""
+    out: set[int] = set()
+    for r in conn.execute("SELECT leitura FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs' "
+                          "AND json_extract(leitura,'$.cancelada')=1", (medicao_id,)).fetchall():
+        lida = json.loads(r["leitura"])
+        out |= vias_da_nota(conn, medicao_id, lida["prestador_cnpj"], lida["numero"])
+    return out
+
+
 def documentos_inativos(conn, medicao_id: int) -> set[int]:
     """Uma NF pode ter varias impressoes e apenas um documento_id. Retira
     tambem as outras vias da mesma medicao, empresa e numero, sem tocar no
-    historico nem confundir duas consorciadas com o mesmo numero de nota."""
-    return {r[0] for r in conn.execute(
+    historico nem confundir duas consorciadas com o mesmo numero de nota.
+    Cancelada no RM, ou na propria impressao (`_canceladas_no_pdf`)."""
+    return _canceladas_no_pdf(conn, medicao_id) | {r[0] for r in conn.execute(
         "SELECT d.id FROM medicao_documentos original JOIN notas_fiscais n ON n.documento_id=original.id "
         "JOIN medicao_documentos d ON d.medicao_id=original.medicao_id "
         # Na digitacao manual o PDF nao traz CNPJ. A coligada identifica o emissor.
@@ -620,8 +646,9 @@ def anexar_no_par(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, t
                 raise
             try:
                 return {**anexar_pdf(conn, usuario, par["id"], pdf, nome, tipo_doc), "medicao_id": par["id"]}
-            except ValueError:
-                pass
+            except ValueError as e:
+                if str(e) == frc.GERADA_SEM_ASSINATURA:     # a gerada da outra metade, vigente: so' falta assinar
+                    raise
             raise
     lida = leitura_nfse.ler(leitura_pdf.texto_de_pdf_com_limite(pdf)) if tipo_doc == "nfs" else None
     destino = destino_no_par(conn, medicao_id, lida)
@@ -643,7 +670,10 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
     # issue #169: a assinada fica ligada a' FRC vigente que ela assina (conferida pelo texto do PDF); sem FRC gerada,
     # desatualizada ou PDF de outra versao, recusa. As recusas baratas e a leitura do texto ficam aqui, fora da
     # transacao; a conferencia, dentro (rodada 3 da PR #179).
-    assinada = frc.ler_assinada(pdf) if tipo_doc == "fatura" and frc.precisa_ler(conn, medicao_id) else None
+    assinada = None
+    if tipo_doc == "fatura" and frc.precisa_ler(conn, medicao_id):
+        frc.recusar_a_gerada(conn, medicao_id, pdf)
+        assinada = frc.ler_assinada(pdf)
     # issue #1027: a assinada feita por fora com outro numero (notas e valores iguais) gera de novo a FRC com o numero
     # dela; o desenho fica aqui, fora da transacao, e a gravacao, dentro, junto com o anexo
     renumerada = frc.preparar_pela_assinada(conn, medicao_id, assinada, nome) if assinada is not None else None
@@ -659,10 +689,14 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
         # rodada 3 da PR #179: sob o BEGIN IMMEDIATE, sem janela entre a conferencia e o INSERT
         frc_id = frc.para_assinar(conn, medicao_id, assinada) if tipo_doc == "fatura" else None
         documento_id, repetido = _gravar_documento(conn, usuario, medicao_id, caminho, sha, len(pdf), nome, tipo_doc, lida,
-                                                   frc_id)
+                                                   frc_id, assinatura.tem_carimbo(assinada["texto"]) if assinada else None)
         nota_id, difs = None, []
         ent = _entidade_por_cnpj(conn, lida.get("prestador_cnpj")) if lida.get("ok") else None
-        if ent and ent["coligada_rm"] is not None:
+        # a impressao da nota cancelada fica na medicao, para tirar do envio as outras vias dela, e nao vira nota
+        cancelada = bool(lida.get("cancelada"))
+        if not cancelada and documento_id in _canceladas_no_pdf(conn, medicao_id):
+            raise ValueError(f"Nota fiscal {lida['numero']} está cancelada e não pode ser ligada a esta medição")
+        if ent and ent["coligada_rm"] is not None and not cancelada:
             nota_id = _upsert_nota_pdf(conn, ent["coligada_rm"], lida, documento_id, lida["leiaute"])
             if resposta_id is not None:
                 # a chave (resposta_id, nome) e' unica (migracao 120): a leitura que perdeu a corrida nao duplica
@@ -724,7 +758,8 @@ def reler_falhas(conn, usuario: dict, ensaio: bool = False) -> dict:
                      + ("tomador é o órgão do contrato" if orgao and lida.get("tomador_cnpj") == orgao
                         else "tomador NÃO é o órgão do contrato" if orgao else "contrato sem CNPJ do órgão"))
         nasce = bool(ent and ent["coligada_rm"] is not None)
-        destino = ("a nota nasce e é ligada à medição" if nasce
+        destino = ("a nota está cancelada: não conta e não vai ao órgão" if lida.get("cancelada")
+                   else "a nota nasce e é ligada à medição" if nasce
                    else "prestador sem coligada no cadastro: a leitura fica no documento (conta para a FRC), sem nota")
         if ensaio:
             rel["lidos"] += 1

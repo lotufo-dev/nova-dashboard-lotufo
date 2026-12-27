@@ -1391,6 +1391,12 @@ def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
     if ("notas" in e.partes or "notas" in e.soltos) and c.get("entidade_id"):
         for falta in faltas_consorcio(conn, c, ms):
             out.append({"codigo": "consorcio", "mensagem": falta})
+        out += [{"codigo": "frc_sem_carimbo",
+                 "mensagem": f"{titulo(m)}: a FRC não tem o carimbo do DocuSign e parece não assinada"}
+                for m in ms if frc.sem_carimbo(conn, m["id"])]
+        out += [{"codigo": "nota_reimpressa",
+                 "mensagem": f"{titulo(m)}: a NF {n} chegou mais de uma vez: confira se ela não foi cancelada"}
+                for m in ms for n in frc.situacao(conn, m["id"]).get("reimpressas", [])]
     if "cno" in e.soltos and not c.get("cno_arquivo"):
         out.append({"codigo": "cno", "mensagem": "Comprovante do CNO da obra não está no cadastro"})
     if e.carta:

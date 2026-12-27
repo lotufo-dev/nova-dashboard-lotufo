@@ -5,6 +5,7 @@ import {
 } from "./documentosDados";
 import { Girador, IconeKit } from "./iconesKit";
 import { type EmpresaDoc } from "./documentosTela";
+import { fraseSaiuDe, type SaiuDe } from "./matriz";
 import { Campo, Janela, Selo, type TomSelo } from "./pecasKit";
 // emissao/validade sao DATAS PURAS do papel que o orgao emitiu: fmtDataPura nao passa por fuso.
 import { fmtCompetencia, fmtDataPura } from "./tempo";
@@ -82,6 +83,8 @@ type RespostaSalvar = {
   tirada_de?: string[];
   /** A certidao entrou, mas a que vale e' outra: a frase do servidor diz qual e, se for o caso, "use Trocar o PDF". */
   vale_outra?: string | null;
+  /** A folha do DP: o mes (e a empresa) em que o arquivo estava anexado, e de onde saiu. */
+  saiu_de?: SaiuDe | null;
 };
 /** O que foi salvo, para a pagina reler e marcar a linha ("Salva agora"). A pagina pode devolver um complemento da
  *  mensagem da ficha (Documentos: "Fora de A renovar agora e da cobrança de amanhã."). */
@@ -93,8 +96,18 @@ const urlDe = (f: File) => (typeof URL.createObjectURL === "function" ? URL.crea
 const soltarUrl = (u: string | null) => { if (u && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(u); };
 const rede = (e: unknown) => !(e instanceof ApiErro) || e.status === 0 || e.status >= 500;
 const nomeDocumento = (chave: string) => (chave === "regularidade" ? "Regularidade mensal" : ROTULO_TIPO[chave] ?? chave);
-/** O mes corrente (aaaa-mm), o teto da competencia: a folha do DP de um mes que ainda nao acabou nao existe. */
-const mesAtual = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+/** O teto da competencia (aaaa-mm), como no servidor: a folha do DP de um mes que ainda nao acabou nao existe. O mes
+ *  corrente so' quando a leitura o achou no cabecalho da folha. */
+const tetoDoMes = (lida: boolean) => {
+  const d = new Date();
+  if (!lida) d.setMonth(d.getMonth() - 1, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+/** A competencia do nome `MMAAAA - ...pdf` que o DP usa, quando o cabecalho da folha nao foi lido (docs/runbook.md). */
+const competenciaDoNome = (nome: string) => {
+  const m = /^(0[1-9]|1[0-2])(20\d{2})(?!\d)/.exec(nome);
+  return m && `${m[2]}-${m[1]}` <= tetoDoMes(false) ? `${m[2]}-${m[1]}` : "";
+};
 /** "válida até dd/mm/aaaa" da recusa de repetida, para o selo "Já cadastrada · válida até …" (como no prototipo). */
 const validadeDaRepetida = (mensagem?: string) => /válida até (\d{2}\/\d{2}\/\d{4})/.exec(mensagem ?? "")?.[1];
 
@@ -206,14 +219,14 @@ const JanelaAnexo = forwardRef<AnexarRef, {
         const { tipo, empresa } = contexto.current;
         const base: Campos = {
           entidade_id: empresa ? String(empresa.entidade_id) : "", documento: tipo ?? "", emissao: "", validade: "",
-          natureza: "negativa", competencia: "", numero: "",
+          natureza: "negativa", competencia: competenciaDoNome(f.arquivo.name), numero: "",
         };
         const lidos = r.lidos;
         const folha = lidos && "documento" in lidos ? lidos as LidosRegularidade : undefined;
         const candidatas = folha?.candidatas?.length ? folha.candidatas : undefined;
         if (folha && candidatas && !candidatas.includes(Number(base.entidade_id))) base.entidade_id = candidatas.length === 1 ? String(candidatas[0]) : "";
         const cert = lidos && !folha ? lidos as LidosCertidao : undefined;
-        const campos: Campos = folha ? { ...base, documento: "regularidade", competencia: folha.competencia ?? "" }
+        const campos: Campos = folha ? { ...base, documento: "regularidade", competencia: folha.competencia ?? base.competencia }
           : cert ? { ...base, entidade_id: String(cert.entidade_id), documento: cert.tipo, emissao: cert.emissao, validade: cert.validade, natureza: cert.natureza }
           : base;
         atualizar(f.id, { estado: "digite", campos, motivo: r.mensagem, codigo: r.motivo, deLidos: !!lidos && !folha, candidatas });
@@ -281,6 +294,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
           + (r.leitura === "manual" ? " · informada manualmente" : "")
           + (r.tirada_de?.length ? `. Este PDF saiu de ${r.tirada_de.join(" e de ")}` : "");
       }
+      if (r.saiu_de) mensagem += `. ${fraseSaiuDe(r.saiu_de)}`;
       const valeOutra = r.vale_outra ? `${r.vale_outra}.` : undefined;
       atualizar(f.id, { estado: "gravada", mensagem, valeOutra });
       falar(valeOutra ? `${mensagem}. ${valeOutra}` : mensagem);
@@ -504,7 +518,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
             </Campo>
             {ehReg ? (
               <Campo rotulo="Competência" variante="competencia" id={idDe(f, "competencia")}>
-                <input type="month" max={mesAtual()} value={c.competencia} onChange={ev => mudarCampo(f, "competencia", ev.target.value)} />
+                <input type="month" max={tetoDoMes(!!f.lido || f.codigo === "regularidade-sem-empresa")} value={c.competencia} onChange={ev => mudarCampo(f, "competencia", ev.target.value)} />
               </Campo>
             ) : (
               <>
