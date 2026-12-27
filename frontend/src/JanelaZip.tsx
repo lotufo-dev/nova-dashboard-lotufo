@@ -22,12 +22,15 @@ export default function JanelaZip({ empresas, hoje, filtro, grava, aoFechar, aoA
   const [previa, setPrevia] = useState<Record<string, ConteudoZip>>({});
   const [resultado, setResultado] = useState<{ conteudo: ConteudoZip[]; data: string } | null>(null);
   const [falhaBaixar, setFalhaBaixar] = useState<string | null>(null);
+  const campoData = useRef<HTMLInputElement>(null);
   const resultadoRef = useRef<HTMLDivElement>(null);
   const ordem = empresas.filter(e => marcadas.has(e.entidade_id)).map(e => e.entidade_id);
   const chave = `${ordem.join(",")}|${data}`;
+  // pela metade, o campo entrega "" (ou o ano 0002): fica como a pessoa digita, e so' a data inteira vale
+  const dataInteira = /^2\d{3}-\d{2}-\d{2}$/.test(data);
 
   useEffect(() => {
-    if (!ordem.length || !/^\d{4}-\d{2}-\d{2}$/.test(data)) return;
+    if (!ordem.length || !dataInteira) return;
     let vivo = true;
     api<{ empresas: ConteudoZip[] }>(`/api/documentos/zip/conteudo?entidades=${ordem.join(",")}&data=${data}`)
       .then(r => { if (vivo) setPrevia(p => ({ ...p, ...Object.fromEntries(r.empresas.map(c => [`${c.entidade_id}|${data}`, c])) })); })
@@ -48,6 +51,7 @@ export default function JanelaZip({ empresas, hoje, filtro, grava, aoFechar, aoA
 
   const baixar = async () => {
     if (baixando) return;
+    if (!dataInteira) { setErro("Informe a data inteira, com o ano de quatro números."); campoData.current?.focus(); return; }
     if (!ordem.length) { setErro("Marque ao menos uma empresa."); return; }
     setErro(null); setFalhaBaixar(null); setEstado("baixando");
     const q = `entidades=${ordem.join(",")}&data=${data}`;
@@ -77,6 +81,7 @@ export default function JanelaZip({ empresas, hoje, filtro, grava, aoFechar, aoA
     }
   }
 
+  const mensagemDeErro = erro && <p className="k-campo__mensagem doc-zip-erro" role="alert"><IconeKit nome="erro" className="k-icone--14" />{erro}</p>;
   const r = estado === "resultado" && resultado ? resultadoZip(resultado.conteudo, resultado.data) : null;
   const pe = <>
     <button type="button" className="k-botao k-botao--contorno" onClick={() => { if (!baixando) aoFechar(); }}>{estado === "resultado" ? "Fechar" : "Cancelar"}</button>
@@ -88,8 +93,9 @@ export default function JanelaZip({ empresas, hoje, filtro, grava, aoFechar, aoA
     <Janela titulo="ZIP das certidões vigentes" aoFechar={() => { if (!baixando) aoFechar(); }} largura="media" formulario pe={pe}>
       <div className="k-campo k-campo--data">
         <label className="k-campo__rotulo" htmlFor="doc-zip-data">Vigentes em</label>
-        <input className="k-campo__entrada" type="date" id="doc-zip-data" value={data} disabled={baixando}
-          onChange={ev => { setData(ev.target.value || hoje); mudou(); }} />
+        <input className="k-campo__entrada" type="date" id="doc-zip-data" ref={campoData} value={data} disabled={baixando}
+          onChange={ev => { setData(ev.target.value); mudou(); }} />
+        {!dataInteira && mensagemDeErro}
         {atalho}
       </div>
       <div className="k-campo">
@@ -119,7 +125,7 @@ export default function JanelaZip({ empresas, hoje, filtro, grava, aoFechar, aoA
             );
           })}
         </div>
-        {erro && <p className="k-campo__mensagem doc-zip-erro" role="alert"><IconeKit nome="erro" className="k-icone--14" />{erro}</p>}
+        {dataInteira && mensagemDeErro}
       </div>
       <p className="k-form__nota">Entram a Federal, Estadual, Municipal, FGTS e Trabalhista vigentes na data, entre as exigidas de cada empresa. A Falência não entra no ZIP: se o órgão solicitar, envie o PDF à parte. É gerado um ZIP só, com uma pasta por empresa.</p>
       {falhaBaixar && (
