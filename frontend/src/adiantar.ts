@@ -59,7 +59,9 @@ export const sobras = () => [...aCaminho.keys()];
 export const esquecerAdiantadas = () => aCaminho.clear();
 
 function pedirAntes(caminho: string): void {
-  aCaminho.set(caminho, fetch(caminho, { credentials: "include", headers: { "Content-Type": "application/json" } }).then(r => {
+  // `no-store`: antes do `load`, no Voltar e na aba que o navegador traz de volta (reaberta, tirada da memoria), o Chrome responde o `fetch`
+  // com a copia que guardou, por mais velha que seja, e ate' de outra pessoa
+  aCaminho.set(caminho, fetch(caminho, { credentials: "include", cache: "no-store", headers: { "Content-Type": "application/json" } }).then(r => {
     setTimeout(() => aCaminho.delete(caminho), VALE_MS);
     // o 401 da pergunta "quem esta' logado?" e' a resposta dela (ninguem), e nao uma falha
     return r.ok || (caminho === SESSAO && r.status === 401) ? r : null;

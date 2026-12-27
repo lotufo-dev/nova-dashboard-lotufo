@@ -181,6 +181,14 @@ describe("cada resposta serve uma vez, por pouco tempo e só se veio boa", () =>
     expect(await api(FICHA)).toEqual({ n: 2 });
   });
 
+  it("nunca aceita a resposta guardada pelo navegador: no Voltar e na aba que ele traz de volta, seria a de antes", () => {
+    servidor({});
+    abrir("/obras/7");
+    const pedidas = vi.mocked(fetch).mock.calls;
+    expect(pedidas).toHaveLength(5);
+    for (const [caminho, init] of pedidas) expect(init?.cache, String(caminho)).toBe("no-store");
+  });
+
   it("gravação e pedido com cancelamento nunca usam a adiantada", async () => {
     servidor({ [FICHA]: () => json({}) });
     abrir("/obras/7");
