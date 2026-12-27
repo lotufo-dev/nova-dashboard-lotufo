@@ -2658,6 +2658,27 @@ def test_comprovante_que_nao_e_pdf_ou_passa_do_limite_e_recusado_em_portugues(ap
 
 # --- issue #100: os anexos da previa conferidos tambem no Enviar a nota ------------------------------
 
+def test_email_escrito_num_dia_sai_no_outro_com_as_mesmas_certidoes(api, tmp_path, monkeypatch):
+    """O .zip das certidoes leva a data no nome: de um dia para o outro so' ela muda, e o conteudo e' o mesmo. Outro
+    conteudo segue recusado."""
+    cl, c, ids = api
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
+        ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    antes = [a["nome"] for a in d["previa"]["anexos"] if a["origem"] == "certidoes"]
+    assert antes and all(n.endswith(f"{HOJE}.zip") for n in antes)
+    amanha = HOJE + datetime.timedelta(days=1)
+    monkeypatch.setattr(tempo, "hoje_local", lambda: amanha)
+    outro = _corpo(d)
+    outro["anexos"] = [{**a, "sha256": "0" * 64} if a["nome"] in antes else a for a in outro["anexos"]]
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=outro)
+    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM"
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))
+    assert r.status_code == 200, r.text
+    (saiu,) = [json.loads(p.read_text(encoding="utf-8")) for p in (tmp_path / "sim").glob("enviados/*.json")]
+    assert str(amanha) in json.dumps(saiu)
+
+
 def test_nf_anexada_depois_da_previa_recusa_o_envio_da_nota_sem_reservar(api, tmp_path):
     """Revisor adversarial na PR #92: a tela Enviar a nota manda os anexos que a pessoa viu; NF anexada a' medicao
     com a previa aberta faz o servidor recusar antes de reservar, com a mesma mensagem do protocolo."""

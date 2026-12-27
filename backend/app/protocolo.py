@@ -2108,11 +2108,17 @@ def _oficio_da_medicao(conn, medicao_id: int) -> str | None:
     return r[0] if r else None
 
 
+# a data no nome do .zip das certidoes (`documentos.zip_certidoes`): o dia em que ele se monta, e nao o que vai dentro
+_DIA_DO_ZIP = re.compile(r" - \d{4}-\d\d-\d\d(?=\.zip$)")
+
+
 def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:
     """Issue #10: o e-mail leva os anexos que a pessoa conferiu (nome, tamanho e conteudo, como na planilha:
-    `planilha_envio._conferir_anexos`); se mudaram, recusa e diz quais."""
+    `planilha_envio._conferir_anexos`); se mudaram, recusa e diz quais. O e-mail escrito num dia sai no outro: so' a data no
+    nome do .zip das certidoes muda."""
     antes, agora = (sorted((a["nome"], a["tamanho"], a["sha256"]) for a in lista) for lista in (conferidos, atuais))
-    if antes == agora:
+    sem_o_dia = [sorted((_DIA_DO_ZIP.sub("", nome), *resto) for nome, *resto in lista) for lista in (antes, agora)]
+    if sem_o_dia[0] == sem_o_dia[1]:
         return
     nomes_antes, nomes_agora = {a[0] for a in antes}, {a[0] for a in agora}
     mudou = {a[0] for a in {*antes} ^ {*agora}} & nomes_antes & nomes_agora
