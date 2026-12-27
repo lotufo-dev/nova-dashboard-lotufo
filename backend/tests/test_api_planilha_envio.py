@@ -1105,6 +1105,36 @@ def test_link_corrigido_que_e_de_outra_medicao_deixa_valer_o_anterior(api, tmp_p
     assert _codigos_da_medicao(cl, mid) == ["AbCdEf1234"] and _codigos_da_medicao(cl, outra) == ["ZyXw987654"]
 
 
+@pytest.mark.parametrize("citando_a_conversa", [False, True])
+def test_link_que_nao_pode_ser_ligado_da_primeira_vez_entra_quando_o_orgao_o_manda_de_novo(api, tmp_path, com_siga,
+                                                                                         citando_a_conversa):
+    """O link estava colado por engano em outra medicao. A pessoa conserta a outra e o orgao manda o mesmo link de novo: a
+    medicao, ainda sem processo, fica com ele. Com a conversa inteira citada, vale o que o orgao escreveu por ultimo."""
+    cl, cid, _ = api
+    outra = _planilha(cl, cid, numero=1)
+    mid, _, conversa = _enviada(cl, cid, numero=2)
+    certo, da_outra = LINK_SIGA.replace("AbCdEf1234", "ZyXw987654"), LINK_SIGA.replace("AbCdEf1234", "QqWw112233")
+    assert cl.post(f"/api/siga/medicoes/{outra}/link", json={"link": certo}).status_code == 200
+    velho = _planilha(cl, cid, numero=3)
+    assert cl.post(f"/api/siga/medicoes/{velho}/link", json={"link": LINK_SIGA}).status_code == 200
+    _resposta_simulada(tmp_path, conversa, nome="001", recebida_em="2026-11-10T14:00:00Z", texto=f"Protocolo: {LINK_SIGA}")
+    _resposta_simulada(tmp_path, conversa, nome="002", recebida_em="2026-11-10T15:00:00Z",
+                       texto=f"Desconsiderar o anterior, o certo é {certo}")
+    assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 2
+    assert _codigos_da_medicao(cl, mid) == []                       # os dois eram de outras medicoes
+    for m, novo in ((outra, da_outra), (velho, LINK_SIGA.replace("AbCdEf1234", "RrTt445566"))):
+        assert cl.post(f"/api/siga/medicoes/{m}/link", json={"link": novo}).status_code == 200
+    texto = f"Segue novamente o protocolo: {certo}" if not citando_a_conversa else f"Reitero.\n> Protocolo: {LINK_SIGA}\n> O certo é {certo}"
+    _resposta_simulada(tmp_path, conversa, nome="003", recebida_em="2026-11-12T14:00:00Z", assunto="de novo", texto=texto)
+    cl.post("/api/correio/respostas/ler")
+    assert _codigos_da_medicao(cl, mid) == ["ZyXw987654"]
+    assert [x["assunto"] for x in cl.get(f"/api/medicoes/{mid}/respostas-orgao").json() if x["siga_processo_id"]] == ["de novo"]
+    # com o processo ligado, a mensagem que cita o link velho nao o traz de volta
+    _resposta_simulada(tmp_path, conversa, nome="004", recebida_em="2026-11-13T14:00:00Z", texto=f"Ciente.\n> {LINK_SIGA}")
+    cl.post("/api/correio/respostas/ler")
+    assert _codigos_da_medicao(cl, mid) == ["ZyXw987654"]
+
+
 # --- pagina da medicao (04/12/2026): oficio, "Processo ou link do SIGA" e o desfazer do envio por fora ------------
 
 def _fora(cl, mid, **extra):

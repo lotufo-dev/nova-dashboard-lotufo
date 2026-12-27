@@ -330,15 +330,23 @@ def _link_da_leitura(conn, medicao_id: int, mensagens: list[dict]) -> tuple[str 
     """(id da mensagem, link do SIGA) que vale entre as respostas novas da conversa: o da mais nova que traz um link ainda
     nao escrito antes ("desconsiderar o anterior, o certo e' este"). `mensagens`: a conversa inteira, na ordem em que foi
     escrita: a que so' cita um link de antes nao o traz de volta, nem quando a de antes ja' foi gravada por outra leitura.
-    O link ligado a outra medicao nao conta. (None, None): nenhuma nova traz."""
-    vale, escritos = (None, None), set()
+    O link ligado a outra medicao nao conta. Quando ele se solta e o orgao o repete, a medicao ainda sem processo fica com
+    ele: vale a nova mais recente e, dos links dela, o que o orgao escreveu por ultimo. (None, None): nenhuma nova traz."""
+    vale, repetido, escritos = (None, None), (None, None), {}
     for msg in mensagens:
-        novos = [(siga.extrair_codigo(x), x) for x in siga.links_no_texto(msg["texto"])]
-        link = next((x for codigo, x in novos if codigo not in escritos and siga.link_livre(conn, medicao_id, x)), None)
-        escritos |= {codigo for codigo, _ in novos}
-        if link and not conn.execute("SELECT 1 FROM medicao_respostas_orgao WHERE mensagem_id=?", (msg["id"],)).fetchone():
-            vale = (msg["id"], link)
-    return vale
+        links = {siga.extrair_codigo(x): x for x in siga.links_no_texto(msg["texto"])}
+        livres = [codigo for codigo, x in links.items() if siga.link_livre(conn, medicao_id, x)]
+        inedito = next((codigo for codigo in livres if codigo not in escritos), None)
+        for codigo in links:
+            escritos.setdefault(codigo, len(escritos))          # a ordem em que cada um apareceu na conversa
+        if not livres or conn.execute("SELECT 1 FROM medicao_respostas_orgao WHERE mensagem_id=?", (msg["id"],)).fetchone():
+            continue
+        repetido = (msg["id"], links[max(livres, key=escritos.get)])
+        if inedito:
+            vale = (msg["id"], links[inedito])
+    com_processo = conn.execute("SELECT 1 FROM siga_processos WHERE medicao_id=? AND protocolo_id IS NULL AND codigo IS NOT "
+                                "NULL", (medicao_id,)).fetchone()
+    return vale if vale[0] or com_processo else repetido
 
 
 def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
