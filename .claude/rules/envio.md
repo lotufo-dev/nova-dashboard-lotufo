@@ -15,6 +15,7 @@ paths:
   - "backend/app/respostas_orgao.py"
   - "backend/app/resposta_pedido.py"
   - "frontend/src/destinatarios.ts"
+  - "frontend/src/emailAoOrgao.ts"
   - "frontend/src/EmailEnvio.tsx"
   - "frontend/src/ComporEmail.tsx"
   - "frontend/src/EnviarNota.tsx"
@@ -48,6 +49,8 @@ paths:
   (`envio_reserva.leitura`), com "Concluir
   registro" ou "Liberar o envio"; depois do erro que pode tê-lo deixado (`podeTerFicadoRetido`), a tela se lê de novo.
   O que a pessoa escreveu fica: a releitura que falha avisa em cima do que já está na tela, sem trocá-lo pela falha.
+  Sem a resposta do envio, quem diz se o e-mail saiu é o servidor: a tela pergunta até saber (`mandarEmail`, `emailSaiu`), e
+  para quando a pessoa resolve o envio por outro caminho (`useDuvidaDoEmail`), para não dizer o fim de novo nem mandar repetir.
   Falha depois do envio diz que o e-mail saiu; falha no envio fica como "envio incerto" e não se repete sozinha.
   Reenviar exige intenção explícita.
 - **Espelho com o aprovado de antes.** O aprovado que mudou depois do espelho segura o envio ao faturamento (409
