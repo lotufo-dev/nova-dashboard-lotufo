@@ -468,6 +468,17 @@ describe("Administração > Usuários", () => {
     expect(within(janela).getByRole("button", { name: "Desativar" })).toBeTruthy();
   });
 
+  it("desativar quem envia e-mail automático diz quais param", async () => {
+    servir({ "/api/admin/usuarios": USUARIOS, "/api/admin/contas-microsoft": [],
+      "/api/admin/usuarios/2/respostas-esperadas": { medicoes: 0, emails: ["Cobrança de certidões", "Alertas de segurança"] } });
+    abrir("usuarios");
+    fireEvent.click(within(await screen.findByRole("row", { name: /Engenharia/ })).getByRole("button", { name: "Ações de Engenharia" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Desativar" }));
+    const janela = screen.getByRole("dialog", { name: "Desativar Engenharia?" });
+    expect((await within(janela).findByText(/deixam de sair/)).textContent).toBe(
+      "Estes e-mails automáticos saem da conta de Engenharia e deixam de sair: Cobrança de certidões, Alertas de segurança. Para continuarem, troque antes quem envia no cadastro.");
+  });
+
   it("Novo usuário cria a conta com o perfil escolhido", async () => {
     servir({ "/api/admin/usuarios": (_u: string, init?: RequestInit) => (init?.method === "POST" ? { id: 3 } : USUARIOS),
              "/api/admin/contas-microsoft": [] });

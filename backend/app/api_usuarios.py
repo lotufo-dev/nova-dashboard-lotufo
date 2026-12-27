@@ -4,7 +4,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app import auditoria, auth, db, respostas_orgao, seguranca, tempo
+from app import auditoria, auth, db, monitoramento, respostas_orgao, seguranca, tempo
 from app.api_auth import conexao
 from app.api_medicoes import ID
 from app.permissoes import exigir
@@ -65,11 +65,13 @@ def acessos(alvo_id: ID, usuario: dict = Depends(exigir("administrar", com_csrf=
 def respostas_esperadas(alvo_id: ID, usuario: dict = Depends(exigir("administrar", com_csrf=False)),
                         conn: sqlite3.Connection = Depends(conexao)):
     """Quantas medicoes abertas deixam de receber a resposta por e-mail se a pessoa for desativada: a conversa se le com
-    a conta de quem enviou. A janela "Desativar" mostra o numero antes da confirmacao."""
+    a conta de quem enviou. E os e-mails automaticos que saem da conta dela e param (`emails`). A janela "Desativar"
+    mostra os dois antes da confirmacao."""
     if conn.execute("SELECT 1 FROM usuarios WHERE id=?", (alvo_id,)).fetchone() is None:
         raise HTTPException(404, "Usuário não encontrado")
     paradas = respostas_orgao.sem_leitura(conn, desativando=alvo_id)
-    return {"medicoes": sum(any(alvo_id in p["dependem"] for p in conversas) for conversas in paradas.values())}
+    return {"medicoes": sum(any(alvo_id in p["dependem"] for p in conversas) for conversas in paradas.values()),
+            "emails": monitoramento.emails_que_param(conn, alvo_id)}
 
 
 @router.post("", status_code=201)

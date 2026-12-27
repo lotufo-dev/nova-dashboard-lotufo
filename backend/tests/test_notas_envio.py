@@ -1519,6 +1519,24 @@ def test_cobranca_sem_conta_conectada_so_registra_no_log(svc, monkeypatch):
     assert c.execute("SELECT COUNT(*) FROM cobranca_certidoes_envios").fetchone()[0] == 0
 
 
+def test_cobranca_sem_quem_envie_fica_registrada_como_nao_enviada(svc):
+    """A pessoa que enviava foi desativada: ninguem ve o job parar, e a falha fica aberta para o sino e Envios. Com ela de
+    volta, a lista do dia sai e a falha fecha."""
+    from app import falhas_envio, registro_envios
+    c, ids = svc
+    _validade(c, "federal", "2026-09-10")
+    c.execute("UPDATE usuarios SET ativo=0 WHERE id=?", (cobranca_certidoes.remetente(c)["id"],)); c.commit()
+    assert cobranca_certidoes.rodada(c, _hora(8, 5)) == cobranca_certidoes.rodada(c, _hora(8, 15)) == []
+    falha, = falhas_envio.abertas(c, falhas_envio.COBRANCA)
+    assert (falha["usuario_id"], falha["tentativas"], falha["assunto"]) == (None, 2, "Certidões a renovar (1)")
+    linha, = [e for e in registro_envios.listar(c)["envios"] if e.get("falha")]
+    assert linha["falha"]["texto"] == ("Ninguém com conta ativa envia este e-mail: reative a conta de quem enviava ou troque "
+                                       "quem envia no cadastro.")
+    c.execute("UPDATE usuarios SET ativo=1"); c.commit()
+    assert cobranca_certidoes.rodada(c, _hora(8, 25)) == ["Certidões a renovar (1)"]
+    assert falhas_envio.abertas(c, falhas_envio.COBRANCA) == []
+
+
 def test_cobranca_sem_destinatario_no_cadastro_nao_envia(svc):
     """Issue #110: destinatario e login de quem envia vem do geral.yaml; sem eles, nada sai e nada e' registrado."""
     c, ids = svc

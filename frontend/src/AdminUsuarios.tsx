@@ -133,8 +133,9 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
   const [senha, setSenha] = useState("");
   const [desbloquear, setDesbloquear] = useState(true);
   // a resposta do orgao se le com a conta de quem enviou: a janela diz quantas medicoes ficam sem leitura
-  const esperadas = useLeitura<{ medicoes: number }>(j.tipo === "desativar" ? `/api/admin/usuarios/${u.id}/respostas-esperadas` : null);
+  const esperadas = useLeitura<{ medicoes: number; emails?: string[] }>(j.tipo === "desativar" ? `/api/admin/usuarios/${u.id}/respostas-esperadas` : null);
   const semLeitura = esperadas.dados?.medicoes ?? 0;
+  const param = esperadas.dados?.emails ?? [];
   const [perfil, setPerfil] = useState(u.perfil);
   const [gravando, setGravando] = useState(false);
   const [erro, setErro] = useState("");
@@ -194,7 +195,10 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
             onClick={() => void gravar(() => put({ ativo: false }), `${u.nome} desativado.`, "A linha foi para o fim da lista.")} />} />}>
           <p className="k-texto">{`${u.nome} perde o acesso imediatamente; o histórico é mantido. É possível reativar depois pelo menu de ações.`}</p>
           {semLeitura > 0 && <Aviso tom="alerta" papel="status">{`${semLeitura === 1 ? "1 medição aberta espera" : `${semLeitura} medições abertas esperam`} resposta a e-mail enviado por ${u.nome}. Com a conta desativada, essas respostas deixam de entrar no sistema: será preciso acompanhá-las no Outlook.`}</Aviso>}
-          {esperadas.erro && <Aviso tom="alerta" linha papel="status">Não foi possível conferir se há medições esperando resposta a e-mail desta pessoa.</Aviso>}
+          {param.length > 0 && <Aviso tom="alerta" papel="status">{param.length === 1
+            ? `Este e-mail automático sai da conta de ${u.nome} e deixa de sair: ${param[0]}. Para continuar, troque antes quem envia no cadastro.`
+            : `Estes e-mails automáticos saem da conta de ${u.nome} e deixam de sair: ${param.join(", ")}. Para continuarem, troque antes quem envia no cadastro.`}</Aviso>}
+          {esperadas.erro && <Aviso tom="alerta" linha papel="status">Não foi possível conferir se há medições esperando resposta a e-mail desta pessoa nem se ela envia e-mail automático.</Aviso>}
           {falha}
         </Janela>
       );

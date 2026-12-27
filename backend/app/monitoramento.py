@@ -309,6 +309,20 @@ def _config(conn, chave: str) -> dict | None:
     return valor if isinstance(valor, dict) else None
 
 
+def emails_que_param(conn, usuario_id: int) -> list[str]:
+    """Os e-mails automaticos que deixam de sair se a pessoa for desativada: os que saem da conta dela e nao tem outra
+    pessoa ativa em `enviada_por`. A janela "Desativar" diz quais antes da confirmacao."""
+    out = []
+    for chave, nome in EMAILS_AUTOMATICOS:
+        config = _config(conn, chave) or {}
+        logins = [str(x).lower() for x in config.get("enviada_por") or []]
+        ativos = {r["id"] for r in conn.execute("SELECT id FROM usuarios WHERE ativo=1 AND lower(email) IN "
+                                                f"({','.join('?' * len(logins))})", logins)}
+        if config.get("para") and ativos == {usuario_id}:
+            out.append(nome)
+    return out
+
+
 _SELO_DO_EMAIL = {"conectada": ("Conectada", "bom"), "nao_conectada": ("Não conectada", "ruim"),
                   "recusada": ("Precisa reconectar", "ruim"), "nao_enviada": ("Não enviada", "ruim"),
                   "sem_remetente": ("Sem remetente no cadastro", "ruim"), "sem_usuario": ("Sem usuário ativo", "ruim"),

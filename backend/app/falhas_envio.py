@@ -27,6 +27,8 @@ log = logging.getLogger("app.falhas_envio")
 # O envio automatico que cobra a lista do dia: a rodada que sai substitui as que nao sairam antes.
 SUBSTITUI_AS_ANTERIORES = {"cobranca_certidoes"}
 COBRANCA = "cobranca_certidoes"
+# o detalhe da falha do envio automatico cujo remetente do cadastro nao tem conta ativa (desativado, ou login trocado)
+SEM_QUEM_ENVIE = "Ninguém com conta ativa envia este e-mail"
 ETAPAS_DA_NOTA = ("nota", "unico")       # as de `protocolo.ETAPAS_DA_NOTA`, que importa o correio
 DETALHE_MAX = 300
 

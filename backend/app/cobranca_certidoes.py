@@ -119,6 +119,7 @@ def _enviar(conn, motivo: str, assunto: str, corpo: str, itens: list[dict]) -> b
     usuario = remetente(conn)
     if usuario is None:
         log.warning("cobranca de certidoes sem usuario ativo com o login do cadastro: %s", assunto)
+        falhas_envio.registrar(conn, None, falhas_envio.COBRANCA, motivo, assunto, "erro", falhas_envio.SEM_QUEM_ENVIE)
         return False
     if not _reservar(conn, motivo, itens):
         return False
