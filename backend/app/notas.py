@@ -411,8 +411,12 @@ def _de_numero_antigo(conn, medicao_id: int) -> set[int]:
         SELECT d.id FROM medicao_documentos d JOIN entidades e ON e.coligada_rm=?
         WHERE d.medicao_id=? AND d.tipo_doc='nfs' AND d.fonte='operacao' AND d.consorciada IS NULL
           AND NULLIF(TRIM(d.numero_nf), '') IS NOT NULL AND COALESCE(json_extract(d.leitura, '$.prestador_cnpj'), e.cnpj)=e.cnpj
-          AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.situacao='ativa' AND (n.documento_id=d.id OR (
-              n.coligada=e.coligada_rm AND LTRIM(TRIM(n.numero),'0')=LTRIM(TRIM(d.numero_nf),'0'))))""",
+          -- pelo numero primeiro, que tem indice: a lista de envios pergunta isto de cada medicao
+          AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.coligada=e.coligada_rm
+                          AND n.numero_int=CAST(TRIM(d.numero_nf) AS INTEGER) AND n.situacao='ativa')
+          AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.documento_id=d.id AND n.situacao='ativa')
+          AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.coligada=e.coligada_rm AND n.numero_int IS NULL
+                          AND n.situacao='ativa' AND LTRIM(TRIM(n.numero),'0')=LTRIM(TRIM(d.numero_nf),'0'))""",
                                           (_coligada_lotufo(conn), medicao_id))}
     return antigos if antigos and not frc.de_consorcio(conn, medicao_id) and _toda_nota_com_pdf(conn, medicao_id) else set()
 
@@ -425,7 +429,6 @@ def documentos_sem_nota(conn, medicao_id: int) -> list[dict]:
     ou PDF aqui: o numero pode ser o de outra nota, e e' por aqui que se acerta; com tudo no lugar, e' segunda via. O da nota
     que tem o seu PDF em outra medicao (partilhada, ou movida para ca') e' o dela aqui. O da nota desligada daqui, ou
     cancelada, tambem nao espera nada."""
-    inativos = documentos_inativos(conn, medicao_id)
     out = [dict(r) for r in conn.execute("""
         SELECT d.id AS documento_id, d.nome, NULLIF(TRIM(d.numero_nf), '') AS numero FROM medicao_documentos d
         WHERE d.medicao_id=? AND d.tipo_doc='nfs' AND d.fonte='operacao'
@@ -435,7 +438,10 @@ def documentos_sem_nota(conn, medicao_id: int) -> list[dict]:
                           JOIN medicao_documentos la ON la.id=n.documento_id AND la.medicao_id<>d.medicao_id
                           WHERE a.medicao_id=d.medicao_id AND a.desfeita_em IS NULL AND n.situacao='ativa'
                             AND LTRIM(TRIM(d.numero_nf),'0')=LTRIM(TRIM(n.numero),'0'))
-        ORDER BY d.id""", (medicao_id,)) if r["documento_id"] not in inativos]
+        ORDER BY d.id""", (medicao_id,))]
+    if out:
+        inativos = documentos_inativos(conn, medicao_id)
+        out = [d for d in out if d["documento_id"] not in inativos]
     if any(d["numero"] for d in out) and _toda_nota_com_pdf(conn, medicao_id):
         out = [d for d in out if not d["numero"]]
     return out
