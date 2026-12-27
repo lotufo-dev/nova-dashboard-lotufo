@@ -243,6 +243,23 @@ def test_checklist_com_nota_faltando_bloqueia(conn, usuario, consorcio14, _texto
         frc.gerar(conn, usuario, mid, ULTIMA + 1)
 
 
+def test_o_botao_de_gerar_tambem_espera_o_validar(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A nota com o INSS menor que o do espelho espera o "Validar" (#996). A geracao automatica ja' esperava; o botao gerava a
+    fatura com o valor que a tela dizia estar errado."""
+    _, mid = consorcio14
+    lista = [(*n[:4], n[4] - 500_000, *n[5:]) if n[0] == "lotufo" and n[2] == "Cuiabá" else n for n in NOTAS_FRC]
+    errada = next(n for n in lista if n not in NOTAS_FRC)
+    _anexar(conn, usuario, mid, _texto, lista)
+    s = frc.situacao(conn, mid)
+    assert (s["completa"], s["frc"]) == (True, None)
+    assert s["bloqueio"] == f"A nota {errada[1]} espera o Validar: a FRC é gerada depois dele"
+    with pytest.raises(ValueError, match="espera o Validar"):
+        frc.gerar(conn, usuario, mid, ULTIMA + 1)
+    assert conn.execute("SELECT COUNT(*) FROM frcs WHERE medicao_id=?", (mid,)).fetchone()[0] == 0
+    assert notas.validar(conn, usuario, mid, True)["frc_gerada"] == ULTIMA + 1
+    assert frc.situacao(conn, mid)["bloqueio"] is None
+
+
 def test_nota_sem_leitura_confiavel_bloqueia_e_rascunho_nao_conta(conn, usuario, consorcio14, _texto):  # noqa: F811
     _, mid = consorcio14
     _anexar(conn, usuario, mid, _texto, NOTAS_FRC[:3])

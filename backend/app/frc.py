@@ -255,6 +255,17 @@ def _bloqueio(ck: dict) -> str | None:
     return "Nota sem leitura confiável — " + "; ".join(ruins) if ruins else None
 
 
+def _espera_validar(conn, medicao_id: int) -> str | None:
+    """A nota que espera o "Validar" (#996) pode estar errada e ser reemitida: a FRC so' se gera depois dele, sozinha ou
+    pelo botao."""
+    from app import notas       # import local: notas importa este modulo
+    esperam = [str(x["numero"]) for x in notas.a_validar(conn, medicao_id)]
+    if not esperam:
+        return None
+    return ((f"A nota {esperam[0]} espera" if len(esperam) == 1 else f"As notas {', '.join(esperam)} esperam")
+            + " o Validar: a FRC é gerada depois dele")
+
+
 def _linhas(ck: dict, cad: dict) -> list[dict]:
     """Linhas de INFORMACOES COMPLEMENTARES: por consorciada (ordem do cadastro), depois pelo numero da nota."""
     ordem = {c["chave"]: i for i, c in enumerate(cad["dados"]["consorciadas"])}
@@ -305,7 +316,7 @@ def situacao(conn, medicao_id: int) -> dict:
     reimpressas = [i["numero"] for i in ck["itens"]
                    if i["situacao"] == "anexada" and (i["emissor"], _encurtado(i["numero"])) in outras]
     itens = [{k: v for k, v in i.items() if not k.startswith("_")} for i in ck["itens"]]
-    bloqueio = _bloqueio(ck)
+    bloqueio = _bloqueio(ck) or _espera_validar(conn, medicao_id)
     # Rodada 3 da PR #179 (decisao de produto de 15/10/2026): sem espelho vigente com as notas esperadas e sem FRC gerada,
     # a dashboard nao gera a FRC e a feita a' mao nao vale: o anexo e o envio ficam bloqueados (SEM_ESPELHO).
     doc, recusa = (None, SEM_ESPELHO) if vig is None and not itens else \
@@ -592,7 +603,7 @@ def preparar(conn, medicao_id: int, numero: int) -> dict:
     if not isinstance(numero, int) or numero < 1:
         raise ValueError("Número da FRC tem que ser um inteiro positivo")
     ck = checklist(conn, m)
-    bloqueio = _bloqueio(ck)
+    bloqueio = _bloqueio(ck) or _espera_validar(conn, medicao_id)
     if bloqueio:
         raise ValueError(bloqueio)
     usada = conn.execute("SELECT medicao_id FROM frcs WHERE consorcio=? AND numero=? AND substituida_em IS NULL "

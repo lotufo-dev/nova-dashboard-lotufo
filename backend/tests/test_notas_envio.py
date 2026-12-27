@@ -3056,6 +3056,9 @@ def test_pdf_assinado_da_versao_anterior_com_o_mesmo_numero_e_recusado(conn, usu
     trocada = ("lotufo", 2290, *test_frc.NOTAS_FRC[2][2:])       # a nota de Cuiaba reemitida com outro numero
     test_frc._anexar(conn, usuario, mid, _texto, [trocada])
     assert frc.situacao(conn, mid)["frc"]["desatualizada"] is True
+    with pytest.raises(ValueError, match="A nota 2290 espera o Validar"):      # a mais, ate' a substituida sair no RM
+        frc.gerar(conn, usuario, mid, n)
+    test_frc._cancelar_no_rm(conn, test_frc.NOTAS_FRC[2][1])
     frc.gerar(conn, usuario, mid, n)
     assert frc.situacao(conn, mid)["frc"]["numero"] == n and "2290" in test_frc._texto_da_frc(conn, mid)
     with pytest.raises(ValueError, match=f"Este PDF não é a FRC nº {n} vigente"):
