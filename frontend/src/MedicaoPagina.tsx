@@ -168,6 +168,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [pendencias, setPendencias] = useState<AvisoDoServidor[]>([]);
   // #925: os processos do SIGA, para o Resumo levar ao historico do processo desta medicao (quem nao ve o SIGA fica sem)
   const [processosSiga, setProcessosSiga] = useState<ProcessoSiga[] | null>(null);
+  // a leitura do SIGA falhou (fora o 403 de quem nao o ve): a Analise diz a falha e le de novo
+  const [sigaFalhou, setSigaFalhou] = useState(false);
   const [linhasFila, setLinhasFila] = useState<LinhaFila[] | null>(null);
   const [limites, setLimites] = useState(LIMITES_PADRAO);
   const leituraAvisos = useRef(0);
@@ -218,9 +220,14 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // Tudo o que a pagina le alem dos passos que se leem sozinhos (espelho, notas, protocolos).
   const carregar = useCallback(async () => {
     const g = geracao.current;
+    const lerAndamento = () => api<LinhaAndamento[]>(`/api/medicoes/andamento?contrato_id=${contratoId}`);
     const [lista, abertas, esp, duas] = await Promise.all([
       api<Medicao[]>(`/api/contratos/${contratoId}/medicoes`),
-      api<LinhaAndamento[]>(`/api/medicoes/andamento?contrato_id=${contratoId}`).catch(() => []),
+      lerAndamento().catch(() => {
+        // com quem esta' e ha' quantos dias: uma segunda tentativa, como a do cabecalho (#1079), sem segurar a pagina
+        setTimeout(() => { if (g === geracao.current) lerAndamento().then(l => { if (g === geracao.current) setAndamento(l); }).catch(() => {}); }, 1500);
+        return null;
+      }),
       api<{ espelhos: EspelhoResumo[]; regra?: { situacao: string } | null }>(`/api/contratos/${contratoId}/espelho`)
         .catch(() => ({ espelhos: [], regra: null })),
       // sem o par a pagina fica como antes (um bloco so'): a falha aqui nao derruba a medicao
@@ -233,7 +240,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     void api<{ avisos?: AvisoDoServidor[] }>("/api/inicio").then(d => {
       if (minha === leituraAvisos.current) setPendencias((d?.avisos ?? []).filter(a => !a.data && SEM_DATA_DA_MEDICAO.includes(a.tipo)));
     }).catch(() => {});
-    setMedicoes(lista); setLeituraLista(n => n + 1); setAndamento(abertas); setEspelhos(esp.espelhos ?? []); setRegraAtiva(esp.regra?.situacao === "ativa");
+    setMedicoes(lista); setLeituraLista(n => n + 1); if (abertas) setAndamento(abertas);
+    setEspelhos(esp.espelhos ?? []); setRegraAtiva(esp.regra?.situacao === "ativa");
     setPar(duas && Array.isArray(duas.metades) ? duas : null);
     return lista;
   }, [contratoId, medicaoId]);
@@ -311,7 +319,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const passosNaoFeitos = (lerPlanilha ? planilha?.passos_nao_feitos : naoFeitosDe?.chave === chaveRevisao ? naoFeitosDe.passos : null) ?? [];
   useEffect(() => {
     let vivo = true;
-    api<PainelSiga>("/api/siga").then(p => { if (vivo) setProcessosSiga(p?.processos ?? []); }).catch(() => {});
+    api<PainelSiga>("/api/siga").then(p => { if (vivo) { setProcessosSiga(p?.processos ?? []); setSigaFalhou(false); } })
+      .catch(e => { if (vivo) setSigaFalhou(!(e instanceof ApiErro && e.status === 403)); });
     return () => { vivo = false; };
   }, [medicaoId, leituraLista]);
   const revisao = revisaoDe?.chave === chaveRevisao ? revisaoDe.valor : "conferindo";
@@ -629,7 +638,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarBoletim} aoFocar={consumirAncora} aoMudar={recarregar} aoRecusar={aoRecusar} /></>;
       }
       return <>{falhaConferencia}<PassoAnalise m={m} par={grupo} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} naoFeito={passosNaoFeitos.includes(2)} atual={nomeAtual}
-        aoIrAtual={irAtual} focarBoletim={focarBoletim} aoFocar={consumirAncora} comSiga={processosSiga !== null} aoMudar={recarregar} aoRecusar={aoRecusar}
+        aoIrAtual={irAtual} focarBoletim={focarBoletim} aoFocar={consumirAncora} comSiga={processosSiga !== null || sigaFalhou} aoMudar={recarregar} aoRecusar={aoRecusar}
         aoRevisar={() => { setRevisaoDe(null); setPlanilhaDe(null); recarregar(); }} /></>;
     }
     if (n === 3) {

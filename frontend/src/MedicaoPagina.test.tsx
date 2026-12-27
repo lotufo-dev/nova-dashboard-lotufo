@@ -1182,6 +1182,21 @@ describe("Página da medição: os passos se atualizam entre si", () => {
     expect(evento.closest(".k-linha-tempo__texto")!.querySelector(".k-linha-tempo__detalhe")!.textContent).toBe("“Lançamento retroativo”");
   });
 
+  it("com quem está e há quantos dias: a leitura que falhou é tentada de novo, sem segurar a página", async () => {
+    let tentativas = 0;
+    responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("planilha_enviada") });
+    trocar("/api/medicoes/andamento?contrato_id=1", () => {
+      tentativas += 1;
+      if (tentativas === 1) throw new Error("falhou");
+      return [{ id: 5, proximo_passo: "x", desde: "2026-11-05", com_quem: "orgao", parada: { dias_uteis: 12, desde: "2026-11-05" } }];
+    });
+    pagina();
+    await screen.findByRole("region", { name: "Situação da medição" });
+    expect(selo()?.textContent ?? "").not.toContain("12 dias");
+    await waitFor(() => expect(selo()!.textContent).toContain("12 dias úteis"), { timeout: 4000 });
+    expect(tentativas).toBe(2);
+  });
+
   // #1079 (A-8): sem o cabecalho da obra, o caminho nao diz "Obra"; a leitura que falha e' tentada de novo
   it("o caminho espera o nome da obra e tenta a leitura do cabeçalho de novo antes de desistir", async () => {
     let tentativas = 0;
@@ -2135,6 +2150,17 @@ describe("Página da medição: Análise do órgão, Espelhos e Notas", () => {
     const resumo = screen.getByRole("region", { name: "Resumo" });
     await waitFor(() => expect(within(resumo).getByRole("link", { name: PROC.numero }).getAttribute("href")).toBe(`/siga?processo=${PROC.id}`));
     expect(within(resumo).getByText("Processo no SIGA")).toBeTruthy();
+  });
+
+  it("o SIGA que não respondeu diz a falha na Análise (antes o bloco sumia), e Tentar novamente traz o processo", async () => {
+    responder({ ...BASE, "/api/medicoes/5": detalhePlanilha("planilha_enviada", { planilha_siga: { data: "2026-11-05", numero: "PRO-2026/0001" } }) });
+    trocar("/api/siga", () => { throw new Error("fora do ar"); });
+    pagina();
+    const corpo = await painel("Análise do órgão");
+    expect(await within(corpo).findByText("Não foi possível ler o SIGA agora.")).toBeTruthy();
+    trocar("/api/siga", () => SIGA);
+    fireEvent.click(within(corpo).getByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect(within(corpo).getByRole("link", { name: /Abrir no SIGA/ }).getAttribute("href")).toBe(PROC.link));
   });
 
   it("revisão enviada: “Enviada em” e a data da Planilha e carta são as do envio mais recente (gate Sol, PR #553)", async () => {
