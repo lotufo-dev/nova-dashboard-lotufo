@@ -176,6 +176,23 @@ describe("Página da medição: as respostas por e-mail do órgão", () => {
     expect(await within(await painel("Análise do órgão")).findByText("Falta a certidão.")).toBeTruthy();
   });
 
+  it("Registrar boletim com a revisão por enviar diz logo o que impede e leva à Planilha e carta, sem abrir o formulário", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/contratos/1/espelho": ATIVA,
+      "/api/medicoes/5": detalhePlanilha("planilha_enviada", { planilhas: [V1, { ...V1, id: 32, versao: 2 }],
+        envio_planilha: { disponivel: true, motivo: null, reserva: null, pecas: [], pecas_do_orgao: [], envios: [{ planilha_id: 31, versao: 1, enviado_em: "2026-11-05", origem: "externo", numero_oficio: null, usuario: null }] } }) });
+    pagina();
+    await painel("Planilha e carta");
+    await waitFor(() => expect(aba("Análise do órgão").getAttribute("aria-disabled")).toBe("true"));
+    await abrirMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Registrar boletim/ }));
+    const janela = within(await screen.findByRole("dialog", { name: "Registrar boletim" }));
+    expect(janela.getByText("A versão 2 da planilha foi registrada e não foi ao órgão. Envie-a ou, se foi engano, volte à versão enviada.")).toBeTruthy();
+    expect(janela.queryByLabelText(/PDF do boletim/)).toBeNull();
+    fireEvent.click(janela.getByRole("button", { name: "Ir à Planilha e carta" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await painel("Planilha e carta")).toBeTruthy();
+  });
+
   it("no par, mostra a resposta das duas metades, e o pedido no reajuste deixa a página com a Lotufo", async () => {
     const passos = [1, 2, 3, 4, 5, 6], doReajuste = resposta(2, "Falta a memória do índice.", { medicao_id: 6, classificacao: "pediu_documento", pedido_aberto: true });
     const dosDois = resposta(1, "Recebido.");

@@ -155,7 +155,7 @@ function Prevista({ m, contratoId, titulo, obra, podeEditar, admin, aoMudar }: P
 
 // ------------------------------------------------------------------------------------------------------- registrada
 
-type Painel = null | "revisao" | "sistema" | "liberar" | "complemento" | "reajuste";
+type Painel = null | "revisao" | "voltar" | "sistema" | "liberar" | "complemento" | "reajuste";
 
 function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer, aoRecusar, desfeitos = 0 }: PropsPassoPlanilha) {
   const mostrar = useMensagem(), retirar = useRetirarMensagem();
@@ -270,7 +270,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   const podeEnviar = editavel && s.disponivel;
   const formAberto = editavel && vez;       // o do envio externo, ou o da revisao no lugar dele
   // o nº e' o da carta desta versao: a da revisao por enviar nao leva o da que ja' foi
-  const ultimoOficio = envios.filter(e => e.numero_oficio && e.versao === vigente.versao).at(-1)?.numero_oficio ?? null;
+  const ultimoOficio = envios.filter(e => e.numero_oficio && e.versao === (vigente.volta_a ?? vigente.versao)).at(-1)?.numero_oficio ?? null;
 
   const conteudo = <ConteudoDoEnvio d={d} vigente={vigente} oficio={ultimoOficio} />;
   // sem a leitura das cartas (e sem uma de antes para mostrar), nao se sabe o nº nem se estao assinadas
@@ -391,7 +391,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
             ["Registrada em", registradaEm]]} />
           {editavel && (
             <FormEnvioExterno d={d} vigente={vigente} podeEnviar={podeEnviar} pacote={!!s.pacote} pendencias={s.pendencias_pacote ?? []}
-              podeRevisar={!pendente && !s.reserva} motivo={!s.disponivel ? s.motivo : null}
+              podeRevisar={!s.reserva} pendente={pendente} aoVoltar={() => setPainel("voltar")} motivo={!s.disponivel ? s.motivo : null}
               // com o envio retido, a revisao espera: primeiro se sabe se a versao de agora saiu
               aoRevisar={() => setPainel("revisao")}
               aoSistema={() => { if (semCartas) relerCartas(); setPainel("sistema"); }}
@@ -411,6 +411,10 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       <DocumentosDoOrgao d={d} editavel={editavel} aoMudar={depois} />
       {tabelaVersoes}
 
+      {painel === "voltar" && pendente && (
+        <JanelaVoltarAEnviada d={d} vigente={vigente} titulo={titulo} obra={obra} aoFechar={() => setPainel(null)} aoRecusar={recusado}
+          aoVoltou={aberta => { if (aberta) setPainel(null); setRecusa(""); void depois(); }} />
+      )}
       {painel === "sistema" && (
         <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} aoFechar={() => setPainel(null)}
           cartas={usaCartas(cartas) && cartas.cadastrado ? cartas : null} semCartas={semCartas ? falhaDasCartas : null}
@@ -439,8 +443,10 @@ type RegistroDeFora = { envio_auditoria_id?: number; desfaz?: boolean; versao_po
 
 /** "Registrar envio externo": data (hoje; sem data futura), meio, oficio, processo ou link do SIGA e o .eml. No pe',
  *  "Registrar revisão" (link, sem revisao pendente), o registro (cheio) e "Enviar ao órgão" (contorno, a janela). */
-function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevisar, motivo, aoRevisar, aoSistema, aoReserva, aoRegistrar, aoRecusar }: {
+function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevisar, pendente, motivo, aoRevisar, aoVoltar, aoSistema, aoReserva, aoRegistrar, aoRecusar }: {
   d: DetalhePlanilha; vigente: Versao; podeEnviar: boolean; podeRevisar: boolean; motivo: string | null;
+  /** a vigente e' uma revisao por enviar: ela se corrige (outra versao no lugar) ou se descarta */
+  pendente: boolean; aoVoltar: () => void;
   /** #954: o orgao recebe pelo portal: "Baixar pacote" no lugar de "Enviar ao órgão", e o meio comeca em "Portal" */
   pacote: boolean; pendencias: { mensagem: string }[];
   aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void;
@@ -514,7 +520,10 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
       aoEnviar={registrar}
       pe={(
         <>
-          <LadoRodape>{podeRevisar && <BotaoLink onClick={aoRevisar}>Registrar revisão</BotaoLink>}</LadoRodape>
+          <LadoRodape>{podeRevisar && <span className="k-botao-lista">
+            <BotaoLink onClick={aoRevisar}>{pendente ? "Corrigir a revisão" : "Registrar revisão"}</BotaoLink>
+            {pendente && <BotaoLink onClick={aoVoltar}>Voltar à versão enviada</BotaoLink>}
+          </span>}</LadoRodape>
           <Botao tom="cheio" igual icone="lapis" type="submit" ocupado={ocupado} gerundio={envio.texto}>{`Registrar envio externo${rev}`}</Botao>
           {podeEnviar && <Botao igual icone="correio" disabled={ocupado} onClick={aoSistema}>{d.envio_planilha.falha_entrega ? "Corrigir e reenviar" : "Enviar ao órgão"}</Botao>}
           {pacote && <Botao igual icone="baixar" disabled={ocupado} ocupado={zip.baixando} gerundio={zip.texto} onClick={baixarPacote}>Baixar pacote</Botao>}
@@ -553,6 +562,44 @@ function FormEnvioExterno({ d, vigente, podeEnviar, pacote, pendencias, podeRevi
       <BarraDoEnvio envio={envio} />
       {envio.erro && <Recusa>{envio.erro}</Recusa>}
     </CaixaForm>
+  );
+}
+
+/** "Voltar à versão enviada": a revisao registrada por engano sai da vez, com motivo. Nada se apaga: entra uma versao igual a'
+ *  que o orgao tem, que nao vai a ele de novo, e a medicao segue para o boletim. */
+function JanelaVoltarAEnviada({ d, vigente, titulo, obra, aoFechar, aoVoltou, aoRecusar }: {
+  d: DetalhePlanilha; vigente: Versao; titulo: string; obra: string; aoFechar: () => void; aoVoltou: (aberta: boolean) => void; aoRecusar: (e: unknown) => void;
+}) {
+  const id = useId();
+  const conferir = usePedidoConferido(), { agir, erro, ocupado } = useAgirLocal(undefined, aoRecusar);
+  const [motivo, setMotivo] = useState("");
+  const [tentou, setTentou] = useState(false);
+  const falta = tamanho(motivo) < MIN_MOTIVO ? `Escreva o motivo, com ${MIN_MOTIVO} caracteres ou mais.` : undefined;
+  const qual = rotuloVersao(vigente.versao).toLowerCase();
+  async function voltar() {
+    setTentou(true);
+    if (falta) { document.getElementById(`${id}-motivo`)?.focus(); return; }
+    const leva = JSON.stringify({ versao: vigente.versao, motivo: motivo.trim() });
+    const entrou = async () => (await api<DetalhePlanilha>(`/api/medicoes/${d.id}`)).planilhas.find(v => v.versao > vigente.versao && !!v.volta_a) ?? null;
+    await agir(fim => conferir<unknown>(() => api(`/api/medicoes/${d.id}/planilhas/voltar`, { method: "POST", body: leva }), entrou, { leva, formulario: true,
+      recado: () => ({ naoDeu: "A revisão não foi descartada", se: "se a revisão foi descartada", onde: `${obra}, ${titulo}` }), ...fim }),
+    `Revisão descartada: a ${qual} não vai ao órgão.`, { depois: aoVoltou });
+  }
+  return (
+    <Janela titulo="Voltar à versão enviada" largura="media" formulario presa={ocupado} aoFechar={aoFechar} texto={`${obra} · ${titulo}`}
+      pe={<>
+        <Botao disabled={ocupado} onClick={aoFechar}>Cancelar</Botao>
+        <Botao tom="cheio" type="submit" form={`${id}-form`} ocupado={ocupado}>Descartar a revisão</Botao>
+      </>}>
+      <form id={`${id}-form`} className="k-pilha k-pilha--4" noValidate aria-label="Voltar à versão enviada" onSubmit={ev => { ev.preventDefault(); void voltar(); }}>
+        <p className="k-texto">A {qual} não foi ao órgão e deixa de valer. Ela continua na tabela Versões, com o motivo.</p>
+        <Campo rotulo="Motivo" id={`${id}-motivo`} obrigatorio tipo="area" erro={tentou ? falta : undefined} ajuda={`${MIN_MOTIVO} caracteres ou mais`}>
+          <textarea id={`${id}-motivo`} name="motivo" className="k-campo__entrada" rows={3} maxLength={900} autoFocus value={motivo}
+            {...invalido(tentou ? falta : undefined, `${id}-motivo`)} onChange={ev => setMotivo(ev.target.value)} />
+        </Campo>
+        {erro && <Recusa>{erro}</Recusa>}
+      </form>
+    </Janela>
   );
 }
 

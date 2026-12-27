@@ -2231,6 +2231,43 @@ def test_revisao_tambem_e_enviada_por_fora_e_o_pedido_fica_o_da_primeira(client_
     assert _enviar_por_fora(client_admin, mid, enviado_em="2026-08-11").status_code == 422
 
 
+def test_revisao_registrada_por_engano_sai_da_vez_e_o_boletim_do_orgao_entra(client_admin):
+    """A revisao que nao foi ao orgao se descarta com motivo: entra uma versao igual a' que ele tem, ja' contada como enviada,
+    e nada se apaga. Dois cliques ao mesmo tempo descartam uma vez."""
+    import threading
+    cid = _contrato(client_admin)
+    mid = _nova_planilha(client_admin, cid).json()["medicao_id"]
+    voltar = lambda versao, motivo="a planilha era de outra obra": client_admin.post(f"/api/medicoes/{mid}/planilhas/voltar",
+                                                                                      json={"versao": versao, "motivo": motivo})
+    assert voltar(1).status_code == 422                                    # nada foi ao orgao: revisa-se
+    assert _enviar_por_fora(client_admin, mid).status_code == 201
+    assert "Não há revisão por enviar" in voltar(1).json()["detail"]
+    r = client_admin.post(f"/api/medicoes/{mid}/planilhas", files=_arquivos_planilha("engano"), data={
+        "motivo": "revisao errada", "periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": "99.000,01"})
+    assert r.json()["versao"] == 2
+    assert _registrar_boletim(client_admin, mid).status_code == 422
+    assert "motivo" in voltar(2, "curto").json()["detail"]
+    assert voltar(3).status_code == 409                                    # a tela mostrava outra versao
+    largada, respostas = threading.Barrier(2), []
+
+    def junto():
+        largada.wait(timeout=30)
+        respostas.append(voltar(2).status_code)
+    ts = [threading.Thread(target=junto) for _ in range(2)]
+    [t.start() for t in ts]
+    [t.join(timeout=60) for t in ts]
+    assert sorted(respostas) == [201, 422]
+    d = client_admin.get(f"/api/medicoes/{mid}").json()
+    assert [(p["versao"], p["valor_pedido_centavos"], p["volta_a"]) for p in d["planilhas"]] == [
+        (1, 12_345_67, None), (2, 99_000_01, None), (3, 12_345_67, 1)]
+    assert d["planilhas"][2]["sha256_planilha"] == d["planilhas"][0]["sha256_planilha"]
+    assert not d["envio_planilha"]["disponivel"] and [e["versao"] for e in d["envio_planilha"]["envios"]] == [1]
+    assert _enviar_por_fora(client_admin, mid).status_code == 422           # a que o orgao ja' tem nao vai de novo
+    lista = client_admin.get(f"/api/contratos/{cid}/medicoes").json()[0]
+    assert any(e["texto"].startswith("Revisão 2 da planilha/carta descartada, sem ter ido ao órgão") for e in lista["edicoes_valor"])
+    assert _registrar_boletim(client_admin, mid).status_code == 201
+
+
 def test_revisao_enviada_antes_do_primeiro_envio_e_recusada(client_admin):
     cid = _contrato(client_admin)
     mid = _nova_planilha(client_admin, cid).json()["medicao_id"]

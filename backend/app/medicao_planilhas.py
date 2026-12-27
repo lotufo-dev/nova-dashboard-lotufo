@@ -690,7 +690,7 @@ def _fato(r) -> tuple[str, str]:
 def versoes(conn, medicao_id: int) -> list[dict]:
     """Todas as versoes da planilha/carta, da 1a a vigente (a tela mostra todas, spec §2.1 Revisoes), cada uma com o
     fato que o sistema sabe dela (`fato`, `fato_em`, #954)."""
-    saida = []
+    saida, de_volta = [], versoes_de_volta(conn, medicao_id)
     for r in conn.execute(
             "SELECT p.id, p.versao, p.periodo_inicio, p.periodo_fim, p.valor_pedido_centavos, "
             "p.acumulado_anterior_centavos, p.sha256, p.sha256_planilha, p.origem, p.motivo, p.criado_em, "
@@ -702,6 +702,7 @@ def versoes(conn, medicao_id: int) -> list[dict]:
             "WHERE p.medicao_id=? ORDER BY p.versao", (medicao_id,)):
         d = dict(r)
         d["fato"], d["fato_em"] = _fato(r)
+        d["volta_a"] = de_volta.get(r["versao"])       # repete a versao que o orgao tem: conta como enviada
         del d["recebida_em"], d["enviada_em"]
         saida.append(d)
     return saida
@@ -712,6 +713,50 @@ def versao_recebida(conn, medicao_id: int) -> int:
     volta (conta como enviada em `planilha_envio._ultima_enviada`)."""
     return conn.execute("SELECT MAX(p.versao) FROM medicao_resposta_planilhas rp JOIN medicao_planilhas p "
                         "ON p.id=rp.planilha_id WHERE rp.medicao_id=?", (medicao_id,)).fetchone()[0] or 0
+
+
+def versoes_de_volta(conn, medicao_id: int) -> dict[int, int]:
+    """{versao: a versao enviada que ela repete}: as de `voltar_a_enviada`, pelos eventos da auditoria (append-only)."""
+    return {r["versao"]: r["enviada"] for r in conn.execute(
+        "SELECT json_extract(depois, '$.versao') AS versao, json_extract(depois, '$.volta.enviada') AS enviada FROM audit_log "
+        "WHERE entidade='medicao' AND entidade_id=? AND acao='medicao.planilha' AND json_extract(depois, '$.volta') IS NOT NULL",
+        (str(medicao_id),))}
+
+
+MIN_MOTIVO_DA_VOLTA = 10
+
+
+def voltar_a_enviada(conn, usuario_id: int, medicao_id: int, versao: int, motivo: str) -> dict:
+    """A revisao `versao`, registrada por engano e ainda nao enviada, sai da vez: entra uma versao igual a' que o orgao tem
+    (`volta` na auditoria), que ja' conta como enviada (`planilha_envio._ultima_enviada`) e nao vai a ele de novo. A
+    descartada e o que ja' foi ao orgao ficam na lista das versoes: a versao registrada nao se altera nem se apaga (042)."""
+    from app import planilha_envio
+    motivo = (motivo or "").strip()
+    if len(motivo) < MIN_MOTIVO_DA_VOLTA:
+        raise ValueError(f"Escreva o motivo, com {MIN_MOTIVO_DA_VOLTA} caracteres ou mais")
+    with db.mutacao(conn):
+        m = dict(conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone())
+        if m["estado"] != "planilha_enviada":
+            raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} está {rotulo_estado(m['estado'])}: só se descarta a revisão "
+                             "registrada depois do envio e antes do boletim do órgão")
+        vigente = conn.execute("SELECT MAX(versao) FROM medicao_planilhas WHERE medicao_id=?", (medicao_id,)).fetchone()[0]
+        enviada = planilha_envio._ultima_enviada(conn, m)
+        if vigente is None or vigente <= enviada:
+            raise ValueError("Não há revisão por enviar nesta medição")
+        if vigente != versao:
+            raise medicoes.Mudou(f"A versão {vigente} entrou enquanto esta página estava aberta. Confira antes de descartar")
+        if planilha_envio._reserva(conn, medicao_id) is not None:
+            raise ValueError("Há um envio da planilha/carta não concluído: resolva-o no aviso do envio retido antes de descartar a revisão")
+        e = conn.execute("SELECT * FROM medicao_planilhas WHERE medicao_id=? AND versao=?", (medicao_id, enviada)).fetchone()
+        nova = vigente + 1
+        dados = {"periodo_inicio": e["periodo_inicio"], "periodo_fim": e["periodo_fim"], "valor_centavos": e["valor_pedido_centavos"]}
+        anexos = {k: e[k] for k in ("arquivo", "sha256", "arquivo_planilha", "sha256_planilha")}
+        texto = f"Volta à versão {enviada}, que o órgão tem: {motivo}"
+        pid = _gravar_versao(conn, usuario_id, medicao_id, nova, dados, e["acumulado_anterior_centavos"], anexos, texto)
+        auditoria.registrar(conn, usuario_id, "medicao.planilha", "medicao", medicao_id, None, {
+            "motivo": texto, **_evento(dados, nova, pid, e["acumulado_anterior_centavos"], anexos, []),
+            "volta": {"enviada": enviada, "descartada": vigente}})
+    return {"medicao_id": medicao_id, "versao": nova, "planilha_id": pid, "enviada": enviada, "descartada": vigente}
 
 
 ESTADO_DA_RECEBIDA = "planilha_enviada"
@@ -983,6 +1028,9 @@ def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, di
     if m["estado"] not in ESTADOS_ENVIO:
         raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} está {rotulo_estado(m['estado'])}: "
                          "a planilha/carta só se envia antes do boletim do órgão")
+    if vigente["versao"] in (volta := versoes_de_volta(conn, medicao_id)):
+        raise ValueError(f"A versão {vigente['versao']} é igual à versão {volta[vigente['versao']]}, que o órgão já tem: para enviar "
+                         "de novo, registre uma revisão")
     if m["estado"] == "planilha_enviada" and vigente["versao"] == versao_recebida(conn, medicao_id):
         raise ValueError(f"A versão {vigente['versao']} da planilha/carta veio do órgão na resposta do e-mail: "
                          "para enviar de novo, registre uma revisão")
@@ -1513,6 +1561,11 @@ def eventos_geracao(conn, medicao_ids: list[int], out: dict[int, list[dict]]) ->
             versao = d.get("versao")
             if not isinstance(versao, int):
                 versao = 1
+            if isinstance(d.get("volta"), dict):
+                out[int(r["entidade_id"])].append({"data": dia_local(r["criado_em"]), "texto": (
+                    f"Revisão {d['volta']['descartada']} da planilha/carta descartada, sem ter ido ao órgão ({d.get('motivo')})")
+                    + (f" por {r['nome']}" if r["nome"] else "")})
+                continue
             texto = "Planilha/carta gerada" if versao == 1 else f"Versão {versao} da planilha/carta gerada"
             if isinstance(d.get("recebida"), dict):     # #954: a planilha da resposta do orgao, sem "pelo sistema"
                 texto = f"Versão {versao} da planilha/carta recebida na resposta do órgão"

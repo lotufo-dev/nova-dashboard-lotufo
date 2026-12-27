@@ -109,6 +109,8 @@ def _ultima_enviada(conn, m: dict) -> int:
     r = max(r, medicao_planilhas._versao_enviada(conn, m["id"]))
     # #954: a versao recebida na resposta do orgao ja' esta' com ele: nao se envia de volta
     r = max(r, medicao_planilhas.versao_recebida(conn, m["id"]))
+    # a que repete a enviada, no lugar da revisao registrada por engano: nao ha' o que mandar
+    r = max(r, *medicao_planilhas.versoes_de_volta(conn, m["id"]), 0)
     return max(r, 1) if m["estado"] == "planilha_enviada" else r
 
 

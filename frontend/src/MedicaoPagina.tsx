@@ -37,7 +37,7 @@ import { fmtCompetencia, fmtData, fmtDataPura, fmtHora, fmtMesExtenso } from "./
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { useMensagem, useRetirarMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
-import { Aviso, Dica, Esqueleto, Falha, MaisAcoes, Selo } from "./pecasKit";
+import { Aviso, Dica, Esqueleto, Falha, Janela, MaisAcoes, Selo } from "./pecasKit";
 import { Bloco, Botao, Nota, Pares } from "./medicaoKit";
 
 // Pagina da medicao (issue #508; refeita no kit pelo prototipo aprovado pelo dono em 03/12/2026,
@@ -1037,7 +1037,14 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       )}
       {painel === "final" && <JanelaFinal m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
       {painel === "desfinal" && <JanelaDesmarcarFinal m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
-      {painel === "boletim" && <JanelaBoletim m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
+      {/* a revisao por enviar impede o boletim: diz antes de a pessoa preencher, com o caminho */}
+      {painel === "boletim" && revisao === "pendente" && (
+        <Janela titulo="Registrar boletim" largura="media" aoFechar={fechar} texto={`${obraTexto} · ${titulo}`}
+          pe={<><Botao onClick={fechar}>Fechar</Botao><Botao tom="cheio" onClick={() => { fechar(); verPasso(1); }}>Ir à Planilha e carta</Botao></>}>
+          <Aviso tom="alerta">{`A ${vigentePlanilha ? rotuloVersao(vigentePlanilha.versao).toLowerCase() : "revisão"} da planilha foi registrada e não foi ao órgão. Envie-a ou, se foi engano, volte à versão enviada.`}</Aviso>
+        </Janela>
+      )}
+      {painel === "boletim" && revisao !== "pendente" && <JanelaBoletim m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
       {painel === "diferenca" && <JanelaAceiteDiferenca m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
       {painel === "recebimento" && alvoRecebimento && (
         <JanelaRecebimento m={alvoRecebimento} doPar={doPar} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />

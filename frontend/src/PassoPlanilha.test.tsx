@@ -921,6 +921,35 @@ describe("Passo Planilha e carta: a vez", () => {
     await waitFor(() => expect(aoRevisaoPendente).toHaveBeenCalledWith(true));
   });
 
+  it("revisão por enviar: corrige-se (outra versão no lugar) ou, registrada por engano, volta-se à versão enviada, com motivo", async () => {
+    const V3 = { ...V1, id: 33, versao: 3, motivo: "Volta à versão 1", volta_a: 1, fato: "anexada" as const, fato_em: "2026-09-05T12:00:00Z" };
+    let atual = detalhe({ ...ENVIADA, planilhas: [V1, V2] }, { envios: [externo(1)] });
+    api.mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (opts?.method === "POST") { atual = detalhe({ ...ENVIADA, planilhas: [V1, V2, V3] }, { disponivel: false, envios: [externo(1)] }); return { versao: 3 }; }
+      return url === "/api/medicoes/5" ? atual : [];
+    });
+    const aoRevisaoPendente = vi.fn();
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao, aoRevisaoPendente });
+    fireEvent.click(await screen.findByRole("button", { name: "Corrigir a revisão" }));
+    const form = screen.getByRole("region", { name: "Registrar revisão Versão 3" });
+    expect((within(form).getByLabelText(/Valor solicitado/) as HTMLInputElement).value).toBe("12.000,00");
+    fireEvent.click(within(form).getByRole("button", { name: "Cancelar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Voltar à versão enviada" }));
+    const janela = within(screen.getByRole("dialog", { name: "Voltar à versão enviada" }));
+    fireEvent.click(janela.getByRole("button", { name: "Descartar a revisão" }));
+    expect(janela.getByText("Escreva o motivo, com 10 caracteres ou mais.")).toBeTruthy();
+    fireEvent.change(janela.getByLabelText(/Motivo/), { target: { value: "a planilha era de outra obra" } });
+    fireEvent.click(janela.getByRole("button", { name: "Descartar a revisão" }));
+    expect(await screen.findByText("Revisão descartada: a versão 2 não vai ao órgão.")).toBeTruthy();
+    const post = api.mock.calls.find(c => c[1]?.method === "POST")!;
+    expect([post[0], JSON.parse(post[1].body)]).toEqual(["/api/medicoes/5/planilhas/voltar", { versao: 2, motivo: "a planilha era de outra obra" }]);
+    // a vez passou: o envio não se oferece de novo, e a tabela diz o que houve
+    expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
+    expect(screen.getByText("Volta à versão 1 em 05/09/2026")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Voltar à versão enviada" })).toBeNull();
+    expect(aoRevisaoPendente).toHaveBeenLastCalledWith(false);
+  });
+
   it("documentos que o órgão exige: “N de M”, o que vai no ofício, o anexado com o X e o que falta com Anexar", async () => {
     servidor(() => detalhe({}, { pecas: [{ id: 8, tipo: "fotos", nome: "fotos.pdf", tamanho: 4_800_000, criado_em: "2026-09-01 12:00:00" } as never], pecas_do_orgao: [
       { tipo: "fotos", rotulo: "Relatório fotográfico", exigida: true, no_oficio: false },

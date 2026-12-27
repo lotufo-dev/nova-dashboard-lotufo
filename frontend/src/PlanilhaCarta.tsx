@@ -317,7 +317,9 @@ export type Versao = { id: number; versao: number; periodo_inicio: string; perio
   /** o conteudo da planilha da versao */
   sha256_planilha?: string | null;
   /** #954: o que o sistema sabe da versao e quando (instante ISO) */
-  fato?: "enviada" | "recebida" | "anexada"; fato_em?: string };
+  fato?: "enviada" | "recebida" | "anexada"; fato_em?: string;
+  /** a versao enviada que esta repete, no lugar de uma revisao registrada por engano: o orgao ja' a tem */
+  volta_a?: number | null };
 
 /** A versao que entrou depois da que a pessoa via, na recusa do servidor; null em outra recusa. */
 export const versaoMaisNova = (e: unknown): number | null =>
@@ -353,6 +355,7 @@ const FATO: Record<NonNullable<Versao["fato"]>, string> = {
 
 /** "Enviada pelo sistema em 03/12/2026" (o dia em Cuiaba); sem o fato (servidor antigo), nada. */
 export function fatoDaVersao(v: Versao): string | null {
+  if (v.volta_a) return `Volta à versão ${v.volta_a}${v.fato_em ? ` em ${fmtData(v.fato_em)}` : ""}`;
   if (!v.fato) return null;
   return v.fato_em ? `${FATO[v.fato]} em ${fmtData(v.fato_em)}` : FATO[v.fato];
 }
@@ -404,12 +407,12 @@ export type AnexoFora = { id: number; tipo: "carta" | "planilha"; nome: string; 
 
 /** Revisao registrada e ainda nao enviada: em `planilha_enviada`, a vigente acima da ultima enviada (pelo sistema ou
  *  por fora; sem envio listado, a 1a conta como enviada, como em planilha_envio._ultima_enviada). A versao recebida na
- *  resposta do orgao (#954) ja' esta' com ele: conta como enviada. */
+ *  resposta do orgao (#954) ja' esta' com ele, e a que repete a enviada (`volta_a`) tambem: contam como enviadas. */
 export function revisaoPendente(d: DetalhePlanilha): boolean {
   if (d.estado !== "planilha_enviada" || d.planilhas.length === 0) return false;
   const vigente = Math.max(...d.planilhas.map(v => v.versao));
   const enviada = Math.max(1, ...d.envio_planilha.envios.map(e => e.versao),
-    ...d.planilhas.filter(v => v.fato === "recebida").map(v => v.versao));
+    ...d.planilhas.filter(v => v.fato === "recebida" || v.volta_a).map(v => v.versao));
   return vigente > enviada;
 }
 

@@ -779,6 +779,24 @@ def revisar_planilha(medicao_id: ID,
     return _ler_grupos(conn, usuario["id"], r, validados)
 
 
+class VoltarIn(BaseModel):
+    versao: int = Field(ge=1)
+    motivo: str = Field(max_length=900)
+
+
+@router.post("/api/medicoes/{medicao_id}/planilhas/voltar", status_code=201)
+def voltar_a_versao_enviada(medicao_id: ID, dados: VoltarIn, usuario: dict = Depends(exigir("editar_cadastros")),
+                            conn: sqlite3.Connection = Depends(conexao)):
+    """A revisao registrada por engano, ainda nao enviada, sai da vez; a medicao volta a' versao que o orgao tem."""
+    _medicao_existe(conn, medicao_id)
+    try:
+        r = medicao_planilhas.voltar_a_enviada(conn, usuario["id"], medicao_id, dados.versao, dados.motivo)
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    medicao_planilhas.ler_grupos_da_recebida(conn, usuario["id"], r)     # depois do registro, como a revisao
+    return r
+
+
 @router.post("/api/medicoes/{medicao_id}/reajuste-atrasado", status_code=201)
 def registrar_reajuste_atrasado(medicao_id: ID,
                                 valor: str = Form(..., max_length=40),
