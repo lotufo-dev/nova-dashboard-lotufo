@@ -51,7 +51,8 @@ Decidimos cinco coisas.
    Contratante, guardados no endereço (`?aba=`, `?assunto=`, `?contratante=`). O botão de cada linha diz o ato do
    grupo (Solicitar prorrogação, Enviar pleito, Anexar, Anexar apólice) e vai ao destino do aviso.
    Desde 27/12/2026 a tabela sai das datas, e não só dos avisos: do vencido até noventa dias à frente (`docs/adr/0008`)
-   entram o fim da execução e o da vigência das obras com prazo a cobrar, cada certidão exigida e a garantia. Antes, a
+   entram o fim da execução e o da vigência das obras com prazo a cobrar, cada certidão exigida e a garantia. A garantia
+   vencida fica fora de propósito: é pendência de cadastro, na Administração. Antes, a
    aba "Próximos 30 dias" só mostrava a certidão a 7 ou 15 dias do fim, e a execução sumia da tabela ao vencer ou quando
    a prorrogação era pedida. Agora a data continua, a linha diz "Prorrogação pedida em …, sem resposta" (decisão 09 do
    dono, de 18/12/2026) e o botão vira "Abrir". A régua dos avisos não mudou, e a execução vencida sem pedido segue
