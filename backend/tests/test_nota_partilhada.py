@@ -126,6 +126,27 @@ def test_a_nota_partilhada_que_sai_do_rm_sai_do_envio_das_duas_medicoes(cenario,
     assert vao() == [["856", "870"], ["856"]]
 
 
+def test_desfazer_um_vinculo_numa_medicao_nao_troca_a_conferencia_da_nota_partilhada_na_outra(cenario, _texto):  # noqa: F811
+    """A nota partilhada tem uma conferencia gravada so', a da medicao em que esta' o PDF dela. Reler as notas da outra
+    medicao punha ali a comparacao com o valor da outra, e o envio mostrava a diferenca de outra medicao."""
+    c, cid, uid = cenario
+    a, b, nid = _duas(c, cid, uid)
+    usuario = {"id": uid, "email": "leo@l.com"}
+    for mid in (a, b):
+        _texto("leiaute desconhecido")
+        r = notas.anexar_pdf(c, usuario, mid, _pdf_com_texto("nota 856"), "NFS 856.pdf")
+        notas.registrar_manual(c, usuario, mid, r["documento_id"], 856, "2025-07-15", NOTA)
+
+    def na_b():
+        return [(d["campo"], d["espelho"], d["nota"]) for d in notas.divergencias_da_medicao(c, b)]
+    assert na_b() == [("valor", B, NOTA)]
+    extra = _cobranca(c, 857, 50_001)
+    _ligar(c, a, extra, 50_001)
+    sincronizacao_rm.desalocar(c, uid, a, next(n["alocacao_id"] for n in medicoes.detalhe(c, a)["notas"] if n["nota_id"] == extra),
+                               "nota de outra medição")
+    assert na_b() == [("valor", B, NOTA)] and notas.divergencias_da_medicao(c, a) == []
+
+
 def test_as_partes_somam_no_maximo_o_valor_da_nota(cenario):
     c, cid, uid = cenario
     a, b, d = _medicao(c, cid, 4, valor=A), _medicao(c, cid, 5, valor=B), _medicao(c, cid, 6, valor=1)
