@@ -114,7 +114,7 @@ familias:
 # E-mail da planilha/carta ao protocolo do órgão (issue #282; spec 2026-10-20 §2.1). Igual para todas as famílias;
 # `<campo>_<familia>` vence o comum. Não existe na MT-PAR (o ofício vai com a nota). Campos: {oficio} {medicao}
 # {numero} {competencia} (09/2026) {competencia_sublinhada} (09_2026) {periodo} {instrumento} {obra} {saudacao}
-# {lista_anexos} e {revisao} (vazio na 1ª versão; " - Rev01" na 2ª, " - Rev02" na 3ª...).
+# {lista_anexos} e {revisao} (vazio no 1º envio; " - Rev01" no 2º, " - Rev02" no 3º: a corrigida antes de sair não conta).
 planilha:
   email_assunto: '{oficio} - {medicao} ({competencia_sublinhada}) - {instrumento} - {obra}{revisao}'
   email_corpo: |

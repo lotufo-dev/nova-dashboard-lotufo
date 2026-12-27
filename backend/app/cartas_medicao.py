@@ -287,13 +287,9 @@ MESMO_NUMERO = "As duas cartas estão com o mesmo número, {numero}: monte uma d
 def que_sairam(conn, medicao_id: int) -> set[int]:
     """As cartas montadas da medicao que ja' foram ao orgao: de cada versao enviada (pelo sistema ou por fora) e de cada
     papel, a ultima montada ate' ela. A remontada antes do envio nao saiu."""
+    from app import planilha_envio
     m, _ = _contexto(conn, medicao_id)
-    enviadas = medicao_planilhas.versoes_enviadas(conn, medicao_id) | {r[0] for r in conn.execute(
-        "SELECT p.versao FROM medicao_planilha_envios e JOIN medicao_planilhas p ON p.id=e.planilha_id "
-        "WHERE e.medicao_id=? AND e.envio_id IS NOT NULL", (medicao_id,))}
-    if m["estado"] == "planilha_enviada" and not enviadas:       # o historico, sem evento: a 1a saiu
-        enviadas = {1}
-    return {r[0] for v in enviadas for r in conn.execute(
+    return {r[0] for v in planilha_envio.versoes_enviadas(conn, m) for r in conn.execute(
         "SELECT MAX(x.id) FROM medicao_cartas x JOIN medicao_planilhas p ON p.id=x.planilha_id "
         "WHERE x.medicao_id=? AND x.origem='montada' AND p.versao<=? GROUP BY x.papel", (medicao_id, v))}
 

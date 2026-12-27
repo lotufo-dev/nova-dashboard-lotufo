@@ -237,6 +237,37 @@ def test_pedido_congela_no_envio_e_so_muda_por_revisao(api):
     assert [e["versao"] for e in d["envio_planilha"]["envios"]] == [1, 2]
 
 
+def _nomes_e_assunto(cl, mid) -> str:
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "337"}).json()
+    return " | ".join([pv["assunto"], *(a["nome"] for a in pv["anexos"] if a["origem"] != "pecas")])
+
+
+def test_planilha_corrigida_antes_de_sair_vai_ao_orgao_sem_rev(api):
+    """O Rev conta o que o orgao ja' recebeu: a 3a versao que sai primeiro e' a primeira dele."""
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _peca(cl, mid).status_code == 200
+    _revisar(cl, mid, "1.000,02"); _revisar(cl, mid, "1.000,03")
+    assert "Rev" not in _nomes_e_assunto(cl, mid)
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "337"}).json()
+    assert pv["versao"] == 3
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv)).status_code == 200
+    _revisar(cl, mid, "1.000,04"); _revisar(cl, mid, "1.000,05")            # a 4a nao saiu: a 5a e' a Rev01 dele
+    assert _nomes_e_assunto(cl, mid).count(" - Rev01") == 2
+
+
+def test_rev_conta_a_versao_enviada_por_fora_e_nao_a_desfeita(api):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _peca(cl, mid).status_code == 200 and _fora(cl, mid).status_code == 201
+    assert _desfazer(cl, mid).status_code == 200                             # nao tinha saido
+    _revisar(cl, mid, "1.000,02")
+    assert "Rev" not in _nomes_e_assunto(cl, mid)
+    assert _fora(cl, mid).status_code == 201
+    _revisar(cl, mid, "1.000,03")
+    assert " - Rev01" in _nomes_e_assunto(cl, mid)
+
+
 def test_revisao_registrada_durante_o_envio_nao_troca_o_pedido_enviado(api, monkeypatch):
     cl, cid, _ = api
     mid, pv = _pronta(cl, cid, valor="500,01")

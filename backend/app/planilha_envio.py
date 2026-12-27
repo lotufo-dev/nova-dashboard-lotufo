@@ -107,6 +107,16 @@ def _ultima_enviada(conn, m: dict) -> int:
     return max(r, 1) if m["estado"] == "planilha_enviada" else r
 
 
+def versoes_enviadas(conn, m: dict) -> set[int]:
+    """As versoes que ja' foram ao orgao, pelo sistema ou por fora. A `planilha_enviada` do historico, sem envio
+    registrado, teve ao menos a 1a. A que so' foi registrada aqui, corrigida antes de sair, nao conta."""
+    from app import medicao_planilhas
+    enviadas = medicao_planilhas.versoes_enviadas(conn, m["id"]) | {r[0] for r in conn.execute(
+        f"SELECT p.versao FROM {TABELA} e JOIN medicao_planilhas p ON p.id=e.planilha_id "
+        "WHERE e.medicao_id=? AND e.envio_id IS NOT NULL", (m["id"],))}
+    return enviadas or ({1} if m["estado"] == "planilha_enviada" else set())
+
+
 def canal(regras: dict) -> str:
     return "portal" if regras.get("canal") == "portal" else "email"
 
@@ -531,18 +541,24 @@ def _oficio(conn, c: dict, numero_oficio: str, hoje: datetime.date) -> str:
     return oficios.canonico(numero_oficio or "", sigla, hoje.year)
 
 
-def _revisao(versao: int) -> str:
-    return f" - Rev{versao - 1:02d}" if versao > 1 else ""
+def _revisao(conn, m: dict, versao: int) -> str:
+    """O " - Rev01" do assunto e dos nomes conta o que o orgao ja' tem: as versoes anteriores que foram a ele e a que
+    ele mesmo devolveu (`medicao_resposta_planilhas`). Corrigida duas vezes antes de sair, a planilha sai sem Rev."""
+    com_ele = versoes_enviadas(conn, m) | {r[0] for r in conn.execute(
+        "SELECT p.versao FROM medicao_resposta_planilhas rp JOIN medicao_planilhas p ON p.id=rp.planilha_id "
+        "WHERE rp.medicao_id=?", (m["id"],))}
+    n = sum(v < versao for v in com_ele)
+    return f" - Rev{n:02d}" if n else ""
 
 
-def _base(c: dict, m: dict, versao: int) -> str:
+def _base(c: dict, m: dict, revisao: str) -> str:
     """`{obra} - {nº}ª Medição ({MM.AAAA})`, o mesmo miolo do nome do pacote do protocolo (spec 2026-09-21 §4.4)."""
     comp = f"{m['competencia'][5:7]}.{m['competencia'][:4]}"
     # obra sem nome curto cai no nº do instrumento ("045/2025"): a barra viraria pasta dentro do zip
     obra = pleitos._obra(c).replace("/", "-").replace("\\", "-")
     if m["tipo"] == "reajuste":       # #966: o reajuste atrasado, no seu proprio e-mail
-        return f"{obra} - Reajuste da {m['numero']:02d}ª Medição ({comp}){_revisao(versao)}"
-    return f"{obra} - {m['numero']:02d}ª {ROTULO_NATUREZA[m['tipo']]} ({comp}){_revisao(versao)}"
+        return f"{obra} - Reajuste da {m['numero']:02d}ª Medição ({comp}){revisao}"
+    return f"{obra} - {m['numero']:02d}ª {ROTULO_NATUREZA[m['tipo']]} ({comp}){revisao}"
 
 
 def _zip(nome: str, dados: bytes) -> bytes:
@@ -575,7 +591,7 @@ def _anexos(conn, c: dict, m: dict, v: dict, oficio: str, no_oficio: set[str],
     numero), a planilha zipada, a planilha de reajuste zipada (#953, Q9) e as pecas anexadas, nessa ordem (sem as que
     vao dentro do PDF da carta, `no_oficio`). `cartas` e' `cartas_medicao.do_envio`. Sem `zipar` (o pacote do portal,
     #954, que ja' e' um zip), as planilhas vao como estao."""
-    base = _base(c, medicoes.no_orgao(conn, m), v["versao"])
+    base = _base(c, medicoes.no_orgao(conn, m), _revisao(conn, m, v["versao"]))
     ext = v["arquivo_planilha"].rsplit(".", 1)[-1]
 
     def planilha(rotulo: str, extensao: str, rel: str) -> tuple[str, bytes, str]:
@@ -627,13 +643,13 @@ def _textos(conn, familia: str) -> dict:
     return {k: t.get(f"{k}_{familia}") or t.get(k) or "" for k in ("email_assunto", "email_corpo")}
 
 
-def _campos(c: dict, m: dict, v: dict, oficio: str, lista_anexos: str) -> dict:
+def _campos(c: dict, m: dict, v: dict, oficio: str, lista_anexos: str, revisao: str) -> dict:
     ini, fim = (datetime.date.fromisoformat(x) for x in (v["periodo_inicio"], v["periodo_fim"]))
     mes, ano = m["competencia"][5:7], m["competencia"][:4]
     return {"oficio": oficio, "medicao": medicoes.titulo(m), "numero": f"{m['numero']}ª",
             "competencia": f"{mes}/{ano}", "competencia_sublinhada": f"{mes}_{ano}",
             "periodo": f"{ini:%d/%m/%Y} a {fim:%d/%m/%Y}", "instrumento": c.get("numero_instrumento") or "",
-            "obra": pleitos._obra(c), "saudacao": espelhos.saudacao(), "revisao": _revisao(v["versao"]),
+            "obra": pleitos._obra(c), "saudacao": espelhos.saudacao(), "revisao": revisao,
             "lista_anexos": lista_anexos}
 
 
@@ -765,7 +781,8 @@ def previa_complemento(conn, medicao_id: int, remetente: str | None = None, hoje
     r = conn.execute(f"SELECT numero_oficio FROM {TABELA} WHERE medicao_id=? AND envio_id IS NOT NULL "
                      "ORDER BY id DESC LIMIT 1", (medicao_id,)).fetchone()
     campos = {**_campos(c, medicoes.no_orgao(conn, m), v, (r and r["numero_oficio"]) or "", _lista_anexos(regras, m, anexos,
-                                                                              {p["tipo"] for p in novas})),
+                                                                              {p["tipo"] for p in novas}),
+                         _revisao(conn, m, v["versao"])),
               "assunto_anterior": sem_prefixo_de_resposta(conversa["assunto"])}
     t = carta.config(conn).get("planilha") or {}
     textos = {k: t.get(f"complemento_{k}_{familia}") or t.get(f"complemento_{k}") or padrao
@@ -916,7 +933,8 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
     no_oficio = tipos_no_oficio(familia, regras, c)
     anexos = _anexos(conn, c, m, v, oficio, no_oficio, cartas)
     presentes = {p["tipo"] for p in pecas(conn, medicao_id)} - no_oficio     # so' o que vai (lista do corpo)
-    campos = _campos(c, medicoes.no_orgao(conn, m), v, oficio, _lista_anexos(regras, m, anexos, presentes))
+    campos = _campos(c, medicoes.no_orgao(conn, m), v, oficio, _lista_anexos(regras, m, anexos, presentes),
+                     _revisao(conn, m, v["versao"]))
     # protocolo do orgao, fiscal e as copias; #993 (P37): com envio anterior do contrato, o Para e o Cc dele
     para, copia = destinatarios.com_o_ultimo(conn, pleitos._destinatarios(conn, regras, c, hoje),
                                              destinatarios.da_planilha(conn, c["id"]), c["id"], hoje)
@@ -985,7 +1003,7 @@ def pacote(conn, medicao_id: int, numero_oficio: str = "", hoje: datetime.date |
             info = zipfile.ZipInfo(final, date_time=_DATA_ZIP)
             info.compress_type = zipfile.ZIP_DEFLATED
             z.writestr(info, dados)
-    return f"Pacote - {_base(c, medicoes.no_orgao(conn, m), v['versao'])}.zip", buf.getvalue()
+    return f"Pacote - {_base(c, medicoes.no_orgao(conn, m), _revisao(conn, m, v['versao']))}.zip", buf.getvalue()
 
 
 def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:
