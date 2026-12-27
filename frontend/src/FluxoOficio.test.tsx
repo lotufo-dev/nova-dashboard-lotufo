@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import { demorar, sairDaVista } from "./arquivosTeste";
@@ -214,6 +215,29 @@ describe("Ofício", () => {
     fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
     expect(await screen.findByText("Anexo de volta.")).toBeTruthy();
     expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("o Desfazer que falha no ofício sem outro anexo: o motivo aparece, e tentar de novo traz o anexo para a lista", async () => {
+    let dentro = true, cai = true;
+    api.mockImplementation(async (c: string) => {
+      if (c.endsWith("/remover")) dentro = false;
+      if (c.endsWith("/desfazer-remocao")) { if (cai) throw new ApiErro(0, "Sem conexão com o servidor."); dentro = true; }
+      return { ...COM_ANEXO, anexos: dentro ? COM_ANEXO.anexos : [] };
+    });
+    function Aba() {
+      const [p, setP] = useState(COM_ANEXO);
+      return <CartaoPleito p={p} podeEditar aoMudar={async () => setP({ ...COM_ANEXO, anexos: dentro ? COM_ANEXO.anexos : [] })} />;
+    }
+    render(<ProvedorMensagens><Aba /></ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Remover fotos.pdf" }));
+    await screen.findByText("Anexo removido.");
+    await waitFor(() => expect(screen.queryByText("fotos.pdf", { selector: ".checklist-pecas__arquivo" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Não foi possível desfazer a remoção do anexo. Sem conexão com o servidor.");
+    cai = false;
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByRole("button", { name: "Remover fotos.pdf" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

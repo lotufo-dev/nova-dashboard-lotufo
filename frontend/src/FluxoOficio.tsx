@@ -406,10 +406,11 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                   aoRemover={(id, nome) => void removerAnexo(id, nome)} />
               </div>
               <FichaDoEnvio envio={peca} aoTentar={f => anexarPeca(tipoDaPeca, f)} />
-              {recusa("anexos")}
-              {semVolta && <RecusaDoDesfazer frase={semVolta.frase} tentar={semVolta.tentar} />}
             </div>
           )}
+          {recusa("anexos")}
+          {/* fora da lista: o anexo que nao voltou pode ser o unico dela */}
+          {semVolta && <RecusaDoDesfazer frase={semVolta.frase} tentar={semVolta.tentar} />}
 
           {/* issue #272: a previsao por competencia se confere antes de montar a carta */}
           {/* a reiteracao nao traz cronograma (#277): a previsao e' a do pleito reiterado */}
