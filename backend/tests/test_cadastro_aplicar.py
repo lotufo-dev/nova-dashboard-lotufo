@@ -1460,6 +1460,52 @@ def test_ensaio_da_correcao_relata_e_nao_grava(conn):
     assert len(_pleito_auditoria(conn)) == 1
 
 
+def test_pedido_antigo_tirado_do_arquivo_sai_da_conta_e_volta_com_ele(conn):
+    """O pedido de reajuste posto na obra errada seguia como enviado, e o aviso do que falta pedir nao voltava."""
+    import datetime
+    hoje = datetime.date(2026, 6, 20)
+    com, sem = (_cad(contratos=[_contrato(pleitos_anteriores=p)]) for p in ([PLEITO_2026, PRAZO_ERRADO], [PRAZO_ERRADO]))
+    def falta_pedir():
+        return any(a["tipo"] == "reajuste_pleito" for a in reajuste_mod.avisos(conn, hoje))
+    def situacoes():
+        return dict(conn.execute("SELECT tipo, situacao FROM pleitos").fetchall())
+    cadastro_aplicar.aplicar(conn, 1, com)
+    assert not falta_pedir()
+    dito = f"MT-402/reajuste {conn.execute('SELECT numero_oficio FROM pleitos').fetchone()[0]}: "
+    ensaio = cadastro_aplicar.aplicar(conn, 1, sem, ensaio=True)
+    assert ensaio["pleitos"]["alterados"] == [dito + "saiu do arquivo e deixa de contar como enviado"]
+    assert situacoes() == {"reajuste": "enviado", "prazo": "enviado"}
+    cadastro_aplicar.aplicar(conn, 1, sem)
+    assert situacoes() == {"reajuste": "descartado", "prazo": "enviado"} and falta_pedir()
+    assert _pleito_auditoria(conn)[-1] == ({"situacao": "enviado"}, {"situacao": "descartado"})
+    assert cadastro_aplicar.aplicar(conn, 1, sem)["pleitos"] == {"criados": [], "alterados": [], "iguais": 1}
+    r = cadastro_aplicar.aplicar(conn, 1, com)
+    assert r["pleitos"]["alterados"] == [dito + "voltou ao arquivo e conta de novo como enviado"]
+    assert not falta_pedir() and situacoes() == {"reajuste": "enviado", "prazo": "enviado"}
+
+
+def test_pedido_tirado_do_arquivo_solta_o_termo_para_o_pedido_que_ficou(conn):
+    errado = {**PLEITO_2026, "oficio": "CT-777-LT-2026", "data": "2026-05-02"}
+    def aplicar(*pedidos):
+        cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(instrumentos=[AP_COMP], pleitos_anteriores=list(pedidos))]))
+        return dict(conn.execute("SELECT numero_oficio, instrumento_chave FROM pleitos").fetchall())
+    certo = PLEITO_2026["oficio"]
+    assert aplicar(PLEITO_2026, errado) == {certo: None, "CT-777-LT-2026": AP_COMP["chave"]}
+    assert aplicar(PLEITO_2026) == {certo: AP_COMP["chave"], "CT-777-LT-2026": None}
+
+
+def test_pedido_corrigido_nao_sai_da_conta_por_estar_no_arquivo_com_o_oficio_novo(conn):
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(pleitos_anteriores=[PRAZO_ERRADO])]))
+    novo = {**PRAZO_ERRADO, "oficio": "CT-007-LT-2026", "corrige": {"oficio": "CT-001-LT-2026", "data": None}}
+    for _ in range(2):
+        cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(pleitos_anteriores=[novo])]))
+        assert conn.execute("SELECT situacao FROM pleitos").fetchone()[0] == "enviado"
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato()]))
+    assert conn.execute("SELECT situacao FROM pleitos").fetchone()[0] == "descartado"
+    r = cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(pleitos_anteriores=[novo])]))
+    assert conn.execute("SELECT situacao FROM pleitos").fetchone()[0] == "enviado" and len(r["pleitos"]["alterados"]) == 1
+
+
 def test_correcao_troca_o_oficio_e_reaplicar_e_igual(conn):
     cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(pleitos_anteriores=[PRAZO_ERRADO])]))
     novo = {**PRAZO_ERRADO, "oficio": "CT-007-LT-2026", "corrige": {"oficio": "CT-001-LT-2026", "data": None}}

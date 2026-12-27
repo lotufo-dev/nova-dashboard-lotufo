@@ -1335,6 +1335,8 @@ pleitos_anteriores:                 # enviados antes do sistema; não duplicam a
 # só pleito do cadastro (o da tela não se corrige aqui); `data` dentro de `corrige` é a gravada, opcional, e confere
 - {tipo: prazo, oficio: CT-300-LT-2026, data: 2026-05-06, dias: 180, corrige: {oficio: CT-300-LT-2026, data: 2026-08-14}}
 - {tipo: valor, oficio: CT-301-LT-2026, data: 2026-03-27, valor: '1.000.000,00', objeto: 1ª RPFO}  # pedido de aditivo de valor; atendido pelo aditivo de valor assinado depois
+# o pleito tirado do arquivo (posto na obra errada) deixa de contar como enviado e o relatório do aplicar diz qual; de volta ao
+# arquivo, volta a contar
 ```
 
 **Receita de deploy do bloco 7**: `deploy.ps1` com frontend (migração 026 na subida) → `cadastro aplicar
