@@ -1732,7 +1732,7 @@ describe("Página da medição: os avisos", () => {
     com({ envio_id: 9, para: "antigo@exemplo.com.br", parcial: true });
     const { unmount } = pagina();
     expect((await screen.findByRole("link", { name: "Ver a mensagem" })).getAttribute("href")).toBe("/obras/1/medicoes/5#respostas");
-    expect(textosDosAvisos()).toEqual(["O e-mail da planilha para antigo@exemplo.com.br voltou sem entrega. Encaminhe-o pelo Outlook ao endereço certo."]);
+    expect(textosDosAvisos()).toEqual(["O e-mail da planilha para antigo@exemplo.com.br voltou sem entrega. Encaminhe-o pelo Outlook a quem não recebeu."]);
     unmount();
     com({ envio_id: 9, para: null, parcial: true });
     pagina("diretoria");
