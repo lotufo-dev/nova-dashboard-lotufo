@@ -12,7 +12,7 @@ import { Arquivo, Botao, BotaoLink, Campo, LadoRodape, Recusa, Soltar, Tirar } f
 import { useMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Carregando, Janela } from "./pecasKit";
-import { mesmoArquivo, usePedidoConferido, type Entrou } from "./pedidoConferido";
+import { usePedidoConferido, type Entrou } from "./pedidoConferido";
 import { diaMes } from "./Passos";
 import type { AtendimentoDoPedido, RespostaOrgao } from "./respostasOrgao";
 import { fmtDataPura, hojeLocal } from "./tempo";
@@ -140,19 +140,10 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
 
   const fila = useFilaDeEnvio({
     enviar: async (envio, arquivo) => {
-      const fd = new FormData(), antes = s?.arquivos ?? [];
+      const fd = new FormData();
       fd.append("arquivo", arquivo);
-      const entrou = async () => {
-        const x = await situacaoAgora();
-        for (const a of x.arquivos) if (!antes.some(y => y.id === a.id) && await mesmoArquivo(arquivo, a)) return x;
-        return null;
-      };
-      setS(await envio.enviar<Situacao>(`${url}/resposta/arquivos`, fd, entrou).catch(async (e: unknown) => {
-        // o erro do servidor pode vir depois de ele guardar o arquivo
-        const x = e instanceof ApiErro && e.status >= 500 && await entrou().catch(() => null);
-        if (x) return x;
-        throw e;
-      }));
+      // o servidor reconhece o arquivo que ja' tem: repetir devolve a mesma lista
+      setS(await envio.enviar<Situacao>(`${url}/resposta/arquivos`, fd, undefined, { reenvia: r => r }));
       setPrevia(null);
     },
     aoAcabar: () => reler().catch(() => {}),

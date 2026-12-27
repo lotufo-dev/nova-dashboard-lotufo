@@ -73,7 +73,7 @@ describe("Pedido do órgão no cartão da resposta (#1017)", () => {
 
   describe("os documentos soltos juntos", () => {
     const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
-    /** Guarda cada arquivo; `cai` diz o que acontece depois de guardar o de um nome. */
+    /** Guarda cada arquivo, uma vez so' (repetir devolve a mesma lista); `cai` diz o que acontece depois de guardar o de um nome. */
     function servidor(cai: (nome: string, s: { fora: boolean }) => Error | null = () => null) {
       const s = { fora: false, arquivos: [] as { id: number; nome: string; tamanho: number }[] };
       const situacao = () => ({ recusa: null, arquivos: [...s.arquivos], reserva: null, documentos_da_obra: [] });
@@ -88,6 +88,7 @@ describe("Pedido do órgão no cartão da resposta (#1017)", () => {
         aoProgresso({ enviados: 9, total: 9 });
         const f = fd.get("arquivo") as File;
         if (f.name === "invalido.pdf") throw new ApiErro(422, "Arquivo inválido.");
+        if (s.arquivos.some(x => x.nome === f.name)) return situacao();
         s.arquivos.push({ id: s.arquivos.length + 1, nome: f.name, tamanho: f.size });
         const e = cai(f.name, s);
         if (e) throw e;
@@ -119,12 +120,22 @@ describe("Pedido do órgão no cartão da resposta (#1017)", () => {
       expect(recusados()).toEqual([]);
     });
 
-    it.each([0, 503])("a confirmação que não chega (%i) de um arquivo que entrou: ele vale, e o seguinte vai", async status => {
-      servidor(nome => (nome === "primeiro.pdf" ? new ApiErro(status, "Conexão interrompida.") : null));
+    it("a confirmação que não chega de um arquivo que entrou: ele vale, uma vez só, e o seguinte vai", async () => {
+      servidor(nome => (nome === "primeiro.pdf" ? QUEDA : null));
       await abrir();
       await soltar("primeiro.pdf", "segundo.pdf");
       await waitFor(() => expect(anexados()).toEqual(["primeiro.pdf", "segundo.pdf"]));
-      expect([recusados(), enviados()]).toEqual([[], ["primeiro.pdf", "segundo.pdf"]]);
+      expect(recusados()).toEqual([]);
+    });
+
+    it("o erro do servidor depois de guardar: a lista mostra o arquivo, e tentar de novo não o repete", async () => {
+      servidor(nome => (nome === "primeiro.pdf" ? new ApiErro(503, "Servidor indisponível.") : null));
+      await abrir();
+      await soltar("primeiro.pdf", "segundo.pdf");
+      await waitFor(() => expect(anexados()).toEqual(["primeiro.pdf", "segundo.pdf"]));
+      expect(recusados()).toEqual(["primeiro.pdfServidor indisponível."]);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" })); });
+      expect([anexados(), recusados()]).toEqual([["primeiro.pdf", "segundo.pdf"], []]);
     });
 
     it("sem servidor depois de entregue: diz que não sabe; com ele de volta, o documento aparece sozinho", async () => {
@@ -136,7 +147,7 @@ describe("Pedido do órgão no cartão da resposta (#1017)", () => {
         expect([recusados(), anexados()]).toEqual([[`primeiro.pdf${SEM_RESPOSTA_DO_ENVIO}`], []]);
         s.fora = false;
         await act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
-        expect([recusados(), anexados(), enviados().length]).toEqual([[], ["primeiro.pdf"], 1]);
+        expect([recusados(), anexados()]).toEqual([[], ["primeiro.pdf"]]);
       } finally { vi.useRealTimers(); }
     });
 
