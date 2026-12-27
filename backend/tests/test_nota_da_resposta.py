@@ -961,6 +961,19 @@ def test_impressao_cancelada_que_chega_noutra_medicao_tira_a_nota_do_envio_de_on
     assert _anexos_da_propria(conn, cid, mid) == ["NF 3106.pdf"]
 
 
+def test_nota_digitalizada_solta_de_novo_depois_de_cancelada_diz_que_ela_esta_cancelada(conn, propria, _texto):
+    """O PDF digitalizado nao tem numero na leitura: a frase usa o que a pessoa digitou, em vez de erro do sistema."""
+    _, mid = propria
+    _texto("")
+    doc = notas.anexar_pdf(conn, U, mid, PDF + b"%digitalizada", "3106 digitalizada.pdf")["documento_id"]
+    notas.registrar_manual(conn, U, mid, doc, 3106, "2026-09-14", 71919072)
+    _texto(_cancelada_no_portal(_fixture("3106-mt402-danfse.txt").replace("Cuiabá", "Rondonópolis")))
+    notas.anexar_pdf(conn, U, mid, PDF + b"%cancelada", "3106 cancelada.pdf")
+    _texto("")
+    with pytest.raises(ValueError, match="Nota fiscal 3106 está cancelada e não pode ser ligada a esta medição"):
+        notas.anexar_pdf(conn, U, mid, PDF + b"%digitalizada", "3106 digitalizada.pdf")
+
+
 def test_consorcio_nota_de_emissor_fora_do_cadastro_continua_anexada(conn, integra, _texto, sim):
     """Obra de consorcio (docs/adr/0017): enquanto falta nota esperada, a de CNPJ que o cadastro nao liga a' empresa pode
     ser a que falta, e continua na medicao."""

@@ -697,7 +697,9 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
         # a impressao da nota cancelada fica na medicao, para tirar do envio as outras vias dela, e nao vira nota
         cancelada = bool(lida.get("cancelada"))
         if not cancelada and documento_id in _canceladas_no_pdf(conn, medicao_id):
-            raise ValueError(f"Nota fiscal {lida['numero']} está cancelada e não pode ser ligada a esta medição")
+            # o numero guardado no documento: o PDF digitalizado nao o traz na leitura
+            numero = conn.execute("SELECT numero_nf FROM medicao_documentos WHERE id=?", (documento_id,)).fetchone()[0]
+            raise ValueError(f"Nota fiscal {numero} está cancelada e não pode ser ligada a esta medição")
         if ent and ent["coligada_rm"] is not None and not cancelada:
             nota_id = _upsert_nota_pdf(conn, ent["coligada_rm"], lida, documento_id, lida["leiaute"])
             if resposta_id is not None:
