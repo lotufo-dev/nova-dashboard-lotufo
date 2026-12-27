@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { api, ApiErro, comPontoFinal, mensagemDeErro } from "./api";
+import { api, ApiErro, comPontoFinal, mensagemDeErro, semResposta } from "./api";
 import { brl } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
 import {
@@ -8,6 +8,7 @@ import {
 } from "./licitacoesDados";
 import { curto } from "./obrasDados";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo } from "./pecasKit";
+import { useMesmoPedido } from "./pedidoConferido";
 import { fmtDataPura, fmtDiaNoAno } from "./tempo";
 import "./licitacoes.css";
 
@@ -424,7 +425,7 @@ function DaJanela({ l }: { l: LinhaLicitacao }) {
 
 type EstadoAnalise =
   | { fase: "lendo" } | { fase: "erro"; texto: string }
-  | { fase: "aberta"; c: ComandoDaAnalise; gravando?: boolean; recusa?: string }
+  | { fase: "aberta"; c: ComandoDaAnalise; gravando?: boolean; recusa?: string; naoSabe?: boolean }
   | { fase: "feita"; c: ComandoDaAnalise; a: AnaliseDoEdital; desfazendo?: boolean; recusa?: string };
 
 /** Analisar o edital (decisao 1 do dono, 03/12/2026): a janela abre sem gravar nada, com o comando para a sessao de
@@ -438,6 +439,7 @@ export function JanelaDaAnalise({ l, duplicidade, aoGravar, aoDesfazer, aoFechar
   const [copia, setCopia] = useState<boolean | null>(null);
   const campo = useRef<HTMLTextAreaElement>(null);
   const idCampo = useId();
+  const pedir = useMesmoPedido();
   const ler = useCallback(() => {
     setEstado({ fase: "lendo" });
     api<ComandoDaAnalise>(`/api/licitacoes/${l.id}/analise/comando`).then(
@@ -452,12 +454,14 @@ export function JanelaDaAnalise({ l, duplicidade, aoGravar, aoDesfazer, aoFechar
     setEstado({ fase: "aberta", c, gravando: true });
     try {
       // `atual`: a etapa que a pagina mostrava; a que outra janela marcou depois fica, e o servidor diz qual e'
-      const a = await api<AnaliseDoEdital>(`/api/licitacoes/${l.id}/analise`, { method: "POST", body: JSON.stringify({ atual: l.favorita?.etapa ?? "" }) });
+      const a = await pedir<AnaliseDoEdital>(`/api/licitacoes/${l.id}/analise`, JSON.stringify({ atual: l.favorita?.etapa ?? "" }));
       setEstado({ fase: "feita", c, a });
       await copiar();
       await aoGravar();
     } catch (e) {
-      setEstado({ fase: "aberta", c, recusa: mensagemDeErro(e) });
+      const naoSabe = semResposta(e);
+      setEstado({ fase: "aberta", c, naoSabe, recusa: naoSabe
+        ? "Não deu para confirmar: a conexão caiu, e a licitação pode já estar em análise. Clique em Copiar e pôr em análise de novo." : mensagemDeErro(e) });
       if (e instanceof ApiErro && e.status === 409) await aoGravar();       // a pagina esta' atrasada: le de novo atras da janela
     }
   };
@@ -531,7 +535,7 @@ export function JanelaDaAnalise({ l, duplicidade, aoGravar, aoDesfazer, aoFechar
             </div>
             {!feita && (
               <p className="k-texto k-texto--pequeno k-texto-fraco">
-                {favorita ? "Copiar e pôr em análise também passa a licitação para a etapa Em análise." : "Copiar e pôr em análise também torna a licitação favorita, na etapa Em análise."}{!gravando && " Fechar não registra nada."}
+                {favorita ? "Copiar e pôr em análise também passa a licitação para a etapa Em análise." : "Copiar e pôr em análise também torna a licitação favorita, na etapa Em análise."}{!gravando && !(estado.fase === "aberta" && estado.naoSabe) && " Fechar não registra nada."}
               </p>
             )}
           </>

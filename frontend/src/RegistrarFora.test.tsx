@@ -4,7 +4,9 @@ import { ApiErro } from "./api";
 import type { Medicao } from "./Medicoes";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import type { Envio } from "./NotasAEnviar";
+import { MS_PERGUNTA } from "./pedidoConferido";
 import RegistrarFora from "./RegistrarFora";
+import { hojeLocal } from "./tempo";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
@@ -254,6 +256,30 @@ describe("Registrar envio externo da nota", () => {
     await screen.findByText(/O servidor não respondeu/);
     expect(campos().some(x => x.matches(":disabled"))).toBe(false);
     expect((screen.getByLabelText(/^Nº do ofício/) as HTMLInputElement).value).toBe("362/2026");
+  });
+
+  it("a resposta que se perde: gravado, a janela termina; sem saber, não diz que o servidor recusou, e termina quando ele volta", async () => {
+    apiForm.mockRejectedValue(new ApiErro(0, "Sem conexão com o servidor."));
+    api.mockResolvedValue({ id: 631, estado: "protocolada", protocolos: [{ id: 9, data: hojeLocal() }] });
+    const { aoFeito } = montar();
+    escrever(/^Nº do ofício/, "362/2026");
+    registrar();
+    await waitFor(() => expect(aoFeito).toHaveBeenCalledWith(""));
+    expect(screen.getByText("Envio registrado.")).toBeTruthy();
+    cleanup();
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.mockRejectedValue(new ApiErro(0, "Sem conexão com o servidor."));
+      const depois = montar();
+      escrever(/^Nº do ofício/, "362/2026");
+      registrar();
+      const recusa = await screen.findByRole("alert");
+      expect(recusa.textContent).toBe("Não foi possível confirmar se o envio externo foi registrado. Sem conexão com o servidor. Os dados informados foram mantidos.");
+      api.mockResolvedValue({ id: 631, estado: "protocolada", protocolos: [{ id: 9, data: hojeLocal() }] });
+      await vi.advanceTimersByTimeAsync(MS_PERGUNTA * 2);
+      expect(depois.aoFeito).toHaveBeenCalledWith("");
+    } finally { vi.useRealTimers(); }
   });
 
   it("erro do servidor fica na janela e nada é dado como registrado", async () => {

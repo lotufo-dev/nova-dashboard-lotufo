@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { recusadas as soRecusadas, TabelaAcessos, type Acesso } from "./Acessos";
-import { api, ApiErro, apiForm, comPontoFinal, mensagemDeErro, novoPedido, RecusaDaTela, SEM_CONEXAO, semResposta } from "./api";
+import { api, ApiErro, apiForm, comPontoFinal, mensagemDeErro, RecusaDaTela, SEM_CONEXAO, semResposta } from "./api";
 import { FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import { avisarContaMicrosoft, EVENTO_CONTA_MICROSOFT, type StatusConferido, type StatusCorreio } from "./contaMicrosoft";
 import { copiarTexto } from "./documentosDados";
@@ -10,7 +10,7 @@ import type { Usuario } from "./Login";
 import { desfazerAte, prazoDoDesfazer, useDesfazer, useMensagem } from "./mensagemFlutuante";
 import { tituloDe } from "./navegacao";
 import { AnuncioCarga, Aviso, CabecaPagina, Esqueleto, Falha, Janela, Pares, Selo, Soltar, type TomSelo } from "./pecasKit";
-import { usePedidoConferido } from "./pedidoConferido";
+import { useMesmoPedido, usePedidoConferido } from "./pedidoConferido";
 import { pode } from "./permissoes";
 import { parseRota, type Busca, type Ir, type Origem, type Rota } from "./rota";
 import { EVENTO_ABRIR_SINO } from "./Sino";
@@ -313,7 +313,7 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
     return a.every((byte, i) => byte === b[i]);
   }
 
-  const desfazer = useDesfazer(), pedir = usePedidoConferido();
+  const desfazer = useDesfazer(), pedir = usePedidoConferido(), pedirSenha = useMesmoPedido();
   const removida = useRef<File | null>(null);
 
   async function removerAssinatura() {
@@ -408,9 +408,6 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
   }
   function fecharSenha() { if (!trocando) setJanela(false); }
 
-  // sem resposta, a senha pode ja' ter mudado, e a atual digitada seria a antiga: clicar de novo com o mesmo repete o mesmo pedido,
-  // e o servidor responde o que ja' fez, em vez de contar uma senha errada
-  const semSaber = useRef<{ leva: string; pedido: string } | null>(null);
   async function salvarSenha(ev: FormEvent) {
     ev.preventDefault();
     if (trocando) return;
@@ -423,18 +420,14 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
     const primeiro = (["atual", "nova", "conf"] as const).find(k => e[k]);
     if (primeiro) { setFocar(`#c-${primeiro}`); return; }
     setTrocando(true);
-    const leva = JSON.stringify({ senha_atual: campos.atual, senha_nova: campos.nova });
-    const pedido = semSaber.current?.leva === leva ? semSaber.current.pedido : novoPedido();
-    semSaber.current = null;
     try {
-      await api("/api/auth/senha", { method: "POST", body: leva, headers: { "X-Pedido": pedido } });
+      await pedirSenha("/api/auth/senha", JSON.stringify({ senha_atual: campos.atual, senha_nova: campos.nova }));
       if (!vivo.current) return;
       setTrocando(false); setJanela(false); setSenhaAlterada(true);
       setCampos({ atual: "", nova: "", conf: "" }); setVer({});
     } catch (err) {
       if (!vivo.current) return;
       setTrocando(false);
-      if (semResposta(err)) semSaber.current = { leva, pedido };
       // a tela decide pelo codigo (decisao 6 do dono): no 5o erro da senha atual a conta fica suspensa 15 minutos
       setErroServidor(err instanceof ApiErro && err.corpo?.codigo === "conta_suspensa" ? "Conta temporariamente suspensa."
         : semResposta(err) ? "Não deu para confirmar: a conexão caiu, e a senha pode já ter mudado. Clique em Alterar senha de novo."

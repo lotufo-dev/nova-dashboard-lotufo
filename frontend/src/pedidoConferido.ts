@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef } from "react";
-import { ApiErro, comPontoFinal, mensagemDeErro, RecusaDaTela, SEM_CONEXAO, semResposta } from "./api";
+import { api, ApiErro, comPontoFinal, mensagemDeErro, novoPedido, RecusaDaTela, SEM_CONEXAO, semResposta } from "./api";
 import { useAvisarQuemSaiu, useHaQuemLeia, useRetirarMensagem, type Recado } from "./mensagemFlutuante";
 
 // O pedido que grava e cuja resposta se perde (a rede cai, e o servidor pode ter gravado). Quem diz se ele entrou e' o servidor: a
@@ -156,6 +156,20 @@ export function usePedidoConferido(): <T>(pedido: () => Promise<T>, entrou?: Ent
     }
     return terminou(r);
   }, [avisarQuemSaiu, id, terminar, vigiar]);
+}
+
+/** Para o POST cujo resultado nenhuma leitura mostra (a senha trocada, o que a licitacao era antes): sem resposta, o clique seguinte com
+ *  o mesmo conteudo repete o mesmo pedido, e o servidor devolve o que ja' fez, sem fazer de novo (backend/app/pedido_repetido.py). */
+export function useMesmoPedido(): <T>(caminho: string, leva: string) => Promise<T> {
+  const duvida = useRef<{ de: string; numero: string } | null>(null);
+  return useCallback(async <T,>(caminho: string, leva: string): Promise<T> => {
+    const de = `${caminho} ${leva}`, numero = duvida.current?.de === de ? duvida.current.numero : novoPedido();
+    duvida.current = null;
+    try { return await api<T>(caminho, { method: "POST", body: leva, headers: { "X-Pedido": numero } }); } catch (e) {
+      if (semResposta(e)) duvida.current = { de, numero };
+      throw e;
+    }
+  }, []);
 }
 
 /** O nº do oficio que o servidor completou ("301" vira "CT-301-LT-2026", `oficios.canonico`) e' o que se digitou? */

@@ -628,6 +628,36 @@ describe("Administração > Usuários", () => {
       nome: "Diretoria", email: "diretoria@exemplo.com.br", perfil: "diretoria", senha: "senha-forte-123" }) }));
   });
 
+  it("Alterar perfil com a resposta perdida: o servidor diz que gravou, e a tela não diz que ele recusou", async () => {
+    servir({ "/api/admin/usuarios": USUARIOS, "/api/admin/contas-microsoft": [] });
+    abrir("usuarios");
+    const mudar = async () => {
+      fireEvent.click(within(await screen.findByRole("row", { name: /Engenharia/ })).getByRole("button", { name: "Ações de Engenharia" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Alterar perfil" }));
+      const janela = screen.getByRole("dialog", { name: "Alterar perfil de Engenharia" });
+      fireEvent.click(within(janela).getByRole("radio", { name: /Diretoria/ }));
+      await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Salvar" })); });
+      return janela;
+    };
+    const base = api.getMockImplementation()!;
+    let gravou = true;
+    api.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") throw new ApiErro(0, "Sem conexão com o servidor.");
+      if (url !== "/api/admin/usuarios") return base(url, init);
+      if (!gravou) throw new ApiErro(0, "Sem conexão com o servidor.");
+      return USUARIOS.map(u => (u.id === 2 ? { ...u, perfil: "diretoria" } : u));
+    });
+    await mudar();
+    expect(await screen.findByText("Perfil de Engenharia alterado.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    gravou = false;
+    fireEvent.click(within(await screen.findByRole("row", { name: /engenharia|Engenharia/ })).getByRole("button", { name: "Ações de Engenharia" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Desativar" }));
+    const janela = screen.getByRole("dialog", { name: "Desativar Engenharia?" });
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Desativar" })); });
+    expect(within(janela).getByRole("alert").textContent).toBe("Não foi possível confirmar se a conta de Engenharia foi alterada. Sem conexão com o servidor.");
+  });
+
   it("Alterar perfil grava o perfil novo; Reativar volta a pessoa inativa", async () => {
     const lista = [...USUARIOS, { id: 3, nome: "Diretoria", email: "d@exemplo.com.br", perfil: "diretoria", ativo: 0, ultimo_acesso: null }];
     servir({ "/api/admin/usuarios": lista, "/api/admin/contas-microsoft": [], "/api/admin/usuarios/2": { ok: true }, "/api/admin/usuarios/3": { ok: true } });

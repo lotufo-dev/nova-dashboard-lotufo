@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { api, apiForm, ApiErro } from "./api";
+import { api, apiForm, ApiErro, semResposta } from "./api";
 import { IconeKit } from "./iconesKit";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { FINAIS, tituloMedicao } from "./medicao";
@@ -10,6 +10,7 @@ import { useMensagem } from "./mensagemFlutuante";
 import { mensagem, type Envio } from "./NotasAEnviar";
 import { brl } from "./formato";
 import { Janela, Trava } from "./pecasKit";
+import { usePedidoConferido } from "./pedidoConferido";
 import { useRascunho } from "./rascunho";
 import { hojeLocal } from "./tempo";
 
@@ -178,14 +179,38 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
   function depoisDaFalha(x: unknown, feitos: string[], nomes: (c: string) => string) {
     const ja = feitos.length > 0 ? ` Já registrados: ${feitos.map(nomes).join(", ")}.` : "";
     if (feitos.length > 0) { setMarcados(m => m.filter(c => !feitos.includes(c))); setParcial(true); }
-    setErro(`O servidor recusou o registro: ${mensagem(x)}${ja} Os dados informados foram mantidos.`);
+    setErro(`${semResposta(x) ? "" : "O servidor recusou o registro: "}${mensagem(x)}${ja} Os dados informados foram mantidos.`);
+  }
+  // a resposta que se perde nao diz que o servidor recusou: quem diz se o envio entrou e' a medicao dele. Sabendo so' depois, o
+  // ultimo que faltava termina o ato; faltando outro (`resto`), ele fica dito, como na recusa
+  const conferir = usePedidoConferido();
+  function registrarUm(chave: string, mid: number, onde: string, leva: string | FormData, pedido: () => Promise<unknown>, nome: string, resto: string[]) {
+    let naHora = true;
+    const entrou = async () => {
+      const x = await api<Medicao>(`/api/medicoes/${mid}`), antes = medicoesRepro.find(m => m.id === mid)?.protocolos ?? [];
+      return x.estado === "protocolada" && x.protocolos.some(p => !antes.some(y => y.id === p.id) && p.data.slice(0, 10) === data);
+    };
+    return conferir<unknown>(pedido, entrou, { ato: chave, leva, formulario: true, dizer: setErro,
+      recado: () => ({ naoDeu: "O envio externo não foi registrado", se: "se o envio externo foi registrado", onde }),
+      feito: () => {
+        if (naHora) return;
+        if (resto.length === 0) { registrado(); return; }
+        setMarcados(resto); setParcial(true); setErro(`Já registrados: ${nome}.`);
+      } }).finally(() => { naHora = false; });
+  }
+  function registrado() {
+    const varias = escolhidos.length > 1 || escolhidos.some(e => e.medicao_ids.length > 1) || parcial;
+    mostrar({ titulo: "Envio registrado.", texto: !modoNota ? undefined
+      : varias ? "As notas foram para Aguardando pagamento." : "A nota foi para Aguardando pagamento." });
+    aoFeito("");
   }
 
+  const nomeDe = (c: string) => envios.find(e => e.chave === c)?.descricao ?? c;
   async function registrarNota() {
     setOcupado(true); setErro("");
     const feitos: string[] = [];
     try {
-      for (const e of escolhidos) {
+      for (const [i, e] of escolhidos.entries()) {
         const juntas = (e.irmas ?? []).filter(i => !irmasFora.includes(i.medicao_id));
         const lista = doServidorDe(e);
         const fd = new FormData();
@@ -201,7 +226,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
         // so' a lista que o servidor devolveu se confirma; sem ela, o servidor responde com a dele
         if (comPendencia && apesar) for (const p of lista ?? []) fd.append("confirmadas", p);
         try {
-          try {
+          await registrarUm(e.chave, e.medicao_ids[0], `${e.obra}, ${e.descricao}`, fd, async () => { try {
             await apiForm("/api/notas/envio-externo", fd);
           } catch (x) {
             // #1080 e #1090 (item 6): a pessoa ja' marcou "apesar" sobre uma lista que cobre a do servidor (a mesma, so'
@@ -217,7 +242,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
             for (const [k, v] of fd.entries()) if (k !== "confirmadas") deNovo.append(k, v);
             for (const p of agora) deNovo.append("confirmadas", p);
             await apiForm("/api/notas/envio-externo", deNovo);
-          }
+          } }, e.descricao, escolhidos.slice(i + 1).map(x => x.chave));
         } catch (x) {
           if (x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "CONFIRMAR_PENDENCIAS") {
             // o servidor conta o que falta de outro jeito (ou mudou): a lista dele toma o lugar e o registro espera o
@@ -239,39 +264,38 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
         feitos.push(e.chave);
       }
     } catch (x) {
-      depoisDaFalha(x, feitos, c => envios.find(e => e.chave === c)?.descricao ?? c);
+      depoisDaFalha(x, feitos, nomeDe);
       setOcupado(false);
       return;
     }
     setOcupado(false);
-    const varias = escolhidos.length > 1 || escolhidos.some(e => e.medicao_ids.length > 1) || parcial;
-    mostrar({ titulo: "Envio registrado.", texto: varias ? "As notas foram para Aguardando pagamento." : "A nota foi para Aguardando pagamento." });
-    aoFeito("");
+    registrado();
   }
 
+  const tituloDe = (c: string) => { const m = medicoesRepro.find(y => String(y.id) === c); return m ? tituloMedicao(m) : c; };
   async function registrarReprotocolo() {
     setOcupado(true); setErro("");
     const feitos: string[] = [];
     try {
-      for (const m of medicoesEscolhidas) {
-        const p = processo.trim();
-        await api(`/api/medicoes/${m.id}/protocolo`, { method: "POST", body: JSON.stringify({
+      for (const [i, m] of medicoesEscolhidas.entries()) {
+        const p = processo.trim(), leva = JSON.stringify({
           data, numero_oficio: (um && oficio.trim()) || null,
           numero_processo: um && p && !ehLink(p) ? p : null,
           ...(um && p && ehLink(p) ? { link_siga: p } : {}),
           // so' quando a pessoa assumiu a pendencia: sem isso o servidor trava com certidao pendente (422)
           ...(comPendencia && apesar ? { apesar_das_pendencias: true, justificativa: justificativa.trim() } : {}),
-        }) });
+        });
+        await registrarUm(String(m.id), m.id, tituloMedicao(m), leva, () => api(`/api/medicoes/${m.id}/protocolo`, { method: "POST", body: leva }), tituloMedicao(m),
+          medicoesEscolhidas.slice(i + 1).map(x => String(x.id)));
         feitos.push(String(m.id));
       }
     } catch (x) {
-      depoisDaFalha(x, feitos, c => { const m = medicoesRepro.find(y => String(y.id) === c); return m ? tituloMedicao(m) : c; });
+      depoisDaFalha(x, feitos, tituloDe);
       setOcupado(false);
       return;
     }
     setOcupado(false);
-    mostrar({ titulo: "Envio registrado." });
-    aoFeito("");
+    registrado();
   }
 
   const marcar = (chave: string, sim: boolean) => {

@@ -151,6 +151,31 @@ describe("Licitações no kit (ADR 0030)", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("Analisar o edital com a resposta perdida: não diz que nada foi registrado, e o clique seguinte repete o mesmo pedido", async () => {
+    servir({ "/api/licitacoes/triagem": triagem({ recomendadas: [REC] }), "/api/licitacoes/fontes": fontes(),
+      "/api/licitacoes/1/analise/comando": { id: 1, comando: "/analisar SEOBRAS-EX CE 001/2026", aviso: null, sessao: null } });
+    mostrar("triagem");
+    fireEvent.click(await screen.findByRole("button", { name: "Analisar o edital: SEOBRAS-EX · CE 001/2026" }));
+    const janela = await screen.findByRole("dialog", { name: "Analisar o edital" });
+    await within(janela).findByDisplayValue("/analisar SEOBRAS-EX CE 001/2026");
+    const servidor = api.getMockImplementation()!, numeros: string[] = [];
+    let cai = true;
+    api.mockImplementation(async (caminho: string, init?: RequestInit) => {
+      if (init?.method === "POST") numeros.push((init.headers as Record<string, string>)["X-Pedido"]);
+      if (init?.method === "POST" && cai) throw new ApiErro(0, "Sem conexão com o servidor.");
+      return servidor(caminho, init);
+    });
+    const copiar = () => act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Copiar e pôr em análise" })); });
+    await copiar();
+    expect(within(janela).getByText(/a licitação pode já estar em análise/)).toBeTruthy();
+    expect(within(janela).queryByText(/Fechar não registra nada/)).toBeNull();
+    cai = false;
+    await copiar();
+    expect(await within(janela).findByText("A licitação agora é favorita, na etapa Em análise.")).toBeTruthy();
+    expect(numeros[0]).toMatch(/^[0-9a-f]{32}$/);
+    expect(numeros[1]).toBe(numeros[0]);
+  });
+
   it("Analisar o edital numa página atrasada: a etapa que outra janela marcou fica, a janela diz qual é, e a lista lê de novo", async () => {
     const RECUSA = "A etapa mudou depois disso: agora é Proposta enviada, e ficou como está";
     servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [FAV] }),
