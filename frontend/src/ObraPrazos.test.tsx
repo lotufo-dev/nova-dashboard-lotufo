@@ -174,6 +174,20 @@ describe("Janela com o PDF da carta", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO));
     expect(aoGravar).not.toHaveBeenCalled();
   });
+
+  // a rede ainda fora na conferencia: a segunda tentativa registrava outra carta igual
+  it.each(COM_ARQUIVO)("$titulo: a rede volta, e tentar de novo confirma o que já entrou, sem registrar outra vez", async caso => {
+    semResposta();
+    api.mockRejectedValue(new ApiErro(0, "Sem conexão com o servidor."));
+    const { aoGravar } = abrir(caso);
+    fireEvent.click(botao(caso.botao));
+    await screen.findByRole("alert");
+    lido(true);
+    apiForm.mockResolvedValue(RESPOSTA);
+    fireEvent.click(botao(caso.botao));
+    await waitFor(() => expect(aoGravar.mock.calls).toEqual([[caso.feito]]));
+    expect(apiForm).toHaveBeenCalledTimes(1);
+  });
 });
 
 // Quem sai da pagina com a janela gravando (o voltar do navegador) nao via mais a recusa em lugar nenhum
