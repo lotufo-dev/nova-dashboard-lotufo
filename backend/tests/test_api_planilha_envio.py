@@ -1765,6 +1765,40 @@ def test_registro_externo_da_revisao_espera_a_versao_anterior_retida(api, monkey
     assert [(e["versao"], e["origem"]) for e in _medicao(cl, mid)["envio_planilha"]["envios"]] == [(1, "externo"), (2, "externo")]
 
 
+def test_a_tela_de_antes_registra_a_versao_retida_que_mostrava_e_a_revisao_segue_por_enviar(api, monkeypatch):
+    """A mesma pagina aberta antes, que diz de qual versao e' o envio (`versao`): o registro e' o da 1a, encerra o envio
+    retido dela, por isso nao se desfaz, e o pedido e' o dela."""
+    cl, cid, _ = api
+    mid = _incerta_e_revista(cl, cid, monkeypatch)
+    passar_minutos("medicao_planilha_envios")
+    r = _fora(cl, mid, versao=1)
+    assert r.status_code == 201, r.text
+    assert [r.json()[k] for k in ("versao", "versao_por_enviar", "desfaz")] == [1, 2, False]
+    d = _medicao(cl, mid)
+    assert (d["estado"], d["valor_protocolado_centavos"], d["envio_planilha"]["reserva"]) == ("planilha_enviada", 12_345_67, None)
+    assert [(e["versao"], e["origem"]) for e in d["envio_planilha"]["envios"]] == [(1, "externo")]
+
+
+def test_o_envio_retido_da_revisao_nao_segura_o_registro_da_versao_anterior(api, monkeypatch):
+    """A pessoa registra por fora a versao que via, a 1a, e a revisao que um colega mandou pelo sistema ficou sem
+    confirmacao: a trava e' da 2a, e nao diz nada da 1a."""
+    cl, cid, _ = api
+    mid, _ = _pronta(cl, cid)
+    _revisar(cl, mid, "13.000,00")
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+    with monkeypatch.context() as mp:
+        mp.setattr(correio, "cliente", CorreioFalso(falha=correio.EnvioIncerto(None, "x", [])))
+        assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="338")).status_code == 500
+    r = _fora(cl, mid, versao=1)
+    assert r.status_code == 201 and (r.json()["versao"], r.json()["versao_por_enviar"]) == (1, 2), r.text
+    d = _medicao(cl, mid)
+    assert (d["estado"], d["valor_protocolado_centavos"]) == ("planilha_enviada", 12_345_67)
+    assert d["envio_planilha"]["reserva"]["saida"] == "por_fora"            # a 2a segue com o aviso dela
+    passar_minutos("medicao_planilha_envios")
+    r = _fora(cl, mid, versao=2, enviado_em=tempo.hoje_local().isoformat())
+    assert r.status_code == 201 and (r.json()["versao"], r.json()["desfaz"]) == (2, False), r.text
+
+
 def test_registro_externo_encerra_a_versao_vigente_retida_mesmo_com_a_anterior_tambem_retida(api, monkeypatch):
     """As duas sairam pelo sistema sem confirmacao: o registro externo e' o da vigente, e a anterior segue com o aviso dela."""
     cl, cid, _ = api
