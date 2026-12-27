@@ -1393,8 +1393,10 @@ def _fora_da_medicao(conn) -> list[dict]:
             "SELECT numero_nf FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs'", (r["medicao_id"],))}
         dizer(r, f"do RM está com o PDF da nota {do_pdf}: "
               + (f"{anexe(r)} {DE_NOVO_CADA_PDF}" if r["numero_int"] in aqui
-                 else "confira o número no RM; se a nota é de outra medição, a correção de cadastro do dono a desliga desta, e "
-                      f"depois {anexe(r, True)} {DE_NOVO_CADA_PDF}"), de_novo=r["numero_int"] in aqui)
+                 # o numero pode estar certo: a nota reemitida cujo lancamento o faturamento so' renumerou
+                 else f"confira o número no RM; se ele está certo e a nota é desta medição, {anexe(r)} aqui o PDF da nota "
+                      f"{r['numero_int']}; se ela é de outra medição, a correção de cadastro do dono a desliga desta, e "
+                      f"depois {anexe(r, True)} {DE_NOVO_CADA_PDF}"), de_novo=True)
     return out
 
 

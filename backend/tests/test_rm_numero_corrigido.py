@@ -556,10 +556,11 @@ def test_numeros_trocados_entre_duas_medicoes_de_mesmo_valor_avisam_nas_duas(con
     assert _avisos(conn, mid) == _avisos(conn, outra) == []
     certas = [_lancar(7, 3106, VALOR), _lancar(8, 3107, VALOR)]
     _rodada(conn, tmp_path, certas, [])
-    fim = (": confira o número no RM; se a nota é de outra medição, a correção de cadastro do dono a desliga desta, e depois se "
-           "anexa de novo o PDF de cada uma na medição dela")
-    assert _avisos(conn, mid) == ["nota 3107 do RM está com o PDF da nota 3106" + fim]
-    assert _avisos(conn, outra) == ["nota 3106 do RM está com o PDF da nota 3107" + fim]
+    aviso = ("nota {0} do RM está com o PDF da nota {1}: confira o número no RM; se ele está certo e a nota é desta medição, anexe "
+             "aqui o PDF da nota {0}; se ela é de outra medição, a correção de cadastro do dono a desliga desta, e depois se "
+             "anexa de novo o PDF de cada uma na medição dela")
+    assert _avisos(conn, mid) == [aviso.format(3107, 3106)]
+    assert _avisos(conn, outra) == [aviso.format(3106, 3107)]
     _desligar(conn, mid, 3107)
     _desligar(conn, outra, 3106)
     _anexar(conn, mid, _texto, 3106)
@@ -567,6 +568,28 @@ def test_numeros_trocados_entre_duas_medicoes_de_mesmo_valor_avisam_nas_duas(con
     _rodada(conn, tmp_path, certas, [_pago(1, 7), _aberto(2, 8)])
     assert (_de(conn, mid), _de(conn, outra)) == ([(7, "pdf")], [(8, "pdf")]) and _avisos(conn, mid) == _avisos(conn, outra) == []
     assert [medicoes.detalhe(conn, m)["estado"] for m in (mid, outra)] == ["recebida", "protocolada"]
+
+
+@pytest.mark.parametrize("estado", ["protocolada", "recebida"])
+def test_nota_reemitida_no_mesmo_lancamento_o_aviso_pede_o_pdf_dela_e_a_tela_mostra_onde(conn, tmp_path, obra_propria, _texto, estado):  # noqa: F811
+    """A 3106 saiu de novo como 3110, e o faturamento so' trocou o numero no lancamento. O numero esta' certo e a nota e' desta
+    medicao: o aviso ficava para sempre, sem dizer o que fazer nem dar onde anexar."""
+    mid, _ = obra_propria
+    _anexar(conn, mid, _texto)
+    _protocolar(conn, mid, "2026-07-20")
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_aberto(1, 7)])
+    titulo = _pago(1, 7) if estado == "recebida" else _aberto(1, 7)
+    _rodada(conn, tmp_path, [_lancada(7, 3110)], [titulo])
+    assert medicoes.detalhe(conn, mid)["estado"] == estado
+    quem = "o administrador anexa" if estado == "recebida" else "anexe"
+    (aviso,) = _avisos(conn, mid)
+    assert f"confira o número no RM; se ele está certo e a nota é desta medição, {quem} aqui o PDF da nota 3110; se ela é" in aviso
+    assert notas.pede_o_pdf_de_novo(conn, mid)              # a area de envio aparece, tambem com o passo Notas feito
+    _texto(_nota_como(notas._espelho_vigente(conn, mid)["saidas"][0], 3110))
+    notas.anexar_pdf(conn, ADMIN, mid, _pdf_com_texto("NFS 3110"), "NFS 3110.pdf")
+    for _ in range(2):
+        assert _avisos(conn, mid) == [] and not notas.pede_o_pdf_de_novo(conn, mid) and _de(conn, mid)[0][0] == 7
+        _rodada(conn, tmp_path, [_lancada(7, 3110)], [titulo])
 
 
 @pytest.mark.parametrize("estado", ["cancelada", "desistida"])

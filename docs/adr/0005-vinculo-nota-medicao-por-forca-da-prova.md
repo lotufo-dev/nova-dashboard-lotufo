@@ -111,6 +111,8 @@ mesmo valor e um lançamento ativo só, que não está em outra medição nem co
   - ligada a uma medição cancelada ou desistida, ou com o PDF anexado na outra medição: o administrador não a desfaz; a
     correção de cadastro do dono a desliga;
   - com o PDF de outra nota (o número errado era o dela): anexa-se de novo o PDF de cada uma na medição dela;
+  - com o número certo e o PDF do número antigo (a nota saiu de novo e o faturamento só trocou o número no lançamento):
+    anexa-se o PDF da nota de agora;
   - por outro valor no RM: confere-se o valor lá ou, se o do RM está certo, anexa-se o PDF de novo;
   - em dois lançamentos ativos: o faturamento cancela o repetido.
 - O aviso vale também na medição recebida: em consórcio a fatura paga pelo órgão a recebe com a nota da empresa ainda em
