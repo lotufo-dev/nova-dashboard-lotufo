@@ -871,7 +871,7 @@ describe("Administração > Envios", () => {
     const painel = document.getElementById(gatilho.getAttribute("aria-controls")!)!;
     vi.spyOn(painel, "offsetWidth", "get").mockReturnValue(288);
     fireEvent.click(gatilho);
-    expect(painel.style.left).toBe(`${-12 - 288 + 130}px`);
+    expect(painel.style.left).toBe(`${-16 - 288 + 130}px`);
   });
 
   it("a falha logo depois de trocar o período fica sob os filtros; sem filtro, toma a aba", async () => {
