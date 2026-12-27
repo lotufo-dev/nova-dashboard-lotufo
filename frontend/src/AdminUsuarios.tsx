@@ -275,7 +275,7 @@ export default function AdminUsuarios({ eu, busca }: { eu: number; busca: Record
                     <span className="k-pilha k-pilha--linha k-pilha--2"><Selo tom="alerta">{`Bloqueado até ${fmtHora(u.bloqueado_ate)}`}</Selo>
                       <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setJanela({ tipo: "desbloquear", u })}>Desbloquear</button></span>
                   ) : "Ativo"}</td>
-                  <td data-rotulo="Conta Microsoft">{!u.ativo || contas.erro || !contas.dados ? <Traco />
+                  <td className="ad-quebra" data-rotulo="Conta Microsoft">{!u.ativo || contas.erro || !contas.dados ? <Traco />
                     : c?.recusada_em ? <><SeloP tom="ruim">Precisa reconectar</SeloP><Sub>{`desde ${diaHora(c.recusada_em).replace(/ às .*/, "")}`}</Sub></>
                     : c?.conectada ? <><SeloP tom="bom">Conectada</SeloP>{c.conta_de && <Sub><SeloP tom="alerta">Conta de outra pessoa</SeloP></Sub>}
                       {c.conta && c.conta !== u.email.toLowerCase() && <Sub>{[c.conta, c.conta_de].filter(Boolean).join(" · ")}</Sub>}{c.token_em && <Sub>{`desde ${diaHora(c.token_em).replace(/ às .*/, "")}`}</Sub>}</>

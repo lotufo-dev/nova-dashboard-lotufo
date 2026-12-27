@@ -499,7 +499,9 @@ describe("Administração > Usuários", () => {
     abrir("usuarios");
     const linha = await screen.findByRole("row", { name: /Engenharia/ });
     expect(await within(linha).findByText("Conta de outra pessoa")).toBeTruthy();
-    expect(within(linha).getByText("a@exemplo.com.br · Administração")).toBeTruthy();
+    const endereco = within(linha).getByText("a@exemplo.com.br · Administração");
+    // o endereco nao tem espaco: sem a quebra, no celular ele passa por cima da coluna ao lado
+    expect(endereco.closest("td")!.className).toContain("ad-quebra");
     // a conta da propria pessoa ja' esta' escrita embaixo do nome dela
     const propria = screen.getByRole("row", { name: /^Administração/ });
     expect(within(propria).getAllByText("a@exemplo.com.br")).toHaveLength(1);
