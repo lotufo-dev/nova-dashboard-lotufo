@@ -365,6 +365,22 @@ def _ac_ainda_vale(conn, c: dict, texto: dict, do_cadastro: list[str]) -> bool:
     return _ac_sugerido(conn, c, texto) == do_cadastro
 
 
+def _vocativo(cadastro: dict, f: dict | None) -> str:
+    """O do texto da obra; sem ele, o do tratamento do fiscal."""
+    return cadastro.get("vocativo") or {"Senhor": "Prezado Senhor,", "Senhora": "Prezada Senhora,"}.get(
+        (f or {}).get("tratamento"), "Prezados Senhores,")
+
+
+def _vocativo_era_o_sugerido(conn, c: dict, a: dict, campos: dict) -> bool:
+    """Se a carta `a` saiu com o vocativo que o cadastro sugeria na epoca (o que a auditoria conta), e nao com um que a
+    pessoa escreveu: so' ele da' lugar ao de agora."""
+    quando = ac_da_carta.marco(conn, "medicao.carta_montada", "medicao", a["medicao_id"], a["id"])
+    if quando is None:
+        return False
+    da_epoca = _vocativo(ac_da_carta.texto_do_contrato(conn, c, quando[0]) or {}, ac_da_carta.fiscal(conn, c["id"], *quando[:2]))
+    return json.loads(a["texto"])["vocativo"] == carta.preencher(da_epoca, campos)
+
+
 def _destinatario_e_ac(conn, c: dict, cadastro: dict, hoje: datetime.date) -> tuple[list[str], list[str], str]:
     """Destinatario, "A/C" e vocativo: o do cadastro do contrato; sem ele, o do orgao e o fiscal vigente (como na carta
     de pleito). O "A/C" mudado na ultima carta montada do contrato vence os dois (Q11), ate' o cadastro mudar."""
@@ -380,9 +396,7 @@ def _destinatario_e_ac(conn, c: dict, cadastro: dict, hoje: datetime.date) -> tu
     ac, texto = _ac_do_cadastro(conn, c, cadastro, hoje), json.loads(ultima["texto"]) if ultima else None
     if texto and _ac_ainda_vale(conn, c, texto, ac):
         ac = texto["ac"]
-    vocativo = cadastro.get("vocativo") or {"Senhor": "Prezado Senhor,", "Senhora": "Prezada Senhora,"}.get(
-        (f or {}).get("tratamento"), "Prezados Senhores,")
-    return cadastro.get("destinatario") or regras.get("carta_destinatario") or [o["nome"]], ac, vocativo
+    return cadastro.get("destinatario") or regras.get("carta_destinatario") or [o["nome"]], ac, _vocativo(cadastro, f)
 
 
 def sugeridas(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
@@ -1006,7 +1020,9 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
         if ultima:
             de_antes = _com_o_periodo_da_versao(json.loads(ultima["texto"]), _periodos(conn, m))
             fiscal_mudou = not _ac_ainda_vale(conn, c, de_antes, do_cadastro)
-            texto = {k: sug[k] if fiscal_mudou and k in ("ac", "vocativo") else de_antes[k] for k in texto}
+            do_sistema = {*(("ac", "vocativo") if fiscal_mudou else ()),
+                          *(("vocativo",) if _vocativo_era_o_sugerido(conn, c, ultima, _campos(conn, c, m)) else ())}
+            texto = {k: sug[k] if k in do_sistema else de_antes[k] for k in texto}
         if ultima is None and anterior:     # Q11: a carta do reajuste herda o destinatario e o A/C da carta da medicao
             texto.update({k: anterior[k] for k in ("destinatario", "ac")})
         anterior = anterior or (texto if ultima else None)

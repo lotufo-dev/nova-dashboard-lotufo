@@ -436,6 +436,24 @@ def test_troca_de_fiscal_no_cadastro_vale_na_carta_seguinte(api, ac, carta_antig
     assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == ["A/C: Setor de Protocolo"]
 
 
+def test_tratamento_corrigido_no_cadastro_vale_ao_montar_de_novo(api):
+    """So' o tratamento muda (Senhor para Senhora): o A/C e' o mesmo, e a carta montada de novo comecava com o vocativo
+    errado. O que a pessoa escreveu no lugar do sugerido fica."""
+    cl, aplicar = api
+    errado = {**FISCAL, "tratamento": "Senhor"}
+    cid = aplicar(carta_medicao=_carta(), fiscais=[errado])
+    mid, a_mao = _medicao(cl, cid), _medicao(cl, cid, numero=5)
+    assert _montar(cl, mid).status_code == 200
+    assert _montar(cl, a_mao, numero="405", vocativo="Prezados Senhores,").status_code == 200
+    vocativo = lambda m: _estado(cl, m)["cartas"][0]["vocativo"]                     # noqa: E731
+    assert vocativo(mid) == "Prezado Senhor,"
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    assert vocativo(mid) == "Prezada Senhora," and vocativo(a_mao) == "Prezados Senhores,"
+    # o vocativo do texto da obra tambem se corrige no cadastro
+    aplicar(carta_medicao=_carta(vocativo="Ilustríssima Senhora,"), fiscais=[FISCAL])
+    assert vocativo(mid) == "Ilustríssima Senhora," and vocativo(a_mao) == "Prezados Senhores,"
+
+
 def test_fiscal_tirado_do_cadastro_sai_da_carta_e_do_email(api):
     """O fiscal de outra obra, posto por engano e tirado do arquivo: nem o "A/C" nem o Para o trazem."""
     cl, aplicar = api
