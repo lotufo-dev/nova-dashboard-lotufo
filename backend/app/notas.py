@@ -292,18 +292,24 @@ def _canceladas_no_pdf(conn, medicao_id: int) -> set[int]:
 
 def canceladas_sem_a_nova(conn, medicao_id: int) -> list[dict]:
     """As notas ligadas a' medicao que a impressao mostra canceladas (`_canceladas_no_pdf`), enquanto a que as substitui nao
-    chegou. Elas seguem ligadas ate' o RM registrar o cancelamento, e nao vao no envio. A nova que chega antes disso e' a
-    "nota a mais" (`_sem_saida`), que trava ate' la': com ela, nao falta nenhuma."""
+    chegou. Elas seguem ligadas ate' o RM registrar o cancelamento, e nao vao no envio. A nova pode chegar antes disso, com
+    o mesmo valor (e' a "nota a mais", `_sem_saida`, que trava ate' la') ou com o certo: sem a cancelada, a saida que ela
+    ocupava fica com a nova."""
     canceladas = _canceladas_no_pdf(conn, medicao_id)
     if not canceladas:
         return []
     cnpj = dict(conn.execute("SELECT coligada_rm, cnpj FROM entidades WHERE coligada_rm IS NOT NULL").fetchall())
-    ligadas = [n for n in _alocadas(conn, medicao_id) if (n.get("situacao") or "ativa") == "ativa"]
+    ligadas = [n for n in _alocadas(conn, medicao_id) if (n["situacao"] or "ativa") == "ativa"
+               and not n["desconsiderada_em"] and not n["excluida_rm_em"]]
     fora = [n for n in ligadas if n["documento_id"] in canceladas or canceladas & vias_da_nota(
         conn, medicao_id, n["prestador_cnpj"] or cnpj.get(n["coligada"]), n["numero"])]
-    atendem = {e["nota_id"] for e in esperadas(conn, medicao_id)} | {n["id"] for n in fora}
-    a_mais = any(n["id"] not in atendem and n["coligada"] == x["coligada"] for n in ligadas for x in fora)
-    return [] if a_mais else fora
+    seguem = [n for n in ligadas if n not in fora]
+    esp, lotufo = esperadas(conn, medicao_id), _coligada_lotufo(conn)
+    if not esp:         # sem espelho, ou sem saida da empresa nesta natureza: qualquer outra nota serve
+        return [] if seguem else fora
+    ocupava = {e["nota_id"]: e["chave"] for e in esp}
+    vazias = {e["chave"] for e in _casar_saidas(esp, [n for n in seguem if n["coligada"] == lotufo]) if e["nota_id"] is None}
+    return [n for n in fora if ocupava.get(n["id"]) in vazias]
 
 
 def documentos_inativos(conn, medicao_id: int) -> set[int]:

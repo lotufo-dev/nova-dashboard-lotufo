@@ -1002,6 +1002,32 @@ def test_nota_cancelada_pela_impressao_o_envio_diz_que_falta_a_nova(conn, propri
     assert (_item_das_notas(conn, mid)["sem_pdf"], _faltas_de_nota(conn, cid, mid)) == ([], [])
 
 
+@pytest.mark.parametrize("falta_outra", [False, True], ids=["uma-nota", "duas-notas"])
+def test_nota_nova_com_o_valor_certo_no_lugar_da_cancelada_nao_falta(conn, propria, _texto, falta_outra):
+    """A nota saiu com o valor errado, por isso foi cancelada; a nova traz o do espelho e ocupa o lugar dela. A cancelada
+    segue ligada ate' o RM, mas nao falta outra. A que falta por outro motivo continua sendo so' a que falta."""
+    cid, mid = propria
+    esp = notas._espelho_vigente(conn, mid)
+    (saida,) = esp["saidas"]
+    if falta_outra:
+        segunda = {**saida, "chave": "segunda", "municipio": "Cuiabá", "valor": 1234567, "iss": 0, "inss": 0, "irrf": 0,
+                   "liquido": 1234567}
+        conn.execute("UPDATE espelhos SET saidas=? WHERE id=?", (json.dumps([saida, segunda]), esp["id"]))
+        conn.commit()
+    boa = _fixture("3106-mt402-danfse.txt").replace("Cuiabá", "Rondonópolis")
+    errada = boa.replace("719.190,72", "719.190,70")
+    assert errada != boa
+    _texto(errada)
+    notas.anexar_pdf(conn, U, mid, PDF + b"%errada", "NF 3106.pdf")
+    _texto(_cancelada_no_portal(errada))
+    notas.anexar_pdf(conn, U, mid, PDF + b"%cancelada", "NF 3106 cancelada.pdf")
+    assert [n["numero_int"] for n in notas.canceladas_sem_a_nova(conn, mid)] == [3106]
+    _texto(boa.replace("NÚMERO DA NFS-E  3106", "NÚMERO DA NFS-E  3110"))
+    notas.anexar_pdf(conn, U, mid, PDF + b"%nova", "NF 3110.pdf")
+    assert notas.canceladas_sem_a_nova(conn, mid) == []
+    assert notas.faltam(conn, mid) == int(falta_outra)
+
+
 def test_nota_digitalizada_solta_de_novo_depois_de_cancelada_diz_que_ela_esta_cancelada(conn, propria, _texto):
     """O PDF digitalizado nao tem numero na leitura: a frase usa o que a pessoa digitou, em vez de erro do sistema."""
     _, mid = propria
