@@ -343,7 +343,7 @@ describe("Nova medição no kit (#925)", () => {
     preencher();
     await registrar();
     expect(texto(await screen.findByRole("alert")))
-      .toBe("A 13ª medição não foi registradaO arquivo planilha.pdf mudou no computador depois de escolhido. Escolha-o de novo.");
+      .toBe("O registro não foi enviadoO arquivo planilha.pdf mudou no computador depois de escolhido. Escolha-o de novo.");
   });
 
   // o servidor registrava, a resposta se perdia, e a página dizia "O servidor recusou o registro"
@@ -443,6 +443,24 @@ describe("Nova medição no kit (#925)", () => {
       await waitFor(() => expect(alerta()).toContain(JA_ENTROU));
       expect(window.location.pathname).toBe("/obras/7/medicoes/nova");
       expect(campo.value).toBe("1.200.000,00");
+    });
+
+    it("a medição que entrou, com o valor e a planilha corrigidos depois: a recusa fala só do envio de agora, e o botão a abre", async () => {
+      const s = servidor();
+      apiForm.mockReset().mockImplementationOnce(async () => { s.registradas = [{ id: 99, valor: 130000000 }]; s.fora = true; throw QUEDA; })
+        .mockRejectedValue(new RecusaDaTela("O arquivo mudou no computador depois de escolhido. Escolha-o de novo."));
+      render(pagina());
+      await formularioPronto();
+      preencher();
+      await registrar();
+      fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: "1.200.000,00" } });
+      s.fora = false;
+      await segundo();
+      await waitFor(() => expect(alerta()).toContain("13ª medição registrada"));
+      const ler = vi.spyOn(File.prototype, "arrayBuffer").mockRejectedValue(new DOMException("could not be read", "NotReadableError"));   // salva por cima
+      await registrar();
+      await waitFor(() => expect(alerta()).toBe("O registro não foi enviadoO arquivo mudou no computador depois de escolhido. Escolha-o de novo.Abrir a medição"));
+      ler.mockRestore();
     });
 
     it("quem já saiu da página não é levado dela: lê que ficou registrada", async () => {

@@ -64,8 +64,9 @@ const comChave = (recado: Recado, chave: string): Recado => (typeof recado === "
 /** Das tentativas sem resposta, a que entrou: esta ou, com outro conteudo, uma de antes dela. O mesmo registro que responde pelas duas
  *  e' o da de antes: o que mudou nao esta' nele. */
 async function aQueEntrou(d: Duvida): Promise<Duvida | undefined> {
+  // o que ja' se achou nao se pergunta de novo: o arquivo pode ter mudado no computador, e ai' nada mais se acharia igual.
   // so' a falha do servidor deixa a pergunta sem resposta, ou o arquivo que mudou, quando perguntar e' manda'-lo de novo
-  const achado = await d.entrou().catch((e: unknown) => { if (e instanceof ApiErro || e instanceof RecusaDaTela) throw e; return null; });
+  const achado = d.achado ?? await d.entrou().catch((e: unknown) => { if (e instanceof ApiErro || e instanceof RecusaDaTela) throw e; return null; });
   const antes = d.antes && await aQueEntrou(d.antes);
   if (!achado || (antes && JSON.stringify(antes.achado) === JSON.stringify(achado))) return antes;
   d.achado = achado;

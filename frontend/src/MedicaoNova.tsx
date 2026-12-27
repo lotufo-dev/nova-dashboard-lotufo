@@ -294,7 +294,8 @@ function useRegistro(falas: ReturnType<typeof falasDaMedicao>, obra: string) {
   const abrir = useRef<(() => void) | undefined>(undefined);       // a pagina do que a tentativa de antes gravou
   function recusar(e: unknown) {
     const motivo = mensagemDeErro(e);
-    if (e instanceof RecusaDaTela) setRecusa({ titulo: falas.naoDeu, motivo, abrir: abrir.current, escolher: true });
+    // o titulo fala so' deste clique: a tentativa de antes pode ter registrado
+    if (e instanceof RecusaDaTela) setRecusa({ titulo: "O registro não foi enviado", motivo, abrir: abrir.current, escolher: true });
     else if (!semResposta(e)) setRecusa({ titulo: falas.recusou, motivo, abrir: abrir.current });
     else setRecusa(motivo === SEM_CONEXAO ? { titulo: falas.naoDeu, motivo } : { titulo: `Não foi possível confirmar ${falas.se}`, motivo: SEM_CONEXAO });
   }
