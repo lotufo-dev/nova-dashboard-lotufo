@@ -2021,6 +2021,21 @@ describe("Página da medição: Análise do órgão, Espelhos e Notas", () => {
     expect(aba("Espelhos").getAttribute("aria-disabled")).toBe("true");
   });
 
+  it("a revisão relê a página duas vezes seguidas: se só a segunda falha, o alto avisa, e recarregar tira o aviso", async () => {
+    let lidas = 0;
+    responder({ ...BASE, "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    trocar("/api/contratos/1/medicoes", () => { if (++lidas === 3) throw new ApiErro(503, "Servidor indisponível"); return [ENVIADA]; });
+    apiForm.mockResolvedValue({ ok: true });
+    pagina();
+    await registrarRevisao(await painel("Análise do órgão"));
+    await waitFor(() => expect(lidas).toBe(3));
+    expect(await screen.findByText("Salvo, mas a página não foi recarregada.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Recarregar a página" }));
+    await waitFor(() => expect(lidas).toBe(4));
+    await new Promise(r => setTimeout(r, 20));
+    expect(screen.queryByText("Salvo, mas a página não foi recarregada.")).toBeNull();
+  });
+
   it("Espelhos: o total se confere com o aprovado de cada medição (senão o pedido)", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_gerado", valor_atestado_centavos: 999999 },
       { ...MEDICAO, id: 6, tipo: "reajuste", estado: "espelho_gerado", valor_protocolado_centavos: 50001 }] });

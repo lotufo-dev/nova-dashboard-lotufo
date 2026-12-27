@@ -341,7 +341,14 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     setAtos(n => n + 1);
     await Promise.all([lerAvisos(), protocolos.carregar()]);
   };
-  const recarregar = () => { void reler().catch(() => {}); };
+  // Dois atos seguidos releem juntos: so' a releitura mais nova diz se a pagina ficou em dia. Se ela falha, a tela segue com o
+  // de antes, e o alto avisa.
+  const recarregar = () => {
+    const minha = ++releituraDoAto.current;
+    setNaoRecarregou(false);
+    void reler().catch(() => { if (minha === releituraDoAto.current) setNaoRecarregou(true); })
+      .finally(() => { if (minha === releituraDoAto.current) setRelendo(false); });
+  };
   // Devolve se a GRAVACAO foi aceita, assim que o servidor confirma: a janela fecha ja', e a pagina se rele por tras, com os
   // botoes que gravam desligados ate' acabar. A confirmacao vai na mensagem flutuante; a recusa, perto de onde se agiu (na
   // janela aberta, ou no alto).
@@ -352,10 +359,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       const resposta = await fn();
       gravou = true;
       // outro ato pode gravar antes de esta releitura acabar (o aceite da diferenca logo depois do boletim): vale a dele
-      const minha = ++releituraDoAto.current;
       setRelendo(true);
-      void reler().catch(() => { if (minha === releituraDoAto.current) setNaoRecarregou(true); })
-        .finally(() => { if (minha === releituraDoAto.current) setRelendo(false); });
+      recarregar();
       if (mensagemFeito) mostrar({ titulo: typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito, comemorar: opcoes?.comemorar });
     } catch (e) {
       if (gravou) setNaoRecarregou(true); else setErro(mensagemDeErro(e));
@@ -921,7 +926,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   );
   const linhaDoTempo = <LinhaDoTempo eventos={eventos} aberto={tempoAberto} aoAbrir={() => setTempoAberto(true)} />;
   const topo = naoRecarregou ? (
-    <Aviso tom="alerta" titulo="Salvo, mas a página não foi recarregada." acoes={<Botao tom="contorno" pequeno onClick={() => { setNaoRecarregou(false); recarregar(); }}>Recarregar a página</Botao>}>
+    <Aviso tom="alerta" titulo="Salvo, mas a página não foi recarregada." acoes={<Botao tom="contorno" pequeno onClick={recarregar}>Recarregar a página</Botao>}>
       Recarregue para ver o resultado.
     </Aviso>
   ) : erro && painel === null ? <Recusa>{erro}</Recusa> : null;
