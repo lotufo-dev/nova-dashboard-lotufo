@@ -1312,6 +1312,10 @@ def mudar_estado(conn, usuario_id: int, medicao_id: int, novo: str, motivo: str 
             if atual == "prevista" and novo == "protocolada":
                 dica = " (protocolar é pelo registro de protocolo, que congela o valor)"
             raise ValueError(f"Transição inválida: {atual} → {novo}{dica}")
+        if novo in ("cancelada", "desistida"):
+            from app import envio_reserva   # import local, como em conferir_espelho_da_planilha
+            envio_reserva.recusar_medicao_em_envio(
+                conn, medicao_id, "cancelar a medição" if novo == "cancelada" else "registrar a desistência")
         # COALESCE: motivo=None PRESERVA o motivo anterior em vez de apaga-lo (uma transicao
         # sem motivo novo nao e' um pedido de esquecer o antigo).
         # `AND estado=?`: a transicao so vale a partir do estado que foi validado. Se outro

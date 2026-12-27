@@ -767,6 +767,7 @@ def enviar(conn, usuario: dict, espelho_id: int, para: list[str], copia: list[st
         agora = detalhe(conn, espelho_id)
         if agora["envio_externo_em"] != d["envio_externo_em"]:
             raise _ja_enviado_por_fora(agora["envio_externo"])
+        _recusar_medicao_fechada(agora, "o espelho não pode ser enviado")      # cancelada entre a leitura e a reserva
         anexos = []
         for a in d["arquivos"]:
             rel = conn.execute("SELECT arquivo FROM medicao_documentos WHERE id=?",

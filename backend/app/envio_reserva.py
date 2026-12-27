@@ -102,6 +102,37 @@ def reservado(conn, reservado_em: str, reservado_por: int | None) -> EnvioEmAnda
         "ENVIO_RESERVADO", _local(reservado_em).isoformat(), nome, _liberavel(reservado_em).isoformat())
 
 
+# Os e-mails que levam documento de uma medicao: a tabela, o que sai e as linhas dela que levam a medicao. O reajuste vai
+# junto na planilha/carta da medicao de mesmo nº e competencia, que e' a dona da linha do envio
+_DA_MEDICAO = (
+    ("protocolos", "a nota", "SELECT protocolo_id FROM protocolo_medicoes WHERE medicao_id=:id"),
+    ("espelhos", "o espelho", "SELECT espelho_id FROM espelho_medicoes WHERE medicao_id=:id"),
+    ("medicao_planilha_envios", "a planilha/carta",
+     "SELECT t.id FROM medicao_planilha_envios t JOIN medicoes x ON x.id=t.medicao_id JOIN medicoes m ON m.id=:id "
+     "WHERE x.id=m.id OR (m.tipo='reajuste' AND x.contrato_id=m.contrato_id AND x.numero=m.numero "
+     "AND x.competencia=m.competencia)"),
+    ("medicao_complemento_envios", "o complemento da planilha/carta",
+     "SELECT id FROM medicao_complemento_envios WHERE medicao_id=:id"),
+    ("medicao_resposta_pedido_envios", "a resposta ao pedido do órgão",
+     "SELECT id FROM medicao_resposta_pedido_envios WHERE medicao_id=:id"),
+    ("medicao_assinados_envios", "os documentos assinados",
+     "SELECT id FROM medicao_assinados_envios WHERE medicao_id=:id OR reajuste_id=:id"))
+
+
+def recusar_medicao_em_envio(conn, medicao_id: int, para: str) -> None:
+    """Com o e-mail de um documento da medicao saindo (ou preso), ela nao se encerra: o documento chegaria ao destino e a
+    medicao ficaria cancelada. `para`: o ato recusado, no texto. Dentro da transacao de quem encerra: a reserva vem
+    antes do e-mail, entao dos dois atos ao mesmo tempo so' um vence."""
+    for tabela, o_que, ids in _DA_MEDICAO:
+        r = conn.execute(f"SELECT envio_reservado_em, envio_reservado_por FROM {tabela} "
+                         f"WHERE envio_reservado_em IS NOT NULL AND id IN ({ids}) LIMIT 1", {"id": medicao_id}).fetchone()
+        if r is not None:
+            raise ValueError(f"O e-mail com {o_que} desta medição está saindo (iniciado às "
+                             f"{_hora(r['envio_reservado_em'])} por {_nome(conn, r['envio_reservado_por'])}): aguarde o "
+                             f"envio terminar para {para}. Se o envio foi interrompido, confira a caixa de Enviados do "
+                             "Outlook e libere o envio.")
+
+
 def reservar(conn, tabela: str, id_: int, usuario_id: int, envio_id_visto: int | None = None) -> None:
     """Reserva a linha para enviar, ou levanta EnvioEmAndamento.
 

@@ -490,6 +490,42 @@ def test_dois_registros_por_fora_simultaneos_dao_um_200_e_um_409(client_admin, a
         c.close()
 
 
+def test_medicao_com_o_espelho_saindo_nao_se_cancela(client_admin, ambiente_api, monkeypatch):
+    """O cancelamento pedido com o e-mail ao faturamento saindo e' recusado; so' o envio vale."""
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    c = db.get_conn()
+    mid = c.execute("SELECT medicao_id FROM espelho_medicoes WHERE espelho_id=?", (eid,)).fetchone()[0]
+    c.close()
+    respostas = []
+
+    def outra_pessoa():
+        t = threading.Thread(target=lambda: respostas.append(
+            client_admin.post(f"/api/medicoes/{mid}/estado", json={"estado": "cancelada"})))
+        t.start(); t.join()
+    falso = CorreioFalso(no_meio=outra_pessoa)
+    monkeypatch.setattr(correio, "cliente", falso)
+    assert client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo).status_code == 200
+    assert respostas[0].status_code == 422 and "O e-mail com o espelho desta medição está saindo" in respostas[0].json()["detail"]
+    assert client_admin.get(f"/api/medicoes/{mid}").json()["estado"] == "espelho_enviado"
+
+
+def test_medicao_cancelada_entre_a_leitura_e_a_reserva_nao_leva_o_espelho(client_admin, ambiente_api, monkeypatch):
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    reservar = espelhos.envio_reserva.reservar
+
+    def cancela_antes(conn, *a):
+        conn.execute("UPDATE medicoes SET estado='cancelada' WHERE id IN "
+                     "(SELECT medicao_id FROM espelho_medicoes WHERE espelho_id=?)", (eid,))
+        conn.commit()
+        return reservar(conn, *a)
+    monkeypatch.setattr(espelhos.envio_reserva, "reservar", cancela_antes)
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo)
+    assert r.status_code == 422 and "está cancelada" in r.json()["detail"], r.text
+    assert falso.enviados == [] and _estado(eid) == ({"envio_id": None, "envio_reservado_em": None}, 0)
+
+
 @pytest.mark.parametrize("espera", [0.3, 0.0], ids=["graph-lento", "instantaneo"])
 def test_registro_por_fora_e_envio_pelo_sistema_simultaneos_so_um_vence(client_admin, ambiente_api, monkeypatch, espera):
     """Os dois atos na mesma largada: ou o e-mail sai e o registro por fora e' recusado, ou o registro entra e o
