@@ -674,7 +674,13 @@ def test_listar_traz_o_medido_do_mes_fechado_igual_ao_do_fechamento(client_admin
                                            "referencia_competencia": "2026-08", "referencia_centavos": 0,
                                            "medida": False, "esperada": True}
     f = fechamento.fechamento(conn, hoje)
+    # a soma das obras, com a que mediu e ja' se encerrou, e' o medido da Início
+    conn.execute(ins, (parada, 1, "execucao", "2026-09", "boletim_recebido", 3_000_01, 3_000_01))
+    conn.execute("UPDATE contratos SET estado='encerrado' WHERE id=?", (parada,))
+    conn.commit()
     conn.close()
+    assert sum(c["medido_mes"]["valor_centavos"] for c in client_admin.get("/api/contratos").json()) == 47_530_01 + 3_000_01 \
+        == client_admin.get("/api/inicio/painel").json()["medido"]["valor_centavos"]
     do_fechamento = {m["competencia"]: {o["contrato_id"]: o["medido_centavos"] for o in m["obras"]} for m in f["meses"]}
     assert lista[cid]["medido_mes"]["valor_centavos"] == do_fechamento["2026-09"][cid]
     assert lista[cid]["medido_mes"]["referencia_centavos"] == do_fechamento["2026-08"][cid]

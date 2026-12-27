@@ -160,8 +160,9 @@ export function numerosDe(obras: ObraLista[]): NumerosCarteira {
     const ea = emAbertoDe(o);
     if (ea !== null) n.emAberto = (n.emAberto ?? 0) + ea;
     const ativa = naSituacao(o, "andamento");
+    // a obra encerrada que mediu na competencia tambem conta, como na Início e no Fechamento
     const mm = o.medido_mes;
-    if (mm && ativa) {
+    if (mm) {
       n.mes ??= { competencia: mm.competencia, valor: 0, referencia: mm.referencia_competencia, valorReferencia: mm.referencia_competencia ? 0 : null, medidas: 0, esperadas: 0 };
       n.mes.valor += mm.valor_centavos;
       if (n.mes.valorReferencia !== null) n.mes.valorReferencia += mm.referencia_centavos ?? 0;

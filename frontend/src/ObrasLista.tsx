@@ -281,9 +281,13 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
   const visiveis = escopo.filter(o => casa(o));
   const filtrando = !!(r.q || (r.farol && !semFarol) || r.termina);
   const nums = numerosDe(escopo);
-  // o Em aberto e' o do contratante inteiro, qualquer situacao (a encerrada ainda pode ter nota em aberto): o mesmo
-  // numero que o Financeiro mostra no link ao lado, que recorta so' pelo contratante
-  nums.emAberto = numerosDe(todas.filter(doContratante)).emAberto;
+  // o Em aberto e' o das obras a' vista, como o da linha do contratante; o das outras (a encerrada ainda pode ter nota em
+  // aberto) vai embaixo, e os dois somados sao o do Financeiro, que recorta so' pelo contratante (tela aprovada em 03/12/2026)
+  const inteiro = numerosDe(todas.filter(doContratante));
+  if (inteiro.emAberto !== null) nums.emAberto ??= 0;
+  const foraDaVista = (inteiro.emAberto ?? 0) - (nums.emAberto ?? 0);
+  // o medido do mes e' o da carteira: a obra que mediu e ja' se encerrou esta' nele (o mesmo da Início)
+  if (r.situacao === "andamento") nums.mes = inteiro.mes;
   const nomeCt = contratanteValido ? chaves.get(contratanteValido) ?? contratanteValido : null;
   const hoje = hojeLocal();
 
@@ -410,6 +414,11 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
             </Link>
           </span>
           {nums.emAberto === null && <span className="k-numero__apoio">em conferência com o RM</span>}
+          {foraDaVista !== 0 && (
+            <span className="k-numero__apoio"><button type="button" className="k-link" onClick={() => mudar({ situacao: "todas" })}>
+              {foraDaVista > 0 ? "+ " : ""}{curto(foraDaVista)} em {r.situacao === "andamento" ? "encerradas" : "outras situações"}
+            </button></span>
+          )}
         </div>
         <div className="k-numero"><span className="k-numero__rotulo">Medido em {meses?.extenso ?? "—"}</span><span className="k-numero__valor">{celMes}</span><span className="k-numero__apoio">{apoioMes}</span></div>
         {nums.comLeitura > 0 ? (
