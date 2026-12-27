@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Cabecalho } from "./obraDados";
 import { JanelaEnvioExterno } from "./JanelaEnvioExterno";
-import ObraPrazos, { JanelaCartaExterna, type PleitoObra } from "./ObraPrazos";
+import ObraPrazos, { JanelaCartaExterna, JanelaRespostaProrrogacao, type PleitoObra } from "./ObraPrazos";
 
 // Issue #1082, item 1: a carta de prazo protocolada antes de existir na dashboard entra com a data real e a
 // justificativa. O servidor e' simulado; o dado, inventado.
@@ -37,7 +37,10 @@ describe("Registrar envio externo da carta", () => {
     const aoGravar = abrir();
     fireEvent.change(data(), { target: { value: "2026-11-03" } });
     expect(screen.getByText(/anterior à criação do ofício na dashboard \(10\/12\/2026\)/)).toBeTruthy();
-    expect(botao().hasAttribute("disabled")).toBe(true);
+    fireEvent.click(botao());                    // ligado: o clique diz o que falta, no campo
+    expect(screen.getByText("Escreva a justificativa, com pelo menos 10 caracteres.")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText(/Justificativa/));
+    expect(apiForm).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText(/Justificativa/), { target: { value: "Protocolada no SIGA antes da dashboard" } });
     expect(botao().hasAttribute("disabled")).toBe(false);
     fireEvent.click(botao());
@@ -77,10 +80,20 @@ describe("Registrar carta enviada", () => {
     const aoGravar = vi.fn();
     render(<JanelaCartaExterna contratoId={7} hoje="2026-12-16" aoFechar={() => {}} aoGravar={aoGravar} />);
     const registrar = () => screen.getByRole("button", { name: "Registrar carta" });
-    expect(registrar().hasAttribute("disabled")).toBe(true);
+    // o botao fica ligado: o clique leva ao campo que falta, que pode estar fora da vista, e a frase aparece nele
+    expect(registrar().hasAttribute("disabled")).toBe(false);
+    fireEvent.click(registrar());
+    expect(screen.getByText("Escolha o que é a carta.")).toBeTruthy();
+    expect(screen.getByText("Escolha por onde a carta foi enviada.")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText("Pedido de reequilíbrio"));
     fireEvent.click(screen.getByLabelText("Outra carta"));
+    expect(screen.queryByText("Escolha o que é a carta.")).toBeNull();
+    fireEvent.click(registrar());
+    expect(screen.getByText("Escreva o assunto da carta.")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText(/^Assunto/));
     fireEvent.click(screen.getByLabelText("SIGA/SEI"));
-    expect(registrar().hasAttribute("disabled")).toBe(true);          // sem o assunto
+    expect(screen.queryByText("Escolha por onde a carta foi enviada.")).toBeNull();
+    expect(apiForm).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText(/^Assunto/), { target: { value: "Pedido de vistoria parcial" } });
     fireEvent.change(screen.getByLabelText(/Nº do ofício/), { target: { value: "438" } });
     fireEvent.change(document.querySelector<HTMLInputElement>('input[type="date"]')!, { target: { value: "2026-11-24" } });
@@ -93,5 +106,20 @@ describe("Registrar carta enviada", () => {
     // o numero repetido espera ser lido: o alerta nao some sozinho
     expect(aoGravar.mock.calls[0][0]).toEqual({ titulo: "Carta registrada, com nº de ofício repetido.", tom: "alerta", permanente: true,
       texto: "Outra carta CT-438-LT-2026, enviada em 24/11/2026. O nº também está em: pleito de prazo 3 (Obra)." });
+  });
+});
+
+describe("Registrar resposta do órgão", () => {
+  it("sem a resposta escolhida, o clique diz o que falta no campo e nada vai ao servidor", () => {
+    render(<JanelaRespostaProrrogacao p={PLEITO} hoje="2026-12-16" aoFechar={() => {}} aoGravar={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Registrar resposta" }));
+    expect(screen.getByText("Escolha a resposta do órgão.")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText("Resposta"));
+    fireEvent.change(screen.getByLabelText("Resposta"), { target: { value: "deferido" } });
+    fireEvent.change(data(), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Registrar resposta" }));
+    expect(screen.getByText("Informe a data da resposta.")).toBeTruthy();
+    expect(document.activeElement).toBe(data());
+    expect(api).not.toHaveBeenCalled();
   });
 });
