@@ -221,9 +221,8 @@ export function textoCobranca(c: CobrancaDoc | null | undefined, hoje: string, a
     return { falha: true, valor: "Não enviada hoje", apoio: partes.join(" · ") };
   }
   if (c.nao_confirmada) {
-    const dia = c.nao_confirmada.slice(0, 10);
-    return { falha: true, valor: dia === hoje ? "Não confirmada hoje" : `Não confirmada em ${ddmm(dia)}`,
-             apoio: [`o e-mail das ${c.nao_confirmada.slice(11, 16)} pode não ter saído`, c.ultima ? `última em ${quando(c.ultima)}` : ""].filter(Boolean).join(" · ") };
+    return { falha: true, valor: "Não confirmada",
+             apoio: [`o e-mail de ${quando(c.nao_confirmada)} pode não ter saído`, c.ultima ? `última em ${quando(c.ultima)}` : ""].filter(Boolean).join(" · ") };
   }
   if (!c.ultima) return null;
   const v = quando(c.ultima);
