@@ -31,6 +31,7 @@ import { useProtocolos } from "./Protocolo";
 import type { ComQuem } from "./filaMedicoes";
 import { diasUteis, type ListaMedicoes } from "./listaMedicoes";
 import type { PainelSiga, ProcessoSiga } from "./siga";
+import { EVENTO_RESPOSTAS_LIDAS } from "./respostasOrgao";
 import { type Origem, type Rota, substituir, useRota } from "./rota";
 import { Link } from "./Link";
 import { fmtCompetencia, fmtData, fmtDataPura, fmtHora, fmtMesExtenso } from "./tempo";
@@ -68,6 +69,9 @@ type LinhaFila = ListaMedicoes["grupos"][number]["linhas"][number];
 // com ele fechado (a revisao por enviar), o alvo nao abre e a pagina fica no passo da vez, que as mostra (`passoDasRespostas`)
 const SECAO_PASSO: Record<string, number> = { espelho: 3, notas: 4, protocolo: 5, "planilha-carta": 1, boletim: 2, respostas: 2,
   "etapa-1": 3, "etapa-2": 3, "etapa-3": 4, "etapa-4": 5, "etapa-5": 6 };
+
+/** O que a chegada de uma resposta por e-mail muda na medicao, nos avisos do alto. */
+const DAS_RESPOSTAS = ["orgao_respondeu_em", "terceiro_escreveu", "siga_outro_link", "nota_devolvida", "planilha_devolvida"] as const;
 
 // #712 (docs/adr/0008): a pendencia sem data da medicao que nenhum passo desta pagina mostra sozinho. Vem da fila de
 // avisos do servidor (a mesma da lateral da obra), que a agenda nao mostra por nao ter data. A nota maior que a
@@ -258,6 +262,23 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     carregar().catch(e => { if (g === geracao.current) setErro(mensagemDeErro(e)); });
     return () => { geracao.current += 1; };
   }, [contratoId, medicaoId, carregar, abertura]);
+
+  // Chegou resposta com a pagina aberta: a lista das respostas se rele sozinha, e os avisos do alto tambem. So' eles mudam: o
+  // passo aberto e o que se digita nele ficam como estao
+  useEffect(() => {
+    const reler = () => {
+      const g = geracao.current;
+      void api<Medicao[]>(`/api/contratos/${contratoId}/medicoes`).then(novas => {
+        if (g !== geracao.current || !Array.isArray(novas)) return;
+        setMedicoes(atuais => atuais && atuais.map(x => {
+          const nova = novas.find(n => n.id === x.id);
+          return nova ? { ...x, ...Object.fromEntries(DAS_RESPOSTAS.map(k => [k, nova[k]])) } : x;
+        }));
+      }).catch(() => {});       // a lista das respostas diz a falha dela
+    };
+    window.addEventListener(EVENTO_RESPOSTAS_LIDAS, reler);
+    return () => window.removeEventListener(EVENTO_RESPOSTAS_LIDAS, reler);
+  }, [contratoId]);
 
   // A ancora (#passo-5, #boletim, ou as antigas #etapa-4, #notas...) abre o passo na pagina; de novo a cada abertura, que
   // acima esquece o passo escolhido.

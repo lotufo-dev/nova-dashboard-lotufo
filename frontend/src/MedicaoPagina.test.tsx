@@ -5,6 +5,7 @@ import type { Usuario } from "./Login";
 import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { MS_PERGUNTA } from "./pedidoConferido";
+import { EVENTO_RESPOSTAS_LIDAS } from "./respostasOrgao";
 import { irHref } from "./rota";
 
 // A pagina da medicao no kit (prototipo final-kit, 03/12/2026): a faixa da situacao, os avisos, as abas dos passos com o
@@ -174,6 +175,27 @@ describe("Página da medição: as respostas por e-mail do órgão", () => {
     expect(marcadas.map(a => a.textContent)).toEqual(["Análise do órgão"]);
     fireEvent.click(screen.getByRole("link", { name: "Ver a resposta" }));
     expect(await within(await painel("Análise do órgão")).findByText("Falta a certidão.")).toBeTruthy();
+  });
+
+  it("a resposta que chega com a página aberta aparece nela e no alto, sem fechar o passo nem o formulário aberto", async () => {
+    const passos = [1, 2, 3, 4, 5, 6], antes = resposta(1, "Recebido.", { envio_tipo: "planilha" });
+    let chegou = false;
+    responder({ "/api/contratos/1/espelho": ATIVA, "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    api.mockImplementation(((base) => async (u: string, o?: RequestInit) => (
+      u === "/api/contratos/1/medicoes" ? [{ ...enviadaEm("planilha_enviada")[0], passos, orgao_respondeu_em: chegou ? "2026-12-12T14:00:00Z" : "2026-12-11T14:00:00Z" }]
+        : u === "/api/medicoes/5/respostas-orgao" ? (chegou ? [resposta(2, "Falta a ART.", { envio_tipo: "planilha" }), antes] : [antes])
+          : base(u, o)))(api.getMockImplementation()!));
+    pagina();
+    const corpo = await painel("Análise do órgão");
+    expect(await within(corpo).findByText("Recebido.")).toBeTruthy();
+    expect(textosDosAvisos()).toEqual(["O órgão respondeu em 11/12/2026."]);
+    const campo = within(corpo).getByLabelText("Processo ou link do SIGA") as HTMLInputElement;
+    fireEvent.change(campo, { target: { value: "2026/123" } });
+    chegou = true;
+    act(() => { window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS)); });
+    expect(await within(corpo).findByText("Falta a ART.")).toBeTruthy();
+    await waitFor(() => expect(textosDosAvisos()).toEqual(["O órgão respondeu em 12/12/2026."]));
+    expect((within(corpo).getByLabelText("Processo ou link do SIGA") as HTMLInputElement).value).toBe("2026/123");
   });
 
   it("a mensagem da consorciada em cópia: o alto diz o nome de quem escreveu, e a aba não fala em resposta do órgão", async () => {

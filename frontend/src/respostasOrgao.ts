@@ -76,7 +76,8 @@ export type PlanilhaDaResposta = {
   mesmo_dia_da?: number | null;
 };
 
-/** Disparado na janela quando uma leitura registrou resposta nova: a tela aberta rele a lista dela. */
+/** Disparado na janela quando ha' resposta nova: a que a leitura desta aba registrou, e a que o servidor ou outra pessoa leu e
+ *  o sino soube primeiro. A tela aberta rele a lista dela. */
 export const EVENTO_RESPOSTAS_LIDAS = "respostas-orgao-lidas";
 /** Issue #654: disparado depois de TODA leitura que o servidor respondeu, com ou sem resposta nova: o aviso flutuante
  *  rele as respostas nao vistas (a que outra sessao da mesma pessoa registrou tambem aparece). */

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, EVENTO_SESSAO_VOLTOU } from "./api";
-import { EVENTO_LEITURA_FEITA, mostradaNaTela } from "./respostasOrgao";
+import { EVENTO_LEITURA_FEITA, EVENTO_RESPOSTAS_LIDAS, mostradaNaTela } from "./respostasOrgao";
 import Sino, { quandoFoi, rotaDoDestino, type ItemSino } from "./Sino";
 
 // O sino do topo (moldura do kit, 03/12/2026): o servidor manda os itens ja' na ordem e no recorte do perfil (GET
@@ -143,6 +143,27 @@ describe("Sino", () => {
     act(() => mostradaNaTela([940, 939]));
     expect(await screen.findByRole("button", { name: "Sem notificações" })).toBeTruthy();
     expect(api).toHaveBeenCalledWith("/api/correio/respostas/vistas/71", { method: "POST", body: JSON.stringify({ ate: 940 }) });
+  });
+
+  it("a resposta que o servidor leu manda a página aberta se reler: quando o sino sabe dela, e no clique", async () => {
+    const reler = vi.fn();
+    window.addEventListener(EVENTO_RESPOSTAS_LIDAS, reler);
+    try {
+      servidor([{ ...RESPOSTA, id: "resposta:74:960", medicao_id: 74, ate: 960 }]);
+      montar();
+      await screen.findByRole("button", { name: "Notificações, 1 item" });
+      expect(reler).not.toHaveBeenCalled();                  // a página acabou de ler as dela
+      servidor([{ ...RESPOSTA, id: "resposta:74:961", medicao_id: 74, ate: 961 }]);
+      act(() => { window.dispatchEvent(new Event(EVENTO_LEITURA_FEITA)); });
+      await waitFor(() => expect(reler).toHaveBeenCalledTimes(1));
+      act(() => { window.dispatchEvent(new Event(EVENTO_LEITURA_FEITA)); });
+      await waitFor(() => expect(api.mock.calls.filter(c => c[0] === "/api/sino")).toHaveLength(3));
+      await act(async () => {});
+      expect(reler).toHaveBeenCalledTimes(1);                // a mesma não relê de novo
+      fireEvent.click(screen.getByRole("button", { name: "Notificações, 1 item" }));
+      fireEvent.click(within(painel()).getByRole("link"), { button: 0 });
+      expect(reler).toHaveBeenCalledTimes(2);
+    } finally { window.removeEventListener(EVENTO_RESPOSTAS_LIDAS, reler); }
   });
 
   it("o aviso com duas mensagens só sai quando as duas apareceram na página", async () => {

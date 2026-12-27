@@ -3,7 +3,7 @@ import { api, EVENTO_SESSAO_VOLTOU } from "./api";
 import { EVENTO_CONTA_MICROSOFT } from "./contaMicrosoft";
 import { IconeKit } from "./iconesKit";
 import { TentarNovamente } from "./pecasKit";
-import { apareceuNaTela, EVENTO_LEITURA_FEITA, EVENTO_RESPOSTAS_NA_TELA } from "./respostasOrgao";
+import { apareceuNaTela, EVENTO_LEITURA_FEITA, EVENTO_RESPOSTAS_LIDAS, EVENTO_RESPOSTAS_NA_TELA } from "./respostasOrgao";
 import { cliqueSimples, hrefDe, type AbaAdmin, type Ir, type Rota } from "./rota";
 import { diaHora, diaLocal } from "./tempo";
 import { useUmaPorVez } from "./umaPorVez";
@@ -89,6 +89,8 @@ export default function Sino({ ir }: { ir: Ir }) {
   // as respostas dispensadas nesta sessao (linha -> ultima resposta vista): a leitura que chega depois nao as traz de volta
   const vistas = useRef(new Map<string, number>());
   const umaPorVez = useUmaPorVez();
+  // a ultima resposta que o sino ja' conhece; null ate' a primeira leitura (a pagina aberta acabou de ler as dela)
+  const conhecida = useRef<number | null>(null);
 
   // Duas leituras podem estar no ar (a do intervalo e a do fim da leitura das respostas): so' a ultima pedida vale, e
   // nenhuma grava depois de a peca sair da tela.
@@ -104,6 +106,10 @@ export default function Sino({ ir }: { ir: Ir }) {
       .then(r => {
         if (!vale()) return;
         setFalhou(false);
+        // a resposta que o servidor (a cada 10 minutos) ou um colega leu: a pagina aberta ainda nao a tem
+        const ultima = Math.max(0, ...(r?.itens ?? []).map(i => (i.tipo === "resposta" ? i.ate ?? 0 : 0)));
+        if (conhecida.current !== null && ultima > conhecida.current) window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS));
+        conhecida.current = Math.max(ultima, conhecida.current ?? 0);
         setItens((r?.itens ?? []).filter(i => !(i.tipo === "resposta" && i.medicao_id !== undefined
           && (i.ate ?? 0) <= (vistas.current.get(chaveDaLinha(i)) ?? -1))));
       })
@@ -239,7 +245,10 @@ export default function Sino({ ir }: { ir: Ir }) {
               <li key={i.id} className={`k-sino__linha${resposta ? " k-sino__linha--dispensavel" : ""}`}>
                 <a className="k-sino__item" href={hrefDe(para, undefined, secao)}
                   onClick={ev => {
-                    if (cliqueSimples(ev)) { ev.preventDefault(); setAberto(false); ir(para, secao ? { secao } : undefined); }
+                    if (!cliqueSimples(ev)) return;
+                    ev.preventDefault(); setAberto(false); ir(para, secao ? { secao } : undefined);
+                    // a pagina dela pode ja' estar aberta, lida antes de a resposta chegar
+                    if (resposta && !apareceuNaTela(i.ate)) window.dispatchEvent(new Event(EVENTO_RESPOSTAS_LIDAS));
                   }}>
                   <span className={`k-sino__icone ${resposta ? "k-sino__icone--info" : "k-sino__icone--ruim"}`}><IconeKit nome={resposta ? "balao" : "octo"} /></span>
                   <span className="k-sino__texto">
