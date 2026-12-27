@@ -107,6 +107,30 @@ describe("Janela", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  // o cancel e o close da janela de dentro chegam, pelo React, tambem a' de fora: fechar a confirmacao levava junto o e-mail escrito
+  it("janela dentro de janela: o Esc e o fechamento pelo navegador fecham só a de cima", async () => {
+    function Email() {
+      const [email, setEmail] = useState(true);
+      const [confirmar, setConfirmar] = useState(true);
+      return (
+        <Janela titulo="E-mail" aberta={email} aoFechar={() => setEmail(false)}>
+          <button type="button" onClick={() => setConfirmar(true)}>Enviar</button>
+          <Janela titulo="Confirmar" aberta={confirmar} aoFechar={() => setConfirmar(false)}><button type="button">Confirmar e enviar</button></Janela>
+        </Janela>
+      );
+    }
+    render(<Email />);
+    const abertas = () => screen.queryAllByRole("dialog").map(d => within(d).getAllByRole("heading")[0].textContent);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Confirmar e enviar" }), { key: "Escape" });
+    expect(abertas()).toEqual(["E-mail"]);
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    act(() => (screen.getByRole("dialog", { name: "Confirmar" }) as HTMLDialogElement).close());
+    await new Promise(r => setTimeout(r, 5));
+    expect(abertas()).toEqual(["E-mail"]);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(abertas()).toEqual([]);
+  });
+
   it("focoAoFechar: aberta sem foco (arrasto), ao fechar o foco vai para o alvo e não para o body", () => {
     function Arrasto() {
       const [aberta, setAberta] = useState(false);
