@@ -1400,6 +1400,10 @@ def _geral(raiz: Path, erros: list[str]) -> dict | None:
     for ph in ("{medicao}", "{obra}"):
         if ph not in str(f.get("assunto") or ""):
             erros.append(f"geral.yaml: faturamento.assunto: precisa conter {ph}")
+    try:                                      # `espelhos.previa_envio` preenche so' estes quatro
+        str(f.get("assunto") or "").format(medicao="", competencia="", obra="", instrumento="")
+    except (KeyError, IndexError, ValueError, AttributeError):
+        erros.append("geral.yaml: faturamento.assunto: use só os campos {medicao}, {competencia}, {obra} e {instrumento}")
     out = {"faturamento": {"para": para, "copia": copia, "assunto": str(f.get("assunto") or "").strip(),
                            "corpo": str(f.get("corpo") or "").strip()}}
     # Bloco 8: o total a receber so' vai para a tela da diretoria depois de conciliado; modelo do QDOP.

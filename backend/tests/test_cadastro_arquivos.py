@@ -314,6 +314,16 @@ def test_email_fora_de_lista_ou_invalido_e_recusado_na_obra_e_no_orgao(tmp_path,
         assert ca.preparar(pasta(certo))["avisos"] == []
 
 
+@pytest.mark.parametrize("campo", ["{periodo}", "{competencia", "{0}", "{medicao.x}"])
+def test_assunto_do_espelho_com_campo_que_o_envio_nao_preenche_e_recusado(tmp_path, campo):
+    """Passava no validar, e nenhuma obra conseguia mais abrir o envio do espelho ao faturamento."""
+    raiz = _escrever(tmp_path)
+    (raiz / "geral.yaml").write_text(GERAL, encoding="utf-8")
+    assert ca.preparar(raiz)["geral"]
+    (raiz / "geral.yaml").write_text(GERAL.replace("{competencia}", campo), encoding="utf-8")
+    assert _erros(raiz) == ["geral.yaml: faturamento.assunto: use só os campos {medicao}, {competencia}, {obra} e {instrumento}"]
+
+
 def test_copia_extras_do_contrato_normalizada_e_validada(tmp_path):
     cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "copia_extras": [" Eng.Obra@Lotufo.com ", "eng.obra@lotufo.com"]}]))
     assert cad["contratos"][0]["copia_extras"] == ["eng.obra@lotufo.com"]
