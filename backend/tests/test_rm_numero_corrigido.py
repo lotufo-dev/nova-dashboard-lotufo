@@ -268,6 +268,24 @@ def test_nota_em_dois_lancamentos_ativos_no_rm_avisa_a_repeticao(conn, tmp_path,
     assert _avisos(conn, mid, "nota_ausente_rm") == []
 
 
+@pytest.mark.parametrize("impressao", ["o mesmo arquivo", "outra impressao"])
+def test_nota_em_dois_lancamentos_o_pdf_anexado_de_novo_nao_a_deixa_em_dobro(conn, tmp_path, obra_propria, _texto, impressao):  # noqa: F811
+    """O PDF anexado de novo entra num dos dois lancamentos (docs/adr/0017: lancada em dobro, a nota segue por um deles). A linha
+    que esperava o RM se junta a ele, e o outro lancamento fica nas NFs sem medicao."""
+    mid, _ = obra_propria
+    _anexar(conn, mid, _texto)
+    _protocolar(conn, mid, "2026-07-20")
+    _rodada(conn, tmp_path, [_lancada(7, 3160), _lancada(8, 3161)], [])
+    duas = [_lancada(7, 3106), _lancada(8, 3106)]
+    _rodada(conn, tmp_path, duas, [])
+    _texto(_nota_como(notas._espelho_vigente(conn, mid)["saidas"][0], 3106))
+    notas.anexar_pdf(conn, USUARIO, mid, _pdf_com_texto("NFS 3106" + ("" if impressao == "o mesmo arquivo" else " de novo")), "NFS 3106.pdf")
+    for _ in range(2):
+        assert _de(conn, mid) == [(7, "pdf")] and _dinheiro(conn, mid)[0] == VALOR and _avisos(conn, mid) == []
+        assert 8 in [n["idmov"] for n in sincronizacao_rm.reconciliacao(conn)["nfs_sem_medicao"]]
+        _rodada(conn, tmp_path, duas, [])
+
+
 def _desligar(conn, mid, nf):
     """A correcao de cadastro do dono (`desligar_nf`)."""
     correcao_medicoes.executar(conn, 1, [{"operacao": "desligar_nf", "medicao_id": mid, "nf": nf, "coligada": 1,

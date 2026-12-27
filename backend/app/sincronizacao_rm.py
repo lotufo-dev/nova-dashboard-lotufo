@@ -216,8 +216,9 @@ def juntar_pdf_ao_lancamento(conn, usuario_id=None, medicao_id: int | None = Non
 
     So' junta com a prova inteira: medicao viva, mesma coligada, mesmo numero, mesmo valor, um lancamento ativo so', e
     ele sem outra medicao e sem o PDF de outra nota. O lancamento que ja' tem o PDF desta nota, nesta medicao (anexado de
-    novo), junta com qualquer valor: foi a pessoa que o pos ali. No resto nada muda sozinho: `notas._fora_da_medicao`
-    avisa onde a nota esta' e o que a pessoa faz.
+    novo), junta com qualquer valor, e tambem se a nota esta' lancada em dobro: foi a pessoa que o pos ali
+    (`notas._upsert_nota_pdf`). No resto nada muda sozinho: `notas._fora_da_medicao` avisa onde a nota esta' e o que a
+    pessoa faz.
 
     Fica a linha do RM, que tem os titulos: ela recebe o PDF, o "Validar" e a medicao em que o PDF foi anexado. A do PDF
     nao se apaga: vira 'substituida', sem numero de casamento nem documento, com o que ela era na auditoria. Roda na
@@ -232,6 +233,9 @@ def juntar_pdf_ao_lancamento(conn, usuario_id=None, medicao_id: int | None = Non
                                 AND situacao='ativa' AND (emissao=? OR valor_centavos=?)""",
                              (pdf["coligada"], pdf["numero_int"], pdf["emissao"], pdf["valor_centavos"])).fetchall()
         a_pdf = conn.execute(vinculos, (pdf["id"],)).fetchall()
+        if len(do_rm) > 1 and len(a_pdf) == 1:      # lancada em dobro: o lancamento em que a pessoa anexou o PDF, nesta medicao
+            do_rm = [x for x in do_rm if conn.execute("SELECT 1 FROM medicao_documentos WHERE id=? AND medicao_id=?",
+                                                      (x["documento_id"], a_pdf[0]["medicao_id"])).fetchone()]
         if len(do_rm) != 1 or len(a_pdf) != 1:
             continue
         rm_, a, a_rm = do_rm[0], a_pdf[0], conn.execute(vinculos, (do_rm[0]["id"],)).fetchall()

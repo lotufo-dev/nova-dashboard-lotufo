@@ -94,7 +94,8 @@ mesmo valor e um lançamento ativo só, que não está em outra medição nem co
 - Fica a linha do RM, que tem os títulos; ela recebe o PDF, o "Validar" e a medição em que o PDF foi anexado. A linha
   do PDF não se apaga: fica como substituída, fora de toda conta, com o que ela era na auditoria (`nota.juntada`).
 - O PDF que a pessoa anexa de novo na medição entra no lançamento de hoje, e as duas linhas se juntam na hora, mesmo
-  com o valor diferente do RM: foi a pessoa que o pôs ali.
+  com o valor diferente do RM ou com a nota lançada em dobro (o outro lançamento fica em "NFs sem medição"): foi a
+  pessoa que o pôs ali.
 - O PDF que o sistema não lê, solto de novo, abre outra vez o formulário de número, data e valor, e a nota digitada se
   junta na hora como a lida. No par medição e reajuste, o arquivo volta para a metade que já o tem.
 - No resto nada se mexe sozinho. A versão que tirava a nota da outra medição quando o vínculo era só pelo valor foi
