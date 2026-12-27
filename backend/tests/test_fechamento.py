@@ -2426,3 +2426,32 @@ def test_protocolado_das_competencias_e_o_do_mes_do_fechamento(contratantes):
     total = fechamento.em_aberto(c)["total"]
     for m in f["meses"]:
         assert m["em_aberto_centavos"] == sum(e["valor_centavos"] for e in total if e["competencia"] == m["competencia"])
+
+
+def test_conferencia_com_o_rm_nao_soma_a_fatura_do_consorcio_com_as_notas_da_empresa(exemplo):
+    """As notas da empresa ja' estao dentro da fatura do consorcio: a fatura se confere com o valor cheio, e elas com a cota.
+    Somar as duas acusava milhoes numa medicao certa."""
+    c, k = exemplo
+
+    def divergencias():
+        return {x["medicao_id"]: (x["valor_centavos"], x["alocado_centavos"], x["na_cota"])
+                for x in sincronizacao_rm.reconciliacao(c)["divergencias"]}
+    # valor impar: a cota de 50% de 2.000.001 e' 1.000.000,5; as notas da empresa podem arredondar para um lado ou outro
+    certa = medir(c, k, 1, "2026-09", "protocolada", 2_000_001, aprovado=2_000_001, protocolo="2026-10-02")
+    nota(c, 2_000_001, [certa], coligada=CONSORCIO)
+    nota(c, 600_000, [certa], coligada=EMPRESA, centro="5.001.001")
+    nota(c, 400_000, [certa], coligada=EMPRESA, centro="5.001.001")
+    so_fatura = medir(c, k, 2, "2026-09", "recebida", 800_001, aprovado=800_001, protocolo="2026-10-04")
+    nota(c, 800_001, [so_fatura], coligada=CONSORCIO)
+    assert divergencias() == {}
+    # o que difere de verdade continua: a nota da empresa contra a cota, e a fatura contra o valor cheio
+    empresa_menor = medir(c, k, 3, "2026-09", "protocolada", 600_001, aprovado=600_001, protocolo="2026-10-05")
+    nota(c, 600_001, [empresa_menor], coligada=CONSORCIO)
+    nota(c, 250_000, [empresa_menor], coligada=EMPRESA, centro="5.001.001")
+    fatura_maior = medir(c, k, 4, "2026-09", "protocolada", 400_001, aprovado=400_001, protocolo="2026-10-06")
+    nota(c, 500_001, [fatura_maior], coligada=CONSORCIO)
+    nota(c, 200_001, [fatura_maior], coligada=EMPRESA, centro="5.001.001")
+    propria = medir(c, _propria(c), 1, "2026-03", "protocolada", 700_001, aprovado=700_001, protocolo="2026-04-12")
+    nota(c, 700_000, [propria])
+    assert divergencias() == {empresa_menor: (300_001, 250_000, True), fatura_maior: (400_001, 500_001, False),
+                              propria: (700_001, 700_000, False)}

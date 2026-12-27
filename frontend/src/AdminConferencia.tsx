@@ -77,7 +77,7 @@ function Celulas({ g, r, ir, hoje }: { g: GrupoConf; r: unknown; ir: Ir; hoje: s
     case "diverg": {
       const x = r as DivergenciaConf;
       return [<ObraCelula o={x} ir={ir} />, <MedicaoLink contrato={x.contrato_id} medicao={x.medicao_id} secao={SECAO_NOTAS} ir={ir}>{x.titulo}</MedicaoLink>,
-              fmtCompetencia(x.competencia), brl(x.valor_centavos), brl(x.alocado_centavos),
+              fmtCompetencia(x.competencia), x.na_cota ? <>{brl(x.valor_centavos)}<Sub>na participação da Lotufo</Sub></> : brl(x.valor_centavos), brl(x.alocado_centavos),
               <span className="k-num k-num--negativo">{brl(x.alocado_centavos - x.valor_centavos)}</span>];
     }
     case "vinculos": {

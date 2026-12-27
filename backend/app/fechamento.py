@@ -477,6 +477,12 @@ def _difere_da_cota(conn, m: dict, ligadas: list[dict]) -> dict | None:
     return {"notas_centavos": soma, "cota_centavos": cota, "diferenca_centavos": soma - cota}
 
 
+def difere_da_cota(conn, medicao_id: int, contam: list[dict]) -> dict | None:
+    """`_difere_da_cota` para quem ja' tem a escolha de `notas_da_cota_em_consorcio` (a Conferencia com o RM)."""
+    m = _medicoes_por_id(conn).get(medicao_id)
+    return _difere_da_cota(conn, m, contam) if m is not None else None
+
+
 def _conta_por(m: dict, ligadas: list[dict]) -> str | None:
     """Em medicao de consorcio com nota emitida ou alem (a base da cobertura), por qual nota ela conta: "empresa" (a
     nota da propria empresa ao consorcio), "consorcio" (a fatura do consorcio vezes a cota) ou nada (sem nota que

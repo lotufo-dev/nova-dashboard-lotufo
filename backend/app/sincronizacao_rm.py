@@ -2124,6 +2124,45 @@ def _baixados_com_diferenca(conn) -> list[dict]:
     return out
 
 
+def _divergencias_de_valor(conn) -> list[dict]:
+    """As medicoes cujas notas ligadas nao somam o valor dela. Em consorcio, pela escolha do Fechamento
+    (`fechamento.notas_da_cota_em_consorcio`), sem somar a fatura do consorcio com as notas da empresa, que ja' estao
+    dentro dela: as da empresa contra a cota (`na_cota`, com a tolerancia do arredondamento dela) e a fatura contra o
+    valor cheio. Uma linha por medicao, a da empresa primeiro."""
+    from app import fechamento      # import local: fechamento importa este modulo
+    out = []
+    with fechamento.base_da_cota_na_leitura(conn):
+        for r in conn.execute("""
+                SELECT m.id AS medicao_id, m.contrato_id, c.numero_instrumento, m.numero, m.tipo, m.competencia,
+                       COALESCE(m.valor_atestado_centavos, m.valor_protocolado_centavos) AS valor_centavos,
+                       -- o valor de hoje da nota, o que as contas usam (docs/adr/0005), nao o do dia do vinculo
+                       SUM(CASE WHEN a.partilhada=1 THEN a.valor_alocado_centavos ELSE n.valor_centavos END) AS alocado_centavos
+                FROM medicoes m JOIN contratos c ON c.id=m.contrato_id
+                JOIN nf_alocacoes a ON a.medicao_id=m.id AND a.desfeita_em IS NULL JOIN notas_fiscais n ON n.id=a.nota_id
+                GROUP BY m.id""").fetchall():
+            valor = medicoes.valor_do_par(conn, r["medicao_id"], r["valor_centavos"])     # issue #589
+            if valor is None:
+                continue
+            escolha = fechamento.notas_da_cota_em_consorcio(conn, r["medicao_id"])
+            if escolha is None:
+                if r["alocado_centavos"] != valor:
+                    out.append({**dict(r), "valor_centavos": valor, "na_cota": False})
+                continue
+            contam, faturas = escolha
+            if any(x["pela_baixa"] for x in contam):
+                difere = fechamento.difere_da_cota(conn, r["medicao_id"], contam)
+                if difere:
+                    out.append({**dict(r), "valor_centavos": difere["cota_centavos"],
+                                "alocado_centavos": difere["notas_centavos"], "na_cota": True})
+                    continue
+            else:
+                faturas = contam
+            cheio = sum(x["valor"] or 0 for x in faturas)
+            if faturas and cheio != valor:
+                out.append({**dict(r), "valor_centavos": valor, "alocado_centavos": cheio, "na_cota": False})
+    return out
+
+
 def _reconciliacao(conn, nfs_apos: int | None, desfeitas_apos: int | None, desfeitas_desde: str | None = None) -> dict:
     de_nfs = """
         FROM notas_fiscais n
@@ -2142,18 +2181,7 @@ def _reconciliacao(conn, nfs_apos: int | None, desfeitas_apos: int | None, desfe
           AND NOT EXISTS (SELECT 1 FROM nf_alocacoes a WHERE a.medicao_id=m.id AND a.desfeita_em IS NULL)
         ORDER BY c.numero_instrumento, m.numero""")
         if not medicoes.absorvida(conn, r["medicao_id"])]     # issue #589: o absorvido nao tem nota propria
-    divergencias = []
-    for r in conn.execute("""
-            SELECT m.id AS medicao_id, m.contrato_id, c.numero_instrumento, m.numero, m.tipo, m.competencia,
-                   COALESCE(m.valor_atestado_centavos, m.valor_protocolado_centavos) AS valor_centavos,
-                   -- o valor de hoje da nota, o que as contas usam (docs/adr/0005), nao o do dia do vinculo
-                   SUM(CASE WHEN a.partilhada=1 THEN a.valor_alocado_centavos ELSE n.valor_centavos END) AS alocado_centavos
-            FROM medicoes m JOIN contratos c ON c.id=m.contrato_id
-            JOIN nf_alocacoes a ON a.medicao_id=m.id AND a.desfeita_em IS NULL JOIN notas_fiscais n ON n.id=a.nota_id
-            GROUP BY m.id"""):
-        valor = medicoes.valor_do_par(conn, r["medicao_id"], r["valor_centavos"])     # issue #589
-        if valor is not None and r["alocado_centavos"] != valor:
-            divergencias.append({**dict(r), "valor_centavos": valor})
+    divergencias = _divergencias_de_valor(conn)
     de_desfeitas = """
         FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id
         JOIN medicoes m ON m.id=a.medicao_id JOIN contratos c ON c.id=m.contrato_id
