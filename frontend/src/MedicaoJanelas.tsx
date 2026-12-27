@@ -82,15 +82,19 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
   const [valores, setValores] = useState<Record<number, string>>(() => Object.fromEntries(lista.map(x => [x.id, brlCampo(centavos(x))])));
   const [data, setData] = useState(alvo.atestado_em ?? "");
   const [tentou, setTentou] = useState(false);
+  const [saiuDaData, setSaiuDaData] = useState(false);       // o ano se digita algarismo por algarismo: so' se confere no fim
   const valor = valores[alvo.id] ?? "";
   const aprovado = campo === "atestado";
   const erroValor = tentou && !valor ? "Informe o valor." : undefined;
+  const faltaData = !aprovado ? undefined : data > hojeLocal() ? "A data da aprovação não pode ser futura." : anoImpossivel(data);
+  const erroData = tentou || saiuDaData ? faltaData : undefined;
 
   async function salvar() {
     setTentou(true);
     const entrada = document.getElementById(`${id}-valor`) as HTMLInputElement | null;
     // valor colado em formato que o servidor recusa: o campo segura o erro e nada e' gravado (CampoValor, C3)
     if (!valor || entrada?.validity.customError) { entrada?.focus(); return; }
+    if (faltaData) { document.getElementById(`${id}-data`)?.focus(); return; }
     const ok = await agir(() => api(`/api/medicoes/${alvo.id}/valor`, {
       method: "PUT", body: JSON.stringify({
         campo, valor,
@@ -127,9 +131,9 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
               onChange={v => setValores(atual => ({ ...atual, [alvo.id]: v }))} />
           </Campo>
           {aprovado && (
-            <Campo rotulo="Data da aprovação" id={`${id}-data`}>
-              <input id={`${id}-data`} name="data_atesto" type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()}
-                value={data} onChange={ev => setData(ev.target.value)} />
+            <Campo rotulo="Data da aprovação" id={`${id}-data`} erro={erroData}>
+              <input id={`${id}-data`} name="data_atesto" type="date" className="k-campo__entrada" autoComplete="off" min={DATA_MINIMA} max={hojeLocal()}
+                value={data} {...invalido(erroData, `${id}-data`)} onChange={ev => setData(ev.target.value)} onBlur={() => setSaiuDaData(true)} />
             </Campo>
           )}
         </Grade>

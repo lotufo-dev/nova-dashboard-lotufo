@@ -159,6 +159,26 @@ describe("JanelaCorrigirValor", () => {
     await waitFor(() => expect(api).toHaveBeenCalled());
     expect(corpoEnviado()).toEqual({ campo: "atestado", valor: "9.000,00", data: "2026-11-18" });
   });
+
+  it("a data do aprovado com o ano curto ou no futuro é dita ao sair do campo, e o Corrigir não envia", () => {
+    const agir = agirQueGrava();
+    render(<JanelaCorrigirValor {...props(agir, { m: medicao })} campo="atestado" />);
+    const data = screen.getByLabelText("Data da aprovação");
+    expect(data.getAttribute("min")).toBe("2000-01-01");
+    for (const [dia, frase] of [["0026-11-18", "Confira o ano: digite os quatro números."], ["2099-11-18", "A data da aprovação não pode ser futura."]]) {
+      fireEvent.change(data, { target: { value: dia } });
+      fireEvent.blur(data);
+      expect(screen.getByText(frase)).toBeTruthy();
+      expect(data.getAttribute("aria-invalid")).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: "Corrigir" }));
+      expect(document.activeElement).toBe(data);
+    }
+    expect(agir).not.toHaveBeenCalled();
+    // sem a data, a anterior fica
+    fireEvent.change(data, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir" }));
+    expect(agir).toHaveBeenCalled();
+  });
 });
 
 describe("JanelaCancelarOuDesistir", () => {
