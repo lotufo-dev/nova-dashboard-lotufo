@@ -1018,7 +1018,7 @@ def pacote(conn, medicao_id: int, numero_oficio: str = "", hoje: datetime.date |
     if motivo:
         raise ValueError(motivo)
     c, familia, regras = _contexto(conn, m)
-    v = _vigente(conn, medicao_id)
+    v = cartas_medicao._como_saiu(conn, _vigente(conn, medicao_id))
     cartas = cartas_medicao.do_envio(conn, m, v)
     da_carta = next((k["numero_oficio"] for k in cartas["cartas"] if k["numero_oficio"]), None)
     oficio = da_carta or (_oficio(conn, c, numero_oficio, hoje) if (numero_oficio or "").strip() else "Carta")

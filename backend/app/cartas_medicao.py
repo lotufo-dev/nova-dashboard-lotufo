@@ -285,7 +285,7 @@ JA_ENVIADA = "carta desta medição já enviada"
 def _usos(conn, canon: str, medicao_id: int) -> list[str]:
     """Os outros documentos com o numero (aviso, nao trava): os de fora desta medicao e, na revisao (#954, parte D), a
     carta desta mesma medicao que ja' foi ao orgao (o numero dela nao se repete na revisao): o do envio pelo sistema e,
-    de cada papel, a ultima montada ate' a ultima versao enviada (a remontada antes do envio nao saiu)."""
+    de cada papel, a ultima montada ate' a ultima versao enviada (a remontada antes do envio e a da revisao descartada nao sairam)."""
     from app import planilha_envio
     out = oficios.usos(conn, canon, ignorar=("medicao", medicao_id))
     m, _ = _contexto(conn, medicao_id)
@@ -294,8 +294,8 @@ def _usos(conn, canon: str, medicao_id: int) -> list[str]:
             "SELECT 1 FROM medicao_planilha_envios WHERE medicao_id=? AND numero_oficio=? AND envio_id IS NOT NULL "
             "UNION SELECT 1 FROM medicao_cartas WHERE medicao_id=? AND numero_oficio=? AND id IN ("
             "SELECT MAX(x.id) FROM medicao_cartas x JOIN medicao_planilhas p ON p.id=x.planilha_id "
-            "WHERE x.medicao_id=? AND x.origem='montada' AND p.versao<=? GROUP BY x.papel)",
-            (medicao_id, canon, medicao_id, canon, medicao_id, ultima)).fetchone():
+            "WHERE x.medicao_id=? AND x.origem='montada' AND p.versao<=? AND p.versao NOT IN (SELECT value FROM json_each(?)) GROUP BY x.papel)",
+            (medicao_id, canon, medicao_id, canon, medicao_id, ultima, _descartadas(conn, medicao_id))).fetchone():
         out.append(JA_ENVIADA)
     return out
 
@@ -614,9 +614,26 @@ def arquivo(conn, medicao_id: int, arquivo_id: int) -> dict | None:
 
 # --- parte B: o PDF montado, o assinado e a carta pronta ------------------------------------------------------
 
+def _descartadas(conn, medicao_id: int) -> str:
+    """As versoes que sairam da vez sem ir ao orgao (`medicao_planilhas.descartadas`), para o `json_each` da consulta."""
+    from app import medicao_planilhas
+    return json.dumps(sorted(medicao_planilhas.descartadas(conn, medicao_id)))
+
+
+def _como_saiu(conn, v: dict | None) -> dict | None:
+    """A versao que so' repete a enviada, no lugar da revisao descartada, fica com a carta e os arquivos da que ela repete."""
+    from app import medicao_planilhas
+    if v is None or (versao := medicao_planilhas.a_que_o_orgao_tem(conn, v["medicao_id"], v["versao"])) == v["versao"]:
+        return v
+    r = conn.execute("SELECT * FROM medicao_planilhas WHERE medicao_id=? AND versao=?", (v["medicao_id"], versao)).fetchone()
+    return {**dict(r), "periodo_inicio": v["periodo_inicio"], "periodo_fim": v["periodo_fim"]}
+
+
 def _atual(conn, medicao_id: int, papel: str) -> dict | None:
-    r = conn.execute("SELECT * FROM medicao_cartas WHERE medicao_id=? AND papel=? ORDER BY id DESC LIMIT 1",
-                     (medicao_id, papel)).fetchone()
+    """A ultima carta do papel; a da revisao descartada nao conta."""
+    r = conn.execute("SELECT mc.* FROM medicao_cartas mc LEFT JOIN medicao_planilhas p ON p.id=mc.planilha_id WHERE mc.medicao_id=? AND mc.papel=? "
+                     "AND (p.id IS NULL OR p.versao NOT IN (SELECT value FROM json_each(?))) ORDER BY mc.id DESC LIMIT 1",
+                     (medicao_id, papel, _descartadas(conn, medicao_id))).fetchone()
     return dict(r) if r else None
 
 
@@ -896,6 +913,7 @@ def do_envio(conn, m: dict, v: dict) -> dict:
     """As cartas que vao no e-mail da planilha/carta: `cartas` [{papel, rotulo, numero_oficio (None: digitado no
     envio), arquivo, sha256}], `pendencias` (pedem justificativa, nao travam: Q7) e `recusa` (sem carta nenhuma, o
     e-mail nao sai)."""
+    v = _como_saiu(conn, v)
     if not _montadas(conn, m, v):
         papel = "reajuste" if m["tipo"] == "reajuste" else "medicao"     # #966: a carta pronta do reajuste atrasado
         if v["arquivo"]:
@@ -974,7 +992,7 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
     from app import planilha_envio
     hoje = hoje or tempo.hoje_local()
     m, c = _contexto(conn, medicao_id)
-    v = planilha_envio._vigente(conn, medicao_id)
+    v = _como_saiu(conn, planilha_envio._vigente(conn, medicao_id))
     s = sugeridas(conn, medicao_id, hoje)
     arqs = arquivos_da_planilha(conn, medicao_id)
     lista_arquivos = [{"tipo": t, "rotulo": ARQUIVOS[t][0], "ext": ARQUIVOS[t][1],
@@ -1012,8 +1030,9 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
         primeiro = primeiro or numero
     pronta = None
     if not s["cadastrado"] and v is not None and tem_carta(conn, m):
-        r = conn.execute("SELECT * FROM medicao_cartas WHERE medicao_id=? AND origem='pronta' ORDER BY id DESC LIMIT 1",
-                         (medicao_id,)).fetchone()
+        r = conn.execute("SELECT mc.* FROM medicao_cartas mc JOIN medicao_planilhas p ON p.id=mc.planilha_id WHERE mc.medicao_id=? "
+                         "AND mc.origem='pronta' AND p.versao NOT IN (SELECT value FROM json_each(?)) ORDER BY mc.id DESC LIMIT 1",
+                         (medicao_id, _descartadas(conn, medicao_id))).fetchone()
         pronta = _resumo(dict(r), dict(r)["planilha_id"] != v["id"]) if r else None
     return {**{k: s[k] for k in ("medicao_id", "cadastrado", "aviso", "reajuste")},
             "com_reajuste": s.get("com_reajuste", False), "cartas": cartas, "arquivos": lista_arquivos,

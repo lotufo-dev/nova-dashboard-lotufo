@@ -434,3 +434,16 @@ def test_comparacao_traz_os_totais_lidos_e_o_nao_lido(api):
     assert "falta outra aba para conferir" in corpo["para"]["medicao"]["motivo"]
     # a versao recebida compara como qualquer outra (a 3 com a 1, fora de ordem)
     assert cl.get(f"/api/medicoes/{mid}/planilhas/comparacao", params={"de": 3, "para": 1}).status_code == 200
+
+
+def test_resposta_antiga_nao_vira_versao_depois_de_descartar_a_revisao(api, tmp_path):
+    """A versao que repete a enviada, no lugar da revisao descartada, vale pelo envio da que ela repete: a planilha escrita
+    antes dele continua esperando a pessoa."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _enviar_revisao(cl, mid, "11.500,00", "2026-11-10 15:00:00")
+    _revisar(cl, mid, "99.000,00")
+    assert cl.post(f"/api/medicoes/{mid}/planilhas/voltar", json={"versao": 3, "motivo": "a planilha era de outra obra"}).status_code == 201
+    _anexar_resposta(tmp_path, conversa, "001", _planilha_lida(v=11_000.00, rj=550.0), "Antiga.xlsx", recebida_em="2026-11-10T14:00:00Z")
+    [nova] = _ler(cl)
+    assert (nova["planilhas"][0]["versao"], nova["planilhas"][0]["chegou_antes_da"]) == (None, 2)
