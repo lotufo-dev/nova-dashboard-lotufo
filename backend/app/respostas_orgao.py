@@ -43,6 +43,9 @@ INTERVALO_ESPELHO_SEG = 60
 # P11: envios ligados a' medicao por `envio_medicoes`; #1017: a resposta ao pedido sai na conversa da nota, pela caixa de
 # quem clica, e e' lida tambem com a conta dela
 TIPOS_DA_MEDICAO = ("protocolo", "espelho", "resposta_pedido")
+# Os envios ao orgao que so' juntam documentos ao anterior: a conversa dele continua esperando resposta (`sem_leitura`)
+ACRESCENTAM = ("planilha_complemento", "resposta_pedido")
+EM_ANALISE = ("planilha_gerada", "planilha_enviada")
 ESTADOS_FECHADOS = ("recebida", "cancelada", "desistida")
 # #1017: o pedido que chega na conversa da nota (ou na da resposta a ele) se responde pelo sistema nela; o da conversa
 # da planilha continua pelo complemento (#954)
@@ -727,6 +730,8 @@ def sem_leitura(conn, desativando: int | None = None) -> dict[int, list[dict]]:
     a pessoa desativada, ou com a conta Microsoft desconectada ou recusada, deixa de le-la, e quem opera precisa saber.
     `de`: "orgao" ou "faturamento" (o espelho). Sao duas conversas, e cada uma se confere: a do e-mail mais novo mandado
     a cada um, que e' a que ele responde; a do faturamento, so' enquanto se espera a nota. Ela segue lida se outra pessoa que mandou e-mail do sistema nela ainda le.
+    O complemento e a resposta ao pedido (`ACRESCENTAM`) saidos noutra conversa nao tiram do orgao o e-mail que eles
+    completam: a conversa dele tambem se confere (a da planilha, enquanto a medicao esta' em analise).
     `nome` e `motivo` sao os de quem mandou o mais novo. `desativando`: como ficaria sem essa pessoa (a janela de
     desativar)."""
     conversas = _conversas_abertas(conn)
@@ -738,20 +743,27 @@ def sem_leitura(conn, desativando: int | None = None) -> dict[int, list[dict]]:
                           f"WHERE m.estado NOT IN ({marcas})", ESTADOS_FECHADOS):
         outras.setdefault(r["envio_id"], []).append(r["medicao_id"])
     de_quem: dict[str, set[int]] = {}
-    ultima: dict[tuple[int, str], dict] = {}
-    for c in conversas:                     # em ordem de envio: a ultima fica
+    esperam: dict[tuple[int, str], list[dict]] = {}
+    for c in conversas:                     # em ordem de envio
         de_quem.setdefault(c["conversa_id"], set()).add(c["usuario_id"])
         for mid in {c["medicao_id"], *outras.get(c["envio_id"], [])}:
-            ultima[mid, "faturamento" if c["envio_tipo"] == ENVIO_DO_FATURAMENTO else "orgao"] = c
+            fila = esperam.setdefault((mid, "faturamento" if c["envio_tipo"] == ENVIO_DO_FATURAMENTO else "orgao"), [])
+            if c["envio_tipo"] not in ACRESCENTAM:
+                fila.clear()                # a planilha nova, a nota ou o espelho novo ficam no lugar do que saiu antes
+            fila.append(c)
     motivos = {u: "desativada" if u == desativando else _por_que_nao_le(conn, u) for us in de_quem.values() for u in us}
     paradas: dict[int, list[dict]] = {}
-    for (mid, de), c in sorted(ultima.items(), key=lambda x: (x[0][0], x[0][1] != "orgao")):
-        pessoas = de_quem[c["conversa_id"]]
-        if all(motivos[u] for u in pessoas):
+    for (mid, de), fila in sorted(esperam.items(), key=lambda x: (x[0][0], x[0][1] != "orgao")):
+        for c in {c["conversa_id"]: c for c in fila}.values():
+            pessoas = de_quem[c["conversa_id"]]
+            if not all(motivos[u] for u in pessoas):
+                continue
             r = conn.execute("SELECT (SELECT nome FROM usuarios WHERE id=?) AS nome, contrato_id, estado FROM medicoes "
                              "WHERE id=?", (c["usuario_id"], mid)).fetchone()
             if de == "faturamento" and not _espera_o_faturamento(conn, mid, r["estado"]):
                 continue
+            if c["da_analise"] and c["conversa_id"] != fila[-1]["conversa_id"] and r["estado"] not in EM_ANALISE:
+                continue                    # aprovada a medicao, so' a conversa mais nova continua esperando
             paradas.setdefault(mid, []).append(
                 {"de": de, "usuario_id": c["usuario_id"], "nome": r["nome"], "motivo": motivos[c["usuario_id"]],
                  "contrato_id": r["contrato_id"], "dependem": sorted(pessoas)})

@@ -378,6 +378,44 @@ def test_outra_pessoa_que_escreveu_na_conversa_ou_depois_dela_mantem_a_leitura(a
     assert _sem_leitura(cl, cid)[m3] is None and cl.get("/api/sino").json()["itens"] == []
 
 
+def _complemento(conversa, mid):
+    eid = _envio_da_medicao("planilha_complemento", conversa)
+    c = db.get_conn()
+    c.execute("INSERT INTO medicao_complemento_envios (medicao_id, envio_id) VALUES (?,?)", (mid, eid)); c.commit(); c.close()
+
+
+def test_complemento_do_colega_noutra_conversa_nao_esconde_que_ninguem_le_a_da_planilha(api, tmp_path):
+    """O complemento so' acrescenta documentos: o orgao ainda responde ao e-mail da planilha. Aprovada a medicao, ou com
+    uma planilha nova mandada depois, a conversa antiga ja' nao espera resposta."""
+    cl, cid, _ = api
+    uid = _engenheira()
+    url = f"/api/admin/usuarios/{uid}/respostas-esperadas"
+    m1, conversa = _enviada_pela_engenheira(cl, cid, uid)
+    m2, _ = _enviada_pela_engenheira(cl, cid, uid, numero=2)
+    for m in (m1, m2):
+        _complemento(f"conversa-complemento-{m}", m)
+    assert cl.get(url).json() == {"medicoes": 2}
+    cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
+    _resposta_simulada(tmp_path, conversa, texto="Falta a memória de cálculo.")
+    assert _rodada() == 0
+    aviso = [{"nome": "Engenheira da obra", "motivo": "desativada", "de": "orgao"}]
+    assert _sem_leitura(cl, cid) == {m1: aviso, m2: aviso}
+    assert _titulos_do_sino(cl) == ["2 medições com as respostas por e-mail sem leitura"]
+    _estado(m1, "boletim_recebido")
+    assert _sem_leitura(cl, cid) == {m1: None, m2: aviso}
+    c = db.get_conn()
+    v1 = dict(c.execute("SELECT * FROM medicao_planilhas WHERE medicao_id=?", (m2,)).fetchone())
+    v2 = {**v1, "id": None, "versao": 2, "motivo": "Rev01"}
+    v2 = c.execute(f"INSERT INTO medicao_planilhas ({','.join(v2)}) VALUES ({','.join('?' * len(v2))})", (*v2.values(),)).lastrowid
+    c.commit(); c.close()
+    eid = _envio_da_medicao("planilha", "conversa-da-revisao")
+    c = db.get_conn()
+    c.execute("INSERT INTO medicao_planilha_envios (medicao_id, planilha_id, envio_id) VALUES (?,?,?)",
+              (m2, v2, eid))
+    c.commit(); c.close()
+    assert _sem_leitura(cl, cid) == {m1: None, m2: None}
+
+
 def test_colega_ve_que_a_conta_microsoft_de_quem_enviou_parou_a_leitura(api, tmp_path, monkeypatch):
     from app import falhas_envio
     cl, cid, _ = api
