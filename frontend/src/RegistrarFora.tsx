@@ -9,7 +9,7 @@ import type { Medicao } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
 import { mensagem, type Envio } from "./NotasAEnviar";
 import { brl } from "./formato";
-import { Janela } from "./pecasKit";
+import { Janela, Trava } from "./pecasKit";
 import { useRascunho } from "./rascunho";
 import { hojeLocal } from "./tempo";
 
@@ -285,12 +285,13 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
     : `${medicoesEscolhidas.map(tituloMedicao).join(" e ") || "Medição"} · reprotocolo`;
 
   return (
-    <Janela titulo="Registrar envio externo" texto={sub} largura="larga" formulario aoFechar={fechar}
+    <Janela titulo="Registrar envio externo" texto={sub} largura="larga" formulario presa={ocupado} aoFechar={fechar}
       pe={<>
-        <Botao tom="contorno" onClick={fechar}>Cancelar</Botao>
+        <Botao tom="contorno" disabled={ocupado} onClick={fechar}>Cancelar</Botao>
         <Botao tom="cheio" type="submit" form={id} ocupado={ocupado}>Registrar</Botao>
       </>}>
       <form id={id} className="k-pilha k-pilha--4" noValidate onSubmit={(ev: FormEvent) => { ev.preventDefault(); registrar(); }}>
+        <Trava fechada={ocupado}>
         <Grade n={2}>
           <Campo rotulo="Data do envio" id={ids.data} obrigatorio ajuda="Não aceita data futura" erro={erroDe("data")}>
             <input id={ids.data} name="enviado_em" type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()} value={data}
@@ -379,6 +380,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
             </div>
           </div>
         )}
+        </Trava>
         {erro && <Recusa>{erro}</Recusa>}
       </form>
     </Janela>

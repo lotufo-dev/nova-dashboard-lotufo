@@ -23,7 +23,7 @@ import {
 import type { Medicao } from "./Medicoes";
 import { desfazerAte, prazoDoDesfazer, useMensagem, useRetirarMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
-import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
+import { Aviso, Carregando, Falha, Janela, Selo, Trava } from "./pecasKit";
 import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
 import { mesmoArquivo, mesmoOficio, usePedidoConferido } from "./pedidoConferido";
 import {
@@ -639,7 +639,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
           <Botao tom="cheio" type="submit" ocupado={envio.enviando} gerundio={envio.texto}>Registrar revisão</Botao>
         </>
       )}>
-      <Grade n={2}>
+      <Trava fechada={envio.enviando}><Grade n={2}>
         <Campo rotulo="Motivo" id={`${id}-motivo`} obrigatorio largo tipo="area" erro={erro("motivo")} ajuda="10 caracteres ou mais; aparece na tabela Versões">
           <textarea id={`${id}-motivo`} name="motivo" className="k-campo__entrada" maxLength={1000} autoFocus value={motivo}
             placeholder="Alterações solicitadas pelo órgão…" {...invalido(erro("motivo"), `${id}-motivo`)} onChange={ev => setMotivo(ev.target.value)} />
@@ -665,7 +665,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar, aoRecusar }: {
           {arquivo(planilha, () => setPlanilha(null),
             <Soltar linha texto="Arraste a planilha" aceitar=".xlsx,.pdf,application/pdf" erro={!!erro("planilha")} desligado={envio.enviando} aoEscolher={a => setPlanilha(a[0] ?? null)} />)}
         </CampoRotulo>
-      </Grade>
+      </Grade></Trava>
       {nota?.tipo === "aviso" && <div role="status"><Aviso tom="alerta" linha>{nota.texto}</Aviso></div>}
       {avisos.length > 0 && <div className="k-pilha k-pilha--2" role="status">{avisos.map(a => <Aviso key={a} tom="alerta" linha>{a}</Aviso>)}</div>}
       <BarraDoEnvio envio={envio} />
@@ -723,7 +723,7 @@ function FormReajusteAtrasado({ m, contratoId, aoFechar, aoRegistrar }: {
           <Botao tom="cheio" type="submit" ocupado={envio.enviando} gerundio={envio.texto}>Registrar reajuste</Botao>
         </>
       )}>
-      <Grade n={2}>
+      <Trava fechada={envio.enviando}><Grade n={2}>
         <Campo rotulo="Valor do reajuste" id={`${id}-valor`} obrigatorio erro={erro("valor")}>
           <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required autoFocus value={valor} onChange={setValor} />
         </Campo>
@@ -738,7 +738,7 @@ function FormReajusteAtrasado({ m, contratoId, aoFechar, aoRegistrar }: {
             : <Soltar linha texto="Arraste a planilha de reajuste" aceitar=".xlsx" erro={!!erro("planilha")} desligado={envio.enviando}
                 aoEscolher={a => setPlanilha(a[0] ?? null)} />}
         </CampoRotulo>
-      </Grade>
+      </Grade></Trava>
       <BarraDoEnvio envio={envio} />
       {envio.erro && <Recusa>{envio.erro}</Recusa>}
     </CaixaForm>

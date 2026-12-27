@@ -48,7 +48,7 @@ function Pe({ form, ato, salvando, perigo, voltar = "Cancelar", focoNoVoltar, ao
 }) {
   return (
     <>
-      <Botao tom="contorno" onClick={aoFechar} data-foco-inicial={focoNoVoltar ? "" : undefined}>{voltar}</Botao>
+      <Botao tom="contorno" disabled={salvando} onClick={aoFechar} data-foco-inicial={focoNoVoltar ? "" : undefined}>{voltar}</Botao>
       <Botao tom={perigo ? "perigo" : "cheio"} type="submit" form={form} ocupado={salvando}>{ato}</Botao>
     </>
   );
@@ -116,7 +116,7 @@ export function JanelaCorrigirValor({ m, titulo, obra, salvando, agir, aoFechar,
   }
 
   return (
-    <Janela titulo={aprovado ? "Corrigir o valor aprovado" : "Corrigir o valor solicitado"} largura="media" formulario aoFechar={aoFechar}
+    <Janela titulo={aprovado ? "Corrigir o valor aprovado" : "Corrigir o valor solicitado"} largura="media" formulario presa={salvando} aoFechar={aoFechar}
       texto={`${obra} · ${titulo}${aprovado ? " · aprovado registrado sem o PDF do boletim" : ""}`}
       pe={<Pe form={id} ato="Corrigir" salvando={salvando} aoFechar={aoFechar} />}>
       <Corpo id={id} aoEnviar={() => void salvar()} erro={erro}>
@@ -180,7 +180,7 @@ export function JanelaRecebimento({ m, titulo, obra, salvando, agir, aoFechar, e
   const erroData = tentou ? faltaData : undefined;
   const erroMotivo = tentou ? faltaMotivo : undefined;
   return (
-    <Janela largura="media" formulario aoFechar={aoFechar}
+    <Janela largura="media" formulario presa={salvando} aoFechar={aoFechar}
       titulo={doPar ? (reajuste ? "Registrar recebimento do reajuste" : "Registrar recebimento da medição") : "Registrar recebimento"}
       texto={`${obra} · ${titulo} · quando o órgão pagou e o RM não registra a baixa`}
       pe={<Pe form={id} ato="Registrar recebimento" salvando={salvando} aoFechar={aoFechar} />}>
@@ -217,7 +217,7 @@ export function JanelaFinal({ m, obra, salvando, agir, aoFechar, erro }: BaseJan
     if (ok) aoFechar();
   }
   return (
-    <Janela titulo="Marcar como medição final" texto={obra} largura="media" formulario aoFechar={aoFechar}
+    <Janela titulo="Marcar como medição final" texto={obra} largura="media" formulario presa={salvando} aoFechar={aoFechar}
       pe={<Pe form={id} ato="Marcar como medição final" salvando={salvando} aoFechar={aoFechar} />}>
       <Corpo id={id} aoEnviar={() => void salvar()} erro={erro}>
         <p className="k-texto">A {m.numero}ª medição passa a ser a final e o contrato entra em encerramento.</p>
@@ -240,7 +240,7 @@ export function JanelaDesmarcarFinal({ m, obra, salvando, agir, aoFechar, erro }
     if (ok) aoFechar();
   }
   return (
-    <Janela titulo="Desmarcar a medição final" texto={obra} largura="media" formulario aoFechar={aoFechar}
+    <Janela titulo="Desmarcar a medição final" texto={obra} largura="media" formulario presa={salvando} aoFechar={aoFechar}
       pe={<Pe form={id} ato="Desmarcar" salvando={salvando} aoFechar={aoFechar} />}>
       <Corpo id={id} aoEnviar={() => void salvar()} erro={erro}>
         <Campo rotulo="Motivo" id={`${id}-motivo`} obrigatorio tipo="area" erro={erroMotivo}>
@@ -272,7 +272,7 @@ export function JanelaCancelarOuDesistir({ m, salvando, agir, aoFechar, erro, es
     if (ok) aoFechar();
   }
   return (
-    <Janela perigo simbolo="alerta" aoFechar={aoFechar}
+    <Janela perigo simbolo="alerta" presa={salvando} aoFechar={aoFechar}
       titulo={cancelar ? `Cancelar ${nome}?` : `Registrar desistência d${nome}?`}
       texto={cancelar ? "A medição é removida da Fila e a página passa a somente leitura. Os valores ficam no histórico."
         : "A Lotufo desiste de cobrar esta competência. A página passa a somente leitura."}
@@ -322,7 +322,7 @@ export function JanelaDarBaixa({ m, obra, salvando, agir, aoFechar, erro }: Base
   }
   return (
     <Janela titulo={`Dar baixa na ${m.numero}ª medição prevista`} texto={`${obra} · prevista para ${competencia}`} largura="media" formulario
-      aoFechar={aoFechar} pe={<Pe form={id} ato="Dar baixa" salvando={salvando} aoFechar={aoFechar} />}>
+      presa={salvando} aoFechar={aoFechar} pe={<Pe form={id} ato="Dar baixa" salvando={salvando} aoFechar={aoFechar} />}>
       <Corpo id={id} aoEnviar={() => void salvar()} erro={erro}>
         <Aviso tom="info">
           {`A ${m.numero}ª medição deixa a Fila de Medições e a Início e fica no histórico da obra como baixada, com o motivo e quem deu a baixa.`}
@@ -360,7 +360,7 @@ export function JanelaSemAOutra({ pronta, titulo, obra, salvando, agir, aoFechar
   }
   return (
     <Janela titulo={execucao ? "Enviar a medição sem o reajuste" : "Enviar o reajuste sem a medição"} texto={`${obra} · ${titulo}`}
-      largura="media" formulario aoFechar={aoFechar}
+      largura="media" formulario presa={salvando} aoFechar={aoFechar}
       pe={<Pe form={id} ato={execucao ? "Liberar o envio somente da medição" : "Liberar o envio somente do reajuste"} salvando={salvando} aoFechar={aoFechar} />}>
       <Corpo id={id} aoEnviar={() => void salvar()} erro={erro}>
         <p className="k-texto">{execucao ? "O reajuste segue aguardando a nota do faturamento e terá um envio próprio."
@@ -429,7 +429,7 @@ export function JanelaLiberarEnvio({ titulo, obra, salvando, agir, aoFechar, err
     if (ok) aoFechar();
   }
   return (
-    <Janela titulo={jaSaiu ? "Concluir o registro do envio" : "Liberar o envio retido"} texto={`${obra} · ${titulo}`} largura="media" formulario aoFechar={aoFechar}
+    <Janela titulo={jaSaiu ? "Concluir o registro do envio" : "Liberar o envio retido"} texto={`${obra} · ${titulo}`} largura="media" formulario presa={salvando} aoFechar={aoFechar}
       pe={<Pe form={id} ato={jaSaiu ? "Concluir registro" : "Liberar envio"} salvando={salvando} aoFechar={aoFechar} />}>
       <Corpo id={id} aoEnviar={() => void salvar()} erro={erro}>
         {envios.length > 1 && (
@@ -733,7 +733,7 @@ export function JanelaReajusteAtrasado({ m, contratoId, obra, salvando, agir, ao
     if (ok) aoFechar();
   }
   return (
-    <Janela titulo="Registrar reajuste" texto={obra} largura="media" formulario aoFechar={aoFechar}
+    <Janela titulo="Registrar reajuste" texto={obra} largura="media" formulario presa={salvando} aoFechar={aoFechar}
       pe={<Pe form={id} ato="Registrar reajuste" salvando={salvando} aoFechar={aoFechar} />}>
       <Corpo id={id} aoEnviar={() => void salvar()} erro={erro}>
         <p className="k-texto">O reajuste da {m.numero}ª medição entra como a medição de reajuste dela, com o pedido abaixo, e segue o boletim, o espelho, a nota e o protocolo.</p>

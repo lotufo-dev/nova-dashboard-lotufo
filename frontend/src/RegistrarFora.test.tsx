@@ -237,6 +237,25 @@ describe("Registrar envio externo da nota", () => {
     expect(screen.getByRole("dialog", { name: "Registrar envio externo" }).textContent).toContain("também para reprotocolo");
   });
 
+  it("enquanto grava, os campos ficam presos e a janela não fecha; recusado, tudo volta com o que se digitou", async () => {
+    let recusar: (e: Error) => void = () => {};
+    apiForm.mockReturnValue(new Promise((_ok, erro) => { recusar = erro; }));
+    const { aoFechar } = montar();
+    escrever(/^Nº do ofício/, "362/2026");
+    registrar();
+    const campos = () => [...document.querySelectorAll<HTMLInputElement>("dialog input:not([type=file]), dialog textarea")];
+    expect(campos().length).toBeGreaterThan(3);
+    expect(campos().every(x => x.matches(":disabled"))).toBe(true);
+    expect(screen.queryByRole("button", { name: "Fechar" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(aoFechar).not.toHaveBeenCalled();
+    recusar(new ApiErro(500, "O servidor não respondeu."));
+    await screen.findByText(/O servidor não respondeu/);
+    expect(campos().some(x => x.matches(":disabled"))).toBe(false);
+    expect((screen.getByLabelText(/^Nº do ofício/) as HTMLInputElement).value).toBe("362/2026");
+  });
+
   it("erro do servidor fica na janela e nada é dado como registrado", async () => {
     apiForm.mockRejectedValueOnce(new ApiErro(422, "Medição 631 não está com a nota emitida"));
     const { aoFeito } = montar();

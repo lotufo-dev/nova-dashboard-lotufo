@@ -46,8 +46,8 @@ function Perfis({ nome, escolhido, aoEscolher, curto }: { nome: string; escolhid
   );
 }
 
-const Rodape = ({ aoFechar, acao }: { aoFechar: () => void; acao: ReactNode }) => (
-  <><button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>{acao}</>
+const Rodape = ({ aoFechar, acao, gravando }: { aoFechar: () => void; acao: ReactNode; gravando: boolean }) => (
+  <><button type="button" className="k-botao k-botao--contorno" disabled={gravando} onClick={aoFechar}>Cancelar</button>{acao}</>
 );
 const BotaoGravar = ({ texto, gravando, textoGravando, onClick, perigo, desligado }: {
   texto: string; gravando: boolean; textoGravando: string; onClick: () => void; perigo?: boolean; desligado?: boolean;
@@ -79,9 +79,9 @@ function JanelaNovo({ aoFechar, aoCriar }: { aoFechar: () => void; aoCriar: (nom
   }
   const erroDe = (c: string) => (campo === c ? erro : undefined);
   return (
-    <Janela titulo="Novo usuário" largura="media" formulario aoFechar={aoFechar}
+    <Janela titulo="Novo usuário" largura="media" formulario presa={gravando} aoFechar={aoFechar}
       texto="A pessoa entra com a senha inicial e conecta a conta Microsoft em Minha conta."
-      pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar texto="Criar usuário" textoGravando="Criando…" gravando={gravando} onClick={() => void criar()} />} />}>
+      pe={<Rodape gravando={gravando} aoFechar={aoFechar} acao={<BotaoGravar texto="Criar usuário" textoGravando="Criando…" gravando={gravando} onClick={() => void criar()} />} />}>
       {[["nome", "Nome", nome, setNome, "Nome e sobrenome", "text"], ["email", "E-mail", email, setEmail, "nome@empresa.com.br", "email"]].map(([c, rotulo, v, set, ph, tipo]) => (
         <div key={c as string} className="k-campo" data-estado={erroDe(c as string) ? "erro" : undefined}>
           <label className="k-campo__rotulo" htmlFor={`${id}-${c}`}>{rotulo as string}</label>
@@ -152,8 +152,8 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
     case "senha": {
       const curta = senha.length > 0 && senha.length < SENHA_MINIMA;
       return (
-        <Janela titulo={`Redefinir senha de ${u.nome}`} largura="media" formulario aoFechar={aoFechar}
-          pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar texto={senhaFeita ? "Desbloquear" : "Redefinir senha"} textoGravando={senhaFeita ? "Desbloqueando…" : "Redefinindo…"} gravando={gravando}
+        <Janela titulo={`Redefinir senha de ${u.nome}`} largura="media" formulario presa={gravando} aoFechar={aoFechar}
+          pe={<Rodape gravando={gravando} aoFechar={aoFechar} acao={<BotaoGravar texto={senhaFeita ? "Desbloquear" : "Redefinir senha"} textoGravando={senhaFeita ? "Desbloqueando…" : "Redefinindo…"} gravando={gravando}
             desligado={!senhaFeita && senha.length < SENHA_MINIMA}
             onClick={() => void gravar(async () => {
               if (!senhaFeita) {
@@ -180,8 +180,8 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
     }
     case "perfil":
       return (
-        <Janela titulo={`Alterar perfil de ${u.nome}`} largura="media" formulario aoFechar={aoFechar} texto={`Hoje: ${rotuloPerfil(u.perfil)}.`}
-          pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar texto="Salvar" textoGravando="Salvando…" gravando={gravando} desligado={perfil === u.perfil}
+        <Janela titulo={`Alterar perfil de ${u.nome}`} largura="media" formulario presa={gravando} aoFechar={aoFechar} texto={`Hoje: ${rotuloPerfil(u.perfil)}.`}
+          pe={<Rodape gravando={gravando} aoFechar={aoFechar} acao={<BotaoGravar texto="Salvar" textoGravando="Salvando…" gravando={gravando} desligado={perfil === u.perfil}
             onClick={() => void gravar(() => put({ perfil }), `Perfil de ${u.nome} alterado.`)} />} />}>
           <Perfis nome={`${id}-perfil`} escolhido={perfil} aoEscolher={setPerfil} curto />
           {perfil === "admin" && u.perfil !== "admin" && <Aviso tom="alerta" linha>Concede acesso total ao sistema, inclusive a esta Administração.</Aviso>}
@@ -190,8 +190,8 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
       );
     case "desativar":
       return (
-        <Janela titulo={`Desativar ${u.nome}?`} largura="media" perigo simbolo="alerta" aoFechar={aoFechar}
-          pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar perigo texto="Desativar" textoGravando="Desativando…" gravando={gravando}
+        <Janela titulo={`Desativar ${u.nome}?`} largura="media" perigo simbolo="alerta" presa={gravando} aoFechar={aoFechar}
+          pe={<Rodape gravando={gravando} aoFechar={aoFechar} acao={<BotaoGravar perigo texto="Desativar" textoGravando="Desativando…" gravando={gravando}
             onClick={() => void gravar(() => put({ ativo: false }), `${u.nome} desativado.`, "A linha foi para o fim da lista.")} />} />}>
           <p className="k-texto">{`${u.nome} perde o acesso imediatamente; o histórico é mantido. É possível reativar depois pelo menu de ações.`}</p>
           {semLeitura > 0 && <Aviso tom="alerta" papel="status">{`${semLeitura === 1 ? "1 medição aberta espera" : `${semLeitura} medições abertas esperam`} resposta a e-mail enviado por ${u.nome}. Com a conta desativada, essas respostas deixam de entrar no sistema: será preciso acompanhá-las no Outlook.`}</Aviso>}
@@ -204,8 +204,8 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
       );
     case "reativar":
       return (
-        <Janela titulo={`Reativar ${u.nome}?`} largura="media" aoFechar={aoFechar}
-          pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar texto="Reativar" textoGravando="Reativando…" gravando={gravando}
+        <Janela titulo={`Reativar ${u.nome}?`} largura="media" presa={gravando} aoFechar={aoFechar}
+          pe={<Rodape gravando={gravando} aoFechar={aoFechar} acao={<BotaoGravar texto="Reativar" textoGravando="Reativando…" gravando={gravando}
             onClick={() => void gravar(() => put({ ativo: true }), `${u.nome} reativado.`)} />} />}>
           <p className="k-texto">{`${u.nome} volta a entrar com o perfil ${rotuloPerfil(u.perfil)} e a senha que tinha.`}</p>
           {falha}
@@ -213,8 +213,8 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
       );
     case "desbloquear":
       return (
-        <Janela titulo={`Desbloquear ${u.nome}?`} largura="media" aoFechar={aoFechar}
-          pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar texto="Desbloquear" textoGravando="Desbloqueando…" gravando={gravando}
+        <Janela titulo={`Desbloquear ${u.nome}?`} largura="media" presa={gravando} aoFechar={aoFechar}
+          pe={<Rodape gravando={gravando} aoFechar={aoFechar} acao={<BotaoGravar texto="Desbloquear" textoGravando="Desbloqueando…" gravando={gravando}
             onClick={() => void gravar(() => api(`/api/admin/usuarios/${u.id}/desbloquear`, { method: "POST" }).then(() => undefined),
               `${u.nome} desbloqueado às ${fmtHora(new Date().toISOString())}.`)} />} />}>
           <p className="k-texto">{`A conta está bloqueada até ${fmtHora(u.bloqueado_ate ?? "")} por senhas erradas. Desbloqueada, ${u.nome} volta a entrar com a senha que tem.`}</p>

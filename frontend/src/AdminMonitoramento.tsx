@@ -477,8 +477,8 @@ function JanelaLiberar({ p, aoFechar, aoLiberar }: { p: ReservaPresa; aoFechar: 
   }
   const parte = p.partes && p.partes > 1 ? `A parte ${p.parte} de ${p.partes} da cópia` : "A cópia";
   if (p.ja_saiu) return (
-    <Janela titulo="Concluir o registro do envio" largura="media" aoFechar={aoFechar}
-      pe={<><button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>
+    <Janela titulo="Concluir o registro do envio" largura="media" presa={gravando} aoFechar={aoFechar}
+      pe={<><button type="button" className="k-botao k-botao--contorno" disabled={gravando} onClick={aoFechar}>Cancelar</button>
         <button type="button" className="k-botao k-botao--cheio" aria-busy={gravando || undefined} aria-disabled={gravando || undefined}
           onClick={() => { if (!gravando) void liberar(); }}>{gravando ? "Concluindo…" : "Concluir registro"}</button></>}>
       <Aviso tom="info" linha>{p.mensagem}</Aviso>
@@ -486,9 +486,9 @@ function JanelaLiberar({ p, aoFechar, aoLiberar }: { p: ReservaPresa; aoFechar: 
     </Janela>
   );
   return (
-    <Janela titulo="Liberar envio da cópia de segurança por e-mail" largura="media" formulario aoFechar={aoFechar}
+    <Janela titulo="Liberar envio da cópia de segurança por e-mail" largura="media" formulario presa={gravando} aoFechar={aoFechar}
       texto={`${parte} está reservada desde ${hoje(p.reservado_em)}${p.reservado_por_nome ? ` (iniciada por ${p.reservado_por_nome})` : ""}, sem confirmação de que saiu.`}
-      pe={<><button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>
+      pe={<><button type="button" className="k-botao k-botao--contorno" disabled={gravando} onClick={aoFechar}>Cancelar</button>
         <button type="button" className="k-botao k-botao--cheio" aria-busy={gravando || undefined} aria-disabled={gravando || !pronto || undefined}
           onClick={() => { if (!gravando && pronto) void liberar(); }}>{gravando ? "Liberando…" : "Liberar envio"}</button></>}>
       {p.saida === "encerrar" && (

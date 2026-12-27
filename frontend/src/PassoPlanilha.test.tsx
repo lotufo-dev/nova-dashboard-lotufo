@@ -322,6 +322,17 @@ describe("Passo Planilha e carta: a vez", () => {
       await escolher(screen.getByRole("region", { name: "Registrar reajuste atrasado" }), XLSX);
     }
 
+    it("a revisão enquanto grava: os campos ficam presos, porque o que se corrigisse não iria no pedido", async () => {
+      servidor(() => detalhe({}, { carta_montada: true }));
+      apiForm.mockReturnValue(new Promise(() => {}));
+      passo();
+      await preencherRevisao();
+      const motivo = screen.getByLabelText(/Motivo/);
+      expect(motivo.matches(":disabled")).toBe(false);
+      await clicar("Registrar revisão");
+      expect(motivo.matches(":disabled")).toBe(true);
+    });
+
     type Caso = [string, { det: () => DetalhePlanilha; m?: Medicao; agir: () => Promise<unknown>; naoSabe: string; feito: string; desfazer?: boolean; fecha?: string }];
     const CASOS: Caso[] = [
       ["o envio externo", { det: () => detalhe(), agir: async () => { await screen.findByRole("region", { name: "Registrar envio externo" }); await clicar("Registrar envio externo"); },

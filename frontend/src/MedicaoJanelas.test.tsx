@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDarBaixa, JanelaDesmarcarFinal, JanelaFinal, JanelaLiberarEnvio,
+  type BaseJanela, JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDarBaixa, JanelaDesmarcarFinal, JanelaFinal, JanelaLiberarEnvio,
   JanelaReajusteAtrasado, JanelaRecebimento, JanelaSemAOutra,
 } from "./MedicaoJanelas";
 import type { Agir } from "./MedicaoAtos";
@@ -30,6 +30,25 @@ const props = (agir: Agir, extra: Partial<{ erro: string; aoFechar: () => void; 
 const corpoEnviado = (i = 0) => JSON.parse((api.mock.calls[i][1] as { body: string }).body);
 
 afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivoForm.mockReset(); });
+
+describe("as janelas do Mais ações enquanto gravam", () => {
+  const casos: [string, (p: BaseJanela) => React.ReactElement][] = [
+    ["Dar baixa", p => <JanelaDarBaixa {...p} />], ["Cancelar a medição", p => <JanelaCancelarOuDesistir {...p} estado="cancelada" />],
+    ["Registrar recebimento", p => <JanelaRecebimento {...p} />], ["Marcar como medição final", p => <JanelaFinal {...p} />],
+    ["Desmarcar", p => <JanelaDesmarcarFinal {...p} />],
+  ];
+  it.each(casos)("%s: sem X, sem Esc e com o Cancelar parado, para a recusa não chegar numa janela que sumiu", (_nome, janela) => {
+    const aoFechar = vi.fn();
+    const { rerender } = render(janela({ ...props(agirQueGrava(), { aoFechar }), salvando: true }));
+    expect(screen.queryByRole("button", { name: "Fechar" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^(Cancelar|Voltar)$/ }));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(aoFechar).not.toHaveBeenCalled();
+    rerender(janela(props(agirQueGrava(), { aoFechar })));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(aoFechar).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("JanelaDarBaixa", () => {
   it("pede o motivo, grava pela rota da baixa e fecha", async () => {

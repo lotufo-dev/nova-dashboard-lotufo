@@ -269,10 +269,12 @@ describe("Cartas da medição (#953)", () => {
     fireEvent.click(within(janela).getByRole("button", { name: "Montar PDF" }));
     const trazidos = vigiarAVista();
     expect(within(janela).getByRole("button", { name: "Montando…" }).getAttribute("aria-busy")).toBe("true");
+    expect(within(janela).getByLabelText(/^Texto/).matches(":disabled")).toBe(true);        // o que se corrigisse agora nao iria no PDF
     expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
     fireEvent(janela, new Event("cancel", { cancelable: true }));          // o Esc
     expect(screen.getByRole("dialog")).toBe(janela);
     await act(async () => { recusar(new ApiErro(422, "O PDF da planilha não abre")); });
+    expect(within(janela).getByLabelText(/^Texto/).matches(":disabled")).toBe(false);
     expect(within(janela).getByRole("alert").textContent).toBe("O PDF da planilha não abre");
     expect(trazidos).toEqual([within(janela).getByRole("alert")]);
     expect(within(janela).getByRole("button", { name: "Fechar" })).toBeTruthy();
