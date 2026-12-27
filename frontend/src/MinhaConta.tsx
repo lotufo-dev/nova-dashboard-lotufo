@@ -1,13 +1,13 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { recusadas as soRecusadas, TabelaAcessos, type Acesso } from "./Acessos";
-import { api, ApiErro, apiForm, comPontoFinal, mensagemDeErro, RecusaDaTela, semResposta } from "./api";
+import { api, ApiErro, apiForm, comPontoFinal, mensagemDeErro, RecusaDaTela, SEM_CONEXAO, semResposta } from "./api";
 import { FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import { avisarContaMicrosoft, EVENTO_CONTA_MICROSOFT, type StatusConferido, type StatusCorreio } from "./contaMicrosoft";
 import { copiarTexto } from "./documentosDados";
 import { Girador, IconeKit, LogoMicrosoft, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
-import { prazoDoDesfazer, useAvisarQuemSaiu, useDesfazer, useMensagem } from "./mensagemFlutuante";
+import { desfazerAte, prazoDoDesfazer, useDesfazer, useMensagem } from "./mensagemFlutuante";
 import { tituloDe } from "./navegacao";
 import { AnuncioCarga, Aviso, CabecaPagina, Esqueleto, Falha, Janela, Pares, Selo, Soltar, type TomSelo } from "./pecasKit";
 import { usePedidoConferido } from "./pedidoConferido";
@@ -285,20 +285,20 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
       return;
     }
     const fd = new FormData(); fd.append("arquivo", f);
-    let s: StatusCorreio;
     // a resposta se perdeu: se a imagem de agora e' esta, ela entrou
     const entrou = async () => (await mesmaImagem(f) ? api<StatusCorreio>("/api/correio/status") : null);
-    try { s = await envio.enviar<StatusCorreio>("/api/correio/assinatura", fd, entrou); } catch { return; }      // o motivo fica na ficha da imagem
-    if (!vivo.current) return;
-    setSt(s); setVersao(Date.now()); setAssin("gravada");
-    if (origem) setFocar("#btn-voltar-assinatura");
+    await envio.enviar<StatusCorreio>("/api/correio/assinatura", fd, entrou, { feito: s => {
+      if (!vivo.current) return;
+      setSt(s); setVersao(Date.now()); setAssin("gravada");
+      if (origem) setFocar("#btn-voltar-assinatura");
+    } }).catch(() => {});      // o motivo fica na ficha da imagem
   }
 
   // Remover age no primeiro clique e a mensagem oferece o Desfazer (#1004, #1046). O servidor nao guarda a imagem removida:
   // ela e' lida antes, e o Desfazer a manda de volta. Sem conseguir le-la, nada se remove.
   async function imagemAtual(): Promise<File | null> {
     const r = await fetch("/api/correio/assinatura", { credentials: "include" }).catch(() => null);
-    if (!r) throw new ApiErro(0, "Sem conexão com o servidor.");
+    if (!r) throw new ApiErro(0, SEM_CONEXAO);
     if (r.status === 404 || r.status === 401) return null;      // ja' nao ha' imagem; a sessao que acabou, a remocao a diz
     if (!r.ok) throw new ApiErro(r.status, "Não foi possível ler a imagem atual.");
     const tipo = r.headers.get("Content-Type") ?? "image/png";
@@ -313,28 +313,33 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
     return a.every((byte, i) => byte === b[i]);
   }
 
-  const avisarQuemSaiu = useAvisarQuemSaiu(), desfazer = useDesfazer(), pedir = usePedidoConferido();
+  const desfazer = useDesfazer(), pedir = usePedidoConferido();
+  const removida = useRef<File | null>(null);
 
   async function removerAssinatura() {
     if (removendo || envio.enviando) return;
     limparAvisos();
     setRemovendo(true);
-    let incerta = false;             // o pedido saiu, e nada disse ainda se a imagem saiu
+    const prazo = prazoDoDesfazer();
     try {
-      const imagem = await imagemAtual();
-      incerta = true;
-      const s = await pedir(() => api<StatusCorreio>("/api/correio/assinatura", { method: "DELETE" }), async () => {
+      await pedir(async () => {
+        removida.current = await imagemAtual();
+        return api<StatusCorreio>("/api/correio/assinatura", { method: "DELETE" });
+      }, async () => {
         const agora = await api<StatusCorreio>("/api/correio/status");
-        incerta = false;
         return agora.assinatura ? null : agora;
+      }, {
+        dizer: setAssinErro, recado: () => ({ naoDeu: "Não foi possível remover a assinatura", se: "se a assinatura saiu" }),
+        feito: s => {
+          const imagem = removida.current;
+          mostrar({ titulo: "Assinatura removida.", texto: "Os e-mails passam a ser enviados sem assinatura.", chave: "assinatura",
+            ...(imagem && desfazerAte(prazo, () => void devolverAssinatura(imagem))) });
+          if (vivo.current) { setAssin(""); setSt(s); setFocar("#soltar"); }
+        },
       });
-      mostrar({ titulo: "Assinatura removida.", texto: "Os e-mails passam a ser enviados sem assinatura.", chave: "assinatura",
-        ...(imagem && { desfazer: () => void devolverAssinatura(imagem), prazoAbsoluto: prazoDoDesfazer() }) });
-      if (vivo.current) { setSt(s); setFocar("#soltar"); }
     } catch (e) {
-      incerta &&= semResposta(e);
-      if (avisarQuemSaiu(e, { naoDeu: "Não foi possível remover a assinatura", confira: incerta ? "Confira se a assinatura saiu" : undefined })) return;
-      setAssinErro(comPontoFinal(mensagemDeErro(e))); setAssin(incerta ? "incerta" : "erro");
+      setAssinErro(comPontoFinal(mensagemDeErro(e)));
+      setAssin(semResposta(e) && mensagemDeErro(e) !== SEM_CONEXAO ? "incerta" : "erro");
     } finally {
       if (vivo.current) setRemovendo(false);
     }
@@ -718,7 +723,7 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
           {area}
           <FichaDoEnvio envio={envio} aoTentar={f => void receberArquivo(f)} />
           {(assin === "erro" || assin === "incerta") && <AvisoLinha tom="ruim"><Forte>{assinErro}</Forte>
-            {assin === "incerta" ? " Não foi possível confirmar se a assinatura saiu." : tem ? " A imagem anterior foi mantida." : ""}</AvisoLinha>}
+            {assin === "erro" && tem ? " A imagem anterior foi mantida." : ""}</AvisoLinha>}
           {assin === "gravada" && (
             <AvisoLinha tom="bom" acoes={volta ? linkVoltar("k-botao k-botao--contorno k-botao--pequeno", "btn-voltar-assinatura") : undefined}>
               <Forte>Assinatura salva.</Forte>{conectadaOk ? " Use Enviar e-mail de teste, abaixo, para conferir como ela chega." : ""}
