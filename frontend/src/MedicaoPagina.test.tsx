@@ -1529,7 +1529,8 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
     await waitFor(() => expect(leituras("/api/contratos/1/medicoes").length).toBeGreaterThan(antes));
   });
 
-  it("Tentar novamente, na abertura que falhou, traz a página inteira: o nome da obra e a base dos valores também", async () => {
+  it("Tentar novamente, na abertura que falhou, traz a página inteira: o nome da obra, a base dos valores e o passo do endereço também", async () => {
+    irPara("passo-4");
     responder({ "/api/contratos/1/cabecalho": { obra: "Hospital", orgao: "SES", instrumento: "CT 1/2026", percentual_lotufo_bp: 5000 } });
     const inteira = api.getMockImplementation()!;
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -1545,7 +1546,18 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
       expect(await screen.findByText("Valores integrais do consórcio")).toBeTruthy();
       expect(document.title).toContain("Hospital · 23ª Medição");
       expect(leituras("/api/contratos/1/protocolos").length).toBe(protocolos + 1);
+      expect(aba(/^Notas/).getAttribute("aria-selected")).toBe("true");
     } finally { vi.useRealTimers(); }
+  });
+
+  it("ir para outra medição por um endereço com passo abre o passo, mesmo com o da vez diferente nas duas", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida" }, { ...MEDICAO, id: 6, numero: 24 }] });
+    irPara("passo-4");
+    const { rerender } = pagina();
+    await waitFor(() => expect(aba(/^Notas/).getAttribute("aria-selected")).toBe("true"));
+    rerender(<MedicaoPagina contratoId={1} medicaoId={6} usuario={usuario} origem={null} />);
+    await screen.findByRole("heading", { level: 1, name: /24ª medição/ });
+    await waitFor(() => expect(aba(/^Notas/).getAttribute("aria-selected")).toBe("true"));
   });
 
   it("a rede que cai logo depois de um passo gravar: o aviso diz que salvou e que a página é a de antes, e recarregar o tira", async () => {

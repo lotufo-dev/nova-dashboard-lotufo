@@ -143,6 +143,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [tempoAberto, setTempoAberto] = useState(false);
   const protocolos = useProtocolos(contratoId);
   const geracao = useRef(0);
+  const atualAnterior = useRef<number | null>(null);     // o passo da vez da ultima leitura: quando ele anda, o passo aberto se solta
   const [abertura, setAbertura] = useState(0);      // "Tentar novamente" da abertura que falhou: le tudo outra vez
   // Notas e FRC leem o mesmo anexo: o que um anexa, o outro recarrega
   const [versaoNotas, setVersaoNotas] = useState(0);
@@ -228,7 +229,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     geracao.current += 1;
     const g = geracao.current;
     setCab(null); setMedicoes(null); setPar(null); setPendencias([]); setErro(""); setNaoRecarregou(false); setPainel(null); setVendo(null);
-    setCabFalhou(false);
+    setCabFalhou(false); atualAnterior.current = null;
     // #1079: uma segunda tentativa antes de desistir; sem ela, a falha passageira deixava "Obras › Obra" no caminho
     const lerCab = () => api<Cabecalho>(`/api/contratos/${contratoId}/cabecalho`).then(c => { if (g === geracao.current) setCab(c); });
     lerCab().catch(() => new Promise(r => setTimeout(r, 1500)).then(() => (g === geracao.current ? lerCab() : undefined)))
@@ -237,13 +238,14 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     return () => { geracao.current += 1; };
   }, [contratoId, medicaoId, carregar, abertura]);
 
-  // A ancora (#passo-5, #boletim, ou as antigas #etapa-4, #notas...) abre o passo na pagina.
+  // A ancora (#passo-5, #boletim, ou as antigas #etapa-4, #notas...) abre o passo na pagina; de novo a cada abertura, que
+  // acima esquece o passo escolhido.
   useEffect(() => {
     const n = /^passo-([1-6])$/.exec(secao);
     const alvo = n ? Number(n[1]) : SECAO_PASSO[secao];
     if (alvo) setVendo(alvo);
     setFocarBoletim(secao === "boletim");
-  }, [secao]);
+  }, [secao, medicaoId, abertura]);
 
   // A fila de origem (Medições › Fila): a posicao desta medicao na lista de Medicoes, com a anterior e a proxima. A falha
   // da leitura so' tira as setas.
@@ -387,7 +389,6 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // enquanto a conferencia da revisao nao volta, o passo da vez ainda nao esta' firme: a chegada dela nao descarta o
   // passo aberto pela ancora
   const atualFirme = !(temPassosPlanilha && m?.estado === "planilha_enviada" && revisao === "conferindo");
-  const atualAnterior = useRef<number | null>(null);
   useEffect(() => {
     if (!m || !atualFirme) return;
     if (atualAnterior.current !== null && atualAnterior.current !== atual) setVendo(null);
