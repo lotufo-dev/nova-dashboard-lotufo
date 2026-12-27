@@ -1208,7 +1208,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
                 <div className="k-cartao__acoes"><button type="button" className="k-link" onClick={aoTrocar}>Trocar</button></div>
               </div>
               <div className="k-cartao__corpo">
-                <div className="k-form__grade k-form__grade--3">
+                <div className="k-form__grade k-form__grade--4">
                   <Campo rotulo="Nº da medição" variante="numero" erro={erros.numero}
                     aviso={jaTem ? <>A {ord(f.numero)} já existe nesta obra.{" "}
                       <Link className="k-link k-link--icone" para={{ tela: "medicao", obra: contratoId, id: jaTem.medicao_id }} ir={ir} target="_blank" rel="noopener"
@@ -1218,7 +1218,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
                   </Campo>
                   <CampoCompetenciaKit id="nm-e-competencia" valor={f.competencia} erro={erros.competencia}
                     aoMudar={c => { const [ini, fim] = c ? periodoSugerido(c, anterior?.periodo_fim) : ["", ""]; muda(c ? { competencia: c, inicio: ini, fim } : { competencia: "" }); }} />
-                  <div className="k-campo k-campo--data" data-estado={erros.periodo ? "erro" : undefined}>
+                  <div className="k-campo k-campo--data k-form__dobro" data-estado={erros.periodo ? "erro" : undefined}>
                     <span className="k-campo__rotulo" id="nm-e-r-periodo">Período</span>
                     <div className="k-campo__intervalo" role="group" aria-labelledby="nm-e-r-periodo">
                       <div className="k-campo__controle">

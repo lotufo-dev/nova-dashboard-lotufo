@@ -1139,6 +1139,8 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     await abrir({ busca: { porta: "espelho" } });
     await waitFor(() => expect((screen.getByLabelText("Nº da medição") as HTMLInputElement).value).toBe("13"));
     expect(screen.getByRole("heading", { name: "Emitir espelho direto" })).toBeTruthy();
+    // o periodo ocupa a metade da linha, como no Protocolar: num terco dela o ano das datas saia cortado
+    expect(screen.getByLabelText("Início do período").closest(".k-form__grade--4 > .k-form__dobro")).toBeTruthy();
     expect(screen.queryByText("Anexe a carta de ofício assinada.")).toBeNull();
     fireEvent.change(screen.getByLabelText("Execução"), { target: { value: "1.300.000,00" } });
     fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: "Órgão pediu o espelho antes da planilha" } });
