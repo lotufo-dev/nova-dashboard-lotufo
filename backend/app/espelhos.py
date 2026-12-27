@@ -930,22 +930,25 @@ def registrar_envio_externo(conn, usuario_id: int, espelho_id: int, enviado_em: 
                              # pagina da medicao (04/12/2026): o que o desfazer volta
                              "estados_antes": {str(k): v for k, v in estados.items()},
                              "estados_depois": {str(k): v for k, v in depois_de.items()}})
+        evento = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    # `envio_auditoria_id`: o evento deste registro, que o Desfazer da tela manda de volta (desfaz este, e nao outro);
     # `desfaz`: a tela so' oferece o Desfazer quando `desfazer_envio_externo` o aceitaria
-    return {"espelho_id": espelho_id, "enviado_em": data,
+    return {"espelho_id": espelho_id, "enviado_em": data, "envio_auditoria_id": evento,
             "desfaz": encerrada is None and all(depois_de[k] in (v, "espelho_enviado") for k, v in estados.items())}
 
 
 ENVIO_EXTERNO_DESFEITO = "espelho.envio_externo_desfeito"
 
 
-def desfazer_envio_externo(conn, usuario: dict, espelho_id: int) -> None:
+def desfazer_envio_externo(conn, usuario: dict, espelho_id: int, envio_id: int | None = None) -> None:
     """O "Desfazer" (15 s na tela) do "Já enviei por fora" do espelho (pagina da medicao, 04/12/2026; regras comuns em
     `desfazer`): ate' `desfazer.JANELA` depois do registro, de quem registrou ou do administrador, e so' se nada
     aconteceu depois (envio pelo sistema, versao nova do espelho, nota anexada, outro evento das medicoes). Limpa o
     registro por fora da versao (`envio_externo_*`, migracao 095) e as medicoes que ele levou de `espelho_gerado` a
     `espelho_enviado` voltam. Se o registro ja' fechou a medicao em `nota_emitida` (notas alocadas antes), nao se
-    desfaz. O evento do registro fica; um evento novo leva o antes completo. Recusas: `desfazer.NaoDesfaz` (409),
-    `desfazer.SemPermissao` (403), ValueError (422)."""
+    desfaz. O evento do registro fica; um evento novo leva o antes completo. `envio_id` (o `envio_auditoria_id` do
+    registro, que a tela devolve): desfaz esse registro e recusa se outro entrou no lugar dele, como na planilha/carta.
+    Recusas: `desfazer.NaoDesfaz` (409), `desfazer.SemPermissao` (403), ValueError (422)."""
     from app import desfazer
     with db.mutacao(conn):
         e = conn.execute("SELECT * FROM espelhos WHERE id=?", (espelho_id,)).fetchone()
@@ -958,6 +961,8 @@ def desfazer_envio_externo(conn, usuario: dict, espelho_id: int) -> None:
             raise desfazer.NaoDesfaz("O envio por fora deste espelho já foi desfeito")
         if not e["envio_externo_em"] or ev is None:
             raise ValueError("Esta versão do espelho não tem envio por fora a desfazer")
+        if envio_id is not None and ev["id"] != envio_id:
+            raise desfazer.NaoDesfaz("Outro envio por fora deste espelho foi registrado depois deste: ele fica como está")
         desfazer.conferir(usuario, e["envio_externo_por"], e["envio_externo_registrado_em"])
         depois_ev = medicoes._json_dict(ev["depois"]) or {}
         if depois_ev.get("reserva_encerrada"):
