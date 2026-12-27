@@ -1195,6 +1195,22 @@ def test_a_nota_que_o_sistema_le_toma_o_lugar_da_digitada_com_o_numero_dela(conn
     assert _com_o_pdf_certo(conn, mid) == {4101: "NFS 4101.pdf", 4102: "NFS 4102.pdf"} and _pedem_dados(conn, mid) == []
 
 
+def test_o_digitado_por_engano_que_e_de_outra_empresa_do_consorcio_perde_o_numero(conn, usuario, integra, _texto):
+    """O PDF da parceira, que o sistema nao le, foi digitado com os dados da nota da empresa, e o PDF certo tomou o lugar. Dito de
+    outra empresa, ele fica so' como arquivo: com o numero digitado, ia ao orgao como mais uma via da nota da empresa."""
+    _, mid, (a, _) = integra
+    _texto("leiaute novo")
+    da_parceira, certa = _solta(conn, usuario, mid, 900), _solta(conn, usuario, mid, 4101)
+    for doc in (da_parceira, certa):
+        _digita(conn, usuario, mid, doc, 4101, a["valor"])
+    assert _pedem_dados(conn, mid) == ["NFS 900.pdf"]
+    notas.dizer_de_outra_empresa(conn, usuario, mid, da_parceira)
+    assert [d["nome"] for d in protocolo._docs_nota(conn, [mid])] == ["NFS 4101.pdf"]
+    assert notas.documentos_sem_nota(conn, mid) == [{"documento_id": da_parceira, "nome": "NFS 900.pdf", "numero": None}]
+    antes, depois = map(json.loads, conn.execute("SELECT antes, depois FROM audit_log ORDER BY id DESC LIMIT 1").fetchone())
+    assert (antes["numero_nf"], depois["numero_nf"], depois["emissor"]) == ("4101", None, "outra")
+
+
 def test_o_que_o_sistema_leu_nao_da_lugar_ao_digitado(conn, usuario, integra, _texto):
     """Antes do RM, a segunda via digitada depois da lida nao troca os dados da nota (municipio e tributos vem da leitura)."""
     _, mid, (a, _) = integra

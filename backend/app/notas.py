@@ -1177,7 +1177,7 @@ def dizer_de_outra_empresa(conn, usuario: dict, medicao_id: int, documento_id: i
     para a FRC, que so' somam a nota de parceira que o sistema le. Tem volta: `registrar_manual`, ou o PDF que passa a
     ser lido, troca a resposta."""
     with db.mutacao(conn):
-        doc = conn.execute("SELECT id, leitura FROM medicao_documentos WHERE id=? AND medicao_id=? AND tipo_doc='nfs'",
+        doc = conn.execute("SELECT id, leitura, numero_nf FROM medicao_documentos WHERE id=? AND medicao_id=? AND tipo_doc='nfs'",
                            (documento_id, medicao_id)).fetchone()
         if doc is None:
             raise ValueError("Documento não encontrado nesta medição")
@@ -1188,11 +1188,12 @@ def dizer_de_outra_empresa(conn, usuario: dict, medicao_id: int, documento_id: i
             raise ValueError("Este PDF já tem nota registrada nesta medição")
         if leitura.get("emissor") == EMISSOR_OUTRA:
             return
-        conn.execute("UPDATE medicao_documentos SET leitura=? WHERE id=?",
+        # o numero que alguem digitou nele era o de uma nota da empresa: com ele o PDF iria ao orgao como outra via dela
+        conn.execute("UPDATE medicao_documentos SET leitura=?, numero_nf=NULL WHERE id=?",
                      (json.dumps({**leitura, "emissor": EMISSOR_OUTRA}, ensure_ascii=False), documento_id))
         auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", medicao_id,
-                            {"documento_id": documento_id, "emissor": None},
-                            {"documento_id": documento_id, "emissor": EMISSOR_OUTRA})
+                            {"documento_id": documento_id, "emissor": None, "numero_nf": doc["numero_nf"]},
+                            {"documento_id": documento_id, "emissor": EMISSOR_OUTRA, "numero_nf": None})
 
 
 def documentos_de_outra_empresa(conn, medicao_id: int) -> set[int]:
