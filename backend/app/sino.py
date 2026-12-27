@@ -24,7 +24,7 @@ A lista sai por nivel crescente e, no mesmo nivel, do mais novo ao mais antigo.
 """
 import datetime
 
-from app import correio, envio_reserva, falhas_envio, medicoes, monitoramento, nome_obra, respostas_orgao, tempo
+from app import cobranca_certidoes, correio, envio_reserva, falhas_envio, medicoes, monitoramento, nome_obra, respostas_orgao, tempo
 from app.permissoes import tem
 
 _UTC = datetime.timezone.utc
@@ -155,16 +155,21 @@ def _protocolos_nao_enviados(conn) -> list[dict]:
     return out
 
 
-def _cobrancas_nao_enviadas(conn) -> list[dict]:
-    """A cobranca automatica de certidoes que nao saiu (uma por dia), ate' uma rodada sair: so' a administracao, com o
-    destino em Administracao > Envios."""
+def _cobrancas_nao_enviadas(conn, agora: datetime.datetime) -> list[dict]:
+    """A cobranca automatica de certidoes que nao saiu (uma por dia), ate' uma rodada sair, e a que pode nao ter saido
+    (`cobranca_certidoes.nao_confirmada`): so' a administracao, com o destino em Administracao > Envios."""
+    incerta = cobranca_certidoes.nao_confirmada(conn, tempo.para_local(agora))
+    out = [] if incerta is None else [_item(
+        f"cobranca-nao-confirmada:{incerta['em']}", "falha", 2, "Cobrança de certidões: pode não ter saído",
+        f"Confira os Enviados de {incerta['conta'] or 'quem envia'}", _instante(incerta["em"]) or agora,
+        {"tipo": "admin", "aba": "envios"})]
     falhas = falhas_envio.abertas(conn, falhas_envio.COBRANCA)
     if not falhas:
-        return []
+        return out
     n = len(falhas)
     em = _instante(falhas[0]["ultima_em"]) or tempo.agora_utc()
     conta = falhas[0]["conta"]
-    return [_item(f"cobranca-nao-enviada:{falhas[-1]['id']}:{n}", "falha", 2,
+    return [*out, _item(f"cobranca-nao-enviada:{falhas[-1]['id']}:{n}", "falha", 2,
                   f"Cobrança de certidões: {n} {'e-mail não enviado' if n == 1 else 'e-mails não enviados'}",
                   f"Cobrança automática pela conta de {conta}" if conta else "Cobrança automática de certidões", em,
                   {"tipo": "admin", "aba": "envios"})]
@@ -229,7 +234,7 @@ def itens(conn, usuario: dict, agora: datetime.datetime | None = None) -> list[d
     perfil = usuario["perfil"]
     out: list[dict] = []
     if tem(perfil, "administrar"):
-        out += _servicos(conn, agora) + _cobrancas_nao_enviadas(conn)
+        out += _servicos(conn, agora) + _cobrancas_nao_enviadas(conn, agora)
     if tem(perfil, "editar_cadastros"):
         out += (_envios_retidos(conn, agora) + _protocolos_nao_enviados(conn) + _conta(conn, usuario, agora)
                 + _respostas_sem_leitura(conn, usuario, agora)

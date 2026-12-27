@@ -707,6 +707,18 @@ describe("Administração > Envios", () => {
     expect(janela.textContent).toContain("Tentativas12");
   });
 
+  it("a cobrança que pode não ter saído não conta como enviada nem como não enviada", async () => {
+    const incerta = envio("c1", { tipo: "certidao", assunto: "Certidões a renovar", para: [], lista_anexos: [], anexos: 0, contrato_id: null, obra: null,
+      obra_numero: null, medicoes: [], falha: { motivo: "erro", incerta: true, texto: "O serviço de e-mail não confirmou o envio.", tentativas: 1, primeira_em: AGORA } });
+    servir({ "/api/admin/envios": { ...resposta, envios: [incerta, ...resposta.envios] } });
+    abrir("envios");
+    const linha = (await screen.findByText("Certidões a renovar")).closest("tr")!;
+    expect(within(linha).getByText("Não confirmado")).toBeTruthy();
+    expect(document.querySelector(".ad-resumo")!.textContent).toContain("1 envio externo registrado · 1 não confirmado");
+    fireEvent.click(linha);
+    expect(screen.getByRole("dialog", { name: "Detalhes do envio" }).textContent).toContain("Não confirmadoMotivoO serviço de e-mail não confirmou o envio.");
+  });
+
   it("o e-mail de teste redirecionado diz para onde foi, na linha e nos detalhes", async () => {
     servir({ "/api/admin/envios": { ...resposta, envios: [envio("e1", { teste: "teste, foi para teste@exemplo.com.br" })] } });
     abrir("envios");

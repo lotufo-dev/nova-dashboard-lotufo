@@ -325,12 +325,14 @@ def emails_que_param(conn, usuario_id: int) -> list[str]:
 
 _SELO_DO_EMAIL = {"conectada": ("Conectada", "bom"), "nao_conectada": ("Não conectada", "ruim"),
                   "recusada": ("Precisa reconectar", "ruim"), "nao_enviada": ("Não enviada", "ruim"),
+                  "nao_confirmada": ("Não confirmada", "alerta"),
                   "sem_remetente": ("Sem remetente no cadastro", "ruim"), "sem_usuario": ("Sem usuário ativo", "ruim"),
                   "nao_configurado": ("Não configurado", "neutro")}
 
 
-def _emails(conn) -> dict:
+def _emails(conn, agora: datetime.datetime) -> dict:
     linhas = []
+    incerta = cobranca_certidoes.nao_confirmada(conn, tempo.para_local(agora))
     cobrancas = len(falhas_envio.abertas(conn, falhas_envio.COBRANCA))      # as que o sino acusa
     for chave, nome in EMAILS_AUTOMATICOS:
         config = _config(conn, chave)
@@ -348,7 +350,8 @@ def _emails(conn) -> dict:
                 nome_u = conn.execute("SELECT nome FROM usuarios WHERE id=?", (u["id"],)).fetchone()[0]
                 remetente = {"usuario_id": u["id"], "nome": nome_u}
                 situacao_ = ("nao_conectada" if not _conectada(u["id"]) else "recusada" if _recusada(conn, u["id"])
-                             else "nao_enviada" if nao_enviados else "conectada")
+                             else "nao_enviada" if nao_enviados
+                             else "nao_confirmada" if incerta and chave == falhas_envio.COBRANCA else "conectada")
         selo, tom = _SELO_DO_EMAIL[situacao_]
         linhas.append({"chave": chave, "nome": nome, "situacao": situacao_, "selo": selo, "tom": tom,
                        "remetente": remetente, "ultimo_envio": _ultimo_envio(conn, chave),
@@ -365,6 +368,9 @@ def _emails(conn) -> dict:
     if alertas_erro:        # a conta parece boa e o alerta nao sai (falha, envio incerto ou sem registro): o motivo vai no cartao
         return _servico("emails", "atencao", "alertas", "Atenção", "alerta", atencao="problema no envio dos alertas de segurança",
                         **dados)
+    if any(linha["situacao"] == "nao_confirmada" for linha in linhas):
+        return _servico("emails", "atencao", "nao_confirmada", "Atenção", "alerta",
+                        atencao="a cobrança de certidões pode não ter saído", **dados)
     if dados["redirecionamento"]:
         return _servico("emails", "atencao", "teste", "Em teste", "alerta", atencao="redirecionamento de teste ativo",
                         **dados)
@@ -459,7 +465,7 @@ def situacao(conn, agora: datetime.datetime | None = None) -> dict:
                 _lido("radar", lambda: _radar(conn, agora)), _lido("backup", copias)]
     servicos.append(_lido("externa", lambda: _externa(s_backup or _backup_situacao(agora), agora)))
     servicos.append(_lido("copia_email", lambda: _copia_email(conn, s_backup or _backup_situacao(agora), agora)))
-    servicos += [_lido("emails", lambda: _emails(conn)), _lido("seguranca", lambda: _seguranca(conn, agora))]
+    servicos += [_lido("emails", lambda: _emails(conn, agora)), _lido("seguranca", lambda: _seguranca(conn, agora))]
     rt = None
     try:
         rt = responsavel_tecnico(conn)

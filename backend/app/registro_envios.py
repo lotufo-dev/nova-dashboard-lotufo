@@ -14,7 +14,7 @@ desfeito), os documentos assinados (`medicao_assinados_envios` com origem extern
 
 Nao enviado (`falhas_envio`, docs/adr/0029): o e-mail que com certeza nao saiu e ainda nao se resolveu, com `falha`
 (`{motivo, texto, tentativas, primeira_em}`; `texto` e' o motivo como a tela o mostra). Vem primeiro e em qualquer
-periodo: e' aonde o sino leva.
+periodo: e' aonde o sino leva. A cobranca de certidoes que pode nao ter saido vem junto, com `falha.incerta`.
 
 Cada envio: `{id, tipo, codigo, meio, quando, so_dia, conta, para, copia, cco, assunto, anexos, lista_anexos,
 contrato_id, obra, obra_numero, medicoes, ...}`. `tipo` e' o grupo da tela (`TIPOS`); `codigo`, o tipo gravado.
@@ -25,7 +25,7 @@ import datetime
 import json
 import re
 
-from app import (cartas_externas, copia_dono_envio, correio, falhas_envio, graph, medicao_planilhas, medicoes, nome_obra, pleitos,
+from app import (cartas_externas, cobranca_certidoes, copia_dono_envio, correio, falhas_envio, graph, medicao_planilhas, medicoes, nome_obra, pleitos,
                  tempo)
 
 # O motivo do e-mail que nao saiu, na frase da tela: o texto tecnico fica em `envios_falhos` e no log
@@ -274,6 +274,16 @@ def _nao_enviados(conn, obras: _Obras) -> list[dict]:
                     "medicoes": [{**m, **obras.campos(m["contrato_id"])} for m in ms],
                     "falha": {"motivo": f["motivo"], "texto": _motivo_da_falha(conn, f), "tentativas": f["tentativas"],
                               "primeira_em": tempo.iso_utc(f["primeira_em"])}})
+    c = cobranca_certidoes.nao_confirmada(conn, tempo.para_local(tempo.agora_utc()))
+    if c is not None:
+        quem = c["conta"] or "quem envia"
+        out.append({"id": f"i{c['em']}", "envio_id": None, "tipo": "certidao", "codigo": falhas_envio.COBRANCA, "meio": "sistema",
+                    "quando": tempo.iso_utc(c["em"]), "so_dia": False, "conta": c["conta"], "usuario_id": None, "para": [],
+                    "copia": [], "cco": [], "assunto": f"Certidões a renovar ({c['certidoes']})", "lista_anexos": [],
+                    "anexos": 0, **obras.campos(None), "medicoes": [],
+                    "falha": {"motivo": "erro", "incerta": True, "tentativas": 1, "primeira_em": tempo.iso_utc(c["em"]),
+                              "texto": f"O serviço de e-mail não confirmou o envio: confira os Enviados de {quem}. A lista "
+                                       "sai de novo no próximo dia útil."}})
     return out
 
 
