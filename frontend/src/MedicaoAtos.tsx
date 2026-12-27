@@ -29,12 +29,14 @@ export function brlCampo(centavos: number | null): string {
 /** O protocolado congela no 1o protocolo (marco externo); o atestado segue editavel para registrar glosa --
  *  exceto em cancelada/desistida, onde o servidor recusa os dois campos. Congelada AINDA SEM valor e' a
  *  excecao: o servidor aceita esse primeiro preenchimento, e so' ele. Valor que veio do espelho nao se edita
- *  a mao em estado nenhum: muda gerando o espelho de novo (testes de quebra 10/10/2026, A-16). */
+ *  a mao em estado nenhum: muda gerando o espelho de novo (testes de quebra 10/10/2026, A-16). Nem o que foi pela
+ *  planilha/carta. */
 export function valorEditavel(m: Medicao, campo: "protocolado" | "atestado", podeEditar: boolean): boolean {
   return podeEditar && !EXCECOES.includes(m.estado)
     && !(campo === "protocolado" && DO_ESPELHO.includes(m.estado))
     && !(campo === "protocolado" && DA_PLANILHA.includes(m.estado))
     && !(campo === "protocolado" && m.valor_protocolado_origem === "espelho")
+    && !(campo === "protocolado" && m.pedido_da_planilha)
     && !(campo === "protocolado" && m.congelada === 1 && m.valor_protocolado_centavos !== null)
     // #284: com boletim do orgao registrado, o aprovado so' muda por boletim novo (o servidor recusa a edicao)
     && !(campo === "atestado" && (m.boletins ?? []).some(b => b.tem_arquivo));

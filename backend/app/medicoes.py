@@ -230,6 +230,7 @@ def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
     # issue #755: as notas desta medicao que o RM deixou de devolver; ditas como excluidas, fora de todo total
     d["notas_excluidas_rm"] = sincronizacao_rm.notas_excluidas_da_medicao(conn, medicao_id)
     d["encerrada_por_zero"] = encerrada_por_zero(conn, d)
+    d["pedido_da_planilha"] = pedido_da_planilha(conn, r)      # a tela nao oferece corrigir a' mao o que se recusa
     # Issue #514 (passo Pagamento): quantas notas da Lotufo esperadas ainda nao casaram (as saidas do espelho; sem
     # espelho, 1 enquanto nao houver nota). A cota so' se soma com todas casadas. Import local: notas importa este modulo.
     from app import notas as _notas
@@ -971,6 +972,14 @@ def listar(conn: sqlite3.Connection, contrato_id: int) -> list[dict]:
             "SELECT id FROM medicoes WHERE contrato_id=? ORDER BY tipo, numero", (contrato_id,))]
         return [detalhe(conn, i) for i in ids]
 
+
+def pedido_da_planilha(conn, m) -> bool:
+    """O pedido e' o da planilha/carta e nao muda a' mao em estado nenhum (`definir_valor`): congelou no envio dela
+    (#289; o do reajuste que foi junto, tambem) ou vem da versao registrada (#284)."""
+    return bool(m["planilha_enviada_em"]) or conn.execute(
+        "SELECT 1 FROM medicao_planilhas WHERE medicao_id=? LIMIT 1", (m["id"],)).fetchone() is not None
+
+
 def definir_valor(conn, usuario_id: int, medicao_id: int, campo: str, centavos: int, origem: str,
                   data: str | None = None) -> None:
     # fail-closed: `campo` vira NOME DE COLUNA no UPDATE abaixo. Um `assert` some com
@@ -1004,15 +1013,10 @@ def definir_valor(conn, usuario_id: int, medicao_id: int, campo: str, centavos: 
         if campo == "protocolado" and m["estado"] in ESTADOS_PLANILHA:
             # depois do boletim nem a revisao e' aceita: so' orienta a revisao onde ela existe (gate Sol, rodada 2)
             raise ValueError(PEDIDO_DEPOIS_DO_BOLETIM if m["estado"] == "boletim_recebido" else PEDIDO_POR_REVISAO)
-        # Issue #289 (PR #382): enviada a planilha/carta, o pedido nao muda a mao em estado nenhum (o espelho leva a
-        # medicao a `espelho_gerado`, fora de ESTADOS_PLANILHA)
-        if campo == "protocolado" and m["planilha_enviada_em"]:
-            raise ValueError(PEDIDO_ENVIADO)
-        # Issue #284: o espelho leva a medicao da planilha/carta adiante sem trocar o pedido; dali em diante ele
-        # tambem nao muda a mao (congela no envio da planilha, spec §2.1)
-        if campo == "protocolado" and conn.execute("SELECT 1 FROM medicao_planilhas WHERE medicao_id=? LIMIT 1",
-                                                   (medicao_id,)).fetchone():
-            raise ValueError("O pedido vem da planilha/carta e não se altera à mão")
+        # Issues #289 e #284: nem depois que o espelho leva a medicao adiante, fora de ESTADOS_PLANILHA (spec §2.1)
+        if campo == "protocolado" and pedido_da_planilha(conn, m):
+            raise ValueError(PEDIDO_ENVIADO if m["planilha_enviada_em"] else
+                             "O pedido vem da planilha/carta e não se altera à mão")
         # Issue #284 (gate Sol): com boletim registrado, o aprovado so' muda por boletim novo (com o documento);
         # o atesto digitado ficaria fora da lista de boletins e o espelho sairia por ele
         if campo == "atestado" and (m["encerrada_por_zero"] or tem_boletim(conn, medicao_id)):
