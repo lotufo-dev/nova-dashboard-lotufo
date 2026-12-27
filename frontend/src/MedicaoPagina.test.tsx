@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useEffect } from "react";
+import { useEffect, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
@@ -12,8 +12,8 @@ import { pedidoAcabou, pedidoComecou, zerarPedidos } from "./velocidade";
 // PassoEnvio, PassoPagamento, PassoPlanilha, Boletim, EnvioNotaTa, MedicaoJanelas); aqui importa o que a PAGINA decide:
 // o passo da vez, o passo que abre, as ancoras, a fila, o selo, os avisos e o Mais acoes.
 
-const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+const { api, apiForm, baixarArquivo, frc } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn(), frc: { deVerdade: false } }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
 // Cada cartao tem fluxo proprio; aqui so' importa onde ele aparece, o que recebe e que, ao avisar a pagina, ela releia.
 vi.mock("./Espelho", () => ({
   default: ({ abrirForm, referencias }: { abrirForm?: boolean; referencias?: Record<number, unknown> }) =>
@@ -33,12 +33,14 @@ vi.mock("./PassoPlanilha", () => ({
     </div>,
 }));
 // as notas e a FRC dizem ao passo que leram: ele se mostra inteiro de uma vez (PassoNotas.test.tsx)
-vi.mock("./Frc", () => ({
-  FrcConsorcio: ({ medicaoId, aoLer }: { medicaoId: number; aoLer?: (s: { disponivel: boolean }) => void }) => {
-    useEffect(() => { aoLer?.({ disponivel: false }); }, []);
+vi.mock("./Frc", async (original) => {
+  const { FrcConsorcio: DeVerdade } = await original<typeof import("./Frc")>();
+  const DeMentira = ({ medicaoId, aoLer }: ComponentProps<typeof DeVerdade>) => {
+    useEffect(() => { aoLer?.({ disponivel: false, consorcio: null, motivo: null }); }, []);
     return <div data-frc={medicaoId} />;
-  },
-}));
+  };
+  return { FrcConsorcio: (p: ComponentProps<typeof DeVerdade>) => (frc.deVerdade ? <DeVerdade {...p} /> : <DeMentira {...p} />) };
+});
 vi.mock("./Notas", () => ({
   Notas: ({ aoMudar, aoContar, rotulo, medicao, podeDesfazer, podeEditar }: { aoMudar: () => void; aoContar?: (c: { feitas: number; total: number }) => void;
     rotulo?: string; medicao: { id: number }; podeDesfazer?: boolean; podeEditar?: boolean }) => {
@@ -515,7 +517,7 @@ describe("Página da medição: a ordem das leituras na abertura", () => {
 // Gravou, a pessoa segue: a janela fecha na confirmacao do servidor, e a pagina se rele por tras
 describe("Página da medição: depois de gravar", () => {
   beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); frc.deVerdade = false; });
   const maisAcoes = () => screen.getByRole("button", { name: "Mais ações" });
   /** as leituras de `url` depois da primeira ficam presas; devolve quem as solta, na ordem em que sairam */
   function segurar(url: string) {
@@ -638,6 +640,23 @@ describe("Página da medição: depois de gravar", () => {
     presas[0].nao(new Error("caiu"));
     expect(await screen.findByText("Salvo, mas a página não foi recarregada.")).toBeTruthy();
     await waitFor(() => expect(maisAcoes().getAttribute("aria-disabled")).toBeNull());
+  });
+
+  it("baixar a fatura do consórcio sem rede diz só que não há conexão: nada foi salvo", async () => {
+    irPara("passo-4");
+    frc.deVerdade = true;
+    responder({ "/api/medicoes/5/frc": { disponivel: true, consorcio: "Consórcio Alfa-Beta", motivo: null, itens: [], sugerido: 3,
+      frc: { numero: 3, data_geracao: "2026-10-09", gerada_em: "", gerada_por: null, bruto_centavos: 100, liquido_centavos: 90, desatualizada: false } } });
+    pagina("diretoria");
+    const baixar = await screen.findByRole("button", { name: "Baixar PDF" });
+    const semRede = () => { throw new ApiErro(0, "Sem conexão com o servidor."); };
+    api.mockImplementation(async () => semRede());
+    baixarArquivo.mockImplementation(async () => semRede());
+    fireEvent.click(baixar);
+    expect(await screen.findByText("Sem conexão com o servidor.")).toBeTruthy();
+    await new Promise(r => setTimeout(r, 20));
+    expect(screen.queryByText(/Salvo/)).toBeNull();
+    expect(screen.queryByText(/não foi recarregada/)).toBeNull();
   });
 
   it("a releitura velha que chega depois da nova não desfaz a nova", async () => {

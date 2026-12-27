@@ -105,6 +105,21 @@ describe("FRC do consórcio (passo Notas)", () => {
     expect(aoMudar).toHaveBeenCalled();
   });
 
+  // sem rede ou sem sessao nada mudou no servidor: a pagina relida falharia tambem, e diria que algo foi salvo
+  it.each([["sem rede", 0, "Sem conexão com o servidor."], ["sessão vencida", 401, "Sessão expirada: entre novamente para continuar."]])(
+    "download que não chega ao fim (%s) diz o motivo e não relê a página", async (_, status, motivo) => {
+      api.mockResolvedValue(gerada(false));
+      baixarArquivo.mockRejectedValue(new ApiErro(status, motivo));
+      const aoMudar = vi.fn();
+      montar(<FrcConsorcio medicaoId={7} podeEditar={false} versao={0} aoMudar={aoMudar} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Baixar planilha" }));
+      expect((await screen.findByRole("alert")).textContent).toContain(motivo);
+      await new Promise(r => setTimeout(r, 0));
+      expect(api).toHaveBeenCalledTimes(1);
+      expect(aoMudar).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Baixar planilha" })).toBeTruthy();
+    });
+
   it("quem só consulta vê a fatura e baixa, sem número nem gerar", async () => {
     api.mockResolvedValue(gerada(false));
     montar(<FrcConsorcio medicaoId={7} podeEditar={false} versao={0} aoMudar={() => {}} />);

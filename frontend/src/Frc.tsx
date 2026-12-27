@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, apiForm, baixarArquivo, mensagemDeErro } from "./api";
+import { api, ApiErro, apiForm, baixarArquivo, mensagemDeErro } from "./api";
 import { brl } from "./formato";
 import { fmtDataPura } from "./tempo";
 import { useMensagem } from "./mensagemFlutuante";
@@ -95,6 +95,8 @@ export function FrcConsorcio({ medicaoId, podeEditar, versao, aoMudar, aoLer, se
       await baixarArquivo(`/api/medicoes/${medicaoId}/frc/${formato}`, `FRC.${formato}`);
     } catch (e) {
       setRecusa(mensagemDeErro(e));
+      // so' a recusa que diz que a FRC mudou (409: desatualizada; 404: nao existe mais) pede releitura
+      if (!(e instanceof ApiErro && (e.status === 409 || e.status === 404))) return;
       await carregar().catch(() => undefined);
       aoMudar();
     }
