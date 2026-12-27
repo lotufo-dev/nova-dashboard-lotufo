@@ -468,7 +468,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const reler = async (calada = false) => { await recarregarEnvios(); return carregar(calada); };
   async function agir<T>(acao: string, pedir: () => Promise<T>, entrou: Entrou<T>, fim: Pick<FimDoPedido<T>, "leva" | "feito" | "formulario">) {
     setFazendo(acao); setRecusa(null); setReserva(null);
-    try { await conferir(pedir, entrou, { ...fim, ...semSaber(acao) }); } catch (x) { recusar(acao, x); } finally { setFazendo(null); }
+    try { await conferir(pedir, entrou, { ...fim, ...semSaber(acao) }); } catch (x) {
+      recusar(acao, x);
+      if (acao === "montar") void carregar(true);        // o nº pode ter sido trocado noutra página
+    } finally { setFazendo(null); }
   }
   // so' le: a recusa de uma acao fica ate' ela ser repetida
   async function lerDeNovo() {
@@ -699,7 +702,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   async function anexarAssinada(arquivos: File[]) {
     const [f] = arquivos;
     if (!f || pid === null) return;
-    // a montagem apaga a assinada que o servidor tem: a que chega no meio dela sumiria
+    // a montagem apaga a assinada que o servidor tem: a que chega no meio dela sumiria. Recusada, a página se lê de novo: a carta
+    // (ou o nº dela) pode ter mudado noutra página
     const motivo = cartaAssinada.enviando ? ESPERE_A_CARTA : fazendo === "montar" ? "Espere a carta nova, que está sendo montada."
       : arquivos.length > 1 ? "Solte uma carta assinada por vez." : ehPdf(f) ? "" : `Somente PDF: ${f.name}`;
     cartaAssinada.esquecer();
@@ -714,7 +718,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     await mudar(() => cartaAssinada.enviar(`/api/protocolos/${pid}/assinado`, fd, entrou, { feito: () => {
       mostrar({ titulo: "Carta assinada anexada.", texto: f.name });
       return carregar();
-    } }).catch(x => { if (envioReservado(x)) recusar("assinada", x); }).finally(() => setRecusa(r => (r?.motivo === ESPERE_A_CARTA ? null : r))));
+    } }).catch(x => { if (envioReservado(x)) recusar("assinada", x); void carregar(true); }).finally(() => setRecusa(r => (r?.motivo === ESPERE_A_CARTA ? null : r))));
   }
 
   // a conferencia que nao terminou (o servidor reiniciou, o PDF demorou): "Tentar novamente" roda outra

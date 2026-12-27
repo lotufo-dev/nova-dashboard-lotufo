@@ -1779,6 +1779,21 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByRole("textbox", { name: /^Nº do ofício/ })).toBeNull();
   });
 
+  it("a carta assinada do nº de antes é recusada, e a página passa a mostrar o nº de agora", async () => {
+    const MUDOU = "A carta mudou depois de baixada: monte de novo e assine a de agora";
+    let trocado = false;
+    apiForm.mockImplementation(async () => { trocado = true; throw new ApiErro(422, MUDOU); });
+    responder(null, c => (c === "/api/notas/envio/7" ? det({ situacao_protocolo: trocado ? "rascunho" : "montado",
+      carta: { oficio: trocado ? "CT/096/EX/2026" : "CT/095/EX/2026", paginas: ["Carta"] } }) : undefined));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    expect(await screen.findByText(/CT\/095\/EX\/2026/)).toBeTruthy();
+    fireEvent.drop(document.querySelector(".k-soltar")!, { dataTransfer: { files: [new File(["%PDF"], "assinada.pdf", { type: "application/pdf" })] } });
+    expect(await screen.findByText(MUDOU)).toBeTruthy();
+    expect(await screen.findByText(/CT\/096\/EX\/2026/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Montar a carta" })).toBeTruthy();
+    expect(screen.getByText(MUDOU)).toBeTruthy();
+  });
+
   it("antes de montar o e-mail, o nº do ofício já usado avisa junto do campo", async () => {
     responder(det(), c => (c.startsWith("/api/notas/envio/numero?")
       ? { numero_oficio: "CT-070-EX-2026", na_carta: "CT/070/EX/2026", usos: ["carta da 3ª Medição (Obra Beta)"] } : undefined));

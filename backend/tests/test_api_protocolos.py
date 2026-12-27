@@ -6,7 +6,7 @@ import urllib.parse
 
 import pytest
 
-from app import auditoria, auth, cadastro_aplicar, correio, db, graph, medicoes, protocolo
+from app import arquivos, auditoria, auth, cadastro_aplicar, correio, db, graph, leitura_pdf, medicoes, protocolo
 from tests.test_envio_reserva import CorreioFalso, sempre_travado
 from tests.test_protocolo import CARTAS, _assinar, _contrato, _pdf
 
@@ -100,7 +100,8 @@ def test_numero_do_oficio_se_corrige_ate_o_envio_sem_perder_anexo_nem_certidoes(
     c = db.get_conn()
     try:
         antes, depois = c.execute("SELECT antes, depois FROM audit_log WHERE acao='protocolo.corrigir'").fetchone()
-        assert json.loads(antes) == {"numero_oficio": "CT-060-LT-2026", "situacao": "assinado"}
+        antes = json.loads(antes)
+        assert (antes["numero_oficio"], antes["situacao"]) == ("CT-060-LT-2026", "assinado") and antes["montado_sha256"] and antes["assinado_sha256"]
         assert json.loads(depois) == {"numero_oficio": "CT-080-LT-2026", "ano_digitado": False}
         # com o e-mail saindo, o numero nao muda por baixo dele
         c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now') WHERE id=?", (pid,)); c.commit()
@@ -109,6 +110,51 @@ def test_numero_do_oficio_se_corrige_ate_o_envio_sem_perder_anexo_nem_certidoes(
     r = cl.post(f"/api/protocolos/{pid}/numero-oficio", json={"numero_oficio": "081"})
     assert r.status_code == 409
     assert cl.get(f"/api/protocolos/{pid}").json()["numero_oficio"] == "CT-080-LT-2026"
+
+
+def test_carta_assinada_com_o_numero_de_antes_nao_entra(api, monkeypatch):
+    """O numero trocado enquanto a carta estava para assinar, ou enquanto ela era montada: a do numero antigo nao vai."""
+    cl, cid, mid = api
+    pid = cl.post(f"/api/contratos/{cid}/protocolos",
+                  json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "060"}).json()["id"]
+    cl.post(f"/api/protocolos/{pid}/montar", json={})
+    velha = _assinar(cl.get(f"/api/protocolos/{pid}/pacote").content)
+    assert cl.post(f"/api/protocolos/{pid}/numero-oficio", json={"numero_oficio": "080"}).status_code == 200
+    r = cl.post(f"/api/protocolos/{pid}/assinado", files=_pdf_upload(velha))
+    assert (r.status_code, r.json()["detail"]) == (422, protocolo.CARTA_MUDOU)
+    d = cl.get(f"/api/protocolos/{pid}").json()
+    assert (d["situacao"], d["assinado_sha256"]) == ("rascunho", None)
+    # nem a montada com ele vai no e-mail, mesmo com o que falta confirmado
+    pv = cl.post("/api/protocolos/envio/previa", json={"protocolo_ids": [pid]}).json()
+    r = cl.post("/api/protocolos/envio", json={"protocolo_ids": [pid], **{k: pv[k] for k in ("para", "copia", "assunto", "corpo")},
+                                               "confirmadas": [x["mensagem"] for x in pv["pendencias"]]})
+    assert (r.status_code, r.json()["detail"]) == (422, "Monte o pacote antes de enviar") and pv["anexos"] == []
+    assert cl.get(f"/api/protocolos/{pid}/pacote").status_code == 404
+
+    # trocado entre a leitura do assinado e a gravacao dele
+    assert cl.post(f"/api/protocolos/{pid}/montar", json={}).status_code == 200
+    montada, gravar = _assinar(cl.get(f"/api/protocolos/{pid}/pacote").content), arquivos.gravar_bytes
+
+    def troca_no_meio(*a):
+        monkeypatch.setattr(arquivos, "gravar_bytes", gravar)
+        assert cl.post(f"/api/protocolos/{pid}/numero-oficio", json={"numero_oficio": "081"}).status_code == 200
+        return gravar(*a)
+    monkeypatch.setattr(arquivos, "gravar_bytes", troca_no_meio)
+    r = cl.post(f"/api/protocolos/{pid}/assinado", files=_pdf_upload(montada))
+    assert (r.status_code, r.json()["detail"]) == (422, protocolo.CARTA_MUDOU)
+
+    # trocado enquanto a carta e' montada: o PDF do numero de antes nao fica no lugar da carta
+    juntar = leitura_pdf.juntar_com_limite
+
+    def troca_na_montagem(partes):
+        monkeypatch.setattr(leitura_pdf, "juntar_com_limite", juntar)
+        assert cl.post(f"/api/protocolos/{pid}/numero-oficio", json={"numero_oficio": "082"}).status_code == 200
+        return juntar(partes)
+    monkeypatch.setattr(leitura_pdf, "juntar_com_limite", troca_na_montagem)
+    r = cl.post(f"/api/protocolos/{pid}/montar", json={})
+    assert (r.status_code, r.json()["detail"]) == (422, protocolo.NUMERO_MUDOU)
+    d = cl.get(f"/api/protocolos/{pid}").json()
+    assert (d["numero_oficio"], d["situacao"]) == ("CT-082-LT-2026", "rascunho")
 
 
 def test_numero_ja_usado_avisa_enquanto_se_digita(api):

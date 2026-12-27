@@ -287,8 +287,12 @@ def trocar_numero(conn, usuario_id: int, protocolo_id: int, numero_oficio: str) 
             corpo = corpo.replace(oficios.na_carta(antigo), oficios.na_carta(canon)).replace(antigo, canon)
         conn.execute("UPDATE protocolos SET numero_oficio=?, corpo_carta=? WHERE id=?", (canon, corpo, protocolo_id))
         _voltar_a_rascunho(conn, p)
+        # o PDF com o numero de antes nao vai no e-mail nem se baixa mais; `montado_em` diz que houve uma carta (`_exigir_montada`)
+        conn.execute("UPDATE protocolos SET montado_arquivo=NULL, montado_sha256=NULL, montado_paginas=NULL, montado_frcs=NULL, montado_notas=NULL, "
+                     "montado_apostilamentos=NULL, montado_certidoes=NULL, montado_oficios=NULL WHERE id=?", (protocolo_id,))
         auditoria.registrar(conn, usuario_id, "protocolo.corrigir", "protocolo", protocolo_id,
-                            {"numero_oficio": antigo, "situacao": p["situacao"]},
+                            {"numero_oficio": antigo, "situacao": p["situacao"],
+                             **{k: p[k] for k in ("montado_sha256", "assinado_sha256") if p[k]}},
                             {"numero_oficio": canon, "ano_digitado": oficios.digitou_o_ano(numero_oficio)})
 
 
@@ -1319,7 +1323,10 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
     rel, sha = arquivos.gravar_bytes("protocolos", pdf, "pdf")
     with db.mutacao(conn):
         # issue #448 (gate Sol, rodada 1): de novo sob o lock; com a reserva de envio, o PDF ja' foi lido pelo envio
-        _editavel(_linha(conn, protocolo_id), conn)
+        agora = _linha(conn, protocolo_id)
+        _editavel(agora, conn)
+        if agora["numero_oficio"] != p["numero_oficio"]:       # a carta pronta leva o numero de antes
+            raise ValueError(NUMERO_MUDOU)
         conn.execute("UPDATE protocolos SET corpo_carta=?, montado_arquivo=?, montado_sha256=?, montado_paginas=?, "
                      "montado_em=datetime('now'), assinado_arquivo=NULL, assinado_sha256=NULL, conferencia=NULL, "
                      "situacao='montado', montado_frcs=?, montado_notas=?, montado_apostilamentos=?, montado_certidoes=?, "
@@ -1878,6 +1885,16 @@ def _recusar_nota_retirada(conn, p, assinado: list[str] | bytes) -> None:
             raise ValueError("O assinado contém uma nota retirada do pacote. Anexe o assinado da montagem atual.")
 
 
+# O numero, a peca ou a nota mudou depois da montagem: a carta que foi assinar e' a de antes, e o assinado dela nao entra.
+CARTA_MUDOU = "A carta mudou depois de baixada: monte de novo e assine a de agora"
+NUMERO_MUDOU = "O nº do ofício foi trocado enquanto a carta era montada: monte de novo, com o nº de agora"
+
+
+def _exigir_montada(p: dict) -> None:
+    if p["situacao"] not in ("montado", "assinado") or not p["montado_arquivo"]:
+        raise ValueError(CARTA_MUDOU if p["montado_em"] else "Monte o pacote antes de anexar o assinado")
+
+
 def receber_assinado(conn, usuario_id: int, protocolo_id: int, pdf: bytes) -> dict:
     """O pacote montado de volta do DocuSign. Recusa na hora so' o que nao pode sair (a FRC e o termo de
     apostilamento de outra montagem, o pacote de notas de antes). A conferencia do assinado (paginas, carimbo e a
@@ -1885,8 +1902,7 @@ def receber_assinado(conn, usuario_id: int, protocolo_id: int, pdf: bytes) -> di
     espera por ela, e a janela de confirmacao lista o que ela apontou. Trocar o assinado e' anexar de novo."""
     p = _linha(conn, protocolo_id)
     _editavel(p, conn)
-    if not p["montado_arquivo"]:
-        raise ValueError("Monte o pacote antes de anexar o assinado")
+    _exigir_montada(p)
     assinado = assinatura.textos(pdf)
     _recusar_frc_fora_do_assinado(conn, p, assinado)         # antes de ler o montado: a recusa barata primeiro
     _recusar_nota_retirada(conn, p, assinado)
@@ -1900,6 +1916,7 @@ def receber_assinado(conn, usuario_id: int, protocolo_id: int, pdf: bytes) -> di
         # rodada 5 da PR #179: de novo sob o lock; a FRC gerada de novo ou o pacote montado de novo no meio recusa
         agora = _linha(conn, protocolo_id)
         _editavel(agora, conn)
+        _exigir_montada(agora)
         if agora["montado_sha256"] != p["montado_sha256"]:
             raise ValueError("O pacote foi montado de novo enquanto o assinado era conferido: anexe o assinado do "
                              "pacote de agora")
