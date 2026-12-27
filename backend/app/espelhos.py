@@ -600,9 +600,27 @@ def _diferencas_do_aprovado(conn, espelho_ids: set[int]) -> dict[tuple[int, str]
     return out
 
 
+def _aprovado_da_escolha(conn, medicao_id: int, espelho_id: int, valor: int, escolhidos: dict[tuple[int, str], int],
+                         tipo: str) -> int:
+    """O aprovado que valia quando `valor` entrou no espelho desta medicao. Versao nova com o mesmo valor da anterior nao
+    e' escolha nova (o formulario partia dele): vale o de quando ele entrou, e o aviso fica ate' o valor mudar."""
+    anteriores = conn.execute(
+        f"SELECT e.id, {_VALOR_NO_ESPELHO} AS valor FROM espelho_medicoes em JOIN espelhos e ON e.id=em.espelho_id "
+        "WHERE em.medicao_id=? AND e.versao < (SELECT versao FROM espelhos WHERE id=?) ORDER BY e.versao DESC",
+        (medicao_id, espelho_id)).fetchall()
+    for a in anteriores:
+        if a["valor"] != valor:
+            break
+        espelho_id = a["id"]
+    escolhido = escolhidos.get((espelho_id, tipo))
+    if escolhido is None:
+        escolhido = _diferencas_do_aprovado(conn, {espelho_id}).get((espelho_id, tipo), 0)
+    return valor - escolhido
+
+
 def desatualizadas(conn, medicao_id: int | None = None) -> list[dict]:
     """Medicoes com espelho gerado, enviado ou nota emitida cujo aprovado vigente difere do valor delas no espelho
-    vigente mais novo, menos a diferenca escolhida contra o aprovado ao gerar (#955; `situacao` APROVADO_MUDOU, ou NOTA_EMITIDA na nota emitida, onde o espelho nao se gera mais).
+    vigente mais novo, menos a diferenca escolhida contra o aprovado ao gerar (#955, `_aprovado_da_escolha`; `situacao` APROVADO_MUDOU, ou NOTA_EMITIDA na nota emitida, onde o espelho nao se gera mais).
 
     O valor do espelho vem de `espelho_medicoes.valor_centavos` (065); o negativo do reajuste, de
     `valor_com_sinal_centavos` (078, issue #589). No espelho de antes da coluna: das entradas
@@ -648,7 +666,7 @@ def desatualizadas(conn, medicao_id: int | None = None) -> list[dict]:
         # de hoje com o aprovado de quando foi gerado: o aviso e' do aprovado que MUDOU depois do espelho
         referencia = valor
         if valor is not None and (r["espelho_id"], r["tipo"]) in escolhidos:
-            referencia = valor - escolhidos[(r["espelho_id"], r["tipo"])]
+            referencia = _aprovado_da_escolha(conn, r["id"], r["espelho_id"], valor, escolhidos, r["tipo"])
         if valor is None:
             situacao = NOTA_EMITIDA if r["estado"] == "nota_emitida" else NAO_CONFERIDO
         elif r["aprovado"] != referencia:

@@ -176,6 +176,26 @@ describe("Espelho", () => {
     expect(periodoNaTela()).toEqual(["2026-04-10", "2026-05-31"]);
   });
 
+  it("o aprovado mudou: gerar novamente abre com o aprovado de agora e diz o de antes; a outra medição fica com o dela", async () => {
+    api.mockResolvedValueOnce({ regra: REGRA, aprovado_mudou: { 1: { aprovado_centavos: 55000003, espelho_centavos: 60000001 } },
+      espelhos: [{ ...ESPELHO, medicoes: [...ESPELHO.medicoes, { id: 2, tipo: "reajuste", estado: "espelho_gerado" }] }] });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar novamente" }));
+    expect((screen.getByLabelText("Valor da medição") as HTMLInputElement).value).toBe("550.000,03");
+    expect((screen.getByLabelText("Valor do reajuste") as HTMLInputElement).value).toBe("30.000,00");
+    expect(screen.getByText(/O aprovado mudou depois do espelho \(execução\): ele leva R\$\s600\.000,01, e o aprovado agora é R\$\s550\.000,03\./)).toBeTruthy();
+  });
+
+  it("o aprovado mudou e a medição tem mais de um local: os valores antigos saem, para dividir o aprovado de agora", async () => {
+    const entradas = ["Terminal A", "Terminal B"].map((l, i) => ({ chave: `m${i}`, rotulo: `Valor da medição (${l})`, natureza: "medicao" }));
+    api.mockResolvedValueOnce({ regra: { ...REGRA, entradas }, aprovado_mudou: { 1: { aprovado_centavos: 55000003, espelho_centavos: 60000001 } },
+      espelhos: [{ ...ESPELHO, entradas: { m0: 60000000, m1: 1 } }] });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar novamente" }));
+    expect(entradas.map(e => (screen.getByLabelText(e.rotulo) as HTMLInputElement).value)).toEqual(["", ""]);
+    expect(screen.getByText(/o aprovado agora é R\$\s550\.000,03\. Divida o valor entre os campos\./)).toBeTruthy();
+  });
+
   // issue #190: valor como em caixa registradora; o que vai ao servidor e' o mesmo texto de antes
   it("digitar 5000000 no valor mostra 50.000,00 e manda \"50.000,00\"; o campo vazio segue vazio (vale zero)", async () => {
     api.mockResolvedValueOnce({ regra: REGRA, espelhos: [] });

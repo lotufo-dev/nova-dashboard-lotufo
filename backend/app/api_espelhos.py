@@ -71,8 +71,12 @@ def regra_e_espelhos(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=F
     regra = None if r is None else {"situacao": r["situacao"], "entradas": r["regra"]["entradas"],
                                     "saidas": len(r["regra"]["saidas"])}
     ids = [r[0] for r in conn.execute("SELECT id FROM medicoes WHERE contrato_id=?", (contrato_id,))]
-    # o periodo de cada medicao, com que o formulario do espelho abre
-    return {"regra": regra, "espelhos": espelhos.listar(conn, contrato_id), "periodos": medicao_planilhas.periodos(conn, ids)}
+    # o periodo de cada medicao, com que o formulario do espelho abre; e o aprovado de agora das que ainda se geram de novo
+    # e tem espelho com o de antes: "Gerar novamente" parte dele
+    mudou = {x["id"]: {"aprovado_centavos": x["aprovado_centavos"], "espelho_centavos": x["espelho_centavos"]}
+             for x in espelhos.desatualizadas(conn) if x["contrato_id"] == contrato_id and x["situacao"] != espelhos.NOTA_EMITIDA}
+    return {"regra": regra, "espelhos": espelhos.listar(conn, contrato_id), "periodos": medicao_planilhas.periodos(conn, ids),
+            "aprovado_mudou": mudou}
 
 
 @router.post("/api/contratos/{contrato_id}/espelho/previa")

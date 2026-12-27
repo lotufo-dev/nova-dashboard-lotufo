@@ -72,6 +72,17 @@ def test_a_leitura_do_espelho_traz_o_periodo_de_cada_medicao(client_admin, ambie
         str(ids[1]): ["2026-09-01", "2026-10-31"], str(ids[2]): ["2026-11-01", "2026-12-31"]}
 
 
+def test_a_leitura_do_espelho_diz_o_aprovado_de_agora_das_medicoes_desatualizadas(client_admin, ambiente_api):
+    cid = ambiente_api
+    g = client_admin.post(f"/api/contratos/{cid}/espelho", json={"numero": 23, "competencia": "2026-01", "entradas": {"medicao": "6.000,01"}})
+    mid = client_admin.get(f"/api/espelhos/{g.json()['espelho_id']}").json()["medicoes"][0]["id"]
+    ler = lambda: client_admin.get(f"/api/contratos/{cid}/espelho").json()["aprovado_mudou"]
+    assert ler() == {}
+    r = client_admin.put(f"/api/medicoes/{mid}/valor", json={"campo": "atestado", "valor": "5.500,03"})
+    assert r.status_code == 200, r.text
+    assert ler() == {str(mid): {"aprovado_centavos": 550003, "espelho_centavos": 600001}}
+
+
 def test_valor_invalido_e_obra_inexistente(client_admin, ambiente_api):
     cid = ambiente_api
     r = client_admin.post(f"/api/contratos/{cid}/espelho/previa",

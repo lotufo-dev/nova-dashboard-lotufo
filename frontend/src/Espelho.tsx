@@ -62,6 +62,10 @@ type Mensagem = { para: string[]; copia: string[]; cco: string[]; assunto: strin
 /** A medicao que o espelho feito fora levou a Notas. */
 type Seguiu = { id: number; tipo: string; numero: number };
 
+/** O aprovado mudou depois do espelho (`espelhos.desatualizadas`): o de agora e o valor que o espelho leva (null no antigo). */
+type AprovadoMudou = { aprovado_centavos: number; espelho_centavos: number | null };
+const TIPO_DA_NATUREZA: Record<string, string> = { medicao: "execucao", projeto: "projeto", reajuste: "reajuste" };   // espelho.TIPO_POR_NATUREZA
+
 const TIPO: Record<string, string> = { execucao: "execução", reajuste: "reajuste", projeto: "projeto" };
 
 function paraCompetencia(mmaaaa: string): string {
@@ -119,6 +123,8 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   const [espelhos, setEspelhos] = useState<EspelhoDetalhe[]>([]);
   // o periodo da medicao desta pagina (a planilha vigente dela), que pode cobrir mais de um mes
   const [periodoDaMedicao, setPeriodoDaMedicao] = useState<[string, string] | null>(null);
+  const [aprovadoMudou, setAprovadoMudou] = useState<Record<number, AprovadoMudou>>({});
+  const [avisosDoForm, setAvisosDoForm] = useState<string[]>([]);      // o que mudou desde a versao de que o formulario partiu
   const [passo, setPasso] = useState<Passo>({ tipo: "lista" });
   const [form, setForm] = useState<{ numero: string; competencia: string; entradas: Record<string, string>; motivo: string;
     periodoInicio: string; periodoFim: string }>(
@@ -144,9 +150,11 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
 
   const carregar = async () => {
     const g = geracao.current;
-    const r = await api<{ regra: Regra | null; espelhos: EspelhoDetalhe[]; periodos?: Record<number, [string, string]> }>(`/api/contratos/${contratoId}/espelho`);
+    const r = await api<{ regra: Regra | null; espelhos: EspelhoDetalhe[]; periodos?: Record<number, [string, string]>;
+      aprovado_mudou?: Record<number, AprovadoMudou> }>(`/api/contratos/${contratoId}/espelho`);
     if (g !== geracao.current) return;
-    setRegra(r.regra); setEspelhos(r.espelhos); setPeriodoDaMedicao(r.periodos?.[medicao.id] ?? null); setErroCarga("");
+    setRegra(r.regra); setEspelhos(r.espelhos); setPeriodoDaMedicao(r.periodos?.[medicao.id] ?? null);
+    setAprovadoMudou(r.aprovado_mudou ?? {}); setErroCarga("");
     return r;
   };
   /** O periodo com que o formulario abre: o da medicao, na competencia dela; sem ele (ou noutra competencia), o mes inteiro. */
@@ -219,17 +227,28 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   const entradas = regra.entradas;
 
   // "Gerar novamente" parte dos valores da versao vigente (centavos -> "1.234,56"): quem corrige um
-  // campo nao redigita os outros nem zera uma natureza sem querer.
+  // campo nao redigita os outros nem zera uma natureza sem querer. A medicao cujo aprovado mudou depois do espelho parte
+  // do aprovado de agora: com mais de um campo, eles ficam vazios para a pessoa dividir.
   const brlPuro = (c: number) => brl(c).replace(/^R\$\s?/, "");
   const abrirForm = (base?: EspelhoDetalhe) => {
     setRecusa("");
     const [pi, pf] = base?.periodo_inicio && base.periodo_fim ? [base.periodo_inicio, base.periodo_fim]
       : periodoDe(base ? base.competencia : inicial?.competencia ?? "");
+    const camposDe = (tipo: string) => entradas.filter(e => TIPO_DA_NATUREZA[e.natureza] === tipo);
+    const mudadas = (base?.medicoes ?? []).filter(m => !m.superado && aprovadoMudou[m.id] && camposDe(m.tipo).length > 0);
+    const deAgora = Object.fromEntries(mudadas.flatMap(m => camposDe(m.tipo).map((e, _, campos) =>
+      [e.chave, campos.length === 1 ? brlPuro(aprovadoMudou[m.id].aprovado_centavos) : ""])));
+    setAvisosDoForm(mudadas.map(m => {
+      const { aprovado_centavos: agora, espelho_centavos: antes } = aprovadoMudou[m.id];
+      const qual = mudadas.length > 1 || base!.medicoes.length > 1 ? ` (${TIPO[m.tipo] ?? m.tipo})` : "";
+      return `O aprovado mudou depois do espelho${qual}: ${antes === null ? "" : `ele leva ${brl(antes)}, e `}o aprovado agora é ${brl(agora)}.`
+        + (camposDe(m.tipo).length > 1 ? " Divida o valor entre os campos." : "");
+    }));
     const novo = { numero: base ? String(base.numero) : inicial ? String(inicial.numero) : "",
       competencia: base ? base.competencia : inicial?.competencia ?? "",
       entradas: Object.fromEntries(entradas.map(e => {
         const c = base?.entradas?.[e.chave];
-        return [e.chave, c ? brlPuro(c) : ""];
+        return [e.chave, deAgora[e.chave] ?? (c ? brlPuro(c) : "")];
       })), motivo: "", periodoInicio: pi, periodoFim: pf };
     baseForm.current = JSON.stringify(novo);
     setForm(novo); setTentouForm(false);
@@ -399,6 +418,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
                 onChange={e => setForm({ ...form, periodoFim: e.target.value })} />
             </Campo>
           </Grade>
+          {avisosDoForm.map(a => <Aviso tom="alerta" key={a}>{a}</Aviso>)}
           {/* #1084: os valores por natureza (Medição, Reajuste), com titulo; com varios locais, em tabela */}
           <EspelhoEntradas entradas={entradas} tipoMedicao={medicao.tipo} valores={form.entradas}
             aoMudar={(chave, v) => setForm(f => ({ ...f, entradas: { ...f.entradas, [chave]: v } }))} />

@@ -686,6 +686,25 @@ def test_digitado_diferente_do_aprovado_grava_e_mostra_a_diferenca(ambiente):
     assert [d["situacao"] for d in espelhos.desatualizadas(conn, mid)] == [espelhos.APROVADO_MUDOU]
 
 
+def test_versao_nova_com_o_valor_da_anterior_continua_avisando_que_o_aprovado_mudou(ambiente):
+    """Gerar de novo sem trocar o valor nao e' escolha: o aviso so' sai com o aprovado novo ou com um valor digitado."""
+    conn, u, cid = ambiente
+    mid = _antes_do_espelho(conn, cid, 23, "planilha_enviada", pedido=600_000_01)
+    _boletim(conn, u, mid, 600_000_01)
+    situacoes = lambda: [d["situacao"] for d in espelhos.desatualizadas(conn, mid)]
+    espelhos.gerar(conn, u, cid, 23, "2026-01", {})
+    _boletim(conn, u, mid, 550_000_03, "2026-02-12", sha="b")
+    for _ in range(2):                                             # a segunda repeticao tambem nao cala
+        espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 600_000_01})
+        assert situacoes() == [espelhos.APROVADO_MUDOU]
+    espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 560_000_01})      # digitado: escolha de quem gerou
+    assert situacoes() == []
+    espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 560_000_01}, motivo="corrige o período")   # a mesma escolha
+    assert situacoes() == []
+    espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 550_000_03})
+    assert situacoes() == []
+
+
 def test_glosa_vira_evento_novo_e_o_espelho_usa_o_ultimo(ambiente):
     conn, u, cid = ambiente
     mid = _antes_do_espelho(conn, cid, 23, "planilha_enviada", pedido=12_345_67)
