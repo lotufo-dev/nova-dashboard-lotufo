@@ -1812,3 +1812,33 @@ def test_registro_externo_encerra_a_versao_vigente_retida_mesmo_com_a_anterior_t
     assert r.status_code == 201 and (r.json()["versao"], r.json()["desfaz"]) == (2, False), r.text
     s = _medicao(cl, mid)["envio_planilha"]
     assert [(e["versao"], e["origem"]) for e in s["envios"]] == [(2, "externo")] and s["reserva"]["saida"] == "encerrar"
+
+
+def test_numero_da_carta_pronta_se_sugere_e_o_digitado_diferente_ou_ja_usado_avisa(api):
+    """A obra em que a carta vem pronta: o nº escrito nela e' o sugerido, e o envio com outro nº, ou com o da carta que ja'
+    foi, entra nas pendencias da confirmacao (avisa, nao trava)."""
+    from tests.conftest import _pdf_com_texto
+    cl, cid, _ = api
+
+    def com_carta(n, **campos):
+        return {"files": {**_arquivos_planilha(f"versao {n}"), "oficio": ("carta.pdf", _pdf_com_texto(f"CT/{n}/LT/2026"), "application/pdf")},
+                "data": {"periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": "12.345,67", **campos}}
+
+    mid = cl.post(f"/api/contratos/{cid}/planilhas", **com_carta("071", numero=1, competencia="2026-07")).json()["medicao_id"]
+    _peca(cl, mid)
+    numero, previa = (f"/api/medicoes/{mid}/envio-planilha/{x}" for x in ("numero", "previa"))
+    assert cl.get(numero).json() == {"na_carta": "CT/071/LT/2026"}
+    pv = cl.post(previa, json={"numero_oficio": "071"}).json()
+    assert pv["pendencias"] == []
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="071")).status_code == 200
+    # a revisao traz outra carta: quem digita o nº da antiga fica sabendo antes de sair
+    assert cl.post(f"/api/medicoes/{mid}/planilhas", **com_carta("090", motivo="supervisora devolveu")).status_code == 201
+    assert cl.get(numero).json() == {"na_carta": "CT/090/LT/2026"}
+    pv = cl.post(previa, json={"numero_oficio": "071"}).json()
+    assert [p["mensagem"] for p in pv["pendencias"]] == [
+        "A carta assinada traz o nº CT/090/LT/2026, e o envio está com o nº CT/071/LT/2026",
+        "Nº CT/071/LT/2026 já usado: carta desta medição já enviada"]
+    assert cl.post(previa, json={"numero_oficio": "CT/090/LT/2026"}).json()["pendencias"] == []
+    # sem a lista confirmada, o e-mail com o nº trocado nao sai
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="071", pendencias_previa=[]))
+    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM"

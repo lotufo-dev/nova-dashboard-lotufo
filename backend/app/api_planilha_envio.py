@@ -244,6 +244,14 @@ def usar_planilha_da_resposta(mid: ID, anexo_id: ID, dados: UsarComoVersaoIn,
     return r
 
 
+@router.get("/api/medicoes/{mid}/envio-planilha/numero")
+def numero_da_carta(mid: ID, usuario: dict = Depends(exigir("editar_cadastros", com_csrf=False)),
+                    conn: sqlite3.Connection = Depends(conexao)):
+    """O nº escrito na carta pronta e assinada, para a janela de envio nao pedir o que a carta ja' diz."""
+    _medicao_existe(conn, mid)
+    return {"na_carta": planilha_envio.numero_da_carta(conn, mid)}
+
+
 @router.post("/api/medicoes/{mid}/envio-planilha/previa")
 def previa(mid: ID, dados: PreviaIn, usuario: dict = Depends(exigir("editar_cadastros")),
            conn: sqlite3.Connection = Depends(conexao)):

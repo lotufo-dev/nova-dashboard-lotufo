@@ -22,6 +22,7 @@ import {
 import type { Medicao } from "./Medicoes";
 import { desfazerAte, prazoDoDesfazer, useMensagem, useRetirarMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
+import { AvisoNumeroUsado, useNumeroDaCarta } from "./numeroDaCarta";
 import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
 import { desfazerRegistro, RecusaDoDesfazer, type TentarDesfazer } from "./desfazerRegistro";
 import { mesmoArquivo, mesmoOficio, usePedidoConferido } from "./pedidoConferido";
@@ -268,7 +269,8 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   // sistema estar disponivel: e' a carta por montar que o segura, e o orgao pelo portal so' tem o registro por fora
   const podeEnviar = editavel && s.disponivel;
   const formAberto = editavel && vez;       // o do envio externo, ou o da revisao no lugar dele
-  const ultimoOficio = envios.filter(e => e.numero_oficio).at(-1)?.numero_oficio ?? null;
+  // o nº e' o da carta desta versao: a da revisao por enviar nao leva o da que ja' foi
+  const ultimoOficio = envios.filter(e => e.numero_oficio && e.versao === vigente.versao).at(-1)?.numero_oficio ?? null;
 
   const conteudo = <ConteudoDoEnvio d={d} vigente={vigente} oficio={ultimoOficio} />;
   const blocoCartas = (editar: boolean) => usaCartas(cartas) && (
@@ -1074,7 +1076,10 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
   const id = useId();
   const conferir = usePedidoConferido();
   const remetente = useRemetente();
-  const [oficio, setOficio] = useState("");
+  // null: a pessoa ainda nao mexeu no campo, que mostra o nº lido da carta pronta
+  const [digitado, setOficio] = useState<string | null>(null);
+  const [naCarta, setNaCarta] = useState("");
+  const oficio = digitado ?? naCarta;
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [oficioDaPrevia, setOficioDaPrevia] = useState("");
   const [montando, setMontando] = useState(false);
@@ -1096,6 +1101,16 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
   const erroOficio = tentouOficio ? faltaOficio : undefined;
   const comPendencia = (previa?.pendencias.length ?? 0) > 0;
   const oficioMudou = !daCarta && !!previa && oficio.trim() !== oficioDaPrevia;
+
+  useEffect(() => {
+    if (daCarta) return;
+    let vivo = true;
+    // sem o nº lido, o campo fica vazio para a pessoa digitar
+    api<{ na_carta?: string | null }>(`/api/medicoes/${d.id}/envio-planilha/numero`)
+      .then(x => { if (vivo) setNaCarta(x?.na_carta ?? ""); }).catch(() => {});
+    return () => { vivo = false; };
+  }, [daCarta, d.id]);
+  const conferido = useNumeroDaCarta(!daCarta && /\d/.test(oficio) ? `/api/medicoes/${d.id}/cartas/numero?numero=${encodeURIComponent(oficio.trim())}` : null);
 
   // com as cartas do passo, o e-mail se monta ao abrir (nao ha' numero a digitar); tambem se as cartas chegam depois
   // de a janela abrir (rede lenta), quando o campo do numero some
@@ -1192,12 +1207,17 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
           {!daCarta && <form className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao" noValidate aria-label="Montar o e-mail"
             onSubmit={ev => { ev.preventDefault(); void montar(); }}>
             <Campo rotulo="Nº do ofício" id={`${id}-oficio`} obrigatorio erro={erroOficio}
-              ajuda={oficioMudou ? "Monte o e-mail de novo com este número." : "A carta é emitida com este número."}>
+              ajuda={oficioMudou ? "Monte o e-mail de novo com este número." : naCarta && oficio === naCarta ? "Lido da carta assinada." : conferido?.na_carta}>
               <input id={`${id}-oficio`} name="numero_oficio" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={40}
                 autoFocus placeholder="Ex.: 301/2026…" value={oficio} {...invalido(erroOficio, `${id}-oficio`)} onChange={ev => setOficio(ev.target.value)} />
             </Campo>
             {(!previa || oficioMudou) && <Botao type="submit" ocupado={montando}>Montar o e-mail</Botao>}
           </form>}
+          {/* montado o e-mail, os dois avisos estao nas pendencias dele */}
+          {!daCarta && (!previa || oficioMudou) && naCarta && conferido && !mesmoOficio(naCarta, conferido.numero_oficio) && (
+            <Aviso tom="alerta" papel="status">{`A carta assinada traz o nº ${naCarta}.`}</Aviso>
+          )}
+          {!daCarta && (!previa || oficioMudou) && <AvisoNumeroUsado numero={conferido} />}
           {daCarta && previa && (
             <Pares itens={[
               ...(complemento ? [] : [["Nº do ofício", previa.numero_oficio] as Par]),

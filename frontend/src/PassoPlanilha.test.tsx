@@ -575,6 +575,25 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(within(linha).getByText("Pelo sistema")).toBeTruthy();
   });
 
+  it("a revisão com a carta pronta: o conteúdo não leva o nº da carta antiga, e a janela sugere o lido da nova e avisa o já usado", async () => {
+    servidor(() => detalhe({ ...ENVIADA, planilhas: [{ ...V1, sha256: "a" } as typeof V1, { ...V2, sha256: "b" } as typeof V2] }, { envios: [externo(1, { numero_oficio: "CT-071-EX-2026" })] }), {
+      "/api/medicoes/5/envio-planilha/numero": { na_carta: "CT/090/EX/2026" },
+      "/api/medicoes/5/cartas/numero?numero=CT%2F090%2FEX%2F2026": { numero_oficio: "CT-090-EX-2026", na_carta: "CT/090/EX/2026", usos: [] },
+      "/api/medicoes/5/cartas/numero?numero=071": { numero_oficio: "CT-071-EX-2026", na_carta: "CT/071/EX/2026", usos: ["carta desta medição já enviada"] } });
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    expect(await screen.findByText("Carta assinada")).toBeTruthy();
+    expect(screen.queryByText(/Carta CT-071/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Enviar ao órgão" }));
+    const janela = within(screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" }));
+    const campo = janela.getByLabelText(/Nº do ofício/) as HTMLInputElement;
+    await waitFor(() => expect(campo.value).toBe("CT/090/EX/2026"));
+    expect(janela.getByText("Lido da carta assinada.")).toBeTruthy();
+    expect(janela.queryByText("A carta é emitida com este número.")).toBeNull();
+    fireEvent.change(campo, { target: { value: "071" } });
+    expect(await janela.findByText("A carta assinada traz o nº CT/090/EX/2026.")).toBeTruthy();
+    expect(janela.getByText("carta desta medição já enviada")).toBeTruthy();
+  });
+
   it("envio pelo sistema com pendência abre a confirmação da lista e sai sem justificativa (#993)", async () => {
     servidor(() => detalhe(), { "/api/medicoes/5/envio-planilha/previa": { ...PREVIA, pendencias: [{ codigo: "peca", mensagem: "Falta a peça que o órgão exige: Memória de cálculo" }] } });
     passo();
