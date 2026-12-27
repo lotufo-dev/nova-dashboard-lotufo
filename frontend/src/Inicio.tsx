@@ -32,6 +32,8 @@ export type VencimentoDoPainel = {
   tipo: string; grupo: GrupoVencimento; providencia: string; detalhe: string | null; contrato_id: number | null;
   obra: string | null; contratante: string | null; entidade_id: number | null; empresa: string | null;
   data: string; dias: number; situacao: Tom; destino: Aviso["destino"]; data_base_mes: string | null;
+  /** a prorrogacao ja' foi pedida: a providencia diz em que pe' esta', e nao ha' outra a solicitar. */
+  pedido_em_curso?: boolean;
 };
 export type PainelInicio = {
   hoje: string;
@@ -416,7 +418,7 @@ function Vencimentos({ v, opera, ir }: { v: VencimentosDaInicio; opera: boolean;
                       <td data-rotulo="Data" className="k-num">{fmtDataPura(i.data)}</td>
                       <td data-rotulo="Prazo"><Selo pequeno tom={prazo.tom}>{prazo.texto}</Selo></td>
                       <td className="k-tabela__acao">
-                        {d && (opera
+                        {d && (opera && !i.pedido_em_curso
                           ? <BotaoAto para={d.para} secao={d.secao} busca={d.busca} ir={ir} cheio={false} rotulo={`${ATO_DO_VENCIMENTO[i.grupo]}: ${titulo}, ${i.obra ?? i.empresa ?? ""}`}>{ATO_DO_VENCIMENTO[i.grupo]}</BotaoAto>
                           : <Link className="k-link" para={d.para} secao={d.secao} busca={d.busca} ir={ir}>Abrir</Link>)}
                       </td>

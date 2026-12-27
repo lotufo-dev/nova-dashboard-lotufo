@@ -28,16 +28,22 @@ def nivel_do_prazo(dias: int | None, limite: int = DIAS_EXECUCAO) -> str:
     return "critico" if dias <= DIAS_CRITICO else "atencao" if dias <= limite else "normal"
 
 
-def _niveis(estado: str, s: dict) -> tuple[str, str]:
-    """(nivel da execucao, nivel da vigencia) da obra: QUANDO ha' prazo a cobrar, a regra unica dos avisos e das
-    telas. So' a obra ativa e fora do encerramento tem prazo a cobrar. A execucao da obra paralisada nao conta
-    (D16: Lei 14.133, art. 115, par. 5o), nem a sem prazo conhecido (#662: `dias_execucao` nulo). A vigencia que o
-    orgao prorroga junto com a execucao tambem nao."""
+def _dias_a_cobrar(estado: str, s: dict) -> tuple[int | None, int | None]:
+    """(dias ate' o fim da execucao, dias ate' o fim da vigencia) da obra, nulos onde nao ha' prazo a cobrar: a regra
+    unica dos avisos, das telas e dos Vencimentos da Inicio. So' a obra ativa e fora do encerramento tem prazo a cobrar.
+    A execucao da obra paralisada nao conta (D16: Lei 14.133, art. 115, par. 5o), nem a sem prazo conhecido (#662:
+    `dias_execucao` nulo). A vigencia que o orgao prorroga junto com a execucao tambem nao."""
     if estado != "ativo" or s["encerramento"]:
-        return "normal", "normal"
-    execucao = "normal" if s["paralisacao"] else nivel_do_prazo(s["dias_execucao"], DIAS_EXECUCAO)
-    vigencia = "normal" if s["vigencia_automatica"] else nivel_do_prazo(s["dias_vigencia"], DIAS_VIGENCIA)
-    return execucao, vigencia
+        return None, None
+    return None if s["paralisacao"] else s["dias_execucao"], None if s["vigencia_automatica"] else s["dias_vigencia"]
+
+
+def _niveis(estado: str, s: dict) -> tuple[str, str]:
+    """(nivel da execucao, nivel da vigencia) da obra, dos prazos a cobrar (`_dias_a_cobrar`)."""
+    execucao, vigencia = _dias_a_cobrar(estado, s)
+    return nivel_do_prazo(execucao, DIAS_EXECUCAO), nivel_do_prazo(vigencia, DIAS_VIGENCIA)
+
+
 ENDOSSO_PRAZO, ENDOSSO_JANELA = 5, 60
 
 
@@ -557,6 +563,22 @@ def ritmo_na_cota(conn, contrato_id: int, hoje: datetime.date, percentual_bp: in
         _ultima_medicao_de_execucao(conn, contrato_id) if com_prazo else None, hoje,
         contratos.vigente(conn, contrato_id).get("execucao_fim_vigente") if com_prazo else None)
     return r
+
+
+def vencimentos(conn, hoje: datetime.date, ate_dias: int) -> list[dict]:
+    """O fim da execucao e o da vigencia de cada obra com prazo a cobrar (`_dias_a_cobrar`), dos vencidos ate' `ate_dias` a'
+    frente, para os Vencimentos da Inicio. Sai da data, e nao dos avisos, que tem regua propria e mudam de tipo quando o
+    prazo vence ou a prorrogacao e' pedida. `pedido`: a prorrogacao em curso (`_pedido_em_curso`), ou None."""
+    out = []
+    for c in conn.execute(f"SELECT c.id, {nome_obra.COLUNAS} FROM contratos c WHERE c.estado='ativo'").fetchall():
+        s = situacao(conn, c["id"], hoje)
+        execucao, vigencia = _dias_a_cobrar("ativo", s)
+        for tipo, data, dias in (("execucao_vencendo", s["execucao_fim"], execucao),
+                                 ("vigencia_vencendo", s["vigencia_fim"], vigencia)):
+            if dias is not None and dias <= ate_dias:
+                out.append({"tipo": tipo, "contrato_id": c["id"], "obra": nome_obra.exibicao(c), "data": data[:10],
+                            "pedido": s["pedido"], "destino": {"tela": "contrato", "id": c["id"], "aba": "prazos"}})
+    return out
 
 
 def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:

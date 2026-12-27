@@ -81,14 +81,14 @@ const AVISOS = [aviso({}), aviso({ tipo: "planilha_nao_enviada", quem_age: "lotu
 const PROCESSOS = [{ id: 77, numero: "SIGA-2026/0123", nome: null, contrato_id: 12, obra: "Rodovia Gama", o_que_e: null,
   medicao_proposta: { id: 120, titulo: "12ª medição" }, dias_sem_movimentacao: 3 }];
 
-async function abrir(usuario: Usuario = OPERA, falha: Record<string, Error> = {}, lista = LISTA, avisos = AVISOS, numeros = painel()) {
+async function abrir(usuario: Usuario = OPERA, falha: Record<string, Error> = {}, lista = LISTA, avisos = AVISOS, numeros = painel(), vencimentos = VENCIMENTOS) {
   const pedidos: string[] = [];
   api.mockImplementation(async (caminho: string) => {
     pedidos.push(caminho);
     if (falha[caminho]) throw falha[caminho];
     if (caminho === "/api/inicio/painel") return numeros;
     if (caminho === "/api/medicoes/lista") return lista;
-    if (caminho === AVISOS_DA_INICIO) return { avisos, vencimentos: VENCIMENTOS };
+    if (caminho === AVISOS_DA_INICIO) return { avisos, vencimentos };
     if (caminho === "/api/siga/a-conferir") return PROCESSOS;
     throw new Error(`rota inesperada: ${caminho}`);
   });
@@ -354,6 +354,16 @@ describe("Início no kit", () => {
     const vencidos = within(regiao(/^Vencimentos/));
     expect(limpo(vencidos.getAllByRole("row")[1])).toContain("Construtora Alfa Ltda");
     expect(limpo(vencidos.getAllByRole("row")[1])).toContain("há 2 dias");
+  });
+
+  it("Vencimentos: o prazo com a prorrogação pedida diz em que pé está e não oferece solicitar outra", async () => {
+    const pedido = venc({ data: "2026-12-04", dias: 4, situacao: "critico", providencia: "Prorrogação pedida em 19/10/2026, sem resposta", pedido_em_curso: true });
+    await abrir(OPERA, {}, LISTA, AVISOS, painel(), { ...VENCIMENTOS, itens: [pedido, ...ITENS] });
+    const [, com, sem] = within(regiao(/^Vencimentos/)).getAllByRole("row");
+    expect(limpo(com)).toContain("Prorrogação pedida em 19/10/2026, sem resposta");
+    expect(within(com).getAllByRole("link").map(l => [limpo(l), l.getAttribute("href")])).toEqual([["Abrir", "/obras/5/prazos"]]);
+    expect(within(com).queryByText("Solicitar prorrogação")).toBeNull();
+    expect(limpo(sem)).toContain("Data-base 12/2025");
   });
 
   it("Vencimentos: o assunto vindo no endereço filtra as linhas e as contagens das abas", async () => {
