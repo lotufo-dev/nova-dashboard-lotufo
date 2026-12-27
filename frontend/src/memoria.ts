@@ -85,8 +85,9 @@ export function useConferindo(demorada = false): boolean {
   return ha;
 }
 
-/** Faz a conferencia (`ler`, que sai na hora) e a acompanha ate' o fim. */
-export type Vigiar = (ler: () => Promise<unknown>) => void;
+/** Faz a conferencia (`ler`, que sai na hora) e a acompanha ate' o fim. Devolve o encerramento: quem troca de endereco no
+ *  meio (o Mes, de competencia) nao espera mais pela resposta do anterior. */
+export type Vigiar = (ler: () => Promise<unknown>) => () => void;
 export function useRelendo(): [bloco: (el: HTMLElement | null) => void, vigiar: Vigiar] {
   const blocos = useRef(new Set<HTMLElement>());
   const demoradas = useRef(0);
@@ -116,6 +117,7 @@ export function useRelendo(): [bloco: (el: HTMLElement | null) => void, vigiar: 
     };
     encerrar.current.add(fim);
     conferir(ler).then(fim, fim);
+    return fim;
   }, []);
   useEffect(() => { const minhas = encerrar.current; return () => { for (const fim of [...minhas]) fim(); }; }, []);
   return [bloco, vigiar];

@@ -62,8 +62,9 @@ export function useLeitura<T>(url: string | null, vigiar?: Vigiar) {
       // a conferencia que falhou: o numero de antes sai, para a falha aparecer (o de outro endereco, a tela trata)
       .catch(e => { if (vivo) { if (naTela.current === url) { naTela.current = null; setDados(null); } setErro(mensagemDeErro(e)); } })
       .finally(() => { if (vivo) setLendo(false); });
-    if (relendo && vigiar) vigiar(ler); else void ler();
-    return () => { vivo = false; };
+    let encerrar = () => {};
+    if (relendo && vigiar) encerrar = vigiar(ler); else void ler();
+    return () => { vivo = false; encerrar(); };
   }, [url, vez, vigiar]);
   // a leitura que falhou recomeca do zero: os dados de outra competencia nao voltam enquanto a nova nao chega
   const tentar = useCallback(() => { naTela.current = null; setErro(""); setDados(null); setVez(v => v + 1); }, []);
