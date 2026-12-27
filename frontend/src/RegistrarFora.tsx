@@ -93,7 +93,8 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
   const [codigos, setCodigos] = useState<Record<string, string[]>>({});
 
   // o que sai neste envio: no envio da nota, os envios (chave); no reprotocolo, as medicoes (id)
-  const medicoesRepro = (reprotocolo?.medicoes ?? []).filter(m => !FINAIS.includes(m.estado));
+  // so' o que ja' foi ao orgao se reenvia: a outra metade do par, ainda sem nota, passaria a contar como enviada e a receber
+  const medicoesRepro = (reprotocolo?.medicoes ?? []).filter(m => !FINAIS.includes(m.estado) && (m.protocolos.length > 0 || m.estado === "protocolada"));
   const dela = envios.filter(e => medicaoId !== undefined && e.medicao_ids.includes(medicaoId));
   const [marcados, setMarcados] = useState<string[]>(() => modoNota
     ? (dela.length > 0 ? dela : envios.slice(0, 1)).map(e => e.chave)

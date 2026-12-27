@@ -289,10 +289,25 @@ describe("Registrar envio externo: reprotocolo", () => {
     expect(apiForm).not.toHaveBeenCalled();
   });
 
+  it("do par em que só a medição saiu, o reenvio leva só ela: o reajuste sem nota nem aparece para marcar", async () => {
+    api.mockImplementation((caminho: string) => Promise.resolve(caminho.includes("checklist-protocolo")
+      ? { itens: [{ entidade_id: 1, entidade: "Alfa", tipo: "CND Federal", situacao: "pendente" }] } : { ok: true }));
+    const saiu = { ...MEDICAO, protocolos: [{ id: 1, data: "2026-10-01" }] } as unknown as Medicao;
+    const semNota = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "espelho_enviado" } as unknown as Medicao;
+    const { aoFeito } = montar({ envios: undefined, medicaoId: undefined, reprotocolo: { contratoId: 20, medicoes: [saiu, semNota], medicaoId: 5 } });
+    expect(await screen.findByText("CND Federal")).toBeTruthy();
+    expect(screen.queryByLabelText(/Reajuste/)).toBeNull();
+    fireEvent.click(screen.getByLabelText("Registrar apesar das pendências"));
+    escrever(/^Justificativa/, JUST);
+    registrar();
+    await waitFor(() => expect(aoFeito).toHaveBeenCalledWith(""));
+    expect(api.mock.calls.filter(c => c[1]).map(c => c[0])).toEqual(["/api/medicoes/5/protocolo"]);
+  });
+
   it("#996: a nota que espera o Validar vem da lista do servidor e pede a marcação e a justificativa", async () => {
     api.mockImplementation((caminho: string) => caminho.startsWith("/api/contratos/20/checklist-protocolo")
       ? Promise.resolve({ itens: [] }) : Promise.resolve({ ok: true }));
-    const comNota = { ...MEDICAO, estado: "nota_emitida",
+    const comNota = { ...MEDICAO, estado: "nota_emitida", protocolos: [{ id: 1, data: "2026-10-01" }],
       notas_a_validar_mensagens: ["16ª Medição: a NF 2322 espera o Validar no passo Notas"] } as unknown as Medicao;
     montar({ envios: undefined, medicaoId: undefined, reprotocolo: { contratoId: 20, medicoes: [comNota], medicaoId: 5 } });
     expect(await screen.findByText("16ª Medição: a NF 2322 espera o Validar no passo Notas")).toBeTruthy();
