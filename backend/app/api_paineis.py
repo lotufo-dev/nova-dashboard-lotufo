@@ -15,7 +15,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
-from app import cronograma, db, medicoes, paineis
+from app import contratos, cronograma, db, medicoes, paineis
 from app.api_auth import conexao
 from app.api_medicoes import ID
 from app.dinheiro import format_brl
@@ -80,13 +80,24 @@ def curva(contrato_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_csr
 @router.get("/api/contratos/{contrato_id}/medicoes.csv")
 def medicoes_csv(contrato_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
                  conn: sqlite3.Connection = Depends(conexao)):
+    """As medicoes da obra com os nomes da tela (`ObraMedicoes`): o solicitado e o aprovado, sempre no valor integral. No
+    consorcio a coluna da base diz a parte da Lotufo, para a soma nao se confundir com a do Financeiro, que e' na cota."""
     _contrato_existe(conn, contrato_id)
-    linhas = []
-    for m in medicoes.listar(conn, contrato_id):
-        linhas.append([str(m["numero"]), m["tipo"], m["competencia"], m["estado"],
-                       format_brl(m["valor_protocolado_centavos"]) if m["valor_protocolado_centavos"] is not None else "",
-                       format_brl(m["valor_atestado_centavos"]) if m["valor_atestado_centavos"] is not None else "",
-                       m["valor_protocolado_origem"] or ""])
+    bp = contratos.vigente(conn, contrato_id)["percentual_direito_bp"] or contratos.DIREITO_INTEGRAL_BP
+    base = "valor integral"
+    if bp != contratos.DIREITO_INTEGRAL_BP:
+        base += f" (parte da Lotufo: {f'{bp / 100:.2f}'.rstrip('0').rstrip('.').replace('.', ',')}%)"
+
+    def frase(texto: str) -> str:
+        texto = texto.removeprefix("com ")
+        return texto[:1].upper() + texto[1:]
+
+    def valor(centavos: int | None) -> str:
+        return "" if centavos is None else format_brl(centavos)
+
+    linhas = [[str(m["numero"]), frase(medicoes.ROTULO_TIPO[m["tipo"]]), f"{m['competencia'][5:7]}/{m['competencia'][:4]}",
+               "Encerrada sem valor" if m["encerrada_por_zero"] else frase(medicoes.rotulo_estado(m["estado"])),
+               valor(m["valor_protocolado_centavos"]), valor(m["valor_atestado_centavos"]), base]
+              for m in medicoes.listar(conn, contrato_id)]
     return _csv(f"medicoes-contrato-{contrato_id}.csv",
-                ["numero", "tipo", "competencia", "estado", "valor_protocolado",
-                 "valor_atestado", "origem_protocolado"], linhas)
+                ["Nº", "Tipo", "Competência", "Situação", "Solicitado (R$)", "Aprovado (R$)", "Base do valor"], linhas)
