@@ -451,12 +451,14 @@ export function JanelaDaAnalise({ l, duplicidade, aoGravar, aoDesfazer, aoFechar
     const c = estado.c;
     setEstado({ fase: "aberta", c, gravando: true });
     try {
-      const a = await api<AnaliseDoEdital>(`/api/licitacoes/${l.id}/analise`, { method: "POST", body: "{}" });
+      // `atual`: a etapa que a pagina mostrava; a que outra janela marcou depois fica, e o servidor diz qual e'
+      const a = await api<AnaliseDoEdital>(`/api/licitacoes/${l.id}/analise`, { method: "POST", body: JSON.stringify({ atual: l.favorita?.etapa ?? "" }) });
       setEstado({ fase: "feita", c, a });
       await copiar();
       await aoGravar();
     } catch (e) {
       setEstado({ fase: "aberta", c, recusa: mensagemDeErro(e) });
+      if (e instanceof ApiErro && e.status === 409) await aoGravar();       // a pagina esta' atrasada: le de novo atras da janela
     }
   };
   const desfazer = async () => {

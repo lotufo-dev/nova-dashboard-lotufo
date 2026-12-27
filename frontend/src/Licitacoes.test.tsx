@@ -122,7 +122,7 @@ describe("Licitações no kit (ADR 0030)", () => {
     expect(await within(janela).findByDisplayValue("/analisar SEOBRAS-EX CE 001/2026")).toBeTruthy();
     expect(posts()).toEqual([]);
     await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Copiar e pôr em análise" })); });
-    expect(posts()).toEqual([["/api/licitacoes/1/analise", "{}"]]);
+    expect(posts()).toEqual([["/api/licitacoes/1/analise", JSON.stringify({ atual: "" })]]);       // ainda não era favorita
     expect(await within(janela).findByText("A licitação agora é favorita, na etapa Em análise.")).toBeTruthy();
     await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Desfazer" })); });
     expect(posts()).toContainEqual(["/api/licitacoes/1/analise/desfazer", JSON.stringify({ favoritou: true, etapa_antes: null, favorita_id: 5 })]);
@@ -149,6 +149,28 @@ describe("Licitações no kit (ADR 0030)", () => {
     expect(await within(janela).findByText("A licitação agora é favorita, na etapa Em análise.")).toBeTruthy();
     fireEvent.click(within(janela).getAllByRole("button", { name: "Fechar" })[0]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("Analisar o edital numa página atrasada: a etapa que outra janela marcou fica, a janela diz qual é, e a lista lê de novo", async () => {
+    const RECUSA = "A etapa mudou depois disso: agora é Proposta enviada, e ficou como está";
+    servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [FAV] }),
+      "/api/licitacoes/2/analise/comando": { id: 2, comando: "/analisar PME CE 002/2026", aviso: null, sessao: null } });
+    mostrar("favoritas");
+    fireEvent.click(await screen.findByRole("button", { name: "Mais ações de PME · CE 002/2026" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Analisar o edital" }));
+    const janela = await screen.findByRole("dialog", { name: "Analisar o edital" });
+    await within(janela).findByDisplayValue("/analisar PME CE 002/2026");
+    servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [linha(2, { favorita: favorita({ etapa: "proposta_enviada", etapa_rotulo: "Proposta enviada" }) })] }) });
+    const servidor = api.getMockImplementation()!;
+    api.mockImplementation(async (caminho: string, init?: RequestInit) => {
+      if (init?.method === "POST") throw new ApiErro(409, RECUSA);
+      return servidor(caminho, init);
+    });
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Copiar e pôr em análise" })); });
+    expect(posts()).toEqual([["/api/licitacoes/2/analise", JSON.stringify({ atual: "acompanhando" })]]);
+    expect(within(janela).getByRole("alert").textContent).toContain(RECUSA);
+    fireEvent.click(within(janela).getAllByRole("button", { name: "Fechar" })[0]);
+    expect(await screen.findByRole("button", { name: "Etapa: Proposta enviada. Mudar a etapa de PME · CE 002/2026" })).toBeTruthy();
   });
 
   it("as Favoritas: a etapa grava na hora e o Desfazer volta à etapa de antes", async () => {

@@ -385,6 +385,27 @@ def test_o_desfazer_da_etapa_nao_passa_por_cima_de_uma_etapa_mais_nova(admin):
     assert _decidir(admin, cid, "etapa", {"etapa": "acompanhando", "atual": "ganhamos"}).status_code == 422
 
 
+@pytest.mark.parametrize("na_tela", ["acompanhando", ""], ids=["favorita na tela", "ainda nao era favorita na tela"])
+def test_analisar_numa_janela_atrasada_nao_troca_a_etapa_mais_nova(admin, na_tela):
+    """"Copiar e por em analise" tambem leva a etapa que a tela mostrava: a Proposta enviada marcada em outra janela
+    saia sem uma palavra."""
+    _cortar()
+    cid = _ids()[CHAVE_A]
+    assert _decidir(admin, cid, "favorita").status_code == 200
+    # outra janela so' favoritou, ou ja' pos em analise: nada se perde, e a analise segue
+    assert _decidir(admin, cid, "analise", {"atual": na_tela}).status_code == 200
+    assert _decidir(admin, cid, "analise", {"atual": na_tela}).status_code == 200
+    assert _decidir(admin, cid, "etapa", {"etapa": "proposta_enviada"}).status_code == 200
+    r = _decidir(admin, cid, "analise", {"atual": na_tela})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "A etapa mudou depois disso: agora é Proposta enviada, e ficou como está"
+    assert _favoritas(admin)[0]["favorita"]["etapa"] == "proposta_enviada"
+    # quem ja' ve Proposta enviada na tela e pede a analise a tira de la' por querer
+    assert _decidir(admin, cid, "analise", {"atual": "proposta_enviada"}).status_code == 200
+    assert _favoritas(admin)[0]["favorita"]["etapa"] == "em_analise"
+    assert _decidir(admin, cid, "analise", {"atual": "ganhamos"}).status_code == 422
+
+
 def test_escolher_a_etapa_que_outra_janela_ja_gravou_diz_que_nada_mudou(admin):
     """Sem isso a pagina atrasada ofereceria Desfazer de uma troca que nao foi dela, e ele apagaria a da outra janela."""
     _cortar()
