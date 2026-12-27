@@ -21,6 +21,9 @@ MAGIC = b"%PDF-"                    # todo PDF comeca por aqui (ISO 32000-1 §7.
 MIME = "application/pdf"
 MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MAGIC_XLSX = b"PK\x03\x04"
+MAGIC_OLE = bytes.fromhex("D0CF11E0A1B11AE1")      # o .xls de antes, e a planilha que o Excel grava com senha
+XLSX_COM_SENHA = ("A planilha tem senha para abrir ou é do formato antigo do Excel (.xls): salve uma cópia sem senha, como "
+                  ".xlsx, e anexe de novo")
 # zip do DocuSign (relatorios assinados) no envio: mesma assinatura do xlsx; o navegador manda um destes
 MIMES_ZIP = ("application/zip", "application/x-zip-compressed", "application/x-zip", "application/octet-stream")
 TETO_MB = 10
@@ -98,8 +101,8 @@ def blocos_validados(arquivo: UploadFile, teto_bytes: int = TETO_BYTES, tipo: st
         if ct != MIME:
             raise HTTPException(415, f"Envie um PDF ({MIME}); "
                                      f"recebido: {arquivo.content_type!r}")
-        magico, erro = MAGIC, ("O arquivo não é um PDF (assinatura '%PDF-' ausente) "
-                               "— renomear a extensão não converte o arquivo")
+        magico, erro = MAGIC, ("O arquivo não é um PDF: trocar o final do nome não converte o arquivo. Salve ou exporte "
+                               "como PDF e anexe de novo")
     origem = arquivo.file
     origem.seek(0)
     total = 0
@@ -112,7 +115,7 @@ def blocos_validados(arquivo: UploadFile, teto_bytes: int = TETO_BYTES, tipo: st
             # O primeiro bloco tem 64 KB (ou o arquivo inteiro, se menor): em ambos
             # os casos os 5 primeiros bytes ja estao aqui.
             if not bloco.startswith(magico):
-                raise HTTPException(415, erro)
+                raise HTTPException(415, XLSX_COM_SENHA if tipo == "xlsx" and bloco.startswith(MAGIC_OLE) else erro)
             primeiro = False
         total += len(bloco)
         if total > teto_bytes:
@@ -122,8 +125,7 @@ def blocos_validados(arquivo: UploadFile, teto_bytes: int = TETO_BYTES, tipo: st
         raise HTTPException(415, "Arquivo vazio: envie o arquivo")
 
 
-NAO_ABRE = {"pdf": "o PDF não abre: está incompleto, estragado ou com senha. Baixe ou salve o arquivo de novo, sem senha, "
-                   "e anexe outra vez",
+NAO_ABRE = {"pdf": leitura_pdf.PDF_CORROMPIDO,
             "xlsx": "a planilha não abre: está incompleta ou não é um .xlsx. Abra no Excel, salve de novo como .xlsx e anexe "
                     "outra vez",
             "zip": "o .zip não abre: está incompleto ou estragado. Baixe ou gere o arquivo de novo e anexe outra vez"}
@@ -135,7 +137,7 @@ def _abre(dados: bytes, tipo: str) -> bool:
     if tipo == "pdf":
         try:
             return leitura_pdf.paginas_com_limite(dados, pacote=True) > 0
-        except leitura_pdf.LeituraOcupada:
+        except (leitura_pdf.LeituraOcupada, leitura_pdf.PdfComSenha):
             raise
         except leitura_pdf.TextoInadequado:
             return True
@@ -158,7 +160,11 @@ def anexo_que_abre(arquivo: UploadFile, teto_bytes: int, tipo: str = "pdf") -> t
     nome = nome[-200:]
     try:
         dados = b"".join(blocos_validados(arquivo, teto_bytes=teto_bytes, tipo=tipo))
-        if not _abre(dados, tipo):
+        try:
+            abre = _abre(dados, tipo)
+        except leitura_pdf.PdfComSenha as e:
+            raise HTTPException(415, str(e)) from e
+        if not abre:
             raise HTTPException(415, NAO_ABRE[tipo])
     except HTTPException as e:
         raise HTTPException(e.status_code, f"{arquivo.filename or nome}: {e.detail}") from e
@@ -189,8 +195,8 @@ def conferir_bytes_parseaveis(dados: bytes, pacote: bool = False) -> None:
     `pacote`: tetos de descompressao do pacote (ver `leitura_pdf.paginas_com_limite`)."""
     try:
         if not leitura_pdf.paginas_com_limite(dados, pacote=pacote):
-            raise ValueError("PDF sem páginas")
-    except leitura_pdf.TextoInadequado as e:
+            raise ValueError(leitura_pdf.PDF_CORROMPIDO)
+    except ValueError as e:             # as frases de `leitura_pdf` (tetos, senha, nao abre) vao inteiras 'a tela
         raise HTTPException(415, str(e)) from e
     except Exception as e:
         raise HTTPException(415, leitura_pdf.PDF_CORROMPIDO) from e

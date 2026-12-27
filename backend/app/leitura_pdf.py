@@ -14,6 +14,7 @@ import base64
 import binascii
 import bisect
 import io
+import logging
 import multiprocessing
 import os
 import re
@@ -27,7 +28,8 @@ from pathlib import Path
 import pypdf
 
 
-MANUAL = "preencha manualmente"
+log = logging.getLogger("app.leitura_pdf")
+CONFIRA = "confira se é o arquivo certo"
 TETO_CARACTERES = 60_000
 TETO_PAGINAS = 20
 # Tetos da PRE-CHECAGEM de descompressao (ver `conferir_streams`): 4 MB por stream
@@ -53,14 +55,16 @@ TEMPO_LIMITE_S = 10.0
 _VAGAS = threading.BoundedSemaphore(2)
 # Uma frase so' para as duas guardas de tamanho (a da extracao e a de `ler_certidao`):
 # quem recebe o 422 nao precisa saber em qual das duas o arquivo bateu.
-_TEXTO_DEMAIS = ("O PDF tem texto demais para uma certidão ({n} caracteres) — "
-                 f"confira o arquivo e {MANUAL}.")
-_COMPRIMIDO_DEMAIS = (f"O PDF contém um trecho que expande mais de {RAZAO_BOMBA} vezes "
-                      f"ao ser descomprimido (bomba de descompressão) — confira o "
-                      f"arquivo e {MANUAL}.")
-_DEMOROU = ("O PDF demorou mais de {s} s para ser lido e a leitura foi interrompida — "
-            f"{MANUAL}.")
-_FALHOU = f"A leitura do PDF falhou por falta de memória ou erro interno — {MANUAL}."
+# As frases daqui aparecem em todo campo de PDF (certidao, nota, oficio, boletim): sem falar de um documento so', sem mandar
+# preencher o que a tela nao tem e sem nome de erro.
+_TEXTO_DEMAIS = f"O PDF tem texto demais ({{n}} caracteres): {CONFIRA}"
+_PAGINAS_DEMAIS = f"O PDF tem {{n}} páginas, e a leitura vai até {TETO_PAGINAS}: {CONFIRA}"
+_COMPRIMIDO_DEMAIS = ("Uma parte do PDF ocupa memória demais ao abrir, e a leitura foi interrompida por segurança: abra o "
+                      "arquivo, imprima em PDF e anexe a cópia")
+_DEMOROU = ("O PDF demorou mais de {s} s para ser lido e a leitura foi interrompida: tente de novo em alguns minutos")
+_FALHOU = "A leitura do PDF falhou no servidor: tente de novo em alguns minutos"
+PDF_COM_SENHA = "O PDF pede senha para abrir: salve uma cópia sem senha e anexe de novo"
+PDF_CORROMPIDO = "O PDF não abre: está incompleto ou estragado. Baixe ou salve o arquivo de novo e anexe outra vez"
 # Teto de concorrencia estourado (ver `_VAGAS`): nao e' erro do arquivo, e' fila. A frase
 # diz o que fazer -- esperar -- em vez de mandar conferir um PDF que esta certo.
 _LOTADO = "Há leituras de PDF demais em andamento — tente de novo em alguns segundos."
@@ -90,6 +94,10 @@ class TextoInadequado(ValueError):
     """PDF sem texto legivel (digitalizado, imagem) ou texto acima do teto."""
 
 
+class PdfComSenha(ValueError):
+    """O PDF pede senha para abrir (`PDF_COM_SENHA`). O protegido so' contra edicao abre sem ela e nao cai aqui."""
+
+
 class PaginasDemais(TextoInadequado):
     """Paginas acima de `TETO_PAGINAS`: nao e' certidao. O "Anexar PDF" oferece digitar a regularidade (#1071)."""
 
@@ -100,8 +108,7 @@ class LeituraOcupada(TextoInadequado):
 
 
 class LeituraDemorou(TextoInadequado):
-    """A leitura passou do prazo (`_DEMOROU`): quem guarda um documento obrigatorio troca o "preencha manualmente"
-    por "tente de novo" (#1021)."""
+    """A leitura passou do prazo (`_DEMOROU`)."""
 
 
 # --- leitura do PDF (unica implementacao do projeto; o upload tambem usa) -------------
@@ -468,8 +475,7 @@ def texto_de_pdf(pdf: bytes) -> str:
     """
     paginas = leitor_de_pdf(pdf).pages
     if len(paginas) > TETO_PAGINAS:
-        raise PaginasDemais(f"O PDF tem {len(paginas)} páginas — uma certidão tem "
-                            f"poucas; confira o arquivo e {MANUAL}.")
+        raise PaginasDemais(_PAGINAS_DEMAIS.format(n=len(paginas)))
     partes: list[str] = []
     total = 0
     for i, p in enumerate(paginas):
@@ -528,8 +534,7 @@ def paginas_por_ocr(pdf: bytes, exe: str, tessdata: str, pacote: bool = False) -
     doc = pdfium.PdfDocument(pdf)
     try:
         if not pacote and len(doc) > TETO_PAGINAS:
-            raise TextoInadequado(f"O PDF tem {len(doc)} páginas — uma certidão tem "
-                                  f"poucas; confira o arquivo e {MANUAL}.")
+            raise TextoInadequado(_PAGINAS_DEMAIS.format(n=len(doc)))
         partes = []
         for i in range(min(OCR_PAGINAS, len(doc))):
             pagina = doc[i]
@@ -683,9 +688,8 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
     o mesmo e nao ha o que travar.
 
     Erros do filho: `TextoInadequado` e' re-levantado com a mesma frase; `MemoryError` e
-    morte sem resposta viram `TextoInadequado` de falha interna; qualquer outro vira
-    `ValueError("PDF inválido (<classe>): <mensagem>")`, que os chamadores ja convertem
-    em 415/422.
+    morte sem resposta viram `TextoInadequado` de falha interna; a senha vira `PdfComSenha`; qualquer outro vira
+    `ValueError(PDF_CORROMPIDO)`, com o nome do erro so' no log: os chamadores mostram a frase num 415/422.
 
     `ate` (capa do SMO, #285): prazo de ponta a ponta, em `time.monotonic()`. A espera pela vaga e o tempo do filho
     saem do que sobra ate' la', em vez de `TEMPO_LIMITE_S` de espera mais `limite` de filho. O que sobra e' medido
@@ -751,11 +755,10 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
         raise PaginasDemais(mensagem)
     if nome == "MemoryError":
         raise TextoInadequado(_FALHOU)
-    raise ValueError(f"PDF inválido ({nome}): {mensagem}")
-
-
-# B-08 (10/10/2026): a frase da recusa ao usuario, sem o nome da excecao do leitor ("(ValueError)")
-PDF_CORROMPIDO = "PDF inválido ou corrompido — envie o arquivo original emitido pelo órgão"
+    if nome in ("FileNotDecryptedError", "WrongPasswordError"):
+        raise PdfComSenha(PDF_COM_SENHA)
+    log.warning("PDF que nao abre (%s, %s): %s", modo, nome, mensagem)
+    raise ValueError(PDF_CORROMPIDO)
 
 
 def texto_de_pdf_com_limite(pdf: bytes) -> str:

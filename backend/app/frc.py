@@ -440,7 +440,7 @@ def ler_assinada(pdf: bytes) -> dict:
     (rodada 3 da PR #179: nada de "PDF inválido (PdfReadError): ..." na tela)."""
     try:
         return {"texto": leitura_pdf.texto_de_pdf_com_limite(pdf), "erro": None}
-    except leitura_pdf.TextoInadequado as e:
+    except (leitura_pdf.TextoInadequado, leitura_pdf.PdfComSenha) as e:
         return {"texto": None, "erro": e}
     except ValueError:
         return {"texto": None, "erro": ValueError(CORROMPIDO)}

@@ -351,7 +351,7 @@ def test_pdf_corrompido_recusa_sem_o_nome_da_excecao(client_admin):
     r = client_admin.post("/api/documentos/certidoes/ler",
                           files={"arquivo": ("c.pdf", b"%PDF-1.4\n" + b"x" * 4096, "application/pdf")})
     assert r.status_code == 415
-    assert r.json()["detail"] == "PDF inválido ou corrompido — envie o arquivo original emitido pelo órgão"
+    assert r.json()["detail"] == leitura_pdf.PDF_CORROMPIDO
 
 
 # --- "Anexar PDF" unico (issue #513) ----------------------------------------------------------------------

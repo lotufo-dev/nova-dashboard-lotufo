@@ -38,7 +38,9 @@ def _texto(pdf: bytes, status_inadequado: int = 422) -> str:
         raise _PdfLongo(status_inadequado, str(e))
     except leitura_pdf.TextoInadequado as e:
         raise HTTPException(status_inadequado, str(e))
-    except Exception:      # pypdf no filho: corrompido, cifrado, truncado
+    except leitura_pdf.PdfComSenha as e:
+        raise HTTPException(415, str(e))
+    except Exception:      # pypdf no filho: corrompido, truncado
         raise HTTPException(415, leitura_pdf.PDF_CORROMPIDO)
 
 
@@ -343,7 +345,7 @@ def anexar_ler(arquivo: UploadFile = File(...), usuario: dict = Depends(exigir("
             # e' a regularidade digitada (empresa e competencia); a rota da regularidade confere o resto.
             return {"ok": False, "motivo": "pdf-longo", "digitavel": True,
                     "lidos": {"documento": "regularidade", "competencia": None, "candidatas": []},
-                    "mensagem": f"{e.detail.split(' — ')[0]}: não é uma certidão, e o cabeçalho da folha do DP não "
+                    "mensagem": f"{e.detail.split(',')[0]}: não é uma certidão, e o cabeçalho da folha do DP não "
                                 f"apareceu nas primeiras {documentos.PAGINAS_DA_FOLHA}. Se for a regularidade mensal, "
                                 "informe a empresa e a competência."}
         return {**r, "documento": "certidao"} if r.get("ok") else r

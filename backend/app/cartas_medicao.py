@@ -775,8 +775,8 @@ def montar(conn, usuario_id: int, medicao_id: int, papel: str, dados: dict, hoje
                                         desmarcar=range(1, paginas_carta + 1), diario=False)
     except leitura_pdf.TextoInadequado as e:
         raise ValueError(str(e)) from None
-    except ValueError:
-        raise ValueError(f"Um dos PDFs que entram na carta não abre: {leitura_pdf.PDF_CORROMPIDO}") from None
+    except ValueError as e:
+        raise ValueError(f"Um dos PDFs que entram na carta não pôde ser lido. {e}") from None
     pdf = r["pdf"]
     rel, sha = arquivos.gravar_bytes("planilhas", pdf, "pdf")
     ancoradas = [p["pagina"] for p in r["paginas"] if p["papeis"]]

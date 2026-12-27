@@ -63,7 +63,8 @@ def test_o_que_nao_abre_e_recusado_com_o_nome_e_nao_entra(api, nome):  # noqa: F
     tipo = "xlsx" if nome.endswith("xlsx") else "pdf"
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha/pecas", data={"tipo": "fotos"}, files={"arquivo": (nome, dados, mime)})
     assert r.status_code == 415, r.text
-    assert r.json()["detail"] == f"{nome}: {arquivos.NAO_ABRE[tipo]}"
+    motivo = leitura_pdf.PDF_COM_SENHA if nome == "com-senha.pdf" else arquivos.NAO_ABRE[tipo]
+    assert r.json()["detail"] == f"{nome}: {motivo}"
     c = db.get_conn()
     assert c.execute("SELECT COUNT(*) FROM medicao_planilha_pecas").fetchone()[0] == 0
     c.close()
