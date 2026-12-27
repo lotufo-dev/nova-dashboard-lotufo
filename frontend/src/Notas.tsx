@@ -299,14 +299,18 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     const primeiro = erros.emissor ? "emissor" : erros.numero ? "numero" : erros.emissao ? "emissao" : erros.valor || valorInvalido ? "valor" : null;
     if (primeiro) { document.getElementById(`nota-${primeiro}-${medicao.id}`)?.focus(); return; }
     await agir("manual", async () => {
-      const r = await api<{ nota_id: number; conferencia: Diferenca[]; faltam: number; estado: string; medicao_id?: number }>(
+      // `trocou`: o PDF que tinha o numero de agora ficou com o que este tinha
+      const r = await api<{ nota_id: number; conferencia: Diferenca[]; faltam: number; estado: string; medicao_id?: number;
+        trocou?: { nome: string; numero: number } | null }>(
         `/api/medicoes/${m.medicao_id}/notas/manual`,
         { method: "POST", body: JSON.stringify({ documento_id: m.documento_id, numero: Number(m.numero), emissao: m.emissao, valor: m.valor,
           ...(dados?.consorcio ? { emissor: m.emissor } : {}) }) });
       setLinhas(l => [...l.map(x => (x.manual === m.documento_id ? { ...x, manual: undefined } : x)), {
         icone: "feito", titulo: `Nota ${Number(m.numero)} registrada manualmente e vinculada`
           + (r.medicao_id !== undefined && r.medicao_id !== medicao.id ? ` (${nomes?.[r.medicao_id] || "à outra medição do par"})` : "")
-          + (r.estado === "nota_emitida" ? "; medição em Nota emitida" : ""), apoio: `${m.nome} · ${dataBR(m.emissao)}` }]);
+          + (r.estado === "nota_emitida" ? "; medição em Nota emitida" : ""), apoio: `${m.nome} · ${dataBR(m.emissao)}` },
+        ...(r.trocou ? [{ icone: "alerta" as const, titulo: `${r.trocou.nome} ficou com o número ${r.trocou.numero}`,
+          apoio: "Os dois PDFs trocaram de número: confira o dele" }] : [])]);
       setManual(null);
     });
   };

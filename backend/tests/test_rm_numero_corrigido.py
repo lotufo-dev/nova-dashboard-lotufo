@@ -766,9 +766,12 @@ def test_nota_digitada_com_o_numero_da_vizinha_se_acerta_digitando_de_novo(conn,
                                   "medição dela"]
     assert notas.a_validar(conn, mid) == []
     for i in ordem:
-        _digitar(conn, _soltar_escaneada(conn, mid, _texto, numeros[i]), numeros[i], saidas[i]["valor"])
-    if ordem == (1, 0):                                     # a primeira so' se acerta quando chega a vez dela
-        assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE acao='nota.juntada'").fetchone()[0] == 1
+        r = _soltar_escaneada(conn, mid, _texto, numeros[i])
+        if ordem == (1, 0) and i == 0:                      # informada de novo a 3107, o lancamento da 3106 solta o PDF dela, e
+            assert not r["digitar_de_novo"]                 # o da 3106, que o esperava, se junta a ele: ja' esta' certo
+            continue
+        _digitar(conn, r, numeros[i], saidas[i]["valor"])
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE acao='nota.juntada'").fetchone()[0] == 1
     for _ in range(2):                                      # na hora, e a leitura do RM nao muda nada
         assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
         assert _avisos(conn, mid) == [] and notas.a_validar(conn, mid) == [] and notas.faltam(conn, mid) == 0
@@ -850,9 +853,12 @@ def test_numero_digitado_que_nao_e_de_nota_nenhuma_se_acerta_soltando_o_pdf_de_n
     assert _ativas(conn, 3160) == [] and len(_ativas(conn, 3106)) == 1
     assert [(int(n["numero"]), n["valor_centavos"]) for n in sincronizacao_rm.notas_da_medicao(conn, mid)] == [(3106, s["valor"])]
     assert notas.a_validar(conn, mid) == [] and [d["numero_nf"] for d in protocolo._docs_nota(conn, [mid])] == ["3106"]
-    _rodada(conn, tmp_path, _duas(conn, mid, 3106), [])
+    _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
     r = _soltar_escaneada(conn, mid, _texto, 3106)
-    assert not r["digitar_de_novo"] and not r["pode_corrigir"]                  # confirmada no RM: nada a corrigir
+    assert not r["digitar_de_novo"] and r["pode_corrigir"]                      # falta o PDF da 3107, e este pode ser o dela
+    _digitar(conn, _soltar_escaneada(conn, mid, _texto, 3107), 3107, _saidas_da_empresa(conn, mid)[1]["valor"])
+    r = _soltar_escaneada(conn, mid, _texto, 3106)
+    assert not r["digitar_de_novo"] and not r["pode_corrigir"]                  # as duas confirmadas no RM, com PDF
 
 
 def test_numeros_trocados_entre_os_dois_pdfs_digitados_se_acertam_quando_o_rm_chega(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
@@ -886,8 +892,9 @@ def test_no_par_o_arquivo_solto_de_novo_volta_para_a_metade_que_o_tem(conn, tmp_
     _rodada(conn, tmp_path, certas, [])
     assert "a correção de cadastro do dono a desliga de lá" in _avisos(conn, exe)[0]
     _desligar(conn, reaj, 3106)
-    for n, v, metade in ((3107, v2, reaj), (3106, v1, exe)):
-        assert _digitar(conn, _soltar_escaneada(conn, reaj, _texto, n), n, v)["medicao_id"] == metade
+    assert _digitar(conn, _soltar_escaneada(conn, reaj, _texto, 3107), 3107, v2)["medicao_id"] == reaj
+    r = _soltar_escaneada(conn, reaj, _texto, 3106)         # o lancamento dela soltou o PDF da 3107, e ela ja' se juntou a ele
+    assert (r["medicao_id"], r["repetido"], r["digitar_de_novo"]) == (exe, True, False)
     _rodada(conn, tmp_path, certas, [])
     assert ([i for i, _ in _de(conn, exe)], [i for i, _ in _de(conn, reaj)]) == ([7], [8])
     assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])

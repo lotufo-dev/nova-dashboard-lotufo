@@ -1124,7 +1124,7 @@ def test_primeiro_pdf_digitado_com_o_numero_da_outra_nota_se_acerta_antes_do_rm(
     segunda = _solta(conn, usuario, mid, 4102)
     _digita(conn, usuario, mid, segunda, 4101, b["valor"])
     primeira = _solta(conn, usuario, mid, 4101)
-    with pytest.raises(ValueError, match=r"com o PDF NFS 4102\.pdf, de R\$ 2\.000\.000,02: confira o número\. Se o errado é o daquele "
+    with pytest.raises(ValueError, match=r"com o PDF NFS 4102\.pdf, de R\$ 2\.000\.000,02: confira o número e o valor\. Se o errado é o daquele "
                                          "PDF, solte-o de novo no passo Notas e informe os dados dele"):
         _digita(conn, usuario, mid, primeira, 4101, a["valor"])
     r = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("nota 4102"), "NFS 4102.pdf")
@@ -1150,7 +1150,7 @@ def test_no_par_o_primeiro_pdf_digitado_com_o_numero_da_nota_da_outra_metade_se_
     assert _digita(conn, usuario, *soltar(4101)[1:], 4103, s_exe[0]["valor"])["medicao_id"] == exe
     _, onde, doc = soltar(4103)
     with pytest.raises(ValueError, match=r"A nota 4103 já está vinculada a outra medição \(12ª Medição, com o PDF NFS 4101\.pdf, de R\$ "
-                                         r"3\.000\.000,02\): confira o número\. Se o errado é o daquele PDF, solte-o de novo no passo Notas"):
+                                         r"3\.000\.000,02\): confira o número e o valor\. Se o errado é o daquele PDF, solte-o de novo no passo Notas"):
         _digita(conn, usuario, onde, doc, 4103, s_reaj["valor"])
     de_novo, la, primeira = soltar(4101)
     assert de_novo and la == exe
@@ -1160,8 +1160,31 @@ def test_no_par_o_primeiro_pdf_digitado_com_o_numero_da_nota_da_outra_metade_se_
     assert _pedem_dados(conn, exe) == _pedem_dados(conn, reaj) == [] and _notas_ativas(conn) == 2
 
 
-def test_numeros_errados_em_cadeia_a_recusa_diz_cada_vez_qual_pdf_acertar(conn, usuario, par_integra, _texto):
-    """O PDF da 4102 levou o numero da 4101, e o do reajuste, o da 4102. Seguindo o que a recusa diz, um de cada vez, acaba certo."""
+@pytest.mark.parametrize("no_par", [False, True], ids=["na mesma medicao", "nas duas metades do par"])
+def test_numeros_trocados_entre_dois_pdfs_se_acertam_antes_do_rm(conn, usuario, par_integra, _texto, no_par):
+    """Cada PDF levou o numero do outro. Corrigido um, o outro tem o numero que ele deixa: cada recusa mandava acertar primeiro o
+    outro. Ao corrigir um PDF ja' digitado, os dois trocam de numero, e a resposta diz qual foi o outro."""
+    exe, reaj, s_exe, (s_reaj,) = par_integra
+    um, outro = 4101, 4103 if no_par else 4102
+    valor = {4101: s_exe[0]["valor"], 4102: s_exe[1]["valor"], 4103: s_reaj["valor"]}
+    _texto("leiaute novo")
+
+    def soltar(numero):
+        r = notas.anexar_no_par(conn, usuario, reaj, _pdf_com_texto(f"nota {numero}"), f"NFS {numero}.pdf")
+        return r["medicao_id"], r["documento_id"]
+    assert _digita(conn, usuario, *soltar(um), outro, valor[um])["trocou"] is None
+    _digita(conn, usuario, *soltar(outro), um, valor[outro])
+    r = _digita(conn, usuario, *soltar(um), um, valor[um])
+    assert r["trocou"] == {"nome": f"NFS {outro}.pdf", "numero": outro}
+    certas = {**_com_o_pdf_certo(conn, exe), **_com_o_pdf_certo(conn, reaj)}
+    assert certas == {um: f"NFS {um}.pdf", outro: f"NFS {outro}.pdf"} and _notas_ativas(conn) == 2
+    assert {d["nome"]: d["numero_nf"] for d in protocolo._docs_nota(conn, [exe, reaj])} == {f"NFS {n}.pdf": str(n) for n in (um, outro)}
+    assert auditoria.verificar_cadeia(conn)
+
+
+def test_numeros_errados_em_cadeia_se_acertam_um_de_cada_vez(conn, usuario, par_integra, _texto):
+    """O PDF da 4102 levou o numero da 4101, e o do reajuste, o da 4102. A recusa da 4101 diz qual PDF acertar; corrigido, ele toma o
+    numero do terceiro, que fica com o que sobrou, e a recusa seguinte diz qual e'."""
     exe, reaj, s_exe, (s_reaj,) = par_integra
     valor = {4101: s_exe[0]["valor"], 4102: s_exe[1]["valor"], 4103: s_reaj["valor"]}
     _texto("leiaute novo")
@@ -1172,13 +1195,11 @@ def test_numeros_errados_em_cadeia_a_recusa_diz_cada_vez_qual_pdf_acertar(conn, 
         return r["medicao_id"], r["documento_id"]
     _digita(conn, usuario, *soltar(4102), 4101, valor[4102])
     _digita(conn, usuario, *soltar(4103), 4102, valor[4103])
-    pede = 4101
-    for outro in (4102, 4103):
+    for outro, trocou in ((4102, {"nome": "NFS 4103.pdf", "numero": 4101}), (4103, None)):
         with pytest.raises(ValueError, match=rf"com o PDF NFS {outro}\.pdf, de R\$ .*Se o errado é o daquele PDF, solte-o de novo"):
-            _digita(conn, usuario, *soltar(pede), pede, valor[pede])
-        pede = outro
-    for numero in (4103, 4102, 4101):
-        _digita(conn, usuario, *soltar(numero), numero, valor[numero])
+            _digita(conn, usuario, *soltar(4101), 4101, valor[4101])
+        assert _digita(conn, usuario, *soltar(outro), outro, valor[outro])["trocou"] == trocou
+    _digita(conn, usuario, *soltar(4101), 4101, valor[4101])
     assert (_com_o_pdf_certo(conn, exe), _com_o_pdf_certo(conn, reaj)) == (
         {4101: "NFS 4101.pdf", 4102: "NFS 4102.pdf"}, {4103: "NFS 4103.pdf"})
     assert _pedem_dados(conn, exe) == _pedem_dados(conn, reaj) == [] and _notas_ativas(conn) == 3

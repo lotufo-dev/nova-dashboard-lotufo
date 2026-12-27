@@ -599,6 +599,21 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     expect(screen.queryByRole("button", { name: "Informar número, data e valor" })).toBeNull();
   });
 
+  it("ao corrigir um PDF que trocou de número com outro, a tela diz qual foi o outro", async () => {
+    api.mockImplementation((_url: string, opts?: { method?: string }) => Promise.resolve(opts?.method === "POST"
+      ? { nota_id: 5, conferencia: [], faltam: 0, estado: "espelho_enviado", trocou: { nome: "NFS 4102.pdf", numero: 4102 } }
+      : { ...DADOS, documentos_sem_nota: [{ documento_id: 9, nome: "NFS 4101.pdf", numero: "4102" }] }));
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Informar número, data e valor" }));
+    fireEvent.change(screen.getByLabelText(/Número da nota/), { target: { value: "4101" } });
+    fireEvent.change(screen.getByLabelText(/Emissão/), { target: { value: "2026-09-14" } });
+    fireEvent.input(screen.getByLabelText(/Valor bruto/), { target: { value: "1" }, inputType: "insertText", data: "1" });
+    fireEvent.click(screen.getByRole("button", { name: "Registrar nota" }));
+    const outro = (await screen.findByText("NFS 4102.pdf ficou com o número 4102")).closest("li")!;
+    expect(texto(outro)).toContain("Os dois PDFs trocaram de número: confira o dele");
+    expect(screen.getByText("Nota 4101 registrada manualmente e vinculada")).toBeTruthy();
+  });
+
   it("o mesmo PDF sem leitura solto outra vez não abre um segundo formulário, e o digitado fica", async () => {
     api.mockResolvedValue(DADOS);
     apiForm.mockResolvedValueOnce(SEM_LEITURA).mockResolvedValueOnce({ ...SEM_LEITURA, repetido: true, digitar_de_novo: true })
