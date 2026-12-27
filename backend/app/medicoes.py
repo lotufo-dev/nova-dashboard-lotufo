@@ -744,6 +744,17 @@ def _numero_no_orgao(x, par) -> int:
     return x["numero_orgao"] or (par["numero_orgao"] if x["tipo"] == "reajuste" else None) or x["numero"]
 
 
+def no_orgao(conn, m) -> dict:
+    """A medicao com o nº que o orgao usa no lugar do nosso, para o que sai da empresa (nota, carta, e-mail e nome dos
+    arquivos): e' o que vai no empenho e no pagamento (docs/decisoes-motores-2026-10-20.md, D6). Dentro do sistema segue o
+    nosso."""
+    par = m["tipo"] == "reajuste" and conn.execute(
+        "SELECT numero_orgao FROM medicoes WHERE contrato_id=? AND numero=? AND competencia=? AND tipo<>'reajuste' "
+        "AND estado NOT IN ('cancelada', 'desistida') ORDER BY tipo LIMIT 1",
+        (m["contrato_id"], m["numero"], m["competencia"])).fetchone()
+    return {**dict(m), "numero": _numero_no_orgao(m, par or {"numero_orgao": None})}
+
+
 def _registrar_no_par(conn, usuario_id: int, m, dia, dados: dict, meio, numero, observacao, anexo: dict) -> dict | None:
     """Issue #625: o PDF do SMO com a capa APROVADA vale tambem para o par de `m`: o mesmo evento (arquivo, sha256,
     data, nº, meio, observacao) com o valor do par lido da capa e origem `aceito` (a leitura e' a que o servidor fez

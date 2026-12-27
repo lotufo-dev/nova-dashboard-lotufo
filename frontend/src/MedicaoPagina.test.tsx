@@ -156,6 +156,14 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("23ª medição · competência setembro de 2026");
   });
 
+  it("a medição que tem outro nº no órgão mostra os dois no alto, também na página do reajuste dela", async () => {
+    const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", numero_orgao: null, valor_protocolado_centavos: 50000 };
+    responder({ "/api/contratos/1/medicoes": [{ ...REAJ, id: 5 }, { ...MEDICAO, id: 6, numero_orgao: 50 }] });
+    pagina();
+    expect((await screen.findByRole("heading", { name: /· competência/, level: 1 })).textContent)
+      .toBe("23ª medição e reajuste · 50ª no órgão · competência setembro de 2026");
+  });
+
   it("#925: no par, o título é “Nª medição e reajuste” e a faixa soma o solicitado; Resumo e Linha do tempo ao lado", async () => {
     const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", valor_protocolado_centavos: 50000 };
     responder({ "/api/contratos/1/medicoes": [MEDICAO, REAJ] });

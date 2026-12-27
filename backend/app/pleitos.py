@@ -652,7 +652,7 @@ def _campos(conn, p: dict, c: dict, hoje: datetime.date) -> dict:
                    "pedido_vigencia": pedido_de_vigencia(novo, s["vigencia_fim"], s["folga"]["real"])}
     elif p["tipo"] == "conclusao":
         m = _medicao_final(conn, c["id"])
-        campos |= {"medicao_final": medicoes.titulo(m) if m else "medição final",
+        campos |= {"medicao_final": medicoes.titulo(medicoes.no_orgao(conn, m)) if m else "medição final",
                    "data_final": _br(m["final_em"]) if m and m.get("final_em") else ""}
     return campos
 

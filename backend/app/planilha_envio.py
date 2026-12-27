@@ -575,7 +575,7 @@ def _anexos(conn, c: dict, m: dict, v: dict, oficio: str, no_oficio: set[str],
     numero), a planilha zipada, a planilha de reajuste zipada (#953, Q9) e as pecas anexadas, nessa ordem (sem as que
     vao dentro do PDF da carta, `no_oficio`). `cartas` e' `cartas_medicao.do_envio`. Sem `zipar` (o pacote do portal,
     #954, que ja' e' um zip), as planilhas vao como estao."""
-    base = _base(c, m, v["versao"])
+    base = _base(c, medicoes.no_orgao(conn, m), v["versao"])
     ext = v["arquivo_planilha"].rsplit(".", 1)[-1]
 
     def planilha(rotulo: str, extensao: str, rel: str) -> tuple[str, bytes, str]:
@@ -764,7 +764,7 @@ def previa_complemento(conn, medicao_id: int, remetente: str | None = None, hoje
     anexos = [(p["nome"], arquivos.caminho_seguro(p["arquivo"]).read_bytes(), "pecas") for p in novas]
     r = conn.execute(f"SELECT numero_oficio FROM {TABELA} WHERE medicao_id=? AND envio_id IS NOT NULL "
                      "ORDER BY id DESC LIMIT 1", (medicao_id,)).fetchone()
-    campos = {**_campos(c, m, v, (r and r["numero_oficio"]) or "", _lista_anexos(regras, m, anexos,
+    campos = {**_campos(c, medicoes.no_orgao(conn, m), v, (r and r["numero_oficio"]) or "", _lista_anexos(regras, m, anexos,
                                                                               {p["tipo"] for p in novas})),
               "assunto_anterior": sem_prefixo_de_resposta(conversa["assunto"])}
     t = carta.config(conn).get("planilha") or {}
@@ -916,7 +916,7 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
     no_oficio = tipos_no_oficio(familia, regras, c)
     anexos = _anexos(conn, c, m, v, oficio, no_oficio, cartas)
     presentes = {p["tipo"] for p in pecas(conn, medicao_id)} - no_oficio     # so' o que vai (lista do corpo)
-    campos = _campos(c, m, v, oficio, _lista_anexos(regras, m, anexos, presentes))
+    campos = _campos(c, medicoes.no_orgao(conn, m), v, oficio, _lista_anexos(regras, m, anexos, presentes))
     # protocolo do orgao, fiscal e as copias; #993 (P37): com envio anterior do contrato, o Para e o Cc dele
     para, copia = destinatarios.com_o_ultimo(conn, pleitos._destinatarios(conn, regras, c, hoje),
                                              destinatarios.da_planilha(conn, c["id"]), c["id"], hoje)
@@ -985,7 +985,7 @@ def pacote(conn, medicao_id: int, numero_oficio: str = "", hoje: datetime.date |
             info = zipfile.ZipInfo(final, date_time=_DATA_ZIP)
             info.compress_type = zipfile.ZIP_DEFLATED
             z.writestr(info, dados)
-    return f"Pacote - {_base(c, m, v['versao'])}.zip", buf.getvalue()
+    return f"Pacote - {_base(c, medicoes.no_orgao(conn, m), v['versao'])}.zip", buf.getvalue()
 
 
 def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:

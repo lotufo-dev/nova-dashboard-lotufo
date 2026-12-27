@@ -277,7 +277,7 @@ def _assunto(conn, c: dict, m: dict) -> str:
 
 def _assunto_do_modelo(conn, c: dict, m: dict) -> str:
     from app import planilha_envio
-    obra = pleitos._obra(c)
+    obra, m = pleitos._obra(c), medicoes.no_orgao(conn, m)
     reserva = f"{medicoes.titulo(m)} - {c.get('numero_instrumento') or ''} - {obra}".replace(" -  - ", " - ")
     try:
         modelo = planilha_envio._textos(conn, FAMILIA)["email_assunto"]

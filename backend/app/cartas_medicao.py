@@ -241,6 +241,7 @@ def _com_o_periodo_da_versao(texto: dict, periodos: list[str]) -> dict:
 def _campos(conn, c: dict, m: dict) -> dict:
     from app import pleitos      # import local: pleitos puxa o envio inteiro
     em = carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}
+    m = medicoes.no_orgao(conn, m)
     return {"numero": f"{m['numero']}ª", "numero_2": f"{m['numero']:02d}ª",
             "numero_extenso": carta.ordinal_extenso(m["numero"]), "periodo": _periodos(conn, m)[0],
             "competencia": f"{m['competencia'][5:7]}/{m['competencia'][:4]}",

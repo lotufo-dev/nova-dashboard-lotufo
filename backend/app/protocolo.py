@@ -498,7 +498,7 @@ def _lista(conn, p: dict, familia: str, regras: dict, ms: list[dict], docs: list
     else:                             # como no CT-301: "i. ...;" e o ultimo com ponto final
         linhas = [f"{romanos[k]}. {t}{'.' if k == len(itens) - 1 else ';'}" for k, t in enumerate(itens)]
     if familia == "ses" and len(ms) > 1:           # "Sendo: 41ª Medição – R$ ..." logo abaixo da nota
-        linhas[1:1] = [f"   Sendo: {titulo(m)} – R$ {_brl(_valor_da_nota(m))}" for m in ms]
+        linhas[1:1] = [f"   Sendo: {titulo(medicoes.no_orgao(conn, m))} – R$ {_brl(_valor_da_nota(m))}" for m in ms]
     return "\n".join(linhas)
 
 
@@ -600,6 +600,8 @@ def _campos(conn, p: dict, c: dict, familia: str, regras: dict, ms: list[dict], 
     {apostilamento} no texto (o texto padrao da carta, que a tela mostra e edita). `oficio` e `docs` (issue #956): o
     numero e as notas de uma das cartas por NF da MTPAR; sem eles, os do protocolo."""
     em = carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}
+    lista = _lista(conn, p, familia, regras, ms, docs)
+    ms = [medicoes.no_orgao(conn, m) for m in ms]
     m0 = ms[0]
     oficio = oficio or p["numero_oficio"]
     return {"apostilamento": MARCADOR_APOSTILAMENTO if frase is None else frase,            # issue #278
@@ -613,7 +615,7 @@ def _campos(conn, p: dict, c: dict, familia: str, regras: dict, ms: list[dict], 
             "periodo": _periodo(conn, m0), "competencia": f"{m0['competencia'][5:7]}/{m0['competencia'][:4]}",
             "obra": _obra(c), "instrumento": c.get("numero_instrumento") or "",
             "objeto": carta.objeto_na_frase(carta.objeto_do_contrato(c)),
-            "lista": _lista(conn, p, familia, regras, ms, docs), "saudacao": espelhos.saudacao()}
+            "lista": lista, "saudacao": espelhos.saudacao()}
 
 
 def _texto(textos: dict, chave: str, p: dict) -> str:
@@ -698,7 +700,7 @@ def _carta(conn, p: dict, corpo: str, hoje: datetime.date, frase: str = "", ofic
     textos = cfg["familias"][familia]
     local = carta.preencher(textos.get("local") or "Cuiabá/MT", campos)
     # #1090: no assunto da carta da MT-PAR, "26ª medição" e "Reajuste 26ª medição", como no Word (o e-mail nao muda)
-    campos_assunto = {**campos, "medicao": " e ".join(_medicao_no_assunto(m) for m in ms)} \
+    campos_assunto = {**campos, "medicao": " e ".join(_medicao_no_assunto(medicoes.no_orgao(conn, m)) for m in ms)} \
         if familia == "mtpar" else campos
     return carta.Carta(numero=oficios.na_carta(oficio or p["numero_oficio"]),
                        local_data=f"{local}, {carta.data_extenso(hoje)}.",
@@ -776,7 +778,7 @@ def oficios_previstos(conn, p: dict) -> list[dict]:
 def nome_arquivo(conn, p: dict) -> str:
     """Spec §4.4: `{OFICIO} - {obra} - {nº}ª {Natureza} ({MM.AAAA}).pdf`."""
     c = _contrato(conn, p["contrato_id"])
-    m = _medicoes(conn, p["id"])[0]
+    m = medicoes.no_orgao(conn, _medicoes(conn, p["id"])[0])
     doc = p["numero_oficio"] or ("NOTA" if p["etapa"] == "nota" else "PROTOCOLO")
     if p["numero_oficio"] and len(numeros := [x["numero_oficio"] for x in oficios_previstos(conn, p)]) > 1:
         doc = " e ".join(numeros)                   # issue #956 (P39): as cartas por NF da MTPAR, no mesmo PDF
@@ -1239,7 +1241,7 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
     em = carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}
     partes: list[bytes | carta.Carta | list[str]] = []         # PDF pronto, carta a gerar ou linhas da capa/divisoria
     if e.capa:
-        partes.append([" e ".join(titulo(m) for m in ms).upper(), f"PERÍODO: {_periodo(conn, ms[0])}"])
+        partes.append([" e ".join(titulo(medicoes.no_orgao(conn, m)) for m in ms).upper(), f"PERÍODO: {_periodo(conn, ms[0])}"])
     pecas = _pecas(conn, protocolo_id)
     config_pecas = _config_pecas(regras)
     frcs_no_pacote: list[int] | None = None

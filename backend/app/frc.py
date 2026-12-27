@@ -566,7 +566,7 @@ def preparar_pela_assinada(conn, medicao_id: int, lida: dict | None, nome: str) 
 def nome_arquivo(conn, medicao_id: int, ext: str) -> str:
     m, ent, _ = _contexto(conn, medicao_id)
     vig = _vigente(conn, medicao_id)
-    return f"FRC {vig['numero']} - {ent['nome'].upper()} ({medicoes.titulo(m).upper()}).{ext}"
+    return f"FRC {vig['numero']} - {ent['nome'].upper()} ({medicoes.titulo(medicoes.no_orgao(conn, m)).upper()}).{ext}"
 
 
 def gerar(conn, usuario: dict, medicao_id: int, numero: int) -> dict:
@@ -610,7 +610,7 @@ def preparar(conn, medicao_id: int, numero: int) -> dict:
         raise ValueError(f"Cadastro da FRC sem descrição para {medicoes.titulo(m).lower()}")
     hoje = tempo.hoje_local().isoformat()
     doc = {"numero": numero, "data": _data_br(hoje), "dados": cad["dados"], "linhas": linhas, "totais": tot,
-           "descricao": modelo.format(n=m["numero"], inicio=_data_br(inicio), fim=_data_br(fim)),
+           "descricao": modelo.format(n=medicoes.no_orgao(conn, m)["numero"], inicio=_data_br(inicio), fim=_data_br(fim)),
            "nome_consorcio": cad["dados"]["prestador"]["razao_social"]}
     pdf = desenhar_pdf(doc)
     xlsx = desenhar_xlsx(doc)

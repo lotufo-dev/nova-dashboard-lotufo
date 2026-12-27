@@ -426,6 +426,21 @@ def test_carta_da_nota_com_o_fiscal_que_o_cadastro_trocou_e_apontada(cenario):
     assert avisos(pid) == []
 
 
+@pytest.mark.parametrize("tipo", ["exec", "reaj"])
+def test_carta_e_email_da_nota_dizem_o_numero_da_medicao_no_orgao(cenario, tipo):
+    """O nº do orgao fica na medicao de execucao; o reajuste dela usa o mesmo."""
+    c, ids = cenario
+    c.execute("UPDATE medicoes SET numero_orgao=50 WHERE id=?", (ids["mtpar_exec"],))
+    c.commit()
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids[f"mtpar_{tipo}"]], "301")
+    r = protocolo.montar(c, ids["uid"], pid)
+    carta, pv = " ".join(_textos(r["arquivo"])[0].split()), protocolo.previa_envio(c, [pid])
+    assert "50ª" in carta and "23ª" not in carta
+    assert "50ª Medição" in pv["assunto"] and "23ª" not in pv["assunto"] + pv["corpo"]
+    assert "50ª" in pv["anexos"][0]["nome"] and "23ª" not in pv["anexos"][0]["nome"]
+    assert "23ª" in protocolo.detalhe(c, pid)["medicoes"][0]["titulo"]            # dentro do sistema segue o nosso
+
+
 def test_numero_da_carta_da_nota_segue_o_ano_da_data_dela(cenario, monkeypatch):
     """Em janeiro, a carta do envio de dezembro: o numero digitado sem o ano levava o do ano novo."""
     c, ids = cenario

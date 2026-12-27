@@ -100,14 +100,21 @@ def _existentes(conn, contrato_id, numero, competencia, principal: str | None = 
     principal gerada (`_principal`), para o espelho da execucao nº 4 nao pegar o reajuste do projeto nº 4."""
     out = {m["tipo"]: dict(m) for m in conn.execute(
         "SELECT id, tipo, estado, competencia, valor_protocolado_centavos, valor_protocolado_origem, "
-        "valor_atestado_centavos, planilha_enviada_em FROM medicoes WHERE contrato_id=? AND numero=? "
+        "valor_atestado_centavos, planilha_enviada_em, numero_orgao FROM medicoes WHERE contrato_id=? AND numero=? "
         "AND tipo<>'reajuste'", (contrato_id, numero))}
     r = medicoes.reajuste_da_chave(conn, contrato_id, numero, competencia, principal)
     if r is not None:
         out["reajuste"] = {k: r[k] for k in ("id", "tipo", "estado", "competencia", "valor_protocolado_centavos",
                                              "valor_protocolado_origem", "valor_atestado_centavos",
-                                             "planilha_enviada_em")}
+                                             "planilha_enviada_em", "numero_orgao")}
     return out
+
+
+def _numero_no_orgao(existentes: dict[str, dict], tipos, numero: int) -> int:
+    """O nº que vai na nota, no e-mail ao faturamento e no nome dos arquivos: o do orgao, quando a medicao tem outro la'
+    (`medicoes.no_orgao`). `tipos`: as medicoes deste espelho; a de execucao ou projeto manda, e o reajuste segue a dela."""
+    ordem = [t for t in ("execucao", "projeto") if t in tipos] or ["reajuste", "execucao", "projeto"]
+    return next((n for t in ordem if (n := existentes.get(t, {}).get("numero_orgao"))), numero)
 
 
 def _reajuste_e_da_execucao(conn, contrato_id: int, numero: int, competencia: str, tipos) -> bool:
@@ -255,8 +262,9 @@ def _calcular(conn, contrato_id, numero, competencia, entradas, regra_crua: tupl
     c = contratos.vigente(conn, contrato_id)
     _conferir_inicio(c, competencia)
     por_chave = {s["chave"]: s for s in regra["saidas"]}
+    no_orgao = _numero_no_orgao(existentes, espelho.valor_por_natureza(regra, entradas), numero)
     for s in saidas:
-        s["nome_arquivo"] = espelho.nome_arquivo(regra, por_chave[s["chave"]], _obra(c), numero, competencia,
+        s["nome_arquivo"] = espelho.nome_arquivo(regra, por_chave[s["chave"]], _obra(c), no_orgao, competencia,
                                                  nome_emissor(s["emissor"]))
     return r, c, saidas, espelho.valor_por_natureza(regra, entradas), entradas, existentes, (travados, opcionais)
 
@@ -397,7 +405,7 @@ def gerar(conn, usuario: dict, contrato_id: int, numero: int, competencia: str,
     modelos = {k: arquivos.caminho_seguro(m["arquivo"]).read_bytes() for k, m in r["modelos"].items()}
     # so' calculo antes da transacao: preencher os modelos nao toca banco nem disco
     gerados = [(s, espelho_docx.preencher(modelos[s["chave"]], espelho.formatar_controles(
-                   s, numero, competencia, r["regra"].get("texto"), periodo)))
+                   s, _numero_no_orgao(existentes, por_tipo, numero), competencia, r["regra"].get("texto"), periodo)))
                for s in saidas]
     regra_sha = regra0[3] if regra0 else None       # regra que surgiu no meio: a conferencia abaixo recusa
     with db.mutacao(conn):
@@ -706,7 +714,9 @@ def previa_envio(conn, espelho_id: int, remetente: str | None = None) -> dict:
     # o e-mail de login e a conta do Outlook podem ser diferentes; nenhum dos dois vai em copia de si mesmo
     fora = {(remetente or "").lower()} | correio.contas_do_usuario(conn, remetente or "")
     copia = [e for e in g["copia"] if e not in para and e.lower() not in fora]
-    assunto = g["assunto"].format(medicao=rotulo_medicao(d["numero"], d["saidas"]),
+    existentes = _existentes(conn, d["contrato_id"], d["numero"], d["competencia"], _principal({m["tipo"] for m in d["medicoes"]}))
+    no_orgao = _numero_no_orgao(existentes, {m["tipo"] for m in d["medicoes"]}, d["numero"])
+    assunto = g["assunto"].format(medicao=rotulo_medicao(no_orgao, d["saidas"]),
                                   competencia=f"{d['competencia'][5:7]}/{d['competencia'][:4]}",
                                   obra=_obra(c), instrumento=c["numero_instrumento"])
     corpo = g["corpo"].replace("{saudacao}", saudacao())
