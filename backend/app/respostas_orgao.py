@@ -365,7 +365,7 @@ def _conversas_abertas(conn, usuario_id: int | None = None) -> list[dict]:
     tipos = ",".join("?" * len(TIPOS_DA_MEDICAO))
     # #954: o complemento sai na mesma conversa; quem o enviou (outra pessoa) le a conversa pela propria caixa
     return [dict(r) for r in conn.execute(
-        "SELECT envio_id, conversa_id, remetente, medicao_id, m.numero, m.tipo, x.da_analise, x.envio_tipo, x.usuario_id FROM ("
+        "SELECT envio_id, x.conversa_id, x.remetente, v.para, v.copia, v.cco, medicao_id, m.numero, m.tipo, x.da_analise, x.envio_tipo, x.usuario_id FROM ("
         "SELECT e.id AS envio_id, e.conversa_id, e.remetente, pe.medicao_id, e.usuario_id, 1 AS da_analise, "
         "e.tipo AS envio_tipo FROM medicao_planilha_envios pe JOIN envios e ON e.id=pe.envio_id UNION ALL "
         "SELECT e.id, e.conversa_id, e.remetente, ce.medicao_id, e.usuario_id, 1, e.tipo "
@@ -373,7 +373,7 @@ def _conversas_abertas(conn, usuario_id: int | None = None) -> list[dict]:
         "SELECT e.id, e.conversa_id, e.remetente, MIN(em.medicao_id), e.usuario_id, 0, e.tipo FROM envio_medicoes em "
         "JOIN envios e ON e.id=em.envio_id JOIN medicoes mm ON mm.id=em.medicao_id "
         f"WHERE e.tipo IN ({tipos}) AND mm.estado NOT IN ({marcas}) GROUP BY e.id) x "
-        "JOIN medicoes m ON m.id=x.medicao_id "
+        "JOIN medicoes m ON m.id=x.medicao_id JOIN envios v ON v.id=x.envio_id "
         "WHERE (? IS NULL OR x.usuario_id=?) AND x.conversa_id IS NOT NULL AND x.conversa_id<>'' "
         f"AND m.estado NOT IN ({marcas}) ORDER BY x.envio_id",
         (*TIPOS_DA_MEDICAO, *ESTADOS_FECHADOS, usuario_id, usuario_id, *ESTADOS_FECHADOS))]
@@ -540,8 +540,14 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
         recebidas = [m for m in mensagens if m["id"] and m["de"] and m["recebida_em"] and m["de"] not in proprias
                      and m["de"] != (envio["remetente"] or "").lower() and m["de"] not in do_sistema]
         # Na conversa da nota e do espelho, nao (#957, segunda revisao): la' o link seria o do pagamento
-        com_link, link = _link_da_leitura(conn, envio["medicao_id"], [
-            m for m in recebidas if not correio.aviso_automatico(m["de"])]) if envio["da_analise"] else (None, None)
+        # O do orgao ganha do que um colega ou a consorciada cita: o deles pode ser de outra obra, e so' serve a' medicao que
+        # ainda nao tem processo
+        de_gente = [m for m in recebidas if not correio.aviso_automatico(m["de"])] if envio["da_analise"] else []
+        do_orgao = [m for m in de_gente if _do_orgao(m["de"], envio["remetente"], envio["para"], envio["copia"], envio["cco"])]
+        com_link, link = _link_da_leitura(conn, envio["medicao_id"], do_orgao)
+        link_do_orgao = com_link is not None
+        if not link_do_orgao:
+            com_link, link = _link_da_leitura(conn, envio["medicao_id"], de_gente)
         for msg in recebidas:
             de = msg["de"]
             # #996: so' na conversa do espelho e com medicao em que a nota ainda se valida (espelho ou nota emitida)
@@ -608,7 +614,7 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                      p["valor_lido_centavos"], p["motivo"])).lastrowid for p in planilhas]
                 # issue #667: o link e' procurado no corpo INTEIRO (pode vir depois do trecho), que nao e' gravado.
                 # So' a primeira resposta com o processo leva a marca (a que cita o mesmo link depois, nao)
-                if msg["id"] == com_link and (outro := _outro_link(conn, envio["medicao_id"], link)):
+                if msg["id"] == com_link and link_do_orgao and (outro := _outro_link(conn, envio["medicao_id"], link)):
                     auditoria.registrar(conn, usuario["id"], OUTRO_LINK, "medicao", envio["medicao_id"], None,
                                         {"link": link, "codigo": outro, "resposta_id": rid, "recebida_em": msg["recebida_em"]})
                 pid = _protocolo_siga(conn, envio["medicao_id"], link) if msg["id"] == com_link else None

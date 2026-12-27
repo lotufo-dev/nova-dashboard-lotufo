@@ -1117,6 +1117,28 @@ def test_link_corrigido_noutra_leitura_nao_troca_sozinho_e_a_medicao_diz_ate_alg
     assert codigo() == ["QqWwEe5555"] and da_medicao() is None
 
 
+@pytest.mark.parametrize("juntas", [False, True])
+@pytest.mark.parametrize("de", ["colega@lotufo.com", "financeiro@beta.exemplo.com.br"])
+def test_link_citado_por_quem_nao_e_do_orgao_nao_se_oferece_no_lugar(api, tmp_path, com_siga, de, juntas):
+    """O colega, ou a consorciada, cita o processo de outra obra: a medicao nao diz que o orgao mandou outro link, nem o liga
+    no lugar do que o orgao mandou, lidas as duas mensagens juntas ou separadas. O que o orgao corrigir na mesma leitura avisa."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    outro = lambda: next(m for m in cl.get(f"/api/contratos/{cid}/medicoes").json() if m["id"] == mid)["siga_outro_link"]
+    ler = lambda: cl.post("/api/correio/respostas/ler")
+    de_outra, certo = LINK_SIGA.replace("AbCdEf1234", "ZzYyXx9876"), LINK_SIGA.replace("AbCdEf1234", "QqWwEe5555")
+    _resposta_simulada(tmp_path, conversa, texto=f"Acompanhe em {LINK_SIGA}")
+    if not juntas:
+        ler()
+    _resposta_simulada(tmp_path, conversa, nome="002", de=de, recebida_em="2026-11-11T09:00:00Z", texto=f"O da outra obra é {de_outra}")
+    ler()
+    assert _codigos_da_medicao(cl, mid) == ["AbCdEf1234"] and outro() is None
+    _resposta_simulada(tmp_path, conversa, nome="003", recebida_em="2026-11-12T09:00:00Z", texto=f"Desconsiderar, o certo é {certo}")
+    _resposta_simulada(tmp_path, conversa, nome="004", de=de, recebida_em="2026-11-12T10:00:00Z", texto=f"E o de outra: {de_outra.replace('Zz', 'Tt')}")
+    ler()
+    assert _codigos_da_medicao(cl, mid) == ["AbCdEf1234"] and outro()["link"] == certo
+
+
 def test_link_do_siga_corrigido_pelo_orgao_na_mesma_leitura_vale_o_corrigido(api, tmp_path, com_siga):
     """Duas mensagens lidas juntas: vale o link da mais nova que traz um link novo. A que so' cita um link ja' escrito
     antes (a citacao embaixo de "Ciente", ou a resposta da propria empresa) nao o traz de volta."""
