@@ -24,7 +24,7 @@ export default function AncorasDocusign() {
   const [paginas, setPaginas] = useState<PaginaAncora[] | null>(null);
   const [marcar, setMarcar] = useState<Set<number>>(new Set());
   const [desmarcar, setDesmarcar] = useState<Set<number>>(new Set());
-  const leitura = useEnvioDeArquivo({ depois: "Lendo o pacote…" });
+  const leitura = useEnvioDeArquivo({ depois: "Lendo o pacote…" }, false);      // so' le: quem saiu nao tem o que conferir
   const pdf = useBaixar();
   const [chegando, setChegando] = useState(false);     // o PDF ficou pronto no servidor e começou a chegar
   const [recusa, setRecusa] = useState("");            // a de montar e baixar; a de ler fica em `leitura.erro`

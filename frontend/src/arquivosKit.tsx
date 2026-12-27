@@ -292,7 +292,7 @@ function useQuemEscolheu() {
 
 /** O envio de qualquer formulario com arquivo: o andamento, a trava do botao e a recusa com o motivo. O arquivo escolhido
  *  e' da tela e fica como esta' na recusa: so' se limpa quando o envio da' certo. Quem ja' saiu da pagina fica sabendo da
- *  recusa pela mensagem flutuante (sem `avisa`, quem conta e' a fila). */
+ *  recusa pela mensagem flutuante (sem `avisa`, quem conta e' a fila, ou nada se grava). */
 export function useEnvioDeArquivo(frases?: FrasesDoEnvio, avisa = true): EnvioDeArquivo {
   const [estado, setEstado] = useState<EstadoDoEnvio>(SEM_ENVIO);
   const emCurso = useRef(false), daTela = useRef<unknown>(null);          // o envio de quem e' o `estado`
