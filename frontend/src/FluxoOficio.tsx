@@ -272,8 +272,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const anexarPeca = (tipo: string, f: File) => { setTipoDaPeca(tipo); void anexar("anexos", peca, f, "Documento anexado.", { tipo }); };
   const anexarAssinado = (f: File) => void anexar("assinado", assinado, f, "PDF assinado anexado.");
   const montar = () => agir("montar", async () => {
-    await api(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo }) });
-    avisar({ titulo: "Carta montada.", texto: p.numero_oficio ?? undefined });
+    const r = await api<Pleito & { numero_mudou?: boolean }>(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo }) });
+    avisar({ titulo: "Carta montada.", texto: r?.numero_mudou ? `Nº ${r.numero_oficio}, com o ano da data da carta.` : p.numero_oficio ?? undefined });
     aoMudar();
   });
   const atualizarCurva = () => agir("curva", async () => {

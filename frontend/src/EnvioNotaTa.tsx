@@ -655,10 +655,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const montar = () => agir("montar", async () => {
     if (pid === null) return;
     // esta tela nao mostra o texto da carta: o gravado sem o campo do termo da' lugar ao padrao
-    await api(`/api/protocolos/${pid}/montar`, { method: "POST",
+    const r = await api<{ numero_oficio: string; numero_mudou?: boolean }>(`/api/protocolos/${pid}/montar`, { method: "POST",
       body: JSON.stringify({ refazer_texto: true, ...(dataCarta && dataCarta !== hojeLocal() ? { data: dataCarta } : {}) }) });
     setRecusa(null);                             // "Espere a carta nova" nao vale mais
-    mostrar({ titulo: "Carta montada." });
+    mostrar({ titulo: "Carta montada.", texto: r?.numero_mudou ? `Nº ${r.numero_oficio}, com o ano da data da carta.` : undefined });
     await reler();
   });
 

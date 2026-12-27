@@ -220,13 +220,13 @@ def montar(pid: ID, dados: MontarIn, usuario: dict = Depends(exigir("editar_cada
            conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
     try:
-        protocolo.montar(conn, usuario["id"], pid, protocolo.da_tela(dados.corpo), refazer_texto=dados.refazer_texto,
-                         data_carta=dados.data)
+        r = protocolo.montar(conn, usuario["id"], pid, protocolo.da_tela(dados.corpo), refazer_texto=dados.refazer_texto,
+                             data_carta=dados.data)
     except envio_reserva.EnvioEmAndamento as e:     # issue #536
         raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
-    return _detalhe(conn, pid)
+    return {**_detalhe(conn, pid), "numero_mudou": r["numero_mudou"]}
 
 
 @router.get("/api/protocolos/{pid}/pacote")

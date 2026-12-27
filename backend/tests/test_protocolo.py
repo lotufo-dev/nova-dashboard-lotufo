@@ -426,6 +426,31 @@ def test_carta_da_nota_com_o_fiscal_que_o_cadastro_trocou_e_apontada(cenario):
     assert avisos(pid) == []
 
 
+def test_numero_da_carta_da_nota_segue_o_ano_da_data_dela(cenario, monkeypatch):
+    """Em janeiro, a carta do envio de dezembro: o numero digitado sem o ano levava o do ano novo."""
+    c, ids = cenario
+    monkeypatch.setattr(tempo, "hoje_local", lambda: D(2027, 1, 5))
+    outra = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"]], "480/2026")
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "480")
+    assert protocolo.detalhe(c, pid)["numero_oficio"] == "CT-480-LT-2027"
+    corpo = protocolo.corpo_padrao(c, pid) + "\n\nEste ofício é o CT/480/LT/2027."
+    r = protocolo.montar(c, ids["uid"], pid, corpo, data_carta=D(2026, 12, 30))
+    texto = " ".join(_textos(r["arquivo"])[0].split())
+    assert "CT/480/LT/2026" in texto and "30 de dezembro de 2026" in texto and "LT/2027" not in texto
+    assert r["numero_mudou"] and r["nome"].startswith("CT-480-LT-2026")
+    d = protocolo.detalhe(c, pid)
+    assert d["numero_oficio"] == "CT-480-LT-2026"
+    # o numero do ano da carta ja' e' de outro oficio: avisa, antes de assinar
+    (repetido,) = [x["mensagem"] for x in d["pendencias"] if x["codigo"] == "oficio_repetido"]
+    assert repetido.startswith(f"Ofício CT-480-LT-2026 já usado em protocolo {outra} ")
+    # montada de novo com a data de janeiro, volta ao ano dela
+    assert protocolo.montar(c, ids["uid"], pid)["numero_mudou"]
+    assert protocolo.detalhe(c, pid)["numero_oficio"] == "CT-480-LT-2027"
+    # o ano que a pessoa digitou fica
+    assert not protocolo.montar(c, ids["uid"], outra)["numero_mudou"]
+    assert protocolo.detalhe(c, outra)["numero_oficio"] == "CT-480-LT-2026"
+
+
 def test_troca_de_fiscal_depois_do_envio_nao_pede_a_carta_da_nota_de_novo(cenario):
     c, ids = cenario
     pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")

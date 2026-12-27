@@ -4,6 +4,7 @@ Digitado a mao, porque o contador e' da empresa inteira e vive fora do sistema. 
 ("301" -> "CT-301-LT-2026") e AVISA quando o numero ja' foi usado, sem travar. Entidade sem sigla de
 oficio (consorcio com carta propria, como o Integra BRT) numera "CARTA-048-2026".
 """
+import datetime
 import re
 
 from app import nome_obra
@@ -20,6 +21,25 @@ def canonico(digitado: str, sigla: str | None, ano: int) -> str:
         raise ValueError("Informe o número do ofício (ex.: 301)")
     n, a = int(m.group(1)), int(anos[-1]) if anos else ano
     return f"CT-{n:03d}-{sigla}-{a}" if sigla else f"CARTA-{n:03d}-{a}"
+
+
+def digitou_o_ano(digitado: str | None) -> bool:
+    return bool(_ANO.search(str(digitado or "")))
+
+
+def na_data(conn, entidade: str, doc_id: int, canon: str | None, data: datetime.date) -> str | None:
+    """O numero do protocolo ou do pleito com o ano da data da carta, como na carta da medicao. So' troca o ano que a
+    criacao pos sozinha, o do dia dela (`ano_digitado` na auditoria); o que a pessoa digitou fica."""
+    r = conn.execute("SELECT json_extract(depois, '$.ano_digitado') FROM audit_log WHERE entidade=? AND entidade_id=? "
+                     "AND acao=?", (entidade, str(doc_id), f"{entidade}.criar")).fetchone()
+    return re.sub(r"\d{4}$", str(data.year), canon) if canon and r is not None and r[0] == 0 else canon
+
+
+def renumerar(texto: str | None, velho: str | None, novo: str | None) -> str | None:
+    """O texto da carta com o numero novo no lugar do velho, escrito de um jeito ou do outro (CT-404-LT-2026, CT/404/LT/2026)."""
+    if not texto or not velho or not novo or velho == novo:
+        return texto
+    return texto.replace(na_carta(velho), na_carta(novo)).replace(velho, novo)
 
 
 def na_carta(canon: str) -> str:

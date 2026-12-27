@@ -266,7 +266,8 @@ def criar(conn, usuario_id: int, contrato_id: int, tipo: str, numero_oficio: str
                            (contrato_id, tipo, data_base_mes, ciclo, dias, justificativa, canon, usuario_id,
                             reemite_pleito_id if anterior else None, reemissao if anterior else None)).lastrowid
         auditoria.registrar(conn, usuario_id, "pleito.criar", "pleito", pid, None,
-                            {"tipo": tipo, "numero_oficio": canon, "data_base_mes": data_base_mes, "ciclo": ciclo,
+                            {"tipo": tipo, "numero_oficio": canon, "ano_digitado": oficios.digitou_o_ano(numero_oficio),
+                             "data_base_mes": data_base_mes, "ciclo": ciclo,
                              "dias": dias, **({"reemite_pleito_id": anterior["id"], "reemissao": reemissao}
                                               if anterior else {})})
         _trocar_curva_s(conn, usuario_id, tipo, contrato_id, pid)
@@ -727,7 +728,10 @@ def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje
     hoje = hoje or tempo.hoje_local()
     p = _linha(conn, pleito_id)
     _editavel(p)
-    corpo = (corpo or "").strip() or p["corpo_carta"] or corpo_padrao(conn, pleito_id, hoje)
+    # o ano do numero e' o da data da carta, que e' a da montagem: o oficio criado em dezembro e montado em janeiro
+    antigo, numero = p["numero_oficio"], oficios.na_data(conn, "pleito", pleito_id, p["numero_oficio"], hoje)
+    corpo = oficios.renumerar((corpo or "").strip() or p["corpo_carta"] or corpo_padrao(conn, pleito_id, hoje), antigo, numero)
+    p = {**p, "numero_oficio": numero}
     ct = _carta(conn, p, corpo, hoje)
     ct.marca = carta.marca_da_montagem([ct])
     pdf = carta.gerar(ct)           # PDF gerado pelo sistema: um documento so'
@@ -736,12 +740,14 @@ def montar(conn, usuario_id: int, pleito_id: int, corpo: str | None = None, hoje
     with db.mutacao(conn):
         _anexos_mudaveis(conn, pleito_id)
         conn.execute("UPDATE pleitos SET corpo_carta=?, montado_arquivo=?, montado_sha256=?, montado_paginas=?, "
-                     "assinado_arquivo=NULL, assinado_sha256=NULL, conferencia=NULL, situacao='montado' WHERE id=?",
-                     (corpo, rel, sha, n, pleito_id))
+                     "assinado_arquivo=NULL, assinado_sha256=NULL, conferencia=NULL, situacao='montado', numero_oficio=? WHERE id=?",
+                     (corpo, rel, sha, n, numero, pleito_id))
         auditoria.registrar(conn, usuario_id, "pleito.montar", "pleito", pleito_id, None,
-                            {"sha256": sha, "paginas": n, "tamanho": len(pdf)})
+                            {"sha256": sha, "paginas": n, "tamanho": len(pdf),
+                             **({"numero_oficio": numero, "numero_antes": antigo} if antigo != numero else {})})
         _trocar_curva_s(conn, usuario_id, p["tipo"], p["contrato_id"], pleito_id)
-    return {"arquivo": rel, "sha256": sha, "paginas": n, "tamanho": len(pdf), "nome": nome_documento(conn, p)}
+    return {"arquivo": rel, "sha256": sha, "paginas": n, "tamanho": len(pdf), "nome": nome_documento(conn, p),
+            "numero_mudou": antigo != numero}
 
 
 def receber_assinado(conn, usuario_id: int, pleito_id: int, pdf: bytes) -> dict:

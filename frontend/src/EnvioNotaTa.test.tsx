@@ -1460,6 +1460,14 @@ describe("Envio da nota no kit", () => {
     expect(await screen.findByText("Carta montada.")).toBeTruthy();
   });
 
+  it("a carta montada com a data de outro ano diz o nº que passou a ter", async () => {
+    responder(det({ pendencias: [], carta: { oficio: "CT/480/EX/2027", paginas: ["Carta"] } }), caminho =>
+      (caminho === "/api/protocolos/7/montar" ? { numero_oficio: "CT-480-EX-2026", numero_mudou: true } : undefined));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    fireEvent.click(await screen.findByRole("button", { name: "Montar a carta" }));
+    expect(await screen.findByText("Nº CT-480-EX-2026, com o ano da data da carta.")).toBeTruthy();
+  });
+
   it("a carta não se monta no meio da gravação das certidões: sairia com a escolha de antes", async () => {
     const servidor = escolhaNoServidor(["1:federal"], { carta: { oficio: "362/2026", paginas: ["Carta"] } });
     montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });

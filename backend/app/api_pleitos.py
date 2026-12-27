@@ -382,12 +382,12 @@ def montar(pid: ID, dados: MontarIn, usuario: dict = Depends(exigir("editar_cada
            conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
     try:
-        pleitos.montar(conn, usuario["id"], pid, dados.corpo)
+        r = pleitos.montar(conn, usuario["id"], pid, dados.corpo)
     except envio_reserva.EnvioEmAndamento as e:         # e-mail saindo: a carta e' a que vai nele
         raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
-    return _detalhe(conn, pid)
+    return {**_detalhe(conn, pid), "numero_mudou": r["numero_mudou"]}
 
 
 @router.post("/api/pleitos/{pid}/curva-s")
