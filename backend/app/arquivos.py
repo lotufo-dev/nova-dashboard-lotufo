@@ -7,8 +7,10 @@ evidencia do orgao) usar exatamente as mesmas guardas. Uma implementacao: duas d
 primeiro conserto feito so' de um lado.
 """
 import hashlib
+import io
 import os
 import secrets
+import zipfile
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
@@ -118,6 +120,49 @@ def blocos_validados(arquivo: UploadFile, teto_bytes: int = TETO_BYTES, tipo: st
         yield bloco
     if primeiro:          # nenhum bloco: arquivo vazio
         raise HTTPException(415, "Arquivo vazio: envie o arquivo")
+
+
+NAO_ABRE = {"pdf": "o PDF não abre: está incompleto, estragado ou com senha. Baixe ou salve o arquivo de novo, sem senha, "
+                   "e anexe outra vez",
+            "xlsx": "a planilha não abre: está incompleta ou não é um .xlsx. Abra no Excel, salve de novo como .xlsx e anexe "
+                    "outra vez",
+            "zip": "o .zip não abre: está incompleto ou estragado. Baixe ou gere o arquivo de novo e anexe outra vez"}
+
+
+def _abre(dados: bytes, tipo: str) -> bool:
+    """O arquivo abre? Os primeiros bytes nao dizem: o baixado pela metade os tem. So' recusa o que nao abre: o PDF que
+    passa dos tetos da leitura (muitas paginas, muito demorado) abriu, e segue."""
+    if tipo == "pdf":
+        try:
+            return leitura_pdf.paginas_com_limite(dados, pacote=True) > 0
+        except leitura_pdf.LeituraOcupada:
+            raise
+        except leitura_pdf.TextoInadequado:
+            return True
+        except ValueError:
+            return False
+    try:
+        with zipfile.ZipFile(io.BytesIO(dados)) as z:
+            nomes = set(z.namelist())
+    except (zipfile.BadZipFile, ValueError, OSError):
+        return False
+    return tipo == "zip" or "[Content_Types].xml" in nomes and any(n.startswith("xl/") for n in nomes)
+
+
+def anexo_que_abre(arquivo: UploadFile, teto_bytes: int, tipo: str = "pdf") -> tuple[str, bytes]:
+    """(nome, bytes) do anexo que vai ao orgao: as guardas de `blocos_validados` e a abertura de verdade, com o nome do
+    arquivo na recusa. O nome sai sem a pasta e com a extensao do tipo: sem ela, quem recebe nao abre com dois cliques."""
+    nome = (arquivo.filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip() or "anexo"
+    if not nome.lower().endswith(f".{tipo}"):
+        nome += f".{tipo}"
+    nome = nome[-200:]
+    try:
+        dados = b"".join(blocos_validados(arquivo, teto_bytes=teto_bytes, tipo=tipo))
+        if not _abre(dados, tipo):
+            raise HTTPException(415, NAO_ABRE[tipo])
+    except HTTPException as e:
+        raise HTTPException(e.status_code, f"{arquivo.filename or nome}: {e.detail}") from e
+    return nome, dados
 
 
 def sha_do_arquivo(caminho: Path) -> str:

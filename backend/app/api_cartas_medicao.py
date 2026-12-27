@@ -190,7 +190,7 @@ def arquivo_validado(tipo: str, arquivo: UploadFile) -> tuple[str, bytes]:
         raise HTTPException(422, "Arquivo desconhecido: use o PDF da planilha, a planilha de reajuste ou o PDF dela")
     nome = (arquivo.filename or cartas_medicao.ARQUIVOS[tipo][0])[-200:]
     if cartas_medicao.ARQUIVOS[tipo][1] == "xlsx":
-        return nome, b"".join(arquivos.blocos_validados(arquivo, teto_bytes=TETO_PLANILHA_XLSX, tipo="xlsx"))
+        return arquivos.anexo_que_abre(arquivo, TETO_PLANILHA_XLSX, "xlsx")
     pdf = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE))
     arquivos.conferir_bytes_parseaveis(pdf, pacote=True)
     return nome, pdf

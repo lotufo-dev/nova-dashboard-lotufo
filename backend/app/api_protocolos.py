@@ -129,13 +129,9 @@ def detalhe(pid: ID, _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sql
 def peca(pid: ID, tipo: TipoPeca = Form(...), arquivo: UploadFile = File(...),
          usuario: dict = Depends(exigir("editar_cadastros")), conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
-    nome = (arquivo.filename or "peca")[-200:]
-    if nome.lower().endswith(".xlsx"):
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=TETO_PLANILHA, tipo="xlsx")), "xlsx"
-    elif nome.lower().endswith(".zip"):     # so' documento complementar (protocolo.adicionar_peca confere)
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE, tipo="zip")), "zip"
-    else:
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE)), "pdf"
+    # o .zip e' so' documento complementar (protocolo.adicionar_peca confere)
+    ext = next((x for x in ("xlsx", "zip") if (arquivo.filename or "").lower().endswith(f".{x}")), "pdf")
+    nome, dados = arquivos.anexo_que_abre(arquivo, TETO_PLANILHA if ext == "xlsx" else pdfs.TETO_BYTES_PACOTE, ext)
     try:
         protocolo.adicionar_peca(conn, usuario["id"], pid, tipo, nome, dados, ext)
     except envio_reserva.EnvioEmAndamento as e:     # issue #536: a tela oferece "Liberar envio" pelo `codigo`
