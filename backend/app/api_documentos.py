@@ -8,6 +8,7 @@ PDF, ADR 0002), grava com `leitura='manual'` e a auditoria guarda o lido e o cor
 pasta de dados.
 """
 import datetime
+import hashlib
 import sqlite3
 import urllib.parse
 from typing import Literal
@@ -58,10 +59,13 @@ def ler(arquivo: UploadFile = File(...), usuario: dict = Depends(exigir("editar_
     """PDF -> leitura para a pessoa conferir. NAO grava nada. PDF sem texto passa pelo OCR local."""
     pdf = b"".join(arquivos.blocos_validados(arquivo))
     texto, ocr = documentos.texto_para_leitura(pdf, _texto(pdf))
+    salvo = {"salvo_como": x} if (x := documentos.salvo_como(conn, hashlib.sha256(pdf).hexdigest())) else {}
     try:
-        return {"ok": True, "leitura": {**documentos.ler(conn, texto), "ocr": ocr}}
+        dados = documentos.ler(conn, texto)
+        outras = {"outras": x} if (x := leitura_certidao.outras_no_texto(texto, dados["tipo"])) else {}
+        return {"ok": True, "leitura": {**dados, "ocr": ocr, **outras}, **salvo}
     except leitura_certidao.Recusa as e:
-        return {"ok": False, "motivo": e.motivo, "mensagem": str(e),
+        return {"ok": False, **salvo, "motivo": e.motivo, "mensagem": str(e),
                 "digitavel": e.motivo in leitura_certidao.DIGITAVEIS, **({"lidos": e.lidos} if e.lidos else {})}
 
 

@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { ApiErro, apiForm, mensagemDeErro } from "./api";
 import {
-  cnpjBR, NATUREZA, ROTULO_TIPO, TIPOS, type Lida, type LidaRegularidade, type LidosCertidao, type LidosRegularidade, type RespostaLer,
+  cnpjBR, NATUREZA, ROTULO_TIPO, TIPOS, type Lida, type LidaRegularidade, type LidosCertidao, type LidosRegularidade, type RespostaLer, type SalvoComo,
 } from "./documentosDados";
 import { Girador, IconeKit } from "./iconesKit";
 import { type EmpresaDoc } from "./documentosTela";
@@ -59,6 +59,7 @@ type Ficha = {
   respostas?: Resposta[];
   /** As empresas que a folha cita: a escolha da empresa fica entre elas. */
   candidatas?: number[];
+  salvoComo?: SalvoComo;
   /** Estava por salvar quando a janela fechou: se terminar recusada, a pessoa ainda nao viu o motivo (`naoVista`). */
   ficou?: boolean;
 };
@@ -248,7 +249,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
         falar(`${f.arquivo.name}: Confira.`);
       } else if (r.ok) {
         const l = r.leitura as Lida;
-        atualizar(f.id, { estado: "confira", leitura: l, aviso: avisoDaLeitura(f, l.entidade_id, l.entidade) });
+        atualizar(f.id, { estado: "confira", leitura: l, salvoComo: r.salvo_como, aviso: avisoDaLeitura(f, l.entidade_id, l.entidade) });
         falar(`${f.arquivo.name}: Confira.`);
       } else if (r.digitavel) {
         const { tipo, empresa } = f.pedido;
@@ -264,7 +265,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
         const campos: Campos = folha ? { ...base, documento: "regularidade", competencia: folha.competencia ?? base.competencia }
           : cert ? { ...base, entidade_id: String(cert.entidade_id), documento: cert.tipo, emissao: cert.emissao, validade: cert.validade, natureza: cert.natureza }
           : base;
-        atualizar(f.id, { estado: "digite", campos, motivo: r.mensagem, codigo: r.motivo, deLidos: !!lidos && !folha, candidatas });
+        atualizar(f.id, { estado: "digite", campos, motivo: r.mensagem, codigo: r.motivo, deLidos: !!lidos && !folha, candidatas, salvoComo: r.salvo_como });
         falar(`${f.arquivo.name}: Digite os dados.`);
       } else {
         atualizar(f.id, { estado: "recusado", motivo: r.mensagem, rede: false });
@@ -466,12 +467,20 @@ const JanelaAnexo = forwardRef<AnexarRef, {
         </button>
       )}
       {f.estado === "jacad" && botoesResposta(f, f.mensagem)}
+      {f.estado === "digite" && botoesResposta(f, saiComACorrecao(f) ?? undefined)}
       {f.lido && f.estado === "digite" && (
         <button type="button" className="k-botao k-botao--texto k-botao--pequeno" onClick={() => desfazerCorrecao(f)}>Desfazer correção</button>
       )}
       <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => descartar(f)}>Descartar</button>
     </div>
   );
+
+  /** Antes de salvar a correcao: a certidao que este PDF ja' guarda e que vai sair (a mesma conta de `documentos.conferir_repetida`). */
+  function saiComACorrecao(f: Ficha): string | null {
+    const c = f.campos, salvo = f.salvoComo ?? [];
+    if (!c || !(f.lido || f.deLidos) || !salvo.length || salvo.some(x => String(x.entidade_id) === c.entidade_id && x.tipo === c.documento)) return null;
+    return `Este PDF já está salvo como ${salvo.map(x => x.nome).join(" e ")}, que deixa de valer ao salvar. Se ele traz as duas certidões, use Salvar nas duas.`;
+  }
 
   const erroDaFicha = (f: Ficha) => f.erro && (
     <div className="k-campo" data-estado="erro">
@@ -509,6 +518,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
         <>
           {l.ocr && avisoAlerta(<><Selo tom="neutro" pequeno className="anexo-selo-antes">lido por OCR</Selo>{" "}O PDF não tinha texto: confira empresa e datas com o PDF.</>)}
           {f.aviso && avisoAlerta(`${f.aviso} É possível salvar o que foi lido.`)}
+          {l.outras?.length ? avisoAlerta(`Este PDF traz também a certidão ${l.outras.join(" e a ")}. Confira se as datas são desta. Para registrar a outra, anexe um PDF só com ela.`) : null}
           <dl className="k-pares k-pares--2 anexo-pares">
             <div className="k-pares__par"><dt className="k-pares__rotulo">Empresa</dt>
               <dd className="k-pares__valor">{l.entidade}{cnpj && <> <span className="k-texto-fraco k-num anexo-sem-quebra">{cnpjBR(cnpj)}</span></>}</dd></div>
@@ -528,6 +538,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
     if (f.estado === "digite" && f.campos) {
       const c = f.campos;
       const ehReg = c.documento === "regularidade";
+      const sai = saiComACorrecao(f);
       // o tipo de uma certidao lida do texto do PDF nao muda na correcao: o servidor confere o tipo com o texto
       const tipoTravado = !!f.lido?.leitura && !f.lido.leitura.ocr;
       // "Regularidade mensal" so' quando a leitura disse folha do DP ou o PDF nao tem texto (o servidor recusa certidao como folha)
@@ -573,6 +584,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
               </>
             )}
           </div>
+          {sai && avisoAlerta(sai)}
           {erroDaFicha(f)}
           {botoesFicha(f)}
         </>

@@ -639,6 +639,18 @@ def test_mesmo_pdf_salvo_em_outra_empresa_avisa_e_corrigir_tira_de_la(client_adm
     assert _estados_e_revogadas(r.json()["id"])[1]["recusa"] == "sem-texto"
 
 
+def test_pdf_com_duas_certidoes_a_leitura_diz_o_que_ele_ja_guarda_e_corrigir_pode_manter_as_duas(client_admin, monkeypatch):
+    _texto(monkeypatch, "")
+    ler = lambda: client_admin.post("/api/documentos/anexar/ler", files=_arq()).json()          # noqa: E731
+    assert "salvo_como" not in ler()
+    assert _manual(client_admin, "2026-09-01", "2026-10-01", tipo="fgts").status_code == 201
+    salvo, = ler()["salvo_como"]
+    assert (salvo["entidade_id"], salvo["tipo"]) == (1, "fgts") and "FGTS" in salvo["nome"]
+    r = _manual(client_admin, "2026-09-01", "2026-12-01", tipo="federal", corrigido="1", nas_duas="1")
+    assert r.status_code == 201, r.text
+    assert len(_vigentes()) == 2 and [x["tipo"] for x in ler()["salvo_como"]] == ["fgts", "federal"]
+
+
 def test_mesmo_pdf_salvo_em_outro_tipo_avisa_e_salvar_nas_duas_guarda_as_duas(client_admin, monkeypatch):
     _texto(monkeypatch, "")
     assert _manual(client_admin, "2026-09-01", "2026-10-01").status_code == 201

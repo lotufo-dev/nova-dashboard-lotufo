@@ -400,6 +400,24 @@ it("falha de rede na leitura: Recusado com Tentar novamente, que lê de novo; o 
   expect(within(janela()).queryByRole("article", { name: "planilha.xlsx" })).toBeNull();
 });
 
+it("PDF que já guarda outra certidão: Corrigir diz qual sai ao salvar, e Salvar nas duas a mantém", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: true, leitura: { ...LIDA, ocr: true, outras: ["federal"] }, salvo_como: [{ entidade_id: 1, tipo: "trabalhista", nome: "Alfa (trabalhista)" }] })
+    .mockResolvedValueOnce({ id: 9, leitura: "manual", entidade_id: 1, entidade: "Construtora Alfa Ltda", tipo: "federal", validade: "2027-06-08", documento: "certidao" });
+  render(<Teste />);
+  anexar(pdf("duas.pdf"));
+  const c = await within(janela()).findByRole("article", { name: "duas.pdf" });
+  expect(await within(c).findByText(/Este PDF traz também a certidão federal\./)).toBeTruthy();
+  fireEvent.click(within(c).getByRole("button", { name: /^Corrigir os dados/ }));
+  const AVISO = /Este PDF já está salvo como Alfa \(trabalhista\), que deixa de valer ao salvar/;
+  expect(within(c).queryByText(AVISO)).toBeNull();            // corrigir a mesma certidao so' troca ela por ela
+  fireEvent.change(within(c).getByLabelText("Documento"), { target: { value: "federal" } });
+  expect(within(c).getByText(AVISO)).toBeTruthy();
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar nas duas" }));
+  await within(c).findByText(/^Salva: Construtora Alfa Ltda/);
+  expect([ultimoEnvio()[1].get("corrigido"), ultimoEnvio()[1].get("nas_duas"), ultimoEnvio()[1].get("tipo")]).toEqual(["1", "1", "federal"]);
+});
+
 it("recusa do servidor (positiva) não tem Tentar novamente", async () => {
   vi.mocked(apiForm).mockResolvedValueOnce({ ok: false, motivo: "positiva", digitavel: false, mensagem: "Certidão positiva não serve para protocolo." });
   render(<Teste />);
