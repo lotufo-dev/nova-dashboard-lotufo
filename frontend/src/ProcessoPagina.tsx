@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiErro, LIMITE_SIGA, mensagemDeErro } from "./api";
+import { copiarTexto } from "./documentosDados";
 import { ROTULO_DA_ACAO, type Acao } from "./filaMedicoes";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
@@ -88,12 +89,12 @@ function CaminhoDaPagina({ ir }: { ir: Ir }) {
 }
 
 function Cabeca({ ir, titulo, numero }: { ir: Ir; titulo: string; numero?: string | null }) {
-  const [copiado, setCopiado] = useState(false);
+  const [copia, setCopia] = useState<"feita" | "falhou" | null>(null);
   useEffect(() => {
-    if (!copiado) return;
-    const t = window.setTimeout(() => setCopiado(false), 1500);
+    if (!copia) return;
+    const t = window.setTimeout(() => setCopia(null), copia === "feita" ? 1500 : 6000);
     return () => window.clearTimeout(t);
-  }, [copiado]);
+  }, [copia]);
   const mostraNumero = numero && !titulo.includes(numero);
   return (
     <div className="k-cabeca-pagina">
@@ -101,12 +102,12 @@ function Cabeca({ ir, titulo, numero }: { ir: Ir; titulo: string; numero?: strin
       <div className="k-cabeca-pagina__linha"><div className="k-cabeca-pagina__textos">
         <h1 className="k-titulo-pagina">{titulo}{mostraNumero && <>
           {" "}<span className="k-cabeca-pagina__complemento">· nº {numero}</span>
-          <span className="k-dica k-dica--baixo processo-copiar" data-estado={copiado ? "aberto" : undefined}>
+          <span className="k-dica k-dica--baixo processo-copiar" data-estado={copia ? "aberto" : undefined}>
             <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-dica__gatilho" aria-label={`Copiar o nº ${numero}`}
-              onClick={() => { void navigator.clipboard?.writeText(numero).catch(() => {}); setCopiado(true); }}>
+              onClick={() => { void copiarTexto(numero).then(ok => setCopia(ok ? "feita" : "falhou")); }}>
               <IconeKit nome="copiar" className="k-icone--16" />
             </button>
-            {copiado && <span className="k-dica__texto" role="status">Copiado</span>}
+            {copia && <span className="k-dica__texto" role="status">{copia === "feita" ? "Copiado" : "Não foi possível copiar: selecione o número"}</span>}
           </span>
         </>}</h1>
       </div></div>

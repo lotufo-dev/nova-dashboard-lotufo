@@ -88,8 +88,17 @@ describe("ProcessoPagina: cabeçalho e faixa", () => {
     await mostrar(detalhe(processo()));
     const h1 = screen.getByRole("heading", { level: 1 });
     expect(h1.textContent).toBe("Obra Beta · 2ª Medição · nº SINFRA-PRO-2026/00002");
-    fireEvent.click(within(h1).getByRole("button", { name: "Copiar o nº SINFRA-PRO-2026/00002" }));
-    expect(within(h1).getByRole("status").textContent).toBe("Copiado");
+    // sem `navigator.clipboard` (o sistema aberto por http), a copia vai pelo caminho antigo; o jsdom nao tem nenhum dos dois
+    const copiar = () => fireEvent.click(within(h1).getByRole("button", { name: "Copiar o nº SINFRA-PRO-2026/00002" }));
+    copiar();
+    expect((await within(h1).findByRole("status")).textContent).toBe("Não foi possível copiar: selecione o número");
+    let copiado = "";
+    document.execCommand = () => { copiado = document.querySelector("textarea")!.value; return true; };
+    try {
+      copiar();
+      await waitFor(() => expect(within(h1).getByRole("status").textContent).toBe("Copiado"));
+      expect(copiado).toBe("SINFRA-PRO-2026/00002");
+    } finally { delete (document as { execCommand?: unknown }).execCommand; }
     const caminho = screen.getByRole("navigation", { name: "Caminho" });
     expect(within(caminho).getByRole("link", { name: "SIGA" }).getAttribute("href")).toBe("/siga?categoria=medicoes");
     expect(within(caminho).getByRole("tooltip").textContent).toBe("Volta à lista com Medições · todos os contratantes · todas as obras");
