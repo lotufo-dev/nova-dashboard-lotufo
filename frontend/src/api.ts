@@ -19,6 +19,8 @@ export class ApiErro extends Error {
 }
 
 export const SEM_CONEXAO = "Sem conexão com o servidor.";
+/** O arquivo salvo por cima (ou apagado) depois de escolhido: o navegador se recusa a manda'-lo, e o mesmo `File` nunca mais da' certo. */
+export const ARQUIVO_MUDOU = "O arquivo mudou no computador depois de escolhido. Escolha-o de novo.";
 /** O pedido saiu e a resposta nao chegou (a rede caiu, o servidor reiniciou): nao se sabe se o servidor fez, e a tela nao diz
  *  que ele nao fez. */
 export const semResposta = (e: unknown): boolean => e instanceof ApiErro && e.status === 0;
@@ -148,10 +150,17 @@ async function pedir(caminho: string, init: RequestInit, limite?: LimiteDoPedido
     return { r: await contarPedido(fetch(caminho, corte ? { ...init, signal: corte.signal } : init)), geracao: minha };
   } catch {
     if (esgotou && limite) throw new ApiErro(0, limite.mensagem, { codigo: TEMPO_ESGOTADO });
-    throw new ApiErro(0, SEM_CONEXAO);
+    throw await porqueNaoFoi(init.body);
   } finally {
     clearTimeout(relogio);
   }
+}
+
+/** O pedido que nao saiu: a rede, ou um arquivo dele que o navegador nao le' mais. */
+async function porqueNaoFoi(corpo: unknown): Promise<Error> {
+  const arquivos = corpo instanceof FormData ? [...corpo.values()].filter(v => v instanceof File) : [];
+  const mudou = await Promise.all(arquivos.map(f => f.slice(0, 1).arrayBuffer().then(() => false, e => e instanceof DOMException)));
+  return mudou.includes(true) ? new RecusaDaTela(ARQUIVO_MUDOU) : new ApiErro(0, SEM_CONEXAO);
 }
 
 /** O `ApiErro` de uma resposta recusada. O 401 de sessao avisa a janela "Sessao expirada" e leva a frase geral; o 403 de
@@ -256,7 +265,7 @@ function pedirComProgresso(caminho: string, dados: FormData, headers: Record<str
       const corpo = x.status === 204 || x.status === 304 ? null : x.responseText;
       resolver({ r: new Response(corpo, { status: x.status, headers: h }), geracao: minha });
     };
-    x.onerror = () => rejeitar(new ApiErro(0, SEM_CONEXAO));
+    x.onerror = () => void porqueNaoFoi(dados).then(rejeitar);
     x.onabort = () => rejeitar(new ApiErro(0, SEM_CONEXAO));
     x.send(dados);
   }));
@@ -329,7 +338,7 @@ async function salvarResposta(caminho: string, metodo: string, resposta: Respost
   return nome;
 }
 
-/** A recusa que a propria tela da', antes de qualquer pedido (o arquivo de tipo errado): a frase ja' vem pronta para a
+/** A recusa que a propria tela da', antes de qualquer pedido (o arquivo de tipo errado, ou que mudou no disco): a frase ja' vem pronta para a
  *  pessoa e `mensagemDeErro` a mostra como esta'. */
 export class RecusaDaTela extends Error {}
 

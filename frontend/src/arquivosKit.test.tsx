@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiErro, baixarArquivoJson } from "./api";
+import { ApiErro, ARQUIVO_MUDOU, baixarArquivoJson } from "./api";
 import {
   AnexarNaHora, Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, FilaDoEnvio, MS_A_VISTA, MS_ATE_MOSTRAR, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM,
   SEM_RESPOSTA_DO_ENVIO, SEM_RESPOSTA_DO_REGISTRO, textoDoProgresso, useBaixar, useEnvioDeArquivo, useFilaDeEnvio,
@@ -394,6 +394,8 @@ class Subida {
   async cai() { await act(async () => { this.onerror!(); }); }
 }
 const pdf = (nome: string) => new File(["%PDF"], nome, { type: "application/pdf" });
+/** O arquivo que mudou no disco depois de escolhido: o navegador nao o le' mais, e o pedido com ele cai sem sair do computador. */
+const salvoPorCima = (nome: string) => Object.assign(pdf(nome), { slice: () => ({ arrayBuffer: async () => { throw new DOMException("could not be read", "NotReadableError"); } }) });
 
 describe("enviar arquivo", () => {
   beforeEach(() => { Subida.todas = []; vi.stubGlobal("XMLHttpRequest", Subida); });
@@ -786,6 +788,19 @@ describe("enviar arquivo", () => {
     expect(screen.getByTestId("anexados").textContent).toBe("");
   });
 
+  it("o arquivo salvo por cima depois de escolhido: a ficha pede para escolher de novo, e não culpa a conexão nem repete o que não tem como dar certo", async () => {
+    render(<Tela><Anexos /></Tela>);
+    fireEvent.change(screen.getByLabelText("Anexar"), { target: { files: [salvoPorCima("assinado.pdf")] } });
+    await Subida.todas[0].cai();
+    await passar(0);
+    expect(ficha()!.textContent).toBe(`assinado.pdf${ARQUIVO_MUDOU}`);
+    expect(screen.queryByRole("button", { name: "Tentar novamente" })).toBeNull();
+    await passar(60_000);
+    expect(Subida.todas).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Desistir de assinado.pdf" }));
+    expect(ficha()).toBeNull();
+  });
+
   it("as frases: as do kit, e as da tela que diz o que o servidor faz", () => {
     const parte = { enviados: 0.4 * MB, total: MB }, tudo = { enviados: MB, total: MB };
     expect([null, parte, tudo].map(p => textoDoProgresso(p))).toEqual(["Enviando…", "Enviando… 40%", "Conferindo…"]);
@@ -874,6 +889,20 @@ describe("useFilaDeEnvio e FilaDoEnvio: vários arquivos, um atrás do outro", (
     await Subida.todas[2].responde(200, {});
     expect(fins()[1]).toEqual({ entraram: ["c.pdf"], restam: 1 });
     expect(andando()).toBe("parada");
+  });
+
+  it("o arquivo salvo por cima e escolhido de novo toma o lugar da ficha recusada", async () => {
+    render(<Tela><Documentos /></Tela>);
+    fireEvent.change(screen.getByLabelText("Documentos"), { target: { files: [salvoPorCima("a.pdf"), pdf("b.pdf")] } });
+    await Subida.todas[0].cai();
+    await passar(0);
+    await Subida.todas[1].responde(200, {});
+    expect(fichas()).toEqual([`a.pdf${ARQUIVO_MUDOU}`]);
+    soltar("a.pdf");
+    await Subida.todas[2].responde(200, {});
+    await passar(MS_A_VISTA);
+    expect(fichas()).toEqual([]);
+    expect(fins().at(-1)).toEqual({ entraram: ["a.pdf"], restam: 0 });
   });
 
   const mensagens = () => [...document.querySelectorAll(".k-toast")].map(m => [".k-toast__titulo", ".k-toast__texto"].map(c => m.querySelector(c)?.textContent));

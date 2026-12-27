@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type AnchorHTMLAttributes, type CSSProperties, type ReactNode } from "react";
-import { ApiErro, apiForm, baixarArquivo, comPontoFinal, mensagemDeErro, semResposta, type ProgressoAoBaixar, type ProgressoDoEnvio } from "./api";
+import { ApiErro, apiForm, ARQUIVO_MUDOU, baixarArquivo, comPontoFinal, mensagemDeErro, semResposta, type ProgressoAoBaixar, type ProgressoDoEnvio } from "./api";
 import { fmtTamanho } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
 import { useAvisarQuemSaiu, useMensagem, useRetirarMensagem, type Mensagem } from "./mensagemFlutuante";
@@ -376,7 +376,7 @@ export function AnexarNaHora({ envio, rotulo, aoEscolher, aceitar = "application
 }
 
 /** A ficha do arquivo que sobe assim que se escolhe: o nome, "Enviando… 40%" com a barra e "Conferindo…"; na recusa, o motivo,
- *  "Tentar novamente" com o mesmo arquivo e o X que desiste dele, e o foco volta a quem o escolheu. Fica sempre montada: sem
+ *  "Tentar novamente" com o mesmo arquivo (menos o que mudou no disco: so' escolhendo de novo) e o X que desiste dele, e o foco volta a quem o escolheu. Fica sempre montada: sem
  *  envio, nao desenha nada. `calada`: ao lado do `AnexarNaHora`, que ja' fala ao leitor de tela. */
 export function FichaDoEnvio({ envio, aoTentar, calada }: { envio: EnvioDeArquivo; aoTentar: (arquivo: File) => void; calada?: boolean }) {
   const { aVista, erro, esquecer, voltarOFoco, arquivos: [recusado] } = envio;
@@ -401,7 +401,7 @@ export function FichaDoEnvio({ envio, aoTentar, calada }: { envio: EnvioDeArquiv
             <span className="k-anexo-arquivo__detalhe">{erro}</span>
           </span>
           <span className="k-anexo-arquivo__acoes">
-            <button type="button" className="k-link" onClick={() => { voltarOFoco(); aoTentar(recusado); }}>Tentar novamente</button>
+            {erro !== ARQUIVO_MUDOU && <button type="button" className="k-link" onClick={() => { voltarOFoco(); aoTentar(recusado); }}>Tentar novamente</button>}
             <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={`Desistir de ${recusado.name}`}
               onClick={() => { voltarOFoco(); esquecer(); }}>
               <IconeKit nome="x" />
@@ -505,7 +505,9 @@ export function useFilaDeEnvio<D = undefined>(o: {
     envio, itens, andando, voltarOFoco,
     juntar(arquivos, dados) {
       lembrar();
-      guardar([...lista.current.filter(x => !arquivos.includes(x.arquivo)), ...arquivos.map(arquivo => ({ arquivo, dados }))]);
+      // o que mudou no disco e foi escolhido de novo e' outro `File`, com o mesmo nome
+      const deNovo = (x: NaFila<D>) => arquivos.some(f => f === x.arquivo || (x.motivo === ARQUIVO_MUDOU && f.name === x.arquivo.name));
+      guardar([...lista.current.filter(x => !deNovo(x)), ...arquivos.map(arquivo => ({ arquivo, dados }))]);
       if (!subindo.current) void subir();
     },
     desistir(arquivo) {
