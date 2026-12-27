@@ -72,6 +72,18 @@ describe("Notas: a tabela das notas esperadas", () => {
     expect(within(rmLinha).getByText("confirmada").className).toContain("k-selo--bom");
   });
 
+  it.each([true, false])("a nota que a impressão mostra cancelada não diz “confere”, e a que a substitui ainda falta: %s", async (falta) => {
+    const aoContar = vi.fn();
+    api.mockResolvedValueOnce(comNota({ cancelada: true, falta_a_nova: falta }));
+    montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar feito aoMudar={() => {}} aoContar={aoContar} />);
+    const linha = within(await screen.findByRole("table")).getAllByRole("row")[1];
+    expect(texto(within(linha).getAllByRole("cell")[2])).toBe(falta ? "canceladafalta a nova" : "cancelada");
+    expect(within(linha).getByText("cancelada").className).toContain("k-selo--ruim");
+    await waitFor(() => expect(aoContar).toHaveBeenLastCalledWith({ feitas: falta ? 0 : 1, total: 1 }));
+    // no passo já feito, a área de soltar volta para a nova
+    expect(document.querySelector(".k-soltar") !== null).toBe(falta);
+  });
+
   it("a nota digitada (sem leitura) diz “digitada”; só no RM e divergente do RM têm selo próprio", async () => {
     api.mockResolvedValueOnce({ ...comNota({ leitura: null, confirmacao: "so_rm" }) });
     montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);

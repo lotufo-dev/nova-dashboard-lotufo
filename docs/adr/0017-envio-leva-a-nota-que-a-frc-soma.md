@@ -66,7 +66,7 @@ tinha as de antes.
   obra própria ou de consórcio, mesmo que a impressão tenha caído em outra medição (aí, com o mesmo valor: cada
   prefeitura numera as suas, e o número volta noutra nota): a nota da consorciada não está no RM, e a impressão é a
   única fonte. Na obra própria ela segue ligada até o RM registrar o cancelamento, e o envio diz
-  que falta a nova. Só a do portal
+  que falta a nova. O passo Notas diz o mesmo: ela não se valida nem fecha o passo, e a vez é do faturamento. Só a do portal
   nacional diz a situação. Nas outras, a via que chega depois da FRC não derruba a assinada (é a mesma nota). Se a nota que vai
   chegou em mais de uma via, antes ou depois da FRC, a confirmação do envio pede para conferir se ela não foi cancelada;
   gerar a FRC de novo, ou com o número da assinada, não tira o aviso.

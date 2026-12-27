@@ -47,7 +47,10 @@ def listar(medicao_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
     atuais = notas.conferencias_atuais(conn, medicao_id)
     da_resposta = {r[0] for r in conn.execute(
         "SELECT nota_id FROM medicao_resposta_notas WHERE medicao_id=? AND nota_id IS NOT NULL", (medicao_id,))}
-    lista = [{**n, "conferencia": atuais.get(n["nota_id"], n["conferencia"]), "pela_resposta": n["nota_id"] in da_resposta}
+    # a que a impressao mostra cancelada segue na lista ate' o RM: a tela diz que ela nao conta e se a nova ja' chegou
+    canceladas = {n["id"]: n["falta_a_nova"] for n in notas.canceladas_ligadas(conn, medicao_id)}
+    lista = [{**n, "conferencia": atuais.get(n["nota_id"], n["conferencia"]), "pela_resposta": n["nota_id"] in da_resposta,
+              "cancelada": n["nota_id"] in canceladas, "falta_a_nova": canceladas.get(n["nota_id"], False)}
              for n in sincronizacao_rm.notas_da_medicao(conn, medicao_id)]
     de_outra = notas.documentos_de_outra_empresa(conn, medicao_id)
     return {"esperadas": notas.esperadas(conn, medicao_id),

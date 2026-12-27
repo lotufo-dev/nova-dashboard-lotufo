@@ -868,8 +868,9 @@ def fechar_se_completa(conn, usuario_id, medicao_id: int) -> bool:
     if m is None or m["estado"] not in medicoes.ESTADOS_ESPELHO or faltam(conn, medicao_id) > 0:
         return False
     # issue #996: a nota que chegou pela resposta do faturamento, ou cuja conferencia passa do arredondamento, espera o
-    # "Validar" do passo Notas: o passo nao fecha sozinho (quem fecha e' `validar`)
-    if a_validar(conn, medicao_id):
+    # "Validar" do passo Notas: o passo nao fecha sozinho (quem fecha e' `validar`). A que a impressao mostra cancelada segue
+    # ligada ate' o RM, mas nao vai ao orgao: falta a nova
+    if a_validar(conn, medicao_id) or canceladas_sem_a_nova(conn, medicao_id):
         return False
     # gate Sol, PR #555: com saida da Lotufo no espelho, a data e' a maior emissao das notas que a atendem (fatura do
     # consorcio ou nota extra, emitidas depois, nao mudam o marco); sem espelho, ou espelho sem saida da Lotufo (a nota
@@ -938,8 +939,8 @@ def conferencias_atuais(conn, medicao_id: int) -> dict[int, list[dict]]:
 def a_validar(conn, medicao_id: int) -> list[dict]:
     """As notas da medicao que esperam o "Validar": a que chegou pela resposta do faturamento (qualquer grupo) e a
     anexada a' mao nos grupos 2 e 3, ainda nao validadas; e a validada que caiu no grupo 3 depois (espelho novo), que
-    trava de novo. A nota so' do RM nao espera (fecha como antes). Fora de `ESTADOS_DA_NOTA` (a medicao ja' saiu),
-    nada espera."""
+    trava de novo. A nota so' do RM nao espera (fecha como antes), nem a que a impressao mostra cancelada enquanto a nova
+    nao chega: quem a emite e' o faturamento. Fora de `ESTADOS_DA_NOTA` (a medicao ja' saiu), nada espera."""
     m = conn.execute("SELECT estado FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
     if m is None or m["estado"] not in ESTADOS_DA_NOTA:
         return []
@@ -960,6 +961,9 @@ def a_validar(conn, medicao_id: int) -> list[dict]:
                     "valor_centavos": n["valor_pdf_centavos"] if n["valor_pdf_centavos"] is not None
                     else n["valor_centavos"], "grupo": g, "pela_resposta": n["id"] in da_resposta,
                     "digitada": n["leitura"] == "manual", "diferencas": difs})
+    if out:         # so' aqui: a procura da cancelada le os PDFs de todas as medicoes, e a lista de envios pergunta por cada uma
+        esperam_a_nova = {n["id"] for n in canceladas_sem_a_nova(conn, medicao_id)}
+        out = [x for x in out if x["nota_id"] not in esperam_a_nova]
     return out
 
 
@@ -976,6 +980,10 @@ def a_validar_desde(conn) -> dict[int, str]:
             "JOIN medicoes m ON m.id=a.medicao_id WHERE m.estado IN ('espelho_enviado','nota_emitida') "
             "AND a.desfeita_em IS NULL AND n.documento_id IS NOT NULL").fetchall():
         esperam = a_validar(conn, mid)
+        if esperam:     # a cancelada pela impressao, com a nova ja' aqui, so' trava ate' o RM: quem traz a vez de volta e' a nova
+            canceladas = {n["id"] for n in canceladas_ligadas(conn, mid)}
+            seguem = [x for x in esperam if x["nota_id"] not in canceladas]
+            esperam = seguem if seguem or estado == "espelho_enviado" else esperam      # na nota emitida ela segura o envio
         # `no_correio`: a hora em que a nota da resposta chegou ao Outlook; o sistema a le (`criado_em`) minutos depois
         chegadas = [conn.execute(
             "SELECT d.criado_em, COALESCE((SELECT datetime(r.recebida_em) FROM medicao_resposta_notas rn "

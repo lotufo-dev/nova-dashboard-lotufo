@@ -448,7 +448,8 @@ faturamento, a medição volta ao faturamento, contando do novo envio, até cheg
 validar (valor, tomador ou município), a mensagem que quem enviou o espelho manda pelo Outlook, na conversa dele, depois
 de a nota chegar, também a devolve ao faturamento, contando do último espelho enviado. Na medição e reajuste, basta a nota de um
 dos dois. O reajuste que foi ao órgão com planilha e carta próprias se separa da medição enquanto só um dos dois tem
-revisão por enviar: cada um com o seu responsável.
+revisão por enviar: cada um com o seu responsável. A nota que a própria impressão mostra cancelada não espera o
+"Validar": a vez é do faturamento, contando do último espelho enviado, até chegar a nova.
 
 _Avoid_: responsável (é uma pessoa; aqui é a Lotufo, o faturamento ou o órgão)
 

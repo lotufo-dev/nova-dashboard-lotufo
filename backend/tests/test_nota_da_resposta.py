@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from app import (api_inicio, arquivos, cadastro_aplicar, cadastro_arquivos, db, espelho, espelhos, fila_medicoes, frc,
+from app import (api_inicio, api_notas, arquivos, cadastro_aplicar, cadastro_arquivos, db, espelho, espelhos, fila_medicoes, frc,
                  leitura_nfse, medicoes, medicoes_mes, notas, notas_envio, protocolo, respostas_orgao, siga, sino,
                  sincronizacao_rm)
 from tests import ficticios
@@ -1166,12 +1166,12 @@ def test_consorcio_nota_de_emissor_fora_do_cadastro_continua_anexada(conn, integ
 HOJE = datetime.date(2026, 7, 14)        # terca-feira
 
 
-def _da_vez(conn, mid):
+def _da_vez(conn, mid, hoje=HOJE):
     """(passo, com quem, ato, parada desde) da medicao na Fila, na fila do quadro, no Mes e na pagina da medicao; a pagina
     do processo do SIGA ligado a ela diz os tres primeiros."""
     competencia = conn.execute("SELECT competencia FROM medicoes WHERE id=?", (mid,)).fetchone()[0]
-    por_vista = [fila_medicoes.lista(conn, HOJE)["grupos"], fila_medicoes.fila(conn, HOJE, competencia)["grupos"],
-                 medicoes_mes.mes(conn, HOJE, competencia)["grupos"]]
+    por_vista = [fila_medicoes.lista(conn, hoje)["grupos"], fila_medicoes.fila(conn, hoje, competencia)["grupos"],
+                 medicoes_mes.mes(conn, hoje, competencia)["grupos"]]
     linhas = [next(x for g in grupos for x in g["linhas"] if mid in (x["medicao_ids"] or [])) for grupos in por_vista]
     linhas += [x for x in api_inicio.andamento(linhas[0]["contrato_id"], None, None, conn) if x["id"] == mid]
     assert len(linhas) == 4
@@ -1421,3 +1421,77 @@ def test_nota_de_imposto_diferente_volta_ao_faturamento_so_quando_o_espelho_sai_
     conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-09 14:00:00' WHERE nome='NFS 3102.pdf'")
     conn.commit()
     assert _da_vez(conn, mid) == ("Notas", "lotufo", "validar_nota", "2026-07-09")
+
+
+@pytest.mark.parametrize("como", ["solta", "pela-resposta"])
+def test_nota_por_validar_que_a_impressao_mostra_cancelada_espera_a_nova_com_o_faturamento(conn, propria, sim, _texto, como):
+    """A nota esperava o "Validar" quando chegou a impressao que a mostra cancelada: ela nao vai ao orgao, e quem emite a nova
+    e' o faturamento, em todas as telas. A nova devolve a vez a' Lotufo, do dia em que chegou, e trava ate' a cancelada sair
+    no RM."""
+    cid, mid = propria
+    hoje = datetime.date(2026, 9, 25)
+
+    def chegou_em(nome, dia):
+        conn.execute("UPDATE medicao_documentos SET criado_em=? WHERE nome=?", (f"{dia} 14:00:00", nome))
+        conn.commit()
+
+    _envio_do_espelho(conn, mid)
+    conn.execute("UPDATE envios SET enviado_em='2026-09-10 14:00:00'")
+    conn.commit()
+    boa = _fixture("3106-mt402-danfse.txt").replace("Cuiabá", "Rondonópolis")
+    _texto(boa)
+    _resposta(sim, anexos=("NF 3106.pdf",), nome="001")
+    respostas_orgao.ler(conn, U)
+    chegou_em("NF 3106.pdf", "2026-09-14")
+    assert _da_vez(conn, mid, hoje) == ("Notas", "lotufo", "validar_nota", "2026-09-14")
+    _texto(_cancelada_no_portal(boa))
+    if como == "solta":
+        notas.anexar_pdf(conn, U, mid, PDF + b"%cancelada", "NF 3106 cancelada.pdf")
+    else:
+        _resposta(sim, anexos=("NF 3106 cancelada.pdf",), conteudo=PDF + b"%cancelada", nome="002")
+        respostas_orgao.ler(conn, U)
+    chegou_em("NF 3106 cancelada.pdf", "2026-09-16")
+    assert _da_vez(conn, mid, hoje) == ("Notas", "faturamento", None, "2026-09-10")
+    (lida,) = api_notas.listar(mid, None, conn)["notas"]
+    assert (lida["numero"], lida["cancelada"], lida["falta_a_nova"]) == ("3106", True, True)
+    with pytest.raises(ValueError, match="Nenhuma nota esperando validação"):
+        notas.validar(conn, U, mid)
+    assert _estado(conn, mid) == "espelho_enviado"
+    # a nova chegou: as duas para uma saida travam, e a vez conta do dia dela
+    _texto(boa.replace("NÚMERO DA NFS-E  3106", "NÚMERO DA NFS-E  3110"))
+    _resposta(sim, anexos=("NF 3110.pdf",), conteudo=PDF + b"%nova", nome="003")
+    respostas_orgao.ler(conn, U)
+    chegou_em("NF 3110.pdf", "2026-09-18")
+    assert _da_vez(conn, mid, hoje) == ("Notas", "lotufo", "validar_nota", "2026-09-18")
+    assert {x["numero"]: (x["cancelada"], x["falta_a_nova"]) for x in api_notas.listar(mid, None, conn)["notas"]} == {
+        "3106": (True, False), "3110": (False, False)}
+    with pytest.raises(notas.NaoSegue):
+        notas.validar(conn, U, mid)
+    # o RM registrou o cancelamento
+    nid = conn.execute("SELECT id FROM notas_fiscais WHERE numero_int=3106").fetchone()[0]
+    with db.mutacao(conn):
+        conn.execute("UPDATE notas_fiscais SET situacao='cancelada' WHERE id=?", (nid,))
+        sincronizacao_rm._desfazer_alocacoes_de_nf_cancelada(conn, nid, "3106")
+    assert _da_vez(conn, mid, hoje) == ("Notas", "lotufo", "validar_nota", "2026-09-18")
+    assert notas.validar(conn, U, mid)["estado"] == "nota_emitida"
+
+
+def test_passo_notas_nao_fecha_com_uma_nota_cancelada_no_lugar_da_que_falta(conn, propria, _texto):
+    """De duas notas, a primeira foi cancelada pela impressao antes de a segunda chegar: a segunda nao fecha o passo, porque a
+    medicao iria ao envio com uma nota a menos. Quem segue sem a nova declara as notas completas, com a justificativa."""
+    _, mid = propria
+    esp = notas._espelho_vigente(conn, mid)
+    (saida,) = esp["saidas"]
+    segunda = {**saida, "chave": "segunda", "municipio": "Cuiabá", "valor": 1234567, "iss": 0, "inss": 0, "irrf": 0,
+               "liquido": 1234567}
+    conn.execute("UPDATE espelhos SET saidas=? WHERE id=?", (json.dumps([saida, segunda]), esp["id"]))
+    conn.commit()
+    boa = _fixture("3106-mt402-danfse.txt").replace("Cuiabá", "Rondonópolis")
+    for texto, nome in ((boa, "NF 3106.pdf"), (_cancelada_no_portal(boa), "NF 3106 cancelada.pdf"),
+                        (_nota_como(segunda, 3107), "NF 3107.pdf")):
+        _texto(texto)
+        notas.anexar_pdf(conn, U, mid, PDF + nome.encode(), nome)
+    assert (_estado(conn, mid), notas.faltam(conn, mid), notas.a_validar(conn, mid)) == ("espelho_enviado", 0, [])
+    assert [n["numero_int"] for n in notas.canceladas_sem_a_nova(conn, mid)] == [3106]
+    notas.declarar_completa(conn, U, mid, "a nova sai no mês que vem")
+    assert _estado(conn, mid) == "nota_emitida"

@@ -34,6 +34,8 @@ type NotaVinculada = {
   /** #996: confirmada no "Validar"; e se o PDF chegou pela resposta do faturamento ao e-mail do espelho */
   validada_em?: string | null; pela_resposta?: boolean;
   da_lotufo?: boolean;      // em consorcio, false na fatura do consorcio
+  /** a impressao diz que ela foi cancelada: segue ligada ate' o RM, mas nao vai ao orgao; e se a que a substitui nao chegou */
+  cancelada?: boolean; falta_a_nova?: boolean;
 };
 /** #996: a nota que espera o "Validar", com o grupo da regra (1 confere, 2 confirma, 3 nao segue) e a conferencia. */
 export type NotaAValidar = { nota_id: number; numero: number | string; emissao: string | null; valor_centavos: number;
@@ -178,7 +180,8 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   }, [recarga]);
 
   // o selo "n de N" do passo mora em quem chama (no par, a soma das duas metades)
-  const feitas = dados ? dados.esperadas.filter(e => e.nota_id !== null).length : 0;
+  const porId = new Map((dados?.notas ?? []).map(n => [n.nota_id, n]));
+  const feitas = dados ? dados.esperadas.filter(e => e.nota_id !== null && !porId.get(e.nota_id)?.falta_a_nova).length : 0;
   const total = dados ? dados.esperadas.length : 0;
   const deNovo = dados?.anexar_de_novo;
   useEffect(() => { if (dados) aoContar?.({ feitas, total, deNovo }); }, [dados, feitas, total, deNovo, aoContar]);
@@ -385,10 +388,9 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     });
   };
 
-  const mostraSoltar = podeEditar && (soltar ?? (!feito || (dados?.faltam ?? 0) > 0 || faltaNaFrc || deNovo));
+  const mostraSoltar = podeEditar && (soltar ?? (!feito || (dados?.faltam ?? 0) > 0 || feitas < total || faltaNaFrc || deNovo));
   // pedido do dono (16/12/2026): com a area de envio na tela, o "Anexar" de cada linha sai (ela faz o mesmo)
   const anexarNaLinha = podeEditar && !(comBalao ?? mostraSoltar);
-  const porId = new Map((dados?.notas ?? []).map(n => [n.nota_id, n]));
   const soltas = (dados?.notas ?? []).filter(n => !(dados?.esperadas ?? []).some(e => e.nota_id === n.nota_id));
   const valorDoCampo = (e: Esperada, campo: string) => (e as unknown as Record<string, number | string | null>)[campo] ?? null;
   // A conferencia e' gravada quando a nota chega; se o espelho mudou de versao depois e hoje bate com a nota, a diferenca
@@ -405,7 +407,9 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   );
 
   // a justificativa escrita (antes da #996) fica como historico; a confirmacao do "Validar" e' a "validada"
-  const comEspelho = (n: NotaVinculada, div: Diferenca[]) => div.length === 0 ? <Selo pequeno tom="bom">confere</Selo>
+  const comEspelho = (n: NotaVinculada, div: Diferenca[]) => n.cancelada
+    ? <><Selo pequeno tom="ruim">cancelada</Selo>{n.falta_a_nova && <span className="k-tabela__sub">falta a nova</span>}</>
+    : div.length === 0 ? <Selo pequeno tom="bom">confere</Selo>
     : n.validada_em && !div.some(d => QUE_TRAVAM.includes(d.campo)) ? <Selo pequeno tom="neutro">validada</Selo>
     : n.justificativa ? <Selo pequeno tom="neutro">justificada</Selo> : <Selo pequeno tom="ruim">diverge</Selo>;
   const noRm = (n: NotaVinculada) => { const t = NO_RM[n.confirmacao]; return t ? <Selo pequeno tom={t[1]}>{t[0]}</Selo> : <Traco />; };
@@ -533,7 +537,8 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
                   <tr className="k-tabela__linha">
                     <th scope="row"><span className="k-tabela__titulo">Nota {numeroNota(n)} · {dataBR(n.emissao)}</span>{n.municipio && <span className="k-tabela__sub">{n.municipio}</span>}</th>
                     <td className="k-tabela__num" data-rotulo="Valor">{brl(n.valor_centavos)}</td>
-                    <td data-rotulo="Vínculo">{comoEntrou(n) === "vinculada pelo RM" ? "vinculada pelo RM a esta medição" : comoEntrou(n)}{pedePdf(n) && faltaPdf(n)}</td>
+                    <td data-rotulo="Vínculo">{comoEntrou(n) === "vinculada pelo RM" ? "vinculada pelo RM a esta medição" : comoEntrou(n)}{pedePdf(n) && faltaPdf(n)}
+                      {n.cancelada && <span className="k-tabela__sub"><Selo pequeno tom="ruim">cancelada</Selo></span>}</td>
                     <td data-rotulo="No RM">{noRm(n)}</td>
                     <td className="k-tabela__acao">{menuDaNota(n)}</td>
                   </tr>
