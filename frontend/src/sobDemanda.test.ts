@@ -5,9 +5,11 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { createElement, Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useRascunho } from "./rascunho";
-import { baixarPedaco, baixarTela, carregarComRecarga, guardarNaFolga, MARCA_RECARREGOU, PEDACOS, telasDe, telaSobDemanda, versaoNoAr } from "./sobDemanda";
+import { baixarPedaco, baixarTela, carregarComRecarga, guardarNaFolga, MARCA_RECARREGOU, PEDACOS, telasDe, TelaSemConexao, telaSobDemanda, versaoNoAr } from "./sobDemanda";
 import { esquecerUso } from "./usoDaTela";
 import { FOLGA_MS, pedidoAcabou, pedidoComecou, TETO_DA_MOLDURA_MS, zerarPedidos } from "./velocidade";
+
+const noAr = () => Promise.resolve("outra" as const);
 
 describe("tela sob demanda depois de um deploy (#1008)", () => {
   beforeEach(() => sessionStorage.clear());
@@ -22,7 +24,7 @@ describe("tela sob demanda depois de um deploy (#1008)", () => {
 
   it("o arquivo da versao antiga sumiu: recarrega a pagina uma vez", async () => {
     const recarregar = vi.fn();
-    const pendente = carregarComRecarga(() => Promise.reject(new Error("404")), recarregar);
+    const pendente = carregarComRecarga(() => Promise.reject(new Error("404")), recarregar, noAr);
     await vi.waitFor(() => expect(recarregar).toHaveBeenCalledTimes(1));
     expect(sessionStorage.getItem(MARCA_RECARREGOU)).toBe("1");
     let resolveu = false;
@@ -34,8 +36,18 @@ describe("tela sob demanda depois de um deploy (#1008)", () => {
   it("falhou de novo depois de recarregar: o erro segue, sem laco", async () => {
     sessionStorage.setItem(MARCA_RECARREGOU, "1");
     const recarregar = vi.fn();
-    await expect(carregarComRecarga(() => Promise.reject(new Error("fora do ar")), recarregar)).rejects.toThrow("fora do ar");
+    await expect(carregarComRecarga(() => Promise.reject(new Error("fora do ar")), recarregar, noAr)).rejects.toThrow("fora do ar");
     expect(recarregar).not.toHaveBeenCalled();
+  });
+});
+
+describe("tela sob demanda com o servidor fora", () => {
+  it("não recarrega, que trocaria a dashboard pela página de erro do navegador: a falha é de conexão", async () => {
+    sessionStorage.clear();
+    const recarregar = vi.fn();
+    await expect(carregarComRecarga(() => Promise.reject(new Error("rede")), recarregar, () => Promise.resolve(null))).rejects.toBeInstanceOf(TelaSemConexao);
+    expect(recarregar).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(MARCA_RECARREGOU)).toBeNull();      // a recarga da versao nova continua livre
   });
 });
 
@@ -74,6 +86,7 @@ describe("a aba aberta durante uma atualização, com a tela antiga guardada pel
     }
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
     expect(await versaoNoAr()).toBeNull();
+    expect(vi.mocked(fetch).mock.calls[0]).toEqual(["/", expect.objectContaining({ signal: expect.any(AbortSignal) })]);     // nem espera para sempre
     document.head.innerHTML = '<script type="module" src="/src/main.tsx"></script>';        // no desenvolvimento nao ha' versao
     vi.stubGlobal("fetch", vi.fn(async () => pagina("Dois")));
     expect(await versaoNoAr()).toBe("mesma");

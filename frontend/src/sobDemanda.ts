@@ -1,8 +1,8 @@
 // #1008: as telas que chegam sob demanda (App.tsx) vem de arquivos com o hash da versao no nome. O deploy troca o
 // `dist` inteiro: quem estava com a dashboard aberta antes dele pede, ao abrir uma dessas telas, um arquivo que nao
 // existe mais (404), e a tela quebraria. Nesse caso a pagina recarrega uma vez, e o index novo aponta para os arquivos da
-// versao no ar. A marca na sessao impede o laco: se o pedaco falhar de novo depois do recarregamento (servidor fora,
-// rede caida), o erro segue para o ErrorBoundary. A tela antiga que o navegador ja' tinha guardado (`guardarNaFolga`) nao da' 404: por
+// versao no ar. A marca na sessao impede o laco: se o pedaco falhar de novo depois do recarregamento, o erro segue para o
+// ErrorBoundary. Com o servidor fora ou a rede caida nao se recarrega: a falha fica no lugar da pagina (LimiteDaTela.tsx). A tela antiga que o navegador ja' tinha guardado (`guardarNaFolga`) nao da' 404: por
 // isso a primeira abertura de cada tela tambem confere a versao no ar.
 
 import { lazy, type ComponentType } from "react";
@@ -63,10 +63,15 @@ export function telaSobDemanda<T extends ComponentType<any>>(carregar: Pedaco<{ 
 export async function versaoNoAr(): Promise<"mesma" | "outra" | null> {
   const entrada = document.querySelector('script[src^="/assets/"]')?.getAttribute("src");
   try {
-    const r = await fetch("/", { cache: "no-cache", priority: "low" });
+    const r = await fetch("/", { cache: "no-cache", priority: "low", signal: AbortSignal.timeout(15_000) });
     if (!r.ok) return null;
     return !entrada || (await r.text()).includes(`"${entrada}"`) ? "mesma" : "outra";
   } catch { return null; }
+}
+
+/** O pedaco da tela nao chegou porque o servidor nao responde. */
+export class TelaSemConexao extends Error {
+  constructor() { super("Sem conexão com o servidor."); }
 }
 
 export function carregarComRecarga<T>(carregar: Pedaco<T>, recarregar: () => void = () => window.location.reload(), versao = versaoNoAr): Promise<T> {
@@ -75,7 +80,9 @@ export function carregarComRecarga<T>(carregar: Pedaco<T>, recarregar: () => voi
     // a tela nao espera a conferencia; se a pessoa ja' comecou a usa-la, a proxima tela confere de novo
     void versao().then(v => { if (v === "outra" && !telaEmUso() && !haRascunho()) recarregar(); });
     return modulo;
-  }, erro => {
+  }, async erro => {
+    // recarregar sem servidor trocaria a dashboard inteira pela pagina de erro do navegador
+    if (await versao() === null) throw new TelaSemConexao();
     if (sessionStorage.getItem(MARCA_RECARREGOU)) throw erro;
     sessionStorage.setItem(MARCA_RECARREGOU, "1");
     recarregar();

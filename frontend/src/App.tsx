@@ -4,6 +4,7 @@ import { dicaDaAdministracao } from "./adminDica";
 import { api, ApiErro, definirPessoaDaSessao, enviarMedida, EVENTO_SESSAO_VOLTOU, mensagemDeErro, ouvirSessaoExpirada, setCsrf } from "./api";
 import Caminho from "./Caminho";
 import { lembrarEnderecoAntigo } from "./documentosTela";
+import LimiteDaTela from "./LimiteDaTela";
 import ObrasLista from "./ObrasLista";
 import Inicio from "./Inicio";
 import Login, { Abrindo, AbrirSemServidor, type Usuario } from "./Login";
@@ -263,7 +264,7 @@ export default function App() {
         ? <SessaoExpirada usuario={usuario} aoEntrar={sessaoVoltou} aoEntrarComOutraConta={entrarComOutraConta} />
         : null}>
       {/* a tela que chega sob demanda: a moldura fica de pe' e a area da pagina, em esqueleto, ate' o pedaco chegar */}
-      <Suspense fallback={<EsperaDaTela />}>{pagina}</Suspense>
+      <LimiteDaTela chave={caminhoDe(rota)}><Suspense fallback={<EsperaDaTela />}>{pagina}</Suspense></LimiteDaTela>
     </Moldura>
   );
 
