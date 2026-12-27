@@ -114,7 +114,7 @@ function leiturasDiferentes(leituras: LeituraDoValor[], aprovado: number | null)
 /** O `agir` de quem mostra a recusa ali mesmo (o formulario no passo, a janela aberta do passo): grava, mostra a
  *  confirmacao na mensagem flutuante e guarda o erro para a peca mostrar perto do botao. Nao rele a pagina: `depois`
  *  (quando dado) roda depois de gravar; `aoRecusar`, na recusa (a pagina se rele: outra pessoa pode ter agido antes); o formulario do boletim chama a releitura so' no fim da sequencia. */
-export function useAgirLocal(depois?: () => void, aoRecusar?: (e: unknown) => void): { agir: Agir; erro: string; ocupado: boolean } {
+export function useAgirLocal(depois?: () => void, aoRecusar?: (e: unknown) => void): { agir: Agir; erro: string; ocupado: boolean; limpar: () => void } {
   const mostrar = useMensagem();
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
@@ -131,7 +131,7 @@ export function useAgirLocal(depois?: () => void, aoRecusar?: (e: unknown) => vo
       return false;
     } finally { setOcupado(false); }
   };
-  return { agir, erro, ocupado };
+  return { agir, erro, ocupado, limpar: () => setErro("") };
 }
 
 // --------------------------------------------------------------------------------------------- o formulario do boletim
@@ -621,6 +621,7 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
   const [idAceitando, setIdAceitando] = useState<number | null>(null);
   const aceitando = ms.find(x => x.id === idAceitando) ?? null;
   const local = useAgirLocal(undefined, aoRecusar);
+  const abrir = (id: number) => { local.limpar(); setAberta(id); };
   const aceite = useAgirLocal(() => { setIdAceitando(null); aoMudar(); }, aoRecusar);
   const datas = ms.map(x => boletimVigente(x)?.atestado_em).filter((d): d is string => !!d).sort();
   const faltaAlgum = ms.some(x => !boletimVigente(x) && !descontaNaNota(x));
@@ -652,16 +653,18 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
                   <a className="k-link" href={`/api/medicoes/${x.id}/boletins/${b.id}`} target="_blank" rel="noreferrer">Abrir o PDF</a>
                 </p>
                 <LinhaDiferenca m={x} aoAceitar={pode(x) ? () => setIdAceitando(x.id) : undefined} />
-                {pode(x) && !descontaNaNota(x) && <div><BotaoLink onClick={() => setAberta(x.id)}>Registrar boletim novo</BotaoLink></div>}
+                {pode(x) && !descontaNaNota(x) && <div><BotaoLink onClick={() => abrir(x.id)}>Registrar boletim novo</BotaoLink></div>}
               </>
             ) : pode(x) ? (
               <div className="k-botao-lista">
-                <Botao pequeno icone="clipe" onClick={() => setAberta(x.id)}>Anexar o boletim assinado</Botao>
+                <Botao pequeno icone="clipe" onClick={() => abrir(x.id)}>Anexar o boletim assinado</Botao>
               </div>
             ) : <Traco />}
           </CaixaForm>
         );
       })}
+      {/* a metade do formulario aberto saiu da pagina (cancelada por outra pessoa): a recusa dela fica no lugar */}
+      {local.erro && aberta !== null && !ms.some(x => x.id === aberta) && <Recusa>{local.erro}</Recusa>}
       {podeEditar && (!feito || faltaAlgum) && (
         <Rodape lado={<Nota>Para colher a assinatura do fiscal no DocuSign:</Nota>}>
           <BotaoLink onClick={() => setAncoras(true)}>Preparar PDF para assinatura</BotaoLink>

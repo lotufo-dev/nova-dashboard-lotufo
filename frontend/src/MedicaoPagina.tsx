@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useDirecao, useMarcaDeslizante, useSaidaDoPasso } from "./movimentoQueOrienta";
 import type { Aviso as AvisoDoServidor } from "./Alertas";
-import { api, ApiErro, mensagemDeErro } from "./api";
+import { api, ApiErro, comPontoFinal, mensagemDeErro } from "./api";
 import { semRSOrfao } from "./avisos";
 import { baseDosValores, brl } from "./formato";
 import { type Referencia } from "./Espelho";
@@ -24,6 +24,7 @@ import type { Usuario } from "./Login";
 import { descontaNaNota, DA_PLANILHA, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
          type EspelhoResumo, type Evento, type MedicaoBase, type ParDaMedicao } from "./medicao";
 import type { Agir } from "./MedicaoAtos";
+import { recusaNaTela } from "./naVista";
 import { ROTULO_ESTADO, type Medicao } from "./Medicoes";
 import { useProtocolos } from "./Protocolo";
 import type { ComQuem } from "./filaMedicoes";
@@ -314,9 +315,24 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     const releu = (falhou: boolean) => { if (g === geracao.current) setNaoRecarregou(falhou); };
     void carregar().then(() => releu(false), () => releu(true)); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
   };
-  // a recusa pode ser porque outra pessoa agiu antes: a pagina passa a mostrar a medicao de agora
-  const recusou = (e: unknown) => e instanceof ApiErro && [404, 409, 422].includes(e.status);
-  const reler = () => { void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1); return carregar(); };
+  /** A recusa do servidor, que quem agiu ja' mostra perto do botao. Pode ser porque outra pessoa agiu antes: a pagina passa a
+   *  mostrar a medicao de agora. Se a releitura tira da tela o lugar da frase (o passo andou, a janela ou a caixa deixou de
+   *  existir), ela vai para a mensagem flutuante, que fica ate' a pessoa fechar. */
+  const aoRecusar = (e: unknown) => {
+    if (!(e instanceof ApiErro && [404, 409, 422].includes(e.status))) return;
+    const frase = mensagemDeErro(e), g = geracao.current;
+    let levada = false;
+    const conferir = () => {
+      if (levada || g !== geracao.current || recusaNaTela(frase)) return;
+      levada = true;
+      mostrar({ titulo: comPontoFinal(frase), tom: "alerta", permanente: true, chave: "recusa" });
+    };
+    setAtos(n => n + 1);
+    // de novo 1 s depois: a planilha/carta e as notas, lidas depois da medicao, tambem mudam o passo da vez. Dai' em diante,
+    // quem tira a frase da tela e' a pessoa
+    void Promise.allSettled([carregar(), protocolos.carregar(), envios.carregar()])
+      .then(() => { setTimeout(conferir); setTimeout(conferir, 1000); });
+  };
   const agir: Agir = async (fn, mensagemFeito, opcoes) => {
     setErro(""); setNaoRecarregou(false); setSalvando(true);
     let gravou = false;
@@ -329,20 +345,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       await protocolos.carregar();
       await envios.carregar();
     } catch (e) {
-      if (gravou) setNaoRecarregou(true); else { setErro(mensagemDeErro(e)); if (recusou(e)) void reler().catch(() => {}); }
+      if (gravou) setNaoRecarregou(true); else { setErro(mensagemDeErro(e)); aoRecusar(e); }
     } finally { setSalvando(false); }
     return gravou;
   };
-  /** O passo mostra a recusa perto do botao. A releitura pode tira-lo da tela (o colega ja' tinha feito o ato): ai' a
-   *  frase fica no alto da pagina, para a pessoa saber por que o passo mudou. */
-  const aoRecusar = (e: unknown) => {
-    if (!recusou(e)) return;
-    const antes = m?.estado, g = geracao.current;
-    reler().then(lista => {
-      if (g === geracao.current && lista?.find(x => x.id === medicaoId)?.estado !== antes) setErro(mensagemDeErro(e));
-    }).catch(() => {});
-  };
-
   const obra = cab?.obra ?? "Obra";
   // o nome inteiro da obra ("082/2025 · Rodovia MT-388", app/nome_obra.py): o numero ja' vem nele
   const obraTexto = obra;
@@ -350,6 +356,12 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // issue #188: a metade pronta que espera a outra (orgao que junta); o passo da vez e' a espera
   const pronta = metadeQueEspera(par);
   const esperaAqui = pronta?.medicao_id === medicaoId ? pronta.espera : null;
+  // issue #1018: o envio com andamento esta' saindo agora (o passo Envio da nota mostra o andamento); retido e' o outro
+  const preso = (envios.envios ?? []).filter(e => e.protocolo_id !== null && !!e.envio_reservado_em && !e.envio_andamento);
+  // a janela que a releitura deixou sem objeto (outra pessoa ja' liberou, a outra metade ja' ficou pronta) nao fica marcada
+  // como aberta: esconderia as recusas do alto e voltaria sozinha com o proximo envio retido
+  const janelaSemObjeto = (painelPedido === "liberar" && preso.length === 0) || (painelPedido === "sozinha" && !pronta);
+  useEffect(() => { if (janelaSemObjeto) { setPainel(null); setErro(""); } }, [janelaSemObjeto]);
   const aqui: Rota = { tela: "medicao", obra: contratoId, id: medicaoId };
 
   // #508/#660: os passos da medicao vem do servidor (`passos`); a conta daqui so' vale para a resposta sem o campo
@@ -492,8 +504,6 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const eventos = eventosDaMedicao(comLiberacao, espelhos, protocolos.dados?.protocolos ?? []);
 
   // Mais acoes: so' as excecoes (prototipo, itensMenu); o boletim, so' na obra sem o passo dele (`boletimNoMenu`)
-  // issue #1018: o envio com andamento esta' saindo agora (o passo Envio da nota mostra o andamento); retido e' o outro
-  const preso = (envios.envios ?? []).filter(e => e.protocolo_id !== null && !!e.envio_reservado_em && !e.envio_andamento);
   const comBoletim = (m.boletins ?? []).some(b => b.tem_arquivo);
   // #925: o Pagamento e' so' leitura; o recebimento a' mao (so' do admin, docs/adr/0006) e' excecao e vem para ca'
   const recebiveis = admin && atual >= 6
@@ -561,7 +571,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     if (n === 1) return passoPlanilha;
     if (n === 2) {
       if (passoBoletim) {
-        return <>{planilhaMtpar}<PassoBoletim key={grupo.map(x => x.id).join("-")} ms={grupo} podeEditar={podeEditar}
+        return <>{planilhaMtpar}<PassoBoletim ms={grupo} podeEditar={podeEditar}
           feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarBoletim} aoFocar={consumirAncora} aoMudar={recarregar} aoRecusar={aoRecusar} /></>;
       }
       return <>{falhaConferencia}<PassoAnalise m={m} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} naoFeito={passosNaoFeitos.includes(2)} atual={nomeAtual}
