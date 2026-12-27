@@ -365,6 +365,8 @@
 .k-link { position: relative; }
 .k-link::before { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, var(--k-alvo-toque)); height: max(100%, var(--k-alvo-toque)); transform: translate(-50%, -50%); }
 :where(.k-texto, .k-apoio, .k-aviso__texto, .k-falha__texto, .k-vazio__texto, .k-campo__ajuda, .k-form__nota, .k-janela__texto, .k-mensagem__corpo) .k-link::before { content: none; }
+/* na célula de tabela, os links podem quebrar um embaixo do outro: a área do segundo cobriria o primeiro */
+.k-tabela td > .k-link:not(:only-of-type)::before { content: none; }
 
 /* ------------------------------------------------------------------ cartão
    .k-cartao: a caixa branca de todo conteúdo (borda cinza-200, canto 16, sem sombra, recuo 20 no celular e 24 a partir de
