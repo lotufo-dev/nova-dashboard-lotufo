@@ -93,8 +93,10 @@ export function Janela({
   const caixa = (
     <dialog ref={ref} className={classes} aria-modal="true" aria-labelledby={rotulo ? undefined : `${id}-t`} aria-label={rotulo}
       aria-describedby={texto ? `${id}-d` : undefined} tabIndex={-1}
-      onCancel={ev => { ev.preventDefault(); if (!presa) aoFechar(); }}
-      onClose={() => {
+      // o React entrega tambem o cancel e o close da janela aberta de dentro desta: fechar a confirmacao fecharia as duas
+      onCancel={ev => { if (ev.target !== ev.currentTarget) return; ev.preventDefault(); if (!presa) aoFechar(); }}
+      onClose={ev => {
+        if (ev.target !== ev.currentTarget) return;
         if (fechandoPorNos.current) { fechandoPorNos.current = false; return; }
         // fechada por fora (insistir no Esc do Chrome passa por cima do cancel): a presa volta, e a outra avisa quem manda. Se
         // a tela nao aceitou fechar (esta' gravando), volta tambem: sumiria com o estado ainda aberto, levando a recusa que
