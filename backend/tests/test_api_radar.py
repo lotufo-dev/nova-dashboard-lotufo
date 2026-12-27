@@ -150,6 +150,15 @@ def test_certame_invalido_recusa_o_pedido_inteiro(client, com_token, errado):
     assert _linhas("SELECT 1 FROM lic_certames") == []
 
 
+@pytest.mark.parametrize("link", ["HTTPS://WWW.EXEMPLO.COM.BR/EDITAL.PDF", "Http://exemplo.com.br/edital.pdf"])
+def test_endereco_em_maiusculas_nao_recusa_os_outros_do_envio(client, com_token, link):
+    """O esquema do endereco vale em qualquer letra, e o site do orgao e' que o escreve: um so' recusava os 200 do envio."""
+    r = client.post("/api/radar/certames", headers=radar(), json={"certames": [
+        certame(CHAVE_B, "b" * 16), certame(link=link, espelhos=[{"edital": "PE 9/2026", "link": link}])]})
+    assert r.status_code == 200, r.text
+    assert len(_linhas("SELECT 1 FROM lic_certames")) == 2
+
+
 def test_acima_do_teto_geral_413(client, com_token):
     gordo = certame(objeto_completo="x" * 8000)
     r = client.post("/api/radar/certames", json={"certames": [dict(gordo, chave=f"chave-{i}") for i in range(300)]},
