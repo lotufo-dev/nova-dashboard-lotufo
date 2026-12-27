@@ -15,7 +15,7 @@ const POR_VEZ = 14;
 const PERIODOS: { id: "30" | "7" | "todo"; rotulo: string }[] = [
   { id: "30", rotulo: "Últimos 30 dias" }, { id: "7", rotulo: "Últimos 7 dias" }, { id: "todo", rotulo: "Todo o período" },
 ];
-const PASSO: Record<string, string> = { nota: "passo-5", espelho: "passo-3", planilha: "passo-1", assinados: "passo-2" };
+const PASSO: Record<string, string> = { nota: "passo-5", espelho: "passo-3", planilha: "passo-1", assinados: "passo-2", resposta: "passo-2" };
 
 const quando = (e: Envio) => (e.so_dia ? diaCurto(e.quando) : diaHora(e.quando));
 function DataDupla({ e }: { e: Envio }) {
@@ -44,7 +44,7 @@ function ObraEMedicao({ e, ir }: { e: Envio; ir: Ir }) {
 }
 
 function Para({ e }: { e: Envio }) {
-  if (e.meio === "externo") return <span className="k-tabela__curta">{[e.meio_externo, e.numero_protocolo].filter(Boolean).join(" · ") || "registrado"}</span>;
+  if (e.meio === "externo") return <span className="k-tabela__curta">{[e.meio_externo, e.numero_protocolo].filter(Boolean).join(" · ") || (e.numero_oficio ? `ofício ${e.numero_oficio}` : "registrado")}</span>;
   if (e.tipo === "certidao" && e.rodada) return <>{`${e.certidoes ?? 0} certidões`}</>;
   if (!e.para.length) return <Traco />;
   return <><span className="ad-corta" title={e.para.join(", ")}>{e.para[0]}</span>{e.para.length > 1 && <Sub>{`e mais ${e.para.length - 1}`}</Sub>}
@@ -68,9 +68,9 @@ function JanelaEnvio({ e, nomeTipo, ir, aoFechar }: { e: Envio; nomeTipo: string
              ["Assunto", e.assunto ?? "—"], ["Obra e medição", obraMed]];
   } else if (e.meio === "externo") {
     itens = [["Tipo", <>{nomeTipo} <SeloP tom="neutro">Externo</SeloP></>], ["Meio", e.meio_externo ?? "Externo"], ["Data informada", quando(e)],
-             ["Nº do protocolo", e.numero_protocolo ?? "—"], ["Obra e medição", obraMed], ["Observação", e.observacao ?? "—"],
+             ["Nº do protocolo", e.numero_protocolo ?? "—"], ["Nº do ofício", e.numero_oficio ?? "—"], ...(e.assunto ? [["Assunto", e.assunto] as [string, ReactNode]] : []), ["Obra e medição", obraMed], ["Observação", e.observacao ?? "—"],
              ["Registrado por", `${e.conta ?? "—"}${e.registrado_em ? `, ${diaHora(e.registrado_em)}` : ""}`],
-             ["E-mail anexado", e.arquivo ? "sim" : "não"], ...(e.versao ? [["Versão", String(e.versao)] as [string, ReactNode]] : [])];
+             [e.tipo === "carta" ? "Carta anexada" : "E-mail anexado", e.arquivo ? "sim" : "não"], ...(e.versao ? [["Versão", String(e.versao)] as [string, ReactNode]] : [])];
   } else if (e.tipo === "certidao" && e.rodada) {
     itens = [["Tipo", nomeTipo], ["Meio", "Pelo sistema"], ["Data e hora", quando(e)], ["Conta", e.conta ?? "—"],
              ["Certidões cobradas", String(e.certidoes ?? 0)],

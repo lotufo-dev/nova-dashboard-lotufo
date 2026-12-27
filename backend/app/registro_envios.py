@@ -8,8 +8,9 @@ juntam linhas: a cobranca de certidoes conta uma vez por rodada (as certidoes co
 
 Externo: o envio que a pessoa fez por fora e registrou depois: a nota ao orgao (`notas.envio_externo` da auditoria,
 com as medicoes e a data informada; as colunas `medicoes.envio_externo_*` guardam o mesmo), o espelho
-(`espelhos.envio_externo_*`), a planilha e carta (`medicao.planilha_envio` com origem externo) e os documentos
-assinados (`medicao_assinados_envios` com origem externo).
+(`espelhos.envio_externo_*`), a planilha e carta (`medicao.planilha_envio` com origem externo, sem o registro
+desfeito), os documentos assinados (`medicao_assinados_envios` com origem externo) e as cartas da obra (o pleito com
+`envio_externo_*` e `cartas_externas`, sem a removida). `numero_protocolo` e' o processo no orgao; `numero_oficio`, o nosso.
 
 Nao enviado (`falhas_envio`, docs/adr/0029): o e-mail que com certeza nao saiu e ainda nao se resolveu, com `falha`
 (`{motivo, texto, tentativas, primeira_em}`; `texto` e' o motivo como a tela o mostra). Vem primeiro e em qualquer
@@ -24,7 +25,8 @@ import datetime
 import json
 import re
 
-from app import copia_dono_envio, correio, falhas_envio, graph, medicao_planilhas, medicoes, nome_obra, tempo
+from app import (cartas_externas, copia_dono_envio, correio, falhas_envio, graph, medicao_planilhas, medicoes, nome_obra, pleitos,
+                 tempo)
 
 # O motivo do e-mail que nao saiu, na frase da tela: o texto tecnico fica em `envios_falhos` e no log
 RECUSOU_A_CONTA, RECONECTAR = "A Microsoft recusou a conta de quem envia", "reconectar"
@@ -37,12 +39,13 @@ FALHOU = "O envio pelo serviço de e-mail falhou; o detalhe está no log do serv
 
 # O grupo da tela de cada tipo gravado em `envios.tipo` (o codigo `copia_dono` fica: a tela o chama "Cópia de
 # segurança por e-mail", decisao de 03/12/2026)
-GRUPO = {"planilha": "planilha", "espelho": "espelho", "protocolo": "nota", "assinados": "assinados",
+GRUPO = {"planilha": "planilha", "planilha_complemento": "planilha", "resposta_pedido": "resposta", "espelho": "espelho", "protocolo": "nota", "assinados": "assinados",
          "pleito_reajuste": "carta", "pleito_reiteracao": "carta", "carta_prazo": "carta", "conclusao": "carta",
          "cobranca_certidoes": "certidao", "alertas_seguranca": "alerta", "copia_dono": "dono", "teste": "teste"}
 # A ordem e o nome de cada grupo na tela (coluna Tipo e filtro)
 TIPOS = [("planilha", "Planilha e carta"), ("espelho", "Espelho ao faturamento"), ("nota", "Nota ao órgão"),
-         ("assinados", "Documentos assinados"), ("carta", "Carta de reajuste ou prazo"),
+         ("resposta", "Resposta ao órgão"),
+         ("assinados", "Documentos assinados"), ("carta", "Carta da obra"),
          ("certidao", "Cobrança de certidão"), ("alerta", "Alerta de segurança"),
          ("dono", "Cópia de segurança por e-mail"), ("teste", "Teste de envio"), ("outro", "Outro envio")]
 PERIODOS = {"30": 30, "7": 7, "todo": None}
@@ -174,7 +177,7 @@ def _externos(conn, desde: str | None, obras: _Obras) -> list[dict]:
                 "quando": (quando or "")[:10] or None, "so_dia": True,
                 "registrado_em": tempo.iso_utc(registrado) if registrado else None, "conta": conta,
                 "para": [], "copia": [], "cco": [], "assunto": None, "lista_anexos": [], "anexos": 0, **obras.campos(cid),
-                "medicoes": [{**m, **obras.campos(m["contrato_id"])} for m in ms], **extra}
+                "medicoes": [{**m, **obras.campos(m["contrato_id"])} for m in ms], "numero_oficio": None, **extra}
 
     for r in conn.execute("SELECT a.id, a.depois, a.criado_em, u.nome FROM audit_log a LEFT JOIN usuarios u "
                           "ON u.id=a.usuario_id WHERE a.acao='notas.envio_externo' AND a.criado_em >= ? ORDER BY a.id",
@@ -182,7 +185,8 @@ def _externos(conn, desde: str | None, obras: _Obras) -> list[dict]:
         d = medicoes._json_dict(r["depois"]) or {}
         out.append(linha(f"xn{r['id']}", "nota", "protocolo", d.get("enviado_em"), r["criado_em"], r["nome"],
                          _medicoes_de(conn, d.get("medicoes") or []), observacao=d.get("observacao"),
-                         numero_protocolo=d.get("numero_oficio"), arquivo=bool(d.get("eml"))))
+                         numero_protocolo=d.get("numero_processo"), numero_oficio=d.get("numero_oficio"),
+                         arquivo=bool(d.get("eml"))))
     for r in conn.execute("SELECT e.id, e.contrato_id, e.envio_externo_em, e.envio_externo_observacao, "
                           "e.envio_externo_registrado_em, u.nome FROM espelhos e LEFT JOIN usuarios u "
                           "ON u.id=e.envio_externo_por WHERE e.envio_externo_em IS NOT NULL "
@@ -192,21 +196,40 @@ def _externos(conn, desde: str | None, obras: _Obras) -> list[dict]:
             "ON m.id=em.medicao_id WHERE em.espelho_id=? ORDER BY m.tipo='reajuste', m.numero", (r["id"],))]
         out.append(linha(f"xe{r['id']}", "espelho", "espelho", r["envio_externo_em"], r["envio_externo_registrado_em"],
                          r["nome"], ms, cid=r["contrato_id"], observacao=r["envio_externo_observacao"]))
-    for r in conn.execute("SELECT a.id, a.entidade_id, a.depois, a.criado_em, u.nome FROM audit_log a LEFT JOIN usuarios u "
-                          "ON u.id=a.usuario_id WHERE a.acao=? AND a.criado_em >= ? ORDER BY a.id",
-                          (medicao_planilhas.ENVIO, corte)):
+    planilhas = conn.execute("SELECT a.id, a.entidade_id, a.depois, a.criado_em, u.nome FROM audit_log a LEFT JOIN usuarios u "
+                             "ON u.id=a.usuario_id WHERE a.acao=? AND a.criado_em >= ? ORDER BY a.id",
+                             (medicao_planilhas.ENVIO, corte)).fetchall()
+    desfeitos = medicao_planilhas.envios_desfeitos(conn, list({r["entidade_id"] for r in planilhas}))
+    for r in planilhas:
         d = medicoes._json_dict(r["depois"]) or {}
-        if d.get("origem") != "externo":
+        if d.get("origem") != "externo" or r["id"] in desfeitos:
             continue
         out.append(linha(f"xp{r['id']}", "planilha", "planilha", d.get("enviado_em"), r["criado_em"], r["nome"],
                          _medicoes_de(conn, [r["entidade_id"]]), meio_externo=d.get("meio"),
-                         numero_protocolo=d.get("numero_protocolo"), versao=d.get("versao")))
+                         numero_protocolo=d.get("numero_protocolo"), numero_oficio=d.get("numero_oficio"),
+                         versao=d.get("versao")))
     for r in conn.execute("SELECT a.id, a.medicao_id, a.reajuste_id, a.assinado_em, a.motivo, a.criado_em, a.eml, u.nome "
                           "FROM medicao_assinados_envios a LEFT JOIN usuarios u ON u.id=a.usuario_id "
                           "WHERE a.origem='externo' AND a.criado_em >= ? ORDER BY a.id", (corte,)):
         out.append(linha(f"xa{r['id']}", "assinados", "assinados", r["assinado_em"], r["criado_em"], r["nome"],
                          _medicoes_de(conn, [r["medicao_id"], r["reajuste_id"]]), observacao=r["motivo"],
                          arquivo=bool(r["eml"])))
+    for r in conn.execute("SELECT p.*, u.nome FROM pleitos p LEFT JOIN usuarios u ON u.id=p.envio_externo_por "
+                          "WHERE p.envio_externo_registrado_em >= ? AND p.situacao='enviado' ORDER BY p.id", (corte,)):
+        p = dict(r)
+        out.append(linha(f"xc{p['id']}", "carta", pleitos._tipo_envio(p), p["enviado_em"], p["envio_externo_registrado_em"],
+                         p["nome"], [], cid=p["contrato_id"], assunto=pleitos._rotulo(p),
+                         meio_externo=pleitos.ROTULO_MEIO.get(p["envio_externo_meio"], p["envio_externo_meio"]),
+                         numero_protocolo=p["envio_externo_protocolo"], numero_oficio=p["numero_oficio"],
+                         observacao=p["envio_justificativa"], arquivo=bool(p["envio_externo_arquivo"])))
+    for r in conn.execute("SELECT ce.*, u.nome FROM cartas_externas ce LEFT JOIN usuarios u ON u.id=ce.registrado_por "
+                          "WHERE ce.removida_em IS NULL AND ce.registrado_em >= ? ORDER BY ce.id", (corte,)):
+        tipo = None if r["tipo"] == "outro" else cartas_externas.TIPOS[r["tipo"]]       # "Outra carta": o assunto diz qual
+        assunto = ": ".join(x for x in (tipo, r["assunto"]) if x)
+        out.append(linha(f"xo{r['id']}", "carta", "carta_externa", r["enviado_em"], r["registrado_em"], r["nome"], [],
+                         cid=r["contrato_id"], assunto=assunto,
+                         meio_externo=pleitos.ROTULO_MEIO.get(r["meio"], r["meio"]), numero_protocolo=r["protocolo"],
+                         numero_oficio=r["numero_oficio"], arquivo=bool(r["arquivo"])))
     return out
 
 

@@ -527,7 +527,7 @@ export type Envio = {
   // a copia por e-mail junta as partes
   partes?: number; partes_enviadas?: number; alerta?: string | null;
   // o envio externo registrado
-  observacao?: string | null; numero_protocolo?: string | null; arquivo?: boolean; meio_externo?: string | null;
+  observacao?: string | null; numero_protocolo?: string | null; numero_oficio?: string | null; arquivo?: boolean; meio_externo?: string | null;
   versao?: number | null; registrado_em?: string | null;
   // o e-mail que nao saiu e ainda nao se resolveu (`falhas_envio`); `texto` e' o motivo pronto para a tela
   falha?: { motivo: "reconectar" | "erro"; texto: string; tentativas: number; primeira_em: string };

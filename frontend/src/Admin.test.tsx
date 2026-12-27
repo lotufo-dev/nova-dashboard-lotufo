@@ -704,6 +704,21 @@ describe("Administração > Envios", () => {
     expect(screen.getByRole("dialog", { name: "Detalhes do envio" }).textContent).toContain("teste, foi para teste@exemplo.com.br");
   });
 
+  it("a carta por fora diz qual é; a nota por fora separa o processo do órgão do nosso ofício", async () => {
+    const fora = { meio: "externo" as const, para: [], lista_anexos: [], anexos: 0, assunto: null };
+    servir({ "/api/admin/envios": { ...resposta, tipos: [{ id: "nota", nome: "Nota ao órgão" }, { id: "carta", nome: "Carta da obra" }], envios: [
+      envio("x1", { ...fora, numero_protocolo: null, numero_oficio: "002/2026" }),
+      envio("x2", { ...fora, tipo: "carta", codigo: "carta_prazo", assunto: "Pedido de prorrogação", meio_externo: "SIGA/SEI",
+                    numero_protocolo: "ORGAO-PRO-2026/00031", numero_oficio: "081/2026", medicoes: [], arquivo: true })] } });
+    abrir("envios");
+    const carta = (await screen.findByText("Pedido de prorrogação")).closest("tr")!;
+    expect(carta.textContent).toContain("SIGA/SEI · ORGAO-PRO-2026/00031");
+    expect(screen.getByText("ofício 002/2026")).toBeTruthy();
+    fireEvent.click(carta);
+    expect(screen.getByRole("dialog", { name: "Detalhes do envio" }).textContent).toMatch(
+      /Nº do protocoloORGAO-PRO-2026\/00031Nº do ofício081\/2026AssuntoPedido de prorrogação.*Carta anexadasim/);
+  });
+
   it("sem resultado no período: o convite a ver todo o período", async () => {
     servir({ "/api/admin/envios": { ...resposta, envios: [] } });
     abrir("envios");

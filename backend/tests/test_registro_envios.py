@@ -101,7 +101,7 @@ def test_envios_externos_de_nota_planilha_e_espelho(conn, base):
     with db.mutacao(conn):
         auditoria.registrar(conn, base["uid"], "notas.envio_externo", "medicao", base["mid"], None,
                             {"medicoes": [base["mid"]], "enviado_em": "2026-11-28", "observacao": "Pelo SIGA",
-                             "eml": "x.eml", "numero_oficio": "002/2025"})
+                             "eml": "x.eml", "numero_oficio": "002/2025", "numero_processo": "ORGAO-PRO-2026/00020"})
         auditoria.registrar(conn, base["uid"], medicao_planilhas.ENVIO, "medicao", base["mid"], None,
                             {"origem": "externo", "versao": 1, "enviado_em": "2026-11-26", "meio": "SIGA",
                              "numero_protocolo": "003/2022"})
@@ -116,14 +116,58 @@ def test_envios_externos_de_nota_planilha_e_espelho(conn, base):
     por_tipo = {e["tipo"]: e for e in registro_envios.listar(conn)["envios"]}
     assert set(por_tipo) == {"nota", "planilha", "espelho"}
     n = por_tipo["nota"]
-    assert (n["meio"], n["quando"], n["so_dia"], n["numero_protocolo"], n["observacao"], n["arquivo"]) == (
-        "externo", "2026-11-28", True, "002/2025", "Pelo SIGA", True)
+    assert (n["meio"], n["quando"], n["so_dia"], n["numero_protocolo"], n["numero_oficio"], n["observacao"],
+            n["arquivo"]) == ("externo", "2026-11-28", True, "ORGAO-PRO-2026/00020", "002/2025", "Pelo SIGA", True)
     assert n["obra_numero"] == "082/2025" and n["medicoes"][0]["titulo"] == "14ª Medição" and n["conta"] == "Engenharia"
     p = por_tipo["planilha"]
     assert (p["meio_externo"], p["numero_protocolo"], p["versao"]) == ("SIGA", "003/2022", 1)
     assert por_tipo["espelho"]["observacao"] == "Entregue em mãos" and por_tipo["espelho"]["contrato_id"] == base["cid"]
     # do mais novo ao mais antigo pela data informada
     assert [e["tipo"] for e in registro_envios.listar(conn)["envios"]] == ["nota", "planilha", "espelho"]
+
+
+def test_envio_por_fora_desfeito_sai_da_lista(conn, base):
+    """Errou a data, desfez e registrou de novo: a lista mostra um envio so', o que a pagina da medicao mostra."""
+    def evento(acao, depois):
+        with db.mutacao(conn):
+            auditoria.registrar(conn, base["uid"], acao, "medicao", base["mid"], None, depois)
+        return conn.execute("SELECT MAX(id) FROM audit_log").fetchone()[0]
+    errado = evento(medicao_planilhas.ENVIO, {"origem": "externo", "versao": 1, "enviado_em": "2026-11-02"})
+    evento(medicao_planilhas.ENVIO_DESFEITO, {"envio_auditoria_id": errado, "versao": 1})
+    assert registro_envios.listar(conn)["envios"] == []
+    certo = evento(medicao_planilhas.ENVIO, {"origem": "externo", "versao": 1, "enviado_em": "2026-11-22"})
+    assert [(e["id"], e["quando"]) for e in registro_envios.listar(conn)["envios"]] == [(f"xp{certo}", "2026-11-22")]
+
+
+def test_cartas_registradas_por_fora_aparecem(conn, base):
+    """O pedido de prorrogacao, a conclusao e as outras cartas da obra tambem sairam em nome da empresa. A removida por
+    engano, nao."""
+    from app import cartas_externas
+    hoje = tempo.hoje_local()
+    with db.mutacao(conn):
+        pid = conn.execute("INSERT INTO pleitos (contrato_id, tipo, situacao, numero_oficio, enviado_em, envio_externo_meio, "
+                           "envio_externo_protocolo, envio_externo_por, envio_externo_registrado_em) VALUES (?, 'prazo', "
+                           "'enviado', 'CT-081-EX-2026', ?, 'siga_sei', 'ORGAO-PRO-2026/00031', ?, datetime('now'))",
+                           (base["cid"], hoje.isoformat(), base["uid"])).lastrowid
+    ontem = (hoje - datetime.timedelta(days=1)).isoformat()
+    carta = cartas_externas.registrar(conn, base["uid"], base["cid"], "reequilibrio", ontem, "protocolo", "080/2026", hoje=hoje)
+    outra = cartas_externas.registrar(conn, base["uid"], base["cid"], "garantia", ontem, "email", hoje=hoje)
+    cartas_externas.remover(conn, base["uid"], outra["id"], "registrada na obra errada")
+    p, c = registro_envios.listar(conn)["envios"]
+    assert (p["id"], p["tipo"], p["meio"], p["assunto"], p["meio_externo"], p["numero_protocolo"], p["numero_oficio"]) == (
+        f"xc{pid}", "carta", "externo", "Pedido de prorrogação", "SIGA/SEI", "ORGAO-PRO-2026/00031", "CT-081-EX-2026")
+    assert (c["id"], c["tipo"], c["assunto"], c["meio_externo"], c["quando"], c["obra_numero"], c["conta"]) == (
+        f"xo{carta['id']}", "carta", "Pedido de reequilíbrio", "protocolo no órgão", ontem, "082/2025", "Engenharia")
+
+
+def test_complemento_e_resposta_ao_pedido_tem_nome(conn, base):
+    with db.mutacao(conn):
+        for tipo in ("planilha_complemento", "resposta_pedido"):
+            _envio(conn, base["uid"], tipo, _carimbo(1), medicoes=[base["mid"]])
+    r = registro_envios.listar(conn)
+    nome = {t["id"]: t["nome"] for t in r["tipos"]}
+    assert {e["codigo"]: nome[e["tipo"]] for e in r["envios"]} == {
+        "planilha_complemento": "Planilha e carta", "resposta_pedido": "Resposta ao órgão"}
 
 
 def test_o_que_nao_saiu_vem_primeiro_ate_se_resolver(conn, base):
