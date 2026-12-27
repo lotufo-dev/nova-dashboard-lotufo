@@ -102,6 +102,8 @@ mesmo valor e um lançamento ativo só, que não está em outra medição nem co
   Se o valor digitado é o do RM, o errado é o outro: ele perde o número, sai do envio e volta a pedir os dados. Sem o RM
   não há como saber, e a pessoa solta de novo o que está errado. Com o mesmo valor é segunda via, e o PDF que ficou sem
   nota só volta à lista do passo Notas enquanto falta nota ou PDF na medição (`notas.documentos_sem_nota`).
+- No par medição e reajuste, o número errado pode pôr a nota na outra metade. O PDF certo (o que o sistema lê, ou o
+  digitado com o valor do RM) a leva para a única metade que espera aquele valor, enquanto a outra não foi ao órgão.
 - A nota que o RM ainda não trouxe fica, como o lançamento do RM, com o último PDF e os dados dele. Só a que o sistema leu
   não dá lugar à digitada na mesma medição.
 - No resto nada se mexe sozinho. A versão que tirava a nota da outra medição quando o vínculo era só pelo valor foi
