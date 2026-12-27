@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, apiForm, mensagemDeErro, type ProgressoDoEnvio } from "./api";
 import { BarraDoEnvio, textoDoProgresso } from "./arquivosKit";
 import CampoValor from "./CampoValor";
-import { Extrato, MIN_JUSTIFICATIVA_SEM_BOLETIM, type Entrada, type Previa } from "./Espelho";
+import { conferenciaMudou, Extrato, MIN_JUSTIFICATIVA_SEM_BOLETIM, type Entrada, type Previa } from "./Espelho";
 import { competenciaDaTela, competenciaParaTela, mascaraCompetencia } from "./CampoCompetencia";
 import type { BaseSugerida, SugestaoReajuste } from "./CampoReajuste";
 import { brl, digitosParaBrl, fmtTamanho } from "./formato";
@@ -1124,8 +1124,13 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
     let r: { espelho_id: number };
     try {
       r = await api<{ espelho_id: number }>(`/api/contratos/${contratoId}/espelho`, { method: "POST",
-        body: JSON.stringify({ ...corpo(), ...(semBoletim ? { justificativa_sem_boletim: justificativa.trim() } : {}) }) });
-    } catch (e) { setRecusa(mensagemDeErro(e)); setPrevia(null); setOcupado(null); return; }
+        body: JSON.stringify({ ...corpo(), ...(previa?.conferido ? { conferido: previa.conferido } : {}), ...(semBoletim ? { justificativa_sem_boletim: justificativa.trim() } : {}) }) });
+    } catch (e) {
+      setRecusa(mensagemDeErro(e)); setPrevia(null); setOcupado(null);
+      // outra pessoa registrou esta medicao com a conferencia aberta: o nº aponta para ela
+      if (conferenciaMudou(e) && e.corpo.medicao_id) setExistente({ numero: f.numero, medicao_id: e.corpo.medicao_id });
+      return;
+    }
     // gravado: daqui em diante nada se repete (gerar de novo faria a versao 2); sem ler qual medicao, abre a obra
     aoSujar(null);
     const esp = await api<{ medicoes: { id: number; tipo: string }[] }>(`/api/espelhos/${r.espelho_id}`).catch(() => null);

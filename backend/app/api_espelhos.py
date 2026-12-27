@@ -14,6 +14,19 @@ router = APIRouter()
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
+class EspelhoVisto(BaseModel):
+    id: int
+    versao: int
+    enviado: bool
+
+
+class ConferidoIn(BaseModel):
+    """O `conferido` da previa, devolvido como veio (`espelhos._conferido`)."""
+    medicoes: dict[str, int | None] = Field(max_length=5)
+    valores: dict[str, int | None] = Field(max_length=5)
+    espelhos: list[EspelhoVisto] = Field(max_length=50)
+
+
 class EspelhoIn(BaseModel):
     numero: int = Field(ge=1, le=999)
     competencia: str = Field(pattern=COMPETENCIA)
@@ -25,6 +38,8 @@ class EspelhoIn(BaseModel):
     periodo_fim: str | None = Field(default=None, max_length=10)
     # issue #284: "seguir sem boletim" na medicao que ja' existia antes do espelho (vai para a auditoria)
     justificativa_sem_boletim: str | None = Field(default=None, max_length=500)
+    # so' na geracao: diferente do de agora, 409 `CONFERENCIA_MUDOU`
+    conferido: ConferidoIn | None = None
 
 
 class EnvioIn(BaseModel):
@@ -34,6 +49,8 @@ class EnvioIn(BaseModel):
     assunto: str = Field(min_length=1, max_length=300)
     corpo: str = Field(max_length=20000)
     reenviar: bool = False          # versao ja' enviada: so' manda de novo confirmado (S8, 10/10/2026)
+    # {medicao: aprovado} confirmado para o espelho com o valor de antes (409 `APROVADO_MUDOU`)
+    aprovado_visto: dict[int, int] | None = Field(default=None, max_length=5)
 
 
 def _centavos(entradas: dict[str, str]) -> dict[str, int]:
@@ -98,7 +115,11 @@ def gerar(contrato_id: ID, dados: EspelhoIn, usuario: dict = Depends(exigir("edi
         eid = espelhos.gerar(conn, usuario, contrato_id, dados.numero, dados.competencia,
                              _centavos(dados.entradas), dados.motivo,
                              espelhos.validar_periodo(dados.competencia, dados.periodo_inicio, dados.periodo_fim),
-                             justificativa_sem_boletim=dados.justificativa_sem_boletim)
+                             justificativa_sem_boletim=dados.justificativa_sem_boletim,
+                             conferido=dados.conferido.model_dump() if dados.conferido else None)
+    except espelhos.ConferenciaMudou as e:
+        conn.rollback()
+        raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:
         conn.rollback()
         raise HTTPException(422, str(e)) from None
@@ -155,7 +176,8 @@ def enviar(espelho_id: ID, dados: EnvioIn, usuario: dict = Depends(exigir("edita
     try:
         eid = espelhos.enviar(conn, {"id": usuario["id"], "email": usuario["email"]}, espelho_id,
                               _emails(dados.para), _emails(dados.copia), dados.assunto.strip(), dados.corpo,
-                              cco=_emails(dados.cco), reenviar=dados.reenviar)
+                              cco=_emails(dados.cco), reenviar=dados.reenviar,
+                              aprovado_visto=dados.aprovado_visto)
     except envio_reserva.EnvioEmAndamento as e:
         conn.rollback()
         raise HTTPException(409, detail=e.detalhe()) from None

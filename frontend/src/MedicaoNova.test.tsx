@@ -998,6 +998,28 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     expect(api.mock.calls.filter(([u, o]) => String(u).endsWith("/contratos/7/espelho") && o?.method === "POST")).toHaveLength(1);
   });
 
+  it("espelho direto: o colega gerou com a conferência aberta: a recusa diz o que houve e o nº leva à medição dele", async () => {
+    const conferido = { medicoes: { execucao: null }, valores: { execucao: null }, espelhos: [] };
+    const MSG = "O espelho não foi gerado: Engenharia gerou a versão 1 deste espelho às 13:27. Confira de novo antes de gerar.";
+    responder();
+    const normal = api.getMockImplementation()!;
+    api.mockImplementation(async (url: string, op?: { method?: string }) => {
+      if (url.endsWith("/espelho") && !op?.method) return { regra: { situacao: "ativa", entradas: [{ chave: "exec", rotulo: "Execução", natureza: "execucao" }] }, espelhos: [] };
+      if (url.endsWith("/espelho/previa")) return { saidas: [], medicoes: [{ tipo: "execucao", valor_centavos: 100, existente: null }], avisos: [], periodo: "11/2026", conferido };
+      if (url.endsWith("/espelho") && op?.method === "POST") throw new ApiErro(409, MSG, { codigo: "CONFERENCIA_MUDOU", medicao_id: 88 });
+      return normal(url);
+    });
+    await abrir({ busca: { porta: "espelho" } });
+    await waitFor(() => expect((screen.getByLabelText("Nº da medição") as HTMLInputElement).value).toBe("13"));
+    fireEvent.change(screen.getByLabelText("Execução"), { target: { value: "1,00" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Conferir espelho" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Gerar espelho e abrir a medição" })); });
+    const post = api.mock.calls.find(([u, o]) => String(u).endsWith("/contratos/7/espelho") && o?.method === "POST")!;
+    expect(JSON.parse(post[1].body).conferido).toEqual(conferido);
+    expect(screen.getByText(/Engenharia gerou a versão 1 deste espelho às 13:27/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Abrir a 13ª medição/ }).getAttribute("href")).toBe("/obras/7/medicoes/88");
+  });
+
   it("espelho direto: o nº que já existe avisa ao digitar, com o link (#1078)", async () => {
     const ENTRADAS = [{ chave: "exec", rotulo: "Execução", natureza: "execucao" }];
     responder({ avisos: { ...AVISOS, numero_existente: { medicao_id: 61, estado: "nota_emitida", rotulo: "Nota emitida" } } });

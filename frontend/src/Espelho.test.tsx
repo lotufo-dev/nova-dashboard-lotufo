@@ -423,6 +423,71 @@ describe("Espelho", () => {
     expect((await screen.findByText("Arquivo já anexado.")).closest(".k-toast")!.textContent).toContain("oficio.pdf já estava anexado a esta medição.");
   });
 
+  const MUDOU = (aprovado: number) => [{ medicao_id: 1, medicao: "Medição 10 de execução", aprovado_centavos: aprovado, espelho_centavos: 60000001 }];
+  /** O servidor do envio: a prévia com `mudou`, e o POST que só aceita o aprovado `atual` confirmado. */
+  function envioComAprovado(mudou: ReturnType<typeof MUDOU>, atual: number) {
+    const posts: Record<string, unknown>[] = [];
+    api.mockImplementation((caminho: string, opts?: RequestInit) => {
+      if (caminho === "/api/contratos/1/espelho") return Promise.resolve({ regra: REGRA, espelhos: [ESPELHO],
+        aprovado_mudou: { 1: { aprovado_centavos: atual, espelho_centavos: 60000001 } } });
+      if (caminho === "/api/espelhos/7/envio") return Promise.resolve({ para: ["fat@exemplo.com.br"], copia: [], assunto: "Emissão NF",
+        corpo: "Bom dia.", anexos: [], total: 0, limite: 1, avisos: [], aprovado_mudou: mudou });
+      if (caminho === "/api/espelhos/7/enviar") {
+        const corpo = JSON.parse(String(opts?.body));
+        posts.push(corpo);
+        return corpo.aprovado_visto?.[1] === atual ? Promise.resolve({ envio_id: 10 })
+          : Promise.reject(new ApiErro(409, "O e-mail não foi enviado: o aprovado mudou", { codigo: "APROVADO_MUDOU", aprovado_mudou: MUDOU(atual) }));
+      }
+      return Promise.resolve([]);
+    });
+    return posts;
+  }
+  const CONFIRMO = "Confirmo o envio com o valor do espelho, diferente do aprovado";
+
+  it("o aprovado mudou com a janela aberta: o e-mail não sai, a janela diz os dois valores e só segue com a confirmação do de agora", async () => {
+    const posts = envioComAprovado([], 55000003);
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao faturamento" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Enviar ao faturamento" }));
+    expect(janela.queryByLabelText(CONFIRMO)).toBeNull();
+    fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
+    expect(await janela.findByText("O aprovado mudou depois do espelho.")).toBeTruthy();
+    expect(janela.getByText(/^O espelho leva R\$\s600\.000,01, e o aprovado agora é R\$\s550\.000,03\.$/)).toBeTruthy();
+    expect(posts[0].aprovado_visto).toBeUndefined();
+    fireEvent.click(janela.getByLabelText(CONFIRMO));
+    fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
+    expect(await screen.findByText("E-mail enviado ao faturamento.")).toBeTruthy();
+    expect(posts[1].aprovado_visto).toEqual({ 1: 55000003 });
+  });
+
+  it("o aprovado mudou antes de abrir a janela: ela já avisa, e Gerar novamente abre o formulário com o de agora", async () => {
+    envioComAprovado(MUDOU(55000003), 55000003);
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao faturamento" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Enviar ao faturamento" }));
+    fireEvent.click(janela.getByRole("button", { name: "Gerar novamente" }));
+    expect((await screen.findByLabelText("Valor da medição") as HTMLInputElement).value).toBe("550.000,03");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a conferência de antes não gera: a recusa diz o que mudou e volta ao formulário com o digitado", async () => {
+    const conferido = { medicoes: { execucao: 1 }, valores: { execucao: null }, espelhos: [] };
+    const MSG = "O espelho não foi gerado: Engenharia gerou a versão 1 deste espelho às 13:27. Confira de novo antes de gerar.";
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [] }).mockResolvedValueOnce({ ...PREVIA, conferido })
+      .mockRejectedValueOnce(new ApiErro(409, MSG, { codigo: "CONFERENCIA_MUDOU", medicao_id: 1 })).mockResolvedValue({ regra: REGRA, espelhos: [ESPELHO] });
+    const aoMudar = vi.fn();
+    montar(<Espelho contratoId={1} podeEditar aoMudar={aoMudar} medicao={MEDICAO} />);
+    await abrirFormulario();
+    preencher("10", "2026-05");
+    fireEvent.change(screen.getByLabelText("Valor da medição"), { target: { value: "600.000,01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Conferir antes de gerar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar espelho" }));
+    expect(await screen.findByText(MSG)).toBeTruthy();
+    expect(JSON.parse(api.mock.calls[2][1].body).conferido).toEqual(conferido);
+    expect((screen.getByLabelText("Valor da medição") as HTMLInputElement).value).toBe("600.000,01");
+    expect(aoMudar).toHaveBeenCalled();
+  });
+
   it("versão já enviada: reenvio só com a confirmação marcada (S8)", async () => {
     const enviado = { ...ESPELHO, envio: { id: 9, remetente: "eng@exemplo.com.br", para: ["fat@exemplo.com.br"], copia: [], assunto: "A",
       enviado_em: "2026-10-10 13:00:00" } };
