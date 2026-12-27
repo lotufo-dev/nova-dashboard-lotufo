@@ -349,13 +349,13 @@ describe("JanelaAncoras", () => {
       expect([feitos(), juntos]).toEqual([["a.pdf", "b.pdf", "c.pdf"], 1]);
     });
 
-    it("recomeça 1,5 s depois da última letra do nome, sem passar na frente do PDF em curso", async () => {
+    it("recomeça 0,7 s depois da última letra do nome, sem passar na frente do PDF em curso", async () => {
       render(<JanelaAncoras aoFechar={() => {}} />);
       soltar("a.pdf", "b.pdf");
       await passar(400);
       fireEvent.click(screen.getByRole("checkbox", { name: "Fiscal do órgão" }));
       const nome = screen.getByLabelText("Nome como está impresso");
-      for (const texto of ["A", "An", "Ana", "Ana Souza"]) { fireEvent.change(nome, { target: { value: texto } }); await passar(1400); }
+      for (const texto of ["A", "An", "Ana", "Ana Souza"]) { fireEvent.change(nome, { target: { value: texto } }); await passar(600); }
       await responder(0);                                 // a leitura sem nome terminou: o resto dela nao segue
       expect(feitos()).toEqual(["a.pdf"]);
       expect(linhas()).toEqual(["lendo", "lendo"]);
@@ -377,14 +377,14 @@ describe("JanelaAncoras", () => {
       fireEvent.click(screen.getByRole("checkbox", { name: "Fiscal do órgão" }));
       const nome = screen.getByLabelText("Nome como está impresso");
       fireEvent.change(nome, { target: { value: "Ana Souza" } });
-      await passar(1500);
+      await passar(700);
       await responder(0);
       await responder(1);
       const doNomeCerto = () => [linhas(), screen.queryAllByRole("button", { name: "Ver as páginas com âncora" }).length,
         screen.queryAllByText(/^Fiscal do órgão: o nome informado não aparece impresso no pacote/).length];
       expect(doNomeCerto()).toEqual([["lido", "lido"], 2, 1]);
       fireEvent.change(nome, { target: { value: "Ana Souzaa" } });
-      await passar(1500);
+      await passar(700);
       expect(pedidos.map(p => p.papeis.fiscal)).toEqual(["Ana Souza", "Ana Souza", "Ana Souzaa"]);
       fireEvent.change(nome, { target: { value: "Ana Souza" } });
       expect(doNomeCerto()).toEqual([["lido", "lido"], 2, 1]);

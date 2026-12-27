@@ -444,7 +444,7 @@ export function JanelaLiberarEnvio({ titulo, obra, salvando, agir, aoFechar, err
 type LeituraPdf = { chave: string; paginas?: PaginaAncora[]; erro?: string };
 type PdfDaJanela = { arquivo: File; n: number };
 
-const PAUSA_DE_QUEM_ESCREVE_MS = 1500;   // cada nome escrito refaz a leitura de todos os PDFs
+const PAUSA_DE_QUEM_ESCREVE_MS = 700;    // cada nome escrito refaz a leitura de todos os PDFs
 const PAUSA_DO_PDF_NOVO_MS = 400;
 // O codigo da recusa de fila (api_ancoras_docusign.py): o servidor le um pacote por vez e recusa quem espera 10 s. As
 // tentativas passam dos 120 s da leitura mais longa que pode estar na frente.
