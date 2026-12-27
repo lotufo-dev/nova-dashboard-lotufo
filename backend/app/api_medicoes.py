@@ -28,7 +28,7 @@ log = logging.getLogger("app.medicoes")
 # [0-9] em vez de \d de proposito: o \d do Python casa DIGITO UNICODE (arabe-indico,
 # devanagari...). "٢٠٢٦-07" passaria por aqui e so morreria no GLOB '[0-9]...' do
 # SQLite, como IntegrityError dentro do handler -> 500.
-COMPETENCIA = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
+COMPETENCIA = r"^(20[0-9]{2}|2100)-(0[1-9]|1[0-2])$"      # a faixa de `tempo.conferir_data_digitada`
 
 # Maior inteiro que o SQLite grava numa coluna INTEGER (int64). Acima disso o driver
 # levanta OverflowError DENTRO do handler -> 500. Mesmo teto de api_contratos.py.

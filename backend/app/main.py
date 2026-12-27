@@ -201,6 +201,19 @@ def create_app() -> FastAPI:
                             content={"detail": "Banco de dados ocupado — tente novamente "
                                                "em instantes."})
 
+    @app.exception_handler(OverflowError)
+    @app.exception_handler(UnicodeEncodeError)
+    def valor_impossivel(request: Request, exc: Exception):
+        """A data ou o numero que passa do que o computador conta e o texto com meio emoji: quem pediu le a causa, em vez de
+        "servidor indisponivel, tente de novo". Vai para o log inteiro: pode ser um dado ja' gravado. Depois que um e-mail
+        saiu nao chega aqui (`correio.EnvioNaoRegistrado`)."""
+        if isinstance(exc, UnicodeEncodeError) and exc.reason != "surrogates not allowed":
+            raise exc
+        logging.getLogger("app.main").warning("valor impossivel em %s %s", request.method, request.url.path, exc_info=exc)
+        return JSONResponse(status_code=422, content={"detail": (
+            "Um dos valores está fora do limite aceito: confira as datas e os números" if isinstance(exc, OverflowError)
+            else "Um dos textos tem um caractere que o sistema não aceita: apague-o e digite de novo")})
+
     @app.exception_handler(RequestValidationError)
     def validacao(request: Request, exc: RequestValidationError):
         """A lista `detail` com `loc` (a tela diz o campo) e `msg` em portugues; sem `input`, que ecoava o corpo."""

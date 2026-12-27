@@ -89,7 +89,7 @@ def normalizar_numero(numero: str | None) -> str:
 
 
 def _texto(valor) -> str:
-    return (valor or "").strip()
+    return (valor or "").replace("\x00", "").strip()       # so' o caractere nulo e' vazio, e o banco o recusava
 
 
 def _data_iso(data_br: str) -> str:

@@ -28,8 +28,10 @@ ESTADOS_NO_ACUMULADO = (*ESTADOS_NO_MEDIDO, "planilha_gerada")
 
 
 def _mes_seguinte(competencia: str) -> str:
+    if competencia >= "9999-12":        # o ultimo mes do calendario, gravado antes do limite da competencia
+        return competencia
     ano, mes = int(competencia[:4]), int(competencia[5:7])
-    return f"{ano + mes // 12}-{mes % 12 + 1:02d}"
+    return f"{ano + mes // 12:04d}-{mes % 12 + 1:02d}"
 
 
 def _mes_br(competencia: str) -> str:
@@ -112,7 +114,7 @@ def periodo_sugerido(conn, contrato_id: int, tipo: str, numero: int, competencia
     periodo quebrado continua de onde parou); senao, do dia 1 (a anterior sem periodo, ou longe da competencia)."""
     inicio, fim = espelho.periodo_do_mes(competencia)
     ant = _anterior(conn, contrato_id, tipo, numero)
-    if ant is None or not ant["periodo_fim"]:
+    if ant is None or not ant["periodo_fim"] or ant["periodo_fim"] >= datetime.date.max.isoformat():     # nao ha' dia seguinte
         return inicio, fim
     seguinte = (datetime.date.fromisoformat(ant["periodo_fim"]) + datetime.timedelta(days=1)).isoformat()
     primeiro = datetime.date.fromisoformat(inicio)

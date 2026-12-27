@@ -608,6 +608,8 @@ def anexar_no_par(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, t
     """O anexo da area de envio da pagina da medicao (issue #1072): a nota vai para a metade do par a que pertence
     (`destino_no_par`); a FRC assinada que a medicao solta recusa e' tentada na outra metade (a recusa que sobe e' a
     da medicao em que foi solta). A resposta traz `medicao_id`, a medicao que recebeu o PDF."""
+    if tipo_doc not in ("nfs", "fatura"):       # antes de ler o PDF: a leitura e' so' da nota
+        raise ValueError("tipo_doc: use nfs (nota) ou fatura (FRC)")
     if tipo_doc == "fatura":
         try:
             return {**anexar_pdf(conn, usuario, medicao_id, pdf, nome, tipo_doc), "medicao_id": medicao_id}

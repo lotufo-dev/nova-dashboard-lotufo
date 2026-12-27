@@ -37,6 +37,7 @@ def listar_auditoria(limite: int = Query(default=100, ge=1, le=500),
     if de:
         filtros.append("a.criado_em >= ?"); fparams.append(tempo.inicio_do_dia_utc(de.isoformat()))
     if ate:
+        ate = min(ate, tempo.hoje_local())      # "31/12/9999" e' "sem fim", e o dia seguinte a ele nao existe
         filtros.append("a.criado_em < ?")
         fparams.append(tempo.inicio_do_dia_utc((ate + datetime.timedelta(days=1)).isoformat()))
     # as clausulas sao frases fixas daqui; o que vem do cliente vai so' nos parametros
