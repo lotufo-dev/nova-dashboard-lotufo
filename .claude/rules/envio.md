@@ -120,7 +120,9 @@ paths:
   Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da
   planilha anexada à mão: o leitor (num processo à parte, uma por vez e com prazo: `leitor_planilha.ler_com_limite`), com o nosso nº
   da medição ou com o do órgão no nome e nas abas, acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
-  com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão), por isso não vira versão por
+  com "Usar como versão". Onde os dois nºs diferem, o nosso costuma ser o de outra medição no órgão: o total só dele não vale se a
+  planilha tem algo na coluna do nº do órgão, nem se ela pode ser a dessa outra (o mês no nome do arquivo separa;
+  `leitor_planilha.Desta`). A versão recebida conta como enviada (não volta ao órgão), por isso não vira versão por
   cima de revisão ainda não enviada nem de envio em andamento, e não vira sozinha quando o remetente é do domínio
   de quem enviou nem quando a resposta foi escrita antes da versão vigente, ou no dia em que
   ela saiu por fora e antes do registro (as respostas entram na ordem em que foram escritas, não na da leitura). O link do SIGA que o órgão corrige na mesma leitura vale o da mensagem mais nova que traz

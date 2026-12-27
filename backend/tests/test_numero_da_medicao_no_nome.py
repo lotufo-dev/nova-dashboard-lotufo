@@ -23,6 +23,17 @@ def test_numeros_no_nome(nome, esperado):
     assert lp.numeros_no_nome(nome) == esperado
 
 
+@pytest.mark.parametrize("nome, esperado", [
+    ("Planilha - Obra - 12ª Medição (07.2026).xlsx", {"2026-07"}),          # como o sistema escreve
+    ("12ª Medição (09_2026).xlsx", {"2026-09"}), ("Medição 09-2026.xlsx", {"2026-09"}), ("12ª Med 9 2026.xlsx", {"2026-09"}),
+    ("12ª Medição (06_2026 e 07_2026).xlsx", {"2026-06", "2026-07"}),
+    ("12ª Medição 10.11.2026.xlsx", set()), ("12ª Medição 10-11-2026.xlsx", set()),         # o dia em que se salvou
+    ("Contrato 082-2026 - 12ª Medição.xlsx", set()), ("Medição 54 2026.xlsx", set()), ("12ª Medição.xlsx", set()), (None, set()),
+])
+def test_meses_no_nome(nome, esperado):
+    assert lp.meses_no_nome(nome) == esperado
+
+
 @pytest.mark.parametrize("texto, esperado", [
     ("RODOVIA MT 388 - MEDIÇÃO 12", {12}), ("LOTE 2 - MEDIÇÃO 1", {1}), ("LOTE 2 - MEDIÇÃO Nº 1", {1}),
     ("RESUMO DA 12° MEDIÇÃO", {12}), ("12ª (DÉCIMA SEGUNDA) MEDIÇÃO", {12}), ("12ª - MEDIÇÃO 09/2026", {12}),

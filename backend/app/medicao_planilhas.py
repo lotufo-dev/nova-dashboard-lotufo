@@ -12,7 +12,7 @@ import logging
 import re
 from urllib.parse import urlsplit
 
-from app import arquivos, auditoria, contratos, db, dinheiro, envio_reserva, espelho, medicoes, reajuste, tempo
+from app import arquivos, auditoria, contratos, db, dinheiro, envio_reserva, espelho, leitor_planilha, medicoes, reajuste, tempo
 from app.medicoes import ESTADOS_NO_MEDIDO, LOTE_AUDITORIA, _data_br, _json_dict, nome_medicao, rotulo_estado
 
 log = logging.getLogger("app.medicao_planilhas")
@@ -234,6 +234,17 @@ def _sugestao(conn, contrato_id: int, tipo: str, escolhida: str | None = None, n
     return {"tipo": tipo, "numero": numero, "numero_orgao": numero_orgao, "competencia": competencia,
             "periodo_inicio": inicio, "periodo_fim": fim, "anterior": anterior_da_tela(conn, contrato_id, tipo, numero),
             **_saldo(conn, contrato_id, tipo, acumulado, None)}
+
+
+def para_o_leitor(conn, contrato_id: int, numero: int, no_orgao: int | None, competencia: str | None) -> dict:
+    """O que o leitor da planilha (`leitor_planilha.ler_com_limite`) precisa alem do nosso nº, onde o da medicao no orgao e'
+    outro: ele e o que separa a planilha dela da de outra da obra que no orgao tem o NOSSO nº."""
+    if no_orgao in (None, numero):
+        return {}
+    r = conn.execute("SELECT numero, tipo, competencia FROM medicoes WHERE contrato_id=? AND numero_orgao=? AND numero<>? "
+                     "AND tipo<>'reajuste' ORDER BY competencia DESC, id DESC LIMIT 1", (contrato_id, numero, numero)).fetchone()
+    outra = r and f"{medicoes.titulo(r).replace('Medição', 'medição')} ({_mes_br(r['competencia'])})"
+    return {"no_orgao": no_orgao, "desta": leitor_planilha.Desta(competencia, outra)}
 
 
 def _conferir_periodo(inicio: str, fim: str) -> None:

@@ -55,6 +55,24 @@ def test_planilha_com_o_numero_do_orgao_no_nome_se_le(api):
     assert _ler(cl, cid, arq, medicao_id=mid + 1000).status_code == 404
 
 
+def test_planilha_da_medicao_anterior_nao_preenche_a_seguinte(api):
+    """A nossa 11ª e' a 12ª do orgao: a planilha dela diz 12ª, o numero da medicao que se abre agora."""
+    cl, cid, _ = api
+    _planilha(cl, cid, numero=11, numero_orgao=12, competencia="2026-06", periodo_inicio="2026-06-01", periodo_fim="2026-06-30")
+    dados, nova = xlsx([resumo(12), controle(12), reajuste(12)]), {"numero_orgao": 13, "competencia": "2026-07"}
+    j = _ler(cl, cid, [("12ª Medição (06.2026).xlsx", dados)], **nova).json()
+    assert [j[k]["valor_centavos"] for k in ("medicao", "reajuste")] == [None, None]
+    assert j["medicao"]["motivo"] == j["reajuste"]["motivo"] == "o nome do arquivo diz 06/2026, e a medição lançada é a de 07/2026"
+    j = _ler(cl, cid, [("12ª Medição.xlsx", dados)], **nova).json()
+    assert j["medicao"]["valor_centavos"] is None and "é o da nossa 11ª medição (06/2026)" in j["medicao"]["motivo"]
+    j = _ler(cl, cid, [("12ª Medição (07.2026).xlsx", dados)], **nova).json()
+    assert [j[k]["valor_centavos"] for k in ("medicao", "reajuste")] == [c(100000.0), c(5000.0)]
+    # na revisao, o mes e a outra vem da medicao que ja' existe
+    mid = _planilha(cl, cid, numero=12, numero_orgao=13)
+    assert _ler(cl, cid, [("12ª Medição (06.2026).xlsx", dados)], medicao_id=mid).json()["medicao"]["valor_centavos"] is None
+    assert _ler(cl, cid, [("12ª Medição (07.2026).xlsx", dados)], medicao_id=mid).json()["medicao"]["valor_centavos"] == c(100000.0)
+
+
 def test_arquivo_so_de_reajuste_conferido_pelo_valor_digitado(api):
     cl, cid, _ = api
     arq = [("reajuste.xlsx", xlsx([reajuste()]))]

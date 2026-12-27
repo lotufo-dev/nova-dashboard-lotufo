@@ -924,20 +924,20 @@ describe("Leitura da planilha: uma por vez", () => {
     expect((leituras()[1][1] as FormData).get("numero")).toBe("16");
   });
 
-  it("o nº no órgão, sugerido ou digitado, vai junto: a planilha com ele no nome também se lê", async () => {
+  it("o nº no órgão, sugerido ou digitado, e a competência vão junto: a planilha com ele no nome também se lê, e a de outra medição não", async () => {
     const VAZIO = { valor_centavos: null, arquivo: null, origem: null, confirmou: null, motivo: "sem aba de resumo", avisos: [] };
     responder({ sug: { ...SUG, numero_orgao: SUG.numero + 4 } });
     apiForm.mockImplementation(async () => ({ medicao: VAZIO, reajuste: VAZIO }));
     await abrir();
     await formularioPronto();
-    const mandou = () => apiForm.mock.calls.filter(([u]) => String(u).endsWith("/planilhas/leitura")).map(([, fd]) => (fd as FormData).get("numero_orgao"));
+    const mandou = () => apiForm.mock.calls.filter(([u]) => String(u).endsWith("/planilhas/leitura")).map(([, fd]) => ["numero_orgao", "competencia"].map(k => (fd as FormData).get(k)));
     fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [new File(["PK"], "p.xlsx")] } });
-    await waitFor(() => expect(mandou()).toEqual([String(SUG.numero + 4)]));
+    await waitFor(() => expect(mandou()).toEqual([[String(SUG.numero + 4), "2026-11"]]));
     fireEvent.change(screen.getByLabelText("Nº no órgão"), { target: { value: "20" } });
-    await waitFor(() => expect(mandou()).toEqual([String(SUG.numero + 4), "20"]));
+    await waitFor(() => expect(mandou()[1]).toEqual(["20", "2026-11"]));
     // sem outro nº no órgão, nada vai
     fireEvent.change(screen.getByLabelText("Nº no órgão"), { target: { value: "" } });
-    await waitFor(() => expect(mandou()).toEqual([String(SUG.numero + 4), "20", null]));
+    await waitFor(() => expect(mandou()[2]).toEqual([null, null]));
   });
 });
 

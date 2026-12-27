@@ -13,21 +13,22 @@ export type Leitura = { chave: string; medicao: Lido; reajuste: Lido };
 export const EXT_LIDA = /\.(xlsx|xlsm)$/i;
 export const TETO_PLANILHA_XLSX = 40 * 1024 * 1024;   // `api_medicoes.TETO_PLANILHA_XLSX` (#1019): a .xlsx da obra grande, lida pelo leitor
 
-/** De qual medicao e' a planilha: o nosso nº e o que diz o dela no orgao, que o nome do arquivo e as abas podem trazer. Na
- *  revisao, a medicao que ja' existe (`medicaoId`); na Nova medicao, o que se digitou (`numeroOrgao`). */
-type DeQual = { numero: string; medicaoId?: number; numeroOrgao?: string };
+/** De qual medicao e' a planilha: o nosso nº e, onde o do orgao e' outro, ele e a competencia, que separam a planilha desta da
+ *  de outra medicao (`leitor_planilha.Desta`). Na revisao, a medicao que ja' existe (`medicaoId`); na Nova medicao, o digitado. */
+type DeQual = { numero: string; medicaoId?: number; numeroOrgao?: string; competencia?: string };
 
 /** A leitura das planilhas anexadas (a da medicao e, #953 Q9, a de reajuste em arquivo separado), em segundo plano (o
  *  registro nunca espera por ela). A chave sao os arquivos e os numeros: trocar um deles le de novo. `medicaoValor` (o
  *  digitado) so' confere o reajuste de um arquivo so' de reajuste. */
-export function useLeitura(contratoId: number, arquivos: File[], { numero, medicaoId, numeroOrgao }: DeQual, medicaoValor: string): { leitura: Leitura | null; lendo: boolean } {
+export function useLeitura(contratoId: number, arquivos: File[], { numero, medicaoId, numeroOrgao, competencia }: DeQual, medicaoValor: string): { leitura: Leitura | null; lendo: boolean } {
   const [leitura, setLeitura] = useState<Leitura | null>(null);
   const [lendo, setLendo] = useState(false);
-  const noOrgao = numeroOrgao !== numero ? numeroOrgao : "";
+  const noOrgao: [string, string][] = !numeroOrgao || numeroOrgao === numero ? []
+    : [["numero_orgao", numeroOrgao], ...(competencia ? [["competencia", competencia] as [string, string]] : [])];
   // #1019: a .xlsx acima do teto ja' e' recusada no campo; ler daria um segundo aviso, contraditorio
   const lidas = arquivos.filter(f => EXT_LIDA.test(f.name) && f.size <= TETO_PLANILHA_XLSX);
   const chave = lidas.length && /^\d{1,3}$/.test(numero) && Number(numero) >= 1
-    ? [...lidas.map(f => `${f.name}|${f.size}|${f.lastModified}`), numero, medicaoId, noOrgao].join("/") : "";
+    ? [...lidas.map(f => `${f.name}|${f.size}|${f.lastModified}`), numero, medicaoId, ...noOrgao].join("/") : "";
   const valor = useRef(medicaoValor);
   useEffect(() => { valor.current = medicaoValor; });
   // uma leitura por vez: a de antes nao para no servidor, e corrigir o nº cinco vezes deixava a certa atras de cinco
@@ -43,7 +44,7 @@ export function useLeitura(contratoId: number, arquivos: File[], { numero, medic
       const fd = new FormData();
       fd.append("numero", numero);
       if (medicaoId) fd.append("medicao_id", String(medicaoId));
-      if (noOrgao) fd.append("numero_orgao", noOrgao);
+      for (const [campo, dela] of noOrgao) fd.append(campo, dela);
       if (valor.current) fd.append("medicao_valor", valor.current);
       for (const f of lidas) fd.append("planilha", f);
       emCurso.current = apiForm<Omit<Leitura, "chave">>(`/api/contratos/${contratoId}/planilhas/leitura`, fd)

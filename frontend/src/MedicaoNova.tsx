@@ -574,7 +574,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
 
   // #952: a planilha anexada preenche o valor e o reajuste que a pessoa nao digitou (o digitado sempre vale)
   const paraLer = [s.planilha, linhaReajuste ? s.reajusteXlsx : null].filter((f): f is File => !!f);
-  const { leitura, lendo: lendoPlanilha } = useLeitura(contratoId, paraLer, { numero: s.numero, numeroOrgao: noOrgao }, s.valor);
+  const { leitura, lendo: lendoPlanilha } = useLeitura(contratoId, paraLer, { numero: s.numero, numeroOrgao: noOrgao, competencia: COMP.test(s.competencia) ? s.competencia : undefined }, s.valor);
   const preenchido = useRef<{ valor: string; reajuste: string }>({ valor: "", reajuste: "" });
   // enquanto le a planilha nova, sem planilha lida (o arquivo saiu, virou PDF) ou com a leitura que nao preencheu, o valor
   // que o leitor pos sai do campo: o campo nao fica com o valor de um arquivo que ja' nao vale

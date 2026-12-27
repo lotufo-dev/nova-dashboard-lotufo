@@ -252,16 +252,20 @@ def test_planilha_que_nao_se_baixa_fica_com_o_motivo_e_a_resposta_entra(api, tmp
     assert len(_medicao(cl, mid)["planilhas"]) == 1
 
 
-def _na_nona_do_orgao(cl, cid):
-    """A nossa 1a medicao, que e' a 9a do orgao, enviada: (medicao, conversa, o nome que a planilha levou)."""
-    mid = _planilha(cl, cid, numero=1, valor="10.000,00", numero_orgao=9)
+def _enviada_ao_orgao(cl, cid, numero, numero_orgao, **dados):
+    """A medicao com outro numero no orgao, enviada: (medicao, conversa, o nome que a planilha levou)."""
+    mid = _planilha(cl, cid, numero=numero, numero_orgao=numero_orgao, valor="10.000,00", **dados)
     assert _peca(cl, mid).status_code == 200
-    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "337"}).json()
-    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": str(330 + numero)}).json()
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio=str(330 + numero)))
     assert r.status_code == 200, r.text
     nome = next(a["nome"] for a in pv["anexos"] if a["origem"] == "planilha").replace(".zip", ".xlsx")
-    assert "09ª Medição" in nome
+    assert f"{numero_orgao:02d}ª Medição" in nome
     return mid, _linha("SELECT conversa_id FROM envios WHERE id=?", r.json()["envio_id"])["conversa_id"], nome
+
+
+def _na_nona_do_orgao(cl, cid):
+    return _enviada_ao_orgao(cl, cid, 1, 9)
 
 
 @pytest.mark.parametrize("por_dentro", [1, 9])
@@ -286,6 +290,36 @@ def test_planilha_de_outra_medicao_continua_fora_com_os_dois_numeros(api, tmp_pa
     _resposta_com_planilha(tmp_path, conversa, _planilha_lida(), nome=enviado.replace("09ª", "10ª"), recebida_em="2026-11-10T02:30:00Z")
     [p] = _ler(cl)[0]["planilhas"]
     assert (p["versao"], p["motivo"]) == (None, "o nome do arquivo diz 10ª medição, e a medição lançada é a 1ª (9ª no órgão)")
+
+
+A_OUTRA = "a planilha diz 12ª medição, e no órgão esse número é o da nossa 11ª medição (06/2026): confira de qual das duas ela é"
+
+
+@pytest.mark.parametrize("nome, por_dentro, motivo", [
+    ("a da anterior, como a mandamos", 12, "o nome do arquivo diz 06/2026, e a medição lançada é a de 07/2026"),
+    ("12ª Medição Rev.xlsx", 12, A_OUTRA), ("Planilha revisada.xlsx", 12, A_OUTRA),
+    ("a desta, como a mandamos", 12, None), ("a desta, como a mandamos", 13, None), ("12ª Medição (07_2026).xlsx", 12, None),
+    ("12ª Medição (07_2026).xlsx", 13, None), ("Planilha revisada.xlsx", 13, None)])
+def test_planilha_da_medicao_anterior_devolvida_na_conversa_da_seguinte_espera_a_pessoa(api, tmp_path, nome, por_dentro, motivo):
+    """A nossa 11ª e a 12ª sao a 12ª e a 13ª do orgao. Corrigida e devolvida na conversa errada, a planilha da 11ª diz 12ª, o
+    nosso numero da seguinte: com o nome que o sistema deu, o mes separa as duas; sem ele, a pessoa confere."""
+    cl, cid, _ = api
+    _, _, anterior = _enviada_ao_orgao(cl, cid, 11, 12, competencia="2026-06", periodo_inicio="2026-06-01", periodo_fim="2026-06-30")
+    mid, conversa, desta = _enviada_ao_orgao(cl, cid, 12, 13)
+    assert "12ª Medição (06.2026)" in anterior and "13ª Medição (07.2026)" in desta
+    nome = {"a da anterior, como a mandamos": anterior, "a desta, como a mandamos": desta}.get(nome, nome)
+    dados = xlsx([resumo(N=por_dentro, v=V), controle(N=por_dentro, v=V, rj=RJ), reajuste(N=por_dentro, base=V, rj=RJ)])
+    _resposta_com_planilha(tmp_path, conversa, dados, nome=nome, recebida_em="2026-11-10T02:30:00Z")
+    [p] = _ler(cl)[0]["planilhas"]
+    assert p["motivo"] == motivo
+    if motivo is None:
+        assert (p["versao"], p["valor_lido_centavos"]) == (2, c(V))
+        return
+    assert (p["versao"], p["valor_lido_centavos"], p["recusa"]) == (None, None, None)        # fica com "Usar como versão"
+    m = _medicao(cl, mid)
+    assert (len(m["planilhas"]), m["valor_protocolado_centavos"]) == (1, 1_000_000)
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/planilhas/{p['id']}/usar", json={"valor": "12.345,67"})
+    assert (r.status_code, r.json()["versao"]) == (201, 2)
 
 
 def test_planilha_mandada_por_colega_da_empresa_nao_vira_versao_sozinha(api, tmp_path):
