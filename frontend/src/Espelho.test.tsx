@@ -719,6 +719,17 @@ describe("Espelho: o envio externo", () => {
     expect(vezes).toBe(2);
   });
 
+  it("com o passo reaberto, o registro desfeito de fora sai da lista sem recarregar a página", async () => {
+    let externo: object = { envio_externo: { enviado_em: "2026-12-04" } };
+    api.mockImplementation((caminho: string) => Promise.resolve(caminho === "/api/contratos/1/espelho" ? { regra: REGRA, espelhos: [{ ...ESPELHO, ...externo }] } : []));
+    const com = (desfeitos: number) => <PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} desfeitos={desfeitos} />;
+    const { rerender } = montar(com(0));
+    await screen.findByText(/04\/12\/2026/);
+    externo = {};
+    rerender(<ProvedorMensagens>{com(1)}</ProvedorMensagens>);
+    await waitFor(() => expect(screen.queryByText(/04\/12\/2026/)).toBeNull());
+  });
+
   it("sem observação, o registro manda só a data; data futura não sai", async () => {
     const corpos: unknown[] = [];
     api.mockImplementation((caminho: string, opts?: RequestInit) => {

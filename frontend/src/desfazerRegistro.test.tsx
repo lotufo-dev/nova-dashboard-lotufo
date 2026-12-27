@@ -19,7 +19,7 @@ function Passo({ pedir, jaDesfeito = async () => false, aoDesfazer }: { pedir: (
   return (
     <>
       <button type="button" onClick={() => void desfazerRegistro({ pedir, jaDesfeito, ate, oQue: "o registro do envio",
-        onde: "Obra de Exemplo, 3ª medição", mostrar, feito: { titulo: "Registro do envio desfeito." },
+        onde: "Obra de Exemplo, 3ª medição", medicaoId: 3, mostrar, feito: { titulo: "Registro do envio desfeito." },
         aoFalhar: (frase, tentar) => { setFalha({ frase, tentar: tentar ?? null }); return naTela.current; },
         aoDesfazer: () => { setFalha(null); aoDesfazer(); return naTela.current; } })}>Desfazer</button>
       {falha && <RecusaDoDesfazer frase={falha.frase} tentar={falha.tentar} />}
@@ -122,7 +122,7 @@ describe("Desfazer sem resposta do servidor", () => {
     await clicar("Tentar novamente");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("Registro do envio desfeito.")).toBeTruthy();
-    expect(reler).toHaveBeenCalledTimes(1);                         // a pagina aberta agora le o que mudou
+    expect(reler.mock.calls).toEqual([[3]]);                         // a pagina aberta agora sabe de qual medicao e'
   });
 
   it("em outra página, a recusa do servidor diz o motivo, sem segunda chance", async () => {

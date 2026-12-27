@@ -23,6 +23,8 @@ export type Desfazer = {
   oQue: string;
   /** De que se trata, para quem ja' saiu do passo ("Obra de Exemplo, 3ª medição"). */
   onde: string;
+  /** A medicao do registro (a pagina dela, reaberta, le de novo); `null` quando nao e' de uma medicao (o anexo do oficio). */
+  medicaoId: number | null;
   feito: Mensagem;
   mostrar: (m: Mensagem) => void;
   /** Os dois agem no passo (ou na pagina dele) e devolvem `false` se nenhum dos dois esta' mais na tela. */
@@ -30,13 +32,14 @@ export type Desfazer = {
   aoFalhar: (frase: string, tentar?: TentarDesfazer) => boolean;
 };
 
-/** Desfeito pela mensagem do canto, com o passo de origem fora da tela: a pagina aberta agora le de novo. */
+/** Desfeito pela mensagem do canto, com o passo de origem fora da tela. O aviso diz de qual medicao e' o registro: a pagina
+ *  aberta agora le de novo o que e' dela, e a de outra medicao, onde a pessoa pode estar preenchendo, fica como esta'. */
 const DESFEITO = "dash:desfeito";
-export function useAoDesfazerDeFora(reler: () => void) {
+export function useAoDesfazerDeFora(reler: (medicaoId: number | null) => void) {
   const atual = useRef(reler);
   useEffect(() => { atual.current = reler; });
   useEffect(() => {
-    const ouvir = () => atual.current();
+    const ouvir = (ev: Event) => atual.current((ev as CustomEvent<number | null>).detail);
     document.addEventListener(DESFEITO, ouvir);
     return () => document.removeEventListener(DESFEITO, ouvir);
   }, []);
@@ -65,7 +68,7 @@ async function tentar(o: Desfazer, semResposta: boolean): Promise<void> {
   falhou(recusou ? motivo : `Não foi possível desfazer ${o.oQue}. ${motivo}`, !recusou);
 
   function feito() {
-    if (!o.aoDesfazer()) document.dispatchEvent(new Event(DESFEITO));
+    if (!o.aoDesfazer()) document.dispatchEvent(new CustomEvent(DESFEITO, { detail: o.medicaoId }));
     o.mostrar({ ...o.feito, chave });
   }
   /** `frase` nula: nao deu para saber se o servidor desfez. */

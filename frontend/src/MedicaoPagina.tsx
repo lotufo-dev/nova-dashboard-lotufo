@@ -315,7 +315,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const recarregar = () => {
     void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
   };
-  useAoDesfazerDeFora(() => { setTentativa(n => n + 1); recarregar(); });
+  // o registro desta medicao desfeito pela mensagem do canto; o de outra nao mexe no que se preenche aqui
+  const [desfeitos, setDesfeitos] = useState(0);
+  useAoDesfazerDeFora(id => { if (id !== null && idsDaPagina.includes(id)) { setDesfeitos(n => n + 1); recarregar(); } });
   const agir: Agir = async (fn, mensagemFeito, opcoes) => {
     setErro(""); setNaoRecarregou(false); setSalvando(true);
     let gravou = false;
@@ -516,7 +518,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       atual={feitoDe(1) ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar}
       aoRevisaoPendente={p => setRevisaoDe({ chave: chaveRevisao, valor: p === null ? "falhou" : p ? "pendente" : "livre" })}
       aoEnvioReservado={r => setReservaDe({ chave: chaveRevisao, reservado: r })}
-      aoFalharDesfazer={recadoDoDesfazer} />
+      aoFalharDesfazer={recadoDoDesfazer} desfeitos={desfeitos} />
   );
   // na MT-PAR a planilha/carta registrada (que nao vai ao orgao) aparece so' para ler, no alto do passo do boletim
   const vigentePlanilha = planilha?.planilhas.at(-1) ?? null;
@@ -534,7 +536,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       abrirForm={podeEditar && ["prevista", "planilha_gerada", "planilha_enviada", "boletim_recebido"].includes(m.estado) && !espVigente}
       feito={feitoDe(3)} atual={nomeAtual} aoIrAtual={irAtual}
       obra={obraTexto} tomador={cab ? { orgao: cab.orgao, instrumento: cab.instrumento, medicao: titulo } : null}
-      aoFalharDesfazer={recadoDoDesfazer} />
+      aoFalharDesfazer={recadoDoDesfazer} desfeitos={desfeitos} />
   );
   // docs/adr/0006: na medicao recebida, quem administra ainda anexa o PDF da nota e desfaz o vinculo
   const notasAbertas = (mx: Medicao) => !FINAIS.includes(mx.estado) || (mx.estado === "recebida" && admin);

@@ -67,6 +67,9 @@ A falha do desfazer aparece no passo, e não na mensagem flutuante, enquanto o p
 pessoa já foi para outra página, ela aparece numa mensagem no canto, que diz de qual obra e medição (ou de qual anexo e
 ofício) se trata e fica até ser fechada: o silêncio seria entendido como feito (26/12/2026).
 
+O desfazer aceito com o passo já fechado só faz a página daquela medição ler de novo, sem apagar o que se digita nela. A
+página de outra medição fica como está: a pessoa pode estar preenchendo a medição certa (26/12/2026).
+
 Se foi a rede que falhou (o servidor não respondeu), a tela confere se ele chegou a desfazer. Se não chegou, o recado
 oferece "Tentar novamente" até os 55 s do registro. Se a conferência também falhar, a tela não nega: diz que não dá para
 saber, e o "Tentar novamente" segue valendo depois do prazo, quando só confere. A recusa que vem depois de um pedido sem

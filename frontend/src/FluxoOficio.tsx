@@ -228,7 +228,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const devolverAnexo = (id: number, nome: string, ate: number) => {
     setRecusada(null); setSemVolta(null);
     return desfazerRegistro({
-      oQue: "a remoção do anexo", ate, onde: `${nome}, no ${oficio}`, mostrar: avisar, feito: { titulo: "Anexo de volta.", texto: nome },
+      oQue: "a remoção do anexo", ate, onde: `${nome}, no ${oficio}`, medicaoId: null, mostrar: avisar, feito: { titulo: "Anexo de volta.", texto: nome },
       pedir: () => api(`/api/pleitos/${p.id}/anexos/${id}/desfazer-remocao`, { method: "POST" }),
       jaDesfeito: async () => (await api<Pleito>(`/api/pleitos/${p.id}`)).anexos.some(a => a.id === id),
       aoFalhar: (frase, tentar) => { setSemVolta({ frase, tentar: tentar ?? null }); return naPagina.current; },

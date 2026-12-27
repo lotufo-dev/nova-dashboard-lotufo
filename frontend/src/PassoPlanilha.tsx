@@ -82,6 +82,8 @@ export type PropsPassoPlanilha = {
   aoEnvioReservado?: (reservado: boolean) => void;
   /** a recusa do Desfazer quando o passo ja' saiu da tela (a pagina foi para a Analise): a pagina mostra onde estiver */
   aoFalharDesfazer?: (frase: string, tentar?: TentarDesfazer) => boolean;
+  /** quantos registros desta medicao foram desfeitos de fora do passo: ele le de novo, sem perder o que se digita */
+  desfeitos?: number;
 };
 
 export function PassoPlanilha(props: PropsPassoPlanilha) {
@@ -157,7 +159,7 @@ function Prevista({ m, contratoId, titulo, obra, podeEditar, admin, aoMudar }: P
 
 type Painel = null | "revisao" | "sistema" | "liberar" | "complemento" | "reajuste";
 
-function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer }: PropsPassoPlanilha) {
+function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer, desfeitos = 0 }: PropsPassoPlanilha) {
   const mostrar = useMensagem();
   const [d, setD] = useState<DetalhePlanilha | null>(null);
   const [erroLeitura, setErroLeitura] = useState("");
@@ -171,7 +173,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   const [salvando, setSalvando] = useState(false);
   const [erroJanela, setErroJanela] = useState("");
   // #953 (parte B): as cartas que o sistema escreve; lidas de novo com a medicao
-  const [cartas, setCartas, relerCartas] = useCartas(m.id, `${m.estado}-${tentativa}`);
+  const [cartas, setCartas, relerCartas] = useCartas(m.id, `${m.estado}-${tentativa}-${desfeitos}`);
 
   // o mais novo de cada aviso da pagina, sem refazer a leitura quando a pagina troca a funcao
   const avisos = useRef({ aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer });
@@ -200,7 +202,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       .catch(e => { if (vivo) { setErroLeitura(mensagemDeErro(e)); avisos.current.aoRevisaoPendente?.(null); } })
       .finally(() => { if (vivo) setTentando(false); });
     return () => { vivo = false; };
-  }, [m.id, m.estado, tentativa]);
+  }, [m.id, m.estado, tentativa, desfeitos]);
 
   /** Depois de um ato aceito: le o passo de novo e avisa a pagina. */
   function depois() {
@@ -224,7 +226,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
 
   // `envioId`: o evento do envio que o registro devolveu; o servidor desfaz esse, e nao um que outra pessoa registrou
   const desfazer = (versao: number, ate: number, envioId?: number) => desfazerRegistro({
-    oQue: "o registro do envio", ate, onde: `${obra}, ${titulo}`, mostrar, feito: { titulo: "Registro do envio desfeito." },
+    oQue: "o registro do envio", ate, onde: `${obra}, ${titulo}`, medicaoId: m.id, mostrar, feito: { titulo: "Registro do envio desfeito." },
     pedir: () => api(`/api/medicoes/${m.id}/planilhas/envio-externo/desfazer`, { method: "POST",
       ...(envioId ? { body: JSON.stringify({ envio_auditoria_id: envioId }) } : {}) }),
     jaDesfeito: async () => !(await api<DetalhePlanilha>(`/api/medicoes/${m.id}`)).envio_planilha.envios.some(e => e.versao === versao),

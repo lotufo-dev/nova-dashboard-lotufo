@@ -1,7 +1,8 @@
 // issue #384: a conferencia da revisao pendente na pagina, com o PassoPlanilha de verdade (Espelho, Frc e Notas falsos)
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Usuario } from "./Login";
+import { desfazerRegistro } from "./desfazerRegistro";
 import MedicaoPagina from "./MedicaoPagina";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
@@ -18,9 +19,10 @@ const MED = { id: 5, numero: 4, tipo: "execucao", competencia: "2026-08", estado
 const V1 = { id: 31, versao: 1, periodo_inicio: "2026-08-01", periodo_fim: "2026-08-31", valor_pedido_centavos: 1234567,
   acumulado_anterior_centavos: 0, motivo: null, criado_em: "2026-09-01 12:00:00", usuario: "Op" };
 let estado = "planilha_gerada";
+let versoes: object[] = [V1];
 const det = () => ({ id: 5, contrato_id: 1, numero: 4, tipo: "execucao", competencia: "2026-08", estado,
   planilha_enviada_em: estado === "planilha_enviada" ? "2026-09-02" : null, planilha_envio_origem: estado === "planilha_enviada" ? "externo" : null,
-  planilhas: [V1], planilha_siga: null,
+  planilhas: versoes, planilha_siga: null,
   envio_planilha: { disponivel: estado === "planilha_gerada", motivo: null,
     envios: estado === "planilha_enviada" ? [{ planilha_id: 31, versao: 1, numero_oficio: null, enviado_em: "2026-09-02", usuario: null, origem: "externo" }] : [],
     reserva: null, pecas: [], pecas_do_orgao: [] } });
@@ -52,7 +54,7 @@ async function registrarEnvioExterno() {
 }
 
 describe("Página da medição: conferência da revisão pendente (passo real)", () => {
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); estado = "planilha_gerada"; });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); estado = "planilha_gerada"; versoes = [V1]; });
 
   it("gerada -> enviada pelo passo 1: a aba Espelhos abre depois da conferência", async () => {
     window.history.replaceState(null, "", "/obras/1/medicoes/5");
@@ -77,5 +79,40 @@ describe("Página da medição: conferência da revisão pendente (passo real)",
     expect(abaEspelhos().getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(abaEspelhos());
     expect(container.querySelector("[data-espelho]")).toBeNull();
+  });
+
+  // o Desfazer clicado na mensagem do canto, com o passo que o ofereceu ja' fora da tela
+  const desfazerDeFora = (medicaoId: number | null) => act(() => desfazerRegistro({ medicaoId, oQue: "o registro do envio",
+    onde: "Obra de Exemplo, 3ª medição", ate: Date.now() + 55_000, pedir: async () => ({}), jaDesfeito: async () => true,
+    feito: { titulo: "Registro do envio desfeito." }, mostrar: () => {}, aoDesfazer: () => false, aoFalhar: () => false }));
+  const oficioDigitado = async () => {
+    const campo = within(await screen.findByRole("region", { name: "Registrar envio externo" })).getByLabelText(/Nº do ofício/);
+    fireEvent.change(campo, { target: { value: "CT-088-EX-2026" } });
+    return campo as HTMLInputElement;
+  };
+
+  it("o Desfazer de outra medição não mexe no que se preenche nesta", async () => {
+    window.history.replaceState(null, "", "/obras/1/medicoes/5");
+    responder();
+    render(<MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={null} />);
+    const campo = await oficioDigitado();
+    const lidas = api.mock.calls.length;
+    await desfazerDeFora(40);        // a medicao de outra pagina
+    await desfazerDeFora(null);      // o anexo de um oficio
+    expect(campo.isConnected).toBe(true);
+    expect(campo.value).toBe("CT-088-EX-2026");
+    expect(api.mock.calls.length).toBe(lidas);
+  });
+
+  it("o Desfazer desta medição lê o passo de novo, mesmo com a situação igual, e o que se digita continua", async () => {
+    window.history.replaceState(null, "", "/obras/1/medicoes/5");
+    responder();
+    render(<MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={null} />);
+    const campo = await oficioDigitado();
+    versoes = [V1, { ...V1, id: 32, versao: 2, motivo: "Fiscal pediu" }];
+    await desfazerDeFora(5);
+    expect(await screen.findByText("Fiscal pediu", { exact: false })).toBeTruthy();       // a tabela de versoes
+    expect(campo.isConnected).toBe(true);
+    expect(campo.value).toBe("CT-088-EX-2026");
   });
 });

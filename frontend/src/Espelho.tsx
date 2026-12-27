@@ -108,6 +108,8 @@ export type PropsEspelho = {
   /** O Desfazer do envio externo recusado depois de a pagina ter saido do passo (a medicao ja' foi para Notas): a frase
    *  vai para quem chama mostrar onde a pessoa esta' (`false`: a pagina tambem saiu). Com o passo aberto, aparece nele. */
   aoFalharDesfazer?: (frase: string, tentar?: TentarDesfazer) => boolean;
+  /** quantos registros desta medicao foram desfeitos de fora do passo: ele le de novo, sem perder o que se digita */
+  desfeitos?: number;
 };
 
 type Passo = { tipo: "lista" } | { tipo: "form" } | { tipo: "previa"; previa: Previa };
@@ -115,7 +117,7 @@ type JanelaAberta = { tipo: "faturamento"; espelho: EspelhoDetalhe; previa: Prev
   | { tipo: "espelho-fora" } | null;
 
 export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abrirForm: abrirLogo, inicial, referencias,
-  feito, atual, aoIrAtual, tomador, obra, aoFalharDesfazer, alcanceFora }: PropsEspelho) {
+  feito, atual, aoIrAtual, tomador, obra, aoFalharDesfazer, alcanceFora, desfeitos = 0 }: PropsEspelho) {
   const mensagem = useMensagem();
   const [regra, setRegra] = useState<Regra | null | undefined>(undefined);
   const [espelhos, setEspelhos] = useState<EspelhoDetalhe[]>([]);
@@ -172,6 +174,11 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     return () => { geracao.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contratoId]);
+
+  useEffect(() => {
+    if (desfeitos) void carregar().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desfeitos]);
 
   if (regra === undefined && !erroCarga) return <Carregando rotulo="Carregando o espelho…" />;
   if (regra === undefined) {
@@ -303,7 +310,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   // #798: o Desfazer da mensagem flutuante (15 s). A recusa (passou o prazo, outro ato depois) aparece no passo, nunca na
   // mensagem; com a pagina ja' em Notas, vai para quem chama.
   const desfazerFora = (esp: EspelhoDetalhe, ate: number) => desfazerRegistro({
-    oQue: "o registro do envio", ate, onde: [obra, tomador?.medicao ?? tituloMedicao({ numero: esp.numero, tipo: medicao.tipo })].filter(Boolean).join(", "), mostrar: mensagem, feito: { titulo: "Registro do envio desfeito." },
+    oQue: "o registro do envio", ate, onde: [obra, tomador?.medicao ?? tituloMedicao({ numero: esp.numero, tipo: medicao.tipo })].filter(Boolean).join(", "), medicaoId: medicao.id, mostrar: mensagem, feito: { titulo: "Registro do envio desfeito." },
     pedir: () => api(`/api/espelhos/${esp.id}/envio-externo/desfazer`, { method: "POST" }),
     jaDesfeito: async () => {
       const lido = (await api<{ espelhos: EspelhoDetalhe[] }>(`/api/contratos/${contratoId}/espelho`)).espelhos.find(e => e.id === esp.id);
