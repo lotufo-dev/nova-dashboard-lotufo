@@ -119,7 +119,9 @@ paths:
   que já estava na medição, o que não se baixa (a recusa do Graph tenta de novo nas leituras seguintes, até 3 vezes),
   o anexo que não é arquivo e o que não se reconhece ficam na resposta com o nome e o motivo, uma linha por nome, e a
   resposta entra de qualquer jeito. Na obra própria, a nota de outra empresa fica só na resposta, com o motivo, e a que
-  já estava guardada por ela não vai no envio. A impressão que diz que a nota está cancelada tira do envio todas as vias
+  já estava guardada por ela não vai no envio; a que a pessoa soltou em Notas avisa no passo Envio e na confirmação
+  (`protocolo.notas_de_fora`). De dois PDFs da mesma nota (número, emissor e valor iguais) vai o último
+  anexado (`protocolo._vias_de_antes`). A impressão que diz que a nota está cancelada tira do envio todas as vias
   dela, em qualquer medição em que estejam, e o passo Envio e a confirmação dizem que falta a nova
   (`docs/adr/0017`, emendas de 26/12/2026). A resposta já gravada dessas medições tem o PDF que falta buscado na leitura
   seguinte. Essa resposta não se classifica na Análise do órgão.

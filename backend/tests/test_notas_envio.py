@@ -4225,3 +4225,58 @@ def test_nota_de_fornecedor_que_vai_no_email_avisa_no_passo_e_na_confirmacao(api
     d = cl.get(f"/api/notas/envio/{pid}").json()
     assert "nota_de_fora" not in {x["codigo"] for x in d["pendencias_itens"]}
     assert not any("7788" in a["nome"] for a in d["previa"]["anexos"])
+
+
+def _nota_da_lotufo(numero):
+    return _fixture("3102-integra-vg.txt").replace("Número da Nota Fiscal\n3102", f"Número da Nota Fiscal\n{numero}")
+
+
+def test_duas_vias_da_mesma_nota_vai_so_a_ultima(api, tmp_path, monkeypatch):
+    """O PDF baixado de novo do portal, ou reenviado pelo faturamento, e' a mesma nota: ao orgao vai uma via, a ultima
+    anexada. Outra nota com o mesmo numero (de um fornecedor) nao e' via dela, e a carta ja' assinada continua valendo."""
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    c.execute("UPDATE medicao_documentos SET tipo_doc='evidencia_orgao' WHERE medicao_id=?", (mid,)); c.commit()
+    texto = {}
+    monkeypatch.setattr(notas.leitura_pdf, "texto_de_pdf_com_limite", lambda pdf: texto["agora"])
+
+    def anexar(nome, leitura):
+        texto["agora"] = leitura
+        r = cl.post(f"/api/medicoes/{mid}/notas", files={"arquivo": (nome, _pdf(nome), "application/pdf")})
+        assert r.status_code == 201 and r.json()["leitura"]["ok"], r.text
+        return r.json()["documento_id"]
+
+    def vao():
+        return [d["id"] for d in protocolo._docs_nota(c, [mid])]
+    primeira = anexar("NFS 5102.pdf", _nota_da_lotufo(5102))
+    assert vao() == [primeira]
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["mtpar"], "medicao_ids": [mid],
+                                                    "numero_oficio": "361"}).json()["protocolo_id"]
+    assert cl.post(f"/api/protocolos/{pid}/montar", json={"refazer_texto": True}).status_code == 200
+    assert _assinar(cl, c, pid).status_code == 200
+    segunda = anexar("NFS 5102 (1).pdf", _nota_da_lotufo(5102))
+    assert vao() == [segunda]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    assert protocolo.PACOTE_NOTAS_MUDARAM not in (d["bloqueio"] or "")
+    assert (d["remontar"], d["situacao_protocolo"]) == (False, "assinado")
+    nota, = d["envio"]["notas"]
+    assert nota["arquivo"] == "NFS 5102 (1).pdf" and nota["valor_centavos"]
+    assert "nota_sem_pdf" not in {x["codigo"] for x in d["pendencias_itens"]}
+    do_fornecedor = anexar("NFS 5102 fornecedor.pdf", _nota_de_fora(5102))
+    assert vao() == [segunda, do_fornecedor]
+
+
+@pytest.mark.parametrize("campo", ["municipio", "valor", "sem valor"])
+def test_mesmo_numero_com_outro_municipio_ou_valor_nao_e_via_da_mesma_nota(api, campo):
+    """Na duvida, vao as duas: o sistema nao deixa de fora uma nota que pode ser outra."""
+    _, c, ids = api
+    mid = ids["sinfra_exec"]
+    d = c.execute("SELECT * FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs'", (mid,)).fetchone()
+    lida = {"ok": True, "prestador_cnpj": None, "valor_centavos": 100_01}
+    c.execute("UPDATE medicao_documentos SET leitura=?, municipio='Cuiabá' WHERE id=?", (json.dumps(lida), d["id"]))
+    outra = {"ok": True, "prestador_cnpj": None, "valor_centavos": {"valor": 100_02, "sem valor": None}.get(campo, 100_01)}
+    c.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, municipio, leitura, item_id, arquivo, "
+              "sha256, tamanho) VALUES (?, 'operacao', 'nfs', 'outra.pdf', ?, ?, ?, 'pdf:x', ?, 'x', 10)",
+              (mid, d["numero_nf"], "Várzea Grande" if campo == "municipio" else "Cuiabá", json.dumps(outra), d["arquivo"]))
+    c.commit()
+    assert len(protocolo._docs_nota(c, [mid])) == 2

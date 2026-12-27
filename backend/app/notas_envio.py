@@ -225,6 +225,12 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
     for d in nfs:
         r = conn.execute("SELECT numero, COALESCE(valor_pdf_centavos, valor_centavos) AS valor_centavos FROM notas_fiscais "
                          "WHERE documento_id=? ORDER BY id DESC LIMIT 1", (d["id"],)).fetchone()
+        if r is None and d["numero_nf"] and not d["consorciada"]:       # a segunda via: a nota esta' com o PDF de antes
+            r = conn.execute(
+                "SELECT n.numero, COALESCE(n.valor_pdf_centavos, n.valor_centavos) AS valor_centavos FROM notas_fiscais n "
+                "JOIN medicao_documentos x ON x.id=n.documento_id WHERE x.medicao_id=? AND n.situacao='ativa' "
+                "AND LTRIM(TRIM(x.numero_nf),'0')=LTRIM(TRIM(?),'0') AND x.consorciada IS NULL ORDER BY n.id DESC LIMIT 1",
+                (d["medicao_id"], str(d["numero_nf"]))).fetchone()
         if not d["numero_nf"]:
             d["numero_nf"] = _sem_zeros(r["numero"]) if r else None
         d["valor_nota"] = r["valor_centavos"] if r else None

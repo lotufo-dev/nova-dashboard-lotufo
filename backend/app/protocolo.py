@@ -215,6 +215,37 @@ def _periodos(conn, ms: list[dict]) -> str:
     return " e ".join(dict.fromkeys(_periodo(conn, m) for m in _de_cada_mes(ms)))
 
 
+def _vias_de_antes(conn, docs: list[dict]) -> set[int]:
+    """Obra propria: dos PDFs da mesma nota numa medicao (baixado de novo, reenviado pelo faturamento), os anteriores ao ultimo
+    anexado. E' a mesma nota quando o numero, o emissor e o valor sao iguais e o municipio nao diz outra coisa (cada prefeitura
+    numera as suas); na duvida, o PDF sem valor lido nem digitado, vao os dois. No consorcio, quem escolhe e' a FRC (`frc.fora_do_envio`)."""
+    from app import notas      # import local: notas importa medicoes, que importa este modulo
+    fora: set[int] = set()
+    vias: dict[tuple, list] = {}
+    for d in docs:
+        if d["tipo_doc"] != "fatura" and (numero := (d["numero_nf"] or "").strip().lstrip("0")):
+            vias.setdefault((d["medicao_id"], numero), []).append(d["id"])
+    for (mid, _), ids in vias.items():
+        if len(ids) < 2 or frc.de_consorcio(conn, mid):
+            continue
+        # a nota digitada, sem leitura, e' da propria empresa
+        propria = conn.execute("SELECT cnpj FROM entidades WHERE coligada_rm=?", (notas._coligada_lotufo(conn),)).fetchone()
+        lidas = [conn.execute(
+            "SELECT d.id, COALESCE(json_extract(d.leitura,'$.prestador_cnpj'), ?) AS emissor, d.municipio, "
+            "COALESCE(json_extract(d.leitura,'$.valor_centavos'), (SELECT COALESCE(n.valor_pdf_centavos, n.valor_centavos) "
+            "FROM notas_fiscais n WHERE n.documento_id=d.id ORDER BY n.id DESC LIMIT 1)) AS valor "
+            "FROM medicao_documentos d WHERE d.id=?",
+            (propria["cnpj"] if propria else None, i)).fetchone() for i in sorted(ids, reverse=True)]
+        valem: list = []
+        for r in lidas:
+            if any(r["emissor"] == v["emissor"] and r["valor"] is not None and r["valor"] == v["valor"]
+                   and (None in (r["municipio"], v["municipio"]) or r["municipio"] == v["municipio"]) for v in valem):
+                fora.add(r["id"])
+            else:
+                valem.append(r)
+    return fora
+
+
 def _docs_nota(conn, medicao_ids: list[int]) -> list[dict]:
     """Os PDFs de nota e a FRC assinada que vao ao orgao, na ordem do envio: a unica lista de onde saem o PDF unico,
     os anexos soltos, os numeros da carta, o corpo do e-mail e o passo de envio da tela."""
@@ -235,6 +266,7 @@ def _docs_nota(conn, medicao_ids: list[int]) -> list[dict]:
     # Issue #873 (docs/adr/0017): na obra de consorcio vai a nota que a FRC soma; a substituida fica na medicao.
     fora = {i for mid in {d["medicao_id"] for d in docs if d["tipo_doc"] == "nfs"} for i in frc.fora_do_envio(conn, mid)}
     fora.update(i for mid in medicao_ids for i in notas.documentos_inativos(conn, mid))
+    fora |= _vias_de_antes(conn, [d for d in docs if d["id"] not in fora])
     return [d for d in docs if d["id"] not in fora
             and (d["tipo_doc"] != "fatura" or not assinadas[d["medicao_id"]]["controla"]
                  or (assinadas[d["medicao_id"]]["documento"] or {}).get("id") == d["id"])]
@@ -751,8 +783,8 @@ def chave_nf(d: dict) -> str:
 
 
 def grupos_nf(docs: list[dict]) -> list[tuple[str, list[dict]]]:
-    """Segunda revisao da PR 985: as notas do envio, uma vez cada (a mesma NFS-e anexada duas vezes, com outra data de
-    impressao, e' uma nota so', com os dois PDFs), em ordem de numero (nao na ordem do anexo)."""
+    """Segunda revisao da PR 985: as notas do envio, uma vez cada (os PDFs de mesmo numero que
+    `_vias_de_antes` deixou ir ficam na mesma carta), em ordem de numero (nao na ordem do anexo)."""
     grupos: dict[str, list[dict]] = {}
     for d in docs:
         if d["tipo_doc"] in ("nfs", "nf"):
@@ -1607,7 +1639,10 @@ def notas_do_pacote_mudaram(conn, p: dict) -> str | None:
     def numeros(docs: set[int]) -> set[str]:
         return {chave_nf(dict(d)).strip().lstrip("0") for i in docs for d in conn.execute(
             "SELECT numero_nf, nome FROM medicao_documentos WHERE id=?", (i,))}
-    if not (antes - agora or (agora - antes and any(frc.de_consorcio(conn, i) for i in ids)) or numeros(agora) - numeros(antes)):
+    # a via de antes que deu lugar a outra impressao da mesma nota (`_vias_de_antes`) tambem nao pede
+    sairam = {i for i in antes - agora if numeros({i}) - numeros(agora)} if not any(frc.de_consorcio(conn, i) for i in ids) \
+        else antes ^ agora
+    if not sairam and not numeros(agora) - numeros(antes):
         return None
     de_fora = [d["nome"] for i in ids for d in notas.documentos_de_fora(conn, i) if d["documento_id"] in agora - antes]
     return PACOTE_NOTAS_MUDARAM + (f". Antes, veja {_e_lista(de_fora)}, de empresa fora deste contrato: se entrou por engano, "
