@@ -29,9 +29,11 @@ def digitou_o_ano(digitado: str | None) -> bool:
 
 def na_data(conn, entidade: str, doc_id: int, canon: str | None, data: datetime.date) -> str | None:
     """O numero do protocolo ou do pleito com o ano da data da carta, como na carta da medicao. So' troca o ano que a
-    criacao pos sozinha, o do dia dela (`ano_digitado` na auditoria); o que a pessoa digitou fica."""
+    criacao pos sozinha, o do dia dela (`ano_digitado` na auditoria); o que a pessoa digitou, ao criar ou ao corrigir o
+    numero, fica."""
     r = conn.execute("SELECT json_extract(depois, '$.ano_digitado') FROM audit_log WHERE entidade=? AND entidade_id=? "
-                     "AND acao=?", (entidade, str(doc_id), f"{entidade}.criar")).fetchone()
+                     "AND acao IN (?,?) ORDER BY id DESC LIMIT 1",
+                     (entidade, str(doc_id), f"{entidade}.criar", f"{entidade}.corrigir")).fetchone()
     return re.sub(r"\d{4}$", str(data.year), canon) if canon and r is not None and r[0] == 0 else canon
 
 

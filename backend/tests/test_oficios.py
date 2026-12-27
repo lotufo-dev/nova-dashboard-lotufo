@@ -34,3 +34,22 @@ def test_usos_acha_protocolo_com_o_mesmo_numero(tmp_path, monkeypatch):
     c.commit()
     assert oficios.usos(c, "CT-302-LT-2026") == ["pleito de prazo 1 (Obra)"]
     c.close()
+
+
+def test_ano_do_numero_segue_a_data_so_quando_ninguem_o_digitou(tmp_path, monkeypatch):
+    """O numero corrigido depois de criado vale como a pessoa o deixou."""
+    import datetime
+    from app import auditoria
+    monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "t.db"))
+    c = db.get_conn(); db.migrate(c)
+    janeiro = datetime.date(2027, 1, 4)
+
+    def evento(acao, depois):
+        with db.mutacao(c):
+            auditoria.registrar(c, None, acao, "pleito", 1, None, depois)
+    evento("pleito.criar", {"ano_digitado": False})
+    assert oficios.na_data(c, "pleito", 1, "CT-310-LT-2026", janeiro) == "CT-310-LT-2027"
+    evento("pleito.corrigir", {"numero_oficio": "CT-311-LT-2026"})
+    assert oficios.na_data(c, "pleito", 1, "CT-311-LT-2026", janeiro) == "CT-311-LT-2026"
+    assert oficios.na_data(c, "pleito", 2, "CT-312-LT-2026", janeiro) == "CT-312-LT-2026"       # criado antes desta regra
+    c.close()
