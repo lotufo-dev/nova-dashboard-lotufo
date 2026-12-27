@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, comPontoFinal, mensagemDeErro } from "./api";
+import { api, mensagemDeErro } from "./api";
 import { CartaoPleito, NovoPleito, cadeiaDoPleito, type Pleito, type Reemissao } from "./FluxoOficio";
 import { focarPorId } from "./foco";
 import { cicloDoApostilamento, reajustePorDataBase, termosCorrigidos, type BaseDoTermo, type CicloApi,
@@ -9,8 +9,8 @@ import { fmtCompetencia as mesAno, fmtDataPura } from "./tempo";
 import { brl, fmtPercentualDoCadastro } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Botao } from "./medicaoKit";
-import { useAvisarQuemSaiu, useMensagem } from "./mensagemFlutuante";
-import { usePedidoConferido } from "./pedidoConferido";
+import { useMensagem, useReleitura } from "./mensagemFlutuante";
+import { mesmoTexto, usePedidoConferido } from "./pedidoConferido";
 import { partesDoEnvio, pleitoEmLinha } from "./Prazos";
 import { Aviso, CabecaCartao, Campo, Carregando, Falha, Selo, Trava, Vazio, type TomSelo } from "./pecasKit";
 
@@ -116,9 +116,9 @@ function SituacaoDaCompetencia({ x }: { x: Competencia }) {
 }
 
 /** Issue #586: o formulario da resposta do orgao ao pleito vigente do ciclo. `registradas`: as que o ciclo ja' tem, para
- *  reconhecer a que acabou de entrar. */
+ *  reconhecer a que acabou de entrar. `naTela`: o formulario ainda esta' aberto. */
 function FormResposta({ contratoId, pleito, registradas, anulavel, aoGravar, aoCancelar }: { contratoId: number; pleito: Pleito;
-    registradas: RespostaOrgao[]; anulavel: boolean; aoGravar: () => void; aoCancelar: () => void }) {
+    registradas: RespostaOrgao[]; anulavel: boolean; aoGravar: (naTela: boolean) => void; aoCancelar: () => void }) {
   // sem escolha previa: o indeferimento fecha o ciclo e tem de ser escolhido
   const [resultado, setResultado] = useState<RespostaOrgao["resultado"] | "">("");
   const [data, setData] = useState("");
@@ -127,28 +127,29 @@ function FormResposta({ contratoId, pleito, registradas, anulavel, aoGravar, aoC
   const [erro, setErro] = useState("");
   const [gravando, setGravando] = useState(false);
   const avisar = useMensagem();
-  const conferir = usePedidoConferido(), avisarQuemSaiu = useAvisarQuemSaiu();
+  const conferir = usePedidoConferido();
   const id = `resposta-${pleito.id}`;
   async function gravar(e: React.FormEvent) {
     e.preventDefault();
     if (gravando || !resultado) return;
+    const leva = JSON.stringify({ resultado, data, documento, texto }), oficio = pleito.numero_oficio ?? undefined;
     setGravando(true); setErro("");
     try {
-      await conferir<unknown>(() => api(`/api/pleitos/${pleito.id}/respostas`, { method: "POST",
-        body: JSON.stringify({ resultado, data, documento, texto }) }), async () => {
+      await conferir<unknown>(() => api(`/api/pleitos/${pleito.id}/respostas`, { method: "POST", body: leva }), async () => {
         const { linhas_do_tempo } = await api<{ linhas_do_tempo?: LinhaDoTempoApi[] }>(`/api/contratos/${contratoId}/reajuste`);
         return linhas_do_tempo?.flatMap(t => t.respostas ?? []).find(r => r.pleito_id === pleito.id && r.resultado === resultado
-          && !registradas.some(x => x.id === r.id));
+          && r.data === data && mesmoTexto(documento, r.documento) && mesmoTexto(texto, r.texto) && !registradas.some(x => x.id === r.id));
+      }, {
+        leva, formulario: true, dizer: setErro,
+        feito: (_r, naTela) => {
+          avisar(resultado === "sem_efeito" ? { titulo: "Resposta do órgão anulada.", texto: oficio }
+            : { titulo: "Resposta do órgão registrada.", texto: `${oficio ? `${oficio}: ` : ""}${RESULTADO_RESPOSTA[resultado].toLowerCase()} em ${fmtDataPura(data)}.` });
+          aoGravar(naTela);
+        },
+        recado: () => ({ naoDeu: "Não foi possível registrar a resposta do órgão", se: "se a resposta do órgão foi registrada",
+          onde: `Pleito ${pleito.numero_oficio ?? "sem número"}` }),
       });
-      const oficio = pleito.numero_oficio ?? undefined;
-      avisar(resultado === "sem_efeito" ? { titulo: "Resposta do órgão anulada.", texto: oficio }
-        : { titulo: "Resposta do órgão registrada.", texto: `${oficio ? `${oficio}: ` : ""}${RESULTADO_RESPOSTA[resultado].toLowerCase()} em ${fmtDataPura(data)}.` });
-      aoGravar();
-    } catch (er) {
-      avisarQuemSaiu(er, { naoDeu: "Não foi possível registrar a resposta do órgão", confira: "Confira se a resposta do órgão foi registrada",
-        onde: `Pleito ${pleito.numero_oficio ?? "sem número"}` });
-      setErro(mensagemDeErro(er));
-    } finally { setGravando(false); }
+    } catch (er) { setErro(mensagemDeErro(er)); } finally { setGravando(false); }
   }
   return (
     <form className="k-form" onSubmit={gravar} aria-label={`Resposta do órgão ao pleito ${pleito.numero_oficio ?? "sem número"}`}>
@@ -374,7 +375,7 @@ type DesfechoPleito = { tom: TomSelo; texto: string; partes: string[] };
 function LinhaPleito({ p, desfecho, contexto }: { p: Pleito; desfecho: DesfechoPleito; contexto?: string }) {
   const apoio = [...desfecho.partes, ...cadeiaDoPleito(p)];
   return (
-    <li className="k-lista__item ob-ancora" id={`oficio-${p.id}`}>
+    <li className="k-lista__item" id={`oficio-${p.id}`}>
       <span className="k-lista__textos">
         <span className="k-lista__titulo" id={`pleito-${p.id}`}>
           {p.rotulo}{contexto ? ` (${contexto})` : ""}{p.numero_oficio ? ` · ${p.numero_oficio}` : ""}
@@ -453,7 +454,7 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
   const [foco, setFoco] = useState<string | null>(null);
 
   const naTela = useRef<number | null>(null);            // a obra cujo reajuste ja' esta' na tela
-  const avisar = useMensagem();
+  const { falhou, deuCerto } = useReleitura("Não foi possível atualizar o reajuste");
 
   const carregar = useCallback(async function carregar() {
     try {
@@ -461,13 +462,11 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
       const cad = await api<{ instrumentos: InstrumentoCadastro[] }>(`/api/contratos/${contratoId}/cadastro`);
       setApostilamentos(cad.instrumentos.filter(i => i.tipo === "apostilamento_reajuste"));
       naTela.current = contratoId;
+      deuCerto();
     } catch (e) {
-      if (naTela.current !== contratoId) { setErro(mensagemDeErro(e)); return; }
-      // a releitura depois de um ato: o reajuste fica como estava, com a carta que a pessoa escreve nele
-      avisar({ titulo: "Não foi possível atualizar o reajuste", texto: comPontoFinal(mensagemDeErro(e)), tom: "alerta", permanente: true,
-        chave: "releitura-reajuste", acao: { rotulo: "Tentar novamente", aoClicar: () => void carregar() } });
+      if (naTela.current === contratoId) falhou(e, () => void carregar()); else setErro(mensagemDeErro(e));
     }
-  }, [contratoId, avisar]);
+  }, [contratoId, falhou, deuCerto]);
   useEffect(() => { void carregar(); }, [carregar]);
   // o pleito criado so' existe depois que a lista recarrega: tenta de novo a cada leitura
   useEffect(() => { if (foco && focarPorId(foco)) setFoco(null); }, [foco, dados]);
@@ -656,7 +655,7 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
         return (
           // o cartao e' a data-base: o ciclo, os pleitos dele, a tabela e a linha do tempo; o aviso de reajuste cai na
           // ancora dele
-          <section className="k-cartao k-cartao--sem-recuo ob-ancora" id={`db-${db.data_base_mes}`} key={db.data_base_mes} aria-labelledby={titulo}>
+          <section className="k-cartao k-cartao--sem-recuo" id={`db-${db.data_base_mes}`} key={db.data_base_mes} aria-labelledby={titulo}>
             <header className="k-cartao__cabeca">
               <div className="k-cartao__titulos">
                 <div className="k-cartao__titulo-linha">
@@ -680,7 +679,7 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
               {respondendo === db.data_base_mes && vigente && secaoForm(`titulo-resposta-${db.data_base_mes}`,
                 `Resposta do órgão ao pleito ${vigente.numero_oficio ?? "sem número"}`,
                 <FormResposta contratoId={contratoId} pleito={vigente} registradas={respostasDoCiclo} anulavel={!!c.resposta}
-                  aoGravar={() => { setRespondendo(null); setFoco(`db-${db.data_base_mes}`); void carregar(); }}
+                  aoGravar={aberto => { if (aberto) { setRespondendo(null); setFoco(`db-${db.data_base_mes}`); } void carregar(); }}
                   aoCancelar={() => { setRespondendo(null); setFoco(`responder-${db.data_base_mes}`); }} />)}
               {reemitindo && (
                 <section className="k-cartao" aria-labelledby={`titulo-reemitir-${db.data_base_mes}`}>
@@ -688,7 +687,7 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
                     titulo={`${ACAO_REEMISSAO[reemitindo.reemissao].titulo} ${reemitindo.anterior.numero_oficio ?? "sem número"}`} />
                   <NovoPleito contratoId={contratoId} tipo="reajuste" dataBase={db.data_base_mes}
                     reemite={{ id: reemitindo.anterior.id, reemissao: reemitindo.reemissao }}
-                    aoCriar={p => { setReemitir(null); setFoco(`oficio-${p.id}`); void carregar(); }}
+                    aoCriar={(p, aberto) => { if (aberto) { setReemitir(null); setFoco(`oficio-${p.id}`); } void carregar(); }}
                     aoCancelar={() => { setReemitir(null); setFoco(`reemitir-${reemitindo.reemissao}-${db.data_base_mes}`); }} />
                 </section>
               )}
@@ -696,7 +695,7 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
                 <section className="k-cartao" aria-labelledby={`titulo-novo-${db.data_base_mes}`}>
                   <CabecaCartao nivel={3} id={`titulo-novo-${db.data_base_mes}`} titulo={`Novo pleito da data-base ${mesAno(db.data_base_mes)}`} />
                   <NovoPleito contratoId={contratoId} tipo="reajuste" dataBase={db.data_base_mes}
-                    aoCriar={p => { setNovo(null); setFoco(`oficio-${p.id}`); void carregar(); }}
+                    aoCriar={(p, aberto) => { if (aberto) { setNovo(null); setFoco(`oficio-${p.id}`); } void carregar(); }}
                     aoCancelar={() => { setNovo(null); setFoco(`enviar-pleito-${db.data_base_mes}`); }} />
                 </section>
               )}

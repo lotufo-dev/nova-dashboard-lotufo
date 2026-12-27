@@ -743,7 +743,7 @@ describe("Reajuste", () => {
 
     const SEM_RESPOSTA = () => Promise.reject(new ApiErro(0, "Sem conexão com o servidor."));
     const linhaDoTempo = (...ids: number[]) => ({ linhas_do_tempo: [{ data_base_mes: "2024-06", ciclo: 2026, termo: null, aditivos: [],
-      respostas: ids.map(id => ({ ...indeferimento, id, pleito_id: 10 })) }] });
+      respostas: ids.map(id => ({ ...indeferimento, id, pleito_id: 10, ...(id === 3 && { data: "2026-10-20", documento: "Ofício 77/2026", texto: "Índice não previsto" }) })) }] });
 
     it("a resposta do servidor que se perde, com o registro lá: confirma e fecha o formulário", async () => {
       let gravou = false;
@@ -751,6 +751,25 @@ describe("Reajuste", () => {
       expect(await screen.findByText("Resposta do órgão registrada.")).toBeTruthy();
       expect(form.isConnected).toBe(false);
       expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    // a data nova aparecia confirmada, e a obra ficava com a de antes
+    it("a data corrigida depois da resposta que se perdeu é a que vai, e a que se confirma", async () => {
+      let fora = false;
+      const datas: string[] = [];
+      const form = await preencher(async () => {
+        datas.push(JSON.parse(gravacoes().at(-1)![1].body).data);
+        if (datas.length > 1) return { id: 4 };
+        fora = true;
+        return SEM_RESPOSTA();
+      }, "indeferido", {}, () => { if (fora) throw new ApiErro(0, "Sem conexão com o servidor."); return linhaDoTempo(...(datas.length ? [2, 3] : [2])); });
+      expect((await within(form).findByRole("alert")).textContent).toBe("Não foi possível confirmar se a resposta do órgão foi registrada. Sem conexão com o servidor.");
+      fora = false;
+      fireEvent.change(within(form).getByLabelText("Data"), { target: { value: "2026-10-22" } });
+      fireEvent.click(within(form).getByRole("button", { name: "Registrar resposta" }));
+      const aviso = (await screen.findByText("Resposta do órgão registrada.")).closest<HTMLElement>(".k-toast")!;
+      expect(aviso.querySelector(".k-toast__texto")!.textContent).toBe("CT-122-LT-2026: indeferido em 22/10/2026.");
+      expect(datas).toEqual(["2026-10-20", "2026-10-22"]);
     });
 
     it("a resposta que se perde, sem o registro lá: o motivo fica no formulário", async () => {
