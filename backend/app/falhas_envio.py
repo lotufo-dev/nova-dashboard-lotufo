@@ -170,6 +170,8 @@ def _medicao_ja_seguiu(conn, falha: dict) -> bool:
     from app import planilha_envio      # import local: planilha_envio importa o correio, que importa este modulo
     if falha["tipo"] == "planilha_complemento":
         return planilha_envio._recusa_complemento(conn, dict(m)) is not None
+    if m["estado"] not in planilha_envio.ESTADOS_ENVIO:       # o boletim chegou: a planilha/carta nao se envia mais
+        return True
     v = planilha_envio._vigente(conn, m["id"])
     return v is None or v["versao"] <= planilha_envio._ultima_enviada(conn, dict(m))
 

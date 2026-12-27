@@ -170,6 +170,21 @@ def test_planilha_recusada_pela_conta_microsoft_fica_no_sino_ate_ir_por_outro_ca
     c.close()
 
 
+def test_planilha_recusada_sai_do_sino_quando_a_medicao_ja_passou_do_boletim(api, monkeypatch, tmp_path):
+    """Quem mandou pelo Outlook sem registrar e seguiu com o boletim nao tem mais o que enviar: o aviso ficaria sem saida."""
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path / "tokens"))
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    monkeypatch.setattr(correio, "cliente", CorreioFalso(falha=graph.TokenRecusado("a Microsoft recusou")))
+    cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
+    c = db.get_conn()
+    assert len(sino._nao_enviados(c)) == 1
+    c.execute("UPDATE medicoes SET estado='boletim_recebido' WHERE id=?", (mid,))
+    c.commit()
+    assert sino._nao_enviados(c) == []
+    c.close()
+
+
 def test_linha_do_tempo_conta_a_geracao_e_o_envio_pelo_sistema(api):
     """#568: a planilha/carta gerada e o envio pelo sistema (data, quem e assunto) entram na linha do tempo."""
     cl, cid, _ = api
