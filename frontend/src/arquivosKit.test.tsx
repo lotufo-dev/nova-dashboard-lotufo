@@ -63,6 +63,7 @@ describe("um botão que troca de arquivo", () => {
     fireEvent.click(botao);                                          // o de outubro ainda vem: nao se pede outra vez
     expect(s.pedir).toHaveBeenCalledTimes(2);
     await s.responde(arquivo("outubro.csv"));
+    fireEvent.pointerDown(document.body);
     await s.responde(arquivo("novembro.csv"));
     expect(salvos).toEqual(["outubro.csv", "novembro.csv"]);
   });
@@ -167,6 +168,35 @@ describe("Baixar", () => {
     }
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getAllByRole("status").map(m => m.textContent)).toEqual(["Baixado: medicoes.csv"]);
+  });
+
+  // o Chrome salva um arquivo por clique: o segundo que chega sem ninguem tocar na pagina ele segura, sem dizer nada a' tela
+  it("dois downloads que se cruzam: o segundo não diz “Baixado” sem estar na pasta, e espera o clique em Salvar", async () => {
+    const s = servidor();
+    render(<Tela><Baixar href="/api/a.docx" nome="a.docx">Baixar A</Baixar><Baixar href="/api/b.docx" nome="b.docx" detalhe="Empresa B">Baixar B</Baixar></Tela>);
+    fireEvent.click(screen.getByRole("link", { name: "Baixar A" }));
+    fireEvent.click(screen.getByRole("link", { name: "Baixar B" }));
+    await s.responde(arquivo("Espelho A.docx"));
+    await s.responde(arquivo("Espelho B.docx"));
+    const mensagens = () => [...document.querySelectorAll(".k-toast")].map(m => [".k-toast__titulo", ".k-toast__texto"].map(c => m.querySelector(c)?.textContent));
+    expect(salvos).toEqual(["Espelho A.docx"]);
+    expect(mensagens()).toEqual([["Baixado: Espelho A.docx", undefined], ["Espelho B.docx chegou", "O navegador só salva um arquivo por clique."]]);
+    expect(screen.getByRole("link", { name: "Baixar B" }).getAttribute("aria-busy")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(salvos).toEqual(["Espelho A.docx", "Espelho B.docx"]);
+    expect(mensagens()[1]).toEqual(["Baixado: Espelho B.docx", "Empresa B"]);
+  });
+
+  it("quem tocou na página entre um arquivo e outro recebe os dois direto", async () => {
+    const s = servidor();
+    render(<Tela><Baixar href="/api/a.docx" nome="a.docx">Baixar A</Baixar><Baixar href="/api/b.docx" nome="b.docx">Baixar B</Baixar></Tela>);
+    fireEvent.click(screen.getByRole("link", { name: "Baixar A" }));
+    fireEvent.click(screen.getByRole("link", { name: "Baixar B" }));
+    await s.responde(arquivo("a.docx"));
+    fireEvent.pointerDown(document.body);
+    await s.responde(arquivo("b.docx"));
+    expect(salvos).toEqual(["a.docx", "b.docx"]);
+    expect(screen.queryByRole("button", { name: "Salvar" })).toBeNull();
   });
 
   it("continua sendo link: abrir em outra aba e copiar o endereço ficam com o navegador, também enquanto baixa", async () => {

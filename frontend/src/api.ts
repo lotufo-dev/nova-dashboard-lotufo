@@ -19,6 +19,10 @@ export class ApiErro extends Error {
 }
 
 export const SEM_CONEXAO = "Sem conexão com o servidor.";
+/** A recusa que a propria tela da', antes de qualquer pedido (o arquivo de tipo errado, ou que mudou no disco): a frase ja' vem pronta para a
+ *  pessoa e `mensagemDeErro` a mostra como esta'. */
+export class RecusaDaTela extends Error {}
+
 /** O arquivo salvo por cima (ou apagado) depois de escolhido: o navegador se recusa a manda'-lo, e o mesmo `File` nunca mais da' certo. */
 export const ARQUIVO_MUDOU = "O arquivo mudou no computador depois de escolhido. Escolha-o de novo.";
 /** O pedido saiu e a resposta nao chegou (a rede caiu, o servidor reiniciou): nao se sabe se o servidor fez, e a tela nao diz
@@ -323,6 +327,23 @@ async function lerCorpo(r: Response, aoProgresso?: AoChegar): Promise<Blob> {
   }
 }
 
+/** O arquivo chegou inteiro, mas o navegador so' o salva com outro clique. Quem baixa pelo `useBaixar` poe o botao; nas outras telas, a
+ *  frase diz o que fazer. */
+export class ArquivoEsperaClique extends RecusaDaTela {
+  nome: string;
+  salvar: () => void;
+  constructor(nome: string, salvar: () => void) {
+    super("O arquivo chegou, mas o navegador só salva um por clique. Baixe-o de novo.");
+    this.nome = nome;
+    this.salvar = salvar;
+  }
+}
+
+// O navegador deixa a pagina salvar um arquivo a cada toque da pessoa. Com dois a caminho na rede lenta, ele segura o segundo e nao diz
+// nada a' tela, que anunciava "Baixado" para os dois.
+let semToque = false;
+if (typeof window !== "undefined") for (const x of ["pointerdown", "keydown", "click"]) window.addEventListener(x, () => { semToque = false; }, true);
+
 async function salvarResposta(caminho: string, metodo: string, resposta: Resposta, nomePadrao: string, aoProgresso?: AoChegar): Promise<string> {
   const { r } = resposta;
   if (!r.ok) throw await erroDaResposta(caminho, resposta, metodo);
@@ -330,17 +351,18 @@ async function salvarResposta(caminho: string, metodo: string, resposta: Respost
   let corpo: Blob;
   // a rede que cai com o arquivo a caminho rejeita a leitura com um TypeError em ingles; pela metade, nada se salva
   try { corpo = await lerCorpo(r, aoProgresso); } catch { throw new ApiErro(0, "A conexão caiu antes do fim do arquivo."); }
-  const url = URL.createObjectURL(corpo);
-  const a = document.createElement("a");
-  a.href = url; a.download = nome;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);     // Firefox e Safari cancelam se revogar ja' no clique
+  const salvar = () => {
+    const url = URL.createObjectURL(corpo);
+    const a = document.createElement("a");
+    a.href = url; a.download = nome;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);     // Firefox e Safari cancelam se revogar ja' no clique
+    semToque = true;
+  };
+  if (semToque) throw new ArquivoEsperaClique(nome, salvar);
+  salvar();
   return nome;
 }
-
-/** A recusa que a propria tela da', antes de qualquer pedido (o arquivo de tipo errado, ou que mudou no disco): a frase ja' vem pronta para a
- *  pessoa e `mensagemDeErro` a mostra como esta'. */
-export class RecusaDaTela extends Error {}
 
 /** Texto de erro para a tela. `ApiErro` ja traz mensagem em portugues (inclusive a falha de rede, status 0), e a
  * `RecusaDaTela` tambem; qualquer outra coisa lancada (bug de codigo, erro nativo, `new Error`) nao pode vazar

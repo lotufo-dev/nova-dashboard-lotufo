@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type AnchorHTMLAttributes, type CSSProperties, type ReactNode } from "react";
-import { ApiErro, apiForm, ARQUIVO_MUDOU, baixarArquivo, comPontoFinal, mensagemDeErro, RecusaDaTela, semResposta, type ProgressoAoBaixar, type ProgressoDoEnvio } from "./api";
+import { ApiErro, apiForm, ARQUIVO_MUDOU, ArquivoEsperaClique, baixarArquivo, comPontoFinal, mensagemDeErro, RecusaDaTela, semResposta, type ProgressoAoBaixar, type ProgressoDoEnvio } from "./api";
 import { fmtTamanho } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
 import { useAvisarQuemSaiu, useMensagem, useRetirarMensagem, type Mensagem } from "./mensagemFlutuante";
@@ -88,6 +88,11 @@ export function useBaixar(endereco = ""): ControleDeBaixar {
       return true;
     } catch (e) {
       await minimo;
+      if (e instanceof ArquivoEsperaClique) {
+        mostrar({ titulo: `${e.nome} chegou`, texto: "O navegador só salva um arquivo por clique.", tom: "info", icone: "baixar", permanente: true, chave,
+          acao: { rotulo: "Salvar", aoClicar: () => { e.salvar(); mostrar({ titulo: `Baixado: ${e.nome}`, texto: op.detalhe, chave }); } } });
+        return false;
+      }
       if (op.aoFalhar?.(e) === true) return false;
       const motivo = comPontoFinal(mensagemDeErro(e));
       if (lugares.current > 0 && naTela.current === endereco) fim = { ...PARADO, falha: { motivo, aoTentar: deNovo } };

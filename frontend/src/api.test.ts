@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
+import { ArquivoEsperaClique,
   api, ApiErro, apiForm, baixarArquivo, definirPessoaDaSessao, lerRetryAfter, mensagemDeErro, ouvirSessaoExpirada, RecusaDaTela,
   SESSAO_EXPIRADA_GRAVACAO, SESSAO_EXPIRADA_LEITURA, SESSAO_RENOVADA, setCsrf, TEMPO_ESGOTADO,
 } from "./api";
@@ -106,7 +106,10 @@ describe("baixarArquivo (issue #169)", () => {
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { salvo.nome = this.download; });
     return salvo;
   }
+  /** A pessoa clicou: o navegador salva um arquivo por clique. */
+  const clicar = () => window.dispatchEvent(new Event("pointerdown"));
   function serveArquivo(corpo: BodyInit, headers: Record<string, string> = {}) {
+    clicar();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(corpo, { status: 200, headers })));
   }
   /** O corpo em pedacos; com `cai`, a conexao se perde depois deles. */
@@ -138,8 +141,10 @@ describe("baixarArquivo (issue #169)", () => {
       if (guardada === null || ["no-cache", "no-store", "reload"].includes(init.cache ?? "default")) guardada = noServidor;
       return new Response(guardada);
     }));
+    clicar();
     await baixarArquivo("/api/pleitos/3/documento", "carta.pdf");
     noServidor = "carta corrigida";
+    clicar();
     await baixarArquivo("/api/pleitos/3/documento", "carta.pdf");
     expect(await salvo.blob!.text()).toBe("carta corrigida");
   });
@@ -171,6 +176,19 @@ describe("baixarArquivo (issue #169)", () => {
     await baixarArquivo("/api/x", "a.csv", aoProgresso);
     expect(aoProgresso).not.toHaveBeenCalled();
     expect(await salvo.blob!.text()).toBe("1234567890");
+  });
+
+  it("o segundo que chega sem outro clique não é dado por salvo: diz o que houve e se salva quando a pessoa clicar", async () => {
+    const salvo = vigiarSalvo();
+    serveArquivo("a");
+    await baixarArquivo("/api/a", "a.pdf");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("b")));
+    const espera = await baixarArquivo("/api/b", "b.pdf").catch(e => e) as ArquivoEsperaClique;
+    expect(espera).toBeInstanceOf(ArquivoEsperaClique);
+    expect(mensagemDeErro(espera)).toBe("O arquivo chegou, mas o navegador só salva um por clique. Baixe-o de novo.");
+    expect(salvo.nome).toBe("a.pdf");
+    espera.salvar();
+    expect(salvo.nome).toBe("b.pdf");
   });
 
   it.each([["contando", true], ["sem contar", false]])("a conexão que cai no meio diz o que houve e não salva o pedaço (%s)", async (_caso, contando) => {
