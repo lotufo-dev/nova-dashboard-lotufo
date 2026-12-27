@@ -433,7 +433,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
           </span>
           {nums.emAberto === null && <span className="k-numero__apoio">em conferência com o RM</span>}
           {foraDaVista !== 0 && (
-            <span className="k-numero__apoio"><button type="button" className="k-link" onClick={() => mudar({ situacao: "todas" })}>
+            <span className="k-numero__apoio"><button type="button" className="k-link" onClick={guardandoOFoco(() => mudar({ situacao: "todas" }))}>
               {foraDaVista > 0 ? "+ " : ""}{curto(foraDaVista)} em {r.situacao === "andamento" ? "encerradas" : "outras situações"}
             </button></span>
           )}
