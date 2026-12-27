@@ -69,13 +69,36 @@ def sem_quem_saiu(conn, contrato_id: int, *listas: list[str], menos=()) -> list[
 
 
 # Os codigos (RFC 3463) que dizem que o endereco nao existe ou foi desativado; o 5.4.1, o 5.4.4 e o 5.4.310 sao os da Microsoft
-# para a caixa e o dominio que nao existem. Nos outros (caixa cheia, mensagem grande, recusa do servidor) ele esta' certo.
+# para a caixa e o dominio que nao existem. O 5.2.2 e o 5.2.3 (caixa cheia, mensagem grande para ela) sao a resposta da
+# propria caixa: ela existe. Os outros (recusa do servidor, prazo vencido) nao dizem.
 _ENDERECO_ERRADO = re.compile(r"5\.(?:1\.\d+|2\.1|4\.(?:1|4|310))")
+_ENDERECO_EXISTE = re.compile(r"5\.2\.[23]")
+_CODIGO = re.compile(r"(?<![\d.])5\.\d{1,3}\.\d{1,3}(?!\.?\d)")
+# o que o servidor escreve ao lado de um codigo generico quando o endereco nao existe
+_NAO_EXISTE = re.compile(
+    r"(?i)\b(?:(?:unknown|no such) (?:user|recipient|mailbox)|(?:user|recipient|mailbox|address|account)\b"
+    r"(?:[^.\n]|\.(?=\S)){0,60}?(?:\bunknown|(?:not|n['’]t)(?: be)? found|does(?: not|n['’]t) exist)"
+    r"|(?:usu[áa]rio|destinat[áa]rio|caixa|conta|endere[çc]o)\b(?:[^.\n]|\.(?=\S)){0,60}?"
+    r"(?:desconhecid|inexistente|n[ãa]o existe|n[ãa]o (?:foi )?encontrad))")
+
+
+def codigo_da_devolucao(texto: str, codigo: str) -> str:
+    """O codigo que diz mais do endereco no aviso inteiro: o servidor do meio poe um generico (5.0.x) na frente do que o do
+    orgao respondeu. O que so' por escrito diz que o endereco nao existe vale 5.1.1, o codigo disso."""
+    codigos = [codigo, *_CODIGO.findall(texto)]
+    certo = next((x for x in codigos if _ENDERECO_ERRADO.fullmatch(x)), None) or next(
+        (x for x in codigos if _ENDERECO_EXISTE.fullmatch(x)), None)
+    return certo or ("5.1.1" if _NAO_EXISTE.search(texto) else codigo)
 
 
 def endereco_errado(codigo: str | None) -> bool:
     """Se a devolucao com este codigo diz que o endereco esta' errado. A de antes de o codigo ser guardado conta como tal."""
     return not codigo or _ENDERECO_ERRADO.fullmatch(codigo) is not None
+
+
+def endereco_existe(codigo: str | None) -> bool:
+    """Se a devolucao com este codigo prova que o endereco existe."""
+    return bool(codigo) and _ENDERECO_EXISTE.fullmatch(codigo) is not None
 
 
 def sem_os_devolvidos(conn, contrato_id: int, *listas: list[str]) -> list[list[str]]:

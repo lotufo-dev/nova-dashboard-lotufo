@@ -1842,8 +1842,8 @@ def test_anexos_acima_do_email_recusam_com_o_tamanho_e_a_saida(api, monkeypatch)
     assert _linha("SELECT count(*) AS n FROM envios")["n"] == 0
 
 
-def _voltou(cl, cid, tmp_path, codigo, numero=1, assunto="Não entregue: CT-337"):
-    """A planilha foi so' ao protocolo do orgao, sem copia, e voltou com este codigo."""
+def _voltou(cl, cid, tmp_path, codigo, numero=1, assunto="Não entregue: CT-337", texto="A mensagem não foi entregue. 552 {codigo} {d}"):
+    """A planilha foi so' ao protocolo do orgao, sem copia, e voltou com este codigo (ou este `texto`)."""
     mid, pv = _pronta(cl, cid, numero=numero)
     destino = pv["para"][0]
     url = f"/api/medicoes/{mid}/envio-planilha"
@@ -1851,7 +1851,7 @@ def _voltou(cl, cid, tmp_path, codigo, numero=1, assunto="Não entregue: CT-337"
     eid = cl.post(url, json=corpo).json()["envio_id"]
     conv = _linha("SELECT conversa_id, enviado_em FROM envios WHERE id=?", eid)
     _resposta_simulada(tmp_path, conv["conversa_id"], de="postmaster@" + destino.partition("@")[2],
-                       recebida_em=conv["enviado_em"] + "Z", assunto=assunto, texto=f"A mensagem não foi entregue. 552 {codigo} {destino}")
+                       recebida_em=conv["enviado_em"] + "Z", assunto=assunto, texto=texto.format(codigo=codigo, d=destino))
     assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 1
     return mid, url, corpo, destino
 
@@ -1871,6 +1871,31 @@ def test_caixa_cheia_nao_tira_o_endereco_certo_da_obra(api, tmp_path, codigo, er
     assert r.status_code == (422 if errado else 200), r.text
     _, proxima = _pronta(cl, cid, numero=2)
     assert (destino in proxima["para"]) is not errado
+
+
+@pytest.mark.parametrize("texto, errado, existe", [
+    ("Remote server returned an error: 550 5.0.350 -> 550 No such user here. {d}", True, False),
+    ("Final-Recipient: rfc822; {d}\nAction: failed\nStatus: 5.0.0\nDiagnostic-Code: smtp; 550 User unknown", True, False),
+    ("Remote server returned an error: 550 5.0.350 -> 550 5.1.1 {d}", True, False),
+    ("Final-Recipient: rfc822; {d}\nAction: failed\nStatus: 5.0.0\nDiagnostic-Code: smtp; 550-5.1.1.", True, False),
+    ("550 5.7.1 {d}: a conta de e-mail não existe", True, False),
+    ("550 5.0.0 recipient <{d}> unknown", True, False),
+    ("Remote server returned an error: 550 5.0.350 -> 552 5.2.2 mailbox full. {d}", False, True),
+    ("552 5.2.3 mensagem grande demais para a caixa {d}", False, True),
+    ("Remote server returned an error: 550 5.4.300 Message expired. {d}", False, False),
+    ("552 5.3.4 mensagem grande demais {d}", False, False),
+    ("550 5.7.1 {d}: recipient recusado. Sender unknown", False, False),               # quem nao se conhece e' o remetente
+    ("550 5.7.1 {d}: recusada por 5.1.1.20, versão 15.20.5.1.1", False, False),      # endereco de rede e versao nao sao codigo
+])
+def test_devolucao_com_codigo_generico_le_o_aviso_inteiro(api, tmp_path, texto, errado, existe):
+    """O servidor do meio poe um codigo generico na frente do que o do orgao disse. Vale o que o aviso diz do endereco, e o
+    sistema so' afirma que ele existe quando a caixa respondeu."""
+    cl, cid, _ = api
+    mid, url, _, destino = _voltou(cl, cid, tmp_path, None, texto=texto)
+    s = _medicao(cl, mid)["envio_planilha"]
+    assert (s["falha_entrega"], s["falha_endereco"], s.get("endereco_existe")) == (destino, errado, existe)
+    pv = cl.post(url + "/previa", json={"numero_oficio": "337"}).json()
+    assert (destino in pv["para"]) is not errado
 
 
 def test_endereco_posto_de_volta_num_envio_seguinte_volta_a_sugestao(api, tmp_path):

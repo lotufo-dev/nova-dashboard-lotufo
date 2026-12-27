@@ -341,8 +341,10 @@ export function dataDoEnvio(e: EnvioPlanilha): string {
 
 type SituacaoEnvio = {
   falha_entrega?: string | null;
-  /** a devolucao diz que o endereco esta' errado; `false`: caixa cheia, mensagem grande ou recusa do servidor dele */
+  /** a devolucao diz que o endereco esta' errado; `false`: caixa cheia ou recusa que nao diz isso */
   falha_endereco?: boolean;
+  /** a devolucao prova que o endereco existe (caixa cheia, mensagem grande para ela); fora dela e do errado, nao se sabe */
+  endereco_existe?: boolean;
   disponivel: boolean; motivo: string | null;
   envios: EnvioPlanilha[];
   reserva: { id: number; tabela?: "medicao_planilha_envios" | "medicao_complemento_envios"; envio_reservado_em: string | null; reservado_por: string | null; ja_saiu?: string | null; saida?: Saida } | null;

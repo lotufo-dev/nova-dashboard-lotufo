@@ -331,8 +331,10 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   // ------------------------------------------------------------------ a vez, so' leitura (diretoria)
   const devolucao = s.falha_entrega && (
     <>
-      <Aviso tom="alerta">A protocolar. O e-mail para {s.falha_entrega} voltou sem entrega.{podeEditar && (s.falha_endereco === false
-        ? " O endereço existe: a caixa pode estar cheia ou ter recusado a mensagem. Reenvie ou confira com o órgão." : " Corrija o destinatário.")}</Aviso>
+      <Aviso tom="alerta">A protocolar. O e-mail para {s.falha_entrega} voltou sem entrega.{podeEditar && (s.falha_endereco !== false
+        ? " Corrija o destinatário." : s.endereco_existe
+          ? " O endereço existe: a caixa pode estar cheia ou ter recusado a mensagem. Reenvie ou confira com o órgão."
+          : " O aviso não diz se o endereço está certo: confira com o órgão antes de reenviar.")}</Aviso>
       <TabelaEnvios envios={envios} />
     </>
   );

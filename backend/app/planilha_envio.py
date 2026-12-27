@@ -178,14 +178,15 @@ def carta_opcional(conn, contrato_id: int) -> bool:
 
 
 def _falha_entrega(conn, mid: int) -> dict:
-    """O endereco devolvido (`falha_entrega`) e se o motivo foi ele estar errado (`falha_endereco`), apenas enquanto faltar
-    reenviar a medicao."""
+    """O endereco devolvido (`falha_entrega`), se o motivo foi ele estar errado (`falha_endereco`) e se o aviso prova que ele
+    existe (`endereco_existe`), apenas enquanto faltar reenviar a medicao."""
     r = conn.execute(
         "SELECT d.destinatario, d.codigo FROM medicao_planilha_devolucoes d "
         "JOIN medicao_planilhas p ON p.id=d.planilha_id JOIN medicoes m ON m.id=p.medicao_id "
         "WHERE m.id=? AND m.estado='planilha_gerada' ORDER BY d.envio_id DESC LIMIT 1", (mid,)).fetchone()
     return {"falha_entrega": r["destinatario"] if r else None,
-            "falha_endereco": bool(r and destinatarios.endereco_errado(r["codigo"]))}
+            "falha_endereco": bool(r and destinatarios.endereco_errado(r["codigo"])),
+            "endereco_existe": bool(r and destinatarios.endereco_existe(r["codigo"]))}
 
 
 def a_reenviar(conn) -> set[int]:
@@ -237,6 +238,7 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) ->
         codigo = smtp[1]
     else:
         return False
+    codigo = destinatarios.codigo_da_devolucao(texto, codigo)
     mid = envio["medicao_id"]
     r = conn.execute(
         "SELECT e.id, e.planilha_id, e.numero_oficio, e.justificativa, v.para, v.copia, v.cco, v.remetente, v.assunto, "

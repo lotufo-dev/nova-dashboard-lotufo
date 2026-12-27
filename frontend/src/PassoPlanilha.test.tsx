@@ -62,11 +62,19 @@ describe("Passo Planilha e carta: a vez", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
 
   it("devolução por caixa cheia não manda corrigir o endereço certo", async () => {
-    servidor(() => detalhe({}, { falha_entrega: "destino@exemplo.com.br", falha_endereco: false }));
+    servidor(() => detalhe({}, { falha_entrega: "destino@exemplo.com.br", falha_endereco: false, endereco_existe: true }));
     passo({ podeEditar: true });
     expect(await screen.findByText(/voltou sem entrega\. O endereço existe: a caixa pode estar cheia/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reenviar" })).toBeTruthy();
     expect(screen.queryByText(/Corrija o destinatário/)).toBeNull();
+  });
+
+  it("devolução que não diz o motivo pede para conferir o endereço, sem afirmar que ele existe", async () => {
+    servidor(() => detalhe({}, { falha_entrega: "destino@exemplo.com.br", falha_endereco: false, endereco_existe: false }));
+    passo({ podeEditar: true });
+    expect(await screen.findByText(/voltou sem entrega\. O aviso não diz se o endereço está certo: confira com o órgão antes de reenviar\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reenviar" })).toBeTruthy();
+    expect(screen.queryByText(/O endereço existe/)).toBeNull();
   });
 
   it.each([true, false])("devolução mostra o histórico e respeita a permissão para editar (%s)", async (podeEditar) => {

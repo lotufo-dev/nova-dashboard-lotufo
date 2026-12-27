@@ -54,9 +54,11 @@ paths:
   mesma etapa (`destinatarios.py`, #993): o fiscal vigente que nunca foi num envio da etapa, ou que não era o vigente no
   último, toma o lugar do antigo, e o endereço do cadastro que nunca foi num envio da etapa se junta (`docs/adr/0002`,
   emenda de 16/12/2026). Com o fiscal novo ainda sem e-mail no cadastro, o antigo sai do mesmo jeito, e a prévia diz quem
-  saiu (`destinatarios.fiscal_sem_email`). O endereço que devolveu a planilha/carta por estar errado (`endereco_errado`, pelo código da
-  recusa) não volta em nenhum e-mail da obra: no lugar dele entra o do reenvio (`destinatarios.sem_os_devolvidos`). A caixa
-  cheia ou a mensagem recusada só devolve a medição para reenviar, ao mesmo endereço ou a outro.
+  saiu (`destinatarios.fiscal_sem_email`). O endereço que devolveu a planilha/carta por estar errado (`endereco_errado`,
+  pelo código que diz mais no aviso inteiro, `codigo_da_devolucao`) não volta em nenhum e-mail da obra: no lugar dele
+  entra o do reenvio (`destinatarios.sem_os_devolvidos`). A caixa
+  cheia ou a mensagem recusada só devolve a medição para reenviar, ao mesmo endereço ou a outro, e a tela só afirma que o
+  endereço existe quando a caixa respondeu (`endereco_existe`).
 - **O que vai ao órgão.** O corpo é montado pela lista real de anexos. As certidões são as escolhidas no envio
   (`certidoes_selecao`). A certidão vencida vai com alerta, sem exigir motivo por esse vencimento. A janela de confirmação
   lista o que vai, o que falta e o que vai vencido, e a auditoria grava a lista (`docs/adr/0002`, emenda de
