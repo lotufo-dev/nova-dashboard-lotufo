@@ -42,8 +42,9 @@ const dormir = (ms: number) => new Promise<void>(r => { setTimeout(r, ms); });
 export const NEGATIVAS = 10;
 /** Quando se para de perguntar: por uns dois minutos ele disse que nao, ou por umas duas horas nao respondeu. */
 const NEGATIVAS_NO_FIM = 50, PERGUNTAS = 400;
-/** Onde mora o que se preenche, e como se sabe que a pessoa voltou a ele. */
-const FORMULARIO = "dialog, form, .k-cartao", MEXER = ["input", "change", "click", "drop"];
+/** Onde mora o que se preenche, e como se sabe que a pessoa voltou a ele. O clique so' num botao (o X do arquivo, a opcao da lista): num
+ *  texto ou num campo, nada mudou ainda. */
+const FORMULARIO = "dialog, form, .k-cartao", MEXER = ["input", "change", "click", "drop"], BOTAO = "button, [role=button], [role=option]";
 
 type Duvida = { ato: string; leva: string; entrou: Entrou<unknown>; fim: FimDoPedido<unknown>; lugar: Node; recusa: unknown; achado?: unknown;
   /** a tentativa anterior, com outro conteudo e tambem sem resposta */
@@ -79,7 +80,7 @@ export function usePedidoConferido(): <T>(pedido: () => Promise<T>, entrou?: Ent
   /** `contada`: quem corrige ja' sabe que esta entrou. */
   const vigiar = useCallback(async function vigiar(d: Duvida, contada = false): Promise<void> {
     const { ato, lugar, fim: { dizer, recado, formulario, desistiu } } = d;
-    const mexer = () => { d.mexeu = true; };
+    const mexer = (ev: Event) => { if (ev.type !== "click" || (ev.target as Element).closest?.(BOTAO)) d.mexeu = true; };
     let viva = !desistiu?.aborted;
     d.parar = () => { viva = false; for (const x of MEXER) lugar.removeEventListener(x, mexer, true); };
     if (!viva) return;
