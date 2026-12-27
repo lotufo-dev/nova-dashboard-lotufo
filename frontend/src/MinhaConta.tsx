@@ -10,7 +10,7 @@ import type { Usuario } from "./Login";
 import { desfazerAte, prazoDoDesfazer, useDesfazer, useMensagem } from "./mensagemFlutuante";
 import { tituloDe } from "./navegacao";
 import { AnuncioCarga, Aviso, CabecaPagina, Esqueleto, Falha, Janela, Pares, Selo, Soltar, type TomSelo } from "./pecasKit";
-import { usePedidoConferido } from "./pedidoConferido";
+import { useMesmoPedido, usePedidoConferido } from "./pedidoConferido";
 import { pode } from "./permissoes";
 import { parseRota, type Busca, type Ir, type Origem, type Rota } from "./rota";
 import { EVENTO_ABRIR_SINO } from "./Sino";
@@ -313,7 +313,7 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
     return a.every((byte, i) => byte === b[i]);
   }
 
-  const desfazer = useDesfazer(), pedir = usePedidoConferido();
+  const desfazer = useDesfazer(), pedir = usePedidoConferido(), pedirSenha = useMesmoPedido();
   const removida = useRef<File | null>(null);
 
   async function removerAssinatura() {
@@ -421,7 +421,7 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
     if (primeiro) { setFocar(`#c-${primeiro}`); return; }
     setTrocando(true);
     try {
-      await api("/api/auth/senha", { method: "POST", body: JSON.stringify({ senha_atual: campos.atual, senha_nova: campos.nova }) });
+      await pedirSenha("/api/auth/senha", JSON.stringify({ senha_atual: campos.atual, senha_nova: campos.nova }));
       if (!vivo.current) return;
       setTrocando(false); setJanela(false); setSenhaAlterada(true);
       setCampos({ atual: "", nova: "", conf: "" }); setVer({});
@@ -430,6 +430,7 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
       setTrocando(false);
       // a tela decide pelo codigo (decisao 6 do dono): no 5o erro da senha atual a conta fica suspensa 15 minutos
       setErroServidor(err instanceof ApiErro && err.corpo?.codigo === "conta_suspensa" ? "Conta temporariamente suspensa."
+        : semResposta(err) ? "Não deu para confirmar: a conexão caiu, e a senha pode já ter mudado. Clique em Alterar senha de novo."
         : comPontoFinal(mensagemDeErro(err)));
       setFocar("#c-atual");
     }

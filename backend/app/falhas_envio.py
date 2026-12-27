@@ -29,6 +29,8 @@ SUBSTITUI_AS_ANTERIORES = {"cobranca_certidoes"}
 COBRANCA = "cobranca_certidoes"
 # o detalhe da falha do envio automatico cujo remetente do cadastro nao tem conta ativa (desativado, ou login trocado)
 SEM_QUEM_ENVIE = "Ninguém com conta ativa envia este e-mail"
+OFICIOS = ("pleito_reajuste", "pleito_reiteracao", "carta_prazo", "conclusao")          # `pleitos._tipo_envio`
+_FIM = ("cancelada", "desistida")
 ETAPAS_DA_NOTA = ("nota", "unico")       # as de `protocolo.ETAPAS_DA_NOTA`, que importa o correio
 DETALHE_MAX = 300
 
@@ -130,11 +132,18 @@ def abertas(conn, tipo: str | None = None) -> list[dict]:
 
 def superada(conn, falha: dict) -> bool:
     """A falha segue aberta, mas nao ha' mais o que enviar: o protocolo que saiu por fora ou foi descartado, a nota de
-    medicao que ja' passou da protocolacao (registrada a' mao) e a resposta de um pedido do orgao que ja' foi atendido.
+    medicao que ja' passou da protocolacao (registrada a' mao), a resposta de um pedido do orgao que ja' foi atendido, o oficio
+    enviado ou descartado, o espelho que outra versao substituiu ou que saiu por fora, e a planilha/carta, o complemento e os
+    assinados que ja' foram por outro caminho.
     Conferido na leitura: reaberto o pedido ou desfeita a protocolacao, a falha volta a aparecer."""
     if falha["tipo"] == "resposta_pedido":
         from app import respostas_orgao      # import local: respostas_orgao importa este modulo
         return not respostas_orgao.pedido_aberto(conn, falha["medicao_id"], falha["objeto_id"])
+    if falha["tipo"] in OFICIOS:
+        r = conn.execute("SELECT situacao FROM pleitos WHERE id=?", (falha["objeto_id"],)).fetchone()
+        return r is None or r["situacao"] in ("enviado", "descartado")
+    if falha["tipo"] in ("espelho", "planilha", "planilha_complemento", "assinados"):
+        return _medicao_ja_seguiu(conn, falha)
     if falha["tipo"] != "protocolo":
         return False
     p = conn.execute("SELECT situacao, etapa FROM protocolos WHERE id=?", (falha["objeto_id"],)).fetchone()
@@ -145,6 +154,24 @@ def superada(conn, falha: dict) -> bool:
     m = conn.execute("SELECT estado FROM medicoes WHERE id=?", (falha["medicao_id"],)).fetchone()
     return (p["etapa"] in ETAPAS_DA_NOTA and m is not None
             and m["estado"] in ("protocolada", "recebida", "cancelada", "desistida"))
+
+
+def _medicao_ja_seguiu(conn, falha: dict) -> bool:
+    m = conn.execute("SELECT * FROM medicoes WHERE id=?", (falha["medicao_id"],)).fetchone()
+    if m is None or m["estado"] in _FIM:
+        return True
+    if falha["tipo"] == "espelho":
+        e = conn.execute("SELECT situacao, envio_externo_em FROM espelhos WHERE id=?", (falha["objeto_id"],)).fetchone()
+        return (e is None or e["situacao"] != "vigente" or e["envio_externo_em"] is not None
+                or m["estado"] in ("nota_emitida", "protocolada", "recebida"))
+    if falha["tipo"] == "assinados":
+        return conn.execute("SELECT 1 FROM medicao_assinados_envios WHERE ? IN (medicao_id, reajuste_id) AND criado_em>=? "
+                            "AND (origem='externo' OR envio_id IS NOT NULL)", (m["id"], falha["ultima_em"])).fetchone() is not None
+    from app import planilha_envio      # import local: planilha_envio importa o correio, que importa este modulo
+    if falha["tipo"] == "planilha_complemento":
+        return planilha_envio._recusa_complemento(conn, dict(m)) is not None
+    v = planilha_envio._vigente(conn, m["id"])
+    return v is None or v["versao"] <= planilha_envio._ultima_enviada(conn, dict(m))
 
 
 # --- a leitura unica --------------------------------------------------------------------------------------

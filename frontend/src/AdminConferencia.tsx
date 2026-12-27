@@ -301,8 +301,8 @@ export default function AdminConferencia({ c, erro, lendo, recarregar, busca, ir
         {rodape}
       </section>
       {arquivar && (
-        <Janela titulo="Arquivar a fila antiga?" largura="media" aoFechar={() => setArquivar(false)}
-          pe={<><button type="button" className="k-botao k-botao--contorno" onClick={() => setArquivar(false)}>Cancelar</button>
+        <Janela titulo="Arquivar a fila antiga?" largura="media" presa={arquivando} aoFechar={() => setArquivar(false)}
+          pe={<><button type="button" className="k-botao k-botao--contorno" disabled={arquivando} onClick={() => setArquivar(false)}>Cancelar</button>
             <button type="button" className="k-botao k-botao--cheio" aria-busy={arquivando || undefined}
               onClick={() => { if (!arquivando) void confirmarArquivar(); }}>{arquivando ? "Arquivando…" : "Arquivar a fila"}</button></>}>
           <p className="k-texto">{`As ${c.fila_antiga.detectadas.length} medições detectadas${c.fila_antiga.notas ? ` e as ${c.fila_antiga.notas} notas sugeridas` : ""} pela fila antiga vão para o arquivo. Nenhuma medição nem nota é alterada.`}</p>

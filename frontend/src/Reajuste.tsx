@@ -13,6 +13,7 @@ import { useTentativa } from "./leituraDaObra";
 import { Botao } from "./medicaoKit";
 import { useMensagem, useReleitura } from "./mensagemFlutuante";
 import { mesmoTexto, tomDaRecusa, usePedidoConferido } from "./pedidoConferido";
+import { useRascunho } from "./rascunho";
 import { partesDoEnvio, pleitoEmLinha } from "./Prazos";
 import { Aviso, CabecaCartao, Campo, Carregando, Falha, Selo, Trava, Vazio, type TomSelo } from "./pecasKit";
 
@@ -128,6 +129,7 @@ function FormResposta({ contratoId, pleito, registradas, anulavel, aoGravar, aoC
   const [texto, setTexto] = useState("");
   const [erro, setErro] = useState("");
   const [gravando, setGravando] = useState(false);
+  useRascunho(!!(resultado || data || documento.trim() || texto.trim()));
   const avisar = useMensagem();
   const conferir = usePedidoConferido();
   const id = `resposta-${pleito.id}`;

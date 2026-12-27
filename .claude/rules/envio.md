@@ -19,6 +19,7 @@ paths:
   - "frontend/src/destinatarios.ts"
   - "frontend/src/emailAoOrgao.ts"
   - "frontend/src/EmailEnvio.tsx"
+  - "frontend/src/emailSugerido.ts"
   - "frontend/src/ComporEmail.tsx"
   - "frontend/src/EnviarNota.tsx"
   - "frontend/src/EnvioNotaTa.tsx"
@@ -73,7 +74,8 @@ paths:
   entra o do reenvio (`destinatarios.sem_os_devolvidos`). A caixa
   cheia ou a mensagem recusada só devolve a medição para reenviar, ao mesmo endereço ou a outro, e a tela só afirma que o
   endereço existe quando a caixa respondeu (`endereco_existe`).
-- **O que vai ao órgão.** O corpo é montado pela lista real de anexos. As certidões são as escolhidas no envio
+- **O que vai ao órgão.** O corpo é montado pela lista real de anexos. O e-mail aberto que ganha ou perde um anexo não se
+  refaz: o que a pessoa escreveu fica, e só acompanha o que ela não tocou (`emailSugerido.ts`). As certidões são as escolhidas no envio
   (`certidoes_selecao`). A certidão vencida vai com alerta, sem exigir motivo por esse vencimento. A janela de confirmação
   lista o que vai, o que falta e o que vai vencido, e a auditoria grava a lista (`docs/adr/0002`, emenda de
   07/12/2026). A folha do DP de mês anterior, que vai no lugar da pedida, entra no mesmo alerta. Link de arquivo grande só dos
@@ -89,6 +91,9 @@ paths:
   nome do arquivo. O PDF que só passa dos tetos da leitura abriu, e segue.
 - **O envio confere o que a tela mostrou**: anexos, certidões, links, pendências e quem a prévia sugeriu no Para e no Cc
   (`destinatarios.mudou_desde_a_previa`). Mudou, recusa com `ANEXOS_MUDARAM` e a prévia se lê de novo.
+- **Refazer o envio soma** (`notas_envio.iniciar`): juntar outra nota ou trocar o nº do ofício leva ao envio novo os
+  documentos, os links e a escolha das certidões dos que ele substitui (`protocolo.herdar`). A carta já montada ou assinada
+  só se descarta depois de a pessoa ler de quem ela é (409 `CARTA_PRONTA`), e fica na linha do tempo, com o PDF.
 - **Carta da nota** (MT-PAR, SES, prefeituras; `docs/adr/0033`): sai com a âncora da diretoria e o assinado é
   conferido em segundo plano (`conferencia_cartas`, alvo `PROTOCOLO`); o envio não espera, e a janela lista a
   conferência em "Carta assinada". Só recusa na hora o que depende do arquivo (FRC, notas, termo). Na MT-PAR com

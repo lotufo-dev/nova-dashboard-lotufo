@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
 import { createElement, Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useRascunho } from "./rascunho";
+import { esquecerTudo, guardarRascunho, useRascunho } from "./rascunho";
 import { baixarPedaco, baixarTela, carregarComRecarga, guardarNaFolga, MARCA_RECARREGOU, PEDACOS, telasDe, TelaSemConexao, telaSobDemanda, versaoNoAr } from "./sobDemanda";
 import { esquecerUso } from "./usoDaTela";
 import { FOLGA_MS, pedidoAcabou, pedidoComecou, TETO_DA_MOLDURA_MS, zerarPedidos } from "./velocidade";
@@ -76,6 +76,10 @@ describe("a aba aberta durante uma atualização, com a tela antiga guardada pel
     esquecerUso();
     const Sujo = () => { useRascunho(true); return null; };
     expect(await abrir("outra", () => { render(createElement(Sujo)); })).not.toHaveBeenCalled();
+    cleanup();
+    // o e-mail escrito numa medicao fica guardado na memoria da pagina: recarregar por baixo o apagaria sem ninguem ver
+    expect(await abrir("outra", () => guardarRascunho("nota:10", "o recado"))).not.toHaveBeenCalled();
+    esquecerTudo();
   });
 
   it("só confere quando algum arquivo da tela saiu do que o navegador guardou: a conferência tira a vez de uma leitura da tela", async () => {

@@ -78,11 +78,13 @@ export const pedeOficio = (familia: string) => familia !== "sinfra";
 
 /** Inicia (ou reabre) o protocolo do envio com estas medicoes; devolve o id. O numero do oficio (so' onde o orgao
  *  pede carta) vem da janela da etapa 4. */
-export async function iniciarEnvio(contratoId: number, medicaoIds: number[], numeroOficio?: string, manter = false): Promise<number> {
+export async function iniciarEnvio(contratoId: number, medicaoIds: number[], numeroOficio?: string, manter = false,
+  descartarCarta = false): Promise<number> {
   const corpo: Record<string, unknown> = { contrato_id: contratoId, medicao_ids: medicaoIds };
   if (numeroOficio !== undefined) corpo.numero_oficio = numeroOficio.trim();
   // issue #925: a abertura automatica do passo devolve o envio que ja' existe, sem recompor o de outra aba
   if (manter) corpo.manter = true;
+  if (descartarCarta) corpo.descartar_carta = true;       // a pessoa leu que a carta montada ou assinada se perde
   const r = await api<{ protocolo_id: number }>("/api/notas/envio/iniciar", { method: "POST",
     body: JSON.stringify(corpo) });
   return r.protocolo_id;

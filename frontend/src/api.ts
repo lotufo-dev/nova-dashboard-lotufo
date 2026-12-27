@@ -216,9 +216,14 @@ async function renovarCsrf(doPedido: number): Promise<void> {
   if (eu.csrf) setCsrf(eu.csrf);
 }
 
+/** O numero de um clique que grava (`X-Pedido`): o pedido que o navegador repete sozinho quando a conexao cai leva a resposta do
+ *  primeiro, sem gravar de novo (backend/app/pedido_repetido.py). O `crypto.randomUUID` so' existe em https. */
+export const novoPedido = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+
 export async function api<T = unknown>(caminho: string, opts: RequestInit & { limite?: LimiteDoPedido } = {}): Promise<T> {
   const { limite, ...init } = opts;
-  const headers: Record<string, string> = { "Content-Type": "application/json", ...TELA, ...(init.headers as any) };
+  const grava = !["GET", "HEAD"].includes((opts.method ?? "GET").toUpperCase());
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...TELA, ...(grava && { "X-Pedido": novoPedido() }), ...(init.headers as any) };
   if (csrf) headers["X-CSRF-Token"] = csrf;
   const metodo = (opts.method ?? "GET").toUpperCase();
   const responder = async () => {
@@ -258,7 +263,7 @@ export function enviarMedida(caminho: string, corpo: unknown): void {
 export type ProgressoDoEnvio = { enviados: number; total: number };
 
 export async function apiForm<T = unknown>(caminho: string, dados: FormData, aoProgresso?: (p: ProgressoDoEnvio) => void): Promise<T> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { "X-Pedido": novoPedido() };
   if (csrf) headers["X-CSRF-Token"] = csrf;
   const resposta = aoProgresso && typeof XMLHttpRequest !== "undefined"
     ? await pedirComProgresso(caminho, dados, headers, aoProgresso)

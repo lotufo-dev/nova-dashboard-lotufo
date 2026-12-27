@@ -581,6 +581,13 @@ def lugares(conn, ids: list[int]) -> list[str]:
                               for r in out))
 
 
+def salvo_como(conn, sha256: str) -> list[dict]:
+    """As certidoes vigentes que este mesmo PDF ja' guarda: a correcao diz antes qual delas sai."""
+    return [{**dict(conn.execute("SELECT c.entidade_id, t.chave AS tipo FROM certidoes c JOIN certidao_tipos t ON t.id=c.tipo_id "
+                                 "WHERE c.id=?", (i,)).fetchone()), "nome": lugares(conn, [i])[0]}
+            for i in mesmo_pdf_vigente(conn, {}, sha256, qualquer=True)]
+
+
 def _e_lista(itens: list[str]) -> str:
     return itens[0] if len(itens) == 1 else ", ".join(itens[:-1]) + " e " + itens[-1]
 
@@ -702,7 +709,7 @@ def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: b
         # de onde Corrigir tira este PDF: dos outros lugares; quando a guardada e' de outro arquivo, primeiro desta mesma
         # empresa e tipo, onde ele esta' com outros dados
         tirar = em_outro if igual is not None else aqui or em_outro
-        if corrige and tirar:
+        if corrige and tirar and not nas_duas:
             return [i for i in aqui if i != igual and i not in tirar] + tirar
         aviso = aviso_na_frente(conn, dados, sha256)
         raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})"
@@ -716,8 +723,8 @@ def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: b
                          + (f", mas o arquivo dela{nome} não está mais na pasta do sistema" if outras[-1]["sumiu"]
                             else f" com outro arquivo{nome}") + ". Para guardar este no lugar dele, use "
                          "Trocar o PDF")
-    if corrige:
-        return aqui or em_outro
+    if corrige:                     # `nas_duas`: a corrigida entra e a que o mesmo PDF ja' guardava continua
+        return aqui or ([] if nas_duas else em_outro)
     if aqui:
         raise ValueError(f"Este PDF já está cadastrado como certidão vigente de {dados['entidade']} "
                          f"({dados['tipo_nome']}): para mudar os dados, use Corrigir"

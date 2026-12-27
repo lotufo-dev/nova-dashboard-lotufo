@@ -3,6 +3,11 @@
 // (keydown que ninguem cancelou) dispara "cancel" na janela de cima e, se o "cancel" nao for cancelado, fecha. O foco
 // preso dentro da janela e' do navegador e nao e' simulado. O "close" aqui e' sincrono; o navegador o dispara depois
 // (teste que depende disso troca o close, como o de reabrir a Janela do kit).
+import { afterEach } from "vitest";
+import { esquecerTudo } from "./rascunho";
+
+// cada teste abre uma pagina nova: o e-mail escrito num nao volta no seguinte
+if (typeof window !== "undefined") afterEach(esquecerTudo);
 
 if (typeof HTMLDialogElement !== "undefined" && typeof HTMLDialogElement.prototype.showModal !== "function") {
   const modais: HTMLDialogElement[] = [];

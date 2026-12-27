@@ -8,6 +8,7 @@ import { motivoDoEnvio } from "./emailAoOrgao";
 import EnvioNotaTa from "./EnvioNotaTa";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { MS_PERGUNTA } from "./pedidoConferido";
+import { haRascunho } from "./rascunho";
 import { hojeLocal } from "./tempo";
 import type { Envio } from "./NotasAEnviar";
 
@@ -61,6 +62,13 @@ function montar(props: Props = {}) {
       {(email, anexos) => <><div data-testid="email">{email}</div><div data-testid="anexos">{anexos}</div></>}
     </EnvioNotaTa>, { wrapper: ProvedorMensagens });
   return { aoMudar, recarregarEnvios, aoIrNotas, ...r };
+}
+
+/** Recarregar a pagina agora faz o navegador perguntar? */
+function recarregarPergunta() {
+  const ev = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(ev);
+  return ev.defaultPrevented;
 }
 
 describe("Envio da nota no kit", () => {
@@ -175,25 +183,6 @@ describe("Envio da nota no kit", () => {
       certidao_id: 12, emissao: "2026-10-02", validade: "2027-01-30", marcada: false },
   ];
 
-  it("com o e-mail editado, a mudança das certidões por confirmar desliga o Enviar e diz por quê; Manter volta ao gravado", async () => {
-    responder(det({ pendencias: [], envio: PRONTO, certidoes: ["1:federal"], certidoes_oferecidas: OFERECIDAS_2 }));
-    montar({ envios: [PRONTO] });
-    fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "Nota fiscal 2318 (editado)" } });
-    fireEvent.click(screen.getByRole("button", { name: "Escolher as certidões" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: /CND Federal/ }));
-    expect(screen.getByRole("button", { name: "Mudar as certidões" })).toBeTruthy();
-    expect(api.mock.calls.some(c => c[0] === "/api/notas/envio/7/certidoes")).toBe(false);
-    const enviar = screen.getByRole("button", { name: "Enviar a nota" });
-    expect(enviar.getAttribute("aria-disabled")).toBe("true");
-    expect(screen.getByText("Confirme ou desfaça a mudança das certidões")).toBeTruthy();
-    fireEvent.click(enviar);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Manter" }));
-    expect((screen.getByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
-    expect(confirmacao()).toBeTruthy();
-  });
-
   // cada gravacao da escolha fica na mao do teste; o servidor de mentira so' muda quando ela e' aceita
   function escolhaNoServidor(inicio: string[], extra: Record<string, unknown> = {}) {
     const servidor = { escolha: inicio, tamanhoDoZip: 1024, leitura: null as Promise<unknown> | null, posts: [] as { certidoes: string[]; aceitar: () => void; recusar: (e: unknown) => void }[] };
@@ -274,20 +263,17 @@ describe("Envio da nota no kit", () => {
     expect(document.activeElement).toBe(federal);
   });
 
-  it("com o e-mail editado, a mudança confirmada monta o texto do servidor de novo, como avisa", async () => {
+  it("com o e-mail editado, a escolha das certidões grava no clique e o que a pessoa escreveu fica", async () => {
     const servidor = escolhaNoServidor(["1:federal"]);
     montar({ envios: [PRONTO] });
     fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "Nota fiscal 2318 (editado)" } });
     fireEvent.click(screen.getByRole("button", { name: "Escolher as certidões" }));
     fireEvent.click(caixa(/CND Federal/));
-    fireEvent.click(screen.getByRole("button", { name: "Mudar as certidões" }));
     expect(servidor.posts.map(p => p.certidoes)).toEqual([[]]);
-    // a caixa fica como a pessoa deixou enquanto grava, e o pedido de confirmacao sai
-    expect(caixa(/CND Federal/).checked).toBe(false);
-    expect(screen.queryByRole("button", { name: "Mudar as certidões" })).toBeNull();
     servidor.tamanhoDoZip = 2048;
     await act(async () => servidor.posts[0].aceitar());
-    expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Nota fiscal 2318");
+    expect(screen.getByText(/^ZIP · 2.KB/)).toBeTruthy();
+    expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Nota fiscal 2318 (editado)");
   });
 
   it("a escolha que não gravou: as caixas voltam ao que está salvo, com o motivo junto delas", async () => {
@@ -1000,7 +986,7 @@ describe("Envio da nota no kit", () => {
     expect(anexos.getByText("Anexar documento ou link do OneDrive")).toBeTruthy();
   });
 
-  it("issue #997: uma ficha por arquivo da prévia, o .zip com a contagem e a escolha; o link é link; o remover com o texto editado pede confirmação", async () => {
+  it("issue #997: uma ficha por arquivo da prévia, o .zip com a contagem e a escolha; o link é link; o remover age no clique, com o texto editado ou não", async () => {
     const NOME_LONGO = "Relatório fotográfico da execução dos serviços de terraplenagem e pavimentação do trecho norte.pdf";
     const OFERECIDAS = [
       { chave: "1:federal", entidade_id: 1, entidade: "Alfa", tipo: "federal", rotulo: "CND Federal", exigida: true, situacao: "ok",
@@ -1026,13 +1012,12 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(anexos.getByRole("button", { name: "Escolher as certidões" }));
     expect(within(screen.getByRole("group", { name: "Certidões do envio" })).getAllByRole("checkbox")).toHaveLength(2);
     expect(screen.getAllByText("CND Federal")).toHaveLength(1);
-    // só o complementar e o link se tiram; com o texto editado, pede a confirmação
+    // só o complementar e o link se tiram, e o que se escreveu fica
     expect(anexos.queryByRole("button", { name: "Remover NFS 2318.pdf do e-mail" })).toBeNull();
     fireEvent.change(screen.getByLabelText("Assunto"), { target: { value: "Nota fiscal 2318 (editado)" } });
     fireEvent.click(anexos.getByRole("button", { name: `Remover ${NOME_LONGO} do e-mail` }));
-    expect(api.mock.calls.some(c => String(c[0]).includes("/remover"))).toBe(false);
-    fireEvent.click(within(screen.getByRole("group", { name: `Remover ${NOME_LONGO} do e-mail` })).getByRole("button", { name: "Remover do e-mail" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/protocolos/7/pecas/3/remover", expect.objectContaining({ method: "POST" })));
+    expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Nota fiscal 2318 (editado)");
   });
 
   it("issue #997: sem o texto editado, o X do link tira do e-mail na hora", async () => {
@@ -1263,7 +1248,7 @@ describe("Envio da nota no kit", () => {
     expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("o de agora");
   });
 
-  it("o Desfazer clicado com a janela do envio aberta segura o Enviar até o anexo voltar", async () => {
+  it("o Desfazer clicado com a janela do envio aberta segura o Enviar até o anexo voltar, e aí pede nova conferência", async () => {
     let dentro = true, responde: (v: unknown) => void = () => {};
     responder(null, caminho => {
       if (caminho === "/api/notas/envio/7") return COM_DOCUMENTO(dentro);
@@ -1281,8 +1266,8 @@ describe("Envio da nota no kit", () => {
     expect(enviar().disabled).toBe(true);
     dentro = true;
     await act(async () => responde({}));
-    await waitFor(() => expect(enviar().disabled).toBe(false));
-    expect(within(confirmacao()).getByText("2 arquivos")).toBeTruthy();
+    expect(await screen.findByText("O e-mail mudou: confira o texto e os anexos e envie novamente.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(enviados()).toHaveLength(0);
   });
 
@@ -1376,6 +1361,162 @@ describe("Envio da nota no kit", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("a janela do envio aberta enquanto a carta se confere e um colega troca o anexo: ela fecha e diz, em vez de trocar a lista calada", async () => {
+    const carta = { oficio: "CT-090/2026", paginas: [], conferencia: { situacao: "conferindo", ok: false, avisos: [] } };
+    let nome = "Relatorio de ensaios.pdf";
+    responder(null, caminho => (caminho === "/api/notas/envio/7" ? det({ pendencias: [], envio: PRONTO, carta, situacao_protocolo: "assinado",
+      previa: { ...det().previa, anexos: [{ nome, tamanho: 3000, sha256: nome, origem: "anexo" }] } }) : undefined));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      montar({ envios: [PRONTO] });
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+      expect(within(confirmacao()).getByText("Relatorio de ensaios.pdf")).toBeTruthy();
+      nome = "Planta da obra vizinha.pdf";
+      await act(() => vi.advanceTimersByTimeAsync(3500));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByText("O e-mail mudou: confira o texto e os anexos e envie novamente.")).toBeTruthy();
+      expect(enviados()).toHaveLength(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("anexar um documento ou um link depois de escrever: o recado, o assunto e a cópia ficam, e vão no e-mail", async () => {
+    const corpo = (fim: string) => `Prezados,\n\nSeguem, em anexo, nota fiscal${fim}\n\nAtenciosamente,`;
+    const LINK = "Arquivos por link (OneDrive):\nDiário: https://exemplo.sharepoint.com/d";
+    let agora = det({ pendencias: [], envio: PRONTO, previa: { ...det().previa, corpo: corpo(".") } });
+    responder(null, caminho => {
+      if (caminho === "/api/notas/envio/7") return agora;
+      if (caminho === "/api/protocolos/7/links") {
+        agora = det({ pendencias: [], envio: PRONTO, previa: { ...det().previa, corpo: corpo(`.\n\n${LINK}`), links: [{ id: 4, nome: "Diário", url: "https://exemplo.sharepoint.com/d" }] } });
+        return {};
+      }
+      return caminho.endsWith("/enviar") ? { envio_id: 1 } : undefined;
+    });
+    montar({ envios: [PRONTO] });
+    const texto = await screen.findByLabelText("Corpo do e-mail");
+    texto.children[2].insertAdjacentHTML("afterend", "<div>Favor juntar ao processo 123/2026.</div>");
+    fireEvent.input(texto);
+    fireEvent.change(screen.getByLabelText("Assunto"), { target: { value: "URGENTE" } });
+    const copia = screen.getByRole("combobox", { name: "Cc" });
+    fireEvent.change(copia, { target: { value: "diretor@exemplo.gov.br" } });
+    fireEvent.blur(copia);
+    fireEvent.change(screen.getByLabelText("Nome do arquivo"), { target: { value: "Diário" } });
+    fireEvent.change(screen.getByLabelText("Link do OneDrive"), { target: { value: "https://exemplo.sharepoint.com/d" } });
+    fireEvent.click(screen.getByRole("button", { name: "Adicionar link" }));
+    expect(await screen.findByRole("link", { name: "Diário" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-disabled")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    await waitFor(() => expect(enviados()).toHaveLength(1));
+    const saiu = JSON.parse(enviados()[0][1].body);
+    expect([saiu.assunto, saiu.copia]).toEqual(["URGENTE", ["fiscal@exemplo.com.br", "diretor@exemplo.gov.br"]]);
+    expect(saiu.corpo).toContain("Favor juntar ao processo 123/2026.");
+    expect(saiu.corpo).toContain("Diário: https://exemplo.sharepoint.com/d");
+  });
+
+  it("sair do passo e voltar, ou juntar outra nota, não perde o e-mail escrito nem a justificativa; enviado, ele se esquece", async () => {
+    const comMotivo = (extra = {}) => det({ pendencias: [], envio: PRONTO, exige_justificativa: true, ...extra });
+    responder(null, caminho => (/\/api\/notas\/envio\/[78]$/.test(caminho) ? comMotivo() : caminho.endsWith("/enviar") ? { envio_id: 1 } : undefined));
+    const confirmar = vi.spyOn(window, "confirm");
+    const { unmount } = montar({ envios: [PRONTO] });
+    fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "URGENTE" } });
+    const corpo = screen.getByLabelText("Corpo do e-mail");
+    corpo.innerHTML = "<div>Prezados,</div><div>O empenho vence dia 30.</div>";
+    fireEvent.input(corpo);
+    fireEvent.change(screen.getByLabelText(/^Justificativa/), { target: { value: "Apostilamento em trâmite no órgão" } });
+    expect(haRascunho()).toBe(false);           // trocar de passo nao pergunta: nada se perde
+    unmount();
+    // a outra nota entrou: outro protocolo e outra chave, da mesma medicao
+    montar({ envios: [{ ...PRONTO, chave: "c1:m10-m11", medicao_ids: [10, 11], protocolo_id: 8 }] });
+    expect(((await screen.findByLabelText("Assunto")) as HTMLTextAreaElement).value).toBe("URGENTE");
+    expect(screen.getByLabelText("Corpo do e-mail").textContent).toBe("Prezados,O empenho vence dia 30.");
+    expect((screen.getByLabelText(/^Justificativa/) as HTMLTextAreaElement).value).toBe("Apostilamento em trâmite no órgão");
+    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+    fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/notas/envio/8/enviar")).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    cleanup();
+    montar({ envios: [PRONTO] });
+    expect(((await screen.findByLabelText("Assunto")) as HTMLTextAreaElement).value).toBe("Nota fiscal 2318");
+    expect(confirmar).not.toHaveBeenCalled();
+  });
+
+  describe("o texto guardado é do e-mail, e não da página em que se escreveu", () => {
+    const CORPO = "Prezados,\n\nSegue a nota.\n\nAtenciosamente,";
+    const comTexto = (assunto = "Nota fiscal 2318", corpo = CORPO, extra = {}) => det({ pendencias: [], envio: PRONTO, ...extra, previa: { ...det().previa, assunto, corpo } });
+    const JUNTO: Envio = { ...PRONTO, chave: "c1:m10-m11", medicao_ids: [10, 11] };
+    const assunto = async () => ((await screen.findByLabelText("Assunto")) as HTMLTextAreaElement).value;
+    const linhas = () => [...screen.getByLabelText("Corpo do e-mail").children].map(x => x.textContent);
+    const copias = () => [...document.querySelectorAll(".k-chip--ficha")].map(x => x.getAttribute("title"));
+    async function escrever({ titulo, recado, copia }: { titulo?: string; recado: string; copia: string }) {
+      const corpo = await screen.findByLabelText("Corpo do e-mail");
+      corpo.children[2].insertAdjacentHTML("afterend", `<div>${recado}</div>`);
+      fireEvent.input(corpo);
+      if (titulo) fireEvent.change(screen.getByLabelText("Assunto"), { target: { value: titulo } });
+      const cc = screen.getByRole("combobox", { name: "Cc" });
+      fireEvent.change(cc, { target: { value: copia } });
+      fireEvent.blur(cc);
+    }
+
+    it("o e-mail de duas medições, escrito na página de uma, abre igual na da outra; enviado por ela, não sobra nada guardado", async () => {
+      responder(null, caminho => (caminho === "/api/notas/envio/7" ? comTexto() : caminho.endsWith("/enviar") ? { envio_id: 1 } : undefined));
+      montar({ envios: [JUNTO], medicaoId: 10 });
+      await escrever({ titulo: "URGENTE", recado: "Favor juntar ao processo.", copia: "diretor@exemplo.gov.br" });
+      cleanup();
+      montar({ envios: [JUNTO], medicaoId: 11 });
+      expect(await assunto()).toBe("URGENTE");
+      expect(linhas()).toContain("Favor juntar ao processo.");
+      expect(copias()).toContain("diretor@exemplo.gov.br");
+      fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+      await act(async () => { fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" })); });
+      expect(JSON.parse(enviados()[0][1].body)).toMatchObject({ assunto: "URGENTE", copia: ["fiscal@exemplo.com.br", "diretor@exemplo.gov.br"] });
+      cleanup();
+      expect(recarregarPergunta()).toBe(false);
+    });
+
+    it("juntar leva o que se escreveu nos dois e-mails", async () => {
+      const OUTRO: Envio = { ...PRONTO, chave: "c1:m11", medicao_ids: [11], protocolo_id: 9 };
+      responder(null, caminho => {
+        if (caminho === "/api/notas/envio/7") return comTexto();
+        if (caminho === "/api/notas/envio/9") return comTexto("Nota fiscal 2319", CORPO.replace("a nota", "a nota do reajuste"));
+        return caminho === "/api/notas/envio/8" ? comTexto("Notas fiscais 2318 e 2319", CORPO.replace("Segue a nota", "Seguem as notas")) : undefined;
+      });
+      montar({ envios: [PRONTO], medicaoId: 10 });
+      await escrever({ recado: "O empenho vence dia 30.", copia: "gestora@exemplo.gov.br" });
+      cleanup();
+      montar({ envios: [OUTRO], medicaoId: 11 });
+      await escrever({ titulo: "URGENTE", recado: "Favor juntar ao processo.", copia: "diretor@exemplo.gov.br" });
+      cleanup();
+      montar({ envios: [{ ...JUNTO, protocolo_id: 8 }], medicaoId: 10 });
+      expect(await assunto()).toBe("URGENTE");
+      await waitFor(() => expect(linhas()).toEqual(["Prezados,", "", "Seguem as notas.", "O empenho vence dia 30.", "Favor juntar ao processo.", "", "Atenciosamente,"]));
+      expect(copias()).toEqual(expect.arrayContaining(["gestora@exemplo.gov.br", "diretor@exemplo.gov.br"]));
+    });
+
+    it("registrar por fora só o outro e-mail do par não esquece o que se escreveu neste", async () => {
+      const REAJUSTE: Envio = { ...PRONTO, chave: "c1:m11", medicao_ids: [11], descricao: "Reajuste da 12ª medição", protocolo_id: 9 };
+      responder(null, caminho => (/envio\/[79]$/.test(caminho) ? comTexto() : undefined));
+      apiForm.mockResolvedValue({});
+      montar({ envios: [PRONTO, REAJUSTE], medicaoId: 10 });
+      await escrever({ recado: "O empenho vence dia 30.", copia: "diretor@exemplo.gov.br" });
+      const registrar = async (nome: RegExp) => {
+        fireEvent.click(screen.getByRole("button", { name: "Registrar envio externo" }));
+        const janela = within(screen.getByRole("dialog", { name: "Registrar envio externo" }));
+        for (const x of janela.getAllByRole("checkbox") as HTMLInputElement[]) if (x.checked !== nome.test(x.closest("label")!.textContent!)) fireEvent.click(x);
+        fireEvent.change(janela.getByLabelText(/^Como e para quem/), { target: { value: "Entregue no balcão do órgão" } });
+        await act(async () => { fireEvent.click(janela.getByRole("button", { name: "Registrar" })); });
+      };
+      await registrar(/^Reajuste/);
+      expect(apiForm.mock.calls.map(c => (c[1] as FormData).getAll("medicao_ids"))).toEqual([["11"]]);
+      expect(recarregarPergunta()).toBe(true);
+      cleanup();
+      montar({ envios: [PRONTO], medicaoId: 10 });
+      await screen.findByLabelText("Corpo do e-mail");
+      expect(linhas()).toContain("O empenho vence dia 30.");
+      await registrar(/^12ª/);
+      expect(recarregarPergunta()).toBe(false);
+    });
+  });
+
   // o texto cita os anexos ("Seguem, em anexo, …"): ia o de antes, com o anexo que voltou sem ser citado
   it("o Desfazer muda o texto do e-mail com a janela do envio aberta: ela fecha e pede para conferir, e o que sai é o texto novo", async () => {
     let dentro = true;
@@ -1394,11 +1535,11 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
     expect(within(confirmacao()).getByText("1 arquivo")).toBeTruthy();
     fireEvent.click(desfazer);
-    expect(await screen.findByText("O e-mail mudou: confira o texto e envie novamente.")).toBeTruthy();
+    expect(await screen.findByText("O e-mail mudou: confira o texto e os anexos e envie novamente.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     await pronto();
     fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
-    expect(screen.queryByText("O e-mail mudou: confira o texto e envie novamente.")).toBeNull();
+    expect(screen.queryByText("O e-mail mudou: confira o texto e os anexos e envie novamente.")).toBeNull();
     fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
     await waitFor(() => expect(enviados()).toHaveLength(1));
     const saiu = JSON.parse(enviados()[0][1].body);
@@ -1840,6 +1981,59 @@ describe("Envio da nota no kit", () => {
     montar({ envios: [semProtocolo], podeEditar: false });
     await new Promise(r => setTimeout(r, 0));
     expect(api.mock.calls.filter(c => c[0] === "/api/notas/envio/iniciar")).toHaveLength(0);
+  });
+
+  it("outro nº de ofício com a carta do colega já assinada: a recusa diz de quem é, e descartar é um segundo clique", async () => {
+    const semEnvio: Envio = { ...PRONTO, familia: "mtpar", orgao: "MTPAR", protocolo_id: null };
+    const motivo = "O ofício CT-073/2026 já tem a carta assinada, anexada por engenharia em 20/12/2026. Continuar descarta essa carta";
+    const corpos: Record<string, unknown>[] = [];
+    responder(null, (caminho, opts) => {
+      if (caminho !== "/api/notas/envio/iniciar") return undefined;
+      const corpo = JSON.parse(String(opts!.body));
+      corpos.push(corpo);
+      return corpo.descartar_carta ? { protocolo_id: 8 } : new ApiErro(409, motivo, { codigo: "CARTA_PRONTA", mensagem: motivo });
+    });
+    const { recarregarEnvios } = montar({ envios: [semEnvio] });
+    fireEvent.change(await screen.findByRole("textbox", { name: /Nº do ofício/ }), { target: { value: "074" } });
+    fireEvent.click(screen.getByRole("button", { name: "Montar o e-mail" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(motivo);
+    expect(corpos).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Abrir esse envio" }));
+    await waitFor(() => expect(recarregarEnvios).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Montar o e-mail" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Descartar a carta" }));
+    await waitFor(() => expect(corpos.at(-1)).toMatchObject({ numero_oficio: "074", descartar_carta: true }));
+  });
+
+  it("o nº digitado se esquece quando o envio nasce ou se abre; o registro por fora leva o nº da carta, e não o recusado", async () => {
+    const semEnvio: Envio = { ...PRONTO, familia: "mtpar", orgao: "MTPAR", protocolo_id: null };
+    responder(det({ pendencias: [], envio: PRONTO, situacao_protocolo: "montado", carta: { oficio: "CT-073-EX-2026", paginas: ["Carta"] } }), (caminho, opts) => {
+      if (caminho !== "/api/notas/envio/iniciar") return undefined;
+      return JSON.parse(String(opts!.body)).numero_oficio === "073" ? { protocolo_id: 7 } : new ApiErro(409, "O ofício CT-073-EX-2026 já tem a carta montada", { codigo: "CARTA_PRONTA" });
+    });
+    const passo = (e: Envio) => (
+      <EnvioNotaTa envios={[e]} medicaoId={10} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={() => Promise.resolve()} aoAnexarItem={() => {}}
+        aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{email => <>{email}</>}</EnvioNotaTa>);
+    const { rerender } = render(passo(semEnvio), { wrapper: ProvedorMensagens });
+    const digitar = async (n: string) => {
+      fireEvent.change(await screen.findByRole("textbox", { name: /Nº do ofício/ }), { target: { value: n } });
+      expect(recarregarPergunta()).toBe(true);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Montar o e-mail" })); });
+    };
+    await digitar("074");
+    fireEvent.click(await screen.findByRole("button", { name: "Abrir esse envio" }));
+    rerender(passo({ ...semEnvio, protocolo_id: 7 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Registrar envio externo" }));
+    expect((janela.getByLabelText(/^Nº do ofício/) as HTMLInputElement).value).toBe("CT-073-EX-2026");
+    expect(recarregarPergunta()).toBe(false);
+    cleanup();
+    // o que nasce daqui, com a pessoa ja' em outra pagina quando a lista volta
+    const tela = render(passo(semEnvio), { wrapper: ProvedorMensagens });
+    await digitar("073");
+    tela.unmount();
+    expect(recarregarPergunta()).toBe(false);
   });
 
   it("órgão que pede ofício: o nº do ofício antes do e-mail, sem começar sozinho", async () => {

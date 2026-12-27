@@ -22,6 +22,7 @@ class IniciarIn(BaseModel):
     medicao_ids: list[Annotated[int, Field(ge=1, le=MAX_INT64)]] = Field(min_length=1, max_length=10)
     numero_oficio: str | None = Field(default=None, max_length=40)     # MTPAR/SES/prefeitura: ofício da carta
     manter: bool = False        # issue #925: a abertura automatica do passo nao recompoe o envio de outra aba
+    descartar_carta: bool = False      # a pessoa leu que a carta ja' montada ou assinada se perde
 
 
 class EnviarIn(BaseModel):
@@ -70,7 +71,9 @@ def iniciar(dados: IniciarIn, usuario: dict = Depends(exigir("editar_cadastros")
     _contrato_existe(conn, dados.contrato_id)
     try:
         pid = notas_envio.iniciar(conn, usuario["id"], dados.contrato_id, dados.medicao_ids, dados.numero_oficio,
-                                  manter=dados.manter)
+                                  manter=dados.manter, descartar_carta=dados.descartar_carta)
+    except protocolo.CartaPronta as e:
+        raise HTTPException(409, e.detalhe()) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return {"protocolo_id": pid}

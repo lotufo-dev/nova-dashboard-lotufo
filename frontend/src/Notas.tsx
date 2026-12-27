@@ -712,10 +712,10 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoRe
       {aoFechar && <Rodape><Botao onClick={aoFechar}>Fechar</Botao></Rodape>}
 
       {desfazer && (
-        <Janela titulo="Desfazer vínculo" largura="media" formulario aoFechar={() => setDesfazer(null)}
+        <Janela titulo="Desfazer vínculo" largura="media" formulario presa={acao === "desfazer"} aoFechar={() => setDesfazer(null)}
           texto={[`Nota ${numeroNota(desfazer.nota)}`, brl(desfazer.nota.valor_centavos), comoEntrou(desfazer.nota)].filter(Boolean).join(" · ")}
           pe={<>
-            <Botao onClick={() => setDesfazer(null)}>Cancelar</Botao>
+            <Botao disabled={acao === "desfazer"} onClick={() => setDesfazer(null)}>Cancelar</Botao>
             <Botao tom="cheio" ocupado={acao === "desfazer"} onClick={() => void enviarDesfazer()}>Desfazer vínculo</Botao>
           </>}>
           <div className="k-form k-pilha k-pilha--4">
@@ -731,9 +731,9 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoRe
       )}
 
       {janelaValidar === 2 && (
-        <Janela titulo="Validar as notas" texto={rotuloBloco} largura="media" aoFechar={() => setValidando(null)}
+        <Janela titulo="Validar as notas" texto={rotuloBloco} largura="media" presa={acao === "validar"} aoFechar={() => setValidando(null)}
           pe={<>
-            <Botao onClick={() => setValidando(null)}>Cancelar</Botao>
+            <Botao disabled={acao === "validar"} onClick={() => setValidando(null)}>Cancelar</Botao>
             <Botao tom="cheio" ocupado={acao === "validar"} onClick={() => void enviarValidar(true)}>Confirmar</Botao>
           </>}>
           <div className="k-pilha k-pilha--4">
@@ -774,9 +774,9 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoRe
       )}
 
       {declarar !== null && (
-        <Janela titulo="Declarar as notas completas" texto={rotuloBloco} largura="media" formulario aoFechar={() => setDeclarar(null)}
+        <Janela titulo="Declarar as notas completas" texto={rotuloBloco} largura="media" formulario presa={acao === "declarar"} aoFechar={() => setDeclarar(null)}
           pe={<>
-            <Botao onClick={() => setDeclarar(null)}>Cancelar</Botao>
+            <Botao disabled={acao === "declarar"} onClick={() => setDeclarar(null)}>Cancelar</Botao>
             <Botao tom="cheio" ocupado={acao === "declarar"} onClick={() => void enviarDeclaracao()}>Declarar completas</Botao>
           </>}>
           <div className="k-form k-pilha k-pilha--4">

@@ -47,6 +47,19 @@ describe("api: a marca da tela", () => {
 });
 
 describe("api: falha de rede", () => {
+  it("cada clique que grava leva um número seu, que o navegador repete se a conexão cai; a leitura não leva", async () => {
+    const f = vi.fn(async (_url: string, _init?: RequestInit) => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", f);
+    await api("/api/a", { method: "POST" });
+    await api("/api/a", { method: "POST" });
+    await apiForm("/api/b", new FormData());
+    await api("/api/a");
+    const numeros = f.mock.calls.map(c => (c[1]!.headers as Record<string, string>)["X-Pedido"]);
+    expect(numeros.slice(0, 3).every(n => /^[0-9a-f]{32}$/.test(n))).toBe(true);
+    expect(new Set(numeros).size).toBe(4);
+    expect(numeros[3]).toBeUndefined();
+  });
+
   afterEach(() => { vi.unstubAllGlobals(); });
 
   it("sem rede, fetch rejeita em inglês e a tela recebe a frase em português", async () => {

@@ -464,10 +464,28 @@ describe("Minha conta: a senha numa janela", () => {
     abrir();
     preencher("senha-velha-123", "senha-nova-456", "senha-nova-456");
     await salvar();
-    expect(api).toHaveBeenCalledWith("/api/auth/senha", { method: "POST",
+    expect(api).toHaveBeenCalledWith("/api/auth/senha", { method: "POST", headers: { "X-Pedido": expect.stringMatching(/^[0-9a-f]{32}$/) },
       body: JSON.stringify({ senha_atual: "senha-velha-123", senha_nova: "senha-nova-456" }) });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Alterar senha" })).toBeNull());
     expect(screen.getByText("Senha alterada.")).toBeTruthy();
+  });
+
+  it("a resposta que se perde: diz que a senha pode já ter mudado, e o clique seguinte repete o mesmo pedido, sem contar erro", async () => {
+    abrir();
+    let fora = true;
+    api.mockImplementation(async (url: string) => {
+      if (url === "/api/auth/senha" && fora) throw new ApiErro(0, "Sem conexão com o servidor.");
+      return { configurado: true, conectado: false, login: NENHUM };
+    });
+    preencher("senha-velha-123", "senha-nova-456", "senha-nova-456");
+    await salvar();
+    expect(screen.getByText("Não deu para confirmar: a conexão caiu, e a senha pode já ter mudado. Clique em Alterar senha de novo.")).toBeTruthy();
+    fora = false;
+    await salvar();
+    expect(screen.getByText("Senha alterada.")).toBeTruthy();
+    const pedidos = api.mock.calls.filter(c => c[0] === "/api/auth/senha").map(c => (c[1] as { headers: Record<string, string> }).headers["X-Pedido"]);
+    expect(pedidos).toHaveLength(2);
+    expect(pedidos[1]).toBe(pedidos[0]);
   });
 
   it("no 5º erro da senha atual, só “Conta temporariamente suspensa.” (decisão 6)", async () => {

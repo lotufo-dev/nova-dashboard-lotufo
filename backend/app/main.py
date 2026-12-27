@@ -190,6 +190,9 @@ def create_app() -> FastAPI:
                        exclude_content_types=SEM_COMPRESSAO)
     app.add_middleware(SemMoldura)
     app.add_middleware(SemCopiaNoNavegador)
+    # o POST que o navegador repete sozinho quando a conexao cai leva a resposta do primeiro (app/pedido_repetido.py)
+    from app.pedido_repetido import PedidoRepetido
+    app.add_middleware(PedidoRepetido)
     # #1008: o tempo de cada rota da API no log, com aviso acima do limite (app/tempo_rotas.py). Por fora de tudo, para
     # contar tambem o limite de corpo e a compressao.
     from app.tempo_rotas import TempoDasRotas

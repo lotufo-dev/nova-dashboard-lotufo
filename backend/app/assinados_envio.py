@@ -435,6 +435,7 @@ def enviar(conn, usuario: dict, medicao_id: int, docs: dict, para: list[str], co
     try:
         envio_id = correio.enviar_e_registrar(conn, usuario, TIPO_ENVIO, para, [x.strip() for x in copia if x.strip()],
                                               assunto, pleitos._html(corpo), anexos, cco=cco, reserva=(TABELA, [rid]),
+                                              falha={"chave": f"assinados:{medicao_id}", "medicao_id": medicao_id},
                                               marca=marca)
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao

@@ -9,6 +9,7 @@ import { ProvedorMensagens } from "./mensagemFlutuante";
 import { PassoPlanilha, type PropsPassoPlanilha } from "./PassoPlanilha";
 import { JA_ENTROU, MS_PERGUNTA } from "./pedidoConferido";
 import type { DetalhePlanilha } from "./PlanilhaCarta";
+import { haRascunho } from "./rascunho";
 import * as rota from "./rota";
 import { hojeLocal, mesAtualLocal } from "./tempo";
 
@@ -60,6 +61,13 @@ function envioNaMao() {
 }
 const passo = (props: Partial<PropsPassoPlanilha> = {}) => montar(
   <PassoPlanilha m={M} contratoId={9} titulo="4ª medição" obra="034/2025 · Obra Exemplo" podeEditar admin={false} aoMudar={() => {}} {...props} />);
+
+/** Recarregar a pagina agora faz o navegador perguntar? */
+function recarregarPergunta() {
+  const ev = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(ev);
+  return ev.defaultPrevented;
+}
 
 describe("Passo Planilha e carta: a vez", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
@@ -306,7 +314,7 @@ describe("Passo Planilha e carta: a vez", () => {
     const SHA: Record<string, string> = { "%PDF": "315d429b7714cedb6ad04ac31240145257692630457f3c88253c5beceac76027", PK: "fcab7fcc2b4cffd9bb45003bfc2e468a04ef6f77ca8200a7341f027631584d25" };
     // a revisao vai em PDF: a .xlsx e' lida na hora, e a leitura e' de outro teste
     const XLSX = new File(["PK"], "planilha.xlsx"), REVISTA = new File(["PK"], "planilha.pdf"), PDF = new File(["%PDF"], "laudo.pdf", { type: "application/pdf" });
-    const ir = vi.spyOn(rota, "ir").mockImplementation(() => {});
+    const irDeVerdade = rota.ir, ir = vi.spyOn(rota, "ir").mockImplementation(() => {});
     beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); ir.mockClear(); });
     afterEach(() => { vi.useRealTimers(); });
 
@@ -355,6 +363,17 @@ describe("Passo Planilha e carta: a vez", () => {
       mudarCampo(/Valor do reajuste/, "1.234,56");
       await escolher(screen.getByRole("region", { name: "Registrar reajuste atrasado" }), XLSX);
     }
+
+    it("a revisão enquanto grava: os campos ficam presos, porque o que se corrigisse não iria no pedido", async () => {
+      servidor(() => detalhe({}, { carta_montada: true }));
+      apiForm.mockReturnValue(new Promise(() => {}));
+      passo();
+      await preencherRevisao();
+      const motivo = screen.getByLabelText(/Motivo/);
+      expect(motivo.matches(":disabled")).toBe(false);
+      await clicar("Registrar revisão");
+      expect(motivo.matches(":disabled")).toBe(true);
+    });
 
     type Caso = [string, { det: () => DetalhePlanilha; m?: Medicao; agir: () => Promise<unknown>; naoSabe: string; feito: string; desfazer?: boolean; fecha?: string }];
     const CASOS: Caso[] = [
@@ -420,9 +439,23 @@ describe("Passo Planilha e carta: a vez", () => {
         s.fora = false;
         await segundo();
         expect(await screen.findByText("Reajuste da 4ª medição registrado.")).toBeTruthy();
-        expect(ir.mock.calls).toEqual(fechou ? [] : [[{ tela: "medicao", obra: 9, id: 77 }]]);
+        expect(ir.mock.calls).toEqual(fechou ? [] : [[{ tela: "medicao", obra: 9, id: 77 }, { forcar: true }]]);
         cleanup();
       }
+    });
+
+    it("o reajuste atrasado registrado segue para a página dele sem perguntar pelo formulário que acabou de ir", async () => {
+      ir.mockImplementationOnce(irDeVerdade);
+      window.history.replaceState(null, "", "/obras/9/medicoes/5");
+      const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+      servidor(() => detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }));
+      apiForm.mockResolvedValue({ medicao_id: 77 });
+      passo({ m: enviada });
+      await preencherReajuste();
+      expect(haRascunho()).toBe(true);
+      await clicar("Registrar reajuste");
+      expect([confirmar.mock.calls.length, window.location.pathname]).toEqual([0, "/obras/9/medicoes/77"]);
+      confirmar.mockRestore();
     });
 
     it("o pedido que não chegou, com o reajuste de outra pessoa já registrado: não é o que se mandou", async () => {
@@ -683,6 +716,127 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(within(janela).getByText(motivo)).toBeTruthy();
     const corpo = JSON.parse(api.mock.calls.find(c => c[0] === "/api/medicoes/5/envio-planilha")![1].body);
     expect(corpo.sugeridos).toEqual({ para: ["antigo@exemplo.gov.br"], copia: PREVIA.copia });
+  });
+
+  it("um colega anexa um documento enquanto se escreve: a recusa traz os anexos de agora, e o segundo clique manda o que a pessoa escreveu", async () => {
+    const corpoDe = (oQue: string) => `Prezados,\n\nSeguem ${oQue}.\n\nAtenciosamente,`;
+    const antes = { ...PREVIA, pendencias: [], corpo: corpoDe("a carta e a planilha") };
+    const fotos = { nome: "Fotos.pdf", tamanho: 9, sha256: "f".repeat(64) };
+    const depois = { ...antes, corpo: corpoDe("a carta, a planilha e o registro fotográfico"), anexos: [...PREVIA.anexos, fotos] };
+    let previas = 0;
+    api.mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === "/api/medicoes/5") return detalhe();
+      if (url === "/api/medicoes/5/envio-planilha/previa") return previas++ === 0 ? antes : depois;
+      if (url !== "/api/medicoes/5/envio-planilha") return [];
+      if (JSON.parse(String(opts!.body)).anexos_previa.length === depois.anexos.length) return { envio_id: 1 };
+      throw new ApiErro(422, "Os anexos mudaram depois da prévia: confira o que vai no e-mail e envie novamente", { codigo: "ANEXOS_MUDARAM" });
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = within(screen.getByRole("dialog"));
+    fireEvent.change(janela.getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(janela.getByRole("button", { name: "Montar o e-mail" }));
+    const texto = await janela.findByLabelText("Corpo do e-mail");
+    texto.lastElementChild!.insertAdjacentHTML("beforebegin", "<div>Considerem o item 3.1 pela quantidade de outubro.</div>");
+    fireEvent.input(texto);
+    fireEvent.change(janela.getByRole("combobox", { name: "Cc" }), { target: { value: "supervisora@orgao-a.exemplo.com.br;" } });
+    fireEvent.blur(janela.getByRole("combobox", { name: "Cc" }));
+    const enviar = () => fireEvent.click(janela.getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    enviar();
+    expect(await janela.findByText("Fotos.pdf")).toBeTruthy();
+    expect(janela.getByText(/Os anexos mudaram/)).toBeTruthy();
+    enviar();
+    const idas = () => api.mock.calls.filter(c => c[0] === "/api/medicoes/5/envio-planilha").map(c => JSON.parse(c[1].body));
+    await waitFor(() => expect(idas()).toHaveLength(2));
+    expect(idas()[1].corpo).toContain("Considerem o item 3.1 pela quantidade de outubro.");
+    expect(idas()[1].corpo).toContain("o registro fotográfico");
+    expect(idas()[1].copia).toContain("supervisora@orgao-a.exemplo.com.br");
+  });
+
+  it("fechar a janela pelo Esc guarda o e-mail escrito; Descartar pergunta, e só aí ele se perde", async () => {
+    api.mockImplementation(async (url: string) => (url === "/api/medicoes/5" ? detalhe()
+      : url === "/api/medicoes/5/envio-planilha/previa" ? { ...PREVIA, pendencias: [] } : []));
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+    passo();
+    const abrir = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+      return within(screen.getByRole("dialog"));
+    };
+    let janela = await abrir();
+    fireEvent.change(janela.getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(janela.getByRole("button", { name: "Montar o e-mail" }));
+    fireEvent.change(await janela.findByLabelText("Assunto"), { target: { value: "Planilha com o item 4 revisto" } });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(confirmar).not.toHaveBeenCalled();
+    janela = await abrir();
+    expect((await janela.findByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Planilha com o item 4 revisto");
+    fireEvent.click(janela.getByRole("button", { name: "Descartar" }));
+    expect(confirmar).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    confirmar.mockReturnValue(true);
+    fireEvent.click(janela.getByRole("button", { name: "Descartar" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    janela = await abrir();
+    expect((janela.getByLabelText(/Nº do ofício/) as HTMLInputElement).value).toBe("");
+    confirmar.mockRestore();
+  });
+
+  describe("o e-mail escrito e fechado, quando ele sai por outro caminho", () => {
+    let atual: DetalhePlanilha;
+    beforeEach(() => {
+      atual = detalhe();
+      api.mockImplementation(async (url: string, op?: RequestInit) => {
+        if (url === "/api/medicoes/5") return atual;
+        if (url.endsWith("/previa")) return { ...PREVIA, pendencias: [] };
+        if (url === "/api/envios/liberar") { atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }); return { ok: true, concluido: "Registro do envio concluído." }; }
+        if (op?.method === "POST") atual = detalhe();         // o Desfazer
+        return url.endsWith("/desfazer") ? { ok: true } : [];
+      });
+    });
+    const abrir = async () => { fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" })); return within(screen.getByRole("dialog")); };
+    async function escreverEFechar() {
+      const janela = await abrir();
+      fireEvent.change(janela.getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+      fireEvent.click(janela.getByRole("button", { name: "Montar o e-mail" }));
+      fireEvent.change(await janela.findByLabelText("Assunto"), { target: { value: "Planilha com o item 4 revisto" } });
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(recarregarPergunta()).toBe(true);
+    }
+
+    it("registrado por fora, não sobra nada guardado; o Desfazer traz o texto de volta", async () => {
+      apiForm.mockImplementation(async () => { atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }); return { versao: 1, envio_auditoria_id: 77 }; });
+      passo();
+      await escreverEFechar();
+      const form = within(screen.getByRole("region", { name: "Registrar envio externo" }));
+      fireEvent.click(form.getByRole("button", { name: "Registrar envio externo" }));
+      const aviso = (await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement;
+      await waitFor(() => expect(recarregarPergunta()).toBe(false));
+      fireEvent.click(within(aviso).getByRole("button", { name: "Desfazer" }));
+      expect(await screen.findByText("Registro do envio desfeito.")).toBeTruthy();
+      expect((await (await abrir()).findByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Planilha com o item 4 revisto");
+    });
+
+    it("concluído o registro do envio retido, também não", async () => {
+      passo();
+      await escreverEFechar();
+      cleanup();
+      atual = detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", ja_saiu: "Este e-mail já saiu em 02/09 às 10:00." } });
+      passo();
+      fireEvent.click(await screen.findByRole("button", { name: "Concluir registro" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Concluir registro" }));
+      expect(await screen.findByText("Registro do envio concluído.")).toBeTruthy();
+      await waitFor(() => expect(recarregarPergunta()).toBe(false));
+    });
+
+    it("a revisão registrada antes do envio não o perde: ele abre na versão nova, com o que se escreveu", async () => {
+      passo();
+      await escreverEFechar();
+      cleanup();
+      atual = detalhe({ planilhas: [V1, V2] });
+      passo();
+      expect((await (await abrir()).findByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Planilha com o item 4 revisto");
+    });
   });
 
   it("onde o sistema não envia (MT-PAR, SES), o motivo aparece e fica só o registro externo", async () => {
@@ -1190,7 +1344,7 @@ describe("Passo Planilha e carta: feito", () => {
     fireEvent.change(within(form).getByLabelText(/Valor do reajuste/), { target: { value: "1.234,56" } });
     fireEvent.change(form.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [new File(["PK"], "reajuste.xlsx")] } });
     fireEvent.click(within(form).getByRole("button", { name: "Registrar reajuste" }));
-    await waitFor(() => expect(ir).toHaveBeenCalledWith({ tela: "medicao", obra: 9, id: 77 }));
+    await waitFor(() => expect(ir).toHaveBeenCalledWith({ tela: "medicao", obra: 9, id: 77 }, { forcar: true }));
     const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
     expect(url).toBe("/api/medicoes/5/reajuste-atrasado");
     expect([fd.get("valor"), fd.get("data_base_mes"), (fd.get("planilha") as File).name]).toEqual(["1.234,56", null, "reajuste.xlsx"]);

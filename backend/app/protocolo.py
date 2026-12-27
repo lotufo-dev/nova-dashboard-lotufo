@@ -356,6 +356,72 @@ def criar(conn, usuario_id: int, contrato_id: int, etapa: str, medicao_ids: list
     return pid
 
 
+def herdar(conn, usuario_id: int, de: list[dict], para: int) -> None:
+    """O envio refeito (outra nota junto, outro numero) leva o que a pessoa ja' preparou nos que ele substitui: os documentos,
+    os links do OneDrive e a escolha das certidoes. O mesmo documento anexado nos dois vai uma vez so'. Na transacao de quem
+    descarta os de antes."""
+    pecas = {(x["tipo"], x["nome"], x["sha256"]): x for p in de for x in _pecas(conn, p["id"])}
+    for x in pecas.values():
+        conn.execute("INSERT INTO protocolo_pecas (protocolo_id, tipo, nome, arquivo, sha256, tamanho, ext) VALUES (?,?,?,?,?,?,?)",
+                     (para, *(x[k] for k in ("tipo", "nome", "arquivo", "sha256", "tamanho", "ext"))))
+    por_link = {(x["nome"], x["url"]): x for p in de for x in links(conn, p["id"])}
+    for x in por_link.values():
+        conn.execute("INSERT INTO protocolo_links (protocolo_id, nome, url) VALUES (?,?,?)", (para, x["nome"], x["url"]))
+    escolhas = [p["certidoes_selecao"] for p in de if p["certidoes_selecao"] is not None]
+    if len(escolhas) > 1:           # a tirada num deles continua fora
+        lidas = [x for p in de if (x := _escolha_guardada(p)) and "exata" not in x]
+        fora = {k for x in lidas for k in x["fora"]}
+        escolhas = [json.dumps({"fora": sorted(fora), "dentro": sorted({k for x in lidas for k in x["dentro"]} - fora)})]
+    if escolhas:
+        conn.execute("UPDATE protocolos SET certidoes_selecao=? WHERE id=?", (escolhas[0], para))
+    if pecas or por_link or escolhas:
+        auditoria.registrar(conn, usuario_id, "protocolo.herdar", "protocolo", para, None,
+                            {"de": [p["id"] for p in de], "pecas": [x["nome"] for x in pecas.values()],
+                             "links": [x["nome"] for x in por_link.values()], "certidoes": bool(escolhas)})
+
+
+class CartaPronta(ValueError):
+    """Refazer o envio jogaria fora a carta que alguem ja' montou ou assinou: so' com a pessoa dizendo que e' isso."""
+
+    def __init__(self, conn, p: dict):
+        assinada = p["situacao"] == "assinado"
+        r = conn.execute("SELECT a.criado_em, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
+                         "WHERE a.entidade='protocolo' AND a.entidade_id=? AND a.acao=? ORDER BY a.id DESC LIMIT 1",
+                         (str(p["id"]), "protocolo.assinado" if assinada else "protocolo.montar")).fetchone()
+        por = f"{', anexada' if assinada else ''} por {r['nome']} em {tempo.para_local(datetime.datetime.fromisoformat(r['criado_em'])):%d/%m/%Y}" \
+            if r and r["nome"] else ""
+        super().__init__(f"O ofício {p['numero_oficio']} já tem a carta {'assinada' if assinada else 'montada'}{por}. "
+                         "Continuar descarta essa carta")
+
+    def detalhe(self) -> dict:
+        return {"codigo": "CARTA_PRONTA", "mensagem": str(self)}
+
+
+POR_FORA = "Envio registrado como feito por fora"       # o motivo do descarte da carta que o orgao recebeu por fora
+
+
+def eventos_descarte(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> None:
+    """Linha do tempo: a carta montada ou assinada que se descartou, com quem e o PDF que ficou guardado. A que se entregou por
+    fora (`POR_FORA`) nao foi jogada fora: a linha do envio ja' a conta."""
+    for i in range(0, len(medicao_ids), 500):
+        lote = medicao_ids[i:i + 500]
+        for r in conn.execute(
+                "SELECT pm.medicao_id, p.id, p.numero_oficio, p.assinado_arquivo, a.criado_em, a.antes, a.depois, u.nome "
+                "FROM protocolo_medicoes pm JOIN protocolos p ON p.id=pm.protocolo_id AND p.situacao='descartado' "
+                "JOIN audit_log a ON a.entidade='protocolo' AND a.entidade_id=CAST(p.id AS TEXT) AND a.acao='protocolo.descartar' "
+                "LEFT JOIN usuarios u ON u.id=a.usuario_id "
+                f"WHERE pm.medicao_id IN ({','.join('?' * len(lote))}) ORDER BY a.id", lote):
+            situacao = json.loads(r["antes"] or "{}").get("situacao")
+            if situacao not in ("montado", "assinado") or json.loads(r["depois"] or "{}").get("motivo") == POR_FORA:
+                continue
+            assinada = situacao == "assinado"
+            texto = f"Carta {'assinada' if assinada else 'montada'} do ofício {r['numero_oficio']} descartada"
+            evento = {"data": r["criado_em"], "texto": f"{texto} por {r['nome']}" if r["nome"] else f"{texto} pelo sistema"}
+            if assinada and r["assinado_arquivo"]:
+                evento["carta_descartada_id"] = r["id"]
+            out[r["medicao_id"]].append(evento)
+
+
 def _editavel(p: dict, conn) -> None:
     if p["situacao"] in ("enviado", "descartado"):
         raise ValueError(f"Protocolo {p['situacao']}: não pode ser alterado")
@@ -2240,18 +2306,24 @@ def _oficio_da_medicao(conn, medicao_id: int) -> str | None:
     return r[0] if r else None
 
 
+# a data no nome do .zip das certidoes (`documentos.zip_certidoes`): o dia em que ele se monta, e nao o que vai dentro
+_DIA_DO_ZIP = re.compile(r" - \d{4}-\d\d-\d\d(?=\.zip$)")
+
+
 def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:
     """Issue #10: o e-mail leva os anexos que a pessoa conferiu (nome, tamanho e conteudo, como na planilha:
-    `planilha_envio._conferir_anexos`); se mudaram, recusa e diz quais."""
+    `planilha_envio._conferir_anexos`); se mudaram, recusa e diz quais. O e-mail escrito num dia sai no outro: so' a data no
+    nome do .zip das certidoes muda."""
     antes, agora = (sorted((a["nome"], a["tamanho"], a["sha256"]) for a in lista) for lista in (conferidos, atuais))
-    if antes == agora:
+    sem_o_dia = [sorted((_DIA_DO_ZIP.sub("", nome), *resto) for nome, *resto in lista) for lista in (antes, agora)]
+    if sem_o_dia[0] == sem_o_dia[1]:
         return
     nomes_antes, nomes_agora = {a[0] for a in antes}, {a[0] for a in agora}
     mudou = {a[0] for a in {*antes} ^ {*agora}} & nomes_antes & nomes_agora
     quais = "; ".join(f"{rotulo}: {', '.join(sorted(nomes))}" for rotulo, nomes in (
         ("mudou", mudou), ("entrou", nomes_agora - nomes_antes), ("saiu", nomes_antes - nomes_agora)) if nomes)
-    raise AnexosMudaram(f"Os anexos mudaram depois da prévia{f' ({quais})' if quais else ''}: descarte esta prévia e abra "
-                        "outra para conferir o que vai no e-mail")
+    raise AnexosMudaram(f"Os anexos mudaram depois da prévia{f' ({quais})' if quais else ''}: confira de novo o "
+                        "que vai no e-mail antes de enviar")
 
 
 def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia: list[str], assunto: str,

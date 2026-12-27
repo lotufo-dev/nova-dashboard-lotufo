@@ -4,7 +4,9 @@ import { ApiErro, RecusaDaTela } from "./api";
 import type { Medicao } from "./Medicoes";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import type { Envio } from "./NotasAEnviar";
+import { MS_PERGUNTA } from "./pedidoConferido";
 import RegistrarFora from "./RegistrarFora";
+import { hojeLocal } from "./tempo";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
@@ -268,6 +270,49 @@ describe("Registrar envio externo da nota", () => {
     expect(screen.getByRole("dialog", { name: "Registrar envio externo" }).textContent).toContain("também para reprotocolo");
   });
 
+  it("enquanto grava, os campos ficam presos e a janela não fecha; recusado, tudo volta com o que se digitou", async () => {
+    let recusar: (e: Error) => void = () => {};
+    apiForm.mockReturnValue(new Promise((_ok, erro) => { recusar = erro; }));
+    const { aoFechar } = montar();
+    escrever(/^Nº do ofício/, "362/2026");
+    registrar();
+    const campos = () => [...document.querySelectorAll<HTMLInputElement>("dialog input:not([type=file]), dialog textarea")];
+    expect(campos().length).toBeGreaterThan(3);
+    expect(campos().every(x => x.matches(":disabled"))).toBe(true);
+    expect(screen.queryByRole("button", { name: "Fechar" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(aoFechar).not.toHaveBeenCalled();
+    recusar(new ApiErro(500, "O servidor não respondeu."));
+    await screen.findByText(/O servidor não respondeu/);
+    expect(campos().some(x => x.matches(":disabled"))).toBe(false);
+    expect((screen.getByLabelText(/^Nº do ofício/) as HTMLInputElement).value).toBe("362/2026");
+  });
+
+  it("a resposta que se perde: gravado, a janela termina; sem saber, não diz que o servidor recusou, e termina quando ele volta", async () => {
+    apiForm.mockRejectedValue(new ApiErro(0, "Sem conexão com o servidor."));
+    api.mockResolvedValue({ id: 631, estado: "protocolada", protocolos: [{ id: 9, data: hojeLocal() }] });
+    const { aoFeito } = montar();
+    escrever(/^Nº do ofício/, "362/2026");
+    registrar();
+    await waitFor(() => expect(aoFeito).toHaveBeenCalledWith(""));
+    expect(screen.getByText("Envio registrado.")).toBeTruthy();
+    cleanup();
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.mockRejectedValue(new ApiErro(0, "Sem conexão com o servidor."));
+      const depois = montar();
+      escrever(/^Nº do ofício/, "362/2026");
+      registrar();
+      const recusa = await screen.findByRole("alert");
+      expect(recusa.textContent).toBe("Não foi possível confirmar se o envio externo foi registrado. Sem conexão com o servidor. Os dados informados foram mantidos.");
+      api.mockResolvedValue({ id: 631, estado: "protocolada", protocolos: [{ id: 9, data: hojeLocal() }] });
+      await vi.advanceTimersByTimeAsync(MS_PERGUNTA * 2);
+      expect(depois.aoFeito).toHaveBeenCalledWith("");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("erro do servidor fica na janela e nada é dado como registrado", async () => {
     apiForm.mockRejectedValueOnce(new ApiErro(422, "Medição 631 não está com a nota emitida"));
     const { aoFeito } = montar();
@@ -301,10 +346,25 @@ describe("Registrar envio externo: reprotocolo", () => {
     expect(apiForm).not.toHaveBeenCalled();
   });
 
+  it("do par em que só a medição saiu, o reenvio leva só ela: o reajuste sem nota nem aparece para marcar", async () => {
+    api.mockImplementation((caminho: string) => Promise.resolve(caminho.includes("checklist-protocolo")
+      ? { itens: [{ entidade_id: 1, entidade: "Alfa", tipo: "CND Federal", situacao: "pendente" }] } : { ok: true }));
+    const saiu = { ...MEDICAO, protocolos: [{ id: 1, data: "2026-10-01" }] } as unknown as Medicao;
+    const semNota = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "espelho_enviado" } as unknown as Medicao;
+    const { aoFeito } = montar({ envios: undefined, medicaoId: undefined, reprotocolo: { contratoId: 20, medicoes: [saiu, semNota], medicaoId: 5 } });
+    expect(await screen.findByText("CND Federal")).toBeTruthy();
+    expect(screen.queryByLabelText(/Reajuste/)).toBeNull();
+    fireEvent.click(screen.getByLabelText("Registrar apesar das pendências"));
+    escrever(/^Justificativa/, JUST);
+    registrar();
+    await waitFor(() => expect(aoFeito).toHaveBeenCalledWith(""));
+    expect(api.mock.calls.filter(c => c[1]).map(c => c[0])).toEqual(["/api/medicoes/5/protocolo"]);
+  });
+
   it("#996: a nota que espera o Validar vem da lista do servidor e pede a marcação e a justificativa", async () => {
     api.mockImplementation((caminho: string) => caminho.startsWith("/api/contratos/20/checklist-protocolo")
       ? Promise.resolve({ itens: [] }) : Promise.resolve({ ok: true }));
-    const comNota = { ...MEDICAO, estado: "nota_emitida",
+    const comNota = { ...MEDICAO, estado: "nota_emitida", protocolos: [{ id: 1, data: "2026-10-01" }],
       notas_a_validar_mensagens: ["16ª Medição: a NF 2322 espera o Validar no passo Notas"] } as unknown as Medicao;
     montar({ envios: undefined, medicaoId: undefined, reprotocolo: { contratoId: 20, medicoes: [comNota], medicaoId: 5 } });
     expect(await screen.findByText("16ª Medição: a NF 2322 espera o Validar no passo Notas")).toBeTruthy();

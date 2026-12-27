@@ -6,6 +6,7 @@ import { useAvisarQuemSaiu, useMensagem, useRetirarMensagem, type Mensagem } fro
 import { useNaVista } from "./naVista";
 import { Falha } from "./pecasKit";
 import { conteudo, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
+import { segurarRecarga } from "./rascunho";
 import { cliqueSimples } from "./rota";
 
 // As pecas de arquivo do kit: baixar e enviar com retorno (pedido do dono, 25/12/2026: "quando eu clicar em baixar,
@@ -316,10 +317,13 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio, avisa = true): EnvioDe
     emCurso.current = true; daTela.current = dados;
     lembrar();
     mudar({ ...SEM_ENVIO, enviando: true, arquivos });
-    const mandar = () => apiForm<T>(caminho, dados, progresso => {
-      subiu = entregue(progresso);
-      mudar(e => ({ ...e, progresso }));
-    }).catch((e: unknown) => { throw subiu && semResposta(e) ? new ApiErro(0, nome ? SEM_RESPOSTA_DO_ENVIO : SEM_RESPOSTA_DO_REGISTRO) : e; });
+    const mandar = () => {
+      const soltar = segurarRecarga();
+      return apiForm<T>(caminho, dados, progresso => {
+        subiu = entregue(progresso);
+        mudar(e => ({ ...e, progresso }));
+      }).catch((e: unknown) => { throw subiu && semResposta(e) ? new ApiErro(0, nome ? SEM_RESPOSTA_DO_ENVIO : SEM_RESPOSTA_DO_REGISTRO) : e; }).finally(soltar);
+    };
     // perguntar e' mandar de novo, e o que nem subiu inteiro nao deixou duvida: quem o manda outra vez e' a pessoa
     const primeiro = () => (reenvia ? mandar().catch((e: unknown) => { throw !subiu && semResposta(e) ? new RecusaDaTela(mensagemDeErro(e)) : e; }) : mandar());
     const envio = conferir(primeiro, reenvia ? async () => reenvia(await mandar()) : entrou, {
@@ -468,8 +472,10 @@ export function useFilaDeEnvio<D = undefined>(o: {
   // a volta que ja' corre le a lista e as funcoes de agora, e nao as de quando comecou
   const lista = useRef(itens), agora = useRef({ ...o, envio }), subindo = useRef(false);
   useEffect(() => { agora.current = { ...o, envio }; });
+  const soltar = useRef<(() => void) | null>(null);                 // enquanto algum espera a vez, recarregar pergunta
   const guardar = (l: NaFila<D>[]) => {
     lista.current = l; setItens(l);
+    if (daVez()) soltar.current ??= segurarRecarga(); else { soltar.current?.(); soltar.current = null; }
     const recusados = l.filter(x => x.motivo !== undefined);
     if (recusados.length > 0) avisarQuemSaiu(null, () => recadoDosRecusados(recusados, chave)); else retirar(chave);
   };

@@ -7,6 +7,8 @@ import type { AoMudar } from "./MedicaoAtos";
 import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { MS_PERGUNTA } from "./pedidoConferido";
+import { esquecerRascunho, guardarRascunho, rascunhoGuardado } from "./rascunho";
+import { ir } from "./rota";
 import { EVENTO_RESPOSTAS_LIDAS } from "./respostasOrgao";
 import { pedidoAcabou, pedidoComecou, zerarPedidos } from "./velocidade";
 
@@ -153,6 +155,55 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     expect(pagamento.closest(".k-dica")!.textContent).toContain("Disponível após Envio da nota");
     fireEvent.click(pagamento);
     expect(screen.getByRole("tabpanel", { name: "Envio da nota" })).toBeTruthy();
+  });
+
+  it("trocar de passo com o boletim preenchido pergunta; recusar fica nele, com o que se digitou", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+    pagina();
+    const numero = () => screen.getByLabelText(/^Nº no órgão/) as HTMLInputElement;
+    await screen.findByLabelText(/^Nº no órgão/);
+    const planilha = within(abas()).getAllByRole("tab")[0];
+    fireEvent.click(planilha);
+    fireEvent.click(within(abas()).getAllByRole("tab")[1]);
+    expect(confirmar).not.toHaveBeenCalled();
+    await screen.findByLabelText(/^Nº no órgão/);
+    fireEvent.change(numero(), { target: { value: "12/2026" } });
+    fireEvent.click(planilha);
+    expect(confirmar).toHaveBeenCalledTimes(1);
+    expect(numero().value).toBe("12/2026");
+    confirmar.mockReturnValue(true);
+    fireEvent.click(planilha);
+    expect(screen.queryByLabelText(/^Nº no órgão/)).toBeNull();
+    confirmar.mockRestore();
+  });
+
+  it("o link para o passo que já está aberto (a resposta no sino) não pergunta; o de outro passo, sim", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+    irPara("");
+    pagina();
+    const numero = () => screen.getByLabelText(/^Nº no órgão/) as HTMLInputElement;
+    await screen.findByLabelText(/^Nº no órgão/);
+    fireEvent.change(numero(), { target: { value: "12/2026" } });
+    act(() => ir({ tela: "medicao", obra: 1, id: 5 }, { secao: "passo-2" }));
+    expect([confirmar.mock.calls.length, numero().value]).toEqual([0, "12/2026"]);
+    act(() => ir({ tela: "medicao", obra: 1, id: 5 }, { secao: "passo-1" }));
+    expect([confirmar.mock.calls.length, numero().value]).toEqual([1, "12/2026"]);
+    confirmar.mockRestore();
+  });
+
+  it("a medição que já foi ao órgão não guarda mais o e-mail da nota (concluído o envio retido, enviado por um colega)", async () => {
+    for (const estado of ["nota_emitida", "protocolada"]) {
+      guardarRascunho("nota:5", { m: {} });
+      responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado }] });
+      irPara("");
+      pagina();
+      await waitFor(() => abas());
+      expect(rascunhoGuardado("nota:5") !== undefined, estado).toBe(estado === "nota_emitida");
+      esquecerRascunho("nota:5");
+      cleanup();
+    }
   });
 
   it("#passo-N abre o passo; as âncoras antigas (#etapa-N, #notas) abrem onde a coisa mora hoje", async () => {

@@ -17,6 +17,7 @@ import {
   Aviso, CabecaCartao, Campo, Carregando, Escolha, Falha, Janela, Pares, Selo, Soltar, Trava, Vazio, type TomSelo,
 } from "./pecasKit";
 import { mesmoArquivo, mesmoOficio, mesmoTexto, usePedidoConferido } from "./pedidoConferido";
+import { useRascunho } from "./rascunho";
 import Reajuste, { useReajuste } from "./Reajuste";
 import type { Ir } from "./rota";
 import { DATA_MINIMA, fmtDataPura } from "./tempo";
@@ -185,6 +186,7 @@ export function JanelaCartaExterna({ contratoId, hoje, registradas = [], aoFecha
   const [assunto, setAssunto] = useState("");
   const [protocolo, setProtocolo] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
+  useRascunho(!!arquivo);
   const envio = useEnvioDeArquivo({ ...REGISTRANDO, oQue: "a carta enviada" });
   const [tentou, setTentou] = useState(false);
   const faltas = { "tipo-carta-externa": tipo ? undefined : "Escolha o que é a carta.",

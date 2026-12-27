@@ -3,6 +3,8 @@ import { useRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiErro, apiForm } from "./api";
 import JanelaAnexo, { type AnexarRef, type Salvo } from "./JanelaAnexo";
+import { haRascunho } from "./rascunho";
+import { ir, useRota } from "./rota";
 import type { EmpresaDoc } from "./documentosTela";
 
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), apiForm: vi.fn() }));
@@ -83,6 +85,47 @@ it("conta as lidas não salvas para a página e diz o que salvou; a página comp
     "Salva: Construtora Alfa Ltda · Trabalhista (CNDT) · válida até 21/12/2026. Fora de A renovar agora e da cobrança de amanhã.");
   expect(aoGravar).toHaveBeenCalledWith({ documento: "certidao", entidade_id: 1, tipo: "trabalhista" });
   expect(aoMudarPendentes).toHaveBeenLastCalledWith(0);
+});
+
+it("a fila por salvar: fechar a janela não pergunta, porque ela reabre com tudo; sair da tela, sim", async () => {
+  vi.mocked(apiForm).mockResolvedValueOnce({ ok: true, leitura: LIDA });
+  const confirmar = vi.spyOn(window, "confirm");
+  render(<Teste />);
+  anexar(pdf("cndt.pdf"));
+  await within(await within(janela()).findByRole("article", { name: "cndt.pdf" })).findByText("Confira");
+  expect(haRascunho()).toBe(true);
+  fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
+  expect(confirmar).not.toHaveBeenCalled();
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(haRascunho()).toBe(true);
+  confirmar.mockRestore();
+});
+
+it("a fila por salvar segue nas outras abas da mesma página: trocar de aba não pergunta; outra página ou outra obra, sim", async () => {
+  vi.mocked(apiForm).mockResolvedValueOnce({ ok: true, leitura: LIDA });
+  const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+  function Tela() { useRota(); return <Teste />; }
+  const voltarPara = (caminho: string) => { window.history.pushState(null, "", caminho); window.dispatchEvent(new PopStateEvent("popstate")); };
+  window.history.replaceState(null, "", "/documentos");
+  render(<Tela />);
+  anexar(pdf("cndt.pdf"));
+  await within(await within(janela()).findByRole("article", { name: "cndt.pdf" })).findByText("Confira");
+  fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
+  act(() => { ir({ tela: "documentos", pagina: "regularidade" }); });
+  act(() => voltarPara("/documentos"));
+  expect([confirmar.mock.calls.length, window.location.pathname]).toEqual([0, "/documentos"]);
+  act(() => { ir({ tela: "obras" }); });
+  act(() => voltarPara("/obras"));
+  expect([confirmar.mock.calls.length, window.location.pathname]).toEqual([2, "/documentos"]);
+  confirmar.mockReturnValue(true);
+  act(() => { ir({ tela: "obra", id: 5, aba: "medicoes" }); });
+  confirmar.mockClear().mockReturnValue(false);
+  act(() => { ir({ tela: "obra", id: 5, aba: "contrato" }); });
+  expect([confirmar.mock.calls.length, window.location.pathname]).toEqual([0, "/obras/5/contrato"]);
+  act(() => { ir({ tela: "obra", id: 6, aba: "contrato" }); });
+  expect([confirmar.mock.calls.length, window.location.pathname]).toEqual([1, "/obras/5/contrato"]);
+  confirmar.mockRestore();
+  window.history.replaceState(null, "", "/");
 });
 
 it("Corrigir: o lido vira campos, selo Correção manual; Salvar manda corrigido=1 e marca informada manualmente", async () => {
@@ -383,6 +426,38 @@ it("falha de rede na leitura: Recusado com Tentar novamente, que lê de novo; o 
   await within(c).findByText("Confira");
   fireEvent.click(within(x).getByRole("button", { name: "Descartar" }));
   expect(within(janela()).queryByRole("article", { name: "planilha.xlsx" })).toBeNull();
+});
+
+it("PDF que já guarda outra certidão: Corrigir diz qual sai ao salvar, e Salvar nas duas a mantém", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: true, leitura: { ...LIDA, ocr: true, outras: ["federal"] }, salvo_como: [{ entidade_id: 1, tipo: "trabalhista", nome: "Alfa (trabalhista)" }] })
+    .mockResolvedValueOnce({ id: 9, leitura: "manual", entidade_id: 1, entidade: "Construtora Alfa Ltda", tipo: "federal", validade: "2027-06-08", documento: "certidao" });
+  render(<Teste />);
+  anexar(pdf("duas.pdf"));
+  const c = await within(janela()).findByRole("article", { name: "duas.pdf" });
+  expect(await within(c).findByText(/Este PDF traz também a certidão federal\./)).toBeTruthy();
+  fireEvent.click(within(c).getByRole("button", { name: /^Corrigir os dados/ }));
+  const AVISO = /Este PDF já está salvo como Alfa \(trabalhista\), que deixa de valer ao salvar/;
+  expect(within(c).queryByText(AVISO)).toBeNull();            // corrigir a mesma certidao so' troca ela por ela
+  fireEvent.change(within(c).getByLabelText("Documento"), { target: { value: "federal" } });
+  expect(within(c).getByText(AVISO)).toBeTruthy();
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar nas duas" }));
+  await within(c).findByText(/^Salva: Construtora Alfa Ltda/);
+  expect([ultimoEnvio()[1].get("corrigido"), ultimoEnvio()[1].get("nas_duas"), ultimoEnvio()[1].get("tipo")]).toEqual(["1", "1", "federal"]);
+});
+
+it("a sessão que vence no meio: depois de entrar, a leitura se tenta de novo e a já lida continua em Confira", async () => {
+  const vencida = new ApiErro(401, "Sessão expirada: nada foi salvo. Entre novamente e repita a ação.");
+  vi.mocked(apiForm).mockRejectedValueOnce(vencida).mockResolvedValueOnce({ ok: true, leitura: LIDA }).mockRejectedValueOnce(vencida);
+  render(<Teste />);
+  anexar(pdf("cndt.pdf"));
+  const c = await within(janela()).findByRole("article", { name: "cndt.pdf" });
+  fireEvent.click(await within(c).findByRole("button", { name: "Tentar novamente" }));
+  await within(c).findByText("Confira");
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  expect((await within(c).findByRole("alert")).textContent).toContain("Sessão expirada");
+  expect(within(c).getByText("Confira")).toBeTruthy();
+  expect(within(c).getByRole("button", { name: "Salvar" })).toBeTruthy();
 });
 
 it("recusa do servidor (positiva) não tem Tentar novamente", async () => {

@@ -6,10 +6,10 @@ import sqlite3
 import zipfile
 
 import pytest
-from app import arquivos, auth, cadastro_aplicar, correio, db, dinheiro, espelhos, graph, medicoes, notas
+from app import arquivos, auth, cadastro_aplicar, correio, db, dinheiro, espelhos, graph, medicoes, notas, sino
 from tests.test_cadastro_aplicar import _cad_com_espelho
 from tests.test_cadastro_arquivos import _modelo_completo
-from tests.test_envio_reserva import CEDO_PARA_REGISTRAR
+from tests.test_envio_reserva import CEDO_PARA_REGISTRAR, CorreioFalso
 
 
 @pytest.fixture
@@ -162,6 +162,30 @@ def test_falha_no_envio_nao_muda_nada(ambiente, monkeypatch):
     d = espelhos.detalhe(conn, eid)
     assert d["envio_id"] is None and medicoes.detalhe(conn, d["medicoes"][0]["id"])["estado"] == "espelho_gerado"
     assert conn.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
+
+
+def test_espelho_recusado_pela_conta_microsoft_fica_no_sino_ate_sair(ambiente, monkeypatch, tmp_path):
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path / "tokens"))
+    conn, u, cid = ambiente
+    eid = espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 100})
+    p = espelhos.previa_envio(conn, eid)
+    monkeypatch.setattr(correio, "cliente", CorreioFalso(falha=graph.TokenRecusado("a Microsoft recusou")))
+    with pytest.raises(graph.TokenRecusado):
+        espelhos.enviar(conn, u, eid, p["para"], p["copia"], p["assunto"], p["corpo"])
+    mid = espelhos.detalhe(conn, eid)["medicoes"][0]["id"]
+    item, = sino._nao_enviados(conn)
+    assert item["titulo"] == "Espelho não enviado: recusado pela conta Microsoft"
+    assert item["destino"] == {"tipo": "medicao", "contrato_id": cid, "medicao_id": mid, "passo": "espelhos"}
+    # a versao nova toma o lugar: o que falta enviar e' ela, e nao a que falhou
+    e2 = espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 200})
+    assert sino._nao_enviados(conn) == []
+    p = espelhos.previa_envio(conn, e2)
+    with pytest.raises(graph.TokenRecusado):
+        espelhos.enviar(conn, u, e2, p["para"], p["copia"], p["assunto"], p["corpo"])
+    assert len(sino._nao_enviados(conn)) == 1
+    monkeypatch.setattr(correio, "cliente", CorreioFalso())
+    espelhos.enviar(conn, u, e2, p["para"], p["copia"], p["assunto"], p["corpo"])
+    assert sino._nao_enviados(conn) == []
 
 
 def test_versao_substituida_nao_se_envia_e_a_nova_volta_a_espelho_gerado(ambiente, tmp_path, monkeypatch):

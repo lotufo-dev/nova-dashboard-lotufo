@@ -10,6 +10,7 @@ import { useNaVista } from "./naVista";
 import type { PleitoObra } from "./ObraPrazos";
 import { Aviso, Campo, Escolha, Janela, Soltar, Trava } from "./pecasKit";
 import { mesmoArquivo, mesmoTexto, tomDaRecusa } from "./pedidoConferido";
+import { useRascunho } from "./rascunho";
 import { anoImpossivel, DATA_MINIMA, diaLocal, fmtDataPura } from "./tempo";
 
 export const ROTULO_MEIO: Record<string, string> = { email: "e-mail", protocolo: "protocolo no órgão", siga_sei: "SIGA/SEI" };
@@ -52,6 +53,7 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar }: {
   const [protocolo, setProtocolo] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [justificativa, setJustificativa] = useState("");
+  useRascunho(!!arquivo);
   const envio = useEnvioDeArquivo({ ...REGISTRANDO, oQue: `o envio externo do ofício${p.numero_oficio ? ` ${p.numero_oficio}` : ""}` });
   // a carta protocolada antes de existir na dashboard (issue #1082): a data real entra, com a justificativa
   const criado = p.criado_em ? diaLocal(p.criado_em) : null;

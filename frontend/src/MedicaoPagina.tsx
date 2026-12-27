@@ -33,6 +33,7 @@ import type { ComQuem } from "./filaMedicoes";
 import { diasUteis, type ListaMedicoes } from "./listaMedicoes";
 import { fraseDoTempo } from "./parada";
 import type { PainelSiga, ProcessoSiga } from "./siga";
+import { confirmarSaida, esquecerRascunho, rascunhoDaNota } from "./rascunho";
 import { type Origem, type Rota, useRota } from "./rota";
 import { Link } from "./Link";
 import { fmtCompetencia, fmtData, fmtDataPura, fmtHora, fmtMesExtenso } from "./tempo";
@@ -172,6 +173,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [alvoReenvio, setAlvoReenvio] = useState<Medicao[]>([]);
   // o passo aberto no lugar do da vez (clique na aba ou ancora); null = o da vez
   const [vendo, setVendo] = useState<number | null>(null);
+  const passoNaTela = useRef<number | null>(null);       // o passo aberto, seja o da vez ou o escolhido
   const [focarBoletim, setFocarBoletim] = useState(false);
   const [avisosAbertos, setAvisosAbertos] = useState(false);
   const [tempoAberto, setTempoAberto] = useState(false);
@@ -274,6 +276,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     ]).catch(e => { if (velha()) return null; throw e; });
     if (!lidas || velha()) return;
     const [lista, abertas, esp, duas] = lidas;
+    // a nota que ja' foi (concluido o envio retido, enviada por um colega) nao tem mais e-mail por mandar
+    esquecerRascunho(rascunhoDaNota(lista.filter(x => x.estado === "protocolada" || x.estado === "recebida").map(x => x.id)));
     setMedicoes(lista); setLeituraLista(n => n + 1); setAndamento(abertas); setEspelhos(esp.espelhos ?? []); setRegraAtiva(esp.regra?.situacao === "ativa");
     setPar(duas && Array.isArray(duas.metades) ? duas : null);
   }, [contratoId, medicaoId]);
@@ -308,7 +312,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   useEffect(() => {
     const n = /^passo-([1-6])$/.exec(secao);
     const alvo = n ? Number(n[1]) : SECAO_PASSO[secao];
-    if (alvo) setVendo(alvo);
+    if (alvo && (alvo === passoNaTela.current || confirmarSaida())) setVendo(alvo);
     setFocarBoletim(secao === "boletim");
   }, [secao, medicaoId, abertura]);
 
@@ -610,6 +614,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const abrivel = (n: number) => sit(n) !== "futuro" || (n === 5 && !!pronta)
     || (n === 3 && atual === 2 && podeEditar && !espelhoEspera);
   const aberta = vendo !== null && passos.includes(vendo) && abrivel(vendo) ? vendo : passoInicial(atual, !!m.nota_emitida_em, passos);
+  passoNaTela.current = aberta;
   const metades = par?.metades.length === 2 ? par.metades : [];
   const medicaoDa = (id: number) => medicoes.find(x => x.id === id);
   // #208: o misto que ficou vigente para outra medicao (superado para esta) nao e' o espelho desta
@@ -650,7 +655,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       : x.valor_protocolado_centavos !== null ? { valor: x.valor_protocolado_centavos, fonte: "pedido" as const } : null];
   }));
   const nomeAtual = atual >= 1 && atual <= 6 ? PASSOS[atual - 1] : null;
-  const irAtual = () => setVendo(null);
+  // o passo aberto sai da tela, com o que se preencheu nele: pergunta antes (o e-mail nao, que fica guardado)
+  const trocarPasso = (n: number | null) => {
+    if ((n ?? passoInicial(atual, !!m.nota_emitida_em, passos)) === aberta || confirmarSaida()) setVendo(n);
+  };
+  const irAtual = () => trocarPasso(null);
   const feitoDe = (n: number) => sit(n) === "feito" && atual !== 0;
   const falhaConferencia = comPlanilha && (enviada || gerada) && revisao === "falhou" && (
     <Falha aoTentar={() => { setRevisaoDe(null); setTentativa(t => t + 1); }}>Não foi possível conferir a planilha/carta.</Falha>
@@ -870,7 +879,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const avisos: AvisoPagina[] = [];
   const botaoPasso = (n: number, texto: string, cheio = false) => (
     <Link className={`k-botao k-botao--pequeno ${cheio ? "k-botao--cheio" : "k-botao--contorno"}`} para={aqui} secao={`passo-${n}`}
-      ir={(p, o) => { setVendo(n); void p; void o; }}>{texto}</Link>
+      ir={(p, o) => { trocarPasso(n); void p; void o; }}>{texto}</Link>
   );
   if (preso.length > 0 && podeEditar) {
     const hora = fmtHora(preso[0].envio_reservado_em!);     // o carimbo do banco, em UTC (tempo.ts)
@@ -993,7 +1002,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
               aria-disabled={fechado || undefined} aria-current={s === "atual" && !espera ? "step" : undefined}
               aria-label={dispensado ? `${nome}, não se aplica` : feito ? `${nome}, feito${datas[n] ? ` em ${datas[n]}` : ""}` : naoFeito ? `${nome}, não feito pelo sistema`
                 : espera ? `${nome}: aguardando a outra metade` : undefined}
-              onClick={() => { if (!fechado) setVendo(n === atual && atual !== 0 ? null : n); }}>
+              onClick={() => { if (!fechado) trocarPasso(n === atual && atual !== 0 ? null : n); }}>
               {feito ? <IconeKit nome="visto" className="k-passos__visto" />
                 : espera ? <IconeKit nome="alerta" className="k-passos__espera" />
                 : s === "atual" ? <span className="k-passos__marca" aria-hidden="true" /> : null}
@@ -1083,7 +1092,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           <EnvioNotaTa envios={envios.envios} erro={envios.erro} medicaoId={m.id} outras={envios.outros} podeEditar={podeEditar}
             versaoDocs={versaoNotas + versaoFrc} recarregarEnvios={envios.carregar} aoAnexarItem={() => setVersaoFrc(v => v + 1)}
             aoMudar={aviso => { setErro(""); if (aviso) mostrar(typeof aviso === "string" ? { titulo: aviso } : aviso); return recarregar(); }}
-            pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => setVendo(4)} comSiga={comSiga}>
+            pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => trocarPasso(4)} comSiga={comSiga}>
             {(email, anexos) => grade(email, anexos ? <fieldset className="k-form__trava" disabled={passoDesligado}>{anexos}</fieldset> : resumo)}
           </EnvioNotaTa>
         ) : grade(corpo(aberta), resumo)}
@@ -1167,7 +1176,7 @@ function LinhaDoTempo({ eventos, aberto, aoAbrir }: { eventos: Evento[]; aberto:
                       <time className="k-linha-tempo__quando" dateTime={e.data}>{dia(e.data)?.slice(0, 10)}</time>
                     </div>
                     {e.detalhe && <p className="k-linha-tempo__detalhe">{`“${e.detalhe}”`}</p>}
-                    {e.href && <p className="k-linha-tempo__detalhe"><a className="k-link" href={e.href} target="_blank" rel="noopener noreferrer">Ver o boletim</a></p>}
+                    {e.href && <p className="k-linha-tempo__detalhe"><a className="k-link" href={e.href} target="_blank" rel="noopener noreferrer">{e.rotulo ?? "Ver o boletim"}</a></p>}
                   </div>
                 </li>
               );

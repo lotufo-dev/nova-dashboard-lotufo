@@ -1,6 +1,7 @@
 import { useState } from "react";
 import CampoValor from "./CampoValor";
 import { api, apiForm, mensagemDeErro } from "./api";
+import { useRascunho } from "./rascunho";
 import { brl, contar } from "./formato";
 import { fmtCompetencia } from "./tempo";
 import Falha from "./Falha";
@@ -31,6 +32,7 @@ export default function PleitoPrevisao({ pleitoId, dataBase, ciclo, aoGravar }: 
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
   const [ocupado, setOcupado] = useState(false);
+  useRascunho(!!lidas || !!digitadas?.some(x => x.competencia || x.valor));
 
   function limpar() { setLidas(null); setPlanilha(null); setDigitadas(null); setNaoReconhecida(null); setErro(""); }
 

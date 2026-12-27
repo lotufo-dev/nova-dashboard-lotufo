@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { confirmarSaida, haRascunho } from "./rascunho";
+import { confirmarSaida } from "./rascunho";
 
 // Roteador da casa (fase 3,5; casca do mapa aprovado em NAVEGACAO.md): URL por tela, objeto e aba, com os
 // filtros na busca (?obra=7) e a secao na ancora (#notas), sem dependencia nova.
@@ -471,11 +471,15 @@ function avisar() {
 let pedidaEm: number | null = null;
 export function quandoFoiPedida(): number | null { const t = pedidaEm; pedidaEm = null; return t; }
 
+/** So' a aba muda: Documentos, ou a mesma obra. */
+const mesmaPagina = (a: Rota, b: Rota) => a.tela === b.tela && ("id" in a && a.id) === ("id" in b && b.id);
+
 function aoVoltar() {
   guardarLugar();
-  const anterior = ultimo;
-  const outroCaminho = !!anterior && window.location.pathname !== anterior.href.split(/[?#]/)[0];
-  if (anterior && outroCaminho && haRascunho() && !confirmarSaida()) {
+  const anterior = ultimo, deOnde = anterior?.href.split(/[?#]/)[0] ?? "";
+  const outroCaminho = !!anterior && window.location.pathname !== deOnde;
+  const saida = { janela: true, mesmaPagina: mesmaPagina(parseRota(deOnde), parseRota(window.location.pathname)) };
+  if (anterior && outroCaminho && !confirmarSaida(saida)) {
     window.history.pushState(anterior.estado, "", anterior.href);
     return;
   }
@@ -528,7 +532,7 @@ export function ir(destino: Rota, opcoes: OpcoesIr = {}) {
   const de = parseRota(window.location.pathname);
   const outroCaminho = caminhoDe(destino) !== window.location.pathname;
   // Trocar de tela com formulario sujo pede confirmacao; filtro e secao da mesma tela nao.
-  if (outroCaminho && !opcoes.forcar && !confirmarSaida()) return;
+  if (outroCaminho && !opcoes.forcar && !confirmarSaida({ mesmaPagina: mesmaPagina(de, destino) })) return;
   const anterior = ((window.history.state ?? null) as EstadoHistorico | null)?.origem;
   // para Minha conta, a origem guarda tambem a secao (o passo da medicao) e o titulo da pagina
   const paraConta = destino.tela === "conta";

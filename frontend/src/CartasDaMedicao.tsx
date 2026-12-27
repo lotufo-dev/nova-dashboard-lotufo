@@ -6,7 +6,7 @@ import { fmtTamanho } from "./formato";
 import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar } from "./medicaoKit";
 import { useMensagem, type AtoRecusado } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
-import { Aviso, Janela, Selo } from "./pecasKit";
+import { Aviso, Janela, Selo, Trava } from "./pecasKit";
 import { mesmoArquivo, mesmoOficio, mesmoTexto, usePedidoConferido, type Entrou } from "./pedidoConferido";
 import { anoImpossivel, DATA_MINIMA, fmtData, fmtDataPura, hojeLocal } from "./tempo";
 
@@ -367,6 +367,7 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
       </>}>
       <div className="k-pilha" ref={miolo}>
         {carta.montada?.assinada && <Aviso tom="alerta">A carta assinada deixa de valer: o PDF novo precisa ser assinado de novo.</Aviso>}
+        <Trava fechada={montando}>
         <Grade n={2}>
           <Campo rotulo="Nº da carta" id={`${id}-numero`} obrigatorio erro={erroNumero} ajuda={conferido ? conferido.na_carta : undefined}>
             <input id={`${id}-numero`} name="numero_oficio" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={40} autoFocus
@@ -401,6 +402,7 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
         <Campo rotulo="Texto" id={`${id}-corpo`} tipo="area" obrigatorio largo erro={erroDe("corpo")}>
           <textarea id={`${id}-corpo`} {...invalido("corpo")} className="k-campo__entrada" rows={12} value={corpo} onChange={ev => setCorpo(ev.target.value)} />
         </Campo>
+        </Trava>
         {carta.faltam.length > 0 && (
           <Aviso tom="alerta" titulo="Fora do PDF">{carta.faltam.map(f => f.rotulo).join("; ")}</Aviso>
         )}

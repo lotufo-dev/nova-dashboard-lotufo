@@ -6,6 +6,7 @@ import type { Usuario } from "./Login";
 import MedicaoNova from "./MedicaoNova";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { JA_ENTROU, MS_PERGUNTA } from "./pedidoConferido";
+import { ir } from "./rota";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
@@ -665,6 +666,11 @@ describe("Nova medição no kit (#925)", () => {
     await abrir();
     await formularioPronto();
     fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: "1.300.000,00" } });
+    // o menu, o Voltar e o recarregar passam pela mesma guarda
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+    ir({ tela: "siga" });
+    expect(confirmar).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe("/obras/7/medicoes/nova");
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     const janela = await screen.findByRole("dialog");
     expect(texto(within(janela).getByRole("heading"))).toBe("Descartar a nova medição?");
@@ -675,6 +681,8 @@ describe("Nova medição no kit (#925)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Descartar" }));
     expect(window.location.pathname).toBe("/obras/7/medicoes");
+    expect(confirmar).toHaveBeenCalledTimes(1);          // o Descartar ja' foi a resposta
+    confirmar.mockRestore();
     cleanup();
 
     window.history.replaceState(null, "", "/obras/7/medicoes/nova");

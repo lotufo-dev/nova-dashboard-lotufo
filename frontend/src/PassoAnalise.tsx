@@ -18,6 +18,7 @@ import type { AoMudar } from "./MedicaoAtos";
 import type { Medicao } from "./Medicoes";
 import { Aviso, Carregando, Contador, Falha, Janela, Selo, Trava } from "./pecasKit";
 import { mesmoArquivo, mesmoTexto, usePedidoConferido } from "./pedidoConferido";
+import { useRascunho } from "./rascunho";
 import { diaMes } from "./Passos";
 import { LENDO_AINDA, useValorDaRevisao } from "./leituraPlanilha";
 import { centavosDoTexto, type DetalhePlanilha, registrarRevisao, rotuloVersao, type Versao } from "./PlanilhaCarta";
@@ -257,6 +258,7 @@ function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
   const { agir, erro, ocupado } = useAgirLocal();
   const [texto, setTexto] = useState(resposta.classificacao === "outros" ? resposta.classificacao_texto ?? "" : "");
   const [arquivo, setArquivo] = useState<File | null>(null);
+  useRascunho(!!arquivo);
   const envio = useEnvioDeArquivo({ antes: "Salvando…", depois: arquivo ? undefined : "Salvando…", oQue: "a classificação da resposta" });
   const [tentou, setTentou] = useState(false);
   const falta = !texto.trim() && !arquivo ? "Escreva o que o órgão disse ou anexe o documento." : undefined;
@@ -399,7 +401,8 @@ function CaixaRevisao({ medicaoId, contratoId, numero, tipo, principal, vigente,
   const [fimDoPeriodo, setFimDoPeriodo] = useState(vigente.periodo_fim);
   const [oficio, setOficio] = useState<File | null>(null);
   const [planilha, setPlanilha] = useState<File | null>(null);
-  const { valor, setValor, lendo, nota } = useValorDaRevisao({ contratoId, medicaoId, numero, tipo, principal, vigente: vigente.valor_pedido_centavos, planilha });
+  const { valor, setValor, mudou, lendo, nota } = useValorDaRevisao({ contratoId, medicaoId, numero, tipo, principal, vigente: vigente.valor_pedido_centavos, planilha });
+  useRascunho(!!(motivo.trim() || oficio || planilha || mudou || inicio !== vigente.periodo_inicio || fimDoPeriodo !== vigente.periodo_fim));
   const [tentou, setTentou] = useState(false);
   const erros = {
     motivo: !motivo.trim() ? "Informe o motivo da revisão." : undefined,

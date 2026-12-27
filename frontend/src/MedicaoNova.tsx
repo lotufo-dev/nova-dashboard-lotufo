@@ -18,6 +18,7 @@ import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { DocumentosDaAbertura, type GrupoDocumentos } from "./documentosAbertura";
 import { AnuncioCarga, Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Trava, Vazio, type TrechoCaminho } from "./pecasKit";
 import { JA_ENTROU, mesmoArquivo, tomDaRecusa, usePedidoConferido, type Entrou } from "./pedidoConferido";
+import { useRascunho } from "./rascunho";
 import { avisoDoEmail, centavosDoTexto, mesCivil, type Registrada, type TipoPlanilha } from "./PlanilhaCarta";
 import { ir, medicaoDaBusca, parseRota, trocarBusca, type Busca, type Origem, type Rota } from "./rota";
 import { anoImpossivel, DATA_MINIMA, fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
@@ -1547,6 +1548,7 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
   const [sujoEspelho, setSujoEspelho] = useState<string | null>(null);
   const sujo = [sujoPlanilha, sujoEspelho].filter(Boolean).join(" ") || null;
   const [descartar, setDescartar] = useState(false);
+  useRascunho(!!sujo);
   useEffect(() => {
     let vivo = true;
     setErro("");
@@ -1577,7 +1579,7 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
     { rotulo: nomeObra, para: { tela: "obra", id: contratoId, aba: "medicoes" } },
     { rotulo: "Nova medição" },
   ];
-  const sair = () => { const d = destinoDaSaida(contratoId, origem); ir(d.rota, d.busca && Object.keys(d.busca).length ? { busca: d.busca } : {}); };
+  const sair = () => { const d = destinoDaSaida(contratoId, origem); ir(d.rota, { forcar: true, ...(d.busca && Object.keys(d.busca).length ? { busca: d.busca } : {}) }); };
   const cancelar = () => (sujo ? setDescartar(true) : sair());
   const consorcio = cab && cab.percentual_lotufo_bp < 10000 ? (
     <Dica texto={`Participação da Lotufo no consórcio: ${(cab.percentual_lotufo_bp / 100).toLocaleString("pt-BR")}%`} posicao="baixo" alinhar="fim">

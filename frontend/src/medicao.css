@@ -89,8 +89,9 @@
 }
 @media (max-width: 639px) { .medicao-pagina .k-passos__lista { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-/* valores longos (e-mails do órgão) nos pares da confirmação do envio: quebram em vez de passar da caixa a 390 px */
-.medicao-quebra .k-pares__valor { overflow-wrap: anywhere; }
+/* valores longos (e-mails do órgão) nos pares da confirmação do envio, e o link escrito num aviso: quebram em vez de passar da caixa
+   a 390 px */
+.medicao-quebra .k-pares__valor, .k-aviso__texto.medicao-quebra { overflow-wrap: anywhere; }
 
 /* tabela curta sem a caixa que rola (Notas vinculadas fora das esperadas): as células ficam sem fundo próprio, para não
    cobrir a borda arredondada do cartão; o ⋯ dela abre solto (app.js, position: fixed) */

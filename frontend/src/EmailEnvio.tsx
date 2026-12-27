@@ -1,12 +1,14 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { api } from "./api";
-import { campoComSolto, NADA_SOLTO, recolherSoltos, useDestinatarios, type Campo, type Contato, type Solto } from "./destinatarios";
+import { campoComSolto, NADA_SOLTO, recolherSoltos, useDestinatarios, type Campo, type Contato, type Solto, type Soltos } from "./destinatarios";
+import { SEM_IMAGEM, useCorpoColado } from "./corpoColado";
+import { comSugestao, igual, linksQueFicaram, linksTirados, somarEscritos, trocarLinhas } from "./emailSugerido";
 import { limparHtml, textoParaHtml } from "./htmlEmail";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { Botao, MensagemCampo } from "./medicaoKit";
-import { useRascunho } from "./rascunho";
+import { esquecerRascunho, guardarRascunho, rascunhoGuardado, rascunhosGuardados, useRascunho } from "./rascunho";
 
 // O e-mail montado do passo Envio da nota, no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js, emailMontado):
 // o cartao de mensagem com as linhas Para, Cc, Cco e Assunto, a barra de formatacao, o corpo editavel, a assinatura de
@@ -19,6 +21,9 @@ export type Mensagem = { para: string[]; copia: string[]; cco: string[]; assunto
 const ROTULO: Record<Campo, string> = { para: "Para", copia: "Cc", cco: "Cco" };
 // as tags que o servidor reconhece como corpo vindo do editor (backend/app/html_email.py, `_TAG`)
 const TAG_DO_EDITOR = /<\/?(div|p|br|b|strong|i|em|u|s|strike|span|font|ul|ol|li)(\s[^<>]*)?\/?>/i;
+
+/** O corpo como esta' no editor. O servidor so' trata como HTML o que tem alguma tag dele; texto sem tag vai embrulhado num <div>. */
+const corpoDo = (editor: HTMLElement) => (TAG_DO_EDITOR.test(editor.innerHTML) ? editor.innerHTML : `<div>${editor.innerHTML}</div>`);
 
 // busca que nunca derruba a tela: sem resposta (servidor antigo, teste), o e-mail abre do mesmo jeito
 function buscar<T>(caminho: string): Promise<T> {
@@ -65,14 +70,14 @@ function Destinatarios({ campo, valor, nomes, aoMudar, solto, aoDigitar, id, err
   solto: Solto; aoDigitar: (s: Solto) => void;
   erro?: string; lado?: ReactNode;
 }) {
-  const { entrada, escrever, sugestoes, ativa, escolher, teclas, colar, entrar, sair, corrigir, tirarRecusado, erro: erroTexto } =
+  const { entrada, escrever, sugestoes, ativa, escolher, teclas, colar, entrar, sair, corrigir, tirar, tirarRecusado, erro: erroTexto } =
     useDestinatarios({ valor, aoMudar, solto, aoDigitar });
   const lista = useId();
   const erroCampo = erroTexto ?? erro;
 
   return (
     <Linha rotulo={ROTULO[campo]} id={id}>
-      {valor.map(e => <Ficha key={e} texto={nomes.get(e.toLowerCase()) || e} titulo={e} aoTirar={() => aoMudar(valor.filter(x => x !== e))} />)}
+      {valor.map(e => <Ficha key={e} texto={nomes.get(e.toLowerCase()) || e} titulo={e} aoTirar={() => tirar(e)} />)}
       {solto.recusados.map(r => <FichaRecusada key={r} texto={r} aoCorrigir={() => corrigir(r)} aoTirar={() => tirarRecusado(r)} />)}
       <span className="medicao-envio__digitar">
         <input ref={entrada} id={id} className="medicao-envio__entrada" value={solto.texto} autoComplete="off" spellCheck={false}
@@ -143,17 +148,35 @@ function Anexos({ children }: { children?: ReactNode }) {
   return <div className="medicao-email__anexos" role="group" aria-label="Anexos do e-mail">{children}</div>;
 }
 
+/** `mantido`: o que ficou como a pessoa escreveu quando a sugestao mudou, e o aviso pede para conferir ate' ela mexer nele.
+ *  `tirados`: os links que sairam do e-mail; o que continuar escrito no texto se avisa. */
+export type EmailGuardado = { m: Mensagem; soltos: Soltos; comCco: boolean; sugerido: Mensagem; mantido: Partial<Mensagem>; tirados: string[] };
+
+/** O "Descartar" da janela do e-mail: com algo escrito, pergunta, porque ali o texto nao volta. */
+export function descartarEmail(chave: string): boolean {
+  if (rascunhoGuardado(chave) !== undefined && !window.confirm("Descartar o que foi escrito neste e-mail? O texto não fica guardado.")) return false;
+  esquecerRascunho(chave);
+  return true;
+}
+
 /** O e-mail editavel. `pe` recebe o `enviar` (que confere Para e Assunto antes) e desenha o rodape do cartao; `depois`
  *  entra entre o corpo e o rodape (a justificativa). `aoMexer` avisa se o e-mail difere do que abriu. `anexos` (issue
- *  #997): as fichas dos arquivos que o e-mail leva, depois do corpo e da assinatura (#1094). */
-export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocupado, anexos }: {
-  inicial: Mensagem; aoEnviar: (m: Mensagem) => void; aoMexer?: (mexido: boolean) => void; depois?: ReactNode; anexos?: ReactNode;
+ *  #997): as fichas dos arquivos que o e-mail leva, depois do corpo e da assinatura (#1094). O `inicial` que muda com o e-mail
+ *  aberto (outro anexo, outra nota) nao apaga nada: o que a pessoa nao tocou acompanha, o que ela escreveu fica (`emailSugerido`).
+ *  `chave`: o e-mail que sai da tela (outro passo, a janela fechada) volta como a pessoa deixou; quem o envia o esquece
+ *  (`esquecerRascunho`). */
+export default function EmailEnvio({ chave, inicial, aoEnviar, aoMexer, depois, pe, ocupado, anexos }: {
+  chave?: string; inicial: Mensagem; aoEnviar: (m: Mensagem) => void; aoMexer?: (mexido: boolean) => void; depois?: ReactNode; anexos?: ReactNode;
   pe: (enviar: () => void, descartar: ReactNode) => ReactNode; ocupado?: boolean;
 }) {
   const base = useId();
-  const [m, setM] = useState<Mensagem>(inicial);
-  const [soltos, setSoltos] = useState(NADA_SOLTO);      // o que esta' escrito e ainda nao virou destinatario
-  const [comCco, setComCco] = useState(inicial.cco.length > 0);
+  const [deAntes] = useState(() => {
+    const escritos = chave ? rascunhosGuardados<EmailGuardado>(chave) : [];
+    return escritos.length ? escritos.reduce(somarEscritos) : undefined;
+  });
+  const [m, setM] = useState<Mensagem>(deAntes?.m ?? inicial);
+  const [soltos, setSoltos] = useState(deAntes?.soltos ?? NADA_SOLTO);      // o que esta' escrito e ainda nao virou destinatario
+  const [comCco, setComCco] = useState(deAntes?.comCco ?? inicial.cco.length > 0);
   const [tentou, setTentou] = useState(false);
   const [nomes, setNomes] = useState<Map<string, string | null>>(new Map());
   const [assinatura, setAssinatura] = useState<"carregando" | "sim" | "nao">("carregando");
@@ -163,10 +186,37 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
   const [versao] = useState(() => Date.now());
   const editor = useRef<HTMLDivElement>(null);
   const salva = useRef<Range | null>(null);
-  const html = useMemo(() => ({ __html: textoParaHtml(inicial.corpo) }), [inicial.corpo]);
+  // o texto com que o editor abriu: ele nao e' controlado, e troca'-lo aqui apagaria o que se escreveu
+  const [corpoAberto, setCorpoAberto] = useState(deAntes && deAntes.m.corpo !== deAntes.sugerido.corpo
+    ? limparHtml(deAntes.m.corpo) : textoParaHtml((deAntes?.sugerido ?? inicial).corpo));
+  const html = useMemo(() => ({ __html: corpoAberto }), [corpoAberto]);
   const solto = campoComSolto(soltos);
-  const mexido = !!solto || JSON.stringify(m) !== JSON.stringify(inicial);
-  useRascunho(mexido);
+  const [sugerido, setSugerido] = useState(deAntes?.sugerido ?? inicial);
+  const [mantido, setMantido] = useState<Partial<Mensagem>>(deAntes?.mantido ?? {});
+  const [tirados, setTirados] = useState<string[]>(deAntes?.tirados ?? []);
+  const mexido = !!solto || !igual(m, sugerido);
+  useRascunho(mexido && !chave);
+  useEffect(() => {
+    if (chave) guardarRascunho(chave, mexido ? { m, soltos, comCco, sugerido, mantido, tirados } satisfies EmailGuardado : undefined);
+  }, [chave, mexido, m, soltos, comCco, sugerido, mantido, tirados]);
+  useLayoutEffect(() => {
+    if (igual(inicial, sugerido)) return;
+    const vai = comSugestao(sugerido, m, inicial), fica: Partial<Mensagem> = {};
+    if (inicial.assunto !== sugerido.assunto && vai.assunto !== inicial.assunto) fica.assunto = vai.assunto;
+    if (mantido.assunto === m.assunto && vai.assunto === m.assunto) fica.assunto = m.assunto;
+    if (inicial.corpo !== sugerido.corpo && editor.current) {
+      if (m.corpo === sugerido.corpo) { editor.current.innerHTML = textoParaHtml(inicial.corpo); vai.corpo = inicial.corpo; }
+      else {
+        const coube = trocarLinhas(editor.current, sugerido.corpo, inicial.corpo);
+        vai.corpo = corpoDo(editor.current);
+        if (!coube || mantido.corpo === m.corpo) fica.corpo = vai.corpo;
+      }
+    } else if (mantido.corpo === m.corpo) fica.corpo = m.corpo;
+    setM(vai); setSugerido(inicial); setMantido(fica); setTirados(t => linksTirados(t, sugerido.corpo, inicial.corpo));
+  }, [inicial, sugerido, m, mantido]);
+  const linksNoTexto = linksQueFicaram(tirados, m.corpo);
+  const aConferir = [mantido.assunto !== undefined && mantido.assunto === m.assunto && "assunto",
+    mantido.corpo !== undefined && mantido.corpo === m.corpo && "texto"].filter(Boolean);
 
   // #1090: logo depois de "Montar o e-mail" os destinatarios saiam como endereco cru e, recarregada a pagina, pelo nome.
   // O nome vale sem olhar caixa (o endereco do cadastro do orgao pode vir com maiusculas) e a leitura dos contatos que
@@ -195,12 +245,12 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
     document.addEventListener("selectionchange", guardar);
     return () => document.removeEventListener("selectionchange", guardar);
   }, []);
-  // o servidor so' trata como HTML o corpo com alguma tag do editor; texto sem tag vai embrulhado num <div>
   const avisar = () => {
     if (!editor.current) return;
-    const h = editor.current.innerHTML;
-    setM(x => ({ ...x, corpo: TAG_DO_EDITOR.test(h) ? h : `<div>${h}</div>` }));
+    const corpo = corpoDo(editor.current);
+    setM(x => ({ ...x, corpo }));
   };
+  const colado = useCorpoColado(editor, avisar);
   const comando = (cmd: string) => {
     if (typeof document.execCommand !== "function") return;
     const s = document.getSelection();
@@ -234,6 +284,7 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
     flushSync(() => {
       setConfirmarDescarte(false);
       setM(inicial); setSoltos(NADA_SOLTO); setComCco(inicial.cco.length > 0); setTentou(false);
+      setMantido({}); setTirados([]); setCorpoAberto(textoParaHtml(inicial.corpo));
       setVersaoCorpo(v => v + 1);        // o corpo nao e' controlado: remonta com o texto do inicio
     });
   }
@@ -249,7 +300,7 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
   );
 
   return (
-    <article className="k-cartao k-mensagem medicao-email" aria-label="E-mail ao órgão">
+    <article className="k-cartao k-mensagem medicao-email" aria-label="E-mail ao órgão" data-guardado={chave ? "" : undefined}>
       <div className="medicao-email__campos">
         {campo("para", !comCco && <button type="button" className="k-link" onClick={() => setComCco(true)}>Cco</button>)}
         {campo("copia")}
@@ -270,7 +321,9 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
         ))}
       </div>
       <div key={versaoCorpo} ref={editor} className="k-mensagem__corpo medicao-email__corpo" contentEditable suppressContentEditableWarning
-        role="textbox" aria-multiline="true" aria-label="Corpo do e-mail" dangerouslySetInnerHTML={html} onInput={avisar} />
+        role="textbox" aria-multiline="true" aria-label="Corpo do e-mail" dangerouslySetInnerHTML={html}
+        onInput={() => { colado.esquecerImagem(); avisar(); }} {...colado.noEditor} />
+      {colado.imagemFora && <div role="status"><MensagemCampo>{SEM_IMAGEM}</MensagemCampo></div>}
       <div className="medicao-envio__assinatura">
         {assinatura !== "nao" && (
           <img src={`/api/correio/assinatura?v=${versao}`} loading="lazy" decoding="async" alt="Sua assinatura" onLoad={() => setAssinatura("sim")} onError={() => setAssinatura("nao")} />
@@ -287,6 +340,18 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
             <Botao tom="perigo" pequeno onClick={confirmarDescartar}>Descartar o e-mail</Botao>
             <Botao tom="texto" pequeno autoFocus onClick={() => setConfirmarDescarte(false)}>Continuar escrevendo</Botao>
           </div>
+        </div>
+      )}
+      {aConferir.length > 0 && (
+        <div className="k-aviso k-aviso--alerta" role="status">
+          <IconeKit nome="alerta" className="k-aviso__icone" />
+          <p className="k-aviso__texto">O e-mail sugerido mudou. Confira o que ficou como você escreveu: {aConferir.join(" e ")}.</p>
+        </div>
+      )}
+      {linksNoTexto.length > 0 && (
+        <div className="k-aviso k-aviso--alerta" role="status">
+          <IconeKit nome="alerta" className="k-aviso__icone" />
+          <p className="k-aviso__texto medicao-quebra">{linksNoTexto.length === 1 ? "O link removido continua" : "Os links removidos continuam"} no texto: {linksNoTexto.join(" e ")}</p>
         </div>
       )}
       {depois}

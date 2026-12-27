@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { api } from "./api";
+import { useUmaPorVez } from "./umaPorVez";
 
 // O campo de destinatario dos dois e-mails do sistema (EmailEnvio, no kit, e ComporEmail, na identidade antiga). O que
 // a pessoa digitou por inteiro vale; a sugestao so' entra quando ela a escolhe, com a seta ou com o clique. O texto que
@@ -120,7 +121,10 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
     if (r.solto.recusados.at(-1) !== procura) fechar();
     aoDigitar(r.solto);
   };
-  const tirarRecusado = (r: string) => aoDigitar({ texto, recusados: recusados.filter(x => x !== r) });
+  // tirado um, o do lado vem para debaixo do mouse: o segundo clique o levaria junto
+  const umaPorVez = useUmaPorVez();
+  const tirar = (e: string) => umaPorVez(() => aoMudar(valor.filter(x => x !== e)));
+  const tirarRecusado = (r: string) => umaPorVez(() => aoDigitar({ texto, recusados: recusados.filter(x => x !== r) }));
   /** O texto recusado volta ao campo para a pessoa corrigir; o que estava escrito se confirma antes. */
   const corrigir = (r: string) => {
     const antes = confirmar(valor, solto);
@@ -199,5 +203,5 @@ export function useDestinatarios({ valor, aoMudar, solto, aoDigitar }: {
 
   const erro = recusados.length
     ? `Não entrou como destinatário: ${recusados.join("; ")}. Clique na etiqueta vermelha para corrigir ou no X para tirar.` : undefined;
-  return { entrada, escrever, sugestoes, ativa, escolher, teclas, colar, entrar, sair, corrigir, tirarRecusado, erro };
+  return { entrada, escrever, sugestoes, ativa, escolher, teclas, colar, entrar, sair, corrigir, tirar, tirarRecusado, erro };
 }

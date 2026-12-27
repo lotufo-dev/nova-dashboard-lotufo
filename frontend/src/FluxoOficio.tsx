@@ -151,6 +151,7 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
   const [erroDias, setErroDias] = useState(false);
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
+  useRascunho(!!(oficio.trim() || justificativa.trim()));
   const avisar = useMensagem();
   const conferir = usePedidoConferido();
 

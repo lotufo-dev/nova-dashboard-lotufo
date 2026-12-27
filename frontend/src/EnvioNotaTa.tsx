@@ -26,6 +26,7 @@ import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, rotuloDa
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
 import { mudouDeAno } from "./numeroOficio";
 import { mesmoArquivo, mesmoOficio, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
+import { esquecerRascunho, parteDoRascunho, rascunhoDaNota, useGuardado } from "./rascunho";
 import RegistrarFora from "./RegistrarFora";
 import { fmtDataPura, hojeLocal } from "./tempo";
 
@@ -97,18 +98,16 @@ const ATUALIZANDO = {};
 
 const mesmasCertidoes = (a: string[] = [], b: string[]) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 
-/** O e-mail aberto no editor: `inicial` e' o texto do servidor com que ele se montou (a `vez`), e `texto` e `anexos` dizem se o que
- *  o servidor manda agora e' outro. */
-type EmailNaTela = { vez: number; texto: string; anexos: string; inicial: Mensagem };
-/** Sem edicao, o texto novo do servidor toma o lugar. Editado, so' com outros anexos, porque o que se escreveu valia para os de
- *  antes: a saudacao que muda ao meio-dia nao joga fora o que a pessoa escreveu. Com o mesmo texto fica como esta': montar de novo
- *  tirava o foco de quem clicou, e a tela pulava. */
+/** O e-mail do servidor que esta' no editor: `texto` e `anexos` dizem se o que ele manda agora e' outro. */
+type EmailNaTela = { texto: string; anexos: string; inicial: Mensagem };
+/** Sem edicao, o texto novo do servidor toma o lugar. Editado, so' com outros anexos (a saudacao que muda ao meio-dia nao mexe no que
+ *  se escreve), e o que a pessoa escreveu fica (`EmailEnvio`). */
 function emailNaTela(det: Det, antes: EmailNaTela | null, mexido: boolean): EmailNaTela {
   const { para, copia, assunto, corpo, links } = det.previa;
   const texto = JSON.stringify([para, copia, assunto, corpo]);
   const anexos = JSON.stringify([det.situacao_protocolo, (det.extras ?? []).map(x => x.id), (links ?? []).map(x => x.id), assinaturaAnexos(det.previa.anexos)]);
-  if (antes && (mexido ? antes.anexos === anexos : antes.texto === texto)) return antes.anexos === anexos ? antes : { ...antes, anexos };
-  return { vez: (antes?.vez ?? 0) + 1, texto, anexos, inicial: { para, copia, cco: [], assunto, corpo } };
+  if (antes && antes.anexos === anexos && (mexido || antes.texto === texto)) return antes;
+  return { texto, anexos, inicial: antes?.texto === texto ? antes.inicial : { para, copia, cco: [], assunto, corpo } };
 }
 /** A recusa de cada acao, e o que nao se sabe quando a resposta se perde. As outras ou nao foram um clique (a abertura do envio), ou
  *  sao de arquivo, e o `useEnvioDeArquivo` ja' avisa; o e-mail tem a frase dele. */
@@ -324,6 +323,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   envio: Envio; todos: Envio[]; medicaoId: number; seletor: ReactNode; erroDaLista: string;
 }) {
   const pid = envio.protocolo_id;
+  // o que se escreveu e' das medicoes que o e-mail leva, e nao do protocolo nem da pagina: juntar outra nota troca o protocolo, e o
+  // mesmo e-mail se abre na pagina de cada uma delas
+  const rascunho = rascunhoDaNota(envio.medicao_ids.includes(medicaoId) ? [medicaoId, ...envio.medicao_ids] : envio.medicao_ids);
   const base = useId();
   const [det, setDet] = useState<Det | null>(null);
   const [erroDet, setErroDet] = useState("");
@@ -336,7 +338,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const ocupado = fazendo !== null;
   const botaoDe = (acao: string, travado = false) => ({ ocupado: fazendo === acao, disabled: fazendo !== acao && (ocupado || travado) });
   // a recusa aparece junto de onde a pessoa agiu, e nao no alto do passo, que pode estar fora da vista
-  const [recusa, setRecusa] = useState<{ de: string; motivo: string } | null>(null);
+  const [recusa, setRecusa] = useState<{ de: string; motivo: string; descartar?: () => void } | null>(null);
   // o que muda o e-mail com andamento proprio (o arquivo que sobe, a escolha das certidoes, o Desfazer): nao trava as
   // outras acoes; so' o que sairia sem ele (Enviar, Registrar envio externo, Montar a carta e Juntar) espera
   const [mudancas, setMudancas] = useState(0);
@@ -350,8 +352,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const [dataEscolhida, setDataCarta] = useState<string | null>(null);
   const dataCarta = dataEscolhida ?? det?.carta?.data ?? hojeLocal();
   const [reserva, setReserva] = useState<Reserva | null>(null);
-  const [justificativa, setJustificativa] = useState("");
-  const [escolhaPendente, setEscolhaPendente] = useState<string[] | null>(null);
+  const [justificativa, setJustificativa] = useGuardado(parteDoRascunho(rascunho, "justificativa"));
   // a escolha que a pessoa ja' marcou e o servidor ainda nao confirmou, e a proxima a gravar
   const [escolhaNaTela, setEscolhaNaTela] = useState<string[] | null>(null);
   const porGravar = useRef<string[] | null>(null);
@@ -363,15 +364,17 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const [noEditor, setNoEditor] = useState<EmailNaTela | null>(null);
   const deAgora = det ? emailNaTela(det, noEditor, emailMexido) : null;
   if (deAgora !== noEditor) setNoEditor(deAgora);
-  const [remover, setRemover] = useState<string | null>(null);
-  // a janela de confirmacao: o e-mail que ela mostra e a montagem de que ele veio
-  const [confirmar, setConfirmar] = useState<(Mensagem & { vez?: number }) | null>(null);
+  // a janela de confirmacao: o e-mail que ela mostra e o do servidor, com os anexos, de que ele veio
+  const [confirmar, setConfirmar] = useState<(Mensagem & { visto: EmailNaTela | null }) | null>(null);
   const [erroJanela, setErroJanela] = useState("");
   // a janela se fecha com o e-mail saindo ("Pode sair desta página"): o andamento e a recusa seguem no passo
   const janelaAberta = useRef(false), noCorpoDaJanela = useRef<HTMLDivElement>(null);
   useEffect(() => { janelaAberta.current = confirmar !== null; });
   const [fora, setFora] = useState(false);
-  const [oficio, setOficio] = useState("");
+  const guardaDoOficio = parteDoRascunho(rascunho, "oficio");
+  const [oficio, setOficio] = useGuardado(guardaDoOficio);
+  // o nº so' serve para comecar o envio: comecado (daqui ou por um colega, com outro nº), vale o da carta
+  useEffect(() => { if (pid !== null) esquecerRascunho(guardaDoOficio); }, [pid, guardaDoOficio]);
   const [tentouOficio, setTentouOficio] = useState(false);
   const [versaoCert, setVersaoCert] = useState(0);
   const [naFila, setNaFila] = useState(0);
@@ -417,7 +420,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       const novo = await api<Det>(`/api/notas/envio/${pid}`);
       if (minha !== leitura.current) return novo;
       const assinatura = assinaturaAnexos(novo.previa.anexos);
-      if (anexosLidos.current !== null && anexosLidos.current !== assinatura) setAviso("Os anexos foram alterados e o e-mail foi montado novamente: confira antes de enviar.");
+      if (anexosLidos.current !== null && anexosLidos.current !== assinatura) setAviso("Os anexos foram alterados: confira o e-mail antes de enviar.");
       anexosLidos.current = assinatura;
       setDet(novo); setErroDet(""); setLidoEm(v => Math.max(v + 1, Date.now()));
       return novo;
@@ -445,8 +448,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // o que se clicou segue no servidor para quem sai do passo: a recusa vai para a mensagem flutuante, com a obra e a medicao
   const conferir = usePedidoConferido(), duvida = useDuvidaDoEmail();
   const onde = `${envio.obra}, ${envio.descricao}`;
-  function recusar(de: string, x: unknown, frase = "") {
-    setRecusa({ de, motivo: `${frase} ${mensagem(x)}`.trim() });
+  function recusar(de: string, x: unknown, frase = "", descartar?: () => void) {
+    // refazer o envio jogaria fora a carta que alguem ja' montou ou assinou: a pessoa le' de quem e' e escolhe
+    const carta = x instanceof ApiErro && x.corpo?.codigo === "CARTA_PRONTA";
+    setRecusa({ de, motivo: `${frase} ${mensagem(x)}`.trim(), ...(carta && { descartar }) });
     setReserva(envioReservado(x) ? x.corpo : null);
   }
   /** O que toda acao diz da resposta que se perde: a quem ja' saiu e no lugar da recusa dela. */
@@ -457,9 +462,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const seJa = (feito: (x: Det) => boolean): Entrou<Det> => () => api<Det>(`/api/notas/envio/${pid}`).then(x => (feito(x) ? x : null));
   // o bloqueio e o resumo vem da lista de envios e do envio aberto: o ato que muda um dos dois rele' os dois
   const reler = async (calada = false) => { await recarregarEnvios(); return relerAberto(calada); };
-  async function agir<T>(acao: string, pedir: () => Promise<T>, entrou: Entrou<T>, fim: Pick<FimDoPedido<T>, "leva" | "feito" | "formulario">) {
+  async function agir<T>(acao: string, pedir: () => Promise<T>, entrou: Entrou<T>, fim: Pick<FimDoPedido<T>, "leva" | "feito" | "formulario">, descartar?: () => void) {
     setFazendo(acao); setRecusa(null); setReserva(null);
-    try { await conferir(pedir, entrou, { ...fim, ...semSaber(acao) }); } catch (x) { recusar(acao, x); } finally { setFazendo(null); }
+    try { await conferir(pedir, entrou, { ...fim, ...semSaber(acao) }); } catch (x) { recusar(acao, x, "", descartar); } finally { setFazendo(null); }
   }
   // so' le: a recusa de uma acao fica ate' ela ser repetida
   async function lerDeNovo() {
@@ -500,10 +505,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // o botao clicado ja' responde: o Enviar so' muda de cara no que demora
   const atualizando = (ocupado || mudando) && !enviando;
   const atualizandoAVista = useSemPiscar(atualizando ? ATUALIZANDO : null) !== null;
-  // o e-mail se montou de novo com a confirmacao aberta (o Desfazer trouxe o anexo que o texto cita): ela mostra o de antes
-  if (confirmar && noEditor && confirmar.vez !== noEditor.vez && !enviando) {
+  // o texto ou os anexos mudaram com a confirmacao aberta (o Desfazer, um colega noutra tela): sai so' o que a pessoa leu nela
+  if (confirmar && noEditor && confirmar.visto !== noEditor && !enviando) {
     setConfirmar(null);
-    setRecusa({ de: "enviar", motivo: "O e-mail mudou: confira o texto e envie novamente." });
+    setRecusa({ de: "enviar", motivo: "O e-mail mudou: confira o texto e os anexos e envie novamente." });
   }
   const andando = !!envio.envio_reservado_em && !!envio.envio_andamento && !enviando && acabouNa !== envio.envio_reservado_em;
   const andamento = useAndamento(pid, andando || enviando, l => {
@@ -535,7 +540,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       if (justificativa.trim().length < MIN_JUSTIFICATIVA) { document.getElementById(idJust)?.focus(); return; }
     }
     setErroJanela(""); setRecusa(null);
-    setConfirmar({ ...m, vez: noEditor?.vez });
+    setConfirmar({ ...m, visto: noEditor });
   }
 
   async function enviarConfirmado() {
@@ -552,7 +557,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       await conferir<object>(() => mandarEmail(() => api<object>(`/api/notas/envio/${pid}/enviar`, { method: "POST", body: leva }), ler), duvida.saiu(ler, reler), {
         ...semSaber("enviar"), leva, desistiu: duvida.sinal(), recado: () => e => envioNaoConfirmado(e, "a nota", onde),
         // #1006: o fim do envio e' um marco (o visto com o anel): o que saiu, para quem e quando
-        feito: r => { setFazendo(null); setConfirmar(null); void aoMudar(emailEnviado("Nota enviada ao órgão.", m.para, r)); },
+        feito: r => { esquecerRascunho(rascunho); setFazendo(null); setConfirmar(null); void aoMudar(emailEnviado("Nota enviada ao órgão.", m.para, r)); },
         dizer: motivo => { setErroJanela(j => j && motivo); semSaber("enviar").dizer?.(motivo); },
       });
     } catch (x) { setFazendo(null); await naoSaiu(x); }
@@ -581,11 +586,11 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // issue #956: a escolha das certidoes. A caixa muda no clique e a gravacao vai atras: uma de cada vez e sempre a escolha
   // inteira, para tres cliques seguidos nem se perderem nem chegarem fora de ordem. Recusada, as caixas voltam ao que esta'
   // salvo, com o motivo junto delas. Gravada, o ZIP e o e-mail se montam de novo (sem o aviso de anexos alterados: foi a
-  // pessoa quem mudou); com o e-mail editado, pede a confirmacao antes, como o "Remover do e-mail"
+  // pessoa quem mudou)
   const oferecidas = det?.certidoes_oferecidas ?? [];
-  const escolhidas = escolhaPendente ?? escolhaNaTela ?? det?.certidoes ?? [];
+  const escolhidas = escolhaNaTela ?? det?.certidoes ?? [];
   async function gravarEscolha(chaves: string[]) {
-    setEscolhaPendente(null); setEscolhaNaTela(chaves); setRecusa(null); setReserva(null);
+    setEscolhaNaTela(chaves); setRecusa(null); setReserva(null);
     porGravar.current = chaves;
     if (gravandoEscolha.current || pid === null) return;      // a volta que ja' corre leva esta
     gravandoEscolha.current = true;
@@ -617,8 +622,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   }
   function marcarCertidao(chave: string, sim: boolean) {
     const nova = sim ? [...new Set([...escolhidas, chave])].sort() : escolhidas.filter(k => k !== chave);
-    if (emailMexido) setEscolhaPendente(nova);
-    else void gravarEscolha(nova);
+    void gravarEscolha(nova);
   }
 
   /** Para `entrou`: o envio ja' comecado destas medicoes, com o oficio digitado. */
@@ -628,18 +632,18 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     if (!id || numero === undefined) return id;
     return mesmoOficio(numero, (await api<{ numero_oficio: string | null }>(`/api/protocolos/${id}`)).numero_oficio) ? id : null;
   };
-  function juntar(o: Envio) {
+  function juntar(o: Envio, descartarCarta = false): Promise<void> {
     const ids = [...new Set([...envio.medicao_ids, ...o.medicao_ids])].sort((a, b) => a - b);
-    return agir(`juntar:${o.chave}`, () => iniciarEnvio(envio.contrato_id, ids), comecou(ids), {
+    return agir(`juntar:${o.chave}`, () => iniciarEnvio(envio.contrato_id, ids, undefined, false, descartarCarta), comecou(ids), {
       feito: () => { mostrar({ titulo: "Nota juntada ao e-mail.", texto: resumoDoEnvio(o) }); return recarregarEnvios(); },
-    });
+    }, () => void juntar(o, true));
   }
 
-  function comecarComOficio() {
+  function comecarComOficio(descartarCarta = false) {
     setTentouOficio(true);
     if (!oficio.trim()) { document.getElementById(`${base}-oficio`)?.focus(); return; }
-    void agir("oficio", () => iniciarEnvio(envio.contrato_id, envio.medicao_ids, oficio), comecou(envio.medicao_ids, oficio),
-      { leva: oficio, formulario: true, feito: recarregarEnvios });
+    void agir("oficio", () => iniciarEnvio(envio.contrato_id, envio.medicao_ids, oficio, false, descartarCarta), comecou(envio.medicao_ids, oficio),
+      { leva: oficio, formulario: true, feito: () => { esquecerRascunho(guardaDoOficio); return recarregarEnvios(); } }, () => comecarComOficio(true));
   }
 
   // a FRC assinada e a regularidade do mes, anexadas na propria linha do que falta. `aoEntrar`: com o envio ja' lido de novo, ou
@@ -672,7 +676,6 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     return agir(`remover:${chave}`, () => api<unknown>(`/api/protocolos/${pid}/${documento ? "pecas" : "links"}/${acao.id}/remover`, { method: "POST", body: "{}" }),
       seJa(x => !(documento ? x.extras : x.previa.links ?? []).some(y => y.id === acao.id)), {
         feito: () => {
-          setRemover(null);
           mostrar(documento ? { titulo: "Anexo removido.", texto: nome, ...desfazerAte(prazo, () => void trazerDeVolta(acao.id, nome)) }
             : { titulo: "Link removido.", texto: nome });
           return relerAberto();
@@ -748,6 +751,13 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // confirma ali mesmo
   const recusaDe = (...acoes: string[]): ReactNode => {
     if (!recusa || !acoes.includes(recusa.de.split(":")[0])) return null;
+    if (recusa.descartar) {
+      return (
+        <Aviso tom="ruim" papel="alert" acoes={<>
+          <Botao pequeno onClick={() => { setRecusa(null); void (pid === null ? recarregarEnvios() : reler()); }}>{pid === null ? "Abrir esse envio" : "Manter a carta"}</Botao>
+          <Botao tom="perigo" pequeno disabled={ocupado} onClick={recusa.descartar}>Descartar a carta</Botao></>}>{recusa.motivo}</Aviso>
+      );
+    }
     if (!reserva || pid === null) return <Recusa>{recusa.motivo}</Recusa>;
     return (
       <div className="ta-legado">
@@ -771,18 +781,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     if (acao.tipo === "documentos") return <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "documentos" }} aria-label={`Anexar ${l.texto} em Documentos`}>Anexar</Link>;
     if (acao.tipo === "notas") return <Botao pequeno onClick={aoIrNotas}
       aria-label={acao.rotulo ? `${acao.rotulo}: ${l.texto}, no passo Notas` : `Anexar ${l.texto} no passo Notas`}>{acao.rotulo ?? "Anexar"}</Botao>;
-    if (remover !== l.chave) {
-      // com o e-mail editado, tirar remonta o texto: pede a confirmacao antes
-      return <Botao pequeno {...botaoDe(`remover:${l.chave}`)} gerundio="Removendo…" aria-label={`Remover ${l.texto} do e-mail`}
-        onClick={() => (emailMexido ? setRemover(l.chave) : void tirar(l.chave, l.texto, acao))}>Remover do e-mail</Botao>;
-    }
-    return (
-      <span className="k-botao-lista" role="group" aria-label={`Remover ${l.texto} do e-mail`}>
-        <span className="k-texto k-texto--pequeno">O texto editado do e-mail será montado novamente.</span>
-        <Botao tom="perigo" pequeno {...botaoDe(`remover:${l.chave}`)} gerundio="Removendo…" onClick={() => void tirar(l.chave, l.texto, acao)}>Remover do e-mail</Botao>
-        <Botao tom="texto" pequeno onClick={() => setRemover(null)}>Manter</Botao>
-      </span>
-    );
+    return <Botao pequeno {...botaoDe(`remover:${l.chave}`)} gerundio="Removendo…" aria-label={`Remover ${l.texto} do e-mail`}
+      onClick={() => void tirar(l.chave, l.texto, acao)}>Remover do e-mail</Botao>;
   }
 
   const linhaDe = (l: LinhaAnexo): ReactNode => {
@@ -874,8 +874,6 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     if (comCarta && !assinado) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Libera depois de anexar o assinado.")}</Rodape>;
     if (andando || saindo) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviando…", undefined, "O e-mail está saindo")}</Rodape>;
     if (preso) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Há um envio retido")}</Rodape>;
-    // a escolha das certidoes por confirmar: o e-mail ainda e' o da escolha gravada
-    if (escolhaPendente) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Confirme ou desfaça a mudança das certidões")}</Rodape>;
     // enquanto outra acao muda o que o e-mail leva, ele nao sai; quem gira e' o botao dela
     if (atualizandoAVista) return <>{saiPara}<Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "O e-mail está sendo atualizado")}</Rodape></>;
     // issue #956: com o que falta ou a certidao vencida, o botao segue; a janela de confirmacao lista os dois
@@ -898,11 +896,11 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // quantas vao e, so' quando existe, o problema (vencida, vencendo, exigida fora do envio, revogada), com o Emitir.
   // Abertas, a grade: uma linha por certidao, uma coluna por empresa, e a celula liga ou desliga a certidao no envio
   // (no consorcio sao 20, que como lista empurravam o corpo do e-mail para o fim). A exigida sem certidao nenhuma fica
-  // no que falta, ao lado; desmarcar a exigida vira o que falta, sem motivo. Abre sozinha so' com a mudanca por confirmar
+  // no que falta, ao lado; desmarcar a exigida vira o que falta, sem motivo
   const empresasCert = [...new Map(oferecidas.map(x => [x.entidade_id, x.entidade])).entries()];
   const idEscolha = `${base}-certidoes`;
   const naEscolha = oferecidas.filter(naEscolhaDoEnvio);
-  const certAberta = naEscolha.length > 0 && (!!escolhaPendente || !!verCert);
+  const certAberta = naEscolha.length > 0 && !!verCert;
   const verbo = podeEditar ? "Escolher" : "Ver";
   const marcadaAgora = (x: CertidaoOferecida) => escolhidas.includes(x.chave);
   const problemas = naEscolha.flatMap(x => {
@@ -978,29 +976,21 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
           })}
         </ul>
       )}
-      {escolhaPendente && (
-        <span className="k-botao-lista" role="group" aria-label="Mudar as certidões do envio">
-          <span className="k-texto k-texto--pequeno">O texto editado do e-mail será montado novamente.</span>
-          <Botao tom="perigo" pequeno onClick={() => void gravarEscolha(escolhaPendente)}>Mudar as certidões</Botao>
-          <Botao tom="texto" pequeno onClick={() => setEscolhaPendente(null)}>Manter</Botao>
-        </span>
-      )}
     </div>
   );
 
   // issue #997: os anexos dentro do e-mail, como no Outlook: uma ficha por arquivo da previa (o que o servidor envia) e
-  // por link do OneDrive; o documento complementar e o link com o remover (a mesma confirmacao com o texto editado). A
+  // por link do OneDrive; o documento complementar e o link com o remover. A
   // ficha do .zip das certidoes leva a contagem e abre a escolha; sem o .zip (nenhuma escolhida, ou a carta que as leva
   // dentro), a escolha abre pelo botao ao lado das fichas
   const todasAsFichas = det ? fichasDoEmail(det.previa, det.extras ?? []) : [];
   const nCert = (det?.certidoes ?? []).length;
   const fichas = juntarZipsDeCertidoes(todasAsFichas, nCert, (det?.previa.anexos ?? []).filter(a => a.origem === "certidoes"));
-  const removendo = fichas.find(f => f.chave === remover && f.acao);
   const acoesDaFicha = (f: FichaAnexo): ReactNode => {
     const acao = f.acao;
     if (!podeEditar || !acao) return null;
     return <Tirar rotulo={`Remover ${f.nome} do e-mail`} desligado={ocupado}
-      aoTirar={() => (emailMexido ? setRemover(f.chave) : void tirar(f.chave, f.nome, acao))} />;
+      aoTirar={() => void tirar(f.chave, f.nome, acao)} />;
   };
   const anexosDoEmail = det && (fichas.length > 0 || naEscolha.length > 0 || (podeEditar && pid !== null)) && (
     <>
@@ -1023,14 +1013,6 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
             );
           })}
         </ul>
-      )}
-      {removendo?.acao && (
-        <span className="k-botao-lista" role="group" aria-label={`Remover ${removendo.nome} do e-mail`}>
-          <span className="k-texto k-texto--pequeno">O texto editado do e-mail será montado novamente.</span>
-          <Botao tom="perigo" pequeno {...botaoDe(`remover:${removendo.chave}`)} gerundio="Removendo…"
-            onClick={() => void tirar(removendo.chave, removendo.nome, removendo.acao!)}>Remover do e-mail</Botao>
-          <Botao tom="texto" pequeno onClick={() => setRemover(null)}>Manter</Botao>
-        </span>
       )}
       {recusaDe("remover")}
       {escolha}
@@ -1154,7 +1136,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     corpo = (
       <>
         {cab}{topo}
-        <CaixaForm titulo="Nº do ofício" aoEnviar={comecarComOficio}>
+        <CaixaForm titulo="Nº do ofício" aoEnviar={() => comecarComOficio()}>
           <p className="k-texto">{`${envio.orgao ? `${envio.orgao} exige` : "O órgão exige"} o nº do ofício antes do e-mail: a carta é emitida com ele.`}</p>
           <div className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao">
             <Campo rotulo="Nº do ofício" id={`${base}-oficio`} obrigatorio erro={erroOficio}>
@@ -1175,7 +1157,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     corpo = (
       <>
         {cab}{topo}{carta}
-        <EmailEnvio key={`${pid}-${noEditor.vez}`} ocupado={ocupado} inicial={noEditor.inicial}
+        <EmailEnvio key={pid} chave={rascunho} ocupado={ocupado} inicial={noEditor.inicial}
           aoMexer={setEmailMexido} aoEnviar={pedirEnvio} depois={depois} pe={pe} anexos={anexosDoEmail} />
       </>
     );
@@ -1230,7 +1212,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       )}
       {fora && (
         <RegistrarFora envios={registraveis} medicaoId={medicaoId} comSiga={comSiga}
-          oficioInicial={oficio.trim() || det?.carta?.oficio || ""}
+          oficioInicial={(pid === null ? oficio.trim() : det?.carta?.oficio) || ""}
           pendencias={det ? { [envio.chave]: pendencias } : undefined}
           aoRecarregar={() => void aoMudar()} aoFechar={() => setFora(false)}
           aoFeito={a => { duvida.resolvida(); setFora(false); void aoMudar(a); }} />

@@ -503,8 +503,10 @@ def a_enviar(conn, hoje: datetime.date | None = None) -> dict:
 # --- iniciar, detalhe, enviar ----------------------------------------------------------------------
 
 def iniciar(conn, usuario_id: int, contrato_id: int, medicao_ids: list[int], numero_oficio: str | None = None,
-            manter: bool = False) -> int:
-    """Cria (ou devolve) o protocolo do envio. Outra composicao (juntar/separar) descarta o que nao foi enviado.
+            manter: bool = False, descartar_carta: bool = False) -> int:
+    """Cria (ou devolve) o protocolo do envio. Outra composicao (juntar/separar) refaz o que nao foi enviado, com os
+    documentos, os links e a escolha das certidoes dele. A carta que alguem ja' montou ou assinou so' se descarta com
+    `descartar_carta` (protocolo.CartaPronta).
     `manter` (issue #925, a abertura automatica do passo): com protocolo ativo de alguma destas medicoes, devolve esse
     e nao recompoe; a lista lida na tela pode ser anterior a um juntar feito noutra aba."""
     c = protocolo._contrato(conn, contrato_id)
@@ -540,10 +542,14 @@ def iniciar(conn, usuario_id: int, contrato_id: int, medicao_ids: list[int], num
         if manter and ativos:
             return min(ativos)
         anterior = None if numero_oficio else next((p for p in ativos.values() if p["numero_oficio"]), None)
+        if not descartar_carta and (pronta := next((p for p in ativos.values() if p["situacao"] in ("montado", "assinado")), None)):
+            raise protocolo.CartaPronta(conn, pronta)
         for p in ativos.values():
             protocolo.descartar(conn, usuario_id, p["id"], "Envio recomposto na página Notas")
-        return protocolo.criar(conn, usuario_id, contrato_id, etapa, ids, anterior["numero_oficio"] if anterior else numero_oficio,
+        novo = protocolo.criar(conn, usuario_id, contrato_id, etapa, ids, anterior["numero_oficio"] if anterior else numero_oficio,
                                herdado_de=anterior["id"] if anterior else None)
+        protocolo.herdar(conn, usuario_id, list(ativos.values()), novo)
+        return novo
 
 
 def _paginas(conn, p: dict, familia: str, regras: dict, hoje: datetime.date) -> list[str]:
@@ -925,7 +931,7 @@ def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], d
                     for p in _ativos(conn, etapa, m["id"]):
                         if presa := envio_reserva.encerrar_por_fora(conn, "protocolos", p["id"]):
                             encerradas.append(presa)
-                        protocolo.descartar(conn, usuario_id, p["id"], "Envio registrado como feito por fora")
+                        protocolo.descartar(conn, usuario_id, p["id"], protocolo.POR_FORA)
             if codigo_siga:     # o link do SIGA: o processo liga a' primeira medicao do envio (como o protocolo por fora)
                 siga.registrar_link_medicao(conn, usuario_id, ordem[0]["id"], codigo_siga, None)
             auditoria.registrar(conn, usuario_id, "notas.envio_externo", "medicao", ids[0], None,

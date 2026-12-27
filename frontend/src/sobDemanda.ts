@@ -7,7 +7,7 @@
 
 import { lazy, type ComponentType } from "react";
 import { pode } from "./permissoes";
-import { haRascunho } from "./rascunho";
+import { recarregarPerde } from "./rascunho";
 import type { Rota } from "./rota";
 import { telaEmUso } from "./usoDaTela";
 import { contarPedido, depoisDaTela } from "./velocidade";
@@ -87,7 +87,7 @@ export function carregarComRecarga<T>(carregar: Pedaco<T>, recarregar: () => voi
   return contarPedido(baixarPedaco(carregar)).then(modulo => {
     // so' o arquivo que saiu do que o navegador guardou pode ser de antes; a conferencia ocupa uma das seis ligacoes, e por isso espera as
     // leituras da tela. Se a pessoa ja' comecou a usar a tela, a recarga fica para uma proxima
-    if (!vieramDoServidor(inicio)) depoisDaTela(() => { void versao().then(v => { if (v === "outra" && !telaEmUso() && !haRascunho()) recarregar(); }); });
+    if (!vieramDoServidor(inicio)) depoisDaTela(() => { void versao().then(v => { if (v === "outra" && !telaEmUso() && !recarregarPerde()) recarregar(); }); });
     return modulo;
   }, async erro => {
     // recarregar sem servidor trocaria a dashboard inteira pela pagina de erro do navegador
