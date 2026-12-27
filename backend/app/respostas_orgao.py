@@ -1080,6 +1080,22 @@ _POR_OUTLOOK = ("SELECT p.id, p.enviada_em AS em FROM medicao_mensagens_proprias
 _POR_FORA = f"SELECT f.id, f.criado_em AS em FROM medicao_pedidos_fora f WHERE f.resposta_id=r.id AND f.criado_em > {_DESDE}"
 
 
+def por_classificar(conn) -> dict[int, str]:
+    """As medicoes em que o orgao respondeu e ninguem classificou, com o instante da resposta mais nova: {medicao_id:
+    recebida_em}. Vale mesmo com o aviso do sino dispensado, ate' alguem classificar ou a empresa responder (os mesmos sinais
+    que fecham o pedido, `pedidos_abertos`). O colega na conversa, a ausencia automatica, o aviso do servidor de e-mail e o
+    faturamento nao sao o orgao (`_GRUPO`)."""
+    marcas = ",".join("?" * len(ESTADOS_FECHADOS))
+    return {r["medicao_id"]: r["recebida_em"] for r in _com_ausencia(conn).execute(
+        "SELECT x.medicao_id, r.recebida_em FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id "
+        "JOIN (SELECT id AS resposta_id, medicao_id FROM medicao_respostas_orgao UNION "
+        "SELECT r2.id, em.medicao_id FROM medicao_respostas_orgao r2 JOIN envio_medicoes em "
+        "ON em.envio_id=r2.envio_id) x ON x.resposta_id=r.id JOIN medicoes m ON m.id=x.medicao_id "
+        f"WHERE r.classificacao IS NULL AND e.tipo<>'{ENVIO_DO_FATURAMENTO}' AND {_GRUPO}='resposta' "
+        f"AND m.estado NOT IN ({marcas}) AND NOT EXISTS ({_POR_ENVIO}) AND NOT EXISTS ({_POR_OUTLOOK}) "
+        "ORDER BY r.recebida_em, r.id", ESTADOS_FECHADOS)}
+
+
 def _pedidos_em_aberto(conn) -> list:
     """(medicao_id, resposta_id, classificacao, recebida_em) de cada pedido aberto, do mais antigo ao mais novo."""
     marcas = ",".join("?" * len(PEDIDOS))
@@ -1202,9 +1218,16 @@ _ROTULO_PEDIDO = {"pediu_documento": "pediu documento", "pediu_revisao": "pediu 
 
 
 def eventos(conn, medicao_ids: list[int], out: dict) -> None:
-    """Linha do tempo (#1017): o pedido do orgao (na data da resposta), o atendimento dele (pelo sistema, pelo Outlook
-    ou por fora) e cada "Reabrir"."""
+    """Linha do tempo (#1017): a resposta do orgao e o pedido dele (na data da resposta), o atendimento (pelo sistema, pelo
+    Outlook ou por fora) e cada "Reabrir"."""
+    _com_ausencia(conn)
     for mid in medicao_ids:
+        for r in conn.execute("SELECT r.recebida_em, r.remetente_nome, r.remetente FROM medicao_respostas_orgao r "
+                              f"JOIN envios e ON e.id=r.envio_id WHERE {_DA_MEDICAO} AND e.tipo<>'{ENVIO_DO_FATURAMENTO}' "
+                              f"AND {_GRUPO}='resposta' AND COALESCE(r.classificacao, '') NOT IN (?,?)", (mid, mid, *PEDIDOS)):
+            dia = tempo.para_local(_instante(r["recebida_em"]))
+            out[mid].append({"data": _instante(r["recebida_em"]).isoformat(),
+                             "texto": f"Órgão respondeu por e-mail em {dia:%d/%m/%Y} ({r['remetente_nome'] or r['remetente']})"})
         for r in conn.execute(f"SELECT r.id, r.classificacao, r.recebida_em, r.remetente_nome, r.remetente "
                               f"FROM medicao_respostas_orgao r WHERE {_DA_MEDICAO} AND r.classificacao IN (?,?) "
                               "ORDER BY r.recebida_em", (mid, mid, *PEDIDOS)):

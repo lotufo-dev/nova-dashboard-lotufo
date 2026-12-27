@@ -202,3 +202,29 @@ def test_corrigir_outros_mantem_o_documento_ate_a_pessoa_tirar(api, tmp_path):
     url = f"/api/medicoes/{mid}/respostas-orgao/{rid}/classificacao"
     assert cl.post(url, data={"classificacao": "outros", "sem_arquivo": "true"}).status_code == 422       # ficaria vazia
     assert cl.post(url, data={"classificacao": "outros", "texto": "Só o texto.", "sem_arquivo": "true"}).json()["arquivos"] == []
+
+
+def test_orgao_que_respondeu_fica_dito_na_medicao_e_na_fila_ate_alguem_classificar(api, tmp_path):
+    """Com o aviso do sino dispensado, a pagina, a linha do tempo e a fila seguem dizendo que o orgao respondeu; a
+    classificacao, ou a resposta da empresa, tira o aviso. O colega e a ausencia automatica nao contam."""
+    cl, cid, _ = api
+    mid, eid, conversa = _enviada(cl, cid)
+    c = db.get_conn()       # o envio veio antes da resposta
+    c.execute("UPDATE envios SET enviado_em='2026-11-09 10:00:00' WHERE id=?", (eid,)); c.commit(); c.close()
+    na_pagina = lambda: next(m for m in cl.get(f"/api/contratos/{cid}/medicoes").json() if m["id"] == mid)
+    na_fila = lambda: next(x for g in cl.get("/api/medicoes/lista").json()["grupos"] for x in g["linhas"] if x["medicao_id"] == mid)
+    _resposta_simulada(tmp_path, conversa, nome="001", assunto="Resposta automática: medição", recebida_em="2026-11-09T14:00:00Z")
+    _resposta_simulada(tmp_path, conversa, nome="002", de="colega@lotufo.com", recebida_em="2026-11-09T15:00:00Z")
+    cl.post("/api/correio/respostas/ler")
+    assert na_pagina()["orgao_respondeu_em"] is None and na_fila()["orgao_respondeu_em"] is None
+    _resposta_simulada(tmp_path, conversa, nome="003", recebida_em="2026-11-10T14:00:00Z")
+    (nova,) = cl.post("/api/correio/respostas/ler").json()["novas"]
+    cl.post(f"/api/correio/respostas/vistas/{mid}", json={"ate": nova["id"]})
+    m = na_pagina()
+    assert m["orgao_respondeu_em"] == na_fila()["orgao_respondeu_em"] == "2026-11-10T14:00:00Z"
+    respondeu = "Órgão respondeu por e-mail em 10/11/2026 (Fiscal do contrato)"
+    assert [e["texto"] for e in m["edicoes_valor"] if "respondeu por e-mail" in e["texto"]] == [respondeu]
+    assert _classificar(cl, mid, nova["id"], "nada_a_fazer").status_code == 200
+    m = na_pagina()
+    assert m["orgao_respondeu_em"] is None and na_fila()["orgao_respondeu_em"] is None
+    assert respondeu in [e["texto"] for e in m["edicoes_valor"]]          # o fato fica na linha do tempo

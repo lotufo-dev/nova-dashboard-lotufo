@@ -19,7 +19,7 @@ import {
 import { AnuncioCarga, Abas, Aviso, CabecaPagina, Esqueleto, Falha, Janela, Vazio } from "./pecasKit";
 import { Procura as ProcuraKit, Seletor } from "./pecasKitCampos";
 import { trocarBusca, type AbaMedicoes, type Busca, type Ir, type Rota } from "./rota";
-import { fmtDiaNoAno, mesAtualLocal } from "./tempo";
+import { diaLocal, fmtDiaNoAno, mesAtualLocal } from "./tempo";
 import "./medicoesLista.css";
 
 // Medicoes no kit (issue #925, docs/adr/0024): tres vistas, cada uma no proprio endereco. A Fila ("/medicoes") e' toda
@@ -101,6 +101,15 @@ function AtoDaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; ho
     : <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id! }} secao={secaoDoAto(l.acao, l.passo.numero)} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>;
 }
 
+/** O orgao respondeu e ninguem classificou: fica na linha, com o sino dispensado ou nao, e leva ate' a resposta. */
+function Respondeu({ l, hoje, ir }: { l: LinhaDaLista; hoje: string; ir: Ir }) {
+  if (!l.orgao_respondeu_em || l.medicao_id === null) return null;
+  return (
+    <span className="k-tabela__sub"><Link className="k-link" para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao="respostas" ir={ir}
+      aria-label={`Ver a resposta do órgão: ${l.medicao ?? "medição"} de ${l.obra}`}>Órgão respondeu em {fmtDiaNoAno(diaLocal(l.orgao_respondeu_em), hoje)}</Link></span>
+  );
+}
+
 function LinhaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; hoje: string; ir: Ir }) {
   const naoIniciada = l.medicao_id === null;
   const destino: Rota = naoIniciada ? { tela: "obra", id: l.contrato_id, aba: "medicoes" } : { tela: "medicao", obra: l.contrato_id, id: l.medicao_id! };
@@ -114,6 +123,7 @@ function LinhaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; ho
       <th scope="row" className="k-tabela__principal">
         <NomeDaObra l={l} para={destino} ir={ir} />
         <span className="k-tabela__sub">{apoio}</span>
+        <Respondeu l={l} hoje={hoje} ir={ir} />
       </th>
       <td data-rotulo="Passo"><PassosBarra nome={naoIniciada ? "Não iniciada" : l.passo.nome ?? "—"} passo={naoIniciada ? -1 : passo} total={l.passo.total || 5} /></td>
       <td data-rotulo="Sem movimentação">
@@ -135,6 +145,7 @@ function LinhaConcluida({ l, hoje, ir }: { l: LinhaDaLista; hoje: string; ir: Ir
       <th scope="row" className="k-tabela__principal">
         <NomeDaObra l={l} para={l.medicao_id !== null ? { tela: "medicao", obra: l.contrato_id, id: l.medicao_id } : { tela: "obra", id: l.contrato_id, aba: "medicoes" }} ir={ir} />
         <span className="k-tabela__sub">{[l.medicao, `competência ${compCurta(l.competencia)}`, l.contratante].filter(Boolean).join(" · ")}</span>
+        <Respondeu l={l} hoje={hoje} ir={ir} />
       </th>
       <td data-rotulo="Passo"><PassosBarra nome={`Nota enviada${dia ? ` ${dia}` : ""}`} passo={5} total={l.passo.total || 5} tudoFeito /></td>
       <td data-rotulo="Sem movimentação" />

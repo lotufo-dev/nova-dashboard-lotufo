@@ -164,6 +164,18 @@ describe("Página da medição: as respostas por e-mail do órgão", () => {
     expect(aba("Análise do órgão").getAttribute("aria-disabled")).toBe("true");
   });
 
+  it("resposta que ninguém classificou: o alto da página diz o dia e leva a ela, e a aba onde ela está fica marcada", async () => {
+    const passos = [1, 2, 3, 4, 5, 6];
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, passos, orgao_respondeu_em: "2026-12-26T14:00:00Z" }], "/api/medicoes/5/respostas-orgao": [resposta(1, "Falta a certidão.")] });
+    pagina();
+    await painel("Pagamento");
+    expect(textosDosAvisos()).toEqual(["O órgão respondeu em 26/12/2026."]);
+    const marcadas = within(abas()).getAllByRole("tab").filter(a => a.getAttribute("aria-description") === "Resposta do órgão por classificar");
+    expect(marcadas.map(a => a.textContent)).toEqual(["Análise do órgão"]);
+    fireEvent.click(screen.getByRole("link", { name: "Ver a resposta" }));
+    expect(await within(await painel("Análise do órgão")).findByText("Falta a certidão.")).toBeTruthy();
+  });
+
   it("no par, mostra a resposta das duas metades, e o pedido no reajuste deixa a página com a Lotufo", async () => {
     const passos = [1, 2, 3, 4, 5, 6], doReajuste = resposta(2, "Falta a memória do índice.", { medicao_id: 6, classificacao: "pediu_documento", pedido_aberto: true });
     const dosDois = resposta(1, "Recebido.");

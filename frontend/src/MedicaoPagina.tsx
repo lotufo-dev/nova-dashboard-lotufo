@@ -877,6 +877,12 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       acoes: <>{botaoPasso(passoDasRespostas, "Ver a mensagem", false, "respostas")}
         {podeEditar && <Botao tom="contorno" pequeno onClick={() => { setAlvoReenvio(deste); abrir("reenvio"); }}>Registrar novo envio</Botao>}</> });
   });
+  // o orgao respondeu e ninguem classificou: o alto da pagina diz, mesmo com o sino dispensado
+  const respondeu = grupo.map(x => x.orgao_respondeu_em).filter((x): x is string => !!x).sort().at(-1) ?? null;
+  if (respondeu) {
+    avisos.push({ chave: "orgao-respondeu", tom: "alerta", nome: "resposta do órgão por classificar", texto: `O órgão respondeu em ${dia(respondeu)}.`,
+      acoes: botaoPasso(passoDasRespostas, "Ver a resposta", false, "respostas") });
+  }
   // a resposta por e-mail so' entra pela conta de quem enviou: com ela parada, quem opera precisa olhar por outro caminho.
   // No par, a mesma conta vira um aviso so'
   if (podeEditar) {
@@ -922,9 +928,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           const feito = s === "feito" && (atual !== 0 || !!datas[n]) && !naoFeito && !dispensado;
           const espera = !!esperaAqui && s === "atual";
           const nome = PASSOS[n - 1];
+          const comResposta = !!respondeu && n === passoDasRespostas;
           const aba = (
             <button type="button" role="tab" className="k-passos__aba" aria-selected={n === aberta} aria-controls="corpo-passo"
               aria-disabled={fechado || undefined} aria-current={s === "atual" && !espera ? "step" : undefined}
+              aria-description={comResposta ? "Resposta do órgão por classificar" : undefined}
               aria-label={dispensado ? `${nome}, não se aplica` : feito ? `${nome}, feito${datas[n] ? ` em ${datas[n]}` : ""}` : naoFeito ? `${nome}, não feito pelo sistema`
                 : espera ? `${nome}: aguardando a outra metade` : undefined}
               onClick={() => { if (!fechado) verPasso(n === atual && atual !== 0 ? null : n); }}>
@@ -932,6 +940,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
                 : espera ? <IconeKit nome="alerta" className="k-passos__espera" />
                 : s === "atual" ? <span className="k-passos__marca" aria-hidden="true" /> : null}
               <span>{nome}</span>
+              {comResposta && <IconeKit nome="balao" className="k-icone--16" />}
             </button>
           );
           const anterior = PASSOS[(passos[i - 1] ?? n) - 1];

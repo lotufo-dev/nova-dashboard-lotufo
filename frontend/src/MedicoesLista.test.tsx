@@ -177,6 +177,16 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     expect(texto(c[3])).toMatch(/^R\$ 868\.004,10↓ 0,4%R\$ 3\.386,15 abaixo do solicitado$/);
   });
 
+  it("a linha da medição em que o órgão respondeu e ninguém classificou diz o dia e leva à resposta", async () => {
+    LISTA.grupos[0].linhas.find(l => l.contrato_id === 41)!.orgao_respondeu_em = "2026-12-01T14:00:00Z";
+    try {
+      const tabela = await abrir();
+      const link = within(tabela).getByRole("link", { name: /^Ver a resposta do órgão: 41ª medição/ });
+      expect([link.textContent, link.getAttribute("href")]).toEqual(["Órgão respondeu em 01/12", "/obras/41/medicoes/410#respostas"]);
+      expect(within(tabela).getAllByRole("link", { name: /^Ver a resposta do órgão/ })).toHaveLength(1);
+    } finally { delete LISTA.grupos[0].linhas.find(l => l.contrato_id === 41)!.orgao_respondeu_em; }
+  });
+
   it("o critério 10/20 pinta os dias pelo tom do servidor; o passo sem data diz \"sem data\"", async () => {
     const tabela = await abrir();
     const parada = (nome: string) => celulas(tabela, nome)[1].querySelector(".k-parada")?.className;

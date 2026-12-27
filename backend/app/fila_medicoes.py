@@ -67,6 +67,7 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
              "siga": None | {"sem_processo": True} | {"sem_processo": False, "processo_id", "setor", "link",
                      "dias_sem_movimentacao", "sobrestado", "lido_em", "situacao_tempo"},   # so' na linha do orgao,
                                                                             # e so' para quem tem `ver_siga`
+             "orgao_respondeu_em": instante ISO | None,        # resposta do orgao que ninguem classificou
              "nota_enviada_em": "AAAA-MM-DD" | None,
              "ultima_competencia": "AAAA-MM" | None,   # so' na nao iniciada: a da ultima medicao da obra
              "prevista": None | {"id", "medicao", "a_mao"},   # so' na nao iniciada: a prevista que ja' existe nela
@@ -449,6 +450,8 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
         return medicoes.passo_do_estado(m["estado"], passos_de(m))
 
     com_pedido = pedidos(conn)
+    from app import respostas_orgao
+    respondidas = respostas_orgao.por_classificar(conn)
     reenvios = planilha_envio.a_reenviar(conn)
 
     def linha(ms: list[dict], passo: int, parada: dict | None) -> dict:
@@ -471,6 +474,8 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
                 "acao": ("corrigir_reenviar" if m["id"] in reenvios else
                          acao_na_lista(passo, m["estado"], parada["dias_uteis"] if parada else None, pedido)
                          if aberta else None),
+                # o orgao respondeu e ninguem classificou: o instante da resposta mais nova
+                "orgao_respondeu_em": max((respondidas[x["id"]] for x in ms if x["id"] in respondidas), default=None),
                 "nota_enviada_em": max(dias).isoformat() if dias else None, "ultima_competencia": None, **_comparar(ms)}
 
     abertas = []
@@ -499,7 +504,7 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
         abertas.append({"contrato_id": x["contrato_id"], **nome_obra.repassar(x), "contratante": x["contratante"],
                         "medicao_id": None, "medicao_ids": [], "medicao": None, "competencia": em_trabalho,
                         "com_quem": "lotufo", "passo": do_passo, "passos": barra, "parada": None,
-                        "acao": "iniciar_medicao", "nota_enviada_em": None, "siga": None,
+                        "acao": "iniciar_medicao", "orgao_respondeu_em": None, "nota_enviada_em": None, "siga": None,
                         "ultima_competencia": ultimas.get(x["contrato_id"]), "prevista": previstas.get(x["contrato_id"]),
                         **_comparar([])})
     grupos = [{"com_quem": quem, "linhas": sorted((x for x in abertas if x["com_quem"] == quem), key=_na_fila)}
