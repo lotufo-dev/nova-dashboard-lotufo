@@ -263,9 +263,12 @@ def folha_do_pdf(pdf: bytes) -> tuple[str | None, str]:
     """(competencia "AAAA-MM", texto da pagina do cabecalho da folha do DP) -- a 1a das `PAGINAS_DA_FOLHA` primeiras
     paginas que traz o cabecalho "... 4.001.001 08/2026 Per:0" (o extrator cola o codigo da empresa na data:
     "4.001.00108/2026 Per:0"). Sem cabecalho: (None, texto da 1a pagina). Uma leitura so' do PDF: a empresa e' lida
-    na MESMA pagina da competencia (issue #1071)."""
+    na MESMA pagina da competencia (issue #1071). Com o servidor ocupado nao se sabe se e' folha: `LeituraOcupada`
+    sobe, para a folha nao entrar sem conferencia nem ser recusada como outra coisa."""
     try:
         paginas = leitura_pdf.paginas_iniciais_com_limite(pdf, PAGINAS_DA_FOLHA) or []
+    except leitura_pdf.LeituraOcupada:
+        raise
     except (leitura_pdf.TextoInadequado, ValueError):
         return None, ""
     for pagina in paginas:

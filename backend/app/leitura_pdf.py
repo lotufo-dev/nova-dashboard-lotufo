@@ -94,6 +94,11 @@ class PaginasDemais(TextoInadequado):
     """Paginas acima de `TETO_PAGINAS`: nao e' certidao. O "Anexar PDF" oferece digitar a regularidade (#1071)."""
 
 
+class LeituraOcupada(TextoInadequado):
+    """Nenhuma vaga de leitura livre (`_LOTADO`): do arquivo nao se sabe nada. Quem trata a falta de texto como resposta
+    ("nao e' a folha do DP") deixa este subir, e a rota manda tentar de novo (`main.leitura_ocupada`)."""
+
+
 class LeituraDemorou(TextoInadequado):
     """A leitura passou do prazo (`_DEMOROU`): quem guarda um documento obrigatorio troca o "preencha manualmente"
     por "tente de novo" (#1021)."""
@@ -693,7 +698,7 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
     espera = TEMPO_LIMITE_S if ate is None else max(0.0, ate - time.monotonic())
     vagas = _VAGAS if vagas is None else vagas      # ferramenta pesada (ancoras, #626) traz a vaga propria
     if not vagas.acquire(timeout=espera):
-        raise TextoInadequado(_LOTADO)
+        raise LeituraOcupada(_LOTADO)
     def restante() -> float:
         return max(0.0, ate - time.monotonic() - _FOLGA_MATAR_S)
     try:
@@ -817,12 +822,20 @@ def _ocr_com_limite(pdf: bytes, modo: str, prazo: float, ponta_a_ponta: bool = F
     ate = time.monotonic() + prazo if ponta_a_ponta else None
     cfg = configuracao_ocr()
     espera = TEMPO_LIMITE_S if ate is None else min(TEMPO_LIMITE_S, max(0.0, ate - time.monotonic()))
-    if cfg is None or not _VAGA_OCR.acquire(timeout=espera):
+    if cfg is None:
         return None
+    if not _VAGA_OCR.acquire(timeout=espera):
+        if ponta_a_ponta:       # a capa do SMO e' uma conferencia a mais: segue sem o OCR
+            return None
+        raise LeituraOcupada(_LOTADO)
     try:
         if ate is not None:
             return com_limite(pdf, modo, None, cfg, ate=ate)
         return com_limite(pdf, modo, prazo, cfg)
+    except LeituraOcupada:
+        if ponta_a_ponta:
+            return None
+        raise
     except (TextoInadequado, ValueError):
         return None
     finally:
