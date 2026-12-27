@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ArquivoEsperaClique,
-  api, ApiErro, apiForm, baixarArquivo, definirPessoaDaSessao, lerRetryAfter, mensagemDeErro, ouvirSessaoExpirada, RecusaDaTela,
+  api, ApiErro, apiForm, ARQUIVO_MUDOU, baixarArquivo, definirPessoaDaSessao, lerRetryAfter, mensagemDeErro, ouvirSessaoExpirada, RecusaDaTela,
   SESSAO_EXPIRADA_GRAVACAO, SESSAO_EXPIRADA_LEITURA, SESSAO_RENOVADA, setCsrf, TEMPO_ESGOTADO,
 } from "./api";
 
@@ -43,6 +43,22 @@ describe("api: falha de rede", () => {
     const erro = await api("/api/x").catch(e => e);
     expect(mensagemDeErro(erro)).toBe("Sem conexão com o servidor.");
     expect(mensagemDeErro(erro)).not.toContain("Failed to fetch");
+  });
+
+  it("com mais de um arquivo no pedido, a frase diz qual mudou no computador", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    const arquivo = (nome: string, mudou: boolean) => Object.assign(new File(["x"], nome),
+      { slice: () => ({ arrayBuffer: async () => { if (mudou) throw new DOMException("could not be read", "NotReadableError"); } }) });
+    const frase = async (...arquivos: File[]) => {
+      const fd = new FormData();
+      for (const f of arquivos) fd.append("arquivos", f);
+      return mensagemDeErro(await apiForm("/api/x", fd).catch(e => e));
+    };
+    expect(await frase(arquivo("a.pdf", true))).toBe(ARQUIVO_MUDOU);
+    expect(await frase(arquivo("a.pdf", false), arquivo("b.xlsx", true))).toBe("O arquivo b.xlsx mudou no computador depois de escolhido. Escolha-o de novo.");
+    expect(await frase(arquivo("a.pdf", true), arquivo("b.xlsx", true)))
+      .toBe("Os arquivos a.pdf e b.xlsx mudaram no computador depois de escolhidos. Escolha-os de novo.");
+    expect(await frase(arquivo("a.pdf", false), arquivo("b.xlsx", false))).toBe("Sem conexão com o servidor.");
   });
 
   it("fonte externa que passa do tempo limite: o pedido é cancelado e a tela recebe o motivo em uma frase (#1007)", async () => {

@@ -164,7 +164,12 @@ async function pedir(caminho: string, init: RequestInit, limite?: LimiteDoPedido
 async function porqueNaoFoi(corpo: unknown): Promise<Error> {
   const arquivos = corpo instanceof FormData ? [...corpo.values()].filter(v => v instanceof File) : [];
   const mudou = await Promise.all(arquivos.map(f => f.slice(0, 1).arrayBuffer().then(() => false, e => e instanceof DOMException)));
-  return mudou.includes(true) ? new RecusaDaTela(ARQUIVO_MUDOU) : new ApiErro(0, SEM_CONEXAO);
+  const nomes = arquivos.filter((_, i) => mudou[i]).map(f => f.name);
+  if (nomes.length === 0) return new ApiErro(0, SEM_CONEXAO);
+  // o arquivo unico a pessoa sabe qual e', e a ficha dele ja' diz o nome
+  return new RecusaDaTela(arquivos.length === 1 ? ARQUIVO_MUDOU
+    : nomes.length === 1 ? `O arquivo ${nomes[0]} mudou no computador depois de escolhido. Escolha-o de novo.`
+    : `Os arquivos ${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)} mudaram no computador depois de escolhidos. Escolha-os de novo.`);
 }
 
 /** O `ApiErro` de uma resposta recusada. O 401 de sessao avisa a janela "Sessao expirada" e leva a frase geral; o 403 de

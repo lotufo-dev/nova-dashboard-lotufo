@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, apiForm, mensagemDeErro, SEM_CONEXAO, semResposta, type ProgressoDoEnvio } from "./api";
+import { api, apiForm, mensagemDeErro, RecusaDaTela, SEM_CONEXAO, semResposta, type ProgressoDoEnvio } from "./api";
 import { BarraDoEnvio, textoDoProgresso, useSemPiscar } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { conferenciaMudou, Extrato, MIN_JUSTIFICATIVA_SEM_BOLETIM, type Entrada, type Previa } from "./Espelho";
@@ -277,8 +277,8 @@ const falasDaMedicao = (nome: string) => ({ recusou: "O servidor recusou o regis
 const falasDoEspelho = (numero: string) => ({ recusou: "O servidor recusou o espelho", naoDeu: `O espelho da ${ord(numero)} medição não foi gerado`,
   se: `se o espelho da ${ord(numero)} medição foi gerado`, feito: `Espelho da ${ord(numero)} medição gerado` });
 
-/** `abrir`: o que a tentativa de antes gravou tem pagina. */
-type RecusaDoRegistro = { titulo: string; motivo: string; abrir?: () => void };
+/** `abrir`: o que a tentativa de antes gravou tem pagina. `escolher`: o arquivo que mudou no computador nao serve mais. */
+type RecusaDoRegistro = { titulo: string; motivo: string; abrir?: () => void; escolher?: boolean };
 
 /** O registro que abre a pagina da medicao, e a recusa dele no alto do formulario (`lugar`). A resposta que se perde nao diz que o
  *  servidor recusou. Quem saiu enquanto gravava fica onde esta', com o que digita la': o fim, ou a recusa, vai na mensagem
@@ -290,7 +290,8 @@ function useRegistro(falas: ReturnType<typeof falasDaMedicao>, obra: string) {
   const abrir = useRef<(() => void) | undefined>(undefined);       // a pagina do que a tentativa de antes gravou
   function recusar(e: unknown) {
     const motivo = mensagemDeErro(e);
-    if (!semResposta(e)) setRecusa({ titulo: falas.recusou, motivo, abrir: abrir.current });
+    if (e instanceof RecusaDaTela) setRecusa({ titulo: falas.naoDeu, motivo, abrir: abrir.current, escolher: true });
+    else if (!semResposta(e)) setRecusa({ titulo: falas.recusou, motivo, abrir: abrir.current });
     else setRecusa(motivo === SEM_CONEXAO ? { titulo: falas.naoDeu, motivo } : { titulo: `Não foi possível confirmar ${falas.se}`, motivo: SEM_CONEXAO });
   }
   /** Devolve a recusa, ou `null` se gravou. `destino`: a pagina que se abre para quem ainda esta' nesta. */
@@ -319,7 +320,7 @@ function RecusaNoAlto({ recusa, mantidos }: { recusa: RecusaDoRegistro | null; m
   return recusa && (
     <div className="nm-o-alerta" ref={alerta}>
       <Aviso tom={tomDaRecusa(recusa.motivo)} papel="alert" titulo={recusa.titulo}
-        acoes={recusa.abrir && <Botao pequeno onClick={recusa.abrir}>Abrir a medição</Botao>}>{recusa.motivo.replace(/\.?$/, ".")} {mantidos}</Aviso>
+        acoes={recusa.abrir && <Botao pequeno onClick={recusa.abrir}>Abrir a medição</Botao>}>{recusa.motivo.replace(/\.?$/, ".")}{!recusa.escolher && ` ${mantidos}`}</Aviso>
     </div>
   );
 }

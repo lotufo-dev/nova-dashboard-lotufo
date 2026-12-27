@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiErro } from "./api";
+import { ApiErro, RecusaDaTela } from "./api";
 import { demorar } from "./arquivosTeste";
 import type { Usuario } from "./Login";
 import MedicaoNova from "./MedicaoNova";
@@ -301,6 +301,17 @@ describe("Nova medição no kit (#925)", () => {
     expect(screen.getByText("planilha.pdf")).toBeTruthy();
     expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("1.300.000,00");
     expect(screen.getByRole("button", { name: "Registrar e abrir a medição" })).toBeTruthy();
+  });
+
+  it("o arquivo que mudou no computador nem sai dele: a página não culpa o servidor nem diz que os arquivos foram mantidos", async () => {
+    responder();
+    apiForm.mockRejectedValue(new RecusaDaTela("O arquivo planilha.pdf mudou no computador depois de escolhido. Escolha-o de novo."));
+    await abrir();
+    await formularioPronto();
+    preencher();
+    await registrar();
+    expect(texto(await screen.findByRole("alert")))
+      .toBe("A 13ª medição não foi registradaO arquivo planilha.pdf mudou no computador depois de escolhido. Escolha-o de novo.");
   });
 
   // o servidor registrava, a resposta se perdia, e a página dizia "O servidor recusou o registro"
