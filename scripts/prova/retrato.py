@@ -49,6 +49,7 @@ ROTAS = (
     "/api/contratos",
     "/api/contratos/{contrato}",
     "/api/contratos/{contrato}/cabecalho",
+    "/api/contratos/{contrato}/em-aberto",      # 26/12/2026: saiu do cabecalho, para o nome da obra nao esperar a conta
     "/api/contratos/{contrato}/ficha",
     "/api/contratos/{contrato}/cadastro",
     "/api/contratos/{contrato}/aditivos",

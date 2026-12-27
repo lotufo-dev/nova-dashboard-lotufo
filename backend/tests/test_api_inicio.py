@@ -111,7 +111,7 @@ def test_dados_da_obra_e_404(client_admin):
     assert set(client_admin.get(f"/api/contratos/{cid}/cadastro").json()) == {"datas_base", "fiscais", "aditivos",
                                                                             "instrumentos"}
     assert client_admin.get(f"/api/contratos/{cid}/notas").json()[0]["titulo"] == "1ª Medição"
-    for rota in ("cabecalho", "cadastro", "notas"):
+    for rota in ("cabecalho", "em-aberto", "cadastro", "notas"):
         assert client_admin.get(f"/api/contratos/999/{rota}").status_code == 404
 
 

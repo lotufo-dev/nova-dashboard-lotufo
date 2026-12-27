@@ -6,7 +6,9 @@ import { EtapaEnvio, useEnvios } from "./EtapaEnvio";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import type { Cabecalho } from "./obraDados";
 import ObraPrazos from "./ObraPrazos";
-import Reajuste from "./Reajuste";
+import CartoesDoReajuste, { useReajuste } from "./Reajuste";
+
+const Reajuste = (p: { contratoId: number; podeEditar: boolean }) => <CartoesDoReajuste {...p} leitura={useReajuste(p.contratoId)} />;
 
 // O que a pessoa escreveu fica na tela quando o ato falha e a leitura seguinte tambem (docs/adr/0022): a sessao que acabou, a
 // rede que caiu e o servidor que reinicia no meio do envio.

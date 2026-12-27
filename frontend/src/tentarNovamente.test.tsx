@@ -25,7 +25,7 @@ const FICHA = { topo: { vigente_centavos: 1_100_000_000, medido_centavos: 570_00
   ritmo: { ritmo_centavos: null, necessario_centavos: null, competencias_restantes: null, conclusao: null, situacao: null, dias_alem: null, leitura: null },
   ultima_medicao: null };
 const RESPONDE: Record<string, unknown> = { "/api/contratos/7/cabecalho": CAB, "/api/contratos": [], "/api/admin/usuarios": [],
-  "/api/contratos/7/ficha": FICHA, "/api/contratos/7/medicoes": [], "/api/medicoes/andamento?contrato_id=7": [], "/api/inicio?contrato_id=7": { avisos: [] },
+  "/api/contratos/7/ficha": FICHA, "/api/contratos/7/em-aberto": null, "/api/contratos/7/reajuste": { ciclos: [], pleitos: [] }, "/api/contratos/7/medicoes": [], "/api/medicoes/andamento?contrato_id=7": [], "/api/inicio?contrato_id=7": { avisos: [] },
   "/api/contratos/7/checklist-protocolo": { itens: [], pronto: true }, "/api/contratos/7/checklist-protocolo?natureza=reajuste": { itens: [], pronto: true },
   "/api/documentos": { empresas: [] }, "/api/siga?obra=7": { processos: [{ id: 3, contrato_id: 7, o_que_e: "Processo de exemplo", encerrado: null, movimentacoes: [] }] },
   "/api/rm/status": {}, "/api/contratos/7/custo": { sem_cadastro: true }, "/api/contratos/7/curva": { curva: [] }, "/api/contratos/7/cronograma/versoes": [],
@@ -50,6 +50,7 @@ const LUGARES: [string, ReactElement, RegExp, string[]][] = [
   ["Licitações › Resultados", licitacoes("resultados"), /Não foi possível ler os resultados/, ["/api/licitacoes/resultados"]],
   ["Sino", <Sino ir={ir} />, /Não foi possível carregar as notificações/, ["/api/sino"]],
   ["Obra › números do alto", obra(), /Não foi possível ler os números da obra/, ["/api/contratos/7/ficha"]],
+  ["Obra › Em aberto", obra(), /Não foi possível ler\. /, ["/api/contratos/7/em-aberto"]],
   ["Obra › Medições", obra(), /Não foi possível ler as medições da obra/, ["/api/contratos/7/medicoes"]],
   ["Obra › Medições em andamento", obra(), /Não foi possível ler as medições em andamento/, ["/api/medicoes/andamento?contrato_id=7"]],
   ["Obra › Prazos", obra("prazos"), /Não foi possível ler os prazos/, ["/api/contratos/7/prazos"]],

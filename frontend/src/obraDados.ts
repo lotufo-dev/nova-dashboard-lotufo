@@ -11,7 +11,7 @@ import type { AndamentoDoServidor } from "./valores";
 
 export type StatusObra = "ativo" | "suspenso" | "em_encerramento" | "encerrado" | "rescindido";
 
-/** GET /api/contratos/{id}/cabecalho (`contratos.cabecalho` + o Em aberto da obra, docs/adr/0027). */
+/** GET /api/contratos/{id}/cabecalho (`contratos.cabecalho` e o contratante): o nome, os prazos e a situacao. */
 export type Cabecalho = {
   id: number; obra: string; obra_numero?: string | null; orgao: string; instrumento: string;
   contratante?: string | null; contratante_chave?: string | null; percentual_lotufo_bp: number;
@@ -19,11 +19,13 @@ export type Cabecalho = {
   execucao_fim: string | null; dias_execucao: number | null; vigencia_fim: string | null; dias_vigencia: number | null;
   execucao_sem_prazo?: boolean; nivel_execucao?: NivelPrazo; nivel_vigencia?: NivelPrazo;
   status: StatusObra; status_desde?: string | null; paralisada_desde?: string | null; sem_fluxo_medicao?: boolean;
-  /** O mesmo numero do Financeiro › Em aberto da obra (soma do `total` de `fechamento.em_aberto`); nulo para quem nao
-   *  ve o Financeiro (`diretoria._liberado`). `a_parte`: o que o Financeiro mostra fora da soma. */
-  em_aberto?: { valor_centavos: number; linhas: number; a_parte_centavos: number } | null;
 };
 export type NivelPrazo = "critico" | "atencao" | "normal";
+
+/** GET /api/contratos/{id}/em-aberto (docs/adr/0027), em leitura propria porque percorre todas as medicoes: o mesmo numero
+ *  do Financeiro › Em aberto da obra (soma do `total` de `fechamento.em_aberto`); a resposta e' nula enquanto o total nao
+ *  for liberado (`diretoria._liberado`). `a_parte`: o que o Financeiro mostra fora da soma. */
+export type EmAbertoDaObra = { valor_centavos: number; linhas: number; a_parte_centavos: number };
 
 /** GET /api/contratos/{id}/ficha: os numeros do alto e o ritmo (`prazos.ritmo_e_prazo`). */
 export type Ficha = {

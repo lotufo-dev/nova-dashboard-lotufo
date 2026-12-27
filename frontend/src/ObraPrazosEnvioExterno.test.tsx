@@ -1,5 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
+import { TentarJuntos } from "./leituraDaObra";
 import type { Cabecalho } from "./obraDados";
 import { JanelaEnvioExterno } from "./JanelaEnvioExterno";
 import ObraPrazos, { JanelaCartaExterna, JanelaRespostaProrrogacao, type PleitoObra } from "./ObraPrazos";
@@ -80,6 +82,55 @@ describe("Pedidos e cartas com processo só no SIGA", () => {
     expect(item.textContent).toContain("com este código no nº do protocolo");
     expect(item.textContent).toContain("só no SIGA");
     expect(screen.queryByText("Nenhum pedido nem carta.")).toBeNull();
+  });
+});
+
+// A aba le os prazos, o calendario do reajuste e o cadastro: juntos, e nao um depois do outro (cada espera era uma ida e volta a
+// mais ao servidor).
+describe("as leituras da aba Prazos e reajuste", () => {
+  const LIDO: Record<string, unknown> = { "/api/contratos/7/prazos": { situacao: SITUACAO, historico: "", pleitos: [] },
+    "/api/contratos/7/reajuste": { ciclos: [], pleitos: [] }, "/api/contratos/7/cadastro": { instrumentos: [] } };
+  // dentro da pagina da obra, o "Tentar novamente" de um cartao le tudo o que falhou
+  const abrirAba = () => render(<TentarJuntos><ObraPrazos c={CAB} ficha={null} contratoId={7} podeEditar versao={0} aoMudar={() => {}} hoje="2026-12-16" ir={() => {}} /></TentarJuntos>);
+
+  it("as três saem na abertura, antes de qualquer resposta", () => {
+    api.mockImplementation(() => new Promise(() => {}));
+    abrirAba();
+    expect(api.mock.calls.map(c => c[0])).toEqual(Object.keys(LIDO));
+  });
+
+  it.each(["reajuste", "cadastro"])("com a falha de /%s, os prazos ficam e o cartão do reajuste diz o motivo e lê de novo", async rota => {
+    let falha = true;
+    api.mockImplementation(async (url: string) => { if (falha && url.endsWith(`/${rota}`)) throw new ApiErro(500, "Servidor indisponível"); return LIDO[url]; });
+    abrirAba();
+    const cartao = (await screen.findByText("Não foi possível ler o reajuste")).closest("section")!;
+    expect(cartao.textContent).toContain("Servidor indisponível");
+    expect(screen.getByRole("heading", { name: "Prazo" })).toBeTruthy();
+    falha = false;
+    fireEvent.click(within(cartao).getByRole("button", { name: /^Tentar/ }));
+    expect(await screen.findByText("Nenhuma data-base.")).toBeTruthy();
+    expect(screen.queryByText("Não foi possível ler o reajuste")).toBeNull();
+  });
+
+  it("com a falha das três, um clique em Tentar novamente refaz as três e a aba volta inteira", async () => {
+    let falha = true;
+    api.mockImplementation(async (url: string) => { if (falha) throw new ApiErro(401, "Sessão expirada: entre novamente para continuar."); return LIDO[url]; });
+    abrirAba();
+    const tentar = await screen.findByRole("button", { name: "Tentar novamente" });
+    falha = false;
+    api.mockClear();
+    fireEvent.click(tentar);
+    expect(await screen.findByRole("heading", { name: "Prazo" })).toBeTruthy();
+    expect(await screen.findByText("Nenhuma data-base.")).toBeTruthy();
+    expect(screen.queryByText(/Sessão expirada/)).toBeNull();
+    expect(api.mock.calls.map(c => c[0]).sort()).toEqual(Object.keys(LIDO).sort());
+  });
+
+  it("com a falha dos prazos, a aba diz que não leu os prazos", async () => {
+    api.mockImplementation(async (url: string) => { if (url.endsWith("/prazos")) throw new ApiErro(500, "Servidor indisponível"); return LIDO[url]; });
+    abrirAba();
+    expect(await screen.findByText("Não foi possível ler os prazos")).toBeTruthy();
+    expect(screen.queryByText("Nenhuma data-base.")).toBeNull();
   });
 });
 

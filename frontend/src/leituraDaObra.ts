@@ -22,8 +22,9 @@ export function TentarJuntos({ children }: { children: ReactNode }) {
 }
 
 /** Le um bloco da pagina: undefined lendo, null na falha (ou sem `url`). Rele quando a pagina muda (`versao`) e, se falhou,
- *  quando a pessoa tenta de novo. */
-export function useBloco<T>(url: string | null, versao = 0): { dados: T | null | undefined; tentar: TentarBloco } {
+ *  quando a pessoa tenta de novo; com a pagina ainda por abrir (`abrindo`), o que falhou volta a "lendo", e nao a' falha de
+ *  antes do clique. */
+export function useBloco<T>(url: string | null, versao = 0, abrindo = false): { dados: T | null | undefined; tentar: TentarBloco } {
   const { vez, tentar } = useTentativa();
   const [dados, setDados] = useState<T | null | undefined>(undefined);
   const [emCurso, setEmCurso] = useState(false);
@@ -36,7 +37,7 @@ export function useBloco<T>(url: string | null, versao = 0): { dados: T | null |
     lida.current = { url: url ?? "", versao };
     const este = ++pedido.current;
     if (!url) { falhou.current = false; setDados(null); return; }
-    if (falhou.current) { falhou.current = false; setEmCurso(true); }
+    if (falhou.current) { falhou.current = false; if (abrindo) setDados(undefined); else setEmCurso(true); }
     const chegou = (d: T | null) => { if (pedido.current === este) { falhou.current = d === null; setDados(d); setEmCurso(false); } };
     api<T>(url).then(chegou, () => chegou(null));
   }, [url, versao, vez]);

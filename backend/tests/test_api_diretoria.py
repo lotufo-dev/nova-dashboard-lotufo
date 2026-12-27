@@ -352,14 +352,14 @@ def test_nota_desconsiderada_some_das_rotas_sem_marca_e_aparece_so_na_auditoria(
 def test_tipo_extra_do_cadastro_muda_o_a_receber_e_o_faturado_so_da_obra_que_o_declara(client, tmp_path):
     """docs/adr/0015, de ponta a ponta: o cadastro em arquivo (`tipos_cobranca_extras_rm: ['2.2.03']` na Obra Consorcio
     do `cadastro-exemplo/`) aplicado, as notas e os titulos trazidos pela sincronizacao com o RM, e os numeros que as
-    telas do redesenho mostram: lista de Obras (a receber na cota e o total delas), cabecalho da obra (a
-    receber em valor cheio) e Fechamento (a nota em aberto sem medicao ligada, pelo bruto na cota, que sai da mesma
+    telas do redesenho mostram: lista de Obras (a receber na cota e o total delas), a conta da obra em valor cheio
+    (`diretoria.da_obra`, sem tela desde 26/12/2026) e Fechamento (a nota em aberto sem medicao ligada, pelo bruto na cota, que sai da mesma
     lista do faturado do RM, `diretoria._notas_do_rm`). As telas A receber e Diretoria sairam na #748. Sem a chave, a
     nota 2.2.03 do consorcio esta' fora de tudo; com ela, entra so' na obra que a declara, e a 2.2.03 da Obra Propria
     continua fora. Cota de 50% com centavo impar."""
     import copy
     import datetime
-    from app import cadastro_arquivos, sincronizacao_rm
+    from app import cadastro_arquivos, diretoria, sincronizacao_rm
     from tests.conftest import CADASTRO_EXEMPLO
     from tests.test_rm import _baixa, _nf, _simulador
     c = db.get_conn()
@@ -390,9 +390,13 @@ def test_tipo_extra_do_cadastro_muda_o_a_receber_e_o_faturado_so_da_obra_que_o_d
         soltas = client.get("/api/fechamento").json()["notas_sem_medicao"]
         obras = {o["id"]: o["posicao"]["em_aberto_centavos"] for o in client.get("/api/contratos").json()
                  if o["id"] in (propria, consorcio)}          # a Obra Encerrada do exemplo nao entra nesta conta
-        cheio = {cid: client.get(f"/api/contratos/{cid}/cabecalho").json()["a_receber_centavos"] for cid in (propria, consorcio)}
+        conn = db.get_conn()
+        try:
+            cheio = {cid: diretoria.da_obra(conn, cid)["a_receber_centavos"] for cid in (propria, consorcio)}
+        finally:
+            conn.close()
         # 04/12/2026: a lista de Obras mostra o Em aberto do Financeiro (docs/adr/0023): a nota sem medicao fica a'
-        # parte, fora da obra, e so' o Fechamento (e o cabecalho, no valor cheio) a contam
+        # parte, fora da obra, e so' o Fechamento (e `da_obra`, no valor cheio) a contam
         return {"total": sum(obras.values()),
                 "sem_medicao": {x["contrato_id"]: x["valor_centavos"] for x in soltas["em_aberto"]},
                 "sem_medicao_total": soltas["em_aberto_centavos"], "obras": obras, "cheio": cheio}

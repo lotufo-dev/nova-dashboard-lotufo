@@ -321,18 +321,38 @@ def test_inicio_devolve_quem_age_em_cada_aviso(obra):
 
 # --- Em aberto do alto da obra = Financeiro > Em aberto com ?obra= ------------------------------------------------
 
-def test_em_aberto_do_cabecalho_e_o_do_financeiro_da_obra(obra, monkeypatch):
+def test_em_aberto_da_obra_e_o_do_financeiro_da_obra(obra, monkeypatch):
+    from app import diretoria
+    cl, cid = obra
+    # centavo impar, protocolada sem nota: entra no total pelas duas rotas
+    c = db.get_conn()
+    c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
+              "valor_atestado_centavos) VALUES (?,1,'execucao',?,'protocolada',123457,123457)", (cid, _dia(-40)[:7]))
+    c.commit()
+    c.close()
+    monkeypatch.setattr(diretoria, "_liberado", lambda conn: True)
+    ea = cl.get(f"/api/contratos/{cid}/em-aberto").json()
+    fin = cl.get(f"/api/a-receber?obra={cid}").json()
+    assert ea == {"valor_centavos": 123_457, "linhas": 1, "a_parte_centavos": 0}
+    assert ea["valor_centavos"] == fin["em_aberto_centavos"]
+    monkeypatch.setattr(diretoria, "_liberado", lambda conn: False)
+    r = cl.get(f"/api/contratos/{cid}/em-aberto")
+    assert r.status_code == 200 and r.json() is None
+
+
+def test_cabecalho_da_obra_ainda_traz_o_em_aberto_para_a_tela_de_antes(obra, monkeypatch):
+    """A aba aberta antes da troca de versao procura o Em aberto no cabecalho, e nao se anuncia; a de hoje o le a' parte."""
     from app import diretoria
     cl, cid = obra
     monkeypatch.setattr(diretoria, "_liberado", lambda conn: True)
-    cab = cl.get(f"/api/contratos/{cid}/cabecalho").json()
-    fin = cl.get(f"/api/a-receber?obra={cid}").json()
-    assert cab["em_aberto"]["valor_centavos"] == fin["em_aberto_centavos"]
-    monkeypatch.setattr(diretoria, "_liberado", lambda conn: False)
-    assert cl.get(f"/api/contratos/{cid}/cabecalho").json()["em_aberto"] is None
+    de_antes = cl.get(f"/api/contratos/{cid}/cabecalho").json()
+    de_hoje = cl.get(f"/api/contratos/{cid}/cabecalho", headers={"X-Dash-Tela": "2"}).json()
+    assert de_antes["em_aberto"] == cl.get(f"/api/contratos/{cid}/em-aberto").json() is not None
+    assert "em_aberto" not in de_hoje
+    assert {k: v for k, v in de_antes.items() if k != "em_aberto"} == de_hoje
 
 
-def test_em_aberto_do_cabecalho_poe_a_parte_o_mesmo_que_o_financeiro(obra, monkeypatch):
+def test_em_aberto_da_obra_poe_a_parte_o_mesmo_que_o_financeiro(obra, monkeypatch):
     """O "à parte" do alto da obra soma as três listas que o Financeiro mostra fora do total."""
     from app import diretoria, fechamento
     cl, cid = obra
@@ -340,7 +360,7 @@ def test_em_aberto_do_cabecalho_poe_a_parte_o_mesmo_que_o_financeiro(obra, monke
     v = lambda n: {"valor_centavos": n}  # noqa: E731
     monkeypatch.setattr(fechamento, "em_aberto", lambda conn, contrato_id=None: {
         "total": [v(100), v(200)], "anteriores": [v(1)], "sem_atualizacao": [v(20)], "notas_sem_medicao": [v(300)]})
-    ea = cl.get(f"/api/contratos/{cid}/cabecalho").json()["em_aberto"]
+    ea = cl.get(f"/api/contratos/{cid}/em-aberto").json()
     assert ea == {"valor_centavos": 300, "linhas": 2, "a_parte_centavos": 321}
 
 

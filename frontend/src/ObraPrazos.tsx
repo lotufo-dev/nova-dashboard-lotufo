@@ -17,7 +17,7 @@ import {
   Aviso, CabecaCartao, Campo, Carregando, Escolha, Falha, Janela, Pares, Selo, Soltar, Trava, Vazio, type TomSelo,
 } from "./pecasKit";
 import { mesmoArquivo, mesmoOficio, mesmoTexto, usePedidoConferido } from "./pedidoConferido";
-import Reajuste from "./Reajuste";
+import Reajuste, { useReajuste } from "./Reajuste";
 import type { Ir } from "./rota";
 import { DATA_MINIMA, fmtDataPura } from "./tempo";
 
@@ -575,6 +575,7 @@ export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, a
       .finally(() => { if (vivo) { setTentando(false); for (const pronto of esperam.current.splice(0)) pronto(); } });
     return () => { vivo = false; };
   }, [contratoId, versao, vez, falhou, deuCerto]);
+  const reajuste = useReajuste(contratoId);      // pedido ja' aqui, com os prazos, embora so' apareca depois deles
   if (dados === undefined) return <section className="k-cartao"><Carregando rotulo="Carregando os prazos…" linhas={4} /></section>;
   if (dados === null) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler os prazos" tentando={tentando} aoTentar={tentar}>Tente de novo em instantes.</Falha></section>;
   const s = dados.situacao;
@@ -593,7 +594,7 @@ export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, a
       <PedidosECartas dados={dados} contratoId={contratoId} podeEditar={podeEditar} hoje={hoje} recarregar={recarregar} ir={ir} />
       <Garantia s={s} ir={ir} />
       <section id="reajuste" aria-label="Reajuste">
-        <Reajuste contratoId={contratoId} podeEditar={podeEditar} />
+        <Reajuste contratoId={contratoId} podeEditar={podeEditar} leitura={reajuste} />
       </section>
     </div>
   );

@@ -7,6 +7,7 @@ import type { ComQuem } from "./filaMedicoes";
 import type { Usuario } from "./Login";
 import { esquecer } from "./memoria";
 import { calado, jaLidas, piscouEsqueleto } from "./memoriaTeste";
+import { fmtMesExtenso, mesAtualLocal } from "./tempo";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
@@ -166,6 +167,27 @@ describe("Início no kit", () => {
     expect(await screen.findByRole("region", { name: /^Medições/ })).toBeTruthy();
     expect(screen.queryByRole("region", { name: /^Vencimentos/ })).toBeNull();
     expect(screen.queryByText("Carregando os vencimentos…")).toBeNull();
+  });
+
+  it("a fileira dos números já nasce na forma final: o que vem embaixo não desce quando eles chegam", async () => {
+    // cada celula, linha por linha: a altura vem delas
+    const linhas = () => [...document.querySelectorAll(".k-numeros .k-numero")].map(c => [...c.children].map(e => e.className));
+    const rotulos = () => [...document.querySelectorAll(".k-numeros .k-numero__rotulo")].map(limpo);
+    let soltar: (v: unknown) => void = () => {};
+    api.mockImplementation((caminho: string) => new Promise(r => { if (caminho === "/api/inicio/painel") soltar = r; }));
+    render(<Inicio ir={vi.fn()} usuario={OPERA} />);
+    const antes = linhas(), nomes = rotulos();
+    expect(antes).toEqual(Array(3).fill(["k-numero__rotulo", "k-numero__valor", "k-numero__apoio"]));
+    // a competencia em trabalho e' o mes anterior ao de hoje: o rotulo nao muda (nem quebra diferente) com a resposta
+    const mes = fmtMesExtenso(mesAtualLocal(), 1);
+    expect(nomes).toEqual([`Medido de ${mes}`, `Protocolado de ${mes}`, `Obras com a medição de ${mes} protocolada`]);
+    // sem referencia (os primeiros dias do mes), a linha da variacao fica em branco no lugar, e nao some
+    const p = painel();
+    p.protocolado.anterior = null;
+    await act(async () => { soltar(p); });
+    expect(screen.getByRole("link", { name: /Protocolado de outubro/ })).toBeTruthy();
+    expect(linhas()).toEqual(antes);
+    expect([...document.querySelectorAll<HTMLElement>(".k-numero__apoio .k-selo--pequeno")].filter(e => e.style.visibility === "hidden").length).toBe(1);
   });
 
   it("os três números levam o mês da competência e abrem a página que os explica", async () => {

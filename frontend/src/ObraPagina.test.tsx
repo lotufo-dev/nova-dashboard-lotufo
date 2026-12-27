@@ -1,9 +1,9 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
 import { ProvedorMensagens } from "./mensagemFlutuante";
-import type { Cabecalho } from "./obraDados";
+import type { Cabecalho, Ficha } from "./obraDados";
 import ObraPagina from "./ObraPagina";
 import { useRota } from "./rota";
 
@@ -24,10 +24,11 @@ function Pagina({ perfil = "engenharia", permissoes }: { perfil?: string; permis
   if (rota.tela !== "obra") return <p data-testid="fora">{rota.tela}</p>;
   return <ObraPagina contratoId={rota.id} usuario={{ ...usuario(perfil), permissoes }} aba={rota.aba} busca={busca} ir={ir} />;
 }
-function abrir(url: string, cab: Cabecalho | Error = CAB, respostas: Record<string, unknown> = {}) {
+function abrir(url: string, cab: Cabecalho | Error = CAB, dados: Record<string, unknown> = {}) {
   api.mockImplementation(async (c: string) => {
-    if (c in respostas) return respostas[c];
     if (c === "/api/contratos/7/cabecalho") { if (cab instanceof Error) throw cab; return cab; }
+    if (dados[c] instanceof Error) throw dados[c];
+    if (c in dados) return dados[c];
     throw new Error(`sem dado: ${c}`);
   });
   window.history.replaceState(null, "", url);
@@ -123,6 +124,36 @@ describe("a página da obra no kit", () => {
     expect(itens).toEqual(["Sem movimentação há menos de 1 dia útil", "Movimentada hoje"]);
   });
 
+  it("o Em aberto vem da leitura dele e é a porta do Financeiro da obra", async () => {
+    abrir("/obras/7", CAB, { "/api/contratos/7/em-aberto": { valor_centavos: 123457, linhas: 2, a_parte_centavos: 1001 } });
+    const porta = await screen.findByRole("link", { name: /^Em aberto/ });
+    expect(porta.getAttribute("href")).toBe("/financeiro?obra=7");
+    expect(porta.textContent?.replace(/\s/g, " ")).toBe("Em abertoR$ 1.234,572 cobranças · mais R$ 10,01 à parteAbrir no Financeiro ›");
+  });
+
+  it("com o total não liberado, o Em aberto fica com o traço, sem porta e sem falha", async () => {
+    abrir("/obras/7", CAB, { "/api/contratos/7/em-aberto": null });
+    const resumo = await screen.findByRole("region", { name: "Resumo do contrato" });
+    const celula = await within(resumo).findByText("Em aberto");
+    await waitFor(() => expect(celula.parentElement!.textContent).toBe("Em aberto—"));
+    expect(within(resumo).queryByRole("link", { name: /Em aberto/ })).toBeNull();
+    expect(celula.parentElement!.querySelector(".k-falha")).toBeNull();
+  });
+
+  it("a falha do Em aberto diz o motivo no lugar do valor, e Tentar novamente traz o valor", async () => {
+    const dados: Record<string, unknown> = { "/api/contratos/7/em-aberto": new ApiErro(503, "Servidor indisponível — tente novamente em instantes.") };
+    abrir("/obras/7", CAB, dados);
+    const resumo = await screen.findByRole("region", { name: "Resumo do contrato" });
+    const falha = (await within(resumo).findByText(/Servidor indisponível/)).closest<HTMLElement>(".k-falha")!;
+    expect(falha.parentElement!.textContent).toMatch(/^Em aberto.*Não foi possível ler\./);
+    dados["/api/contratos/7/em-aberto"] = { valor_centavos: 123457, linhas: 2, a_parte_centavos: 0 };
+    api.mockClear();
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    expect((await within(resumo).findByRole("link", { name: /^Em aberto/ })).textContent?.replace(/\s/g, " ")).toContain("R$ 1.234,57");
+    expect(within(resumo).queryByText(/Servidor indisponível/)).toBeNull();
+    expect(api.mock.calls.filter(c => c[0] === "/api/contratos/7/em-aberto")).toHaveLength(1);
+  });
+
   it.each([
     [404, "Obra não encontrada"],
     [403, "Você não tem acesso a esta obra"],
@@ -147,9 +178,98 @@ describe("a página da obra no kit", () => {
     expect(screen.queryByText("Nenhum aviso.")).toBeNull();
   });
 
-  it("a falha de leitura mostra Tentar de novo", async () => {
+  it("a falha de leitura mostra Tentar novamente, e o clique refaz também os números, o Em aberto e a lista de medições", async () => {
     abrir("/obras/7", new Error("falhou"));
     expect(await screen.findByText("Não foi possível abrir a obra")).toBeTruthy();
+    const volta: Record<string, unknown> = { "/api/contratos/7/cabecalho": CAB, "/api/contratos/7/medicoes": [], "/api/medicoes/andamento?contrato_id=7": [],
+      "/api/contratos/7/em-aberto": { valor_centavos: 123457, linhas: 2, a_parte_centavos: 0 } };
+    let ficha = (_: unknown) => {};
+    api.mockImplementation((c: string) => (c === "/api/contratos/7/ficha" ? new Promise(ok => { ficha = ok; })
+      : c in volta ? Promise.resolve(volta[c]) : Promise.reject(new Error(`sem dado: ${c}`))));
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    await screen.findByRole("heading", { level: 1, name: /Ponte do Rio Exemplo/ });
+    await new Promise(r => setTimeout(r, 20));
+    expect(screen.queryByText("Não foi possível ler os números da obra.")).toBeNull();      // a falha de antes do clique nao volta
+    await act(async () => { ficha({ topo: { vigente_centavos: 100001, medido_centavos: 0, saldo_centavos: 100001, reajuste_centavos: 0 },
+      contrato: { original_centavos: 100001, original_igual: true, tas: 0, data_base: null }, ultima_medicao: null,
+      ritmo: { ritmo_centavos: null, necessario_centavos: null, competencias_restantes: null, conclusao: null, situacao: null, dias_alem: null } }); });
+    const resumo = screen.getByRole("region", { name: "Resumo do contrato" });
+    expect(resumo.textContent?.replace(/\s/g, " ")).toContain("Valor vigenteR$ 1.000,01");
+    expect(within(resumo).getByRole("link", { name: /^Em aberto/ }).textContent?.replace(/\s/g, " ")).toContain("R$ 1.234,57");
+  });
+});
+
+describe("o nome sai na hora e nada muda de lugar depois de aparecer", () => {
+  const FICHA: Ficha = { topo: { vigente_centavos: 1000_01, medido_centavos: 500_00, saldo_centavos: 500_01, reajuste_centavos: 99_99 },
+    contrato: { original_centavos: 1000_01, original_igual: true, tas: 0, data_base: null }, ultima_medicao: null,
+    ritmo: { ritmo_centavos: null, necessario_centavos: null, competencias_restantes: null, conclusao: null, situacao: null, dias_alem: null } };
+  const EM_ABERTO = { valor_centavos: 123457, linhas: 2, a_parte_centavos: 0 };
+  const obra = (r: string) => `/api/contratos/7/${r}`;
+  /** Abre a pagina com as leituras presas; devolve quem solta a resposta de cada uma. */
+  function abrirPresa(url = "/obras/7"): (caminho: string, resposta: unknown) => Promise<void> {
+    const presas = new Map<string, (v: unknown) => void>();
+    api.mockImplementation((c: string) => new Promise(ok => { presas.set(c, ok); }));
+    window.history.replaceState(null, "", url);
+    render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+    return async (caminho, resposta) => { await act(async () => { presas.get(caminho)!(resposta); }); };
+  }
+  const resumo = () => screen.queryByRole("region", { name: "Resumo do contrato" });
+  const celulas = () => [...resumo()!.querySelectorAll(".k-numeros__grade > *")];
+
+  it("o cabeçalho basta para o nome e o caminho; o cartão do alto espera a ficha, e a lateral e a tabela, a lista de medições", async () => {
+    const soltar = abrirPresa();
+    // as leituras do alto saem juntas: nenhuma espera a outra
+    expect(api.mock.calls.map(c => c[0])).toEqual(expect.arrayContaining([obra("cabecalho"), obra("ficha"), obra("em-aberto")]));
+    await soltar(obra("cabecalho"), CAB);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("082/2025 · Ponte do Rio Exemplo");
+    expect(within(screen.getByRole("navigation", { name: "Caminho" })).getByRole("link", { name: "SINFRA" })).toBeTruthy();
+    expect(screen.getByText("Carregando a obra…")).toBeTruthy();
+    expect(resumo()).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Abas da obra" })).toBeNull();
+    const doAlto = api.mock.calls.length;
+    await soltar(obra("ficha"), FICHA);
+    expect(resumo()).toBeTruthy();
+    // a lateral e a tabela pedem mais nove leituras, que disputavam o servidor com a lista: so' saem com ela lida
+    expect(screen.getByText("Carregando a obra…")).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Abas da obra" })).toBeNull();
+    expect(api.mock.calls).toHaveLength(doAlto);
+    await soltar(obra("medicoes"), []);
+    expect(screen.queryByText("Carregando a obra…")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Abas da obra" })).toBeTruthy();
+    expect(api.mock.calls.length).toBeGreaterThan(doAlto);
+  });
+
+  it("nas outras abas, a lista de medições não segura a página", async () => {
+    const soltar = abrirPresa("/obras/7/prazos");
+    await soltar(obra("cabecalho"), CAB);
+    await soltar(obra("ficha"), FICHA);
+    expect(screen.getByRole("navigation", { name: "Abas da obra" })).toBeTruthy();
+    expect(screen.queryByText("Carregando a obra…")).toBeNull();
+  });
+
+  it("a célula Em aberto guarda o lugar: a fileira não ganha célula nem linha quando o valor chega", async () => {
+    const soltar = abrirPresa();
+    await soltar(obra("cabecalho"), CAB);
+    await soltar(obra("ficha"), FICHA);
+    const forma = () => celulas().map(c => [...c.children].map(e => e.className));
+    const antes = forma(), celula = celulas().at(-1)!;
+    expect(antes).toHaveLength(5);                      // com reajuste contratado; o Em aberto e' a ultima, ja' no lugar
+    expect(celula.textContent).toContain("Em aberto");
+    expect(celula.textContent).not.toContain("—");      // a caminho nao e' "sem dado"
+    expect([celula.getAttribute("data-estado"), celula.getAttribute("aria-busy")]).toEqual(["carregando", "true"]);
+    await soltar(obra("em-aberto"), EM_ABERTO);
+    expect(forma()).toEqual(antes);
+    expect(celulas().at(-1)).toBe(celula);              // a mesma celula, sem piscar
+    expect([celula.getAttribute("data-estado"), celula.getAttribute("aria-busy")]).toEqual([null, null]);
+    expect(celula.textContent?.replace(/\s/g, " ")).toBe("Em abertoR$ 1.234,572 cobrançasAbrir no Financeiro ›");
+  });
+
+  it("a ficha que falha não segura a página: a falha no cartão, e o resto embaixo", async () => {
+    abrir("/obras/7", CAB, { [obra("em-aberto")]: EM_ABERTO });
+    expect(await screen.findByText("Não foi possível ler os números da obra.")).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Abas da obra" })).toBeTruthy();
+    expect(celulas().map(c => c.textContent?.replace(/\s/g, " "))).toEqual(
+      ["Valor vigente—", "Medido—", "Saldo a executar—", "Em abertoR$ 1.234,572 cobrançasAbrir no Financeiro ›"]);
   });
 
   it("Processos no SIGA pede só os da obra, e não o painel inteiro do SIGA", async () => {

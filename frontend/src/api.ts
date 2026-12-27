@@ -216,9 +216,13 @@ async function renovarCsrf(doPedido: number): Promise<void> {
   if (eu.csrf) setCsrf(eu.csrf);
 }
 
+/** A tela diz ao servidor que ja' le o Em aberto da obra em `/em-aberto`. O pedido sem esta marca e' da aba aberta
+ *  antes da mudanca, que ainda o recebe em `/cabecalho` (api_contratos.py). */
+const TELA = { "X-Dash-Tela": "2" };
+
 export async function api<T = unknown>(caminho: string, opts: RequestInit & { limite?: LimiteDoPedido } = {}): Promise<T> {
   const { limite, ...init } = opts;
-  const headers: Record<string, string> = { "Content-Type": "application/json", ...(init.headers as any) };
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...TELA, ...(init.headers as any) };
   if (csrf) headers["X-CSRF-Token"] = csrf;
   const metodo = (opts.method ?? "GET").toUpperCase();
   const responder = async () => {
