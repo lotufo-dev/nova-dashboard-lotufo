@@ -1,15 +1,9 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Botao, BotaoLink, MS_CONFIRMACAO, Soltar, Tirar, useConfirmacao } from "./medicaoKit";
+import { Botao, BotaoLink, Soltar, Tirar } from "./medicaoKit";
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
-
-// #1006: o botao que confirma no proprio lugar
-function Salvar({ ocupado }: { ocupado?: boolean }) {
-  const [confirmacao, confirmar] = useConfirmacao("Salvo", "Processo salvo.");
-  return <Botao ocupado={ocupado} gerundio="Salvando…" confirmacao={confirmacao} onClick={confirmar}>Salvar</Botao>;
-}
 
 describe("BotaoLink ocupado", () => {
   const anexar = (extra: object = {}) => <BotaoLink icone="clipe" style={{ width: "240px" }} {...extra}>Anexar o que o órgão mandou (PDF)</BotaoLink>;
@@ -52,33 +46,6 @@ describe("BotaoLink ocupado", () => {
 });
 
 describe("Botao: resposta ao clique (#1006)", () => {
-  it("confirma no próprio botão, anuncia na região viva e volta ao texto normal", () => {
-    render(<Salvar />);
-    const status = screen.getByRole("status");
-    expect(status.textContent).toBe("");                     // a regiao viva existe antes do feito
-    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
-    const botao = screen.getByRole("button", { name: "Salvo" });
-    expect(botao.getAttribute("data-estado")).toBe("confirmado");
-    expect(botao.querySelector(".k-botao__visto")).not.toBeNull();
-    // o texto do feito vem na propria caixa, que sobe ao entrar (video 5); o visto se desenha depois dele (kit.css)
-    expect(botao.querySelector(".k-botao__feito")?.textContent).toBe("Salvo");
-    expect(status.textContent).toBe("Processo salvo.");
-    act(() => { vi.advanceTimersByTime(MS_CONFIRMACAO); });
-    expect(screen.getByRole("button", { name: "Salvar" }).getAttribute("data-estado")).toBeNull();
-    expect(status.textContent).toBe("");
-  });
-
-  it("clicar de novo reinicia a conta", () => {
-    render(<Salvar />);
-    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
-    act(() => { vi.advanceTimersByTime(MS_CONFIRMACAO - 500); });
-    fireEvent.click(screen.getByRole("button", { name: "Salvo" }));
-    act(() => { vi.advanceTimersByTime(MS_CONFIRMACAO - 500); });
-    expect(screen.getByRole("button", { name: "Salvo" })).toBeTruthy();
-    act(() => { vi.advanceTimersByTime(500); });
-    expect(screen.getByRole("button", { name: "Salvar" })).toBeTruthy();
-  });
-
   it("ocupado: o gerúndio no lugar do texto, aria-busy e sem segundo clique", () => {
     const clique = vi.fn();
     render(<Botao ocupado gerundio="Enviando…" onClick={clique}>Enviar</Botao>);

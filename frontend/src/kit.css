@@ -187,7 +187,6 @@
   --k-duracao-visto: 240ms;                /* o visto da confirmação saltando */
   --k-duracao-anel: 600ms;                 /* o anel em volta do visto do fim da tarefa longa */
   --k-atraso-anel: 100ms;
-  --k-duracao-traco: 100ms;                /* o "Salvo" subindo e, logo depois, o traço do visto se desenhando (vídeo 5) */                  /* o anel sai do visto ainda no salto dele, não depois (vídeo 3) */
   --k-espera-esqueleto: 300ms;             /* o esqueleto só aparece se a leitura passar disto (regra da casca) */
 
   /* área de toque (conferência): a área que recebe o clique nas peças desenhadas com menos de 40 px (o X do chip, o ⓘ, a
@@ -541,14 +540,6 @@
 /* pressionado (#1006): afunda no toque e volta ao soltar; não espera a resposta do servidor. Agindo ou desligado, não afunda. */
 .k-botao:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--k-escala-pressionado));
   transition-duration: var(--k-duracao-curta), var(--k-duracao-curta), var(--k-duracao-curta), var(--k-duracao-imediata); }
-/* confirmado (#1006; vídeo 5, "Animate useful feedback"): o texto vira o feito ("Salvo") subindo de leve e o visto se
-   desenha logo depois, como no vídeo (troca em ~100 ms, traço em ~100 ms); a região viva ao lado (.k-so-leitor,
-   role=status) anuncia. Volta ao texto normal sozinho (useConfirmacao). O desfoque da troca do vídeo ficou de fora
-   (decisão do dono de 15/12/2026: nada de texto saindo do desfoque). */
-.k-botao__visto { color: var(--ta-verde-600); }
-.k-botao__visto path { stroke-dasharray: 21; animation: k-visto-traco var(--k-duracao-traco) var(--curva-entrar) var(--k-duracao-traco) both; }
-.k-botao__feito { display: inline-block; animation: k-feito-sobe var(--k-duracao-traco) var(--curva-entrar) both; }
-.k-botao--cheio .k-botao__visto, .k-botao--perigo .k-botao__visto { color: currentColor; }
 .k-botao:not(.k-botao--icone):has(> .k-icone:first-child:not(:last-child)) { padding-left: var(--k-espaco-4); }
 .k-botao:not(.k-botao--icone):has(> .k-icone:last-child:not(:first-child)) { padding-right: var(--k-espaco-4); }
 .k-botao:disabled, .k-botao[aria-disabled="true"] { cursor: not-allowed; box-shadow: none; }
@@ -682,13 +673,11 @@
 /* #1006: o visto que confirma salta de leve (passa um pouco do tamanho e assenta); o anel do fim da tarefa longa abre e some */
 @keyframes k-visto-salta { from { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.12); opacity: 1; } to { transform: none; opacity: 1; } }
 /* o anel (vídeo 3, "um movimento extra reforça o principal"): nasce na borda do visto e abre até 1,6 vez, sumindo */
-@keyframes k-visto-traco { from { stroke-dashoffset: 21; } to { stroke-dashoffset: 0; } }
-@keyframes k-feito-sobe { from { opacity: 0; transform: translateY(6px); } }
 @keyframes k-anel { from { transform: scale(1); opacity: 0.6; } to { transform: scale(1.6); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   /* fora da .k-pagina também (a <dialog> da janela, a pilha de mensagens no topo): o botão não afunda e o visto aparece parado */
   .k-botao:active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
-  .k-botao__visto, .k-botao__visto path, .k-botao__feito, .k-marco, .k-marco::after { animation: none !important; }
+  .k-marco, .k-marco::after { animation: none !important; }
   .k-pagina *, .k-pagina *::before, .k-pagina *::after { transition: none !important; scroll-behavior: auto !important; }
   .k-pagina *:not(.k-girador), .k-pagina *::before, .k-pagina *::after { animation: none !important; }
   /* as partes que o "*" nao pega (#1009): o bloco que abre, o veu da janela e a passagem de uma pagina para outra */
