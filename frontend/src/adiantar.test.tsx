@@ -187,6 +187,15 @@ describe("cada resposta serve uma vez, por pouco tempo e só se veio boa", () =>
     expect(await api(FICHA)).toEqual({ n: 2 });
   });
 
+  it("a que a tela acaba não pedindo é lida até o fim: sem isso o navegador deixa o pedido aberto", async () => {
+    const resposta = json({ n: 1 });
+    servidor({ [FICHA]: () => resposta });
+    abrir("/obras/7");
+    await waitFor(() => expect(resposta.bodyUsed).toBe(true));
+    expect(await api(FICHA)).toEqual({ n: 1 });        // e serve a' tela do mesmo jeito
+    expect(vezes(FICHA)).toBe(1);
+  });
+
   it("nunca aceita a resposta guardada pelo navegador: no Voltar e na aba que ele traz de volta, seria a de antes", () => {
     servidor({});
     abrir("/obras/7");
