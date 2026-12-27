@@ -6,6 +6,7 @@ import { demorar, sairDaVista } from "./arquivosTeste";
 import { motivoDoEnvio } from "./emailAoOrgao";
 import EnvioNotaTa from "./EnvioNotaTa";
 import { ProvedorMensagens } from "./mensagemFlutuante";
+import { MS_PERGUNTA } from "./pedidoConferido";
 import { hojeLocal } from "./tempo";
 import type { Envio } from "./NotasAEnviar";
 
@@ -301,6 +302,40 @@ describe("Envio da nota no kit", () => {
     await act(async () => servidor.posts[0].recusar(new ApiErro(0, "Sem conexão com o servidor.")));
     expect(caixa(/CND Federal/).checked).toBe(false);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // a segunda caixa, que ja' aparecia marcada, voltava sozinha, sem ninguem dizer que nao foi salva
+  it("a escolha que gravou sem resposta com outra esperando: a que esperava vai em seguida", async () => {
+    const servidor = escolhaNoServidor(["1:federal"]);
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+    fireEvent.click(caixa(/CND Federal/));
+    fireEvent.click(caixa(/CND Estadual/));
+    servidor.escolha = [];
+    await act(async () => servidor.posts[0].recusar(new ApiErro(0, "Sem conexão com o servidor.")));
+    expect(servidor.posts.map(p => p.certidoes)).toEqual([[], ["1:estadual"]]);
+    expect(caixa(/CND Estadual/).checked).toBe(true);
+    await act(async () => servidor.posts[1].aceitar());
+    expect([caixa(/CND Federal/).checked, caixa(/CND Estadual/).checked]).toEqual([false, true]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a escolha sem resposta que tinha gravado: com o servidor de volta, as caixas mostram o que ele tem", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+      const servidor = escolhaNoServidor(["1:federal"]);
+      montar({ envios: [PRONTO] });
+      fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+      fireEvent.click(caixa(/CND Estadual/));
+      servidor.leitura = Promise.reject(QUEDA);
+      await act(async () => servidor.posts[0].recusar(QUEDA));
+      expect(caixa(/CND Estadual/).checked).toBe(false);
+      Object.assign(servidor, { leitura: null, escolha: ["1:estadual", "1:federal"] });
+      await act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+      expect(caixa(/CND Estadual/).checked).toBe(true);
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it("a escolha sem resposta, com o servidor ainda fora: diz que não deu para confirmar, e não que não salvou", async () => {
@@ -612,12 +647,33 @@ describe("Envio da nota no kit", () => {
       } finally { vi.useRealTimers(); }
     });
 
-    it("não saiu, ou não se sabe: a janela manda conferir os Enviados, e a página lê tudo de novo", async () => {
-      const { aoMudar, enviar } = await enviarSemResposta(PARADO);
-      await enviar();
-      expect((await within(confirmacao()).findByRole("alert")).textContent).toBe(motivoDoEnvio(QUEDA));
-      await waitFor(() => expect(aoMudar.mock.calls).toEqual([[]]));      // nada e' dado como enviado aqui
-      expect(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-busy")).toBeNull();
+    it("o servidor diz que o e-mail não saiu: a janela diz isso, sem mandar olhar o Outlook", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { aoMudar, enviar } = await enviarSemResposta(PARADO);
+        await enviar();
+        expect(within(confirmacao()).getByRole("button", { name: "Enviando…" })).toBeTruthy();       // o pedido pode ainda estar chegando
+        await act(() => vi.advanceTimersByTimeAsync(3000));
+        expect(within(confirmacao()).getByRole("alert").textContent).toMatch(/o e-mail não saiu\. Tente novamente/);
+        expect(aoMudar).not.toHaveBeenCalled();
+        expect(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-busy")).toBeNull();
+      } finally { vi.useRealTimers(); }
+    });
+
+    it("o servidor só volta depois que a janela desistiu de esperar: ela ainda descobre que saiu", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { aoMudar, enviar, servidor } = await enviarSemResposta(SAIU);
+        servidor.fora = true;
+        await enviar();
+        await act(() => vi.advanceTimersByTimeAsync(8000));
+        expect(within(confirmacao()).getByRole("alert").textContent).toBe(motivoDoEnvio(QUEDA));
+        servidor.fora = false;
+        await act(() => vi.advanceTimersByTimeAsync(2000));
+        expect(aoMudar.mock.calls).toEqual([[expect.objectContaining({ titulo: "Nota enviada ao órgão." })]]);
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(enviados()).toHaveLength(1);
+      } finally { vi.useRealTimers(); }
     });
 
     it("nem o andamento responde: um aviso só, na janela, sem outra falha atrás dela", async () => {
@@ -666,13 +722,14 @@ describe("Envio da nota no kit", () => {
     const { rerender } = render(passo(0));
     const remover = await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" });
     await act(async () => { fireEvent.click(remover); });
-    expect(screen.getAllByRole("alert").map(x => x.textContent)).toEqual(["Sem conexão com o servidor."]);
+    const NAO_SABE = "Não foi possível confirmar se o anexo foi removido. Sem conexão com o servidor.";
+    expect(screen.getAllByRole("alert").map(x => x.textContent)).toEqual([NAO_SABE]);
     expect(recarregarEnvios).not.toHaveBeenCalled();     // com o servidor fora, a lista traria a segunda falha
     fora = false; ocupado = true;
     await act(async () => rerender(passo(1)));
     ocupado = false;
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" })); });
-    expect(screen.getAllByRole("alert").map(x => x.textContent)).toEqual(["Sem conexão com o servidor."]);
+    expect(screen.getAllByRole("alert").map(x => x.textContent)).toEqual([NAO_SABE]);
   });
 
   it("o que falta mudou no servidor: a lista nova toma o lugar e nada é dado como enviado", async () => {
@@ -845,18 +902,86 @@ describe("Envio da nota no kit", () => {
     expect(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })).toBeTruthy();
   });
 
-  it("a resposta que se perdeu ao remover: a tela lê o envio de novo e mostra o que o servidor tem", async () => {
-    let dentro = true;
-    responder(null, caminho => {
-      if (caminho === "/api/notas/envio/7") return COM_DOCUMENTO(dentro);
-      if (!caminho.endsWith("/remover")) return undefined;
-      dentro = false;
-      return new ApiErro(0, "Sem conexão com o servidor.");
+  // o servidor fazia, a resposta se perdia, e a tela dizia "Sem conexão com o servidor." com o e-mail de antes
+  describe("a resposta que se perde numa ação do e-mail", () => {
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+    const LINK = { id: 4, nome: "Fotos", url: "https://exemplo.sharepoint.com/f" };
+    const MTPAR = { ...PRONTO, familia: "mtpar", orgao: "MT-PAR" };
+    const daCarta = (situacao_protocolo: string, carta: Record<string, unknown> = {}) =>
+      det({ pendencias: [], envio: MTPAR, situacao_protocolo, carta: { oficio: "CT/362/EX/2026", paginas: [], data: situacao_protocolo === "rascunho" ? null : hojeLocal(), ...carta } });
+    const lista = (medicao_ids: number[]) => ({ "/api/notas/a-enviar": { envios: [{ ...ENVIO, medicao_ids, protocolo_id: 9 }] }, "/api/protocolos/9": { numero_oficio: "CT-362-EX-2026" } });
+    const pdf = new File(["%PDF"], "arquivo.pdf", { type: "application/pdf" }), sha256 = "315d429b7714cedb6ad04ac31240145257692630457f3c88253c5beceac76027";
+    const escolher = async (rotulo: string | RegExp) => { fireEvent.change(await screen.findByLabelText(rotulo), { target: { files: [pdf] } }); };
+    const clicar = async (nome: string) => { fireEvent.click(await screen.findByRole("button", { name: nome })); };
+
+    type Caso = { rota: string; props?: Props; clicar: () => Promise<void>; antes: object; depois: object; rotas?: Record<string, unknown>; motivo: RegExp; feito?: string };
+    const CASOS: [string, Caso][] = [
+      ["Remover o documento", { rota: "/api/protocolos/7/pecas/3/remover", clicar: () => clicar("Remover fotos.pdf do e-mail"), antes: COM_DOCUMENTO(true), depois: COM_DOCUMENTO(false),
+        motivo: /se o anexo foi removido/, feito: "Anexo removido." }],
+      ["Remover o link", { rota: "/api/protocolos/7/links/4/remover", clicar: () => clicar("Remover Fotos do e-mail"), antes: det({ previa: { ...det().previa, links: [LINK] } }), depois: det(),
+        motivo: /se o anexo foi removido/, feito: "Link removido." }],
+      ["Montar a carta", { rota: "/api/protocolos/7/montar", props: { envios: [MTPAR] }, clicar: () => clicar("Montar a carta"), antes: daCarta("rascunho"), depois: daCarta("montado"),
+        motivo: /se a carta foi montada/, feito: "Carta montada." }],
+      ["Tentar novamente a conferência", { rota: "/api/protocolos/7/conferir", props: { envios: [MTPAR] }, clicar: () => clicar("Tentar novamente a conferência da carta assinada"),
+        antes: daCarta("assinado", { conferencia: { situacao: "nao_terminou", motivo: "O servidor reiniciou" } }), depois: daCarta("assinado", { conferencia: { situacao: "terminou", ok: true, avisos: [] } }),
+        motivo: /se a conferência da carta recomeçou/ }],
+      ["Juntar a outra nota", { rota: "/api/notas/envio/iniciar", props: { outras: [OUTRA] }, clicar: () => clicar("Juntar 11ª medição neste e-mail"), antes: det(), depois: det(), rotas: lista([12, 10]),
+        motivo: /se a nota entrou no e-mail/, feito: "Nota juntada ao e-mail." }],
+      ["Montar o e-mail com o nº do ofício", { rota: "/api/notas/envio/iniciar", props: { envios: [{ ...MTPAR, protocolo_id: null }] }, antes: det(), depois: det(), rotas: lista([10]),
+        clicar: async () => { fireEvent.change(await screen.findByRole("textbox", { name: /Nº do ofício/ }), { target: { value: "362" } }); fireEvent.click(screen.getByRole("button", { name: "Montar o e-mail" })); },
+        motivo: /se o e-mail foi montado/ }],
+      ["Anexar a carta assinada", { rota: "/api/protocolos/7/assinado", props: { envios: [MTPAR] }, clicar: async () => { await screen.findByText("Baixar para assinar"); fireEvent.drop(document.querySelector(".k-soltar")!, { dataTransfer: { files: [pdf] } }); },
+        antes: daCarta("montado"), depois: daCarta("assinado"), rotas: { "/api/protocolos/7": { assinado_sha256: sha256 } }, motivo: /Confira se ele entrou/, feito: "Carta assinada anexada." }],
+      ["Anexar a regularidade", { rota: "/api/documentos/regularidades", clicar: () => escolher(/^Anexar Regularidade/), antes: det(), depois: det(),
+        rotas: { "/api/documentos": { empresas: [{ ...EMPRESA, regularidade: { situacao: "ok", regularidade: { sha256 } } }] } }, motivo: /Confira se ele entrou/, feito: "Regularidade anexada." }],
+      ["Anexar o documento", { rota: "/api/protocolos/7/pecas", clicar: async () => { fireEvent.click(await screen.findByText("Anexar documento ou link do OneDrive")); fireEvent.change(document.querySelector('.medicao-recolhe input[type="file"]')!, { target: { files: [pdf] } }); },
+        antes: det({ extras: [{ id: 3, nome: "arquivo.pdf", tamanho: 4 }] }), depois: det({ extras: [{ id: 3, nome: "arquivo.pdf", tamanho: 4 }, { id: 8, nome: "arquivo.pdf", tamanho: 4 }] }),
+        motivo: /Confira se ele entrou/, feito: "Documento anexado." }],
+    ];
+
+    it.each(CASOS)("%s: sem servidor, a tela diz que não sabe; com ele de volta, termina como sempre, sem fazer de novo", async (_nome, { rota, props, clicar: agir, antes, depois, rotas = {}, motivo, feito }) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const servidor = { fora: false, gravou: false, pedidos: 0 };
+        const gravar = () => { servidor.pedidos += 1; servidor.gravou = servidor.fora = true; return QUEDA; };
+        responder(null, (caminho, opts) => {
+          if (servidor.fora) return QUEDA;
+          if (caminho === rota && opts?.method === "POST") return gravar();
+          if (caminho === "/api/notas/envio/7") return servidor.gravou ? depois : antes;
+          return servidor.gravou ? rotas[caminho] : undefined;
+        });
+        apiForm.mockImplementation(async (_rota: string, _fd: FormData, aoProgresso: (p: object) => void) => { aoProgresso({ enviados: 4, total: 4 }); throw gravar(); });
+        const { recarregarEnvios } = montar(props);
+        await agir();
+        const alerta = () => screen.queryAllByRole("alert").filter(x => motivo.test(x.textContent!));
+        await waitFor(() => expect(alerta()).toHaveLength(1));
+        await act(async () => { await vi.advanceTimersByTimeAsync(2 * MS_PERGUNTA); });
+        expect(alerta()).toHaveLength(1);
+        servidor.fora = false;
+        recarregarEnvios.mockClear();
+        await act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+        await waitFor(() => expect(alerta()).toEqual([]));       // a conta do sha256 nao e' do relogio de mentira
+        if (feito) expect(screen.getByText(feito)).toBeTruthy(); else if (rota.endsWith("/iniciar")) expect(recarregarEnvios).toHaveBeenCalledTimes(1);
+        expect(servidor.pedidos).toBe(1);
+      } finally { vi.useRealTimers(); }
     });
-    montar({ envios: [PRONTO] });
-    fireEvent.click(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" }));
-    await waitFor(() => expect(screen.queryByText("fotos.pdf")).toBeNull());
-    expect(screen.getByRole("alert").textContent).toBe("Sem conexão com o servidor.");
+
+    it("a FRC, que o servidor reconhece: perguntar por ela é mandá-la de novo", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const comFrc: Envio = { ...ENVIO, itens: [...ENVIO.itens, { chave: "frc:10", rotulo: "FRC assinada", estado: "falta", acao: "anexar_frc", medicao_id: 10 }] };
+        let fora = true;
+        responder(det({ envio: comFrc }));
+        apiForm.mockImplementation(async (_rota: string, _fd: FormData, aoProgresso: (p: object) => void) => { aoProgresso({ enviados: 4, total: 4 }); if (fora) throw QUEDA; return { repetido: true }; });
+        montar({ envios: [comFrc] });
+        await escolher("Anexar FRC assinada");
+        await screen.findByText(/Confira se ele entrou/);
+        fora = false;
+        await act(async () => { await vi.advanceTimersByTimeAsync(MS_PERGUNTA); });
+        expect(screen.getByText("FRC assinada anexada.")).toBeTruthy();
+        expect(screen.queryByText(/Confira se ele entrou/)).toBeNull();
+      } finally { vi.useRealTimers(); }
+    });
   });
 
   // o que se clicou segue no servidor para quem sai do passo (e a janela do envio diz que se pode sair): o que nao deu certo
@@ -892,8 +1017,8 @@ describe("Envio da nota no kit", () => {
     });
     // o servidor pode ter feito: "não foi possível" mandaria fazer de novo
     it.each([
-      ["/certidoes", "Confira as certidões do envio", () => desmarcar()],
-      ["/remover", "Confira os anexos do e-mail", async () => { fireEvent.click(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })); }],
+      ["/certidoes", "Confira se as certidões foram salvas", () => desmarcar()],
+      ["/remover", "Confira se o anexo foi removido", async () => { fireEvent.click(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })); }],
     ])("a resposta de %s que se perdeu: pede para conferir", async (fim, titulo, clicar) => {
       const texto = await sairERecusar(fim, clicar, QUEDA);
       expect(texto).toContain(titulo);
@@ -910,9 +1035,19 @@ describe("Envio da nota no kit", () => {
       expect(texto).toContain("Obra Própria, 12ª medição. O Outlook não respondeu.");
     });
     it("a nota que pode ter saído", async () => {
-      const texto = await sairERecusar("/enviar", enviar, QUEDA);
-      expect(texto).toContain("Envio da nota não confirmado");
-      expect(texto).toContain(`Obra Própria, 12ª medição. ${motivoDoEnvio(QUEDA)}`);
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        let caiu = false, cair: () => void = () => {};
+        responder(det({ pendencias: [] }), c => (caiu ? QUEDA : c.endsWith("/enviar") ? new Promise((_, r) => { cair = () => { caiu = true; r(QUEDA); }; }) : undefined));
+        const { rerender } = montar({ envios: [PRONTO] });
+        await enviar();
+        rerender(<p>Outra página</p>);
+        await act(async () => cair());
+        await act(() => vi.advanceTimersByTimeAsync(6000));
+        const texto = screen.getByRole("alert").textContent;
+        expect(texto).toContain("Envio da nota não confirmado");
+        expect(texto).toContain(`Obra Própria, 12ª medição. ${motivoDoEnvio(QUEDA)}`);
+      } finally { vi.useRealTimers(); }
     });
   });
 
@@ -1121,10 +1256,10 @@ describe("Envio da nota no kit", () => {
       fireEvent.change(screen.getByLabelText("Link do OneDrive"), { target: { value: FOTOS.url } });
       const adicionar = () => fireEvent.click(screen.getByRole("button", { name: "Adicionar link" }));
       adicionar();
-      if (voltaDepois) { await screen.findByText("Sem conexão com o servidor."); foraDoAr = false; adicionar(); }
+      if (voltaDepois) { await screen.findByText("Não foi possível confirmar se o link entrou no e-mail. Sem conexão com o servidor."); foraDoAr = false; adicionar(); }
       expect(await screen.findByText("Link adicionado.")).toBeTruthy();
       expect(api.mock.calls.filter(c => c[0] === "/api/protocolos/7/links")).toHaveLength(1);
-      expect(screen.queryByText("Sem conexão com o servidor.")).toBeNull();
+      expect(screen.queryByText(/Sem conexão com o servidor\./)).toBeNull();
       cleanup(); api.mockClear();
     }
   });
@@ -1735,10 +1870,8 @@ describe("Envio da nota no kit", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  // o segundo clique caia no X do anexo que subiu para o lugar do removido
-  it("logo depois de remover um anexo, o X do seguinte ainda não age", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
+  // o segundo clique caia no X do anexo que subiu para o lugar do removido; por meio segundo, nenhum clique valia
+  it("depois de remover um anexo, o X do seguinte vale na hora, menos para o que sobrou de um clique duplo", async () => {
       const nomes = new Map([[3, "fotos.pdf"], [4, "ART.pdf"]]);
       responder(null, caminho => {
         if (caminho === "/api/notas/envio/7") {
@@ -1754,12 +1887,10 @@ describe("Envio da nota no kit", () => {
       const primeiro = await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" });
       await act(async () => { fireEvent.click(primeiro); });
       const seguinte = screen.getByRole("button", { name: "Remover ART.pdf do e-mail" });
-      fireEvent.click(seguinte);
+      await act(async () => { fireEvent.click(seguinte, { detail: 2 }); });
       expect(removidos()).toEqual(["/api/protocolos/7/pecas/3/remover"]);
-      await act(() => vi.advanceTimersByTimeAsync(600));
-      await act(async () => { fireEvent.click(seguinte); });
+      await act(async () => { fireEvent.click(seguinte, { detail: 1 }); });
       expect(removidos()).toEqual(["/api/protocolos/7/pecas/3/remover", "/api/protocolos/7/pecas/4/remover"]);
-    } finally { vi.useRealTimers(); }
   });
 
   it("enquanto outra ação muda o e-mail, Enviar a nota fica parado e diz por quê, sem girar", async () => {

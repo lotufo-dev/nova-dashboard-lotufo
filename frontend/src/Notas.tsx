@@ -133,10 +133,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   const [desfazer, setDesfazer] = useState<{ nota: NotaVinculada; motivo: string } | null>(null);
   const [tentouJanela, setTentouJanela] = useState(false);
   const geracao = useRef(0);
-  const naTela = useRef(false);
-  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
   const anexarLinha = useRef<HTMLInputElement>(null);
-  const mudou = useRef(false);                               // um PDF ja' entrou, ou pode ter entrado, e a pagina ainda nao sabe
   const rotuloBloco = rotulo ?? tituloMedicao(medicao);
 
   const carregar = async () => {
@@ -223,24 +220,17 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
       const fd = new FormData();
       fd.append("arquivo", arquivo);
       fd.append("tipo_doc", fatura ? "fatura" : "nfs");
-      const r = await envio.enviar<Anexado>(`/api/medicoes/${medicao.id}/notas`, fd);
-      mudou.current = true;
+      const r = await envio.enviar<Anexado>(`/api/medicoes/${medicao.id}/notas`, fd, undefined, { reenvia: x => ({ ...x, repetido: false }) });
       setLinhas(l => [...l, descrever(arquivo.name, r)]);
       if (!r.repetido && !r.leitura.ok && r.nota_id === null && !fatura && manual === null) {
         setTentouManual(false);
         setManual(m => m ?? { documento_id: r.documento_id, nome: arquivo.name, numero: "", emissao: "", valor: "" });
       }
     },
-    // a pagina so' sabe sem recusado nenhum a' espera na tela: ela pode ir ao proximo passo, e levaria a recusa embora
-    aoAcabar: async ({ conferir, restam }) => {
-      mudou.current ||= conferir;
-      if (!mudou.current) return;
-      try {
-        await carregar();
-        if (restam > 0 && naTela.current) return;
-        mudou.current = false;
-        aoMudar();
-      } catch (e) { setRecusa({ onde: "anexo", texto: mensagemDeErro(e) }); }
+    aoAcabar: async ({ entraram }) => {
+      if (entraram.length === 0) return;
+      await carregar().catch(e => setRecusa({ onde: "anexo", texto: mensagemDeErro(e) }));
+      aoMudar();
     },
   });
   const ocupado = fila.andando || acao !== null;

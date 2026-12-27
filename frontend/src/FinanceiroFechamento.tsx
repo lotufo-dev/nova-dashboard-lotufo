@@ -421,7 +421,7 @@ function TabelaMeses({ f, ano, meses, trava, mes, ir, aoFecharMes }: {
             }, 0);
           };
           return (
-            <tbody key={k} id={`fin-mes-${k}`} className="fin-mes-corpo">
+            <tbody key={k} id={`fin-mes-${k}`}>
               <tr className="k-tabela__linha">
                 <th scope="row" className="k-tabela__principal">
                   <span className="k-tabela__com-seta">

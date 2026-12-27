@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { api, ApiErro, semResposta } from "./api";
-import { AnexarNaHora, Baixar, FalhaAoBaixar, FichaDoEnvio, FilaDoEnvio, podeTerEntrado, useBaixar, useEnvioDeArquivo, useFilaDeEnvio,
+import { api, ApiErro, SEM_CONEXAO, semResposta } from "./api";
+import { AnexarNaHora, Baixar, FalhaAoBaixar, FichaDoEnvio, FilaDoEnvio, useBaixar, useEnvioDeArquivo, useFilaDeEnvio,
          useSemPiscar, type EnvioDeArquivo } from "./arquivosKit";
-import { PODE_SAIR, ProgressoEnvio, saiuDepoisDaQueda, useAndamento } from "./AndamentoEnvio";
+import { PODE_SAIR, ProgressoEnvio, situacaoDaNota, useAndamento } from "./AndamentoEnvio";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
 import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
-import { emailEnviado, envioNaoConfirmado, motivoDoEnvio } from "./emailAoOrgao";
+import { emailEnviado, emailSaiu, envioNaoConfirmado, mandarEmail, motivoDoEnvio } from "./emailAoOrgao";
 import { BotaoEmitir } from "./emitirCertidao";
 import { contagem, faltasDoEnvio, fichasDoEmail, gruposDeAnexos, naEscolhaDoEnvio, nomeDaNota, type AcaoAnexo, type AnexoPrevia,
          type CertidaoOferecida, type Extra, type FichaAnexo, type GrupoAnexos, type LinhaAnexo, type LinkPrevia,
@@ -14,7 +14,7 @@ import { brl } from "./formato";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
-import { prazoDoDesfazer, useAvisarQuemSaiu, useDesfazer, useMensagem, type AtoRecusado, type Mensagem as Flutuante } from "./mensagemFlutuante";
+import { desfazerAte, prazoDoDesfazer, useDesfazer, useMensagem, type AtoRecusado, type Mensagem as Flutuante } from "./mensagemFlutuante";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import type { EmpresaDoc } from "./matriz";
@@ -22,9 +22,9 @@ import type { Metade } from "./medicao";
 import { Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, MensagemCampo, Nota, Pares, Recusa, Rodape,
          Soltar, Tirar, type Par } from "./medicaoKit";
 import { useNaVista } from "./naVista";
-import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
+import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao, type ListaEnvios } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
-import { usePedidoConferido } from "./pedidoConferido";
+import { mesmoArquivo, mesmoOficio, usePedidoConferido, type Entrou, type FimDoPedido } from "./pedidoConferido";
 import RegistrarFora from "./RegistrarFora";
 import { fmtDataPura, hojeLocal } from "./tempo";
 
@@ -91,8 +91,8 @@ function assinaturaAnexos(anexos: { nome: string; tamanho: number }[]): string {
 const ESPERE_A_CARTA = "Espere a carta que está subindo.";
 /** O e-mail sendo atualizado por outra acao, para o `useSemPiscar`. */
 const ATUALIZANDO = {};
-/** Depois de um anexo sair, o X do seguinte sobe para o lugar dele: ate' passar isto, o clique e' o que sobrou do primeiro. */
-const MS_SEM_TIRAR = 500;
+
+const mesmasCertidoes = (a: string[] = [], b: string[]) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 
 /** O e-mail aberto no editor: `inicial` e' o texto do servidor com que ele se montou (a `vez`), e `texto` e `anexos` dizem se o que
  *  o servidor manda agora e' outro. */
@@ -107,16 +107,16 @@ function emailNaTela(det: Det, antes: EmailNaTela | null, mexido: boolean): Emai
   if (antes && (mexido ? antes.anexos === anexos : antes.texto === texto)) return antes.anexos === anexos ? antes : { ...antes, anexos };
   return { vez: (antes?.vez ?? 0) + 1, texto, anexos, inicial: { para, copia, cco: [], assunto, corpo } };
 }
-/** O que ler na mensagem quem ja' saiu do passo, por acao: a recusa e, na resposta que se perdeu, o que conferir. As outras ou nao
- *  foram um clique (a abertura do envio), ou sao de arquivo, e o `useEnvioDeArquivo` ja' avisa; o e-mail tem a frase dele. */
+/** A recusa de cada acao, e o que nao se sabe quando a resposta se perde. As outras ou nao foram um clique (a abertura do envio), ou
+ *  sao de arquivo, e o `useEnvioDeArquivo` ja' avisa; o e-mail tem a frase dele. */
 const ATOS: Record<string, AtoRecusado> = {
-  certidoes: { naoDeu: "As certidões não foram salvas", confira: "Confira as certidões do envio" },
-  remover: { naoDeu: "Não foi possível remover o anexo", confira: "Confira os anexos do e-mail" },
-  link: { naoDeu: "Não foi possível adicionar o link", confira: "Confira se o link entrou no e-mail" },
-  juntar: { naoDeu: "Não foi possível juntar a nota", confira: "Confira se a nota entrou no e-mail" },
-  oficio: { naoDeu: "Não foi possível montar o e-mail", confira: "Confira se o e-mail foi montado" },
-  montar: { naoDeu: "Não foi possível montar a carta", confira: "Confira se a carta foi montada" },
-  conferir: { naoDeu: "Não foi possível conferir a carta assinada", confira: "Confira a carta assinada" },
+  certidoes: { naoDeu: "As certidões não foram salvas", se: "se as certidões foram salvas" },
+  remover: { naoDeu: "Não foi possível remover o anexo", se: "se o anexo foi removido" },
+  link: { naoDeu: "Não foi possível adicionar o link", se: "se o link entrou no e-mail" },
+  juntar: { naoDeu: "Não foi possível juntar a nota", se: "se a nota entrou no e-mail" },
+  oficio: { naoDeu: "Não foi possível montar o e-mail", se: "se o e-mail foi montado" },
+  montar: { naoDeu: "Não foi possível montar a carta", se: "se a carta foi montada" },
+  conferir: { naoDeu: "Não foi possível conferir a carta assinada", se: "se a conferência da carta recomeçou" },
 };
 
 const JUSTIFICATIVA_CURTA = `Escreva a justificativa, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`;
@@ -409,7 +409,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // devolve o que leu, ou null na falha (a releitura da conferencia segue tentando). So' a leitura mais nova vale: a
   // atrasada nao desfaz o que a acao acabou de mudar
   const leitura = useRef(0);
-  // `calada`: depois da acao que ja' disse a queda, a falha da releitura nao abre um segundo aviso no alto do passo
+  // `calada`: depois do Desfazer que ja' disse a queda, a falha da releitura nao abre um segundo aviso no alto do passo
   const carregar = useCallback(async (calada = false): Promise<Det | null> => {
     const minha = ++leitura.current;
     if (pid === null) { setDet(null); return null; }
@@ -442,34 +442,34 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   }, [conferindo, det, releitura, carregar]);
 
   // o que se clicou segue no servidor para quem sai do passo: a recusa vai para a mensagem flutuante, com a obra e a medicao
-  const avisarQuemSaiu = useAvisarQuemSaiu();
   const conferir = usePedidoConferido();
   const onde = `${envio.obra}, ${envio.descricao}`;
   function recusar(de: string, x: unknown, frase = "") {
-    const ato = ATOS[de.split(":")[0]];
-    if (ato) avisarQuemSaiu(x, { ...ato, onde });
     setRecusa({ de, motivo: `${frase} ${mensagem(x)}`.trim() });
     setReserva(envioReservado(x) ? x.corpo : null);
   }
-  /** Depois da resposta que se perdeu, a tela mostra o que o servidor tem. So' se ele voltou: ainda fora, a recusa da acao ja' disse a
-   *  queda, e a leitura traria a segunda. */
-  const relerSeVoltou = (ler: () => unknown = () => recarregarEnvios().then(() => carregar())) =>
-    api(pid === null ? "/api/notas/a-enviar" : `/api/notas/envio/${pid}`).then(ler, () => {});
-  async function agir(acao: string, f: () => Promise<void>) {
+  /** O que toda acao diz da resposta que se perde: a quem ja' saiu e no lugar da recusa dela. */
+  const semSaber = (acao: string): Pick<FimDoPedido<unknown>, "ato" | "dizer" | "recado"> => ({ ato: acao,
+    dizer: motivo => setRecusa(r => (r?.de !== acao ? r : motivo ? { de: acao, motivo } : null)),
+    recado: () => ({ ...ATOS[acao.split(":")[0]], onde }) });
+  /** Para `entrou`: o envio que o servidor tem agora, se nele a acao ja' esta' feita. */
+  const seJa = (feito: (x: Det) => boolean): Entrou<Det> => () => api<Det>(`/api/notas/envio/${pid}`).then(x => (feito(x) ? x : null));
+  async function agir<T>(acao: string, pedir: () => Promise<T>, entrou: Entrou<T>, fim: Pick<FimDoPedido<T>, "leva" | "feito" | "formulario">) {
     setFazendo(acao); setRecusa(null); setReserva(null);
-    try { await f(); } catch (x) {
-      recusar(acao, x);
-      if (semResposta(x)) void relerSeVoltou();
-    } finally { setFazendo(null); }
+    try { await conferir(pedir, entrou, { ...fim, ...semSaber(acao) }); } catch (x) { recusar(acao, x); } finally { setFazendo(null); }
   }
   // so' le: a recusa de uma acao fica ate' ela ser repetida
   async function lerDeNovo() {
     setFazendo("ler");
     try { if (erroDaLista) await recarregarEnvios(); await carregar(); } finally { setFazendo(null); }
   }
+  async function abrirDeNovo() {
+    setFazendo("reabrir"); setRecusa(null);
+    try { await recarregarEnvios(); setTentativa(t => t + 1); } finally { setFazendo(null); }
+  }
   const depoisDeAnexar = async () => { await recarregarEnvios(); await carregar(); aoAnexarItem(); };
   const limparRecusa = () => { setRecusa(null); setReserva(null); };
-  const documentos = useDocumentos(pid, { aoComecar: limparRecusa, reler: carregar,
+  const documentos = useDocumentos(pid, { aoComecar: limparRecusa, reler: carregar, extras: det?.extras ?? [],
     // o servidor troca o envio ao juntar: o documento solto agora ficaria no de antes
     espera: fazendo?.startsWith("juntar") ? "Espere a outra nota entrar neste e-mail e solte de novo" : "",
     aoRecusar: x => { if (envioReservado(x)) recusar("documento", x); } });
@@ -533,24 +533,22 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
 
   async function enviarConfirmado() {
     if (pid === null || !confirmar) return;
-    const m = confirmar;
+    const m = confirmar, ler = () => situacaoDaNota(pid);
+    const leva = JSON.stringify({ para: m.para, copia: m.copia, cco: m.cco, assunto: m.assunto, corpo: m.corpo,
+      ...(exige ? { justificativa: justificativa.trim() } : {}),
+      confirmadas: pendencias.length > 0 ? pendencias : null, certidoes: det?.certidoes ?? null, anexos: anexosVistos });
     setFazendo("enviar"); setErroJanela(""); setRecusa(null); setReserva(null); setAviso("");
     try {
-      await api(`/api/notas/envio/${pid}/enviar`, { method: "POST", body: JSON.stringify({
-        para: m.para, copia: m.copia, cco: m.cco, assunto: m.assunto, corpo: m.corpo,
-        ...(exige ? { justificativa: justificativa.trim() } : {}),
-        confirmadas: pendencias.length > 0 ? pendencias : null, certidoes: det?.certidoes ?? null, anexos: anexosVistos }) });
-    } catch (x) {
       // a conexao que cai nao para o envio no servidor: quem diz se o e-mail saiu e' ele
-      if (!semResposta(x) || !await saiuDepoisDaQueda(pid)) { setFazendo(null); await naoSaiu(pid, x); return; }
-    }
-    setFazendo(null);
-    setConfirmar(null);
-    // #1006: o fim do envio e' um marco (o visto com o anel): o que saiu, para quem e quando
-    void aoMudar(emailEnviado("Nota enviada ao órgão.", m.para));
+      await conferir<object>(() => mandarEmail(() => api<object>(`/api/notas/envio/${pid}/enviar`, { method: "POST", body: leva }), ler), () => emailSaiu(ler), {
+        ...semSaber("enviar"), leva, recado: () => e => envioNaoConfirmado(e, "a nota", onde),
+        // #1006: o fim do envio e' um marco (o visto com o anel): o que saiu, para quem e quando
+        feito: () => { setFazendo(null); setConfirmar(null); void aoMudar(emailEnviado("Nota enviada ao órgão.", m.para)); },
+        dizer: motivo => { setErroJanela(j => j && motivo); semSaber("enviar").dizer?.(motivo); },
+      });
+    } catch (x) { setFazendo(null); await naoSaiu(x); }
   }
-  async function naoSaiu(protocolo: number, x: unknown) {
-    if (avisarQuemSaiu(x, e => envioNaoConfirmado(e, "a nota", onde))) return;
+  async function naoSaiu(x: unknown) {
     // o que falta mudou desde a leitura: a lista de agora toma o lugar e o envio espera o novo clique, com o texto
     // escrito e o e-mail como estao (a vencida da lista de agora, pela leitura de novo)
     if (x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "CONFIRMAR_PENDENCIAS") {
@@ -567,8 +565,6 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     }
     if (envioReservado(x)) { setConfirmar(null); recusar("enviar", x); return; }
     if (janelaAberta.current) setErroJanela(motivoDoEnvio(x)); else setRecusa({ de: "enviar", motivo: motivoDoEnvio(x) });
-    // a pagina le tudo de novo, para mostrar o que o servidor tem; ainda sem ele, fica como esta'
-    if (semResposta(x)) void api(`/api/notas/envio/${protocolo}`).then(() => aoMudar(), () => {});
   }
 
   // issue #956: a escolha das certidoes. A caixa muda no clique e a gravacao vai atras: uma de cada vez e sempre a escolha
@@ -585,21 +581,22 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     await mudar(async () => {
       let gravou = false;
       while (porGravar.current) {
-        const vez = porGravar.current;
+        const vez = porGravar.current, leva = JSON.stringify({ certidoes: vez });
+        let esperava: string[] | null = null;
         porGravar.current = null;
         try {
-          await api(`/api/notas/envio/${pid}/certidoes`, { method: "POST", body: JSON.stringify({ certidoes: vez }) });
+          await conferir<unknown>(() => api(`/api/notas/envio/${pid}/certidoes`, { method: "POST", body: leva })
+            .catch(x => { esperava = porGravar.current; porGravar.current = null; throw x; }),
+          seJa(x => mesmasCertidoes(x.certidoes, vez)), { ...semSaber("certidoes"), leva,
+            feito: () => (gravandoEscolha.current ? undefined : carregar()) });
           gravou = true;
+          porGravar.current ??= esperava;                      // a resposta se perdeu, mas esta valeu: a que esperava vai em seguida
           setDet(d => d && { ...d, certidoes: vez });          // a releitura pode falhar: a caixa ja' diz o que esta' salvo
         } catch (x) {
-          porGravar.current = null;
-          // sem a resposta, o servidor pode ter gravado: quem diz e' a releitura
-          anexosLidos.current = semResposta(x) ? null : anexosLidos.current;
-          const lido = semResposta(x) ? await carregar(true) : null;
-          if (lido && JSON.stringify(lido.certidoes) === JSON.stringify(vez)) continue;
           if (porGravar.current) continue;                     // outro clique no meio: a proxima gravacao leva as duas
           setEscolhaNaTela(null);
-          recusar("certidoes", x, semResposta(x) && !lido ? "Não foi possível confirmar se as certidões foram salvas." : "As certidões não foram salvas.");
+          if (!semResposta(x)) void carregar(true);            // a de antes, sem resposta, pode ter valido
+          recusar("certidoes", x, semResposta(x) && mensagem(x) !== SEM_CONEXAO ? "" : "As certidões não foram salvas.");
         }
         if (gravou && !porGravar.current) { gravou = false; anexosLidos.current = null; await carregar(); }
       }
@@ -613,55 +610,62 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     else void gravarEscolha(nova);
   }
 
-  const juntar = (o: Envio) => agir(`juntar:${o.chave}`, async () => {
-    await iniciarEnvio(envio.contrato_id, [...new Set([...envio.medicao_ids, ...o.medicao_ids])].sort((a, b) => a - b));
-    mostrar({ titulo: "Nota juntada ao e-mail.", texto: resumoDoEnvio(o) });
-    await recarregarEnvios();
-  });
+  /** Para `entrou`: o envio ja' comecado destas medicoes, com o oficio digitado. */
+  const comecou = (ids: number[], numero?: string): Entrou<number> => async () => {
+    const { envios } = await api<ListaEnvios>("/api/notas/a-enviar");
+    const id = envios.find(e => JSON.stringify([...e.medicao_ids].sort()) === JSON.stringify([...ids].sort()))?.protocolo_id;
+    if (!id || numero === undefined) return id;
+    return mesmoOficio(numero, (await api<{ numero_oficio: string | null }>(`/api/protocolos/${id}`)).numero_oficio) ? id : null;
+  };
+  function juntar(o: Envio) {
+    const ids = [...new Set([...envio.medicao_ids, ...o.medicao_ids])].sort((a, b) => a - b);
+    return agir(`juntar:${o.chave}`, () => iniciarEnvio(envio.contrato_id, ids), comecou(ids), {
+      feito: () => { mostrar({ titulo: "Nota juntada ao e-mail.", texto: resumoDoEnvio(o) }); return recarregarEnvios(); },
+    });
+  }
 
   function comecarComOficio() {
     setTentouOficio(true);
     if (!oficio.trim()) { document.getElementById(`${base}-oficio`)?.focus(); return; }
-    void agir("oficio", async () => { await iniciarEnvio(envio.contrato_id, envio.medicao_ids, oficio); await recarregarEnvios(); });
+    void agir("oficio", () => iniciarEnvio(envio.contrato_id, envio.medicao_ids, oficio), comecou(envio.medicao_ids, oficio),
+      { leva: oficio, formulario: true, feito: recarregarEnvios });
   }
 
-  // a FRC assinada e a regularidade do mes, anexadas na propria linha do que falta; devolve se entrou e o envio foi relido
+  // a FRC assinada e a regularidade do mes, anexadas na propria linha do que falta. `aoEntrar`: com o envio ja' lido de novo, ou
+  // nao, se a leitura falhou
   const envioLido = useRef(envio);
   useEffect(() => { envioLido.current = envio; }, [envio]);
-  async function anexarItem(acao: AcaoDeAnexar, subida: EnvioDeArquivo, f: File): Promise<boolean> {
-    const frc = acao.tipo === "frc", fd = new FormData();
+  async function anexarItem(acao: AcaoDeAnexar, subida: EnvioDeArquivo, f: File, aoEntrar: (relido: boolean) => void) {
+    const frc = acao.tipo === "frc", rota = frc ? `/api/medicoes/${acao.medicaoId}/notas` : "/api/documentos/regularidades";
+    const fd = new FormData(), antes = envio;
     fd.append("arquivo", f);
     if (frc) fd.append("tipo_doc", "fatura"); else fd.append("entidade_id", String(acao.entidadeId));
-    let entrou = false;
-    const antes = envio;
-    await mudar(async () => {
-      try {
-        await subida.enviar(frc ? `/api/medicoes/${acao.medicaoId}/notas` : "/api/documentos/regularidades", fd);
-        entrou = true;
-        mostrar({ titulo: frc ? "FRC assinada anexada." : "Regularidade anexada.", texto: f.name });
-      } catch (x) {
-        if (envioReservado(x)) recusar("falta", x);
-        if (podeTerEntrado(x)) await relerSeVoltou(depoisDeAnexar);
-        return;
-      }
+    const entrou = async () => {
+      const { empresas } = await api<{ empresas: ComRegularidade[] }>("/api/documentos");
+      const vigente = empresas.find(e => acao.tipo === "regularidade" && e.entidade_id === acao.entidadeId)?.regularidade?.regularidade;
+      return vigente && await mesmoArquivo(f, vigente) ? vigente : null;
+    };
+    await mudar(() => subida.enviar<unknown>(rota, fd, entrou, { ...(frc && { reenvia: r => r }), feito: async () => {
+      mostrar({ titulo: frc ? "FRC assinada anexada." : "Regularidade anexada.", texto: f.name });
       await depoisDeAnexar();
-    });
-    return entrou && envioLido.current !== antes;
+      aoEntrar(envioLido.current !== antes);
+    } }).catch(x => { if (envioReservado(x)) recusar("falta", x); }));
   }
 
   // #1046: remover age no primeiro clique. O documento tem o Desfazer de 15 s, que o servidor honra; a resposta dele vem no
   // mesmo canto da mensagem, tambem para quem ja' foi a outra pagina. Para o link do OneDrive o servidor ainda nao desfaz
-  const semTirarAte = useRef(0);
-  const tirar = (chave: string, nome: string, acao: Extract<AcaoAnexo, { id: number }>) => Date.now() < semTirarAte.current ? undefined : agir(`remover:${chave}`, async () => {
-    if (pid === null) return;
-    const documento = acao.tipo === "extra";
-    await api(`/api/protocolos/${pid}/${documento ? "pecas" : "links"}/${acao.id}/remover`, { method: "POST", body: "{}" });
-    setRemover(null);
-    mostrar(documento ? { titulo: "Anexo removido.", texto: nome, prazoAbsoluto: prazoDoDesfazer(), desfazer: () => void trazerDeVolta(acao.id, nome) }
-      : { titulo: "Link removido.", texto: nome });
-    await carregar();
-    semTirarAte.current = Date.now() + MS_SEM_TIRAR;
-  });
+  function tirar(chave: string, nome: string, acao: Extract<AcaoAnexo, { id: number }>) {
+    const documento = acao.tipo === "extra", prazo = prazoDoDesfazer();
+    return agir(`remover:${chave}`, () => api<unknown>(`/api/protocolos/${pid}/${documento ? "pecas" : "links"}/${acao.id}/remover`, { method: "POST", body: "{}" }),
+      seJa(x => !(documento ? x.extras : x.previa.links ?? []).some(y => y.id === acao.id)), {
+        feito: () => {
+          setRemover(null);
+          mostrar(documento ? { titulo: "Anexo removido.", texto: nome, ...desfazerAte(prazo, () => void trazerDeVolta(acao.id, nome)) }
+            : { titulo: "Link removido.", texto: nome });
+          return carregar();
+        },
+      });
+  }
   const desfazer = useDesfazer();
   const trazerDeVolta = (id: number, nome: string) => mudar(async () => {
     await desfazer({ chave: `anexo-${id}`, nome, feito: "Anexo de volta.",
@@ -683,35 +687,32 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     if (motivo) return;
     const fd = new FormData();
     fd.append("arquivo", f);
-    await mudar(async () => {
-      try {
-        await cartaAssinada.enviar(`/api/protocolos/${pid}/assinado`, fd);
-        mostrar({ titulo: "Carta assinada anexada.", texto: f.name });
-      } catch (x) {
-        if (envioReservado(x)) recusar("assinada", x);
-        if (podeTerEntrado(x)) await carregar(true);
-        return;
-      } finally { setRecusa(r => (r?.motivo === ESPERE_A_CARTA ? null : r)); }
-      await carregar();
-    });
+    const entrou: Entrou<unknown> = async () => {
+      const x = await api<{ assinado_sha256?: string | null }>(`/api/protocolos/${pid}`);
+      return await mesmoArquivo(f, { sha256: x.assinado_sha256 ?? null }) ? x : null;
+    };
+    await mudar(() => cartaAssinada.enviar(`/api/protocolos/${pid}/assinado`, fd, entrou, { feito: () => {
+      mostrar({ titulo: "Carta assinada anexada.", texto: f.name });
+      return carregar();
+    } }).catch(x => { if (envioReservado(x)) recusar("assinada", x); }).finally(() => setRecusa(r => (r?.motivo === ESPERE_A_CARTA ? null : r))));
   }
 
   // a conferencia que nao terminou (o servidor reiniciou, o PDF demorou): "Tentar novamente" roda outra
-  const conferirDeNovo = () => agir("conferir", async () => {
-    if (pid === null) return;
-    await api(`/api/protocolos/${pid}/conferir`, { method: "POST", body: "{}" });
-    await carregar();
-  });
+  const conferirDeNovo = () => agir("conferir", () => api<unknown>(`/api/protocolos/${pid}/conferir`, { method: "POST", body: "{}" }),
+    seJa(x => !!x.carta?.conferencia && x.carta.conferencia.situacao !== "nao_terminou"), { feito: () => carregar() });
 
-  const montar = () => agir("montar", async () => {
-    if (pid === null) return;
-    // esta tela nao mostra o texto da carta: o gravado sem o campo do termo da' lugar ao padrao
-    await api(`/api/protocolos/${pid}/montar`, { method: "POST",
-      body: JSON.stringify({ refazer_texto: true, ...(dataCarta && dataCarta !== hojeLocal() ? { data: dataCarta } : {}) }) });
-    setRecusa(null);                             // "Espere a carta nova" nao vale mais
-    mostrar({ titulo: "Carta montada." });
-    await carregar();
-  });
+  // esta tela nao mostra o texto da carta: o gravado sem o campo do termo da' lugar ao padrao
+  const montar = () => {
+    const leva = JSON.stringify({ refazer_texto: true, ...(dataCarta && dataCarta !== hojeLocal() ? { data: dataCarta } : {}) });
+    return agir("montar", () => api<unknown>(`/api/protocolos/${pid}/montar`, { method: "POST", body: leva }),
+      seJa(x => x.situacao_protocolo === "montado" && !x.remontar && (x.carta?.data ?? dataCarta) === dataCarta), {
+        leva, feito: () => {
+          setRecusa(null);                             // "Espere a carta nova" nao vale mais
+          mostrar({ titulo: "Carta montada." });
+          return carregar();
+        },
+      });
+  };
 
   // a certidao que falta ou venceu: a janela do anexo (com Corrigir), sem sair da medicao
   function abrirCertidao(entidadeId: number, chave: string | null) {
@@ -771,20 +772,20 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     const { acao } = l;
     const linha = { icone: ICONE_LINHA[l.estado], titulo: l.texto, apoio: apoioDaLinha(l), valor: l.valor != null ? brl(l.valor) : undefined };
     return podeEditar && (acao?.tipo === "regularidade" || acao?.tipo === "frc")
-      ? <LinhaDeAnexar key={l.chave} {...linha} rotulo={l.texto} aoAnexar={(subida, f) => anexarItem(acao, subida, f)}
+      ? <LinhaDeAnexar key={l.chave} {...linha} rotulo={l.texto} aoAnexar={(subida, f, aoEntrar) => anexarItem(acao, subida, f, aoEntrar)}
           seContinuaFaltando={acao.tipo === "regularidade" ? "O arquivo foi anexado, mas é de outro mês." : undefined} />
       : <LinhaLista key={l.chave} {...linha} acao={acaoDaLinha(l)} />;
   };
 
-  const adicionarLink = (nome: string, url: string) => agir("link", async () => {
-    // a resposta se perdeu: um link a mais, com este nome e este endereco, e' ele. O servidor aceita repetido, e ele iria duas vezes
-    const antes = (det?.previa.links ?? []).map(l => l.id);
-    await conferir<unknown>(() => api(`/api/protocolos/${pid}/links`, { method: "POST", body: JSON.stringify({ nome, url }) }),
-      async () => (await api<Det>(`/api/notas/envio/${pid}`)).previa.links?.find(l => l.nome === nome && l.url === url && !antes.includes(l.id)));
-    mostrar({ titulo: "Link adicionado.", texto: nome });
-    await carregar();
-    documentos.fechar();
-  });
+  // um link a mais, com este nome e este endereco, e' o que se mandou: o servidor aceita repetido, e ele iria duas vezes
+  const adicionarLink = (nome: string, url: string) => {
+    const antes = (det?.previa.links ?? []).map(l => l.id), leva = JSON.stringify({ nome, url });
+    return agir("link", () => api<unknown>(`/api/protocolos/${pid}/links`, { method: "POST", body: leva }),
+      seJa(x => !!x.previa.links?.some(l => l.nome === nome && l.url === url && !antes.includes(l.id))), {
+        leva, formulario: true,
+        feito: async (_r, aberto) => { mostrar({ titulo: "Link adicionado.", texto: nome }); await carregar(); documentos.linkEntrou(nome, url, aberto); },
+      });
+  };
   const anexarDocumento = podeEditar && pid !== null && (
     <AnexarDocumento documentos={documentos} botaoDoLink={botaoDe("link")} aoAdicionarLink={adicionarLink} recusa={recusaDe("documento", "link")} />
   );
@@ -1155,7 +1156,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         {cab}{topo}
         {/* o estado pode ter mudado (a outra metade, o registro externo): le' os envios de novo antes de tentar */}
         <div><Botao pequeno ocupado={fazendo === "reabrir" || fazendo === "abrir"}
-          onClick={() => void agir("reabrir", async () => { await recarregarEnvios(); setTentativa(t => t + 1); })}>Tentar novamente</Botao></div>
+          onClick={() => void abrirDeNovo()}>Tentar novamente</Botao></div>
       </>
     );
   } else if ((pid === null && abre) || (pid !== null && !det && !erroDet)) {
@@ -1212,32 +1213,33 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
 }
 
 type AcaoDeAnexar = Extract<AcaoAnexo, { tipo: "regularidade" | "frc" }>;
+/** Do painel de Documentos: o PDF da regularidade que vale em cada empresa. */
+type ComRegularidade = { entidade_id: number; regularidade: { regularidade?: { sha256: string } | null } | null };
 const ehPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
 
 /** O que falta e se anexa aqui mesmo (a FRC assinada, a regularidade do mes). O "Anexar" diz o andamento, e embaixo fica a
  *  ficha do arquivo, com o motivo da recusa e "Tentar novamente": uma por linha, sem travar as outras. */
 function LinhaDeAnexar({ rotulo, aoAnexar, seContinuaFaltando, ...linha }: {
-  rotulo: string; aoAnexar: (subida: EnvioDeArquivo, arquivo: File) => Promise<boolean>;
+  rotulo: string; aoAnexar: (subida: EnvioDeArquivo, arquivo: File, aoEntrar: (relido: boolean) => void) => Promise<void>;
   /** o que dizer quando o arquivo entrou e a linha continua aqui */
   seContinuaFaltando?: string;
 } & Omit<ComponentProps<typeof LinhaLista>, "acao">) {
   const subida = useEnvioDeArquivo();
   const [aviso, setAviso] = useState("");
-  async function anexar(f: File) {
+  function anexar(f: File) {
     subida.esquecer();
-    if (!ehPdf(f)) { setAviso(`Somente PDF: ${f.name}`); return; }
-    setAviso("");
-    // o envio ja' foi lido de novo: a linha resolvida saiu da tela
-    if (await aoAnexar(subida, f) && seContinuaFaltando) setAviso(seContinuaFaltando);
+    setAviso(ehPdf(f) ? "" : `Somente PDF: ${f.name}`);
+    // com o envio lido de novo, a linha resolvida ja' saiu da tela
+    if (ehPdf(f)) void aoAnexar(subida, f, relido => { if (relido && seContinuaFaltando) setAviso(seContinuaFaltando); });
   }
   return (
     <>
-      <LinhaLista {...linha} acao={<AnexarNaHora envio={subida} rotulo={`Anexar ${rotulo}`} aoEscolher={f => void anexar(f)}>Anexar</AnexarNaHora>} />
+      <LinhaLista {...linha} acao={<AnexarNaHora envio={subida} rotulo={`Anexar ${rotulo}`} aoEscolher={anexar}>Anexar</AnexarNaHora>} />
       {(subida.aVista || subida.erro || aviso) && (
         <li className="k-lista__item">
           <div className="k-lista__textos">
             {aviso && <div className="k-campo" data-estado="erro" role="alert"><MensagemCampo>{aviso}</MensagemCampo></div>}
-            <FichaDoEnvio calada envio={subida} aoTentar={f => void anexar(f)} />
+            <FichaDoEnvio calada envio={subida} aoTentar={anexar} />
           </div>
         </li>
       )}
@@ -1318,8 +1320,8 @@ function AvisoLista({ tom, titulo, itens }: { tom: "alerta" | "ruim"; titulo: st
 /** Os documentos a mais do e-mail, que sobem um atras do outro, e o formulario do link. Mora aqui, e nao no bloco que se ve,
  *  porque o e-mail se monta de novo a cada anexo e levaria junto o motivo da recusa e o que se escreveu. `espera`: por que nao da'
  *  para mandar agora. */
-function useDocumentos(pid: number | null, { espera, aoComecar, reler, aoRecusar }: {
-  espera: string; aoComecar: () => void; reler: (calada: boolean) => Promise<unknown>; aoRecusar: (x: unknown) => void;
+function useDocumentos(pid: number | null, { espera, extras, aoComecar, reler, aoRecusar }: {
+  espera: string; extras: Extra[]; aoComecar: () => void; reler: () => Promise<unknown>; aoRecusar: (x: unknown) => void;
 }) {
   const mostrar = useMensagem();
   const [aberto, setAberto] = useState(false);
@@ -1330,15 +1332,18 @@ function useDocumentos(pid: number | null, { espera, aoComecar, reler, aoRecusar
       const fd = new FormData();
       fd.append("tipo", "anexo");
       fd.append("arquivo", arquivo);
-      return envio.enviar(`/api/protocolos/${pid}/pecas`, fd);
+      return envio.enviar(`/api/protocolos/${pid}/pecas`, fd, async () => {
+        for (const x of (await api<Det>(`/api/notas/envio/${pid}`)).extras) if (!extras.some(y => y.id === x.id) && await mesmoArquivo(arquivo, x)) return x;
+        return null;
+      });
     },
     // o motivo do recusado so' existe no painel: ele se abre para a recusa, e so' se fecha sozinho sem nenhuma
     aoRecusar: x => { setAberto(true); aoRecusar(x); },
-    aoAcabar: async ({ entraram, conferir, restam }) => {
-      if (entraram.length > 0) mostrar(entraram.length === 1 ? { titulo: "Documento anexado.", texto: entraram[0].name } : { titulo: `${entraram.length} documentos anexados.` });
-      // sem a resposta, quem diz se entrou e' a lista de anexos; a ficha dele ja' diz a queda
-      if (entraram.length > 0 || conferir) await reler(entraram.length === 0);
-      if (entraram.length > 0 && restam === 0 && !naoFoi) setAberto(false);
+    aoAcabar: async ({ entraram, restam }) => {
+      if (entraram.length === 0) return;
+      mostrar(entraram.length === 1 ? { titulo: "Documento anexado.", texto: entraram[0].name } : { titulo: `${entraram.length} documentos anexados.` });
+      await reler();
+      if (restam === 0 && !naoFoi && !link.nome && !link.url) setAberto(false);
     },
   });
   return {
@@ -1352,7 +1357,11 @@ function useDocumentos(pid: number | null, { espera, aoComecar, reler, aoRecusar
       aoComecar();
       fila.juntar(vao, undefined);
     },
-    fechar() { setLink({ nome: "", url: "" }); setAberto(false); },
+    /** Os campos deste link se limpam, e nao os de outro que ja' se escreve. */
+    linkEntrou(nome: string, url: string, fechar: boolean) {
+      setLink(l => (l.nome.trim() === nome && l.url.trim() === url ? { nome: "", url: "" } : l));
+      if (fechar) setAberto(false);
+    },
   };
 }
 

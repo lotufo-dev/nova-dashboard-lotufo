@@ -211,7 +211,7 @@ function Classificar({ r, medicaoId, aoMudar, aoOutros }: {
       async () => (await api<RespostaOrgao[]>(lista)).find(x => x.id === r.id && x.classificacao === c)),
     `Resposta classificada: ${ROTULO_CLASSIFICACAO[c]}.`, {
       depois: async () => { await aoMudar?.(); setTrocando(false); },
-      recado: { naoDeu: "Não foi possível classificar a resposta do órgão", confira: "Confira a classificação da resposta do órgão", onde: r.assunto || r.remetente },
+      recado: { naoDeu: "Não foi possível classificar a resposta do órgão", se: "se a classificação da resposta do órgão foi salva", onde: r.assunto || r.remetente },
     });
   }
   if (escolhida && !trocando) {

@@ -18,6 +18,7 @@ export class ApiErro extends Error {
   }
 }
 
+export const SEM_CONEXAO = "Sem conexão com o servidor.";
 /** O pedido saiu e a resposta nao chegou (a rede caiu, o servidor reiniciou): nao se sabe se o servidor fez, e a tela nao diz
  *  que ele nao fez. */
 export const semResposta = (e: unknown): boolean => e instanceof ApiErro && e.status === 0;
@@ -147,7 +148,7 @@ async function pedir(caminho: string, init: RequestInit, limite?: LimiteDoPedido
     return { r: await contarPedido(fetch(caminho, corte ? { ...init, signal: corte.signal } : init)), geracao: minha };
   } catch {
     if (esgotou && limite) throw new ApiErro(0, limite.mensagem, { codigo: TEMPO_ESGOTADO });
-    throw new ApiErro(0, "Sem conexão com o servidor.");
+    throw new ApiErro(0, SEM_CONEXAO);
   } finally {
     clearTimeout(relogio);
   }
@@ -255,8 +256,8 @@ function pedirComProgresso(caminho: string, dados: FormData, headers: Record<str
       const corpo = x.status === 204 || x.status === 304 ? null : x.responseText;
       resolver({ r: new Response(corpo, { status: x.status, headers: h }), geracao: minha });
     };
-    x.onerror = () => rejeitar(new ApiErro(0, "Sem conexão com o servidor."));
-    x.onabort = () => rejeitar(new ApiErro(0, "Sem conexão com o servidor."));
+    x.onerror = () => rejeitar(new ApiErro(0, SEM_CONEXAO));
+    x.onabort = () => rejeitar(new ApiErro(0, SEM_CONEXAO));
     x.send(dados);
   }));
 }

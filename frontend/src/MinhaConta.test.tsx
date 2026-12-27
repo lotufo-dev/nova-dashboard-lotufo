@@ -369,7 +369,23 @@ describe("Minha conta: remover a assinatura com Desfazer", () => {
 
     it("nem a conta se lê: a página não diz que a imagem ficou", async () => {
       await removerSemResposta({ saiu: true, fora: true });
-      expect(texto(await screen.findByRole("alert"))).toBe("Sem conexão com o servidor. Não foi possível confirmar se a assinatura saiu.");
+      expect(texto(await screen.findByRole("alert"))).toBe("Não foi possível confirmar se a assinatura saiu. Sem conexão com o servidor.");
+    });
+
+    it("com o servidor de volta, a página diz que ela saiu, com o Desfazer", async () => {
+      const s = servidor();
+      let fora = false;
+      responder({ "/api/correio/conferir": () => conferida("ok", "maria@exemplo.com.br"),
+        "/api/correio/status": () => { if (fora) throw QUEDA; return conectada({ assinatura: s.existe }); },
+        [DESFEITA]: () => { fora = true; s.existe = false; throw QUEDA; } });
+      await abrir();
+      remover();
+      await screen.findByRole("alert");
+      fora = false;
+      expect(await screen.findByText("Assinatura removida.", undefined, { timeout: 3000 })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Desfazer" })).toBeTruthy();
+      expect(within(linha("Assinatura")).getByText("Sem assinatura")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
     });
 
     it.each([["recusou", new ApiErro(503, "Não foi possível tirar a assinatura agora"), "Não foi possível remover a assinatura", "Não foi possível tirar a assinatura agora."],

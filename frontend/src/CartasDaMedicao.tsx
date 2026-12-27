@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { api, ApiErro, baixarArquivoJson, mensagemDeErro } from "./api";
-import { Baixar, FalhaAoBaixar, FichaDoEnvio, podeTerEntrado, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
+import { api, ApiErro, baixarArquivoJson, mensagemDeErro, semResposta } from "./api";
+import { Baixar, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
 import { fmtTamanho } from "./formato";
 import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
@@ -142,7 +142,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
     setRecusa("");
     let r: unknown;
     try { r = await envio.enviar(a.url, fd); } catch (x) {       // o motivo esta' na ficha
-      if (podeTerEntrado(x)) aoMudar();       // as cartas relidas dizem se ele entrou
+      if (semResposta(x)) aoMudar();       // as cartas relidas dizem se ele entrou
       return;
     }
     mostrar({ titulo: a.feito });

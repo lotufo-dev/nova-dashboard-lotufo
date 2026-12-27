@@ -1,18 +1,19 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { comPontoFinal, mensagemDeErro, RecusaDaTela, semResposta } from "./api";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { EVENTO_JANELA } from "./pecasKit";
 
 // A mensagem flutuante do kit (.k-toast, C41): a confirmacao curta depois de um ato, no canto de baixo. Empilham, a mais
-// nova embaixo, ate' MAXIMO_NA_PILHA: a que passa do limite tira a mais antiga sem Desfazer (um Desfazer pendente nunca
-// some por causa de outra mensagem). Some sozinha em 6 s e para com o mouse ou o foco nela. Com Desfazer, fica 15 s e o
+// nova embaixo, ate' MAXIMO_NA_PILHA: a que passa do limite tira a mais antiga das que somem sozinhas (nem o Desfazer pendente nem
+// a permanente saem por causa de outra mensagem). Some sozinha em 6 s e para com o mouse ou o foco nela. Com Desfazer, fica 15 s e o
 // botao conta o tempo ("Desfazer (12 s)", como nos prototipos aprovados de Medicoes); essa contagem para so' com o foco
 // dentro da mensagem (quem esta' no botao nao perde o prazo), nao com o mouse. Nenhuma conta enquanto a aba esta'
 // escondida. `permanente` nao some sozinha (so' o X): a falha que a pessoa ainda precisa ler. `tom`: sucesso (o visto
 // verde), info ou alerta. Qualquer tela dispara com useMensagem(); o provedor mora na Moldura.
 // Com uma Janela aberta, a pilha vai para dentro da janela de cima (fora dela, o veu da <dialog> a deixaria inerte) e
-// sobe para a camada de cima do navegador (popover="manual"), para nao ficar atras do veu nem presa na caixa da janela.
+// sobe para a camada de cima do navegador (popover="manual"), para nao ficar atras do veu nem presa na caixa da janela. Onde
+// cobriria os botoes dela, fica acima deles.
 // A pilha e' um no' so', movido entre a casca e a janela (as mensagens entram nele por portal): a regiao viva e as
 // mensagens sobrevivem ao abrir e fechar de janela, e o "Salvar e fechar" e' anunciado.
 
@@ -50,6 +51,11 @@ export const FAGULHAS = 8;
  *  limite nao chegar depois dele. */
 export const prazoDoDesfazer = () => Date.now() + 55_000;
 
+/** O Desfazer de uma mensagem que pode chegar tarde (a conexao caiu depois do clique): passado o `prazo`, contado do clique, o servidor
+ *  nao desfaz mais, e ela diz so' o que foi feito. */
+export const desfazerAte = (prazo: number, desfazer: () => void): Pick<Mensagem, "desfazer" | "prazoAbsoluto"> =>
+  (Date.now() < prazo ? { desfazer, prazoAbsoluto: prazo } : {});
+
 export const SEGUNDOS_MENSAGEM = 6;
 export const SEGUNDOS_DESFAZER = 15;
 export const MAXIMO_NA_PILHA = 3;
@@ -57,19 +63,30 @@ export const MAXIMO_NA_PILHA = 3;
 const ICONE_DO_TOM: Record<TomMensagem, NomeIconeKit> = { sucesso: "feito", info: "info", alerta: "alerta" };
 
 type Mostrar = (m: Mensagem) => void;
-const Contexto = createContext<Mostrar>(() => {});
+type Retirar = (chave: string) => void;
+const Contexto = createContext<{ mostrar: Mostrar; retirar: Retirar; naTela: () => boolean }>({ mostrar: () => {}, retirar: () => {}, naTela: () => false });
 
 /** Dispara a mensagem flutuante. Fora do provedor (teste de tela sem Moldura), nao faz nada. */
 export function useMensagem(): Mostrar {
-  return useContext(Contexto);
+  return useContext(Contexto).mostrar;
+}
+
+/** Tira a mensagem desta `chave`: a permanente que deixou de valer (o que nao se leu ja' foi lido). */
+export function useRetirarMensagem(): Retirar {
+  return useContext(Contexto).retirar;
+}
+
+/** A pilha de mensagens continua na tela? Quem sai da sessao a leva embora: ninguem mais lera' o que se soubesse. */
+export function useHaQuemLeia(): () => boolean {
+  return useContext(Contexto).naTela;
 }
 
 const NAO_CHEGOU = "A resposta do servidor não chegou.";
 
-/** O ato que se clicou, para quem ja' saiu da tela dele: `naoDeu` e' o titulo da recusa ("Não foi possível montar a carta"),
- *  `confira` o da resposta que se perdeu ("Confira se a carta foi montada"; sem ele, quando se sabe que o pedido nem chegou ao
- *  servidor) e `onde` diz de que obra ou medicao ele e'. */
-export type AtoRecusado = { naoDeu: string; confira?: string; onde?: string };
+/** O ato que se clicou: `naoDeu` e' o titulo da recusa ("Não foi possível montar a carta"), `se`, o que nao se sabe quando a resposta se
+ *  perde ("se a carta foi montada"; sem ele, quando se sabe que o pedido nem chegou ao servidor), `onde` diz de que obra ou medicao ele
+ *  e', e `chave` e' a da mensagem, para ela sair quando se souber. */
+export type AtoRecusado = { naoDeu: string; se?: string; onde?: string; chave?: string };
 /** O que dizer a quem saiu: o ato, ou a mensagem pronta do que tem frase propria (o e-mail que pode ter saido). */
 export type Recado = AtoRecusado | ((erro: unknown) => Mensagem);
 
@@ -83,11 +100,24 @@ export function useAvisarQuemSaiu(): (erro: unknown, recado: Recado) => boolean 
   return useCallback((erro, recado) => {
     if (naTela.current) return false;
     if (typeof recado === "function") { mostrar(recado(erro)); return true; }
-    const { naoDeu, confira, onde } = recado;
-    const perdida = !!confira && semResposta(erro), motivo = perdida ? NAO_CHEGOU : comPontoFinal(mensagemDeErro(erro));
-    mostrar({ titulo: perdida ? confira : naoDeu, texto: onde ? `${onde}. ${motivo}` : motivo, tom: "alerta", permanente: true });
+    const { naoDeu, se, onde, chave } = recado;
+    const perdida = !!se && semResposta(erro), motivo = perdida ? NAO_CHEGOU : comPontoFinal(mensagemDeErro(erro));
+    mostrar({ titulo: perdida ? `Confira ${se}` : naoDeu, texto: onde ? `${onde}. ${motivo}` : motivo, tom: "alerta", permanente: true, chave });
     return true;
   }, [mostrar]);
+}
+
+/** A releitura da tela depois de um ato. Quando falha, a tela fica como estava, com o que a pessoa escreve nela, e a mensagem diz isso ate'
+ *  outra leitura dar certo ou a pessoa sair. */
+export function useReleitura(titulo: string): { falhou: (erro: unknown, deNovo: () => void) => void; deuCerto: () => void } {
+  const mostrar = useMensagem(), retirar = useRetirarMensagem(), chave = useId(), naTela = useRef(false);
+  useEffect(() => { naTela.current = true; return () => { naTela.current = false; retirar(chave); }; }, [retirar, chave]);
+  const falhou = useCallback((erro: unknown, deNovo: () => void) => {
+    if (naTela.current) mostrar({ titulo, texto: comPontoFinal(mensagemDeErro(erro)), tom: "alerta", permanente: true, chave,
+      acao: { rotulo: "Tentar novamente", aoClicar: deNovo } });
+  }, [mostrar, titulo, chave]);
+  const deuCerto = useCallback(() => retirar(chave), [retirar, chave]);
+  return { falhou, deuCerto };
 }
 
 /** O que se desfaz: `nome` e' o que volta ("fotos.pdf"), `feito` o titulo do fim ("Anexo de volta."), `trazer` o pedido e `voltou`
@@ -119,12 +149,12 @@ export function useDesfazer(): (d: Desfeito) => Promise<void> {
 
 type NaPilha = Mensagem & { id: number };
 
-/** A pilha depois de entrar `nova`: sai a da mesma `chave` e, passando do maximo, a mais antiga sem Desfazer (se todas
- *  tiverem, nenhuma sai). */
+/** A pilha depois de entrar `nova`: sai a da mesma `chave` e, passando do maximo, a mais antiga das que somem sozinhas. Se todas tem
+ *  Desfazer ou esperam ser lidas, nenhuma sai: a recusa que some sem ninguem ler parece ato feito. */
 export function empilhar(pilha: NaPilha[], nova: NaPilha): NaPilha[] {
   const lista = [...(nova.chave ? pilha.filter(m => m.chave !== nova.chave) : pilha), nova];
   while (lista.length > MAXIMO_NA_PILHA) {
-    const i = lista.findIndex(m => !m.desfazer && m !== nova);
+    const i = lista.findIndex(m => !m.desfazer && !m.permanente && m !== nova);
     if (i < 0) break;
     lista.splice(i, 1);
   }
@@ -137,10 +167,24 @@ function janelaDeCima(): HTMLElement | null {
   return abertas[abertas.length - 1] ?? null;
 }
 
+/** Sobe a pilha que cobriria os botoes da janela: e' neles que a pessoa clica em seguida, e o mouse parado ali em cima segura a
+ *  mensagem. */
+function livrarOsBotoes(no: HTMLElement): void {
+  no.style.removeProperty("--k-toast-acima");
+  const pe = janelaDeCima()?.querySelector(".k-janela__pe")?.getBoundingClientRect(), caixa = no.getBoundingClientRect();
+  if (!pe || caixa.top >= pe.bottom || caixa.left >= pe.right || caixa.right <= pe.left) return;
+  no.style.setProperty("--k-toast-acima", `${Math.ceil(window.innerHeight - pe.top)}px`);
+}
+
 export function ProvedorMensagens({ acimaDoRodape, children }: { acimaDoRodape?: boolean; children: ReactNode }) {
   const [pilha, setPilha] = useState<NaPilha[]>([]);
-  const seq = useRef(0);
-  const mostrar = useCallback<Mostrar>(m => { seq.current += 1; const nova = { ...m, id: seq.current }; setPilha(p => empilhar(p, nova)); }, []);
+  const seq = useRef(0), naTela = useRef(false);
+  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
+  const [canal] = useState(() => ({
+    naTela: () => naTela.current,
+    mostrar: (m: Mensagem) => { seq.current += 1; const nova = { ...m, id: seq.current }; setPilha(p => empilhar(p, nova)); },
+    retirar: (chave: string) => setPilha(p => p.filter(m => m.chave !== chave)),
+  }));
   const sair = useCallback((id: number) => setPilha(p => p.filter(m => m.id !== id)), []);
 
   // UM no' de pilha, criado uma vez e so' movido: a regiao viva continua a mesma (o leitor de tela anuncia o que entra
@@ -152,23 +196,29 @@ export function ProvedorMensagens({ acimaDoRodape, children }: { acimaDoRodape?:
   });
   useLayoutEffect(() => { no.className = `k-toast-pilha${acimaDoRodape ? " k-toast-pilha--acima-do-rodape" : ""}`; }, [no, acimaDoRodape]);
   useLayoutEffect(() => {
+    const medir = () => livrarOsBotoes(no);
+    const tamanho = typeof ResizeObserver === "function" ? new ResizeObserver(medir) : null;     // a recusa que nasce na janela desce os botoes
     const levar = () => {
       const janela = janelaDeCima();
+      tamanho?.disconnect();
+      if (janela) tamanho?.observe(janela);
       const destino = janela ?? document.querySelector<HTMLElement>(".k-casca") ?? document.body;
       const comPopover = typeof no.showPopover === "function";
       if (comPopover && no.hasAttribute("popover")) { try { no.hidePopover(); } catch { /* ja' escondida */ } }
       if (no.parentElement !== destino) mover(no, destino);
-      if (!comPopover) return;
       // de novo a cada janela: o popover mostrado depois do showModal fica acima dele na camada de cima
-      if (janela) { no.setAttribute("popover", "manual"); no.showPopover(); } else no.removeAttribute("popover");
+      if (comPopover && janela) { no.setAttribute("popover", "manual"); no.showPopover(); } else if (comPopover) no.removeAttribute("popover");
+      medir();
     };
     levar();
     document.addEventListener(EVENTO_JANELA, levar);
-    return () => { document.removeEventListener(EVENTO_JANELA, levar); no.remove(); };
+    window.addEventListener("resize", medir);
+    return () => { document.removeEventListener(EVENTO_JANELA, levar); window.removeEventListener("resize", medir); tamanho?.disconnect(); no.remove(); };
   }, [no]);
+  useLayoutEffect(() => { livrarOsBotoes(no); }, [no, pilha]);
 
   return (
-    <Contexto.Provider value={mostrar}>
+    <Contexto.Provider value={canal}>
       {children}
       {createPortal(pilha.map(m => <MensagemFlutuante key={m.id} {...m} aoSair={() => sair(m.id)} />), no)}
     </Contexto.Provider>

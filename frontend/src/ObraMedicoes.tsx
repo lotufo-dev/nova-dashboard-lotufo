@@ -172,7 +172,7 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
   return (
     <>
       <FalhaAoBaixar controle={csv} />
-      <section className="k-cartao k-cartao--sem-recuo ob-ancora" id="medicoes" aria-labelledby="ob-t-med">
+      <section className="k-cartao k-cartao--sem-recuo" id="medicoes" aria-labelledby="ob-t-med">
         <CabecaCartao id="ob-t-med" titulo={titulo} acoes={acoes}
           apoio="Valores em R$. A linha abre a medição no passo atual; o custo lançado no RM fica fora de qualquer total." />
         {corpo}
@@ -410,7 +410,7 @@ function PrevistoMedido({ c, contratoId, busca, versao, ir }: Pick<Props, "c" | 
     ir({ tela: "obra", id: contratoId, aba: "ficha" }, { busca: v === "tabela" ? { ...resto, vista: "tabela" } : resto, secao: "previsto" });
   };
   return (
-    <section className="k-cartao k-cartao--sem-recuo ob-ancora" id="previsto" aria-labelledby="ob-t-pm">
+    <section className="k-cartao k-cartao--sem-recuo" id="previsto" aria-labelledby="ob-t-pm">
       <CabecaCartao id="ob-t-pm" apoio={apoio}
         titulo={<>Previsto × medido{c.percentual_lotufo_bp < 10000 && <> <Selo tom="neutro" pequeno>valor integral</Selo></>}</>}
         acoes={curva.dados ? <Segmentos rotulo="Vista" atual={tabela ? "tabela" : "grafico"} aoEscolher={vista}

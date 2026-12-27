@@ -3,9 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import { demorar, sairDaVista } from "./arquivosTeste";
 import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
-import { motivoDoEnvio } from "./emailAoOrgao";
+import { LER_SITUACAO_MS } from "./emailAoOrgao";
 import { CartaoPleito, NovoPleito, type Pleito } from "./FluxoOficio";
 import { ProvedorMensagens } from "./mensagemFlutuante";
+import { JA_ENTROU, MS_PERGUNTA } from "./pedidoConferido";
 import { ir } from "./rota";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
@@ -203,6 +204,8 @@ function espera<T = unknown>() {
 const naTela = (p: Pleito, aoMudar: () => unknown = () => {}) =>
   render(<ProvedorMensagens><CartaoPleito p={p} podeEditar aoMudar={aoMudar} /></ProvedorMensagens>);
 const botao = (nome: string | RegExp) => screen.getByRole("button", { name: nome }) as HTMLButtonElement;
+const passar = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
 const RASCUNHO: Pleito = { ...PLEITO, situacao: "rascunho", assinado_arquivo: null, conferencia: null, montado_paginas: null, nome_documento: null };
 
 // 25/12/2026: "Montando…" aparecia no botao da carta em qualquer ato do cartao, ate' ao abrir a previa, e nada dizia que
@@ -251,19 +254,58 @@ describe("Um aviso por ato no cartão do ofício", () => {
     expect(api).toHaveBeenCalledTimes(2);
   });
 
-  it("a resposta que se perde relê o cartão: o servidor pode ter feito", async () => {
-    api.mockImplementation((caminho: string) => (caminho.endsWith("/montar") ? Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")) : Promise.resolve(PLEITO)));
-    const aoMudar = vi.fn();
-    naTela(RASCUNHO, aoMudar);
-    fireEvent.click(botao("Montar carta"));
-    expect((await screen.findByRole("alert")).textContent).toBe("Sem conexão com o servidor.");
-    await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
+  // a tela dizia "Sem conexão com o servidor." do que o servidor tinha feito, e mostrava o cartao de antes
+  const FOTOS = { id: 8, tipo: "outro", nome: "fotos.pdf", tamanho: 900, gerado: false };
+  const CURVA = [{ codigo: "curva_s", mensagem: "Curva S não anexada: atualize a curva S" }];
+  it.each([
+    ["Montar carta", RASCUNHO, { situacao: "montado", montado_sha256: "novo" }, "Carta montada.", "se a carta do ofício 301/2026 foi montada"],
+    ["Atualizar curva S", { ...PLEITO, pendencias: CURVA }, { pendencias: [] }, "Curva S atualizada.", "se a curva S do ofício 301/2026 foi atualizada"],
+    ["Remover fotos.pdf", { ...RASCUNHO, anexos: [FOTOS] }, { anexos: [] }, "Anexo removido.", "se o anexo do ofício 301/2026 foi removido"],
+  ])("%s com a resposta perdida: sem servidor, a tela diz que não sabe; com ele de volta, termina como sempre", async (nome, pleito, depois, feito, se) => {
+    vi.useFakeTimers();
+    try {
+      let fora = true;
+      api.mockImplementation(async (_rota: string, pedido?: RequestInit) => { if (pedido?.method === "POST" || fora) throw QUEDA; return { ...pleito, ...depois }; });
+      const aoMudar = vi.fn();
+      naTela(pleito, aoMudar);
+      fireEvent.click(botao(nome));
+      await passar(0);
+      expect(screen.getByRole("alert").textContent).toBe(`Não foi possível confirmar ${se}. Sem conexão com o servidor.`);
+      expect(aoMudar).not.toHaveBeenCalled();
+      fora = false;
+      await passar(MS_PERGUNTA);
+      expect(screen.getByText(feito)).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(aoMudar).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("button", { name: /Desfazer/ }) !== null).toBe(nome.startsWith("Remover"));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("o texto mexido depois da resposta que se perdeu não some nem passa por montado", async () => {
+    vi.useFakeTimers();
+    try {
+      let fora = true;
+      api.mockImplementation(async (_rota: string, pedido?: RequestInit) => { if (pedido?.method === "POST" || fora) throw QUEDA; return { ...RASCUNHO, situacao: "montado", montado_sha256: "novo" }; });
+      const aoMudar = vi.fn();
+      naTela(RASCUNHO, aoMudar);
+      fireEvent.click(botao("Montar carta"));
+      await passar(0);
+      const texto = screen.getByLabelText("Texto da carta") as HTMLTextAreaElement;
+      fireEvent.change(texto, { target: { value: "Texto corrigido" } });
+      fora = false;
+      await passar(MS_PERGUNTA);
+      expect(screen.getByRole("alert").textContent).toBe(JA_ENTROU);
+      expect(texto.value).toBe("Texto corrigido");
+      expect(screen.queryByText("Carta montada.")).toBeNull();
+      fireEvent.click(botao("Montar carta"));
+      expect(api.mock.calls.filter(c => c[1]?.method === "POST").map(c => JSON.parse(c[1].body).corpo)).toEqual(["Texto", "Texto corrigido"]);
+    } finally { vi.useRealTimers(); }
   });
 
   // o servidor fez, e só a resposta se perdeu: “Não foi possível” mandaria fazer de novo
   it.each([
     ["recusou", new ApiErro(422, "Falta o memorial"), "Não foi possível montar a carta do ofício 301/2026", "Falta o memorial."],
-    ["não respondeu", new ApiErro(0, "Sem conexão com o servidor."), "Confira a carta do ofício 301/2026", "A resposta do servidor não chegou."],
+    ["não respondeu", new ApiErro(0, "Sem conexão com o servidor."), "Confira se a carta do ofício 301/2026 foi montada", "A resposta do servidor não chegou."],
   ])("quem saiu da página enquanto a carta se montava lê na mensagem quando o servidor %s", async (_caso, erro, titulo, texto) => {
     const montar = espera();
     api.mockReturnValue(montar.pedido);
@@ -386,13 +428,14 @@ describe("Enviar o ofício ao órgão", () => {
   afterEach(() => { cleanup(); api.mockReset(); });
 
   /** Abre a previa e clica em Enviar; `envio` responde quando o teste manda. As outras rotas vem de `rotas`. */
-  async function enviarCom(envio: () => Promise<unknown>, rotas: Record<string, () => Promise<unknown>> = {}) {
+  async function enviarCom(envio: () => Promise<unknown>, rotas: Record<string, () => Promise<unknown>> = {}, antesDoClique = () => {}) {
     const aoMudar = vi.fn();
     api.mockImplementation((caminho: string) => rotas[caminho]?.() ?? (caminho === "/api/pleitos/4/enviar" ? envio()
       : Promise.resolve(caminho === "/api/pleitos/4/previa" ? { ...PREVIA, copia: ["copia@exemplo.com"], pendencias: [] } : {})));
     naTela(PLEITO, aoMudar);
     fireEvent.click(botao("Prévia do e-mail"));
     fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "Ofício 301/2026, 2ª via" } });
+    antesDoClique();
     fireEvent.click(botao("Enviar"));
     return aoMudar;
   }
@@ -433,14 +476,33 @@ describe("Enviar o ofício ao órgão", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
+  // a conexao caia, e a tela mandava olhar o Outlook com o servidor ali para dizer
+  it("a conexão cai com o e-mail saindo: a tela espera o servidor acabar, e então diz que saiu", async () => {
+    let situacao: Partial<Pleito> = { envio_reservado_em: "2026-12-25 14:05:00" };
+    const aoMudar = await enviarCom(() => Promise.reject(QUEDA), { "/api/pleitos/4": () => Promise.resolve({ ...PLEITO, ...situacao }) }, () => vi.useFakeTimers());
+    try {
+      await passar(10 * LER_SITUACAO_MS);
+      expect(botao("Enviando…")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+      situacao = { situacao: "enviado" };
+      await passar(LER_SITUACAO_MS);
+      expect(screen.getByText("Ofício enviado ao órgão.")).toBeTruthy();
+      expect(aoMudar).toHaveBeenCalledTimes(1);
+      expect(envios()).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each([
-    ["o servidor também não responde", () => Promise.reject(new ApiErro(0, "Sem conexão com o servidor."))],
-    ["o servidor ainda não registrou o envio", () => Promise.resolve(PLEITO)],
-  ])("a conexão cai e %s: pede para conferir os Enviados antes de repetir", async (_caso, situacao) => {
-    await enviarCom(() => Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")), { "/api/pleitos/4": situacao });
-    expect((await screen.findByRole("alert")).textContent).toBe(motivoDoEnvio(new ApiErro(0, "")));
-    expect(mensagem()).toBeNull();
-    expect(botao("Enviar").disabled).toBe(false);
+    ["o servidor não volta: pede para conferir os Enviados do Outlook", () => Promise.reject(QUEDA), /o e-mail pode ter saído.*Enviados do Outlook/],
+    ["o servidor diz que não recebeu o pedido: o e-mail não saiu", () => Promise.resolve(PLEITO), /o e-mail não saiu\. Tente novamente/],
+  ])("a conexão cai e %s", async (_caso, situacao, motivo) => {
+    await enviarCom(() => Promise.reject(QUEDA), { "/api/pleitos/4": situacao }, () => vi.useFakeTimers());
+    try {
+      await passar(5 * LER_SITUACAO_MS);
+      expect(screen.getByRole("alert").textContent).toMatch(motivo);
+      expect(mensagem()).toBeNull();
+      expect(botao("Enviar").disabled).toBe(false);
+    } finally { vi.useRealTimers(); }
   });
 
   it("com outro envio em andamento, o motivo vem com a liberação do envio preso", async () => {
@@ -462,10 +524,14 @@ describe("Enviar o ofício ao órgão", () => {
       : caminho === "/api/pleitos/4" ? Promise.reject(erro) : Promise.resolve(caminho.endsWith("/previa") ? { ...PREVIA, pendencias: [] } : {})));
     const { rerender } = naTela(PLEITO);
     fireEvent.click(botao("Prévia do e-mail"));
-    fireEvent.click(await screen.findByRole("button", { name: "Enviar" }));
+    const enviar = await screen.findByRole("button", { name: "Enviar" });
+    vi.useFakeTimers();
+    fireEvent.click(enviar);
     rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
     await envio.recusar(erro);
-    const alerta = await screen.findByRole("alert");
+    await passar(5 * LER_SITUACAO_MS);
+    vi.useRealTimers();
+    const alerta = screen.getByRole("alert");
     expect(alerta.querySelector(".k-toast__titulo")!.textContent).toBe(titulo);
     expect(alerta.querySelector(".k-toast__texto")!.textContent).toMatch(motivo);
   });
@@ -582,18 +648,29 @@ describe("Anexar arquivo ao ofício", () => {
   });
 
   it.each([
-    ["com o servidor de volta, a lista se atualiza para isso", () => Promise.resolve(MONTADO), 1],
-    ["ainda sem servidor, a página fica como está", () => Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")), 0],
-  ])("a resposta que se perde depois de o arquivo subir pede para conferir; %s", async (_caso, servidor, releituras) => {
-    apiForm.mockImplementation((_rota, _fd, aoProgresso) => { aoProgresso({ enviados: 9, total: 9 }); return Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")); });
-    api.mockImplementation(servidor);
-    const aoMudar = vi.fn();
-    naTela(MONTADO, aoMudar);
-    escolher("Anexar Cronograma físico-financeiro", CRONOGRAMA);
-    expect((await screen.findByRole("alert")).textContent).toContain(SEM_RESPOSTA_DO_ENVIO);
-    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/pleitos/4"));
-    await act(async () => {});
-    expect(aoMudar).toHaveBeenCalledTimes(releituras);
+    ["Anexar Cronograma físico-financeiro", CRONOGRAMA, "Documento anexado.", { anexos: [{ id: 21, tipo: "cronograma", nome: CRONOGRAMA.name, tamanho: CRONOGRAMA.size }] }],
+    ["Anexar o PDF assinado", ASSINADO, "PDF assinado anexado.", { assinado_sha256: "sha do assinado" }],
+  ])("%s, com a resposta perdida depois de o arquivo subir: a ficha pede para conferir e sai sozinha quando o servidor diz que entrou", async (rotulo, arquivo, feito, depois) => {
+    vi.spyOn(crypto.subtle, "digest").mockResolvedValue(new ArrayBuffer(2));
+    vi.useFakeTimers();
+    try {
+      let fora = true;
+      apiForm.mockImplementation((_rota, _fd, aoProgresso) => { aoProgresso({ enviados: 9, total: 9 }); return Promise.reject(QUEDA); });
+      api.mockImplementation(async () => { if (fora) throw QUEDA; return { ...MONTADO, ...depois, ...("assinado_sha256" in depois && { assinado_sha256: "0000" }) }; });
+      const aoMudar = vi.fn();
+      naTela(MONTADO, aoMudar);
+      escolher(rotulo, arquivo);
+      await passar(0);
+      expect(screen.getByRole("alert").textContent).toContain(SEM_RESPOSTA_DO_ENVIO);
+      await passar(2 * MS_PERGUNTA);
+      expect(aoMudar).not.toHaveBeenCalled();
+      fora = false;
+      await passar(MS_PERGUNTA);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByText(feito).closest(".k-toast")!.textContent).toContain(arquivo.name);
+      expect(aoMudar).toHaveBeenCalledTimes(1);
+      expect(apiForm).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); vi.restoreAllMocks(); }
   });
 
   it("com o e-mail do ofício saindo (409), a recusa do anexo também oferece a liberação do envio preso", async () => {
@@ -689,7 +766,7 @@ describe("Criar o ofício", () => {
     servidor([{ ...CRIADO, id: 3, data_base_mes: "2023-06" }, { ...CRIADO, id: 5, situacao: "enviado" }, CRIADO]);
     const { aoCriar } = abrir();
     fireEvent.click(botao("Criar ofício"));
-    await waitFor(() => expect(aoCriar.mock.calls).toEqual([[CRIADO]]));
+    await waitFor(() => expect(aoCriar.mock.calls).toEqual([[CRIADO, true]]));
     expect(api).toHaveBeenLastCalledWith("/api/contratos/7/reajuste");
     expect(screen.getByText("Ofício criado.").closest(".k-toast")!.textContent).toContain("CT-301-EX-2026");
     expect(screen.queryByRole("alert")).toBeNull();
@@ -703,7 +780,26 @@ describe("Criar o ofício", () => {
     expect(aoCriar).not.toHaveBeenCalled();
     servidor([CRIADO], () => Promise.reject(new ApiErro(409, "Já há um pleito em aberto deste ciclo")));   // o primeiro pedido tinha entrado
     fireEvent.click(botao("Criar ofício"));
-    await waitFor(() => expect(aoCriar).toHaveBeenCalledWith(CRIADO));
+    await waitFor(() => expect(aoCriar).toHaveBeenCalledWith(CRIADO, true));
+  });
+
+  // a carta saia com 90 dias, e a tela confirmava os 120 da correcao
+  it("o dado corrigido depois da resposta que se perdeu vai ao servidor; recusado, a tela não o confirma", async () => {
+    const PEDIDO = { ...CRIADO, tipo: "prazo", data_base_mes: null, dias: 90, justificativa: "Chuva" };
+    servidor([PEDIDO]);
+    const listaFora = () => api.mockImplementation(() => Promise.reject(QUEDA));
+    listaFora();
+    const aoCriar = vi.fn();
+    render(<ProvedorMensagens><NovoPleito contratoId={7} tipo="prazo" aoCriar={aoCriar} aoCancelar={() => {}} /></ProvedorMensagens>);
+    for (const [campo, valor] of [["Nº do ofício (CT)", "301"], ["Dias de prorrogação", "90"], ["Justificativa", "Chuva"]]) fireEvent.change(screen.getByLabelText(campo), { target: { value: valor } });
+    fireEvent.click(botao("Criar ofício"));
+    expect((await screen.findByRole("alert")).textContent).toContain("Não foi possível confirmar se o ofício 301 foi criado");
+    servidor([PEDIDO], () => Promise.reject(new ApiErro(409, "Já há um pleito em aberto deste tipo")));
+    fireEvent.change(screen.getByLabelText("Dias de prorrogação"), { target: { value: "120" } });
+    fireEvent.click(botao("Criar ofício"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(`Já há um pleito em aberto deste tipo. ${JA_ENTROU}`));
+    expect(aoCriar).not.toHaveBeenCalled();
+    expect(screen.queryByText("Ofício criado.")).toBeNull();
   });
 
   it.each([

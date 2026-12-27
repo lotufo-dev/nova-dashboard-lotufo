@@ -167,10 +167,11 @@ export function Arquivo({ tipo = "pdf", nome, detalhe, acoes, estado }: {
   );
 }
 
-/** O X que tira um arquivo anexado. */
+/** O X que tira um arquivo anexado. O segundo clique de um clique duplo nao age: o X do arquivo seguinte ja' subiu para o lugar. */
 export function Tirar({ rotulo, aoTirar, desligado }: { rotulo: string; aoTirar: () => void; desligado?: boolean }) {
   return (
-    <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={rotulo} disabled={desligado} onClick={aoTirar}>
+    <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={rotulo} disabled={desligado}
+      onClick={ev => { if (ev.detail <= 1) aoTirar(); }}>
       <IconeKit nome="x" />
     </button>
   );

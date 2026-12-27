@@ -7,7 +7,7 @@
 .ad-link-botao:disabled { cursor: default; opacity: .6; }
 /* ---------------------------------------------------------------- Saúde: cartão de serviço
    o pé dos cartões de uma fileira fica na mesma altura (o corpo estica); o kit não tem cartão em coluna com o pé embaixo */
-.ad-serv { display: flex; flex-direction: column; scroll-margin-top: 96px; }
+.ad-serv { display: flex; flex-direction: column; }
 .ad-serv__corpo { flex: 1 1 auto; }
 .ad-serv > .k-cartao__pe { min-height: 69px; }
 /* Segurança ocupa duas das três colunas da .k-grade--3 (o kit só tem a linha inteira, .k-grade__largo) */
