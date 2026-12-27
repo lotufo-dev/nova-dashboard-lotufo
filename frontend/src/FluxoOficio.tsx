@@ -294,8 +294,11 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     } catch (e) {
       if (!(e instanceof ApiErro && e.status === 0)) throw e;
       // a resposta se perdeu no caminho, e o e-mail nao se desfaz: quem diz se ele saiu e' o servidor
-      const saiu = await api<Pleito>(`/api/pleitos/${p.id}`).then(x => x.situacao === "enviado", () => false);
-      if (!saiu) throw new RecusaDaTela(ENVIO_SEM_RESPOSTA);
+      const lido = await api<Pleito>(`/api/pleitos/${p.id}`).catch(() => null);
+      if (lido?.situacao !== "enviado") {
+        if (lido?.reserva && naPagina.current) aoMudar();       // reservado: o aviso do envio retido aparece junto da recusa
+        throw new RecusaDaTela(ENVIO_SEM_RESPOSTA);
+      }
     }
     setPrevia(null); setAcabou(true);
     avisar({ titulo: "Ofício enviado ao órgão.", texto: `Para ${m.para.join(", ")}, às ${fmtHora(new Date().toISOString())}.`, marco: true });

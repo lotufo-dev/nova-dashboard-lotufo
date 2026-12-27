@@ -416,11 +416,19 @@ describe("Enviar o ofício ao órgão", () => {
     ["o servidor também não responde", () => Promise.reject(new ApiErro(0, "Sem conexão com o servidor."))],
     ["o servidor ainda não registrou o envio", () => Promise.resolve(PLEITO)],
   ])("a conexão cai e %s: pede para conferir os Enviados antes de repetir", async (_caso, situacao) => {
-    await enviarCom(() => Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")), { "/api/pleitos/4": situacao });
+    const aoMudar = await enviarCom(() => Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")), { "/api/pleitos/4": situacao });
     expect((await screen.findByRole("alert")).textContent).toBe("A conexão com o servidor caiu durante o envio, e o e-mail pode ter saído. "
       + "Confira a caixa de Enviados do Outlook antes de enviar de novo.");
     expect(mensagem()).toBeNull();
     expect(botao("Enviar").disabled).toBe(false);
+    expect(aoMudar).not.toHaveBeenCalled();
+  });
+  it("a conexão cai com o envio ainda reservado no servidor: o cartão se lê de novo, para o aviso do envio retido aparecer", async () => {
+    const reserva = { tabela: "pleitos" as const, id: 4, envio_reservado_em: "2026-11-12 14:05:00", reservado_por: "Engenharia" };
+    const aoMudar = await enviarCom(() => Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")),
+      { "/api/pleitos/4": () => Promise.resolve({ ...PLEITO, reserva }) });
+    expect((await screen.findByRole("alert")).textContent).toContain("o e-mail pode ter saído");
+    expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
   it("com outro envio em andamento, o motivo vem com a liberação do envio preso", async () => {
