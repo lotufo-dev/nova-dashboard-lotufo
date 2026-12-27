@@ -23,7 +23,7 @@ export type AcaoAnexo =
   | { tipo: "frc"; medicaoId: number }
   | { tipo: "certidao"; entidadeId: number; chave: string | null }
   | { tipo: "documentos" }
-  | { tipo: "notas" }
+  | { tipo: "notas"; rotulo?: string }
   | { tipo: "extra"; id: number }
   | { tipo: "link"; id: number };
 
@@ -35,7 +35,8 @@ export type LinhaAnexo = {
   naEscolha?: boolean;
 };
 export type GrupoAnexos = { titulo: "Notas fiscais" | "Certidões" | "Documentos"; linhas: LinhaAnexo[] };
-export type AnexoPrevia = { nome: string; tamanho: number; origem?: string };
+/** `sha256`: o conteudo do arquivo; o envio o devolve e o servidor recusa se mudou */
+export type AnexoPrevia = { nome: string; tamanho: number; sha256?: string; origem?: string };
 export type LinkPrevia = { id: number; nome: string; url: string };
 export type Extra = { id: number; nome: string; tamanho: number };
 /** Issue #956 (P19): uma certidão da escolha do envio (protocolo.certidoes_oferecidas). `chave` = "entidade:tipo"; a
@@ -64,8 +65,9 @@ function mesDe(c: string | null | undefined): string | null {
 function notasFiscais(e: Envio): LinhaAnexo[] {
   const itemNotas = e.itens.find(i => i.chave === "notas");
   const semPdf = itemNotas && itemNotas.estado !== "ok" ? itemNotas.sem_pdf ?? [] : [];
+  const semLeitura = itemNotas && itemNotas.estado !== "ok" ? itemNotas.sem_leitura ?? [] : [];
   // a natureza ao lado da NF só quando o envio mistura medição e reajuste: é o que diz qual nota é qual
-  const mistura = new Set([...e.notas, ...semPdf].map(n => n.natureza === "reajuste")).size > 1;
+  const mistura = new Set([...e.notas, ...semPdf, ...semLeitura].map(n => n.natureza === "reajuste")).size > 1;
   const sufixo = (n: { natureza: string }) => (mistura ? ` · ${natureza(n)}` : "");
   const linhas: LinhaAnexo[] = e.notas.map((n, k) => ({
     chave: `nf-${n.numero ?? n.arquivo ?? k}-${n.natureza}`, texto: `${nomeDaNota(n)}${sufixo(n)}`, apoio: n.municipio ?? null,
@@ -75,7 +77,10 @@ function notasFiscais(e: Envio): LinhaAnexo[] {
     apoio: n.cancelada ? "cancelada: falta a nova" : n.numero ? "falta o PDF" : "falta a nota", valor: n.valor_centavos, estado: "falta",
     // o PDF da cancelada seria recusado, e a nova chega pelo faturamento ou pelo passo Notas
     acao: n.cancelada ? undefined : { tipo: "notas" } }));
-  if (itemNotas && itemNotas.estado !== "ok" && semPdf.length === 0) {
+  semLeitura.forEach((n, k) => linhas.push({
+    chave: `sem-leitura-${n.medicao_id}-${k}`, texto: `${n.arquivo}${sufixo(n)}`, apoio: "sem leitura, fora do e-mail", estado: "falta",
+    acao: { tipo: "notas", rotulo: "Informar dados" } }));
+  if (itemNotas && itemNotas.estado !== "ok" && semPdf.length + semLeitura.length === 0) {
     linhas.push({ chave: "notas", texto: "Nota fiscal", estado: "falta", acao: { tipo: "notas" } });
   }
   for (const i of e.itens) {

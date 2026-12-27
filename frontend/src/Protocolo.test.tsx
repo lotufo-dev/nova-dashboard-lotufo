@@ -177,7 +177,7 @@ describe("Protocolo", () => {
 
   // issue #10: o e-mail leva exatamente os protocolos vistos na prévia
   const PREVIA = { para: ["protocolo@exemplo.com.br"], copia: [], assunto: "CT-301-LT-2026 - 23ª Medição - Obra",
-    corpo: "Bom dia.", anexos: [{ nome: "CT.pdf", tamanho: 2048 }], total: 2048, limite: 26214400, pendencias: [] };
+    corpo: "Bom dia.", anexos: [{ nome: "CT.pdf", tamanho: 2048, sha256: "a".repeat(64) }], total: 2048, limite: 26214400, pendencias: [] };
   const DOIS = { ...LISTA, protocolos: [PROT, { ...PROT, id: 10, numero_oficio: "CT-302-LT-2026" }] };
 
   it("marcar outro protocolo com a prévia aberta fecha a prévia", async () => {
@@ -213,7 +213,7 @@ describe("Protocolo", () => {
     expect(corpos(ENVIO)).toEqual([[9, 10]]);
     // revisor R3 (PR #92): o envio leva os anexos vistos na prévia, para o servidor recusar se mudaram
     const envio = JSON.parse(api.mock.calls.find(c => c[0] === ENVIO)![1].body);
-    expect(envio.anexos).toEqual([{ nome: "CT.pdf", tamanho: 2048 }]);
+    expect(envio.anexos).toEqual([{ nome: "CT.pdf", tamanho: 2048, sha256: "a".repeat(64) }]);
   });
 
   // revisor R1 (PR #92): peça anexada ou removida, pacote montado de novo ou assinado trocado com a prévia aberta

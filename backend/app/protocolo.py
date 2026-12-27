@@ -9,6 +9,7 @@ enviado (e-mail aceito). Descartado sai do ciclo. O que falta vira PENDENCIA (av
 so' bloqueia o que e' erro (medicao encerrada, sem destinatario, anexos acima do teto do e-mail).
 """
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -42,6 +43,8 @@ JUSTIFICATIVA_SEM_APOSTILAMENTO = ("Sem apostilamento que cubra a competência d
 # do faturamento, ou cuja conferencia com o espelho passa do arredondamento) trava o envio da nota; a janela do Validar
 # substitui o motivo escrito da nota divergente (#562). No registro por fora ela e' pendencia (`NOTA_A_VALIDAR`).
 NOTA_A_VALIDAR = "nota_a_validar"
+NOTA_SEM_LEITURA = "nota_sem_leitura"
+NOTA_SEM_PDF = "nota_sem_pdf"
 # Issue #956 (P19 e regra geral da issue #950; docs/adr/0002, emenda de 07/12/2026): nenhum envio pede motivo. A
 # janela de confirmacao lista o que vai, o que falta e a certidao que vai vencida; "Confirmar" envia, e a auditoria
 # grava a lista sozinha. Substitui o "Enviar sem ela, com justificativa" da issue #925 no envio da nota.
@@ -1345,6 +1348,51 @@ def notas_a_validar(conn, ms: list[dict]) -> list[dict]:
     return out
 
 
+def notas_sem_leitura(conn, ms: list[dict]) -> list[dict]:
+    """Os PDFs de nota anexados que ficam fora do envio porque nao se sabe o numero (nem lido, nem digitado): {codigo,
+    medicao_id, nome, mensagem}. O que a FRC completa dispensa (docs/adr/0017) nao avisa. No consorcio, os dados
+    digitados sao sempre os da nota da propria empresa; a de outra consorciada so' vale pelo PDF que o sistema le."""
+    from app import notas      # import local: notas importa medicoes, que importa este modulo
+    out = []
+    for m in ms:
+        parados = notas.documentos_sem_nota(conn, m["id"])
+        if not parados:
+            continue
+        fora = {d["id"] for d in _docs_nota(conn, [m["id"]])} | frc.fora_do_envio(conn, m["id"])
+        fazer = ("Se é a nota da Lotufo, informe o número, a data e o valor dele no passo Notas. Se é a de outra consorciada, "
+                 "anexe o PDF original dela" if frc.de_consorcio(conn, m["id"])
+                 else "Informe o número, a data e o valor dele no passo Notas")
+        out += [{"codigo": NOTA_SEM_LEITURA, "medicao_id": m["id"], "nome": d["nome"],
+                 "mensagem": f"{titulo(m)}: o PDF {d['nome']} não foi lido e não vai no e-mail. {fazer}"}
+                for d in parados if d["documento_id"] not in fora]
+    return out
+
+
+def notas_sem_o_pdf(conn, ms: list[dict]) -> list[dict]:
+    """As notas ligadas a' medicao cujo PDF nao vai no e-mail, quando o de outra nota dela vai (sem PDF nenhum, a falta e' a
+    da medicao inteira, `sem_nota`): {codigo, medicao_id, nota_id, numero, mensagem}. No consorcio, so' a nota da propria
+    empresa: a do consorcio e' a FRC, e a que outra substituiu fica fora pela regra da FRC (docs/adr/0017). A que a impressao
+    mostra cancelada nao entra: o PDF dela nao vai mesmo, e o que falta e' a nova (`notas.canceladas_ligadas`)."""
+    from app import notas      # import local: notas importa medicoes, que importa este modulo
+    out = []
+    for m in ms:
+        vao = [d for d in _docs_nota(conn, [m["id"]]) if d["tipo_doc"] != "fatura"]
+        if not vao:
+            continue
+        consorcio = frc.de_consorcio(conn, m["id"])
+        ids = {d["id"] for d in vao} | (frc.fora_do_envio(conn, m["id"]) if consorcio else set())
+        numeros = {str(d["numero_nf"]).strip().lstrip("0") for d in vao if d["numero_nf"] and not d["consorciada"]}
+        canceladas = {n["id"] for n in notas.canceladas_ligadas(conn, m["id"])}
+        for n in notas._alocadas(conn, m["id"]):
+            numero = str(n["numero"] or "").strip().lstrip("0")
+            if (n["situacao"] == "ativa" and n["id"] not in canceladas and n["documento_id"] not in ids and numero not in numeros
+                    and (not consorcio or n["coligada"] == notas._coligada_lotufo(conn))):
+                out.append({"codigo": NOTA_SEM_PDF, "medicao_id": m["id"], "nota_id": n["id"], "numero": numero,
+                            "mensagem": f"{titulo(m)}: a NF {numero} está ligada à medição e o PDF dela não vai no e-mail. "
+                                        "Anexe o PDF no passo Notas"})
+    return out
+
+
 def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
     c = _contrato(conn, p["contrato_id"])
     familia, regras, o = _orgao(conn, c)
@@ -1363,6 +1411,8 @@ def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
                                                        "falta a nova"} for n in canceladas]
             if not canceladas and (m["estado"] in SEM_NOTA or not _docs_nota(conn, [m["id"]])):
                 out.append({"codigo": "sem_nota", "mensagem": f"{titulo(m)}: nota fiscal não anexada"})
+        if p["situacao"] != "enviado":
+            out += notas_sem_leitura(conn, ms) + notas_sem_o_pdf(conn, ms)
         # A-18 (testes de quebra 10/10/2026): onde medicao e reajuste vao juntos (D9: SINFRA, Pref. VG), a irma com
         # nota emitida que ficou fora do e-mail vira pendencia (confirmada no envio). Nao junta sozinho.
         # Depois do envio (issue #6) a cobranca acabou: o detalhe do protocolo enviado nao a repete.
@@ -1489,10 +1539,13 @@ PACOTE_NOTAS_MUDARAM = ("As notas que vão ao órgão mudaram depois que o pacot
 
 
 def notas_do_pacote_mudaram(conn, p: dict) -> str | None:
-    """Um PDF que saiu da selecao nao pode continuar dentro do pacote ja montado.
-    No consorcio tambem importa a inclusao de uma nova nota da FRC (issue #873)."""
+    """Um PDF que saiu da selecao nao pode continuar dentro do pacote ja montado (issue #873), e a nota que entrou nela tem de
+    ir: senao a tela a lista e o PDF assinado sai sem ela. Na obra propria a nota se conhece pelo numero (`chave_nf`, como
+    nas cartas): outra impressao da que ja' esta' no pacote nao pede nova assinatura. No consorcio conta cada PDF, que e' o
+    que a FRC escolhe. A que entrou de empresa fora do contrato pode ser engano: o motivo a nomeia e diz onde tira-la."""
     if not p.get("montado_arquivo") or p["situacao"] in ("enviado", "descartado"):
         return None
+    from app import notas      # import local: notas importa medicoes, que importa este modulo
     e = _contexto(conn, p)[2]
     if not (e.carta and "notas" in e.partes):
         return None
@@ -1505,9 +1558,15 @@ def notas_do_pacote_mudaram(conn, p: dict) -> str | None:
             "AND arquivo IS NOT NULL", (i,))}
     else:
         antes = set(json.loads(p["montado_notas"]))
-    if antes - agora or (agora - antes and any(frc.de_consorcio(conn, i) for i in ids)):
-        return PACOTE_NOTAS_MUDARAM
-    return None
+
+    def numeros(docs: set[int]) -> set[str]:
+        return {chave_nf(dict(d)).strip().lstrip("0") for i in docs for d in conn.execute(
+            "SELECT numero_nf, nome FROM medicao_documentos WHERE id=?", (i,))}
+    if not (antes - agora or (agora - antes and any(frc.de_consorcio(conn, i) for i in ids)) or numeros(agora) - numeros(antes)):
+        return None
+    de_fora = [d["nome"] for i in ids for d in notas.documentos_de_fora(conn, i) if d["documento_id"] in agora - antes]
+    return PACOTE_NOTAS_MUDARAM + (f". Antes, veja {_e_lista(de_fora)}, de empresa fora deste contrato: se entrou por engano, "
+                                   "tire-o no passo Notas" if de_fora else "")
 
 
 def apostilamento_mudou(conn, p: dict) -> str | None:
@@ -1753,9 +1812,10 @@ def _recusar_nota_retirada(conn, p, assinado: list[str] | bytes) -> None:
         return
     atuais = set(json.loads(p["montado_notas"]))
     ids = [m["id"] for m in _medicoes(conn, p["id"])]
+    # a nota tirada do passo Notas (`notas.tirar_documento_de_fora`) segue na medicao como documento do orgao, com o numero
     retiradas = [d for mid in ids for d in conn.execute(
-        "SELECT id, arquivo FROM medicao_documentos WHERE medicao_id=? AND tipo_doc IN ('nf','nfs') "
-        "AND arquivo IS NOT NULL", (mid,)) if d["id"] not in atuais]
+        "SELECT id, arquivo FROM medicao_documentos WHERE medicao_id=? AND (tipo_doc IN ('nf','nfs') "
+        "OR (tipo_doc='evidencia_orgao' AND numero_nf IS NOT NULL)) AND arquivo IS NOT NULL", (mid,)) if d["id"] not in atuais]
     if not retiradas:
         return
 
@@ -2009,7 +2069,8 @@ def previa_envio(conn, protocolo_ids: list[int], remetente: str | None = None,
         corpo = f"{partes[0]}\n\n{bloco}\n\n{partes[1]}" if len(partes) == 2 else f"{corpo}\n\n{bloco}"
     return {"para": para, "copia": copia, "assunto": carta.preencher(textos.get(k_assunto, ""), campos),
             "corpo": corpo, "links": por_link,
-            "anexos": [{"nome": n, "tamanho": len(b), "origem": o} for n, b, o in anexos], "total": total,
+            "anexos": [{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest(), "origem": o}
+                       for n, b, o in anexos], "total": total,
             "limite": correio.MAX_TOTAL, "pendencias": pend, "exige_justificativa": exige_justificativa(pend),
             # issue #956: as certidoes escolhidas de cada protocolo, que o envio confere (`certidoes_previa`)
             "certidoes": sorted(k for x in ps for k in marcadas(conn, x, hoje)),
@@ -2037,10 +2098,17 @@ def _oficio_da_medicao(conn, medicao_id: int) -> str | None:
 
 
 def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:
-    """Issue #10: o e-mail leva os anexos que a pessoa conferiu (nome e tamanho); se mudaram, recusa."""
-    if sorted((a["nome"], a["tamanho"]) for a in conferidos) != sorted((a["nome"], a["tamanho"]) for a in atuais):
-        raise AnexosMudaram("Os anexos mudaram depois da prévia: descarte esta prévia e abra outra para conferir "
-                            "o que vai no e-mail")
+    """Issue #10: o e-mail leva os anexos que a pessoa conferiu (nome, tamanho e conteudo, como na planilha:
+    `planilha_envio._conferir_anexos`); se mudaram, recusa e diz quais."""
+    antes, agora = (sorted((a["nome"], a["tamanho"], a["sha256"]) for a in lista) for lista in (conferidos, atuais))
+    if antes == agora:
+        return
+    nomes_antes, nomes_agora = {a[0] for a in antes}, {a[0] for a in agora}
+    mudou = {a[0] for a in {*antes} ^ {*agora}} & nomes_antes & nomes_agora
+    quais = "; ".join(f"{rotulo}: {', '.join(sorted(nomes))}" for rotulo, nomes in (
+        ("mudou", mudou), ("entrou", nomes_agora - nomes_antes), ("saiu", nomes_antes - nomes_agora)) if nomes)
+    raise AnexosMudaram(f"Os anexos mudaram depois da prévia{f' ({quais})' if quais else ''}: descarte esta prévia e abra "
+                        "outra para conferir o que vai no e-mail")
 
 
 def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia: list[str], assunto: str,
@@ -2145,7 +2213,8 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
             raise AnexosMudaram(SELECAO_MUDOU)
         # issue #956: as certidoes que vao (a escolha, com o id e a validade), para a auditoria do envio
         vao = {x["id"]: certidoes_que_vao(conn, x, hoje) for x in agora_ps}
-        _conferir_anexos([{"nome": n, "tamanho": len(b)} for n, b, _ in rotulados], pv["anexos"])
+        _conferir_anexos(pv["anexos"], [{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest()}
+                                        for n, b, _ in rotulados])
         anexos = [(n, b) for n, b, _ in rotulados]
         # issue #448: lido antes do e-mail, do retrato de onde saiu o PDF (o mesmo montado_sha256)
         texto_enviado = {x["id"]: _texto_montado(conn, x) for x in agora_ps}

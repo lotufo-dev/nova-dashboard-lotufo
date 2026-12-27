@@ -213,6 +213,15 @@ describe("Notas: a tabela das notas esperadas", () => {
     expect(within(sem).queryByRole("button", { name: /Anexar o PDF/ })).toBeNull();
   });
 
+  it("sem espelho, a nota ligada sem o PDF também mostra “falta o PDF” e o Anexar no passo feito", async () => {
+    const semEspelho = { ...DADOS, esperadas: [], faltam: 0, notas: [nota({ numero: "2288", documento_id: null, leitura: null, confirmacao: "confirmada" })] };
+    api.mockResolvedValueOnce(semEspelho);
+    montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar feito aoMudar={() => {}} />);
+    const linha = within(await screen.findByRole("table")).getAllByRole("row")[0];
+    expect(within(linha).getByText("falta o PDF")).toBeTruthy();
+    expect(within(linha).getByRole("button", { name: "Anexar o PDF da Nota 2288" })).toBeTruthy();
+  });
+
   it("a nota justificada mostra o selo e o texto, sem o campo", async () => {
     api.mockResolvedValueOnce(comNota({ ...ISS_DIVERGE, justificativa: "Alíquota nova do município" }));
     montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
@@ -536,6 +545,29 @@ describe("Notas: a nota que não se lê (número, data e valor)", () => {
     fireEvent.click(within(lista).getByRole("button", { name: "Informar número, data e valor" }));
     expect(screen.getByText("antigo.pdf: PDF sem leitura")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Registrar nota" })).toBeTruthy();
+  });
+
+  it("o PDF de empresa fora do contrato aparece com o botão que o tira das notas", async () => {
+    let fora = [{ documento_id: 13, nome: "NFS 7788.pdf" }];
+    api.mockImplementation((_url: string, opts?: { method?: string }) => {
+      if (opts?.method === "POST") { fora = []; return Promise.resolve({ ok: true }); }
+      return Promise.resolve({ ...DADOS, documentos_de_fora: fora });
+    });
+    const aoMudar = vi.fn();
+    montar(<Notas medicao={medicao} podeEditar feito aoMudar={aoMudar} />);
+    const lista = within(await screen.findByRole("list", { name: "Notas de empresa fora do contrato" }));
+    expect(lista.getByRole("link", { name: "NFS 7788.pdf" }).getAttribute("href")).toBe("/api/medicoes/1/documentos/13");
+    fireEvent.click(lista.getByRole("button", { name: "Tirar NFS 7788.pdf das notas" }));
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Notas de empresa fora do contrato" })).toBeNull());
+    expect(api.mock.calls.filter(c => c[1]?.method === "POST").map(c => c[0])).toEqual(["/api/medicoes/1/notas/documentos/13/tirar"]);
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it("quem só lê vê o PDF de empresa fora do contrato, sem o botão", async () => {
+    api.mockResolvedValue({ ...DADOS, documentos_de_fora: [{ documento_id: 13, nome: "NFS 7788.pdf" }] });
+    montar(<Notas medicao={medicao} podeEditar={false} aoMudar={() => {}} />);
+    expect(await screen.findByRole("link", { name: "NFS 7788.pdf" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Tirar/ })).toBeNull();
   });
 });
 

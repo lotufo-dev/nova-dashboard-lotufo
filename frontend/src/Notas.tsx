@@ -33,12 +33,15 @@ type NotaVinculada = {
   municipio: string | null; regra: string | null; recebido_centavos: number;
   /** #996: confirmada no "Validar"; e se o PDF chegou pela resposta do faturamento ao e-mail do espelho */
   validada_em?: string | null; pela_resposta?: boolean;
+  da_lotufo?: boolean;      // em consorcio, false na fatura do consorcio
 };
 /** #996: a nota que espera o "Validar", com o grupo da regra (1 confere, 2 confirma, 3 nao segue) e a conferencia. */
 export type NotaAValidar = { nota_id: number; numero: number | string; emissao: string | null; valor_centavos: number;
   grupo: 1 | 2 | 3; pela_resposta: boolean; diferencas: Diferenca[] };
 type Dados = { esperadas: Esperada[]; notas: NotaVinculada[]; faltam: number;
-  documentos_sem_nota?: { documento_id: number; nome: string }[]; pode_declarar: boolean; a_validar?: NotaAValidar[] };
+  documentos_sem_nota?: { documento_id: number; nome: string }[];
+  /** o PDF lido de empresa que nao e' do contrato: vai no envio ate' alguem tirar */
+  documentos_de_fora?: { documento_id: number; nome: string }[]; pode_declarar: boolean; a_validar?: NotaAValidar[] };
 type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; numero?: number; avisos?: string[]; cancelada?: boolean };
 type Anexado = { documento_id: number; repetido: boolean; leitura: Leitura; nota_id: number | null;
   conferencia: Diferenca[]; faltam: number; estado: string;
@@ -96,7 +99,7 @@ const pdf = (f: File) => f.type === "application/pdf" || f.name.toLowerCase().en
 
 type Linha = { icone: NomeIconeKit; titulo: string; apoio?: string; manual?: number };
 type Manual = { documento_id: number; nome: string; numero: string; emissao: string; valor: string };
-type Acao = "manual" | "validar" | "declarar" | "desfazer";
+type Acao = "manual" | "validar" | "declarar" | "desfazer" | "tirar";
 /** Um PDF da fila de anexos, com a marca "é a fatura do consórcio" de quando foi solto. */
 type PdfNaFila = { arquivo: File; fatura: boolean };
 
@@ -304,6 +307,11 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     else void enviarValidar(false);
   };
 
+  const tirar = (d: { documento_id: number; nome: string }) => agir("tirar", async () => {
+    await api(`/api/medicoes/${medicao.id}/notas/documentos/${d.documento_id}/tirar`, { method: "POST", body: "{}" });
+    mensagem({ titulo: "PDF tirado das notas.", texto: `${d.nome} não vai no envio ao órgão.` });
+  });
+
   const enviarDesfazer = async () => {
     if (!desfazer) return;
     setTentouJanela(true);
@@ -388,6 +396,17 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     </table>
   );
 
+  const faltaPdf = (n: NotaVinculada) => (
+    <span className="k-tabela__sub">
+      <Selo pequeno tom="alerta">falta o PDF</Selo>
+      {anexarNaLinha && <>{" "}
+        <Botao pequeno aria-label={`Anexar o PDF da Nota ${numeroNota(n)}`} aria-disabled={ocupado || undefined}
+          onClick={() => anexarLinha.current?.click()}>Anexar</Botao></>}
+    </span>
+  );
+  // na medicao sem espelho toda nota ligada cai aqui, e o envio pede o PDF dela; a fatura do consorcio vai pela FRC
+  const pedePdf = (n: NotaVinculada) => n.documento_id === null && dados?.esperadas.length === 0 && !(comFrc && n.da_lotufo === false);
+
   const COLUNAS = 6;
   // com o ⋯ de alguma linha, a tabela vai solta (sem a caixa que rola, que cortaria o menu), como a das notas de fora
   const comMenu = podeDesfazer && (dados?.esperadas ?? []).some(e => e.nota_id !== null && porId.get(e.nota_id)?.documento_id === null);
@@ -417,12 +436,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
                         <>
                           <strong>nº {numeroNota(n)}</strong> · {dataBR(n.emissao)}{comoEntrou(n) && <span className="k-tabela__sub">{comoEntrou(n)}</span>}
                           {/* #996: a nota so' do RM nao tem o PDF que o Envio da nota leva: falta aqui, com o "Anexar" */}
-                          {n.documento_id === null && <span className="k-tabela__sub">
-                            <Selo pequeno tom="alerta">falta o PDF</Selo>
-                            {anexarNaLinha && <>{" "}
-                              <Botao pequeno aria-label={`Anexar o PDF da Nota ${numeroNota(n)}`} aria-disabled={ocupado || undefined}
-                                onClick={() => anexarLinha.current?.click()}>Anexar</Botao></>}
-                          </span>}
+                          {n.documento_id === null && faltaPdf(n)}
                         </>
                       ) : (
                         <>
@@ -469,7 +483,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
                   <tr className="k-tabela__linha">
                     <th scope="row"><span className="k-tabela__titulo">Nota {numeroNota(n)} · {dataBR(n.emissao)}</span>{n.municipio && <span className="k-tabela__sub">{n.municipio}</span>}</th>
                     <td className="k-tabela__num" data-rotulo="Valor">{brl(n.valor_centavos)}</td>
-                    <td data-rotulo="Vínculo">{comoEntrou(n) === "vinculada pelo RM" ? "vinculada pelo RM a esta medição" : comoEntrou(n)}</td>
+                    <td data-rotulo="Vínculo">{comoEntrou(n) === "vinculada pelo RM" ? "vinculada pelo RM a esta medição" : comoEntrou(n)}{pedePdf(n) && faltaPdf(n)}</td>
                     <td data-rotulo="No RM">{noRm(n)}</td>
                     <td className="k-tabela__acao">{menuDaNota(n)}</td>
                   </tr>
@@ -535,6 +549,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   );
 
   const semLeitura = podeEditar && !manual ? (dados?.documentos_sem_nota ?? []) : [];
+  const deFora = dados?.documentos_de_fora ?? [];
   const podeDeclarar = podeEditar && !!dados && dados.pode_declarar && dados.faltam > 0 && dados.notas.length > 0;
 
   return (
@@ -597,6 +612,26 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
           ))}
         </ul>
       )}
+
+      {deFora.length > 0 && (
+        <ul className="k-lista k-lista--compacta" aria-label="Notas de empresa fora do contrato">
+          {deFora.map(d => (
+            <li key={d.documento_id} className="k-lista__item">
+              <span className="k-lista__icone"><IconeKit nome="alerta" /></span>
+              <span className="k-lista__textos">
+                <span className="k-lista__titulo"><Baixar href={`/api/medicoes/${medicao.id}/documentos/${d.documento_id}`} nome={d.nome}>{d.nome}</Baixar></span>
+                <span className="k-lista__apoio">Nota de empresa fora do contrato</span>
+              </span>
+              {podeEditar && (
+                <span className="k-lista__acao">
+                  <BotaoLink disabled={ocupado} aria-label={`Tirar ${d.nome} das notas`} onClick={() => void tirar(d)}>Tirar das notas</BotaoLink>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {recusa?.onde === "tirar" && <Recusa>{recusa.texto}</Recusa>}
 
       {podeDeclarar && (
         <p className="k-texto">

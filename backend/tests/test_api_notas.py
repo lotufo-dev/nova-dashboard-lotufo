@@ -1,9 +1,11 @@
 """Rotas da nota (bloco 3). O texto lido do PDF e' injetado por monkeypatch em
 `notas.leitura_pdf.texto_de_pdf_com_limite` (mesma razao de test_notas.py: o PDF de mentira do conftest
 nao devolve acentos); o PDF enviado e' valido para as guardas de upload."""
+import json
+
 import pytest
 
-from app import auth, db, notas
+from app import auth, db, notas, protocolo
 from tests.conftest import _pdf_com_texto, novo_contrato
 from tests.test_api_espelhos import ambiente_api  # noqa: F401  (fixture: MT-402 ativa no banco do client)
 from tests.test_notas import _nota_como
@@ -58,6 +60,74 @@ def test_anexar_nota_e_listar(client_admin, ambiente_api, monkeypatch):
     doc = next(d for d in client_admin.get(f"/api/medicoes/{mid}").json()["documentos"] if d["tipo_doc"] == "nfs")
     assert doc["numero_nf"] == "3106" and doc["fonte"] == "operacao"
     assert client_admin.get(f"/api/medicoes/{mid}/documentos/{doc['id']}").status_code == 200
+
+
+def _anexar_como_do_orgao(cl, mid, nome="3106.pdf"):
+    r = cl.post(f"/api/medicoes/{mid}/documentos", files={"arquivo": (nome, PDF, "application/pdf")})
+    assert r.status_code == 201, r.text
+    return r.json()["documento_id"]
+
+
+def test_nota_solta_primeiro_como_documento_do_orgao_passa_a_valer_como_nota(client_admin, ambiente_api, monkeypatch):
+    """O mesmo PDF solto antes em "Anexar o que o órgão mandou" e depois no passo Notas vira a nota: vai no envio. A troca
+    fica no historico, e soltar de novo e' so' arquivo repetido."""
+    r = client_admin.post(f"/api/contratos/{ambiente_api}/espelho", json={"numero": 27, "competencia": "2026-08",
+                                                                         "entradas": {"medicao": "719.190,72"}})
+    esp = client_admin.get(f"/api/espelhos/{r.json()['espelho_id']}").json()
+    mid = esp["medicoes"][0]["id"]
+    documento_id = _anexar_como_do_orgao(client_admin, mid, "recebido.pdf")
+    _fixar_texto(monkeypatch, _nota_como({**esp["saidas"][0], "municipio": "Cuiabá"}, 3106))
+    r = client_admin.post(f"/api/medicoes/{mid}/notas", files={"arquivo": ("3106.pdf", PDF, "application/pdf")}).json()
+    conn = db.get_conn()
+    assert [(d["id"], d["nome"], d["numero_nf"]) for d in protocolo._docs_nota(conn, [mid])] == [(documento_id, "3106.pdf", "3106")]
+    assert (r["documento_id"], r["repetido"], r["estado"]) == (documento_id, False, "nota_emitida")
+    antes, depois = conn.execute("SELECT antes, depois FROM audit_log WHERE acao='medicao.documento' ORDER BY id DESC LIMIT 1").fetchone()
+    assert json.loads(antes) == {"documento_id": documento_id, "tipo_doc": "evidencia_orgao", "nome": "recebido.pdf"}
+    assert json.loads(depois) == {"documento_id": documento_id, "tipo_doc": "nfs", "nome": "3106.pdf"}
+    conn.close()
+    assert client_admin.get(f"/api/medicoes/{mid}/documentos/{documento_id}").status_code == 200
+    r = client_admin.post(f"/api/medicoes/{mid}/notas", files={"arquivo": ("3106.pdf", PDF, "application/pdf")}).json()
+    assert (r["documento_id"], r["repetido"]) == (documento_id, True)
+
+
+def test_nota_sem_leitura_solta_antes_como_documento_do_orgao_aceita_os_dados_digitados(client_admin, medicao_qualquer, monkeypatch):
+    mid = medicao_qualquer
+    _anexar_como_do_orgao(client_admin, mid)
+    _fixar_texto(monkeypatch, "leiaute desconhecido")
+    r = client_admin.post(f"/api/medicoes/{mid}/notas", files={"arquivo": ("nota.pdf", PDF, "application/pdf")}).json()
+    assert [d["nome"] for d in client_admin.get(f"/api/medicoes/{mid}/notas").json()["documentos_sem_nota"]] == ["nota.pdf"]
+    r = client_admin.post(f"/api/medicoes/{mid}/notas/manual", json={"documento_id": r["documento_id"], "numero": 9024,
+                                                                     "emissao": "2026-09-15", "valor": "1.000,01"})
+    assert r.status_code == 200, r.text
+
+
+def test_documento_do_orgao_solto_por_engano_em_notas_tem_volta(client_admin, medicao_qualquer, monkeypatch):
+    """Solto de novo em "Anexar o que o órgão mandou", o PDF sem leitura volta a ser documento do orgao, com a troca no
+    historico. A nota lida ou digitada nao muda de tipo por ali."""
+    mid = medicao_qualquer
+    documento_id = _anexar_como_do_orgao(client_admin, mid, "boletim.pdf")
+    _fixar_texto(monkeypatch, "BOLETIM DE MEDIÇÃO")
+    client_admin.post(f"/api/medicoes/{mid}/notas", files={"arquivo": ("solto.pdf", PDF, "application/pdf")})
+
+    def no_orgao():
+        return client_admin.post(f"/api/medicoes/{mid}/documentos", files={"arquivo": ("boletim.pdf", PDF, "application/pdf")}).json()
+    pendentes = lambda: client_admin.get(f"/api/medicoes/{mid}/notas").json()["documentos_sem_nota"]        # noqa: E731
+    assert len(pendentes()) == 1
+    assert no_orgao() == {"documento_id": documento_id, "repetido": False} and pendentes() == []
+    conn = db.get_conn()
+    assert tuple(conn.execute("SELECT tipo_doc, nome FROM medicao_documentos WHERE id=?", (documento_id,)).fetchone()) == (
+        "evidencia_orgao", "boletim.pdf")
+    antes, depois = conn.execute("SELECT antes, depois FROM audit_log WHERE acao='medicao.documento' ORDER BY id DESC LIMIT 1").fetchone()
+    assert (json.loads(antes)["tipo_doc"], json.loads(depois)["tipo_doc"]) == ("nfs", "evidencia_orgao")
+    assert client_admin.get(f"/api/medicoes/{mid}/documentos/{documento_id}").status_code == 200
+    assert no_orgao() == {"documento_id": documento_id, "repetido": True}
+    client_admin.post(f"/api/medicoes/{mid}/notas", files={"arquivo": ("nota.pdf", PDF, "application/pdf")})
+    r = client_admin.post(f"/api/medicoes/{mid}/notas/manual", json={"documento_id": documento_id, "numero": 9024,
+                                                                     "emissao": "2026-09-15", "valor": "1.000,01"})
+    assert r.status_code == 200, r.text
+    assert no_orgao()["repetido"]
+    assert conn.execute("SELECT tipo_doc FROM medicao_documentos WHERE id=?", (documento_id,)).fetchone()[0] == "nfs"
+    conn.close()
 
 
 def test_upload_que_nao_e_pdf_e_415(client_admin, medicao_qualquer):

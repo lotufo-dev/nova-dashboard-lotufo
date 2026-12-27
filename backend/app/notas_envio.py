@@ -185,14 +185,16 @@ def _sem_zeros(numero) -> str | None:
     return (str(int(s)) if s.isdigit() else s) or None
 
 
-def _notas_sem_pdf(conn, m: dict) -> list[dict]:
+def _notas_sem_pdf(conn, m: dict, so: set[int] | None = None) -> list[dict]:
     """O que falta anexar numa medicao do envio que ainda nao tem PDF de nota: as notas ja' ligadas a ela (as mesmas
     do passo Notas, que conta a nota do RM mesmo sem o PDF), uma linha por nota, com o numero. O passo Notas dizia
     "2 de 2" e o envio "Falta a nota fiscal", sem dizer de qual: a nota existe, o que falta e' o PDF dela. Sem nota
     ligada, uma linha so', sem numero (falta a nota mesmo). `cancelada`: a impressao diz que a nota foi cancelada, e falta
-    a nova; quando a nova chega, a cancelada sai da lista (o PDF dela seria recusado)."""
+    a nova; quando a nova chega, a cancelada sai da lista (o PDF dela seria recusado). `so`: so' estas notas (as de
+    `protocolo.notas_sem_o_pdf`)."""
     ligadas = [n for n in notas._alocadas(conn, m["id"])
-               if (n.get("situacao") or "ativa") == "ativa" and not n.get("desconsiderada_em") and not n.get("excluida_rm_em")]
+               if (n.get("situacao") or "ativa") == "ativa" and not n.get("desconsiderada_em") and not n.get("excluida_rm_em")
+               and (so is None or n["id"] in so)]
     base = {"natureza": m["tipo"], "medicao_id": m["id"]}
     canceladas = {n["id"]: n["falta_a_nova"] for n in notas.canceladas_ligadas(conn, m["id"])}
     return [{**base, "numero": _sem_zeros(n["numero"]), "valor_centavos": n["valor_alocado_centavos"],
@@ -240,9 +242,21 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
             detalhe, "Falta a nota: " + ", ".join(medicoes.titulo(m) for m in sem_nota) if sem_nota else "",
             *(f"NF {x['numero']} cancelada: falta a nova" for x in esperam)) if x)
         curtos.append("Falta a nota fiscal")
+    sem_o_pdf = protocolo.notas_sem_o_pdf(conn, ms)
+    if sem_o_pdf:
+        detalhe += "; Falta o PDF: NFS " + ", ".join(x["numero"] for x in sem_o_pdf)
+        curtos.append("Falta o PDF de nota ligada à medição")
+    sem_leitura = protocolo.notas_sem_leitura(conn, ms)
+    if sem_leitura:     # so' o fato: o registro por fora mostra e grava esta frase, e o e-mail dele ja' saiu
+        detalhe = "; ".join(x for x in (detalhe, "PDF sem leitura: " + ", ".join(x["nome"] for x in sem_leitura)) if x)
+        curtos.append("PDF de nota sem leitura")
     itens.append({"chave": "notas", "rotulo": f"Notas fiscais ({len(nfs)})" if len(nfs) != 1 else "Nota fiscal (1)",
-                  "detalhe": detalhe, "estado": "falta" if sem_nota or esperam else "ok",
-                  "sem_pdf": [*(x for m in sem_nota for x in _notas_sem_pdf(conn, m)), *esperam]})
+                  "detalhe": detalhe, "estado": "falta" if sem_nota or esperam or sem_o_pdf or sem_leitura else "ok",
+                  "sem_leitura": [{"arquivo": x["nome"], "natureza": tipo_de[x["medicao_id"]], "medicao_id": x["medicao_id"]}
+                                  for x in sem_leitura],
+                  "sem_pdf": [*(x for m in sem_nota for x in _notas_sem_pdf(conn, m)), *esperam,
+                              *(x for m in ms if (so := {y["nota_id"] for y in sem_o_pdf if y["medicao_id"] == m["id"]})
+                                for x in _notas_sem_pdf(conn, m, so))]})
     if c.get("entidade_id"):
         faltas = protocolo.faltas_consorcio(conn, c, ms)
         consorciadas = conn.execute("SELECT 1 FROM entidade_consorciadas WHERE consorcio_id=?",
@@ -604,7 +618,7 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
             "exige_justificativa": pv["exige_justificativa"],
             # issue #448: o pacote de antes sem o texto guardado tambem pede montar de novo
             "remontar": remontar, "remontar_liberado": remontar and all(
-                x in protocolo.MOTIVOS_DE_MONTAR_DE_NOVO for x in protocolo.motivos_bloqueio(conn, p, hoje)),
+                x.startswith(protocolo.MOTIVOS_DE_MONTAR_DE_NOVO) for x in protocolo.motivos_bloqueio(conn, p, hoje)),
             "extras": [{"id": x["id"], "nome": x["nome"], "tamanho": x["tamanho"]}
                        for x in protocolo._pecas(conn, protocolo_id) if x["tipo"] == protocolo.ANEXO]}
 

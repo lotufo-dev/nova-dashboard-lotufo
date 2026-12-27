@@ -48,3 +48,6 @@ aviso de número repetido olha essa lista também, só enquanto o pacote vale (m
 A nota cancelada ou desvinculada ainda conta como nota do envio se o PDF dela continua na medição: a lista dos PDFs
 (`_docs_nota`) é a mesma do envio de carta única, e tirar o PDF muda o que vai ao órgão. É a dívida já registrada
 em `docs/backlog.md` (19/11/2026, PDF de nota cancelada no envio), que pede análise própria.
+
+Emenda de 26/12/2026: o parágrafo acima deixou de valer. A nota cancelada ou desligada da medição não conta mais como
+nota do envio nem ganha carta; a cancelada e refeita no RM continua contando (`docs/adr/0017`, emendas de 25/12/2026).

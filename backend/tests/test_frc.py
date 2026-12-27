@@ -977,6 +977,27 @@ def test_numero_tomado_durante_o_desenho_e_recusado_na_gravacao(conn, usuario, c
     assert conn.execute("SELECT COUNT(*) FROM frcs WHERE numero=? AND substituida_em IS NULL", (n + 1,)).fetchone()[0] == 1
 
 
+def test_frc_assinada_solta_primeiro_como_nota_passa_a_valer_como_fatura(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Sem marcar "É a fatura do consórcio", a assinada entra como nota sem leitura; solta de novo com a marca, conferida
+    contra a FRC vigente, ela vale. A nota lida nao vira fatura, nem a fatura vira nota sem ser lida como nota."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    lida = conn.execute("SELECT id FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs' ORDER BY id", (mid,)).fetchone()[0]
+    pdf = _pdf_com_texto("frc assinada")
+    _texto("FATURA DE RECEBIMENTO DE CONSORCIO\n" + "\n".join(frc.esperados(frc._vigente(conn, mid))))
+    a = notas.anexar_pdf(conn, usuario, mid, pdf, "FRC assinada.pdf", "nfs")
+    assert not frc.situacao(conn, mid)["assinada"]
+    b = notas.anexar_pdf(conn, usuario, mid, pdf, "FRC assinada.pdf", "fatura")
+    assert (b["documento_id"], b["repetido"]) == (a["documento_id"], False)
+    assert frc.situacao(conn, mid)["assinada_documento"]["id"] == a["documento_id"]
+    assert [d["id"] for d in protocolo._docs_nota(conn, [mid]) if d["tipo_doc"] == "fatura"] == [a["documento_id"]]
+    assert notas.anexar_pdf(conn, usuario, mid, pdf, "FRC assinada.pdf", "nfs")["repetido"]           # segue fatura
+    assert frc.situacao(conn, mid)["assinada"]
+    sha = conn.execute("SELECT item_id FROM medicao_documentos WHERE id=?", (lida,)).fetchone()[0]
+    notas._gravar_documento(conn, usuario, mid, "notas/x.pdf", sha, 1, "x.pdf", "fatura", None)
+    assert conn.execute("SELECT tipo_doc FROM medicao_documentos WHERE id=?", (lida,)).fetchone()[0] == "nfs"
+
+
 def _cancelar_no_rm(conn, numero):
     from app import db, sincronizacao_rm
     nid = conn.execute("SELECT id FROM notas_fiscais WHERE numero=?", (str(numero),)).fetchone()[0]
@@ -1026,7 +1047,9 @@ def test_pdf_da_mesma_nf_refeita_no_rm_exige_correspondencia_exata(conn, usuario
                         "SELECT coligada,101,numero,numero_int,emissao,valor_centavos+?,serie FROM notas_fiscais WHERE id=?",
                         (diferenca, anexo["nota_id"])).lastrowid
     conn.commit()
-    vale = status != "C" and not diferenca
+    with db.mutacao(conn):
+        notas.passar_pdf_ao_lancamento_novo(conn)       # a sincronizacao que trouxe o lancamento novo faz isto na mesma rodada
+    vale = not diferenca        # cancelado ou apagado, o lancamento refeito igual e' a mesma nota (docs/adr/0015)
     assert [d["id"] for d in protocolo._docs_nota(conn, [mid])] == ([anexo["documento_id"]] if vale else [])
     if vale:
         _texto(_texto_da(NOTAS_FRC[2]))

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import EnvioNotaTa from "./EnvioNotaTa";
@@ -25,7 +26,7 @@ const FALTA = "Alfa: Regularidade mensal sem validade hoje";
 const det = (extra: Record<string, unknown> = {}) => ({
   envio: ENVIO, situacao_protocolo: "rascunho",
   previa: { para: ["protocolo@exemplo.com.br"], copia: ["fiscal@exemplo.com.br"], assunto: "Nota fiscal 2318", corpo: "Prezados,",
-    anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000, origem: "nota" }], links: [] },
+    anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000, sha256: "a".repeat(64), origem: "nota" }], links: [] },
   bloqueio: null, pendencias: [FALTA], exige_justificativa: false, extras: [], ...extra,
 });
 const EMPRESA = { entidade_id: 1, entidade: "Construtora Alfa Ltda", cnpj: "00000000000100", papel: "contratada", regularidade_exigida: true,
@@ -80,8 +81,18 @@ describe("Envio da nota no kit", () => {
     await waitFor(() => expect(aoMudar).toHaveBeenCalledWith(expect.objectContaining({
       titulo: "Nota enviada ao órgão.", marco: true, texto: expect.stringMatching(/^Para .+@.+, às \d\d:\d\d\.$/) })));
     const corpo = JSON.parse(enviados()[0][1].body);
-    expect(corpo).toMatchObject({ confirmadas: [FALTA], anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000 }] });
+    expect(corpo).toMatchObject({ confirmadas: [FALTA], anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000, sha256: "a".repeat(64) }] });
     expect(corpo).not.toHaveProperty("justificativa");
+  });
+
+  it("o PDF de nota sem leitura leva ao passo Notas por Informar dados, não por Anexar", async () => {
+    const envio = { ...ENVIO, itens: [{ chave: "notas", rotulo: "Nota fiscal (1)", estado: "falta", sem_pdf: [],
+      sem_leitura: [{ arquivo: "NFS nova.pdf", natureza: "execucao", medicao_id: 10 }] }] } as typeof ENVIO;
+    responder(det({ envio }));
+    const { aoIrNotas } = montar({ envios: [envio] });
+    fireEvent.click(await screen.findByRole("button", { name: "Informar dados: NFS nova.pdf, no passo Notas" }));
+    expect(aoIrNotas).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /Anexar NFS nova/ })).toBeNull();
   });
 
   it("a escolha das certidões: marcadas as exigidas, emissão e validade de cada uma; desmarcar grava sem motivo e o envio leva a escolha", async () => {
@@ -1239,6 +1250,51 @@ describe("Envio da nota no kit", () => {
       carta: { oficio: "362/2026", paginas: ["Carta"], data: "2026-12-14" } }));
     montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
     await waitFor(() => expect((screen.getByLabelText(/Data da carta/) as HTMLInputElement).value).toBe("2026-12-14"));
+  });
+
+  // o bloqueio vem do envio aberto e da lista de envios: as duas leituras se renovam juntas
+  function comListaDoServidor(motivo: string) {
+    const servidor = { bloqueado: true };
+    const carta = { oficio: "362/2026", paginas: ["Carta"] };
+    const cert = { chave: "1:cnd_federal", entidade_id: 1, entidade: "Construtora Alfa Ltda", tipo: "cnd_federal", rotulo: "CND Federal",
+      certidao_id: 5, emissao: "2026-12-01", validade: "2027-06-01", situacao: "ok", exigida: true, sem_arquivo: false };
+    api.mockImplementation((caminho: string) => {
+      if (caminho === "/api/protocolos/7/montar" || caminho === "/api/notas/envio/7/certidoes") { servidor.bloqueado = false; return Promise.resolve({}); }
+      if (caminho === "/api/notas/envio/7") {
+        return Promise.resolve(det({ pendencias: [], situacao_protocolo: "assinado", carta, bloqueio: servidor.bloqueado ? motivo : null,
+          remontar: servidor.bloqueado, remontar_liberado: servidor.bloqueado,
+          certidoes: servidor.bloqueado ? [] : [cert.chave], certidoes_oferecidas: [{ ...cert, marcada: !servidor.bloqueado }] }));
+      }
+      return Promise.resolve([]);
+    });
+    const lista = (): Envio[] => [{ ...PRONTO, familia: "mtpar", ...(servidor.bloqueado ? { situacao: "bloqueado", aviso: motivo } : {}) }];
+    function Pagina() {
+      const [envios, setEnvios] = useState(lista);
+      return (
+        <EnvioNotaTa envios={envios} medicaoId={10} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={async () => setEnvios(lista())}
+          aoAnexarItem={() => {}} aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>
+          {(email, anexos) => <><div>{email}</div><div>{anexos}</div></>}
+        </EnvioNotaTa>
+      );
+    }
+    render(<Pagina />);
+  }
+
+  it("Montar novamente resolve o bloqueio na hora, sem recarregar a página", async () => {
+    comListaDoServidor("Pacote com as notas de antes: monte de novo");
+    expect((await screen.findByRole("button", { name: "Envio bloqueado" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Montar novamente" }));
+    expect((await screen.findByRole("button", { name: "Enviar a nota" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText("Envio bloqueado.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Montar novamente" })).toBeNull();
+  });
+
+  it("voltar a escolha das certidões à da carta resolve o bloqueio na hora", async () => {
+    comListaDoServidor("Pacote com as certidões de antes: monte de novo");
+    fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /CND Federal/ }));
+    expect(await screen.findByRole("button", { name: "Enviar a nota" })).toBeTruthy();
+    expect(screen.queryByText("Envio bloqueado.")).toBeNull();
   });
 
   const soltarCarta = async (...arquivos: File[]) => {

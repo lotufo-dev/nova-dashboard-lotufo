@@ -79,9 +79,9 @@ function gruposDaConfirmacao(itens: Pendencia[]): { titulo: string; tom: "alerta
   ].filter(g => g.itens.length > 0);
 }
 
-// a mesma conferencia do EnviarNota (issue #100): os anexos sem depender da ordem
-function assinaturaAnexos(anexos: { nome: string; tamanho: number }[]): string {
-  return JSON.stringify(anexos.map(a => [a.nome, a.tamanho] as const).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1])));
+// a mesma conferencia do EnviarNota (issue #100): os anexos (nome, tamanho e conteudo) sem depender da ordem
+function assinaturaAnexos(anexos: AnexoPrevia[]): string {
+  return JSON.stringify(anexos.map(a => JSON.stringify([a.nome, a.tamanho, a.sha256])).sort());
 }
 
 /** O pedido saiu e a resposta nao chegou (a rede caiu, o servidor reiniciou): nao se sabe se o servidor fez. */
@@ -416,14 +416,16 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     setRecusa({ de, motivo: `${frase} ${mensagem(x)}`.trim() });
     setReserva(envioReservado(x) ? x.corpo : null);
   }
+  // o bloqueio e o resumo vem da lista de envios e do envio aberto: o ato que muda um dos dois rele' os dois
+  const reler = async () => { await recarregarEnvios(); return carregar(); };
   async function agir(acao: string, f: () => Promise<void>) {
     setFazendo(acao); setRecusa(null); setReserva(null);
     try { await f(); } catch (x) {
       recusar(acao, x);
-      if (semResposta(x)) void carregar();       // o servidor pode ter feito: a tela mostra o que ele tem
+      if (semResposta(x)) void reler();          // o servidor pode ter feito: a tela mostra o que ele tem
     } finally { setFazendo(null); }
   }
-  const depoisDeAnexar = async () => { await recarregarEnvios(); await carregar(); aoAnexarItem(); };
+  const depoisDeAnexar = async () => { await reler(); aoAnexarItem(); };
   const documentos = useDocumentos(pid, { mudar, reler: carregar, aoRecusar: x => { if (envioReservado(x)) recusar("documento", x); } });
 
   const grupos: GrupoAnexos[] = gruposDeAnexos(envio, certidoes, det?.previa ?? null, det?.extras ?? [], det?.certidoes_oferecidas ?? null);
@@ -456,7 +458,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   const mostraJust = exige && !bloqueado;
   const idJust = `${base}-justificativa`;
   const erroJust = tentou && justificativa.trim().length < MIN_JUSTIFICATIVA ? JUSTIFICATIVA_CURTA : undefined;
-  const anexosVistos = (det?.previa.anexos ?? []).map(a => ({ nome: a.nome, tamanho: a.tamanho }));
+  const anexosVistos = (det?.previa.anexos ?? []).map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 }));
   const vencida = linhas.find(l => l.estado === "vencida" && l.certidao);
 
   // "Enviar a nota": a justificativa (so' a do reajuste sem apostilamento) antes; depois a janela de
@@ -532,13 +534,13 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
           porGravar.current = null;
           // sem a resposta, o servidor pode ter gravado: quem diz e' a releitura
           anexosLidos.current = semResposta(x) ? null : anexosLidos.current;
-          const lido = semResposta(x) ? await carregar() : null;
+          const lido = semResposta(x) ? await reler() : null;
           if (lido && JSON.stringify(lido.certidoes) === JSON.stringify(vez)) continue;
           if (porGravar.current) continue;                     // outro clique no meio: a proxima gravacao leva as duas
           setEscolhaNaTela(null);
           recusar("certidoes", x, "As certidões não foram salvas.");
         }
-        if (gravou && !porGravar.current) { gravou = false; anexosLidos.current = null; await carregar(); }
+        if (gravou && !porGravar.current) { gravou = false; anexosLidos.current = null; await reler(); }
       }
       gravandoEscolha.current = false;
       setEscolhaNaTela(null);
@@ -651,8 +653,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       body: JSON.stringify({ refazer_texto: true, ...(dataCarta && dataCarta !== hojeLocal() ? { data: dataCarta } : {}) }) });
     setRecusa(null);                             // "Espere a carta nova" nao vale mais
     mostrar({ titulo: "Carta montada." });
-    await recarregarEnvios();                    // a situacao do envio na lista (bloqueado) muda com o pacote novo
-    await carregar();
+    await reler();
   });
 
   // a certidao que falta ou venceu: a janela do anexo (com Corrigir), sem sair da medicao
@@ -694,7 +695,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       return <>{emitir}<Botao pequeno disabled={ocupado} onClick={() => abrirCertidao(acao.entidadeId, acao.chave)} aria-label={`Anexar ${l.texto}`}>Anexar</Botao></>;
     }
     if (acao.tipo === "documentos") return <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "documentos" }} aria-label={`Anexar ${l.texto} em Documentos`}>Anexar</Link>;
-    if (acao.tipo === "notas") return <Botao pequeno onClick={aoIrNotas} aria-label={`Anexar ${l.texto} no passo Notas`}>Anexar</Botao>;
+    if (acao.tipo === "notas") return <Botao pequeno onClick={aoIrNotas}
+      aria-label={acao.rotulo ? `${acao.rotulo}: ${l.texto}, no passo Notas` : `Anexar ${l.texto} no passo Notas`}>{acao.rotulo ?? "Anexar"}</Botao>;
     if (remover !== l.chave) {
       // com o e-mail editado, tirar remonta o texto: pede a confirmacao antes
       return <Botao pequeno {...botaoDe(`remover:${l.chave}`)} gerundio="Removendo…" aria-label={`Remover ${l.texto} do e-mail`}

@@ -131,24 +131,30 @@ def test_montar_mtpar_carta_notas_e_certidoes_na_ordem_do_orgao(cenario):
     assert protocolo.detalhe(c, pid)["situacao"] == "montado"
 
 
-def test_obra_propria_guarda_as_notas_do_pacote_e_nao_bloqueia_por_nota_anexada_depois(cenario):
-    """Issue #873 (migracao 096): o pacote guarda as notas que levou em qualquer obra, mas o bloqueio "monte de novo"
-    por nota que mudou e' so' da obra de consorcio. Na obra propria o pacote vale como foi montado, como antes: la'
-    nao ha' como tirar um PDF anexado por engano, e montar de novo o levaria junto."""
+def test_obra_propria_pede_montar_de_novo_quando_entra_nota_que_o_pacote_nao_levou(cenario):
+    """O pacote guarda as notas que levou (#873, migracao 096). A nota que passa a ir ao orgao depois da montagem pede montar
+    de novo em qualquer obra: sem isso a tela lista a nota e o PDF assinado sai sem ela. Outra impressao de uma nota que ja'
+    esta' na carta nao exige nova assinatura."""
     c, ids = cenario
     pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
     protocolo.montar(c, ids["uid"], pid)
-    nota = c.execute("SELECT id FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs'",
-                     (ids["mtpar_exec"],)).fetchone()[0]
+    nota, numero = c.execute("SELECT id, numero_nf FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs'",
+                             (ids["mtpar_exec"],)).fetchone()
     assert json.loads(protocolo._linha(c, pid)["montado_notas"]) == [nota]
-    rel, sha = _gravar("notas", _pdf("NFS-e 2399"))
-    c.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, item_id, arquivo, sha256, "
-              "tamanho) VALUES (?, 'operacao', 'nfs', 'NFS-e 2399.pdf', '2399', ?, ?, ?, 10)",
-              (ids["mtpar_exec"], f"pdf:{sha}", rel, sha))
-    c.commit()
-    p = protocolo._linha(c, pid)
-    assert protocolo.notas_do_pacote_mudaram(c, p) is None
-    assert protocolo.PACOTE_NOTAS_MUDARAM not in protocolo.motivos_bloqueio(c, p, D(2026, 9, 16))
+
+    def anexar(numero_nf, texto):
+        rel, sha = _gravar("notas", _pdf(texto))
+        c.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, item_id, arquivo, sha256, "
+                  "tamanho) VALUES (?, 'operacao', 'nfs', ?, ?, ?, ?, ?, 10)",
+                  (ids["mtpar_exec"], f"{texto}.pdf", numero_nf, f"pdf:{sha}", rel, sha))
+        c.commit()
+        return protocolo.motivos_bloqueio(c, protocolo._linha(c, pid), D(2026, 9, 16))
+    assert protocolo.PACOTE_NOTAS_MUDARAM not in anexar(f"000{numero}", "segunda via")
+    assert protocolo.PACOTE_NOTAS_MUDARAM in anexar("2399", "NFS-e 2399")
+    # montado de novo (na MT-PAR, uma carta por nota), leva a que entrou e solta o envio
+    texto = " ".join(_textos(protocolo.montar(c, ids["uid"], pid)["arquivo"]))
+    assert "NFS-e 2399" in texto
+    assert protocolo.PACOTE_NOTAS_MUDARAM not in protocolo.motivos_bloqueio(c, protocolo._linha(c, pid), D(2026, 9, 16))
 
 
 def test_objeto_carta_vence_o_do_qdop_no_ref_e_no_corpo(cenario):

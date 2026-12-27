@@ -36,14 +36,6 @@ def listar(medicao_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
     _medicao_existe(conn, medicao_id)
     m = medicoes.detalhe(conn, medicao_id)
-    # PDFs de nota anexados que ainda nao viraram nota (sem texto / leiaute desconhecido e a pessoa
-    # nao digitou na hora): continuam a' espera dos dados, tambem depois de recarregar a tela. A nota de
-    # consorciada LIDA (migracao 032 guarda a leitura) nao vira nota fiscal e nao espera nada: fica de fora.
-    sem_nota = [dict(r) for r in conn.execute("""
-        SELECT d.id AS documento_id, d.nome FROM medicao_documentos d
-        WHERE d.medicao_id=? AND d.tipo_doc='nfs' AND d.fonte='operacao'
-          AND (d.leitura IS NULL OR json_extract(d.leitura, '$.ok') IS NOT 1)
-          AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.documento_id=d.id) ORDER BY d.id""", (medicao_id,))]
     # issue #996: a conferencia de cada nota com PDF contra o espelho vigente de AGORA (o espelho gerado de novo muda o
     # resultado sem novo anexo), as notas que esperam o "Validar" e de que resposta do faturamento veio cada PDF
     atuais = notas.conferencias_atuais(conn, medicao_id)
@@ -54,7 +46,8 @@ def listar(medicao_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
     return {"esperadas": notas.esperadas(conn, medicao_id),
             "notas": lista,
             "faltam": notas.faltam(conn, medicao_id),
-            "documentos_sem_nota": sem_nota,
+            "documentos_sem_nota": notas.documentos_sem_nota(conn, medicao_id),
+            "documentos_de_fora": notas.documentos_de_fora(conn, medicao_id),
             "pode_declarar": m["estado"] in medicoes.ESTADOS_ESPELHO,
             "a_validar": notas.a_validar(conn, medicao_id)}
 
@@ -84,6 +77,18 @@ def manual(medicao_id: ID, dados: ManualIn, usuario: dict = Depends(exigir("edit
                                       dados.emissao.isoformat(), valor)
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
+
+
+@router.post("/api/medicoes/{medicao_id}/notas/documentos/{documento_id}/tirar")
+def tirar_documento(medicao_id: ID, documento_id: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+                    conn: sqlite3.Connection = Depends(conexao)):
+    """O PDF de nota de empresa fora do contrato, solto por engano em Notas, sai do envio e fica como documento da medicao."""
+    _medicao_existe(conn, medicao_id)
+    try:
+        notas.tirar_documento_de_fora(conn, usuario, medicao_id, documento_id)
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    return {"ok": True}
 
 
 @router.post("/api/medicoes/{medicao_id}/notas/completa")
