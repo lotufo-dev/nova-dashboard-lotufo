@@ -1182,6 +1182,28 @@ def test_numeros_trocados_entre_dois_pdfs_se_acertam_antes_do_rm(conn, usuario, 
     assert auditoria.verificar_cadeia(conn)
 
 
+def test_depois_de_ir_ao_orgao_os_dois_pdfs_da_mesma_medicao_ainda_trocam_de_numero_e_os_do_par_nao(conn, usuario, par_integra, _texto):
+    """Na mesma medicao a troca nao muda o que foi ao orgao: as mesmas notas e a mesma soma. No par ela mudaria a nota de medicao, e a
+    recusa diz quem a tira de la', em vez de mandar soltar de novo um PDF que tambem seria recusado."""
+    exe, reaj, s_exe, (s_reaj,) = par_integra
+    valor = {4101: s_exe[0]["valor"], 4102: s_exe[1]["valor"], 4103: s_reaj["valor"]}
+    _texto("leiaute novo")
+
+    def soltar(numero):
+        r = notas.anexar_no_par(conn, usuario, reaj, _pdf_com_texto(f"nota {numero}"), f"NFS {numero}.pdf")
+        return r["medicao_id"], r["documento_id"]
+    for pdf, numero in ((4101, 4102), (4102, 4103), (4103, 4101)):
+        _digita(conn, usuario, *soltar(pdf), numero, valor[pdf])
+    conn.execute("UPDATE medicoes SET estado='protocolada' WHERE id IN (?,?)", (exe, reaj)); conn.commit()
+    assert _digita(conn, usuario, *soltar(4102), 4102, valor[4102])["trocou"] == {"nome": "NFS 4101.pdf", "numero": 4103}
+    antes = _retrato(conn)
+    with pytest.raises(ValueError, match=r"A nota 4103 já está vinculada a outra medição \(12ª Medição, com o PDF NFS 4101\.pdf, de R\$ "
+                                         r"3\.000\.000,02\): confira o número e o valor\. Ela já foi ao órgão: quem a tira de lá é a correção de "
+                                         "cadastro do dono$"):
+        _digita(conn, usuario, *soltar(4103), 4103, valor[4103])
+    assert _retrato(conn) == antes
+
+
 def test_numeros_errados_em_cadeia_se_acertam_um_de_cada_vez(conn, usuario, par_integra, _texto):
     """O PDF da 4102 levou o numero da 4101, e o do reajuste, o da 4102. A recusa da 4101 diz qual PDF acertar; corrigido, ele toma o
     numero do terceiro, que fica com o que sobrou, e a recusa seguinte diz qual e'."""

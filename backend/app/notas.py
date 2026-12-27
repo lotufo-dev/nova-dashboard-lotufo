@@ -636,9 +636,12 @@ def _recusa_do_numero(conn, medicao_id: int, nota_id: int) -> str:
         if par is None or par["id"] != n["medicao_id"]:
             return frase
         frase += f" ({', '.join(x for x in (medicoes.titulo(par), com) if x)})"
-    return f"{frase}: confira o número e o valor" + (
-        ". Se o errado é o daquele PDF, solte-o de novo no passo Notas e informe os dados dele"
-        if n["leitura"] == "manual" and n["idmov"] is None else "")
+    sem_o_rm = n["leitura"] == "manual" and n["idmov"] is None
+    if n["medicao_id"] not in (None, medicao_id) and par["estado"] not in ESTADOS_DA_NOTA:
+        fim = ". Ela já foi ao órgão: quem a tira de lá é a correção de cadastro do dono"
+    else:
+        fim = ". Se o errado é o daquele PDF, solte-o de novo no passo Notas e informe os dados dele" if sem_o_rm else ""
+    return f"{frase}: confira o número e o valor{fim}"
 
 
 def _tirar_da_metade(conn, usuario: dict, nota_id: int, medicao_id: int, numero: str, motivo: str = MOTIVO_NUMERO_DE_OUTRA) -> bool:
@@ -1390,9 +1393,11 @@ def _trocar_os_numeros(conn, usuario: dict, para: int, coligada: int, nota, nume
     if o is None:
         return None
     par = medicoes.outra_metade(conn, conn.execute("SELECT * FROM medicoes WHERE id=?", (para,)).fetchone())
-    if (o["leitura"] != "manual" or o["estado"] not in ESTADOS_DA_NOTA
-            or o["medicao_id"] not in (para, par["id"] if par is not None else None)):
+    # na mesma medicao as notas e a soma sao as mesmas, e a troca vale tambem depois de ela ir ao orgao
+    perto = o["medicao_id"] == para or (par is not None and o["medicao_id"] == par["id"] and o["estado"] in ESTADOS_DA_NOTA)
+    if o["leitura"] != "manual" or not perto:
         raise ValueError(_recusa_do_numero(conn, para, o["id"]))
+    _so_o_administrador_na_recebida(conn, usuario, o["id"])
     conn.execute("UPDATE notas_fiscais SET numero=?, numero_int=? WHERE id=?", (str(nota["numero_int"]), nota["numero_int"], o["id"]))
     conn.execute("UPDATE medicao_documentos SET numero_nf=? WHERE id=?", (str(nota["numero_int"]), o["documento_id"]))
     auditoria.registrar(conn, usuario["id"], "nota.manual", "medicao", o["medicao_id"],
