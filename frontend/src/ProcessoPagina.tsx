@@ -364,7 +364,7 @@ function JanelaCategoria({ p, origem, categoriaInicial, aoFechar, aoSalvar }: {
     </div>
   );
   return (
-    <Janela titulo={titulo} texto={texto} largura="media" formulario aoFechar={() => { if (!salvando) aoFechar(); }}
+    <Janela titulo={titulo} texto={texto} largura="media" formulario presa={salvando} aoFechar={aoFechar}
       pe={<>
         <button type="button" className="k-botao k-botao--contorno" disabled={salvando} onClick={aoFechar}>Cancelar</button>
         <Botao rotulo="Salvar" cheio agindo={salvando} rotuloAgindo="Salvando…" aoClicar={() => void salvar()} />
@@ -418,7 +418,7 @@ function JanelaEncerrar({ p, aoFechar, aoEncerrar }: { p: ProcessoDetalhe; aoFec
   }
   return (
     <Janela titulo="Encerrar processo" texto="O processo é removido do quadro do SIGA. Use quando não houver indicação automática de encerramento."
-      formulario aoFechar={() => { if (!gravando) aoFechar(); }}
+      formulario presa={gravando} aoFechar={aoFechar}
       pe={<>
         <button type="button" className="k-botao k-botao--contorno" disabled={gravando} onClick={aoFechar}>Cancelar</button>
         <Botao rotulo="Encerrar processo" cheio agindo={gravando} rotuloAgindo="Encerrando…" desligado={!motivo.trim() && !gravando} aoClicar={() => void encerrar()} />
@@ -449,7 +449,7 @@ function JanelaDesfazer({ titulo, aoFechar, aoDesfazer }: { titulo: string; aoFe
   const [gravando, setGravando] = useState(false);
   return (
     <Janela titulo={`Desfazer o vínculo com a ${titulo}?`} texto="O processo continua em Medições, sem medição, e esta medição não volta a ser proposta para ele."
-      aoFechar={() => { if (!gravando) aoFechar(); }}
+      presa={gravando} aoFechar={aoFechar}
       pe={<>
         <button type="button" className="k-botao k-botao--contorno" disabled={gravando} onClick={aoFechar}>Cancelar</button>
         <Botao rotulo="Desfazer vínculo" cheio agindo={gravando} rotuloAgindo="Desfazendo…" aoClicar={() => {

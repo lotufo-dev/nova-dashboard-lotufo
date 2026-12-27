@@ -460,6 +460,19 @@ describe("Minha conta: a senha numa janela", () => {
     expect(api).not.toHaveBeenCalledWith("/api/auth/senha", expect.anything());
   });
 
+  it("enquanto a senha troca, a janela fica presa: sem o X, e o Esc não pergunta por uma perda que não existe", async () => {
+    abrir();
+    const servidor = api.getMockImplementation()!;
+    api.mockImplementation((...a: unknown[]) => (a[0] === "/api/auth/senha" ? new Promise(() => {}) : servidor(...a)));
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(true);
+    preencher("senha-velha-123", "senha-nova-456", "senha-nova-456");
+    await salvar();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    const janela = screen.getByRole("dialog", { name: "Alterar senha" });
+    expect([confirmar.mock.calls.length, within(janela).queryByRole("button", { name: "Fechar" })]).toEqual([0, null]);
+    confirmar.mockRestore();
+  });
+
   it("manda a atual e a nova; a janela fecha e a linha diz que as outras sessões foram encerradas", async () => {
     abrir();
     preencher("senha-velha-123", "senha-nova-456", "senha-nova-456");

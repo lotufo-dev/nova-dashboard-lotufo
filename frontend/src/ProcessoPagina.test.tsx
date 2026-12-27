@@ -292,6 +292,20 @@ describe("ProcessoPagina: encerrar, desfazer e reabrir", () => {
     expect(await screen.findByText("Processo encerrado.")).toBeTruthy();
   });
 
+  it("enquanto grava, a janela fica presa: sem o X, e o Esc não pergunta por uma perda que não existe", async () => {
+    await mostrar(detalhe(processo()), { mais: { "/api/siga/processos/2/encerrar": () => new Promise(() => {}) } });
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Mais ações" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Encerrar processo…/ }));
+    const j = screen.getByRole("dialog", { name: "Encerrar processo" });
+    fireEvent.change(within(j).getByRole("textbox", { name: /Motivo/ }), { target: { value: "aditivo publicado" } });
+    fireEvent.click(within(j).getByRole("button", { name: "Encerrar processo" }));
+    await waitFor(() => expect(within(j).queryByRole("button", { name: "Fechar" })).toBeNull());
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect([confirmar.mock.calls.length, screen.queryByRole("dialog", { name: "Encerrar processo" }) !== null]).toEqual([0, true]);
+    confirmar.mockRestore();
+  });
+
   it("Desfazer vínculo pergunta e grava", async () => {
     await mostrar(detalhe(processo()), { mais: { "/api/siga/processos/2/vinculo/desfazer": { ok: true } } });
     fireEvent.click(screen.getByRole("button", { name: "Mais ações" }));

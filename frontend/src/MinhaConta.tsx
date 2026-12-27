@@ -874,7 +874,7 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
       );
     };
     return (
-      <Janela titulo="Alterar senha" formulario aoFechar={fecharSenha} focoAoFechar={() => botaoSenha.current}
+      <Janela titulo="Alterar senha" formulario presa={trocando} aoFechar={fecharSenha} focoAoFechar={() => botaoSenha.current}
         texto="Esta sessão continua aberta; as outras sessões com a sua conta são encerradas."
         pe={<>
           <button type="button" className="k-botao k-botao--contorno" disabled={trocando} onClick={fecharSenha}>Cancelar</button>
