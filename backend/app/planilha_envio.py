@@ -148,6 +148,21 @@ def _recusa(conn, m: dict, pacote: bool = False) -> str | None:
     return cartas_medicao.do_envio(conn, m, v)["recusa"]
 
 
+def limite_do_email(conn, contrato_id: int) -> int | None:
+    """Quantos bytes de anexo o e-mail da planilha/carta leva nesta obra; None onde ela nao sai por e-mail (o orgao pelo
+    portal, a obra sem este passo). A Nova medicao avisa ao anexar, antes de a carta ser assinada."""
+    c = conn.execute("SELECT * FROM contratos WHERE id=?", (contrato_id,)).fetchone()
+    if c is None or not c["orgao_id"] or carta_opcional(conn, contrato_id):
+        return None
+    return None if canal(pleitos._orgao(conn, dict(c))[1]) == "portal" else correio.MAX_TOTAL
+
+
+def _passou_do_email(total: int, saida: str) -> str:
+    mb = 1024 * 1024
+    return (f"Os anexos somam {total / mb:.1f}".replace(".", ",") + f" MB, e o e-mail leva até {correio.MAX_TOTAL // mb} MB: "
+            f"{saida}")
+
+
 def carta_opcional(conn, contrato_id: int) -> bool:
     """Issue #953 (Q8, decisao do dono de 06/12/2026): na obra cuja medicao nao tem o passo "Planilha e carta" (MT-PAR,
     SES, prefeituras, ou o passo tirado em `passos_medicao`) a carta e' a da nota e so' existe depois dela: o registro
@@ -818,7 +833,7 @@ def enviar_complemento(conn, usuario: dict, medicao_id: int, para: list[str], co
     if not para:
         raise ValueError("Informe ao menos um destinatário")
     if pv["total"] > correio.MAX_TOTAL:
-        raise ValueError("Anexos acima do limite do e-mail")
+        raise ValueError(_passou_do_email(pv["total"], "tire um documento ou anexe uma versão mais leve dele"))
     _conferir_anexos(anexos_previa, pv["anexos"])
     if mudou := destinatarios.mudou_desde_a_previa(sugeridos, pv, para, copia):
         raise AnexosMudaram(mudou)
@@ -1033,7 +1048,8 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
     if not para:
         raise ValueError("Informe ao menos um destinatário")
     if pv["total"] > correio.MAX_TOTAL:
-        raise ValueError("Anexos acima do limite do e-mail")
+        raise ValueError(_passou_do_email(pv["total"], "registre uma revisão com a planilha mais leve, sem as abas de "
+                                                       "memória, ou envie por fora e registre o envio externo"))
     _conferir_anexos(anexos_previa, pv["anexos"])
     if mudou := destinatarios.mudou_desde_a_previa(sugeridos, pv, para, copia):
         raise AnexosMudaram(mudou)

@@ -990,6 +990,33 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     expect(fd.getAll("documentos_tipos")).toEqual(["memoria"]);
   });
 
+  it("o que passa dos 25 MB do e-mail avisa ao anexar, com a saída, e não impede; no portal e no envio externo, não avisa", async () => {
+    const MB = 1024 * 1024;
+    const com = (f: File, mb: number) => { Object.defineProperty(f, "size", { value: mb * MB }); return f; };
+    const aviso = () => screen.queryByText(/o e-mail ao órgão leva até 25,0\sMB: com eles, o envio pelo sistema não sai\. Anexe uma versão mais leve/);
+    responder({ sug: { ...SUG, documentos: DOCS, limite_do_email: 25 * MB } });
+    await abrir();
+    await formularioPronto();
+    anexar("nm-planilha", com(xlsx("obra.xlsx"), 24));
+    expect(aviso()).toBeNull();
+    anexar("nm-doc-fotos", com(pdf("fotos.pdf"), 2));
+    expect(texto(aviso())).toContain("Não impede o registro.");
+    cleanup();
+    responder({ sug: { ...SUG, documentos: DOCS, limite_do_email: null } });
+    await abrir();
+    await formularioPronto();
+    anexar("nm-planilha", com(xlsx("obra.xlsx"), 26));
+    expect(aviso()).toBeNull();
+    cleanup();
+    responder({ sug: { ...SUG, documentos: DOCS, limite_do_email: 25 * MB } });
+    await abrir({ busca: { porta: "externo" } });
+    await formularioPronto();
+    anexar("nm-oficio", com(pdf("carta assinada.pdf"), 11));                     // o mesmo teto do "Anexar assinada" do passo
+    expect(document.getElementById("nm-oficio-erro")).toBeNull();
+    anexar("nm-planilha", com(xlsx("obra.xlsx"), 26));
+    expect(aviso()).toBeNull();
+  });
+
   it("planilha .xlsx acima de 40 MB, em PDF acima de 25 MB e arquivos que somam mais de 44 MB são recusados ao anexar, com o nome e o tamanho (#1020, #1019)", async () => {
     responder({ sug: { ...SUG, documentos: DOCS, carta_montada: true, reajuste_na_carta: false } });
     await abrir();

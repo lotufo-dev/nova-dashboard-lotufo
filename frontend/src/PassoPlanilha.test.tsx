@@ -1019,6 +1019,38 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
     return { ...tela, janela, envio };
   }
 
+  it("anexos acima do que o e-mail leva: o Enviar fica desligado, com o motivo ao lado e a saída", async () => {
+    const MB = 1024 * 1024;
+    api.mockImplementation(async (url: string) => (url === "/api/medicoes/5" ? detalhe()
+      : url === "/api/medicoes/5/envio-planilha/previa" ? { ...PREVIA, total: 26 * MB, limite: 25 * MB } : []));
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" });
+    fireEvent.change(within(janela).getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Montar o e-mail" }));
+    await within(janela).findByLabelText("Assunto");
+    const enviar = within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }) as HTMLButtonElement;
+    expect(enviar.disabled).toBe(true);
+    expect(within(janela).getByText("Os anexos passam do limite do e-mail.")).toBeTruthy();
+    expect(within(janela).getByText("Anexe uma versão mais leve da planilha, sem as abas de memória, ou envie por fora e registre o envio externo.")).toBeTruthy();
+  });
+
+  it("a revisão com planilha acima do que o e-mail leva avisa ao anexar; no órgão pelo portal, não", async () => {
+    const MB = 1024 * 1024;
+    const pacote_planilha = { carta: 0, planilha: 0, pecas: 2 * MB, total: 0, limite: 25 * MB };
+    for (const [pacote, avisa] of [[false, true], [true, false]] as const) {
+      api.mockImplementation(async (url: string) => (url === "/api/medicoes/5" ? detalhe({ pacote_planilha }, { pacote }) : []));
+      passo();
+      fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
+      const form = screen.getByRole("region", { name: "Registrar revisão Versão 2" });
+      const grande = new File(["PK"], "rev.xlsx");
+      Object.defineProperty(grande, "size", { value: 24 * MB });
+      fireEvent.change(form.querySelectorAll<HTMLInputElement>("input[type=file]")[1], { target: { files: [grande] } });
+      expect(!!within(form).queryByText(/^Os arquivos somam 26,0\sMB, e o e-mail ao órgão leva até 25,0\sMB/)).toBe(avisa);
+      cleanup();
+    }
+  });
+
   it("a janela não fecha no meio e diz que pode sair da página; a recusa solta a janela", async () => {
     const { janela, envio } = await enviando();
     expect(within(janela).getByRole("button", { name: "Enviando…" })).toBeTruthy();

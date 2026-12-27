@@ -22,7 +22,7 @@ import type { Medicao } from "./Medicoes";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
-import { dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
+import { avisoDoEmail, dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, SAIDA_DO_EMAIL, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
 import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
 
 // Passo 1 da pagina da medicao, "Planilha e carta", no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js:
@@ -572,6 +572,9 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
     planilha: !planilha ? "Anexe a planilha." : undefined,
   };
   const erro = (k: keyof typeof falta) => (tentou ? falta[k] : undefined);
+  // a revisao vai com os documentos que ja' estao no pacote; no orgao pelo portal nao ha' e-mail
+  const avisoEmail = avisoDoEmail((oficio?.size ?? 0) + (planilha?.size ?? 0) + (planilha ? d.pacote_planilha?.pecas ?? 0 : 0),
+    d.envio_planilha.pacote ? null : d.pacote_planilha?.limite);
 
   async function registrar() {
     setTentou(true);
@@ -634,6 +637,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
         </CampoRotulo>
       </Grade>
       {avisos.length > 0 && <div className="k-pilha k-pilha--2" role="status">{avisos.map(a => <Aviso key={a} tom="alerta" linha>{a}</Aviso>)}</div>}
+      {avisoEmail && <Aviso tom="alerta" papel="status">{avisoEmail} Não impede o registro.</Aviso>}
       {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
       {envio.erro && <Recusa>{envio.erro}</Recusa>}
     </CaixaForm>
@@ -1081,7 +1085,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
 
   // com pendencia, o e-mail espera a confirmacao da lista; sem ela, sai direto
   function enviar(msg: Mensagem) {
-    if (!previa) return;
+    if (!previa || acima) return;
     setRecusa("");
     if (comPendencia) { setConfirmar(msg); return; }
     void enviarJa(msg);
@@ -1151,7 +1155,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
         <>
           {enviando && !confirmar && <LadoRodape><p className="k-texto k-texto--pequeno">{PODE_SAIR}</p></LadoRodape>}
           <Botao disabled={enviando} onClick={aoFechar}>Descartar</Botao>
-          <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={clicarEnviar}>{enviando ? "Enviando…" : complemento ? "Enviar complemento" : `Enviar ${artigo(m)} ${nome(m)} ao órgão`}</Botao>
+          {acima && <LadoRodape><p className="k-texto k-texto--pequeno">Os anexos passam do limite do e-mail.</p></LadoRodape>}
+          <Botao tom="cheio" icone="correio" ocupado={enviando} disabled={acima} onClick={clicarEnviar}>{enviando ? "Enviando…" : complemento ? "Enviar complemento" : `Enviar ${artigo(m)} ${nome(m)} ao órgão`}</Botao>
         </>
       )} presa={enviando}>
       <div className="k-grade k-grade--principal">
@@ -1195,7 +1200,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
                 <span className="k-progresso__cabeca"><span>Tamanho dos anexos</span><span>{fmtTamanho(previa.total)} de {fmtTamanho(previa.limite)}</span></span>
                 <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ "--k-progresso": `${pct}%` } as React.CSSProperties} /></span>
               </div>
-              {acima && <Aviso tom="ruim">{`Anexos passam do limite: ${fmtTamanho(previa.total)} de ${fmtTamanho(previa.limite)} permitidos.`}</Aviso>}
+              {acima && <Aviso tom="ruim" titulo={`Anexos passam do limite: ${fmtTamanho(previa.total)} de ${fmtTamanho(previa.limite)} permitidos.`}>
+                {complemento ? "Tire um documento no passo Planilha e carta, ou troque por uma versão mais leve." : SAIDA_DO_EMAIL}</Aviso>}
               {comPendencia && <ListaPendencias pendencias={previa.pendencias} />}
             </>
           ) : (

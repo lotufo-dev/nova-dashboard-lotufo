@@ -1826,3 +1826,13 @@ def test_registro_externo_encerra_a_versao_vigente_retida_mesmo_com_a_anterior_t
     assert r.status_code == 201 and (r.json()["versao"], r.json()["desfaz"]) == (2, False), r.text
     s = _medicao(cl, mid)["envio_planilha"]
     assert [(e["versao"], e["origem"]) for e in s["envios"]] == [(2, "externo")] and s["reserva"]["saida"] == "encerrar"
+
+
+def test_anexos_acima_do_email_recusam_com_o_tamanho_e_a_saida(api, monkeypatch):
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    monkeypatch.setattr(correio, "MAX_TOTAL", 10)
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
+    assert r.status_code == 422 and r.json()["detail"].startswith("Os anexos somam 0,0 MB, e o e-mail leva até 0 MB: "), r.text
+    assert r.json()["detail"].endswith("sem as abas de memória, ou envie por fora e registre o envio externo")
+    assert _linha("SELECT count(*) AS n FROM envios")["n"] == 0

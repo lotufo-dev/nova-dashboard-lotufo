@@ -457,7 +457,8 @@ def _anexos_validados(oficio: UploadFile | None, planilha: UploadFile) -> list[t
         da_planilha = (_pdf_validado(planilha, TETO_PLANILHA), "pdf")   # gate Sol S5: o teto da planilha, nao 10 MB
     else:
         da_planilha = (arquivos.anexo_que_abre(planilha, TETO_PLANILHA_XLSX, "xlsx")[1], "xlsx")
-    return [(_pdf_validado(oficio), "pdf") if oficio is not None else None, da_planilha]
+    # a carta assinada tem o teto do "Anexar assinada" do passo: o pacote do DocuSign real passa de 10 MB
+    return [(_pdf_validado(oficio, pdfs.TETO_BYTES_PACOTE), "pdf") if oficio is not None else None, da_planilha]
 
 
 def peca_validada(arquivo: UploadFile) -> tuple[str, bytes, str]:

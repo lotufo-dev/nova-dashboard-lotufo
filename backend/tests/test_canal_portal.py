@@ -241,3 +241,15 @@ def test_quem_so_consulta_nao_baixa_o_pacote(portal):
     assert r.status_code == 200, r.text
     cl.cookies.set("sessao", r.cookies.get("sessao") or cl.cookies.get("sessao"))
     assert _pacote(cl, mid).status_code == 403
+
+
+def test_nova_medicao_sabe_quanto_o_email_leva(client_admin):
+    """A tela avisa ao anexar; no orgao pelo portal nao ha' e-mail, e na obra em que a carta e' a da nota (MT-PAR) a planilha
+    nao sai neste passo."""
+    def limite(cid):
+        return client_admin.get(f"/api/contratos/{cid}/planilhas/sugestao").json()["limite_do_email"]
+    sinfra = _aplicar(None)
+    assert limite(sinfra) == 25 * 1024 * 1024
+    assert limite(_linha("SELECT id FROM contratos WHERE nome_curto='Obra MTPAR'")["id"]) is None
+    _aplicar("portal")
+    assert limite(sinfra) is None

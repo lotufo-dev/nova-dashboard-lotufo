@@ -624,8 +624,9 @@ def test_planilha_invalida_nao_deixa_o_oficio_gravado(client_admin):
     assert _pasta_planilhas() == []
 
 
-def test_planilha_em_pdf_vai_a_25_mb_e_o_oficio_fica_em_10(client_admin):
-    """Gate Sol S5: a planilha/carta em PDF (Prefeitura e SES) tem o teto da planilha (25 MB), nao o do oficio."""
+def test_planilha_em_pdf_vai_a_25_mb_e_a_carta_assinada_a_40(client_admin):
+    """Gate Sol S5: a planilha/carta em PDF (Prefeitura e SES) vai a 25 MB; a carta assinada, a 40 MB, como no "Anexar
+    assinada" do passo."""
     from tests.conftest import _pdf_com_texto
     cid = _contrato(client_admin)
     grande = _pdf_com_texto("boletim da Lotufo") + b"\n%" + b"0" * (11 * 1024 * 1024) + b"\n"
@@ -633,7 +634,8 @@ def test_planilha_em_pdf_vai_a_25_mb_e_o_oficio_fica_em_10(client_admin):
              "valor": "1,00"}
     oficio_grande = {**_arquivos_planilha(), "oficio": ("oficio.pdf", grande, "application/pdf")}
     r = client_admin.post(f"/api/contratos/{cid}/planilhas", files=oficio_grande, data=dados)
-    assert r.status_code == 413 and r.json()["detail"] == "oficio.pdf: Arquivo acima do limite de 10 MB"
+    assert r.status_code == 201, r.text
+    dados["numero"] = 2
     planilha_grande = {**_arquivos_planilha(), "planilha": ("boletim.pdf", grande, "application/pdf")}
     r = client_admin.post(f"/api/contratos/{cid}/planilhas", files=planilha_grande, data=dados)
     assert r.status_code == 201, r.text

@@ -193,6 +193,7 @@ def sugestao(conn, contrato_id: int, tipo: str | None = None, competencia: str |
         s = _sugestao(conn, contrato_id, tipo_da_ultima(conn, contrato_id) if tipo is None else tipo, competencia)
         # #952: os documentos complementares que a abertura oferece para este tipo
         return {**s, "documentos": planilha_envio.documentos_da_abertura(conn, contrato_id, s["tipo"]),
+                "limite_do_email": planilha_envio.limite_do_email(conn, contrato_id),
                 **cartas_medicao.na_abertura(conn, contrato_id)}
 
 
