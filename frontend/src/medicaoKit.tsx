@@ -327,16 +327,6 @@ export function TotalVivo({ pedido, aprovado, diferenca, negativa, rotuloPedido 
 /** O traco do valor que falta. */
 export const Traco = () => <span className="k-vazio-valor">—</span>;
 
-/** A confirmacao no alto do passo depois de um ato (o Success Alert do kit, numa linha). */
-export function Confirmacao({ children }: { children: ReactNode }) {
-  return (
-    <div className="k-aviso k-aviso--bom k-aviso--linha" role="status">
-      <IconeKit nome="feito" className="k-aviso__icone" />
-      <p className="k-aviso__texto">{children}</p>
-    </div>
-  );
-}
-
 /** A recusa do servidor dentro do formulario, perto do botao, sem perder o digitado. */
 export function Recusa({ children }: { children: ReactNode }) {
   return (

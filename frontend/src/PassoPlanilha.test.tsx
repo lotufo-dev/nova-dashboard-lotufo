@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { SEM_RESPOSTA_DO_REGISTRO } from "./arquivosKit";
 import { demorar, sairDaVista } from "./arquivosTeste";
 import type { Medicao } from "./Medicoes";
 import { ProvedorMensagens } from "./mensagemFlutuante";
@@ -169,6 +170,88 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(registrar.textContent).toBe("Enviando… 40%");
     await demorar();
     expect(within(form).getByRole("progressbar", { name: "Envio dos arquivos" }).textContent).toMatch(/^Enviando 1 arquivo, 100\sKB: 40%$/);
+  });
+
+  // o botao voltava antes de o formulario sair da tela: o segundo clique registrava de novo, era recusado, e a recusa ficava
+  // num aviso que nao saia, sobre um registro que deu certo
+  it("registrado o envio, o botão só volta com o passo relido: o segundo clique não registra outro nem deixa aviso", async () => {
+    let atual = detalhe(), reler: (() => void) | null = null;
+    api.mockImplementation((url: string) => (url !== "/api/medicoes/5" ? Promise.resolve([])
+      : apiForm.mock.calls.length > 0 ? new Promise(ok => { reler = () => ok(atual); }) : Promise.resolve(atual)));
+    apiForm.mockImplementation(async () => { atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }); return { envio_auditoria_id: 77 }; });
+    passo();
+    const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+    const registrar = within(form).getByRole("button", { name: "Registrar envio externo" });
+    fireEvent.click(registrar);
+    expect(await screen.findByText("Envio registrado.")).toBeTruthy();
+    expect([registrar.textContent, registrar.getAttribute("aria-busy")]).toEqual(["Registrando…", "true"]);
+    fireEvent.click(registrar);
+    fireEvent.submit(form.querySelector("form") ?? form.closest("form")!);
+    await act(async () => reler!());
+    expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  describe("a resposta do registro que se perde", () => {
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+    /** O pedido chega inteiro ao servidor e a resposta nao volta; `gravou` muda o que ele tem. */
+    const perde = (gravou: () => void = () => {}) => apiForm.mockImplementation(async (_url: string, _fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => {
+      aoProgresso({ enviados: 9, total: 9 }); gravou(); throw QUEDA; });
+
+    it("envio externo registrado: o passo mostra o envio, com a confirmação e o Desfazer, sem mandar conferir", async () => {
+      let atual = detalhe();
+      servidor(() => atual);
+      perde(() => { atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }); });
+      passo();
+      fireEvent.click(within(await screen.findByRole("region", { name: "Registrar envio externo" })).getByRole("button", { name: "Registrar envio externo" }));
+      const aviso = (await screen.findByText("Envio registrado.")).closest<HTMLElement>(".k-toast")!;
+      expect(within(aviso).getByRole("button", { name: "Desfazer" })).toBeTruthy();
+      expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("envio externo que não entrou: pede para conferir o registro, e não um arquivo que não foi", async () => {
+      servidor(() => detalhe());
+      perde();
+      passo();
+      const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+      fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
+      expect((await within(form).findByRole("alert")).textContent).toBe(SEM_RESPOSTA_DO_REGISTRO);
+      expect(within(form).getByRole("button", { name: "Registrar envio externo" }).getAttribute("aria-busy")).toBeNull();
+    });
+
+    it("revisão registrada: a caixa fecha com a confirmação, e as versões mostram a nova", async () => {
+      let atual = detalhe({}, { carta_montada: true });
+      servidor(() => atual);
+      perde(() => { atual = detalhe({ planilhas: [V1, V2] }, { carta_montada: true }); });
+      passo();
+      fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
+      const form = screen.getByRole("region", { name: "Registrar revisão Versão 2" });
+      fireEvent.change(within(form).getByLabelText(/Motivo/), { target: { value: V2.motivo } });
+      fireEvent.change(form.querySelector("input[type=file]")!, { target: { files: [new File(["PK"], "planilha-rev01.xlsx")] } });
+      fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
+      expect(await screen.findByText("Revisão registrada: Versão 2 da 4ª medição.")).toBeTruthy();
+      expect(await screen.findByRole("table", { name: "Versões da planilha e carta" })).toBeTruthy();
+      expect(screen.queryByRole("region", { name: "Registrar revisão Versão 2" })).toBeNull();
+    });
+
+    it("reajuste atrasado registrado: segue para a página dele", async () => {
+      const lista: object[] = [{ id: 5, numero: 4, tipo: "execucao", competencia: "2026-08", estado: "planilha_enviada" },
+        { id: 70, numero: 3, tipo: "reajuste", competencia: "2026-07", estado: "planilha_gerada" }];
+      servidor(() => detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }), { "/api/contratos/9/medicoes": lista });
+      perde(() => { lista.push({ id: 77, numero: 4, tipo: "reajuste", competencia: "2026-08", estado: "planilha_gerada" }); });
+      const ir = vi.spyOn(rota, "ir").mockImplementation(() => {});
+      passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+      fireEvent.click(await screen.findByRole("button", { name: "Registrar reajuste atrasado" }));
+      const form = screen.getByRole("region", { name: "Registrar reajuste atrasado" });
+      fireEvent.change(within(form).getByLabelText(/Valor do reajuste/), { target: { value: "1.234,56" } });
+      fireEvent.change(form.querySelector("input[type=file]")!, { target: { files: [new File(["PK"], "reajuste.xlsx")] } });
+      fireEvent.click(within(form).getByRole("button", { name: "Registrar reajuste" }));
+      await waitFor(() => expect(ir).toHaveBeenCalledWith({ tela: "medicao", obra: 9, id: 77 }));
+      expect(screen.queryByRole("alert")).toBeNull();
+      ir.mockRestore();
+    });
   });
 
   it("o Desfazer recusado aparece no passo; com o passo fora da tela, vai para a página", async () => {
@@ -342,7 +425,7 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.queryByText("Documentos que o órgão exige")).toBeNull();
   });
 
-  it("Registrar revisão abre a caixa: motivo com 10 caracteres ou mais, os arquivos, e a confirmação no alto", async () => {
+  it("Registrar revisão abre a caixa: motivo com 10 caracteres ou mais, os arquivos, e a confirmação na mensagem", async () => {
     let atual = detalhe();
     servidor(() => atual, { "/api/contratos/9/planilhas/avisos?tipo=execucao&numero=4&competencia=2026-08&periodo_inicio=2026-08-01": { avisos: ["O período se sobrepõe ao da 3ª medição"] } });
     apiForm.mockImplementation(async () => { atual = detalhe({ planilhas: [V1, V2] }); return { versao: 2 }; });
@@ -370,7 +453,9 @@ describe("Passo Planilha e carta: a vez", () => {
     expect([fd.get("motivo"), fd.get("periodo_inicio"), fd.get("periodo_fim"), fd.get("valor")])
       .toEqual(["Fiscal pediu a retirada do item 3.2", "2026-08-01", "2026-08-31", "12.345,67"]);
     expect((fd.get("oficio") as File).name).toBe("oficio-rev01.pdf");
-    expect(await screen.findByText("Revisão registrada: Versão 2 da 4ª medição. Falta registrar o envio da Versão 2 ao órgão.")).toBeTruthy();
+    // no alto do passo, ficava fora da vista de quem clicou no fim da caixa
+    const aviso = (await screen.findByText("Revisão registrada: Versão 2 da 4ª medição.")).closest(".k-toast")!;
+    expect(aviso.querySelector(".k-toast__texto")!.textContent).toBe("Falta registrar o envio da Versão 2 ao órgão.");
     expect(aoMudar).toHaveBeenCalled();
     expect(await screen.findByRole("table", { name: "Versões da planilha e carta" })).toBeTruthy();
   });
@@ -421,7 +506,7 @@ describe("Passo Planilha e carta: a vez", () => {
     const [, fd] = apiForm.mock.calls[0] as [string, FormData];
     expect(fd.get("oficio")).toBeNull();
     expect((fd.get("planilha") as File).name).toBe("planilha-rev01.xlsx");
-    expect(await screen.findByText("Revisão registrada: Versão 2 da 4ª medição. Falta montar a carta e registrar o envio da Versão 2 ao órgão.")).toBeTruthy();
+    expect(await screen.findByText("Falta montar a carta e registrar o envio da Versão 2 ao órgão.")).toBeTruthy();
   });
 
   it("revisão registrada e não enviada é a vez: “… · Versão 2”, sem Registrar revisão, com Versões e Comparar versões; avisa a página", async () => {
@@ -490,7 +575,9 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(trazidos).toEqual([ficha()]);       // nasce no fim da lista, que pode ser comprida
     envio.andar(40);
     expect(ficha().textContent).toMatch(/^laudo\.pdfEnviando… 40% de 100\sKB$/);
-    expect((within(bloco).getByRole("button", { name: "Anexar Relatório fotográfico" }) as HTMLButtonElement).disabled).toBe(true);
+    // parado sem `disabled`, que tiraria o foco de quem acabou de escolher o arquivo
+    const outro = within(bloco).getByRole("button", { name: "Anexar Relatório fotográfico" }) as HTMLButtonElement;
+    expect([outro.disabled, outro.getAttribute("aria-disabled")]).toEqual([false, "true"]);
     await envio.fim(new ApiErro(422, "O PDF não abre"));
     expect(within(bloco).getByRole("alert").textContent).toContain("O PDF não abre");
     // a pessoa abre a escolha de outro documento e desiste: a ficha continua sendo do laudo
@@ -859,19 +946,53 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
     return { ...tela, janela, envio };
   }
 
-  it("a janela não fecha no meio e diz que pode sair da página; a recusa solta a janela", async () => {
+  it("enquanto envia, diz que pode sair da página; a recusa aparece na janela, à vista", async () => {
     const { janela, envio } = await enviando();
     expect(within(janela).getByRole("button", { name: "Enviando…" })).toBeTruthy();
     expect(within(janela).getByText(/^Pode sair desta página: o envio continua no servidor/)).toBeTruthy();
-    expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
-    fireEvent(janela, new Event("cancel", { cancelable: true }));              // o Esc
-    expect(screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" })).toBe(janela);
     const trazidos = vigiarAVista();
     await act(async () => { envio.erro(new ApiErro(422, "Anexos acima do limite do e-mail")); });
     expect(within(janela).getByRole("alert").textContent).toBe("Anexos acima do limite do e-mail");
     expect(trazidos).toEqual([within(janela).getByRole("alert")]);       // embaixo do e-mail, com o botão no rodapé
-    expect(within(janela).getByRole("button", { name: "Fechar" })).toBeTruthy();
     expect(within(janela).queryByText(/^Pode sair desta página/)).toBeNull();
+  });
+
+  // dizia "Pode sair desta página" e trancava a saida: sem o X, com o Esc morto
+  it.each([
+    ["sai", (e: { ok: (r: unknown) => void }) => e.ok({ envio_id: 1 }), "Planilha enviada ao órgão.", /^Para protocolo@exemplo\.com\.br, às/],
+    ["é recusado", (e: { erro: (e: Error) => void }) => e.erro(new ApiErro(422, "Anexos acima do limite do e-mail")), "Não foi possível enviar a planilha", /^034\/2025 · Obra Exemplo, 4ª medição\. Anexos acima do limite do e-mail\.$/],
+  ])("a janela se fecha no meio do envio; quando o e-mail %s, a mensagem diz", async (_caso, fim, titulo, texto) => {
+    const { janela, envio } = await enviando();
+    fireEvent.click(within(janela).getByRole("button", { name: "Fechar" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => { fim(envio as never); });
+    const aviso = (await screen.findByText(titulo)).closest<HTMLElement>(".k-toast")!;
+    expect(aviso.querySelector(".k-toast__texto")!.textContent).toMatch(texto);
+  });
+
+  it("com pendência, a janela da confirmação também se fecha no meio, e o e-mail segue saindo na de trás", async () => {
+    const pendente = { ...PREVIA, pendencias: [{ codigo: "anexo", mensagem: "Falta o laudo" }] };
+    let recusar!: (e: Error) => void;
+    api.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === "/api/medicoes/5") return Promise.resolve(detalhe());
+      if (url === "/api/medicoes/5/envio-planilha/previa") return Promise.resolve(pendente);
+      if (url === "/api/medicoes/5/envio-planilha" && opts?.method === "POST") return new Promise((_ok, erro) => { recusar = erro; });
+      return Promise.resolve([]);
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" });
+    fireEvent.change(within(janela).getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Montar o e-mail" }));
+    await within(janela).findByLabelText("Assunto");
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    const confirmar = screen.getByRole("dialog", { name: "Enviar a 4ª medição com pendências?" });
+    fireEvent.click(within(confirmar).getByRole("button", { name: "Confirmar e enviar" }));
+    fireEvent.click(within(confirmar).getByRole("button", { name: "Fechar" }));
+    expect(screen.queryByRole("dialog", { name: /com pendências/ })).toBeNull();
+    expect(within(janela).getByRole("button", { name: "Enviando…" }).getAttribute("aria-busy")).toBe("true");
+    await act(async () => recusar(new ApiErro(422, "Anexos acima do limite do e-mail")));
+    expect(within(janela).getByRole("alert").textContent).toBe("Anexos acima do limite do e-mail");
   });
 
   it("a conexão cai com o e-mail já enviado: a medição relida confirma, e a mensagem diz que saiu e para quem", async () => {
@@ -906,7 +1027,7 @@ describe("Passo Planilha e carta: o e-mail ao órgão enquanto sai", () => {
     const { rerender, envio } = await enviando();
     rerender(<ProvedorMensagens><p>Início</p></ProvedorMensagens>);
     await act(async () => { envio.erro(new ApiErro(422, "Anexos acima do limite do e-mail")); });
-    const aviso = (await screen.findByText("Envio ao órgão não confirmado")).closest<HTMLElement>(".k-toast")!;
+    const aviso = (await screen.findByText("Não foi possível enviar a planilha")).closest<HTMLElement>(".k-toast")!;
     expect(aviso.textContent).toContain("Anexos acima do limite do e-mail.");
   });
 });
