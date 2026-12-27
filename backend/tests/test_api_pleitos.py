@@ -503,6 +503,20 @@ def test_oficio_nao_sai_diferente_da_previa_que_a_pessoa_conferiu(api, monkeypat
     assert len(falso.enviados) == 1
 
 
+def test_a_carta_para_assinar_e_a_assinada_se_baixam_separadas(api):
+    """Com a assinada anexada, quem baixa para assinar recebe a montada; a assinada tem o proprio nome de arquivo."""
+    cl, cid, _ = api
+    pid, _ = _pronto(cl, cid)
+    montada, assinada, padrao = (cl.get(f"/api/pleitos/{pid}/documento{q}") for q in ("?qual=montada", "?qual=assinada", ""))
+    p = cl.get(f"/api/pleitos/{pid}").json()
+    assert [hashlib.sha256(r.content).hexdigest() for r in (montada, assinada, padrao)] == \
+        [p["montado_sha256"], p["assinado_sha256"], p["assinado_sha256"]]
+    assert "assinada.pdf" in assinada.headers["content-disposition"]
+    assert "assinada" not in montada.headers["content-disposition"]
+    assert cl.post(f"/api/pleitos/{pid}/montar", json={}).status_code == 200
+    assert cl.get(f"/api/pleitos/{pid}/documento?qual=assinada").status_code == 404      # a carta nova ainda nao tem
+
+
 def test_corpo_formatado_do_pleito_sai_sanitizado(api, tmp_path):
     """Issue #191: o HTML do editor passa pela lista fechada antes de ir ao orgao."""
     from tests.test_html_email import LIMPO, PERIGOSO, corpo_enviado

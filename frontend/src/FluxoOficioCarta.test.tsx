@@ -25,7 +25,7 @@ const botao = (nome: string) => screen.getByRole("button", { name: nome }) as HT
 const texto = () => document.getElementById("carta-pleito-4") as HTMLTextAreaElement;
 const escrever = (valor: string) => fireEvent.change(texto(), { target: { value: valor } });
 const chamou = (rota: string) => api.mock.calls.some(c => c[0] === rota);
-const pdf = () => screen.queryByRole("link", { name: /^Baixar/ });
+const pdf = () => screen.queryByRole("link", { name: /^Baixar (para assinar|a carta)/ });
 
 afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
 
@@ -38,7 +38,7 @@ describe("Texto da carta mudado e ainda não montado", () => {
     expect(falta.textContent).toContain("O texto da carta mudou e ainda não está no PDF: monte a carta de novo");
     expect(falta.textContent).toContain("o PDF assinado deixa de valer e a carta nova precisa ser assinada");
     expect(pdf()).toBeNull();
-    expect(botao("Baixar (3 páginas)").disabled).toBe(true);
+    expect(botao("Baixar para assinar (3 páginas)").disabled).toBe(true);
     expect((screen.getByLabelText("Anexar o PDF assinado") as HTMLInputElement).disabled).toBe(true);
     expect(botao("Prévia do e-mail").disabled).toBe(true);
     expect(botao("Montar carta").disabled).toBe(false);
@@ -149,5 +149,17 @@ describe("A prévia aberta e o ofício que mudou depois dela", () => {
     fireEvent.click(janela().getByRole("button", { name: "Montar de novo" }));
     expect(await screen.findByText("Carta montada.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Baixar a carta", () => {
+  it("para assinar, vem a montada; a assinada tem o próprio link, e só depois de anexada", () => {
+    const { rerender } = naTela(PLEITO);
+    const destino = (nome: string) => screen.queryByRole("link", { name: nome })?.getAttribute("href");
+    expect(destino("Baixar para assinar (3 páginas)")).toBe("/api/pleitos/4/documento?qual=montada");
+    expect(destino("Baixar a assinada")).toBe("/api/pleitos/4/documento?qual=assinada");
+    rerender(<ProvedorMensagens><CartaoPleito p={{ ...PLEITO, situacao: "montado", assinado_arquivo: null, conferencia: null }} podeEditar aoMudar={() => {}} /></ProvedorMensagens>);
+    expect(destino("Baixar para assinar (3 páginas)")).toBeTruthy();
+    expect(destino("Baixar a assinada")).toBeUndefined();
   });
 });

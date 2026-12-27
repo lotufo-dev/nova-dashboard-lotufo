@@ -344,7 +344,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   }
   const itens = itensDoPleito(p);
   const falta = naoMontada ? [naoMontada, ...p.pendencias] : p.pendencias;
-  const rotuloDoPdf = `Baixar${p.montado_paginas ? ` (${contar(p.montado_paginas, "página", "páginas")})` : ""}`;
+  const rotuloDoPdf = `Baixar para assinar${p.montado_paginas ? ` (${contar(p.montado_paginas, "página", "páginas")})` : ""}`;
 
   const situacao = p.situacao === "enviado" ? `enviado ${p.enviado_em ? fmtDataPura(p.enviado_em.slice(0, 10)) : ""}`.trim() : p.situacao;
   return (
@@ -399,7 +399,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                 {/* primario so' enquanto a carta nao foi montada: depois dela o passo e' assinar e enviar */}
                 <Botao tom={p.nome_documento ? "contorno" : "cheio"} {...botaoDe("montar")} gerundio="Montando…" onClick={() => { if (p.assinado_arquivo && !naoMontada) setTrocarAssinada(true); else void montar(); }}>Montar carta</Botao>
                 {naoMontada ? <Botao disabled>{rotuloDoPdf}</Botao> : p.nome_documento && (
-                  <Baixar cara="botao" controle={carta} href={`/api/pleitos/${p.id}/documento`} nome={p.nome_documento}>{rotuloDoPdf}</Baixar>
+                  <Baixar cara="botao" controle={carta} href={`/api/pleitos/${p.id}/documento?qual=montada`} nome={p.nome_documento}>{rotuloDoPdf}</Baixar>
                 )}
               </div>
             )}
@@ -420,6 +420,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                   onChange={ev => { const f = escolhido(ev.currentTarget); if (f) anexarAssinado(f); }} />
               </label>
               <FichaDoEnvio envio={assinado} aoTentar={anexarAssinado} />
+              {p.assinado_arquivo && <Baixar icone style={{ justifySelf: "start" }} href={`/api/pleitos/${p.id}/documento?qual=assinada`}
+                nome={p.nome_documento}>Baixar a assinada</Baixar>}
               {recusa("assinado")}
             </div>
           )}

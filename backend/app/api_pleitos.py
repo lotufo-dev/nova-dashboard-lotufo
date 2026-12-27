@@ -409,12 +409,16 @@ def atualizar_curva_s(pid: ID, usuario: dict = Depends(exigir("editar_cadastros"
 
 
 @router.get("/api/pleitos/{pid}/documento")
-def documento(pid: ID, _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+def documento(pid: ID, qual: Literal["montada", "assinada"] | None = None, _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
+    """A carta `montada` (a que se baixa para assinar) ou a `assinada`; sem `qual`, a que vai (ou foi) ao orgao."""
     d = pleitos.detalhe(conn, pid)
+    nome = d["nome_documento"] or f"{d['numero_oficio'] or 'carta'}.pdf"
+    if qual:        # a assinada leva o nome dela: as duas iguais na pasta de downloads se trocavam
+        return _arquivo(d[f"{qual[:-1]}o_arquivo"], nome if qual == "montada" else f"{nome.removesuffix('.pdf')} - assinada.pdf")
     # a que saiu por fora e' o PDF que a pessoa anexou no registro: a montada aqui pode nao ser a que foi
     rel = d["envio_externo_arquivo"] if d["envio_externo_meio"] else d["assinado_arquivo"] or d["montado_arquivo"]
-    return _arquivo(rel, d["nome_documento"] or f"{d['numero_oficio'] or 'carta'}.pdf")
+    return _arquivo(rel, nome)
 
 
 @router.post("/api/pleitos/{pid}/assinado")
