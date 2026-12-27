@@ -131,10 +131,10 @@ export const ROTULO_DO_ATO: Record<AtoDaLista, string> = {
 
 /** "nov/2026". */
 export const compCurta = fmtMesAno;
-/** O apoio da obra nao iniciada na Fila e no Mes: a prevista que ela ja' tem ali, "última em set/2026" ou, sem medicao
- *  nenhuma, "sem medições". */
+/** O apoio da obra nao iniciada na Fila e no Mes: a que ja' se lancou a' mao ali, "última em set/2026" ou, sem medicao nenhuma,
+ *  "sem medições". Nas outras, a Nova medicao continua a primeira prevista, que pode ser a de outro mes: nada diz o nº. */
 export const ultimaMedicao = (comp: string | null | undefined, prevista?: PrevistaDoMes | null) =>
-  prevista ? `${prevista.medicao} prevista` : comp ? `última em ${fmtMesAno(comp)}` : "sem medições";
+  prevista?.a_mao ? `${prevista.medicao} prevista` : comp ? `última em ${fmtMesAno(comp)}` : "sem medições";
 /** Onde se inicia a medicao da obra "não iniciada": a Nova medicao, na competencia da linha; a que ja' se lancou a' mao, na
  *  pagina dela. */
 export const ondeIniciar = (obra: number, competencia: string, prevista?: PrevistaDoMes | null): { para: Rota; busca?: Busca; ato: string } =>

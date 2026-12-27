@@ -572,8 +572,8 @@ def test_pagina_da_obra_diz_nao_iniciada_pela_mesma_conta_da_fila(conn, cenario)
 
 def test_prevista_que_ja_existe_no_mes_aparece_na_obra_nao_iniciada(conn, cenario):
     """Na obra sem regra de espelho ativa a medicao se lanca a' mao, nasce prevista e segue pela pagina dela: a Nova medicao
-    recusa a que ja' existe. A Fila, o Mes e o cartao da pagina da obra dizem qual e', em vez de que nao ha' medicao. Com a
-    regra ativa, a Nova medicao continua a prevista."""
+    recusa a que ja' existe. A Fila, o Mes e a pagina da obra a recebem, com `a_mao`, em vez de dizer que nao ha' medicao. Com
+    a regra ativa, a Nova medicao continua a prevista."""
     from app import ficha_obra, medicoes_mes
     c = conn
     sinfra = c.execute("SELECT orgao_id FROM contratos WHERE id=?", (cenario["a"],)).fetchone()[0]

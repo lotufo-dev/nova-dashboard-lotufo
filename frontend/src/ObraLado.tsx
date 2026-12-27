@@ -66,7 +66,7 @@ function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andam
           {inicio && aIniciar && (
             <li className="k-lista__item">
               <span className="k-lista__textos">
-                <span className="k-lista__titulo">{prevista ? `${prevista.medicao} · ${fmtMesAno(aIniciar)}` : `${fmtMesAno(aIniciar)} · não iniciada`}</span>
+                <span className="k-lista__titulo">{prevista?.a_mao ? `${prevista.medicao} · ${fmtMesAno(aIniciar)}` : `${fmtMesAno(aIniciar)} · não iniciada`}</span>
                 <span className="k-lista__apoio">{prevista ? "competência em trabalho, medição prevista" : "competência em trabalho, ainda sem medição"}</span>
               </span>
               {podeEditar && (

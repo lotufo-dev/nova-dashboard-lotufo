@@ -352,9 +352,10 @@ def a_iniciar(conn, competencia: str) -> set[int]:
 
 def previstas_na(conn, competencia: str) -> dict[int, dict]:
     """{obra: a medicao prevista que ela ja' tem na competencia}, a de execucao antes da de projeto: {"id", "medicao": "1ª
-    medição", "a_mao"}. A obra so' com prevista segue "não iniciada", e a Fila, o Mes e a pagina da obra dizem qual e'.
-    `a_mao`: a obra sem regra de espelho ativa lanca a medicao a' mao, e a Nova medicao recusa a que ja' existe: ela segue
-    pela pagina dela. Nas outras, a Nova medicao continua a prevista."""
+    medição", "a_mao"}. A obra so' com prevista segue "não iniciada". `a_mao`: a obra sem regra de espelho ativa lanca a
+    medicao a' mao, e a Nova medicao recusa a que ja' existe: a Fila, o Mes, a Inicio e a pagina da obra dizem qual e' e
+    abrem a pagina dela. Nas outras, a Nova medicao continua a PRIMEIRA prevista (`medicao_planilhas._sugestao`), que pode
+    ser a de outro mes: as telas nao dizem o nº."""
     ativas = {r[0] for r in conn.execute("SELECT contrato_id FROM espelho_regras WHERE situacao='ativa'")}
     out: dict[int, dict] = {}
     for r in conn.execute("SELECT id, contrato_id, numero, tipo FROM medicoes WHERE competencia=? AND estado='prevista' "

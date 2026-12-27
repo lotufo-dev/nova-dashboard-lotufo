@@ -139,6 +139,7 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     expect(within(lancada).getByRole("link", { name: "Abrir a medição: Obra Lançada" }).getAttribute("href")).toBe("/obras/8/medicoes/81");
     expect(texto(lancada)).toContain("1ª medição prevista");
     expect(within(prevista).getByRole("link", { name: "Iniciar medição: Obra Prevista" }).getAttribute("href")).toBe("/obras/9/medicoes/nova?competencia=2026-11");
+    expect(texto(prevista)).toContain("sem medições");         // o nº que a Nova medicao vai usar pode ser outro
   });
 
   it("abre com o título, as três vistas com a contagem na Fila, as colunas e os grupos por responsável", async () => {

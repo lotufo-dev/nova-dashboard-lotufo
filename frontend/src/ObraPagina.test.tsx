@@ -85,9 +85,10 @@ describe("a página da obra no kit", () => {
     });
 
   // a obra sem regra de espelho lanca a medicao a' mao: ela nasce prevista, e a Nova medicao recusaria a que ja' existe
-  it.each([[true, "Abrir a medição", "/obras/7/medicoes/31", "/obras/7/medicoes/nova"],
-    [false, "Iniciar medição", "/obras/7/medicoes/nova?competencia=2026-11", "/obras/7/medicoes/nova?competencia=2026-11"]])(
-    "a prevista que já existe no mês aparece no cartão, com o caminho dela (lançada à mão: %s)", async (aMao, ato, destino, nova) => {
+  // (com a regra ativa, a Nova medicao continua a PRIMEIRA prevista, que pode ser a de outro mes: o cartao nao diz o nº)
+  it.each([[true, "1ª medição · nov/2026", "Abrir a medição", "/obras/7/medicoes/31", "/obras/7/medicoes/nova"],
+    [false, "nov/2026 · não iniciada", "Iniciar medição", "/obras/7/medicoes/nova?competencia=2026-11", "/obras/7/medicoes/nova?competencia=2026-11"]])(
+    "a prevista que já existe no mês aparece no cartão, com o caminho dela (lançada à mão: %s)", async (aMao, titulo, ato, destino, nova) => {
       api.mockImplementation(async (c: string) => {
         if (c === "/api/contratos/7/cabecalho") return CAB;
         if (c === "/api/contratos/7/ficha") return { topo: { vigente_centavos: 100_01, medido_centavos: 1, saldo_centavos: 100_00, reajuste_centavos: 0 },
@@ -101,8 +102,8 @@ describe("a página da obra no kit", () => {
       render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
       const link = await screen.findByRole("link", { name: ato });
       expect(link.getAttribute("href")).toBe(destino);
-      expect(link.closest("li")!.textContent).toContain("1ª medição · nov/2026");
-      expect(link.closest("li")!.textContent).not.toContain("sem medição");
+      expect(link.closest("li")!.querySelector(".k-lista__titulo")!.textContent).toBe(titulo);
+      expect(link.closest("li")!.querySelector(".k-lista__apoio")!.textContent).toBe("competência em trabalho, medição prevista");
       expect(screen.getByRole("link", { name: "Nova medição" }).getAttribute("href")).toBe(nova);
     });
 

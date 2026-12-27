@@ -267,7 +267,7 @@ function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera:
           <tr key={`${l.contrato_id}-${l.medicao_id}`} className="k-tabela__linha">
             <th scope="row" className="k-tabela__principal">
               <NomeDaObra l={l} para={destinoDaLinha(l)} ir={ir} />
-              <span className="k-tabela__sub">{[l.contratante, l.medicao ?? (l.prevista && ultimaMedicao(null, l.prevista))].filter(Boolean).join(" · ")}</span>
+              <span className="k-tabela__sub">{[l.contratante, l.medicao ?? (l.prevista?.a_mao && ultimaMedicao(null, l.prevista))].filter(Boolean).join(" · ")}</span>
             </th>
             <td data-rotulo="Situação"><Selo pequeno tom={nao ? "neutro" : "alerta"}>{nao ? "Não iniciada" : l.acao === "corrigir_reenviar" ? "Não entregue" : "Registrada, não enviada"}</Selo></td>
             <td data-rotulo="Sem movimentação"><SemMovimentacao l={l} hoje={lista.hoje} /></td>
