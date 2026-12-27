@@ -704,10 +704,14 @@ def outra_metade(conn, m):
     medicao principal, a de execucao quando existe; sem ela, a de projeto. Com execucao de mesmo nº e competencia, o
     projeto fica sozinho (`medicao_planilhas.execucao_do_mesmo_numero`). No par com o projeto, o reajuste previsto sem
     pedido (o criado com as planilhas antigas e nunca espelhado) nao e' metade: nao segura o envio do projeto. Com a
-    execucao, ele continua sendo a metade dela."""
+    execucao, ele continua sendo a metade dela. A execucao prevista com baixa nao mediu no mes, nunca tera' nota e nao tem
+    par (como no espelho, `espelhos._reajuste_e_da_execucao`): o reajuste fica com o projeto."""
+    if m["tipo"] == "execucao" and m["estado"] == "prevista" and m["id"] in ids_com_baixa(conn):
+        return None
+
     def ativa(tipo):
         return conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=? AND competencia=? "
-                            "AND estado NOT IN ('cancelada', 'desistida')",
+                            f"AND estado NOT IN ('cancelada', 'desistida') AND NOT (tipo='execucao' AND {SQL_COM_BAIXA})",
                             (m["contrato_id"], m["numero"], tipo, m["competencia"])).fetchone()
 
     def previsto_sem_pedido(r):

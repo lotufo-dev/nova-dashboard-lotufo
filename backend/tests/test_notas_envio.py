@@ -2980,6 +2980,28 @@ def _projeto(c, mid):
     c.commit()
 
 
+def test_execucao_com_baixa_nao_segura_o_reajuste_do_projeto(svc):
+    """A execucao prevista que recebeu baixa nao mediu no mes e nunca tera' nota: o par do reajuste e' o projeto, como no
+    espelho, e os dois saem no mesmo e-mail. Antes da baixa, o reajuste continua com a execucao."""
+    c, ids = svc
+    proj, reaj = ids["sinfra_exec"], ids["sinfra_reaj"]
+    _projeto(c, proj)
+    c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado) SELECT contrato_id, numero, 'execucao', "
+              "competencia, 'prevista' FROM medicoes WHERE id=?", (proj,))
+    exe = c.execute("SELECT MAX(id) FROM medicoes").fetchone()[0]
+    c.commit()
+
+    def linha(mid):
+        return c.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone()
+    assert medicoes.outra_metade(c, linha(reaj))["id"] == exe and medicoes.outra_metade(c, linha(proj)) is None
+    assert notas_envio.espera(c, linha(reaj))["medicao_id"] == exe
+    medicoes.dar_baixa(c, ids["uid"], exe, "a obra não mediu no mês")
+    assert medicoes.outra_metade(c, linha(reaj))["id"] == proj and medicoes.outra_metade(c, linha(proj))["id"] == reaj
+    assert medicoes.outra_metade(c, linha(exe)) is None and notas_envio.espera(c, linha(reaj)) is None
+    sinfra, = _por_contrato(notas_envio.a_enviar(c, HOJE), ids["sinfra"])
+    assert (sinfra["medicao_ids"], sinfra["espera"]) == ([proj, reaj], None)
+
+
 def test_projeto_sem_execucao_forma_o_par_com_o_reajuste(svc):
     c, ids = svc
     proj, reaj = ids["sinfra_exec"], ids["sinfra_reaj"]
