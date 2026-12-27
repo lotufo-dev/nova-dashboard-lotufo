@@ -11,7 +11,7 @@ const PAGINA = `<head><script type="module" src="/assets/index.js"></script>\n  
 describe("a folha de estilo da entrada", () => {
   it("é pedida com pressa e só passa a valer quando chega (ou falha), no mesmo lugar da ordem", () => {
     const html = aplicar(PAGINA);
-    const folha = '<link rel="stylesheet" crossorigin href="/assets/index-Abc.css" media="print" onload="this.media=\'all\'" onerror="this.media=\'all\'">';
+    const folha = '<link rel="stylesheet" crossorigin href="/assets/index-Abc.css" data-entrada media="print" onload="this.media=\'all\'" onerror="this.media=\'all\'">';
     expect(html).toContain('<link rel="preload" as="style" crossorigin href="/assets/index-Abc.css">');
     expect(html.indexOf(folha)).toBeGreaterThan(html.indexOf("/assets/index.js"));
     expect(html.indexOf(folha)).toBeLessThan(html.indexOf(DEPOIS));

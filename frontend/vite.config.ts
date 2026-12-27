@@ -14,7 +14,7 @@ export const folhaSemSegurar: Plugin = {
       const [link, atributos] = /<link rel="stylesheet"([^>]*)>/.exec(html) ?? [];
       if (!link) throw new Error("folha-sem-segurar: o index.html saiu sem a folha de estilo da entrada");
       return html.replace(link, () => `<link rel="preload" as="style"${atributos}>\n    `
-        + `<link rel="stylesheet"${atributos} media="print" onload="this.media='all'" onerror="this.media='all'">`);
+        + `<link rel="stylesheet"${atributos} data-entrada media="print" onload="this.media='all'" onerror="this.media='all'">`);
     },
   },
 };

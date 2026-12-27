@@ -2,9 +2,10 @@
 // (regra aprovada com a tela Entrar, docs/adr/0022), desenhado ja' pelo index.html: quando ele esperava o JS e a folha de estilo, a janela
 // ficava de 3 a 9 s em branco com a rede ruim.
 
-/** A folha de estilo da entrada ja' vale? Ela baixa sem segurar a pintura (`folhaSemSegurar`, vite.config.ts); chegando ou falhando, segue. */
+/** A folha de estilo da entrada ja' vale? Ela baixa sem segurar a pintura (`folhaSemSegurar`, vite.config.ts); chegando ou falhando, segue.
+ *  Procura pela marca dela: um complemento do navegador pode por na pagina outra folha de impressao, que nao avisa nada. */
 export function estiloPronto(): Promise<void> {
-  const folha = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"][media="print"]');
+  const folha = document.querySelector<HTMLLinkElement>('link[data-entrada][media="print"]');
   if (!folha) return Promise.resolve();
   return new Promise(ok => {
     folha.addEventListener("load", () => ok(), { once: true });

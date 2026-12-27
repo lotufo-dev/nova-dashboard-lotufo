@@ -86,7 +86,7 @@ describe("a tela espera a folha de estilo", () => {
 
   it("desenha quando a folha passa a valer, ou se ela não chegar", async () => {
     for (const fim of ["load", "error"]) {
-      document.head.innerHTML = '<link rel="stylesheet" media="print">';
+      document.head.innerHTML = '<link rel="stylesheet" media="print" data-entrada>';
       const foi = await pronta();
       expect(foi()).toBe(false);
       document.querySelector("link")!.dispatchEvent(new Event(fim));
@@ -95,8 +95,19 @@ describe("a tela espera a folha de estilo", () => {
     }
   });
 
+  it("a folha de impressão de outro programa (um complemento do navegador) não segura a tela", async () => {
+    const deFora = '<link rel="stylesheet" media="print" href="data:text/css,">';
+    document.head.innerHTML = `${deFora}<link rel="stylesheet" media="print" data-entrada>`;
+    const foi = await pronta();
+    document.querySelector("link[data-entrada]")!.dispatchEvent(new Event("load"));
+    await Promise.resolve();
+    expect(foi()).toBe(true);
+    document.head.innerHTML = `${deFora}<link rel="stylesheet" media="all" data-entrada>`;
+    expect((await pronta())()).toBe(true);
+  });
+
   it("não espera a folha que já vale (nem no servidor de desenvolvimento, que não tem folha)", async () => {
-    document.head.innerHTML = '<link rel="stylesheet" media="all">';
+    document.head.innerHTML = '<link rel="stylesheet" media="all" data-entrada>';
     expect((await pronta())()).toBe(true);
     document.head.innerHTML = "";
     expect((await pronta())()).toBe(true);
