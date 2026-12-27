@@ -21,6 +21,7 @@ def _locais(r) -> list[list]:
 
 
 def test_id_acima_de_int64_nunca_da_500(client_admin):
+    client_admin.headers["X-Dash-Tela"] = "2"        # como a tela de hoje: a recusa diz os campos (`main._pagina_de_antes`)
     paths = client_admin.app.openapi()["paths"]
     falhas, vistos = [], 0
     for caminho, ops in paths.items():

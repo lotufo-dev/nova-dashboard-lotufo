@@ -54,7 +54,8 @@ function sessaoJaValeu(): boolean {
 }
 
 /** A tela diz ao servidor que ja' le o Em aberto da obra em `/em-aberto` (aqui e em api.ts). O pedido sem esta marca e' da aba
- *  aberta antes da mudanca, que ainda o recebe em `/cabecalho` (api_contratos.py). */
+ *  aberta antes da mudanca, que ainda o recebe em `/cabecalho` (api_contratos.py). Quem grava sem ela e sem um campo
+ *  obrigatorio le que e' para recarregar a pagina (main.py). */
 export const TELA = { "X-Dash-Tela": "2" };
 
 const aCaminho = new Map<string, Promise<Response | null>>();

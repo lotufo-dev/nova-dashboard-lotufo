@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ArquivoEsperaClique,
-  api, ApiErro, apiForm, ARQUIVO_MUDOU, baixarArquivo, definirPessoaDaSessao, lerRetryAfter, mensagemDeErro, ouvirSessaoExpirada, RecusaDaTela,
+  api, ApiErro, apiForm, ARQUIVO_MUDOU, baixarArquivo, baixarArquivoForm, baixarArquivoJson, definirPessoaDaSessao, lerRetryAfter, mensagemDeErro, ouvirSessaoExpirada, RecusaDaTela,
   SESSAO_EXPIRADA_GRAVACAO, SESSAO_EXPIRADA_LEITURA, SESSAO_RENOVADA, setCsrf, TEMPO_ESGOTADO,
 } from "./api";
 
@@ -43,6 +43,16 @@ describe("api: a marca da tela", () => {
     await api("/api/contratos/7/cabecalho");
     const [, opcoes] = vi.mocked(fetch).mock.calls[0];
     expect((opcoes!.headers as Record<string, string>)["X-Dash-Tela"]).toBe("2");
+  });
+
+  // sem a marca, o servidor toma o campo que falta pela pagina aberta antes da atualizacao e manda recarregar
+  it("o que grava também diz, no JSON, no formulário e no arquivo que nasce de um pedido", async () => {
+    responde(422, { detail: "não" });
+    const fd = new FormData();
+    const pedidos = [() => api("/api/x", { method: "POST", body: "{}" }), () => apiForm("/api/x", fd),
+      () => baixarArquivoForm("/api/x", fd, "a.pdf"), () => baixarArquivoJson("/api/x", "{}", "a.pdf")];
+    for (const p of pedidos) await p().catch(() => {});
+    expect(vi.mocked(fetch).mock.calls.map(([, o]) => (o!.headers as Record<string, string>)["X-Dash-Tela"])).toEqual(["2", "2", "2", "2"]);
   });
 });
 

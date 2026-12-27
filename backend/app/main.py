@@ -139,6 +139,17 @@ _VALIDACAO = {
 }
 
 
+PAGINA_DE_ANTES = ("Esta página foi aberta antes da atualização do sistema. Nada foi enviado nem gravado: copie o que "
+                   "escreveu, recarregue a página (F5) e repita.")
+
+
+def _pagina_de_antes(request: Request, erros) -> bool:
+    """A pagina aberta antes de uma atualizacao grava sem o campo que passou a ser obrigatorio. Ela nao manda `X-Dash-Tela`
+    (frontend/src/api.ts); o robo de fora, que tambem nao manda, vem sem o `X-CSRF-Token` da sessao."""
+    return (request.method not in ("GET", "HEAD") and "x-csrf-token" in request.headers and "x-dash-tela" not in request.headers
+            and any(e.get("type") == "missing" for e in erros))
+
+
 def _msg_validacao(erro: dict) -> str:
     traduzir = _VALIDACAO.get(erro.get("type"))
     try:
@@ -270,6 +281,8 @@ def create_app() -> FastAPI:
         """A lista `detail` com `loc` (a tela diz o campo) e `msg` em portugues; sem `input`, que ecoava o corpo."""
         # gate Sol S3 (10/10/2026): no JSON torto o pydantic poe a POSICAO do erro na `loc` ("body", 5); a tela
         # mostraria "5" como nome de campo
+        if _pagina_de_antes(request, exc.errors()):
+            return JSONResponse(status_code=422, content={"detail": PAGINA_DE_ANTES})
         return JSONResponse(status_code=422, content={"detail": [
             {"type": e.get("type"), "loc": ["body"] if e.get("type") == "json_invalid" else list(e.get("loc", ())),
              "msg": _msg_validacao(e)} for e in exc.errors()]})

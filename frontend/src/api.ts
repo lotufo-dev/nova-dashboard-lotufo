@@ -237,7 +237,7 @@ export async function api<T = unknown>(caminho: string, opts: RequestInit & { li
 /** #1044: a medida de abertura da tela para o log do servidor. Pedido que ninguem espera: fora da contagem dos pedidos da
  *  tela, sem a janela "Sessao expirada" no 401 e com a falha ignorada; `keepalive` o leva mesmo se a pagina for embora. */
 export function enviarMedida(caminho: string, corpo: unknown): void {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...TELA };
   if (!csrf) return;
   headers["X-CSRF-Token"] = csrf;
   try {
@@ -263,7 +263,7 @@ export function enviarMedida(caminho: string, corpo: unknown): void {
 export type ProgressoDoEnvio = { enviados: number; total: number };
 
 export async function apiForm<T = unknown>(caminho: string, dados: FormData, aoProgresso?: (p: ProgressoDoEnvio) => void): Promise<T> {
-  const headers: Record<string, string> = { "X-Pedido": novoPedido() };
+  const headers: Record<string, string> = { ...TELA, "X-Pedido": novoPedido() };
   if (csrf) headers["X-CSRF-Token"] = csrf;
   const resposta = aoProgresso && typeof XMLHttpRequest !== "undefined"
     ? await pedirComProgresso(caminho, dados, headers, aoProgresso)
@@ -315,14 +315,14 @@ export async function baixarArquivo(caminho: string, nomePadrao: string, aoProgr
 
 /** Igual a `baixarArquivo`, mas o arquivo nasce de um POST de multipart (ferramentas que recebem PDFs e devolvem um PDF). */
 export async function baixarArquivoForm(caminho: string, dados: FormData, nomePadrao: string, aoProgresso?: AoChegar): Promise<string> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...TELA };
   if (csrf) headers["X-CSRF-Token"] = csrf;
   return salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers }), nomePadrao, aoProgresso);
 }
 
 /** Igual a `baixarArquivo`, mas o arquivo nasce de um POST com corpo JSON (a previa da carta da medicao, #953). */
 export async function baixarArquivoJson(caminho: string, corpo: string, nomePadrao: string, aoProgresso?: AoChegar): Promise<string> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...TELA };
   if (csrf) headers["X-CSRF-Token"] = csrf;
   return salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: corpo, headers }), nomePadrao, aoProgresso);
 }

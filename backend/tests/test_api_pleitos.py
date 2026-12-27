@@ -351,10 +351,22 @@ def test_validacao_do_pleito_em_portugues(api):
     assert r.status_code == 422
     erro = next(e for e in r.json()["detail"] if e["loc"][-1] == "dias")
     assert erro["msg"] == "no máximo 3650"
-    r = cl.post(f"/api/contratos/{cid}/pleitos", json={"numero_oficio": "999"})
+    r = cl.post(f"/api/contratos/{cid}/pleitos", json={"numero_oficio": "999"}, headers={"X-Dash-Tela": "2"})
     assert next(e for e in r.json()["detail"] if e["loc"][-1] == "tipo")["msg"] == "campo obrigatório"
     r = cl.post(f"/api/contratos/{cid}/pleitos", json={"tipo": "prazo", "numero_oficio": "999", "dias": "muitos"})
     assert next(e for e in r.json()["detail"] if e["loc"][-1] == "dias")["msg"] == "valor inválido"
+
+
+def test_pagina_aberta_antes_da_atualizacao_manda_recarregar(api):
+    """A pagina de antes nao manda o que a pessoa conferiu na previa do oficio."""
+    cl, _, _ = api
+    corpo = {"para": ["orgao@exemplo.com"], "copia": [], "assunto": "Ofício", "corpo": "Segue."}
+    r = cl.post("/api/pleitos/1/enviar", json=corpo)
+    assert r.status_code == 422
+    assert r.json()["detail"] == ("Esta página foi aberta antes da atualização do sistema. Nada foi enviado nem gravado: copie "
+                                  "o que escreveu, recarregue a página (F5) e repita.")
+    r = cl.post("/api/pleitos/1/enviar", json=corpo, headers={"X-Dash-Tela": "2"})
+    assert [e["loc"][-1] for e in r.json()["detail"]] == ["anexos_previa", "pendencias_previa"]
 
 
 def test_json_truncado_diz_json_invalido(api):

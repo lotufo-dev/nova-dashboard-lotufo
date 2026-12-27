@@ -1723,12 +1723,34 @@ def test_cobranca_sem_destinatario_no_cadastro_nao_envia(svc):
 
 # --- testes de quebra 10/10/2026: A-17 (Cco descartado) e A-18 (reajuste irmao fora do e-mail) ------
 
+PAGINA_DE_ANTES = ("Esta página foi aberta antes da atualização do sistema. Nada foi enviado nem gravado: copie o que "
+                   "escreveu, recarregue a página (F5) e repita.")
+
+
 def _corpo(d, **extra):
     # issue #100: o envio da nota leva sempre os anexos que a previa mostrou; issue #956: e a escolha das certidoes
     vistos = [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in d["previa"]["anexos"]]
     return {**{k: d["previa"][k] for k in ("para", "copia", "assunto", "corpo")}, "anexos": vistos,
             "certidoes": d["certidoes"], "links": [x["id"] for x in d["previa"]["links"]],
             "sugeridos": {k: d["previa"][k] for k in ("para", "copia")}, **extra}
+
+
+def test_pagina_aberta_antes_da_atualizacao_manda_recarregar(api, tmp_path):
+    """A pagina de antes manda so' nome e tamanho dos anexos: a recusa diz o que fazer, e nao o nome dos campos. A de hoje
+    (`X-Dash-Tela`) continua lendo o campo que falta."""
+    cl, _, ids = api
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
+        ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    corpo = _corpo(d, anexos=[{k: a[k] for k in ("nome", "tamanho")} for a in d["previa"]["anexos"]])
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo)
+    assert r.status_code == 422 and r.json()["detail"] == PAGINA_DE_ANTES
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo, headers={"X-Dash-Tela": "2"})
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"][-1] == "sha256"
+    # campo preenchido errado nao e' a pagina velha
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d, assunto=""))
+    assert r.status_code == 422 and [e["loc"][-1] for e in r.json()["detail"]] == ["assunto"]
+    assert not list((tmp_path / "sim").glob("enviados/*.json"))
 
 
 def test_cco_do_envio_da_nota_chega_ao_email_e_ao_registro(api, tmp_path):
@@ -3012,7 +3034,8 @@ def test_envio_da_nota_sem_o_conteudo_conferido_e_recusado(api):
     pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
         ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
     corpo = _corpo(cl.get(f"/api/notas/envio/{pid}").json())
-    r = cl.post(f"/api/notas/envio/{pid}/enviar", json={**corpo, "anexos": [{"nome": a["nome"], "tamanho": a["tamanho"]} for a in corpo["anexos"]]})
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json={**corpo, "anexos": [{"nome": a["nome"], "tamanho": a["tamanho"]} for a in corpo["anexos"]]},
+                headers={"X-Dash-Tela": "2"})
     assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body", "anexos", 0, "sha256"]
 
 
@@ -3023,7 +3046,7 @@ def test_envio_da_nota_sem_os_anexos_da_previa_e_recusado(api):
         ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
     corpo = _corpo(cl.get(f"/api/notas/envio/{pid}").json())
     del corpo["anexos"]
-    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo)
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo, headers={"X-Dash-Tela": "2"})
     assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body", "anexos"]
     assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
 
