@@ -350,9 +350,11 @@ def documentos_inativos(conn, medicao_id: int) -> set[int]:
     tambem as outras vias da mesma medicao, empresa e numero, sem tocar no
     historico nem confundir duas consorciadas com o mesmo numero de nota.
     Cancelada no RM, ou na propria impressao (`_canceladas_no_pdf`).
-    A nota desligada desta medicao a' mao tambem sai (`documentos_desligados`). A refeita no RM (`_NOVA`) fica, se o
-    lancamento novo esta' ligado a ESTA medicao (`passar_pdf_ao_lancamento_novo` leva o vinculo junto)."""
-    return _canceladas_no_pdf(conn, medicao_id) | documentos_desligados(conn, medicao_id) | {r[0] for r in conn.execute(
+    A nota desligada desta medicao a' mao tambem sai (`documentos_desligados`), e a partilhada, que tem um PDF em cada
+    medicao (`_partilhadas_fora`). A refeita no RM (`_NOVA`) fica, se o lancamento novo esta' ligado a ESTA medicao
+    (`passar_pdf_ao_lancamento_novo` leva o vinculo junto)."""
+    return _canceladas_no_pdf(conn, medicao_id) | documentos_desligados(conn, medicao_id) | _partilhadas_fora(
+        conn, medicao_id) | {r[0] for r in conn.execute(
         "SELECT d.id FROM medicao_documentos original JOIN notas_fiscais n ON n.documento_id=original.id "
         "JOIN medicao_documentos d ON d.medicao_id=original.medicao_id "
         # Na digitacao manual o PDF nao traz CNPJ. A coligada identifica o emissor.
@@ -366,6 +368,19 @@ def documentos_inativos(conn, medicao_id: int) -> set[int]:
         "AND d.consorciada IS original.consorciada "
         "AND COALESCE(json_extract(d.leitura,'$.prestador_cnpj'), n.prestador_cnpj, e.cnpj, '')="
         "COALESCE(json_extract(original.leitura,'$.prestador_cnpj'), n.prestador_cnpj, e.cnpj, '')))", (medicao_id,))}
+
+
+def _partilhadas_fora(conn, medicao_id: int) -> set[int]:
+    """Os PDFs, nesta medicao, da nota partilhada (docs/adr/0005) que saiu do RM. Ela tem um PDF em cada medicao e aponta para um
+    so' (`documento_id`): aqui o dela se conhece pelo numero. Lancada de novo e religada a esta medicao, o PDF volta."""
+    return {r[0] for r in conn.execute(
+        f"""SELECT d.id FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id
+            JOIN medicao_documentos d ON d.medicao_id=a.medicao_id AND d.tipo_doc IN ('nf','nfs') AND d.consorciada IS NULL
+                 AND LTRIM(TRIM(d.numero_nf),'0')=LTRIM(TRIM(n.numero),'0')
+            WHERE a.medicao_id=? AND a.partilhada=1 AND {_FORA} AND NOT EXISTS (
+                SELECT 1 FROM nf_alocacoes b JOIN notas_fiscais v ON v.id=b.nota_id
+                WHERE b.medicao_id=a.medicao_id AND b.desfeita_em IS NULL AND v.situacao='ativa'
+                  AND v.coligada=n.coligada AND v.numero_int=n.numero_int)""", (medicao_id,))}
 
 
 def documentos_sem_nota(conn, medicao_id: int) -> list[dict]:

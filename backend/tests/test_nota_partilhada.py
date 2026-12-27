@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from app import db, diretoria, fechamento, medicoes, notas, sincronizacao_rm
+from app import db, diretoria, fechamento, medicoes, notas, protocolo, sincronizacao_rm
 from tests.conftest import _pdf_com_texto
 from tests.test_correcao_medicoes import _ativas, _estado, _ligar, _medicao, _nota, _rodar, cenario  # noqa: F401
 from tests.test_db import _aplicar, _banco_antes_de
@@ -91,6 +91,39 @@ def test_o_pdf_da_nota_partilhada_entra_nas_duas_medicoes(cenario, _texto):  # n
     assert (documento(a), documento(b)) == (na_a, na_b)
     assert [(n["partilhada"], n["valor_vinculo_centavos"]) for m in (a, b) for n in medicoes.detalhe(c, m)["notas"]] == [
         (True, A), (True, B)]
+
+
+@pytest.mark.parametrize("como", ["situacao='cancelada', status_rm='C'", "situacao='cancelada', excluida_rm_em=datetime('now')"],
+                         ids=["cancelada", "apagada"])
+def test_a_nota_partilhada_que_sai_do_rm_sai_do_envio_das_duas_medicoes(cenario, _texto, como):  # noqa: F811
+    """Ha' um PDF em cada medicao, e a nota aponta para um so': a que saiu do RM deixava o envio de uma e seguia no da outra,
+    ao lado da nota que a substituiu. Lancada de novo e religada pela correcao de cadastro, volta nas duas."""
+    c, cid, uid = cenario
+    a, b, nid = _duas(c, cid, uid)
+    usuario = {"id": uid, "email": "leo@l.com"}
+
+    def anexar(mid, numero, valor):
+        _texto("leiaute desconhecido")
+        r = notas.anexar_pdf(c, usuario, mid, _pdf_com_texto(f"nota {numero}"), f"NFS {numero}.pdf")
+        notas.registrar_manual(c, usuario, mid, r["documento_id"], numero, "2025-07-15", valor)
+
+    def vao():
+        return [[d["numero_nf"] for d in protocolo._docs_nota(c, [m])] for m in (a, b)]
+    anexar(a, 856, NOTA); anexar(b, 856, NOTA)
+    assert vao() == [["856"], ["856"]]
+    with db.mutacao(c):
+        c.execute(f"UPDATE notas_fiscais SET {como} WHERE id=?", (nid,))
+        sincronizacao_rm._desfazer_alocacoes_de_nf_cancelada(c, nid, "856")
+    assert vao() == [[], []] and [notas.documentos_sem_nota(c, m) for m in (a, b)] == [[], []]
+    anexar(a, 870, A)
+    assert vao() == [["870"], []]
+    # o mesmo lancamento feito de novo no RM: a parte de cada medicao se religa pela correcao (docs/adr/0005)
+    c.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, situacao, centro_custo, codtmv) "
+              "SELECT coligada, 1999, numero, numero_int, emissao, valor_centavos, 'ativa', centro_custo, codtmv FROM notas_fiscais WHERE id=?",
+              (nid,)); c.commit()
+    rel = _rodar(c, uid, [{**_parte(m, v), "nfs": [{"idmov": 1999, "valor": v}]} for m, v in ((a, "1.000,01"), (b, "2.000,02"))])
+    assert rel["feitos"] == 2, rel
+    assert vao() == [["856", "870"], ["856"]]
 
 
 def test_as_partes_somam_no_maximo_o_valor_da_nota(cenario):

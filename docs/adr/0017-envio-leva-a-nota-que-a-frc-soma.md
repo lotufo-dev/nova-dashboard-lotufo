@@ -93,6 +93,8 @@ nela não há como tirar um anexado por engano e que só a obra de consórcio bl
   envio, e só a correção de cadastro a desliga. O PDF só vale com o lançamento novo ligado à mesma medição. Não passam o
   vínculo desfeito à mão, o que já está em outra medição (lá a tela pede o arquivo) nem, onde nada travaria uma nota a
   mais (medição sem espelho ou já protocolada), o que não tem mais lugar porque outra nota cobre a medição.
+  A nota partilhada tem um PDF em cada medição e sai do envio de todas; lançada de novo, volta quando a correção de
+  cadastro a religa.
 - **O PDF de nota sem número, nem lido nem digitado, não vai ao órgão, e o envio diz qual ficou de fora.** O passo
   "Envio da nota" e a janela de confirmação listam o arquivo pelo nome (`protocolo.notas_sem_leitura`), e o e-mail só
   sai com a confirmação. Digitados o número, a data e o valor no passo Notas, ele vai; no consórcio isso só vale para a
