@@ -298,7 +298,9 @@ function CartaoSaldo({ tipo, numero, acumulado, saldo, pedido, reajuste, carrega
 }
 
 function CartaoContrato({ contratoId, cab, anterior, projeto, bases, carregando, idTitulo = "nm-t-contrato" }: {
-  contratoId: number; cab: Cabecalho | null; anterior: Anterior | null; projeto: boolean; bases: BaseSugerida[]; carregando: boolean;
+  contratoId: number; cab: Cabecalho | null; projeto: boolean; bases: BaseSugerida[]; carregando: boolean;
+  /** `null`: o servidor disse que nao ha' anterior; `undefined`: ainda nao se sabe (lendo, ou a leitura falhou) */
+  anterior: Anterior | null | undefined;
   /** o espelho direto, montado ao lado do formulario da planilha, tem o seu */
   idTitulo?: string;
 }) {
@@ -329,7 +331,7 @@ function CartaoContrato({ contratoId, cab, anterior, projeto, bases, carregando,
               </dd>
               {per(anterior) && <dd className="k-pares__valor"><span className="k-apoio k-apoio--pequeno k-num">{per(anterior)}</span></dd>}
             </>
-          ) : <dd className="k-pares__valor">Primeira medição desta obra</dd>}
+          ) : <dd className="k-pares__valor">{anterior === null ? `Primeira medição${projeto ? " de Projeto" : ""} desta obra` : <Traco />}</dd>}
         </div>
         {bases.length > 0 && (
           <div className="k-pares__par">
@@ -512,7 +514,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const confDoNumero = conf && conf.chave === chave ? conf : null;
   const nOk = /^\d{1,3}$/.test(s.numero) && Number(s.numero) >= 1;
   const doSugerido = sug && String(sug.numero) === s.numero && sug.tipo === s.tipo;
-  const anterior = confDoNumero ? confDoNumero.anterior : doSugerido ? sug!.anterior : null;
+  const anterior = confDoNumero ? confDoNumero.anterior : doSugerido ? sug!.anterior : undefined;
   // #995: o acumulado da execucao depende da competencia (o projeto entra pela competencia): o da sugestao so' na dela
   const daSugestao = doSugerido && sug!.competencia === s.competencia;
   const acumulado = confDoNumero ? confDoNumero.acumulado_anterior_centavos : daSugestao ? sug!.acumulado_anterior_centavos : null;
@@ -1075,7 +1077,7 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
   aoTitulo: (t: { titulo: string; complemento: string | null }) => void;
 }) {
   const [f, setF] = useState({ numero: "", competencia: "", inicio: "", fim: "", valores: {} as Record<string, string>, motivo: "" });
-  const [anterior, setAnterior] = useState<Anterior | null>(null);
+  const [anterior, setAnterior] = useState<Anterior | null>();
   const [lendo, setLendo] = useState(true);
   const [tentou, setTentou] = useState(false);
   const [ocupado, setOcupado] = useState<null | "conferir" | "gerar">(null);
@@ -1317,7 +1319,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
   const [erros, setErros] = useState<{ numero?: string; competencia?: string; valor?: string; dataBase?: string }>({});
   const [registrando, setRegistrando] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
-  const [anterior, setAnterior] = useState<Anterior | null>(null);
+  const [anterior, setAnterior] = useState<Anterior | null>();
   const [lendo, setLendo] = useState(true);
   // o nº e a competencia sugeridos (a mesma conta da planilha e carta) acompanham a serie ate' a pessoa digitar por cima; o
   // nº do endereco vale na serie dele
@@ -1333,6 +1335,7 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
       setCompetencia(c => (acompanhaOArquivo(c, antes.competencia) ? novo.competencia : c));
     };
     setLendo(true);
+    setAnterior(undefined);
     por({ numero: doEndereco ?? "", competencia: posto.current.competencia });      // o nº da outra serie sai na hora
     api<Sugestao>(`/api/contratos/${contratoId}/planilhas/sugestao${serie ? `?tipo=${serie}` : ""}`)
       .then(r => {

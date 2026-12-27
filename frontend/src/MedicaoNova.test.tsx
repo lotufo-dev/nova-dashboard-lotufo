@@ -537,6 +537,30 @@ describe("Nova medição no kit (#925)", () => {
     expect(texto(contrato)).toContain("até 01/11/2026 Venceu há 33 dias");
   });
 
+  it("sem a leitura da anterior, o Contrato mostra um traço, e não “Primeira medição desta obra”", async () => {
+    const contrato = () => texto(screen.getByRole("region", { name: "Contrato" }));
+    responder();
+    const semLer = (rota: string) => { const ok = api.getMockImplementation()!;
+      api.mockImplementation(async (url: string) => { if (url.includes(rota)) throw new Error("fora do ar"); return ok(url); }); };
+    await abrir();
+    await formularioPronto();
+    semLer("/planilhas/avisos");
+    fireEvent.change(screen.getByLabelText("Nº da medição"), { target: { value: "15" } });
+    expect(contrato()).toContain("Medição anterior—");
+    await waitFor(() => expect(api.mock.calls.some(([u]) => String(u).includes("numero=15"))).toBe(true));
+    await act(async () => {});
+    expect(contrato()).toContain("Medição anterior—");
+    // o espelho direto e o lancamento manual, sem a sugestao
+    for (const [porta, regra, titulo] of [["espelho", "ativa", "Emitir espelho direto"], ["", null, "Lançamento manual"]] as const) {
+      cleanup();
+      responder({ regra });
+      semLer("/planilhas/sugestao");
+      await abrir({ busca: { porta } });
+      await screen.findByRole("heading", { name: titulo });
+      await waitFor(() => expect(contrato()).toContain("Medição anterior—"));
+    }
+  });
+
   it("diretoria: acesso restrito, sem formulário", async () => {
     responder();
     const { container } = await abrir({ perfil: "diretoria" });
