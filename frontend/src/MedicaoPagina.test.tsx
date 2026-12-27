@@ -795,6 +795,22 @@ describe("Página da medição: depois de gravar", () => {
     expect(screen.queryByText(/Salvo/)).toBeNull();
   });
 
+  it("o aviso de página não recarregada fica quando o ato seguinte cai com a rede, ao lado do motivo dele", async () => {
+    irPara("passo-4");
+    responder();
+    const presas = segurar("/api/contratos/1/medicoes");
+    pagina();
+    fireEvent.click(await screen.findByRole("button", { name: "Anexar nota (teste)" }));
+    await waitFor(() => expect(presas).toHaveLength(1));
+    presas[0].nao(new Error("caiu"));
+    const AVISO = "Salvo, mas a página não foi recarregada.";
+    expect(await screen.findByText(AVISO)).toBeTruthy();
+    trocar("/api/medicoes/5/final", () => { throw new ApiErro(0, "Sem conexão com o servidor."); });
+    await marcarFinal();
+    expect(await within(screen.getByRole("dialog")).findByText("Sem conexão com o servidor.")).toBeTruthy();
+    expect(screen.getByText(AVISO)).toBeTruthy();                       // a tela segue com o de antes
+  });
+
   it("a releitura velha que chega depois da nova não desfaz a nova", async () => {
     irPara("passo-4");
     responder();

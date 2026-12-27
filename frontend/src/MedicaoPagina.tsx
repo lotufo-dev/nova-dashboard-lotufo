@@ -427,7 +427,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // com os botoes que gravam desligados ate' acabar. A confirmacao vai na mensagem flutuante; a recusa, perto de onde se agiu (na
   // janela aberta, ou no alto).
   const agir: Agir = async (fn, mensagemFeito, { comemorar, depois } = {}) => {
-    setErro(""); setNaoRecarregou(null); setGravando(true);
+    setErro(""); setGravando(true);          // o aviso de pagina nao recarregada so' sai quando ela se rele
     let gravou = false;
     const terminar = async (resposta: unknown, aberto = true) => {
       gravou = true;
@@ -1052,12 +1052,15 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     </section>
   );
   const linhaDoTempo = <LinhaDoTempo eventos={eventos} aberto={tempoAberto} aoAbrir={() => setTempoAberto(true)} />;
-  const topo = naoRecarregou ? (
-    <Aviso tom="alerta" titulo={NAO_RECARREGOU[naoRecarregou].titulo}
-      acoes={<Botao tom="contorno" pequeno onClick={() => recarregar({ gravou: naoRecarregou === "gravado" })}>Recarregar a página</Botao>}>
-      {NAO_RECARREGOU[naoRecarregou].texto}
-    </Aviso>
-  ) : erro && painel === null ? <RecusaDoDesfazer frase={erro} tentar={tentarDesfazer} /> : null;
+  const topo = (naoRecarregou || (erro && painel === null)) && <>
+    {naoRecarregou && (
+      <Aviso tom="alerta" titulo={NAO_RECARREGOU[naoRecarregou].titulo}
+        acoes={<Botao tom="contorno" pequeno onClick={() => void recarregar({ gravou: naoRecarregou === "gravado" })}>Recarregar a página</Botao>}>
+        {NAO_RECARREGOU[naoRecarregou].texto}
+      </Aviso>
+    )}
+    {erro && painel === null && <RecusaDoDesfazer frase={erro} tentar={tentarDesfazer} />}
+  </>;
   const grade = (corpoDoPasso: ReactNode, lado: ReactNode) => (
     <div className="k-grade k-grade--principal">
       <section className="k-cartao k-grade__principal" aria-label="Passos">
