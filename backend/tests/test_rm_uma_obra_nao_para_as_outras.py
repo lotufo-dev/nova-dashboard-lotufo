@@ -119,6 +119,40 @@ def test_recebimento_a_mao_continua_recusando_a_data_anterior_a_nota(conn, tmp_p
     medicoes.mudar_estado(conn, 1, mid, "recebida", "pago conforme o extrato", "2026-08-10", origem="manual")
 
 
+@pytest.mark.parametrize("por", ["tela", "correcao", "baixa"])
+def test_nota_cancelada_e_refeita_o_recebimento_nao_vem_antes_da_que_vale(conn, tmp_path, obra_propria, por):
+    """A medicao guarda a emissao da primeira nota (10/08); a que vale hoje e' a refeita, de 11/09. O dia entre as duas nao
+    serve (docs/adr/0006: data a partir da emissao da nota), e o registro nao se desfaz. A baixa com esse dia fica no aviso."""
+    mid, nf = obra_propria
+    sincronizacao_rm.sincronizar(conn, _simulador(tmp_path, [nf], []))
+    _protocolar(conn, mid, "2026-08-12")
+    nfs = [{**nf, "STATUS": "C"}, _nf(8, 719190.73, centro_custo="9.001.001", emissao=_dia("2026-09-11"))]
+    sincronizacao_rm.sincronizar(conn, _simulador(tmp_path, nfs, []))
+    m = medicoes.detalhe(conn, mid)
+    assert (m["nota_emitida_em"], [n["emissao"] for n in m["notas"]]) == ("2026-08-10", ["2026-09-11"])
+    conn.execute("UPDATE usuarios SET perfil='admin' WHERE id=1"); conn.commit()
+
+    def registrar(data):
+        if por == "tela":
+            return medicoes.mudar_estado(conn, 1, mid, "recebida", "pago conforme o extrato", data, origem="manual")
+        op = {"registrar_recebimento": True, "motivo": "pago conforme o extrato", "data": data}
+        with db.mutacao(conn):
+            return correcao_medicoes._registrar_recebimento(conn, 1, medicoes.detalhe(conn, mid), op, "extrato")
+
+    if por == "baixa":
+        def baixa(dia):
+            return sincronizacao_rm.sincronizar(conn, _simulador(tmp_path, nfs, [_baixa(1, 8, 650000.0, 650000.0, 1, _dia(dia))]))
+        assert baixa("2026-08-20")["recebimentos"] == 0
+        [aviso] = [a["mensagem"] for a in notas.avisos(conn) if a["tipo"] == "pagamento_antes_da_nota"]
+        assert "paga em 20/08/2026, antes da emissão dela (11/09/2026)" in aviso
+        assert baixa("2026-09-20")["recebimentos"] == 1
+    else:
+        with pytest.raises(ValueError, match="anterior à emissão"):
+            registrar("2026-08-20")
+        registrar("2026-09-20")
+    assert (_estado(conn, mid), medicoes.detalhe(conn, mid)["recebida_em"]) == ("recebida", "2026-09-20")
+
+
 def test_nota_guardada_com_o_ano_errado_e_recebida_quando_o_rm_traz_a_data_certa(conn, tmp_path, obra_propria):
     """A medicao que guardou a emissao com o ano trocado (digitada antes de a tela recusar data futura) nao fica presa:
     a data que vale na comparacao e' a que o RM trouxe para a nota."""

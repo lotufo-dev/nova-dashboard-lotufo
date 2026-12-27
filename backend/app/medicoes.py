@@ -1294,12 +1294,12 @@ def notas_que_o_orgao_paga(conn, m) -> tuple[bool, list]:
 
 def nota_depois_do_pagamento(conn, m, data: str) -> tuple[str, str] | None:
     """A emissao que barra o recebimento em `data` (o pagamento nao vem antes da nota que ele paga): (emissao, "NF" ou
-    "nota"), ou None. A comparacao e' com o marco gravado na medicao; quando ele barraria, vale a emissao de hoje das
-    notas que o orgao paga: em consorcio o marco e' o da nota da empresa, que pode sair depois de o orgao pagar a fatura
-    (docs/adr/0006), e o RM pode ter corrigido a data da nota depois. Consorcio sem a fatura ligada nao tem com o que
-    comparar; obra propria sem nota ligada fica com o marco."""
+    "nota"), ou None. A comparacao e' com a emissao de hoje das notas que o orgao paga, e nao com o marco gravado na
+    medicao: em consorcio o marco e' o da nota da empresa, que pode sair depois de o orgao pagar a fatura (docs/adr/0006);
+    a nota cancelada e refeita deixa nele a emissao da antiga, e o RM pode ter corrigido a data da nota. Consorcio sem a
+    fatura ligada nao tem com o que comparar; obra propria sem nota ligada fica com o marco."""
     marco, nome = (m["nf_emitida_em"], "NF") if m["nf_emitida_em"] else (m["nota_emitida_em"], "nota")
-    if not marco or data >= marco:
+    if not marco:
         return None
     consorcio, pagas = notas_que_o_orgao_paga(conn, m)
     paga = max((n["emissao"] for n in pagas if n["emissao"]), default=None)
