@@ -294,11 +294,11 @@ def _canceladas_no_pdf(conn, medicao_id: int) -> set[int]:
     return out
 
 
-def canceladas_sem_a_nova(conn, medicao_id: int) -> list[dict]:
-    """As notas ligadas a' medicao que a impressao mostra canceladas (`_canceladas_no_pdf`), enquanto a que as substitui nao
-    chegou. Elas seguem ligadas ate' o RM registrar o cancelamento, e nao vao no envio. A nova pode chegar antes disso, com
-    o mesmo valor (e' a "nota a mais", `_sem_saida`, que trava ate' la') ou com o certo: sem a cancelada, a saida que ela
-    ocupava fica com a nova."""
+def canceladas_ligadas(conn, medicao_id: int) -> list[dict]:
+    """As notas ligadas a' medicao que a impressao mostra canceladas (`_canceladas_no_pdf`): seguem ligadas ate' o RM
+    registrar o cancelamento, e nao vao no envio. `falta_a_nova`: a que as substitui nao chegou. Ela pode chegar antes do
+    RM, com o mesmo valor (e' a "nota a mais", `_sem_saida`, que trava ate' la') ou com o certo: sem a cancelada, a saida
+    que ela ocupava fica com a nova."""
     canceladas = _canceladas_no_pdf(conn, medicao_id)
     if not canceladas:
         return []
@@ -310,10 +310,15 @@ def canceladas_sem_a_nova(conn, medicao_id: int) -> list[dict]:
     seguem = [n for n in ligadas if n not in fora]
     esp, lotufo = esperadas(conn, medicao_id), _coligada_lotufo(conn)
     if not esp:         # sem espelho, ou sem saida da empresa nesta natureza: qualquer outra nota serve
-        return [] if seguem else fora
+        return [{**n, "falta_a_nova": not seguem} for n in fora]
     ocupava = {e["nota_id"]: e["chave"] for e in esp}
     vazias = {e["chave"] for e in _casar_saidas(esp, [n for n in seguem if n["coligada"] == lotufo]) if e["nota_id"] is None}
-    return [n for n in fora if ocupava.get(n["id"]) in vazias]
+    return [{**n, "falta_a_nova": ocupava.get(n["id"]) in vazias} for n in fora]
+
+
+def canceladas_sem_a_nova(conn, medicao_id: int) -> list[dict]:
+    """As de `canceladas_ligadas` que ainda esperam a que as substitui."""
+    return [n for n in canceladas_ligadas(conn, medicao_id) if n["falta_a_nova"]]
 
 
 def documentos_inativos(conn, medicao_id: int) -> set[int]:

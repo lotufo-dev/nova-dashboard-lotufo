@@ -1078,6 +1078,22 @@ def test_resposta_ao_espelho_se_espera_de_novo_quando_a_nota_da_empresa_e_cancel
     assert _estado(conn, mid) == "nota_emitida" and _sem_leitura_do_espelho(conn, mid)
 
 
+def test_nota_nova_que_so_o_rm_trouxe_e_a_unica_que_pede_o_pdf(conn, propria, _texto):
+    """O RM ja' tem a nova e ainda nao registrou o cancelamento da antiga: o passo Envio pede so' o PDF da nova. O da antiga
+    seria recusado."""
+    _, mid = propria
+    boa = _fixture("3106-mt402-danfse.txt").replace("Cuiabá", "Rondonópolis")
+    for texto, nome in ((boa, "NF 3106.pdf"), (_cancelada_no_portal(boa), "NF 3106 cancelada.pdf")):
+        _texto(texto)
+        notas.anexar_pdf(conn, U, mid, PDF + nome.encode(), nome)
+    nid = conn.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, origem) "
+                       "VALUES (1, 7001, '000003110', 3110, '2026-09-20', 71919072, 'rm')").lastrowid
+    conn.commit()
+    sincronizacao_rm.alocar(conn, None, nid, mid, "manual", None, "teste")
+    assert _item_das_notas(conn, mid)["sem_pdf"] == [
+        {"natureza": "execucao", "medicao_id": mid, "numero": "3110", "valor_centavos": 71919072}]
+
+
 def test_nota_digitalizada_solta_de_novo_depois_de_cancelada_diz_que_ela_esta_cancelada(conn, propria, _texto):
     """O PDF digitalizado nao tem numero na leitura: a frase usa o que a pessoa digitou, em vez de erro do sistema."""
     _, mid = propria
