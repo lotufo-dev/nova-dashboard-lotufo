@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
 import { createElement, Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { baixarPedaco, baixarTela, carregarComRecarga, guardarNaFolga, MARCA_RECARREGOU, PEDACOS, telasDe, telaSobDemanda } from "./sobDemanda";
+import { useRascunho } from "./rascunho";
+import { baixarPedaco, baixarTela, carregarComRecarga, guardarNaFolga, MARCA_RECARREGOU, PEDACOS, telasDe, telaSobDemanda, versaoNoAr } from "./sobDemanda";
+import { esquecerUso } from "./usoDaTela";
 import { FOLGA_MS, pedidoAcabou, pedidoComecou, TETO_DA_MOLDURA_MS, zerarPedidos } from "./velocidade";
 
 describe("tela sob demanda depois de um deploy (#1008)", () => {
@@ -34,6 +36,47 @@ describe("tela sob demanda depois de um deploy (#1008)", () => {
     const recarregar = vi.fn();
     await expect(carregarComRecarga(() => Promise.reject(new Error("fora do ar")), recarregar)).rejects.toThrow("fora do ar");
     expect(recarregar).not.toHaveBeenCalled();
+  });
+});
+
+describe("a aba aberta durante uma atualização, com a tela antiga guardada pelo navegador", () => {
+  beforeEach(() => { sessionStorage.clear(); esquecerUso(); });
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.head.innerHTML = ""; esquecerUso(); });
+  const abrir = async (versao: "mesma" | "outra" | null, antes = () => {}) => {
+    const recarregar = vi.fn();
+    let responder = (_v: typeof versao) => {};
+    await expect(carregarComRecarga(() => Promise.resolve("a tela"), recarregar, () => new Promise(ok => { responder = ok; }))).resolves.toBe("a tela");
+    antes();
+    responder(versao);
+    await new Promise(ok => setTimeout(ok));
+    return recarregar;
+  };
+
+  it("a primeira abertura da tela recarrega a página quando o servidor já entrega outra versão", async () => {
+    expect(await abrir("outra")).toHaveBeenCalledTimes(1);
+    expect(await abrir("mesma")).not.toHaveBeenCalled();
+    expect(await abrir(null)).not.toHaveBeenCalled();        // sem resposta: fica com a tela que tem
+  });
+
+  it("não recarrega por baixo de quem já mexeu nela nem com algo por salvar", async () => {
+    expect(await abrir("outra", () => window.dispatchEvent(new Event("pointerdown")))).not.toHaveBeenCalled();
+    esquecerUso();
+    const Sujo = () => { useRascunho(true); return null; };
+    expect(await abrir("outra", () => { render(createElement(Sujo)); })).not.toHaveBeenCalled();
+  });
+
+  it("a versão no ar sai da página inicial: o arquivo da entrada leva o hash da versão no nome", async () => {
+    const pagina = (n: string) => new Response(`<script type="module" crossorigin src="/assets/index-${n}.js"></script>`);
+    document.head.innerHTML = '<script type="module" src="/assets/index-Um.js"></script>';
+    for (const [resposta, versao] of [[pagina("Um"), "mesma"], [pagina("Dois"), "outra"], [new Response("", { status: 502 }), null]] as const) {
+      vi.stubGlobal("fetch", vi.fn(async () => resposta));
+      expect(await versaoNoAr()).toBe(versao);
+    }
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    expect(await versaoNoAr()).toBeNull();
+    document.head.innerHTML = '<script type="module" src="/src/main.tsx"></script>';        // no desenvolvimento nao ha' versao
+    vi.stubGlobal("fetch", vi.fn(async () => pagina("Dois")));
+    expect(await versaoNoAr()).toBe("mesma");
   });
 });
 

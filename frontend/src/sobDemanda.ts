@@ -2,11 +2,14 @@
 // `dist` inteiro: quem estava com a dashboard aberta antes dele pede, ao abrir uma dessas telas, um arquivo que nao
 // existe mais (404), e a tela quebraria. Nesse caso a pagina recarrega uma vez, e o index novo aponta para os arquivos da
 // versao no ar. A marca na sessao impede o laco: se o pedaco falhar de novo depois do recarregamento (servidor fora,
-// rede caida), o erro segue para o ErrorBoundary.
+// rede caida), o erro segue para o ErrorBoundary. A tela antiga que o navegador ja' tinha guardado (`guardarNaFolga`) nao da' 404: por
+// isso a primeira abertura de cada tela tambem confere a versao no ar.
 
 import { lazy, type ComponentType } from "react";
 import { pode } from "./permissoes";
+import { haRascunho } from "./rascunho";
 import type { Rota } from "./rota";
+import { telaEmUso } from "./usoDaTela";
 import { contarPedido, depoisDaTela } from "./velocidade";
 
 export const MARCA_RECARREGOU = "dashboard:recarregou-por-versao";
@@ -56,9 +59,23 @@ export function telaSobDemanda<T extends ComponentType<any>>(carregar: Pedaco<{ 
   });
 }
 
-export function carregarComRecarga<T>(carregar: Pedaco<T>, recarregar: () => void = () => window.location.reload()): Promise<T> {
+/** A pagina aberta e' a que o servidor entrega agora? A inicial diz o arquivo da entrada, com o hash da versao no nome. `null`: sem resposta. */
+export async function versaoNoAr(): Promise<"mesma" | "outra" | null> {
+  const entrada = document.querySelector('script[src^="/assets/"]')?.getAttribute("src");
+  try {
+    const r = await fetch("/", { cache: "no-cache", priority: "low" });
+    if (!r.ok) return null;
+    return !entrada || (await r.text()).includes(`"${entrada}"`) ? "mesma" : "outra";
+  } catch { return null; }
+}
+
+export function carregarComRecarga<T>(carregar: Pedaco<T>, recarregar: () => void = () => window.location.reload(), versao = versaoNoAr): Promise<T> {
   // #1044: o pedaco da tela conta para o tempo de abertura dela (velocidade.ts)
-  return contarPedido(baixarPedaco(carregar)).catch(erro => {
+  return contarPedido(baixarPedaco(carregar)).then(modulo => {
+    // a tela nao espera a conferencia; se a pessoa ja' comecou a usa-la, a proxima tela confere de novo
+    void versao().then(v => { if (v === "outra" && !telaEmUso() && !haRascunho()) recarregar(); });
+    return modulo;
+  }, erro => {
     if (sessionStorage.getItem(MARCA_RECARREGOU)) throw erro;
     sessionStorage.setItem(MARCA_RECARREGOU, "1");
     recarregar();
