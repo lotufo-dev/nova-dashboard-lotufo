@@ -188,6 +188,44 @@ describe("Boletim no passo (issue #290, no kit)", () => {
     expect(aoConcluir).not.toHaveBeenCalled();
   });
 
+  it("o boletim que entrou e ficou sem resposta vale como registrado, também com o aceite da diferença depois", async () => {
+    let gravado = false;
+    apiForm.mockImplementation(async (url: string, _fd: FormData, aoProgresso?: (p: ProgressoDoEnvio) => void) => {
+      if (url.endsWith("/leitura")) return LIDA;
+      aoProgresso!({ enviados: 9, total: 9 }); gravado = true; throw new ApiErro(0, "Sem conexão com o servidor.");
+    });
+    api.mockImplementation(async (url: string) => (url !== "/api/medicoes/5" ? { id: 3 }
+      : { boletins: gravado ? [{ id: 12, tem_arquivo: true, valor_centavos: 1200001, atestado_em: "2026-08-10", numero_orgao: "7" }] : [] }));
+    const { container, aoConcluir } = montar();
+    soltarPdf(container);
+    await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
+    fireEvent.click(screen.getByLabelText("Sim, aceitar"));
+    fireEvent.change(screen.getByLabelText(/^Motivo/), { target: { value: "glosa de itens não executados" } });
+    registrar();
+    await waitFor(() => expect(aoConcluir).toHaveBeenCalled());
+    expect(await screen.findByText("Boletim registrado. Diferença aceita.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("registrado, o botão só volta com a página relida: o segundo clique não registra outro boletim", async () => {
+    apiForm.mockImplementation(async (url: string) => (url.endsWith("/leitura") ? LIDA : { id: 1, par: null }));
+    let reler!: () => void;
+    const { container, aoConcluir } = montar();
+    aoConcluir.mockImplementation(() => new Promise<void>(ok => { reler = ok; }));
+    soltarPdf(container);
+    await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
+    fireEvent.click(screen.getByLabelText(/Não aceitar agora/));
+    const botao = screen.getByRole("button", { name: "Registrar boletim" });
+    fireEvent.click(botao);
+    await waitFor(() => expect(aoConcluir).toHaveBeenCalled());
+    expect(botao.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(botao);
+    fireEvent.submit(container.querySelector("form")!);
+    await act(async () => reler());
+    expect(apiForm.mock.calls.filter(c => c[0] === "/api/medicoes/5/boletim")).toHaveLength(1);
+    expect(botao.getAttribute("aria-busy")).toBeNull();
+  });
+
   it("valor negativo vindo da leitura não é proposto", async () => {
     abrir({ lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: -1234 } });
     await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
@@ -274,6 +312,17 @@ describe("JanelaBoletim (Mais ações, obra sem o passo Análise)", () => {
       aoFechar={aoFechar} erro="Medição cancelada: não recebe boletim" />);
     expect(within(janela).getByRole("alert").textContent).toContain("Medição cancelada: não recebe boletim");
   });
+
+  // cancelar fechava a janela, e o boletim era registrado assim mesmo
+  it("enquanto grava, não dá para cancelar", () => {
+    const aoFechar = vi.fn();
+    render(<JanelaBoletim m={M} titulo="7ª medição" obra="001/2026 · Obra Alfa" salvando agir={vi.fn()} aoFechar={aoFechar} erro="" />);
+    const janela = within(screen.getByRole("dialog", { name: "Registrar boletim" }));
+    expect((janela.getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(janela.queryByRole("button", { name: "Fechar" })).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(aoFechar).not.toHaveBeenCalled();
+  });
 });
 
 describe("JanelaAceiteDiferenca (issue #288)", () => {
@@ -297,6 +346,13 @@ describe("JanelaAceiteDiferenca (issue #288)", () => {
     await waitFor(() => expect(aoFechar).toHaveBeenCalled());
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/5/diferenca-aceita");
     expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ justificativa: "glosa de itens não executados" });
+  });
+
+  it("enquanto grava, não dá para cancelar", () => {
+    render(<JanelaAceiteDiferenca m={COM_BOLETIM} salvando agir={vi.fn()} aoFechar={() => {}} erro="" />);
+    const janela = screen.getByRole("dialog", { name: "Aceitar a diferença" });
+    expect((within(janela).getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
   });
 
   it("a capa do SMO divergente do cadastro é aceita junto (issue #286)", () => {

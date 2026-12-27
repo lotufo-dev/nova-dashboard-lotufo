@@ -12,9 +12,9 @@ import {
   Recusa, Rodape, Soltar, Tirar, TotalVivo, Traco,
 } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
-import { useMensagem } from "./mensagemFlutuante";
+import { useAvisarQuemSaiu, useMensagem, type Recado } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
-import { Aviso, Janela, Selo } from "./pecasKit";
+import { Aviso, Janela, Selo, Trava } from "./pecasKit";
 import { fmtDataPura, hojeLocal } from "./tempo";
 
 // O boletim do orgao na pagina da medicao refeita no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js: pAnalise,
@@ -99,35 +99,53 @@ function leiturasDiferentes(leituras: LeituraDoValor[], aprovado: number | null)
   return [...porValor].map(([v, onde]) => `${brl(v)} ${onde.join(" e ")}`).join(" e ");
 }
 
+/** `depois`: a releitura do que se gravou, que segura o botao ate' acabar (a lista de antes na tela, com ele solto, deixava
+ *  gravar de novo). `recado`: o que ler na mensagem quem ja' saiu da tela; o envio de arquivo ja' tem o dele. */
+type FimDoAto = NonNullable<Parameters<Agir>[2]> & { depois?: () => unknown; recado?: Recado };
+
 /** O `agir` de quem mostra a recusa ali mesmo (o formulario no passo, a janela aberta do passo): grava, mostra a
  *  confirmacao na mensagem flutuante e guarda o erro para a peca mostrar perto do botao. Nao rele a pagina: `depois`
  *  (quando dado) roda depois de gravar; o formulario do boletim chama a releitura so' no fim da sequencia. */
-export function useAgirLocal(depois?: () => void): { agir: Agir; erro: string; ocupado: boolean } {
+export function useAgirLocal(depois?: () => unknown): {
+  agir: (fn: Parameters<Agir>[0], feito?: Parameters<Agir>[1], fim?: FimDoAto) => Promise<boolean>; erro: string; ocupado: boolean;
+} {
   const mostrar = useMensagem();
+  const avisarQuemSaiu = useAvisarQuemSaiu();
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
-  const agir: Agir = async (fn, feito) => {
+  async function agir(fn: Parameters<Agir>[0], feito?: Parameters<Agir>[1], fim: FimDoAto = {}): Promise<boolean> {
     setErro(""); setOcupado(true);
     try {
       const r = await fn();
-      if (feito) mostrar({ titulo: typeof feito === "function" ? feito(r) : feito });
-      depois?.();
+      if (feito) mostrar({ titulo: typeof feito === "function" ? feito(r) : feito, comemorar: fim.comemorar });
+      await (fim.depois ?? depois)?.();
       return true;
     } catch (e) {
+      if (fim.recado) avisarQuemSaiu(e, fim.recado);
       setErro(mensagemDeErro(e));
       return false;
     } finally { setOcupado(false); }
-  };
+  }
   return { agir, erro, ocupado };
 }
 
 // --------------------------------------------------------------------------------------------- o formulario do boletim
 
-type Opcoes = { m: Medicao; agir: Agir; salvando: boolean; erro?: string; aoConcluir: () => void };
+type Opcoes = {
+  m: Medicao; agir: Agir; salvando: boolean; erro?: string;
+  /** a pagina se le de novo; quando devolve a promessa da leitura, o botao so' volta com ela */
+  aoConcluir: () => unknown;
+};
 
 /** O estado e as regras do formulario do boletim (a caixa no passo, a janela e o cartao da MT-PAR usam o mesmo). */
-function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
+function useFormBoletim({ m, agir, salvando: gravando, erro, aoConcluir }: Opcoes) {
   const p = useId();
+  const [concluindo, setConcluindo] = useState(false);
+  const salvando = gravando || concluindo;
+  async function concluir() {
+    setConcluindo(true);
+    try { await aoConcluir(); } finally { setConcluindo(false); }
+  }
   const mtpar = m.boletim_modelo === "mtpar";
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [lendo, setLendo] = useState(false);
@@ -234,12 +252,12 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
     if (lendo || salvando) return;
     if (gravado) {
       // so' falta a diferenca: aceitar de novo, ou seguir com ela "nao aceita"
-      if (!aceitar) { aoConcluir(); return; }
+      if (!aceitar) { await concluir(); return; }
       if (erros.motivo) { focarPrimeiro(); return; }
       const ok = await agir(() => api(`/api/medicoes/${m.id}/diferenca-aceita`, {
         method: "POST", body: JSON.stringify({ justificativa: motivo.trim() }),
       }), () => `${confirmacaoBoletim(m, gravado.resposta)} Diferença aceita.`);
-      if (ok) aoConcluir();
+      if (ok) await concluir();
       return;
     }
     if (faltaCampo || erros.pergunta || erros.motivo || !arquivo) { focarPrimeiro(); return; }
@@ -251,15 +269,18 @@ function useFormBoletim({ m, agir, salvando, erro, aoConcluir }: Opcoes) {
     fd.append("arquivo", arquivo);
     let respostaServidor: unknown = null;
     const naoAceita = menos !== null && resposta === "nao" ? " A diferença ficou \"não aceita\"." : "";
-    const ok = await agir(async () => { respostaServidor = await envio.enviar(`/api/medicoes/${m.id}/boletim`, fd); return respostaServidor; },
+    // a resposta se perdeu: um boletim a mais na medicao, com este nº e este valor, e' ele
+    const entrou = async () => (await api<Medicao>(`/api/medicoes/${m.id}`)).boletins?.find(b => !m.boletins?.some(x => x.id === b.id)
+      && b.numero_orgao === numero.trim() && b.valor_centavos === aprovado);
+    const ok = await agir(async () => { respostaServidor = await envio.enviar<unknown>(`/api/medicoes/${m.id}/boletim`, fd, entrou); return respostaServidor; },
       aceitar ? undefined : r => `${confirmacaoBoletim(m, r)}${naoAceita}`);
     if (!ok) return;
-    if (!aceitar) { aoConcluir(); return; }
+    if (!aceitar) { await concluir(); return; }
     setGravado({ resposta: respostaServidor });
     const ok2 = await agir(() => api(`/api/medicoes/${m.id}/diferenca-aceita`, {
       method: "POST", body: JSON.stringify({ justificativa: motivo.trim() }),
     }), () => `${confirmacaoBoletim(m, respostaServidor)} Diferença aceita.`);
-    if (ok2) aoConcluir();
+    if (ok2) await concluir();
   }
 
   const usar = (l: LeituraDoValor) => { setValor(brlCampo(l.valor_centavos)); setUsado(l.valor_centavos); };
@@ -321,7 +342,7 @@ function CamposBoletim({ f }: { f: FormBoletim }) {
         </div>
       )}
       {/* travado (lendo, gravando ou o boletim ja' gravado): o conjunto inteiro desliga, inclusive o campo de valor */}
-      <fieldset disabled={travado} style={{ display: "contents" }}>
+      <Trava fechada={travado}>
       <Grade n={mtpar ? 2 : 4}>
         <Campo rotulo="Nº no órgão" id={`${p}-numero`} obrigatorio lido={f.lidos.has("numero")} erro={f.mostra("numero")}>
           <input id={`${p}-numero`} name="numero_orgao" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={100}
@@ -347,7 +368,7 @@ function CamposBoletim({ f }: { f: FormBoletim }) {
           </Campo>
         )}
       </Grade>
-      </fieldset>
+      </Trava>
       {f.avisos.map(a => <Aviso key={a} tom="alerta" linha>{a}</Aviso>)}
       {/* #753: nao trava; o servidor guarda as leituras e a diferenca na auditoria */}
       {f.difereDoLido && <Aviso tom="alerta" linha>Valor aprovado: o formulário diz {brl(f.aprovado)}, o boletim diz {f.difereDoLido}.</Aviso>}
@@ -447,7 +468,7 @@ export function CaixaBoletim({ m, agir, salvando, erro, aoConcluir, titulo = "Bo
         <LadoRodape><FaltaNoPe f={f} /></LadoRodape>
         {aoCancelar && !f.gravado && <Botao onClick={aoCancelar} disabled={f.travado}>Cancelar</Botao>}
         {aoRevisao && !f.gravado && <Botao onClick={aoRevisao} disabled={f.travado}>Registrar solicitação de revisão</Botao>}
-        <Botao tom="cheio" type="submit" ocupado={salvando} disabled={f.lendo}>{rotuloDoAto(f)}</Botao>
+        <Botao tom="cheio" type="submit" ocupado={f.salvando} disabled={f.lendo}>{rotuloDoAto(f)}</Botao>
       </>}>
       <CamposBoletim f={f} />
     </CaixaForm>
@@ -461,10 +482,10 @@ export function JanelaBoletim({ m, titulo, obra, salvando, agir, aoFechar, erro 
   const idForm = `${f.p}-form`;
   useNaVista(erro, () => recusaEm(document.getElementById(idForm)));
   return (
-    <Janela titulo="Registrar boletim" largura="larga" formulario aoFechar={aoFechar} texto={`${obra} · ${titulo}`}
+    <Janela titulo="Registrar boletim" largura="larga" formulario presa={salvando} aoFechar={aoFechar} texto={`${obra} · ${titulo}`}
       pe={<>
         <LadoRodape><FaltaNoPe f={f} /></LadoRodape>
-        <Botao onClick={aoFechar}>{f.gravado ? "Fechar" : "Cancelar"}</Botao>
+        <Botao onClick={aoFechar} disabled={salvando}>{f.gravado ? "Fechar" : "Cancelar"}</Botao>
         <Botao tom="cheio" type="submit" form={idForm} ocupado={salvando} disabled={f.lendo}>{rotuloDoAto(f)}</Botao>
       </>}>
       <form id={idForm} className="k-pilha k-pilha--4" noValidate aria-label="Registrar boletim"
@@ -496,10 +517,10 @@ export function JanelaAceiteDiferenca({ m, titulo, obra, salvando, agir, aoFecha
     if (ok) aoFechar();
   }
   return (
-    <Janela titulo="Aceitar a diferença" largura="media" formulario aoFechar={aoFechar}
+    <Janela titulo="Aceitar a diferença" largura="media" formulario presa={salvando} aoFechar={aoFechar}
       texto={[obra, titulo].filter(Boolean).join(" · ") || undefined}
       pe={<>
-        <Botao onClick={aoFechar}>Cancelar</Botao>
+        <Botao onClick={aoFechar} disabled={salvando}>Cancelar</Botao>
         <Botao tom="cheio" type="submit" form={`${p}-form`} ocupado={salvando}>Aceitar a diferença</Botao>
       </>}>
       <form id={`${p}-form`} className="k-pilha k-pilha--4" noValidate aria-label="Aceitar a diferença"

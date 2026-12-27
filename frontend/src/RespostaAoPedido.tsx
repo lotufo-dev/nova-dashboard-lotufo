@@ -9,7 +9,7 @@ import { fmtTamanho } from "./formato";
 import { envioReservado } from "./LiberarEnvio";
 import { JanelaLiberarEnvio } from "./MedicaoJanelas";
 import { Arquivo, Botao, BotaoLink, Campo, LadoRodape, Recusa, Soltar, Tirar } from "./medicaoKit";
-import { useMensagem } from "./mensagemFlutuante";
+import { useAvisarQuemSaiu, useMensagem } from "./mensagemFlutuante";
 import { recusaEm, useNaVista } from "./naVista";
 import { Aviso, Carregando, Janela } from "./pecasKit";
 import { diaMes } from "./Passos";
@@ -26,7 +26,7 @@ const COMO: Record<AtendimentoDoPedido["como"], string> = {
 };
 
 /** A linha do pedido no cartao da resposta: os atos (quem edita) ou como ele foi atendido. */
-export function PedidoDaResposta({ r, medicaoId, aoMudar }: { r: RespostaOrgao; medicaoId: number; aoMudar?: () => void }) {
+export function PedidoDaResposta({ r, medicaoId, aoMudar }: { r: RespostaOrgao; medicaoId: number; aoMudar?: () => unknown }) {
   const [janela, setJanela] = useState<null | "fora" | "documento">(null);
   const { agir, erro, ocupado } = useAgirLocal();
   const url = `/api/medicoes/${medicaoId}/respostas-orgao/${r.id}`;
@@ -77,9 +77,9 @@ export function JanelaRespondiFora({ url, resposta, aoFechar, aoSalvo }: {
     if (ok) aoSalvo();
   }
   return (
-    <Janela titulo="Respondi por fora" largura="estreita" formulario aoFechar={aoFechar} texto={resposta.assunto || resposta.remetente}
+    <Janela titulo="Respondi por fora" largura="estreita" formulario presa={ocupado} aoFechar={aoFechar} texto={resposta.assunto || resposta.remetente}
       pe={<>
-        <Botao onClick={aoFechar}>Cancelar</Botao>
+        <Botao onClick={aoFechar} disabled={ocupado}>Cancelar</Botao>
         <Botao tom="cheio" type="submit" form={`${p}-form`} ocupado={ocupado}>Registrar</Botao>
       </>}>
       <form id={`${p}-form`} className="k-pilha k-pilha--4" noValidate aria-label="Respondi por fora"
@@ -106,8 +106,8 @@ type Previa = {
 
 /** "Responder com documento": o documento pedido (anexado aqui ou escolhido entre os da obra), o e-mail montado na
  *  mesma conversa da nota (GET .../resposta, POST .../resposta/previa) e o envio (POST .../resposta), que fecha o
- *  pedido. Os anexos mudaram depois da previa: ela abre de novo. O envio retido se libera daqui. Enquanto o e-mail sai, a
- *  janela nao fecha; a conexao que cai no meio nao diz que ele nao saiu: o pedido e' relido (`saiu`). */
+ *  pedido. Os anexos mudaram depois da previa: ela abre de novo. O envio retido se libera daqui. Fechada com o e-mail
+ *  saindo, o fim vai na mensagem; a conexao que cai no meio nao diz que ele nao saiu: o pedido e' relido (`saiu`). */
 export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado }: {
   url: string; resposta: RespostaOrgao; aoFechar: () => void; aoEnviado: () => void;
 }) {
@@ -125,8 +125,7 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
   const [liberar, setLiberar] = useState(false);
   const liberacao = useAgirLocal();
   const enviarDoEmail = useRef<(() => void) | null>(null);
-  const naTela = useRef(true);
-  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
+  const avisarQuemSaiu = useAvisarQuemSaiu();
 
   const reler = () => api<Situacao>(`${url}/resposta`).then(setS);
   const ler = () => reler().catch(e => setRecusa(mensagemDeErro(e)));
@@ -195,7 +194,7 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
       return;
     } catch (e) {
       if (semResposta(e) && await saiu()) { terminar(); return; }
-      if (naTela.current) setRecusa(motivoDoEnvio(e)); else mostrar(envioNaoConfirmado(e));
+      if (!avisarQuemSaiu(e, x => envioNaoConfirmado(x, "a resposta ao pedido", resposta.assunto || resposta.remetente))) setRecusa(motivoDoEnvio(e));
       // o envio retido (o outro clique, ou o incerto): a situacao relida traz a reserva, que se libera daqui
       if (envioReservado(e) || (e instanceof ApiErro && (e.status === 0 || e.status >= 500))) void reler().catch(() => {});
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "ANEXOS_MUDARAM") {
@@ -209,7 +208,7 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
   const total = previa?.total ?? 0;
   const acima = !!previa && previa.total > previa.limite;
   return (
-    <Janela titulo="Responder com documento" largura="tela-cheia" formulario presa={enviando} aoFechar={aoFechar}
+    <Janela titulo="Responder com documento" largura="tela-cheia" formulario aoFechar={aoFechar}
       texto={`Em resposta a ${resposta.remetente_nome || resposta.remetente} · ${diaMes(resposta.recebida_em)} · enviado pela sua conta${remetente ? ` (${remetente})` : ""}`}
       pe={<>
         {enviando && <LadoRodape><p className="k-texto k-texto--pequeno">{PODE_SAIR}</p></LadoRodape>}

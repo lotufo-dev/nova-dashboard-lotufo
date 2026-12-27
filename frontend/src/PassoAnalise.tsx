@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, apiForm, mensagemDeErro } from "./api";
 import { Baixar, BarraDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import { boletimVigente, CaixaBoletim, JanelaAceiteDiferenca, LinhaBoletim, LinhaDiferenca, precisaAceite, useAgirLocal } from "./Boletim";
@@ -15,7 +15,8 @@ import {
 } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
-import { Contador, Falha, Janela, Selo } from "./pecasKit";
+import { Contador, Falha, Janela, Selo, Trava } from "./pecasKit";
+import { usePedidoConferido } from "./pedidoConferido";
 import { diaMes } from "./Passos";
 import { type DetalhePlanilha, rotuloVersao, type Versao } from "./PlanilhaCarta";
 import {
@@ -155,9 +156,9 @@ function JanelaUsarVersao({ medicaoId, planilha, aoFechar, aoUsada }: {
     if (ok) aoUsada();
   }
   return (
-    <Janela titulo="Usar como versão" largura="media" formulario aoFechar={aoFechar} texto={planilha.nome}
+    <Janela titulo="Usar como versão" largura="media" formulario presa={ocupado} aoFechar={aoFechar} texto={planilha.nome}
       pe={<>
-        <Botao onClick={aoFechar}>Cancelar</Botao>
+        <Botao onClick={aoFechar} disabled={ocupado}>Cancelar</Botao>
         <Botao tom="cheio" type="submit" form={`${p}-form`} ocupado={ocupado}>Usar como versão</Botao>
       </>}>
       <form id={`${p}-form`} className="k-pilha k-pilha--4" noValidate aria-label="Usar como versão"
@@ -190,8 +191,11 @@ function PlanilhaRecebida({ medicaoId, planilha, podeUsar, aoUsar }: {
 /** A classificacao da resposta (#957, P13): o selo da escolha (o pedido aberto em alerta) e "Trocar"; sem escolha, os
  *  seis botoes, um clique. "Outros" abre a janela do texto e do documento. */
 function Classificar({ r, medicaoId, aoMudar, aoOutros }: {
-  r: RespostaOrgao; medicaoId: number; aoMudar?: () => void; aoOutros?: (r: RespostaOrgao) => void;
+  r: RespostaOrgao; medicaoId: number;
+  /** a lista e' relida; os botoes so' destravam com ela */
+  aoMudar?: () => unknown; aoOutros?: (r: RespostaOrgao) => void;
 }) {
+  const conferir = usePedidoConferido();
   const [trocando, setTrocando] = useState(false);
   const [clicada, setClicada] = useState<Classificacao | null>(null);
   const { agir, erro, ocupado } = useAgirLocal();
@@ -202,9 +206,13 @@ function Classificar({ r, medicaoId, aoMudar, aoOutros }: {
     const fd = new FormData();
     fd.append("classificacao", c);
     setClicada(c);
-    const ok = await agir(() => apiForm(`/api/medicoes/${medicaoId}/respostas-orgao/${r.id}/classificacao`, fd),
-      `Resposta classificada: ${ROTULO_CLASSIFICACAO[c]}.`);
-    if (ok) { setTrocando(false); aoMudar?.(); }
+    const lista = `/api/medicoes/${medicaoId}/respostas-orgao`;
+    await agir(() => conferir<unknown>(() => apiForm(`${lista}/${r.id}/classificacao`, fd),
+      async () => (await api<RespostaOrgao[]>(lista)).find(x => x.id === r.id && x.classificacao === c)),
+    `Resposta classificada: ${ROTULO_CLASSIFICACAO[c]}.`, {
+      depois: async () => { await aoMudar?.(); setTrocando(false); },
+      recado: { naoDeu: "Não foi possível classificar a resposta do órgão", confira: "Confira a classificação da resposta do órgão", onde: r.assunto || r.remetente },
+    });
   }
   if (escolhida && !trocando) {
     return (
@@ -238,7 +246,7 @@ function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
   const { agir, erro, ocupado } = useAgirLocal();
   const [texto, setTexto] = useState(resposta.classificacao === "outros" ? resposta.classificacao_texto ?? "" : "");
   const [arquivo, setArquivo] = useState<File | null>(null);
-  const envio = useEnvioDeArquivo({ antes: "Salvando…", depois: arquivo ? undefined : "Salvando…" });
+  const envio = useEnvioDeArquivo({ antes: "Salvando…", depois: arquivo ? undefined : "Salvando…", oQue: "a classificação da resposta" });
   const [tentou, setTentou] = useState(false);
   const falta = !texto.trim() && !arquivo ? "Escreva o que o órgão disse ou anexe o documento." : undefined;
   async function salvar() {
@@ -248,22 +256,27 @@ function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
     fd.append("classificacao", "outros");
     if (texto.trim()) fd.append("texto", texto.trim());
     if (arquivo) fd.append("arquivo", arquivo);
-    const ok = await agir(() => envio.enviar(`/api/medicoes/${medicaoId}/respostas-orgao/${resposta.id}/classificacao`, fd),
-      "Resposta classificada: Outros.");
+    const lista = `/api/medicoes/${medicaoId}/respostas-orgao`;
+    // a resposta do servidor se perdeu: "Outros" com este texto e, se foi um documento, com um a mais, e' ela
+    const entrou = async () => (await api<RespostaOrgao[]>(lista)).find(x => x.id === resposta.id && x.classificacao === "outros"
+      && (x.classificacao_texto ?? "") === texto.trim() && (!arquivo || (x.arquivos ?? []).length > (resposta.arquivos ?? []).length));
+    const ok = await agir(() => envio.enviar<unknown>(`${lista}/${resposta.id}/classificacao`, fd, entrou), "Resposta classificada: Outros.");
     if (ok) aoSalvo();
   }
   return (
-    <Janela titulo="Outros" largura="media" formulario aoFechar={aoFechar} texto={resposta.assunto || resposta.remetente}
+    <Janela titulo="Outros" largura="media" formulario presa={ocupado} aoFechar={aoFechar} texto={resposta.assunto || resposta.remetente}
       pe={<>
-        <Botao onClick={aoFechar}>Cancelar</Botao>
+        <Botao onClick={aoFechar} disabled={ocupado}>Cancelar</Botao>
         <Botao tom="cheio" type="submit" form={`${p}-form`} ocupado={ocupado} gerundio={envio.texto}>Salvar</Botao>
       </>}>
       <form id={`${p}-form`} className="k-pilha k-pilha--4" noValidate aria-label="Outros"
         onSubmit={ev => { ev.preventDefault(); void salvar(); }}>
-        <Campo rotulo="O que o órgão disse" id={`${p}-texto`} erro={tentou ? falta : undefined}>
-          <textarea id={`${p}-texto`} name="texto" className="k-campo__entrada" rows={4} maxLength={2000}
-            value={texto} onChange={ev => setTexto(ev.target.value)} />
-        </Campo>
+        <Trava fechada={ocupado}>
+          <Campo rotulo="O que o órgão disse" id={`${p}-texto`} erro={tentou ? falta : undefined}>
+            <textarea id={`${p}-texto`} name="texto" className="k-campo__entrada" rows={4} maxLength={2000}
+              value={texto} onChange={ev => setTexto(ev.target.value)} />
+          </Campo>
+        </Trava>
         {arquivo
           ? <Arquivo tipo={arquivo.name.toLowerCase().endsWith(".xlsx") ? "xls" : "pdf"} nome={arquivo.name} detalhe={fmtTamanho(arquivo.size)}
               acoes={<Tirar rotulo={`Tirar ${arquivo.name}`} desligado={ocupado} aoTirar={() => setArquivo(null)} />} />
@@ -283,8 +296,8 @@ function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
   respostas: RespostaOrgao[]; siga: PainelSiga | null; medicaoId: number;
   /** quem edita: "Usar como versão" na planilha que o leitor nao leu */
   aoUsar?: (p: PlanilhaDaResposta) => void;
-  /** quem edita: a classificacao gravada (a lista e' relida) */
-  aoClassificada?: () => void;
+  /** quem edita: a classificacao gravada (a lista e' relida, e a promessa e' a dessa leitura) */
+  aoClassificada?: () => unknown;
 }) {
   const [outros, setOutros] = useState<RespostaOrgao | null>(null);
   if (respostas.length === 0) return null;
@@ -348,7 +361,7 @@ function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
         </ol>
       </Bloco>
       {outros && aoClassificada && <JanelaOutros medicaoId={medicaoId} resposta={outros} aoFechar={() => setOutros(null)}
-        aoSalvo={() => { setOutros(null); aoClassificada(); }} />}
+        aoSalvo={() => { setOutros(null); void aoClassificada(); }} />}
     </div>
   );
 }
@@ -388,7 +401,9 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
     fd.append("valor", valor);
     if (oficio && !cartaMontada) fd.append("oficio", oficio);
     fd.append("planilha", planilha);
-    const ok = await agir(() => envio.enviar(`/api/medicoes/${medicaoId}/planilhas`, fd), `${rotuloVersao(vigente.versao + 1)} registrada.`);
+    // a resposta se perdeu: a versao seguinte, com este motivo, e' ela
+    const entrou = async () => (await api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`)).planilhas.find(x => x.versao === vigente.versao + 1 && x.motivo === motivo.trim());
+    const ok = await agir(() => envio.enviar<unknown>(`/api/medicoes/${medicaoId}/planilhas`, fd, entrou), `${rotuloVersao(vigente.versao + 1)} registrada.`);
     if (ok) aoRegistrada();
   }
   const anexo = (rotulo: string, k: "oficio" | "planilha", arquivo: File | null, set: (f: File | null) => void, texto: string, aceitar: string) => (
@@ -405,7 +420,7 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
         <Botao onClick={aoVoltar} disabled={ocupado}>Voltar ao boletim</Botao>
         <Botao tom="cheio" type="submit" ocupado={ocupado} gerundio={envio.texto}>Registrar revisão</Botao>
       </>}>
-      <fieldset disabled={ocupado} style={{ display: "contents" }}>
+      <Trava fechada={ocupado}>
         <Grade n={2}>
           <Campo rotulo="Motivo" id={`${p}-motivo`} obrigatorio largo tipo="area" erro={mostra("motivo")}>
             <textarea id={`${p}-motivo`} name="motivo" className="k-campo__entrada" rows={2} maxLength={1000} autoFocus
@@ -427,7 +442,7 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
           {!cartaMontada && anexo("Carta de Ofício assinada (PDF)", "oficio", oficio, setOficio, "Arraste a carta", ".pdf,application/pdf")}
           {anexo("Planilha (xlsx)", "planilha", planilha, setPlanilha, "Arraste a planilha", ".xlsx,.pdf,application/pdf")}
         </Grade>
-      </fieldset>
+      </Trava>
       <BarraDoEnvio envio={envio} />
       {erro && <Recusa>{erro}</Recusa>}
     </CaixaForm>
@@ -448,7 +463,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
   feito?: boolean;
   /** #955 (P32): a medicao do espelho direto passou da Analise sem boletim (`passos_nao_feitos` do servidor) */
   naoFeito?: boolean; atual?: string | null; aoIrAtual?: () => void; focarBoletim?: boolean; aoFocar?: () => void; comSiga?: boolean;
-  aoMudar: () => void; aoRevisar?: () => void;
+  aoMudar: () => unknown; aoRevisar?: () => void;
 }) {
   const [siga, setSiga] = useState<PainelSiga | null>(null);
   const [sigaFalhou, setSigaFalhou] = useState(false);
@@ -467,21 +482,25 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
   // #644: as respostas do orgao lidas da conversa do e-mail enviado; relidas quando uma leitura registra resposta nova
   const [respostas, setRespostas] = useState<RespostaOrgao[]>([]);
   const [usando, setUsando] = useState<PlanilhaDaResposta | null>(null);       // #954: "Usar como versão"
-  const [relidas, setRelidas] = useState(0);
-  useEffect(() => {
-    let vivo = true;
-    const ler = () => api<RespostaOrgao[]>(`/api/medicoes/${m.id}/respostas-orgao`)
+  const leitura = useRef(0);        // so' a mais nova vale, e a da medicao da tela
+  const lerRespostas = useCallback(async () => {
+    const minha = ++leitura.current;
+    try {
+      const r = await api<RespostaOrgao[]>(`/api/medicoes/${m.id}/respostas-orgao`);
       // #996: a resposta do faturamento (conversa do espelho) fica no passo Notas, com a nota que ela trouxe
-      .then(r => { if (vivo) setRespostas(Array.isArray(r) ? r.filter(x => !doFaturamento(x)) : []); }).catch(() => {});
+      if (minha === leitura.current) setRespostas(Array.isArray(r) ? r.filter(x => !doFaturamento(x)) : []);
+    } catch { /* fica a lista de antes */ }
+  }, [m.id]);
+  useEffect(() => {
     // #667: a resposta nova pode ter trazido o protocolo do SIGA (o processo nasce na leitura): a tela SIGA e' relida
-    const reler = () => { ler(); setRelido(n => n + 1); };
-    ler();
+    const reler = () => { void lerRespostas(); setRelido(n => n + 1); };
+    void lerRespostas();
     window.addEventListener(EVENTO_RESPOSTAS_LIDAS, reler);
-    return () => { vivo = false; window.removeEventListener(EVENTO_RESPOSTAS_LIDAS, reler); };
-  }, [m.id, relidas]);
+    return () => { leitura.current += 1; window.removeEventListener(EVENTO_RESPOSTAS_LIDAS, reler); };
+  }, [lerRespostas]);
 
   // #957: classificada a resposta, a lista e a pagina (com quem esta') sao relidas
-  const classificada = () => { setRelidas(n => n + 1); aoMudar(); };
+  const classificada = () => { aoMudar(); return lerRespostas(); };
   const [caixa, setCaixa] = useState<"boletim" | "revisao">("boletim");
   // "Registrar boletim novo" no passo feito. #boletim com o boletim ja' recebido abre ja' com ele (o foco vai junto)
   const [novo, setNovo] = useState(() => !!focarBoletim && (feito ?? !["prevista", "planilha_gerada", "planilha_enviada"].includes(m.estado))
@@ -566,7 +585,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
       ) : null}
       <Respostas respostas={respostas} siga={siga} medicaoId={m.id} aoUsar={setUsando} aoClassificada={classificada} />
       {usando && <JanelaUsarVersao medicaoId={m.id} planilha={usando} aoFechar={() => setUsando(null)}
-        aoUsada={() => { setUsando(null); setRelidas(n => n + 1); aoMudar(); }} />}
+        aoUsada={() => { setUsando(null); void classificada(); }} />}
       <Rodape lado={<Nota>Para o fiscal assinar no DocuSign, a Lotufo prepara o PDF com as âncoras.</Nota>}>
         <BotaoLink onClick={() => setAncoras(true)}>Preparar PDF para assinatura</BotaoLink>
       </Rodape>

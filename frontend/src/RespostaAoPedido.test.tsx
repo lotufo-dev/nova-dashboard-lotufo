@@ -49,6 +49,16 @@ describe("Pedido do órgão no cartão da resposta (#1017)", () => {
       { method: "POST", body: JSON.stringify({ dia: "2026-11-11" }) });
   });
 
+  it("Respondi por fora: enquanto grava, não dá para cancelar", async () => {
+    api.mockReturnValue(new Promise(() => {}));
+    render(<PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Respondi por fora" }));
+    const janela = screen.getByRole("dialog", { name: "Respondi por fora" });
+    fireEvent.click(within(janela).getByRole("button", { name: "Registrar" }));
+    expect((within(janela).getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
+  });
+
   it("fechado: diz como e oferece Reabrir", async () => {
     const aoMudar = vi.fn();
     render(<PedidoDaResposta r={{ ...base, pedido_aberto: false, responde_pelo_sistema: false,
@@ -200,11 +210,20 @@ describe("Responder com documento: o arquivo subindo e o e-mail saindo", () => {
     expect(montar.disabled).toBe(false);
   });
 
-  it("enquanto envia a janela não fecha; no fim, a mensagem diz que saiu, para quem e a que horas", async () => {
+  // dizia "Pode sair desta página" e trancava a saida: sem o X, com o Esc morto
+  it("a janela se fecha no meio do envio; a recusa chega na mensagem", async () => {
+    const { s, janela } = await enviando();
+    fireEvent.click(within(janela).getByRole("button", { name: "Fechar" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => { s.erro(new ApiErro(422, "Anexos acima do limite do e-mail")); });
+    const aviso = (await screen.findByText("Não foi possível enviar a resposta ao pedido")).closest<HTMLElement>(".k-toast")!;
+    expect(aviso.querySelector(".k-toast__texto")!.textContent).toMatch(/Anexos acima do limite do e-mail\.$/);
+  });
+
+  it("no fim do envio, a mensagem diz que saiu, para quem e a que horas", async () => {
     const { s, janela, aoMudar } = await enviando();
     expect(within(janela).getByRole("button", { name: "Enviando…" })).toBeTruthy();
     expect(within(janela).getByText(/^Pode sair desta página: o envio continua no servidor/)).toBeTruthy();
-    expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
     await act(async () => { s.ok({ envio_id: 1, na_conversa: false }); });
     const aviso = (await screen.findByText("Resposta enviada ao órgão.")).closest<HTMLElement>(".k-toast")!;
     expect(aviso.querySelector(".k-toast__texto")!.textContent).toMatch(

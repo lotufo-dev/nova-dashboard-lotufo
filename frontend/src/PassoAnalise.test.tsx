@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Medicao } from "./Medicoes";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
+import { SEM_RESPOSTA_DO_REGISTRO } from "./arquivosKit";
 import { demorar } from "./arquivosTeste";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import PassoAnalise from "./PassoAnalise";
@@ -159,6 +160,27 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     expect(within(revisao).getByRole("alert").textContent).toBe("A planilha não abre");
     expect(registrar.textContent).toBe("Registrar revisão");
     expect(within(revisao).getByText("planilha-rev01.xlsx")).toBeTruthy();
+    apiForm.mockClear();
+  });
+
+  it("a revisão gravada cuja resposta se perdeu: a caixa fecha, e a página relê", async () => {
+    const NOVA = { ...PLANILHA.planilhas[0], id: 2, versao: 2, motivo: "Fiscal pediu a retirada do item 3.2" };
+    let gravada = false;
+    api.mockImplementation(async (caminho: string) => (caminho === "/api/medicoes/5" ? { ...PLANILHA, planilhas: gravada ? [...PLANILHA.planilhas, NOVA] : PLANILHA.planilhas }
+      : caminho === "/api/siga" ? { processos: [] } : []));
+    apiForm.mockImplementationOnce(async (_url, _fd, aoProgresso) => { aoProgresso!({ enviados: 9, total: 9 }); gravada = true; throw new ApiErro(0, "Sem conexão com o servidor."); });
+    const aoRevisar = vi.fn();
+    const { aoMudar } = ver(ENVIADA, PLANILHA, { aoRevisar });
+    fireEvent.click(screen.getByRole("button", { name: "Registrar solicitação de revisão" }));
+    const revisao = screen.getByRole("region", { name: "Solicitação de revisão" });
+    fireEvent.change(within(revisao).getByLabelText(/Motivo/), { target: { value: NOVA.motivo } });
+    const [oficio, planilha] = revisao.querySelectorAll<HTMLInputElement>("input[type=file]");
+    fireEvent.change(oficio, { target: { files: [new File(["%PDF"], "oficio.pdf", { type: "application/pdf" })] } });
+    fireEvent.change(planilha, { target: { files: [new File(["PK"], "planilha-rev01.xlsx")] } });
+    fireEvent.click(within(revisao).getByRole("button", { name: "Registrar revisão" }));
+    await waitFor(() => expect(aoRevisar).toHaveBeenCalled());
+    expect(aoMudar).toHaveBeenCalled();
+    expect(screen.queryByRole("region", { name: "Solicitação de revisão" })).toBeNull();
     apiForm.mockClear();
   });
 
@@ -400,6 +422,18 @@ describe("Planilha na resposta do órgão (issue #954)", () => {
     expect(screen.queryByRole("dialog", { name: "Usar como versão" })).toBeNull();
   });
 
+  it("Usar como versão: enquanto grava, não dá para cancelar", async () => {
+    api.mockImplementation((caminho: string) => (caminho.endsWith("/usar") ? new Promise(() => {})
+      : Promise.resolve(caminho === "/api/medicoes/5/respostas-orgao" ? resposta([{ ...PL, id: 8, nome: "Outra.xlsx", versao: null }]) : { processos: [] })));
+    ver(ENVIADA);
+    fireEvent.click(await screen.findByRole("button", { name: "Usar como versão" }));
+    const janela = screen.getByRole("dialog", { name: "Usar como versão" });
+    fireEvent.change(within(janela).getByLabelText(/Total da medição nesta planilha/), { target: { value: "12.000,01" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Usar como versão" }));
+    expect((within(janela).getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
+  });
+
   it("a recusa do servidor (igual a uma versão) aparece no lugar do botão; quem só consulta não vê o botão", async () => {
     api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao" ? resposta([
       { ...PL, id: 7, nome: "Planilha revisada.xlsx", versao: null, recusa: "É a mesma planilha da versão 1" },
@@ -481,6 +515,85 @@ describe("Classificar a resposta com um clique (issue #957, P13)", () => {
     await act(async () => { recusar(new ApiErro(0, "Sem conexão com o servidor.")); });
     expect(screen.getByRole("alert").textContent).toBe("Sem conexão com o servidor.");
     expect(within(grupo).getAllByRole("button").some(b => b.getAttribute("aria-busy") ?? b.getAttribute("aria-disabled"))).toBe(false);
+  });
+
+  const LISTA = "/api/medicoes/5/respostas-orgao";
+  const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+
+  // a lista de antes ainda na tela, com os botoes soltos: o segundo clique gravava outra escolha por cima
+  it("gravada a escolha, os botões só destravam com a lista relida", async () => {
+    let reler!: () => void;
+    responde(R);
+    apiForm.mockImplementation(async () => ({}));
+    ver(ENVIADA);
+    const grupo = await screen.findByRole("group", { name: "Classificar a resposta" });
+    api.mockImplementation((caminho: string) => (caminho === LISTA ? new Promise(ok => { reler = () => ok([{ ...R, classificacao: "aprovou" }]); }) : Promise.resolve({ processos: [] })));
+    await act(async () => { fireEvent.click(within(grupo).getByRole("button", { name: "Aprovou" })); });
+    fireEvent.click(within(grupo).getByRole("button", { name: "Pediu revisão" }));
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    expect(within(grupo).getByRole("button", { name: "Aprovou" }).getAttribute("aria-busy")).toBe("true");
+    await act(async () => reler());
+    expect(screen.queryByRole("group", { name: "Classificar a resposta" })).toBeNull();
+    expect(screen.getByText("Aprovou")).toBeTruthy();
+  });
+
+  it("a escolha gravada cuja resposta se perdeu vale como gravada", async () => {
+    let gravada = false;
+    api.mockImplementation(async (caminho: string) => (caminho === LISTA ? [{ ...R, classificacao: gravada ? "aprovou" : null }] : { processos: [] }));
+    apiForm.mockImplementation(async () => { gravada = true; throw QUEDA; });
+    ver(ENVIADA);
+    fireEvent.click(await screen.findByRole("button", { name: "Aprovou" }));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Classificar a resposta" })).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["recusou", new ApiErro(409, "A medição foi cancelada"), "Não foi possível classificar a resposta do órgão", "RES: medição. A medição foi cancelada."],
+    ["não respondeu", QUEDA, "Confira a classificação da resposta do órgão", "RES: medição. A resposta do servidor não chegou."],
+  ])("quem saiu da página enquanto a escolha se gravava lê na mensagem quando o servidor %s", async (_caso, erro, titulo, texto) => {
+    responde(R);
+    let recusar!: (e: Error) => void;
+    apiForm.mockImplementation(() => new Promise((_ok, r) => { recusar = r; }));
+    const { rerender } = render(<ProvedorMensagens><PassoAnalise m={ENVIADA} planilha={PLANILHA} podeEditar aoMudar={() => {}} /></ProvedorMensagens>);
+    fireEvent.click(await screen.findByRole("button", { name: "Aprovou" }));
+    rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+    await act(async () => recusar(erro));
+    const alerta = await screen.findByRole("alert");
+    expect([".k-toast__titulo", ".k-toast__texto"].map(c => alerta.querySelector(c)!.textContent)).toEqual([titulo, texto]);
+  });
+
+  // cancelar fechava a janela, e a resposta era classificada assim mesmo
+  it("Outros: enquanto grava, não dá para cancelar nem mudar o que foi; quem sai da página lê a recusa", async () => {
+    responde(R);
+    let recusar!: (e: Error) => void;
+    apiForm.mockImplementation(() => new Promise((_ok, erro) => { recusar = erro; }));
+    const { rerender } = render(<ProvedorMensagens><PassoAnalise m={ENVIADA} planilha={PLANILHA} podeEditar aoMudar={() => {}} /></ProvedorMensagens>);
+    fireEvent.click(await screen.findByRole("button", { name: "Outros" }));
+    const janela = within(screen.getByRole("dialog", { name: "Outros" }));
+    fireEvent.change(janela.getByRole("textbox", { name: "O que o órgão disse" }), { target: { value: "Pediu reunião na obra." } });
+    fireEvent.click(janela.getByRole("button", { name: "Salvar" }));
+    expect((janela.getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(janela.queryByRole("button", { name: "Fechar" })).toBeNull();
+    expect(janela.getByRole("textbox").matches(":disabled")).toBe(true);
+    rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
+    await act(async () => recusar(new ApiErro(409, "A medição foi cancelada")));
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível registrar a classificação da respostaA medição foi cancelada.");
+  });
+
+  it.each([["entrou", true], ["não entrou", false]])("Outros sem documento, com a resposta do servidor perdida: %s", async (_caso, grava) => {
+    let gravada = false;
+    api.mockImplementation(async (caminho: string) => (caminho !== LISTA ? { processos: [] }
+      : [gravada ? { ...R, classificacao: "outros", classificacao_texto: "Pediu reunião na obra." } : R]));
+    apiForm.mockImplementation(async (_url, _fd, aoProgresso) => { aoProgresso!({ enviados: 9, total: 9 }); gravada = grava; throw QUEDA; });
+    ver(ENVIADA);
+    fireEvent.click(await screen.findByRole("button", { name: "Outros" }));
+    const janela = within(screen.getByRole("dialog", { name: "Outros" }));
+    fireEvent.change(janela.getByRole("textbox", { name: "O que o órgão disse" }), { target: { value: "Pediu reunião na obra." } });
+    fireEvent.click(janela.getByRole("button", { name: "Salvar" }));
+    if (grava) {
+      expect(await screen.findByText("Pediu reunião na obra.")).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } else expect((await janela.findByRole("alert")).textContent).toBe(SEM_RESPOSTA_DO_REGISTRO);      // nao fala de arquivo que nao foi
   });
 
   it("Outros abre a janela; sem texto nem arquivo não grava; com texto grava", async () => {
