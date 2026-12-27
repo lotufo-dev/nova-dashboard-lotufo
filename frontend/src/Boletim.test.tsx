@@ -325,7 +325,7 @@ describe("Boletim no passo (issue #290, no kit)", () => {
       await act(async () => registrar());
       await waitFor(() => expect(aoConcluir).toHaveBeenCalled());
       expect(s.boletins.map(b => (b as { atestado_em: string }).atestado_em)).toEqual(["2026-08-10", "2026-08-11"]);
-      expect(recusa()).toBe("");
+      expect(recusa()).toContain("A tentativa anterior também foi registrada");       // os dois boletins ficaram
     });
 
     it("a correção que o servidor recusa diz que a primeira tentativa entrou", async () => {

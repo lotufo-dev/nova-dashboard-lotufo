@@ -92,7 +92,7 @@ describe("a resposta que se perde", () => {
   });
 
   it("o arquivo que chegou inteiro: a tela não diz que nada foi feito, porque o servidor pode ainda estar lendo", async () => {
-    pedido.mockImplementationOnce(async () => { throw new ApiErro(0, SEM_RESPOSTA_DO_ENVIO); });
+    pedido.mockImplementationOnce(async () => { throw new ApiErro(0, SEM_RESPOSTA_DO_ENVIO, { entregue: true }); });
     abrir();
     await registrar();
     expect(erro()).toBe(SEM_RESPOSTA_DO_ENVIO);
@@ -104,7 +104,7 @@ describe("a resposta que se perde", () => {
   });
 
   it("e quem já saiu da tela lê que é para conferir", async () => {
-    pedido.mockImplementationOnce(async () => { throw new ApiErro(0, SEM_RESPOSTA_DO_ENVIO); });
+    pedido.mockImplementationOnce(async () => { throw new ApiErro(0, SEM_RESPOSTA_DO_ENVIO, { entregue: true }); });
     const { rerender } = abrir();
     await registrar();
     rerender(<ProvedorMensagens><p>Outra página</p></ProvedorMensagens>);
@@ -159,6 +159,28 @@ describe("a resposta que se perde", () => {
 });
 
 describe("a correção depois da resposta que se perdeu", () => {
+  it("corrigida ainda sem rede, e as duas entraram: a tela diz que a primeira também ficou", async () => {
+    servidor.perde = true;
+    abrir();
+    await registrar();
+    corrigir("17/12");
+    await registrar();                                      // ainda sem rede
+    servidor.fora = false;
+    await registrar();
+    expect([gravada(), servidor.gravados]).toEqual(["17/12", ["16/12", "17/12"]]);
+    expect(mensagem()).toEqual([["A tentativa anterior também foi registrada", expect.stringContaining("Obra Exemplo. Ficaram as duas")]]);
+  });
+
+  it("e só a correção entrou: nada a dizer da primeira", async () => {
+    servidor.fora = true;
+    abrir();
+    await registrar();
+    corrigir("17/12");
+    servidor.fora = false;
+    await registrar();
+    expect([gravada(), mensagem()]).toEqual(["17/12", []]);
+  });
+
   it("vai de verdade para o servidor, em vez de valer o que entrou antes", async () => {
     servidor.perde = true;
     abrir();

@@ -322,7 +322,7 @@ export function useEnvioDeArquivo(frases?: FrasesDoEnvio, avisa = true): EnvioDe
       return apiForm<T>(caminho, dados, progresso => {
         subiu = entregue(progresso);
         mudar(e => ({ ...e, progresso }));
-      }).catch((e: unknown) => { throw subiu && semResposta(e) ? new ApiErro(0, nome ? SEM_RESPOSTA_DO_ENVIO : SEM_RESPOSTA_DO_REGISTRO) : e; }).finally(soltar);
+      }).catch((e: unknown) => { throw subiu && semResposta(e) ? new ApiErro(0, nome ? SEM_RESPOSTA_DO_ENVIO : SEM_RESPOSTA_DO_REGISTRO, { entregue: true }) : e; }).finally(soltar);
     };
     // perguntar e' mandar de novo, e o que nem subiu inteiro nao deixou duvida: quem o manda outra vez e' a pessoa
     const primeiro = () => (reenvia ? mandar().catch((e: unknown) => { throw !subiu && semResposta(e) ? new RecusaDaTela(mensagemDeErro(e)) : e; }) : mandar());

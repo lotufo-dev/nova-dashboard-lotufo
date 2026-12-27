@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef } from "react";
 import { api, ApiErro, comPontoFinal, mensagemDeErro, novoPedido, RecusaDaTela, SEM_CONEXAO, semResposta } from "./api";
-import { useAvisarQuemSaiu, useHaQuemLeia, useRetirarMensagem, type Recado } from "./mensagemFlutuante";
+import { useAvisarQuemSaiu, useHaQuemLeia, useMensagem, useRetirarMensagem, type Recado } from "./mensagemFlutuante";
 
 // O pedido que grava e cuja resposta se perde (a rede cai, e o servidor pode ter gravado). Quem diz se ele entrou e' o servidor: a
 // tela pergunta na hora e, com ele ainda fora, de novo ate' ele responder. Entrou: o ato termina como se a resposta tivesse
@@ -40,7 +40,10 @@ export const tomDaRecusa = (motivo: unknown) => (motivo === JA_ENTROU ? "alerta"
 export const NAO_ENTROU = "A conexão caiu antes de o pedido chegar ao servidor: nada foi feito. Tente novamente.";
 /** O pedido chegou inteiro, e o servidor pode ainda estar lendo o arquivo: repetir gravaria duas vezes. */
 export const AINDA_NAO = "O arquivo foi enviado, e o servidor ainda não mostra este registro. Confira antes de repetir.";
-const chegou = (recusa: unknown) => semResposta(recusa) && !mensagemDeErro(recusa).includes(SEM_CONEXAO);
+const chegou = (recusa: unknown) => recusa instanceof ApiErro && semResposta(recusa) && !!recusa.corpo?.entregue;
+
+const AS_DUAS = { titulo: "A tentativa anterior também foi registrada", texto: "Ficaram as duas, a de antes da correção e a de agora: confira qual deve valer.",
+  tom: "alerta", permanente: true } as const;
 
 /** De quanto em quanto tempo se pergunta: de segundo em segundo no comeco, cada vez mais espacado depois. */
 export const MS_PERGUNTA = 1000;
@@ -77,7 +80,7 @@ async function aQueEntrou(d: Duvida): Promise<Duvida | undefined> {
 }
 
 export function usePedidoConferido(): <T>(pedido: () => Promise<T>, entrou?: Entrou<T>, fim?: FimDoPedido<T>) => Promise<T> {
-  const avisarQuemSaiu = useAvisarQuemSaiu(), retirar = useRetirarMensagem(), haQuemLeia = useHaQuemLeia(), id = useId();
+  const avisarQuemSaiu = useAvisarQuemSaiu(), retirar = useRetirarMensagem(), mostrar = useMensagem(), haQuemLeia = useHaQuemLeia(), id = useId();
   const duvidas = useRef(new Map<string, Duvida>()), naTela = useRef(false);
   useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
 
@@ -128,6 +131,15 @@ export function usePedidoConferido(): <T>(pedido: () => Promise<T>, entrou?: Ent
     await terminar(ato, d.fim, lugar, d.achado);
   }, [avisarQuemSaiu, haQuemLeia, id, retirar, terminar]);
 
+  /** A correcao entrou, e a tentativa de antes dela, que ficou sem resposta, pode ter entrado tambem: sao dois registros, e a tela so'
+   *  falaria do segundo. O mesmo registro que responde pelas duas e' um so'. */
+  const falarDaDeAntes = useCallback(async (antes: Duvida, entrou: Entrou<unknown>, onde?: string) => {
+    try {
+      const velha = await aQueEntrou(antes), nova = velha && await entrou();
+      if (nova && JSON.stringify(velha.achado) !== JSON.stringify(nova)) mostrar({ ...AS_DUAS, texto: `${onde ? `${onde}. ` : ""}${AS_DUAS.texto}` });
+    } catch { /* sem resposta outra vez: o que se corrigiu esta' gravado */ }
+  }, [mostrar]);
+
   return useCallback(async <T,>(pedido: () => Promise<T>, entrou?: Entrou<T>, fim: FimDoPedido<T> = {}): Promise<T> => {
     const ato = fim.ato ?? "", leva = conteudo(fim.leva), lugar = fim.lugar ?? document.activeElement?.closest(FORMULARIO) ?? document;
     const antes = duvidas.current.get(ato), mesmo = antes?.leva === leva;
@@ -139,6 +151,7 @@ export function usePedidoConferido(): <T>(pedido: () => Promise<T>, entrou?: Ent
       const se = typeof recado === "object" && !sabe && mensagemDeErro(e) === SEM_CONEXAO && recado.se;
       return se ? new ApiErro(0, `Não foi possível confirmar ${se}. ${SEM_CONEXAO}`) : e;
     };
+    const anterior = mesmo ? antes?.antes : antes;            // com outro conteudo
     antes?.parar();
     if (antes && mesmo) {
       // quem nao responde nao diz que nao entrou: nada se grava, e a duvida fica
@@ -151,7 +164,7 @@ export function usePedidoConferido(): <T>(pedido: () => Promise<T>, entrou?: Ent
     }
     let r: T;
     try { r = await pedido(); } catch (e) {
-      const caiu = semResposta(e), anterior = mesmo ? antes?.antes : antes;
+      const caiu = semResposta(e);
       if (!entrou || (!caiu && !antes)) throw recusar(e, false);
       const esta: Duvida = { ato, leva, entrou, fim: fim as FimDoPedido<unknown>, lugar, recusa: e, antes: anterior, mexeu: false, parar: () => {} };
       let quem: Duvida | undefined, sabe = true, erro = e;
@@ -166,8 +179,12 @@ export function usePedidoConferido(): <T>(pedido: () => Promise<T>, entrou?: Ent
       else if (anterior && e instanceof ApiErro && passageiro(e)) void vigiar({ ...anterior, mexeu: true });
       throw esta.recusa;
     }
+    if (anterior && entrou) {
+      const recado = fim.recado?.();
+      void falarDaDeAntes(anterior, entrou, typeof recado === "object" ? recado.onde : undefined);
+    }
     return terminou(r);
-  }, [avisarQuemSaiu, id, terminar, vigiar]);
+  }, [avisarQuemSaiu, falarDaDeAntes, id, terminar, vigiar]);
 }
 
 /** Para o POST cujo resultado nenhuma leitura mostra (a senha trocada, o que a licitacao era antes): sem resposta, o clique seguinte com
