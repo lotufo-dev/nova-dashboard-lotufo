@@ -1025,6 +1025,27 @@ describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
     }
   });
 
+  // a tela dizia "registrado" com a justificativa nova, e o servidor tinha ficado com a de antes
+  it("corrigir a justificativa depois da resposta perdida vai de verdade; recusada, diz que a primeira tentativa entrou", async () => {
+    let fora = false, espelho_fora: object | null = null;
+    const QUEDA = new ApiErro(0, "Sem conexão com o servidor.");
+    api.mockImplementation(async (rota: string) => { if (fora) throw QUEDA; return rota === "/api/medicoes/1" ? { espelho_fora } : { regra: REGRA, espelhos: [] }; });
+    apiForm.mockImplementation(async () => { if (espelho_fora) throw new ApiErro(422, "Medição 1 já tem o espelho feito fora do sistema registrado"); espelho_fora = REGISTRADO; fora = true; throw QUEDA; });
+    montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} medicao={COM_BOLETIM} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Espelho feito fora do sistema" }));
+    const janela = within(screen.getByRole("dialog", { name: "Espelho feito fora do sistema" }));
+    fireEvent.change(janela.getByLabelText(/Data do espelho/), { target: { value: "2026-08-12" } });
+    fireEvent.change(janela.getByLabelText(/Justificativa/), { target: { value: "espelho emitido por fora" } });
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    await janela.findByRole("alert");
+    fora = false;
+    fireEvent.change(janela.getByLabelText(/Justificativa/), { target: { value: "espelho emitido pelo sistema antigo" } });
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(janela.getByRole("alert").textContent).toBe(`Medição 1 já tem o espelho feito fora do sistema registrado. ${JA_ENTROU}`));
+    expect(apiForm.mock.calls.map(c => (c[1] as FormData).get("justificativa"))).toEqual(["espelho emitido por fora", "espelho emitido pelo sistema antigo"]);
+    expect(screen.queryByText("Espelho feito fora do sistema registrado.")).toBeNull();
+  });
+
   it("na obra sem regra de espelho ativa, o espelho feito fora é a saída do passo", async () => {
     api.mockResolvedValue({ regra: null, espelhos: [] });
     montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} medicao={COM_BOLETIM} />);

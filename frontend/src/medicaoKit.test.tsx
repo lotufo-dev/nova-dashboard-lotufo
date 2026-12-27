@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Botao, MS_CONFIRMACAO, Soltar, useConfirmacao } from "./medicaoKit";
+import { Botao, MS_CONFIRMACAO, Soltar, Tirar, useConfirmacao } from "./medicaoKit";
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -107,5 +107,18 @@ describe("Soltar", () => {
     const clique = vi.spyOn(caixa.querySelector("input[type=file]") as HTMLInputElement, "click");
     fireEvent.click(caixa);
     expect(clique).not.toHaveBeenCalled();
+  });
+});
+
+// o X do arquivo seguinte sobe para o lugar do que saiu
+describe("Tirar", () => {
+  it("cada clique tira um, pelo mouse ou pelo teclado; o segundo de um clique duplo não tira o arquivo seguinte", () => {
+    const aoTirar = vi.fn();
+    render(<Tirar rotulo="Tirar a.pdf" aoTirar={aoTirar} />);
+    const x = screen.getByRole("button", { name: "Tirar a.pdf" });
+    for (const [detail, vezes] of [[1, 1], [2, 1], [1, 2], [0, 3]]) {
+      fireEvent.click(x, { detail });
+      expect(aoTirar).toHaveBeenCalledTimes(vezes);
+    }
   });
 });
