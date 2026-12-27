@@ -371,6 +371,28 @@ describe("JanelaAncoras", () => {
       expect([linhas(), juntos]).toEqual([["lido", "lido"], 1]);
     });
 
+    it("desfazer o nome com a leitura no servidor volta ao que já estava lido, com o aviso", async () => {
+      render(<JanelaAncoras aoFechar={() => {}} />);
+      soltar("a.pdf", "b.pdf");
+      fireEvent.click(screen.getByRole("checkbox", { name: "Fiscal do órgão" }));
+      const nome = screen.getByLabelText("Nome como está impresso");
+      fireEvent.change(nome, { target: { value: "Ana Souza" } });
+      await passar(1500);
+      await responder(0);
+      await responder(1);
+      const doNomeCerto = () => [linhas(), screen.queryAllByRole("button", { name: "Ver as páginas com âncora" }).length,
+        screen.queryAllByText(/^Fiscal do órgão: o nome informado não aparece impresso no pacote/).length];
+      expect(doNomeCerto()).toEqual([["lido", "lido"], 2, 1]);
+      fireEvent.change(nome, { target: { value: "Ana Souzaa" } });
+      await passar(1500);
+      expect(pedidos.map(p => p.papeis.fiscal)).toEqual(["Ana Souza", "Ana Souza", "Ana Souzaa"]);
+      fireEvent.change(nome, { target: { value: "Ana Souza" } });
+      expect(doNomeCerto()).toEqual([["lido", "lido"], 2, 1]);
+      await responder(2);                                 // a resposta do nome desfeito chega depois
+      await passar(30_000);
+      expect([doNomeCerto(), pedidos.length]).toEqual([[["lido", "lido"], 2, 1], 3]);
+    });
+
     it("o PDF que entra no meio não faz ler de novo os que já estão na conta", async () => {
       render(<JanelaAncoras aoFechar={() => {}} />);
       soltar("a.pdf");

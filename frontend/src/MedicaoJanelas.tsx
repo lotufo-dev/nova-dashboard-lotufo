@@ -502,7 +502,8 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
           else lida = { chave, erro: mensagemDeErro(e) };
         }
       }
-      if (!lida) return;
+      // o nome mudou, ou voltou ao que ja' estava lido, com este PDF no servidor: a resposta velha nao entra no lugar da boa
+      if (!lida || chaveVista.current !== chave) return;
       lidas.current = { ...lidas.current, [p.n]: lida };
       setLeituras(lidas.current);
     }
