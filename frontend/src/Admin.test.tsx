@@ -259,6 +259,23 @@ describe("Administração > Monitoramento", () => {
     expect(screen.getByText("O cartão continua como Atrasado, na faixa e no sino, até a leitura chegar.")).toBeTruthy();
   });
 
+  it("com a cópia sendo gerada, pedir outra ação não solta o botão dela: o segundo clique não manda outra", async () => {
+    let terminar: (r: unknown) => void = () => {};
+    servir({ "/api/admin/monitoramento": monitoramento({ siga: { ultima_leitura: AGORA, processos: 28, pode_pedir: true } }),
+             "/api/siga/atualizar": { ok: true }, "/api/admin/copia-dono": () => new Promise(ok => { terminar = ok; }) });
+    abrir("monitoramento");
+    const gerar = await screen.findByRole("button", { name: /Gerar cópia de segurança por e-mail agora/ });
+    await act(async () => { fireEvent.click(gerar); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Solicitar leitura do SIGA" })); });
+    expect(await screen.findByText(/^Leitura do SIGA solicitada às/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Gerando…" })).toBeTruthy();
+    fireEvent.click(gerar);
+    expect(chamadas("/api/admin/copia-dono")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Solicitar leitura do SIGA" })).toBeTruthy();     // a do SIGA ja' terminou
+    await act(async () => { terminar({ emails: 1, partes: 1, completo: true }); });
+    expect(screen.getByRole("button", { name: /Gerar cópia de segurança por e-mail agora/ })).toBeTruthy();
+  });
+
   it("a sentinela parada avisa desde quando, e o bloco diz o período certo dos alertas", async () => {
     const antes = new Date(Date.now() - 20 * 60_000).toISOString();
     servir({ "/api/admin/monitoramento": monitoramento({ seguranca: { nivel: "atencao", estado: "parada", selo: "Atenção", tom: "alerta",
