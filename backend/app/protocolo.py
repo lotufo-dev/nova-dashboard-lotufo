@@ -294,7 +294,7 @@ def _editavel(p: dict, conn) -> None:
     # issue #448 (gate Sol e revisor, rodadas 1 e 2): com a reserva, o pacote ja' foi lido pelo envio; a recusa diz
     # quem iniciou e quando, e manda conferir os Enviados e liberar (a reserva pode estar presa)
     if p.get("envio_reservado_em"):
-        raise envio_reserva.reservado(conn, p["envio_reservado_em"], p.get("envio_reservado_por"))
+        raise envio_reserva.reservado(conn, "protocolos", p["id"])
 
 
 def _voltar_a_rascunho(conn, p: dict) -> None:
@@ -2224,60 +2224,74 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
         texto_enviado = {x["id"]: _texto_montado(conn, x) for x in agora_ps}
         # docs/adr/0029: a recusa da conta Microsoft deixa o protocolo no sino ("Protocolo nao enviado") ate' ele sair
         m0 = next(iter(_medicoes(conn, ps[0]["id"])), None)
+        # Issue #213: a ressalva do envio confirmado e' a propria lista do que faltava, com a justificativa (se veio)
+        # antes; justificativa curta nao a substitui (revisor adversarial da PR #227: viraria o texto "pendencia
+        # surgida...")
+        ressalva = "; ".join(x for x in (justificativa, CONFIRMADO_COM_FALTA + "; ".join(faltam)) if x) if faltam \
+            else justificativa
+        marca = {"hoje": hoje.isoformat(), "marca_protocolada": bool(e.marca_protocolada), "ressalva": ressalva,
+                 "justificativa": justificativa, "pendencias": pv["pendencias"], "confirmadas": faltam,
+                 "textos": {str(k): v for k, v in texto_enviado.items()},
+                 "certidoes": {str(k): [{c: x[c] for c in ("chave", "certidao_id", "validade", "vencida")} for x in v]
+                               for k, v in vao.items()}}
         falha = {"chave": "protocolo:" + ",".join(str(x["id"]) for x in ps), "objeto_id": ps[0]["id"],
                  "contrato_id": ps[0]["contrato_id"], "medicao_id": m0["id"] if m0 else None}
         envio_id = correio.enviar_e_registrar(conn, usuario, "protocolo", para,
                                               [x.strip() for x in copia if x.strip()], assunto, _html(corpo),
-                                              anexos, cco=cco, falha=falha)
+                                              anexos, cco=cco, falha=falha,
+                                              reserva=("protocolos", [x["id"] for x in ps]), marca=marca)
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:
         for x in ps:                                # nada saiu: destrava e sobe o erro original
             envio_reserva.liberar_com_retentativa(conn, "protocolos", x["id"])
         raise
-    # O e-mail ja' saiu: daqui para baixo nada pode recusar (gate Sol do bloco 5). Certidao que venceu entre a
-    # previa e o envio, ou medicao encerrada por outra pessoa no meio, nao desfazem o registro do envio: a
-    # medicao que nao pode ser marcada fica anotada na auditoria do protocolo.
-    # Issue #213: a ressalva do envio confirmado e' a propria lista do que faltava, com a justificativa (se veio) antes;
-    # justificativa curta nao a substitui (revisor adversarial da PR #227: viraria o texto "pendencia surgida...")
-    ressalva = "; ".join(x for x in (justificativa, CONFIRMADO_COM_FALTA + "; ".join(faltam)) if x) if faltam \
-        else justificativa
     with correio.depois_do_envio(assunto, para, envio_id), db.mutacao(conn):
-        for x in ps:
-            envio_reserva.liberar(conn, "protocolos", x["id"])
-            # issue #448: o texto da carta que foi ao orgao fica gravado (o padrao, da auditoria da montagem)
-            conn.execute("UPDATE protocolos SET envio_id=?, situacao='enviado', justificativa=?, "
-                         "corpo_carta=COALESCE(corpo_carta, ?) WHERE id=?",
-                         (envio_id, ressalva, texto_enviado.get(x["id"]), x["id"]))
-            nao_marcadas = []
-            for m in _medicoes(conn, x["id"]):
-                conn.execute("INSERT OR IGNORE INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)",
-                             (envio_id, m["id"]))
-                if e.marca_protocolada:
-                    oficio = x["numero_oficio"] or _oficio_da_medicao(conn, m["id"])
-                    # Gate Sol S6: sem pendencia na previa a justificativa e' opcional e pode ser curta; a marcacao
-                    # exige o minimo e, depois do e-mail, nao pode recusar -- curta vira o texto padrao.
-                    longa = ressalva if len(ressalva or "") >= MIN_JUSTIFICATIVA else None
-                    try:
-                        medicoes.registrar_protocolo(conn, usuario["id"], m["id"], hoje.isoformat(), oficio, None,
-                                                     "manual", apesar_das_pendencias=True,
-                                                     justificativa=longa or JUSTIFICATIVA_POS_ENVIO,
-                                                     protocolo_id=x["id"])
-                        conn.execute("UPDATE medicoes SET envio_origem='sistema' WHERE id=?", (m["id"],))
-                        # issue #589: o reajuste negativo absorvido foi protocolado com a execucao: o envio e' dele
-                        for r in (medicoes.absorvidas(conn, m["id"]) if m["tipo"] == "execucao" else []):
-                            conn.execute("INSERT OR IGNORE INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)",
-                                         (envio_id, r["id"]))
-                            conn.execute("UPDATE medicoes SET envio_origem='sistema' WHERE id=?", (r["id"],))
-                    except ValueError as erro:
-                        nao_marcadas.append({"medicao_id": m["id"], "motivo": str(erro)})
-            auditoria.registrar(conn, usuario["id"], "protocolo.enviar", "protocolo", x["id"], None,
-                                {"envio_id": envio_id, "pendencias": pv["pendencias"], "justificativa": justificativa,
-                                 **({"certidoes": [{k: c[k] for k in ("chave", "certidao_id", "validade", "vencida")}
-                                                   for c in vao[x["id"]]]} if vao.get(x["id"]) else {}),
-                                 **({"confirmadas": faltam} if faltam else {}),
-                                 **({"nao_marcadas": nao_marcadas} if nao_marcadas else {})})
+        marcar_enviado(conn, usuario["id"], envio_id, [x["id"] for x in ps], marca)
     return envio_id
+
+
+def marcar_enviado(conn, usuario_id: int, envio_id: int, protocolo_ids: list[int], marca: dict) -> None:
+    """A marca final do envio, dentro da mutacao de quem chama: `enviar`, logo depois do e-mail, ou a conclusao do envio
+    cuja marca falhou (`envio_reserva.liberar_manual`). `marca`: o que `enviar` montou antes do e-mail.
+    O e-mail ja' saiu: nada aqui pode recusar (gate Sol do bloco 5). Certidao que venceu entre a previa e o envio, ou
+    medicao encerrada por outra pessoa no meio, nao desfazem o registro do envio: a medicao que nao pode ser marcada
+    fica anotada na auditoria do protocolo."""
+    ressalva = marca["ressalva"]
+    for pid in protocolo_ids:
+        x = _linha(conn, pid)
+        envio_reserva.liberar(conn, "protocolos", pid)
+        # issue #448: o texto da carta que foi ao orgao fica gravado (o padrao, da auditoria da montagem)
+        conn.execute("UPDATE protocolos SET envio_id=?, situacao='enviado', justificativa=?, "
+                     "corpo_carta=COALESCE(corpo_carta, ?) WHERE id=?",
+                     (envio_id, ressalva, marca["textos"].get(str(pid)), pid))
+        nao_marcadas = []
+        for m in _medicoes(conn, pid):
+            conn.execute("INSERT OR IGNORE INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (envio_id, m["id"]))
+            if marca["marca_protocolada"]:
+                oficio = x["numero_oficio"] or _oficio_da_medicao(conn, m["id"])
+                # Gate Sol S6: sem pendencia na previa a justificativa e' opcional e pode ser curta; a marcacao
+                # exige o minimo e, depois do e-mail, nao pode recusar -- curta vira o texto padrao.
+                longa = ressalva if len(ressalva or "") >= MIN_JUSTIFICATIVA else None
+                try:
+                    medicoes.registrar_protocolo(conn, usuario_id, m["id"], marca["hoje"], oficio, None, "manual",
+                                                 apesar_das_pendencias=True,
+                                                 justificativa=longa or JUSTIFICATIVA_POS_ENVIO, protocolo_id=pid)
+                    conn.execute("UPDATE medicoes SET envio_origem='sistema' WHERE id=?", (m["id"],))
+                    # issue #589: o reajuste negativo absorvido foi protocolado com a execucao: o envio e' dele
+                    for r in (medicoes.absorvidas(conn, m["id"]) if m["tipo"] == "execucao" else []):
+                        conn.execute("INSERT OR IGNORE INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)",
+                                     (envio_id, r["id"]))
+                        conn.execute("UPDATE medicoes SET envio_origem='sistema' WHERE id=?", (r["id"],))
+                except ValueError as erro:
+                    nao_marcadas.append({"medicao_id": m["id"], "motivo": str(erro)})
+        certidoes = marca["certidoes"].get(str(pid))
+        auditoria.registrar(conn, usuario_id, "protocolo.enviar", "protocolo", pid, None,
+                            {"envio_id": envio_id, "pendencias": marca["pendencias"],
+                             "justificativa": marca["justificativa"],
+                             **({"certidoes": certidoes} if certidoes else {}),
+                             **({"confirmadas": marca["confirmadas"]} if marca["confirmadas"] else {}),
+                             **({"nao_marcadas": nao_marcadas} if nao_marcadas else {})})
 
 
 def registrar_numero_orgao(conn, usuario_id: int, protocolo_id: int, numero: str,

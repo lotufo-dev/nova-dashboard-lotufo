@@ -375,7 +375,7 @@ def test_envio_incerto_no_graph_segura_a_reserva(api, monkeypatch):
                                                                                      corpo["para"])))
     r = cl.post("/api/protocolos/envio", json=corpo)
     assert r.status_code == 500 and "Não deu para confirmar se o e-mail saiu" in r.json()["detail"], r.text
-    assert "depois de 15 minutos" in r.json()["detail"]
+    assert "Daqui a 15 minutos, libere o envio se ele não saiu" in r.json()["detail"]
     p, envios = _estado(pid)
     assert p["envio_reservado_em"] is not None and p["situacao"] == "assinado" and envios == 0
     monkeypatch.setattr(correio, "cliente", CorreioFalso())

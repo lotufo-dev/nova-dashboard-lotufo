@@ -589,6 +589,26 @@ describe("Reajuste", () => {
     expect(JSON.parse(opcoes.body)).toEqual({ reemissao: "reiteracao", numero_oficio: "245" });
   });
 
+  it("no pleito em elaboração, Registrar envio externo leva a carta a enviada e a aba se lê de novo", async () => {
+    let situacao = "assinado";
+    api.mockImplementation(async (caminho: string) => caminho.endsWith("/reajuste")
+      ? { ciclos: [cicloPendente(10)], pleitos: [enviado({ id: 10, numero_oficio: "CT-122-LT-2026", situacao, enviado_em: null })] }
+      : { instrumentos: [] });
+    apiForm.mockImplementation(async () => { situacao = "enviado"; return {}; });
+    const { unmount } = render(<Reajuste contratoId={7} podeEditar={false} />);
+    expect((await screen.findAllByText(/CT-122-LT-2026/)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Registrar envio externo" })).toBeNull();      // quem so' consulta
+    unmount();
+    render(<Reajuste contratoId={7} podeEditar />);
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+    const janela = within(screen.getByRole("dialog", { name: "Registrar envio externo" }));
+    fireEvent.click(janela.getByLabelText("E-mail"));
+    fireEvent.click(janela.getByRole("button", { name: "Registrar envio" }));
+    await waitFor(() => expect(apiForm.mock.calls[0]?.[0]).toBe("/api/pleitos/10/envio-externo"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Registrar envio externo" })).toBeNull());
+  });
+
   it("mostra a cadeia: o original diz quem o reiterou e a reiteração diz o que reitera", async () => {
     const reit = { id: 11, numero_oficio: "CT-245-LT-2026", situacao: "enviado", enviado_em: "2026-10-30", reemissao: "reiteracao" };
     api.mockImplementation(async (caminho: string) => caminho.endsWith("/reajuste")

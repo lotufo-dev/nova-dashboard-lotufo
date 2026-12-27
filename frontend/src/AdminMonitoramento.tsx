@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { api, ApiErro, LIMITE_RM, LIMITE_SIGA, mensagemDeErro } from "./api";
 import { contatoTecnico as contato, diaHora, horasDesde, resumoMonitoramento, type FonteRadar, type Monitoramento, type ReservaPresa, type Servico } from "./administracao";
+import type { Liberacao } from "./LiberarEnvio";
 import { Botao, IconeAd, LinkSeta, Nota, Pares, PeCartao, SeloP, Traco, useLeitura, type NomeIconeAd } from "./adminPecas";
 import { fmtTamanho } from "./formato";
 import { IconeKit } from "./iconesKit";
@@ -276,8 +277,8 @@ function CartaoCopia({ s, gerando, reenviando, aoGerar, aoReenviar, aoLiberar }:
                                ["Último envio por e-mail", s.ultimo_envio ? hoje(s.ultimo_envio) : "nenhum"]]} />;
   if (s.estado === "presa" && s.presa) {
     const p = s.presa;
-    return <Cartao s={s} corpo={<>{pares}<Aviso tom="alerta" linha>{`Envio retido: ${p.partes && p.partes > 1 ? `a parte ${p.parte} de ${p.partes}` : "o envio"} está reservado desde ${hoje(p.reservado_em)} e não foi enviado.`}</Aviso></>}
-      pe={<PeCartao esquerda={<Botao azul onClick={aoLiberar}>Liberar envio</Botao>} direita={reenviar} />} />;
+    return <Cartao s={s} corpo={<>{pares}<Aviso tom="alerta" linha>{p.ja_saiu ? p.mensagem : `Envio retido: ${p.partes && p.partes > 1 ? `a parte ${p.parte} de ${p.partes}` : "o envio"} está reservado desde ${hoje(p.reservado_em)}, sem confirmação de que saiu.`}</Aviso></>}
+      pe={<PeCartao esquerda={<Botao azul onClick={aoLiberar}>{p.ja_saiu ? "Concluir registro" : "Liberar envio"}</Botao>} direita={reenviar} />} />;
   }
   if (atrasada) {
     return <Cartao s={s} corpo={<>{pares}<Aviso tom="alerta" linha>{s.dias !== null && s.dias !== undefined
@@ -452,26 +453,41 @@ function JanelaFontes({ s, aoFechar }: { s: Servico; aoFechar: () => void }) {
   );
 }
 
-function JanelaLiberar({ p, aoFechar, aoLiberar }: { p: ReservaPresa; aoFechar: () => void; aoLiberar: () => void }) {
+function JanelaLiberar({ p, aoFechar, aoLiberar }: { p: ReservaPresa; aoFechar: () => void; aoLiberar: (concluido?: string) => void }) {
   const [motivo, setMotivo] = useState("");
   const [conferi, setConferi] = useState(false);
   const [gravando, setGravando] = useState(false);
   const [erro, setErro] = useState("");
-  const pronto = motivo.trim().length > 0 && conferi;
-  async function liberar() {
+  const pronto = !!p.ja_saiu || (motivo.trim().length > 0 && conferi);
+  async function liberar(consta = false) {
     setGravando(true); setErro("");
     try {
-      await api("/api/envios/liberar", { method: "POST", body: JSON.stringify({ tabela: p.tabela, id: p.id, justificativa: motivo.trim(), conferi_enviados: conferi }) });
-      aoLiberar();
+      const r = await api<Liberacao>("/api/envios/liberar", { method: "POST", body: JSON.stringify({ tabela: p.tabela, id: p.id, justificativa: motivo.trim(), conferi_enviados: conferi,
+        ...(consta ? { consta_nos_enviados: true } : {}) }) });
+      aoLiberar(r?.concluido);
     } catch (e) { setErro(mensagemDeErro(e)); } finally { setGravando(false); }
   }
   const parte = p.partes && p.partes > 1 ? `A parte ${p.parte} de ${p.partes} da cópia` : "A cópia";
+  if (p.ja_saiu) return (
+    <Janela titulo="Concluir o registro do envio" largura="media" aoFechar={aoFechar}
+      pe={<><button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>
+        <button type="button" className="k-botao k-botao--cheio" aria-busy={gravando || undefined} aria-disabled={gravando || undefined}
+          onClick={() => { if (!gravando) void liberar(); }}>{gravando ? "Concluindo…" : "Concluir registro"}</button></>}>
+      <Aviso tom="info" linha>{p.mensagem}</Aviso>
+      {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
+    </Janela>
+  );
   return (
     <Janela titulo="Liberar envio da cópia de segurança por e-mail" largura="media" formulario aoFechar={aoFechar}
-      texto={`${parte} está reservada desde ${hoje(p.reservado_em)}${p.reservado_por_nome ? ` (iniciada por ${p.reservado_por_nome})` : ""} e não foi enviada.`}
+      texto={`${parte} está reservada desde ${hoje(p.reservado_em)}${p.reservado_por_nome ? ` (iniciada por ${p.reservado_por_nome})` : ""}, sem confirmação de que saiu.`}
       pe={<><button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>
         <button type="button" className="k-botao k-botao--cheio" aria-busy={gravando || undefined} aria-disabled={gravando || !pronto || undefined}
           onClick={() => { if (!gravando && pronto) void liberar(); }}>{gravando ? "Liberando…" : "Liberar envio"}</button></>}>
+      {p.saida === "encerrar" && (
+        <Aviso tom="info" acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" disabled={gravando} onClick={() => void liberar(true)}>O e-mail consta nos Enviados: encerrar</button>}>
+          Se o e-mail consta nos Enviados, encerre o envio: a cópia conta como enviada e não sai de novo.
+        </Aviso>
+      )}
       <Aviso tom="alerta" linha>Liberar apenas remove a reserva: nenhum e-mail é enviado. Confira antes se a parte realmente não foi enviada.</Aviso>
       {p.assunto && <p className="k-texto">Procure nos Enviados o assunto “{p.assunto}”{p.assunto_antigo && p.assunto_antigo !== p.assunto
         ? <> ou, se a cópia saiu antes da troca de nome, “{p.assunto_antigo}”</> : null}.</p>}
@@ -602,7 +618,7 @@ export default function AdminMonitoramento({ m, erro, lendo, recarregar, ir, eu 
       {janela === "fontes" && <JanelaFontes s={de("radar")} aoFechar={() => setJanela(null)} />}
       {janela === "liberar" && (presa409 ?? de("copia_email").presa) && (
         <JanelaLiberar p={(presa409 ?? de("copia_email").presa)!} aoFechar={() => { setJanela(null); setPresa409(null); }}
-          aoLiberar={() => { setJanela(null); setPresa409(null); mostrar({ titulo: "Reserva removida. Nenhum e-mail foi enviado." }); void recarregar(); }} />
+          aoLiberar={concluido => { setJanela(null); setPresa409(null); mostrar({ titulo: concluido ?? "Reserva removida. Nenhum e-mail foi enviado." }); void recarregar(); }} />
       )}
     </div>
   );

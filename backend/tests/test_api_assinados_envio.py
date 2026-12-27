@@ -1,6 +1,7 @@
 """Envio dos documentos assinados ao orgao (issue #627; SINFRA): previa, envio unico e registrado, reenvio com motivo,
 envio por fora e o evento de assinatura com o PDF."""
 import json
+import re
 import threading
 import unicodedata
 
@@ -10,7 +11,7 @@ from app import auth, cadastro_aplicar, correio, db, tempo
 from tests.conftest import _pdf_com_texto
 from tests.test_api_medicoes import _entrar, _registrar_boletim
 from tests.test_api_planilha_envio import _cadastro, _corpo, _linha, _por_fora, _pronta
-from tests.test_envio_reserva import CorreioFalso
+from tests.test_envio_reserva import CEDO_PARA_REGISTRAR, CorreioFalso, concluir_o_registro, marca_final_falha
 
 ENVELOPE = "1A2B3C4D-1111-2222-3333-444455556666"
 MB = 1024 * 1024
@@ -444,7 +445,7 @@ def test_reajuste_saindo_sozinho_segura_a_execucao_que_leva_o_pdf_dele(api, monk
     assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO"
     r = cl.post(f"/api/medicoes/{mid}/assinados/envio-externo", data={"enviado_em": tempo.hoje_local().isoformat()},
                 files=_arquivos(reajuste=True))
-    assert r.status_code == 422 and "sendo enviados pelo sistema" in r.json()["detail"]
+    assert r.status_code == 422 and re.match(CEDO_PARA_REGISTRAR, r.json()["detail"])
     assert falso.enviados == [] and _assinaturas(mid) == []
 
 
@@ -769,3 +770,37 @@ def test_registro_por_fora_com_falta_exige_a_confirmacao_e_audita(conferida):
                 files={"arquivo": _pacote(sem=[CRONOGRAMA])})
     assert r.status_code == 201, r.text
     assert _auditoria_do_envio(mid)["faltas_confirmadas"] == [FALTA_CRONOGRAMA]
+
+
+# --- o e-mail que saiu com a marca final por gravar, e o que ficou sem confirmacao --------------------------------
+
+def test_assinados_que_sairam_sem_a_marca_final_concluem_o_registro(api, monkeypatch):
+    cl, cid, _ = api
+    mid, rid, _ = _com_boletim(cl, cid, reajuste=True)
+    pv = _previa(cl, mid, reajuste=True).json()
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    marca_final_falha(monkeypatch)
+    assert _enviar(cl, mid, pv, files=_arquivos(reajuste=True)).status_code == 500
+    s = cl.get(f"/api/medicoes/{mid}").json()["envio_assinados"]["reserva"]
+    assert "Este e-mail já saiu" in s["ja_saiu"] and _assinaturas(mid) == []
+    concluir_o_registro(cl, s["tabela"], s["id"])
+    (a,), (b,) = _assinaturas(mid), _assinaturas(rid)
+    assert (a["sha256"], b["sha256"]) == tuple(x["sha256"] for x in pv["anexos"])
+    eid = _linha("SELECT id FROM envios WHERE tipo='assinados'")["id"]
+    assert (a["envelope"], a["envio_id"], b["envio_id"], a["envio_origem"]) == (ENVELOPE, eid, eid, "sistema")
+    assert falso.enviados == [pv["assunto"]]
+
+
+def test_registro_por_fora_encerra_os_assinados_sem_confirmacao(api):
+    cl, cid, _ = api
+    mid, _, _ = _com_boletim(cl, cid)
+    _reservar(mid)
+    r = cl.post(f"/api/medicoes/{mid}/assinados/envio-externo", data={"enviado_em": tempo.hoje_local().isoformat()},
+                files=_arquivos())
+    assert r.status_code == 422 and re.match(CEDO_PARA_REGISTRAR, r.json()["detail"]), r.text
+    c = db.get_conn()
+    c.execute("UPDATE medicao_assinados_envios SET envio_reservado_em=datetime('now','-20 minutes')"); c.commit(); c.close()
+    r = cl.post(f"/api/medicoes/{mid}/assinados/envio-externo", data={"enviado_em": tempo.hoje_local().isoformat()},
+                files=_arquivos())
+    assert r.status_code == 201 and r.json()["reserva"] is None, r.text

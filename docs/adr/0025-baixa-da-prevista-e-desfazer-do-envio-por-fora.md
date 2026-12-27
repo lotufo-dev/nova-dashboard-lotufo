@@ -63,4 +63,10 @@ O desfazer só vale para quem registrou (ou o administrador) e só se nada acont
 pessoa; 409 do prazo vencido ou do que já seguiu). Ele é um evento novo na auditoria com o antes completo: nada se
 apaga da auditoria. A falha do desfazer aparece no passo, nunca na mensagem flutuante, que já foi embora.
 
+**O registro que encerrou um envio retido não se desfaz** (26/12/2026). Quando o sistema não sabe se o e-mail dele saiu e
+a pessoa o acha nos Enviados, o registro por fora encerra a reserva; desfeito, o envio reabriria sem trava e o e-mail
+poderia sair outra vez. O mesmo vale para o espelho cujo registro já levou a medição à nota emitida. Como o desfazer seria
+sempre recusado, a resposta do registro diz se ele cabe (`desfaz`) e a mensagem sai sem o botão; antes de gravar, a tela
+avisa que o registro encerra o envio retido e não se desfaz.
+
 A nota registrada por fora ainda não tem desfazer (falta a rota): está no `docs/backlog.md`.

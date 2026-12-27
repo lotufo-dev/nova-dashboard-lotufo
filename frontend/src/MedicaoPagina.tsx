@@ -31,7 +31,7 @@ import { diasUteis, type ListaMedicoes } from "./listaMedicoes";
 import type { PainelSiga, ProcessoSiga } from "./siga";
 import { type Origem, type Rota, useRota } from "./rota";
 import { Link } from "./Link";
-import { fmtCompetencia, fmtData, fmtDataPura, fmtMesExtenso } from "./tempo";
+import { fmtCompetencia, fmtData, fmtDataPura, fmtHora, fmtMesExtenso } from "./tempo";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { useMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
@@ -485,7 +485,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     m, grupo, podeEditar, admin, recebiveis,
     boletim: boletimNoMenu ? (comBoletim ? "novo" : "primeiro") : null,
     aceitarDiferenca: semPasso2 && precisaAceite(m),
-    envioRetido: preso.length > 0,
+    envioRetido: preso.length > 0, envioJaSaiu: !!preso[0]?.envio_ja_saiu,
     semPassoPlanilha: !passos.includes(1),
   }, id => {
     const x = id.startsWith("receber-") ? grupo.find(g => g.id === Number(id.slice(8))) : null;
@@ -712,10 +712,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       ir={(p, o) => { setVendo(n); void p; void o; }}>{texto}</Link>
   );
   if (preso.length > 0 && podeEditar) {
-    const hora = preso[0].envio_reservado_em?.slice(11, 16);
+    const hora = fmtHora(preso[0].envio_reservado_em!);     // o carimbo do banco, em UTC (tempo.ts)
     avisos.push({ chave: "preso", tom: "ruim", nome: "envio retido",
-      texto: `O envio do e-mail ao órgão foi iniciado${hora ? ` às ${hora}` : ""} e não foi concluído.`,
-      acoes: <Botao tom="contorno" pequeno onClick={() => abrir("liberar")}>Liberar o envio</Botao> });
+      texto: preso[0].envio_ja_saiu ?? `O envio do e-mail ao órgão foi iniciado às ${hora} e não foi concluído.`,
+      acoes: <Botao tom="contorno" pequeno onClick={() => abrir("liberar")}>{preso[0].envio_ja_saiu ? "Concluir registro" : "Liberar o envio"}</Botao> });
   }
   pendencias.filter(a => grupo.some(x => x.id === a.medicao_id)
     && !(a.tipo === "nota_acima_da_medicao" && envioMostraAcima(a.medicao_id))).forEach((a, i) => {
@@ -943,7 +943,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       )}
       {painel === "liberar" && preso.length > 0 && (
         <JanelaLiberarEnvio titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro}
-          envios={preso.map(e => ({ tabela: "protocolos" as const, id: e.protocolo_id!, descricao: preso.length > 1 ? e.descricao : undefined }))} />
+          envios={preso.map(e => ({ tabela: "protocolos" as const, id: e.protocolo_id!, quem: e.reservado_por, jaSaiu: e.envio_ja_saiu, descricao: preso.length > 1 ? e.descricao : undefined }))} />
       )}
       {painel === "reenvio" && (
         <RegistrarFora reprotocolo={{ contratoId, medicoes: alvoReenvio, medicaoId: m.id }} comSiga={comSiga}

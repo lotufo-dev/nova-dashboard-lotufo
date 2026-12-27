@@ -8,7 +8,8 @@ import { emailEnviado, envioNaoConfirmado, motivoDoEnvio, semResposta } from "./
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { brl, digitosParaBrl, fmtQuantidade, fmtTamanho } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
-import { envioReservado, type Reserva } from "./LiberarEnvio";
+import { encerraORetido } from "./AvisoEnvioRetido";
+import { envioReservado, podeTerFicadoRetido, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import { ir } from "./rota";
 import type { Agir } from "./MedicaoAtos";
@@ -181,14 +182,16 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
     avisos.current.aoRevisaoPendente?.(revisaoPendente(x));
     avisos.current.aoEnvioReservado?.(!!x.envio_planilha?.reserva);
   }
-  async function carregar() {
+  /** `comJanela`: a releitura pedida pela janela de envio aberta. A falha dela nao avisa a pagina, que trocaria o passo (e a
+   *  janela, com o e-mail escrito) pela falha. */
+  async function carregar(comJanela = false) {
     try {
       const x = await api<DetalhePlanilha>(`/api/medicoes/${m.id}`);
       if (!montado.current) return;
       setD(x); setErroLeitura("");
       avisar(x);       // toda releitura certa avisa a pagina, para ela sair de uma falha anterior
     } catch {
-      if (montado.current) avisos.current.aoRevisaoPendente?.(null);
+      if (montado.current && !comJanela) avisos.current.aoRevisaoPendente?.(null);
     }
   }
   useEffect(() => {
@@ -257,10 +260,9 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   const gerada = d.estado === "planilha_gerada";
   const vez = gerada || pendente;
   const editavel = podeEditar && ESTADOS_COM_ACAO.includes(d.estado);
-  // depois do envio, so' a revisao ainda nao enviada sai (pelo sistema ou por fora)
+  // na vez (a 1a versao ou a revisao por enviar), o registro por fora, a carta e os documentos nao esperam o envio pelo
+  // sistema estar disponivel: e' a carta por montar que o segura, e o orgao pelo portal so' tem o registro por fora
   const podeEnviar = editavel && s.disponivel;
-  // #954: no orgao pelo portal a revisao tambem se registra por fora (o pacote vai pelo portal)
-  const podeFora = editavel && (gerada || s.disponivel || (!!s.pacote && pendente));
   const ultimoOficio = envios.filter(e => e.numero_oficio).at(-1)?.numero_oficio ?? null;
 
   const conteudo = <ConteudoDoEnvio d={d} vigente={vigente} oficio={ultimoOficio} />;
@@ -285,8 +287,8 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         {topo}
         <FeitoEm data={data} atual={atual} aoIrAtual={aoIrAtual} />
         {s.reserva && editavel && (
-          <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>Liberar o envio</Botao>}>
-            {`Envio iniciado e não concluído${s.reserva.reservado_por ? ` por ${s.reserva.reservado_por}` : ""}.`}
+          <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>{s.reserva.ja_saiu ? "Concluir registro" : "Liberar o envio"}</Botao>}>
+            {s.reserva.ja_saiu ?? `Envio iniciado e não concluído${s.reserva.reservado_por ? ` por ${s.reserva.reservado_por}` : ""}.`}
           </Aviso>
         )}
         <Bloco titulo="Envios">
@@ -310,7 +312,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
           aoComplemento={editavel && s.complemento?.disponivel ? () => { setConfirmacao(""); setPainel("complemento"); } : undefined} />
         {painel === "complemento" && (
           <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} complemento aoFechar={() => setPainel(null)}
-            aoReserva={r => { setReserva(r); void carregar(); }} aoReler={() => void carregar()}
+            aoReserva={setReserva} aoReler={() => void carregar(true)}
             aoEnviado={(_, para, naConversa) => {
               setPainel(null); setRecusa("");
               mostrar(emailEnviado("Complemento enviado ao órgão.", para, ondeSaiu(naConversa)));
@@ -319,7 +321,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         )}
         {s.reserva && painel === "liberar" && (
           <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={salvando} agir={agir} erro={erroJanela} aoFechar={() => setPainel(null)}
-            envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva }]} />
+            envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por, jaSaiu: s.reserva.ja_saiu, saida: s.reserva.saida }]} />
         )}
       </>
     );
@@ -352,8 +354,8 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       {devolucao}
       {d.leitura_planilha?.aviso && <Aviso tom="alerta">{d.leitura_planilha.aviso}</Aviso>}
       {s.reserva && (
-        <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>Liberar o envio</Botao>}>
-          {`Envio iniciado e não concluído${s.reserva.reservado_por ? ` por ${s.reserva.reservado_por}` : ""}.`}
+        <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>{s.reserva.ja_saiu ? "Concluir registro" : "Liberar o envio"}</Botao>}>
+          {s.reserva.ja_saiu ?? `Envio iniciado e não concluído${s.reserva.reservado_por ? ` por ${s.reserva.reservado_por}` : ""}.`}
         </Aviso>
       )}
       {painel === "revisao" ? (
@@ -370,33 +372,30 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         <>
           <Pares itens={[["Versão", rotuloVersao(vigente.versao)], ["Período", periodo(vigente)], ["Solicitado", brl(vigente.valor_pedido_centavos)],
             ["Registrada em", registradaEm]]} />
-          {podeFora && (
-            <FormEnvioExterno d={d} vigente={vigente} pendente={pendente} podeEnviar={podeEnviar} pacote={editavel && !!s.pacote} pendencias={s.pendencias_pacote ?? []}
-              podeRevisar={editavel && !pendente} motivo={(gerada || pendente) && !s.disponivel ? s.motivo : null}
+          {editavel && (
+            <FormEnvioExterno d={d} vigente={vigente} pendente={pendente} podeEnviar={podeEnviar} pacote={!!s.pacote} pendencias={s.pendencias_pacote ?? []}
+              podeRevisar={!pendente && !s.reserva} motivo={!s.disponivel ? s.motivo : null}
+              // com o envio retido, a revisao espera: primeiro se sabe se a versao de agora saiu
               aoRevisar={() => { setConfirmacao(""); setPainel("revisao"); }}
               aoSistema={() => { setConfirmacao(""); setPainel("sistema"); }}
               aoReserva={r => setReserva(r)}
-              aoRegistrar={envioId => {
+              aoRegistrar={(envioId, desfaz) => {
                 setConfirmacao(""); setRecusa("");
-                mostrar({ titulo: "Envio registrado.", desfazer: () => { void desfazer(envioId); }, prazoAbsoluto: prazoDoDesfazer() });
+                mostrar({ titulo: "Envio registrado.", ...(desfaz ? { desfazer: () => { void desfazer(envioId); }, prazoAbsoluto: prazoDoDesfazer() } : {}) });
                 depois();
               }} />
           )}
-          {!podeFora && editavel && !pendente && (
-            <div><BotaoLink onClick={() => { setConfirmacao(""); setPainel("revisao"); }}>Registrar revisão</BotaoLink></div>
-          )}
         </>
       )}
-      {blocoCartas(editavel && (podeEnviar || gerada))}
+      {blocoCartas(editavel)}
       {conteudo}
-      <DocumentosDoOrgao d={d} editavel={editavel && (podeEnviar || gerada)} aoMudar={depois} />
+      <DocumentosDoOrgao d={d} editavel={editavel} aoMudar={depois} />
       {tabelaVersoes}
 
       {painel === "sistema" && (
         <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} aoFechar={() => setPainel(null)}
           cartas={usaCartas(cartas) && cartas.cadastrado ? cartas : null}
-          aoReserva={r => { setReserva(r); void carregar(); }}
-          aoReler={() => void carregar()}
+          aoReserva={setReserva} aoReler={() => void carregar(true)}
           aoEnviado={(oficio, para, naConversa) => {
             setPainel(null); setConfirmacao(""); setRecusa("");
             mostrar(emailEnviado("Planilha enviada ao órgão.", para, `Ofício ${oficio}. ${ondeSaiu(naConversa)}`.trim()));
@@ -405,7 +404,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       )}
       {painel === "liberar" && s.reserva && (
         <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={salvando} agir={agir} erro={erroJanela} aoFechar={() => setPainel(null)}
-          envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva }]} />
+          envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por, jaSaiu: s.reserva.ja_saiu, saida: s.reserva.saida }]} />
       )}
     </>
   );
@@ -419,7 +418,9 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
   d: DetalhePlanilha; vigente: Versao; pendente: boolean; podeEnviar: boolean; podeRevisar: boolean; motivo: string | null;
   /** #954: o orgao recebe pelo portal: "Baixar pacote" no lugar de "Enviar ao órgão", e o meio comeca em "Portal" */
   pacote: boolean; pendencias: { mensagem: string }[];
-  aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void; aoRegistrar: (envioId?: number) => void;
+  aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void;
+  /** `desfaz`: falso no registro que encerrou o envio retido, que nao tem o Desfazer */
+  aoRegistrar: (envioId: number | undefined, desfaz: boolean) => void;
 }) {
   const id = useId();
   const [data, setData] = useState(hojeLocal());
@@ -434,6 +435,9 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
   const rev = vigente.versao > 1 ? ` · ${rotuloVersao(vigente.versao)}` : "";
   const faltaData = !data ? "Informe a data do envio." : data > hojeLocal() ? "Não aceita data futura." : undefined;
   const erroData = tentou ? faltaData : undefined;
+  // o envio desta versao que o sistema nao sabe se saiu: o registro o encerra. O de uma versao anterior se encerra no aviso
+  const reservado = d.envio_planilha.reserva;
+  const retido = reservado && !reservado.ja_saiu && reservado.saida !== "encerrar" ? reservado : null;
 
   // a recusa do pacote (nº do ofício que nao se le, medicao que mudou) aparece aqui, e o "Tentar novamente" leva o nº que
   // esta' no campo agora
@@ -456,14 +460,14 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
     if (oficio.trim()) fd.append("numero_oficio", oficio.trim());
     if (processo.trim()) fd.append("numero_protocolo", processo.trim());
     if (eml) fd.append("eml", eml);
-    let r: { envio_auditoria_id?: number };
+    let r: { envio_auditoria_id?: number; desfaz?: boolean };
     try {
-      r = await envio.enviar<{ envio_auditoria_id?: number }>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
+      r = await envio.enviar<{ envio_auditoria_id?: number; desfaz?: boolean }>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
     } catch (e) {                                       // o motivo esta' em envio.erro
       if (envioReservado(e)) aoReserva(e.corpo);
       return;
     }
-    aoRegistrar(r?.envio_auditoria_id);
+    aoRegistrar(r?.envio_auditoria_id, r?.desfaz !== false);
   }
 
   return (
@@ -477,6 +481,7 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
           {pacote && <Botao igual icone="baixar" disabled={ocupado} ocupado={zip.baixando} gerundio={zip.texto} onClick={baixarPacote}>Baixar pacote</Botao>}
         </>
       )}>
+      {retido && <Aviso tom="alerta">{encerraORetido(retido)}</Aviso>}
       <Grade n={4}>
         <Campo rotulo="Data do envio" id={`${id}-data`} obrigatorio erro={erroData} ajuda={data === hojeLocal() ? "Hoje; não aceita data futura" : "Não aceita data futura"}>
           <input id={`${id}-data`} name="enviado_em" type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()}
@@ -1022,6 +1027,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
   cartas?: EstadoCartas | null;
   /** #954: o complemento (os documentos novos, em resposta na conversa): sem nº do oficio nem justificativa */
   complemento?: boolean;
+  /** `aoReler`: depois do erro que pode ter deixado o envio retido, o passo se le de novo: o e-mail que saiu sem o registro
+   *  final, ou que nao se sabe se saiu, aparece com o aviso do envio retido. */
   aoEnviado: (oficio: string, para: string[], naConversa?: boolean | null) => void; aoReserva: (r: Reserva) => void; aoReler: () => void;
 }) {
   const id = useId();
@@ -1103,7 +1110,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
       setEnviando(false);
       setConfirmar(null);
       if (envioReservado(e)) aoReserva(e.corpo);
-      else if (e instanceof ApiErro && (e.status === 0 || e.status >= 500)) aoReler();       // o envio que ficou retido aparece no passo
+      if (podeTerFicadoRetido(e) || semResposta(e)) aoReler();
       // os anexos mudaram desde a previa: ela abre de novo, com o que vai agora
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "ANEXOS_MUDARAM") {
         aoReler();

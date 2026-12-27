@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
@@ -46,6 +46,60 @@ describe("Ofício", () => {
     await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/pleitos/4/enviar")).toBe(true));
     const [, opcoes] = api.mock.calls.find(c => c[0] === "/api/pleitos/4/enviar")!;
     expect(JSON.parse(opcoes.body).justificativa).toBe("memorial segue amanhã");
+  });
+
+  it("o envio retido aparece no cartão a partir da leitura: concluir quando o e-mail saiu, senão liberar", async () => {
+    const reserva = { tabela: "pleitos" as const, id: 4, envio_reservado_em: "2026-11-12 14:05:00", reservado_por: "Engenharia" };
+    const saiu = "Este e-mail já saiu em 12/11 às 10:05. Não envie de novo: conclua o registro do envio.";
+    api.mockResolvedValue({ ok: true, concluido: "Registro concluído." });
+    const aoMudar = vi.fn();
+    const cartao = (p: Pleito, podeEditar = true) => <ProvedorMensagens><CartaoPleito p={p} podeEditar={podeEditar} aoMudar={aoMudar} /></ProvedorMensagens>;
+    const { rerender } = render(cartao({ ...PLEITO, reserva }));
+    expect(screen.getByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Liberar o envio" })).toBeTruthy();
+    rerender(cartao({ ...PLEITO, reserva: { ...reserva, ja_saiu: saiu } }, false));
+    expect(screen.queryByText(saiu)).toBeNull();                              // quem so' consulta
+    rerender(cartao({ ...PLEITO, reserva: { ...reserva, ja_saiu: saiu } }));
+    fireEvent.click(screen.getByRole("button", { name: "Concluir registro" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Concluir registro" }));
+    expect(await screen.findByText("Registro concluído.")).toBeTruthy();
+    expect(JSON.parse(api.mock.calls[0][1].body)).toMatchObject({ tabela: "pleitos", id: 4 });
+    expect(aoMudar).toHaveBeenCalled();
+  });
+
+  it("depois do erro no envio, o ofício se lê de novo", async () => {
+    api.mockImplementation((caminho: string) => caminho === "/api/pleitos/4/previa" ? Promise.resolve({ ...PREVIA, pendencias: [] })
+      : Promise.reject(new ApiErro(500, "O e-mail SAIU, mas o registro no sistema falhou.")));
+    const aoMudar = vi.fn();
+    render(<CartaoPleito p={PLEITO} podeEditar aoMudar={aoMudar} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Prévia do e-mail" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar" }));
+    expect(await screen.findByText(/O e-mail SAIU/)).toBeTruthy();
+    await waitFor(() => expect(aoMudar).toHaveBeenCalledTimes(1));
+  });
+
+  it("liberado o envio retido, a prévia continua aberta com o e-mail escrito; concluído o registro, ela fecha", async () => {
+    const reserva = { tabela: "pleitos" as const, id: 4, envio_reservado_em: "2026-11-12 14:05:00", reservado_por: "Engenharia" };
+    let concluido: string | undefined;
+    api.mockImplementation(async (caminho: string) => (caminho === "/api/pleitos/4/previa" ? { ...PREVIA, pendencias: [] } : { ok: true, concluido }));
+    const cartao = (p: Pleito) => <ProvedorMensagens><CartaoPleito p={p} podeEditar aoMudar={() => {}} /></ProvedorMensagens>;
+    const { rerender } = render(cartao({ ...PLEITO, reserva }));
+    fireEvent.click(await screen.findByRole("button", { name: "Prévia do e-mail" }));
+    const assunto = () => screen.queryByLabelText(/Assunto/) as HTMLInputElement | null;
+    await waitFor(() => expect(assunto()).toBeTruthy());
+    fireEvent.change(assunto()!, { target: { value: "Assunto que a pessoa escreveu" } });
+    fireEvent.click(screen.getByRole("button", { name: "Liberar o envio" }));
+    const liberar = within(screen.getByRole("dialog"));
+    fireEvent.change(liberar.getByLabelText(/Motivo da liberação/), { target: { value: "a conexão caiu no envio" } });
+    fireEvent.click(liberar.getByRole("checkbox"));
+    fireEvent.click(liberar.getByRole("button", { name: "Liberar envio" }));
+    expect(await screen.findByText(/^Trava removida/)).toBeTruthy();
+    expect(assunto()?.value).toBe("Assunto que a pessoa escreveu");
+    concluido = "O registro do envio foi concluído.";
+    rerender(cartao({ ...PLEITO, reserva: { ...reserva, ja_saiu: "Este e-mail já saiu em 12/11 às 10:05." } }));
+    fireEvent.click(screen.getByRole("button", { name: "Concluir registro" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Concluir registro" }));
+    await waitFor(() => expect(assunto()).toBeNull());
   });
 
   // issue #272: a previsão de reajuste se confere no pleito de reajuste em aberto; no de prazo e no enviado, não
@@ -348,9 +402,12 @@ describe("Enviar o ofício ao órgão", () => {
     const reserva = { mensagem: "Este envio está em andamento", codigo: "ENVIO_RESERVADO", reservado_em: "2026-12-25T10:05:00-04:00",
       reservado_por_nome: "Engenharia de prova", liberavel_a_partir_de: "2026-12-25T10:20:00-04:00" };
     await enviarCom(() => Promise.reject(new ApiErro(409, reserva.mensagem, reserva)));
-    expect((await screen.findByRole("alert")).textContent).toBe("Este envio está em andamento");
-    expect(botao("Liberar envio")).toBeTruthy();
-    expect(screen.getByText(/Iniciado às 10:05 por Engenharia de prova/)).toBeTruthy();
+    const recusa = await screen.findByRole("alert");
+    expect(recusa.textContent).toBe("Este envio está em andamento");
+    // o aviso que o resolve vem junto dela, e nao no alto do cartao
+    expect(recusa.parentElement!.contains(botao("Liberar o envio"))).toBe(true);
+    fireEvent.click(botao("Liberar o envio"));
+    expect(within(screen.getByRole("dialog")).getByText(/Iniciado às 10:05 por Engenharia de prova; pode ser liberado a partir das 10:20/)).toBeTruthy();
   });
 
   // dá para sair da página com o e-mail saindo: o silêncio seria lido como "saiu"
@@ -493,7 +550,7 @@ describe("Anexar arquivo ao ofício", () => {
     naTela(MONTADO);
     escolher("Anexar o PDF assinado", ASSINADO);
     expect((await screen.findByRole("alert")).textContent).toContain("Este envio está em andamento");   // uma vez so'
-    expect(botao("Liberar envio")).toBeTruthy();
+    expect(botao("Liberar o envio")).toBeTruthy();
   });
 });
 

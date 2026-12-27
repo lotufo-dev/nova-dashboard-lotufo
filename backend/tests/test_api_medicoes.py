@@ -1,5 +1,8 @@
+import re
+
 import pytest
 from tests.conftest import novo_contrato
+from tests.test_envio_reserva import CEDO_PARA_REGISTRAR
 
 
 @pytest.fixture(autouse=True)
@@ -1994,7 +1997,7 @@ def test_envio_por_fora_recusa_a_versao_reservada_pelo_sistema(client_admin):
     conn.commit()
     conn.close()
     r = _enviar_por_fora(client_admin, mid)
-    assert r.status_code == 422 and "está sendo enviada pelo sistema" in r.json()["detail"]
+    assert r.status_code == 422 and re.match(CEDO_PARA_REGISTRAR, r.json()["detail"]), r.text
     d = client_admin.get(f"/api/medicoes/{mid}").json()
     assert (d["estado"], d["planilha_enviada_em"]) == ("planilha_gerada", None)
 

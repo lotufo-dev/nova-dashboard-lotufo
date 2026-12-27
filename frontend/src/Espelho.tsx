@@ -10,6 +10,7 @@ import { Link } from "./Link";
 import type { EspelhoFora } from "./Medicoes";
 // data-hora no fuso de Cuiaba (tempo.ts), e nao no do navegador; competencia em MM/AAAA
 import { fmtCompetencia as competenciaBR, fmtData, fmtDataHora as dataHoraBR, fmtDataPura as dataBR, hojeLocal } from "./tempo";
+import AvisoEnvioRetido, { encerraORetido, type EnvioReservadoLido } from "./AvisoEnvioRetido";
 import { Girador } from "./iconesKit";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Aviso, Carregando, Falha, Janela, Selo, Vazio } from "./pecasKit";
@@ -55,6 +56,8 @@ type EspelhoDetalhe = {
   criado_em: string; criado_por_nome: string | null; motivo: string | null; saidas: Saida[];
   medicoes: { id: number; tipo: string; estado: string; superado?: boolean }[]; arquivos: ArquivoEspelho[]; envio: Envio | null;
   envio_externo?: EnvioExterno | null;
+  /** o envio ao faturamento reservado e nao concluido (preso, ou que saiu sem o registro final) */
+  reserva?: EnvioReservadoLido | null;
 };
 type PreviaEnvio = { para: string[]; copia: string[]; assunto: string; corpo: string;
   anexos: { nome: string; tamanho: number }[]; total: number; limite: number; avisos: string[] };
@@ -316,8 +319,9 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
   // acabou de registrar ou de enviar) a lista e' lida de novo, para o passo atras da janela mostrar o que ja' vale.
   const registrarFora = async (esp: EspelhoDetalhe, enviadoEm: string, observacao: string): Promise<string | null> => {
     setRecusa("");
+    let r: { desfaz?: boolean };
     try {
-      await api(`/api/espelhos/${esp.id}/envio-externo`, { method: "POST",
+      r = await api(`/api/espelhos/${esp.id}/envio-externo`, { method: "POST",
         body: JSON.stringify({ enviado_em: enviadoEm, ...(observacao ? { observacao } : {}) }) });
     } catch (e) {
       if (e instanceof ApiErro && e.status === 409) { void carregar().catch(() => {}); aoMudar(); }
@@ -325,7 +329,9 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     }
     setJanela(null);
     void carregar().catch(() => {});
-    mensagem({ titulo: "Envio registrado.", desfazer: () => { void desfazerFora(esp); }, prazoAbsoluto: prazoDoDesfazer() });
+    // o registro que encerrou o envio retido (ou que ja' levou a medicao a' nota emitida) nao se desfaz: sem o botao
+    mensagem({ titulo: "Envio registrado.", ...(r?.desfaz === false ? {}
+      : { desfazer: () => { void desfazerFora(esp); }, prazoAbsoluto: prazoDoDesfazer() }) });
     aoMudar();
     return null;
   };
@@ -501,6 +507,10 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
         const soltos = esp.arquivos.filter(a => !esp.saidas.some(x => x.chave === a.saida));
         return (
           <article className="k-pilha k-pilha--3" key={esp.id} aria-label={`Espelho nº ${esp.numero}`}>
+            {podeEditar && esp.reserva && (
+              <AvisoEnvioRetido envio={esp.reserva} obra={`Espelho nº ${esp.numero}`} titulo={`versão ${esp.versao}`}
+                aoResolver={() => { void carregar().catch(() => {}); aoMudar(); }} />
+            )}
             <CartaoEspelho esp={esp} referencias={referencias} tomador={tomador} />
             {esp.envio_externo && (
               <Nota>Registrado{esp.envio_externo.registrado_por_nome ? ` por ${esp.envio_externo.registrado_por_nome}` : ""}
@@ -523,7 +533,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
               </Nota>
             ))}
             {/* nao enviado: os dois atos de envio lado a lado, do mesmo tamanho (o externo a' esquerda, com o lapis) */}
-            {podeEditar && !soLeitura && !foiEnviado && (
+            {podeEditar && !soLeitura && !foiEnviado && !esp.reserva?.ja_saiu && (
               <Rodape lado={<>{gerarNovamente}{regeravel && <> <span className="k-texto k-texto--pequeno k-texto-fraco">disponível até a emissão da nota</span></>}
                 {anexar && <>{regeravel ? " · " : ""}{anexar}</>}</>}>
                 <Botao igual icone="lapis" disabled={ocupado !== null} onClick={() => { setRecusa(""); setJanela({ tipo: "fora", espelho: esp }); }}>Registrar envio externo</Botao>
@@ -575,7 +585,8 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
       )}
       {janela?.tipo === "faturamento" && (
         <JanelaFaturamento key={janela.espelho.id} espelho={janela.espelho} previa={janela.previa} aoFechar={() => setJanela(null)}
-          aoEnviar={para => enviado(janela.previa.anexos.length, para)} aoLiberar={() => void carregar().catch(() => {})} />
+          aoEnviar={para => enviado(janela.previa.anexos.length, para)} aoReler={() => void carregar().catch(() => {})}
+          aoConcluir={frase => { setJanela(null); mensagem({ titulo: frase }); void carregar().catch(() => {}); aoMudar(); }} />
       )}
     </>
   );
@@ -603,7 +614,7 @@ function CartaoEspelho({ esp, referencias, tomador }: { esp: EspelhoDetalhe; ref
   const emitentes = [...new Set(esp.saidas.map(empresa))];
   const seloEnvio = esp.envio ? <Selo pequeno tom="bom">Enviado ao faturamento em {fmtData(esp.envio.enviado_em)}</Selo>
     : esp.envio_externo ? <Selo pequeno tom="bom">Entregue ao faturamento fora do sistema em {dataBR(esp.envio_externo.enviado_em)}</Selo>
-    : <Selo pequeno tom="alerta">Não enviado</Selo>;
+    : <Selo pequeno tom="alerta">{esp.reserva?.ja_saiu ? "Falta concluir o registro" : "Não enviado"}</Selo>;
   const num = (rotulo: string, v: number | null, forte?: boolean) => (
     <td className="k-tabela__num" data-rotulo={rotulo}>{forte ? <strong>{reais(v)}</strong> : reais(v)}</td>
   );
@@ -736,6 +747,7 @@ function JanelaEnvioExterno({ espelho, aoFechar, aoRegistrar }: {
         <Botao tom="cheio" ocupado={ocupado} onClick={() => void registrar()}>Registrar</Botao>
       </>}>
       <div className="k-form k-pilha k-pilha--4">
+        {espelho.reserva && <Aviso tom="alerta">{encerraORetido(espelho.reserva)}</Aviso>}
         <Grade n={2}>
           <Campo rotulo="Data do envio" id="esp-fora-data" obrigatorio erro={erroData} ajuda={data === hoje ? "Hoje; não aceita data futura" : "Não aceita data futura"}>
             <input id="esp-fora-data" name="enviado_em" type="date" required className="k-campo__entrada" value={data} max={hoje}
@@ -821,9 +833,12 @@ const enderecos = (t: string) => t.split(/[\s,;]+/).map(x => x.trim().toLowerCas
 /** "Enviar ao faturamento": o e-mail com os .docx do espelho, pela conta de quem clica (janela larga do kit). A versao ja'
  *  enviada (pelo sistema ou por fora) so' vai de novo com a confirmacao marcada (S8, 10/10/2026); o 409 ESPELHO_JA_ENVIADO
  *  de quem tinha a tela aberta quando outro acabou de enviar tambem mostra a confirmacao. O envio preso (409
- *  ENVIO_RESERVADO) mostra a liberacao. */
-function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoLiberar }: {
-  espelho: EspelhoDetalhe; previa: PreviaEnvio; aoFechar: () => void; aoEnviar: (para: string[]) => void; aoLiberar: () => void;
+ *  ENVIO_RESERVADO) mostra a liberacao. Depois de qualquer recusa ou erro o passo se le de novo, atras da janela: o e-mail
+ *  que saiu sem o registro final, ou que nao se sabe se saiu, aparece nele com o aviso do envio retido. */
+function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoReler, aoConcluir }: {
+  espelho: EspelhoDetalhe; previa: PreviaEnvio; aoFechar: () => void; aoEnviar: (para: string[]) => void; aoReler: () => void;
+  /** o e-mail ja' tinha saido e o registro foi concluido daqui: a janela nao tem mais o que enviar */
+  aoConcluir: (frase: string) => void;
 }) {
   const base = useId();
   const inicial = { para: previa.para.join(", "), copia: previa.copia.join(", "), cco: "", assunto: previa.assunto, corpo: previa.corpo };
@@ -863,6 +878,7 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoLiberar }: {
       if (envioReservado(e)) setReservado(e.corpo);
       if (e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "ESPELHO_JA_ENVIADO") setJaEnviado(true);
       setOcupado(false);
+      aoReler();
       return;
     }
     setM(inicial);          // enviado: o e-mail deixa de ser rascunho antes de a janela sair
@@ -914,10 +930,11 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoLiberar }: {
             <span className="k-marcar__texto">Confirmo o reenvio desta versão</span>
           </label>
         )}
-        {erro && <Recusa>{erro}</Recusa>}
+        {/* do e-mail que ja' saiu, a frase vem com o botao de concluir, logo abaixo */}
+        {erro && !reservado?.ja_saiu && <Recusa>{erro}</Recusa>}
         {/* a liberacao do envio preso continua a peca da identidade antiga (usada por outras telas), na ilha dela */}
         {reservado && <div className="ta-legado"><LiberarEnvio tabela="espelhos" id={espelho.id} reserva={reservado}
-          aoLiberar={() => { setErro(""); aoLiberar(); }} /></div>}
+          aoLiberar={concluido => { setErro(""); if (concluido) aoConcluir(concluido); else aoReler(); }} /></div>}
       </div>
     </Janela>
   );

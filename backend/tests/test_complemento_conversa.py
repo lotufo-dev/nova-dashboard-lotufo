@@ -6,10 +6,11 @@ import threading
 
 import pytest
 
-from app import correio, db, envio_reserva, tempo
+from app import correio, db, envio_reserva, planilha_envio, tempo
 from tests.test_api_planilha_envio import (_corpo, _enviada, _fora, _linha, _medicao, _peca, _planilha, _resposta_simulada,
                                            _revisar, _usuario, api)  # noqa: F401 (fixture)
-from tests.test_envio_reserva import CorreioFalso
+from tests.test_correio import _msg, caixa_com_recado_interno, conferir_que_o_recado_nao_foi
+from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, encerrar_o_envio, marca_final_falha, sempre_travado
 
 
 def _enviados(tmp_path) -> list[dict]:
@@ -92,6 +93,57 @@ def test_complemento_leva_so_o_documento_novo_em_resposta_na_conversa(api, tmp_p
                   r.json()["envio_id"], mid) == {"ok": 1}
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento/previa")
     assert r.status_code == 422 and r.json()["detail"] == "Nenhum documento novo para enviar"
+
+
+@pytest.mark.parametrize("fluxo", ["revisao", "complemento"])
+def test_o_recado_de_um_colega_na_conversa_nao_vai_citado_ao_orgao(api, tmp_path, monkeypatch, fluxo):
+    """A pessoa encaminhou o pedido do orgao a um colega e ele respondeu, tudo na mesma conversa do Outlook."""
+    cl, cid, _ = api
+    mid, eid, conversa = _enviada(cl, cid)
+    graph_falso = caixa_com_recado_interno(monkeypatch, tmp_path, conversa,
+                                           _linha("SELECT mensagem_id FROM envios WHERE id=?", eid)["mensagem_id"])
+    if fluxo == "revisao":
+        _revisar(cl, mid, "11.000,00")
+        pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+        r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="338"))
+    else:
+        _foto(cl, mid)
+        _, corpo = _complemento(cl, mid)
+        r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 200 and r.json()["na_conversa"] is True, r.text
+    conferir_que_o_recado_nao_foi(graph_falso)
+
+
+@pytest.mark.parametrize("na_conversa", [True, False])
+def test_a_resposta_mandada_antes_de_so_citar_o_sistema_nao_e_respondida(api, tmp_path, monkeypatch, na_conversa):
+    """O complemento registrado sem a `reserva` na auditoria e' de antes de a resposta citar so' o e-mail do sistema: o
+    corpo dele em Enviados pode trazer outra mensagem, tambem quando o assunto trocado abriu outra conversa
+    (`na_conversa: false`). Na conversa do primeiro e-mail, que nao cita ninguem, o seguinte responde a ele; na outra,
+    sai como e-mail novo."""
+    cl, cid, _ = api
+    mid, eid, conversa = _enviada(cl, cid)
+    graph_falso = caixa_com_recado_interno(monkeypatch, tmp_path, conversa,
+                                           _linha("SELECT mensagem_id FROM envios WHERE id=?", eid)["mensagem_id"])
+    dele = conversa if na_conversa else "CONVERSA-NOVA"
+    conn = db.get_conn()
+    antigo = correio.registrar_envio(conn, 1, planilha_envio.TIPO_COMPLEMENTO, "maria@l.com",
+                                     ["protocolo@orgao-a.exemplo.com.br"], [], "RE: x", "<antigo@x>", [],
+                                     conversa_id=dele, na_conversa=na_conversa)
+    conn.execute("INSERT INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (antigo, mid))
+    conn.commit()
+    conn.close()
+    graph_falso.mensagens.append(_msg("ANTIGO", "2026-11-20T09:00:00Z", "maria@l.com",
+                                      "Segue o complemento.<div>Recado interno.</div>", dele, "<antigo@x>"))
+    _foto(cl, mid)
+    _, corpo = _complemento(cl, mid)
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 200, r.text
+    assert not any("Recado interno." in json.dumps(c) for c in graph_falso.corpos)
+    assert r.json()["na_conversa"] is na_conversa
+    if na_conversa:
+        conferir_que_o_recado_nao_foi(graph_falso)
+    else:
+        assert not any(u.endswith("/createReplyAll") for _, u, *_ in graph_falso.chamadas)
 
 
 def test_o_mesmo_arquivo_anexado_de_novo_nao_e_documento_novo(api):
@@ -262,6 +314,42 @@ def test_complemento_preso_trava_as_pecas_e_se_libera_pela_rota_de_envios(api):
     assert cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo).status_code == 200
 
 
+@pytest.mark.parametrize("como", ["sem_registro", "sem_confirmacao"])
+def test_complemento_achado_nos_enviados_se_encerra_e_o_documento_nao_volta(api, monkeypatch, como):
+    """O complemento nao tem registro de envio externo: a mensagem manda encerrar, e o que ele levou conta como enviado."""
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    _foto(cl, mid)
+    _, corpo = _complemento(cl, mid)
+    with monkeypatch.context() as mp:
+        if como == "sem_registro":
+            mp.setattr(correio, "registrar_envio", sempre_travado)
+            mp.setattr(correio.time, "sleep", lambda s: None)
+        else:
+            mp.setattr(correio, "cliente", CorreioFalso(falha=correio.EnvioIncerto(None, "x", [])))
+        r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 500 and "encerre o envio no aviso do envio retido" in r.json()["detail"], r.text
+    assert "externo" not in r.json()["detail"]
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 409 and "se saiu, encerre o envio" in r.json()["detail"]["mensagem"]
+    reserva = _medicao(cl, mid)["envio_planilha"]["reserva"]
+    assert reserva["saida"] == "encerrar"
+    evento = encerrar_o_envio(cl, reserva["tabela"], reserva["id"])
+    assert [d["nome"] for d in evento["documentos"]] == ["fotos.pdf"]
+    d = _medicao(cl, mid)
+    assert d["envio_planilha"]["reserva"] is None
+    assert d["envio_planilha"]["complemento"] == {"disponivel": False, "documentos": []}
+    assert any(e["texto"].startswith("Complemento enviado em ") and "(fotos.pdf)" in e["texto"] for e in d["edicoes_valor"])
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo).status_code == 422
+    # o documento anexado depois sai no complemento seguinte, sozinho
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/pecas", data={"tipo": "fotos"},
+                files={"arquivo": ("outras.pdf", b"%PDF-1.4 outras", "application/pdf")})
+    assert r.status_code == 200, r.text
+    pv, corpo = _complemento(cl, mid)
+    assert [a["nome"] for a in pv["anexos"]] == ["outras.pdf"]
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo).status_code == 200
+
+
 def test_reserva_do_complemento_recusa_a_medicao_que_saiu_de_planilha_enviada(api):
     cl, cid, _ = api
     mid, _, _ = _enviada(cl, cid)
@@ -309,3 +397,21 @@ def test_revisao_depois_do_complemento_nao_repete_o_re(api):
     pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
     assert pv["resposta"]["assunto"].startswith("RE: CT-337-LT-2026")
     assert pv["assunto"] == pv["resposta"]["assunto"] and not pv["assunto"].startswith("RE: RE:")
+
+
+def test_complemento_que_saiu_sem_a_marca_final_conclui_o_registro(api, monkeypatch, tmp_path):
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    _foto(cl, mid)
+    _, corpo = _complemento(cl, mid)
+    marca_final_falha(monkeypatch)
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo).status_code == 500
+    s = _medicao(cl, mid)["envio_planilha"]["reserva"]
+    assert s["tabela"] == "medicao_complemento_envios" and "Este e-mail já saiu" in s["ja_saiu"]
+    concluir_o_registro(cl, s["tabela"], s["id"])
+    ev = json.loads(_linha("SELECT depois FROM audit_log WHERE acao=?", planilha_envio.COMPLEMENTO)["depois"])
+    assert ev["documentos"] == [a["nome"] for a in corpo["anexos_previa"]] and ev["na_conversa"] is True
+    # o documento ja' foi: nao ha' outro complemento a mandar
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento/previa")
+    assert r.status_code == 422 and r.json()["detail"] == "Nenhum documento novo para enviar"
+    assert len(_enviados(tmp_path)) == 2

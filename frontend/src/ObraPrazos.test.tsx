@@ -3,10 +3,11 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import { SEM_RESPOSTA_DO_ENVIO } from "./arquivosKit";
+import { JanelaEnvioExterno } from "./JanelaEnvioExterno";
 import { ProvedorMensagens, type Mensagem } from "./mensagemFlutuante";
 import type { Cabecalho } from "./obraDados";
 import ObraPrazos, {
-  JanelaCartaExterna, JanelaEnvioExterno, JanelaRemoverCarta, JanelaRespostaProrrogacao, type CartaExterna, type PleitoObra,
+  JanelaCartaExterna, JanelaRemoverCarta, JanelaRespostaProrrogacao, type CartaExterna, type PleitoObra,
 } from "./ObraPrazos";
 
 // As quatro janelas da aba Prazos (25/12/2026): o botao so' ficava cinza, com o mesmo texto; dava para fechar a janela no

@@ -207,6 +207,8 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) ->
         "AND NOT EXISTS (SELECT 1 FROM medicao_respostas_orgao WHERE medicao_id=m.id AND siga_processo_id IS NOT NULL) "
         "AND NOT EXISTS (SELECT 1 FROM medicao_complemento_envios WHERE medicao_id=m.id "
         "                AND (envio_id IS NOT NULL OR envio_reservado_em IS NOT NULL)) "
+        f"AND NOT EXISTS (SELECT 1 FROM audit_log WHERE acao='{envio_reserva.ACAO_ENCERRAR}' AND entidade='medicao' "
+        "                AND entidade_id=CAST(m.id AS TEXT)) "
         f"AND {_NAO_REDIRECIONADO}", (mid, envio["envio_id"], envio["conversa_id"], msg["recebida_em"])).fetchone()
     if not r or json.loads(r["copia"]) or json.loads(r["cco"] or "[]"):
         return False
@@ -296,11 +298,10 @@ def _reserva(conn, medicao_id: int) -> dict | None:
     """Envio reservado e nao concluido (em andamento, ou preso depois de uma falha): a tela precisa do id para
     oferecer a liberacao (`POST /api/envios/liberar`), como no protocolo e no pleito."""
     for tabela in (TABELA, TABELA_COMPLEMENTO):     # #954: o complemento preso tambem se libera pela mesma tela
-        r = conn.execute(f"SELECT e.id, e.envio_reservado_em, u.nome AS reservado_por FROM {tabela} e "
-                         "LEFT JOIN usuarios u ON u.id=e.envio_reservado_por WHERE e.medicao_id=? AND e.envio_id IS NULL "
-                         "AND e.envio_reservado_em IS NOT NULL ORDER BY e.id DESC LIMIT 1", (medicao_id,)).fetchone()
+        r = conn.execute(f"SELECT id FROM {tabela} WHERE medicao_id=? AND envio_id IS NULL "
+                         "AND envio_reservado_em IS NOT NULL ORDER BY id DESC LIMIT 1", (medicao_id,)).fetchone()
         if r:
-            return {"tabela": tabela, **dict(r)}
+            return envio_reserva.leitura(conn, tabela, r["id"])
     return None
 
 
@@ -478,10 +479,10 @@ def _editavel(conn, m: dict) -> tuple[dict, str, dict]:
     # com o e-mail saindo (ou preso), as pecas nao mudam: o que vai e' o que foi lido sob a reserva (gate Sol S5);
     # vale tambem para o complemento (#954)
     for tabela in (TABELA, TABELA_COMPLEMENTO):
-        r = conn.execute(f"SELECT envio_reservado_em, envio_reservado_por FROM {tabela} WHERE medicao_id=? "
-                         "AND envio_id IS NULL AND envio_reservado_em IS NOT NULL LIMIT 1", (m["id"],)).fetchone()
+        r = conn.execute(f"SELECT id FROM {tabela} WHERE medicao_id=? AND envio_id IS NULL "
+                         "AND envio_reservado_em IS NOT NULL LIMIT 1", (m["id"],)).fetchone()
         if r is not None:
-            raise envio_reserva.reservado(conn, r["envio_reservado_em"], r["envio_reservado_por"])
+            raise envio_reserva.reservado(conn, tabela, r["id"])
     return c, familia, regras
 
 
@@ -654,9 +655,7 @@ def _pendencias(conn, m: dict, contexto: tuple | None = None, v: dict | None = N
 
 # --- a mesma conversa (#954, P14) -----------------------------------------------------------------------------
 
-# o envio de teste redirecionado (`envios` v) nao foi ao orgao: nem a conversa nem os anexos dele contam
-_NAO_REDIRECIONADO = ("NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.acao='correio.envio' AND a.entidade='envio' "
-                      "AND a.entidade_id=CAST(v.id AS TEXT) AND json_extract(a.depois, '$.redirecionado_para') IS NOT NULL)")
+_NAO_REDIRECIONADO = correio.NAO_REDIRECIONADO
 
 
 def _conversa(conn, medicao_id: int) -> dict | None:
@@ -710,7 +709,10 @@ def _pecas_nao_enviadas(conn, m: dict) -> list[dict]:
         "SELECT a.sha256 FROM envio_anexos a JOIN envio_medicoes em ON em.envio_id=a.envio_id "
         f"JOIN envios v ON v.id=a.envio_id WHERE em.medicao_id=? AND v.tipo IN (?,?) AND {_NAO_REDIRECIONADO} "
         "AND NOT EXISTS (SELECT 1 FROM medicao_planilha_devolucoes d WHERE d.envio_id=v.id)",
-        (m["id"], TIPO_ENVIO, TIPO_COMPLEMENTO))}
+        (m["id"], TIPO_ENVIO, TIPO_COMPLEMENTO))} | {r[0] for r in conn.execute(    # o do complemento encerrado tambem foi
+            "SELECT json_extract(d.value, '$.sha256') FROM audit_log a, json_each(a.depois, '$.documentos') d "
+            "WHERE a.acao=? AND a.entidade='medicao' AND a.entidade_id=? AND json_extract(a.depois, '$.tabela')=?",
+            (envio_reserva.ACAO_ENCERRAR, str(m["id"]), TABELA_COMPLEMENTO))}
     return [p for p in _pecas_com_arquivo(conn, m["id"], tipos_no_oficio(familia, regras, c))
             + _de_fora_da_carta_enviada(conn, m, c, familia, regras, enviados) if p["sha256"] not in enviados]
 
@@ -816,23 +818,39 @@ def enviar_complemento(conn, usuario: dict, medicao_id: int, para: list[str], co
         _conferir_anexos([{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest()} for n, b in anexos],
                          pv["anexos"])
         conversa = _conversa(conn, medicao_id)
+        marca = {"documentos": [p["nome"] for p in novas]}
         envio_id = correio.enviar_e_registrar(conn, usuario, TIPO_COMPLEMENTO, para,
                                               [x.strip() for x in copia if x.strip()], assunto, pleitos._html(corpo),
-                                              anexos, cco=cco, conversa=conversa["conversa_id"])
+                                              anexos, cco=cco, conversa=conversa["conversa_id"],
+                                              reserva=(TABELA_COMPLEMENTO, [rid]), marca=marca)
     except correio.EnvioNaoRegistrado:
         raise
     except Exception:
         envio_reserva.liberar_com_retentativa(conn, TABELA_COMPLEMENTO, rid)
         raise
     with correio.depois_do_envio(assunto, para, envio_id), db.mutacao(conn):
+        marcar_complemento_enviado(conn, usuario["id"], envio_id, [rid], marca)
+    return {"envio_id": envio_id, "na_conversa": _na_conversa(conn, envio_id)}
+
+
+def marcar_complemento_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: dict) -> None:
+    """A marca final do complemento, dentro da mutacao de quem chama (como `protocolo.marcar_enviado`)."""
+    for rid in ids:
+        medicao_id = conn.execute(f"SELECT medicao_id FROM {TABELA_COMPLEMENTO} WHERE id=?", (rid,)).fetchone()[0]
         envio_reserva.liberar(conn, TABELA_COMPLEMENTO, rid)
         conn.execute(f"UPDATE {TABELA_COMPLEMENTO} SET envio_id=? WHERE id=?", (envio_id, rid))
         conn.execute("INSERT OR IGNORE INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (envio_id, medicao_id))
-        na_conversa = _na_conversa(conn, envio_id)
-        auditoria.registrar(conn, usuario["id"], COMPLEMENTO, "medicao", medicao_id, None,
-                            {"envio_id": envio_id, "documentos": [p["nome"] for p in novas],
-                             "na_conversa": na_conversa})
-    return {"envio_id": envio_id, "na_conversa": na_conversa}
+        auditoria.registrar(conn, usuario_id, COMPLEMENTO, "medicao", medicao_id, None,
+                            {"envio_id": envio_id, "documentos": marca["documentos"],
+                             "na_conversa": _na_conversa(conn, envio_id)})
+
+
+def encerrar_complemento(conn, usuario_id: int, rid: int) -> dict:
+    """O complemento que a pessoa achou nos Enviados (`envio_reserva.liberar_manual`): os documentos que ele levou, para a
+    auditoria. Com a reserva as pecas nao mudam (`_editavel`), entao sao os que nenhum e-mail registrado levou."""
+    medicao_id = conn.execute(f"SELECT medicao_id FROM {TABELA_COMPLEMENTO} WHERE id=?", (rid,)).fetchone()[0]
+    return {"documentos": [{"nome": p["nome"], "sha256": p["sha256"]}
+                           for p in _pecas_nao_enviadas(conn, _medicao(conn, medicao_id))]}
 
 
 def na_conversa(conn, envio_id: int) -> bool | None:
@@ -849,9 +867,20 @@ def _na_conversa(conn, envio_id: int) -> bool:
 
 
 def eventos_complemento(conn, medicao_ids: list[int], out: dict) -> None:
-    """Linha do tempo: um evento por complemento enviado, na hora do e-mail."""
+    """Linha do tempo: um evento por complemento enviado, na hora do e-mail (o encerrado, na hora em que o envio comecou)."""
     for i in range(0, len(medicao_ids), 500):
         lote = [str(x) for x in medicao_ids[i:i + 500]]
+        for r in conn.execute(
+                "SELECT a.entidade_id, a.antes, a.depois, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
+                f"WHERE a.entidade='medicao' AND a.acao=? AND a.entidade_id IN ({','.join('?' * len(lote))}) "
+                "AND json_extract(a.depois, '$.tabela')=? ORDER BY a.id", (envio_reserva.ACAO_ENCERRAR, *lote,
+                                                                           TABELA_COMPLEMENTO)):
+            em = medicoes._json_dict(r["antes"])["reservado_em"]
+            dia = tempo.para_local(datetime.datetime.fromisoformat(em)).date()
+            docs = ", ".join(d["nome"] for d in medicoes._json_dict(r["depois"])["documentos"])
+            out[int(r["entidade_id"])].append({
+                "data": tempo.iso_utc(em), "texto": f"Complemento enviado em {dia:%d/%m/%Y}" + (f" ({docs})" if docs else "")
+                + f", conferido nos Enviados por {r['nome']}"})
         for r in conn.execute(
                 "SELECT a.entidade_id, a.depois, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
                 f"WHERE a.entidade='medicao' AND a.acao=? AND a.entidade_id IN ({','.join('?' * len(lote))}) "
@@ -1032,46 +1061,88 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
                           for n, b, _ in rotulados], pv["anexos"])
         # #954 (P14): a revisao sai como resposta no ultimo e-mail da medicao (a 1a versao abre a conversa)
         conversa = _conversa(conn, medicao_id)
+        marca = {"hoje": hoje.isoformat(), "numero_oficio": pv["numero_oficio"], "pendencias": pv["pendencias"],
+                 "justificativa": justificativa, "em_conversa": bool(conversa)}
         envio_id = correio.enviar_e_registrar(conn, usuario, TIPO_ENVIO, para, [x.strip() for x in copia if x.strip()],
                                               assunto, pleitos._html(corpo), [(n, b) for n, b, _ in rotulados],
-                                              cco=cco, conversa=conversa["conversa_id"] if conversa else None)
+                                              cco=cco, conversa=conversa["conversa_id"] if conversa else None,
+                                              reserva=(TABELA, [rid]), marca=marca)
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:
         envio_reserva.liberar_com_retentativa(conn, TABELA, rid)    # nada saiu: destrava e sobe o erro
         raise
-    # O e-mail ja' saiu: daqui para baixo nada recusa. Medicao que mudou de estado no meio (cancelada por outra
-    # pessoa) nao desfaz o registro do envio: fica anotada na auditoria.
     with correio.depois_do_envio(assunto, para, envio_id), db.mutacao(conn):
+        marcar_enviado(conn, usuario["id"], envio_id, [rid], marca)
+    return envio_id
+
+
+_MUDA_NO_ENVIO = ("estado", "valor_protocolado_centavos", "periodo_inicio", "periodo_fim", "planilha_enviada_em",
+                  "planilha_envio_origem")
+
+
+def _primeira_enviada(conn, v, dia: str, origem: str) -> dict:
+    """A 1a versao enviada poe a medicao em `planilha_enviada`; devolve o que mudou, vazio quando ela ja' saiu do estado de
+    antes do envio. O pedido congela no valor DESTA versao (a revisao registrada durante o e-mail nao entra). Congela pelo
+    estado (medicoes.definir_valor recusa o pedido em planilha/carta), nao por `congelada`: esse marcador tambem congela o
+    valor original do contrato, e a spec 2026-10-20 §2.1 so' congela o PEDIDO (revisor R3)."""
+    cur = conn.execute(
+        "UPDATE medicoes SET estado='planilha_enviada', planilha_enviada_em=?, planilha_envio_origem=?, "
+        "valor_protocolado_centavos=?, valor_protocolado_origem='manual', periodo_inicio=?, "
+        "periodo_fim=? WHERE id=? AND estado='planilha_gerada'",
+        (dia, origem, v["valor_pedido_centavos"], v["periodo_inicio"], v["periodo_fim"], v["medicao_id"]))
+    return {"estado": "planilha_enviada", "planilha_enviada_em": dia, "planilha_envio_origem": origem,
+            "valor_protocolado_centavos": v["valor_pedido_centavos"], "periodo_inicio": v["periodo_inicio"],
+            "periodo_fim": v["periodo_fim"]} if cur.rowcount else {}
+
+
+def encerrar_versao(conn, usuario_id: int, rid: int) -> dict:
+    """A versao da planilha/carta que a pessoa achou nos Enviados com a revisao ja' registrada
+    (`envio_reserva.liberar_manual`): conta como enviada por fora no dia em que o envio comecou, com o mesmo efeito da
+    conclusao do registro (`marcar_enviado`), e a revisao segue pendente. A versao vigente nao passa por aqui: tem o
+    registro do envio por fora."""
+    from app import medicao_planilhas
+    linha = conn.execute(f"SELECT medicao_id, planilha_id, envio_reservado_em, envio_reservado_por FROM {TABELA} WHERE id=?",
+                         (rid,)).fetchone()
+    v = conn.execute("SELECT * FROM medicao_planilhas WHERE id=?", (linha["planilha_id"],)).fetchone()
+    dia = tempo.para_local(datetime.datetime.fromisoformat(linha["envio_reservado_em"])).date().isoformat()
+    m = _medicao(conn, linha["medicao_id"])
+    primeira = _primeira_enviada(conn, v, dia, "externo")
+    auditoria.registrar(conn, usuario_id, medicao_planilhas.ENVIO, "medicao", m["id"], {k: m[k] for k in _MUDA_NO_ENVIO}, {
+        "origem": "externo", "versao": v["versao"], "planilha_id": v["id"], "enviado_em": dia, "meio": "E-mail",
+        "reserva_encerrada": {"tabela": TABELA, "id": rid, "reservado_em": linha["envio_reservado_em"],
+                              "reservado_por": linha["envio_reservado_por"]}, **primeira})
+    if primeira:        # issue #590: o pedido do reajuste que nasceu com esta planilha/carta congela junto
+        medicao_planilhas.congelar_reajuste_do_envio(conn, usuario_id, m, dia, "externo")
+    return {"versao": v["versao"], "planilha_id": v["id"]}
+
+
+def marcar_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: dict) -> None:
+    """A marca final do envio da planilha/carta, dentro da mutacao de quem chama (como `protocolo.marcar_enviado`). O
+    e-mail ja' saiu: nada aqui recusa. Medicao que mudou de estado no meio (cancelada por outra pessoa) nao desfaz o
+    registro do envio: fica anotada na auditoria."""
+    from app import medicao_planilhas
+    for rid in ids:
+        linha = conn.execute(f"SELECT medicao_id, planilha_id FROM {TABELA} WHERE id=?", (rid,)).fetchone()
+        medicao_id = linha["medicao_id"]
+        v = conn.execute("SELECT * FROM medicao_planilhas WHERE id=?", (linha["planilha_id"],)).fetchone()
         envio_reserva.liberar(conn, TABELA, rid)
         conn.execute(f"UPDATE {TABELA} SET envio_id=?, numero_oficio=?, justificativa=? WHERE id=?",
-                     (envio_id, pv["numero_oficio"], justificativa, rid))
+                     (envio_id, marca["numero_oficio"], marca["justificativa"], rid))
         conn.execute("INSERT OR IGNORE INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (envio_id, medicao_id))
         m = _medicao(conn, medicao_id)
-        antes = {k: m[k] for k in ("estado", "valor_protocolado_centavos", "periodo_inicio", "periodo_fim",
-                                   "planilha_enviada_em", "planilha_envio_origem")}
-        # 1a versao enviada: o pedido congela no valor DELA (revisao registrada durante o e-mail nao entra). Congela
-        # pelo estado (medicoes.definir_valor recusa o pedido em planilha/carta), nao por `congelada`: esse marcador
-        # tambem congela o valor original do contrato, e a spec 2026-10-20 §2.1 so' congela o PEDIDO (revisor R3)
-        primeira = conn.execute(
-            "UPDATE medicoes SET estado='planilha_enviada', planilha_enviada_em=?, planilha_envio_origem='sistema', "
-            "valor_protocolado_centavos=?, valor_protocolado_origem='manual', periodo_inicio=?, "
-            "periodo_fim=? WHERE id=? AND estado='planilha_gerada'",
-            (hoje.isoformat(), v["valor_pedido_centavos"], v["periodo_inicio"], v["periodo_fim"], medicao_id)).rowcount
+        antes = {k: m[k] for k in _MUDA_NO_ENVIO}
+        primeira = _primeira_enviada(conn, v, marca["hoje"], "sistema")
         depois = {"envio_id": envio_id, "versao": v["versao"], "planilha_id": v["id"],
-                  "numero_oficio": pv["numero_oficio"], "pendencias": pv["pendencias"], "justificativa": justificativa}
-        if conversa:
+                  "numero_oficio": marca["numero_oficio"], "pendencias": marca["pendencias"],
+                  "justificativa": marca["justificativa"]}
+        if marca["em_conversa"]:
             depois["na_conversa"] = _na_conversa(conn, envio_id)
         if primeira:
-            depois |= {"estado": "planilha_enviada", "planilha_enviada_em": hoje.isoformat(),
-                       "planilha_envio_origem": "sistema",
-                       "valor_protocolado_centavos": v["valor_pedido_centavos"],
-                       "periodo_inicio": v["periodo_inicio"], "periodo_fim": v["periodo_fim"]}
+            depois |= primeira
         elif m["estado"] != "planilha_enviada":
             depois["nao_marcada"] = f"medição {medicoes.rotulo_estado(m['estado'])} durante o envio"
-        auditoria.registrar(conn, usuario["id"], "medicao.planilha_envio", "medicao", medicao_id, antes, depois)
+        auditoria.registrar(conn, usuario_id, "medicao.planilha_envio", "medicao", medicao_id, antes, depois)
         if primeira:
             # issue #590: o pedido do reajuste que nasceu com esta planilha/carta congela junto
-            from app import medicao_planilhas
-            medicao_planilhas.congelar_reajuste_do_envio(conn, usuario["id"], m, hoje.isoformat(), "sistema")
-    return envio_id
+            medicao_planilhas.congelar_reajuste_do_envio(conn, usuario_id, m, marca["hoje"], "sistema")

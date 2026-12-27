@@ -538,13 +538,14 @@ describe("Envio da nota no kit", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("a recusa do servidor fica na janela de confirmação, sem dar a nota como enviada", async () => {
+  it("a recusa do servidor fica na janela de confirmação, sem dar a nota como enviada, e a página se lê de novo", async () => {
     responder(det({ pendencias: [] }), c => (c === "/api/notas/envio/7/enviar" ? new ApiErro(502, "O Outlook não respondeu") : undefined));
-    const { aoMudar } = montar({ envios: [PRONTO] });
+    const { aoMudar, recarregarEnvios } = montar({ envios: [PRONTO] });
     fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
     fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
     expect(await within(confirmacao()).findByText(/O Outlook não respondeu/)).toBeTruthy();
     expect(aoMudar).not.toHaveBeenCalled();
+    await waitFor(() => expect(recarregarEnvios).toHaveBeenCalled());       // o envio que ficou retido aparece no alto
   });
 
   it("a conexão que cai durante o envio: o e-mail pode ter saído, e a janela diz isso enquanto a página confere", async () => {
@@ -1559,7 +1560,7 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Tentar novamente" }));
     expect(recarregarEnvios).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Tentar novamente" }).getAttribute("aria-busy")).toBe("true");
-    // como o `useEnvios` faz: a leitura que falha traz o erro e a lista vazia
+    // a leitura que falha traz o erro, e a lista pode vir vazia
     const passo = (envios: Envio[], erro = "", medicaoId = 10) => (
       <EnvioNotaTa envios={envios} erro={erro} medicaoId={medicaoId} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={recarregarEnvios} aoAnexarItem={() => {}}
         aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{email => <>{email}</>}</EnvioNotaTa>);

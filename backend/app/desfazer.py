@@ -13,6 +13,8 @@ JANELA = datetime.timedelta(seconds=60)
 PRAZO_PASSOU = "O prazo para desfazer passou: o registro fica como está (corrija com um registro novo)"
 SO_QUEM_REGISTROU = "Só quem registrou o envio (ou o administrador) pode desfazer"
 SO_QUEM_REMOVEU = "Só quem removeu (ou o administrador) pode desfazer a remoção"
+# o registro por fora encerrou um envio pelo sistema que nao se sabe se saiu: desfeito, o envio reabriria sem trava
+ENCERROU_O_ENVIO = "Este registro encerrou o envio retido pelo sistema: ele não se desfaz mais"
 JA_DESFEITA = "A remoção já foi desfeita"
 
 

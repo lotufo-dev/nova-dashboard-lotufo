@@ -21,6 +21,7 @@ paths:
   - "frontend/src/EnvioNotaTa.tsx"
   - "frontend/src/RespostaAoPedido.tsx"
   - "frontend/src/LiberarEnvio.tsx"
+  - "frontend/src/AvisoEnvioRetido.tsx"
   - "frontend/src/NotasAEnviar.tsx"
   - "frontend/src/FluxoOficio.tsx"
 ---
@@ -30,9 +31,24 @@ paths:
 - **Quem envia.** O e-mail que é ato de uma pessoa (ao faturamento, ao órgão) sai da conta Microsoft de quem
   clicou, com a assinatura gravada dela. O e-mail automático (cobrança de certidões, cópia do dono, alerta de
   segurança) sai da conta configurada para ele. Conta de serviço não existe.
-- **Envio único, registrado antes de sair.** A reserva atômica vem antes da chamada ao Graph. Reserva presa só
-  sai por liberação com justificativa, auditada. Falha depois do envio diz que o e-mail saiu; falha no envio
-  fica como "envio incerto" e não se repete sozinha. Reenviar exige intenção explícita.
+- **Envio único, registrado antes de sair.** A reserva atômica vem antes da chamada ao Graph. Reserva presa não expira:
+  com o e-mail que não saiu, sai por liberação com justificativa, auditada, depois de conferir os Enviados de quem
+  iniciou o envio. Com o e-mail achado nos Enviados, `envio_reserva.saida` diz a saída, uma só para a mensagem, a leitura
+  e a rota: o registro do envio por fora, onde ele existe, que encerra a reserva e não se desfaz
+  (`envio_reserva.encerrar_por_fora`); no complemento, na resposta ao pedido, na cópia de segurança e no reenvio do
+  espelho, que não têm esse registro, e na versão da planilha/carta que já tem revisão registrada (o registro por fora é o
+  da vigente), "O e-mail consta nos Enviados: encerrar" (`envio.encerrar` na auditoria), que conta
+  o que o e-mail levou como enviado. O e-mail que ainda está saindo recusa todas, e a recusa diz até que hora esperar.
+  O e-mail já registrado em `envios` cuja marca final falhou não se libera nem se registra por fora: o mesmo pedido de
+  liberação conclui o registro (`envio.concluir` na auditoria), com o que o envio guardou. Por isso quem envia passa a
+  `reserva` e a `marca` a `correio.enviar_e_registrar`, e a marca final mora no `marcar_enviado` do módulo, o mesmo
+  para o envio que dá certo e para a conclusão (`envio_reserva._MARCAR`).
+  O envio retido aparece sozinho na tela do documento (no pedido do órgão, no cartão da resposta), a partir da leitura
+  (`envio_reserva.leitura`), com "Concluir
+  registro" ou "Liberar o envio"; depois do erro que pode tê-lo deixado (`podeTerFicadoRetido`), a tela se lê de novo.
+  O que a pessoa escreveu fica: a releitura que falha avisa em cima do que já está na tela, sem trocá-lo pela falha.
+  Falha depois do envio diz que o e-mail saiu; falha no envio fica como "envio incerto" e não se repete sozinha.
+  Reenviar exige intenção explícita.
 - **A última versão enviada é a vigente**: destinatários, cópias, assunto e texto seguem o último envio
   registrado; o histórico fica. A prévia ao órgão parte do Para e do Cc do último envio do mesmo contrato e da
   mesma etapa (`destinatarios.py`, #993): o fiscal vigente que nunca foi num envio da etapa, ou que não era o vigente no
@@ -112,11 +128,15 @@ paths:
   dele, com a carta do texto `reajuste` do cadastro (sem esse texto, a carta pronta). A principal deixa de levá-lo
   na carta das revisões (`cartas_medicao.reajuste_da_medicao`). A resposta do órgão nessa conversa lê o total do
   reajuste da planilha, não o da medição.
-- **Revisão e complemento na mesma conversa** (#954): saem como resposta ao último e-mail da medição, achado na
-  caixa de quem clica pela mesma consulta única da leitura. Sem a conversa nessa caixa, com a resposta recusada pelo
+- **Revisão e complemento na mesma conversa** (#954): saem como resposta ao último e-mail da medição que o sistema
+  mandou, achado na caixa de quem clica pela mesma consulta única da leitura. Só ele vai citado: a conversa na caixa
+  da pessoa também guarda mensagem interna (o pedido encaminhado a um colega, a resposta dele), e responder a ela
+  levaria o texto ao órgão. Sem o e-mail do sistema nessa caixa, com a resposta recusada pelo
   Graph (4xx) ou com o Exchange pondo o rascunho em outra conversa, saem como e-mail novo, e a auditoria, a linha do
-  tempo e a mensagem da tela dizem qual foi. O envio de teste redirecionado não serve de conversa. O complemento leva
-  só os documentos que nenhum e-mail da medição levou, e não sai se a última versão foi enviada por fora.
+  tempo e a mensagem da tela dizem qual foi. O envio de teste redirecionado não serve de conversa, nem a resposta
+  registrada sem a `reserva` na auditoria (de antes de só o e-mail do sistema ir citado), tenha ela ficado na conversa
+  ou aberto outra (`correio.SO_CITA_O_SISTEMA`). O complemento leva só os documentos
+  que nenhum e-mail da medição levou, e não sai se a última versão foi enviada por fora.
   O pedido do órgão que chega na conversa da nota (#1017) se responde com "Responder com documento"
   (`resposta_pedido.py`): o mesmo caminho do complemento, com tipo próprio (`resposta_pedido`), para o complemento
   seguinte não sair na conversa da nota; vai ao Para e ao Cc do último e-mail do sistema na conversa, com quem pediu

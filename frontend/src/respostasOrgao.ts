@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { api } from "./api";
+import type { EnvioReservadoLido } from "./AvisoEnvioRetido";
 
 // Issue #644: a resposta do orgao chega pela conversa do e-mail que a dashboard enviou. Desde a #957 o servidor le
 // sozinho, a cada 10 minutos, as conversas de todos (cada uma com a conta de quem enviou); a tela ainda dispara a
@@ -25,6 +26,8 @@ export type RespostaOrgao = {
   atendimento?: AtendimentoDoPedido | null;
   /** #1017: o pedido de documento aberto na conversa da nota: "Responder com documento" */
   responde_pelo_sistema?: boolean;
+  /** a resposta com documento reservada e nao concluida (presa, ou que saiu sem o registro final) */
+  reserva?: EnvioReservadoLido | null;
   /** #996: na resposta do faturamento, cada PDF anexado: a nota que ele virou, ou o motivo de nao ter virado */
   notas?: NotaDaResposta[];
   /** quem escreveu foi o servidor de e-mail: "nao_entregue" (voltou) ou "aviso" (atraso, retransmissao) */

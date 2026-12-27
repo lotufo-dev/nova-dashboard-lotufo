@@ -9,7 +9,8 @@ import pytest
 from app import arquivos, correio, db, falhas_envio, graph, registro_envios, respostas_orgao
 from tests.test_api_planilha_envio import _linha, _medicao, _planilha, _resposta_simulada, api  # noqa: F401 (fixture)
 from tests.test_classificacao_resposta import _classificar, _com_quem, _respondida
-from tests.test_envio_reserva import CorreioFalso
+from tests.test_correio import caixa_com_recado_interno, conferir_que_o_recado_nao_foi
+from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, encerrar_o_envio, marca_final_falha
 from tests.test_respostas_servidor import _envio_da_medicao, _rodada
 
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
@@ -229,6 +230,18 @@ def test_anexo_trocado_depois_da_previa_recusa_o_envio(api, tmp_path):
     assert respostas_orgao.pedidos_abertos(db.get_conn()).keys() == {mid}
 
 
+def test_o_recado_de_um_colega_na_conversa_da_nota_nao_vai_citado_ao_orgao(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    _sql("UPDATE envios SET mensagem_id='<nota@x>' WHERE conversa_id=?", CONVERSA)
+    graph_falso = caixa_com_recado_interno(monkeypatch, tmp_path, CONVERSA, "<nota@x>")
+    assert _anexar(cl, mid, rid).status_code == 200
+    _, corpo = _previa(cl, mid, rid)
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo)
+    assert r.status_code == 200 and r.json()["na_conversa"] is True, r.text
+    conferir_que_o_recado_nao_foi(graph_falso)
+
+
 def test_respondi_por_fora_fecha_o_pedido_com_dia_e_quem_e_reabrir_devolve(api, tmp_path):
     cl, cid, _ = api
     (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
@@ -352,6 +365,7 @@ def test_falha_antes_do_email_solta_a_reserva(api, tmp_path, monkeypatch):
 def test_envio_incerto_segura_a_reserva_e_so_sai_pela_liberacao(api, tmp_path, monkeypatch):
     cl, cid, _ = api
     (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    assert _resposta(cl, mid, rid)["reserva"] is None
     corpo, r = _envio_incerto(cl, mid, rid, monkeypatch, correio.EnvioIncerto(None, "x", []))
     assert r.status_code >= 500                 # o e-mail pode ter saido: a tela manda conferir os Enviados
     linha = _linha("SELECT id, envio_reservado_em FROM medicao_resposta_pedido_envios")
@@ -361,6 +375,7 @@ def test_envio_incerto_segura_a_reserva_e_so_sai_pela_liberacao(api, tmp_path, m
     assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO"
     s = cl.get(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta").json()
     assert (s["reserva"]["tabela"], s["reserva"]["id"]) == ("medicao_resposta_pedido_envios", linha["id"])
+    assert _resposta(cl, mid, rid)["reserva"] == s["reserva"]       # o cartao da resposta, sem abrir a janela
     # a liberacao com justificativa, depois de conferir os Enviados (reserva antiga, mais de 15 minutos)
     _sql("UPDATE medicao_resposta_pedido_envios SET envio_reservado_em=datetime('now','-20 minutes')")
     r = cl.post("/api/envios/liberar", json={"tabela": "medicao_resposta_pedido_envios", "id": linha["id"],
@@ -404,3 +419,36 @@ def test_aviso_automatico_de_nao_entrega_nao_atende_o_pedido_do_orgao(api, tmp_p
     _resposta_simulada(tmp_path, CONVERSA, nome="003", de="engenharia@lotufo.com", recebida_em="2026-11-12T09:00:00Z")
     _rodada()
     assert _resposta(cl, mid, rid)["atendimento"]["por"] == "engenharia@lotufo.com"
+
+
+def test_resposta_que_saiu_sem_a_marca_final_conclui_o_registro(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    (m1, m2), rid = _pedido_na_nota(cl, cid, tmp_path, duas=True)
+    assert _anexar(cl, m1, rid).status_code == 200
+    _, corpo = _previa(cl, m1, rid)
+    marca_final_falha(monkeypatch)
+    assert cl.post(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta", json=corpo).status_code == 500
+    s = cl.get(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta").json()
+    assert "Este e-mail já saiu" in s["reserva"]["ja_saiu"] and len(s["arquivos"]) == 1
+    for m in (m1, m2):
+        assert _resposta(cl, m, rid)["reserva"] == s["reserva"]
+    concluir_o_registro(cl, s["reserva"]["tabela"], s["reserva"]["id"])
+    for m in (m1, m2):
+        x = _resposta(cl, m, rid)
+        assert (x["pedido_aberto"], x["atendimento"]["como"], x["reserva"]) == (False, "sistema", None)
+    assert cl.get(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta").json()["arquivos"] == []
+
+
+def test_resposta_achada_nos_enviados_se_encerra_e_fecha_o_pedido(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    assert _anexar(cl, mid, rid).status_code == 200
+    _, corpo = _previa(cl, mid, rid)
+    with monkeypatch.context() as mp:
+        mp.setattr(correio, "cliente", CorreioFalso(falha=correio.EnvioIncerto(None, "x", [])))
+        r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo)
+    assert r.status_code == 500 and "se saiu, encerre o envio" in r.json()["detail"]
+    reserva = cl.get(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta").json()["reserva"]
+    encerrar_o_envio(cl, reserva["tabela"], reserva["id"])
+    x = _resposta(cl, mid, rid)
+    assert (x["pedido_aberto"], x["atendimento"]["como"], x["reserva"]) == (False, "fora", None)

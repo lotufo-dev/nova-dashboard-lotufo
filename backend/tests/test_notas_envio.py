@@ -3,6 +3,8 @@ por fora, aguardando pagamento, regras D1-D9 e a cobranca de certidoes por e-mai
 import datetime
 import io
 import json
+import re
+import sqlite3
 import threading
 import zipfile
 
@@ -12,6 +14,7 @@ from app import (andamento_envio, arquivos, auditoria, auth, cadastro_aplicar, c
                  desfazer, documentos, frc,
                  medicoes, notas, notas_envio, protocolo, tempo)
 from tests import ficticios, test_frc
+from tests.test_envio_reserva import CEDO_PARA_REGISTRAR, marca_final_falha
 from tests.test_frc import _texto, consorcio14, conn, usuario  # noqa: F401  (fixtures do consorcio com FRC)
 from tests.test_notas import _fixture
 from tests.test_protocolo import CARTAS, CINCO, _contrato, _pdf, _textos
@@ -1332,7 +1335,7 @@ def test_registro_por_fora_recusa_protocolo_com_envio_reservado(api):
     for dados in ({"medicao_ids": [str(ids["sinfra_exec"])], "irma_ids": [str(ids["sinfra_reaj"])]},
                   {"medicao_ids": [str(ids["sinfra_reaj"])]}):
         r = cl.post("/api/notas/envio-externo", data={**dados, "enviado_em": "2026-09-15", "observacao": "Pelo Outlook"})
-        assert r.status_code == 422 and "está sendo enviada pelo sistema agora" in r.json()["detail"], r.text
+        assert r.status_code == 422 and re.search(f": {CEDO_PARA_REGISTRAR}", r.json()["detail"]), r.text
     assert c.execute("SELECT situacao FROM protocolos WHERE id=?", (pid,)).fetchone()[0] == "rascunho"
     _sem_registro(c, ids["sinfra_exec"])
 
@@ -3919,3 +3922,142 @@ def test_tirar_o_pdf_de_fora_tem_desfazer(api, monkeypatch):
     # solto em "Anexar o que o órgão mandou" nao foi tirado por este botao: nao ha' Desfazer dele
     assert cl.post(f"/api/medicoes/{mid}/documentos", files=arquivo).status_code == 201
     assert cl.post(volta).status_code == 409 and de_fora() == []
+
+
+# --- liberar o envio que o sistema sabe que saiu, ou que ainda esta' saindo --------------------------------------
+
+def _envio_comecado(cl, ids):
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"],
+                                                    "medicao_ids": [ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
+    return pid, _corpo(cl.get(f"/api/notas/envio/{pid}").json())
+
+
+def _passar_minutos(c, pid, minutos):
+    """So' o tempo: a reserva e o e-mail ja' registrado ficam mais velhos."""
+    with db.mutacao(c):
+        c.execute("UPDATE protocolos SET envio_reservado_em=datetime(envio_reservado_em, ?) WHERE id=?",
+                  (f"-{minutos} minutes", pid))
+        c.execute("UPDATE envios SET enviado_em=datetime(enviado_em, ?)", (f"-{minutos} minutes",))
+
+
+def _liberar(cl, pid):
+    return cl.post("/api/envios/liberar", json={"tabela": "protocolos", "id": pid, "conferi_enviados": True,
+                                                "justificativa": "conferi os Enviados e nao consta"})
+
+
+def test_liberar_a_nota_que_saiu_conclui_o_registro_e_nao_reabre_o_envio(api, monkeypatch, tmp_path):
+    """O e-mail saiu e foi registrado; so' a marca final falhou (banco ocupado). Reabrir mandaria o segundo e-mail: o
+    sistema conclui o registro com o que o envio guardou, mesmo com a pessoa declarando que ele nao consta."""
+    cl, c, ids = api
+    pid, corpo = _envio_comecado(cl, ids)
+    original = medicoes.registrar_protocolo
+
+    def ocupado(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(medicoes, "registrar_protocolo", ocupado)
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo)
+    assert r.status_code == 500 and "O e-mail SAIU" in r.json()["detail"] and "conclua o registro" in r.json()["detail"]
+    monkeypatch.setattr(medicoes, "registrar_protocolo", original)
+    # logo depois ainda nao; e o segundo envio e o registro por fora sao recusados dizendo que saiu
+    assert "para concluir o registro" in _liberar(cl, pid).json()["detail"]
+    _passar_minutos(c, pid, 20)
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo)
+    assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO" and r.json()["detail"]["ja_saiu"] is True
+    assert "Este e-mail já saiu" in r.json()["detail"]["mensagem"] and corpo["assunto"] in r.json()["detail"]["mensagem"]
+    r = cl.post("/api/notas/envio-externo", data={"medicao_ids": [str(ids["sinfra_exec"]), str(ids["sinfra_reaj"])],
+                                                  "enviado_em": "2026-09-16", "observacao": "saiu pelo sistema"})
+    assert r.status_code == 422 and "conclua o registro do envio" in r.json()["detail"], r.text
+    item = _por_contrato(cl.get("/api/notas/a-enviar").json(), ids["sinfra"])[0]
+    assert "Este e-mail já saiu" in item["envio_ja_saiu"]
+    assert [x["titulo"] for x in cl.get("/api/sino").json()["itens"] if x["id"].startswith("envio-retido:")] == \
+        ["Nota enviada: falta concluir o registro do envio"]
+    r = _liberar(cl, pid)
+    assert r.status_code == 200 and "O registro do envio foi concluído: não envie de novo" in r.json()["concluido"], r.text
+    p = c.execute("SELECT situacao, envio_id, envio_reservado_em FROM protocolos WHERE id=?", (pid,)).fetchone()
+    assert (p["situacao"], p["envio_reservado_em"]) == ("enviado", None) and p["envio_id"]
+    for mid in (ids["sinfra_exec"], ids["sinfra_reaj"]):
+        assert tuple(c.execute("SELECT estado, envio_origem FROM medicoes WHERE id=?", (mid,)).fetchone()) == \
+            ("protocolada", "sistema")
+    assert c.execute("SELECT COUNT(*) FROM envio_medicoes WHERE envio_id=?", (p["envio_id"],)).fetchone()[0] == 2
+    acoes = [r[0] for r in c.execute("SELECT acao FROM audit_log WHERE entidade='protocolo' AND entidade_id=?", (str(pid),))]
+    assert acoes.count("protocolo.enviar") == 1 and acoes.count("envio.concluir") == 1 and "envio.liberar" not in acoes
+    assert cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo).status_code == 422
+    assert len(list((tmp_path / "sim" / "enviados").glob("*.json"))) == 1
+    # outro envio preso da mesma pessoa, que nao chegou ao e-mail, se libera: o que saiu e' so' o dele
+    outro = protocolo.criar(c, 1, ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    with db.mutacao(c):
+        c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now','-20 minutes'), envio_reservado_por=1 "
+                  "WHERE id=?", (outro,))
+    r = _liberar(cl, outro)
+    assert r.status_code == 200 and r.json() == {"ok": True}
+
+
+def test_dois_cliques_em_concluir_gravam_um_registro_so(api, monkeypatch):
+    cl, c, ids = api
+    pid, corpo = _envio_comecado(cl, ids)
+    marca_final_falha(monkeypatch)
+    assert cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo).status_code == 500
+    _passar_minutos(c, pid, 20)
+    largada, respostas = threading.Barrier(2), []
+
+    def clique():
+        largada.wait(10)
+        respostas.append(_liberar(cl, pid).status_code)
+    ts = [threading.Thread(target=clique) for _ in range(2)]
+    [t.start() for t in ts]
+    [t.join(30) for t in ts]
+    assert sorted(respostas) == [200, 422]
+    assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao='protocolo.enviar'").fetchone()[0] == 1
+
+
+def test_registro_por_fora_encerra_o_envio_que_ficou_sem_confirmacao(api, monkeypatch, tmp_path):
+    """A pessoa achou nos Enviados o e-mail que o sistema nao confirmou: registra o envio, sem declarar que nao consta."""
+    cl, c, ids = api
+    pid, corpo = _envio_comecado(cl, ids)
+    with db.mutacao(c):
+        c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now','-20 minutes'), envio_reservado_por=1 "
+                  "WHERE id=?", (pid,))
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo)
+    assert r.status_code == 409 and "se saiu, registre o envio externo" in r.json()["detail"]["mensagem"]
+    dados = {"medicao_ids": [str(ids["sinfra_exec"]), str(ids["sinfra_reaj"])], "enviado_em": "2026-09-16",
+             "observacao": "O e-mail consta nos Enviados"}
+    r = cl.post("/api/notas/envio-externo", data=dados)
+    if r.status_code == 422:
+        r = cl.post("/api/notas/envio-externo", data={**dados, "confirmadas": r.json()["detail"]["pendencias"]})
+    assert r.status_code < 300, r.text
+    assert c.execute("SELECT estado FROM medicoes WHERE id=?", (ids["sinfra_exec"],)).fetchone()[0] == "protocolada"
+    assert tuple(c.execute("SELECT situacao, envio_reservado_em FROM protocolos WHERE id=?", (pid,)).fetchone()) == \
+        ("descartado", None)
+    d = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='notas.envio_externo'").fetchone()[0])
+    assert [(x["tabela"], x["id"]) for x in d["reservas_encerradas"]] == [("protocolos", pid)]
+
+
+def test_nao_se_libera_o_envio_que_ainda_esta_saindo(api, monkeypatch, tmp_path):
+    """Passados os 15 minutos com o pedido vivo (Microsoft 365 lento): a liberacao e' recusada, o segundo envio tambem, e
+    sai um e-mail so'."""
+    cl, c, ids = api
+    pid, corpo = _envio_comecado(cl, ids)
+    subindo, solta = threading.Event(), threading.Event()
+    original = correio.CorreioSimulado.enviar
+
+    def lento(self, para, copia, assunto, corpo_html, anexos, **k):
+        andamento_envio.passo(andamento_envio.ANEXOS, 3, 4, anexos[0][0], 100, 1000)
+        subindo.set()
+        assert solta.wait(20)
+        return original(self, para, copia, assunto, corpo_html, anexos, **k)
+    monkeypatch.setattr(correio.CorreioSimulado, "enviar", lento)
+    respostas = []
+    t = threading.Thread(target=lambda: respostas.append(cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo)))
+    t.start()
+    try:
+        assert subindo.wait(20)
+        _passar_minutos(c, pid, 16)
+        r = _liberar(cl, pid)
+        assert r.status_code == 422, r.text
+        assert "ainda está saindo" in r.json()["detail"] and "anexo 3 de 4" in r.json()["detail"]
+        assert cl.post(f"/api/notas/envio/{pid}/enviar", json=corpo).status_code == 409
+    finally:
+        solta.set()
+        t.join(30)
+    assert respostas[0].status_code == 200, respostas[0].text
+    assert len(list((tmp_path / "sim" / "enviados").glob("*.json"))) == 1

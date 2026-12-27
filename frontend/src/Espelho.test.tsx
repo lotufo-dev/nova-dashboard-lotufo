@@ -417,6 +417,70 @@ describe("Espelho", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
+  // ---- o envio que saiu sem o registro final, e o que nao se sabe se saiu: o aviso vem da leitura
+  const SAIU = "Este e-mail já saiu em 12/11 às 10:05, pela conta engenharia@exemplo.com.br, com o assunto “Emissão NF”. Não envie de novo: conclua o registro do envio.";
+  const retido = (ja_saiu: string | null) => ({ ...ESPELHO, reserva: { tabela: "espelhos", id: 7, envio_reservado_em: "2026-11-12 14:05:00",
+    reservado_por: "Engenharia", ja_saiu } });
+
+  it("o e-mail que saiu sem o registro final aparece no passo, sem os botões de enviar, e se conclui dali", async () => {
+    let atual: object = retido(SAIU);
+    api.mockImplementation((caminho: string) => {
+      if (caminho === "/api/envios/liberar") { atual = ESPELHO; return Promise.resolve({ ok: true, concluido: "Registro concluído." }); }
+      return Promise.resolve(caminho === "/api/contratos/1/espelho" ? { regra: REGRA, espelhos: [atual] } : []);
+    });
+    const aoMudar = vi.fn();
+    montar(<Espelho contratoId={1} podeEditar aoMudar={aoMudar} medicao={MEDICAO} />);
+    expect(await screen.findByText(SAIU)).toBeTruthy();
+    expect(screen.getByText("Falta concluir o registro")).toBeTruthy();
+    for (const ato of ["Enviar ao faturamento", "Registrar envio externo"]) expect(screen.queryByRole("button", { name: ato })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Concluir registro" }));
+    const janela = within(screen.getByRole("dialog", { name: "Concluir o registro do envio" }));
+    fireEvent.click(janela.getByRole("button", { name: "Concluir registro" }));
+    expect(await screen.findByText("Registro concluído.")).toBeTruthy();
+    expect(JSON.parse(api.mock.calls.find(c => c[0] === "/api/envios/liberar")![1].body)).toMatchObject({ tabela: "espelhos", id: 7 });
+    await waitFor(() => expect(screen.queryByText(SAIU)).toBeNull());
+    expect(aoMudar).toHaveBeenCalled();
+  });
+
+  it("o envio que não se sabe se saiu oferece liberar; quem só consulta não vê o aviso", async () => {
+    api.mockImplementation((caminho: string) => Promise.resolve(caminho === "/api/contratos/1/espelho" ? { regra: REGRA, espelhos: [retido(null)] } : []));
+    const { unmount } = montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    expect(await screen.findByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Liberar o envio" }));
+    expect(screen.getByRole("dialog", { name: "Liberar o envio retido" })).toBeTruthy();
+    unmount();
+    montar(<Espelho contratoId={1} podeEditar={false} aoMudar={() => {}} medicao={MEDICAO} />);
+    expect(await screen.findByText(/Espelho nº 10/)).toBeTruthy();
+    expect(screen.queryByText(/não concluído/)).toBeNull();
+  });
+
+  it("depois do erro no envio o passo se lê de novo, e a janela diz uma vez só que o e-mail saiu", async () => {
+    let enviou = false;
+    api.mockImplementation((caminho: string) => {
+      if (caminho === "/api/contratos/1/espelho") return Promise.resolve({ regra: REGRA, espelhos: [enviou ? retido(SAIU) : ESPELHO] });
+      if (caminho === "/api/espelhos/7/envio") return Promise.resolve({ para: ["fat@exemplo.com.br"], copia: [], assunto: "Emissão NF", corpo: "Bom dia.",
+        anexos: [], total: 0, limite: 1, avisos: [] });
+      if (caminho === "/api/envios/liberar") return Promise.resolve({ ok: true, concluido: "Registro concluído." });
+      if (caminho === "/api/espelhos/7/enviar") {
+        const vez = enviou; enviou = true;
+        return Promise.reject(vez ? new ApiErro(409, SAIU, { mensagem: SAIU, codigo: "ENVIO_RESERVADO", ja_saiu: true })
+          : new ApiErro(500, "O e-mail SAIU, mas o registro no sistema falhou."));
+      }
+      return Promise.resolve([]);
+    });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao faturamento" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Enviar ao faturamento" }));
+    fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
+    expect(await janela.findByText(/O e-mail SAIU/)).toBeTruthy();
+    expect(await screen.findByText(SAIU)).toBeTruthy();                       // o aviso do passo, atras da janela
+    fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
+    await waitFor(() => expect(janela.getAllByText(SAIU)).toHaveLength(1));
+    fireEvent.click(janela.getByRole("button", { name: "Concluir registro" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());     // concluido: a janela nao tem mais o que enviar
+    expect(await screen.findByText("Registro concluído.")).toBeTruthy();
+  });
+
   it("o e-mail ao faturamento sem destinatário ou com endereço inválido não sai", async () => {
     api.mockImplementation((caminho: string) => {
       if (caminho === "/api/contratos/1/espelho") return Promise.resolve({ regra: REGRA, espelhos: [ESPELHO] });
@@ -630,6 +694,23 @@ describe("Espelho: o envio externo", () => {
     expect(await screen.findByText("Registro do envio desfeito.")).toBeTruthy();
     expect(await screen.findByText("Não enviado")).toBeTruthy();
     expect(aoMudar).toHaveBeenCalledTimes(2);
+  });
+
+  it("com o envio retido, a janela avisa que o registro não se desfaz, e a mensagem sai sem o Desfazer", async () => {
+    let registrado = false;
+    const retido = { ...ESPELHO, reserva: { tabela: "espelhos", id: 7, envio_reservado_em: "2026-10-20 14:05:00", reservado_por: "Engenharia", ja_saiu: null, saida: "por_fora" } };
+    api.mockImplementation((caminho: string, opts?: RequestInit) => {
+      if (caminho === "/api/contratos/1/espelho") return Promise.resolve({ regra: REGRA, espelhos: [registrado ? POR_FORA : retido] });
+      if (opts?.method === "POST") { registrado = true; return Promise.resolve({ espelho_id: 7, desfaz: false }); }
+      return Promise.resolve([]);
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar envio externo" }));
+    const janela = within(screen.getByRole("dialog", { name: "Registrar envio externo do espelho" }));
+    expect(janela.getByText("Este registro encerra o envio retido, iniciado por Engenharia, e não se desfaz depois.")).toBeTruthy();
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    const toast = (await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement;
+    expect(within(toast).queryByRole("button", { name: "Desfazer" })).toBeNull();
   });
 
   it("o Desfazer recusado mostra a frase do servidor no passo, nunca na mensagem flutuante", async () => {

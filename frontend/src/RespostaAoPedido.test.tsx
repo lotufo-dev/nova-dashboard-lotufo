@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PedidoDaResposta } from "./RespostaAoPedido";
 import { ApiErro, type ProgressoDoEnvio } from "./api";
@@ -226,8 +227,97 @@ describe("Responder com documento: o arquivo subindo e o e-mail saindo", () => {
     const alerta = await within(janela).findByRole("alert");
     expect(alerta.textContent).toContain("o e-mail pode ter saído. Confira a caixa de Enviados do Outlook");
     expect(trazidos).toEqual([alerta]);
-    expect(await within(janela).findByText(/^Um envio desta resposta ficou retido \(Engenharia\)/)).toBeTruthy();
+    expect(await within(janela).findByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
     expect(within(janela).getByRole("button", { name: "Enviar resposta" })).toBeTruthy();
     expect(aoMudar).not.toHaveBeenCalled();
+  });
+});
+
+describe("O envio retido da resposta ao pedido", () => {
+  beforeEach(() => { api.mockReset(); });
+  afterEach(cleanup);
+  const SAIU = "Este e-mail já saiu em 10/11 às 10:05. Não envie de novo: conclua o registro do envio.";
+  const RETIDA = { tabela: "medicao_resposta_pedido_envios" as const, id: 4, envio_reservado_em: "2026-11-10 14:05:00", reservado_por: "Engenharia",
+    ja_saiu: null as string | null, saida: "encerrar" as const };
+  const ANEXO = { nome: "CNO.pdf", tamanho: 2048, sha256: "a".repeat(64), origem: "anexado" };
+
+  /** O servidor de mentira: o envio falha e deixa a reserva; a liberacao a tira e, com `concluido`, fecha o pedido. */
+  function servidor(jaSaiu: string | null, erro: ApiErro) {
+    const e: { reserva: typeof RETIDA | null; aberto: boolean } = { reserva: null, aberto: true };
+    api.mockImplementation(async (...a: unknown[]) => {
+      const url = a[0] as string, pedido = a[1] as { method?: string; body?: string } | undefined;
+      if (url === "/api/envios/liberar") {
+        const consta = !!jaSaiu || !!JSON.parse(pedido!.body!).consta_nos_enviados;
+        e.reserva = null; e.aberto = !consta;
+        return consta ? { ok: true, concluido: "Não envie de novo." } : { ok: true };
+      }
+      if (url.endsWith("/resposta/previa")) return { para: ["protocolo@orgao-a.exemplo.com.br"], copia: [], assunto: "RE: Nota fiscal",
+        corpo: "Encaminho o documento.", total: 2048, limite: 25 * 1024 * 1024, pendencias: [], resposta: null, anexos: [ANEXO] };
+      if (url.endsWith("/resposta") && pedido?.method === "POST") { e.reserva = { ...RETIDA, ja_saiu: jaSaiu }; throw erro; }
+      if (url.endsWith("/resposta")) return { recusa: e.aberto ? null : "Este pedido já foi atendido", reserva: e.reserva, documentos_da_obra: [],
+        arquivos: [{ id: 1, nome: "CNO.pdf", tamanho: 2048 }] };
+      return [];
+    });
+    return e;
+  }
+  /** O cartao como a pagina o usa: `aoMudar` le a resposta de novo. */
+  function Pagina({ e }: { e: ReturnType<typeof servidor> }) {
+    const lida = (): RespostaOrgao => ({ ...base, reserva: e.reserva, pedido_aberto: e.aberto, responde_pelo_sistema: e.aberto,
+      atendimento: e.aberto ? null : { como: "sistema", em: "2026-11-10T14:05:00+00:00", por: "Engenharia" } });
+    const [r, setR] = useState(lida);
+    return <ProvedorMensagens><PedidoDaResposta r={r} medicaoId={3} aoMudar={() => setR(lida())} /></ProvedorMensagens>;
+  }
+  const janela = () => screen.getByRole("dialog", { name: "Responder com documento" });
+  async function enviar(frase: string) {
+    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Montar o e-mail" }));
+    fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "RE: Nota fiscal, com o CNO" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar resposta" }));
+    expect(await screen.findByText(frase)).toBeTruthy();
+  }
+
+  it("fechada a janela depois do erro, o aviso está no cartão, e concluir por ele fecha o pedido", async () => {
+    const e = servidor(SAIU, new ApiErro(500, "O e-mail SAIU, mas o registro no sistema falhou."));
+    render(<Pagina e={e} />);
+    await enviar("O e-mail SAIU, mas o registro no sistema falhou.");
+    fireEvent.click(within(janela()).getByRole("button", { name: "Descartar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText(SAIU)).toBeTruthy();
+    // o que ja' saiu nao se responde de novo, nem por fora
+    expect(screen.queryByRole("button", { name: "Responder com documento" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Respondi por fora" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Concluir registro" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Concluir registro" }));
+    expect(await screen.findByText(/Atendido pelo sistema em/)).toBeTruthy();
+    expect(screen.queryByText(SAIU)).toBeNull();
+  });
+
+  it("encerrar pela janela da resposta a fecha e relê o cartão", async () => {
+    const e = servidor(null, new ApiErro(500, "Não deu para confirmar se o e-mail saiu."));
+    render(<Pagina e={e} />);
+    await enviar("Não deu para confirmar se o e-mail saiu.");
+    fireEvent.click(await within(janela()).findByRole("button", { name: "Liberar o envio" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Liberar o envio retido" })).getByRole("button", { name: "O e-mail consta nos Enviados: encerrar" }));
+    expect(await screen.findByText(/Atendido pelo sistema em/)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("só liberar mantém a janela aberta com o e-mail escrito, para enviar de novo", async () => {
+    const e = servidor(null, new ApiErro(500, "Não deu para confirmar se o e-mail saiu."));
+    render(<Pagina e={e} />);
+    await enviar("Não deu para confirmar se o e-mail saiu.");
+    fireEvent.click(await within(janela()).findByRole("button", { name: "Liberar o envio" }));
+    const liberar = within(screen.getByRole("dialog", { name: "Liberar o envio retido" }));
+    fireEvent.change(liberar.getByLabelText(/Motivo da liberação/), { target: { value: "a conexão caiu no envio" } });
+    fireEvent.click(liberar.getByRole("checkbox"));
+    fireEvent.click(liberar.getByRole("button", { name: "Liberar envio" }));
+    await waitFor(() => expect(within(janela()).queryByText(/^Envio iniciado e não concluído/)).toBeNull());
+    expect((within(janela()).getByLabelText("Assunto") as HTMLInputElement).value).toBe("RE: Nota fiscal, com o CNO");
+    expect(within(janela()).queryByText("Não deu para confirmar se o e-mail saiu.")).toBeNull();
+  });
+
+  it("quem só consulta não vê o aviso", () => {
+    const { container } = render(<PedidoDaResposta r={{ ...base, reserva: { ...RETIDA, ja_saiu: SAIU } }} medicaoId={3} />);
+    expect(container.textContent).toBe("");
   });
 });

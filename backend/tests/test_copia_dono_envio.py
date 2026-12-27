@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from app import auditoria, auth, backup, copia_dono_envio, correio, db, envio_reserva, graph
+from tests.test_envio_reserva import encerrar_o_envio, marca_final_falha, passar_minutos
 
 
 DONO = "dono@exemplo.com.br"
@@ -619,7 +620,7 @@ def test_saude_acusa_o_envio_interrompido_no_meio_da_rodada(api):
     conn.commit()
     conn.close()
     assert api.get("/api/admin/backup").json()["ultimo_envio_copia_dono_erro"] == \
-        "envio da cópia de 05/11/2026 interrompido: confira os Enviados e libere"
+        "envio da cópia de 05/11/2026 interrompido: confira os Enviados e libere ou encerre o envio"
 
 
 def test_reserva_vencida_de_copia_anterior_continua_acusada_depois_da_nova_sair(api):
@@ -633,7 +634,7 @@ def test_reserva_vencida_de_copia_anterior_continua_acusada_depois_da_nova_sair(
     assert copia_dono_envio.enviar_nova(conn, _copia_na_pasta()) == _ok(1)
     conn.close()
     assert api.get("/api/admin/backup").json()["ultimo_envio_copia_dono_erro"] == \
-        "envio da cópia de 29/10/2026 interrompido: confira os Enviados e libere"
+        "envio da cópia de 29/10/2026 interrompido: confira os Enviados e libere ou encerre o envio"
 
 
 def test_saude_oferece_a_liberacao_da_reserva_presa_de_copia_anterior(api, tmp_path):
@@ -650,7 +651,7 @@ def test_saude_oferece_a_liberacao_da_reserva_presa_de_copia_anterior(api, tmp_p
     conn.close()
     velha.unlink()                                  # a regra das 4 mais recentes apagou o arquivo velho
     s = api.get("/api/admin/backup").json()
-    assert s["ultimo_envio_copia_dono_erro"] == "envio da cópia de 29/10/2026 interrompido: confira os Enviados e libere"
+    assert s["ultimo_envio_copia_dono_erro"] == "envio da cópia de 29/10/2026 interrompido: confira os Enviados e libere ou encerre o envio"
     d = s["copia_dono_presa"]
     assert (d["codigo"], d["tabela"], d["id"], d["parte"], d["partes"]) == (
         "ENVIO_RESERVADO", "copia_dono_envios", rid, 2, 3)
@@ -860,3 +861,42 @@ def test_frases_da_copia_do_dono_nao_trazem_codigo_interno():
 
 def test_login_microsoft_5xx_diz_que_o_servico_nao_respondeu():
     assert copia_dono_envio.motivo(graph.ErroGraph("Login Microsoft respondeu HTTP 503")) == copia_dono_envio.SERVICO_FORA
+
+
+def test_copia_que_saiu_sem_a_marca_final_conclui_o_registro_e_apaga_o_alarme(api, tmp_path, monkeypatch):
+    arq = _copia_na_pasta()
+    marca_final_falha(monkeypatch)
+    conn = db.get_conn()
+    with pytest.raises(correio.EnvioNaoRegistrado):
+        copia_dono_envio.enviar_nova(conn, arq)
+    conn.close()
+    passar_minutos("copia_dono_envios")
+    backup.ESTADO["ultimo_envio_copia_dono_erro"] = None        # o servidor reiniciou: a Saude le do banco
+    s = api.get("/api/admin/backup").json()
+    assert "saiu por e-mail, mas falta concluir o registro" in s["ultimo_envio_copia_dono_erro"]
+    presa = s["copia_dono_presa"]
+    assert presa["ja_saiu"] is True and "Este e-mail já saiu" in presa["mensagem"]
+    r = api.post("/api/envios/liberar", json={"tabela": presa["tabela"], "id": presa["id"], "conferi_enviados": False,
+                                              "justificativa": ""})
+    assert r.status_code == 200 and "concluído" in r.json()["concluido"], r.text
+    s = api.get("/api/admin/backup").json()
+    assert (s["ultimo_envio_copia_dono_erro"], s["copia_dono_presa"]) == (None, None)
+    assert len(_enviados(tmp_path)) == 1
+
+
+def test_copia_achada_nos_enviados_se_encerra_e_apaga_o_alarme(api, monkeypatch):
+    _copia_na_pasta()
+
+    def incerto(self, *a, **k):
+        raise correio.EnvioIncerto(None, "x", [])
+    with monkeypatch.context() as mp:
+        mp.setattr(correio.CorreioSimulado, "enviar", incerto)
+        r = api.post("/api/admin/copia-dono/reenviar")
+    assert r.status_code == 500 and "se saiu, encerre o envio" in r.json()["detail"], r.text
+    conn = db.get_conn()
+    rid = conn.execute("SELECT id FROM copia_dono_envios").fetchone()[0]
+    conn.close()
+    evento = encerrar_o_envio(api, "copia_dono_envios", rid)
+    assert (evento["parte"], evento["partes"]) == (1, 1)
+    s = api.get("/api/admin/backup").json()
+    assert (s["ultimo_envio_copia_dono_erro"], s["copia_dono_presa"]) == (None, None)

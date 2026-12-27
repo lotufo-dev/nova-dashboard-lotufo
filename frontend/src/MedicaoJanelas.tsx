@@ -6,7 +6,7 @@ import {
 import { FalhaAoBaixar, useBaixar } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { contar } from "./formato";
-import type { Reserva } from "./LiberarEnvio";
+import type { Liberacao, Reserva, Saida } from "./LiberarEnvio";
 import { brlCampo, valorEditavel, type Agir } from "./MedicaoAtos";
 import type { Metade } from "./medicao";
 import { Arquivo, Botao, BotaoLink, Campo, Grade, MensagemCampo, Recusa, Soltar, Tirar } from "./medicaoKit";
@@ -367,13 +367,20 @@ export type TabelaReserva = "protocolos" | "espelhos" | "pleitos" | "medicao_pla
   | "medicao_complemento_envios" | "medicao_resposta_pedido_envios";
 /** Um envio retido: a tabela e o id da reserva; `reserva` (o detalhe do 409) quando a tela o tem; `descricao` distingue
  *  dois envios retidos da mesma medicao. */
-export type EnvioRetido = { tabela: TabelaReserva; id: number; reserva?: Reserva | null; descricao?: string };
+export type EnvioRetido = { tabela: TabelaReserva; id: number; reserva?: Reserva | null; descricao?: string;
+  /** Quem iniciou o envio, quando a tela sabe sem a reserva: e' nos Enviados dele que se confere. */
+  quem?: string | null;
+  /** O sistema sabe que o e-mail saiu (a frase diz quando e por qual conta): em vez de liberar, conclui-se o registro. */
+  jaSaiu?: string | null;
+  /** O que faz quem acha o e-mail nos Enviados; sem ela, o registro do envio externo (o envio da nota sempre o tem). */
+  saida?: Saida };
 
 const hora = (iso: string | null | undefined) => (iso ? iso.slice(11, 16) : "—");     // ISO local: "2026-10-10T10:05:00-04:00"
 
 /** Liberar o envio retido (a reserva que o servidor nao toma sozinho, porque nao sabe se o e-mail saiu): o motivo e a
  *  declaracao de que a caixa de Enviados foi conferida. O servidor recusa antes de 15 minutos. Mesma chamada de
- *  LiberarEnvio: POST /api/envios/liberar. */
+ *  LiberarEnvio: POST /api/envios/liberar. O e-mail que o sistema sabe que saiu so' tem o registro a concluir; o que a
+ *  pessoa achou nos Enviados, num envio sem registro externo, se encerra daqui (`saida`). */
 export function JanelaLiberarEnvio({ titulo, obra, salvando, agir, aoFechar, erro, envios, textoLiberado }: Omit<BaseJanela, "m"> & {
   envios: EnvioRetido[]; textoLiberado?: string;
 }) {
@@ -384,24 +391,31 @@ export function JanelaLiberarEnvio({ titulo, obra, salvando, agir, aoFechar, err
   const [tentou, setTentou] = useState(false);
   const alvo = envios[qual] ?? envios[0];
   const faltaMotivo = tamanho(motivo) < MIN_TEXTO ? `Escreva o motivo, com ${MIN_TEXTO} caracteres ou mais.` : undefined;
-  const faltaConferi = !conferi ? "Confira a caixa de Enviados do Outlook e marque a declaração." : undefined;
+  const r = alvo?.reserva ?? null;
+  const jaSaiu = alvo?.jaSaiu ?? (r?.ja_saiu ? r.mensagem : null);
+  const caixa = `a caixa de Enviados de ${r?.reservado_por_nome ?? alvo?.quem ?? "quem iniciou o envio"} no Outlook`;
+  const saida = alvo?.saida !== undefined ? alvo.saida : r?.saida !== undefined ? r.saida : "por_fora";
+  const faltaConferi = !conferi ? `Confira ${caixa} e marque a declaração.${saida === "por_fora" ? " Se o e-mail consta, registre o envio externo."
+    : saida === "encerrar" ? " Se o e-mail consta, encerre o envio." : ""}` : undefined;
   const erroMotivo = tentou ? faltaMotivo : undefined;
   const erroConferi = tentou ? faltaConferi : undefined;
-  const r = alvo?.reserva ?? null;
 
-  async function salvar() {
-    setTentou(true);
+  async function salvar(consta = false) {
     if (!alvo) return;
-    if (faltaMotivo) { document.getElementById(`${id}-motivo`)?.focus(); return; }
-    if (faltaConferi) { document.getElementById(`${id}-conferi`)?.focus(); return; }
-    const ok = await agir(() => api("/api/envios/liberar", {
-      method: "POST", body: JSON.stringify({ tabela: alvo.tabela, id: alvo.id, justificativa: motivo.trim(), conferi_enviados: conferi }),
-    }), textoLiberado ?? "Trava removida. Confira os dados e envie novamente.");
+    if (!consta) {
+      setTentou(true);
+      if (!jaSaiu && faltaMotivo) { document.getElementById(`${id}-motivo`)?.focus(); return; }
+      if (!jaSaiu && faltaConferi) { document.getElementById(`${id}-conferi`)?.focus(); return; }
+    }
+    const ok = await agir(() => api<Liberacao>("/api/envios/liberar", {
+      method: "POST", body: JSON.stringify({ tabela: alvo.tabela, id: alvo.id, justificativa: motivo.trim(), conferi_enviados: conferi,
+        ...(consta ? { consta_nos_enviados: true } : {}) }),
+    }), x => (x as Liberacao | null)?.concluido ?? textoLiberado ?? "Trava removida. Confira os dados e envie novamente.");
     if (ok) aoFechar();
   }
   return (
-    <Janela titulo="Liberar o envio retido" texto={`${obra} · ${titulo}`} largura="media" formulario aoFechar={aoFechar}
-      pe={<Pe form={id} ato="Liberar envio" salvando={salvando} aoFechar={aoFechar} />}>
+    <Janela titulo={jaSaiu ? "Concluir o registro do envio" : "Liberar o envio retido"} texto={`${obra} · ${titulo}`} largura="media" formulario aoFechar={aoFechar}
+      pe={<Pe form={id} ato={jaSaiu ? "Concluir registro" : "Liberar envio"} salvando={salvando} aoFechar={aoFechar} />}>
       <Corpo id={id} aoEnviar={() => void salvar()} erro={erro}>
         {envios.length > 1 && (
           <fieldset className="k-form__conjunto">
@@ -416,11 +430,17 @@ export function JanelaLiberarEnvio({ titulo, obra, salvando, agir, aoFechar, err
             </div>
           </fieldset>
         )}
+        {jaSaiu ? <Aviso tom="info">{jaSaiu}</Aviso> : (<>
         {r && (
           <Aviso tom="alerta">
             {`Iniciado às ${hora(r.reservado_em)}${r.reservado_por_nome ? ` por ${r.reservado_por_nome}` : ""}; pode ser liberado a partir das ${hora(r.liberavel_a_partir_de)}.`}
             {r.partes && r.partes > 1 ? ` Parte ${r.parte} de ${r.partes} retida.` : ""}
             {r.assunto ? ` Procure nos Enviados o assunto “${r.assunto}”.` : ""}
+          </Aviso>
+        )}
+        {saida === "encerrar" && (
+          <Aviso tom="info" acoes={<Botao pequeno disabled={salvando} onClick={() => void salvar(true)}>O e-mail consta nos Enviados: encerrar</Botao>}>
+            {`Confira ${caixa}. Se o e-mail consta, encerre o envio: ele conta como enviado e não sai de novo.`}
           </Aviso>
         )}
         <Campo rotulo="Motivo da liberação" id={`${id}-motivo`} obrigatorio tipo="area" erro={erroMotivo}>
@@ -431,11 +451,12 @@ export function JanelaLiberarEnvio({ titulo, obra, salvando, agir, aoFechar, err
           <label className="k-marcar">
             <input id={`${id}-conferi`} className="k-marcar__caixa" type="checkbox" checked={conferi} {...invalido(erroConferi, `${id}-conferi`)}
               onChange={ev => setConferi(ev.target.checked)} />
-            <span className="k-marcar__texto"><span>Conferi a caixa de Enviados do Outlook e este e-mail não consta{" "}
+            <span className="k-marcar__texto"><span>{`Conferi ${caixa} e este e-mail não consta `}
               <span className="k-campo__obrigatorio" aria-hidden="true">*</span></span></span>
           </label>
           {erroConferi && <MensagemCampo id={`${id}-conferi-erro`}>{erroConferi}</MensagemCampo>}
         </div>
+        </>)}
       </Corpo>
     </Janela>
   );

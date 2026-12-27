@@ -12,7 +12,7 @@ import logging
 import re
 from urllib.parse import urlsplit
 
-from app import arquivos, auditoria, contratos, db, dinheiro, espelho, medicoes, reajuste, tempo
+from app import arquivos, auditoria, contratos, db, dinheiro, envio_reserva, espelho, medicoes, reajuste, tempo
 from app.medicoes import ESTADOS_NO_MEDIDO, LOTE_AUDITORIA, _data_br, _json_dict, nome_medicao, rotulo_estado
 
 log = logging.getLogger("app.medicao_planilhas")
@@ -901,6 +901,15 @@ def _versao_enviada(conn, medicao_id: int) -> int:
     return maior
 
 
+RESERVA = "medicao_planilha_envios"
+
+
+def _reserva_da_versao(conn, planilha_id: int) -> int | None:
+    r = conn.execute(f"SELECT id FROM {RESERVA} WHERE planilha_id=? AND envio_id IS NULL "
+                     "AND envio_reservado_em IS NOT NULL", (planilha_id,)).fetchone()
+    return r["id"] if r else None
+
+
 def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, dict]:
     """Recusas do "enviado por fora" (ValueError), sem gravar nada: a rota chama antes de ler o .eml e
     `registrar_envio_externo` de novo sob o lock. Devolve (medicao, versao vigente da planilha/carta).
@@ -927,12 +936,13 @@ def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, di
     if m["estado"] == "planilha_enviada" and vigente["versao"] <= max(_versao_enviada(conn, medicao_id), 1):
         raise ValueError(f"A versão {vigente['versao']} da planilha/carta já foi enviada: para enviar de novo, "
                          "registre uma revisão")
-    # a versao que esta' saindo pelo sistema (reserva ativa) nao se registra por fora: seriam dois envios da mesma
-    reservada = conn.execute("SELECT 1 FROM medicao_planilha_envios WHERE planilha_id=? AND envio_id IS NULL "
-                             "AND envio_reservado_em IS NOT NULL", (vigente["id"],)).fetchone()
-    if reservada is not None:
-        raise ValueError(f"A versão {vigente['versao']} da planilha/carta está sendo enviada pelo sistema: aguarde o "
-                         "envio terminar (ou libere o envio preso) antes de registrar o envio por fora")
+    # a versao que esta' saindo pelo sistema (reserva ativa) nao se registra por fora: seriam dois envios da mesma. A
+    # presa, que o sistema nao sabe se saiu, este registro encerra
+    try:
+        if (rid := _reserva_da_versao(conn, vigente["id"])) is not None:
+            envio_reserva.conferir_por_fora(conn, RESERVA, rid)
+    except envio_reserva.EnvioEmAndamento as e:
+        raise ValueError(str(e)) from None
     if m["estado"] == "planilha_enviada" and m["planilha_enviada_em"] and data.isoformat() < m["planilha_enviada_em"]:
         raise ValueError(f"A data do envio da revisão é anterior ao primeiro envio ({_data_br(m['planilha_enviada_em'])})")
     oficio_e_processo(conn, dict(m), dados, data)       # recusa o oficio sem numero e o link do SIGA invalido
@@ -1075,6 +1085,8 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
         with db.mutacao(conn):
             try:
                 m, vigente = conferir_envio_externo(conn, medicao_id, dados)     # de novo, sob o lock
+                rid = _reserva_da_versao(conn, vigente["id"])
+                encerrada = envio_reserva.encerrar_por_fora(conn, RESERVA, rid) if rid is not None else None
                 campos = oficio_e_processo(conn, m, dados, datetime.date.fromisoformat(data))
                 protocolo_ = campos["numero_protocolo"]
                 rel = None
@@ -1126,6 +1138,7 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                     "numero_protocolo": protocolo_, "eml": rel,
                     # pagina da medicao (04/12/2026): o oficio e o link do SIGA do envio por fora
                     "numero_oficio": campos["numero_oficio"], "link_siga": campos["link_siga"],
+                    **({"reserva_encerrada": encerrada} if encerrada else {}),
                     "desfazer": desfazer})
                 envio_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]     # o evento acima
                 if cria_siga:
@@ -1145,9 +1158,10 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
             notas_envio._remover_eml_sem_registro(conn, gravado["rel"])
         raise
     # `envio_auditoria_id`: o evento deste envio, que o Desfazer da tela manda de volta (desfaz este, e nao outro);
+    # `desfaz`: falso no registro que encerrou o envio retido (a tela nao oferece o Desfazer);
     # `eml`: o que a Nova medicao (`registrar_com_envio`) limpa se a transacao de fora voltar atras
     return {"medicao_id": medicao_id, "estado": "planilha_enviada", "versao": vigente["versao"],
-            "envio_auditoria_id": envio_id,
+            "envio_auditoria_id": envio_id, "desfaz": encerrada is None,
             "eml": {"rel": gravado["rel"], "novo": bool(gravado.get("novo"))} if gravado.get("rel") else None}
 
 
@@ -1229,6 +1243,8 @@ def desfazer_envio_externo(conn, usuario: dict, medicao_id: int, envio_id: int |
         if ev["id"] in envios_desfeitos(conn, [medicao_id]):
             raise desfazer.NaoDesfaz("Este envio por fora já foi desfeito")
         desfazer.conferir(usuario, ev["usuario_id"], ev["criado_em"])
+        if d.get("reserva_encerrada"):
+            raise desfazer.NaoDesfaz(desfazer.ENCERROU_O_ENVIO)
         o_que = d.get("desfazer") or {}
         antes_ev = conn.execute("SELECT antes FROM audit_log WHERE id=?", (ev["id"],)).fetchone()["antes"]
         antes_ev = _json_dict(antes_ev) if antes_ev else None

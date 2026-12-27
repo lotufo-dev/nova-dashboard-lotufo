@@ -112,7 +112,9 @@ def _envios_retidos(conn, agora: datetime.datetime) -> list[dict]:
         em = _instante(p["envio_reservado_em"])
         quem = p["quem"] or "outro usuário"      # o mesmo nome da recusa de envio reservado (`envio_reserva`)
         out.append(_item(f"envio-retido:{p['id']}:{_iso(em)}", "falha", 1,
-                         f"Envio da nota retido: confira os Enviados de {quem}",
+                         "Nota enviada: falta concluir o registro do envio"
+                         if envio_reserva.ja_saiu(conn, "protocolos", p["id"])
+                         else f"Envio da nota retido: confira os Enviados de {quem}",
                          _medicao_e_obra(m, nome_obra.do_contrato(conn, p["contrato_id"])), em,
                          {"tipo": "medicao", "contrato_id": p["contrato_id"], "medicao_id": m["id"],
                           "passo": "envio"}))

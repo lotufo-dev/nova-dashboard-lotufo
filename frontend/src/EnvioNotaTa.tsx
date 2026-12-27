@@ -13,7 +13,7 @@ import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { prazoDoDesfazer, useMensagem, type Mensagem as Flutuante } from "./mensagemFlutuante";
-import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
+import LiberarEnvio, { envioReservado, podeTerFicadoRetido, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import { fraseSaiuDe, type EmpresaDoc, type SaiuDe } from "./matriz";
 import type { Metade } from "./medicao";
@@ -237,8 +237,8 @@ type Props = {
 
 export default function EnvioNotaTa({ envios: lista, envio, erro = "", medicaoId, children, ...resto }: Props) {
   const lidos = useMemo(() => (lista !== undefined ? lista : envio ? [envio] : null), [lista, envio]);
-  // a releitura que falha traz a lista vazia (`useEnvios`): o passo segue com a ultima que se leu desta medicao e a falha
-  // fica no alto. Desmonta-lo levaria o e-mail que a pessoa escrevia e o motivo do arquivo que ela acabou de mandar
+  // a releitura que falha nao desmonta o passo: ele segue com a ultima lista que se leu desta medicao e a falha fica no
+  // alto. Desmonta-lo levaria o e-mail que a pessoa escrevia e o motivo do arquivo que ela acabou de mandar
   const [ultima, setUltima] = useState<{ medicaoId?: number; envios: Envio[] } | null>(null);
   if (!erro && lidos && ultima?.envios !== lidos) setUltima({ medicaoId, envios: lidos });
   const envios = !erro ? lidos : ultima?.medicaoId === medicaoId ? ultima?.envios ?? null : null;
@@ -502,6 +502,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       if (envioReservado(x)) { setConfirmar(null); recusar("enviar", x); return; }
       setErroJanela(semResposta(x) ? SEM_RESPOSTA_DO_EMAIL : mensagem(x));
       if (semResposta(x)) aoMudar();            // a pagina le tudo de novo: se a nota saiu, o passo vira "feito"
+      // o e-mail pode ter saido sem o registro final, ou nao se sabe se saiu: a pagina relida mostra o aviso do envio retido
+      else if (podeTerFicadoRetido(x)) void reler();
       return;
     }
     setFazendo(null);

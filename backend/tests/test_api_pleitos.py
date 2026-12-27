@@ -7,8 +7,8 @@ import threading
 
 import pytest
 
-from app import auditoria, cadastro_aplicar, correio, cronograma, db, envio_reserva, pleitos
-from tests.test_envio_reserva import CorreioFalso
+from app import auditoria, cadastro_aplicar, correio, cronograma, db, envio_reserva, pleitos, tempo
+from tests.test_envio_reserva import CEDO_PARA_REGISTRAR, CorreioFalso, concluir_o_registro, marca_final_falha
 from tests.test_protocolo import CARTAS, _assinar, _contrato
 
 # Gera PDF com a fonte da producao (Arial no Windows): a CI roda este modulo nos dois jobs (marcador pdf).
@@ -1484,3 +1484,44 @@ def test_remover_anexo_tem_desfazer_no_prazo_e_so_de_quem_removeu(api):
     r = cl.post(f"/api/pleitos/{pid}/anexos/{a}/desfazer-remocao")
     assert r.status_code == 409 and r.json()["detail"] == desfazer.PRAZO_PASSOU
     assert a not in [x["id"] for x in cl.get(f"/api/pleitos/{pid}").json()["anexos"]]
+
+
+# --- o e-mail que saiu com a marca final por gravar, e o que ficou sem confirmacao --------------------------------
+
+def test_oficio_que_saiu_sem_a_marca_final_conclui_o_registro(api, monkeypatch):
+    cl, cid, _ = api
+    pid, corpo = _pronto(cl, cid)
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    marca_final_falha(monkeypatch)
+    assert cl.post(f"/api/pleitos/{pid}/enviar", json=corpo).status_code == 500
+    reserva = cl.get(f"/api/pleitos/{pid}").json()["reserva"]                 # o que o aviso do cartao mostra
+    assert (reserva["tabela"], reserva["id"]) == ("pleitos", pid) and reserva["ja_saiu"].startswith("Este e-mail já saiu")
+    r = cl.post(f"/api/pleitos/{pid}/descartar", json={"motivo": "saiu"})
+    assert r.status_code == 409 and r.json()["detail"]["ja_saiu"] is True
+    concluir_o_registro(cl, "pleitos", pid)
+    assert cl.get(f"/api/pleitos/{pid}").json()["reserva"] is None
+    assert _estado(pid) == ({"situacao": "enviado", "envio_id": 1, "envio_reservado_em": None}, 1)
+    c = db.get_conn()
+    d = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='pleito.enviar'").fetchone()[0])
+    c.close()
+    assert d["justificativa"] == corpo["justificativa"] and len(falso.enviados) == 1
+
+
+def test_registro_por_fora_encerra_o_oficio_sem_confirmacao(api):
+    cl, cid, _ = api
+    pid, _ = _pronto(cl, cid)
+    c = db.get_conn()
+    for quando, espera in (("now", 0), ("-20 minutes", 1)):
+        c.execute("UPDATE pleitos SET envio_reservado_em=datetime('now', ?), envio_reservado_por=1 WHERE id=?",
+                  ("-0 minutes" if quando == "now" else quando, pid))
+        c.commit()
+        if espera:
+            pleitos.registrar_envio_externo(c, 1, pid, tempo.hoje_local().isoformat(), "email", None)
+        else:       # o e-mail ainda pode estar saindo
+            with pytest.raises(envio_reserva.EnvioEmAndamento, match=CEDO_PARA_REGISTRAR):
+                pleitos.registrar_envio_externo(c, 1, pid, tempo.hoje_local().isoformat(), "email", None)
+    d = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='pleito.envio_externo'").fetchone()[0])
+    c.close()
+    assert d["reserva_encerrada"]["id"] == pid
+    assert _estado(pid) == ({"situacao": "enviado", "envio_id": None, "envio_reservado_em": None}, 0)

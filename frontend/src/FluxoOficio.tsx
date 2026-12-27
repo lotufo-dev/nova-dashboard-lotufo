@@ -10,7 +10,8 @@ import { brl, contar, fmtTamanho as mb } from "./formato";
 import { fmtCompetencia, fmtDataPura, fmtHora } from "./tempo";
 import Pendencias from "./Pendencias";
 import PleitoPrevisao from "./PleitoPrevisao";
-import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
+import AvisoEnvioRetido, { retidoDaRecusa, type EnvioReservadoLido } from "./AvisoEnvioRetido";
+import { envioReservado, podeTerFicadoRetido, type Reserva } from "./LiberarEnvio";
 import { Botao } from "./medicaoKit";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { Aviso, CabecaCartao, Campo, Janela, Selo } from "./pecasKit";
@@ -20,8 +21,8 @@ import { Aviso, CabecaCartao, Campo, Janela, Selo } from "./pecasKit";
 // As regras (anexos exigidos, "chuva" sem paralisacao, conferencia do assinado) moram em `app/pleitos.py`.
 // Issue #1082 (item 5): o cartao e o formulario do oficio novo no kit (k-cartao, Campo, k-botao; o Descartar pede o
 // motivo numa Janela). As pecas antigas que ele usa por dentro e que outras telas antigas tambem usam (anexos em
-// Checklist, texto da carta, previsao do reajuste, previa do e-mail em ComporEmail e o Liberar do envio preso) ficam
-// em ilhas `.ta-legado` pequenas, ate' cada uma ganhar a sua versao no kit (docs/backlog.md).
+// Checklist, texto da carta, previsao do reajuste e previa do e-mail em ComporEmail) ficam em
+// ilhas `.ta-legado` pequenas, ate' cada uma ganhar a sua versao no kit (docs/backlog.md).
 
 export type TipoPleito = "reajuste" | "prazo" | "conclusao";
 type Pendencia = { codigo: string; mensagem: string };
@@ -36,6 +37,10 @@ export type Pleito = {
   /** `gerado`: a curva S que o servidor gera no pedido de prazo (issue #293); vai sempre e nao se remove. */
   anexos: { id: number; tipo: string; nome: string; tamanho: number; gerado?: boolean }[];
   exigidos: { tipo: string; rotulo: string }[];
+  /** carimbo UTC do banco: a data do envio externo antes dele (no dia local) pede a justificativa (issue #1082) */
+  criado_em?: string | null;
+  /** o envio ao orgao reservado e nao concluido (preso, ou que saiu sem o registro final) */
+  reserva?: EnvioReservadoLido | null;
   /** Reajuste: a chave do apostilamento que atendeu o pleito (o cadastro preenche, issue #271). */
   instrumento_chave?: string | null;
   // issue #277: a cadeia do pleito de reajuste (original -> reiteracoes/reemissoes) e o que o servidor deixa fazer
@@ -184,7 +189,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
 }) {
   const [corpo, setCorpo] = useState(p.corpo_carta || p.corpo_padrao || "");
   const [ato, setAto] = useState<Ato | null>(null);               // em curso: so' o botao dele gira; os outros esperam
-  // `reserva`: envio preso (409), que oferece a liberacao
+  // `reserva`: o envio do oficio que ficou retido (409): a recusa vem com o aviso que o resolve
   const [recusada, setRecusada] = useState<{ ato: Ato | "assinado"; motivo: string; reserva: Reserva | null } | null>(null);
   // enviado ou descartado: ate' a releitura tirar este cartao da lista, nada mais se faz nele
   const [acabou, setAcabou] = useState(false);
@@ -221,16 +226,25 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
         avisar({ titulo: motivo === ENVIO_SEM_RESPOSTA ? `Envio do ${oficio} sem confirmação` : `Não foi possível ${ATOS[qual]} ${oficio}`,
           texto: comPontoFinal(motivo), tom: "alerta", permanente: true });
       }
+      // o erro que pode ter deixado o envio retido: o oficio se le de novo, e o aviso dele aparece no cartao
+      if (naPagina.current && podeTerFicadoRetido(e)) aoMudar();
     } finally { setAto(null); }
   }
-  // a recusa fica junto do ato recusado: no alto do cartao, ficava fora da vista de quem clicou embaixo
+  // resolvido o envio retido: concluido o registro, a previa nao tem mais o que mandar; so' liberado, ela fica com o e-mail escrito
+  const avisoRetido = (envio: EnvioReservadoLido, recusa409?: Reserva) => podeEditar && (
+    <AvisoEnvioRetido envio={envio} recusa={recusa409} obra={p.rotulo} titulo={p.numero_oficio ?? "ofício sem número"}
+      aoResolver={concluido => { setRecusada(null); if (concluido) { setPrevia(null); setDescartando(false); } aoMudar(); }} />
+  );
+  // a recusa fica junto do ato recusado: no alto do cartao, ficava fora da vista de quem clicou embaixo. A do e-mail que ja'
+  // saiu e' a frase do proprio aviso, com o botao de concluir
   const recusa = (qual: Ato | "assinado") => recusada?.ato === qual && (
     <>
-      {recusada.motivo && <Aviso tom="ruim" linha papel="alert">{recusada.motivo}</Aviso>}
-      {recusada.reserva && <div className="ta-legado"><LiberarEnvio tabela="pleitos" id={p.id} reserva={recusada.reserva}
-        aoLiberar={() => { setRecusada({ ...recusada, motivo: "" }); aoMudar(); }} /></div>}
+      {recusada.motivo && !recusada.reserva?.ja_saiu && <Aviso tom="ruim" linha papel="alert">{recusada.motivo}</Aviso>}
+      {recusada.reserva && avisoRetido(retidoDaRecusa("pleitos", p.id, recusada.reserva), recusada.reserva)}
     </>
   );
+  // a recusa sai com o lugar dela: o aviso do envio retido volta ao alto do cartao
+  const fecharDescarte = () => { setDescartando(false); setRecusada(null); };
   /** O arquivo sobe assim que se escolhe: o nome, a porcentagem e o motivo da recusa ficam na ficha de `envio`. */
   async function anexar(qual: "anexos" | "assinado", envio: EnvioDeArquivo, f: File, feito: string, extras: Record<string, string> = {}) {
     if (ocupado) return;
@@ -240,7 +254,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     setRecusada(null);
     try { await envio.enviar(`/api/pleitos/${p.id}/${qual}`, fd); } catch (e) {
       // o motivo ja' esta' na ficha
-      if (envioReservado(e)) setRecusada({ ato: qual, motivo: "", reserva: e.corpo });
+      if (envioReservado(e)) { setRecusada({ ato: qual, motivo: "", reserva: e.corpo }); aoMudar(); }
       // a ficha pede para conferir se entrou, e quem diz e' a lista; ainda sem servidor, a pagina fica como esta'
       if (e instanceof ApiErro && e.message === SEM_RESPOSTA_DO_ENVIO) void api(`/api/pleitos/${p.id}`).then(aoMudar, () => {});
       return;
@@ -315,6 +329,8 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
         {cadeiaDoPleito(p).map((t, i) => <p key={i} className="k-texto k-texto--pequeno k-texto-fraco">{t}</p>)}
         {p.origem === "sistema" && p.situacao !== "enviado" && (<>
           {p.erro_carta && <Aviso tom="ruim" linha papel="alert">{p.erro_carta}</Aviso>}
+          {/* com a recusa que o traz (409), ele aparece la', junto do ato */}
+          {p.reserva && !recusada?.reserva && avisoRetido(p.reserva)}
 
           {itens.length > 0 && (
             <div className="k-pilha k-pilha--2">
@@ -431,7 +447,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                     </CaixaJustificativa>}
                   </>
                 )}{recusada?.ato === "enviar" && <div style={{ padding: "var(--k-espaco-3) var(--k-espaco-3) 0" }}>{recusa("enviar")}</div>}</>}
-                aoEnviar={m => void enviar(m)} aoDescartar={() => setPrevia(null)} />
+                aoEnviar={m => void enviar(m)} aoDescartar={() => { setPrevia(null); setRecusada(null); }} />
               {previa.total > previa.limite && (
                 <p className="notas__diverge">Anexos passam do limite: {mb(previa.total)} de {mb(previa.limite)} permitidos.</p>
               )}
@@ -443,10 +459,10 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
         )}
       </div>
       {descartando && (
-        <Janela titulo="Descartar este ofício" largura="media" formulario perigo aoFechar={() => { if (!ocupado) setDescartando(false); }}
+        <Janela titulo="Descartar este ofício" largura="media" formulario perigo aoFechar={() => { if (!ocupado) fecharDescarte(); }}
           texto={`${p.rotulo}${p.numero_oficio ? ` · ${p.numero_oficio}` : ""}: o ofício sai da lista de trabalho e o motivo fica no histórico.`}
           pe={<>
-            <Botao onClick={() => setDescartando(false)} disabled={ocupado}>Cancelar</Botao>
+            <Botao onClick={fecharDescarte} disabled={ocupado}>Cancelar</Botao>
             <Botao tom="perigo" ocupado={ato === "descartar"} gerundio="Descartando…" disabled={!motivo.trim()} onClick={() => void descartar()}>Descartar o ofício</Botao>
           </>}>
           <Campo rotulo="Motivo" id={`descartar-pleito-${p.id}`} variante="area" obrigatorio>

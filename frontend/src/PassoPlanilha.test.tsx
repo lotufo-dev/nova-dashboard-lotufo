@@ -169,6 +169,46 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(within(form).getByRole("progressbar", { name: "Envio dos arquivos" }).textContent).toMatch(/^Enviando 1 arquivo, 100\sKB: 40%$/);
   });
 
+  it("com o envio retido, avisa que o registro externo não se desfaz, e a mensagem sai sem o Desfazer", async () => {
+    let atual = detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", saida: "por_fora" } });
+    servidor(() => atual);
+    apiForm.mockImplementation(async () => {
+      atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] });
+      return { versao: 1, envio_auditoria_id: 77, desfaz: false };
+    });
+    passo();
+    const form = within(await screen.findByRole("region", { name: "Registrar envio externo" }));
+    expect(form.getByText("Este registro encerra o envio retido, iniciado por Engenharia, e não se desfaz depois.")).toBeTruthy();
+    fireEvent.click(form.getByRole("button", { name: "Registrar envio externo" }));
+    const toast = (await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement;
+    expect(within(toast).queryByRole("button", { name: "Desfazer" })).toBeNull();
+  });
+
+  it("com o envio retido, a revisão espera: Registrar revisão só volta depois de resolvido", async () => {
+    let atual = detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", saida: "por_fora" } });
+    api.mockImplementation(async (url: string) => {
+      if (url === "/api/envios/liberar") { atual = detalhe(); return { ok: true }; }
+      return url === "/api/medicoes/5" ? atual : [];
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Liberar o envio" }));
+    expect(screen.queryByRole("button", { name: "Registrar revisão" })).toBeNull();
+    const janela = within(screen.getByRole("dialog"));
+    fireEvent.change(janela.getByLabelText(/Motivo da liberação/), { target: { value: "a conexão caiu no envio" } });
+    fireEvent.click(janela.getByRole("checkbox"));
+    fireEvent.click(janela.getByRole("button", { name: "Liberar envio" }));
+    expect(await screen.findByRole("button", { name: "Registrar revisão" })).toBeTruthy();
+  });
+
+  it("com a versão anterior retida, o aviso encerra o envio dela e o registro externo não promete encerrá-lo", async () => {
+    servidor(() => detalhe({ planilhas: [V1, V2] }, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", saida: "encerrar" } }));
+    passo();
+    expect(await screen.findByRole("button", { name: "Registrar envio externo" })).toBeTruthy();
+    expect(screen.queryByText(/Este registro encerra o envio retido/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Liberar o envio" }));
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "O e-mail consta nos Enviados: encerrar" })).toBeTruthy();
+  });
+
   it("o Desfazer recusado aparece no passo; com o passo fora da tela, vai para a página", async () => {
     const MSG = "Passou o prazo para desfazer o registro do envio.";
     servidor(() => detalhe(), { "/api/medicoes/5/planilhas/envio-externo/desfazer": new ApiErro(409, MSG) });
@@ -532,6 +572,61 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.getByRole("dialog", { name: "Liberar o envio retido" })).toBeTruthy();
   });
 
+  it("o envio que saiu e ficou sem o registro final: o aviso diz que saiu e oferece concluir", async () => {
+    servidor(() => detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", ja_saiu: "Este e-mail já saiu em 12/11 às 10:05, pela conta engenharia@exemplo.com.br, com o assunto “Nota fiscal”. Não envie de novo: conclua o registro do envio." } }));
+    passo();
+    expect(await screen.findByText(/^Este e-mail já saiu em 12\/11/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Liberar o envio" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Concluir registro" }));
+    expect(screen.getByRole("dialog", { name: "Concluir o registro do envio" })).toBeTruthy();
+  });
+
+  it("depois do erro no envio pelo sistema, o passo se lê de novo e mostra o aviso do envio retido", async () => {
+    let atual = detalhe();
+    api.mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === "/api/medicoes/5") return atual;
+      if (url === "/api/medicoes/5/envio-planilha/previa") return PREVIA;
+      if (url === "/api/medicoes/5/envio-planilha" && opts?.method === "POST") {
+        atual = detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", ja_saiu: "Este e-mail já saiu em 02/09 às 10:00." } });
+        throw new ApiErro(500, "O e-mail SAIU, mas o registro no sistema falhou.");
+      }
+      return [];
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = within(screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" }));
+    fireEvent.change(janela.getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(janela.getByRole("button", { name: "Montar o e-mail" }));
+    await janela.findByLabelText("Assunto");
+    fireEvent.click(janela.getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    expect(await janela.findByText(/O e-mail SAIU/)).toBeTruthy();
+    expect(await screen.findByText("Este e-mail já saiu em 02/09 às 10:00.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Concluir registro" })).toBeTruthy();
+  });
+
+  it.each([["a sessão acabou", 401], ["a rede caiu", 0], ["o servidor reiniciou", 502]])("o e-mail escrito fica na janela quando o envio e a releitura falham: %s", async (_, status) => {
+    let caiu = false;
+    api.mockImplementation(async (url: string) => {
+      if (caiu) throw new ApiErro(status, "O pedido falhou.");
+      return url === "/api/medicoes/5" ? detalhe({ ...ENVIADA, planilhas: [V1, V2] }) : url === "/api/medicoes/5/envio-planilha/previa" ? PREVIA : [];
+    });
+    const aoRevisaoPendente = vi.fn();
+    passo({ aoRevisaoPendente });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = within(screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" }));
+    fireEvent.change(janela.getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(janela.getByRole("button", { name: "Montar o e-mail" }));
+    fireEvent.change(await janela.findByLabelText("Assunto"), { target: { value: "Assunto que a pessoa escreveu" } });
+    caiu = true;
+    fireEvent.click(janela.getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    // sem a resposta, o e-mail pode ter saido
+    expect(await janela.findByText(status === 0 ? /o e-mail pode ter saído\. Confira a caixa de Enviados/ : "O pedido falhou.")).toBeTruthy();
+    await new Promise(ok => setTimeout(ok, 20));
+    expect((janela.getByLabelText("Assunto") as HTMLInputElement).value).toBe("Assunto que a pessoa escreveu");
+    // sem saber da revisao, a pagina trocaria o passo pela falha e fecharia a janela
+    expect(aoRevisaoPendente).not.toHaveBeenCalledWith(null);
+  });
+
   it("a leitura falha: avisa a página com null e oferece Tentar novamente", async () => {
     // so' a leitura da medicao falha (#953: as cartas sao lidas ao lado, na mesma montagem)
     servidor(() => { throw new Error("falhou"); });
@@ -557,6 +652,21 @@ describe("Passo Planilha e carta: a vez", () => {
     passo();
     await screen.findByRole("region", { name: "Registrar envio externo" });
     expect(screen.queryByRole("table", { name: "Cartas da medição" })).toBeNull();
+  });
+
+  it("revisão pendente com a carta por montar: o passo deixa montar a carta, anexar os documentos e registrar o envio externo", async () => {
+    const cartas = { medicao_id: 5, cadastrado: true, aviso: null, com_reajuste: false, carta_da_versao: false, com_envio: true, pronta: null, arquivos: [],
+      cartas: [{ papel: "medicao", rotulo: "Carta da medição", data: "2026-12-06", destinatario: ["Secretaria de Exemplo"], ac: [], referencia: "",
+        assunto: "", vocativo: "", corpo: "", numero_oficio: null, na_carta: null, montada: null, faltam: [] }] };
+    servidor(() => detalhe({ ...ENVIADA, planilhas: [V1, { ...V2, arquivo: null } as typeof V2] }, { disponivel: false, motivo: "Monte a carta da medição",
+      envios: [externo(1)], pecas_do_orgao: [{ tipo: "laudo", rotulo: "Laudo dos ensaios", exigida: true, no_oficio: false }] }), { "/api/medicoes/5/cartas": cartas });
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    const tabela = await screen.findByRole("table", { name: "Cartas da medição" });
+    expect(within(tabela).getByRole("button", { name: "Montar PDF" })).toBeTruthy();
+    const form = within(screen.getByRole("region", { name: "Registrar envio externo · Versão 2" }));
+    expect(form.getByText("Monte a carta da medição")).toBeTruthy();
+    expect(form.queryByRole("button", { name: "Enviar ao órgão" })).toBeNull();
+    expect(screen.getByRole("button", { name: /Anexar.*Laudo dos ensaios/ })).toBeTruthy();
   });
 
   it("#953 (Q14): obra sem texto cadastrado, com a carta pronta anexada: o envio pede o nº do ofício digitado", async () => {

@@ -24,6 +24,8 @@ export type CtxMaisAcoes = {
   aceitarDiferenca: boolean;
   /** Ha' envio retido desta medicao (a liberacao). */
   envioRetido: boolean;
+  /** O e-mail do envio retido saiu: em vez de liberar, conclui-se o registro. */
+  envioJaSaiu?: boolean;
   /** #1073: a obra nao tem o passo "Planilha e carta" (MT-PAR): o reajuste que chegou depois entra por aqui. */
   semPassoPlanilha?: boolean;
 };
@@ -48,7 +50,7 @@ export function itensMaisAcoes(ctx: CtxMaisAcoes, abrir: (id: string) => void): 
       itens.push(item(`receber-${x.id}`, `Registrar recebimento${metades.length > 1 ? (x.tipo === "reajuste" ? " do reajuste" : " da medição") : ""}`));
     }
   }
-  if (ctx.envioRetido) itens.push(item("liberar", "Liberar o envio retido"));
+  if (ctx.envioRetido) itens.push(item("liberar", ctx.envioJaSaiu ? "Concluir o registro do envio" : "Liberar o envio retido"));
   // #1073: a execucao (ou o projeto) que ja' andou sem o reajuste, na obra sem o passo Planilha e carta; o servidor
   // recusa o projeto com execucao de mesmo nº e o reajuste que ja' andou
   if (ctx.semPassoPlanilha && m.tipo !== "reajuste" && !metades.some(x => x.tipo === "reajuste")

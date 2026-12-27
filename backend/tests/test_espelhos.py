@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import sqlite3
 import zipfile
 
@@ -7,6 +8,7 @@ import pytest
 from app import arquivos, auth, cadastro_aplicar, correio, db, espelhos, graph, medicoes, notas
 from tests.test_cadastro_aplicar import _cad_com_espelho
 from tests.test_cadastro_arquivos import _modelo_completo
+from tests.test_envio_reserva import CEDO_PARA_REGISTRAR
 
 
 @pytest.fixture
@@ -1262,7 +1264,7 @@ def test_registro_por_fora_leva_a_espelho_enviado_sem_email_e_fica_na_linha_do_t
     eid = espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 12_345_67})
     mid = _mid(conn, eid, "execucao")
     r = espelhos.registrar_envio_externo(conn, u["id"], eid, "2026-02-10", "  pelo Outlook, ao faturamento  ")
-    assert r == {"espelho_id": eid, "enviado_em": "2026-02-10"}
+    assert r == {"espelho_id": eid, "enviado_em": "2026-02-10", "desfaz": True}
     assert medicoes.detalhe(conn, mid)["estado"] == "espelho_enviado"
     assert _externo(conn, eid) == ("2026-02-10", "pelo Outlook, ao faturamento", u["id"], None, None)
     d = espelhos.detalhe(conn, eid)
@@ -1400,9 +1402,7 @@ def test_registro_por_fora_com_o_email_do_sistema_saindo_e_recusado(ambiente, tm
         envio_id = espelhos.enviar(conn, u, eid, p["para"], p["copia"], p["assunto"], p["corpo"])
     finally:
         outra.close()
-    assert len(erros) == 1 and erros[0].startswith("A versão 1 deste espelho está sendo enviada ao faturamento "
-                                                   "(iniciado às ")
-    assert "por Maria): aguarde o envio terminar para registrar o envio por fora." in erros[0]
+    assert len(erros) == 1 and re.match(CEDO_PARA_REGISTRAR, erros[0]) and "por Maria:" in erros[0]
     assert _externo(conn, eid) == (None, None, None, envio_id, None) and _auditados(conn) == 0
     assert conn.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 1
 
@@ -1414,7 +1414,7 @@ def test_envio_preso_do_sistema_segura_o_registro_por_fora_ate_a_liberacao(ambie
     conn, u, cid = ambiente
     eid = espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 100})
     envio_reserva.reservar(conn, "espelhos", eid, u["id"])
-    with pytest.raises(ValueError, match="confira a caixa de Enviados do Outlook e libere o envio"):
+    with pytest.raises(ValueError, match=CEDO_PARA_REGISTRAR):
         espelhos.registrar_envio_externo(conn, u["id"], eid, "2026-02-10")
     assert _externo(conn, eid)[0] is None
     envio_reserva.liberar(conn, "espelhos", eid)
@@ -1494,7 +1494,8 @@ def test_registro_por_fora_fecha_nota_emitida_quando_a_nota_ja_alocada_atende_o_
     assert (notas.faltam(conn, mid), medicoes.detalhe(conn, mid)["estado"]) == (1, "espelho_enviado")
     e2 = espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 1_000_03}, motivo="corrigido")
     assert (notas.faltam(conn, mid), medicoes.detalhe(conn, mid)["estado"]) == (0, "espelho_gerado")
-    espelhos.registrar_envio_externo(conn, u["id"], e2, "2026-02-05")
+    r = espelhos.registrar_envio_externo(conn, u["id"], e2, "2026-02-05")
+    assert r["desfaz"] is False       # a medicao ja' foi a' nota emitida: o Desfazer seria sempre recusado
     m = medicoes.detalhe(conn, mid)
     assert (m["estado"], m["nota_emitida_em"]) == ("nota_emitida", "2026-02-03")
 
